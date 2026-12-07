@@ -1,68 +1,54 @@
 name: ci
 
+# SPEC-0001 A3 (CI speed & disk budget, human-owner request 2026-12-07):
+# - three parallel jobs (fast guards / rust / desktop) instead of one serial job;
+# - no duplicate `cargo check` (clippy --all-targets already type-checks everything);
+# - no debug info in CI builds (the bundled DuckDB C++ build with -g exhausted the runner disk);
+# - rust-cache saved even on failure, so a broken build never forces a full DuckDB rebuild;
+# - docs/spec-only pushes skip CI; superseded runs on the same ref are cancelled.
+
 on:
   push:
     branches: [main]
+    paths-ignore: ["docs/**", "specs/**", "**/*.md", ".github/workflows/pages.yml"]
   pull_request:
-  schedule:
-    - cron: "0 0 * * *" # daily at 00:00 UTC
+    paths-ignore: ["docs/**", "specs/**", "**/*.md", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_NET_RETRY: "10"
   RUST_TOOLCHAIN: "1.99.0" # pinned MSRV; keep in sync with rust-toolchain.toml
 
 jobs:
-  ci:
-    name: ci (check, clippy, test, deny, check_deps, progress)
+  guards:
+    name: guards (deny, check_deps, catalog, dashboard)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Install Tauri 2 Linux system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev \
-            libayatana-appindicator3-dev libxdo-dev libssl-dev
+      - uses: actions/checkout@v4
 
       - name: Install pinned MSRV toolchain
-        run: |
-          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component clippy,rustfmt
-          rustup show active-toolchain
-          rustc --version
-          cargo --version
+        run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
 
-      - name: Install cargo-deny
+      - name: Install cargo-deny (prebuilt)
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-deny
 
-      - name: Rust cache
-        uses: Swatinem/rust-cache@v2
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-
-      - name: check
-        run: cargo check --workspace --all-targets --locked
-
-      - name: clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
-
-      - name: test
-        run: cargo test --workspace --locked
 
       - name: deny
         run: cargo deny check
@@ -77,3 +63,57 @@ jobs:
           python3 tools/sentinel_progress.py --local
           python3 -c "import json; d=json.load(open('docs/progress.json')); assert d['summary']['functions_total']==82; assert sum(x['total'] for x in d['domains'])==82; assert [x['total'] for x in d['domains']]==[12,18,10,14,10,10,8]; print('CATALOG_OK', d['summary']['functions_total'])"
           python3 -c "html=open('docs/progress.html',encoding='utf-8').read(); assert 'cdn.' not in html.lower() and '<script src=' not in html.lower() and '<link rel=\"stylesheet\" href=\"http' not in html.lower(); assert len(html.encode('utf-8')) < 250*1024; print('HTML_SELF_CONTAINED_OK', len(html))"
+
+  rust:
+    name: rust (clippy, test)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL || true
+          df -h /
+
+      - uses: actions/checkout@v4
+
+      - name: Install Tauri 2 Linux system dependencies (cached)
+        uses: awalsh128/cache-apt-pkgs-action@v1
+        with:
+          packages: libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev libxdo-dev libssl-dev
+          version: "1.0"
+
+      - name: Install pinned MSRV toolchain
+        run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component clippy
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: sentinel-ci
+          cache-on-failure: true
+
+      - name: clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: test
+        run: cargo test --workspace --locked
+
+  desktop:
+    name: desktop (typecheck, vitest, build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npx vitest run
+      - run: npm run build

@@ -1,0 +1,835 @@
+//! Transport abstraction: the production `reqwest` (rustls + ring, native roots,
+//! HTTP/2, gzip) client and a deterministic in-memory transport for offline tests.
+
+use std::collections::VecDeque;
+use std::fmt;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use jiff::Timestamp;
+use reqwest::header::HeaderValue;
+use reqwest::Url;
+
+use super::secret::{SecretString, REDACTED};
+use crate::error::ProviderError;
+use crate::official::clock::{system_clock, Clock};
+use crate::rate_limit::MAX_RETRY_AFTER;
+
+/// Boxed `Send` future (object-safe async).
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// Credential injection mode. Values are [`SecretString`]s and never logged.
+#[derive(Clone, Default)]
+pub enum Auth {
+    /// No credential.
+    #[default]
+    None,
+    /// `Authorization: Bearer <secret>`.
+    Bearer(SecretString),
+    /// A named header carrying the secret.
+    Header {
+        /// Header name.
+        name: &'static str,
+        /// Header value.
+        value: SecretString,
+    },
+    /// A query parameter carrying the secret (e.g. FRED `api_key`).
+    Query {
+        /// Parameter name.
+        name: &'static str,
+        /// Parameter value.
+        value: SecretString,
+    },
+}
+
+impl fmt::Debug for Auth {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::None => f.write_str("None"),
+            _ => f.write_str(REDACTED),
+        }
+    }
+}
+
+/// Per-request quota hook (e.g. Brapi's monthly allowance). The gateway calls
+/// [`RequestBudget::charge`] before **every** transport dispatch, retries included.
+pub trait RequestBudget: Send + Sync {
+    /// Charges one outbound attempt; `Err` blocks the dispatch.
+    fn charge(&self) -> Result<(), ProviderError>;
+}
+
+/// One outbound GET. `url` and `query` must contain no secrets; credentials go in `auth`.
+#[derive(Clone)]
+pub struct GatewayRequest {
+    /// Provider id (log field).
+    pub provider: &'static str,
+    /// Endpoint URL without query string.
+    pub url: Url,
+    /// Non-secret query parameters.
+    pub query: Vec<(String, String)>,
+    /// Credential, injected only inside the transport.
+    pub auth: Auth,
+    /// Rate-limiter cost of this call.
+    pub cost: u32,
+    /// Pre-validated non-secret `User-Agent` override. Crate-private so it can only be
+    /// set through [`GatewayRequest::with_user_agent`] / `HttpGateway::with_user_agent`
+    /// (which validate it); read it with [`GatewayRequest::user_agent`].
+    pub(crate) user_agent: Option<UserAgent>,
+    /// Optional quota charged on every attempt.
+    pub budget: Option<Arc<dyn RequestBudget>>,
+}
+
+/// Maximum accepted `User-Agent` length.
+pub const MAX_USER_AGENT_LEN: usize = 256;
+
+/// Validates a non-auth `User-Agent` override (e.g. the SEC EDGAR contact header).
+///
+/// The **original** input is validated before anything is trimmed: it is rejected
+/// when empty, longer than [`MAX_USER_AGENT_LEN`] bytes, or when it contains any
+/// control character (including `\t`, `\r`, `\n`, DEL) or any non-ASCII byte (header
+/// injection, Unicode whitespace). Only then are leading/trailing ASCII spaces
+/// trimmed; an all-space value is rejected. The value is **not** a secret and is
+/// logged as-is, so credentials must never be placed in it. Error messages never echo
+/// the input.
+pub fn validate_user_agent(ua: &str) -> Result<String, ProviderError> {
+    if ua.is_empty() {
+        return Err(ProviderError::InvalidConfig("user agent is empty".into()));
+    }
+    if ua.len() > MAX_USER_AGENT_LEN {
+        return Err(ProviderError::InvalidConfig(format!(
+            "user agent longer than {MAX_USER_AGENT_LEN} bytes"
+        )));
+    }
+    if let Some(bad) = ua.bytes().find(|b| !(0x20..=0x7e).contains(b)) {
+        let what = if bad.is_ascii() {
+            "a control character"
+        } else {
+            "a non-ASCII byte"
+        };
+        return Err(ProviderError::InvalidConfig(format!(
+            "user agent contains {what}"
+        )));
+    }
+    let trimmed = ua.trim_matches(' ');
+    if trimmed.is_empty() {
+        return Err(ProviderError::InvalidConfig("user agent is blank".into()));
+    }
+    Ok(trimmed.to_owned())
+}
+
+/// A `User-Agent` value that passed [`validate_user_agent`]. Only this crate can build
+/// one, so the override cannot bypass validation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct UserAgent {
+    text: String,
+    header: HeaderValue,
+}
+
+impl UserAgent {
+    pub(crate) fn parse(ua: &str) -> Result<Self, ProviderError> {
+        let text = validate_user_agent(ua)?;
+        let header = HeaderValue::from_str(&text)
+            .map_err(|_| ProviderError::InvalidConfig("user agent is not a valid header".into()))?;
+        Ok(Self { text, header })
+    }
+
+    pub(crate) fn as_str(&self) -> &str {
+        &self.text
+    }
+
+    fn header(&self) -> &HeaderValue {
+        &self.header
+    }
+}
+
+/// `scheme://host[:port]/path`, never the query string.
+fn loggable(url: &Url) -> String {
+    let port = url.port().map_or(String::new(), |p| format!(":{p}"));
+    format!(
+        "{}://{}{}{}",
+        url.scheme(),
+        url.host_str().unwrap_or("?"),
+        port,
+        url.path()
+    )
+}
+
+impl GatewayRequest {
+    /// New request with cost 1 and no credential.
+    pub fn new(provider: &'static str, url: &str) -> Result<Self, ProviderError> {
+        let url = Url::parse(url)
+            .map_err(|e| ProviderError::Unsupported(format!("invalid url: {e}")))?;
+        Ok(Self {
+            provider,
+            url,
+            query: Vec::new(),
+            auth: Auth::None,
+            cost: 1,
+            user_agent: None,
+            budget: None,
+        })
+    }
+
+    /// Adds a non-secret query parameter.
+    #[must_use]
+    pub fn with_query(mut self, key: &str, value: impl Into<String>) -> Self {
+        self.query.push((key.to_owned(), value.into()));
+        self
+    }
+
+    /// Sets the credential.
+    #[must_use]
+    pub fn with_auth(mut self, auth: Auth) -> Self {
+        self.auth = auth;
+        self
+    }
+
+    /// Attaches a quota charged before every attempt (retries included).
+    #[must_use]
+    pub fn with_budget(mut self, budget: Arc<dyn RequestBudget>) -> Self {
+        self.budget = Some(budget);
+        self
+    }
+
+    /// Sets the limiter cost.
+    #[must_use]
+    pub fn with_cost(mut self, cost: u32) -> Self {
+        self.cost = cost;
+        self
+    }
+
+    /// Per-request `User-Agent` override, validated by [`validate_user_agent`].
+    ///
+    /// This (and `HttpGateway::with_user_agent`) is the only way to set the override:
+    /// the field is crate-private, so validation cannot be bypassed.
+    ///
+    /// ```compile_fail
+    /// use sentinel_providers::http::GatewayRequest;
+    /// let mut req = GatewayRequest::new("sec", "https://example.invalid/x").unwrap();
+    /// req.user_agent = None; // error: field `user_agent` is private
+    /// ```
+    pub fn with_user_agent(mut self, user_agent: &str) -> Result<Self, ProviderError> {
+        self.user_agent = Some(UserAgent::parse(user_agent)?);
+        Ok(self)
+    }
+
+    /// The validated `User-Agent` override, if any.
+    #[must_use]
+    pub fn user_agent(&self) -> Option<&str> {
+        self.user_agent.as_ref().map(UserAgent::as_str)
+    }
+
+    /// `scheme://host[:port]/path` only: safe to log (never the query string).
+    #[must_use]
+    pub fn loggable_url(&self) -> String {
+        loggable(&self.url)
+    }
+
+    /// Host only (used in errors).
+    #[must_use]
+    pub fn host(&self) -> String {
+        self.url.host_str().unwrap_or("?").to_owned()
+    }
+
+    /// Final URL including the query (and a query credential). **Contains secrets
+    /// when `auth` is [`Auth::Query`]: transport use only, never log it.**
+    #[must_use]
+    pub fn resolved_url(&self) -> Url {
+        let mut url = self.url.clone();
+        if !self.query.is_empty() || matches!(self.auth, Auth::Query { .. }) {
+            let mut pairs = url.query_pairs_mut();
+            for (k, v) in &self.query {
+                pairs.append_pair(k, v);
+            }
+            if let Auth::Query { name, value } = &self.auth {
+                pairs.append_pair(name, value.expose());
+            }
+        }
+        url
+    }
+}
+
+impl fmt::Debug for GatewayRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GatewayRequest")
+            .field("provider", &self.provider)
+            .field("url", &self.loggable_url())
+            .field("auth", &self.auth)
+            .field("cost", &self.cost)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Buffered response.
+#[derive(Debug, Clone)]
+pub struct RawResponse {
+    /// HTTP status.
+    pub status: u16,
+    /// Parsed `Retry-After` delay (delta-seconds or HTTP-date, see [`parse_retry_after`]).
+    pub retry_after: Option<Duration>,
+    /// Decompressed body.
+    pub body: Vec<u8>,
+}
+
+impl RawResponse {
+    /// Convenience constructor for a `200` response.
+    #[must_use]
+    pub fn ok(body: impl Into<Vec<u8>>) -> Self {
+        Self {
+            status: 200,
+            retry_after: None,
+            body: body.into(),
+        }
+    }
+}
+
+/// Status line and headers of a response, known before its body is read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResponseHead {
+    /// HTTP status.
+    pub status: u16,
+    /// Parsed `Retry-After` delay, if any.
+    pub retry_after: Option<Duration>,
+}
+
+/// Callback receiving the [`ResponseHead`] as soon as it arrives.
+pub type HeadObserver<'a> = &'a (dyn Fn(&ResponseHead) + Send + Sync);
+
+/// One network round trip.
+pub trait HttpTransport: Send + Sync {
+    /// Executes the request (no rate limiting, retries or logging here).
+    fn execute<'a>(
+        &'a self,
+        req: &'a GatewayRequest,
+    ) -> BoxFuture<'a, Result<RawResponse, ProviderError>>;
+
+    /// Like [`HttpTransport::execute`], but reports the [`ResponseHead`] to `on_head`
+    /// as soon as the status and headers arrive, **before** the body is read, so a
+    /// failed body can never hide an HTTP 429 from the limiter. The default reports it
+    /// after `execute` (correct for buffered transports); streaming transports
+    /// override it.
+    fn execute_observed<'a>(
+        &'a self,
+        req: &'a GatewayRequest,
+        on_head: HeadObserver<'a>,
+    ) -> BoxFuture<'a, Result<RawResponse, ProviderError>> {
+        let call = self.execute(req);
+        Box::pin(async move {
+            let resp = call.await?;
+            on_head(&ResponseHead {
+                status: resp.status,
+                retry_after: resp.retry_after,
+            });
+            Ok(resp)
+        })
+    }
+}
+
+/// Parses a `Retry-After` value (RFC 9110 section 10.2.3) into a delay measured from `now`.
+///
+/// * `delay-seconds` (`1*DIGIT`): that many seconds.
+/// * `HTTP-date` in all three RFC 9110 section 5.6.7 forms: IMF-fixdate
+///   (`Sun, 06 Nov 1994 08:49:37 GMT`), obsolete RFC 850 (`Sunday, 06-Nov-94 08:49:37
+///   GMT`, two-digit years resolved with the 50-year rule) and asctime
+///   (`Sun Nov  6 08:49:37 1994`). A date in the past yields `Duration::ZERO`.
+///
+/// Results are bounded by [`MAX_RETRY_AFTER`]; anything else yields `None`.
+#[must_use]
+pub fn parse_retry_after(value: &str, now: Timestamp) -> Option<Duration> {
+    let v = value.trim_matches(|c| c == ' ' || c == '\t');
+    if v.is_empty() {
+        return None;
+    }
+    if v.bytes().all(|b| b.is_ascii_digit()) {
+        let secs = v.parse::<u64>().unwrap_or(u64::MAX);
+        return Some(Duration::from_secs(secs).min(MAX_RETRY_AFTER));
+    }
+    let at = parse_http_date(v, now)?;
+    let delta = at.duration_since(now);
+    if delta.is_negative() {
+        return Some(Duration::ZERO);
+    }
+    Duration::try_from(delta)
+        .ok()
+        .map(|d| d.min(MAX_RETRY_AFTER))
+}
+
+fn parse_http_date(v: &str, now: Timestamp) -> Option<Timestamp> {
+    use jiff::fmt::strtime;
+    let utc = jiff::tz::Offset::UTC;
+    if let Ok(tm) = strtime::parse("%a, %d %b %Y %H:%M:%S GMT", v) {
+        return utc.to_timestamp(tm.to_datetime().ok()?).ok();
+    }
+    if let Ok(tm) = strtime::parse("%a %b %e %H:%M:%S %Y", v) {
+        return utc.to_timestamp(tm.to_datetime().ok()?).ok();
+    }
+    // Obsolete RFC 850: two-digit year. RFC 9110: a year that appears to be more than
+    // 50 years in the future is the most recent past year with the same last two digits.
+    let mut tm = strtime::parse("%A, %d-%b-%y %H:%M:%S GMT", v).ok()?;
+    let yy = tm.year()?.rem_euclid(100);
+    let this_year = utc.to_datetime(now).year();
+    let mut year = this_year - this_year.rem_euclid(100) + yy;
+    if year > this_year + 50 {
+        year -= 100;
+    }
+    tm.set_year(Some(year)).ok()?;
+    utc.to_timestamp(tm.to_datetime().ok()?).ok()
+}
+
+/// Production transport: one shared `reqwest::Client` (HTTP/2, gzip, rustls).
+#[derive(Debug, Clone)]
+pub struct ReqwestTransport {
+    client: reqwest::Client,
+    /// Wall clock used to turn an HTTP-date `Retry-After` into a delay.
+    clock: Arc<dyn Clock>,
+}
+
+/// Shared client configuration of the production transport.
+fn client_builder(timeout: Duration) -> reqwest::ClientBuilder {
+    reqwest::Client::builder()
+        .use_rustls_tls()
+        // S5: a redirect would re-send the request (and, via `Referer`, the
+        // credential-bearing URL) to another origin, bypassing the limiter.
+        .redirect(reqwest::redirect::Policy::none())
+        .referer(false)
+        // Sections 4.2 / 4.5: reqwest 0.12.28 retries HTTP/2 protocol NACKs
+        // (REFUSED_STREAM, graceful GOAWAY) by default, re-sending the request on the
+        // wire without a limiter permit or a budget charge. Every retry must go through
+        // the gateway, so client-internal retries are disabled.
+        .retry(reqwest::retry::never())
+        .gzip(true)
+        .timeout(timeout)
+        .connect_timeout(Duration::from_secs(10))
+        .user_agent(concat!("sentinel-providers/", env!("CARGO_PKG_VERSION")))
+}
+
+impl ReqwestTransport {
+    /// Builds the shared client.
+    pub fn new(timeout: Duration) -> Result<Self, ProviderError> {
+        Self::from_builder(client_builder(timeout))
+    }
+
+    fn from_builder(builder: reqwest::ClientBuilder) -> Result<Self, ProviderError> {
+        let client = builder
+            .build()
+            .map_err(|e| ProviderError::Transport(e.without_url().to_string()))?;
+        Ok(Self {
+            client,
+            clock: system_clock(),
+        })
+    }
+
+    /// Replaces the wall clock used to compute HTTP-date `Retry-After` delays.
+    #[must_use]
+    pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
+        self.clock = clock;
+        self
+    }
+}
+
+fn ignore_head(_: &ResponseHead) {}
+
+impl HttpTransport for ReqwestTransport {
+    fn execute<'a>(
+        &'a self,
+        req: &'a GatewayRequest,
+    ) -> BoxFuture<'a, Result<RawResponse, ProviderError>> {
+        self.execute_observed(req, &ignore_head)
+    }
+
+    fn execute_observed<'a>(
+        &'a self,
+        req: &'a GatewayRequest,
+        on_head: HeadObserver<'a>,
+    ) -> BoxFuture<'a, Result<RawResponse, ProviderError>> {
+        Box::pin(async move {
+            let mut builder = self.client.get(req.resolved_url());
+            if let Some(ua) = &req.user_agent {
+                builder = builder.header(reqwest::header::USER_AGENT, ua.header().clone());
+            }
+            match &req.auth {
+                Auth::Bearer(secret) => {
+                    builder = builder.bearer_auth(secret.expose());
+                }
+                Auth::Header { name, value } => {
+                    let mut hv = reqwest::header::HeaderValue::from_str(value.expose())
+                        .map_err(|_| ProviderError::Transport("invalid credential header".into()))?;
+                    hv.set_sensitive(true);
+                    builder = builder.header(*name, hv);
+                }
+                Auth::Query { .. } | Auth::None => {}
+            }
+            let resp = NoDiagnostics(Box::pin(builder.send()))
+                .await
+                .map_err(|e| ProviderError::Transport(e.without_url().to_string()))?;
+            let head = ResponseHead {
+                status: resp.status().as_u16(),
+                retry_after: resp
+                    .headers()
+                    .get(reqwest::header::RETRY_AFTER)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|s| parse_retry_after(s, self.clock.now())),
+            };
+            // Report status + headers BEFORE reading the body: a truncated or failed
+            // 429 body can never skip the limiter block.
+            on_head(&head);
+            let body = NoDiagnostics(Box::pin(resp.bytes()))
+                .await
+                .map_err(|e| ProviderError::Transport(e.without_url().to_string()))?
+                .to_vec();
+            Ok(RawResponse {
+                status: head.status,
+                retry_after: head.retry_after,
+                body,
+            })
+        })
+    }
+}
+
+/// Polls the wrapped future with `tracing` disabled, so client-side transport
+/// diagnostics (which may embed the credential-bearing URL) are never emitted from
+/// our task. Residual: hyper/h2 connection tasks run on their own; composition roots
+/// should also apply [`TRANSPORT_LOG_DIRECTIVES`].
+struct NoDiagnostics<F>(Pin<Box<F>>);
+
+impl<F: Future> Future for NoDiagnostics<F> {
+    type Output = F::Output;
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<F::Output> {
+        let none = tracing::Dispatch::none();
+        tracing::dispatcher::with_default(&none, || self.0.as_mut().poll(cx))
+    }
+}
+
+/// `tracing` filter directives that silence third-party transport crates whose
+/// trace output can include request targets (Rule S5). Apply in the composition root.
+pub const TRANSPORT_LOG_DIRECTIVES: &str =
+    "h2=off,hyper=off,hyper_util=off,reqwest=off,rustls=off,tokio_rustls=off";
+
+/// What a [`ScriptedTransport`] saw.
+#[derive(Clone)]
+pub struct RecordedRequest {
+    /// Resolved URL **including** any query credential (test inspection only).
+    /// Never printed by `Debug`.
+    pub url: Url,
+    /// Credential that was supplied.
+    pub auth: Auth,
+    /// `User-Agent` override carried by the request, if any.
+    pub user_agent: Option<String>,
+    /// Virtual/real time at which the request was dispatched.
+    pub at: tokio::time::Instant,
+}
+
+impl fmt::Debug for RecordedRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RecordedRequest")
+            .field("url", &loggable(&self.url))
+            .field("auth", &self.auth)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Deterministic in-memory transport: pops scripted responses in order and records
+/// every request. Used by the offline contract tests (zero network).
+#[derive(Default, Clone)]
+pub struct ScriptedTransport {
+    script: Arc<Mutex<VecDeque<Result<RawResponse, String>>>>,
+    seen: Arc<Mutex<Vec<RecordedRequest>>>,
+}
+
+impl ScriptedTransport {
+    /// Empty script.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Queues a response.
+    pub fn push(&self, resp: RawResponse) {
+        self.script
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push_back(Ok(resp));
+    }
+
+    /// Queues a transport failure.
+    pub fn push_error(&self, message: &str) {
+        self.script
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push_back(Err(message.to_owned()));
+    }
+
+    /// Requests received so far.
+    #[must_use]
+    pub fn requests(&self) -> Vec<RecordedRequest> {
+        self.seen
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+impl fmt::Debug for ScriptedTransport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
+        f.debug_struct("ScriptedTransport")
+            .field("requests", &*seen)
+            .finish_non_exhaustive()
+    }
+}
+
+impl HttpTransport for ScriptedTransport {
+    fn execute<'a>(
+        &'a self,
+        req: &'a GatewayRequest,
+    ) -> BoxFuture<'a, Result<RawResponse, ProviderError>> {
+        let recorded = RecordedRequest {
+            url: req.resolved_url(),
+            auth: req.auth.clone(),
+            user_agent: req.user_agent().map(str::to_owned),
+            at: tokio::time::Instant::now(),
+        };
+        let next = {
+            self.seen
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(recorded);
+            self.script
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .pop_front()
+        };
+        Box::pin(async move {
+            match next {
+                Some(Ok(resp)) => Ok(resp),
+                Some(Err(msg)) => Err(ProviderError::Transport(msg)),
+                None => Err(ProviderError::Transport("scripted transport exhausted".into())),
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    use super::*;
+    use crate::http::HttpGateway;
+    use crate::rate_limit::RateLimiter;
+
+    fn rejected(ua: &str) -> bool {
+        matches!(
+            validate_user_agent(ua),
+            Err(ProviderError::InvalidConfig(_))
+        )
+    }
+
+    #[test]
+    fn user_agent_rejects_an_empty_value() {
+        assert!(rejected(""));
+    }
+
+    #[test]
+    fn user_agent_rejects_a_leading_tab_before_trimming() {
+        assert!(rejected("\tSentinel ops@example.org"));
+    }
+
+    #[test]
+    fn user_agent_rejects_a_trailing_crlf_before_trimming() {
+        assert!(rejected("Sentinel ops@example.org\r\n"));
+        assert!(rejected("Sentinel\r\nX-Evil: 1"));
+        assert!(rejected("Sentinel ops@example.org\n"));
+    }
+
+    #[test]
+    fn user_agent_rejects_leading_non_ascii_whitespace() {
+        assert!(rejected("\u{a0}Sentinel ops@example.org"), "NO-BREAK SPACE");
+        assert!(rejected("\u{2003}Sentinel ops@example.org"), "EM SPACE");
+        assert!(rejected("Sentinel caf\u{e9}"));
+    }
+
+    #[test]
+    fn user_agent_rejects_257_bytes_even_if_trimming_would_shorten_it() {
+        let padded = format!(" {}", "a".repeat(256));
+        assert_eq!(padded.len(), 257);
+        assert!(rejected(&padded));
+        assert!(rejected(&"a".repeat(257)));
+        assert!(!rejected(&"a".repeat(256)), "exactly 256 bytes is allowed");
+    }
+
+    #[test]
+    fn user_agent_rejects_other_control_bytes_and_blank_values() {
+        for bad in ["Sentinel\u{0}", "Sentinel\u{7f}", "\u{1b}[31m", "   "] {
+            assert!(rejected(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn user_agent_trims_only_ascii_spaces_after_validation() {
+        assert_eq!(
+            validate_user_agent("  Sentinel ops@example.org  ").unwrap(),
+            "Sentinel ops@example.org"
+        );
+        let req = GatewayRequest::new("sec", "https://example.invalid/x")
+            .unwrap()
+            .with_user_agent(" Sentinel ops@example.org")
+            .unwrap();
+        assert_eq!(req.user_agent(), Some("Sentinel ops@example.org"));
+        assert!(GatewayRequest::new("sec", "https://example.invalid/x")
+            .unwrap()
+            .with_user_agent("\tSentinel")
+            .is_err());
+    }
+
+    fn at(s: &str) -> Timestamp {
+        s.parse().unwrap()
+    }
+
+    #[test]
+    fn retry_after_accepts_delay_seconds() {
+        let now = at("2026-12-07T12:00:00Z");
+        assert_eq!(
+            parse_retry_after("120", now),
+            Some(Duration::from_secs(120))
+        );
+        assert_eq!(parse_retry_after(" 0 ", now), Some(Duration::ZERO));
+        assert_eq!(
+            parse_retry_after("99999999999999999999999", now),
+            Some(MAX_RETRY_AFTER),
+            "absurd values saturate instead of overflowing"
+        );
+        for bad in ["", "-5", "1.5", "soon", "12 s"] {
+            assert_eq!(parse_retry_after(bad, now), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn retry_after_accepts_every_http_date_form_against_the_clock() {
+        let now = at("2026-12-07T12:00:00Z"); // a Monday
+        let two_min = Some(Duration::from_secs(120));
+        // IMF-fixdate.
+        assert_eq!(
+            parse_retry_after("Mon, 07 Dec 2026 12:02:00 GMT", now),
+            two_min
+        );
+        // Obsolete RFC 850 (two-digit year).
+        assert_eq!(
+            parse_retry_after("Monday, 07-Dec-26 12:02:00 GMT", now),
+            two_min
+        );
+        // asctime (space-padded day).
+        assert_eq!(parse_retry_after("Mon Dec  7 12:02:00 2026", now), two_min);
+        // In the past: no wait beyond the limiter's own backoff.
+        assert_eq!(
+            parse_retry_after("Mon, 07 Dec 2026 11:00:00 GMT", now),
+            Some(Duration::ZERO)
+        );
+        assert_eq!(
+            parse_retry_after("Sunday, 06-Nov-94 08:49:37 GMT", now),
+            Some(Duration::ZERO),
+            "94 is 1994, not 2094 (50-year rule)"
+        );
+        // Wrong weekday or zone: not an HTTP-date.
+        assert_eq!(
+            parse_retry_after("Tue, 07 Dec 2026 12:02:00 GMT", now),
+            None
+        );
+        assert_eq!(
+            parse_retry_after("Mon, 07 Dec 2026 12:02:00 +0000", now),
+            None
+        );
+    }
+
+    #[derive(Default)]
+    struct CountingBudget(AtomicU32);
+
+    impl RequestBudget for CountingBudget {
+        fn charge(&self) -> Result<(), ProviderError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    /// h2c loopback server: on every connection the first stream is refused with
+    /// `REFUSED_STREAM`, later streams get `200`. Counts every stream (wire request).
+    async fn refusing_h2_server() -> (std::net::SocketAddr, Arc<AtomicU32>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let streams = Arc::new(AtomicU32::new(0));
+        let seen = Arc::clone(&streams);
+        tokio::spawn(async move {
+            while let Ok((sock, _)) = listener.accept().await {
+                let seen = Arc::clone(&seen);
+                tokio::spawn(async move {
+                    let Ok(mut conn) = h2::server::handshake(sock).await else {
+                        return;
+                    };
+                    let mut on_this_connection = 0u32;
+                    while let Some(Ok((_req, mut respond))) = conn.accept().await {
+                        seen.fetch_add(1, Ordering::SeqCst);
+                        if on_this_connection == 0 {
+                            respond.send_reset(h2::Reason::REFUSED_STREAM);
+                        } else {
+                            let _ = respond.send_response(http::Response::new(()), true);
+                        }
+                        on_this_connection += 1;
+                    }
+                });
+            }
+        });
+        (addr, streams)
+    }
+
+    #[tokio::test]
+    async fn refused_stream_is_never_retried_inside_the_client() {
+        let (addr, streams) = refusing_h2_server().await;
+        let url = format!("http://{addr}/obs");
+
+        // Control: reqwest's default policy silently re-sends a refused stream, i.e.
+        // two wire requests for one call (the reviewer's probe).
+        let default_client = reqwest::Client::builder()
+            .http2_prior_knowledge()
+            .build()
+            .unwrap();
+        assert_eq!(default_client.get(&url).send().await.unwrap().status(), 200);
+        assert_eq!(
+            streams.swap(0, Ordering::SeqCst),
+            2,
+            "control must reproduce the hidden retry"
+        );
+
+        // Production configuration (h2c only to avoid test certificates).
+        let transport = ReqwestTransport::from_builder(
+            client_builder(Duration::from_secs(5)).http2_prior_knowledge(),
+        )
+        .unwrap();
+        let budget = Arc::new(CountingBudget::default());
+        let gw = HttpGateway::with_transport(
+            Arc::new(transport),
+            RateLimiter::token_bucket(10, 10.0).unwrap(),
+        )
+        .with_max_retries(0);
+        let req = GatewayRequest::new("loopback", &url)
+            .unwrap()
+            .with_budget(Arc::clone(&budget) as Arc<dyn RequestBudget>);
+
+        // One gateway call, one budget charge, exactly one wire request.
+        let err = gw.get(&req).await.unwrap_err();
+        assert!(matches!(err, ProviderError::Transport(_)), "{err:?}");
+        assert_eq!(budget.0.load(Ordering::SeqCst), 1);
+        assert_eq!(streams.load(Ordering::SeqCst), 1, "no hidden client retry");
+
+        // Re-issuing goes through the gateway again: second charge, second wire request.
+        assert_eq!(gw.get(&req).await.unwrap().status, 200);
+        assert_eq!(budget.0.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            streams.load(Ordering::SeqCst),
+            2,
+            "one wire request per budget charge"
+        );
+    }
+}

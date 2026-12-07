@@ -5,10 +5,48 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+build = "build.rs"
 
 # Rule S1: depends ONLY on `sentinel-core`; never on storage, bquant or tauri.
 [dependencies]
 sentinel-core.workspace = true
+serde.workspace = true
+tokio = { version = "1.54", features = ["rt", "macros", "time", "sync"] }
+# SPEC-0004 A1 (deviation: reqwest 0.12, see handoff): ring provider + native roots; no aws-lc-rs / webpki-roots / webpki-root-certs.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "http2", "gzip"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+sonic-rs = "0.5"
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake", "rustls-tls-native-roots"] }
+ed25519-dalek = "3"
+rsa = "0.10"
+sha2 = "0.11"
+base64 = "0.23"
+zstd = "0.14"
+arrow = { version = "60.2.0", default-features = false }
+parquet = { version = "60.2.0", default-features = false, features = ["arrow", "zstd"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
+csv = "1.4"
+encoding_rs = "0.8"
+toml = "1.2.3"
+jiff = { version = "1.1", default-features = false, features = ["std", "tzdb-bundle-always"] }
+futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
+tracing = "0.1"
+thiserror = "2.0.21"
+rand = "0.10"
+zeroize = "1.9"
+
+[dev-dependencies]
+criterion = "0.8.2"
+tokio = { version = "1.54", features = ["rt", "macros", "time", "sync", "test-util", "net", "io-util"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
+# HTTP/2 loopback server for the "no client-internal retries" test (both crates are
+# already in the graph through reqwest -> hyper -> h2).
+h2 = "0.4"
+http = "1"
+
+[[bench]]
+name = "providers_bench"
+harness = false
 
 [lints]
 workspace = true

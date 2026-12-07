@@ -1,0 +1,57 @@
+{
+  "results": [
+    {
+      "symbol": "PETR4",
+      "currency": "BRL",
+      "historicalDataPrice": [],
+      "dividendsData": {
+        "cashDividends": [
+          {
+            "assetIssued": "BRPETRACNPR6",
+            "paymentDate": "2026-10-30T00:00:00.000Z",
+            "rate": 0.3,
+            "relatedTo": "vendor exDate, no lastDatePrior",
+            "approvedOn": "2026-09-01T00:00:00.000Z",
+            "isinCode": "BRPETRACNPR6",
+            "label": "DIVIDENDO",
+            "exDate": "2026-09-22T00:00:00.000Z",
+            "remarks": ""
+          },
+          {
+            "assetIssued": "BRPETRACNPR6",
+            "rate": 0.2,
+            "relatedTo": "vendor exDividendDate, no lastDatePrior",
+            "approvedOn": "2026-09-01T00:00:00.000Z",
+            "isinCode": "BRPETRACNPR6",
+            "label": "JRS CAP PROPRIO",
+            "exDividendDate": "2026-10-05T00:00:00.000Z",
+            "remarks": ""
+          },
+          {
+            "assetIssued": "BRPETRACNPR6",
+            "rate": 0.7,
+            "relatedTo": "neither exDate nor lastDatePrior",
+            "approvedOn": "2026-09-01T00:00:00.000Z",
+            "isinCode": "BRPETRACNPR6",
+            "label": "DIVIDENDO",
+            "remarks": "undatable"
+          }
+        ],
+        "stockDividends": [
+          {
+            "assetIssued": "BRPETRACNPR6",
+            "factor": 3.0,
+            "approvedOn": "2026-03-02T00:00:00.000Z",
+            "isinCode": "BRPETRACNPR6",
+            "label": "DESDOBRAMENTO",
+            "exDate": "2026-03-20T00:00:00.000Z",
+            "remarks": "vendor exDate, no lastDatePrior"
+          }
+        ],
+        "subscriptions": []
+      }
+    }
+  ],
+  "requestedAt": "2026-12-07T12:00:00.000Z",
+  "took": "9ms"
+}
