@@ -273,7 +273,7 @@ def history_chart(points: list[dict[str, Any]]) -> str:
 # --------------------------------------------------------------------------- #
 
 
-def sparkline(values: list[float], label: str, width: int = 220, height: int = 40) -> str:
+def sparkline(values: list[float], label: str, width: int = 640, height: int = 56) -> str:
     if len(values) < 2:
         return f'<span class="muted sm">{esc(label)}: not enough runs</span>'
     lo, hi = min(values), max(values)
@@ -286,7 +286,12 @@ def sparkline(values: list[float], label: str, width: int = 220, height: int = 4
     path = " ".join(f"{x:.1f},{y:.1f}" for x, y in pts)
     x, y = pts[-1]
     return (
-        f'<svg class="spark" viewBox="0 0 {width} {height}" width="{width}" height="{height}" role="img">'
+        f'<svg class="spark chart" viewBox="0 0 {width} {height}" role="img">'
         f'<title>{esc(label)}</title><polyline fill="none" stroke="var(--accent)" stroke-width="1.25" points="{path}"/>'
         f'<circle class="glow" cx="{x:.1f}" cy="{y:.1f}" r="2.5" fill="var(--accent)"/></svg>'
+        + _details(
+            f"Data table · {len(values)} durations, oldest first",
+            ("#", "Duration (s)"),
+            ((i + 1, int(v)) for i, v in enumerate(values)),
+        )
     )

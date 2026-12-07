@@ -486,7 +486,8 @@ def render_spec_board(p: dict[str, Any]) -> str:
     )
     dim = (
         f'{counts["merged"]} merged, {counts["in_review"] + counts["correction"]} in review, '
-        f'{counts["drafting"]} drafting, {counts["planned"]} planned.'
+        f'{counts["in_progress"]} in progress, {counts["drafting"]} drafting, {counts["planned"]} planned'
+        + (f', {counts["blocked"]} blocked.' if counts["blocked"] else ".")
     )
     return section("specs", f"{len(specs)} specifications.", dim, body)
 
