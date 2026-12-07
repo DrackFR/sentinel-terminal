@@ -1,0 +1,14 @@
+[package]
+name = "sentinel-core"
+description = "Sentinel canonical domain schemas, contracts and the 82-command catalog (zero internal deps, Rule S1)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Rule S1: `sentinel-core` imports zero internal workspace crates and zero
+# UI / HTTP / database dependencies.
+[dependencies]
+
+[lints]
+workspace = true

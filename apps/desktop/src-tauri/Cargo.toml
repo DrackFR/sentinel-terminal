@@ -1,0 +1,30 @@
+[package]
+name = "sentinel-desktop"
+description = "Sentinel Tauri 2 desktop shell (UI layer)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+name = "sentinel_desktop_lib"
+path = "src/lib.rs"
+
+[[bin]]
+name = "sentinel-desktop"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build.workspace = true
+
+# Rule S1: the UI layer may depend on core, storage and bquant only.
+# It NEVER depends on `sentinel-providers` or direct HTTP clients (reqwest, hyper, ureq).
+[dependencies]
+sentinel-core.workspace = true
+sentinel-storage.workspace = true
+sentinel-bquant.workspace = true
+serde.workspace = true
+tauri.workspace = true
+
+[lints]
+workspace = true

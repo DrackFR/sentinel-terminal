@@ -1,0 +1,5 @@
+# Pinned MSRV toolchain (Rule S6). Keep in sync with `workspace.package.rust-version`.
+[toolchain]
+channel = "1.99.0"
+components = ["clippy", "rustfmt"]
+profile = "minimal"

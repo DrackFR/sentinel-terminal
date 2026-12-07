@@ -1,0 +1,27 @@
+# Rust
+/target/
+**/target/
+
+# Tauri generated artifacts
+apps/desktop/src-tauri/gen/
+
+# Frontend
+node_modules/
+apps/desktop/dist/
+
+# Python
+__pycache__/
+*.py[cod]
+
+# Local secrets / BYOK material (Rule S5) — never commit
+.env
+.env.*
+*.vault
+*.sqlite
+*.db
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

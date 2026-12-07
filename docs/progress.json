@@ -1,0 +1,843 @@
+{
+  "generated_at_utc": "2026-12-07T17:57:08Z",
+  "git_sha": "ac86269",
+  "summary": {
+    "functions_implemented": 0,
+    "functions_backend_only": 0,
+    "functions_stub": 0,
+    "functions_blocked_by_key": 0,
+    "functions_planned": 82,
+    "functions_total": 82,
+    "providers_verified": 0,
+    "providers_total": 0,
+    "todo_sites_total": 0
+  },
+  "domains": [
+    {
+      "name": "Core & Navigation",
+      "id": "CoreNavigation",
+      "implemented": 0,
+      "backend_only": 0,
+      "stub": 0,
+      "blocked_by_key": 0,
+      "planned": 12,
+      "total": 12,
+      "commands": [
+        {
+          "code": "CMD",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "WS",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "HELP",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "SET",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "KEYS",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "CONNECT",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "ENT",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "SECF",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "AL",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "NOTE",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "CALC",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "CHANGE",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        }
+      ]
+    },
+    {
+      "name": "Equities & Fundamentals",
+      "id": "EquitiesFundamentals",
+      "implemented": 0,
+      "backend_only": 0,
+      "stub": 0,
+      "blocked_by_key": 0,
+      "planned": 18,
+      "total": 18,
+      "commands": [
+        {
+          "code": "DES",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "FA",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "EQS",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "ERN",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "EM",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "EE",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "EEG",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "CF",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "HDS",
+          "aliases": [
+            "OWN"
+          ],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "ANR",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "DVD",
+          "aliases": [
+            "DIV"
+          ],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "SI",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "SPLC",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "EVT",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "GICS",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "RA",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "STAT",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "KPI",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        }
+      ]
+    },
+    {
+      "name": "Charting & Quant Stats",
+      "id": "ChartingQuantStats",
+      "implemented": 0,
+      "backend_only": 0,
+      "stub": 0,
+      "blocked_by_key": 0,
+      "planned": 10,
+      "total": 10,
+      "commands": [
+        {
+          "code": "G",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "GIP",
+          "aliases": [
+            "GIP5"
+          ],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "GN",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "HMS",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "HP",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "BETA",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "HRH",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "GV",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "GR",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "GG",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        }
+      ]
+    },
+    {
+      "name": "Market Surveillance & Macro",
+      "id": "MarketSurveillanceMacro",
+      "implemented": 0,
+      "backend_only": 0,
+      "stub": 0,
+      "blocked_by_key": 0,
+      "planned": 14,
+      "total": 14,
+      "commands": [
+        {
+          "code": "QM",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "WL",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "FOCUS",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "MOST",
+          "aliases": [
+            "MOV"
+          ],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "IMAP",
+          "aliases": [
+            "HMAP"
+          ],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "WEI",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "WEIF",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "MKT",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "GC",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "WIRP",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "GTM",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "MECO",
+          "aliases": [
+            "ECO"
+          ],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "COT",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "MAP",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        }
+      ]
+    },
+    {
+      "name": "Derivatives, FX & Crypto/Perps",
+      "id": "DerivativesFxCryptoPerps",
+      "implemented": 0,
+      "backend_only": 0,
+      "stub": 0,
+      "blocked_by_key": 0,
+      "planned": 10,
+      "total": 10,
+      "commands": [
+        {
+          "code": "OMON",
+          "aliases": [
+            "VOMON"
+          ],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "OVD",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "OVME",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "DOM",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "TAS",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "FX",
+          "aliases": [
+            "FXIP",
+            "FXG"
+          ],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "GLCO",
+          "aliases": [
+            "CO"
+          ],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "FG",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "HYPE",
+          "aliases": [
+            "PERP"
+          ],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "ALLQ",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        }
+      ]
+    },
+    {
+      "name": "News, Events & Predictions",
+      "id": "NewsEventsPredictions",
+      "implemented": 0,
+      "backend_only": 0,
+      "stub": 0,
+      "blocked_by_key": 0,
+      "planned": 10,
+      "total": 10,
+      "commands": [
+        {
+          "code": "N",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "TOP",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "TREND",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "ECAL",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "TRAN",
+          "aliases": [
+            "CALL"
+          ],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "IPO",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "HALT",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "POLY",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "KALSHI",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "GEO",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        }
+      ]
+    },
+    {
+      "name": "BQuant & AI Cockpit",
+      "id": "BQuantAiCockpit",
+      "implemented": 0,
+      "backend_only": 0,
+      "stub": 0,
+      "blocked_by_key": 0,
+      "planned": 8,
+      "total": 8,
+      "commands": [
+        {
+          "code": "QNT",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "WIDGETS",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "NASK",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "MATRIX",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "KPI_EXT",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "MCP",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "PORT",
+          "aliases": [
+            "PRTU"
+          ],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        },
+        {
+          "code": "JRNL",
+          "aliases": [],
+          "status": "Planned",
+          "declared_status": null,
+          "source": null,
+          "has_integration_test": false
+        }
+      ]
+    }
+  ],
+  "providers": [],
+  "todo_sites_by_crate": [
+    {
+      "crate": "sentinel-core",
+      "count": 0,
+      "todo": 0,
+      "unimplemented": 0,
+      "fixme_perf": 0,
+      "ignored_tests": 0
+    },
+    {
+      "crate": "sentinel-storage",
+      "count": 0,
+      "todo": 0,
+      "unimplemented": 0,
+      "fixme_perf": 0,
+      "ignored_tests": 0
+    },
+    {
+      "crate": "sentinel-providers",
+      "count": 0,
+      "todo": 0,
+      "unimplemented": 0,
+      "fixme_perf": 0,
+      "ignored_tests": 0
+    },
+    {
+      "crate": "sentinel-bquant",
+      "count": 0,
+      "todo": 0,
+      "unimplemented": 0,
+      "fixme_perf": 0,
+      "ignored_tests": 0
+    },
+    {
+      "crate": "apps/desktop",
+      "count": 0,
+      "todo": 0,
+      "unimplemented": 0,
+      "fixme_perf": 0,
+      "ignored_tests": 0
+    }
+  ],
+  "performance_latest": {
+    "duckdb_p95_ms": 0.0,
+    "arrow_ipc_100k_ms": 0.0,
+    "ram_12_panels_mb": 0.0,
+    "webview_frame_p95_ms": 0.0,
+    "binary_size_mb": 0.0
+  },
+  "performance_source": null,
+  "open_prs": {
+    "total": 0,
+    "included": 0,
+    "excluded_conflict": 0,
+    "excluded_perf_regression": 0,
+    "excluded_ci_fail": 0,
+    "excluded_missing_spec": 0,
+    "by_agent": {}
+  },
+  "registry_anomalies": []
+}
