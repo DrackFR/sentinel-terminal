@@ -1,0 +1,491 @@
+/*
+ * Sentinel UI 2.0: base component primitives (prototype layer).
+ *
+ * Load order in every screen:  ../tokens.css  ->  ../base.css  ->  screen-local <style>.
+ * Rules (DESIGN.md §1-2): black ground, 1px hairlines, a single accent (#78aaff), muted up/down on
+ * data only, Inter (UI + data, tabular figures), Inter Tight 300 (figures), Unbounded (code chips
+ * only), 2px radius, no shadows except --glow, no gradients. Never a raw hex value here: tokens only.
+ *
+ * Index
+ *   0  Reset & helpers           8  Panel function tab row (22px) + panel tool row
+ *   1  Icons (CSS masks)         9  Tables (dense hairline)
+ *   2  App grid (screen frame)  10  Key/value lists, stats, eyebrows, statements
+ *   3  Titlebar (32px)          11  Chips, kbd, freshness badges, demo tag
+ *   4  Workspace tabs           12  Buttons
+ *   5  Launchpad toolbar (28px) 13  Inputs, selects, segmented, checkbox, radio, switch
+ *   6  Launchpad canvas         14  Menus, tooltips
+ *   7  Panel + header (26px)    15  Data marks: up/down, inline bars, sparklines, heat cells, charts
+ *                               16  Status bar (20px), scrollbars
+ */
+
+/* ============================== 0. Reset & helpers ============================== */
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; overflow: hidden; }
+body { min-height: 100vh; }
+button, input, select, textarea { font: inherit; color: inherit; font-variant-numeric: var(--numeric); }
+button { background: none; border: 0; padding: 0; cursor: default; }
+svg { display: block; overflow: visible; }
+.num, .r { text-align: right; }
+.c { text-align: center; }
+.grow { flex: 1 1 auto; min-width: 0; }
+.row { display: flex; align-items: center; gap: var(--space-3); }
+.col { display: flex; flex-direction: column; }
+.muted { color: var(--text-muted); }
+.faint { color: var(--text-faint); }
+.ghost { color: var(--text-ghost); }
+.strong { color: var(--text-strong); }
+.accent { color: var(--accent); }
+.warn { color: var(--warn); }
+.ellip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hair-t { border-top: 1px solid var(--line); }
+.hair-b { border-bottom: 1px solid var(--line); }
+.hair-l { border-left: 1px solid var(--line); }
+.hair-r { border-right: 1px solid var(--line); }
+.vsep { width: 1px; align-self: stretch; background: var(--line); margin: 5px 2px; flex: none; }
+.dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--text-faint); flex: none; }
+.dot.live { background: var(--accent); box-shadow: var(--glow); }
+.dot.up { background: var(--up); }
+.dot.down { background: var(--down); }
+.dot.warn { background: var(--warn); }
+
+/* ============================== 1. Icons ==============================
+ * <i class="i i-close"></i>. 12px hairline glyphs drawn as CSS masks over currentColor, so they
+ * inherit text color. Data-URI SVG only (no external fetch). Sizes: default 12px, .i-sm 10px. */
+.i { display: inline-block; width: 12px; height: 12px; flex: none; background-color: currentColor;
+  -webkit-mask: var(--i) center / contain no-repeat; mask: var(--i) center / contain no-repeat; vertical-align: -2px; }
+.i-sm { width: 10px; height: 10px; }
+.i-lg { width: 14px; height: 14px; }
+.i-drag    { --i: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='black'><circle cx='4.5' cy='2.5' r='1'/><circle cx='7.5' cy='2.5' r='1'/><circle cx='4.5' cy='6' r='1'/><circle cx='7.5' cy='6' r='1'/><circle cx='4.5' cy='9.5' r='1'/><circle cx='7.5' cy='9.5' r='1'/></svg>"); }
+.i-link    { --i: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1.1' stroke-linecap='round'><path d='M4.6 7.4l2.8-2.8M5.4 3.6l1.1-1.1a2.1 2.1 0 0 1 3 3L8.4 6.6M6.6 8.4L5.5 9.5a2.1 2.1 0 0 1-3-3l1.1-1.1'/></svg>"); }
+.i-menu    { --i: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1'><path d='M2 3.5h8M2 6.5h8M2 9.5h8'/></svg>"); }
+.i-max     { --i: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1'><rect x='2.5' y='2.5' width='7' height='7'/></svg>"); }
+.i-restore { --i: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1'><rect x='2.5' y='4.5' width='5' height='5'/><path d='M4.5 4.5v-2h5v5h-2'/></svg>"); }
+.i-min     { --i: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1'><path d='M2 6.5h8'/></svg>"); }
+.i-close   { --i: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1'><path d='M2.8 2.8l6.4 6.4M9.2 2.8l-6.4 6.4'/></svg>"); }
+.i-plus    { --i: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1'><path d='M6 2v8M2 6h8'/></svg>"); }
+.i-chev    { --i: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1.1'><path d='M3.5 5l2.5 2.5L8.5 5'/></svg>"); }
+.i-chev-r  { --i: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1.1'><path d='M5 3.5l2.5 2.5L5 8.5'/></svg>"); }
+.i-chev-l  { --i: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1.1'><path d='M7 3.5L4.5 6 7 8.5'/></svg>"); }
+.i-search  { --i: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1.1'><circle cx='5.2' cy='5.2' r='3.2'/><path d='M7.6 7.6l2.6 2.6'/></svg>"); }
+.i-undo    { --i: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1'><path d='M4.5 2.5l-2 2 2 2M2.5 4.5H7a2.5 2.5 0 0 1 0 5H5'/></svg>"); }
+.i-redo    { --i: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1'><path d='M7.5 2.5l2 2-2 2M9.5 4.5H5a2.5 2.5 0 0 0 0 5h2'/></svg>"); }
+.i-save    { --i: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1'><path d='M2.5 2.5h6l1 1v6h-7z'/><path d='M4 2.5v2.5h3.5V2.5M4 9.5V7h4v2.5'/></svg>"); }
+.i-layout  { --i: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1'><rect x='1.5' y='2.5' width='9' height='7'/><path d='M6 2.5v7M6 6h4.5'/></svg>"); }
+.i-lock    { --i: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1'><rect x='2.5' y='5.5' width='7' height='4.5'/><path d='M4 5.5V4a2 2 0 0 1 4 0v1.5'/></svg>"); }
+.i-snap    { --i: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='black'><circle cx='2.5' cy='2.5' r='.8'/><circle cx='6' cy='2.5' r='.8'/><circle cx='9.5' cy='2.5' r='.8'/><circle cx='2.5' cy='6' r='.8'/><circle cx='6' cy='6' r='.8'/><circle cx='9.5' cy='6' r='.8'/><circle cx='2.5' cy='9.5' r='.8'/><circle cx='6' cy='9.5' r='.8'/><circle cx='9.5' cy='9.5' r='.8'/></svg>"); }
+.i-bell    { --i: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1'><path d='M2.5 8.5h7L8.5 7V5a2.5 2.5 0 0 0-5 0v2zM5 10.2h2'/></svg>"); }
+.i-folder  { --i: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1'><path d='M1.5 3h3.2l1 1h4.8v5.5h-9z'/></svg>"); }
+.i-gear    { --i: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1'><circle cx='6' cy='6' r='1.8'/><path d='M6 1.5v1.6M6 8.9v1.6M1.5 6h1.6M8.9 6h1.6M2.8 2.8l1.1 1.1M8.1 8.1l1.1 1.1M2.8 9.2l1.1-1.1M8.1 3.9l1.1-1.1'/></svg>"); }
+.i-check   { --i: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1.6'><path d='M2.6 6.2l2.2 2.2 4.6-4.8'/></svg>"); }
+.i-desktop { --i: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1'><rect x='1.5' y='2.5' width='9' height='6'/><path d='M4 10.5h4M6 8.5v2'/></svg>"); }
+.i-detach  { --i: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1'><path d='M6.5 2.5h3v3M9.5 2.5L5.5 6.5M8.5 7.5v2h-6v-6h2'/></svg>"); }
+.i-filter  { --i: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1'><path d='M1.8 2.5h8.4L7 6.3v3.2L5 10.3v-4z'/></svg>"); }
+.i-export  { --i: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1'><path d='M6 1.8v6M3.6 5.4L6 7.8l2.4-2.4M2 8.5v1.7h8V8.5'/></svg>"); }
+.i-ai      { --i: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='black'><path d='M6 1l1.1 3.9L11 6 7.1 7.1 6 11 4.9 7.1 1 6l3.9-1.1z'/></svg>"); }
+.i-back    { --i: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1'><path d='M9.5 6h-7M5.5 3l-3 3 3 3'/></svg>"); }
+.i-fwd     { --i: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1'><path d='M2.5 6h7M6.5 3l3 3-3 3'/></svg>"); }
+.i-refresh { --i: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1'><path d='M9.6 6A3.6 3.6 0 1 1 8.5 3.4M9.5 1.8v2h-2'/></svg>"); }
+.i-clock   { --i: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1'><circle cx='6' cy='6' r='4.2'/><path d='M6 3.6V6l1.6 1'/></svg>"); }
+.i-star    { --i: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1'><path d='M6 1.8l1.3 2.7 3 .4-2.2 2.1.5 3L6 8.6 3.4 10l.5-3-2.2-2.1 3-.4z'/></svg>"); }
+.i-pen     { --i: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1'><path d='M2 10l.6-2.4 6-6 1.8 1.8-6 6zM7.6 2.6l1.8 1.8'/></svg>"); }
+.i-zoom    { --i: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1'><circle cx='5.2' cy='5.2' r='3.2'/><path d='M7.6 7.6l2.6 2.6M5.2 3.8v2.8M3.8 5.2h2.8'/></svg>"); }
+.i-chart   { --i: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1'><path d='M1.5 10.5h9M2 8l2.5-3 2 1.8L10 2.5'/></svg>"); }
+.i-table   { --i: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1'><rect x='1.5' y='2.5' width='9' height='7'/><path d='M1.5 5h9M1.5 7.5h9M5 2.5v7'/></svg>"); }
+.i-doc     { --i: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1'><path d='M3 1.5h4l2 2v7H3zM4.5 6h3M4.5 8h3'/></svg>"); }
+.i-more    { --i: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='black'><circle cx='2.5' cy='6' r='1'/><circle cx='6' cy='6' r='1'/><circle cx='9.5' cy='6' r='1'/></svg>"); }
+.i-pin     { --i: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1'><path d='M6 10.5V7.5M3.5 7.5h5L7.5 5V2h1V1.5h-5V2h1v3z'/></svg>"); }
+
+/* ============================== 2. App grid ==============================
+ * The screen frame. Fixed-size in prototypes (1920x1080 default, .app-uw 3440x1440).
+ * Rows: titlebar 32 | launchpad toolbar or function tab row 28 | canvas | status bar 20. */
+.app { position: relative; width: 1920px; height: 1080px; overflow: hidden; background: var(--bg);
+  display: grid; grid-template-rows: var(--titlebar-h) var(--toolbar-h) minmax(0, 1fr) var(--statusbar-h); }
+.app-uw { width: 3440px; height: 1440px; }
+
+/* ============================== 3. Titlebar (32px) ==============================
+ * [mark] [tabs][+] ···drag··· [command line, centered] ···drag··· [status cluster] [window controls] */
+.titlebar { position: relative; display: flex; align-items: stretch; height: var(--titlebar-h);
+  background: var(--bg); border-bottom: 1px solid var(--line); user-select: none; }
+.tb-mark { display: flex; align-items: center; padding: 0 14px 0 12px; font-family: var(--font-display);
+  font-weight: 300; font-size: var(--fs-title); letter-spacing: 0.02em; color: var(--text-strong); }
+.tb-mark span { opacity: 0.8; } /* white at 80% (DESIGN §2.1) */
+.tb-mark::before { content: ""; width: 6px; height: 6px; margin-right: 8px; border-radius: 50%;
+  background: var(--accent); box-shadow: var(--glow); }
+.tb-drag { flex: 1 1 auto; min-width: 24px; }
+.cmdline { position: absolute; left: 50%; top: 4px; transform: translateX(-50%); width: 480px; height: 23px;
+  display: flex; align-items: center; gap: 8px; padding: 0 6px 0 9px; background: var(--surface);
+  border: 1px solid var(--line); border-radius: var(--radius); color: var(--text-ghost); font-size: var(--fs-ui); }
+.cmdline .i { color: var(--text-faint); }
+.cmdline .ph { flex: 1; color: var(--text-ghost); }
+.cmdline.is-focus { border-color: var(--accent-line); color: var(--text-strong); background: var(--surface-3); }
+.tb-status { display: flex; align-items: center; gap: 12px; padding: 0 12px; font-size: var(--fs-label);
+  color: var(--text-faint); white-space: nowrap; }
+.tb-status b { font-weight: 500; color: var(--text-muted); }
+.tb-status .notif { display: inline-flex; align-items: center; gap: 4px; color: var(--text-muted); }
+.tb-status .notif em { font-style: normal; min-width: 14px; height: 14px; padding: 0 4px; border-radius: 7px;
+  background: var(--accent-dim); color: var(--accent); font-size: var(--fs-micro); line-height: 14px; text-align: center; }
+.winctl { display: flex; align-items: stretch; }
+.winctl button { width: 46px; height: var(--titlebar-h); display: flex; align-items: center; justify-content: center;
+  color: var(--text-muted); transition: background var(--dur-fast) var(--ease); }
+.winctl .i { width: 10px; height: 10px; }
+.winctl button:hover { background: var(--glass-hover); color: var(--text-strong); }
+.winctl button.close:hover, .winctl button.close.is-hover { background: var(--down); color: var(--text-strong); }
+
+/* ============================== 4. Workspace tabs ==============================
+ * .tabs > .tab[.active][.live] > [.chip] .tab-title .tab-x ; then .tab-add.
+ * Inactive 62%; active white with a 1px accent underline; live tabs show a glowing dot. */
+.tabs { display: flex; align-items: stretch; min-width: 0; }
+.tab { position: relative; display: flex; align-items: center; gap: 7px; height: 100%; padding: 0 8px 0 12px;
+  max-width: 260px; font-size: var(--fs-data); font-weight: 500; color: var(--text-muted);
+  border-right: 1px solid var(--line-soft); white-space: nowrap; }
+.tab:first-child { border-left: 1px solid var(--line-soft); }
+.tab .tab-title { overflow: hidden; text-overflow: ellipsis; }
+.tab .tab-title span { color: var(--text-faint); font-weight: 400; }
+.tab .tab-x { width: 16px; height: 16px; display: flex; align-items: center; justify-content: center;
+  border-radius: var(--radius); color: var(--text-ghost); }
+.tab .tab-x .i { width: 10px; height: 10px; }
+.tab:hover { color: var(--text); background: var(--surface); }
+.tab .tab-x:hover { background: var(--glass-hover); color: var(--text-strong); }
+.tab.active { color: var(--text-strong); background: var(--surface); }
+.tab.active::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; background: var(--accent); }
+.tab.active .tab-x { color: var(--text-faint); }
+.tab .dot { margin-right: -1px; }
+.tab-add { width: 30px; display: flex; align-items: center; justify-content: center; color: var(--text-faint); }
+.tab-add:hover { color: var(--text-strong); background: var(--surface); }
+
+/* ============================== 5. Launchpad toolbar (28px) ==============================
+ * Left: Save, Screens ▾, + Add component, undo/redo, Page ▾, lock, snap.  Right: desktop/zoom, panel count.
+ * .tbtn is the shared ghost toolbar button (icon + label). .tbtn.on = toggled. */
+.lp-toolbar { display: flex; align-items: center; gap: 2px; height: var(--toolbar-h); padding: 0 6px;
+  background: var(--bg); border-bottom: 1px solid var(--line); font-size: var(--fs-data); color: var(--text-muted); }
+.tbtn { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border-radius: var(--radius);
+  color: var(--text-muted); font-size: var(--fs-data); white-space: nowrap; }
+.tbtn .i-chev { width: 10px; height: 10px; color: var(--text-faint); margin-left: -2px; }
+.tbtn:hover { background: var(--glass-hover); color: var(--text-strong); }
+.tbtn.on { color: var(--accent); background: var(--accent-dim); }
+.tbtn.icon { width: 24px; padding: 0; justify-content: center; }
+.tbtn.disabled { color: var(--text-ghost); }
+.tbtn.add { color: var(--text); border: 1px solid var(--line); height: 20px; }
+.tbtn .meta { color: var(--text-faint); }
+.lp-toolbar .vsep { margin: 6px 4px; }
+.lp-toolbar .tb-right { margin-left: auto; display: flex; align-items: center; gap: 2px; }
+.lp-toolbar .count { font-size: var(--fs-label); color: var(--text-faint); padding: 0 8px; }
+
+/* ============================== 6. Launchpad canvas ==============================
+ * Panels float on an 8px snap grid; overlap allowed; the focused panel comes to the front.
+ * Position panels with inline left/top/width/height (multiples of 8 minus the 4px gutter).
+ * .snap-ghost previews the drop target while dragging. */
+.canvas { position: relative; overflow: hidden; background: var(--bg); }
+.snap-ghost { position: absolute; border: 1px dashed var(--accent-line); background: var(--accent-dim); border-radius: var(--radius); }
+
+/* ============================== 7. Panel + header (26px) ==============================
+ * .panel[.focused] > .ph (header) > .ph-drag .chip .ph-title [.ph-sub] .ph-sec .ph-link .ph-sp .fresh .ph-opt .ph-btn×2
+ * then optional .ftabs / .toolrow, then .pb (body). Focus: --line-strong border + 1px accent top rule. */
+.panel { position: absolute; display: flex; flex-direction: column; overflow: hidden; background: var(--surface);
+  border: 1px solid var(--line); border-radius: var(--radius); }
+.panel.static { position: relative; }
+.panel.focused { border-color: var(--line-strong); z-index: 5; }
+.panel.focused::before { content: ""; position: absolute; left: -1px; right: -1px; top: -1px; height: 1px; background: var(--accent); z-index: 2; }
+.panel.float { z-index: 10; }
+.ph { flex: none; display: flex; align-items: center; gap: 6px; height: var(--panel-header-h); padding: 0 2px 0 4px;
+  background: var(--surface-2); border-bottom: 1px solid var(--line); white-space: nowrap; min-width: 0; }
+.ph-drag { color: var(--text-ghost); width: 12px; height: 12px; }
+.ph-title { font-size: var(--fs-data); font-weight: 500; color: var(--text); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.ph-title span { color: var(--text-faint); font-weight: 400; }
+.focused .ph-title { color: var(--text-strong); }
+.ph-sp { flex: 1 1 auto; min-width: 8px; }
+.ph-sec { display: inline-flex; align-items: center; gap: 5px; height: 18px; padding: 0 4px 0 6px; max-width: 170px;
+  border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); font-size: var(--fs-label);
+  font-weight: 500; color: var(--text); overflow: hidden; }
+.ph-sec em { font-style: normal; font-weight: 400; color: var(--text-muted); }
+.ph-sec .i-chev { width: 10px; height: 10px; color: var(--text-faint); }
+.ph-sec.empty { color: var(--text-ghost); font-weight: 400; }
+.ph-link { width: 8px; height: 8px; border-radius: 1px; border: 1px solid var(--line-strong); flex: none; }
+.ph-link.a { background: var(--link-a); border-color: var(--link-a); }
+.ph-link.b { background: var(--link-b); border-color: var(--link-b); }
+.ph-link.c { background: var(--link-c); border-color: var(--link-c); }
+.ph-link.d { background: var(--link-d); border-color: var(--link-d); }
+.ph-opt { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 6px; border-radius: var(--radius);
+  font-size: var(--fs-label); color: var(--text-muted); }
+.ph-opt:hover, .ph-opt.open { background: var(--glass-hover); color: var(--text-strong); }
+.ph-btn { width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center;
+  border-radius: var(--radius); color: var(--text-faint); }
+.ph-btn .i { width: 10px; height: 10px; }
+.ph-btn:hover { background: var(--glass-hover); color: var(--text-strong); }
+.ph-btn.close:hover { color: var(--down); }
+.pb { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; }
+.pb.scroll { overflow: auto; }
+.pb.pad { padding: 8px 10px; }
+
+/* ============================== 8. Function tab row (22px) + tool row ==============================
+ * .ftabs: a function's second row of tabs ("Security view | Market view | Broker view"), same style
+ * as workspace tabs, scaled down. .toolrow: a 24px row of quiet controls (selects, checks, dates). */
+.ftabs { flex: none; display: flex; align-items: stretch; height: 22px; padding: 0 4px; gap: 0;
+  border-bottom: 1px solid var(--line); background: var(--surface); font-size: var(--fs-label); white-space: nowrap; }
+.ftab { position: relative; display: flex; align-items: center; gap: 5px; padding: 0 8px; color: var(--text-faint); font-weight: 500; }
+.ftab:hover { color: var(--text); }
+.ftab.active { color: var(--text-strong); }
+.ftab.active::after { content: ""; position: absolute; left: 6px; right: 6px; bottom: -1px; height: 1px; background: var(--accent); }
+.ftabs .ftab-sep { width: 1px; background: var(--line); margin: 5px 4px; }
+.ftabs .right { margin-left: auto; display: flex; align-items: center; gap: 2px; }
+.ftabs.app-row { height: var(--toolbar-h); padding: 0 6px; background: var(--bg); font-size: var(--fs-data); }
+.ftabs.app-row .ftab { padding: 0 10px; }
+.toolrow { flex: none; display: flex; align-items: center; gap: 8px; height: 24px; padding: 0 6px;
+  border-bottom: 1px solid var(--line-soft); font-size: var(--fs-label); color: var(--text-muted); white-space: nowrap; overflow: hidden; }
+.toolrow .lbl { color: var(--text-faint); }
+
+/* ============================== 9. Tables ==============================
+ * table.tbl: 20px rows on 7% hairlines, sticky 11px uppercase headers at 40%, numbers right (.num),
+ * no zebra, no cell borders. tr.grp = group header; tr.sel = selection (accent-dim + 1px accent rule).
+ * .tbl.xs = panel-dense variant (18px rows, 11px data, 10px headers). */
+.tbl { width: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed; font-size: var(--fs-data); }
+.tbl th, .tbl td { height: var(--row-h); padding: 0 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.tbl th { position: sticky; top: 0; z-index: 1; height: 20px; background: var(--surface); border-bottom: 1px solid var(--line);
+  font-size: var(--fs-label); font-weight: 500; text-transform: uppercase; letter-spacing: var(--track-eyebrow); color: var(--text-faint); }
+.tbl th.sorted { color: var(--text-muted); }
+.tbl th.sorted::after { content: " \2193"; color: var(--accent); }
+.tbl td { border-bottom: 1px solid var(--line-soft); color: var(--text); }
+.tbl .num, .tbl th.num { text-align: right; }
+.tbl td.name { color: var(--text); font-weight: 500; }
+.tbl td.dim { color: var(--text-muted); }
+.tbl td.faint { color: var(--text-faint); }
+.tbl tbody tr:hover td { background: var(--surface-2); }
+.tbl tr.sel td { background: var(--accent-dim); color: var(--text-strong); }
+.tbl tr.sel td:first-child { box-shadow: inset 1px 0 0 var(--accent); /* 1px rule, not a shadow effect */ }
+.tbl tr.grp td { height: 20px; padding-top: 2px; font-size: var(--fs-label); font-weight: 500; text-transform: uppercase;
+  letter-spacing: var(--track-eyebrow); color: var(--text-muted); border-bottom: 1px solid var(--line); background: transparent; }
+.tbl tr.grp td .i-chev { width: 10px; height: 10px; margin-right: 3px; color: var(--text-faint); }
+.tbl tr.grp td .n { color: var(--text-faint); font-weight: 400; margin-left: 6px; text-transform: none; letter-spacing: 0; }
+.tbl tr.total td { border-top: 1px solid var(--line); border-bottom: 0; font-weight: 500; color: var(--text-strong); }
+.tbl td.spark-cell { padding: 0 4px; }
+.tbl td.spark-cell svg { width: 100%; height: 14px; }
+.tbl.xs { font-size: var(--fs-label); }
+.tbl.xs th, .tbl.xs td { height: 18px; padding: 0 5px; }
+.tbl.xs th { font-size: var(--fs-micro); height: 18px; }
+.tbl.xs tr.grp td { font-size: var(--fs-micro); height: 18px; }
+.tbl.flush th:first-child, .tbl.flush td:first-child { padding-left: 8px; }
+.tbl.flush th:last-child, .tbl.flush td:last-child { padding-right: 8px; }
+
+/* ============================== 10. KV lists, stats, eyebrows, statements ============================== */
+/* Eyebrow / section label: 11px uppercase +0.06em at 40% (.eyebrow.m = 62%). */
+.eyebrow { font-size: var(--fs-label); font-weight: 500; text-transform: uppercase; letter-spacing: var(--track-eyebrow); color: var(--text-faint); }
+.eyebrow.m { color: var(--text-muted); }
+.sect-h { display: flex; align-items: center; gap: 8px; height: 24px; padding: 0 8px; border-bottom: 1px solid var(--line); }
+/* Key/value list: dl.kv > dt + dd pairs on 20px rows. */
+.kv { display: grid; grid-template-columns: auto 1fr; margin: 0; font-size: var(--fs-data); }
+.kv dt, .kv dd { margin: 0; height: var(--row-h); line-height: var(--row-h); border-bottom: 1px solid var(--line-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kv dt { color: var(--text-muted); padding-right: 12px; }
+.kv dd { text-align: right; color: var(--text); }
+/* Stat figure: label, Inter Tight 300 value, delta. Sizes: .stat (28px), .stat.sm (18px), .stat.lg (44px). */
+.stat { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .v { font-family: var(--font-display); font-weight: 300; font-size: var(--fs-h2); letter-spacing: var(--track-display);
+  line-height: 1.05; color: var(--text-strong); white-space: nowrap; }
+.stat .v small { font-size: 0.5em; letter-spacing: 0; color: var(--text-muted); margin-left: 2px; }
+.stat .d { font-size: var(--fs-data); }
+.stat.sm .v { font-size: var(--fs-h3); letter-spacing: -0.02em; }
+.stat.lg .v { font-size: var(--fs-h1); letter-spacing: -0.035em; }
+/* Statement: a white lead phrase + dimmed continuation. */
+.statement { margin: 0; font-family: var(--font-display); font-weight: 300; font-size: var(--fs-h3); line-height: 1.3;
+  letter-spacing: -0.01em; color: var(--text-muted); }
+.statement b { font-weight: 400; color: var(--text-strong); }
+.statement.sm { font-family: var(--font-ui); font-weight: 400; font-size: var(--fs-data); letter-spacing: 0; }
+.statement.sm b { font-weight: 500; }
+.statement.lg { font-size: var(--fs-h2); letter-spacing: -0.02em; line-height: 1.2; }
+.empty-state { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 10px; height: 100%; padding: 24px; max-width: 420px; }
+
+/* ============================== 11. Chips, kbd, freshness badges, demo tag ============================== */
+/* Code chip: Unbounded, micro. Function codes (EQ, DES, WEI) and asset-class tags. */
+.chip { display: inline-flex; align-items: center; height: 15px; padding: 0 4px; border-radius: var(--radius);
+  background: var(--glass); color: var(--text-muted); font-family: var(--font-chip); font-size: 8.5px; /* --fs-micro scaled for Unbounded's wide set */
+  font-weight: 500; letter-spacing: 0.02em; line-height: 1; text-transform: uppercase; white-space: nowrap; flex: none; }
+.chip.accent { background: var(--accent-dim); color: var(--accent); }
+.chip.up { background: var(--up-fill); color: var(--up); }
+.chip.down { background: var(--down-fill); color: var(--down); }
+.chip.warn { background: transparent; color: var(--warn); box-shadow: inset 0 0 0 1px var(--warn); }
+.chip.outline { background: transparent; box-shadow: inset 0 0 0 1px var(--line-strong); }
+.chip.lg { height: 18px; padding: 0 6px; font-size: var(--fs-micro); }
+/* Tag: Inter label pill for filters/status words (not a code). */
+.tag { display: inline-flex; align-items: center; gap: 4px; height: 18px; padding: 0 6px; border-radius: var(--radius);
+  background: var(--glass); color: var(--text-muted); font-size: var(--fs-label); white-space: nowrap; }
+.tag .i-close { width: 8px; height: 8px; color: var(--text-faint); }
+.tag.on { background: var(--accent-dim); color: var(--accent); }
+/* Keyboard hint. */
+.kbd { display: inline-flex; align-items: center; height: 15px; padding: 0 4px; border: 1px solid var(--line); border-radius: var(--radius);
+  font-size: var(--fs-micro); font-weight: 500; color: var(--text-faint); white-space: nowrap; }
+/* Freshness badges (Rule D5): A live <60s, L delayed 1-20 min, S/STALE, * end-of-day. */
+.fresh { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 15px; height: 15px; padding: 0 3px;
+  border-radius: var(--radius); font-size: var(--fs-micro); font-weight: 600; line-height: 1; flex: none; }
+.fresh.a { color: var(--accent); background: var(--accent-dim); }
+.fresh.a::before { content: ""; width: 4px; height: 4px; border-radius: 50%; background: var(--accent); box-shadow: var(--glow); }
+.fresh.l { color: var(--text-muted); background: var(--glass); }
+.fresh.s { color: var(--warn); box-shadow: inset 0 0 0 1px var(--warn); letter-spacing: 0.04em; }
+.fresh.eod { color: var(--text-faint); box-shadow: inset 0 0 0 1px var(--line); }
+/* "Demo data" corner tag: every prototype screen carries one, in the bottom-right corner (sits on the status bar). */
+.demo-tag { position: absolute; right: 6px; bottom: 2px; z-index: 50; display: inline-flex; align-items: center; gap: 6px;
+  height: 16px; padding: 0 7px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg);
+  font-size: var(--fs-micro); font-weight: 500; letter-spacing: var(--track-eyebrow); text-transform: uppercase; color: var(--text-muted); }
+.demo-tag::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--warn); }
+.demo-tag.inline { position: static; }
+
+/* ============================== 12. Buttons ==============================
+ * .btn (22px) + one of: .primary (light fill, black text), .glass (secondary), .ghost (quiet), .outline.
+ * .btn.sm (18px), .btn.icon (square). Disabled = ghost text. */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 22px; padding: 0 10px;
+  border-radius: var(--radius); font-size: var(--fs-data); font-weight: 500; white-space: nowrap;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease); }
+.btn.primary { background: var(--text); color: var(--bg); }
+.btn.primary:hover, .btn.primary.is-hover { background: var(--text-strong); }
+.btn.accent { background: var(--accent); color: var(--bg); }
+.btn.glass { background: var(--glass-strong); color: var(--text); }
+.btn.glass:hover, .btn.glass.is-hover { background: var(--glass-strong-hover); color: var(--text-strong); }
+.btn.ghost { color: var(--text-muted); }
+.btn.ghost:hover, .btn.ghost.is-hover { background: var(--glass-hover); color: var(--text-strong); }
+.btn.outline { color: var(--text); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.btn.sm { height: 18px; padding: 0 7px; font-size: var(--fs-label); }
+.btn.lg { height: 28px; padding: 0 14px; font-size: var(--fs-ui); }
+.btn.icon { width: 22px; padding: 0; }
+.btn.sm.icon { width: 18px; }
+.btn[disabled], .btn.disabled { color: var(--text-ghost); background: var(--glass); }
+
+/* ============================== 13. Inputs, selects, segmented, checkbox, radio, switch ==============================
+ * Hairline box, --surface fill, 62% text. Focus: --accent-line border, white value. */
+.input, .select { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; min-width: 0;
+  border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--text-muted);
+  font-size: var(--fs-ui); white-space: nowrap; outline: none; }
+.input::placeholder { color: var(--text-ghost); }
+.input:hover, .select:hover { border-color: var(--line-strong); }
+.input:focus, .input.is-focus, .select.open { border-color: var(--accent-line); color: var(--text-strong); background: var(--surface-3); }
+.input .ph { color: var(--text-ghost); }
+.input.sm, .select.sm { height: 18px; padding: 0 5px; font-size: var(--fs-label); gap: 4px; }
+.input.lg { height: 36px; padding: 0 12px; font-size: var(--fs-title); gap: 10px; }
+.input.err { border-color: var(--down); }
+.select { justify-content: space-between; color: var(--text); }
+.select .i-chev { width: 10px; height: 10px; color: var(--text-faint); margin-right: -3px; }
+.select.bare { border-color: transparent; background: transparent; padding: 0 4px; }
+.field { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-label); color: var(--text-faint); }
+/* Segmented control. */
+.seg { display: inline-flex; padding: 1px; gap: 1px; border-radius: var(--radius); background: var(--glass); }
+.seg > * { display: inline-flex; align-items: center; height: 18px; padding: 0 8px; border-radius: 1px; font-size: var(--fs-label);
+  font-weight: 500; color: var(--text-faint); white-space: nowrap; }
+.seg > *:hover { color: var(--text); }
+.seg > .on { background: var(--glass-strong); color: var(--text-strong); }
+.seg.sm > * { height: 16px; padding: 0 6px; font-size: var(--fs-micro); }
+/* Checkbox: <span class="cb on"></span> (checked = accent fill, black tick). */
+.cb { position: relative; display: inline-block; width: 11px; height: 11px; flex: none; border: 1px solid var(--line-strong);
+  border-radius: var(--radius); background: var(--surface); vertical-align: -1px; }
+.cb.on { background: var(--accent); border-color: var(--accent); }
+.cb.on::after { content: ""; position: absolute; inset: 0; background: var(--bg); -webkit-mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='2'><path d='M2.4 6.2l2.4 2.3 4.8-5'/></svg>") center / 9px 9px no-repeat;
+  mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='2'><path d='M2.4 6.2l2.4 2.3 4.8-5'/></svg>") center / 9px 9px no-repeat; }
+.cb.mixed { background: var(--accent); border-color: var(--accent); }
+.cb.mixed::after { content: ""; position: absolute; left: 2px; right: 2px; top: 4px; height: 1px; background: var(--bg); }
+.cb.sw { border-width: 0; } /* series-colored checkbox (background set inline) */
+.check { display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-label); color: var(--text-muted); white-space: nowrap; }
+/* Radio. */
+.radio { position: relative; display: inline-block; width: 11px; height: 11px; border-radius: 50%; border: 1px solid var(--line-strong); flex: none; }
+.radio.on { border-color: var(--accent); }
+.radio.on::after { content: ""; position: absolute; inset: 2px; border-radius: 50%; background: var(--accent); }
+/* Switch (lock layout, snap). */
+.switch { position: relative; display: inline-block; width: 22px; height: 12px; border-radius: 6px; background: var(--glass-strong); flex: none; }
+.switch::after { content: ""; position: absolute; left: 2px; top: 2px; width: 8px; height: 8px; border-radius: 50%; background: var(--text-muted);
+  transition: transform var(--dur) var(--ease); }
+.switch.on { background: var(--accent-dim); box-shadow: inset 0 0 0 1px var(--accent-line); }
+.switch.on::after { transform: translateX(10px); background: var(--accent); }
+
+/* ============================== 14. Menus, tooltips ============================== */
+.menu { min-width: 200px; padding: 4px 0; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius);
+  font-size: var(--fs-data); color: var(--text); z-index: 40; }
+.menu.abs { position: absolute; }
+.mi { display: flex; align-items: center; gap: 8px; height: 22px; padding: 0 10px; color: var(--text); white-space: nowrap; }
+.mi .i { color: var(--text-faint); }
+.mi .k { margin-left: auto; padding-left: 16px; color: var(--text-faint); font-size: var(--fs-label); }
+.mi:hover, .mi.hover { background: var(--surface-2); color: var(--text-strong); }
+.mi.on { background: var(--accent-dim); color: var(--text-strong); box-shadow: inset 1px 0 0 var(--accent); }
+.mi.on .i { color: var(--accent); }
+.mi.dis { color: var(--text-ghost); }
+.mi.danger { color: var(--down); }
+.menu-sep { height: 1px; margin: 4px 0; background: var(--line); }
+.menu-label { padding: 6px 10px 3px; font-size: var(--fs-micro); font-weight: 500; text-transform: uppercase;
+  letter-spacing: var(--track-eyebrow); color: var(--text-faint); }
+.tip { position: absolute; z-index: 60; max-width: 260px; padding: 6px 8px; background: var(--surface-3);
+  border: 1px solid var(--line-strong); border-radius: var(--radius); font-size: var(--fs-label); line-height: 1.45; color: var(--text-muted); }
+.tip.static { position: relative; display: inline-block; }
+.tip b { display: block; font-weight: 500; color: var(--text-strong); font-size: var(--fs-data); }
+.tip .k { color: var(--text-faint); }
+.tip hr { border: 0; height: 1px; background: var(--line); margin: 5px 0; }
+.cursor { position: absolute; z-index: 70; width: 12px; height: 18px; pointer-events: none;
+  background: var(--text-strong); -webkit-mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 18'><path d='M0.5 0.5v14.5l3.6-3.4 2.4 5.6 2.2-1-2.4-5.4h5z' fill='black'/></svg>") center / contain no-repeat;
+  mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 18'><path d='M0.5 0.5v14.5l3.6-3.4 2.4 5.6 2.2-1-2.4-5.4h5z' fill='black'/></svg>") center / contain no-repeat; }
+
+/* ============================== 15. Data marks ============================== */
+/* Up/down text: muted semantic colors, data only. */
+.up { color: var(--up); }
+.down { color: var(--down); }
+.flat { color: var(--text-faint); }
+.flash-up { background: var(--up-fill) !important; }
+.flash-down { background: var(--down-fill) !important; }
+/* Inline bar, one-sided: <span class="bar"><i style="width:40%"></i></span> (.bar.down for negatives). */
+.bar { position: relative; display: inline-block; width: 100%; height: 8px; vertical-align: middle; }
+.bar > i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--up-fill-strong); }
+.bar.down > i { background: var(--down-fill-strong); }
+.bar.neutral > i { background: var(--glass-strong); }
+.bar.acc > i { background: var(--accent-line); }
+/* Inline bar, two-sided around a zero axis: <span class="bar2"><i class="p" style="width:30%"></i></span>, width = % of half. */
+.bar2 { position: relative; display: inline-block; width: 100%; height: 8px; vertical-align: middle; }
+.bar2::before { content: ""; position: absolute; left: 50%; top: -3px; bottom: -3px; width: 1px; background: var(--line); }
+.bar2 > i { position: absolute; top: 0; bottom: 0; }
+.bar2 > i.p { left: 50%; background: var(--up-fill-strong); }
+.bar2 > i.n { right: 50%; background: var(--down-fill-strong); }
+/* Bar with value text overlaid (broker activity style). */
+.vbar { position: relative; display: block; height: 14px; line-height: 14px; text-align: right; padding-right: 3px; }
+.vbar > i { position: absolute; top: 0; bottom: 0; right: 0; background: var(--down-fill-strong); }
+.vbar.p > i { left: 0; right: auto; background: var(--up-fill-strong); }
+.vbar > span { position: relative; }
+/* Sparklines: <svg class="spark [up|down]"><path class="a"/> (area) <path class="l"/> (line)</svg>. */
+.spark { width: 60px; height: 14px; }
+.spark .l { fill: none; stroke: var(--text-muted); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.spark .a { fill: var(--glass); stroke: none; }
+.spark .b { stroke: var(--line); stroke-width: 1; stroke-dasharray: 1 2; vector-effect: non-scaling-stroke; }
+.spark.up .l { stroke: var(--up); }   .spark.up .a { fill: var(--up-fill); }
+.spark.down .l { stroke: var(--down); } .spark.down .a { fill: var(--down-fill); }
+.spark.acc .l { stroke: var(--accent); }
+/* Heat cells (diverging 7-step ramp): .heat.h-n3 ... .heat.h-p3. Text stays readable on every step. */
+.heat { color: var(--text-strong); }
+.h-n3 { background: var(--heat-n3) !important; } .h-n2 { background: var(--heat-n2) !important; } .h-n1 { background: var(--heat-n1) !important; }
+.h-0 { background: var(--heat-0) !important; }
+.h-p1 { background: var(--heat-p1) !important; } .h-p2 { background: var(--heat-p2) !important; } .h-p3 { background: var(--heat-p3) !important; }
+/* Chart primitives (SVG): grid, axes, crosshair, last-value tag, legend. */
+.chart { position: relative; width: 100%; height: 100%; }
+.chart svg { width: 100%; height: 100%; }
+.chart .grid line, .chart line.grid { stroke: var(--line-soft); stroke-width: 1; shape-rendering: crispEdges; }
+.chart .axis text, .chart text.ax { fill: var(--text-faint); font-size: var(--fs-micro); font-family: var(--font-ui); }
+.chart .axis line { stroke: var(--line); shape-rendering: crispEdges; }
+.chart .xhair { stroke: var(--text-faint); stroke-dasharray: 2 3; shape-rendering: crispEdges; }
+.chart .zero { stroke: var(--line-strong); stroke-dasharray: 2 2; shape-rendering: crispEdges; }
+.chart .pane-sep { stroke: var(--line); shape-rendering: crispEdges; }
+.vtag { position: absolute; right: 0; height: 14px; padding: 0 4px; border-radius: 1px; font-size: var(--fs-micro); font-weight: 600;
+  line-height: 14px; color: var(--bg); background: var(--accent); white-space: nowrap; transform: translateY(-50%); }
+.legend { position: absolute; z-index: 2; display: flex; flex-direction: column; gap: 1px; padding: 5px 7px; background: var(--bg);
+  border: 1px solid var(--line); border-radius: var(--radius); font-size: var(--fs-label); color: var(--text-muted); }
+.legend .lg { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.legend .sw { width: 8px; height: 8px; border-radius: 1px; flex: none; }
+.legend .ln { width: 10px; height: 0; border-top: 1px solid; flex: none; }
+.legend .ln.dash { border-top-style: dashed; }
+.pane-label { position: absolute; left: 4px; padding: 0 4px; background: var(--bg); border-radius: 1px; display: flex; align-items: center; gap: 5px; font-size: var(--fs-label); color: var(--text-muted); z-index: 2; }
+.pane-label .sw { width: 7px; height: 7px; border-radius: 1px; }
+
+/* ============================== 16. Status bar (20px), scrollbars ============================== */
+.statusbar { display: flex; align-items: center; gap: 14px; height: var(--statusbar-h); padding: 0 10px; background: var(--bg);
+  border-top: 1px solid var(--line); font-size: var(--fs-label); color: var(--text-faint); white-space: nowrap; overflow: hidden; }
+.statusbar b { font-weight: 500; color: var(--text-muted); }
+.statusbar .sp { flex: 1; }
+.statusbar .seg-i { display: inline-flex; align-items: center; gap: 5px; }
+.statusbar .err { color: var(--text-muted); }
+/* Thin hairline scrollbars. */
+* { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: var(--text-faint); }
+::-webkit-scrollbar-corner { background: transparent; }
+/* Static scrollbar for screenshots (real scrollbars are hidden by the capture flag). */
+.fake-scroll { position: absolute; right: 1px; width: 4px; border-radius: 2px; background: var(--line-strong); z-index: 3; }

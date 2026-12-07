@@ -1,0 +1,446 @@
+# SPEC-0021: Market Monitors Pack (UI 2.0) — WEI/WEIF, CRYP, GLCO, MOST/MOV, GRID, TOP/N, BAS, CENB & IMAP/HMAP
+
+- **Spec ID:** `SPEC-0021`
+- **Status:** `Draft`
+- **Execution Wave:** `Wave 4 (Parallel — SPEC-0008 ∥ SPEC-0009 ∥ SPEC-0010 ∥ SPEC-0021, disjoint paths)`
+- **Model Routing (Implementer):** `Claude Opus 5.5 (high) or Gemini 4 Neon`
+- **Model Routing (Reviewer):** `Claude Opus 5.5 (high), independent clean context` *(never the implementing session)*
+- **Depends On:** `SPEC-0005` *(A2 frozen contracts)*, `SPEC-0006` *(DataHub client, binary endpoints)*, `SPEC-0011` *(A1: pack discovery glob `../widgets/*/index.ts`; **A2 (Wave 4 pre-flight, Architect-routed)**: contract items C1–C6, the dataset-id registry and the consolidated catalog expansion of §4.0.3)*, `SPEC-0020` *(M1: C7 `paintSparkline`, UI 2.0 tokens, fonts, ui kit `apps/desktop/src/ui/**` incl. `Radio`, `Slider`, `TreeNav`, Panel Host API, keyboard routing §4.8, demo workspace and Playwright; **M2**: shared Perspective engine)*; npm dependencies via the pre-Wave-4 chore (Q8); **Architect precondition P2** *(prototypes `06-monitors-grid.html`, `07-heatmap.html`, `08-central-bank.html` and their PNGs committed on `main` before the branch is cut; none exists at critic time)*
+- **Soft data dependencies (served by the DEMO adapter until they land):** `SPEC-0004` (BCB SGS/Focus, FRED/ALFRED, B3 COTAHIST, Brapi), `SPEC-0007` (Binance/Hyperliquid perps, Kalshi, Finnhub WS), `SPEC-0010` (EODHD, SEC EDGAR, CVM), the reference-dataset endpoint `fetch_dataset_arrow` (SPEC-0006 follow-up), gap G1 (out-of-process provider host), and the unspecced providers named in §4.2
+- **Target Subsystem(s):** `apps/desktop/src/widgets/monitors`
+- **Branch / Worktree Convention:** `feat/spec-0021-market-monitors-pack`, worktree `../sentinel-spec-0021`
+- **Architectural References:** `docs/architecture/01-data-architecture-and-sources.md`, `docs/architecture/02-engineering-governance-and-ui.md`, `apps/desktop/AGENTS.md`
+- **Design References (binding):** `docs/design/ui-2.0/DESIGN.md`, `docs/design/ui-2.0/tokens.css`, prototypes `docs/design/ui-2.0/screens/01-launchpad.html` (the `WEI`, `CRYP`, `GLCO`, `BAS` and `N` panels; their column sets and toolbars are binding), `06-monitors-grid.html` (GRID, MOST, TOP with the intelligence filters), `07-heatmap.html` (IMAP/HMAP), `08-central-bank.html` (CENB). Where a prototype and this text disagree on layout, the prototype wins and the PR notes it; data-honesty statements in this Spec always win. The owner's private reference screenshots #03, #08, #10 and #14 define layout and density; they never enter git.
+
+---
+
+## 1. Goal
+
+Ship the **market monitors pack** (`apps/desktop/src/widgets/monitors/`): nine global market-surveillance functions in the UI 2.0 language, at the information density of the owner's references.
+
+| Code(s) | Function | Reference |
+|---|---|---|
+| `WEI`, `WEIF` | World equity indices (cash / futures) | #08 |
+| `CRYP` *(new)* | Crypto monitor | #08 |
+| `GLCO`, `CO` | Global commodities | #08 |
+| `MOST`, `MOV` | Market movers tiles | #03 (right) |
+| `GRID` *(new)* | Mini-chart small multiples | #03 (left) |
+| `TOP`, `N` | News feed with intelligence filters | #03 (center), #08 |
+| `BAS` *(new)* | Broker activity summary (B3) | #08 (bottom-left) |
+| `CENB` *(new)* | Central bank monitor (BCB, Fed, ECB) | #10 |
+| `IMAP`, `HMAP` | Sector treemap heatmap | #14 |
+
+Done means: every widget mounts from `widgets/monitors/index.ts`, runs fully on the mock DataHub through the deterministic DEMO adapter (badged "Demo data"), switches to real DataHub inputs without code changes as providers land, meets the §5 budgets, and matches its prototype in reviewer-inspected 1920×1080 screenshots. Data gaps are stated per dataset, not hidden.
+
+---
+
+## 2. Scope & Ownership Boundary
+
+The implementing agent may create or modify **ONLY** the paths below, inside an isolated Git Worktree. This Spec runs in parallel with `SPEC-0008` (`apps/desktop/src/widgets/core/**`), `SPEC-0009` (`crates/sentinel-squant/**`, `python/squant/**`) and `SPEC-0010` (`crates/sentinel-providers/src/global/**`).
+
+### Authorized Paths (Closed List)
+- `apps/desktop/src/widgets/monitors/**`
+  - `index.ts` *(exports `WIDGET_REGISTRATIONS: readonly WidgetRegistration[]`, §4.0)*
+  - `wei/**`, `cryp/**`, `glco/**`, `most/**`, `grid/**`, `news/**`, `bas/**`, `cenb/**`, `heatmap/**`
+  - `shared/**` *(pack-internal: Perspective grid adapter, sparkline overlay, formatters, keyboard helper, dataset access, freshness aggregation)*
+  - `data/**` *(dataset ids and Arrow schemas used by the pack, the DEMO adapter, seeded fixtures, default universe manifests)*
+  - `engines/**` *(ONLY if SPEC-0020 does not ship the shared Perspective engine, §4.0.1)*
+  - `monitors.css` *(pack styles: token variables only)*
+  - `__tests__/**`, `__perf__/**`
+  - `__visual__/**` *(dev-only single-widget harness for codes not yet in the catalog, never imported by production code, §6)*
+- `docs/screenshots/ui-2.0/spec-0021/**` *(PNG captures only; the Architect updates `docs/screenshots/index.json` on `main` after merge)*
+
+### Protected / Read-Only Paths
+- `/AGENTS.md`, `/CLAUDE.md`, `apps/desktop/AGENTS.md`, `crates/*/AGENTS.md`
+- `apps/desktop/src/widgets/index.ts` *(must NOT be created)*, `apps/desktop/src/widgets/core/**` *(SPEC-0008)* and every other pack
+- `apps/desktop/src/ui/**` *(SPEC-0020)*, `apps/desktop/src/styles/**`, `apps/desktop/src/shell/**`, `apps/desktop/src/command-bar/**` *(catalog expansion is SPEC-0011, §4.0.3)*, `apps/desktop/src/registry/**`, `apps/desktop/src/telemetry/**`, `apps/desktop/src/ipc/**`, `apps/desktop/src/main.*`, `apps/desktop/src/__tests__/**`
+- `apps/desktop/package.json`, `apps/desktop/package-lock.json`, `apps/desktop/tsconfig.json`, `apps/desktop/vite.config.*`, `apps/desktop/index.html`
+- `apps/desktop/src-tauri/**`, `Cargo.toml`, `Cargo.lock`, `deny.toml`, `rust-toolchain.toml`, `crates/**`, `tools/**`, `python/**`
+- `docs/architecture/**`, `docs/design/**`, `docs/screenshots/index.json`, `docs/progress.json`, `docs/history.jsonl`, `docs/progress.html`, `docs/ledger.json`
+- `specs/**`, `.sentinel/**` *(except the gitignored `.sentinel/handoff.json`)*
+
+> **Worktree, Branch & PR Hygiene (human owner, 2026-12-07):**
+> - Create worktree `../sentinel-spec-0021` on `feat/spec-0021-market-monitors-pack` from an up-to-date `main` that already contains SPEC-0006, SPEC-0011 and SPEC-0020.
+> - Push the branch and open a **draft PR** before the first substantive commit.
+> - Commit **and push** after every coherent increment (suggested order: pack skeleton + DEMO adapter → shared grid/sparkline → WEI → GLCO → CRYP → MOST → GRID → TOP/N → HMAP → CENB → BAS → perf → screenshots). CI runs on the PR.
+> - Reviews happen on the PR diff; the merge goes through the PR after the human stage-gate.
+> - Never commit `Cargo.lock` or `docs/progress.*`. Never run repo-wide formatters.
+
+---
+
+## 3. Out of Scope
+
+- Shell, panel chrome, tokens, ui kit, command bar, catalog, registry/bootstrap, `src/ipc/**`, `src-tauri/**` (SPEC-0011, SPEC-0020, SPEC-0006).
+- Adding npm dependencies (declared on `main` before Wave 4, §4.0.1 and Q8).
+- Any provider, storage, core or DataHub change, including the datasets of §4.2 (they are requests to the owning Specs).
+- Promoting command statuses in `crates/sentinel-core` (the Architect does this on `main` after merge).
+- Neighbouring functions that the monitors only link to: `G`, `DES`, `QM` (SPEC-0008), `WIRP`, `MECO`, `ECAL`, `GC`, `FX`, `ALLQ`, `HYPE`, `NASK`.
+- AI-generated news summaries or LLM tagging (later `NASK` Spec on SPEC-0012); severity in v1 is deterministic (§4.8).
+- On-chain "network data" for crypto, CME crypto futures, licensed index futures and licensed B3 broker data (BYOK/premium, not in v1; §4.2).
+- Any direct `fetch()`, `WebSocket`, `XMLHttpRequest` or `EventSource` call (S1, S4).
+
+---
+
+## 4. Contracts & Types
+
+All widgets obey the rules of SPEC-0008 §4 verbatim (S1/S4 data path, S3/D4 Arrow, D3 `asOfUtc`, D5 freshness and derived-number provenance, tokens only, Inter tabular figures, no monospace, no `console.*`, no third-party terminal brands). Index, exchange, commodity and company names are data and are allowed; terminal-vendor brands are not.
+
+**Imports:** pack code imports only `../../registry/contracts` (types), `../../ui/**`, `../../telemetry/logger`, its own files and the §4.0.1 npm packages. It never imports `widgets/core/**` or any other pack.
+
+### 4.0 Pack registration, engines and upstream items
+
+#### 4.0.1 Engines & npm dependencies (declared before Wave 4, never by this Spec)
+
+| Package | License | Use |
+|---|---|---|
+| `@finos/perspective`, `@finos/perspective-viewer`, `@finos/perspective-viewer-datagrid` `^3` | Apache-2.0 | streaming grids (WEI, GLCO, CRYP, MOST list view, TOP/N, BAS) and the ranking/aggregation engine (MOST tiles, HMAP) |
+| `lightweight-charts` `^5` | Apache-2.0 | BAS multi-line chart (`attributionLogo: false`, NOTICE in third-party notices) |
+| `apache-arrow` (current major) | Apache-2.0 | decoding Arrow for Canvas/DOM views; building DEMO fixtures |
+
+- **Shared Perspective engine:** SPEC-0020 M2 ships `apps/desktop/src/ui/engines/perspective.ts` (`acquirePerspective()`, `PERSPECTIVE_THEME`) before Wave 4, and every widget here MUST use it. Only if M2 is not on `main` at branch time does the pack create one lazily started worker in `engines/perspective.worker.ts` behind the same lease interface, shared by all monitors, and record the duplicate-worker RAM as an open risk.
+- **Lean Canvas** (allowed by `apps/desktop/AGENTS.md` §4 for dense charts): GRID mini charts and the HMAP treemap use pack-owned Canvas 2D renderers (one canvas per panel), because one Lightweight Charts instance per cell (30+ per page) or a DOM/SVG treemap (500+ nodes) would break the frame budget. Sparklines use the ui kit's pure `paintSparkline(ctx2d, values, opts)` (item C7, §4.0.2).
+- **Who declares them:** SPEC-0020 adds only fonts and Playwright to `package.json`, and SPEC-0006 forbids new npm dependencies, so these three packages must be added before Wave 4 by an Architect chore commit or a SPEC-0020 amendment (open question Q8). Both widget packs (SPEC-0008, SPEC-0021) then branch from a `main` that has them. If any is absent at branch time, STOP and request an Architect amendment; never edit `package.json`.
+
+#### 4.0.2 Upstream contract items (additive, optional, feature-detected)
+
+C1–C5 are identical to SPEC-0008 §4.1 (dataset query kind, OHLCV `interval`, `openFunction`, `userState`, `resolveIdentity`/`openExternalUrl`/`requestMaximize`).
+
+**Panel Host (SPEC-0020 `ui/panel-host.ts`, already specified there):** every widget calls `getPanelHost(container)` and, when it returns a host, uses `setExportHandler` (CSV for grids and tables, PNG for canvases and charts), `setHelp` (F1 sheet with the widget's key table and data sources), `setSettingsRenderer` (Options → Settings: lists, optional columns, refresh periods), `setTitleSuffix` (e.g. region, feed name, bank), `setFunctionTabs` (BAS views), `setDemoData(true)` while any input is demo-served, and `setBusy` during dataset requests. Without a host (unit tests, the visual harness) the widget renders the ui kit `DemoBadge()` itself and skips the rest.
+
+This pack adds:
+
+| Id | Item | Owner | Behavior while absent |
+|---|---|---|---|
+| C6 | Canonical **news item** Arrow schema for `news:stream:<CHANNEL>` frames (§4.8) and the `news.backlog` dataset | SPEC-0011 A2 (core schema) | DEMO adapter serves both |
+| C7 | ui kit pure painter `paintSparkline(ctx, values, opts)` exported next to the `Sparkline` component | SPEC-0020 M1 §4.12 (specified there) | not applicable: it ships with the kit the pack depends on |
+
+Keyboard routing follows SPEC-0020 §4.8 (restated in SPEC-0008 §4.1): widgets consume only the keys listed per widget, `stopPropagation()` only for those, and never consume `Ctrl+K`, `` ` ``, `§`, `F1`, `Tab`, `Shift/Alt+Arrows`, `Ctrl+Alt+Arrows` or `Ctrl+Z`.
+
+#### 4.0.3 Registration and catalog
+
+```ts
+// apps/desktop/src/widgets/monitors/index.ts
+export const WIDGET_REGISTRATIONS: readonly WidgetRegistration[] = [
+  { codes: ['WEI', 'WEIF'], title: 'World equity indices', supportedAssetClasses: [], mount: mountWei },   // WEIF opens in Futures mode
+  { codes: ['CRYP'], title: 'Crypto monitor', supportedAssetClasses: [], mount: mountCryp },
+  { codes: ['GLCO', 'CO'], title: 'Global commodities', supportedAssetClasses: ['CMD', 'FUT'], mount: mountGlco },
+  { codes: ['MOST', 'MOV'], title: 'Market movers', supportedAssetClasses: [], mount: mountMost },
+  { codes: ['GRID'], title: 'Chart grid', supportedAssetClasses: [], mount: mountGrid },
+  { codes: ['TOP', 'N'], title: 'News', supportedAssetClasses: ANY, mount: mountNews },                  // N with a security filters to it
+  { codes: ['BAS'], title: 'Broker activity summary', supportedAssetClasses: ['EQ', 'ETF', 'FUT'], mount: mountBas },
+  { codes: ['CENB'], title: 'Central bank monitor', supportedAssetClasses: [], mount: mountCenb },         // modifier BCB | FED | ECB
+  { codes: ['IMAP', 'HMAP'], title: 'Market heatmap', supportedAssetClasses: [], mount: mountHeatmap },
+];
+```
+
+The four new codes must exist in the command catalog before they can be typed. The catalog is frozen at 82 in `crates/sentinel-core/src/commands.rs` (+ `registry.rs` `#[sentinel_cmd]`), `apps/desktop/src/command-bar/catalog.ts` and the parity test, so the expansion lands in the **single consolidated UI 2.0 catalog amendment, SPEC-0011 A2** (Wave 4 pre-flight), together with the codes of SPEC-0022 and SPEC-0023:
+
+| Code | Name | Domain | Aliases | Asset classes | Scope |
+|---|---|---|---|---|---|
+| `CRYP` | Crypto monitor | Derivatives, FX & Crypto/Perps | — | — (global) | global |
+| `GRID` | Chart grid | Charting & Quant Stats | — | — (global) | global |
+| `BAS` | Broker activity summary | Market Surveillance & Macro | — | `EQ`, `ETF`, `FUT` | either |
+| `CENB` | Central bank monitor | Market Surveillance & Macro | — | — (global) | global |
+
+Until the catalog lands, the four widgets are reachable only through the pack harness and tests; their registrations still compile and are discovered. Domain names follow SPEC-0011's catalog domain rename.
+
+Lifecycle is SPEC-0008 §4.2: `setVisible(false)` stops rAF loops, polls, DEMO ticks and canvas redraws; `unmount()` unsubscribes every topic, cancels every poll, deletes every Perspective view/table it created, and removes every listener and node.
+
+### 4.1 Shared pack infrastructure (`shared/`)
+
+- **Grid adapter (`shared/psp-grid.ts`):** one `perspective-viewer` (datagrid plugin) per grid, fed with transferable Arrow buffers, themed through `monitors.css` custom properties mapped to tokens: header `--surface-2`, 11 px uppercase at 40 %, 20 px rows, `--line-soft` row separators, no zebra, no cell borders, numbers right-aligned tabular, hover `--surface-2`, selection `--accent-dim` + 1 px accent left rule, up/down text `--up`/`--down`, change flash `--up-fill`/`--down-fill` for 240 ms. Group header rows (region, sector, section) show only their label in 11 px uppercase at 62 % on `--surface`, with no aggregate numbers.
+- **Sparkline overlay (`shared/sparkline-overlay.ts`):** sparkline columns are an empty placeholder column in Perspective; a single canvas layered over the datagrid's scroll area paints every visible row's sparkline (C7 painter) using the datagrid's row/column geometry, redrawn on scroll, resize and data change (rAF-coalesced). Line color `--up`/`--down` by sign versus the reference close; reference close drawn as a 1 px dotted `--line` baseline.
+- **Range bar (`shared/range-bar.ts`):** "Range" columns paint a hairline from low to high with a 3 px dot at the last price, through the same overlay.
+- **Dataset access (`shared/datasets.ts`):** typed helpers over C1 (`queryDataset(id, key, params)`) and OHLCV (`queryBars(figi, interval, range)`), each with `asOfUtc` = now (D3), cancellable, and wrapped by the DEMO adapter (§4.2). Polled datasets use a single `setTimeout` chain per widget (no overlapping requests), paused while hidden.
+- **DOM vs Perspective rule:** tables fed by live topics (quotes, perps, news streams) use Perspective. The ui kit `DataTable` (DOM, ≤ 1,000-row cap) is allowed only for (a) static or reference snapshots (CENB calendars, forecasts, decision history, "All banks"), (b) aggregated snapshots refreshed no faster than every 5 s with ≤ 200 rows (BAS tables), and (c) lists fed at ≤ 1 row/min with ≤ 200 rows (CENB press-release tabs, CRYP news strip). Pack code never creates a `<table>` itself.
+- **Formatting:** the ui kit `format.ts` (`fmtNumber`, `fmtPct`, `fmtSigned`, `fmtCompact`, `fmtDate`, `toneOf`; U+2212 minus; `—` for null) is used everywhere; `shared/format.ts` adds only instrument precision, basis points and exchange-time helpers. Canvas code reads colors with the ui kit `readToken`. Rules: prices by instrument precision (indices 2 dp, FX 4–5 dp, crypto by magnitude); changes signed (`+1.23`, `−0.45`, true minus sign U+2212); percentages 2 dp with `%`; bond moves in basis points (`+4.5 bp`); compact volumes (`213.4M`); time `HH:MM` in the instrument's exchange time zone when the last update is today there, else `MM/DD`.
+- **Freshness aggregation:** each widget reports the worst freshness of its live inputs; rows whose input is `S`/`STALE` render at `--text-faint` with a trailing amber `*`/`S` marker. A widget whose every row is stale shows a 20 px `--warn` statement bar: "**Data is stale.** Last update HH:MM."
+- **Empty states:** UI 2.0 statements (white lead phrase, dimmed continuation) via `EmptyState`; texts are given per widget.
+- **Keyboard helper (`shared/keys.ts`):** container-scoped handler implementing the per-widget key tables; active only while focus is inside the panel and not in a text input (except the listed input shortcuts).
+
+### 4.2 Data access, datasets and the DEMO adapter (`data/`)
+
+**Topics used (all already canonical or added by SPEC-0011/0007):** `market:quote:<FIGI>`, `perp:stats:<venue>:<symbol>`, `perp:book:<venue>:<symbol>`, `prediction:book:kalshi:<ticker>`, `macro:pit:<SERIES>` (series ids `bcb.sgs.<code>`, `bcb.focus.<IND>`, `fred.<SERIES>`, proposed `ecb.<FLOW>.<KEY>` and `eurostat.<DATASET>.<KEY>`), `news:stream:<CHANNEL>`.
+
+**Datasets (C1 ids; the authoritative registry and Arrow schemas are frozen by SPEC-0011 A2). "SPEC-0006 follow-up (derived)" means the proposed reference & derived datasets serving Spec (`fetch_dataset_arrow` + derived `mkt.*`), which the Architect must commission; until it exists these datasets are DEMO-only:**
+
+| Dataset | Key / params | Arrow columns (all non-null unless `?`) | Real source and v1 status | Feeding Spec |
+|---|---|---|---|---|
+| `universe.members` | universe id (e.g. `WEI.CASH`, `WEI.FUT`, `GLCO.DEFAULT`, `CRYP.DEFAULT`, `GRID.<id>`, `IDX.SP500`, `IDX.NDX`, `IDX.DJI`, `IDX.IBOV`, `MOST.<universe>`) | `instrument utf8` (FIGI or `venue:symbol`), `symbol utf8`, `name utf8`, `asset_class utf8`, `group utf8` (region / commodity sector / GICS-free Sentinel sector), `subgroup utf8?` (industry), `currency utf8`, `unit utf8?`, `expiry_date utf8?`, `shares_out f64?`, `tz utf8` | Sentinel-curated manifests (WEI, GLCO, CRYP, GRID) are configuration and ship as defaults in `data/universes/*.ts`; **index constituents** are licensed: S&P 500 / Nasdaq-100 / Dow 30 via EODHD Fundamentals (BYOK/premium), Ibovespa via B3's published theoretical portfolio (free download; unspecced provider). Sectors: SEC SIC codes (free) or B3 sector classification (free) mapped to a Sentinel 11-sector taxonomy; EODHD sector (BYOK) | SPEC-0010 amendment; new "B3 reference files" provider |
+| `mkt.session_ref` | universe id or FIGI list | `instrument`, `session_date utf8`, `prev_close f64`, `open f64?`, `ytd_base f64`, `hi_52w f64?`, `lo_52w f64?`, `avg_vol_10d f64?` | derived from stored daily OHLCV (B3 COTAHIST free; EODHD/Tiingo BYOK) | SPEC-0006 follow-up (derived) |
+| `mkt.movers` | `MOST.<universe>`; params `market`, `window` (`1D`/`5D`/`1M`/`YTD`), `direction`, `n` | `instrument`, `symbol`, `name`, `asset_class`, `last f64`, `chg_pct f64`, `chg_bp f64?`, `rank i32`, `direction utf8` | computed by the backend from quotes + `session_ref` for universes > 200 instruments | SPEC-0006 follow-up (derived) |
+| `mkt.heatmap` | `IDX.<id>` | `instrument`, `symbol`, `name`, `sector utf8`, `industry utf8`, `last f64`, `chg_pct f64`, `chg_vs_index_pct f64`, `ytd_pct f64`, `volume f64`, `rel_volume f64`, `mcap f64` | derived (quotes × shares_out); constituents as above | SPEC-0006 follow-up (derived) |
+| `mkt.bars_sparse` | universe id; params `interval` (`15m`), `sessions` (`2`) | `instrument`, `ts_ns i64`, `close f64` | batched 2-day sparkline closes (one query instead of N OHLCV queries) | SPEC-0006 follow-up; until then N × C2 OHLCV queries |
+| `mkt.breadth` | universe id (`WEI.CASH`) | `instrument`, `advancers u32`, `decliners u32`, `unchanged u32` | needs constituent quotes per index (licensed/BYOK); **not in v1** | SPEC-0006 follow-up (derived) |
+| `mkt.realized_vol` | universe id; params `window` (`30D`) | `instrument`, `vol_ann f64` | derived from daily OHLCV | SPEC-0006 follow-up (derived) |
+| `mkt.curve_front_next` | `GLCO.DEFAULT` | `instrument`, `front f64`, `next f64`, `spread f64`, `spread_chg f64` | futures curve, licensed (BYOK); **not in v1** | future futures-provider Spec |
+| `crypto.bars` | `CRYP.DEFAULT`; params `interval`, `sessions` | `instrument` (`venue:symbol`), `ts_ns i64`, `close f64` | SPEC-0007 recorder + venue REST klines (free) | SPEC-0007 follow-up |
+| `crypto.session_ref` | `CRYP.DEFAULT` | `instrument` (`venue:symbol`), `open_utc f64`, `prev_close f64`, `hi_24h f64`, `lo_24h f64`, `close_24h_ago f64` | SPEC-0007 recorder + venue REST klines (Binance, Hyperliquid; free) | SPEC-0007 follow-up |
+| `news.backlog` | channel; params `category`, `region`, `coverage`, `sector`, `query`, `limit` (≤ 500) | C6 news schema (§4.8) | Finnhub market & company news (free tier, BYOK key), EODHD news (BYOK), official filings (SEC EDGAR 8-K, CVM IPE fatos relevantes; free), central-bank press releases (Fed, ECB, BCB official feeds; free, unspecced) | new "news providers" Spec; SPEC-0010 for filings |
+| `b3.broker_activity` | FIGI, or `*` for market view; params `from`, `to`, `view` (`security`/`market`/`broker`), `broker?` | `broker_code u16`, `broker_label utf8`, `instrument utf8?`, `buy_qty f64`, `sell_qty f64`, `buy_value f64`, `sell_value f64`, `trades u32` | **BYOK/premium, not in v1.** Per-trade buyer/seller agent codes exist only in licensed B3 market data (UMDF / UP2DATA or a licensed vendor; `docs/architecture/01` B3 Market Data policy). No free official source in `docs/architecture/01` provides them. | future licensed B3 provider Spec |
+| `b3.broker_activity_ts` | same key/params | `broker_code u16`, `ts_ns i64`, `cum_net_qty f64`, `cum_net_value f64` | same as above (**not in v1**) | same |
+| `cb.calendar` | `BCB` \| `FED` \| `ECB` | `event_ts_utc utf8`, `kind utf8` (`decision`, `minutes`, `statement`, `testimony`, `report`, `speech`), `title utf8`, `status utf8` (`scheduled`/`done`) | official calendars published by each bank (free; curated annual file until a provider exists); FRED release dates for the FOMC press-release release (verify the release id at implementation) | SPEC-0004 amendment (BCB/FRED); new ECB/Eurostat SDMX provider |
+| `cb.decisions` | bank | `decision_date utf8`, `rate f64`, `change_bp f64`, `lower f64?`, `upper f64?`, `deposit f64?`, `lending f64?`, `vote utf8?` | derived from the policy-rate series (below) + statement metadata | same |
+
+**Policy and macro series used by CENB (`macro_pit` queries and `macro:pit:<SERIES>` topics; verify every code at implementation, never invent one):**
+
+| Bank | Series (canonical id) | Status |
+|---|---|---|
+| BCB | Selic target `bcb.sgs.432`; Selic daily `bcb.sgs.11`; PTAX `bcb.sgs.1`; IBC-Br `bcb.sgs.24363`; IPCA monthly `bcb.sgs.433` | in SPEC-0004's SGS catalog |
+| BCB | IPCA 12-month accumulated (`bcb.sgs.13522`), international reserves (`bcb.sgs.13621`); Focus per-meeting Selic and annual medians (IPCA, PIB, Selic, câmbio) | **requires a SPEC-0004 amendment** (SGS catalog extension; Focus `ExpectativasMercadoSelic` and `ExpectativasMercadoAnuais` endpoints; today only the monthly Focus endpoint exists) |
+| Fed | `fred.DFEDTARU`, `fred.DFEDTARL`, `fred.EFFR`, `fred.IORB`, `fred.WALCL`, `fred.RRPONTSYD`, `fred.CPIAUCSL`, `fred.PCEPILFE`, `fred.UNRATE`, `fred.GDPC1`; SEP medians `fred.FEDTARMD`, `fred.GDPC1MD`, `fred.UNRATEMD`, `fred.PCECTPIMD` | SPEC-0004 FRED/ALFRED connector (any series id; free key) |
+| Fed | market-implied decision probabilities from Kalshi FOMC markets (`prediction:book:kalshi:<ticker>`), labeled "Prediction market, not a policy forecast" | SPEC-0007 |
+| ECB | deposit facility, main refinancing and marginal lending rates (ECB Data Portal `FM` dataflow), €STR (`EST` dataflow), Eurosystem balance sheet (`ILM`), HICP from **Eurostat** (`prc_hicp_manr`; `docs/architecture/01` notes the ECB ICP dataflow was discontinued after Dec 2025); Eurosystem staff projections (verify dataflow, else DEMO) | **unspecced:** new ECB Data Portal + Eurostat SDMX connector (`docs/architecture/01` Phase 2) |
+
+**DEMO adapter (`data/demo-hub.ts`)** — same contract and rules as SPEC-0008 §4.6: `withDemoFallback(hub)` forwards to the real hub and serves a fixture only when the hub is the mock (`sourceProvider === 'mock'` frame or a zero-length query result) or rejects the request as unknown or unsupported; Arrow fixtures are built with `apache-arrow` from `mulberry32` seeded by FNV-1a of `dataset|key`, anchored on the SPEC-0020 demo instant `2026-12-07T15:45:01Z` (NY 10:45:01); live demo ticks are a seeded 2 Hz random walk, stopped when hidden and frozen when the page URL carries `demo=1` (SPEC-0020 demo workspace) or `freeze=1` (pack harness); demo inputs report `{ code: '*', sourceProvider: 'demo', entitlementNote: 'Demo data: deterministic fixture, not market data' }` and the widget calls `PanelHost.setDemoData(true)` (or renders `DemoBadge()` without a host). In demo mode user-state namespaces (C4) use an in-memory store and never touch `localStorage`. The adapter and fixtures are pack-local (they do not import SPEC-0008's adapter). Fixture contents per widget are listed in §4.3–§4.11. Demo fixtures never contain real people's names or real broker names.
+
+### 4.3 `WEI` / `WEIF` — World equity indices (`wei/`, prototype panel `WEI` in `01-launchpad.html`, reference #08)
+
+- **Toolbar (`PanelToolbar`, exactly as the prototype):** `News ▾` (`Select` of regions; picking one calls C3 `openFunction('N', { modifier: <region> })`) · view `Select` `Standard` \| `Session` \| `Performance` · `Checkbox` `+Trading` (default on) · `Checkbox` `Volatility` · `Checkbox` `Index` · `Checkbox` `Futures` (WEIF opens with it checked) · `Checkbox` `Δ AVAT` (default on) + window `Select` `5D` \| `10D` \| `20D` \| `30D` (default `10D`) · search icon (opens a filter input over the name column).
+- **Grid:** Perspective, grouped by region in the fixed order **Americas, EMEA, APAC**; group header rows show the region name and the row count (e.g. `AMERICAS 6`), collapsible.
+- **Columns, `Standard` view (exact order; the prototype's set):**
+
+| # | Header | Content | Format | Shown when |
+|---|---|---|---|---|
+| 1 | `Index` | index name; trailing amber `*` when delayed | text, ellipsis | always |
+| 2 | `Tkr` | index symbol | text, 62 % | `Index` checked |
+| 3 | `2D` | sparkline of 15-minute closes over the last 2 sessions, baseline `prev_close` | 64 px overlay | always |
+| 4 | `Value` | last | 2 dp, grouped | always |
+| 5 | `Net chg` | last − `prev_close` | signed, up/down color | always |
+| 6 | `%Chg` | net / `prev_close` | signed %, up/down color | always |
+| 7 | `Δ AVAT` | today's volume vs the N-day average volume | signed % | `Δ AVAT` checked |
+| 8 | `Adv/Dec` | advancing / declining constituents | `19 / 11` | `+Trading` checked |
+| 9 | `Vol 30D` | 30-day realized volatility, annualized | % 1 dp | `Volatility` checked |
+| 10 | `%YTD` | last / `ytd_base` − 1 | signed %, up/down color | always |
+
+- **`Session` view (exact):** `Index` · `2D` · `Value` · `Net chg` · `%Chg` · `Time` (`HH:MM` exchange time, or `MM/DD`) · `High` · `Low` · `%YTD`. **`Performance` view (exact):** `Index` · `Value` · `%Chg` · `5D %` · `1M %` · `3M %` · `%YTD` · `1Y %`.
+- **Futures mode:** same views; `Index` header becomes `Contract` (e.g. "S&P 500 fut Mar27") and an `Expiry` column (`MMM YY`) follows it; `Adv/Dec` is hidden.
+- **Inputs:** `universe.members` (`WEI.CASH` / `WEI.FUT`), `market:quote:<FIGI>` per row, `mkt.session_ref` (prev close, YTD base, average volume, high/low), sparkline closes (`mkt.bars_sparse` or C2 OHLCV `15m`), `mkt.breadth` for `Adv/Dec` and `mkt.realized_vol` for `Vol 30D` (§4.2). Sources: index levels via EODHD (`INDX`, 15-min delayed, BYOK) and Brapi (Ibovespa, delayed); free EOD fallback for S&P 500, Dow and Nasdaq Composite from FRED (`fred.SP500`, `fred.DJIA`, `fred.NASDAQCOM`, freshness `*`). **Breadth and index volume need constituent data (BYOK/licensed); index futures are exchange-licensed (CME, Eurex, B3): both BYOK, not in v1 — they run on DEMO data or show `—`.**
+- **Keyboard:** `↑/↓` move row; `Enter` → `onNavigateSymbol` (link group); `Shift+Enter` → C3 `openFunction('G')`; `Space` on a group row collapses/expands it; `F` toggles Futures; `V` cycles views; `/` opens the filter input.
+- **States:** empty filter → "**No indices match.** Clear the filter or change the view."; Futures without data and without DEMO → "**Index futures need a licensed feed.** Add a BYOK futures provider in KEYS."
+- **DEMO fixture (names as in the prototype):** Americas 6 (Dow Jones, S&P 500, Nasdaq 100, S&P/TSX, Mexico IPC, Ibovespa), EMEA 8 (Euro Stoxx 50, FTSE 100, CAC 40, DAX, IBEX 35, FTSE MIB, OMX Stockholm 30, Swiss Market Index), APAC 8 (Nikkei 225, TOPIX, Hang Seng, CSI 300, S&P/ASX 200, KOSPI, Nifty 50, Taiex); levels near the prototype's values; front-month futures for each in Futures mode.
+
+### 4.4 `CRYP` — Crypto monitor (`cryp/`, prototype panel `CRYP` in `01-launchpad.html`, reference #08)
+
+- **Header security selector (shell):** shows `SNTL10 IDX` (the derived index) by default.
+- **Toolbar (exactly as the prototype):** view `Select` `Standard` \| `Derivatives` · `Radio` `Exchange data` (default) \| `Network data` (rendered disabled with the tooltip "On-chain network data is not in v1") · `Quote: USD ▾` (`USD` \| `USDT`) · `Interval 2D ▾` (sparkline window `1D` \| `2D` \| `5D`).
+- **Index header row (DOM `KeyValue`-styled strip, rAF-updated):** `Sentinel Crypto 10` · `IDX` chip · last (Inter Tight 300, `--fs-h3`) · net chg · %chg · `Open` value · `Prev` value. The index is computed in the widget as the equal-weight average of the 10 largest coins' returns versus the UTC-day open, rebased to 1000 at 2026-01-01 00:00 UTC; its tooltip states the formula and inputs (no licensed crypto index is used).
+- **Grid (Perspective), sections `COINS <n>` then `FUTURES <n>`, exact columns (the prototype's set):** `Name` · `Tkr` · `Last` · `Net chg` · `%Chg` · `Open` · `Prev` · `2D`. `Derivatives` view (exact): `Name` · `Tkr` · `Mark` · `%Chg` · `Funding 8h` · `APR` · `OI (USD)` · `2D`.
+- **Row tooltip (as the prototype):** name, `Ticker <TKR> CRYPTO`, then "Click to load into linked panels", "Double-click to open all quotes `QM`", "Right-click for more options".
+- **Crypto news strip:** title `CRYPTO NEWS` + `More` (C3 `openFunction('TOP', { modifier: 'CRYPTO' })`); the 3 latest items (headline, source, time) from `news:stream:crypto` (DOM list; ≤ 1 item/min typical).
+- **Inputs:** `perp:stats:<venue>:<symbol>` (`index_price` = the venue's spot composite, used as `Last` for coins and labeled so in the column tooltip; `mark_price`, `open_interest_base`, `funding`), `crypto.session_ref` (`Open` = UTC-day open, `Prev` = previous UTC-day close), sparkline bars (`crypto.bars`). All from SPEC-0007 (free public Binance and Hyperliquid streams; recorder + venue REST klines for history). **The prototype's dated futures ("BTC future Dec 26") are CME-licensed: BYOK, not in v1. In v1 the `FUTURES` section lists perpetuals (`BTC perpetual`, `BTC-PERP`), an accepted difference from the prototype.** On-chain network data: not in v1.
+- **Keyboard:** `↑/↓` move row across sections; `Enter` → `onNavigateSymbol(<venue key>, symbol)`; `Shift+Enter` → C3 `openFunction('HYPE')` for perps; `D` toggles `Standard`/`Derivatives`; `M` opens `More` news.
+- **States:** venue stream silent > 30 s → rows `S` (SPEC-0006 policy); empty list → "**No coins selected.** Pick a list in Settings."
+- **DEMO fixture (as the prototype):** 14 coins (Bitcoin, Ethereum, Solana, XRP, Cardano, Ethereum Classic, Dogecoin, Bitcoin Cash, Litecoin, Monero, Chainlink, Avalanche, Polkadot, Stellar); futures BTC and ETH perpetuals; 3 synthetic headlines; levels near the prototype's values.
+
+### 4.5 `GLCO` / `CO` — Global commodity prices (`glco/`, prototype panel `GLCO` in `01-launchpad.html`, reference #08)
+
+- **Toolbar (exactly as the prototype):** `Radio` `Spreads` \| `Avg` \| `Performance` (default) · `Checkbox` `AVAT vs` (default on) + window `Select` `5D` \| `10D` \| `20D` · last-column `Select` `%Chg YTD` \| `%Chg 1M` \| `%Chg 1Y` · currency `Select` `USD` \| `Native`.
+- **Grid:** Perspective grouped by sector in the order **Energy, Metals, Agriculture, Livestock** (`ENERGY 7`, …).
+- **Columns, `Performance` mode (exact order; the prototype's set):** `Commodity` · `Exch` (venue code, e.g. `NYM`, `ICE`, `LME`, `CBT`) · `2D` · `Price` · `Net chg` · `%Chg` · `Δ AVAT` (when checked) · `%YTD` (header follows the last-column select: `%YTD`, `%1M`, `%1Y`).
+- **`Avg` mode (exact):** `Commodity` · `Exch` · `Price` · `MA 50` · `MA 200` · `% vs MA 200`. **`Spreads` mode (exact):** `Commodity` · `Exch` · `Front` · `Next` · `Spread` · `Spread chg`.
+- **Currency:** `USD` converts non-USD contracts with `market:quote:<FX FIGI>` mid rates (derived; tooltip shows the rate and its freshness); `Native` shows the contract currency.
+- **Inputs:** `universe.members` (`GLCO.DEFAULT`, with `unit`, `currency`, venue code), `market:quote:<FIGI>` (front-month futures), `mkt.session_ref`, sparkline closes, `mkt.curve_front_next` for Spreads (§4.2). **Exchange futures quotes (CME, ICE, LME) are licensed → BYOK (EODHD/Databento), not in v1.** Free EOD spot via FRED for WTI (`fred.DCOILWTICO`), Brent (`fred.DCOILBRENTEU`) and Henry Hub (`fred.DHHNGSP`) through `macro_pit` (freshness `*`); IMF monthly primary-commodity prices are too stale for a monitor and are not used.
+- **Keyboard:** as WEI; `1`–`3` select the mode `Radio`; `A` toggles `AVAT vs`.
+- **States:** empty filter → "**No commodities match.** Clear the filter."; `Spreads` without curve data → column statement "Spreads need the futures curve (BYOK)".
+- **DEMO fixture (as the prototype):** Energy 7 (WTI crude NYM, Brent crude ICE, Heating oil NYM, Gasoline RBOB NYM, Gasoil ICE, Natural gas HH NYM, Natural gas TTF ICE), Metals (Gold, Silver, Platinum, Copper COMEX, Aluminium LME, Nickel LME, Zinc LME, Iron ore), Agriculture (Corn, Soybeans, Wheat, Coffee, Sugar, Cocoa, Cotton), Livestock (Live cattle, Lean hogs).
+
+### 4.6 `MOST` / `MOV` — Market movers (`most/`, reference #03 right)
+
+- **Toolbar:** universe `Select` (`All asset classes`, `Equities`, `FX`, `Bonds`, `Commodities`, `Crypto`, `Watchlist`) · market `Select` (`Global`, `US`, `Brazil`, `Europe`, `Asia`) · direction `Segmented` `Gainers` \| `Losers` \| `Both` · window `Segmented` `1D` \| `5D` \| `1M` \| `YTD` (crypto uses rolling 24 h for `1D`) · tile size `Segmented` `S` \| `M` \| `L` · view `Segmented` `Tiles` \| `List`.
+- **Tiles layout:** section "TOP GAINERS" then "TOP LOSERS" (11 px uppercase at 62 %); each section has asset-class cards in the fixed order **Equity, FX, Bonds, Commodities, Crypto**, laid out in as many columns as fit (min card width 168 px); each card has a 20 px header (class name + count) and up to `n` tiles (default 5).
+- **Tile anatomy (size M, 168 × 56 px):** line 1 name (11 px, 62 %) + class `Chip`; line 2 change (Inter Tight 300, 18 px, white: `±x.xx%`, or `±x.x bp` for bonds) with a 64 × 20 sparkline on the right (window series); line 3 last price (12 px, 62 %). Fill by magnitude with the ui kit `heatStep(chg, scale)` on the `--heat-*` ramp, scale 3 % (bonds 15 bp); a zero step is lifted to ±1 so every tile shows its direction. Hover → `--line-strong` outline; focus → 1 px accent outline. Size S drops line 3 and the sparkline; size L adds `Net` and volume.
+- **List view:** Perspective grid, exact columns `Rank` · `Name` · `Class` · `Last` · `% chg` (bp for bonds) · `Net` · `Volume` · `2D`, grouped by direction.
+- **Engine:** universes ≤ 200 instruments (Watchlist, small universes): subscribe `market:quote:<FIGI>`/`perp:stats:*` and rank in a Perspective table (one view per class × direction, `sort` by change, read rows `0..n`); larger universes: poll `mkt.movers` every 5 s (min 2 s), paused when hidden. Tiles are DOM (≤ 50 nodes), text updated once per rAF; sparklines via C7.
+- **Keyboard:** arrows move tile focus in reading order; `Enter` → `onNavigateSymbol`; `Shift+Enter` → `openFunction('G')`; `L` toggles Tiles/List; `G`/`D`/`B` set Gainers/Losers/Both.
+- **States:** a card with no members shows "No gainers" / "No losers" (12 px at 40 %); whole universe empty → "**No movers yet.** The session has not opened or the universe is empty."
+- **DEMO fixture:** 5 movers per class and direction drawn from a 120-instrument demo universe (US/BR equities such as NVDA, AMD, PETR4, VALE3; FX majors and BRL crosses; US/BR/DE 10-year yields; the GLCO commodities; the CRYP coins), with an empty Bonds-gainers card to exercise the empty tile state.
+
+### 4.7 `GRID` — Chart grid (`grid/`, reference #03 left)
+
+- **Toolbar:** universe `Select` (`Watchlist`, `World indices`, `US mega caps`, `Ibovespa top 30`, `Crypto majors`, `Commodities`, user lists via C4 `grid.lists`) · search input ("Search symbol or name", 120 ms debounce, filters the universe) · range `Segmented` `1D 5D 1M 3M 6M YTD 1Y 5Y` · interval `Select` (`Auto` maps 1D→5m, 5D→15m, 1M→1h, 3M/6M/YTD/1Y→D, 5Y→W; manual override when C2 is present) · chart type `Segmented` `Candles` \| `Line` \| `Area` · `Checkbox` `Normalize` (% from range start) · columns `Select` (`Auto`, 4, 5, 6, 8) · count label (`170 assets`).
+- **Cells:** `Auto` columns = ⌊width / 280 px⌋ (6 at 1920 px), 5 rows per page (30 cells at 1920 × 1080). Each cell has a 20 px DOM header (`SYMBOL · class chip`, last price, `% chg` colored, freshness dot, `⤢` open-in-G button) over a plot with a 3-tick right price axis, 2–3 date/time labels, last-price tag, and a "no data" statement when empty. The focused cell gets the accent outline.
+- **Footer:** `1–30 of 170 assets` (left) and `‹ Page 1 of 6 ›` (right).
+- **Engine:** one Canvas 2D per page, DPR-aware, painting every cell through the pure `drawMiniChart(ctx2d, rect, bars, opts)`; hover crosshair per cell (vertical hairline + value label). Only the visible page queries bars (C2 OHLCV, one query per instrument, at most 4 in flight) and subscribes quotes; leaving a page unsubscribes its topics.
+- **Keyboard:** arrows move cell focus; `Enter` → `onNavigateSymbol`; `Shift+Enter` or `⤢` → `openFunction('G')`; `PageUp`/`PageDown` change page; `/` focuses search; `N` toggles Normalize.
+- **States:** search with no match → "**No assets match.** Clear the search or pick another universe."; per-cell missing bars → cell statement "No bars".
+- **DEMO fixture:** the "World indices" (25), "US mega caps" (40), "Crypto majors" (10) and "Commodities" (24) universes plus a 170-instrument "Watchlist" for pagination; seeded bars per range/interval.
+
+### 4.8 `TOP` / `N` — News with intelligence filters (`news/`, prototype panel `N` in `01-launchpad.html` and the news column of `06-monitors-grid.html`; references #03 center, #08)
+
+- **Toolbar row (exactly as the `01-launchpad.html` `N` panel):** `+ Create feed` (saves the current filters as a named feed, C4 `news.feeds`) · `Options ▾` (sort `Most recent` \| `Severity`; show/hide marker column) · `Open searches ▾` (saved searches, C4 `news.searches`) · `Translate` (rendered disabled: "Translation arrives with the AI copilot") · active filter tags as removable `Chip` tags (e.g. `North America equities ×`, `Top stories ×`) · `Sources ▾` · `Dates ▾` · `Languages ▾` · pager `‹ Pg 1 of 14 ›`. The panel title suffix (`PanelHost.setTitleSuffix`) is the active feed name, e.g. "North America equities".
+- **Intelligence row (reference #03; shown by default in `TOP`, collapsed behind an `Intelligence ▾` toggle in `N`):** search input "Search headlines, tickers, topics" · category `Tabs` `All` \| `Breaking` \| `Macro` \| `Alerts` \| `Insider` \| `Earnings` \| `Filings` \| `Central banks` \| `Crypto` · `Select`s region (`All regions`, `Americas`, `EMEA`, `APAC`, `Brazil`), coverage (`All coverage`, `Linked security`, `Watchlist`, `Portfolio`), sector (`All sectors` + the Sentinel 11 sectors) · feed header `Main feed · <n> items` + `Pause`/`Resume` + `Refresh`.
+- **Feed grid (Perspective), exact columns (the prototype's set):** marker (8 px dot column) · `Headline` · `Ticker` (first ticker, `+n` when more) · `Source` (generic source class: `Wire`, `Filing`, `PR`, `Flow`, `Blog`, `Central bank`) · `Time` (`HH:MM`, or `MM/DD` before today). Hidden: `id`, `severity`, `category`, `region`, `sector`, `figis`.
+- **Marker and weight (as the prototype):** newest unread item of severity ≥ 2 → accent dot with `--glow`; other unread items → `--text-muted` dot and headline in Inter 500 `--text-strong`; read items → no dot, headline `--text`.
+- **Severity highlighting (deterministic, no AI in v1; `news/severity.ts`, pure and unit-tested):** `3` critical → row fill `--down-fill` (trading halts, central-bank rate decisions, items the source flags as breaking, material-fact filings and 8-K items 1.01–2.06 / 5.02); `2` important → 2 px `--warn` left rule (earnings releases, guidance, rating actions, scheduled macro releases); `1` relevant → headline `--accent` (mentions a security in the linked group or watchlist); `0` normal.
+- **Modes:** `TOP` = all channels; `N` with a security = items whose `figis` contain the panel's FIGI; `N` without a security behaves like `TOP`. Modifiers `CRYPTO`, `MACRO`, `CB`, `EARNINGS` preselect a category tab.
+- **Story view:** `Enter` or double-click opens an inline reader pane (right 40 %): headline, source, time, tickers as `Chip`s (click → `onNavigateSymbol`), the provider's summary when present, and "Open source" (C5 `openExternalUrl`, https only; else a copyable URL). No full-text scraping.
+- **Pager:** `Pg n of m` is derived from the visible row capacity; `‹ ›` scroll by one page (Perspective stays virtualized).
+- **Inputs:** `news:stream:<CHANNEL>` for channels `general`, `company`, `macro`, `crypto`, `filings`, `cb.fed`, `cb.ecb`, `cb.bcb`; `news.backlog` on mount, refresh and filter change (≤ 500 items). The Perspective table keeps the newest 5,000 rows (`limit`).
+- **C6 news item schema (requested, core):** `id utf8`, `published_ns i64`, `received_ns i64`, `source utf8`, `source_class utf8`, `headline utf8`, `summary utf8?`, `url utf8?`, `tickers utf8` (comma list), `figis utf8` (comma list), `category utf8`, `region utf8?`, `sector utf8?`, `lang utf8`, `severity_hint u8?`.
+- **Accepted difference from the prototype:** the prototype's `Sentinel AI` summary row is out of scope (AI summaries arrive with `NASK`); DEMO fixtures contain no AI items.
+- **Keyboard:** `↑/↓` move; `Enter` open story; `Esc` closes the story pane (consumed only while it is open); `/` focuses search; `1`–`9` select category tabs; `Space` pause/resume; `R` refresh; `PageUp`/`PageDown` page.
+- **States:** no items → "**No headlines match.** Widen the filters or clear the search."; paused → amber "Paused · <k> new" chip in the feed header; stream silent → freshness `S`.
+- **DEMO fixture:** 240 synthetic headlines over 24 h across all categories, regions, sectors and source classes (company items use real tickers with neutral invented events, as in the prototype; central-bank items use generic wording such as "Central bank holds policy rate"), with a seeded 1 item / 5 s live stream (frozen in demo mode); no real people's names.
+
+### 4.9 `BAS` — Broker activity summary, B3 (`bas/`, prototype panel `BAS` in `01-launchpad.html`, reference #08 bottom-left)
+
+> **Data honesty:** per-broker buy/sell activity requires the buyer/seller agent codes carried by licensed B3 market data. No free official source in `docs/architecture/01` provides it, so **`BAS` is BYOK/premium and not in v1**. This Spec ships the complete UI and freezes its datasets so a future licensed B3 provider fills it without UI changes; until then it runs on DEMO data (badged) or shows the entitlement empty state.
+
+- **Function tabs (22 px row via `PanelHost.setFunctionTabs`; in-body `Tabs` when no host):** `Security view` · `Market view` · `Broker view`.
+- **Controls row (exactly as the prototype):** `Exchange` `Select` `Brazil (B3)` (single option in v1) · `Interval` `Select` `Period` \| `Intraday` · from `2026-12-01` – to `2026-12-07` `TextInput` `kind: "date"` fields (Period) · `Filter` `Select` `All` \| `Top 6` \| `Selected` · `Chart` `Select` `Net volume` \| `Gross volume` \| `Net value (BRL)` · `Checkbox` `Auto-select top 6` (default on).
+- **Body:** left table (≈ 38 % width) | right chart.
+- **Security view table (`DataTable`, aggregated snapshot refreshed every 10 s, ≤ 200 rows; §4.1 rule), exact columns (the prototype's set):** selection `Checkbox` tinted with the broker's series color · `Broker` · `Gross vol` (number + `InlineBar`) · `Net vol` (signed number + diverging `InlineBar`, `--up-fill`/`--down-fill`). Rows grouped `SELECTED tracking top 6` then `OTHERS` (collapsible). Optional columns (Settings): `Buy vol`, `Sell vol`, `Avg buy`, `Avg sell`, `Net value`, `% of total`.
+- **Market view table (exact):** `Broker` · `Gross value (BRL)` · `Net value (BRL)` · `Securities` · `Top security`. **Broker view:** broker `Select`, then `Security` · `Gross vol` · `Net vol` · `Net value` · `Avg price`.
+- **Chart (Lightweight Charts):** title `CUMULATIVE NET VOLUME · CONTRACTS` (unit follows the metric) with `Annotate` (adds a horizontal note line, stored per panel in C4 `bas.notes`) and `Zoom` (box zoom; `0` resets); up to 6 line series in `--series-1..6` matching the checkbox tints; right price axis with one value tag per series; zero baseline `--line`; crosshair legend with every series value.
+- **Inputs:** `b3.broker_activity`, `b3.broker_activity_ts` (polled every 10 s intraday, paused when hidden). Net = buy − sell (unit-tested invariant).
+- **Keyboard:** `↑/↓` move row; `Space` toggles selection of the focused broker; `T` toggles auto-top-6; `[`/`]` switch views; `+`/`-`/`0` zoom in/out/reset.
+- **States:** no entitlement and no DEMO → "**Broker activity needs licensed B3 data.** Connect a BYOK B3 provider in KEYS."; non-B3 security → "**Broker activity covers B3 only.** Choose a B3-listed security."
+- **DEMO fixture (as the prototype):** security `WDOZ6 FUT` (mini USD/BRL future) and PETR4; 30 fictional brokers with prototype-style names ("ATLAS CTVM", "VERTICE DTVM", "NORTE INVEST", "PRISMA CV", "MERIDIANO", "SOLAR CORR", "BRASA DTVM", "ORBITA INV", "TERRA CTVM", "CAPITAL SUL", "RIO CORR", "PAMPA DTVM", …), never real broker names; seeded intraday cumulative flows that sum to zero across brokers.
+
+### 4.10 `CENB` — Central bank monitor (`cenb/`, prototype `08-central-bank.html`, reference #10)
+
+- **Header strip (32 px):** bank `Select` `BCB` \| `Fed` \| `ECB` (also via modifier `CENB BCB|FED|ECB`; default BCB) · policy instrument name (e.g. "Selic target", "Fed funds target range", "Deposit facility rate") · current value (Inter Tight 300, `--fs-h3`) · `since <date>` · `Next decision <date> <HH:MM tz>` · freshness.
+- **Left navigation (180 px `TreeNav`):**
+  - **Policy:** Overview · Decisions history · Statements & minutes · Calendar · Members
+  - **Operations:** Open market operations · Balance sheet · Liquidity & reserves · FX reference rates
+  - **Expectations:** Survey expectations · Market-implied path · Forecasts
+  - **Documents:** Press releases · Speeches · Publications
+- **Center, Overview (default):** two `KeyValue` blocks side by side:
+  - **Last decision:** Date · Policy rate (or range) · Change (bp) · Vote · Deposit/IORB rate · Lending rate.
+  - **Next decision:** Date · Time (tz) · Days to go · Survey median (BCB Focus per-meeting Selic; Fed SEP end-year median; ECB "—" unless a survey series is configured) · Market-implied (Fed: Kalshi FOMC probability of hold/cut/hike; others "—").
+
+  Below them, two blocks: **Operations** (balance sheet total, reserve/repo facility usage, FX reference) and **Expectations** (12-month inflation expectation, end-year policy-rate expectation).
+- **Tabs row (22 px):** `Events` · `News` · `Research` · `Speeches` · `Overview` · `All banks`.
+  - `Events`: `DataTable` `Date` · `Time` · `Event` · `Status` from `cb.calendar`.
+  - `News` / `Research` / `Speeches`: `DataTable` `#` · `Headline` · `Source` · `Date` from `news.backlog` + `news:stream:cb.<bank>` filtered by category (≤ 200 rows, ≤ 1 row/min).
+  - `All banks`: `DataTable` `Bank` · `Policy rate` · `Last change (bp)` · `Last decision` · `Next decision` · `CPI y/y` · `Real rate` for BCB, Fed, ECB (others: "Not in v1").
+- **Forecast grid (bottom of Overview):** `DataTable` rows `Real GDP (y/y %)`, `CPI (y/y %)` (IPCA / PCE / HICP per bank), `Unemployment (%)`, `Policy rate (end-year %)`; columns = years Y−4 … Y+2; actuals in `--text`, projections in `--text-muted` with headers suffixed `e` (e.g. `2027e`); source line under the grid ("BCB Focus survey medians", "FOMC SEP medians", "Eurosystem staff projections").
+- **Right rail (200 px), "Related functions":** code chip + label, each calling C3: `WIRP` Rate probabilities · `MECO` Macro economics · `ECAL` Economic calendar · `GC` Curves (bank's sovereign curve) · `FX` Currency · `N` Central-bank news (`modifier: CB`) · `CENB` other banks.
+- **Inputs:** §4.2 policy/macro series via `queryArrowBatch({ kind: 'macro_pit', … })` + `macro:pit:<SERIES>` topics, `cb.calendar`, `cb.decisions`, `prediction:book:kalshi:<ticker>`, `news.backlog` / `news:stream:cb.<bank>`. Members tab: committee roles and the last vote from statement metadata; personal names appear only when an official source provides them, never in DEMO fixtures ("Member A" … "Member L").
+- **Engine:** static reference and low-frequency macro data → DOM via the ui kit (`TreeNav`, `KeyValue`, `DataTable`, `Tabs`, `StatFigure`, `Chip`, `Select`); no Perspective needed.
+- **Keyboard:** `B` cycles bank; `↑/↓` move in the navigation tree, `←/→` collapse/expand a section, `Enter` selects; `[`/`]` switch tabs; `Enter` on a related function opens it.
+- **States:** a series not ingested → value `—` with a provenance tooltip naming the missing provider (e.g. "Requires the ECB/Eurostat SDMX connector"); a bank with no connector at all and no DEMO → "**No data source for this bank yet.** BCB and Fed use official free sources; ECB needs its SDMX connector."
+- **DEMO fixture:** plausible 2026 values for the three banks (decision history of the last 12 meetings, calendar of the next 8, 30 press items per bank with generic titles, forecasts Y−4…Y+2), anchored on the demo clock.
+
+### 4.11 `IMAP` / `HMAP` — Market heatmap (`heatmap/`, prototype `07-heatmap.html`, reference #14)
+
+- **Toolbar (exact controls, left to right):** index `Select` (`S&P 500`, `Nasdaq-100`, `Dow 30`, `Ibovespa`, `Watchlist`; the command modifier `SP500` \| `NDX` \| `DJI` \| `IBOV` \| `WL` preselects it, default `SP500`) · `Size by` `Select` (`Market cap`, `Abs % chg`, `Volume`, `Equal`) · `Color by` `Select` (`% chg`, `% chg vs index`, `YTD %`, `Rel. volume`) · `Label` `Select` (`Ticker + value`, `Ticker`, `None`) · `Sectors` `Segmented` `Show` \| `Hide` · `Animate` `Segmented` `On` \| `Off` · `Update` `Slider` 250–5,000 ms (step 250, label e.g. `1000 ms`; real data minimum 1,000 ms) · `Color` `Segmented` `Auto` \| `Manual` (+ `TextInput` `kind: "number"` ±% in Manual).
+- **Canvas:** sectors as frames with a 16 px header (11 px uppercase sector name at 62 %); industries as sub-frames with a 12 px header (10 px uppercase at 40 %) when the frame is ≥ 48 px tall; tiles separated by 1 px `--bg`; tile label = ticker (Inter 500, 10–28 px scaled by tile area) and the color-metric value below (12 px); labels hidden when the tile is < 28 × 18 px. `Sectors: Hide` renders one flat treemap.
+- **Color mapping:** 7-step `--heat-*` ramp. `Auto` = symmetric scale at the 95th percentile of |metric|, clamped to [1 %, 5 %] (for `Rel. volume`: centered at 1.0×, [0.5×, 2×]); `Manual` = user ±x.
+- **Layout:** squarified treemap in the pure `heatmap/layout.ts` (sorted by size descending, ties by instrument id; deterministic), recomputed only when sizes change by > 0.5 % or the frame resizes; colors repainted every update interval.
+- **Animate:** `On` → color cross-fade and rectangle tween over `--dur` (240 ms, `--ease`); `Off` → instant. `prefers-reduced-motion` forces `Off`.
+- **Interaction:** hover → `Tooltip` (name, last, % chg, % vs index, YTD, market cap, volume, sector › industry); click → `onNavigateSymbol`; double-click → `openFunction('G')`; context `Menu` → `DES`, `G`, `N`, `FA`.
+- **Engine:** a Perspective table (shared worker) holds the constituents; a view grouped by `[sector, industry]` provides frame aggregates (market-cap-weighted change for headers); the Canvas renders. Data: `universe.members` (`IDX.<id>`) + `mkt.heatmap` polled at the update interval (or quote topics for `Watchlist` ≤ 200).
+- **Keyboard:** arrows move tile focus spatially (nearest centroid in the direction); `Enter` → `onNavigateSymbol`; `Shift+Enter` → `openFunction('G')`; `S` toggles sectors; `A` toggles animate; `I` cycles index.
+- **States:** constituents not entitled and no DEMO → "**Index membership is licensed.** Use Watchlist, or connect a BYOK fundamentals provider."; all values flat (pre-open) → tiles at `--heat-0` with a statement "Market closed. Showing last session."
+- **DEMO fixture:** a 503-name "S&P 500"-shaped universe across 11 Sentinel sectors and ~60 industries with plausible market caps (real tickers for the largest 100, synthetic `DMxxx` tickers for the tail), a 30-name Dow-shaped set and an 86-name Ibovespa-shaped set; seeded % changes with sector-level correlation.
+
+---
+
+## 5. Performance & RAM Budget
+
+- **Synthetic load:** 12-panel monitors workspace (WEI, WEIF, CRYP, GLCO, MOST tiles, MOST list, GRID, TOP, BAS, CENB, HMAP, HMAP) on the DEMO hub at 500 ticks/s coalesced into 16 ms batches: main-thread work per batch p95 **< 16.67 ms** (hard gate); any single focused monitor **< 8.33 ms**.
+- **Grids:** a 200-row Perspective grid applying a 16 ms batch: main-thread handler **< 2 ms** p95; sparkline overlay repaint of 40 visible rows **< 2 ms**.
+- **HMAP:** squarified layout of 503 tiles **< 4 ms**; full repaint **< 6 ms**; color-only repaint **< 3 ms**; tween frames **< 6 ms**.
+- **GRID:** paint of a 30-cell page (≈ 390 bars per cell) **< 12 ms**; hover crosshair repaint **< 2 ms**.
+- **MOST tiles:** re-rank + DOM update of 50 tiles **< 4 ms**.
+- **Polling:** never more than one in-flight request per dataset per widget; no polling while hidden.
+- **RAM:** the pack adds **≤ 80 MB** WebView heap with all nine widgets open (excluding the shared Perspective worker, whose ≤ 140 MB budget is SPEC-0008's); zero monotonic growth across 20 mount/unmount cycles per widget.
+- **Anti-regression:** recorded metrics MUST NOT regress by more than **+10 %**.
+
+---
+
+## 6. Deterministic Verification Commands
+
+Run from the worktree root; paste literal outputs into `.sentinel/handoff.json` and the PR description:
+
+```bash
+npm --prefix apps/desktop ci --no-audit --no-fund
+npm --prefix apps/desktop run typecheck
+npm --prefix apps/desktop run test
+npm --prefix apps/desktop run build
+python3 -c "import pathlib, re; bad=[str(p) for p in pathlib.Path('apps/desktop/src/widgets/monitors').rglob('*') if p.is_file() and p.suffix in {'.ts','.tsx','.css','.html'} and '__tests__' not in p.parts and re.search(r'#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(', p.read_text(encoding='utf-8'))]; assert not bad, f'HARDCODED_COLOR:{bad}'; print('MONITORS_TOKENS_ONLY_OK')"
+python3 -c "import pathlib, re; bad=[str(p) for p in pathlib.Path('apps/desktop/src/widgets/monitors').rglob('*') if p.is_file() and p.suffix in {'.ts','.tsx'} and '__tests__' not in p.parts and re.search(r'\bconsole\.\w+\s*\(', p.read_text(encoding='utf-8'))]; assert not bad, f'CONSOLE:{bad}'; print('MONITORS_NO_CONSOLE_OK')"
+python3 -c "import pathlib, re; bad=[str(p) for p in pathlib.Path('apps/desktop/src/widgets/monitors').rglob('*') if p.is_file() and p.suffix in {'.ts','.tsx'} and re.search(r'\bfetch\s*\(|\bWebSocket\b|XMLHttpRequest|EventSource', p.read_text(encoding='utf-8'))]; assert not bad, f'NETWORK:{bad}'; print('MONITORS_NO_NETWORK_OK')"
+python3 -c "import pathlib, re; bad=[str(p) for p in pathlib.Path('apps/desktop/src/widgets/monitors').rglob('*') if p.is_file() and p.suffix in {'.ts','.tsx','.css','.html'} and re.search(r'<table\b|createElement\(\s*[\'\"]table', p.read_text(encoding='utf-8'), re.I)]; assert not bad, f'DOM_TABLE:{bad}'; print('MONITORS_NO_DOM_TABLE_OK')"
+python3 -c "import pathlib, re; bad=[str(p) for p in pathlib.Path('apps/desktop/src/widgets/monitors').rglob('*') if p.is_file() and p.suffix in {'.ts','.tsx','.css','.html'} and re.search(r'monospace|JetBrains|\bMono\b', p.read_text(encoding='utf-8'))]; assert not bad, f'MONOSPACE:{bad}'; print('MONITORS_NO_MONOSPACE_OK')"
+python3 -c "import pathlib, re; bad=[str(p) for p in pathlib.Path('apps/desktop/src/widgets/monitors').rglob('*') if p.is_file() and re.search(r'bloomberg|\bbbg\b|\bbgn\b|refinitiv|tradingview|terafab|galaxy', p.read_text(encoding='utf-8', errors='ignore'), re.I)]; assert not bad, f'BRAND:{bad}'; print('MONITORS_NO_BRANDS_OK')"
+python3 -c "import pathlib, re, os; root=pathlib.Path('apps/desktop/src').resolve(); pack=root/'widgets'/'monitors'; ok=[str(pack), str(root/'ui'), str(root/'registry'/'contracts'), str(root/'telemetry'/'logger')]; bad=[f'{p}:{s}' for p in pack.rglob('*.ts') for s in re.findall(r'(?:from|import)\s*\(?\s*[\'\"](\.[^\'\"]+)[\'\"]', p.read_text(encoding='utf-8')) if not any(os.path.normpath(str(p.parent/s)).startswith(o) for o in ok)]; assert not bad, f'IMPORT_BOUNDARY:{bad}'; print('MONITORS_IMPORT_BOUNDARY_OK')"
+python3 tools/sentinel_progress.py --local
+git checkout -- docs/progress.json docs/history.jsonl docs/progress.html 2>/dev/null || true
+git diff --name-only origin/main...HEAD
+```
+
+**Visual capture (local, Windows, recorded; not a CI gate).**
+- **Entry point:** the SPEC-0020 demo workspace `?demo=1&fn=<url-encoded command line>` (one tab, the function maximized, real UI 2.0 chrome, mock DataHub, frozen clock `2026-12-07T15:45:01Z`). With the mock hub the pack's DEMO adapter serves every input and freezes ticks.
+- **Codes not yet in the catalog** (`CRYP`, `GRID`, `BAS`, `CENB` until the §4.0.3 expansion lands) are captured through the pack harness `apps/desktop/src/widgets/monitors/__visual__/harness.html?w=<CODE>[&sym=<symbol>][&mod=<modifier>]&freeze=1`, which mounts one registration full-frame with the DEMO adapter and a test-only hairline frame. Vite serves it in dev only; production code never imports it. Once the catalog lands, recapture through `?demo=1&fn=`.
+- **Tool:** the Playwright CLI from SPEC-0020's `@playwright/test`, Edge channel; the Edge headless CLI is the fallback.
+
+```bash
+npm --prefix apps/desktop run dev   # background; http://localhost:1420
+OUT="$PWD/docs/screenshots/ui-2.0/spec-0021"
+shot() { npx --prefix apps/desktop playwright screenshot --channel msedge --viewport-size "1920,1080" --wait-for-timeout 1500 "$1" "$OUT/$2-1920x1080.png"; }
+A="http://localhost:1420/?demo=1&fn="
+H="http://localhost:1420/src/widgets/monitors/__visual__/harness.html?freeze=1&w="
+shot "${A}WEI" 01-wei;            shot "${A}WEIF" 02-weif;           shot "${H}CRYP" 03-cryp
+shot "${A}GLCO" 04-glco;          shot "${A}MOST" 05-most;           shot "${H}GRID" 06-grid
+shot "${A}TOP" 07-top;            shot "${A}AAPL%20N" 08-n-aapl
+shot "${H}BAS&sym=WDOZ6" 09-bas;  shot "${H}CENB&mod=BCB" 10-cenb-bcb
+shot "${H}CENB&mod=FED" 11-cenb-fed; shot "${H}CENB&mod=ECB" 12-cenb-ecb
+shot "${A}IMAP" 13-imap-sp500;    shot "${A}HMAP%20IBOV" 14-hmap-ibov
+# fallback per capture: "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" --headless=new --hide-scrollbars --window-size=1920,1080 --screenshot=<abs png> "<url>"
+```
+
+---
+
+## 7. Binary Acceptance Criteria
+
+**Registration & contracts**
+- [ ] `apps/desktop/src/widgets/monitors/index.ts` exports `WIDGET_REGISTRATIONS` with exactly the codes of §4.0.3 (`WEI`, `WEIF`, `CRYP`, `GLCO`, `CO`, `MOST`, `MOV`, `GRID`, `TOP`, `N`, `BAS`, `CENB`, `IMAP`, `HMAP`); `apps/desktop/src/widgets/index.ts` does not exist; no file outside the pack is imported except `registry/contracts`, `ui/**` and `telemetry/logger` (§6 scan).
+- [ ] Every widget feature-detects C1–C7 and, with each absent, behaves as specified in SPEC-0008 §4.1 / §4.0.2 (tests with a context lacking each optional member).
+
+**Data path & DEMO**
+- [ ] With a spy hub, each widget subscribes exactly the topics and requests exactly the datasets/series listed for it (asserted lists), and `unmount()` releases every subscription and poll.
+- [ ] The DEMO adapter serves fixtures only under the §4.2 conditions (fake real hub that serves one dataset and rejects another); identical seeds produce byte-identical Arrow buffers; demo inputs report `sourceProvider: 'demo'` and every demo-fed widget shows the "Demo data" chip; `freeze=1` stops ticks.
+- [ ] `setVisible(false)` stops rAF loops, polls, DEMO ticks and canvas redraws for every widget (fake timers + rAF spy); 20 mount/unmount cycles per widget leave zero listener, node, Perspective view or timer growth.
+
+**Per widget (vitest + jsdom on the DEMO hub; column headers asserted against exported constants)**
+- [ ] WEI: with the default checkboxes the `Standard` columns are exactly `Index, 2D, Value, Net chg, %Chg, Δ AVAT, Adv/Dec, %YTD` (the prototype's set); each checkbox adds/removes exactly its column; the `Session` and `Performance` views show their exact sets (`Session` includes `Time`); Futures renames `Index` to `Contract`, adds `Expiry` and hides `Adv/Dec`; groups ordered Americas, EMEA, APAC with counts; `WEIF` opens with Futures checked; `F`, `V`, `/`, `Space`, `Enter`, `Shift+Enter` behave per §4.3.
+- [ ] CRYP: the `Sentinel Crypto 10` header equals the equal-weight formula on the fixture within 1e-9; `Standard` columns exactly `Name, Tkr, Last, Net chg, %Chg, Open, Prev, 2D` and `Derivatives` columns exactly per §4.4; sections `COINS` then `FUTURES` with counts; `Network data` is disabled with its tooltip; `More` calls `openFunction('TOP', { modifier: 'CRYPTO' })`.
+- [ ] GLCO: `Performance` columns exactly `Commodity, Exch, 2D, Price, Net chg, %Chg, Δ AVAT, %YTD` (the prototype's set), `Avg` and `Spreads` exactly per §4.5; the last-column select renames `%YTD` to `%1M`/`%1Y`; `USD` conversion uses the FX quote and shows it in the tooltip; sectors ordered Energy, Metals, Agriculture, Livestock; `CO` alias mounts the same widget.
+- [ ] MOST: top-n per class and direction equals a reference sort of the fixture; bonds show bp; tile fills equal `heatStep(chg, 3 %)` (bonds 15 bp, zero lifted to ±1); empty card statement renders; Tiles/List toggle shows the exact list columns.
+- [ ] GRID: 30 cells per page at 1920 px, pagination labels `1–30 of 170 assets` / `Page 1 of 6`, search filters with debounce, only the visible page's topics are subscribed, `drawMiniChart` is pure (same inputs → identical canvas call log).
+- [ ] TOP/N: feed columns exactly marker, `Headline, Ticker, Source, Time` (the prototype's set); the toolbar renders the prototype's controls with `Translate` disabled; the intelligence row is open in `TOP` and collapsed in `N`; the severity table classifies the fixture's labeled cases correctly; category, region, coverage and sector filters and search narrow the rows; `N` with a security keeps only items whose `figis` contain it; pause/resume and the story pane work; `Esc` is consumed only while the story pane is open.
+- [ ] BAS: views are published through `PanelHost.setFunctionTabs` when a host exists (in-body `Tabs` otherwise); Security-view columns exactly checkbox, `Broker, Gross vol, Net vol` with the `SELECTED tracking top 6` / `OTHERS` groups; net = buy − sell for every row; auto-top-6 selects the six largest gross volumes; chart series count equals the selected brokers (≤ 6) with swatch colors matching; the entitlement empty state renders when neither real data nor DEMO is available.
+- [ ] CENB: header, navigation tree, Overview blocks, tabs, forecast grid and related-functions rail render for BCB, Fed and ECB; each value maps to the §4.2 series id (asserted table); a missing series renders `—` with the provenance tooltip; related functions call C3.
+- [ ] HMAP: `layout.ts` is deterministic, tile areas are proportional to the size metric within 1 %, rectangles do not overlap and fill each frame; Auto color scale matches the 95th-percentile rule; Animate Off and `prefers-reduced-motion` paint without tweening; the update slider changes the poll/repaint period; click, double-click and keyboard navigation behave per §4.11.
+
+**Performance**
+- [ ] `__perf__/monitors_frame_budget.test.ts` passes every §5 gate and emits `monitors_main_thread_p95_ms`, `hmap_layout_503_ms`, `grid_page_paint_ms` for the handoff.
+
+**Visual (Playwright/Edge at 1920×1080, §6). For each capture the reviewer opens the PNG next to its prototype rendered at 1920×1080 and records one PASS line in the PR review covering: toolbar controls and column set in the prototype's order, regions in the same arrangement, 20 px rows, 12 px data, 11 px uppercase labels, tokens only, no monospace, "Demo data" label present. Width differences between a maximized widget and a prototype panel are expected; content and density are not.**
+- [ ] `01-wei`, `02-weif`, `03-cryp`, `04-glco`, `08-n-aapl` and `09-bas` vs the matching panels of `docs/design/ui-2.0/screens/01-launchpad.html`.
+- [ ] `05-most`, `06-grid` and `07-top` vs `docs/design/ui-2.0/screens/06-monitors-grid.html`.
+- [ ] `13-imap-sp500` and `14-hmap-ibov` vs `07-heatmap.html`.
+- [ ] `10-cenb-bcb`, `11-cenb-fed` and `12-cenb-ecb` vs `08-central-bank.html`.
+- [ ] All 14 PNGs exist under `docs/screenshots/ui-2.0/spec-0021/` and are attached to the PR description.
+
+**Process**
+- [ ] Every §6 command exits `0` and its literal output is in `.sentinel/handoff.json` and the PR description.
+- [ ] `git diff --name-only origin/main...HEAD` lists only `apps/desktop/src/widgets/monitors/**` and `docs/screenshots/ui-2.0/spec-0021/**`.
+- [ ] The branch was pushed with a draft PR from the start, CI is green on the PR, and the review was done on the PR diff.
+- [ ] Zero unrelated auto-formatter churn outside lines changed for this Spec.
+
+---
+
+## 8. Open Questions (human owner)
+
+- **Q1 — Catalog expansion (82 → 92).** `CRYP`, `GRID`, `BAS`, `CENB` plus the codes of SPEC-0022 (`RRG`/`ROT`, `BT`, `GR` → `RATIO`) and SPEC-0023 (`RMS`, `IDEA`, `DOCS`, `TEAR`) need core + TS catalog changes. *Recommendation:* one consolidated catalog amendment, SPEC-0011 A2, merged as its own PR before Wave 4, not per-widget edits.
+- **Q2 — `GRID` vs existing `GG`.** `GG` ("Composite graphs") is security-scoped. *Recommendation:* add `GRID` as the global universe grid and keep `GG` for a later security-centric composite; both reuse `drawMiniChart`.
+- **Q3 — `BAS` data.** Real broker activity needs licensed B3 data. *Recommendation:* ship the UI on DEMO data now and decide on a licensed B3 BYOK vendor later; never scrape.
+- **Q4 — HMAP rendering.** `apps/desktop/AGENTS.md` §4 lists heatmaps under Perspective. *Recommendation:* accept "Perspective worker as the data/aggregation engine + Canvas treemap renderer", since the Perspective treemap plugin cannot meet the token ramp, labels, animation and 500-tile budget.
+- **Q5 — Prototype coverage.** `01-launchpad.html` already draws WEI, CRYP, GLCO, BAS and N. *Recommendation:* `06-monitors-grid.html` must draw GRID, MOST (tiles) and TOP with the intelligence filters of reference #03 before this Spec starts; the prototype's dated crypto futures and `Sentinel AI` news rows are accepted v1 differences (perpetuals; no AI items).
+- **Q6 — DEMO adapter in release builds.** *Recommendation:* same as SPEC-0008 Q1 (on in v1, always badged, Settings switch later).
+- **Q7 — ECB/Eurostat connector and news providers.** CENB (ECB) and TOP/N need providers that have no Spec yet. *Recommendation:* add a Wave 4/5 provider Spec "ECB Data Portal + Eurostat SDMX" and a "news providers" Spec (Finnhub news REST, EODHD news, official filings and central-bank press feeds) that publish into `macro:pit:*` and `news:stream:*`.
+- **Q8 — Who adds the widget npm dependencies.** `lightweight-charts`, `@finos/perspective*` and `apache-arrow` are declared by no Spec today (SPEC-0020 adds only fonts and Playwright). *Recommendation:* one Architect chore commit on `main` before Wave 4 (exact versions, licenses checked, lockfile refreshed) that also declares the later packs' `uplot`, `maplibre-gl` (SPEC-0022) and `@codemirror/*`, `@lezer/highlight` (SPEC-0023), so no widget Spec ever touches `package.json`.

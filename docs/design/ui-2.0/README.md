@@ -1,0 +1,34 @@
+# Sentinel UI 2.0: static prototypes
+
+These are high-fidelity static HTML prototypes for UI 2.0. They are the visual acceptance reference for SPEC-0020 and the widget Specs. The binding direction is in `DESIGN.md`, and the only allowed colors, fonts and sizes are in `tokens.css`.
+
+## Files
+
+| Path | What it is |
+|---|---|
+| `tokens.css` | Design tokens and the single source of truth. Loads the fonts from `./fonts/`. |
+| `base.css` | Reusable component primitives, documented block by block (see its index). |
+| `fonts/` | Self-hosted Inter, Inter Tight and Unbounded variable fonts (latin subset). `OFL.txt` holds the license and `README.md` the package versions. |
+| `screens/*.html` | The prototype screens. Each one links `../tokens.css` and `../base.css` and adds screen-local CSS in a `<style>` block. |
+| `png/*.png` | Headless Edge captures of each screen, under the same name. |
+
+Every screen uses the full app chrome: the 32px titlebar with workspace tabs, then the 28px launchpad toolbar or a function tab row, then the content, then the 20px status bar. All data is illustrative, deterministic, and labeled "Demo data" in the bottom-right corner. There are no external URLs or CDNs.
+
+## Screens
+
+| Screen | Size | Shows |
+|---|---|---|
+| `00-components.html` | 1920×1080 | Kitchen sink of every `base.css` primitive. It covers panel anatomy with numbered callouts, the canvas with snap ghost and focus, toolbar/tabs/window controls, command line, status bar, Screens/Page menus, dense tables (group rows, selection, totals, inline ± bars, sparklines), the `.xs` table variant, heat ramp, key/value list, stat figures, statements, empty panel, buttons, inputs, selects, segmented controls, checkbox/radio/switch, chips/tags/keys, freshness badges, the demo tag, menu, tooltips, function tab row and tool row, command palette, chart primitives, series and link-group colors, the icon set, study panes, and the type scale. |
+| `01-launchpad.html` | 1920×1080 | The "Launchpad: Credit PM" workspace (tabs: Credit PM, Macro, Brazil, +) with 9 panels: `G` intraday bars with bands/MA studies and Z-score, RSI and MACD sub-panes; `N` news feed; `BAS` broker activity table plus multi-line net-volume chart; `WEI` world indices (Americas/EMEA/APAC, 2D sparklines); `CRYP` crypto monitor with index strip, futures, crypto news and a hover tooltip; `GLCO` commodities with its Options menu open; `WL` performance map with heat cells; `ECO` economic calendar; and a floating Launchpad toolbar panel. |
+| `02-launchpad-ultrawide.html` | 3440×1440 | A 32:9 "Cross-asset" launchpad with 13 panels: `GRID` 6×7 mini candlestick charts with pagination; `MOST` most-active list; `FX` cross-rate heat matrix; `G` chart; `N` intelligence feed with severity rows; `HMAP` sector treemap; `ECO`; `MOV` top gainers/losers tiles by asset class; `CRYP` (compact); `AI` assistant chat with citations and a contribution chart; compact `WEI` and `GLCO`; and a floating `ALRT` price-alert form. |
+| `03-new-tab.html` | 1920×1080 | The New tab start page. It has a market-hours line, the Sentinel statement, a large command input with inline completion and syntax examples, 12 suggested functions, recent screens with layout thumbnails, pinned securities, a market snapshot (hero figures plus a grouped quote table), and a "For you" footer. |
+
+## Re-rendering
+
+```sh
+"C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" --headless=new --disable-gpu --hide-scrollbars \
+  --force-device-scale-factor=1 --window-size=1920,1080 --virtual-time-budget=3000 \
+  --screenshot=<abs>/png/01-launchpad.png file:///<abs>/screens/01-launchpad.html
+```
+
+Use `--window-size=3440,1440` for the ultrawide screen. The capture flag hides real scrollbars, so screens draw a static `.fake-scroll` thumb where a panel would scroll.

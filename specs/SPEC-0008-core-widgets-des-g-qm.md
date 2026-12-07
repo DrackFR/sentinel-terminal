@@ -5,7 +5,7 @@
 - **Execution Wave:** `Wave 4 (Parallel — SPEC-0008 ∥ SPEC-0009 ∥ SPEC-0010 ∥ SPEC-0021, disjoint paths)`
 - **Model Routing (Implementer):** `Claude Opus 5.5 (high) or Gemini 4 Neon`
 - **Model Routing (Reviewer):** `Claude Opus 5.5 (high), independent clean context` *(never the implementing session)*
-- **Depends On:** `SPEC-0001`, `SPEC-0002`, `SPEC-0005` *(A2 frozen contracts)*, `SPEC-0006` *(DataHub client, binary endpoints)*, `SPEC-0011` *(pack discovery glob + widget contract additions C1–C5, §4.1)*, `SPEC-0020` *(UI 2.0 tokens, fonts, ui kit `apps/desktop/src/ui/**`, npm dependencies, shared engines)*
+- **Depends On:** `SPEC-0001`, `SPEC-0002`, `SPEC-0005` *(A2 frozen contracts)*, `SPEC-0006` *(DataHub client, binary endpoints)*, `SPEC-0011` *(A1: pack discovery glob; **A2 (Wave 4 pre-flight, Architect-routed)**: widget contract additions C1–C7, the canonical dataset-id registry and the consolidated UI 2.0 catalog amendment, §4.1)*, `SPEC-0020` *(M1: UI 2.0 tokens, fonts, ui kit `apps/desktop/src/ui/**`, Panel Host API, keyboard routing §4.8, demo workspace; **M2**: shared Perspective engine `src/ui/engines/perspective.ts`)*, the **pre-Wave-4 npm chore** (§4.0), **Architect precondition P2** *(prototypes `docs/design/ui-2.0/screens/04-des.html`, `05-chart.html`, `06-monitors-grid.html` and their PNGs committed on `main` before the branch is cut; `04-des` exists at critic time, `05`/`06` do not)*
 - **Soft data dependencies (served by the DEMO adapter until they land):** `SPEC-0004` (Brapi, BCB/FRED), `SPEC-0007` (Finnhub WS quotes), `SPEC-0010` (EODHD, SEC EDGAR, CVM), the reference-data serving path (`fetch_dataset_arrow`, §4.6) and gap G1 (out-of-process provider host)
 - **Target Subsystem(s):** `apps/desktop/src/widgets/core`
 - **Branch / Worktree Convention:** `feat/spec-0008-core-widgets-des-g-qm`, worktree `../sentinel-spec-0008`
@@ -34,7 +34,7 @@
 Ship Sentinel's first three production widgets as the **core pack** (`apps/desktop/src/widgets/core/`), in the UI 2.0 design language and at the information density of the owner's references:
 
 - **`DES`**: a security description screen that reproduces reference #01 region by region, fed by canonical DataHub topics and reference datasets;
-- **`G` / `GIP` / `GIP5`**: TradingView Lightweight Charts (Canvas) over binary Apache Arrow IPC, with a full drawing toolbar, indicators, templates and per-security drawing persistence (reference #15);
+- **`G` / `GIP` / `GIP5`**: Lightweight Charts (`lightweight-charts`, Canvas) over binary Apache Arrow IPC, with a full drawing toolbar, indicators, templates and per-security drawing persistence (reference #15);
 - **`QM`**: a streaming quote monitor on FINOS Perspective WASM inside a Web Worker, restyled to UI 2.0.
 
 Done means: the three widgets mount from `widgets/core/index.ts`, run fully on the mock DataHub through the DEMO adapter, pass the automated 500 ticks/s, 12-panel frame-budget test (main-thread p95 < 16.67 ms), and match their prototypes in reviewer-inspected 1920×1080 screenshots.
@@ -106,10 +106,10 @@ All widgets MUST obey:
 | `@finos/perspective`, `@finos/perspective-viewer`, `@finos/perspective-viewer-datagrid` `^3` | Apache-2.0 | `QM` grid in a dedicated Web Worker |
 | `apache-arrow` `^18` (or the current major) | Apache-2.0 | decoding Arrow IPC for Canvas/DOM views and building DEMO fixtures |
 
-- **Shared Perspective engine:** if SPEC-0020 ships `apps/desktop/src/ui/engines/perspective.ts` (one lazily started worker shared by every pack), `QM` MUST use it. Otherwise this pack creates `widgets/core/engines/perspective.worker.ts`, started lazily on the first `QM` mount and terminated when the last `QM` unmounts; the handoff records the duplicate-worker RAM as an open risk.
+- **Shared Perspective engine:** SPEC-0020 M2 ships `apps/desktop/src/ui/engines/perspective.ts` (`acquirePerspective()`, `PERSPECTIVE_THEME`; one lazily started worker shared by every pack) before Wave 4, and `QM` MUST use it. Only if M2 is not on `main` at branch time does this pack create `widgets/core/engines/perspective.worker.ts` behind the same lease interface (started on the first `QM` mount, terminated when the last unmounts) and record the duplicate-worker RAM as an open risk.
 - **Who declares them:** SPEC-0020 adds only fonts and Playwright, and SPEC-0006 forbids new npm dependencies, so these packages must be added before Wave 4 by one Architect chore commit or a SPEC-0020 amendment (Q4). If any package above is absent from `package.json` at branch time, STOP and request an Architect amendment; do not edit `package.json`.
 
-### 4.1 Upstream contract items requested from SPEC-0011 (additive, optional, feature-detected)
+### 4.1 Upstream contract items requested from SPEC-0011 A2 (Wave 4 pre-flight; additive, optional, feature-detected)
 
 | Id | Item (in `registry/contracts.ts`, wired by SPEC-0011 / SPEC-0020) | Used by | Behavior while absent |
 |---|---|---|---|
@@ -121,7 +121,7 @@ All widgets MUST obey:
 
 **Panel Host usage (SPEC-0020, not a contract change):** at mount each widget calls `getPanelHost(container)`. `DES`: `setExportHandler` (`csv` = the Snapshot rail as label/value rows, `png`), `setHelp`. `G`/`GIP`: `setExportHandler` (`png` via `chart.takeScreenshot()`, `csv` = visible OHLCV bars), `setSettingsRenderer` (default interval, chart type, magnet default), `setHelp` (tool and key list), `setTitleSuffix` (interval and adjustment, e.g. "1D · Split adj."). `QM`: `setExportHandler` (`csv` of the visible view), `setSettingsRenderer` (column set, list management), `setTitleSuffix` (list name). Every widget calls `setDemoData(true)` while any input is demo-served and `setBusy` during history loads. With no host, the "Demo data" label is the ui kit `DemoBadge` inside the body and export/settings/help are not offered.
 
-**Keyboard routing (SPEC-0020 shell requirement):** keydown events reach the focused panel's container before the global shell handler, and the shell ignores events whose propagation the widget stopped. Widgets consume only the keys listed per widget and never consume `Ctrl+K`, `` ` ``, `§`, `F1`, `Tab`, `Shift/Alt+Arrows` or `Ctrl+Alt+Arrows`.
+**Keyboard routing (SPEC-0020 §4.8, binding):** keydown events reach the focused panel's container before the global shell handler, and the shell ignores events whose propagation the widget stopped or whose default it prevented. Widgets consume only the keys listed per widget and never consume `Ctrl+K`, `` ` ``, `§`, `F1`, `Tab`, `Shift/Alt+Arrows`, `Ctrl+Alt+Arrows`, `Ctrl+T/W/Tab` or `Ctrl+S`; `Esc`, `Ctrl+Z/Y` and `Ctrl+E` only under the conditions stated per widget.
 
 ### 4.2 Pack registration (`apps/desktop/src/widgets/core/index.ts`)
 
@@ -149,7 +149,7 @@ export const WIDGET_REGISTRATIONS: readonly WidgetRegistration[] = [
 | Price chart card | Header `PRICE CHART` + `Segmented` `1 Year` \| `Intraday`; right shortcut chips `G ›`, `N ›`, `NASK ›` (C3: open `G`, `N`, `NASK` for the same security). Body: candles + volume histogram pane, dotted last-price line, last-price tag and volume tag on the right axis, month ticks | Lightweight Charts (shared `chart/` modules) |
 | Stats card | Header `STATS` + chips `FA ›`, `EM ›`, `ANR ›`; key/values: `Price`, `Shares Out`, `Market Cap` | `KeyValue` |
 | EPS estimates | Header `EPS ESTIMATES` + note `(FY ends <Month>)`; columns = next quarter (`Q<n>`), next two fiscal years (`FY<yy>`); rows `Date` (expected report date `Mon YY`), `EPS` (consensus mean, 2 dp) | `DataTable` (static reference) |
-| Analyst ratings | Header `ANALYST RATINGS`; columns `Firm` \| `Analyst` \| `Rating` \| `Target` (`$prev → $new`, cell `--up-fill`/`--down-fill` when raised/cut) \| `Date` (`MM/DD/YY HH:MM`); 5 most recent rows; centered `Show all` (C3: opens `ANR`) | `DataTable`, `HeatCell` |
+| Analyst ratings | Header `ANALYST RATINGS`; columns `Firm` \| `Analyst` \| `Rating` \| `Target` (`$prev → $new`, cell `--up-fill`/`--down-fill` when raised/cut) \| `Date` (`MM/DD/YY HH:MM`); 5 most recent rows; centered `Show all` (C3: opens `ANR`) | `DataTable` (Target cell through `Column.render` with a token fill class) |
 | Snapshot rail (220 px) | Title `SNAPSHOT`; groups and rows, in this order: **Market info** `Exchange`, `Currency`, `Float` · **Company stats** `Employees`, `Insiders`, `Institutions` · **Valuation ratios** `P/Sales`, `P/Book`, `EV/EBITDA`, `EV/R`, `EV`, `Trl P/E`, `Fwd P/E` · **Dividend & yield** `Trl Yld`, `Fwd Yld`, `5Y Avg Yld`, `Payout R`, `Ex Div Date`, `Div Date` · **Risk & sentiment** `Beta`, `Short`, `Short R` · **Identifiers** (collapsed) `FIGI`, `ISIN`, `LEI` (+ badge "No reported parent (not proof of independence)" when GLEIF has no parent), `CIK`/`CNPJ`, `OpenData ID`, `MIC` | `KeyValue` groups, `Tooltip` provenance |
 
 - Numbers: Inter 12 px tabular, right-aligned; labels 11 px at 62 %; group titles 11 px uppercase at 40 %; missing values render `—` with a provenance tooltip saying why (e.g. "Requires EODHD Fundamentals (BYOK)").
@@ -202,7 +202,7 @@ export const WIDGET_REGISTRATIONS: readonly WidgetRegistration[] = [
 
 ### 4.6 Data sources, datasets & the DEMO adapter (`data/`)
 
-Every input below is requested through `ctx.dataHub`. The dataset ids are the canonical C1 ids shared with SPEC-0021; the authoritative registry of dataset ids and Arrow schemas lives in SPEC-0011's C1 amendment.
+Every input below is requested through `ctx.dataHub`. The dataset ids are the canonical C1 ids shared with SPEC-0021; the authoritative registry of dataset ids and Arrow schemas is frozen by SPEC-0011 A2. "SPEC-0006 follow-up" below means the proposed **reference & derived datasets serving Spec** (`fetch_dataset_arrow` in `src-tauri` plus the derived `mkt.*` datasets), which the Architect must commission before these inputs can go live; until then they run on the DEMO adapter.
 
 | Input | Topic / query | Real source (v1 status) | Feeding Spec |
 |---|---|---|---|
@@ -268,7 +268,7 @@ shot "${A}NVDA%20DES" 01-des
 shot "${A}AVGO%20G" 02-g
 shot "${A}QM" 03-qm
 shot "${A}AVGO%20GIP" 04-gip
-# fallback per capture: "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" --headless=new --disable-gpu --hide-scrollbars --window-size=1920,1080 --screenshot=<abs png> "<url>"
+# fallback per capture: "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" --headless=new --hide-scrollbars --window-size=1920,1080 --screenshot=<abs png> "<url>"
 ```
 
 ---

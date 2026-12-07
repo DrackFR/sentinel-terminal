@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1920">
+<title>Sentinel UI 2.0 · 13 Relative rotation graph (RRG)</title>
+<!-- Sentinel UI 2.0 static prototype: RRG maximized inside a launchpad tab. Illustrative, deterministic (seeded) demo data. -->
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../base.css">
+<style>
+body { width: 1920px; height: 1080px; }
+/* Function screen frame: titlebar 32 | maximized panel (header 26, function tabs 22, tool rows, content) | status bar 20. */
+.app.fn { grid-template-rows: var(--titlebar-h) minmax(0, 1fr) var(--statusbar-h); }
+.panel.max { position: absolute; inset: 4px; } /* maximized inside the tab: 4px canvas gutter, same as screens 04-08 */
+.fbody { position: relative; flex: 1 1 auto; min-height: 0; display: flex; overflow: hidden; }
+/* SVG chart text + helpers (shared by the analytics screens). */
+.svgc { position: absolute; left: 0; top: 0; }
+.svgc text { font-family: var(--font-ui); font-size: 10px; fill: var(--text-faint); font-variant-numeric: tabular-nums; }
+.svgc text.t11 { font-size: 11px; }
+.svgc text.ttl { font-size: 10px; fill: var(--text-faint); letter-spacing: 0.04em; }
+.svgc .gl { stroke: var(--line-soft); shape-rendering: crispEdges; }
+.svgc .ax { stroke: var(--line); shape-rendering: crispEdges; }
+.svgc .zr { stroke: var(--line-strong); stroke-dasharray: 2 3; shape-rendering: crispEdges; }
+.tagv { position: absolute; height: 14px; padding: 0 4px; border-radius: 1px; font-size: 10px; font-weight: 600; line-height: 14px;
+  color: var(--bg); transform: translateY(-50%); white-space: nowrap; z-index: 3; font-variant-numeric: tabular-nums; }
+.ctag { position: absolute; z-index: 3; display: inline-flex; align-items: center; gap: 6px; height: 18px; padding: 0 6px; background: var(--bg);
+  border: 1px solid var(--line); border-radius: var(--radius); font-size: 11px; color: var(--text-muted); white-space: nowrap; }
+.ctag b { font-weight: 500; }
+.ctag .sw { width: 8px; height: 2px; flex: none; }
+.ylab { position: absolute; z-index: 2; transform-origin: 0 0; transform: rotate(-90deg); font-size: 10px; color: var(--text-faint);
+  letter-spacing: 0.04em; white-space: nowrap; }
+/* Quote strip (security line under the panel header). */
+.qstrip { flex: none; display: flex; align-items: center; gap: 18px; height: 30px; padding: 0 10px; border-bottom: 1px solid var(--line);
+  background: var(--bg); white-space: nowrap; overflow: hidden; font-size: 12px; color: var(--text-muted); }
+.qstrip .tk { font-weight: 600; color: var(--text-strong); font-size: 13px; }
+.qstrip .px { font-family: var(--font-display); font-weight: 300; font-size: 20px; letter-spacing: -0.02em; color: var(--text-strong); }
+.qstrip .lb { color: var(--text-faint); font-size: 11px; margin-right: 4px; }
+.qstrip b { font-weight: 500; color: var(--text); }
+.toolrow .input.sm, .toolrow .select.sm { font-size: 11px; }
+.toolrow .vsep { margin: 5px 2px; }
+.toolrow .right { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.swatch { display: inline-block; width: 10px; height: 10px; border-radius: 1px; flex: none; }
+
+/* ---- screen-local ---- */
+.toolrow { height: 28px; }
+.stage { position: relative; flex: 1 1 auto; min-width: 0; background: var(--bg); }
+.stage .host { position: absolute; inset: 0; }
+.qlab { position: absolute; z-index: 1; font-family: var(--font-display); font-weight: 300; font-size: 30px; letter-spacing: -0.02em; pointer-events: none; }
+.qlab small { display: block; font-family: var(--font-ui); font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; margin-top: 2px; opacity: 0.8; }
+.svgc text.tk { font-size: 10px; font-weight: 500; }
+.rail { flex: none; width: 420px; border-left: 1px solid var(--line); background: var(--surface); display: flex; flex-direction: column; min-height: 0; position: relative; }
+.rail .sect-h { height: 26px; flex: none; }
+.rail .srch { flex: none; display: flex; gap: 6px; padding: 5px 8px; border-bottom: 1px solid var(--line-soft); }
+.rail .tw { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+.rail .tbl td .qd { display: inline-block; width: 7px; height: 7px; border-radius: 1px; vertical-align: 0; }
+.rail .tbl td:first-child { text-overflow: clip; padding-right: 0; }
+.qsum { flex: none; display: grid; grid-template-columns: repeat(4, 1fr); border-bottom: 1px solid var(--line); }
+.qsum > div { padding: 7px 10px 8px; border-right: 1px solid var(--line-soft); }
+.qsum > div:last-child { border-right: 0; }
+.qsum .stat.sm .v { font-size: 20px; }
+.stage .tip { min-width: 200px; }
+.stage .tip .r2 { display: flex; justify-content: space-between; gap: 16px; }
+.stage .tip .r2 span:last-child { color: var(--text); }
+.ftabs .right .tbtn { height: 18px; font-size: 11px; }
+</style>
+</head>
+<body>
+<div class="app fn">
+<header class="titlebar">
+  <div class="tb-mark"><span>SENTINEL</span></div>
+  <nav class="tabs"><div class="tab"><span class="dot live"></span><span class="tab-title">Launchpad: Credit PM</span><span class="tab-x"><i class="i i-close"></i></span></div><div class="tab"><span class="tab-title">Macro</span><span class="tab-x"><i class="i i-close"></i></span></div><div class="tab"><span class="chip">BR</span><span class="tab-title">Brazil</span><span class="tab-x"><i class="i i-close"></i></span></div><div class="tab active"><span class="chip">RRG</span><span class="tab-title">Rotation <span>S&amp;P 500</span></span><span class="tab-x"><i class="i i-close"></i></span></div><button class="tab-add" title="New tab (Ctrl+T)"><i class="i i-plus"></i></button></nav>
+  <div class="tb-drag"></div>
+  <div class="cmdline"><i class="i i-search"></i><span class="ph">Search functions, securities, commands</span><span class="kbd">Ctrl K</span></div>
+  <div class="tb-status"><span><b>NY 10:45:01</b></span><span>UTC 15:45:01</span><span class="row" style="gap:5px"><span class="dot live"></span><b>Live</b></span><span class="notif"><i class="i i-bell"></i><em>3</em></span></div>
+  <div class="winctl"><button><i class="i i-min"></i></button><button><i class="i i-max"></i></button><button class="close"><i class="i i-close"></i></button></div>
+</header>
+<main class="canvas">
+<section class="panel focused max">
+<div class="ph"><i class="i i-drag ph-drag"></i><span class="chip">RRG</span><span class="ph-title">Relative rotation graph <span>S&amp;P 500 members vs SPX</span></span><span class="ph-sp"></span><span class="ph-sec">SPX <em>IDX</em><i class="i i-chev"></i></span><span class="ph-link d" title="Link group"></span><span class="ph-sp" style="flex:0 0 6px"></span><span class="fresh a">A</span><button class="ph-opt"><i class="i i-menu"></i>Options</button><button class="ph-btn" title="Restore"><i class="i i-restore"></i></button><button class="ph-btn close"><i class="i i-close"></i></button></div>
+<nav class="ftabs"><span class="ftab active">Tails</span><span class="ftab">Points</span><span class="ftab">Table</span><span class="ftab">History</span><div class="right"><button class="tbtn"><i class="i i-zoom"></i>Zoom</button><button class="tbtn on"><i class="i i-chart"></i>Track</button><button class="tbtn"><i class="i i-export"></i>Copy image</button><span class="vsep" style="margin:5px 2px"></span><button class="tbtn"><i class="i i-menu"></i>Hide controls</button><button class="tbtn"><i class="i i-save"></i>Save as G</button></div></nav>
+<div class="toolrow">
+  <span class="lbl">Source</span><span class="select sm" style="width:100px">Asset lists<i class="i i-chev"></i></span>
+  <span class="lbl">Name</span><span class="select sm" style="width:190px">Performance map: S&amp;P 500<i class="i i-chev"></i></span>
+  <span class="lbl">Benchmark</span><span class="select sm" style="width:92px;color:var(--text-strong)">SPX IDX<i class="i i-chev"></i></span>
+  <span class="vsep"></span>
+  <label class="check"><span class="radio on"></span>Today</label><label class="check"><span class="radio"></span><span class="input sm" style="width:88px">04 Dec 2026</span></label>
+  <span class="vsep"></span>
+  <span class="lbl">Tail length</span><span class="input sm" style="width:40px;color:var(--text-strong)">12</span>
+  <span class="lbl">Period</span><span class="select sm" style="width:84px">Weekly<i class="i i-chev"></i></span>
+  <span class="lbl">Display</span><span class="select sm" style="width:76px">Ticker<i class="i i-chev"></i></span>
+  <label class="check"><span class="cb on"></span>Tails</label>
+  <label class="check"><span class="cb on"></span>Quadrant fills</label>
+  <label class="check"><span class="cb"></span>Animate</label>
+  <div class="right"><span class="lbl">RS-Ratio window</span><b style="font-weight:500;color:var(--text)">10W</b><span class="lbl">Momentum</span><b style="font-weight:500;color:var(--text)">10W</b></div>
+</div>
+<div class="fbody">
+  <div class="stage" id="stage"><div class="host"></div></div>
+  <aside class="rail">
+    <div class="qsum" id="qsum"></div>
+    <div class="sect-h"><span class="eyebrow m">Securities</span><span class="faint" style="font-size:11px" id="cnt"></span><span class="grow"></span><label class="check"><span class="cb on"></span>Show all</label></div>
+    <div class="srch"><span class="input sm" style="flex:1"><i class="i i-search i-sm"></i><span class="ph">Filter tickers or names</span></span><span class="select sm" style="width:118px">Sort: Ticker<i class="i i-chev"></i></span></div>
+    <div class="tw"><table class="tbl xs flush"><colgroup><col style="width:22px"><col style="width:70px"><col><col style="width:56px"><col style="width:56px"><col style="width:48px"></colgroup>
+      <thead><tr><th></th><th class="sorted">Ticker</th><th>Name</th><th class="num">Ratio</th><th class="num">Mom</th><th class="num">Show</th></tr></thead><tbody id="list"></tbody></table><div class="fake-scroll" style="top:22px;height:120px"></div></div>
+  </aside>
+</div>
+</section>
+</main>
+<footer class="statusbar">
+  <span class="seg-i"><b>1</b> of 6 panels · maximized</span>
+  <span class="seg-i">Layout <b>16:9 notebook</b></span>
+  <span class="seg-i"><span class="dot live"></span>DataHub <b>1,284</b> ticks/s</span>
+  <span class="seg-i">Mem <b>668 MB</b></span>
+  <span class="seg-i">Universe <b>76</b> of 503</span><span class="seg-i">As of <b>04 Dec 2026</b> weekly close</span>
+  <span class="sp"></span>
+  <span class="seg-i err">No errors</span>
+  <span style="width:96px"></span>
+</footer>
+<div class="demo-tag">Demo data</div>
+</div>
+<script>
+/* Shared prototype helpers: seeded RNG, SVG builders, scales, formatting. Deterministic: same seed, same picture. */
+function R(seed) { let a = seed >>> 0; return () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+function gauss(r) { let u = 0; while (!u) u = r(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * r()); }
+const CSS = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const NS = 'http://www.w3.org/2000/svg';
+function S(p, tag, a, txt) { const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); if (txt != null) e.textContent = txt; if (p) p.appendChild(e); return e; }
+function H(p, tag, cls, html, style) { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; if (style) e.style.cssText = style; if (p) p.appendChild(e); return e; }
+function svgIn(host) { const w = host.clientWidth, h = host.clientHeight; const s = S(host, 'svg', { width: w, height: h, viewBox: `0 0 ${w} ${h}`, class: 'svgc' }); return { s, w, h }; }
+function lin(d0, d1, r0, r1) { const k = (r1 - r0) / (d1 - d0); const f = v => r0 + (v - d0) * k; f.inv = p => d0 + (p - r0) / k; return f; }
+function nice(min, max, n = 5) { const step0 = (max - min) / n; const mag = Math.pow(10, Math.floor(Math.log10(step0))); const e = step0 / mag;
+  const step = (e >= 7.5 ? 10 : e >= 3.5 ? 5 : e >= 1.5 ? 2 : 1) * mag; const t = []; for (let v = Math.ceil(min / step - 1e-9) * step; v <= max + 1e-9; v += step) t.push(+v.toFixed(10)); return { t, step }; }
+function pd(xs, ys) { let d = ''; for (let i = 0; i < xs.length; i++) d += (i ? 'L' : 'M') + xs[i].toFixed(1) + ' ' + ys[i].toFixed(1); return d; }
+function fmt(v, d = 2) { return v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }); }
+function sgn(v, d = 2) { return (v >= 0 ? '+' : '') + fmt(v, d); }
+function grad(svg, id, color, o0 = 0.28, o1 = 0) { const defs = svg.querySelector('defs') || S(svg, 'defs', {}); const g = S(defs, 'linearGradient', { id, x1: 0, y1: 0, x2: 0, y2: 1 });
+  S(g, 'stop', { offset: 0, 'stop-color': color, 'stop-opacity': o0 }); S(g, 'stop', { offset: 1, 'stop-color': color, 'stop-opacity': o1 }); return `url(#${id})`; }
+function bizDays(end, n) { const out = []; const d = new Date(end); while (out.length < n) { const w = d.getDay(); if (w && w < 6) out.push(new Date(d)); d.setDate(d.getDate() - 1); } return out.reverse(); }
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+function hex2rgb(h) { h = h.replace('#', ''); return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)]; }
+function mix(a, b, t) { return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]; }
+function ramp(stops, t) { t = Math.max(0, Math.min(1, t)) * (stops.length - 1); const i = Math.min(stops.length - 2, Math.floor(t)); return mix(stops[i], stops[i + 1], t - i); }
+function rgb(c, a = 1) { return `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`; }
+/* Month gridlines + labels for a business-day date array mapped by x(i). */
+function monthAxis(g, dates, x, y0, y1, opts = {}) { let last = -1; for (let i = 0; i < dates.length; i++) { const m = dates[i].getMonth(); if (m !== last) { if (last !== -1 || opts.first) {
+  const px = Math.round(x(i)) + 0.5; S(g, 'line', { x1: px, x2: px, y1: y0, y2: y1, class: 'gl' });
+  const lab = m === 0 ? `Jan '${String(dates[i].getFullYear()).slice(2)}` : `${MON[m]} ${String(dates[i].getDate()).padStart(2, '0')}`;
+  S(g, 'text', { x: px, y: y1 + 12, 'text-anchor': 'middle' }, lab); } last = m; } } }
+
+document.fonts.ready.then(() => {
+const SEC = [['A','Agilent Technologies'],['AAPL','Apple Inc'],['ABBV','AbbVie Inc'],['ABNB','Airbnb Inc'],['ABT','Abbott Laboratories'],['ACN','Accenture PLC'],['ADBE','Adobe Inc'],['ADI','Analog Devices'],['ADM','Archer-Daniels-Midland'],['ADP','Automatic Data Processing'],['ADSK','Autodesk Inc'],['AEE','Ameren Corp'],['AEP','American Electric Power'],['AES','AES Corp'],['AFL','Aflac Inc'],['AIG','American International Group'],['AIZ','Assurant Inc'],['AJG','Arthur J Gallagher'],['AKAM','Akamai Technologies'],['ALB','Albemarle Corp'],['ALGN','Align Technology'],['ALL','Allstate Corp'],['ALLE','Allegion PLC'],['AMAT','Applied Materials'],['AMCR','Amcor PLC'],['AMD','Advanced Micro Devices'],['AME','AMETEK Inc'],['AMGN','Amgen Inc'],['AMP','Ameriprise Financial'],['AMT','American Tower'],['AMZN','Amazon.com Inc'],['ANET','Arista Networks'],['AON','Aon PLC'],['AOS','A O Smith Corp'],['APA','APA Corp'],['APD','Air Products & Chemicals'],['APH','Amphenol Corp'],['APTV','Aptiv PLC'],['ARE','Alexandria Real Estate'],['ATO','Atmos Energy'],['AVB','AvalonBay Communities'],['AVGO','Broadcom Inc'],['AVY','Avery Dennison'],['AWK','American Water Works'],['AXON','Axon Enterprise'],['AXP','American Express'],['AZO','AutoZone Inc'],['BA','Boeing Co'],['BAC','Bank of America'],['BALL','Ball Corp'],['BAX','Baxter International'],['BBY','Best Buy Co'],['BDX','Becton Dickinson'],['BEN','Franklin Resources'],['BG','Bunge Global'],['BIIB','Biogen Inc'],['BK','Bank of New York Mellon'],['BKNG','Booking Holdings'],['BKR','Baker Hughes'],['BLK','BlackRock Inc'],['BMY','Bristol-Myers Squibb'],['BR','Broadridge Financial'],['BRO','Brown & Brown'],['BSX','Boston Scientific'],['BX','Blackstone Inc'],['BXP','BXP Inc'],['C','Citigroup Inc'],['CAG','Conagra Brands'],['CAH','Cardinal Health'],['CARR','Carrier Global'],['CAT','Caterpillar Inc'],['CB','Chubb Ltd'],['CBOE','Cboe Global Markets'],['CBRE','CBRE Group'],['CCI','Crown Castle'],['CCL','Carnival Corp']];
+const rnd = R(1111);
+const TL = 12;
+const Q = { imp: CSS('--accent'), lead: CSS('--up'), weak: CSS('--series-3'), lag: CSS('--down') };
+const quad = (x, y) => x >= 100 ? (y >= 100 ? 'lead' : 'weak') : (y >= 100 ? 'imp' : 'lag');
+const QN = { imp: 'Improving', lead: 'Leading', weak: 'Weakening', lag: 'Lagging' };
+const tails = SEC.map(([t], k) => { const cx = 100 + gauss(rnd) * 1.6, cy = 100 + gauss(rnd) * 0.5; const rx = 2 + rnd() * 9, ry = 1.0 + rnd() * 3.6 * (0.5 + rx / 10); const w = 0.05 + rnd() * 0.11; const th = rnd() * Math.PI * 2;
+  const pts = []; let nx = 0, ny = 0; for (let s = TL - 1; s >= 0; s--) { nx += gauss(rnd) * 0.22; ny += gauss(rnd) * 0.14; const a = th + w * s; pts.push([cx + rx * Math.cos(a) + nx, cy + ry * Math.sin(a) + ny]); }
+  return { t, pts, head: pts[pts.length - 1] }; });
+// make a couple of deliberate outliers like the reference (far laggards)
+tails[19].pts = tails[19].pts.map(([x, y], i) => [92.6 - i * 0.42 + Math.sin(i * 1.7) * 0.12, 95.6 - i * 0.26 + Math.cos(i * 1.3) * 0.1]); tails[19].head = tails[19].pts[TL - 1];
+const stage = document.getElementById('stage'), host = stage.querySelector('.host');
+const { s, w, h } = svgIn(host); const g = S(s, 'g', {});
+const L = 46, Rr = 14, T = 12, B = 30;
+const X = lin(86, 116, L, w - Rr), Y = lin(91, 108, h - B, T);
+const defs = S(s, 'defs', {});
+function qgrad(id, c, x1, y1, x2, y2) { const gg = S(defs, 'linearGradient', { id, x1, y1, x2, y2 }); S(gg, 'stop', { offset: 0, 'stop-color': c, 'stop-opacity': 0.13 }); S(gg, 'stop', { offset: 1, 'stop-color': c, 'stop-opacity': 0.0 }); return `url(#${id})`; }
+const cx0 = X(100), cy0 = Y(100);
+S(g, 'rect', { x: L, y: T, width: cx0 - L, height: cy0 - T, fill: qgrad('q1', Q.imp, 0, 0, 1, 1) });
+S(g, 'rect', { x: cx0, y: T, width: w - Rr - cx0, height: cy0 - T, fill: qgrad('q2', Q.lead, 1, 0, 0, 1) });
+S(g, 'rect', { x: cx0, y: cy0, width: w - Rr - cx0, height: h - B - cy0, fill: qgrad('q3', Q.weak, 1, 1, 0, 0) });
+S(g, 'rect', { x: L, y: cy0, width: cx0 - L, height: h - B - cy0, fill: qgrad('q4', Q.lag, 0, 1, 1, 0) });
+for (let v = 86; v <= 116; v++) { const xx = Math.round(X(v)) + 0.5; S(g, 'line', { x1: xx, x2: xx, y1: T, y2: h - B, class: 'gl' }); S(g, 'text', { x: xx, y: h - B + 13, 'text-anchor': 'middle' }, v); }
+for (let v = 91; v <= 108; v++) { const yy = Math.round(Y(v)) + 0.5; S(g, 'line', { x1: L, x2: w - Rr, y1: yy, y2: yy, class: 'gl' }); S(g, 'text', { x: L - 6, y: yy + 3, 'text-anchor': 'end' }, v); }
+S(g, 'line', { x1: Math.round(cx0) + 0.5, x2: Math.round(cx0) + 0.5, y1: T, y2: h - B, class: 'zr' }); S(g, 'line', { x1: L, x2: w - Rr, y1: Math.round(cy0) + 0.5, y2: Math.round(cy0) + 0.5, class: 'zr' });
+S(g, 'rect', { x: L + 0.5, y: T + 0.5, width: w - Rr - L, height: h - B - T, fill: 'none', stroke: CSS('--line') });
+S(g, 'text', { x: (L + w - Rr) / 2, y: h - 4, 'text-anchor': 'middle', class: 'ttl' }, 'RS-RATIO');
+S(g, 'text', { x: 12, y: (T + h - B) / 2, 'text-anchor': 'middle', class: 'ttl', transform: `rotate(-90 12 ${(T + h - B) / 2})` }, 'RS-MOMENTUM');
+// rotation guide: faint clockwise arcs around the centre
+{ const rx = 150, ry = 110; for (const [a0, a1] of [[200, 250], [290, 340], [20, 70], [110, 160]]) { const p = a => [cx0 + rx * Math.cos(a * Math.PI / 180), cy0 + ry * Math.sin(a * Math.PI / 180)]; const [x0, y0] = p(a0), [x1, y1] = p(a1);
+  S(g, 'path', { d: `M${x0} ${y0}A${rx} ${ry} 0 0 1 ${x1} ${y1}`, fill: 'none', stroke: CSS('--text-ghost'), 'stroke-width': 1, 'stroke-dasharray': '2 3' });
+  const a2 = (a1 - 6) * Math.PI / 180, tx = -Math.sin(a1 * Math.PI / 180), ty = Math.cos(a1 * Math.PI / 180); S(g, 'path', { d: `M${x1} ${y1}l${-tx * 6 - ty * 3.5} ${-ty * 6 + tx * 3.5}M${x1} ${y1}l${-tx * 6 + ty * 3.5} ${-ty * 6 - tx * 3.5}`, stroke: CSS('--text-ghost'), fill: 'none' }); } }
+// quadrant labels
+const ql = (txt, sub, c, css) => H(stage, 'div', 'qlab', `${txt}<small>${sub}</small>`, `color:${c};opacity:.55;${css}`);
+ql('Improving', 'RS-Ratio < 100 · Momentum > 100', Q.imp, `left:${L + 14}px;top:${T + 10}px`); ql('Leading', 'RS-Ratio > 100 · Momentum > 100', Q.lead, `right:${Rr + 14}px;top:${T + 10}px;text-align:right`);
+ql('Lagging', 'RS-Ratio < 100 · Momentum < 100', Q.lag, `left:${L + 14}px;bottom:${B + 10}px`); ql('Weakening', 'RS-Ratio > 100 · Momentum < 100', Q.weak, `right:${Rr + 14}px;bottom:${B + 10}px;text-align:right`);
+// tails
+const SEL = 'AVGO';
+const gT = S(g, 'g', {}), gH = S(g, 'g', {}), gL = S(g, 'g', {});
+for (const tl of tails) { const c = Q[quad(...tl.head)], sel = tl.t === SEL;
+  for (let i = 1; i < TL; i++) { const [x0, y0] = tl.pts[i - 1], [x1, y1] = tl.pts[i]; S(gT, 'line', { x1: X(x0), y1: Y(y0), x2: X(x1), y2: Y(y1), stroke: sel ? CSS('--text-strong') : c, 'stroke-width': sel ? 1.6 : 1, 'stroke-opacity': (sel ? 0.35 : 0.12) + 0.6 * i / TL }); }
+  for (let i = 0; i < TL - 1; i++) { const [x, y] = tl.pts[i]; S(gT, 'circle', { cx: X(x), cy: Y(y), r: sel ? 1.8 : 1.3, fill: sel ? CSS('--text-strong') : c, 'fill-opacity': 0.2 + 0.6 * i / TL }); }
+  const [hx, hy] = tl.head; S(gH, 'rect', { x: X(hx) - 3.5, y: Y(hy) - 3.5, width: 7, height: 7, fill: sel ? CSS('--text-strong') : c, stroke: CSS('--bg'), 'stroke-width': 1 });
+  S(gL, 'text', { x: X(hx) + 6, y: Y(hy) - 5, class: 'tk', style: `fill:${sel ? CSS('--text-strong') : c};fill-opacity:${sel ? 1 : 0.92}` }, tl.t); }
+// tooltip on selected
+{ const tl = tails.find(t => t.t === SEL); const [hx, hy] = tl.head; const q = quad(hx, hy); const prev = tl.pts[TL - 5];
+  const tip = H(stage, 'div', 'tip', `<b>${SEL} US · Broadcom Inc</b><div class="r2"><span class="k">RS-Ratio</span><span>${fmt(hx)}</span></div><div class="r2"><span class="k">RS-Momentum</span><span>${fmt(hy)}</span></div><div class="r2"><span class="k">Quadrant</span><span style="color:${Q[q]}">${QN[q]}</span></div><div class="r2"><span class="k">4W ago</span><span>${fmt(prev[0])} · ${fmt(prev[1])}</span></div><div class="r2"><span class="k">Heading</span><span>${Math.round((Math.atan2(hy - prev[1], hx - prev[0]) * 180 / Math.PI + 360) % 360)}°</span></div><hr><span class="k">Click to isolate · double-click opens G</span>`);
+  tip.style.left = (X(hx) + 14) + 'px'; tip.style.top = (Y(hy) + 14) + 'px'; }
+// rail
+const counts = { imp: 0, lead: 0, weak: 0, lag: 0 }; tails.forEach(t => counts[quad(...t.head)]++);
+document.getElementById('qsum').innerHTML = ['lead', 'weak', 'lag', 'imp'].map(k => `<div class="stat sm"><span class="eyebrow" style="color:${Q[k]}">${QN[k]}</span><span class="v">${counts[k]}</span><span class="d faint">${fmt(counts[k] / tails.length * 100, 0)}%</span></div>`).join('');
+document.getElementById('cnt').textContent = `${tails.length} · ${tails.length} shown`;
+document.getElementById('list').innerHTML = tails.map((t, i) => { const q = quad(...t.head); return `<tr class="${t.t === SEL ? 'sel' : ''}"><td><span class="qd" style="background:${Q[q]}"></span></td><td class="name">${t.t}</td><td class="dim">${SEC[i][1]}</td><td class="num">${fmt(t.head[0])}</td><td class="num">${fmt(t.head[1])}</td><td class="num"><span class="cb on"></span></td></tr>`; }).join('');
+});
+</script>
+</body>
+</html>

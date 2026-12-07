@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1920">
+<title>Sentinel UI 2.0 · 14 Backtesting (BT)</title>
+<!-- Sentinel UI 2.0 static prototype: BT maximized inside a launchpad tab. Illustrative, deterministic (seeded) demo data. -->
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../base.css">
+<style>
+body { width: 1920px; height: 1080px; }
+/* Function screen frame: titlebar 32 | maximized panel (header 26, function tabs 22, tool rows, content) | status bar 20. */
+.app.fn { grid-template-rows: var(--titlebar-h) minmax(0, 1fr) var(--statusbar-h); }
+.panel.max { position: absolute; inset: 4px; } /* maximized inside the tab: 4px canvas gutter, same as screens 04-08 */
+.fbody { position: relative; flex: 1 1 auto; min-height: 0; display: flex; overflow: hidden; }
+/* SVG chart text + helpers (shared by the analytics screens). */
+.svgc { position: absolute; left: 0; top: 0; }
+.svgc text { font-family: var(--font-ui); font-size: 10px; fill: var(--text-faint); font-variant-numeric: tabular-nums; }
+.svgc text.t11 { font-size: 11px; }
+.svgc text.ttl { font-size: 10px; fill: var(--text-faint); letter-spacing: 0.04em; }
+.svgc .gl { stroke: var(--line-soft); shape-rendering: crispEdges; }
+.svgc .ax { stroke: var(--line); shape-rendering: crispEdges; }
+.svgc .zr { stroke: var(--line-strong); stroke-dasharray: 2 3; shape-rendering: crispEdges; }
+.tagv { position: absolute; height: 14px; padding: 0 4px; border-radius: 1px; font-size: 10px; font-weight: 600; line-height: 14px;
+  color: var(--bg); transform: translateY(-50%); white-space: nowrap; z-index: 3; font-variant-numeric: tabular-nums; }
+.ctag { position: absolute; z-index: 3; display: inline-flex; align-items: center; gap: 6px; height: 18px; padding: 0 6px; background: var(--bg);
+  border: 1px solid var(--line); border-radius: var(--radius); font-size: 11px; color: var(--text-muted); white-space: nowrap; }
+.ctag b { font-weight: 500; }
+.ctag .sw { width: 8px; height: 2px; flex: none; }
+.ylab { position: absolute; z-index: 2; transform-origin: 0 0; transform: rotate(-90deg); font-size: 10px; color: var(--text-faint);
+  letter-spacing: 0.04em; white-space: nowrap; }
+/* Quote strip (security line under the panel header). */
+.qstrip { flex: none; display: flex; align-items: center; gap: 18px; height: 30px; padding: 0 10px; border-bottom: 1px solid var(--line);
+  background: var(--bg); white-space: nowrap; overflow: hidden; font-size: 12px; color: var(--text-muted); }
+.qstrip .tk { font-weight: 600; color: var(--text-strong); font-size: 13px; }
+.qstrip .px { font-family: var(--font-display); font-weight: 300; font-size: 20px; letter-spacing: -0.02em; color: var(--text-strong); }
+.qstrip .lb { color: var(--text-faint); font-size: 11px; margin-right: 4px; }
+.qstrip b { font-weight: 500; color: var(--text); }
+.toolrow .input.sm, .toolrow .select.sm { font-size: 11px; }
+.toolrow .vsep { margin: 5px 2px; }
+.toolrow .right { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.swatch { display: inline-block; width: 10px; height: 10px; border-radius: 1px; flex: none; }
+
+/* ---- screen-local ---- */
+.toolrow { height: 28px; overflow: visible; position: relative; z-index: 20; }
+.stage { position: relative; flex: 1 1 auto; min-width: 0; background: var(--bg); display: grid; grid-template-rows: 56fr 22fr 22fr; }
+.pane { position: relative; border-bottom: 1px solid var(--line); min-height: 0; }
+.pane:last-child { border-bottom: 0; }
+.pane .host { position: absolute; inset: 0; }
+.plg { position: absolute; z-index: 3; left: 8px; top: 8px; display: flex; flex-direction: column; gap: 2px; padding: 4px 8px; background: var(--bg); border: 1px solid var(--line); border-radius: 2px; font-size: 11px; color: var(--text-muted); }
+.plg .r { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.plg .r b { font-weight: 500; color: var(--text); margin-left: auto; padding-left: 14px; }
+.plg .sw { width: 8px; height: 8px; border-radius: 1px; }
+.ctools { position: absolute; z-index: 4; left: 50%; top: 8px; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; padding: 2px; background: var(--surface); border: 1px solid var(--line); border-radius: 2px; }
+.ctools .tbtn { height: 20px; font-size: 11px; }
+.rail { flex: none; width: 400px; border-left: 1px solid var(--line); background: var(--surface); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.rail .sect-h { height: 24px; flex: none; }
+.rail .tbl td { height: 19px; }
+.rail .tbl td:first-child { color: var(--text-muted); }
+.rail .kv { padding: 0 8px; }
+.hero { display: grid; grid-template-columns: 1.25fr 1fr 1fr; border-bottom: 1px solid var(--line); }
+.hero > div { padding: 8px 10px 9px; border-right: 1px solid var(--line-soft); }
+.hero > div:last-child { border-right: 0; }
+.runmenu { left: 296px; top: 26px; min-width: 230px; }
+.mk-note { position: absolute; z-index: 3; font-size: 10px; color: var(--text-faint); }
+</style>
+</head>
+<body>
+<div class="app fn">
+<header class="titlebar">
+  <div class="tb-mark"><span>SENTINEL</span></div>
+  <nav class="tabs"><div class="tab"><span class="dot live"></span><span class="tab-title">Launchpad: Credit PM</span><span class="tab-x"><i class="i i-close"></i></span></div><div class="tab"><span class="tab-title">Macro</span><span class="tab-x"><i class="i i-close"></i></span></div><div class="tab"><span class="chip">BR</span><span class="tab-title">Brazil</span><span class="tab-x"><i class="i i-close"></i></span></div><div class="tab active"><span class="chip">BT</span><span class="tab-title">Backtest <span>MACD · SPY</span></span><span class="tab-x"><i class="i i-close"></i></span></div><button class="tab-add" title="New tab (Ctrl+T)"><i class="i i-plus"></i></button></nav>
+  <div class="tb-drag"></div>
+  <div class="cmdline"><i class="i i-search"></i><span class="ph">Search functions, securities, commands</span><span class="kbd">Ctrl K</span></div>
+  <div class="tb-status"><span><b>NY 10:45:01</b></span><span>UTC 15:45:01</span><span class="row" style="gap:5px"><span class="dot live"></span><b>Live</b></span><span class="notif"><i class="i i-bell"></i><em>3</em></span></div>
+  <div class="winctl"><button><i class="i i-min"></i></button><button><i class="i i-max"></i></button><button class="close"><i class="i i-close"></i></button></div>
+</header>
+<main class="canvas">
+<section class="panel focused max">
+<div class="ph"><i class="i i-drag ph-drag"></i><span class="chip">BT</span><span class="ph-title">Backtesting &amp; optimization <span>Strategy analysis</span></span><span class="ph-sp"></span><span class="ph-sec">SPY US <em>EQ</em><i class="i i-chev"></i></span><span class="ph-link a" title="Link group"></span><span class="ph-sp" style="flex:0 0 6px"></span><span class="fresh a">A</span><button class="ph-opt"><i class="i i-menu"></i>Options</button><button class="ph-btn" title="Restore"><i class="i i-restore"></i></button><button class="ph-btn close"><i class="i i-close"></i></button></div>
+<div class="toolrow">
+  <button class="btn sm ghost"><i class="i i-back i-sm"></i>Back</button>
+  <span class="vsep"></span>
+  <span class="lbl">Strategy</span><span class="select sm" style="width:150px;color:var(--text-strong)">MACD crossover<i class="i i-chev"></i></span>
+  <button class="btn sm ghost"><i class="i i-pen i-sm"></i>Edit</button>
+  <button class="btn sm ghost">Options<i class="i i-chev i-sm"></i></button>
+  <button class="btn sm glass" style="color:var(--text-strong)">Run<i class="i i-chev i-sm"></i></button>
+  <span class="vsep"></span>
+  <span class="lbl">From</span><span class="input sm" style="width:90px;color:var(--text)">02 Aug 2010</span><span class="faint">–</span><span class="input sm" style="width:90px;color:var(--text)">04 Dec 2026</span>
+  <label class="check"><span class="cb on"></span>Today</label>
+  <span class="lbl">Bars</span><span class="select sm" style="width:68px">Daily<i class="i i-chev"></i></span>
+  <span class="lbl">Capital</span><span class="input sm" style="width:84px;color:var(--text)">$100,000</span>
+  <span class="lbl">Size</span><span class="input sm" style="width:84px;color:var(--text)">100 shares</span>
+  <span class="lbl">Direction</span><span class="seg sm"><span>Long</span><span>Short</span><span class="on">Both</span></span>
+  <div class="right"><span class="faint" style="font-size:11px">Last run 10:44:52 · 4,110 bars · 0.38 s</span><button class="btn sm primary"><i class="i i-refresh i-sm"></i>Run backtest</button></div>
+  <div class="menu abs runmenu"><div class="mi on"><i class="i i-refresh"></i>Run backtest<span class="k">Ctrl R</span></div><div class="menu-sep"></div><div class="menu-label">Analyze</div><div class="mi"><i class="i i-bell"></i>Alert on signal</div><div class="mi hover"><i class="i i-gear"></i>Parameter optimization</div><div class="mi"><i class="i i-layout"></i>Multi-asset analysis</div><div class="mi"><i class="i i-chart"></i>Walk-forward test</div><div class="menu-sep"></div><div class="mi"><i class="i i-export"></i>Export trades<span class="k">CSV</span></div></div>
+</div>
+<nav class="ftabs"><span class="ftab active">Chart</span><span class="ftab">Table</span><span class="ftab">Scatter plot</span><span class="ftab">Trades <span class="faint" id="ntr"></span></span><span class="ftab">Optimization</span><span class="ftab">Equity</span><div class="right"><span class="faint" style="font-size:11px">Name</span><span style="font-size:11px;color:var(--text);margin-right:6px">MACD</span></div></nav>
+<div class="fbody">
+  <div class="stage" id="stage">
+    <div class="pane" id="p1"><div class="host"></div></div>
+    <div class="pane" id="p2"><div class="host"></div></div>
+    <div class="pane" id="p3"><div class="host"></div></div>
+    <div class="ctools"><button class="tbtn on"><i class="i i-chart"></i>Track</button><button class="tbtn"><i class="i i-pen"></i>Annotate</button><button class="tbtn"><i class="i i-zoom"></i>Zoom</button><span class="vsep" style="margin:4px 2px"></span><button class="tbtn"><i class="i i-refresh"></i>Refresh</button></div>
+  </div>
+  <aside class="rail">
+    <nav class="ftabs"><span class="ftab active">Statistics</span><span class="ftab">Factors</span><span class="ftab">Config</span><div class="right"><button class="tbtn" style="height:18px;font-size:11px"><i class="i i-export"></i></button></div></nav>
+    <div class="hero" id="hero"></div>
+    <div class="sect-h"><span class="eyebrow m">Summary</span></div>
+    <table class="tbl flush"><colgroup><col><col style="width:78px"><col style="width:78px"><col style="width:84px"></colgroup><thead><tr><th>Statistic</th><th class="num">Long</th><th class="num">Short</th><th class="num">Total</th></tr></thead><tbody id="sum"></tbody></table>
+    <div class="sect-h"><span class="eyebrow m">Additional statistics</span></div>
+    <table class="tbl flush"><colgroup><col><col style="width:78px"><col style="width:78px"><col style="width:84px"></colgroup><tbody id="add"></tbody></table>
+    <div class="sect-h"><span class="eyebrow m">Parameters</span><span class="grow"></span><span class="faint" style="font-size:11px">Optimize ▸</span></div>
+    <table class="tbl flush"><colgroup><col><col style="width:110px"></colgroup><tbody>
+      <tr><td>MACD fast / slow / signal</td><td class="num">12 / 26 / 9</td></tr><tr><td>Entry</td><td class="num">MACD × signal</td></tr><tr><td>Commission · slippage</td><td class="num">$0.005 · 1 bp</td></tr></tbody></table>
+    <div class="sect-h"><span class="eyebrow m">Recent trades</span><span class="grow"></span><span class="faint" style="font-size:11px">View all ▸</span></div>
+    <table class="tbl xs flush"><colgroup><col style="width:70px"><col style="width:44px"><col><col><col style="width:70px"></colgroup><thead><tr><th>Exit</th><th>Side</th><th class="num">Entry</th><th class="num">Exit px</th><th class="num">P&amp;L</th></tr></thead><tbody id="rec"></tbody></table>
+  </aside>
+</div>
+</section>
+</main>
+<footer class="statusbar">
+  <span class="seg-i"><b>1</b> of 6 panels · maximized</span>
+  <span class="seg-i">Layout <b>16:9 notebook</b></span>
+  <span class="seg-i"><span class="dot live"></span>DataHub <b>1,284</b> ticks/s</span>
+  <span class="seg-i">Mem <b>812 MB</b></span>
+  <span class="seg-i">Strategy <b>MACD crossover</b> · SPY US · daily</span><span class="seg-i">Bars <b>4,110</b></span>
+  <span class="sp"></span>
+  <span class="seg-i err">No errors</span>
+  <span style="width:96px"></span>
+</footer>
+<div class="demo-tag">Demo data</div>
+</div>
+<script>
+/* Shared prototype helpers: seeded RNG, SVG builders, scales, formatting. Deterministic: same seed, same picture. */
+function R(seed) { let a = seed >>> 0; return () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+function gauss(r) { let u = 0; while (!u) u = r(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * r()); }
+const CSS = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const NS = 'http://www.w3.org/2000/svg';
+function S(p, tag, a, txt) { const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); if (txt != null) e.textContent = txt; if (p) p.appendChild(e); return e; }
+function H(p, tag, cls, html, style) { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; if (style) e.style.cssText = style; if (p) p.appendChild(e); return e; }
+function svgIn(host) { const w = host.clientWidth, h = host.clientHeight; const s = S(host, 'svg', { width: w, height: h, viewBox: `0 0 ${w} ${h}`, class: 'svgc' }); return { s, w, h }; }
+function lin(d0, d1, r0, r1) { const k = (r1 - r0) / (d1 - d0); const f = v => r0 + (v - d0) * k; f.inv = p => d0 + (p - r0) / k; return f; }
+function nice(min, max, n = 5) { const step0 = (max - min) / n; const mag = Math.pow(10, Math.floor(Math.log10(step0))); const e = step0 / mag;
+  const step = (e >= 7.5 ? 10 : e >= 3.5 ? 5 : e >= 1.5 ? 2 : 1) * mag; const t = []; for (let v = Math.ceil(min / step - 1e-9) * step; v <= max + 1e-9; v += step) t.push(+v.toFixed(10)); return { t, step }; }
+function pd(xs, ys) { let d = ''; for (let i = 0; i < xs.length; i++) d += (i ? 'L' : 'M') + xs[i].toFixed(1) + ' ' + ys[i].toFixed(1); return d; }
+function fmt(v, d = 2) { return v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }); }
+function sgn(v, d = 2) { return (v >= 0 ? '+' : '') + fmt(v, d); }
+function grad(svg, id, color, o0 = 0.28, o1 = 0) { const defs = svg.querySelector('defs') || S(svg, 'defs', {}); const g = S(defs, 'linearGradient', { id, x1: 0, y1: 0, x2: 0, y2: 1 });
+  S(g, 'stop', { offset: 0, 'stop-color': color, 'stop-opacity': o0 }); S(g, 'stop', { offset: 1, 'stop-color': color, 'stop-opacity': o1 }); return `url(#${id})`; }
+function bizDays(end, n) { const out = []; const d = new Date(end); while (out.length < n) { const w = d.getDay(); if (w && w < 6) out.push(new Date(d)); d.setDate(d.getDate() - 1); } return out.reverse(); }
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+function hex2rgb(h) { h = h.replace('#', ''); return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)]; }
+function mix(a, b, t) { return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]; }
+function ramp(stops, t) { t = Math.max(0, Math.min(1, t)) * (stops.length - 1); const i = Math.min(stops.length - 2, Math.floor(t)); return mix(stops[i], stops[i + 1], t - i); }
+function rgb(c, a = 1) { return `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`; }
+/* Month gridlines + labels for a business-day date array mapped by x(i). */
+function monthAxis(g, dates, x, y0, y1, opts = {}) { let last = -1; for (let i = 0; i < dates.length; i++) { const m = dates[i].getMonth(); if (m !== last) { if (last !== -1 || opts.first) {
+  const px = Math.round(x(i)) + 0.5; S(g, 'line', { x1: px, x2: px, y1: y0, y2: y1, class: 'gl' });
+  const lab = m === 0 ? `Jan '${String(dates[i].getFullYear()).slice(2)}` : `${MON[m]} ${String(dates[i].getDate()).padStart(2, '0')}`;
+  S(g, 'text', { x: px, y: y1 + 12, 'text-anchor': 'middle' }, lab); } last = m; } } }
+
+document.fonts.ready.then(() => {
+const rnd = R(2010);
+const N = 4110; const dates = bizDays(new Date(2026, 11, 4), N);
+// SPY-like path: log-linear through yearly anchors plus mean-reverting noise, pinned to 684.12 on the last bar.
+const AN = [[2010.58, 108], [2011.3, 136], [2011.75, 112], [2012.25, 140], [2012.85, 141], [2013.9, 184], [2014.9, 206], [2015.45, 212], [2015.66, 190], [2016.1, 187], [2016.9, 226], [2017.95, 267], [2018.7, 291], [2018.98, 250], [2019.9, 322],
+  [2020.13, 338], [2020.22, 225], [2020.6, 330], [2020.98, 373], [2021.98, 476], [2022.78, 358], [2022.98, 383], [2023.8, 425], [2023.98, 475], [2024.95, 595], [2025.15, 610], [2025.3, 505], [2025.9, 660], [2026.45, 641], [2026.93, 684.12]];
+const yr = d => d.getFullYear() + (d.getMonth() + (d.getDate() - 1) / 31) / 12;
+function base(t) { for (let i = 0; i < AN.length - 1; i++) if (t <= AN[i + 1][0]) { const f = (t - AN[i][0]) / (AN[i + 1][0] - AN[i][0]); return Math.log(AN[i][1]) * (1 - f) + Math.log(AN[i + 1][1]) * f; } return Math.log(AN[AN.length - 1][1]); }
+let ou = 0; const raw = dates.map((d, i) => { ou = ou * 0.965 + 0.0072 * gauss(rnd); return base(Math.max(AN[0][0], yr(d))) + ou * Math.min(1, (N - 1 - i) / 45 + 0.15); });
+const P = raw.map(v => Math.exp(v - raw[N - 1]) * 684.12);
+function ema(a, n) { const k = 2 / (n + 1); const o = []; a.forEach((v, i) => o.push(i ? v * k + o[i - 1] * (1 - k) : v)); return o; }
+const e12 = ema(P, 12), e26 = ema(P, 26), macd = P.map((_, i) => e12[i] - e26[i]), sig = ema(macd, 9);
+// reversal strategy, starts after warm-up
+const S0 = 230, SH = 100, trades = []; let pos = 0, ent = 0, entI = 0; const eq = new Array(N).fill(0); let real = 0;
+for (let i = S0; i < N; i++) { const up = macd[i - 1] <= sig[i - 1] && macd[i] > sig[i], dn = macd[i - 1] >= sig[i - 1] && macd[i] < sig[i];
+  if ((up && pos <= 0) || (dn && pos >= 0)) { if (pos !== 0) { const pnl = pos * SH * (P[i] - ent) - 2 * SH * 0.005 - SH * P[i] * 0.0001; real += pnl; trades.push({ side: pos, i0: entI, i1: i, pnl, ret: pos * (P[i] / ent - 1) }); }
+    pos = up ? 1 : -1; ent = P[i]; entI = i; }
+  eq[i] = real + (pos ? pos * SH * (P[i] - ent) : 0); }
+document.getElementById('ntr').textContent = trades.length;
+const L = 8, Rm = 74, T0 = 10, B0 = 4;
+const x = lin(0, N - 1, L, document.getElementById('p1').clientWidth - Rm);
+function yearGrid(g, h, labels) { let ly = -1; dates.forEach((d, i) => { const y = d.getFullYear(); if (y !== ly) { if (ly !== -1) { const xx = Math.round(x(i)) + 0.5; S(g, 'line', { x1: xx, x2: xx, y1: 0, y2: h - (labels ? 18 : 0), class: 'gl' }); if (labels) S(g, 'text', { x: xx, y: h - 5, 'text-anchor': 'middle' }, y); } ly = y; } }); }
+function rAxis(g, w, h, y, lo, hi, n, f, bottom = 0) { for (const v of nice(lo, hi, n).t) { const yy = Math.round(y(v)) + 0.5; if (yy < 4 || yy > h - bottom - 2) continue; S(g, 'line', { x1: L, x2: w - Rm, y1: yy, y2: yy, class: 'gl' }); S(g, 'line', { x1: w - Rm, x2: w - Rm + 4, y1: yy, y2: yy, class: 'ax' }); S(g, 'text', { x: w - Rm + 8, y: yy + 3 }, f(v)); } S(g, 'line', { x1: w - Rm + 0.5, x2: w - Rm + 0.5, y1: 0, y2: h - bottom, class: 'ax' }); }
+function vtag(pane, yy, text, bg, fg) { const t = H(pane, 'div', 'tagv', text); t.style.top = yy + 'px'; t.style.left = (pane.clientWidth - Rm + 2) + 'px'; t.style.background = bg; if (fg) t.style.color = fg; }
+// ---- price pane ----
+{ const pane = document.getElementById('p1'), F = svgIn(pane.querySelector('.host')), g = S(F.s, 'g', {});
+  const y = lin(Math.log(80), Math.log(Math.max(...P) * 1.12), F.h - B0, T0 + 26); const ly = v => y(Math.log(v));
+  yearGrid(g, F.h, false); for (const v of [100, 150, 200, 250, 300, 400, 500, 600, 700]) { const yy = Math.round(ly(v)) + 0.5; S(g, 'line', { x1: L, x2: F.w - Rm, y1: yy, y2: yy, class: 'gl' }); S(g, 'line', { x1: F.w - Rm, x2: F.w - Rm + 4, y1: yy, y2: yy, class: 'ax' }); S(g, 'text', { x: F.w - Rm + 8, y: yy + 3 }, v); }
+  S(g, 'line', { x1: F.w - Rm + 0.5, x2: F.w - Rm + 0.5, y1: 0, y2: F.h, class: 'ax' });
+  const xs = P.map((_, i) => x(i));
+  S(g, 'path', { d: pd(xs.slice(0, S0 + 1), P.slice(0, S0 + 1).map(ly)), fill: 'none', stroke: CSS('--text-faint'), 'stroke-width': 1 });
+  S(g, 'path', { d: pd(xs.slice(S0), e26.slice(S0).map(ly)), fill: 'none', stroke: CSS('--series-3'), 'stroke-width': 1, 'stroke-opacity': 0.85 });
+  S(g, 'path', { d: pd(xs.slice(S0), P.slice(S0).map(ly)), fill: 'none', stroke: CSS('--text'), 'stroke-width': 1 });
+  const up = CSS('--up'), dn = CSS('--down'), bg = CSS('--bg');
+  for (const t of trades.concat([{ side: pos, i0: entI }])) { const i = t.i0, xx = x(i), yy = ly(P[i]); if (t.side > 0) { const b = yy + 9; S(g, 'path', { d: `M${xx - 3.5} ${b + 6}L${xx + 3.5} ${b + 6}L${xx} ${b}Z`, fill: up, stroke: bg, 'stroke-width': 0.6 }); }
+    else { const b = yy - 9; S(g, 'path', { d: `M${xx - 3.5} ${b - 6}L${xx + 3.5} ${b - 6}L${xx} ${b}Z`, fill: dn, stroke: bg, 'stroke-width': 0.6 }); } }
+  const sx = Math.round(x(S0)) + 0.5; S(g, 'line', { x1: sx, x2: sx, y1: T0 + 26, y2: F.h, stroke: CSS('--accent-line'), 'stroke-dasharray': '2 3' });
+  H(pane, 'div', 'mk-note', `Strategy start · ${String(dates[S0].getDate()).padStart(2, '0')} ${MON[dates[S0].getMonth()]} ${dates[S0].getFullYear()}`, `left:${sx + 6}px;top:${T0 + 100}px`);
+  { const a = ly(P[N - 1]), b = ly(e26[N - 1]); const d = Math.abs(a - b) < 15 ? (a < b ? 15 : -15) : 0; vtag(pane, a, fmt(P[N - 1]), CSS('--text'), CSS('--bg')); vtag(pane, a + d + (d ? 0 : b - a), fmt(e26[N - 1]), CSS('--series-3')); }
+  H(pane, 'div', 'plg', `<div class="r"><span class="sw" style="background:var(--text)"></span>SPY US Equity<b>${fmt(P[N - 1], 3)}</b></div><div class="r"><span class="sw" style="background:var(--series-3)"></span>EMA (26)<b>${fmt(e26[N - 1], 3)}</b></div><div class="r"><span style="color:var(--up);font-size:9px">▲</span>Buy / cover<b>${trades.filter(t => t.side > 0).length + (pos > 0 ? 1 : 0)}</b></div><div class="r"><span style="color:var(--down);font-size:9px">▼</span>Sell / short<b>${trades.filter(t => t.side < 0).length + (pos < 0 ? 1 : 0)}</b></div>`); }
+// ---- P&L pane ----
+{ const pane = document.getElementById('p2'), F = svgIn(pane.querySelector('.host')), g = S(F.s, 'g', {});
+  const lo = Math.min(...eq), hi = Math.max(...eq), pad = (hi - lo) * 0.1; const y = lin(lo - pad, hi + pad, F.h - B0, T0 + 4);
+  yearGrid(g, F.h, false); rAxis(g, F.w, F.h, y, lo - pad, hi + pad, 5, v => fmt(v, 0));
+  const z = Math.round(y(0)) + 0.5; S(g, 'line', { x1: L, x2: F.w - Rm, y1: z, y2: z, class: 'zr' });
+  const xs = eq.map((_, i) => x(i)), ys = eq.map(y);
+  const defs = S(F.s, 'defs', {}); const ca = S(defs, 'clipPath', { id: 'ca' }); S(ca, 'rect', { x: 0, y: 0, width: F.w, height: z }); const cb = S(defs, 'clipPath', { id: 'cb' }); S(cb, 'rect', { x: 0, y: z, width: F.w, height: F.h });
+  const area = pd(xs.slice(S0), ys.slice(S0)) + `L${xs[N - 1]} ${z}L${xs[S0]} ${z}Z`;
+  S(g, 'path', { d: area, fill: grad(F.s, 'gu', CSS('--up'), 0.3, 0.02), 'clip-path': 'url(#ca)' }); S(g, 'path', { d: area, fill: CSS('--down-fill'), 'clip-path': 'url(#cb)' });
+  S(g, 'path', { d: pd(xs, ys), fill: 'none', stroke: CSS('--text'), 'stroke-width': 1 });
+  vtag(pane, y(eq[N - 1]), fmt(eq[N - 1], 2), eq[N - 1] >= 0 ? CSS('--up') : CSS('--down'));
+  H(pane, 'div', 'plg', `<div class="r"><span class="sw" style="background:var(--text)"></span>P&amp;L (mark-to-market, USD)<b>${sgn(eq[N - 1], 2)}</b></div>`); }
+// ---- MACD pane ----
+{ const pane = document.getElementById('p3'), F = svgIn(pane.querySelector('.host')), g = S(F.s, 'g', {});
+  const vis = macd.slice(60); const lo = Math.min(...vis), hi = Math.max(...vis); const y = lin(lo * 1.1, hi * 1.1, F.h - 20, T0 + 4);
+  yearGrid(g, F.h, true); rAxis(g, F.w, F.h, y, lo * 1.1, hi * 1.1, 5, v => fmt(v, 0), 18);
+  const z = Math.round(y(0)) + 0.5; S(g, 'line', { x1: L, x2: F.w - Rm, y1: z, y2: z, class: 'zr' });
+  const step = 2; for (let i = 60; i < N; i += step) { const h = macd[i] - sig[i]; const yy = y(h); S(g, 'rect', { x: x(i), y: Math.min(yy, z), width: 1, height: Math.max(0.5, Math.abs(yy - z)), fill: h >= 0 ? CSS('--up') : CSS('--down'), 'fill-opacity': 0.4 }); }
+  const xs = macd.map((_, i) => x(i));
+  S(g, 'path', { d: pd(xs.slice(60), sig.slice(60).map(y)), fill: 'none', stroke: CSS('--series-5'), 'stroke-width': 1 });
+  S(g, 'path', { d: pd(xs.slice(60), macd.slice(60).map(y)), fill: 'none', stroke: CSS('--text'), 'stroke-width': 1 });
+  vtag(pane, y(macd[N - 1]), fmt(macd[N - 1], 4), CSS('--text'), CSS('--bg')); vtag(pane, y(sig[N - 1]) + (Math.abs(y(sig[N - 1]) - y(macd[N - 1])) < 15 ? 15 : 0), fmt(sig[N - 1], 4), CSS('--series-5'));
+  H(pane, 'div', 'plg', `<div class="r"><span class="sw" style="background:var(--text)"></span>MACD (12, 26) SPY US<b>${fmt(macd[N - 1], 4)}</b></div><div class="r"><span class="sw" style="background:var(--series-5)"></span>Signal (9) SPY US<b>${fmt(sig[N - 1], 4)}</b></div>`); }
+// ---- statistics ----
+const L_ = trades.filter(t => t.side > 0), S_ = trades.filter(t => t.side < 0);
+const st = a => { const w = a.filter(t => t.pnl > 0), l = a.filter(t => t.pnl <= 0); const sum = a.reduce((s, t) => s + t.pnl, 0); const tw = w.reduce((s, t) => s + t.pnl, 0), tl = l.reduce((s, t) => s + t.pnl, 0);
+  const bars = a.reduce((s, t) => s + (t.i1 - t.i0), 0);
+  return { n: a.length, w: w.length, l: l.length, pnl: sum, pct: sum / 1000, avg: sum / a.length, tw, tl, aw: tw / w.length, al: tl / l.length, mw: Math.max(...a.map(t => t.pnl)), ml: Math.min(...a.map(t => t.pnl)), bars, ab: bars / a.length,
+    mr: Math.max(...a.map(t => t.ret)) * 100, mn: Math.min(...a.map(t => t.ret)) * 100, wr: w.length / a.length * 100 }; };
+const sl = st(L_), ss = st(S_), sa = st(trades);
+const k = v => (Math.abs(v) >= 1000 ? fmt(v / 1000, 2) + 'k' : fmt(v, 2));
+const cls = v => v > 0 ? 'up' : v < 0 ? 'down' : '';
+const row = (name, a, b, c, f, color) => `<tr><td>${name}</td>${[a, b, c].map(v => `<td class="num ${color ? cls(v) : ''}">${f(v)}</td>`).join('')}</tr>`;
+document.getElementById('sum').innerHTML = row('Trades', sl.n, ss.n, sa.n, v => v) + row('Winners', sl.w, ss.w, sa.w, v => v) + row('Losers', sl.l, ss.l, sa.l, v => v) + row('P&amp;L (USD)', sl.pnl, ss.pnl, sa.pnl, k, 1) + row('P&amp;L %', sl.pct, ss.pct, sa.pct, v => sgn(v, 2), 1);
+// drawdown on equity (capital 100k)
+let peak = -Infinity, mdd = 0, ddS = 0, ddLen = 0, curS = 0; for (let i = S0; i < N; i++) { const v = 100000 + eq[i]; if (v > peak) { peak = v; curS = i; } const dd = (peak - v) / peak; if (dd > mdd) { mdd = dd; ddS = curS; ddLen = i - curS; } }
+const dr = []; for (let i = S0 + 1; i < N; i++) dr.push((eq[i] - eq[i - 1]) / 100000); const mu = dr.reduce((s, v) => s + v, 0) / dr.length, sd = Math.sqrt(dr.reduce((s, v) => s + (v - mu) ** 2, 0) / dr.length), dsd = Math.sqrt(dr.reduce((s, v) => s + Math.min(0, v) ** 2, 0) / dr.length);
+const sharpe = mu / sd * Math.sqrt(252), sortino = mu / dsd * Math.sqrt(252);
+document.getElementById('add').innerHTML = row('Avg P&amp;L', sl.avg, ss.avg, sa.avg, v => fmt(v, 2), 1) + row('Total winning', sl.tw, ss.tw, sa.tw, k) + row('Total losing', sl.tl, ss.tl, sa.tl, k) + row('Avg win', sl.aw, ss.aw, sa.aw, k) + row('Avg loss', sl.al, ss.al, sa.al, k) + row('Max win', sl.mw, ss.mw, sa.mw, k) + row('Max loss', sl.ml, ss.ml, sa.ml, k)
+  + row('Bars in trades', sl.bars, ss.bars, sa.bars, v => fmt(v, 0)) + row('Avg duration (bars)', sl.ab, ss.ab, sa.ab, v => fmt(v, 1)) + row('% Max return', sl.mr, ss.mr, sa.mr, v => fmt(v, 2)) + row('% Min return', sl.mn, ss.mn, sa.mn, v => fmt(v, 2)) + row('% Winning ratio', sl.wr, ss.wr, sa.wr, v => fmt(v, 2)) + row('% Losing ratio', 100 - sl.wr, 100 - ss.wr, 100 - sa.wr, v => fmt(v, 2))
+  + `<tr><td>Sharpe ratio</td><td></td><td></td><td class="num">${fmt(sharpe, 2)}</td></tr><tr><td>Sortino ratio</td><td></td><td></td><td class="num">${fmt(sortino, 2)}</td></tr><tr><td>% Max drawdown</td><td></td><td></td><td class="num down">${fmt(mdd * 100, 2)}</td></tr><tr><td>Max DD duration (bars)</td><td></td><td></td><td class="num">${ddLen}</td></tr><tr><td>Max DD start</td><td></td><td></td><td class="num">${String(dates[ddS].getDate()).padStart(2, '0')} ${MON[dates[ddS].getMonth()]} ${String(dates[ddS].getFullYear()).slice(2)}</td></tr>`;
+document.getElementById('hero').innerHTML = `<div class="stat sm"><span class="eyebrow">Net P&amp;L</span><span class="v ${cls(sa.pnl)}">${sgn(sa.pnl / 1000, 1)}k</span><span class="d faint">${sgn(sa.pct, 2)}% of capital</span></div><div class="stat sm"><span class="eyebrow">Sharpe</span><span class="v">${fmt(sharpe, 2)}</span><span class="d faint">Sortino ${fmt(sortino, 2)}</span></div><div class="stat sm"><span class="eyebrow">Max DD</span><span class="v">${fmt(mdd * 100, 1)}%</span><span class="d faint">${ddLen} bars</span></div>`;
+const dfmt = i => `${String(dates[i].getDate()).padStart(2, '0')} ${MON[dates[i].getMonth()]} ${String(dates[i].getFullYear()).slice(2)}`;
+document.getElementById('rec').innerHTML = trades.slice(-9).reverse().map(t => `<tr><td class="dim">${dfmt(t.i1)}</td><td>${t.side > 0 ? '<span class="up">Long</span>' : '<span class="down">Short</span>'}</td><td class="num">${fmt(P[t.i0])}</td><td class="num">${fmt(P[t.i1])}</td><td class="num ${cls(t.pnl)}">${sgn(t.pnl, 0)}</td></tr>`).join('');
+});
+</script>
+</body>
+</html>

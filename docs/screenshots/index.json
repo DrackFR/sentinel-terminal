@@ -1,0 +1,10 @@
+[
+  {"file": "2026-12-07-ui2-proto-01-launchpad.png", "caption": "Protótipo UI 2.0 — Launchpad com abas, barra de título própria e 9 painéis (gráfico com estudos, notícias, BAS, WEI, CRYP, GLCO, mapa de performance, calendário).", "spec": "SPEC-0020", "date": "2026-12-07"},
+  {"file": "2026-12-07-ui2-proto-04-des.png", "caption": "Protótipo UI 2.0 — DES: descrição da empresa, gráfico, estatísticas, estimativas de EPS, ratings de analistas e trilho Snapshot.", "spec": "SPEC-0008", "date": "2026-12-07"},
+  {"file": "2026-12-07-ui2-proto-05-chart.png", "caption": "Protótipo UI 2.0 — G: gráfico com barra de ferramentas de desenho, indicadores e volume.", "spec": "SPEC-0008", "date": "2026-12-07"},
+  {"file": "2026-12-07-ui2-proto-06-monitors-grid.png", "caption": "Protótipo UI 2.0 — GRID de mini-gráficos, lista de cotações, movers, feed de notícias e chat de IA.", "spec": "SPEC-0021", "date": "2026-12-07"},
+  {"file": "2026-12-07-ui2-proto-09-ratio.png", "caption": "Protótipo UI 2.0 — RATIO: preços Y vs X, razão, correlação móvel, dispersão com regressão e estatísticas.", "spec": "SPEC-0022", "date": "2026-12-07"},
+  {"file": "2026-12-07-ui2-proto-13-rrg.png", "caption": "Protótipo UI 2.0 — RRG: gráfico de rotação relativa com caudas e quadrantes.", "spec": "SPEC-0022", "date": "2026-12-07"},
+  {"file": "2026-12-07-ui2-proto-15-rms-ideas.png", "caption": "Protótipo UI 2.0 — RMS: pipeline de ideias por estágio.", "spec": "SPEC-0023", "date": "2026-12-07"},
+  {"file": "2026-12-07-ui2-proto-18-port-risk.png", "caption": "Protótipo UI 2.0 — PORT Risco: risco ativo total, contribuições por fator, setor e ativo.", "spec": "SPEC-0024", "date": "2026-12-07"}
+]

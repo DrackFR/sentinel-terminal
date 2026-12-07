@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1920">
+<title>Sentinel UI 2.0 · 07 HMAP Market heatmap</title>
+<!-- Sentinel UI 2.0 static prototype. HMAP maximized inside a launchpad tab. Illustrative deterministic demo data. -->
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../base.css">
+<style>
+body { width: 1920px; height: 1080px; }
+.app.fn { grid-template-rows: var(--titlebar-h) minmax(0, 1fr) var(--statusbar-h); }
+.fn-main { position: relative; padding: 4px; min-height: 0; }
+.fn-main > .panel { height: 100%; }
+.ph .q { font-size: var(--fs-label); color: var(--text-muted); }
+
+/* controls row */
+.ctl { flex: none; display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 8px; border-bottom: 1px solid var(--line); background: var(--surface); font-size: var(--fs-label); color: var(--text-faint); white-space: nowrap; }
+.ctl > * { flex: none; }
+.ctl .grp { display: inline-flex; align-items: center; gap: 6px; }
+.ctl .vsep { margin: 8px 0; }
+.slider { position: relative; width: 84px; height: 12px; }
+.slider::before { content: ""; position: absolute; left: 0; right: 0; top: 5px; height: 2px; background: var(--glass-strong); border-radius: 1px; }
+.slider i { position: absolute; left: 0; top: 5px; height: 2px; width: 36%; background: var(--accent); }
+.slider b { position: absolute; left: 36%; top: 1px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; background: var(--accent); box-shadow: var(--glow); }
+.ctl .val { color: var(--text); font-weight: 500; }
+
+/* treemap */
+.tmap { position: absolute; inset: 0; background: var(--bg); }
+.sec { position: absolute; }
+.sec-l { position: absolute; left: 2px; top: 0; height: 16px; line-height: 16px; font-size: 10.5px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; color: var(--text); white-space: nowrap; overflow: hidden; }
+.sec-l span { color: var(--text-faint); font-weight: 500; margin-left: 6px; letter-spacing: 0; }
+.ind { position: absolute; }
+.ind-l { position: absolute; left: 2px; top: 0; height: 13px; line-height: 13px; font-size: 9px; font-weight: 500; letter-spacing: .06em; text-transform: uppercase; color: var(--text-faint); white-space: nowrap; overflow: hidden; }
+.tl { position: absolute; display: flex; flex-direction: column; align-items: center; justify-content: center; overflow: hidden; color: var(--text-strong); line-height: 1.12; text-align: center; }
+.tl b { font-weight: 600; letter-spacing: -0.01em; }
+.tl span { opacity: .82; font-variant-numeric: tabular-nums; }
+.tl.big b { font-family: var(--font-display); font-weight: 500; letter-spacing: -0.02em; }
+.tl.big span { font-family: var(--font-display); font-weight: 300; }
+.tl.hov { box-shadow: inset 0 0 0 1px var(--text-strong); z-index: 3; }
+.tl.sel { box-shadow: inset 0 0 0 1px var(--accent); z-index: 3; }
+.tip { width: 250px; }
+.tip .hd { display: flex; align-items: center; gap: 8px; }
+.tip .px { display: flex; align-items: baseline; gap: 8px; margin: 4px 0 2px; }
+.tip .px .v { font-family: var(--font-display); font-weight: 300; font-size: 22px; letter-spacing: -0.02em; color: var(--text-strong); }
+.tip .g { display: grid; grid-template-columns: 1fr auto; gap: 1px 12px; font-size: 11px; }
+.tip .g span:nth-child(odd) { color: var(--text-faint); }
+.tip .g span:nth-child(even) { color: var(--text); text-align: right; }
+.tip svg { width: 100%; height: 34px; margin: 4px 0; }
+
+/* legend bar */
+.lbar { flex: none; display: flex; align-items: center; gap: 14px; height: 28px; padding: 0 8px; border-top: 1px solid var(--line); font-size: var(--fs-label); color: var(--text-faint); white-space: nowrap; }
+.lbar b { font-weight: 500; color: var(--text); }
+.ramp { display: inline-flex; gap: 1px; }
+.ramp span { display: inline-flex; align-items: center; justify-content: center; width: 46px; height: 16px; font-size: 10px; color: var(--text); }
+</style>
+</head>
+<body>
+<div class="app fn">
+<header class="titlebar">
+  <div class="tb-mark"><span>SENTINEL</span></div>
+  <nav class="tabs"><div class="tab"><span class="dot live"></span><span class="tab-title">Launchpad: Credit PM</span><span class="tab-x"><i class="i i-close"></i></span></div><div class="tab"><span class="dot live"></span><span class="tab-title">Monitors: Perps &amp; flow</span><span class="tab-x"><i class="i i-close"></i></span></div><div class="tab active"><span class="dot live"></span><span class="chip">HMAP</span><span class="tab-title">Market heatmap <span>S&amp;P 500</span></span><span class="tab-x"><i class="i i-close"></i></span></div><div class="tab"><span class="tab-title">Macro</span><span class="tab-x"><i class="i i-close"></i></span></div><button class="tab-add" title="New tab (Ctrl+T)"><i class="i i-plus"></i></button></nav>
+  <div class="tb-drag"></div>
+  <div class="cmdline"><i class="i i-search"></i><span class="ph">Search functions, securities, commands</span><span class="kbd">Ctrl K</span></div>
+  <div class="tb-status"><span><b>NY 10:45:01</b></span><span>UTC 15:45:01</span><span class="row" style="gap:5px"><span class="dot live"></span><b>Live</b></span><span class="notif"><i class="i i-bell"></i><em>3</em></span></div>
+  <div class="winctl"><button><i class="i i-min"></i></button><button><i class="i i-max"></i></button><button class="close"><i class="i i-close"></i></button></div>
+</header>
+
+<main class="fn-main">
+<section class="panel static focused">
+  <div class="ph"><i class="i i-drag ph-drag"></i><span class="chip">HMAP</span><span class="ph-title">Market heatmap <span>Sector-grouped treemap</span></span><span class="ph-sp" style="flex:0 0 6px"></span><span class="ph-sec">SPX <em>Index</em><i class="i i-chev"></i></span><span class="ph-link c" title="Link group C"></span><span class="ph-sp"></span><span class="q">503 members · updated 10:45:01</span><span class="fresh a">A</span><button class="ph-opt"><i class="i i-menu"></i>Options</button><button class="ph-btn"><i class="i i-restore"></i></button><button class="ph-btn close"><i class="i i-close"></i></button></div>
+  <div class="ftabs"><span class="ftab active">Treemap</span><span class="ftab">Sector bars</span><span class="ftab">Table</span><span class="ftab">Breadth</span><span class="ftab-sep"></span><span class="ftab">1D</span><span class="ftab">5D</span><span class="ftab">1M</span><span class="ftab">YTD</span><div class="right"><span class="ftab"><i class="i i-export i-sm"></i>Export PNG</span><span class="ftab"><i class="i i-detach i-sm"></i>Open in IMAP</span></div></div>
+  <div class="ctl">
+    <span class="seg"><span class="on">S&amp;P 500</span><span>Nasdaq 100</span><span>Dow 30</span><span>Ibovespa</span><span>Stoxx 600</span></span>
+    <span class="select sm">No watchlist<i class="i i-chev"></i></span>
+    <span class="vsep"></span>
+    <span class="grp">Size by <span class="select sm">Market cap<i class="i i-chev"></i></span></span>
+    <span class="grp">Color <span class="select sm">Chg % 1D<i class="i i-chev"></i></span></span>
+    <span class="grp">Label <span class="select sm">Ticker + chg %<i class="i i-chev"></i></span></span>
+    <span class="vsep"></span>
+    <span class="grp">Sectors <span class="seg sm"><span>Hide</span><span class="on">Show</span></span></span>
+    <span class="grp">Industries <span class="seg sm"><span>Hide</span><span class="on">Show</span></span></span>
+    <span class="grp">Animate <span class="seg sm"><span class="on">On</span><span>Off</span></span></span>
+    <span class="vsep"></span>
+    <span class="grp">Update <span class="slider"><i></i><b></b></span><span class="val">1000 ms</span></span>
+    <span class="vsep"></span>
+    <span class="grp">Scale <span class="seg sm"><span class="on">Auto</span><span>Manual</span></span><span class="val">±3%</span></span>
+    <span class="grow"></span>
+    <span class="input sm" style="width:150px"><i class="i i-search i-sm"></i><span class="ph">Highlight ticker</span></span>
+  </div>
+  <div class="pb"><div class="tmap" id="tm"></div></div>
+  <div class="lbar">
+    <span class="ramp" id="ramp"></span>
+    <span class="vsep" style="margin:6px 0"></span>
+    <span>SPX <b>6,912.48</b> <span class="up">+7.42 +0.11%</span></span>
+    <span>Advancers <b class="up" id="adv"></b></span><span>Decliners <b class="down" id="dec"></b></span><span>Unch <b id="unch"></b></span>
+    <span class="vsep" style="margin:6px 0"></span>
+    <span>Best <b id="best"></b></span><span>Worst <b id="worst"></b></span>
+    <span class="grow"></span>
+    <span>Size = market cap (USD) · Color = 1D % change · <span class="faint">Click a tile to load DES, double-click for G</span></span>
+  </div>
+</section>
+</main>
+
+<footer class="statusbar">
+  <span class="seg-i"><b>1</b> panel maximized</span>
+  <span class="seg-i">Layout <b>16:9 notebook</b></span>
+  <span class="seg-i"><span class="dot live"></span>DataHub <b>2,906</b> ticks/s</span>
+  <span class="seg-i">Mem <b>631 MB</b></span>
+  <span class="seg-i">Treemap <b id="nshow"></b> tiles shown · <b id="nsmall"></b> grouped in small caps</span>
+  <span class="sp"></span>
+  <span class="seg-i err">No errors</span>
+  <span style="width:96px"></span>
+</footer>
+<div class="demo-tag">Demo data</div>
+</div>
+
+<script>
+function rng(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+// sector -> industry -> "TICKER cap" (cap in $B). Bias = typical sector move today.
+const S = [
+  ['Technology', [
+    ['Semiconductors', 1.6, 'NVDA 5060 AVGO 1710 AMD 350 AMAT 180 QCOM 190 TXN 170 INTC 160 LRCX 150 MU 140 KLAC 120 ADI 120 MRVL 85 NXPI 55 MPWR 45 MCHP 35 TER 25 FSLR 25 ON 22 SWKS 12'],
+    ['Software and consulting', -1.3, 'MSFT 3800 ORCL 680 PLTR 430 CRM 300 IBM 270 NOW 190 INTU 185 ACN 160 ADBE 160 PANW 130 CRWD 120 CDNS 90 SNPS 80 FTNT 70 WDAY 65 ADSK 65 DDOG 50 TEAM 45 CTSH 37 FICO 40 ANSS 30 GDDY 25 VRSN 25 TYL 24 PTC 23 GEN 18 TRMB 18 FFIV 17 AKAM 12'],
+    ['Hardware and devices', -0.5, 'AAPL 3600 CSCO 280 ANET 170 APH 150 DELL 90 GLW 70 TEL 65 STX 50 WDC 40 HPE 30 KEYS 30 HPQ 26 SMCI 25 NTAP 23 CDW 22 ZBRA 15']]],
+  ['Communication', [
+    ['Interactive media', 0.2, 'GOOGL 3300 META 1760 NFLX 500 DIS 210 EA 50 TTWO 45 WBD 30 OMC 15'],
+    ['Telecom and cable', 0.4, 'TMUS 260 T 190 VZ 170 CMCSA 120 CHTR 45']]],
+  ['Consumer discretionary', [
+    ['Internet and autos', -0.4, 'AMZN 2450 TSLA 1330 BKNG 170 ABNB 80 GM 60 F 45'],
+    ['Specialty retail', 0.3, 'HD 380 TJX 160 LOW 140 NKE 95 ORLY 80 AZO 65 ROST 50 DHI 45 LULU 25'],
+    ['Hotels and restaurants', 0.1, 'MCD 220 SBUX 100 MAR 75 RCL 75 CMG 55']]],
+  ['Financials', [
+    ['Banks', 0.5, 'JPM 830 BAC 400 WFC 270 C 180 USB 75 PNC 75'],
+    ['Payments and credit', -0.4, 'V 680 MA 520 AXP 230 COF 140 PYPL 65'],
+    ['Capital markets', 0.6, 'GS 250 MS 240 SCHW 170 BLK 170 SPGI 160 CME 100 ICE 95 MCO 90'],
+    ['Insurance', 0.2, 'BRK.B 1050 PGR 145 CB 115 MMC 105 AON 80']]],
+  ['Health care', [
+    ['Pharma', -0.6, 'LLY 830 JNJ 470 ABBV 400 MRK 230 PFE 140 BMY 95'],
+    ['Devices and tools', 0.5, 'ABT 230 TMO 200 ISRG 190 DHR 150 BSX 150 SYK 145 MDT 115'],
+    ['Managed care and services', 1.1, 'UNH 290 CVS 100 HCA 100 MCK 95 CI 85 ELV 80'],
+    ['Biotech', 0.8, 'AMGN 160 GILD 145 VRTX 120 REGN 65 ZTS 65']]],
+  ['Industrials', [
+    ['Aerospace and defense', 0.4, 'GE 320 RTX 230 BA 165 LMT 110 GD 90 NOC 80'],
+    ['Machinery and electrical', 0.9, 'CAT 250 GEV 170 ETN 140 HON 135 DE 130 TT 95 PH 95 MMM 80 EMR 75'],
+    ['Transport', -0.3, 'UBER 200 UNP 135 UPS 75 FDX 65 CSX 65 NSC 60'],
+    ['Business services', 0.1, 'ADP 120 WM 90 CTAS 85']]],
+  ['Consumer staples', [
+    ['Staples retail', 0.6, 'WMT 830 COST 420 KR 45 TGT 45 SYY 37'],
+    ['Beverages and tobacco', 0.3, 'PM 260 KO 300 PEP 200 MO 100 MNST 60 KDP 40 STZ 25'],
+    ['Household and food', 0.2, 'PG 360 MDLZ 85 CL 70 KMB 45 KHC 32 GIS 30']]],
+  ['Energy', [
+    ['Integrated and E&P', -0.7, 'XOM 500 CVX 290 COP 115 EOG 65 OXY 45 FANG 42'],
+    ['Refining and midstream', -0.3, 'WMB 75 KMI 60 MPC 55 PSX 55 OKE 50 VLO 45'],
+    ['Oilfield services', -1.2, 'SLB 55 HAL 22']]],
+  ['Utilities', [['Electric and multi', 0.9, 'NEE 165 CEG 110 SO 100 DUK 95 VST 65 AEP 60 SRE 55 D 50 EXC 45 XEL 42 PCG 35']]],
+  ['Materials', [
+    ['Chemicals', -0.3, 'LIN 220 SHW 85 ECL 75 APD 65 CTVA 45 DOW 18'],
+    ['Metals and mining', 1.2, 'NEM 90 FCX 65 NUE 33'],
+    ['Construction materials', 0.2, 'MLM 37 VMC 36']]],
+  ['Real estate', [['REITs', 0.3, 'WELL 110 PLD 105 AMT 90 EQIX 80 SPG 60 DLR 55 O 52 PSA 50 CCI 45 CBRE 45']]],
+];
+// fixed moves consistent with the other prototype screens (10:45 snapshot)
+const FIX = { NVDA: 2.14, AVGO: 5.52, AMD: 3.62, AAPL: 0.16, MSFT: -0.32, GOOGL: 1.06, META: -0.77, AMZN: 0.95, TSLA: -2.08, LLY: -2.33, UNH: 1.25, JPM: 0.33, XOM: -0.64, PLTR: 4.81, ORCL: 0.98, CRM: 0.66, V: -0.28, MA: -1.76, BAC: -0.13, COST: 0.10, SMCI: -3.85, INTC: -1.06, MRVL: 6.48, NFLX: 1.56, GS: 0.61, WMT: 0.51, KO: 0.12, UBER: -1.12, BA: 0.42, DIS: -0.38, QCOM: -0.62, TXN: -0.41, ADI: 0.36, MU: 2.97, LRCX: 2.40, AMAT: 1.58, KLAC: 0.94 };
+const r = rng(2026);
+const data = S.map(([sn, inds]) => ({ name: sn, inds: inds.map(([iname, bias, list]) => { const tk = list.split(' '); const items = []; for (let i = 0; i < tk.length; i += 2) { const t = tk[i]; const chg = FIX[t] != null ? FIX[t] : +(bias + (r() - .5) * 2.6 + (r() - .5) * 1.2).toFixed(2); items.push({ t, v: +tk[i + 1], chg }); } return { name: iname, items, v: items.reduce((a, b) => a + b.v, 0) }; }) }));
+data.forEach(s => s.v = s.inds.reduce((a, b) => a + b.v, 0));
+
+// squarified treemap
+function squarify(items, x, y, w, h) {
+  const total = items.reduce((a, b) => a + b.v, 0); const scale = (w * h) / total; const nodes = items.map(it => ({ it, a: it.v * scale })).sort((p, q) => q.a - p.a);
+  const out = []; let rx = x, ry = y, rw = w, rh = h; let row = [];
+  const worst = (row, side) => { const s = row.reduce((a, b) => a + b.a, 0); let mx = 0, mn = Infinity; row.forEach(n => { mx = Math.max(mx, n.a); mn = Math.min(mn, n.a); }); return Math.max(side * side * mx / (s * s), (s * s) / (side * side * mn)); };
+  const layout = (row) => { const s = row.reduce((a, b) => a + b.a, 0); if (rw >= rh) { const cw = s / rh; let cy = ry; row.forEach(n => { const hh = n.a / cw; out.push({ it: n.it, x: rx, y: cy, w: cw, h: hh }); cy += hh; }); rx += cw; rw -= cw; } else { const ch = s / rw; let cx = rx; row.forEach(n => { const ww = n.a / ch; out.push({ it: n.it, x: cx, y: ry, w: ww, h: ch }); cx += ww; }); ry += ch; rh -= ch; } };
+  nodes.forEach(n => { const side = Math.min(rw, rh); if (!row.length || worst(row.concat([n]), side) <= worst(row, side)) row.push(n); else { layout(row); row = [n]; } });
+  if (row.length) layout(row); return out;
+}
+function heat(c) { // perceptual order of the diverging ramp tokens
+  if (c <= -3) return 'var(--heat-n2)'; if (c <= -1.5) return 'var(--heat-n3)'; if (c <= -0.3) return 'var(--heat-n1)';
+  if (c < 0.3) return 'var(--heat-0)'; if (c < 1.5) return 'var(--heat-p1)'; if (c < 3) return 'var(--heat-p2)'; return 'var(--heat-p3)'; }
+const host = document.getElementById('tm'); const W = host.clientWidth, H = host.clientHeight;
+function div(cls, x, y, w, h, html, style) { const d = document.createElement('div'); d.className = cls; d.style.cssText = `left:${x}px;top:${y}px;width:${w}px;height:${h}px;` + (style || ''); if (html) d.innerHTML = html; host.appendChild(d); return d; }
+let adv = 0, dec = 0, unch = 0; const all = [];
+squarify(data, 0, 0, W, H).forEach(sr => {
+  const s = sr.it; const sx = Math.round(sr.x), sy = Math.round(sr.y), sw = Math.round(sr.x + sr.w) - sx, sh = Math.round(sr.y + sr.h) - sy;
+  const sChg = s.inds.reduce((a, ind) => a + ind.items.reduce((p, q) => p + q.chg * q.v, 0), 0) / s.v;
+  div('sec', sx, sy, sw, sh, `<div class="sec-l">${s.name}<span class="${sChg >= 0 ? 'up' : 'down'}">${sChg >= 0 ? '+' : ''}${sChg.toFixed(2)}%</span></div>`);
+  const showInd = s.inds.length > 1;
+  squarify(s.inds, sx + 1, sy + 16, sw - 2, sh - 17).forEach(ir => {
+    const ind = ir.it; const ix = ir.x, iy = ir.y, iw = ir.w, ih = ir.h; const top = showInd && ih > 40 && iw > 60 ? 13 : 0;
+    if (top) div('ind', Math.round(ix), Math.round(iy), Math.round(iw), 13, `<div class="ind-l">${ind.name}</div>`);
+    squarify(ind.items, ix, iy + top, iw, ih - top).forEach(tr => {
+      const it = tr.it; const x = Math.round(tr.x), y = Math.round(tr.y), w = Math.round(tr.x + tr.w) - x, h = Math.round(tr.y + tr.h) - y;
+      if (it.chg > 0.05) adv++; else if (it.chg < -0.05) dec++; else unch++; all.push(it);
+      const side = Math.sqrt(w * h); let html = '', cls = 'tl';
+      if (w >= 26 && h >= 16) {
+        const fs = Math.max(9, Math.min(34, side / 5.2)); const ps = Math.max(8.5, Math.min(22, fs * .62));
+        if (fs >= 18) cls += ' big';
+        html = `<b style="font-size:${fs.toFixed(1)}px">${it.t}</b>` + (h >= fs * 1.1 + ps + 2 && w >= 34 ? `<span style="font-size:${ps.toFixed(1)}px">${it.chg >= 0 ? '+' : ''}${it.chg.toFixed(2)}%</span>` : '');
+      }
+      const d = div(cls, x + 1, y + 1, w - 1, h - 1, html, `background:${heat(it.chg)}`); d.dataset.t = it.t;
+    });
+  });
+});
+// hover state + tooltip on NVDA, selected AVGO
+const nv = host.querySelector('[data-t="NVDA"]'); nv.classList.add('hov');
+host.querySelector('[data-t="AVGO"]').classList.add('sel');
+const tip = document.createElement('div'); tip.className = 'tip';
+const nx = parseFloat(nv.style.left) + parseFloat(nv.style.width) * .5, ny = parseFloat(nv.style.top) + parseFloat(nv.style.height) * .6;
+tip.style.cssText = `left:${nx + 14}px;top:${ny + 16}px`;
+const cur = document.createElement('div'); cur.className = 'cursor'; cur.style.cssText = `left:${nx}px;top:${ny}px`; host.appendChild(cur);
+let p = '', v = 0; const rr = rng(77); for (let i = 0; i < 60; i++) { v += (rr() - .45) * 1.2; p += (i ? 'L' : 'M') + (i * 250 / 59).toFixed(1) + ' ' + (26 - v * 1.3).toFixed(1); }
+tip.innerHTML = `<div class="hd"><b>NVDA</b><span class="chip">EQ</span><span class="k">NVIDIA Corp. · Semiconductors</span></div>
+<div class="px"><span class="v">208.10</span><span class="up">+4.36 +2.14%</span></div>
+<svg viewBox="0 0 250 34" preserveAspectRatio="none"><path d="${p}" style="fill:none;stroke:var(--up);stroke-width:1" vector-effect="non-scaling-stroke"/><line x1="0" x2="250" y1="26" y2="26" style="stroke:var(--line-strong);stroke-dasharray:2 3"/></svg>
+<div class="g"><span>Market cap</span><span>5.06T · 8.1% of index</span><span>Volume</span><span>94.2M · 0.5× avg</span><span>Index contribution</span><span class="up">+1.12 pts</span><span>Industry</span><span>Semis <span class="up">+1.84%</span></span><span>52W range</span><span>130.42 – 212.19</span></div>
+<hr><span class="k">Click to load DES · double-click for G</span>`;
+host.appendChild(tip);
+document.getElementById('nshow').textContent = all.length; document.getElementById('nsmall').textContent = 503 - all.length;
+document.getElementById('adv').textContent = adv; document.getElementById('dec').textContent = dec; document.getElementById('unch').textContent = unch;
+all.sort((a, b) => b.chg - a.chg); document.getElementById('best').innerHTML = `${all[0].t} <span class="up">+${all[0].chg.toFixed(2)}%</span>`; document.getElementById('worst').innerHTML = `${all[all.length - 1].t} <span class="down">${all[all.length - 1].chg.toFixed(2)}%</span>`;
+document.getElementById('ramp').innerHTML = [['−3%', -3], ['−1.5%', -2], ['−0.3%', -1], ['0', 0], ['+0.3%', 1], ['+1.5%', 2], ['+3%', 3]].map(([l, c]) => `<span style="background:${heat(c)}">${l}</span>`).join('');
+</script>
+</body>
+</html>

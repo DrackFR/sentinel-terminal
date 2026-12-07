@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1920">
+<title>Sentinel UI 2.0 · 11 Supply chain (SPLC)</title>
+<!-- Sentinel UI 2.0 static prototype: SPLC maximized inside a launchpad tab. Illustrative, deterministic (seeded) demo data. -->
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../base.css">
+<style>
+body { width: 1920px; height: 1080px; }
+/* Function screen frame: titlebar 32 | maximized panel (header 26, function tabs 22, tool rows, content) | status bar 20. */
+.app.fn { grid-template-rows: var(--titlebar-h) minmax(0, 1fr) var(--statusbar-h); }
+.panel.max { position: absolute; inset: 4px; } /* maximized inside the tab: 4px canvas gutter, same as screens 04-08 */
+.fbody { position: relative; flex: 1 1 auto; min-height: 0; display: flex; overflow: hidden; }
+/* SVG chart text + helpers (shared by the analytics screens). */
+.svgc { position: absolute; left: 0; top: 0; }
+.svgc text { font-family: var(--font-ui); font-size: 10px; fill: var(--text-faint); font-variant-numeric: tabular-nums; }
+.svgc text.t11 { font-size: 11px; }
+.svgc text.ttl { font-size: 10px; fill: var(--text-faint); letter-spacing: 0.04em; }
+.svgc .gl { stroke: var(--line-soft); shape-rendering: crispEdges; }
+.svgc .ax { stroke: var(--line); shape-rendering: crispEdges; }
+.svgc .zr { stroke: var(--line-strong); stroke-dasharray: 2 3; shape-rendering: crispEdges; }
+.tagv { position: absolute; height: 14px; padding: 0 4px; border-radius: 1px; font-size: 10px; font-weight: 600; line-height: 14px;
+  color: var(--bg); transform: translateY(-50%); white-space: nowrap; z-index: 3; font-variant-numeric: tabular-nums; }
+.ctag { position: absolute; z-index: 3; display: inline-flex; align-items: center; gap: 6px; height: 18px; padding: 0 6px; background: var(--bg);
+  border: 1px solid var(--line); border-radius: var(--radius); font-size: 11px; color: var(--text-muted); white-space: nowrap; }
+.ctag b { font-weight: 500; }
+.ctag .sw { width: 8px; height: 2px; flex: none; }
+.ylab { position: absolute; z-index: 2; transform-origin: 0 0; transform: rotate(-90deg); font-size: 10px; color: var(--text-faint);
+  letter-spacing: 0.04em; white-space: nowrap; }
+/* Quote strip (security line under the panel header). */
+.qstrip { flex: none; display: flex; align-items: center; gap: 18px; height: 30px; padding: 0 10px; border-bottom: 1px solid var(--line);
+  background: var(--bg); white-space: nowrap; overflow: hidden; font-size: 12px; color: var(--text-muted); }
+.qstrip .tk { font-weight: 600; color: var(--text-strong); font-size: 13px; }
+.qstrip .px { font-family: var(--font-display); font-weight: 300; font-size: 20px; letter-spacing: -0.02em; color: var(--text-strong); }
+.qstrip .lb { color: var(--text-faint); font-size: 11px; margin-right: 4px; }
+.qstrip b { font-weight: 500; color: var(--text); }
+.toolrow .input.sm, .toolrow .select.sm { font-size: 11px; }
+.toolrow .vsep { margin: 5px 2px; }
+.toolrow .right { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.swatch { display: inline-block; width: 10px; height: 10px; border-radius: 1px; flex: none; }
+
+/* ---- screen-local ---- */
+.qstrip .spk { width: 70px; height: 16px; }
+.toolrow { height: 26px; }
+.toolrow .input.sm.filter { flex: 1; max-width: 760px; color: var(--text-ghost); }
+.heatlegend { display: inline-flex; align-items: center; gap: 1px; }
+.heatlegend span { width: 34px; height: 14px; display: inline-flex; align-items: center; justify-content: center; font-size: 10px; color: var(--text-strong); }
+.sc { position: relative; flex: 1; min-width: 0; }
+.sc svg.links { position: absolute; inset: 0; }
+.card { position: absolute; z-index: 2; height: 42px; padding: 4px 8px 0 9px; border: 1px solid var(--line); border-radius: 2px; display: flex; flex-direction: column; gap: 3px; overflow: hidden; }
+.card .n1 { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; color: var(--text-strong); white-space: nowrap; }
+.card .n1 .nm { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.card .n1 .tk { font-weight: 400; font-size: 11px; color: var(--text-muted); flex: none; }
+.card .n1 .info { margin-left: auto; width: 12px; height: 12px; border: 1px solid rgba(237,237,238,0.4); border-radius: 50%; font-size: 8px; display: inline-flex; align-items: center; justify-content: center; color: var(--text-muted); flex: none; font-weight: 600; }
+.card .n2 { display: flex; gap: 10px; font-size: 11px; color: var(--text-muted); white-space: nowrap; }
+.card .n2 b { font-weight: 500; color: var(--text); }
+.card .n2 .m { margin-left: auto; font-weight: 600; color: var(--text-strong); }
+.card.hl { border-color: var(--accent); }
+.hub { position: absolute; z-index: 2; width: 14px; height: 14px; margin: -7px 0 0 -7px; border: 1px solid var(--line-strong); background: var(--surface-3); border-radius: 2px; }
+.hublab { position: absolute; z-index: 2; transform: translate(-50%, -100%); margin-top: -12px; font-size: 11px; color: var(--text-muted); white-space: nowrap; text-align: center; }
+.hublab b { display: block; font-family: var(--font-display); font-weight: 300; font-size: 18px; letter-spacing: -0.02em; color: var(--text-strong); }
+.center { position: absolute; z-index: 3; width: 360px; border: 1px solid var(--accent-line); border-radius: 2px; background: var(--surface); }
+.center::before { content: ""; position: absolute; left: -1px; right: -1px; top: -1px; height: 1px; background: var(--accent); }
+.center .top { display: flex; align-items: baseline; gap: 8px; padding: 8px 10px 6px; border-bottom: 1px solid var(--line); }
+.center .top b { font-family: var(--font-display); font-weight: 300; font-size: 22px; letter-spacing: -0.02em; color: var(--text-strong); }
+.center .tbl td { height: 19px; }
+.intro { position: absolute; z-index: 2; left: 50%; top: 14px; transform: translateX(-50%); width: 760px; text-align: center; }
+.intro .statement { font-size: 15px; }
+.intro .faint { font-size: 11px; margin-top: 4px; }
+.box { position: absolute; z-index: 2; width: 300px; background: var(--bg); border: 1px solid var(--line); border-radius: 2px; }
+.box .sect-h { height: 22px; }
+.box .tbl td { height: 18px; font-size: 11px; }
+.sc .tip { z-index: 6; }
+.scrollhint { position: absolute; z-index: 2; height: 12px; display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 10px; color: var(--text-faint); }
+</style>
+</head>
+<body>
+<div class="app fn">
+<header class="titlebar">
+  <div class="tb-mark"><span>SENTINEL</span></div>
+  <nav class="tabs"><div class="tab"><span class="dot live"></span><span class="tab-title">Launchpad: Credit PM</span><span class="tab-x"><i class="i i-close"></i></span></div><div class="tab"><span class="tab-title">Macro</span><span class="tab-x"><i class="i i-close"></i></span></div><div class="tab"><span class="chip">BR</span><span class="tab-title">Brazil</span><span class="tab-x"><i class="i i-close"></i></span></div><div class="tab active"><span class="chip">SPLC</span><span class="tab-title">Supply chain <span>AAPL</span></span><span class="tab-x"><i class="i i-close"></i></span></div><button class="tab-add" title="New tab (Ctrl+T)"><i class="i i-plus"></i></button></nav>
+  <div class="tb-drag"></div>
+  <div class="cmdline"><i class="i i-search"></i><span class="ph">Search functions, securities, commands</span><span class="kbd">Ctrl K</span></div>
+  <div class="tb-status"><span><b>NY 10:45:01</b></span><span>UTC 15:45:01</span><span class="row" style="gap:5px"><span class="dot live"></span><b>Live</b></span><span class="notif"><i class="i i-bell"></i><em>3</em></span></div>
+  <div class="winctl"><button><i class="i i-min"></i></button><button><i class="i i-max"></i></button><button class="close"><i class="i i-close"></i></button></div>
+</header>
+<main class="canvas">
+<section class="panel focused max">
+<div class="ph"><i class="i i-drag ph-drag"></i><span class="chip">SPLC</span><span class="ph-title">Supply chain <span>Suppliers, customers and peers</span></span><span class="ph-sp"></span><span class="ph-sec">AAPL US <em>EQ</em><i class="i i-chev"></i></span><span class="ph-link a" title="Link group"></span><span class="ph-sp" style="flex:0 0 6px"></span><span class="fresh a">A</span><button class="ph-opt"><i class="i i-menu"></i>Options</button><button class="ph-btn" title="Restore"><i class="i i-restore"></i></button><button class="ph-btn close"><i class="i i-close"></i></button></div>
+<div class="qstrip">
+  <span class="tk">AAPL US</span><span class="muted">Apple Inc</span><span class="faint">$</span>
+  <span class="px">248.35</span><span class="down">−1.48 <span style="margin-left:4px">−0.59%</span></span>
+  <svg class="spark down spk" viewBox="0 0 70 16" preserveAspectRatio="none" id="qspark"></svg>
+  <span><span class="lb">Bid/Ask</span><b>248.34 / 248.36</b></span><span><span class="lb">Size</span><b>5 × 4</b></span>
+  <span><span class="lb">Vol</span><b>19,862,832</b></span><span><span class="lb">O</span><b>250.70</b></span><span><span class="lb">H</span><b>251.03</b></span><span><span class="lb">L</span><b>247.78</b></span><span><span class="lb">Val</span><b>4.93B</b></span><span><span class="lb">Mkt cap</span><b>3.71T</b></span>
+  <span class="grow"></span><span class="fresh a">A</span><span class="faint" style="font-size:11px">At 10:45:01</span>
+</div>
+<nav class="ftabs"><span class="ftab active"><i class="i i-chart i-sm"></i>Chart</span><span class="ftab"><i class="i i-table i-sm"></i>Table</span><span class="ftab">Geography</span><span class="ftab">Exposure history</span><span class="ftab">Events</span><div class="right"><button class="tbtn" style="height:18px;font-size:11px"><i class="i i-export"></i>Export</button></div></nav>
+<div class="toolrow">
+  <span class="lbl">As of</span><span class="input sm" style="width:96px;color:var(--text-strong)">04 Dec 2026</span>
+  <span class="lbl">Currency</span><span class="select sm" style="width:120px">Reporting (USD)<i class="i i-chev"></i></span>
+  <span class="vsep"></span>
+  <span class="lbl">Source</span><span class="select sm" style="width:110px">All securities<i class="i i-chev"></i></span>
+  <span class="lbl">Sort by</span><span class="select sm" style="width:136px">Company exposure<i class="i i-chev"></i></span>
+  <span class="lbl">Show events</span><span class="select sm" style="width:70px">None<i class="i i-chev"></i></span>
+  <span class="lbl">Relationships</span><span class="seg sm"><span class="on">Quantified</span><span>All</span></span>
+</div>
+<div class="toolrow">
+  <span class="lbl">Filter by</span><span class="input sm filter"><i class="i i-filter i-sm"></i>Domiciles, sectors or market cap</span>
+  <span class="lbl">Color coding</span><span class="select sm" style="width:170px">Latest sales surprise %<i class="i i-chev"></i></span>
+  <span class="lbl">Peers</span><span class="select sm" style="width:120px">Default comps<i class="i i-chev"></i></span>
+  <div class="right"><span class="heatlegend"><span class="h-n3">≤−6</span><span class="h-n2">−3</span><span class="h-n1">0</span><span class="h-p1">0</span><span class="h-p2">+3</span><span class="h-p3">≥+6</span></span><span class="lbl">%</span></div>
+</div>
+<div class="fbody"><div class="sc" id="sc"><svg class="links" id="links"></svg>
+  <div class="intro"><p class="statement"><b>AAPL US exposure to related companies.</b> 694 suppliers, 391 customers, 6 peers.</p><div class="faint">Suppliers are sorted by the cost (COGS, CAPEX, SG&amp;A, R&amp;D) paid by AAPL US. Customers are sorted by the revenue AAPL US gets from them.</div></div>
+</div></div>
+</section>
+</main>
+<footer class="statusbar">
+  <span class="seg-i"><b>1</b> of 6 panels · maximized</span>
+  <span class="seg-i">Layout <b>16:9 notebook</b></span>
+  <span class="seg-i"><span class="dot live"></span>DataHub <b>1,284</b> ticks/s</span>
+  <span class="seg-i">Mem <b>644 MB</b></span>
+  <span class="seg-i">Relationships <b>1,091</b> · quantified <b>412</b></span><span class="seg-i">Coverage <b>FY2025</b> filings</span>
+  <span class="sp"></span>
+  <span class="seg-i err">No errors</span>
+  <span style="width:96px"></span>
+</footer>
+<div class="demo-tag">Demo data</div>
+</div>
+<script>
+/* Shared prototype helpers: seeded RNG, SVG builders, scales, formatting. Deterministic: same seed, same picture. */
+function R(seed) { let a = seed >>> 0; return () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+function gauss(r) { let u = 0; while (!u) u = r(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * r()); }
+const CSS = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const NS = 'http://www.w3.org/2000/svg';
+function S(p, tag, a, txt) { const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); if (txt != null) e.textContent = txt; if (p) p.appendChild(e); return e; }
+function H(p, tag, cls, html, style) { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; if (style) e.style.cssText = style; if (p) p.appendChild(e); return e; }
+function svgIn(host) { const w = host.clientWidth, h = host.clientHeight; const s = S(host, 'svg', { width: w, height: h, viewBox: `0 0 ${w} ${h}`, class: 'svgc' }); return { s, w, h }; }
+function lin(d0, d1, r0, r1) { const k = (r1 - r0) / (d1 - d0); const f = v => r0 + (v - d0) * k; f.inv = p => d0 + (p - r0) / k; return f; }
+function nice(min, max, n = 5) { const step0 = (max - min) / n; const mag = Math.pow(10, Math.floor(Math.log10(step0))); const e = step0 / mag;
+  const step = (e >= 7.5 ? 10 : e >= 3.5 ? 5 : e >= 1.5 ? 2 : 1) * mag; const t = []; for (let v = Math.ceil(min / step - 1e-9) * step; v <= max + 1e-9; v += step) t.push(+v.toFixed(10)); return { t, step }; }
+function pd(xs, ys) { let d = ''; for (let i = 0; i < xs.length; i++) d += (i ? 'L' : 'M') + xs[i].toFixed(1) + ' ' + ys[i].toFixed(1); return d; }
+function fmt(v, d = 2) { return v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }); }
+function sgn(v, d = 2) { return (v >= 0 ? '+' : '') + fmt(v, d); }
+function grad(svg, id, color, o0 = 0.28, o1 = 0) { const defs = svg.querySelector('defs') || S(svg, 'defs', {}); const g = S(defs, 'linearGradient', { id, x1: 0, y1: 0, x2: 0, y2: 1 });
+  S(g, 'stop', { offset: 0, 'stop-color': color, 'stop-opacity': o0 }); S(g, 'stop', { offset: 1, 'stop-color': color, 'stop-opacity': o1 }); return `url(#${id})`; }
+function bizDays(end, n) { const out = []; const d = new Date(end); while (out.length < n) { const w = d.getDay(); if (w && w < 6) out.push(new Date(d)); d.setDate(d.getDate() - 1); } return out.reverse(); }
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+function hex2rgb(h) { h = h.replace('#', ''); return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)]; }
+function mix(a, b, t) { return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]; }
+function ramp(stops, t) { t = Math.max(0, Math.min(1, t)) * (stops.length - 1); const i = Math.min(stops.length - 2, Math.floor(t)); return mix(stops[i], stops[i + 1], t - i); }
+function rgb(c, a = 1) { return `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`; }
+/* Month gridlines + labels for a business-day date array mapped by x(i). */
+function monthAxis(g, dates, x, y0, y1, opts = {}) { let last = -1; for (let i = 0; i < dates.length; i++) { const m = dates[i].getMonth(); if (m !== last) { if (last !== -1 || opts.first) {
+  const px = Math.round(x(i)) + 0.5; S(g, 'line', { x1: px, x2: px, y1: y0, y2: y1, class: 'gl' });
+  const lab = m === 0 ? `Jan '${String(dates[i].getFullYear()).slice(2)}` : `${MON[m]} ${String(dates[i].getDate()).padStart(2, '0')}`;
+  S(g, 'text', { x: px, y: y1 + 12, 'text-anchor': 'middle' }, lab); } last = m; } } }
+
+document.fonts.ready.then(() => {
+// spark
+{ const r = R(7), xs = [], ys = []; let v = 8; for (let i = 0; i <= 40; i++) { v += (r() - 0.56) * 2.2; v = Math.max(1, Math.min(15, v)); xs.push(i * 70 / 40); ys.push(16 - v); }
+  const sp = document.getElementById('qspark'); S(sp, 'path', { class: 'a', d: pd(xs, ys) + 'L70 16L0 16Z' }); S(sp, 'path', { class: 'l', d: pd(xs, ys) }); }
+const SUP = [['Hon Hai Precision', '2317 TT', 57.02, 62.22, 4.1], ['Luxshare Precision', '002475 CH', 74.06, 13.21, 7.8], ['Pegatron Corp', '4938 TT', 54.92, 11.63, 3.2], ['Quanta Computer', '2382 TT', 49.60, 9.79, 6.4],
+  ['Samsung Electronics', '005930 KS', 6.59, 7.30, -2.6], ['Taiwan Semiconductor', '2330 TT', 26.55, 6.72, 1.9], ['LG Innotek', '011070 KS', 74.49, 5.79, -4.2], ['Qualcomm Inc', 'QCOM US', 22.29, 5.18, -1.1],
+  ['GoerTek Inc', '002241 CH', 41.31, 3.56, 5.3], ['LG Display', '034220 KS', 35.68, 3.38, -7.4], ['ASE Technology', '3711 TT', 29.84, 3.35, -3.1], ['Alibaba Group', 'BABA US', 0.59, 3.08, 0.8],
+  ['Broadcom Inc', 'AVGO US', 20.00, 2.97, 2.2], ['Jabil Inc', 'JBL US', 19.00, 2.85, 6.9], ['Murata Manufacturing', '6981 JP', 17.40, 2.41, -0.6], ['Corning Inc', 'GLW US', 11.25, 1.96, 1.4], ['Sony Group', '6758 JP', 4.12, 1.82, -1.9]];
+const CUS = [['AT&T Inc', 'T US', 3.41, 15.43, -1.2], ['Deutsche Telekom', 'DTE GR', 3.41, 10.71, -3.9], ['Verizon Communications', 'VZ US', 2.67, 16.49, 0.6], ['Telefonica SA', 'TEF SM', 1.96, 15.29, 1.1],
+  ['Best Buy Co', 'BBY US', 1.64, 23.22, -2.8], ['China Mobile', '941 HK', 1.53, 5.69, 2.4], ['Vodafone Group', 'VOD LN', 1.36, 15.16, -0.4], ['TD Synnex Corp', 'SNX US', 1.33, 8.33, 3.6],
+  ['T-Mobile US', 'TMUS US', 1.31, 13.54, -5.1], ['Costco Wholesale', 'COST US', 1.14, 1.62, 0.9], ['KDDI Corp', '9433 JP', 0.76, 11.95, 4.4], ['Orange SA', 'ORA FP', 0.72, 6.16, 1.7],
+  ['SoftBank Corp', '9434 JP', 0.61, 9.82, -1.5], ['Walmart Inc', 'WMT US', 0.58, 0.71, 2.9], ['Telstra Group', 'TLS AU', 0.55, 12.40, -0.8], ['America Movil', 'AMX US', 0.53, 6.05, 6.2], ['Freenet AG', 'FNTN GR', 0.53, 74.87, -6.6]];
+const PEER = [['Samsung Electronics', '005930 KS', -2.6], ['Xiaomi Corp', '1810 HK', 4.8], ['Alphabet Inc', 'GOOGL US', 3.1], ['Microsoft Corp', 'MSFT US', 1.2], ['Lenovo Group', '992 HK', -3.4], ['HP Inc', 'HPQ US', -1.8]];
+const hcls = v => v >= 6 ? 'h-p3' : v >= 3 ? 'h-p2' : v >= 0 ? 'h-p1' : v > -3 ? 'h-n1' : v > -6 ? 'h-n2' : 'h-n3';
+const sc = document.getElementById('sc'), svg = document.getElementById('links'); const W = sc.clientWidth, Hh = sc.clientHeight;
+svg.setAttribute('viewBox', `0 0 ${W} ${Hh}`); svg.setAttribute('width', W); svg.setAttribute('height', Hh);
+const CW = 268, ch = 42, gap = 7, pad = 10, top0 = 10;
+const lineC = CSS('--line-strong'), acc = CSS('--accent');
+const hubL = [W * 0.335, Hh * 0.40], hubR = [W * 0.665, Hh * 0.40], hubP = [W * 0.5, Hh * 0.635];
+function card(x, y, w, d, k, kind) { const [nm, tk, a, b, m] = d; const c = H(sc, 'div', 'card ' + hcls(m) + (kind === 'hl' ? ' hl' : ''),
+  `<div class="n1"><span class="nm">${nm}</span><span class="tk">${tk}</span><span class="info">i</span></div><div class="n2">${a != null ? `<span>Rev <b>${fmt(a)}%</b></span><span>${k}: <b>${fmt(b)}%</b></span>` : `<span>Peer · sales surprise</span>`}<span class="m">${sgn(m != null ? m : d[2], 1)}%</span></div>`);
+  c.style.cssText += `left:${x}px;top:${y}px;width:${w}px`; return c; }
+const hlS = 5, hlC = -1;
+SUP.forEach((d, i) => { const y = top0 + i * (ch + gap); card(pad, y, CW, d, d[1].endsWith('US') && i > 10 ? 'SG&A' : 'COGS', i === hlS ? 'hl' : '');
+  S(svg, 'line', { x1: pad + CW, y1: y + ch / 2, x2: hubL[0], y2: hubL[1], stroke: i === hlS ? acc : lineC, 'stroke-width': i === hlS ? 1.2 : 1, 'stroke-opacity': i === hlS ? 1 : 0.8 }); });
+CUS.forEach((d, i) => { const y = top0 + i * (ch + gap); card(W - pad - CW, y, CW, d, 'COGS', i === hlC ? 'hl' : '');
+  S(svg, 'line', { x1: W - pad - CW, y1: y + ch / 2, x2: hubR[0], y2: hubR[1], stroke: i === hlC ? acc : lineC, 'stroke-width': i === hlC ? 1.2 : 1, 'stroke-opacity': i === hlC ? 1 : 0.8 }); });
+// scroll hints under the columns
+H(sc, 'div', 'scrollhint', '<i class="i i-chev i-sm"></i>677 more suppliers', `left:${pad}px;width:${CW}px;top:${top0 + SUP.length * (ch + gap) - 2}px`);
+H(sc, 'div', 'scrollhint', '<i class="i i-chev i-sm"></i>374 more customers', `left:${W - pad - CW}px;width:${CW}px;top:${top0 + CUS.length * (ch + gap) - 2}px`);
+// center card
+const cw = 360, cxx = W / 2 - cw / 2, cyy = hubL[1] - 92;
+const cen = H(sc, 'div', 'center', `<div class="top"><b>Apple Inc</b><span class="muted">AAPL US EQ</span><span class="grow"></span><span class="tag ${'h-n1'} heat" style="height:16px">Surprise −1.2%</span></div>
+<table class="tbl flush"><thead><tr><th>Exposure</th><th class="num">Quantified</th><th class="num">Proprietary</th></tr></thead><tbody>
+<tr><td>Revenue</td><td class="num">29.32%</td><td class="num">29.32%</td></tr><tr><td>COGS</td><td class="num">171.02%</td><td class="num">171.02%</td></tr><tr><td>CAPEX</td><td class="num">0.10%</td><td class="num">0.10%</td></tr><tr><td>SG&amp;A</td><td class="num">3.78%</td><td class="num">3.78%</td></tr><tr><td>R&amp;D</td><td class="num">0.00%</td><td class="num faint">–</td></tr></tbody></table>`);
+cen.style.left = cxx + 'px'; cen.style.top = cyy + 'px';
+const ch2 = cen.offsetHeight;
+S(svg, 'line', { x1: hubL[0], y1: hubL[1], x2: cxx, y2: hubL[1], stroke: lineC }); S(svg, 'line', { x1: cxx + cw, y1: hubR[1], x2: hubR[0], y2: hubR[1], stroke: lineC });
+S(svg, 'line', { x1: W / 2, y1: cyy + ch2, x2: hubP[0], y2: hubP[1], stroke: lineC });
+for (const [h, n, l] of [[hubL, '694', 'Suppliers'], [hubR, '391', 'Customers'], [hubP, '6', 'Peers · default comps']]) { H(sc, 'div', 'hub', '', `left:${h[0]}px;top:${h[1]}px`); H(sc, 'div', 'hublab', `<b>${n}</b>${l}`, `left:${h[0]}px;top:${h[1]}px`); }
+// peers row
+const pw = 196, pg = 8, ptot = 3 * pw + 2 * pg, px0 = W / 2 - ptot / 2, py = hubP[1] + 34;
+PEER.forEach((p, i) => { const x = px0 + (i % 3) * (pw + pg), y = py + Math.floor(i / 3) * (ch + 7); card(x, y, pw, [p[0], p[1], null, null, p[2]], '', ''); if (i < 3) S(svg, 'path', { d: `M${hubP[0]} ${hubP[1]}L${x + pw / 2} ${py}`, stroke: lineC, fill: 'none' }); });
+// selected relationship tooltip (TSMC)
+{ const y = top0 + hlS * (ch + gap); const t = H(sc, 'div', 'tip', `<b>Taiwan Semiconductor → Apple Inc</b><span class="k">AAPL is</span> 26.55% <span class="k">of 2330 TT revenue</span><br><span class="k">2330 TT is</span> 6.72% <span class="k">of AAPL COGS ($14.1B)</span><hr><span class="k">Quantified from FY2025 filings and supplier disclosures · Relationship since 2014</span>`);
+  t.style.left = (pad + CW + 14) + 'px'; t.style.top = (y - 8) + 'px'; }
+// summary boxes
+const bx = (x, y, title, sub, rows) => H(sc, 'div', 'box', `<div class="sect-h"><span class="eyebrow m">${title}</span><span class="grow"></span><span class="faint" style="font-size:11px">${sub}</span></div><table class="tbl flush"><colgroup><col><col style="width:96px"><col style="width:52px"></colgroup><tbody>${rows.map(r => `<tr><td class="dim">${r[0]}</td><td><span class="bar ${r[2] || 'neutral'}"><i style="width:${r[1]}%"></i></span></td><td class="num">${fmt(r[1], 1)}%</td></tr>`).join('')}</tbody></table>`, `left:${x}px;top:${y}px`);
+const by = Hh - 164;
+bx(W / 2 - 312, by, 'Supplier domicile', 'share of quantified cost', [['Taiwan', 41.8, 'acc'], ['China', 23.6], ['South Korea', 14.9], ['United States', 9.7], ['Japan', 6.2], ['Other', 3.8]]);
+bx(W / 2 + 12, by, 'Customer region', 'share of quantified revenue', [['Americas', 42.3, 'acc'], ['Europe', 26.1], ['Greater China', 17.4], ['Japan', 7.6], ['Rest of Asia Pacific', 6.6]]);
+});
+</script>
+</body>
+</html>
