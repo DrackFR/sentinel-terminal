@@ -1,0 +1,14 @@
+id = "cvm_dados_abertos"
+region = "BR"
+asset_classes = ["EQ", "BND"]
+protocols = ["rest", "positional_file"]
+pit_vintages = true
+byok_required = false
+commercial_redistribution_allowed = true
+contract_tests = ["tests/cvm_dados_abertos_contract.rs"]
+
+[rate_limit]
+kind = "token_bucket"
+requests = 10
+per_seconds = 1
+burst = 5
