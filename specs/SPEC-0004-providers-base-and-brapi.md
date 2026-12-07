@@ -54,6 +54,8 @@ The implementing agent is authorized to create or modify **ONLY** the paths list
 > - **Every pre-declared dependency must pass the unchanged `deny.toml`.** If one cannot, omit it, record it in the handoff `open_risks`, and leave it for the Wave 3/4 Spec to add with an Architect amendment. Do NOT edit `deny.toml`.
 > - **BYOK secrets (Rule S1):** `SecretString` lives in `sentinel-storage` (SPEC-0003), which `sentinel-providers` must never import. Define a crate-local zeroize-on-drop secret wrapper in `src/http/` whose `Debug`/`Display` print `"[REDACTED]"`; the desktop composition root (SPEC-0006) bridges vault secrets into it.
 >
+> **Amendment A2 (2026-12-07, Architect — implementation finding):** `reqwest` 0.13's `rustls-no-provider` still pulls `rustls-platform-verifier` → `webpki-root-certs` (CDLA-Permissive-2.0, wasm32/android targets), which `cargo deny` evaluates across all targets and rejects. The accepted configuration is therefore **`reqwest` 0.12.x with `rustls-tls-native-roots` (ring provider), `http2`, `gzip`** and `tokio-tungstenite` with `rustls-tls-native-roots`. Moving to 0.13 requires a human license decision on CDLA-Permissive-2.0.
+>
 > **Parallel Worktree Hygiene:** Do NOT commit `Cargo.lock` or `docs/progress.*` inside this Wave 2 branch.
 
 ---
