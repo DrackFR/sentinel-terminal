@@ -306,6 +306,41 @@ def render_overview(p: dict[str, Any]) -> str:
             f'{sum(1 for r in risks if r["severity"] == "medium")} medium · {sum(1 for r in risks if r["severity"] == "low")} low',
         ),
     ]
+    # Three telemetry extras complete a 12-cell grid (3 x 4 or 4 x 3, no orphan cell).
+    review = p["review"]
+    rate = review.get("first_pass_rate_pct")
+    mean_r = review.get("mean_rounds_to_approval")
+    stats.append(
+        (
+            "First-pass approval",
+            "—" if rate is None else f"{rate:.0f}",
+            "" if rate is None else "%",
+            f'{mean_r:.2f} rounds to approval on average' if mean_r is not None else "No approved reviews yet",
+        )
+    )
+    ci = p["ci"]
+    ci_rate = ci.get("success_rate_pct")
+    stats.append(
+        (
+            "CI success",
+            "—" if ci_rate is None else f"{ci_rate:.0f}",
+            "" if ci_rate is None else "%",
+            f'Last {ci["runs_total"]} runs of ci and pages · median {fmt_seconds(ci["median_duration_s"])}'
+            if ci.get("available")
+            else "Live in the published dashboard (pages.yml)",
+        )
+    )
+    live = p.get("github") or {}
+    stats.append(
+        (
+            "Open pull requests",
+            fnum(live["open_prs"]) if live.get("available") else "—",
+            "",
+            f'{live["merged_recent"]} merged in {RECENT_DAYS} days · {sum(1 for b in live["branches"] if not b["stale"])} active branches'
+            if live.get("available")
+            else "Live in the published dashboard (pages.yml)",
+        )
+    )
     cells = "".join(
         f'<div class="stat"><p class="k">{esc(k)}</p><p class="fig">{esc(v)}{_suffix(suf)}</p>'
         f'<p class="cap">{esc(cap)}</p></div>'
@@ -337,10 +372,11 @@ def render_gallery(p: dict[str, Any]) -> str:
         )
     figures = []
     for i, item in enumerate(items):
+        lazy = ' loading="lazy"' if i >= 4 else ""  # the first row is above the fold on large screens
         meta = " · ".join(x for x in (item["spec"], item["date"]) if x)
         figures.append(
-            f'<figure class="shot{" lead-shot" if i == 0 else ""}"><a href="{esc(item["src"])}" class="frame">'
-            f'<img src="{esc(item["src"])}" width="{item["width"]}" height="{item["height"]}" loading="lazy" decoding="async" alt="{esc(item["caption"])}"></a>'
+            f'<figure class="shot"><a href="{esc(item["src"])}" class="frame">'
+            f'<img src="{esc(item["src"])}" width="{item["width"]}" height="{item["height"]}"{lazy} decoding="async" alt="{esc(item["caption"])}"></a>'
             f'<figcaption><span class="lead">{esc(item["caption"])}</span> <span class="dim">{esc(meta)}</span></figcaption></figure>'
         )
     newest = items[0]
@@ -352,10 +388,12 @@ def render_gallery(p: dict[str, Any]) -> str:
 def _chip(spec: dict[str, Any]) -> str:
     title = spec["short_title"] or ("Draft — not on main yet" if not spec["on_disk"] else "")
     full = spec["title"] or spec.get("note") or title
+    pr = spec.get("pr")
+    pr_html = f'<p class="cpr">{pr_link(pr)}</p>' if pr and not spec["merged"] else ""
     return (
         f'<li class="chip c-{esc(spec["status"])}" title="{esc(spec["id"] + " — " + (full or ""))}">'
         f'<p class="id">{esc(spec["id"])}</p><p class="tt">{esc(title)}</p>'
-        f'{status_mark(spec["status"], spec_status_label(spec))}</li>'
+        f'{status_mark(spec["status"], spec_status_label(spec))}{pr_html}</li>'
     )
 
 

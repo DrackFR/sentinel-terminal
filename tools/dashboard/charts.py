@@ -196,7 +196,7 @@ def history_series(points: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def history_chart(points: list[dict[str, Any]]) -> str:
-    width, height = 1100, 260
+    width, height = 1100, 220
     left, right, top, bottom = 40, 12, 14, 26
     plot_w, plot_h = width - left - right, height - top - bottom
     out = [
