@@ -11,7 +11,21 @@ use sentinel_providers::http::{RawResponse, ScriptedTransport};
 use sentinel_providers::official::b3_cotahist::parser::{
     for_each_quote, format_header_line, format_quote_line, format_trailer_line, RECORD_LEN,
 };
-use sentinel_providers::official::b3_cotahist::{B3Cotahist, CotahistFile};
+use sentinel_providers::official::b3_cotahist::{
+    B3Cotahist, CotahistConfig, CotahistFile, CotahistQuery, DEFAULT_BASE_URL,
+};
+
+/// Connector with the automated download explicitly opted in (scripted transport only).
+fn opted_in(t: &ScriptedTransport, base_url: &str) -> B3Cotahist {
+    B3Cotahist::with_config(
+        gateway(t),
+        CotahistConfig {
+            allow_automated_download: true,
+            base_url: base_url.to_owned(),
+        },
+    )
+    .unwrap()
+}
 
 fn resolver() -> StubResolver {
     StubResolver::default()
@@ -134,8 +148,7 @@ fn archive_names_follow_the_published_convention() {
 async fn full_tet_cycle_over_the_scripted_transport() {
     let t = ScriptedTransport::new();
     t.push(RawResponse::ok(fixture("cotahist_sample.txt")));
-    let provider =
-        B3Cotahist::with_base_url(gateway(&t), "https://example.invalid/serhist/").unwrap();
+    let provider = opted_in(&t, "https://example.invalid/serhist/");
     let figi = Figi::parse(FIGI_PETR4).unwrap();
     let req = ProviderRequest {
         topic: DataHubTopic::MarketQuote(figi.clone()),
@@ -170,7 +183,7 @@ async fn full_tet_cycle_over_the_scripted_transport() {
 async fn as_of_cutoff_hides_sessions_that_have_not_finished() {
     let t = ScriptedTransport::new();
     t.push(RawResponse::ok(fixture("cotahist_sample.txt")));
-    let provider = B3Cotahist::with_base_url(gateway(&t), "https://example.invalid/").unwrap();
+    let provider = opted_in(&t, "https://example.invalid/");
     let req = ProviderRequest {
         topic: DataHubTopic::MarketQuote(Figi::parse(FIGI_PETR4).unwrap()),
         // 2026-12-04 00:00Z: the 12-03 session is over, 12-04 is not.
@@ -205,7 +218,7 @@ fn non_quote_topics_are_rejected() {
 async fn out_of_range_request_bounds_are_a_typed_error_not_an_overflow() {
     let t = ScriptedTransport::new();
     t.push(RawResponse::ok(fixture("cotahist_sample.txt")));
-    let provider = B3Cotahist::with_base_url(gateway(&t), "https://example.invalid/").unwrap();
+    let provider = opted_in(&t, "https://example.invalid/");
     let req = ProviderRequest {
         topic: DataHubTopic::MarketQuote(Figi::parse(FIGI_PETR4).unwrap()),
         as_of_date: ts("2026-12-07T12:00:00Z"),
@@ -236,4 +249,81 @@ fn multi_year_windows_are_rejected_instead_of_silently_truncated() {
     };
     let err = provider.transform_query(&req).unwrap_err();
     assert!(err.to_string().contains("one calendar year"), "{err}");
+}
+
+fn petr4_query(provider: &B3Cotahist) -> CotahistQuery {
+    let req = ProviderRequest {
+        topic: DataHubTopic::MarketQuote(Figi::parse(FIGI_PETR4).unwrap()),
+        as_of_date: ts("2026-12-07T12:00:00Z"),
+        start: Some(date(2026, 12, 1)),
+        end: Some(date(2026, 12, 31)),
+    };
+    provider.transform_query(&req).unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn default_config_never_builds_a_download_request() {
+    // P-04: B3 forbids automated collection from its site; download is opt-in only.
+    assert!(!CotahistConfig::default().allow_automated_download);
+    assert_eq!(CotahistConfig::default().base_url, DEFAULT_BASE_URL);
+
+    let t = ScriptedTransport::new();
+    t.push(RawResponse::ok(fixture("cotahist_sample.txt")));
+    for provider in [
+        B3Cotahist::new(gateway(&t)).unwrap(),
+        B3Cotahist::with_config(gateway(&t), CotahistConfig::default()).unwrap(),
+        // A custom root alone is not an opt-in either.
+        B3Cotahist::with_base_url(gateway(&t), "https://example.invalid/").unwrap(),
+    ] {
+        assert!(!provider.config().allow_automated_download);
+        let q = petr4_query(&provider);
+        assert!(provider.download_request(&q).unwrap().is_none());
+        let err = provider.extract_raw(&q).await.unwrap_err();
+        assert!(err.to_string().contains("allow_automated_download"), "{err}");
+    }
+    assert!(t.requests().is_empty(), "no request may leave the process");
+}
+
+#[tokio::test(start_paused = true)]
+async fn opt_in_flag_enables_the_download_request() {
+    let t = ScriptedTransport::new();
+    let provider = opted_in(&t, DEFAULT_BASE_URL);
+    let q = petr4_query(&provider);
+    let req = provider.download_request(&q).unwrap().unwrap();
+    assert_eq!(req.host(), "bvmf.bmfbovespa.com.br");
+}
+
+#[tokio::test(start_paused = true)]
+async fn manual_import_is_the_default_path() {
+    let t = ScriptedTransport::new();
+    let provider = B3Cotahist::new(gateway(&t)).unwrap();
+    let q = petr4_query(&provider);
+
+    // From bytes the user already holds.
+    let payload = B3Cotahist::import_bytes(fixture("cotahist_sample.txt"), q.clone());
+    let ProviderOutput::OhlcvBars { bars, .. } =
+        provider.transform_data(payload, &resolver()).unwrap()
+    else {
+        panic!("expected OHLCV");
+    };
+    assert_eq!(bars.len(), 2);
+    assert_eq!(bars[1].close, 32.75);
+
+    // From a local file (read on the blocking pool).
+    let dir = std::env::temp_dir().join(format!("sentinel-cotahist-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("COTAHIST_M122026.TXT");
+    std::fs::write(&path, fixture("cotahist_sample.txt")).unwrap();
+    let payload = B3Cotahist::import_file(&path, q.clone()).await.unwrap();
+    let ProviderOutput::OhlcvBars { bars, .. } =
+        provider.transform_data(payload, &resolver()).unwrap()
+    else {
+        panic!("expected OHLCV");
+    };
+    assert_eq!(bars.len(), 2);
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    let missing = B3Cotahist::import_file(dir.join("absent.txt"), q).await;
+    assert!(missing.is_err());
+    assert!(t.requests().is_empty());
 }
