@@ -1,7 +1,7 @@
 # SPEC-0010: Global Market & Official Filings Providers (EODHD, Tiingo, SEC EDGAR & CVM Dados Abertos)
 
 - **Spec ID:** `SPEC-0010`
-- **Status:** `Draft`
+- **Status:** `Approved (A1)`
 - **Execution Wave:** `Wave 4 (Parallel — 3 Agents)`
 - **Model Routing (Implementer):** `Claude Sonnet`
 - **Model Routing (Reviewer):** `Codex`
@@ -9,6 +9,18 @@
 - **Target Subsystem(s):** `crates/sentinel-providers/src/global`
 - **Branch / Worktree Convention:** `feat/spec-0010-global-providers-eodhd-filings`
 - **Architectural References:** `docs/architecture/01-data-architecture-and-sources.md`, `docs/architecture/02-engineering-governance-and-ui.md`, `crates/sentinel-providers/AGENTS.md`
+
+> **Amendment A1 (2026-12-07, Architect — PR #4 gate):**
+> 1. **Boundary.** The closed list in §2 now also authorizes `crates/sentinel-providers/tests/{eodhd,tiingo,sec_edgar,cvm_dados_abertos}_contract.rs`. The deviation was approved during PR #4 so that the SPEC-0019 dashboard `verified` signal sees the contract tests that `provider.toml` `contract_tests` points to. The §7 criterion "diff ONLY under `src/global/**`" reads as "ONLY under `src/global/**` plus these four files".
+> 2. **`known_at` time-of-day rule (AGENTS.md D3, clarified the same day).** This rule is binding for every connector in this Spec:
+>    - **SEC CompanyFacts `filed`** (date only). When the same `accn` appears in Submissions, `known_at` is that filing's acceptance instant, so Submissions and CompanyFacts agree for one accession. Otherwise `known_at` is the start of `filed + 1 day` in `America/New_York`. Midnight UTC of `filed` is forbidden.
+>    - **SEC Submissions `acceptanceDateTime`.** A non-empty but unparseable value must not fall back silently to the date. Use the start of `filingDate + 1 day` in `America/New_York`, emit a `tracing::warn!` carrying only the provider and the accession number, and count it in the connector's parse diagnostics.
+>    - **CVM `DT_RECEB` / `Data_Entrega`.** A date-only value maps to the start of `D + 1` in `America/Sao_Paulo`. A `YYYY-MM-DD HH:MM:SS` value is `America/Sao_Paulo` wall-clock time (`.later()` on ambiguity), never UTC. Required vectors: `2024-03-28` → `2024-03-29T03:00:00Z`; `2018-02-10` → `2018-02-11T02:00:00Z` (BRST, UTC−2); `2024-03-28 18:30:15` → `2024-03-28T21:30:15Z`.
+>    - **EODHD dividend `declarationDate`.** Map it to the start of `D + 1` in the exchange's IANA timezone when the exchange is known, otherwise to `D + 1 12:00Z`.
+>    - **CVM `vintage_id`** must identify one filing uniquely within a series: `{DT_REFER}.v{VERSAO}`, or the document id when one exists. `v{VERSAO}` alone repeats across filings. If any code compares `vintage_id` values, the comparison must be numeric-aware (`v10` > `v2`).
+>    - **Helper placement.** The helpers stay inside `src/global/**`; `official/common.rs` is SPEC-0028's. SPEC-0028 M2 will consolidate them into one shared `date_known_at(date, tz)` and fix the same midnight-UTC convention in `official/fred_alfred` (ALFRED `realtime_start`).
+> 3. **§6 addition.** `cargo test -p sentinel-providers --test eodhd_contract --test tiingo_contract --test sec_edgar_contract --test cvm_dados_abertos_contract` must pass, and the tests above must contain the time-of-day vectors of item 2.
+> 4. **Routing note.** This Spec was implemented by Antigravity Gemini 4 Neon and reviewed by Claude Opus 5.5. The Sonnet/Codex routing in the header is historical.
 
 ---
 

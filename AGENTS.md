@@ -40,6 +40,11 @@ Every rule must be enforced via compiler checks, lints, or CI gates:
 - **D1 — Canonical Identity at Boundary:** Convert all raw vendor tickers to canonical IDs (OpenData.org, OpenFIGI, GLEIF LEI) at ingestion before storage or broadcast.
 - **D2 — Single Pub/Sub Flow:** Producers publish through `DataHub` under explicit `TopicPolicy`; UI views are read-only subscribers.
 - **D3 — Bitemporal & Raw-Price Separation:** Persist macro observations with `(observation_date, known_at, vintage_id)` and store raw OHLCV separately from dated corporate action events and adjustment factors.
+  - **`known_at` must never be earlier than the moment the value became public** (no look-ahead). `as_of` is a full UTC instant, so a time-of-day error is look-ahead.
+  - **A local wall-clock publication time** is interpreted in the source's IANA timezone and converted with `jiff` (DST-aware, `.later()` on ambiguity). It is never read as UTC. Examples: EDGAR is `America/New_York`; CVM, BCB and IBGE are `America/Sao_Paulo`.
+  - **A date-only publication field** maps to the **start of the next day in the source's timezone**, because the time of day is unknown. When the source timezone is unknown, use the end of that day in UTC−12 (`D+1 12:00Z`). Midnight UTC of the date is forbidden.
+  - **`vintage_id` must identify one publication uniquely within a series.** A version number that repeats across different filings is not enough.
+  - First-capture time (`captured_at`) is an allowed upper bound when the source publishes no time at all.
 - **D4 — Binary Analytical Transport:** Move analytical batches (>1,000 rows) across Rust↔UI and Rust↔BQuant strictly via Apache Arrow IPC or shared memory.
 - **D5 — Explicit Freshness & Provenance:** Tag every live/delayed surface with freshness badges (`A`, `L`, `S`/`STALE`, `*`); tag every AI-extracted KPI with document hash, literal quote, page number, and review state (`auto_extracted` vs. `human_verified`).
 
