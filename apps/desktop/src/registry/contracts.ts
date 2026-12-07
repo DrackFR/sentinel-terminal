@@ -26,6 +26,19 @@ export interface WidgetMountContext {
   onNavigateSymbol: (figi: string, symbolDisplay: string) => void;
 }
 
+// Live identity resolution (SPEC-0011 §4.5, Rule D1). Additive: the SPEC-0006 ipc module may
+// export `resolveIdentity: ResolveIdentityFn`; a resolved identity is applied to the panel
+// without an undo entry.
+export interface IdentityQuery { readonly symbol: string; readonly exchange?: string; readonly assetClass?: string; }
+export interface CanonicalIdentity {
+  readonly figi: string;
+  readonly symbolDisplay: string;
+  readonly exchange?: string;
+  readonly assetClass?: string;
+  readonly resolution: 'canonical_input' | 'deterministic_verified';
+}
+export type ResolveIdentityFn = (query: IdentityQuery) => Promise<CanonicalIdentity | undefined>;
+
 export interface WidgetRegistration {
   codes: readonly string[]; // e.g., ['G', 'GIP', 'GIP5']
   title: string;

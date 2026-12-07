@@ -7,7 +7,7 @@ rust-version.workspace = true
 publish.workspace = true
 build = "build.rs"
 
-# Rule S1: depends ONLY on `sentinel-core`; never on storage, bquant or tauri.
+# Rule S1: depends ONLY on `sentinel-core`; never on storage, squant, llm, extract, mcp or tauri.
 [dependencies]
 sentinel-core.workspace = true
 serde.workspace = true

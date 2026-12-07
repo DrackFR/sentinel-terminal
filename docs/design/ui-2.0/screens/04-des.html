@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1920">
+<title>Sentinel UI 2.0 · 04 DES Equity description</title>
+<!-- Sentinel UI 2.0 static prototype. DES maximized inside a launchpad tab. Illustrative deterministic demo data. -->
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../base.css">
+<style>
+body { width: 1920px; height: 1080px; }
+/* Function screen frame: titlebar | maximized panel | status bar */
+.app.fn { grid-template-rows: var(--titlebar-h) minmax(0, 1fr) var(--statusbar-h); }
+.fn-main { position: relative; padding: 4px; min-height: 0; }
+.fn-main > .panel { height: 100%; }
+.ph .q { font-size: var(--fs-label); color: var(--text-muted); }
+
+/* SVG chart helpers */
+.svgc { position: absolute; inset: 0; }
+.svgc text { font-family: var(--font-ui); font-size: 10px; fill: var(--text-faint); font-variant-numeric: tabular-nums; }
+.svgc .gl { stroke: var(--line-soft); shape-rendering: crispEdges; }
+.svgc .sep { stroke: var(--line); shape-rendering: crispEdges; }
+.svgc .lastl { stroke: var(--text-faint); stroke-dasharray: 1 3; shape-rendering: crispEdges; }
+.svgc .cu { fill: var(--up); stroke: var(--up); }
+.svgc .cd { fill: var(--down); stroke: var(--down); }
+.svgc .vu { fill: var(--up-fill-strong); }
+.svgc .vd { fill: var(--down-fill-strong); }
+.svgc .ma { fill: none; stroke: var(--accent); stroke-width: 1; opacity: .8; }
+.svgc .mx { fill: var(--text-muted); }
+.svgc text.yr { fill: var(--text-muted); font-weight: 600; }
+.tagv { position: absolute; right: 2px; height: 14px; padding: 0 4px; border-radius: 1px; font-size: 10px; font-weight: 600; line-height: 14px;
+  color: var(--bg); transform: translateY(-50%); white-space: nowrap; z-index: 2; }
+
+/* DES layout */
+.des { display: grid; grid-template-columns: minmax(0, 1fr) 392px; height: 100%; }
+.des-l { display: flex; flex-direction: column; gap: 8px; padding: 8px 12px 10px; min-width: 0; }
+.qstrip { flex: none; display: flex; align-items: center; gap: 16px; height: 28px; padding: 0 10px; border: 1px solid var(--line);
+  border-radius: var(--radius); background: var(--bg); font-size: var(--fs-data); white-space: nowrap; color: var(--text-muted); }
+.qstrip b { font-weight: 500; color: var(--text-strong); }
+.qstrip .k { color: var(--text-faint); font-size: var(--fs-label); margin-right: 4px; }
+.qstrip .px { font-family: var(--font-display); font-weight: 300; font-size: 17px; letter-spacing: -0.02em; color: var(--text-strong); }
+.ident { flex: none; display: flex; align-items: flex-start; gap: 14px; }
+.ident .nm { display: flex; align-items: baseline; gap: 10px; }
+.ident h1 { margin: 0; font-family: var(--font-display); font-weight: 300; font-size: var(--fs-h2); letter-spacing: var(--track-display); line-height: 1.1; color: var(--text-strong); }
+.ident .web { display: inline-flex; align-items: center; gap: 5px; margin-top: 3px; font-size: var(--fs-data); color: var(--accent); }
+.ident .meta { display: flex; gap: 14px; margin-top: 3px; font-size: var(--fs-label); color: var(--text-faint); }
+.ident .meta b { font-weight: 500; color: var(--text-muted); }
+.ident .addr { margin-left: auto; text-align: right; font-size: var(--fs-label); line-height: 18px; letter-spacing: var(--track-eyebrow);
+  text-transform: uppercase; color: var(--text-muted); }
+.ident .addr span { color: var(--text-faint); }
+.descr { flex: none; margin: 0; font-size: 13px; line-height: 20px; color: var(--text); max-width: 1440px; }
+.descr a { color: var(--accent); text-decoration: none; margin-left: 4px; }
+
+.card { display: flex; flex-direction: column; min-width: 0; min-height: 0; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--bg); overflow: hidden; }
+.card-h { flex: none; display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 6px 0 9px; background: var(--surface-2); border-bottom: 1px solid var(--line); }
+.card-h .eyebrow { color: var(--text); }
+.card-h .note { margin-left: auto; font-size: var(--fs-label); color: var(--text-faint); }
+.card-h .sp { flex: 1; }
+.go { display: inline-flex; align-items: center; gap: 3px; height: 18px; padding: 0 5px 0 7px; border-radius: var(--radius);
+  box-shadow: inset 0 0 0 1px var(--line-strong); font-size: var(--fs-label); font-weight: 500; color: var(--text); }
+.go .i { width: 9px; height: 9px; color: var(--accent); }
+.card-b { position: relative; flex: 1; min-height: 0; }
+.chart-wrap { flex: 1 1 auto; min-height: 0; }
+.row3 { flex: none; display: grid; grid-template-columns: 380px minmax(0, 1fr) 380px; gap: 8px; height: 172px; }
+.row4 { flex: none; display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 8px; height: 252px; }
+.kvp { padding: 4px 10px; }
+.kvp .kv dt { color: var(--text-muted); }
+.kv dd.big { font-weight: 500; color: var(--text-strong); }
+.est th:first-child, .est td:first-child { text-align: left; }
+.est td:first-child { color: var(--text-muted); }
+.tgt { display: inline-flex; align-items: center; gap: 4px; padding: 0 5px; height: 16px; line-height: 16px; border-radius: 1px; }
+.tgt.up { background: var(--up-fill); color: var(--text-strong); }
+.tgt.down { background: var(--down-fill); color: var(--text-strong); }
+.tgt i { font-style: normal; color: var(--text-faint); }
+.showall { flex: none; display: flex; align-items: center; justify-content: center; gap: 6px; height: 24px; border-top: 1px solid var(--line-soft); font-size: var(--fs-data); color: var(--text-muted); }
+.showall .i { width: 10px; height: 10px; }
+.rdist { display: grid; grid-template-columns: 74px 1fr 28px; align-items: center; gap: 0 8px; padding: 6px 10px 0; font-size: var(--fs-data); }
+.rdist > span { height: 18px; line-height: 18px; }
+.rdist .lb { color: var(--text-muted); }
+.rdist .bar { height: 6px; }
+.rng { position: relative; height: 34px; margin: 16px 14px 0; }
+.rng .ax { position: absolute; left: 0; right: 0; top: 14px; height: 1px; background: var(--line-strong); }
+.rng .band { position: absolute; top: 11px; height: 7px; background: var(--accent-dim); border-left: 1px solid var(--accent-line); border-right: 1px solid var(--accent-line); }
+.rng .mk { position: absolute; top: 7px; width: 1px; height: 15px; }
+.rng .lab { position: absolute; top: 22px; transform: translateX(-50%); font-size: var(--fs-micro); color: var(--text-faint); white-space: nowrap; }
+.rng .labt { position: absolute; top: -4px; transform: translateX(-50%); font-size: var(--fs-micro); color: var(--text-muted); white-space: nowrap; }
+
+/* Snapshot rail */
+.rail { border-left: 1px solid var(--line); background: var(--surface); display: flex; flex-direction: column; min-height: 0; }
+.rail-h { flex: none; display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 12px; border-bottom: 1px solid var(--line); }
+.rail-h .eyebrow { color: var(--text-strong); }
+.rail-b { flex: 1; min-height: 0; overflow: hidden; padding: 0 12px; }
+.grp-h { display: flex; align-items: center; justify-content: space-between; height: 26px; padding-top: 6px; border-bottom: 1px solid var(--line);
+  font-size: var(--fs-label); font-weight: 500; letter-spacing: var(--track-eyebrow); text-transform: uppercase; color: var(--text-muted); }
+.grp-h span { color: var(--text-faint); font-weight: 400; letter-spacing: 0; text-transform: none; }
+.rail .kv dt { color: var(--text-muted); }
+.rail .kv dd u { text-decoration: none; border-bottom: 1px dotted var(--text-faint); }
+.r52 { position: relative; height: 20px; border-bottom: 1px solid var(--line-soft); }
+.r52 .t { position: absolute; left: 0; right: 0; top: 9px; height: 2px; background: var(--glass-strong); }
+.r52 .f { position: absolute; left: 0; top: 9px; height: 2px; background: var(--accent-line); }
+.r52 .m { position: absolute; top: 5px; width: 2px; height: 10px; background: var(--accent); box-shadow: var(--glow); }
+</style>
+</head>
+<body>
+<div class="app fn">
+<header class="titlebar">
+  <div class="tb-mark"><span>SENTINEL</span></div>
+  <nav class="tabs"><div class="tab"><span class="dot live"></span><span class="tab-title">Launchpad: Credit PM</span><span class="tab-x"><i class="i i-close"></i></span></div><div class="tab"><span class="tab-title">Macro</span><span class="tab-x"><i class="i i-close"></i></span></div><div class="tab active"><span class="chip">DES</span><span class="tab-title">NVDA US <span>Equity</span></span><span class="tab-x"><i class="i i-close"></i></span></div><div class="tab"><span class="chip">BR</span><span class="tab-title">Brazil</span><span class="tab-x"><i class="i i-close"></i></span></div><button class="tab-add" title="New tab (Ctrl+T)"><i class="i i-plus"></i></button></nav>
+  <div class="tb-drag"></div>
+  <div class="cmdline"><i class="i i-search"></i><span class="ph">Search functions, securities, commands</span><span class="kbd">Ctrl K</span></div>
+  <div class="tb-status"><span><b>NY 16:54:24</b></span><span>UTC 21:54:24</span><span class="row" style="gap:5px"><span class="dot live"></span><b>Live</b></span><span class="notif"><i class="i i-bell"></i><em>3</em></span></div>
+  <div class="winctl"><button><i class="i i-min"></i></button><button><i class="i i-max"></i></button><button class="close"><i class="i i-close"></i></button></div>
+</header>
+
+<main class="fn-main">
+<section class="panel static focused">
+  <div class="ph"><i class="i i-drag ph-drag"></i><span class="chip">DES</span><span class="ph-title">Description <span>Equity overview</span></span><span class="ph-sp" style="flex:0 0 6px"></span><span class="ph-sec">NVDA US <em>EQ</em><i class="i i-chev"></i></span><span class="ph-link a" title="Link group A"></span><span class="ph-sp"></span><span class="q">Last update 16:54:24</span><span class="fresh a">A</span><button class="ph-opt"><i class="i i-bell"></i>Alert</button><button class="ph-opt"><i class="i i-menu"></i>Options</button><button class="ph-btn"><i class="i i-restore"></i></button><button class="ph-btn close"><i class="i i-close"></i></button></div>
+  <div class="ftabs"><span class="ftab active">Overview</span><span class="ftab">Company profile</span><span class="ftab">Management</span><span class="ftab">Ownership</span><span class="ftab">Peers</span><span class="ftab">Capital structure</span><span class="ftab">Segments</span><span class="ftab">Events</span><span class="ftab">Filings</span><span class="ftab-sep"></span><span class="ftab"><i class="i i-ai i-sm" style="color:var(--accent)"></i>Summarize</span><div class="right"><span class="ftab" style="color:var(--text-faint);font-weight:400">Page 1 of 9</span><span class="ftab"><i class="i i-chev-l i-sm"></i></span><span class="ftab"><i class="i i-chev-r i-sm"></i></span><span class="ftab-sep"></span><span class="ftab"><i class="i i-export i-sm"></i>Export</span></div></div>
+  <div class="pb">
+   <div class="des">
+    <div class="des-l">
+      <div class="qstrip">
+        <span><b>NVDA US</b> <span class="faint">EQ</span></span>
+        <span class="px">208.10</span>
+        <span class="up">▲ +8.46 &nbsp;+4.24%</span>
+        <span class="vsep"></span>
+        <span><span class="k">Vol</span><b>213.4M</b></span>
+        <span><span class="k">B</span><b>208.03</b> <span class="faint">× 100</span> <span class="faint">/</span> <b>208.10</b> <span class="faint">× 836</span> <span class="k" style="margin-left:4px">A</span></span>
+        <span><span class="k">At</span>16:54:24</span>
+        <span class="vsep"></span>
+        <span><span class="k">Open</span>201.10</span><span><span class="k">High</span>208.92</span><span><span class="k">Low</span>200.55</span><span><span class="k">Prev</span>199.64</span>
+        <span><span class="k">VWAP</span>205.37</span>
+        <span class="vsep"></span>
+        <span><span class="k">After hrs</span>208.44 <span class="up">+0.16%</span></span>
+        <span class="grow"></span>
+        <span class="fresh a">A</span><span class="faint" style="font-size:11px">Nasdaq GS · USD</span>
+      </div>
+
+      <div class="ident">
+        <div>
+          <div class="nm"><h1>NVIDIA Corp.</h1><span class="chip lg accent">EQ</span><span class="chip lg outline">S&amp;P 500</span><span class="chip lg outline">NDX</span></div>
+          <div class="row" style="gap:16px"><span class="web"><i class="i i-link i-sm"></i>nvidia.com</span><span class="meta"><span>Sector <b>Information Technology</b></span><span>Industry <b>Semiconductors</b></span><span>ISIN <b>US67066G1040</b></span><span>CUSIP <b>67066G104</b></span></span></div>
+        </div>
+        <div class="addr">2788 San Tomas Expressway, Santa Clara CA 95051 US<br><span>CEO</span> Jen-Hsun Huang &nbsp;<span>·</span>&nbsp; <span>Founded</span> 1993 &nbsp;<span>·</span>&nbsp; <span>FY ends</span> January</div>
+      </div>
+      <p class="descr">NVIDIA Corporation provides graphics, compute and networking solutions in the United States, Taiwan, China and internationally. The Compute &amp; Networking segment comprises data-center accelerated computing platforms, networking, automotive AI cockpit and self-driving platforms, and the Graphics segment offers GeForce GPUs for gaming and PCs, enterprise workstation graphics and the Omniverse software platform. The company sells… <a>See more</a></p>
+
+      <div class="card chart-wrap">
+        <div class="card-h"><span class="eyebrow">Price chart</span>
+          <span class="seg"><span class="on">1 Year</span><span>Intraday</span><span>5 Year</span><span>Max</span></span>
+          <span class="faint" style="font-size:11px;margin-left:6px">Daily · Last <span class="strong">208.10</span> &nbsp;1Y <span class="up">+51.2%</span> &nbsp;vs NDX <span class="up">+29.4%</span></span>
+          <span class="sp"></span>
+          <span class="check"><span class="cb on"></span>MA 50</span><span class="check" style="margin-right:6px"><span class="cb"></span>vs Index</span>
+          <span class="go">G<i class="i i-chev-r"></i></span><span class="go">N<i class="i i-chev-r"></i></span><span class="go"><i class="i i-ai" style="color:var(--accent)"></i>CHAT<i class="i i-chev-r"></i></span>
+        </div>
+        <div class="card-b" id="pc"></div>
+      </div>
+
+      <div class="row3">
+        <div class="card">
+          <div class="card-h"><span class="eyebrow">Stats</span><span class="sp"></span><span class="go">FA<i class="i i-chev-r"></i></span><span class="go">EM<i class="i i-chev-r"></i></span><span class="go">ANR<i class="i i-chev-r"></i></span></div>
+          <div class="kvp"><dl class="kv">
+            <dt>Price</dt><dd class="big">$208.10</dd>
+            <dt>Shares out</dt><dd>24.3B</dd>
+            <dt>Market cap</dt><dd class="big">$5.06T</dd>
+            <dt>Enterprise value</dt><dd>$4.98T</dd>
+            <dt>Avg volume 30D</dt><dd>186.7M</dd>
+            <dt>Next earnings</dt><dd>Feb 25, 2027 <span class="faint">AMC</span></dd>
+          </dl></div>
+        </div>
+        <div class="card">
+          <div class="card-h"><span class="eyebrow">EPS estimates</span><span class="note">FY ends January · Consensus mean · USD</span></div>
+          <table class="tbl est flush"><thead><tr><th style="width:120px"></th><th class="num">Q4 FY27</th><th class="num">Q1 FY28</th><th class="num">Q2 FY28</th><th class="num">FY27</th><th class="num">FY28</th><th class="num">FY29</th></tr></thead>
+          <tbody>
+            <tr><td>Period end</td><td class="num dim">Jan 27</td><td class="num dim">Apr 27</td><td class="num dim">Jul 27</td><td class="num dim">Jan 27</td><td class="num dim">Jan 28</td><td class="num dim">Jan 29</td></tr>
+            <tr><td>EPS</td><td class="num strong">1.77</td><td class="num">1.94</td><td class="num">2.11</td><td class="num strong">8.34</td><td class="num strong">11.24</td><td class="num">13.62</td></tr>
+            <tr><td>Revenue (B)</td><td class="num">71.6</td><td class="num">78.2</td><td class="num">84.9</td><td class="num">268.4</td><td class="num">352.7</td><td class="num">418.0</td></tr>
+            <tr><td>YoY EPS</td><td class="num up">+56.6%</td><td class="num up">+49.2%</td><td class="num up">+41.6%</td><td class="num up">+87.4%</td><td class="num up">+34.8%</td><td class="num up">+21.2%</td></tr>
+            <tr><td>P/E</td><td class="num dim">—</td><td class="num dim">—</td><td class="num dim">—</td><td class="num">24.95x</td><td class="num">18.51x</td><td class="num">15.28x</td></tr>
+            <tr><td># Estimates</td><td class="num dim">48</td><td class="num dim">41</td><td class="num dim">37</td><td class="num dim">52</td><td class="num dim">50</td><td class="num dim">33</td></tr>
+          </tbody></table>
+        </div>
+        <div class="card">
+          <div class="card-h"><span class="eyebrow">Last report</span><span class="note">Q3 FY27 · Nov 19, 2026</span></div>
+          <div class="kvp"><dl class="kv">
+            <dt>EPS actual / est.</dt><dd><b class="strong" style="font-weight:500">1.62</b> <span class="faint">/ 1.54</span> <span class="up">+5.2%</span></dd>
+            <dt>Revenue actual / est.</dt><dd><b class="strong" style="font-weight:500">66.1B</b> <span class="faint">/ 64.8B</span> <span class="up">+2.0%</span></dd>
+            <dt>Gross margin</dt><dd>74.8% <span class="faint">vs 74.2%</span></dd>
+            <dt>Guide Q4 revenue</dt><dd>71.0B <span class="faint">± 2%</span></dd>
+            <dt>Price reaction 1D</dt><dd class="down">−2.81%</dd>
+            <dt>Surprise history (8Q)</dt><dd><span class="up">8 beats</span> <span class="faint">· 0 misses</span></dd>
+          </dl></div>
+        </div>
+      </div>
+
+      <div class="row4">
+        <div class="card">
+          <div class="card-h"><span class="eyebrow">Analyst ratings</span><span class="faint" style="font-size:11px">66 brokers · last 30 days</span><span class="sp"></span>
+            <span class="seg sm"><span class="on">All</span><span>Changes</span><span>Upgrades</span><span>Downgrades</span></span></div>
+          <div class="card-b"><table class="tbl flush"><thead><tr><th style="width:22%">Firm</th><th style="width:17%">Analyst</th><th style="width:14%">Rating</th><th style="width:10%">Action</th><th style="width:17%">Target</th><th class="num" style="width:9%">Upside</th><th class="num" style="width:11%">Date</th></tr></thead>
+          <tbody id="ratings"></tbody></table></div>
+          <div class="showall">Show all 66<i class="i i-chev"></i></div>
+        </div>
+        <div class="card">
+          <div class="card-h"><span class="eyebrow">Consensus</span><span class="note">ANR · 66 ratings</span></div>
+          <div style="display:flex;align-items:flex-end;gap:16px;padding:8px 10px 2px">
+            <div class="stat sm"><span class="eyebrow">Rating</span><span class="v">4.71<small>/ 5</small></span><span class="d up">Strong buy</span></div>
+            <div class="stat sm"><span class="eyebrow">Avg target</span><span class="v">252.40</span><span class="d up">+21.3%</span></div>
+            <div class="stat sm"><span class="eyebrow">Median</span><span class="v">250.00</span><span class="d faint">12M</span></div>
+          </div>
+          <div class="rdist">
+            <span class="lb">Strong buy</span><span class="bar acc"><i style="width:62%"></i></span><span class="num">41</span>
+            <span class="lb">Buy</span><span class="bar acc"><i style="width:30%"></i></span><span class="num">19</span>
+            <span class="lb">Hold</span><span class="bar neutral"><i style="width:8%"></i></span><span class="num">5</span>
+            <span class="lb">Sell</span><span class="bar down"><i style="width:2%"></i></span><span class="num">1</span>
+          </div>
+          <div class="rng">
+            <span class="labt" style="left:4%">Low 150</span><span class="labt" style="left:96%">High 360</span>
+            <div class="ax"></div><div class="band" style="left:34%;width:28%"></div>
+            <div class="mk" style="left:27.6%;background:var(--text-strong)"></div><div class="mk" style="left:48.8%;background:var(--accent)"></div>
+            <span class="lab" style="left:27.6%">Last 208.10</span><span class="lab" style="left:48.8%;color:var(--accent)">Avg 252.40</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <aside class="rail">
+      <div class="rail-h"><span class="eyebrow">Snapshot</span><span class="grow"></span><span class="faint" style="font-size:11px">USD · as of 16:54</span><button class="ph-btn"><i class="i i-gear"></i></button></div>
+      <div class="rail-b">
+        <div class="grp-h">Market info<span>RT</span></div>
+        <dl class="kv"><dt>Exchange</dt><dd><u>XNGS</u></dd><dt>Currency</dt><dd>USD</dd><dt>Float</dt><dd>23.3B</dd><dt>52W high</dt><dd>212.19 <span class="faint">Nov 03</span></dd><dt>52W low</dt><dd>130.42 <span class="faint">Jan 13</span></dd></dl>
+        <div class="r52"><div class="t"></div><div class="f" style="width:94.9%"></div><div class="m" style="left:94.9%"></div></div>
+        <dl class="kv"><dt>YTD change</dt><dd class="up">+46.8%</dd><dt>1Y total return</dt><dd class="up">+51.4%</dd></dl>
+        <div class="grp-h">Company stats<span>FY27</span></div>
+        <dl class="kv"><dt>Employees</dt><dd>36,000</dd><dt>Insiders</dt><dd>4.21%</dd><dt>Institutions</dt><dd>69.72%</dd><dt>Revenue TTM</dt><dd>248.9B</dd><dt>Net margin</dt><dd>55.6%</dd><dt>ROE</dt><dd>91.4%</dd></dl>
+        <div class="grp-h">Valuation ratios</div>
+        <dl class="kv"><dt>P/Sales</dt><dd>22.47</dd><dt>P/Book</dt><dd>30.85</dd><dt>EV/EBITDA</dt><dd>36.03</dd><dt>EV/R</dt><dd>22.23</dd><dt>EV</dt><dd>4.98T</dd><dt>Trl P/E</dt><dd>40.83x</dd><dt>Fwd P/E</dt><dd>17.76x</dd><dt>PEG</dt><dd>0.71</dd></dl>
+        <div class="grp-h">Dividend &amp; yield</div>
+        <dl class="kv"><dt>Trl yld</dt><dd>0.02%</dd><dt>Fwd yld</dt><dd>0.02%</dd><dt>5Y avg yld</dt><dd>0.05</dd><dt>Payout R</dt><dd>0.82%</dd><dt>Ex div date</dt><dd>2026-12-04</dd><dt>Div date</dt><dd>2026-12-26</dd></dl>
+        <div class="grp-h">Risk &amp; sentiment</div>
+        <dl class="kv"><dt>Beta</dt><dd>2.33</dd><dt>30D implied vol</dt><dd>41.8%</dd><dt>Short interest</dt><dd>280.9M</dd><dt>Short ratio</dt><dd>1.51</dd><dt>Put/call (OI)</dt><dd>0.74</dd><dt>News sentiment 7D</dt><dd class="up">+0.38 <span class="faint">positive</span></dd></dl>
+        <div class="grp-h">Technicals<span>Daily</span></div>
+        <dl class="kv"><dt>RSI (14)</dt><dd>68.4</dd><dt>50D / 200D MA</dt><dd>188.71 <span class="faint">/</span> 176.20</dd><dt>ATR (14)</dt><dd>6.12 <span class="faint">2.9%</span></dd><dt>From 52W high</dt><dd class="down">−1.93%</dd></dl>
+      </div>
+    </aside>
+   </div>
+  </div>
+</section>
+</main>
+
+<footer class="statusbar">
+  <span class="seg-i"><b>1</b> panel maximized</span>
+  <span class="seg-i">Layout <b>16:9 notebook</b></span>
+  <span class="seg-i"><span class="dot live"></span>DataHub <b>1,284</b> ticks/s</span>
+  <span class="seg-i">Mem <b>584 MB</b></span>
+  <span class="seg-i">Sources <b>Exchange RT</b> · <b>Filings</b> · <b>Estimates</b></span>
+  <span class="sp"></span>
+  <span class="seg-i err">No errors</span>
+  <span style="width:96px"></span>
+</footer>
+<div class="demo-tag">Demo data</div>
+</div>
+
+<script>
+// ---- tiny deterministic chart kit (inline, no deps) ----
+const NS = 'http://www.w3.org/2000/svg';
+function mk(t, a, p) { const e = document.createElementNS(NS, t); for (const k in a) e.setAttribute(k, a[k]); if (p) p.appendChild(e); return e; }
+function tx(p, x, y, s, a) { const e = mk('text', Object.assign({ x, y }, a || {}), p); e.textContent = s; return e; }
+function rng(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function interp(anchors, f) { for (let i = 1; i < anchors.length; i++) { if (f <= anchors[i][0]) { const [a, av] = anchors[i - 1], [b, bv] = anchors[i]; return av + (bv - av) * (f - a) / (b - a); } } return anchors[anchors.length - 1][1]; }
+function bars(seed, n, anchors, vol, last) {
+  const r = rng(seed); let ar = 0, prev = interp(anchors, 0); const out = [];
+  for (let i = 0; i < n; i++) {
+    ar = ar * 0.82 + (r() - 0.5) * vol * 2.2;
+    let c = interp(anchors, i / (n - 1)) * (1 + ar);
+    if (i === n - 1 && last) c = last;
+    const o = prev * (1 + (r() - 0.5) * vol * 0.6);
+    const h = Math.max(o, c) * (1 + r() * vol * 0.7), l = Math.min(o, c) * (1 - r() * vol * 0.7);
+    out.push({ o, h, l, c, v: 0.45 + r() * 0.7 + Math.abs(c - o) / c / vol * 0.35 }); prev = c;
+  }
+  return out;
+}
+function nice(min, max, n) { const s0 = (max - min) / n, m = Math.pow(10, Math.floor(Math.log10(s0))), f = s0 / m; const st = (f < 1.5 ? 1 : f < 3 ? 2 : f < 7 ? 5 : 10) * m; const o = []; for (let v = Math.ceil(min / st) * st; v <= max + 1e-9; v += st) o.push(+v.toFixed(8)); return o; }
+
+// ---- DES price chart: 1Y daily candles + volume ----
+(function () {
+  const host = document.getElementById('pc'); const W = host.clientWidth, H = host.clientHeight;
+  const svg = mk('svg', { class: 'svgc', width: W, height: H }, host);
+  const n = 252, d = bars(11, n, [[0, 138], [.1, 146], [.22, 172], [.33, 181], [.45, 188], [.52, 208], [.58, 186], [.66, 190], [.75, 184], [.83, 191], [.9, 172], [.95, 186], [1, 205]], 0.017, 208.10);
+  const padR = 64, padB = 20, x0 = 6, pw = W - padR - x0, volH = 58, ph = H - padB - volH - 14;
+  let lo = Infinity, hi = -Infinity; d.forEach(b => { lo = Math.min(lo, b.l); hi = Math.max(hi, b.h); });
+  lo *= 0.97; hi *= 1.02;
+  const y = v => 8 + (hi - v) / (hi - lo) * (ph - 8), cw = pw / n;
+  nice(lo, hi, 6).forEach(v => { const yy = Math.round(y(v)) + .5; mk('line', { class: 'gl', x1: 0, x2: W - padR, y1: yy, y2: yy }, svg); if (Math.abs(yy - y(208.10)) > 12) tx(svg, W - padR + 8, yy + 3.5, v.toFixed(0) + '.00'); });
+  const months = ['Dec', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  for (let m = 0; m <= 12; m++) { const i = Math.round(m * 21 - 4); if (i < 2 || i > n - 3) continue; const xx = Math.round(x0 + (i + .5) * cw) + .5; mk('line', { class: 'gl', x1: xx, x2: xx, y1: 0, y2: H - padB }, svg); const t = tx(svg, xx, H - 6, m === 1 ? '2026' : months[m], { 'text-anchor': 'middle' }); if (m === 1) t.setAttribute('class', 'yr'); }
+  mk('line', { class: 'sep', x1: 0, x2: W - padR, y1: H - padB + .5, y2: H - padB + .5 }, svg);
+  // volume
+  const vy0 = H - padB - 1, vmax = Math.max(...d.map(b => b.v));
+  d.forEach((b, i) => { const hh = b.v / vmax * volH; mk('rect', { class: b.c >= b.o ? 'vu' : 'vd', x: x0 + i * cw + cw * .15, y: vy0 - hh, width: Math.max(1, cw * .7), height: hh }, svg); });
+  // MA 50
+  let p = ''; d.forEach((b, i) => { if (i < 49) return; let s = 0; for (let k = i - 49; k <= i; k++) s += d[k].c; p += (p ? 'L' : 'M') + (x0 + (i + .5) * cw).toFixed(1) + ' ' + y(s / 50).toFixed(1); });
+  mk('path', { class: 'ma', d: p }, svg);
+  // candles
+  let mxI = 0; d.forEach((b, i) => { if (b.h > d[mxI].h) mxI = i; });
+  d.forEach((b, i) => { const cx = x0 + (i + .5) * cw, cls = b.c >= b.o ? 'cu' : 'cd'; mk('line', { class: cls, x1: cx, x2: cx, y1: y(b.h), y2: y(b.l), 'stroke-width': 1 }, svg); const t = y(Math.max(b.o, b.c)), bt = y(Math.min(b.o, b.c)); mk('rect', { class: cls, x: cx - cw * .32, y: t, width: cw * .64, height: Math.max(1, bt - t), 'stroke-width': 0 }, svg); });
+  // high marker
+  const hx = x0 + (mxI + .5) * cw; tx(svg, hx, y(d[mxI].h) - 5, 'H ' + d[mxI].h.toFixed(2), { 'text-anchor': 'middle', style: 'fill:var(--text-muted)' });
+  // last price dotted line + tags
+  const ly = Math.round(y(208.10)) + .5; mk('line', { class: 'lastl', x1: 0, x2: W - padR, y1: ly, y2: ly }, svg);
+  const tag = document.createElement('div'); tag.className = 'tagv'; tag.style.cssText = `top:${ly}px;background:var(--up);right:6px`; tag.textContent = '208.10'; host.appendChild(tag);
+  const vt = document.createElement('div'); vt.className = 'tagv'; vt.style.cssText = `top:${vy0 - d[n - 1].v / vmax * volH}px;background:var(--glass-strong);color:var(--text);right:6px`; vt.textContent = '213.4M'; host.appendChild(vt);
+})();
+
+// ---- analyst ratings rows ----
+(function () {
+  const rows = [
+    ['Harbor Lane Securities', 'C. Acree', 'Buy', 'Reit.', 250, 250, '12/04/26 05:55'],
+    ['Northgate Capital Mkts', 'J. Muse', 'Overweight', 'Reit.', 300, 300, '12/02/26 16:47'],
+    ['Rosemont Partners', 'K. Cassidy', 'Buy', 'Reit.', 325, 325, '11/30/26 18:28'],
+    ['Ashbury & Co', 'S. Pajjuri', 'Strong buy', 'Raise', 291, 323, '11/24/26 13:51'],
+    ['Rosemont Partners', 'K. Cassidy', 'Buy', 'Raise', 300, 325, '11/20/26 16:06'],
+    ['Meridian Research', 'A. Okafor', 'Outperform', 'Raise', 240, 265, '11/20/26 07:12'],
+    ['Pinecrest Advisory', 'L. Varga', 'Hold', 'Cut', 210, 195, '11/20/26 06:40'],
+    ['Calder Street Equity', 'M. Ibarra', 'Buy', 'Init.', 0, 270, '11/18/26 09:30'],
+    ['Westbrook Global', 'R. Tanaka', 'Overweight', 'Reit.', 275, 275, '11/14/26 11:02'],
+  ];
+  const tb = document.getElementById('ratings'); const last = 208.10;
+  tb.innerHTML = rows.map(r => { const ch = !r[4] ? 'accent' : r[5] > r[4] ? 'up' : r[5] < r[4] ? 'down' : ''; const ups = (r[5] / last - 1) * 100;
+    return `<tr><td class="name">${r[0]}</td><td class="dim">${r[1]}</td><td>${r[2]}</td><td class="${ch || 'faint'}">${r[3]}</td><td><span class="tgt ${r[4] ? ch : 'up'}">${r[4] ? '$' + r[4] + ' <i>→</i> ' : '<i>new</i> '}$${r[5]}</span></td><td class="num ${ups >= 0 ? 'up' : 'down'}">${ups >= 0 ? '+' : ''}${ups.toFixed(1)}%</td><td class="num dim">${r[6]}</td></tr>`; }).join('');
+})();
+</script>
+</body>
+</html>

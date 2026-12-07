@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1920">
+<title>Sentinel UI 2.0 · 08 CENB Central bank monitor</title>
+<!-- Sentinel UI 2.0 static prototype. CENB maximized inside a launchpad tab, modeled on the BCB (official provider). Illustrative deterministic demo data. -->
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../base.css">
+<style>
+body { width: 1920px; height: 1080px; }
+.app.fn { grid-template-rows: var(--titlebar-h) minmax(0, 1fr) var(--statusbar-h); }
+.fn-main { position: relative; padding: 4px; min-height: 0; }
+.fn-main > .panel { height: 100%; }
+.ph .q { font-size: var(--fs-label); color: var(--text-muted); }
+
+/* hero strip */
+.hero { flex: none; display: flex; align-items: stretch; height: 64px; border-bottom: 1px solid var(--line); background: var(--bg); }
+.hero .hc { display: flex; flex-direction: column; justify-content: center; gap: 2px; padding: 0 18px; border-right: 1px solid var(--line-soft); white-space: nowrap; }
+.hero .hc:first-child { padding-left: 14px; }
+.hero .v { font-family: var(--font-display); font-weight: 300; font-size: 30px; letter-spacing: var(--track-display); line-height: 1; color: var(--text-strong); }
+.hero .v small { font-size: 15px; color: var(--text-muted); letter-spacing: 0; margin-left: 2px; }
+.hero .v.m { font-size: 22px; letter-spacing: -0.02em; }
+.hero .s { font-size: var(--fs-label); color: var(--text-faint); }
+.hero .s b { font-weight: 500; color: var(--text-muted); }
+.count { display: flex; gap: 6px; align-items: baseline; }
+.count span { font-family: var(--font-display); font-weight: 300; font-size: 22px; color: var(--accent); letter-spacing: -0.02em; }
+.count em { font-style: normal; font-size: 11px; color: var(--text-faint); margin-right: 6px; }
+
+/* 3-column body */
+.cbody { display: grid; grid-template-columns: 248px minmax(0, 1fr) 330px; height: 100%; min-height: 0; }
+.nav { border-right: 1px solid var(--line); background: var(--surface); overflow: hidden; display: flex; flex-direction: column; }
+.org { flex: none; display: flex; gap: 10px; align-items: center; padding: 10px; border-bottom: 1px solid var(--line); }
+.org .mark { width: 40px; height: 40px; display: flex; align-items: center; justify-content: center; border: 1px solid var(--line-strong); border-radius: 4px; font-family: var(--font-chip); font-size: 10px; color: var(--text-muted); }
+.org b { display: block; font-weight: 500; color: var(--text-strong); font-size: 12.5px; }
+.org span { font-size: 11px; color: var(--text-faint); }
+.tree { padding: 4px 0; font-size: var(--fs-data); }
+.tree .g { display: flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px; margin-top: 4px; font-size: var(--fs-label); font-weight: 500; letter-spacing: var(--track-eyebrow); text-transform: uppercase; color: var(--text-muted); }
+.tree .g .i { width: 10px; height: 10px; color: var(--text-faint); }
+.tree .n { display: flex; align-items: center; gap: 6px; height: 20px; padding: 0 8px 0 24px; color: var(--text-muted); white-space: nowrap; }
+.tree .n:hover { background: var(--surface-2); color: var(--text); }
+.tree .n.on { background: var(--accent-dim); color: var(--text-strong); box-shadow: inset 1px 0 0 var(--accent); }
+.tree .n .c { margin-left: auto; font-size: 10px; color: var(--text-faint); }
+.tree .n .new { margin-left: auto; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); box-shadow: var(--glow); }
+
+.center { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.rowA { flex: none; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 560px; border-bottom: 1px solid var(--line); }
+.blk { min-width: 0; padding: 6px 12px 8px; border-right: 1px solid var(--line-soft); }
+.blk:last-child { border-right: 0; }
+.blk-h { display: flex; align-items: baseline; gap: 8px; height: 22px; }
+.blk-h .eyebrow { color: var(--text); }
+.blk-h .d { font-size: var(--fs-label); color: var(--text-faint); }
+.blk-h .d b { color: var(--accent); font-weight: 500; }
+.kv dd .chip { margin-left: 4px; vertical-align: 1px; }
+.kv dt { color: var(--text-muted); }
+.chartbox { position: relative; height: 190px; }
+.svgc { position: absolute; inset: 0; }
+.svgc text { font-family: var(--font-ui); font-size: 10px; fill: var(--text-faint); font-variant-numeric: tabular-nums; }
+.svgc .gl { stroke: var(--line-soft); shape-rendering: crispEdges; }
+.svgc .sel { fill: none; stroke: var(--accent); stroke-width: 1.4; }
+.svgc .proj { fill: none; stroke: var(--accent); stroke-width: 1.2; stroke-dasharray: 3 3; }
+.svgc .ipca { fill: none; stroke: var(--series-3); stroke-width: 1.1; }
+.svgc .di { fill: none; stroke: var(--series-2); stroke-width: 1.3; }
+.svgc .di1w { fill: none; stroke: var(--text-faint); stroke-width: 1; stroke-dasharray: 2 3; }
+.svgc .now { stroke: var(--line-strong); stroke-dasharray: 2 3; shape-rendering: crispEdges; }
+.lgd2 { position: absolute; right: 40px; top: 2px; display: flex; gap: 12px; font-size: 10.5px; color: var(--text-muted); z-index: 2; }
+.lgd2 span { display: inline-flex; align-items: center; gap: 5px; }
+.lgd2 i { width: 12px; height: 0; border-top: 1.4px solid; display: inline-block; }
+.tagv { position: absolute; height: 14px; padding: 0 4px; border-radius: 1px; font-size: 10px; font-weight: 600; line-height: 14px; color: var(--bg); transform: translateY(-50%); white-space: nowrap; z-index: 2; }
+
+.rowB { flex: none; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 560px; border-bottom: 1px solid var(--line); }
+.cal { display: flex; gap: 0; margin-top: 4px; }
+.cal .m { flex: 1; min-width: 0; padding: 4px 6px 5px; border-left: 1px solid var(--line-soft); font-size: 11px; }
+.cal .m:first-child { border-left: 0; }
+.cal .m .dt { color: var(--text-faint); font-size: 10.5px; }
+.cal .m .dc { font-weight: 500; margin-top: 2px; }
+.cal .m .rt { font-family: var(--font-display); font-weight: 300; font-size: 16px; letter-spacing: -0.02em; color: var(--text); margin-top: 1px; }
+.cal .m.next { background: var(--accent-dim); box-shadow: inset 0 1px 0 var(--accent); }
+.cal .m.next .dt, .cal .m.next .dc { color: var(--accent); }
+
+.newsbox { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; border-bottom: 1px solid var(--line); }
+.nw td .att { width: 10px; height: 10px; color: var(--text-faint); }
+.nw td.src { color: var(--text-faint); font-size: var(--fs-label); }
+.nw td.n0 { color: var(--text-faint); }
+.nw tr.ai td.hl { color: var(--accent); }
+.nw td.hl b { font-weight: 500; color: var(--text-strong); }
+.nw .ty { display: inline-flex; align-items: center; height: 15px; padding: 0 5px; border-radius: 2px; font-size: 10px; font-weight: 500; background: var(--glass); color: var(--text-muted); }
+.nw .ty.doc { box-shadow: inset 0 0 0 1px var(--line-strong); background: transparent; }
+.nw .ty.spch { color: var(--series-3); }
+.fc { flex: none; }
+.fc td.yr, .fc th.yr { color: var(--text-faint); }
+.fc th.fy { color: var(--text-muted); }
+.fc td.fy { color: var(--text-strong); }
+.fc td.lab { color: var(--text); font-weight: 500; }
+.fc td.lab span { color: var(--text-faint); font-weight: 400; margin-left: 4px; }
+.fc td.spark-cell svg { height: 14px; }
+
+.rel { border-left: 1px solid var(--line); background: var(--surface); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.rel-h { flex: none; display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 10px; border-bottom: 1px solid var(--line); }
+.rel-h .eyebrow { color: var(--text); }
+.fgrp { padding: 2px 0 4px; }
+.fgrp .t { height: 22px; line-height: 24px; padding: 0 10px; font-size: var(--fs-label); font-weight: 500; letter-spacing: var(--track-eyebrow); text-transform: uppercase; color: var(--text-muted); }
+.rf { display: flex; align-items: center; gap: 8px; height: 20px; padding: 0 10px; font-size: var(--fs-data); color: var(--text); white-space: nowrap; overflow: hidden; }
+.rf .chip { width: 42px; justify-content: center; }
+.rf span { overflow: hidden; text-overflow: ellipsis; }
+.rf:hover { background: var(--surface-2); }
+.rf.hov { background: var(--surface-2); }
+.rf.hov span { color: var(--text-strong); }
+.rf .ai { margin-left: auto; color: var(--accent); }
+</style>
+</head>
+<body>
+<div class="app fn">
+<header class="titlebar">
+  <div class="tb-mark"><span>SENTINEL</span></div>
+  <nav class="tabs"><div class="tab"><span class="dot live"></span><span class="tab-title">Launchpad: Credit PM</span><span class="tab-x"><i class="i i-close"></i></span></div><div class="tab"><span class="tab-title">Macro</span><span class="tab-x"><i class="i i-close"></i></span></div><div class="tab active"><span class="chip">CENB</span><span class="tab-title">Banco Central do Brasil</span><span class="tab-x"><i class="i i-close"></i></span></div><div class="tab"><span class="chip">BR</span><span class="tab-title">Brazil</span><span class="tab-x"><i class="i i-close"></i></span></div><button class="tab-add" title="New tab (Ctrl+T)"><i class="i i-plus"></i></button></nav>
+  <div class="tb-drag"></div>
+  <div class="cmdline"><i class="i i-search"></i><span class="ph">Search functions, securities, commands</span><span class="kbd">Ctrl K</span></div>
+  <div class="tb-status"><span><b>BRT 12:45:01</b></span><span>UTC 15:45:01</span><span class="row" style="gap:5px"><span class="dot live"></span><b>Live</b></span><span class="notif"><i class="i i-bell"></i><em>3</em></span></div>
+  <div class="winctl"><button><i class="i i-min"></i></button><button><i class="i i-max"></i></button><button class="close"><i class="i i-close"></i></button></div>
+</header>
+
+<main class="fn-main">
+<section class="panel static focused">
+  <div class="ph"><i class="i i-drag ph-drag"></i><span class="chip">CENB</span><span class="ph-title">Central bank monitor <span>Monetary policy, operations, documents</span></span><span class="ph-sp" style="flex:0 0 6px"></span><span class="ph-sec">BCB <em>Brazil</em><i class="i i-chev"></i></span><span class="ph-link b" title="Link group B"></span>
+    <span class="seg sm" style="margin-left:8px"><span class="on">BCB</span><span>Fed</span><span>ECB</span><span>BoE</span><span>BoJ</span><span>Banxico</span></span>
+    <span class="ph-sp"></span><span class="q">Source: BCB SGS · Focus · Copom · B3 DI1</span><span class="fresh l">L</span><button class="ph-opt"><i class="i i-bell"></i>Alert</button><button class="ph-opt"><i class="i i-menu"></i>Options</button><button class="ph-btn"><i class="i i-restore"></i></button><button class="ph-btn close"><i class="i i-close"></i></button></div>
+  <div class="ftabs"><span class="ftab active">Overview</span><span class="ftab">Policy rate</span><span class="ftab">Copom</span><span class="ftab">Members</span><span class="ftab">Operations</span><span class="ftab">Balance sheet</span><span class="ftab">Documents</span><span class="ftab">Focus survey</span><span class="ftab-sep"></span><span class="ftab">All banks</span><div class="right"><span class="ftab"><i class="i i-chev-l i-sm"></i>Back</span><span class="ftab">Related functions<i class="i i-chev i-sm"></i></span><span class="ftab-sep"></span><span class="ftab"><i class="i i-ai i-sm" style="color:var(--accent)"></i>Statement diff</span></div></div>
+  <div class="hero">
+    <div class="hc"><span class="s">Selic target <b>since 04 Nov</b></span><span class="v">14.50<small>%</small></span></div>
+    <div class="hc"><span class="s">Last decision <b>04 Nov 2026</b></span><span class="v m down">−25 bp <span class="faint" style="font-size:13px;letter-spacing:0">9–0 unanimous</span></span></div>
+    <div class="hc"><span class="s">Selic over (daily)</span><span class="v m">14.40<small>%</small></span></div>
+    <div class="hc"><span class="s">IPCA 12M <b>Oct</b></span><span class="v m">4.46<small>%</small></span></div>
+    <div class="hc"><span class="s">Real rate ex-ante</span><span class="v m">9.62<small>%</small></span></div>
+    <div class="hc"><span class="s">USDBRL</span><span class="v m">5.3164 <span class="down" style="font-size:13px;letter-spacing:0">−0.47%</span></span></div>
+    <div class="hc" style="border-right:0"><span class="s">Next decision <b>Wed 09 Dec 2026 · 18:30 BRT</b> · 8th meeting of 2026</span><span class="count"><span>2</span><em>days</em><span>05</span><em>h</em><span>44</span><em>min</em><span class="tag on" style="font-family:var(--font-ui);font-size:11px;letter-spacing:0">Implied −25 bp · 86%</span></span></div>
+  </div>
+  <div class="pb">
+   <div class="cbody">
+    <nav class="nav">
+      <div class="org"><span class="mark">BCB</span><div><b>Banco Central do Brasil</b><span>Brasília · bcb.gov.br · Copom</span></div></div>
+      <div class="tree">
+        <div class="g"><i class="i i-chev"></i>Policy</div>
+        <div class="n on">Overview</div>
+        <div class="n">Copom decisions<span class="c">276</span></div>
+        <div class="n">Statements<span class="new"></span></div>
+        <div class="n">Minutes (atas)</div>
+        <div class="n">Monetary Policy Report</div>
+        <div class="n">Inflation targets</div>
+        <div class="g"><i class="i i-chev"></i>Members</div>
+        <div class="n">Board of governors<span class="c">9</span></div>
+        <div class="n">Voting history</div>
+        <div class="n">Speeches &amp; hearings<span class="new"></span></div>
+        <div class="g"><i class="i i-chev"></i>Calendar</div>
+        <div class="n">Copom meetings 2026–27</div>
+        <div class="n">Data releases</div>
+        <div class="g"><i class="i i-chev"></i>Operations</div>
+        <div class="n">Open market (repos)</div>
+        <div class="n">FX swaps &amp; auctions</div>
+        <div class="n">Reserve requirements</div>
+        <div class="n">Liquidity facilities</div>
+        <div class="n">International reserves</div>
+        <div class="g"><i class="i i-chev"></i>Documents</div>
+        <div class="n">Focus market survey<span class="c">Mon</span></div>
+        <div class="n">Financial Stability Report</div>
+        <div class="n">Press releases</div>
+        <div class="n">Balance sheet</div>
+        <div class="g"><i class="i i-chev-r"></i>Reference</div>
+        <div class="g"><i class="i i-chev-r"></i>Payments &amp; Pix</div>
+      </div>
+      <div style="margin-top:auto;border-top:1px solid var(--line);padding:6px 0 4px">
+        <div class="eyebrow m" style="height:22px;line-height:22px;padding-left:10px">Upcoming</div>
+        <dl class="kv" style="padding:0 10px;font-size:11.5px">
+          <dt><span class="accent">09 Dec</span> Copom decision</dt><dd>18:30</dd>
+          <dt>15 Dec Focus survey</dt><dd>08:25</dd>
+          <dt>16 Dec Copom minutes</dt><dd>08:00</dd>
+          <dt>18 Dec Monetary Policy Report</dt><dd>08:00</dd>
+          <dt>23 Dec Credit statistics</dt><dd>09:30</dd>
+          <dt>27 Jan Copom decision</dt><dd>18:30</dd>
+        </dl>
+      </div>
+    </nav>
+
+    <div class="center">
+      <div class="rowA">
+        <div class="blk">
+          <div class="blk-h"><span class="eyebrow">Last decision</span><span class="d">04 Nov 2026 · 18:32 BRT</span></div>
+          <dl class="kv">
+            <dt>Decision</dt><dd class="down">Cut 25 bp</dd>
+            <dt>Selic target</dt><dd><b class="strong" style="font-weight:500">14.50%</b> <span class="faint">from 14.75%</span></dd>
+            <dt>Vote</dt><dd>9–0 <span class="faint">unanimous</span></dd>
+            <dt>Guidance</dt><dd>“Gradual, data-dependent”</dd>
+            <dt>Market expected</dt><dd>−25 bp <span class="faint">(32 of 37)</span></dd>
+            <dt>Reference scenario IPCA 2027</dt><dd>3.6%</dd>
+            <dt>Relevant horizon</dt><dd>Q2 2028</dd>
+            <dt>Minutes published</dt><dd>11 Nov 2026 <i class="i i-doc i-sm faint"></i></dd>
+          </dl>
+        </div>
+        <div class="blk">
+          <div class="blk-h"><span class="eyebrow">Next decision</span><span class="d"><b>09 Dec 2026</b> · 18:30 BRT</span></div>
+          <dl class="kv">
+            <dt>Focus median (year-end)</dt><dd>14.25%</dd>
+            <dt>DI1F27 implied</dt><dd>14.27% <span class="down">−3 bp</span></dd>
+            <dt>Prob. cut 25 bp</dt><dd class="accent">86%</dd>
+            <dt>Prob. hold</dt><dd>12%</dd>
+            <dt>Prob. cut 50 bp</dt><dd>2%</dd>
+            <dt>Analysts expecting cut</dt><dd>31 of 36</dd>
+            <dt>Blackout period</dt><dd style="color:var(--warn)">Active since 02 Dec</dd>
+            <dt>Following meeting</dt><dd>27 Jan 2027</dd>
+          </dl>
+        </div>
+        <div class="blk">
+          <div class="blk-h"><span class="eyebrow">Selic target, IPCA 12M and Focus path</span></div>
+          <div class="chartbox" id="selic"><div class="lgd2"><span><i style="border-color:var(--accent)"></i>Selic</span><span><i style="border-color:var(--accent);border-top-style:dashed"></i>Focus</span><span><i style="border-color:var(--series-3)"></i>IPCA 12M</span></div></div>
+        </div>
+      </div>
+      <div class="rowB">
+        <div class="blk">
+          <div class="blk-h"><span class="eyebrow">Open market operations</span><span class="d">05 Dec</span></div>
+          <dl class="kv">
+            <dt>Repo stock (compromissadas)</dt><dd>R$ 1.21T <span class="up">+18.4B</span></dd>
+            <dt>Overnight repo rate</dt><dd>14.40%</dd>
+            <dt>Bank reserves</dt><dd>R$ 108.7B</dd>
+            <dt>Reserve requirement (time dep.)</dt><dd>21%</dd>
+          </dl>
+        </div>
+        <div class="blk">
+          <div class="blk-h"><span class="eyebrow">FX &amp; reserves</span><span class="d">04 Dec</span></div>
+          <dl class="kv">
+            <dt>International reserves</dt><dd>US$ 352.4B</dd>
+            <dt>FX swap stock</dt><dd>US$ 98.2B <span class="faint">rolled</span></dd>
+            <dt>Last spot auction</dt><dd>US$ 1.0B · 03 Dec</dd>
+            <dt>Line auction (repo)</dt><dd>US$ 2.0B · 19 Nov</dd>
+          </dl>
+        </div>
+        <div class="blk">
+          <div class="blk-h"><span class="eyebrow">Copom 2026</span><span class="d">Decision · Selic after meeting</span></div>
+          <div class="cal" id="cal"></div>
+        </div>
+      </div>
+
+      <div class="newsbox">
+        <div class="ftabs"><span class="ftab">Events</span><span class="ftab">News</span><span class="ftab">Research</span><span class="ftab">Speeches</span><span class="ftab active">Overview</span><span class="ftab">All banks</span><div class="right"><span class="input sm" style="width:180px;height:18px;margin-right:4px"><i class="i i-search i-sm"></i><span class="ph">Filter headlines</span></span><span class="ftab" style="font-weight:400">Pg 1 of 6</span></div></div>
+        <div class="pb"><table class="tbl flush nw"><colgroup><col style="width:44px"><col style="width:72px"><col><col style="width:96px"><col style="width:104px"><col style="width:26px"></colgroup><tbody id="nw"></tbody></table></div>
+      </div>
+
+      <div class="fc">
+        <div class="sect-h" style="justify-content:space-between"><span class="row"><span class="eyebrow" style="color:var(--text)">Forecasts</span><span class="faint" style="font-size:11px">Focus market survey median · 04 Dec 2026 · actuals for past years</span></span><span class="seg sm"><span class="on">Annual</span><span>Monthly</span><span>Top 5</span></span></div>
+        <table class="tbl flush"><thead><tr><th style="width:190px">Indicator</th><th class="num yr">2022</th><th class="num yr">2023</th><th class="num yr">2024</th><th class="num yr">2025</th><th class="num fy">2026</th><th class="num fy">2027</th><th class="num fy">2028</th><th class="num fy">2029</th><th class="num">Δ 4 wk (2026)</th><th style="width:130px">Trend 2026 · 12 wk</th></tr></thead><tbody id="fc"></tbody></table>
+      </div>
+    </div>
+
+    <aside class="rel">
+      <div class="rel-h"><span class="eyebrow">Related functions</span><span class="grow"></span><button class="ph-btn"><i class="i i-search"></i></button></div>
+      <div class="fgrp"><div class="t">Policy &amp; rates</div>
+        <div class="rf hov"><span class="chip">WIRP</span><span>Implied Copom probabilities</span></div>
+        <div class="rf"><span class="chip">DI1</span><span>Pre-DI futures curve</span></div>
+        <div class="rf"><span class="chip">YCRV</span><span>Yield curves · NTN-B real</span></div>
+        <div class="rf"><span class="chip">FWCM</span><span>Forward rate matrix</span></div>
+        <div class="rf"><span class="chip">CENB</span><span>All central banks</span></div></div>
+      <div class="fgrp"><div class="t">Operations</div>
+        <div class="rf"><span class="chip">OMO</span><span>Repo operations &amp; liquidity</span></div>
+        <div class="rf"><span class="chip">FXSW</span><span>FX swaps &amp; auctions</span></div>
+        <div class="rf"><span class="chip">RESV</span><span>International reserves</span></div></div>
+      <div class="fgrp"><div class="t">Inflation &amp; activity</div>
+        <div class="rf"><span class="chip">FOCUS</span><span>Focus survey history</span></div>
+        <div class="rf"><span class="chip">IPCA</span><span>Inflation breakdown &amp; cores</span></div>
+        <div class="rf"><span class="chip">IBCBR</span><span>Activity index (IBC-Br)</span></div>
+        <div class="rf"><span class="chip">ECO</span><span>Economic calendar · Brazil</span></div></div>
+      <div class="fgrp"><div class="t">Research &amp; AI</div>
+        <div class="rf"><span class="chip">N</span><span>Central bank news</span></div>
+        <div class="rf"><span class="chip">SPCH</span><span>Speeches &amp; hearings</span></div>
+        <div class="rf"><span class="chip accent">DIFF</span><span>Statement diff vs prior</span><i class="i i-ai ai"></i></div>
+        <div class="rf"><span class="chip accent">RMS</span><span>Notes tagged “Copom”</span><i class="i i-ai ai"></i></div></div>
+      <div class="rel-h" style="border-top:1px solid var(--line);margin-top:2px"><span class="eyebrow">All banks</span><span class="faint" style="font-size:11px">policy rate · next</span></div>
+      <table class="tbl xs flush"><thead><tr><th style="width:26%">Bank</th><th class="num">Rate</th><th class="num">Last</th><th class="num">Next</th></tr></thead><tbody>
+        <tr class="sel"><td class="name">BCB</td><td class="num">14.50</td><td class="num down">−25</td><td class="num">09 Dec</td></tr>
+        <tr><td class="name">Fed</td><td class="num">3.50–3.75</td><td class="num down">−25</td><td class="num">16 Dec</td></tr>
+        <tr><td class="name">ECB</td><td class="num">2.00</td><td class="num faint">0</td><td class="num">17 Dec</td></tr>
+        <tr><td class="name">BoE</td><td class="num">3.50</td><td class="num down">−25</td><td class="num">17 Dec</td></tr>
+        <tr><td class="name">BoJ</td><td class="num">0.75</td><td class="num up">+25</td><td class="num">18 Dec</td></tr>
+        <tr><td class="name">Banxico</td><td class="num">6.75</td><td class="num down">−25</td><td class="num">17 Dec</td></tr>
+        <tr><td class="name">BCRP</td><td class="num">4.25</td><td class="num faint">0</td><td class="num">10 Dec</td></tr>
+        <tr><td class="name">BCCh</td><td class="num">4.25</td><td class="num faint">0</td><td class="num">16 Dec</td></tr>
+      </tbody></table>
+      <div class="rel-h" style="border-top:1px solid var(--line);margin-top:6px"><span class="eyebrow">DI1 futures curve</span><span class="faint" style="font-size:11px">% a.a. · delayed 15 min</span></div>
+      <div class="chartbox" id="di" style="flex:1;height:auto;min-height:120px;margin:4px 8px 6px"><div class="lgd2"><span><i style="border-color:var(--series-2)"></i>Today</span><span><i style="border-color:var(--text-faint);border-top-style:dashed"></i>1W ago</span></div></div>
+    </aside>
+   </div>
+  </div>
+</section>
+</main>
+
+<footer class="statusbar">
+  <span class="seg-i"><b>1</b> panel maximized</span>
+  <span class="seg-i">Layout <b>16:9 notebook</b></span>
+  <span class="seg-i"><span class="dot live"></span>DataHub <b>1,284</b> ticks/s</span>
+  <span class="seg-i">Mem <b>577 MB</b></span>
+  <span class="seg-i">BCB SGS <b>synced 12:40</b> · Focus <b>04 Dec</b> · DI1 <b>delayed 15 min</b></span>
+  <span class="sp"></span>
+  <span class="seg-i err">No errors</span>
+  <span style="width:96px"></span>
+</footer>
+<div class="demo-tag">Demo data</div>
+</div>
+
+<script>
+const NS = 'http://www.w3.org/2000/svg';
+function mk(t, a, p) { const e = document.createElementNS(NS, t); for (const k in a) e.setAttribute(k, a[k]); if (p) p.appendChild(e); return e; }
+function tx(p, x, y, s, a) { const e = mk('text', Object.assign({ x, y }, a || {}), p); e.textContent = s; return e; }
+function rng(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+
+// ---- Selic step chart 2019 → 2029 with Focus projection and IPCA 12M ----
+(function () {
+  const host = document.getElementById('selic'); const W = host.clientWidth, H = host.clientHeight;
+  const svg = mk('svg', { class: 'svgc', width: W, height: H }, host);
+  // [year fraction, selic]
+  const steps = [[2019.0, 6.5], [2019.6, 6.0], [2019.75, 5.5], [2019.83, 5.0], [2019.95, 4.5], [2020.1, 4.25], [2020.25, 3.75], [2020.4, 3.0], [2020.6, 2.0], [2021.2, 2.75], [2021.35, 3.5], [2021.5, 4.25], [2021.6, 5.25], [2021.72, 6.25], [2021.83, 7.75], [2021.95, 9.25], [2022.1, 10.75], [2022.2, 11.75], [2022.35, 12.75], [2022.5, 13.25], [2022.6, 13.75], [2023.6, 13.25], [2023.72, 12.75], [2023.84, 12.25], [2023.95, 11.75], [2024.1, 11.25], [2024.22, 10.75], [2024.35, 10.5], [2024.71, 10.75], [2024.84, 11.25], [2024.95, 12.25], [2025.08, 13.25], [2025.21, 14.25], [2025.35, 14.75], [2025.46, 15.0], [2026.71, 14.75], [2026.84, 14.5]];
+  const proj = [[2026.93, 14.25], [2027.07, 13.75], [2027.3, 13.0], [2027.6, 12.5], [2027.95, 12.25], [2028.5, 11.25], [2028.95, 10.75], [2029.95, 10.0]];
+  const x0 = 4, x1 = W - 40, y0 = 20, y1 = H - 18; const X = t => x0 + (t - 2019) / (2030 - 2019) * (x1 - x0); const Y = v => y0 + (16 - v) / 16 * (y1 - y0);
+  [0, 4, 8, 12, 16].forEach(v => { const yy = Math.round(Y(v)) + .5; mk('line', { class: 'gl', x1: x0, x2: x1, y1: yy, y2: yy }, svg); tx(svg, x1 + 6, yy + 3.5, v + '%'); });
+  for (let yr = 2019; yr <= 2029; yr += 2) { const xx = Math.round(X(yr)) + .5; mk('line', { class: 'gl', x1: xx, x2: xx, y1: y0, y2: y1 }, svg); tx(svg, xx + 2, H - 5, String(yr)); }
+  const defs = mk('defs', {}, svg); const g = mk('linearGradient', { id: 'fa', x1: 0, x2: 0, y1: 0, y2: 1 }, defs);
+  mk('stop', { offset: '0', style: 'stop-color:var(--accent);stop-opacity:.22' }, g); mk('stop', { offset: '1', style: 'stop-color:var(--accent);stop-opacity:0' }, g);
+  let d = `M${X(2019)} ${Y(steps[0][1])}`; for (let i = 1; i < steps.length; i++) d += `H${X(steps[i][0]).toFixed(1)}V${Y(steps[i][1]).toFixed(1)}`; const now = 2026.93; d += `H${X(now)}`;
+  mk('path', { d: d + `V${y1}H${X(2019)}Z`, style: 'fill:url(#fa)' }, svg); mk('path', { class: 'sel', d }, svg);
+  let p = `M${X(now)} ${Y(14.5)}`; proj.forEach(([t, v]) => p += `H${X(t).toFixed(1)}V${Y(v).toFixed(1)}`); p += `H${X(2030)}`; mk('path', { class: 'proj', d: p }, svg);
+  // IPCA 12M (monthly), roughly the historical shape
+  const ip = [[2019, 3.8], [2019.5, 3.4], [2020.0, 4.3], [2020.4, 1.9], [2020.9, 4.3], [2021.5, 8.3], [2021.8, 10.7], [2022.3, 12.1], [2022.7, 7.2], [2023.0, 5.8], [2023.45, 3.2], [2023.9, 4.6], [2024.4, 3.9], [2024.9, 4.8], [2025.3, 5.5], [2025.8, 4.7], [2026.3, 4.9], [2026.8, 4.46]];
+  const r = rng(5); let q = ''; for (let t = 2019; t <= 2026.8; t += 1 / 12) { let k = 1; while (k < ip.length - 1 && ip[k][0] < t) k++; const [a, av] = ip[k - 1], [b, bv] = ip[k]; const v = av + (bv - av) * Math.min(1, Math.max(0, (t - a) / (b - a))) + (r() - .5) * .25; q += (q ? 'L' : 'M') + X(t).toFixed(1) + ' ' + Y(v).toFixed(1); }
+  mk('path', { class: 'ipca', d: q }, svg);
+  const nx = Math.round(X(now)) + .5; mk('line', { class: 'now', x1: nx, x2: nx, y1: y0 - 6, y2: y1 }, svg); tx(svg, nx + 4, y1 - 5, 'Today', { style: 'fill:var(--text-muted)' });
+  const tg = (v, bg, c, t) => { const e = document.createElement('div'); e.className = 'tagv'; e.style.cssText = `right:0;top:${Y(v)}px;background:${bg};color:${c || 'var(--bg)'}`; e.textContent = t; host.appendChild(e); };
+  tg(14.5, 'var(--accent)', null, '14.50'); tg(10.0, 'var(--bg)', 'var(--accent)', '10.00'); tg(4.46, 'var(--series-3)', null, '4.46');
+  tx(svg, X(2022.62), Y(13.75) - 6, '13.75', { style: 'fill:var(--text-muted)' }); tx(svg, X(2025.5), Y(15) - 6, '15.00 peak', { style: 'fill:var(--text-muted)' }); tx(svg, X(2020.6), Y(2) + 13, '2.00 low', { style: 'fill:var(--text-muted)' });
+})();
+
+// ---- DI1 curve ----
+(function () {
+  const host = document.getElementById('di'); const W = host.clientWidth, H = host.clientHeight;
+  const svg = mk('svg', { class: 'svgc', width: W, height: H }, host);
+  const m = ['F27', 'N27', 'F28', 'F29', 'F30', 'F31', 'F33', 'F35'], t = [14.27, 13.62, 13.18, 13.05, 13.12, 13.24, 13.38, 13.45], w = [14.31, 13.74, 13.33, 13.21, 13.26, 13.36, 13.49, 13.55];
+  const x0 = 4, x1 = W - 34, y0 = 26, y1 = H - 16; const X = i => x0 + i * (x1 - x0) / (m.length - 1); const Y = v => y0 + (14.5 - v) / 1.6 * (y1 - y0);
+  [13.0, 13.5, 14.0, 14.5].forEach(v => { const yy = Math.round(Y(v)) + .5; mk('line', { class: 'gl', x1: x0, x2: x1, y1: yy, y2: yy }, svg); tx(svg, x1 + 5, yy + 3.5, v.toFixed(1)); });
+  m.forEach((s, i) => tx(svg, X(i), H - 3, s, { 'text-anchor': 'middle' }));
+  mk('path', { class: 'di1w', d: w.map((v, i) => (i ? 'L' : 'M') + X(i) + ' ' + Y(v)).join('') }, svg);
+  mk('path', { class: 'di', d: t.map((v, i) => (i ? 'L' : 'M') + X(i) + ' ' + Y(v)).join('') }, svg);
+  t.forEach((v, i) => mk('circle', { cx: X(i), cy: Y(v), r: 2, style: 'fill:var(--bg);stroke:var(--series-2)' }, svg));
+  tx(svg, X(0) + 10, Y(t[0]) + 4, '14.27 · −4 bp', { style: 'fill:var(--text-muted)' });
+})();
+
+// ---- Copom 2026 calendar ----
+document.getElementById('cal').innerHTML = [['28 Jan', 'Hold', 15.0], ['18 Mar', 'Hold', 15.0], ['06 May', 'Hold', 15.0], ['17 Jun', 'Hold', 15.0], ['29 Jul', 'Hold', 15.0], ['16 Sep', '−25 bp', 14.75], ['04 Nov', '−25 bp', 14.5], ['09 Dec', 'Next', 14.25]].map(([dt, dc, rt], i) =>
+  `<div class="m${i === 7 ? ' next' : ''}"><div class="dt">${dt}</div><div class="dc ${dc.startsWith('−') ? 'down' : i === 7 ? '' : 'faint'}">${dc}</div><div class="rt">${rt.toFixed(2)}${i === 7 ? '<span class="faint" style="font-size:10px;font-family:var(--font-ui)"> exp.</span>' : ''}</div></div>`).join('');
+
+// ---- news / overview rows ----
+(function () {
+  const N = [
+    ['news', 'Focus survey: 2026 IPCA median falls to <b>4.31%</b> from 4.36%; Selic year-end unchanged at 14.25%', 'BCB', '07 Dec 08:25', 1],
+    ['spch', 'Monetary policy director: easing pace “will depend on services inflation and expectations”', 'Speech', '05 Dec 10:10', 0],
+    ['news', 'BCB announces rollover of US$ 2.5B FX swaps maturing 2 Jan', 'BCB', '04 Dec 17:40', 1],
+    ['ai', 'AI brief: statement language since Sep shifted from “prolonged” to “gradual calibration”', 'Sentinel AI', '04 Dec 12:02', 0],
+    ['news', 'BCB sells US$ 1.0B in spot FX auction as year-end outflows build', 'Wire', '03 Dec 15:20', 0],
+    ['doc', 'Current account deficit narrows to US$ 4.1B in October; FDI US$ 6.8B', 'BCB', '26 Nov 09:30', 1],
+    ['doc', 'Credit outstanding grows 0.9% m/m in October; household default stable at 5.6%', 'BCB', '27 Nov 09:30', 1],
+    ['news', 'IBC-Br activity index rises 0.3% m/m in September, above estimates', 'BCB', '17 Nov 09:00', 1],
+    ['doc', 'Copom minutes: board sees room for “gradual calibration” as expectations ease', 'BCB', '11 Nov 08:00', 1],
+    ['news', 'Copom cuts Selic by 25 bp to 14.50% in unanimous decision', 'BCB', '04 Nov 18:32', 1],
+    ['spch', 'Governor at Senate hearing: inflation target “remains the anchor” for the board', 'Speech', '28 Oct 14:00', 0],
+    ['news', 'Monetary Policy Report Q4 scheduled for 18 Dec; press conference at 11:00', 'BCB', '24 Oct 10:00', 0],
+    ['doc', 'Fiscal statistics: public sector primary deficit of R$ 14.2B in September', 'BCB', '23 Oct 09:30', 1],
+    ['news', 'BCB extends liquidity line for credit cooperatives through June 2027', 'BCB', '21 Oct 17:15', 1],
+    ['spch', 'Director of international affairs: reserves adequate, swaps used only for market function', 'Speech', '17 Oct 11:30', 0],
+    ['news', 'Pix sets daily record with 313M transactions; Pix Automático adoption grows', 'BCB', '15 Oct 09:00', 0],
+    ['doc', 'Financial Stability Report: banking system capital ratios remain above requirements', 'BCB', '09 Oct 11:00', 1],
+  ];
+  const ty = { news: ['News', ''], spch: ['Speech', 'spch'], doc: ['Release', 'doc'], ai: ['AI', ''] };
+  document.getElementById('nw').innerHTML = N.map((x, i) => `<tr class="${x[0] === 'ai' ? 'ai' : ''}${i === 0 ? ' sel' : ''}"><td class="n0 num">${101 + i}</td><td><span class="ty ${ty[x[0]][1]}"${x[0] === 'ai' ? ' style="background:var(--accent-dim);color:var(--accent)"' : ''}>${ty[x[0]][0]}</span></td><td class="hl">${x[0] === 'ai' ? '<i class="i i-ai i-sm" style="margin-right:5px"></i>' : ''}${x[1]}</td><td class="src">${x[2]}</td><td class="num dim">${x[3]}</td><td>${x[4] ? '<i class="i i-doc att"></i>' : ''}</td></tr>`).join('');
+})();
+
+// ---- Focus forecast grid ----
+(function () {
+  const rows = [
+    ['IPCA', '% y/y', [5.79, 4.62, 4.83, 4.40], [4.31, 3.95, 3.60, 3.50], -0.15, [4.62, 4.6, 4.55, 4.55, 4.5, 4.48, 4.46, 4.42, 4.4, 4.36, 4.36, 4.31]],
+    ['GDP', '% y/y', [3.0, 3.2, 3.4, 2.3], [1.85, 1.70, 2.00, 2.00], 0.05, [1.7, 1.72, 1.72, 1.75, 1.78, 1.8, 1.8, 1.8, 1.82, 1.84, 1.85, 1.85]],
+    ['USDBRL', 'year-end', [5.22, 4.84, 6.19, 5.45], [5.35, 5.45, 5.50, 5.55], -0.05, [5.5, 5.5, 5.48, 5.45, 5.45, 5.42, 5.4, 5.4, 5.38, 5.38, 5.35, 5.35]],
+    ['Selic', 'year-end %', [13.75, 11.75, 12.25, 15.00], [14.25, 12.25, 10.75, 10.00], 0.0, [14.5, 14.5, 14.5, 14.5, 14.25, 14.25, 14.25, 14.25, 14.25, 14.25, 14.25, 14.25]],
+    ['IGP-M', '% y/y', [5.45, -3.18, 6.54, 2.10], [3.20, 3.90, 4.00, 4.00], 0.12, [3.0, 3.0, 3.05, 3.05, 3.1, 3.1, 3.12, 3.15, 3.15, 3.18, 3.2, 3.2]],
+    ['Primary balance', '% GDP', [1.25, -2.29, -0.40, -0.55], [-0.60, -0.45, -0.30, -0.10], -0.05, [-0.5, -0.5, -0.52, -0.55, -0.55, -0.56, -0.58, -0.58, -0.6, -0.6, -0.6, -0.6]],
+  ];
+  document.getElementById('fc').innerHTML = rows.map(r => { const s = r[5]; const mn = Math.min(...s), mx = Math.max(...s) || 1; const rg = (mx - mn) || 1; const p = s.map((v, i) => (i ? 'L' : 'M') + (i * 100 / 11).toFixed(1) + ' ' + (12 - (v - mn) / rg * 10).toFixed(1)).join('');
+    const dcls = r[4] > 0 ? 'up' : r[4] < 0 ? 'down' : 'faint';
+    return `<tr><td class="lab">${r[0]}<span>${r[1]}</span></td>${r[2].map(v => `<td class="num yr">${v.toFixed(2)}</td>`).join('')}${r[3].map(v => `<td class="num fy">${v.toFixed(2)}</td>`).join('')}<td class="num ${dcls}">${r[4] > 0 ? '+' : ''}${r[4].toFixed(2)}</td><td class="spark-cell"><svg class="spark acc" viewBox="0 0 100 14" preserveAspectRatio="none"><path class="l" d="${p}"/></svg></td></tr>`; }).join('');
+})();
+</script>
+</body>
+</html>

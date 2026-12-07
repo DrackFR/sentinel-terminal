@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1920">
+<title>Sentinel UI 2.0 · 16 RMS document search</title>
+<!-- Sentinel UI 2.0 static prototype. Illustrative deterministic demo data (seeded). -->
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../base.css">
+<style>
+
+body { width: 1920px; height: 1080px; }
+.app.fn { grid-template-rows: var(--titlebar-h) var(--panel-header-h) var(--toolbar-h) minmax(0, 1fr) var(--statusbar-h); }
+.app.fn > .ph { border-top: 0; padding: 0 4px 0 6px; }
+.fn-body { position: relative; overflow: hidden; background: var(--bg); padding: 4px; display: grid; gap: 4px; min-height: 0; }
+.mod { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+.mod-h { flex: none; display: flex; align-items: center; gap: 8px; height: 24px; padding: 0 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.mod-h .t { font-size: var(--fs-label); font-weight: 500; text-transform: uppercase; letter-spacing: var(--track-eyebrow); color: var(--text-muted); }
+.mod-h .t span { color: var(--text-faint); font-weight: 400; text-transform: none; letter-spacing: 0; margin-left: 6px; }
+.mod-h .r { margin-left: auto; display: flex; align-items: center; gap: 4px; font-size: var(--fs-label); color: var(--text-faint); }
+.mod-h .i-chev { width: 10px; height: 10px; color: var(--text-faint); }
+.mod-b { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; }
+.mod-b.pad { padding: 8px 10px; }
+.bar-row { display: flex; align-items: center; gap: 8px; }
+.svgc { position: absolute; inset: 0; }
+.svgc text { font-family: var(--font-ui); font-size: 10px; fill: var(--text-faint); font-variant-numeric: tabular-nums; }
+.svgc .gl { stroke: var(--line-soft); shape-rendering: crispEdges; }
+.svgc .ax { stroke: var(--line); shape-rendering: crispEdges; }
+.svgc .zr { stroke: var(--line-strong); stroke-dasharray: 2 3; shape-rendering: crispEdges; }
+.tagv { position: absolute; height: 14px; padding: 0 4px; border-radius: 1px; font-size: 10px; font-weight: 600; line-height: 14px;
+  color: var(--bg); transform: translateY(-50%); white-space: nowrap; z-index: 2; }
+.ws-bar { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 6px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); white-space: nowrap; }
+.ws-bar .lbl { font-size: var(--fs-label); color: var(--text-faint); }
+.crumb { display: flex; align-items: center; gap: 6px; font-size: var(--fs-label); color: var(--text-faint); white-space: nowrap; }
+.crumb b { color: var(--text); font-weight: 500; }
+.hb { position: relative; display: block; height: 10px; }
+.hb > i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--accent-line); }
+.hb.n > i { background: var(--down-fill-strong); }
+.hb.p > i { background: var(--up-fill-strong); }
+.hb2 { position: relative; display: block; height: 10px; }
+.hb2::before { content: ""; position: absolute; left: 50%; top: -4px; bottom: -4px; width: 1px; background: var(--line); }
+.hb2 > i { position: absolute; top: 0; bottom: 0; }
+.hb2 > i.p { left: 50%; background: var(--up-fill-strong); }
+.hb2 > i.n { right: 50%; background: var(--down-fill-strong); }
+.tbl td.tk { font-weight: 500; color: var(--text-strong); }
+.tbl td.up, .kv dd.up { color: var(--up); }
+.tbl td.down, .kv dd.down { color: var(--down); }
+.tbl td.flat { color: var(--text-faint); }
+.tbl td.strong { color: var(--text-strong); }
+.tbl td.warn { color: var(--warn); }
+.tbl tr.sel td.up { color: var(--up); } .tbl tr.sel td.down { color: var(--down); }
+.tbl td.ac { color: var(--accent); }
+.tbl tr.total td { border-bottom: 1px solid var(--line); }
+.cell-in { display: flex; align-items: center; justify-content: space-between; gap: 4px; height: 16px; padding: 0 5px; border: 1px solid var(--line);
+  border-radius: var(--radius); background: var(--surface-3); color: var(--text-strong); font-size: var(--fs-label); }
+.cell-in.r { justify-content: flex-end; }
+.cell-in.empty { background: var(--surface-2); color: var(--text-ghost); }
+.cell-in .i-chev { width: 9px; height: 9px; color: var(--text-faint); }
+.ai-mark { display: inline-flex; align-items: center; gap: 4px; color: var(--accent); font-size: var(--fs-label); font-weight: 500; }
+.ai-mark .i { width: 10px; height: 10px; }
+
+
+.fn-body { grid-template-rows: auto auto minmax(0, 1fr); }
+.actbar { display: flex; align-items: center; gap: 4px; height: 30px; padding: 0 6px; }
+.sub-tabs { display: flex; align-items: stretch; height: 24px; padding: 0 4px; border-top: 1px solid var(--line-soft); font-size: var(--fs-data); }
+.sub-tabs .ftab { font-size: var(--fs-data); font-weight: 500; }
+.crit { display: grid; grid-template-columns: minmax(0, 1fr) 540px; gap: 16px; padding: 8px 10px 10px; }
+.crit .eyebrow { display: block; margin-bottom: 5px; }
+.q { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border: 1px solid var(--accent-line); border-radius: var(--radius); background: var(--surface-3);
+  font-size: 14px; color: var(--text-strong); }
+.q .op { color: var(--accent); font-weight: 600; font-size: 12px; letter-spacing: .04em; }
+.q .tm { color: var(--text-strong); }
+.q .caret { display: inline-block; width: 1px; height: 16px; background: var(--accent); margin-left: -6px; }
+.q .grow { flex: 1; }
+.qhint { margin-top: 6px; display: flex; gap: 14px; font-size: var(--fs-label); color: var(--text-faint); }
+.qhint b { color: var(--text-muted); font-weight: 500; }
+.lists { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 34px; padding: 4px 6px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.filters { display: flex; align-items: center; gap: 4px; height: 30px; padding: 0 10px; border-top: 1px solid var(--line-soft); }
+.fchip { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px; border-radius: var(--radius); border: 1px solid var(--line); font-size: var(--fs-label); color: var(--text-muted); white-space: nowrap; }
+.fchip .i-chev { width: 9px; height: 9px; color: var(--text-faint); }
+.fchip.on { border-color: var(--accent-line); background: var(--accent-dim); color: var(--accent); }
+.fchip b { font-weight: 500; color: var(--text); }
+.fchip.on b { color: var(--text-strong); }
+.main { display: grid; grid-template-columns: minmax(0, 1fr) 560px; gap: 4px; min-height: 0; }
+.mbar { display: inline-block; width: 34px; height: 4px; margin-right: 8px; vertical-align: 2px; background: var(--glass); position: relative; }
+.mbar i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--accent-line); }
+.dtype { color: var(--text-muted); }
+.tag.xs { height: 15px; padding: 0 5px; font-size: 10px; margin-right: 3px; }
+.tbl tr.dimrow td { color: var(--text-faint); }
+.prev-h { padding: 10px 12px 8px; border-bottom: 1px solid var(--line-soft); }
+.prev-h h2 { margin: 0 0 6px; font-family: var(--font-display); font-weight: 300; font-size: 22px; letter-spacing: -0.02em; color: var(--text-strong); }
+.prev-meta { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: var(--fs-label); color: var(--text-faint); }
+.prev-meta b { color: var(--text-muted); font-weight: 500; }
+.aisum { margin: 10px 12px; padding: 8px 10px; border-left: 1px solid var(--accent); background: var(--accent-dim); border-radius: 0 var(--radius) var(--radius) 0; line-height: 1.5; color: var(--text); }
+.aisum ul { margin: 4px 0 0; padding-left: 14px; }
+.aisum li { margin: 1px 0; }
+.aisum .src { margin-top: 5px; font-size: var(--fs-label); color: var(--text-faint); }
+.snip { padding: 6px 12px; border-bottom: 1px solid var(--line-soft); line-height: 1.5; color: var(--text-muted); }
+.snip .loc { display: block; font-size: var(--fs-label); color: var(--text-faint); margin-bottom: 1px; }
+mark { background: var(--accent-dim); color: var(--text-strong); padding: 0 2px; border-radius: 1px; box-shadow: inset 0 -1px 0 var(--accent-line); }
+.prev-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; padding: 6px 12px; }
+.prev-grid .kv dt, .prev-grid .kv dd { font-size: var(--fs-label); height: 18px; line-height: 18px; }
+.legend-row { display: flex; gap: 12px; padding: 0 12px; font-size: var(--fs-label); color: var(--text-muted); }
+.legend-row .sw { display: inline-block; width: 10px; height: 0; border-top: 1px solid; margin-right: 5px; vertical-align: 3px; }
+
+</style>
+</head>
+<body>
+<div class="app fn">
+<header class="titlebar">
+  <div class="tb-mark"><span>SENTINEL</span></div>
+  <nav class="tabs"><div class="tab"><span class="tab-title">Launchpad: Credit PM</span><span class="tab-x"><i class="i i-close"></i></span></div><div class="tab active"><span class="dot live"></span><span class="chip accent">RMS</span><span class="tab-title">Research</span><span class="tab-x"><i class="i i-close"></i></span></div><div class="tab"><span class="chip">PORT</span><span class="tab-title">Portfolio</span><span class="tab-x"><i class="i i-close"></i></span></div><div class="tab"><span class="tab-title">Macro</span><span class="tab-x"><i class="i i-close"></i></span></div><button class="tab-add" title="New tab (Ctrl+T)"><i class="i i-plus"></i></button></nav>
+  <div class="tb-drag"></div>
+  <div class="cmdline"><i class="i i-search"></i><span class="ph">Search functions, securities, commands</span><span class="kbd">Ctrl K</span></div>
+  <div class="tb-status"><span><b>NY 10:45:01</b></span><span>UTC 15:45:01</span><span class="row" style="gap:5px"><span class="dot live"></span><b>Live</b></span><span class="notif"><i class="i i-bell"></i><em>3</em></span></div>
+  <div class="winctl"><button><i class="i i-min"></i></button><button><i class="i i-max"></i></button><button class="close"><i class="i i-close"></i></button></div>
+</header>
+<div class="ph"><i class="i i-drag ph-drag"></i><span class="chip accent">DOCS</span><span class="ph-title">Document search <span>Research management</span></span><span class="ph-sp"></span><span class="ph-sec">Buyside EQ <em>TEAM</em><i class="i i-chev"></i></span><span class="ph-link a" title="Link group"></span><span class="ph-sp" style="flex:0 0 6px"></span><span class="fresh a">A</span><button class="ph-opt"><i class="i i-menu"></i>Options</button><button class="ph-btn" title="Restore"><i class="i i-restore"></i></button><button class="ph-btn close"><i class="i i-close"></i></button></div>
+<nav class="ftabs app-row"><button class="tbtn icon"><i class="i i-back"></i></button><button class="tbtn icon disabled"><i class="i i-fwd"></i></button><span class="vsep" style="margin:6px 6px"></span><span class="ftab">Ideas</span><span class="ftab active">Documents</span><span class="ftab">Tearsheet</span><span class="ftab">Notes</span><span class="ftab">Authoring</span><span class="ftab">Reports</span><span class="ftab">Controls</span><span class="ftab">Activity</span><div class="right"><button class="tbtn"><i class="i i-ai" style="color:var(--accent)"></i>Ask research</button><button class="tbtn"><i class="i i-plus"></i>Create note</button><span class="vsep"></span><button class="tbtn">Buyside EQ team<i class="i i-chev"></i></button></div></nav>
+<main class="fn-body" style="">
+
+<section class="mod">
+  <div class="actbar">
+    <button class="btn glass sm"><i class="i i-plus i-sm"></i>Create note</button>
+    <button class="btn ghost sm">Create research <span class="faint">(Buyside EQ)</span><i class="i i-chev i-sm"></i></button>
+    <button class="btn ghost sm">Create research <span class="faint">(EQ eval)</span><i class="i i-chev i-sm"></i></button>
+    <button class="btn ghost sm">Analytics &amp; reporting<i class="i i-chev i-sm"></i></button>
+    <button class="btn ghost sm">Other<i class="i i-chev i-sm"></i></button>
+    <span class="grow"></span>
+    <button class="btn ghost sm"><i class="i i-star i-sm"></i>Saved searches<i class="i i-chev i-sm"></i></button>
+    <button class="btn ghost sm"><i class="i i-bell i-sm"></i>Alert on new matches</button>
+    <button class="btn ghost sm"><i class="i i-export i-sm"></i>Export</button>
+  </div>
+  <nav class="sub-tabs"><span class="ftab active">Notebook</span><span class="ftab">Watchlist</span><span class="ftab">Holdings</span><span class="ftab">Factor model</span><span class="ftab">Estimates</span><span class="ftab">Factor scores</span><span class="ftab">Missed opportunities</span><span class="ftab">Order modeling &amp; rebalance</span><span class="ftab">Portfolio analytics</span><span class="ftab">Model portfolios</span></nav>
+</section>
+<section class="mod">
+  <div class="mod-h"><span class="t">Document search &amp; analytics<span>full text, entities and AI extracted fields across notes, emails, models and reports</span></span><span class="r">Index updated 10:44 · 2,418 docs</span></div>
+  <div class="crit">
+    <div>
+      <span class="eyebrow">Search criteria</span>
+      <div class="q"><i class="i i-search faint"></i><span class="tm">supply chain</span><span class="op">OR</span><span class="tm">growth</span><span class="op">OR</span><span class="tm">ai</span><span class="op">OR</span><span class="tm">hyperscaler</span><span class="caret"></span><span class="grow"></span><span class="kbd">Enter</span><span class="faint" style="font-size:11px">search</span></div>
+      <div class="qhint"><span>Operators <b>AND OR NOT</b>, <b>"exact phrase"</b>, <b>NEAR/5</b>, <b>title:</b>, <b>tag:</b></span><span>Synonyms expanded <b>40</b></span><span class="ai-mark"><i class="i i-ai"></i>Semantic match on</span></div>
+    </div>
+    <div>
+      <span class="eyebrow">Securities / lists</span>
+      <div class="lists"><span class="select sm" style="width:96px">Match any<i class="i i-chev"></i></span><span class="tag on">US core equity portfolio<i class="i i-close"></i></span><span class="tag on">US value portfolio<i class="i i-close"></i></span><span class="tag">Watchlist: AI supply chain<i class="i i-close"></i></span><span class="faint" style="font-size:11px;margin-left:4px">+ Add list</span></div>
+    </div>
+  </div>
+  <div class="filters">
+    <span class="fchip on"><b>40</b> synonyms<i class="i i-chev"></i></span>
+    <span class="fchip on">Publishing teams: <b>Buyside EQ, Premium</b><i class="i i-chev"></i></span>
+    <span class="fchip">Owners<i class="i i-chev"></i></span><span class="fchip">Tags<i class="i i-chev"></i></span><span class="fchip">Communities<i class="i i-chev"></i></span><span class="fchip">Pages<i class="i i-chev"></i></span><span class="fchip">Industries<i class="i i-chev"></i></span><span class="fchip">Annotations<i class="i i-chev"></i></span><span class="fchip">Topics<i class="i i-chev"></i></span><span class="fchip on">Date: <b>Last 12 months</b><i class="i i-chev"></i></span><span class="fchip">Document type<i class="i i-chev"></i></span>
+    <span class="fchip" style="border-style:dashed">More filters »</span>
+    <span class="grow"></span><span class="faint" style="font-size:11px">Clear all</span>
+  </div>
+</section>
+<div class="main">
+  <section class="mod">
+    <div class="toolrow" style="height:28px">
+      <span class="seg"><span class="on">Documents <span class="faint" style="margin-left:4px">482</span></span><span>Trends</span><span>Entities</span></span>
+      <span class="vsep"></span>
+      <button class="btn glass sm"><i class="i i-plus i-sm"></i>Create note</button><button class="btn ghost sm">Templates<i class="i i-chev i-sm"></i></button>
+      <span class="check" style="margin-left:6px"><span class="cb"></span>Show details</span><span class="check"><span class="cb on"></span>Group duplicates</span>
+      <span class="grow"></span>
+      <span class="lbl">Sort</span><span class="select sm" style="width:110px">Relevance<i class="i i-chev"></i></span>
+      <span class="faint">1–40 of 482</span><button class="btn ghost sm icon"><i class="i i-chev-l i-sm"></i></button><button class="btn ghost sm icon"><i class="i i-chev-r i-sm"></i></button>
+    </div>
+    <div class="mod-b"><table class="tbl flush"><colgroup><col style="width:24px"><col><col style="width:84px"><col style="width:96px"><col style="width:92px"><col style="width:86px"><col style="width:82px"><col style="width:160px"><col style="width:30px"><col style="width:72px"></colgroup><thead><tr><th class="c"></th><th class="">Title</th><th class="">Security</th><th class="num">Matches</th><th class="">Type</th><th class="">Team</th><th class="">Author</th><th class="">Tags</th><th class="c">AI</th><th class="num">Updated</th></tr></thead><tbody><tr><td class="c"><i class="i i-doc i-sm faint"></i></td><td class="">Company model: Rocket Lab Corp</td><td class="tk">RKLB US</td><td class="num"><span class="mbar"><i style="width:14%"></i></span>3</td><td class=""><span class="dtype">Model</span></td><td class="dim">Premium</td><td class="dim">D. Park</td><td class=""><span class="tag xs">Thesis</span><span class="tag xs">Valuation</span></td><td class="c"></td><td class="num faint">1h ago</td></tr>
+<tr class="sel"><td class="c"><i class="i i-pin i-sm faint"></i></td><td class="">Rocket Lab Corp: Thesis note</td><td class="tk">RKLB US</td><td class="num"><span class="mbar"><i style="width:10%"></i></span>2</td><td class=""><span class="dtype">Note</span></td><td class="dim">Buyside EQ</td><td class="dim">A. Moreau</td><td class=""><span class="tag xs">AI capex</span><span class="tag xs">Supply chain</span></td><td class="c"></td><td class="num faint">2h ago</td></tr>
+<tr><td class="c"><i class="i i-doc i-sm faint"></i></td><td class="">RKLB new idea note</td><td class="tk">RKLB US</td><td class="num"><span class="mbar"><i style="width:29%"></i></span>6</td><td class=""><span class="dtype">Note</span></td><td class="dim">Credit</td><td class="dim">D. Park</td><td class=""><span class="tag xs">KPI</span></td><td class="c"></td><td class="num faint">3h ago</td></tr>
+<tr><td class="c"><i class="i i-doc i-sm faint"></i></td><td class="">Techtronic Industries new idea</td><td class="tk">669 HK</td><td class="num"><span class="mbar"><i style="width:48%"></i></span>10</td><td class=""><span class="dtype">Note</span></td><td class="dim">Buyside EQ</td><td class="dim">J. Tanaka</td><td class=""><span class="tag xs">Earnings</span><span class="tag xs">Valuation</span></td><td class="c"></td><td class="num faint">11/26/26</td></tr>
+<tr><td class="c"><i class="i i-doc i-sm faint"></i></td><td class="">Warner Bros Discovery Inc: Recommendation update</td><td class="tk">WBD US</td><td class="num"><span class="mbar"><i style="width:5%"></i></span>1</td><td class=""><span class="dtype">Rec update</span></td><td class="dim">Credit</td><td class="dim">S. Novak</td><td class=""><span class="tag xs">Valuation</span><span class="tag xs">KPI</span></td><td class="c"></td><td class="num faint">11/21/26</td></tr>
+<tr><td class="c"><i class="i i-doc i-sm faint"></i></td><td class="">AbbVie Inc: Event driven</td><td class="tk">ABBV US</td><td class="num"><span class="mbar"><i style="width:5%"></i></span>1</td><td class=""><span class="dtype">Note</span></td><td class="dim">Buyside EQ</td><td class="dim">L. Okafor</td><td class=""><span class="tag xs">Thesis</span><span class="tag xs">Supply chain</span></td><td class="c"></td><td class="num faint">11/18/26</td></tr>
+<tr class="dimrow"><td class="c"><i class="i i-doc i-sm faint"></i></td><td class="faint">Sandisk Corp: Initiation</td><td class="tk">SNDK US</td><td class="num"><span class="mbar"><i style="width:14%"></i></span>3</td><td class=""><span class="dtype">Initiation</span></td><td class="dim">Buyside EQ</td><td class="dim">R. Silva</td><td class=""><span class="tag xs">Supply chain</span><span class="tag xs">Valuation</span></td><td class="c"></td><td class="num faint">11/15/26</td></tr>
+<tr><td class="c"><i class="i i-doc i-sm faint"></i></td><td class="">Company model: Shopify Inc - A</td><td class="tk">SHOP US</td><td class="num"><span class="mbar"><i style="width:38%"></i></span>8</td><td class=""><span class="dtype">Model</span></td><td class="dim">Buyside EQ</td><td class="dim">D. Park</td><td class=""><span class="tag xs">Growth</span><span class="tag xs">KPI</span></td><td class="c"></td><td class="num faint">11/13/26</td></tr>
+<tr><td class="c"><i class="i i-doc i-sm faint"></i></td><td class="">Company model: Werner Enterprises</td><td class="tk">WERN US</td><td class="num"><span class="mbar"><i style="width:29%"></i></span>6</td><td class=""><span class="dtype">Model</span></td><td class="dim">Buyside EQ</td><td class="dim">J. Tanaka</td><td class=""><span class="tag xs">Valuation</span></td><td class="c"></td><td class="num faint">11/09/26</td></tr>
+<tr><td class="c"><i class="i i-doc i-sm faint"></i></td><td class="">TKR - Q1 26 recommendation update</td><td class="tk">TKR US</td><td class="num"><span class="mbar"><i style="width:71%"></i></span>15</td><td class=""><span class="dtype">Rec update</span></td><td class="dim">Premium</td><td class="dim">A. Moreau</td><td class=""><span class="tag xs">Supply chain</span><span class="tag xs">KPI</span></td><td class="c"></td><td class="num faint">11/06/26</td></tr>
+<tr><td class="c"><i class="i i-pin i-sm faint"></i></td><td class="">PRMB - Q1 26 recommendation update</td><td class="tk">PRMB US</td><td class="num"><span class="mbar"><i style="width:29%"></i></span>6</td><td class=""><span class="dtype">Rec update</span></td><td class="dim">Buyside EQ</td><td class="dim">D. Park</td><td class=""><span class="tag xs">Supply chain</span><span class="tag xs">Valuation</span></td><td class="c"></td><td class="num faint">11/02/26</td></tr>
+<tr><td class="c"><i class="i i-doc i-sm faint"></i></td><td class="">RYN - Q2 26 recommendation update</td><td class="tk">RYN US</td><td class="num"><span class="mbar"><i style="width:29%"></i></span>6</td><td class=""><span class="dtype">Rec update</span></td><td class="dim">Premium</td><td class="dim">M. Chen</td><td class=""><span class="tag xs">AI capex</span><span class="tag xs">Thesis</span></td><td class="c"></td><td class="num faint">10/30/26</td></tr>
+<tr><td class="c"><i class="i i-doc i-sm faint"></i></td><td class="">BC - Q1 26 recommendation update</td><td class="tk">BC US</td><td class="num"><span class="mbar"><i style="width:57%"></i></span>12</td><td class=""><span class="dtype">Rec update</span></td><td class="dim">Buyside EQ</td><td class="dim">R. Silva</td><td class=""><span class="tag xs">Growth</span><span class="tag xs">Valuation</span></td><td class="c"></td><td class="num faint">10/27/26</td></tr>
+<tr><td class="c"><i class="i i-doc i-sm faint"></i></td><td class="">Ulta Beauty Inc: Earnings, recommendation update</td><td class="tk">ULTA US</td><td class="num"><span class="mbar"><i style="width:5%"></i></span>1</td><td class=""><span class="dtype">Earnings</span></td><td class="dim">Credit</td><td class="dim">J. Tanaka</td><td class=""><span class="tag xs">Growth</span><span class="tag xs">Earnings</span></td><td class="c"></td><td class="num faint">10/22/26</td></tr>
+<tr><td class="c"><i class="i i-doc i-sm faint"></i></td><td class="">Microsoft price update (meeting notes)</td><td class="tk">MSFT US</td><td class="num"><span class="mbar"><i style="width:10%"></i></span>2</td><td class=""><span class="dtype">Meeting</span></td><td class="dim">Buyside EQ</td><td class="dim">R. Silva</td><td class=""><span class="tag xs">Growth</span><span class="tag xs">AI capex</span></td><td class="c"></td><td class="num faint">10/20/26</td></tr>
+<tr class="dimrow"><td class="c"><i class="i i-doc i-sm faint"></i></td><td class="faint">Company model: Delta Air Lines Inc Buy (ACTIVE - 06/10/2026)</td><td class="tk">DAL US</td><td class="num"><span class="mbar"><i style="width:5%"></i></span>1</td><td class=""><span class="dtype">Model</span></td><td class="dim">Credit</td><td class="dim">A. Moreau</td><td class=""><span class="tag xs">KPI</span><span class="tag xs">Earnings</span></td><td class="c"></td><td class="num faint">10/16/26</td></tr>
+<tr><td class="c"><i class="i i-doc i-sm faint"></i></td><td class="">Company model: Delta Air Lines Inc Buy (ACTIVE - 06/10/2026)</td><td class="tk">DAL US</td><td class="num"><span class="mbar"><i style="width:5%"></i></span>1</td><td class=""><span class="dtype">Model</span></td><td class="dim">Premium</td><td class="dim">D. Park</td><td class=""><span class="tag xs">AI capex</span><span class="tag xs">Earnings</span></td><td class="c"></td><td class="num faint">10/13/26</td></tr>
+<tr><td class="c"><i class="i i-doc i-sm faint"></i></td><td class="">Ulta Beauty Inc: Earnings</td><td class="tk">ULTA US</td><td class="num"><span class="mbar"><i style="width:5%"></i></span>1</td><td class=""><span class="dtype">Earnings</span></td><td class="dim">Buyside EQ</td><td class="dim">S. Novak</td><td class=""><span class="tag xs">AI capex</span><span class="tag xs">Supply chain</span></td><td class="c"></td><td class="num faint">10/10/26</td></tr>
+<tr><td class="c"><i class="i i-doc i-sm faint"></i></td><td class="">Company model: Ulta Beauty Inc</td><td class="tk">ULTA US</td><td class="num"><span class="mbar"><i style="width:14%"></i></span>3</td><td class=""><span class="dtype">Model</span></td><td class="dim">Credit</td><td class="dim">A. Moreau</td><td class=""><span class="tag xs">AI capex</span><span class="tag xs">Growth</span></td><td class="c"></td><td class="num faint">10/06/26</td></tr>
+<tr><td class="c"><i class="i i-pin i-sm faint"></i></td><td class="">CAVA Group - Q1 2026 post-earnings deep dive</td><td class="tk">CAVA US</td><td class="num"><span class="mbar"><i style="width:48%"></i></span>10</td><td class=""><span class="dtype">Deep dive</span></td><td class="dim">Credit</td><td class="dim">M. Chen</td><td class=""><span class="tag xs">Earnings</span><span class="tag xs">Supply chain</span></td><td class="c"></td><td class="num faint">10/03/26</td></tr>
+<tr><td class="c"><i class="i i-doc i-sm faint"></i></td><td class="">Hyperscaler capex tracker: Q3 channel checks</td><td class="tk">MSFT US</td><td class="num"><span class="mbar"><i style="width:100%"></i></span>21</td><td class=""><span class="dtype">Report</span></td><td class="dim">Buyside EQ</td><td class="dim">M. Chen</td><td class=""><span class="tag xs">Earnings</span><span class="tag xs">Valuation</span></td><td class="c"></td><td class="num faint">10/01/26</td></tr>
+<tr><td class="c"><i class="i i-doc i-sm faint"></i></td><td class="">Email: supplier lead times for HBM, broker call recap</td><td class="tk">SKHY US</td><td class="num"><span class="mbar"><i style="width:33%"></i></span>7</td><td class=""><span class="dtype">Email</span></td><td class="dim">Buyside EQ</td><td class="dim">J. Tanaka</td><td class=""><span class="tag xs">Supply chain</span><span class="tag xs">Valuation</span></td><td class="c"><span class="ai-mark"><i class="i i-ai"></i></span></td><td class="num faint">09/27/26</td></tr>
+<tr><td class="c"><i class="i i-doc i-sm faint"></i></td><td class="">NVIDIA Corp: KPI update, data center mix</td><td class="tk">NVDA US</td><td class="num"><span class="mbar"><i style="width:67%"></i></span>14</td><td class=""><span class="dtype">KPI update</span></td><td class="dim">Premium</td><td class="dim">D. Park</td><td class=""><span class="tag xs">Earnings</span><span class="tag xs">Thesis</span></td><td class="c"></td><td class="num faint">09/24/26</td></tr>
+<tr><td class="c"><i class="i i-doc i-sm faint"></i></td><td class="">Taiwan Semiconductor: CoWoS capacity and AI demand</td><td class="tk">2330 TT</td><td class="num"><span class="mbar"><i style="width:52%"></i></span>11</td><td class=""><span class="dtype">Note</span></td><td class="dim">Credit</td><td class="dim">A. Moreau</td><td class=""><span class="tag xs">Growth</span><span class="tag xs">KPI</span></td><td class="c"></td><td class="num faint">09/19/26</td></tr>
+<tr><td class="c"><i class="i i-doc i-sm faint"></i></td><td class="">Expert call: power equipment supply chain for data centers</td><td class="tk">ETN US</td><td class="num"><span class="mbar"><i style="width:43%"></i></span>9</td><td class=""><span class="dtype">Expert call</span></td><td class="dim">Buyside EQ</td><td class="dim">M. Chen</td><td class=""><span class="tag xs">Growth</span><span class="tag xs">Valuation</span></td><td class="c"></td><td class="num faint">09/18/26</td></tr>
+<tr><td class="c"><i class="i i-doc i-sm faint"></i></td><td class="">Meta Platforms Inc: capex guide raise, thesis check</td><td class="tk">META US</td><td class="num"><span class="mbar"><i style="width:38%"></i></span>8</td><td class=""><span class="dtype">Rec update</span></td><td class="dim">Premium</td><td class="dim">R. Silva</td><td class=""><span class="tag xs">Valuation</span><span class="tag xs">Thesis</span></td><td class="c"></td><td class="num faint">09/14/26</td></tr>
+<tr><td class="c"><i class="i i-doc i-sm faint"></i></td><td class="">Weekly pipeline report (draft, AI generated)</td><td class="tk">–</td><td class="num"><span class="mbar"><i style="width:24%"></i></span>5</td><td class=""><span class="dtype">Report</span></td><td class="dim">Buyside EQ</td><td class="dim">L. Okafor</td><td class=""><span class="tag xs">Supply chain</span><span class="tag xs">AI capex</span></td><td class="c"><span class="ai-mark"><i class="i i-ai"></i></span></td><td class="num faint">09/10/26</td></tr>
+<tr><td class="c"><i class="i i-doc i-sm faint"></i></td><td class="">Vertiv Holdings: initiation, thermal management</td><td class="tk">VRT US</td><td class="num"><span class="mbar"><i style="width:57%"></i></span>12</td><td class=""><span class="dtype">Initiation</span></td><td class="dim">Credit</td><td class="dim">J. Tanaka</td><td class=""><span class="tag xs">Earnings</span><span class="tag xs">AI capex</span></td><td class="c"></td><td class="num faint">09/07/26</td></tr>
+<tr><td class="c"><i class="i i-pin i-sm faint"></i></td><td class="">Samsung Electronics: memory cycle, growth scenarios</td><td class="tk">005930 KS</td><td class="num"><span class="mbar"><i style="width:29%"></i></span>6</td><td class=""><span class="dtype">Model</span></td><td class="dim">Buyside EQ</td><td class="dim">J. Tanaka</td><td class=""><span class="tag xs">Supply chain</span><span class="tag xs">Growth</span></td><td class="c"></td><td class="num faint">09/03/26</td></tr>
+<tr><td class="c"><i class="i i-doc i-sm faint"></i></td><td class="">Amazon.com Inc: AWS growth reacceleration notes</td><td class="tk">AMZN US</td><td class="num"><span class="mbar"><i style="width:43%"></i></span>9</td><td class=""><span class="dtype">Meeting</span></td><td class="dim">Credit</td><td class="dim">J. Tanaka</td><td class=""><span class="tag xs">Valuation</span><span class="tag xs">KPI</span></td><td class="c"></td><td class="num faint">08/31/26</td></tr>
+<tr><td class="c"><i class="i i-doc i-sm faint"></i></td><td class="">Broadcom Inc: custom accelerator pipeline</td><td class="tk">AVGO US</td><td class="num"><span class="mbar"><i style="width:62%"></i></span>13</td><td class=""><span class="dtype">Note</span></td><td class="dim">Credit</td><td class="dim">D. Park</td><td class=""><span class="tag xs">Thesis</span><span class="tag xs">AI capex</span></td><td class="c"></td><td class="num faint">08/29/26</td></tr>
+<tr><td class="c"><i class="i i-doc i-sm faint"></i></td><td class="">Kraken Robotics: defense sonar contract supply chain</td><td class="tk">KRKNF US</td><td class="num"><span class="mbar"><i style="width:19%"></i></span>4</td><td class=""><span class="dtype">Note</span></td><td class="dim">Credit</td><td class="dim">A. Moreau</td><td class=""><span class="tag xs">Growth</span><span class="tag xs">Supply chain</span></td><td class="c"></td><td class="num faint">08/25/26</td></tr>
+<tr><td class="c"><i class="i i-doc i-sm faint"></i></td><td class="">Carrier Global: data center cooling growth</td><td class="tk">CARR US</td><td class="num"><span class="mbar"><i style="width:24%"></i></span>5</td><td class=""><span class="dtype">Rec update</span></td><td class="dim">Credit</td><td class="dim">D. Park</td><td class=""><span class="tag xs">KPI</span><span class="tag xs">Supply chain</span></td><td class="c"></td><td class="num faint">08/20/26</td></tr>
+<tr><td class="c"><i class="i i-doc i-sm faint"></i></td><td class="">Oracle Corp: OCI backlog and hyperscaler contracts</td><td class="tk">ORCL US</td><td class="num"><span class="mbar"><i style="width:48%"></i></span>10</td><td class=""><span class="dtype">Earnings</span></td><td class="dim">Buyside EQ</td><td class="dim">A. Moreau</td><td class=""><span class="tag xs">Valuation</span><span class="tag xs">Supply chain</span></td><td class="c"></td><td class="num faint">08/17/26</td></tr>
+<tr><td class="c"><i class="i i-doc i-sm faint"></i></td><td class="">Email: freight and supply chain normalization, IR follow-up</td><td class="tk">DAL US</td><td class="num"><span class="mbar"><i style="width:14%"></i></span>3</td><td class=""><span class="dtype">Email</span></td><td class="dim">Premium</td><td class="dim">D. Park</td><td class=""><span class="tag xs">Earnings</span><span class="tag xs">Supply chain</span></td><td class="c"><span class="ai-mark"><i class="i i-ai"></i></span></td><td class="num faint">08/15/26</td></tr>
+<tr><td class="c"><i class="i i-doc i-sm faint"></i></td><td class="">Intel Corp: foundry growth, contradicting evidence</td><td class="tk">INTC US</td><td class="num"><span class="mbar"><i style="width:29%"></i></span>6</td><td class=""><span class="dtype">Note</span></td><td class="dim">Buyside EQ</td><td class="dim">S. Novak</td><td class=""><span class="tag xs">Thesis</span></td><td class="c"></td><td class="num faint">08/11/26</td></tr>
+<tr><td class="c"><i class="i i-doc i-sm faint"></i></td><td class="">Walmart Inc: supply chain automation ROI</td><td class="tk">WMT US</td><td class="num"><span class="mbar"><i style="width:19%"></i></span>4</td><td class=""><span class="dtype">Deep dive</span></td><td class="dim">Premium</td><td class="dim">R. Silva</td><td class=""><span class="tag xs">Thesis</span></td><td class="c"></td><td class="num faint">08/07/26</td></tr>
+<tr><td class="c"><i class="i i-pin i-sm faint"></i></td><td class="">Micron Technology: AI memory growth model</td><td class="tk">MU US</td><td class="num"><span class="mbar"><i style="width:38%"></i></span>8</td><td class=""><span class="dtype">Model</span></td><td class="dim">Buyside EQ</td><td class="dim">S. Novak</td><td class=""><span class="tag xs">Valuation</span><span class="tag xs">KPI</span></td><td class="c"></td><td class="num faint">08/06/26</td></tr>
+<tr><td class="c"><i class="i i-doc i-sm faint"></i></td><td class="">Arista Networks: AI back-end networking</td><td class="tk">ANET US</td><td class="num"><span class="mbar"><i style="width:33%"></i></span>7</td><td class=""><span class="dtype">Note</span></td><td class="dim">Buyside EQ</td><td class="dim">L. Okafor</td><td class=""><span class="tag xs">KPI</span><span class="tag xs">Supply chain</span></td><td class="c"></td><td class="num faint">08/01/26</td></tr>
+<tr><td class="c"><i class="i i-doc i-sm faint"></i></td><td class="">Constellation Energy: hyperscaler PPA economics</td><td class="tk">CEG US</td><td class="num"><span class="mbar"><i style="width:43%"></i></span>9</td><td class=""><span class="dtype">Report</span></td><td class="dim">Credit</td><td class="dim">R. Silva</td><td class=""><span class="tag xs">Supply chain</span><span class="tag xs">AI capex</span></td><td class="c"></td><td class="num faint">07/30/26</td></tr></tbody></table><div class="fake-scroll" style="top:22px;height:180px"></div></div>
+  </section>
+  <section class="mod">
+    <div class="mod-h"><span class="t">Preview</span><span class="r"><button class="btn ghost sm">Open</button><button class="btn ghost sm"><i class="i i-pen i-sm"></i>Edit</button><button class="btn ghost sm"><i class="i i-detach i-sm"></i></button></span></div>
+    <div class="prev-h">
+      <h2>Rocket Lab Corp: Thesis note</h2>
+      <div class="prev-meta"><span><span class="chip">EQ</span> <b>RKLB US</b></span><span>Author <b>A. Moreau</b></span><span>Team <b>Buyside EQ</b></span><span>Updated <b>2h ago</b></span><span>Version <b>v12</b></span><span>Stage <b style="color:var(--series-3)">Invested</b></span></div>
+    </div>
+    <div class="aisum"><span class="ai-mark"><i class="i i-ai"></i>AI summary</span>
+      <ul><li>Thesis rests on launch cadence and the Neutron ramp; <b>supply chain</b> risk sits in carbon composite tanks.</li><li>Space systems backlog up 38% YoY; management guides 25–30% revenue <b>growth</b>.</li><li>Constellation demand from <b>hyperscaler</b> connectivity programs is an upside option.</li></ul>
+      <div class="src">From 3 sources: thesis note v12, Q3 call notes, broker email 11/28 · confidence high</div></div>
+    <div class="snip"><span class="loc">p. 2 · Key risks</span>…second-source qualification for composite tanks remains the main <mark>supply chain</mark> constraint for the Neutron ramp, with lead times near 26 weeks…</div>
+    <div class="snip"><span class="loc">p. 3 · Model drivers</span>…we model 27% revenue <mark>growth</mark> in 2027 on 22 Electron launches and first Neutron revenue in Q3…</div>
+    <div class="snip"><span class="loc">p. 4 · Upside</span>…direct-to-device demand linked to <mark>hyperscaler</mark> and <mark>AI</mark> edge connectivity could add a third leg to the story…</div>
+    <div class="prev-grid">
+      <dl class="kv"><dt>Recommendation</dt><dd>Buy</dd><dt>Base PT</dt><dd>90.00</dd><dt>Exp. return</dt><dd class="up">+40.4%</dd><dt>Conviction</dt><dd>2 / 5</dd></dl>
+      <dl class="kv"><dt>KPIs extracted</dt><dd>4</dd><dt>Linked docs</dt><dd>7</dd><dt>Comments</dt><dd>3</dd><dt>Readers (30d)</dt><dd>11</dd></dl>
+    </div>
+    <div class="mod-h" style="border-top:1px solid var(--line);margin-top:4px"><span class="t">Term trends<span>mentions per month, matching documents</span></span><span class="r">12M<i class="i i-chev"></i></span></div>
+    <div class="legend-row" style="padding-top:6px"><span><span class="sw" style="border-color:var(--series-1)"></span>hyperscaler</span><span><span class="sw" style="border-color:var(--series-3)"></span>supply chain</span><span><span class="sw" style="border-color:var(--series-4)"></span>ai</span></div>
+    <div class="mod-b" style="margin:4px 8px 0"><svg class="svgc" width="520" height="150"><defs><linearGradient id="tf" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="var(--accent)" stop-opacity=".22"/><stop offset="1" stop-color="var(--accent)" stop-opacity="0"/></linearGradient></defs><line class="gl" x1="4" x2="488" y1="128.5" y2="128.5"/><text x="494" y="131">0</text><line class="gl" x1="4" x2="488" y1="98.5" y2="98.5"/><text x="494" y="101">20</text><line class="gl" x1="4" x2="488" y1="68.5" y2="68.5"/><text x="494" y="71">40</text><line class="gl" x1="4" x2="488" y1="38.5" y2="38.5"/><text x="494" y="41">60</text><line class="gl" x1="4" x2="488" y1="8.5" y2="8.5"/><text x="494" y="11">80</text><text x="4" y="144" text-anchor="start">Jan</text><text x="48" y="144" text-anchor="middle">Feb</text><text x="92" y="144" text-anchor="middle">Mar</text><text x="136" y="144" text-anchor="middle">Apr</text><text x="180" y="144" text-anchor="middle">May</text><text x="224" y="144" text-anchor="middle">Jun</text><text x="268" y="144" text-anchor="middle">Jul</text><text x="312" y="144" text-anchor="middle">Aug</text><text x="356" y="144" text-anchor="middle">Sep</text><text x="400" y="144" text-anchor="middle">Oct</text><text x="444" y="144" text-anchor="middle">Nov</text><text x="488" y="144" text-anchor="end">Dec</text><path d="M4.0 95.9L48.0 94.2L92.0 80.0L136.0 76.3L180.0 74.4L224.0 59.6L268.0 52.6L312.0 47.5L356.0 49.9L400.0 42.1L444.0 27.1L488.0 24.7L488 128L4 128Z" fill="url(#tf)" /><path d="M4.0 95.9L48.0 94.2L92.0 80.0L136.0 76.3L180.0 74.4L224.0 59.6L268.0 52.6L312.0 47.5L356.0 49.9L400.0 42.1L444.0 27.1L488.0 24.7" fill="none" stroke="var(--series-1)" stroke-width="1.2"/><path d="M4.0 78.5L48.0 72.5L92.0 71.6L136.0 73.5L180.0 73.6L224.0 76.9L268.0 78.0L312.0 81.6L356.0 81.0L400.0 91.3L444.0 89.0L488.0 87.1" fill="none" stroke="var(--series-3)" stroke-width="1.2"/><path d="M4.0 111.8L48.0 108.1L92.0 105.0L136.0 103.9L180.0 93.7L224.0 93.3L268.0 90.7L312.0 86.5L356.0 86.3L400.0 83.7L444.0 77.6L488.0 77.5" fill="none" stroke="var(--series-4)" stroke-width="1.2"/></svg></div>
+  </section>
+</div>
+</main>
+<footer class="statusbar">
+  <span class="seg-i">Function <b>RMS · DOCS</b></span>
+  <span class="seg-i">Layout <b>maximized</b></span>
+  <span class="seg-i"><span class="dot live"></span>DataHub <b>1,284</b> ticks/s</span>
+  <span class="seg-i">Query <b>482</b> hits in <b>38 ms</b></span>
+  <span class="seg-i">Research store <b>2,418</b> docs indexed</span>
+  <span class="seg-i">Mem <b>611 MB</b></span>
+  <span class="sp"></span>
+  <span class="seg-i err">No errors</span>
+  <span style="width:96px"></span>
+</footer>
+<div class="demo-tag">Demo data</div>
+</div>
+</body>
+</html>

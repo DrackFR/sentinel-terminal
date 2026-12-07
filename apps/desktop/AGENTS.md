@@ -1,6 +1,6 @@
 # `apps/desktop` — Subsystem Rules
 
-Inherits `/AGENTS.md`. This application owns the **Tauri 2** desktop shell, WebView UI, **Obsidian & Brushed Silver** design system, keyboard command bar, and high-density financial visualizations.
+Inherits `/AGENTS.md`. This application owns the **Tauri 2** desktop shell, WebView UI, **UI 2.0** design system (custom titlebar, workspace tabs, Launchpad, shared UI kit), keyboard command bar, and high-density financial visualizations.
 
 ## 1. Layer Isolation & IPC (Rules S1, S2, S3, S4)
 
@@ -10,20 +10,40 @@ Inherits `/AGENTS.md`. This application owns the **Tauri 2** desktop shell, WebV
 - **Binary analytical streams:** Datasets exceeding **1,000 rows** MUST arrive via **Apache Arrow IPC**, never JSON.
 - **Zero `console.log`:** Use structured telemetry; never log credentials (Rule S5).
 
-## 2. Design System: "Obsidian & Brushed Silver"
+## 2. Design System: "UI 2.0" (terafab-inspired, terminal density)
 
-No hardcoded hex colors in components—consume centralized CSS/theme tokens exclusively. Remove diffuse shadows, decorative gradients, wasted margins, and non-functional saturated colors:
+Source of truth: `docs/design/ui-2.0/DESIGN.md` and `docs/design/ui-2.0/tokens.css`. The app copy `apps/desktop/src/styles/tokens.css` is parity-tested against it (SPEC-0020). This section supersedes "Obsidian & Brushed Silver" (2026-12-07). No raw color literals (`#hex`, `rgb()`, `hsl()`) outside `tokens.css`: components consume CSS custom properties only, and canvas code reads them via the UI kit's `readToken`.
 
-- **Surfaces (Obsidian):** `#000000` (root canvas), `#07080A` (panel bg), `#0E1116` (widget header / row hover), `#161B22` (elevated panel / Command Palette).
-- **Hairlines (1px):** `#1F242D` (default panel border), `#384152` (focused panel border), `#C0C8D2` (active tab/focus indicator).
-- **Brushed Silver Text:** `#E6EAF0` (primary / critical values), `#9AA4B2` (secondary labels/headers), `#5C6675` (metadata & chart gridlines).
-- **Strict Functional Semantics:** `#18C97E` (up/buy/bid), `#F2484B` (down/sell/ask), `#F5A524` (warning, delayed `*`, human checkpoint), `#4CC9F0` (AI cockpit & verified citations).
-- **Typography:** Compact geometric sans-serif (11–12px) for labels; monospace (11–13px, `line-height: 1.25`) with **`font-variant-numeric: tabular-nums`** for all numbers, tickers, and commands.
+- **Ground & surfaces:** `--bg` `#000000` (canvas, chart background), `--surface` `#0a0a0b` (panel body, menus, palette), `--surface-2` `#111113` (panel header, toolbar, table header, row hover), `--surface-3` `#18181b` (pressed/selected, focused input). Quiet fills: `--glass`, `--glass-hover`, `--glass-strong`.
+- **Hairlines (always 1px):** `--line` (12% white: default divider, panel border), `--line-soft` (7%: table rows, chart grid), `--line-strong` (22%: focused panel border, hover).
+- **Text ladder:** `--text-strong` `#ffffff` (headline figures, active tab), `--text` `#ededee` (values), `--text-muted` (62%: labels, dimmed continuation), `--text-faint` (40%: metadata, axis labels), `--text-ghost` (24%: placeholders, disabled).
+- **One accent:** `--accent` `#78aaff` marks focus, selection, links, live state and AI provenance (`--ai` = `--accent`), with `--accent-dim` (selection fill), `--accent-line` (focus ring, active underline) and `--glow` (the only shadow in the system: the 5px halo on a live/focus dot). There is no second accent in chrome.
+- **Market semantics (muted, data only, never chrome):** `--up` `#4cc38a`, `--down` `#e5484d` and their `-fill` / `-fill-strong` variants; `--warn` `#d6a64a` (STALE, delayed `*`, human checkpoint); the 7-step heat ramp `--heat-n3..p3`; the series palette `--series-1..8` (accent first); link groups `--link-a..d`.
+- **Typography:** fonts are self-hosted from `@fontsource-variable` packages (SIL OFL 1.1). There is no CDN and **no monospace font anywhere**.
+  - **Inter Tight 300** with negative tracking for display figures (panel hero stat 28px, section figures 18px).
+  - **Inter 400/500** for all UI and data, with tabular figures (`font-variant-numeric: tabular-nums`). Tickers and commands are Inter 500.
+  - **Unbounded** only in tiny code chips (`EQ`, `DES`, asset-class tags).
+  - Sizes come from the `--fs-*` tokens only.
+- **Density:** data 12px on 20px rows; labels 11px uppercase, +0.06em, at 62% or 40%; margins of 6–12px inside panels. Fixed chrome heights: titlebar 32px, launchpad toolbar 28px, panel header 26px, function-tab row 22px, status bar 20px. A screen holds as much information as a professional terminal.
+- **Shape & motion:**
+  - Radius is `--radius` (2px) everywhere, or `--radius-md` (4px) for media frames.
+  - No shadows except `--glow`.
+  - No gradients, except the soft RRG quadrant fills and chart area fills that fade to transparent (canvas only).
+  - Fades run 120–240ms on `--ease`. Nothing bounces or moves more than 4px.
+- **Tables (open lists):** no zebra striping and no cell borders. Rows sit on `--line-soft` hairlines; headers are 11px uppercase at 40%; numbers are right-aligned. Hover goes to `--surface-2`; selection to `--accent-dim` with a 1px accent left rule.
+- **Inputs & controls:** hairline box on `--surface`, 62% text. On focus the border becomes `--accent-line` and the value turns white. A checked checkbox is an accent fill with a black tick.
+- **Statements:** empty states and section intros are a white lead phrase followed by a dimmed continuation.
+- **Shared UI kit:** widgets compose `apps/desktop/src/ui/**` (owned by SPEC-0020) and get the panel chrome through its Panel Host API. They NEVER re-implement chrome: panel header, tabs, menus, tables, tooltips.
+- **No third-party branding:** no third-party brand names, logos, wordmarks or copy anywhere, including UI text, demo data, file names and comments. Function mnemonics are Sentinel catalog codes. Demo data is deterministic (seeded) and labeled "Demo data".
 
 ## 3. Freshness Badges & Inline AI Provenance (Rule D5)
 
-- Every data widget header MUST display its source freshness badge: `A` (green, <1 min), `L` (silver, 1–20 min), `S` / `STALE` (amber, obsolete), `*` (delayed/EOD).
-- AI-presented numbers (`NASK` right-rail, `MATRIX`) MUST render clickable `#4CC9F0` provenance markers opening `CF`/`KPI_EXT` at the exact source page or showing the DuckDB SQL + `known_at` vintage. `MATRIX` promotions to `human_verified` require explicit human approval.
+- Every data widget header MUST display its source freshness badge, a code letter after a 5px dot:
+  - `A` (<1 min): `--accent` with the `--glow` dot;
+  - `L` (1–20 min): `--text-muted`;
+  - `S` / `STALE` (obsolete): `--warn`;
+  - `*` (delayed/EOD): `--warn`.
+- AI-presented numbers (`NASK` right-rail, `MATRIX`) MUST render clickable `--accent` (`--ai`) provenance markers. A marker opens `CF`/`KPI_EXT` at the exact source page, or shows the DuckDB SQL + `known_at` vintage. `MATRIX` promotions to `human_verified` require explicit human approval.
 
 ## 4. Specialized Rendering Engines & Performance Budgets
 
@@ -37,6 +57,19 @@ NEVER use standard HTML/DOM tables for streaming market data:
 
 ## 5. Command Bar & Keyboard Ergonomics
 
-- Grammar: `<SYMBOL> [EXCHANGE] [ASSET_CLASS] <COMMAND> [MODIFIER]`, `.CMD` (BQuant), `?` / `/` (AI Copilot).
-- Global shortcuts: `` ` `` / `§` / `Ctrl+K` (command bar), `Tab`/`Shift+Tab` (autocomplete/panel focus), `Enter`/`Esc`×2 (open/close), `Shift+Arrows`/`Alt+Arrows` (move/snap/resize), `Ctrl/Cmd+Z` (undo layout), `Ctrl+Alt+↑/↓` (top-bar scale), `F1` (contextual `HELP`).
-- Support flexible tiling + native Tauri pop-out windows with saved 16:9 and 32:9 profiles and ticker-group sync.
+- Grammar: `<SYMBOL> [EXCHANGE] [ASSET_CLASS] <COMMAND> [MODIFIER]`, `.CMD` (SQuant apps), `?` / `/` (AI Copilot).
+- Global shortcuts:
+  - **Command bar:** `` ` `` / `§` / `Ctrl+K` open the palette from the titlebar command line; `Shift+Enter` opens the command in a new tab.
+  - **Focus and close:** `Tab`/`Shift+Tab` autocomplete in the palette and cycle panel focus outside it; `Enter` opens; `Esc`×2 closes the focused panel.
+  - **Move and resize:** `Shift+Arrows`/`Alt+Arrows` move/snap/resize on the 8px grid.
+  - **Layout:** `Ctrl/Cmd+Z` / `Ctrl+Shift+Z` undo/redo the layout; `Ctrl+Shift+M` maximizes the panel; `Ctrl+Shift+L` locks the layout; `Ctrl+S` saves a screen.
+  - **Tabs and pages:** `Ctrl+T` / `Ctrl+W` / `Ctrl+Shift+T` new, close and reopen tabs; `Ctrl+Tab` cycles tabs; `F2` renames a tab; `Alt+PageUp/PageDown` changes page.
+  - **Zoom and help:** `Ctrl+Alt+↑/↓` steps the launchpad zoom; `F1` opens contextual `HELP`.
+- Workspaces are terminal-style **tabs**. Each tab holds a **Launchpad** of free-floating panels on an 8px snap grid, with:
+  - drag, 8-handle resize and maximize;
+  - dock/tile presets for 16:9 and 32:9;
+  - pages and saved screens;
+  - link groups A–D;
+  - layout undo/redo, where resolving identity never creates an undo entry;
+  - at most 12 panels per page.
+- Native Tauri pop-out windows are deferred to a later Spec.

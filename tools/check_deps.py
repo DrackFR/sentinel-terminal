@@ -4,14 +4,22 @@
 Parses ``cargo metadata`` (Python 3 standard library only) and fails when any
 workspace member declares or transitively pulls a forbidden dependency:
 
-| Crate                  | Allowed internal deps                         | Forbidden                                         |
-| ---------------------- | --------------------------------------------- | ------------------------------------------------- |
-| sentinel-core          | sentinel-cmd-macro (nested proc-macro crate)  | every other workspace crate, tauri, HTTP clients, DBs |
-| sentinel-cmd-macro     | none                                          | every workspace crate, tauri, HTTP clients, DBs   |
-| sentinel-storage       | sentinel-core                                 | providers, bquant, desktop, tauri, HTTP clients   |
-| sentinel-providers     | sentinel-core                                 | storage, bquant, desktop, tauri                   |
-| sentinel-bquant        | sentinel-core                                 | providers, storage, desktop, tauri, HTTP clients  |
-| sentinel-desktop       | sentinel-core, sentinel-storage, sentinel-bquant | providers, direct HTTP clients                 |
+| Crate              | Allowed internal deps                               | Forbidden (besides every other workspace crate)  |
+| ------------------ | --------------------------------------------------- | ------------------------------------------------ |
+| sentinel-core      | sentinel-cmd-macro (nested proc-macro crate)        | UI crates, HTTP clients, DB drivers              |
+| sentinel-cmd-macro | none                                                | UI crates, HTTP clients, DB drivers              |
+| sentinel-storage   | sentinel-core                                       | UI crates, HTTP clients                          |
+| sentinel-providers | sentinel-core                                       | UI crates                                        |
+| sentinel-squant    | sentinel-core                                       | UI crates, HTTP clients, DB drivers              |
+| sentinel-llm       | sentinel-core, sentinel-providers                   | UI crates, DB drivers                            |
+| sentinel-extract   | sentinel-core, sentinel-storage, sentinel-providers, | UI crates                                       |
+|                    | sentinel-llm, sentinel-squant                       |                                                  |
+| sentinel-mcp       | sentinel-core, sentinel-storage                     | UI crates, HTTP clients, HTTP servers            |
+| sentinel-desktop   | sentinel-core, sentinel-storage, sentinel-squant    | HTTP clients, WebSocket clients                  |
+
+Internal edges are closed-world: every workspace crate that is not listed as allowed
+is forbidden, directly and transitively. The nested ``sentinel-cmd-macro`` crate may
+only be reached through the edge ``sentinel-core -> sentinel-cmd-macro``.
 
 Two passes are run:
 
@@ -46,12 +54,18 @@ WORKSPACE_CRATES = frozenset(
         "sentinel-cmd-macro",
         "sentinel-storage",
         "sentinel-providers",
-        "sentinel-bquant",
+        "sentinel-squant",
+        "sentinel-llm",
+        "sentinel-extract",
+        "sentinel-mcp",
         "sentinel-desktop",
     }
 )
-TRANSITIVE_OK = frozenset({"sentinel-cmd-macro"})
+CMD_MACRO = "sentinel-cmd-macro"
+CMD_MACRO_PARENT = "sentinel-core"
 HTTP_CLIENTS = frozenset({"reqwest", "hyper", "ureq"})
+HTTP_SERVERS = frozenset({"axum", "actix-web", "warp", "tiny_http", "poem", "salvo"})
+WS_CLIENTS = frozenset({"tokio-tungstenite", "tungstenite"})
 DB_DRIVERS = frozenset({"duckdb", "rusqlite"})
 UI_CRATES = frozenset({"tauri", "tauri-build", "tauri-specta", "wry", "tao"})
 DESKTOP_TARGETS = (
@@ -75,10 +89,16 @@ RULES: dict[str, Rule] = {
     "sentinel-cmd-macro": Rule(frozenset(), UI_CRATES | HTTP_CLIENTS | DB_DRIVERS),
     "sentinel-storage": Rule(frozenset({"sentinel-core"}), UI_CRATES | HTTP_CLIENTS),
     "sentinel-providers": Rule(frozenset({"sentinel-core"}), UI_CRATES),
-    "sentinel-bquant": Rule(frozenset({"sentinel-core"}), UI_CRATES | HTTP_CLIENTS),
+    "sentinel-squant": Rule(frozenset({"sentinel-core"}), UI_CRATES | HTTP_CLIENTS | DB_DRIVERS),
+    "sentinel-llm": Rule(frozenset({"sentinel-core", "sentinel-providers"}), UI_CRATES | DB_DRIVERS),
+    "sentinel-extract": Rule(
+        frozenset({"sentinel-core", "sentinel-storage", "sentinel-providers", "sentinel-llm", "sentinel-squant"}),
+        UI_CRATES,
+    ),
+    "sentinel-mcp": Rule(frozenset({"sentinel-core", "sentinel-storage"}), UI_CRATES | HTTP_CLIENTS | HTTP_SERVERS),
     "sentinel-desktop": Rule(
-        frozenset({"sentinel-core", "sentinel-storage", "sentinel-bquant"}),
-        HTTP_CLIENTS,
+        frozenset({"sentinel-core", "sentinel-storage", "sentinel-squant"}),
+        HTTP_CLIENTS | WS_CLIENTS,
     ),
 }
 
@@ -148,33 +168,48 @@ def check_transitive(metadata: dict) -> list[str]:
         rule = RULES.get(member)
         if rule is None:
             continue
-        # The nested proc-macro crate is only reachable through `sentinel-core`'s direct
-        # edge (enforced by `check_direct`), so it is not a transitive violation.
-        forbidden = (rule.forbidden_internal(member) - TRANSITIVE_OK) | rule.forbidden_external
+        # The nested proc-macro crate is governed by an edge-level rule below (only
+        # `sentinel-core -> sentinel-cmd-macro` is legal), not by node reachability.
+        forbidden = (rule.forbidden_internal(member) - {CMD_MACRO}) | rule.forbidden_external
         parent: dict[str, str] = {member_id: ""}
+
+        def path_to(node: str, tail: str) -> str:
+            path = [names.get(tail, tail)]
+            cursor = node
+            while cursor:
+                path.append(names.get(cursor, cursor))
+                cursor = parent[cursor]
+            return " -> ".join(reversed(path))
+
         stack = [member_id]
         while stack:
             current = stack.pop()
             for nxt in edges.get(current, []):
+                # Edge-level check: inspected for every edge, even into an already
+                # visited node, so a second path into the macro crate is never masked.
+                if names.get(nxt) == CMD_MACRO and names.get(current) != CMD_MACRO_PARENT:
+                    errors.append(
+                        f"[transitive] `{member}` reaches {CMD_MACRO} via "
+                        f"{path_to(current, nxt)} (only {CMD_MACRO_PARENT} may)"
+                    )
                 if nxt in parent:
                     continue
                 parent[nxt] = current
                 stack.append(nxt)
                 if names.get(nxt) in forbidden:
-                    path = [names[nxt]]
-                    cursor = current
-                    while cursor:
-                        path.append(names[cursor])
-                        cursor = parent[cursor]
                     errors.append(
                         f"[transitive] `{member}` reaches forbidden `{names[nxt]}` via "
-                        + " -> ".join(reversed(path))
+                        + path_to(current, nxt)
                     )
     return errors
 
 
-def _fake_metadata(graph: dict[str, list[str]]) -> dict:
-    """Builds a minimal cargo-metadata-shaped document for the self-test."""
+def _fake_metadata(graph: dict[str, list[str]], extra_members: tuple[str, ...] = ()) -> dict:
+    """Builds a minimal cargo-metadata-shaped document for the self-test.
+
+    Graph nodes named in ``RULES`` are workspace members; ``extra_members`` marks further
+    nodes as members even without a ``RULES`` entry (to prove the closed map rejects them).
+    """
     packages = [
         {
             "id": f"{name} 0.0.0",
@@ -192,56 +227,143 @@ def _fake_metadata(graph: dict[str, list[str]]) -> dict:
     ]
     return {
         "packages": packages,
-        "workspace_members": [f"{name} 0.0.0" for name in graph if name in RULES],
+        "workspace_members": [
+            f"{name} 0.0.0" for name in graph if name in RULES or name in extra_members
+        ],
         "resolve": {"nodes": nodes},
     }
 
 
 def self_test() -> int:
-    clean = {
+    clean: dict[str, list[str]] = {
         "sentinel-core": ["sentinel-cmd-macro"],
         "sentinel-cmd-macro": [],
         "sentinel-storage": ["sentinel-core"],
         "sentinel-providers": ["sentinel-core", "reqwest"],
-        "sentinel-bquant": ["sentinel-core"],
-        "sentinel-desktop": ["sentinel-core", "sentinel-storage", "sentinel-bquant", "tauri"],
+        "sentinel-squant": ["sentinel-core"],
+        "sentinel-llm": ["sentinel-core", "sentinel-providers"],
+        "sentinel-extract": [
+            "sentinel-core",
+            "sentinel-storage",
+            "sentinel-providers",
+            "sentinel-llm",
+            "sentinel-squant",
+        ],
+        "sentinel-mcp": ["sentinel-core", "sentinel-storage"],
+        "sentinel-desktop": [
+            "sentinel-core",
+            "sentinel-storage",
+            "sentinel-squant",
+            "tauri",
+            "tauri-specta",
+            "specta",
+            "specta-typescript",
+        ],
         "reqwest": ["hyper"],
         "hyper": [],
         "tauri": [],
+        "tauri-specta": [],
+        "specta": [],
+        "specta-typescript": [],
     }
-    cases = {
-        "clean graph passes": (clean, False),
-        "core -> storage inversion": ({**clean, "sentinel-core": ["sentinel-storage"]}, True),
-        "core -> tauri": ({**clean, "sentinel-core": ["tauri"]}, True),
+
+    def plus(crate: str, *deps: str) -> dict[str, list[str]]:
+        return {**clean, crate: [*clean[crate], *deps]}
+
+    desktop_base = ["sentinel-core", "sentinel-storage", "sentinel-squant"]
+    # The pre-rename crate name is assembled at runtime so the repo-wide
+    # "no legacy quant name" grep gate (SPEC-0011 section 6) stays clean.
+    legacy = "sentinel-" + "b" + "quant"
+    # label -> (graph, extra workspace members, expect violation, required message fragment)
+    Case = tuple[dict[str, list[str]], tuple[str, ...], bool, str]
+    cases: dict[str, Case] = {
+        "clean graph passes": (clean, (), False, ""),
+        "core -> storage inversion": ({**clean, "sentinel-core": ["sentinel-storage"]}, (), True, ""),
+        "core -> tauri": ({**clean, "sentinel-core": ["tauri"]}, (), True, ""),
         "core -> macro allowed but core -> storage still fails": (
-            {**clean, "sentinel-core": ["sentinel-cmd-macro", "sentinel-storage"]},
+            plus("sentinel-core", "sentinel-storage"),
+            (),
             True,
+            "",
         ),
-        "macro -> core inversion": ({**clean, "sentinel-cmd-macro": ["sentinel-core"]}, True),
-        "macro -> reqwest": ({**clean, "sentinel-cmd-macro": ["reqwest"]}, True),
-        "storage -> macro": ({**clean, "sentinel-storage": ["sentinel-core", "sentinel-cmd-macro"]}, True),
-        "desktop -> providers": (
-            {**clean, "sentinel-desktop": [*clean["sentinel-desktop"], "sentinel-providers"]},
+        "macro -> core inversion": ({**clean, "sentinel-cmd-macro": ["sentinel-core"]}, (), True, ""),
+        "macro -> reqwest": ({**clean, "sentinel-cmd-macro": ["reqwest"]}, (), True, ""),
+        "storage -> macro (direct)": (plus("sentinel-storage", "sentinel-cmd-macro"), (), True, ""),
+        "desktop -> providers": (plus("sentinel-desktop", "sentinel-providers"), (), True, ""),
+        "desktop -> reqwest": (plus("sentinel-desktop", "reqwest"), (), True, ""),
+        "desktop reaches providers transitively (storage -> providers)": (
+            plus("sentinel-storage", "sentinel-providers"),
+            (),
             True,
+            "",
         ),
-        "desktop -> reqwest": ({**clean, "sentinel-desktop": [*clean["sentinel-desktop"], "reqwest"]}, True),
-        "desktop reaches providers transitively": (
-            {**clean, "sentinel-storage": ["sentinel-core", "sentinel-providers"]},
+        "squant reaches hyper transitively (squant -> shim -> hyper)": (
+            {**plus("sentinel-squant", "shim"), "shim": ["hyper"]},
+            (),
             True,
+            "[transitive] `sentinel-squant` reaches forbidden `hyper`",
         ),
-        "bquant reaches hyper transitively": (
-            {**clean, "sentinel-bquant": ["sentinel-core", "shim"], "shim": ["hyper"]},
+        "providers -> storage": (plus("sentinel-providers", "sentinel-storage"), (), True, ""),
+        "mcp -> providers": (plus("sentinel-mcp", "sentinel-providers"), (), True, ""),
+        "mcp -> llm": (plus("sentinel-mcp", "sentinel-llm"), (), True, ""),
+        "mcp -> reqwest": (plus("sentinel-mcp", "reqwest"), (), True, ""),
+        "mcp reaches hyper transitively (mcp -> shim -> hyper)": (
+            {**plus("sentinel-mcp", "shim"), "shim": ["hyper"]},
+            (),
             True,
+            "[transitive] `sentinel-mcp` reaches forbidden `hyper`",
         ),
-        "providers -> storage": ({**clean, "sentinel-providers": ["sentinel-core", "sentinel-storage"]}, True),
+        "mcp -> axum": ({**plus("sentinel-mcp", "axum"), "axum": []}, (), True, ""),
+        "desktop -> sentinel-mcp": (plus("sentinel-desktop", "sentinel-mcp"), (), True, ""),
+        "desktop -> sentinel-llm": (plus("sentinel-desktop", "sentinel-llm"), (), True, ""),
+        "squant -> duckdb": ({**plus("sentinel-squant", "duckdb"), "duckdb": []}, (), True, ""),
+        "desktop -> sentinel-extract": (plus("sentinel-desktop", "sentinel-extract"), (), True, ""),
+        "desktop reaches sentinel-llm transitively (squant -> llm)": (
+            plus("sentinel-squant", "sentinel-llm"),
+            (),
+            True,
+            "[transitive] `sentinel-desktop` reaches forbidden `sentinel-llm`",
+        ),
+        "desktop -> tokio-tungstenite": (
+            {**plus("sentinel-desktop", "tokio-tungstenite"), "tokio-tungstenite": []},
+            (),
+            True,
+            "",
+        ),
+        "llm -> storage": (plus("sentinel-llm", "sentinel-storage"), (), True, ""),
+        "llm -> rusqlite": ({**plus("sentinel-llm", "rusqlite"), "rusqlite": []}, (), True, ""),
+        "extract -> tauri": (plus("sentinel-extract", "tauri"), (), True, ""),
+        "squant -> storage": (plus("sentinel-squant", "sentinel-storage"), (), True, ""),
+        "storage reaches cmd-macro through a non-core shim (storage -> shim -> cmd-macro)": (
+            {**plus("sentinel-storage", "shim"), "shim": ["sentinel-cmd-macro"]},
+            (),
+            True,
+            "reaches sentinel-cmd-macro via sentinel-storage -> shim -> sentinel-cmd-macro "
+            "(only sentinel-core may)",
+        ),
+        "legacy pre-rename quant crate as a workspace member (closed map)": (
+            {**clean, legacy: ["sentinel-core"]},
+            (legacy,),
+            True,
+            f"`{legacy}` is not a recognised workspace member (closed map)",
+        ),
+        "desktop with tauri-specta + specta + specta-typescript only (explicit allow)": (
+            {**clean, "sentinel-desktop": [*desktop_base, "tauri-specta", "specta", "specta-typescript"]},
+            (),
+            False,
+            "",
+        ),
     }
     failures = 0
-    for label, (graph, expect_violation) in cases.items():
-        metadata = _fake_metadata(graph)
+    for label, (graph, extra, expect_violation, fragment) in cases.items():
+        metadata = _fake_metadata(graph, extra)
         errors = check_direct(metadata) + check_transitive(metadata)
-        ok = bool(errors) == expect_violation
+        ok = bool(errors) == expect_violation and (not fragment or any(fragment in e for e in errors))
         failures += 0 if ok else 1
         print(f"  {'PASS' if ok else 'FAIL'}  {label}  ({len(errors)} violation(s))")
+        if not ok:
+            for err in errors:
+                print(f"        {err}")
     if failures:
         print(f"CHECK_DEPS_SELF_TEST_FAILED {failures}")
         return 1

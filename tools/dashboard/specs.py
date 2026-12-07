@@ -123,12 +123,23 @@ def _live_links(spec_id: str, live: dict[str, Any] | None) -> tuple[dict[str, An
     return pr_link, branch_link
 
 
+SHA_RE = re.compile(r"^[0-9a-f]{7,40}$", re.IGNORECASE)
+
+
+def _is_ancestor(ctx: Context, sha: Any) -> bool:
+    """True when the ledger-recorded merge commit ``sha`` is an ancestor of (or equal to) HEAD."""
+    if not isinstance(sha, str) or not SHA_RE.match(sha):
+        return False
+    return ctx.git("merge-base", "--is-ancestor", sha, "HEAD") is not None
+
+
 def collect_specs(
     ctx: Context, ledger: dict[str, Any], git_data: dict[str, Any], repo: str | None, live: dict[str, Any] | None = None
 ) -> list[dict[str, Any]]:
     docs = {d["id"]: d for d in scan_spec_docs(ctx)}
     ledger_specs = {str(s["id"]).upper(): s for s in ledger.get("specs", [])}
     merges: dict[str, dict[str, Any]] = git_data.get("spec_merges", {}) or {}
+    approvals: dict[str, dict[str, Any]] = git_data.get("spec_approvals", {}) or {}
     git_complete = bool(git_data.get("available")) and not git_data.get("shallow")
     commits_per_spec = git_data.get("commits_per_spec", {}) or {}
 
@@ -138,9 +149,13 @@ def collect_specs(
         entry = ledger_specs.get(spec_id, {})
         ledger_status = entry.get("status")
         git_merge = merges.get(spec_id)
+        approval = approvals.get(spec_id)
         status = ledger_status or "planned"
         merge_commit = entry.get("merge_commit")
         merged_at = entry.get("merged_at")
+        if not git_merge and ledger_status == "merged" and _is_ancestor(ctx, merge_commit):
+            # The ledger's recorded merge commit is reachable from HEAD: that is proof enough.
+            git_merge = {"commit": str(merge_commit), "at": merged_at}
         if git_merge:
             if ledger_status and ledger_status != "merged":
                 ctx.error(
@@ -153,7 +168,8 @@ def collect_specs(
         elif ledger_status == "merged" and git_complete:
             ctx.error(
                 "specs",
-                f"{spec_id}: ledger says merged but no 'merge {spec_id}' merge commit is on this branch; git wins (shown as in review)",
+                f"{spec_id}: ledger says merged but no merge commit for it (a 'merge {spec_id}' subject, a spec-branch "
+                "PR merge, or the ledger's merge_commit) is on this branch; git wins (shown as in review)",
             )
             status = "in_review"
         wave = entry.get("wave") if "wave" in entry else base["doc_wave"]
@@ -182,6 +198,9 @@ def collect_specs(
                 "merged": status == "merged",
                 "merge_commit": merge_commit if status == "merged" else None,
                 "merged_at": merged_at if status == "merged" else None,
+                # A docs/ branch merge landed the spec text: approved, not implemented (the ledger keeps the status).
+                "spec_approved_commit": approval["commit"] if approval else None,
+                "spec_approved_at": approval["at"] if approval else None,
                 "implementer_models": [m for m in entry.get("implementer_models") or [] if m != "not_recorded"],
                 "reviewer_models": [m for m in entry.get("reviewer_models") or [] if m != "not_recorded"],
                 "rounds": rounds,

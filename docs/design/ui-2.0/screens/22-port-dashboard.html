@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1920">
+<title>Sentinel UI 2.0 · 22 PORT attribution dashboard</title>
+<!-- Sentinel UI 2.0 static prototype. Illustrative deterministic demo data (seeded). -->
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../base.css">
+<style>
+
+body { width: 1920px; height: 1080px; }
+.app.fn { grid-template-rows: var(--titlebar-h) var(--panel-header-h) var(--toolbar-h) minmax(0, 1fr) var(--statusbar-h); }
+.app.fn > .ph { border-top: 0; padding: 0 4px 0 6px; }
+.fn-body { position: relative; overflow: hidden; background: var(--bg); padding: 4px; display: grid; gap: 4px; min-height: 0; }
+.mod { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+.mod-h { flex: none; display: flex; align-items: center; gap: 8px; height: 24px; padding: 0 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.mod-h .t { font-size: var(--fs-label); font-weight: 500; text-transform: uppercase; letter-spacing: var(--track-eyebrow); color: var(--text-muted); }
+.mod-h .t span { color: var(--text-faint); font-weight: 400; text-transform: none; letter-spacing: 0; margin-left: 6px; }
+.mod-h .r { margin-left: auto; display: flex; align-items: center; gap: 4px; font-size: var(--fs-label); color: var(--text-faint); }
+.mod-h .i-chev { width: 10px; height: 10px; color: var(--text-faint); }
+.mod-b { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; }
+.mod-b.pad { padding: 8px 10px; }
+.bar-row { display: flex; align-items: center; gap: 8px; }
+.svgc { position: absolute; inset: 0; }
+.svgc text { font-family: var(--font-ui); font-size: 10px; fill: var(--text-faint); font-variant-numeric: tabular-nums; }
+.svgc .gl { stroke: var(--line-soft); shape-rendering: crispEdges; }
+.svgc .ax { stroke: var(--line); shape-rendering: crispEdges; }
+.svgc .zr { stroke: var(--line-strong); stroke-dasharray: 2 3; shape-rendering: crispEdges; }
+.tagv { position: absolute; height: 14px; padding: 0 4px; border-radius: 1px; font-size: 10px; font-weight: 600; line-height: 14px;
+  color: var(--bg); transform: translateY(-50%); white-space: nowrap; z-index: 2; }
+.ws-bar { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 6px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); white-space: nowrap; }
+.ws-bar .lbl { font-size: var(--fs-label); color: var(--text-faint); }
+.crumb { display: flex; align-items: center; gap: 6px; font-size: var(--fs-label); color: var(--text-faint); white-space: nowrap; }
+.crumb b { color: var(--text); font-weight: 500; }
+.hb { position: relative; display: block; height: 10px; }
+.hb > i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--accent-line); }
+.hb.n > i { background: var(--down-fill-strong); }
+.hb.p > i { background: var(--up-fill-strong); }
+.hb2 { position: relative; display: block; height: 10px; }
+.hb2::before { content: ""; position: absolute; left: 50%; top: -4px; bottom: -4px; width: 1px; background: var(--line); }
+.hb2 > i { position: absolute; top: 0; bottom: 0; }
+.hb2 > i.p { left: 50%; background: var(--up-fill-strong); }
+.hb2 > i.n { right: 50%; background: var(--down-fill-strong); }
+.tbl td.tk { font-weight: 500; color: var(--text-strong); }
+.tbl td.up, .kv dd.up { color: var(--up); }
+.tbl td.down, .kv dd.down { color: var(--down); }
+.tbl td.flat { color: var(--text-faint); }
+.tbl td.strong { color: var(--text-strong); }
+.tbl td.warn { color: var(--warn); }
+.tbl tr.sel td.up { color: var(--up); } .tbl tr.sel td.down { color: var(--down); }
+.tbl td.ac { color: var(--accent); }
+.tbl tr.total td { border-bottom: 1px solid var(--line); }
+.cell-in { display: flex; align-items: center; justify-content: space-between; gap: 4px; height: 16px; padding: 0 5px; border: 1px solid var(--line);
+  border-radius: var(--radius); background: var(--surface-3); color: var(--text-strong); font-size: var(--fs-label); }
+.cell-in.r { justify-content: flex-end; }
+.cell-in.empty { background: var(--surface-2); color: var(--text-ghost); }
+.cell-in .i-chev { width: 9px; height: 9px; color: var(--text-faint); }
+.ai-mark { display: inline-flex; align-items: center; gap: 4px; color: var(--accent); font-size: var(--fs-label); font-weight: 500; }
+.ai-mark .i { width: 10px; height: 10px; }
+
+
+.fn-body { grid-template-columns: 250px minmax(0, 1fr); grid-template-rows: 92px 306px minmax(0, 1fr) 154px; }
+.dash-h { grid-column: 1 / 3; display: grid; grid-template-columns: 246px 1fr auto; align-items: center; gap: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+.brand { padding: 0 14px; border-right: 1px solid var(--line); height: 100%; display: flex; flex-direction: column; justify-content: center; gap: 2px; }
+.brand .bm { display: flex; align-items: center; gap: 7px; font-family: var(--font-display); font-weight: 300; font-size: 12px; letter-spacing: .16em; color: var(--text-muted); }
+.brand .bm::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: var(--glow); }
+.brand .bt { font-family: var(--font-display); font-weight: 300; font-size: 22px; letter-spacing: -0.02em; color: var(--text-strong); }
+.brand .bs { font-size: var(--fs-label); color: var(--text-faint); }
+.kpis { display: grid; grid-template-columns: repeat(6, 1fr); height: 100%; }
+.kpis .stat { justify-content: center; padding: 0 18px; border-right: 1px solid var(--line-soft); gap: 4px; }
+.kpis .stat .v { font-size: 40px; letter-spacing: -0.035em; }
+.kpis .stat .v small { font-size: 16px; }
+.kpis .stat.acc { box-shadow: inset 0 -1px 0 var(--accent); }
+.h-act { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; padding: 0 12px; }
+.h-act .btn { width: 120px; justify-content: flex-start; }
+.prail { grid-row: 2 / 5; overflow: hidden; }
+.prm { padding: 9px 12px 10px; border-bottom: 1px solid var(--line-soft); display: flex; flex-direction: column; gap: 4px; }
+.prm-v { font-size: 13px; font-weight: 500; color: var(--text-strong); }
+.saved { padding: 6px 12px; display: flex; flex-direction: column; gap: 2px; }
+.saved .eyebrow { margin-bottom: 4px; }
+.sv { height: 22px; line-height: 22px; padding: 0 8px; border-radius: var(--radius); color: var(--text-muted); }
+.sv.on { background: var(--accent-dim); color: var(--text-strong); box-shadow: inset 1px 0 0 var(--accent); }
+.mid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; min-height: 0; }
+.bot { display: grid; grid-template-columns: 1fr 1fr 0.8fr; gap: 4px; min-height: 0; }
+.dleg { position: absolute; left: 12px; top: 14px; display: flex; flex-direction: column; gap: 2px; width: 170px; z-index: 2; }
+.dl { display: flex; align-items: center; gap: 7px; height: 20px; font-size: var(--fs-label); color: var(--text-muted); border-bottom: 1px solid var(--line-soft); }
+.dl .sw { width: 8px; height: 8px; border-radius: 50%; }
+.dl b { margin-left: auto; font-weight: 500; color: var(--text); }
+.lg-in { display: flex; gap: 12px; margin-left: auto; font-size: var(--fs-label); color: var(--text-muted); }
+.lg-in i { display: inline-block; width: 8px; height: 8px; border-radius: 1px; margin-right: 5px; vertical-align: -1px; }
+
+</style>
+</head>
+<body>
+<div class="app fn">
+<header class="titlebar">
+  <div class="tb-mark"><span>SENTINEL</span></div>
+  <nav class="tabs"><div class="tab"><span class="tab-title">Launchpad: Credit PM</span><span class="tab-x"><i class="i i-close"></i></span></div><div class="tab"><span class="chip">RMS</span><span class="tab-title">Research</span><span class="tab-x"><i class="i i-close"></i></span></div><div class="tab active"><span class="dot live"></span><span class="chip accent">PORT</span><span class="tab-title">Portfolio</span><span class="tab-x"><i class="i i-close"></i></span></div><div class="tab"><span class="tab-title">Macro</span><span class="tab-x"><i class="i i-close"></i></span></div><button class="tab-add" title="New tab (Ctrl+T)"><i class="i i-plus"></i></button></nav>
+  <div class="tb-drag"></div>
+  <div class="cmdline"><i class="i i-search"></i><span class="ph">Search functions, securities, commands</span><span class="kbd">Ctrl K</span></div>
+  <div class="tb-status"><span><b>NY 10:45:01</b></span><span>UTC 15:45:01</span><span class="row" style="gap:5px"><span class="dot live"></span><b>Live</b></span><span class="notif"><i class="i i-bell"></i><em>3</em></span></div>
+  <div class="winctl"><button><i class="i i-min"></i></button><button><i class="i i-max"></i></button><button class="close"><i class="i i-close"></i></button></div>
+</header>
+<div class="ph"><i class="i i-drag ph-drag"></i><span class="chip accent">PORT</span><span class="ph-title">Attribution dashboard <span>Dashboard · MTD</span></span><span class="ph-sp"></span><span class="ph-sec">Demo equities <em>PORT</em><i class="i i-chev"></i></span><span class="ph-link b" title="Link group"></span><span class="ph-sp" style="flex:0 0 6px"></span><span class="fresh eod">*</span><button class="ph-opt"><i class="i i-menu"></i>Options</button><button class="ph-btn" title="Restore"><i class="i i-restore"></i></button><button class="ph-btn close"><i class="i i-close"></i></button></div>
+<nav class="ftabs app-row"><button class="tbtn icon"><i class="i i-back"></i></button><button class="tbtn icon disabled"><i class="i i-fwd"></i></button><span class="vsep" style="margin:6px 6px"></span><span class="ftab">Holdings</span><span class="ftab">Intraday</span><span class="ftab">Trend</span><span class="ftab">Risk</span><span class="ftab">VaR</span><span class="ftab">ESG</span><span class="ftab">Performance</span><span class="ftab">Attribution</span><span class="ftab active">Dashboard</span><span class="ftab">Scenarios</span><span class="ftab">Optimize</span><span class="ftab">Statistical summary</span><div class="right"><button class="tbtn">Manage<i class="i i-chev"></i></button><button class="tbtn"><i class="i i-export"></i>Export<i class="i i-chev"></i></button><button class="tbtn"><i class="i i-gear"></i>Settings<i class="i i-chev"></i></button></div></nav>
+<main class="fn-body" style="">
+
+<header class="dash-h">
+  <div class="brand"><div class="bm">SENTINEL</div><div class="bt">Attribution dashboard</div><div class="bs">Demo equities vs S&amp;P 500 · MTD</div></div>
+  <div class="kpis">
+    <div class="stat"><span class="eyebrow">Portfolio return</span><span class="v">−2.92<small>%</small></span></div>
+    <div class="stat"><span class="eyebrow">Benchmark return</span><span class="v">−2.97<small>%</small></span></div>
+    <div class="stat acc"><span class="eyebrow">Active return</span><span class="v" style="color:var(--up)">+0.05<small>%</small></span></div>
+    <div class="stat"><span class="eyebrow">Allocation effect</span><span class="v">−0.08</span></div>
+    <div class="stat"><span class="eyebrow">Selection effect</span><span class="v">+0.13</span></div>
+    <div class="stat"><span class="eyebrow">Currency effect</span><span class="v">0.00</span></div>
+  </div>
+  <div class="h-act"><button class="btn ghost sm"><i class="i i-refresh i-sm"></i>Refresh</button><button class="btn ghost sm"><i class="i i-export i-sm"></i>Export PDF</button><button class="btn glass sm"><i class="i i-detach i-sm"></i>Share</button><span class="faint" style="font-size:11px">Calculated 12/04/26 18:05</span></div>
+</header>
+<aside class="mod prail">
+  <div class="prm"><span class="eyebrow">Portfolio</span><div class="prm-v">Demo equities</div><span class="select sm" style="width:100%">Default portfolio<i class="i i-chev"></i></span></div>
+  <div class="prm"><span class="eyebrow">Date</span><div class="prm-v">December 4, 2026</div></div>
+  <div class="prm"><span class="eyebrow">Benchmark</span><div class="prm-v">S&amp;P 500</div></div>
+  <div class="prm"><span class="eyebrow">Currency</span><div class="prm-v">USD</div><span class="select sm" style="width:100%">Default currency<i class="i i-chev"></i></span></div>
+  <div class="prm"><span class="eyebrow">Classification</span><div class="prm-v">Sector level 1</div><span class="select sm" style="width:100%">Default classification<i class="i i-chev"></i></span></div>
+  <div class="prm"><span class="eyebrow">Calc interval</span><div class="prm-v">Month to date</div><span class="select sm" style="width:100%">Default calc interval<i class="i i-chev"></i></span></div>
+  <div class="prm"><span class="eyebrow">Attribution model</span><div class="prm-v">Brinson-Fachler</div><span class="select sm" style="width:100%">Arithmetic, daily linked<i class="i i-chev"></i></span></div>
+  <div class="prm"><span class="eyebrow">Holdings source</span><div class="prm-v">Custodian EOD</div><span class="select sm" style="width:100%">Include cash<i class="i i-chev"></i></span></div>
+  <div style="padding:10px 12px;display:flex;gap:6px"><button class="btn primary" style="flex:1">Apply</button><button class="btn ghost">Reset</button></div>
+  <div class="saved"><span class="eyebrow">Data quality</span><dl class="kv" style="margin-bottom:10px"><dt>Holdings coverage</dt><dd>99.2%</dd><dt>Unpriced positions</dt><dd>0</dd><dt>Reconciled</dt><dd>12/04 18:02</dd></dl><span class="eyebrow">Saved views</span><div class="sv on">MTD sector attribution</div><div class="sv">QTD vs S&amp;P 500 equal wt</div><div class="sv">YTD by country</div></div>
+</aside>
+<section class="mod rd"><div class="mod-h"><span class="t">Return distribution summary<span>%, by sector level 1</span></span><span class="r"><span class="seg sm"><span class="on">Table</span><span>Heatmap</span></span></span></div><div class="mod-b"><table class="tbl flush"><colgroup><col><col style="width:96px"><col style="width:100px"><col style="width:128px"><col style="width:80px"><col style="width:84px"><col style="width:116px"><col style="width:104px"><col style="width:92px"><col style="width:88px"><col style="width:84px"><col style="width:150px"></colgroup><thead><tr><th class="">Sector</th><th class="num">Port avg wt</th><th class="num">Bmrk avg wt</th><th class="num sorted">Active avg wt</th><th class="num">Port rtn</th><th class="num">Bmrk rtn</th><th class="num">Active contr.</th><th class="num">Total attrib.</th><th class="num">Allocation</th><th class="num">Selection</th><th class="num">Currency</th><th class=""></th></tr></thead><tbody><tr><td class="">Technology</td><td class="num">24.60</td><td class="num faint">23.10</td><td class="num up">+1.47</td><td class="num down">−4.12</td><td class="num faint">−3.31</td><td class="num down">−0.20</td><td class="num strong">−0.16</td><td class="num down">−0.02</td><td class="num down">−0.14</td><td class="num faint">0.00</td><td class=""><span class="hb2"><i class="n" style="width:44.4%"></i></span></td></tr>
+<tr><td class="">Not classified</td><td class="num">0.95</td><td class="num faint">0.00</td><td class="num up">+0.95</td><td class="num flat">0.00</td><td class="num faint">0.00</td><td class="num flat">0.00</td><td class="num strong">+0.03</td><td class="num up">+0.03</td><td class="num flat">0.00</td><td class="num faint">0.00</td><td class=""><span class="hb2"><i class="p" style="width:8.3%"></i></span></td></tr>
+<tr><td class="">Health care</td><td class="num">14.20</td><td class="num faint">13.10</td><td class="num up">+1.06</td><td class="num down">−1.86</td><td class="num faint">−1.93</td><td class="num up">+0.06</td><td class="num strong">+0.01</td><td class="num flat">0.00</td><td class="num up">+0.01</td><td class="num faint">0.00</td><td class=""><span class="hb2"><i class="p" style="width:2.8%"></i></span></td></tr>
+<tr><td class="">Consumer discretionary</td><td class="num">11.40</td><td class="num faint">10.70</td><td class="num up">+0.69</td><td class="num down">−3.38</td><td class="num faint">−3.44</td><td class="num down">−0.03</td><td class="num strong">−0.01</td><td class="num down">−0.02</td><td class="num up">+0.01</td><td class="num faint">0.00</td><td class=""><span class="hb2"><i class="n" style="width:2.8%"></i></span></td></tr>
+<tr><td class="">Communications</td><td class="num">8.90</td><td class="num faint">8.40</td><td class="num up">+0.55</td><td class="num down">−1.52</td><td class="num faint">−2.01</td><td class="num up">+0.04</td><td class="num strong">+0.06</td><td class="num up">+0.02</td><td class="num up">+0.04</td><td class="num faint">0.00</td><td class=""><span class="hb2"><i class="p" style="width:16.7%"></i></span></td></tr>
+<tr><td class="">Real estate</td><td class="num">2.60</td><td class="num faint">2.50</td><td class="num up">+0.16</td><td class="num down">−0.62</td><td class="num faint">−3.31</td><td class="num up">+0.06</td><td class="num strong">+0.07</td><td class="num flat">0.00</td><td class="num up">+0.07</td><td class="num faint">0.00</td><td class=""><span class="hb2"><i class="p" style="width:19.4%"></i></span></td></tr>
+<tr><td class="">Industrials</td><td class="num">8.70</td><td class="num faint">8.70</td><td class="num up">+0.03</td><td class="num down">−3.62</td><td class="num faint">−3.05</td><td class="num down">−0.05</td><td class="num strong">−0.05</td><td class="num flat">0.00</td><td class="num down">−0.05</td><td class="num faint">0.00</td><td class=""><span class="hb2"><i class="n" style="width:13.9%"></i></span></td></tr>
+<tr><td class="">Materials</td><td class="num">2.30</td><td class="num faint">2.40</td><td class="num down">−0.11</td><td class="num up">3.84</td><td class="num faint">−2.95</td><td class="num up">+0.15</td><td class="num strong">+0.16</td><td class="num flat">0.00</td><td class="num up">+0.16</td><td class="num faint">0.00</td><td class=""><span class="hb2"><i class="p" style="width:44.4%"></i></span></td></tr>
+<tr><td class="">Utilities</td><td class="num">2.60</td><td class="num faint">2.90</td><td class="num down">−0.27</td><td class="num down">−1.94</td><td class="num faint">−1.27</td><td class="num down">−0.01</td><td class="num strong">−0.01</td><td class="num up">+0.01</td><td class="num down">−0.02</td><td class="num faint">0.00</td><td class=""><span class="hb2"><i class="n" style="width:2.8%"></i></span></td></tr>
+<tr><td class="">Energy</td><td class="num">4.10</td><td class="num faint">4.70</td><td class="num down">−0.55</td><td class="num up">1.25</td><td class="num faint">0.61</td><td class="num up">+0.04</td><td class="num strong">+0.02</td><td class="num down">−0.01</td><td class="num up">+0.03</td><td class="num faint">0.00</td><td class=""><span class="hb2"><i class="p" style="width:5.6%"></i></span></td></tr>
+<tr><td class="">Financials</td><td class="num">10.30</td><td class="num faint">11.60</td><td class="num down">−1.27</td><td class="num down">−2.41</td><td class="num faint">−2.79</td><td class="num up">+0.05</td><td class="num strong">+0.05</td><td class="num up">+0.01</td><td class="num up">+0.04</td><td class="num faint">0.00</td><td class=""><span class="hb2"><i class="p" style="width:13.9%"></i></span></td></tr>
+<tr><td class="">Consumer staples</td><td class="num">4.40</td><td class="num faint">6.90</td><td class="num down">−2.49</td><td class="num down">−0.87</td><td class="num faint">−1.75</td><td class="num up">+0.03</td><td class="num strong">+0.03</td><td class="num down">−0.03</td><td class="num up">+0.06</td><td class="num faint">0.00</td><td class=""><span class="hb2"><i class="p" style="width:8.3%"></i></span></td></tr>
+<tr class="total"><td class="">Total</td><td class="num">100.00</td><td class="num">100.00</td><td class="num sorted"></td><td class="num down">−2.92</td><td class="num">−2.97</td><td class="num up">+0.05</td><td class="num up">+0.05</td><td class="num down">−0.08</td><td class="num up">+0.13</td><td class="num">0.00</td><td class=""><span class="hb2"><i class="p" style="width:13.9%"></i></span></td></tr></tbody></table></div></section>
+<div class="mid">
+  <section class="mod"><div class="mod-h"><span class="t">Sector breakdown<span>portfolio weight, %</span></span><span class="r">Avg weight<i class="i i-chev"></i></span></div><div class="mod-b"><div class="dleg"><div class="dl"><span class="sw" style="background:var(--series-1)"></span>Technology<b>28.6%</b></div><div class="dl"><span class="sw" style="background:var(--series-4)"></span>Health care<b>16.6%</b></div><div class="dl"><span class="sw" style="background:var(--series-7)"></span>Consumer discr.<b>10.4%</b></div><div class="dl"><span class="sw" style="background:var(--series-6)"></span>Financials<b>9.5%</b></div><div class="dl"><span class="sw" style="background:var(--series-3)"></span>Communications<b>8.6%</b></div><div class="dl"><span class="sw" style="background:var(--series-5)"></span>Industrials<b>7.9%</b></div><div class="dl"><span class="sw" style="background:var(--series-8)"></span>Consumer staples<b>5.2%</b></div><div class="dl"><span class="sw" style="background:var(--series-2)"></span>Energy<b>4.9%</b></div><div class="dl"><span class="sw" style="background:var(--glass-strong)"></span>Other<b>8.3%</b></div></div><svg class="svgc" width="560" height="330" style="left:180px"><path d="M250.0 57.0A112 112 0 0 1 359.4 193.2L322.3 185.0A74 74 0 0 0 250.0 95.0Z" fill="var(--series-1)" fill-opacity="0.95"/><path d="M340.4 96.4L351.4 87.6h10" fill="none" stroke="var(--line-strong)"/><text x="365.4" y="90.6" text-anchor="start" style="fill:var(--text)">28.65 <tspan style="fill:var(--text-faint)">(28.6%)</tspan></text><path d="M359.1 194.5A112 112 0 0 1 284.4 275.6L272.7 239.4A74 74 0 0 0 322.1 185.8Z" fill="var(--series-4)" fill-opacity="0.8"/><path d="M335.4 247.6L345.7 257.0h10" fill="none" stroke="var(--line-strong)"/><text x="359.7" y="260.0" text-anchor="start" style="fill:var(--text)">16.57 <tspan style="fill:var(--text-faint)">(16.6%)</tspan></text><path d="M283.1 276.0A112 112 0 0 1 212.7 274.6L225.4 238.8A74 74 0 0 0 271.9 239.7Z" fill="var(--series-7)" fill-opacity="0.8"/><path d="M247.7 285.0L247.5 299.0h-10" fill="none" stroke="var(--line-strong)"/><text x="233.5" y="302.0" text-anchor="end" style="fill:var(--text)">10.37 <tspan style="fill:var(--text-faint)">(10.4%)</tspan></text><path d="M211.5 274.2A112 112 0 0 1 159.8 235.4L190.4 212.9A74 74 0 0 0 224.5 238.5Z" fill="var(--series-6)" fill-opacity="0.8"/><path d="M180.4 261.8L172.0 273.0h-10" fill="none" stroke="var(--line-strong)"/><text x="158.0" y="276.0" text-anchor="end" style="fill:var(--text)">9.50 <tspan style="fill:var(--text-faint)">(9.5%)</tspan></text><path d="M159.0 234.3A112 112 0 0 1 138.5 179.3L176.3 175.8A74 74 0 0 0 189.9 212.2Z" fill="var(--series-3)" fill-opacity="0.8"/><path d="M141.3 209.6L128.2 214.5h-10" fill="none" stroke="var(--line-strong)"/><text x="114.2" y="217.5" text-anchor="end" style="fill:var(--text)">8.64 <tspan style="fill:var(--text-faint)">(8.6%)</tspan></text><path d="M138.4 177.9A112 112 0 0 1 147.1 124.8L182.0 139.8A74 74 0 0 0 176.2 174.9Z" fill="var(--series-5)" fill-opacity="0.8"/><path d="M135.5 150.2L121.7 147.9h-10" fill="none" stroke="var(--line-strong)"/><text x="107.7" y="150.9" text-anchor="end" style="fill:var(--text)">7.91 <tspan style="fill:var(--text-faint)">(7.9%)</tspan></text><path d="M147.6 123.6A112 112 0 0 1 166.5 94.4L194.8 119.7A74 74 0 0 0 182.3 139.0Z" fill="var(--series-8)" fill-opacity="0.8"/><path d="M152.5 106.1L140.8 98.5h-10" fill="none" stroke="var(--line-strong)"/><text x="126.8" y="101.5" text-anchor="end" style="fill:var(--text)">5.16 <tspan style="fill:var(--text-faint)">(5.2%)</tspan></text><path d="M167.4 93.4A112 112 0 0 1 193.0 72.6L212.4 105.3A74 74 0 0 0 195.4 119.0Z" fill="var(--series-2)" fill-opacity="0.8"/><path d="M176.9 78.9L168.1 68.0h-10" fill="none" stroke="var(--line-strong)"/><text x="154.1" y="71.0" text-anchor="end" style="fill:var(--text)">4.90 <tspan style="fill:var(--text-faint)">(4.9%)</tspan></text><path d="M194.2 71.9A112 112 0 0 1 248.7 57.0L249.1 95.0A74 74 0 0 0 213.1 104.8Z" fill="var(--glass-strong)" fill-opacity="0.8"/><path d="M219.4 57.1L215.7 43.6h-10" fill="none" stroke="var(--line-strong)"/><text x="201.7" y="46.6" text-anchor="end" style="fill:var(--text)">8.30 <tspan style="fill:var(--text-faint)">(8.3%)</tspan></text><text x="250" y="163" text-anchor="middle" style="font-family:var(--font-display);font-weight:300;font-size:26px;fill:var(--text-strong);letter-spacing:-0.03em">100%</text><text x="250" y="183" text-anchor="middle">12 sectors · 412 names</text></svg></div></section>
+  <section class="mod"><div class="mod-h"><span class="t">Attribution effects<span>allocation, selection and currency</span></span><div class="lg-in"><span><i style="background:var(--accent)"></i>Allocation</span><span><i style="background:var(--text)"></i>Selection</span><span><i style="background:var(--series-3)"></i>Currency</span></div></div><div class="mod-b"><svg class="svgc" width="812" height="330"><line class="gl" x1="170.5" x2="170.5" y1="16" y2="292"/><text x="170" y="306" text-anchor="middle">-0.2</text><line class="gl" x1="323.5" x2="323.5" y1="16" y2="292"/><text x="323" y="306" text-anchor="middle">-0.1</text><line class="zr" x1="476.5" x2="476.5" y1="16" y2="292"/><text x="476" y="306" text-anchor="middle">0.0</text><line class="gl" x1="629.5" x2="629.5" y1="16" y2="292"/><text x="629" y="306" text-anchor="middle">0.1</text><line class="gl" x1="782.5" x2="782.5" y1="16" y2="292"/><text x="782" y="306" text-anchor="middle">0.2</text><text x="160" y="34" text-anchor="end" style="fill:var(--text-strong);font-size:11px">Total</text><rect x="353.6" y="25" width="122.4" height="6" fill="var(--accent)"/><rect x="476.0" y="32" width="198.9" height="6" fill="var(--text)"/><rect x="476.0" y="39" width="1.0" height="6" fill="var(--series-3)"/><line x1="50" x2="782" y1="48.5" y2="48.5" stroke="var(--line)"/><text x="160" y="61" text-anchor="end" style="fill:var(--text-muted);font-size:11px">Technology</text><rect x="445.4" y="52" width="30.6" height="6" fill="var(--accent)"/><rect x="261.8" y="59" width="214.2" height="6" fill="var(--text)"/><rect x="476.0" y="66" width="1.0" height="6" fill="var(--series-3)"/><text x="160" y="88" text-anchor="end" style="fill:var(--text-muted);font-size:11px">Health care</text><rect x="476.0" y="79" width="1.0" height="6" fill="var(--accent)"/><rect x="476.0" y="86" width="15.3" height="6" fill="var(--text)"/><rect x="476.0" y="93" width="1.0" height="6" fill="var(--series-3)"/><text x="160" y="115" text-anchor="end" style="fill:var(--text-muted);font-size:11px">Consumer discretionary</text><rect x="445.4" y="106" width="30.6" height="6" fill="var(--accent)"/><rect x="476.0" y="113" width="15.3" height="6" fill="var(--text)"/><rect x="476.0" y="120" width="1.0" height="6" fill="var(--series-3)"/><text x="160" y="142" text-anchor="end" style="fill:var(--text-muted);font-size:11px">Communications</text><rect x="476.0" y="133" width="30.6" height="6" fill="var(--accent)"/><rect x="476.0" y="140" width="61.2" height="6" fill="var(--text)"/><rect x="476.0" y="147" width="1.0" height="6" fill="var(--series-3)"/><text x="160" y="169" text-anchor="end" style="fill:var(--text-muted);font-size:11px">Real estate</text><rect x="476.0" y="160" width="1.0" height="6" fill="var(--accent)"/><rect x="476.0" y="167" width="107.1" height="6" fill="var(--text)"/><rect x="476.0" y="174" width="1.0" height="6" fill="var(--series-3)"/><text x="160" y="196" text-anchor="end" style="fill:var(--text-muted);font-size:11px">Industrials</text><rect x="476.0" y="187" width="1.0" height="6" fill="var(--accent)"/><rect x="399.5" y="194" width="76.5" height="6" fill="var(--text)"/><rect x="476.0" y="201" width="1.0" height="6" fill="var(--series-3)"/><text x="160" y="223" text-anchor="end" style="fill:var(--text-muted);font-size:11px">Materials</text><rect x="476.0" y="214" width="1.0" height="6" fill="var(--accent)"/><rect x="476.0" y="221" width="244.8" height="6" fill="var(--text)"/><rect x="476.0" y="228" width="1.0" height="6" fill="var(--series-3)"/><text x="160" y="250" text-anchor="end" style="fill:var(--text-muted);font-size:11px">Utilities</text><rect x="476.0" y="241" width="15.3" height="6" fill="var(--accent)"/><rect x="445.4" y="248" width="30.6" height="6" fill="var(--text)"/><rect x="476.0" y="255" width="1.0" height="6" fill="var(--series-3)"/><text x="160" y="277" text-anchor="end" style="fill:var(--text-muted);font-size:11px">Energy</text><rect x="460.7" y="268" width="15.3" height="6" fill="var(--accent)"/><rect x="476.0" y="275" width="45.9" height="6" fill="var(--text)"/><rect x="476.0" y="282" width="1.0" height="6" fill="var(--series-3)"/></svg></div></section>
+</div>
+<div class="bot">
+  <section class="mod"><div class="mod-h"><span class="t">Top 5 securities<span>by selection effect</span></span></div><div class="mod-b"><table class="tbl flush"><colgroup><col><col style="width:88px"><col style="width:86px"><col style="width:88px"><col style="width:80px"></colgroup><thead><tr><th class="">Security</th><th class="num">Active wt</th><th class="num">Total rtn</th><th class="num">Selection</th><th class=""></th></tr></thead><tbody><tr><td class="tk">DUPONT DE NEMOURS INC</td><td class="num">+1.83</td><td class="num up">+5.84</td><td class="num up">+0.15</td><td class=""><span class="hb p"><i style="width:100%"></i></span></td></tr>
+<tr><td class="tk">AT&amp;T INC</td><td class="num">+1.72</td><td class="num up">+1.10</td><td class="num up">+0.10</td><td class=""><span class="hb p"><i style="width:67%"></i></span></td></tr>
+<tr><td class="tk">FOX CORP - CLASS A</td><td class="num">+1.29</td><td class="num up">+6.02</td><td class="num up">+0.09</td><td class=""><span class="hb p"><i style="width:60%"></i></span></td></tr>
+<tr><td class="tk">MCDONALD'S CORP</td><td class="num">+2.02</td><td class="num down">−0.84</td><td class="num up">+0.09</td><td class=""><span class="hb p"><i style="width:60%"></i></span></td></tr>
+<tr><td class="tk">ELI LILLY &amp; CO</td><td class="num">+1.44</td><td class="num up">+3.12</td><td class="num up">+0.08</td><td class=""><span class="hb p"><i style="width:53%"></i></span></td></tr></tbody></table></div></section>
+  <section class="mod"><div class="mod-h"><span class="t">Bottom 5 securities<span>by selection effect</span></span></div><div class="mod-b"><table class="tbl flush"><colgroup><col><col style="width:88px"><col style="width:86px"><col style="width:88px"><col style="width:80px"></colgroup><thead><tr><th class="">Security</th><th class="num">Active wt</th><th class="num">Total rtn</th><th class="num">Selection</th><th class=""></th></tr></thead><tbody><tr><td class="tk">AMAZON.COM INC</td><td class="num">+3.23</td><td class="num down">−10.07</td><td class="num down">−0.15</td><td class=""><span class="hb n"><i style="width:100%"></i></span></td></tr>
+<tr><td class="tk">INTUIT INC</td><td class="num">+1.56</td><td class="num down">−9.93</td><td class="num down">−0.12</td><td class=""><span class="hb n"><i style="width:80%"></i></span></td></tr>
+<tr><td class="tk">APPLE INC</td><td class="num">+7.70</td><td class="num down">−5.42</td><td class="num down">−0.11</td><td class=""><span class="hb n"><i style="width:73%"></i></span></td></tr>
+<tr><td class="tk">ALPHABET INC-CL A</td><td class="num">+3.60</td><td class="num down">−4.08</td><td class="num down">−0.08</td><td class=""><span class="hb n"><i style="width:53%"></i></span></td></tr>
+<tr><td class="tk">ADOBE INC</td><td class="num">+1.12</td><td class="num down">−7.71</td><td class="num down">−0.07</td><td class=""><span class="hb n"><i style="width:47%"></i></span></td></tr></tbody></table></div></section>
+  <section class="mod"><div class="mod-h"><span class="t">Allocation leaders<span>by allocation + selection</span></span></div><div class="mod-b"><table class="tbl flush"><colgroup><col><col style="width:80px"><col style="width:70px"><col style="width:110px"></colgroup><thead><tr><th class="">Sector</th><th class="num">Active wt</th><th class="num">Effect</th><th class=""></th></tr></thead><tbody><tr><td class="">Consumer staples</td><td class="num">−2.49</td><td class="num up">+0.06</td><td class=""><span class="hb2"><i class="p" style="width:20%"></i></span></td></tr>
+<tr><td class="">Real estate</td><td class="num">+0.16</td><td class="num up">+0.07</td><td class=""><span class="hb2"><i class="p" style="width:23%"></i></span></td></tr>
+<tr><td class="">Communications</td><td class="num">+0.55</td><td class="num up">+0.04</td><td class=""><span class="hb2"><i class="p" style="width:13%"></i></span></td></tr>
+<tr><td class="">Technology</td><td class="num">+1.47</td><td class="num down">−0.14</td><td class=""><span class="hb2"><i class="n" style="width:47%"></i></span></td></tr>
+<tr><td class="">Industrials</td><td class="num">+0.03</td><td class="num down">−0.05</td><td class=""><span class="hb2"><i class="n" style="width:17%"></i></span></td></tr></tbody></table></div></section>
+</div>
+</main>
+<footer class="statusbar">
+  <span class="seg-i">Function <b>PORT · Dashboard</b></span>
+  <span class="seg-i">Layout <b>maximized</b></span>
+  <span class="seg-i"><span class="dot live"></span>DataHub <b>1,284</b> ticks/s</span>
+  <span class="seg-i">Attribution <b>412</b> names · EOD 12/04/26</span>
+  <span class="seg-i">Mem <b>648 MB</b></span>
+  <span class="sp"></span>
+  <span class="seg-i err">No errors</span>
+  <span style="width:96px"></span>
+</footer>
+<div class="demo-tag">Demo data</div>
+</div>
+</body>
+</html>

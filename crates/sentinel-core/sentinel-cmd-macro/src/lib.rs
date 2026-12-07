@@ -146,14 +146,14 @@ const CANONICAL: [(&str, &str); 82] = [
     ("POLY", "NewsEventsPredictions"),
     ("KALSHI", "NewsEventsPredictions"),
     ("GEO", "NewsEventsPredictions"),
-    ("QNT", "BQuantAiCockpit"),
-    ("WIDGETS", "BQuantAiCockpit"),
-    ("NASK", "BQuantAiCockpit"),
-    ("MATRIX", "BQuantAiCockpit"),
-    ("KPI_EXT", "BQuantAiCockpit"),
-    ("MCP", "BQuantAiCockpit"),
-    ("PORT", "BQuantAiCockpit"),
-    ("JRNL", "BQuantAiCockpit"),
+    ("QNT", "SQuantAiCockpit"),
+    ("WIDGETS", "SQuantAiCockpit"),
+    ("NASK", "SQuantAiCockpit"),
+    ("MATRIX", "SQuantAiCockpit"),
+    ("KPI_EXT", "SQuantAiCockpit"),
+    ("MCP", "SQuantAiCockpit"),
+    ("PORT", "SQuantAiCockpit"),
+    ("JRNL", "SQuantAiCockpit"),
 ];
 
 const STATUSES: [&str; 5] = [

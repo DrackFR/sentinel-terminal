@@ -62,8 +62,8 @@ CATALOG: list[tuple[str, str, list[tuple[str, tuple[str, ...]]]]] = [
         ],
     ),
     (
-        "BQuant & AI Cockpit",
-        "BQuantAiCockpit",
+        "SQuant & AI Cockpit",
+        "SQuantAiCockpit",
         [
             ("QNT", ()), ("WIDGETS", ()), ("NASK", ()), ("MATRIX", ()),
             ("KPI_EXT", ()), ("MCP", ()), ("PORT", ("PRTU",)), ("JRNL", ()),
@@ -71,6 +71,8 @@ CATALOG: list[tuple[str, str, list[tuple[str, tuple[str, ...]]]]] = [
     ),
 ]
 EXPECTED_DOMAIN_TOTALS = [12, 18, 10, 14, 10, 10, 8]
+# Pre-SPEC-0011 names of the 7th domain (BQuant -> SQuant rename); both resolve to the same domain.
+DOMAIN_ALIASES = {"BQuantAiCockpit": "SQuantAiCockpit", "BQuant & AI Cockpit": "SQuant & AI Cockpit"}
 
 # metric key -> (label, unit, SLA ceiling or None)
 PERF_METRICS: list[tuple[str, str, str, float | None]] = [
@@ -159,7 +161,7 @@ def scan_commands(ctx: Context) -> tuple[list[dict[str, Any]], list[str]]:
                 anomalies.append(f"{where}: invalid status {status!r} for {code}")
                 status = "Stub"
             domain = fields.get("domain")
-            if domain is not None and domain not in domain_of[code]:
+            if domain is not None and DOMAIN_ALIASES.get(domain, domain) not in domain_of[code]:
                 anomalies.append(f"{where}: {code} declared in domain {domain!r}, expected {domain_of[code][1]!r}")
             entry["declared_status"] = status
             entry["source"] = where

@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1920">
+<title>Sentinel UI 2.0 · 10 Volatility surface (OVD)</title>
+<!-- Sentinel UI 2.0 static prototype: OVD maximized inside a launchpad tab. Illustrative, deterministic (seeded) demo data. -->
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../base.css">
+<style>
+body { width: 1920px; height: 1080px; }
+/* Function screen frame: titlebar 32 | maximized panel (header 26, function tabs 22, tool rows, content) | status bar 20. */
+.app.fn { grid-template-rows: var(--titlebar-h) minmax(0, 1fr) var(--statusbar-h); }
+.panel.max { position: absolute; inset: 4px; } /* maximized inside the tab: 4px canvas gutter, same as screens 04-08 */
+.fbody { position: relative; flex: 1 1 auto; min-height: 0; display: flex; overflow: hidden; }
+/* SVG chart text + helpers (shared by the analytics screens). */
+.svgc { position: absolute; left: 0; top: 0; }
+.svgc text { font-family: var(--font-ui); font-size: 10px; fill: var(--text-faint); font-variant-numeric: tabular-nums; }
+.svgc text.t11 { font-size: 11px; }
+.svgc text.ttl { font-size: 10px; fill: var(--text-faint); letter-spacing: 0.04em; }
+.svgc .gl { stroke: var(--line-soft); shape-rendering: crispEdges; }
+.svgc .ax { stroke: var(--line); shape-rendering: crispEdges; }
+.svgc .zr { stroke: var(--line-strong); stroke-dasharray: 2 3; shape-rendering: crispEdges; }
+.tagv { position: absolute; height: 14px; padding: 0 4px; border-radius: 1px; font-size: 10px; font-weight: 600; line-height: 14px;
+  color: var(--bg); transform: translateY(-50%); white-space: nowrap; z-index: 3; font-variant-numeric: tabular-nums; }
+.ctag { position: absolute; z-index: 3; display: inline-flex; align-items: center; gap: 6px; height: 18px; padding: 0 6px; background: var(--bg);
+  border: 1px solid var(--line); border-radius: var(--radius); font-size: 11px; color: var(--text-muted); white-space: nowrap; }
+.ctag b { font-weight: 500; }
+.ctag .sw { width: 8px; height: 2px; flex: none; }
+.ylab { position: absolute; z-index: 2; transform-origin: 0 0; transform: rotate(-90deg); font-size: 10px; color: var(--text-faint);
+  letter-spacing: 0.04em; white-space: nowrap; }
+/* Quote strip (security line under the panel header). */
+.qstrip { flex: none; display: flex; align-items: center; gap: 18px; height: 30px; padding: 0 10px; border-bottom: 1px solid var(--line);
+  background: var(--bg); white-space: nowrap; overflow: hidden; font-size: 12px; color: var(--text-muted); }
+.qstrip .tk { font-weight: 600; color: var(--text-strong); font-size: 13px; }
+.qstrip .px { font-family: var(--font-display); font-weight: 300; font-size: 20px; letter-spacing: -0.02em; color: var(--text-strong); }
+.qstrip .lb { color: var(--text-faint); font-size: 11px; margin-right: 4px; }
+.qstrip b { font-weight: 500; color: var(--text); }
+.toolrow .input.sm, .toolrow .select.sm { font-size: 11px; }
+.toolrow .vsep { margin: 5px 2px; }
+.toolrow .right { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.swatch { display: inline-block; width: 10px; height: 10px; border-radius: 1px; flex: none; }
+
+/* ---- screen-local ---- */
+.qstrip .fld { display: inline-flex; align-items: center; gap: 6px; }
+.qstrip .select.sm, .qstrip .input.sm { height: 20px; }
+.navb { width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: 2px; color: var(--text-muted); }
+.vtools { flex: none; display: grid; grid-template-columns: repeat(8, 1fr); height: 22px; border-bottom: 1px solid var(--line-soft); background: var(--surface); }
+.vtools span { display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 11px; color: var(--text-faint); border-right: 1px solid var(--line-soft); }
+.vtools span:last-child { border-right: 0; }
+.vtools span.on { color: var(--accent); background: var(--accent-dim); }
+.stage { position: relative; flex: 1 1 auto; min-width: 0; background: var(--bg); }
+.stage canvas { position: absolute; inset: 0; }
+.rail { flex: none; width: 360px; border-left: 1px solid var(--line); background: var(--surface); display: flex; flex-direction: column; min-height: 0; }
+.rail .sect-h { height: 24px; flex: none; }
+.rail .kv { padding: 2px 10px 6px; }
+.rail .kv dd b { font-weight: 500; color: var(--text-strong); }
+.mini { position: relative; height: 150px; flex: none; border-bottom: 1px solid var(--line); }
+.mini .host { position: absolute; inset: 0; }
+.hero { display: flex; gap: 22px; padding: 10px 10px 8px; border-bottom: 1px solid var(--line-soft); }
+.legendbar { position: absolute; z-index: 3; right: 28px; top: 54px; width: 64px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.legendbar .bar-v { position: relative; width: 10px; height: 260px; border-radius: 1px; }
+.legendbar .tk { position: absolute; left: 16px; font-size: 10px; color: var(--text-faint); transform: translateY(-50%); white-space: nowrap; }
+.stage .tip { min-width: 190px; }
+.stage .tip .r2 { display: flex; justify-content: space-between; gap: 18px; }
+.stage .tip .r2 span:last-child { color: var(--text); }
+.hint { position: absolute; left: 12px; bottom: 10px; z-index: 3; display: flex; gap: 14px; font-size: 11px; color: var(--text-faint); }
+.vt td.heat { text-align: right; }
+.tbl.xs.vt td.num { color: var(--text); }
+</style>
+</head>
+<body>
+<div class="app fn">
+<header class="titlebar">
+  <div class="tb-mark"><span>SENTINEL</span></div>
+  <nav class="tabs"><div class="tab"><span class="dot live"></span><span class="tab-title">Launchpad: Credit PM</span><span class="tab-x"><i class="i i-close"></i></span></div><div class="tab"><span class="tab-title">Macro</span><span class="tab-x"><i class="i i-close"></i></span></div><div class="tab"><span class="chip">BR</span><span class="tab-title">Brazil</span><span class="tab-x"><i class="i i-close"></i></span></div><div class="tab active"><span class="chip">OVD</span><span class="tab-title">Vol <span>TSLA</span></span><span class="tab-x"><i class="i i-close"></i></span></div><button class="tab-add" title="New tab (Ctrl+T)"><i class="i i-plus"></i></button></nav>
+  <div class="tb-drag"></div>
+  <div class="cmdline"><i class="i i-search"></i><span class="ph">Search functions, securities, commands</span><span class="kbd">Ctrl K</span></div>
+  <div class="tb-status"><span><b>NY 10:45:01</b></span><span>UTC 15:45:01</span><span class="row" style="gap:5px"><span class="dot live"></span><b>Live</b></span><span class="notif"><i class="i i-bell"></i><em>3</em></span></div>
+  <div class="winctl"><button><i class="i i-min"></i></button><button><i class="i i-max"></i></button><button class="close"><i class="i i-close"></i></button></div>
+</header>
+<main class="canvas">
+<section class="panel focused max">
+<div class="ph"><i class="i i-drag ph-drag"></i><span class="chip">OVD</span><span class="ph-title">Option volatility <span>Implied volatility surface</span></span><span class="ph-sp"></span><span class="ph-sec">TSLA US <em>EQ</em><i class="i i-chev"></i></span><span class="ph-link b" title="Link group"></span><span class="ph-sp" style="flex:0 0 6px"></span><span class="fresh a">A</span><button class="ph-opt"><i class="i i-menu"></i>Options</button><button class="ph-btn" title="Restore"><i class="i i-restore"></i></button><button class="ph-btn close"><i class="i i-close"></i></button></div>
+<div class="qstrip">
+  <span class="tk">TSLA US</span><span class="muted">Tesla Inc</span>
+  <span class="px">197.62</span><span class="muted">USD</span><span class="up">+3.41 <span style="margin-left:4px">+1.76%</span></span>
+  <span class="vsep" style="margin:7px 0"></span>
+  <span class="fld"><span class="lb">Source</span><span class="select sm" style="width:120px">Composite<i class="i i-chev"></i></span></span>
+  <span class="fld"><span class="select sm" style="width:64px">Mid<i class="i i-chev"></i></span></span>
+  <span class="fld"><span class="lb">As of</span><span class="navb"><i class="i i-chev-l"></i></span><span class="input sm" style="width:104px;color:var(--text-strong)">04 Dec 2026</span><span class="navb"><i class="i i-chev-r"></i></span><span class="select sm" style="width:68px">15:45<i class="i i-chev"></i></span></span>
+  <span class="vsep" style="margin:7px 0"></span>
+  <span><span class="lb">ATM 30D</span><b>58.42</b></span><span><span class="lb">HV 30D</span><b>51.30</b></span><span><span class="lb">IV rank</span><b>64%</b></span><span><span class="lb">Put/call vol</span><b>0.84</b></span><span><span class="lb">Next earnings</span><b>28 Jan 2027</b></span>
+  <span class="grow"></span><span class="fresh l">L</span><span class="faint" style="font-size:11px">Chain 2,418 options · 14 expiries</span>
+</div>
+<nav class="ftabs"><span class="ftab">Vol table</span><span class="ftab active">3D surface</span><span class="ftab">Term</span><span class="ftab">Skew</span><span class="ftab">Dividends</span><span class="ftab">Prices</span><span class="ftab">Calculator</span><div class="right"><button class="tbtn" style="height:18px;font-size:11px"><i class="i i-export"></i>Export</button></div></nav>
+<div class="toolrow">
+  <span class="lbl">X axis</span><span class="select sm" style="width:110px">Moneyness<i class="i i-chev"></i></span>
+  <span class="lbl">Expiries</span><span class="select sm" style="width:90px">Listed<i class="i i-chev"></i></span>
+  <span class="lbl">Measure</span><span class="select sm" style="width:120px">Implied vol (%)<i class="i i-chev"></i></span>
+  <span class="lbl">Model</span><span class="select sm" style="width:110px">SVI, arb-free<i class="i i-chev"></i></span>
+  <div class="right"><label class="check"><span class="cb"></span>Local vol</label><label class="check"><span class="cb"></span>Strikes</label><label class="check"><span class="cb on"></span>Match scales</label><label class="check"><span class="cb on"></span>Wireframe</label></div>
+</div>
+<div class="vtools"><span>Legend</span><span class="on">Track</span><span>View</span><span class="on">Rotate</span><span>Pan</span><span>Zoom</span><span>Flat</span><span><i class="i i-export"></i>Copy image</span></div>
+<div class="fbody">
+  <div class="stage" id="stage"><canvas id="cv"></canvas>
+    <div class="legendbar"><span class="eyebrow">IV (%)</span><div class="bar-v" id="lbar"></div></div>
+    <div class="hint"><span>Drag to rotate</span><span>Shift + drag to pan</span><span>Wheel to zoom</span><span>Double-click to reset view</span></div>
+  </div>
+  <aside class="rail">
+    <div class="sect-h"><span class="eyebrow m">Surface summary</span><span class="grow"></span><span class="faint" style="font-size:11px">vs 1D</span></div>
+    <div class="hero"><div class="stat sm"><span class="eyebrow">ATM 30D</span><span class="v">58.42</span><span class="d up">+1.84</span></div><div class="stat sm"><span class="eyebrow">25Δ RR 1M</span><span class="v">−6.85</span><span class="d down">−0.62</span></div><div class="stat sm"><span class="eyebrow">25Δ BF 1M</span><span class="v">2.41</span><span class="d flat">+0.03</span></div></div>
+    <dl class="kv"><dt>ATM 3M</dt><dd><b>55.96</b></dd><dt>ATM 1Y</dt><dd><b>52.10</b></dd><dt>Term slope 3M − 1M</dt><dd>−2.46</dd><dt>IV / HV 30D</dt><dd>1.14</dd><dt>Earnings move implied</dt><dd>±8.9%</dd></dl>
+    <div class="sect-h"><span class="eyebrow m">ATM term structure</span><span class="grow"></span><span class="legend" style="position:static;border:0;padding:0;flex-direction:row;gap:10px;background:transparent"><span class="lg"><span class="ln" style="border-color:var(--accent)"></span>Today</span><span class="lg"><span class="ln dash" style="border-color:var(--text-faint)"></span>1W ago</span></span></div>
+    <div class="mini" id="m-term"><div class="host"></div></div>
+    <div class="sect-h"><span class="eyebrow m">Skew · 18 Jun 2027</span><span class="grow"></span><span class="faint" style="font-size:11px">IV by moneyness</span></div>
+    <div class="mini" id="m-skew"><div class="host"></div></div>
+    <div class="sect-h"><span class="eyebrow m">Vol table</span><span class="grow"></span><span class="faint" style="font-size:11px">Moneyness</span></div>
+    <table class="tbl xs flush vt"><colgroup><col style="width:84px"><col><col><col><col><col></colgroup><thead><tr><th>Expiry</th><th class="num">80%</th><th class="num">90%</th><th class="num">100%</th><th class="num">110%</th><th class="num">120%</th></tr></thead><tbody id="vt"></tbody></table>
+    <div class="sect-h" style="margin-top:6px"><span class="eyebrow m">Largest IV moves</span><span class="grow"></span><span class="faint" style="font-size:11px">1D, vol pts</span></div>
+    <table class="tbl xs flush"><colgroup><col style="width:84px"><col><col><col style="width:110px"></colgroup><thead><tr><th>Expiry</th><th class="num">Mny</th><th class="num">IV</th><th class="num">Chg</th></tr></thead><tbody id="mv"></tbody></table>
+  </aside>
+</div>
+</section>
+</main>
+<footer class="statusbar">
+  <span class="seg-i"><b>1</b> of 5 panels · maximized</span>
+  <span class="seg-i">Layout <b>16:9 notebook</b></span>
+  <span class="seg-i"><span class="dot live"></span>DataHub <b>1,284</b> ticks/s</span>
+  <span class="seg-i">Mem <b>702 MB</b></span>
+  <span class="seg-i">Surface <b>17 × 14</b> nodes</span><span class="seg-i">Fit RMSE <b>0.42</b> vol pts</span>
+  <span class="sp"></span>
+  <span class="seg-i err">No errors</span>
+  <span style="width:96px"></span>
+</footer>
+<div class="demo-tag">Demo data</div>
+</div>
+<script>
+/* Shared prototype helpers: seeded RNG, SVG builders, scales, formatting. Deterministic: same seed, same picture. */
+function R(seed) { let a = seed >>> 0; return () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+function gauss(r) { let u = 0; while (!u) u = r(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * r()); }
+const CSS = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const NS = 'http://www.w3.org/2000/svg';
+function S(p, tag, a, txt) { const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); if (txt != null) e.textContent = txt; if (p) p.appendChild(e); return e; }
+function H(p, tag, cls, html, style) { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; if (style) e.style.cssText = style; if (p) p.appendChild(e); return e; }
+function svgIn(host) { const w = host.clientWidth, h = host.clientHeight; const s = S(host, 'svg', { width: w, height: h, viewBox: `0 0 ${w} ${h}`, class: 'svgc' }); return { s, w, h }; }
+function lin(d0, d1, r0, r1) { const k = (r1 - r0) / (d1 - d0); const f = v => r0 + (v - d0) * k; f.inv = p => d0 + (p - r0) / k; return f; }
+function nice(min, max, n = 5) { const step0 = (max - min) / n; const mag = Math.pow(10, Math.floor(Math.log10(step0))); const e = step0 / mag;
+  const step = (e >= 7.5 ? 10 : e >= 3.5 ? 5 : e >= 1.5 ? 2 : 1) * mag; const t = []; for (let v = Math.ceil(min / step - 1e-9) * step; v <= max + 1e-9; v += step) t.push(+v.toFixed(10)); return { t, step }; }
+function pd(xs, ys) { let d = ''; for (let i = 0; i < xs.length; i++) d += (i ? 'L' : 'M') + xs[i].toFixed(1) + ' ' + ys[i].toFixed(1); return d; }
+function fmt(v, d = 2) { return v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }); }
+function sgn(v, d = 2) { return (v >= 0 ? '+' : '') + fmt(v, d); }
+function grad(svg, id, color, o0 = 0.28, o1 = 0) { const defs = svg.querySelector('defs') || S(svg, 'defs', {}); const g = S(defs, 'linearGradient', { id, x1: 0, y1: 0, x2: 0, y2: 1 });
+  S(g, 'stop', { offset: 0, 'stop-color': color, 'stop-opacity': o0 }); S(g, 'stop', { offset: 1, 'stop-color': color, 'stop-opacity': o1 }); return `url(#${id})`; }
+function bizDays(end, n) { const out = []; const d = new Date(end); while (out.length < n) { const w = d.getDay(); if (w && w < 6) out.push(new Date(d)); d.setDate(d.getDate() - 1); } return out.reverse(); }
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+function hex2rgb(h) { h = h.replace('#', ''); return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)]; }
+function mix(a, b, t) { return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]; }
+function ramp(stops, t) { t = Math.max(0, Math.min(1, t)) * (stops.length - 1); const i = Math.min(stops.length - 2, Math.floor(t)); return mix(stops[i], stops[i + 1], t - i); }
+function rgb(c, a = 1) { return `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`; }
+/* Month gridlines + labels for a business-day date array mapped by x(i). */
+function monthAxis(g, dates, x, y0, y1, opts = {}) { let last = -1; for (let i = 0; i < dates.length; i++) { const m = dates[i].getMonth(); if (m !== last) { if (last !== -1 || opts.first) {
+  const px = Math.round(x(i)) + 0.5; S(g, 'line', { x1: px, x2: px, y1: y0, y2: y1, class: 'gl' });
+  const lab = m === 0 ? `Jan '${String(dates[i].getFullYear()).slice(2)}` : `${MON[m]} ${String(dates[i].getDate()).padStart(2, '0')}`;
+  S(g, 'text', { x: px, y: y1 + 12, 'text-anchor': 'middle' }, lab); } last = m; } } }
+
+document.fonts.ready.then(() => {
+const rnd = R(4410);
+const M = []; for (let m = 80; m <= 120.001; m += 2.5) M.push(m);
+const TT = [0.019, 0.038, 0.115, 0.211, 0.288, 0.537, 0.786, 1.04, 1.53, 2.04, 3.05, 4.05, 5.05, 7.04];
+const TL = ['11 Dec 2026', '18 Dec 2026', '15 Jan 2027', '19 Feb 2027', '19 Mar 2027', '18 Jun 2027', '17 Sep 2027', '17 Dec 2027', '16 Jun 2028', '15 Dec 2028', '21 Dec 2029', '20 Dec 2030', '19 Dec 2031', '17 Dec 2033'];
+function ivf(m, T) { const k = Math.log(m / 100);
+  const atm = 50 + 11 * Math.exp(-T / 0.3) + 1.6 * Math.exp(-((T - 0.11) ** 2) / 0.004);
+  const skew = -(16 * Math.exp(-T / 0.5) + 9); const curv = 34 * Math.exp(-T / 0.25) + 8;
+  let v = atm + skew * k + curv * k * k; v += 7 * Math.exp(-T / 0.03) * Math.max(0, k) * 6; return v; }
+const IV = TT.map(T => M.map(m => ivf(m, T) + (T < 0.3 ? 0.45 : 0.18) * gauss(rnd)));
+let lo = Infinity, hi = -Infinity; IV.forEach(r => r.forEach(v => { lo = Math.min(lo, v); hi = Math.max(hi, v); }));
+const VLO = 45, VHI = 80;
+const stops = [null, hex2rgb(CSS('--accent')), hex2rgb(CSS('--text')), hex2rgb(CSS('--series-3')), hex2rgb(CSS('--series-7')), hex2rgb(CSS('--down'))];
+stops[0] = mix(hex2rgb(CSS('--accent')), [0, 0, 0], 0.62);
+const col = v => ramp(stops, (v - VLO) / (VHI - VLO));
+// legend bar
+{ const lb = document.getElementById('lbar'); const cs = []; for (let i = 0; i <= 10; i++) cs.push(rgb(col(VHI - i * (VHI - VLO) / 10)) + ' ' + (i * 10) + '%'); lb.style.background = `linear-gradient(${cs.join(',')})`;
+  for (let v = VLO; v <= VHI; v += 5) H(lb, 'span', 'tk', fmt(v, 0), `top:${(1 - (v - VLO) / (VHI - VLO)) * 100}%`); }
+
+const stage = document.getElementById('stage'), cv = document.getElementById('cv');
+const W = stage.clientWidth, Hh = stage.clientHeight; cv.width = W; cv.height = Hh; const g = cv.getContext('2d');
+const nm = M.length, nt = TT.length;
+const th = 38 * Math.PI / 180, ph = 24 * Math.PI / 180, sc = 385, cx = W * 0.49, cy = Hh * 0.6, YH = 0.95, D = 13;
+function P(x, y, z) { const X = z * Math.sin(th) - x * Math.cos(th); const Z = x * Math.sin(th) + z * Math.cos(th);
+  const sy = y * Math.cos(ph) - Z * Math.sin(ph); const depth = Z * Math.cos(ph) + y * Math.sin(ph); const f = D / (D - depth);
+  return [cx + X * sc * f, cy - sy * sc * f, depth]; }
+const wx = i => i / (nm - 1) * 2 - 1, wz = j => j / (nt - 1) * 2 - 1, wy = v => (v - VLO) / (VHI - VLO) * YH;
+const lineC = CSS('--line'), softC = CSS('--line-soft'), faint = CSS('--text-faint'), muted = CSS('--text-muted');
+function seg(a, b, c, w = 1) { g.strokeStyle = c; g.lineWidth = w; g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke(); }
+function poly(pts, fill, stroke) { g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.closePath(); if (fill) { g.fillStyle = fill; g.fill(); } if (stroke) { g.strokeStyle = stroke; g.lineWidth = 1; g.stroke(); } }
+g.font = '10px Inter'; g.textBaseline = 'middle';
+// floor
+poly([P(-1, 0, -1), P(1, 0, -1), P(1, 0, 1), P(-1, 0, 1)], 'rgba(237,237,238,0.025)', lineC);
+for (let i = 0; i < nm; i += 2) seg(P(wx(i), 0, -1), P(wx(i), 0, 1), softC);
+for (let j = 0; j < nt; j++) seg(P(-1, 0, wz(j)), P(1, 0, wz(j)), softC);
+// back walls: z = -1 (shortest expiry) and x = -1 (80%)
+poly([P(-1, 0, -1), P(1, 0, -1), P(1, YH, -1), P(-1, YH, -1)], 'rgba(237,237,238,0.02)', lineC);
+poly([P(-1, 0, -1), P(-1, 0, 1), P(-1, YH, 1), P(-1, YH, -1)], 'rgba(237,237,238,0.02)', lineC);
+for (let v = VLO; v <= VHI; v += 5) { const y = wy(v); seg(P(-1, y, -1), P(1, y, -1), softC); seg(P(-1, y, -1), P(-1, y, 1), softC); }
+for (let i = 0; i < nm; i += 4) seg(P(wx(i), 0, -1), P(wx(i), YH, -1), softC);
+for (let j = 0; j < nt; j += 3) seg(P(-1, 0, wz(j)), P(-1, YH, wz(j)), softC);
+// wall projections (skew on z=-1 wall at the 1Y expiry, term structure on x=-1 wall at ATM): faint guide curves
+g.setLineDash([3, 3]);
+{ const j = 7; g.beginPath(); M.forEach((m, i) => { const p = P(wx(i), wy(IV[j][i]), -1); i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]); }); g.strokeStyle = 'rgba(120,170,255,0.55)'; g.lineWidth = 1; g.stroke(); }
+{ const i = 8; g.beginPath(); TT.forEach((t, j) => { const p = P(-1, wy(IV[j][i]), wz(j)); j ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]); }); g.strokeStyle = 'rgba(120,170,255,0.55)'; g.stroke(); }
+g.setLineDash([]);
+// vol axis labels on the outer wall edges
+g.fillStyle = faint;
+for (let v = VLO; v <= VHI; v += 5) { const y = wy(v); const a = P(1, y, -1); if (v > VLO) { g.textAlign = 'right'; g.fillText(fmt(v, 2), a[0] - 8, a[1]); seg(a, [a[0] - 4, a[1]], lineC); }
+  const b = P(-1, y, 1); if (v > VLO) { g.textAlign = 'left'; g.fillText(fmt(v, 2), b[0] + 8, b[1]); seg(b, [b[0] + 4, b[1]], lineC); } }
+// surface quads, painter's algorithm
+const L = (() => { const l = [-0.45, 0.8, 0.4]; const n = Math.hypot(...l); return l.map(v => v / n); })();
+const quads = [];
+for (let j = 0; j < nt - 1; j++) for (let i = 0; i < nm - 1; i++) {
+  const c = [[i, j], [i + 1, j], [i + 1, j + 1], [i, j + 1]].map(([a, b]) => [wx(a), wy(IV[b][a]), wz(b)]);
+  const u = c[1].map((v, k) => v - c[0][k]), w = c[3].map((v, k) => v - c[0][k]);
+  let n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]]; const nl = Math.hypot(...n); n = n.map(v => v / nl); if (n[1] < 0) n = n.map(v => -v);
+  const lit = 0.58 + 0.42 * Math.max(0, n[0] * L[0] + n[1] * L[1] + n[2] * L[2]);
+  const avg = (IV[j][i] + IV[j][i + 1] + IV[j + 1][i + 1] + IV[j + 1][i]) / 4;
+  const pts = c.map(p => P(...p)); quads.push({ pts, d: pts.reduce((s, p) => s + p[2], 0) / 4, avg, lit });
+}
+quads.sort((a, b) => a.d - b.d);
+for (const q of quads) { const c = col(q.avg).map(v => v * q.lit); poly(q.pts, rgb(c, 0.94), rgb(c.map(v => v * 0.55), 0.9)); }
+// front edges + axis labels
+g.fillStyle = muted;
+for (let j = 0; j < nt; j++) { const p = P(1, 0, wz(j)); seg(p, [p[0] - 5, p[1] + 3], lineC); g.textAlign = 'right'; g.fillStyle = j === 7 ? CSS('--text-strong') : faint; g.fillText(TL[j], p[0] - 9, p[1] + 4); }
+for (let i = 0; i < nm; i += 2) { const p = P(wx(i), 0, 1); seg(p, [p[0] + 4, p[1] + 4], lineC); g.textAlign = 'left'; g.fillStyle = faint; g.fillText(fmt(M[i], 1) + '%', p[0] + 8, p[1] + 9); }
+g.font = '500 11px Inter'; g.fillStyle = muted; g.textAlign = 'center';
+{ const a = P(1, 0, -0.1); g.fillText('EXPIRY', a[0] - 150, a[1] + 28); const b = P(0.1, 0, 1); g.fillText('MONEYNESS', b[0] + 150, b[1] + 36); const c = P(1, YH, -1); g.fillText('IMPLIED VOL (%)', c[0] - 10, c[1] - 18); }
+// tracked point: 18 Jun 2027 (j=5), 95% (i=6)
+{ const i = 6, j = 5, v = IV[j][i]; const p = P(wx(i), wy(v), wz(j)), f = P(wx(i), 0, wz(j));
+  g.setLineDash([2, 3]); seg(p, f, 'rgba(237,237,238,0.5)'); g.setLineDash([]);
+  g.beginPath(); g.arc(p[0], p[1], 4, 0, Math.PI * 2); g.fillStyle = CSS('--accent'); g.fill(); g.lineWidth = 1.5; g.strokeStyle = CSS('--bg'); g.stroke();
+  g.beginPath(); g.arc(p[0], p[1], 8, 0, Math.PI * 2); g.strokeStyle = 'rgba(120,170,255,0.45)'; g.lineWidth = 1; g.stroke();
+  const tip = H(stage, 'div', 'tip', `<b>${TL[j]} · ${fmt(M[i], 1)}%</b><div class="r2"><span class="k">Implied vol</span><span>${fmt(v, 2)}</span></div><div class="r2"><span class="k">Strike</span><span>${fmt(197.62 * M[i] / 100, 2)}</span></div><div class="r2"><span class="k">Delta (call)</span><span>0.62</span></div><div class="r2"><span class="k">Vega</span><span>0.71</span></div><div class="r2"><span class="k">Δ IV 1D</span><span class="up">+0.94</span></div><hr><span class="k">Click to pin · open in Skew</span>`);
+  tip.style.left = (p[0] + 16) + 'px'; tip.style.top = (p[1] - 150) + 'px'; }
+// ---- rail minis ----
+function mini(id, xs, series, xl, fmtX, yfmt) { const host = document.querySelector('#' + id + ' .host'); const { s, w, h } = svgIn(host); const gg = S(s, 'g', {});
+  const all = series.flatMap(q => q.v); const ylo = Math.floor(Math.min(...all) - 1), yhi = Math.ceil(Math.max(...all) + 1);
+  const x = lin(xs[0], xs[xs.length - 1], 36, w - 22), y = lin(ylo, yhi, h - 22, 10);
+  for (const v of nice(ylo, yhi, 4).t) { const yy = Math.round(y(v)) + 0.5; S(gg, 'line', { x1: 36, x2: w - 22, y1: yy, y2: yy, class: 'gl' }); S(gg, 'text', { x: 30, y: yy + 3, 'text-anchor': 'end' }, yfmt(v)); }
+  xl.forEach(([v, t]) => S(gg, 'text', { x: x(v), y: h - 8, 'text-anchor': 'middle' }, t));
+  for (const q of series) { S(gg, 'path', { d: pd(xs.map(x), q.v.map(y)), fill: 'none', stroke: q.c, 'stroke-width': 1.2, 'stroke-dasharray': q.dash || 'none' });
+    if (q.dots) xs.forEach((xv, k) => S(gg, 'circle', { cx: x(xv), cy: y(q.v[k]), r: 2, fill: q.c })); } }
+const atmI = 8, tx = TT.map((t, j) => j);
+mini('m-term', tx, [{ v: TT.map((t, j) => IV[j][atmI] + 1.1 - j * 0.05), c: CSS('--text-faint'), dash: '3 3' }, { v: TT.map((t, j) => IV[j][atmI]), c: CSS('--accent'), dots: 1 }], [[0, '1W'], [2, '1M'], [5, '6M'], [7, '1Y'], [9, '2Y'], [11, '4Y'], [13, '7Y']], null, v => fmt(v, 0));
+mini('m-skew', M, [{ v: M.map((m, i) => IV[5][i] - 0.6 + (i < 8 ? 0.4 : 0)), c: CSS('--text-faint'), dash: '3 3' }, { v: M.map((m, i) => IV[5][i]), c: CSS('--accent'), dots: 1 }], [[80, '80%'], [90, '90%'], [100, '100%'], [110, '110%'], [120, '120%']], null, v => fmt(v, 0));
+// vol table with ramp tint
+const pick = [2, 4, 5, 7, 9, 11], picI = [0, 4, 8, 12, 16];
+const TS = TL.map(t => t.replace(/ 20(\d\d)$/, " '$1"));
+document.getElementById('vt').innerHTML = pick.map(j => `<tr><td class="name">${TS[j]}</td>${picI.map(i => { const c = col(IV[j][i]); return `<td class="num" style="box-shadow: inset 2px 0 0 ${rgb(c, 0.9)}">${fmt(IV[j][i], 2)}</td>`; }).join('')}</tr>`).join('');
+const mvs = [[0, 16, 2.84], [1, 14, 2.12], [2, 12, 1.46], [0, 0, -1.31], [5, 4, 0.94], [3, 2, -0.88]];
+document.getElementById('mv').innerHTML = mvs.map(([j, i, c]) => `<tr><td class="name">${TS[j]}</td><td class="num dim">${fmt(M[i], 1)}%</td><td class="num">${fmt(IV[j][i], 2)}</td><td class="num"><span class="row" style="gap:6px;justify-content:flex-end"><span class="bar2" style="width:52px;flex:none"><i class="${c > 0 ? 'p' : 'n'}" style="width:${Math.abs(c) / 3 * 50}%"></i></span><span class="${c > 0 ? 'up' : 'down'}">${sgn(c)}</span></span></td></tr>`).join('');
+});
+</script>
+</body>
+</html>

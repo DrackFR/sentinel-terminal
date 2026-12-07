@@ -17,12 +17,13 @@ path = "src/main.rs"
 [build-dependencies]
 tauri-build.workspace = true
 
-# Rule S1: the UI layer may depend on core, storage and bquant only.
-# It NEVER depends on `sentinel-providers` or direct HTTP clients (reqwest, hyper, ureq).
+# Rule S1: the UI layer may depend on core, storage and squant only.
+# It NEVER depends on `sentinel-providers`, `sentinel-llm`, `sentinel-extract`, `sentinel-mcp`
+# or direct HTTP/WS clients (reqwest, hyper, ureq, tokio-tungstenite).
 [dependencies]
 sentinel-core.workspace = true
 sentinel-storage.workspace = true
-sentinel-bquant.workspace = true
+sentinel-squant.workspace = true
 serde.workspace = true
 tauri.workspace = true
 

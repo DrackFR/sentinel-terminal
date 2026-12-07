@@ -4241,13 +4241,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "sentinel-bquant"
-version = "0.1.0"
-dependencies = [
- "sentinel-core",
-]
-
-[[package]]
 name = "sentinel-cmd-macro"
 version = "0.1.0"
 
@@ -4269,12 +4262,33 @@ dependencies = [
 name = "sentinel-desktop"
 version = "0.1.0"
 dependencies = [
- "sentinel-bquant",
  "sentinel-core",
+ "sentinel-squant",
  "sentinel-storage",
  "serde",
  "tauri",
  "tauri-build",
+]
+
+[[package]]
+name = "sentinel-extract"
+version = "0.1.0"
+dependencies = [
+ "sentinel-core",
+]
+
+[[package]]
+name = "sentinel-llm"
+version = "0.1.0"
+dependencies = [
+ "sentinel-core",
+]
+
+[[package]]
+name = "sentinel-mcp"
+version = "0.1.0"
+dependencies = [
+ "sentinel-core",
 ]
 
 [[package]]
@@ -4309,6 +4323,13 @@ dependencies = [
  "zeroize",
  "zip",
  "zstd",
+]
+
+[[package]]
+name = "sentinel-squant"
+version = "0.1.0"
+dependencies = [
+ "sentinel-core",
 ]
 
 [[package]]
