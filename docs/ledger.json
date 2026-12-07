@@ -259,7 +259,12 @@
     {
       "id": "SPEC-0006",
       "wave": 3,
-      "status": "planned"
+      "status": "in_progress",
+      "pr": 11,
+      "branch": "feat/spec-0006-datahub-and-arrow-ipc",
+      "implementer_models": [
+        "claude/opus-5.5"
+      ]
     },
     {
       "id": "SPEC-0007",
@@ -291,12 +296,26 @@
     {
       "id": "SPEC-0011",
       "wave": 3,
-      "status": "in_progress",
+      "status": "merged",
+      "merge_commit": "c100e81",
+      "merged_at": "2026-12-07",
       "pr": 5,
-      "branch": "feat/spec-0011-workspace-expansion",
+      "rounds": [
+        {
+          "round": 0,
+          "commit": "4893673",
+          "verdict": "APPROVE",
+          "blocking": 0,
+          "reviewer": "claude/opus-5.5"
+        }
+      ],
       "implementer_models": [
         "claude/opus-5.5"
-      ]
+      ],
+      "reviewer_models": [
+        "claude/opus-5.5"
+      ],
+      "note": "bquant->squant rename, llm/extract/mcp skeletons, S1 9-row table, Wave 3 core contracts (venue keys, PERP/PM topics, TopicPolicy, envelope validation, DataHubSink, Arrow builders), widget-pack discovery"
     },
     {
       "id": "SPEC-0012",
@@ -545,6 +564,55 @@
       "measured_at": "2026-12-07",
       "scope": "main",
       "proxy": true
+    },
+    {
+      "spec": "SPEC-0011",
+      "ref": "4893673",
+      "at": "2026-12-07",
+      "results": [
+        {
+          "name": "analytical_batch_from_trades_100k",
+          "median": "2.1112 ms",
+          "ceiling": "< 5.0 ms",
+          "pass": true
+        },
+        {
+          "name": "analytical_batch_from_book_deltas_100k",
+          "median": "1.8613 ms",
+          "ceiling": "< 5.0 ms",
+          "pass": true
+        },
+        {
+          "name": "analytical_batch_to_ohlcv_bars_100k",
+          "median": "812.33 µs",
+          "ceiling": "< 1.5 ms",
+          "pass": true
+        },
+        {
+          "name": "envelope_validate_trade",
+          "median": "11.343 ns",
+          "ceiling": "< 100 ns",
+          "pass": true
+        },
+        {
+          "name": "envelope_validate_book_snapshot_2x50",
+          "median": "647.19 ns",
+          "ceiling": "< 1.0 µs",
+          "pass": true
+        },
+        {
+          "name": "instrument_key_parse_display",
+          "median": "126.45 ns",
+          "ceiling": "< 250 ns",
+          "pass": true
+        },
+        {
+          "name": "freshness_policy_classify",
+          "median": "3.2416 ns",
+          "ceiling": "< 20 ns",
+          "pass": true
+        }
+      ]
     }
   ],
   "gates": [
@@ -586,6 +654,27 @@
       },
       "tests_passed": 62,
       "note": "SPEC-0019 dashboard 2.0, Opus review APPROVE"
+    },
+    {
+      "at": "2026-12-07T23:20:00Z",
+      "ref": "feat/spec-0011@4893673",
+      "checks": {
+        "cargo_check": "pass",
+        "clippy": "pass",
+        "cargo_test": "pass",
+        "cargo_deny": "pass",
+        "check_deps": "pass",
+        "check_deps_selftest": "pass",
+        "unittest": "pass",
+        "vitest": "pass",
+        "merge_with_main": "pass",
+        "ci_rust": "pass",
+        "ci_rust_desktop": "pass",
+        "ci_guards": "pass",
+        "ci_desktop": "pass"
+      },
+      "tests_passed": 180,
+      "note": "SPEC-0011 TL gate: vitest 180/180, unittest 62 OK, CHECK_DEPS_OK 9 members, self-test 30 cases; CI rust 22m / rust-desktop 25m on cold cache"
     }
   ],
   "decisions": [
