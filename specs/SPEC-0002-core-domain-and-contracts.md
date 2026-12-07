@@ -40,6 +40,8 @@ The implementing agent is authorized to create or modify **ONLY** the paths list
 
 > **Amendment A1 (2026-12-07, Architect):** the original text required a nested `[workspace]` table and forbade committing `Cargo.lock`. Both are unworkable. Cargo rejects a nested `[workspace]` root reached through a path dependency (`error: multiple workspace roots found in the same workspace`, reproduced with cargo 1.99.0). The implicit member that results otherwise is rejected by `tools/check_deps.py`'s closed map. CI runs `cargo check --locked`, so an unsynchronized lockfile fails on `main`. The amendment therefore authorizes the two minimal edits listed above.
 >
+> **Amendment A2 (2026-12-07, Architect) — time crate:** `chrono` is flagged unmaintained by RUSTSEC-2026-0543 (2026-09-14, no patched versions; recommended alternatives `jiff`/`time`), which fails `cargo deny check` (`unmaintained = "workspace"`) for any direct workspace dependency. All frozen contracts therefore use **`jiff` 1.x**: `jiff::civil::Date` replaces `chrono::NaiveDate` and `jiff::Timestamp` (UTC instant) replaces `chrono::DateTime<chrono::Utc>`. `sentinel-core` MUST NOT depend on `chrono` directly (a transitive edge through `arrow-array` is acceptable). `deny.toml` stays unchanged — do not add advisory ignores.
+>
 > **Worktree Lockfile & Dashboard Hygiene:** Commit `Cargo.lock` changes required by this Spec's dependencies (nothing else). Do NOT commit mutations to `docs/progress.*` from this branch; run verification commands locally, record literal outputs in `.sentinel/handoff.json`, and revert any generated untracked/modified protected files before finalizing the diff.
 
 ---
@@ -67,9 +69,9 @@ pub struct VintageId(String);  // Immutable vintage identifier (date or content 
 #[derive(Debug, Clone, PartialEq)]
 pub struct MacroObservation {
     pub series_id: SeriesId,
-    pub observation_date: chrono::NaiveDate,      // Economic reference period
-    pub known_at: chrono::DateTime<chrono::Utc>,  // Public release timestamp (realtime_start)
-    pub realtime_end: Option<chrono::DateTime<chrono::Utc>>,
+    pub observation_date: jiff::civil::Date,      // Economic reference period
+    pub known_at: jiff::Timestamp,  // Public release timestamp (realtime_start)
+    pub realtime_end: Option<jiff::Timestamp>,
     pub vintage_id: VintageId,
     pub value: f64,
     pub is_preliminary: bool,                     // Flags in-progress BCB SGS / flash releases
@@ -80,14 +82,14 @@ pub struct MacroObservation {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PointInTimeQuery {
     pub series_id: SeriesId,
-    pub as_of_date: chrono::DateTime<chrono::Utc>, // Non-optional to prevent silent look-ahead bias
-    pub start_observation: Option<chrono::NaiveDate>,
-    pub end_observation: Option<chrono::NaiveDate>,
+    pub as_of_date: jiff::Timestamp, // Non-optional to prevent silent look-ahead bias
+    pub start_observation: Option<jiff::civil::Date>,
+    pub end_observation: Option<jiff::civil::Date>,
     pub include_preliminary: bool,
 }
 ```
 
-- **Pure Invariant:** `MacroObservation::is_visible_as_of(&self, as_of: DateTime<Utc>) -> bool` MUST enforce `self.known_at <= as_of && self.realtime_end.map_or(true, |end| as_of < end)`.
+- **Pure Invariant:** `MacroObservation::is_visible_as_of(&self, as_of: jiff::Timestamp) -> bool` MUST enforce `self.known_at <= as_of && self.realtime_end.map_or(true, |end| as_of < end)`.
 - Pure helper `select_pit_series(observations: &[MacroObservation], query: &PointInTimeQuery) -> Vec<&MacroObservation>` deduplicates per `observation_date`, retaining only the latest visible vintage with `known_at <= query.as_of_date`.
 
 ### 4.2 Raw OHLCV & Point-in-Time Corporate Actions (`src/ohlcv.rs`, `src/corporate_actions.rs` — Rule D3)
@@ -118,10 +120,10 @@ pub enum CorporateActionKind {
 pub struct CorporateActionEvent {
     pub figi: Figi,
     pub kind: CorporateActionKind,
-    pub ex_date: chrono::NaiveDate,
-    pub record_date: Option<chrono::NaiveDate>,
-    pub pay_date: Option<chrono::NaiveDate>,
-    pub known_at: chrono::DateTime<chrono::Utc>,
+    pub ex_date: jiff::civil::Date,
+    pub record_date: Option<jiff::civil::Date>,
+    pub pay_date: Option<jiff::civil::Date>,
+    pub known_at: jiff::Timestamp,
     pub ratio_numerator: f64,    // e.g., 2.0 for 2:1 split
     pub ratio_denominator: f64,  // e.g., 1.0 for 2:1 split
     pub cash_amount: Option<f64>,
@@ -138,13 +140,13 @@ pub enum PriceAdjustmentMode {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AdjustmentFactor {
-    pub ex_date: chrono::NaiveDate,
+    pub ex_date: jiff::civil::Date,
     pub split_factor: f64,
     pub total_return_factor: f64,
 }
 ```
 
-- **Pure Deterministic Computation:** `pub fn compute_adjusted_ohlcv(raw: &[RawOhlcvBar], actions: &[CorporateActionEvent], mode: PriceAdjustmentMode, as_of_date: DateTime<Utc>) -> Result<Vec<RawOhlcvBar>, CoreError>` MUST:
+- **Pure Deterministic Computation:** `pub fn compute_adjusted_ohlcv(raw: &[RawOhlcvBar], actions: &[CorporateActionEvent], mode: PriceAdjustmentMode, as_of_date: jiff::Timestamp) -> Result<Vec<RawOhlcvBar>, CoreError>` MUST:
   1. Ignore any `CorporateActionEvent` where `event.known_at > as_of_date` (no look-ahead leakage).
   2. Never leak cash dividends (`Dividend` / `Jcp`) prior to `ex_date` under `TotalReturn` mode.
   3. Return exact unmutated raw prices when `mode == PriceAdjustmentMode::Raw`.
@@ -166,7 +168,7 @@ pub struct AdjustmentFactor {
 ### 4.4 Asset Classes, Freshness Badges, Provenance & DataHub Contracts (`src/datahub.rs`, `src/freshness.rs`, `src/kpi.rs` — Rules S3, S4, D2, D4, D5)
 
 - `AssetClass` (12 exact typed classes): `Eq`, `Etf`, `Idx`, `Cur`, `Cmd`, `Fut`, `Bnd`, `Cc`, `Perp`, `Opt`, `Pm`, `Mac`.
-- `FreshnessBadge`: `Live` (`"A"`, `< 60 s`), `DelayedShort` (`"L"`, `1–20 min`), `Stale` (`"S"` / `"STALE"`), `DelayedEod` (`"*"`), with deterministic helper `FreshnessBadge::from_age(age: Duration, is_eod: bool) -> Self`.
+- `FreshnessBadge`: `Live` (`"A"`, `< 60 s`), `DelayedShort` (`"L"`, `1–20 min`), `Stale` (`"S"` / `"STALE"`), `DelayedEod` (`"*"`), with deterministic helper `FreshnessBadge::from_age(age: std::time::Duration, is_eod: bool) -> Self`.
 - `ExtractedKpi` & `KpiReviewStatus { AutoExtracted, HumanVerified }` carrying mandatory `source_file_hash: [u8; 32]`, `literal_quote: String`, `page_number: u32`, `document_uri: String`.
 - `DataHubTopic`: canonical formatting & parsing for `market:quote:<FIGI>`, `market:book:<FIGI>`, `market:trade:<FIGI>`, `macro:pit:<SERIES>`, `prediction:book:<MARKET_ID>`, `news:stream:<CHANNEL>`, `provider:health:<PROVIDER_ID>`. Rejects raw unnormalized vendor symbols.
 - `TopicPolicy { pub coalesce_window_ms: u16, pub ring_capacity: usize, pub drop_oldest: bool }`.
