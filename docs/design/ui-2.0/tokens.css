@@ -1,0 +1,116 @@
+/*
+ * Sentinel UI 2.0 — design tokens (Architect, 2026-12-07).
+ * Visual language inspired by the "terafab" design reference (devdojo.com/inspiration/terafab):
+ * black ground, featherweight Inter Tight figures, Inter UI, 1px hairlines, a single cool accent
+ * used as a tiny glow, 2px radii, no shadows, no gradients. Inspiration only: no brand names,
+ * logos or copy. Density follows a professional market terminal (11-12px data, compact rows).
+ *
+ * This file is the single source of truth. The desktop app (SPEC-0020) copies it verbatim into
+ * apps/desktop/src/styles/tokens.css. Components never use raw hex values.
+ */
+
+/* Self-hosted fonts (SIL OFL 1.1). Prototype: ./fonts/. App: @fontsource-variable packages. */
+@font-face { font-family: "Inter Tight"; src: url("./fonts/InterTight-Variable.woff2") format("woff2"); font-weight: 100 900; font-display: block; }
+@font-face { font-family: "Inter"; src: url("./fonts/Inter-Variable.woff2") format("woff2"); font-weight: 100 900; font-display: block; }
+@font-face { font-family: "Unbounded"; src: url("./fonts/Unbounded-Variable.woff2") format("woff2"); font-weight: 200 900; font-display: block; }
+
+:root {
+  color-scheme: dark;
+
+  /* ---- Ground & surfaces ---- */
+  --bg: #000000;                 /* page ground, canvas, chart background */
+  --surface: #0a0a0b;            /* panel body, menus, command palette */
+  --surface-2: #111113;          /* panel header, toolbar, table header, row hover */
+  --surface-3: #18181b;          /* pressed / selected row, input fill on focus */
+  --glass: rgba(237, 237, 238, 0.06);      /* quiet fills (chips, segmented controls) */
+  --glass-hover: rgba(237, 237, 238, 0.10);
+  --glass-strong: rgba(237, 237, 238, 0.14); /* secondary button */
+  --glass-strong-hover: rgba(237, 237, 238, 0.22);
+
+  /* ---- Hairlines (always 1px) ---- */
+  --line: rgba(237, 237, 238, 0.12);         /* default divider, panel border */
+  --line-soft: rgba(237, 237, 238, 0.07);    /* table row separators, chart grid */
+  --line-strong: rgba(237, 237, 238, 0.22);  /* focused panel border, input border hover */
+
+  /* ---- Text ladder ---- */
+  --text-strong: #ffffff;                    /* headline figures, active tab, focused values */
+  --text: #ededee;                           /* primary values */
+  --text-muted: rgba(237, 237, 238, 0.62);   /* labels, secondary, dimmed continuation */
+  --text-faint: rgba(237, 237, 238, 0.40);   /* metadata, inactive rows, axis labels */
+  --text-ghost: rgba(237, 237, 238, 0.24);   /* placeholders, disabled */
+
+  /* ---- The single accent ---- */
+  --accent: #78aaff;                                   /* focus, selection, links, live dot */
+  --accent-dim: rgba(120, 170, 255, 0.14);             /* selection fill */
+  --accent-line: rgba(120, 170, 255, 0.45);            /* focus ring, active underline */
+  --glow: 0 0 5px rgba(120, 170, 255, 0.38);           /* the only shadow in the system */
+
+  /* ---- Market semantics (muted, never neon) ---- */
+  --up: #4cc38a;
+  --down: #e5484d;
+  --up-fill: rgba(76, 195, 138, 0.16);
+  --down-fill: rgba(229, 72, 77, 0.16);
+  --up-fill-strong: rgba(76, 195, 138, 0.34);
+  --down-fill-strong: rgba(229, 72, 77, 0.34);
+  --warn: #d6a64a;               /* STALE, delayed "*", human checkpoint */
+  --ai: var(--accent);           /* AI provenance markers reuse the accent */
+
+  /* Heatmap ramp (diverging, 7 steps) */
+  --heat-n3: #5c1f22; --heat-n2: #7d2a2e; --heat-n1: #3a1c1e;
+  --heat-0: #161618;
+  --heat-p1: #16301f; --heat-p2: #1d5236; --heat-p3: #23704a;
+
+  /* Categorical series palette (muted, ordered; accent first) */
+  --series-1: #78aaff; --series-2: #ededee; --series-3: #e3c07b; --series-4: #7fd1b9;
+  --series-5: #e58fa0; --series-6: #b59cff; --series-7: #f0a36b; --series-8: #93a7bb;
+
+  /* Link-group colors (panel linking, like A/B/C groups) */
+  --link-a: #78aaff; --link-b: #e3c07b; --link-c: #7fd1b9; --link-d: #e58fa0;
+
+  /* ---- Typography ---- */
+  --font-display: "Inter Tight", "Inter", "Helvetica Neue", Arial, sans-serif; /* figures, titles */
+  --font-ui: "Inter", system-ui, -apple-system, "Segoe UI", Arial, sans-serif;  /* everything else */
+  --font-chip: "Unbounded", "Inter", sans-serif;                                /* tiny codes only */
+  --numeric: tabular-nums;      /* every number uses Inter with tabular figures; no monospace face */
+
+  --fs-micro: 10px;   /* chip codes, axis ticks */
+  --fs-label: 11px;   /* labels, table headers, eyebrows (uppercase, +0.06em) */
+  --fs-data: 12px;    /* table cells, values, menu items, tabs */
+  --fs-ui: 12.5px;    /* inputs, command line */
+  --fs-title: 13px;   /* panel titles (Inter 500) */
+  --fs-h3: 18px;      /* section figures (Inter Tight 300, -0.02em) */
+  --fs-h2: 28px;      /* hero stat in a panel (Inter Tight 300, -0.03em) */
+  --fs-h1: 44px;      /* full-screen function hero (Inter Tight 300, -0.035em) */
+  --lh-data: 1.35;
+  --track-display: -0.03em;
+  --track-eyebrow: 0.06em;
+
+  /* ---- Geometry ---- */
+  --radius: 2px;      /* buttons, inputs, chips, panels */
+  --radius-md: 4px;   /* media frames, cards */
+  --space-1: 2px; --space-2: 4px; --space-3: 6px; --space-4: 8px; --space-5: 12px;
+  --space-6: 16px; --space-7: 24px; --space-8: 36px;
+  --row-h: 20px;      /* dense table row */
+  --row-h-comfy: 24px;
+  --titlebar-h: 32px; /* custom window titlebar with tabs */
+  --toolbar-h: 28px;  /* launchpad toolbar */
+  --panel-header-h: 26px;
+  --statusbar-h: 20px;
+
+  /* ---- Motion (slow fades, nothing bouncy) ---- */
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --dur-fast: 120ms;
+  --dur: 240ms;
+  --dur-slow: 600ms;
+}
+
+html, body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--fs-data);
+  line-height: var(--lh-data);
+  font-variant-numeric: var(--numeric);
+  font-feature-settings: "tnum" 1, "cv11" 1, "ss01" 1; /* Inter: tabular, single-storey a, open digits */
+  -webkit-font-smoothing: antialiased;
+}
