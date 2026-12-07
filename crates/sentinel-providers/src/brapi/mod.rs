@@ -1,16 +1,38 @@
 //! Brapi Pro connector (`brapi.dev`): B3 equities, FIIs, Tesouro, debentures, options
 //! and futures, BYOK.
 //!
-//! * **Raw vs adjusted (Rule D3):** only the traded `open/high/low/close/volume` of
-//!   `historicalDataPrice` become [`RawOhlcvBar`]s. `adjustedClose` is never read, so an
-//!   adjusted series can never become the stored price series.
+//! * **Raw vs adjusted (Rule D3):** brapi's `open/high/low/close` (and the cash `rate`)
+//!   are expressed in the scale of the split/reverse-split/bonus **adjusted** quotes
+//!   (brapi OpenAPI: `rate` is "na escala das cotações ajustadas por desdobramentos,
+//!   grupamentos e bonificações (`close` do histórico)"). Every request therefore asks
+//!   for `includeRaw=true` (Pro plan), which adds the as-traded `rawOpen/rawHigh/rawLow/
+//!   rawClose` (daily bars) and the declared cash amount `rawRate`:
+//!   * a bar carrying all four `raw*` fields is emitted from them as-is;
+//!   * otherwise its raw prices are **reconstructed** as `adjusted × cumulative share
+//!     factor` of the share-ratio events in the same response whose ex-date is strictly
+//!     after the bar's (UTC) day, and [`BrapiOutput::bar_basis`] says so;
+//!   * a cash event with `rawRate` carries it unchanged as `cash_amount`; without it the
+//!     amount is `rate × cumulative share factor` of the events whose ex-date is on or
+//!     after its own, and the event is listed in [`BrapiOutput::derived_cash_amounts`]
+//!     (provenance: the event type has no such field).
+//!
+//!   This keeps `sentinel_core::corporate_actions` consistent: it builds the
+//!   total-return factor `1 - cash / previous raw close` over raw prices, so a
+//!   split-adjusted `rate` would re-express pre-split dividends a second time.
+//!   `adjustedClose` (also dividend-adjusted) is never read. `volume` is kept as reported.
+//! * **`includeRaw` refusal:** a plan without it answers HTTP 400/403; the request is
+//!   sent once more without the parameter and `includeRaw` is not asked again for
+//!   [`RAW_REFUSED_TTL_SECS`] (each attempt is billed against the monthly budget).
 //! * **Corporate actions:** `dividendsData` is split into [`CorporateActionEvent`]s,
 //!   stored apart from prices:
 //!   * `cashDividends` -> `Dividend` (labels `DIVIDENDO`, `RENDIMENTO`) or `Jcp`
 //!     (`JRS CAP PROPRIO` / `JUROS` / `JCP`); other cash labels (capital returns) are skipped.
-//!   * `stockDividends` -> `Split` (`DESDOBRAMENTO`, `factor` new shares per old),
-//!     `ReverseSplit` (`GRUPAMENTO`, `factor` old shares per new) or `Bonus`
-//!     (`BONIFICACAO`, `factor` read as a percentage, e.g. `10` = 11 new per 10 old).
+//!   * `stockDividends` -> `Split` (`DESDOBRAMENTO`), `ReverseSplit` (`GRUPAMENTO`) or
+//!     `Bonus` (`BONIFICACAO`). brapi documents `factor` as the new:old share ratio
+//!     ("2 em um desdobramento de 2 para 1"), so a reverse split is `0.1` (1 new per 10
+//!     old) and a 5% bonus is `1.05`. A `GRUPAMENTO` factor above 1 is still read as old
+//!     shares per new (legacy form). The same new-per-old ratios drive the raw
+//!     reconstruction above.
 //!   * `ex_date` = the vendor ex-date when present (`exDate` / `exDividendDate`), with
 //!     or without `lastDatePrior`; only when it is absent is it derived as the next **B3
 //!     trading session** after `lastDatePrior` (deterministic calendar in
@@ -59,6 +81,9 @@ const PROVIDER: &str = "brapi";
 pub const DEFAULT_BASE_URL: &str = "https://brapi.dev/api/quote";
 /// Brapi Pro monthly request allowance.
 pub const PRO_MONTHLY_BUDGET: u64 = 500_000;
+/// After brapi refuses `includeRaw` (HTTP 400/403), it is not requested again for this
+/// long (the plan rarely changes within hours; every refused attempt costs budget).
+pub const RAW_REFUSED_TTL_SECS: i64 = 6 * 3_600;
 
 /// Bar interval requested from Brapi.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,6 +161,31 @@ pub struct BrapiPayload {
     pub query: BrapiQuery,
     /// First-capture instant (injectable clock, taken when the body was received).
     pub captured_at: Timestamp,
+    /// Whether this body answers a request that carried `includeRaw=true`.
+    pub include_raw: bool,
+}
+
+/// Where the prices of [`BrapiOutput::bars`] come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BarBasis {
+    /// Every kept bar came from brapi's as-traded `raw*` fields (or no bar was kept).
+    VendorRaw,
+    /// At least one bar had no `raw*` fields: its raw prices were reconstructed as the
+    /// adjusted prices times the cumulative share factor of later events.
+    ReconstructedFromAdjusted,
+}
+
+/// A cash event whose unadjusted amount was derived because `rawRate` was absent.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DerivedCashAmount {
+    /// Ex-date of the event (matches the emitted [`CorporateActionEvent`]).
+    pub ex_date: Date,
+    /// `Dividend` or `Jcp`.
+    pub kind: CorporateActionKind,
+    /// brapi's split-adjusted `rate`.
+    pub vendor_rate: f64,
+    /// Cumulative new-per-old share factor of the events on or after the ex-date.
+    pub share_factor: f64,
 }
 
 /// Fully transformed Brapi answer: raw bars and corporate actions kept apart (Rule D3).
@@ -152,6 +202,13 @@ pub struct BrapiOutput {
     /// Corporate actions dropped because they had neither a vendor ex-date nor a
     /// `lastDatePrior` to derive one from.
     pub undated_actions_dropped: usize,
+    /// Provenance of the bar prices.
+    pub bar_basis: BarBasis,
+    /// Cash events emitted without `rawRate` (amount = `rate × share_factor`).
+    pub derived_cash_amounts: Vec<DerivedCashAmount>,
+    /// `true` when this answer came from the retry without `includeRaw`, or when
+    /// `includeRaw` was skipped because brapi refused it recently.
+    pub include_raw_refused: bool,
 }
 
 #[derive(Deserialize)]
@@ -169,7 +226,8 @@ struct ResultRow {
     dividends: Option<DividendsData>,
 }
 
-// `adjustedClose` is deliberately not modelled (Rule D3).
+// `adjustedClose` is deliberately not modelled (Rule D3). `open..close` are in the
+// adjusted scale; `raw*` (includeRaw, daily bars) are as traded.
 #[derive(Deserialize)]
 struct BarRow {
     date: i64,
@@ -178,6 +236,28 @@ struct BarRow {
     low: Option<f64>,
     close: Option<f64>,
     volume: Option<f64>,
+    #[serde(default, rename = "rawOpen")]
+    raw_open: Option<f64>,
+    #[serde(default, rename = "rawHigh")]
+    raw_high: Option<f64>,
+    #[serde(default, rename = "rawLow")]
+    raw_low: Option<f64>,
+    #[serde(default, rename = "rawClose")]
+    raw_close: Option<f64>,
+}
+
+impl BarRow {
+    /// As-traded OHLC when brapi sent all four finite `raw*` fields.
+    fn raw_ohlc(&self) -> Option<(f64, f64, f64, f64)> {
+        match (self.raw_open, self.raw_high, self.raw_low, self.raw_close) {
+            (Some(o), Some(h), Some(l), Some(c))
+                if [o, h, l, c].iter().all(|v| v.is_finite()) =>
+            {
+                Some((o, h, l, c))
+            }
+            _ => None,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -190,7 +270,11 @@ struct DividendsData {
 
 #[derive(Deserialize)]
 struct CashRow {
+    /// Split-adjusted amount (scale of brapi's adjusted `close`).
     rate: f64,
+    /// Declared amount, in the scale of the unadjusted prices (`includeRaw=true`).
+    #[serde(default, rename = "rawRate")]
+    raw_rate: Option<f64>,
     #[serde(rename = "paymentDate")]
     payment_date: Option<String>,
     #[serde(rename = "approvedOn")]
@@ -269,6 +353,90 @@ pub struct Brapi {
     symbols: HashMap<Figi, String>,
     clock: Arc<dyn Clock>,
     budget: Arc<MonthlyBudget>,
+    /// Until when `includeRaw` is not requested (set by a 400/403 refusal).
+    raw_refused_until: Arc<Mutex<Option<Timestamp>>>,
+}
+
+/// Share-ratio event of a response: ex-date (and its UTC epoch day) and the number of
+/// new shares per old share.
+#[derive(Debug, Clone, Copy)]
+struct ShareStep {
+    ex_day: i64,
+    ratio: f64,
+}
+
+/// `(kind, (ratio_numerator, ratio_denominator))` of a `stockDividends` row, with the
+/// ratio expressed as new shares per old share (`None` = not a share-count event).
+fn share_event(label: Option<&str>, factor: f64) -> Option<(CorporateActionKind, (f64, f64))> {
+    if !(factor.is_finite() && factor > 0.0) {
+        return None;
+    }
+    let label = label.unwrap_or("").to_ascii_uppercase();
+    if label.contains("DESDOBRAMENTO") {
+        Some((CorporateActionKind::Split, (factor, 1.0)))
+    } else if label.contains("GRUPAMENTO") {
+        // brapi: new:old ratio (0.1 = 1 new per 10 old). Legacy `10` = 10 old per new.
+        if factor < 1.0 {
+            Some((CorporateActionKind::ReverseSplit, (factor, 1.0)))
+        } else {
+            Some((CorporateActionKind::ReverseSplit, (1.0, factor)))
+        }
+    } else if label.contains("BONIFICACAO") || label.contains("BONIFICAÇÃO") {
+        // brapi: new:old ratio (1.05 = a 5% bonus issue).
+        Some((CorporateActionKind::Bonus, (factor, 1.0)))
+    } else {
+        None
+    }
+}
+
+/// Product of the new-per-old ratios of the steps whose ex epoch-day satisfies `keep`.
+fn cumulative_factor(steps: &[ShareStep], keep: impl Fn(i64) -> bool) -> f64 {
+    steps
+        .iter()
+        .filter(|s| keep(s.ex_day))
+        .map(|s| s.ratio)
+        .product()
+}
+
+fn epoch_day(date: Date) -> Result<i64, ProviderError> {
+    Ok(date_to_ns(date)?.div_euclid(NANOS_PER_DAY))
+}
+
+/// Every datable share-ratio event of the response, whatever its `known_at`: brapi's
+/// adjusted values were restated by all of them at capture time.
+fn share_steps(d: Option<&DividendsData>) -> Result<Vec<ShareStep>, ProviderError> {
+    let Some(d) = d else { return Ok(Vec::new()) };
+    let mut steps = Vec::with_capacity(d.stock.len());
+    for s in &d.stock {
+        let Some((_, (num, den))) = share_event(s.label.as_deref(), s.factor) else {
+            continue;
+        };
+        let data_com = s
+            .last_date_prior
+            .as_deref()
+            .map(|v| parse_iso_date(PROVIDER, v))
+            .transpose()?;
+        if let Some(ex) = event_ex_date(s.ex_date.as_deref(), data_com)? {
+            steps.push(ShareStep {
+                ex_day: epoch_day(ex)?,
+                ratio: num / den,
+            });
+        }
+    }
+    Ok(steps)
+}
+
+/// Ex-date of a row: the vendor's when present, else the next B3 session after
+/// `lastDatePrior` (Amendment A3). `None` when neither date exists.
+fn event_ex_date(
+    vendor_ex: Option<&str>,
+    data_com: Option<Date>,
+) -> Result<Option<Date>, ProviderError> {
+    match (vendor_ex, data_com) {
+        (Some(e), _) => Ok(Some(parse_iso_date(PROVIDER, e)?)),
+        (None, Some(dc)) => Ok(Some(next_trading_session_after(dc)?)),
+        (None, None) => Ok(None),
+    }
 }
 
 fn range_for(interval: BrapiInterval, start: Option<Date>, end: Option<Date>) -> &'static str {
@@ -321,6 +489,7 @@ impl Brapi {
             config,
             symbols,
             clock,
+            raw_refused_until: Arc::new(Mutex::new(None)),
         })
     }
 
@@ -334,7 +503,49 @@ impl Brapi {
             state: Mutex::new((0, 0, 0)),
         });
         self.clock = clock;
+        *self
+            .raw_refused_until
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
         self
+    }
+
+    fn raw_refused_recently(&self) -> bool {
+        let now = self.clock.now();
+        self.raw_refused_until
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some_and(|until| now < until)
+    }
+
+    fn mark_raw_refused(&self) {
+        let until = self
+            .clock
+            .now()
+            .checked_add(jiff::SignedDuration::from_secs(RAW_REFUSED_TTL_SECS))
+            .ok();
+        *self
+            .raw_refused_until
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = until;
+    }
+
+    fn quote_request(
+        &self,
+        query: &BrapiQuery,
+        include_raw: bool,
+    ) -> Result<GatewayRequest, ProviderError> {
+        let url = format!("{}/{}", self.config.base_url.trim_end_matches('/'), query.symbol);
+        let mut request = GatewayRequest::new(PROVIDER, &url)?
+            .with_query("range", query.range)
+            .with_query("interval", query.interval.as_param())
+            .with_query("dividends", "true");
+        if include_raw {
+            request = request.with_query("includeRaw", "true");
+        }
+        Ok(request
+            .with_auth(Auth::Bearer(self.token.clone()))
+            .with_budget(Arc::clone(&self.budget) as Arc<dyn RequestBudget>))
     }
 
     /// Billable attempts charged in the current (UTC calendar-month) billing period.
@@ -390,13 +601,25 @@ impl Brapi {
             .map(|e| date_to_ns(e).map(|ns| i128::from(ns) + i128::from(NANOS_PER_DAY) - 1))
             .transpose()?;
 
+        let steps = share_steps(row.dividends.as_ref())?;
         let mut bars = Vec::with_capacity(row.historical.len());
+        let mut reconstructed = false;
         for b in &row.historical {
-            let (Some(open), Some(high), Some(low), Some(close)) = (b.open, b.high, b.low, b.close)
-            else {
-                continue; // no-trade rows carry nulls
-            };
             let ts_ns = b.date.saturating_mul(1_000_000_000);
+            let (open, high, low, close) = if let Some(raw_ohlc) = b.raw_ohlc() {
+                raw_ohlc
+            } else {
+                let (Some(open), Some(high), Some(low), Some(close)) =
+                    (b.open, b.high, b.low, b.close)
+                else {
+                    continue; // no-trade rows carry nulls
+                };
+                // Adjusted scale -> as traded: undo every share event after this day.
+                let bar_day = ts_ns.div_euclid(NANOS_PER_DAY);
+                let f = cumulative_factor(&steps, |ex| ex > bar_day);
+                reconstructed = true;
+                (open * f, high * f, low * f, close * f)
+            };
             let visible_ns = match q.interval {
                 BrapiInterval::Min5 => i128::from(ts_ns),
                 // An EOD bar is only knowable once its UTC day has ended.
@@ -423,37 +646,47 @@ impl Brapi {
         bars.sort_by_key(|b| b.timestamp_ns);
 
         let currency = CurrencyCode::parse(row.currency.as_deref().unwrap_or("BRL"))?;
-        let (actions, undated_actions_dropped) = match row.dividends {
-            Some(d) => self.corporate_actions(&q.figi, &currency, &d, q.as_of, raw.captured_at)?,
-            None => (Vec::new(), 0),
+        let actions = match &row.dividends {
+            Some(d) => {
+                self.corporate_actions(&q.figi, &currency, d, &steps, q.as_of, raw.captured_at)?
+            }
+            None => ActionSet::default(),
         };
         Ok(BrapiOutput {
             figi: q.figi.clone(),
             bars,
-            corporate_actions: actions,
+            corporate_actions: actions.events,
             freshness: q.interval.badge(),
-            undated_actions_dropped,
+            undated_actions_dropped: actions.undated,
+            bar_basis: if reconstructed {
+                BarBasis::ReconstructedFromAdjusted
+            } else {
+                BarBasis::VendorRaw
+            },
+            derived_cash_amounts: actions.derived,
+            include_raw_refused: !raw.include_raw,
         })
     }
 
-    /// Corporate actions visible at `as_of`, plus the number of undatable actions dropped.
+    /// Corporate actions visible at `as_of`, the undatable ones dropped, and the cash
+    /// amounts derived without `rawRate`.
     fn corporate_actions(
         &self,
         figi: &Figi,
         currency: &CurrencyCode,
         d: &DividendsData,
+        steps: &[ShareStep],
         as_of: Timestamp,
         captured_at: Timestamp,
-    ) -> Result<(Vec<CorporateActionEvent>, usize), ProviderError> {
-        let mut out = Vec::new();
-        let mut undated = 0usize;
+    ) -> Result<ActionSet, ProviderError> {
+        let mut set = ActionSet::default();
         let mut push = |kind: CorporateActionKind,
                         last_prior: &Option<String>,
                         vendor_ex: &Option<String>,
                         approved: &Option<String>,
                         pay: Option<Date>,
                         ratio: (f64, f64),
-                        cash: Option<f64>|
+                        cash: Option<CashAmount>|
          -> Result<(), ProviderError> {
             // `lastDatePrior` (data com) is optional: it becomes the record date when
             // present and is only *required* to derive a missing ex-date.
@@ -462,18 +695,14 @@ impl Brapi {
                 .map(|s| parse_iso_date(PROVIDER, s))
                 .transpose()?;
             // Vendor ex-date wins; otherwise the next B3 trading session (A3).
-            let ex_date = match (vendor_ex, data_com) {
-                (Some(e), _) => parse_iso_date(PROVIDER, e)?,
-                (None, Some(data_com)) => next_trading_session_after(data_com)?,
-                (None, None) => {
-                    undated += 1;
-                    tracing::warn!(
-                        provider = PROVIDER,
-                        kind = ?kind,
-                        "corporate action without exDate or lastDatePrior dropped (undatable)"
-                    );
-                    return Ok(());
-                }
+            let Some(ex_date) = event_ex_date(vendor_ex.as_deref(), data_com)? else {
+                set.undated += 1;
+                tracing::warn!(
+                    provider = PROVIDER,
+                    kind = ?kind,
+                    "corporate action without exDate or lastDatePrior dropped (undatable)"
+                );
+                return Ok(());
             };
             // `approvedOn` is vendor data; without it, first-capture instant (A3).
             let known_at = match approved {
@@ -483,7 +712,24 @@ impl Brapi {
             if known_at > as_of {
                 return Ok(());
             }
-            out.push(CorporateActionEvent {
+            // Unadjusted amount (P-01): `rawRate` as declared, otherwise brapi's
+            // split-adjusted `rate` restated by the share events on/after the ex-date.
+            let cash_amount = match cash {
+                None => None,
+                Some(CashAmount { raw: Some(raw), .. }) => Some(raw),
+                Some(CashAmount { rate, raw: None }) => {
+                    let ex_day = epoch_day(ex_date)?;
+                    let share_factor = cumulative_factor(steps, |ex| ex >= ex_day);
+                    set.derived.push(DerivedCashAmount {
+                        ex_date,
+                        kind,
+                        vendor_rate: rate,
+                        share_factor,
+                    });
+                    Some(rate * share_factor)
+                }
+            };
+            set.events.push(CorporateActionEvent {
                 figi: figi.clone(),
                 kind,
                 ex_date,
@@ -492,7 +738,7 @@ impl Brapi {
                 known_at,
                 ratio_numerator: ratio.0,
                 ratio_denominator: ratio.1,
-                cash_amount: cash,
+                cash_amount,
                 currency: currency.clone(),
                 source_provider: self.id.clone(),
             });
@@ -512,27 +758,37 @@ impl Brapi {
                 Some(p) => Some(parse_iso_date(PROVIDER, p)?),
                 None => None,
             };
-            push(kind, &c.last_date_prior, &c.ex_date, &c.approved_on, pay, (1.0, 1.0), Some(c.rate))?;
+            let amount = CashAmount {
+                rate: c.rate,
+                raw: c.raw_rate.filter(|r| r.is_finite()),
+            };
+            push(kind, &c.last_date_prior, &c.ex_date, &c.approved_on, pay, (1.0, 1.0), Some(amount))?;
         }
         for s in &d.stock {
-            if !(s.factor.is_finite() && s.factor > 0.0) {
-                continue;
-            }
-            let label = s.label.as_deref().unwrap_or("").to_ascii_uppercase();
-            let (kind, ratio) = if label.contains("DESDOBRAMENTO") {
-                (CorporateActionKind::Split, (s.factor, 1.0))
-            } else if label.contains("GRUPAMENTO") {
-                (CorporateActionKind::ReverseSplit, (1.0, s.factor))
-            } else if label.contains("BONIFICACAO") || label.contains("BONIFICAÇÃO") {
-                (CorporateActionKind::Bonus, (100.0 + s.factor, 100.0))
-            } else {
+            let Some((kind, ratio)) = share_event(s.label.as_deref(), s.factor) else {
                 continue;
             };
             push(kind, &s.last_date_prior, &s.ex_date, &s.approved_on, None, ratio, None)?;
         }
-        out.sort_by_key(|e| (e.ex_date, e.known_at));
-        Ok((out, undated))
+        set.events.sort_by_key(|e| (e.ex_date, e.known_at));
+        set.derived.sort_by_key(|e| e.ex_date);
+        Ok(set)
     }
+}
+
+/// Cash amount of a `cashDividends` row: brapi's adjusted `rate` and, with
+/// `includeRaw`, the declared `rawRate`.
+#[derive(Clone, Copy)]
+struct CashAmount {
+    rate: f64,
+    raw: Option<f64>,
+}
+
+#[derive(Default)]
+struct ActionSet {
+    events: Vec<CorporateActionEvent>,
+    undated: usize,
+    derived: Vec<DerivedCashAmount>,
 }
 
 impl DataProvider for Brapi {
@@ -564,18 +820,30 @@ impl DataProvider for Brapi {
     }
 
     async fn extract_raw(&self, query: &Self::VendorQuery) -> Result<Self::RawPayload, CoreError> {
-        let url = format!("{}/{}", self.config.base_url.trim_end_matches('/'), query.symbol);
-        let request = GatewayRequest::new(PROVIDER, &url)?
-            .with_query("range", query.range)
-            .with_query("interval", query.interval.as_param())
-            .with_query("dividends", "true")
-            .with_auth(Auth::Bearer(self.token.clone()))
-            .with_budget(Arc::clone(&self.budget) as Arc<dyn RequestBudget>);
-        let resp = self.gateway.get(&request).await?;
+        let mut include_raw = !self.raw_refused_recently();
+        let first = self.gateway.get(&self.quote_request(query, include_raw)?).await;
+        let resp = match first {
+            Ok(resp) => resp,
+            // A plan without `includeRaw` (Pro) refuses it: ask once more without it.
+            Err(ProviderError::Status {
+                status: 400 | 403,
+                ..
+            }) if include_raw => {
+                tracing::warn!(
+                    provider = PROVIDER,
+                    "includeRaw refused (HTTP 400/403); retrying once without it"
+                );
+                self.mark_raw_refused();
+                include_raw = false;
+                self.gateway.get(&self.quote_request(query, false)?).await?
+            }
+            Err(e) => return Err(e.into()),
+        };
         Ok(BrapiPayload {
             body: resp.body,
             query: query.clone(),
             captured_at: self.clock.now(),
+            include_raw,
         })
     }
 

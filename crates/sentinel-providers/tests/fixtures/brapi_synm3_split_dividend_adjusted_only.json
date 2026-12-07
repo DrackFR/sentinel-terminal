@@ -1,0 +1,100 @@
+{
+  "results": [
+    {
+      "symbol": "SYNM3",
+      "currency": "BRL",
+      "historicalDataPrice": [
+        {
+          "date": 1767618000,
+          "open": 0.751488095238,
+          "high": 0.758928571429,
+          "low": 0.736607142857,
+          "close": 0.744047619048,
+          "volume": 1000000,
+          "adjustedClose": 0.669642857143
+        },
+        {
+          "date": 1767704400,
+          "open": 0.713162202381,
+          "high": 0.720223214286,
+          "low": 0.699040178571,
+          "close": 0.706101190476,
+          "volume": 1000000,
+          "adjustedClose": 0.635491071429
+        },
+        {
+          "date": 1772456400,
+          "open": 0.721428571429,
+          "high": 0.728571428571,
+          "low": 0.707142857143,
+          "close": 0.714285714286,
+          "volume": 1000000,
+          "adjustedClose": 0.642857142857
+        },
+        {
+          "date": 1780405200,
+          "open": 0.808,
+          "high": 0.816,
+          "low": 0.792,
+          "close": 0.8,
+          "volume": 1000000,
+          "adjustedClose": 0.72
+        }
+      ],
+      "dividendsData": {
+        "cashDividends": [
+          {
+            "paymentDate": "2026-01-20T00:00:00.000Z",
+            "rate": 0.037845982142857,
+            "relatedTo": "synthetic",
+            "approvedOn": "2025-12-20T00:00:00.000Z",
+            "label": "DIVIDENDO",
+            "lastDatePrior": "2026-01-05T00:00:00.000Z",
+            "remarks": "synthetic fixture"
+          }
+        ],
+        "stockDividends": [
+          {
+            "factor": 8.0,
+            "approvedOn": "2025-12-15T00:00:00.000Z",
+            "label": "DESDOBRAMENTO",
+            "lastDatePrior": "2026-02-02T00:00:00.000Z",
+            "remarks": "synthetic fixture"
+          },
+          {
+            "factor": 8.0,
+            "approvedOn": "2025-12-15T00:00:00.000Z",
+            "label": "DESDOBRAMENTO",
+            "lastDatePrior": "2026-03-02T00:00:00.000Z",
+            "remarks": "synthetic fixture"
+          },
+          {
+            "factor": 4.0,
+            "approvedOn": "2025-12-15T00:00:00.000Z",
+            "label": "DESDOBRAMENTO",
+            "lastDatePrior": "2026-04-01T00:00:00.000Z",
+            "remarks": "synthetic fixture"
+          },
+          {
+            "factor": 0.1,
+            "approvedOn": "2025-12-15T00:00:00.000Z",
+            "label": "GRUPAMENTO",
+            "lastDatePrior": "2026-05-04T00:00:00.000Z",
+            "remarks": "synthetic fixture"
+          },
+          {
+            "factor": 1.05,
+            "approvedOn": "2025-12-15T00:00:00.000Z",
+            "label": "BONIFICACAO",
+            "lastDatePrior": "2026-06-01T00:00:00.000Z",
+            "remarks": "synthetic fixture"
+          }
+        ],
+        "subscriptions": []
+      }
+    }
+  ],
+  "requestedAt": "2026-12-07T12:00:00.000Z",
+  "took": "1ms",
+  "_comment": "SYNTHETIC MGLU3-like fixture (P-01): invented values; brapi-shaped, not a vendor response"
+}
