@@ -10,7 +10,19 @@ from typing import Any, Callable
 
 from .code import collect_code, collect_deps, collect_tests, discover_units
 from .context import Context, iso_utc, log, resolve_now
-from .github import collect_ci, collect_open_prs, default_fetcher, detect_repo, empty_open_prs, unavailable_ci
+from .gallery import collect_gallery
+from .github import (
+    Budget,
+    collect_ci,
+    collect_live,
+    collect_open_prs,
+    default_fetcher,
+    detect_repo,
+    empty_live,
+    empty_open_prs,
+    open_prs_from_live,
+    unavailable_ci,
+)
 from .gitlog import collect_git, empty_git
 from .history import history_entry, update_history
 from .ledger import empty_ledger, load_ledger
@@ -53,7 +65,7 @@ def _health(ctx: Context, gates: list[dict[str, Any]], benches: list[dict[str, A
     return {"state": "ok", "label": "All gates green", "reasons": []}
 
 
-def build_progress(ctx: Context, include_prs: bool = False) -> dict[str, Any]:
+def build_progress(ctx: Context, include_prs: bool = False, local: bool = False) -> dict[str, Any]:
     repo = detect_repo(ctx)
     domains, anomalies = scan_commands(ctx)
     totals = [d["total"] for d in domains]
@@ -64,7 +76,17 @@ def build_progress(ctx: Context, include_prs: bool = False) -> dict[str, Any]:
     units = guarded(ctx, "code", lambda: discover_units(ctx), list)
     unit_paths = [(u["unit"], u["path"]) for u in units]
     git = guarded(ctx, "git", lambda: collect_git(ctx, unit_paths), lambda: empty_git("collector crashed"))
-    specs = guarded(ctx, "specs", lambda: collect_specs(ctx, ledger, git, repo), list)
+
+    # Network collectors share one budget: <= MAX_API_CALLS calls and DEADLINE_S seconds per build.
+    fetch = None
+    if ctx.network:
+        raw_fetch = ctx.fetcher if ctx.fetcher is not None else default_fetcher(ctx)
+        fetch = Budget(raw_fetch) if raw_fetch is not None else None
+    if local:
+        live = empty_live("local mode (--local): live pull requests and branches are fetched by pages.yml")
+    else:
+        live = guarded(ctx, "github", lambda: collect_live(ctx, repo, fetch), lambda: empty_live("collector crashed"))
+    specs = guarded(ctx, "specs", lambda: collect_specs(ctx, ledger, git, repo, live), list)
     waves = guarded(ctx, "specs", lambda: collect_waves(ledger, specs), list)
     review = guarded(ctx, "review", lambda: review_stats(specs), lambda: review_stats([]))
     benchmarks = guarded(ctx, "benchmarks", lambda: enrich_benchmarks(ledger["benchmarks"]), list)
@@ -86,16 +108,19 @@ def build_progress(ctx: Context, include_prs: bool = False) -> dict[str, Any]:
     )
     deps = guarded(ctx, "deps", lambda: collect_deps(ctx, units), lambda: {"cargo_lock": None, "npm_lock": None, "crates": []})
 
-    fetch = None
-    if ctx.network:
-        fetch = ctx.fetcher if ctx.fetcher is not None else default_fetcher(ctx)
+    gallery = guarded(ctx, "gallery", lambda: collect_gallery(ctx), lambda: {"dir": "docs/screenshots", "items": [], "total": 0})
     ci = guarded(ctx, "ci", lambda: collect_ci(ctx, repo, fetch), lambda: unavailable_ci("collector crashed"))
     valid_codes = {cmd["code"] for d in domains for cmd in d["commands"]}
-    open_prs = (
-        guarded(ctx, "open_prs", lambda: collect_open_prs(ctx, repo, valid_codes), empty_open_prs)
-        if include_prs and ctx.network
-        else empty_open_prs()
-    )
+    if include_prs and ctx.network and live["available"]:
+        open_prs = open_prs_from_live(live, valid_codes, repo)
+    elif include_prs and ctx.network:
+        open_prs = guarded(ctx, "open_prs", lambda: collect_open_prs(ctx, repo, valid_codes, fetch=fetch), empty_open_prs)
+    else:
+        open_prs = empty_open_prs()
+    for pr in live["prs"]:
+        pr.pop("body", None)  # used for SPEC-id matching only; never published
+    if fetch is not None:
+        live["api_calls_total"] = fetch.calls
 
     generated = iso_utc(ctx.now)
     specs_merged = sum(1 for s in specs if s["merged"])
@@ -119,6 +144,8 @@ def build_progress(ctx: Context, include_prs: bool = False) -> dict[str, Any]:
         "bench_within_budget": sum(1 for b in benchmarks if b["within_budget"]),
         "bench_total": len(benchmarks),
         "commits_total": git["commits_total"],
+        "prs_open": live["open_prs"] if live["available"] else None,
+        "screenshots": gallery["total"],
     }
     progress: dict[str, Any] = {
         # ---- v1 (SPEC-0001) keys, same order and meaning ----
@@ -147,6 +174,8 @@ def build_progress(ctx: Context, include_prs: bool = False) -> dict[str, Any]:
         "deps": deps,
         "git": git,
         "ci": ci,
+        "github": live,
+        "gallery": gallery,
         "decisions": ledger["decisions"],
         "open_risks": ledger["open_risks"],
         "ledger_gates": ledger["gates"],
@@ -196,7 +225,7 @@ def main(argv: list[str] | None = None, *, root: Path | None = None, now=None, e
         env=env,
         fetcher=fetcher,
     )
-    progress = build_progress(ctx, include_prs=args.include_github_prs)
+    progress = build_progress(ctx, include_prs=args.include_github_prs, local=args.local)
     out_dir: Path = args.out_dir or (repo_root / "docs")
     merge_from = args.merge_history if args.merge_history and args.merge_history.is_file() else None
     page, history = write_outputs(ctx, progress, out_dir, merge_from)

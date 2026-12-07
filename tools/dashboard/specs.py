@@ -47,7 +47,8 @@ def parse_spec_doc(text: str, filename: str, size: int) -> dict[str, Any]:
     status_raw = headers.get("status", "")
     ticked = TICKED_RE.search(status_raw)
     wave_text = TICKED_RE.sub(lambda m: m.group(1), headers.get("execution wave", "")).strip()
-    wave_match = WAVE_RE.search(wave_text)
+    # "Out-of-band tooling (... Wave 2 close-out ...)" mentions a wave but belongs to none.
+    wave_match = WAVE_RE.match(wave_text)
     subsystems_raw = headers.get("target subsystem(s)", headers.get("target subsystem", ""))
     subsystems = TICKED_RE.findall(subsystems_raw) or [s.strip() for s in subsystems_raw.split(",") if s.strip()]
     amendments = sorted({int(n) for n in AMENDMENT_RE.findall(text)})
@@ -104,8 +105,26 @@ def _blank_spec(spec_id: str) -> dict[str, Any]:
     }
 
 
+def _live_links(spec_id: str, live: dict[str, Any] | None) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """The spec's PR (open first, else the latest merged) and branch, matched by ``feat/spec-XXXX-*``."""
+    if not live or not live.get("available"):
+        return None, None
+    prs = [p for p in live.get("prs", []) if p.get("spec") == spec_id]
+    open_prs = [p for p in prs if p["state"] == "open"]
+    pr = (open_prs or prs or [None])[0]
+    branches = [b for b in live.get("branches", []) if b.get("spec") == spec_id]
+    branch = branches[0] if branches else None
+    pr_link = (
+        {k: pr.get(k) for k in ("number", "url", "state", "draft", "checks", "branch", "updated_at", "merged_at")}
+        if pr
+        else None
+    )
+    branch_link = {k: branch.get(k) for k in ("name", "sha", "last_commit_at", "subject", "stale")} if branch else None
+    return pr_link, branch_link
+
+
 def collect_specs(
-    ctx: Context, ledger: dict[str, Any], git_data: dict[str, Any], repo: str | None
+    ctx: Context, ledger: dict[str, Any], git_data: dict[str, Any], repo: str | None, live: dict[str, Any] | None = None
 ) -> list[dict[str, Any]]:
     docs = {d["id"]: d for d in scan_spec_docs(ctx)}
     ledger_specs = {str(s["id"]).upper(): s for s in ledger.get("specs", [])}
@@ -141,12 +160,23 @@ def collect_specs(
         rounds = sorted(entry.get("rounds") or [], key=lambda r: r.get("round", 0))
         if status == "in_review" and rounds and rounds[-1]["verdict"] == "REQUEST_CHANGES":
             status = "correction"
+        pr, branch = _live_links(spec_id, live)
+        on_branch = status != "merged" and (
+            (pr is not None and pr["state"] == "open") or (branch is not None and not branch["stale"])
+        )
+        status_label = STATUS_LABEL.get(status, status)
+        if on_branch and status in ("planned", "drafting", "in_progress"):
+            # Live GitHub data beats a lagging ledger: work is visibly happening on a branch.
+            status, status_label = "in_progress", "in progress on branch"
         title = base["title"]
         url = f"https://github.com/{repo}/blob/main/{base['file']}" if repo and base["file"] else None
         base.update(
             {
                 "status": status,
-                "status_label": STATUS_LABEL.get(status, status),
+                "status_label": status_label,
+                "pr": pr,
+                "branch": branch,
+                "live_on_branch": on_branch,
                 "ledger_status": ledger_status,
                 "wave": wave,
                 "merged": status == "merged",
