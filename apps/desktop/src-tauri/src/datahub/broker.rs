@@ -40,9 +40,9 @@ use crate::ipc_error::IpcError;
 pub const MAX_TOPIC_LEN: usize = 256;
 /// Most topics tracked at once (topics without subscribers are evicted first).
 pub const MAX_TOPICS: usize = 4096;
-/// Default flush cadence (60 Hz).
+/// Default flush cadence in milliseconds (one frame per display refresh at 16 ms).
 pub const CADENCE_60HZ_MS: u16 = 16;
-/// Fast flush cadence (120 Hz).
+/// Fast flush cadence in milliseconds (8 ms).
 pub const CADENCE_120HZ_MS: u16 = 8;
 /// `sourceProvider` of a frame for a topic that never accepted an envelope.
 pub const NO_PROVIDER: &str = "datahub";
@@ -191,7 +191,6 @@ struct TopicState {
     resync_required: bool,
     dropped_since_frame: u32,
     last_emitted: Option<FreshnessBadge>,
-    ticks_since_flush: u32,
     frame_subs: Sinks,
     core_subs: Vec<(u64, Arc<CoreSub>)>,
 }
@@ -213,7 +212,6 @@ impl TopicState {
             resync_required: false,
             dropped_since_frame: 0,
             last_emitted: None,
-            ticks_since_flush: 0,
             frame_subs: Vec::new(),
             core_subs: Vec::new(),
         }
@@ -298,6 +296,7 @@ struct Inner {
     hub: Mutex<Hub>,
     next_handle: AtomicU32,
     next_core: AtomicU64,
+    ticks: AtomicU64,
     cadence_ms: AtomicU16,
     wake: Notify,
     closed: AtomicBool,
@@ -357,6 +356,7 @@ impl DataHubBroker {
                 hub: Mutex::new(Hub::default()),
                 next_handle: AtomicU32::new(1),
                 next_core: AtomicU64::new(1),
+                ticks: AtomicU64::new(0),
                 cadence_ms: AtomicU16::new(CADENCE_60HZ_MS),
                 wake: Notify::new(),
                 closed: AtomicBool::new(false),
@@ -590,7 +590,6 @@ impl DataHubBroker {
                 .map_err(|_| IpcError::internal("datahub_topic_table_full"))?;
             if st.ring.is_none() {
                 st.ring = Some(CoalescingRing::new(&st.policy, st.is_book));
-                st.ticks_since_flush = 0;
             }
             st.frame_subs.push((id, Arc::clone(&sink)));
             let badge = st.badge(now_ns);
@@ -659,6 +658,13 @@ impl DataHubBroker {
     pub fn flush_tick(&self) -> FlushReport {
         let now_ns = self.now_ns();
         let cadence = self.cadence_ms();
+        // Windows are aligned on the global tick counter, so every topic with the same
+        // window flushes on the same tick (16 ms boundaries at the 8 ms cadence).
+        let tick = self
+            .inner
+            .ticks
+            .fetch_add(1, Ordering::Relaxed)
+            .wrapping_add(1);
         let mut work: Vec<(FrameHeaderDto, Option<Drained>, Sinks)> = Vec::new();
         {
             let Ok(mut hub) = self.lock() else {
@@ -669,16 +675,12 @@ impl DataHubBroker {
                 if st.frame_subs.is_empty() {
                     continue;
                 }
-                st.ticks_since_flush = st.ticks_since_flush.saturating_add(1);
                 let window = effective_window_ticks(cadence, st.policy.coalesce_window_ms);
-                let due = st.ticks_since_flush >= window;
+                let due = tick.is_multiple_of(u64::from(window));
                 let drained = match st.ring.as_mut() {
                     Some(ring) if due && !ring.is_empty() => Some(ring.drain()),
                     _ => None,
                 };
-                if drained.is_some() {
-                    st.ticks_since_flush = 0;
-                }
                 if drained.as_ref().is_some_and(|d| d.book_snapshot.is_some()) {
                     st.resync_required = false;
                 }

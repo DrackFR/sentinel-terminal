@@ -1,0 +1,774 @@
+//! SPEC-0006 §7: broker topic/payload validation, producer seams, coalescing, resync and
+//! frame output (ManualClock, synthetic data only).
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+mod common;
+
+use std::sync::Arc;
+
+use arrow_schema::Schema;
+use common::*;
+use sentinel_core::{
+    orderbook_delta_arrow_schema, orderbook_snapshot_arrow_schema, perp_stats_arrow_schema,
+    quote_snapshot_arrow_schema, stream_status_arrow_schema, trade_tick_arrow_schema, CoreError,
+    DataHubPublisher, DataHubSubscriber, DataHubTopic, FreshnessBadge, InstrumentKey,
+    SinkPublisher, StreamState, TopicPolicy,
+};
+use sentinel_desktop_lib::datahub::ring_buffer::ring_budget_bytes;
+use sentinel_desktop_lib::datahub::{
+    DataHubBroker, FrameKindDto, FreshnessCodeDto, LoopbackProducer, ManualClock,
+};
+use sentinel_desktop_lib::IpcError;
+
+fn rig() -> (Arc<ManualClock>, DataHubBroker) {
+    let clock = Arc::new(ManualClock::from_unix_ns(T0));
+    let broker = DataHubBroker::new(clock.clone());
+    (clock, broker)
+}
+
+fn eleven_topics() -> Vec<String> {
+    let f = figi(1);
+    vec![
+        format!("market:quote:{}", f.as_str()),
+        format!("market:book:{}", f.as_str()),
+        format!("market:trade:{}", f.as_str()),
+        "macro:pit:SYN.CPI.M".into(),
+        "news:stream:markets".into(),
+        "provider:health:loopback".into(),
+        "prediction:book:venue-a:MKT-1".into(),
+        "prediction:trade:venue-a:MKT-1".into(),
+        "perp:book:hyperliquid:xyz:TSLA".into(),
+        "perp:trade:venue-a:BTC-PERP".into(),
+        "perp:stats:venue-a:BTC-PERP".into(),
+    ]
+}
+
+#[test]
+fn accepts_the_eleven_canonical_topic_forms() {
+    let (_, broker) = rig();
+    for topic in eleven_topics() {
+        let sink = Collect::new();
+        let id = broker.subscribe_topic(&topic, sink.clone()).unwrap();
+        let frames = sink.take();
+        assert_eq!(frames.len(), 1, "{topic}: one immediate freshness frame");
+        let (h, batches) = &frames[0];
+        assert_eq!(h.topic, topic);
+        assert_eq!(h.kind, FrameKindDto::Freshness);
+        assert_eq!(h.rows, 0);
+        assert_eq!(h.code, FreshnessCodeDto::S, "never published → S");
+        assert_eq!(h.updated_at_utc, "1970-01-01T00:00:00Z");
+        assert_eq!(batches[0].schema().as_ref(), &stream_status_arrow_schema());
+        assert_eq!(batches[0].num_rows(), 0);
+        broker.unsubscribe_topic(id).unwrap();
+    }
+}
+
+#[test]
+fn rejects_raw_symbols_missing_venue_keys_and_long_topics() {
+    let (_, broker) = rig();
+    let long = format!("market:quote:{}", "A".repeat(257 - "market:quote:".len()));
+    assert_eq!(long.len(), 257);
+    for bad in [
+        "market:quote:AAPL",
+        "perp:book:BTCUSDT",
+        long.as_str(),
+        "",
+        "market:quote",
+    ] {
+        assert!(
+            matches!(
+                broker.subscribe_topic(bad, Collect::new()),
+                Err(IpcError::InvalidTopic { .. })
+            ),
+            "{bad}"
+        );
+    }
+    assert_eq!(
+        broker.unsubscribe_topic(999),
+        Err(IpcError::UnknownSubscription { handle_id: 999 })
+    );
+}
+
+#[tokio::test]
+async fn rejects_envelopes_that_fail_validate() {
+    let (_, broker) = rig();
+    let (a, b) = (figi(1), figi(2));
+    let family = env(
+        DataHubTopic::MarketQuote(a.clone()),
+        1,
+        T0,
+        trade(InstrumentKey::Figi(a.clone()), T0, 1.0),
+    );
+    assert!(matches!(
+        broker.publish(family).await,
+        Err(CoreError::InvalidTopic(_))
+    ));
+    let key = env(
+        DataHubTopic::MarketQuote(a.clone()),
+        2,
+        T0,
+        quote(&b, T0, 1.0),
+    );
+    assert!(matches!(
+        broker.publish(key).await,
+        Err(CoreError::InvalidTopic(_))
+    ));
+    let nan = env(
+        DataHubTopic::MarketTrade(a.clone()),
+        3,
+        T0,
+        trade(InstrumentKey::Figi(a), T0, f64::NAN),
+    );
+    assert!(matches!(
+        broker.publish(nan).await,
+        Err(CoreError::InvalidPayload(_))
+    ));
+    assert_eq!(broker.stats().rejected_invalid, 3);
+    assert_eq!(broker.stats().published, 0);
+}
+
+#[tokio::test]
+async fn sequence_is_checked_per_topic_and_provider() {
+    let (_, broker) = rig();
+    let f = figi(1);
+    let topic = DataHubTopic::MarketQuote(f.clone());
+    let from = |p: &str, seq: u64| {
+        let mut e = env(topic.clone(), seq, T0, quote(&f, T0, 1.0));
+        e.source_provider = provider(p);
+        e
+    };
+    broker.publish(from("venue-a", 1)).await.unwrap();
+    broker.publish(from("venue-b", 1)).await.unwrap();
+    broker.publish(from("venue-a", 2)).await.unwrap();
+    broker.publish(from("venue-b", 5)).await.unwrap();
+    assert!(matches!(
+        broker.publish(from("venue-a", 2)).await,
+        Err(CoreError::InvalidTopic(_))
+    ));
+    assert!(matches!(
+        broker.publish(from("venue-b", 4)).await,
+        Err(CoreError::InvalidTopic(_))
+    ));
+    broker.publish(from("venue-a", 3)).await.unwrap();
+    assert_eq!(broker.stats().dropped_out_of_order, 2);
+    assert_eq!(broker.stats().published, 5);
+}
+
+async fn drive<P: DataHubPublisher>(publisher: &P) {
+    let mut producer = LoopbackProducer::standard().unwrap();
+    for envelope in producer.initial_snapshots(T0) {
+        publisher.publish(envelope).await.unwrap();
+    }
+    producer.publish_n(publisher, 200, T0).await.unwrap();
+}
+
+#[tokio::test]
+async fn broker_publisher_and_sink_publisher_yield_identical_frames() {
+    let topics = LoopbackProducer::standard().unwrap().topics();
+    let mut outputs = Vec::new();
+    for via_sink in [false, true] {
+        let (_, broker) = rig();
+        let sinks: Vec<_> = topics
+            .iter()
+            .map(|t| {
+                let s = Collect::new();
+                broker.subscribe_topic(&t.to_string(), s.clone()).unwrap();
+                s
+            })
+            .collect();
+        if via_sink {
+            drive(&SinkPublisher(Arc::new(broker.publisher()))).await;
+        } else {
+            drive(&broker.publisher()).await;
+        }
+        broker.flush_tick();
+        outputs.push(sinks.iter().map(|s| s.raw()).collect::<Vec<_>>());
+    }
+    assert_eq!(outputs[0], outputs[1]);
+    assert!(outputs[0].iter().all(|frames| frames.len() >= 2));
+}
+
+#[tokio::test]
+async fn in_process_subscribers_receive_envelopes_until_unsubscribed() {
+    let (_, broker) = rig();
+    let f = figi(3);
+    let topic = DataHubTopic::MarketQuote(f.clone());
+    let id = broker
+        .subscribe(&topic, TopicPolicy::for_topic(&topic))
+        .await
+        .unwrap();
+    for seq in 1..=3 {
+        broker
+            .publish(env(
+                topic.clone(),
+                seq,
+                T0,
+                quote(&f, T0, f64::from(u32::try_from(seq).unwrap())),
+            ))
+            .await
+            .unwrap();
+    }
+    for seq in 1..=3 {
+        assert_eq!(broker.recv(id).await.unwrap().unwrap().sequence, seq);
+    }
+    broker.unsubscribe(id).await.unwrap();
+    assert_eq!(broker.recv(id).await.unwrap(), None);
+    let zero = TopicPolicy {
+        ring_capacity: 0,
+        ..TopicPolicy::default()
+    };
+    assert!(broker.subscribe(&topic, zero).await.is_err());
+}
+
+fn kinds(
+    frames: &[(
+        sentinel_desktop_lib::datahub::FrameHeaderDto,
+        Vec<arrow_array::RecordBatch>,
+    )],
+) -> Vec<FrameKindDto> {
+    frames.iter().map(|(h, _)| h.kind).collect()
+}
+
+#[tokio::test]
+async fn last_value_wins_for_quote_stats_and_status() {
+    let (_, broker) = rig();
+    let f = figi(1);
+    let perp = venue("venue-a:BTC-PERP");
+    let q_topic = DataHubTopic::MarketQuote(f.clone());
+    let s_topic = DataHubTopic::PerpStats(perp.clone());
+    let (qs, ss) = (Collect::new(), Collect::new());
+    broker
+        .subscribe_topic(&q_topic.to_string(), qs.clone())
+        .unwrap();
+    broker
+        .subscribe_topic(&s_topic.to_string(), ss.clone())
+        .unwrap();
+    qs.take();
+    ss.take();
+    for i in 1..=5_u32 {
+        let seq = u64::from(i);
+        broker
+            .publish(env(q_topic.clone(), seq, T0, quote(&f, T0, f64::from(i))))
+            .await
+            .unwrap();
+        broker
+            .publish(env(
+                s_topic.clone(),
+                seq * 2,
+                T0,
+                stats(&perp, T0, f64::from(i) * 10.0),
+            ))
+            .await
+            .unwrap();
+        broker
+            .publish(env(
+                s_topic.clone(),
+                seq * 2 + 1,
+                T0,
+                status(
+                    InstrumentKey::Venue(perp.clone()),
+                    if i == 5 {
+                        StreamState::Live
+                    } else {
+                        StreamState::Stale
+                    },
+                ),
+            ))
+            .await
+            .unwrap();
+    }
+    broker.flush_tick();
+    let q = qs.take();
+    assert_eq!(kinds(&q), vec![FrameKindDto::Quote]);
+    assert_eq!(q[0].0.rows, 1);
+    let last = q[0].1[0]
+        .column(4)
+        .as_any()
+        .downcast_ref::<arrow_array::Float64Array>()
+        .unwrap()
+        .value(0);
+    assert_eq!(last, 5.0);
+    let s = ss.take();
+    assert_eq!(
+        kinds(&s),
+        vec![FrameKindDto::PerpStats, FrameKindDto::Status]
+    );
+    assert_eq!((s[0].0.rows, s[1].0.rows), (1, 1));
+    let mark = s[0].1[0]
+        .column(2)
+        .as_any()
+        .downcast_ref::<arrow_array::Float64Array>()
+        .unwrap()
+        .value(0);
+    assert_eq!(mark, 50.0);
+    let state = s[1].1[0]
+        .column(1)
+        .as_any()
+        .downcast_ref::<arrow_array::UInt8Array>()
+        .unwrap()
+        .value(0);
+    assert_eq!(state, StreamState::Live.code());
+}
+
+#[tokio::test]
+async fn frames_follow_the_kind_order_with_canonical_schemas() {
+    let (_, broker) = rig();
+    let f = figi(1);
+    let book = DataHubTopic::MarketBook(f.clone());
+    let trades = DataHubTopic::PerpTrade(venue("venue-a:BTC-PERP"));
+    let quotes = DataHubTopic::MarketQuote(f.clone());
+    let stats_t = DataHubTopic::PerpStats(venue("venue-a:BTC-PERP"));
+    let sinks: Vec<_> = [&book, &trades, &quotes, &stats_t]
+        .iter()
+        .map(|t| {
+            let s = Collect::new();
+            broker.subscribe_topic(&t.to_string(), s.clone()).unwrap();
+            s.take();
+            s
+        })
+        .collect();
+    let key = InstrumentKey::Figi(f.clone());
+    let pkey = InstrumentKey::Venue(venue("venue-a:BTC-PERP"));
+    let p = |t: &DataHubTopic, seq, payload| broker.accept(env(t.clone(), seq, T0, payload));
+    // Arrival order deliberately differs from the frame order.
+    p(&book, 1, status(key.clone(), StreamState::Live)).unwrap();
+    p(&book, 2, delta(key.clone(), T0, 1, 0.45)).unwrap();
+    p(&book, 3, snapshot(key.clone(), T0, 2)).unwrap();
+    p(&book, 4, delta(key.clone(), T0, 3, 0.46)).unwrap();
+    p(&book, 5, delta(key.clone(), T0, 4, 0.47)).unwrap();
+    p(&trades, 1, status(pkey.clone(), StreamState::Live)).unwrap();
+    p(&trades, 2, trade(pkey.clone(), T0, 100.0)).unwrap();
+    p(&trades, 3, trade(pkey.clone(), T0, 101.0)).unwrap();
+    p(&quotes, 1, status(key.clone(), StreamState::Live)).unwrap();
+    p(&quotes, 2, quote(&f, T0, 1.0)).unwrap();
+    p(&stats_t, 1, status(pkey.clone(), StreamState::Live)).unwrap();
+    p(&stats_t, 2, stats(&venue("venue-a:BTC-PERP"), T0, 1.0)).unwrap();
+    broker.flush_tick();
+    let expected: [(&[FrameKindDto], &[Schema]); 4] = [
+        (
+            &[
+                FrameKindDto::BookSnapshot,
+                FrameKindDto::BookDelta,
+                FrameKindDto::Status,
+            ],
+            &[
+                orderbook_snapshot_arrow_schema(),
+                orderbook_delta_arrow_schema(),
+                stream_status_arrow_schema(),
+            ],
+        ),
+        (
+            &[FrameKindDto::Trade, FrameKindDto::Status],
+            &[trade_tick_arrow_schema(), stream_status_arrow_schema()],
+        ),
+        (
+            &[FrameKindDto::Quote, FrameKindDto::Status],
+            &[quote_snapshot_arrow_schema(), stream_status_arrow_schema()],
+        ),
+        (
+            &[FrameKindDto::PerpStats, FrameKindDto::Status],
+            &[perp_stats_arrow_schema(), stream_status_arrow_schema()],
+        ),
+    ];
+    for (sink, (want_kinds, want_schemas)) in sinks.iter().zip(expected) {
+        let frames = sink.take();
+        assert_eq!(kinds(&frames), want_kinds);
+        for ((h, batches), schema) in frames.iter().zip(want_schemas) {
+            assert_eq!(batches.len(), 1);
+            assert_eq!(batches[0].schema().as_ref(), schema, "{:?}", h.kind);
+            assert_eq!(usize::try_from(h.rows).unwrap(), batches[0].num_rows());
+            assert_eq!(h.code, FreshnessCodeDto::A);
+            assert_eq!(h.source_provider, "synthetic");
+        }
+    }
+}
+
+#[tokio::test]
+async fn deltas_are_never_coalesced_and_snapshots_supersede() {
+    let (_, broker) = rig();
+    let f = figi(4);
+    let topic = DataHubTopic::MarketBook(f.clone());
+    let sink = Collect::new();
+    broker
+        .subscribe_topic(&topic.to_string(), sink.clone())
+        .unwrap();
+    sink.take();
+    let key = InstrumentKey::Figi(f);
+    let mut seq = 0;
+    let mut next = || {
+        seq += 1;
+        seq
+    };
+    for i in 0..10 {
+        broker
+            .accept(env(
+                topic.clone(),
+                next(),
+                T0,
+                delta(key.clone(), T0, i, 0.5),
+            ))
+            .unwrap();
+    }
+    broker.flush_tick();
+    let frames = sink.take();
+    assert_eq!(kinds(&frames), vec![FrameKindDto::BookDelta]);
+    assert_eq!(frames[0].0.rows, 10, "ten deltas, ten rows");
+    broker
+        .accept(env(
+            topic.clone(),
+            next(),
+            T0,
+            delta(key.clone(), T0, 10, 0.5),
+        ))
+        .unwrap();
+    broker
+        .accept(env(
+            topic.clone(),
+            next(),
+            T0,
+            snapshot(key.clone(), T0, 11),
+        ))
+        .unwrap();
+    broker
+        .accept(env(
+            topic.clone(),
+            next(),
+            T0,
+            delta(key.clone(), T0, 12, 0.5),
+        ))
+        .unwrap();
+    broker.flush_tick();
+    let frames = sink.take();
+    assert_eq!(
+        kinds(&frames),
+        vec![FrameKindDto::BookSnapshot, FrameKindDto::BookDelta]
+    );
+    assert_eq!(frames[0].0.rows, 3, "2 bids + 1 ask");
+    assert_eq!(frames[1].0.rows, 1, "only the delta after the snapshot");
+}
+
+async fn live_book(
+    broker: &DataHubBroker,
+    topic: &DataHubTopic,
+    key: &InstrumentKey,
+    sink: &Collect,
+) -> u64 {
+    broker
+        .accept(env(topic.clone(), 1, T0, snapshot(key.clone(), T0, 1)))
+        .unwrap();
+    broker.flush_tick();
+    let frames = sink.take();
+    assert_eq!(frames.last().unwrap().0.code, FreshnessCodeDto::A);
+    1
+}
+
+#[tokio::test]
+async fn book_overflow_forces_resync_and_stale_until_the_next_snapshot() {
+    let (_, broker) = rig();
+    let f = figi(5);
+    let topic = DataHubTopic::MarketBook(f.clone());
+    let key = InstrumentKey::Figi(f);
+    let sink = Collect::new();
+    broker
+        .subscribe_topic(&topic.to_string(), sink.clone())
+        .unwrap();
+    sink.take();
+    let mut seq = live_book(&broker, &topic, &key, &sink).await;
+    let capacity = TopicPolicy::for_topic(&topic).ring_capacity;
+    assert!(!TopicPolicy::for_topic(&topic).drop_oldest);
+    for _ in 0..=capacity {
+        seq += 1;
+        broker
+            .accept(env(
+                topic.clone(),
+                seq,
+                T0,
+                delta(key.clone(), T0, seq, 0.5),
+            ))
+            .unwrap();
+    }
+    assert!(broker.stats().dropped_overflow >= u64::try_from(capacity).unwrap());
+    broker.flush_tick();
+    let frames = sink.take();
+    assert_eq!(kinds(&frames), vec![FrameKindDto::Freshness]);
+    let h = &frames[0].0;
+    assert!(h.resync_required);
+    assert_eq!(h.code, FreshnessCodeDto::S);
+    assert_eq!(usize::try_from(h.dropped).unwrap(), capacity + 1);
+    // Deltas before the snapshot are dropped; the badge stays S.
+    seq += 1;
+    broker
+        .accept(env(
+            topic.clone(),
+            seq,
+            T0,
+            delta(key.clone(), T0, seq, 0.5),
+        ))
+        .unwrap();
+    broker.flush_tick();
+    assert!(sink.take().is_empty());
+    assert_eq!(broker.topic_badge(&topic), Some(FreshnessBadge::Stale));
+    seq += 1;
+    broker
+        .accept(env(topic.clone(), seq, T0, snapshot(key.clone(), T0, seq)))
+        .unwrap();
+    broker.flush_tick();
+    let frames = sink.take();
+    assert_eq!(kinds(&frames), vec![FrameKindDto::BookSnapshot]);
+    assert!(!frames[0].0.resync_required);
+    assert_eq!(frames[0].0.code, FreshnessCodeDto::A);
+    assert_eq!(frames[0].0.dropped, 1);
+}
+
+#[tokio::test]
+async fn resyncing_status_forces_resync_until_the_next_snapshot() {
+    let (_, broker) = rig();
+    let key = InstrumentKey::Venue(venue("venue-a:MKT-1"));
+    let topic = DataHubTopic::PredictionBook(venue("venue-a:MKT-1"));
+    let sink = Collect::new();
+    broker
+        .subscribe_topic(&topic.to_string(), sink.clone())
+        .unwrap();
+    sink.take();
+    live_book(&broker, &topic, &key, &sink).await;
+    broker
+        .accept(env(topic.clone(), 2, T0, delta(key.clone(), T0, 2, 0.5)))
+        .unwrap();
+    broker
+        .accept(env(
+            topic.clone(),
+            3,
+            T0,
+            status(key.clone(), StreamState::Resyncing),
+        ))
+        .unwrap();
+    broker.flush_tick();
+    let frames = sink.take();
+    assert_eq!(kinds(&frames), vec![FrameKindDto::Status]);
+    assert!(frames[0].0.resync_required);
+    assert_eq!(frames[0].0.code, FreshnessCodeDto::S);
+    assert_eq!(frames[0].0.dropped, 1, "the pending delta was dropped");
+    broker
+        .accept(env(topic.clone(), 4, T0, snapshot(key.clone(), T0, 4)))
+        .unwrap();
+    broker.flush_tick();
+    let frames = sink.take();
+    assert_eq!(kinds(&frames), vec![FrameKindDto::BookSnapshot]);
+    assert!(!frames[0].0.resync_required);
+    assert_eq!(frames[0].0.code, FreshnessCodeDto::A);
+}
+
+#[tokio::test]
+async fn trade_overflow_drops_oldest_per_policy() {
+    let (_, broker) = rig();
+    let f = figi(6);
+    let topic = DataHubTopic::MarketTrade(f.clone());
+    let policy = TopicPolicy::for_topic(&topic);
+    assert!(policy.drop_oldest);
+    let sink = Collect::new();
+    broker
+        .subscribe_topic(&topic.to_string(), sink.clone())
+        .unwrap();
+    sink.take();
+    let key = InstrumentKey::Figi(f);
+    let n = policy.ring_capacity + 3;
+    for i in 0..n {
+        let seq = u64::try_from(i).unwrap() + 1;
+        broker
+            .accept(env(
+                topic.clone(),
+                seq,
+                T0,
+                trade(key.clone(), T0, 1.0 + f64::from(u32::try_from(i).unwrap())),
+            ))
+            .unwrap();
+    }
+    broker.flush_tick();
+    let frames = sink.take();
+    assert_eq!(kinds(&frames), vec![FrameKindDto::Trade]);
+    assert!(usize::try_from(frames[0].0.rows).unwrap() <= policy.ring_capacity);
+    assert!(frames[0].0.dropped >= 3);
+    assert!(!frames[0].0.resync_required);
+    let prices = frames[0].1[0]
+        .column(2)
+        .as_any()
+        .downcast_ref::<arrow_array::Float64Array>()
+        .unwrap()
+        .clone();
+    assert_eq!(
+        prices.value(prices.len() - 1),
+        1.0 + f64::from(u32::try_from(n - 1).unwrap()),
+        "newest kept"
+    );
+}
+
+#[test]
+fn coalesces_500_tps_over_12_topics_at_16_and_8_ms_with_bounded_ram() {
+    for cadence in [16_u16, 8] {
+        let (clock, broker) = rig();
+        broker.set_cadence_ms(cadence).unwrap();
+        let mut producer = LoopbackProducer::standard().unwrap();
+        let topics = producer.topics();
+        let sinks: Vec<_> = topics
+            .iter()
+            .map(|t| {
+                let s = Collect::new();
+                broker.subscribe_topic(&t.to_string(), s.clone()).unwrap();
+                s
+            })
+            .collect();
+        for e in producer.initial_snapshots(T0) {
+            broker.accept(e).unwrap();
+        }
+        let budget: usize = topics
+            .iter()
+            .map(|t| ring_budget_bytes(&TopicPolicy::for_topic(t)))
+            .sum();
+        assert!(budget <= 8 * 1024 * 1024, "{budget}");
+        // Worst case: any 12 topics are at most 12 book rings.
+        let worst =
+            12 * ring_budget_bytes(&TopicPolicy::for_topic(&DataHubTopic::MarketBook(figi(1))));
+        assert!(worst <= 8 * 1024 * 1024, "{worst}");
+        // 500 ticks/s → 4 envelopes per 8 ms tick (8 per 16 ms).
+        let per_tick = usize::from(cadence) / 2;
+        let ticks = 1_000 / usize::from(cadence);
+        let mut tick_with_frames = Vec::new();
+        for tick in 0..ticks {
+            clock.advance(std::time::Duration::from_millis(u64::from(cadence)));
+            for _ in 0..per_tick {
+                broker
+                    .accept(producer.next_envelope(clock.unix_ns()))
+                    .unwrap();
+            }
+            assert!(broker.ring_bytes() <= budget);
+            let report = broker.flush_tick();
+            if report.topics_flushed > 0 {
+                tick_with_frames.push(tick);
+            }
+        }
+        // Streaming topics coalesce over max(cadence, 16 ms): every tick at 16 ms, every
+        // second tick at 8 ms; never one frame per tick of data.
+        let window = usize::try_from(sentinel_desktop_lib::datahub::effective_window_ticks(
+            cadence, 16,
+        ))
+        .unwrap();
+        assert!(
+            tick_with_frames.iter().all(|t| (t + 1) % window == 0),
+            "{cadence}: {tick_with_frames:?}"
+        );
+        // Per topic and per flush: at most one frame per payload kind (never per tick of
+        // data), and every row arrives exactly once.
+        let flushes = tick_with_frames.len();
+        let mut rows = 0_usize;
+        for sink in &sinks {
+            let data: Vec<_> = sink
+                .take()
+                .into_iter()
+                .filter(|(h, _)| h.kind != FrameKindDto::Freshness)
+                .collect();
+            assert!(
+                data.len() <= flushes + 1,
+                "{} frames for {flushes} flushes",
+                data.len()
+            );
+            for (h, batches) in &data {
+                assert!(matches!(
+                    h.kind,
+                    FrameKindDto::Quote | FrameKindDto::BookDelta | FrameKindDto::BookSnapshot
+                ));
+                assert_eq!(usize::try_from(h.rows).unwrap(), batches[0].num_rows());
+                rows += if h.kind == FrameKindDto::BookSnapshot {
+                    1
+                } else {
+                    batches[0].num_rows()
+                };
+            }
+        }
+        let published = usize::try_from(broker.stats().published).unwrap();
+        // Quotes are last-value-wins, so rows ≤ envelopes; deltas and snapshots are exact.
+        assert!(
+            rows <= published && rows > 0,
+            "{rows} rows for {published} envelopes"
+        );
+        assert_eq!(broker.stats().dropped_overflow, 0);
+    }
+}
+
+#[test]
+fn failed_channel_send_auto_unsubscribes_and_counts() {
+    let (_, broker) = rig();
+    let f = figi(7);
+    let topic = DataHubTopic::MarketQuote(f.clone());
+    let (alive, dead) = (Collect::new(), Collect::new());
+    broker
+        .subscribe_topic(&topic.to_string(), alive.clone())
+        .unwrap();
+    broker
+        .subscribe_topic(&topic.to_string(), dead.clone())
+        .unwrap();
+    assert_eq!(broker.frame_subscriber_count(&topic), 2);
+    dead.kill();
+    broker
+        .accept(env(topic.clone(), 1, T0, quote(&f, T0, 1.0)))
+        .unwrap();
+    broker.flush_tick();
+    assert_eq!(broker.frame_subscriber_count(&topic), 1);
+    assert_eq!(broker.stats().channel_failures, 1);
+    assert_eq!(alive.take().len(), 2, "freshness + quote");
+    let gone = Collect::new();
+    gone.kill();
+    assert!(matches!(
+        broker.subscribe_topic(&topic.to_string(), gone),
+        Err(IpcError::Internal { .. })
+    ));
+    assert_eq!(broker.frame_subscriber_count(&topic), 1);
+}
+
+#[tokio::test]
+async fn closed_broker_rejects_publishers_with_provider_error() {
+    let (_, broker) = rig();
+    let f = figi(8);
+    let sink = broker.publisher();
+    broker.close();
+    let e = env(
+        DataHubTopic::MarketQuote(f.clone()),
+        1,
+        T0,
+        quote(&f, T0, 1.0),
+    );
+    assert!(matches!(
+        sentinel_core::DataHubSink::try_publish(&sink, e),
+        Err(CoreError::Provider(_))
+    ));
+    assert!(matches!(
+        broker.subscribe_topic(&format!("market:quote:{}", f.as_str()), Collect::new()),
+        Err(IpcError::NotReady { .. })
+    ));
+}
+
+#[tokio::test(start_paused = true)]
+async fn run_loop_flushes_on_the_cadence() {
+    let (clock, broker) = rig();
+    let f = figi(9);
+    let topic = DataHubTopic::MarketQuote(f.clone());
+    let sink = Collect::new();
+    broker
+        .subscribe_topic(&topic.to_string(), sink.clone())
+        .unwrap();
+    sink.take();
+    let task = tokio::spawn(broker.clone().run());
+    broker
+        .accept(env(topic.clone(), 1, T0, quote(&f, T0, 1.0)))
+        .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    assert!(
+        sink.take().is_empty(),
+        "nothing before the first 16 ms tick"
+    );
+    clock.advance(std::time::Duration::from_millis(16));
+    tokio::time::sleep(std::time::Duration::from_millis(12)).await;
+    assert_eq!(kinds(&sink.take()), vec![FrameKindDto::Quote]);
+    broker.set_cadence_ms(8).unwrap();
+    broker.close();
+    task.await.unwrap();
+}
