@@ -271,9 +271,28 @@ impl VenueInstrumentKey {
 }
 
 impl fmt::Display for VenueInstrumentKey {
-    /// `<venue>:<symbol>`.
+    /// `<venue>:<symbol>`, emitted with a single `write_str` (assembled on the stack) so
+    /// `to_string()` allocates exactly once.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}:{}", self.venue, self.symbol)
+        const CAP: usize = 64 + 1 + VenueSymbol::MAX_LEN;
+        let venue = self.venue.as_str().as_bytes();
+        let symbol = self.symbol.as_str().as_bytes();
+        let n = venue.len() + 1 + symbol.len();
+        let mut buf = [0_u8; CAP];
+        if let Some(dst) = buf.get_mut(..n) {
+            let (head, tail) = dst.split_at_mut(venue.len());
+            head.copy_from_slice(venue);
+            if let Some((colon, rest)) = tail.split_first_mut() {
+                *colon = b':';
+                rest.copy_from_slice(symbol);
+            }
+            if let Ok(text) = std::str::from_utf8(dst) {
+                return f.write_str(text);
+            }
+        }
+        f.write_str(self.venue.as_str())?;
+        f.write_str(":")?;
+        f.write_str(self.symbol.as_str())
     }
 }
 
