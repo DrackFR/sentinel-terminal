@@ -244,28 +244,28 @@ pub struct Kalshi;
 #[sentinel_cmd(code = "GEO", domain = "NewsEventsPredictions", status = "Planned")]
 pub struct Geo;
 
-#[sentinel_cmd(code = "QNT", domain = "BQuantAiCockpit", status = "Planned")]
+#[sentinel_cmd(code = "QNT", domain = "SQuantAiCockpit", status = "Planned")]
 pub struct Qnt;
 
-#[sentinel_cmd(code = "WIDGETS", domain = "BQuantAiCockpit", status = "Planned")]
+#[sentinel_cmd(code = "WIDGETS", domain = "SQuantAiCockpit", status = "Planned")]
 pub struct Widgets;
 
-#[sentinel_cmd(code = "NASK", domain = "BQuantAiCockpit", status = "Planned")]
+#[sentinel_cmd(code = "NASK", domain = "SQuantAiCockpit", status = "Planned")]
 pub struct Nask;
 
-#[sentinel_cmd(code = "MATRIX", domain = "BQuantAiCockpit", status = "Planned")]
+#[sentinel_cmd(code = "MATRIX", domain = "SQuantAiCockpit", status = "Planned")]
 pub struct Matrix;
 
-#[sentinel_cmd(code = "KPI_EXT", domain = "BQuantAiCockpit", status = "Planned")]
+#[sentinel_cmd(code = "KPI_EXT", domain = "SQuantAiCockpit", status = "Planned")]
 pub struct KpiExt;
 
-#[sentinel_cmd(code = "MCP", domain = "BQuantAiCockpit", status = "Planned")]
+#[sentinel_cmd(code = "MCP", domain = "SQuantAiCockpit", status = "Planned")]
 pub struct Mcp;
 
-#[sentinel_cmd(code = "PORT", domain = "BQuantAiCockpit", status = "Planned")]
+#[sentinel_cmd(code = "PORT", domain = "SQuantAiCockpit", status = "Planned")]
 pub struct Port;
 
-#[sentinel_cmd(code = "JRNL", domain = "BQuantAiCockpit", status = "Planned")]
+#[sentinel_cmd(code = "JRNL", domain = "SQuantAiCockpit", status = "Planned")]
 pub struct Jrnl;
 
 /// All registrations in canonical catalog order.

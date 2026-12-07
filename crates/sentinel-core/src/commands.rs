@@ -46,7 +46,7 @@ pub enum Domain {
     MarketSurveillanceMacro,
     DerivativesFxCryptoPerps,
     NewsEventsPredictions,
-    BQuantAiCockpit,
+    SQuantAiCockpit,
 }
 
 impl Domain {
@@ -58,7 +58,7 @@ impl Domain {
         Self::MarketSurveillanceMacro,
         Self::DerivativesFxCryptoPerps,
         Self::NewsEventsPredictions,
-        Self::BQuantAiCockpit,
+        Self::SQuantAiCockpit,
     ];
 
     /// Human-readable domain name, identical to the one used by the progress dashboard.
@@ -71,7 +71,7 @@ impl Domain {
             Self::MarketSurveillanceMacro => "Market Surveillance & Macro",
             Self::DerivativesFxCryptoPerps => "Derivatives, FX & Crypto/Perps",
             Self::NewsEventsPredictions => "News, Events & Predictions",
-            Self::BQuantAiCockpit => "BQuant & AI Cockpit",
+            Self::SQuantAiCockpit => "SQuant & AI Cockpit",
         }
     }
 
@@ -85,7 +85,7 @@ impl Domain {
             Self::MarketSurveillanceMacro => "MarketSurveillanceMacro",
             Self::DerivativesFxCryptoPerps => "DerivativesFxCryptoPerps",
             Self::NewsEventsPredictions => "NewsEventsPredictions",
-            Self::BQuantAiCockpit => "BQuantAiCockpit",
+            Self::SQuantAiCockpit => "SQuantAiCockpit",
         }
     }
 }
@@ -172,9 +172,9 @@ const COMMODITY: &[AssetClass] = &[AssetClass::Cmd, AssetClass::Fut];
 const CRYPTO: &[AssetClass] = &[AssetClass::Perp, AssetClass::Cc];
 
 use Domain::{
-    BQuantAiCockpit as BQ, ChartingQuantStats as CH, CoreNavigation as CN,
-    DerivativesFxCryptoPerps as DX, EquitiesFundamentals as EQ, MarketSurveillanceMacro as MS,
-    NewsEventsPredictions as NE,
+    ChartingQuantStats as CH, CoreNavigation as CN, DerivativesFxCryptoPerps as DX,
+    EquitiesFundamentals as EQ, MarketSurveillanceMacro as MS, NewsEventsPredictions as NE,
+    SQuantAiCockpit as SQ,
 };
 
 /// Total number of canonical commands.
@@ -262,15 +262,15 @@ pub const CANONICAL_COMMANDS: [CommandDescriptor; COMMAND_COUNT] = [
     entry("POLY", &[], NE, CommandScope::Global, NO_CLASSES),
     entry("KALSHI", &[], NE, CommandScope::Global, NO_CLASSES),
     entry("GEO", &[], NE, CommandScope::Global, NO_CLASSES),
-    // 7. BQuant & AI Cockpit (8)
-    entry("QNT", &[], BQ, CommandScope::Global, NO_CLASSES),
-    entry("WIDGETS", &[], BQ, CommandScope::Global, NO_CLASSES),
-    entry("NASK", &[], BQ, CommandScope::Global, NO_CLASSES),
-    entry("MATRIX", &[], BQ, CommandScope::Global, NO_CLASSES),
-    entry("KPI_EXT", &[], BQ, CommandScope::Security, EQ_ONLY),
-    entry("MCP", &[], BQ, CommandScope::Global, NO_CLASSES),
-    entry("PORT", &["PRTU"], BQ, CommandScope::Global, NO_CLASSES),
-    entry("JRNL", &[], BQ, CommandScope::Global, NO_CLASSES),
+    // 7. SQuant & AI Cockpit (8)
+    entry("QNT", &[], SQ, CommandScope::Global, NO_CLASSES),
+    entry("WIDGETS", &[], SQ, CommandScope::Global, NO_CLASSES),
+    entry("NASK", &[], SQ, CommandScope::Global, NO_CLASSES),
+    entry("MATRIX", &[], SQ, CommandScope::Global, NO_CLASSES),
+    entry("KPI_EXT", &[], SQ, CommandScope::Security, EQ_ONLY),
+    entry("MCP", &[], SQ, CommandScope::Global, NO_CLASSES),
+    entry("PORT", &["PRTU"], SQ, CommandScope::Global, NO_CLASSES),
+    entry("JRNL", &[], SQ, CommandScope::Global, NO_CLASSES),
 ];
 
 /// Returns the full catalog.
@@ -326,7 +326,7 @@ pub enum ParsedCommand {
         command: &'static CommandDescriptor,
         modifier: Option<String>,
     },
-    /// BQuant `.CMD` widget command (name upper-cased, arguments verbatim).
+    /// SQuant `.CMD` widget command (name upper-cased, arguments verbatim).
     Dot { name: String, args: Vec<String> },
     /// AI Copilot query (`?...` or `/...`), text verbatim after the prefix.
     Copilot {

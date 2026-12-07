@@ -29,7 +29,7 @@
 //!
 //! ```compile_fail
 //! use sentinel_core::sentinel_cmd;
-//! #[sentinel_cmd(code = "HELP", domain = "BQuantAiCockpit", status = "Planned")]
+//! #[sentinel_cmd(code = "HELP", domain = "SQuantAiCockpit", status = "Planned")]
 //! pub struct Help;
 //! ```
 //!

@@ -12,7 +12,7 @@ export const DOMAINS = [
   "Market Surveillance & Macro",
   "Derivatives, FX & Crypto/Perps",
   "News, Events & Predictions",
-  "BQuant & AI Cockpit",
+  "SQuant & AI Cockpit",
 ] as const;
 export type DomainName = (typeof DOMAINS)[number];
 
@@ -141,8 +141,8 @@ const ROWS: readonly (readonly Row[])[] = [
     ["GEO", [], "global", NONE, "Geopolitical events", "geopolitics risk conflict"],
   ],
   [
-    ["QNT", [], "global", NONE, "BQuant workbench", "jupyter notebook marimo python quant"],
-    ["WIDGETS", [], "global", NONE, "Widget gallery", "dot commands custom"],
+    ["QNT", [], "global", NONE, "SQuant Studio", "jupyter notebook marimo python quant squant query backtest"],
+    ["WIDGETS", [], "global", NONE, "SQuant apps", "dot commands custom"],
     ["NASK", [], "global", NONE, "AI copilot", "ai assistant ask chat llm"],
     ["MATRIX", [], "global", NONE, "Batch extraction matrix", "extraction documents batch kpi"],
     ["KPI_EXT", [], "security", EQ_ONLY, "Extracted KPIs", "docling ocr provenance citations"],
