@@ -81,7 +81,10 @@ jobs:
   pages:
     name: pages (publish progress dashboard)
     needs: ci
-    if: github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    # Opt-in: a human must first enable GitHub Pages (Settings > Pages > Source =
+    # "GitHub Actions") and then set the repository variable
+    # SENTINEL_PAGES_ENABLED=true. Until then this job is skipped so `main` stays green.
+    if: ${{ vars.SENTINEL_PAGES_ENABLED == 'true' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -89,6 +92,7 @@ jobs:
       id-token: write
       pull-requests: read
       checks: read
+      statuses: read
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}progress.html

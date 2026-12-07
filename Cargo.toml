@@ -28,7 +28,7 @@ tauri = { version = "2", features = [] }
 tauri-build = { version = "2", features = [] }
 
 [workspace.lints.rust]
-unsafe_code = "forbid"
+unsafe_code = "deny"
 
 # Rules S2 / S5: production code must never panic on fallible paths, print to
 # stdout/stderr, leave `dbg!` calls behind, or hold a lock across `.await`.

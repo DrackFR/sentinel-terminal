@@ -1,8 +1,11 @@
 //! Tauri build script.
 //!
-//! `SPEC-0001` does not ship binary icon assets, so the Windows resource icon is
-//! synthesized deterministically into `OUT_DIR` (an Obsidian & Brushed Silver
-//! 32x32 glyph) instead of being read from a checked-in `icons/` directory.
+//! The Windows resource icon is synthesized deterministically into `OUT_DIR` (an
+//! Obsidian & Brushed Silver 32x32 glyph), so no `.ico` is checked in. The only
+//! binary asset is `icons/icon.png` (same glyph, 128x128 RGBA), which
+//! `tauri::generate_context!()` embeds as the window icon on non-Windows targets
+//! (referenced via `bundle.icon` in `tauri.conf.json`); Windows codegen uses the
+//! resource icon produced here instead.
 
 use std::path::PathBuf;
 

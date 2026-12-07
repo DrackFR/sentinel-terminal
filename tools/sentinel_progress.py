@@ -57,6 +57,9 @@ DOCS_DIR = REPO_ROOT / "docs"
 SCAN_ROOTS = ("crates", "apps")
 SKIP_DIRS = frozenset({"target", "node_modules", "dist", "gen", ".git", "__pycache__"})
 HISTORY_LIMIT_IN_HTML = 730
+# Only the fields the chart needs are embedded per point (full entries stay in history.jsonl).
+HISTORY_FIELDS_IN_HTML = ("generated_at_utc", "git_sha", "pct_implemented", "pct_projected")
+HTML_BUDGET_BYTES = 250 * 1024
 
 STATUSES = ("Implemented", "BackendOnly", "Stub", "BlockedByKey", "Planned")
 
@@ -905,9 +908,11 @@ def render_html(progress: dict[str, Any], history: list[dict[str, Any]]) -> str:
     summary = progress["summary"]
     total = summary["functions_total"]
     latest = history[-1] if history else {}
-    payload = json.dumps(
-        {"progress": progress, "history": history[-HISTORY_LIMIT_IN_HTML:]}, sort_keys=True, separators=(",", ":")
-    ).replace("</", "<\\/")
+    slim_history = [
+        {key: entry.get(key) for key in HISTORY_FIELDS_IN_HTML} for entry in history[-HISTORY_LIMIT_IN_HTML:]
+    ]
+    payload = json.dumps({"progress": progress, "history": slim_history}, sort_keys=True, separators=(",", ":"))
+    payload = payload.replace("</", "<\\/")
     legend = "".join(f'<span><i class="sw bg-{s}"></i>{s}</span>' for s in STATUSES)
     chips = "".join(f'<button type="button" class="chip" data-status="{s}" aria-pressed="false">{s}</button>' for s in STATUSES)
     anomalies = progress.get("registry_anomalies") or []
@@ -1058,6 +1063,10 @@ def main() -> int:
     history = update_history(out_dir / "history.jsonl", history_entry(progress), merge_from)
     page = render_html(progress, history)
     (out_dir / "progress.html").write_text(page, encoding="utf-8", newline="\n")
+    page_bytes = len(page.encode("utf-8"))
+    if page_bytes >= HTML_BUDGET_BYTES:
+        log(f"progress.html is {page_bytes} B, exceeding the {HTML_BUDGET_BYTES} B (250 KB) budget")
+        return 1
 
     summary = progress["summary"]
     elapsed = time.perf_counter() - started
