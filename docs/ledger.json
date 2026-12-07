@@ -567,52 +567,80 @@
     },
     {
       "spec": "SPEC-0011",
-      "ref": "4893673",
-      "at": "2026-12-07",
-      "results": [
-        {
-          "name": "analytical_batch_from_trades_100k",
-          "median": "2.1112 ms",
-          "ceiling": "< 5.0 ms",
-          "pass": true
-        },
-        {
-          "name": "analytical_batch_from_book_deltas_100k",
-          "median": "1.8613 ms",
-          "ceiling": "< 5.0 ms",
-          "pass": true
-        },
-        {
-          "name": "analytical_batch_to_ohlcv_bars_100k",
-          "median": "812.33 µs",
-          "ceiling": "< 1.5 ms",
-          "pass": true
-        },
-        {
-          "name": "envelope_validate_trade",
-          "median": "11.343 ns",
-          "ceiling": "< 100 ns",
-          "pass": true
-        },
-        {
-          "name": "envelope_validate_book_snapshot_2x50",
-          "median": "647.19 ns",
-          "ceiling": "< 1.0 µs",
-          "pass": true
-        },
-        {
-          "name": "instrument_key_parse_display",
-          "median": "126.45 ns",
-          "ceiling": "< 250 ns",
-          "pass": true
-        },
-        {
-          "name": "freshness_policy_classify",
-          "median": "3.2416 ns",
-          "ceiling": "< 20 ns",
-          "pass": true
-        }
-      ]
+      "name": "analytical_batch_from_trades_100k",
+      "stat": "median",
+      "value": 2.1112,
+      "unit": "ms",
+      "budget": 5.0,
+      "measured_at": "2026-12-07",
+      "scope": "feat/spec-0011@4893673",
+      "proxy": false
+    },
+    {
+      "spec": "SPEC-0011",
+      "name": "analytical_batch_from_book_deltas_100k",
+      "stat": "median",
+      "value": 1.8613,
+      "unit": "ms",
+      "budget": 5.0,
+      "measured_at": "2026-12-07",
+      "scope": "feat/spec-0011@4893673",
+      "proxy": false
+    },
+    {
+      "spec": "SPEC-0011",
+      "name": "analytical_batch_to_ohlcv_bars_100k",
+      "stat": "median",
+      "value": 0.81233,
+      "unit": "ms",
+      "budget": 1.5,
+      "measured_at": "2026-12-07",
+      "scope": "feat/spec-0011@4893673",
+      "proxy": false
+    },
+    {
+      "spec": "SPEC-0011",
+      "name": "envelope_validate_trade",
+      "stat": "median",
+      "value": 11.343,
+      "unit": "ns",
+      "budget": 100.0,
+      "measured_at": "2026-12-07",
+      "scope": "feat/spec-0011@4893673",
+      "proxy": false
+    },
+    {
+      "spec": "SPEC-0011",
+      "name": "envelope_validate_book_snapshot_2x50",
+      "stat": "median",
+      "value": 647.19,
+      "unit": "ns",
+      "budget": 1000.0,
+      "measured_at": "2026-12-07",
+      "scope": "feat/spec-0011@4893673",
+      "proxy": false
+    },
+    {
+      "spec": "SPEC-0011",
+      "name": "instrument_key_parse_display",
+      "stat": "median",
+      "value": 126.45,
+      "unit": "ns",
+      "budget": 250.0,
+      "measured_at": "2026-12-07",
+      "scope": "feat/spec-0011@4893673",
+      "proxy": false
+    },
+    {
+      "spec": "SPEC-0011",
+      "name": "freshness_policy_classify",
+      "stat": "median",
+      "value": 3.2416,
+      "unit": "ns",
+      "budget": 20.0,
+      "measured_at": "2026-12-07",
+      "scope": "feat/spec-0011@4893673",
+      "proxy": false
     }
   ],
   "gates": [
