@@ -200,7 +200,7 @@ Implemented using **Python 3 standard library only** (zero external `pip` depend
 - Triggers: `push` to `main`, `pull_request`, daily cron `0 0 * * *` (00:00 UTC), `workflow_dispatch`.
 - Jobs:
   1. `ci`: checkout, install pinned MSRV Rust toolchain + `cargo-deny`, run `cargo check --workspace --all-targets`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `cargo deny check`, `python3 tools/check_deps.py`, and `python3 tools/sentinel_progress.py --local` validation.
-  2. `pages`: runs on `push` to `main`, `schedule`, and `workflow_dispatch`; executes `python3 tools/sentinel_progress.py --include-github-prs`, uploads `docs/` via `actions/upload-pages-artifact`, and deploys via `actions/deploy-pages`.
+  2. `pages` *(Amendment A2, 2026-12-07, human-owner decision: moved out of `ci.yml` into the standalone `.github/workflows/pages.yml`, with no `needs: ci`, so publishing the dashboard never waits for the Rust build)*: runs on `push` to `main`, `schedule`, and `workflow_dispatch`; executes `python3 tools/sentinel_progress.py --include-github-prs`, uploads `docs/` via `actions/upload-pages-artifact`, and deploys via `actions/deploy-pages`.
 
 ---
 
