@@ -1,0 +1,21 @@
+[
+  {
+    "ticker": "SYNTH",
+    "timestamp": "2026-12-07T21:00:00.000000000Z",
+    "quoteTimestamp": null,
+    "lastSaleTimestamp": null,
+    "last": null,
+    "lastSize": null,
+    "tngoLast": 146.05,
+    "prevClose": 144.20,
+    "open": 144.80,
+    "high": 146.40,
+    "low": 144.30,
+    "mid": null,
+    "volume": 2890100,
+    "bidSize": null,
+    "bidPrice": null,
+    "askSize": null,
+    "askPrice": null
+  }
+]
