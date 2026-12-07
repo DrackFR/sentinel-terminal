@@ -7,14 +7,14 @@
 - **Model Routing (Reviewer):** `Antigravity Gemini 4 Neon (clean context, PR diff)` *(alternate: Claude Opus 5.5 high effort, clean context, never the implementing session)*. Codex is never used.
 - **Depends On:**
   - Hard (N1): `SPEC-0002` (`ProviderId`, `Figi`, `NewsChannel`, `DataHubTopic::NewsStream`, `EntityResolver`, `VendorTickerMapping`, `ResolutionState`, `CoreError`, jiff time types), `SPEC-0004` (+A1–A3: `HttpGateway`, `GatewayRequest`, `Auth`, `RawResponse`, `ScriptedTransport`, `official::clock::{Clock, FixedClock}`), `SPEC-0011` merged (`FreshnessPolicy::POLLED`, `TopicPolicy::for_topic(NewsStream)`).
-  - Hard (N2): `SPEC-0028` M1 merged (`src/policy/providers.toml`, policy gate, `FetchMode`, opt-in gate, gateway resilience). SPEC-0028 is a Draft at the time of writing; the names cited here are those of its §4.3 and §4.11.
+  - Hard (N2): `SPEC-0028` M1 merged (`src/policy/providers.toml`, policy gate, `FetchMode`, opt-in gate, gateway resilience). The approved SPEC-0028 defines these contracts in §4.3 and §4.11.
   - Contract-only (nothing implemented here): `SPEC-0025` (resolver at ingestion), `SPEC-0026` (host scheduling, publishing, state persistence), `SPEC-0006` (news frames and the `news.backlog` endpoint), `SPEC-0003`/`SPEC-0027` (news tables), `SPEC-0021` (N/TOP consumer, C6), `SPEC-0012`/`SPEC-0014`/`SPEC-0018` (AI default-deny), `SPEC-0031` (calendar boundary), `SPEC-0010` (future filings channel).
 - **Target Subsystem(s):** `crates/sentinel-core` (new pure news module), `crates/sentinel-providers` (new news module under src/news)
 - **Branch / Worktree Convention:** `feat/spec-0032-news-providers`, one PR per milestone: `feat/spec-0032-n1-news-offline-mvp`, `feat/spec-0032-n2-news-policy-registry`
 - **Architectural References:**
   - `/AGENTS.md` (S1–S6, D1–D5), `crates/sentinel-core/AGENTS.md`, `crates/sentinel-providers/AGENTS.md`, `crates/sentinel-storage/AGENTS.md` (only for the X-03 request).
   - `docs/research/2026-12-07-personalbb-port-audit.md`: P-47, §6 (provenance ledger, source terms), §7 (lessons: null never 0, first-capture `known_at`, AI allow-list, licence before technology).
-  - `specs/SPEC-0004-providers-base-and-brapi.md`, `specs/SPEC-0006-datahub-and-arrow-ipc.md`, `specs/SPEC-0011-workspace-expansion-and-wave3-preflight.md` (§4.4.1–§4.4.4), `specs/SPEC-0021-market-monitors-pack.md` (§4.2 `news.backlog`, §4.8 TOP/N and C6), `specs/SPEC-0025-entity-resolution-rosetta-stone.md`, `specs/SPEC-0026-composition-host-runtime.md` (§4.4), SPEC-0028 Draft (§4.3 policy manifest), SPEC-0031 Draft (§3 boundary).
+  - `specs/SPEC-0004-providers-base-and-brapi.md`, `specs/SPEC-0006-datahub-and-arrow-ipc.md`, `specs/SPEC-0011-workspace-expansion-and-wave3-preflight.md` (§4.4.1–§4.4.4), `specs/SPEC-0021-market-monitors-pack.md` (§4.2 `news.backlog`, §4.8 TOP/N and C6), `specs/SPEC-0025-entity-resolution-rosetta-stone.md`, `specs/SPEC-0026-composition-host-runtime.md` (§4.4), SPEC-0028 (§4.3 policy manifest), SPEC-0031 Draft (§3 boundary).
   - `docs/ledger.json` decisions of 2026-12-07: private non-commercial use; Soar-Terminal reuse allowed; FinceptTerminal clean-room only.
 
 > **Provenance and licence rule (binding on both milestones):**
@@ -90,7 +90,6 @@ The implementing agent may create or modify **only** the paths below, inside an 
 
 ## 3. Out of Scope
 
-- P-47 ranking and research UX (diversification, fresh keys, NSIG, NTRD and story-reader surface). This spec owns ingestion only.
 - **Any UI.** No new panel, widget, command bar change or setting screen. `N`/`TOP` stay SPEC-0021's; `TREND` has no widget Spec yet. No UI-side cache (S4). No command-status promotion.
 - **DataHub carriage, host wiring and persistence.** No `MarketTickPayload` variant, no `tauri-specta` command, no Arrow endpoint, no `sentinel-host` scheduler, no DuckDB/Parquet/SQLite table. This Spec ships the pure values (`NewsFrame`, `NewsState` bytes, C6 batches) that those owners consume (X-11, X-06, X-26, X-03).
 - **Article bodies, full text, images, thumbnails, favicons, enclosures, comments, author names and e-mails.** Never fetched, never stored. The item link is never requested by Sentinel (§4.7.5).
@@ -486,7 +485,7 @@ Every news provider row says `ai_exposure = "never"`, including `fed_press`. Con
 | `finnhub_news` | byok_vendor | personal_use | `LicenseRef-Finnhub-ToS` | never | opt_in_download | false | `["limits"]` | PF-7; terms quoted in §4.1 |
 | `eodhd_news` | byok_vendor | personal_use | `LicenseRef-EODHD-ToS` | never | opt_in_download | false | `["limits"]` | PF-7; terms quoted in §4.1 |
 
-Each row also sets: `terms_url` (the terms evidence URL of §4.1; for rows with no terms page found, the source's home URL plus `"terms_url"` added to `unverified`); `delay = { kind = "release", minutes = 0, basis = "fetch" }`; `revision = "silent_revisions"`; `canary_gap = "news sources have no canary in SPEC-0032"`; `fixtures = "news"` (the directory `tests/fixtures/news`); `implemented = true` for the five official ids and `false` for the two descriptor-only BYOK ids; and one `limits` row equal to the self-imposed ceiling of §4.9.1 (`credential = "none"` for official ids, `"key"` for BYOK). If SPEC-0028's merged schema differs from its Draft §4.3.2, the rows follow the merged schema and the PR body lists the mapping.
+Each row also sets: `terms_url` (the terms evidence URL of §4.1; for rows with no terms page found, the source's home URL plus `"terms_url"` added to `unverified`); `delay = { kind = "release", minutes = 0, basis = "fetch" }`; `revision = "silent_revisions"`; `canary_gap = "news sources have no canary in SPEC-0032"`; `fixtures = "news"` (the directory `tests/fixtures/news`); `implemented = true` for the five official ids and `false` for the two descriptor-only BYOK ids; and one `limits` row equal to the self-imposed ceiling of §4.9.1 (`credential = "none"` for official ids, `"key"` for BYOK). If SPEC-0028's merged schema differs from its §4.3.2, the rows follow the merged schema and the PR body lists the mapping.
 
 ### 4.9 Polling, Rate Limits and Budgets
 
@@ -766,7 +765,7 @@ Each criterion is tagged with its milestone; each PR satisfies every criterion w
 
 **Manifests and policy (N2)**
 - [ ] [N2] `register_news_providers` registers exactly the five official manifests through `ProviderRegistry::register`; no `provider.toml` exists for `finnhub_news` or `eodhd_news`; `ProviderRegistry::bundled()` is unchanged.
-- [ ] [N2] SPEC-0028's policy gate test passes with the seven rows; every row has `ai_exposure = "never"`; only `fed_press` has `fetch_mode = "automatic"`; the other six have `fetch_mode = "opt_in_download"`, `default_enabled = false` and a non-empty `unverified`; `finnhub_news` and `eodhd_news` have `implemented = false`, the five official rows `implemented = true`.
+- [ ] [N2] SPEC-0028's policy gate test passes with the seven rows; every row has `ai_exposure = "never"`; only `fed_press` has `fetch_mode = "automatic"`; the other six have `fetch_mode = "opt_in_download"` and `default_enabled = false`; five rows have unresolved fields in `unverified`, while `fed_press` and `ecb_press` have `unverified = []` and `verified_at = 2026-12-07`; `finnhub_news` and `eodhd_news` have `implemented = false`, the five official rows `implemented = true`.
 - [ ] [N2] Every news manifest has `commercial_redistribution_allowed = false`, and its `rate_limit` matches §4.9.1.
 
 **Performance**
