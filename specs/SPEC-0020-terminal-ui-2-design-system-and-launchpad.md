@@ -3,16 +3,26 @@
 - **Spec ID:** `SPEC-0020`
 - **Status:** `Draft`
 - **Execution Wave:** `Wave 3 — Milestone M1 (Parallel — SPEC-0006 ∥ SPEC-0007 ∥ SPEC-0020 M1, after the sequential SPEC-0011 kickoff)`; `Milestone M2 (narrow follow-up PR on this Spec, after SPEC-0006 merges and before Wave 4: Tauri window-chrome config + shared Perspective engine, §2, §4.15)`
-- **Model Routing (Implementer):** `Claude Opus 5.5 (high)` *(or `Gemini 4 Neon`)*
+- **Model Routing (Implementer):** `Claude Opus 5.5 (high effort)` *(alternate: Antigravity Gemini 4 Neon)*
 - **Model Routing (Reviewer):** `Claude Opus 5.5 (high)`, independent clean context (never the implementing session)
-- **Depends On:** `SPEC-0005` *(merged shell; its frozen contracts stay frozen)*, `SPEC-0011` *(merged first: catalog domain rename, the `widgets/*/index.ts` pack discovery in `bootstrap.ts`, the identity-resolution hook `Registry.resolveIdentity?` and the no-undo `LayoutManager` resolution method)*, **Architect precondition P1** *(the shell prototypes `docs/design/ui-2.0/screens/00-components.html`, `01-launchpad.html`, `02-launchpad-ultrawide.html` (3440×1440), `03-new-tab.html`, their captures `docs/design/ui-2.0/png/00..03-*.png`, `README.md`, `base.css` and the prototype fonts are committed on `main` before the branch is cut; all of them exist in the working tree at critic time, uncommitted)*, **Architect precondition P1b** *(`02-launchpad-ultrawide.html` draws 13 panels on one page, which breaks the 12-panel cap of `apps/desktop/AGENTS.md` §5; the Architect redraws it with 12 panels, the `ALRT` form becoming a popover, before the branch is cut; Q7)*. **M2 only:** `SPEC-0006` merged, and the pre-Wave-4 npm chore (`@finos/perspective*`, `apache-arrow`) on `main`
+- **Depends On:** `SPEC-0005` *(merged shell; its frozen contracts stay frozen)*, `SPEC-0011` *(merged first: catalog domain rename, the `widgets/*/index.ts` pack discovery in `bootstrap.ts`, the identity-resolution hook `Registry.resolveIdentity?` and the no-undo `LayoutManager` resolution method)*, **Architect precondition P1** *(the shell prototypes `docs/design/ui-2.0/screens/00-components.html`, `01-launchpad.html`, `02-launchpad-ultrawide.html` (3440×1440), `03-new-tab.html`, their captures `docs/design/ui-2.0/png/00..03-*.png`, `README.md`, `base.css` and the prototype fonts are committed on `main` before the branch is cut; **satisfied**: prototypes 00–22 are on `main`)*, **Architect precondition P1b** *(`02-launchpad-ultrawide.html` draws 13 panels on one page, which breaks the 12-panel cap of `apps/desktop/AGENTS.md` §5; the Architect redraws it with 12 panels, the `ALRT` form becoming a popover, before the branch is cut; Q7; **satisfied** by PR #10)*. **M2 only:** `SPEC-0006` merged, and the pre-Wave-4 npm chore (`@finos/perspective*`, `apache-arrow`) on `main`
 - **Target Subsystem(s):** `apps/desktop` (WebView shell, design tokens and fonts, shared UI kit, command palette view, Tauri window chrome)
 - **Branch / Worktree Convention:** `feat/spec-0020-terminal-ui-2` in worktree `../sentinel-spec-0020`
-- **Architectural References:** `docs/design/ui-2.0/DESIGN.md`, `docs/design/ui-2.0/tokens.css`, `apps/desktop/AGENTS.md` (§2 "UI 2.0" is authoritative), `docs/architecture/02-engineering-governance-and-ui.md` (UI governance; its "Obsidian & Brushed Silver" section is superseded)
+- **Architectural References:** `docs/design/ui-2.0/DESIGN.md`, `docs/design/ui-2.0/tokens.css`, `apps/desktop/AGENTS.md` (§2 "UI 2.0" is authoritative), `docs/architecture/02-engineering-governance-and-ui.md` (UI governance; its "Obsidian & Brushed Silver" section is superseded), `docs/research/2026-12-07-personalbb-port-audit.md` (items P-23, P-25, P-27, P-29; §6 license alerts; §7 lessons)
+
+> **Amendment A1 (2026-12-07, Architect — PersonalBB port).** Four tested pure cores from the owner's earlier project (PersonalBB, audit items P-23, P-25, P-27 and P-29) are ported as **semantics and test vectors only**. The code is not copied, and none of the old trade dress (Bloomberg-like layout, wording or colors) is carried over; every visual stays UI 2.0. None of the four sources is on the audit's §6 do-not-port list (`ds/desktop.ts`, `ds/shell/fuzzy.ts`, `ds/shell/cmderror.ts`, `ds/shell/sechead-logic.ts`, `dt/smoke.mjs` and `dt/ui/shot.mjs` are the owner's own code, with no FinceptTerminal lineage). Fixtures are synthetic. The body below is corrected in place; this block lists every change and why.
+> - **P-25: free-window geometry (§4.5, §4.9).** A new pure module `src/shell/geometry.ts` holds the launchpad geometry in integer px. It provides: magnetic edges to the canvas and to neighbors (`GUTTER_PX` gap when the two panels are level, flush alignment when they are near), grid snap, resize limits, Windows-style dock zones, first-fit placement with a least-overlap fallback and a cascade fallback, a `cascade()` arrangement, corrupt-rect repair on load, a usable-canvas guard, and all-offscreen detection. Each function maps onto `commitRect`, `dockPanel`, `openPanel`, `cascade`, `setCanvas` and `LaunchpadView`. PersonalBB stored fractions of the desk. Sentinel keeps integer px and a scrollable canvas, so "off-screen" is redefined in §4.5. One rule is intentionally different from PersonalBB: **the magnet wins over the grid on an axis it catches**, because Sentinel has a single "Snap 8px" toggle and the `GUTTER_PX` gaps must survive snapping.
+> - **P-29: smoke gate and screenshot harness (§4.14, §6, §7).** A jsdom smoke gate (`smoke-commands.test.ts`, which runs in CI through `npm run test`) opens **every** catalog command and fails on any error log, mount failure or empty body. A Playwright smoke (`e2e/smoke-commands.e2e.ts`) does the same in Edge against `?demo=1`. A guarded single-capture harness (`e2e/shot.e2e.ts`) refuses non-local URLs, port 1420, any URL without `demo=1`, any page whose connection label is not "Demo", and any output path under `docs/design/**`. Both e2e files run only against the demo/mock path, never against real data or the user's workspace (audit §7 lessons: "done only when seen running"; "dev and test never touch real data").
+> - **P-23: command ranking (§4.5 picker, §4.10).** `apps/desktop/src/command-bar/search.ts` gains tiered ranking (`rankCommands`), accent folding, a recency bonus from the persisted recent command lines, ticker-aware symbol ordering and a one-typo "Did you mean" helper (`didYouMean`). The public API (`suggest`, `analyzeInput`, `fuzzyScore`, `Suggestion`, `SearchContext`, `Segment`) keeps its signatures, and the protected `search.test.ts` must still pass byte-identical. **Ownership change (explicit):** `apps/desktop/src/command-bar/search.ts` moves from the Protected list into the **M1 closed list** of §2. SPEC-0011 is the only other Spec that touches `command-bar/**` (it edits only `catalog.ts` and `parser.ts`, rename only) and it merges before SPEC-0020 branches, so the boundaries stay disjoint. `catalog.ts`, `parser.ts`, `dispatcher.ts` and `symbols.ts` stay protected. The SPEC-0005 §4.4 fuzzy follow-up is closed by this Spec.
+> - **P-27: panel status semantics (§4.6, §4.7, §4.12).** The panel freshness badge becomes a button that opens a **freshness popover** (state, source, updated, age, market, entitlement, demo, optional "Refresh now" through the new `PanelHost.setRefreshHandler`). The **market phase** (open, pre-market, after hours, closed, trades 24/7, unknown) appears in that popover and in the security selector's accessible label. It does not add a visible element to the header: DESIGN.md §2.4 fixes the header anatomy (Q9). The kit `format.ts` gains `changeOf`, `formatChange` and `priceDigits`, with sign, flat and missing-value rules, for every widget that shows a change. The new kit module `ui/market-phase.ts` holds `marketPhase`, the shared regular-session table (also used by the New-tab market-hours line) and `sessionStateAt`. PersonalBB's freshness-dot states are **not** ported: SPEC-0005's `FreshnessCode` model and the D5 rules already supersede them and stay frozen.
+> - **Boundary additions (§2).** `command-bar/search.ts` (above) and one new test file, `src/__tests__/smoke-commands.test.ts`. Every other new file lives under globs M1 already owns (`src/shell/**`, `src/ui/**`, `e2e/**`). The remaining tests extend existing M1 test files. `package.json` is unchanged: the e2e files run through the existing `e2e:shots` script or `npm exec playwright test <file>`.
+> - **Performance (§5).** The palette search budget (p95 < 8 ms) is re-measured with the new ranking, including recency and symbol ordering. The drag fixture now includes the magnet and grid pipeline against 11 neighbors. The jsdom smoke gate has a wall-clock ceiling of 20 s (audit §7: no test over about 20 s).
+> - **New open questions:** Q9–Q12 (§8).
+> - **Critic pass (2026-12-07).** Added SPEC-0011's `identity-hook.test.ts` (PR #5) to the M1 existing-test list under the test-adaptation rule; the license and trade-dress item is now two static scans (`PROVENANCE_OK`, `TRADE_DRESS_OK`, §6); the reviewer's by-eye comparison and PR attachments moved to a stage-gate list; preconditions P1 and P1b are marked satisfied; the holiday-aware note names `sentinel_core::calendar` (SPEC-0028 M2) as the calendar source; routing normalized. The closed boundary is unchanged.
 
 > **Relationship to SPEC-0005.** This Spec **replaces the SPEC-0005 visual layer and shell UX**: SPEC-0005 §4.1 (Obsidian tokens), the grid-tiling and top-bar parts of §4.2, the badge colors of §4.3 and the matching §7 items (Obsidian hex values, `--font-mono`, pinned pills, preset buttons). It **keeps, unchanged**:
 > - the frozen contracts in `apps/desktop/src/registry/contracts.ts` (SPEC-0005 §4.5 + A2, plus the SPEC-0011 identity shapes);
-> - the command grammar, parser, fuzzy search and dispatcher (`command-bar/{catalog,parser,search,dispatcher,symbols}.ts`, which this Spec never edits);
+> - the command grammar, parser and dispatcher (`command-bar/{catalog,parser,dispatcher,symbols}.ts`, which this Spec never edits). `command-bar/search.ts` is edited **only** by Amendment A1 (ranking, §4.10): its public signatures and every assertion of the protected `search.test.ts` are kept;
 > - the freshness model: `FreshnessCode`, `FreshnessMeta`, `classifyFreshness`, `normalizeFreshness`, `pendingFreshness`, `msUntilNextThreshold` and the D5 provenance rules (generation bump before `unmount()`, identity-keyed reconciliation on undo/redo, pending/STALE on identity change);
 > - the S4/D2 identity rule: synthetic FIGIs exist only on the mock path and never reach a live DataHub.
 
@@ -27,15 +37,17 @@ The owner rejected the SPEC-0005 look. This Spec rebuilds the desktop shell in t
 - the exact panel chrome of DESIGN.md §2.4 (drag handle, code chip, title, security selector, link group A–D, freshness, Options, maximize, close) with a function-tab row API;
 - a status bar, a New-tab page, the restyled command palette;
 - the shared UI kit `apps/desktop/src/ui/**` that every widget Spec composes;
-- a deterministic demo workspace (`?demo=1`) for screenshots.
+- a deterministic demo workspace (`?demo=1`) for screenshots;
+- *(A1)* a smoke gate that opens every catalog command, plus a guarded screenshot harness (P-29); tested free-window geometry (P-25); tiered palette ranking with "Did you mean" (P-23); and a freshness popover with market phase and change formatting (P-27).
 
 Measurable end state:
 - every §7 item passes offline;
+- *(A1)* the jsdom smoke gate opens all catalog commands (82 on `main` today; the test reads the count from the catalog) with zero error records;
 - 12 panels drag at p95 < 16.67 ms;
 - tab switch < 50 ms;
 - layout persist < 5 ms;
 - first paint < 300 ms;
-- the four captures (1920×1080; screen 02 at 3440×1440) match prototypes 00–03 in the chrome regions and are approved by the reviewer by eye;
+- the four captures (1920×1080; screen 02 at 3440×1440) match prototypes 00–03 in the chrome regions within the §6 pixel-diff threshold (the reviewer's side-by-side check is a stage-gate step, §7);
 - after M2, the Tauri window is frameless with working controls, and one shared Perspective worker serves every widget pack.
 
 ---
@@ -48,7 +60,8 @@ The implementing agent is authorized to create or modify **ONLY** the paths belo
 - `apps/desktop/src/styles/**` *(`tokens.css` copy, `fonts.ts`, `base.css`, `shell.css`)*
 - `apps/desktop/src/shell/**` *(rewritten; the file list is in §4.4)*
 - `apps/desktop/src/ui/**` *(new: shared UI kit, §4.12; read-only for every other Spec)*
-- `apps/desktop/src/command-bar/CommandBar.ts` *(view only, §4.10; the logic modules beside it stay untouched)*
+- `apps/desktop/src/command-bar/CommandBar.ts` *(view, §4.10, plus the A1 wiring of recency and "Did you mean")*
+- `apps/desktop/src/command-bar/search.ts` *(**Amendment A1**, P-23 ranking, §4.10. Public signatures are kept. SPEC-0011 is the only other Spec that touches `command-bar/**`: it edits only `catalog.ts` and `parser.ts` and merges before this branch is cut, so ownership is disjoint. The other four command-bar logic modules stay protected)*
 - `apps/desktop/src/main.ts`
 - `apps/desktop/index.html`
 - `apps/desktop/package.json`: ONLY
@@ -58,8 +71,8 @@ The implementing agent is authorized to create or modify **ONLY** the paths belo
 - `apps/desktop/package-lock.json`
 - `apps/desktop/playwright.config.ts` *(new)* and `apps/desktop/e2e/**` *(new; test files are named `*.e2e.ts`, so vitest's default `*.test|spec` glob never collects them)*
 - Shell-related tests in `apps/desktop/src/__tests__/`:
-  - **existing:** `tiling.test.ts`, `freshness.test.ts`, `correction-round-2.test.ts`, `correction-round-3.test.ts`, `registry-widget.test.ts`, `command-bar-ui.test.ts`, `perf.test.ts`, `static-invariants.test.ts`, `ui-helpers.ts`;
-  - **new:** `tokens-fonts.test.ts`, `window-chrome.test.ts`, `tabs.test.ts`, `launchpad-model.test.ts`, `launchpad-pointer.test.ts`, `panel-chrome.test.ts`, `persistence.test.ts`, `new-tab.test.ts`, `statusbar.test.ts`, `palette.test.ts`, `ui-kit.test.ts`, `demo-workspace.test.ts`, `shell-perf.test.ts`.
+  - **existing:** `tiling.test.ts`, `freshness.test.ts`, `correction-round-2.test.ts`, `correction-round-3.test.ts`, `registry-widget.test.ts`, `command-bar-ui.test.ts`, `perf.test.ts`, `static-invariants.test.ts`, `ui-helpers.ts`, and `identity-hook.test.ts` *(created by SPEC-0011, PR #5; it builds `new LayoutManager(…)` and `new Shell(…)`, so the shell rewrite must adapt it under the test-adaptation rule below)*;
+  - **new:** `tokens-fonts.test.ts`, `window-chrome.test.ts`, `tabs.test.ts`, `launchpad-model.test.ts`, `launchpad-pointer.test.ts`, `panel-chrome.test.ts`, `persistence.test.ts`, `new-tab.test.ts`, `statusbar.test.ts`, `palette.test.ts`, `ui-kit.test.ts`, `demo-workspace.test.ts`, `shell-perf.test.ts`, `smoke-commands.test.ts` *(A1, P-29)*.
 - `docs/screenshots/ui-2.0/spec-0020/**` *(PNG captures only; `docs/screenshots/index.json` is not edited)*
 
 ### Authorized Paths — Milestone M2 (Closed List; separate PR after SPEC-0006 is on `main`)
@@ -72,7 +85,7 @@ The implementing agent is authorized to create or modify **ONLY** the paths belo
 - `apps/desktop/src/__tests__/window-chrome-config.test.ts`, `apps/desktop/src/__tests__/perspective-engine.test.ts` *(new)*
 
 **Test-adaptation rule (binding).** Two kinds of existing test assertions are behavioral contracts that must survive: the command-bar items in `correction-round-2/3.test.ts` and `command-bar-ui.test.ts`, and the D5 / identity items in `freshness.test.ts`, `correction-round-2/3.test.ts` and `registry-widget.test.ts`.
-- They may be edited **only** for renamed selectors, renamed shell APIs, or the grid→launchpad geometry change.
+- They may be edited **only** for renamed selectors, renamed shell APIs, or the grid→launchpad geometry change. The same rule covers the SPEC-0011 identity-resolution assertions of `identity-hook.test.ts` (one undo entry per opened panel, no undo entry for the resolution, closed or re-symboled panels untouched, rejecting resolvers change nothing and log no symbol).
 - An assertion may be removed or weakened only when the PR's handoff carries an `old test name → new test name` mapping that shows equivalent coverage.
 - The SPEC-0011 bootstrap-glob assertions in `static-invariants.test.ts` stay byte-identical.
 
@@ -81,9 +94,9 @@ The implementing agent is authorized to create or modify **ONLY** the paths belo
 - `apps/desktop/src/registry/**` *(SPEC-0005/0011 lineage: contracts, bootstrap, mock DataHub)*
 - `apps/desktop/src/ipc/**`, everything under `apps/desktop/src-tauri/**` *(SPEC-0006; M2 edits only the two files listed above, after SPEC-0006 merges)*
 - `apps/desktop/src/widgets/**` *(widget packs, Wave 4+)*
-- `apps/desktop/src/command-bar/{catalog,parser,dispatcher,search,symbols}.ts` *(SPEC-0011 lineage)*
+- `apps/desktop/src/command-bar/{catalog,parser,dispatcher,symbols}.ts` *(SPEC-0011 lineage; `search.ts` moved to the M1 list by A1)*
 - `apps/desktop/src/telemetry/**` *(the existing `getLogger` / `recentLogs` API is sufficient)*
-- `apps/desktop/src/__tests__/{catalog-parity,dispatcher,parser,search,logger,registry}.test.ts`
+- `apps/desktop/src/__tests__/{catalog-parity,dispatcher,parser,search,logger,registry}.test.ts` *(`search.test.ts` stays byte-identical after A1: it is the regression guard for the old ranking contract. New ranking tests go in `palette.test.ts`)*
 - `apps/desktop/tsconfig.json`, `apps/desktop/src-tauri/gen/**` *(git-ignored and regenerated)*
 - `docs/design/**` *(binding reference; `docs/design/ui-2.0/png/**` is never overwritten: running Playwright with `--update-snapshots` is forbidden)*
 - `crates/**`, `tools/**`, `Cargo.toml`, `Cargo.lock`, `deny.toml`, `rust-toolchain.toml`
@@ -92,7 +105,7 @@ The implementing agent is authorized to create or modify **ONLY** the paths belo
 > **Worktree, Branch & PR Hygiene (human owner, 2026-12-07):**
 > - Create worktree `../sentinel-spec-0020` on `feat/spec-0020-terminal-ui-2` from an up-to-date `main` that already contains SPEC-0011 and precondition P1.
 > - Push the branch and open a **draft PR** at the start, before the first substantive commit.
-> - Commit **and push** after every coherent increment, in this order: tokens+fonts → window chrome (WebView side) → layout model → launchpad view → panel chrome → tabs+persistence → palette/new-tab/status bar → UI kit → demo + e2e. CI runs on the PR.
+> - Commit **and push** after every coherent increment, in this order: tokens+fonts → window chrome (WebView side) → geometry (A1) → layout model → launchpad view → panel chrome + freshness popover → tabs+persistence → ranking (A1) → palette/new-tab/status bar → UI kit → demo + e2e → smoke gate (A1). CI runs on the PR.
 > - **M2** is a second branch `feat/spec-0020-m2-window-chrome-engines` (worktree `../sentinel-spec-0020-m2`), cut from `main` after SPEC-0006 merges and after the pre-Wave-4 npm chore; it carries only the M2 paths, has its own draft PR, and must merge before any Wave 4 widget pack branches.
 > - Attach the four captures and the perf output to the PR description.
 > - Review happens on the PR diff. Merge goes through the PR after the human stage-gate.
@@ -119,7 +132,10 @@ The implementing agent is authorized to create or modify **ONLY** the paths belo
 - **Mirroring layouts into SQLite** through SPEC-0006's `get/save_workspace_layout`. SPEC-0006 runs in parallel, so v1 persists to `localStorage` only (Q6).
 - **Link groups that span pages or tabs.** In v1 a group is scoped to one page.
 - **Excluded surfaces:** the NASK right rail, RMS, KPI review, SQuant Studio, light theme and i18n. UI copy is English.
-- **Freshness semantics:** thresholds and policies stay as they are (SPEC-0011/0006). Only their visuals change.
+- **Freshness semantics:** thresholds and policies stay as they are (SPEC-0011/0006). Only their visuals change, and A1 adds the popover (§4.7).
+- **Holiday-aware market status (A1).** The v1 market phase comes from a static regular-session table (`basis: "schedule"`; holidays, half-days and auctions are not checked). A holiday-aware status needs a DataHub topic fed by the `sentinel-core` exchange calendars (`sentinel_core::calendar`, SPEC-0028 M2, keyed by ISO MIC; the shell's exchange codes map to MICs through SPEC-0025's `rosetta::exchange`). That topic belongs to a later DataHub or provider Spec, and the shell then reads it with `basis: "calendar"` (§4.12).
+- **CI screenshot and smoke jobs (A1).** Running Playwright in GitHub Actions and uploading captures as artifacts edits `.github/workflows/ci.yml`, which belongs to SPEC-0001. The jsdom smoke gate runs in CI already through `npm run test`.
+- **Old trade dress (A1).** Ported cores bring semantics only. No PersonalBB layout, wording or colors enter the UI, and neither does its label table (the `secLabel` exchange-to-suffix map that produced "BZ Equity"). The security selector text stays as DESIGN.md §2.4 defines it.
 - **Other Specs' edits:** changes to `/AGENTS.md` and SPEC-0008/0017 (token renames) are Architect edits listed in the report, not this Spec's. No SPEC-0006 amendment is needed (M2 runs after SPEC-0006 merges).
 
 ---
@@ -284,7 +300,8 @@ export class WorkspaceModel {
 | `FreshnessBadge.ts` | Unchanged exported types and functions; new visuals (§4.7) |
 | `PanelView.ts` | Panel chrome + widget mount lifecycle (§4.6) |
 | `SecuritySelector.ts`, `LinkGroupMenu.ts`, `PanelOptionsMenu.ts` | Header controls (§4.6) |
-| `interaction.ts` | Pointer gestures, snapping, dock zones (§4.5) |
+| `interaction.ts` | Pointer gestures, snapping, dock zones (§4.5). Calls `geometry.ts` and holds no geometry math of its own |
+| `geometry.ts` | *(A1, P-25)* Pure integer-px geometry: clamp, magnet, grid, resize, dock zones and rects, placement, cascade, rect repair, usable canvas, visibility (§4.5). No DOM |
 | `LaunchpadView.ts`, `LaunchpadToolbar.ts` | Canvas host, keyed reconcile, zoom; 28px toolbar (§4.5) |
 | `AddComponentPicker.ts`, `ScreensMenu.ts`, `PageMenu.ts` | Toolbar popovers |
 | `Titlebar.ts`, `TabStrip.ts`, `window-controller.ts` | §4.2, §4.8 |
@@ -318,7 +335,7 @@ export class Shell {
 
 **`executeInput` semantics** (dispatcher semantics kept):
 1. `planCommand(line, usingMockDataHub ? mockIdentityResolver : unresolvedIdentity)`.
-2. On a parse error, return the error.
+2. On a parse error, return the error. The return type stays `string | undefined`; the palette computes the A1 "Did you mean" offer itself from the same line (§4.10).
 3. On a full page (12 panels), return `"Page full (12 panels). Add a page or close a panel."`.
 4. Otherwise call `layout.openPanel(spec)`, which is one undo entry. When the mock path supplied a FIGI, set `figiOrigin = "mock"`.
 5. On the live path, when `registry.resolveIdentity` exists, await it. Apply the result through the SPEC-0011 no-undo method (`applyResolvedIdentity`, §4.5), with `figiOrigin = "verified"`.
@@ -355,8 +372,10 @@ export class LayoutManager {
   closePanel(id: string): boolean; closeFocused(): boolean;
   movePanel(id: string, dir: Direction, toEdge?: boolean): boolean;  // keyboard: GRID_PX step; toEdge: canvas edge - GUTTER_PX; overlap allowed
   resizePanel(id: string, dir: Direction, toEdge?: boolean): boolean;// Alt+Arrow grow/shrink GRID_PX; toEdge: to canvas edge
-  commitRect(id: string, rect: Rect): boolean;                       // end of a pointer gesture; snaps (if on), clamps >= MIN_PANEL
-  dockPanel(id: string, zone: DockZone): boolean;
+  commitRect(id: string, rect: Rect): boolean;                       // end of a pointer gesture (rect already snapped by geometry.ts);
+                                                                     // normalizes via normalizeRect (A1); false if the rect is corrupt
+  dockPanel(id: string, zone: DockZone): boolean;                    // rect = dockRect(zone, canvasSize) (A1)
+  cascade(): boolean;                                                // A1: cascadeRects over all panels in z order; one undo entry
   tile(preset: PresetId): boolean;                                   // non-overlapping autoTile over the canvas; sets page preset
   setPreset(id: PresetId): boolean;                                  // alias of tile (compat)
   setGroup(id: string, group: TickerGroup): boolean;                 // join adopts the group's symbol; seeding as SPEC-0005
@@ -367,7 +386,8 @@ export class LayoutManager {
   // NOT undoable (view state or data provenance)
   focus(id: string): boolean; cycleFocus(delta: 1 | -1): string | undefined;   // focus also raises z
   toggleMaximize(id: string): boolean; restoreMaximized(): boolean;
-  setLocked(locked: boolean): void; setSnap(snap: boolean): void; setCanvas(size: CanvasSize): void;
+  setLocked(locked: boolean): void; setSnap(snap: boolean): void;
+  setCanvas(size: CanvasSize): void;                                 // A1: a size below MIN_CANVAS is ignored (the last usable size is kept)
   setFreshness(id: string, meta: FreshnessMeta): void;
   setFunctionTab(id: string, tabId: string): void;
   applyResolvedIdentity(panelId: string, expectedSymbol: string, identity: CanonicalIdentity): boolean; // SPEC-0011 §4.5 method, signature kept verbatim
@@ -384,12 +404,113 @@ export class LayoutManager {
 - `UNDO_LIMIT` stays at 100. A new undoable change clears redo.
 - Focus, z-order, maximize, lock, snap, canvas resize, freshness, function-tab changes and identity resolution create **no** undo entries.
 
-**Geometry.** Rects are integer CSS px at zoom 1. Rects loaded from persistence or the demo are rendered exactly as stored, so the demo can reproduce the prototype's px geometry. With snap on, gesture and keyboard commits round x, y, w and h to multiples of `GRID_PX` measured from the `GUTTER_PX` origin. Tile presets and dock zones leave `GUTTER_PX` gaps.
+**Geometry (`geometry.ts`; Amendment A1, ported from PersonalBB P-25 as semantics and vectors).** Rects are integer CSS px at zoom 1, in canvas coordinates. Rects loaded from persistence or the demo are rendered exactly as stored once they pass `sanitizeRect` (§4.9), so the demo can reproduce the prototype's px geometry. The canvas scrolls right and down, so a rect may extend past the host, but never into negative coordinates. Tile presets and dock zones leave `GUTTER_PX` gaps. Grid lines sit at `GUTTER_PX + k·GRID_PX`. Keyboard moves and resizes step by `GRID_PX` from the current position and do not re-snap.
 
-**Placement.** `openPanel` without `at` places a default panel of `⌈width/3⌉ × ⌈height/2⌉` px (≥ `MIN_PANEL`, snapped):
-- first-fit scan, row-major, in 32px steps, over the free canvas;
-- when nothing fits, cascade +24px from the focused panel (overlap allowed).
-The result is deterministic for a given canvas and panel list.
+```ts
+export const MAGNET_PX = 8, DOCK_EDGE_PX = 24, PLACE_STEP_PX = 32, CASCADE_STEP_PX = 24, MIN_SHOWN_PX = 24, MAX_COORD_PX = 16_384;
+export const MIN_CANVAS: Readonly<CanvasSize>;      // { width: MIN_PANEL.w + 2*GUTTER_PX, height: MIN_PANEL.h + 2*GUTTER_PX } = 208 × 128
+export const DEFAULT_CANVAS: Readonly<CanvasSize>;  // { width: 1920, height: 1000 }
+export type Side = "n" | "s" | "e" | "w";
+export function gridLine(v: number): number;                                         // GUTTER_PX + Math.round((v - GUTTER_PX) / GRID_PX) * GRID_PX
+export function clampMove(r: Rect, c: CanvasSize): Rect;
+export function magnetMove(r: Rect, others: readonly Rect[], c: CanvasSize, reach?: number): { rect: Rect; caughtX: boolean; caughtY: boolean };
+export function snapMove(raw: Rect, others: readonly Rect[], c: CanvasSize, snap: boolean): Rect;
+export function resizeRect(start: Rect, handle: ResizeHandle, dx: number, dy: number, c: CanvasSize): Rect;
+export function magnetResize(r: Rect, handle: ResizeHandle, others: readonly Rect[], c: CanvasSize, reach?: number): { rect: Rect; caught: ReadonlySet<Side> };
+export function snapResize(start: Rect, handle: ResizeHandle, dx: number, dy: number, others: readonly Rect[], c: CanvasSize, snap: boolean): Rect;
+export function tileRect(f: { x0: number; x1: number; y0: number; y1: number }, c: CanvasSize): Rect;   // fractions 0..1 → px
+export function dockRect(zone: DockZone, c: CanvasSize): Rect;
+export function dockZoneAt(px: number, py: number, c: CanvasSize): DockZone | null; // pointer in canvas px; may be < 0 or > size
+export function defaultPanelSize(c: CanvasSize): { w: number; h: number };
+export function coverage(r: Rect, others: readonly Rect[]): number;
+export function placeRect(others: readonly Rect[], c: CanvasSize, anchor?: Rect): Rect;
+export function cascadeRects(n: number, c: CanvasSize): Rect[];
+export function normalizeRect(r: Rect): Rect | null;
+export function sanitizeRect(raw: unknown): Rect | null;
+export function repairRects(list: readonly unknown[], fallback: (index: number, accepted: readonly Rect[]) => Rect): { rects: Rect[]; repaired: number[] };
+export function usableCanvas(measured: CanvasSize, windowSize?: CanvasSize): { size: CanvasSize; measured: boolean };
+export function anyVisible(rects: readonly Rect[], viewport: Rect): boolean;
+```
+
+The following rules are normative. In them, `clamp(v, a, b) = min(max(v, a), max(a, b))`, `G = GUTTER_PX`, and `W`/`H` are the canvas size.
+1. **`clampMove`.** It sets `x = clamp(x, 0, W − w)` and `y = clamp(y, 0, H − h)`. A rect wider or taller than the canvas lands at 0 on that axis.
+2. **Magnet lines.**
+   - Lead lines (the left or top side) start as `[G]`. Trail lines (the right or bottom side) start as `[W − G]` / `[H − G]`.
+   - For each other panel `o`, let `dx` and `dy` be the gaps between the two rects on each axis (0 when they overlap on that axis).
+   - If `dy ≤ reach`, x gets the lead line `o.x + o.w + G` and the trail line `o.x − G` ("beside": the panels touch with a gutter).
+   - If `dy ≤ 4·reach`, x also gets the lead line `o.x` and the trail line `o.x + o.w` ("near": the edges align flush).
+   - The y lines are built the same way, using `dx`.
+3. **Magnet on an axis.**
+   - `s` is the lead line nearest the lead side, and `e` is the trail line nearest the trail side, each only within `reach` (on equal distance, the earlier line in list order wins).
+   - If there is neither, the axis is unchanged.
+   - Otherwise the side with the smaller distance wins, and the lead side wins a tie. The position becomes `s` or `e − size`.
+4. **`snapMove`.**
+   - First `b = clampMove(raw)`, rounded to integers.
+   - With snap on, each axis takes the magnet position if the magnet caught it; otherwise it takes `gridLine(position)`. The result is clamped again.
+   - **The magnet wins over the grid.** PersonalBB applied the grid last; Sentinel deviates on purpose so `G` gaps survive the single "Snap 8px" toggle.
+   - With snap off, `snapMove` returns `b` unchanged.
+5. **`resizeRect`.** This is the PersonalBB edge model:
+   - `e`: `w = clamp(w + dx, MIN.w, W − x)`;
+   - `s`: `h = clamp(h + dy, MIN.h, H − y)`;
+   - `w`: `x' = clamp(x + dx, 0, x + w − MIN.w)` and `w' = x + w − x'`;
+   - `n`: likewise on y.
+   Only the dragged sides move.
+6. **`magnetResize`.** Only the dragged sides may stick. A side moves to the nearest line within reach only if the resulting size stays at least `MIN_PANEL`.
+7. **`snapResize`.**
+   - It runs `resizeRect`, then (with snap on) `magnetResize`.
+   - Every dragged side the magnet did not catch moves to `gridLine`, but only if the size stays at least `MIN_PANEL` and the side stays within `[0, W]` / `[0, H]`.
+   - Sides that were not dragged never move.
+8. **`tileRect`.**
+   - `lead(v) = G + round((L − 2G)·v) + (v > 0 ? G/2 : 0)`.
+   - `trail(v) = G + round((L − 2G)·v) − (v < 1 ? G/2 : 0)`.
+   - The rect is `x = lead(x0)`, `w = trail(x1) − x`, and the same for y.
+   - `dockRect` maps the zones to fractions: `left` [0,½]×[0,1], `right` [½,1]×[0,1], `top` [0,1]×[0,½], `bottom` [0,1]×[½,1], the four quarters, and `fill` [0,1]². `tile()` presets convert each `autoTile` grid cell to fractions (`x0 = x/cols`, `x1 = (x + w)/cols`, and the same for y with `rows`) and pass them through `tileRect` as well.
+9. **`dockZoneAt`.**
+   - Edge flags: `l = px ≤ 24`, `r = px ≥ W − 24`, `t = py ≤ 24`, `b = py ≥ H − 24`. With none set, the result is `null`.
+   - Corner shares: `cx = max(56, round(0.12·W))` and `cy = max(56, round(0.15·H))`.
+   - Corners are checked first, in order: `top-left` = `(l && py ≤ cy) || (t && px ≤ cx)`, then `top-right`, `bottom-left`, `bottom-right` (symmetric).
+   - Next, `py < 0` (the pointer past the top edge, over the toolbar) gives `fill`.
+   - Otherwise the result is `left`, `right`, `top`, then `bottom`, in that order.
+10. **`defaultPanelSize`.** `w = max(MIN.w, floor8((W − 4G)/3))` and `h = max(MIN.h, floor8((H − 3G)/2))`, with `floor8(v) = floor(v/8)·8`. Three columns and two rows fit with gutters.
+11. **`coverage(r, others)`.** The sum of `area(r ∩ inflate(o, G))` over every other panel, where `inflate` grows the rect by `G` on each side (half-open intervals). Overlaps among the others count twice; that is accepted.
+12. **`placeRect`** (`openPanel` without `at`):
+    - The size comes from rule 10. An empty page places the panel at `(G, G)`.
+    - Candidate x values are `{G} ∪ {G + k·PLACE_STEP_PX} ∪ {o.x + o.w + G for each o}`; y values likewise with `o.y + o.h + G`. Only candidates with `x + w ≤ W − G` and `y + h ≤ H − G` are kept.
+    - The scan goes y ascending, then x ascending, and keeps the first candidate with the strictly least `coverage`.
+    - If that least value is at most `0.3·w·h`, the candidate is used; a value of 0 is first-fit.
+    - Otherwise the panel cascades from `anchor` (the focused panel, or the top-z panel if none is focused) to `(a.x + 24, a.y + 24)` if that fits inside `W − G` / `H − G`, and to `(G, G)` if it does not. Overlap is allowed.
+13. **`cascadeRects(n)`.**
+    - Size: `w = min(W − 2G, max(520, round8(0.55·W)))` and `h = min(H − 2G, max(340, round8(0.6·H)))`, with `round8(v) = round(v/8)·8`.
+    - The first rect starts at `(G, G)`; each next one moves `+24, +24`.
+    - When the next rect would pass `W − G` or `H − G`, it restarts at `(G, G)`.
+    - `LayoutManager.cascade()` applies the rects to the panels in ascending z order (one undo entry) and is offered as **Cascade panels** in the toolbar's Desktop ▾ menu, after a separator.
+14. **`normalizeRect`** (used by `commitRect` and `openPanel(at)`):
+    - It returns `null` if any field is not finite; `commitRect` then returns `false` with no undo entry.
+    - Otherwise it rounds each field, raises `w`/`h` to at least `MIN_PANEL`, caps them at `MAX_COORD_PX`, and clamps `x ∈ [0, MAX_COORD_PX − w]` (y likewise).
+    - It never re-snaps.
+15. **`sanitizeRect`** (persisted or demo data, §4.9) returns `null` when:
+    - the value is not an object;
+    - any of x, y, w or h is not a finite **number** (a numeric string is rejected);
+    - after rounding, `w` or `h` is below `MIN_SHOWN_PX`;
+    - `x + w < MIN_SHOWN_PX` or `y + h < MIN_SHOWN_PX` (the panel sits at negative coordinates, which scrolling cannot reach);
+    - `x` or `y` is greater than `MAX_COORD_PX − MIN_SHOWN_PX`.
+
+    Otherwise `w`/`h` are raised to at least `MIN_PANEL` and capped at `MAX_COORD_PX`, and `x`/`y` are clamped into `[0, MAX_COORD_PX − w]` / `[0, MAX_COORD_PX − h]`.
+16. **`repairRects`.** Every entry goes through `sanitizeRect`. A rejected entry `i` takes `fallback(i, accepted)`, a fresh object. On load the fallback is `placeRect(accepted, canvas)` over the panels already accepted in persisted order. The function returns the repaired indexes.
+17. **`usableCanvas`.**
+    - A measured size is usable when both sides are finite and at least `MIN_CANVAS`.
+    - Otherwise the function uses `windowSize` with its height reduced by the 80px of chrome (titlebar 32 + toolbar 28 + status bar 20; width unchanged) when that is usable, and `DEFAULT_CANVAS` when it is not. In both fallback cases `measured` is `false`.
+    - `LayoutManager.setCanvas` ignores unusable sizes, so no placement, tile, dock or cascade is ever computed against a hidden or 0×0 host. This was PersonalBB's root cause: a 2×2 tile computed on an 8×8 px desk gave `w = −1`, which was saved and restored off-screen.
+18. **`anyVisible`.** True when some rect overlaps `viewport` by at least `MIN_SHOWN_PX` on both axes.
+
+**All-offscreen detection (`LaunchpadView`).**
+- **When it runs.** 320 ms after a reconcile, host resize, scroll or zoom change, and only when all of these hold: the host measures usable, the page has at least one panel, and no panel is maximized.
+- **Viewport.** The host's visible region in canvas coordinates: scroll offset and client size, each divided by the zoom.
+- **Overlay.** If `!anyVisible(rects, viewport)`, the view shows an `EmptyState` overlay: "**No panel is visible.** <n> panels are outside the visible area." It has two actions:
+  - **Arrange panels**: `tile(page preset)`, one undo entry;
+  - **Scroll to panels**: scrolls to the smallest panel x/y, no undo entry.
+- The overlay disappears as soon as a panel becomes visible.
+- Each appearance is logged once as `launchpad panels offscreen` with `{ count }` only.
 
 **Pointer gestures (`interaction.ts`).**
 ```ts
@@ -409,7 +530,11 @@ export class GestureController {
   - the model is not notified;
   - other panels are untouched;
   - the body gets class `is-gesturing`, and widgets keep rendering.
-- **Snap and dock.** With snap on, edges snap to the 8px grid and magnetically dock to canvas edges and to neighbor edges (keeping `GUTTER_PX`) within 8px. While a move pointer is within 24px of a canvas edge or corner, a 1px `--accent-line` outline previews the dock zone; dropping calls `dockPanel`.
+- **Snap and dock (A1).**
+  - Each frame of a move computes `snapMove(raw, others, canvas, snap)`, and each frame of a resize computes `snapResize(...)`. `others` are the page's other visible panels; a maximized panel is never among them.
+  - With snap on, the magnet (canvas margins and neighbor edges, with `GUTTER_PX` gaps, within `MAGNET_PX`) wins on any axis it catches, and the 8px grid applies otherwise.
+  - While a move's pointer gives `dockZoneAt(...) !== null`, a 1px `--accent-line` outline previews `dockRect(zone)`, and dropping calls `dockPanel(zone)` instead of `commitRect`.
+  - All geometry comes from `geometry.ts`; `interaction.ts` holds no geometry math of its own.
 - **Lock.** Locked pages ignore gesture starts, and their close buttons are hidden.
 - **Maximize.** A maximized panel fills the canvas host; the other panels get `setVisible(false)`. Double-clicking the header, the ▢ button, `Ctrl+Shift+M` and `Esc` restore it.
 
@@ -420,7 +545,7 @@ export class GestureController {
 
 **Launchpad toolbar (28px)**, exactly as in `screens/01-launchpad.html`, with hairline separators between groups:
 - left: **Save screen** · **Screens ▾** | **+ Add component** | **↶** **↷** | **Page n of k ▾** (switch, add up to 8, rename, delete with confirm) | **Lock layout** (toggle) · **Snap 8px** (toggle, on by default);
-- right: **Desktop 16:9 ▾** (tile/dock preset menu: 16:9 notebook, 32:9 ultrawide; the label shows the page preset) · **100% ▾** (zoom menu) | panel count **`n panels`** (tooltip "max 12 per page").
+- right: **Desktop 16:9 ▾** (tile/dock preset menu: 16:9 notebook, 32:9 ultrawide, then a separator and **Cascade panels** (A1); the label shows the page preset) · **100% ▾** (zoom menu) | panel count **`n panels`** (tooltip "max 12 per page").
 - Undo and redo are disabled when their depth is 0.
 
 **Built-in launchpad control panel (`WS`).** Executing the catalog command `WS` (Workspaces) opens a shell-owned system panel instead of a placeholder. It matches the floating "Launchpad" panel of the prototype and the owner reference:
@@ -429,8 +554,8 @@ export class GestureController {
 It counts toward the 12-panel cap. `PanelView` renders it before any registry lookup, and every other code goes through `registry.findWidget` unchanged.
 
 **Add component picker.**
-- A popover over the catalog: fuzzy filter via `fuzzyScore` from `search.ts`; domain tabs All + the 7 domains; rows show code chip · title · aliases · scope · a `Widget` or `Placeholder` chip from `registry.findWidget`.
-- Picking a command opens it on the current page with a `PanelSpec` built from the catalog entry (`pendingFreshness()`).
+- A popover over the catalog: ranked filter via `rankCommands` from `search.ts` (A1, §4.10; same tiers, fold and recency as the palette, with `limit` = the full catalog); domain tabs All + the 7 domains; rows show code chip · title · aliases · scope · a `Widget` or `Placeholder` chip from `registry.findWidget`.
+- Picking a command opens it on the current page with a `PanelSpec` built from the catalog entry (`pendingFreshness()`). The builder is exported as the pure `panelSpecFromCatalog(entry: CommandSpec, focused?: PanelState): PanelSpec` from `AddComponentPicker.ts`, and the smoke gate (§4.14) reuses it.
 - A `security`-scope command adopts the focused panel's symbol when the asset class applies. Otherwise it opens with an empty selector, focused.
 
 ### 4.6 Panel chrome (`PanelView.ts`) and the Panel Host API (`src/ui/panel-host.ts`)
@@ -443,6 +568,7 @@ It counts toward the 12-panel cap. `PanelView` renders it before any registry lo
 - **Code chip.** Unbounded `--fs-micro` on `--glass`.
 - **Security selector.** Rendered only for `security` / `either` scope commands.
   - At rest it is a hairline box showing `SYMBOL` (Inter 500) plus the asset class in `--text-muted` and a chevron.
+  - *(A1, P-27)* Its `aria-label` and kit tooltip read `<SYMBOL> <asset class> · <market phase label>` (§4.12 `MARKET_PHASE_LABEL`, e.g. "AAPL EQ · Open", "BTC CC · Trades 24/7"). The visible text is unchanged, because DESIGN.md §2.4 fixes the header (Q9). The phase is recomputed on the status-bar one-second tick and on a security change.
   - Clicking it or typing turns it into an input, with a symbol-only suggestion list (`suggest()` results of kind `symbol`, limit 8).
   - `Enter` re-targets the panel: one undo entry, via `retargetSecurity`. The typed text is validated through `planCommand("<typed> <invokedCode>")`, so the grammar and identity rules of the dispatcher apply unchanged.
   - On the live path, identity is then resolved without an undo entry.
@@ -477,6 +603,8 @@ export interface PanelHost {
   setTitleSuffix(text: string | undefined): void;               // e.g. "North America Equities"
   setDemoData(on: boolean): void;                               // "Demo data" label, bottom-right of the body
   setBusy(busy: boolean): void;                                 // 1px accent progress hairline under the header
+  setRefreshHandler(handler: (() => Promise<void>) | undefined): void;  // A1: "Refresh now" in the freshness popover (§4.7);
+                                                                // the widget re-requests through its DataHub topics (S4); the shell never fetches
 }
 /** Returns the host the shell registered for this mount container, or undefined (e.g. widget unit tests). */
 export function getPanelHost(container: HTMLElement): PanelHost | undefined;
@@ -505,6 +633,22 @@ export const FRESHNESS_COLOR_TOKEN: Readonly<Record<FreshnessCode, string>> =
   - For `A`, the dot and letter are `--accent` and the dot has `box-shadow: var(--glow)`.
   - For the other codes the dot is flat.
 - The tooltip (kit `Tooltip`) and `aria-label` keep the SPEC-0005 wording: description | source | updated | entitlement note.
+
+**Freshness popover (A1, P-27).** The badge is rendered as a `button` with `aria-haspopup="dialog"` and `aria-expanded`. A click, `Enter` or `Space` opens a 240px `openPopover` anchored below it. A second activation, `Esc` or an outside click closes it, and focus returns to the badge. It is never opened for the `WS` system panel, which has no badge. Content, top to bottom:
+1. **Head.** The badge dot plus `FRESHNESS_DESCRIPTION[code]`. When the panel holds `pendingFreshness()`, it reads "Waiting for data" instead.
+2. **Rows** (kit `KeyValue`, dense). A missing value shows "—", never `0` or an empty cell.
+   - **Source:** `sourceProvider` ("—" while it is `"pending"`).
+   - **Updated:** `fmtDate(updatedAtUtc, "datetime")`, or "—" when `isPlausibleTimestamp` is false.
+   - **Age:** `<n> s` under 60 s, `<n> min` under 60 min, `<n> h` under 48 h, otherwise `<n> d`, each floored. It shows "—" when the timestamp is implausible.
+   - **Market:** shown only for panels with a symbol: `MARKET_PHASE_LABEL[phase]`. For a schedule-based phase that is not `live` or `unknown`, it adds " · regular hours, holidays not checked" (Q10).
+   - **Entitlement:** `entitlementNote`, shown only when present.
+   - **Data:** "Demo data", shown only when the panel or app is in demo mode.
+3. **Footer.** **Refresh now** (kit `Button`, `sm`, `primary`), shown only when the widget registered `setRefreshHandler`. Activating it closes the popover, sets `setBusy(true)` until the promise settles and ignores re-entry while busy. A rejection logs `panel refresh failed` with `{ code }` only.
+
+Rules:
+- While open, the popover refills on `setFreshness`, on the badge's threshold timer and on the one-second tick, without moving its anchor.
+- It never logs its content.
+- The freshness semantics of SPEC-0005/0011 are unchanged. PersonalBB's dot states (`fixture`, `manual`, `error`) are **not** ported: Sentinel's `FreshnessCode` and `DemoBadge` already cover them.
 
 ### 4.8 Titlebar, tabs and keyboard map (`Titlebar.ts`, `TabStrip.ts`, `Shell.ts`)
 
@@ -581,7 +725,12 @@ export function validateWorkspace(raw: unknown): PersistedWorkspaceV1 | undefine
 **Reads.**
 - Invalid JSON or a failed validation loads a default workspace: one "New tab" whose page holds 0 panels. This is logged as `workspace state invalid`, with no content.
 - An unsupported `version` is copied to `sentinel.workspace.v<version>.bak` before falling back, and is logged with `{ version }`.
-- Caps are re-enforced on load (16 tabs, 8 pages, 12 panels per page, 64 screens). Rects are clamped to integers ≥ `MIN_PANEL`.
+- Caps are re-enforced on load (16 tabs, 8 pages, 12 panels per page, 64 screens).
+- *(A1, P-25)* `validateWorkspace` does **not** reject a workspace for a bad rect. Each page's rects go through `repairRects` (§4.5 rules 15–16), and the same applies to screens on `loadScreen`:
+  - a usable rect is kept, rounded, raised to at least `MIN_PANEL` and clamped as rule 15 says;
+  - a corrupt rect (non-number, non-finite, a numeric string, below `MIN_SHOWN_PX`, unreachable at negative coordinates, or beyond `MAX_COORD_PX`) is replaced by `placeRect` against the panels already accepted.
+  
+  Repairs are logged once per load as `workspace rects repaired` with `{ count }` only. The repaired workspace is saved on the next debounced write. The canvas used for the placement is the last usable size (`usableCanvas`; `DEFAULT_CANVAS` before the first measurement), never a 0×0 host.
 
 **D5 / S4 on restore.**
 - Every restored panel starts `pendingFreshness()`.
@@ -596,10 +745,11 @@ export function validateWorkspace(raw: unknown): PersistedWorkspaceV1 | undefine
 
 ### 4.10 Command palette restyle (`CommandBar.ts`)
 
-The **logic is unchanged**: `refresh`, `move`, `completionFor`, `autocomplete`, `submit`, the `handleKey` key map, and the telemetry rule "never log raw command text". The view and options change:
+The **logic is unchanged** except for the A1 ranking inputs and the "Did you mean" offer described at the end of this section: `refresh`, `move`, `completionFor`, `autocomplete`, `submit`, the `handleKey` key map (plus `Alt+Enter` while an offer is shown), and the telemetry rule "never log raw command text". The view and options change:
 ```ts
 export interface CommandBarOptions {
   execute(input: string, opts?: { target: "current" | "new-tab" }): string | undefined;  // widened; old callers still compile
+  recentLines?: () => readonly string[];                                                 // A1: recency source (newest first)
 }
 export class CommandBar {   // existing public API kept: element, isOpen, value, currentSuggestions, selectedIndex,
                             // open(), close(), setValue(), refresh(), handleKey(), completionFor()
@@ -612,11 +762,89 @@ export class CommandBar {   // existing public API kept: element, isOpen, value,
 - The footer hint (11px, `--text-faint`) is the grammar hint or the parse status, plus "Enter open · Shift+Enter new tab · Tab complete · Esc close".
 - The `.mono` class is removed. The `command-bar__*` class names are kept.
 
+**Ranking (`search.ts`; Amendment A1, P-23).** Only the ranking of the command segment and the order of symbol rows change. These stay as they are:
+- the grammar segments (`analyzeInput`);
+- asset-class discovery (the empty-query `context` path and its specificity order);
+- the `applicable` filter;
+- `fuzzyScore` (exported unchanged for compatibility);
+- every assertion of the protected `search.test.ts`.
+
+```ts
+/** NFD, strip U+0300–U+036F, lower-case ("Índice" -> "indice"). Index keys are folded once at module load. */
+export function fold(s: string): string;
+/** Letters of q in order inside cand (both folded); null when absent or q longer than cand.
+ *  Per letter: +1; +8 if at index 0, else +6 after a separator /[\s\-._/:]/; +5 if adjacent to the previous letter,
+ *  else −0.5·min(3, gap). Minus 0.05·cand.length at the end. */
+export function subseqScore(q: string, cand: string): number | null;
+/** Two different words that differ by exactly one insertion, deletion, substitution or adjacent swap. */
+export function oneTypo(a: string, b: string): boolean;
+export type MatchTier = "exact" | "prefix" | "alias" | "keyword" | "word" | "title" | "typo" | "letters" | "title-letters";
+export interface RankedCommand { readonly command: CommandSpec; readonly score: number; readonly tier: MatchTier }
+export interface RankOptions {
+  limit?: number;                                  // default 12
+  recency?: (code: string) => number;              // 0..1, clamped; bonus = 24 × value
+  filter?: (c: CommandSpec) => boolean;            // e.g. `applicable` for the symbol context
+}
+export function rankCommands(query: string, commands: readonly CommandSpec[], opts?: RankOptions): RankedCommand[];
+/** Recency of each command code from the persisted recent lines (newest first, max 8): parseCommandInput (parser.ts, pure,
+ *  never logs) each line; for kind "security"/"global" the canonical command.code gets weight 1 − i/8 (first occurrence wins).
+ *  Lines that fail to parse, dot and copilot lines are skipped. Unknown codes return 0. */
+export function recencyFromLines(lines: readonly string[]): (code: string) => number;
+/** The single corrected command line for a failed line, or undefined. */
+export function didYouMean(line: string): { line: string; code: string } | undefined;
+// suggest() keeps its signature and gains an optional third parameter:
+export function suggest(input: string, limit?: number, opts?: { recentLines?: readonly string[] }): Suggestion[];
+```
+
+**Command tiers** (q = the folded, trimmed command query; the first tier that matches decides; an empty q matches nothing):
+
+| Tier | Condition | Score |
+|---|---|---|
+| `exact` | code = q | 1000 |
+| `prefix` | code starts with q | 900 − 2·(code length − q length) |
+| `alias` | an alias = q | 850 |
+| `alias` | an alias starts with q | 700 − (shortest such alias length − q length) |
+| `keyword` | q length ≥ 2 and a keyword = q | 660 |
+| `keyword` | q length ≥ 3 and a keyword starts with q | 640 − (shortest such keyword length − q length) |
+| `word` | q length ≥ 3 and a title word (split on `[^a-z0-9]+`) starts with q | 600 − 4·word index − 0.1·title length |
+| `title` | q length ≥ 3 and the title contains q | 500 − 0.5·index − 0.1·title length |
+| `typo` | q length ≥ 3 and `oneTypo(q, code or an alias)` | 400 |
+| `letters` | q length ≥ 3, same first letter as the code and `subseqScore(q, code) ≠ null` | 300 + min(that score, 60) |
+| `title-letters` | q length ≥ 4 and `subseqScore(q, title) ≥ 1.4·q length` | 100 + min(that score, 60) |
+
+- **Bonuses.** After the tier score come the symbol-context bonus already in `suggest` (`+ (20 − number of asset classes)` when a class is set) and the recency bonus `+ 24 × clamp(recency(code), 0, 1)`.
+- **Ordering.** Score descending; on a tie, the code in ascending code-point order.
+- **Keyword tier.** It is Sentinel's own: PersonalBB had no keywords. It keeps `fomc → MECO`, `jupyter → QNT` and `vault → KEYS`.
+
+**Symbol rows** (`firstToken` only, as today; k = the folded symbol, n = the folded name):
+- exact `k = q` scores 950;
+- a prefix of `k` scores `870 − min(k length − q length, 50)`, plus 24 if the symbol is a recent symbol (the symbols of the recent lines, newest first);
+- with q length ≥ 3, a word of `n` that starts with q scores `450 − 4·word index`;
+- nothing else matches.
+
+Commands and symbols share one list, sorted as above, with symbols after commands on equal score.
+
+**"Did you mean" (`didYouMean`).**
+1. If `parseCommandInput(line).ok` is true, the result is `undefined`. The helper uses the parser's pure function, never `planCommand`, which logs. Lines that start with `?`, `/` or `.` also return `undefined`.
+2. Take the tokens (split on whitespace). The suspect token is token 0 for a one-token line. Otherwise it is the first token at index ≥ 1 that is neither an asset-class token (`toAssetClass`) nor a resolvable code or alias.
+3. Let t be the folded suspect. If t is shorter than 3 characters, the result is `undefined`.
+4. Collect every command whose code or alias (each at least 3 characters) satisfies `oneTypo(t, name)`.
+5. If exactly one command is collected, build the corrected line with that token replaced by the command's code. Return it **only if `parseCommandInput(corrected).ok`**; otherwise the result is `undefined`.
+
+This is a pure function, and it never logs.
+
+**Palette behavior (`CommandBar.ts`).**
+- **Recency.** `suggest` receives `recentLines` = `PersistedWorkspaceV1.recent` through `CommandBarOptions.recentLines?: () => readonly string[]`, an additive option.
+- **Showing the offer.** When `submit` gets an error, the footer shows the parser's error text unchanged. If `didYouMean(line)` returns a correction, it adds a ghost `Button` labelled "Did you mean `<corrected line>`?".
+- **Accepting it.** Clicking the button or pressing `Alt+Enter` sets the input to the corrected line and submits it.
+- **Clearing it.** The offer clears on the next `input` event, on `Esc`, when focus leaves the input (after a 150 ms grace if the pointer is over the offer), or after 8 s.
+- **Telemetry.** Only `{ kind: "did_you_mean", accepted: boolean }` is logged. Neither the line nor the code is ever logged (S5).
+
 ### 4.11 New-tab page (`NewTabPage.ts`)
 
 It renders whenever the active page has 0 panels, in place of the empty canvas, region by region as `screens/03-new-tab.html` (the prototype wins where this list is silent):
 - **Left rail:** Start (active), Functions, Screens, Securities, Research, Help, Favorites, Messages (count), Settings. Rails other than Start, Functions, Screens and Help render disabled with the tooltip "Arrives with a later Spec".
-- **Market-hours line:** the date plus local times for New York, São Paulo, London and Tokyo and an open/closed word per market, computed from the wall clock and a static session table in `NewTabPage.ts` (no data feed).
+- **Market-hours line:** the date plus local times for New York, São Paulo, London and Tokyo and an open/closed word per market, computed from the wall clock and the shared regular-session table `MARKET_SESSIONS` of `ui/market-phase.ts` (A1, §4.12; no data feed). The prototype's "closes in 5h 15m" is `sessionStateAt(...).msToChange`.
 - **Statement:** "**Every market, one quiet screen.** Type a function, a security or a question; Sentinel opens it in this tab."
 - **Launcher field.** The large (36px) hairline field with inline completion and the "Try" example chips of the prototype. It is focused on `Ctrl+T`, and it opens the palette anchored to itself.
 - **Suggested functions.** Twelve cards (code chip · catalog title · one-line description), in the prototype's order: `WEI`, `G`, `N`, `PORT`, `ECO`, `HMAP`, `RRG`, `CENB`, `OVD`, `SPLC`, `RMS`, `MOST`, plus "Browse all <n>" (n = live catalog count). A card whose code is absent from the catalog renders disabled with the tooltip "Arrives with a later Spec"; the `New` tag is shown for codes added by the UI 2.0 catalog amendment. `RRG` resolves through its catalog alias if the owner picks `ROT` (SPEC-0022 Q2).
@@ -636,13 +864,13 @@ The tab's automatic title is "New tab". After the first panel opens, the page sw
 - `src/ui/index.ts` re-exports everything and imports `ui.css` once.
 - Widgets import from `../../ui` and **never re-implement chrome** (panel header, tabs, menus, tables, tooltips).
 - The kit's look is `docs/design/ui-2.0/base.css` §0–§16, translated to rule-compliant CSS: base.css draws inset hairlines (outline button, switch, selected row rule) with `box-shadow: inset …`, which static rule 5 forbids in the app, so the kit uses `border`, `outline` or a 1px pseudo-element instead. The visual result must match.
-- **Exact export names** (widget Specs cite these and nothing else): `Button`, `TextInput`, `Chip`, `Tabs`, `Segmented`, `Select`, `Checkbox`, `Radio`, `Switch`, `Slider`, `TreeNav`, `openMenu` (module `Menu`), `attachTooltip` (module `Tooltip`), `openPopover`, `KeyValue`, `StatFigure`, `Statement`, `EmptyState`, `DataTable`, `InlineBar`, `Sparkline`, `paintSparkline`, `HeatCell`, `heatStep`, `PanelToolbar`, `DemoBadge`, `icon`, `readToken`, `clearTokenCache`, the `format.ts` helpers, and the Panel Host API. "`Menu`" and "`Tooltip`" in widget Specs mean `openMenu` and `attachTooltip`.
+- **Exact export names** (widget Specs cite these and nothing else): `Button`, `TextInput`, `Chip`, `Tabs`, `Segmented`, `Select`, `Checkbox`, `Radio`, `Switch`, `Slider`, `TreeNav`, `openMenu` (module `Menu`), `attachTooltip` (module `Tooltip`), `openPopover`, `KeyValue`, `StatFigure`, `Statement`, `EmptyState`, `DataTable`, `InlineBar`, `Sparkline`, `paintSparkline`, `HeatCell`, `heatStep`, `PanelToolbar`, `DemoBadge`, `icon`, `readToken`, `clearTokenCache`, the `format.ts` helpers (including the A1 `changeOf`, `formatChange` and `priceDigits`), the A1 market-phase exports (`marketPhase`, `sessionStateAt`, `MARKET_SESSIONS`, `MARKET_PHASE_LABEL`, `TWENTY_FOUR_SEVEN_CLASSES`), and the Panel Host API. "`Menu`" and "`Tooltip`" in widget Specs mean `openMenu` and `attachTooltip`.
 
 | Module | API (abridged; exact types are defined in the file and tested in `ui-kit.test.ts`) |
 |---|---|
 | `types.ts` | `interface UiComponent<P> { readonly el: HTMLElement; update(next: Partial<P>): void; destroy(): void }`, `type Tone = "neutral" \| "accent" \| "up" \| "down" \| "warn"` |
 | `tokens.ts` | `readToken(name: \`--${string}\`): string` (cached `getComputedStyle(document.documentElement)` read for canvas code), `clearTokenCache(): void` |
-| `format.ts` | `fmtNumber(v, { dp?, compact? })`, `fmtPct(v, dp?)`, `fmtSigned(v, dp?)`, `fmtCompact(v)` (1.2K / 3.4M / 5.6B / 7.8T), `fmtDate(iso, "date" \| "time" \| "datetime")`, `toneOf(v): Tone`. Uses U+2212 minus and returns "—" for null/NaN |
+| `format.ts` | `fmtNumber(v, { dp?, compact? })`, `fmtPct(v, dp?)`, `fmtSigned(v, dp?)`, `fmtCompact(v)` (1.2K / 3.4M / 5.6B / 7.8T), `fmtDate(iso, "date" \| "time" \| "datetime")`, `toneOf(v): Tone`. Uses U+2212 minus and returns "—" for null/NaN. **A1 (P-27):** `priceDigits(last)`, `changeOf(last, prev)` and `formatChange(chg, pct, { digits?, pctDigits? })`, specified below the table |
 | `icons.ts` | `icon(name: IconName, size?: 10 \| 12 \| 14): SVGElement` (`createElementNS`, 1px stroke, `currentColor`). Names: at least every glyph used by the shell prototypes (drag, menu, maximize, restore, close, minimize, chevron-down/left/right, plus, undo, redo, lock, unlock, snap, search, bell, save, layout, folder, desktop, export, gear, link, detach, doc, ai) plus check, sort-asc, sort-desc |
 | `popover.ts` | `openPopover(anchor: HTMLElement, content: HTMLElement, opts?: { placement?: "below" \| "above" \| "right"; width?: number; onClose?: () => void }): { close(): void }`. A single top layer `#ui-layer`; viewport-clamped; closes on Esc or outside click; restores focus |
 | `Button.ts` | `Button({ label?, icon?, variant: "primary" \| "accent" \| "glass" \| "ghost" \| "outline", size?: "sm" \| "md" \| "lg", iconOnly?, pressed?, disabled?, title?, onClick })` (base.css §12: 18/22/28px) |
@@ -670,6 +898,62 @@ The tab's automatic title is "New tab". After the first panel opens, the page sw
 | `DemoBadge.ts` | `DemoBadge()`: "Demo data" label, 10px `--text-faint`, bottom-right (also used by `PanelHost.setDemoData`) |
 | `panel-host.ts` | §4.6 |
 | `gallery.ts` | `renderKitGallery(root: HTMLElement): () => void`: demo-only page that lays out every component above in the arrangement of `screens/00-components.html` (`?demo=1&screen=00`, §4.14); never imported by widgets |
+| `market-phase.ts` | *(A1, P-27)* Pure, no DOM: `MarketPhase`, `MARKET_PHASE_LABEL`, `TWENTY_FOUR_SEVEN_CLASSES`, `MarketHours`, `MARKET_SESSIONS`, `sessionStateAt`, `marketPhase`, specified below |
+
+**Change formatting (`format.ts`, A1, P-27).** Locale `en-US`, with U+2212 for minus:
+```ts
+export function priceDigits(last: number | null | undefined): 2 | 4;   // 4 when |last| < 1, else 2 (null → 2)
+export function changeOf(last: number | null | undefined, prev: number | null | undefined): { chg: number | null; pct: number | null };
+export interface ChangeText { readonly abs: string; readonly pct: string; readonly dir: "up" | "down" | "flat" | null; readonly tone: Tone }
+export function formatChange(chg: number | null | undefined, pct: number | null | undefined, o?: { digits?: number; pctDigits?: number }): ChangeText;
+```
+- **`changeOf`.** It returns `{ null, null }` unless both inputs are finite numbers. Otherwise `chg = last − prev` and `pct = chg / prev × 100`, with `pct = null` when `prev === 0`.
+- **`formatChange`.** Defaults: `digits` 2, `pctDigits` 2.
+  - **Each figure.** A missing value (null, undefined or non-finite) shows "—". Otherwise `shown = Number(v.toFixed(d))`. The sign is taken from `shown`, never from the raw value. The text is `+`, `−` (U+2212) or nothing, then `fmtNumber(|shown|, { dp: d })` with en-US grouping, then `%` for the percentage.
+  - **Direction.** It is `null` when both figures are missing. Otherwise the absolute figure decides when its shown sign is non-zero, and the percentage decides when it is not. A change that shows as zero everywhere is `flat`.
+  - **Tone.** `up` maps to `"up"`, `down` to `"down"`, and every other direction to `"neutral"`. A change that rounds to zero is never colored.
+
+**Market phase (`market-phase.ts`, A1, P-27):**
+```ts
+export type MarketPhase = "open" | "pre" | "after" | "closed" | "live" | "unknown";
+export const MARKET_PHASE_LABEL: Readonly<Record<MarketPhase, string>> =
+  { open: "Open", pre: "Pre-market", after: "After hours", closed: "Closed", live: "Trades 24/7", unknown: "—" };
+export const TWENTY_FOUR_SEVEN_CLASSES: readonly string[] = ["CC", "PERP"];   // Q12
+export interface MarketHours { readonly open: boolean; readonly reason?: "before" | "after" | "break" | "weekend" | "holiday" | null;
+  readonly basis: "schedule" | "calendar" }                                     // "calendar" is reserved for a future DataHub topic
+export interface Session { readonly label: string; readonly zone: string;     // IANA zone
+  readonly regular: readonly (readonly [string, string])[];                    // "HH:MM" local, start inclusive, end exclusive
+  readonly pre?: readonly [string, string]; readonly post?: readonly [string, string];
+  readonly source: string }                                                    // citation: publisher, page title, retrieval date (no URL: static rule 8)
+export const MARKET_SESSIONS: Readonly<Record<string, Session>>;              // keyed by PanelState.exchange code
+export function sessionStateAt(exchange: string, nowMs: number): (MarketHours & { msToChange?: number }) | undefined;
+export function marketPhase(sec: { symbol?: string; assetClass?: string; exchange?: string }, hours: MarketHours | null | undefined): MarketPhase;
+```
+- **`MARKET_SESSIONS` (v1, regular sessions only, Monday to Friday local time).**
+  - `US`: `America/New_York`, regular 09:30–16:00, pre 04:00–09:30, post 16:00–20:00.
+  - `LN`: `Europe/London`, 08:00–16:30.
+  - `TY`: `Asia/Tokyo`, 09:00–11:30 and 12:30–15:30.
+  - `HK`: `Asia/Hong_Kong`, 09:30–12:00 and 13:00–16:00.
+  - `B3`: `America/Sao_Paulo`, the regular cash-equity session as published on B3's official trading-hours page on the implementation date. Its `source` cites that page, and the PR description records the URL.
+
+  Each row's `source` cites the exchange's official page. Any other exchange code (`FX`, `NYM`, `CRYPTO`, …) has no row.
+- **`sessionStateAt`.**
+  - It reads local weekday and time through `Intl.DateTimeFormat(…, { timeZone, hourCycle: "h23" })`. An unknown exchange returns `undefined`.
+  - Saturday or Sunday gives `{ open: false, reason: "weekend" }`.
+  - Inside a regular interval gives `open: true`, with `msToChange` = the time until that interval ends.
+  - Between two regular intervals gives `reason: "break"`.
+  - Before the first regular start gives `reason: "before"` inside `pre`, and `reason: null` otherwise.
+  - After the last regular end gives `reason: "after"` inside `post`, and `reason: null` otherwise.
+  - Every result has `basis: "schedule"`. Holidays are not known (Q10).
+  - Display rule for `msToChange` (New-tab line): ceil to the minute, rendered as `<h>h <m>m`.
+- **`marketPhase`** (the PersonalBB P-27 precedence):
+  - no `symbol` gives `unknown`;
+  - an `assetClass` in `TWENTY_FOUR_SEVEN_CLASSES` gives `live`, whatever `hours` says;
+  - missing `hours` gives `unknown`;
+  - `hours.open` gives `open` (open wins over a stale reason);
+  - reason `before` gives `pre`, reason `after` gives `after`;
+  - any other reason (`break`, `weekend`, `holiday`, `null` or none) gives `closed`.
+- **Shell use.** The shell computes `marketPhase(panel, sessionStateAt(panel.exchange, wallClock()))`. Demo mode uses the frozen wall clock, so captures are deterministic.
 
 ### 4.13 Status bar (`StatusBar.ts`) and throughput (`throughput.ts`)
 
@@ -720,6 +1004,44 @@ If a prototype contradicts this table, the prototype wins, and the PR notes the 
 - **Freshness.** Freshness is set through `layout.setFreshness` with `updatedAtUtc = Date.now() − offset`. Badges therefore pass `normalizeFreshness`; only letters are visible, so captures are deterministic.
 - **Bodies.** Registered widgets mount as usual. Unregistered ones show a demo placeholder body (code chip, title, `DemoBadge`).
 
+**Smoke gate: every catalog command opens (A1, P-29).** The rule is "not done until seen running", applied to the whole catalog (audit §7: registry test, every command has a handler, a panel and help). Two layers, both against the mock DataHub or demo path only, never real data, the user's workspace or BYOK keys:
+
+1. **`src/__tests__/smoke-commands.test.ts`** (jsdom, part of `npm run test`, so it gates CI):
+   - **Setup.** It iterates `COMMANDS` as read at runtime and never hard-codes the count. For each entry it uses a fresh `Shell` on a mock registry with `createMemoryPersistence()`.
+   - **Picker path.** It calls `shell.layout.openPanel(panelSpecFromCatalog(entry))`, then flushes microtasks and the fake rAF. This path needs no symbol, so every command is covered.
+   - **Line path.** It also opens every command whose `assetClasses` (or `global` scope) admit a line built from `SMOKE_SYMBOL_BY_CLASS` (test-local: `EQ` AAPL, `ETF` SPY, `IDX` SPX, `CUR` EURUSD, `CMD` XAUUSD, `FUT` CL1, `BND` US10Y, `CC` BTC).
+     - The line is `<CODE>` for `global` scope.
+     - Otherwise it is `<SYMBOL> <CODE>`, where the symbol is the first entry of that table whose class appears in the command's `assetClasses`. No class token is used (`BTC PERP` is the `HYPE` alias).
+     - For an `either` command it is `<CODE>`.
+     - The path calls `shell.executeInput(line)`.
+   - **Assertions per command.**
+     - `executeInput` returns `undefined`.
+     - Exactly one panel exists, and its code chip text equals the invoked code (or it is the `WS` system panel).
+     - The body is not empty: non-whitespace text, a `canvas`, an `svg` or a `[role="table"]`.
+     - No mount-failure `EmptyState` is shown.
+     - The header has a freshness badge, except on `WS`.
+     - F1 opens the help sheet with the catalog title.
+     - Zero `error` records appear in `recentLogs()` during that command. `warn` records are printed with the command code and do not fail.
+   - **Uncovered commands.** A command for which the line rule finds no symbol fails with `no smoke line for <CODE>`. Every catalog command on `main` today admits one, so extending `SMOKE_SYMBOL_BY_CLASS` is part of any catalog change that adds a class.
+   - **Completion.** The test ends with `opened.size === COMMANDS.length` on both paths and prints `smoke: <ok>/<total> commands opened`.
+   - **Budget.** Wall-clock < 20 s (§5).
+2. **`e2e/smoke-commands.e2e.ts`** (Playwright, Edge, local, run by `e2e:shots`):
+   - For each catalog command (the test imports `src/command-bar/catalog.ts` in Node), it opens `?demo=1&fn=<encodeURIComponent(line)>` in a **fresh browser context**, using the same line rule as layer 1.
+   - The page settles when the panel's code chip is present and its body has no `[data-busy]`, within at most 10 s.
+   - The run fails on any `pageerror`, any `console` message of type `error`, a missing panel, an empty body (as above), the mount-failure `EmptyState`, or a settle timeout.
+   - `retries: 0`. A navigation that throws inside the harness (not in the app) is retried once and reported as `harness:` in the output.
+   - It prints one line per command (`ok <line>` or `FAIL <line> <problems>`) and a summary `smoke: <ok>/<total> passed`. It writes a JSON report to `<os.tmpdir()>/sentinel-smoke-commands.json`, never inside the repository.
+   - The run uses 4 workers.
+
+**Guarded screenshot harness (A1, P-29): `e2e/shot.e2e.ts`.** Its capture test is skipped unless `SENTINEL_SHOT_FN` is set. Its guard self-tests always run. It captures one function, the way widget Specs need, through the single entry point `?demo=1&fn=`. Inputs (environment): `SENTINEL_SHOT_FN` (command line), `SENTINEL_SHOT_OUT` (PNG path), optional `SENTINEL_SHOT_W` / `SENTINEL_SHOT_H` (default 1920×1080), and optional `SENTINEL_SHOT_CLICK` (CSS selector clicked once before the capture). The guards (a)–(c) are one pure function, `assertShotTarget(baseUrl: string, url: string, outPath: string): void` in `e2e/shot-guard.ts`, which throws an `Error` naming the violated guard. It is self-tested by negative cases (§7). Guards fail the test **before** any navigation or write:
+- **(a) Local URL only.** The base URL must be `http://127.0.0.1:<port>` or `http://localhost:<port>`, and the port must not be `1420`. Port 1420 is the `npm run dev` / `tauri dev` port, the user's running instance (PersonalBB guarded its live port the same way).
+- **(b) Demo only.** Every navigated URL contains `demo=1`.
+- **(c) Safe output path.** `SENTINEL_SHOT_OUT` resolves (after `path.resolve`, case-insensitive on Windows) under `docs/screenshots/` or `os.tmpdir()`, and never under `docs/design/`.
+- **(d) Demo confirmed.** After load, the titlebar connection label reads exactly "Demo". Otherwise nothing is written.
+- **(e) Fresh state.** Each run uses a fresh browser context, so no storage carries over from earlier runs.
+
+Before the capture, the harness awaits `document.fonts.ready` and the panel settle rule above. Any `pageerror` or `console.error` fails the test after printing up to 12 distinct messages. The PNG is written only on success. The harness prints `saved <path>`.
+
 ### 4.15 Shared Perspective engine (M2, `src/ui/engines/perspective.ts`)
 
 Every widget pack (SPEC-0008 `QM`, SPEC-0021 grids, SPEC-0023 `IDEA`, SPEC-0024 `PORT`) uses **one** Perspective worker per app, so RAM stays inside the 1,500 MB ceiling. Packs never start their own worker when this module exists.
@@ -744,13 +1066,15 @@ The budgets below are measured in jsdom by `shell-perf.test.ts` unless stated ot
 
 | Budget | Fixture | Ceiling |
 |---|---|---|
-| Panel drag frame | 12 panels; 1,000 synthetic `pointermove` → rAF flush cycles (fake rAF) on one panel, including snap/dock math and style writes | **p95 < 16.67 ms** (design target < 4 ms) |
+| Panel drag frame | 12 panels; 1,000 synthetic `pointermove` → rAF flush cycles (fake rAF) on one panel, including `snapMove` / `snapResize` (magnet against the 11 other panels + grid) and `dockZoneAt`, and style writes (A1) | **p95 < 16.67 ms** (design target < 4 ms) |
+| Placement (A1) | `placeRect` on a 1920×1000 canvas with 11 panels, 1,000 runs | p95 < 1 ms |
 | Focus / z-order switch | 12 panels, 2,000 `cycleFocus` | p95 < 8.33 ms (SPEC-0005 budget kept) |
 | Keyboard move/resize reflow | 12 panels, 1,000 ops | p95 < 8.33 ms |
 | Tab switch | 2 tabs × 12 panels, 200 alternations, hydrated; plus 20 switches into a dehydrated tab | **p95 < 50 ms** (both) |
 | Layout persist | 16 tabs × 2 pages × 12 panels + 64 screens: `toPersisted` + `validateWorkspace` + `JSON.stringify` + `setItem` | **p95 < 5 ms** |
 | Workspace restore | Same fixture: `getItem` + parse + validate + model build (no mount) | p95 < 20 ms |
-| Palette search | Unchanged SPEC-0005 fixture | p95 < 8 ms |
+| Palette search | SPEC-0005 fixture (82 commands + 1,000 mock symbols, per keystroke), **re-measured with the A1 ranking**: `suggest(input, 12, { recentLines })` with 8 recent lines, plus `didYouMean` on the failing lines of the fixture | p95 < 8 ms (`suggest`); `didYouMean` p95 < 1 ms |
+| Smoke gate (A1) | `smoke-commands.test.ts`, all catalog commands on both paths | wall-clock < 20 s |
 | First paint (Edge) | `vite preview` production build at 1920×1080: navigation start → `performance.mark("sentinel:first-paint")`, set in the first rAF after the titlebar, toolbar and status bar are in the DOM with fonts registered or `FONT_BLOCK_MS` elapsed; median of 5 cold loads, measured by `e2e/shell.e2e.ts` | **< 300 ms** |
 | Manual WebView trace | Edge DevTools Performance recording of a 5 s drag of one panel among 12 in `?demo=1` (and `tauri dev` when available) | Recorded, non-gating: p95 frame time and long tasks in the handoff `perf_notes` |
 | Shell heap | `?demo=1&screen=01` after 60 s, `performance.memory.usedJSHeapSize` in Edge | < 40 MB, recorded, non-gating |
@@ -776,7 +1100,15 @@ python3 -c "import pathlib, re; root=pathlib.Path('apps/desktop/src'); bad=[str(
 python3 -c "import json; c=json.load(open('apps/desktop/src-tauri/tauri.conf.json')); w=c['app']['windows'][0]; assert w['decorations'] is False and w['label']=='main', w; csp=c['app']['security']['csp']; assert \"font-src 'self'\" in csp and 'unsafe-inline' not in csp, csp; assert 'capabilities' not in c['app']['security']; cap=json.load(open('apps/desktop/src-tauri/capabilities/window-chrome.json')); assert sorted(cap['permissions'])==sorted(['core:window:allow-start-dragging','core:window:allow-minimize','core:window:allow-toggle-maximize','core:window:allow-close','core:window:allow-is-maximized']), cap; print('WINDOW_CHROME_CONFIG_OK')"
 cargo check -p sentinel-desktop --all-targets
 # --- M1 and M2 ---
-npm --prefix apps/desktop run e2e:shots   # local only (Windows + installed Edge, channel "msedge"); not run in CI
+npm --prefix apps/desktop run e2e:shots   # local only (Windows + installed Edge, channel "msedge"); not run in CI; includes e2e/smoke-commands.e2e.ts (A1)
+# --- A1 checks (M1) ---
+npm --prefix apps/desktop exec -- vitest run src/__tests__/smoke-commands.test.ts --reporter=verbose
+git diff --exit-code origin/main...HEAD -- apps/desktop/src/__tests__/search.test.ts apps/desktop/src/command-bar/catalog.ts apps/desktop/src/command-bar/parser.ts apps/desktop/src/command-bar/dispatcher.ts apps/desktop/src/command-bar/symbols.ts
+python3 -c "import pathlib, re; p=pathlib.Path('apps/desktop/src'); bad=[str(f) for f in [p/'shell/geometry.ts', p/'ui/market-phase.ts', p/'command-bar/search.ts'] if re.search(r'\bdocument\b|\bwindow\b|HTMLElement|getLogger|localStorage', f.read_text(encoding='utf-8'))]; assert not bad, f'PURE_CORE:{bad}'; print('PURE_CORES_OK')"
+python3 -c "import pathlib,re,subprocess; files=[f for f in subprocess.run(['git','diff','--name-only','origin/main...HEAD'],capture_output=True,text=True,check=True).stdout.split() if not f.startswith(('specs/','docs/')) and pathlib.Path(f).is_file()]; bad=[f for f in files if re.search(r'fincept|pw/lean|globalseries', pathlib.Path(f).read_text(encoding='utf-8',errors='ignore'), re.I)]; assert not bad, bad; print('PROVENANCE_OK')"
+python3 -c "import pathlib,re; root=pathlib.Path('apps/desktop/src'); bad=[str(f) for d in ('shell','ui','command-bar','styles') for f in (root/d).rglob('*') if f.is_file() and re.search(r'BZ Equity|BLOOMBERG|FIXTURE', f.read_text(encoding='utf-8',errors='ignore'))]; assert not bad, bad; print('TRADE_DRESS_OK')"
+# guarded single capture (A1); must refuse port 1420, a non-demo URL and an output under docs/design:
+#   SENTINEL_SHOT_FN="AAPL DES" SENTINEL_SHOT_OUT=docs/screenshots/ui-2.0/spec-0020/fn-aapl-des-1920x1080.png npm --prefix apps/desktop exec -- playwright test e2e/shot.e2e.ts
 git diff --name-only origin/main...HEAD
 ```
 
@@ -885,15 +1217,211 @@ No new image-diff dependency is added. `docs/design/ui-2.0/png/**` is never writ
   - `fn=AAPL%20DES` produces one maximized panel;
   - demo mode never touches `localStorage`;
   - the clock reads the frozen instant.
-- [ ] `npm run e2e:shots` exits 0 on the implementer's Windows machine. It produces the 4 screen captures and the 2 overlay captures in `docs/screenshots/ui-2.0/spec-0020/`, reports every chrome region within `maxDiffPixelRatio 0.02` of the live prototype capture, and reports a first-paint median < 300 ms. The literal output is in the handoff and the captures are attached to the PR.
-- [ ] **The reviewer opens each capture side by side with its prototype** (`docs/design/ui-2.0/screens/00-components.html`, `01-launchpad.html`, `02-launchpad-ultrawide.html`, `03-new-tab.html`, or their PNGs in `png/`; the overlays against the palette and menu regions of `00-components.html`) and records "matches" or the exact deviations per screen in the PR review. Any deviation in chrome typography, color, spacing or density blocks the merge.
+- [ ] `npm run e2e:shots` exits 0 on the implementer's Windows machine. It produces the 4 screen captures and the 2 overlay captures in `docs/screenshots/ui-2.0/spec-0020/`, reports every chrome region within `maxDiffPixelRatio 0.02` of the live prototype capture, and reports a first-paint median < 300 ms. The literal output is in the handoff.
+
+**Amendment A1: PersonalBB ports (all vectors are exact; canvas `C = 1600×900` and `D = 1920×1000` unless stated)**
+- [ ] **Geometry (`launchpad-model.test.ts`, pure `geometry.ts`):**
+  - `clampMove({-50,2000,400,300}, C)` = `{0,600,400,300}`.
+  - Magnet with `o = {100,100,400,300}`:
+    - `magnetMove({506,120,300,200}, [o], C).rect` = `{504,120,300,200}` (touches with the 4px gutter; the y axis stays put);
+    - `{503,106,300,200}` → `{504,100,…}` (the top aligns flush);
+    - `{7,600,300,200}` with no others → x = 4 (canvas margin);
+    - `{900,600,300,200}` → unchanged;
+    - `{506,700,300,150}` → x stays 506 (not level with `o`).
+  - `snapMove` with snap on and no others:
+    - `{13,13,300,200}` → `{12,12,…}` (grid);
+    - `{10,10,…}` → `{4,4,…}` (magnet beats grid);
+    - `{8,300,…}` → x = 4;
+    - `{21,300,…}` → x = 20.
+  - `snapMove({506,121,300,200}, [o], C)` → `{504,124,…}` (magnet on x, grid on y).
+  - Snap off returns the clamped, rounded rect unchanged.
+  - `resizeRect` from `s = {200,200,400,300}` in C:
+    - `w`, −50 → `{150,200,450,300}`;
+    - `nw`, +500/+500 → `{400,380,200,120}`;
+    - `se`, +5000/+5000 → `{200,200,1400,700}`;
+    - `n`, −500 → `{200,0,400,500}`.
+  - `magnetResize({200,200,494,300}, "e", [{700,200,300,300}], C)` → `{200,200,496,300}` (the right edge stops at 700 − 4).
+  - `snapResize(s, "se", 13, −5, [], C, true)` → `{200,200,412,292}`.
+  - `dockRect` on D:
+    - `left` `{4,4,954,992}`, `right` `{962,4,954,992}`;
+    - `top` `{4,4,1912,494}`, `bottom` `{4,502,1912,494}`;
+    - `top-left` `{4,4,954,494}`, `bottom-right` `{962,502,954,494}`;
+    - `fill` `{4,4,1912,992}`.
+  - `dockZoneAt` on D:
+    - edges: `(2,450)` left, `(1919,450)` right, `(960,10)` top, `(960,1001)` bottom;
+    - past the top edge: `(960,−5)` fill;
+    - corners: `(3,40)` top-left, `(1800,0)` top-right, `(0,990)` bottom-left, `(1920,1000)` bottom-right;
+    - corner share boundary: `(230,10)` top-left, `(231,10)` top;
+    - edge band boundary: `(24,500)` left, `(25,500)` null;
+    - away from the edges: `(40,450)` and `(960,500)` null.
+  - `defaultPanelSize`: D → `632×488`, `1024×600` → `336×288`, `400×200` → `200×120`.
+  - Eight successive `openPanel` calls on D, each focusing the new panel, place at:
+    - `(4,4)`, `(640,4)`, `(1276,4)`, `(4,496)`, `(640,496)`, `(1276,496)`, all `632×488`;
+    - then `(4,4)` (cascade from `(1276,496)` would overflow, so it wraps);
+    - then `(28,28)`.
+  - `cascadeRects(12, D)` is `(4+24i, 4+24i)` at `1056×600`. `cascadeRects(12, 1024×600)` wraps after index 9 (`…,(220,220),(4,4),(28,28)`) at `560×360`. `cascade()` is one undo entry and is refused on a locked page.
+  - `sanitizeRect` returns `null` for:
+    - `{10,10,−1,−1}`;
+    - `w: 0`;
+    - `w: 16`;
+    - `x: NaN`;
+    - `w: Infinity`;
+    - `x: "0"`;
+    - `null`, `undefined` and `7`;
+    - `{−600,200,500,400}`;
+    - `{−490,0,500,400}`;
+    - `{20000,0,500,400}`.
+  - `sanitizeRect` returns:
+    - `{0,0,500,400}` for `{−100,0,500,400}`;
+    - `{13,7,200,120}` for `{12.6,7.4,150.2,100}`;
+    - `{0,0,16384,500}` for `w: 99999`;
+    - `{15744,0,640,480}` for `{16000,0,640,480}`;
+    - an identical rect for `{100,100,640,480}`.
+  - `repairRects([bad, good, bad], fb)` returns `repaired = [0, 2]`, and the fallback objects are fresh copies.
+  - `usableCanvas`:
+    - `({1920,1000})` → measured;
+    - `({8,8}, {1400,930})` → `{1400,850}`, not measured;
+    - `({0,0})` → `DEFAULT_CANVAS`, not measured;
+    - `({NaN,900}, {1000,780})` → `{1000,700}`, not measured.
+  - `setCanvas({8,8})` leaves `canvasSize` unchanged.
+  - `anyVisible` with viewport `{0,0,1920,1000}`:
+    - `[{2000,4,632,488}]` → false;
+    - `[{1900,…}]` → false;
+    - `[{1896,…}]` → true;
+    - `[]` → false.
+- [ ] **Geometry wiring (`launchpad-pointer.test.ts`, `persistence.test.ts`):**
+  - A drag that ends with the pointer at `(960,−5)` calls `dockPanel("fill")`, not `commitRect`.
+  - `commitRect` with a non-finite field returns `false` and adds no undo entry.
+  - A persisted page whose rects include `{x:1,y:1,w:−1,h:−1}` and `{x:"0",…}` loads with those panels re-placed by `placeRect`, other panels untouched, and one `workspace rects repaired` record holding only `{ count: 2 }`.
+  - A page whose every panel is outside the viewport shows the "No panel is visible" overlay after 320 ms (fake timers). **Arrange panels** tiles with one undo entry, and the overlay then disappears.
+  - Desktop ▾ → **Cascade panels** produces the `cascadeRects` positions in z order.
+- [ ] **Ranking (`palette.test.ts`; `search.test.ts` unchanged and passing).** Pure-function vectors use a synthetic fixture defined in the test:
+  ```
+  CHART  [GP, G, GIP]  "Price chart"        [candles]
+  CGRID                "Chart grid"
+  DESC   [DES]         "Company description"
+  DIV                  "Dividends"
+  DOCS                 "Filings"
+  DCF                  "Discounted cash flow"
+  FIN                  "Financial analysis"
+  GARCH                "GARCH volatility"
+  HELP                 "Help"
+  NEWS                 "News"
+  W                    "Monitor"
+  IPCA                 "Índice de preços ao consumidor"  [inflação]
+  ```
+  - `fold("Índice de Preços")` = `"indice de precos"`.
+  - `"chart"` → `[CHART exact, CGRID word]`.
+  - `"d"` → `DCF, DIV, DESC, DOCS` (shorter first, then code order).
+  - Recency `DOCS = 1` puts `DOCS` first. Recency `DOCS = 2, DIV = −5` gives the same order as `DOCS = 1` (clamped).
+  - `"gp"` → `CHART` (alias). `"g"` → `[GARCH prefix, CHART alias]`. `"dividends"` → `DIV` (word).
+  - `"cahrt"` and `"chrt"` → `CHART` first (typo). `"garh"` → `GARCH` (typo).
+  - `"indice"`, `"ÍNDICE"` and `"precos"` → `IPCA` (word, folded). `"inflacao"` and `"infla"` → `IPCA` (keyword). `"candles"` → `CHART` (keyword).
+  - `"xyz"`, `"petr4"`, `""` and `"  "` → `[]`. `limit: 2` returns 2.
+  - `subseqScore("xy","chart") === null`, and `subseqScore("cha","chart") > subseqScore("crt","chart")`.
+  - `oneTypo` is true for `cahrt`, `chat`, `chartt`, `chrat` and `hcart` against `chart`, and false for `chart`/`chart` and `ch`/`chart`.
+  - On the real catalog:
+    - `"d"` → `DES, DOM, DVD`, and with recency `DVD = 1` → `DVD` first;
+    - `"hlep"` → `HELP`; `"dess"` → `DES`; `"kalsh"` → `KALSHI`;
+    - `"prediction"` → `KALSHI, POLY`; `"Prédiction"` gives the same.
+  - Symbol order: `suggest("aapl")` has the `AAPL` symbol first. A recent `MSFT` line ranks the `MSFT` symbol above other `M…` prefixes for `"m"` among symbols.
+  - Every assertion of `search.test.ts` passes, and the file is byte-identical to `main`.
+- [ ] **"Did you mean" (`palette.test.ts`).**
+  - `didYouMean` returns:
+    - `"AAPL DESS"` → `"AAPL DES"`;
+    - `"AAPL EQ DESS"` → `"AAPL EQ DES"`;
+    - `"AAPL TAPS 5D"` → `"AAPL TAS 5D"`;
+    - `"EURUSD TAPS"` → `"EURUSD TAS"`;
+    - `"HLEP"` and `"hlep"` → `"HELP"`;
+    - `"KALSI"` → `"KALSHI"`;
+    - `"AAPL GIPP"` → `"AAPL GIP"`.
+  - It returns `undefined` for:
+    - `"DESS"` (the corrected `DES` needs a symbol);
+    - `"AAPL WEII"` (ambiguous: `WEI`/`WEIF`);
+    - `"AAPL FAA"` (codes shorter than 3 are never offered);
+    - `"AAPL MOVV"` (the corrected `MOST` takes no symbol);
+    - `"AAPL DES"` (valid);
+    - `"?hlep"` (free-form).
+  - In the palette, submitting `AAPL DESS` shows the parser error and the offer. `Alt+Enter` opens `DES` for `AAPL` with one undo entry. Typing, `Esc` and the 8 s timer each clear the offer. Telemetry holds only `{ kind: "did_you_mean", accepted }`, and no record contains `DESS` or `AAPL`.
+- [ ] **Panel status (`ui-kit.test.ts`, `panel-chrome.test.ts`).**
+  - `formatChange` returns:
+    - `(0.31, 0.82)` → `{ "+0.31", "+0.82%", up }`;
+    - `(−1.2, −1.05)` → `{ "−1.20", "−1.05%", down }` (U+2212);
+    - `(0, 0)` and `(−0.001, −0.004)` → `{ "0.00", "0.00%", flat, tone neutral }`;
+    - `(0.00004, 0.5, { digits: 4 })` → `{ "0.0000", "+0.50%", up }`;
+    - `(null, null)` and `(NaN, NaN)` → `{ "—", "—", null }`;
+    - `(undefined, 1.5)` → `{ "—", "+1.50%", up }`;
+    - `(2, null)` → `{ "+2.00", "—", up }`;
+    - `(1234.5, 3.2).abs` → `"+1,234.50"`;
+    - `(−0.00123, −1.2, { digits: 4 })` → `{ "−0.0012", "−1.20%", down }`.
+  - `changeOf` returns:
+    - `(110, 100)` → `{10, 10}`;
+    - `(90, 100)` → `{−10, −10}`;
+    - `(5, 0)` → `{5, null}`;
+    - `(5, null)`, `(null, 5)` and `(5, undefined)` → `{null, null}`.
+  - `priceDigits`: `38.52` → 2, `0.1234` → 4, `−0.5` → 4, `1` → 2, `null` → 2.
+  - `marketPhase` (with `S = { symbol: "X", assetClass: "EQ", exchange: "US" }`):
+    - `open: true` → open, and `{ open: true, reason: "before" }` → open;
+    - reason `before` → pre, `after` → after;
+    - `holiday`, `weekend`, `break`, `null` and none → closed;
+    - `undefined` / `null` hours → unknown;
+    - no symbol → unknown;
+    - `assetClass: "CC"` or `"PERP"` with undefined hours → live.
+  - `sessionStateAt("US", t)`, where the time after each instant is New York local:
+    - `2026-12-07T15:45:01Z` (10:45:01) → open, `msToChange` = 18,899,000;
+    - `08:59:59Z` (03:59:59) → closed with reason null;
+    - `09:00:00Z` (04:00) → `before`;
+    - `14:29:59Z` (09:29:59) → `before`;
+    - `14:30:00Z` (09:30) → open;
+    - `20:59:59Z` (15:59:59) → open;
+    - `21:00:00Z` (16:00) → `after`;
+    - `2026-12-08T00:59:59Z` (19:59:59) → `after`;
+    - `2026-12-08T01:00:00Z` (20:00) → closed with reason null;
+    - `2026-12-12T15:45:00Z` → `weekend`;
+    - `2026-07-06T13:30:00Z` → open (EDT) and `13:29:59Z` → `before`.
+  - `sessionStateAt` at other exchanges:
+    - `TY`: `2026-12-07T15:45:01Z` → closed (Tue 00:45 local); `2026-12-08T01:00:00Z` → open; `2026-12-08T02:45:00Z` → `break`.
+    - `LN`: `2026-12-07T15:45:01Z` → open; `2026-12-07T16:30:00Z` → closed.
+    - `HK`: `2026-12-07T15:45:01Z` → closed.
+    - `B3`: `2026-12-07T15:45:01Z` → open; `2026-12-12T15:45:00Z` → `weekend`.
+    - `sessionStateAt("FX", …)` → `undefined`.
+  - Every `MARKET_SESSIONS` row has a non-empty `source` with no `://`.
+  - At the frozen demo instant the New-tab line reads US open "closes in 5h 15m", B3 open and Tokyo closed.
+- [ ] **Freshness popover (`panel-chrome.test.ts`).**
+  - The badge is a `button` with `aria-haspopup="dialog"`. Click, `Enter` and `Space` open the popover, and `Esc` closes it and refocuses the badge.
+  - Rows appear in the §4.7 order:
+    - Source shows "—" and the head reads "Waiting for data" under `pendingFreshness()`;
+    - Updated and Age show "—" for an epoch timestamp;
+    - Age reads `45 s` / `4 min` / `3 h` / `2 d` for ages of 45 s, 4.5 min, 3.2 h and 50 h;
+    - Market reads `Open · regular hours, holidays not checked` for `AAPL` at the demo instant, and `Trades 24/7` for `BTC`. It is absent for a global panel.
+  - **Refresh now** is absent until `setRefreshHandler` is called. Once registered, activating it calls the handler exactly once while busy (a second activation during the pending promise is ignored). A rejection logs `panel refresh failed` with `{ code }` only.
+  - The security selector's `aria-label` is `AAPL EQ · Open` at the demo instant, and its visible text is unchanged.
+  - The `WS` system panel has no badge and no popover.
+- [ ] **Smoke gate (`smoke-commands.test.ts`).** It passes in `npm run test` (CI) and prints `smoke: <n>/<n> commands opened`, with n = `COMMANDS.length` (82 on `main` today) on both paths. It records zero `error` logs and runs in < 20 s.
+- [ ] **E2E smoke and harness guards** (local Edge run, literal output in the handoff):
+  - `e2e/smoke-commands.e2e.ts` prints `smoke: <n>/<n> passed`.
+  - `e2e/shot.e2e.ts`, run with the §6 example environment, passes one positive capture of `?demo=1&fn=AAPL%20DES`.
+  - It also passes three negative self-tests that run its guard function (exported from the e2e helper) and expect rejection:
+    - base URL `http://127.0.0.1:1420`;
+    - a URL without `demo=1`;
+    - an output path under `docs/design/`.
+  - No file under `docs/design/**` changes.
+- [ ] **License and trade dress.**
+  - Every source comment that mentions PersonalBB has the exact form `PersonalBB P-<nn> (semantics)` (`git grep -n PersonalBB -- apps/desktop/src` shows no other form).
+  - `PROVENANCE_OK` (§6) is printed: no file changed by this Spec mentions `fincept`, `pw/lean` or `globalseries`.
+  - `TRADE_DRESS_OK` (§6) is printed: no file under `apps/desktop/src/{shell,ui,command-bar,styles}/**` contains `BZ Equity`, `BLOOMBERG` or `FIXTURE`.
 
 **Budgets and gates**
 - [ ] `shell-perf.test.ts` passes every gated row of §5 (drag p95 < 16.67 ms, tab switch p95 < 50 ms, persist p95 < 5 ms, focus and reflow < 8.33 ms, restore < 20 ms), and `perf.test.ts` keeps the palette p95 < 8 ms. The manual Edge trace and heap readings are recorded in the handoff `perf_notes`.
 - [ ] Test-adaptation rule (§2): every edited pre-existing test is listed in the handoff with an `old → new` mapping, and no command-bar, D5 or identity assertion lost coverage. `catalog-parity`, `dispatcher`, `parser`, `search`, `logger` and `registry` tests are byte-identical to `main` and pass.
 - [ ] All commands in Section 6 exit with code `0` and literal outputs are recorded in the handoff artifact (`.sentinel/handoff-template.json` schema).
-- [ ] `git diff --name-only` contains zero files outside Section 2 for the milestone's own list: in particular none under `src/registry/**`, `src/ipc/**`, `src/widgets/**`, `src/telemetry/**`, `command-bar/{catalog,parser,dispatcher,search,symbols}.ts`, `crates/**`, `tools/**`, `docs/design/**` or `Cargo.lock`. The M2 `tauri.conf.json` diff touches only the keys of §4.2.
+- [ ] `git diff --name-only` contains zero files outside Section 2 for the milestone's own list: in particular none under `src/registry/**`, `src/ipc/**`, `src/widgets/**`, `src/telemetry/**`, `command-bar/{catalog,parser,dispatcher,symbols}.ts` (`search.ts` is in the M1 list since A1), `crates/**`, `tools/**`, `docs/design/**` or `Cargo.lock`. The M2 `tauri.conf.json` diff touches only the keys of §4.2.
 - [ ] Zero unrelated auto-formatter churn outside lines changed for this Spec.
+
+**Stage-gate process checks (Architect and reviewer, outside the offline acceptance run).** These block the merge but are not §7 test criteria:
+- The captures are attached to the draft PR; the branch is pushed and CI is green.
+- The reviewer opens each capture side by side with its prototype (`docs/design/ui-2.0/screens/00-components.html`, `01-launchpad.html`, `02-launchpad-ultrawide.html`, `03-new-tab.html`, or their PNGs in `png/`; the overlays against the palette and menu regions of `00-components.html`) and records "matches" or the exact deviations per screen in the PR review. Any deviation in chrome typography, color, spacing or density blocks the merge.
+- The reviewer confirms that no code was copied from PersonalBB (identifiers and structure follow this Spec) and that no Portuguese copy reached UI strings.
 
 ---
 
@@ -907,3 +1435,7 @@ No new image-diff dependency is added. `docs/design/ui-2.0/png/**` is never writ
 - **Q6 — Layout persistence store.** *Recommendation:* `localStorage` in v1; mirror into SQLite through SPEC-0006's `get/save_workspace_layout` in a follow-up once SPEC-0006 has merged.
 - **Q7 — 13 panels in `02-launchpad-ultrawide.html`.** The prototype exceeds the 12-panel cap that the perf budgets assume. *Recommendation:* keep the cap at 12 and have the Architect redraw screen 02 with 12 panels (the `ALRT` form as a popover from the `G` panel) before this Spec branches (precondition P1b).
 - **Q8 — Shared Perspective engine ownership.** *Recommendation:* SPEC-0020 M2 owns `src/ui/engines/perspective.ts` so every pack shares one worker; the alternative (one worker per pack) costs up to ~140 MB per pack.
+- **Q9 — Visible market phase in the panel header (A1).** DESIGN.md §2.4 fixes the header anatomy and has no phase slot. PersonalBB showed an "OPEN/CLOSED/24/7" word next to the ticker. *Recommendation:* keep the header pixel-exact. Expose the phase in the freshness popover and in the security selector's accessible label and tooltip only. If the owner wants it visible, it should be a DESIGN.md change first (for example a 5px phase dot inside the selector), then a SPEC-0020 follow-up.
+- **Q10 — Schedule-based phase without holidays (A1).** The v1 table knows regular hours only, so on an exchange holiday it says "Open". *Recommendation:* ship it, labeled honestly ("regular hours, holidays not checked") in the popover. Move to `basis: "calendar"` once a DataHub market-status topic backed by the `sentinel-core` exchange calendars exists (`sentinel_core::calendar` arrives with SPEC-0028 M2; the topic itself belongs to a later DataHub Spec). The alternative, showing "—" for every non-24/7 market, hides useful information on the great majority of days.
+- **Q11 — Playwright in CI (A1).** The jsdom smoke gate already runs in CI. The Edge smoke and the captures run locally. *Recommendation:* a SPEC-0001 amendment adds an optional `desktop-e2e` job (Chromium, `?demo=1` only) that runs `e2e/smoke-commands.e2e.ts` and uploads the PNGs of the shot harness as workflow artifacts. Pixel comparisons stay local on Edge, because fonts render differently on Linux.
+- **Q12 — Which classes trade 24/7 (A1).** PersonalBB treated crypto and perps as 24/7. *Recommendation:* `TWENTY_FOUR_SEVEN_CLASSES = ["CC", "PERP"]` in v1. `PM` (prediction markets) stays out until SPEC-0021 confirms venue hours and maintenance windows. Spot FX (`CUR`, 24/5) shows "—" until a session row with a weekly window exists.

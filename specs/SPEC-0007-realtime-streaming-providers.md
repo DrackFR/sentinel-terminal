@@ -8,7 +8,7 @@
 - **Depends On:** `SPEC-0001`, `SPEC-0002`, `SPEC-0004`, `SPEC-0011` *(core stream contracts, §4.0)*; `SPEC-0003` *(read-only reference: `StorageConfig::parquet_root` layout, no code dependency)*
 - **Target Subsystem(s):** `crates/sentinel-providers/src/stream`
 - **Branch / Worktree Convention:** `feat/spec-0007-realtime-streaming-providers`
-- **Architectural References:** `docs/architecture/01-data-architecture-and-sources.md` (§5 perps, §6 prediction markets, §7 item 3 recorder), `docs/architecture/02-engineering-governance-and-ui.md`, `crates/sentinel-providers/AGENTS.md`
+- **Architectural References:** `docs/architecture/01-data-architecture-and-sources.md` (§5 perps, §6 prediction markets, §7 item 3 recorder), `docs/architecture/02-engineering-governance-and-ui.md`, `crates/sentinel-providers/AGENTS.md`, `docs/research/2026-12-07-personalbb-port-audit.md` (P-17, A3)
 
 > **Amendment A1 (2026-12-07, Architect — Wave 3 pre-flight, audited against `main` @ `c0c818d`):**
 > - **Model routing and GitHub process (human owner):** the implementer and the reviewer are Claude Opus 5.5 at high effort (alternate: Antigravity Gemini 4 Neon). Push the branch `feat/spec-0007-realtime-streaming-providers` to GitHub and open a **draft PR** with the first commit. Commit **and push** often. Reviews happen on the PR diff, CI runs on the PR, and the merge goes through the PR after human sign-off.
@@ -23,7 +23,7 @@
 >   SPEC-0011 adds the exact contracts listed in §4.0. This Spec consumes them and MUST NOT start before SPEC-0011 is merged. If any §4.0 item is missing or differs on `main`, stop and ask for an Architect amendment. Never edit `crates/sentinel-core/**` here.
 > - **Who writes Parquet (Rule S1):** the recorder stays in `src/stream/recorder/**`. It writes Parquet itself with `parquet::arrow::ArrowWriter` (ZSTD), using the crate's existing `arrow`/`parquet` 60.2 dependencies, and never imports `sentinel-storage`.
 >   - Its root is injected as `RecorderConfig::parquet_root`. This is the same directory as `sentinel_storage::StorageConfig::parquet_root` (`<data_root>/parquet`), passed in by the composition root.
->   - It writes only the `stream_*` datasets (§4.0.4). These are disjoint from storage's `raw_ohlcv`, `macro_pit_vintages`, `corporate_actions` and `extracted_kpis`, and storage never writes them.
+>   - It writes only the `stream_*` datasets (§4.0.4), plus its `_stream_recorder/` control directory (A3, §4.6.3). These are disjoint from storage's `raw_ohlcv`, `macro_pit_vintages`, `corporate_actions` and `extracted_kpis`, and storage never writes them.
 >   - The read API is SPEC-0003 A2 item SA-5, requested by SPEC-0014. It is not part of this Spec.
 > - **Composition root is out of scope (gap G1).** `apps/desktop/src-tauri` may never link `sentinel-providers` (Rule S1; SPEC-0006 §3). Which process runs the connectors and injects a `DataHubPublisher` is an open human decision. This Spec delivers library code generic over `P: DataHubPublisher` (the trait returns `impl Future`, so it is not `dyn`-compatible), plus an in-crate test publisher.
 > - **SPEC-0004 hooks, as actually merged:**
@@ -70,6 +70,22 @@
 > - **Periodic snapshot time:** a periodic local `BookSnapshot` carries the venue event time of the newest data frame received on its connection (§4.1), so the SPEC-0006 delivery-delay age stays truthful for quiet books.
 > - **Recorder `snapshot_id`** is defined (§4.6), and deltas with no recorded base snapshot are skipped.
 > - Process and CI checks moved out of §7 into a stage-gate list, so every §7 item is verifiable offline.
+>
+> **Amendment A3 (2026-12-07, Architect — PersonalBB port, audit item P-17 of `docs/research/2026-12-07-personalbb-port-audit.md`):** the recorder gains the durability model of the owner's earlier PersonalBB `tsstore` collector, rewritten for Rust, Parquet zstd and stream data. The body is corrected in place (§1, §3, §4.6, §4.7, §5, §7). The boundary is unchanged: everything lives in `src/stream/recorder/**` and `src/stream/error.rs`. No core name changes, and no `Cargo.toml` change (`sha2`, `serde`, `sonic-rs`, `jiff`, `parquet` are already declared).
+> - **Sealed, immutable partitions with SHA-256 (§4.6.5).** A UTC-date partition is sealed `seal_grace` after its day ends. Sealing writes `_v0001.manifest.json`, which lists every segment with its SHA-256. A sealed manifest and the segments it lists are never modified.
+> - **A new version on late correction (§4.6.5).** A row for a sealed day goes into a new segment. The next manifest version lists the old segments plus the new one, and records the SHA-256 of the version it supersedes. Versions share segment files, so a superseded version costs no data bytes. This replaces PersonalBB's full-copy versions and its 7-day `SUPERSEDED_KEEP` rule.
+> - **Coverage and gap ledger (§4.6.6).** Coverage is derived from evidence: a `Live` envelope vouches for at most `STREAM_SILENCE_STALE_AFTER`. Expectation comes from watch spans, not session calendars. Each gap has a closed `GapReason`. A gap is never estimated or filled with data. When later data covers it, the gap is marked `filled_at_ns` and stays in the ledger. New API: `RecorderHandle::{watch, unwatch, flush, stats}`.
+> - **Crash-safe journal (§4.6.4).** Every segment commit goes through a journal: intent → rename → ledger. `RecorderHandle::spawn` (now `async`) takes an OS file lock and runs recovery before it accepts any event. Coverage is never claimed for rows that are not on disk.
+> - **OHLCV roll-up rules (§4.6.8).** A pure `recorder/rollup.rs` builds bars from trades and rolls bars up. `n` counts non-empty 60 s base buckets, and empty buckets are never invented. Persisting bars needs a core dataset that does not exist yet (cross-spec need X1). Until X1 lands, `stream_trades` is never dropped.
+> - **Disk byte budget and retention (§4.6.7).** Retention drops sealed partitions by age per dataset. When the store is over budget it trims to 90 % of the budget, dropping the oldest `book_deltas`, then `book_snapshots`, then `perp_stats`. Each drop leaves a `_dropped.json` tombstone. If the store is still over budget, recording pauses and the paused span becomes an `over_budget` gap.
+> - **Provenance and licence.** This design is rewritten from the owner's own PersonalBB code (`tsstore.py`, `docs/tsstore.md`, `test_tsstore.py`). No AGPL/FinceptTerminal source is involved, and no PersonalBB data or Yahoo-sourced test rows are ported. All recorder fixtures and vectors are synthetic. Not ported: csv.gz, SQLite catalogue, capture scheduling, session calendars and the PL-2 mirror (§3).
+> - **Cross-spec needs (not edited here):**
+>   - **X1:** SPEC-0011 A2 (the Wave 4 pre-flight follow-up, Architect-routed) adds `StreamDataset::TradeBars` (`stream_trade_bars`) with a frozen schema matching `TradeBar`, so trades can be rolled up before they are dropped.
+>   - **X2:** SPEC-0003 SA-5 reads the recorder only through the §4.6.3 ledger rules. If the manifest structs are needed outside providers, they move to core.
+>   - **X3:** storage never creates `stream_*` or `_stream_recorder` under `parquet_root`.
+>   - **X4:** the G1 composition root calls `watch`/`unwatch`.
+> - **Owner decisions (defaults below; changing a default is a config change, not a re-spec):** a disk budget of 8 GiB; `book_deltas` kept 7 days and `book_snapshots` 30 days; `trades` and `perp_stats` never age-dropped; recording paused while over budget; and a clean shutdown does **not** close watch spans, so app-closed time is recorded as `collector_off` gaps.
+> - **Critic pass (2026-12-07).** X1 is named as part of SPEC-0011 A2 (the Wave 4 pre-flight follow-up) instead of an unnamed follow-up. `providers.toml` policy rows for the stream ids are pre-created by SPEC-0028 M1 as `implemented = false` and flipped by SPEC-0028; this Spec never edits `providers.toml` (SPEC-0028 X-07b). Recorder fixtures stay synthetic. The closed boundary is unchanged.
 
 ---
 
@@ -82,7 +98,7 @@ Build Sentinel's low-latency WebSocket streaming layer inside `crates/sentinel-p
 - **Crypto perpetuals** on **Binance** (USDⓈ-M) and **Hyperliquid**, normalized for tick size, funding rate and lot units.
 - **Finnhub Free WS**, with a hard cap of 50 symbols.
 
-It is paired with a lightweight local recorder that writes Zstd-compressed Parquet snapshots and deltas of microstructure and prediction-market books. The recorder uses the frozen core schemas and partitioning (§4.0).
+It is paired with a lightweight local recorder that writes Zstd-compressed Parquet snapshots and deltas of microstructure and prediction-market books. The recorder uses the frozen core schemas and partitioning (§4.0). Its partitions are sealed and SHA-256-verified, and late data creates a new version instead of a rewrite. It keeps a coverage and gap ledger with reasons, survives a crash at any step through a journal, and stays within a disk byte budget (A3).
 
 ---
 
@@ -103,7 +119,7 @@ The implementing agent may create or modify **ONLY** files inside `crates/sentin
     - `binance/**`, including `perps/binance/provider.toml`
     - `hyperliquid/**`, including `perps/hyperliquid/provider.toml`
   - `crates/sentinel-providers/src/stream/finnhub/**` *(including `provider.toml`)*
-  - `crates/sentinel-providers/src/stream/recorder/**` *(local Zstd/Parquet snapshot+delta recorder and replay)*
+  - `crates/sentinel-providers/src/stream/recorder/**` *(local Zstd/Parquet snapshot+delta recorder and replay; A3: journal, ledger, seal/versions, retention/budget, `rollup.rs`)*
   - `crates/sentinel-providers/src/stream/fixtures/**` *(recorded offline JSON/WS fixtures, loaded with `include_str!`/`include_bytes!` from `#[cfg(test)]` code only)*
   - `crates/sentinel-providers/src/stream/perf.rs` *(`#[cfg(test)]` ignored release-mode performance gate, §5)*
 
@@ -135,6 +151,13 @@ All tests are `#[cfg(test)]` unit modules under `src/stream/**`. They are reacha
 - Global EOD and filings providers: EODHD, Tiingo, SEC EDGAR, CVM (`SPEC-0010`, Wave 4).
 - Order submission or execution routing. Ingestion is strictly read-only, so there are no Kalshi write buckets or signed REST calls.
 - An optional QuestDB sink.
+- **Recorder exclusions (A3):**
+  - A persisted bar dataset. It needs core `StreamDataset::TradeBars` (X1). Until then, bars are computed on read only (§4.6.8).
+  - Any backfill writer, and deduplication against sealed rows.
+  - Session-calendar expectations: B3 half sessions, holidays (P-03). Every recorded venue is 24/7.
+  - Compacting the segments of a sealed partition into fewer files.
+  - Off-machine mirroring.
+  - Any read API outside `src/stream/**` (SA-5, X2).
 
 ---
 
@@ -390,29 +413,61 @@ The segment schemas below are frozen. Every time column is `Int64` UTC nanosecon
 
 ### 4.6 Local Microstructure & Prediction-Market Recorder (`src/stream/recorder/`)
 
-- **API:**
-  ```rust
-  pub struct RecorderConfig {
-      pub parquet_root: PathBuf,            // = StorageConfig::parquet_root, injected by the composition root
-      pub channel_capacity: usize,          // default 16_384
-      pub max_buffered_bytes: usize,        // default 32 MiB (hard RAM ceiling incl. open row groups)
-      pub max_rows_per_segment: usize,      // default 250_000
-      pub max_segment_age: Duration,        // default 60 s
-      pub zstd_level: i32,                  // default 3
-  }
-  pub struct RecorderHandle { /* bounded mpsc sender + join handle */ }
-  impl RecorderHandle {
-      pub fn spawn(cfg: RecorderConfig) -> Result<Self, StreamError>;
-      pub async fn shutdown(self) -> Result<RecorderStats, StreamError>; // flushes and commits open segments
-  }
-  pub struct RecorderStats { pub rows_written: u64, pub segments_committed: u64, pub dropped_events: u64 }
-  /// Tee: forwards to `inner` and records recordable payloads (one envelope clone per recorded event).
-  pub struct RecordingPublisher<P> { /* inner: P, recorder: RecorderHandle */ }
-  impl<P: DataHubPublisher + Sync> DataHubPublisher for RecordingPublisher<P> { /* … */ }
-  pub fn reconstruct_book_from_segments(segments: &[PathBuf], instrument: &InstrumentKey, at_ns: i64)
-      -> Result<OrderBookSnapshot, StreamError>;
-  ```
-- **What is recorded:** topics whose `DataHubTopic::asset_class()` is `PERP` or `PM`.
+#### 4.6.1 API
+
+```rust
+pub struct RecorderConfig {
+    pub parquet_root: PathBuf,            // = StorageConfig::parquet_root, injected by the composition root
+    pub clock: Arc<dyn Clock>,            // A3: official::clock::Clock; seal, liveness and retention time
+    pub channel_capacity: usize,          // default 16_384
+    pub max_buffered_bytes: usize,        // default 32 MiB (hard RAM ceiling incl. open row groups)
+    pub max_rows_per_segment: usize,      // default 250_000
+    pub max_segment_age: Duration,        // default 60 s; also the flush-tick period (§4.6.4)
+    pub zstd_level: i32,                  // default 3
+    pub seal_grace: Duration,             // A3: default 10 min (§4.6.5)
+    pub disk_budget_bytes: u64,           // A3: default 8 GiB; 0 → StreamError::Recorder (§4.6.7)
+    pub retention: RetentionPolicy,       // A3 (§4.6.7)
+}
+impl RecorderConfig { pub fn new(parquet_root: PathBuf) -> Self } // every default, clock = official::clock::system_clock()
+pub struct RetentionPolicy {              // keep_days per dataset; None = never age-dropped
+    pub book_deltas: Option<u32>,         // default Some(7)
+    pub book_snapshots: Option<u32>,      // default Some(30)
+    pub trades: Option<u32>,              // default None
+    pub perp_stats: Option<u32>,          // default None
+}
+pub struct RecorderHandle { /* bounded mpsc sender + join handle + shared atomics */ }
+impl RecorderHandle {
+    /// A3: async. Takes the root lock and runs recovery (§4.6.4) before the first event is accepted.
+    pub async fn spawn(cfg: RecorderConfig) -> Result<Self, StreamError>;
+    pub async fn watch(&self, topic: &DataHubTopic) -> Result<(), StreamError>;   // A3: Perp*/Prediction* only
+    pub async fn unwatch(&self, topic: &DataHubTopic) -> Result<(), StreamError>; // A3
+    pub async fn flush(&self) -> Result<(), StreamError>;   // A3: runs one flush tick now (§4.6.4)
+    pub fn stats(&self) -> RecorderStats;                   // A3: lock-free read of atomics
+    pub async fn shutdown(self) -> Result<RecorderStats, StreamError>; // final flush tick; does not seal early
+}
+pub struct RecorderStats {
+    pub rows_written: u64, pub segments_committed: u64, pub dropped_events: u64,
+    // A3
+    pub partitions_sealed: u64, pub versions_created: u64, pub late_rows: u64, pub late_discarded: u64,
+    pub gaps_recorded: u64, pub budget_discarded: u64, pub bytes_on_disk: u64, pub over_budget: bool,
+    pub recovery: RecoveryReport,
+}
+pub struct RecoveryReport { pub journals_replayed: u64, pub segments_completed: u64, pub segments_abandoned: u64,
+    pub tmp_removed: u64, pub open_ledgers_removed: u64, pub dropped_files_removed: u64, pub unreferenced_ignored: u64 }
+/// Tee: forwards to `inner` and records recordable payloads (one envelope clone per recorded event).
+pub struct RecordingPublisher<P> { /* inner: P, recorder: RecorderHandle */ }
+impl<P: DataHubPublisher + Sync> DataHubPublisher for RecordingPublisher<P> { /* … */ }
+pub fn reconstruct_book_from_segments(segments: &[PathBuf], instrument: &InstrumentKey, at_ns: i64)
+    -> Result<OrderBookSnapshot, StreamError>;
+pub fn partition_segments(partition_dir: &Path) -> Result<Vec<PathBuf>, StreamError>;         // A3, §4.6.9
+pub fn verify_partition(partition_dir: &Path) -> Result<PartitionManifest, StreamError>;      // A3, §4.6.5
+pub fn trade_bars_from_segments(segments: &[PathBuf], instrument: &InstrumentKey, from_ns: i64, to_ns: i64,
+    as_of_received_ns: i64, interval_secs: u32) -> Result<Vec<TradeBar>, StreamError>;        // A3, §4.6.8
+```
+
+#### 4.6.2 What is recorded
+
+- **Recorded topics:** those whose `DataHubTopic::asset_class()` is `PERP` or `PM`.
 
   | Payload | Dataset |
   |---|---|
@@ -421,15 +476,228 @@ The segment schemas below are frozen. Every time column is `Int64` UTC nanosecon
   | `Trade` | `Trades` |
   | `PerpStats` | `PerpStats` |
 
-  `Status` and `Quote` are not recorded. Finnhub (EQ, non-commercial) is **never** recorded. The partition is `sentinel_core::stream_partition_path(root, dataset, asset_class, &envelope.source_provider, utc_date(received_at_ns))`, where `utc_date` uses `jiff`.
-- **`snapshot_id`:** a snapshot row's `snapshot_id` is its envelope's `received_at_ns` as `u64` (unique per instrument and increasing across recorder restarts). Every delta row carries the `snapshot_id` of the latest recorded snapshot of its instrument. A delta whose instrument has no recorded snapshot yet in this recorder session is skipped and counted in a `tracing` counter (not in `dropped_events`); the next periodic snapshot (≤ 60 s) starts the chain.
-- **Non-blocking I/O:** events flow through a bounded `tokio::sync::mpsc` channel. A single writer task performs all file I/O inside `tokio::task::spawn_blocking`, with `std::fs` and `parquet::arrow::ArrowWriter`. `WriterProperties` set `Compression::ZSTD(ZstdLevel::try_new(zstd_level)?)` and the key-value metadata `sentinel.schema_version = "1"`, `sentinel.venue` and `sentinel.tick_rule`. `RecordingPublisher` uses `try_send`. When the channel is full it increments `dropped_events` and logs a warning, but it **never** blocks the WebSocket read loop.
-- **Atomic segment rotation:**
-  - Write `seg-<first_received_ns:020>-<writer_seq:06>.parquet.tmp` in the partition directory.
-  - Then `File::sync_all`, then `std::fs::rename` to `.parquet`, then a best-effort fsync of the parent directory on Unix.
-  - Rotate on `max_rows_per_segment`, `max_segment_age`, a change of UTC date (partition) or shutdown.
-  - At startup, sweep and delete orphan `*.parquet.tmp` files.
-- **Replay:** `reconstruct_book_from_segments` reads the segments in name order with `parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder`. It takes the latest snapshot with `received_at_ns <= at_ns` and applies the deltas with the same `snapshot_id` and `received_at_ns <= at_ns`. This preserves historical order books that Polymarket discards after resolution.
+  `Status` and `Quote` produce no rows. `Status` still drives the ledger (§4.6.6). Finnhub (EQ, non-commercial) is **never** recorded. The partition is `sentinel_core::stream_partition_path(root, dataset, asset_class, &envelope.source_provider, utc_date(received_at_ns))`, where `utc_date` uses `jiff`.
+- **`snapshot_id`:**
+  - A snapshot row's `snapshot_id` is its envelope's `received_at_ns` as `u64`. It is unique per instrument and increasing across recorder restarts.
+  - Every delta row carries the `snapshot_id` of the latest recorded snapshot of its instrument.
+  - A delta whose instrument has no recorded snapshot yet in this recorder session is skipped and counted in a `tracing` counter (not in `dropped_events`). The next periodic snapshot (≤ 60 s) starts the chain, and the skipped span becomes a `no_base_snapshot` gap of `stream_book_deltas` (§4.6.6).
+- **Non-blocking I/O:**
+  - Events flow through a bounded `tokio::sync::mpsc` channel.
+  - A single writer task performs all file I/O inside `tokio::task::spawn_blocking`, with `std::fs` and `parquet::arrow::ArrowWriter`.
+  - `WriterProperties` set `Compression::ZSTD(ZstdLevel::try_new(zstd_level)?)` and the key-value metadata `sentinel.schema_version = "1"`, `sentinel.venue` and `sentinel.tick_rule`.
+  - `RecordingPublisher` uses `try_send`. When the channel is full it increments `dropped_events`, logs a warning and records the loss in the ledger (§4.6.6). It **never** blocks the WebSocket read loop.
+  - `watch`, `unwatch` and `flush` use `send().await`, so they are never dropped and stay ordered with events.
+
+#### 4.6.3 On-disk layout and partition states
+
+```
+<parquet_root>/
+  stream_<dataset>/asset_class=<CODE>/venue=<id>/date=<YYYY-MM-DD>/    (= stream_partition_path, §4.0.4)
+    seg-<first_received_ns:020>-<writer_seq:06>.parquet    a segment: immutable once renamed
+    seg-….parquet.tmp                                      a segment being written
+    _open.json                                             ledger of an OPEN partition
+    _v0001.manifest.json, _v0002.manifest.json, …          SEALED versions (the highest is current)
+    _dropped.json                                          tombstone of a DROPPED partition
+  _stream_recorder/
+    .lock                         std::fs::File::try_lock: one recorder per root, released by the OS on a crash
+    state.json                    alive_until_ns, next writer_seq, next flush_seq, watch spans
+    journal/<flush_seq:020>.json  pending flush intents (§4.6.4)
+```
+
+- **Names and states:**
+  - `writer_seq` and `flush_seq` persist in `state.json`, so names never repeat across restarts.
+  - No rename ever overwrites an existing `.parquet` or manifest. If the target exists, the result is `StreamError::Integrity`.
+  - States move forward only: **open** → **sealed** (version 1, 2, …) → **dropped**.
+  - Every `_`-prefixed file is control metadata and never Parquet data.
+- **Control files** (`_open.json`, manifests, tombstones, `state.json`, journals):
+  - They are `serde` structs with `#[serde(deny_unknown_fields)]`, written as `sonic_rs::to_vec` bytes. Fields are in declaration order, vectors are sorted as §4.6.5 says, and the files contain no floats. Equal inputs and clock therefore give byte-identical files.
+  - Each one is written atomically: `<name>.tmp` → `sync_all` → `std::fs::rename` → a best-effort parent-directory fsync on Unix.
+  - On Windows, the rename is retried up to 20 times, 50 ms apart, on `ErrorKind::PermissionDenied`, because a reader may briefly hold the file open. This runs inside `spawn_blocking`.
+  - `detail` strings are English, at most 200 bytes, and never contain a URL, token or key.
+- **Read rule** (also binding on SA-5, X2):
+  - A dropped partition has no rows.
+  - A sealed partition's rows are exactly the segments listed by its highest manifest.
+  - An open partition's rows are exactly the segments listed in `_open.json`.
+  - `.tmp` files and unlisted segments are never read.
+
+#### 4.6.4 Flush tick, journal and crash recovery
+
+- **When a flush tick runs:** every `max_segment_age` (`tokio::time::interval`), on `flush()` and on `shutdown()`. A rotation between ticks (on `max_rows_per_segment` or a UTC-date change) commits that one segment through the same sequence, with an empty ledger delta.
+- **The sequence** (all inside `spawn_blocking`):
+  1. Set `claim_until_ns = clock.now()`. Close every open buffer into `seg-….parquet.tmp` through a `Write` wrapper that feeds `sha2::Sha256` and counts bytes (`ArrowWriter::into_inner` returns it), then `sync_all`. Record `name`, `sha256` (lower-case hex), `bytes`, `rows`, `min_received_ns` and `max_received_ns`.
+  2. Atomically write `journal/<flush_seq:020>.json`. It holds the segments (with partition paths relative to the root, using forward slashes), the per-partition ledger delta (coverage and reason marks up to `claim_until_ns`), the watch changes and `alive_until_ns = claim_until_ns`.
+  3. Rename each `.tmp` to `.parquet`, then fsync the parent directory on Unix.
+  4. **Apply:**
+     - An open partition gets its `_open.json` rewritten (segments added, coverage merged, marks added).
+     - A sealed partition gets its next manifest version (§4.6.5).
+     - `state.json` is rewritten.
+  5. Delete the journal file.
+  6. Seal due partitions (§4.6.5). If ≥ 300 s have passed since the last retention pass, run one (§4.6.7).
+- **Coverage claim rule:** coverage enters a ledger only in step 4 of the flush that committed every row received up to its `claim_until_ns`. The ledger never vouches for rows that are not on disk.
+- **Recovery** runs in `spawn` after the lock is taken, before the first event:
+  1. **Replay journals** in `flush_seq` order. For each listed segment:
+     - A `.parquet` with a matching SHA-256 is kept.
+     - Otherwise, a `.tmp` with a matching SHA-256 is renamed (`segments_completed`).
+     - Otherwise the segment is abandoned (`segments_abandoned`), and the journal's coverage delta for that segment's partition is discarded.
+
+     Then step 4 is re-applied idempotently (set union; a manifest version that already lists the segments is not rewritten), and the journal is deleted (`journals_replayed`).
+  2. **Delete** every remaining `*.tmp` under `stream_*` and `_stream_recorder` (`tmp_removed`).
+  3. **A partition with both a manifest and `_open.json`:** delete `_open.json` (`open_ledgers_removed`). The manifest is the seal's commit point.
+  4. **A partition with `_dropped.json`:** delete any remaining `seg-*.parquet` (`dropped_files_removed`).
+  5. **Downtime:** if `state.json` exists, add a `collector_off` mark over `[alive_until_ns, clock.now())` to every partition that a watch span open at `alive_until_ns` expects (§4.6.6). A partition with no data gets an `_open.json` with zero segments.
+  6. **Byte count:** rebuild `bytes_on_disk`. A `seg-*.parquet` listed in no ledger is counted, never read and never deleted, and is logged once (`unreferenced_ignored`).
+
+  Then seal due partitions and run one retention pass.
+
+#### 4.6.5 Sealing, SHA-256 and versions
+
+- **Sealing:**
+  - An open partition of UTC date `D` is due when `clock.now() ≥ start(D + 1) + seal_grace`.
+  - Sealing computes its gaps (§4.6.6), atomically writes `_v0001.manifest.json`, then deletes `_open.json`.
+  - A partition with zero segments is still sealed, so its gaps are kept.
+- **Manifest (`PartitionManifest`, format 1):** fields in this order:
+  - `format = "sentinel.stream_partition"`, `format_version = 1`;
+  - `dataset`, `asset_class`, `venue`, `date` (the four directory values);
+  - `version` (file `_v{version:04}.manifest.json`; readers parse the number);
+  - `sealed_at_ns`;
+  - `supersedes` (`null` | `{version, sha256}`);
+  - `rows`, `bytes` (the sums over `segments`);
+  - `segments`, sorted by `name`: `{name, sha256, bytes, rows, min_received_ns, max_received_ns}`;
+  - `coverage`, sorted by `(instrument_key, start_ns)`: `{instrument_key, start_ns, end_ns}`;
+  - `gaps`, sorted the same way: `{instrument_key, start_ns, end_ns, reason, detail, recorded_at_ns, filled_at_ns}`.
+
+  A manifest's identity is the SHA-256 of its exact file bytes. `_open.json` (`OpenLedger`, `format = "sentinel.stream_partition_open"`) has the same partition fields, `segments`, `coverage` and `marks` (§4.6.6).
+- **Immutability:** a manifest, and every segment it lists, is never modified after its rename. The recorder opens them read-only. Only a drop deletes segments (§4.6.7).
+- **`verify_partition`:** returns `StreamError::Integrity { path, reason }` unless all of these hold:
+  - every segment of the highest manifest exists, with its listed `bytes` and SHA-256;
+  - `rows` and `bytes` equal the sums;
+  - when `supersedes` is set, its `sha256` equals the SHA-256 of the previous manifest file.
+- **Late correction makes a new version (never a rewrite):**
+  - A **late row** is a recordable row whose `utc_date(received_at_ns)` names a sealed partition. This happens when the clock steps back, or when rows are still buffered as the seal happens.
+  - Late rows go into new segment(s) in that directory, through the normal journal sequence. Step 4 then writes `_v{n+1}`:
+    - `segments` = version *n*'s segments plus the new ones;
+    - `coverage` = version *n*'s coverage plus the late evidence, clipped to `D`;
+    - `gaps` = version *n*'s gaps, unchanged. Each gap that the new coverage covers **completely** gets `filled_at_ns = clock.now()` and keeps its reason and detail. A gap is never deleted.
+    - `supersedes = {version: n, sha256: sha256(_v{n} bytes)}`.
+  - Version *n* stays on disk byte-identical, and the versions share segment files.
+  - Late evidence with zero late rows creates no version and is discarded.
+  - A late row for a dropped partition is discarded (`late_discarded`).
+  - Late rows are not deduplicated against sealed rows: a live capture never repeats an envelope (its `received_at_ns` and producer `sequence` are unique). A backfill writer is out of scope (§3).
+
+#### 4.6.6 Coverage and gap ledger
+
+- **Watch span** (per `VenueInstrumentKey` plus its asset class):
+  - **Opened** by `watch(topic)`, or by the first recordable or `Status` envelope of the instrument.
+  - **Closed** by `unwatch(topic)`, or at the `received_at_ns` of a `Status(Closed)` envelope.
+  - A clean `shutdown` does **not** close spans, so the time the app is closed becomes `collector_off`.
+  - Spans persist in `state.json`. Closed spans are pruned once they end before the start of every open partition.
+- **Expected span** for a partition `(dataset, asset_class, venue, D)`: for each instrument of that asset class and venue, its watch spans ∩ `[start(D), start(D+1))`. `stream_perp_stats` expects only `PERP` instruments.
+- **Coverage:**
+  - **Evidence:** an envelope of the instrument received at `t` with `freshness == Live` (a data payload or a `Status(Live)` keepalive) covers `[t, min(t + STREAM_SILENCE_STALE_AFTER, r))`. Here `r` is the `received_at_ns` of the instrument's next non-`Live` `Status`.
+  - **Per dataset:** coverage per `(dataset, instrument)` is the union of these half-open intervals, merged when they overlap or touch, and clipped to `D` and to `claim_until_ns`.
+  - **`stream_book_deltas` exception:** its coverage starts only at the instrument's first recorded `BookSnapshot` in the recorder session.
+  - **Lost spans are subtracted:** spans of `recorder_dropped` and `over_budget` marks are subtracted from every coverage.
+- **Reason marks** (`ReasonMark { instrument_key: Option<String> /* None = every instrument */, start_ns, end_ns, reason, detail }`) are recorded when the condition happens and stored in `_open.json`. The reason type is `#[serde(rename_all = "snake_case")] pub enum GapReason { CollectorOff, OverBudget, RecorderDropped, SourceError, NoBaseSnapshot, NotServed }`.
+
+  | `GapReason` (priority order) | Mark span | `detail` |
+  |---|---|---|
+  | `collector_off` | `[alive_until_ns, restart)`, from recovery step 5 (all instruments) | `"recorder not running"` |
+  | `over_budget` | from the pause until the resume (§4.6.7) (all instruments) | `"disk budget exceeded"` |
+  | `recorder_dropped` | `[last processed received_at_ns, next processed received_at_ns)` around any increase of `dropped_events` (all instruments) | `"<k> events dropped"` |
+  | `source_error` | from a `Status(Stale)` or `Status(Resyncing)` of the instrument until its next `Live` evidence | `"stale silent_for_ms=<n>"` / `"resyncing"` |
+  | `no_base_snapshot` | `stream_book_deltas` only: from watch start in the session until the first recorded snapshot | `"no base snapshot"` |
+  | `not_served` | no mark applies (watched, recorder up, no `Live` evidence) | `"watched but not served"` |
+
+- **Gaps at seal:**
+  - For each instrument, the gaps are the expected span minus coverage.
+  - Pieces shorter than `GAP_TOLERANCE_NS = 1_000_000_000` (1 s) are dropped.
+  - Each remaining piece is split at mark boundaries and labelled with the highest-priority overlapping mark (`not_served` if none).
+  - `recorded_at_ns` is set to `clock.now()`.
+  - A gap is never estimated or filled with data.
+- **Mapping from PersonalBB's reasons:**
+  - `collector_off`, `source_error` and `not_served` are kept.
+  - `no_data` (an answer with zero bars) has no stream equivalent: a `Live` instrument with no trades is covered, because the market was quiet.
+  - `not_applicable` is dropped, because every PERP/PM instrument has a stream.
+  - There are no holidays, because every recorded venue is 24/7. Venue maintenance appears as `source_error`.
+
+#### 4.6.7 Retention and disk byte budget
+
+- **`bytes_on_disk`** is the sum of the sizes of `seg-*.parquet` files in non-dropped partitions. JSON control files are excluded.
+- **Retention pass** (after recovery, then at most every 300 s):
+  1. **Age:** every sealed partition whose `D < today_utc − keep_days(dataset)` is dropped with reason `"age"`.
+  2. **Budget:** if `bytes_on_disk > disk_budget_bytes`, sealed partitions are dropped with reason `"budget"` until `bytes_on_disk ≤ disk_budget_bytes * 9 / 10` (integer division):
+     - oldest `D` first;
+     - dataset order `book_deltas` → `book_snapshots` → `perp_stats`;
+     - ties broken by `asset_class`, then `venue` (lexical).
+
+     `stream_trades` and open partitions are **never** dropped by the budget. Trades become droppable only after X1, by a later amendment that rolls them up first.
+  3. **Pause:** if the store is still over `disk_budget_bytes`, set `over_budget = true`:
+     - every incoming recordable row is discarded (`budget_discarded`);
+     - an `over_budget` mark is open;
+     - one `tracing::warn!` is logged per transition.
+
+     The pause clears at a later pass that finds `bytes_on_disk ≤ disk_budget_bytes * 9 / 10`.
+- **Drop:**
+  1. Atomically write `_dropped.json` (`format = "sentinel.stream_partition_dropped"`, partition fields, `dropped_at_ns`, `reason`, `version`, `rows`, `bytes`). This is the commit point.
+  2. Delete the listed segments.
+  3. Subtract their bytes from `bytes_on_disk`.
+
+  Manifests stay, so coverage and gaps remain on record.
+
+#### 4.6.8 OHLCV roll-up (`src/stream/recorder/rollup.rs`, pure)
+
+```rust
+pub const BASE_BAR_SECS: u32 = 60;
+pub struct TradeBar {
+    pub instrument: InstrumentKey,
+    pub interval_secs: u32,               // positive multiple of BASE_BAR_SECS
+    pub bar: sentinel_core::RawOhlcvBar,  // timestamp_ns = bucket start (venue event time); volume = Σ size
+    pub n: u32,                           // non-empty 60 s base buckets inside the bar
+    pub trade_count: u64,                 // trades aggregated
+}
+pub fn bars_from_trades(trades: &[TradeTick], interval_secs: u32) -> Result<Vec<TradeBar>, StreamError>;
+pub fn rollup_bars(bars: &[TradeBar], interval_secs: u32) -> Result<Vec<TradeBar>, StreamError>;
+```
+
+- **`bars_from_trades` input filtering:**
+  - Rows with `is_liquidation == true` are excluded. On Binance, `forceOrder` notices duplicate prints that `aggTrade` already carries.
+  - Rows with `size == 0.0` are excluded.
+  - For each instrument, only the **first** occurrence (in input order) of each `Some(trade_id)` is kept, so the first capture wins. Segment readers supply rows in received order.
+- **Bucketing:**
+  - The bucket is `timestamp_ns.div_euclid(interval_ns) * interval_ns`.
+  - Within a bucket, rows are ordered by `(timestamp_ns, input index)`.
+  - `open` is the first price, `high` the max, `low` the min, `close` the last, and `volume` = Σ `size` in that order.
+  - `n` is the number of distinct non-empty 60 s buckets inside the bar.
+  - An empty bucket has **no** row, and nothing is forward-filled.
+  - Output is sorted by `(instrument Display, timestamp_ns)`.
+- **`rollup_bars`:**
+  - All inputs must share one `interval_secs`, and the target must be a multiple of it.
+  - Bars are taken per instrument in `timestamp_ns` order. `open` comes from the first bar, `close` from the last, `high` is the max, `low` the min, and `volume`, `n` and `trade_count` are sums in that order.
+- **`bars_from_trades(t, k)` for `k > 60`** is defined as `rollup_bars` over the 60 s bars of `t`: volume is summed per 60 s bucket first. The invariant `rollup_bars(bars_from_trades(t, 60)?, k)? == bars_from_trades(t, k)?` is therefore bit-exact for every multiple `k` of 60, with no float-reordering drift. This mirrors PersonalBB, whose 5 min read of a day still held at 1 min gives the same bars.
+- **Errors:** `interval_secs == 0`, a non-multiple of 60, mixed input intervals or a non-multiple target return `StreamError::Recorder`.
+- **Test vector:** synthetic, `T0 = 1_796_601_600_000_000_000` (2026-12-07T00:00:00Z). The instrument is `binance:BTCUSDT`. Rows are `(offset s, price, size, is_liquidation, trade_id)`, in received order:
+
+  `(0, 100.0, 1.0, f, "1")`, `(10, 101.5, 0.5, f, "2")`, `(59, 99.25, 2.0, f, "3")`, `(61, 100.5, 1.0, f, "4")`, `(75, 100.75, 0.25, t, "L1")`, `(75, 100.5, 1.0, f, "4")`, `(250, 102.0, 4.0, f, "5")`, `(299, 101.0, 1.0, f, "6")`, `(300, 103.0, 0.5, f, "7")`.
+
+  | interval | bucket start | O | H | L | C | V | n | trade_count |
+  |---|---|---|---|---|---|---|---|---|
+  | 60 s | T0 | 100.0 | 101.5 | 99.25 | 99.25 | 3.5 | 1 | 3 |
+  | 60 s | T0+60 s | 100.5 | 100.5 | 100.5 | 100.5 | 1.0 | 1 | 1 |
+  | 60 s | T0+240 s | 102.0 | 102.0 | 101.0 | 101.0 | 5.0 | 1 | 2 |
+  | 60 s | T0+300 s | 103.0 | 103.0 | 103.0 | 103.0 | 0.5 | 1 | 1 |
+  | 300 s | T0 | 100.0 | 102.0 | 99.25 | 101.0 | 9.5 | 3 | 6 |
+  | 300 s | T0+300 s | 103.0 | 103.0 | 103.0 | 103.0 | 0.5 | 1 | 1 |
+
+  The buckets `T0+120 s` and `T0+180 s` do not exist.
+
+#### 4.6.9 Replay and read helpers
+
+- **`partition_segments`** applies the §4.6.3 read rule. It returns segment paths in name order (empty for a dropped partition).
+- **`reconstruct_book_from_segments`:**
+  - It reads the given segments in name order with `parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder`.
+  - It takes the latest snapshot with `received_at_ns <= at_ns`, and applies the deltas with the same `snapshot_id` and `received_at_ns <= at_ns`.
+  - This preserves historical order books that Polymarket discards after resolution.
+- **`trade_bars_from_segments`** reads `stream_trades` rows of `instrument` with `received_at_ns <= as_of_received_ns` (Rule D3) and `from_ns <= timestamp_ns < to_ns`, in segment order and then row order. It returns `bars_from_trades(rows, interval_secs)`.
 
 ### 4.7 Module root, manifests and errors (`src/stream/mod.rs`, `src/stream/error.rs`)
 
@@ -443,6 +711,7 @@ The segment schemas below are frozen. Every time column is `Int64` UTC nanosecon
   - `OffTick { venue: &'static str }`
   - `Signing(String)`, which never contains key material
   - `Recorder(String)`
+  - `Integrity { path: String, reason: &'static str }` *(A3: a SHA-256, size or supersedes-hash mismatch, or a rename target that already exists; `path` is relative to `parquet_root`)*
   - `Io(#[from] std::io::Error)`
   - `Closed`
   - `Provider(#[from] ProviderError)`
@@ -452,7 +721,7 @@ The segment schemas below are frozen. Every time column is `Int64` UTC nanosecon
   - `SubscriptionLimitExceeded` to `Unsupported`;
   - `Protocol`, `SequenceGap` and `OffTick` to `Parse` (with the `ProviderError::parse(..)` helper);
   - `Signing` to `InvalidConfig`;
-  - `Io`, `Recorder` and `Closed` to `Transport`;
+  - `Io`, `Recorder`, `Integrity` and `Closed` to `Transport`;
   - `Provider` and `Core` to their inner error (`Core` becomes `ProviderError::Core`).
 - The test-only `CapturingPublisher` (`#[cfg(test)]`) implements `DataHubPublisher` over a `std::sync::Mutex<Vec<MarketTickEnvelope>>`. It is never locked across an `.await`, and every published envelope passes `MarketTickEnvelope::validate()`.
 
@@ -465,6 +734,9 @@ The segment schemas below are frozen. Every time column is `Int64` UTC nanosecon
   - Its bounded buffer, open row groups included, stays **≤ 32 MiB RAM** (`max_buffered_bytes`).
   - **Zero dropped events** (`RecorderStats::dropped_events == 0`) under a **2,000 msgs/s** synthetic burst sustained for 10 s.
   - Zstd compression ratio **≥ 3.0×** on the L2 delta fixture. The ratio is `Σ column_chunk.uncompressed_size / Σ column_chunk.compressed_size` from the Parquet footer (`ParquetMetaData`), so it is deterministic.
+  - **A3:** the two gates above hold with segment hashing, the journal, the ledger and sealing all enabled. They are not test-only switches.
+  - **A3:** SHA-256 is computed while the segment is written, so sealing re-reads no segment. A flush tick costs one journal write plus one `_open.json` rewrite per touched partition. Recovery reads only the segments named by pending journals.
+  - **A3:** the in-memory ledger (open coverage, marks and watch spans) is bounded by watched instruments × open partitions. It is outside `max_buffered_bytes`, which counts row buffers only.
 - **Offline determinism:** 100% of unit and contract tests run offline, against loopback WebSocket servers, `ScriptedTransport`/loopback HTTP and recorded fixtures, with `tokio::time::pause` for heartbeat and silence timing. CI makes zero live network calls.
 
 ---
@@ -503,7 +775,55 @@ git diff -w --name-only origin/main...HEAD
   - **Kalshi:** builds valid Ed25519 (default) and RSA-PSS signed handshake headers (signatures verified with the public keys in the test), and applies `on_throttled(None)` backoff from `50 ms` on HTTP 429 with no `Retry-After`. Secrets never appear in `Debug` output or logs.
   - **Perps normalizer:** keeps Hyperliquid's 5-significant-figure tick (`1.00` at BTC `78,000`, versus `0.10` on Binance), rejects off-tick prices, turns `1 h`/`8 h` funding into the exact `rate_8h` and `apr`, and normalizes `1000PEPEUSDT`, `kPEPE` and `1MBABYDOGEUSDT` to base units. Binance depth sync rejects a `pu` break and resyncs.
   - **Finnhub:** enforces the hard 50-symbol cap before any I/O, and never logs the BYOK token (checked by a captured `tracing` output test).
-- [ ] The recorder test writes snapshot, delta, trade and perp-stats segments under `stream_partition_path(..)`, each with a schema equal to `StreamDataset::arrow_schema()` (§4.0.4). It verifies the atomic `.tmp` → `.parquet` rotation and the orphan sweep, a compression ratio ≥ 3.0, a peak of the recorder's byte accounting ≤ `max_buffered_bytes` (32 MiB) and `dropped_events == 0` at 2,000 msgs/s sustained for 10 s. `reconstruct_book_from_segments` reproduces the exact L2 state, every delta row's `snapshot_id` equals the `received_at_ns` of its base snapshot, and a delta received before any snapshot is not written.
+- [ ] The recorder test writes snapshot, delta, trade and perp-stats segments under `stream_partition_path(..)`, each with a schema equal to `StreamDataset::arrow_schema()` (§4.0.4). It verifies the journaled `.tmp` → `.parquet` rotation (§4.6.4), a compression ratio ≥ 3.0, a peak of the recorder's byte accounting ≤ `max_buffered_bytes` (32 MiB) and `dropped_events == 0` at 2,000 msgs/s sustained for 10 s. `reconstruct_book_from_segments` reproduces the exact L2 state, every delta row's `snapshot_id` equals the `received_at_ns` of its base snapshot, and a delta received before any snapshot is not written.
+- [ ] **A3 — Seal and SHA-256** (§4.6.5). These tests use a test-only stepping `Clock` (an `AtomicI64`) and `flush()`:
+  - A partition of date `D` keeps `_open.json` and has no manifest while `clock < start(D+1) + seal_grace`.
+  - After the first flush at or past that instant, `_v0001.manifest.json` exists and `_open.json` does not.
+  - Every listed segment's `sha256` equals a fresh SHA-256 of the file, `rows` and `bytes` equal the sums, and `verify_partition` returns `Ok`.
+  - The same scripted input run in two temp roots produces byte-identical manifests.
+  - The golden `fixtures/recorder/manifest_v1.json` round-trips byte-identically through `PartitionManifest`.
+  - Flipping one byte of a listed segment makes `verify_partition` return `StreamError::Integrity`.
+- [ ] **A3 — Late correction** (§4.6.5). After `D` is sealed, one `Trade` with `received_at_ns` inside `D` yields `_v0002.manifest.json`, where:
+  - `supersedes == {version: 1, sha256: sha256(_v0001 bytes)}`;
+  - `segments` lists version 1's segments plus exactly one new segment;
+  - `rows == v1.rows + 1`.
+
+  In the same test:
+  - `_v0001.manifest.json` and every version-1 segment are byte-identical to their pre-correction bytes.
+  - `partition_segments` returns version 2's list.
+  - A late `Status(Live)` alone creates no version.
+  - A late row for a dropped partition increments `late_discarded` and writes no file.
+- [ ] **A3 — Gap ledger** (§4.6.6). One scripted timeline yields exactly the expected set of `(instrument_key, start_ns, end_ns, reason)` gaps. The set contains each of the six `GapReason`s, and each one has the §4.6.6 `detail`. The same tests also show:
+  - A quiet instrument that receives 10 s `Status(Live)` keepalives has no gap.
+  - An uncovered piece of 999 ms is not recorded, and one of 1 s is.
+  - No gap is recorded after `Status(Closed)` or after `unwatch`.
+  - `stream_book_deltas` has a `no_base_snapshot` gap where `stream_trades` has none.
+  - A gap that late rows and evidence later cover completely keeps its reason and gains `filled_at_ns` in the next version.
+  - A recorder downtime spanning a whole date seals that date with 0 segments and one `collector_off` gap per watched instrument and dataset.
+- [ ] **A3 — Crash safety** (§4.6.4). There are test-only (`#[cfg(test)]`) crash points:
+  - after `.tmp` sync;
+  - after the journal write;
+  - after the segment rename;
+  - after the ledger apply but before the journal delete;
+  - after the manifest write but before the `_open.json` delete;
+  - after the tombstone but before the segment delete.
+
+  For each crash point, abandoning the writer and spawning a new recorder on the same root gives:
+  - the expected `RecoveryReport` counters;
+  - zero `*.tmp` files and zero journals;
+  - row totals equal to the rows committed at or after the journal point, with no duplicates.
+
+  In the before-journal case, the lost span becomes a `collector_off` gap at seal. A second `spawn` on a root whose lock is held returns `StreamError::Recorder`.
+- [ ] **A3 — Retention and budget** (§4.6.7). These tests use fixture partitions over 5 dates:
+  - **Age:** `book_deltas = Some(2)` drops exactly the older delta partitions with reason `"age"`.
+  - **Budget:** a budget of 60 % of `bytes_on_disk` drops sealed partitions in the §4.6.7 order. The pass ends with `bytes_on_disk ≤ budget * 9 / 10` (or with nothing droppable left). It never touches `stream_trades` or open partitions, it leaves one `_dropped.json` per drop, and it keeps every manifest.
+  - **Impossible budget:** with `disk_budget_bytes = 1`, `stats().over_budget` is `true`, later rows increment `budget_discarded` and write no segment, and the paused span becomes `over_budget` gaps.
+- [ ] **A3 — OHLCV roll-up** (§4.6.8):
+  - The test vector gives exactly the tabled 60 s and 300 s bars, compared bit-for-bit as `f64`.
+  - No bar exists at `T0+120 s` or `T0+180 s`.
+  - `rollup_bars(bars_from_trades(v, 60)?, 300)? == bars_from_trades(v, 300)?`.
+  - The liquidation row and the duplicate `trade_id "4"` are excluded.
+  - An `interval_secs` of 0 or 90 returns `StreamError::Recorder`.
 - [ ] `stream::perf::frame_parse_p95_under_20us` passes in release mode. Production code has zero `.unwrap()`, `.expect()`, `println!` or `dbg!`, and holds no lock across `.await`.
 - [ ] Every command in Section 6 exits with code `0`, and the literal outputs are recorded in `.sentinel/handoff.json`.
 - [ ] `git diff --name-only origin/main...HEAD` lists **ONLY** files under `crates/sentinel-providers/src/stream/**`, and `Cargo.lock` is unchanged.
