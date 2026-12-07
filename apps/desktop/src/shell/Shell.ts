@@ -2,7 +2,7 @@
 // Universal Command Bar overlay, HELP modal and the global keyboard map
 // (apps/desktop/AGENTS.md section 5).
 import { CommandBar } from "../command-bar/CommandBar";
-import { planCommand } from "../command-bar/dispatcher";
+import { mockIdentityResolver, planCommand, unresolvedIdentity } from "../command-bar/dispatcher";
 import { resolveCommand } from "../command-bar/catalog";
 import type { Registry } from "../registry/bootstrap";
 import { getLogger } from "../telemetry/logger";
@@ -115,7 +115,9 @@ export class Shell {
   // --- commands -----------------------------------------------------------
   /** Parses and executes one command-bar line. Returns an error message on failure. */
   executeInput(line: string): string | undefined {
-    const plan = planCommand(line);
+    // S4/D2: synthetic FIGIs exist only on the mock path; a live DataHub gets a FIGI only
+    // from verified identity resolution (none is frozen in the A2 contracts yet).
+    const plan = planCommand(line, this.registry.usingMockDataHub ? mockIdentityResolver : unresolvedIdentity);
     if (!plan.ok) {
       this.setStatus(plan.error);
       return plan.error;
@@ -224,7 +226,7 @@ export class Shell {
       "Esc twice (350 ms): close panel",
       "Shift+Arrows: move, Ctrl+Shift+Arrows: snap",
       "Alt+Arrows: resize, Alt+Shift+Arrows: expand",
-      "Ctrl+Z: undo layout change",
+      "Ctrl+Z: undo layout change, Ctrl+Shift+Z: redo",
       "Ctrl+Alt+Up/Down: top bar scale",
     ]) {
       const li = document.createElement("li");
@@ -310,6 +312,11 @@ export class Shell {
     if (mod && !ev.altKey && !ev.shiftKey && key.toLowerCase() === "z") {
       ev.preventDefault();
       this.layout.undo();
+      return;
+    }
+    if (mod && !ev.altKey && ev.shiftKey && key.toLowerCase() === "z") {
+      ev.preventDefault();
+      this.layout.redo();
       return;
     }
     const dir = arrowDirection(key);

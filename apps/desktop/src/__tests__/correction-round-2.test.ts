@@ -125,6 +125,7 @@ describe("item 3: freshness is scoped to the data identity and mount", () => {
     const { client, subs } = stubClient();
     h = makeShell("32:9", { registry: realRegistry(client) });
     h.open("AAPL DES");
+    h.shell.layout.setSymbol(h.shell.layout.panels[0]!.id, mockFigi("AAPL"), "AAPL"); // round 3 (S4/D2): live FIGIs only from a supplied canonical identity
     await tick();
     const first = subs[0]!;
     expect(first.topic).toBe(`market:quote:${mockFigi("AAPL")}`);
@@ -191,6 +192,7 @@ describe("item 3: freshness is scoped to the data identity and mount", () => {
     const { client, subs } = stubClient();
     h = makeShell("32:9", { registry: realRegistry(client) });
     h.open("AAPL DES");
+    h.shell.layout.setSymbol(h.shell.layout.panels[0]!.id, mockFigi("AAPL"), "AAPL"); // round 3 (S4/D2): live FIGIs only from a supplied canonical identity
     await tick();
     const spy = vi.spyOn(h.shell.layout, "setFreshness");
     h.shell.layout.closeFocused();
@@ -265,6 +267,7 @@ describe("item 5: only canonical identities subscribe through a live DataHub", (
     const { client, subs } = stubClient();
     h = makeShell("32:9", { registry: realRegistry(client) });
     h.open("AAPL DES");
+    h.shell.layout.setSymbol(h.shell.layout.panels[0]!.id, mockFigi("AAPL"), "AAPL"); // round 3 (S4/D2): live FIGIs only from a supplied canonical identity
     await tick();
     expect(subs.map((s) => s.topic)).toEqual([`market:quote:${mockFigi("AAPL")}`]);
     expect(subs[0]!.topic).not.toMatch(/^macro:pit:/);

@@ -150,6 +150,11 @@ export class CommandBar {
       return `${s.symbol.symbol} `;
     }
     const ctx = analyzeInput(text);
+    if (ctx.segment !== "command") {
+      // The parser already committed a command (or the text is free-form): accepting must
+      // never change the parse, so there is nothing to complete.
+      return text;
+    }
     // A2: when the user typed exactly an alias of the accepted command, keep that alias
     // (GIP5 stays GIP5) so `invokedCode` survives completion.
     const typed = ctx.commandQuery;
@@ -168,7 +173,9 @@ export class CommandBar {
   private autocomplete(): void {
     // Same precedence as the parser: once the parser already resolves a command and the
     // user moved on (trailing space), the command is committed; never append another.
-    // (`BTC PERP ` is the PERP alias of HYPE, not class PERP awaiting a command.)
+    // (`BTC PERP ` is the PERP alias of HYPE, not class PERP awaiting a command.) The
+    // suggestion list is empty in that state too, since search.ts derives the segment from
+    // the parser's command position.
     if (/[ \t\n\f\r]$/.test(this.input.value) && parseCommandInput(this.input.value).ok) {
       return;
     }

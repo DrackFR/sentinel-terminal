@@ -8,6 +8,7 @@ import {
   resolveCommand,
   toAssetClass,
 } from "./catalog";
+import { commandPosition } from "./parser";
 import { MOCK_SYMBOLS, type MockSymbol } from "./symbols";
 
 export type Suggestion =
@@ -106,7 +107,11 @@ function scoreCommand(q: string, e: Indexed): { score: number; on: "code" | "ali
 /** Grammar segment the cursor is in; catalog completion only applies to `command`. */
 export type Segment = "command" | "modifier" | "freeform";
 
-/** Derives the search context from raw input text. */
+/**
+ * Derives the search context from raw input text. The segment comes from the
+ * parser's own command position (`commandPosition`), so completion can never
+ * re-read a token the parser already committed (spec 4.2).
+ */
 export function analyzeInput(input: string): SearchContext {
   const trimmedStart = input.replace(/^[ \t\n\f\r]+/, "");
   if (/^[?/.]/.test(trimmedStart)) {
@@ -118,47 +123,43 @@ export function analyzeInput(input: string): SearchContext {
   if (tokens.length === 0) {
     return { commandQuery: "", firstToken: true, segment: "command" };
   }
-  if (tokens.length === 1 && !endsWithSpace) {
-    return { commandQuery: (tokens[0] as string).toLowerCase(), firstToken: true, segment: "command" };
-  }
   const first = tokens[0] as string;
-  if (tokens.length === 1 && resolveCommand(first)?.scope === "security") {
-    // `GIP5 ` alone: the parser reports "requires a symbol"; the command is committed, so never invent a symbol.
-    return { commandQuery: "", firstToken: false, segment: "modifier" };
+  const pos = commandPosition(tokens);
+  // Parser precedence: once the parser has committed a command (a resolved code or alias
+  // with anything after it), the rest of the line is its modifier. No catalog completion:
+  // `BTC PERP ` is the committed HYPE alias, `BTC PERP hyp` is HYPE with modifier HYP,
+  // `MOST ` / `GIP5 ` are committed too (Tech Lead ruling, correction round 3).
+  if (pos.index >= 0 && (pos.index < tokens.length - 1 || endsWithSpace)) {
+    const ctx: SearchContext = { commandQuery: "", firstToken: false, segment: "modifier" };
+    if (pos.index > 0) {
+      ctx.symbol = first.toUpperCase();
+    }
+    return ctx;
   }
-  // A bare global/either command followed by more text is in its modifier segment.
-  const firstCmd = resolveCommand(first);
-  if (firstCmd !== undefined && firstCmd.scope !== "security") {
-    return { commandQuery: "", firstToken: false, segment: "modifier" };
+  if (tokens.length === 1 && !endsWithSpace) {
+    return { commandQuery: first.toLowerCase(), firstToken: true, segment: "command" };
   }
   const rest = tokens.slice(1);
   const typing = endsWithSpace ? "" : (rest[rest.length - 1] ?? "").toLowerCase();
   const committed = endsWithSpace ? rest : rest.slice(0, -1);
-  let assetClass: AssetClass | undefined;
-  let commandSeen = false;
-  committed.forEach((tok, i) => {
-    const ac = toAssetClass(tok);
-    const next = i + 1 < committed.length ? committed[i + 1] : typing === "" ? undefined : typing;
-    // Mirrors the parser: a class token is only a class when a command follows (or may still follow).
-    const isClass = ac !== undefined && (next === undefined || resolveCommand(next) !== undefined || i === committed.length - 1);
-    if (isClass) {
-      assetClass = ac;
-    } else if (resolveCommand(tok) !== undefined) {
-      commandSeen = true;
-    }
-  });
-  if (commandSeen) {
+  if (pos.unrecognizedIndex >= 1 && committed.slice(pos.unrecognizedIndex - 1).some((t) => resolveCommand(t) !== undefined)) {
+    // The parser stops at an earlier bad token, yet a command was already typed after it:
+    // never append a second command.
     return { commandQuery: "", firstToken: false, segment: "modifier", symbol: first.toUpperCase() };
   }
-  // A trailing class token (e.g. `AAPL EQ`) is context, not a command query.
-  const trailingClass = typing === "" ? undefined : toAssetClass(typing);
+  // The command is still being typed (or not typed yet). Class context follows the parser:
+  // a class token is a class once a command follows it, which the completion supplies.
+  let assetClass: AssetClass | undefined = pos.assetClass;
+  const lastCommitted = committed[committed.length - 1];
+  if (assetClass === undefined && pos.index < 0 && lastCommitted !== undefined) {
+    assetClass = toAssetClass(lastCommitted);
+  }
   let commandQuery = typing;
+  // A trailing pure class token (e.g. `AAPL EQ`) is context, not a command query.
+  const trailingClass = typing === "" ? undefined : toAssetClass(typing);
   if (trailingClass !== undefined && resolveCommand(typing) === undefined) {
     assetClass = trailingClass;
     commandQuery = "";
-  } else if (trailingClass !== undefined && rest.length === 1) {
-    // `BTC PERP`: ambiguous with the PERP alias; treat as class context while also matching the command.
-    assetClass = trailingClass;
   }
   const ctx: SearchContext = { commandQuery, firstToken: false, segment: "command", symbol: first.toUpperCase() };
   if (assetClass !== undefined) {

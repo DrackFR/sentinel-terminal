@@ -26,7 +26,7 @@ export class PanelView {
   private lastFreshness = "";
   private lastGroup: TickerGroup | undefined;
   private lastHeader = "";
-  /** Bumped on remount and dispose; callbacks from older mounts are ignored. */
+  /** Bumped before every unmount (remount, identity change, dispose); older mounts' callbacks are ignored. */
   private generation = 0;
   private freshnessTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -145,11 +145,22 @@ export class PanelView {
     }
   }
 
-  private remount(state: PanelState): void {
-    this.mounted?.unmount();
-    this.mounted = undefined;
-    this.body.replaceChildren();
+  /**
+   * D5 provenance: invalidates the outgoing mount BEFORE its `unmount()` runs, so a
+   * callback fired synchronously from inside `unmount()` (or any time later) can never
+   * stamp the old identity's freshness or symbol onto the new mount.
+   */
+  private unmountCurrent(): void {
     this.generation += 1;
+    const old = this.mounted;
+    this.mounted = undefined;
+    old?.unmount();
+  }
+
+  private remount(state: PanelState): void {
+    this.unmountCurrent();
+    this.body.replaceChildren();
+    this.generation += 1; // the new mount's own generation
     const gen = this.generation;
     const live = (): boolean => gen === this.generation;
     const ctx: WidgetMountContext = {
@@ -177,10 +188,8 @@ export class PanelView {
   }
 
   dispose(): void {
-    this.generation += 1; // late callbacks from the old mount become no-ops
     this.clearFreshnessTimer();
-    this.mounted?.unmount();
-    this.mounted = undefined;
+    this.unmountCurrent(); // callbacks during or after unmount() become no-ops
     this.element.remove();
   }
 }
@@ -192,7 +201,8 @@ function mountPlaceholder(container: HTMLElement, state: PanelState, ctx: Widget
     ["Command", state.commandCode],
     ["Invoked", state.invokedCode],
     ["Symbol", state.symbol ?? "-"],
-    ["FIGI", state.figi ?? "n/a"],
+    // A symbol without a FIGI awaits verified identity resolution (never a synthetic FIGI live).
+    ["FIGI", state.figi ?? (state.symbol !== undefined ? "unresolved" : "n/a")],
     ["Exchange", state.exchange ?? "-"],
     ["Asset class", state.assetClass ?? "-"],
     ["Modifier", state.modifier ?? "-"],

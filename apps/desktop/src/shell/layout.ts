@@ -75,6 +75,11 @@ function clonePanel(p: PanelState): PanelState {
   return { ...p, rect: { ...p.rect }, freshness: { ...p.freshness } };
 }
 
+/** Data identity of a panel (D5): what its freshness badge is about. */
+function identityKey(p: PanelState): string {
+  return [p.commandCode, p.invokedCode, p.symbol ?? "", p.figi ?? "", p.exchange ?? "", p.assetClass ?? "", p.modifier ?? ""].join("|");
+}
+
 function overlaps(a: Rect, b: Rect): boolean {
   return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 }
@@ -118,6 +123,7 @@ export class LayoutManager {
   private focusedId: string | undefined;
   private groupSymbols = new Map<TickerGroup, { symbol: string; figi: string }>();
   private undoStack: Snapshot[] = [];
+  private redoStack: Snapshot[] = [];
   private listeners = new Set<Listener>();
   private seq = 0;
 
@@ -175,11 +181,42 @@ export class LayoutManager {
     };
   }
 
-  private pushUndo(): void {
-    this.undoStack.push(this.snapshot());
-    if (this.undoStack.length > UNDO_LIMIT) {
-      this.undoStack.shift();
+  private static pushBounded(stack: Snapshot[], snap: Snapshot): void {
+    stack.push(snap);
+    if (stack.length > UNDO_LIMIT) {
+      stack.shift();
     }
+  }
+
+  /** Records the state before a layout change; a new change invalidates the redo history. */
+  private pushUndo(): void {
+    LayoutManager.pushBounded(this.undoStack, this.snapshot());
+    this.redoStack = [];
+  }
+
+  /**
+   * Restores a snapshot (undo / redo). D5: freshness belongs to the live data identity,
+   * never to the snapshot. A panel whose identity (command, symbol, FIGI, series/modifier)
+   * matches the current one keeps its current badge; a changed or re-created identity
+   * drops back to pending/STALE until its own subscription delivers a batch.
+   */
+  private restore(snap: Snapshot): void {
+    const current = new Map<string, PanelState>();
+    for (const p of [...this.panelList, ...this.parked]) {
+      current.set(p.id, p);
+    }
+    const reconcile = (p: PanelState): PanelState => {
+      const cur = current.get(p.id);
+      p.freshness = cur !== undefined && identityKey(cur) === identityKey(p) ? { ...cur.freshness } : pendingFreshness();
+      return p;
+    };
+    this.presetId = snap.presetId;
+    this.panelList = snap.panels.map(reconcile);
+    this.parked = snap.parked.map(reconcile);
+    this.saved = new Map(snap.saved.map(([id, entries]) => [id, new Map(entries)]));
+    this.focusedId = snap.focusedId;
+    this.groupSymbols = new Map(snap.groupSymbols);
+    this.notify();
   }
 
   /** Reverts the last panel close or tiling change. Returns false when nothing to undo. */
@@ -188,14 +225,24 @@ export class LayoutManager {
     if (snap === undefined) {
       return false;
     }
-    this.presetId = snap.presetId;
-    this.panelList = snap.panels;
-    this.parked = snap.parked;
-    this.saved = new Map(snap.saved.map(([id, entries]) => [id, new Map(entries)]));
-    this.focusedId = snap.focusedId;
-    this.groupSymbols = new Map(snap.groupSymbols);
-    this.notify();
+    LayoutManager.pushBounded(this.redoStack, this.snapshot());
+    this.restore(snap);
     return true;
+  }
+
+  /** Re-applies the last undone change. Returns false when nothing to redo. */
+  redo(): boolean {
+    const snap = this.redoStack.pop();
+    if (snap === undefined) {
+      return false;
+    }
+    LayoutManager.pushBounded(this.undoStack, this.snapshot());
+    this.restore(snap);
+    return true;
+  }
+
+  get redoDepth(): number {
+    return this.redoStack.length;
   }
 
   // --- panels -------------------------------------------------------------

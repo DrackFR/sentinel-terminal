@@ -83,7 +83,9 @@ describe("contextual asset-class discovery", () => {
 
   it("combines class context with a partial command query", () => {
     expect(codes("AAPL EQ de")[0]).toBe("DES");
-    expect(codes("BTC PERP ")).toContain("HYPE");
+    // Tech Lead ruling (SPEC-0005 correction round 3): parser precedence wins, so `BTC PERP `
+    // is the committed HYPE alias (parser.test.ts), not class PERP awaiting a command.
+    expect(codes("BTC PERP ")).toEqual([]);
   });
 
   it("global-only commands are hidden once a symbol context exists", () => {
@@ -104,7 +106,8 @@ describe("grammar segment tracking (no catalog completion outside the command se
   it("still completes the command segment, including class context", () => {
     expect(analyzeInput("AAPL EQ ").segment).toBe("command");
     expect(suggest("AAPL EQ ").length).toBeGreaterThan(0);
-    expect(suggest("BTC PERP ").length).toBeGreaterThan(0);
+    // Tech Lead ruling (correction round 3): `BTC PERP ` is the committed HYPE alias -> modifier segment.
+    expect(analyzeInput("BTC PERP ").segment).toBe("modifier");
     expect(suggest("AAPL B3 d").length).toBeGreaterThan(0);
   });
 
