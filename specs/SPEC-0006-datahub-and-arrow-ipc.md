@@ -94,6 +94,7 @@ All control-plane IPC commands MUST be exported with `#[specta::specta]` and gen
   - `fetch_macro_pit_arrow(series_id: String, as_of_utc: String, include_preliminary: bool) -> Result<tauri::ipc::Response, IpcError>` *(enforces mandatory `as_of_date`, Rule D3)*
 - **Frontend Adapter (`apps/desktop/src/ipc/index.ts`):**
   - Implements `DataHubClient` exported by `apps/desktop/src/registry/contracts.ts` (automatically discovered by `SPEC-0005`'s `bootstrap.ts` without modifying `src/shell/**` or `main.*`).
+  - *(SPEC-0005 Amendment A2)* MUST export `createDataHubClient(): DataHubClient`; `queryArrowBatch` receives the frozen `ArrowQueryRequest` union (`kind: 'ohlcv' | 'macro_pit'`, `bigint` ns bounds, mandatory `asOfUtc`) and maps it onto `fetch_ohlcv_arrow` / `fetch_macro_pit_arrow`.
   - Delivers raw `ArrayBuffer` Arrow IPC payloads directly with zero JSON decoding and exposes transferable buffer handoff (`postMessage(buf, [buf])`) for Wave 4 Web Workers (`SPEC-0008`).
   - Zero `console.log` calls (uses `../telemetry/logger`).
 

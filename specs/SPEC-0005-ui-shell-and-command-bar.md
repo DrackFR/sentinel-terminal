@@ -48,6 +48,17 @@ The implementing agent is authorized to create or modify **ONLY** the paths list
 
 > **Amendment A1 (2026-12-07, Architect — Wave 2 pre-flight):** Section 6 runs `npm --prefix apps/desktop run test`, but the SPEC-0001 `package.json` has no `test` script or test runner and was protected. This Spec may therefore add a `test` script plus permissively licensed (MIT/ISC/BSD/Apache-2.0) test devDependencies (e.g. `vitest` with `jsdom` or `happy-dom`, selected per file via `// @vitest-environment`) and commit `package-lock.json`. No other `package.json` changes; `tsconfig.json` stays protected (it already includes `vite/client` types for `import.meta.glob`).
 
+> **Amendment A2 (2026-12-07, Architect — review round 1, frozen Wave 3–4 contracts):**
+> - `ArrowQueryRequest` (left undefined above) is frozen in `registry/contracts.ts` as a discriminated union mirroring SPEC-0006's binary endpoints; `asOfUtc` is mandatory (Rule D3) and nanosecond bounds are `bigint` (i64 does not fit a JS `number`):
+>   ```ts
+>   export type PriceAdjustmentMode = 'Raw' | 'SplitAdjusted' | 'TotalReturn';
+>   export interface OhlcvArrowQuery { readonly kind: 'ohlcv'; readonly figi: string; readonly startNs: bigint; readonly endNs: bigint; readonly mode: PriceAdjustmentMode; readonly asOfUtc: string; }
+>   export interface MacroPitArrowQuery { readonly kind: 'macro_pit'; readonly seriesId: string; readonly asOfUtc: string; readonly includePreliminary: boolean; }
+>   export type ArrowQueryRequest = OhlcvArrowQuery | MacroPitArrowQuery;
+>   ```
+> - `WidgetMountContext` gains `invokedCode: string`: the code exactly as typed (uppercase alias preserved, e.g. `GIP5`), while `commandCode` stays canonical (`GIP`). Widget lookup tries `invokedCode` first, then `commandCode`, so registrations may list aliases (`['G','GIP','GIP5']`).
+> - Exact plug-in exports discovered by `bootstrap.ts`: `src/ipc/index.ts` exports `createDataHubClient(): DataHubClient` (SPEC-0006); `src/widgets/index.ts` exports `WIDGET_REGISTRATIONS: readonly WidgetRegistration[]` (SPEC-0008 §4.1). A present module without the expected export is reported through telemetry and falls back to the mock/placeholder. Tests in `src/__tests__/**` MUST keep passing unchanged when those modules are added (test fallback with explicit empty module maps, never by asserting the files are absent).
+
 ---
 
 ## 3. Out of Scope
