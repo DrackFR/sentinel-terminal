@@ -1,0 +1,108 @@
+{
+  "schema_version": 1,
+  "maintainer": "Tech Lead orchestrator (Architect role). Hand-maintained development ledger; see SPEC-0019 §4.2 for the schema.",
+  "updated_at": "2026-12-07T21:10:00Z",
+  "waves": [
+    {"id": 0, "name": "Foundation", "mode": "sequential", "specs": ["SPEC-0001"], "status": "done"},
+    {"id": 1, "name": "Frozen contracts", "mode": "sequential", "specs": ["SPEC-0002"], "status": "done"},
+    {"id": 2, "name": "Storage, providers & UI shell", "mode": "parallel", "specs": ["SPEC-0003", "SPEC-0004", "SPEC-0005"], "status": "in_progress"},
+    {"id": 3, "name": "DataHub, realtime & workspace expansion", "mode": "sequential kickoff + parallel", "specs": ["SPEC-0011", "SPEC-0006", "SPEC-0007"], "status": "planned"},
+    {"id": 4, "name": "Widgets, SQuant runtime & global providers", "mode": "parallel", "specs": ["SPEC-0008", "SPEC-0009", "SPEC-0010"], "status": "planned"},
+    {"id": 5, "name": "LLM gateway, MCP server & SQuant SDK", "mode": "parallel", "specs": ["SPEC-0012", "SPEC-0014", "SPEC-0015"], "status": "planned"},
+    {"id": 6, "name": "KPI extraction & SQuant studio/analytics", "mode": "parallel", "specs": ["SPEC-0013", "SPEC-0016", "SPEC-0017", "SPEC-0018"], "status": "planned"}
+  ],
+  "specs": [
+    {
+      "id": "SPEC-0001", "wave": 0, "status": "merged", "merge_commit": "9b41ad4", "merged_at": "2026-12-07T18:05:17Z",
+      "implementer_models": ["not_recorded"], "reviewer_models": ["not_recorded"],
+      "rounds": [
+        {"round": 0, "commit": "ac86269", "verdict": "REQUEST_CHANGES", "blocking": null, "note": "Linux codegen icon, dashboard budget, unsafe_code level, pages gating"},
+        {"round": 1, "commit": "f8e1371", "verdict": "APPROVE", "blocking": 0}
+      ]
+    },
+    {
+      "id": "SPEC-0002", "wave": 1, "status": "merged", "merge_commit": "721e905", "merged_at": "2026-12-07T18:46:17Z",
+      "implementer_models": ["not_recorded"], "reviewer_models": ["not_recorded"],
+      "rounds": [
+        {"round": 0, "commit": "50eb53f", "verdict": "REQUEST_CHANGES", "blocking": null, "note": "ex-date look-ahead, missing PIT snapshot hash, CNPJ/LEI/SEDOL checks"},
+        {"round": 1, "commit": "2089fcb", "verdict": "APPROVE", "blocking": 0}
+      ]
+    },
+    {
+      "id": "SPEC-0003", "wave": 2, "status": "merged", "merge_commit": "98d982b", "merged_at": "2026-12-07T19:46:01Z",
+      "implementer_models": ["codex/gpt-6.2-sol"], "reviewer_models": ["claude/sonnet"],
+      "rounds": [
+        {"round": 0, "commit": "b5ca73a", "verdict": "APPROVE", "blocking": 0}
+      ]
+    },
+    {
+      "id": "SPEC-0004", "wave": 2, "status": "in_review", "merge_commit": null, "merged_at": null,
+      "implementer_models": ["claude/sonnet", "claude/opus-5.5"], "reviewer_models": ["codex/gpt-6.2-sol", "claude/opus-5.5"],
+      "rounds": [
+        {"round": 0, "commit": "b737024", "verdict": "REQUEST_CHANGES", "blocking": 11, "reviewer": "codex/gpt-6.2-sol"},
+        {"round": 1, "commit": "c5faf4d", "verdict": "REQUEST_CHANGES", "blocking": 6, "reviewer": "codex/gpt-6.2-sol"},
+        {"round": 2, "commit": "7ddf006", "verdict": "PENDING", "blocking": null, "reviewer": "claude/opus-5.5", "note": "final allowed round"}
+      ]
+    },
+    {
+      "id": "SPEC-0005", "wave": 2, "status": "merged", "merge_commit": "01d5f89", "merged_at": "2026-12-07T20:33:23Z",
+      "implementer_models": ["claude/sonnet", "claude/opus-5.5"], "reviewer_models": ["codex/gpt-6.2-sol", "claude/opus-5.5"],
+      "rounds": [
+        {"round": 0, "commit": "e3f571a", "verdict": "REQUEST_CHANGES", "blocking": 9, "reviewer": "codex/gpt-6.2-sol"},
+        {"round": 1, "commit": "199a2cd", "verdict": "REQUEST_CHANGES", "blocking": 5, "reviewer": "codex/gpt-6.2-sol"},
+        {"round": 2, "commit": "ed7150a", "verdict": "REQUEST_CHANGES", "blocking": 4, "reviewer": "codex/gpt-6.2-sol", "note": "BLOCKED after 2 corrections; human owner authorized round 3"},
+        {"round": 3, "commit": "2c6574d", "verdict": "APPROVE", "blocking": 0, "reviewer": "claude/opus-5.5"}
+      ]
+    },
+    {"id": "SPEC-0006", "wave": 3, "status": "planned"},
+    {"id": "SPEC-0007", "wave": 3, "status": "planned"},
+    {"id": "SPEC-0008", "wave": 4, "status": "planned"},
+    {"id": "SPEC-0009", "wave": 4, "status": "planned"},
+    {"id": "SPEC-0010", "wave": 4, "status": "planned"},
+    {"id": "SPEC-0011", "wave": 3, "status": "drafting"},
+    {"id": "SPEC-0012", "wave": 5, "status": "drafting"},
+    {"id": "SPEC-0013", "wave": 6, "status": "drafting"},
+    {"id": "SPEC-0014", "wave": 5, "status": "drafting"},
+    {"id": "SPEC-0015", "wave": 5, "status": "drafting"},
+    {"id": "SPEC-0016", "wave": 6, "status": "drafting"},
+    {"id": "SPEC-0017", "wave": 6, "status": "drafting"},
+    {"id": "SPEC-0018", "wave": 6, "status": "drafting"},
+    {"id": "SPEC-0019", "wave": null, "status": "in_progress", "note": "progress dashboard v2 (tooling, out-of-band)"}
+  ],
+  "benchmarks": [
+    {"spec": "SPEC-0002", "name": "compute_adjusted_ohlcv", "stat": "p95", "value": 0.90, "unit": "ms", "budget": 5.0, "measured_at": "2026-12-07", "scope": "main", "proxy": false},
+    {"spec": "SPEC-0002", "name": "ohlcv_record_batch", "stat": "median", "value": 0.60, "unit": "ms", "budget": 2.0, "measured_at": "2026-12-07", "scope": "main", "proxy": false},
+    {"spec": "SPEC-0002", "name": "command_parse", "stat": "p95", "value": 0.0003, "unit": "ms", "budget": 0.010, "measured_at": "2026-12-07", "scope": "main", "proxy": false},
+    {"spec": "SPEC-0002", "name": "select_pit", "stat": "p95", "value": 0.66, "unit": "ms", "budget": 3.0, "measured_at": "2026-12-07", "scope": "main", "proxy": false},
+    {"spec": "SPEC-0003", "name": "ohlcv_100k_duckdb_to_arrow_ipc", "stat": "p95", "value": 7.40, "unit": "ms", "budget": 8.33, "measured_at": "2026-12-07", "scope": "main", "proxy": false},
+    {"spec": "SPEC-0003", "name": "macro_pit_join_screen", "stat": "p95", "value": 27.2, "unit": "ms", "budget": 50.0, "measured_at": "2026-12-07", "scope": "main", "proxy": false},
+    {"spec": "SPEC-0003", "name": "vault_roundtrip", "stat": "p95", "value": 0.105, "unit": "ms", "budget": 1.0, "measured_at": "2026-12-07", "scope": "main", "proxy": false},
+    {"spec": "SPEC-0004", "name": "cotahist_parse_100k", "stat": "median", "value": 10.87, "unit": "ms", "budget": 40.0, "measured_at": "2026-12-07", "scope": "branch", "proxy": false},
+    {"spec": "SPEC-0004", "name": "rate_limiter_acquire_uncontended", "stat": "p95", "value": 0.00005, "unit": "ms", "budget": 0.005, "measured_at": "2026-12-07", "scope": "branch", "proxy": false},
+    {"spec": "SPEC-0004", "name": "sonic_rs_parse_10k_obs", "stat": "p95", "value": 3.97, "unit": "ms", "budget": 10.0, "measured_at": "2026-12-07", "scope": "branch", "proxy": false},
+    {"spec": "SPEC-0005", "name": "command_fuzzy_search", "stat": "p95", "value": 0.108, "unit": "ms", "budget": 8.0, "measured_at": "2026-12-07", "scope": "main", "proxy": true},
+    {"spec": "SPEC-0005", "name": "panel_focus_switch_12", "stat": "p95", "value": 0.065, "unit": "ms", "budget": 8.33, "measured_at": "2026-12-07", "scope": "main", "proxy": true},
+    {"spec": "SPEC-0005", "name": "tiling_reflow_12", "stat": "p95", "value": 0.118, "unit": "ms", "budget": 8.33, "measured_at": "2026-12-07", "scope": "main", "proxy": true}
+  ],
+  "gates": [
+    {"at": "2026-12-07T20:35:00Z", "ref": "main@01d5f89", "checks": {"npm_typecheck": "pass", "vitest": "pass", "vite_build": "pass", "cargo_check_locked": "pass"}, "tests_passed": 162, "note": "after SPEC-0005 merge (desktop suite)"},
+    {"at": "2026-12-07T21:05:00Z", "ref": "feat/spec-0004@7ddf006", "checks": {"cargo_check": "pass", "cargo_clippy": "pass", "cargo_test": "pass", "cargo_deny": "pass", "check_deps": "pass"}, "tests_passed": 201, "note": "workspace Rust suite incl. providers"}
+  ],
+  "decisions": [
+    {"date": "2026-12-07", "by": "human", "text": "deny.toml MPL-2.0 and Apache-2.0 WITH LLVM-exception license exceptions approved"},
+    {"date": "2026-12-07", "by": "human", "text": "GitHub Pro + public Pages dashboard approved"},
+    {"date": "2026-12-07", "by": "human", "text": "[skip ci] for docs/spec commits; CI runs on code merges"},
+    {"date": "2026-12-07", "by": "human", "text": "SPEC-0005 extra correction round 3 authorized (Opus fix + Opus review)"},
+    {"date": "2026-12-07", "by": "human", "text": "Sub-agents limited to Claude Opus 5.5 (high) and Antigravity Gemini 4 Neon; Codex retired (quota)"},
+    {"date": "2026-12-07", "by": "human", "text": "Rename BQuant to SQuant, full BQuant-Desktop-class system; new specs for MCP server and multi-LLM KPI extraction"},
+    {"date": "2026-12-07", "by": "human", "text": "Pages publishing decoupled from the Rust ci workflow; dashboard v2.0 requested"},
+    {"date": "2026-12-07", "by": "architect", "text": "chrono replaced by jiff (RUSTSEC unmaintained); reqwest 0.12 + rustls ring + native roots (no CDLA webpki-roots)"},
+    {"date": "2026-12-07", "by": "architect", "text": "SPEC-0004 A3: first-capture known_at for sources without vintage APIs; B3 trading calendar for ex-dates"}
+  ],
+  "open_risks": [
+    {"id": "R1", "severity": "high", "text": "Entity resolution service (OpenFIGI/GLEIF/OpenData.org 'Rosetta Stone') has no Spec; live panels stay FIGI-less until it exists"},
+    {"id": "R2", "severity": "medium", "text": "Composition host that injects providers into the DataHub and keys into the LLM gateway is not specced"},
+    {"id": "R3", "severity": "medium", "text": "Command status promotion path (core registry vs UI-only specs) undecided; commands stay Planned"},
+    {"id": "R4", "severity": "low", "text": "Frontend perf numbers are jsdom proxies, not WebView frame times"}
+  ]
+}
