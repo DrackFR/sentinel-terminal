@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "maintainer": "Tech Lead orchestrator (Architect role). Hand-maintained development ledger; see SPEC-0019 §4.2 for the schema.",
-  "updated_at": "2026-12-07T23:20:00Z",
+  "updated_at": "2026-12-07T23:50:00Z",
   "waves": [
     {
       "id": 0,
@@ -269,7 +269,12 @@
     {
       "id": "SPEC-0007",
       "wave": 3,
-      "status": "planned"
+      "status": "in_progress",
+      "pr": 18,
+      "branch": "feat/spec-0007-realtime-streaming-providers",
+      "implementer_models": [
+        "claude/opus-5.5"
+      ]
     },
     {
       "id": "SPEC-0008",
@@ -379,8 +384,13 @@
     {
       "id": "SPEC-0020",
       "wave": 3,
-      "status": "drafting",
-      "note": "Terminal UI 2.0 shell: terafab-inspired design system, custom titlebar, tabs, launchpad, ui kit"
+      "status": "in_progress",
+      "note": "M1 in Wave 3; M2 (window chrome, Perspective engine) after SPEC-0006",
+      "pr": 19,
+      "branch": "feat/spec-0020-terminal-ui-2",
+      "implementer_models": [
+        "claude/opus-5.5"
+      ]
     },
     {
       "id": "SPEC-0021",
@@ -419,6 +429,18 @@
       "status": "planned",
       "note": "Composition host runtime (closes G1) — spec approved after 2 review rounds + Architect fixes (ca25ab6); implementation Wave 5",
       "pr": 6
+    },
+    {
+      "id": "SPEC-0027",
+      "wave": 4,
+      "status": "planned",
+      "note": "storage and vault hardening (PersonalBB audit); spec approved via PR #17"
+    },
+    {
+      "id": "SPEC-0028",
+      "wave": 4,
+      "status": "planned",
+      "note": "providers hardening; M1 may run late Wave 3 after PR #4; M2/M3 Wave 4; spec approved via PR #17"
     }
   ],
   "benchmarks": [
@@ -785,6 +807,26 @@
       "date": "2026-12-07",
       "by": "human",
       "text": "Soar-Terminal (owner's own project) code may be reused; FinceptTerminal (AGPL) only via clean-room rewrite (functional inventory by a tainted reader, implementation by untainted agents from official docs)."
+    },
+    {
+      "date": "2026-12-07",
+      "by": "architect",
+      "text": "AGENTS.md D3 clarified (PR #12): known_at never precedes publication; local wall-clock converts from the source IANA zone; date-only maps to the start of the next day in the source zone (never midnight UTC); vintage_id unique per publication. SPEC-0010 A1 applies it; SPEC-0028 §4.4.7 migrates ALFRED (America/Chicago) and brapi approvedOn."
+    },
+    {
+      "date": "2026-12-07",
+      "by": "architect",
+      "text": "IBGE calendar API times are UTC (proven by the 2018-19 DST shift); rows with untrusted times (2017-18 placeholders, the 2019-21 server-DST error, before 09:00 local) are treated as date-only (SPEC-0028 §4.5.3)."
+    },
+    {
+      "date": "2026-12-07",
+      "by": "architect",
+      "text": "PR #8 (PersonalBB audit P-01/P-03/P-04: brapi rawRate, B3 year-end session, COTAHIST opt-in) merged after an Opus APPROVE and an integrated TL gate."
+    },
+    {
+      "date": "2026-12-07",
+      "by": "architect",
+      "text": "Fincept clean-room inventory committed (c05e38b); SPEC-0033..0036 are drafted by untainted agents from it; the audit thread is the tainted reader and never drafts or implements those topics."
     }
   ],
   "open_risks": [
