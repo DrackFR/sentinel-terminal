@@ -390,14 +390,14 @@
     {
       "id": "SPEC-0025",
       "wave": 5,
-      "status": "approved",
+      "status": "planned",
       "note": "Entity resolution 'Rosetta Stone' (OpenFIGI/GLEIF) — spec approved after 2 review rounds + Architect fixes (ca25ab6); implementation Wave 5",
       "pr": 6
     },
     {
       "id": "SPEC-0026",
       "wave": 5,
-      "status": "approved",
+      "status": "planned",
       "note": "Composition host runtime (closes G1) — spec approved after 2 review rounds + Architect fixes (ca25ab6); implementation Wave 5",
       "pr": 6
     }
