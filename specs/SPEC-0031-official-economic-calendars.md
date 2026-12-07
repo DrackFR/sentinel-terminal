@@ -2,10 +2,10 @@
 
 - **Spec ID:** `SPEC-0031`
 - **Status:** `Draft`
-- **Execution Wave:** `Wave 4 side lane (providers) — branched from main only after SPEC-0004 is merged; path-disjoint from SPEC-0021 (ECAL panel), SPEC-0028 (BCB/IBGE parsers) and the BR rates Spec`
+- **Execution Wave:** `Wave 4 side lane (providers) — branched from main after SPEC-0028 M2 lands; path-disjoint from SPEC-0021 (ECAL panel), SPEC-0028 (BCB/IBGE parsers) and the BR rates Spec`
 - **Model Routing (Implementer):** `Claude Opus 5.5 (high effort)` *(alternate: `Antigravity Gemini 4 Neon`)*
-- **Model Routing (Reviewer):** `Antigravity Gemini 4 Neon (clean context, PR diff)` *(alternate: `Claude Opus 5.5 (high effort)`, clean context, never the implementing session)*. Codex is not used (quota).
-- **Depends On:** `SPEC-0002` *(frozen `ProviderId`, `SeriesId`, `VintageId`, `MacroObservation`, `FreshnessBadge`, `CoreError`, jiff time types)*, `SPEC-0004` *(`HttpGateway`, `GatewayRequest`, `RateLimiter`, crate-local `SecretString`, `official::clock::Clock`, `ScriptedTransport`; its A3 first-capture rule)*. **Soft / contract-only:** `SPEC-0028` *(BCB/IBGE observation parsers — consumed only through the frozen core `MacroObservation` type; see PF-1)*, `SPEC-0021` *(future ECAL consumer of the §4.6 Arrow contract; nothing in SPEC-0021 is implemented here)*.
+- **Model Routing (Reviewer):** `Antigravity Gemini 4 Neon (clean context, PR diff)` *(alternate: `Claude Opus 5.5 (high effort)`, clean context, never the implementing session)*.
+- **Depends On:** `SPEC-0002` *(frozen `ProviderId`, `SeriesId`, `VintageId`, `MacroObservation`, `FreshnessBadge`, `CoreError`, jiff time types)*, `SPEC-0004` *(`HttpGateway`, `GatewayRequest`, `RateLimiter`, crate-local `SecretString`, `official::clock::Clock`, `ScriptedTransport`; its A3 first-capture rule)*, and `SPEC-0028` **M2** *(read-only §4.5.3 `IbgeRelease` and `IBGE_RELEASE_PRODUCTS`; read-only `sentinel_core::calendar`; PF-1)*. **Soft / contract-only:** `SPEC-0021` *(future ECAL consumer of the §4.6 Arrow contract; nothing in SPEC-0021 is implemented here)*.
 - **Target Subsystem(s):** `crates/sentinel-core` *(new pure calendar module)*, `crates/sentinel-providers` *(new official calendar source adapters)*
 - **Branch / Worktree Convention:** `feat/spec-0031-official-economic-calendars`
 - **Architectural References:** `/AGENTS.md` (S1–S6, D1–D5), `crates/sentinel-core/AGENTS.md`, `crates/sentinel-providers/AGENTS.md`, `specs/SPEC-0004-providers-base-and-brapi.md` *(A3)*, `specs/SPEC-0006-datahub-and-arrow-ipc.md`, `specs/SPEC-0021-market-monitors-pack.md` *(`ECAL` is a linked neighbour, `cb.calendar` dataset)*, `docs/research/2026-12-07-personalbb-port-audit.md` *(P-40, P-05, P-16, §6, §7)*
@@ -14,7 +14,7 @@
 
 ## 1. Goal
 
-`ECAL` (registered as `Planned` in `sentinel_core::registry`) has no data source: `SPEC-0004` A3 explicitly deferred the IBGE release calendar, `SPEC-0021` only *links* to `ECAL`, and audit item P-40 requires that only official or BYOK-licensed calendars be used. This Spec delivers the **data layer only**: (a) a pure, bitemporal `sentinel_core::econ_calendar` model that keeps four time axes apart — `scheduled_for` (with explicit precision: UTC instant, zoned wall time with DST-checked offset, or date-only window), `published_at` (evidence that the release actually went out), `known_at` (when Sentinel learned the calendar fact) and `vintage_id` (an immutable version of the event); (b) deterministic rules for rescheduling, explicit cancellation, withdrawal, partial snapshots, revision markers and a **fail-closed surprise rule** that only fires with an authorized consensus captured strictly before release; (c) four offline-tested source adapters for verifiable official calendars (IBGE calendar API, BEA iCalendar feed, BLS iCalendar feed disabled by default, FRED per-release dates) plus a human-curated official-file loader (Copom, FOMC). When complete, synthetic fixtures prove every rule, zero network calls happen in tests, and the follow-up ECAL panel can consume a frozen Arrow contract without touching any parser.
+`ECAL` (registered as `Planned` in `sentinel_core::registry`) has no data source: `SPEC-0004` A3 explicitly deferred the IBGE release calendar, `SPEC-0021` only *links* to `ECAL`, and audit item P-40 requires that only official or BYOK-licensed calendars be used. This Spec delivers the **data layer only**: (a) a pure, bitemporal `sentinel_core::econ_calendar` model that keeps four time axes apart — `scheduled_for` (with explicit precision: UTC instant, zoned wall time with DST-checked offset, or date-only window), `publication_observed_by` (the first capture showing the release was already available), `known_at` (when Sentinel learned the calendar fact) and `vintage_id` (an immutable version of the event); (b) deterministic rules for rescheduling, explicit cancellation, withdrawal, partial snapshots, revision markers and a **fail-closed surprise rule** that only fires with an authorized consensus captured strictly before release; (c) an offline-tested mapper for SPEC-0028 M2's IBGE releases and three official schedule adapters (BEA iCalendar, BLS iCalendar disabled by default, FRED per-release dates) plus a human-curated official-file loader (Copom, FOMC). When complete, synthetic fixtures prove every rule, zero network calls happen in tests, and the follow-up ECAL panel can consume a frozen Arrow contract without touching any parser.
 
 ---
 
@@ -26,7 +26,7 @@ The implementing agent is authorized to create or modify **ONLY** the paths belo
 - `crates/sentinel-core/src/econ_calendar/**` *(new pure module: `mod.rs`, `schedule.rs`, `event.rs`, `snapshot.rs`, `pit.rs`, `revision.rs`, `surprise.rs`, `freshness.rs`, `arrow.rs`)*
 - `crates/sentinel-core/src/lib.rs` — **exactly one added line** `pub mod econ_calendar;` (no re-exports, no other hunk)
 - `crates/sentinel-core/tests/econ_calendar_*.rs`
-- `crates/sentinel-providers/src/official/econ_calendar/**` *(new: `mod.rs`, `source.rs`, `stamp.rs`, `ics.rs`, `ibge_calendar/{mod.rs,provider.toml}`, `bea_ics/{mod.rs,provider.toml}`, `bls_ics/{mod.rs,provider.toml}`, `fred_release_dates/{mod.rs,provider.toml}`, `curated/mod.rs`)*
+- `crates/sentinel-providers/src/official/econ_calendar/**` *(new: `mod.rs`, `source.rs`, `stamp.rs`, `ics.rs`, `ibge_calendar.rs` (pure SPEC-0028 mapper), `bea_ics/{mod.rs,provider.toml}`, `bls_ics/{mod.rs,provider.toml}`, `fred_release_dates/{mod.rs,provider.toml}`, `curated/mod.rs`)*
 - `crates/sentinel-providers/src/official/mod.rs` — **exactly one added line** `pub mod econ_calendar;`
 - `crates/sentinel-providers/tests/econ_calendar_*.rs`
 - `crates/sentinel-providers/tests/fixtures/econ_calendar/**` *(synthetic fixtures only, §4.8)*
@@ -34,7 +34,7 @@ The implementing agent is authorized to create or modify **ONLY** the paths belo
 - `crates/sentinel-providers/Cargo.toml` — **exactly one added `[[bench]]` stanza** (`name = "econ_calendar_bench"`, `harness = false`); zero dependency, feature or version edits
 
 ### Explicitly Reserved (owned by other Specs; DO NOT CREATE OR MODIFY)
-- `crates/sentinel-providers/src/official/bcb/**`, `crates/sentinel-providers/src/official/ibge/**` *(SPEC-0004 / SPEC-0028 parsers)*
+- `crates/sentinel-providers/src/official/bcb/**` *(SPEC-0004 / SPEC-0028 parsers)*
 - `crates/sentinel-providers/src/official/fred_alfred/**`, `crates/sentinel-providers/src/official/b3_cotahist/**` *(incl. `calendar.rs`: B3 sessions belong to the rates/calendar Specs)*
 - `crates/sentinel-providers/src/{http,rate_limit,registry}/**`, `crates/sentinel-providers/src/{lib.rs,manifest.rs,error.rs}`, `crates/sentinel-providers/build.rs`, `crates/sentinel-providers/tests/{wiring.rs,common/**}`
 - `crates/sentinel-core/src/{bitemporal.rs,provider.rs,datahub.rs,freshness.rs,registry.rs,commands.rs}`, `crates/sentinel-core/sentinel-cmd-macro/**` *(no new `DataHubTopic`, no `ProviderOutput` variant, no command-status promotion)*
@@ -44,6 +44,7 @@ The implementing agent is authorized to create or modify **ONLY** the paths belo
 - `crates/sentinel-core/src/lib.rs` and `crates/sentinel-providers/src/official/mod.rs`: one-line `pub mod` hunks that SPEC-0025/0026/0028 may also touch. On conflict, rebase and re-add the single line.
 
 ### Protected / Read-Only Paths
+- `crates/sentinel-providers/src/official/ibge/**` and `crates/sentinel-core/src/calendar/**` *(SPEC-0028 owns the IBGE parser and the ANBIMA/exchange-calendar contracts)*
 - `/AGENTS.md`, `/CLAUDE.md`, `crates/*/AGENTS.md`, `apps/*/AGENTS.md`
 - `Cargo.toml` (root), `Cargo.lock`, `deny.toml`, `rust-toolchain.toml`, `tools/**`, `.github/**`
 - `docs/**` (incl. `docs/architecture/**`, `docs/progress.*`, `docs/ledger.json`, `docs/history.jsonl`)
@@ -56,7 +57,7 @@ The implementing agent is authorized to create or modify **ONLY** the paths belo
 - **The ECAL panel / any UI** (SPEC-0021 follow-up or a dedicated ECAL widget Spec), the P-40 port of `ecocal-core.ts`, and any `#[sentinel_cmd]` status promotion of `ECAL`.
 - **DataHub topics, IPC commands, host wiring and persistence:** no new `DataHubTopic`, no `tauri-specta` command, no `sentinel-host` orchestration (SPEC-0026), no DuckDB/Parquet/SQLite tables (a later SPEC-0003 storage amendment). This Spec stops at pure types, pure functions, adapters and their offline tests.
 - **Consensus/forecast ingestion of any kind.** No consensus API is promised or implemented. No scraping of TradingView, ForexFactory, Investing.com, Yahoo or any other unofficial or paid calendar (audit P-65); no paid data collected for fixtures.
-- **BCB/IBGE observation parsers** (SGS, Olinda, SIDRA, Focus): owned by SPEC-0004/SPEC-0028. This Spec never parses an observation value; it consumes `MacroObservation` values built elsewhere.
+- **The IBGE calendar API and BCB/IBGE observation parsers** (SGS, Olinda, SIDRA, Focus): owned by SPEC-0004/SPEC-0028. This Spec never parses an observation value; it consumes `MacroObservation` and typed `IbgeRelease` values built elsewhere.
 - **Rates and market calendars:** ANBIMA business days (DU), B3 trading sessions, exchange trading hours, holiday tables, CDI/DI1 day counts (BR rates Spec; P-03).
 - **News and statement content:** press-release text, Copom/FOMC statements, minutes text, speeches (news-provider Spec; `SPEC-0021` `news.*`). Calendar rows carry schedule metadata only.
 - **Global (non-BR/US) calendars**, ECB/SDMX calendars, Census Bureau HTML calendar (§4.7.5), BCB "site" JSON endpoints.
@@ -70,8 +71,7 @@ The implementing agent is authorized to create or modify **ONLY** the paths belo
 
 | ID | Check | Owner | Outcome if it fails |
 |---|---|---|---|
-| **PF-1** | The Approved text of `SPEC-0028` does **not** claim a parser for the IBGE calendar endpoint `servicodados.ibge.gov.br/api/v3/calendario/`. (At base `55b48a0` no SPEC-0028 file exists in any branch; audit P-05 lists "calendário IBGE em UTC" among BCB/IBGE quirks.) | Architect | Amend this Spec before `Approved`: delete §4.7.1 and replace it with a mapping adapter `ibge_calendar::from_spec0028(rows)` that consumes SPEC-0028's output type; no second parser is allowed. |
-| **PF-2** | IBGE `data_divulgacao` time basis. Audit P-05 records it as **UTC**; the live payload sampled on 2026-12-07 shows `"23/03/2027 12:00:00"`, consistent with a 09:00 BRT release. The official docs page (`/api/docs/calendario?versao=3`) answered HTTP 403 to an automated probe, so the basis is **not confirmed from documentation**. | Human / Architect | The default stays `IbgeTimeBasis::Utc`; switching to `Zone("America/Sao_Paulo")` requires an amendment citing evidence. Both bases are tested (§7). |
+| **PF-1** | SPEC-0028 M2 is merged with the typed IBGE contract and the read-only core calendar contract. | Architect | Defer implementation until both contracts land. Request changes to the upstream contract via X-31-01. |
 | **PF-3** | Human license / terms review for each source (§4.7). No source is assumed redistributable: every new manifest ships `commercial_redistribution_allowed = false`. | Human | Manifests stay `false`; nothing is bundled. |
 | **PF-4** *(soft)* | BLS access policy for automated clients: `bls.ics` and `hlpical.htm` returned HTTP 403 to an automated probe on 2026-12-07. | Human | `bls_ics` ships `enabled_by_default = false`; it is never enabled by User-Agent spoofing or by bypassing a block. |
 | **PF-5** *(soft)* | Which FRED `release_id`s are relevant to ECAL. No release id is hard-coded by this Spec (SPEC-0021 §4.2 also says "verify the release id at implementation"). | Architect | The `fred_release_dates` allow-list ships empty and the adapter does nothing until it is configured. |
@@ -120,8 +120,8 @@ Invariants (checked by `ScheduledFor::validate()`):
 pub struct ReleaseEventKey {
     pub source_provider: ProviderId,
     pub source_event_id: String,   // 1..=128 bytes, no whitespace/control chars
-    pub strength: KeyStrength,     // SourceStable: IBGE `id`, iCalendar `UID`, curated `id`;
-                                   // Derived: FRED `"<release_id>:<YYYY-MM-DD>"`
+    pub strength: KeyStrength,     // SourceStable: iCalendar `UID`, curated `id`;
+                                   // Derived: FRED per-release date and IBGE product/reference/schedule
 }
 
 pub struct ReferencePeriod { pub start: jiff::civil::Date, pub end: jiff::civil::Date } // inclusive, start <= end
@@ -165,7 +165,7 @@ pub struct ReleaseEventVersion {          // immutable once built
 ```
 
 - **`known_at` is always the first-capture instant from an injectable `Clock`** (SPEC-0004 A3; audit P-16 `known_at_basis = fetch`). It is never the source's `DTSTAMP`, `retrieved_on`, `realtime_start` or the caller's `as_of`. As a result, a calendar queried `as_of` before its first capture is empty (accepted and documented, as in SPEC-0004 A3).
-- **`published_at` is not a stored calendar field.** No source in §4.7 states that a release actually happened: a past `scheduled_for` proves nothing (for example, the BLS October 2025 schedule page warned that, due to the lapse in government services, release dates were subject to change; known via search-result excerpt, see References). Publication evidence is derived in §4.5.
+- **`publication_observed_by` is derived outside the stored schedule row.** No source in §4.7 states that a release actually happened: a past `scheduled_for` proves nothing (for example, the BLS October 2025 schedule page warned that, due to the lapse in government services, release dates were subject to change; known via search-result excerpt, see References). Publication evidence is derived in §4.5.
 - `series_links` is filled only from a source-declared link or a caller-supplied mapping. No adapter invents a link between an IBGE product or FRED release and a SIDRA/SGS series.
 
 ### 4.4 Snapshots, partial coverage and versioning (`snapshot.rs`)
@@ -204,7 +204,7 @@ pub fn diff_snapshot(latest: &[&ReleaseEventVersion], snap: &CalendarSnapshot) -
 Rules (each one has a test in §7):
 1. **Run-length, no duplicate vintages (P-16):** an incoming event whose `content` equals the latest version's content produces no draft (`unchanged += 1`). Re-capturing an identical calendar creates **zero** new versions.
 2. **Stale sequence:** if both carry `source_sequence` and incoming `<` latest, the row is ignored (`ignored_stale_sequence += 1`).
-3. **Reschedule:** same `SourceStable` key and changed `scheduled_for` → draft with `status = Rescheduled { previous: <latest scheduled_for> }`, unless the incoming status is `Cancelled`. A **Derived** key never yields `Rescheduled`: a moved FRED date shows up as the old key `Withdrawn` (only under rule 5) plus a new key `Added`.
+3. **Reschedule:** same `SourceStable` key and changed `scheduled_for` → draft with `status = Rescheduled { previous: <latest scheduled_for> }`, unless the incoming status is `Cancelled`. A **Derived** key never yields `Rescheduled`: a moved FRED or IBGE date shows up as the old key `Withdrawn` (only under rule 5) plus a new key `Added`.
 4. **Cancellation** only from explicit evidence (`STATUS:CANCELLED`, curated `status = "cancelled"`).
 5. **Withdrawal** happens only when **all** of these hold: the effective completeness is `Complete`; the latest version is not already `Withdrawn` or `Cancelled`; its schedule window (`at`, or `[window_start, window_end)`) lies entirely inside `snap.meta.coverage`; and its key is absent from `snap.events`.
 6. **Partial snapshots** can add and change versions but **never withdraw**. A snapshot is downgraded to `Partial` by the adapter on any page error, page/byte/event cap, or rejected row, because a rejected row must not be read as an absence.
@@ -227,7 +227,7 @@ pub fn select_calendar_as_of<'a>(v: &'a [ReleaseEventVersion], q: &CalendarQuery
 #[non_exhaustive]
 pub enum PublicationEvidence {
     /// Earliest visible non-preliminary vintage of a linked series for the event's
-    /// reference period; `published_at <= observed_known_at` (upper bound, not exact).
+    /// reference period; the actual publication instant is at or before `observed_known_at`.
     FirstObservation { series_id: SeriesId, observed_known_at: jiff::Timestamp, vintage_id: VintageId },
 }
 #[non_exhaustive]
@@ -243,7 +243,7 @@ pub fn revision_marker(obs: &[MacroObservation], series: &SeriesId, observation_
 ```
 
 - `display_state` precedence: terminal statuses (`Cancelled`, `Withdrawn`) first, then `Released` (evidence exists **and** `observed_known_at <= as_of`), then `Tentative`/`Rescheduled`, then `Upcoming` (schedule start `> as_of`), otherwise `DueUnconfirmed`. A past date alone never yields `Released`.
-- `published_at` in every downstream surface is the evidence's `observed_known_at`, labelled as an upper bound. A `FirstObservation` with `observed_known_at` **before** the event's schedule start is ignored as evidence, because it would show an earlier vintage, not this release.
+- Downstream surfaces expose `publication_observed_by = observed_known_at` as an upper bound. A `FirstObservation` with `observed_known_at` **before** the event's schedule start is ignored as evidence, because it would show an earlier vintage, not this release.
 - `revision_marker` uses only vintages with `known_at <= as_of` for `(series, observation_date)`. It counts a revision only when `value.to_bits()` differs from the previous visible vintage's value, so an identical re-capture (SPEC-0004 stamps one per capture) is **not** a revision. Preliminary vintages (`is_preliminary`) before the first non-preliminary print are excluded. The input slice is never mutated (D3).
 
 ### 4.6 Surprise rule — authorized pre-release consensus only (`surprise.rs`)
@@ -268,24 +268,31 @@ pub struct ConsensusPolicy {                        // Default = deny everything
 }
 #[non_exhaustive]
 pub enum SurpriseUnavailable { NoConsensus, UnauthorizedConsensus, ConsensusNotPreRelease, ConsensusNotYetKnown,
-                               NotReleased, NoActual, SeriesMismatch, ReferencePeriodMismatch, UnitMismatch, NonFinite }
+                               PublicationTimeUnproven, NotReleased, NoActual, SeriesMismatch,
+                               ReferencePeriodMismatch, UnitMismatch, NonFinite }
+/// Evidence supplied by an authoritative source that states the actual publication instant.
+pub struct ExactPublicationEvidence {
+    pub event: ReleaseEventKey, pub series_id: SeriesId, pub observation_date: jiff::civil::Date,
+    pub actual_vintage: VintageId, pub published_at: jiff::Timestamp,
+    pub known_at: jiff::Timestamp, pub source_provider: ProviderId,
+}
 pub struct Surprise { pub actual: f64, pub consensus: f64, pub difference: f64, pub standardized: Option<f64>,
                       pub actual_vintage: VintageId, pub consensus_known_at: jiff::Timestamp,
                       pub authorization: ConsensusAuthorization }
 
 pub fn compute_surprise(ev: &ReleaseEventVersion, actual_unit: &UnitTag, obs: &[MacroObservation],
                         consensus: Option<&ConsensusRecord>, policy: &ConsensusPolicy,
-                        as_of: jiff::Timestamp) -> Result<Surprise, SurpriseUnavailable>;
+                        publication: Option<&ExactPublicationEvidence>, as_of: jiff::Timestamp) -> Result<Surprise, SurpriseUnavailable>;
 ```
 
 Every condition below must hold, otherwise the function returns the matching `SurpriseUnavailable`. It **never returns `0.0` for "unknown"**:
-1. `display_state(ev, obs, as_of)` is `Released(e)`, which gives `published_at = e.observed_known_at`.
-2. A consensus is present, its authorization is permitted by `policy`, and `consensus.event == ev.key`.
-3. `consensus.known_at < published_at` (strictly pre-release) and `consensus.known_at <= as_of`.
-4. `actual` is the **first non-preliminary print** visible `as_of` for `(consensus.series_id, consensus.observation_date)`, never a later revision. The series must be in `ev.content.series_links`, and `observation_date` must fall inside `reference_period` when one is set.
+1. `display_state(ev, obs, as_of)` is `Released`. A consensus is present, its authorization is permitted by `policy`, and `consensus.event == ev.key`.
+2. `actual` is the **first non-preliminary print** visible `as_of` for `(consensus.series_id, consensus.observation_date)`, never a later revision. The series must be in `ev.content.series_links`, and `observation_date` must fall inside `reference_period` when one is set.
+3. Exact publication evidence comes from an authoritative source and matches the event, series, observation date and actual vintage. Require `published_at <= actual.known_at` and `published_at <= publication.known_at <= as_of`. Absent, inconsistent or future-known evidence yields `PublicationTimeUnproven`. A schedule and a first-capture upper bound are insufficient.
+4. `consensus.known_at <= as_of` and `consensus.known_at < publication.published_at` (strictly pre-release). Reject equality or later.
 5. Units are equal. All values are finite. `standardized = difference / dispersion` only when `dispersion` is `Some(d)` with `d > 0` from the same record.
 
-This Spec ships **zero consensus sources**. `ConsensusRecord` values are built by tests (synthetic) and, later, by the specs that own user entry or BYOK vendors.
+This Spec ships schedule adapters. Tests use synthetic consensus and exact publication evidence. A future ingestion spec can supply both contracts, with authoritative provenance for the release time and original capture timestamps.
 
 ### 4.6.1 ECAL row freshness & Arrow contract (`freshness.rs`, `arrow.rs`)
 
@@ -317,12 +324,13 @@ pub fn stamp(diff: SnapshotDiff, meta: &CalendarSnapshotMeta) -> Result<Vec<Rele
 - `ics.rs` is a **minimal RFC 5545 subset**, std-only, with no new crate. It supports: CRLF/LF line unfolding; `BEGIN/END:VEVENT`; `UID`; `SUMMARY` (unescaping `\\ \, \; \n`); `SEQUENCE`; `STATUS`; and `DTSTART` in four forms: `...Z` and `;VALUE=DATE-TIME:...Z` (→ `UtcInstant`), `;TZID=<IANA>:...` (→ `ZonedWallTime`, Reject disambiguation), and `;VALUE=DATE:YYYYMMDD` (→ `DateOnly` in the source-declared zone). It rejects at row level: `RRULE`/`RDATE` (recurrences), floating times, unknown `TZID`, and duplicate `UID` with equal `SEQUENCE`. Any rejected row → `Partial(RejectedRows)`. A source-specific marker property `X-SENTINEL-SYNTHETIC` is accepted and ignored (fixtures only).
 - Strings are trimmed, control characters are rejected, and titles longer than 256 bytes are rejected (never truncated). Non-UTF-8 input is a `ProviderError` (malformed payload).
 
-#### 4.7.1 IBGE calendar API (`ibge_calendar/`, BR) — subject to PF-1/PF-2
+#### 4.7.1 IBGE releases from SPEC-0028 M2 (`ibge_calendar.rs`, BR)
 
-- **Endpoint (verified reachable 2026-12-07, HTTP 200, `application/json`):** `GET https://servicodados.ibge.gov.br/api/v3/calendario/` with `qtd` and `page`. The response envelope fields `count`, `page`, `totalPages`, `nextPage`, `previousPage`, `showingFrom`, `showingTo` and `items` were observed live (`qtd=100` → 25 pages). Docs page: `https://servicodados.ibge.gov.br/api/docs/calendario?versao=3` (exists, but returned **HTTP 403** to the automated probe; not read). Date-filter parameters (`de`, `ate`) are described inconsistently by third-party clients, so they are **not used**; the adapter pages through and filters on the client side.
-- Item fields used: `id` → `SourceStable` key; `titulo` → title; `data_divulgacao` (`DD/MM/YYYY HH:MM:SS`, basis per PF-2) → `UtcInstant` (UTC basis) or `ZonedWallTime` (zone basis); `tipo` → `IndicatorRelease` when it equals `"Divulgação de Indicadores"`, otherwise `Other`; `ano/mes_referencia_inicio|fim` → `ReferencePeriod` (first day of the start month to last day of the end month), or `None` when a field is absent or zero. Unknown fields are ignored.
-- `Complete` only when every page `1..=totalPages` was fetched within `MAX_PAGES`, with no rejected row, and with `Σ items == count`. Coverage = `[min schedule day start, max schedule day end)` of the returned items.
-- Manifest `provider.toml`: `id = "ibge_calendar"`, `region = "BR"`, `asset_classes = ["MAC"]`, `protocols = ["rest"]`, `pit_vintages = false`, `byok_required = false`, `commercial_redistribution_allowed = false` (PF-3), `contract_tests = ["tests/econ_calendar_ibge_contract.rs"]`, rate limit identical to the existing `ibge` manifest (`token_bucket`, 2 per 1 s, burst 2). No SLA is claimed.
+- `from_ibge_releases(rows: &[IbgeRelease], captured_at: Timestamp, window: CoverageWindow) -> Result<CalendarSnapshot, ProviderError>` maps typed inputs from SPEC-0028 section 4.5.3. The upstream adapter owns the request, pagination, UTC decoding, rate limit and `ibge` manifest. The mapper performs zero I/O.
+- Use `product` as title, `CalendarRegion::Br` and authority `IBGE`. Map `released_at` unchanged into `ScheduledFor::UtcInstant`. Its field name alone supplies no evidence of actual publication. Use `ReleaseKind::Other` while category metadata is unavailable. Use `IBGE_RELEASE_PRODUCTS` to identify documented products. Canonical `SeriesId` links require explicit mapping. `ref_start` participates in key derivation. Keep `reference_period = None` while its end is unknown.
+- Derive the key as `ibge:<first 32 hex of SHA-256>` over the length-prefixed UTF-8 product, signed big-endian reference year, month byte (zero when absent) and canonical UTC release timestamp (including fractional seconds if present). Equal key and content within a snapshot collapse. Changing the schedule yields a new Derived key.
+- The typed input does not attest coverage or absence. Mark every snapshot `Partial(SourceDeclaredPartial)`. Emit valid additions and preserve absent prior rows. Read the existing `sentinel_core::calendar` contract only for optional ANBIMA or exchange-session context when a caller names the applicable calendar. Economic release times never shift to a business day or session.
+- **X-31-01 (requested amendment to SPEC-0028):** expose the source-stable event ID, category, reference-period end, explicit status and coverage completeness when verified. If an upstream source distinguishes scheduled time from verified actual publication, expose the distinction with provenance. Until an approved amendment lands, use the conservative mapping above and leave SPEC-0028-owned paths untouched.
 
 #### 4.7.2 BEA release-schedule iCalendar (`bea_ics/`, US)
 
@@ -372,8 +380,8 @@ pub fn stamp(diff: SnapshotDiff, meta: &CalendarSnapshotMeta) -> Result<Vec<Rele
 ### 4.8 Fixtures & offline safety
 
 - Every file under `tests/fixtures/econ_calendar/` is **synthetic**. Fake titles ("Synthetic Indicator A"), ids ≥ `900000`, UIDs `*@example.invalid`, FRED `release_id` ≥ `9000`, and either a top-level `"_synthetic": true` (JSON), `X-SENTINEL-SYNTHETIC:TRUE` (ICS) or `# synthetic` (TOML). No byte is copied from a live response or from a paid source. A test asserts that every fixture file carries its marker.
-- Required synthetic scenarios: DST spring-forward and fall-back days (New York 2027-03-14 / 2027-11-07; historic São Paulo DST for the Zone-basis PF-2 test); a nonexistent local time; an ambiguous local time; IBGE UTC vs Zone basis; reschedule with `SEQUENCE` bump; stale `SEQUENCE`; `STATUS:CANCELLED`; disappearance inside vs outside coverage; a partial multi-page snapshot (page 3 fails); the mass-withdrawal guard; FRED derived-key move; a curated tentative event; a revision series with an identical re-capture; and surprise cases for each `SurpriseUnavailable` variant.
-- Contract-test files named in the manifests' `contract_tests` (each must exist): `tests/econ_calendar_ibge_contract.rs`, `tests/econ_calendar_bea_contract.rs`, `tests/econ_calendar_bls_contract.rs`, `tests/econ_calendar_fred_contract.rs`. Cross-cutting tests: `tests/econ_calendar_ics.rs`, `tests/econ_calendar_curated.rs`, `tests/econ_calendar_redaction.rs`, `tests/econ_calendar_fixtures.rs`. Core tests: `crates/sentinel-core/tests/econ_calendar_{schedule,snapshot,pit,revision,surprise,arrow}.rs`.
+- Required synthetic scenarios: DST spring-forward and fall-back days (New York 2027-03-14 / 2027-11-07; historic São Paulo DST for local wall time); a nonexistent local time; an ambiguous local time; typed IBGE rows with UTC timestamps and incomplete coverage; reschedule with `SEQUENCE` bump; stale `SEQUENCE`; `STATUS:CANCELLED`; disappearance inside vs outside coverage; a partial multi-page snapshot (page 3 fails); the mass-withdrawal guard; FRED derived-key move; a curated tentative event; a revision series with an identical re-capture; and surprise cases for each `SurpriseUnavailable` variant.
+- Contract-test files named in the manifests' `contract_tests` (each must exist): `tests/econ_calendar_bea_contract.rs`, `tests/econ_calendar_bls_contract.rs`, `tests/econ_calendar_fred_contract.rs`. Cross-cutting tests: `tests/econ_calendar_ibge_mapping.rs`, `tests/econ_calendar_ics.rs`, `tests/econ_calendar_curated.rs`, `tests/econ_calendar_redaction.rs`, `tests/econ_calendar_fixtures.rs`. Core tests: `crates/sentinel-core/tests/econ_calendar_{schedule,snapshot,pit,revision,surprise,arrow}.rs`.
 - All network I/O in tests uses SPEC-0004's `ScriptedTransport`. No test, benchmark or doctest opens a socket, and no live canary is added (audit P-08 canaries need their own clean-source decision).
 
 ### 4.9 Rule mapping
@@ -394,7 +402,7 @@ pub fn stamp(diff: SnapshotDiff, meta: &CalendarSnapshotMeta) -> Result<Vec<Rele
 
 Measured by `benches/econ_calendar_bench.rs` (criterion, synthetic inputs generated in-process):
 - `ics::parse` of a synthetic 2,000-event feed (≈ 0.5 MB): **< 10 ms** median.
-- IBGE page parse (`sonic-rs`, 100 items): **< 1 ms** median; 25 pages: **< 20 ms**.
+- Mapping 5,000 typed `IbgeRelease` rows: **< 20 ms** median, excluding SPEC-0028's fetch and decode.
 - `diff_snapshot` with 20,000 latest versions × 20,000 incoming events: **< 50 ms** median, `O(n log n)`.
 - `select_calendar_as_of` over 100,000 versions: **< 30 ms** median.
 - `to_record_batch` of 10,000 rows: **< 15 ms** median.
@@ -425,12 +433,12 @@ git diff --name-only main...HEAD
 
 ## 7. Binary Acceptance Criteria
 
-- [ ] PF-1 and PF-3 are recorded as resolved in the PR description before implementation starts. If PF-1 found an overlap, §4.7.1 was amended and no IBGE calendar parser exists in this diff.
+- [ ] PF-1 and PF-3 are recorded as resolved in the implementation PR before work starts. `git diff --name-only main...HEAD -- crates/sentinel-providers/src/official/ibge crates/sentinel-core/src/calendar` is empty.
 - [ ] `git diff --name-only main...HEAD` lists only §2 paths. `crates/sentinel-core/src/lib.rs` and `crates/sentinel-providers/src/official/mod.rs` each differ by exactly one added `pub mod econ_calendar;` line, and `crates/sentinel-providers/Cargo.toml` differs only by one `[[bench]]` stanza.
 - [ ] `cargo tree -p sentinel-core` and `cargo tree -p sentinel-providers` show no new crate compared with `main`.
 - [ ] `ScheduledFor::validate` tests: a `DateOnly` window of 23 h and of 25 h is accepted, 22 h and 26 h are rejected, and a `ZonedWallTime` whose `at` does not equal `local − offset` is rejected.
 - [ ] DST tests (providers): New York 08:30 maps to `12:30Z` on an EDT date and to `13:30Z` on an EST date; 02:30 on the spring-forward day and 01:30 on the fall-back day are rejected as rows and make the snapshot `Partial(RejectedRows)`.
-- [ ] IBGE `data_divulgacao` `"23/03/2027 12:00:00"` (synthetic row) yields `12:00Z` under `IbgeTimeBasis::Utc` and `15:00Z` under `Zone("America/Sao_Paulo")`.
+- [ ] A synthetic typed `IbgeRelease` with `released_at = 2027-03-23T12:00:00Z` retains that exact `UtcInstant`. A changed schedule yields a new Derived key. Missing rows in a Partial IBGE snapshot produce no withdrawal, and an unknown reference end leaves `reference_period` absent.
 - [ ] Run-length: diffing an identical snapshot twice yields zero drafts and `unchanged == n`.
 - [ ] Reschedule: a `SourceStable` key with a moved `DTSTART` and `SEQUENCE` 0→1 yields one `Rescheduled { previous }` draft; a lower `SEQUENCE` is ignored; a FRED derived key move yields `Added` plus (Complete snapshot) `Withdrawn`, and never `Rescheduled`.
 - [ ] Cancellation: `STATUS:CANCELLED` yields `Cancelled { IcsStatusCancelled }`; a plain disappearance never yields `Cancelled`.
@@ -440,7 +448,7 @@ git diff --name-only main...HEAD
 - [ ] PIT: with versions at `known_at` t1 (date D) and t2 (moved to D′), `select_calendar_as_of(as_of < t1)` is empty, `t1 ≤ as_of < t2` shows D, and `as_of ≥ t2` shows D′ with `previous = D`.
 - [ ] `display_state`: a past-dated event without evidence is `DueUnconfirmed`; with a linked first non-preliminary vintage visible `as_of` it is `Released`; that same vintage is not evidence when `as_of` precedes its `known_at`.
 - [ ] `revision_marker`: three vintages with values `[1.0, 1.0, 1.2]` yield `Revised { revisions: 1 }`; a preliminary vintage followed by a final one yields `FirstPrint`; `as_of` before the first print yields `NotReleased`.
-- [ ] Surprise: each `SurpriseUnavailable` variant has a test; `ConsensusPolicy::default()` makes every authorized-looking consensus `UnauthorizedConsensus`; a consensus with `known_at == published_at` is `ConsensusNotPreRelease`; the happy path uses the first print (not the revision) and computes `standardized` only with `dispersion > 0`.
+- [ ] Surprise: each `SurpriseUnavailable` variant has a test; `ConsensusPolicy::default()` makes every authorized-looking consensus `UnauthorizedConsensus`; a 13:02Z consensus for a 13:00Z release first captured at 13:05Z yields `PublicationTimeUnproven` without exact evidence and `ConsensusNotPreRelease` with it. Equality with exact `published_at` also yields `ConsensusNotPreRelease`. The happy path uses the first print (not the revision) and computes `standardized` only with `dispersion > 0`.
 - [ ] `calendar_freshness`: `None` → `Stale`, 6 days → `DelayedEod`, 8 days → `Stale`.
 - [ ] `to_record_batch` matches `econ_calendar_arrow_schema()` field-for-field in the §4.6.1 order.
 - [ ] Bounds: inputs over `MAX_RESPONSE_BYTES`, `MAX_EVENTS_PER_SNAPSHOT`, `MAX_ICS_UNFOLDED_LINE` and a title over 256 bytes each yield `Partial(<cap>)` or a row rejection, never a panic and never a `Complete` snapshot.
@@ -457,16 +465,15 @@ git diff --name-only main...HEAD
 
 ## Open Risks (Architect)
 
-- **R-1 (medium):** SPEC-0028 is referenced by the Architect handoff but absent at base `55b48a0`; PF-1 must be resolved before `Approved`.
-- **R-2 (medium):** IBGE `data_divulgacao` time basis comes from audit P-05 and live-sample consistency, not from documentation (PF-2).
-- **R-3 (medium):** No source states actual publication. `published_at` is an upper bound from first capture of a linked observation, so surprise and `Released` lag by the capture cadence.
+- **R-1 (medium):** SPEC-0028 M2 is a hard dependency. The typed IBGE output does not attest source identity or complete coverage (X-31-01).
+- **R-3 (medium):** Release visibility follows observation capture. These schedule sources do not supply exact publication evidence for surprise.
 - **R-4 (low):** FRED date-only rows use an `America/New_York` convention; a release published on a different local day would land in the wrong day window.
 - **R-5 (low):** The BEA/BLS feeds show cancellations as removal. Rule 5 plus the guard mitigates this, but an edge-of-coverage removal can't be classified.
 - **R-6 (low):** Copom/FOMC depend on user-curated files, so their quality depends on human review; committing real curated data needs PF-3.
 
 ## References (verified 2026-12-07 unless noted)
 
-- IBGE calendar API: `https://servicodados.ibge.gov.br/api/v3/calendario/` (HTTP 200); docs `https://servicodados.ibge.gov.br/api/docs/calendario?versao=3` (HTTP 403 to automated probe — not read).
+- IBGE schedule and UTC parsing contract: SPEC-0028 section 4.5.3. That spec owns the official source reference.
 - BEA: `https://www.bea.gov/news/schedule` and `https://www.bea.gov/news/schedule/ics/online-calendar-subscription.ics` (HTTP 200).
 - BLS: `https://www.bls.gov/schedule/news_release/bls.ics` and `https://www.bls.gov/help/hlpical.htm` (both HTTP 403 to automated probe; content known only via search-result excerpts — **unverified**).
 - FRED: `https://fred.stlouisfed.org/docs/api/fred/release_dates.html`, `https://fred.stlouisfed.org/docs/api/fred/releases_dates.html`, `https://fred.stlouisfed.org/docs/api/terms_of_use.html` (HTTP 200).
