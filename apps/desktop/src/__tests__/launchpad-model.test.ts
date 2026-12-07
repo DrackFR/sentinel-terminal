@@ -121,7 +121,7 @@ describe("geometry.ts (A1 vectors)", () => {
   it("repairRects: repaired indexes and fresh fallback objects", () => {
     const shared = R(4, 4, 632, 488);
     const seen: number[] = [];
-    const out = repairRects([R(1, 1, -1, -1), R(100, 100, 640, 480), { x: "0" }], (i, accepted) => {
+    const out = repairRects([R(1, 1, -1, -1), R(100, 100, 640, 480), { x: "0" }], (_i, accepted) => {
       seen.push(accepted.length);
       return shared;
     });
