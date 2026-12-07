@@ -24,19 +24,23 @@ The implementing agent is authorized to create or modify **ONLY** the paths list
 
 ### Authorized Paths (Closed List)
 - `crates/sentinel-core/Cargo.toml`
-- `crates/sentinel-core/sentinel-cmd-macro/**` *(nested proc-macro crate with its own explicit `[workspace]` table so root `Cargo.toml` is not modified)*
+- `crates/sentinel-core/sentinel-cmd-macro/**` *(nested proc-macro crate; becomes an implicit workspace member through `sentinel-core`'s path dependency, so root `Cargo.toml` is not modified. It MUST NOT declare its own `[workspace]` table — see Amendment A1)*
+- `tools/check_deps.py` *(Amendment A1 — ONLY to register `sentinel-cmd-macro` in the closed S1 map with zero allowed internal deps and the same forbidden external set as `sentinel-core`, plus a matching `--self-test` case)*
+- `Cargo.lock` *(Amendment A1 — required: CI runs `--locked`; Wave 1 is single-spec, so there is no lockfile contention)*
 - `crates/sentinel-core/src/**`
 - `crates/sentinel-core/tests/**`
 - `crates/sentinel-core/benches/**`
 
 ### Protected / Read-Only Paths
 - `/AGENTS.md`, `/CLAUDE.md`, `crates/sentinel-core/AGENTS.md`, `crates/*/AGENTS.md`, `apps/desktop/AGENTS.md`
-- `Cargo.toml`, `Cargo.lock`, `deny.toml`, `rust-toolchain.toml`
-- `crates/sentinel-storage/**`, `crates/sentinel-providers/**`, `crates/sentinel-bquant/**`, `apps/desktop/**`, `tools/**`
+- `Cargo.toml`, `deny.toml`, `rust-toolchain.toml`
+- `crates/sentinel-storage/**`, `crates/sentinel-providers/**`, `crates/sentinel-bquant/**`, `apps/desktop/**`, `tools/**` (except `tools/check_deps.py` as scoped above)
 - `docs/architecture/**`, `docs/progress.json`, `docs/history.jsonl`, `docs/progress.html`
 - `specs/**`, `.sentinel/**`
 
-> **Worktree Lockfile & Dashboard Hygiene:** Do NOT commit mutations to `Cargo.lock` or `docs/progress.*` from this branch; run verification commands locally, record literal outputs in `.sentinel/handoff.json`, and revert any generated untracked/modified protected files before finalizing the diff.
+> **Amendment A1 (2026-12-07, Architect):** the original text required a nested `[workspace]` table and forbade committing `Cargo.lock`. Both are unworkable. Cargo rejects a nested `[workspace]` root reached through a path dependency (`error: multiple workspace roots found in the same workspace`, reproduced with cargo 1.99.0). The implicit member that results otherwise is rejected by `tools/check_deps.py`'s closed map. CI runs `cargo check --locked`, so an unsynchronized lockfile fails on `main`. The amendment therefore authorizes the two minimal edits listed above.
+>
+> **Worktree Lockfile & Dashboard Hygiene:** Commit `Cargo.lock` changes required by this Spec's dependencies (nothing else). Do NOT commit mutations to `docs/progress.*` from this branch; run verification commands locally, record literal outputs in `.sentinel/handoff.json`, and revert any generated untracked/modified protected files before finalizing the diff.
 
 ---
 
@@ -220,7 +224,8 @@ cargo bench -p sentinel-core --no-run
 cargo deny check
 python3 tools/check_deps.py
 python3 tools/sentinel_progress.py --local
-git checkout -- docs/progress.json docs/history.jsonl docs/progress.html Cargo.lock 2>/dev/null || true
+python3 tools/check_deps.py --self-test
+git checkout -- docs/progress.json docs/history.jsonl docs/progress.html 2>/dev/null || true
 ```
 
 ---
