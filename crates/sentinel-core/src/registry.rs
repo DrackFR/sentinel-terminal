@@ -2,11 +2,22 @@
 //!
 //! Every canonical command is registered **exactly once** through the validated
 //! `#[sentinel_cmd]` attribute, which `tools/sentinel_progress.py` scans statically to
-//! derive the implementation status shown on the progress dashboard. Registrations
-//! start as `Planned`. Promoting a command means changing its `status` both here and
-//! in the matching `entry()` of [`crate::commands::CANONICAL_COMMANDS`] (which
-//! hard-codes `Planned`); the `registry_has_82_unique_codes_matching_the_catalog` test
-//! enforces that the two agree. Do not register a command anywhere else.
+//! derive the implementation status shown on the progress dashboard. Do not register a
+//! command anywhere else.
+//!
+//! # Command status
+//!
+//! [`crate::commands::CANONICAL_COMMANDS`] takes every status from the single
+//! Architect-owned table [`crate::command_status::PROMOTIONS`] (`Planned` when absent).
+//! The `status = "..."` literals below stay because the progress dashboard scans them;
+//! the `registry_has_82_unique_codes_matching_the_catalog` test turns any drift between
+//! the two into a test failure.
+//!
+//! **Promotion procedure (Architect only):** one commit that changes exactly two coupled
+//! lines, the command's `PROMOTIONS` row in `command_status.rs` (kept sorted by code) and
+//! the matching `status` literal here. Implementers never promote commands. Once the
+//! dashboard reads `command_status.rs`, a later amendment may drop the attribute's
+//! `status` and make promotion a one-line change.
 //!
 //! The marker types expose `SENTINEL_CMD_CODE`, `SENTINEL_CMD_DOMAIN` and
 //! `SENTINEL_CMD_STATUS`, which [`REGISTERED`] collects so tests can prove the

@@ -40,6 +40,7 @@
 //! ```
 
 pub mod bitemporal;
+pub mod command_status;
 pub mod commands;
 pub mod corporate_actions;
 pub mod datahub;

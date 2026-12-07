@@ -1,7 +1,8 @@
 //! Static descriptor catalog of the 82 canonical Sentinel terminal commands.
 //!
-//! The catalog spans 7 domains (`12 + 18 + 10 + 14 + 10 + 10 + 8 = 82`) and every
-//! entry starts in [`CommandStatus::Planned`] (`SPEC-0001`). The same catalog is
+//! The catalog spans 7 domains (`12 + 18 + 10 + 14 + 10 + 10 + 8 = 82`). Every entry
+//! takes its status from the Architect-owned table [`crate::command_status`]
+//! (`Planned` unless promoted there). The same catalog is
 //! mirrored by `tools/sentinel_progress.py`, which reconciles it against
 //! `sentinel_cmd` registry annotations found in the source tree.
 
@@ -131,7 +132,7 @@ const fn entry(
         domain,
         scope,
         asset_classes,
-        status: CommandStatus::Planned,
+        status: crate::command_status::status_of(code),
     }
 }
 
@@ -319,11 +320,16 @@ pub enum ParsedCommand {
         exchange: Option<String>,
         asset_class: Option<AssetClass>,
         command: &'static CommandDescriptor,
+        /// The command token exactly as typed, ASCII upper-cased, alias preserved
+        /// (TS parity: `invokedCode`). `AAPL OWN` → `command.code == "HDS"`, `"OWN"` here.
+        invoked_code: String,
         modifier: Option<String>,
     },
     /// Global no-ticker command with an optional modifier.
     Global {
         command: &'static CommandDescriptor,
+        /// The command token exactly as typed, ASCII upper-cased, alias preserved.
+        invoked_code: String,
         modifier: Option<String>,
     },
     /// SQuant `.CMD` widget command (name upper-cased, arguments verbatim).
@@ -405,6 +411,7 @@ pub fn parse_command_input(input: &str) -> Result<ParsedCommand, CoreError> {
             CommandScope::Global | CommandScope::Either => {
                 return Ok(ParsedCommand::Global {
                     command,
+                    invoked_code: first.to_ascii_uppercase(),
                     modifier: modifier_after(tokens, 0)?,
                 });
             }
@@ -455,6 +462,7 @@ pub fn parse_command_input(input: &str) -> Result<ParsedCommand, CoreError> {
                 exchange,
                 asset_class,
                 command,
+                invoked_code: tok.to_ascii_uppercase(),
                 modifier: modifier_after(tokens, i)?,
             });
         }
@@ -529,7 +537,16 @@ mod tests {
     }
 
     #[test]
-    fn every_command_starts_planned() {
+    fn every_command_status_comes_from_the_table() {
+        for cmd in &CANONICAL_COMMANDS {
+            assert_eq!(
+                cmd.status,
+                crate::command_status::status_of(cmd.code),
+                "{}",
+                cmd.code
+            );
+        }
+        assert!(crate::command_status::PROMOTIONS.is_empty());
         assert!(CANONICAL_COMMANDS
             .iter()
             .all(|cmd| cmd.status == CommandStatus::Planned));
@@ -560,6 +577,8 @@ mod tests {
         assert_eq!(CommandStatus::Planned.as_str(), "Planned");
         assert_eq!(CommandStatus::BlockedByKey.as_str(), "BlockedByKey");
         assert_eq!(Domain::DerivativesFxCryptoPerps.name(), "Derivatives, FX & Crypto/Perps");
+        assert_eq!(Domain::SQuantAiCockpit.name(), "SQuant & AI Cockpit");
+        assert_eq!(Domain::SQuantAiCockpit.ident(), "SQuantAiCockpit");
     }
 
     fn sec(
@@ -578,6 +597,7 @@ mod tests {
                 asset_class,
                 command,
                 modifier,
+                ..
             }) => (symbol, exchange, asset_class, command.code, modifier),
             other => panic!("{input:?} -> {other:?}"),
         }
@@ -585,7 +605,9 @@ mod tests {
 
     fn global(input: &str) -> (&'static str, Option<String>) {
         match parse_command_input(input) {
-            Ok(ParsedCommand::Global { command, modifier }) => (command.code, modifier),
+            Ok(ParsedCommand::Global {
+                command, modifier, ..
+            }) => (command.code, modifier),
             other => panic!("{input:?} -> {other:?}"),
         }
     }
@@ -655,6 +677,55 @@ mod tests {
         }
         assert_eq!(global("ECO"), ("MECO", None));
         assert_eq!(global("MOST us"), ("MOST", Some("US".into())));
+    }
+
+    #[test]
+    fn invoked_code_preserves_the_typed_alias() {
+        match parse_command_input("AAPL OWN") {
+            Ok(ParsedCommand::Security {
+                command,
+                invoked_code,
+                ..
+            }) => {
+                assert_eq!(command.code, "HDS");
+                assert_eq!(invoked_code, "OWN");
+            }
+            other => panic!("{other:?}"),
+        }
+        match parse_command_input("most") {
+            Ok(ParsedCommand::Global {
+                command,
+                invoked_code,
+                ..
+            }) => {
+                assert_eq!(command.code, "MOST");
+                assert_eq!(invoked_code, "MOST");
+            }
+            other => panic!("{other:?}"),
+        }
+        match parse_command_input("eco us") {
+            Ok(ParsedCommand::Global {
+                command,
+                invoked_code,
+                modifier,
+            }) => {
+                assert_eq!(command.code, "MECO");
+                assert_eq!(invoked_code, "ECO");
+                assert_eq!(modifier.as_deref(), Some("US"));
+            }
+            other => panic!("{other:?}"),
+        }
+        match parse_command_input("nvda gip5 5y") {
+            Ok(ParsedCommand::Security {
+                command,
+                invoked_code,
+                ..
+            }) => {
+                assert_eq!(command.code, "GIP");
+                assert_eq!(invoked_code, "GIP5");
+            }
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]
