@@ -68,7 +68,15 @@ fn only_the_core_workspace_edge_exists() {
         .filter(|l| !l.trim_start().starts_with('#'))
         .collect::<Vec<_>>()
         .join(" ");
-    for banned in ["sentinel-storage", "sentinel-bquant", "tauri", "chrono"] {
+    for banned in [
+        "sentinel-storage",
+        "sentinel-squant",
+        "sentinel-mcp",
+        "sentinel-extract",
+        "sentinel-llm",
+        "tauri",
+        "chrono",
+    ] {
         assert!(!toml.contains(banned), "Cargo.toml must not mention `{banned}`");
     }
 }

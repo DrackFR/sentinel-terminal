@@ -4,7 +4,7 @@ members = [
     "crates/sentinel-core",
     "crates/sentinel-storage",
     "crates/sentinel-providers",
-    "crates/sentinel-bquant",
+    "crates/sentinel-squant",
     "apps/desktop/src-tauri",
 ]
 
@@ -19,7 +19,7 @@ publish = false
 # Internal crates (Rule S1 edges are declared per member and audited by `tools/check_deps.py`).
 sentinel-core = { path = "crates/sentinel-core" }
 sentinel-storage = { path = "crates/sentinel-storage" }
-sentinel-bquant = { path = "crates/sentinel-bquant" }
+sentinel-squant = { path = "crates/sentinel-squant" }
 
 # External crates.
 serde = { version = "1", features = ["derive"] }

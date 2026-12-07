@@ -6,7 +6,7 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
-# Rule S1: depends ONLY on `sentinel-core`; never on providers, bquant, tauri or HTTP clients.
+# Rule S1: depends ONLY on `sentinel-core`; never on providers, squant, llm, extract, mcp, tauri or HTTP clients.
 [dependencies]
 aes = { version = "0.8.4", features = ["zeroize"] }
 aes-gcm = { version = "0.10.3", default-features = false, features = ["aes", "alloc", "zeroize"] }
