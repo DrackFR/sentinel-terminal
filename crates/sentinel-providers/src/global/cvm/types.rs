@@ -193,9 +193,43 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     hex_encode(&sha256_bytes(bytes))
 }
 
-/// Formats a CVM `VERSAO` integer into a canonical [`VintageId`] (e.g. `1` -> `v1`).
+/// Formats a CVM filing's `(DT_REFER, VERSAO)` into a unique canonical [`VintageId`]
+/// (e.g. `2024-03-31.v1`).
+///
+/// Including `DT_REFER` ensures comparative (`PENÚLTIMO`) rows reported for the same
+/// `DT_FIM_EXERC` across successive quarterly/annual filings never collide on `v1` (Rule D3).
+pub fn vintage_id_from_filing(
+    reference_date: Date,
+    version: u32,
+) -> Result<VintageId, ProviderError> {
+    Ok(VintageId::new(format!("{reference_date}.v{version}"))?)
+}
+
+/// Formats a standalone CVM `VERSAO` integer into `v{version}`.
+///
+/// Prefer [`vintage_id_from_filing`] for bitemporal storage rows so comparative
+/// (`PENÚLTIMO`) disclosures from different `DT_REFER` filings keep distinct `vintage_id`s.
 pub fn vintage_id_from_version(version: u32) -> Result<VintageId, ProviderError> {
     Ok(VintageId::new(format!("v{version}"))?)
+}
+
+/// Compares two CVM [`VintageId`]s (`<DT_REFER>.v<VERSAO>` or `v<VERSAO>`) by filing
+/// reference date first and numeric `VERSAO` second, so `v10` sorts after `v2`.
+#[must_use]
+pub fn compare_cvm_vintage_ids(a: &VintageId, b: &VintageId) -> std::cmp::Ordering {
+    fn split_key(s: &str) -> Option<(&str, u32)> {
+        if let Some((prefix, ver)) = s.rsplit_once(".v") {
+            return ver.parse::<u32>().ok().map(|n| (prefix, n));
+        }
+        if let Some(ver) = s.strip_prefix('v') {
+            return ver.parse::<u32>().ok().map(|n| ("", n));
+        }
+        None
+    }
+    match (split_key(a.as_str()), split_key(b.as_str())) {
+        (Some((pa, va)), Some((pb, vb))) => pa.cmp(pb).then_with(|| va.cmp(&vb)),
+        _ => a.as_str().cmp(b.as_str()),
+    }
 }
 
 /// Zero-allocation borrowed view of one DFP/ITR accounting statement row emitted while streaming.
@@ -257,7 +291,7 @@ impl CvmStatementRowRef<'_> {
             known_at: self.known_at,
             delivery_date: self.delivery_date,
             version: self.version,
-            vintage_id: vintage_id_from_version(self.version)?,
+            vintage_id: vintage_id_from_filing(self.reference_date, self.version)?,
             statement_group: self.statement_group.to_owned(),
             currency: self.currency.to_owned(),
             currency_scale: self.currency_scale,
@@ -296,7 +330,7 @@ pub struct CvmStatementRow {
     pub delivery_date: Option<Date>,
     /// Filing revision number (`VERSAO`).
     pub version: u32,
-    /// Canonical vintage identifier (`v1`, `v2`, ...).
+    /// Canonical vintage identifier (`<DT_REFER>.v<VERSAO>`, e.g. `2024-12-31.v1`).
     pub vintage_id: VintageId,
     /// Statement group (`GRUPO_DFP`).
     pub statement_group: String,
@@ -374,7 +408,7 @@ impl CvmIpeDocumentRef<'_> {
             known_at: self.known_at,
             delivery_date: self.delivery_date,
             version: self.version,
-            vintage_id: vintage_id_from_version(self.version)?,
+            vintage_id: vintage_id_from_filing(self.observation_date, self.version)?,
             category: self.category.to_owned(),
             doc_type: self.doc_type.to_owned(),
             species: self.species.to_owned(),
@@ -404,7 +438,7 @@ pub struct CvmIpeDocument {
     pub delivery_date: Date,
     /// Filing revision number (`VERSAO`).
     pub version: u32,
-    /// Canonical vintage identifier (`v1`, `v2`, ...).
+    /// Canonical vintage identifier (`<DT_REFER>.v<VERSAO>`, e.g. `2024-12-31.v1`).
     pub vintage_id: VintageId,
     /// Document category (`CATEGORIA`).
     pub category: String,
@@ -468,7 +502,7 @@ impl CvmFilingMetaRef<'_> {
             observation_date: self.observation_date,
             known_at: self.known_at,
             version: self.version,
-            vintage_id: vintage_id_from_version(self.version)?,
+            vintage_id: vintage_id_from_filing(self.observation_date, self.version)?,
             category: self.category.to_owned(),
             doc_id: self.doc_id.to_owned(),
             link_doc: self.link_doc.to_owned(),
@@ -494,7 +528,7 @@ pub struct CvmFilingMeta {
     pub known_at: Timestamp,
     /// Filing revision number (`VERSAO`).
     pub version: u32,
-    /// Canonical vintage identifier (`v1`, `v2`, ...).
+    /// Canonical vintage identifier (`<DT_REFER>.v<VERSAO>`, e.g. `2024-12-31.v1`).
     pub vintage_id: VintageId,
     /// Document category (`CATEG_DOC`).
     pub category: String,

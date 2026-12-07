@@ -5,7 +5,7 @@
 //! |---|---|
 //! | `accessionNumber` | `accession_number` (and the archive folder, dashes removed) |
 //! | `acceptanceDateTime` | `accepted_at`: wall-clock `America/New_York` (EDGAR appends `.000Z` to ET) converted to UTC |
-//! | `filingDate` + `accepted_at` | `known_at = max(midnight_utc(filingDate), accepted_at)` |
+//! | `filingDate` + `accepted_at` | `known_at = max(midnight_utc(filingDate), accepted_at)` when valid; start of `filingDate + 1` in `America/New_York` when absent or unparseable (Rule D3) |
 //! | `reportDate` | `observation_date` (`None` when blank) |
 //! | `primaryDocument` | `filing_url` = `<archives>/<cik>/<accn>/<doc>` |
 //!
@@ -13,6 +13,7 @@
 //! (Rule D3: no intraday look-ahead).
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 
 use jiff::civil::{Date, DateTime};
 use jiff::tz::TimeZone;
@@ -23,6 +24,7 @@ use sha2::{Digest, Sha256};
 
 use super::{ymd, PROVIDER};
 use crate::error::ProviderError;
+use crate::global::time::{date_known_at_in_tz, new_york_tz};
 use crate::official::common::date_to_timestamp;
 
 /// Item code of "Results of Operations and Financial Condition" (earnings) on Form 8-K.
@@ -39,7 +41,9 @@ pub struct SecFilingRecord {
     pub form: String,
     /// EDGAR filing date.
     pub filing_date: Date,
-    /// Knowledge timestamp: midnight UTC of `filing_date`.
+    /// Knowledge timestamp: `max(midnight_utc(filing_date), accepted_at)` when
+    /// `acceptanceDateTime` is valid; start of `filing_date + 1` in `America/New_York`
+    /// when absent or unparseable (Rule D3).
     pub known_at: Timestamp,
     /// Period of report (`reportDate`), if any.
     pub observation_date: Option<Date>,
@@ -97,6 +101,9 @@ pub struct SecSubmissions {
     pub filings: Vec<SecFilingRecord>,
     /// Older pages whose first filing is not after the cutoff.
     pub history_files: Vec<SecSubmissionsFile>,
+    /// Count of filings in this payload whose non-empty `acceptanceDateTime` could not
+    /// be parsed and fell back to start of `filingDate + 1` in `America/New_York`.
+    pub malformed_acceptance_count: u64,
     /// SHA-256 of the raw payload bytes (Rule D5 provenance).
     pub payload_sha256: [u8; 32],
 }
@@ -105,6 +112,15 @@ impl SecSubmissions {
     /// Earnings-release 8-K candidates (Item 2.02).
     pub fn earnings_8ks(&self) -> impl Iterator<Item = &SecFilingRecord> {
         self.filings.iter().filter(|f| f.is_earnings_8k())
+    }
+
+    /// Map of `accession_number -> known_at` for joining with CompanyFacts (Rule D3).
+    #[must_use]
+    pub fn acceptance_map(&self) -> HashMap<String, Timestamp> {
+        self.filings
+            .iter()
+            .map(|f| (f.accession_number.clone(), f.known_at))
+            .collect()
     }
 }
 
@@ -283,7 +299,7 @@ fn json_error(what: &str, e: &sonic_rs::Error) -> ProviderError {
 /// where the wall-clock portion is `America/New_York` (Eastern Time) copied from the
 /// filing header's `ACCEPTANCE-DATETIME` with a trailing `Z` appended. Stripping the
 /// trailing `Z` and interpreting the civil wall-clock in `America/New_York` (taking the
-/// conservative `.latest()` instant on DST fall-back) prevents a 4–5 hour intraday
+/// conservative `.later()` instant on DST fall-back) prevents a 4–5 hour intraday
 /// look-ahead bias. Explicit numeric offsets (e.g. `-04:00`) are parsed directly.
 fn parse_edgar_acceptance_datetime(raw: &str, ny_tz: &TimeZone) -> Option<Timestamp> {
     let trimmed = raw.trim();
@@ -314,7 +330,7 @@ fn rows(
     cik: &SecCik,
     as_of: Timestamp,
     archives: &str,
-) -> Result<Vec<SecFilingRecord>, ProviderError> {
+) -> Result<(Vec<SecFilingRecord>, u64), ProviderError> {
     let n = cols.accession_number.len();
     let required = [
         cols.filing_date.len(),
@@ -340,28 +356,37 @@ fn rows(
         ));
     }
     let col = |v: &[Cow<'_, str>], i: usize| v.get(i).map_or("", |s| s.as_ref()).to_owned();
-    let ny_tz = TimeZone::get("America/New_York").map_err(|e| {
-        ProviderError::Unsupported(format!("America/New_York timezone unavailable: {e}"))
-    })?;
+    let ny_tz = new_york_tz()?;
     let mut out = Vec::with_capacity(n);
+    let mut malformed_acceptance_count = 0_u64;
     for i in 0..n {
         let filing_date = ymd(cols.filing_date[i].trim())?;
-        let accepted_at = cols
+        let accession_number = cols.accession_number[i].trim().to_owned();
+        let raw_acc = cols
             .acceptance_date_time
             .get(i)
-            .and_then(|s| parse_edgar_acceptance_datetime(s, &ny_tz));
-        // Rule D3 (no intraday look-ahead): `known_at` is at least the true UTC acceptance
-        // instant (interpreted in America/New_York) and never earlier than midnight UTC of
-        // `filingDate`.
-        let filing_midnight = date_to_timestamp(filing_date)?;
-        let known_at = match accepted_at {
-            Some(acc) => filing_midnight.max(acc),
-            None => filing_midnight,
+            .map_or("", |s| s.trim());
+        // Rule D3 (no intraday look-ahead): when `acceptanceDateTime` is valid, `known_at`
+        // is `max(midnight_utc(filingDate), accepted_at)`. When absent or unparseable,
+        // `known_at` falls back conservatively to the start of `filingDate + 1` in
+        // `America/New_York`, never midnight UTC of `filingDate`.
+        let (accepted_at, known_at) = if raw_acc.is_empty() {
+            (None, date_known_at_in_tz(filing_date, ny_tz)?)
+        } else if let Some(acc) = parse_edgar_acceptance_datetime(raw_acc, ny_tz) {
+            let filing_midnight = date_to_timestamp(filing_date)?;
+            (Some(acc), filing_midnight.max(acc))
+        } else {
+            malformed_acceptance_count += 1;
+            tracing::warn!(
+                provider = PROVIDER,
+                accn = %accession_number,
+                "unparseable acceptanceDateTime; falling back to start of next America/New_York day"
+            );
+            (None, date_known_at_in_tz(filing_date, ny_tz)?)
         };
         if known_at > as_of {
             continue;
         }
-        let accession_number = cols.accession_number[i].trim().to_owned();
         let primary_document = cols.primary_document[i].trim().to_owned();
         let folder_url = folder_url(archives, cik, &accession_number)?;
         let filing_url = if is_safe_document(&primary_document) {
@@ -395,7 +420,7 @@ fn rows(
             is_xbrl: cols.is_xbrl.get(i).is_some_and(|&x| x != 0),
         });
     }
-    Ok(out)
+    Ok((out, malformed_acceptance_count))
 }
 
 /// Parses a Submissions JSON document (pure, offline).
@@ -418,7 +443,7 @@ pub fn parse_submissions(
             format!("submissions CIK {cik} does not match requested {expected}"),
         ));
     }
-    let filings = rows(&doc.filings.recent, &cik, as_of, archives)?;
+    let (filings, malformed_acceptance_count) = rows(&doc.filings.recent, &cik, as_of, archives)?;
     let mut history_files = Vec::with_capacity(doc.filings.files.len());
     for f in &doc.filings.files {
         let filing_from = f
@@ -444,6 +469,7 @@ pub fn parse_submissions(
         tickers: doc.tickers,
         filings,
         history_files,
+        malformed_acceptance_count,
         payload_sha256: sha256(body),
     })
 }
@@ -458,7 +484,7 @@ pub fn parse_submissions_page(
 ) -> Result<Vec<SecFilingRecord>, ProviderError> {
     let cols: Columns<'_> =
         sonic_rs::from_slice(body).map_err(|e| json_error("submissions page json", &e))?;
-    rows(&cols, cik, as_of, archives)
+    rows(&cols, cik, as_of, archives).map(|(filings, _)| filings)
 }
 
 #[derive(Deserialize)]

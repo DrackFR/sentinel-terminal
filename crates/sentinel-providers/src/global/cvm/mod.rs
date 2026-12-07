@@ -51,12 +51,12 @@ pub use self::parser::{
     MetaReceiptIndex,
 };
 pub use self::types::{
-    canonical_statement_series_id, hex_encode, select_pit_filing_meta, select_pit_ipe_documents,
-    select_pit_statements, sha256_bytes, sha256_hex, statement_group_codes, statement_period_code,
-    vintage_id_from_version, CurrencyScale, CvmDataset, CvmFilingMeta, CvmFilingMetaArchive,
-    CvmFilingMetaRef, CvmIpeArchive, CvmIpeDocument, CvmIpeDocumentRef, CvmIpeFilter,
-    CvmParseStats, CvmRawArchive, CvmStatementArchive, CvmStatementFilter, CvmStatementRow,
-    CvmStatementRowRef, FiscalOrder,
+    canonical_statement_series_id, compare_cvm_vintage_ids, hex_encode, select_pit_filing_meta,
+    select_pit_ipe_documents, select_pit_statements, sha256_bytes, sha256_hex,
+    statement_group_codes, statement_period_code, vintage_id_from_filing, vintage_id_from_version,
+    CurrencyScale, CvmDataset, CvmFilingMeta, CvmFilingMetaArchive, CvmFilingMetaRef,
+    CvmIpeArchive, CvmIpeDocument, CvmIpeDocumentRef, CvmIpeFilter, CvmParseStats, CvmRawArchive,
+    CvmStatementArchive, CvmStatementFilter, CvmStatementRow, CvmStatementRowRef, FiscalOrder,
 };
 
 use self::types::PROVIDER;
@@ -507,7 +507,7 @@ impl DataProvider for CvmDadosAbertos {
                         observation_date: row.observation_date,
                         known_at: row.known_at,
                         realtime_end: None,
-                        vintage_id: vintage_id_from_version(row.version)?,
+                        vintage_id: vintage_id_from_filing(row.reference_date, row.version)?,
                         value: row.scaled_value,
                         is_preliminary: false,
                         source_provider: self.id.clone(),
@@ -614,11 +614,14 @@ mod tests {
         );
         assert!(parse_cvm_date(b"2025-02-30").is_err());
 
-        let ts_date = parse_cvm_timestamp(b"2025-03-27").unwrap();
-        assert_eq!(ts_date, "2025-03-27T00:00:00Z".parse::<Timestamp>().unwrap());
-        let ts_dt = parse_cvm_timestamp(b"2025-03-27 18:30:15").unwrap();
-        assert_eq!(ts_dt, "2025-03-27T18:30:15Z".parse::<Timestamp>().unwrap());
-        let ts_rfc = parse_cvm_timestamp(b"2025-03-27T18:30:15Z").unwrap();
+        // SPEC-0010 A1 / R3-3 required vectors:
+        let ts_date = parse_cvm_timestamp(b"2024-03-28").unwrap();
+        assert_eq!(ts_date, "2024-03-29T03:00:00Z".parse::<Timestamp>().unwrap());
+        let ts_brst = parse_cvm_timestamp(b"2018-02-10").unwrap();
+        assert_eq!(ts_brst, "2018-02-11T02:00:00Z".parse::<Timestamp>().unwrap());
+        let ts_dt = parse_cvm_timestamp(b"2024-03-28 18:30:15").unwrap();
+        assert_eq!(ts_dt, "2024-03-28T21:30:15Z".parse::<Timestamp>().unwrap());
+        let ts_rfc = parse_cvm_timestamp(b"2024-03-28T21:30:15Z").unwrap();
         assert_eq!(ts_rfc, ts_dt);
     }
 }

@@ -15,11 +15,14 @@
 //!
 //! For Submissions and Form 8-K exhibits, `known_at` is
 //! `max(midnight_utc(filingDate), acceptanceDateTime)` when `acceptanceDateTime` is
-//! present (preventing intraday look-ahead before the filing existed). For CompanyFacts
-//! XBRL, `filed` becomes `known_at` (midnight UTC), `end` becomes `observation_date`,
-//! `accn` becomes `vintage_id`, and `fy`/`fp` are anchored to the earliest visible
-//! filing for each period end (`observation_date` + duration class). Anything known
-//! after the request's `as_of_date` is excluded at parse time.
+//! valid (interpreted in `America/New_York`), and the start of `filingDate + 1` in
+//! `America/New_York` when `acceptanceDateTime` is absent or malformed (logged with
+//! `tracing::warn!` and counted in `malformed_acceptance_count`). For CompanyFacts
+//! XBRL, when the same `accn` appears in Submissions its acceptance instant is used;
+//! otherwise `filed` maps to the start of `filed + 1` in `America/New_York`. `end`
+//! becomes `observation_date`, `accn` becomes `vintage_id`, and `fy`/`fp` are anchored
+//! to the earliest visible filing for each period end (`observation_date` + duration
+//! class). Anything known after `as_of_date` is excluded at parse time.
 //!
 //! # TET mapping
 //!
@@ -42,7 +45,10 @@ use sentinel_core::{
     ProviderOutput, ProviderRequest, SecCik,
 };
 
-pub use companyfacts::{parse_company_facts, FactFilter, FactPeriod, SecCompanyFacts, XbrlFact};
+pub use companyfacts::{
+    parse_company_facts, parse_company_facts_with_acceptances, FactFilter, FactPeriod,
+    SecCompanyFacts, XbrlFact,
+};
 pub use submissions::{
     exhibit_99_priority, hex, is_exhibit_99_1, parse_filing_index, parse_submissions,
     parse_submissions_page, sha256, EarningsReleaseExhibit, SecFilingRecord, SecSubmissions,
@@ -334,6 +340,21 @@ impl SecEdgar {
     ) -> Result<SecCompanyFacts, ProviderError> {
         let raw = self.fetch_company_facts_raw(cik).await?;
         parse_company_facts(&raw.body, Some(cik), as_of, filter)
+    }
+
+    /// Downloads and parses CompanyFacts aligned with a previously fetched [`SecSubmissions`]
+    /// so every accession present in Submissions receives its exact acceptance `known_at`
+    /// (R3-1 / `SPEC-0010` A1).
+    pub async fn fetch_company_facts_with_submissions(
+        &self,
+        cik: &SecCik,
+        as_of: Timestamp,
+        filter: &FactFilter,
+        subs: &SecSubmissions,
+    ) -> Result<SecCompanyFacts, ProviderError> {
+        let raw = self.fetch_company_facts_raw(cik).await?;
+        let acceptances = subs.acceptance_map();
+        parse_company_facts_with_acceptances(&raw.body, Some(cik), as_of, filter, Some(&acceptances))
     }
 }
 

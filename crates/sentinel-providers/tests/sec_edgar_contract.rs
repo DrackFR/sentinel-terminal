@@ -7,7 +7,8 @@
 
 mod common;
 
-use std::sync::Arc;
+use std::io::Write;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant as StdInstant};
 
 use common::{date, ts, StubResolver};
@@ -16,13 +17,15 @@ use sentinel_core::{
     ProviderOutput, ProviderRequest, RateLimitKind, SecCik, SeriesId,
 };
 use sentinel_providers::global::sec_edgar::{
-    hex, parse_company_facts, parse_submissions, FactFilter, SecEdgar, SecEndpoints, SEC_EDGAR_TOML,
+    hex, parse_company_facts, parse_company_facts_with_acceptances, parse_submissions, FactFilter,
+    SecEdgar, SecEndpoints, SEC_EDGAR_TOML,
 };
 use sentinel_providers::http::{RawResponse, ReqwestTransport, ScriptedTransport};
 use sentinel_providers::ProviderError;
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
+use tracing_subscriber::fmt::MakeWriter;
 
 const UA: &str = "SentinelTerminal research-ops@sentinel-terminal.dev";
 const DATA: &str = "https://data.example-mirror.invalid";
@@ -451,7 +454,8 @@ fn companyfacts_preserve_bitemporal_fields() {
     assert_eq!(&*fy24.unit, "USD");
     assert_eq!(fy24.start, Some(date(2023, 10, 1)));
     assert_eq!(fy24.filed, date(2024, 11, 1));
-    assert_eq!(fy24.known_at, ts("2024-11-01T00:00:00Z"));
+    // Standalone CompanyFacts without Submissions map: start of `filed + 1` in America/New_York (EDT = UTC-4).
+    assert_eq!(fy24.known_at, ts("2024-11-02T04:00:00Z"));
     assert_eq!(&*fy24.form, "10-K");
     assert_eq!(fy24.value, 120_000_000.0);
     assert_eq!(fy24.fiscal_year, Some(2024));
@@ -493,7 +497,8 @@ fn ifrs_20f_facts_are_parsed() {
     assert_eq!(&*f.form, "20-F");
     assert_eq!(f.value, 5.5e8);
     assert_eq!(f.observation_date, date(2023, 12, 31));
-    assert_eq!(f.known_at, ts("2024-04-02T00:00:00Z"));
+    // Standalone CompanyFacts: start of `2024-04-03` in America/New_York (EDT = UTC-4).
+    assert_eq!(f.known_at, ts("2024-04-03T04:00:00Z"));
     assert_eq!(f.vintage_id.as_str(), "0007654321-24-000007");
 }
 
@@ -545,15 +550,17 @@ async fn restatements_are_point_in_time_correct() {
     };
     // Before the original 10-K nothing is known.
     assert!(fy23_at("2023-11-02T23:59:59Z").is_none());
-    // Between the original 10-K and the restating 10-K: the originally filed figure.
+    // Between the original 10-K and the restating 10-K (including intraday on filed=2024-11-01
+    // when no Submissions acceptance timestamp is supplied): the originally filed figure.
     assert_eq!(
         fy23_at("2024-06-01T00:00:00Z").unwrap(),
         (100_000_000.0, "0001234567-23-000100".to_owned())
     );
     assert_eq!(fy23_at("2024-10-31T23:59:59Z").unwrap().0, 100_000_000.0);
-    // From the restating filing date on: the restated figure.
+    assert_eq!(fy23_at("2024-11-01T23:59:59Z").unwrap().0, 100_000_000.0);
+    // From start of `filed + 1` in America/New_York (2024-11-02T04:00:00Z EDT) on: the restated figure.
     assert_eq!(
-        fy23_at("2024-11-01T00:00:00Z").unwrap(),
+        fy23_at("2024-11-02T04:00:00Z").unwrap(),
         (95_000_000.0, "0001234567-24-000120".to_owned())
     );
     assert_eq!(fy23_at("2025-01-31T00:00:00Z").unwrap().0, 95_000_000.0);
@@ -837,5 +844,180 @@ fn exhibit_8k_fallback_ranks_ex9901_over_ex99_over_ex99x() {
     assert_eq!(
         parse_filing_index(idx3, filing).unwrap().unwrap().document,
         "ex99-2.htm"
+    );
+}
+
+// ---------------------------------------------------------------- R3-1 / R3-2 (Rule D3)
+
+#[tokio::test(start_paused = true)]
+async fn companyfacts_with_submissions_aligns_known_at_and_falls_back_to_next_ny_day() {
+    // R3-1: When Submissions acceptance timestamps are supplied, CompanyFacts matches the
+    // exact Submissions `known_at`; accessions absent from Submissions fall back to start
+    // of `filed + 1` in `America/New_York` (never midnight UTC of `filed`).
+    let as_of = ts("2025-01-31T00:00:00Z");
+    let subs = parse_submissions(SUBMISSIONS, &cik(), as_of, ARCHIVES).unwrap();
+    let acc_map = subs.acceptance_map();
+    let sub_10k = subs
+        .filings
+        .iter()
+        .find(|f| f.accession_number == "0001234567-24-000120")
+        .unwrap();
+    assert_eq!(sub_10k.known_at, ts("2024-11-01T10:01:36Z"));
+
+    let facts = parse_company_facts_with_acceptances(
+        COMPANY_FACTS,
+        Some(&cik()),
+        as_of,
+        &FactFilter::default(),
+        Some(&acc_map),
+    )
+    .unwrap();
+
+    // Accession present in Submissions: exact same `known_at` as Submissions.
+    let joined_fact = facts
+        .facts
+        .iter()
+        .find(|f| {
+            f.vintage_id.as_str() == "0001234567-24-000120"
+                && f.observation_date == date(2024, 9, 28)
+                && &*f.concept == "Revenues"
+        })
+        .unwrap();
+    assert_eq!(joined_fact.known_at, sub_10k.known_at);
+    assert_eq!(joined_fact.known_at, ts("2024-11-01T10:01:36Z"));
+
+    // Accession NOT present in Submissions (`0001234567-23-000100`, `filed = 2023-11-03`):
+    // falls back to start of `2023-11-04` in `America/New_York` (EDT = 04:00:00Z).
+    let unjoined_fact = facts
+        .facts
+        .iter()
+        .find(|f| f.vintage_id.as_str() == "0001234567-23-000100")
+        .unwrap();
+    assert_eq!(unjoined_fact.known_at, ts("2023-11-04T04:00:00Z"));
+
+    // Intraday PIT alignment: at 10:00:00Z (1m36s before acceptance), BOTH Submissions and
+    // CompanyFacts hide `0001234567-24-000120`; at 10:01:36Z, BOTH expose it.
+    let pre_cutoff = ts("2024-11-01T10:00:00Z");
+    let pre_subs = parse_submissions(SUBMISSIONS, &cik(), pre_cutoff, ARCHIVES).unwrap();
+    assert!(pre_subs
+        .filings
+        .iter()
+        .all(|f| f.accession_number != "0001234567-24-000120"));
+    let pre_facts = parse_company_facts_with_acceptances(
+        COMPANY_FACTS,
+        Some(&cik()),
+        pre_cutoff,
+        &FactFilter::default(),
+        Some(&acc_map),
+    )
+    .unwrap();
+    assert!(pre_facts
+        .facts
+        .iter()
+        .all(|f| f.vintage_id.as_str() != "0001234567-24-000120"));
+
+    // Async helper `fetch_company_facts_with_submissions` joins against already-fetched Submissions.
+    let t = ScriptedTransport::new();
+    t.push(RawResponse::ok(COMPANY_FACTS.to_vec()));
+    let p = provider(&t);
+    let fetched = p
+        .fetch_company_facts_with_submissions(
+            &cik(),
+            ts("2024-11-01T10:01:36Z"),
+            &FactFilter::default(),
+            &subs,
+        )
+        .await
+        .unwrap();
+    let fetched_10k = fetched
+        .facts
+        .iter()
+        .find(|f| f.vintage_id.as_str() == "0001234567-24-000120")
+        .expect("10-K must be visible at its exact acceptance instant");
+    assert_eq!(fetched_10k.known_at, ts("2024-11-01T10:01:36Z"));
+}
+
+#[derive(Clone, Default)]
+struct LogCapture(Arc<Mutex<Vec<u8>>>);
+
+impl Write for LogCapture {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(b);
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> MakeWriter<'a> for LogCapture {
+    type Writer = LogCapture;
+    fn make_writer(&'a self) -> LogCapture {
+        self.clone()
+    }
+}
+
+#[test]
+fn submissions_malformed_or_empty_acceptance_falls_back_to_next_ny_day_and_warns() {
+    // R3-2: Non-empty malformed `acceptanceDateTime` must fall back to start of
+    // `filingDate + 1` in `America/New_York`, increment `malformed_acceptance_count`,
+    // and emit a structured `tracing::warn!` without echoing the invalid payload.
+    let cap = LogCapture::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(cap.clone())
+        .with_max_level(tracing::Level::WARN)
+        .with_ansi(false)
+        .finish();
+    // Process-global subscriber for this test binary (only this test captures logs) so
+    // callsite interest caching cannot drop warnings under parallel test execution.
+    let _ = tracing::subscriber::set_global_default(subscriber);
+
+    let body = br#"{
+        "cik": "1234567",
+        "name": "Synthetic Filer Corp",
+        "tickers": ["SYNF"],
+        "filings": {
+            "recent": {
+                "accessionNumber": ["0001234567-24-000301", "0001234567-24-000302"],
+                "filingDate": ["2024-11-01", "2024-11-01"],
+                "reportDate": ["2024-09-28", "2024-09-28"],
+                "acceptanceDateTime": ["", "NOT-A-VALID-TIMESTAMP"],
+                "form": ["10-K", "8-K"],
+                "items": ["", "2.02"],
+                "isXBRL": [1, 0],
+                "primaryDocument": ["syn-empty.htm", "syn-bad.htm"]
+            },
+            "files": []
+        }
+    }"#;
+
+    // On filingDate itself (2024-11-01) and up to 2024-11-02T03:59:59Z, neither filing is visible.
+    let hidden_day = parse_submissions(body, &cik(), ts("2024-11-01T23:59:59Z"), ARCHIVES).unwrap();
+    assert!(hidden_day.filings.is_empty());
+    assert_eq!(hidden_day.malformed_acceptance_count, 1);
+
+    let hidden_before_ny =
+        parse_submissions(body, &cik(), ts("2024-11-02T03:59:59Z"), ARCHIVES).unwrap();
+    assert!(hidden_before_ny.filings.is_empty());
+    assert_eq!(hidden_before_ny.malformed_acceptance_count, 1);
+
+    // At start of 2024-11-02 in America/New_York (04:00:00Z EDT), both become visible.
+    let visible = parse_submissions(body, &cik(), ts("2024-11-02T04:00:00Z"), ARCHIVES).unwrap();
+    assert_eq!(visible.filings.len(), 2);
+    assert_eq!(visible.malformed_acceptance_count, 1);
+    for f in &visible.filings {
+        assert_eq!(f.accepted_at, None);
+        assert_eq!(f.known_at, ts("2024-11-02T04:00:00Z"));
+    }
+
+    let logs = String::from_utf8(cap.0.lock().unwrap().clone()).unwrap();
+    assert!(logs.contains("sec_edgar"), "warn log must carry provider id: {logs}");
+    assert!(
+        logs.contains("0001234567-24-000302"),
+        "warn log must carry the affected accession: {logs}"
+    );
+    assert!(
+        !logs.contains("NOT-A-VALID-TIMESTAMP"),
+        "warn log must not echo raw malformed payload: {logs}"
     );
 }

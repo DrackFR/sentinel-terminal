@@ -25,7 +25,7 @@ use super::types::{
     CvmStatementFilter, CvmStatementRowRef, FiscalOrder, PROVIDER,
 };
 use crate::error::ProviderError;
-use crate::official::common::{date_to_timestamp, days_from_civil};
+use crate::global::time::{date_known_at_in_tz, sao_paulo_tz, wall_clock_in_tz};
 
 const IO_BUF_BYTES: usize = 64 * 1024;
 const UTF8_BOM: &[u8] = b"\xEF\xBB\xBF";
@@ -512,16 +512,24 @@ pub fn parse_cvm_date(bytes: &[u8]) -> Result<Date, ProviderError> {
 }
 
 /// Parses a CVM receipt timestamp (`YYYY-MM-DD`, `DD/MM/YYYY`, `YYYY-MM-DD HH:MM:SS`,
-/// or RFC 3339 `YYYY-MM-DDTHH:MM:SSZ`) into UTC [`Timestamp`].
+/// or RFC 3339 `YYYY-MM-DDTHH:MM:SSZ`) into UTC [`Timestamp`] (AGENTS.md Rule D3 &
+/// `SPEC-0010` Amendment A1):
+///
+/// - **Date-only (`YYYY-MM-DD` / `DD/MM/YYYY`):** maps to the start of `D + 1` in
+///   `America/Sao_Paulo` (DST-aware, `.later()` on ambiguity), never midnight UTC.
+/// - **Local wall-clock (`YYYY-MM-DD HH:MM:SS` or `YYYY-MM-DDTHH:MM:SS` without offset):**
+///   interpreted in `America/Sao_Paulo` with `.later()` on ambiguity, never UTC.
+/// - **Explicit RFC 3339 (`Z` or numeric offset):** parsed directly as UTC [`Timestamp`].
 pub fn parse_cvm_timestamp(bytes: &[u8]) -> Result<Timestamp, ProviderError> {
     let b = trim_ascii(bytes);
     let bad = || parse_err(format!("bad CVM timestamp `{}`", String::from_utf8_lossy(b)));
-    // Fast path: date-only (`YYYY-MM-DD` or `DD/MM/YYYY`) -> midnight UTC.
+    // Date-only (`YYYY-MM-DD` or `DD/MM/YYYY`) -> start of D + 1 in America/Sao_Paulo.
     if b.len() == 10 {
         let d = parse_cvm_date(b)?;
-        return date_to_timestamp(d);
+        let sp = sao_paulo_tz()?;
+        return date_known_at_in_tz(d, sp);
     }
-    // `YYYY-MM-DD HH:MM:SS` (UTC)
+    // `YYYY-MM-DD HH:MM:SS` or `YYYY-MM-DDTHH:MM:SS` (America/Sao_Paulo local wall clock).
     if b.len() == 19
         && b[4] == b'-'
         && b[7] == b'-'
@@ -536,14 +544,8 @@ pub fn parse_cvm_timestamp(bytes: &[u8]) -> Result<Timestamp, ProviderError> {
         if hh > 23 || mm > 59 || ss > 59 {
             return Err(bad());
         }
-        let days = days_from_civil(i32::from(d.year()), d.month() as u32, d.day() as u32);
-        let secs = days
-            .checked_mul(86_400)
-            .and_then(|v| {
-                v.checked_add(i64::from(hh) * 3_600 + i64::from(mm) * 60 + i64::from(ss))
-            })
-            .ok_or_else(bad)?;
-        return Timestamp::from_second(secs).map_err(|_| bad());
+        let sp = sao_paulo_tz()?;
+        return wall_clock_in_tz(d.at(hh as i8, mm as i8, ss as i8, 0), sp);
     }
     let s = std::str::from_utf8(b).map_err(|_| bad())?;
     s.parse::<Timestamp>().map_err(|_| bad())

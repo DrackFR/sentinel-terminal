@@ -18,6 +18,7 @@ pub mod cvm;
 pub mod eodhd;
 pub mod sec_edgar;
 pub mod tiingo;
+pub mod time;
 
 /// All four bundled `SPEC-0010` `(connector directory, manifest source)` pairs.
 pub const GLOBAL_BUNDLED: [(&str, &str); 4] = [

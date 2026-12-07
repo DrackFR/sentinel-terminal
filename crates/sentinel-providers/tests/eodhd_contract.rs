@@ -341,8 +341,9 @@ async fn history_separates_raw_bars_from_splits_and_dividends() {
     assert_eq!((ev[1].ratio_numerator, ev[1].ratio_denominator), (1.0, 10.0));
     // Splits carry no announcement date: first-capture instant.
     assert_eq!(ev[0].known_at, ts(CAPTURE));
-    // Declared dividend: known at its declaration date; raw (unadjusted) cash.
-    assert_eq!(ev[2].known_at, ts("2026-07-30T00:00:00Z"));
+    // Declared dividend (`declarationDate = 2026-07-30` on US exchange): start of
+    // `2026-07-31` in `America/New_York` (04:00:00Z EDT); raw (unadjusted) cash.
+    assert_eq!(ev[2].known_at, ts("2026-07-31T04:00:00Z"));
     assert_eq!(ev[2].cash_amount, Some(0.2));
     assert_eq!(ev[2].record_date, Some(date(2026, 8, 11)));
     assert_eq!(ev[2].pay_date, Some(date(2026, 8, 20)));
@@ -369,7 +370,57 @@ async fn point_in_time_query_before_capture_sees_no_look_ahead() {
         .map(|e| (e.kind, e.ex_date.to_string()))
         .collect();
     assert_eq!(kinds, [(CorporateActionKind::Dividend, "2026-08-10".into())]);
-    assert!(out.corporate_actions.iter().all(|e| e.known_at <= ts("2026-09-01T00:00:00Z")));
+    assert_eq!(out.corporate_actions.len(), 1);
+    assert_eq!(out.corporate_actions[0].known_at, ts("2026-07-31T04:00:00Z"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn dividend_declaration_date_uses_next_exchange_day_and_unknown_fallback() {
+    // R3-4: Date-only `declarationDate` must map to start of `D + 1` in the exchange's
+    // IANA timezone (or `D + 1 12:00:00Z` when the exchange timezone is unknown), never
+    // midnight UTC of `declarationDate`.
+    let cases = [
+        ("US", "SYNA.US", "2026-07-31T03:59:59Z", "2026-07-31T04:00:00Z"),
+        ("SA", "SYNA.SA", "2026-07-31T02:59:59Z", "2026-07-31T03:00:00Z"),
+        ("ZZEX", "SYNA.ZZEX", "2026-07-31T11:59:59Z", "2026-07-31T12:00:00Z"),
+    ];
+    let single_div = r#"[{"date":"2026-08-10","declarationDate":"2026-07-30","recordDate":"2026-08-11","paymentDate":"2026-08-20","period":"Quarterly","value":0.05,"unadjustedValue":0.2,"currency":"USD"}]"#;
+
+    for (exchange, vendor_code, before_cutoff, exact_known_at) in cases {
+        let mut syms = HashMap::new();
+        syms.insert(figi_a(), EodhdSymbol::new("SYNA", exchange, usd()).unwrap());
+        let res = StubResolver::default().with("eodhd", vendor_code, FIGI_PETR4);
+
+        // 1. Inside declarationDate or 1 second before start of next exchange day: hidden.
+        let t = ScriptedTransport::new();
+        t.push(RawResponse::ok("[]"));
+        t.push(RawResponse::ok("[]"));
+        t.push(RawResponse::ok(single_div));
+        let p = Eodhd::new(gateway(&t), SecretString::new(TOKEN), cfg(100_000), syms.clone())
+            .unwrap()
+            .with_clock(Arc::new(FixedClock(ts(CAPTURE))));
+        let hidden = p.fetch_history(&request(before_cutoff), &res).await.unwrap();
+        assert!(
+            hidden.corporate_actions.is_empty(),
+            "exchange={exchange} must hide dividend at {before_cutoff}"
+        );
+
+        // 2. At exact start of `D + 1` in exchange tz (or D+1 12:00Z if unknown): visible.
+        let t = ScriptedTransport::new();
+        t.push(RawResponse::ok("[]"));
+        t.push(RawResponse::ok("[]"));
+        t.push(RawResponse::ok(single_div));
+        let p = Eodhd::new(gateway(&t), SecretString::new(TOKEN), cfg(100_000), syms)
+            .unwrap()
+            .with_clock(Arc::new(FixedClock(ts(CAPTURE))));
+        let visible = p.fetch_history(&request(exact_known_at), &res).await.unwrap();
+        assert_eq!(visible.corporate_actions.len(), 1, "exchange={exchange}");
+        assert_eq!(
+            visible.corporate_actions[0].known_at,
+            ts(exact_known_at),
+            "exchange={exchange}"
+        );
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -474,8 +525,9 @@ async fn api_token_never_leaks_into_logs_debug_or_errors() {
         .with_max_level(tracing::Level::TRACE)
         .with_ansi(false)
         .finish();
-    // Thread-local (current-thread runtime): no global state shared with other tests.
-    let _guard = tracing::subscriber::set_default(subscriber);
+    // Process-global subscriber for this test binary (only this test captures logs) so
+    // parallel tests hitting the same `tracing::warn!` callsite cannot cache `never()`.
+    let _ = tracing::subscriber::set_global_default(subscriber);
 
     let t = ScriptedTransport::new();
     // Bulk: 429 (warn path) then success.

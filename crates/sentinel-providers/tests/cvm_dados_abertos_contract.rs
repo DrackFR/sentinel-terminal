@@ -18,8 +18,9 @@ use sentinel_core::{
     Protocol, ProviderManifest, ProviderOutput, ProviderRequest, RateLimitKind, SeriesId,
 };
 use sentinel_providers::global::cvm::{
-    for_each_statement_row_zip, parse_filing_meta_zip, parse_ipe_zip, parse_statement_zip,
-    select_pit_ipe_documents, select_pit_statements, sha256_bytes, sha256_hex, CurrencyScale,
+    compare_cvm_vintage_ids, for_each_statement_row_zip, parse_cvm_timestamp,
+    parse_filing_meta_zip, parse_ipe_zip, parse_statement_zip, select_pit_ipe_documents,
+    select_pit_statements, sha256_bytes, sha256_hex, vintage_id_from_filing, CurrencyScale,
     CvmDadosAbertos, CvmDataset, CvmIpeFilter, CvmStatementFilter, FiscalOrder, CVM_TOML,
 };
 use sentinel_providers::http::{RawResponse, ScriptedTransport};
@@ -217,9 +218,10 @@ fn ipe_extracts_smartfit_earnings_releases_and_fatos_relevantes_in_both_header_s
     assert_eq!(d0.company_name, "SMARTFIT ESCOLA DE GINÁSTICA E DANÇA S.A.");
     assert_eq!(d0.observation_date, date(2025, 3, 31));
     assert_eq!(d0.delivery_date, date(2025, 5, 8));
-    assert_eq!(d0.known_at, ts("2025-05-08T00:00:00Z"));
+    // Date-only `Data_Entrega = 2025-05-08` -> start of 2025-05-09 in America/Sao_Paulo (03:00Z).
+    assert_eq!(d0.known_at, ts("2025-05-09T03:00:00Z"));
     assert_eq!(d0.version, 1);
-    assert_eq!(d0.vintage_id.as_str(), "v1");
+    assert_eq!(d0.vintage_id.as_str(), "2025-03-31.v1");
     assert_eq!(d0.category, "Dados Econômico-Financeiros");
     assert_eq!(d0.doc_type, "Press-release");
     assert_eq!(d0.species, "Divulgação de Resultados");
@@ -271,7 +273,7 @@ fn fre_and_fca_metadata_and_multifile_dfp_receipt_index_work() {
     )
     .unwrap();
     assert_eq!(fre_early.filings.len(), 1);
-    assert_eq!(fre_early.filings[0].vintage_id.as_str(), "v1");
+    assert_eq!(fre_early.filings[0].vintage_id.as_str(), "2025-01-01.v1");
     assert_eq!(fre_early.stats.rows_filtered_pit, 1);
 
     // FCA metadata ZIP.
@@ -283,7 +285,7 @@ fn fre_and_fca_metadata_and_multifile_dfp_receipt_index_work() {
     let fca = parse_filing_meta_zip(CvmDataset::Fca, &fca_zip, None, None, None).unwrap();
     assert_eq!(fca.filings.len(), 1);
     assert_eq!(fca.filings[0].cvm_code.as_str(), CVM_SMARTFIT);
-    assert_eq!(fca.filings[0].vintage_id.as_str(), "v3");
+    assert_eq!(fca.filings[0].vintage_id.as_str(), "2025-01-01.v3");
 
     // Multi-file official CVM DFP ZIP where DT_RECEB lives ONLY in the root metadata CSV.
     let dfp_index = concat!(
@@ -350,9 +352,10 @@ fn bitemporal_restatement_pit_never_leaks_future_version() {
     .unwrap();
     assert_eq!(at_v1.rows.len(), 1);
     assert_eq!(at_v1.rows[0].version, 1);
-    assert_eq!(at_v1.rows[0].vintage_id.as_str(), "v1");
+    assert_eq!(at_v1.rows[0].vintage_id.as_str(), "2024-12-31.v1");
     assert_eq!(at_v1.rows[0].observation_date, date(2024, 12, 31));
-    assert_eq!(at_v1.rows[0].known_at, ts("2025-03-27T00:00:00Z"));
+    // Date-only `DT_RECEB = 2025-03-27` -> start of 2025-03-28 in America/Sao_Paulo (03:00Z).
+    assert_eq!(at_v1.rows[0].known_at, ts("2025-03-28T03:00:00Z"));
     assert!((at_v1.rows[0].scaled_value - 1_250_000_000.0).abs() < 1e-3);
 
     // 3. Full unfiltered history preserves BOTH vintages immutably; PIT selector resolves
@@ -369,7 +372,7 @@ fn bitemporal_restatement_pit_never_leaks_future_version() {
     let sel_june = select_pit_statements(&all.rows, ts("2025-06-01T00:00:00Z"));
     assert_eq!(sel_june.len(), 1);
     assert_eq!(sel_june[0].version, 2);
-    assert_eq!(sel_june[0].vintage_id.as_str(), "v2");
+    assert_eq!(sel_june[0].vintage_id.as_str(), "2024-12-31.v2");
     assert!((sel_june[0].scaled_value - 1_310_500_000.0).abs() < 1e-3);
 }
 
@@ -413,7 +416,7 @@ async fn full_tet_cycle_over_scripted_transport_for_dfp_and_ipe() {
         panic!("expected MacroObservations for DFP");
     };
     assert_eq!(obs1.len(), 1);
-    assert_eq!(obs1[0].vintage_id.as_str(), "v1");
+    assert_eq!(obs1[0].vintage_id.as_str(), "2024-12-31.v1");
     assert_eq!(obs1[0].value, 1_000_000.0);
     assert_eq!(obs1[0].snapshot_sha256, Some(dfp_sha));
     assert_eq!(obs1[0].source_provider.as_str(), "cvm_dados_abertos");
@@ -739,17 +742,177 @@ fn latest_only_cvm_archive_yields_explicit_pit_gap_when_restated_after_as_of() {
         "restated v2 filed 2025-05-15 must yield an explicit PIT gap at 2025-04-01"
     );
 
+    // Intraday on `DT_RECEB = 2025-05-15` (date-only): still NOT visible (Rule D3).
+    let intraday_restatement = parse_statement_zip(
+        CvmDataset::Dfp,
+        &zip,
+        &CvmStatementFilter {
+            as_of_date: Some(ts("2025-05-15T23:59:59Z")),
+            ..CvmStatementFilter::default()
+        },
+    )
+    .unwrap();
+    assert!(intraday_restatement.rows.is_empty());
+
+    // Visible starting at 00:00 America/Sao_Paulo of 2025-05-16 (03:00:00Z).
     let after_restatement = parse_statement_zip(
         CvmDataset::Dfp,
         &zip,
         &CvmStatementFilter {
-            as_of_date: Some(ts("2025-05-15T00:00:00Z")),
+            as_of_date: Some(ts("2025-05-16T03:00:00Z")),
             ..CvmStatementFilter::default()
         },
     )
     .unwrap();
     assert_eq!(after_restatement.rows.len(), 1);
     assert_eq!(after_restatement.rows[0].version, 2);
+    assert_eq!(after_restatement.rows[0].vintage_id.as_str(), "2024-12-31.v2");
+}
+
+#[test]
+fn cvm_timestamp_sao_paulo_dst_and_no_intraday_lookahead() {
+    // R3-3 required SPEC-0010 A1 vectors:
+    // 1. Date-only during BRT (UTC-3): 2024-03-28 -> 2024-03-29T03:00:00Z.
+    assert_eq!(
+        parse_cvm_timestamp(b"2024-03-28").unwrap(),
+        ts("2024-03-29T03:00:00Z")
+    );
+    // 2. Date-only during historical BRST (UTC-2): 2018-02-10 -> 2018-02-11T02:00:00Z.
+    assert_eq!(
+        parse_cvm_timestamp(b"2018-02-10").unwrap(),
+        ts("2018-02-11T02:00:00Z")
+    );
+    // 3. Local wall-clock timestamp (no offset): America/Sao_Paulo -> UTC, never raw UTC.
+    assert_eq!(
+        parse_cvm_timestamp(b"2024-03-28 18:30:15").unwrap(),
+        ts("2024-03-28T21:30:15Z")
+    );
+
+    // End-to-end DFP PIT visibility check for date-only DT_RECEB = 2024-03-28:
+    let csv_date_only = concat!(
+        "CNPJ_CIA;DT_REFER;VERSAO;DENOM_CIA;CD_CVM;GRUPO_DFP;MOEDA;ESCALA_MOEDA;ORDEM_EXERC;DT_INI_EXERC;DT_FIM_EXERC;DT_RECEB;CD_CONTA;DS_CONTA;VL_CONTA;ST_CONTA_FIXA\n",
+        "33.000.167/0001-01;2023-12-31;1;PETROLEO BRASILEIRO S.A.;9512;DF Consolidado - Demonstração do Resultado;REAL;MIL;ÚLTIMO;2023-01-01;2023-12-31;2024-03-28;3.01;Receita;500000;S\n",
+    );
+    let zip_date_only = build_win1252_zip(&[("dfp_2023.csv", csv_date_only)]);
+    for cutoff in [
+        "2024-03-28T00:00:00Z",
+        "2024-03-28T23:59:59Z",
+        "2024-03-29T02:59:59Z",
+    ] {
+        let res = parse_statement_zip(
+            CvmDataset::Dfp,
+            &zip_date_only,
+            &CvmStatementFilter {
+                as_of_date: Some(ts(cutoff)),
+                ..CvmStatementFilter::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            res.rows.is_empty(),
+            "date-only DT_RECEB=2024-03-28 must NOT be visible at {cutoff}"
+        );
+    }
+    let visible = parse_statement_zip(
+        CvmDataset::Dfp,
+        &zip_date_only,
+        &CvmStatementFilter {
+            as_of_date: Some(ts("2024-03-29T03:00:00Z")),
+            ..CvmStatementFilter::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(visible.rows.len(), 1);
+    assert_eq!(visible.rows[0].known_at, ts("2024-03-29T03:00:00Z"));
+
+    // End-to-end DFP PIT visibility check for wall-clock DT_RECEB = 2024-03-28 18:30:15 (BRT):
+    let csv_wall = concat!(
+        "CNPJ_CIA;DT_REFER;VERSAO;DENOM_CIA;CD_CVM;GRUPO_DFP;MOEDA;ESCALA_MOEDA;ORDEM_EXERC;DT_INI_EXERC;DT_FIM_EXERC;DT_RECEB;CD_CONTA;DS_CONTA;VL_CONTA;ST_CONTA_FIXA\n",
+        "33.000.167/0001-01;2023-12-31;1;PETROLEO BRASILEIRO S.A.;9512;DF Consolidado - Demonstração do Resultado;REAL;MIL;ÚLTIMO;2023-01-01;2023-12-31;2024-03-28 18:30:15;3.01;Receita;500000;S\n",
+    );
+    let zip_wall = build_win1252_zip(&[("dfp_wall_2023.csv", csv_wall)]);
+    for cutoff in ["2024-03-28T18:30:15Z", "2024-03-28T21:30:14Z"] {
+        let res = parse_statement_zip(
+            CvmDataset::Dfp,
+            &zip_wall,
+            &CvmStatementFilter {
+                as_of_date: Some(ts(cutoff)),
+                ..CvmStatementFilter::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            res.rows.is_empty(),
+            "18:30:15 BRT must NOT be visible at {cutoff}"
+        );
+    }
+    let visible_wall = parse_statement_zip(
+        CvmDataset::Dfp,
+        &zip_wall,
+        &CvmStatementFilter {
+            as_of_date: Some(ts("2024-03-28T21:30:15Z")),
+            ..CvmStatementFilter::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(visible_wall.rows.len(), 1);
+    assert_eq!(visible_wall.rows[0].known_at, ts("2024-03-28T21:30:15Z"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn cvm_vintage_id_disambiguates_comparative_filings_and_orders_numerically() {
+    // R3-5: Comparative PENÚLTIMO rows for the same `DT_FIM_EXERC = 2023-12-31` reported
+    // in Q1 (`DT_REFER = 2024-03-31`) and Q2 (`DT_REFER = 2024-06-30`) ITR filings must
+    // carry distinct `vintage_id`s (`2024-03-31.v1` vs `2024-06-30.v1`), never colliding on `v1`.
+    let csv = concat!(
+        "CNPJ_CIA;DT_REFER;VERSAO;DENOM_CIA;CD_CVM;GRUPO_DFP;MOEDA;ESCALA_MOEDA;ORDEM_EXERC;DT_INI_EXERC;DT_FIM_EXERC;DT_RECEB;CD_CONTA;DS_CONTA;VL_CONTA;ST_CONTA_FIXA\n",
+        "33.000.167/0001-01;2024-03-31;1;PETROLEO BRASILEIRO S.A.;9512;DF Consolidado - Balanço Patrimonial Ativo;REAL;MIL;PENÚLTIMO;;2023-12-31;2024-05-14;1;Ativo Total;1050000;S\n",
+        "33.000.167/0001-01;2024-06-30;1;PETROLEO BRASILEIRO S.A.;9512;DF Consolidado - Balanço Patrimonial Ativo;REAL;MIL;PENÚLTIMO;;2023-12-31;2024-08-09;1;Ativo Total;1052000;S\n",
+    );
+    let zip = build_win1252_zip(&[("itr_cia_aberta_BPA_con_2024.csv", csv)]);
+
+    let parsed = parse_statement_zip(CvmDataset::Itr, &zip, &CvmStatementFilter::default()).unwrap();
+    assert_eq!(parsed.rows.len(), 2);
+    assert_eq!(parsed.rows[0].observation_date, date(2023, 12, 31));
+    assert_eq!(parsed.rows[1].observation_date, date(2023, 12, 31));
+    assert_eq!(parsed.rows[0].vintage_id.as_str(), "2024-03-31.v1");
+    assert_eq!(parsed.rows[1].vintage_id.as_str(), "2024-06-30.v1");
+    assert_ne!(parsed.rows[0].vintage_id, parsed.rows[1].vintage_id);
+
+    // Full TET transform also preserves both distinct `vintage_id`s on the same series + obs_date.
+    let t = ScriptedTransport::new();
+    t.push(RawResponse::ok(zip));
+    let provider = CvmDadosAbertos::new(gateway(&t)).unwrap();
+    let req = ProviderRequest {
+        topic: DataHubTopic::MacroPit(SeriesId::new("cvm.itr.2024").unwrap()),
+        as_of_date: ts("2024-12-01T00:00:00Z"),
+        start: Some(date(2023, 1, 1)),
+        end: Some(date(2024, 12, 31)),
+    };
+    let q = provider.transform_query(&req).unwrap();
+    let raw = provider.extract_raw(&q).await.unwrap();
+    let ProviderOutput::MacroObservations(obs) =
+        provider.transform_data(raw, &StubResolver::default()).unwrap()
+    else {
+        panic!("expected MacroObservations");
+    };
+    assert_eq!(obs.len(), 2);
+    assert_eq!(obs[0].series_id, obs[1].series_id);
+    assert_eq!(obs[0].observation_date, obs[1].observation_date);
+    assert_eq!(obs[0].vintage_id.as_str(), "2024-03-31.v1");
+    assert_eq!(obs[1].vintage_id.as_str(), "2024-06-30.v1");
+
+    // Numeric ordering: `v10` sorts after `v2`, and later `DT_REFER` sorts after earlier `DT_REFER`.
+    let v2 = vintage_id_from_filing(date(2024, 12, 31), 2).unwrap();
+    let v10 = vintage_id_from_filing(date(2024, 12, 31), 10).unwrap();
+    assert_eq!(compare_cvm_vintage_ids(&v10, &v2), std::cmp::Ordering::Greater);
+    assert_eq!(compare_cvm_vintage_ids(&v2, &v10), std::cmp::Ordering::Less);
+    let q1_v9 = vintage_id_from_filing(date(2024, 3, 31), 9).unwrap();
+    let q2_v1 = vintage_id_from_filing(date(2024, 6, 30), 1).unwrap();
+    assert_eq!(
+        compare_cvm_vintage_ids(&q2_v1, &q1_v9),
+        std::cmp::Ordering::Greater
+    );
 }
 
 #[test]

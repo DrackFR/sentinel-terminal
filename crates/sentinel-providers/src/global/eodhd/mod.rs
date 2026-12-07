@@ -49,11 +49,12 @@ pub use parse::{
 
 use self::parse::PROVIDER;
 use crate::error::ProviderError;
+use crate::global::time::date_known_at_for_exchange;
 use crate::http::{Auth, GatewayRequest, HttpGateway, RequestBudget, SecretString};
 use crate::manifest::parse_manifest;
 use crate::official::clock::{system_clock, Clock};
 use crate::official::common::{
-    date_to_ns, date_to_timestamp, provider_id, resolve_figi, timestamp_date, NANOS_PER_DAY,
+    date_to_ns, provider_id, resolve_figi, timestamp_date, NANOS_PER_DAY,
 };
 
 /// `eodhd` manifest source.
@@ -540,7 +541,7 @@ impl Eodhd {
                     continue;
                 };
                 let known_at = match d.declaration_date {
-                    Some(decl) => date_to_timestamp(decl)?,
+                    Some(decl) => date_known_at_for_exchange(decl, q.symbol.exchange())?,
                     None => raw.captured_at,
                 };
                 let currency = match d.currency.as_deref().map(CurrencyCode::parse) {

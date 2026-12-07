@@ -5,7 +5,7 @@
 //! |---|---|
 //! | `end` | `observation_date` |
 //! | `start` | `start` (`None` for instant facts) |
-//! | `filed` (midnight UTC) | `known_at` |
+//! | `accn` (via Submissions) or `filed` | `known_at`: exact EDGAR acceptance UTC when joined; start of `filed + 1` in `America/New_York` otherwise (Rule D3) |
 //! | `accn` | `vintage_id` |
 //! | `form`, `fy`, `fp`, `frame`, `val` | `form`, `fiscal_year`, `fiscal_period`, `frame`, `value` |
 //!
@@ -33,7 +33,8 @@ use serde::Deserialize;
 use super::submissions::{hex, sha256, CikField};
 use super::{ymd, PROVIDER};
 use crate::error::ProviderError;
-use crate::official::common::{date_to_timestamp, days_from_civil};
+use crate::global::time::{date_known_at_in_tz, new_york_tz};
+use crate::official::common::days_from_civil;
 
 /// Maximum canonical key length accepted by `sentinel-core`.
 const MAX_KEY_LEN: usize = 128;
@@ -179,7 +180,8 @@ pub struct XbrlFact {
     pub observation_date: Date,
     /// Filing date (`filed`).
     pub filed: Date,
-    /// Midnight UTC of `filed`.
+    /// Knowledge timestamp: exact EDGAR acceptance instant (UTC) when joined with
+    /// Submissions, or start of `filed + 1` in `America/New_York` otherwise (Rule D3).
     pub known_at: Timestamp,
     /// Accession number of the reporting filing (`accn`).
     pub vintage_id: VintageId,
@@ -340,6 +342,11 @@ fn json_error(what: &str, e: &sonic_rs::Error) -> ProviderError {
 /// when `expected` is given, the payload CIK must match it; facts with `known_at > as_of`
 /// are excluded, as are facts outside `filter`.
 ///
+/// Standalone parses without a Submissions acceptance map stamp each fact's `known_at`
+/// conservatively at the start of `filed + 1` in `America/New_York` (Rule D3). Call
+/// [`parse_company_facts_with_acceptances`] when Submissions acceptance timestamps are
+/// available so CompanyFacts and Submissions share identical intraday `known_at` values.
+///
 /// Fiscal labels (`fiscal_year` / `fiscal_period`) are anchored to the **earliest
 /// visible filing** across all visible facts (`known_at <= as_of`) for each period end
 /// (`observation_date` + duration class), independent of `filter`, so comparative rows
@@ -350,6 +357,23 @@ pub fn parse_company_facts(
     expected: Option<&SecCik>,
     as_of: Timestamp,
     filter: &FactFilter,
+) -> Result<SecCompanyFacts, ProviderError> {
+    parse_company_facts_with_acceptances(body, expected, as_of, filter, None)
+}
+
+/// Parses a CompanyFacts XBRL JSON payload (pure, offline) using an optional
+/// `accession_number -> known_at` map from [`super::submissions::SecSubmissions::acceptance_map`].
+///
+/// When a fact's accession is present in `acceptances`, its `known_at` matches the
+/// filing's exact Submissions `known_at` (Rule D3). Otherwise `known_at` falls back
+/// conservatively to the start of `filed + 1` in `America/New_York` (`04:00Z` EDT /
+/// `05:00Z` EST) so date-only `filed` values never cause intraday look-ahead.
+pub fn parse_company_facts_with_acceptances(
+    body: &[u8],
+    expected: Option<&SecCik>,
+    as_of: Timestamp,
+    filter: &FactFilter,
+    acceptances: Option<&HashMap<String, Timestamp>>,
 ) -> Result<SecCompanyFacts, ProviderError> {
     let doc: RawCompanyFacts<'_> =
         sonic_rs::from_slice(body).map_err(|e| json_error("companyfacts json", &e))?;
@@ -382,6 +406,10 @@ pub fn parse_company_facts(
         fp: Option<Arc<str>>,
     }
 
+    let ny_tz = new_york_tz()?;
+    // Cache `filed -> start of (filed + 1) in America/New_York` across rows to keep
+    // large CompanyFacts parses fast (~19 ms on 5 MB payloads).
+    let mut filed_known_at_cache: HashMap<Date, Timestamp> = HashMap::new();
     // Low-cardinality strings are shared (`10-K`, `FY`, `CY2024Q1I`, `USD`, ...).
     let mut strings = Interner::default();
     // Earliest-filing (fy, fp) anchor per `(observation_date, period_code)` across ALL
@@ -411,7 +439,17 @@ pub fn parse_company_facts(
                 };
                 for raw in rows {
                     let filed = ymd(&raw.filed.0)?;
-                    let known_at = date_to_timestamp(filed)?;
+                    let known_at = if let Some(&ts) =
+                        acceptances.and_then(|map| map.get(raw.accn.0.as_ref()))
+                    {
+                        ts
+                    } else if let Some(&ts) = filed_known_at_cache.get(&filed) {
+                        ts
+                    } else {
+                        let ts = date_known_at_in_tz(filed, ny_tz)?;
+                        filed_known_at_cache.insert(filed, ts);
+                        ts
+                    };
                     if known_at > as_of {
                         continue;
                     }
