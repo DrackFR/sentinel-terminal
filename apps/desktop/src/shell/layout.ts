@@ -1,0 +1,491 @@
+// Tiling layout model: grid-based panels, 16:9 / 32:9 presets, undo stack and
+// ticker-group sync. Pure state (no DOM) so it is trivially testable and cheap
+// to reflow.
+import type { FreshnessMeta } from "./FreshnessBadge";
+
+export type TickerGroup = "A" | "B" | "C" | "None";
+export const TICKER_GROUPS: readonly TickerGroup[] = ["A", "B", "C", "None"];
+
+export type PresetId = "16:9" | "32:9";
+
+export interface LayoutPreset {
+  id: PresetId;
+  label: string;
+  cols: number;
+  rows: number;
+  maxPanels: number;
+}
+
+export const PRESETS: Readonly<Record<PresetId, LayoutPreset>> = {
+  "16:9": { id: "16:9", label: "16:9 notebook", cols: 12, rows: 8, maxPanels: 6 },
+  "32:9": { id: "32:9", label: "32:9 ultrawide", cols: 24, rows: 6, maxPanels: 12 },
+};
+
+export interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export type Direction = "left" | "right" | "up" | "down";
+
+export interface PanelState {
+  id: string;
+  commandCode: string;
+  title: string;
+  symbol?: string;
+  figi?: string;
+  exchange?: string;
+  assetClass?: string;
+  modifier?: string;
+  group: TickerGroup;
+  rect: Rect;
+  freshness: FreshnessMeta;
+}
+
+export interface PanelSpec {
+  commandCode: string;
+  title: string;
+  symbol?: string;
+  figi?: string;
+  exchange?: string;
+  assetClass?: string;
+  modifier?: string;
+  group?: TickerGroup;
+  freshness: FreshnessMeta;
+}
+
+interface Snapshot {
+  presetId: PresetId;
+  panels: PanelState[];
+  focusedId: string | undefined;
+  groupSymbols: [TickerGroup, { symbol: string; figi: string }][];
+}
+
+const UNDO_LIMIT = 100;
+
+function clonePanel(p: PanelState): PanelState {
+  return { ...p, rect: { ...p.rect }, freshness: { ...p.freshness } };
+}
+
+function overlaps(a: Rect, b: Rect): boolean {
+  return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+}
+
+function overlapArea(a: Rect, b: Rect): number {
+  const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+  const h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+  return w > 0 && h > 0 ? w * h : 0;
+}
+
+/** Evenly tiles `n` panels onto a `cols` x `rows` grid (last row stretches to fill). */
+export function autoTile(n: number, cols: number, rows: number): Rect[] {
+  if (n <= 0) {
+    return [];
+  }
+  const c = Math.min(n, Math.max(1, Math.ceil(Math.sqrt((n * cols) / rows))));
+  const r = Math.ceil(n / c);
+  const rects: Rect[] = [];
+  for (let row = 0; row < r; row += 1) {
+    const inRow = row === r - 1 ? n - c * (r - 1) : c;
+    const y0 = Math.floor((row * rows) / r);
+    const y1 = Math.floor(((row + 1) * rows) / r);
+    for (let col = 0; col < inRow; col += 1) {
+      const x0 = Math.floor((col * cols) / inRow);
+      const x1 = Math.floor(((col + 1) * cols) / inRow);
+      rects.push({ x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
+    }
+  }
+  return rects;
+}
+
+type Listener = () => void;
+
+export class LayoutManager {
+  private presetId: PresetId;
+  private panelList: PanelState[] = [];
+  private focusedId: string | undefined;
+  private groupSymbols = new Map<TickerGroup, { symbol: string; figi: string }>();
+  private undoStack: Snapshot[] = [];
+  private listeners = new Set<Listener>();
+  private seq = 0;
+
+  constructor(presetId: PresetId = "32:9") {
+    this.presetId = presetId;
+  }
+
+  // --- observation --------------------------------------------------------
+  subscribe(listener: Listener): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  private notify(): void {
+    for (const l of this.listeners) {
+      l();
+    }
+  }
+
+  get preset(): LayoutPreset {
+    return PRESETS[this.presetId];
+  }
+
+  get panels(): readonly PanelState[] {
+    return this.panelList;
+  }
+
+  get focusedPanelId(): string | undefined {
+    return this.focusedId;
+  }
+
+  get focusedPanel(): PanelState | undefined {
+    return this.getPanel(this.focusedId);
+  }
+
+  get undoDepth(): number {
+    return this.undoStack.length;
+  }
+
+  getPanel(id: string | undefined): PanelState | undefined {
+    return id === undefined ? undefined : this.panelList.find((p) => p.id === id);
+  }
+
+  // --- undo ---------------------------------------------------------------
+  private snapshot(): Snapshot {
+    return {
+      presetId: this.presetId,
+      panels: this.panelList.map(clonePanel),
+      focusedId: this.focusedId,
+      groupSymbols: [...this.groupSymbols.entries()].map(([g, v]) => [g, { ...v }]),
+    };
+  }
+
+  private pushUndo(): void {
+    this.undoStack.push(this.snapshot());
+    if (this.undoStack.length > UNDO_LIMIT) {
+      this.undoStack.shift();
+    }
+  }
+
+  /** Reverts the last panel close or tiling change. Returns false when nothing to undo. */
+  undo(): boolean {
+    const snap = this.undoStack.pop();
+    if (snap === undefined) {
+      return false;
+    }
+    this.presetId = snap.presetId;
+    this.panelList = snap.panels;
+    this.focusedId = snap.focusedId;
+    this.groupSymbols = new Map(snap.groupSymbols);
+    this.notify();
+    return true;
+  }
+
+  // --- panels -------------------------------------------------------------
+  /** Opens a panel and re-tiles the workspace; evicts nothing: returns undefined when full. */
+  openPanel(spec: PanelSpec): PanelState | undefined {
+    if (this.panelList.length >= this.preset.maxPanels) {
+      return undefined;
+    }
+    this.pushUndo();
+    this.seq += 1;
+    const group = spec.group ?? "None";
+    const shared = group === "None" ? undefined : this.groupSymbols.get(group);
+    const panel: PanelState = {
+      id: `panel-${this.seq}`,
+      commandCode: spec.commandCode,
+      title: spec.title,
+      group,
+      rect: { x: 0, y: 0, w: 1, h: 1 },
+      freshness: { ...spec.freshness },
+    };
+    const symbol = shared?.symbol ?? spec.symbol;
+    const figi = shared?.figi ?? spec.figi;
+    if (symbol !== undefined) {
+      panel.symbol = symbol;
+    }
+    if (figi !== undefined) {
+      panel.figi = figi;
+    }
+    if (spec.exchange !== undefined) {
+      panel.exchange = spec.exchange;
+    }
+    if (spec.assetClass !== undefined) {
+      panel.assetClass = spec.assetClass;
+    }
+    if (spec.modifier !== undefined) {
+      panel.modifier = spec.modifier;
+    }
+    this.panelList.push(panel);
+    this.retile();
+    this.focusedId = panel.id;
+    if (group !== "None" && symbol !== undefined && figi !== undefined) {
+      this.groupSymbols.set(group, { symbol, figi });
+      this.propagate(group, symbol, figi);
+    }
+    this.notify();
+    return panel;
+  }
+
+  closePanel(id: string): boolean {
+    const idx = this.panelList.findIndex((p) => p.id === id);
+    if (idx < 0) {
+      return false;
+    }
+    this.pushUndo();
+    this.panelList.splice(idx, 1);
+    this.retile();
+    if (this.focusedId === id) {
+      const next = this.panelList[Math.min(idx, this.panelList.length - 1)];
+      this.focusedId = next?.id;
+    }
+    this.notify();
+    return true;
+  }
+
+  closeFocused(): boolean {
+    return this.focusedId === undefined ? false : this.closePanel(this.focusedId);
+  }
+
+  /** Moves focus (no undo entry: focus is not a layout change). */
+  focus(id: string): boolean {
+    if (this.focusedId === id || this.getPanel(id) === undefined) {
+      return this.focusedId === id;
+    }
+    this.focusedId = id;
+    this.notify();
+    return true;
+  }
+
+  /** Tab / Shift+Tab focus cycling in reading order. */
+  cycleFocus(delta: 1 | -1): string | undefined {
+    const n = this.panelList.length;
+    if (n === 0) {
+      return undefined;
+    }
+    const idx = this.panelList.findIndex((p) => p.id === this.focusedId);
+    const next = this.panelList[(idx + delta + n * 2) % n] as PanelState;
+    this.focusedId = next.id;
+    this.notify();
+    return next.id;
+  }
+
+  setPreset(id: PresetId): boolean {
+    if (id === this.presetId) {
+      return true;
+    }
+    this.pushUndo();
+    this.presetId = id;
+    // Drop overflow panels beyond the preset capacity (they remain recoverable via undo).
+    if (this.panelList.length > this.preset.maxPanels) {
+      this.panelList = this.panelList.slice(0, this.preset.maxPanels);
+      if (this.getPanel(this.focusedId) === undefined) {
+        this.focusedId = this.panelList[0]?.id;
+      }
+    }
+    this.retile();
+    this.notify();
+    return true;
+  }
+
+  /** Resets every panel to the preset's automatic tiling. */
+  retile(): void {
+    const rects = autoTile(this.panelList.length, this.preset.cols, this.preset.rows);
+    this.panelList.forEach((p, i) => {
+      p.rect = rects[i] as Rect;
+    });
+  }
+
+  // --- move / resize ------------------------------------------------------
+  private clampRect(r: Rect): Rect | undefined {
+    const { cols, rows } = this.preset;
+    if (r.w < 1 || r.h < 1 || r.x < 0 || r.y < 0 || r.x + r.w > cols || r.y + r.h > rows) {
+      return undefined;
+    }
+    return r;
+  }
+
+  private collisions(rect: Rect, ignoreId: string): PanelState[] {
+    return this.panelList.filter((p) => p.id !== ignoreId && overlaps(p.rect, rect));
+  }
+
+  private static delta(dir: Direction): [number, number] {
+    switch (dir) {
+      case "left":
+        return [-1, 0];
+      case "right":
+        return [1, 0];
+      case "up":
+        return [0, -1];
+      case "down":
+        return [0, 1];
+    }
+  }
+
+  /**
+   * Shift+Arrow: move one cell. Ctrl+Shift+Arrow (`toEdge`): snap to the grid edge.
+   * Bumping into another panel swaps their rectangles.
+   */
+  movePanel(id: string, dir: Direction, toEdge = false): boolean {
+    const panel = this.getPanel(id);
+    if (panel === undefined) {
+      return false;
+    }
+    const [dx, dy] = LayoutManager.delta(dir);
+    const { cols, rows } = this.preset;
+    let target: Rect;
+    if (toEdge) {
+      target = { ...panel.rect };
+      if (dx < 0) target.x = 0;
+      if (dx > 0) target.x = cols - panel.rect.w;
+      if (dy < 0) target.y = 0;
+      if (dy > 0) target.y = rows - panel.rect.h;
+    } else {
+      target = { ...panel.rect, x: panel.rect.x + dx, y: panel.rect.y + dy };
+    }
+    if (this.clampRect(target) === undefined) {
+      return false;
+    }
+    if (target.x === panel.rect.x && target.y === panel.rect.y) {
+      return false;
+    }
+    const hits = this.collisions(target, id);
+    if (hits.length === 0) {
+      this.pushUndo();
+      panel.rect = target;
+      this.notify();
+      return true;
+    }
+    const other = hits.reduce((best, p) => (overlapArea(p.rect, target) > overlapArea(best.rect, target) ? p : best));
+    this.pushUndo();
+    const mine = panel.rect;
+    panel.rect = other.rect;
+    other.rect = mine;
+    this.notify();
+    return true;
+  }
+
+  /**
+   * Alt+Arrow: right/down grow, left/up shrink the panel by one cell.
+   * Alt+Shift+Arrow (`toEdge`): expand toward that edge until blocked.
+   */
+  resizePanel(id: string, dir: Direction, toEdge = false): boolean {
+    const panel = this.getPanel(id);
+    if (panel === undefined) {
+      return false;
+    }
+    const grow = (r: Rect): Rect => {
+      switch (dir) {
+        case "right":
+          return { ...r, w: r.w + 1 };
+        case "down":
+          return { ...r, h: r.h + 1 };
+        case "left":
+          return { ...r, x: r.x - 1, w: r.w + 1 };
+        case "up":
+          return { ...r, y: r.y - 1, h: r.h + 1 };
+      }
+    };
+    const shrink = (r: Rect): Rect => {
+      switch (dir) {
+        case "right":
+          return { ...r, w: r.w - 1 };
+        case "down":
+          return { ...r, h: r.h - 1 };
+        case "left":
+          return { ...r, w: r.w - 1 };
+        case "up":
+          return { ...r, h: r.h - 1 };
+      }
+    };
+    let next = { ...panel.rect };
+    if (toEdge) {
+      for (;;) {
+        const cand = this.clampRect(grow(next));
+        if (cand === undefined || this.collisions(cand, id).length > 0) {
+          break;
+        }
+        next = cand;
+      }
+    } else if (dir === "right" || dir === "down") {
+      const cand = this.clampRect(grow(next));
+      if (cand !== undefined && this.collisions(cand, id).length === 0) {
+        next = cand;
+      }
+    } else {
+      const cand = this.clampRect(shrink(next));
+      if (cand !== undefined) {
+        next = cand;
+      }
+    }
+    if (next.x === panel.rect.x && next.y === panel.rect.y && next.w === panel.rect.w && next.h === panel.rect.h) {
+      return false;
+    }
+    this.pushUndo();
+    panel.rect = next;
+    this.notify();
+    return true;
+  }
+
+  // --- ticker groups ------------------------------------------------------
+  private propagate(group: TickerGroup, symbol: string, figi: string): void {
+    if (group === "None") {
+      return;
+    }
+    for (const p of this.panelList) {
+      if (p.group === group) {
+        p.symbol = symbol;
+        p.figi = figi;
+      }
+    }
+  }
+
+  /** Assigns a panel to group A/B/C/None. Joining a group adopts that group's current symbol. */
+  setGroup(id: string, group: TickerGroup): boolean {
+    const panel = this.getPanel(id);
+    if (panel === undefined || panel.group === group) {
+      return false;
+    }
+    this.pushUndo();
+    panel.group = group;
+    if (group !== "None") {
+      const shared = this.groupSymbols.get(group);
+      if (shared !== undefined) {
+        panel.symbol = shared.symbol;
+        panel.figi = shared.figi;
+      } else if (panel.symbol !== undefined && panel.figi !== undefined) {
+        this.groupSymbols.set(group, { symbol: panel.symbol, figi: panel.figi });
+      }
+    }
+    this.notify();
+    return true;
+  }
+
+  /** Changes a panel's symbol; propagates to every panel in the same non-None group. */
+  setSymbol(id: string, figi: string, symbol: string): boolean {
+    const panel = this.getPanel(id);
+    if (panel === undefined) {
+      return false;
+    }
+    this.pushUndo();
+    panel.symbol = symbol;
+    panel.figi = figi;
+    if (panel.group !== "None") {
+      this.groupSymbols.set(panel.group, { symbol, figi });
+      this.propagate(panel.group, symbol, figi);
+    }
+    this.notify();
+    return true;
+  }
+
+  setFreshness(id: string, meta: FreshnessMeta): void {
+    const panel = this.getPanel(id);
+    if (panel !== undefined) {
+      panel.freshness = { ...meta };
+      this.notify();
+    }
+  }
+}

@@ -7,6 +7,7 @@
     "dev": "vite --port 1420 --strictPort",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
+    "test": "vitest run --reporter=verbose",
     "tauri": "tauri"
   },
   "dependencies": {
@@ -14,7 +15,9 @@
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.13.0",
+    "jsdom": "^31.0.1",
     "typescript": "~5.9.3",
-    "vite": "^7.3.8"
+    "vite": "^7.3.8",
+    "vitest": "^5.1.2"
   }
 }

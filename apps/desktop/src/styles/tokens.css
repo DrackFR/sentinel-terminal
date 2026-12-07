@@ -5,34 +5,55 @@
  */
 :root {
   /* Surfaces (Obsidian) */
-  --surface-root: #000000;
-  --surface-panel: #07080a;
-  --surface-header: #0e1116;
-  --surface-elevated: #161b22;
+  --bg-canvas: #000000;
+  --bg-panel: #07080A;
+  --bg-header: #0E1116;
+  --bg-elevated: #161B22;
 
   /* Hairlines (1px) */
-  --hairline-default: #1f242d;
-  --hairline-focus: #384152;
-  --hairline-active: #c0c8d2;
+  --border-default: #1F242D;
+  --border-focus: #384152;
+  --border-active-indicator: #C0C8D2;
 
   /* Brushed Silver text */
-  --text-primary: #e6eaf0;
-  --text-secondary: #9aa4b2;
-  --text-meta: #5c6675;
+  --text-primary: #E6EAF0;
+  --text-secondary: #9AA4B2;
+  --text-muted: #5C6675;
 
-  /* Functional semantics */
-  --signal-up: #18c97e;
-  --signal-down: #f2484b;
-  --signal-warn: #f5a524;
-  --signal-ai: #4cc9f0;
+  /* Strict functional semantics */
+  --semantic-up: #18C97E;
+  --semantic-down: #F2484B;
+  --semantic-warn: #F5A524;
+  --semantic-ai: #4CC9F0;
 
-  /* Typography */
-  --font-sans: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  /* Typography: geometric sans 11-12px, monospace 11-13px, tabular numerals */
+  --font-ui: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
-  --font-size-label: 11px;
-  --font-size-body: 12px;
-  --font-size-value: 13px;
-  --line-height-mono: 1.25;
+  --text-size-ui: 12px;
+  --text-size-label: 11px;
+  --text-size-data: 12px;
+  --text-size-data-lg: 13px;
+  --line-height-data: 1.25;
+  --numeric-variant: tabular-nums;
+
+  /* Legacy aliases kept for the SPEC-0001 boot screen */
+  --surface-root: var(--bg-canvas);
+  --surface-panel: var(--bg-panel);
+  --surface-header: var(--bg-header);
+  --surface-elevated: var(--bg-elevated);
+  --hairline-default: var(--border-default);
+  --hairline-focus: var(--border-focus);
+  --hairline-active: var(--border-active-indicator);
+  --text-meta: var(--text-muted);
+  --signal-up: var(--semantic-up);
+  --signal-down: var(--semantic-down);
+  --signal-warn: var(--semantic-warn);
+  --signal-ai: var(--semantic-ai);
+  --font-sans: var(--font-ui);
+  --font-size-label: var(--text-size-label);
+  --font-size-body: var(--text-size-ui);
+  --font-size-value: var(--text-size-data-lg);
+  --line-height-mono: var(--line-height-data);
 
   /* Geometry */
   --hairline: 1px;
@@ -57,6 +78,14 @@ body {
   color: var(--text-primary);
   font-family: var(--font-sans);
   font-size: var(--font-size-body);
+}
+
+/* Monospace + tabular numerals for every number, ticker and command. */
+.mono,
+[data-numeric] {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--line-height-data);
 }
 
 .boot {

@@ -1,0 +1,288 @@
+/*
+ * Shell chrome: tiling workspace, panel headers, freshness badges, command bar.
+ * Colors come only from tokens.css custom properties. No shadows, no gradients.
+ */
+.shell {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  height: 100%;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--text-size-ui);
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid var(--border-default);
+  padding: 0 4px;
+  cursor: pointer;
+}
+
+button:hover {
+  background: var(--bg-header);
+}
+
+button:focus-visible {
+  outline: 1px solid var(--border-active-indicator);
+}
+
+/* Top bar */
+.topbar {
+  --topbar-scale: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 4px;
+  background: var(--bg-header);
+  border-bottom: 1px solid var(--border-default);
+  font-size: calc(var(--text-size-ui) * var(--topbar-scale));
+}
+
+.topbar__brand {
+  letter-spacing: 0.2em;
+  color: var(--text-primary);
+}
+
+.topbar__open {
+  color: var(--text-secondary);
+}
+
+.pills,
+.presets {
+  display: flex;
+  gap: 4px;
+}
+
+.presets {
+  margin-left: auto;
+}
+
+.pill,
+.preset {
+  font-size: var(--text-size-label);
+  color: var(--text-secondary);
+}
+
+.preset[aria-pressed="true"] {
+  color: var(--text-primary);
+  border-color: var(--border-active-indicator);
+}
+
+/* Workspace + panels */
+.workspace {
+  display: grid;
+  gap: 1px;
+  min-height: 0;
+  background: var(--bg-canvas);
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-default);
+  border-top: 1px solid var(--border-default);
+}
+
+.panel--focused {
+  border: 1px solid var(--border-focus);
+  border-top: 1px solid var(--border-active-indicator);
+}
+
+.panel__header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px;
+  min-height: 20px;
+  background: var(--bg-header);
+  border-bottom: 1px solid var(--border-default);
+}
+
+.panel__title {
+  font-size: var(--text-size-data);
+  color: var(--text-primary);
+}
+
+.panel__symbol {
+  font-size: var(--text-size-data);
+  color: var(--text-secondary);
+  margin-right: auto;
+}
+
+.panel__group {
+  font-size: var(--text-size-label);
+  color: var(--text-secondary);
+}
+
+.panel__group[data-group="A"],
+.panel__group[data-group="B"],
+.panel__group[data-group="C"] {
+  color: var(--text-primary);
+  border-color: var(--border-focus);
+}
+
+.panel__close {
+  color: var(--text-muted);
+  border: 0;
+}
+
+.panel__body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 4px;
+}
+
+/* Freshness badges (Rule D5): A up, L primary, S/STALE/* warn. */
+.freshness-badge {
+  font-family: var(--font-mono);
+  font-size: var(--text-size-label);
+  font-variant-numeric: var(--numeric-variant);
+  line-height: var(--line-height-data);
+  padding: 0 4px;
+  border: 1px solid currentcolor;
+}
+
+.freshness-badge[data-code="A"] {
+  color: var(--semantic-up);
+}
+
+.freshness-badge[data-code="L"] {
+  color: var(--text-primary);
+}
+
+.freshness-badge[data-code="S"],
+.freshness-badge[data-code="STALE"],
+.freshness-badge[data-code="*"] {
+  color: var(--semantic-warn);
+}
+
+/* Placeholder panel body */
+.placeholder {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 2px 12px;
+  margin: 0;
+  font-size: var(--text-size-data);
+}
+
+.placeholder dt {
+  color: var(--text-muted);
+}
+
+.placeholder dd {
+  margin: 0;
+  color: var(--text-primary);
+}
+
+.placeholder__note {
+  margin: 8px 0 0;
+  color: var(--text-muted);
+  font-size: var(--text-size-label);
+}
+
+/* Command bar overlay */
+.command-bar {
+  position: fixed;
+  top: 10%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(640px, 90vw);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-active-indicator);
+  z-index: 10;
+}
+
+.command-bar[hidden],
+.help-modal[hidden] {
+  display: none;
+}
+
+.command-bar__input {
+  width: 100%;
+  padding: 6px 8px;
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  border: 0;
+  border-bottom: 1px solid var(--border-default);
+  font-size: var(--text-size-data-lg);
+  outline: none;
+}
+
+.command-bar__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 320px;
+  overflow: auto;
+}
+
+.command-bar__item {
+  display: grid;
+  grid-template-columns: 80px 1fr auto;
+  gap: 8px;
+  padding: 2px 8px;
+  color: var(--text-secondary);
+}
+
+.command-bar__item[aria-selected="true"] {
+  background: var(--bg-header);
+  color: var(--text-primary);
+  border-left: 1px solid var(--border-active-indicator);
+}
+
+.command-bar__code {
+  color: var(--text-primary);
+}
+
+.command-bar__meta {
+  color: var(--text-muted);
+  font-size: var(--text-size-label);
+}
+
+.command-bar__hint {
+  padding: 2px 8px;
+  border-top: 1px solid var(--border-default);
+  color: var(--text-muted);
+  font-size: var(--text-size-label);
+}
+
+.command-bar__hint[data-state="ok"] {
+  color: var(--semantic-up);
+}
+
+.command-bar__hint[data-state="error"] {
+  color: var(--semantic-down);
+}
+
+/* Status bar + help */
+.statusbar {
+  padding: 0 4px;
+  background: var(--bg-header);
+  border-top: 1px solid var(--border-default);
+  color: var(--text-muted);
+  font-size: var(--text-size-label);
+}
+
+.help-modal {
+  position: fixed;
+  top: 15%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(520px, 90vw);
+  padding: 8px 12px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-focus);
+  z-index: 11;
+}
+
+.help-modal__title {
+  margin: 0 0 4px;
+  font-size: var(--text-size-data-lg);
+}
