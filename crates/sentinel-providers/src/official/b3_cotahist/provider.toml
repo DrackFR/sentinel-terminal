@@ -1,0 +1,14 @@
+id = "b3_cotahist"
+region = "BR"
+asset_classes = ["EQ", "ETF", "OPT", "FUT"]
+protocols = ["positional_file"]
+pit_vintages = false
+byok_required = false
+commercial_redistribution_allowed = true
+contract_tests = ["tests/b3_cotahist_contract.rs"]
+
+[rate_limit]
+kind = "sequential_burst_one"
+requests = 1
+per_seconds = 5
+burst = 1

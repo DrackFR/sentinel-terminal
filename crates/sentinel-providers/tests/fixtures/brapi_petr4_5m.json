@@ -1,0 +1,44 @@
+{
+  "results": [
+    {
+      "symbol": "PETR4",
+      "currency": "BRL",
+      "historicalDataPrice": [
+        {
+          "date": 1796648400,
+          "open": 32.75,
+          "high": 32.9,
+          "low": 32.7,
+          "close": 32.85,
+          "volume": 50000,
+          "adjustedClose": 32.85
+        },
+        {
+          "date": 1796648700,
+          "open": 32.85,
+          "high": 32.95,
+          "low": 32.8,
+          "close": 32.9,
+          "volume": 42000,
+          "adjustedClose": 32.9
+        },
+        {
+          "date": 1796659200,
+          "open": 32.9,
+          "high": 33.0,
+          "low": 32.9,
+          "close": 33.0,
+          "volume": 10,
+          "adjustedClose": 33.0
+        }
+      ],
+      "dividendsData": {
+        "cashDividends": [],
+        "stockDividends": [],
+        "subscriptions": []
+      }
+    }
+  ],
+  "requestedAt": "2026-12-07T13:10:00.000Z",
+  "took": "9ms"
+}
