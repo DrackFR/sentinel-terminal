@@ -27,7 +27,7 @@ pub fn health_snapshot() -> BootHealth {
         layers: [
             sentinel_core::CRATE_ID,
             sentinel_storage::CRATE_ID,
-            sentinel_bquant::CRATE_ID,
+            sentinel_squant::CRATE_ID,
         ],
     }
 }
@@ -59,7 +59,7 @@ mod tests {
         assert_eq!(health.commands_total, 82);
         assert_eq!(
             health.layers,
-            ["sentinel-core", "sentinel-storage", "sentinel-bquant"]
+            ["sentinel-core", "sentinel-storage", "sentinel-squant"]
         );
         assert!(!health.version.is_empty());
     }

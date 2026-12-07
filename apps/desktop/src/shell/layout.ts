@@ -1,6 +1,7 @@
 // Tiling layout model: grid-based panels, 16:9 / 32:9 presets, undo stack and
 // ticker-group sync. Pure state (no DOM) so it is trivially testable and cheap
 // to reflow.
+import type { CanonicalIdentity } from "../registry/contracts";
 import { type FreshnessMeta, normalizeFreshness, pendingFreshness } from "./FreshnessBadge";
 
 export type TickerGroup = "A" | "B" | "C" | "None";
@@ -46,6 +47,14 @@ export interface PanelState {
   freshness: FreshnessMeta;
 }
 
+/** Full data identity of a panel / ticker group (Rule D1). */
+export interface PanelIdentity {
+  readonly symbol: string;
+  readonly figi: string;
+  readonly exchange?: string;
+  readonly assetClass?: string;
+}
+
 export interface PanelSpec {
   commandCode: string;
   /** Defaults to `commandCode` when omitted. */
@@ -66,7 +75,7 @@ interface Snapshot {
   parked: PanelState[];
   saved: [PresetId, [string, Rect][]][];
   focusedId: string | undefined;
-  groupSymbols: [TickerGroup, { symbol: string; figi: string }][];
+  groupSymbols: [TickerGroup, PanelIdentity][];
 }
 
 const UNDO_LIMIT = 100;
@@ -78,6 +87,19 @@ function clonePanel(p: PanelState): PanelState {
 /** Data identity of a panel (D5): what its freshness badge is about. */
 function identityKey(p: PanelState): string {
   return [p.commandCode, p.invokedCode, p.symbol ?? "", p.figi ?? "", p.exchange ?? "", p.assetClass ?? "", p.modifier ?? ""].join("|");
+}
+
+/** The panel's full identity, or undefined while it has no symbol + FIGI. */
+function identityOf(p: PanelState): PanelIdentity | undefined {
+  if (p.symbol === undefined || p.figi === undefined) {
+    return undefined;
+  }
+  return {
+    symbol: p.symbol,
+    figi: p.figi,
+    ...(p.exchange !== undefined ? { exchange: p.exchange } : {}),
+    ...(p.assetClass !== undefined ? { assetClass: p.assetClass } : {}),
+  };
 }
 
 function overlaps(a: Rect, b: Rect): boolean {
@@ -121,7 +143,7 @@ export class LayoutManager {
   /** Per-preset saved rectangles, keyed by panel id. */
   private saved = new Map<PresetId, Map<string, Rect>>();
   private focusedId: string | undefined;
-  private groupSymbols = new Map<TickerGroup, { symbol: string; figi: string }>();
+  private groupSymbols = new Map<TickerGroup, PanelIdentity>();
   private undoStack: Snapshot[] = [];
   private redoStack: Snapshot[] = [];
   private listeners = new Set<Listener>();
@@ -264,19 +286,19 @@ export class LayoutManager {
       rect: { x: 0, y: 0, w: 1, h: 1 },
       freshness: normalizeFreshness(spec.freshness),
     };
-    const symbol = shared?.symbol ?? spec.symbol;
-    const figi = shared?.figi ?? spec.figi;
-    if (symbol !== undefined) {
-      panel.symbol = symbol;
+    // A panel joining a group with a current identity adopts that full identity.
+    const source = shared ?? spec;
+    if (source.symbol !== undefined) {
+      panel.symbol = source.symbol;
     }
-    if (figi !== undefined) {
-      panel.figi = figi;
+    if (source.figi !== undefined) {
+      panel.figi = source.figi;
     }
-    if (spec.exchange !== undefined) {
-      panel.exchange = spec.exchange;
+    if (source.exchange !== undefined) {
+      panel.exchange = source.exchange;
     }
-    if (spec.assetClass !== undefined) {
-      panel.assetClass = spec.assetClass;
+    if (source.assetClass !== undefined) {
+      panel.assetClass = source.assetClass;
     }
     if (spec.modifier !== undefined) {
       panel.modifier = spec.modifier;
@@ -284,9 +306,10 @@ export class LayoutManager {
     this.panelList.push(panel);
     this.retile();
     this.focusedId = panel.id;
-    if (group !== "None" && symbol !== undefined && figi !== undefined) {
-      this.groupSymbols.set(group, { symbol, figi });
-      this.propagate(group, symbol, figi);
+    const identity = identityOf(panel);
+    if (group !== "None" && identity !== undefined) {
+      this.groupSymbols.set(group, identity);
+      this.propagate(group, identity);
     }
     this.notify();
     return panel;
@@ -511,22 +534,38 @@ export class LayoutManager {
   }
 
   // --- ticker groups ------------------------------------------------------
-  /** D5: a changed data identity (symbol/FIGI) drops the old badge back to pending/STALE. */
-  private static applyIdentity(panel: PanelState, symbol: string, figi: string): void {
-    if (panel.symbol !== symbol || panel.figi !== figi) {
-      panel.symbol = symbol;
-      panel.figi = figi;
+  /**
+   * Sets symbol, FIGI, exchange and asset class exactly from `identity` (an absent
+   * optional field is deleted, so a navigated symbol never keeps the exchange / asset
+   * class of the originally typed line). D5: a changed symbol or FIGI drops the old
+   * badge back to pending/STALE.
+   */
+  private static applyIdentity(panel: PanelState, identity: PanelIdentity): void {
+    const changed = panel.symbol !== identity.symbol || panel.figi !== identity.figi;
+    panel.symbol = identity.symbol;
+    panel.figi = identity.figi;
+    if (identity.exchange !== undefined) {
+      panel.exchange = identity.exchange;
+    } else {
+      delete panel.exchange;
+    }
+    if (identity.assetClass !== undefined) {
+      panel.assetClass = identity.assetClass;
+    } else {
+      delete panel.assetClass;
+    }
+    if (changed) {
       panel.freshness = pendingFreshness();
     }
   }
 
-  private propagate(group: TickerGroup, symbol: string, figi: string): void {
+  private propagate(group: TickerGroup, identity: PanelIdentity): void {
     if (group === "None") {
       return;
     }
     for (const p of [...this.panelList, ...this.parked]) {
       if (p.group === group) {
-        LayoutManager.applyIdentity(p, symbol, figi);
+        LayoutManager.applyIdentity(p, identity);
       }
     }
   }
@@ -541,29 +580,62 @@ export class LayoutManager {
     panel.group = group;
     if (group !== "None") {
       const shared = this.groupSymbols.get(group);
+      const own = identityOf(panel);
       if (shared !== undefined) {
-        LayoutManager.applyIdentity(panel, shared.symbol, shared.figi);
-      } else if (panel.symbol !== undefined && panel.figi !== undefined) {
-        // Seeding the group: existing (blank) members adopt the first symbol and FIGI.
-        this.groupSymbols.set(group, { symbol: panel.symbol, figi: panel.figi });
-        this.propagate(group, panel.symbol, panel.figi);
+        LayoutManager.applyIdentity(panel, shared);
+      } else if (own !== undefined) {
+        // Seeding the group: existing (blank) members adopt the first full identity.
+        this.groupSymbols.set(group, own);
+        this.propagate(group, own);
       }
     }
     this.notify();
     return true;
   }
 
-  /** Changes a panel's symbol; propagates to every panel in the same non-None group. */
+  /**
+   * Changes a panel's symbol (navigation); propagates to every panel in the same non-None
+   * group. A navigation carries no exchange or asset class, so both are cleared.
+   */
   setSymbol(id: string, figi: string, symbol: string): boolean {
     const panel = this.getPanel(id);
     if (panel === undefined) {
       return false;
     }
     this.pushUndo();
-    LayoutManager.applyIdentity(panel, symbol, figi);
+    const identity: PanelIdentity = { symbol, figi };
+    LayoutManager.applyIdentity(panel, identity);
     if (panel.group !== "None") {
-      this.groupSymbols.set(panel.group, { symbol, figi });
-      this.propagate(panel.group, symbol, figi);
+      this.groupSymbols.set(panel.group, identity);
+      this.propagate(panel.group, identity);
+    }
+    this.notify();
+    return true;
+  }
+
+  /**
+   * Applies a live identity resolution WITHOUT pushUndo() (the panel's opening already
+   * pushed the only undo entry). No-op (false) if the panel is gone or its symbol changed
+   * since the resolution started. Exchange / asset class fall back to the panel's typed
+   * values when the identity omits them. A non-None group records and propagates it.
+   */
+  applyResolvedIdentity(panelId: string, expectedSymbol: string, identity: CanonicalIdentity): boolean {
+    const panel = [...this.panelList, ...this.parked].find((p) => p.id === panelId);
+    if (panel === undefined || panel.symbol !== expectedSymbol) {
+      return false;
+    }
+    const exchange = identity.exchange ?? panel.exchange;
+    const assetClass = identity.assetClass ?? panel.assetClass;
+    const full: PanelIdentity = {
+      symbol: identity.symbolDisplay,
+      figi: identity.figi,
+      ...(exchange !== undefined ? { exchange } : {}),
+      ...(assetClass !== undefined ? { assetClass } : {}),
+    };
+    LayoutManager.applyIdentity(panel, full);
+    if (panel.group !== "None") {
+      this.groupSymbols.set(panel.group, full);
+      this.propagate(panel.group, full);
     }
     this.notify();
     return true;

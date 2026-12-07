@@ -1,0 +1,15 @@
+[package]
+name = "sentinel-squant"
+description = "Sentinel SQuant: Rust-supervised uv Python worker pool and Arrow IPC bridge."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Rule S1: depends ONLY on `sentinel-core`; never on providers, storage, llm, extract, mcp,
+# tauri, HTTP clients or DB drivers.
+[dependencies]
+sentinel-core.workspace = true
+
+[lints]
+workspace = true

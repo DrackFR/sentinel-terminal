@@ -34,6 +34,9 @@ pub enum CoreError {
     /// A provider or DataHub implementation reported a failure.
     #[error("provider error: {0}")]
     Provider(String),
+    /// A DataHub payload violated a value invariant (non-finite number, ordering, PM range, ...).
+    #[error("invalid datahub payload: {0}")]
+    InvalidPayload(String),
 }
 
 impl CoreError {

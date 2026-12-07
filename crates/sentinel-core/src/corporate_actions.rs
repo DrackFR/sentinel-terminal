@@ -135,7 +135,10 @@ fn build_schedule(
     as_of_date: Timestamp,
     include_cash: bool,
 ) -> Result<Vec<AdjustmentFactor>, CoreError> {
-    let as_of_day = as_of_date.as_second().div_euclid(86_400);
+    // Floor to whole seconds first: `as_second()` truncates toward zero, which would map
+    // the last (fractional) second before 1970-01-01 to day 0 (look-ahead, Rule D3).
+    let secs = as_of_date.as_second() - i64::from(as_of_date.subsec_nanosecond() < 0);
+    let as_of_day = secs.div_euclid(86_400);
     let mut visible: Vec<&CorporateActionEvent> = actions
         .iter()
         .filter(|e| {
@@ -609,6 +612,46 @@ mod tests {
             before, raw,
             "as_of one second before ex_date must not apply it"
         );
+    }
+
+    #[test]
+    fn as_of_cutoff_floors_fractional_seconds_before_the_epoch() {
+        let raw: Vec<RawOhlcvBar> = vec![
+            bar(day(1969, 12, 30), 100.0, 1_000.0),
+            bar(day(1969, 12, 31), 100.0, 1_000.0),
+            bar(day(1970, 1, 1), 50.0, 2_000.0),
+        ];
+        let split = event(
+            CorporateActionKind::Split,
+            day(1970, 1, 1),
+            2.0,
+            1.0,
+            None,
+            at(1969, 12, 1),
+        );
+        // 1969-12-31T23:59:59.5Z: `as_second()` would truncate this to 0 (1970-01-01).
+        let half_second_before = Timestamp::from_nanosecond(-500_000_000).unwrap();
+        assert_eq!(half_second_before.as_second(), 0);
+        let before = compute_adjusted_ohlcv(
+            &raw,
+            std::slice::from_ref(&split),
+            PriceAdjustmentMode::SplitAdjusted,
+            half_second_before,
+        )
+        .unwrap();
+        assert_eq!(
+            before, raw,
+            "ex-date 1970-01-01 is not yet ex at 23:59:59.5Z"
+        );
+        let applied = compute_adjusted_ohlcv(
+            &raw,
+            std::slice::from_ref(&split),
+            PriceAdjustmentMode::SplitAdjusted,
+            Timestamp::UNIX_EPOCH,
+        )
+        .unwrap();
+        assert_eq!(applied[0].close, 50.0, "applied at 1970-01-01T00:00:00Z");
+        assert_eq!(applied[2], raw[2], "the ex-date bar itself is unadjusted");
     }
 
     #[test]

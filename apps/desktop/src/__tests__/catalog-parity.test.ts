@@ -59,7 +59,7 @@ describe("parity with crates/sentinel-core/src/commands.rs", () => {
   });
 
   it("matches codes, aliases, domains, scopes and asset classes, in order", () => {
-    const abbrev = ["CN", "EQ", "CH", "MS", "DX", "NE", "BQ"];
+    const abbrev = ["CN", "EQ", "CH", "MS", "DX", "NE", "SQ"];
     entries.forEach((m, i) => {
       const ts = COMMANDS[i];
       expect(ts?.code).toBe(m[1]);

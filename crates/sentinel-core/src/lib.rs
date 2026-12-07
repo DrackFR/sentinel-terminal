@@ -11,11 +11,14 @@
 //! - [`ohlcv`] and [`corporate_actions`]: raw bars, dated actions and on-demand
 //!   point-in-time adjustment (Rule D3).
 //! - [`entity`]: the "Rosetta Stone" identifier graph (Rule D1).
-//! - [`freshness`], [`kpi`], [`datahub`]: badges, provenance and DataHub contracts
-//!   (Rules S3, S4, D2, D4, D5).
+//! - [`freshness`], [`kpi`], [`datahub`]: badges and per-topic freshness policy,
+//!   provenance, and DataHub contracts (topics, payloads, envelope validation, Arrow
+//!   schemas and builders, recorder partitioning, the object-safe sink) (Rules S3, S4,
+//!   D1, D2, D4, D5).
 //! - [`provider`]: TET `DataProvider` trait and `provider.toml` manifest schema.
-//! - [`commands`] and [`registry`]: the 82-command catalog, grammar parser and the
-//!   compile-time validated [`sentinel_cmd`] registry.
+//! - [`commands`], [`registry`] and [`command_status`]: the 82-command catalog, grammar
+//!   parser, the compile-time validated [`sentinel_cmd`] registry and the Architect-owned
+//!   command-status table.
 //!
 //! # `#[sentinel_cmd]` negative cases
 //!
@@ -29,7 +32,7 @@
 //!
 //! ```compile_fail
 //! use sentinel_core::sentinel_cmd;
-//! #[sentinel_cmd(code = "HELP", domain = "BQuantAiCockpit", status = "Planned")]
+//! #[sentinel_cmd(code = "HELP", domain = "SQuantAiCockpit", status = "Planned")]
 //! pub struct Help;
 //! ```
 //!
@@ -40,6 +43,7 @@
 //! ```
 
 pub mod bitemporal;
+pub mod command_status;
 pub mod commands;
 pub mod corporate_actions;
 pub mod datahub;
@@ -64,9 +68,15 @@ pub use corporate_actions::{
 };
 pub use datahub::{
     macro_pit_arrow_schema, ohlcv_arrow_schema, orderbook_delta_arrow_schema,
-    parquet_partition_path, quote_snapshot_arrow_schema, AnalyticalBatch, AssetClass,
-    DataHubPublisher, DataHubSubscriber, DataHubTopic, MarketTickEnvelope, MarketTickPayload,
-    OrderBookDelta, QuoteSnapshot, TopicPolicy,
+    orderbook_snapshot_arrow_schema, parquet_partition_path, perp_stats_arrow_schema,
+    quote_snapshot_arrow_schema, stream_book_delta_arrow_schema, stream_book_snapshot_arrow_schema,
+    stream_partition_path, stream_perp_stats_arrow_schema, stream_status_arrow_schema,
+    stream_trade_arrow_schema, trade_tick_arrow_schema, AnalyticalBatch, AssetClass, BookLevel,
+    BookSide, DataHubPublisher, DataHubSink, DataHubSubscriber, DataHubTopic, FundingRate,
+    InstrumentKey, MarketId, MarketTickEnvelope, MarketTickPayload, NewsChannel, OrderBookDelta,
+    OrderBookSnapshot, PerpStatsUpdate, QuoteSnapshot, SinkPublisher, StreamDataset, StreamState,
+    StreamStatusUpdate, SubscriptionId, TopicPolicy, TradeSide, TradeTick, VenueInstrumentKey,
+    VenueSymbol, ARROW_ONLY_ROW_THRESHOLD,
 };
 pub use entity::{
     Cnpj, CurrencyCode, Cusip, CvmCode, EntityNode, EntityResolver, ExchangeMic, Figi,
@@ -74,7 +84,7 @@ pub use entity::{
     SanctionsFlag, SanctionsStatus, SecCik, Sedol, VendorTickerMapping,
 };
 pub use error::CoreError;
-pub use freshness::FreshnessBadge;
+pub use freshness::{FreshnessBadge, FreshnessPolicy};
 pub use kpi::{ExtractedKpi, KpiReviewStatus};
 pub use ohlcv::RawOhlcvBar;
 pub use provider::{
@@ -84,3 +94,38 @@ pub use provider::{
 
 /// Stable identifier of this layer, surfaced by the desktop boot health stub.
 pub const CRATE_ID: &str = "sentinel-core";
+
+#[cfg(test)]
+mod reexport_tests {
+    use crate as sentinel_core;
+    // Every SPEC-0011 §4.4.11 name must resolve as `sentinel_core::<Name>`.
+    #[allow(unused_imports)]
+    use sentinel_core::{
+        macro_pit_arrow_schema, ohlcv_arrow_schema, orderbook_delta_arrow_schema,
+        orderbook_snapshot_arrow_schema, parquet_partition_path, perp_stats_arrow_schema,
+        quote_snapshot_arrow_schema, stream_book_delta_arrow_schema,
+        stream_book_snapshot_arrow_schema, stream_partition_path, stream_perp_stats_arrow_schema,
+        stream_status_arrow_schema, stream_trade_arrow_schema, trade_tick_arrow_schema,
+        AnalyticalBatch, AssetClass, BookLevel, BookSide, DataHubPublisher, DataHubSink,
+        DataHubSubscriber, DataHubTopic, FreshnessBadge, FreshnessPolicy, FundingRate,
+        InstrumentKey, MarketId, MarketTickEnvelope, MarketTickPayload, NewsChannel,
+        OrderBookDelta, OrderBookSnapshot, PerpStatsUpdate, QuoteSnapshot, SinkPublisher,
+        StreamDataset, StreamState, StreamStatusUpdate, SubscriptionId, TopicPolicy, TradeSide,
+        TradeTick, VenueInstrumentKey, VenueSymbol, ARROW_ONLY_ROW_THRESHOLD,
+    };
+
+    #[test]
+    fn crate_root_reexports_resolve() {
+        assert_eq!(ARROW_ONLY_ROW_THRESHOLD, 1_000);
+        assert_eq!(
+            stream_trade_arrow_schema().fields().len(),
+            trade_tick_arrow_schema().fields().len() + 1
+        );
+        assert_eq!(
+            FreshnessPolicy::STREAMING.live_max,
+            FreshnessBadge::LIVE_MAX
+        );
+        assert_eq!(StreamDataset::ALL.len(), 4);
+        assert_eq!(sentinel_core::command_status::PROMOTIONS.len(), 0);
+    }
+}

@@ -1,5 +1,5 @@
 // Command-bar grammar: <SYMBOL> [EXCHANGE] [ASSET_CLASS] <COMMAND> [MODIFIER],
-// `.CMD` (BQuant), `?` / `/` (AI Copilot). Port of parse_command_input in
+// `.CMD` (SQuant), `?` / `/` (AI Copilot). Port of parse_command_input in
 // crates/sentinel-core/src/commands.rs so both sides accept the same inputs
 // (512-byte UTF-8 cap, ASCII tokenization, ASCII upper-casing).
 import { type AssetClass, type CommandSpec, asciiUpper, resolveCommand, toAssetClass } from "./catalog";
