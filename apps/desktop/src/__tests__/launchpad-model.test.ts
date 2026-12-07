@@ -1,7 +1,13 @@
-// Shared exact geometry vectors of SPEC-0020 §7 (Amendment A1), imported by launchpad-model.test.ts.
+// @vitest-environment jsdom
+// SPEC-0020 §7 launchpad model: exact A1 geometry vectors (pure geometry.ts) and the LayoutManager contract.
 import { describe, expect, it } from "vitest";
+import { mockFreshness } from "../registry/mock-datahub";
+import { pendingFreshness } from "../shell/FreshnessBadge";
+import { LayoutManager, MAX_PANELS_PER_PAGE, type PanelSpec } from "../shell/layout";
 import {
   DEFAULT_CANVAS,
+  DOCK_ZONES,
+  placeRect,
   anyVisible,
   cascadeRects,
   clampMove,
@@ -17,6 +23,7 @@ import {
   snapResize,
   usableCanvas,
 } from "../shell/geometry";
+import { makeShell } from "./ui-helpers";
 
 const C = { width: 1600, height: 900 };
 const D = { width: 1920, height: 1000 };
@@ -148,5 +155,200 @@ describe("geometry.ts (A1 vectors)", () => {
     expect(anyVisible([R(1900, 4, 632, 488)], v)).toBe(false);
     expect(anyVisible([R(1896, 4, 632, 488)], v)).toBe(true);
     expect(anyVisible([], v)).toBe(false);
+  });
+});
+
+// --- LayoutManager (§4.5) -----------------------------------------------------
+const spec = (code: string, extra: Partial<PanelSpec> = {}): PanelSpec => ({ commandCode: code, title: code, freshness: mockFreshness(), ...extra });
+
+function page(n: number, preset: "16:9" | "32:9" = "16:9"): LayoutManager {
+  const m = new LayoutManager({ preset, canvas: D });
+  for (let i = 0; i < n; i += 1) m.openPanel(spec(`P${i}`));
+  return m;
+}
+
+function overlapFreeCover(m: LayoutManager): boolean {
+  const ps = m.panels.map((p) => p.rect);
+  for (let i = 0; i < ps.length; i += 1) {
+    const a = ps[i]!;
+    if (a.x < 0 || a.y < 0 || a.x + a.w > D.width || a.y + a.h > D.height) return false;
+    for (let j = i + 1; j < ps.length; j += 1) {
+      const b = ps[j]!;
+      if (a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h) return false;
+    }
+  }
+  return true;
+}
+
+describe("LayoutManager (launchpad page model)", () => {
+  it("placement is deterministic: the eight-open vector on D", () => {
+    const pos = (m: LayoutManager) => m.panels.map((p) => [p.rect.x, p.rect.y]);
+    const m = page(8);
+    expect(pos(m)).toEqual([
+      [4, 4],
+      [640, 4],
+      [1276, 4],
+      [4, 496],
+      [640, 496],
+      [1276, 496],
+      [4, 4],
+      [28, 28],
+    ]);
+    expect(m.panels.every((p) => p.rect.w === 632 && p.rect.h === 488)).toBe(true);
+    expect(pos(page(8))).toEqual(pos(m));
+  });
+
+  it("the 13th open is refused and the shell reports the exact §4.4 message", () => {
+    const m = page(12);
+    expect(m.openPanel(spec("X"))).toBeUndefined();
+    expect(m.panels).toHaveLength(MAX_PANELS_PER_PAGE);
+    const h = makeShell();
+    try {
+      for (let i = 0; i < 12; i += 1) expect(h.shell.executeInput("MOST")).toBeUndefined();
+      expect(h.shell.executeInput("MOST")).toBe("Page full (12 panels). Add a page or close a panel.");
+    } finally {
+      h.destroy();
+    }
+  });
+
+  it("each undoable call adds exactly one undo entry", () => {
+    const m = page(3);
+    const [a, b] = m.panels;
+    const one = (label: string, f: () => unknown): void => {
+      const d = m.undoDepth;
+      expect(f(), label).toBeTruthy();
+      expect(m.undoDepth, label).toBe(d + 1);
+    };
+    one("commitRect", () => m.commitRect(a!.id, R(100, 100, 400, 300)));
+    for (const z of DOCK_ZONES) one(`dock ${z}`, () => m.dockPanel(a!.id, z) || m.dockPanel(b!.id, z));
+    one("tile 16:9", () => m.tile("16:9") || m.tile("32:9"));
+    expect(overlapFreeCover(m)).toBe(true);
+    one("tile 32:9", () => m.tile(m.preset.id === "32:9" ? "16:9" : "32:9"));
+    expect(overlapFreeCover(m)).toBe(true);
+    one("move", () => m.movePanel(a!.id, "down"));
+    one("resize", () => m.resizePanel(a!.id, "left"));
+    one("retargetSecurity", () => m.retargetSecurity(a!.id, { symbol: "MSFT", figi: "BBG000BPH459", figiOrigin: "mock" }));
+    for (const g of ["A", "B", "C", "D"] as const) one(`setGroup ${g}`, () => m.setGroup(b!.id, g));
+    one("cascade", () => m.cascade());
+    one("replaceWith", () => m.replaceWith(m.toPersisted()));
+  });
+
+  it("view state, provenance and identity resolution add no undo entry", () => {
+    const m = page(3);
+    const id = m.panels[0]!.id;
+    m.retargetSecurity(id, { symbol: "AAPL" });
+    const d = m.undoDepth;
+    m.focus(m.panels[1]!.id);
+    m.cycleFocus(1);
+    m.toggleMaximize(id);
+    m.restoreMaximized();
+    m.setLocked(true);
+    m.setLocked(false);
+    m.setSnap(false);
+    m.setCanvas({ width: 1600, height: 900 });
+    m.setFreshness(id, mockFreshness());
+    m.setFunctionTab(id, "t2");
+    expect(m.applyResolvedIdentity(id, "AAPL", { figi: "BBG000B9XRY4", symbolDisplay: "AAPL", exchange: "US", assetClass: "EQ", resolution: "deterministic_verified" })).toBe(true);
+    expect(m.getPanel(id)).toMatchObject({ figi: "BBG000B9XRY4", figiOrigin: "verified", exchange: "US", assetClass: "EQ" });
+    expect(m.undoDepth).toBe(d);
+  });
+
+  it("focus raises z to max + 1 and z is renumbered past 10,000", () => {
+    const m = page(3);
+    const [a] = m.panels;
+    m.focus(a!.id);
+    expect(a!.z).toBe(Math.max(...m.panels.map((p) => p.z)));
+    expect(m.panelsByZ.at(-1)?.id).toBe(a!.id);
+    for (let i = 0; i < 12_000; i += 1) m.cycleFocus(1);
+    expect(Math.max(...m.panels.map((p) => p.z))).toBeLessThanOrEqual(10_001);
+  });
+
+  it("locked pages refuse geometry changes and close but still open panels", () => {
+    const m = page(2);
+    const id = m.panels[0]!.id;
+    m.setLocked(true);
+    const d = m.undoDepth;
+    expect(m.commitRect(id, R(300, 300, 400, 300))).toBe(false);
+    expect(m.dockPanel(id, "left")).toBe(false);
+    expect(m.movePanel(id, "right")).toBe(false);
+    expect(m.resizePanel(id, "right")).toBe(false);
+    expect(m.tile("32:9")).toBe(false);
+    expect(m.cascade()).toBe(false);
+    expect(m.closePanel(id)).toBe(false);
+    expect(m.replaceWith(m.toPersisted())).toBe(false);
+    expect(m.undoDepth).toBe(d);
+    expect(m.openPanel(spec("NEW"))).toBeDefined();
+  });
+
+  it("commitRect normalizes and rejects a non-finite rect without an undo entry", () => {
+    const m = page(1);
+    const id = m.panels[0]!.id;
+    const d = m.undoDepth;
+    expect(m.commitRect(id, R(Number.NaN, 0, 300, 200))).toBe(false);
+    expect(m.commitRect(id, R(10.4, 20.6, 100, 50))).toBe(true);
+    expect(m.getPanel(id)!.rect).toEqual(R(10, 21, 200, 120));
+    expect(m.undoDepth).toBe(d + 1);
+  });
+
+  it("cascade() applies cascadeRects in ascending z order", () => {
+    const m = page(4);
+    m.focus(m.panels[0]!.id); // P0 becomes top-most
+    const order = m.panelsByZ.map((p) => p.id);
+    m.cascade();
+    const rects = cascadeRects(4, D);
+    order.forEach((id, i) => expect(m.getPanel(id)!.rect).toEqual(rects[i]));
+  });
+
+  it("setCanvas ignores sizes below MIN_CANVAS", () => {
+    const m = new LayoutManager({ canvas: D });
+    m.setCanvas({ width: 8, height: 8 });
+    expect(m.canvasSize).toEqual(D);
+    m.setCanvas({ width: 1024, height: 600 });
+    expect(m.canvasSize).toEqual({ width: 1024, height: 600 });
+  });
+
+  it("undo / redo keep the D5 identity reconciliation", () => {
+    const m = new LayoutManager({ canvas: D });
+    const p = m.openPanel(spec("G", { symbol: "AAPL", figi: "BBG000B9XRY4" }))!;
+    m.setFreshness(p.id, { ...mockFreshness(), code: "A" });
+    m.movePanel(p.id, "right");
+    m.undo(); // same identity: the live badge is kept
+    expect(m.getPanel(p.id)!.freshness.code).toBe("A");
+    m.setSymbol(p.id, "BBG000BPH459", "MSFT");
+    m.setFreshness(p.id, { ...mockFreshness(), code: "A" });
+    m.undo(); // identity changes back to AAPL: pending
+    expect(m.getPanel(p.id)!.symbol).toBe("AAPL");
+    expect(m.getPanel(p.id)!.freshness).toEqual(pendingFreshness());
+    m.redo();
+    expect(m.getPanel(p.id)!.symbol).toBe("MSFT");
+    expect(m.getPanel(p.id)!.freshness).toEqual(pendingFreshness());
+  });
+
+  it("toPersisted / fromPersisted round-trip; restored panels start pending; mock FIGIs drop on a live hub", () => {
+    const m = page(2);
+    const id = m.panels[0]!.id;
+    m.retargetSecurity(id, { symbol: "AAPL", figi: "BBGMOCK00001", figiOrigin: "mock", exchange: "US", assetClass: "EQ" });
+    m.setGroup(id, "B");
+    m.setFunctionTab(id, "fa");
+    const pg = m.toPersisted();
+    expect(JSON.stringify(pg)).not.toContain("freshness");
+    const mock = LayoutManager.fromPersisted(pg, { live: false, canvas: D });
+    expect(mock.toPersisted()).toEqual(pg);
+    expect(mock.panels.every((p) => JSON.stringify(p.freshness) === JSON.stringify(pendingFreshness()))).toBe(true);
+    const live = LayoutManager.fromPersisted(pg, { live: true, canvas: D });
+    expect(live.getPanel(id)).toMatchObject({ symbol: "AAPL", group: "B", functionTab: "fa" });
+    expect(live.getPanel(id)!.figi).toBeUndefined();
+    expect(live.getPanel(id)!.figiOrigin).toBeUndefined();
+  });
+
+  it("fromPersisted repairs corrupt rects with placeRect over the accepted panels", () => {
+    const pg = page(3).toPersisted();
+    pg.panels[0]!.rect = { x: 1, y: 1, w: -1, h: -1 };
+    pg.panels[2]!.rect = { x: "0", y: 0, w: 300, h: 200 } as unknown as typeof pg.panels[0]["rect"];
+    const m = LayoutManager.fromPersisted(pg, { live: false, canvas: D });
+    expect(m.repairedOnLoad).toBe(2);
+    expect(m.panels[1]!.rect).toEqual(pg.panels[1]!.rect);
+    expect(m.panels[0]!.rect).toEqual(placeRect([], D));
+    expect(m.panels[2]!.rect).toEqual(placeRect([m.panels[0]!.rect, m.panels[1]!.rect], D));
   });
 });

@@ -230,7 +230,7 @@ describe("3-6. live identity resolution", () => {
 
 describe("7. layout.ts:515 navigation clears a stale exchange / asset class", () => {
   it("setSymbol replaces the full identity and keeps its public signature", () => {
-    const m = new LayoutManager("32:9");
+    const m = new LayoutManager({ preset: "32:9" });
     const p = m.openPanel({
       commandCode: "DES",
       title: "DES",
@@ -251,7 +251,7 @@ describe("7. layout.ts:515 navigation clears a stale exchange / asset class", ()
   });
 
   it("group propagation carries the full identity to every member", () => {
-    const m = new LayoutManager("32:9");
+    const m = new LayoutManager({ preset: "32:9" });
     const a = m.openPanel({ commandCode: "DES", title: "DES", symbol: "PETR4", figi: "BBG000BBSNB3", exchange: "B3", assetClass: "EQ", freshness: mockFreshness() });
     const b = m.openPanel({ commandCode: "G", title: "G", symbol: "VALE3", figi: "BBG000BBNJ44", exchange: "B3", assetClass: "EQ", freshness: mockFreshness() });
     m.setGroup(a!.id, "B");

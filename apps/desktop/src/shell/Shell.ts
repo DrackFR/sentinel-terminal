@@ -14,6 +14,7 @@ import { PanelView } from "./PanelView";
 const log = getLogger("shell");
 
 export const DOUBLE_ESC_MS = 350;
+export const PAGE_FULL_MESSAGE = "Page full (12 panels). Add a page or close a panel.";
 export const TOPBAR_SCALE_STEPS: readonly number[] = [0.85, 1, 1.15, 1.3, 1.5];
 
 export interface PinnedPill {
@@ -99,7 +100,7 @@ export class Shell {
     this.registry = opts.registry;
     this.now = opts.now ?? (() => performance.now());
     this.keyTarget = opts.keyTarget ?? document;
-    this.layout = new LayoutManager(opts.preset ?? "32:9");
+    this.layout = new LayoutManager({ preset: opts.preset ?? "32:9" });
 
     root.classList.add("shell");
     this.topbar = this.buildTopbar();
@@ -143,9 +144,12 @@ export class Shell {
     }
     const panel = this.layout.openPanel(plan.spec);
     if (panel === undefined) {
-      const msg = `Workspace full (${this.layout.preset.maxPanels} panels in ${this.layout.preset.id})`;
+      const msg = PAGE_FULL_MESSAGE;
       this.setStatus(msg);
       return msg;
+    }
+    if (this.registry.usingMockDataHub && panel.figi !== undefined) {
+      this.layout.markFigiOrigin(panel.id, "mock");
     }
     // Dot-command names are user text (S5): log the kind only.
     log.info("panel opened", { kind: plan.parsed.kind, panel: panel.id });

@@ -279,7 +279,7 @@ describe("item 2: the outgoing mount is invalidated before unmount() (D5 provena
 
 describe("item 3: undo / redo reset freshness when the data identity changes (D5)", () => {
   it("LayoutManager: undo across an identity change is pending; same identity keeps the current badge; redo is symmetric", () => {
-    const m = new LayoutManager("32:9");
+    const m = new LayoutManager({ preset: "32:9" });
     const p = m.openPanel({ commandCode: "DES", title: "AAPL DES", symbol: "AAPL", figi: FIGI_AAPL, freshness: fresh("A", "aapl") })!;
     m.setFreshness(p.id, fresh("A", "aapl"));
     m.setSymbol(p.id, FIGI_MSFT, "MSFT");
@@ -359,7 +359,7 @@ describe("item 3: undo / redo reset freshness when the data identity changes (D5
   });
 
   it("a new change clears the redo history; undo of a close re-creates the panel as pending", () => {
-    const m = new LayoutManager("32:9");
+    const m = new LayoutManager({ preset: "32:9" });
     const p = m.openPanel({ commandCode: "DES", title: "AAPL DES", symbol: "AAPL", figi: FIGI_AAPL, freshness: fresh("A") })!;
     m.closePanel(p.id);
     expect(m.undo()).toBe(true);

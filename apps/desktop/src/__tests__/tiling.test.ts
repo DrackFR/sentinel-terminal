@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from "vitest";
 import { mockFreshness } from "../registry/mock-datahub";
-import { LayoutManager, PRESETS, autoTile, type PanelSpec } from "../shell/layout";
+import { GRID_PX, GUTTER_PX, LayoutManager, MAX_PANELS_PER_PAGE, MIN_PANEL, PRESETS, autoTile, type PanelSpec } from "../shell/layout";
 import { type Harness, makeShell } from "./ui-helpers";
 
 let h: Harness | undefined;
@@ -14,10 +14,10 @@ const spec = (code: string, extra: Partial<PanelSpec> = {}): PanelSpec => ({ com
 
 function noOverlap(m: LayoutManager): boolean {
   const ps = m.panels;
-  const { cols, rows } = m.preset;
+  const { width, height } = m.canvasSize;
   for (let i = 0; i < ps.length; i += 1) {
     const a = ps[i]!.rect;
-    if (a.x < 0 || a.y < 0 || a.x + a.w > cols || a.y + a.h > rows) return false;
+    if (a.x < 0 || a.y < 0 || a.x + a.w > width || a.y + a.h > height) return false;
     for (let j = i + 1; j < ps.length; j += 1) {
       const b = ps[j]!.rect;
       if (a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h) return false;
@@ -27,9 +27,9 @@ function noOverlap(m: LayoutManager): boolean {
 }
 
 describe("presets", () => {
-  it("defines 16:9 and 32:9 (ultrawide up to 12 panels)", () => {
-    expect(PRESETS["16:9"].maxPanels).toBe(6);
-    expect(PRESETS["32:9"].maxPanels).toBe(12);
+  it("defines 16:9 notebook and 32:9 ultrawide tile templates, 12 panels per page each", () => {
+    expect(PRESETS["16:9"]).toMatchObject({ label: "16:9 notebook", cols: 12, rows: 8, maxPanels: 12 });
+    expect(PRESETS["32:9"]).toMatchObject({ label: "32:9 ultrawide", cols: 24, rows: 6, maxPanels: 12 });
     expect(PRESETS["32:9"].cols / PRESETS["32:9"].rows).toBeGreaterThan(PRESETS["16:9"].cols / PRESETS["16:9"].rows);
   });
 
@@ -44,23 +44,26 @@ describe("presets", () => {
     }
   });
 
-  it("opens 12 panels on 32:9 and refuses the 13th; 16:9 caps at 6", () => {
-    const m = new LayoutManager("32:9");
-    for (let i = 0; i < 12; i += 1) expect(m.openPanel(spec(`P${i}`))).toBeDefined();
-    expect(m.openPanel(spec("X"))).toBeUndefined();
-    expect(noOverlap(m)).toBe(true);
-    const n = new LayoutManager("16:9");
-    for (let i = 0; i < 6; i += 1) expect(n.openPanel(spec(`P${i}`))).toBeDefined();
-    expect(n.openPanel(spec("X"))).toBeUndefined();
+  it("opens 12 panels on either preset and refuses the 13th", () => {
+    for (const preset of ["32:9", "16:9"] as const) {
+      const m = new LayoutManager({ preset });
+      for (let i = 0; i < MAX_PANELS_PER_PAGE; i += 1) expect(m.openPanel(spec(`P${i}`))).toBeDefined();
+      expect(m.openPanel(spec("X"))).toBeUndefined();
+      expect(m.panels).toHaveLength(12);
+      expect(m.undoDepth).toBe(12);
+    }
   });
 
-  it("switching presets re-tiles and is undoable", () => {
-    const m = new LayoutManager("32:9");
+  it("tile(preset) re-tiles every panel without overlap inside the canvas and is one undo entry", () => {
+    const m = new LayoutManager({ preset: "32:9" });
     for (let i = 0; i < 8; i += 1) m.openPanel(spec(`P${i}`));
-    m.setPreset("16:9");
+    const depth = m.undoDepth;
+    expect(m.tile("16:9")).toBe(true);
     expect(m.preset.id).toBe("16:9");
-    expect(m.panels).toHaveLength(6);
+    expect(m.panels).toHaveLength(8);
     expect(noOverlap(m)).toBe(true);
+    expect(m.undoDepth).toBe(depth + 1);
+    expect(m.tile("16:9")).toBe(false); // unchanged: no entry
     m.undo();
     expect(m.preset.id).toBe("32:9");
     expect(m.panels).toHaveLength(8);
@@ -96,51 +99,55 @@ describe("panel open / focus / move / resize", () => {
     expect(h.shell.layout.focusedPanelId).toBe(ids[2]);
   });
 
-  it("Shift+Arrow moves one cell; bumping into a neighbour swaps rectangles", () => {
-    const m = new LayoutManager("32:9");
+  it("Shift+Arrow moves 8px from the current position (overlap allowed); clamped at the canvas edge", () => {
+    const m = new LayoutManager({ preset: "32:9" });
     m.openPanel(spec("A"));
     m.openPanel(spec("B"));
     const [a, b] = m.panels;
     const ra = { ...a!.rect };
     const rb = { ...b!.rect };
-    m.focus(a!.id);
     expect(m.movePanel(a!.id, "right")).toBe(true);
-    expect(a!.rect).toEqual(rb);
-    expect(b!.rect).toEqual(ra);
-    expect(noOverlap(m)).toBe(true);
-    expect(m.movePanel(a!.id, "right")).toBe(false); // already at the grid edge
+    expect(a!.rect).toEqual({ ...ra, x: ra.x + GRID_PX });
+    expect(b!.rect).toEqual(rb); // neighbours never move
+    expect(m.movePanel(a!.id, "right", true)).toBe(true);
+    expect(a!.rect.x).toBe(m.canvasSize.width - GUTTER_PX - a!.rect.w); // overlaps B: allowed
+    expect(m.movePanel(a!.id, "right", true)).toBe(false); // already at the edge
   });
 
-  it("Ctrl+Shift+Arrow snaps a panel to the grid edge via the keyboard", () => {
+  it("Ctrl+Shift+Arrow moves a panel to the canvas edge minus GUTTER_PX via the keyboard", () => {
     h = makeShell();
     h.open("MOST");
     const id = h.shell.layout.focusedPanelId!;
     const p = h.shell.layout.getPanel(id)!;
+    h.key({ key: "ArrowRight", shiftKey: true });
+    expect(p.rect.x).toBe(GUTTER_PX + GRID_PX);
     h.key({ key: "ArrowLeft", shiftKey: true, ctrlKey: true });
-    expect(p.rect.x).toBe(0);
-    h.key({ key: "ArrowUp", shiftKey: true });
-    const el = h.root.querySelector<HTMLElement>(".panel");
-    expect(el?.style.gridColumn).toBe(`${p.rect.x + 1} / span ${p.rect.w}`);
+    expect(p.rect.x).toBe(GUTTER_PX);
+    h.key({ key: "ArrowDown", shiftKey: true, ctrlKey: true });
+    expect(p.rect.y).toBe(h.shell.layout.canvasSize.height - GUTTER_PX - p.rect.h);
   });
 
-  it("Alt+Arrow resizes; Alt+Shift+Arrow expands to the monitor edge", () => {
-    const m = new LayoutManager("32:9");
+  it("Alt+Arrow resizes by 8px (right/down grow, left/up shrink); Alt+Shift+Arrow expands to the canvas edge", () => {
+    const m = new LayoutManager({ preset: "32:9" });
     m.openPanel(spec("A"));
     const p = m.panels[0]!;
-    expect(p.rect).toEqual({ x: 0, y: 0, w: 24, h: 6 });
+    const r0 = { ...p.rect };
+    expect(r0).toMatchObject({ x: GUTTER_PX, y: GUTTER_PX });
     expect(m.resizePanel(p.id, "left")).toBe(true); // shrink width
-    expect(p.rect.w).toBe(23);
+    expect(p.rect.w).toBe(r0.w - GRID_PX);
     expect(m.resizePanel(p.id, "right")).toBe(true); // grow back
-    expect(p.rect.w).toBe(24);
+    expect(p.rect.w).toBe(r0.w);
     m.resizePanel(p.id, "up");
     m.resizePanel(p.id, "up");
-    expect(p.rect.h).toBe(4);
+    expect(p.rect.h).toBe(r0.h - 2 * GRID_PX);
     m.resizePanel(p.id, "down", true);
-    expect(p.rect.h).toBe(6);
+    expect(p.rect.h).toBe(m.canvasSize.height - GUTTER_PX - p.rect.y);
+    m.resizePanel(p.id, "right", true);
+    expect(p.rect.x + p.rect.w).toBe(m.canvasSize.width - GUTTER_PX);
     expect(noOverlap(m)).toBe(true);
   });
 
-  it("resize never overlaps a neighbour; Alt+Arrow works through the keyboard", () => {
+  it("Alt+Arrow resize works through the keyboard and never shrinks below MIN_PANEL", () => {
     h = makeShell();
     h.open("MOST");
     h.open("WEI");
@@ -148,10 +155,11 @@ describe("panel open / focus / move / resize", () => {
     m.focus(m.panels[0]!.id);
     const w0 = m.panels[0]!.rect.w;
     h.key({ key: "ArrowRight", altKey: true });
-    expect(m.panels[0]!.rect.w).toBe(w0); // blocked by neighbour
+    expect(m.panels[0]!.rect.w).toBe(w0 + GRID_PX);
     h.key({ key: "ArrowLeft", altKey: true });
-    expect(m.panels[0]!.rect.w).toBe(w0 - 1);
-    expect(noOverlap(m)).toBe(true);
+    expect(m.panels[0]!.rect.w).toBe(w0);
+    for (let i = 0; i < 200; i += 1) m.resizePanel(m.panels[0]!.id, "left");
+    expect(m.panels[0]!.rect.w).toBe(MIN_PANEL.w);
   });
 });
 
@@ -223,7 +231,7 @@ describe("double-Esc close and undo", () => {
 
 describe("ticker-group propagation", () => {
   it("propagates symbol/figi across the same group only (A/B/C/None)", () => {
-    const m = new LayoutManager("32:9");
+    const m = new LayoutManager({ preset: "32:9" });
     const a1 = m.openPanel(spec("G", { group: "A", symbol: "AAPL", figi: "BBGAAPL00001" }))!;
     const a2 = m.openPanel(spec("DES", { group: "A" }))!;
     const b1 = m.openPanel(spec("G", { group: "B", symbol: "MSFT", figi: "BBGMSFT00001" }))!;
@@ -243,7 +251,7 @@ describe("ticker-group propagation", () => {
   });
 
   it("assigning an existing panel to a group syncs it and is undoable", () => {
-    const m = new LayoutManager("32:9");
+    const m = new LayoutManager({ preset: "32:9" });
     const a = m.openPanel(spec("G", { group: "A", symbol: "AAPL", figi: "BBGAAPL00001" }))!;
     const b = m.openPanel(spec("DES", { group: "None", symbol: "KO", figi: "BBGKO0000001" }))!;
     m.setGroup(b.id, "A");
@@ -291,58 +299,51 @@ describe("top bar scale and presets in the shell", () => {
   });
 });
 
-describe("preset round trips keep every panel", () => {
-  it("32:9 -> 16:9 -> 32:9 restores all panels and their saved rectangles", () => {
-    const m = new LayoutManager("32:9");
+describe("tile round trips keep every panel", () => {
+  it("tile 32:9 -> 16:9 -> 32:9 keeps all panels and undo restores the saved rectangles", () => {
+    const m = new LayoutManager({ preset: "32:9" });
     for (let i = 0; i < 9; i += 1) m.openPanel(spec(`P${i}`));
     m.movePanel(m.panels[2]!.id, "right");
     const before = JSON.stringify(m.panels);
-    m.setPreset("16:9");
-    expect(m.panels).toHaveLength(6);
-    expect(noOverlap(m)).toBe(true);
-    m.setPreset("32:9");
+    m.tile("16:9");
     expect(m.panels).toHaveLength(9);
-    expect(JSON.stringify(m.panels)).toBe(before);
     expect(noOverlap(m)).toBe(true);
+    m.tile("32:9");
+    expect(m.panels).toHaveLength(9);
+    expect(noOverlap(m)).toBe(true);
+    m.undo();
+    m.undo();
+    expect(JSON.stringify(m.panels)).toBe(before);
   });
 
-  it("panels opened while in the smaller preset join the larger one; undo restores", () => {
-    const m = new LayoutManager("32:9");
+  it("panels opened after a tile are kept; undo restores the preset", () => {
+    const m = new LayoutManager({ preset: "32:9" });
     for (let i = 0; i < 8; i += 1) m.openPanel(spec(`P${i}`));
-    m.setPreset("16:9"); // 6 visible, 2 parked
-    m.closePanel(m.panels[0]!.id); // 5 visible
+    m.tile("16:9");
+    m.closePanel(m.panels[0]!.id);
     m.openPanel(spec("NEW"));
-    m.setPreset("32:9");
+    m.tile("32:9");
     expect(m.panels.map((p) => p.commandCode).sort()).toEqual(["NEW", "P1", "P2", "P3", "P4", "P5", "P6", "P7"].sort());
     expect(noOverlap(m)).toBe(true);
-    m.setPreset("16:9");
+    m.tile("16:9");
     m.undo();
     expect(m.preset.id).toBe("32:9");
     expect(m.panels).toHaveLength(8);
   });
 
-  it("parked panels still follow ticker-group propagation", () => {
-    const m = new LayoutManager("32:9");
+  it("every panel follows ticker-group propagation across tiles", () => {
+    const m = new LayoutManager({ preset: "32:9" });
     for (let i = 0; i < 7; i += 1) m.openPanel(spec(`P${i}`, { group: "A", symbol: "AAPL", figi: "BBGAAPL00001" }));
-    m.setPreset("16:9");
+    m.tile("16:9");
     m.setSymbol(m.panels[0]!.id, "BBGMSFT00001", "MSFT");
-    m.setPreset("32:9");
+    m.tile("32:9");
     expect(m.panels.every((p) => p.symbol === "MSFT")).toBe(true);
-  });
-
-  it("UI preset buttons round-trip without losing panels", () => {
-    h = makeShell("32:9");
-    for (const l of ["MOST", "WEI", "TOP", "MECO", "N", "ECAL", "AAPL G", "MSFT DES"]) h.open(l);
-    h.root.querySelector<HTMLButtonElement>('.preset[data-preset="16:9"]')?.click();
-    expect(h.root.querySelectorAll(".panel")).toHaveLength(6);
-    h.root.querySelector<HTMLButtonElement>('.preset[data-preset="32:9"]')?.click();
-    expect(h.root.querySelectorAll(".panel")).toHaveLength(8);
   });
 });
 
 describe("ticker-group seeding", () => {
   it("a symbol-bearing panel joining group A seeds existing blank members (setGroup)", () => {
-    const m = new LayoutManager("32:9");
+    const m = new LayoutManager({ preset: "32:9" });
     const qm = m.openPanel(spec("QM", { group: "A" }))!;
     const blank2 = m.openPanel(spec("WEI", { group: "A" }))!;
     const g = m.openPanel(spec("G", { group: "None", symbol: "AAPL", figi: "BBGAAPL00001" }))!;
@@ -352,7 +353,7 @@ describe("ticker-group seeding", () => {
   });
 
   it("opening `AAPL G` directly into group A seeds the blank QM", () => {
-    const m = new LayoutManager("32:9");
+    const m = new LayoutManager({ preset: "32:9" });
     const qm = m.openPanel(spec("QM", { group: "A" }))!;
     m.openPanel(spec("G", { group: "A", symbol: "AAPL", figi: "BBGAAPL00001" }));
     expect([qm.symbol, qm.figi]).toEqual(["AAPL", "BBGAAPL00001"]);
