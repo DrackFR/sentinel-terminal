@@ -56,6 +56,13 @@ The implementing agent is authorized to create or modify **ONLY** the paths list
 >
 > **Amendment A2 (2026-12-07, Architect — implementation finding):** `reqwest` 0.13's `rustls-no-provider` still pulls `rustls-platform-verifier` → `webpki-root-certs` (CDLA-Permissive-2.0, wasm32/android targets), which `cargo deny` evaluates across all targets and rejects. The accepted configuration is therefore **`reqwest` 0.12.x with `rustls-tls-native-roots` (ring provider), `http2`, `gzip`** and `tokio-tungstenite` with `rustls-tls-native-roots`. Moving to 0.13 requires a human license decision on CDLA-Permissive-2.0.
 >
+> **Amendment A3 (2026-12-07, Architect — review round 1):**
+> - **Bitemporal stamping for sources without a vintage API (BCB SGS/Olinda, IBGE SIDRA, Brapi corporate actions lacking `approvedOn`) — Rule D3:** `known_at` is the **first-capture instant** taken from an injectable clock at ingestion, NEVER the caller's `as_of_date` or any request parameter. `vintage_id` MUST distinguish same-day revisions (e.g. capture timestamp + SHA-256 of the canonical value). Consequence (documented, accepted): historical point-in-time queries before the first capture return nothing for these sources; release-calendar backfill (IBGE calendar) is deferred to a later Spec. ALFRED keeps vendor `realtime_start`/`realtime_end`, with a finite inclusive end date converted to the **next** UTC midnight (core treats `realtime_end` as exclusive) and `9999-12-31` mapped to `None`.
+> - **BCB preliminary month:** the "current unfinished month" is evaluated in `America/Sao_Paulo` via `jiff` time zones (bundled tzdb for cross-platform determinism).
+> - **Brapi ex-date:** use the vendor ex-date when present; otherwise derive it as the next **B3 trading session** after `lastDatePrior` using a deterministic B3 holiday calendar (fixed national holidays incl. Nov 20, Dec 24/31 closures, and Easter-derived Carnival Mon/Tue, Good Friday, Corpus Christi). Never "next weekday".
+> - **Forward-compat for Waves 3–4 (no `Cargo.toml`/`http`/`error.rs` edits later):** pre-declare `futures-util` (WebSocket `StreamExt`/`SinkExt`), enable `parquet`'s `zstd` feature, add a validated non-auth `User-Agent` override to `HttpGateway` (SEC EDGAR contact header, SPEC-0010) and a `ProviderError::InvalidConfig` variant.
+> - **Gateway hardening (Rule S5):** automatic redirects and `Referer` disabled; credential-bearing URLs/queries never appear in `Debug`, errors, or transport diagnostics.
+>
 > **Parallel Worktree Hygiene:** Do NOT commit `Cargo.lock` or `docs/progress.*` inside this Wave 2 branch.
 
 ---
