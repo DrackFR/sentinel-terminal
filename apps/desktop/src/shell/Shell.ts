@@ -4,9 +4,11 @@
 import { CommandBar } from "../command-bar/CommandBar";
 import { mockIdentityResolver, planCommand, unresolvedIdentity } from "../command-bar/dispatcher";
 import { resolveCommand } from "../command-bar/catalog";
+import type { ParsedCommand } from "../command-bar/parser";
 import type { Registry } from "../registry/bootstrap";
+import type { CanonicalIdentity, IdentityQuery } from "../registry/contracts";
 import { getLogger } from "../telemetry/logger";
-import { type Direction, LayoutManager, PRESETS, type PresetId } from "./layout";
+import { type Direction, LayoutManager, PRESETS, type PanelState, type PresetId } from "./layout";
 import { PanelView } from "./PanelView";
 
 const log = getLogger("shell");
@@ -44,6 +46,21 @@ function isEditable(t: EventTarget | null): boolean {
   return t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable;
 }
 
+/** Runtime shape check of an identity returned across the ipc boundary. */
+function isCanonicalIdentity(v: unknown): v is CanonicalIdentity {
+  if (typeof v !== "object" || v === null) {
+    return false;
+  }
+  const o = v as Record<string, unknown>;
+  const optionalString = (x: unknown): boolean => x === undefined || typeof x === "string";
+  return (
+    typeof o["figi"] === "string" &&
+    typeof o["symbolDisplay"] === "string" &&
+    optionalString(o["exchange"]) &&
+    optionalString(o["assetClass"])
+  );
+}
+
 function arrowDirection(key: string): Direction | undefined {
   switch (key) {
     case "ArrowLeft":
@@ -74,6 +91,8 @@ export class Shell {
   private lastEscAt = Number.NEGATIVE_INFINITY;
   private scaleIndex = 1;
   private unsubscribe: (() => void) | undefined;
+  /** In-flight live identity resolutions (each removes itself once settled). */
+  private readonly pendingResolutions = new Set<Promise<void>>();
   private readonly keyListener = (ev: Event): void => this.onKeyDown(ev as KeyboardEvent);
 
   constructor(root: HTMLElement, opts: ShellOptions) {
@@ -130,7 +149,56 @@ export class Shell {
     }
     // Dot-command names are user text (S5): log the kind only.
     log.info("panel opened", { kind: plan.parsed.kind, panel: panel.id });
+    if (!this.registry.usingMockDataHub && plan.parsed.kind === "security") {
+      this.resolveIdentityDetached(panel, plan.parsed);
+    }
     return undefined;
+  }
+
+  /**
+   * Live path (D1): the panel opened unresolved (its only undo entry). A detached
+   * resolution then applies the canonical identity without an undo entry. Rejections and
+   * `undefined` results change nothing; the symbol and command text are never logged (S5).
+   */
+  private resolveIdentityDetached(panel: PanelState, parsed: Extract<ParsedCommand, { kind: "security" }>): void {
+    const resolver = this.registry.resolveIdentity;
+    const expectedSymbol = panel.symbol;
+    if (resolver === undefined || expectedSymbol === undefined) {
+      return;
+    }
+    const panelId = panel.id;
+    const query: IdentityQuery = {
+      symbol: parsed.symbol,
+      ...(parsed.exchange !== undefined ? { exchange: parsed.exchange } : {}),
+      ...(parsed.assetClass !== undefined ? { assetClass: parsed.assetClass } : {}),
+    };
+    const tracked: Promise<void> = new Promise<CanonicalIdentity | undefined>((resolve) => resolve(resolver(query)))
+      .then(
+        (identity) => {
+          if (identity === undefined) {
+            return;
+          }
+          if (!isCanonicalIdentity(identity)) {
+            log.warn("identity resolution returned an invalid identity; ignored", { panel: panelId });
+            return;
+          }
+          this.layout.applyResolvedIdentity(panelId, expectedSymbol, identity);
+        },
+        () => {
+          log.warn("identity resolution failed", { panel: panelId });
+        },
+      )
+      .finally(() => {
+        this.pendingResolutions.delete(tracked);
+      });
+    this.pendingResolutions.add(tracked);
+  }
+
+  /** Test seam: resolves once every in-flight identity resolution has settled. */
+  async whenIdentityResolved(): Promise<void> {
+    while (this.pendingResolutions.size > 0) {
+      await Promise.allSettled([...this.pendingResolutions]);
+    }
   }
 
   setPreset(id: PresetId): void {

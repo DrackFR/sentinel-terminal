@@ -3,9 +3,12 @@
 // Wave-2 placeholder renderer.
 import type { Registry } from "../registry/bootstrap";
 import type { WidgetMountContext } from "../registry/contracts";
+import { getLogger } from "../telemetry/logger";
 import { createFreshnessBadge, type FreshnessMeta, msUntilNextThreshold, updateFreshnessBadge } from "./FreshnessBadge";
 import type { LayoutManager, PanelState, TickerGroup } from "./layout";
 import { TICKER_GROUPS } from "./layout";
+
+const log = getLogger("panel");
 
 interface Mounted {
   unmount(): void;
@@ -20,6 +23,8 @@ export class PanelView {
   private readonly badge: HTMLElement;
   private readonly body: HTMLElement;
   private mounted: Mounted | undefined;
+  /** Canonical command code of the current mount (telemetry only). */
+  private mountedCommandCode = "";
   private mountKey = "";
   private rectKey = "";
   private focused: boolean | undefined;
@@ -154,7 +159,15 @@ export class PanelView {
     this.generation += 1;
     const old = this.mounted;
     this.mounted = undefined;
-    old?.unmount();
+    if (old === undefined) {
+      return;
+    }
+    try {
+      old.unmount();
+    } catch {
+      // A faulty widget must not abort the remount; the error text is never logged (S5).
+      log.warn("widget unmount threw; remount continues", { panel: this.panelId, commandCode: this.mountedCommandCode });
+    }
   }
 
   private remount(state: PanelState): void {
@@ -180,6 +193,7 @@ export class PanelView {
     if (state.symbol !== undefined) ctx.symbolDisplay = state.symbol;
     if (state.modifier !== undefined) ctx.modifier = state.modifier;
     const widget = this.registry.findWidget(state.invokedCode, state.commandCode);
+    this.mountedCommandCode = state.commandCode;
     this.mounted = widget !== undefined ? widget.mount(this.body, ctx) : mountPlaceholder(this.body, state, ctx, this.registry.usingMockDataHub);
   }
 
