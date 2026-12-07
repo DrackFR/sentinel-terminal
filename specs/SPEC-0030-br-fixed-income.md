@@ -8,7 +8,7 @@
 - **Depends On:**
   - `SPEC-0002` *(core types: `MacroObservation`, `FreshnessBadge`, `VintageId`, `ProviderId`)*, `SPEC-0003` *(storage crate, `StorageConfig`, Parquet partition convention, PIT guard pattern)*, `SPEC-0004` *(`HttpGateway`, `RateLimiter`, `provider.toml`, `official::clock::Clock`, `ScriptedTransport`)*.
   - `SPEC-0028` **M1** *(provider policy manifest `src/policy/providers.toml`, `policy_gate`, `FetchMode` opt-in gate)*, **M2** *(`sentinel_core::calendar::{Anbima, B3Sessions, CalendarError}`; `SGS_CATALOG` with 432, 11, 1178 and 4389; `sgs_windows`; Olinda `ExpectativasMercadoSelic`)* and **M3** *(`tests/fixtures/FIXTURES.toml`, `fixtures_provenance`)*. Hard dependency (DG-1…DG-3).
-  - `SPEC-0031` *(`sentinel_core::econ_calendar::{ReleaseEventVersion, CalendarSnapshotMeta, CalendarQuery, select_calendar_as_of}` and the curated Copom file loader `CuratedCalendarFile`)*. Hard dependency (DG-4).
+  - `SPEC-0031` @ draft `f4814a3` *(`sentinel_core::econ_calendar::{ReleaseEventVersion, ReleaseStatus, ChangeKind, CalendarSnapshotMeta, CalendarScope, CaptureHealth, Completeness, SnapshotDiff, CalendarQuery, select_calendar_as_of}` and the curated Copom file loader `CuratedCalendarFile`, `provider_id = "curated_official"`, scope `bcb:copom`)*. Hard dependency (DG-4).
   - This Spec **consumes** those contracts and never asks a neighbour Spec to implement a trait defined here (§4.1).
 - **Consumers (soft, not blocking):** the follow-up rates UI Spec (`WIRP` and `GC` widgets, DataHub wiring X-30-02), `SPEC-0024` *(PORT risk: DV01 of DI1 and Tesouro positions)*, `SPEC-0017`/`SPEC-0015` *(SQuant: read-only curve access)*, `SPEC-0025` *(Rosetta: FIGI for DI1 contracts and federal bonds, §4.9)*.
 - **Origin:** PersonalBB port audit item **P-34** (`docs/research/2026-12-07-personalbb-port-audit.md`, T2, "rewrite in Rust"). This is a clean-room rewrite **from official sources only** (§4.0). No PersonalBB, Soar-Terminal or FinceptTerminal code is copied.
@@ -16,7 +16,7 @@
 - **Branch / Worktree Convention:** `feat/spec-0030-br-fixed-income`
 - **Architectural References:** `docs/architecture/01-data-architecture-and-sources.md` (Brazilian sources, rate limiter), `docs/architecture/02-engineering-governance-and-ui.md` (`WIRP`, `GC`), `crates/sentinel-core/src/bitemporal.rs`, `crates/sentinel-core/src/freshness.rs`, `crates/sentinel-storage/src/pit_guard.rs`, `crates/sentinel-providers/src/official/bcb/mod.rs`, `specs/SPEC-0028-providers-hardening.md` (§4.3–§4.5, §4.8), `specs/SPEC-0031-official-economic-calendars.md` (§4.3–§4.5, §4.7.5).
 
-> **Pre-flight facts (Architect draft, 2026-12-07, audited against `main` @ `ca16b0b`; neighbour contracts read at SPEC-0028 draft `beacfad` and SPEC-0031 draft `877050a`).** These facts constrain the design below.
+> **Pre-flight facts (Architect draft, 2026-12-07, audited against `main` @ `ca16b0b`; round 3 re-read `/AGENTS.md` D3 and SPEC-0028 at `origin/main` @ `6fe53b8` (D3 time-of-day rule of PR #12 / `837002e` included) and SPEC-0031 at draft `f4814a3`).** These facts constrain the design below.
 > - **`WIRP` and `GC` already exist** in the 82-command catalog (`crates/sentinel-core/src/commands.rs`, domain 4, `Planned`). The CI gate asserts exactly 82 functions, so **this Spec adds no command code**. "PREM" is a **modifier of `WIRP`** (`WIRP PREM`), not a new catalog entry (§4.6.7).
 > - **No `rates` module exists** in any crate. There is no decimal dependency in the workspace (`rust_decimal` is absent). The numeric backend is a pre-flight decision (PF-6, §4.2).
 > - **Time zones.** SPEC-0028 M2 adds `jiff` `tzdb-bundle-always` to `sentinel-core` for its calendar module. This Spec still keeps every instant→civil conversion in `sentinel-providers` and passes civil values into core, the same rule SPEC-0031 §4.1 applies to `econ_calendar`.
@@ -26,6 +26,7 @@
 > - **DataHub.** `DataHubPublisher::publish` takes a `MarketTickEnvelope` whose `MarketTickPayload` has only `Quote` and `BookDelta`. A curve topic alone would be an incomplete contract, so **DataHub publication is deferred** to the follow-up rates UI Spec (X-30-02). v1 exposes curves and WIRP through pure functions, storage PIT reads and frozen Arrow schemas (§4.12).
 > - **Calendars and the Copom schedule are not owned here.** ANBIMA business days (DU) and B3 sessions come from SPEC-0028 M2; the Copom meeting schedule comes from SPEC-0031's curated official file; the **effective-date ("vigência") rule** comes from the BCB regulation itself (Res. BCB 61/2021, S-14), applied here, not by SPEC-0031.
 > - **Round-2 correction note.** PF-2 (DataHub topic) and PF-3 (`Protocol::ManualFile`) are withdrawn. PF-7, PF-8 and PF-9 no longer ask neighbour Specs to implement anything: they are replaced by the consume-only dependency gates DG-1…DG-4. The remaining PF numbers are unchanged for traceability.
+> - **Round-3 correction note.** The Copom adapter follows SPEC-0031 `f4814a3` (scope pair, `VintageId`, effective completeness and health, source status separate from `ChangeKind`; §4.6.2). Every WIRP pricing input is cut at the session's price cut-off, and later information only feeds decision observation (§4.6.4). Golden 14 is recomputed with `e_1 = 1` (§4.10). Tesouro and DI1 rows follow D3 explicitly, and SGS 432/4389 rows mature only on recapture evidence under SPEC-0028 P-16 (§4.6.1, §4.9.1, X-30-04).
 
 ---
 
@@ -343,7 +344,8 @@ pub enum VertexSource { Di1Settlement { contract: Di1ContractMonth, session: Dat
 pub struct FlatForwardCurve { /* sorted unique du, session_date, as_of, vintage ids */ }
 
 impl FlatForwardCurve {
-    pub fn build(as_of: Timestamp, vertices: Vec<CurveVertex>, policy: CurvePolicy) -> Result<Self, RatesError>;
+    pub fn build(as_of: Timestamp, price_cutoff: Timestamp, vertices: Vec<CurveVertex>, policy: CurvePolicy)
+        -> Result<Self, RatesError>;   // price_cutoff = session 16:20 America/Sao_Paulo as UTC, converted in providers (§4.1 rule 4)
     pub fn factor(&self, du: Du) -> Result<Factor, RatesError>;
     pub fn rate(&self, du: Du) -> Result<Rate252Pct, RatesError>;
     pub fn forward(&self, du_a: Du, du_b: Du) -> Result<Rate252Pct, RatesError>;
@@ -365,6 +367,7 @@ pub struct CurvePolicy { pub extrapolation: Extrapolation /* None (default) | Fl
   - DU values are unique;
   - `du > 0`;
   - every vertex satisfies `known_at <= as_of`;
+  - every vertex satisfies `known_at >= price_cutoff(session)` (§4.6.4 step 0: `session 16:20 America/Sao_Paulo`, the end of the S-02 settlement window). A settlement cannot be known before it is struck, so an earlier `known_at` is look-ahead under D3 ⇒ `Err(VertexKnownBeforeSettlement)`. The importer quarantines such rows first (§4.8.2);
   - a negative forward is allowed, but the curve carries a `NegativeForward{du_a,du_b}` diagnostic.
 - **Mixed sessions** ⇒ `Err(MixedSessions)`. Two vertices with the same `du` but different rates ⇒ `Err(DuplicateVertex)`.
 
@@ -373,12 +376,20 @@ pub struct CurvePolicy { pub extrapolation: Extrapolation /* None (default) | Fl
 #### 4.6.1 Policy-rate inputs and licence gates (`providers/rates/policy_inputs.rs` → core)
 
 ```rust
-pub struct RateObs {                       // one SGS observation, already converted at the provider boundary
+pub struct RateObs {                       // one SGS vintage, already converted at the provider boundary
     pub observation_date: Date,
     pub value: Rate252Pct,                 // % a.a. (432 and 4389 only)
-    pub known_at: Timestamp,
+    pub known_at: Timestamp,               // MacroObservation::known_at (SPEC-0028 P-16: Fetch basis, first_seen of the segment)
     pub vintage_id: VintageId,
-    pub is_projection_fill: bool,          // observation_date > civil date (America/Sao_Paulo) of known_at
+    pub evidence: ObsEvidence,
+}
+pub enum ObsEvidence {
+    /// This vintage itself proves a capture on or after its observation date: `is_preliminary == false`
+    /// and civil date (America/Sao_Paulo) of `known_at` >= `observation_date`.
+    Recaptured,
+    /// Anything else: a preliminary (forward-filled) row, or a vintage first held before its
+    /// observation date. It never becomes `Recaptured` by itself (rule below).
+    ProjectionFill,
 }
 pub struct PolicyRateInputs {
     pub target_432: Vec<RateObs>,          // SGS 432, Meta Selic, % a.a. (S-06, S-07 ODbL)
@@ -393,39 +404,68 @@ pub enum CdiInput {
 pub struct LicenceDecisionRef { pub decided_on: Date, pub reference: String } // e.g. "docs/ledger.json 2027-01-10"
 ```
 
-- `policy_inputs.rs` reads `MacroObservation`s for series 432 and 4389 (series ids as SPEC-0028 M2 defines them) from caller-supplied slices or from `AnalyticalStore::query_macro_pit_arrow`, both with `known_at <= as_of`. It converts `value: f64` with the §4.2.2 rule and computes `is_projection_fill` with the bundled tzdb.
+- `policy_inputs.rs` reads `MacroObservation`s for series 432 and 4389 (series ids as SPEC-0028 M2 defines them) from caller-supplied slices or from `AnalyticalStore::query_macro_pit_arrow`, with `known_at <=` the cut-off that §4.6.4 step 0 assigns to the use (pricing or decision observation). It converts `value: f64` with the §4.2.2 rule and classifies `evidence` per vintage with the bundled tzdb.
 - **SGS 12 is never used** (it is % a.d.). Mixing 12 with 432 is a unit error of about `−1200 bp`.
-- **Projection fills** (S-06: SGS 432 forward-fills future dates) are excluded from `target_0`, from H2 and from decision observation (§4.6.4).
+- **Maturity by recapture evidence (S-06 forward-fill under SPEC-0028 P-16).** SGS 432 returns future-dated rows (S-06). Under the P-16 fold (SPEC-0028 §4.6.2 rule 3), an identical recapture only extends `last_seen` and keeps `known_at = first_seen`. A forward-filled row would therefore keep a `known_at` dated before its observation date for ever, including a Copom **hold**, whose value never changes. The rule is:
+  1. For each `(series, observation_date)`, take the PIT-latest vintage by `(known_at, vintage_id)` with `known_at <=` the cut-off. The date is **usable** only if that vintage is `Recaptured`. A `ProjectionFill` vintage makes the date unusable at that cut-off.
+  2. **Promotion comes only from a verifiable recapture**: a vintage with `is_preliminary == false` whose own `known_at` (its first capture) falls on or after the observation date. Under P-16 such a vintage exists exactly when the recapture changed `(value, is_preliminary)`. That happens when the ingest marks forward-filled rows preliminary, which X-30-04 asks SPEC-0028 M2 to do for 432 and 4389.
+  3. **None of these is evidence:** the passage of time (`as_of` or the cut-off reaching the observation date); the projected future value itself; and `last_seen` or any other current-state field. `last_seen` is overwritten by later captures and has no history at a past `as_of`, so `policy_inputs.rs` never reads it.
+  4. Until X-30-04 lands, a forward-filled row that is recaptured unchanged (an `Extend`) stays `ProjectionFill`. WIRP is then fail-closed (`SpreadUnavailable` or `Pending`), which is late but never look-ahead.
+- `ProjectionFill` dates are excluded from `target_0`, from H2 and from decision observation (§4.6.4).
 - **Focus (PREM):** `SurveyInput::NotAuthorized` (default until Q-7) or `SurveyInput::FocusSelic { rows: Vec<FocusSelicRow>, licence: LicenceDecisionRef }`, with `FocusSelicRow { reuniao: String, data: Date, mediana: Rate252Pct, base_calculo: u8, known_at, vintage_id }` built from SPEC-0028 M2's `ExpectativasMercadoSelic` parser output. If that output does not carry `Reuniao` per row, `FocusSelic` cannot be built, and PREM is `PremIndeterminate(SurveyMeetingUnavailable)` until the cross-Spec request X-30-01 lands. Nothing is guessed.
 
 #### 4.6.2 Copom schedule input (consumed from SPEC-0031; `providers/rates/copom_schedule.rs` → core)
 
 ```rust
+/// The Copom feed this Spec reads (SPEC-0031 §4.7.5 curated loader).
+pub const COPOM_SOURCE_PROVIDER: &str = "curated_official";   // ProviderId
+pub const COPOM_SCOPE: &str = "bcb:copom";                      // CalendarScope "<authority-lowercase>:<calendar_key>"
+
+/// One stamped SPEC-0031 snapshot as the caller holds it. SPEC-0031 computes the effective
+/// values in `SnapshotDiff`; the caller keeps them next to the meta (persisting either is not this Spec's concern).
+pub struct CopomSnapshotRecord {
+    pub meta: CalendarSnapshotMeta,              // snapshot_id: VintageId, source_provider, scope, captured_at, capture_health, coverage, completeness
+    pub effective_completeness: Completeness,    // SnapshotDiff::effective_completeness of the diff that stamped `meta`
+    pub effective_health: CaptureHealth,         // SnapshotDiff::effective_health of that diff
+}
+
 pub struct CopomScheduleView {             // pure core input, built by the providers adapter
-    pub snapshot_id: String,               // SPEC-0031 CalendarSnapshotMeta::snapshot_id
-    pub snapshot_captured_at: Timestamp,   // CalendarSnapshotMeta::captured_at
+    pub snapshot_id: VintageId,            // CalendarSnapshotMeta::snapshot_id
+    pub snapshot_captured_at: Timestamp,   // CalendarSnapshotMeta::captured_at (<= price_cutoff)
     pub coverage_start: Date,              // inclusive, America/Sao_Paulo civil date
     pub coverage_end: Date,                // exclusive, America/Sao_Paulo civil date
-    pub complete: bool,                    // CalendarSnapshotMeta::completeness == Complete
     pub meetings: Vec<CopomMeeting>,       // sorted by (decision_date, meeting_id)
 }
 pub struct CopomMeeting {
-    pub meeting_id: String,                // SPEC-0031 ReleaseEventKey::source_event_id (curated `id`)
+    pub meeting_id: String,                // ReleaseEventKey::source_event_id (curated `id`), unique inside the (provider, scope) pair
     pub decision_date: Date,               // civil date of the policy_decision event (end of the meeting)
-    pub schedule_status: ScheduleStatus,   // Scheduled | Tentative | Rescheduled
+    pub source_status: SourceStatus,       // from ReleaseEventContent::status (what the source says)
+    pub last_change: ScheduleChange,       // from ReleaseEventVersion::change (how Sentinel's versions moved)
     pub known_at: Timestamp,               // ReleaseEventVersion::known_at
     pub vintage_id: VintageId,             // ReleaseEventVersion::vintage_id
 }
+pub enum SourceStatus { Scheduled, Tentative }                       // ReleaseStatus::Cancelled is excluded
+pub enum ScheduleChange { Added, Changed, Rescheduled { previous_decision_date: Date } } // Cancelled/Withdrawn excluded
 ```
 
-Core receives `ScheduleInput = Available(CopomScheduleView) | Unavailable(ScheduleCause)`. The adapter produces `Unavailable` for `NoSnapshotAsOf` and `InvalidEvent`. Core itself checks `Partial` and `CoverageDoesNotContainSession` (§4.6.6).
+Core receives `ScheduleInput = Available(CopomScheduleView) | Unavailable(ScheduleCause)`. The adapter checks every cause except `CoverageDoesNotContainSession`, which core checks against `d0` (§4.6.6).
 
-**Adapter (`build_copom_schedule_view(versions, bcb_meta, as_of) -> ScheduleInput`):**
-- Inputs: the caller's `&[ReleaseEventVersion]` and the `CalendarSnapshotMeta` of the **BCB curated file** (SPEC-0031 §4.7.5, `authority = "BCB"`), both already held by the caller. Persisting them is not this Spec's concern.
-- `bcb_meta.captured_at > as_of` ⇒ `ScheduleNotPublished{cause: NoSnapshotAsOf}`.
-- Events: `select_calendar_as_of(versions, &CalendarQuery { as_of, window: bcb_meta.coverage, regions: vec![CalendarRegion::Br], include_terminal: false })`, then only `authority == "BCB"` and `kind == ReleaseKind::PolicyDecision`. `Cancelled` and `Withdrawn` events are therefore excluded. `Tentative` and `Rescheduled` are kept and flagged.
-- Decision date: `DateOnly { date, tz }` ⇒ `date`; `ZonedWallTime { local, tz }` ⇒ `local.date()`; `UtcInstant { at }` ⇒ `at` converted to `America/Sao_Paulo` with the bundled tzdb. Any `tz` other than `America/Sao_Paulo` ⇒ `ScheduleNotPublished{cause: InvalidEvent}`.
-- Coverage: `coverage.start` and `coverage.end` converted to `America/Sao_Paulo` civil dates (`end` is exclusive).
+**Adapter (`build_copom_schedule_view(versions, snapshots, price_cutoff) -> ScheduleInput`):**
+- **Cut-off.** Every read uses `price_cutoff` (§4.6.4 step 0), never the run's `as_of`. A snapshot or version first held after the curve's price was struck cannot inform that price.
+- **Scope.** Only the pair `(source_provider, scope) == (COPOM_SOURCE_PROVIDER, COPOM_SCOPE)` is read. `snapshots` and `versions` in any other pair are ignored, not errors: SPEC-0031 isolates scopes, and the same `source_event_id` may legitimately exist in another scope.
+- **Snapshot.** The latest snapshot of the pair by `(captured_at, snapshot_id)` with `meta.captured_at <= price_cutoff`. Then, in order:
+  - none ⇒ `NoSnapshotAsOf`;
+  - `meta.capture_health != Usable` or `effective_health != Usable` ⇒ `Degraded`;
+  - `meta.completeness != Complete` or `effective_completeness != Complete` ⇒ `Partial`.
+  - The SPEC-0031 rule 7 mass-withdrawal guard leaves `meta.completeness == Complete` and `meta.capture_health` as captured, and sets only the effective values (`Partial(MassWithdrawalGuard)`, `Degraded`). Reading the meta alone would accept it; the effective values make it `Degraded`.
+  - There is no fallback to an older snapshot: a degraded or partial latest capture cannot prove that no meeting was added since.
+- **Events.** Filter `versions` to the pair first, then `select_calendar_as_of(filtered, &CalendarQuery { as_of: price_cutoff, window: meta.coverage, regions: vec![CalendarRegion::Br], include_terminal: false })`, then keep `content.kind == ReleaseKind::PolicyDecision`. Inside the pair, an event with `content.authority != "BCB"` ⇒ `InvalidEvent`.
+- **Two separate axes.** SPEC-0031 keeps the source status (`ReleaseStatus`: `Scheduled | Tentative | Cancelled`) apart from the version transition (`ChangeKind`: `Added | Changed | Rescheduled | Cancelled | Withdrawn`), and so does this Spec:
+  - a version is excluded if `content.status` is `Cancelled` **or** `change` is `Cancelled` or `Withdrawn`;
+  - otherwise `source_status` copies `content.status`, and `last_change` copies `change`. For `Rescheduled { previous }`, `previous_decision_date` is the civil decision date of `previous`, converted with the decision-date rule below;
+  - neither axis overrides the other. `Tentative` + `Rescheduled` is reported as both. Neither changes the solver: H3 uses the decision date of every non-excluded meeting.
+- Decision date: `DateOnly { date, tz }` ⇒ `date`; `ZonedWallTime { local, tz }` ⇒ `local.date()`; `UtcInstant { at }` ⇒ `at` converted to `America/Sao_Paulo` with the bundled tzdb. Any `tz` other than `America/Sao_Paulo` ⇒ `InvalidEvent`.
+- Coverage: `meta.coverage.start` and `.end` converted to `America/Sao_Paulo` civil dates (`end` is exclusive).
 - SPEC-0031 does not distinguish ordinary from extraordinary meetings. An extraordinary meeting enters the model only if the curated file lists it as a `policy_decision` event (H3).
 
 #### 4.6.3 Hypotheses (each is echoed in every result as `hypotheses: Vec<Hypothesis>`)
@@ -443,21 +483,35 @@ Core receives `ScheduleInput = Available(CopomScheduleView) | Unavailable(Schedu
 
 #### 4.6.4 Evaluation order (status before pricing)
 
-`wirp(as_of, curve, schedule, inputs, bdays, policy) -> WirpRun` evaluates in this fixed order. The first failing whole-run gate wins, and no later step runs.
+`wirp(as_of, cutoffs, curve, schedule, inputs, bdays, policy) -> WirpRun` evaluates in this fixed order. The first failing whole-run gate wins, and no later step runs.
 
+0. **Cut-offs (D3; fixed before any input is read).** The run has two cut-offs, and every input uses exactly one of them:
+   - **`price_cutoff`** = `d0 16:20 America/Sao_Paulo` as a UTC instant, where `d0` is the curve's session date. This is the end of the S-02 settlement window, the instant the curve's price is struck. Providers compute it with the bundled tzdb (§4.1 rule 4) and pass it in `WirpCutoffs { session: d0, price_cutoff, as_of }`. Every vertex has `price_cutoff <= known_at <= as_of` (§4.5), so `price_cutoff <= as_of` always holds.
+   - **`as_of`** is the run's information cut-off. It is used **only** for curve versions and for decision observation.
+
+   | Input | Cut-off | Rule |
+   |---|---|---|
+   | Curve versions (DI1 vertices) | `as_of` | The PIT-latest import of session `d0` with `known_at <= as_of` (§4.9.3). Each vertex is a price struck at `price_cutoff`. A later re-import of the same session is a revision of that price and shows up in `curve_vintages`. |
+   | `target_0` (SGS 432, date `d0`) | `price_cutoff` | `known_at <= price_cutoff`, `Recaptured` (§4.6.1). |
+   | H2 pairs (SGS 4389 and 432) | `price_cutoff` | Dates strictly before `d0`, `known_at <= price_cutoff`, both `Recaptured` (§4.6.5). |
+   | Copom schedule snapshot and versions | `price_cutoff` | §4.6.2. |
+   | Focus (`WIRP PREM`) | `price_cutoff` | §4.6.9. |
+   | Decision observation (SGS 432, date `E_k`) | `as_of` | Step 4. It never feeds pricing. |
+
+   Information first held in `(price_cutoff, as_of]` therefore cannot change `c_k`, `target_k`, `Δ_k`, `s`, `target_0` or `PREM_k`. Moving `as_of` with the same curve vintages leaves pricing bit-identical (golden 14).
 1. **Whole-run gates, in order:** `MixedSessions` → `StaleCurve` (§4.11) → `ScheduleNotPublished` (§4.6.6) → `SpreadUnavailable` (spread of §4.6.5 and `target_0` of step 2) → `NoVertexWithinScheduleCoverage` (§4.6.5). `CalendarOutOfCoverage` is not a step: any calendar call in steps 1–5 that returns it aborts the run with that reason at once.
-2. **Snapshot anchors** (computed inside the `SpreadUnavailable` gate): `d0` = the curve's session date. `target_0` = the SGS 432 row with `observation_date = d0`, `known_at <= as_of` and `is_projection_fill = false`; missing ⇒ `SpreadUnavailable{cause: NoTargetForSession}`. `CDI_0 = target_0 + s/100` (% a.a.).
+2. **Snapshot anchors** (computed inside the `SpreadUnavailable` gate): `d0` = the curve's session date. `target_0` = the usable SGS 432 value for `observation_date = d0` at `price_cutoff` (§4.6.1 rule 1); missing ⇒ `SpreadUnavailable{cause: NoTargetForSession}`. `CDI_0 = target_0 + s/100` (% a.a.).
 3. **Meeting selection:** meetings with `decision_date >= d0` and `decision_date < coverage_end`. A meeting with `decision_date < d0` is already reflected in `target_0`, so it is not listed.
 4. **Decision status, per selected meeting, before any pricing:**
    - `Pending`: no observed decision at `as_of`.
-   - `DecidedAfterSnapshot { observed_target, observed_known_at, observed_vintage }`: an SGS 432 row exists with `observation_date = E_k`, `known_at <= as_of` and `is_projection_fill = false`, while `decision_date >= d0`. The 16:20 settlement on `d0` (S-02) precedes the 18:30 communiqué (S-14 Art. 7º), so the curve is **pre-decision** for this meeting. `is_projection_fill = false` means the row was captured on or after `E_k`, so a forward-filled pre-decision value is never read as a decision.
-   - An observed decision **never enters the solver**. The solver always prices from the snapshot's own information set.
+   - `DecidedAfterSnapshot { observed_target, observed_delta_bp, observed_known_at, observed_vintage }`: the SGS 432 date `E_k` is usable at `as_of` (§4.6.1 rule 1: its PIT-latest vintage at `as_of` is `Recaptured`), while `decision_date >= d0`. The 16:20 settlement on `d0` (S-02) precedes the 18:30 communiqué (S-14 Art. 7º), so the curve is **pre-decision** for this meeting. `Recaptured` means a capture on or after `E_k` produced its own vintage, so neither a forward-filled value nor the passage of time is read as a decision. A Copom **hold** is observed the same way: its value equals `observed_base`, and `observed_delta_bp = 0`.
+   - An observed decision **never enters the solver**. The solver prices only from inputs cut at `price_cutoff` (step 0).
 5. **Pricing:** the solver of §4.6.5 runs on every selected meeting, regardless of decision status.
 6. **Assembly:** each meeting gets one `MeetingResult` (§4.6.6).
 
 #### 4.6.5 Model and deterministic solver
 
-**Spread (H2).** Let `P` be the set of dates `d` in the last 10 ANBIMA business days ending at `d0` (that is, `d0` and the 9 business days before it) for which both an SGS 4389 row and an SGS 432 row exist with `known_at <= as_of` and `is_projection_fill = false`. Keep the up to 5 most recent dates of `P`.
+**Spread (H2).** Let `P` be the set of dates `d` among the 10 ANBIMA business days **strictly before** `d0` (`d0 − 10 DU … d0 − 1 DU`) for which both SGS 4389 and SGS 432 are usable at `price_cutoff` (§4.6.1 rule 1: PIT-latest vintage with `known_at <= price_cutoff` is `Recaptured`). `d0` itself is never in `P`: the CDI of `d0` is not published by the price cut-off (§4.5), and a value captured later belongs to `(price_cutoff, as_of]`. Keep the up to 5 most recent dates of `P`.
 - `CdiInput::NotAuthorized` ⇒ `SpreadUnavailable{cause: CdiLicenceNotAuthorized}`.
 - Fewer than 3 kept dates ⇒ `SpreadUnavailable{cause: InsufficientPairs{found}}`.
 - `s` = median of `(CDI4389_d − target432_d) × 100` in bp over the kept dates. For an even count, `s` = the arithmetic mean of the two middle values (exact decimal).
@@ -490,7 +544,7 @@ pub enum RunReason {
     CalendarOutOfCoverage { calendar: &'static str, date: Date },
     MixedSessions,
     StaleCurve,
-    ScheduleNotPublished { cause: ScheduleCause },  // NoSnapshotAsOf | Partial | CoverageDoesNotContainSession | InvalidEvent
+    ScheduleNotPublished { cause: ScheduleCause },  // NoSnapshotAsOf | Degraded | Partial | CoverageDoesNotContainSession | InvalidEvent
     SpreadUnavailable { cause: SpreadCause },       // CdiLicenceNotAuthorized | InsufficientPairs{found: u8} | NoTargetForSession
     NoVertexWithinScheduleCoverage,
 }
@@ -510,12 +564,13 @@ pub struct MeetingResult {
 }
 ```
 
-- For `DecidedAfterSnapshot`, `observed_delta_bp = (observed_target − observed_base) × 100`, where `observed_base` is the latest SGS 432 non-fill observation with `observation_date < E_k` and `known_at <= as_of`. The output shows the observed decision **next to** the pre-decision pricing, labelled `PreDecisionPricing`.
-- `ScheduleNotPublished` triggers, each reachable and tested:
-  - `NoSnapshotAsOf`: no BCB snapshot with `captured_at <= as_of`.
-  - `Partial`: `complete = false`. A partial schedule cannot prove that no other meeting exists.
-  - `CoverageDoesNotContainSession`: `d0 < coverage_start` or `coverage_end <= d0` (the half-open coverage `[coverage_start, coverage_end)` must contain `d0`).
-  - `InvalidEvent`: an event has a zone other than `America/Sao_Paulo`.
+- For `DecidedAfterSnapshot`, `observed_delta_bp = (observed_target − observed_base) × 100`, where `observed_base` is the value of the latest SGS 432 date before `E_k` that is usable at `as_of` (§4.6.1 rule 1). The output shows the observed decision **next to** the pre-decision pricing, labelled `PreDecisionPricing`.
+- `ScheduleNotPublished` triggers, in the adapter's order (§4.6.2), each reachable and tested:
+  - `NoSnapshotAsOf`: no snapshot of the pair `(curated_official, bcb:copom)` with `captured_at <= price_cutoff`.
+  - `Degraded`: the latest such snapshot has `capture_health` or `effective_health` other than `Usable` (this includes the mass-withdrawal guard).
+  - `Partial`: its `completeness` or `effective_completeness` is not `Complete`. A partial schedule cannot prove that no other meeting exists.
+  - `InvalidEvent`: an event of the pair has a zone other than `America/Sao_Paulo` or an authority other than `BCB`.
+  - `CoverageDoesNotContainSession` (core): `d0 < coverage_start` or `coverage_end <= d0` (the half-open coverage `[coverage_start, coverage_end)` must contain `d0`).
 
 | `MeetingReason` | Trigger (checked in this order) |
 |---|---|
@@ -529,14 +584,14 @@ pub struct MeetingResult {
 - `|Δ| > 300 bp` is reported, but `probs = None` and `implausible_move = true` (a policy threshold, configurable).
 
 #### 4.6.8 Outputs
-`WirpRun { as_of, session: d0, status: RunStatus, spread_s_bp: Option<Bp>, target_0: Option<Rate252Pct>, hypotheses, meetings: Vec<MeetingResult>, residuals: Vec<IntervalResidual>, excluded_vertices: Vec<(Du, ExclusionReason)>, curve_vintages, calendar_versions, schedule_snapshot_id, input_vintages, freshness }`.
+`WirpRun { as_of, session: d0, price_cutoff, status: RunStatus, spread_s_bp: Option<Bp>, target_0: Option<Rate252Pct>, hypotheses, meetings: Vec<MeetingResult>, residuals: Vec<IntervalResidual>, excluded_vertices: Vec<(Du, ExclusionReason)>, curve_vintages, calendar_versions, schedule_snapshot_id, input_vintages, freshness }`.
 - When `status` is `Indeterminate`, `meetings` is empty.
 - Outputs are **derived on demand and never persisted** (S4: no parallel cache). Provenance fields list every input `vintage_id`.
 
 #### 4.6.9 `WIRP PREM` (survey premium)
-- `PREM_k = (target_k(implied) − Mediana_k) × 100` in bp, using the `FocusSelicRow` with the latest `data` such that `known_at <= as_of`, `base_calculo = 0` (SPEC-0028 M2 default), matched to meeting `k` by `Reuniao`.
+- `PREM_k = (target_k(implied) − Mediana_k) × 100` in bp, using the `FocusSelicRow` with the latest `data` such that `known_at <= price_cutoff` (§4.6.4 step 0), `base_calculo = 0` (SPEC-0028 M2 default), matched to meeting `k` by `Reuniao`. A Focus row first held after `price_cutoff` (for example a survey taken after the decision) is ignored, so the survey is never compared with an earlier price.
 - **The `Reuniao` format is U.** The mapping `Reuniao → meeting_id` is an explicit table in `providers/rates/policy_inputs.rs`, `REUNIAO_MAP: &[(&str, &str)]`, shipped **empty** by this Spec. Entries are added only by a later Architect amendment, after PF-10 confirms the format against a captured Focus response and X-30-01 lands. A contract test asserts that the table is consulted. An unmapped meeting ⇒ `PremIndeterminate(UnmappedSurveyMeeting)`.
-- `SurveyInput::NotAuthorized` ⇒ `PremIndeterminate(SurveyLicenceNotAuthorized)`. Focus older than 8 calendar days at `as_of` ⇒ `PremIndeterminate(StaleSurvey)`. A meeting whose `target_k` is indeterminate ⇒ `PremIndeterminate(TargetIndeterminate)`.
+- `SurveyInput::NotAuthorized` ⇒ `PremIndeterminate(SurveyLicenceNotAuthorized)`. Focus older than 8 calendar days at `price_cutoff` ⇒ `PremIndeterminate(StaleSurvey)`. A meeting whose `target_k` is indeterminate ⇒ `PremIndeterminate(TargetIndeterminate)`.
 - `PREM` inherits every WIRP hypothesis plus **H9**: the survey median is a point expectation, not a market price. This is labelled in the output.
 
 ### 4.7 Tesouro: STN pricing and VNA (`rates/tesouro.rs`, `rates/vna.rs`)
@@ -630,7 +685,8 @@ pub enum ProjectionSource { UserSupplied { note: String }, FocusMonthlyMedian { 
 #### 4.8.2 Manual DI1 import schema (`rates_di1_settlement_v1`, UTF-8, `,` separator, `.` decimal)
 `session_date (YYYY-MM-DD), contract (DI1F27 form), settlement_rate_pct (≤ 3 decimals), settlement_pu (optional, ≤ 8 decimals), open_interest (optional integer), volume (optional integer), source_label (required free text), license_ref (required free text)`.
 - `di1_manual` is a **local-file importer**, like SPEC-0031's curated loader. It has **no `provider.toml`**, performs no I/O other than reading caller-supplied bytes, and is therefore not a manifest provider and needs no `Protocol` variant (PF-3 withdrawn).
-- The file SHA-256 becomes the `vintage_id` (`rates:di1:<64 hex>`); `known_at` = import instant (`Clock`). Re-importing identical bytes is a no-op (§4.9).
+- `known_at` = import instant from the injectable `Clock`. `vintage_id` = `rates:di1:<known_at epoch nanoseconds>:<64 hex SHA-256 of the file bytes>` (§4.9.1 D3 table). Re-importing identical content appends nothing (§4.9.1 run-length rule).
+- **D3 guard:** a row whose `session_date 16:20 America/Sao_Paulo` (the S-02 price cut-off) is later than the import instant is quarantined as `SettlementNotYetStruck`. A settlement cannot be known before it is struck, so such a row is look-ahead.
 - Rows violating §4.4 input rules are quarantined with a reason; nothing is silently fixed.
 - **Adapters for B3-native file formats are out of scope.** No B3 format is declared valid here.
 
@@ -687,6 +743,19 @@ unit       = "request"
 
 ### 4.9 Identity (D1) and bitemporality (D3): append-only Parquet
 
+**D3 source (`/AGENTS.md` at `origin/main` @ `6fe53b8`, including PR #12 / `837002e`).** `known_at` is never earlier than the moment a value became public. A local wall time is read in the source's IANA zone with `jiff`. A date-only field maps to the start of the next day in the source's zone, never to midnight UTC. `vintage_id` identifies one publication uniquely within a series. First-capture time `captured_at` is an allowed upper bound when the source publishes no time. Applied per input:
+
+| Input | `known_at` | Basis | `vintage_id` |
+|---|---|---|---|
+| `rates_tesouro_observed` (S-09) | `captured_at` from the injectable `Clock`, stamped after the full body is received. S-09 publishes no time of day. `Data Base` is a date-only **observation** date and is never used as `known_at`, neither as midnight UTC nor as any other instant. | Fetch (D3 upper bound; SPEC-0028 P-16 `Fetch`) | `rates:tesouro:<known_at epoch ns>:<64 hex SHA-256 of the raw CSV bytes>` (98 bytes). It is unique per download, and `snapshot_sha256` carries the same hash. |
+| `rates_di1_settlement` (manual) | import instant from `Clock`, never earlier than `session_date 16:20 America/Sao_Paulo` (§4.8.2 guard) | Fetch (import) | `rates:di1:<known_at epoch ns>:<64 hex SHA-256 of the file bytes>` |
+| SGS 432 / 4389 / 11 (consumed) | as stamped by SPEC-0028: P-16 `Fetch`, `known_at` = `first_seen` of the segment | Fetch | SPEC-0028 `capture_vintage` |
+| Focus Selic (consumed) | as stamped by SPEC-0028 M2 (Fetch) | Fetch | SPEC-0028 |
+| Copom schedule (consumed) | SPEC-0031 first capture (`CalendarKnownAtBasis::FirstCapture`) | FirstCapture | SPEC-0031 `VintageId` |
+
+- A Tesouro row whose `Data Base` is later than the civil date (America/Sao_Paulo) of `captured_at` is quarantined as `FutureBaseDate`. It cannot yet be an observation, and storing it would recreate the forward-fill problem of §4.6.1.
+- The basis of every stored rates row is `Fetch`. No rates row claims an official publication instant, because neither S-09 nor the manual file states one.
+
 #### 4.9.1 Keys and revision model
 - **D1:** rates records are keyed by rates-namespace canonical keys, never raw tickers:
   - `rates:br:di1:<YYYY-MM>`;
@@ -698,9 +767,10 @@ unit       = "request"
   - **Removal:** a key that disappears from a full republication is a new **tombstone** row (`is_tombstone = true`, value columns null) with the new `known_at`.
   - **Diffs are domain logic and live in providers** (`rates/revision.rs`): for Tesouro, the new full file is compared with the PIT view at the previous snapshot. For DI1, a re-import for a session is compared with that session's PIT view; keys missing from the new file get tombstones for that `session_date` only.
   - **Mass-removal guard:** if a Tesouro snapshot would tombstone more than `max(5, 1 %)` of the currently visible keys, no rows are appended, the raw snapshot is still stored, and the ingest report shows `QuarantinedSnapshot{MassRemovalGuard}`.
+  - **Run-length (P-16 analogue):** a row whose values equal the PIT-visible row for its key appends nothing, so an identical re-download or re-import appends zero rows even though its `vintage_id` is new. A return to an earlier value is a change and appends a new row.
   - **Idempotency:** a `vintage_id` already present in the dataset appends nothing.
 - **Raw snapshots:** each Tesouro download is stored byte-for-byte with the existing `AnalyticalStore::write_immutable_snapshot("rates_tesouro_csv", bytes)`, keyed by content SHA-256 (storage AGENTS §2). The host calls it; storage `rates` does not wrap it.
-- **SGS 432 future-dated rows (S-06 O):** flagged `is_projection_fill` on read (§4.6.1), and excluded from `target_0`, H2 and decision observation. Nothing is written for them by this Spec.
+- **SGS 432 future-dated rows (S-06 O):** classified `ProjectionFill` on read (§4.6.1), and excluded from `target_0`, H2 and decision observation until a recapture produces a `Recaptured` vintage. Nothing is written for them by this Spec.
 
 #### 4.9.2 Datasets (`storage/src/rates/datasets.rs`)
 Files live at `parquet_partition_path(parquet_root, asset_class, "BR", year)` under a dataset directory, one new file per append (`part-<vintage sha>-<n>.parquet`). A batch that spans years is split per year before writing. Timestamps are `Int64` nanoseconds UTC, the existing storage convention.
@@ -741,11 +811,11 @@ pub struct RatesPitQuery { pub dataset: RatesDataset, pub as_of: Timestamp /* ma
   ```
 
   The `known_at <= as_of` predicate is in SQL (storage AGENTS §5). Tombstones are removed **after** ranking, so a removal hides the key from that `as_of` on, and earlier `as_of` still see the old row.
-- **PIT query rule:** every reader takes a mandatory `as_of`. Look-ahead tests: a DI1 import at `T` is invisible to `as_of = T − 1 s`; an SGS 432 decision row with `known_at = T` is invisible to `as_of = T − 1 s` (§4.6.4).
+- **PIT query rule:** every reader takes a mandatory `as_of`. Look-ahead tests: a DI1 import at `T` is invisible to `as_of = T − 1 s`; a Tesouro download captured at `T` is invisible to `as_of = T − 1 s`; an SGS 432 decision row with `known_at = T` is invisible to `as_of = T − 1 s` (§4.6.4).
 
 ### 4.10 Synthetic golden examples (exact; recomputed at 60-digit decimal precision, 2026-12-07)
 
-All inputs below are **invented**. Expected values are given to the stated decimals. `F_x = (1 + r_x/100)^(x/252)` throughout. Goldens 1–10 are unchanged from the first draft; round 2 recomputed them with the explicit `/100` and `× 100` conversions and got identical results. Goldens 11–14 are new.
+All inputs below are **invented**. Expected values are given to the stated decimals. `F_x = (1 + r_x/100)^(x/252)` throughout. Goldens 1–10 are unchanged from the first draft; round 2 recomputed them with the explicit `/100` and `× 100` conversions and got identical results. Goldens 11–14 are new. Round 3 corrected golden 14: `d0` equal to the decision day gives `e_1 = 1`, not the `e_1 = 10` of SYN-WIRP-1.
 
 1. **SYN-LTN:** taxa `12.345678`, du `500` ⇒ exponent `T14 = 1.98412698412698` ⇒ PU `793.760974`.
 2. **SYN-LFT:**
@@ -779,10 +849,15 @@ All inputs below are **invented**. Expected values are given to the stated decim
     - The same result is asserted with the vertex list given in reverse order.
 12. **SYN-WIRP-5 (horizon truncation, new):** SYN-WIRP-2 with the schedule `coverage_end` such that `e_cov = 70` ⇒ vertex `(90, 12.500)` is excluded (`BeyondScheduleCoverage`), `V_last = 60`; meetings 1 and 2 are solved exactly as in SYN-WIRP-2 (`c_2` from `[30, 60)`, then `c_1`); meeting 3 (`e_3 = 70 ≥ 60`) ⇒ `NoVertexAfterMeeting`.
 13. **SYN-H2 (spread, new):** pairs over 5 kept dates with `CDI4389 = 10.40`, `target432 = 10.50` on each ⇒ `s = −10 bp`. Pairs `−10, −9, −10, −8` bp (4 kept dates) ⇒ `s = −9.5 bp` (mean of the two middle values). 2 kept dates ⇒ `SpreadUnavailable{InsufficientPairs{found: 2}}`. `CdiInput::NotAuthorized` ⇒ `SpreadUnavailable{CdiLicenceNotAuthorized}` and `meetings` is empty.
-14. **SYN-DECIDED (decision status, new):** SYN-WIRP-1 with `d0` equal to the meeting's decision day, so `E_1 = next_business_day_after(d0)`. An SGS 432 row for `E_1` with value `12.50` is captured at `E_1 09:00 BRT`.
-    - `as_of = E_1 08:59` ⇒ `Pending`, pricing as SYN-WIRP-1.
-    - `as_of = E_1 10:00` ⇒ `DecidedAfterSnapshot { observed_target = 12.50, observed_delta_bp = +25 }`, with pricing identical to SYN-WIRP-1 (`c_1 = 12.3750752173…`) and labelled `PreDecisionPricing`.
-    - The same row with `known_at = d0 19:00` (observation date `E_1` > capture date) is a projection fill and leaves the status `Pending`.
+14. **SYN-DECIDED (decision status and cut-offs; recomputed in round 3):**
+    - **Setup.** `d0` = the meeting's decision day (a Wednesday business day), so `E_1 = next_business_day_after(d0)` and **`e_1 = business_days_between(d0, E_1) = 1`**. Curve: vertex `(30, 12.300)` for session `d0`, imported at `d0 18:00 BRT` (after `price_cutoff = d0 16:20 BRT`). `target_0 = 12.25`: SGS 432 for `d0`, non-preliminary, first captured at `d0 09:00 BRT`. H2: 5 pairs dated `d0 − 5 … d0 − 1 DU`, each `CDI4389 = 12.15`, `target432 = 12.25`, captured before `price_cutoff` ⇒ `s = −10 bp`, `CDI_0 = 12.15`. Schedule: one complete, usable `bcb:copom` snapshot captured before `price_cutoff` listing this meeting.
+    - **Pricing (every case below):** `c_1 = ((F_30 / 1.1215^(1/252))^(252/29) − 1) × 100 = 12.3051759906…` ⇒ `target_1 = 12.4051759906…` ⇒ `Δ_1 = +15.5176 bp` ⇒ `G = 25`: `P(+25) = 0.6207`, `P(0) = 0.3793`. (With the `e_1 = 10` of SYN-WIRP-1 the same vertex gives `12.3750752173…`; that value does not apply here.)
+    - (a) SGS 432 for `E_1` = `12.50`, non-preliminary, first captured at `E_1 09:00 BRT`. `as_of = E_1 08:59` ⇒ `Pending`.
+    - (b) Same data, `as_of = E_1 10:00` ⇒ `DecidedAfterSnapshot { observed_target = 12.50, observed_delta_bp = +25, observed_known_at = E_1 09:00 BRT }`, labelled `PreDecisionPricing`. Its pricing equals case (a) **bit for bit**: the curve vintages are the same, and every pricing input is cut at `price_cutoff`.
+    - (c) **Late information.** Add, all first captured at `E_1 09:30 BRT`: revised SGS 4389 vintages with value `11.75` (spread `−50 bp`) for `d0 − 3`, `d0 − 2` and `d0 − 1 DU`; a new `bcb:copom` snapshot adding an extraordinary meeting; and a Focus row. `as_of = E_1 10:00` ⇒ `s = −10 bp` and the same pricing as (a), bit for bit, because all of these were first held after `price_cutoff`. `input_vintages` lists the pre-cut-off vintages. (Negative control: had the cut-off been `as_of`, the pairs would be `−50, −50, −50, −10, −10` ⇒ `s = −50 bp`, `CDI_0 = 11.75`, `c_1 = 12.3190137216…`, `target_1 = 12.8190137216…`, `Δ_1 = +56.9014 bp`.)
+    - (d) **Hold.** SGS 432 for `E_1` = `12.25`, non-preliminary, first captured at `E_1 09:00 BRT` ⇒ at `E_1 10:00`, `DecidedAfterSnapshot { observed_target = 12.25, observed_delta_bp = 0 }`, same pricing.
+    - (e) **No maturation by the clock.** SGS 432 for `E_1` = `12.50` exists only as a preliminary vintage first captured at `d0 19:00 BRT`, and later captures only `Extend` it (P-16: no new vintage) ⇒ `ProjectionFill` ⇒ `Pending` at `as_of = E_1 10:00` and still `Pending` at `as_of = E_1 + 5 DU`. A non-preliminary vintage first captured at `d0 19:00` (civil date before `E_1`) is also `ProjectionFill` ⇒ `Pending`.
+    - (f) **Promotion by recapture.** Case (e) followed by a non-preliminary vintage of the same value `12.50` first captured at `E_1 09:00 BRT` (a new P-16 segment, because `is_preliminary` changed) ⇒ `Pending` at `E_1 08:59`, `DecidedAfterSnapshot` at `E_1 10:00`, same pricing.
 
 #### 4.10.1 Fixture hygiene
 - Fixture **files** exist only under `crates/sentinel-providers/tests/fixtures/rates/{tesouro_transparente,di1_manual}/`, each with `success`, `empty`, `revision` and `error` cases (`.csv`; the Tesouro `error` case is an upstream error body with its status in `FIXTURES.toml`).
@@ -799,9 +874,9 @@ All thresholds below are **Sentinel policy**, not source facts. They live as nam
 | Surface | Badge rule |
 |---|---|
 | DI1 curve / WIRP | `*` (DelayedEod) when `session == latest_completed_session(as_of)`. A session counts as completed when `as_of ≥ session 16:20 BRT + G_pub` (S-02 window end; `G_pub` default 90 min because B3's publication time is U). `STALE` when the snapshot is older than the latest completed session. |
-| CDI / Selic target (H2 inputs: SGS 4389, 432) | `*`; `STALE` if the last non-fill observation is older than the previous business day after 12:00 BRT on the next business day (publication time U). |
+| CDI / Selic target (H2 inputs: SGS 4389, 432) | `*`; `STALE` if the last `Recaptured` observation (§4.6.1) is older than the previous business day after 12:00 BRT on the next business day (publication time U). |
 | Tesouro Direto observed | `*`; `STALE` if the latest `Data Base` is older than the previous business day after 12:00 BRT. |
-| Copom schedule | Not a badge. A schedule problem yields `ScheduleNotPublished{cause}` for the whole run (§4.6.6). |
+| Copom schedule | Not a badge. A schedule problem (including a `Degraded` or `Partial` latest capture) yields `ScheduleNotPublished{cause}` for the whole run (§4.6.6). |
 | Focus (PREM) | `*`; `STALE` after 8 calendar days. |
 | Computed VNA / pricing | Inherits the **worst** badge of its inputs. |
 
@@ -820,27 +895,28 @@ Every rates output struct carries `freshness: FreshnessBadge`, `known_at` of its
     | 2 | `decision_date` | `Date32` | no |
     | 3 | `effective_date` | `Date32` | no |
     | 4 | `effective_du` | `UInt32` | no |
-    | 5 | `schedule_status` | `Utf8` (`scheduled`/`tentative`/`rescheduled`) | no |
-    | 6 | `decision_status` | `Utf8` (`pending`/`decided_after_snapshot`) | no |
-    | 7 | `pricing` | `Utf8` (`solved`/`indeterminate`) | no |
-    | 8 | `reason` | `Utf8` (snake_case `MeetingReason`) | yes, null iff `pricing = solved` |
-    | 9 | `cdi_implied_pct` | `Decimal128(20,10)` | yes, null iff `indeterminate` |
-    | 10 | `target_implied_pct` | `Decimal128(20,10)` | yes, null iff `indeterminate` |
-    | 11 | `delta_bp` | `Decimal128(20,10)` | yes |
-    | 12 | `prob_lo_bp` | `Int32` | yes |
-    | 13 | `prob_lo` | `Decimal128(5,4)` | yes |
-    | 14 | `prob_hi_bp` | `Int32` | yes |
-    | 15 | `prob_hi` | `Decimal128(5,4)` | yes |
-    | 16 | `implausible_move` | `Boolean` | no |
-    | 17 | `solved_from_du` | `UInt32` | yes, null iff `indeterminate` |
-    | 18 | `solved_to_du` | `UInt32` | yes, null iff `indeterminate` |
-    | 19 | `observed_target_pct` | `Decimal128(20,10)` | yes, null iff `pending` |
-    | 20 | `observed_delta_bp` | `Decimal128(20,10)` | yes, null iff `pending` |
-    | 21 | `observed_known_at` | `Timestamp(Microsecond, "UTC")` | yes, null iff `pending` |
-    | 22 | `prem_bp` | `Decimal128(20,10)` | yes |
-    | 23 | `prem_status` | `Utf8` (`ok` or snake_case `PremIndeterminate` reason) | yes, null iff not a PREM run |
+    | 5 | `source_status` | `Utf8` (`scheduled`/`tentative`; SPEC-0031 `ReleaseStatus`) | no |
+    | 6 | `schedule_change` | `Utf8` (`added`/`changed`/`rescheduled`; SPEC-0031 `ChangeKind`) | no |
+    | 7 | `decision_status` | `Utf8` (`pending`/`decided_after_snapshot`) | no |
+    | 8 | `pricing` | `Utf8` (`solved`/`indeterminate`) | no |
+    | 9 | `reason` | `Utf8` (snake_case `MeetingReason`) | yes, null iff `pricing = solved` |
+    | 10 | `cdi_implied_pct` | `Decimal128(20,10)` | yes, null iff `indeterminate` |
+    | 11 | `target_implied_pct` | `Decimal128(20,10)` | yes, null iff `indeterminate` |
+    | 12 | `delta_bp` | `Decimal128(20,10)` | yes |
+    | 13 | `prob_lo_bp` | `Int32` | yes |
+    | 14 | `prob_lo` | `Decimal128(5,4)` | yes |
+    | 15 | `prob_hi_bp` | `Int32` | yes |
+    | 16 | `prob_hi` | `Decimal128(5,4)` | yes |
+    | 17 | `implausible_move` | `Boolean` | no |
+    | 18 | `solved_from_du` | `UInt32` | yes, null iff `indeterminate` |
+    | 19 | `solved_to_du` | `UInt32` | yes, null iff `indeterminate` |
+    | 20 | `observed_target_pct` | `Decimal128(20,10)` | yes, null iff `pending` |
+    | 21 | `observed_delta_bp` | `Decimal128(20,10)` | yes, null iff `pending` |
+    | 22 | `observed_known_at` | `Timestamp(Microsecond, "UTC")` | yes, null iff `pending` |
+    | 23 | `prem_bp` | `Decimal128(20,10)` | yes |
+    | 24 | `prem_status` | `Utf8` (`ok` or snake_case `PremIndeterminate` reason) | yes, null iff not a PREM run |
 
-    Schema metadata keys (values per batch): `sentinel.rates.wirp.as_of`, `.session_date`, `.run_status` (`ok` or the snake_case `RunReason` with its cause), `.spread_s_bp`, `.target_0_pct`, `.hypotheses` (comma list, e.g. `H1,…,H8[,H9]`), `.curve_vintages`, `.schedule_snapshot_id`, `.calendar_versions`, `.freshness`. An indeterminate run is a zero-row batch with these keys.
+    Schema metadata keys (values per batch): `sentinel.rates.wirp.as_of`, `.session_date`, `.price_cutoff`, `.run_status` (`ok` or the snake_case `RunReason` with its cause), `.spread_s_bp`, `.target_0_pct`, `.hypotheses` (comma list, e.g. `H1,…,H8[,H9]`), `.curve_vintages`, `.schedule_snapshot_id`, `.calendar_versions`, `.freshness`. An indeterminate run is a zero-row batch with these keys.
   - `wirp_residuals_arrow_schema()`: `from_du UInt32`, `to_du UInt32`, `residual_bp Decimal128(20,10)` (all non-null); and `wirp_excluded_vertices_arrow_schema()`: `du UInt32`, `reason Utf8`.
 - **Failure modes** (all are `RatesError` variants or typed result states; none panics):
 
@@ -849,6 +925,8 @@ Every rates output struct carries `freshness: FreshnessBadge`, `known_at` of its
 | Tesouro CSV HTTP error / 429 | Gateway retry/backoff per SPEC-0028 M1. The last good snapshot remains, and the badge escalates to `STALE`. |
 | CSV header differs from S-09 | `Err(SchemaDrift{expected, got})`. The snapshot is stored raw for audit but not parsed. |
 | Unknown `Tipo Titulo` | Row quarantined (§4.7.4). |
+| Tesouro `Data Base` after the capture's civil date | Row quarantined as `FutureBaseDate` (§4.9). |
+| DI1 row imported before `session_date 16:20 BRT` | Row quarantined as `SettlementNotYetStruck` (§4.8.2); `FlatForwardCurve::build` also rejects such a vertex with `VertexKnownBeforeSettlement` (§4.5). |
 | Decimal parse failure (`,` vs `.`) or too many decimals | Row quarantined. |
 | Encoding not UTF-8 | Decode as declared by the response; otherwise try Windows-1252 (U). Failure ⇒ `SchemaDrift`. |
 | Calendar out of coverage | `CalendarOutOfCoverage` (no weekday fallback). |
@@ -865,9 +943,9 @@ Every rates output struct carries `freshness: FreshnessBadge`, `known_at` of its
 | DG | Neighbour contract consumed | Used by |
 |---|---|---|
 | DG-1 | SPEC-0028 **M1**: `src/policy/providers.toml`, `policy_gate`, `FetchMode`/`OptInGrant` | §4.8.3, §4.8.4 |
-| DG-2 | SPEC-0028 **M2**: `sentinel_core::calendar::{Anbima, B3Sessions, CalendarError}`; `SGS_CATALOG` with 432/11/1178/4389; `ExpectativasMercadoSelic` | §4.1, §4.6.1, §4.7.3 |
+| DG-2 | SPEC-0028 **M2**: `sentinel_core::calendar::{Anbima, B3Sessions, CalendarError}`; `SGS_CATALOG` with 432/11/1178/4389; `ExpectativasMercadoSelic`; the P-16 vintage-segment fold (§4.6, `Fetch` basis for SGS and Focus) | §4.1, §4.6.1, §4.7.3, §4.9 |
 | DG-3 | SPEC-0028 **M3**: `tests/fixtures/FIXTURES.toml`, `fixtures_provenance` | §4.10.1 |
-| DG-4 | SPEC-0031: `econ_calendar::{ReleaseEventVersion, CalendarSnapshotMeta, CalendarQuery, select_calendar_as_of}`, `CuratedCalendarFile` | §4.6.2 |
+| DG-4 | SPEC-0031 (contract as of draft `f4814a3`): `econ_calendar::{ReleaseEventVersion, ReleaseStatus, ChangeKind, CalendarSnapshotMeta, CalendarScope, CaptureHealth, Completeness, SnapshotDiff, CalendarQuery, select_calendar_as_of}`, `CuratedCalendarFile` | §4.6.2 |
 
 If a neighbour's merged contract differs from what §4.1, §4.6.1 or §4.6.2 assume (a signature, a series id, a missing `Reuniao` field), the Architect amends **this** Spec before branching. The implementer never edits the neighbour.
 
@@ -897,6 +975,7 @@ These items are landed by the Architect **before** this Spec is branched. The im
 | X-30-01 | SPEC-0028 M2 | Expose `Reuniao` (and `baseCalculo`) per `ExpectativasMercadoSelic` row in the parser output, so PREM can match meetings. Until then PREM is `PremIndeterminate(SurveyMeetingUnavailable)`. |
 | X-30-02 | Follow-up rates UI Spec (with SPEC-0006) | Add `DataHubTopic::RatesCurve`, a matching `MarketTickPayload` variant (or an Arrow-batch payload) and its `TopicPolicy` together, then publish curves; WIRP stays derived on demand. |
 | X-30-03 | SPEC-0028 M3 (optional) | A `tesouro_transparente` canary check, replacing this Spec's `canary_gap`. |
+| X-30-04 | SPEC-0028 M2 (SGS catalogue "preliminary rule") | For SGS 432 and 4389, mark a row `is_preliminary = true` when its observation date is later than the civil date (America/Sao_Paulo) of the capture's `captured_at`. A later capture on or after that date then flips `is_preliminary`, which P-16 rule 3 treats as a change, so it creates a new `Fetch` vintage that serves as recapture evidence (§4.6.1). Until it lands, forward-filled dates never mature and WIRP stays fail-closed. No change to the fold itself is requested. |
 
 ### 4.14 Rule compliance matrix
 
@@ -910,7 +989,7 @@ These items are landed by the Architect **before** this Spec is branched. The im
 | S6 | No new dependency without PF-6. Source licences are recorded in the policy row (§4.8.4) and §4.8.1; CDI and Focus sit behind licence gates. | `cargo deny check`, `policy_gate` |
 | D1 | Rates-namespace canonical keys at the ingest boundary; raw tickers are aliases only; FIGI via PF-11. | test: no dataset keyed by raw ticker |
 | D2 | No publication in v1; when added (X-30-02), via DataHub only. | review |
-| D3 | Append-only rows and tombstones, snapshots by SHA-256, PIT `known_at <= as_of` in SQL, no update path. | look-ahead and revision tests (§7) |
+| D3 | `/AGENTS.md` D3 at `origin/main` @ `6fe53b8` (PR #12 time-of-day rule). Append-only rows and tombstones, snapshots by SHA-256, PIT `known_at <= as_of` in SQL, no update path. `known_at` and `vintage_id` per input are fixed in §4.9: Tesouro uses `captured_at` and never `Data Base`, and DI1 is never known before `session 16:20 BRT`. WIRP pricing inputs are cut at `price_cutoff` (§4.6.4 step 0). SGS dates mature only on recapture evidence under P-16 (§4.6.1). | look-ahead, cut-off, maturity and revision tests (§7) |
 | D4 | Arrow for every batch. | test |
 | D5 | `freshness` + provenance on every output (§4.11). | test per row of §4.11 |
 
@@ -975,19 +1054,28 @@ git diff --name-only origin/main...HEAD
 - [ ] Separation test (SYN-DU-vs-SESSION): the DI1 `n` count never calls `Sessions`, and the maturity date never calls `BusinessDays::next_business_day_after` (asserted with call-recording port doubles).
 - [ ] Effective-date test: a decision on a Wednesday business day ⇒ effective Thursday; a decision on a Friday before a Monday holiday ⇒ effective Tuesday; a decision on a Saturday ⇒ the next business day. Each output lists `EffectiveDateRule::NextBusinessDayResBcb61` in H3.
 - [ ] WIRP evaluation order: a test per whole-run gate in §4.6.4 order, including two simultaneous failures where the earlier gate wins.
-- [ ] Every `RunReason` cause and every `MeetingReason` in §4.6.6 has at least one dedicated test (`ScheduleNotPublished` × 4 causes, `SpreadUnavailable` × 3 causes, `ZeroDuRegime` via a Saturday/Sunday decision pair, `NoVertexAfterMeeting` via SYN-WIRP-5), and each WIRP result lists H1–H8 (and H9 for PREM).
+- [ ] Every `RunReason` cause and every `MeetingReason` in §4.6.6 has at least one dedicated test (`ScheduleNotPublished` × 5 causes, `SpreadUnavailable` × 3 causes, `ZeroDuRegime` via a Saturday/Sunday decision pair, `NoVertexAfterMeeting` via SYN-WIRP-5), and each WIRP result lists H1–H8 (and H9 for PREM).
 - [ ] Determinism: SYN-WIRP-4 gives the same `c_1`, `solved_from = (21, 41)` and residual for the vertex list in forward and reverse order and for meetings supplied in reverse order.
 - [ ] No fallback: with `CdiInput::NotAuthorized`, `WirpRun.status == Indeterminate(SpreadUnavailable{CdiLicenceNotAuthorized})`, `meetings` is empty, and no `c_k` is emitted anywhere (including Arrow).
-- [ ] SYN-DECIDED passes for all three `as_of`/`known_at` cases, and the pricing of the decided meeting equals SYN-WIRP-1 bit-for-bit.
+- [ ] SYN-DECIDED passes for cases (a)–(f) with `e_1 = 1` and `c_1 = 12.3051759906…`. The pricing at `as_of = E_1 08:59` (`Pending`) and at `as_of = E_1 10:00` (`DecidedAfterSnapshot`, hike and hold) is bit-identical, including with the late inputs of case (c). Pricing is not compared with SYN-WIRP-1.
+- [ ] Cut-off test (§4.6.4 step 0): for each pricing input (H2 pair, `target_0`, Copom snapshot, Copom version, Focus row), a copy first held at `price_cutoff + 1 s` is ignored and one held at `price_cutoff` is used. A vertex with `known_at < price_cutoff(session)` ⇒ `VertexKnownBeforeSettlement`. `price_cutoff` is `d0 16:20 America/Sao_Paulo`, also on a historical São Paulo DST date.
+- [ ] Maturity test (§4.6.1): a `ProjectionFill` date stays unusable as `as_of` advances when later captures only `Extend` it. `last_seen` is never read (asserted by a call-recording input double). A non-preliminary vintage first captured on or after the observation date makes the date usable from its `known_at` on, and not before.
 - [ ] PREM: `SurveyInput::NotAuthorized` ⇒ `SurveyLicenceNotAuthorized`; an empty `REUNIAO_MAP` ⇒ `UnmappedSurveyMeeting`; a 9-day-old survey ⇒ `StaleSurvey`.
-- [ ] Copom schedule adapter: from synthetic SPEC-0031 versions, `Cancelled` and `Withdrawn` events are excluded; `Tentative` is kept and flagged; a `Partial` snapshot ⇒ `ScheduleNotPublished{Partial}`; a snapshot captured after `as_of` ⇒ `NoSnapshotAsOf`; a `UtcInstant` event at `2027-01-28T01:30:00Z` maps to decision date `2027-01-27`.
+- [ ] Copom schedule adapter (synthetic SPEC-0031 `f4814a3` values):
+  - versions and snapshots of another `(source_provider, scope)` pair, including one that reuses a `source_event_id` of `bcb:copom`, are ignored;
+  - `content.status = Cancelled`, `change = Cancelled` and `change = Withdrawn` are each excluded;
+  - `Tentative` + `Added` and `Scheduled` + `Rescheduled { previous }` are reported on both axes (`source_status`, `schedule_change`, with `previous_decision_date`), and `Tentative` + `Rescheduled` reports both values;
+  - a snapshot captured after `price_cutoff` ⇒ `NoSnapshotAsOf`; `capture_health = Degraded` ⇒ `Degraded`; `meta.completeness = Complete` with `effective_completeness = Partial(MassWithdrawalGuard)` and `effective_health = Degraded` ⇒ `Degraded`; `effective_health = Usable` with `completeness = Partial(SourceDeclaredPartial)` ⇒ `Partial`; an event of the pair with `authority = "FRB"` ⇒ `InvalidEvent`;
+  - `snapshot_id` is a `VintageId`;
+  - a `UtcInstant` event at `2027-01-28T01:30:00Z` maps to decision date `2027-01-27`.
 - [ ] `vna_ntnb_computed` returns `Unconfirmed("ntnb_vna_month_mapping")` until PF-10. The NTN-B projection arithmetic passes SYN-NTNB. LFT `du_proj = 0` returns the computed VNA unchanged, and `du_proj = 2` carries `MultiDayProjection`.
 - [ ] Observed Tesouro rows are never overwritten by computed values. A comparison returns both values and the residual.
-- [ ] Look-ahead tests (§4.9.3): a DI1 import at `T` is invisible at `T − 1 s`; an SGS 432 decision row with `known_at = T` is invisible at `T − 1 s`; S-06-style projection-fill rows are excluded from `target_0`, H2 and decision status.
+- [ ] Look-ahead tests (§4.9.3): a DI1 import at `T` is invisible at `T − 1 s`; a Tesouro download captured at `T` is invisible at `T − 1 s`; an SGS 432 decision row with `known_at = T` is invisible at `T − 1 s`; S-06-style `ProjectionFill` rows are excluded from `target_0`, H2 and decision status.
+- [ ] D3 stamping (§4.9): a Tesouro row gets `known_at` = the `Clock` capture instant, never derived from `Data Base` (a synthetic file whose `Data Base` is the capture date yields `known_at == captured_at`, not midnight UTC of that date); a `Data Base` after the capture's civil date ⇒ `FutureBaseDate`; `vintage_id` matches `rates:tesouro:<ns>:<64 hex>` (and `rates:di1:<ns>:<64 hex>`), and two downloads of identical bytes at different instants get different `vintage_id`s but append zero rows the second time; a DI1 row imported at `session 16:19 BRT` ⇒ `SettlementNotYetStruck`.
 - [ ] Append-only revision test: re-importing a changed DI1 file for the same session appends new rows and tombstones; the SHA-256 of every pre-existing Parquet file is unchanged after the import; `read_pit` at the old `as_of` returns the old values and at the new `as_of` the new ones; a removed contract is absent from the new `as_of` only. Re-importing identical bytes appends zero rows.
 - [ ] The mass-removal guard test: a Tesouro snapshot missing 30 % of the visible keys appends zero rows and reports `MassRemovalGuard`.
 - [ ] Storage scope: `git diff --name-only origin/main...HEAD` lists no path under `crates/sentinel-storage/migrations/`, `src/state/`, `src/analytical/` or `src/pit_guard.rs`, and the rates storage code contains no `UPDATE` or `DELETE` statement (asserted by `rates_source_gate`).
-- [ ] Arrow: `wirp_arrow_schema()` equals the 23 fields of §4.12 in order, with those types and nullabilities; an indeterminate run exports a zero-row batch whose metadata carries `run_status`; `rates_curve_arrow_schema()` and the residual and excluded-vertex schemas match §4.12.
+- [ ] Arrow: `wirp_arrow_schema()` equals the 24 fields of §4.12 in order, with those types and nullabilities; an indeterminate run exports a zero-row batch whose metadata carries `run_status`; `rates_curve_arrow_schema()` and the residual and excluded-vertex schemas match §4.12.
 - [ ] Every §4.11 row has a freshness test (`*` ↔ `STALE` transitions at the configured thresholds).
 - [ ] Every §4.12 failure-mode row has a test asserting the typed error or quarantine reason.
 - [ ] Access gate: under `ManualImport`, any automated B3 request ⇒ `B3AutomationNotAuthorized`; `AuthorizedIntegration` ⇒ `NoAuthorizedIntegrationImplemented`.
@@ -1016,7 +1104,8 @@ git diff --name-only origin/main...HEAD
 - The B3 terms page could not be read (S-11). The prohibition on automated collection rests on the P-34 audit and the owner decision, not on a re-read clause.
 - S-14 fixes the effective date as the "dia útil seguinte"; reading "dia útil" as the ANBIMA national business day is Sentinel's interpretation (consistent with S-06), named in H3.
 - SPEC-0031's curated schedule does not mark extraordinary meetings, and the BCB Copom page has no verified structured endpoint. An unlisted extraordinary meeting violates H3 silently; the schedule's quality depends on human curation (SPEC-0031 R-6).
-- Decision observation relies on SGS 432 being captured on or after the effective date. Until then a decided meeting shows as `Pending`, which is conservative but late.
+- Decision observation relies on SGS 432 being recaptured on or after the effective date with its own vintage (§4.6.1). Until X-30-04 lands, a forward-filled date recaptured unchanged never matures: `target_0` can be missing (`SpreadUnavailable{NoTargetForSession}`) and a decided meeting shows as `Pending`. This is conservative but late.
+- The pricing cut-off makes WIRP depend on SGS, Focus and Copom captures made **before** `d0 16:20 BRT`. A backfill captured later cannot price a past session (it yields `SpreadUnavailable` or `ScheduleNotPublished`). This is the price of no look-ahead under D3.
 - `Reuniao` format, the Tesouro product mapping and the NTN-B VNA month mapping are U. The dependent functions stay gated until PF-10 and X-30-01.
 - Without PF-6 the precision rules cannot be implemented. Choosing `f64`-only would break the truncation goldens.
 - The DI1 manual import puts the licensing burden on the user. The UI Spec must show `license_ref` and the source label.
