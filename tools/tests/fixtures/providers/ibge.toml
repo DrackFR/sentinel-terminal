@@ -1,0 +1,14 @@
+id = "ibge"
+region = "BR"
+asset_classes = ["EQ"]
+protocols = ["rest"]
+pit_vintages = false
+byok_required = false
+commercial_redistribution_allowed = true
+contract_tests = ["tests/ibge_contract.rs"]
+
+[rate_limit]
+kind = "token_bucket"
+requests = 11
+per_seconds = 60
+burst = 5
