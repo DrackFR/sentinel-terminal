@@ -11,6 +11,10 @@ from .context import Context
 
 SPEC_ID_RE = re.compile(r"SPEC-\d{4}", re.IGNORECASE)
 MERGE_SPEC_RE = re.compile(r"\bmerge\s+(SPEC-\d{4})\b", re.IGNORECASE)
+# GitHub PR merges: "Merge pull request #3 from owner/feat/spec-0019-progress-dashboard-v2".
+PR_MERGE_RE = re.compile(r"^Merge pull request #\d+ from [^/\s]+/(?P<branch>\S+)", re.IGNORECASE)
+# "feat/spec-0019-..." -> 0019; "docs/spec-0025-0026-..." -> 0025 and 0026 (several only for docs/).
+PR_BRANCH_RE = re.compile(r"^(?P<kind>feat|fix|perf|docs)/spec-(?P<ids>\d{4}(?:-\d{4})*)-", re.IGNORECASE)
 CONVENTIONAL_RE = re.compile(r"^(?P<type>[a-z]+)(?:\((?P<scope>[^)]*)\))?(?P<bang>!)?:\s*(?P<rest>.*)$", re.IGNORECASE)
 COAUTHOR_RE = re.compile(r"^\s*co-authored-by:\s*(?P<name>[^<\n]+?)\s*(?:<(?P<email>[^>\n]*)>)?\s*$", re.IGNORECASE | re.MULTILINE)
 SKIP_CI_RE = re.compile(r"\s*\[skip ci\]\s*$", re.IGNORECASE)
@@ -43,6 +47,25 @@ def parse_conventional(subject: str) -> dict[str, Any]:
         "summary": match.group("rest").strip(),
         "breaking": bool(match.group("bang")),
     }
+
+
+def merged_specs(subject: str) -> list[str]:
+    """Spec ids landed by a merge subject: ``merge SPEC-XXXX`` or a GitHub PR merge of a spec branch.
+
+    A branch naming several specs (``docs/spec-0025-0026-...``) credits each of them only when it is
+    a docs-only branch; code branches credit their first spec alone.
+    """
+    match = MERGE_SPEC_RE.search(subject)
+    if match:
+        return [match.group(1).upper()]
+    pr = PR_MERGE_RE.match(subject.strip())
+    if not pr:
+        return []
+    branch = PR_BRANCH_RE.match(pr.group("branch"))
+    if not branch:
+        return []
+    ids = [f"SPEC-{n}" for n in branch.group("ids").split("-")]
+    return ids if branch.group("kind").lower() == "docs" else ids[:1]
 
 
 def _numstat_path(raw: str) -> str:
@@ -163,11 +186,10 @@ def collect_git(ctx: Context, units: list[tuple[str, str]]) -> dict[str, Any]:
             commits_per_spec[spec] += 1
             if len(commit["parents"]) > 1:
                 merges_per_spec[spec] += 1
-        match = MERGE_SPEC_RE.search(commit["subject"])
-        if match and len(commit["parents"]) > 1:
-            spec = match.group(1).upper()
-            # git log lists newest first; keep the earliest merge as the landing commit.
-            spec_merges[spec] = {"commit": commit["short"], "at": commit["at"].strftime("%Y-%m-%dT%H:%M:%SZ")}
+        if len(commit["parents"]) > 1:
+            for spec in merged_specs(commit["subject"]):
+                # git log lists newest first; keep the earliest merge as the landing commit.
+                spec_merges[spec] = {"commit": commit["short"], "at": commit["at"].strftime("%Y-%m-%dT%H:%M:%SZ")}
     data["spec_merges"] = dict(sorted(spec_merges.items()))
     data["merges_per_spec"] = dict(sorted(merges_per_spec.items()))
     data["commits_per_spec"] = dict(sorted(commits_per_spec.items()))
