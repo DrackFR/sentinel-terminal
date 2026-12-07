@@ -184,10 +184,39 @@ struct IexRow {
     volume: Option<f64>,
 }
 
+/// Overlap window in calendar days applied on incremental EOD refetches so late-arriving
+/// dividend, split, or bar revisions in the trailing week are always re-captured.
+pub const INCREMENTAL_REFETCH_OVERLAP_DAYS: i64 = 7;
+
+/// Computes the inclusive `startDate` for an incremental Tiingo EOD refetch by backing up
+/// [`INCREMENTAL_REFETCH_OVERLAP_DAYS`] (7 calendar days) from `last_stored_date`.
+pub fn incremental_start_date(last_stored_date: Date) -> Result<Date, ProviderError> {
+    last_stored_date
+        .checked_sub(jiff::Span::new().days(INCREMENTAL_REFETCH_OVERLAP_DAYS))
+        .map_err(|e| ProviderError::Unsupported(format!("incremental start date underflow: {e}")))
+}
+
+fn json_error(what: &str, e: &sonic_rs::Error) -> ProviderError {
+    ProviderError::parse(
+        PROVIDER,
+        format!(
+            "{what}: {:?} error at line {} column {}",
+            e.classify(),
+            e.line(),
+            e.column()
+        ),
+    )
+}
+
 /// Validates a vendor ticker placed into a Tiingo URL path segment.
 fn validate_symbol(symbol: &str) -> Result<(), ProviderError> {
     let ok = !symbol.is_empty()
         && symbol.len() <= 32
+        && symbol != "."
+        && symbol != ".."
+        && !symbol.contains("..")
+        && !symbol.starts_with('.')
+        && !symbol.ends_with('.')
         && symbol.bytes().all(|b| {
             b.is_ascii_graphic() && !matches!(b, b'/' | b'\\' | b'?' | b'#' | b'%')
         });
@@ -288,6 +317,27 @@ impl Tiingo {
         Ok(self.parse_eod(&raw, resolver)?)
     }
 
+    /// Runs the full TET cycle for an incremental US EOD refetch starting
+    /// [`INCREMENTAL_REFETCH_OVERLAP_DAYS`] (7 calendar days) before `last_stored_date`
+    /// so trailing-week corporate actions or bar revisions are never missed.
+    pub async fn fetch_eod_incremental(
+        &self,
+        figi: Figi,
+        last_stored_date: Date,
+        end: Option<Date>,
+        as_of_date: Timestamp,
+        resolver: &dyn EntityResolver,
+    ) -> Result<TiingoEodOutput, CoreError> {
+        let start = incremental_start_date(last_stored_date)?;
+        let req = ProviderRequest {
+            topic: DataHubTopic::MarketQuote(figi),
+            as_of_date,
+            start: Some(start),
+            end,
+        };
+        self.fetch_eod(&req, resolver).await
+    }
+
     /// Runs the full TET cycle for an IEX real-time quote and returns the canonical
     /// [`QuoteSnapshot`] paired with its Rule D5 [`FreshnessBadge`].
     pub async fn fetch_iex_quote(
@@ -314,8 +364,8 @@ impl Tiingo {
         }
         self.verify_symbol(resolver, &q.symbol, &q.figi)?;
 
-        let rows: Vec<EodRow> = sonic_rs::from_slice(&raw.body)
-            .map_err(|e| ProviderError::parse(PROVIDER, format!("eod json: {e}")))?;
+        let rows: Vec<EodRow> =
+            sonic_rs::from_slice(&raw.body).map_err(|e| json_error("eod json", &e))?;
 
         let as_of_ns = q.as_of.as_nanosecond();
         let usd = CurrencyCode::parse("USD")?;
@@ -423,8 +473,8 @@ impl Tiingo {
             ));
         }
 
-        let rows: Vec<IexRow> = sonic_rs::from_slice(&raw.body)
-            .map_err(|e| ProviderError::parse(PROVIDER, format!("iex json: {e}")))?;
+        let rows: Vec<IexRow> =
+            sonic_rs::from_slice(&raw.body).map_err(|e| json_error("iex json", &e))?;
         let row = rows
             .into_iter()
             .find(|r| r.ticker.eq_ignore_ascii_case(&q.symbol))

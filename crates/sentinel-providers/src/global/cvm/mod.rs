@@ -12,7 +12,15 @@
 //!   and every `CD_CVM` into [`sentinel_core::CvmCode`] at ingestion.
 //! - **D3 (Bitemporal PIT):** `DT_RECEB` maps to `known_at`, `DT_FIM_EXERC` (or `DT_REFER`)
 //!   maps to `observation_date`, `VERSAO` maps to `vintage_id`, and strict `known_at <= as_of_date`
-//!   filtering guarantees restatements (`VERSAO = 2`) never leak into earlier point-in-time queries.
+//!   filtering excludes revisions filed after the cutoff.
+//!   **Official CVM archive limitation (PIT gap):** CVM Dados Abertos ZIP archives retain only
+//!   the **latest** revision (`VERSAO`) of each filing. When an issuer restates a historical
+//!   period *after* `as_of_date`, the superseded revision (`VERSAO = 1`) is absent from the
+//!   current official ZIP, so a strict `known_at <= as_of_date` query yields **no row** (an
+//!   explicit PIT gap) rather than leaking the later revision or fabricating the prior figure;
+//!   continuous historical PIT across restatements requires capturing earlier archives into
+//!   local bitemporal storage prior to restatement.
+//! - **License:** ODbL 1.0 (Portal Dados Abertos CVM).
 //! - **D4 / D5 (Streaming & Provenance):** ZIP archives are decompressed and decoded from
 //!   ISO-8859-1 / Windows-1252 via [`encoding_rs::WINDOWS_1252`] row-by-row with bounded memory
 //!   (`< 32 MB`), and every archive carries its exact SHA-256 digest (`snapshot_sha256`).
@@ -43,11 +51,12 @@ pub use self::parser::{
     MetaReceiptIndex,
 };
 pub use self::types::{
-    hex_encode, select_pit_filing_meta, select_pit_ipe_documents, select_pit_statements,
-    sha256_bytes, sha256_hex, vintage_id_from_version, CurrencyScale, CvmDataset, CvmFilingMeta,
-    CvmFilingMetaArchive, CvmFilingMetaRef, CvmIpeArchive, CvmIpeDocument, CvmIpeDocumentRef,
-    CvmIpeFilter, CvmParseStats, CvmRawArchive, CvmStatementArchive, CvmStatementFilter,
-    CvmStatementRow, CvmStatementRowRef, FiscalOrder,
+    canonical_statement_series_id, hex_encode, select_pit_filing_meta, select_pit_ipe_documents,
+    select_pit_statements, sha256_bytes, sha256_hex, statement_group_codes, statement_period_code,
+    vintage_id_from_version, CurrencyScale, CvmDataset, CvmFilingMeta, CvmFilingMetaArchive,
+    CvmFilingMetaRef, CvmIpeArchive, CvmIpeDocument, CvmIpeDocumentRef, CvmIpeFilter,
+    CvmParseStats, CvmRawArchive, CvmStatementArchive, CvmStatementFilter, CvmStatementRow,
+    CvmStatementRowRef, FiscalOrder,
 };
 
 use self::types::PROVIDER;
@@ -472,8 +481,6 @@ impl DataProvider for CvmDadosAbertos {
                     start_observation: q.start,
                     end_observation: q.end,
                 };
-                let use_query_series_id =
-                    (q.cnpj.is_some() || q.cvm_code.is_some()) && q.account_code.is_some();
                 let mut observations = Vec::new();
                 for_each_statement_row_zip(q.dataset, &raw.bytes, |row| {
                     if row.known_at > q.as_of {
@@ -482,16 +489,19 @@ impl DataProvider for CvmDadosAbertos {
                     if !filter.matches_attributes(row) {
                         return Ok(());
                     }
-                    let series_id = if use_query_series_id {
-                        q.series_id.clone()
-                    } else {
-                        SeriesId::new(format!(
-                            "cvm.{}.{}.{}",
-                            q.dataset.as_str(),
-                            row.cvm_code,
-                            row.account_code
-                        ))?
-                    };
+                    // Always emit the disambiguated canonical SeriesId encoding consolidation
+                    // (`con`/`ind`), statement (`dre`/`dfc_md`/`dfc_mi`/`dmpl`/...), period
+                    // class (`3M`/`9M`/`12M`/`I`), and optional DMPL column so distinct rows
+                    // sharing `(CD_CONTA, DT_FIM_EXERC, VERSAO)` never collide (Rules D1/D3).
+                    let series_id = canonical_statement_series_id(
+                        q.dataset,
+                        row.cvm_code,
+                        row.statement_group,
+                        row.account_code,
+                        row.period_start,
+                        row.observation_date,
+                        row.equity_column,
+                    )?;
                     observations.push(MacroObservation {
                         series_id,
                         observation_date: row.observation_date,

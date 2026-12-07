@@ -1,3 +1,5 @@
+# License/ToS: US Government Public Domain (17 U.S.C. s. 105 — SEC EDGAR).
+# Commercial redistribution allowed; requires descriptive User-Agent and <= 10 req/s cap.
 id = "sec_edgar"
 region = "US"
 asset_classes = ["EQ", "ETF", "BND"]

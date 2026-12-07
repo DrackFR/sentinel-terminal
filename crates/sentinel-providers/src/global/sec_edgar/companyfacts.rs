@@ -19,7 +19,7 @@
 //! year-to-date and annual durations ending on the same date never collide.
 
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
@@ -126,7 +126,7 @@ struct RawCompanyFacts<'a> {
 }
 
 /// Duration class of a fact.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FactPeriod {
     /// Balance-sheet style point in time (no `start`).
     Instant,
@@ -327,15 +327,33 @@ impl Interner {
 /// Parses a CompanyFacts XBRL JSON document (pure, offline).
 ///
 /// When `expected` is given, the payload CIK must match it. Facts with
+fn json_error(what: &str, e: &sonic_rs::Error) -> ProviderError {
+    ProviderError::parse(
+        PROVIDER,
+        format!(
+            "{what}: {:?} error at line {} column {}",
+            e.classify(),
+            e.line(),
+            e.column()
+        ),
+    )
+}
+
+/// Parses a CompanyFacts XBRL JSON payload with point-in-time filtering: facts with
 /// `known_at > as_of` are excluded, as are facts outside `filter`.
+///
+/// Fiscal labels (`fiscal_year` / `fiscal_period`) are anchored to the **earliest
+/// visible filing** for each period end (`observation_date` + duration class) so
+/// comparative rows re-reported in later 10-Q/10-K filings do not overwrite the
+/// period's original fiscal label (PIT rule P-09).
 pub fn parse_company_facts(
     body: &[u8],
     expected: Option<&SecCik>,
     as_of: Timestamp,
     filter: &FactFilter,
 ) -> Result<SecCompanyFacts, ProviderError> {
-    let doc: RawCompanyFacts<'_> = sonic_rs::from_slice(body)
-        .map_err(|e| ProviderError::parse(PROVIDER, format!("companyfacts json: {e}")))?;
+    let doc: RawCompanyFacts<'_> =
+        sonic_rs::from_slice(body).map_err(|e| json_error("companyfacts json", &e))?;
     let cik = doc.cik.normalize()?;
     if let Some(expected) = expected {
         if &cik != expected {
@@ -358,8 +376,19 @@ pub fn parse_company_facts(
         .map(|(_, rows)| rows.len())
         .sum();
     let mut facts = Vec::with_capacity(capacity);
+    struct EarliestFiscalLabel {
+        filed: Date,
+        accn: String,
+        fy: Option<i32>,
+        fp: Option<Arc<str>>,
+    }
+
     // Low-cardinality strings are shared (`10-K`, `FY`, `CY2024Q1I`, `USD`, ...).
     let mut strings = Interner::default();
+    // Earliest-filing (fy, fp) anchor per `(observation_date, period_code)` across
+    // visible (`known_at <= as_of`) facts, so comparative disclosures in later filings
+    // keep the period's original fiscal label (PIT rule P-09).
+    let mut earliest_label: HashMap<(Date, FactPeriod), EarliestFiscalLabel> = HashMap::new();
     for (taxonomy, concepts) in &doc.facts.0 {
         if !wants(&filter.taxonomy, &taxonomy.0) {
             continue;
@@ -388,13 +417,34 @@ pub fn parse_company_facts(
                         continue;
                     }
                     let start = raw.start.as_ref().map(|s| ymd(&s.0)).transpose()?;
+                    let period = FactPeriod::of(start, observation_date);
                     if let Some(p) = &filter.period {
-                        if FactPeriod::of(start, observation_date).code() != p.as_str() {
+                        if period.code() != p.as_str() {
                             continue;
                         }
                     }
                     if !raw.val.is_finite() {
                         return Err(ProviderError::parse(PROVIDER, "non-finite fact value"));
+                    }
+                    let fp = raw.fp.as_ref().map(|s| strings.get(&s.0));
+                    if raw.fy.is_some() || fp.is_some() {
+                        let key = (observation_date, period);
+                        let accn_ref = raw.accn.0.as_ref();
+                        let should_replace = match earliest_label.get(&key) {
+                            None => true,
+                            Some(best) => (filed, accn_ref) < (best.filed, best.accn.as_str()),
+                        };
+                        if should_replace {
+                            earliest_label.insert(
+                                key,
+                                EarliestFiscalLabel {
+                                    filed,
+                                    accn: accn_ref.to_owned(),
+                                    fy: raw.fy,
+                                    fp: fp.clone(),
+                                },
+                            );
+                        }
                     }
                     facts.push(XbrlFact {
                         taxonomy: Arc::clone(&taxonomy),
@@ -408,10 +458,19 @@ pub fn parse_company_facts(
                         form: strings.get(&raw.form.0),
                         value: raw.val,
                         fiscal_year: raw.fy,
-                        fiscal_period: raw.fp.as_ref().map(|s| strings.get(&s.0)),
+                        fiscal_period: fp,
                         frame: raw.frame.as_ref().map(|s| strings.get(&s.0)),
                     });
                 }
+            }
+        }
+    }
+    if !earliest_label.is_empty() {
+        for fact in &mut facts {
+            let period = FactPeriod::of(fact.start, fact.observation_date);
+            if let Some(best) = earliest_label.get(&(fact.observation_date, period)) {
+                fact.fiscal_year = best.fy;
+                fact.fiscal_period = best.fp.clone();
             }
         }
     }

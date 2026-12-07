@@ -1,3 +1,6 @@
+# License/ToS: ODbL 1.0 (Open Database License — Portal Dados Abertos CVM).
+# Commercial redistribution allowed with attribution. Note: official CVM ZIPs store
+# only the latest filing revision (VERSAO); see module docs for PIT gap behavior.
 id = "cvm_dados_abertos"
 region = "BR"
 asset_classes = ["EQ", "BND"]

@@ -264,6 +264,18 @@ fn is_safe_document(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
 }
 
+fn json_error(what: &str, e: &sonic_rs::Error) -> ProviderError {
+    ProviderError::parse(
+        PROVIDER,
+        format!(
+            "{what}: {:?} error at line {} column {}",
+            e.classify(),
+            e.line(),
+            e.column()
+        ),
+    )
+}
+
 fn rows(
     cols: &Columns<'_>,
     cik: &SecCik,
@@ -298,7 +310,18 @@ fn rows(
     let mut out = Vec::with_capacity(n);
     for i in 0..n {
         let filing_date = ymd(cols.filing_date[i].trim())?;
-        let known_at = date_to_timestamp(filing_date)?;
+        let accepted_at = cols
+            .acceptance_date_time
+            .get(i)
+            .and_then(|s| s.trim().parse::<Timestamp>().ok());
+        // Rule D3 (no intraday look-ahead): when EDGAR provides `acceptanceDateTime`,
+        // `known_at` is at least that acceptance instant (never earlier than the filing
+        // actually existed), and never earlier than midnight UTC of `filingDate`.
+        let filing_midnight = date_to_timestamp(filing_date)?;
+        let known_at = match accepted_at {
+            Some(acc) => filing_midnight.max(acc),
+            None => filing_midnight,
+        };
         if known_at > as_of {
             continue;
         }
@@ -310,10 +333,6 @@ fn rows(
         } else {
             folder_url.clone()
         };
-        let accepted_at = cols
-            .acceptance_date_time
-            .get(i)
-            .and_then(|s| s.trim().parse::<Timestamp>().ok());
         let items = cols
             .items
             .get(i)
@@ -354,8 +373,8 @@ pub fn parse_submissions(
     as_of: Timestamp,
     archives: &str,
 ) -> Result<SecSubmissions, ProviderError> {
-    let doc: Submissions<'_> = sonic_rs::from_slice(body)
-        .map_err(|e| ProviderError::parse(PROVIDER, format!("submissions json: {e}")))?;
+    let doc: Submissions<'_> =
+        sonic_rs::from_slice(body).map_err(|e| json_error("submissions json", &e))?;
     let cik = doc.cik.normalize()?;
     if &cik != expected {
         return Err(ProviderError::parse(
@@ -401,8 +420,8 @@ pub fn parse_submissions_page(
     as_of: Timestamp,
     archives: &str,
 ) -> Result<Vec<SecFilingRecord>, ProviderError> {
-    let cols: Columns<'_> = sonic_rs::from_slice(body)
-        .map_err(|e| ProviderError::parse(PROVIDER, format!("submissions page json: {e}")))?;
+    let cols: Columns<'_> =
+        sonic_rs::from_slice(body).map_err(|e| json_error("submissions page json", &e))?;
     rows(&cols, cik, as_of, archives)
 }
 
@@ -424,52 +443,92 @@ struct FilingIndex<'a> {
     directory: IndexDirectory<'a>,
 }
 
-/// Whether a filing-folder document name designates Exhibit 99.1.
+/// Ranks a filing-folder document name for Form 8-K Item 2.02 earnings-release
+/// exhibit fallback:
 ///
-/// Filers name exhibits freely (`ex99-1.htm`, `a8-kex991q4fy24.htm`, `dex991.htm`,
-/// `exhibit99_1.htm`, `ex9901.htm`); the name is squashed to lower-case alphanumerics
-/// and must contain `ex991` / `exhibit991` / `ex9901` not followed by another digit
-/// (which would be Exhibit 99.10+).
+/// - `Some(1)`: `EX-99.01` / `EX-99.1` (highest priority)
+/// - `Some(2)`: bare `EX-99` (e.g. `ex99.htm`, `exhibit99.htm`)
+/// - `Some(3)`: other `EX-99.x` (e.g. `ex99-2.htm`, `ex9902.htm`, `ex99-10.htm`)
+/// - `None`: not an Exhibit 99 document or unsafe filename
 #[must_use]
-pub fn is_exhibit_99_1(name: &str) -> bool {
+pub fn exhibit_99_priority(name: &str) -> Option<u8> {
     let lower = name.to_ascii_lowercase();
-    let Some((stem, ext)) = lower.rsplit_once('.') else {
-        return false;
-    };
+    let (stem, ext) = lower.rsplit_once('.')?;
     if !matches!(ext, "htm" | "html" | "txt" | "pdf") || !is_safe_document(name) {
-        return false;
+        return None;
     }
     let squashed: Vec<u8> = stem.bytes().filter(u8::is_ascii_alphanumeric).collect();
-    for pat in [&b"exhibit9901"[..], b"exhibit991", b"ex9901", b"ex991"] {
+
+    // Helper: finds pattern occurrences not immediately preceded by `nd` (rejects `index99...`).
+    let find_not_index = |pat: &[u8], reject_trailing_digit: bool| -> bool {
         let mut from = 0;
         while let Some(pos) = squashed[from..].windows(pat.len()).position(|w| w == pat) {
             let at = from + pos;
             let end = at + pat.len();
-            let next_is_digit = squashed.get(end).is_some_and(u8::is_ascii_digit);
-            // `index991...` is not an exhibit marker.
             let in_index = at >= 2 && &squashed[at - 2..at] == b"nd";
-            if !next_is_digit && !in_index {
+            let trailing_digit = squashed.get(end).is_some_and(u8::is_ascii_digit);
+            if !in_index && (!reject_trailing_digit || !trailing_digit) {
                 return true;
             }
             from = at + 1;
         }
+        false
+    };
+
+    // Tier 1: EX-99.01 / EX-99.1 (not followed by another digit, so EX-99.10 stays Tier 3).
+    for pat in [&b"exhibit9901"[..], b"exhibit991", b"ex9901", b"ex991"] {
+        if find_not_index(pat, true) {
+            return Some(1);
+        }
     }
-    false
+    // Tier 2: bare EX-99 (not followed by any digit).
+    for pat in [&b"exhibit99"[..], b"ex99"] {
+        if find_not_index(pat, true) {
+            return Some(2);
+        }
+    }
+    // Tier 3: any other EX-99.x (followed by a digit, e.g. ex992, ex9902, ex9910).
+    for pat in [&b"exhibit99"[..], b"ex99"] {
+        let mut from = 0;
+        while let Some(pos) = squashed[from..].windows(pat.len()).position(|w| w == pat) {
+            let at = from + pos;
+            let end = at + pat.len();
+            let in_index = at >= 2 && &squashed[at - 2..at] == b"nd";
+            let trailing_digit = squashed.get(end).is_some_and(u8::is_ascii_digit);
+            if !in_index && trailing_digit {
+                return Some(3);
+            }
+            from = at + 1;
+        }
+    }
+    None
 }
 
-/// Locates Exhibit 99.1 in a filing's `index.json` directory listing.
+/// Whether a filing-folder document name designates Exhibit 99.1 (Tier 1).
+#[must_use]
+pub fn is_exhibit_99_1(name: &str) -> bool {
+    exhibit_99_priority(name) == Some(1)
+}
+
+/// Locates the best earnings-release exhibit in a filing's `index.json` directory
+/// listing using deterministic fallback order: `EX-99.01` / `EX-99.1` > `EX-99` > `EX-99.x`.
 pub fn parse_filing_index(
     body: &[u8],
     filing: &SecFilingRecord,
 ) -> Result<Option<EarningsReleaseExhibit>, ProviderError> {
-    let index: FilingIndex<'_> = sonic_rs::from_slice(body)
-        .map_err(|e| ProviderError::parse(PROVIDER, format!("filing index json: {e}")))?;
+    let index: FilingIndex<'_> =
+        sonic_rs::from_slice(body).map_err(|e| json_error("filing index json", &e))?;
     let found = index
         .directory
         .item
         .iter()
         .map(|i| i.name.trim())
-        .find(|name| is_exhibit_99_1(name));
+        .filter_map(|name| exhibit_99_priority(name).map(|prio| (prio, name)))
+        .min_by(|(p_a, n_a), (p_b, n_b)| {
+            p_a.cmp(p_b)
+                .then_with(|| n_a.to_ascii_lowercase().cmp(&n_b.to_ascii_lowercase()))
+        })
+        .map(|(_, name)| name);
     Ok(found.map(|document| EarningsReleaseExhibit {
         cik: filing.cik.clone(),
         accession_number: filing.accession_number.clone(),

@@ -239,6 +239,8 @@ pub struct CvmStatementRowRef<'a> {
     pub scaled_value: f64,
     /// Whether the line is a fixed CVM taxonomy account (`ST_CONTA_FIXA`).
     pub fixed_account: Option<bool>,
+    /// Equity movement column (`COLUNA_DF`, non-empty on DMPL statements; empty otherwise).
+    pub equity_column: &'a str,
 }
 
 impl CvmStatementRowRef<'_> {
@@ -265,6 +267,7 @@ impl CvmStatementRowRef<'_> {
             value: self.value,
             scaled_value: self.scaled_value,
             fixed_account: self.fixed_account,
+            equity_column: self.equity_column.to_owned(),
             archive_sha256,
         })
     }
@@ -313,6 +316,8 @@ pub struct CvmStatementRow {
     pub scaled_value: f64,
     /// Whether the account is fixed (`ST_CONTA_FIXA`).
     pub fixed_account: Option<bool>,
+    /// Equity movement column (`COLUNA_DF`, non-empty on DMPL statements; empty otherwise).
+    pub equity_column: String,
     /// SHA-256 digest of the source ZIP archive (Rule D5).
     pub archive_sha256: [u8; 32],
 }
@@ -649,20 +654,155 @@ pub struct CvmRawArchive {
     pub archive_sha256_hex: String,
 }
 
+/// Derives `(consolidation_code, statement_code)` from a CVM `GRUPO_DFP` / `GRUPO_ITR`
+/// header (e.g. `"DF Consolidado - Demonstração do Resultado"` -> `("con", "dre")`,
+/// `"DF Individual - Demonstração do Fluxo de Caixa (Método Indireto)"` -> `("ind", "dfc_mi")`).
+#[must_use]
+pub fn statement_group_codes(group: &str) -> (&'static str, &'static str) {
+    let lower = group.to_ascii_lowercase();
+    let cons = if lower.contains("consolidado") {
+        "con"
+    } else if lower.contains("individual") {
+        "ind"
+    } else {
+        "oth"
+    };
+    let stmt = if lower.contains("ativo") && lower.contains("balan") {
+        "bpa"
+    } else if lower.contains("passivo") && lower.contains("balan") {
+        "bpp"
+    } else if lower.contains("resultado abrangente") {
+        "dra"
+    } else if lower.contains("resultado") {
+        "dre"
+    } else if lower.contains("fluxo de caixa") && lower.contains("indireto") {
+        "dfc_mi"
+    } else if lower.contains("fluxo de caixa") && lower.contains("direto") {
+        "dfc_md"
+    } else if lower.contains("fluxo de caixa") {
+        "dfc"
+    } else if lower.contains("valor adicionado") {
+        "dva"
+    } else if lower.contains("muta") && lower.contains("patrim") {
+        "dmpl"
+    } else {
+        "oth"
+    };
+    (cons, stmt)
+}
+
+/// Derives a duration class (`I`, `3M`, `6M`, `9M`, `12M`, or `D<days>`) from
+/// `DT_INI_EXERC` -> `DT_FIM_EXERC` so 3-month quarterly and year-to-date ITR rows
+/// ending on the same date never share a canonical `SeriesId`.
+#[must_use]
+pub fn statement_period_code(start: Option<Date>, end: Date) -> String {
+    let Some(s) = start else {
+        return "I".to_owned();
+    };
+    let start_days =
+        crate::official::common::days_from_civil(i32::from(s.year()), s.month() as u32, s.day() as u32);
+    let end_days = crate::official::common::days_from_civil(
+        i32::from(end.year()),
+        end.month() as u32,
+        end.day() as u32,
+    );
+    let days = (end_days - start_days + 1).max(0);
+    match days {
+        84..=98 => "3M".to_owned(),
+        175..=190 => "6M".to_owned(),
+        266..=285 => "9M".to_owned(),
+        357..=373 => "12M".to_owned(),
+        d => format!("D{d}"),
+    }
+}
+
+/// Builds a unique, collision-free canonical [`SeriesId`] for one CVM DFP/ITR row.
+///
+/// Format: `cvm.<dataset>.<cvm_code>.<cons>.<stmt>.<account>.<period>[.<col_hash>]`
+/// where `<cons>` is `con`/`ind`/`oth`, `<stmt>` distinguishes `bpa`/`bpp`/`dre`/`dra`/
+/// `dfc_md`/`dfc_mi`/`dva`/`dmpl`, `<period>` separates 3M vs 9M YTD vs 12M vs instant,
+/// and `<col_hash>` disambiguates DMPL `COLUNA_DF` columns when present.
+pub fn canonical_statement_series_id(
+    dataset: CvmDataset,
+    cvm_code: &CvmCode,
+    statement_group: &str,
+    account_code: &str,
+    period_start: Option<Date>,
+    observation_date: Date,
+    equity_column: &str,
+) -> Result<sentinel_core::SeriesId, ProviderError> {
+    let (cons, stmt) = statement_group_codes(statement_group);
+    let period = statement_period_code(period_start, observation_date);
+    let col_suffix = if equity_column.trim().is_empty() {
+        String::new()
+    } else {
+        let digest = sha256_bytes(equity_column.trim().as_bytes());
+        format!(
+            ".c{:02x}{:02x}{:02x}{:02x}",
+            digest[0], digest[1], digest[2], digest[3]
+        )
+    };
+    let raw = format!(
+        "cvm.{}.{}.{}.{}.{}.{}{}",
+        dataset.as_str(),
+        cvm_code,
+        cons,
+        stmt,
+        account_code,
+        period,
+        col_suffix
+    );
+    if raw.len() <= 128 {
+        return Ok(sentinel_core::SeriesId::new(raw)?);
+    }
+    let digest = sha256_bytes(raw.as_bytes());
+    let compact = format!(
+        "cvm.{}.{}.{}.{}.h{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}.{}",
+        dataset.as_str(),
+        cvm_code,
+        cons,
+        stmt,
+        digest[0],
+        digest[1],
+        digest[2],
+        digest[3],
+        digest[4],
+        digest[5],
+        period
+    );
+    Ok(sentinel_core::SeriesId::new(compact)?)
+}
+
 /// Pure bitemporal point-in-time selector for DFP/ITR statements (Rule D3).
 ///
 /// Keeps only rows with `known_at <= as_of`, then per
-/// `(cnpj, statement_group, account_code, observation_date, fiscal_order)` selects
-/// the latest visible vintage ordered by `(known_at, version)` so later restatements
-/// (`VERSAO = 2`) never leak into earlier `as_of` queries while prior vintages stay
-/// intact in the source slice.
+/// `(cnpj, statement_group, account_code, period_start, observation_date, fiscal_order, equity_column)`
+/// selects the latest visible vintage ordered by `(known_at, version)` so later restatements
+/// (`VERSAO = 2`) never leak into earlier `as_of` queries while 3M vs YTD and DMPL columns
+/// remain distinct.
+///
+/// **Official CVM archive limitation (PIT gap):** CVM Dados Abertos ZIP files keep only the
+/// **latest** revision (`VERSAO`) of each filing. If a period was restated *after* `as_of`,
+/// the superseded revision (`VERSAO = 1`) is absent from the current official ZIP, so a
+/// strict `known_at <= as_of` query returns **no row** for that restated period (an explicit
+/// PIT gap rather than fabricating or leaking the later revision) unless earlier snapshots
+/// were captured into local bitemporal storage before the restatement.
+type PitStatementKey<'a> = (
+    &'a str,
+    &'a str,
+    &'a str,
+    Option<Date>,
+    Date,
+    FiscalOrder,
+    &'a str,
+);
+
 #[must_use]
 pub fn select_pit_statements(
     rows: &[CvmStatementRow],
     as_of: Timestamp,
 ) -> Vec<&CvmStatementRow> {
-    let mut best: BTreeMap<(&str, &str, &str, Date, FiscalOrder), &CvmStatementRow> =
-        BTreeMap::new();
+    let mut best: BTreeMap<PitStatementKey<'_>, &CvmStatementRow> = BTreeMap::new();
     for row in rows {
         if !row.is_visible_as_of(as_of) {
             continue;
@@ -671,8 +811,10 @@ pub fn select_pit_statements(
             row.cnpj.as_str(),
             row.statement_group.as_str(),
             row.account_code.as_str(),
+            row.period_start,
             row.observation_date,
             row.fiscal_order,
+            row.equity_column.as_str(),
         );
         match best.get(&key) {
             Some(existing)

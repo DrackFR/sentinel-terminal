@@ -13,9 +13,13 @@
 //!
 //! # Point-in-time (Rule D3)
 //!
-//! `filingDate` / `filed` become `known_at` (midnight UTC), the period of report /
-//! `end` becomes `observation_date` and the accession number becomes `vintage_id`.
-//! Anything known after the request's `as_of_date` is excluded at parse time.
+//! For Submissions and Form 8-K exhibits, `known_at` is
+//! `max(midnight_utc(filingDate), acceptanceDateTime)` when `acceptanceDateTime` is
+//! present (preventing intraday look-ahead before the filing existed). For CompanyFacts
+//! XBRL, `filed` becomes `known_at` (midnight UTC), `end` becomes `observation_date`,
+//! `accn` becomes `vintage_id`, and `fy`/`fp` are anchored to the earliest visible
+//! filing for each period end (`observation_date` + duration class). Anything known
+//! after the request's `as_of_date` is excluded at parse time.
 //!
 //! # TET mapping
 //!
@@ -40,9 +44,9 @@ use sentinel_core::{
 
 pub use companyfacts::{parse_company_facts, FactFilter, FactPeriod, SecCompanyFacts, XbrlFact};
 pub use submissions::{
-    hex, is_exhibit_99_1, parse_filing_index, parse_submissions, parse_submissions_page, sha256,
-    EarningsReleaseExhibit, SecFilingRecord, SecSubmissions, SecSubmissionsFile,
-    ITEM_RESULTS_OF_OPERATIONS,
+    exhibit_99_priority, hex, is_exhibit_99_1, parse_filing_index, parse_submissions,
+    parse_submissions_page, sha256, EarningsReleaseExhibit, SecFilingRecord, SecSubmissions,
+    SecSubmissionsFile, ITEM_RESULTS_OF_OPERATIONS,
 };
 pub use user_agent::validate_sec_user_agent;
 

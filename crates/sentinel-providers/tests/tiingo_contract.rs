@@ -726,3 +726,66 @@ async fn loopback_http_server_receives_exact_authorization_token_header_offline(
         "Rule S5 violation: wire secret leaked into tracing logs: {logs}"
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn incremental_eod_refetch_applies_7_day_overlap_and_blocks_path_traversal_and_parse_leaks() {
+    use sentinel_providers::global::tiingo::{
+        incremental_start_date, INCREMENTAL_REFETCH_OVERLAP_DAYS,
+    };
+
+    assert_eq!(INCREMENTAL_REFETCH_OVERLAP_DAYS, 7);
+    assert_eq!(
+        incremental_start_date(date(2026, 12, 8)).unwrap(),
+        date(2026, 12, 1)
+    );
+
+    // 1) Incremental refetch sends `startDate = last_stored_date - 7 days` on the wire.
+    let t = ScriptedTransport::new();
+    t.push(RawResponse::ok(EOD_FIXTURE));
+    let p = connector(&t, config(TiingoEndpoint::DailyEod), CAPTURE_EOD);
+    let out = p
+        .fetch_eod_incremental(
+            synth_figi(),
+            date(2026, 12, 8),
+            Some(date(2026, 12, 10)),
+            ts(CAPTURE_EOD),
+            &resolver(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(out.bars.len(), 4);
+    let sent = &t.requests()[0];
+    let qmap: HashMap<String, String> = sent.url.query_pairs().into_owned().collect();
+    assert_eq!(qmap.get("startDate").map(String::as_str), Some("2026-12-01"));
+
+    // 2) Path-traversal symbols (`.` / `..` / leading or trailing dot) are rejected; `BRK.B` is allowed.
+    for bad in [".", "..", "A..B", ".AAPL", "AAPL."] {
+        let mut syms = HashMap::new();
+        syms.insert(synth_figi(), bad.to_owned());
+        assert!(
+            Tiingo::new(gateway(&t), SecretString::new(TOKEN), config(TiingoEndpoint::DailyEod), syms)
+                .is_err(),
+            "symbol `{bad}` should be rejected"
+        );
+    }
+    let mut ok_syms = HashMap::new();
+    ok_syms.insert(synth_figi(), "BRK.B".to_owned());
+    assert!(
+        Tiingo::new(gateway(&t), SecretString::new(TOKEN), config(TiingoEndpoint::DailyEod), ok_syms)
+            .is_ok()
+    );
+
+    // 3) Malformed JSON parse errors never echo body fragments (NB3 / Rule S5).
+    let t_bad = ScriptedTransport::new();
+    t_bad.push(RawResponse::ok(r#"{"licensed_payload_sentinel": broken}"#));
+    let p_bad = connector(&t_bad, config(TiingoEndpoint::DailyEod), CAPTURE_EOD);
+    let err = p_bad
+        .fetch_eod(&req_at(CAPTURE_EOD, None, None), &resolver())
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        !err.contains("licensed_payload_sentinel"),
+        "parse error echoed payload fragment: {err}"
+    );
+}

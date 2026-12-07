@@ -1,3 +1,5 @@
+# License/ToS: Tiingo Personal/BYOK — commercial redistribution strictly prohibited
+# (`commercial_redistribution_allowed = false`); user supplies own BYOK API token.
 id = "tiingo"
 region = "US"
 asset_classes = ["EQ", "ETF", "CUR", "CC"]

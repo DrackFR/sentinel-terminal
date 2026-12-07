@@ -89,6 +89,13 @@ fn decode_win1252_into(src: &[u8], dst: &mut String) {
     }
 }
 
+/// Hard ceiling on a single logical CSV row in bytes (1 MiB) so malformed/unbalanced
+/// quotes cannot grow the streaming line buffer unboundedly.
+const MAX_CSV_LINE_BYTES: usize = 1024 * 1024;
+/// Hard ceiling on total decompressed bytes read from a single CSV stream (256 MiB)
+/// to bound memory and defend against zip-bomb archives.
+const MAX_CSV_DECOMPRESSED_BYTES: u64 = 256 * 1024 * 1024;
+
 /// Zero-allocation streaming semicolon CSV reader with whole-line Windows-1252 decoding
 /// and full RFC-4180 quote handling.
 struct StreamingSemicolonReader<R: Read> {
@@ -99,6 +106,7 @@ struct StreamingSemicolonReader<R: Read> {
     fields: Vec<(usize, usize)>,
     use_unquoted: bool,
     is_first_row: bool,
+    bytes_read: u64,
 }
 
 impl<R: Read> StreamingSemicolonReader<R> {
@@ -111,6 +119,41 @@ impl<R: Read> StreamingSemicolonReader<R> {
             fields: Vec::with_capacity(24),
             use_unquoted: false,
             is_first_row: true,
+            bytes_read: 0,
+        }
+    }
+
+    fn read_bounded_line(&mut self) -> Result<usize, ProviderError> {
+        let mut total = 0usize;
+        loop {
+            let buf = self
+                .reader
+                .fill_buf()
+                .map_err(|e| parse_err(format!("csv read error: {e}")))?;
+            if buf.is_empty() {
+                return Ok(total);
+            }
+            let (take, found_nl) = match buf.iter().position(|&b| b == b'\n') {
+                Some(idx) => (idx + 1, true),
+                None => (buf.len(), false),
+            };
+            if self.raw_line.len().saturating_add(take) > MAX_CSV_LINE_BYTES {
+                return Err(parse_err(format!(
+                    "csv line exceeds {MAX_CSV_LINE_BYTES}-byte limit"
+                )));
+            }
+            self.bytes_read = self.bytes_read.saturating_add(take as u64);
+            if self.bytes_read > MAX_CSV_DECOMPRESSED_BYTES {
+                return Err(parse_err(format!(
+                    "csv stream exceeds {MAX_CSV_DECOMPRESSED_BYTES}-byte decompressed limit"
+                )));
+            }
+            self.raw_line.extend_from_slice(&buf[..take]);
+            self.reader.consume(take);
+            total += take;
+            if found_nl {
+                return Ok(total);
+            }
         }
     }
 
@@ -118,10 +161,7 @@ impl<R: Read> StreamingSemicolonReader<R> {
     fn next_row(&mut self) -> Result<bool, ProviderError> {
         loop {
             self.raw_line.clear();
-            let n = self
-                .reader
-                .read_until(b'\n', &mut self.raw_line)
-                .map_err(|e| parse_err(format!("csv read error: {e}")))?;
+            let n = self.read_bounded_line()?;
             if n == 0 {
                 return Ok(false);
             }
@@ -140,10 +180,7 @@ impl<R: Read> StreamingSemicolonReader<R> {
                 let mut quote_count = self.raw_line.iter().filter(|&&b| b == b'"').count();
                 while quote_count % 2 == 1 {
                     let prev_len = self.raw_line.len();
-                    let more = self
-                        .reader
-                        .read_until(b'\n', &mut self.raw_line)
-                        .map_err(|e| parse_err(format!("csv multiline read error: {e}")))?;
+                    let more = self.read_bounded_line()?;
                     if more == 0 {
                         break;
                     }
@@ -620,6 +657,7 @@ struct StatementColumns {
     ds_conta: Option<usize>,
     vl_conta: usize,
     st_conta_fixa: Option<usize>,
+    coluna_df: Option<usize>,
 }
 
 impl StatementColumns {
@@ -641,6 +679,7 @@ impl StatementColumns {
         let mut ds_conta = None;
         let mut vl_conta = None;
         let mut st_conta_fixa = None;
+        let mut coluna_df = None;
 
         for (i, name) in headers.iter().enumerate() {
             match name.as_str() {
@@ -661,6 +700,7 @@ impl StatementColumns {
                 "DS_CONTA" => ds_conta = Some(i),
                 "VL_CONTA" => vl_conta = Some(i),
                 "ST_CONTA_FIXA" => st_conta_fixa = Some(i),
+                "COLUNA_DF" => coluna_df = Some(i),
                 _ => {}
             }
         }
@@ -683,6 +723,7 @@ impl StatementColumns {
             ds_conta,
             vl_conta: vl_conta.ok_or_else(|| parse_err("statement CSV missing VL_CONTA column"))?,
             st_conta_fixa,
+            coluna_df,
         })
     }
 }
@@ -1006,6 +1047,7 @@ pub fn for_each_statement_row_csv<R: Read>(
             value,
             scaled_value,
             fixed_account,
+            equity_column: csv.opt_field(cols.coluna_df),
         };
 
         on_row(&row)?;

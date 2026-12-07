@@ -433,11 +433,14 @@ async fn full_tet_cycle_over_scripted_transport_for_dfp_and_ipe() {
         panic!("expected MacroObservations for DFP");
     };
     assert_eq!(obs2.len(), 2);
+    let emitted_series = obs2[0].series_id.clone();
+    assert_eq!(emitted_series.as_str(), "cvm.dfp.9512.con.dre.3.01.12M");
+    assert_eq!(obs2[1].series_id, emitted_series);
 
     let pit_apr = select_pit_series(
         &obs2,
         &PointInTimeQuery {
-            series_id: series.clone(),
+            series_id: emitted_series.clone(),
             as_of_date: ts("2025-04-01T00:00:00Z"),
             start_observation: None,
             end_observation: None,
@@ -450,7 +453,7 @@ async fn full_tet_cycle_over_scripted_transport_for_dfp_and_ipe() {
     let pit_jun = select_pit_series(
         &obs2,
         &PointInTimeQuery {
-            series_id: series,
+            series_id: emitted_series,
             as_of_date: ts("2025-06-01T00:00:00Z"),
             start_observation: None,
             end_observation: None,
@@ -653,4 +656,110 @@ fn streaming_100k_latin1_dfp_zip_meets_80ms_median_budget_in_release() {
         median < std::time::Duration::from_millis(80),
         "CVM 100k streaming parse median {median:?} exceeded 80 ms SPEC-0010 §5 budget"
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn statement_series_keys_and_pit_selector_disambiguate_con_ind_periods_dfc_and_dmpl() {
+    // Reproduces Reviewer B1: same CNPJ, CD_CVM, CD_CONTA, DT_FIM_EXERC, VERSAO across
+    // consolidated vs individual, 3M vs 9M YTD, DFC_MD vs DFC_MI, and DMPL columns.
+    let csv = concat!(
+        "CNPJ_CIA;DT_REFER;VERSAO;DENOM_CIA;CD_CVM;GRUPO_DFP;MOEDA;ESCALA_MOEDA;ORDEM_EXERC;DT_INI_EXERC;DT_FIM_EXERC;DT_RECEB;CD_CONTA;DS_CONTA;VL_CONTA;ST_CONTA_FIXA;COLUNA_DF\n",
+        "33.000.167/0001-01;2024-09-30;1;PETROLEO BRASILEIRO S.A.;9512;DF Consolidado - Demonstração do Resultado;REAL;MIL;ÚLTIMO;2024-07-01;2024-09-30;2024-11-07;3.01;Receita;100000;S;\n",
+        "33.000.167/0001-01;2024-09-30;1;PETROLEO BRASILEIRO S.A.;9512;DF Consolidado - Demonstração do Resultado;REAL;MIL;ÚLTIMO;2024-01-01;2024-09-30;2024-11-07;3.01;Receita;300000;S;\n",
+        "33.000.167/0001-01;2024-09-30;1;PETROLEO BRASILEIRO S.A.;9512;DF Individual - Demonstração do Resultado;REAL;MIL;ÚLTIMO;2024-07-01;2024-09-30;2024-11-07;3.01;Receita;60000;S;\n",
+        "33.000.167/0001-01;2024-09-30;1;PETROLEO BRASILEIRO S.A.;9512;DF Consolidado - Demonstração do Fluxo de Caixa (Método Direto);REAL;MIL;ÚLTIMO;2024-01-01;2024-09-30;2024-11-07;6.01;Caixa Operacional;80000;S;\n",
+        "33.000.167/0001-01;2024-09-30;1;PETROLEO BRASILEIRO S.A.;9512;DF Consolidado - Demonstração do Fluxo de Caixa (Método Indireto);REAL;MIL;ÚLTIMO;2024-01-01;2024-09-30;2024-11-07;6.01;Caixa Operacional;81000;S;\n",
+        "33.000.167/0001-01;2024-09-30;1;PETROLEO BRASILEIRO S.A.;9512;DF Consolidado - Demonstração das Mutações do Patrimônio Líquido;REAL;MIL;ÚLTIMO;2024-01-01;2024-09-30;2024-11-07;5.01;Saldos Iniciais;50000;S;Capital Social Integralizado\n",
+        "33.000.167/0001-01;2024-09-30;1;PETROLEO BRASILEIRO S.A.;9512;DF Consolidado - Demonstração das Mutações do Patrimônio Líquido;REAL;MIL;ÚLTIMO;2024-01-01;2024-09-30;2024-11-07;5.01;Saldos Iniciais;12000;S;Reservas de Lucro\n",
+    );
+    let zip = build_win1252_zip(&[("itr_cia_aberta_2024.csv", csv)]);
+
+    // 1) Pure PIT selector preserves all 7 distinct rows (3M and YTD do not collapse, DMPL columns stay distinct).
+    let parsed = parse_statement_zip(CvmDataset::Itr, &zip, &CvmStatementFilter::default()).unwrap();
+    let pit = select_pit_statements(&parsed.rows, ts("2024-12-01T00:00:00Z"));
+    assert_eq!(pit.len(), 7, "all 7 distinct rows must survive PIT selection");
+
+    // 2) Full TET cycle (both unfiltered and filtered by CNPJ + account 3.01) emits strictly unique
+    // `(series_id, observation_date, vintage_id)` tuples with zero key collision.
+    let transport = ScriptedTransport::new();
+    transport.push(RawResponse::ok(zip.clone()));
+    transport.push(RawResponse::ok(zip));
+    let provider = CvmDadosAbertos::new(gateway(&transport)).unwrap();
+    let resolver = StubResolver::default();
+
+    for series in ["cvm.itr.2024", "cvm.itr.33000167000101.3.01"] {
+        let req = ProviderRequest {
+            topic: DataHubTopic::MacroPit(SeriesId::new(series).unwrap()),
+            as_of_date: ts("2024-12-01T00:00:00Z"),
+            start: Some(date(2024, 1, 1)),
+            end: Some(date(2024, 12, 31)),
+        };
+        let q = provider.transform_query(&req).unwrap();
+        let raw = provider.extract_raw(&q).await.unwrap();
+        let ProviderOutput::MacroObservations(obs) =
+            provider.transform_data(raw, &resolver).unwrap()
+        else {
+            panic!("expected MacroObservations");
+        };
+        let expected_len = if series == "cvm.itr.2024" { 7 } else { 3 };
+        assert_eq!(obs.len(), expected_len, "series={series}");
+        let mut unique = std::collections::BTreeSet::new();
+        for o in &obs {
+            assert!(
+                unique.insert((o.series_id.as_str().to_owned(), o.observation_date, o.vintage_id.as_str().to_owned())),
+                "duplicate bitemporal key emitted: {:?}",
+                o.series_id
+            );
+        }
+    }
+}
+
+#[test]
+fn latest_only_cvm_archive_yields_explicit_pit_gap_when_restated_after_as_of() {
+    // Official CVM ZIP archives keep only the latest revision (VERSAO = 2).
+    // If VERSAO = 2 was filed after `as_of`, the superseded VERSAO = 1 is absent,
+    // so a strict PIT query at `as_of` yields an empty gap (never leaking v2 or fabricating v1).
+    let csv = concat!(
+        "CNPJ_CIA;DT_REFER;VERSAO;DENOM_CIA;CD_CVM;GRUPO_DFP;MOEDA;ESCALA_MOEDA;ORDEM_EXERC;DT_INI_EXERC;DT_FIM_EXERC;DT_RECEB;CD_CONTA;DS_CONTA;VL_CONTA;ST_CONTA_FIXA\n",
+        "33.000.167/0001-01;2024-12-31;2;PETROLEO BRASILEIRO S.A.;9512;DF Consolidado - Demonstração do Resultado;REAL;MIL;ÚLTIMO;2024-01-01;2024-12-31;2025-05-15;3.01;Receita;520000;S\n",
+    );
+    let zip = build_win1252_zip(&[("dfp_cia_aberta_DRE_con_2024.csv", csv)]);
+
+    let before_restatement = parse_statement_zip(
+        CvmDataset::Dfp,
+        &zip,
+        &CvmStatementFilter {
+            as_of_date: Some(ts("2025-04-01T00:00:00Z")),
+            ..CvmStatementFilter::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        before_restatement.rows.is_empty(),
+        "restated v2 filed 2025-05-15 must yield an explicit PIT gap at 2025-04-01"
+    );
+
+    let after_restatement = parse_statement_zip(
+        CvmDataset::Dfp,
+        &zip,
+        &CvmStatementFilter {
+            as_of_date: Some(ts("2025-05-15T00:00:00Z")),
+            ..CvmStatementFilter::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(after_restatement.rows.len(), 1);
+    assert_eq!(after_restatement.rows[0].version, 2);
+}
+
+#[test]
+fn oversized_csv_line_returns_typed_parse_error() {
+    let mut big_line = String::from(
+        "CNPJ_CIA;DT_REFER;VERSAO;DENOM_CIA;CD_CVM;GRUPO_DFP;MOEDA;ESCALA_MOEDA;ORDEM_EXERC;DT_INI_EXERC;DT_FIM_EXERC;DT_RECEB;CD_CONTA;DS_CONTA;VL_CONTA;ST_CONTA_FIXA\n",
+    );
+    big_line.push_str("33.000.167/0001-01;2024-12-31;1;\"");
+    big_line.push_str(&"A".repeat(1024 * 1024 + 64));
+    big_line.push_str("\";9512;DRE;REAL;MIL;ÚLTIMO;2024-01-01;2024-12-31;2025-03-01;3.01;Receita;100;S\n");
+    let err = for_each_statement_row_zip(CvmDataset::Dfp, big_line.as_bytes(), |_| Ok(())).unwrap_err();
+    assert!(err.to_string().contains("limit"), "{err}");
 }

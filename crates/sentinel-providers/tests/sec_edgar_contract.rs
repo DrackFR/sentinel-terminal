@@ -320,7 +320,7 @@ fn submissions_metadata_is_point_in_time() {
     let tenk = &subs.filings[0];
     assert_eq!(tenk.form, "10-K");
     assert_eq!(tenk.filing_date, date(2024, 11, 1));
-    assert_eq!(tenk.known_at, ts("2024-11-01T00:00:00Z"));
+    assert_eq!(tenk.known_at, ts("2024-11-01T10:01:36Z"));
     assert_eq!(tenk.observation_date, Some(date(2024, 9, 28)));
     assert_eq!(tenk.accepted_at, Some(ts("2024-11-01T10:01:36Z")));
     assert_eq!(tenk.primary_document, "syn-20240928.htm");
@@ -373,7 +373,7 @@ async fn form_8k_exhibit_99_1_is_extracted_with_sha256_provenance() {
     assert_eq!(ex.cik.as_str(), "0001234567");
     assert_eq!(ex.accession_number, "0001234567-24-000110");
     assert_eq!(ex.form, "8-K");
-    assert_eq!(ex.known_at, ts("2024-10-31T00:00:00Z"));
+    assert_eq!(ex.known_at, ts("2024-10-31T20:30:44Z"));
     // `ex9910` (Exhibit 99.10) and the graphic are skipped.
     assert_eq!(ex.document, "syn-20241031xex991.htm");
     assert_eq!(
@@ -400,11 +400,11 @@ async fn form_8k_exhibit_99_1_is_extracted_with_sha256_provenance() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn an_8k_without_exhibit_99_1_yields_nothing() {
+async fn an_8k_without_exhibit_99_yields_nothing() {
     let t = ScriptedTransport::new();
     t.push(RawResponse::ok(SUBMISSIONS.to_vec()));
     t.push(RawResponse::ok(
-        br#"{"directory":{"item":[{"name":"syn-20241031.htm"},{"name":"ex99-2.htm"}]}}"#.to_vec(),
+        br#"{"directory":{"item":[{"name":"syn-20241031.htm"},{"name":"ex10-1.htm"}]}}"#.to_vec(),
     ));
     let p = provider(&t);
     let releases = p
@@ -659,4 +659,118 @@ fn companyfacts_5mb_parse_meets_the_35ms_median_budget() {
             "median {median:?} >= 35 ms"
         );
     }
+}
+
+#[test]
+fn submissions_and_exhibit_known_at_enforce_acceptance_timestamp_no_intraday_lookahead() {
+    // Reviewer B2: 8-K (`0001234567-24-000110`) filed 2024-10-31 with acceptanceDateTime
+    // `2024-10-31T20:30:44Z` (16:30:44 ET). Querying at `14:00Z` (between midnight UTC and
+    // acceptance) must NOT see the filing.
+    let pre_acceptance = parse_submissions(
+        SUBMISSIONS,
+        &cik(),
+        ts("2024-10-31T14:00:00Z"),
+        ARCHIVES,
+    )
+    .unwrap();
+    assert!(
+        pre_acceptance
+            .filings
+            .iter()
+            .all(|f| f.accession_number != "0001234567-24-000110"),
+        "8-K accepted at 20:30:44Z must not be visible at 14:00Z"
+    );
+
+    let at_acceptance = parse_submissions(
+        SUBMISSIONS,
+        &cik(),
+        ts("2024-10-31T20:30:44Z"),
+        ARCHIVES,
+    )
+    .unwrap();
+    let filing = at_acceptance
+        .filings
+        .iter()
+        .find(|f| f.accession_number == "0001234567-24-000110")
+        .expect("8-K must be visible at its exact acceptanceDateTime");
+    assert_eq!(filing.known_at, ts("2024-10-31T20:30:44Z"));
+}
+
+#[test]
+fn companyfacts_fiscal_label_uses_earliest_filing_for_period_end() {
+    // PersonalBB audit P-09: comparative disclosure of FY2024 revenue re-reported inside a
+    // FY2025 10-K carries fy=2025 in EDGAR JSON, but must keep the earliest filing's fy=2024.
+    let body = br#"{
+        "cik": 1234567,
+        "entityName": "Synthetic Filer Corp",
+        "facts": {
+            "us-gaap": {
+                "Revenues": {
+                    "units": {
+                        "USD": [
+                            {"start":"2024-01-01","end":"2024-12-31","val":100,"accn":"0001234567-25-000010","fy":2024,"fp":"FY","form":"10-K","filed":"2025-02-20"},
+                            {"start":"2024-01-01","end":"2024-12-31","val":102,"accn":"0001234567-26-000010","fy":2025,"fp":"FY","form":"10-K","filed":"2026-02-20"}
+                        ]
+                    }
+                }
+            }
+        }
+    }"#;
+    let parsed = parse_company_facts(
+        body,
+        Some(&cik()),
+        ts("2026-12-01T00:00:00Z"),
+        &FactFilter::default(),
+    )
+    .unwrap();
+    assert_eq!(parsed.facts.len(), 2);
+    for fact in &parsed.facts {
+        assert_eq!(
+            fact.fiscal_year,
+            Some(2024),
+            "comparative row must inherit earliest filing's fiscal_year 2024"
+        );
+        assert_eq!(fact.fiscal_period.as_deref(), Some("FY"));
+    }
+}
+
+#[test]
+fn exhibit_8k_fallback_ranks_ex9901_over_ex99_over_ex99x() {
+    use sentinel_providers::global::sec_edgar::{exhibit_99_priority, parse_filing_index};
+
+    assert_eq!(exhibit_99_priority("ex99-01.htm"), Some(1));
+    assert_eq!(exhibit_99_priority("ex99-1.htm"), Some(1));
+    assert_eq!(exhibit_99_priority("ex99.htm"), Some(2));
+    assert_eq!(exhibit_99_priority("exhibit99.html"), Some(2));
+    assert_eq!(exhibit_99_priority("ex99-2.htm"), Some(3));
+    assert_eq!(exhibit_99_priority("ex99-10.htm"), Some(3));
+    assert_eq!(exhibit_99_priority("index991.htm"), None);
+
+    let sub = parse_submissions(SUBMISSIONS, &cik(), ts("2025-01-01T00:00:00Z"), ARCHIVES).unwrap();
+    let filing = sub
+        .filings
+        .iter()
+        .find(|f| f.accession_number == "0001234567-24-000110")
+        .unwrap();
+
+    // 1) EX-99.01 wins over EX-99 and EX-99.2.
+    let idx1 = br#"{"directory":{"item":[{"name":"ex99-2.htm"},{"name":"ex99.htm"},{"name":"ex99-01.htm"}]}}"#;
+    assert_eq!(
+        parse_filing_index(idx1, filing).unwrap().unwrap().document,
+        "ex99-01.htm"
+    );
+
+    // 2) Bare EX-99 wins over EX-99.2 when EX-99.01 is absent.
+    let idx2 = br#"{"directory":{"item":[{"name":"ex99-2.htm"},{"name":"ex99.htm"}]}}"#;
+    assert_eq!(
+        parse_filing_index(idx2, filing).unwrap().unwrap().document,
+        "ex99.htm"
+    );
+
+    // 3) EX-99.2 is used as fallback when neither EX-99.01 nor bare EX-99 exists.
+    let idx3 = br#"{"directory":{"item":[{"name":"ex99-3.htm"},{"name":"ex99-2.htm"}]}}"#;
+    assert_eq!(
+        parse_filing_index(idx3, filing).unwrap().unwrap().document,
+        "ex99-2.htm"
+    );
 }
