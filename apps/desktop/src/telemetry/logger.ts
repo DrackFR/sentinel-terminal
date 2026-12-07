@@ -21,9 +21,29 @@ const REDACTED = "[REDACTED]";
 const ring: LogRecord[] = [];
 let sink: LogSink | undefined;
 
+const MAX_DEPTH = 4;
+const DEPTH_MARKER = "[REDACTED:DEPTH]";
+// Token-like strings: vendor key prefixes, bearer credentials and long opaque blobs.
+const TOKEN_LIKE = /\b(?:sk|pk|rk|ghp|gho|xox[abp])[-_][A-Za-z0-9_-]{8,}|\bBearer\s+\S+|[A-Za-z0-9_\-+/=]{32,}/g;
+
+function scrub(text: string): string {
+  return text.replace(TOKEN_LIKE, REDACTED);
+}
+
+/**
+ * Redacts sensitive keys and token-like strings. Anything nested deeper than
+ * MAX_DEPTH is replaced wholesale by a marker (never kept), so secrets cannot
+ * hide beyond the inspection limit.
+ */
 function redact(value: unknown, depth: number): unknown {
-  if (depth > 4 || value === null || typeof value !== "object") {
+  if (typeof value === "string") {
+    return scrub(value);
+  }
+  if (value === null || typeof value !== "object") {
     return value;
+  }
+  if (depth > MAX_DEPTH) {
+    return DEPTH_MARKER;
   }
   if (Array.isArray(value)) {
     return value.map((item) => redact(item, depth + 1));
@@ -60,7 +80,7 @@ function emit(level: LogLevel, scope: string, message: string, fields?: Record<s
     ts: Date.now(),
     level,
     scope,
-    message,
+    message: scrub(message),
     fields: (redact(fields ?? {}, 0) as Record<string, unknown>),
   };
   ring.push(record);

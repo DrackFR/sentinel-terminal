@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from "vitest";
+import { clearLogs, recentLogs } from "../telemetry/logger";
 import { type Harness, makeShell } from "./ui-helpers";
 
 let h: Harness;
@@ -73,6 +74,16 @@ describe("command bar interaction", () => {
     expect(h.shell.commandBar.value.startsWith("AAPL EQ ")).toBe(true);
   });
 
+  it("Tab never inserts a catalog code as modifier, nor inside copilot / dot text", () => {
+    h = makeShell();
+    h.key({ key: "k", ctrlKey: true });
+    for (const text of ["AAPL EQ G ", "AAPL EQ G 5", "?why ", ".VOLARB ", "MOST "]) {
+      type(text);
+      h.key({ key: "Tab" });
+      expect(h.shell.commandBar.value, text).toBe(text);
+    }
+  });
+
   it("Enter executes a full line, opens a placeholder panel and closes the bar", () => {
     h = makeShell();
     h.key({ key: "`", code: "Backquote" });
@@ -103,6 +114,22 @@ describe("command bar interaction", () => {
     expect(h.shell.commandBar.isOpen).toBe(true);
     expect(h.root.querySelector(".command-bar__hint")?.getAttribute("data-state")).toBe("error");
     expect(h.shell.layout.panels).toHaveLength(0);
+  });
+
+  it("rejected and accepted commands never put raw user text into telemetry", () => {
+    clearLogs();
+    h = makeShell();
+    h.key({ key: "k", ctrlKey: true });
+    type("AAPL sk-live-PROBE0123456789abcdef DES");
+    h.key({ key: "Enter" });
+    expect(h.root.querySelector(".command-bar__hint")?.textContent).toContain("sk-live-PROBE"); // UI keeps the detail
+    h.shell.commandBar.close();
+    h.open(".PROBEDOTNAME");
+    h.open("?probe-copilot-text");
+    const logs = JSON.stringify(recentLogs());
+    expect(logs).not.toContain("PROBE0123456789");
+    expect(logs).not.toContain("PROBEDOTNAME");
+    expect(logs).not.toContain("probe-copilot-text");
   });
 
   it("dot-commands and ?/ prefixes open panels", () => {

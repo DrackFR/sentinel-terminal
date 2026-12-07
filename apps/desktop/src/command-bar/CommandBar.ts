@@ -179,7 +179,9 @@ export class CommandBar {
     if (error === undefined) {
       this.close();
     } else {
-      log.debug("command rejected", { error });
+      // Never log raw command text or parser messages (they may echo user input); log a kind only.
+      const parsed = parseCommandInput(text);
+      log.debug("command rejected", { code: parsed.ok ? "rejected_by_shell" : parsed.code });
       this.hint.textContent = error;
       this.hint.dataset["state"] = "error";
     }

@@ -43,6 +43,36 @@ export function classifyFreshness(ageMs: number, delayed = false): FreshnessCode
   return "S";
 }
 
+export const EPOCH_UTC = new Date(0).toISOString();
+const PLAUSIBLE_AFTER_MS = Date.UTC(2000, 0, 1);
+const FUTURE_SKEW_MS = 5 * 60_000;
+
+/** Placeholder freshness for data that has not arrived yet: never `A`. */
+export function pendingFreshness(): FreshnessMeta {
+  return { code: "STALE", sourceProvider: "pending", updatedAtUtc: EPOCH_UTC };
+}
+
+/** Epoch-dated, unparsable, pre-2000 or future timestamps are implausible. */
+export function isPlausibleTimestamp(iso: string, nowMs: number = Date.now()): boolean {
+  const t = Date.parse(iso);
+  return Number.isFinite(t) && t >= PLAUSIBLE_AFTER_MS && t <= nowMs + FUTURE_SKEW_MS;
+}
+
+/**
+ * Rule D5 guard: an implausible timestamp can never present as fresh, and a
+ * claimed `A`/`L` is re-checked against its actual age. `*` and `S`/`STALE` pass through.
+ */
+export function normalizeFreshness(meta: FreshnessMeta, nowMs: number = Date.now()): FreshnessMeta {
+  if (!isPlausibleTimestamp(meta.updatedAtUtc, nowMs)) {
+    return { ...meta, code: "STALE" };
+  }
+  if (meta.code === "A" || meta.code === "L") {
+    const code = classifyFreshness(Math.max(0, nowMs - Date.parse(meta.updatedAtUtc)));
+    return code === meta.code ? meta : { ...meta, code };
+  }
+  return meta;
+}
+
 export function createFreshnessBadge(meta: FreshnessMeta): HTMLElement {
   const el = document.createElement("span");
   el.className = "freshness-badge";

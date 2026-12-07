@@ -168,6 +168,20 @@ describe("double-Esc close and undo", () => {
     expect(h.root.querySelectorAll(".panel")).toHaveLength(1);
   });
 
+  it("auto-repeat Escape keydowns (repeat: true) never count as the second tap", () => {
+    h = makeShell();
+    h.open("MOST");
+    h.open("WEI");
+    h.key({ key: "Escape" });
+    h.clock.t += 50;
+    h.key({ key: "Escape", repeat: true });
+    h.key({ key: "Escape", repeat: true });
+    expect(h.shell.layout.panels).toHaveLength(2);
+    h.clock.t += 50;
+    h.key({ key: "Escape" }); // a genuine second press still closes
+    expect(h.shell.layout.panels).toHaveLength(1);
+  });
+
   it("two Escapes more than 350 ms apart do not close", () => {
     h = makeShell();
     h.open("MOST");
@@ -274,5 +288,73 @@ describe("top bar scale and presets in the shell", () => {
     h.root.querySelector<HTMLButtonElement>('.preset[data-preset="16:9"]')?.click();
     expect(h.shell.workspace.dataset["preset"]).toBe("16:9");
     expect(h.shell.workspace.style.gridTemplateColumns).toContain("12");
+  });
+});
+
+describe("preset round trips keep every panel", () => {
+  it("32:9 -> 16:9 -> 32:9 restores all panels and their saved rectangles", () => {
+    const m = new LayoutManager("32:9");
+    for (let i = 0; i < 9; i += 1) m.openPanel(spec(`P${i}`));
+    m.movePanel(m.panels[2]!.id, "right");
+    const before = JSON.stringify(m.panels);
+    m.setPreset("16:9");
+    expect(m.panels).toHaveLength(6);
+    expect(noOverlap(m)).toBe(true);
+    m.setPreset("32:9");
+    expect(m.panels).toHaveLength(9);
+    expect(JSON.stringify(m.panels)).toBe(before);
+    expect(noOverlap(m)).toBe(true);
+  });
+
+  it("panels opened while in the smaller preset join the larger one; undo restores", () => {
+    const m = new LayoutManager("32:9");
+    for (let i = 0; i < 8; i += 1) m.openPanel(spec(`P${i}`));
+    m.setPreset("16:9"); // 6 visible, 2 parked
+    m.closePanel(m.panels[0]!.id); // 5 visible
+    m.openPanel(spec("NEW"));
+    m.setPreset("32:9");
+    expect(m.panels.map((p) => p.commandCode).sort()).toEqual(["NEW", "P1", "P2", "P3", "P4", "P5", "P6", "P7"].sort());
+    expect(noOverlap(m)).toBe(true);
+    m.setPreset("16:9");
+    m.undo();
+    expect(m.preset.id).toBe("32:9");
+    expect(m.panels).toHaveLength(8);
+  });
+
+  it("parked panels still follow ticker-group propagation", () => {
+    const m = new LayoutManager("32:9");
+    for (let i = 0; i < 7; i += 1) m.openPanel(spec(`P${i}`, { group: "A", symbol: "AAPL", figi: "BBGAAPL00001" }));
+    m.setPreset("16:9");
+    m.setSymbol(m.panels[0]!.id, "BBGMSFT00001", "MSFT");
+    m.setPreset("32:9");
+    expect(m.panels.every((p) => p.symbol === "MSFT")).toBe(true);
+  });
+
+  it("UI preset buttons round-trip without losing panels", () => {
+    h = makeShell("32:9");
+    for (const l of ["MOST", "WEI", "TOP", "MECO", "N", "ECAL", "AAPL G", "MSFT DES"]) h.open(l);
+    h.root.querySelector<HTMLButtonElement>('.preset[data-preset="16:9"]')?.click();
+    expect(h.root.querySelectorAll(".panel")).toHaveLength(6);
+    h.root.querySelector<HTMLButtonElement>('.preset[data-preset="32:9"]')?.click();
+    expect(h.root.querySelectorAll(".panel")).toHaveLength(8);
+  });
+});
+
+describe("ticker-group seeding", () => {
+  it("a symbol-bearing panel joining group A seeds existing blank members (setGroup)", () => {
+    const m = new LayoutManager("32:9");
+    const qm = m.openPanel(spec("QM", { group: "A" }))!;
+    const blank2 = m.openPanel(spec("WEI", { group: "A" }))!;
+    const g = m.openPanel(spec("G", { group: "None", symbol: "AAPL", figi: "BBGAAPL00001" }))!;
+    expect(qm.symbol).toBeUndefined();
+    m.setGroup(g.id, "A");
+    expect([qm.symbol, qm.figi, blank2.symbol, blank2.figi]).toEqual(["AAPL", "BBGAAPL00001", "AAPL", "BBGAAPL00001"]);
+  });
+
+  it("opening `AAPL G` directly into group A seeds the blank QM", () => {
+    const m = new LayoutManager("32:9");
+    const qm = m.openPanel(spec("QM", { group: "A" }))!;
+    m.openPanel(spec("G", { group: "A", symbol: "AAPL", figi: "BBGAAPL00001" }));
+    expect([qm.symbol, qm.figi]).toEqual(["AAPL", "BBGAAPL00001"]);
   });
 });

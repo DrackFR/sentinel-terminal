@@ -126,7 +126,8 @@ export class Shell {
       this.setStatus(msg);
       return msg;
     }
-    log.info("panel opened", { command: panel.commandCode, panel: panel.id });
+    // Dot-command names are user text (S5): log the kind only.
+    log.info("panel opened", { kind: plan.parsed.kind, panel: panel.id });
     return undefined;
   }
 
@@ -243,6 +244,11 @@ export class Shell {
   private onKeyDown(ev: KeyboardEvent): void {
     const mod = ev.ctrlKey || ev.metaKey;
     const key = ev.key;
+
+    // Auto-repeat keydowns must never count as a second tap (double-Esc).
+    if (key === "Escape" && ev.repeat) {
+      return;
+    }
 
     if (this.isHelpOpen) {
       if (key === "Escape" || key === "F1") {

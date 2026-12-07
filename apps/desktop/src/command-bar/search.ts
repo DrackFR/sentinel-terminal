@@ -22,6 +22,7 @@ export interface SearchContext {
   commandQuery: string;
   /** True while the user is still typing the first token. */
   firstToken: boolean;
+  segment: Segment;
 }
 
 interface Indexed {
@@ -102,32 +103,48 @@ function scoreCommand(q: string, e: Indexed): { score: number; on: "code" | "ali
   return { score: best, on };
 }
 
+/** Grammar segment the cursor is in; catalog completion only applies to `command`. */
+export type Segment = "command" | "modifier" | "freeform";
+
 /** Derives the search context from raw input text. */
 export function analyzeInput(input: string): SearchContext {
-  const trimmedStart = input.replace(/^\s+/, "");
-  const endsWithSpace = /\s$/.test(trimmedStart);
-  const tokens = trimmedStart.split(/\s+/).filter((t) => t !== "");
+  const trimmedStart = input.replace(/^[ \t\n\f\r]+/, "");
+  if (/^[?/.]/.test(trimmedStart)) {
+    // Copilot text and `.CMD` arguments are free-form: never complete from the catalog.
+    return { commandQuery: "", firstToken: false, segment: "freeform" };
+  }
+  const endsWithSpace = /[ \t\n\f\r]$/.test(trimmedStart);
+  const tokens = trimmedStart.split(/[ \t\n\f\r]+/).filter((t) => t !== "");
   if (tokens.length === 0) {
-    return { commandQuery: "", firstToken: true };
+    return { commandQuery: "", firstToken: true, segment: "command" };
   }
   if (tokens.length === 1 && !endsWithSpace) {
-    return { commandQuery: (tokens[0] as string).toLowerCase(), firstToken: true };
+    return { commandQuery: (tokens[0] as string).toLowerCase(), firstToken: true, segment: "command" };
   }
   const first = tokens[0] as string;
-  // A bare global/either command followed by a modifier is not a symbol context.
+  // A bare global/either command followed by more text is in its modifier segment.
   const firstCmd = resolveCommand(first);
   if (firstCmd !== undefined && firstCmd.scope !== "security") {
-    return { commandQuery: "", firstToken: false };
+    return { commandQuery: "", firstToken: false, segment: "modifier" };
   }
-  let assetClass: AssetClass | undefined;
   const rest = tokens.slice(1);
   const typing = endsWithSpace ? "" : (rest[rest.length - 1] ?? "").toLowerCase();
   const committed = endsWithSpace ? rest : rest.slice(0, -1);
-  for (const tok of committed) {
+  let assetClass: AssetClass | undefined;
+  let commandSeen = false;
+  committed.forEach((tok, i) => {
     const ac = toAssetClass(tok);
-    if (ac !== undefined) {
+    const next = i + 1 < committed.length ? committed[i + 1] : typing === "" ? undefined : typing;
+    // Mirrors the parser: a class token is only a class when a command follows (or may still follow).
+    const isClass = ac !== undefined && (next === undefined || resolveCommand(next) !== undefined || i === committed.length - 1);
+    if (isClass) {
       assetClass = ac;
+    } else if (resolveCommand(tok) !== undefined) {
+      commandSeen = true;
     }
+  });
+  if (commandSeen) {
+    return { commandQuery: "", firstToken: false, segment: "modifier", symbol: first.toUpperCase() };
   }
   // A trailing class token (e.g. `AAPL EQ`) is context, not a command query.
   const trailingClass = typing === "" ? undefined : toAssetClass(typing);
@@ -139,7 +156,7 @@ export function analyzeInput(input: string): SearchContext {
     // `BTC PERP`: ambiguous with the PERP alias; treat as class context while also matching the command.
     assetClass = trailingClass;
   }
-  const ctx: SearchContext = { commandQuery, firstToken: false, symbol: first.toUpperCase() };
+  const ctx: SearchContext = { commandQuery, firstToken: false, segment: "command", symbol: first.toUpperCase() };
   if (assetClass !== undefined) {
     ctx.assetClass = assetClass;
   }
@@ -165,7 +182,7 @@ export function suggest(input: string, limit = 12): Suggestion[] {
   const q = ctx.commandQuery;
   const out: Suggestion[] = [];
 
-  if (ctx.firstToken && (q.startsWith("?") || q.startsWith("/") || q.startsWith("."))) {
+  if (ctx.segment !== "command") {
     return out;
   }
 

@@ -175,9 +175,14 @@ for (const cmd of COMMANDS) {
   }
 }
 
-/** Resolves a canonical code or alias (case-insensitive). */
+/** ASCII-only upper-casing (Rust `to_ascii_uppercase` parity; no Unicode case folding). */
+export function asciiUpper(text: string): string {
+  return text.replace(/[a-z]/g, (c) => c.toUpperCase());
+}
+
+/** Resolves a canonical code or alias (ASCII case-insensitive). */
 export function resolveCommand(codeOrAlias: string): CommandSpec | undefined {
-  return BY_NAME.get(codeOrAlias.toUpperCase());
+  return BY_NAME.get(asciiUpper(codeOrAlias));
 }
 
 export function commandsInDomain(domainIndex: number): readonly CommandSpec[] {
@@ -185,6 +190,6 @@ export function commandsInDomain(domainIndex: number): readonly CommandSpec[] {
 }
 
 export function toAssetClass(token: string): AssetClass | undefined {
-  const up = token.toUpperCase();
+  const up = asciiUpper(token);
   return (ASSET_CLASSES as readonly string[]).includes(up) ? (up as AssetClass) : undefined;
 }

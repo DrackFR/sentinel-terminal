@@ -18,7 +18,10 @@ function sourceFiles(): { rel: string; text: string }[] {
     .map((rel) => ({ rel, text: fs.readFileSync(new URL(rel, srcDir), "utf-8") }));
 }
 
-const prod = () => sourceFiles().filter((f) => !f.rel.startsWith("__tests__/"));
+// Files owned by this Spec. src/ipc/** (SPEC-0006) and src/widgets/** (SPEC-0008) may
+// legitimately exist later and are policed by their own specs, so they are excluded here.
+const foreign = (rel: string): boolean => /^(ipc|widgets)\//.test(rel);
+const prod = () => sourceFiles().filter((f) => !f.rel.startsWith("__tests__/") && !foreign(f.rel));
 
 describe("design tokens", () => {
   const tokens = fs.readFileSync(new URL("styles/tokens.css", srcDir), "utf-8");
@@ -57,9 +60,18 @@ describe("hygiene (src/**)", () => {
     expect(bad.map((f) => f.rel)).toEqual([]);
   });
 
-  it("no <table> data grids and no reserved-path files", () => {
+  it("no <table> data grids", () => {
     expect(prod().filter((f) => /<table|createElement\(["']table["']\)/.test(f.text)).map((f) => f.rel)).toEqual([]);
-    expect(sourceFiles().filter((f) => /^(ipc|widgets)\//.test(f.rel))).toEqual([]);
+  });
+
+  it("shell, command-bar, registry and main reach ipc/widgets only through bootstrap globs", () => {
+    const importsForeign = /(?:from\s+|import\s*\(\s*|import\s+)["'][^"']*\/(?:ipc|widgets)(?:\/[^"']*)?["']/;
+    const bad = prod().filter((f) => f.rel !== "registry/bootstrap.ts" && importsForeign.test(f.text));
+    expect(bad.map((f) => f.rel)).toEqual([]);
+    const bootstrap = prod().find((f) => f.rel === "registry/bootstrap.ts")?.text ?? "";
+    expect(bootstrap).toContain("import.meta.glob(\"../ipc/index.ts\", { eager: true })");
+    expect(bootstrap).toContain("import.meta.glob(\"../widgets/index.ts\", { eager: true })");
+    expect(bootstrap).not.toMatch(/^import .*["']\.\.\/(ipc|widgets)/m);
   });
 
   it("no external CDN references and no shadows or gradients in styles", () => {

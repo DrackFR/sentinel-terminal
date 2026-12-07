@@ -1,7 +1,7 @@
 // Tiling layout model: grid-based panels, 16:9 / 32:9 presets, undo stack and
 // ticker-group sync. Pure state (no DOM) so it is trivially testable and cheap
 // to reflow.
-import type { FreshnessMeta } from "./FreshnessBadge";
+import { type FreshnessMeta, normalizeFreshness } from "./FreshnessBadge";
 
 export type TickerGroup = "A" | "B" | "C" | "None";
 export const TICKER_GROUPS: readonly TickerGroup[] = ["A", "B", "C", "None"];
@@ -33,6 +33,8 @@ export type Direction = "left" | "right" | "up" | "down";
 export interface PanelState {
   id: string;
   commandCode: string;
+  /** Command exactly as typed (alias preserved), e.g. GIP5 for canonical GIP. */
+  invokedCode: string;
   title: string;
   symbol?: string;
   figi?: string;
@@ -46,6 +48,8 @@ export interface PanelState {
 
 export interface PanelSpec {
   commandCode: string;
+  /** Defaults to `commandCode` when omitted. */
+  invokedCode?: string;
   title: string;
   symbol?: string;
   figi?: string;
@@ -59,6 +63,8 @@ export interface PanelSpec {
 interface Snapshot {
   presetId: PresetId;
   panels: PanelState[];
+  parked: PanelState[];
+  saved: [PresetId, [string, Rect][]][];
   focusedId: string | undefined;
   groupSymbols: [TickerGroup, { symbol: string; figi: string }][];
 }
@@ -105,6 +111,10 @@ type Listener = () => void;
 export class LayoutManager {
   private presetId: PresetId;
   private panelList: PanelState[] = [];
+  /** Panels not visible in the current preset (kept so preset round-trips never lose panels). */
+  private parked: PanelState[] = [];
+  /** Per-preset saved rectangles, keyed by panel id. */
+  private saved = new Map<PresetId, Map<string, Rect>>();
   private focusedId: string | undefined;
   private groupSymbols = new Map<TickerGroup, { symbol: string; figi: string }>();
   private undoStack: Snapshot[] = [];
@@ -158,6 +168,8 @@ export class LayoutManager {
     return {
       presetId: this.presetId,
       panels: this.panelList.map(clonePanel),
+      parked: this.parked.map(clonePanel),
+      saved: [...this.saved.entries()].map(([id, m]) => [id, [...m.entries()].map(([k, r]): [string, Rect] => [k, { ...r }])]),
       focusedId: this.focusedId,
       groupSymbols: [...this.groupSymbols.entries()].map(([g, v]) => [g, { ...v }]),
     };
@@ -178,6 +190,8 @@ export class LayoutManager {
     }
     this.presetId = snap.presetId;
     this.panelList = snap.panels;
+    this.parked = snap.parked;
+    this.saved = new Map(snap.saved.map(([id, entries]) => [id, new Map(entries)]));
     this.focusedId = snap.focusedId;
     this.groupSymbols = new Map(snap.groupSymbols);
     this.notify();
@@ -197,10 +211,11 @@ export class LayoutManager {
     const panel: PanelState = {
       id: `panel-${this.seq}`,
       commandCode: spec.commandCode,
+      invokedCode: spec.invokedCode ?? spec.commandCode,
       title: spec.title,
       group,
       rect: { x: 0, y: 0, w: 1, h: 1 },
-      freshness: { ...spec.freshness },
+      freshness: normalizeFreshness(spec.freshness),
     };
     const symbol = shared?.symbol ?? spec.symbol;
     const figi = shared?.figi ?? spec.figi;
@@ -273,20 +288,38 @@ export class LayoutManager {
     return next.id;
   }
 
+  /**
+   * Switches preset. Each preset remembers its own layout: panels that do not fit
+   * are parked (not dropped) and come back, with their saved rectangles, when
+   * the user returns to a preset that can show them.
+   */
   setPreset(id: PresetId): boolean {
     if (id === this.presetId) {
       return true;
     }
     this.pushUndo();
+    this.saved.set(this.presetId, new Map(this.panelList.map((p) => [p.id, { ...p.rect }])));
+    const seqOf = (p: PanelState): number => Number(p.id.slice(p.id.lastIndexOf("-") + 1));
+    const everyone = [...this.panelList, ...this.parked].sort((a, b) => seqOf(a) - seqOf(b));
     this.presetId = id;
-    // Drop overflow panels beyond the preset capacity (they remain recoverable via undo).
-    if (this.panelList.length > this.preset.maxPanels) {
-      this.panelList = this.panelList.slice(0, this.preset.maxPanels);
-      if (this.getPanel(this.focusedId) === undefined) {
-        this.focusedId = this.panelList[0]?.id;
+    const mine = this.saved.get(id);
+    const placed = everyone.filter((p) => mine?.has(p.id) === true);
+    const unplaced = everyone.filter((p) => mine?.has(p.id) !== true);
+    const visible = [...placed, ...unplaced].slice(0, this.preset.maxPanels);
+    visible.sort((a, b) => seqOf(a) - seqOf(b));
+    const visibleIds = new Set(visible.map((p) => p.id));
+    this.panelList = visible;
+    this.parked = everyone.filter((p) => !visibleIds.has(p.id));
+    if (visible.every((p) => mine?.has(p.id) === true)) {
+      for (const p of visible) {
+        p.rect = { ...(mine?.get(p.id) as Rect) };
       }
+    } else {
+      this.retile();
     }
-    this.retile();
+    if (this.getPanel(this.focusedId) === undefined) {
+      this.focusedId = this.panelList[0]?.id;
+    }
     this.notify();
     return true;
   }
@@ -435,7 +468,7 @@ export class LayoutManager {
     if (group === "None") {
       return;
     }
-    for (const p of this.panelList) {
+    for (const p of [...this.panelList, ...this.parked]) {
       if (p.group === group) {
         p.symbol = symbol;
         p.figi = figi;
@@ -457,7 +490,9 @@ export class LayoutManager {
         panel.symbol = shared.symbol;
         panel.figi = shared.figi;
       } else if (panel.symbol !== undefined && panel.figi !== undefined) {
+        // Seeding the group: existing (blank) members adopt the first symbol and FIGI.
         this.groupSymbols.set(group, { symbol: panel.symbol, figi: panel.figi });
+        this.propagate(group, panel.symbol, panel.figi);
       }
     }
     this.notify();
@@ -484,7 +519,7 @@ export class LayoutManager {
   setFreshness(id: string, meta: FreshnessMeta): void {
     const panel = this.getPanel(id);
     if (panel !== undefined) {
-      panel.freshness = { ...meta };
+      panel.freshness = normalizeFreshness(meta);
       this.notify();
     }
   }

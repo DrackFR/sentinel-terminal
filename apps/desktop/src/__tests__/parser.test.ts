@@ -38,7 +38,7 @@ describe("grammar: <SYMBOL> [EXCHANGE] [ASSET_CLASS] <COMMAND> [MODIFIER]", () =
 
   it("parses global commands, aliases and modifiers", () => {
     for (const code of ["MOST", "WEI", "TOP", "MECO", "POLY", "KALSHI", "HELP", "ENT"]) {
-      expect(ok(code)).toEqual({ kind: "global", command: expect.objectContaining({ code }) });
+      expect(ok(code)).toEqual({ kind: "global", invokedCode: code, command: expect.objectContaining({ code }) });
       expect(ok(code.toLowerCase())).toMatchObject({ kind: "global" });
     }
     expect(ok("ECO")).toMatchObject({ command: { code: "MECO" } });
@@ -53,6 +53,36 @@ describe("grammar: <SYMBOL> [EXCHANGE] [ASSET_CLASS] <COMMAND> [MODIFIER]", () =
   it("parses ? and / AI copilot prefixes", () => {
     expect(ok("?why did NVDA gap up")).toEqual({ kind: "copilot", prefix: "?", query: "why did NVDA gap up" });
     expect(ok("/summarize PETR4")).toEqual({ kind: "copilot", prefix: "/", query: "summarize PETR4" });
+  });
+
+  it("preserves the typed alias in invokedCode while command stays canonical", () => {
+    expect(ok("AAPL GIP5")).toMatchObject({ command: { code: "GIP" }, invokedCode: "GIP5" });
+    expect(ok("AAPL GIP")).toMatchObject({ command: { code: "GIP" }, invokedCode: "GIP" });
+    expect(ok("AAPL DIV")).toMatchObject({ command: { code: "DVD" }, invokedCode: "DIV" });
+    expect(ok("aapl dvd")).toMatchObject({ command: { code: "DVD" }, invokedCode: "DVD" });
+    expect(ok("eco")).toMatchObject({ command: { code: "MECO" }, invokedCode: "ECO" });
+  });
+
+  it("matches the Rust parser: 512-byte UTF-8 cap, ASCII tokenization, ASCII upper-casing", () => {
+    // 200 x 3-byte chars = 600 bytes but only 200 UTF-16 units: the byte cap must apply.
+    const r = parseCommandInput(`?${"\u20ac".repeat(200)}`);
+    expect(r).toMatchObject({ ok: false, code: "too_long" });
+    expect(parseCommandInput(`?${"\u20ac".repeat(100)}`).ok).toBe(true); // 301 bytes
+    expect(parseCommandInput(`?${"a".repeat(MAX_INPUT_LEN - 1)}`).ok).toBe(true);
+    expect(parseCommandInput(`?${"a".repeat(MAX_INPUT_LEN)}`)).toMatchObject({ ok: false, code: "too_long" });
+    // NBSP is not an ASCII separator: one invalid token, not two.
+    expect(parseCommandInput("AAPL\u00a0DES")).toMatchObject({ ok: false, code: "invalid_symbol" });
+    // Unicode case folding must not turn a long s into S.
+    expect(parseCommandInput("AAPL DE\u017f")).toMatchObject({ ok: false });
+    // Modifiers are ASCII-upper-cased only (sharp s stays).
+    expect(ok("AAPL G stra\u00dfe")).toMatchObject({ modifier: "STRA\u00dfE" });
+    expect(ok(".vol \u00e9x")).toMatchObject({ args: ["\u00e9x"] });
+  });
+
+  it("returns content-free error codes", () => {
+    expect(parseCommandInput("AAPL tok_sk-AAAAAAAAAAAA DES")).toMatchObject({ ok: false, code: "unrecognized_token" });
+    expect(parseCommandInput("DES")).toMatchObject({ ok: false, code: "requires_symbol" });
+    expect(parseCommandInput("")).toMatchObject({ ok: false, code: "empty" });
   });
 
   it("rejects malformed input (same cases as the Rust parser)", () => {

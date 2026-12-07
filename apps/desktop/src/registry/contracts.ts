@@ -1,14 +1,11 @@
-// Frozen Wave 3 / Wave 4 extension contracts (SPEC-0005 section 4.5).
+// Frozen Wave 3 / Wave 4 extension contracts (SPEC-0005 section 4.5 + Amendment A2).
 // Do not change shapes here without an approved Spec amendment.
 import type { FreshnessMeta } from "../shell/FreshnessBadge";
 
-/** Request for a binary Arrow IPC batch (payloads above 1,000 rows never use JSON). */
-export interface ArrowQueryRequest {
-  topic: string;
-  asOfDate?: string;
-  knownAt?: string;
-  limit?: number;
-}
+export type PriceAdjustmentMode = 'Raw' | 'SplitAdjusted' | 'TotalReturn';
+export interface OhlcvArrowQuery { readonly kind: 'ohlcv'; readonly figi: string; readonly startNs: bigint; readonly endNs: bigint; readonly mode: PriceAdjustmentMode; readonly asOfUtc: string; }
+export interface MacroPitArrowQuery { readonly kind: 'macro_pit'; readonly seriesId: string; readonly asOfUtc: string; readonly includePreliminary: boolean; }
+export type ArrowQueryRequest = OhlcvArrowQuery | MacroPitArrowQuery;
 
 export interface DataHubClient {
   subscribeTopic(topic: string, onArrowBatch: (buffer: ArrayBuffer, meta: FreshnessMeta) => void): Promise<() => Promise<void>>;
@@ -18,7 +15,8 @@ export interface DataHubClient {
 
 export interface WidgetMountContext {
   panelId: string;
-  commandCode: string;
+  commandCode: string; // canonical code (e.g. GIP)
+  invokedCode: string; // code exactly as typed, alias preserved (e.g. GIP5)
   canonicalFigi?: string;
   symbolDisplay?: string;
   modifier?: string;

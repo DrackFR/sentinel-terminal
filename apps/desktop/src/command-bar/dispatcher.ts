@@ -1,6 +1,6 @@
 // Mock dispatcher (Wave 2): turns a parsed command into a placeholder panel
 // spec showing the parsed context, canonical FIGI placeholder and freshness badge.
-import { mockFreshness } from "../registry/mock-datahub";
+import { pendingFreshness } from "../shell/FreshnessBadge";
 import type { PanelSpec } from "../shell/layout";
 import { getLogger } from "../telemetry/logger";
 import { parseCommandInput, type ParsedCommand } from "./parser";
@@ -18,10 +18,11 @@ export function planFromParsed(parsed: ParsedCommand): PanelSpec {
       const known = lookupSymbol(parsed.symbol);
       const spec: PanelSpec = {
         commandCode: parsed.command.code,
-        title: `${parsed.symbol} ${parsed.command.code}`,
+        invokedCode: parsed.invokedCode,
+        title: `${parsed.symbol} ${parsed.invokedCode}`,
         symbol: parsed.symbol,
         figi: known?.figi ?? mockFigi(parsed.symbol),
-        freshness: mockFreshness("A"),
+        freshness: pendingFreshness(),
       };
       const exchange = parsed.exchange ?? known?.exchange;
       const assetClass = parsed.assetClass ?? known?.assetClass;
@@ -33,8 +34,9 @@ export function planFromParsed(parsed: ParsedCommand): PanelSpec {
     case "global": {
       const spec: PanelSpec = {
         commandCode: parsed.command.code,
-        title: parsed.command.code,
-        freshness: mockFreshness("L"),
+        invokedCode: parsed.invokedCode,
+        title: parsed.invokedCode,
+        freshness: pendingFreshness(),
       };
       if (parsed.modifier !== undefined) spec.modifier = parsed.modifier;
       return spec;
@@ -42,16 +44,18 @@ export function planFromParsed(parsed: ParsedCommand): PanelSpec {
     case "dot":
       return {
         commandCode: `.${parsed.name}`,
+        invokedCode: `.${parsed.name}`,
         title: `.${parsed.name}`,
         ...(parsed.args.length > 0 ? { modifier: parsed.args.join(" ") } : {}),
-        freshness: mockFreshness("*"),
+        freshness: pendingFreshness(),
       };
     case "copilot":
       return {
         commandCode: "NASK",
+        invokedCode: "NASK",
         title: `NASK ${parsed.prefix}`,
         modifier: parsed.query,
-        freshness: mockFreshness("L"),
+        freshness: pendingFreshness(),
       };
   }
 }
@@ -59,7 +63,8 @@ export function planFromParsed(parsed: ParsedCommand): PanelSpec {
 export function planCommand(input: string): DispatchPlan {
   const result = parseCommandInput(input);
   if (!result.ok) {
-    log.debug("parse rejected", { error: result.error });
+    // Parser messages echo user input (S5): log only the stable error kind.
+    log.debug("parse rejected", { code: result.code });
     return { ok: false, error: result.error };
   }
   return { ok: true, spec: planFromParsed(result.value), parsed: result.value };

@@ -3,14 +3,15 @@
 import type { FreshnessMeta } from "../shell/FreshnessBadge";
 import type { ArrowQueryRequest, DataHubClient } from "./contracts";
 
-export function mockFreshness(code: FreshnessMeta["code"] = "A"): FreshnessMeta {
-  return { code, sourceProvider: "mock", updatedAtUtc: new Date(0).toISOString() };
+/** Authoritative mock freshness: stamped with the current time so it is plausible. */
+export function mockFreshness(code: FreshnessMeta["code"] = "A", nowMs: number = Date.now()): FreshnessMeta {
+  return { code, sourceProvider: "mock", updatedAtUtc: new Date(nowMs).toISOString() };
 }
 
 export function createMockDataHubClient(): DataHubClient {
   return {
     subscribeTopic(_topic, onArrowBatch) {
-      // Single synchronous-ish tick so placeholder panels show a live badge.
+      // One microtask later a (mock) batch arrives and carries the authoritative freshness.
       queueMicrotask(() => onArrowBatch(new ArrayBuffer(0), mockFreshness("A")));
       return Promise.resolve(() => Promise.resolve());
     },

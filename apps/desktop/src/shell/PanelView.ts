@@ -103,12 +103,12 @@ export class PanelView {
       this.groupBtn.dataset["group"] = state.group;
       this.groupBtn.setAttribute("aria-label", `Ticker group ${state.group}`);
     }
-    const fKey = `${state.freshness.code}|${state.freshness.sourceProvider}|${state.freshness.updatedAtUtc}`;
+    const fKey = `${state.freshness.code}|${state.freshness.sourceProvider}|${state.freshness.updatedAtUtc}|${state.freshness.entitlementNote ?? ""}`;
     if (fKey !== this.lastFreshness) {
       this.lastFreshness = fKey;
       updateFreshnessBadge(this.badge, state.freshness);
     }
-    const key = `${state.commandCode}|${state.figi ?? ""}|${state.symbol ?? ""}|${state.modifier ?? ""}|${state.group}`;
+    const key = `${state.commandCode}|${state.invokedCode}|${state.figi ?? ""}|${state.symbol ?? ""}|${state.modifier ?? ""}|${state.group}`;
     if (key !== this.mountKey) {
       this.mountKey = key;
       this.remount(state);
@@ -122,6 +122,7 @@ export class PanelView {
     const ctx: WidgetMountContext = {
       panelId: state.id,
       commandCode: state.commandCode,
+      invokedCode: state.invokedCode,
       tickerGroup: state.group,
       dataHub: this.registry.dataHub,
       onFreshnessChange: (meta: FreshnessMeta) => this.layout.setFreshness(state.id, meta),
@@ -130,7 +131,7 @@ export class PanelView {
     if (state.figi !== undefined) ctx.canonicalFigi = state.figi;
     if (state.symbol !== undefined) ctx.symbolDisplay = state.symbol;
     if (state.modifier !== undefined) ctx.modifier = state.modifier;
-    const widget = this.registry.findWidget(state.commandCode);
+    const widget = this.registry.findWidget(state.invokedCode, state.commandCode);
     this.mounted = widget !== undefined ? widget.mount(this.body, ctx) : mountPlaceholder(this.body, state, ctx);
   }
 
@@ -150,6 +151,7 @@ function mountPlaceholder(container: HTMLElement, state: PanelState, ctx: Widget
   dl.className = "placeholder mono";
   const rows: [string, string][] = [
     ["Command", state.commandCode],
+    ["Invoked", state.invokedCode],
     ["Symbol", state.symbol ?? "-"],
     ["FIGI", state.figi ?? "n/a"],
     ["Exchange", state.exchange ?? "-"],
@@ -171,9 +173,11 @@ function mountPlaceholder(container: HTMLElement, state: PanelState, ctx: Widget
 
   let unsub: (() => Promise<void>) | undefined;
   let disposed = false;
-  if (state.figi !== undefined) {
+  {
+    // Authoritative freshness arrives with the first batch; until then the badge stays STALE.
+    const topic = state.figi !== undefined ? `market:quote:${state.figi}` : `macro:pit:${state.commandCode.replace(/[^A-Za-z0-9_]/g, "_")}`;
     void ctx.dataHub
-      .subscribeTopic(`market:quote:${state.figi}`, (_buf, meta) => ctx.onFreshnessChange(meta))
+      .subscribeTopic(topic, (_buf, meta) => ctx.onFreshnessChange(meta))
       .then((u) => {
         if (disposed) {
           void u();

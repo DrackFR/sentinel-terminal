@@ -54,7 +54,7 @@ describe("fuzzy ranking", () => {
 
 describe("contextual asset-class discovery", () => {
   it("analyzes `AAPL EQ` as symbol + class with empty command query", () => {
-    expect(analyzeInput("AAPL EQ")).toEqual({ symbol: "AAPL", assetClass: "EQ", commandQuery: "", firstToken: false });
+    expect(analyzeInput("AAPL EQ")).toEqual({ symbol: "AAPL", assetClass: "EQ", commandQuery: "", firstToken: false, segment: "command" });
     expect(analyzeInput("AAPL EQ ")).toMatchObject({ assetClass: "EQ", commandQuery: "" });
   });
 
@@ -88,5 +88,30 @@ describe("contextual asset-class discovery", () => {
 
   it("global-only commands are hidden once a symbol context exists", () => {
     expect(codes("AAPL mo")).not.toContain("MOST");
+  });
+});
+
+describe("grammar segment tracking (no catalog completion outside the command segment)", () => {
+  it("modifier segment yields no suggestions after the command", () => {
+    expect(analyzeInput("AAPL EQ G ").segment).toBe("modifier");
+    expect(suggest("AAPL EQ G ")).toEqual([]);
+    expect(suggest("AAPL EQ G 5")).toEqual([]);
+    expect(suggest("AAPL GIP5 ")).toEqual([]);
+    expect(suggest("MOST ")).toEqual([]);
+    expect(suggest("BTC PERP HYPE ")).toEqual([]);
+  });
+
+  it("still completes the command segment, including class context", () => {
+    expect(analyzeInput("AAPL EQ ").segment).toBe("command");
+    expect(suggest("AAPL EQ ").length).toBeGreaterThan(0);
+    expect(suggest("BTC PERP ").length).toBeGreaterThan(0);
+    expect(suggest("AAPL B3 d").length).toBeGreaterThan(0);
+  });
+
+  it("copilot and dot-command text is free-form", () => {
+    for (const text of ["?why ", "?why did NVDA ", "/summarize ", ".VOLARB ", ".VOLARB PETR4 ", "?fomc", ".des"]) {
+      expect(analyzeInput(text).segment, text).toBe("freeform");
+      expect(suggest(text), text).toEqual([]);
+    }
   });
 });

@@ -1,7 +1,8 @@
 // Command-bar grammar: <SYMBOL> [EXCHANGE] [ASSET_CLASS] <COMMAND> [MODIFIER],
 // `.CMD` (BQuant), `?` / `/` (AI Copilot). Port of parse_command_input in
-// crates/sentinel-core/src/commands.rs so both sides accept the same inputs.
-import { type AssetClass, type CommandSpec, resolveCommand, toAssetClass } from "./catalog";
+// crates/sentinel-core/src/commands.rs so both sides accept the same inputs
+// (512-byte UTF-8 cap, ASCII tokenization, ASCII upper-casing).
+import { type AssetClass, type CommandSpec, asciiUpper, resolveCommand, toAssetClass } from "./catalog";
 
 export const MAX_INPUT_LEN = 512;
 const MAX_TOKENS = 8;
@@ -13,15 +14,36 @@ export type ParsedCommand =
       exchange?: string;
       assetClass?: AssetClass;
       command: CommandSpec;
+      /** Command token exactly as typed (ASCII upper-cased), alias preserved (e.g. GIP5). */
+      invokedCode: string;
       modifier?: string;
     }
-  | { kind: "global"; command: CommandSpec; modifier?: string }
+  | { kind: "global"; command: CommandSpec; invokedCode: string; modifier?: string }
   | { kind: "dot"; name: string; args: string[] }
   | { kind: "copilot"; prefix: "?" | "/"; query: string };
 
-export type ParseResult = { ok: true; value: ParsedCommand } | { ok: false; error: string };
+/** Stable, content-free error kinds (safe to log; the message may echo user text). */
+export type ParseErrorCode =
+  | "empty"
+  | "too_long"
+  | "too_many_tokens"
+  | "invalid_symbol"
+  | "requires_symbol"
+  | "no_symbol_allowed"
+  | "asset_class_mismatch"
+  | "too_many_modifiers"
+  | "unrecognized_token"
+  | "missing_command"
+  | "empty_copilot"
+  | "invalid_dot";
 
-const fail = (error: string): ParseResult => ({ ok: false, error });
+export type ParseResult = { ok: true; value: ParsedCommand } | { ok: false; error: string; code: ParseErrorCode };
+
+const fail = (code: ParseErrorCode, error: string): ParseResult => ({ ok: false, error, code });
+
+const ASCII_WS = /[ \t\n\f\r]+/;
+const utf8Length = (text: string): number => new TextEncoder().encode(text).length;
+const asciiTokens = (text: string): string[] => text.split(ASCII_WS).filter((t) => t !== "");
 
 function validSymbol(tok: string): boolean {
   return tok.length <= 24 && /^[A-Za-z0-9^][A-Za-z0-9._\-^=&]*$/.test(tok);
@@ -38,35 +60,35 @@ function modifierAfter(tokens: readonly string[], idx: number): string | undefin
     return undefined;
   }
   if (rest.length === 1) {
-    return (rest[0] as string).toUpperCase();
+    return asciiUpper(rest[0] as string);
   }
   return null;
 }
 
 function copilot(prefix: "?" | "/", rest: string): ParseResult {
   const query = rest.trim();
-  return query === "" ? fail("empty copilot query") : { ok: true, value: { kind: "copilot", prefix, query } };
+  return query === "" ? fail("empty_copilot", "empty copilot query") : { ok: true, value: { kind: "copilot", prefix, query } };
 }
 
 function dotCommand(rest: string): ParseResult {
   if (/^\s/.test(rest)) {
-    return fail("dot-command name must follow `.` directly");
+    return fail("invalid_dot", "dot-command name must follow `.` directly");
   }
-  const parts = rest.split(/\s+/).filter((p) => p !== "");
+  const parts = asciiTokens(rest);
   const name = parts[0] ?? "";
   if (name === "" || name.length > 48 || !/^[A-Za-z0-9_]+$/.test(name)) {
-    return fail(`invalid dot-command name \`${name}\``);
+    return fail("invalid_dot", `invalid dot-command name \`${name}\``);
   }
-  return { ok: true, value: { kind: "dot", name: name.toUpperCase(), args: parts.slice(1) } };
+  return { ok: true, value: { kind: "dot", name: asciiUpper(name), args: parts.slice(1) } };
 }
 
 export function parseCommandInput(raw: string): ParseResult {
   const input = raw.trim();
   if (input === "") {
-    return fail("empty input");
+    return fail("empty", "empty input");
   }
-  if (input.length > MAX_INPUT_LEN) {
-    return fail(`input longer than ${MAX_INPUT_LEN} bytes`);
+  if (utf8Length(input) > MAX_INPUT_LEN) {
+    return fail("too_long", `input longer than ${MAX_INPUT_LEN} bytes`);
   }
   const lead = input.charAt(0);
   if (lead === "?" || lead === "/") {
@@ -76,9 +98,9 @@ export function parseCommandInput(raw: string): ParseResult {
     return dotCommand(input.slice(1));
   }
 
-  const tokens = input.split(/\s+/);
+  const tokens = asciiTokens(input);
   if (tokens.length > MAX_TOKENS) {
-    return fail(`more than ${MAX_TOKENS} tokens`);
+    return fail("too_many_tokens", `more than ${MAX_TOKENS} tokens`);
   }
   const first = tokens[0] as string;
   const n = tokens.length;
@@ -88,21 +110,21 @@ export function parseCommandInput(raw: string): ParseResult {
     if (firstCmd.scope === "global" || firstCmd.scope === "either") {
       const modifier = modifierAfter(tokens, 0);
       if (modifier === null) {
-        return fail("at most one modifier is allowed after the command");
+        return fail("too_many_modifiers", "at most one modifier is allowed after the command");
       }
-      const value: Extract<ParsedCommand, { kind: "global" }> = { kind: "global", command: firstCmd };
+      const value: Extract<ParsedCommand, { kind: "global" }> = { kind: "global", command: firstCmd, invokedCode: asciiUpper(first) };
       if (modifier !== undefined) {
         value.modifier = modifier;
       }
       return { ok: true, value };
     }
     if (n === 1) {
-      return fail(`command ${firstCmd.code} requires a symbol: \`<SYMBOL> ${firstCmd.code}\``);
+      return fail("requires_symbol", `command ${firstCmd.code} requires a symbol: \`<SYMBOL> ${firstCmd.code}\``);
     }
   }
 
   if (!validSymbol(first)) {
-    return fail(`invalid symbol \`${first}\``);
+    return fail("invalid_symbol", `invalid symbol \`${first}\``);
   }
   let exchange: string | undefined;
   let assetClass: AssetClass | undefined;
@@ -121,16 +143,21 @@ export function parseCommandInput(raw: string): ParseResult {
     const command = resolveCommand(tok);
     if (command !== undefined) {
       if (command.scope === "global") {
-        return fail(`command ${command.code} does not take a symbol`);
+        return fail("no_symbol_allowed", `command ${command.code} does not take a symbol`);
       }
       if (assetClass !== undefined && command.assetClasses.length > 0 && !command.assetClasses.includes(assetClass)) {
-        return fail(`command ${command.code} does not apply to asset class ${assetClass}`);
+        return fail("asset_class_mismatch", `command ${command.code} does not apply to asset class ${assetClass}`);
       }
       const modifier = modifierAfter(tokens, i);
       if (modifier === null) {
-        return fail("at most one modifier is allowed after the command");
+        return fail("too_many_modifiers", "at most one modifier is allowed after the command");
       }
-      const value: Extract<ParsedCommand, { kind: "security" }> = { kind: "security", symbol: first.toUpperCase(), command };
+      const value: Extract<ParsedCommand, { kind: "security" }> = {
+        kind: "security",
+        symbol: asciiUpper(first),
+        command,
+        invokedCode: asciiUpper(tok),
+      };
       if (exchange !== undefined) {
         value.exchange = exchange;
       }
@@ -143,11 +170,11 @@ export function parseCommandInput(raw: string): ParseResult {
       return { ok: true, value };
     }
     if (exchange === undefined && assetClass === undefined && validExchange(tok)) {
-      exchange = tok.toUpperCase();
+      exchange = asciiUpper(tok);
       i += 1;
       continue;
     }
-    return fail(`unrecognized token \`${tok}\``);
+    return fail("unrecognized_token", `unrecognized token \`${tok}\``);
   }
-  return fail(`missing command after \`${first}\``);
+  return fail("missing_command", `missing command after \`${first}\``);
 }

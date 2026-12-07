@@ -1,25 +1,29 @@
-// Build-time optional module discovery. Wave 3 (src/ipc/index.ts) and Wave 4
-// (src/widgets/index.ts) plug in with zero edits to shell/command-bar/registry/main:
+// Build-time optional module discovery (Amendment A2). Wave 3 (src/ipc/index.ts)
+// and Wave 4 (src/widgets/index.ts) plug in with zero edits to
+// shell / command-bar / registry / main:
 //   - src/ipc/index.ts     exports `createDataHubClient(): DataHubClient`
-//                          (or `dataHubClient`, or a default DataHubClient).
-//   - src/widgets/index.ts exports `widgetRegistrations: readonly WidgetRegistration[]`
-//                          (or `widgets`, or a default array).
-// When absent, the mock DataHubClient and placeholder panels are used.
+//   - src/widgets/index.ts exports `WIDGET_REGISTRATIONS: readonly WidgetRegistration[]`
+// When a module is absent, or present without its expected export, the mock
+// DataHubClient / placeholder panels are used (the latter case is reported
+// through telemetry).
 import { getLogger } from "../telemetry/logger";
 import type { DataHubClient, WidgetRegistration } from "./contracts";
 import { createMockDataHubClient } from "./mock-datahub";
 
-const ipcModules = import.meta.glob("../ipc/index.ts", { eager: true });
-const widgetModules = import.meta.glob("../widgets/index.ts", { eager: true });
+const ipcModules: Record<string, unknown> = import.meta.glob("../ipc/index.ts", { eager: true });
+const widgetModules: Record<string, unknown> = import.meta.glob("../widgets/index.ts", { eager: true });
 
 const log = getLogger("registry");
+
+/** Shape of a Vite `import.meta.glob(..., { eager: true })` result: path -> module namespace. */
+export type ModuleMap = Readonly<Record<string, unknown>>;
 
 export interface Registry {
   dataHub: DataHubClient;
   usingMockDataHub: boolean;
   widgets: readonly WidgetRegistration[];
-  /** Finds a registered widget by canonical code or alias (case-insensitive). */
-  findWidget(code: string): WidgetRegistration | undefined;
+  /** Finds a registered widget trying each code in order (e.g. invokedCode, then commandCode). */
+  findWidget(...codes: string[]): WidgetRegistration | undefined;
 }
 
 type Obj = Record<string, unknown>;
@@ -29,53 +33,63 @@ function isObj(v: unknown): v is Obj {
 }
 
 function isDataHub(v: unknown): v is DataHubClient {
-  return isObj(v) && typeof v["subscribeTopic"] === "function" && typeof v["queryArrowBatch"] === "function" && typeof v["executeControlCommand"] === "function";
+  return (
+    isObj(v) &&
+    typeof v["subscribeTopic"] === "function" &&
+    typeof v["queryArrowBatch"] === "function" &&
+    typeof v["executeControlCommand"] === "function"
+  );
 }
 
 function isRegistration(v: unknown): v is WidgetRegistration {
-  return isObj(v) && Array.isArray(v["codes"]) && typeof v["mount"] === "function";
+  return (
+    isObj(v) &&
+    Array.isArray(v["codes"]) &&
+    (v["codes"] as unknown[]).every((c) => typeof c === "string") &&
+    typeof v["mount"] === "function"
+  );
 }
 
-export function pickDataHub(modules: Readonly<Record<string, unknown>>): DataHubClient | undefined {
-  for (const mod of Object.values(modules)) {
-    if (!isObj(mod)) {
+export function pickDataHub(modules: ModuleMap): DataHubClient | undefined {
+  for (const [path, mod] of Object.entries(modules)) {
+    const factory = isObj(mod) ? mod["createDataHubClient"] : undefined;
+    if (typeof factory !== "function") {
+      log.warn("ipc module present but createDataHubClient export is missing; using mock DataHubClient", { module: path });
       continue;
     }
-    const factory = mod["createDataHubClient"];
-    if (typeof factory === "function") {
+    try {
       const made: unknown = (factory as () => unknown)();
       if (isDataHub(made)) {
         return made;
       }
-    }
-    for (const candidate of [mod["dataHubClient"], mod["default"]]) {
-      if (isDataHub(candidate)) {
-        return candidate;
-      }
+      log.warn("createDataHubClient returned an invalid DataHubClient; using mock", { module: path });
+    } catch {
+      log.warn("createDataHubClient threw; using mock DataHubClient", { module: path });
     }
   }
   return undefined;
 }
 
-export function pickWidgets(modules: Readonly<Record<string, unknown>>): WidgetRegistration[] {
+export function pickWidgets(modules: ModuleMap): WidgetRegistration[] {
   const out: WidgetRegistration[] = [];
-  for (const mod of Object.values(modules)) {
-    if (!isObj(mod)) {
+  for (const [path, mod] of Object.entries(modules)) {
+    const list = isObj(mod) ? mod["WIDGET_REGISTRATIONS"] : undefined;
+    if (!Array.isArray(list)) {
+      log.warn("widgets module present but WIDGET_REGISTRATIONS export is missing; using placeholders", { module: path });
       continue;
     }
-    for (const candidate of [mod["widgetRegistrations"], mod["widgets"], mod["default"]]) {
-      if (Array.isArray(candidate)) {
-        out.push(...candidate.filter(isRegistration));
+    for (const item of list as unknown[]) {
+      if (isRegistration(item)) {
+        out.push(item);
+      } else {
+        log.warn("ignoring invalid widget registration", { module: path });
       }
     }
   }
   return out;
 }
 
-export function buildRegistry(
-  ipc: Readonly<Record<string, unknown>> = ipcModules,
-  widgetMods: Readonly<Record<string, unknown>> = widgetModules,
-): Registry {
+export function buildRegistry(ipc: ModuleMap = ipcModules, widgetMods: ModuleMap = widgetModules): Registry {
   const real = pickDataHub(ipc);
   const widgets = pickWidgets(widgetMods);
   const byCode = new Map<string, WidgetRegistration>();
@@ -89,7 +103,15 @@ export function buildRegistry(
     dataHub: real ?? createMockDataHubClient(),
     usingMockDataHub: real === undefined,
     widgets,
-    findWidget: (code) => byCode.get(code.toUpperCase()),
+    findWidget(...codes) {
+      for (const code of codes) {
+        const hit = byCode.get(code.toUpperCase());
+        if (hit !== undefined) {
+          return hit;
+        }
+      }
+      return undefined;
+    },
   };
 }
 
