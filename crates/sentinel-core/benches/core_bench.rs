@@ -11,8 +11,10 @@
 
 use std::hint::black_box;
 
-use chrono::{DateTime, Duration, NaiveDate, TimeZone, Utc};
 use criterion::{criterion_group, criterion_main, Criterion};
+use jiff::civil::{date, Date};
+use jiff::tz::TimeZone;
+use jiff::{Span, Timestamp};
 use sentinel_core::{
     compute_adjusted_ohlcv, parse_command_input, select_pit_series, AnalyticalBatch,
     CorporateActionEvent, CorporateActionKind, CurrencyCode, Figi, MacroObservation,
@@ -21,13 +23,21 @@ use sentinel_core::{
 
 const NANOS_PER_MINUTE: i64 = 60_000_000_000;
 
-fn utc(y: i32, m: u32, d: u32) -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(y, m, d, 0, 0, 0).single().unwrap()
+fn utc(y: i16, m: i8, d: i8) -> Timestamp {
+    TimeZone::UTC.to_timestamp(date(y, m, d).at(0, 0, 0, 0)).unwrap()
+}
+
+fn plus_days(ts: Timestamp, days: i64) -> Timestamp {
+    Timestamp::from_second(ts.as_second() + days * 86_400).unwrap()
+}
+
+fn plus_days_date(d: Date, days: i64) -> Date {
+    d.checked_add(Span::new().days(days)).unwrap()
 }
 
 /// 100k one-minute bars starting 2020-01-01T00:00Z (~69 days).
 fn bars(n: usize) -> Vec<RawOhlcvBar> {
-    let start = utc(2020, 1, 1).timestamp() * 1_000_000_000;
+    let start = utc(2020, 1, 1).as_second() * 1_000_000_000;
     (0..n)
         .map(|i| {
             let p = 100.0 + (i % 997) as f64 * 0.01;
@@ -48,7 +58,7 @@ fn actions() -> Vec<CorporateActionEvent> {
     let figi = Figi::parse("BBG000B9XRY4").unwrap();
     let currency = CurrencyCode::parse("USD").unwrap();
     let provider = ProviderId::new("bench").unwrap();
-    let first_ex = NaiveDate::from_ymd_opt(2020, 1, 3).unwrap();
+    let first_ex = date(2020, 1, 3);
     (0..50)
         .map(|i| {
             let (kind, num, den, cash) = match i % 5 {
@@ -61,7 +71,7 @@ fn actions() -> Vec<CorporateActionEvent> {
             CorporateActionEvent {
                 figi: figi.clone(),
                 kind,
-                ex_date: first_ex + Duration::days(i64::from(i)),
+                ex_date: plus_days_date(first_ex, i64::from(i)),
                 record_date: None,
                 pay_date: None,
                 known_at: utc(2019, 12, 1),
@@ -79,7 +89,7 @@ fn actions() -> Vec<CorporateActionEvent> {
 fn observations() -> (Vec<MacroObservation>, PointInTimeQuery) {
     let series = SeriesId::new("FRED:CPIAUCSL").unwrap();
     let provider = ProviderId::new("fred").unwrap();
-    let base = NaiveDate::from_ymd_opt(1990, 1, 1).unwrap();
+    let base = date(1990, 1, 1);
     let release0 = utc(2000, 1, 1);
     let mut out = Vec::with_capacity(50_000);
     for v in 0..5_i64 {
@@ -87,8 +97,8 @@ fn observations() -> (Vec<MacroObservation>, PointInTimeQuery) {
         for d in 0..10_000_i64 {
             out.push(MacroObservation {
                 series_id: series.clone(),
-                observation_date: base + Duration::days(d),
-                known_at: release0 + Duration::days(v * 30 + d / 400),
+                observation_date: plus_days_date(base, d),
+                known_at: plus_days(release0, v * 30 + d / 400),
                 realtime_end: None,
                 vintage_id: vintage.clone(),
                 value: (d + v) as f64,
@@ -100,7 +110,7 @@ fn observations() -> (Vec<MacroObservation>, PointInTimeQuery) {
     }
     let query = PointInTimeQuery {
         series_id: series,
-        as_of_date: release0 + Duration::days(75),
+        as_of_date: plus_days(release0, 75),
         start_observation: None,
         end_observation: None,
         include_preliminary: true,

@@ -2957,8 +2957,8 @@ version = "0.1.0"
 dependencies = [
  "arrow-array",
  "arrow-schema",
- "chrono",
  "criterion",
+ "jiff 1.1.0",
  "sentinel-cmd-macro",
  "serde",
  "thiserror 2.0.21",

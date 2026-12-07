@@ -24,7 +24,8 @@ use std::fmt;
 use std::future::Future;
 use std::str::FromStr;
 
-use chrono::{DateTime, NaiveDate, Utc};
+use jiff::civil::Date;
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::bitemporal::MacroObservation;
@@ -182,9 +183,9 @@ impl ProviderManifest {
 pub struct ProviderRequest {
     pub topic: DataHubTopic,
     /// Mandatory knowledge cutoff (no silent look-ahead).
-    pub as_of_date: DateTime<Utc>,
-    pub start: Option<NaiveDate>,
-    pub end: Option<NaiveDate>,
+    pub as_of_date: Timestamp,
+    pub start: Option<Date>,
+    pub end: Option<Date>,
 }
 
 /// Canonical output of a provider's final transform step.
@@ -365,7 +366,7 @@ burst = 10
             topic: DataHubTopic::MacroPit(
                 crate::bitemporal::SeriesId::new("FRED:CPIAUCSL").unwrap(),
             ),
-            as_of_date: DateTime::<Utc>::UNIX_EPOCH,
+            as_of_date: Timestamp::UNIX_EPOCH,
             start: None,
             end: None,
         };

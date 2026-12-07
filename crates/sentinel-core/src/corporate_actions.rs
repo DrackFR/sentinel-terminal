@@ -10,7 +10,8 @@
 //! `1 - cash / previous_raw_close`. `Subscription` and `Spinoff` carry no price
 //! adjustment in this model (they need parent-value allocation data not in the event).
 
-use chrono::{DateTime, NaiveDate, Utc};
+use jiff::civil::Date;
+use jiff::Timestamp;
 
 use crate::entity::{CurrencyCode, Figi};
 use crate::error::CoreError;
@@ -47,13 +48,13 @@ pub struct CorporateActionEvent {
     /// Event family.
     pub kind: CorporateActionKind,
     /// First trading date on which the instrument trades without the entitlement.
-    pub ex_date: NaiveDate,
+    pub ex_date: Date,
     /// Record date, when known.
-    pub record_date: Option<NaiveDate>,
+    pub record_date: Option<Date>,
     /// Pay date, when known.
-    pub pay_date: Option<NaiveDate>,
+    pub pay_date: Option<Date>,
     /// Public announcement / ingestion timestamp (look-ahead guard).
-    pub known_at: DateTime<Utc>,
+    pub known_at: Timestamp,
     /// New-share numerator (e.g. `2.0` for 2:1).
     pub ratio_numerator: f64,
     /// New-share denominator (e.g. `1.0` for 2:1).
@@ -81,16 +82,31 @@ pub enum PriceAdjustmentMode {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AdjustmentFactor {
     /// Ex-date the factor takes effect on (bars before it are adjusted).
-    pub ex_date: NaiveDate,
+    pub ex_date: Date,
     /// Price multiplier from share-ratio events on this date (`1.0` if none).
     pub split_factor: f64,
     /// Price multiplier from share-ratio **and** cash events on this date.
     pub total_return_factor: f64,
 }
 
-fn epoch_day(date: NaiveDate) -> i64 {
-    date.signed_duration_since(DateTime::<Utc>::UNIX_EPOCH.date_naive())
-        .num_days()
+/// Whole days since 1970-01-01 of a civil date.
+///
+/// UTC convention (documented, frozen): an `ex_date` is a civil date interpreted in
+/// UTC, i.e. it covers `[ex_date 00:00:00Z, ex_date + 1 day)`; a bar belongs to the
+/// UTC day containing its `timestamp_ns`. Days-from-civil algorithm (H. Hinnant).
+pub(crate) fn epoch_day(date: Date) -> i64 {
+    let (y, m, d) = (
+        i64::from(date.year()),
+        i64::from(date.month()),
+        i64::from(date.day()),
+    );
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
 }
 
 fn positive_finite(value: f64) -> bool {
@@ -102,7 +118,7 @@ fn positive_finite(value: f64) -> bool {
 pub fn build_adjustment_schedule(
     raw: &[RawOhlcvBar],
     actions: &[CorporateActionEvent],
-    as_of_date: DateTime<Utc>,
+    as_of_date: Timestamp,
 ) -> Result<Vec<AdjustmentFactor>, CoreError> {
     let mut visible: Vec<&CorporateActionEvent> = actions
         .iter()
@@ -205,7 +221,7 @@ pub fn compute_adjusted_ohlcv(
     raw: &[RawOhlcvBar],
     actions: &[CorporateActionEvent],
     mode: PriceAdjustmentMode,
-    as_of_date: DateTime<Utc>,
+    as_of_date: Timestamp,
 ) -> Result<Vec<RawOhlcvBar>, CoreError> {
     if mode == PriceAdjustmentMode::Raw {
         return Ok(raw.to_vec());
@@ -269,17 +285,25 @@ pub fn compute_adjusted_ohlcv(
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
-    use chrono::TimeZone;
 
-    fn day(y: i32, m: u32, d: u32) -> NaiveDate {
-        NaiveDate::from_ymd_opt(y, m, d).expect("date")
+    fn day(y: i16, m: i8, d: i8) -> Date {
+        jiff::civil::date(y, m, d)
     }
 
-    fn at(y: i32, m: u32, d: u32) -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(y, m, d, 0, 0, 0).single().expect("ts")
+    fn at(y: i16, m: i8, d: i8) -> Timestamp {
+        Timestamp::from_second(epoch_day(day(y, m, d)) * 86_400).expect("ts")
     }
 
-    fn bar(d: NaiveDate, price: f64, volume: f64) -> RawOhlcvBar {
+    #[test]
+    fn epoch_day_matches_known_dates() {
+        assert_eq!(epoch_day(day(1970, 1, 1)), 0);
+        assert_eq!(epoch_day(day(1969, 12, 31)), -1);
+        assert_eq!(epoch_day(day(2000, 3, 1)), 11_017);
+        assert_eq!(epoch_day(day(2024, 2, 29)), 19_782);
+        assert_eq!(epoch_day(day(2024, 3, 1)), 19_783);
+    }
+
+    fn bar(d: Date, price: f64, volume: f64) -> RawOhlcvBar {
         let ts = epoch_day(d) * NANOS_PER_DAY + 14 * 3_600_000_000_000;
         RawOhlcvBar {
             timestamp_ns: ts,
@@ -293,11 +317,11 @@ mod tests {
 
     fn event(
         kind: CorporateActionKind,
-        ex: NaiveDate,
+        ex: Date,
         num: f64,
         den: f64,
         cash: Option<f64>,
-        known: DateTime<Utc>,
+        known: Timestamp,
     ) -> CorporateActionEvent {
         CorporateActionEvent {
             figi: Figi::parse("BBG000B9XRY4").expect("figi"),

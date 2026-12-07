@@ -9,7 +9,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::datahub::AssetClass;
 use crate::error::CoreError;
@@ -447,7 +447,7 @@ pub struct SanctionsFlag {
     /// Dataset / list the status originates from.
     pub source: String,
     /// When the source reported this status.
-    pub source_timestamp: DateTime<Utc>,
+    pub source_timestamp: Timestamp,
 }
 
 /// Legal entity node.

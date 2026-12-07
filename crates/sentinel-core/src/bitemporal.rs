@@ -6,7 +6,8 @@
 
 use std::fmt;
 
-use chrono::{DateTime, NaiveDate, Utc};
+use jiff::civil::Date;
+use jiff::Timestamp;
 
 use crate::error::CoreError;
 use crate::provider::ProviderId;
@@ -91,11 +92,11 @@ pub struct MacroObservation {
     /// Canonical series key.
     pub series_id: SeriesId,
     /// Economic reference period.
-    pub observation_date: NaiveDate,
+    pub observation_date: Date,
     /// Public release timestamp (`realtime_start`).
-    pub known_at: DateTime<Utc>,
+    pub known_at: Timestamp,
     /// End of the real-time validity window (exclusive); `None` while still current.
-    pub realtime_end: Option<DateTime<Utc>>,
+    pub realtime_end: Option<Timestamp>,
     /// Immutable vintage identifier.
     pub vintage_id: VintageId,
     /// Observed value.
@@ -111,7 +112,7 @@ pub struct MacroObservation {
 impl MacroObservation {
     /// Pure look-ahead guard: `known_at <= as_of` and `as_of < realtime_end`.
     #[must_use]
-    pub fn is_visible_as_of(&self, as_of: DateTime<Utc>) -> bool {
+    pub fn is_visible_as_of(&self, as_of: Timestamp) -> bool {
         self.known_at <= as_of && self.realtime_end.is_none_or(|end| as_of < end)
     }
 }
@@ -122,11 +123,11 @@ pub struct PointInTimeQuery {
     /// Series to read.
     pub series_id: SeriesId,
     /// Knowledge cutoff: only vintages with `known_at <= as_of_date` are visible.
-    pub as_of_date: DateTime<Utc>,
+    pub as_of_date: Timestamp,
     /// Inclusive lower bound on `observation_date`.
-    pub start_observation: Option<NaiveDate>,
+    pub start_observation: Option<Date>,
     /// Inclusive upper bound on `observation_date`.
-    pub end_observation: Option<NaiveDate>,
+    pub end_observation: Option<Date>,
     /// Whether preliminary releases are eligible.
     pub include_preliminary: bool,
 }
@@ -176,19 +177,17 @@ pub fn select_pit_series<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
 
-    fn ts(y: i32, m: u32, d: u32) -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(y, m, d, 12, 0, 0)
-            .single()
-            .unwrap_or_default()
+    fn ts(y: i16, m: i8, d: i8) -> Timestamp {
+        let days = crate::corporate_actions::epoch_day(jiff::civil::date(y, m, d));
+        Timestamp::from_second(days * 86_400 + 12 * 3_600).unwrap_or_default()
     }
 
-    fn day(y: i32, m: u32, d: u32) -> NaiveDate {
-        NaiveDate::from_ymd_opt(y, m, d).unwrap_or_default()
+    fn day(y: i16, m: i8, d: i8) -> Date {
+        jiff::civil::date(y, m, d)
     }
 
-    fn obs(od: NaiveDate, known: DateTime<Utc>, vintage: &str, value: f64) -> MacroObservation {
+    fn obs(od: Date, known: Timestamp, vintage: &str, value: f64) -> MacroObservation {
         MacroObservation {
             series_id: SeriesId::new("FRED:CPIAUCSL").unwrap_or_else(|_| unreachable!()),
             observation_date: od,
@@ -202,7 +201,7 @@ mod tests {
         }
     }
 
-    fn query(as_of: DateTime<Utc>) -> PointInTimeQuery {
+    fn query(as_of: Timestamp) -> PointInTimeQuery {
         PointInTimeQuery {
             series_id: SeriesId::new("FRED:CPIAUCSL").unwrap_or_else(|_| unreachable!()),
             as_of_date: as_of,
