@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "maintainer": "Tech Lead orchestrator (Architect role). Hand-maintained development ledger; see SPEC-0019 §4.2 for the schema.",
-  "updated_at": "2026-12-07T22:20:00Z",
+  "updated_at": "2026-12-07T23:10:00Z",
   "waves": [
     {
       "id": 0,
@@ -390,14 +390,16 @@
     {
       "id": "SPEC-0025",
       "wave": 5,
-      "status": "in_review",
-      "note": "Entity resolution 'Rosetta Stone' (OpenFIGI/GLEIF) — PR #6, in spec review"
+      "status": "approved",
+      "note": "Entity resolution 'Rosetta Stone' (OpenFIGI/GLEIF) — spec approved after 2 review rounds + Architect fixes (ca25ab6); implementation Wave 5",
+      "pr": 6
     },
     {
       "id": "SPEC-0026",
       "wave": 5,
-      "status": "in_review",
-      "note": "Composition host runtime (closes G1) — PR #6, in spec review"
+      "status": "approved",
+      "note": "Composition host runtime (closes G1) — spec approved after 2 review rounds + Architect fixes (ca25ab6); implementation Wave 5",
+      "pr": 6
     }
   ],
   "benchmarks": [
@@ -657,12 +659,12 @@
     {
       "id": "R1",
       "severity": "high",
-      "text": "Entity resolution service (OpenFIGI/GLEIF/OpenData.org 'Rosetta Stone') has no Spec; live panels stay FIGI-less until it exists — spec drafted (SPEC-0025/0026, PR #6), in review"
+      "text": "Entity resolution service (OpenFIGI/GLEIF/OpenData.org 'Rosetta Stone') has no Spec; live panels stay FIGI-less until it exists — spec drafted (SPEC-0025/0026, PR #6), approved (PR #6 merged)"
     },
     {
       "id": "R2",
       "severity": "medium",
-      "text": "Composition host that injects providers into the DataHub and keys into the LLM gateway is not specced — spec drafted (SPEC-0025/0026, PR #6), in review"
+      "text": "Composition host that injects providers into the DataHub and keys into the LLM gateway is not specced — spec drafted (SPEC-0025/0026, PR #6), approved (PR #6 merged)"
     },
     {
       "id": "R3",
