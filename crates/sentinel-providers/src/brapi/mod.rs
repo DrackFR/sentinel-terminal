@@ -11,9 +11,13 @@
 //!   * `stockDividends` -> `Split` (`DESDOBRAMENTO`, `factor` new shares per old),
 //!     `ReverseSplit` (`GRUPAMENTO`, `factor` old shares per new) or `Bonus`
 //!     (`BONIFICACAO`, `factor` read as a percentage, e.g. `10` = 11 new per 10 old).
-//!   * `ex_date` = the vendor ex-date when present (`exDate`), otherwise the next **B3
+//!   * `ex_date` = the vendor ex-date when present (`exDate` / `exDividendDate`), with
+//!     or without `lastDatePrior`; only when it is absent is it derived as the next **B3
 //!     trading session** after `lastDatePrior` (deterministic calendar in
 //!     [`crate::official::b3_cotahist::calendar`]; never "next weekday").
+//!     `record_date` = `lastDatePrior` (data com) when present, otherwise `None`. An
+//!     action with **neither** date cannot be placed in time: it is dropped, logged and
+//!     counted in [`BrapiOutput::undated_actions_dropped`].
 //!   * `known_at` = `approvedOn`; when it is missing, the **first-capture instant** of the
 //!     injectable [`Clock`] (Amendment A3), never the caller's `as_of_date`. Events whose
 //!     `known_at` is after the request's `as_of_date` are dropped (no look-ahead).
@@ -145,6 +149,9 @@ pub struct BrapiOutput {
     pub corporate_actions: Vec<CorporateActionEvent>,
     /// Freshness badge for the bars.
     pub freshness: FreshnessBadge,
+    /// Corporate actions dropped because they had neither a vendor ex-date nor a
+    /// `lastDatePrior` to derive one from.
+    pub undated_actions_dropped: usize,
 }
 
 #[derive(Deserialize)]
@@ -416,18 +423,20 @@ impl Brapi {
         bars.sort_by_key(|b| b.timestamp_ns);
 
         let currency = CurrencyCode::parse(row.currency.as_deref().unwrap_or("BRL"))?;
-        let actions = match row.dividends {
+        let (actions, undated_actions_dropped) = match row.dividends {
             Some(d) => self.corporate_actions(&q.figi, &currency, &d, q.as_of, raw.captured_at)?,
-            None => Vec::new(),
+            None => (Vec::new(), 0),
         };
         Ok(BrapiOutput {
             figi: q.figi.clone(),
             bars,
             corporate_actions: actions,
             freshness: q.interval.badge(),
+            undated_actions_dropped,
         })
     }
 
+    /// Corporate actions visible at `as_of`, plus the number of undatable actions dropped.
     fn corporate_actions(
         &self,
         figi: &Figi,
@@ -435,9 +444,10 @@ impl Brapi {
         d: &DividendsData,
         as_of: Timestamp,
         captured_at: Timestamp,
-    ) -> Result<Vec<CorporateActionEvent>, ProviderError> {
+    ) -> Result<(Vec<CorporateActionEvent>, usize), ProviderError> {
         let mut out = Vec::new();
-        let mut push = |kind,
+        let mut undated = 0usize;
+        let mut push = |kind: CorporateActionKind,
                         last_prior: &Option<String>,
                         vendor_ex: &Option<String>,
                         approved: &Option<String>,
@@ -445,14 +455,25 @@ impl Brapi {
                         ratio: (f64, f64),
                         cash: Option<f64>|
          -> Result<(), ProviderError> {
-            let Some(last_prior) = last_prior else {
-                return Ok(());
-            };
-            let data_com = parse_iso_date(PROVIDER, last_prior)?;
+            // `lastDatePrior` (data com) is optional: it becomes the record date when
+            // present and is only *required* to derive a missing ex-date.
+            let data_com = last_prior
+                .as_deref()
+                .map(|s| parse_iso_date(PROVIDER, s))
+                .transpose()?;
             // Vendor ex-date wins; otherwise the next B3 trading session (A3).
-            let ex_date = match vendor_ex {
-                Some(e) => parse_iso_date(PROVIDER, e)?,
-                None => next_trading_session_after(data_com)?,
+            let ex_date = match (vendor_ex, data_com) {
+                (Some(e), _) => parse_iso_date(PROVIDER, e)?,
+                (None, Some(data_com)) => next_trading_session_after(data_com)?,
+                (None, None) => {
+                    undated += 1;
+                    tracing::warn!(
+                        provider = PROVIDER,
+                        kind = ?kind,
+                        "corporate action without exDate or lastDatePrior dropped (undatable)"
+                    );
+                    return Ok(());
+                }
             };
             // `approvedOn` is vendor data; without it, first-capture instant (A3).
             let known_at = match approved {
@@ -466,7 +487,7 @@ impl Brapi {
                 figi: figi.clone(),
                 kind,
                 ex_date,
-                record_date: Some(data_com),
+                record_date: data_com,
                 pay_date: pay,
                 known_at,
                 ratio_numerator: ratio.0,
@@ -510,7 +531,7 @@ impl Brapi {
             push(kind, &s.last_date_prior, &s.ex_date, &s.approved_on, None, ratio, None)?;
         }
         out.sort_by_key(|e| (e.ex_date, e.known_at));
-        Ok(out)
+        Ok((out, undated))
     }
 }
 

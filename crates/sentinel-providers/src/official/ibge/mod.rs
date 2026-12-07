@@ -14,6 +14,11 @@
 //!   `vintage_id = ibge-<agregado>-<variavel>-<capture ts>-<sha256(date|value)>`, which
 //!   keeps same-day revisions distinct. Historical point-in-time queries before the first
 //!   capture return nothing; the IBGE release calendar (backfill) is deferred.
+//! * Query path: `transform_data` (the `DataProvider` / TET entrypoint) keeps only rows
+//!   visible at the request's mandatory as-of cutoff
+//!   ([`MacroObservation::is_visible_as_of`], core's PIT semantics); a cutoff before
+//!   the first capture is empty. [`Ibge::parse_payload`] is the ingestion path and
+//!   returns every capture-stamped vintage unchanged.
 //! * Multi-variable requests are planned with [`plan_chunks`] (`variables x localities`);
 //!   the connector currently issues one variable per series id (see [`IbgeQuery::variables`]).
 
@@ -325,6 +330,9 @@ impl DataProvider for Ibge {
         raw: Self::RawPayload,
         _resolver: &dyn EntityResolver,
     ) -> Result<ProviderOutput, CoreError> {
-        Ok(ProviderOutput::MacroObservations(self.parse_payload(&raw)?))
+        let mut obs = self.parse_payload(&raw)?;
+        // D3 / A3: the query path never returns a row known after the request cutoff.
+        obs.retain(|o| o.is_visible_as_of(raw.query.as_of));
+        Ok(ProviderOutput::MacroObservations(obs))
     }
 }

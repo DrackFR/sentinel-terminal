@@ -38,6 +38,10 @@ async fn run_at(
     cfg: BcbConfig,
     capture: &str,
 ) -> (Vec<MacroObservation>, ScriptedTransport) {
+    // The request cutoff is the capture instant: the query path only returns rows
+    // known at or before `as_of` (see `query_path_*` tests for later captures).
+    let mut req = request(series);
+    req.as_of_date = ts(capture);
     let t = ScriptedTransport::new();
     t.push(RawResponse::ok(fixture(fixture_name)));
     let p = Bcb::with_endpoints(
@@ -48,7 +52,7 @@ async fn run_at(
     )
     .unwrap()
     .with_clock(Arc::new(FixedClock(ts(capture))));
-    let q = p.transform_query(&request(series)).unwrap();
+    let q = p.transform_query(&req).unwrap();
     let raw = p.extract_raw(&q).await.unwrap();
     let ProviderOutput::MacroObservations(obs) =
         p.transform_data(raw, &StubResolver::default()).unwrap()
@@ -213,4 +217,102 @@ async fn preliminary_month_is_evaluated_in_sao_paulo_not_utc() {
     assert_eq!(flags("2024-02-01T01:00:00Z").await, [true, true]);
     // 2024-02-01T03:00Z = 00:00 in Sao Paulo: January is final, February in progress.
     assert_eq!(flags("2024-02-01T03:00:00Z").await, [false, true]);
+}
+
+/// The PUBLIC `DataProvider` (TET) entrypoint only: transform_query -> extract_raw ->
+/// transform_data, with the request cutoff `as_of` and the capture clock `capture`.
+async fn query_path(
+    series: &str,
+    body: Vec<u8>,
+    as_of: &str,
+    capture: &str,
+) -> Vec<MacroObservation> {
+    let t = ScriptedTransport::new();
+    t.push(RawResponse::ok(body));
+    let p = Bcb::with_endpoints(
+        gateway(&t),
+        BcbConfig::default(),
+        "https://example.invalid/sgs",
+        "https://example.invalid/focus",
+    )
+    .unwrap()
+    .with_clock(Arc::new(FixedClock(ts(capture))));
+    let mut req = request(series);
+    req.as_of_date = ts(as_of);
+    let q = p.transform_query(&req).unwrap();
+    let raw = p.extract_raw(&q).await.unwrap();
+    let ProviderOutput::MacroObservations(obs) =
+        p.transform_data(raw, &StubResolver::default()).unwrap()
+    else {
+        panic!("expected macro observations");
+    };
+    assert!(
+        obs.iter().all(|o| o.known_at <= ts(as_of)),
+        "a row known after the cutoff leaked through the query path"
+    );
+    obs
+}
+
+#[tokio::test(start_paused = true)]
+async fn query_path_never_returns_rows_known_after_the_request_cutoff() {
+    let sgs = || fixture("bcb_sgs_24363.json");
+    // Reviewer probe: captured one second after the cutoff -> 4 rows used to leak.
+    assert!(
+        query_path("bcb.sgs.24363", sgs(), CAPTURE, "2026-12-07T12:00:01Z")
+            .await
+            .is_empty()
+    );
+    // Cutoff before the first capture: empty.
+    assert!(
+        query_path("bcb.sgs.24363", sgs(), "2026-06-30T00:00:00Z", CAPTURE)
+            .await
+            .is_empty()
+    );
+    // Olinda Focus goes through the same cutoff.
+    let focus = fixture("bcb_focus_ipca.json");
+    assert!(query_path(
+        "bcb.focus.IPCA",
+        focus.clone(),
+        "2026-12-07T11:59:59Z",
+        CAPTURE
+    )
+    .await
+    .is_empty());
+    assert_eq!(
+        query_path("bcb.focus.IPCA", focus, CAPTURE, CAPTURE)
+            .await
+            .len(),
+        2
+    );
+    // Captured at (or before) the cutoff: visible, `known_at == as_of` is inclusive.
+    let visible = query_path("bcb.sgs.24363", sgs(), CAPTURE, CAPTURE).await;
+    assert_eq!(visible.len(), 4);
+    let later = query_path("bcb.sgs.24363", sgs(), "2026-12-08T00:00:00Z", CAPTURE).await;
+    assert_eq!(later.len(), 4);
+    assert!(
+        later.iter().all(|o| o.known_at == ts(CAPTURE)),
+        "capture stamps unchanged"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn ingestion_path_keeps_every_capture_stamped_row() {
+    // `parse_payload` (ingestion) is not a point-in-time answer: it keeps all rows,
+    // stamped with the capture instant, whatever the request cutoff.
+    let t = ScriptedTransport::new();
+    t.push(RawResponse::ok(fixture("bcb_sgs_24363.json")));
+    let p = Bcb::with_endpoints(
+        gateway(&t),
+        BcbConfig::default(),
+        "https://example.invalid/sgs",
+        "https://example.invalid/focus",
+    )
+    .unwrap()
+    .with_clock(Arc::new(FixedClock(ts("2026-12-07T15:00:00Z"))));
+    let q = p.transform_query(&request("bcb.sgs.24363")).unwrap(); // as_of 12:00Z
+    let rows = p.parse_payload(&p.extract_raw(&q).await.unwrap()).unwrap();
+    assert_eq!(rows.len(), 4);
+    assert!(rows
+        .iter()
+        .all(|o| o.known_at == ts("2026-12-07T15:00:00Z")));
 }

@@ -39,6 +39,10 @@ zeroize = "1.9"
 criterion = "0.8.2"
 tokio = { version = "1.54", features = ["rt", "macros", "time", "sync", "test-util", "net", "io-util"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
+# HTTP/2 loopback server for the "no client-internal retries" test (both crates are
+# already in the graph through reqwest -> hyper -> h2).
+h2 = "0.4"
+http = "1"
 
 [[bench]]
 name = "providers_bench"

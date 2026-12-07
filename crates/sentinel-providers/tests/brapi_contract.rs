@@ -307,3 +307,43 @@ fn unregistered_figi_is_rejected_and_ranges_scale_with_the_window() {
     r.start = Some(date(2026, 12, 1));
     assert_eq!(p.transform_query(&r).unwrap().range, "1mo");
 }
+
+#[tokio::test(start_paused = true)]
+async fn vendor_ex_date_is_kept_without_last_date_prior() {
+    let t = ScriptedTransport::new();
+    t.push(RawResponse::ok(fixture("brapi_petr4_exdate_only.json")));
+    let p = connector(&t, cfg(BrapiInterval::Day1));
+    let out = p.fetch(&request(None), &resolver()).await.unwrap();
+    let got: Vec<(CorporateActionKind, String, Option<jiff::civil::Date>)> = out
+        .corporate_actions
+        .iter()
+        .map(|e| (e.kind, e.ex_date.to_string(), e.record_date))
+        .collect();
+    // `exDate` / `exDividendDate` are used as-is; with no `lastDatePrior` there is no
+    // record date (and none is invented).
+    assert_eq!(
+        got,
+        [
+            (CorporateActionKind::Split, "2026-03-20".into(), None),
+            (CorporateActionKind::Dividend, "2026-09-22".into(), None),
+            (CorporateActionKind::Jcp, "2026-10-05".into(), None),
+        ]
+    );
+    let div = &out.corporate_actions[1];
+    assert_eq!(div.cash_amount, Some(0.3));
+    assert_eq!(div.pay_date, Some(date(2026, 10, 30)));
+    assert_eq!(div.known_at, ts("2026-09-01T00:00:00Z"));
+    let split = &out.corporate_actions[0];
+    assert_eq!((split.ratio_numerator, split.ratio_denominator), (3.0, 1.0));
+    // Only the action with neither date is dropped, and it is counted explicitly.
+    assert_eq!(out.undated_actions_dropped, 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_standard_fixture_drops_no_undated_action() {
+    let t = ScriptedTransport::new();
+    t.push(RawResponse::ok(fixture("brapi_petr4_1d.json")));
+    let p = connector(&t, cfg(BrapiInterval::Day1));
+    let out = p.fetch(&request(None), &resolver()).await.unwrap();
+    assert_eq!(out.undated_actions_dropped, 0);
+}

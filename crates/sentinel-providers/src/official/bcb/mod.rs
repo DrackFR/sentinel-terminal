@@ -18,6 +18,15 @@
 //! `vintage_id = <series>-<capture ts>-<sha256(date|value)>` keeps same-day revisions
 //! distinct. Historical point-in-time queries before the first capture therefore return
 //! nothing for these sources (accepted consequence).
+//!
+//! Two paths:
+//!
+//! * **Ingestion:** [`Bcb::parse_payload`] returns every capture-stamped vintage, to be
+//!   persisted as-is.
+//! * **Query (`DataProvider` / TET):** `transform_data` answers the request's
+//!   mandatory as-of cutoff and keeps only rows visible at it
+//!   ([`MacroObservation::is_visible_as_of`]: `known_at <= as_of` and `as_of <
+//!   realtime_end`, core's PIT semantics). A cutoff before the first capture is empty.
 
 use std::sync::Arc;
 
@@ -113,7 +122,7 @@ pub struct BcbQuery {
     pub start: Date,
     /// Last observation date.
     pub end: Date,
-    /// Ingestion instant / knowledge cutoff.
+    /// Knowledge cutoff of the request (applied by `transform_data`).
     pub as_of: Timestamp,
 }
 
@@ -374,6 +383,9 @@ impl DataProvider for Bcb {
         _resolver: &dyn EntityResolver,
     ) -> Result<ProviderOutput, CoreError> {
         // Macro series carry canonical `SeriesId`s, so there is no vendor ticker to resolve.
-        Ok(ProviderOutput::MacroObservations(self.parse_payload(&raw)?))
+        let mut obs = self.parse_payload(&raw)?;
+        // D3 / A3: the query path never returns a row known after the request cutoff.
+        obs.retain(|o| o.is_visible_as_of(raw.query.as_of));
+        Ok(ProviderOutput::MacroObservations(obs))
     }
 }

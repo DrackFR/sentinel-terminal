@@ -123,7 +123,10 @@ async fn ipca_payload_parses_and_skips_suppressed_values() {
 async fn gdp_uses_quarterly_codes() {
     let t = ScriptedTransport::new();
     t.push(RawResponse::ok(fixture("ibge_gdp_5932.json")));
-    let p = Ibge::with_base_url(gateway(&t), "https://example.invalid/agregados").unwrap();
+    // Fixed capture clock at the request cutoff (the query path drops rows known later).
+    let p = Ibge::with_base_url(gateway(&t), "https://example.invalid/agregados")
+        .unwrap()
+        .with_clock(Arc::new(FixedClock(ts("2026-12-07T12:00:00Z"))));
     let q = p
         .transform_query(&request("ibge.sidra.5932.6564", (2026, 1), (2026, 12)))
         .unwrap();
@@ -202,4 +205,44 @@ async fn same_day_revisions_get_distinct_vintages() {
     let c = capture("2026-12-07T20:00:00Z", &body("0.16")).await; // same value, later capture
     assert_ne!(a[0].vintage_id, b[0].vintage_id);
     assert_ne!(a[0].vintage_id, c[0].vintage_id);
+}
+
+/// The PUBLIC `DataProvider` (TET) entrypoint only, with request cutoff `as_of` and
+/// capture clock `capture`.
+async fn query_path(as_of: &str, capture: &str) -> Vec<sentinel_core::MacroObservation> {
+    let t = ScriptedTransport::new();
+    t.push(RawResponse::ok(body("0.16").into_bytes()));
+    let p = Ibge::with_base_url(gateway(&t), "https://example.invalid/agregados")
+        .unwrap()
+        .with_clock(Arc::new(FixedClock(ts(capture))));
+    let mut req = request("ibge.sidra.7060.63", (2025, 10), (2025, 10));
+    req.as_of_date = ts(as_of);
+    let q = p.transform_query(&req).unwrap();
+    let raw = p.extract_raw(&q).await.unwrap();
+    let ProviderOutput::MacroObservations(obs) =
+        p.transform_data(raw, &StubResolver::default()).unwrap()
+    else {
+        panic!("expected macro observations")
+    };
+    assert!(
+        obs.iter().all(|o| o.known_at <= ts(as_of)),
+        "a row known after the cutoff leaked through the query path"
+    );
+    obs
+}
+
+#[tokio::test(start_paused = true)]
+async fn query_path_never_returns_rows_known_after_the_request_cutoff() {
+    // Reviewer probe: captured after the cutoff -> 1 row used to leak.
+    assert!(query_path("2026-12-07T12:00:00Z", "2026-12-07T12:00:01Z")
+        .await
+        .is_empty());
+    // Cutoff before the first capture: empty.
+    assert!(query_path("2025-11-30T00:00:00Z", "2026-12-07T12:00:00Z")
+        .await
+        .is_empty());
+    // Captured at the cutoff: visible (inclusive), stamp unchanged.
+    let obs = query_path("2026-12-07T12:00:00Z", "2026-12-07T12:00:00Z").await;
+    assert_eq!(obs.len(), 1);
+    assert_eq!(obs[0].known_at, ts("2026-12-07T12:00:00Z"));
 }
