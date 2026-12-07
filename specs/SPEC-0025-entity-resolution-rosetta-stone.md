@@ -87,7 +87,7 @@ The implementing agent may create or modify **ONLY** the paths below, inside an 
 - `crates/sentinel-providers/src/lib.rs` *(hunk, owned by this Spec: CS-1)*: `#[cfg(sentinel_has_rosetta)] pub mod rosetta;` plus one module-doc line naming `sentinel_has_rosetta` next to the existing cfg names.
 - `crates/sentinel-providers/src/http/transport.rs`, `crates/sentinel-providers/src/http/gateway.rs` *(hunk, owned by this Spec: CS-2)*: the additive POST surface of §4.3.1, including the `RecordedRequest` `method`/`body` capture in `ScriptedTransport`. `HttpGateway::get` keeps its signature and behaviour byte-for-byte, and every existing test passes unchanged.
 
-**Desktop (`apps/desktop`)**: touched only after SPEC-0006 (including Amendment A3, CS-4) is merged; it is a sequential hand-over, never concurrent.
+**Desktop (`apps/desktop`)**: touched only after SPEC-0006 is merged; CS-4 (SPEC-0006 Amendment A3) applies if it has landed, otherwise the CS-4 *(fallback)* hunks below apply. It is a sequential hand-over, never concurrent.
 - `apps/desktop/src-tauri/src/commands/identity.rs` *(hunk)*: `resolve_identity` delegates to `identity::chain::resolve` (§4.5). Add `mod chain; mod snapshot;` and `pub use chain::{IdentityState, attach_identity_port};`. If CS-4 has not landed, the same file also receives the two DTO fields `lei`/`openDataId` (§4.5.3).
 - `apps/desktop/src-tauri/src/commands/mod.rs` *(fallback for CS-4, hunk)*: change `mod identity;` to `pub mod identity;`, only if SPEC-0006 A3 has not already declared it public. No other line.
 - `apps/desktop/src-tauri/src/commands/identity/**` *(new)*: `chain.rs`, `snapshot.rs`.
@@ -332,7 +332,7 @@ pub fn composite_for_mic(mic: &ExchangeMic) -> Option<FigiExchCode>;         // 
 - **Self-composite codes.** `LN`, `FP`, `HK` and `NA` are both the composite and the primary local code in OpenFIGI. `exch_code_level` returns `Local` for them (so they have a MIC), and `composite_for_exch_code` returns the same code. Every other code is strictly one level: `AU` is the Australia composite and `AT` the ASX venue; `BZ` the Brazil composite and `BS` the B3 venue; `US` the US composite and `UW`/`UQ`/`UR` the three Nasdaq tiers, all → `XNAS`.
 - **MICs accepted as tokens:** `BVMF`, `XNAS`, `XNYS`, `ARCX`, `XLON`, `XETR`, `XPAR`, `XTSE`, `XTKS`, `XHKG`, `XASX`, `XAMS`. **Aliases:** `B3` → `Mic(BVMF)`.
 - **Revalidation is binary.** A recorded fixture of OpenFIGI `GET /v3/mapping/values/exchCode` (open reference data) is committed under `fixtures/openfigi/`. A test asserts that every code in Tables A and B is in it. A missing code fails the build. The implementer then stops and asks the Architect for an amendment, and never edits the table to match.
-- **`Unknown` tokens are never sent to a vendor.** The lookup resolves to `NotFound`. The tables are extended only by Spec amendment.
+- **`Unknown` tokens are never sent to a vendor.** The lookup resolves to `NotFound`. The tables are extended only by Spec amendment. Extending Table B also requires a new storage migration for the `rosetta_aliases` scope `CHECK` (§4.4.2), never an edit to a merged one.
 
 #### 4.1.5 Lookup and result (`lookup.rs`)
 
@@ -804,8 +804,6 @@ CREATE TABLE rosetta_instrument_versions (               -- bitemporal versions;
   exchange_figi TEXT CHECK (exchange_figi IS NULL OR length(exchange_figi) = 12),
   composite_figi TEXT CHECK (composite_figi IS NULL OR length(composite_figi) = 12),
   share_class_figi TEXT CHECK (share_class_figi IS NULL OR length(share_class_figi) = 12),
-  CHECK (COALESCE(composite_figi, exchange_figi) IS NOT NULL),                 -- a NULL CHECK would pass silently
-  CHECK (canonical_figi = COALESCE(composite_figi, exchange_figi)),            -- CFR at schema level
   name TEXT, security_type TEXT, security_type2 TEXT, isin TEXT, cusip TEXT, sedol TEXT,
   exchange_mic TEXT, currency TEXT,
   asset_class TEXT CHECK (asset_class IS NULL OR asset_class IN ('EQ','ETF','IDX','CUR','CMD','FUT','BND','OPT')),
@@ -813,8 +811,11 @@ CREATE TABLE rosetta_instrument_versions (               -- bitemporal versions;
   state TEXT NOT NULL CHECK (state IN ('verified','pending','rejected')),
   source_provider TEXT NOT NULL,
   known_at TEXT NOT NULL, superseded_known_at TEXT,
-  CHECK (superseded_known_at IS NULL OR superseded_known_at > known_at),
-  generation INTEGER NOT NULL, superseded_generation INTEGER
+  generation INTEGER NOT NULL, superseded_generation INTEGER,
+  -- Table-level CHECKs follow the last column definition (SQLite grammar).
+  CHECK (COALESCE(composite_figi, exchange_figi) IS NOT NULL),                 -- a NULL CHECK would pass silently
+  CHECK (canonical_figi = COALESCE(composite_figi, exchange_figi)),            -- CFR at schema level
+  CHECK (superseded_known_at IS NULL OR superseded_known_at > known_at)
 );
 CREATE UNIQUE INDEX rosetta_instrument_one_current ON rosetta_instrument_versions (canonical_figi)
   WHERE superseded_known_at IS NULL;
@@ -834,7 +835,12 @@ CREATE TABLE rosetta_aliases (                         -- bitemporal alias versi
   CHECK (superseded_known_at IS NULL OR superseded_known_at > known_at),
   CHECK ((superseded_known_at IS NULL) = (superseded_generation IS NULL)),
   CHECK (state <> 'verified' OR confidence IS NULL),
-  CHECK (namespace NOT IN ('isin','cusip','sedol'))    -- identifier aliases MUST carry a composite scope
+  CHECK (namespace NOT IN ('isin','cusip','sedol')),   -- identifier aliases MUST carry a scope
+  -- ... and that scope MUST be a Table B composite (4.1.4); extending Table B needs a NEW migration
+  CHECK (
+    (namespace NOT GLOB 'isin:*' AND namespace NOT GLOB 'cusip:*' AND namespace NOT GLOB 'sedol:*')
+    OR (substr(namespace, instr(namespace, ':') + 1) IN ('US','BZ','LN','GR','FP','CN','JP','HK','AU','NA'))
+  )
 );
 CREATE INDEX rosetta_aliases_lookup ON rosetta_aliases (namespace, symbol, valid_from, known_at);
 CREATE INDEX rosetta_aliases_symbol ON rosetta_aliases (symbol);   -- unscoped identifier lookups (§4.1.5)
@@ -854,8 +860,8 @@ CREATE TABLE rosetta_entity_versions (                 -- bitemporal versions; c
   legal_name TEXT NOT NULL, jurisdiction TEXT, registration_status TEXT,
   state TEXT NOT NULL CHECK (state IN ('verified','pending','rejected')),
   known_at TEXT NOT NULL, superseded_known_at TEXT,
-  CHECK (superseded_known_at IS NULL OR superseded_known_at > known_at),
   generation INTEGER NOT NULL, superseded_generation INTEGER,
+  CHECK (superseded_known_at IS NULL OR superseded_known_at > known_at),
   CHECK (open_data_id IS NOT NULL OR lei IS NOT NULL)
 );
 CREATE UNIQUE INDEX rosetta_entity_one_current ON rosetta_entity_versions (entity_key) WHERE superseded_known_at IS NULL;
@@ -885,6 +891,8 @@ CREATE TABLE rosetta_negative_cache (
   PRIMARY KEY (namespace, symbol)
 );
 ```
+
+**Schema notes.** Every table-level `CHECK` follows the last column definition of its table, because SQLite rejects a table constraint placed before a column definition. The `rosetta_aliases` scope `CHECK` admits an `isin:`/`cusip:`/`sedol:` namespace only when its scope is one of the §4.1.4 **Table B** composites (`US`, `BZ`, `LN`, `GR`, `FP`, `CN`, `JP`, `HK`, `AU`, `NA`), so `isin:UW` is rejected and `isin:US` is accepted; other namespaces are unaffected. The composite list is therefore frozen in the migration: **extending Table B requires a new migration** (rebuilding `rosetta_aliases` with the widened `CHECK`) **and never an edit to a merged one** (§4.4.1).
 
 Valid time and knowledge time are both explicit columns. Point-in-time filtering is a **SQL predicate** (storage AGENTS §5), applied to every version table:
 
@@ -1073,6 +1081,7 @@ cargo test -p sentinel-desktop --release --locked --test identity_rosetta perf_ 
 cargo deny check
 python3 tools/check_deps.py --self-test
 python3 tools/check_deps.py
+python3 -c "import glob,sqlite3; fs=glob.glob('crates/sentinel-storage/migrations/*_rosetta_entity_master.sql'); assert len(fs)==1, fs; sqlite3.connect(':memory:').executescript(open(fs[0],encoding='utf-8').read()); print('SCHEMA_PARSES_OK', fs[0])"
 npm --prefix apps/desktop ci --no-audit --no-fund
 npm --prefix apps/desktop run typecheck
 npm --prefix apps/desktop run test
@@ -1112,7 +1121,7 @@ git diff --name-only origin/main...HEAD
   - `US0378331005 US` / `XNAS` → the US composite;
   - `US0378331005 XETR` / `GY` / `GR` → the German composite.
 
-  An `Isin` alias with a local scope (e.g. `Isin(UW)`) is rejected by the core constructor and by the SQLite `CHECK`.
+  An `Isin` alias with a local scope (e.g. `Isin(UW)`) is rejected by the core constructor and by the SQLite Table B scope `CHECK` (a raw insert with namespace `isin:UW` fails; `isin:US` succeeds).
 - [ ] `IdentifierKind::ALL` round-trips through `as_id_type` / `from_id_type` for exactly `ticker, isin, cnpj, cusip, sedol, figi, lei, cvm_code, sec_cik, opendata_id`.
 - [ ] `ResolvedIdentity.asset_class` and `InstrumentRecord.asset_class` are `Option<AssetClass>`. An unknown valid FIGI yields `CanonicalInput` with `asset_class == None`, and an unmapped `securityType2` row yields `asset_class == None`, never a guessed class.
 - [ ] `classify_exchange_token` matches the frozen tables, and `B3` → `BVMF`. `Unknown` tokens produce `NotFound` with zero vendor calls. Table tests:
