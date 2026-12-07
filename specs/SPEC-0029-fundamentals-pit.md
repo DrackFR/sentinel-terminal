@@ -25,7 +25,7 @@
 > | F5 | The Ibovespa theoretical portfolio is rebalanced every four months, effective on the first Monday of January, May and September (before 2011: first business day); each portfolio is in force for four months; B3 publishes three previews before each rebalance. | https://www.b3.com.br/pt_br/market-data-e-indices/indices/indices-amplos/ibovespa.htm, https://www.b3.com.br/data/files/D5/70/03/E6/D3E7A9105B12E5A9AC094EA8/Manual-de-procedimentos-pt-br%20_Modelo%20Novo_%20nov25.pdf, https://www.b3.com.br/data/files/6A/D6/BE/66/AC2238101E311E28AC094EA8/PT%20Historico-das-Adequacoes-Metodologicas%20Port%20Ago172022.pdf |
 >
 > **Code facts.**
-> - C1. `global::cvm::parser::parse_cvm_timestamp` maps a date-only `DT_RECEB` to **midnight UTC** of that date (`official::common::date_to_timestamp`). Midnight UTC is 21:00 of the previous day in São Paulo, so a filing received on day *D* becomes visible at *D*−1 21:00 BRT. This Spec never uses that instant as knowledge time; it re-derives a conservative `known_at` (§4.2). It does not edit the connector (CS-1).
+> - C1. The reviewed pre-fix CVM connector converted date-only `DT_RECEB` to midnight UTC. That is 21:00 on the preceding civil day when São Paulo is on UTC−03:00. The Tech Lead's SPEC-0010 contract is to use the start of the next day in the source zone for date-only publication fields. For CVM the zone is `America/Sao_Paulo`. EDGAR uses `America/New_York` and stays outside this Spec. Consume the corrected CVM timestamp through SPEC-0010 (CS-1).
 > - C2. The connector's public API is `CvmDadosAbertos::fetch_archive(dataset, year) -> CvmRawArchive { bytes, archive_sha256, .. }`, `parse_statement_zip`, `parse_filing_meta_zip`, `CvmStatementRow` (with `known_at`, `version`, `vintage_id`, `fiscal_order`, `currency_scale`, `scaled_value`, `period_start`, `observation_date`) and `CvmFilingMeta`. It parses **no** `composicao_capital` CSV, **no** FCA `valor_mobiliario` CSV and **no** cadastro file.
 > - C3. The connector's module doc states that CVM ZIPs keep only the latest `VERSAO` of each filing (observed behaviour; no CVM page states it, see U2).
 > - C4. `TickerAlias` visibility in SPEC-0025 uses a single `as_of` on both axes (`known_at <= as_of` and `valid_from <= as_of`). A historical ticker learned today is therefore invisible to `RosettaIndex::resolve` at a past `as_of` (§4.1.2 there). This Spec resolves listing identities over the public `RosettaSnapshot` instead (§4.6.3, CS-2).
@@ -141,14 +141,15 @@ pub struct IssuerRef { pub issuer: IssuerId, pub cvm_code: Option<CvmCode> }
 pub enum KnownAtBasis {
     SourceDateConservative, // source gives a civil date only → start of the NEXT São Paulo civil day
     SourceTimestamp,        // source gives a true instant (kept as is)
+    SourcePrecisionUnspecified, // corrected connector timestamp; source precision absent
     CaptureTime,            // no source date: the capture instant from the injected Clock
     EffectiveDateFloor,     // B3 portfolio with no declared publication: 00:00 São Paulo on the effective date
     DeclaredPublication,    // B3 portfolio with a user-declared publication date d ≤ effective date: next-day rule on d; approx
 }
 ```
 
-- **Conservative date rule (providers, `fundamentals_br::known_at`):** `known_at(date) = (date + 1 day) at 00:00:00 America/Sao_Paulo`, converted to UTC with the bundled tz database (C5), which handles the pre-2019 daylight-saving periods. A filing received at any hour of *D* is visible from the start of *D*+1 in São Paulo, never at the close of *D*.
-- **Re-deriving from the SPEC-0010 rows (C1):** a `CvmStatementRow.known_at` whose UTC time of day is exactly `00:00:00` is treated as date-only: `date = timestamp_date(known_at)`, then the conservative rule. Any other value is `SourceTimestamp` and kept. A genuine timestamp at exactly midnight UTC is shifted at most one day later, which is conservative.
+- **Conservative date rule (CVM, SPEC-0010):** a date-only publication field becomes the first representable instant of the following civil day in `America/Sao_Paulo`, using the bundled tz database (C5) and storing the resulting UTC instant. A source date with an exact timestamp keeps that instant. The same next-civil-day convention applies to any explicit B3 publication date imported by this Spec (§4.7), with its separately labelled basis.
+- **Connector contract (C1, CS-1):** pass the corrected `known_at` through unchanged from `CvmStatementRow` and `CvmFilingMeta`. Populate `SourceDateConservative` or `SourceTimestamp` only when explicit source precision is available. Otherwise use `SourcePrecisionUnspecified`. The UTC time of day carries no precision information, so a true `00:00:00Z` timestamp remains unchanged.
 - **`ingested_at`** (system time) is written on every row from the injected clock and never used as knowledge time. Readers may filter `ingested_at <= ingested_before` to reproduce an earlier run.
 - Every row carries `known_at` (`Timestamp(ns, "UTC")`, non-null) and `known_at_basis` (utf8).
 
@@ -177,7 +178,7 @@ pub struct AccountFact {
 }
 ```
 
-`AccountFact` is built from `CvmStatementRow` by `fundamentals_br::cvm_statements::to_account_fact` (pure), which re-derives `known_at` (§4.2). Every DFP/ITR line, fixed or not, is kept in `fundamentals_accounts_pit` (the audit trail of the account map).
+`AccountFact` is built from `CvmStatementRow` by `fundamentals_br::cvm_statements::to_account_fact` (pure), which preserves the corrected connector `known_at` (§4.2). Every DFP/ITR line, fixed or not, is kept in `fundamentals_accounts_pit` (the audit trail of the account map).
 
 #### 4.3.2 Frozen canonical metric map (`metric.rs`)
 
@@ -453,7 +454,7 @@ The real-world restatement and share-unit cases named in the PersonalBB audit (P
 | SINTETICA DELTA S.A. | `90000000000427` | `99904` | `ZZDD3` → `BBGSYNTH0G51` |
 | *(index-only names)* | — | — | `ZZEE3` → `BBGSYNTH0H68`, `ZZFF3` → `BBGSYNTH0J73` |
 
-**E1 — knowledge time.** `DT_RECEB = 2024-03-28` (date-only) → `known_at = 2024-03-29T03:00:00Z` (`SourceDateConservative`; BRT −03:00). `DT_RECEB = 2018-02-10` → `2018-02-11T02:00:00Z` (daylight saving −02:00 in force until 2018-02-18). A connector row with `known_at = 2024-03-28T00:00:00Z` is re-derived to `2024-03-29T03:00:00Z`; a row with `2024-03-28T14:30:00Z` stays as is (`SourceTimestamp`).
+**E1 — knowledge time.** `DT_RECEB = 2024-03-28` (date-only) → `known_at = 2024-03-29T03:00:00Z` (`SourceDateConservative`; BRT −03:00). `DT_RECEB = 2018-02-10` → `2018-02-11T02:00:00Z` (daylight saving −02:00 in force until 2018-02-18). The corrected SPEC-0010 rows at those outputs retain their exact instants. A true source timestamp `2024-03-28T00:00:00Z` stays unchanged, even when its source precision is unspecified (`SourcePrecisionUnspecified`).
 
 **E2 — versions, comparatives, gaps** (ALFA, `revenue`, FY2023, consolidated, BRL million):
 - v1: `DT_RECEB 2024-03-28` → `known_at 2024-03-29T03:00:00Z`, value **1,000**. v2: `DT_RECEB 2024-08-15` → `2024-08-16T03:00:00Z`, value **950**. FY2024 DFP v1 (`DT_RECEB 2025-03-27` → `2025-03-28T03:00:00Z`) carries a `PENÚLTIMO` FY2023 row of **940**.
@@ -505,7 +506,7 @@ The real-world restatement and share-unit cases named in the PersonalBB audit (P
 
 | ID | Owner | Need | Until it lands |
 |---|---|---|---|
-| **CS-1** | SPEC-0010 owner (follow-up, not this Spec) | Document that date-only `DT_RECEB` maps to midnight UTC (C1), or expose `known_at_precision`. SPEC-0029 already re-derives conservatively and never edits `global/cvm/**`. | SPEC-0029 conversion (§4.2) is authoritative for its datasets. |
+| **CS-1** | SPEC-0010 owner (hard dependency) | Verify the corrected connector implements the Tech Lead's date-only rule before branching. Expose explicit source precision if available and retain the test for a true midnight UTC timestamp. | SPEC-0029 passes corrected `known_at` through. Until the upstream correction lands, the implementation is blocked. |
 | **CS-2** | SPEC-0025 follow-up | A native bitemporal lookup `resolve_on(valid_on, known_by)` and a public BVMF alias iterator on `RosettaIndex`. | `ListingAliasView::from_snapshot` over the public `RosettaSnapshot` (§4.6.3). |
 | **CS-3** | SPEC-0026 amendment (**callback/registration owner**) | Host job `fundamentals_br`: weekly capture of every available DFP/ITR/FCA year archive (a restatement updates the archive of its reference year; unchanged archives are a no-op after the SHA-256 check) plus the cadastro; `normalize_*` in `spawn_blocking`; forward `entity_identifiers` to `link_entity_identifiers`; resolve `unresolved` through `RosettaService` and re-run; write via `FundamentalsStore::write`; emit `HostEvent::DataReady` per dataset; accept a manual B3 portfolio import (path, index, kind, effective date, optional publication date) from the desktop. | Library and tests only; datasets are produced by test wiring. |
 | **CS-4** | SPEC-0015 amendment | Accept the superset schemas; add issuer literals `CNPJ:<14>` mapped to `(issuer_scheme, issuer_id)` while `open_data_id` is null; map `quality`/`approx`/`version_gap` into `_quality`; `members()` raises `UniverseIncomplete` unless `allow_incomplete = true`; universe `BR:LISTED` over `br_listing_pit`; LTM parity test with `ttm_at`. | SPEC-0015 keeps `DatasetUnavailable` for these fields. |
@@ -530,7 +531,7 @@ The real-world restatement and share-unit cases named in the PersonalBB audit (P
 Measured by ignored release-mode tests (`perf.rs` / `perf_*` in the storage test), because `benches/**` is protected. Fixtures are synthetic and deterministic (seed `20261207`). Ceilings MUST NOT regress by more than +10% once recorded.
 
 - **Composição-do-capital parse** (50,000 synthetic Windows-1252 rows in a ZIP): median **< 40 ms**, peak **< 16 MB**.
-- **Statement normalization** (100,000 `CvmStatementRow` → `AccountFact` + metric map + known_at re-derivation): median **< 60 ms**, peak **< 64 MB**, streaming (never the full uncompressed CSV in one `String`).
+- **Statement normalization** (100,000 `CvmStatementRow` → `AccountFact` + metric map + preservation of `known_at`): median **< 60 ms**, peak **< 64 MB**, streaming (never the full uncompressed CSV in one `String`).
 - **Quarter/Q4 derivation and version store** (2,000 issuers × 40 quarters × 12 metrics ≈ 960,000 facts, 10% with 2 versions): **< 400 ms**.
 - **Writer** (1,000,000 account-fact rows, zstd): **< 2.5 s**, peak **< 256 MB**.
 - **Reader** `fundamentals_pit` latest-visible for 5,000 issuers × 12 metrics at one `as_of` (warm, DuckDB `memory_limit = 256 MB`): **p95 < 150 ms**. `members_at` over 10 years of IBOV-shaped snapshots (30 snapshots × 90 members): **p95 < 20 ms**.
@@ -565,7 +566,7 @@ git checkout -- docs/progress.json docs/history.jsonl docs/progress.html Cargo.l
 ## 7. Binary Acceptance Criteria
 
 **Knowledge time and identity**
-- [ ] E1 holds exactly, including the 2018 daylight-saving case and the `SourceTimestamp` passthrough.
+- [ ] E1 holds exactly, including the 2018 daylight-saving case and passthrough of a true midnight UTC timestamp even if explicit source precision is absent.
 - [ ] No dataset row has a raw ticker in its natural key; a test over every `DatasetSpec.natural_key` asserts it contains no `ticker` column except as the tie-breaker of `entity_map`/`br_listing_pit`, where `figi` or `issuer_id` is also part of the key.
 - [ ] `open_data_id` is null in every row written from fixtures with no `OpenDataId` in the Rosetta snapshot (no fabricated id).
 - [ ] `ListingAliasView::figi_on` resolves a ticker whose verified alias has `known_at` after `valid_on` (C4 case) and returns `Ambiguous` for two verified FIGIs on the same date.
