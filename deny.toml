@@ -1,0 +1,70 @@
+# cargo-deny policy (Rule S6): license allowlist, security advisories, bans and sources.
+# Run with: cargo deny check
+
+[graph]
+all-features = false
+no-default-features = false
+
+[advisories]
+version = 2
+db-urls = ["https://github.com/rustsec/advisory-db"]
+# `vulnerability = "deny"` (SPEC-0001 section 4.3): in cargo-deny config v2 the key was
+# removed because every vulnerability advisory is ALWAYS an error.
+# `unmaintained = "warn"` (SPEC-0001 section 4.3): v2 replaced the lint level with a scope.
+# "workspace" fails on unmaintained crates depended on directly by workspace
+# members, while transitive ones (e.g. Linux-only gtk-rs crates pulled by Tauri)
+# do not block CI.
+unmaintained = "workspace"
+unsound = "workspace"
+yanked = "deny"
+ignore = []
+
+[licenses]
+version = 2
+# `copyleft = "deny"` (SPEC-0001 section 4.3): in cargo-deny config v2 the key was removed;
+# copyleft is denied by construction because ONLY the licenses in `allow` pass.
+confidence-threshold = 0.93
+# Strictly permissive allowlist: every GPL-*, AGPL-* and LGPL-* crate is rejected
+# because it is not listed here.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+    "BSL-1.0",
+    "CC0-1.0",
+]
+# Narrow, per-crate exceptions for transitive Tauri 2 dependencies. None of them is
+# GPL/AGPL/LGPL; each must be re-audited when Tauri is upgraded.
+# - MPL-2.0 is weak, file-level copyleft: unmodified use as a dependency imposes no
+#   obligations on Sentinel's own sources.
+# - "Apache-2.0 WITH LLVM-exception" only relaxes Apache-2.0 attribution terms.
+exceptions = [
+    { crate = "cssparser", allow = ["MPL-2.0"] },        # tauri-utils -> dom_query
+    { crate = "cssparser-macros", allow = ["MPL-2.0"] }, # tauri-utils -> dom_query -> cssparser
+    { crate = "dtoa-short", allow = ["MPL-2.0"] },       # tauri-utils -> dom_query -> cssparser
+    { crate = "selectors", allow = ["MPL-2.0"] },        # tauri-utils -> dom_query
+    { crate = "option-ext", allow = ["MPL-2.0"] },       # tauri -> dirs -> dirs-sys
+    { crate = "target-lexicon", allow = ["Apache-2.0 WITH LLVM-exception"] }, # tauri-build -> cfg-expr
+]
+# Keep the full SPEC-0001 allowlist even if some licenses are not yet encountered.
+unused-allowed-license = "allow"
+
+[licenses.private]
+# Workspace crates are `publish = false` and unlicensed by design.
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+highlight = "all"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

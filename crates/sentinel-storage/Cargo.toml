@@ -1,0 +1,14 @@
+[package]
+name = "sentinel-storage"
+description = "Sentinel analytical (DuckDB/Parquet) and transactional (SQLite/BYOK vault) persistence layer."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Rule S1: depends ONLY on `sentinel-core`; never on providers, bquant, tauri or HTTP clients.
+[dependencies]
+sentinel-core.workspace = true
+
+[lints]
+workspace = true

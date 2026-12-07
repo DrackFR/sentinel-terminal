@@ -1,0 +1,148 @@
+/*
+ * Obsidian & Brushed Silver — design tokens.
+ * Single source of truth for every color in apps/desktop. Components consume
+ * these custom properties exclusively; no hex values outside this file.
+ */
+:root {
+  /* Surfaces (Obsidian) */
+  --surface-root: #000000;
+  --surface-panel: #07080a;
+  --surface-header: #0e1116;
+  --surface-elevated: #161b22;
+
+  /* Hairlines (1px) */
+  --hairline-default: #1f242d;
+  --hairline-focus: #384152;
+  --hairline-active: #c0c8d2;
+
+  /* Brushed Silver text */
+  --text-primary: #e6eaf0;
+  --text-secondary: #9aa4b2;
+  --text-meta: #5c6675;
+
+  /* Functional semantics */
+  --signal-up: #18c97e;
+  --signal-down: #f2484b;
+  --signal-warn: #f5a524;
+  --signal-ai: #4cc9f0;
+
+  /* Typography */
+  --font-sans: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
+  --font-size-label: 11px;
+  --font-size-body: 12px;
+  --font-size-value: 13px;
+  --line-height-mono: 1.25;
+
+  /* Geometry */
+  --hairline: 1px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+
+  color-scheme: dark;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--surface-root);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: var(--font-size-body);
+}
+
+.boot {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  height: 100%;
+}
+
+.boot__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-1) var(--space-2);
+  background: var(--surface-header);
+  border-bottom: var(--hairline) solid var(--hairline-default);
+}
+
+.boot__mark {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-value);
+  letter-spacing: 0.2em;
+  color: var(--text-primary);
+}
+
+.boot__badge {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-label);
+  font-variant-numeric: tabular-nums;
+  padding: 0 var(--space-1);
+  border: var(--hairline) solid var(--hairline-focus);
+  color: var(--text-secondary);
+}
+
+body[data-boot-state="ok"] .boot__badge {
+  color: var(--signal-up);
+  border-color: var(--signal-up);
+}
+
+body[data-boot-state="error"] .boot__badge {
+  color: var(--signal-warn);
+  border-color: var(--signal-warn);
+}
+
+.boot__panel {
+  align-self: center;
+  justify-self: center;
+  min-width: 360px;
+  padding: var(--space-3);
+  background: var(--surface-panel);
+  border: var(--hairline) solid var(--hairline-default);
+}
+
+.boot__label {
+  margin: 0;
+  font-size: var(--font-size-label);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-secondary);
+}
+
+.boot__value {
+  margin: var(--space-1) 0 var(--space-3);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-value);
+  line-height: var(--line-height-mono);
+  color: var(--text-primary);
+}
+
+.boot__meta {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  padding-top: var(--space-2);
+  border-top: var(--hairline) solid var(--hairline-default);
+}
+
+.boot__meta dt {
+  font-size: var(--font-size-label);
+  color: var(--text-meta);
+}
+
+.boot__meta dd {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--line-height-mono);
+  color: var(--text-primary);
+}

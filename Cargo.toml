@@ -1,0 +1,46 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/sentinel-core",
+    "crates/sentinel-storage",
+    "crates/sentinel-providers",
+    "crates/sentinel-bquant",
+    "apps/desktop/src-tauri",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+# Pinned MSRV (Rule S6). Must match `rust-toolchain.toml` and the CI toolchain.
+rust-version = "1.99"
+publish = false
+
+[workspace.dependencies]
+# Internal crates (Rule S1 edges are declared per member and audited by `tools/check_deps.py`).
+sentinel-core = { path = "crates/sentinel-core" }
+sentinel-storage = { path = "crates/sentinel-storage" }
+sentinel-bquant = { path = "crates/sentinel-bquant" }
+
+# External crates.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = [] }
+tauri-build = { version = "2", features = [] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+# Rules S2 / S5: production code must never panic on fallible paths, print to
+# stdout/stderr, leave `dbg!` calls behind, or hold a lock across `.await`.
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+dbg_macro = "deny"
+await_holding_lock = "deny"
+
+[profile.release]
+codegen-units = 1
+lto = true
+strip = true

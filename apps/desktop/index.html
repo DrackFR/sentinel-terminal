@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sentinel</title>
+    <link rel="stylesheet" href="/src/styles/tokens.css" />
+  </head>
+  <body>
+    <main class="boot" aria-live="polite">
+      <header class="boot__header">
+        <span class="boot__mark">SENTINEL</span>
+        <span class="boot__badge" id="boot-badge">BOOT</span>
+      </header>
+      <section class="boot__panel">
+        <p class="boot__label">Financial Research Terminal</p>
+        <p class="boot__value" id="boot-status">Initializing shell…</p>
+        <dl class="boot__meta">
+          <dt>Version</dt>
+          <dd id="boot-version">—</dd>
+          <dt>Commands</dt>
+          <dd id="boot-commands">—</dd>
+          <dt>Layers</dt>
+          <dd id="boot-layers">—</dd>
+        </dl>
+      </section>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

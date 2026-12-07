@@ -1,0 +1,135 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "0 0 * * *" # daily at 00:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUST_TOOLCHAIN: "1.99.0" # pinned MSRV; keep in sync with rust-toolchain.toml
+
+jobs:
+  ci:
+    name: ci (check, clippy, test, deny, check_deps, progress)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Tauri 2 Linux system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev \
+            libayatana-appindicator3-dev libxdo-dev libssl-dev
+
+      - name: Install pinned MSRV toolchain
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component clippy,rustfmt
+          rustup show active-toolchain
+          rustc --version
+          cargo --version
+
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: check
+        run: cargo check --workspace --all-targets --locked
+
+      - name: clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: test
+        run: cargo test --workspace --locked
+
+      - name: deny
+        run: cargo deny check
+
+      - name: check_deps (Rule S1)
+        run: |
+          python3 tools/check_deps.py --self-test
+          python3 tools/check_deps.py
+
+      - name: progress dashboard (--local)
+        run: |
+          python3 tools/sentinel_progress.py --local
+          python3 -c "import json; d=json.load(open('docs/progress.json')); assert d['summary']['functions_total']==82; assert sum(x['total'] for x in d['domains'])==82; assert [x['total'] for x in d['domains']]==[12,18,10,14,10,10,8]; print('CATALOG_OK', d['summary']['functions_total'])"
+          python3 -c "html=open('docs/progress.html',encoding='utf-8').read(); assert 'cdn.' not in html.lower() and '<script src=' not in html.lower() and '<link rel=\"stylesheet\" href=\"http' not in html.lower(); assert len(html.encode('utf-8')) < 250*1024; print('HTML_SELF_CONTAINED_OK', len(html))"
+
+  pages:
+    name: pages (publish progress dashboard)
+    needs: ci
+    if: github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+      pull-requests: read
+      checks: read
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}progress.html
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Configure Pages
+        id: pages
+        uses: actions/configure-pages@v5
+
+      - name: Fetch previously published history
+        run: |
+          curl -fsSL "${{ steps.pages.outputs.base_url }}/history.jsonl" -o "$RUNNER_TEMP/prev_history.jsonl" \
+            || echo "no previously published history.jsonl (first deployment)"
+
+      - name: Generate dashboard (--include-github-prs)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 tools/sentinel_progress.py --include-github-prs --merge-history "$RUNNER_TEMP/prev_history.jsonl"
+
+      - name: Stage dashboard artifacts
+        run: |
+          mkdir -p "$RUNNER_TEMP/site"
+          cp docs/progress.html docs/progress.json docs/history.jsonl "$RUNNER_TEMP/site/"
+          cp docs/progress.html "$RUNNER_TEMP/site/index.html"
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ runner.temp }}/site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
