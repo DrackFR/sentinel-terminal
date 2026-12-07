@@ -39,7 +39,7 @@ When complete:
 2. **Hardened ingestion (`sentinel_providers::news`).** A fail-closed XML guard over `quick-xml`, RSS 2.0 and Atom 1.0 readers, the IBGE news JSON reader, text sanitization, URL safety and canonicalization, time parsing with an explicit basis, a poll pipeline over the SPEC-0004 gateway, deterministic poll scheduling, and a versioned restart state.
 3. **Honest source catalogue (§4.1).** Seven source descriptors, each backed by evidence gathered on 2026-12-07:
    - one **Enabled** source whose endpoint and terms were both verified (`fed_press`);
-   - four official sources whose endpoint was verified but whose terms were not, shipped **OptInBlocked**: parsers tested offline, no network path reachable;
+   - four official sources shipped **OptInBlocked**: ECB terms were verified with conditions and its enablement controls are pending; BCB, IBGE and SEC terms remain unverified. Parsers are tested offline.
    - two BYOK vendors whose terms were read but whose endpoint contract was only partly visible, shipped **descriptor-only and OptInBlocked**: no parser, no fixture with guessed field names.
 4. **Link-only storage and AI default-deny.** Only headline, an optional lead of at most 300 characters (only where the terms allow it), a validated link and metadata ever leave the parser. Bodies, images and raw responses are never kept. Every news provider row says `ai_exposure = "never"`.
 
@@ -90,11 +90,13 @@ The implementing agent may create or modify **only** the paths below, inside an 
 
 ## 3. Out of Scope
 
+- P-47 ranking and research UX (diversification, fresh keys, NSIG, NTRD and story-reader surface). This spec owns ingestion only.
 - **Any UI.** No new panel, widget, command bar change or setting screen. `N`/`TOP` stay SPEC-0021's; `TREND` has no widget Spec yet. No UI-side cache (S4). No command-status promotion.
 - **DataHub carriage, host wiring and persistence.** No `MarketTickPayload` variant, no `tauri-specta` command, no Arrow endpoint, no `sentinel-host` scheduler, no DuckDB/Parquet/SQLite table. This Spec ships the pure values (`NewsFrame`, `NewsState` bytes, C6 batches) that those owners consume (X-11, X-06, X-26, X-03).
 - **Article bodies, full text, images, thumbnails, favicons, enclosures, comments, author names and e-mails.** Never fetched, never stored. The item link is never requested by Sentinel (§4.7.5).
 - **Scraping of any kind,** including HTML pages, "readability" extraction, link unfurling, prefetch, and any page behind a login, paywall or clickwrap.
 - **Press-outlet RSS feeds** (the PersonalBB list: InfoMoney, Money Times, Exame, Valor, Folha, g1 and others) and any user-entered feed URL. Outlet terms were not verified, and an arbitrary-URL fetcher is out of policy. A later amendment may add a single outlet after its written terms are recorded.
+- **P-47 ranking and research UI.** Diversification, fresh keys, NSIG, NTRD and the story reader remain follow-ups. This spec owns ingestion.
 - **Unverified endpoints and parsers for guessed vendor fields.** The Finnhub and EODHD response formats are not parsed in this Spec (§4.1, PF-7). The CVM gov.br RSS endpoint returned HTTP 404 and is excluded.
 - **AI of any kind** on news text: summaries, translation (SPEC-0021 keeps `Translate` disabled), tagging, sentiment, embeddings, MCP exposure. A later `NASK`-family Spec may revisit public-domain sources only (Q3).
 - **Topic dictionaries, keyword categories, near-duplicate story clustering and trend scores** (PersonalBB `topics_of`, `topic_scores`, `story_matcher`). They are non-binary or need TREND design; deferred to a TREND Spec.
@@ -120,12 +122,12 @@ Pre-flight items (Architect-routed unless stated):
 | Id | Item | Owner | Gates | Default if unresolved |
 |---|---|---|---|---|
 | **PF-1** | DataHub carriage of news and C6 ownership. At base, SPEC-0011 §4.4.3 accepts **no** payload on `NewsStream`, SPEC-0026 §4.4.1 forbids `NewsStream` in `DataHubEnvelopeDto`, and SPEC-0021 assigns C6 to "SPEC-0011 A2", whose text has no C6. | Architect | host wiring (X-11, X-26); **not** N1/N2 | Recommendation: add `MarketTickPayload::News(NewsFrame)` with `NewsFrame` defined by this Spec (§4.2.6), and transfer C6 ownership to this Spec (§4.3). N1 produces the values either way. |
-| **PF-2** | SPEC-0028 claims `crates/sentinel-providers/src/**` and `tests/**` minus `stream/global/rosetta`. Its boundary must also exclude `src/news/**`, `tests/news_*.rs` and `tests/fixtures/news/**`. | Architect | N1 | Without it, N1 and SPEC-0028 overlap: `BLOCKED: pre-flight PF-2`. |
+| **PF-2** | SPEC-0028 claims `crates/sentinel-providers/src/**` and `tests/**` minus `stream/global/rosetta`. Its boundary must also exclude `src/news/**`, `tests/news_*.rs` and `tests/fixtures/news/**`. M3 must explicitly delegate the last path to the news provenance fixture gate in §4.12.3, excluding it from the global `fixtures_provenance` inventory and `fixture_families` discovery. | Architect | N1 | Without it, N1 and SPEC-0028 overlap: `BLOCKED: pre-flight PF-2`. |
 | **PF-3** | SPEC-0011 merged on `main` (`FreshnessPolicy`, `TopicPolicy::for_topic`). | Architect | N1 | Blocked. |
 | **PF-4** | Chore commit on `main` adding `quick-xml = { version = "0.42", default-features = false }` to `crates/sentinel-providers/Cargo.toml`. `quick-xml 0.42.0` is already in `Cargo.lock` (pulled by `plist`) and passes `cargo deny check`, so the external crate set does not change. | Architect | N1 | Blocked. A hand-written XML tokenizer is **not** an allowed fallback. |
 | **PF-5** | SPEC-0028 M1 merged (policy file, policy gate, `FetchMode`, opt-in gate). | Architect | N2 | Blocked. |
-| **PF-6** | Human terms review for `ecb_press`, `bcb_press`, `ibge_news`, `sec_press`: record `terms_url`, `verified_at`, redistribution, lead permission. SEC terms must be read with a declared User-Agent. | Human | enabling each source (a later amendment flips its status) | Stays `OptInBlocked`. |
-| **PF-7** | BYOK `finnhub_news` and `eodhd_news`: confirm from official documentation the base URL, authentication mechanism, response field names, pagination and plan limits, and record them with dates. | Human / Architect | a later amendment adding the parsers | Descriptor-only, `OptInBlocked`. |
+| **PF-6** | Human source review before enabling `ecb_press`, `bcb_press`, `ibge_news` or `sec_press`. For ECB, verify that attribution is surfaced and the integration excludes authors' documents, logos and framed content. For the other sources, record `terms_url`, `verified_at`, redistribution and lead permission, using a declared User-Agent for SEC access. | Human | enabling each source (a later amendment flips its status) | Stays `OptInBlocked`. |
+| **PF-7** | BYOK `finnhub_news` and `eodhd_news`: confirm from official documentation the base URL, authentication mechanism, response field names, pagination and plan limits, and record them with dates. Reuse the existing vendor identity, credential slot, rate-limit scope and Rosetta mapping for Finnhub and EODHD. The news descriptor ID is a feed label, not a second key or a vendor identity. | Human / Architect | a later amendment adding the parsers | Descriptor-only, `OptInBlocked`. |
 | **PF-8** | `ibge_news`: confirm the time zone of `data_publicacao` (no offset in the payload) and an https host for item links (the payload links are `http://`). | Human | enabling `ibge_news` | Basis `capture`; `http://` links rejected; stays blocked. |
 | **PF-9** | Soar-Terminal provenance of `newsfeed.py` / `news_filter.py` (header-attested). | Human owner | nothing (behaviour-only derivation) | Treated as owner code per ledger decision. |
 
@@ -136,7 +138,7 @@ Evidence below was gathered on **2026-12-07** with one logged-out GET per URL an
 | id | Endpoint(s) | Format observed | Terms evidence | Status (N1) |
 |---|---|---|---|---|
 | `fed_press` | `https://www.federalreserve.gov/feeds/press_all.xml` | RSS 2.0, `text/xml`, 20 items; `title`, `link` and `guid` (equal, in CDATA), `description`, `category`, `pubDate` RFC 2822 in GMT | `https://www.federalreserve.gov/disclaimer.htm`: "Unless otherwise indicated, information on Board's website is in the public domain and may be copied and distributed without permission. Please cite to the Board as the source of the information." Seals and logos are protected; hyperlinking is permitted. | **Enabled** |
-| `ecb_press` | `https://www.ecb.europa.eu/rss/press.html` | RSS 2.0, `application/rss+xml`, 15 items; `title`, `link` = `guid`, `pubDate` with `+0100`; no `description` in the sampled item; links observed with a doubled slash (`…eu//press/…`), some to `.pdf` | The disclaimer page (`https://www.ecb.europa.eu/services/using-our-site/disclaimer/html/index.en.html`) has no reuse grant in its text; no copyright page was found. **Not verified.** | **OptInBlocked** (PF-6) |
+| `ecb_press` | `https://www.ecb.europa.eu/rss/press.html` | RSS 2.0, `application/rss+xml`, 15 items; `title`, `link` = `guid`, `pubDate` with `+0100`; no `description` in the sampled item; links observed with a doubled slash (`…eu//press/…`), some to `.pdf` | The [ECB copyright terms](https://www.ecb.europa.eu/services/using-our-site/disclaimer/html/index.en.html#copyright) permit accurate reuse of information obtained from the site with ECB attribution. Modified information must be labelled. Specific named-author publications require separate permission, and promotional or business links must open outside frames. | **OptInBlocked** (PF-6) |
 | `bcb_press` | `https://www.bcb.gov.br/api/feed/sitebcb/sitefeeds/notasImprensa`, `https://www.bcb.gov.br/api/feed/sitebcb/sitefeeds/comunicadoscopom` | Atom 1.0, `application/atom+xml`, 10 entries; `id` (`sitefeeds_<n>`), `title`, `updated` RFC 3339 `-03:00`, `link rel="alternate"` (doubled slash), `content type="html"` holding the **full escaped note text** | No terms page discoverable from the (script-rendered) home page. **Not verified.** | **OptInBlocked** (PF-6) |
 | `ibge_news` | `https://servicodados.ibge.gov.br/api/v3/noticias/` | JSON; envelope `count, page, totalPages, nextPage, items[]`; item keys `id, tipo, titulo, introducao, data_publicacao` (`dd/mm/yyyy HH:MM:SS`, no offset), `link` (`http://agenciadenoticias.ibge.gov.br/…`), `editorias, destaque, imagens, produto_id, produtos, produtos_relacionados` | API docs page answered HTTP 403 to the probe; SPEC-0028 also records the IBGE licence as unverified. **Not verified.** | **OptInBlocked** (PF-6, PF-8) |
 | `sec_press` | `https://www.sec.gov/news/pressreleases.rss` | RSS 2.0, 25 items; `title`, `link`, `description`, `pubDate` with `-0500`, `dc:creator`, `guid isPermaLink="false"` (UUID) | `https://www.sec.gov/privacy` answered HTTP 403 ("Automated access … must comply with … Fair Access") because the probe had no declared User-Agent. **Not verified.** | **OptInBlocked** (PF-6) |
@@ -146,7 +148,7 @@ Evidence below was gathered on **2026-12-07** with one logged-out GET per URL an
 
 Status semantics (binding):
 - **Enabled:** the pipeline may build requests. In N2 the policy row says `fetch_mode = "automatic"`.
-- **OptInBlocked:** `NewsSource::requests` returns `NewsError::Blocked { provider, reason }` **unconditionally**, even if a SPEC-0028 `OptInGrant` exists. Only an amendment to this Spec, made after PF-6 or PF-7 resolves, changes a status. Parsers of blocked official sources are implemented and tested offline. In N2 the row says `fetch_mode = "opt_in_download"`, `default_enabled = false`, with a non-empty `unverified`.
+- **OptInBlocked:** `NewsSource::requests` returns `NewsError::Blocked { provider, reason }` **unconditionally**, even if a SPEC-0028 `OptInGrant` exists. Only an amendment to this Spec, made after PF-6 or PF-7 resolves, changes a status. Parsers of blocked official sources are implemented and tested offline. In N2 the row says `fetch_mode = "opt_in_download"`, `default_enabled = false`, and an `unverified` list only for unresolved terms fields. An implementation or provenance gate can block a source whose terms have already been verified.
 - **Descriptor-only:** blocked, and in addition no parser exists; `parse` returns `NewsError::Blocked`.
 
 ### 4.2 Core Types (`sentinel_core::news`, pure, no I/O)
@@ -295,7 +297,7 @@ key_kind = "guid"  if descriptor.guid_stable and the native key is non-empty aft
 NewsItemId = lowercase_hex( SHA-256( "sentinel-news-id/v1" 0x1F provider_id 0x1F key_kind 0x1F key ) )[0..32]
 ```
 
-Native keys per source: `fed_press` RSS `guid`; `ecb_press` RSS `guid`; `bcb_press` Atom `id`; `ibge_news` JSON `id` rendered as a decimal string; `sec_press` RSS `guid`. All five descriptors declare `guid_stable = true` on the strength of the observed shapes (§4.1). URL aliasing (§4.4.3) protects against a source that changes a guid on edit.
+Native keys per source: `fed_press` RSS `guid`; `ecb_press` RSS `guid`; `bcb_press` Atom `id`; `ibge_news` JSON `id` rendered as a decimal string; `sec_press` RSS `guid`. All five descriptors declare `guid_stable = true` on the strength of the observed shapes (§4.1). URL deduplication (§4.4.3) suppresses another GUID that points to an already indexed URL, even when the alternate GUID carries an edit.
 
 #### 4.4.2 Canonical URL and `UrlKey` (`providers::news::url`)
 
@@ -317,10 +319,11 @@ pub struct SeenEntry {
 pub enum Observation {
     New,                                  // emit with version 1
     Unchanged,                            // emit nothing; last_seen_ns refreshed
-    Revised { version: u32 },             // emit with this version (= previous + 1)
+    Revised { version: u32, first_received_ns: i64 }, // emit with incremented version
     DuplicateOf(NewsItemId),              // emit nothing; alias of an existing item
     RevisionCapReached,                   // emit nothing; > 16 versions (anti-flapping)
 }
+#[derive(PartialEq)]
 pub struct SeenIndex { /* BTreeMap<NewsItemId, SeenEntry> + BTreeMap<UrlKey, NewsItemId> */ }
 impl SeenIndex {
     pub const DEFAULT_CAPACITY: usize = 20_000;
@@ -331,15 +334,16 @@ impl SeenIndex {
     pub fn evict(&mut self, now_ns: i64);           // window first, then capacity
     pub fn seed(&mut self, rows: impl IntoIterator<Item = (NewsItemId, SeenEntry)>);  // cold start (§4.11)
     pub fn len(&self) -> usize;
+    pub fn entries(&self) -> impl Iterator<Item = (&NewsItemId, &SeenEntry)>;
 }
 ```
 
 Rules, applied in this order:
-1. **Same id.** Same `content_hash` → `Unchanged`. Different hash → `Revised { version + 1 }`, unless the entry already holds version 16 → `RevisionCapReached`.
-2. **New id with a known `url_key`,** from the same or another provider → `DuplicateOf(existing id)`. The first-known item wins. Cross-source duplicates are therefore never emitted twice; precedence is the observation order.
-3. Otherwise → `New`, version 1.
-4. **Batch order.** The pipeline observes the candidates of one response in `(published_ns asc, id asc)` order, so the result does not depend on feed order.
-5. **Eviction.** `evict` drops entries with `last_seen_ns < now − window`; while `len() > capacity` it drops the entry with the smallest `(last_seen_ns, id)`. Both are deterministic.
+1. **Same ID.** An identical `content_hash` is `Unchanged`. When content changes, if the new `url_key` is already indexed to a different ID, return `DuplicateOf(other_id)` without altering either entry. Otherwise emit `Revised` with the incremented version and original `first_received_ns`, or `RevisionCapReached` at version 16. An accepted URL change removes the old mapping only when owned by this ID, then installs the new one. Each live entry owns exactly one current URL key.
+2. **New ID with a known `url_key`.** Return `DuplicateOf(existing_id)` for either same-source or cross-source duplicates. The first observed item keeps its ID and content. Suppression adds no mapping for the alternate ID. A same-URL edit under an alternate GUID is intentionally suppressed.
+3. Otherwise emit `New`, version 1, and index its current URL.
+4. **Batch order.** Sort normalized candidates within a response by `(published_ns, id, content_hash, canonical_row_bytes)` ascending. Include the canonical row bytes to break a tie even when a non-hashed field differs. Keep the first candidate for each ID and count the rest as `DuplicateInResponse`, instead of treating inconsistent duplicates in one poll as successive revisions. Poll-endpoint order breaks ties across responses.
+5. **Eviction and seed.** `evict` drops entries older than the window, then the smallest `(last_seen_ns, id)` until within capacity. Removing an entry also removes its owned URL key. Seed in `(first_received_ns, id)` order and drop any seed row whose current URL already has an owner. A current URL key has exactly one live owner. Never keep a URL mapping whose owner is absent.
 
 `DuplicateOf` and `RevisionCapReached` increment counters in `NewsPollStats` (§4.9.4). An evicted item that reappears is `New`; the max-age rule (§4.6.2) makes this rare because `window` (30 days) is at least the max item age of every source.
 
@@ -347,7 +351,7 @@ Rules, applied in this order:
 
 #### 4.5.1 Content hash
 
-`ContentHash = lowercase_hex(SHA-256(...))` over these fields, each as UTF-8 and separated by `0x1F`, in this order: `headline`, `summary` (empty string when `None`), `url`, `published_ns` (decimal), `published_basis`, `category`, `region` (empty when `None`), `lang`, `severity_hint` (empty when `None`), `figis` (comma-joined), `source`. Excluded: `received_ns`, `version`, `content_hash` itself, `url_key`.
+`ContentHash = lowercase_hex(SHA-256(...))` over these fields, each as UTF-8 and separated by `0x1F`, in this order: `headline`, `summary` (empty string when `None`), `url`, publication identity (decimal `published_ns` for `Source`, the literal `capture` for `Capture`), `published_basis`, `category`, `region` (empty when `None`), `lang`, `severity_hint` (empty when `None`), `figis` (comma-joined), `source`. Excluded: `received_ns`, `version`, `content_hash` itself, `url_key`.
 
 #### 4.5.2 Semantics
 
@@ -355,7 +359,7 @@ Rules, applied in this order:
 - Each version is immutable. A revision is a full replacement row with the same `id`; consumers upsert by `id` and keep the highest `version`.
 - **No withdrawal inference.** An item that disappears from a rolling feed is not deleted, retracted or marked. None of the verified sources publishes an explicit retraction signal, so this Spec models none.
 - An A → B → A content sequence yields versions 1, 2, 3; there is no undo detection.
-- `received_ns` of a revision is the capture time of that revision. For revisions, `published_ns` keeps the source value, or the version-1 capture time when the basis is `Capture`.
+- `received_ns` of a revision is the capture time of that revision. For a `Capture` revision, set emitted `published_ns` to the original `first_received_ns` returned by `observe`. Hashing uses the `capture` literal before this assignment. A `Source` revision keeps the normalized source publication time.
 
 ### 4.6 Time, Language, Nulls and Tags
 
@@ -368,7 +372,7 @@ Rules, applied in this order:
 | IBGE `data_publicacao` | `dd/mm/yyyy HH:MM:SS` has no offset → **not interpretable** until PF-8 records a basis |
 | Any value without an explicit offset or zone, unparseable, or more than 15 minutes after `received_ns` | `published_ns = received_ns`, `published_basis = Capture` |
 
-No source time zone is ever assumed. PersonalBB assumed Brasília time for zone-less stamps; this Spec does not.
+Use root AGENTS.md D3 for documented wall-clock and date-only publication fields. Until a source time basis is established, a zone-less field uses the first-capture fallback. `received_ns` remains the ingestion timestamp and the cutoff for the backlog.
 
 #### 4.6.2 Maximum item age
 
@@ -403,7 +407,7 @@ These norms are defensive limits for public content. The Spec states limits and 
 #### 4.7.1 Response admission
 
 - The body must be at most **2 MiB** after decompression; otherwise the whole response is refused (`NewsError::TooLarge`) without parsing. Until SPEC-0028 admission enforces a per-request cap while streaming (X-28c), the check runs on `RawResponse.body.len()`.
-- HTTP status other than 200 → `NewsError::Http { status }`. Retries and backoff belong to the gateway; the pipeline adds no retry loop.
+- HTTP status outside 200–299 returned by the gateway → `NewsError::Http { status }`. Retries and backoff belong to the gateway; the pipeline adds no retry loop.
 - At most **500 items** are parsed per response; the rest are skipped and counted (`items_truncated`).
 
 #### 4.7.2 XML guard (fail closed)
@@ -475,9 +479,9 @@ Every news provider row says `ai_exposure = "never"`, including `fed_press`. Con
 | id | tos_class | export_class | licence | ai_exposure | fetch_mode | default_enabled | unverified | notes |
 |---|---|---|---|---|---|---|---|---|
 | `fed_press` | public_domain | attribution_required | `LicenseRef-FRB-website-disclaimer` | never | automatic | true (Q1) | `[]` | `attribution = "Source: Board of Governors of the Federal Reserve System"`; `terms_url` = the disclaimer URL; `verified_at = 2026-12-07` |
-| `ecb_press` | free_api_terms | personal_use | `LicenseRef-ECB-website-terms` | never | opt_in_download | false | `["tos_class","export_class","licence"]` | PF-6 |
+| `ecb_press` | free_api_terms | attribution_required | `LicenseRef-ECB-website-terms` | never | opt_in_download | false | `[]`, `verified_at = 2026-12-07` | Attribution `Source: European Central Bank`; PF-6 for implementation controls |
 | `bcb_press` | free_api_terms | personal_use | `LicenseRef-BCB-website-terms` | never | opt_in_download | false | `["tos_class","export_class","licence"]` | PF-6 |
-| `ibge_news` | open_data | personal_use | `LicenseRef-IBGE-terms` | never | opt_in_download | false | `["export_class","licence"]` | PF-6, PF-8 |
+| `ibge_news` | open_data | personal_use | `LicenseRef-IBGE-terms` | never | opt_in_download | false | `["tos_class","export_class","licence","terms_url"]` | PF-6, PF-8 |
 | `sec_press` | public_domain | personal_use | `LicenseRef-SEC-website-policy` | never | opt_in_download | false | `["tos_class","export_class","licence"]` | PF-6; declared User-Agent mandatory |
 | `finnhub_news` | byok_vendor | personal_use | `LicenseRef-Finnhub-ToS` | never | opt_in_download | false | `["limits"]` | PF-7; terms quoted in §4.1 |
 | `eodhd_news` | byok_vendor | personal_use | `LicenseRef-EODHD-ToS` | never | opt_in_download | false | `["limits"]` | PF-7; terms quoted in §4.1 |
@@ -512,7 +516,7 @@ At most one request is in flight per provider. The host owns the timer (X-26); t
 
 ```rust
 pub async fn poll_once(source: &dyn NewsSource, gateway: &HttpGateway, clock: &dyn Clock,
-                       resolver: &dyn EntityResolver, state: &mut NewsState)
+                       resolver: &(dyn EntityResolver + Sync), state: &mut NewsState)
     -> Result<(NewsFrame, NewsPollStats), NewsError>;
 ```
 
@@ -521,7 +525,7 @@ Steps:
 2. Build requests; for each: `gateway.get`.
 3. Admission (§4.7.1).
 4. If the body SHA-256 equals the cursor's `last_body_sha256`: skip parsing, emit an empty frame, count `unchanged_body`.
-5. Otherwise: parse, sanitize, validate links, resolve time and language, filter (§4.12), derive `id`, `url_key` and `content_hash`, resolve tags.
+5. Otherwise: parse, sanitize, validate links, resolve time and language, filter (§4.12), resolve tags, then derive `id`, `url_key` and `content_hash` from the normalized content.
 6. Sort candidates and observe them in the `SeenIndex`.
 7. Build the frame from `New` and `Revised` items; then `evict`.
 8. Update the cursor: success time, zero failures, body hash.
@@ -530,7 +534,7 @@ On any error after step 1, the cursor records the attempt, increments `consecuti
 
 #### 4.9.4 `NewsPollStats`
 
-Counters: `bytes`, `items_seen`, `items_truncated`, `accepted`, `new`, `revised`, `unchanged`, `duplicates`, `revision_cap`, `unchanged_body`, `unresolved_symbols`, and `rejected: BTreeMap<ItemRejectKind, u32>`. These are for host health and logs; they are not published to the UI.
+Counters: `bytes`, `items_seen`, `items_truncated`, `accepted`, `new`, `revised`, `unchanged`, `duplicates`, `revision_cap`, `unchanged_body`, `unresolved_symbols`, and `rejected: BTreeMap<ItemRejectKind, u32>` (including `DuplicateInResponse`). These are for host health and logs; they are not published to the UI.
 
 ### 4.10 Backlog Selection (`backlog.rs`, pure)
 
@@ -567,10 +571,10 @@ pub fn encode_state(state: &NewsState) -> Result<Vec<u8>, NewsError>;   // deter
 pub fn decode_state(bytes: &[u8]) -> Result<NewsState, NewsError>;      // rejects schema != 1 and > 8 MiB
 ```
 
-- The encoding is JSON via `sonic-rs`. Struct fields are written in declaration order, cursors sorted by `(provider, endpoint_index)`, and seen entries sorted by `id`. Encoding the same state twice gives identical bytes.
+- The encoding is JSON via `sonic-rs`. Struct fields are written in declaration order, cursors sorted by `(provider, endpoint_index)`, and seen entries sorted by `id`. Rebuild the URL index from those entries on decode and reject multiple owners for one key. Compare the reconstructed state by value. Encoding the same state twice gives identical bytes.
 - The host persists the bytes after each poll, at most once per 10 s, and restores them at boot (X-26, X-03). The state holds hashes and identifiers only, never text.
 - **Warm restart:** decode, then continue. Replaying the last response gives `Unchanged` for every item and zero emitted items.
-- **Cold start** (bytes missing, corrupt or a different schema): the host seeds the index from storage with the latest version of each item received within the window (`SeenIndex::seed`). If storage is unavailable too, the index starts empty and the first frame of each provider carries `cold_start = true`; consumers still upsert by `id`. Versions restart at 1 only in that last case, which X-03 resolves by keying storage on `(id, content_hash)`.
+- **Cold start** (bytes missing, corrupt or a different schema): the host seeds the index from storage with each item's latest version and its original `first_received_ns`, for items whose latest receipt is within the window (`SeenIndex::seed`). If storage is unavailable too, the index starts empty and the first frame of each provider carries `cold_start = true`; consumers still upsert by `id`. When storage returns after an empty-index start, reseed against its current persisted versions before persisting new versions. A version conflict is surfaced and cannot overwrite a persisted head.
 
 ### 4.12 Provider Adapters
 
@@ -612,7 +616,7 @@ pub fn all_news_sources() -> Vec<Box<dyn NewsSource>>;   // exactly the seven id
 #### 4.12.3 Synthetic fixtures (`tests/fixtures/news/**`)
 
 - Every fixture is hand-written or generated in test code. **Every headline, title and lead text in every fixture begins with `SYNTHETIC`.** Hosts are the real `link_hosts` (needed to test the allow-list); paths contain `synthetic`.
-- `FIXTURES.toml` lists every file with `synthetic = true`, its source id and purpose. A test fails if a file under the directory is not listed or is listed as not synthetic.
+- The delegated `tests/fixtures/news/FIXTURES.toml` lists each fixture using SPEC-0028's `path`, `provider`, `origin = "synthetic"` and `status` fields. It lists fixture payloads relative to its directory, excluding the inventory itself. The local provenance gate owns this folder once PF-2 is satisfied. A test fails if any payload file under the directory has missing, duplicate or non-synthetic metadata.
 - Required families: per source (`fed_press`, `ecb_press`, `bcb_press` × 2 endpoints, `ibge_news`, `sec_press`): `success`, `empty`, `revision` (same ids, changed text), `error` (malformed). Shared negatives: DOCTYPE, unknown entity, depth 33, oversized body, undeclared invalid UTF-8, declared `windows-1252`, `javascript:`/`data:`/`http:` links, IP-literal host, foreign host, userinfo, port 8443, bidi and zero-width characters, future `pubDate`, zone-less date, stale item, duplicate guid, same URL under another guid, the same URL from two providers, a 600-item feed, and HTML with `script` and `img` in a description.
 
 ### 4.13 Consumption by N / TOP / TREND (Contracts Only)
@@ -632,7 +636,7 @@ No panel, setting or UI cache is added. `sector` stays null, so SPEC-0021's sect
 
 #### 4.13.2 Registry hook (N2)
 
-`pub fn register_news_providers(reg: &mut ProviderRegistry) -> Result<(), ProviderError>` registers the **five** official manifests through the existing `ProviderRegistry::register`. `ProviderRegistry::bundled()` is not edited. `finnhub_news` and `eodhd_news` have no manifest until the amendment that follows PF-7. Manifest fields: `asset_classes = ["MAC"]` for `fed_press`, `ecb_press`, `bcb_press`, `ibge_news`; `["EQ"]` for `sec_press`; `protocols = ["rest"]`; `pit_vintages = false`; `byok_required = false`; `commercial_redistribution_allowed = false` for all five; `contract_tests = ["tests/news_sources.rs"]`; `rate_limit` per §4.9.1. The asset-class values are a declarative fit for the manifest, which has no news class.
+`pub fn register_news_providers(reg: &mut ProviderRegistry) -> Result<(), ProviderError>` registers the **five** official manifests through the existing `ProviderRegistry::register`. `ProviderRegistry::bundled()` is not edited. `finnhub_news` and `eodhd_news` have no manifest until the amendment that follows PF-7. N1 never registers live sources before N2 installs the manifests and policy. Manifest `region` is `US`, `EU`, `BR`, `BR`, `US` for the five official providers in the order above. Manifest fields: `asset_classes = ["MAC"]` for `fed_press`, `ecb_press`, `bcb_press`, `ibge_news`; `["EQ"]` for `sec_press`; `protocols = ["rest"]`; `pit_vintages = false`; `byok_required = false`; `commercial_redistribution_allowed = false` for all five; `contract_tests = ["tests/news_<id>_contract.rs"]` (one matching file per official provider); `rate_limit` per §4.9.1. The asset-class values are a declarative fit for the manifest, which has no news class.
 
 ### 4.14 Soar-Terminal / PersonalBB Reuse Map
 
@@ -655,11 +659,11 @@ No panel, setting or UI cache is added. `sector` stays null, so SPEC-0021's sect
 | Id | Target | Request |
 |---|---|---|
 | X-11 | SPEC-0011 / SPEC-0002 (core datahub) | Add `MarketTickPayload::News(NewsFrame)`; in `MarketTickEnvelope::validate`, accept `News` on `NewsStream(ch)` iff `frame.channel == ch` and every item passes `NewsItem::validate`, plus `Status`; re-export `sentinel_core::news` at crate root if the Architect wants it (PF-1). |
-| X-21 | SPEC-0021 | C6 owner becomes SPEC-0032; consumers may ignore appended columns 16–20. Render `headline`/`summary` as text only. Show `attribution` in the story pane. The export handler omits rows whose `export_class` is `personal_use` or `forbidden`. Links open only through C5 `openExternalUrl`. `Translate` stays disabled. |
+| X-21 | SPEC-0021 | C6 owner becomes SPEC-0032; consumers may ignore appended columns 16–20. Render `headline`/`summary` as text only. Show `attribution` in the story pane. The export handler omits rows whose `export_class` is `personal_use` or `forbidden`. Links open only through C5 `openExternalUrl`. `Translate` stays disabled. Preserve CENB's News/Research/Speeches distinction through a later provider-category mapping. |
 | X-06 | SPEC-0006 follow-up | Frame encoding of `NewsFrame.items` as C6 Arrow for `news:stream:*`; the `news.backlog` dataset through `fetch_dataset_arrow` with `asOfUtc` mandatory and `select_backlog` semantics. |
 | X-26 | SPEC-0026 | Host owns: the poll timer (`next_due`), one in-flight request per provider, `poll_once` calls, publishing frames, persisting `NewsState` (≤ 1 write per 10 s), cold-start seeding, routing `news:stream:*` 0→1 subscriptions to the providers of that channel, allowing `NewsStream` in `DataHubEnvelopeDto` once X-11 lands, and `NewsSourceHealth` in the health heartbeat. Grants are refused for any source that is not `Enabled`. |
-| X-03 | SPEC-0003 / SPEC-0027 (storage) | Append-only news version rows keyed `(id, version)`, idempotent on `(id, content_hash)`, holding exactly the §4.3 columns; retention purge (§4.8.2); a read API returning the latest version per id within a window (cold-start seed); one opaque `NewsState` blob in `state.sqlite3`. No body, image or raw-response column. |
-| X-28 | SPEC-0028 | (a) Exclude `src/news/**`, `tests/news_*.rs`, `tests/fixtures/news/**` from its boundary (PF-2). (b) Accept the seven appended rows (§4.8.4). (c) A per-request maximum body size enforced while reading, used by news at 2 MiB. (d) Redaction covers the `api_token` query name (EODHD). |
+| X-03 | SPEC-0003 / SPEC-0027 (storage) | Append-only news rows keyed `(id, version)`, retry-idempotent only when that tuple's content hash also matches. Keep later occurrences of A in an A→B→A sequence. Store exactly the §4.3 columns and purge whole items per §4.8.2. Expose the latest version with its original first receipt for cold-start seeding; one opaque `NewsState` blob in `state.sqlite3`. No body, image or raw-response column. |
+| X-28 | SPEC-0028 | (a) Exclude `src/news/**`, `tests/news_*.rs`, `tests/fixtures/news/**` from its boundary and delegate fixture checking of the latter to the local inventory (§4.12.3); skip that subtree in M3's global provenance and family tests (PF-2). (b) Accept the seven appended rows (§4.8.4). (c) A per-request maximum body size enforced while reading, used by news at 2 MiB. (d) Redaction covers the `api_token` query name (EODHD). |
 | X-14 / X-12 / X-18 | SPEC-0014, SPEC-0012, SPEC-0018 | Hard refusal of `news.*` datasets and `news:stream:*` topics, and no news text in any LLM context (`ai_exposure = never`). |
 | X-31 | SPEC-0031 | Boundary note: press-release headlines are news (here); release schedules are calendar rows (SPEC-0031). No shared code; no shared fixture. |
 | X-10 | SPEC-0010 | A later amendment here adds a `filings` channel mapping adapter over SPEC-0010's 8-K and CVM IPE outputs; SPEC-0010 is unchanged now. |
@@ -678,7 +682,7 @@ Benchmarks run on synthetic inputs generated inside the bench code (no fixture b
 | `news_items_to_batch` (`core news_bench/batch_5k`) | 5,000 items | p95 ≤ 15 ms |
 | `select_backlog` (`core news_bench/backlog_20k`) | 20,000 rows, a `query` and a `limit` of 500 | p95 ≤ 20 ms |
 | `encode_state` + `decode_state` (`providers news_bench/state_roundtrip`) | 20,000 seen entries | p95 ≤ 60 ms; encoded size ≤ 8 MiB |
-| RAM: `SeenIndex` at capacity | 20,000 entries | ≤ 8 MiB (bounded-size estimate test: entries × per-entry upper bound) |
+| RAM: `SeenIndex` at capacity | 20,000 entries | ≤ 16 MiB (bounded-size estimate test: entries × per-entry upper bound) |
 | RAM: one poll | 2 MiB body | peak live allocations ≤ 3 × body size, asserted by bounding every intermediate buffer in code review and by the `TooLarge` refusal |
 
 No UI hot path is touched. DataHub, IPC and WebView budgets belong to X-06, X-26 and SPEC-0021.
@@ -724,13 +728,14 @@ Each criterion is tagged with its milestone; each PR satisfies every criterion w
 - [ ] [N1] `news_item_arrow_schema()` field names, types and nullability equal the 20 rows of §4.3 in order; the first 15 equal SPEC-0021 C6 exactly (a test lists them literally).
 - [ ] [N1] `NewsItem::validate` rejects each invariant violation of §4.2.2 with an error naming the field, and the error text contains none of the item's values (one test case per invariant).
 - [ ] [N1] `news_items_to_batch` orders rows `(published_ns desc, id asc, version desc)` and writes `tickers`/`figis` as comma lists (`""` when empty).
-- [ ] [N1] `SeenIndex` returns `New`, `Unchanged`, `Revised{2}`, `DuplicateOf` (same provider, new guid, same URL), `DuplicateOf` (other provider, same URL) and `RevisionCapReached` (17th distinct content) on the scripted sequence of the `news_dedup` test, and the result is identical when the input candidates of one batch are shuffled.
+- [ ] [N1] `SeenIndex` returns `New`, `Unchanged`, `Revised { version: 2, first_received_ns }`, `DuplicateOf` (same provider, new guid, same URL), `DuplicateOf` (other provider, same URL) and `RevisionCapReached` (17th distinct content) on the scripted sequence of the `news_dedup` test, and the result is identical when the input candidates of one batch are shuffled. Conflicting same-GUID candidates produce one canonical candidate and `DuplicateInResponse`. An item with a changed URL followed by eviction has no orphan URL key. Independent fixtures cover same- and cross-source URL duplicates, including changed content under a new GUID.
+- [ ] [N1] Two different response bodies observed with different clock values, containing the same zone-less normalized item, produce `New` then `Unchanged`. Changing that item's headline emits exactly one revision with the original `published_ns` and the current poll's `received_ns`.
 - [ ] [N1] Eviction by window and by capacity removes exactly the entries predicted by `(last_seen_ns, id)` in the `news_dedup_evict` test.
 - [ ] [N1] `select_backlog` excludes versions with `received_ns > as_of_ns`, returns the highest eligible version per id, applies category, region, coverage and folded `query` filters, orders `(published_ns desc, id asc)`, and rejects `limit` 0 and 501.
 - [ ] [N1] `classify_source_health` and `frame_badge` return the expected value at each boundary (±1 ns around `2 × interval + 60 s`, 3 failures, the 60 s and 20 min POLLED thresholds).
 
 **Ingestion safety**
-- [ ] [N1] Each negative fixture of §4.12.3 produces the specified `NewsError` or `ItemReject` kind, and no panic occurs (each fixture has its own test case).
+- [ ] [N1] Each malformed or rejected fixture of §4.12.3 yields the expected `NewsError` or `ItemReject` kind without a panic. Valid alternate encodings and URL duplicates exercise their accepted or suppressed outcomes.
 - [ ] [N1] A body of 2 MiB + 1 byte is refused with `TooLarge` before any parse event (asserted with a parse-call counter at zero).
 - [ ] [N1] A 600-item feed yields exactly 500 parsed items and `items_truncated = 100`.
 - [ ] [N1] Sanitization removes every character of the §4.2.2 control, bidi and zero-width sets, drops `script`/`img` contents, and applies the lead cut: the `lead_cut` test covers 300-, 301-char inputs and a cut with no space after position 200.
@@ -756,7 +761,7 @@ Each criterion is tagged with its milestone; each PR satisfies every criterion w
 - [ ] [N1] Cold start with `seed` from the previously emitted items gives the same frames as the warm path for the next poll; cold start without seed sets `cold_start = true` on the first frame only.
 
 **Fixtures and provenance**
-- [ ] [N1] Every file under `tests/fixtures/news/` is listed in `FIXTURES.toml` with `synthetic = true`, and every headline, title and lead text in those files begins with `SYNTHETIC` (enforced by a test).
+- [ ] [N1] Every payload fixture under `tests/fixtures/news/` is listed in `FIXTURES.toml` with `origin = "synthetic"`, and every headline, title and lead text in those files begins with `SYNTHETIC` (enforced by a test).
 - [ ] [N1] The PR body states that no code was read from FinceptTerminal and lists the §4.14 rows the implementer derived.
 
 **Manifests and policy (N2)**
@@ -766,7 +771,7 @@ Each criterion is tagged with its milestone; each PR satisfies every criterion w
 
 **Performance**
 - [ ] [N1] The five benches of §5 run, and their p95 values are at or below the ceilings; literal criterion output is in the handoff.
-- [ ] [N1] The `SeenIndex` RAM estimate test asserts ≤ 8 MiB at 20,000 entries.
+- [ ] [N1] The `SeenIndex` RAM estimate test asserts ≤ 16 MiB at 20,000 entries, accounting for both indices, string capacity and map overhead.
 
 **Process**
 - [ ] All commands in Section 6 exit with the expected code and literal outputs are recorded in the handoff artifact.
@@ -781,4 +786,4 @@ Each criterion is tagged with its milestone; each PR satisfies every criterion w
 2. **Q2 — retention.** *Recommendation:* 60 days default, user-configurable (X-03). Headlines lose research value quickly, and a short window limits what personal-use vendor data sits on disk.
 3. **Q3 — AI on public-domain feeds later?** *Recommendation:* keep `never` for every news id now. A future `NASK`-family Spec may propose `open` for `fed_press` only, with its own consent flow; BYOK news stays `never` under the quoted terms.
 4. **Q4 — press outlets.** *Recommendation:* no outlet RSS until one is requested by name and its written terms permit headline-and-link display in a personal tool; each is then one descriptor amendment with its own evidence row. No generic "add any feed URL" feature, because it turns the ingestion path into an arbitrary fetcher.
-5. **Q5 — unblocking path.** *Recommendation:* PF-6 reviews happen in one human session with the four official terms pages; each confirmed source is flipped by a one-row amendment to §4.1 and §4.8.4 plus its N2 row, with `verified_at` and the quoted clause.
+5. **Q5 — unblocking path.** Complete the ECB attribution and item-scope checks and review terms for BCB, IBGE and SEC. Each approved source needs an amendment to §§4.1 and 4.8.4 and its N2 row, with dated evidence and the controls needed for that source.
