@@ -1,0 +1,15 @@
+[package]
+name = "sentinel-extract"
+description = "Sentinel auditable document KPI extraction (Docling + PaddleOCR-VL, provenance trail)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Rule S1: may depend on core, storage, providers, llm and squant; never on desktop, mcp or tauri/UI
+# crates.
+[dependencies]
+sentinel-core.workspace = true
+
+[lints]
+workspace = true
