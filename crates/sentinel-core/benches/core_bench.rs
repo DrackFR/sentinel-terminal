@@ -1,24 +1,34 @@
-//! Criterion benchmarks for the SPEC-0002 performance budgets (section 5).
+//! Criterion benchmarks for the SPEC-0002 and SPEC-0011 performance budgets (section 5).
 //!
-//! | bench id                           | budget            |
-//! | ---------------------------------- | ----------------- |
-//! | `compute_adjusted_ohlcv_100k_50ca` | p95 < 5.0 ms      |
-//! | `ohlcv_record_batch_100k`          | median < 2.0 ms   |
-//! | `parse_command_input`              | p95 < 10 us       |
-//! | `select_pit_series_50k`            | p95 < 3.0 ms      |
+//! | bench id                                  | budget                  |
+//! | ----------------------------------------- | ----------------------- |
+//! | `compute_adjusted_ohlcv_100k_50ca`        | p95 < 5.0 ms            |
+//! | `ohlcv_record_batch_100k`                 | median < 2.0 ms         |
+//! | `parse_command_input`                     | p95 < 10 us             |
+//! | `select_pit_series_50k`                   | p95 < 3.0 ms            |
+//! | `analytical_batch_from_trades_100k`       | estimate < 5.0 ms       |
+//! | `analytical_batch_from_book_deltas_100k`  | estimate < 5.0 ms       |
+//! | `analytical_batch_to_ohlcv_bars_100k`     | estimate < 1.5 ms       |
+//! | `envelope_validate_trade`                 | estimate < 100 ns       |
+//! | `envelope_validate_book_snapshot_2x50`    | estimate < 1.0 us       |
+//! | `instrument_key_parse_display`            | estimate < 250 ns       |
+//! | `freshness_policy_classify`               | estimate < 20 ns / call |
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::hint::black_box;
+use std::time::Duration;
 
 use criterion::{criterion_group, criterion_main, Criterion};
 use jiff::civil::{date, Date};
 use jiff::tz::TimeZone;
 use jiff::{Span, Timestamp};
 use sentinel_core::{
-    compute_adjusted_ohlcv, parse_command_input, select_pit_series, AnalyticalBatch,
-    CorporateActionEvent, CorporateActionKind, CurrencyCode, Figi, MacroObservation,
-    PointInTimeQuery, PriceAdjustmentMode, ProviderId, RawOhlcvBar, SeriesId, VintageId,
+    compute_adjusted_ohlcv, parse_command_input, select_pit_series, AnalyticalBatch, BookLevel,
+    BookSide, CorporateActionEvent, CorporateActionKind, CurrencyCode, Figi, FreshnessBadge,
+    FreshnessPolicy, InstrumentKey, MacroObservation, MarketTickEnvelope, MarketTickPayload,
+    OrderBookDelta, OrderBookSnapshot, PointInTimeQuery, PriceAdjustmentMode, ProviderId,
+    RawOhlcvBar, SeriesId, TradeSide, TradeTick, VintageId,
 };
 
 const NANOS_PER_MINUTE: i64 = 60_000_000_000;
@@ -148,5 +158,130 @@ fn benches(c: &mut Criterion) {
     });
 }
 
-criterion_group!(core_benches, benches);
+/// 100k trades on one venue key, 10% carrying a `trade_id`.
+fn trades(n: usize) -> Vec<TradeTick> {
+    let key = InstrumentKey::Venue("binance:BTCUSDT".parse().unwrap());
+    (0..n)
+        .map(|i| TradeTick {
+            instrument: key.clone(),
+            timestamp_ns: i as i64,
+            price: 65_000.0 + (i % 101) as f64 * 0.5,
+            size: 0.001 * (1 + i % 7) as f64,
+            aggressor: if i % 2 == 0 {
+                TradeSide::Buy
+            } else {
+                TradeSide::Sell
+            },
+            is_liquidation: i % 97 == 0,
+            trade_id: (i % 10 == 0).then(|| format!("{i}")),
+        })
+        .collect()
+}
+
+/// 100k book deltas on one venue key.
+fn deltas(n: usize) -> Vec<OrderBookDelta> {
+    let key = InstrumentKey::Venue("binance:BTCUSDT".parse().unwrap());
+    (0..n)
+        .map(|i| OrderBookDelta {
+            instrument: key.clone(),
+            timestamp_ns: i as i64,
+            sequence: i as u64,
+            side: if i % 2 == 0 {
+                BookSide::Bid
+            } else {
+                BookSide::Ask
+            },
+            price: 65_000.0 + (i % 101) as f64 * 0.5,
+            size: (i % 5) as f64,
+        })
+        .collect()
+}
+
+fn envelope(topic: &str, payload: MarketTickPayload) -> MarketTickEnvelope {
+    MarketTickEnvelope {
+        topic: topic.parse().unwrap(),
+        sequence: 1,
+        received_at_ns: 2,
+        freshness: FreshnessBadge::Live,
+        source_provider: ProviderId::new("binance").unwrap(),
+        payload,
+    }
+}
+
+fn contract_benches(c: &mut Criterion) {
+    let trades = trades(100_000);
+    c.bench_function("analytical_batch_from_trades_100k", |b| {
+        b.iter(|| AnalyticalBatch::from_trades(black_box(&trades)).unwrap());
+    });
+
+    let deltas = deltas(100_000);
+    c.bench_function("analytical_batch_from_book_deltas_100k", |b| {
+        b.iter(|| AnalyticalBatch::from_book_deltas(black_box(&deltas)).unwrap());
+    });
+
+    let ohlcv = AnalyticalBatch::from_ohlcv(&bars(100_000)).unwrap();
+    c.bench_function("analytical_batch_to_ohlcv_bars_100k", |b| {
+        b.iter(|| black_box(&ohlcv).to_ohlcv_bars().unwrap());
+    });
+
+    let key: InstrumentKey = "binance:BTCUSDT".parse().unwrap();
+    let trade = envelope(
+        "perp:trade:binance:BTCUSDT",
+        MarketTickPayload::Trade(TradeTick {
+            instrument: key.clone(),
+            timestamp_ns: 1,
+            price: 65_000.5,
+            size: 0.25,
+            aggressor: TradeSide::Buy,
+            is_liquidation: false,
+            trade_id: Some("123456789".into()),
+        }),
+    );
+    c.bench_function("envelope_validate_trade", |b| {
+        b.iter(|| black_box(&trade).validate().unwrap());
+    });
+
+    let level = |price: f64| BookLevel { price, size: 1.5 };
+    let snapshot = envelope(
+        "perp:book:binance:BTCUSDT",
+        MarketTickPayload::BookSnapshot(OrderBookSnapshot {
+            instrument: key,
+            timestamp_ns: 1,
+            sequence: 9,
+            bids: (0..50).map(|i| level(65_000.0 - f64::from(i))).collect(),
+            asks: (1..=50).map(|i| level(65_000.0 + f64::from(i))).collect(),
+        }),
+    );
+    c.bench_function("envelope_validate_book_snapshot_2x50", |b| {
+        b.iter(|| black_box(&snapshot).validate().unwrap());
+    });
+
+    c.bench_function("instrument_key_parse_display", |b| {
+        b.iter(|| {
+            black_box(
+                black_box("hyperliquid:xyz:TSLA")
+                    .parse::<InstrumentKey>()
+                    .unwrap(),
+            )
+            .to_string()
+        });
+    });
+
+    let policy = FreshnessPolicy::STREAMING;
+    let ages = [0_u64, 59, 60, 1200, 1201, 2_592_000].map(Duration::from_secs);
+    let silences = [
+        None,
+        Some(Duration::from_secs(30)),
+        Some(Duration::from_secs(31)),
+    ];
+    let mut i = 0_usize;
+    c.bench_function("freshness_policy_classify", |b| {
+        b.iter(|| {
+            i = (i + 1) % 6;
+            policy.classify(black_box(ages[i]), black_box(silences[i % 3]))
+        });
+    });
+}
+
+criterion_group!(core_benches, benches, contract_benches);
 criterion_main!(core_benches);
