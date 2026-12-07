@@ -49,23 +49,38 @@ def parse_conventional(subject: str) -> dict[str, Any]:
     }
 
 
-def merged_specs(subject: str) -> list[str]:
-    """Spec ids landed by a merge subject: ``merge SPEC-XXXX`` or a GitHub PR merge of a spec branch.
+def _pr_spec_branch(subject: str) -> tuple[str, list[str]] | None:
+    """``(kind, spec ids)`` for a GitHub PR merge of a ``<kind>/spec-NNNN[-NNNN...]-`` branch, else ``None``."""
+    pr = PR_MERGE_RE.match(subject.strip())
+    if not pr:
+        return None
+    branch = PR_BRANCH_RE.match(pr.group("branch"))
+    if not branch:
+        return None
+    return branch.group("kind").lower(), [f"SPEC-{n}" for n in branch.group("ids").split("-")]
 
-    A branch naming several specs (``docs/spec-0025-0026-...``) credits each of them only when it is
-    a docs-only branch; code branches credit their first spec alone.
+
+def merged_specs(subject: str) -> list[str]:
+    """Spec ids IMPLEMENTED by a merge subject: ``merge SPEC-XXXX`` or a PR merge of a feat/fix/perf spec branch.
+
+    A ``docs/`` branch only lands spec text (the spec was approved, not implemented): see ``approved_specs``.
+    A code branch naming several specs credits its first spec alone.
     """
     match = MERGE_SPEC_RE.search(subject)
     if match:
         return [match.group(1).upper()]
-    pr = PR_MERGE_RE.match(subject.strip())
-    if not pr:
+    parsed = _pr_spec_branch(subject)
+    if not parsed or parsed[0] == "docs":
         return []
-    branch = PR_BRANCH_RE.match(pr.group("branch"))
-    if not branch:
+    return parsed[1][:1]
+
+
+def approved_specs(subject: str) -> list[str]:
+    """Spec ids whose TEXT was approved by a PR merge of a ``docs/spec-NNNN[-NNNN...]-`` branch (each one named)."""
+    if MERGE_SPEC_RE.search(subject):
         return []
-    ids = [f"SPEC-{n}" for n in branch.group("ids").split("-")]
-    return ids if branch.group("kind").lower() == "docs" else ids[:1]
+    parsed = _pr_spec_branch(subject)
+    return parsed[1] if parsed and parsed[0] == "docs" else []
 
 
 def _numstat_path(raw: str) -> str:
@@ -135,6 +150,7 @@ def empty_git(reason: str) -> dict[str, Any]:
         "per_day": [],
         "commits_last_30d": 0,
         "spec_merges": {},
+        "spec_approvals": {},
         "commits_per_spec": {},
         "merges_per_spec": {},
         "churn_30d": [],
@@ -178,6 +194,7 @@ def collect_git(ctx: Context, units: list[tuple[str, str]]) -> dict[str, Any]:
     data["commits_last_30d"] = sum(1 for c in commits if window_30 <= c["at"] <= now)
 
     spec_merges: dict[str, dict[str, Any]] = {}
+    spec_approvals: dict[str, dict[str, Any]] = {}
     merges_per_spec: Counter[str] = Counter()
     commits_per_spec: Counter[str] = Counter()
     for commit in commits:
@@ -190,7 +207,11 @@ def collect_git(ctx: Context, units: list[tuple[str, str]]) -> dict[str, Any]:
             for spec in merged_specs(commit["subject"]):
                 # git log lists newest first; keep the earliest merge as the landing commit.
                 spec_merges[spec] = {"commit": commit["short"], "at": commit["at"].strftime("%Y-%m-%dT%H:%M:%SZ")}
+            for spec in approved_specs(commit["subject"]):
+                # docs/ merges land spec text only: approval, never implementation.
+                spec_approvals[spec] = {"commit": commit["short"], "at": commit["at"].strftime("%Y-%m-%dT%H:%M:%SZ")}
     data["spec_merges"] = dict(sorted(spec_merges.items()))
+    data["spec_approvals"] = dict(sorted(spec_approvals.items()))
     data["merges_per_spec"] = dict(sorted(merges_per_spec.items()))
     data["commits_per_spec"] = dict(sorted(commits_per_spec.items()))
 

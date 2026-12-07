@@ -458,6 +458,15 @@ def render_spec_board(p: dict[str, Any]) -> str:
         elif s.get("branch") and not s["merge_commit"]:
             merge = '<span class="ter sm">branch</span>'
             merged_day = f'<div class="sub mono" title="{esc(s["branch"]["name"])}">{esc(s["branch"]["name"])}</div>'
+        elif s.get("spec_approved_commit") and not s["merge_commit"]:
+            approved = esc(s["spec_approved_commit"])
+            approved_html = (
+                f'<a class="mono" href="https://github.com/{esc(p["repo"])}/commit/{approved}">{approved}</a>'
+                if p["repo"]
+                else f'<span class="mono">{approved}</span>'
+            )
+            merge = f'<span class="ter sm">spec approved</span> {approved_html}'
+            merged_day = f'<div class="sub">{esc(date_of(s["spec_approved_at"]))}</div>' if s.get("spec_approved_at") else ""
         hay = " ".join([s["id"], s["title"] or "", " ".join(s["subsystems"]), s["status"], impl, rev]).lower()
         crit = f'{s["criteria_done"]}/{s["criteria_total"]}' if s["criteria_done"] else str(s["criteria_total"] or "—")
         rows.append(
