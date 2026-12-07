@@ -1,0 +1,16 @@
+id = "brapi"
+region = "BR"
+asset_classes = ["EQ", "ETF", "BND", "OPT", "FUT"]
+protocols = ["rest"]
+pit_vintages = false
+byok_required = true
+commercial_redistribution_allowed = true
+contract_tests = ["tests/brapi_contract.rs"]
+
+# Brapi Pro: 500,000 req/month (~11.5 req/min sustained). 11 req/min * 43,200 min
+# = 475,200 req/month, leaving headroom; the monthly budget is also tracked in code.
+[rate_limit]
+kind = "token_bucket"
+requests = 11
+per_seconds = 60
+burst = 5

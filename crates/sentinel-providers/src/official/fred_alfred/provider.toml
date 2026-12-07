@@ -1,0 +1,14 @@
+id = "fred_alfred"
+region = "US"
+asset_classes = ["MAC"]
+protocols = ["rest"]
+pit_vintages = true
+byok_required = true
+commercial_redistribution_allowed = true
+contract_tests = ["tests/fred_alfred_contract.rs"]
+
+[rate_limit]
+kind = "fixed_window"
+requests = 120
+per_seconds = 60
+burst = 10

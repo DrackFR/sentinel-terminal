@@ -1,0 +1,28 @@
+[
+  {
+    "id": "6564",
+    "variavel": "PIB trimestral",
+    "unidade": "%",
+    "resultados": [
+      {
+        "classificacoes": [],
+        "series": [
+          {
+            "localidade": {
+              "id": "1",
+              "nivel": {
+                "id": "N1",
+                "nome": "Brasil"
+              },
+              "nome": "Brasil"
+            },
+            "serie": {
+              "202602": "0.4",
+              "202603": "0.6"
+            }
+          }
+        ]
+      }
+    ]
+  }
+]
