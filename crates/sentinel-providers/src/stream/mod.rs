@@ -16,6 +16,7 @@
 pub mod book;
 pub mod error;
 pub mod perps;
+pub mod polymarket;
 pub mod ws_supervisor;
 
 pub use error::StreamError;

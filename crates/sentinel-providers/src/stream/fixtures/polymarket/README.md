@@ -1,0 +1,3 @@
+Synthetic Polymarket fixtures (SPEC-0007). Shapes follow the public CLOB market
+WebSocket, CLOB REST `/book` and Gamma `/markets` documentation; every id, price and
+size is invented. Token ids: YES `7000000000000000000000000000000000000000000000000000000000000000000000000001`, NO `7000000000000000000000000000000000000000000000000000000000000000000000000002`.

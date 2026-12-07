@@ -388,6 +388,13 @@ pub enum FrameKind {
 pub enum SnapshotOutcome {
     /// Snapshot.
     Book(BookFrame),
+    /// Snapshot that also carries the venue tick grid (Polymarket `/book` `tick_size`).
+    BookWithTick {
+        /// Snapshot.
+        frame: BookFrame,
+        /// Tick grid in force.
+        tick: TickRule,
+    },
     /// The market is resolved (e.g. Polymarket `/book` 404): close, never retry.
     Closed,
 }
@@ -869,6 +876,13 @@ impl StreamCore {
         match outcome {
             SnapshotOutcome::Closed => self.close(idx, received, now),
             SnapshotOutcome::Book(frame) => self.base_snapshot(idx, frame, received, now),
+            SnapshotOutcome::BookWithTick { frame, tick } => {
+                let reset = self.insts[idx].book.as_mut().map(|b| b.reset(tick));
+                if let Some(Err(err)) = reset {
+                    return self.reject(idx, &err, received, now);
+                }
+                self.base_snapshot(idx, frame, received, now)
+            }
         }
     }
 
@@ -1279,6 +1293,7 @@ enum SessionEnd {
 }
 
 enum EndCause {
+    AllClosed,
     Silent,
     Disconnected,
     SessionCap,
@@ -1500,6 +1515,9 @@ impl<A: VenueAdapter, P: DataHubPublisher + Send + Sync> Supervisor<A, P> {
         let silence_limit = self.core.cfg.silence_stale_after;
 
         let cause = loop {
+            if !self.core.any_active() {
+                break EndCause::AllClosed;
+            }
             tokio::select! {
                 () = shutdown.as_mut() => {
                     writer.abort();
@@ -1604,6 +1622,15 @@ impl<A: VenueAdapter, P: DataHubPublisher + Send + Sync> Supervisor<A, P> {
         };
         match cause {
             EndCause::Silent => {}
+            EndCause::AllClosed => {
+                tracing::info!(venue, "every instrument closed");
+                // Let the writer flush the unsubscribe frames before closing.
+                drop(tx);
+                let _ = writer.await;
+                return SessionEnd::Ended {
+                    lived: connected_at.elapsed(),
+                };
+            }
             EndCause::Disconnected | EndCause::SessionCap => {
                 let silence = Instant::now().duration_since(last_data);
                 let ms = u64::try_from(silence.as_millis()).unwrap_or(u64::MAX);

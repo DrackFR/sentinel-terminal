@@ -81,6 +81,14 @@ impl LocalBook {
         Ok(())
     }
 
+    /// Empties the book and installs a new tick grid (before a full snapshot).
+    pub fn reset(&mut self, rule: TickRule) -> Result<(), StreamError> {
+        rule.validate(self.venue)?;
+        self.rule = rule;
+        self.clear();
+        Ok(())
+    }
+
     fn key(&self, price: f64) -> Result<i64, StreamError> {
         self.rule
             .ticks(price)
