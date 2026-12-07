@@ -8,7 +8,35 @@ publish.workspace = true
 
 # Rule S1: depends ONLY on `sentinel-core`; never on providers, bquant, tauri or HTTP clients.
 [dependencies]
+aes = { version = "0.8.4", features = ["zeroize"] }
+aes-gcm = { version = "0.10.3", default-features = false, features = ["aes", "alloc", "zeroize"] }
+argon2 = { version = "0.5.3", features = ["zeroize"] }
+arrow-array = "60.2.0"
+arrow-ipc = "60.2.0"
+arrow-schema = "60.2.0"
+arrow-select = "60.2.0"
+# The bundled build has no need for the default library downloader.
+duckdb = { version = "~1.20001.0", default-features = false, features = ["bundled", "parquet"] }
+getrandom = "0.4.3"
+jiff = { version = "1.1", default-features = false, features = ["std"] }
+parquet = { version = "60.2.0", default-features = false, features = ["arrow"] }
+rusqlite = { version = "0.43.0", features = ["bundled"] }
 sentinel-core.workspace = true
+sha2 = "0.11.3"
+tempfile = "3.27.0"
+thiserror = "2.0.21"
+tokio = { version = "1.54", features = ["rt"] }
+zeroize = "1.9.0"
+
+[dev-dependencies]
+criterion = "0.8.2"
+tokio = { version = "1.54", features = ["macros", "rt-multi-thread"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt"] }
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "storage_bench"
+harness = false

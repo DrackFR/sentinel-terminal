@@ -3,8 +3,20 @@
 //! Analytical (DuckDB + immutable Parquet) and transactional (SQLite + AES-256-GCM
 //! BYOK vault) persistence. Contains **zero domain logic** and depends only on
 //! `sentinel-core` (Rule S1).
-//!
-//! `SPEC-0001` only bootstraps the crate boundary; storage engines land in later specs.
+
+pub mod analytical;
+mod blocking;
+pub mod config;
+mod error;
+mod pit_guard;
+pub mod state;
+pub mod vault;
+
+pub use analytical::{export_batch_to_arrow_ipc, AnalyticalStore};
+pub use config::{ReadOnlyStoragePaths, StorageConfig};
+pub use error::StorageError;
+pub use state::StateStore;
+pub use vault::{SecretBytes, SecretMetadata, SecretString, Vault};
 
 /// Stable identifier of this layer, surfaced by the desktop boot health stub.
 pub const CRATE_ID: &str = "sentinel-storage";
