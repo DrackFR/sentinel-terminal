@@ -415,7 +415,7 @@ pub fn stamp(diff: SnapshotDiff, meta: &CalendarSnapshotMeta) -> Result<Vec<Rele
 - **S5:** the FRED key is confined to the authenticated transport request and is redacted from URLs in diagnostics, logs, errors and `Debug`. A new `tests/econ_calendar_redaction.rs` covers this; the existing `tests/redaction.rs` is not edited.
 - **S6:** no new dependency; no FinceptTerminal-derived code; every source manifest is `commercial_redistribution_allowed = false` until PF-3.
 - **D1:** calendar events are not instruments. Series links use canonical `SeriesId`, and no raw vendor ticker is stored.
-- **D3:** `(scheduled_for, known_at, vintage_id)` are kept distinct; versions are immutable; reads require `as_of`.
+- **D3:** Apply the publication-time and unique-vintage rules in root AGENTS.md (PR #12), with SPEC-0010 A1 as a connector example. A schedule is a separate time axis. Preserve its stated precision and use the first-capture fallback for schedule facts whose publication time is unavailable. Versions stay immutable and every PIT read requires `as_of`.
 - **D5:** `calendar_freshness` and `CalendarKnownAtBasis` / `PublicationEvidence` provenance.
 
 ---
