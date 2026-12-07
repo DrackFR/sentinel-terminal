@@ -1,0 +1,20 @@
+//! Tauri command handlers (SPEC-0006 §4.3).
+//!
+//! Control commands are specta-typed (`bindings.ts`); binary commands return Arrow IPC
+//! bytes or stream `SNF1` frames and have hand-typed wrappers in `src/ipc/`. Every handler
+//! is registered exactly once (see `registered_commands!` in `lib.rs`).
+
+pub mod byok;
+pub mod datahub;
+pub mod health;
+pub mod identity;
+pub mod storage;
+pub mod workspace;
+
+/// Binary commands: kept out of `collect_commands!`; their argument DTOs are exported with
+/// `specta_builder().typ::<T>()`.
+pub const BINARY_COMMANDS: [&str; 3] = [
+    "subscribe_topic",
+    "fetch_ohlcv_arrow",
+    "fetch_macro_pit_arrow",
+];
