@@ -74,8 +74,9 @@ The implementing agent is authorized to create or modify **ONLY** the paths belo
 | ID | Check | Owner | Outcome if it fails |
 |---|---|---|---|
 | **PF-1** | SPEC-0028 M1–M3 are merged with the policy, fixture, typed IBGE and read-only core calendar contracts. Record the merged commits and public paths and fields of `IbgeRelease` and `IBGE_RELEASE_PRODUCTS`. | Architect | Defer implementation until both contracts land. Request changes to the upstream contract via X-31-01. |
-| **PF-3** | Human license / terms review for each source (§4.7). No source is assumed redistributable: every new manifest ships `commercial_redistribution_allowed = false`. | Human | Manifests stay `false`; nothing is bundled. |
-| **PF-4** *(soft)* | BLS access policy for automated clients: `bls.ics` and `hlpical.htm` returned HTTP 403 to an automated probe on 2026-12-07. | Human | `bls_ics` ships `enabled_by_default = false`; it is never enabled by User-Agent spoofing or by bypassing a block. |
+| **PF-2** *(live only)* | X-31-02 adds a per-request streaming byte cap to the shared gateway. SPEC-0028 §4.2.4 limits concurrent requests; the byte cap is a separate requirement. | Architect | Keep all live wiring disabled. Scripted offline tests still run. |
+| **PF-3** | Human license / terms review for each source (§4.7). No source is assumed redistributable: every new manifest ships `commercial_redistribution_allowed = false`. | Human | Block live execution for the source until its verified terms URL and review date are recorded and relevant terms fields are resolved. |
+| **PF-4** *(soft)* | BLS access policy for automated clients: `bls.ics` and `hlpical.htm` returned HTTP 403 to an automated probe on 2026-12-07. | Human | `bls_ics` live execution also requires resolving PF-4. It ships `enabled_by_default = false`; it is never enabled by User-Agent spoofing or by bypassing a block. |
 | **PF-5** *(soft)* | Which FRED `release_id`s are relevant to ECAL. No release id is hard-coded by this Spec (SPEC-0021 §4.2 also says "verify the release id at implementation"). | Architect | The `fred_release_dates` allow-list ships empty and the adapter does nothing until it is configured. |
 
 ### 4.1 Core module layout & invariants (`sentinel_core::econ_calendar`)
@@ -107,7 +108,7 @@ pub enum SchedulePrecision { Instant, Minute, Day }
 ```
 
 Invariants (checked by `ScheduledFor::validate()`):
-- `ZonedWallTime`: `at == local - utc_offset_seconds` exactly, and `|utc_offset_seconds| <= 18 h`.
+- `ZonedWallTime`: `at == local - utc_offset_seconds` exactly, `|utc_offset_seconds| <= 18 h`, and `precision` is `Instant` or `Minute`. `Day` belongs to `DateOnly`.
 - `DateOnly`: `window_end > window_start` and `window_end - window_start ∈ {23 h, 24 h, 25 h}` (a DST transition day is 23 h or 25 h long; anything else is rejected).
 - `ScheduledFor::sort_instant()` = `at` or `window_start`. Total order for display: `(sort_instant, precision rank Day < Minute < Instant, event key)`, so date-only rows ("time TBA") lead their day.
 - **Adapter rules (providers, §4.7):** a nonexistent local time (spring-forward gap) or an ambiguous one (fall-back fold) is **rejected as a row error**, never guessed. A floating local time (no `Z`, no `TZID`, no source-declared zone) is rejected. Equal wall times in summer and winter produce **different** UTC instants (e.g. 08:30 New York → `12:30Z` under EDT, `13:30Z` under EST).
@@ -199,7 +200,7 @@ pub struct CalendarSnapshot { pub meta: CalendarSnapshotMeta, pub events: Vec<Ob
 pub enum ChangeKind { Added, Changed, Rescheduled { previous: ScheduledFor }, Cancelled, Withdrawn }
 pub struct VersionDraft { pub key: ReleaseEventKey, pub content: ReleaseEventContent, pub change: ChangeKind }
 pub struct SnapshotDiff { pub drafts: Vec<VersionDraft>, pub unchanged: u32, pub ignored_stale_sequence: u32,
-                          pub effective_completeness: Completeness }
+                          pub effective_completeness: Completeness, pub effective_health: CaptureHealth }
 
 /// Pure. Compare only keys in the snapshot's (source_provider, scope) pair.
 pub fn diff_snapshot(latest: &[&ReleaseEventVersion], snap: &CalendarSnapshot) -> Result<SnapshotDiff, CoreError>;
@@ -214,7 +215,7 @@ Rules (each one has a test in §7):
 4. **Cancellation** only from explicit evidence (`STATUS:CANCELLED`, curated `status = "cancelled"`). A withdrawal stores the prior observed content, with `ChangeKind::Withdrawn` as the terminal marker.
 5. **Withdrawal** happens only when **all** of these hold: the key belongs to the snapshot scope; the effective completeness is `Complete`; the latest change is neither `Withdrawn` nor `Cancelled`; its schedule window (`at`, or `[window_start, window_end)`) lies entirely inside `snap.meta.coverage`; and its key is absent from `snap.events`.
 6. **Partial snapshots** can add and change versions but **never withdraw**. A snapshot is downgraded to `Partial` by the adapter on any page error, page/byte/event cap, or rejected row, because a rejected row must not be read as an absence.
-7. **Mass-withdrawal guard:** if rule 5 would withdraw more than `max(5, 20 %)` of the latest non-terminal versions inside the coverage, `effective_completeness` becomes `Partial(MassWithdrawalGuard)` and nothing is withdrawn. This protects against a truncated feed or a layout change.
+7. **Mass-withdrawal guard:** if rule 5 would withdraw more than `max(5, 20 %)` of the latest non-terminal versions inside the coverage, `effective_completeness` becomes `Partial(MassWithdrawalGuard)`, `effective_health` becomes `Degraded`, and nothing is withdrawn. Other snapshots inherit `effective_health` from the capture. This protects against a truncated feed or a layout change.
 8. The order of `drafts` is deterministic: by `(sort_instant, key)`.
 
 ### 4.5 Point-in-time reads, publication evidence and revision markers (`pit.rs`, `revision.rs`)
@@ -253,7 +254,7 @@ pub fn revision_marker(obs: &[MacroObservation], series: &SeriesId, observation_
                        as_of: jiff::Timestamp) -> RevisionMarker;
 ```
 
-- `display_state` precedence: terminal statuses (`Cancelled`, `Withdrawn`) first, then `Released` (evidence exists **and** `observed_known_at <= as_of`), then `Tentative` from the source or `Rescheduled` from the version change, then `Upcoming` (schedule start `> as_of`), otherwise `DueUnconfirmed`. A past date alone never yields `Released`.
+- `display_state` precedence: terminal statuses (`Cancelled`, `Withdrawn`) first, then `Released` (evidence exists **and** `observed_known_at <= as_of`), then `Rescheduled` from the version change, then `Tentative` from the source, then `Upcoming` (schedule start `> as_of`), otherwise `DueUnconfirmed`. A past date alone never yields `Released`.
 - Release visibility requires an explicit link naming this event, a canonical series in `series_links`, and an observation date, even when `reference_period` is absent. Require both event and link `known_at <= as_of`, and date containment when a period exists. Without a link, a new vintage for an unrelated period cannot establish publication.
 - For a linked `(series_id, observation_date)` choose the non-preliminary vintage with the smallest `(known_at, vintage_id)` among those with `known_at <= as_of`. Ignore `realtime_end` for this first-print query so later revisions cannot hide it. If that earliest vintage predates the start of the event schedule, the link cannot establish publication for the event.
 - Expose `publication_observed_by` as an upper bound backed by the linked vintage. Its source `known_at`, whether from an official time basis or a fetch basis, does not qualify as `ExactPublicationEvidence` by itself.
@@ -311,7 +312,7 @@ This Spec ships schedule adapters. Tests use synthetic consensus and exact publi
 
 ### 4.6.1 ECAL row freshness & Arrow contract (`freshness.rs`, `arrow.rs`)
 
-- `pub const CALENDAR_STALE_AFTER: Duration = 7 days;` `pub fn calendar_freshness(last_usable_capture: Option<Timestamp>, now: Timestamp) -> FreshnessBadge`: `None` → `Stale`; age `<= 7 d` → `DelayedEod` (`*`); otherwise `Stale`. Advance the last usable stamp on a successful fetch or typed/local import with valid input and zero fetch errors, rejects or caps. A valid `SourceDeclaredPartial` can be `Usable`. Degraded captures leave that stamp intact. Completeness governs withdrawals separately (D5).
+- `pub const CALENDAR_STALE_AFTER: Duration = 7 days;` `pub fn calendar_freshness(last_usable_capture: Option<Timestamp>, now: Timestamp) -> FreshnessBadge`: `None` → `Stale`; age `<= 7 d` → `DelayedEod` (`*`); otherwise `Stale`. Advance the last usable stamp on a successful fetch or typed/local import with valid input and zero fetch errors, rejects or caps. A valid `SourceDeclaredPartial` can be `Usable`. Only `SnapshotDiff.effective_health == Usable` advances that stamp. A degraded capture or mass-withdrawal guard leaves it intact. Completeness governs withdrawals separately (D5).
 - `pub fn econ_calendar_arrow_schema() -> Schema` and `pub fn to_record_batch(rows: &[&ReleaseEventVersion]) -> Result<RecordBatch, CoreError>`. The field order is frozen for the ECAL follow-up:
   `event_id utf8`, `source_provider utf8`, `scope utf8`, `key_strength utf8`, `region utf8`, `authority utf8`, `kind utf8`, `title utf8`, `precision utf8`, `scheduled_utc timestamp[ns, UTC]` (instant or `window_start`), `window_end_utc timestamp[ns, UTC]?`, `local_wall utf8?`, `tz utf8?`, `utc_offset_seconds int32?`, `status utf8`, `change utf8`, `previous_scheduled_utc timestamp[ns, UTC]?`, `reference_start date32?`, `reference_end date32?`, `series_links list<utf8>`, `known_at timestamp[ns, UTC]`, `vintage_id utf8`, `snapshot_id utf8`.
 - `event_id` is the ID within `(source_provider, scope)`. Literals: `source_stable`/`derived`; `br`/`us`; `indicator_release`/`policy_decision`/`policy_minutes`/`other`; `instant` (UTC or zoned seconds), `minute` (zoned source minute precision), `day` (date only); `scheduled`/`tentative`/`cancelled`; and `added`/`changed`/`rescheduled`/`cancelled`/`withdrawn`. A zoned input carries its source precision, either instant or minute. Only reschedules populate `previous_scheduled_utc`. A later ECAL consumer can use this schema. SPEC-0021's `cb.calendar` requires a separate explicit mapping.
@@ -322,23 +323,36 @@ This Spec ships schedule adapters. Tests use synthetic consensus and exact publi
 #### 4.7.0 Common contract (`source.rs`, `stamp.rs`, `ics.rs`)
 
 ```rust
+pub struct ParsedCalendarPage {
+    pub events: Vec<ObservedEvent>,
+    pub rejected_rows: u32,
+    pub partial_reason: Option<PartialReason>,
+    pub attests_requested_window: bool,
+}
 pub trait CalendarSource: Send + Sync {
     fn provider_id(&self) -> &sentinel_core::ProviderId;
     fn scope(&self) -> &CalendarScope;
     fn plan(&self, window: CoverageWindow) -> Result<Vec<GatewayRequest>, ProviderError>; // <= MAX_PAGES
-    fn parse(&self, pages: &[RawResponse], captured_at: Timestamp, window: CoverageWindow)
-        -> Result<CalendarSnapshot, ProviderError>;                                     // pure, offline
+    fn parse_page(&self, page: &RawResponse, window: CoverageWindow)
+        -> Result<ParsedCalendarPage, ProviderError>; // normalized rows, coverage/completeness evidence, rejections
+}
+/// ProviderPolicy is the read-only policy row published by SPEC-0028 M1 (public name fixed at PF-1).
+pub struct CalendarFetchContext<'a> {
+    pub policy: Option<&'a ProviderPolicy>,
+    pub opt_in: Option<&'a OptInGrant>, // active grant supplied by its owning host/registry
 }
 pub async fn fetch_snapshot(src: &dyn CalendarSource, gw: &HttpGateway, clock: &dyn Clock,
-                            window: CoverageWindow) -> Result<CalendarSnapshot, ProviderError>;
+                            window: CoverageWindow, auth: &CalendarFetchContext<'_>)
+    -> Result<CalendarSnapshot, ProviderError>;
 pub fn stamp(diff: SnapshotDiff, meta: &CalendarSnapshotMeta) -> Result<Vec<ReleaseEventVersion>, ProviderError>;
 ```
 
 - `CalendarSource` is intentionally **not** `sentinel_core::DataProvider`: this Spec adds no `ProviderOutput` variant, so the core contract and every existing `match` stay unchanged.
-- Stamp `captured_at` from `clock.now()` after receiving the final page. For transport or cap errors, preserve only validated input already received and mark `Degraded`. Remote execution requires a streaming response cap enforced by the shared gateway before buffering; pending that upstream pre-flight, remote fetch stays disabled and only offline fixtures run.
-- Network execution requires the SPEC-0028 provider policy check before every call. Default-off sources and denied opt-in perform zero transport calls. A future registry/host integration needs an Architect amendment if the policy gate is unavailable here.
-- Every HTTP call goes through `HttpGateway` and its `RateLimiter` (redirects off, redacted secrets; SPEC-0004 A3). A failed page after the first one returns a `Partial(PageFetchFailed)` snapshot with the rows parsed so far. A failed first page returns `Err`.
-- `snapshot_id` = `ecal:<provider_id>:<captured_at epoch nanoseconds>:<first 16 hex of SHA-256 over canonical scoped snapshot bytes>`. `vintage_id` = the same, with the hash taken over the canonical `(key, content)` encoding. Both are ≤ 128 bytes and built with the existing `sha2`.
+- Before request planning, check that the SPEC-0028 policy row matches `src.provider_id()` and has a verified terms URL and review date with no unresolved terms fields. Missing or mismatched policy, `Prohibited` and unverified terms return `ProviderError::Policy` with a redacted reason. `ManualImport` returns `OptInRequired` for every network fetch. `OptInDownload` and any default-off source require a current grant for the same provider with `granted_at <= clock.now()`; otherwise return `OptInRequired { provider, fetch_mode }`. Policy and grant denials make zero transport calls.
+- Tests supply synthetic policy/grants and a gateway over `ScriptedTransport`. This Spec tests the fetch function offline and leaves live host/registry wiring to the Architect. The live integration requires PF-2 / X-31-02, PF-3 and PF-4 for BLS. A live caller must obtain a fresh view of policy and the active grant from the host/registry for each fetch.
+- The gateway applies rate limits, disables redirects and redacts diagnostics. Validate each page's length, parse into bounded normalized rows and discard the raw page before the next request. Stamp `captured_at` after the last received page. A failed later page preserves the validated prefix as `Partial(PageFetchFailed)` and `Degraded`; a failed first page returns `Err`. Every size, page and event cap marks the capture degraded and prevents `Complete`. Completion requires all planned pages and an explicit upstream coverage attestation matching the requested window.
+- `snapshot_id` = `ecal:<provider_id>:<captured_at epoch nanoseconds>:<first 16 hex of SHA-256 over canonical scoped snapshot bytes>`. `vintage_id` = the same, with the hash taken over the canonical `(key, content, change)` encoding. Both are ≤ 128 bytes and built with the existing `sha2`.
+- **X-31-02 (requested gateway amendment):** support an explicit per-request byte limit while streaming the body, with bounded allocations and no transport attempt until the policy and grant checks pass. This is shared infrastructure outside this Spec. Live enablement stays blocked by PF-2 until it lands.
 - **Hard bounds** (`pub const`): `MAX_PAGES = 64`, `MAX_RESPONSE_BYTES = 4 MiB` per page, `MAX_EVENTS_PER_SNAPSHOT = 20_000`, `MAX_ICS_UNFOLDED_LINE = 8 KiB`, `MAX_TITLE_BYTES = 256`. Reaching a bound yields `Partial(<cap>)`, never silent truncation into a `Complete` snapshot.
 - `ics.rs` is a **minimal RFC 5545 subset**, std-only, with no new crate. It supports: CRLF/LF line unfolding; `BEGIN/END:VEVENT`; `UID`; `SUMMARY` (unescaping `\\ \, \; \n`); `SEQUENCE`; `STATUS`; and `DTSTART` in four forms: `...Z` and `;VALUE=DATE-TIME:...Z` (→ `UtcInstant`), `;TZID=<IANA>:...` (→ `ZonedWallTime`, Reject disambiguation), and `;VALUE=DATE:YYYYMMDD` (→ `DateOnly` in the source-declared zone). It rejects at row level: `RRULE`/`RDATE`/`RECURRENCE-ID` (recurrences), floating times and unknown `TZID`. For duplicate UIDs keep the greatest sequence, or reject that UID if its greatest sequence has conflicting payloads. A valid `X-WR-TIMEZONE` can declare the zone for date-only values. Any rejected row → `Partial(RejectedRows)`. A source-specific marker property `X-SENTINEL-SYNTHETIC` is accepted and ignored (fixtures only).
 - Strings are trimmed, control characters are rejected, and titles longer than 256 bytes are rejected (never truncated). Non-UTF-8 input is a `ProviderError` (malformed payload).
@@ -346,10 +360,10 @@ pub fn stamp(diff: SnapshotDiff, meta: &CalendarSnapshotMeta) -> Result<Vec<Rele
 #### 4.7.1 IBGE releases from SPEC-0028 M2 (`ibge_calendar.rs`, BR)
 
 - `from_ibge_releases(rows: &[IbgeRelease], captured_at: Timestamp, window: CoverageWindow) -> Result<CalendarSnapshot, ProviderError>` maps typed inputs from SPEC-0028 section 4.5.3. The upstream adapter owns the request, pagination, UTC decoding, rate limit and `ibge` manifest. The mapper performs zero I/O.
-- Use `product` as title, `CalendarRegion::Br` and authority `IBGE`. Map `released_at` unchanged into `ScheduledFor::UtcInstant`. Its field name alone supplies no evidence of actual publication. Use `ReleaseKind::Other` while category metadata is unavailable. Use scope `feed`. Use `IBGE_RELEASE_PRODUCTS` to identify documented products. An unknown product remains an unlinked `Other`. Reject a supplied month outside 1–12. Canonical `SeriesId` links require explicit mapping. `ref_start` participates in key derivation. Keep `reference_period = None` while its end is unknown.
+- Use `product` as title, `CalendarRegion::Br` and authority `IBGE`. For the approved SPEC-0028 §4.5.3 contract, map `released_at` unchanged only when the upstream instant resolves to 09:00 or later in `America/Sao_Paulo`. An earlier local value is the upstream conservative D3 timestamp, not a schedule time. Omit that row, include it in `Partial(RejectedRows { count })`, and mark the capture `Degraded` until X-31-01 exposes its original date and precision. Once available, map a date-only event to `ScheduledFor::DateOnly` from its original civil date. Neither form proves actual publication. Use `ReleaseKind::Other` while category metadata is unavailable. Use scope `feed`. Use `IBGE_RELEASE_PRODUCTS` to identify documented products. An unknown product remains an unlinked `Other`. Reject a supplied month outside 1–12. Canonical `SeriesId` links require explicit mapping. `ref_start` participates in key derivation. Keep `reference_period = None` while its end is unknown.
 - Derive the key as `ibge:<first 32 hex of SHA-256>` over the length-prefixed UTF-8 product, signed big-endian reference year, month byte (zero when absent) and canonical UTC release timestamp (including fractional seconds if present). Equal key and content within a snapshot collapse. Changing the schedule yields a new Derived key.
-- The typed input does not attest coverage or absence. Mark every snapshot `Partial(SourceDeclaredPartial)`. Emit valid additions and preserve absent prior rows. Read the existing `sentinel_core::calendar` contract only for optional ANBIMA or exchange-session context when a caller names the applicable calendar. Economic release times never shift to a business day or session.
-- **X-31-01 (requested amendment to SPEC-0028):** expose the source-stable event ID, category, reference-period end, explicit status and coverage completeness when verified. If an upstream source distinguishes scheduled time from verified actual publication, expose the distinction with provenance. Until an approved amendment lands, use the conservative mapping above and leave SPEC-0028-owned paths untouched.
+- The typed input does not attest coverage or absence. Use `Partial(SourceDeclaredPartial)` for a valid capture and `Partial(RejectedRows { count })` for any omitted invalid or imprecise row. Emit valid additions and preserve absent prior rows. Read the existing `sentinel_core::calendar` contract only for optional ANBIMA or exchange-session context when a caller names the applicable calendar. Economic release times never shift to a business day or session.
+- **X-31-01 (requested amendment to SPEC-0028):** expose the source-stable event ID, category, reference-period end, explicit status, coverage completeness, and original printed date and schedule precision independent of the D3 fallback timestamp when verified. If an upstream source distinguishes scheduled time from verified actual publication, expose the distinction with provenance. Until an approved amendment lands, use the conservative mapping above and leave SPEC-0028-owned paths untouched.
 
 #### 4.7.2 BEA release-schedule iCalendar (`bea_ics/`, US)
 
@@ -368,7 +382,7 @@ pub fn stamp(diff: SnapshotDiff, meta: &CalendarSnapshotMeta) -> Result<Vec<Rele
 - **Endpoint (documented, verified 2026-12-07):** `GET https://api.stlouisfed.org/fred/release/dates` — docs `https://fred.stlouisfed.org/docs/api/fred/release_dates.html`. Parameters used: `api_key` (BYOK, crate-local `SecretString`, redacted), `release_id` (required), `file_type=json`, `limit` (1..=10000), `offset`, `sort_order=asc`, `include_release_dates_with_no_data=true` (the docs say `false` excludes future dates). `realtime_start`/`realtime_end` keep their documented defaults. JSON shape per docs: `{"release_dates":[{"release_id":82,"date":"1997-02-10"}, …], "count", "offset", "limit", …}`.
 - Docs caveat, kept verbatim in module docs: *"release dates are published by data sources and do not necessarily represent when data will be available on the FRED or ALFRED websites."*
 - Each date → `DateOnly { tz: "America/New_York" }`. This zone is an **Architect convention** for US agencies, not a FRED statement (risk R-4). Key `Derived` = `"<release_id>:<date>"`.
-- Configuration `release_ids: Vec<u32>` (≤ 64, default empty per PF-5). Use one snapshot and request per `release:<id>` scope, with `limit=10000, offset=0`. A count larger than returned rows yields `Partial(PageCap)` and `Degraded`. Otherwise use `Partial(SourceDeclaredPartial)` because FRED's vintage filters cannot attest a complete schedule window. The caller's schedule window filters only display results.
+- Configuration `release_ids: Vec<u32>` (≤ 64, default empty per PF-5). Instantiate one `CalendarSource` per configured release ID (none for an empty list). Use one snapshot and request per `release:<id>` scope, with `limit=10000, offset=0`. A count larger than returned rows yields `Partial(PageCap)` and `Degraded`. Otherwise use `Partial(SourceDeclaredPartial)` because FRED's vintage filters cannot attest a complete schedule window. The caller's schedule window filters only display results.
 - Manifest: `id = "fred_release_dates"`, `region = "US"`, `asset_classes = ["MAC"]`, `protocols = ["rest"]`, `pit_vintages = false`, `byok_required = true`, `commercial_redistribution_allowed = false`, rate limit `fixed_window, 120 per 60 s` (the FRED figure already in `crates/sentinel-providers/AGENTS.md`). Terms: `https://fred.stlouisfed.org/docs/api/terms_of_use.html` (HTTP 200, not summarized here; PF-3).
 
 #### 4.7.5 Human-curated official files (`curated/`, Copom & FOMC) — no network
@@ -455,18 +469,18 @@ git diff --name-only main...HEAD
 
 ## 7. Binary Acceptance Criteria
 
-- [ ] PF-1 and PF-3 are recorded as resolved in the implementation PR before work starts. `git diff --name-only main...HEAD -- crates/sentinel-providers/src/official/ibge crates/sentinel-core/src/calendar` is empty.
+- [ ] PF-1 is recorded as resolved before implementation. The implementation PR contains no live wiring. A later live integration has evidence for PF-2, PF-3 and PF-4 where applicable. `git diff --name-only main...HEAD -- crates/sentinel-providers/src/official/ibge crates/sentinel-core/src/calendar` is empty.
 - [ ] `git diff --name-only main...HEAD` lists only §2 paths. `crates/sentinel-core/src/lib.rs` and `crates/sentinel-providers/src/official/mod.rs` each differ by exactly one added `pub mod econ_calendar;` line, and `crates/sentinel-providers/Cargo.toml` differs only by one `[[bench]]` stanza.
 - [ ] `cargo tree -p sentinel-core` and `cargo tree -p sentinel-providers` show no new crate compared with `main`.
 - [ ] `ScheduledFor::validate` tests: a `DateOnly` window of 23 h and of 25 h is accepted, 22 h and 26 h are rejected, and a `ZonedWallTime` whose `at` does not equal `local − offset` is rejected.
 - [ ] DST tests (providers): New York 08:30 maps to `12:30Z` on an EDT date and to `13:30Z` on an EST date; 02:30 on the spring-forward day and 01:30 on the fall-back day are rejected as rows and make the snapshot `Partial(RejectedRows)`.
-- [ ] A synthetic typed `IbgeRelease` with `released_at = 2027-03-23T12:00:00Z` retains that exact `UtcInstant`. A changed schedule yields a new Derived key. Missing rows in a Partial IBGE snapshot produce no withdrawal, and an unknown reference end leaves `reference_period` absent.
+- [ ] A synthetic typed `IbgeRelease` with `released_at = 2027-03-23T12:00:00Z` retains that exact `UtcInstant`. A fixture carrying the early-hour fallback from §4.5.3 is omitted, counted, and never rendered as a scheduled midnight release. A changed schedule yields a new Derived key. Missing rows in a Partial IBGE snapshot produce no withdrawal, and an unknown reference end leaves `reference_period` absent.
 - [ ] Run-length: diffing an identical snapshot twice yields zero drafts and `unchanged == n`.
 - [ ] Reschedule: a `SourceStable` key with a moved `DTSTART` and `SEQUENCE` 0→1 yields one `Rescheduled { previous }` draft; an identical recapture creates zero drafts and keeps the marker; a lower `SEQUENCE` is ignored. FRED date changes yield `Added` and preserve the old row under Partial coverage.
 - [ ] Cancellation: `STATUS:CANCELLED` yields source status `Cancelled { evidence: IcsStatusCancelled }` and change `Cancelled`; a plain disappearance never yields `Cancelled`.
 - [ ] Partial: a 3-page fetch whose page 3 fails returns `Partial(PageFetchFailed { page: 3 })`, keeps the page 1–2 rows, and withdraws nothing even when prior events are missing.
 - [ ] Coverage: in a Complete snapshot, a missing event whose window is inside coverage is `Withdrawn`, and one outside coverage is untouched. BCB and FRB files using the same event ID stay isolated, as do two distinct FRED release IDs, with no cross-scope withdrawals.
-- [ ] Mass-withdrawal guard: removing 30 % of 40 active events from a Complete snapshot yields `effective_completeness == Partial(MassWithdrawalGuard)` and zero `Withdrawn` drafts.
+- [ ] Mass-withdrawal guard: removing 30 % of 40 active events from a Complete snapshot yields `effective_completeness == Partial(MassWithdrawalGuard)` and zero `Withdrawn` drafts, and its degraded result does not advance the last usable capture.
 - [ ] PIT: with versions at `known_at` t1 (date D) and t2 (moved to D′), `select_calendar_as_of(as_of < t1)` is empty, `t1 ≤ as_of < t2` shows D, and `as_of ≥ t2` shows D′ with `previous = D`.
 - [ ] `display_state`: a past-dated event without evidence is `DueUnconfirmed`; with an explicit valid link to a first non-preliminary vintage it is `Released`. An unrelated reference date, a future-known link, and a first print older than the schedule cannot establish release. An expired `realtime_end` does not hide the first print.
 - [ ] `revision_marker`: three vintages with values `[1.0, 1.0, 1.2]` yield `Revised { revisions: 1 }`; a preliminary vintage followed by a final one yields `FirstPrint`; `as_of` before the first print yields `NotReleased`.
@@ -476,7 +490,7 @@ git diff --name-only main...HEAD
 - [ ] Bounds: inputs over `MAX_RESPONSE_BYTES`, `MAX_EVENTS_PER_SNAPSHOT`, `MAX_ICS_UNFOLDED_LINE` and a title over 256 bytes each yield `Partial(<cap>)` or a row rejection, never a panic and never a `Complete` snapshot.
 - [ ] Every new `provider.toml` parses with `ProviderManifest::from_toml_str` and has `commercial_redistribution_allowed = false`; `bls_ics::ENABLED_BY_DEFAULT == false`; `fred_release_dates` with an empty allow-list plans zero requests.
 - [ ] Redaction: a scripted FRED call shows no API key in the recorded request `Debug`, in errors or in captured `tracing` output.
-- [ ] Every file under `tests/fixtures/econ_calendar/` carries the synthetic marker (test-enforced). An injected transport proves policy denial produces zero requests and authorized paths use only scripted responses in the suite. SPEC-0028 policy and provenance tests pass with exactly one row per new provider and fixture.
+- [ ] Every file under `tests/fixtures/econ_calendar/` carries the synthetic marker (test-enforced). Tests assert zero transport calls for missing, mismatched or unverified policy, prohibited/manual mode, and absent, mismatched or future-dated grants. An authorized synthetic fixture over `ScriptedTransport` parses normally. SPEC-0028 policy and provenance tests pass with exactly one row per new provider and fixture.
 - [ ] The curated loader rejects a non-allow-listed `source_url` host, unknown fields, duplicate ids and more than 512 events.
 - [ ] Benchmarks in Section 5 meet their ceilings and their literal output is recorded.
 - [ ] All commands in Section 6 exit with code `0` and literal outputs are recorded in the handoff artifact.
@@ -487,7 +501,7 @@ git diff --name-only main...HEAD
 
 ## Open Risks (Architect)
 
-- **R-1 (medium):** SPEC-0028 M2 is a hard dependency. The typed IBGE output does not attest source identity or complete coverage (X-31-01).
+- **R-1 (medium):** SPEC-0028 M2 is a hard dependency. Its IBGE rows do not preserve the original date and precision for fallback timestamps or attest complete coverage (X-31-01).
 - **R-3 (medium):** Release visibility follows observation capture. These schedule sources do not supply exact publication evidence for surprise.
 - **R-4 (low):** FRED date-only rows use an `America/New_York` convention; a release published on a different local day would land in the wrong day window.
 - **R-5 (low):** Without attested coverage, BEA/BLS disappearance leaves the last observed row visible until newer evidence arrives or the query window moves on.
