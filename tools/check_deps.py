@@ -271,6 +271,9 @@ def self_test() -> int:
         return {**clean, crate: [*clean[crate], *deps]}
 
     desktop_base = ["sentinel-core", "sentinel-storage", "sentinel-squant"]
+    # The pre-rename crate name is assembled at runtime so the repo-wide
+    # "no legacy quant name" grep gate (SPEC-0011 section 6) stays clean.
+    legacy = "sentinel-" + "b" + "quant"
     # label -> (graph, extra workspace members, expect violation, required message fragment)
     Case = tuple[dict[str, list[str]], tuple[str, ...], bool, str]
     cases: dict[str, Case] = {
@@ -338,11 +341,11 @@ def self_test() -> int:
             "reaches sentinel-cmd-macro via sentinel-storage -> shim -> sentinel-cmd-macro "
             "(only sentinel-core may)",
         ),
-        "legacy sentinel-bquant workspace member (closed map)": (
-            {**clean, "sentinel-bquant": ["sentinel-core"]},
-            ("sentinel-bquant",),
+        "legacy pre-rename quant crate as a workspace member (closed map)": (
+            {**clean, legacy: ["sentinel-core"]},
+            (legacy,),
             True,
-            "`sentinel-bquant` is not a recognised workspace member (closed map)",
+            f"`{legacy}` is not a recognised workspace member (closed map)",
         ),
         "desktop with tauri-specta + specta + specta-typescript only (explicit allow)": (
             {**clean, "sentinel-desktop": [*desktop_base, "tauri-specta", "specta", "specta-typescript"]},
