@@ -50,9 +50,11 @@ def _health(ctx: Context, gates: list[dict[str, Any]], benches: list[dict[str, A
         if failed:
             reasons_fail.append(f"latest gate {latest.get('ref')} failed: {', '.join(failed)}")
     for wf in ci.get("workflows", []):
-        last = next((r for r in wf["runs"] if r["conclusion"] not in ("in_progress", "cancelled", "skipped")), None)
+        # Only main decides health: a red run on a feature branch is the review loop working.
+        on_main = [r for r in wf["runs"] if r.get("branch") in (None, "main")]
+        last = next((r for r in on_main if r["conclusion"] not in ("in_progress", "cancelled", "skipped")), None)
         if last and last["conclusion"] != "success":
-            reasons_fail.append(f"last {wf['name']} run concluded {last['conclusion']}")
+            reasons_fail.append(f"last {wf['name']} run on main concluded {last['conclusion']}")
     over = [b["name"] for b in benches if not b["within_budget"]]
     if over:
         reasons_warn.append(f"over budget: {', '.join(over)}")
@@ -79,7 +81,7 @@ def build_progress(ctx: Context, include_prs: bool = False, local: bool = False)
 
     # Network collectors share one budget: <= MAX_API_CALLS calls and DEADLINE_S seconds per build.
     fetch = None
-    if ctx.network:
+    if ctx.network and not local:
         raw_fetch = ctx.fetcher if ctx.fetcher is not None else default_fetcher(ctx)
         fetch = Budget(raw_fetch) if raw_fetch is not None else None
     if local:
@@ -109,7 +111,10 @@ def build_progress(ctx: Context, include_prs: bool = False, local: bool = False)
     deps = guarded(ctx, "deps", lambda: collect_deps(ctx, units), lambda: {"cargo_lock": None, "npm_lock": None, "crates": []})
 
     gallery = guarded(ctx, "gallery", lambda: collect_gallery(ctx), lambda: {"dir": "docs/screenshots", "items": [], "total": 0})
-    ci = guarded(ctx, "ci", lambda: collect_ci(ctx, repo, fetch), lambda: unavailable_ci("collector crashed"))
+    if local:
+        ci = unavailable_ci("local mode (--local): CI runs are fetched by pages.yml")
+    else:
+        ci = guarded(ctx, "ci", lambda: collect_ci(ctx, repo, fetch), lambda: unavailable_ci("collector crashed"))
     valid_codes = {cmd["code"] for d in domains for cmd in d["commands"]}
     if include_prs and ctx.network and live["available"]:
         open_prs = open_prs_from_live(live, valid_codes, repo)

@@ -166,6 +166,7 @@ def _run_row(raw: dict[str, Any]) -> dict[str, Any]:
         "conclusion": raw.get("conclusion") if completed else "in_progress",
         "duration_s": duration if duration is None or duration >= 0 else None,
         "head_sha": str(raw.get("head_sha") or "")[:7],
+        "branch": raw.get("head_branch"),
         "started_at": started.strftime("%Y-%m-%dT%H:%M:%SZ") if started else None,
         "url": raw.get("html_url"),
     }
