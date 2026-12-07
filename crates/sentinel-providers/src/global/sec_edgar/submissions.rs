@@ -4,17 +4,18 @@
 //! | EDGAR column | Canonical |
 //! |---|---|
 //! | `accessionNumber` | `accession_number` (and the archive folder, dashes removed) |
-//! | `filingDate` (midnight UTC) | `known_at` |
+//! | `acceptanceDateTime` | `accepted_at`: wall-clock `America/New_York` (EDGAR appends `.000Z` to ET) converted to UTC |
+//! | `filingDate` + `accepted_at` | `known_at = max(midnight_utc(filingDate), accepted_at)` |
 //! | `reportDate` | `observation_date` (`None` when blank) |
-//! | `acceptanceDateTime` | `accepted_at` (intraday provenance only) |
 //! | `primaryDocument` | `filing_url` = `<archives>/<cik>/<accn>/<doc>` |
 //!
 //! Every filing whose `known_at` is after the request's `as_of` cutoff is dropped
-//! (Rule D3: no look-ahead).
+//! (Rule D3: no intraday look-ahead).
 
 use std::borrow::Cow;
 
-use jiff::civil::Date;
+use jiff::civil::{Date, DateTime};
+use jiff::tz::TimeZone;
 use jiff::Timestamp;
 use sentinel_core::SecCik;
 use serde::Deserialize;
@@ -276,6 +277,38 @@ fn json_error(what: &str, e: &sonic_rs::Error) -> ProviderError {
     )
 }
 
+/// Parses an SEC EDGAR `acceptanceDateTime` string into its true UTC [`Timestamp`].
+///
+/// EDGAR Submissions JSON formats `acceptanceDateTime` as `YYYY-MM-DDTHH:MM:SS.000Z`
+/// where the wall-clock portion is `America/New_York` (Eastern Time) copied from the
+/// filing header's `ACCEPTANCE-DATETIME` with a trailing `Z` appended. Stripping the
+/// trailing `Z` and interpreting the civil wall-clock in `America/New_York` (taking the
+/// conservative `.latest()` instant on DST fall-back) prevents a 4–5 hour intraday
+/// look-ahead bias. Explicit numeric offsets (e.g. `-04:00`) are parsed directly.
+fn parse_edgar_acceptance_datetime(raw: &str, ny_tz: &TimeZone) -> Option<Timestamp> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(wall) = trimmed.strip_suffix('Z').or_else(|| trimmed.strip_suffix('z')) {
+        let dt: DateTime = wall.parse().ok()?;
+        return ny_tz
+            .to_ambiguous_zoned_datetime(dt)
+            .later()
+            .ok()
+            .map(|z| z.timestamp());
+    }
+    if let Ok(ts) = trimmed.parse::<Timestamp>() {
+        return Some(ts);
+    }
+    let dt: DateTime = trimmed.parse().ok()?;
+    ny_tz
+        .to_ambiguous_zoned_datetime(dt)
+        .later()
+        .ok()
+        .map(|z| z.timestamp())
+}
+
 fn rows(
     cols: &Columns<'_>,
     cik: &SecCik,
@@ -307,16 +340,19 @@ fn rows(
         ));
     }
     let col = |v: &[Cow<'_, str>], i: usize| v.get(i).map_or("", |s| s.as_ref()).to_owned();
+    let ny_tz = TimeZone::get("America/New_York").map_err(|e| {
+        ProviderError::Unsupported(format!("America/New_York timezone unavailable: {e}"))
+    })?;
     let mut out = Vec::with_capacity(n);
     for i in 0..n {
         let filing_date = ymd(cols.filing_date[i].trim())?;
         let accepted_at = cols
             .acceptance_date_time
             .get(i)
-            .and_then(|s| s.trim().parse::<Timestamp>().ok());
-        // Rule D3 (no intraday look-ahead): when EDGAR provides `acceptanceDateTime`,
-        // `known_at` is at least that acceptance instant (never earlier than the filing
-        // actually existed), and never earlier than midnight UTC of `filingDate`.
+            .and_then(|s| parse_edgar_acceptance_datetime(s, &ny_tz));
+        // Rule D3 (no intraday look-ahead): `known_at` is at least the true UTC acceptance
+        // instant (interpreted in America/New_York) and never earlier than midnight UTC of
+        // `filingDate`.
         let filing_midnight = date_to_timestamp(filing_date)?;
         let known_at = match accepted_at {
             Some(acc) => filing_midnight.max(acc),

@@ -324,9 +324,6 @@ impl Interner {
     }
 }
 
-/// Parses a CompanyFacts XBRL JSON document (pure, offline).
-///
-/// When `expected` is given, the payload CIK must match it. Facts with
 fn json_error(what: &str, e: &sonic_rs::Error) -> ProviderError {
     ProviderError::parse(
         PROVIDER,
@@ -339,13 +336,15 @@ fn json_error(what: &str, e: &sonic_rs::Error) -> ProviderError {
     )
 }
 
-/// Parses a CompanyFacts XBRL JSON payload with point-in-time filtering: facts with
-/// `known_at > as_of` are excluded, as are facts outside `filter`.
+/// Parses a CompanyFacts XBRL JSON payload (pure, offline) with point-in-time filtering:
+/// when `expected` is given, the payload CIK must match it; facts with `known_at > as_of`
+/// are excluded, as are facts outside `filter`.
 ///
 /// Fiscal labels (`fiscal_year` / `fiscal_period`) are anchored to the **earliest
-/// visible filing** for each period end (`observation_date` + duration class) so
-/// comparative rows re-reported in later 10-Q/10-K filings do not overwrite the
-/// period's original fiscal label (PIT rule P-09).
+/// visible filing** across all visible facts (`known_at <= as_of`) for each period end
+/// (`observation_date` + duration class), independent of `filter`, so comparative rows
+/// re-reported in later 10-Q/10-K filings do not overwrite the period's original fiscal
+/// label (PIT rule P-09).
 pub fn parse_company_facts(
     body: &[u8],
     expected: Option<&SecCik>,
@@ -385,25 +384,31 @@ pub fn parse_company_facts(
 
     // Low-cardinality strings are shared (`10-K`, `FY`, `CY2024Q1I`, `USD`, ...).
     let mut strings = Interner::default();
-    // Earliest-filing (fy, fp) anchor per `(observation_date, period_code)` across
-    // visible (`known_at <= as_of`) facts, so comparative disclosures in later filings
-    // keep the period's original fiscal label (PIT rule P-09).
+    // Earliest-filing (fy, fp) anchor per `(observation_date, period_code)` across ALL
+    // visible (`known_at <= as_of`) facts regardless of `filter`, so filtered single-concept
+    // queries produce the exact same fiscal labels as unfiltered queries (PIT rule P-09).
     let mut earliest_label: HashMap<(Date, FactPeriod), EarliestFiscalLabel> = HashMap::new();
     for (taxonomy, concepts) in &doc.facts.0 {
-        if !wants(&filter.taxonomy, &taxonomy.0) {
-            continue;
-        }
-        let taxonomy = strings.get(&taxonomy.0);
+        let tax_matches = wants(&filter.taxonomy, &taxonomy.0);
+        let taxonomy = if tax_matches {
+            Some(strings.get(&taxonomy.0))
+        } else {
+            None
+        };
         for (concept, body) in &concepts.0 {
-            if !wants(&filter.concept, &concept.0) {
-                continue;
-            }
-            let concept: Arc<str> = Arc::from(concept.0.as_ref());
+            let concept_matches = tax_matches && wants(&filter.concept, &concept.0);
+            let concept: Option<Arc<str>> = if concept_matches {
+                Some(Arc::from(concept.0.as_ref()))
+            } else {
+                None
+            };
             for (unit, rows) in &body.units.0 {
-                if !wants(&filter.unit, &unit.0) {
-                    continue;
-                }
-                let unit = strings.get(&unit.0);
+                let unit_matches = concept_matches && wants(&filter.unit, &unit.0);
+                let unit = if unit_matches {
+                    Some(strings.get(&unit.0))
+                } else {
+                    None
+                };
                 for raw in rows {
                     let filed = ymd(&raw.filed.0)?;
                     let known_at = date_to_timestamp(filed)?;
@@ -411,13 +416,41 @@ pub fn parse_company_facts(
                         continue;
                     }
                     let observation_date = ymd(&raw.end.0)?;
+                    let start = raw.start.as_ref().map(|s| ymd(&s.0)).transpose()?;
+                    let period = FactPeriod::of(start, observation_date);
+
+                    // Record earliest-filing fiscal label across ALL visible facts first.
+                    let mut fp_interned: Option<Arc<str>> = None;
+                    if raw.fy.is_some() || raw.fp.is_some() {
+                        let key = (observation_date, period);
+                        let accn_ref = raw.accn.0.as_ref();
+                        let should_replace = match earliest_label.get(&key) {
+                            None => true,
+                            Some(best) => (filed, accn_ref) < (best.filed, best.accn.as_str()),
+                        };
+                        if should_replace {
+                            let fp = raw.fp.as_ref().map(|s| strings.get(&s.0));
+                            fp_interned = fp.clone();
+                            earliest_label.insert(
+                                key,
+                                EarliestFiscalLabel {
+                                    filed,
+                                    accn: accn_ref.to_owned(),
+                                    fy: raw.fy,
+                                    fp,
+                                },
+                            );
+                        }
+                    }
+
+                    if !unit_matches {
+                        continue;
+                    }
                     if filter.start.is_some_and(|s| observation_date < s)
                         || filter.end.is_some_and(|e| observation_date > e)
                     {
                         continue;
                     }
-                    let start = raw.start.as_ref().map(|s| ymd(&s.0)).transpose()?;
-                    let period = FactPeriod::of(start, observation_date);
                     if let Some(p) = &filter.period {
                         if period.code() != p.as_str() {
                             continue;
@@ -426,30 +459,16 @@ pub fn parse_company_facts(
                     if !raw.val.is_finite() {
                         return Err(ProviderError::parse(PROVIDER, "non-finite fact value"));
                     }
-                    let fp = raw.fp.as_ref().map(|s| strings.get(&s.0));
-                    if raw.fy.is_some() || fp.is_some() {
-                        let key = (observation_date, period);
-                        let accn_ref = raw.accn.0.as_ref();
-                        let should_replace = match earliest_label.get(&key) {
-                            None => true,
-                            Some(best) => (filed, accn_ref) < (best.filed, best.accn.as_str()),
-                        };
-                        if should_replace {
-                            earliest_label.insert(
-                                key,
-                                EarliestFiscalLabel {
-                                    filed,
-                                    accn: accn_ref.to_owned(),
-                                    fy: raw.fy,
-                                    fp: fp.clone(),
-                                },
-                            );
-                        }
-                    }
+                    let (Some(tax_arc), Some(con_arc), Some(unit_arc)) =
+                        (taxonomy.as_ref(), concept.as_ref(), unit.as_ref())
+                    else {
+                        continue;
+                    };
+                    let fp = fp_interned.or_else(|| raw.fp.as_ref().map(|s| strings.get(&s.0)));
                     facts.push(XbrlFact {
-                        taxonomy: Arc::clone(&taxonomy),
-                        concept: Arc::clone(&concept),
-                        unit: Arc::clone(&unit),
+                        taxonomy: Arc::clone(tax_arc),
+                        concept: Arc::clone(con_arc),
+                        unit: Arc::clone(unit_arc),
                         start,
                         observation_date,
                         filed,

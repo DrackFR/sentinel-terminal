@@ -773,6 +773,16 @@ pub fn canonical_statement_series_id(
     Ok(sentinel_core::SeriesId::new(compact)?)
 }
 
+type PitStatementKey<'a> = (
+    &'a str,
+    &'a str,
+    &'a str,
+    Option<Date>,
+    Date,
+    FiscalOrder,
+    &'a str,
+);
+
 /// Pure bitemporal point-in-time selector for DFP/ITR statements (Rule D3).
 ///
 /// Keeps only rows with `known_at <= as_of`, then per
@@ -787,16 +797,6 @@ pub fn canonical_statement_series_id(
 /// strict `known_at <= as_of` query returns **no row** for that restated period (an explicit
 /// PIT gap rather than fabricating or leaking the later revision) unless earlier snapshots
 /// were captured into local bitemporal storage before the restatement.
-type PitStatementKey<'a> = (
-    &'a str,
-    &'a str,
-    &'a str,
-    Option<Date>,
-    Date,
-    FiscalOrder,
-    &'a str,
-);
-
 #[must_use]
 pub fn select_pit_statements(
     rows: &[CvmStatementRow],

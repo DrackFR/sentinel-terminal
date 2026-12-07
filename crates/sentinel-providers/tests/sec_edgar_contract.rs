@@ -663,13 +663,15 @@ fn companyfacts_5mb_parse_meets_the_35ms_median_budget() {
 
 #[test]
 fn submissions_and_exhibit_known_at_enforce_acceptance_timestamp_no_intraday_lookahead() {
-    // Reviewer B2: 8-K (`0001234567-24-000110`) filed 2024-10-31 with acceptanceDateTime
-    // `2024-10-31T20:30:44Z` (16:30:44 ET). Querying at `14:00Z` (between midnight UTC and
-    // acceptance) must NOT see the filing.
+    // Reviewer B2 + B2-R1: EDGAR writes `acceptanceDateTime` as America/New_York wall clock
+    // with a trailing `.000Z`. `0001234567-24-000110` has `"2024-10-31T16:30:44.000Z"`,
+    // meaning 16:30:44 EDT = `2024-10-31T20:30:44Z`.
+    // Querying at `20:00:00Z` (16:00 EDT — after the misleading 16:30Z literal, but 30 min
+    // before actual EDT acceptance) MUST still hide the filing.
     let pre_acceptance = parse_submissions(
         SUBMISSIONS,
         &cik(),
-        ts("2024-10-31T14:00:00Z"),
+        ts("2024-10-31T20:00:00Z"),
         ARCHIVES,
     )
     .unwrap();
@@ -678,7 +680,7 @@ fn submissions_and_exhibit_known_at_enforce_acceptance_timestamp_no_intraday_loo
             .filings
             .iter()
             .all(|f| f.accession_number != "0001234567-24-000110"),
-        "8-K accepted at 20:30:44Z must not be visible at 14:00Z"
+        "8-K accepted at 16:30:44 EDT (20:30:44Z) must not be visible at 20:00:00Z"
     );
 
     let at_acceptance = parse_submissions(
@@ -692,8 +694,48 @@ fn submissions_and_exhibit_known_at_enforce_acceptance_timestamp_no_intraday_loo
         .filings
         .iter()
         .find(|f| f.accession_number == "0001234567-24-000110")
-        .expect("8-K must be visible at its exact acceptanceDateTime");
+        .expect("8-K must be visible at its true UTC acceptance instant (20:30:44Z)");
+    assert_eq!(filing.accepted_at, Some(ts("2024-10-31T20:30:44Z")));
     assert_eq!(filing.known_at, ts("2024-10-31T20:30:44Z"));
+
+    // Winter EST case: `"2025-02-05T16:30:12.000Z"` -> 16:30:12 EST (UTC-5) = `2025-02-05T21:30:12Z`.
+    let winter_before = parse_submissions(SUBMISSIONS, &cik(), ts("2025-02-05T21:00:00Z"), ARCHIVES).unwrap();
+    assert!(winter_before.filings.iter().all(|f| f.accession_number != "0001234567-25-000010"));
+    let winter_at = parse_submissions(SUBMISSIONS, &cik(), ts("2025-02-05T21:30:12Z"), ARCHIVES).unwrap();
+    let winter_filing = winter_at
+        .filings
+        .iter()
+        .find(|f| f.accession_number == "0001234567-25-000010")
+        .unwrap();
+    assert_eq!(winter_filing.known_at, ts("2025-02-05T21:30:12Z"));
+
+    // EDGAR 17:30 ET filing-date cutoff case: accepted at 18:08:27 EDT on 2024-10-31
+    // (`2024-10-31T22:08:27Z`) gets next business day `filingDate = 2024-11-01`.
+    // `known_at = max(midnight_utc(2024-11-01), 2024-10-31T22:08:27Z) = 2024-11-01T00:00:00Z`.
+    let cutoff_body = br#"{
+        "cik": "1234567",
+        "name": "Synthetic Filer Corp",
+        "tickers": ["SYNF"],
+        "filings": {
+            "recent": {
+                "accessionNumber": ["0001234567-24-000200"],
+                "filingDate": ["2024-11-01"],
+                "reportDate": ["2024-10-31"],
+                "acceptanceDateTime": ["2024-10-31T18:08:27.000Z"],
+                "form": ["8-K"],
+                "items": ["2.02"],
+                "isXBRL": [1],
+                "primaryDocument": ["syn-afterhours.htm"]
+            },
+            "files": []
+        }
+    }"#;
+    let before_midnight = parse_submissions(cutoff_body, &cik(), ts("2024-10-31T23:59:59Z"), ARCHIVES).unwrap();
+    assert!(before_midnight.filings.is_empty());
+    let at_midnight = parse_submissions(cutoff_body, &cik(), ts("2024-11-01T00:00:00Z"), ARCHIVES).unwrap();
+    assert_eq!(at_midnight.filings.len(), 1);
+    assert_eq!(at_midnight.filings[0].accepted_at, Some(ts("2024-10-31T22:08:27Z")));
+    assert_eq!(at_midnight.filings[0].known_at, ts("2024-11-01T00:00:00Z"));
 }
 
 #[test]
@@ -712,6 +754,13 @@ fn companyfacts_fiscal_label_uses_earliest_filing_for_period_end() {
                             {"start":"2024-01-01","end":"2024-12-31","val":102,"accn":"0001234567-26-000010","fy":2025,"fp":"FY","form":"10-K","filed":"2026-02-20"}
                         ]
                     }
+                },
+                "LateDisclosedConcept": {
+                    "units": {
+                        "USD": [
+                            {"start":"2024-01-01","end":"2024-12-31","val":55,"accn":"0001234567-26-000010","fy":2025,"fp":"FY","form":"10-K","filed":"2026-02-20"}
+                        ]
+                    }
                 }
             }
         }
@@ -723,7 +772,7 @@ fn companyfacts_fiscal_label_uses_earliest_filing_for_period_end() {
         &FactFilter::default(),
     )
     .unwrap();
-    assert_eq!(parsed.facts.len(), 2);
+    assert_eq!(parsed.facts.len(), 3);
     for fact in &parsed.facts {
         assert_eq!(
             fact.fiscal_year,
@@ -732,6 +781,22 @@ fn companyfacts_fiscal_label_uses_earliest_filing_for_period_end() {
         );
         assert_eq!(fact.fiscal_period.as_deref(), Some("FY"));
     }
+
+    // Filtered query for `LateDisclosedConcept` alone must produce the exact same
+    // earliest-filing label (`fy = 2024`) as the unfiltered query.
+    let filtered = parse_company_facts(
+        body,
+        Some(&cik()),
+        ts("2026-12-01T00:00:00Z"),
+        &FactFilter {
+            concept: Some("LateDisclosedConcept".to_owned()),
+            ..FactFilter::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(filtered.facts.len(), 1);
+    assert_eq!(filtered.facts[0].fiscal_year, Some(2024));
+    assert_eq!(filtered.facts[0].fiscal_period.as_deref(), Some("FY"));
 }
 
 #[test]

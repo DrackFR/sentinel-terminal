@@ -244,7 +244,7 @@ fn build_auth_header(token: &SecretString) -> Result<SecretString, ProviderError
 
 fn parse_rfc3339_ts(s: &str) -> Result<Timestamp, ProviderError> {
     s.parse::<Timestamp>()
-        .map_err(|e| ProviderError::parse(PROVIDER, format!("bad RFC3339 timestamp `{s}`: {e}")))
+        .map_err(|_| ProviderError::parse(PROVIDER, "bad RFC3339 timestamp"))
 }
 
 /// Tiingo market data provider (30Y US EOD + IEX real-time quotes).
