@@ -9,6 +9,20 @@ publish.workspace = true
 # Rule S1: `sentinel-core` imports zero internal workspace crates and zero
 # UI / HTTP / database dependencies.
 [dependencies]
+arrow-array = "60.2.0"
+arrow-schema = "60.2.0"
+jiff = { version = "1.1", default-features = false, features = ["std"] }
+serde = { workspace = true, features = ["derive"] }
+sentinel-cmd-macro = { path = "sentinel-cmd-macro" }
+thiserror = "2.0.21"
+toml = "1.2.3"
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+criterion = "0.8.2"
+
+[[bench]]
+name = "core_bench"
+harness = false

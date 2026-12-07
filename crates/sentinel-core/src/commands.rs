@@ -5,6 +5,9 @@
 //! mirrored by `tools/sentinel_progress.py`, which reconciles it against
 //! `sentinel_cmd` registry annotations found in the source tree.
 
+use crate::datahub::AssetClass;
+use crate::error::CoreError;
+
 /// Lifecycle state of a canonical command (5 strict states).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CommandStatus {
@@ -87,6 +90,17 @@ impl Domain {
     }
 }
 
+/// Grammar scope of a command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CommandScope {
+    /// Global no-ticker command (`MOST`, `WEI`, `HELP`, ...).
+    Global,
+    /// Requires a leading symbol (`<SYMBOL> [EXCHANGE] [ASSET_CLASS] <COMMAND>`).
+    Security,
+    /// Usable both stand-alone and with a symbol (e.g. `N`).
+    Either,
+}
+
 /// Static descriptor of one canonical command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CommandDescriptor {
@@ -96,22 +110,66 @@ pub struct CommandDescriptor {
     pub aliases: &'static [&'static str],
     /// Owning domain.
     pub domain: Domain,
+    /// Whether the command takes a symbol (`<SYMBOL> ... <COMMAND>`) or stands alone.
+    pub scope: CommandScope,
+    /// Asset classes the command applies to (empty = not asset-class scoped).
+    pub asset_classes: &'static [AssetClass],
     /// Current lifecycle state.
     pub status: CommandStatus,
 }
 
-const fn planned(
+const fn entry(
     code: &'static str,
     aliases: &'static [&'static str],
     domain: Domain,
+    scope: CommandScope,
+    asset_classes: &'static [AssetClass],
 ) -> CommandDescriptor {
     CommandDescriptor {
         code,
         aliases,
         domain,
+        scope,
+        asset_classes,
         status: CommandStatus::Planned,
     }
 }
+
+/// Asset-class sets used by the catalog (`NO_CLASSES` = not asset-class scoped).
+const NO_CLASSES: &[AssetClass] = &[];
+const ANY: &[AssetClass] = &AssetClass::ALL;
+const PRICED: &[AssetClass] = &[
+    AssetClass::Eq,
+    AssetClass::Etf,
+    AssetClass::Idx,
+    AssetClass::Cur,
+    AssetClass::Cmd,
+    AssetClass::Fut,
+    AssetClass::Bnd,
+    AssetClass::Cc,
+    AssetClass::Perp,
+    AssetClass::Opt,
+];
+const EQ_ONLY: &[AssetClass] = &[AssetClass::Eq];
+const EQ_ETF: &[AssetClass] = &[AssetClass::Eq, AssetClass::Etf];
+const OPT_LIKE: &[AssetClass] = &[
+    AssetClass::Opt,
+    AssetClass::Eq,
+    AssetClass::Etf,
+    AssetClass::Idx,
+    AssetClass::Fut,
+];
+const CURVE: &[AssetClass] = &[
+    AssetClass::Bnd,
+    AssetClass::Cur,
+    AssetClass::Cmd,
+    AssetClass::Fut,
+    AssetClass::Idx,
+];
+const COT: &[AssetClass] = &[AssetClass::Cmd, AssetClass::Fut, AssetClass::Cur];
+const CUR_ONLY: &[AssetClass] = &[AssetClass::Cur];
+const COMMODITY: &[AssetClass] = &[AssetClass::Cmd, AssetClass::Fut];
+const CRYPTO: &[AssetClass] = &[AssetClass::Perp, AssetClass::Cc];
 
 use Domain::{
     BQuantAiCockpit as BQ, ChartingQuantStats as CH, CoreNavigation as CN,
@@ -125,94 +183,94 @@ pub const COMMAND_COUNT: usize = 82;
 /// The canonical 82-command catalog, grouped by domain in canonical order.
 pub const CANONICAL_COMMANDS: [CommandDescriptor; COMMAND_COUNT] = [
     // 1. Core & Navigation (12)
-    planned("CMD", &[], CN),
-    planned("WS", &[], CN),
-    planned("HELP", &[], CN),
-    planned("SET", &[], CN),
-    planned("KEYS", &[], CN),
-    planned("CONNECT", &[], CN),
-    planned("ENT", &[], CN),
-    planned("SECF", &[], CN),
-    planned("AL", &[], CN),
-    planned("NOTE", &[], CN),
-    planned("CALC", &[], CN),
-    planned("CHANGE", &[], CN),
+    entry("CMD", &[], CN, CommandScope::Global, NO_CLASSES),
+    entry("WS", &[], CN, CommandScope::Global, NO_CLASSES),
+    entry("HELP", &[], CN, CommandScope::Global, NO_CLASSES),
+    entry("SET", &[], CN, CommandScope::Global, NO_CLASSES),
+    entry("KEYS", &[], CN, CommandScope::Global, NO_CLASSES),
+    entry("CONNECT", &[], CN, CommandScope::Global, NO_CLASSES),
+    entry("ENT", &[], CN, CommandScope::Global, NO_CLASSES),
+    entry("SECF", &[], CN, CommandScope::Global, NO_CLASSES),
+    entry("AL", &[], CN, CommandScope::Global, NO_CLASSES),
+    entry("NOTE", &[], CN, CommandScope::Global, NO_CLASSES),
+    entry("CALC", &[], CN, CommandScope::Global, NO_CLASSES),
+    entry("CHANGE", &[], CN, CommandScope::Global, NO_CLASSES),
     // 2. Equities & Fundamentals (18)
-    planned("DES", &[], EQ),
-    planned("FA", &[], EQ),
-    planned("EQS", &[], EQ),
-    planned("ERN", &[], EQ),
-    planned("EM", &[], EQ),
-    planned("EE", &[], EQ),
-    planned("EEG", &[], EQ),
-    planned("CF", &[], EQ),
-    planned("HDS", &["OWN"], EQ),
-    planned("ANR", &[], EQ),
-    planned("DVD", &["DIV"], EQ),
-    planned("SI", &[], EQ),
-    planned("SPLC", &[], EQ),
-    planned("EVT", &[], EQ),
-    planned("GICS", &[], EQ),
-    planned("RA", &[], EQ),
-    planned("STAT", &[], EQ),
-    planned("KPI", &[], EQ),
+    entry("DES", &[], EQ, CommandScope::Security, PRICED),
+    entry("FA", &[], EQ, CommandScope::Security, EQ_ONLY),
+    entry("EQS", &[], EQ, CommandScope::Global, NO_CLASSES),
+    entry("ERN", &[], EQ, CommandScope::Security, EQ_ONLY),
+    entry("EM", &[], EQ, CommandScope::Security, EQ_ONLY),
+    entry("EE", &[], EQ, CommandScope::Security, EQ_ONLY),
+    entry("EEG", &[], EQ, CommandScope::Security, EQ_ONLY),
+    entry("CF", &[], EQ, CommandScope::Security, EQ_ONLY),
+    entry("HDS", &["OWN"], EQ, CommandScope::Security, EQ_ETF),
+    entry("ANR", &[], EQ, CommandScope::Security, EQ_ONLY),
+    entry("DVD", &["DIV"], EQ, CommandScope::Security, EQ_ETF),
+    entry("SI", &[], EQ, CommandScope::Security, EQ_ETF),
+    entry("SPLC", &[], EQ, CommandScope::Security, EQ_ONLY),
+    entry("EVT", &[], EQ, CommandScope::Security, EQ_ONLY),
+    entry("GICS", &[], EQ, CommandScope::Global, NO_CLASSES),
+    entry("RA", &[], EQ, CommandScope::Security, EQ_ONLY),
+    entry("STAT", &[], EQ, CommandScope::Security, PRICED),
+    entry("KPI", &[], EQ, CommandScope::Security, EQ_ONLY),
     // 3. Charting & Quant Stats (10)
-    planned("G", &[], CH),
-    planned("GIP", &["GIP5"], CH),
-    planned("GN", &[], CH),
-    planned("HMS", &[], CH),
-    planned("HP", &[], CH),
-    planned("BETA", &[], CH),
-    planned("HRH", &[], CH),
-    planned("GV", &[], CH),
-    planned("GR", &[], CH),
-    planned("GG", &[], CH),
+    entry("G", &[], CH, CommandScope::Security, ANY),
+    entry("GIP", &["GIP5"], CH, CommandScope::Security, PRICED),
+    entry("GN", &[], CH, CommandScope::Security, PRICED),
+    entry("HMS", &[], CH, CommandScope::Security, PRICED),
+    entry("HP", &[], CH, CommandScope::Security, ANY),
+    entry("BETA", &[], CH, CommandScope::Security, PRICED),
+    entry("HRH", &[], CH, CommandScope::Security, PRICED),
+    entry("GV", &[], CH, CommandScope::Security, ANY),
+    entry("GR", &[], CH, CommandScope::Security, ANY),
+    entry("GG", &[], CH, CommandScope::Security, ANY),
     // 4. Market Surveillance & Macro (14)
-    planned("QM", &[], MS),
-    planned("WL", &[], MS),
-    planned("FOCUS", &[], MS),
-    planned("MOST", &["MOV"], MS),
-    planned("IMAP", &["HMAP"], MS),
-    planned("WEI", &[], MS),
-    planned("WEIF", &[], MS),
-    planned("MKT", &[], MS),
-    planned("GC", &[], MS),
-    planned("WIRP", &[], MS),
-    planned("GTM", &[], MS),
-    planned("MECO", &["ECO"], MS),
-    planned("COT", &[], MS),
-    planned("MAP", &[], MS),
+    entry("QM", &[], MS, CommandScope::Either, PRICED),
+    entry("WL", &[], MS, CommandScope::Global, NO_CLASSES),
+    entry("FOCUS", &[], MS, CommandScope::Global, NO_CLASSES),
+    entry("MOST", &["MOV"], MS, CommandScope::Global, NO_CLASSES),
+    entry("IMAP", &["HMAP"], MS, CommandScope::Global, NO_CLASSES),
+    entry("WEI", &[], MS, CommandScope::Global, NO_CLASSES),
+    entry("WEIF", &[], MS, CommandScope::Global, NO_CLASSES),
+    entry("MKT", &[], MS, CommandScope::Global, NO_CLASSES),
+    entry("GC", &[], MS, CommandScope::Security, CURVE),
+    entry("WIRP", &[], MS, CommandScope::Global, NO_CLASSES),
+    entry("GTM", &[], MS, CommandScope::Global, NO_CLASSES),
+    entry("MECO", &["ECO"], MS, CommandScope::Global, NO_CLASSES),
+    entry("COT", &[], MS, CommandScope::Security, COT),
+    entry("MAP", &[], MS, CommandScope::Global, NO_CLASSES),
     // 5. Derivatives, FX & Crypto/Perps (10)
-    planned("OMON", &["VOMON"], DX),
-    planned("OVD", &[], DX),
-    planned("OVME", &[], DX),
-    planned("DOM", &[], DX),
-    planned("TAS", &[], DX),
-    planned("FX", &["FXIP", "FXG"], DX),
-    planned("GLCO", &["CO"], DX),
-    planned("FG", &[], DX),
-    planned("HYPE", &["PERP"], DX),
-    planned("ALLQ", &[], DX),
+    entry("OMON", &["VOMON"], DX, CommandScope::Security, OPT_LIKE),
+    entry("OVD", &[], DX, CommandScope::Security, OPT_LIKE),
+    entry("OVME", &[], DX, CommandScope::Security, OPT_LIKE),
+    entry("DOM", &[], DX, CommandScope::Security, PRICED),
+    entry("TAS", &[], DX, CommandScope::Security, PRICED),
+    entry("FX", &["FXIP", "FXG"], DX, CommandScope::Either, CUR_ONLY),
+    entry("GLCO", &["CO"], DX, CommandScope::Either, COMMODITY),
+    entry("FG", &[], DX, CommandScope::Global, NO_CLASSES),
+    entry("HYPE", &["PERP"], DX, CommandScope::Security, CRYPTO),
+    entry("ALLQ", &[], DX, CommandScope::Security, PRICED),
     // 6. News, Events & Predictions (10)
-    planned("N", &[], NE),
-    planned("TOP", &[], NE),
-    planned("TREND", &[], NE),
-    planned("ECAL", &[], NE),
-    planned("TRAN", &["CALL"], NE),
-    planned("IPO", &[], NE),
-    planned("HALT", &[], NE),
-    planned("POLY", &[], NE),
-    planned("KALSHI", &[], NE),
-    planned("GEO", &[], NE),
+    entry("N", &[], NE, CommandScope::Either, ANY),
+    entry("TOP", &[], NE, CommandScope::Global, NO_CLASSES),
+    entry("TREND", &[], NE, CommandScope::Either, ANY),
+    entry("ECAL", &[], NE, CommandScope::Global, NO_CLASSES),
+    entry("TRAN", &["CALL"], NE, CommandScope::Security, EQ_ONLY),
+    entry("IPO", &[], NE, CommandScope::Global, NO_CLASSES),
+    entry("HALT", &[], NE, CommandScope::Global, NO_CLASSES),
+    entry("POLY", &[], NE, CommandScope::Global, NO_CLASSES),
+    entry("KALSHI", &[], NE, CommandScope::Global, NO_CLASSES),
+    entry("GEO", &[], NE, CommandScope::Global, NO_CLASSES),
     // 7. BQuant & AI Cockpit (8)
-    planned("QNT", &[], BQ),
-    planned("WIDGETS", &[], BQ),
-    planned("NASK", &[], BQ),
-    planned("MATRIX", &[], BQ),
-    planned("KPI_EXT", &[], BQ),
-    planned("MCP", &[], BQ),
-    planned("PORT", &["PRTU"], BQ),
-    planned("JRNL", &[], BQ),
+    entry("QNT", &[], BQ, CommandScope::Global, NO_CLASSES),
+    entry("WIDGETS", &[], BQ, CommandScope::Global, NO_CLASSES),
+    entry("NASK", &[], BQ, CommandScope::Global, NO_CLASSES),
+    entry("MATRIX", &[], BQ, CommandScope::Global, NO_CLASSES),
+    entry("KPI_EXT", &[], BQ, CommandScope::Security, EQ_ONLY),
+    entry("MCP", &[], BQ, CommandScope::Global, NO_CLASSES),
+    entry("PORT", &["PRTU"], BQ, CommandScope::Global, NO_CLASSES),
+    entry("JRNL", &[], BQ, CommandScope::Global, NO_CLASSES),
 ];
 
 /// Returns the full catalog.
@@ -239,8 +297,209 @@ pub fn count_in_domain(domain: Domain) -> usize {
     CANONICAL_COMMANDS.iter().filter(|cmd| cmd.domain == domain).count()
 }
 
+/// Maximum accepted command-bar input length in bytes.
+pub const MAX_INPUT_LEN: usize = 512;
+const MAX_TOKENS: usize = 8;
+
+/// Prefix of an AI Copilot query.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopilotPrefix {
+    /// `?` free-form question.
+    Question,
+    /// `/` slash instruction.
+    Slash,
+}
+
+/// Result of parsing one line of command-bar input.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ParsedCommand {
+    /// `<SYMBOL> [EXCHANGE] [ASSET_CLASS] <COMMAND> [MODIFIER]`
+    Security {
+        symbol: String,
+        exchange: Option<String>,
+        asset_class: Option<AssetClass>,
+        command: &'static CommandDescriptor,
+        modifier: Option<String>,
+    },
+    /// Global no-ticker command with an optional modifier.
+    Global {
+        command: &'static CommandDescriptor,
+        modifier: Option<String>,
+    },
+    /// BQuant `.CMD` widget command (name upper-cased, arguments verbatim).
+    Dot { name: String, args: Vec<String> },
+    /// AI Copilot query (`?...` or `/...`), text verbatim after the prefix.
+    Copilot {
+        prefix: CopilotPrefix,
+        query: String,
+    },
+}
+
+fn parse_err<T>(msg: impl Into<String>) -> Result<T, CoreError> {
+    Err(CoreError::CommandParse(msg.into()))
+}
+
+fn valid_symbol(tok: &str) -> bool {
+    let first_ok = tok
+        .bytes()
+        .next()
+        .is_some_and(|b| b.is_ascii_alphanumeric() || b == b'^');
+    first_ok
+        && tok.len() <= 24
+        && tok.bytes().all(|b| {
+            b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b'^' | b'=' | b'&')
+        })
+}
+
+fn valid_exchange(tok: &str) -> bool {
+    !tok.is_empty() && tok.len() <= 6 && tok.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
+fn modifier_after(tokens: &[&str], command_idx: usize) -> Result<Option<String>, CoreError> {
+    match &tokens[command_idx + 1..] {
+        [] => Ok(None),
+        [one] => Ok(Some(one.to_ascii_uppercase())),
+        _ => parse_err("at most one modifier is allowed after the command"),
+    }
+}
+
+/// Parses command-bar input (case-insensitive for symbols/commands).
+///
+/// Supported forms: `<SYMBOL> [EXCHANGE] [ASSET_CLASS] <COMMAND> [MODIFIER]`, global
+/// commands (`MOST`, `WEI`, ...), dot-commands (`.VOLARB`) and Copilot queries
+/// (`?...`, `/...`). A bare token that is itself a global command code is read as that
+/// command; the first token is the only one inspected for that, so a ticker equal to
+/// a global code is not addressable as a bare first token.
+pub fn parse_command_input(input: &str) -> Result<ParsedCommand, CoreError> {
+    let input = input.trim();
+    if input.is_empty() {
+        return parse_err("empty input");
+    }
+    if input.len() > MAX_INPUT_LEN {
+        return parse_err(format!("input longer than {MAX_INPUT_LEN} bytes"));
+    }
+    if let Some(rest) = input.strip_prefix('?') {
+        return copilot(CopilotPrefix::Question, rest);
+    }
+    if let Some(rest) = input.strip_prefix('/') {
+        return copilot(CopilotPrefix::Slash, rest);
+    }
+    if let Some(rest) = input.strip_prefix('.') {
+        return dot_command(rest);
+    }
+
+    let mut buf = [""; MAX_TOKENS];
+    let mut n = 0;
+    for tok in input.split_ascii_whitespace() {
+        let Some(slot) = buf.get_mut(n) else {
+            return parse_err(format!("more than {MAX_TOKENS} tokens"));
+        };
+        *slot = tok;
+        n += 1;
+    }
+    let tokens = &buf[..n];
+    let first = tokens[0];
+
+    if let Some(command) = resolve(first) {
+        match command.scope {
+            CommandScope::Global | CommandScope::Either => {
+                return Ok(ParsedCommand::Global {
+                    command,
+                    modifier: modifier_after(tokens, 0)?,
+                });
+            }
+            CommandScope::Security if n == 1 => {
+                return parse_err(format!(
+                    "command {} requires a symbol: `<SYMBOL> {}`",
+                    command.code, command.code
+                ));
+            }
+            CommandScope::Security => {}
+        }
+    }
+
+    if !valid_symbol(first) {
+        return parse_err(format!("invalid symbol `{first}`"));
+    }
+    let mut exchange = None;
+    let mut asset_class = None;
+    let mut i = 1;
+    while i < n {
+        let tok = tokens[i];
+        if asset_class.is_none() {
+            if let Some(ac) = AssetClass::from_code(tok) {
+                if tokens
+                    .get(i + 1)
+                    .is_some_and(|next| resolve(next).is_some())
+                {
+                    asset_class = Some(ac);
+                    i += 1;
+                    continue;
+                }
+            }
+        }
+        if let Some(command) = resolve(tok) {
+            if command.scope == CommandScope::Global {
+                return parse_err(format!("command {} does not take a symbol", command.code));
+            }
+            if let Some(ac) = asset_class {
+                if !command.asset_classes.is_empty() && !command.asset_classes.contains(&ac) {
+                    return parse_err(format!(
+                        "command {} does not apply to asset class {ac}",
+                        command.code
+                    ));
+                }
+            }
+            return Ok(ParsedCommand::Security {
+                symbol: first.to_ascii_uppercase(),
+                exchange,
+                asset_class,
+                command,
+                modifier: modifier_after(tokens, i)?,
+            });
+        }
+        if exchange.is_none() && asset_class.is_none() && valid_exchange(tok) {
+            exchange = Some(tok.to_ascii_uppercase());
+            i += 1;
+            continue;
+        }
+        return parse_err(format!("unrecognized token `{tok}`"));
+    }
+    parse_err(format!("missing command after `{first}`"))
+}
+
+fn copilot(prefix: CopilotPrefix, rest: &str) -> Result<ParsedCommand, CoreError> {
+    let query = rest.trim();
+    if query.is_empty() {
+        return parse_err("empty copilot query");
+    }
+    Ok(ParsedCommand::Copilot {
+        prefix,
+        query: query.to_owned(),
+    })
+}
+
+fn dot_command(rest: &str) -> Result<ParsedCommand, CoreError> {
+    if rest.starts_with(char::is_whitespace) {
+        return parse_err("dot-command name must follow `.` directly");
+    }
+    let mut parts = rest.split_ascii_whitespace();
+    let name = parts.next().unwrap_or_default();
+    let ok = !name.is_empty()
+        && name.len() <= 48
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    if !ok {
+        return parse_err(format!("invalid dot-command name `{name}`"));
+    }
+    Ok(ParsedCommand::Dot {
+        name: name.to_ascii_uppercase(),
+        args: parts.map(str::to_owned).collect(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
     use std::collections::HashSet;
 
@@ -301,5 +560,210 @@ mod tests {
         assert_eq!(CommandStatus::Planned.as_str(), "Planned");
         assert_eq!(CommandStatus::BlockedByKey.as_str(), "BlockedByKey");
         assert_eq!(Domain::DerivativesFxCryptoPerps.name(), "Derivatives, FX & Crypto/Perps");
+    }
+
+    fn sec(
+        input: &str,
+    ) -> (
+        String,
+        Option<String>,
+        Option<AssetClass>,
+        &'static str,
+        Option<String>,
+    ) {
+        match parse_command_input(input) {
+            Ok(ParsedCommand::Security {
+                symbol,
+                exchange,
+                asset_class,
+                command,
+                modifier,
+            }) => (symbol, exchange, asset_class, command.code, modifier),
+            other => panic!("{input:?} -> {other:?}"),
+        }
+    }
+
+    fn global(input: &str) -> (&'static str, Option<String>) {
+        match parse_command_input(input) {
+            Ok(ParsedCommand::Global { command, modifier }) => (command.code, modifier),
+            other => panic!("{input:?} -> {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_symbol_exchange_class_command() {
+        assert_eq!(
+            sec("SMFT3 B3 EQ DES"),
+            (
+                "SMFT3".into(),
+                Some("B3".into()),
+                Some(AssetClass::Eq),
+                "DES",
+                None
+            )
+        );
+        assert_eq!(
+            sec("NVDA G 5Y"),
+            ("NVDA".into(), None, None, "G", Some("5Y".into()))
+        );
+        assert_eq!(
+            sec("BTC PERP HYPE"),
+            ("BTC".into(), None, Some(AssetClass::Perp), "HYPE", None)
+        );
+        assert_eq!(
+            sec("US10Y BND GC"),
+            ("US10Y".into(), None, Some(AssetClass::Bnd), "GC", None)
+        );
+        assert_eq!(
+            sec("  smft3   b3  eq  des  "),
+            (
+                "SMFT3".into(),
+                Some("B3".into()),
+                Some(AssetClass::Eq),
+                "DES",
+                None
+            ),
+            "case-insensitive, whitespace-tolerant"
+        );
+        assert_eq!(
+            sec("AAPL US EQ G 5y"),
+            (
+                "AAPL".into(),
+                Some("US".into()),
+                Some(AssetClass::Eq),
+                "G",
+                Some("5Y".into())
+            )
+        );
+        assert_eq!(sec("BRK.B DES"), ("BRK.B".into(), None, None, "DES", None));
+    }
+
+    #[test]
+    fn alias_after_symbol_resolves_to_canonical_code() {
+        assert_eq!(sec("PETR4 B3 OWN").3, "HDS");
+        // `PERP` is both an asset class and an alias: alone it is the command alias.
+        assert_eq!(sec("BTC PERP").3, "HYPE");
+    }
+
+    #[test]
+    fn parses_global_commands() {
+        for code in [
+            "MOST", "WEI", "TOP", "MECO", "POLY", "KALSHI", "HELP", "ENT",
+        ] {
+            assert_eq!(global(code), (code, None), "{code}");
+            assert_eq!(global(&code.to_lowercase()), (code, None));
+        }
+        assert_eq!(global("ECO"), ("MECO", None));
+        assert_eq!(global("MOST us"), ("MOST", Some("US".into())));
+    }
+
+    #[test]
+    fn parses_dot_commands() {
+        assert_eq!(
+            parse_command_input(".VOLARB"),
+            Ok(ParsedCommand::Dot {
+                name: "VOLARB".into(),
+                args: vec![]
+            })
+        );
+        assert_eq!(
+            parse_command_input(".smft_kpi PETR4 2024"),
+            Ok(ParsedCommand::Dot {
+                name: "SMFT_KPI".into(),
+                args: vec!["PETR4".into(), "2024".into()]
+            })
+        );
+    }
+
+    #[test]
+    fn parses_copilot_prefixes() {
+        assert_eq!(
+            parse_command_input("?why did NVDA gap up"),
+            Ok(ParsedCommand::Copilot {
+                prefix: CopilotPrefix::Question,
+                query: "why did NVDA gap up".into()
+            })
+        );
+        assert_eq!(
+            parse_command_input("/summarize PETR4"),
+            Ok(ParsedCommand::Copilot {
+                prefix: CopilotPrefix::Slash,
+                query: "summarize PETR4".into()
+            })
+        );
+    }
+
+    #[test]
+    fn rejects_malformed_input() {
+        let long = "A".repeat(MAX_INPUT_LEN + 1);
+        let many = "A B C D E F G H I";
+        for bad in [
+            "",
+            "   ",
+            "?",
+            "/",
+            "?   ",
+            ".",
+            ". VOLARB",
+            ".BAD-NAME",
+            "DES",
+            "AAPL",
+            "AAPL FOO!",
+            "AAPL B3 EQ",
+            "AAPL EQ",
+            "AAPL DES 1Y 2Y",
+            "AAPL HELP",
+            "$$$ DES",
+            "BTC EQ HYPE",
+            "AAPL WEI",
+            "HELP 1 2",
+            &long,
+            many,
+        ] {
+            assert!(
+                matches!(parse_command_input(bad), Err(CoreError::CommandParse(_))),
+                "{bad:?} must fail, got {:?}",
+                parse_command_input(bad)
+            );
+        }
+    }
+
+    #[test]
+    fn catalog_has_thirteen_aliases_and_scopes_are_consistent() {
+        let aliases: Vec<&str> = CANONICAL_COMMANDS
+            .iter()
+            .flat_map(|c| c.aliases.iter().copied())
+            .collect();
+        assert_eq!(aliases.len(), 13);
+        for expected in [
+            "OWN", "DIV", "GIP5", "MOV", "HMAP", "ECO", "VOMON", "FXIP", "FXG", "CO", "PERP",
+            "CALL", "PRTU",
+        ] {
+            assert!(aliases.contains(&expected), "{expected}");
+        }
+        for cmd in &CANONICAL_COMMANDS {
+            if cmd.scope == CommandScope::Global {
+                assert!(
+                    cmd.asset_classes.is_empty(),
+                    "{} global but class-scoped",
+                    cmd.code
+                );
+            } else {
+                assert!(
+                    !cmd.asset_classes.is_empty(),
+                    "{} needs asset classes",
+                    cmd.code
+                );
+            }
+        }
+        for g in [
+            "MOST", "WEI", "TOP", "MECO", "POLY", "KALSHI", "HELP", "ENT",
+        ] {
+            assert_eq!(
+                resolve(g).map(|c| c.scope),
+                Some(CommandScope::Global),
+                "{g}"
+            );
+        }
     }
 }

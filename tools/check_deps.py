@@ -6,7 +6,8 @@ workspace member declares or transitively pulls a forbidden dependency:
 
 | Crate                  | Allowed internal deps                         | Forbidden                                         |
 | ---------------------- | --------------------------------------------- | ------------------------------------------------- |
-| sentinel-core          | none                                          | every workspace crate, tauri, HTTP clients, DBs   |
+| sentinel-core          | sentinel-cmd-macro (nested proc-macro crate)  | every other workspace crate, tauri, HTTP clients, DBs |
+| sentinel-cmd-macro     | none                                          | every workspace crate, tauri, HTTP clients, DBs   |
 | sentinel-storage       | sentinel-core                                 | providers, bquant, desktop, tauri, HTTP clients   |
 | sentinel-providers     | sentinel-core                                 | storage, bquant, desktop, tauri                   |
 | sentinel-bquant        | sentinel-core                                 | providers, storage, desktop, tauri, HTTP clients  |
@@ -42,12 +43,14 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 WORKSPACE_CRATES = frozenset(
     {
         "sentinel-core",
+        "sentinel-cmd-macro",
         "sentinel-storage",
         "sentinel-providers",
         "sentinel-bquant",
         "sentinel-desktop",
     }
 )
+TRANSITIVE_OK = frozenset({"sentinel-cmd-macro"})
 HTTP_CLIENTS = frozenset({"reqwest", "hyper", "ureq"})
 DB_DRIVERS = frozenset({"duckdb", "rusqlite"})
 UI_CRATES = frozenset({"tauri", "tauri-build", "tauri-specta", "wry", "tao"})
@@ -68,7 +71,8 @@ class Rule:
 
 
 RULES: dict[str, Rule] = {
-    "sentinel-core": Rule(frozenset(), UI_CRATES | HTTP_CLIENTS | DB_DRIVERS),
+    "sentinel-core": Rule(frozenset({"sentinel-cmd-macro"}), UI_CRATES | HTTP_CLIENTS | DB_DRIVERS),
+    "sentinel-cmd-macro": Rule(frozenset(), UI_CRATES | HTTP_CLIENTS | DB_DRIVERS),
     "sentinel-storage": Rule(frozenset({"sentinel-core"}), UI_CRATES | HTTP_CLIENTS),
     "sentinel-providers": Rule(frozenset({"sentinel-core"}), UI_CRATES),
     "sentinel-bquant": Rule(frozenset({"sentinel-core"}), UI_CRATES | HTTP_CLIENTS),
@@ -144,7 +148,9 @@ def check_transitive(metadata: dict) -> list[str]:
         rule = RULES.get(member)
         if rule is None:
             continue
-        forbidden = rule.forbidden_internal(member) | rule.forbidden_external
+        # The nested proc-macro crate is only reachable through `sentinel-core`'s direct
+        # edge (enforced by `check_direct`), so it is not a transitive violation.
+        forbidden = (rule.forbidden_internal(member) - TRANSITIVE_OK) | rule.forbidden_external
         parent: dict[str, str] = {member_id: ""}
         stack = [member_id]
         while stack:
@@ -193,7 +199,8 @@ def _fake_metadata(graph: dict[str, list[str]]) -> dict:
 
 def self_test() -> int:
     clean = {
-        "sentinel-core": [],
+        "sentinel-core": ["sentinel-cmd-macro"],
+        "sentinel-cmd-macro": [],
         "sentinel-storage": ["sentinel-core"],
         "sentinel-providers": ["sentinel-core", "reqwest"],
         "sentinel-bquant": ["sentinel-core"],
@@ -206,6 +213,13 @@ def self_test() -> int:
         "clean graph passes": (clean, False),
         "core -> storage inversion": ({**clean, "sentinel-core": ["sentinel-storage"]}, True),
         "core -> tauri": ({**clean, "sentinel-core": ["tauri"]}, True),
+        "core -> macro allowed but core -> storage still fails": (
+            {**clean, "sentinel-core": ["sentinel-cmd-macro", "sentinel-storage"]},
+            True,
+        ),
+        "macro -> core inversion": ({**clean, "sentinel-cmd-macro": ["sentinel-core"]}, True),
+        "macro -> reqwest": ({**clean, "sentinel-cmd-macro": ["reqwest"]}, True),
+        "storage -> macro": ({**clean, "sentinel-storage": ["sentinel-core", "sentinel-cmd-macro"]}, True),
         "desktop -> providers": (
             {**clean, "sentinel-desktop": [*clean["sentinel-desktop"], "sentinel-providers"]},
             True,
