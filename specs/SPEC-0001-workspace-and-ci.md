@@ -43,6 +43,7 @@ The implementing agent is authorized to create or modify **ONLY** the following 
 - `apps/desktop/src-tauri/tauri.conf.json`
 - `apps/desktop/src-tauri/src/main.rs`
 - `apps/desktop/src-tauri/src/lib.rs`
+- `apps/desktop/src-tauri/icons/icon.png` *(Amendment A1, 2026-12-07: `tauri-codegen` requires a PNG window icon at compile time on non-Windows targets; the Linux CI runner cannot build without it)*
 - `tools/sentinel_progress.py`
 - `tools/check_deps.py`
 - `docs/progress.json`
