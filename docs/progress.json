@@ -1,6 +1,6 @@
 {
-  "generated_at_utc": "2026-12-07T18:05:24Z",
-  "git_sha": "9b41ad4",
+  "generated_at_utc": "2026-12-07T18:46:23Z",
+  "git_sha": "721e905",
   "summary": {
     "functions_implemented": 0,
     "functions_backend_only": 0,
@@ -27,96 +27,96 @@
           "code": "CMD",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:25",
           "has_integration_test": false
         },
         {
           "code": "WS",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:28",
           "has_integration_test": false
         },
         {
           "code": "HELP",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:31",
           "has_integration_test": false
         },
         {
           "code": "SET",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:34",
           "has_integration_test": false
         },
         {
           "code": "KEYS",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:37",
           "has_integration_test": false
         },
         {
           "code": "CONNECT",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:40",
           "has_integration_test": false
         },
         {
           "code": "ENT",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:43",
           "has_integration_test": false
         },
         {
           "code": "SECF",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:46",
           "has_integration_test": false
         },
         {
           "code": "AL",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:49",
           "has_integration_test": false
         },
         {
           "code": "NOTE",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:52",
           "has_integration_test": false
         },
         {
           "code": "CALC",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:55",
           "has_integration_test": false
         },
         {
           "code": "CHANGE",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:58",
           "has_integration_test": false
         }
       ]
@@ -135,64 +135,64 @@
           "code": "DES",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:61",
           "has_integration_test": false
         },
         {
           "code": "FA",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:64",
           "has_integration_test": false
         },
         {
           "code": "EQS",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:67",
           "has_integration_test": false
         },
         {
           "code": "ERN",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:70",
           "has_integration_test": false
         },
         {
           "code": "EM",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:73",
           "has_integration_test": false
         },
         {
           "code": "EE",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:76",
           "has_integration_test": false
         },
         {
           "code": "EEG",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:79",
           "has_integration_test": false
         },
         {
           "code": "CF",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:82",
           "has_integration_test": false
         },
         {
@@ -201,16 +201,16 @@
             "OWN"
           ],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:85",
           "has_integration_test": false
         },
         {
           "code": "ANR",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:88",
           "has_integration_test": false
         },
         {
@@ -219,64 +219,64 @@
             "DIV"
           ],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:91",
           "has_integration_test": false
         },
         {
           "code": "SI",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:94",
           "has_integration_test": false
         },
         {
           "code": "SPLC",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:97",
           "has_integration_test": false
         },
         {
           "code": "EVT",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:100",
           "has_integration_test": false
         },
         {
           "code": "GICS",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:103",
           "has_integration_test": false
         },
         {
           "code": "RA",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:106",
           "has_integration_test": false
         },
         {
           "code": "STAT",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:109",
           "has_integration_test": false
         },
         {
           "code": "KPI",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:112",
           "has_integration_test": false
         }
       ]
@@ -295,8 +295,8 @@
           "code": "G",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:115",
           "has_integration_test": false
         },
         {
@@ -305,72 +305,72 @@
             "GIP5"
           ],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:118",
           "has_integration_test": false
         },
         {
           "code": "GN",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:121",
           "has_integration_test": false
         },
         {
           "code": "HMS",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:124",
           "has_integration_test": false
         },
         {
           "code": "HP",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:127",
           "has_integration_test": false
         },
         {
           "code": "BETA",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:130",
           "has_integration_test": false
         },
         {
           "code": "HRH",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:133",
           "has_integration_test": false
         },
         {
           "code": "GV",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:136",
           "has_integration_test": false
         },
         {
           "code": "GR",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:139",
           "has_integration_test": false
         },
         {
           "code": "GG",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:142",
           "has_integration_test": false
         }
       ]
@@ -389,24 +389,24 @@
           "code": "QM",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:145",
           "has_integration_test": false
         },
         {
           "code": "WL",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:148",
           "has_integration_test": false
         },
         {
           "code": "FOCUS",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:151",
           "has_integration_test": false
         },
         {
@@ -415,8 +415,8 @@
             "MOV"
           ],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:154",
           "has_integration_test": false
         },
         {
@@ -425,56 +425,56 @@
             "HMAP"
           ],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:157",
           "has_integration_test": false
         },
         {
           "code": "WEI",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:160",
           "has_integration_test": false
         },
         {
           "code": "WEIF",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:163",
           "has_integration_test": false
         },
         {
           "code": "MKT",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:166",
           "has_integration_test": false
         },
         {
           "code": "GC",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:169",
           "has_integration_test": false
         },
         {
           "code": "WIRP",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:172",
           "has_integration_test": false
         },
         {
           "code": "GTM",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:175",
           "has_integration_test": false
         },
         {
@@ -483,24 +483,24 @@
             "ECO"
           ],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:178",
           "has_integration_test": false
         },
         {
           "code": "COT",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:181",
           "has_integration_test": false
         },
         {
           "code": "MAP",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:184",
           "has_integration_test": false
         }
       ]
@@ -521,40 +521,40 @@
             "VOMON"
           ],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:187",
           "has_integration_test": false
         },
         {
           "code": "OVD",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:190",
           "has_integration_test": false
         },
         {
           "code": "OVME",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:193",
           "has_integration_test": false
         },
         {
           "code": "DOM",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:196",
           "has_integration_test": false
         },
         {
           "code": "TAS",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:199",
           "has_integration_test": false
         },
         {
@@ -564,8 +564,8 @@
             "FXG"
           ],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:202",
           "has_integration_test": false
         },
         {
@@ -574,16 +574,16 @@
             "CO"
           ],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:205",
           "has_integration_test": false
         },
         {
           "code": "FG",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:208",
           "has_integration_test": false
         },
         {
@@ -592,16 +592,16 @@
             "PERP"
           ],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:211",
           "has_integration_test": false
         },
         {
           "code": "ALLQ",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:214",
           "has_integration_test": false
         }
       ]
@@ -620,32 +620,32 @@
           "code": "N",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:217",
           "has_integration_test": false
         },
         {
           "code": "TOP",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:220",
           "has_integration_test": false
         },
         {
           "code": "TREND",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:223",
           "has_integration_test": false
         },
         {
           "code": "ECAL",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:226",
           "has_integration_test": false
         },
         {
@@ -654,48 +654,48 @@
             "CALL"
           ],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:229",
           "has_integration_test": false
         },
         {
           "code": "IPO",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:232",
           "has_integration_test": false
         },
         {
           "code": "HALT",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:235",
           "has_integration_test": false
         },
         {
           "code": "POLY",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:238",
           "has_integration_test": false
         },
         {
           "code": "KALSHI",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:241",
           "has_integration_test": false
         },
         {
           "code": "GEO",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:244",
           "has_integration_test": false
         }
       ]
@@ -714,48 +714,48 @@
           "code": "QNT",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:247",
           "has_integration_test": false
         },
         {
           "code": "WIDGETS",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:250",
           "has_integration_test": false
         },
         {
           "code": "NASK",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:253",
           "has_integration_test": false
         },
         {
           "code": "MATRIX",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:256",
           "has_integration_test": false
         },
         {
           "code": "KPI_EXT",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:259",
           "has_integration_test": false
         },
         {
           "code": "MCP",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:262",
           "has_integration_test": false
         },
         {
@@ -764,16 +764,16 @@
             "PRTU"
           ],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:265",
           "has_integration_test": false
         },
         {
           "code": "JRNL",
           "aliases": [],
           "status": "Planned",
-          "declared_status": null,
-          "source": null,
+          "declared_status": "Planned",
+          "source": "crates/sentinel-core/src/registry.rs:268",
           "has_integration_test": false
         }
       ]
