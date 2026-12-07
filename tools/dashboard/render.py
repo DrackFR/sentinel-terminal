@@ -336,7 +336,7 @@ def render_overview(p: dict[str, Any]) -> str:
             "Open pull requests",
             fnum(live["open_prs"]) if live.get("available") else "—",
             "",
-            f'{live["merged_recent"]} merged in {RECENT_DAYS} days · {sum(1 for b in live["branches"] if not b["stale"])} active branches'
+            f'{live["merged_recent"]} merged in {RECENT_DAYS} days · {_count(sum(1 for b in live["branches"] if not b["stale"]), "active branch", "active branches")}'
             if live.get("available")
             else "Live in the published dashboard (pages.yml)",
         )
@@ -352,6 +352,10 @@ def render_overview(p: dict[str, Any]) -> str:
         f'Every figure is computed from the repository at {p["git_sha"]} and the Architect ledger.',
         f'<div class="stats">{cells}</div>',
     )
+
+
+def _count(n: int, one: str, many: str) -> str:
+    return f"{n} {one if n == 1 else many}"
 
 
 def _suffix(suf: str) -> str:

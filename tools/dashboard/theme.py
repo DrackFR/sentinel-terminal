@@ -41,7 +41,7 @@ p{margin:0}
 .eyebrow span{color:var(--text-tertiary)}
 .sec{border-top:1px solid var(--hairline);padding:var(--s8) 0 var(--s10)}
 .sec-h{display:flex;justify-content:space-between;align-items:flex-end;gap:var(--s6);margin-bottom:var(--s5)}
-.sec h2{font:300 30px/1.18 var(--font-display);letter-spacing:-.02em;margin:0;max-width:32em;color:var(--text-primary)}
+.sec h2{font:300 30px/1.18 var(--font-display);letter-spacing:-.02em;margin:0;max-width:40em;color:var(--text-primary)}
 .fold{background:none;border:1px solid transparent;border-radius:var(--radius);color:var(--text-tertiary);font:500 12px/1 var(--font-ui);padding:7px 10px;cursor:pointer;flex:none}
 .fold:hover{color:var(--text-body);border-color:var(--hairline)}
 .stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:var(--s8)}
