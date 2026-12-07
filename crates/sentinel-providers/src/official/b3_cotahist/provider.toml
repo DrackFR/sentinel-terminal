@@ -12,3 +12,8 @@ kind = "sequential_burst_one"
 requests = 1
 per_seconds = 5
 burst = 1
+
+# Compliance (PersonalBB audit P-04): B3 forbids automated collection from its site.
+# Manual file import is the default. Automated download of COTAHIST archives runs only
+# with the explicit opt-in flag `CotahistConfig::allow_automated_download = true`
+# (default false). See README.md in this directory.

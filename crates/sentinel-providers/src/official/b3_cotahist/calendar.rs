@@ -4,7 +4,9 @@
 //!
 //! * fixed national: Jan 1, Apr 21, May 1, Sep 7, Oct 12, Nov 2, Nov 15, Dec 25;
 //! * Nov 20 (Consciencia Negra) from 2024, when it became a national holiday;
-//! * B3 year-end closures: Dec 24 and Dec 31;
+//! * B3 year-end closures: Dec 24 and the year's **last business day** (Dec 31, or
+//!   the Friday before it when Dec 31 falls on a weekend: Dec 30 2022, Dec 29 2023).
+//!   B3 holds no session that day even though it is a national business day;
 //! * Easter-derived: Carnival Monday/Tuesday (Easter - 48/47 days), Good Friday
 //!   (Easter - 2) and Corpus Christi (Easter + 60);
 //! * weekends.
@@ -42,14 +44,26 @@ fn plus_days(d: Date, n: i32) -> Date {
     d.checked_add(Span::new().days(n)).unwrap_or(d)
 }
 
+/// The year's last national business day, on which B3 holds no session: Dec 31
+/// stepped back over the weekend (Dec 25 can never be reached from Dec 31 this way).
+#[must_use]
+pub fn year_end_closure(year: i16) -> Date {
+    let mut d = Date::constant(year, 12, 31);
+    while matches!(d.weekday(), Weekday::Saturday | Weekday::Sunday) {
+        d = plus_days(d, -1);
+    }
+    d
+}
+
 /// Whether `date` is a B3 holiday / closure (weekends excluded; see [`is_trading_day`]).
 #[must_use]
 pub fn is_holiday(date: Date) -> bool {
     let (y, m, d) = (date.year(), date.month(), date.day());
     let fixed = matches!(
         (m, d),
-        (1, 1) | (4, 21) | (5, 1) | (9, 7) | (10, 12) | (11, 2) | (11, 15) | (12, 24 | 25 | 31)
-    ) || (m == 11 && d == 20 && y >= 2024);
+        (1, 1) | (4, 21) | (5, 1) | (9, 7) | (10, 12) | (11, 2) | (11, 15) | (12, 24 | 25)
+    ) || (m == 11 && d == 20 && y >= 2024)
+        || (m == 12 && date == year_end_closure(y));
     if fixed {
         return true;
     }
@@ -121,6 +135,38 @@ mod tests {
         assert!(is_holiday(d(2024, 11, 20)));
         assert!(!is_holiday(d(2023, 11, 20)), "not a B3 closure before 2024");
         assert!(!is_holiday(d(2026, 12, 23)));
+    }
+
+    #[test]
+    fn year_end_closure_is_the_last_business_day_not_always_dec_31() {
+        // Dec 31 on a weekday: Dec 31 itself.
+        assert_eq!(year_end_closure(2021), d(2021, 12, 31)); // Friday
+        assert_eq!(year_end_closure(2024), d(2024, 12, 31)); // Tuesday
+        assert_eq!(year_end_closure(2026), d(2026, 12, 31)); // Thursday
+        // Dec 31 on Saturday (2022, 2033) / Sunday (2023, 2028): the Friday before.
+        assert_eq!(year_end_closure(2022), d(2022, 12, 30));
+        assert_eq!(year_end_closure(2023), d(2023, 12, 29));
+        assert_eq!(year_end_closure(2028), d(2028, 12, 29));
+        assert_eq!(year_end_closure(2033), d(2033, 12, 30));
+
+        assert!(!is_trading_day(d(2022, 12, 30)), "Fri Dec 30 2022: no session");
+        assert!(is_trading_day(d(2022, 12, 29)), "Thu Dec 29 2022 trades");
+        assert!(!is_trading_day(d(2023, 12, 29)), "Fri Dec 29 2023: no session");
+        assert!(is_trading_day(d(2023, 12, 28)), "Thu Dec 28 2023 trades");
+        // Weekday Dec 30 before a weekday Dec 31 still trades.
+        assert!(is_trading_day(d(2026, 12, 30)));
+        assert!(is_trading_day(d(2024, 12, 30)));
+    }
+
+    #[test]
+    fn last_session_of_the_year_skips_the_year_end_closure() {
+        // From Wed Dec 28 2022 the next session is Thu Dec 29; after it, Mon Jan 2 2023.
+        assert_eq!(next_trading_session_after(d(2022, 12, 28)).unwrap(), d(2022, 12, 29));
+        assert_eq!(next_trading_session_after(d(2022, 12, 29)).unwrap(), d(2023, 1, 2));
+        // After Thu Dec 28 2023 comes Tue Jan 2 2024 (Fri 29 closed, Jan 1 holiday).
+        assert_eq!(next_trading_session_after(d(2023, 12, 28)).unwrap(), d(2024, 1, 2));
+        // Data-com on the last session (DI1F29-style: last trade Thu Dec 28 2028).
+        assert_eq!(next_trading_session_after(d(2028, 12, 28)).unwrap(), d(2029, 1, 2));
     }
 
     #[test]
