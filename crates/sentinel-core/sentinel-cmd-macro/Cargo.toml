@@ -1,0 +1,15 @@
+[package]
+name = "sentinel-cmd-macro"
+description = "`#[sentinel_cmd]` attribute macro validating the 82-command registry at compile time (zero dependencies, Rule S1)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Amendment A1 (SPEC-0002): implicit workspace member reached through the
+# `sentinel-core` path dependency; it MUST NOT declare its own `[workspace]`.
+[lib]
+proc-macro = true
+
+[lints]
+workspace = true
