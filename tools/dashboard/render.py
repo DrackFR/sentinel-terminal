@@ -1,4 +1,4 @@
-"""Server-rendered HTML for the 15 sections of SPEC-0019 4.4. JS only enhances."""
+"""Server-rendered HTML for the 16 sections of SPEC-0019 4.4 (+ gallery). JS only enhances."""
 
 from __future__ import annotations
 
@@ -9,6 +9,9 @@ from typing import Any
 from . import GENERATOR_VERSION
 from .charts import commit_bars, esc, fnum, history_chart, history_series, review_chart, sparkline
 from .code import LANGUAGES
+from .context import parse_iso
+from .gallery import HTML_LIMIT as GALLERY_LIMIT
+from .github import RECENT_MERGED_DAYS as RECENT_DAYS
 from .history import HTML_FIELDS, HTML_LIMIT
 from .legacy import PERF_METRICS, STATUSES, pct
 from .specs import STATUS_LABEL, STATUS_ORDER, UNIT_TO_NS
@@ -17,6 +20,7 @@ from .theme import CSS, JS
 SECTIONS = (
     ("hero", "Status"),
     ("overview", "Overview"),
+    ("gallery", "Product gallery"),
     ("roadmap", "Roadmap"),
     ("specs", "Spec board"),
     ("review", "Review telemetry"),
@@ -31,8 +35,9 @@ SECTIONS = (
     ("history", "History"),
     ("footer", "Sources"),
 )
-NAV = ("overview", "roadmap", "specs", "review", "benchmarks", "code", "activity", "ci", "commands", "providers", "debt", "decisions", "history")
-NAV_LABEL = {"specs": "Specs", "benchmarks": "Bench", "code": "Code", "ci": "CI", "decisions": "Risks", "commands": "Commands"}
+NAV = ("overview", "gallery", "roadmap", "specs", "review", "benchmarks", "code", "activity", "ci", "commands", "providers", "debt", "decisions", "history")
+CI_RECENT = 12
+NAV_LABEL = {"gallery": "Gallery", "specs": "Specs", "benchmarks": "Bench", "code": "Code", "ci": "CI", "decisions": "Risks", "commands": "Commands"}
 
 
 # --------------------------------------------------------------------------- #
@@ -44,12 +49,15 @@ def statement(lead: str, dim: str = "") -> str:
     return f'<span class="lead">{esc(lead)}</span>' + (f' <span class="dim">{esc(dim)}</span>' if dim else "")
 
 
-def section(sid: str, lead: str, dim: str, body: str) -> str:
+def eyebrow(sid: str) -> str:
     num = [s for s, _ in SECTIONS].index(sid) + 1
-    label = dict(SECTIONS)[sid]
+    return f'<p class="eyebrow"><span>{num:02d}</span> — {esc(dict(SECTIONS)[sid])}</p>'
+
+
+def section(sid: str, lead: str, dim: str, body: str) -> str:
     return (
         f'<section class="sec rv" id="{sid}" aria-labelledby="h-{sid}"><div class="sec-h"><div>'
-        f'<p class="eyebrow"><span>{num:02d}</span> — {esc(label)}</p><h2 id="h-{sid}">{statement(lead, dim)}</h2></div></div>'
+        f'{eyebrow(sid)}<h2 id="h-{sid}">{statement(lead, dim)}</h2></div></div>'
         f'<div class="sec-b" id="b-{sid}">{body}</div></section>'
     )
 
@@ -129,7 +137,37 @@ def status_mark(status: str, label: str | None = None) -> str:
 def spec_status_label(spec: dict[str, Any]) -> str:
     if spec["status"] == "correction" and spec["rounds"]:
         return f'correction R{spec["rounds"][-1]["round"] + 1}'
-    return STATUS_LABEL.get(spec["status"], spec["status"])
+    return spec.get("status_label") or STATUS_LABEL.get(spec["status"], spec["status"])
+
+
+CHECK_MARK = {"success": ("✓", "checks passing"), "failure": ("✕", "checks failing"), "pending": ("…", "checks running")}
+
+
+def checks_mark(state: str | None) -> str:
+    if state not in CHECK_MARK:
+        return ""
+    glyph, label = CHECK_MARK[state]
+    return f'<span class="ck ck-{state}" title="{label}">{glyph}<span class="sr"> {label}</span></span>'
+
+
+def pr_link(pr: dict[str, Any]) -> str:
+    num = f'#{pr["number"]}'
+    link = f'<a class="mono" href="{esc(pr["url"])}">{esc(num)}</a>' if pr.get("url") else f'<span class="mono">{esc(num)}</span>'
+    state = "draft" if pr.get("draft") and pr.get("state") == "open" else pr.get("state") or ""
+    return f'{link} <span class="ter sm">{esc(state)}</span> {checks_mark(pr.get("checks"))}'
+
+
+def ago(moment: Any, now: Any) -> str:
+    """Static relative time ('3h ago') from two ISO timestamps; JS-free and deterministic."""
+    a, b = parse_iso(moment), parse_iso(now)
+    if a is None or b is None:
+        return "—"
+    secs = max(0, int((b - a).total_seconds()))
+    if secs < 3600:
+        return f"{max(1, secs // 60)}m ago"
+    if secs < 86400 * 2:
+        return f"{secs // 3600}h ago"
+    return f"{secs // 86400}d ago"
 
 
 def round_pills(rounds: list[dict[str, Any]]) -> str:
@@ -174,14 +212,36 @@ def render_hero(p: dict[str, Any]) -> str:
         dim += f" {in_review} in review."
     health = p["health"]
     ledger_at = p["ledger"].get("updated_at")
+    live = p.get("github") or {}
+    if live.get("available"):
+        active = sum(1 for b in live["branches"] if not b["stale"])
+        live_html = (
+            f'<span>{live["open_prs"]} open PR{"" if live["open_prs"] == 1 else "s"} · '
+            f'{active} active branch{"" if active == 1 else "es"} · {live["merged_recent"]} merged in {RECENT_DAYS}d</span>'
+        )
+    else:
+        live_html = ""
+    commit = (
+        f'<a class="mono" href="https://github.com/{esc(p["repo"])}/commit/{esc(p["git_sha"])}">{esc(p["git_sha"])}</a>'
+        if p.get("repo")
+        else f'<code>{esc(p["git_sha"])}</code>'
+    )
     return (
-        '<header class="hero rv" id="hero" aria-labelledby="h-hero"><p class="eyebrow"><span>01</span> — Status</p>'
+        f'<header class="hero rv" id="hero" aria-labelledby="h-hero">{eyebrow("hero")}'
         f'<h1 id="h-hero">{statement(lead, dim)}</h1>'
         f'<div class="meta"><span class="live" title="{esc("; ".join(health["reasons"]) or health["label"])}">'
         f'<i class="dot {esc(health["state"])}"></i>{esc(health["label"])}</span>'
-        f'<span>commit <code>{esc(p["git_sha"])}</code></span><span>generated {esc(stamp(p["generated_at"]))}</span>'
-        f'{f"<span>ledger {esc(stamp(ledger_at))}</span>" if ledger_at else ""}'
+        f'<span>{freshness(p["generated_at"])}</span><span>commit {commit}</span>'
+        f'{f"<span>ledger {esc(stamp(ledger_at))}</span>" if ledger_at else ""}{live_html}'
         '<a href="progress.json">progress.json</a><a href="history.jsonl">history.jsonl</a></div></header>'
+    )
+
+
+def freshness(generated_at: str) -> str:
+    """Static 'generated <UTC stamp>' that the inline JS upgrades to 'updated N min ago'."""
+    return (
+        f'<time class="fresh" datetime="{esc(generated_at)}" title="generated {esc(stamp(generated_at))}">'
+        f"generated {esc(stamp(generated_at))}</time>"
     )
 
 
@@ -265,6 +325,30 @@ def _suffix(suf: str) -> str:
     return f'<small{"" if suf.startswith("/") else " class=u"}>{esc(suf)}</small>'
 
 
+def render_gallery(p: dict[str, Any]) -> str:
+    gallery = p.get("gallery") or {"items": [], "total": 0}
+    items = gallery["items"][:GALLERY_LIMIT]
+    if not items:
+        return section(
+            "gallery",
+            "No screenshots yet.",
+            "App captures land in docs/screenshots/ as the desktop shell grows.",
+            empty("No screenshots yet", "Add PNGs to docs/screenshots/ (optionally with index.json: file, caption, spec, date); pages.yml publishes them next to this page."),
+        )
+    figures = []
+    for i, item in enumerate(items):
+        meta = " · ".join(x for x in (item["spec"], item["date"]) if x)
+        figures.append(
+            f'<figure class="shot{" lead-shot" if i == 0 else ""}"><a href="{esc(item["src"])}" class="frame">'
+            f'<img src="{esc(item["src"])}" width="{item["width"]}" height="{item["height"]}" loading="lazy" decoding="async" alt="{esc(item["caption"])}"></a>'
+            f'<figcaption><span class="lead">{esc(item["caption"])}</span> <span class="dim">{esc(meta)}</span></figcaption></figure>'
+        )
+    newest = items[0]
+    dim = f'Latest: {newest["caption"]}' + (f' ({newest["date"]}).' if newest["date"] else ".")
+    lead = f'{gallery["total"]} screenshot{"" if gallery["total"] == 1 else "s"} of the product.'
+    return section("gallery", lead, dim, f'<div class="gal">{"".join(figures)}</div>')
+
+
 def _chip(spec: dict[str, Any]) -> str:
     title = spec["short_title"] or ("Draft — not on main yet" if not spec["on_disk"] else "")
     full = spec["title"] or spec.get("note") or title
@@ -326,6 +410,12 @@ def render_spec_board(p: dict[str, Any]) -> str:
             else f'<span class="mono">{esc(s["merge_commit"])}</span>' if s["merge_commit"] else '<span class="ter">—</span>'
         )
         merged_day = f'<div class="sub">{esc(date_of(s["merged_at"]))}</div>' if s["merged_at"] else ""
+        if s.get("pr") and not s["merge_commit"]:
+            merge = pr_link(s["pr"])
+            merged_day = f'<div class="sub mono" title="{esc(s["pr"].get("branch") or "")}">{esc(s["pr"].get("branch") or "")}</div>'
+        elif s.get("branch") and not s["merge_commit"]:
+            merge = '<span class="ter sm">branch</span>'
+            merged_day = f'<div class="sub mono" title="{esc(s["branch"]["name"])}">{esc(s["branch"]["name"])}</div>'
         hay = " ".join([s["id"], s["title"] or "", " ".join(s["subsystems"]), s["status"], impl, rev]).lower()
         crit = f'{s["criteria_done"]}/{s["criteria_total"]}' if s["criteria_done"] else str(s["criteria_total"] or "—")
         rows.append(
@@ -348,7 +438,7 @@ def render_spec_board(p: dict[str, Any]) -> str:
     head = (
         sortable_th("Spec") + sortable_th("Wave") + '<th scope="col">Subsystem</th>' + sortable_th("Status")
         + sortable_th("Review rounds") + '<th scope="col">Models</th>' + sortable_th("Amd.", cls="r")
-        + sortable_th("§7", cls="r") + sortable_th("Merge")
+        + sortable_th("§7", cls="r") + sortable_th("Merge / PR")
     )
     body = (
         f'<div class="tools needs-js" role="search"><input id="spec-filter" class="inp" type="search" placeholder="Filter specs, models, subsystems" aria-label="Filter specs">'
@@ -579,18 +669,7 @@ def render_activity(p: dict[str, Any]) -> str:
             f'<time datetime="{esc(c["date"])}">{esc(stamp(c["date"]))}</time></li>'
         )
     recent = "".join(recent_rows)
-    prs = p["open_prs"]
-    if prs.get("source"):
-        pr_body = (
-            f'<ul class="rows"><li><span>Open PRs</span><span class="v">{prs["total"]}</span></li>'
-            f'<li><span>Included (clean, spec-linked)</span><span class="v">{prs["included"]}</span></li>'
-            f'<li><span>Excluded: conflict · perf · CI · no spec</span><span class="v">{prs["excluded_conflict"]} · {prs["excluded_perf_regression"]} · '
-            f'{prs["excluded_ci_fail"]} · {prs["excluded_missing_spec"]}</span></li></ul>'
-        )
-    elif prs.get("error"):
-        pr_body = f'<p class="cap sm">PR scan failed: {esc(prs["error"])}</p>'
-    else:
-        pr_body = '<p class="cap sm">Local mode: the open PR queue is scanned by pages.yml with <code class="nw">--include-github-prs</code>.</p>'
+    pr_panel, branch_panel = _live_panels(p)
     scope_peak = max((x["count"] for x in git["scopes"]), default=0) or 1
     scope_rows = "".join(
         f'<li><span class="mono">{esc(x["scope"])}</span><span class="v">{x["count"]}</span>{hbar(x["count"] / scope_peak)}</li>'
@@ -604,16 +683,79 @@ def render_activity(p: dict[str, Any]) -> str:
         aside="Co-Authored-By trailers",
     )
     churn_panel = panel("Churn per unit · 30 days", f'<ul class="rows">{churn}</ul>', aside="lines added / removed")
-    recent_panel = panel("Recent commits", f'<ul class="commits">{recent}</ul>', aside=f'last {len(git["recent"])}', cls="gap")
-    pr_panel = panel("Open PR queue", pr_body, aside=esc(prs.get("source", "local")))
+    recent_panel = panel("Recent commits", f'<ul class="commits">{recent}</ul>', aside=f'last {len(git["recent"])}')
     scope_panel = panel("Top scopes", f'<ul class="rows">{scope_rows}</ul>', aside=f'{len(git["scopes"])} scopes')
     body = (
         f'{notice}{spark}<div class="grid3 gap">{types_panel}{attr_panel}{churn_panel}</div>'
-        f'{recent_panel}<div class="grid2 gap">{scope_panel}{pr_panel}</div>'
+        f'<div class="grid2 gap">{pr_panel}{branch_panel}</div>'
+        f'<div class="split gap">{recent_panel}{scope_panel}</div>'
     )
     lead = f'{git["commits_total"]} commits.'
     dim = f'{git["commits_last_30d"]} in the last 30 days, {attr["ai_share_pct"]:.0f}% co-authored by AI agents.'
     return section("activity", lead, dim, body)
+
+
+def _queue_line(prs: dict[str, Any]) -> str:
+    if prs.get("source"):
+        return (
+            f'<p class="cap sm gap">Merge queue (v1 rule): {prs["included"]} of {prs["total"]} open PRs clean and spec-linked · excluded '
+            f'{prs["excluded_conflict"]} conflict · {prs["excluded_perf_regression"]} perf · {prs["excluded_ci_fail"]} CI · '
+            f'{prs["excluded_missing_spec"]} no spec</p>'
+        )
+    if prs.get("error"):
+        return f'<p class="cap sm gap">PR queue scan failed: {esc(prs["error"])}</p>'
+    return ""
+
+
+def _live_panels(p: dict[str, Any]) -> tuple[str, str]:
+    live = p.get("github") or {}
+    if not live.get("available"):
+        reason = live.get("reason") or "unavailable"
+        text = f"Unavailable in this build: {reason}. pages.yml publishes live GitHub data every 15 minutes."
+        return (
+            panel("Pull requests", f'<p class="cap sm">{esc(text)}</p>{_queue_line(p["open_prs"])}', aside="live"),
+            panel("Active branches", f'<p class="cap sm">{esc(text)}</p>', aside="feat/ · fix/ · perf/"),
+        )
+    now = p["generated_at"]
+    pr_rows = []
+    for pr in live["prs"]:
+        state = "draft" if pr["draft"] and pr["state"] == "open" else pr["state"]
+        when = pr["merged_at"] if pr["state"] == "merged" else pr["updated_at"]
+        size = (
+            f'<span class="add">+{pr["additions"]:,}</span> <span class="del">−{pr["deletions"]:,}</span>'
+            if isinstance(pr["additions"], int) and isinstance(pr["deletions"], int)
+            else '<span class="ter">—</span>'
+        )
+        labels = "".join(f'<span class="pill flag">{esc(lbl)}</span>' for lbl in pr["labels"][:3])
+        meta = " · ".join(x for x in (pr["branch"], pr["author"] and "@" + pr["author"]) if x)
+        num = f'#{pr["number"]}'
+        pr_rows.append(
+            f'<li><a class="mono" href="{esc(pr["url"])}">{esc(num)}</a>'
+            f'<div class="pt"><p class="ttl" title="{esc(pr["title"])}">{esc(pr["title"])}</p>'
+            f'<p class="sub mono" title="{esc(meta)}">{esc(meta)}</p>{f"<p class=lbls>{labels}</p>" if labels else ""}</div>'
+            f'<span class="st st-pr-{esc(state)}">{esc(state)}</span>{checks_mark(pr["checks"]) or "<span></span>"}'
+            f'<span class="r mono sm">{size}</span>'
+            f'<time class="r" datetime="{esc(when or "")}" title="{esc(stamp(when))}">{esc(ago(when, now))}</time></li>'
+        )
+    pr_body = (
+        f'<ul class="prs">{"".join(pr_rows)}</ul>' if pr_rows else '<p class="cap sm">No open or recently merged pull requests.</p>'
+    ) + _queue_line(p["open_prs"])
+    br_rows = []
+    for br in live["branches"]:
+        pr = br.get("pr")
+        link = pr_link(pr) if pr else '<span class="ter sm">no PR</span>'
+        spec = f'<span class="mono muted">{esc(br["spec"])}</span> · ' if br.get("spec") else ""
+        br_rows.append(
+            f'<li class="{"stale" if br["stale"] else ""}"><div class="pt"><p class="ttl mono" title="{esc(br["name"])}">{esc(br["name"])}</p>'
+            f'<p class="sub" title="{esc(br["subject"] or "")}">{spec}{esc(br["subject"] or "")}</p></div>'
+            f'<span class="sm">{link}</span>'
+            f'<time class="r" datetime="{esc(br["last_commit_at"] or "")}" title="{esc(stamp(br["last_commit_at"]))}">{esc(ago(br["last_commit_at"], now))}</time></li>'
+        )
+    br_body = f'<ul class="brs">{"".join(br_rows)}</ul>' if br_rows else '<p class="cap sm">No feat/, fix/ or perf/ branches on the remote.</p>'
+    return (
+        panel("Pull requests", pr_body, aside=f'{live["open_prs"]} open · {live["merged_recent"]} merged in {RECENT_DAYS}d'),
+        panel("Active branches", br_body, aside=f'{sum(1 for b in live["branches"] if not b["stale"])} active · feat/ fix/ perf/'),
+    )
 
 
 def render_ci(p: dict[str, Any]) -> str:
@@ -660,8 +802,30 @@ def render_ci(p: dict[str, Any]) -> str:
         '<span><i class="sw" style="box-shadow:inset 0 0 0 1px #fff"></i>in progress</span></div>'
     )
     rate = ci["success_rate_pct"]
+    recent = sorted(
+        ((wf["name"], r) for wf in ci["workflows"] for r in wf["runs"]),
+        key=lambda x: (x[1]["started_at"] or "", x[1]["id"] or 0),
+        reverse=True,
+    )[:CI_RECENT]
+    run_rows = "".join(
+        f'<tr><td class="hi">{esc(name)}</td><td class="mono"><a href="{esc(r["url"] or "")}">#{esc(r["number"])}</a></td>'
+        f'<td class="muted">{esc(r["event"] or "")}</td>'
+        f'<td><span class="cc cc-{esc(r["conclusion"] or "neutral")}">{esc(str(r["conclusion"] or "—").replace("_", " "))}</span></td>'
+        f'<td class="r">{esc(fmt_seconds(r["duration_s"]))}</td><td class="mono muted">{esc(r["head_sha"])}</td>'
+        f'<td class="r muted"><time datetime="{esc(r["started_at"] or "")}">{esc(stamp(r["started_at"]))}</time></td></tr>'
+        for name, r in recent
+    )
+    runs_table = panel(
+        "Recent runs",
+        '<table class="t mini"><thead><tr><th>Workflow</th><th>Run</th><th>Event</th><th>Conclusion</th>'
+        f'<th class="r">Duration</th><th>Commit</th><th class="r">Started</th></tr></thead><tbody>{run_rows}</tbody></table>',
+        aside=f"newest {len(recent)} across ci and pages",
+        cls="gap",
+    )
     lead = f'{"—" if rate is None else f"{rate:.0f}%"} green over the last {ci["runs_total"]} runs.'
-    return section("ci", lead, f'Median duration {fmt_seconds(ci["median_duration_s"])}.', legend + f'<div class="grid2">{"".join(panels)}</div>')
+    return section(
+        "ci", lead, f'Median duration {fmt_seconds(ci["median_duration_s"])}.', legend + f'<div class="grid2">{"".join(panels)}</div>{runs_table}'
+    )
 
 
 def render_commands(p: dict[str, Any]) -> str:
@@ -804,16 +968,22 @@ def render_footer(p: dict[str, Any]) -> str:
     )
     sources = (
         "docs/ledger.json (Architect) · specs/SPEC-*.md · git log · Cargo.toml, Cargo.lock, package-lock.json · "
-        "source files under crates/, apps/, tools/ · GitHub Actions API (optional)"
+        "source files under crates/, apps/, tools/ · docs/screenshots/ · GitHub API (optional, at most 28 calls per build)"
     )
     ci_state = "live" if p["ci"]["available"] else esc(p["ci"]["reason"] or "unavailable")
+    live = p.get("github") or {}
+    live_state = (
+        f'live via {esc(live["source"])} · {esc(live.get("api_calls_total", live["api_calls"]))} API calls'
+        if live.get("available")
+        else esc(live.get("reason") or "unavailable")
+    )
     return (
-        '<footer class="foot rv" id="footer" aria-labelledby="h-footer"><p class="eyebrow"><span>15</span> — Sources</p>'
+        f'<footer class="foot rv" id="footer" aria-labelledby="h-footer">{eyebrow("footer")}'
         '<h2 id="h-footer" class="sr">Sources and diagnostics</h2><dl>'
         f"<div><dt>Data sources</dt><dd>{esc(sources)}</dd></div>"
         f'<div><dt>Ledger</dt><dd>updated {esc(stamp(p["ledger"].get("updated_at")) or "—")}<br>'
         f'{"valid" if p["ledger"].get("valid") else "missing or invalid"} · schema v{esc(p["ledger"].get("schema_version") or "—")}</dd></div>'
-        f'<div><dt>Generator</dt><dd>tools/sentinel_progress.py · v{esc(GENERATOR_VERSION)}<br>commit <code>{esc(p["git_sha"])}</code><br>CI telemetry: {ci_state}</dd></div>'
+        f'<div><dt>Generator</dt><dd>tools/sentinel_progress.py · v{esc(GENERATOR_VERSION)}<br>commit <code>{esc(p["git_sha"])}</code><br>CI telemetry: {ci_state}<br>PRs and branches: {live_state}</dd></div>'
         f"<div><dt>Collector errors</dt><dd>{errs}</dd></div></dl></footer>"
     )
 
@@ -833,6 +1003,7 @@ def render_html(p: dict[str, Any], history: list[dict[str, Any]]) -> str:
     parts = [
         render_hero(p),
         render_overview(p),
+        render_gallery(p),
         render_roadmap(p),
         render_spec_board(p),
         render_review(p),
@@ -849,10 +1020,12 @@ def render_html(p: dict[str, Any], history: list[dict[str, Any]]) -> str:
     return (
         '<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
+        '<meta http-equiv="refresh" content="300">\n'
         f'<meta name="generator" content="sentinel_progress {esc(GENERATOR_VERSION)}">\n'
         f'<title>Sentinel · Progress · {esc(p["git_sha"])}</title>\n<style>{CSS}</style>\n</head>\n<body>\n'
         f'<a class="sr" href="#overview">Skip to overview</a>'
-        f'<div class="top"><div class="wrap"><a class="wordmark" href="#hero">SENTINEL</a><nav class="nav" aria-label="Sections">{nav}</nav></div></div>\n'
+        f'<div class="top"><div class="wrap"><a class="wordmark" href="#hero">SENTINEL</a><nav class="nav" aria-label="Sections">{nav}</nav>'
+        f'<span class="tfresh"><i class="dot {esc(p["health"]["state"])}"></i>{freshness(p["generated_at"])}</span></div></div>\n'
         f'<main class="wrap">{"".join(parts)}</main>\n'
         f'<div class="wrap">{render_footer(p)}</div>\n'
         f'<script type="application/json" id="progress-data">{payload}</script>\n'
