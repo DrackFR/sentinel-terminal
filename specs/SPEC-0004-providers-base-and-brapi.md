@@ -47,6 +47,13 @@ The implementing agent is authorized to create or modify **ONLY** the paths list
 - `docs/architecture/**`, `docs/progress.json`, `docs/history.jsonl`, `docs/progress.html`
 - `specs/**`, `.sentinel/**`
 
+> **Amendment A1 (2026-12-07, Architect — Wave 2 pre-flight):**
+> - **Time types:** carry over SPEC-0002 A2 — `jiff` 1.x everywhere; `sentinel-providers` MUST NOT depend on `chrono` directly (RUSTSEC-2026-0543).
+> - **TLS without non-allowlisted licenses:** `reqwest` 0.13's `rustls` feature pulls `aws-lc-rs`/`aws-lc-sys` (OpenSSL-licensed) and `webpki-roots` is CDLA-Permissive-2.0; neither is in the `deny.toml` allowlist. Use `reqwest` with `rustls-no-provider` + `http2` + `gzip`, `rustls` with the `ring` crypto provider, and platform/native root verification; configure `tokio-tungstenite` the same way (no `rustls-tls-webpki-roots`).
+> - **`rsa` >= 0.10** (RUSTSEC-2023-0071 is patched in 0.10.0). `arrow`/`parquet` MUST be major 60 to match `sentinel-core`.
+> - **Every pre-declared dependency must pass the unchanged `deny.toml`.** If one cannot, omit it, record it in the handoff `open_risks`, and leave it for the Wave 3/4 Spec to add with an Architect amendment. Do NOT edit `deny.toml`.
+> - **BYOK secrets (Rule S1):** `SecretString` lives in `sentinel-storage` (SPEC-0003), which `sentinel-providers` must never import. Define a crate-local zeroize-on-drop secret wrapper in `src/http/` whose `Debug`/`Display` print `"[REDACTED]"`; the desktop composition root (SPEC-0006) bridges vault secrets into it.
+>
 > **Parallel Worktree Hygiene:** Do NOT commit `Cargo.lock` or `docs/progress.*` inside this Wave 2 branch.
 
 ---
@@ -78,7 +85,7 @@ To allow `SPEC-0007` (`src/stream/**`) and `SPEC-0010` (`src/global/**`) to comp
    #[cfg(sentinel_has_global)]
    pub mod global;
    ```
-3. `crates/sentinel-providers/Cargo.toml` pre-declares permissive (MIT/Apache-2.0, `cargo-deny` clean) dependencies required across Waves 2–4: `sentinel-core`, `tokio`, `reqwest` (rustls-tls, http2, gzip), `sonic-rs`, `tokio-tungstenite` (rustls-tls-webpki-roots), `ed25519-dalek`, `rsa`, `sha2`, `base64`, `zstd`, `arrow`, `parquet`, `zip`, `csv`, `encoding_rs`, `toml`, `serde`, `chrono`, `tracing`, `thiserror`, `rand`.
+3. `crates/sentinel-providers/Cargo.toml` pre-declares permissive (MIT/Apache-2.0, `cargo-deny` clean) dependencies required across Waves 2–4: `sentinel-core`, `tokio`, `reqwest` (rustls-tls, http2, gzip), `sonic-rs`, `tokio-tungstenite` (rustls-tls-webpki-roots), `ed25519-dalek`, `rsa`, `sha2`, `base64`, `zstd`, `arrow`, `parquet`, `zip`, `csv`, `encoding_rs`, `toml`, `serde`, `jiff`, `tracing`, `thiserror`, `rand`.
 
 ### 4.2 Centralized GCRA / Token Bucket Rate Limiter & HTTP Gateway (`src/rate_limit/`, `src/http/`)
 
@@ -107,7 +114,7 @@ All connectors implement `sentinel_core::DataProvider` (TET cycle) and normalize
    - **Mandatory Vendor Quirk Guard:** Explicitly flags or filters preliminary in-progress monthly observations from BCB SGS (`is_preliminary = true` when observation period falls in the current unfinished calendar month).
 3. **IBGE SIDRA / Agregados v3 (`src/official/ibge/` + `provider.toml`):**
    - `protocols = ["Rest"]`, `pit_vintages = true`, `byok_required = false`, `commercial_redistribution_allowed = true`.
-   - Ingests IPCA (e.g., table `7060`), GDP, and release calendar (`servicodados.ibge.gov.br`); parses `AAAAMM` month codes into `NaiveDate` and automatically chunks multi-variable requests to stay strictly beneath IBGE's **100,000 values/call** cap.
+   - Ingests IPCA (e.g., table `7060`), GDP, and release calendar (`servicodados.ibge.gov.br`); parses `AAAAMM` month codes into `jiff::civil::Date` and automatically chunks multi-variable requests to stay strictly beneath IBGE's **100,000 values/call** cap.
 4. **FRED & ALFRED (`src/official/fred_alfred/` + `provider.toml`):**
    - `protocols = ["Rest"]`, `pit_vintages = true`, `byok_required = true` (free key), `commercial_redistribution_allowed = true`.
    - Enforces `120 req/min` GCRA limit and up to `100,000 obs/call`.
@@ -116,7 +123,7 @@ All connectors implement `sentinel_core::DataProvider` (TET cycle) and normalize
 ### 4.5 Brapi Pro Connector (`src/brapi/` + `provider.toml`)
 
 - `protocols = ["Rest"]`, `pit_vintages = false`, `byok_required = true`, `commercial_redistribution_allowed = true` (production-licensed tier).
-- Covers B3 equities, FIIs, Tesouro, debentures, options, and futures via `brapi.dev` API using BYOK token passed via `SecretString` (redacted from URLs/logs, Rule S5).
+- Covers B3 equities, FIIs, Tesouro, debentures, options, and futures via `brapi.dev` API using a BYOK token passed via the crate-local redacted secret wrapper defined in `src/http/` (redacted from URLs/logs, Rule S5 — see Amendment A1).
 - Separates **raw** traded OHLCV bars from corporate actions (`dividendsData` -> `CorporateActionEvent` for dividends/JCP/splits) — NEVER persists Brapi adjusted prices as the sole price series (Rule D3).
 - Tags intraday 5-minute quotes with `FreshnessBadge::DelayedShort` (`L`) and EOD quotes with `FreshnessBadge::DelayedEod` (`*`) (Rule D5).
 - Enforces configurable rate-limit profile respecting Brapi Pro's `500,000 req/month` budget.

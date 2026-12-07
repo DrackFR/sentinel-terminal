@@ -30,6 +30,8 @@ The implementing agent is authorized to create or modify **ONLY** the paths list
 - `apps/desktop/src/registry/**`
 - `apps/desktop/src/telemetry/**`
 - `apps/desktop/src/__tests__/**`
+- `apps/desktop/package.json` *(Amendment A1 — ONLY to add a `test` script and test-runner devDependencies)*
+- `apps/desktop/package-lock.json` *(Amendment A1 — new npm lockfile for reproducible installs)*
 
 ### Explicitly Reserved (DO NOT CREATE OR MODIFY)
 - `apps/desktop/src/ipc/**` *(Reserved exclusively for `SPEC-0006`, Wave 3)*
@@ -38,11 +40,13 @@ The implementing agent is authorized to create or modify **ONLY** the paths list
 
 ### Protected / Read-Only Paths
 - `/AGENTS.md`, `/CLAUDE.md`, `apps/desktop/AGENTS.md`, `crates/*/AGENTS.md`
-- `apps/desktop/package.json`, `apps/desktop/tsconfig.json`, `apps/desktop/index.html` *(bootstrapped in `SPEC-0001`)*
+- `apps/desktop/tsconfig.json`, `apps/desktop/index.html` *(bootstrapped in `SPEC-0001`)*
 - `Cargo.toml`, `Cargo.lock`, `deny.toml`, `rust-toolchain.toml`
 - `crates/**`, `tools/**`
 - `docs/architecture/**`, `docs/progress.json`, `docs/history.jsonl`, `docs/progress.html`
 - `specs/**`, `.sentinel/**`
+
+> **Amendment A1 (2026-12-07, Architect — Wave 2 pre-flight):** Section 6 runs `npm --prefix apps/desktop run test`, but the SPEC-0001 `package.json` has no `test` script or test runner and was protected. This Spec may therefore add a `test` script plus permissively licensed (MIT/ISC/BSD/Apache-2.0) test devDependencies (e.g. `vitest` with `jsdom` or `happy-dom`, selected per file via `// @vitest-environment`) and commit `package-lock.json`. No other `package.json` changes; `tsconfig.json` stays protected (it already includes `vite/client` types for `import.meta.glob`).
 
 ---
 

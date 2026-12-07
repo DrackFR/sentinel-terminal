@@ -36,6 +36,8 @@ The implementing agent is authorized to create or modify **ONLY** the paths list
 - `docs/architecture/**`, `docs/progress.json`, `docs/history.jsonl`, `docs/progress.html`
 - `specs/**`, `.sentinel/**`
 
+> **Amendment A1 (2026-12-07, Architect — Wave 2 pre-flight):** (a) Carry over SPEC-0002 A2: every time type is `jiff` 1.x (`jiff::Timestamp`, `jiff::civil::Date`); `sentinel-storage` MUST NOT depend on `chrono` directly (RUSTSEC-2026-0543 fails `cargo deny`). (b) `duckdb` 1.20001.x depends on `arrow ^60`, the same major as `sentinel-core`'s `arrow-array`/`arrow-schema` 60, so DuckDB Arrow results wrap directly into `sentinel_core::AnalyticalBatch` — never introduce a second Arrow major. (c) Every new dependency must pass the unchanged `deny.toml`. (d) The Criterion bench in `benches/storage_bench.rs` must be run for real and its p95/median reported against Section 5.
+>
 > **Parallel Worktree Hygiene:** Do NOT commit `Cargo.lock` or `docs/progress.*` inside this Wave 2 branch (`SPEC-0003` runs concurrently with `SPEC-0004`). Reconcile lockfile updates centrally on `main` at Wave 2 merge.
 
 ---
@@ -94,7 +96,7 @@ pub struct StorageConfig {
     AND (realtime_end IS NULL OR realtime_end > ?)
   ```
   selecting the latest `known_at` vintage per `observation_date` (`QUALIFY ROW_NUMBER() OVER (PARTITION BY observation_date ORDER BY known_at DESC) = 1`).
-- No public DuckDB query method on `macro_pit_vintages` may omit `as_of_date: DateTime<Utc>`.
+- No public DuckDB query method on `macro_pit_vintages` may omit `as_of_date: jiff::Timestamp`.
 
 ### 4.4 SQLite Transactional State & AES-256-GCM BYOK Vault (`src/state/`, `src/vault/` — Rule S5)
 
