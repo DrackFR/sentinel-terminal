@@ -42,6 +42,8 @@ The implementing agent is authorized to create or modify **ONLY** the paths list
 >
 > **Amendment A2 (2026-12-07, Architect) — time crate:** `chrono` is flagged unmaintained by RUSTSEC-2026-0543 (2026-09-14, no patched versions; recommended alternatives `jiff`/`time`), which fails `cargo deny check` (`unmaintained = "workspace"`) for any direct workspace dependency. All frozen contracts therefore use **`jiff` 1.x**: `jiff::civil::Date` replaces `chrono::NaiveDate` and `jiff::Timestamp` (UTC instant) replaces `chrono::DateTime<chrono::Utc>`. `sentinel-core` MUST NOT depend on `chrono` directly (a transitive edge through `arrow-array` is acceptable). `deny.toml` stays unchanged — do not add advisory ignores.
 >
+> **Amendment A3 (2026-12-07, Architect) — review round 1:** (a) `compute_adjusted_ohlcv` applies an action only when it is both known (`known_at <= as_of_date`) and effective (`ex_date` 00:00:00Z `<= as_of_date`). (b) `macro_pit_arrow_schema()` carries `snapshot_sha256` so SPEC-0003 vintages stay linked to archived snapshots. (c) `Cnpj` accepts the alphanumeric format issued since July 2026 (IN RFB 2.229/2024): 12 characters in `[0-9A-Z]` followed by 2 numeric check digits, mod-11 with weights 2–9 where each character's value is its ASCII code minus 48 (legacy all-digit CNPJs remain valid). Input is accepted only as 14 raw characters or the canonical mask `XX.XXX.XXX/XXXX-XX`; the stored form is 14 uppercase characters. (d) `Lei` positions 19–20 and the `Sedol` check character MUST be digits.
+>
 > **Worktree Lockfile & Dashboard Hygiene:** Commit `Cargo.lock` changes required by this Spec's dependencies (nothing else). Do NOT commit mutations to `docs/progress.*` from this branch; run verification commands locally, record literal outputs in `.sentinel/handoff.json`, and revert any generated untracked/modified protected files before finalizing the diff.
 
 ---
@@ -147,7 +149,7 @@ pub struct AdjustmentFactor {
 ```
 
 - **Pure Deterministic Computation:** `pub fn compute_adjusted_ohlcv(raw: &[RawOhlcvBar], actions: &[CorporateActionEvent], mode: PriceAdjustmentMode, as_of_date: jiff::Timestamp) -> Result<Vec<RawOhlcvBar>, CoreError>` MUST:
-  1. Ignore any `CorporateActionEvent` where `event.known_at > as_of_date` (no look-ahead leakage).
+  1. Ignore any `CorporateActionEvent` that is not both known and effective at `as_of_date`, i.e. skip it when `event.known_at > as_of_date` **or** its `ex_date` (UTC 00:00:00Z) is after `as_of_date` (no look-ahead leakage of announced-but-not-yet-ex actions — Amendment A3).
   2. Never leak cash dividends (`Dividend` / `Jcp`) prior to `ex_date` under `TotalReturn` mode.
   3. Return exact unmutated raw prices when `mode == PriceAdjustmentMode::Raw`.
   4. Never persist vendor pre-adjusted prices as the primary `RawOhlcvBar` schema.
@@ -158,7 +160,7 @@ pub struct AdjustmentFactor {
   - `OpenDataId` (OpenData.org canonical entity ID)
   - `Figi` (validated 12-character OpenFIGI format, e.g., `BBG000B9XRY4`)
   - `Lei` (validated 20-character ISO 17442 GLEIF LEI with mod-97 check-digit verification)
-  - `Isin`, `Cusip`, `Sedol`, `Cnpj` (14-digit checksum validated), `CvmCode`, `SecCik` (10-digit zero-padded), `ExchangeMic`, `CurrencyCode` (ISO-4217).
+  - `Isin`, `Cusip`, `Sedol`, `Cnpj` (14-character mod-11 checksum validated, supporting both legacy numeric and alphanumeric CNPJ per IN RFB 2.229/2024 — Amendment A3), `CvmCode`, `SecCik` (10-digit zero-padded), `ExchangeMic`, `CurrencyCode` (ISO-4217).
 - Graph structures:
   - `ResolutionState { DeterministicVerified, Pending, Rejected }` (fuzzy candidates MUST start as `Pending`).
   - `ParentRelationship { KnownParent { parent_lei: Lei, relationship_type: ParentRelationType }, NoReportedParent }` — explicitly modeling that missing GLEIF parent data is NOT proof of corporate independence.
@@ -174,7 +176,7 @@ pub struct AdjustmentFactor {
 - `TopicPolicy { pub coalesce_window_ms: u16, pub ring_capacity: usize, pub drop_oldest: bool }`.
 - `MarketTickEnvelope`, `QuoteSnapshot`, `OrderBookDelta`, `DataHubPublisher` trait, and `DataHubSubscriber` trait (pure async/trait signatures; concrete broker lives in `SPEC-0006`).
 - **Binary Analytical Transport Guard (Rules S3, D4):**
-  - Canonical `arrow_schema::Schema` constructors: `ohlcv_arrow_schema()` (exact 6×8B columns: `timestamp_ns: Int64`, `open/high/low/close/volume: Float64`), `macro_pit_arrow_schema()`, `quote_snapshot_arrow_schema()`, `orderbook_delta_arrow_schema()`.
+  - Canonical `arrow_schema::Schema` constructors: `ohlcv_arrow_schema()` (exact 6×8B columns: `timestamp_ns: Int64`, `open/high/low/close/volume: Float64`), `macro_pit_arrow_schema()` (mirrors every `MacroObservation` field, including nullable `snapshot_sha256: FixedSizeBinary(32)` — Amendment A3), `quote_snapshot_arrow_schema()`, `orderbook_delta_arrow_schema()`.
   - Wrapper struct `AnalyticalBatch(arrow_array::RecordBatch)` that deliberately does **NOT** implement `serde::Serialize` / `serde::Deserialize` (enforcing compile-time Rule S3: >1,000-row analytical tables cannot accidentally be serialized to JSON).
   - Pure partition-path helper `parquet_partition_path(root: &Path, asset_class: AssetClass, region: &str, year: i32) -> PathBuf` shared by `sentinel-storage` and `sentinel-providers` without coupling them.
 
