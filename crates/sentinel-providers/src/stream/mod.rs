@@ -13,7 +13,10 @@
 //!
 //! Ingestion is strictly read-only: no order submission and no signed write calls.
 
+pub mod book;
 pub mod error;
+pub mod perps;
+pub mod ws_supervisor;
 
 pub use error::StreamError;
 
