@@ -139,6 +139,7 @@ def collect_specs(
     docs = {d["id"]: d for d in scan_spec_docs(ctx)}
     ledger_specs = {str(s["id"]).upper(): s for s in ledger.get("specs", [])}
     merges: dict[str, dict[str, Any]] = git_data.get("spec_merges", {}) or {}
+    approvals: dict[str, dict[str, Any]] = git_data.get("spec_approvals", {}) or {}
     git_complete = bool(git_data.get("available")) and not git_data.get("shallow")
     commits_per_spec = git_data.get("commits_per_spec", {}) or {}
 
@@ -148,6 +149,7 @@ def collect_specs(
         entry = ledger_specs.get(spec_id, {})
         ledger_status = entry.get("status")
         git_merge = merges.get(spec_id)
+        approval = approvals.get(spec_id)
         status = ledger_status or "planned"
         merge_commit = entry.get("merge_commit")
         merged_at = entry.get("merged_at")
@@ -196,6 +198,9 @@ def collect_specs(
                 "merged": status == "merged",
                 "merge_commit": merge_commit if status == "merged" else None,
                 "merged_at": merged_at if status == "merged" else None,
+                # A docs/ branch merge landed the spec text: approved, not implemented (the ledger keeps the status).
+                "spec_approved_commit": approval["commit"] if approval else None,
+                "spec_approved_at": approval["at"] if approval else None,
                 "implementer_models": [m for m in entry.get("implementer_models") or [] if m != "not_recorded"],
                 "reviewer_models": [m for m in entry.get("reviewer_models") or [] if m != "not_recorded"],
                 "rounds": rounds,

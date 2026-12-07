@@ -7,7 +7,7 @@ import unittest
 
 import support
 from dashboard.context import Context
-from dashboard.gitlog import merged_specs
+from dashboard.gitlog import approved_specs, merged_specs
 from dashboard.legacy import EXPECTED_DOMAIN_TOTALS, scan_commands
 from test_build import ci_assertions
 
@@ -19,12 +19,20 @@ class MergedSpecsTest(unittest.TestCase):
     def test_pr_merge_of_spec_branch(self) -> None:
         subject = "Merge pull request #3 from DrackFR/feat/spec-0019-progress-dashboard-v2"
         self.assertEqual(merged_specs(subject), ["SPEC-0019"])
-        for kind in ("fix", "perf", "docs"):
+        self.assertEqual(approved_specs(subject), [])
+        for kind in ("fix", "perf"):
             self.assertEqual(merged_specs(f"Merge pull request #9 from o/{kind}/spec-0042-x"), ["SPEC-0042"])
+            self.assertEqual(approved_specs(f"Merge pull request #9 from o/{kind}/spec-0042-x"), [])
 
-    def test_docs_branch_naming_two_specs_credits_both(self) -> None:
+    def test_docs_branch_is_approval_not_implementation(self) -> None:
+        subject = "Merge pull request #9 from o/docs/spec-0042-x"
+        self.assertEqual(merged_specs(subject), [])
+        self.assertEqual(approved_specs(subject), ["SPEC-0042"])
+
+    def test_docs_branch_naming_two_specs_approves_both(self) -> None:
         subject = "Merge pull request #6 from DrackFR/docs/spec-0025-0026-rosetta-composition"
-        self.assertEqual(merged_specs(subject), ["SPEC-0025", "SPEC-0026"])
+        self.assertEqual(merged_specs(subject), [])
+        self.assertEqual(approved_specs(subject), ["SPEC-0025", "SPEC-0026"])
 
     def test_code_branch_naming_two_specs_credits_first_only(self) -> None:
         self.assertEqual(merged_specs("Merge pull request #7 from o/feat/spec-0025-0026-x"), ["SPEC-0025"])
@@ -38,6 +46,7 @@ class MergedSpecsTest(unittest.TestCase):
             "Merge pull request #8 from o/feat/spec-01-x",
         ):
             self.assertEqual(merged_specs(subject), [], subject)
+            self.assertEqual(approved_specs(subject), [], subject)
 
 
 class PrMergeEndToEndTest(unittest.TestCase):
@@ -70,20 +79,46 @@ class PrMergeEndToEndTest(unittest.TestCase):
             repo.commit("feat(core): contracts")
             repo.git("checkout", "-q", "main")
             repo.merge("feat/spec-0002-contracts", "Merge pull request #3 from DrackFR/feat/spec-0002-contracts\n\nSPEC-0002: contracts")
+            repo.git("checkout", "-q", "-b", "feat/spec-0026-composition")
+            repo.write("crates/sentinel-core/src/composition.rs", "pub fn k() {}\n")
+            repo.commit("feat(core): composition")
+            repo.git("checkout", "-q", "main")
+            repo.merge("feat/spec-0026-composition", "Merge pull request #7 from DrackFR/feat/spec-0026-composition")
+
+        statuses = {"SPEC-0001": "merged", "SPEC-0002": "merged", "SPEC-0025": "planned", "SPEC-0026": "in_review"}
+        specs, messages = self._run(statuses, land)
+        for sid in ("SPEC-0001", "SPEC-0002", "SPEC-0026"):
+            self.assertEqual(specs[sid]["status"], "merged", sid)
+            self.assertIsNotNone(specs[sid]["merge_commit"], sid)
+        self.assertEqual(specs["SPEC-0025"]["status"], "planned")
+        self.assertFalse(any("ledger says merged" in m for m in messages), messages)
+        # SPEC-0026's ledger lags behind git: git wins, and says so.
+        self.assertTrue(any("SPEC-0026" in m and "git wins" in m for m in messages), messages)
+
+    def test_docs_merge_leaves_ledger_status(self) -> None:
+        approved: dict[str, str] = {}
+
+        def land(repo: support.FixtureRepo, ledger: dict) -> None:
             repo.git("checkout", "-q", "-b", "docs/spec-0025-0026-rosetta-composition")
             repo.write("specs/SPEC-0025-docs.md", support.SPEC_DOC.format(sid="SPEC-0025", n=25, wave=1) + "\nmore\n")
             repo.commit("docs(specs): revise")
             repo.git("checkout", "-q", "main")
-            repo.merge("docs/spec-0025-0026-rosetta-composition", "Merge pull request #6 from DrackFR/docs/spec-0025-0026-rosetta-composition")
+            approved["sha"] = repo.merge(
+                "docs/spec-0025-0026-rosetta-composition", "Merge pull request #6 from DrackFR/docs/spec-0025-0026-rosetta-composition"
+            )
 
-        statuses = {"SPEC-0001": "merged", "SPEC-0002": "merged", "SPEC-0025": "merged", "SPEC-0026": "in_review"}
+        statuses = {"SPEC-0001": "merged", "SPEC-0002": "merged", "SPEC-0025": "planned", "SPEC-0026": "in_review"}
         specs, messages = self._run(statuses, land)
-        for sid in ("SPEC-0001", "SPEC-0002", "SPEC-0025", "SPEC-0026"):
-            self.assertEqual(specs[sid]["status"], "merged", sid)
-            self.assertIsNotNone(specs[sid]["merge_commit"], sid)
-        self.assertFalse(any("ledger says merged" in m for m in messages), messages)
-        # SPEC-0026's ledger lags behind git: git wins, and says so.
-        self.assertTrue(any("SPEC-0026" in m and "git wins" in m for m in messages), messages)
+        self.assertEqual(specs["SPEC-0025"]["status"], "planned")
+        self.assertEqual(specs["SPEC-0026"]["status"], "in_review")
+        for sid in ("SPEC-0025", "SPEC-0026"):
+            self.assertFalse(specs[sid]["merged"], sid)
+            self.assertIsNone(specs[sid]["merge_commit"], sid)
+            self.assertIsNone(specs[sid]["merged_at"], sid)
+            self.assertEqual(specs[sid]["spec_approved_commit"], approved["sha"], sid)
+            self.assertTrue(specs[sid]["spec_approved_at"], sid)
+            self.assertFalse(any(sid in m and "git wins" in m for m in messages), messages)
+        self.assertIsNone(specs["SPEC-0002"]["spec_approved_commit"])
 
     def test_ledger_merge_commit_ancestor_is_proof(self) -> None:
         def land(repo: support.FixtureRepo, ledger: dict) -> None:
