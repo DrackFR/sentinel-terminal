@@ -573,7 +573,7 @@
       "unit": "ms",
       "budget": 5.0,
       "measured_at": "2026-12-07",
-      "scope": "feat/spec-0011@4893673",
+      "scope": "branch",
       "proxy": false
     },
     {
@@ -584,7 +584,7 @@
       "unit": "ms",
       "budget": 5.0,
       "measured_at": "2026-12-07",
-      "scope": "feat/spec-0011@4893673",
+      "scope": "branch",
       "proxy": false
     },
     {
@@ -595,7 +595,7 @@
       "unit": "ms",
       "budget": 1.5,
       "measured_at": "2026-12-07",
-      "scope": "feat/spec-0011@4893673",
+      "scope": "branch",
       "proxy": false
     },
     {
@@ -606,7 +606,7 @@
       "unit": "ns",
       "budget": 100.0,
       "measured_at": "2026-12-07",
-      "scope": "feat/spec-0011@4893673",
+      "scope": "branch",
       "proxy": false
     },
     {
@@ -617,7 +617,7 @@
       "unit": "ns",
       "budget": 1000.0,
       "measured_at": "2026-12-07",
-      "scope": "feat/spec-0011@4893673",
+      "scope": "branch",
       "proxy": false
     },
     {
@@ -628,7 +628,7 @@
       "unit": "ns",
       "budget": 250.0,
       "measured_at": "2026-12-07",
-      "scope": "feat/spec-0011@4893673",
+      "scope": "branch",
       "proxy": false
     },
     {
@@ -639,7 +639,7 @@
       "unit": "ns",
       "budget": 20.0,
       "measured_at": "2026-12-07",
-      "scope": "feat/spec-0011@4893673",
+      "scope": "branch",
       "proxy": false
     }
   ],
