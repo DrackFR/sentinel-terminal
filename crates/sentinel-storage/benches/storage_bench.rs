@@ -1,0 +1,171 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::hint::black_box;
+
+use arrow_array::{Array, Float64Array};
+use criterion::{criterion_group, criterion_main, Criterion};
+use jiff::{civil::date, Span, Timestamp};
+use sentinel_core::{
+    AssetClass, Figi, MacroObservation, PointInTimeQuery, ProviderId, RawOhlcvBar, SeriesId,
+    VintageId,
+};
+use sentinel_storage::{
+    export_batch_to_arrow_ipc, AnalyticalStore, SecretBytes, SecretString, StateStore,
+    StorageConfig, Vault,
+};
+
+const FIRST_NS: i64 = 1_735_689_600_000_000_000;
+const DAY_NS: i64 = 86_400_000_000_000;
+const DAYS: i32 = 250;
+const BARS_PER_DAY: i32 = 400;
+const VINTAGES_PER_DAY: i32 = 40;
+
+fn fixture_observations(series: &SeriesId, provider: &ProviderId) -> Vec<MacroObservation> {
+    let mut observations = Vec::new();
+    for day in 0..DAYS {
+        let observation_date = date(2025, 1, 1).checked_add(Span::new().days(day)).unwrap();
+        for vintage in 0..VINTAGES_PER_DAY {
+            let ns = FIRST_NS + (i64::from(day) + 1) * DAY_NS + i64::from(vintage) * DAY_NS / 2;
+            let timestamp = |value| Timestamp::from_nanosecond(i128::from(value)).unwrap();
+            observations.push(MacroObservation {
+                series_id: series.clone(),
+                observation_date,
+                known_at: timestamp(ns),
+                realtime_end: (vintage + 1 < VINTAGES_PER_DAY).then(|| timestamp(ns + DAY_NS / 2)),
+                vintage_id: VintageId::new(format!("fixture-{day}-{vintage}")).unwrap(),
+                value: f64::from((day + vintage) % 31),
+                is_preliminary: vintage == 0,
+                source_provider: provider.clone(),
+                snapshot_sha256: None,
+            });
+        }
+    }
+    observations
+}
+
+fn benches(criterion: &mut Criterion) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = StorageConfig::new(dir.path());
+    config.duckdb_threads = Some(4);
+    let figi = Figi::parse("BBG000B9XRY4").unwrap();
+    let provider = ProviderId::new("fixture").unwrap();
+    let series = SeriesId::new("ALFRED:FIXTURE").unwrap();
+    let bars = (0..DAYS * BARS_PER_DAY)
+        .map(|idx| {
+            let open = 50.0 + f64::from(idx % 250) * 0.03;
+            RawOhlcvBar {
+                timestamp_ns: FIRST_NS
+                    + i64::from(idx / BARS_PER_DAY) * DAY_NS
+                    + i64::from(idx % BARS_PER_DAY) * DAY_NS / i64::from(BARS_PER_DAY),
+                open,
+                high: open + f64::from(idx % 7) * 0.07,
+                low: open - f64::from(idx % 11) * 0.02,
+                close: open + f64::from(idx % 5 - 2) * 0.03,
+                volume: f64::from(500 + idx % 2000),
+            }
+        })
+        .collect::<Vec<_>>();
+    let observations = fixture_observations(&series, &provider);
+    assert_eq!(bars.len(), 100_000);
+    assert_eq!(observations.len(), 10_000);
+    let query = PointInTimeQuery {
+        series_id: series,
+        as_of_date: "2025-08-15T00:00:00Z".parse().unwrap(),
+        start_observation: None,
+        end_observation: None,
+        include_preliminary: true,
+    };
+    let end_ns = bars.last().unwrap().timestamp_ns;
+    let (store, vault) = runtime.block_on(async {
+        let store = AnalyticalStore::open(&config).await.unwrap();
+        store
+            .write_raw_ohlcv_parquet(&figi, AssetClass::Eq, "US", &bars)
+            .await
+            .unwrap();
+        store
+            .write_macro_vintages_parquet(&observations)
+            .await
+            .unwrap();
+        let state = StateStore::open(&config).await.unwrap();
+        let vault = Vault::open_with_key_material(&state, SecretBytes::new(vec![9; 32]))
+            .await
+            .unwrap();
+        (store, vault)
+    });
+
+    criterion.bench_function("ohlcv_100k_duckdb_to_arrow_ipc", |b| {
+        b.iter(|| {
+            runtime.block_on(async {
+                let batch = store
+                    .query_raw_ohlcv_arrow(black_box(&figi), FIRST_NS, end_ns)
+                    .await
+                    .unwrap();
+                assert_eq!(batch.num_rows(), 100_000);
+                black_box(export_batch_to_arrow_ipc(&batch).await.unwrap())
+            })
+        });
+    });
+
+    criterion.bench_function("macro_pit_join_screen", |b| {
+        b.iter(|| {
+            runtime.block_on(async {
+                let result = store
+                    .query_ohlcv_with_macro_pit_arrow(&figi, FIRST_NS, end_ns, black_box(&query))
+                    .await
+                    .unwrap();
+                assert_eq!(result.num_rows(), 100_000);
+                let batch = result.record_batch();
+                let column = |index| {
+                    batch
+                        .column(index)
+                        .as_any()
+                        .downcast_ref::<Float64Array>()
+                        .unwrap()
+                };
+                let (open, high, low, close, volume, macro_value) = (
+                    column(1),
+                    column(2),
+                    column(3),
+                    column(4),
+                    column(5),
+                    column(6),
+                );
+                let selected = (0..batch.num_rows())
+                    .filter(|&row| {
+                        let open = open.value(row);
+                        let intrabar_return = (close.value(row) - open) / open;
+                        let normalized_range = (high.value(row) - low.value(row)) / open;
+                        macro_value.is_valid(row)
+                            && macro_value.value(row) > 10.0
+                            && intrabar_return > 0.0
+                            && normalized_range < 0.008
+                            && volume.value(row) > 1_000.0
+                    })
+                    .count();
+                assert!(selected > 0);
+                black_box(selected)
+            })
+        });
+    });
+
+    criterion.bench_function("vault_aes_gcm_roundtrip", |b| {
+        b.iter(|| {
+            runtime.block_on(async {
+                let input = black_box("sentinel-vault-benchmark-fixture");
+                vault
+                    .put_secret(&provider, "api", SecretString::new(input))
+                    .await
+                    .unwrap();
+                let recovered = vault.get_secret(&provider, "api").await.unwrap().unwrap();
+                assert_eq!(recovered.expose_secret(), input);
+                black_box(recovered)
+            })
+        });
+    });
+}
+
+criterion_group!(storage, benches);
+criterion_main!(storage);
