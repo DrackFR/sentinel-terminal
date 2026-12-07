@@ -1,0 +1,16 @@
+id = "binance"
+region = "GLOBAL"
+asset_classes = ["PERP"]
+protocols = ["rest", "ws"]
+pit_vintages = false
+byok_required = false
+# Licensing risk recorded in the SPEC-0007 handoff (market-data redistribution terms).
+commercial_redistribution_allowed = true
+contract_tests = ["src/stream/perps/binance/mod.rs"]
+
+# USD-M futures request weight: 2,400 per minute. Depth limit=1000 costs 20,
+# exchangeInfo, fundingInfo and openInterest cost 1.
+[rate_limit]
+kind = "fixed_window"
+requests = 2400
+per_seconds = 60

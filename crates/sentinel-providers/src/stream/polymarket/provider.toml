@@ -1,0 +1,16 @@
+id = "polymarket"
+region = "GLOBAL"
+asset_classes = ["PM"]
+protocols = ["rest", "ws"]
+pit_vintages = false
+byok_required = false
+commercial_redistribution_allowed = true
+contract_tests = ["src/stream/polymarket/mod.rs"]
+
+# CLOB `/book` budget (1,500 req / 10 s). The Gamma `/markets` (300 / 10 s) and Data API
+# `/v2` (800 / 10 s) budgets use separate latency-adaptive gateways built from named
+# constants in `src/stream/polymarket/mod.rs`. Data API `/v1` returns HTTP 410.
+[rate_limit]
+kind = "latency_adaptive"
+requests = 1500
+per_seconds = 10

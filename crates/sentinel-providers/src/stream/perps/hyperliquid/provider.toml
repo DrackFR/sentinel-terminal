@@ -1,0 +1,17 @@
+id = "hyperliquid"
+region = "GLOBAL"
+asset_classes = ["PERP"]
+# The info API is POST-only and the HTTP gateway is GET-only: metadata travels as
+# WebSocket `post` requests and every `l2Book` message is a full snapshot.
+protocols = ["ws"]
+pit_vintages = false
+byok_required = false
+# Licensing risk recorded in the SPEC-0007 handoff.
+commercial_redistribution_allowed = true
+contract_tests = ["src/stream/perps/hyperliquid/mod.rs"]
+
+# Budget of WebSocket messages and `post` requests (1,200 per minute).
+[rate_limit]
+kind = "fixed_window"
+requests = 1200
+per_seconds = 60

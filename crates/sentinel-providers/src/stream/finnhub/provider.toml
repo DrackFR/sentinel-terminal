@@ -1,0 +1,16 @@
+id = "finnhub"
+region = "US"
+asset_classes = ["EQ"]
+protocols = ["rest", "ws"]
+pit_vintages = false
+byok_required = true
+# Personal / non-commercial BYOK tier: never recorded, cached or redistributed.
+commercial_redistribution_allowed = false
+contract_tests = ["src/stream/finnhub/mod.rs"]
+
+# Free tier: 60 calls/min (burst 30); the WebSocket is capped at 50 symbols.
+[rate_limit]
+kind = "fixed_window"
+requests = 60
+per_seconds = 60
+burst = 30
