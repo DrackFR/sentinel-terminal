@@ -8,10 +8,10 @@
 - **Depends On:** `SPEC-0001`, `SPEC-0002`, `SPEC-0004`, `SPEC-0011` *(core stream contracts, §4.0)*; `SPEC-0003` *(read-only reference: `StorageConfig::parquet_root` layout, no code dependency)*
 - **Target Subsystem(s):** `crates/sentinel-providers/src/stream`
 - **Branch / Worktree Convention:** `feat/spec-0007-realtime-streaming-providers`
-- **Architectural References:** `docs/architecture/01-data-architecture-and-sources.md` (§5 perps, §6 prediction markets, §8 recorder), `docs/architecture/02-engineering-governance-and-ui.md`, `crates/sentinel-providers/AGENTS.md`
+- **Architectural References:** `docs/architecture/01-data-architecture-and-sources.md` (§5 perps, §6 prediction markets, §7 item 3 recorder), `docs/architecture/02-engineering-governance-and-ui.md`, `crates/sentinel-providers/AGENTS.md`
 
 > **Amendment A1 (2026-12-07, Architect — Wave 3 pre-flight, audited against `main` @ `c0c818d`):**
-> - **Model routing and GitHub process (human owner):** Codex is removed. The implementer and the reviewer are Claude Opus 5.5 at high effort (alternate: Antigravity Gemini 4 Neon). Push the branch `feat/spec-0007-realtime-streaming-providers` to GitHub and open a **draft PR** with the first commit. Commit **and push** often. Reviews happen on the PR diff, CI runs on the PR, and the merge goes through the PR after human sign-off.
+> - **Model routing and GitHub process (human owner):** the implementer and the reviewer are Claude Opus 5.5 at high effort (alternate: Antigravity Gemini 4 Neon). Push the branch `feat/spec-0007-realtime-streaming-providers` to GitHub and open a **draft PR** with the first commit. Commit **and push** often. Reviews happen on the PR diff, CI runs on the PR, and the merge goes through the PR after human sign-off.
 > - **Hard dependency on SPEC-0011.** The core on `main` cannot express this Spec's data:
 >   - `MarketTickPayload` has only `Quote(QuoteSnapshot)` and `BookDelta(OrderBookDelta)`. Both are keyed by `figi: Figi`.
 >   - There is no trade, book-snapshot, funding/open-interest or stream-status payload.
@@ -39,7 +39,7 @@
 >     - `rsa` 0.10 (`encoding`);
 >     - `sha2` 0.11, `base64` 0.23, `zstd` 0.14;
 >     - `arrow` 60.2 (no default features) and `parquet` 60.2 (`arrow`, `zstd`);
->     - `jiff` 1.1 (`tzdb-bundle-always`). There is no `chrono`.
+>     - `jiff` 1.1 (`tzdb-bundle-always`), the only date-time crate.
 >     - `rand` 0.10, `zeroize` 1.9, `tracing`, `thiserror` 2.
 >   - `tokio` has `rt`, `macros`, `time` and `sync`. `net` only arrives through `tokio-tungstenite`. There is **no `fs` and no `rt-multi-thread`**, so the recorder uses `std::fs` inside `tokio::task::spawn_blocking`.
 >   - **SPEC-0004 implemented no WebSocket supervisor and no 30 s silence logic.** This Spec builds both in `ws_supervisor.rs`.
@@ -63,6 +63,13 @@
 > - **SPEC-0004 reviewer follow-ups** (token-bucket tolerance, a per-call cap on Retry-After, the FRED `is_visible_as_of` path, 503 with Retry-After) live in `rate_limit/**`, `http/**` and `official/**`. Those are outside this boundary and go to a later providers amendment. Do not touch them here.
 >
 > **Parallel Worktree Hygiene:** Do NOT commit `Cargo.lock` or `docs/progress.*` inside this Wave 3 branch. No `Cargo.toml` change is authorized, so `Cargo.lock` must stay byte-identical.
+>
+> **Amendment A2 (2026-12-07, Architect — sync with SPEC-0011 as specified; core and providers re-verified unchanged between `c0c818d` and `dc4fe9e`):** the body is corrected in place.
+> - **§4.0 matches SPEC-0011 §4.4 name for name:** `DataHubTopic::asset_class` is a `const fn`, `MarketTickPayload` is `#[non_exhaustive]` (keep a wildcard arm), snapshot levels are strictly ordered, `FundingRate::normalize` fails with `CoreError::InvalidPayload`, and `StreamDataset` also has `ALL` and `arrow_schema()`.
+> - **Keepalives (SPEC-0006 §4.2.4 silence clock):** a healthy but quiet stream publishes `Status(StreamState::Live)` keepalives (§4.1), so the desktop watchdog does not flag a quiet market as stale while its connection is live.
+> - **Periodic snapshot time:** a periodic local `BookSnapshot` carries the venue event time of the newest data frame received on its connection (§4.1), so the SPEC-0006 delivery-delay age stays truthful for quiet books.
+> - **Recorder `snapshot_id`** is defined (§4.6), and deltas with no recorded base snapshot are skipped.
+> - Process and CI checks moved out of §7 into a stage-gate list, so every §7 item is verifiable offline.
 
 ---
 
@@ -166,7 +173,7 @@ pub enum DataHubTopic {
     PerpTrade(VenueInstrumentKey),        // "perp:trade:<venue>:<symbol>"  (liquidations included)
     PerpStats(VenueInstrumentKey),        // "perp:stats:<venue>:<symbol>"  (mark/index/OI/funding)
 }
-impl DataHubTopic { pub fn asset_class(&self) -> Option<AssetClass> } // Perp* -> PERP, Prediction* -> PM, else None
+impl DataHubTopic { pub const fn asset_class(&self) -> Option<AssetClass> } // Perp* -> PERP, Prediction* -> PM, else None
 ```
 
 The `market:*` topics still accept only a FIGI. The `perp:*` and `prediction:*` topics accept only a venue key. Symbol conventions:
@@ -187,8 +194,8 @@ pub struct OrderBookSnapshot {
     pub instrument: InstrumentKey,
     pub timestamp_ns: i64,          // venue event time, UTC ns
     pub sequence: u64,              // venue sequence (0 when the venue has none)
-    pub bids: Vec<BookLevel>,       // best first (descending price)
-    pub asks: Vec<BookLevel>,       // best first (ascending price)
+    pub bids: Vec<BookLevel>,       // best first (strictly descending price)
+    pub asks: Vec<BookLevel>,       // best first (strictly ascending price)
 }
 // CHANGED: `figi: Figi` -> `instrument: InstrumentKey`; other fields unchanged (size == 0.0 removes).
 pub struct OrderBookDelta { pub instrument: InstrumentKey, pub timestamp_ns: i64, pub sequence: u64,
@@ -204,7 +211,7 @@ pub struct FundingRate { pub raw_rate: f64, pub interval_secs: u32, pub rate_8h:
                          pub next_funding_ns: Option<i64> }
 impl FundingRate {
     /// rate_8h = raw * 28_800 / interval_secs ; apr = raw * 31_536_000 / interval_secs (simple, 365 d).
-    /// Errors on interval_secs == 0 or a non-finite raw_rate.
+    /// `CoreError::InvalidPayload` on interval_secs == 0 or a non-finite raw_rate.
     pub fn normalize(raw_rate: f64, interval_secs: u32, next_funding_ns: Option<i64>) -> Result<Self, CoreError>;
 }
 pub struct PerpStatsUpdate { pub instrument: VenueInstrumentKey, pub timestamp_ns: i64,
@@ -213,6 +220,7 @@ pub struct PerpStatsUpdate { pub instrument: VenueInstrumentKey, pub timestamp_n
 pub enum StreamState { Live, Stale, Resyncing, Closed }
 pub struct StreamStatusUpdate { pub instrument: InstrumentKey, pub state: StreamState, pub silent_for_ms: u64 }
 
+#[non_exhaustive]                       // keep a wildcard arm in every match
 pub enum MarketTickPayload {
     Quote(QuoteSnapshot),               // unchanged (FIGI-keyed)
     BookDelta(OrderBookDelta),
@@ -222,7 +230,9 @@ pub enum MarketTickPayload {
     Status(StreamStatusUpdate),
 }
 impl MarketTickEnvelope {
-    /// The topic family must match the payload kind, and the topic key must equal the payload instrument.
+    /// The topic family must match the payload kind, and the topic key must equal the payload instrument
+    /// (`CoreError::InvalidTopic`); finite values, non-negative sizes, ordered snapshots and PM prices in
+    /// 0..=1 (`CoreError::InvalidPayload`). Full table: SPEC-0011 §4.4.3.
     pub fn validate(&self) -> Result<(), CoreError>;
 }
 ```
@@ -237,7 +247,7 @@ impl MarketTickEnvelope {
 
 ```rust
 pub enum StreamDataset { BookSnapshots, BookDeltas, Trades, PerpStats }
-impl StreamDataset { pub const fn dir_name(self) -> &'static str }
+impl StreamDataset { pub const ALL: [Self; 4]; pub const fn dir_name(self) -> &'static str; pub fn arrow_schema(self) -> Schema }
 //  "stream_book_snapshots" | "stream_book_deltas" | "stream_trades" | "stream_perp_stats"
 /// <parquet_root>/<dataset>/asset_class=<CODE>/venue=<provider_id>/date=<YYYY-MM-DD>  (UTC date)
 pub fn stream_partition_path(parquet_root: &Path, dataset: StreamDataset, asset_class: AssetClass,
@@ -246,7 +256,7 @@ pub fn stream_partition_path(parquet_root: &Path, dataset: StreamDataset, asset_
 
 The existing `parquet_partition_path` (`asset_class=/region=/year=`) is unchanged, and storage keeps using it. The recorder MUST NOT use it.
 
-The segment schemas below are frozen. Every time column is `Int64` UTC nanoseconds. `instrument_key` is `Utf8`, written as `VenueInstrumentKey` `Display`. No column is nullable unless marked `?`.
+The segment schemas below are frozen. Every time column is `Int64` UTC nanoseconds. `instrument_key` is `Utf8`, written as `InstrumentKey` `Display` (always the `<venue>:<symbol>` form here, because only PERP and PM are recorded). No column is nullable unless marked `?`.
 
 | Function | Columns |
 |---|---|
@@ -282,7 +292,8 @@ The segment schemas below are frozen. Every time column is `Int64` UTC nanosecon
 
   The same resync path runs on **every** reconnect, whatever its cause. Deltas are never applied to an unsynced book.
 - **Freshness on stream envelopes:** `Live` (`A`) while the connection is synced. `Stale` (`S`/`STALE`) from the moment silence is detected until the resynced snapshot is published. `Status(Closed)` (with `freshness: Stale`) for a resolved or expired market. `DelayedShort` and `DelayedEod` are never used here.
-- Connectors publish a periodic `BookSnapshot` from their local book every **60 s** (configurable), plus one after every resync. Subscribers and the recorder can therefore rebuild state without venue REST calls.
+- **Keepalives (A2):** while a connection is synced and its data silence is ≤ `STREAM_SILENCE_STALE_AFTER`, every topic it carries that has published nothing for **10 s** receives one `Status(StreamStatusUpdate { state: Live, silent_for_ms: <connection data silence in ms>, .. })` with `freshness: Live`, at most one per topic per 10 s. Keepalives take the next `sequence` of their topic like any envelope, are never recorded (§4.6), and stop as soon as the connection goes `Stale`. The SPEC-0006 watchdog counts them as receipts for its silence clock.
+- Connectors publish a periodic `BookSnapshot` from their local book every **60 s** (configurable), plus one after every resync. Subscribers and the recorder can therefore rebuild state without venue REST calls. A resync snapshot carries the venue snapshot's own event time. A periodic local snapshot carries, as `timestamp_ns`, the venue event time of the newest data frame received on its connection: one connection delivers frames in order, so the book is known-complete up to that instant.
 - **Local book (`src/stream/book.rs`):**
   - It stores price levels as **integer ticks** (`i64`) in `BTreeMap`s. A price must map to the tick grid within `1e-9` relative error, otherwise the frame is rejected as `StreamError::OffTick` and counted. Prices are never rounded and sub-tick levels are never fabricated.
   - `size == 0.0` removes a level.
@@ -410,7 +421,8 @@ The segment schemas below are frozen. Every time column is `Int64` UTC nanosecon
   | `Trade` | `Trades` |
   | `PerpStats` | `PerpStats` |
 
-  `Status` and `Quote` are not recorded. Finnhub (EQ, non-commercial) is **never** recorded. The partition is `sentinel_core::stream_partition_path(root, dataset, asset_class, &envelope.source_provider, utc_date(received_at_ns))`, where `utc_date` uses `jiff`. Every delta row carries the `snapshot_id` of the latest recorded snapshot of its instrument.
+  `Status` and `Quote` are not recorded. Finnhub (EQ, non-commercial) is **never** recorded. The partition is `sentinel_core::stream_partition_path(root, dataset, asset_class, &envelope.source_provider, utc_date(received_at_ns))`, where `utc_date` uses `jiff`.
+- **`snapshot_id`:** a snapshot row's `snapshot_id` is its envelope's `received_at_ns` as `u64` (unique per instrument and increasing across recorder restarts). Every delta row carries the `snapshot_id` of the latest recorded snapshot of its instrument. A delta whose instrument has no recorded snapshot yet in this recorder session is skipped and counted in a `tracing` counter (not in `dropped_events`); the next periodic snapshot (≤ 60 s) starts the chain.
 - **Non-blocking I/O:** events flow through a bounded `tokio::sync::mpsc` channel. A single writer task performs all file I/O inside `tokio::task::spawn_blocking`, with `std::fs` and `parquet::arrow::ArrowWriter`. `WriterProperties` set `Compression::ZSTD(ZstdLevel::try_new(zstd_level)?)` and the key-value metadata `sentinel.schema_version = "1"`, `sentinel.venue` and `sentinel.tick_rule`. `RecordingPublisher` uses `try_send`. When the channel is full it increments `dropped_events` and logs a warning, but it **never** blocks the WebSocket read loop.
 - **Atomic segment rotation:**
   - Write `seg-<first_received_ns:020>-<writer_seq:06>.parquet.tmp` in the partition directory.
@@ -423,7 +435,7 @@ The segment schemas below are frozen. Every time column is `Int64` UTC nanosecon
 
 - `pub const STREAM_BUNDLED: [(&str, &str); 5]` lists `("polymarket", …)`, `("kalshi", …)`, `("binance", …)`, `("hyperliquid", …)` and `("finnhub", …)`, each loaded with `include_str!`.
 - `pub fn register_stream_providers(registry: &mut ProviderRegistry) -> Result<(), ProviderError>` registers them through `ProviderRegistry::register`. Do not edit `manifest::BUNDLED`; the composition root calls both `ProviderRegistry::bundled()` and this function.
-- `tools/sentinel_progress.py` finds the five `provider.toml` files automatically, because it scans `crates/sentinel-providers/**/provider.toml`.
+- The SPEC-0019 dashboard generator (`tools/sentinel_progress.py` → `tools/dashboard/legacy.py::scan_providers`) finds the five `provider.toml` files automatically, because it walks `crates/sentinel-providers/**` for `provider.toml` and groups `src/stream/**` as `stream`. No `tools/**` edit is needed.
 - **`StreamError` (`thiserror`):**
   - `SubscriptionLimitExceeded { max: usize, requested: usize }`
   - `Protocol { venue: &'static str, reason: String }`
@@ -442,7 +454,7 @@ The segment schemas below are frozen. Every time column is `Int64` UTC nanosecon
   - `Signing` to `InvalidConfig`;
   - `Io`, `Recorder` and `Closed` to `Transport`;
   - `Provider` and `Core` to their inner error (`Core` becomes `ProviderError::Core`).
-- The test-only `CapturingPublisher` (`#[cfg(test)]`) implements `DataHubPublisher` over a `std::sync::Mutex<Vec<MarketTickEnvelope>>`. It is locked only synchronously, and every published envelope passes `MarketTickEnvelope::validate()`.
+- The test-only `CapturingPublisher` (`#[cfg(test)]`) implements `DataHubPublisher` over a `std::sync::Mutex<Vec<MarketTickEnvelope>>`. It is never locked across an `.await`, and every published envelope passes `MarketTickEnvelope::validate()`.
 
 ---
 
@@ -450,7 +462,7 @@ The segment schemas below are frozen. Every time column is `Int64` UTC nanosecon
 
 - **`sonic-rs` frame parse plus microstructure normalization:** **≥ 50,000 frames/s** per core and **< 20 µs** p95 per frame. It is measured on recorded Polymarket, Binance and Hyperliquid fixtures (≥ 10,000 frames each) by `stream::perf::frame_parse_p95_under_20us`, an `#[ignore]` test run in release mode (see §6; there is no Criterion bench, because `benches/` and `Cargo.toml` are protected). Hot paths avoid unnecessary `.clone()`. The only permitted clone is the recorder tee's single envelope copy.
 - **Local Zstd/Parquet recorder:**
-  - Its bounded buffer, open row groups included, stays **≤ 32 MB RAM**.
+  - Its bounded buffer, open row groups included, stays **≤ 32 MiB RAM** (`max_buffered_bytes`).
   - **Zero dropped events** (`RecorderStats::dropped_events == 0`) under a **2,000 msgs/s** synthetic burst sustained for 10 s.
   - Zstd compression ratio **≥ 3.0×** on the L2 delta fixture. The ratio is `Σ column_chunk.uncompressed_size / Σ column_chunk.compressed_size` from the Parquet footer (`ParquetMetaData`), so it is deterministic.
 - **Offline determinism:** 100% of unit and contract tests run offline, against loopback WebSocket servers, `ScriptedTransport`/loopback HTTP and recorded fixtures, with `tokio::time::pause` for heartbeat and silence timing. CI makes zero live network calls.
@@ -459,7 +471,7 @@ The segment schemas below are frozen. Every time column is `Int64` UTC nanosecon
 
 ## 6. Deterministic Verification Commands
 
-Run every command from the worktree root and record the literal outputs in `.sentinel/handoff.json`:
+Run every command from the worktree root and record the literal outputs in `.sentinel/handoff.json` (schema `.sentinel/handoff-template.json`; a worktree-local file that is never committed):
 
 ```bash
 cargo check --workspace --all-targets
@@ -473,6 +485,8 @@ python3 tools/check_deps.py
 python3 tools/sentinel_progress.py --local
 git diff --exit-code -- Cargo.lock
 git checkout -- docs/progress.json docs/history.jsonl docs/progress.html 2>/dev/null || true
+git diff --name-only origin/main...HEAD
+git diff -w --name-only origin/main...HEAD
 ```
 
 ---
@@ -484,14 +498,15 @@ git checkout -- docs/progress.json docs/history.jsonl docs/progress.html 2>/dev/
 - [ ] `python3 tools/check_deps.py` exits `0`, proving that `sentinel-providers` has zero dependency on `sentinel-storage`, `sentinel-squant`, `sentinel-llm`, `sentinel-extract`, `sentinel-mcp` or `tauri`.
 - [ ] All 5 streaming `provider.toml` manifests (`polymarket`, `kalshi`, `binance`, `hyperliquid`, `finnhub`) parse through `ProviderManifest::from_toml_str` and register through `register_stream_providers`. They use lowercase protocols and canonical asset-class codes, and `finnhub` declares `commercial_redistribution_allowed = false`.
 - [ ] Offline loopback WebSocket/HTTP contract tests verify:
-  - **Supervisor:** under paused time, `> 30 s` without data frames (heartbeat replies excluded) publishes `Status(Stale)` with `FreshnessBadge::Stale` on every affected topic. It then reconnects with jittered backoff from 50 ms, resyncs and publishes a `Live` `BookSnapshot`. No delta is applied before the snapshot, and `MarketTickEnvelope::sequence` keeps increasing across reconnects.
+  - **Supervisor:** under paused time, `> 30 s` without data frames (heartbeat replies excluded) publishes `Status(Stale)` with `FreshnessBadge::Stale` on every affected topic. It then reconnects with jittered backoff from 50 ms, resyncs and publishes a `Live` `BookSnapshot`. No delta is applied before the snapshot, and `MarketTickEnvelope::sequence` keeps increasing across reconnects. On a synced connection whose instrument is quiet for 25 s while other instruments keep the connection busy, the quiet instrument's topics receive exactly one `Status(Live)` keepalive per 10 s, and a periodic snapshot's `timestamp_ns` equals the newest venue event time on that connection.
   - **Polymarket:** sends a text `PING` every `10 s`, subscribes with `custom_feature_enabled: true`, rejects any `/v1` Data API path, runs a REST `/book` resync after a simulated disconnect and after `> 30 s` silence, and turns a `/book` 404 into `Status(Closed)` with no retry.
   - **Kalshi:** builds valid Ed25519 (default) and RSA-PSS signed handshake headers (signatures verified with the public keys in the test), and applies `on_throttled(None)` backoff from `50 ms` on HTTP 429 with no `Retry-After`. Secrets never appear in `Debug` output or logs.
   - **Perps normalizer:** keeps Hyperliquid's 5-significant-figure tick (`1.00` at BTC `78,000`, versus `0.10` on Binance), rejects off-tick prices, turns `1 h`/`8 h` funding into the exact `rate_8h` and `apr`, and normalizes `1000PEPEUSDT`, `kPEPE` and `1MBABYDOGEUSDT` to base units. Binance depth sync rejects a `pu` break and resyncs.
   - **Finnhub:** enforces the hard 50-symbol cap before any I/O, and never logs the BYOK token (checked by a captured `tracing` output test).
-- [ ] The recorder test writes snapshot, delta, trade and perp-stats segments under `stream_partition_path(..)`, with the frozen §4.0.4 schemas. It verifies the atomic `.tmp` → `.parquet` rotation and the orphan sweep, a compression ratio ≥ 3.0, ≤ 32 MB of buffering and zero drops at 2,000 msgs/s. `reconstruct_book_from_segments` reproduces the exact L2 state.
+- [ ] The recorder test writes snapshot, delta, trade and perp-stats segments under `stream_partition_path(..)`, each with a schema equal to `StreamDataset::arrow_schema()` (§4.0.4). It verifies the atomic `.tmp` → `.parquet` rotation and the orphan sweep, a compression ratio ≥ 3.0, a peak of the recorder's byte accounting ≤ `max_buffered_bytes` (32 MiB) and `dropped_events == 0` at 2,000 msgs/s sustained for 10 s. `reconstruct_book_from_segments` reproduces the exact L2 state, every delta row's `snapshot_id` equals the `received_at_ns` of its base snapshot, and a delta received before any snapshot is not written.
 - [ ] `stream::perf::frame_parse_p95_under_20us` passes in release mode. Production code has zero `.unwrap()`, `.expect()`, `println!` or `dbg!`, and holds no lock across `.await`.
 - [ ] Every command in Section 6 exits with code `0`, and the literal outputs are recorded in `.sentinel/handoff.json`.
-- [ ] `git diff --name-only main...HEAD` lists **ONLY** files under `crates/sentinel-providers/src/stream/**`, and `Cargo.lock` is unchanged.
-- [ ] The work is pushed on `feat/spec-0007-realtime-streaming-providers` with an open draft PR, and PR CI is green before review.
-- [ ] No unrelated auto-formatter churn outside the lines this Spec changes.
+- [ ] `git diff --name-only origin/main...HEAD` lists **ONLY** files under `crates/sentinel-providers/src/stream/**`, and `Cargo.lock` is unchanged.
+- [ ] `git diff -w --name-only origin/main...HEAD` lists exactly the same files as `git diff --name-only origin/main...HEAD`, so no file is changed by whitespace or formatting only.
+
+**Stage-gate process checks** (verified online by the Architect and the human owner; not implementer acceptance criteria): the work is pushed on `feat/spec-0007-realtime-streaming-providers` with a draft PR open from the first commit, PR CI is green before review, and the review was done on the PR diff by a clean-context reviewer.

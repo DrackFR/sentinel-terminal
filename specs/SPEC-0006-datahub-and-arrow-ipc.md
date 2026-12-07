@@ -5,33 +5,33 @@
 - **Execution Wave:** `Wave 3 (Parallel — 2 Agents: SPEC-0006 ∥ SPEC-0007, after the sequential SPEC-0011 kickoff)`
 - **Model Routing (Implementer):** `Claude Opus 5.5 (high effort)` *(or `Antigravity Gemini 4 Neon`)*
 - **Model Routing (Reviewer):** `Antigravity Gemini 4 Neon (clean context)` *(or `Claude Opus 5.5 (high effort)`, clean context, never the implementing session)*
-- **Depends On:** `SPEC-0001`, `SPEC-0002`, `SPEC-0003`, `SPEC-0005` *(A2 frozen contracts)*, `SPEC-0011` *(merged first: crate rename `sentinel-bquant` → `sentinel-squant`, core `FreshnessPolicy`/`TopicPolicy::for_topic`, payload additions, desktop identity hook; see Amendment A1)*
+- **Depends On:** `SPEC-0001`, `SPEC-0002`, `SPEC-0003`, `SPEC-0005` *(A2 frozen contracts)*, `SPEC-0011` *(merged first: SQuant crate `sentinel-squant`, core `FreshnessPolicy`/`TopicPolicy::for_topic`, venue topics, payloads, `MarketTickEnvelope::validate`, `AnalyticalBatch` builders, `DataHubSink`, `ParsedCommand::invoked_code`, desktop identity hook; see Amendments A1 and A2)*
 - **Target Subsystem(s):** `apps/desktop/src-tauri`, `apps/desktop/src/ipc`
 - **Branch / Worktree Convention:** `feat/spec-0006-datahub-and-arrow-ipc` (branched from `main` **after** SPEC-0011 is merged)
 - **Architectural References:** `docs/architecture/01-data-architecture-and-sources.md`, `docs/architecture/02-engineering-governance-and-ui.md`, `apps/desktop/AGENTS.md`
 
 > **Amendment A1 (2026-12-07, Architect — Wave 3 pre-flight):** audit of this Spec against what is merged on `main` (SPEC-0001…0005). The body below is corrected in place; this block lists every change and why.
-> - **Routing:** `Codex` is no longer used (quota). Implementer and reviewer are Claude Opus 5.5 (high effort) or Antigravity Gemini 4 Neon. The reviewer always works in a clean context.
-> - **Rename:** `sentinel-bquant` becomes `sentinel-squant`. SPEC-0011 performs the move, including the `apps/desktop/src-tauri` dependency, `lib.rs` (`sentinel_squant::CRATE_ID`) and the `health_snapshot` test literal. This Spec never names the old crate.
+> - **Routing:** implementer and reviewer are Claude Opus 5.5 (high effort) or Antigravity Gemini 4 Neon. The reviewer always works in a clean context.
+> - **SQuant crate:** the quantitative module crate is `sentinel-squant`. SPEC-0011 performs the rename, including the `apps/desktop/src-tauri` dependency, `lib.rs` (`sentinel_squant::CRATE_ID`) and the `health_snapshot` test literal, so this Spec starts from those names.
 > - **Boundary (whole subtree):** this Spec owns all of `apps/desktop/src-tauri/**`, not a file list. That includes `capabilities/**` and the generated `gen/schemas/**`; Tauri regenerates those when a capability changes. `icons/**` and the `build.rs` icon synthesis stay byte-identical.
 > - **`Cargo.lock` is owned by this Spec in Wave 3.** CI runs `cargo clippy/test --locked` on every PR (SPEC-0001 A3), so a branch that adds dependencies without the lockfile cannot go green. SPEC-0007 cannot edit any `Cargo.toml`, so it never changes the lockfile and the two boundaries stay disjoint. The lockfile diff MUST contain only entries caused by `apps/desktop/src-tauri/Cargo.toml`. The old "do not commit `Cargo.lock`" note is withdrawn for this Spec; `docs/progress.*` are still never committed.
 > - **Dependencies:**
->   - *Versions.* `tauri-specta` and `specta` are pinned at `=2.0.0-rc.25`; tauri-specta pins specta exactly. `specta-typescript` is `0.0.12`. Arrow is `arrow-array`/`arrow-ipc`/`arrow-schema` `60.2.0`, the same major as core and storage; a second Arrow major is forbidden. Time is `jiff` 1.x; `chrono` is never a direct dependency (RUSTSEC-2026-0543, SPEC-0002 A2). The `reqwest` 0.12 rustls/ring/native-roots configuration (SPEC-0004 A2) is irrelevant here, because the desktop links **no** HTTP client.
->   - *No specta `jiff`/`chrono` features:* specta's `jiff` feature targets jiff 0.2, not 1.x. Every timestamp crosses IPC as an RFC 3339 UTC `String`.
+>   - *Versions.* `tauri-specta` and `specta` are pinned at `=2.0.0-rc.25`; tauri-specta pins specta exactly. `specta-typescript` is `0.0.12`. Arrow is `arrow-array`/`arrow-ipc`/`arrow-schema` `60.2.0`, the same major as core and storage; a second Arrow major is forbidden. Time is `jiff` 1.x, the only date-time crate (SPEC-0002 A2). The `reqwest` 0.12 rustls/ring/native-roots configuration (SPEC-0004 A2) is irrelevant here, because the desktop links **no** HTTP client.
+>   - *No specta time features:* specta enables only `derive` (its `jiff` feature targets jiff 0.2, not 1.x). Every timestamp crosses IPC as an RFC 3339 UTC `String`.
 >   - *No 64-bit integers in typed DTOs:* specta-typescript's default `BigIntExportBehavior::Fail` rejects `i64`/`u64`/`usize`. Ids are `u32`; nanosecond bounds are decimal `String`s, matching the A2 `bigint` fields, because `JSON.stringify` cannot serialize a JS `bigint`. The existing `BootHealth.commands_total: usize` becomes `u32`.
 >   - *Inline versions:* the root `Cargo.toml` is protected, so versions are declared inline in `src-tauri/Cargo.toml`.
 > - **Producers and S1 (critical finding):** `apps/desktop` may never link `sentinel-providers`, so no vendor producer (SPEC-0004/0007) can run inside the desktop process. `sentinel_core::DataHubPublisher` uses `impl Future` return types, so it is **not dyn-compatible**: a composition root cannot hold `Arc<dyn DataHubPublisher>`.
->   - *This Spec therefore ships:* the in-process `DataHubBroker`, which implements both core traits; a clonable `BrokerPublisher` seam; and a deterministic `LoopbackProducer` for tests, benches and dev.
->   - *Live vendor feeds* reach the desktop only through the future out-of-process host / composition root ("gap G1", SPEC-0012/0018). That host needs a human ADR (new top-level path) and is out of scope here.
+>   - *This Spec therefore ships:* the in-process `DataHubBroker`, which implements both core traits; a clonable `BrokerPublisher` seam that also implements the object-safe `sentinel_core::DataHubSink` (SPEC-0011 §4.4.3); and a deterministic `LoopbackProducer` for tests, benches and dev.
+>   - *Live vendor feeds* reach the desktop only through the future out-of-process host / composition root ("gap G1", SPEC-0011 §3; also cited by SPEC-0012/0018). That host needs a human ADR (new top-level path) and is out of scope here.
 >   - *SPEC-0004 A1 correction:* its wording that "the desktop composition root (SPEC-0006) bridges vault secrets" into providers is superseded. SPEC-0006 never hands secrets to any provider; that bridge belongs to gap G1.
 > - **Freshness reconciliation (D5):** core `FreshnessBadge::from_age` (`A` < 60 s, `L` ≤ 20 min, else `S`) is **age** semantics. The ">30 s" rule (`crates/sentinel-providers/AGENTS.md` §3, SPEC-0007 §4.1, SPEC-0014 §4.4) is **stream-silence** semantics. They are not one global threshold.
 >   - SPEC-0011 adds the per-topic `FreshnessPolicy` (age thresholds + optional `silence_stale_after`, + `is_eod`) inside `TopicPolicy`, and the default table `TopicPolicy::for_topic`.
 >   - The watchdog (§4.2.4) applies the policy and never hard-codes thresholds.
 >   - `from_age` and the TS `classifyFreshness` (60 s / 20 min) stay unchanged and consistent.
-> - **Topics and payloads:**
->   - *Topics:* the merged `DataHubTopic` also has `news:stream:<CHANNEL>`. `prediction:book` is keyed by `MarketId`, not FIGI. Rings are keyed by `DataHubTopic` alone; the old `(DataHubTopic, Figi)` key was wrong.
->   - *Payloads:* the merged `MarketTickPayload` has only `Quote` and `BookDelta`. Trade, prediction-book and status-only payloads are SPEC-0011 core additions; this Spec encodes each kind with the core canonical Arrow schema.
->   - *Not crate-root exports:* `SubscriptionId`, `MarketId`, `NewsChannel`, `BookSide` and `ARROW_ONLY_ROW_THRESHOLD` live under `sentinel_core::datahub::` unless SPEC-0011 re-exports them.
+> - **Topics and payloads (as delivered by SPEC-0011; see A2):**
+>   - *Topics:* `DataHubTopic` has 11 forms (SPEC-0011 §4.4.2), including `news:stream:<CHANNEL>` and the venue-keyed `prediction:{book,trade}:<venue>:<symbol>` / `perp:{book,trade,stats}:<venue>:<symbol>`. Rings are keyed by `DataHubTopic` alone; the old `(DataHubTopic, Figi)` key was wrong.
+>   - *Payloads:* `MarketTickPayload` (`#[non_exhaustive]`) is `Quote`, `BookDelta`, `BookSnapshot`, `Trade`, `PerpStats`, `Status` (SPEC-0011 §4.4.3). This Spec encodes each kind with its core canonical Arrow schema and `AnalyticalBatch` builder (SPEC-0011 §4.4.5).
+>   - *Crate-root exports:* `SubscriptionId`, `MarketId`, `NewsChannel`, `BookSide`, `ARROW_ONLY_ROW_THRESHOLD` and every new type are re-exported from `sentinel_core` (SPEC-0011 §4.4.11).
 > - **Storage API reality:**
 >   - *Layouts:* `StateStore::workspace_layout(name, LayoutProfile)` takes a `LayoutProfile` (`16:9`/`32:9`), not a bare `profile_name`, so the layout commands gain a `profile` argument.
 >   - *BYOK metadata:* `Vault::list_secret_metadata` requires an **unlocked** `Vault`, and Wave 3 has no unlock flow, so `list_byok_metadata` returns `IpcError::VaultLocked` until a vault is present.
@@ -54,6 +54,13 @@
 >
 >   A real WebView measurement is a local, recorded, non-gating handoff item (§5). TS-side Arrow **decoding** is not part of this Spec: there is no `apache-arrow` npm dependency and `package.json` is protected. Perspective (SPEC-0008) consumes raw Arrow IPC.
 > - **GitHub process (human owner, 2026-12-07):** see §2 "Worktree, Branch & PR Hygiene".
+>
+> **Amendment A2 (2026-12-07, Architect — sync with SPEC-0011 as specified):** the body is corrected in place.
+> - §4.2.1 accepts the 11 topic forms, and publish-time validation is `MarketTickEnvelope::validate()` plus the broker's stateful sequence check, keyed by `(topic, source_provider)` because producers stamp `sequence` per `(source_provider, topic)`.
+> - §4.2.2 defines coalescing for all six payload kinds, uses the SPEC-0011 builders unconditionally, and emits one `SNF1` frame per payload kind per flush. `FrameHeaderDto` gains `kind` (§4.2.5) so the frame layer can tell a snapshot from a delta without inspecting the schema. The frozen `DataHubClient.subscribeTopic` callback `(buffer, meta: FreshnessMeta)` (SPEC-0005 A2) is unchanged; until a `contracts.ts` amendment exposes `kind`, a widget tells kinds apart by the Arrow schema of the buffer.
+> - §4.2.4 defines `data_age` as the delivery delay of the last data payload and `silence` as the time since the last receipt of any envelope, `Status` included. A quiet but healthy venue therefore stays `A`, and staleness of a quiet stream is decided by silence alone (SPEC-0007 A2 keepalives).
+> - `BrokerPublisher` implements `DataHubSink` unconditionally. `CommandResolutionDto` carries `invokedCode` (from `ParsedCommand::invoked_code`, SPEC-0011 §4.4.8). Adjusted OHLCV uses `AnalyticalBatch::to_ohlcv_bars`.
+> - Process and CI checks moved out of §7 into a stage-gate list, so every §7 item is verifiable offline.
 
 ---
 
@@ -80,7 +87,7 @@ This Spec runs in parallel with `SPEC-0007`, which owns `crates/sentinel-provide
 - `apps/desktop/src-tauri/**`. The only exceptions are `icons/**` and the icon-synthesis part of `build.rs`, which stay byte-identical. The subtree covers:
   - `Cargo.toml`, `build.rs` and `tauri.conf.json` (the CSP is unchanged unless a test proves a need);
   - `src/**`, `tests/**`, `benches/**`;
-  - `capabilities/**`, only if a capability is required; plus the regenerated `gen/schemas/**`.
+  - `capabilities/**`, only if a capability is required. Tauri regenerates `gen/schemas/**`, but `apps/desktop/src-tauri/gen/` is git-ignored, so nothing under `gen/` is ever committed.
 - `apps/desktop/src/ipc/**`. This includes `bindings.ts`, which is generated by `tauri-specta` and never hand-edited, and the colocated `*.test.ts` files.
 - `Cargo.lock` *(Amendment A1: ONLY entries caused by `apps/desktop/src-tauri/Cargo.toml`; required because CI runs `--locked`)*
 
@@ -106,7 +113,7 @@ This Spec runs in parallel with `SPEC-0007`, which owns `crates/sentinel-provide
 
 ## 3. Out of Scope
 
-- Importing `sentinel-providers`, `sentinel-llm`, `sentinel-extract` or `sentinel-mcp` into `apps/desktop/src-tauri`. The same ban covers any HTTP, WebSocket or DB-driver crate (`reqwest`, `hyper`, `ureq`, `tokio-tungstenite`, `duckdb`, `rusqlite`, `parquet`) and any direct `chrono` dependency. All of these are **strictly forbidden by Rule S1**, and `python3 tools/check_deps.py` must pass; storage owns every persistence engine.
+- Importing `sentinel-providers`, `sentinel-llm`, `sentinel-extract` or `sentinel-mcp` into `apps/desktop/src-tauri`. The same ban covers any HTTP, WebSocket or DB-driver crate (`reqwest`, `hyper`, `ureq`, `tokio-tungstenite`, `duckdb`, `rusqlite`, `parquet`) and any date-time crate other than `jiff`. All of these are **strictly forbidden by Rule S1**, and `python3 tools/check_deps.py` must pass; storage owns every persistence engine.
 - Running live vendor producers, bridging vault secrets into providers, or defining the cross-process ingest protocol. These belong to the out-of-process host / composition root (gap G1, which requires a human ADR). See Amendment A1.
 - Implementing external streaming connectors or the recorder (`SPEC-0007`, Wave 3), or global providers (`SPEC-0010`, Wave 4).
 - Edits to `src/registry/**`, `src/shell/**`, `src/command-bar/**`, CSS tokens or `main.ts`. The identity-hook plumbing there is SPEC-0011 (§4.5).
@@ -127,7 +134,7 @@ This Spec runs in parallel with `SPEC-0007`, which owns `crates/sentinel-provide
 - **Tauri and typed IPC:**
   - `tauri` (workspace, 2.13);
   - `tauri-specta = { version = "=2.0.0-rc.25", features = ["derive", "typescript"] }`;
-  - `specta = { version = "=2.0.0-rc.25", features = ["derive"] }`. Do **not** enable specta's `jiff`, `chrono` or `serde_json` features.
+  - `specta = { version = "=2.0.0-rc.25", features = ["derive"] }`. Enable **no** other specta feature (no time-crate or `serde_json` integration).
   - `specta-typescript = "0.0.12"`
 - **Arrow:** `arrow-array`, `arrow-ipc`, `arrow-schema`, each `"60.2.0"`.
 - **Time:** `jiff = { version = "1.1", default-features = false, features = ["std"] }`.
@@ -136,13 +143,13 @@ This Spec runs in parallel with `SPEC-0007`, which owns `crates/sentinel-provide
 - **Dev-dependencies:** `criterion = "0.8.2"`, `tauri = { workspace = true, features = ["test"] }`, `tempfile = "3"`, and `tokio` with `test-util`.
 - **`[[bench]]` entries:** `name = "arrow_ipc_bench"` and `name = "ring_buffer_bench"`, both `harness = false`.
 
-Every new dependency must pass the unchanged `deny.toml`. If one cannot, omit it, record it in the handoff `open_risks`, and stop for an Architect amendment. Do NOT edit `deny.toml`.
+This list is closed: `[dependencies]`, `[dev-dependencies]` and `[build-dependencies]` of `src-tauri/Cargo.toml` name no crate outside it (the existing `tauri-build` build-dependency stays). Every new dependency must pass the unchanged `deny.toml`. If one cannot, omit it, record it in the handoff `open_risks`, and stop for an Architect amendment. Do NOT edit `deny.toml`.
 
 **Producer injection without importing providers (D2 + S1):**
 - `DataHubBroker` implements `sentinel_core::DataHubPublisher` and `sentinel_core::DataHubSubscriber`.
 - Because `DataHubPublisher` is not dyn-compatible, the broker exposes `DataHubBroker::publisher(&self) -> BrokerPublisher`.
 - `BrokerPublisher` is a cheap `Clone + Send + Sync + 'static` handle that implements `DataHubPublisher`. Any producer that is generic over `P: DataHubPublisher` can be driven with it.
-- If SPEC-0011 lands the object-safe `sentinel_core::DataHubSink`, `BrokerPublisher` also implements it.
+- `BrokerPublisher` also implements the object-safe `sentinel_core::DataHubSink` (SPEC-0011 §4.4.3): `try_publish` never blocks or awaits, calls `envelope.validate()`, and returns `CoreError::Provider` when the broker is closed or the topic ring rejects the envelope. `sentinel_core::SinkPublisher(Arc::new(broker.publisher()))` therefore drives any `P: DataHubPublisher` producer (the gap G1 seam).
 - The only producers compiled into the desktop are:
   - `datahub::loopback::LoopbackProducer`: deterministic synthetic quotes and book deltas for tests, benches and `cfg(debug_assertions)` dev mode. It is never active in release builds.
   - The broker's own watchdog, which emits freshness-only frames.
@@ -152,18 +159,18 @@ Every new dependency must pass the unchanged `deny.toml`. If one cannot, omit it
 Module layout (frozen, so later Specs can make narrow edits): `datahub/mod.rs`, `broker.rs`, `ring_buffer.rs`, `watchdog.rs`, `frame.rs`, `loopback.rs`, `clock.rs`.
 
 #### 4.2.1 Canonical topic enforcement (Rules S4, D1, D2)
-- **Subscribe-time validation:** UI subscriptions arrive as strings and are parsed with `sentinel_core::DataHubTopic::from_str`, which accepts the 7 merged forms:
+- **Subscribe-time validation:** UI subscriptions arrive as strings and are parsed with `sentinel_core::DataHubTopic::from_str`, which accepts the 11 forms of SPEC-0011 §4.4.2:
   - `market:quote:<FIGI>`, `market:book:<FIGI>`, `market:trade:<FIGI>`
   - `macro:pit:<SERIES>`
-  - `prediction:book:<MARKET_ID>`
   - `news:stream:<CHANNEL>`
   - `provider:health:<PROVIDER_ID>`
+  - `prediction:book:<venue>:<symbol>`, `prediction:trade:<venue>:<symbol>`
+  - `perp:book:<venue>:<symbol>`, `perp:trade:<venue>:<symbol>`, `perp:stats:<venue>:<symbol>`
 
-  Raw vendor symbols (e.g. `market:quote:AAPL`) are rejected with `IpcError::InvalidTopic`, and topic strings over 256 bytes are rejected before parsing.
-- **Publish-time validation:** `envelope.topic` is already typed. The broker additionally rejects, with `CoreError::InvalidTopic`, any payload/topic mismatch:
-  - `Quote` ↔ `MarketQuote`, `BookDelta` ↔ `MarketBook`, and the SPEC-0011 trade / prediction / status payloads ↔ their topics;
-  - a payload FIGI that differs from the topic FIGI;
-  - a `sequence` lower than or equal to the last accepted one for that topic (counted as `dropped_out_of_order`).
+  Raw vendor symbols on FIGI topics (e.g. `market:quote:AAPL`) and venue topics without a valid `VenueInstrumentKey` (e.g. `perp:book:BTCUSDT`) are rejected with `IpcError::InvalidTopic`, and topic strings over 256 bytes are rejected before parsing.
+- **Publish-time validation:** `envelope.topic` is already typed. The broker:
+  1. calls `envelope.validate()` (SPEC-0011 §4.4.3), which rejects every payload/topic-family mismatch and every payload instrument that differs from the topic key with `CoreError::InvalidTopic`, and every value violation with `CoreError::InvalidPayload`; and
+  2. rejects a `sequence` lower than or equal to the last accepted one for the same `(topic, source_provider)` pair with `CoreError::InvalidTopic`, counted as `dropped_out_of_order`. Producers stamp `sequence` per `(source_provider, topic)` (SPEC-0011 §4.4.3), so two providers on one topic never reject each other.
 - **Read-only subscriptions:** a subscription returns a `SubscriptionHandleDto` and read-only frames. Panels never keep parallel caches. A failing `Channel::send` (the WebView reloaded or closed) auto-unsubscribes and increments a counter.
 - **Topic policy:** each subscription uses `sentinel_core::TopicPolicy::for_topic(&topic)` (SPEC-0011). The WebView cannot override it.
 
@@ -171,30 +178,40 @@ Module layout (frozen, so later Specs can make narrow edits): `datahub/mod.rs`, 
 - **One bounded ring per active `DataHubTopic`,** shared by all of that topic's subscribers and sized by `TopicPolicy::ring_capacity`. Each encoded frame is fanned out to every subscriber's channel.
 - **Flush cadence:** one global cadence of **`16 ms`** (default) or **`8 ms`**, set by `set_coalesce_interval_ms`. A topic's effective window is `max(cadence, coalesce_window_ms rounded up to a multiple of the cadence)`; `0` means every cadence tick.
 - **Coalescing rules per payload kind (frozen):**
-  - *Quote:* last value wins per topic within a window, so a flush has at most 1 row per quote topic.
-  - *Trade:* append. On overflow, follow `drop_oldest`.
-  - *Book delta and prediction book:* append in `sequence` order; deltas are **never** silently coalesced. On overflow or a detected sequence gap, drop the ring contents, set `resyncRequired = true` and force the badge to `S` until the next snapshot or delta following the gap.
+  - *`Quote`:* last value wins per topic within a window, so a flush has at most 1 quote row per topic.
+  - *`Trade`:* append. On overflow, follow `drop_oldest`.
+  - *`BookDelta`* (on `MarketBook`, `PredictionBook`, `PerpBook`): append in arrival order; deltas are **never** silently coalesced.
+  - *`BookSnapshot`:* supersedes every earlier book entry of the topic still in the ring, so a ring holds at most one snapshot followed by the deltas that arrived after it.
+  - *`PerpStats`:* last value wins per topic within a window.
+  - *`Status`:* last value wins per topic within a window. It feeds the silence clock (§4.2.4).
+  - *Resync:* book topics have `drop_oldest = false` (SPEC-0011 §4.4.4). On a book topic, a ring overflow or an accepted `Status` whose `state` is `Stale`, `Resyncing` or `Closed` drops the topic's pending book entries, sets `resyncRequired = true` and forces the badge to `S` until the next accepted `BookSnapshot` is flushed. Venue sequence gaps are detected by the producer (SPEC-0007 §4.1), never by the broker.
 - **Bounds:** no unbounded heap growth, and every overflow increments a structured `tracing` counter. `std::sync::Mutex` sections are short and never span `.await` (Clippy `await_holding_lock` is denied). A poisoned lock is mapped to an error; it never panics.
-- **Output:** one Arrow IPC stream per topic per flush that carries data, never per-tick DOM/JSON events. Each payload kind uses its core canonical schema:
-  - quotes: `quote_snapshot_arrow_schema()`;
-  - book deltas: `orderbook_delta_arrow_schema()`;
-  - trades and prediction books: the SPEC-0011 schema functions.
+- **Output:** per topic and per flush, one `SNF1` frame per payload kind that has rows, never per-tick DOM/JSON events. Within a flush, frames go out in the order `book_snapshot`, `book_delta`, `trade`, `quote`, `perp_stats`, `status`. Each frame carries one Arrow IPC stream built with the SPEC-0011 builder, whose schema equals the core schema function:
 
-  Use the SPEC-0011 `AnalyticalBatch` builders when they exist; otherwise build the batch locally with `arrow-array`.
+  | `kind` | Builder | Schema |
+  | --- | --- | --- |
+  | `quote` | `AnalyticalBatch::from_quotes` | `quote_snapshot_arrow_schema()` |
+  | `book_delta` | `AnalyticalBatch::from_book_deltas` | `orderbook_delta_arrow_schema()` |
+  | `book_snapshot` | `AnalyticalBatch::from_book_snapshot` | `orderbook_snapshot_arrow_schema()` |
+  | `trade` | `AnalyticalBatch::from_trades` | `trade_tick_arrow_schema()` |
+  | `perp_stats` | `AnalyticalBatch::from_perp_stats` | `perp_stats_arrow_schema()` |
+  | `status` | `AnalyticalBatch::from_stream_status` | `stream_status_arrow_schema()` |
+
+  The broker builds no Arrow column by hand.
 
 #### 4.2.3 Clock
 `datahub::clock::WallClock` (`Send + Sync`) provides `now() -> jiff::Timestamp`. A `SystemClock` serves production and a `ManualClock` serves tests. Combined with `tokio::time::pause`, this makes every freshness test deterministic.
 
 #### 4.2.4 Freshness watchdog (Rule D5, `watchdog.rs`)
-On every cadence tick, for each topic with subscribers, the watchdog computes:
-- `data_age = now − payload timestamp_ns` of the last accepted envelope;
-- `silence = now − receipt time of the last accepted envelope`.
+For each topic, the broker keeps (a) the receipt instant (`WallClock::now()` at acceptance) of the last accepted envelope of **any** payload kind, `Status` included (SPEC-0011 §4.4.3), and (b) the delivery delay of the last accepted **data** envelope (any payload except `Status`): `max(0, envelope.received_at_ns − payload.timestamp_ns)`. On every cadence tick, for each topic with subscribers, the watchdog computes:
+- `data_age` = that delivery delay (a `Status` envelope never changes it);
+- `silence = now − (a)`.
 
-The effective badge is `worst(envelope.freshness, policy.freshness.classify(data_age, silence))` (SPEC-0011 API). The severity order is `Live < DelayedShort < DelayedEod < Stale`, so silence beyond `silence_stale_after` (30 s for streaming topics) forces `S`.
+The effective badge is `worst(last accepted envelope.freshness, policy.freshness.classify(data_age, Some(silence)))` (SPEC-0011 §4.4.1). The severity order is `Live < DelayedShort < DelayedEod < Stale`, so silence beyond `silence_stale_after` (30 s for streaming topics) forces `S`, and a vendor-delayed feed (event time ≥ 60 s behind capture) shows `L`. A quiet but healthy stream keeps its small delivery delay and stays `A` as long as its producer's keepalives (SPEC-0007 A2) hold silence under 30 s.
 
-- When the badge changes with no data pending, the watchdog emits a **freshness-only frame**: the `SNF1` header plus a zero-row Arrow stream carrying the topic's schema.
-- Every new subscription immediately receives one freshness-only frame with the topic's current state, or `S` with `updatedAtUtc` = epoch if the topic has never published.
-- The broker hard-codes no threshold. The 30 s silence and 60 s / 20 min age values come only from `FreshnessPolicy`.
+- When the badge changes with no data pending, the watchdog emits a **freshness-only frame**: the `SNF1` header with `kind = "freshness"` and `rows = 0`, plus a zero-row Arrow stream with `stream_status_arrow_schema()`.
+- Every new subscription immediately receives one freshness-only frame with the topic's current state. A topic that has never accepted a data envelope (only `Status`, or nothing) has no `data_age` and reports `S` with `updatedAtUtc` = epoch.
+- The broker hard-codes no threshold. The 30 s silence and 60 s / 20 min age values come only from `TopicPolicy::for_topic(&topic).freshness`.
 
 #### 4.2.5 Frozen live-frame layout (`frame.rs`, mirrored by `src/ipc/frame.ts`)
 ```
@@ -208,10 +225,11 @@ offset 8+n : Apache Arrow IPC *stream* bytes (schema message, ≤ 1 record batch
 | Field | Type | Notes |
 | --- | --- | --- |
 | `topic` | `String` | |
-| `seq` | `String` | decimal of the topic's last `sequence` |
+| `kind` | `FrameKindDto` | `"quote" \| "book_delta" \| "book_snapshot" \| "trade" \| "perp_stats" \| "status" \| "freshness"` (§4.2.2, §4.2.4) |
+| `seq` | `String` | decimal `sequence` of the last accepted envelope of the topic |
 | `code` | `FreshnessCodeDto` | `"A" \| "L" \| "S" \| "*"`, from `FreshnessBadge::symbol()` |
 | `sourceProvider` | `String` | |
-| `updatedAtUtc` | `String` | RFC 3339 UTC of the newest payload timestamp |
+| `updatedAtUtc` | `String` | RFC 3339 UTC of the newest data-payload `timestamp_ns` (`Status` carries none); epoch if none yet |
 | `rows` | `u32` | |
 | `dropped` | `u32` | since the previous frame |
 | `resyncRequired` | `bool` | |
@@ -260,6 +278,7 @@ Commands that take `AppHandle`, `Window` or `Channel` are generic over `R: tauri
 | --- | --- |
 | `SubscriptionHandleDto` | `handleId: u32`, `topic: String` |
 | `FreshnessCodeDto` | enum serialized as `"A"`, `"L"`, `"S"`, `"*"` |
+| `FrameKindDto` | enum serialized as `"quote"`, `"book_delta"`, `"book_snapshot"`, `"trade"`, `"perp_stats"`, `"status"`, `"freshness"` (§4.2.5) |
 | `LayoutProfileDto` | enum serialized as `"16:9"` (`Widescreen`), `"32:9"` (`SuperUltrawide`), mapped to `sentinel_storage::state::LayoutProfile` |
 | `StorageHealthDto` | `analyticalReady: bool`, `stateReady: bool`, `vaultUnlocked: bool`, `duckdbMemoryLimitMb: Option<u32>` *(no filesystem paths)* |
 | `SecretMetadataDto` | `providerId: String`, `keyName: String`, `updatedAtUtc: String` |
@@ -273,8 +292,10 @@ Commands that take `AppHandle`, `Window` or `Channel` are generic over `R: tauri
 
 | Variant | Fields |
 | --- | --- |
-| `Security(SecurityResolutionDto)` | `commandCode`, `symbol`, `exchange?`, `assetClass?`, `modifier?`, `identity: Option<ResolvedIdentityDto>` |
-| `Global(GlobalResolutionDto)` | `commandCode`, `modifier?` |
+| `Security(SecurityResolutionDto)` | `commandCode`, `invokedCode`, `symbol`, `exchange?`, `assetClass?`, `modifier?`, `identity: Option<ResolvedIdentityDto>` |
+| `Global(GlobalResolutionDto)` | `commandCode`, `invokedCode`, `modifier?` |
+
+`commandCode` is the canonical `command.code`; `invokedCode` is `ParsedCommand::{Security, Global}::invoked_code` (SPEC-0011 §4.4.8), e.g. `AAPL OWN` → `commandCode: "HDS"`, `invokedCode: "OWN"`.
 | `Dot(DotResolutionDto)` | `name`, `args: Vec<String>` |
 | `Copilot(CopilotResolutionDto)` | `prefix: "question" \| "slash"`, `query` |
 
@@ -324,7 +345,7 @@ Never echo user-typed command text or secret material in an error or a log (S5).
 3. **Read:** call `AnalyticalStore::query_raw_ohlcv_arrow(&figi, start, end)`.
 4. **Transform:**
    - `Raw`: return as is.
-   - `SplitAdjusted` / `TotalReturn`: return `IpcError::AdjustmentUnavailable` until storage exposes `AnalyticalStore::query_corporate_actions(&Figi, as_of: jiff::Timestamp) -> Result<Vec<CorporateActionEvent>, StorageError>` (storage amendment request). After that, convert the batch to bars (via SPEC-0011's `AnalyticalBatch::to_ohlcv_bars`, or a local downcast), call `sentinel_core::compute_adjusted_ohlcv(&bars, &actions, mode, as_of)`, then `AnalyticalBatch::from_ohlcv`.
+   - `SplitAdjusted` / `TotalReturn`: return `IpcError::AdjustmentUnavailable` until storage exposes `AnalyticalStore::query_corporate_actions(&Figi, as_of: jiff::Timestamp) -> Result<Vec<CorporateActionEvent>, StorageError>` (storage amendment request). After that, convert the batch to bars with `AnalyticalBatch::to_ohlcv_bars` (SPEC-0011 §4.4.5), call `sentinel_core::compute_adjusted_ohlcv(&bars, &actions, mode, as_of)`, then `AnalyticalBatch::from_ohlcv`.
 5. **Encode:** call `sentinel_storage::export_batch_to_arrow_ipc` and wrap the result in `tauri::ipc::Response::new`.
 
 **`fetch_macro_pit_arrow(args: MacroPitArrowArgs)`:**
@@ -343,7 +364,7 @@ Never echo user-typed command text or secret material in an error or a log (S5).
   - The resulting `ArrayBuffer` is returned **as received**: no JSON decoding and no copy, so callers can transfer it (`postMessage(buf, [buf])`, SPEC-0008).
 - **`subscribeTopic(topic, onArrowBatch)`:**
   - creates `new Channel<ArrayBuffer>()` and invokes `subscribe_topic`;
-  - for each frame, `frame.ts` validates `SNF1` and `header_len`, decodes the small header with `TextDecoder` + `JSON.parse`, and calls `onArrowBatch(buffer.slice(8 + n), { code, sourceProvider, updatedAtUtc })`;
+  - for each frame, `frame.ts` validates `SNF1`, `header_len` and a known `kind`, decodes the small header with `TextDecoder` + `JSON.parse`, and calls `onArrowBatch(buffer.slice(8 + n), { code, sourceProvider, updatedAtUtc })` (the frozen `FreshnessMeta`; `kind` is not passed on);
   - returns an idempotent async unsubscribe that invokes `unsubscribe_topic`;
   - a malformed frame is dropped and counted through telemetry, never thrown into widget code.
 - **`executeControlCommand(name, payload)`:** accepts only names in the exported `CONTROL_COMMANDS` constant, which is identical to the specta-collected list. Any other name, including the binary commands, rejects without invoking.
@@ -373,7 +394,7 @@ export const resolveIdentity: ResolveIdentityFn; // maps IdentityQuery -> invoke
   - That method also updates `exchange`/`assetClass` (SPEC-0005 reviewer follow-up, `layout.ts:515`) and ticker-group propagation.
   - It is a no-op if the panel was closed or its symbol changed meanwhile.
 
-If SPEC-0011 has not landed the discovery, the export is inert and harmless.
+These names are exactly SPEC-0011 §4.5 (`pickIdentityResolver`, `Registry.resolveIdentity`, `LayoutManager.applyResolvedIdentity`), which is merged before this Spec starts.
 
 ---
 
@@ -408,7 +429,7 @@ The budget splits into gated and recorded measurements (Amendment A1).
 
 ## 6. Deterministic Verification Commands
 
-Run every command from the worktree root and record literal outputs in `.sentinel/handoff.json` (schema `.sentinel/handoff-template.json`):
+Run every command from the worktree root and record literal outputs in `.sentinel/handoff.json` (schema `.sentinel/handoff-template.json`). `.sentinel/handoff.json` is a worktree-local file and is never committed.
 
 ```bash
 cargo check --workspace --all-targets --locked
@@ -430,25 +451,30 @@ python3 -c "import pathlib, re; bad=[str(p) for p in pathlib.Path('apps/desktop/
 python3 tools/sentinel_progress.py --local
 git checkout -- docs/progress.json docs/history.jsonl docs/progress.html 2>/dev/null || true
 git diff --name-only origin/main...HEAD
+git diff -w --name-only origin/main...HEAD
 ```
 
 ---
 
 ## 7. Binary Acceptance Criteria
 
-- [ ] `python3 tools/check_deps.py` (and `--self-test`) exits `0`, proving `sentinel-desktop` has **zero** direct or transitive dependency on `sentinel-providers`, `sentinel-llm`, `sentinel-extract`, `sentinel-mcp` or any HTTP/WS client (`reqwest`, `hyper`, `ureq`, `tokio-tungstenite`). `src-tauri/Cargo.toml` names no `duckdb`, `rusqlite`, `parquet` or `chrono`.
-- [ ] `DataHubBroker` implements `sentinel_core::DataHubPublisher` + `DataHubSubscriber`, and `BrokerPublisher` drives a generic producer in a test. No file under `apps/desktop/src-tauri` mentions `sentinel_providers`.
+- [ ] `python3 tools/check_deps.py` (and `--self-test`) exits `0`, proving `sentinel-desktop` has **zero** direct or transitive dependency on `sentinel-providers`, `sentinel-llm`, `sentinel-extract`, `sentinel-mcp` or any HTTP/WS client (`reqwest`, `hyper`, `ureq`, `tokio-tungstenite`, `tungstenite`).
+- [ ] The `[dependencies]`, `[dev-dependencies]` and `[build-dependencies]` tables of `src-tauri/Cargo.toml` name only crates listed in §4.1 (plus the existing `tauri-build`); in particular no `duckdb`, `rusqlite` or `parquet`, and `jiff` is the only date-time crate.
+- [ ] `DataHubBroker` implements `sentinel_core::DataHubPublisher` + `DataHubSubscriber`. `BrokerPublisher` drives a generic producer in a test, and the same producer driven through `sentinel_core::SinkPublisher(Arc::new(broker.publisher()))` yields identical frames. No file under `apps/desktop/src-tauri` mentions `sentinel_providers`.
 - [ ] Broker topic and payload validation: tests prove that `DataHubBroker`:
-  - accepts all 7 canonical topic forms;
-  - rejects raw tickers (e.g. `market:quote:AAPL`) with `IpcError::InvalidTopic`;
-  - rejects payload/topic mismatches and non-monotonic sequences.
+  - accepts all 11 canonical topic forms of §4.2.1 (including `perp:book:hyperliquid:xyz:TSLA`);
+  - rejects `market:quote:AAPL`, `perp:book:BTCUSDT` and a 257-byte topic string with `IpcError::InvalidTopic`;
+  - rejects envelopes that fail `MarketTickEnvelope::validate()` (one payload/topic-family mismatch, one key mismatch, one NaN price);
+  - rejects a non-increasing `sequence` from the same `source_provider` on a topic, and accepts interleaved increasing sequences from two providers on one topic.
 - [ ] Coalescing and resync: tests prove that `DataHubBroker`:
   - applies `TopicPolicy::for_topic`;
   - coalesces 500 tps across 12 topics into `16 ms` / `8 ms` Arrow frames with bounded RAM (≤ 8 MB);
-  - keeps last-value-wins for quotes;
-  - never coalesces book deltas, and on overflow or a sequence gap sets `resyncRequired` + `S`.
-- [ ] With `ManualClock` + `tokio::time::pause`, a streaming topic flips to `S` after its policy's `silence_stale_after` (30 s), via a freshness-only frame. A macro topic stays `*`. Age thresholds match `FreshnessBadge::from_age`, and no threshold literal is hard-coded in `datahub/`.
-- [ ] `SNF1` frames round-trip: a Rust encoder test and a TS `frame.ts` vitest share one golden byte fixture; malformed frames are dropped and counted.
+  - keeps last-value-wins for `Quote`, `PerpStats` and `Status`;
+  - never coalesces `BookDelta`s, and a `BookSnapshot` supersedes earlier pending book entries;
+  - on a book-ring overflow, and on a `Status(Resyncing)`, sets `resyncRequired` + `S` until the next `BookSnapshot` frame;
+  - emits one frame per payload kind in the §4.2.2 order, each with the matching `kind` and a schema equal to the §4.2.2 schema function.
+- [ ] Freshness, with `ManualClock` + `tokio::time::pause`: a streaming topic flips to `S` once silence exceeds `silence_stale_after` (30 s), via a freshness-only frame (`kind = "freshness"`, `rows = 0`). A `Status(Live)` envelope every 10 s keeps a topic without data for 5 minutes at `A`. A data envelope with `received_at_ns − timestamp_ns = 61 s` yields `L`. A never-published topic reports `S` with an epoch `updatedAtUtc`. The watchdog's badge function, given a `MacroPit` topic state, yields `*` at every silence (`END_OF_DAY`). No threshold literal is hard-coded in `datahub/`.
+- [ ] `SNF1` frames round-trip: a Rust encoder test and a TS `frame.ts` vitest share one golden byte fixture. Malformed frames (bad magic, `header_len` 0 or > 4096, unknown `kind`) are dropped and counted.
 - [ ] `tests/bindings_sync.rs` proves `apps/desktop/src/ipc/bindings.ts` is byte-identical to the tauri-specta export, and the bindings compile under `npm --prefix apps/desktop run typecheck`. Every handler is either specta-collected or listed in `BINARY_COMMANDS`, and no wire DTO uses a 64-bit integer.
 - [ ] §5.1 Criterion output shows `ohlcv_100k_roundtrip` median and p95 **< 8.33 ms**. §5.2 proves exact numeric fidelity through `tauri::test`, and §5.3 proves zero-copy hand-off. Literal outputs are pasted, and the §5.4 WebView timing is recorded.
 - [ ] `fetch_ohlcv_arrow`:
@@ -458,7 +484,7 @@ git diff --name-only origin/main...HEAD
 - [ ] `fetch_macro_pit_arrow` requires `asOfUtc`.
 - [ ] A negative test proves that returning >1,000 analytical rows via JSON fails with `IpcError::JsonAnalyticalPayloadForbidden`.
 - [ ] `list_byok_metadata` never exposes plaintext secrets and returns `VaultLocked` when no vault is present.
-- [ ] `IpcError::Storage` carries no filesystem path.
+- [ ] A test that forces a `StorageError` whose message contains the temporary data-root path proves the serialized `IpcError::Storage` does not contain that path.
 - [ ] `resolve_identity`:
   - returns `canonical_input` for a valid FIGI;
   - returns `None` for an unknown ticker when no resolver is set;
@@ -466,8 +492,10 @@ git diff --name-only origin/main...HEAD
   - mutates no state.
 - [ ] `src/ipc/index.ts` exports `createDataHubClient` (implementing `DataHubClient`) and `resolveIdentity`, which `bootstrap.ts` discovers with zero edits to `src/shell/**`, `src/command-bar/**`, `src/registry/**`, `src/__tests__/**` or `main.*`. Every pre-existing vitest test passes unchanged, with the mock fallback when `isTauri()` is `false`.
 - [ ] `executeControlCommand` rejects names outside `CONTROL_COMMANDS`, binary commands included.
-- [ ] Zero `.unwrap()`, `.expect()`, `println!`, `dbg!`, locks held across `.await`, or `console.*` in production code. Logs and errors contain no user command text and no secret material (S5).
+- [ ] `parse_and_resolve_command("AAPL OWN")` returns `Security` with `commandCode == "HDS"` and `invokedCode == "OWN"`, and `parse_and_resolve_command("most")` returns `Global` with `invokedCode == "MOST"`.
+- [ ] Zero `.unwrap()`, `.expect()`, `println!`, `dbg!` or `console.*` in production code, and `cargo clippy` passes with `await_holding_lock` denied. A `tracing` capture test over `parse_and_resolve_command` and `list_byok_metadata` finds neither the typed command text nor any secret value (S5).
 - [ ] All commands in Section 6 exit with code `0`, and literal outputs are recorded in `.sentinel/handoff.json`.
-- [ ] `git diff --name-only origin/main...HEAD` contains zero files outside Section 2. `Cargo.lock` changes are limited to desktop-caused entries, and `icons/**` is untouched.
-- [ ] The branch was pushed with a draft PR from the start, CI is green on the PR, and the review was done on the PR diff.
-- [ ] Zero unrelated auto-formatter churn outside the lines changed for this Spec.
+- [ ] `git diff --name-only origin/main...HEAD` contains zero files outside Section 2, and `icons/**` is untouched. Every package added or re-versioned in `Cargo.lock` appears in the output of `cargo tree -p sentinel-desktop -e normal,build,dev --prefix none`.
+- [ ] `git diff -w --name-only origin/main...HEAD` lists exactly the same files as `git diff --name-only origin/main...HEAD`, so no file is changed by whitespace or formatting only.
+
+**Stage-gate process checks** (verified online by the Architect and the human owner; not implementer acceptance criteria): the branch was pushed with a draft PR from the start, CI is green on the PR, and the review was done on the PR diff by a clean-context reviewer.
