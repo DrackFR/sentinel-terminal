@@ -1,0 +1,540 @@
+//! Submissions JSON (`/submissions/CIK{cik10}.json`) and filing-index parsing (pure,
+//! offline).
+//!
+//! | EDGAR column | Canonical |
+//! |---|---|
+//! | `accessionNumber` | `accession_number` (and the archive folder, dashes removed) |
+//! | `filingDate` (midnight UTC) | `known_at` |
+//! | `reportDate` | `observation_date` (`None` when blank) |
+//! | `acceptanceDateTime` | `accepted_at` (intraday provenance only) |
+//! | `primaryDocument` | `filing_url` = `<archives>/<cik>/<accn>/<doc>` |
+//!
+//! Every filing whose `known_at` is after the request's `as_of` cutoff is dropped
+//! (Rule D3: no look-ahead).
+
+use std::borrow::Cow;
+
+use jiff::civil::Date;
+use jiff::Timestamp;
+use sentinel_core::SecCik;
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+
+use super::{ymd, PROVIDER};
+use crate::error::ProviderError;
+use crate::official::common::date_to_timestamp;
+
+/// Item code of "Results of Operations and Financial Condition" (earnings) on Form 8-K.
+pub const ITEM_RESULTS_OF_OPERATIONS: &str = "2.02";
+
+/// One filing from the Submissions JSON, bitemporally stamped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SecFilingRecord {
+    /// Filer (10-digit zero-padded).
+    pub cik: SecCik,
+    /// `0000320193-24-000123`.
+    pub accession_number: String,
+    /// Form type (`10-K`, `10-Q`, `8-K`, `20-F`, `8-K/A`, ...).
+    pub form: String,
+    /// EDGAR filing date.
+    pub filing_date: Date,
+    /// Knowledge timestamp: midnight UTC of `filing_date`.
+    pub known_at: Timestamp,
+    /// Period of report (`reportDate`), if any.
+    pub observation_date: Option<Date>,
+    /// EDGAR acceptance instant, if reported.
+    pub accepted_at: Option<Timestamp>,
+    /// 8-K item codes (`["2.02", "9.01"]`).
+    pub items: Vec<String>,
+    /// Primary document file name.
+    pub primary_document: String,
+    /// Absolute URL of the primary document.
+    pub filing_url: String,
+    /// Absolute URL of the filing's folder (no trailing slash).
+    pub folder_url: String,
+    /// Whether the filing carries XBRL.
+    pub is_xbrl: bool,
+}
+
+impl SecFilingRecord {
+    /// Form 8-K (or 8-K/A) reporting Item 2.02, i.e. an earnings release whose press
+    /// release is normally furnished as Exhibit 99.1.
+    #[must_use]
+    pub fn is_earnings_8k(&self) -> bool {
+        matches!(self.form.as_str(), "8-K" | "8-K/A")
+            && self.items.iter().any(|i| i == ITEM_RESULTS_OF_OPERATIONS)
+    }
+
+    /// `<folder>/index.json`: the directory listing of the filing.
+    #[must_use]
+    pub fn index_url(&self) -> String {
+        format!("{}/index.json", self.folder_url)
+    }
+}
+
+/// An older submissions page listed under `filings.files`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SecSubmissionsFile {
+    /// File name (`CIK0000320193-submissions-001.json`).
+    pub name: String,
+    /// Earliest filing date in the page.
+    pub filing_from: Option<Date>,
+    /// Latest filing date in the page.
+    pub filing_to: Option<Date>,
+}
+
+/// Parsed Submissions JSON.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SecSubmissions {
+    /// Normalized filer CIK.
+    pub cik: SecCik,
+    /// Conformed entity name.
+    pub entity_name: String,
+    /// Exchange tickers (vendor symbols; resolve to FIGIs at the boundary, Rule D1).
+    pub tickers: Vec<String>,
+    /// Filings with `known_at <= as_of`, newest first (EDGAR order).
+    pub filings: Vec<SecFilingRecord>,
+    /// Older pages whose first filing is not after the cutoff.
+    pub history_files: Vec<SecSubmissionsFile>,
+    /// SHA-256 of the raw payload bytes (Rule D5 provenance).
+    pub payload_sha256: [u8; 32],
+}
+
+impl SecSubmissions {
+    /// Earnings-release 8-K candidates (Item 2.02).
+    pub fn earnings_8ks(&self) -> impl Iterator<Item = &SecFilingRecord> {
+        self.filings.iter().filter(|f| f.is_earnings_8k())
+    }
+}
+
+/// Form 8-K Exhibit 99.1 (earnings press release) with audit provenance.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EarningsReleaseExhibit {
+    /// Filer.
+    pub cik: SecCik,
+    /// Accession of the parent 8-K.
+    pub accession_number: String,
+    /// Parent form (`8-K` / `8-K/A`).
+    pub form: String,
+    /// Knowledge timestamp of the parent filing.
+    pub known_at: Timestamp,
+    /// Period of report of the parent filing.
+    pub observation_date: Option<Date>,
+    /// Exhibit file name.
+    pub document: String,
+    /// Absolute exhibit URL.
+    pub url: String,
+    /// SHA-256 of the downloaded exhibit bytes (`None` until fetched).
+    pub sha256: Option<[u8; 32]>,
+}
+
+/// SHA-256 of raw bytes.
+#[must_use]
+pub fn sha256(bytes: &[u8]) -> [u8; 32] {
+    Sha256::digest(bytes).into()
+}
+
+/// Lower-case hex of a digest.
+#[must_use]
+pub fn hex(digest: &[u8; 32]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(64);
+    for b in digest {
+        out.push(char::from(HEX[usize::from(b >> 4)]));
+        out.push(char::from(HEX[usize::from(b & 0x0f)]));
+    }
+    out
+}
+
+/// CIK as a JSON number (CompanyFacts) or string (Submissions).
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub(super) enum CikField<'a> {
+    Num(u64),
+    #[serde(borrow)]
+    Str(Cow<'a, str>),
+}
+
+impl CikField<'_> {
+    pub(super) fn normalize(&self) -> Result<SecCik, ProviderError> {
+        let raw = match self {
+            Self::Num(n) => n.to_string(),
+            Self::Str(s) => s.trim().to_owned(),
+        };
+        Ok(SecCik::parse(&raw)?)
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct Columns<'a> {
+    #[serde(borrow)]
+    accession_number: Vec<Cow<'a, str>>,
+    #[serde(borrow)]
+    filing_date: Vec<Cow<'a, str>>,
+    #[serde(borrow)]
+    report_date: Vec<Cow<'a, str>>,
+    #[serde(borrow)]
+    acceptance_date_time: Vec<Cow<'a, str>>,
+    #[serde(borrow)]
+    form: Vec<Cow<'a, str>>,
+    #[serde(borrow)]
+    items: Vec<Cow<'a, str>>,
+    #[serde(rename = "isXBRL")]
+    is_xbrl: Vec<u8>,
+    #[serde(borrow)]
+    primary_document: Vec<Cow<'a, str>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FileRef<'a> {
+    #[serde(borrow)]
+    name: Cow<'a, str>,
+    #[serde(default, borrow)]
+    filing_from: Option<Cow<'a, str>>,
+    #[serde(default, borrow)]
+    filing_to: Option<Cow<'a, str>>,
+}
+
+#[derive(Deserialize)]
+struct Filings<'a> {
+    #[serde(borrow)]
+    recent: Columns<'a>,
+    #[serde(default, borrow)]
+    files: Vec<FileRef<'a>>,
+}
+
+#[derive(Deserialize)]
+struct Submissions<'a> {
+    #[serde(borrow)]
+    cik: CikField<'a>,
+    #[serde(default, borrow)]
+    name: Cow<'a, str>,
+    #[serde(default)]
+    tickers: Vec<String>,
+    #[serde(borrow)]
+    filings: Filings<'a>,
+}
+
+fn opt_date(s: &str) -> Result<Option<Date>, ProviderError> {
+    let s = s.trim();
+    if s.is_empty() {
+        Ok(None)
+    } else {
+        ymd(s).map(Some)
+    }
+}
+
+/// Archive folder of an accession under `archives` (`<archives>/<cik int>/<accn no dashes>`).
+pub(super) fn folder_url(
+    archives: &str,
+    cik: &SecCik,
+    accession: &str,
+) -> Result<String, ProviderError> {
+    if accession.len() != 20
+        || !accession.bytes().enumerate().all(|(i, b)| {
+            if i == 10 || i == 13 {
+                b == b'-'
+            } else {
+                b.is_ascii_digit()
+            }
+        })
+    {
+        return Err(ProviderError::parse(
+            PROVIDER,
+            format!("bad accession number `{accession}`"),
+        ));
+    }
+    let cik_int = cik.as_str().trim_start_matches('0');
+    let compact: String = accession.chars().filter(|c| *c != '-').collect();
+    Ok(format!(
+        "{}/{cik_int}/{compact}",
+        archives.trim_end_matches('/')
+    ))
+}
+
+/// Safe single-segment document name (no traversal / query / fragment).
+fn is_safe_document(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+}
+
+fn rows(
+    cols: &Columns<'_>,
+    cik: &SecCik,
+    as_of: Timestamp,
+    archives: &str,
+) -> Result<Vec<SecFilingRecord>, ProviderError> {
+    let n = cols.accession_number.len();
+    let required = [
+        cols.filing_date.len(),
+        cols.form.len(),
+        cols.primary_document.len(),
+    ];
+    if required.iter().any(|&len| len != n) {
+        return Err(ProviderError::parse(
+            PROVIDER,
+            "submissions columns have mismatched lengths",
+        ));
+    }
+    let optional = [
+        cols.report_date.len(),
+        cols.acceptance_date_time.len(),
+        cols.items.len(),
+        cols.is_xbrl.len(),
+    ];
+    if optional.iter().any(|&len| len != 0 && len != n) {
+        return Err(ProviderError::parse(
+            PROVIDER,
+            "submissions optional columns have mismatched lengths",
+        ));
+    }
+    let col = |v: &[Cow<'_, str>], i: usize| v.get(i).map_or("", |s| s.as_ref()).to_owned();
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let filing_date = ymd(cols.filing_date[i].trim())?;
+        let known_at = date_to_timestamp(filing_date)?;
+        if known_at > as_of {
+            continue;
+        }
+        let accession_number = cols.accession_number[i].trim().to_owned();
+        let primary_document = cols.primary_document[i].trim().to_owned();
+        let folder_url = folder_url(archives, cik, &accession_number)?;
+        let filing_url = if is_safe_document(&primary_document) {
+            format!("{folder_url}/{primary_document}")
+        } else {
+            folder_url.clone()
+        };
+        let accepted_at = cols
+            .acceptance_date_time
+            .get(i)
+            .and_then(|s| s.trim().parse::<Timestamp>().ok());
+        let items = cols
+            .items
+            .get(i)
+            .map(|s| {
+                s.split(',')
+                    .map(str::trim)
+                    .filter(|x| !x.is_empty())
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
+        out.push(SecFilingRecord {
+            cik: cik.clone(),
+            accession_number,
+            form: cols.form[i].trim().to_owned(),
+            filing_date,
+            known_at,
+            observation_date: opt_date(&col(&cols.report_date, i))?,
+            accepted_at,
+            items,
+            primary_document,
+            filing_url,
+            folder_url,
+            is_xbrl: cols.is_xbrl.get(i).is_some_and(|&x| x != 0),
+        });
+    }
+    Ok(out)
+}
+
+/// Parses a Submissions JSON document (pure, offline).
+///
+/// The payload's CIK must match `expected` once both are zero-padded to 10 digits.
+/// Filings with `known_at > as_of` are excluded; older history pages starting after
+/// the cutoff are not listed.
+pub fn parse_submissions(
+    body: &[u8],
+    expected: &SecCik,
+    as_of: Timestamp,
+    archives: &str,
+) -> Result<SecSubmissions, ProviderError> {
+    let doc: Submissions<'_> = sonic_rs::from_slice(body)
+        .map_err(|e| ProviderError::parse(PROVIDER, format!("submissions json: {e}")))?;
+    let cik = doc.cik.normalize()?;
+    if &cik != expected {
+        return Err(ProviderError::parse(
+            PROVIDER,
+            format!("submissions CIK {cik} does not match requested {expected}"),
+        ));
+    }
+    let filings = rows(&doc.filings.recent, &cik, as_of, archives)?;
+    let mut history_files = Vec::with_capacity(doc.filings.files.len());
+    for f in &doc.filings.files {
+        let filing_from = f
+            .filing_from
+            .as_deref()
+            .map(opt_date)
+            .transpose()?
+            .flatten();
+        if let Some(from) = filing_from {
+            if date_to_timestamp(from)? > as_of {
+                continue;
+            }
+        }
+        history_files.push(SecSubmissionsFile {
+            name: f.name.trim().to_owned(),
+            filing_from,
+            filing_to: f.filing_to.as_deref().map(opt_date).transpose()?.flatten(),
+        });
+    }
+    Ok(SecSubmissions {
+        cik,
+        entity_name: doc.name.into_owned(),
+        tickers: doc.tickers,
+        filings,
+        history_files,
+        payload_sha256: sha256(body),
+    })
+}
+
+/// Parses an older submissions page (`CIK##########-submissions-NNN.json`): the same
+/// columnar arrays as `filings.recent`, at the top level.
+pub fn parse_submissions_page(
+    body: &[u8],
+    cik: &SecCik,
+    as_of: Timestamp,
+    archives: &str,
+) -> Result<Vec<SecFilingRecord>, ProviderError> {
+    let cols: Columns<'_> = sonic_rs::from_slice(body)
+        .map_err(|e| ProviderError::parse(PROVIDER, format!("submissions page json: {e}")))?;
+    rows(&cols, cik, as_of, archives)
+}
+
+#[derive(Deserialize)]
+struct IndexItem<'a> {
+    #[serde(borrow)]
+    name: Cow<'a, str>,
+}
+
+#[derive(Deserialize)]
+struct IndexDirectory<'a> {
+    #[serde(default, borrow)]
+    item: Vec<IndexItem<'a>>,
+}
+
+#[derive(Deserialize)]
+struct FilingIndex<'a> {
+    #[serde(borrow)]
+    directory: IndexDirectory<'a>,
+}
+
+/// Whether a filing-folder document name designates Exhibit 99.1.
+///
+/// Filers name exhibits freely (`ex99-1.htm`, `a8-kex991q4fy24.htm`, `dex991.htm`,
+/// `exhibit99_1.htm`, `ex9901.htm`); the name is squashed to lower-case alphanumerics
+/// and must contain `ex991` / `exhibit991` / `ex9901` not followed by another digit
+/// (which would be Exhibit 99.10+).
+#[must_use]
+pub fn is_exhibit_99_1(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    let Some((stem, ext)) = lower.rsplit_once('.') else {
+        return false;
+    };
+    if !matches!(ext, "htm" | "html" | "txt" | "pdf") || !is_safe_document(name) {
+        return false;
+    }
+    let squashed: Vec<u8> = stem.bytes().filter(u8::is_ascii_alphanumeric).collect();
+    for pat in [&b"exhibit9901"[..], b"exhibit991", b"ex9901", b"ex991"] {
+        let mut from = 0;
+        while let Some(pos) = squashed[from..].windows(pat.len()).position(|w| w == pat) {
+            let at = from + pos;
+            let end = at + pat.len();
+            let next_is_digit = squashed.get(end).is_some_and(u8::is_ascii_digit);
+            // `index991...` is not an exhibit marker.
+            let in_index = at >= 2 && &squashed[at - 2..at] == b"nd";
+            if !next_is_digit && !in_index {
+                return true;
+            }
+            from = at + 1;
+        }
+    }
+    false
+}
+
+/// Locates Exhibit 99.1 in a filing's `index.json` directory listing.
+pub fn parse_filing_index(
+    body: &[u8],
+    filing: &SecFilingRecord,
+) -> Result<Option<EarningsReleaseExhibit>, ProviderError> {
+    let index: FilingIndex<'_> = sonic_rs::from_slice(body)
+        .map_err(|e| ProviderError::parse(PROVIDER, format!("filing index json: {e}")))?;
+    let found = index
+        .directory
+        .item
+        .iter()
+        .map(|i| i.name.trim())
+        .find(|name| is_exhibit_99_1(name));
+    Ok(found.map(|document| EarningsReleaseExhibit {
+        cik: filing.cik.clone(),
+        accession_number: filing.accession_number.clone(),
+        form: filing.form.clone(),
+        known_at: filing.known_at,
+        observation_date: filing.observation_date,
+        document: document.to_owned(),
+        url: format!("{}/{document}", filing.folder_url),
+        sha256: None,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+
+    #[test]
+    fn exhibit_99_1_naming_variants() {
+        for yes in [
+            "ex99-1.htm",
+            "a8-kex991q4fy24.htm",
+            "dex991.htm",
+            "Exhibit99_1.htm",
+            "ex9901.htm",
+            "EX-99.1.pdf",
+            "aapl-20241031xex991.htm",
+        ] {
+            assert!(is_exhibit_99_1(yes), "{yes}");
+        }
+        for no in [
+            "ex99-10.htm",
+            "ex9911.htm",
+            "ex99-2.htm",
+            "ex991.jpg",
+            "form8-k.htm",
+            "index991.htm",
+            "../ex991.htm",
+            "ex991",
+        ] {
+            assert!(!is_exhibit_99_1(no), "{no}");
+        }
+    }
+
+    #[test]
+    fn folder_url_uses_unpadded_cik_and_compact_accession() {
+        let cik = SecCik::parse("320193").unwrap();
+        assert_eq!(
+            folder_url(
+                "https://www.sec.gov/Archives/edgar/data/",
+                &cik,
+                "0000320193-24-000120"
+            )
+            .unwrap(),
+            "https://www.sec.gov/Archives/edgar/data/320193/000032019324000120"
+        );
+        assert!(folder_url("x", &cik, "0000320193-24-00012").is_err());
+        assert!(folder_url("x", &cik, "0000320193/24/000120").is_err());
+    }
+
+    #[test]
+    fn sha256_hex_matches_known_digest() {
+        assert_eq!(
+            hex(&sha256(b"")),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+    }
+}

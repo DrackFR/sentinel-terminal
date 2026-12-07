@@ -1,0 +1,42 @@
+{
+  "cik": 1234567,
+  "entityName": "Synthetic Filer Corp",
+  "facts": {
+    "dei": {
+      "EntityCommonStockSharesOutstanding": {
+        "label": "Entity Common Stock, Shares Outstanding",
+        "description": "Synthetic.",
+        "units": {
+          "shares": [
+            {"end": "2024-10-18", "val": 15000000, "accn": "0001234567-24-000120", "fy": 2024, "fp": "FY", "form": "10-K", "filed": "2024-11-01", "frame": "CY2024Q3I"}
+          ]
+        }
+      }
+    },
+    "us-gaap": {
+      "Revenues": {
+        "label": "Revenues",
+        "description": "Synthetic revenue concept with a restatement.",
+        "units": {
+          "USD": [
+            {"start": "2022-10-01", "end": "2023-09-30", "val": 100000000, "accn": "0001234567-23-000100", "fy": 2023, "fp": "FY", "form": "10-K", "filed": "2023-11-03"},
+            {"start": "2022-10-01", "end": "2023-09-30", "val": 95000000, "accn": "0001234567-24-000120", "fy": 2024, "fp": "FY", "form": "10-K", "filed": "2024-11-01", "frame": "CY2023"},
+            {"start": "2023-10-01", "end": "2024-06-29", "val": 88000000, "accn": "0001234567-24-000090", "fy": 2024, "fp": "Q3", "form": "10-Q", "filed": "2024-08-01"},
+            {"start": "2024-03-31", "end": "2024-06-29", "val": 30000000, "accn": "0001234567-24-000090", "fy": 2024, "fp": "Q3", "form": "10-Q", "filed": "2024-08-01", "frame": "CY2024Q2"},
+            {"start": "2023-10-01", "end": "2024-09-28", "val": 120000000, "accn": "0001234567-24-000120", "fy": 2024, "fp": "FY", "form": "10-K", "filed": "2024-11-01", "frame": "CY2024"},
+            {"start": "2024-09-29", "end": "2024-12-28", "val": 40000000, "accn": "0001234567-25-000020", "fy": 2025, "fp": "Q1", "form": "10-Q", "filed": "2025-02-05", "frame": "CY2024Q4"}
+          ]
+        }
+      },
+      "EarningsPerShareDiluted": {
+        "label": "Earnings Per Share, Diluted",
+        "description": "Synthetic.",
+        "units": {
+          "USD/shares": [
+            {"start": "2023-10-01", "end": "2024-09-28", "val": 1.25, "accn": "0001234567-24-000120", "fy": 2024, "fp": "FY", "form": "10-K", "filed": "2024-11-01"}
+          ]
+        }
+      }
+    }
+  }
+}

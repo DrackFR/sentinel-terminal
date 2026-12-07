@@ -1,0 +1,14 @@
+{
+  "directory": {
+    "item": [
+      {"last-modified": "2024-10-31 16:30:44", "name": "0001234567-24-000110-index-headers.html", "type": "text.gif", "size": ""},
+      {"last-modified": "2024-10-31 16:30:44", "name": "0001234567-24-000110-index.html", "type": "text.gif", "size": ""},
+      {"last-modified": "2024-10-31 16:30:44", "name": "syn-20241031.htm", "type": "text.gif", "size": "31000"},
+      {"last-modified": "2024-10-31 16:30:44", "name": "syn-20241031xex9910.htm", "type": "text.gif", "size": "9000"},
+      {"last-modified": "2024-10-31 16:30:44", "name": "syn-20241031xex991.htm", "type": "text.gif", "size": "52000"},
+      {"last-modified": "2024-10-31 16:30:44", "name": "syn-20241031_g1.jpg", "type": "image2.gif", "size": "4000"}
+    ],
+    "name": "/Archives/edgar/data/1234567/000123456724000110",
+    "parent-dir": "/Archives/edgar/data/1234567"
+  }
+}
