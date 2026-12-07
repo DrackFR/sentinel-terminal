@@ -45,7 +45,8 @@ export function classifyFreshness(ageMs: number, delayed = false): FreshnessCode
 
 export const EPOCH_UTC = new Date(0).toISOString();
 const PLAUSIBLE_AFTER_MS = Date.UTC(2000, 0, 1);
-const FUTURE_SKEW_MS = 5 * 60_000;
+/** Clock-skew tolerance: anything further in the future is invalid (never fresh). */
+export const FUTURE_SKEW_MS = 5_000;
 
 /** Placeholder freshness for data that has not arrived yet: never `A`. */
 export function pendingFreshness(): FreshnessMeta {
@@ -71,6 +72,24 @@ export function normalizeFreshness(meta: FreshnessMeta, nowMs: number = Date.now
     return code === meta.code ? meta : { ...meta, code };
   }
   return meta;
+}
+
+/**
+ * Milliseconds until `meta` crosses its next age threshold (A -> L at 1 min,
+ * L -> S past 20 min), or undefined when no time-based transition applies.
+ */
+export function msUntilNextThreshold(meta: FreshnessMeta, nowMs: number = Date.now()): number | undefined {
+  if (!isPlausibleTimestamp(meta.updatedAtUtc, nowMs)) {
+    return undefined;
+  }
+  const age = Math.max(0, nowMs - Date.parse(meta.updatedAtUtc));
+  if (meta.code === "A") {
+    return Math.max(1, LIVE_MAX_AGE_MS - age);
+  }
+  if (meta.code === "L") {
+    return Math.max(1, RECENT_MAX_AGE_MS - age + 1);
+  }
+  return undefined;
 }
 
 export function createFreshnessBadge(meta: FreshnessMeta): HTMLElement {

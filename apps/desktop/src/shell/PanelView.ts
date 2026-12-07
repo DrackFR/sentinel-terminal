@@ -3,7 +3,7 @@
 // Wave-2 placeholder renderer.
 import type { Registry } from "../registry/bootstrap";
 import type { WidgetMountContext } from "../registry/contracts";
-import { createFreshnessBadge, type FreshnessMeta, updateFreshnessBadge } from "./FreshnessBadge";
+import { createFreshnessBadge, type FreshnessMeta, msUntilNextThreshold, updateFreshnessBadge } from "./FreshnessBadge";
 import type { LayoutManager, PanelState, TickerGroup } from "./layout";
 import { TICKER_GROUPS } from "./layout";
 
@@ -26,6 +26,9 @@ export class PanelView {
   private lastFreshness = "";
   private lastGroup: TickerGroup | undefined;
   private lastHeader = "";
+  /** Bumped on remount and dispose; callbacks from older mounts are ignored. */
+  private generation = 0;
+  private freshnessTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
     private readonly panelId: string,
@@ -107,6 +110,9 @@ export class PanelView {
     if (fKey !== this.lastFreshness) {
       this.lastFreshness = fKey;
       updateFreshnessBadge(this.badge, state.freshness);
+      this.armFreshnessTimer();
+    } else if (this.freshnessTimer === undefined) {
+      this.armFreshnessTimer();
     }
     const key = `${state.commandCode}|${state.invokedCode}|${state.figi ?? ""}|${state.symbol ?? ""}|${state.modifier ?? ""}|${state.group}`;
     if (key !== this.mountKey) {
@@ -115,24 +121,55 @@ export class PanelView {
     }
   }
 
+  /** One timer for the next age threshold; re-armed after each transition. */
+  private armFreshnessTimer(): void {
+    this.clearFreshnessTimer();
+    const meta = this.layout.getPanel(this.panelId)?.freshness;
+    const delay = meta === undefined ? undefined : msUntilNextThreshold(meta);
+    if (delay === undefined) {
+      return;
+    }
+    this.freshnessTimer = setTimeout(() => {
+      this.freshnessTimer = undefined;
+      const cur = this.layout.getPanel(this.panelId);
+      if (cur !== undefined) {
+        this.layout.setFreshness(this.panelId, cur.freshness); // re-normalizes against the clock
+      }
+    }, Math.min(delay, 2_000_000_000));
+  }
+
+  private clearFreshnessTimer(): void {
+    if (this.freshnessTimer !== undefined) {
+      clearTimeout(this.freshnessTimer);
+      this.freshnessTimer = undefined;
+    }
+  }
+
   private remount(state: PanelState): void {
     this.mounted?.unmount();
     this.mounted = undefined;
     this.body.replaceChildren();
+    this.generation += 1;
+    const gen = this.generation;
+    const live = (): boolean => gen === this.generation;
     const ctx: WidgetMountContext = {
       panelId: state.id,
       commandCode: state.commandCode,
       invokedCode: state.invokedCode,
       tickerGroup: state.group,
       dataHub: this.registry.dataHub,
-      onFreshnessChange: (meta: FreshnessMeta) => this.layout.setFreshness(state.id, meta),
-      onNavigateSymbol: (figi, symbolDisplay) => this.layout.setSymbol(state.id, figi, symbolDisplay),
+      onFreshnessChange: (meta: FreshnessMeta) => {
+        if (live()) this.layout.setFreshness(state.id, meta);
+      },
+      onNavigateSymbol: (figi, symbolDisplay) => {
+        if (live()) this.layout.setSymbol(state.id, figi, symbolDisplay);
+      },
     };
     if (state.figi !== undefined) ctx.canonicalFigi = state.figi;
     if (state.symbol !== undefined) ctx.symbolDisplay = state.symbol;
     if (state.modifier !== undefined) ctx.modifier = state.modifier;
     const widget = this.registry.findWidget(state.invokedCode, state.commandCode);
-    this.mounted = widget !== undefined ? widget.mount(this.body, ctx) : mountPlaceholder(this.body, state, ctx);
+    this.mounted = widget !== undefined ? widget.mount(this.body, ctx) : mountPlaceholder(this.body, state, ctx, this.registry.usingMockDataHub);
   }
 
   setVisible(visible: boolean): void {
@@ -140,13 +177,15 @@ export class PanelView {
   }
 
   dispose(): void {
+    this.generation += 1; // late callbacks from the old mount become no-ops
+    this.clearFreshnessTimer();
     this.mounted?.unmount();
     this.mounted = undefined;
     this.element.remove();
   }
 }
 
-function mountPlaceholder(container: HTMLElement, state: PanelState, ctx: WidgetMountContext): Mounted {
+function mountPlaceholder(container: HTMLElement, state: PanelState, ctx: WidgetMountContext, simulate: boolean): Mounted {
   const dl = document.createElement("dl");
   dl.className = "placeholder mono";
   const rows: [string, string][] = [
@@ -173,9 +212,16 @@ function mountPlaceholder(container: HTMLElement, state: PanelState, ctx: Widget
 
   let unsub: (() => Promise<void>) | undefined;
   let disposed = false;
-  {
-    // Authoritative freshness arrives with the first batch; until then the badge stays STALE.
-    const topic = state.figi !== undefined ? `market:quote:${state.figi}` : `macro:pit:${state.commandCode.replace(/[^A-Za-z0-9_]/g, "_")}`;
+  // S4/D2: only a resolved canonical identity (FIGI) may subscribe through a live DataHub.
+  // Identity-less panels (MOST, NASK, ...) subscribe only on the mock path, where the
+  // simulated topic exists purely to exercise freshness; otherwise they stay pending/STALE.
+  const topic =
+    state.figi !== undefined
+      ? `market:quote:${state.figi}`
+      : simulate
+        ? `macro:pit:${state.commandCode.replace(/[^A-Za-z0-9_]/g, "_")}`
+        : undefined;
+  if (topic !== undefined) {
     void ctx.dataHub
       .subscribeTopic(topic, (_buf, meta) => ctx.onFreshnessChange(meta))
       .then((u) => {

@@ -1,5 +1,6 @@
 // Universal Command Bar overlay (DOM). Keyboard routing is owned by the shell:
 // while open, Shell forwards keydown events to `handleKey`.
+import { asciiUpper, resolveCommand } from "./catalog";
 import { getLogger } from "../telemetry/logger";
 import { type ParsedCommand, parseCommandInput } from "./parser";
 import { analyzeInput, suggest, type Suggestion } from "./search";
@@ -149,18 +150,28 @@ export class CommandBar {
       return `${s.symbol.symbol} `;
     }
     const ctx = analyzeInput(text);
+    // A2: when the user typed exactly an alias of the accepted command, keep that alias
+    // (GIP5 stays GIP5) so `invokedCode` survives completion.
+    const typed = ctx.commandQuery;
+    const word = typed !== "" && resolveCommand(typed) === s.command ? asciiUpper(typed) : s.command.code;
     if (ctx.firstToken) {
-      return `${s.command.code} `;
+      return `${word} `;
     }
     if (ctx.commandQuery === "") {
       const base = text.trimEnd();
-      return `${base} ${s.command.code}`;
+      return `${base} ${word}`;
     }
     const last = /\S+$/.exec(text)?.[0] ?? "";
-    return `${text.slice(0, text.length - last.length)}${s.command.code}`;
+    return `${text.slice(0, text.length - last.length)}${word}`;
   }
 
   private autocomplete(): void {
+    // Same precedence as the parser: once the parser already resolves a command and the
+    // user moved on (trailing space), the command is committed; never append another.
+    // (`BTC PERP ` is the PERP alias of HYPE, not class PERP awaiting a command.)
+    if (/[ \t\n\f\r]$/.test(this.input.value) && parseCommandInput(this.input.value).ok) {
+      return;
+    }
     const s = this.suggestions[this.selected];
     if (s === undefined) {
       return;

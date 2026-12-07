@@ -122,6 +122,10 @@ export function analyzeInput(input: string): SearchContext {
     return { commandQuery: (tokens[0] as string).toLowerCase(), firstToken: true, segment: "command" };
   }
   const first = tokens[0] as string;
+  if (tokens.length === 1 && resolveCommand(first)?.scope === "security") {
+    // `GIP5 ` alone: the parser reports "requires a symbol"; the command is committed, so never invent a symbol.
+    return { commandQuery: "", firstToken: false, segment: "modifier" };
+  }
   // A bare global/either command followed by more text is in its modifier segment.
   const firstCmd = resolveCommand(first);
   if (firstCmd !== undefined && firstCmd.scope !== "security") {

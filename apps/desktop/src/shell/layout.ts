@@ -1,7 +1,7 @@
 // Tiling layout model: grid-based panels, 16:9 / 32:9 presets, undo stack and
 // ticker-group sync. Pure state (no DOM) so it is trivially testable and cheap
 // to reflow.
-import { type FreshnessMeta, normalizeFreshness } from "./FreshnessBadge";
+import { type FreshnessMeta, normalizeFreshness, pendingFreshness } from "./FreshnessBadge";
 
 export type TickerGroup = "A" | "B" | "C" | "None";
 export const TICKER_GROUPS: readonly TickerGroup[] = ["A", "B", "C", "None"];
@@ -464,14 +464,22 @@ export class LayoutManager {
   }
 
   // --- ticker groups ------------------------------------------------------
+  /** D5: a changed data identity (symbol/FIGI) drops the old badge back to pending/STALE. */
+  private static applyIdentity(panel: PanelState, symbol: string, figi: string): void {
+    if (panel.symbol !== symbol || panel.figi !== figi) {
+      panel.symbol = symbol;
+      panel.figi = figi;
+      panel.freshness = pendingFreshness();
+    }
+  }
+
   private propagate(group: TickerGroup, symbol: string, figi: string): void {
     if (group === "None") {
       return;
     }
     for (const p of [...this.panelList, ...this.parked]) {
       if (p.group === group) {
-        p.symbol = symbol;
-        p.figi = figi;
+        LayoutManager.applyIdentity(p, symbol, figi);
       }
     }
   }
@@ -487,8 +495,7 @@ export class LayoutManager {
     if (group !== "None") {
       const shared = this.groupSymbols.get(group);
       if (shared !== undefined) {
-        panel.symbol = shared.symbol;
-        panel.figi = shared.figi;
+        LayoutManager.applyIdentity(panel, shared.symbol, shared.figi);
       } else if (panel.symbol !== undefined && panel.figi !== undefined) {
         // Seeding the group: existing (blank) members adopt the first symbol and FIGI.
         this.groupSymbols.set(group, { symbol: panel.symbol, figi: panel.figi });
@@ -506,8 +513,7 @@ export class LayoutManager {
       return false;
     }
     this.pushUndo();
-    panel.symbol = symbol;
-    panel.figi = figi;
+    LayoutManager.applyIdentity(panel, symbol, figi);
     if (panel.group !== "None") {
       this.groupSymbols.set(panel.group, { symbol, figi });
       this.propagate(panel.group, symbol, figi);
