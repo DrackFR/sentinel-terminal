@@ -3,8 +3,10 @@
 //! Every canonical command is registered **exactly once** through the validated
 //! `#[sentinel_cmd]` attribute, which `tools/sentinel_progress.py` scans statically to
 //! derive the implementation status shown on the progress dashboard. Registrations
-//! start as `Planned`; promoting a command means changing its `status` here in the
-//! spec that implements it. Do not register a command anywhere else.
+//! start as `Planned`. Promoting a command means changing its `status` both here and
+//! in the matching `entry()` of [`crate::commands::CANONICAL_COMMANDS`] (which
+//! hard-codes `Planned`); the `registry_has_82_unique_codes_matching_the_catalog` test
+//! enforces that the two agree. Do not register a command anywhere else.
 //!
 //! The marker types expose `SENTINEL_CMD_CODE`, `SENTINEL_CMD_DOMAIN` and
 //! `SENTINEL_CMD_STATUS`, which [`REGISTERED`] collects so tests can prove the

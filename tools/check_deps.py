@@ -213,7 +213,10 @@ def self_test() -> int:
         "clean graph passes": (clean, False),
         "core -> storage inversion": ({**clean, "sentinel-core": ["sentinel-storage"]}, True),
         "core -> tauri": ({**clean, "sentinel-core": ["tauri"]}, True),
-        "core -> macro is the only allowed core edge": ({**clean, "sentinel-core": ["sentinel-cmd-macro"]}, False),
+        "core -> macro allowed but core -> storage still fails": (
+            {**clean, "sentinel-core": ["sentinel-cmd-macro", "sentinel-storage"]},
+            True,
+        ),
         "macro -> core inversion": ({**clean, "sentinel-cmd-macro": ["sentinel-core"]}, True),
         "macro -> reqwest": ({**clean, "sentinel-cmd-macro": ["reqwest"]}, True),
         "storage -> macro": ({**clean, "sentinel-storage": ["sentinel-core", "sentinel-cmd-macro"]}, True),

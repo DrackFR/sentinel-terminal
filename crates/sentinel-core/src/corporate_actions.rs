@@ -113,16 +113,36 @@ fn positive_finite(value: f64) -> bool {
     value.is_finite() && value > 0.0
 }
 
-/// Builds the ascending per-ex-date factor schedule from the visible events
-/// (`known_at <= as_of_date`) against the raw closes. `raw` must be sorted ascending.
+/// Builds the ascending per-ex-date factor schedule from the visible events against
+/// the raw closes. `raw` must be sorted ascending.
+///
+/// An event is visible only if it was announced (`known_at <= as_of_date`) **and** has
+/// gone ex by `as_of_date` (`ex_date 00:00:00Z <= as_of_date`, UTC convention): an
+/// announced-but-not-yet-ex action must not adjust earlier bars (Rule D3).
 pub fn build_adjustment_schedule(
     raw: &[RawOhlcvBar],
     actions: &[CorporateActionEvent],
     as_of_date: Timestamp,
 ) -> Result<Vec<AdjustmentFactor>, CoreError> {
+    build_schedule(raw, actions, as_of_date, true)
+}
+
+/// `include_cash == false` skips `Dividend` / `Jcp` events entirely (split-only view),
+/// so malformed cash records cannot block it.
+fn build_schedule(
+    raw: &[RawOhlcvBar],
+    actions: &[CorporateActionEvent],
+    as_of_date: Timestamp,
+    include_cash: bool,
+) -> Result<Vec<AdjustmentFactor>, CoreError> {
+    let as_of_day = as_of_date.as_second().div_euclid(86_400);
     let mut visible: Vec<&CorporateActionEvent> = actions
         .iter()
-        .filter(|e| e.known_at <= as_of_date)
+        .filter(|e| {
+            e.known_at <= as_of_date
+                && epoch_day(e.ex_date) <= as_of_day
+                && (include_cash || !e.kind.is_cash())
+        })
         .collect();
     visible.sort_by_key(|e| e.ex_date);
 
@@ -210,7 +230,12 @@ struct Step {
 
 /// Computes an adjusted OHLCV view on demand.
 ///
-/// * Actions with `known_at > as_of_date` are ignored (no look-ahead).
+/// * Actions with `known_at > as_of_date`, or whose `ex_date` (00:00:00Z) is after
+///   `as_of_date`, are ignored (no look-ahead; announced-but-not-yet-ex actions never
+///   adjust earlier bars).
+/// * Bars after `as_of_date` are returned as-is (raw, unaffected); trimming them is the
+///   caller's job.
+/// * `SplitAdjusted` validates only share-ratio events; cash events are ignored there.
 /// * `Raw` returns the input bit-for-bit.
 /// * Bars on or after an ex-date are never touched by that event (no leakage).
 ///
@@ -235,7 +260,12 @@ pub fn compute_adjusted_ohlcv(
         ));
     }
 
-    let schedule = build_adjustment_schedule(raw, actions, as_of_date)?;
+    let schedule = build_schedule(
+        raw,
+        actions,
+        as_of_date,
+        mode == PriceAdjustmentMode::TotalReturn,
+    )?;
     let mut steps: Vec<Step> = schedule
         .iter()
         .map(|f| Step {
@@ -389,7 +419,7 @@ mod tests {
                 None,
                 at(2024, 1, 1),
             ),
-            // Dividend ex Jan 7: previous raw close (Jan 5) = 100 -> factor 0.98.
+            // Dividend ex Jan 7: previous raw close (Jan 6) = 100 -> factor 0.98.
             event(
                 CorporateActionKind::Dividend,
                 day(2024, 1, 7),
@@ -500,6 +530,137 @@ mod tests {
             let after = compute_adjusted_ohlcv(&raw, &actions, mode, at(2024, 3, 1)).unwrap();
             assert_ne!(after, raw, "{mode:?}: known_at == as_of is visible");
         }
+    }
+
+    #[test]
+    fn announced_but_not_yet_ex_actions_do_not_leak() {
+        // Reviewer probe: bars Jan 2-4 at 100, as_of Jan 4 23:00Z, known_at Jan 1.
+        let raw: Vec<RawOhlcvBar> = (2..=4)
+            .map(|d| bar(day(2024, 1, d), 100.0, 1_000.0))
+            .collect();
+        let as_of =
+            Timestamp::from_second(epoch_day(day(2024, 1, 4)) * 86_400 + 23 * 3_600).expect("ts");
+        let dividend = event(
+            CorporateActionKind::Dividend,
+            day(2024, 1, 7),
+            1.0,
+            1.0,
+            Some(2.0),
+            at(2024, 1, 1),
+        );
+        let split = event(
+            CorporateActionKind::Split,
+            day(2024, 1, 7),
+            2.0,
+            1.0,
+            None,
+            at(2024, 1, 1),
+        );
+        for mode in [
+            PriceAdjustmentMode::SplitAdjusted,
+            PriceAdjustmentMode::TotalReturn,
+        ] {
+            for action in [&dividend, &split] {
+                let out = compute_adjusted_ohlcv(&raw, std::slice::from_ref(action), mode, as_of)
+                    .unwrap();
+                assert_eq!(
+                    out, raw,
+                    "{mode:?} {:?} announced but not yet ex must equal raw",
+                    action.kind
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn as_of_boundary_at_ex_date_midnight_is_inclusive() {
+        let raw: Vec<RawOhlcvBar> = (2..=8)
+            .map(|d| bar(day(2024, 1, d), 100.0, 1_000.0))
+            .collect();
+        let split = event(
+            CorporateActionKind::Split,
+            day(2024, 1, 5),
+            2.0,
+            1.0,
+            None,
+            at(2024, 1, 1),
+        );
+        let ex_midnight = at(2024, 1, 5);
+        let one_second_earlier = Timestamp::from_second(ex_midnight.as_second() - 1).expect("ts");
+        let applied = compute_adjusted_ohlcv(
+            &raw,
+            std::slice::from_ref(&split),
+            PriceAdjustmentMode::SplitAdjusted,
+            ex_midnight,
+        )
+        .unwrap();
+        assert_eq!(
+            applied[0].close, 50.0,
+            "as_of == ex_date 00:00:00Z applies the event"
+        );
+        let before = compute_adjusted_ohlcv(
+            &raw,
+            std::slice::from_ref(&split),
+            PriceAdjustmentMode::SplitAdjusted,
+            one_second_earlier,
+        )
+        .unwrap();
+        assert_eq!(
+            before, raw,
+            "as_of one second before ex_date must not apply it"
+        );
+    }
+
+    #[test]
+    fn split_adjusted_ignores_malformed_cash_events() {
+        let raw = bars();
+        let bad_cash = event(
+            CorporateActionKind::Dividend,
+            day(2024, 1, 5),
+            1.0,
+            1.0,
+            None,
+            at(2024, 1, 1),
+        );
+        let split = event(
+            CorporateActionKind::Split,
+            day(2024, 1, 6),
+            2.0,
+            1.0,
+            None,
+            at(2024, 1, 1),
+        );
+        let actions = [bad_cash, split];
+        let as_of = at(2024, 6, 1);
+        let out = compute_adjusted_ohlcv(&raw, &actions, PriceAdjustmentMode::SplitAdjusted, as_of)
+            .unwrap();
+        assert_eq!(out[0].close, 50.0);
+        assert!(
+            compute_adjusted_ohlcv(&raw, &actions, PriceAdjustmentMode::TotalReturn, as_of)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn bars_after_as_of_are_returned_unaffected() {
+        let raw = bars(); // Jan 2..8
+        let split = event(
+            CorporateActionKind::Split,
+            day(2024, 1, 4),
+            2.0,
+            1.0,
+            None,
+            at(2024, 1, 1),
+        );
+        let out = compute_adjusted_ohlcv(
+            &raw,
+            &[split],
+            PriceAdjustmentMode::SplitAdjusted,
+            at(2024, 1, 5),
+        )
+        .unwrap();
+        assert_eq!(out.len(), raw.len());
+        assert_eq!(&out[2..], &raw[2..]);
     }
 
     #[test]

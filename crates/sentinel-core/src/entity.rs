@@ -139,6 +139,9 @@ impl Lei {
         if value.len() != 20 || !is_upper_alnum(value) {
             return Err(err("must be 20 upper-case alphanumeric characters"));
         }
+        if !value.as_bytes()[18..].iter().all(u8::is_ascii_digit) {
+            return Err(err("check digits (positions 19-20) must be numeric"));
+        }
         let mut rem: u32 = 0;
         for b in value.bytes() {
             let v = base36(b).ok_or_else(|| err("invalid character"))?;
@@ -247,6 +250,9 @@ impl Sedol {
         {
             return Err(err("must be 7 upper-case alphanumerics without vowels"));
         }
+        if !bytes[6].is_ascii_digit() {
+            return Err(err("check character must be a digit"));
+        }
         let mut sum = 0;
         for (&b, w) in bytes.iter().zip(WEIGHTS) {
             sum += base36(b).ok_or_else(|| err("invalid character"))? * w;
@@ -259,40 +265,61 @@ impl Sedol {
 }
 
 string_id! {
-    /// Validated 14-digit Brazilian CNPJ (stored as 14 digits, no punctuation).
+    /// Validated 14-character Brazilian CNPJ, numeric or alphanumeric (no punctuation).
     Cnpj
 }
 
 impl Cnpj {
-    /// Accepts 14 digits optionally formatted as `NN.NNN.NNN/NNNN-NN`; verifies both
-    /// check digits and rejects repeated-digit sequences.
+    /// Accepts legacy numeric and alphanumeric CNPJ (IN RFB 2.229/2024): 12 characters
+    /// in `[0-9A-Z]` followed by 2 numeric check digits. Input is either 14 raw
+    /// characters (case-insensitive) or the exact canonical mask `XX.XXX.XXX/XXXX-XX`.
+    /// Check digits use mod 11 with the legacy weight sequences over each character's
+    /// value `ASCII - 48` (digits map to 0-9, so legacy CNPJs stay valid). Stored as 14
+    /// upper-case characters without punctuation.
     pub fn parse(value: &str) -> Result<Self, CoreError> {
         let err = |reason: &str| CoreError::identifier("Cnpj", reason);
-        let mut digits = [0u32; 14];
-        let mut n = 0;
-        for c in value.chars() {
-            match c {
-                '0'..='9' => {
-                    let slot = digits
-                        .get_mut(n)
-                        .ok_or_else(|| err("must have exactly 14 digits"))?;
-                    *slot = c.to_digit(10).ok_or_else(|| err("invalid digit"))?;
+        let input = value.as_bytes();
+        let mut raw = [0u8; 14];
+        match input.len() {
+            14 => raw.copy_from_slice(input),
+            18 => {
+                const SEPARATORS: [(usize, u8); 4] = [(2, b'.'), (6, b'.'), (10, b'/'), (15, b'-')];
+                if SEPARATORS.iter().any(|&(i, sep)| input[i] != sep) {
+                    return Err(err("mask must be exactly XX.XXX.XXX/XXXX-XX"));
+                }
+                let mut n = 0;
+                for (i, &b) in input.iter().enumerate() {
+                    if SEPARATORS.iter().any(|&(si, _)| si == i) {
+                        continue;
+                    }
+                    raw[n] = b;
                     n += 1;
                 }
-                '.' | '/' | '-' => {}
-                _ => return Err(err("only digits and '.', '/', '-' are allowed")),
             }
+            _ => return Err(err("must be 14 characters or the XX.XXX.XXX/XXXX-XX mask")),
         }
-        if n != 14 {
-            return Err(err("must have exactly 14 digits"));
+        raw.make_ascii_uppercase();
+        let (body, check_digits) = raw.split_at(12);
+        if !body
+            .iter()
+            .all(|b| b.is_ascii_digit() || b.is_ascii_uppercase())
+        {
+            return Err(err("first 12 characters must be 0-9 or A-Z"));
         }
-        if digits.iter().all(|d| *d == digits[0]) {
-            return Err(err("repeated-digit sequences are invalid"));
+        if !check_digits.iter().all(u8::is_ascii_digit) {
+            return Err(err("check digits must be numeric"));
+        }
+        if raw.iter().all(|b| *b == raw[0]) {
+            return Err(err("repeated-character sequences are invalid"));
         }
         const W1: [u32; 12] = [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
         const W2: [u32; 13] = [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
-        let check = |weights: &[u32], digs: &[u32]| {
-            let sum: u32 = weights.iter().zip(digs).map(|(w, d)| w * d).sum();
+        let check = |weights: &[u32], chars: &[u8]| {
+            let sum: u32 = weights
+                .iter()
+                .zip(chars)
+                .map(|(w, c)| w * u32::from(c - b'0'))
+                .sum();
             let rem = sum % 11;
             if rem < 2 {
                 0
@@ -300,14 +327,12 @@ impl Cnpj {
                 11 - rem
             }
         };
-        if check(&W1, &digits[..12]) != digits[12] || check(&W2, &digits[..13]) != digits[13] {
+        let d1 = u32::from(raw[12] - b'0');
+        let d2 = u32::from(raw[13] - b'0');
+        if check(&W1, &raw[..12]) != d1 || check(&W2, &raw[..13]) != d2 {
             return Err(err("check digits mismatch"));
         }
-        let canonical: String = digits
-            .iter()
-            .filter_map(|d| char::from_digit(*d, 10))
-            .collect();
-        Ok(Self(canonical))
+        Ok(Self(String::from_utf8_lossy(&raw).into_owned()))
     }
 }
 
@@ -604,6 +629,8 @@ mod tests {
         let valid = "5493001KJTIIGC8Y1R12";
         assert_eq!(Lei::parse(valid).unwrap().as_str(), valid);
         assert!("HWUPKR0MPOU8FGXBT394".parse::<Lei>().is_ok());
+        // Reviewer probe: valid mod-97 but letters in the check positions 19-20.
+        assert!(Lei::parse("HWUPKR0MPOU8FGXBT3F5").is_err());
         // corrupted check digits / body / length / case
         for bad in [
             "5493001KJTIIGC8Y1R13",
@@ -628,6 +655,39 @@ mod tests {
             Cnpj::parse("11222333000181").unwrap().as_str(),
             "11222333000181"
         );
+        // Alphanumeric CNPJ (IN RFB 2.229/2024), official RFB example 12.ABC.345/01DE-35.
+        // Check digits derived with the A3 algorithm: char value = ASCII - 48, mod 11,
+        // weights [5,4,3,2,9,8,7,6,5,4,3,2] -> DV1 = 3, then
+        // [6,5,4,3,2,9,8,7,6,5,4,3,2] over the 12 chars + DV1 -> DV2 = 5, i.e. "35".
+        assert_eq!(
+            Cnpj::parse("12.ABC.345/01DE-35").unwrap().as_str(),
+            "12ABC34501DE35"
+        );
+        assert_eq!(
+            Cnpj::parse("12ABC34501DE35").unwrap().as_str(),
+            "12ABC34501DE35"
+        );
+        assert_eq!(
+            Cnpj::parse("12abc34501de35").unwrap().as_str(),
+            "12ABC34501DE35"
+        );
+        for bad in [
+            "12ABC34501DE36", // wrong DV2
+            "12ABC34501DE45", // wrong DV1
+            "12ABC34501DF35", // corrupted body
+            "12ABC34501DEAB", // non-numeric check digits
+            "12ABC34501DE3",  // too short
+            "12ABC34501DE355",
+            "12ABC34501D-35",     // illegal char in body
+            "12.ABC.345/01DE35",  // incomplete mask
+            "12-ABC.345/01DE-35", // wrong separator
+            "12.ABC.345.01DE-35",
+            "..33000167000101//", // reviewer probe: stray separators
+            "11.222.333/0001-8 1",
+            "AAAAAAAAAAAAAA",
+        ] {
+            assert!(Cnpj::parse(bad).is_err(), "{bad} must be rejected");
+        }
         assert!(Cnpj::parse("11222333000182").is_err());
         assert!(Cnpj::parse("11.222.333/0001-80").is_err());
         assert!(Cnpj::parse("00000000000000").is_err());
@@ -646,6 +706,10 @@ mod tests {
         assert!(Sedol::parse("0263494").is_ok());
         assert!(Sedol::parse("0263495").is_err());
         assert!(Sedol::parse("A263494").is_err());
+        assert!(
+            Sedol::parse("000000K").is_err(),
+            "check character must be a digit"
+        );
     }
 
     #[test]

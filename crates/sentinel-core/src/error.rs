@@ -19,6 +19,9 @@ pub enum CoreError {
     /// Corporate-action / OHLCV adjustment input was inconsistent.
     #[error("invalid adjustment input: {0}")]
     InvalidAdjustment(String),
+    /// A DataHub `TopicPolicy` violated an invariant.
+    #[error("invalid topic policy: {0}")]
+    InvalidTopicPolicy(String),
     /// A `provider.toml` manifest was malformed or violated an invariant.
     #[error("invalid provider manifest: {0}")]
     InvalidManifest(String),

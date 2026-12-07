@@ -246,8 +246,8 @@ impl TopicPolicy {
     /// Rejects zero-capacity rings.
     pub fn validate(&self) -> Result<(), CoreError> {
         if self.ring_capacity == 0 {
-            return Err(CoreError::Provider(
-                "TopicPolicy.ring_capacity must be positive".into(),
+            return Err(CoreError::InvalidTopicPolicy(
+                "ring_capacity must be positive".into(),
             ));
         }
         Ok(())
@@ -381,6 +381,7 @@ pub fn macro_pit_arrow_schema() -> Schema {
         Field::new("value", DataType::Float64, false),
         Field::new("is_preliminary", DataType::Boolean, false),
         Field::new("source_provider", DataType::Utf8, false),
+        Field::new("snapshot_sha256", DataType::FixedSizeBinary(32), true),
     ])
 }
 
@@ -606,7 +607,25 @@ mod tests {
 
     #[test]
     fn other_schemas_are_well_formed() {
-        assert_eq!(macro_pit_arrow_schema().fields().len(), 8);
+        let macro_schema = macro_pit_arrow_schema();
+        let utc = DataType::Timestamp(TimeUnit::Nanosecond, Some("UTC".into()));
+        let expected: Vec<(&str, DataType, bool)> = vec![
+            ("series_id", DataType::Utf8, false),
+            ("observation_date", DataType::Date32, false),
+            ("known_at", utc.clone(), false),
+            ("realtime_end", utc, true),
+            ("vintage_id", DataType::Utf8, false),
+            ("value", DataType::Float64, false),
+            ("is_preliminary", DataType::Boolean, false),
+            ("source_provider", DataType::Utf8, false),
+            ("snapshot_sha256", DataType::FixedSizeBinary(32), true),
+        ];
+        assert_eq!(macro_schema.fields().len(), 9);
+        for (field, (name, ty, nullable)) in macro_schema.fields().iter().zip(expected) {
+            assert_eq!(field.name(), name);
+            assert_eq!(field.data_type(), &ty, "{name}");
+            assert_eq!(field.is_nullable(), nullable, "{name}");
+        }
         assert_eq!(quote_snapshot_arrow_schema().fields().len(), 8);
         assert_eq!(orderbook_delta_arrow_schema().fields().len(), 6);
     }
