@@ -11,4 +11,4 @@ contract_tests = ["tests/fred_alfred_contract.rs"]
 kind = "fixed_window"
 requests = 120
 per_seconds = 60
-burst = 10
+burst = 1

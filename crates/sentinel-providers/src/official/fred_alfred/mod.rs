@@ -10,7 +10,7 @@
 //! |---|---|
 //! | `date` | `observation_date` |
 //! | `realtime_start` (midnight UTC) | `known_at` |
-//! | `realtime_end` (`9999-12-31` = still current) | `realtime_end` (`None` when open) |
+//! | `realtime_end` (inclusive; `9999-12-31` = still current) | `realtime_end`: the **next** UTC midnight (core treats it as exclusive); `None` when open |
 //! | `realtime_start` | `vintage_id = alfred-<SERIES>-<YYYYMMDD>` |
 //!
 //! `realtime_end` of the request is clamped to the request's `as_of_date`, so the
@@ -150,10 +150,14 @@ pub fn parse_observations(
             series_id: query.series_id.clone(),
             observation_date: ymd(obs.date)?,
             known_at,
+            // ALFRED's `realtime_end` is an inclusive date; core's is exclusive.
             realtime_end: if rt_end >= open_end {
                 None
             } else {
-                Some(date_to_timestamp(rt_end)?)
+                let next_day = rt_end
+                    .checked_add(jiff::Span::new().days(1))
+                    .map_err(|e| ProviderError::parse(PROVIDER, e.to_string()))?;
+                Some(date_to_timestamp(next_day)?)
             },
             vintage_id: VintageId::new(format!(
                 "alfred-{}-{:04}{:02}{:02}",

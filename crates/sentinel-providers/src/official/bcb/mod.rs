@@ -6,17 +6,18 @@
 //! # Vendor quirk guard (preliminary months)
 //!
 //! SGS publishes the **current, unfinished calendar month** of monthly series with
-//! partial data. Every monthly observation whose month is `>=` the month of the
-//! request's `as_of_date` (UTC) is flagged `is_preliminary = true`; with
-//! [`BcbConfig::drop_preliminary`] they are filtered out instead.
+//! partial data. "Current" is evaluated in `America/Sao_Paulo` (jiff bundled tzdb) at
+//! the capture instant: every monthly observation whose month is `>=` that month is
+//! flagged `is_preliminary = true`; with [`BcbConfig::drop_preliminary`] they are
+//! filtered out instead.
 //!
-//! # Bitemporality
+//! # Bitemporality (Amendment A3, Rule D3)
 //!
-//! SGS exposes no publication timestamp, so `known_at` is the ingestion instant
-//! (`as_of_date`) and `vintage_id` is `bcb-sgs-<code>-<YYYYMMDD of ingestion>`; a
-//! re-fetch later therefore creates a new vintage rather than rewriting history.
-//! For Focus, `known_at` is the survey date and `observation_date` the reference
-//! period.
+//! SGS/Olinda expose no vintage API, so `known_at` is the **first-capture instant** from
+//! the injectable [`Clock`] (never the request's `as_of_date`), and
+//! `vintage_id = <series>-<capture ts>-<sha256(date|value)>` keeps same-day revisions
+//! distinct. Historical point-in-time queries before the first capture therefore return
+//! nothing for these sources (accepted consequence).
 
 use std::sync::Arc;
 
@@ -24,14 +25,15 @@ use jiff::civil::Date;
 use jiff::{Timestamp, ToSpan};
 use sentinel_core::{
     CoreError, DataHubTopic, DataProvider, EntityResolver, MacroObservation, ProviderId,
-    ProviderManifest, ProviderOutput, ProviderRequest, SeriesId, VintageId,
+    ProviderManifest, ProviderOutput, ProviderRequest, SeriesId,
 };
 use serde::Deserialize;
 
 use crate::error::ProviderError;
 use crate::http::{GatewayRequest, HttpGateway};
 use crate::manifest::{parse_manifest, BCB_TOML};
-use crate::official::common::{date_to_timestamp, provider_id, timestamp_date};
+use crate::official::clock::{capture_vintage, system_clock, Clock};
+use crate::official::common::{provider_id, timestamp_date};
 
 const PROVIDER: &str = "bcb";
 /// SGS REST root.
@@ -122,6 +124,8 @@ pub struct BcbPayload {
     pub body: Vec<u8>,
     /// Originating query.
     pub query: BcbQuery,
+    /// First-capture instant (injectable clock, taken when the body was received).
+    pub captured_at: Timestamp,
 }
 
 /// Connector options.
@@ -138,6 +142,7 @@ pub struct Bcb {
     id: ProviderId,
     gateway: Arc<HttpGateway>,
     config: BcbConfig,
+    clock: Arc<dyn Clock>,
     sgs_base: String,
     focus_url: String,
 }
@@ -179,9 +184,17 @@ impl Bcb {
             id: provider_id(PROVIDER)?,
             gateway,
             config,
+            clock: system_clock(),
             sgs_base: sgs_base.to_owned(),
             focus_url: focus_url.to_owned(),
         })
+    }
+
+    /// Replaces the clock used for first-capture stamping (tests use a fixed clock).
+    #[must_use]
+    pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
+        self.clock = clock;
+        self
     }
 
     fn sgs_date(s: &str) -> Result<Date, ProviderError> {
@@ -201,18 +214,17 @@ impl Bcb {
     /// Parses an SGS/Focus payload into canonical observations (pure, offline).
     pub fn parse_payload(&self, raw: &BcbPayload) -> Result<Vec<MacroObservation>, ProviderError> {
         let q = &raw.query;
-        let as_of_date = timestamp_date(q.as_of)?;
+        let captured = raw.captured_at;
+        let sp_today = captured
+            .in_tz("America/Sao_Paulo")
+            .map_err(|e| ProviderError::InvalidConfig(format!("tzdb: {e}")))?
+            .date();
         let mut out = Vec::new();
         match &q.series {
             BcbSeries::Sgs { code, frequency } => {
                 let rows: Vec<SgsRow> = sonic_rs::from_slice(&raw.body)
                     .map_err(|e| ProviderError::parse(PROVIDER, format!("SGS json: {e}")))?;
-                let vintage = VintageId::new(format!(
-                    "bcb-sgs-{code}-{:04}{:02}{:02}",
-                    as_of_date.year(),
-                    as_of_date.month(),
-                    as_of_date.day()
-                ))?;
+                let prefix = format!("bcb-sgs-{code}");
                 out.reserve(rows.len());
                 for row in rows {
                     let Some(valor) = row.valor.as_deref().filter(|v| !v.trim().is_empty()) else {
@@ -224,16 +236,20 @@ impl Bcb {
                     let observation_date = Self::sgs_date(&row.data)?;
                     let preliminary = *frequency == Frequency::Monthly
                         && (observation_date.year(), observation_date.month())
-                            >= (as_of_date.year(), as_of_date.month());
+                            >= (sp_today.year(), sp_today.month());
                     if preliminary && self.config.drop_preliminary {
                         continue;
                     }
                     out.push(MacroObservation {
                         series_id: q.series_id.clone(),
                         observation_date,
-                        known_at: q.as_of,
+                        known_at: captured,
                         realtime_end: None,
-                        vintage_id: vintage.clone(),
+                        vintage_id: capture_vintage(
+                            &prefix,
+                            captured,
+                            &format!("{observation_date}|{value}"),
+                        )?,
                         value,
                         is_preliminary: preliminary,
                         source_provider: self.id.clone(),
@@ -253,14 +269,13 @@ impl Bcb {
                     out.push(MacroObservation {
                         series_id: q.series_id.clone(),
                         observation_date,
-                        known_at: date_to_timestamp(survey)?,
+                        known_at: captured,
                         realtime_end: None,
-                        vintage_id: VintageId::new(format!(
-                            "bcb-focus-{indicator}-{:04}{:02}{:02}",
-                            survey.year(),
-                            survey.month(),
-                            survey.day()
-                        ))?,
+                        vintage_id: capture_vintage(
+                            &format!("bcb-focus-{indicator}"),
+                            captured,
+                            &format!("{survey}|{observation_date}|{value}"),
+                        )?,
                         value,
                         is_preliminary: false,
                         source_provider: self.id.clone(),
@@ -349,6 +364,7 @@ impl DataProvider for Bcb {
         Ok(BcbPayload {
             body: resp.body,
             query: query.clone(),
+            captured_at: self.clock.now(),
         })
     }
 

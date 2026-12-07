@@ -109,10 +109,8 @@ mod tests {
         assert!(reg.by_asset_class(AssetClass::Mac).count() >= 3);
         let fred = ProviderId::new("fred_alfred").unwrap();
         let l = reg.limiter(&fred).unwrap();
-        // Manifest burst is 10: ten calls pass, then 120/min => 500 ms spacing.
-        for _ in 0..10 {
-            assert_eq!(l.reserve(1).unwrap(), std::time::Duration::ZERO);
-        }
+        // Manifest burst is 1: the first call passes, then 120/min => 500 ms spacing.
+        assert_eq!(l.reserve(1).unwrap(), std::time::Duration::ZERO);
         // Same underlying state for every handle.
         assert_eq!(
             reg.limiter(&fred).unwrap().reserve(1).unwrap(),

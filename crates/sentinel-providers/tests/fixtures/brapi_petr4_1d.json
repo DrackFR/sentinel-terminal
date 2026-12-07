@@ -88,6 +88,17 @@
             "label": "RESTITUICAO DE CAPITAL",
             "lastDatePrior": "2026-08-15T00:00:00.000Z",
             "remarks": ""
+          },
+          {
+            "assetIssued": "BRPETRACNPR6",
+            "paymentDate": "2026-09-30T00:00:00.000Z",
+            "rate": 0.1,
+            "relatedTo": "vendor ex-date, no approvedOn",
+            "isinCode": "BRPETRACNPR6",
+            "label": "DIVIDENDO",
+            "lastDatePrior": "2026-09-10T00:00:00.000Z",
+            "exDate": "2026-09-14T00:00:00.000Z",
+            "remarks": ""
           }
         ],
         "stockDividends": [

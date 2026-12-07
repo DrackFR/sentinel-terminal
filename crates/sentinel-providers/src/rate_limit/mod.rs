@@ -301,10 +301,28 @@ impl RateLimiter {
         if !delay.is_zero() {
             tokio::time::sleep(delay).await;
         }
+        // A 429 may have extended the block while this permit slept: revalidate
+        // against the *current* deadline before returning.
+        loop {
+            let remaining = self.block_remaining();
+            if remaining.is_zero() {
+                break;
+            }
+            tokio::time::sleep(remaining).await;
+        }
         Ok(Permit {
             _queue: queue,
             waited: delay,
         })
+    }
+
+    /// Time left until the current 429 block (if any) lifts.
+    #[must_use]
+    pub fn block_remaining(&self) -> Duration {
+        let now = Instant::now();
+        self.lock()
+            .blocked_until
+            .map_or(Duration::ZERO, |b| b.saturating_duration_since(now))
     }
 
     /// Records the latency of a completed call (feeds the adaptive pacer only).
@@ -345,14 +363,40 @@ impl RateLimiter {
 
     /// Registers an HTTP 429: blocks the limiter for an exponentially growing,
     /// jittered delay (>= `retry_after` when the server sent one) and returns it.
+    ///
+    /// The block deadline only ever moves **later** (a shorter, later 429 can never
+    /// shorten an outstanding `Retry-After`), and the strategy state is rebased onto
+    /// the deadline so queued reservations stay paced once the block lifts instead of
+    /// all firing together.
     pub fn on_throttled(&self, retry_after: Option<Duration>) -> Duration {
         let jitter: f64 = rand::random();
+        let now = Instant::now();
         let mut st = self.lock();
         let delay = backoff_with_jitter(st.consecutive_429, jitter)
             .max(retry_after.unwrap_or(Duration::ZERO));
         st.consecutive_429 = st.consecutive_429.saturating_add(1);
-        st.blocked_until = Some(Instant::now() + delay);
-        delay
+        let deadline = now + delay;
+        let deadline = st.blocked_until.map_or(deadline, |b| b.max(deadline));
+        st.blocked_until = Some(deadline);
+        match &mut st.strategy {
+            Strategy::Gcra { tat, .. } => {
+                if tat.is_none_or(|t| t < deadline) {
+                    *tat = Some(deadline);
+                }
+            }
+            Strategy::Bucket { tokens, last, .. } => {
+                if *last < deadline {
+                    *last = deadline;
+                }
+                *tokens = tokens.min(0.0);
+            }
+            Strategy::Spaced { next, .. } => {
+                if next.is_none_or(|n| n < deadline) {
+                    *next = Some(deadline);
+                }
+            }
+        }
+        deadline.saturating_duration_since(now)
     }
 
     /// Registers a successful call (resets the 429 backoff ladder).
@@ -361,11 +405,12 @@ impl RateLimiter {
     }
 }
 
+/// Nearest-rank p95: the `ceil(0.95 * n)`-th smallest sample (1-based).
 fn p95_of(window: &VecDeque<Duration>) -> Duration {
     let mut v: Vec<Duration> = window.iter().copied().collect();
     v.sort_unstable();
-    let idx = ((v.len() - 1) as f64 * 0.95).round() as usize;
-    v[idx.min(v.len() - 1)]
+    let rank = (95 * v.len()).div_ceil(100).clamp(1, v.len());
+    v[rank - 1]
 }
 
 #[cfg(test)]
@@ -443,6 +488,7 @@ mod tests {
         // Retry-After wins when larger.
         assert_eq!(rl.on_throttled(Some(Duration::from_secs(7))), Duration::from_secs(7));
         rl.on_success();
+        tokio::time::advance(Duration::from_secs(8)).await;
         let again = rl.on_throttled(None);
         assert!(again < MS(75), "ladder must restart after success: {again:?}");
     }
@@ -535,5 +581,85 @@ mod tests {
         assert_eq!(seq.reserve(1).unwrap(), Duration::from_secs(40));
         assert!(RateLimiter::from_profile(&p(RateLimitKind::TokenBucket, 0, 1, None)).is_err());
         assert!(RateLimiter::gcra_fixed_window(0, Duration::from_secs(1), 1).is_err());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn later_shorter_retry_after_never_shortens_the_block() {
+        let rl = RateLimiter::token_bucket(100, 100.0).unwrap();
+        assert_eq!(
+            rl.on_throttled(Some(Duration::from_secs(10))),
+            Duration::from_secs(10)
+        );
+        tokio::time::advance(Duration::from_secs(1)).await;
+        // A fresh 429 with a tiny Retry-After: the 9 s still outstanding must win.
+        let remaining = rl.on_throttled(Some(MS(10)));
+        assert_eq!(remaining, Duration::from_secs(9));
+        assert_eq!(rl.block_remaining(), Duration::from_secs(9));
+        assert_eq!(rl.reserve(1).unwrap(), Duration::from_secs(9));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn sleeping_permit_is_revalidated_against_a_new_block() {
+        // GCRA 60/min, burst 1: the second permit sleeps 1 s.
+        let rl = RateLimiter::gcra_fixed_window(60, Duration::from_secs(60), 1).unwrap();
+        rl.acquire(1).await.unwrap();
+        let t0 = Instant::now();
+        let rl2 = rl.clone();
+        let pending = tokio::spawn(async move {
+            rl2.acquire(1).await.unwrap();
+            Instant::now() - t0
+        });
+        tokio::task::yield_now().await;
+        tokio::time::advance(MS(100)).await;
+        // 429 with Retry-After 10 s arrives while the permit is asleep.
+        rl.on_throttled(Some(Duration::from_secs(10)));
+        let done_at = pending.await.unwrap();
+        assert_eq!(done_at, MS(10_100), "must wait out the new 10 s block");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn pacing_is_preserved_when_a_block_lifts() {
+        let rl = RateLimiter::gcra_fixed_window(60, Duration::from_secs(60), 1).unwrap();
+        rl.on_throttled(Some(Duration::from_secs(10)));
+        let a = rl.reserve(1).unwrap();
+        let b = rl.reserve(1).unwrap();
+        let c = rl.reserve(1).unwrap();
+        assert_eq!(
+            (a, b, c),
+            (
+                Duration::from_secs(10),
+                Duration::from_secs(11),
+                Duration::from_secs(12)
+            ),
+            "queued reservations must not all fire at the block deadline"
+        );
+        let seq = RateLimiter::sequential_burst_one(Duration::from_secs(2));
+        seq.on_throttled(Some(Duration::from_secs(10)));
+        assert_eq!(seq.reserve(1).unwrap(), Duration::from_secs(10));
+        assert_eq!(seq.reserve(1).unwrap(), Duration::from_secs(12));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn p95_uses_nearest_rank_so_a_single_spike_in_twelve_counts() {
+        let rl = RateLimiter::latency_adaptive(MS(100), Duration::from_secs(1)).unwrap();
+        for _ in 0..11 {
+            rl.record_latency(MS(100));
+        }
+        assert_eq!(rl.pacing_multiplier(), 1);
+        rl.record_latency(Duration::from_secs(3)); // 12th sample: rank ceil(11.4) = 12
+        assert_eq!(rl.pacing_multiplier(), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn fred_profile_never_exceeds_120_starts_in_the_first_minute() {
+        let profile: RateLimit = crate::manifest::parse_manifest(crate::manifest::FRED_ALFRED_TOML)
+            .unwrap()
+            .rate_limit;
+        assert_eq!(profile.burst, Some(1));
+        let rl = RateLimiter::from_profile(&profile).unwrap();
+        let starts = (0..400)
+            .filter(|_| rl.reserve(1).unwrap() < Duration::from_secs(60))
+            .count();
+        assert_eq!(starts, 120);
     }
 }

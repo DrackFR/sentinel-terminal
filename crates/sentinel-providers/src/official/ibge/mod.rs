@@ -8,10 +8,14 @@
 //!   quarter.
 //! * Requests are chunked by [`plan_chunks`] so that one call never asks for
 //!   `>= 100,000` values (IBGE's hard cap is exceeded at 100,000).
-//! * `known_at` is the ingestion instant (`as_of_date`): the Agregados API exposes no
-//!   release timestamp, so a re-fetch is a new vintage `ibge-<agregado>-<var>-<YYYYMMDD>`.
-//! * The IBGE release calendar is not ingested (no canonical calendar type exists in
-//!   `sentinel-core` yet); see the handoff `open_risks`.
+//! * Bitemporality (Amendment A3, Rule D3): the Agregados API has no vintage API and no
+//!   release timestamp, so `known_at` is the **first-capture instant** from the
+//!   injectable [`Clock`] (never the request's `as_of_date`) and
+//!   `vintage_id = ibge-<agregado>-<variavel>-<capture ts>-<sha256(date|value)>`, which
+//!   keeps same-day revisions distinct. Historical point-in-time queries before the first
+//!   capture return nothing; the IBGE release calendar (backfill) is deferred.
+//! * Multi-variable requests are planned with [`plan_chunks`] (`variables x localities`);
+//!   the connector currently issues one variable per series id (see [`IbgeQuery::variables`]).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -20,13 +24,14 @@ use jiff::civil::Date;
 use jiff::Timestamp;
 use sentinel_core::{
     CoreError, DataHubTopic, DataProvider, EntityResolver, MacroObservation, ProviderId,
-    ProviderManifest, ProviderOutput, ProviderRequest, SeriesId, VintageId,
+    ProviderManifest, ProviderOutput, ProviderRequest, SeriesId,
 };
 use serde::Deserialize;
 
 use crate::error::ProviderError;
 use crate::http::{GatewayRequest, HttpGateway};
 use crate::manifest::{parse_manifest, IBGE_TOML};
+use crate::official::clock::{capture_vintage, system_clock, Clock};
 use crate::official::common::{provider_id, timestamp_date};
 
 const PROVIDER: &str = "ibge";
@@ -53,11 +58,13 @@ pub struct IbgeQuery {
     pub agregado: u32,
     /// Variable id.
     pub variavel: u32,
+    /// Number of variables requested per call (1 for the catalog series).
+    pub variables: usize,
     /// Periodicity of the table.
     pub periodicity: Periodicity,
     /// Inclusive `(first, last)` period code ranges, one per call.
     pub chunks: Vec<(String, String)>,
-    /// Ingestion instant.
+    /// Knowledge cutoff requested by the caller (window default only; never `known_at`).
     pub as_of: Timestamp,
 }
 
@@ -68,6 +75,8 @@ pub struct IbgePayload {
     pub bodies: Vec<Vec<u8>>,
     /// Originating query.
     pub query: IbgeQuery,
+    /// First-capture instant (injectable clock, taken when the bodies were received).
+    pub captured_at: Timestamp,
 }
 
 /// IBGE provider.
@@ -76,6 +85,7 @@ pub struct Ibge {
     manifest: ProviderManifest,
     id: ProviderId,
     gateway: Arc<HttpGateway>,
+    clock: Arc<dyn Clock>,
     base_url: String,
 }
 
@@ -195,22 +205,23 @@ impl Ibge {
             manifest: parse_manifest(IBGE_TOML)?,
             id: provider_id(PROVIDER)?,
             gateway,
+            clock: system_clock(),
             base_url: base.trim_end_matches('/').to_owned(),
         })
+    }
+
+    /// Replaces the clock used for first-capture stamping (tests use a fixed clock).
+    #[must_use]
+    pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
+        self.clock = clock;
+        self
     }
 
     /// Parses every chunk body into canonical observations (pure, offline).
     pub fn parse_payload(&self, raw: &IbgePayload) -> Result<Vec<MacroObservation>, ProviderError> {
         let q = &raw.query;
-        let as_of = timestamp_date(q.as_of)?;
-        let vintage = VintageId::new(format!(
-            "ibge-{}-{}-{:04}{:02}{:02}",
-            q.agregado,
-            q.variavel,
-            as_of.year(),
-            as_of.month(),
-            as_of.day()
-        ))?;
+        let captured = raw.captured_at;
+        let prefix = format!("ibge-{}-{}", q.agregado, q.variavel);
         let mut out = Vec::new();
         for body in &raw.bodies {
             let vars: Vec<Variable> = sonic_rs::from_slice(body)
@@ -223,12 +234,17 @@ impl Ibge {
                             let Ok(value) = value.trim().parse::<f64>() else {
                                 continue;
                             };
+                            let observation_date = parse_period(&code, q.periodicity)?;
                             out.push(MacroObservation {
                                 series_id: q.series_id.clone(),
-                                observation_date: parse_period(&code, q.periodicity)?,
-                                known_at: q.as_of,
+                                observation_date,
+                                known_at: captured,
                                 realtime_end: None,
-                                vintage_id: vintage.clone(),
+                                vintage_id: capture_vintage(
+                                    &prefix,
+                                    captured,
+                                    &format!("{observation_date}|{value}"),
+                                )?,
                                 value,
                                 is_preliminary: false,
                                 source_provider: self.id.clone(),
@@ -279,6 +295,7 @@ impl DataProvider for Ibge {
             series_id: series_id.clone(),
             agregado,
             variavel,
+            variables: 1,
             periodicity,
             chunks,
             as_of: req.as_of_date,
@@ -299,6 +316,7 @@ impl DataProvider for Ibge {
         Ok(IbgePayload {
             bodies,
             query: query.clone(),
+            captured_at: self.clock.now(),
         })
     }
 

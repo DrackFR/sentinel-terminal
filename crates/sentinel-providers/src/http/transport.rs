@@ -49,6 +49,13 @@ impl fmt::Debug for Auth {
     }
 }
 
+/// Per-request quota hook (e.g. Brapi's monthly allowance). The gateway calls
+/// [`RequestBudget::charge`] before **every** transport dispatch, retries included.
+pub trait RequestBudget: Send + Sync {
+    /// Charges one outbound attempt; `Err` blocks the dispatch.
+    fn charge(&self) -> Result<(), ProviderError>;
+}
+
 /// One outbound GET. `url` and `query` must contain no secrets; credentials go in `auth`.
 #[derive(Clone)]
 pub struct GatewayRequest {
@@ -62,6 +69,48 @@ pub struct GatewayRequest {
     pub auth: Auth,
     /// Rate-limiter cost of this call.
     pub cost: u32,
+    /// Validated non-secret `User-Agent` override (see [`validate_user_agent`]).
+    pub user_agent: Option<String>,
+    /// Optional quota charged on every attempt.
+    pub budget: Option<Arc<dyn RequestBudget>>,
+}
+
+/// Maximum accepted `User-Agent` length.
+pub const MAX_USER_AGENT_LEN: usize = 256;
+
+/// Validates a non-auth `User-Agent` override (e.g. the SEC EDGAR contact header).
+///
+/// Rejects empty/blank values, anything longer than [`MAX_USER_AGENT_LEN`] and any
+/// control or non-printable-ASCII character (header injection). The value is **not**
+/// a secret and is logged as-is, so credentials must never be placed in it.
+pub fn validate_user_agent(ua: &str) -> Result<String, ProviderError> {
+    let trimmed = ua.trim();
+    if trimmed.is_empty() {
+        return Err(ProviderError::InvalidConfig("user agent is empty".into()));
+    }
+    if trimmed.len() > MAX_USER_AGENT_LEN {
+        return Err(ProviderError::InvalidConfig(format!(
+            "user agent longer than {MAX_USER_AGENT_LEN} bytes"
+        )));
+    }
+    if !trimmed.bytes().all(|b| (0x20..=0x7e).contains(&b)) {
+        return Err(ProviderError::InvalidConfig(
+            "user agent must be printable ASCII without control characters".into(),
+        ));
+    }
+    Ok(trimmed.to_owned())
+}
+
+/// `scheme://host[:port]/path`, never the query string.
+fn loggable(url: &Url) -> String {
+    let port = url.port().map_or(String::new(), |p| format!(":{p}"));
+    format!(
+        "{}://{}{}{}",
+        url.scheme(),
+        url.host_str().unwrap_or("?"),
+        port,
+        url.path()
+    )
 }
 
 impl GatewayRequest {
@@ -75,6 +124,8 @@ impl GatewayRequest {
             query: Vec::new(),
             auth: Auth::None,
             cost: 1,
+            user_agent: None,
+            budget: None,
         })
     }
 
@@ -92,6 +143,13 @@ impl GatewayRequest {
         self
     }
 
+    /// Attaches a quota charged before every attempt (retries included).
+    #[must_use]
+    pub fn with_budget(mut self, budget: Arc<dyn RequestBudget>) -> Self {
+        self.budget = Some(budget);
+        self
+    }
+
     /// Sets the limiter cost.
     #[must_use]
     pub fn with_cost(mut self, cost: u32) -> Self {
@@ -102,14 +160,7 @@ impl GatewayRequest {
     /// `scheme://host[:port]/path` only: safe to log (never the query string).
     #[must_use]
     pub fn loggable_url(&self) -> String {
-        let port = self.url.port().map_or(String::new(), |p| format!(":{p}"));
-        format!(
-            "{}://{}{}{}",
-            self.url.scheme(),
-            self.url.host_str().unwrap_or("?"),
-            port,
-            self.url.path()
-        )
+        loggable(&self.url)
     }
 
     /// Host only (used in errors).
@@ -190,6 +241,10 @@ impl ReqwestTransport {
     pub fn new(timeout: Duration) -> Result<Self, ProviderError> {
         let client = reqwest::Client::builder()
             .use_rustls_tls()
+            // S5: a redirect would re-send the request (and, via `Referer`, the
+            // credential-bearing URL) to another origin, bypassing the limiter.
+            .redirect(reqwest::redirect::Policy::none())
+            .referer(false)
             .gzip(true)
             .timeout(timeout)
             .connect_timeout(Duration::from_secs(10))
@@ -207,6 +262,9 @@ impl HttpTransport for ReqwestTransport {
     ) -> BoxFuture<'a, Result<RawResponse, ProviderError>> {
         Box::pin(async move {
             let mut builder = self.client.get(req.resolved_url());
+            if let Some(ua) = &req.user_agent {
+                builder = builder.header(reqwest::header::USER_AGENT, ua.as_str());
+            }
             match &req.auth {
                 Auth::Bearer(secret) => {
                     builder = builder.bearer_auth(secret.expose());
@@ -219,8 +277,7 @@ impl HttpTransport for ReqwestTransport {
                 }
                 Auth::Query { .. } | Auth::None => {}
             }
-            let resp = builder
-                .send()
+            let resp = NoDiagnostics(Box::pin(builder.send()))
                 .await
                 .map_err(|e| ProviderError::Transport(e.without_url().to_string()))?;
             let status = resp.status().as_u16();
@@ -244,18 +301,52 @@ impl HttpTransport for ReqwestTransport {
     }
 }
 
+/// Polls the wrapped future with `tracing` disabled, so client-side transport
+/// diagnostics (which may embed the credential-bearing URL) are never emitted from
+/// our task. Residual: hyper/h2 connection tasks run on their own; composition roots
+/// should also apply [`TRANSPORT_LOG_DIRECTIVES`].
+struct NoDiagnostics<F>(Pin<Box<F>>);
+
+impl<F: Future> Future for NoDiagnostics<F> {
+    type Output = F::Output;
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<F::Output> {
+        let none = tracing::Dispatch::none();
+        tracing::dispatcher::with_default(&none, || self.0.as_mut().poll(cx))
+    }
+}
+
+/// `tracing` filter directives that silence third-party transport crates whose
+/// trace output can include request targets (Rule S5). Apply in the composition root.
+pub const TRANSPORT_LOG_DIRECTIVES: &str =
+    "h2=off,hyper=off,hyper_util=off,reqwest=off,rustls=off,tokio_rustls=off";
+
 /// What a [`ScriptedTransport`] saw.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct RecordedRequest {
     /// Resolved URL **including** any query credential (test inspection only).
+    /// Never printed by `Debug`.
     pub url: Url,
     /// Credential that was supplied.
     pub auth: Auth,
+    /// `User-Agent` override carried by the request, if any.
+    pub user_agent: Option<String>,
+    /// Virtual/real time at which the request was dispatched.
+    pub at: tokio::time::Instant,
+}
+
+impl fmt::Debug for RecordedRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RecordedRequest")
+            .field("url", &loggable(&self.url))
+            .field("auth", &self.auth)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Deterministic in-memory transport: pops scripted responses in order and records
 /// every request. Used by the offline contract tests (zero network).
-#[derive(Debug, Default, Clone)]
+#[derive(Default, Clone)]
 pub struct ScriptedTransport {
     script: Arc<Mutex<VecDeque<Result<RawResponse, String>>>>,
     seen: Arc<Mutex<Vec<RecordedRequest>>>,
@@ -294,6 +385,15 @@ impl ScriptedTransport {
     }
 }
 
+impl fmt::Debug for ScriptedTransport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
+        f.debug_struct("ScriptedTransport")
+            .field("requests", &*seen)
+            .finish_non_exhaustive()
+    }
+}
+
 impl HttpTransport for ScriptedTransport {
     fn execute<'a>(
         &'a self,
@@ -302,6 +402,8 @@ impl HttpTransport for ScriptedTransport {
         let recorded = RecordedRequest {
             url: req.resolved_url(),
             auth: req.auth.clone(),
+            user_agent: req.user_agent.clone(),
+            at: tokio::time::Instant::now(),
         };
         let next = {
             self.seen

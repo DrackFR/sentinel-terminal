@@ -5,6 +5,7 @@
 mod common;
 
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use common::*;
 use sentinel_core::{
@@ -13,6 +14,8 @@ use sentinel_core::{
 };
 use sentinel_providers::brapi::{Brapi, BrapiConfig, BrapiInterval};
 use sentinel_providers::http::{Auth, RawResponse, ScriptedTransport, SecretString};
+use sentinel_providers::official::clock::{Clock, FixedClock};
+use jiff::Timestamp;
 
 const TOKEN: &str = "BRAPI-TOKEN-do-not-leak-7731";
 
@@ -24,10 +27,24 @@ fn resolver() -> StubResolver {
     StubResolver::default().with("brapi", "PETR4", FIGI_PETR4)
 }
 
+const CAPTURE: &str = "2026-12-07T12:00:00Z";
+
 fn connector(t: &ScriptedTransport, cfg: BrapiConfig) -> Brapi {
     let mut symbols = HashMap::new();
     symbols.insert(figi(), "PETR4".to_owned());
-    Brapi::new(gateway(t), SecretString::new(TOKEN), cfg, symbols).unwrap()
+    Brapi::new(gateway(t), SecretString::new(TOKEN), cfg, symbols)
+        .unwrap()
+        .with_clock(Arc::new(FixedClock(ts(CAPTURE))))
+}
+
+/// Advanceable clock for billing-period rollover tests.
+#[derive(Debug)]
+struct SettableClock(Mutex<Timestamp>);
+
+impl Clock for SettableClock {
+    fn now(&self) -> Timestamp {
+        *self.0.lock().unwrap()
+    }
 }
 
 fn request(start: Option<(i16, i8, i8)>) -> ProviderRequest {
@@ -88,12 +105,25 @@ async fn eod_raw_bars_are_separated_from_corporate_actions() {
         [
             (CorporateActionKind::Split, "2026-04-29".into()),
             (CorporateActionKind::ReverseSplit, "2026-05-18".into()), // Fri data-com -> Mon ex
+            (CorporateActionKind::Dividend, "2026-09-14".into()),     // vendor exDate wins
             (CorporateActionKind::Jcp, "2026-10-19".into()),          // Fri data-com -> Mon ex
-            (CorporateActionKind::Dividend, "2026-11-20".into()),
+            // Thu 2026-11-19 data-com; Fri 11-20 is a B3 holiday, so ex is Mon 11-23.
+            (CorporateActionKind::Dividend, "2026-11-23".into()),
         ]
     );
     let by = |k: CorporateActionKind| out.corporate_actions.iter().find(|e| e.kind == k).unwrap();
-    let div = by(CorporateActionKind::Dividend);
+    // Missing `approvedOn` => first-capture instant, never the request's as_of_date.
+    let vendor_ex = out
+        .corporate_actions
+        .iter()
+        .find(|e| e.ex_date == date(2026, 9, 14))
+        .unwrap();
+    assert_eq!(vendor_ex.known_at, ts(CAPTURE));
+    let div = out
+        .corporate_actions
+        .iter()
+        .find(|e| e.ex_date == date(2026, 11, 23))
+        .unwrap();
     assert_eq!(div.cash_amount, Some(0.5));
     assert_eq!(div.known_at, ts("2026-11-05T00:00:00Z"));
     assert_eq!(div.record_date, Some(date(2026, 11, 19)));
@@ -158,7 +188,7 @@ async fn token_is_bearer_only_never_in_url_and_redacted_everywhere() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn monthly_budget_is_enforced_and_resettable() {
+async fn monthly_budget_is_enforced_per_attempt() {
     let t = ScriptedTransport::new();
     for _ in 0..3 {
         t.push(RawResponse::ok(fixture("brapi_petr4_1d.json")));
@@ -171,13 +201,58 @@ async fn monthly_budget_is_enforced_and_resettable() {
     assert_eq!(p.requests_used(), 2);
     let err = p.fetch(&request(None), &resolver()).await.unwrap_err();
     assert!(err.to_string().contains("budget"), "{err}");
-    assert_eq!(
-        t.requests().len(),
-        2,
-        "no request may be sent past the budget"
-    );
-    p.reset_budget();
+    assert_eq!(t.requests().len(), 2, "no request may be sent past the budget");
+}
+
+#[tokio::test(start_paused = true)]
+async fn every_retry_attempt_is_charged_before_dispatch() {
+    // Budget 1: the 429 consumes it, so the retry must be refused (and never sent).
+    let t = ScriptedTransport::new();
+    t.push(RawResponse { status: 429, retry_after: None, body: vec![] });
+    t.push(RawResponse::ok(fixture("brapi_petr4_1d.json")));
+    let mut c = cfg(BrapiInterval::Day1);
+    c.monthly_budget = 1;
+    let p = connector(&t, c);
+    let err = p.fetch(&request(None), &resolver()).await.unwrap_err();
+    assert!(err.to_string().contains("budget"), "{err}");
+    assert_eq!(t.requests().len(), 1, "only the first attempt left the process");
+    assert_eq!(p.requests_used(), 1);
+
+    // Budget 2: 429 + successful retry = two billable attempts.
+    let t = ScriptedTransport::new();
+    t.push(RawResponse { status: 429, retry_after: None, body: vec![] });
+    t.push(RawResponse::ok(fixture("brapi_petr4_1d.json")));
+    let mut c = cfg(BrapiInterval::Day1);
+    c.monthly_budget = 2;
+    let p = connector(&t, c);
     p.fetch(&request(None), &resolver()).await.unwrap();
+    assert_eq!(t.requests().len(), 2);
+    assert_eq!(p.requests_used(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn budget_rolls_over_with_the_calendar_month_of_the_injected_clock() {
+    let t = ScriptedTransport::new();
+    for _ in 0..3 {
+        t.push(RawResponse::ok(fixture("brapi_petr4_1d.json")));
+    }
+    let clock = Arc::new(SettableClock(Mutex::new(ts("2026-12-31T23:59:59Z"))));
+    let mut c = cfg(BrapiInterval::Day1);
+    c.monthly_budget = 1;
+    let mut symbols = HashMap::new();
+    symbols.insert(figi(), "PETR4".to_owned());
+    let p = Brapi::new(gateway(&t), SecretString::new(TOKEN), c, symbols)
+        .unwrap()
+        .with_clock(clock.clone());
+    p.fetch(&request(None), &resolver()).await.unwrap();
+    assert!(p.fetch(&request(None), &resolver()).await.is_err(), "December exhausted");
+    assert_eq!(p.requests_used(), 1);
+    // New billing month: no external reset needed.
+    *clock.0.lock().unwrap() = ts("2027-01-01T00:00:00Z");
+    assert_eq!(p.requests_used(), 0);
+    p.fetch(&request(None), &resolver()).await.unwrap();
+    assert_eq!(p.requests_used(), 1);
+    assert_eq!(t.requests().len(), 2);
 }
 
 #[tokio::test(start_paused = true)]

@@ -1,0 +1,140 @@
+//! Deterministic B3 trading calendar (no tables: Easter is computed).
+//!
+//! Closures modelled:
+//!
+//! * fixed national: Jan 1, Apr 21, May 1, Sep 7, Oct 12, Nov 2, Nov 15, Dec 25;
+//! * Nov 20 (Consciencia Negra) from 2024, when it became a national holiday;
+//! * B3 year-end closures: Dec 24 and Dec 31;
+//! * Easter-derived: Carnival Monday/Tuesday (Easter - 48/47 days), Good Friday
+//!   (Easter - 2) and Corpus Christi (Easter + 60);
+//! * weekends.
+//!
+//! Not modelled: ad-hoc exchange closures and municipal (Sao Paulo) holidays such as
+//! Jan 25 / Jul 9 that applied in earlier years.
+
+use jiff::civil::{Date, Weekday};
+use jiff::Span;
+
+use crate::error::ProviderError;
+
+/// Gregorian Easter Sunday (Meeus/Jones/Butcher algorithm).
+#[must_use]
+pub fn easter(year: i16) -> Date {
+    let y = i32::from(year);
+    let a = y % 19;
+    let b = y / 100;
+    let c = y % 100;
+    let d = b / 4;
+    let e = b % 4;
+    let f = (b + 8) / 25;
+    let g = (b - f + 1) / 3;
+    let h = (19 * a + b - d - g + 15) % 30;
+    let i = c / 4;
+    let k = c % 4;
+    let l = (32 + 2 * e + 2 * i - h - k) % 7;
+    let m = (a + 11 * h + 22 * l) / 451;
+    let month = (h + l - 7 * m + 114) / 31;
+    let day = (h + l - 7 * m + 114) % 31 + 1;
+    Date::constant(year, month as i8, day as i8)
+}
+
+fn plus_days(d: Date, n: i32) -> Date {
+    d.checked_add(Span::new().days(n)).unwrap_or(d)
+}
+
+/// Whether `date` is a B3 holiday / closure (weekends excluded; see [`is_trading_day`]).
+#[must_use]
+pub fn is_holiday(date: Date) -> bool {
+    let (y, m, d) = (date.year(), date.month(), date.day());
+    let fixed = matches!(
+        (m, d),
+        (1, 1) | (4, 21) | (5, 1) | (9, 7) | (10, 12) | (11, 2) | (11, 15) | (12, 24 | 25 | 31)
+    ) || (m == 11 && d == 20 && y >= 2024);
+    if fixed {
+        return true;
+    }
+    let easter = easter(y);
+    [-48, -47, -2, 60]
+        .into_iter()
+        .any(|off| plus_days(easter, off) == date)
+}
+
+/// Whether B3 holds a trading session on `date`.
+#[must_use]
+pub fn is_trading_day(date: Date) -> bool {
+    !matches!(date.weekday(), Weekday::Saturday | Weekday::Sunday) && !is_holiday(date)
+}
+
+/// First B3 trading session strictly after `date`.
+pub fn next_trading_session_after(date: Date) -> Result<Date, ProviderError> {
+    let mut next = date;
+    for _ in 0..30 {
+        next = next
+            .checked_add(Span::new().days(1))
+            .map_err(|e| ProviderError::Unsupported(e.to_string()))?;
+        if is_trading_day(next) {
+            return Ok(next);
+        }
+    }
+    Err(ProviderError::Unsupported(format!(
+        "no B3 session within 30 days after {date}"
+    )))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+
+    fn d(y: i16, m: i8, day: i8) -> Date {
+        Date::constant(y, m, day)
+    }
+
+    #[test]
+    fn easter_is_computed_not_tabled() {
+        assert_eq!(easter(2024), d(2024, 3, 31));
+        assert_eq!(easter(2025), d(2025, 4, 20));
+        assert_eq!(easter(2026), d(2026, 4, 5));
+        assert_eq!(easter(2027), d(2027, 3, 28));
+        assert_eq!(easter(2038), d(2038, 4, 25));
+        assert_eq!(easter(1961), d(1961, 4, 2));
+    }
+
+    #[test]
+    fn carnival_good_friday_and_corpus_christi_2026() {
+        assert!(is_holiday(d(2026, 2, 16)), "Carnival Monday");
+        assert!(is_holiday(d(2026, 2, 17)), "Carnival Tuesday");
+        assert!(!is_holiday(d(2026, 2, 18)), "Ash Wednesday trades");
+        assert!(is_holiday(d(2026, 4, 3)), "Good Friday");
+        assert!(is_holiday(d(2026, 6, 4)), "Corpus Christi");
+        // 2024 (early Easter): Carnival Feb 12/13, Good Friday Mar 29, Corpus Christi May 30.
+        assert!(is_holiday(d(2024, 2, 12)) && is_holiday(d(2024, 2, 13)));
+        assert!(is_holiday(d(2024, 3, 29)) && is_holiday(d(2024, 5, 30)));
+    }
+
+    #[test]
+    fn fixed_national_days_and_year_end_closures() {
+        for (m, day) in [(1, 1), (4, 21), (5, 1), (9, 7), (10, 12), (11, 2), (11, 15), (12, 24), (12, 25), (12, 31)] {
+            assert!(is_holiday(d(2026, m, day)), "{m}-{day}");
+        }
+        assert!(is_holiday(d(2026, 11, 20)), "Nov 20 is a national holiday from 2024");
+        assert!(is_holiday(d(2024, 11, 20)));
+        assert!(!is_holiday(d(2023, 11, 20)), "not a B3 closure before 2024");
+        assert!(!is_holiday(d(2026, 12, 23)));
+    }
+
+    #[test]
+    fn next_session_skips_weekends_and_holidays() {
+        // Fri Nov 20 2026 is a holiday: the session after Thu Nov 19 is Mon Nov 23.
+        assert_eq!(next_trading_session_after(d(2026, 11, 19)).unwrap(), d(2026, 11, 23));
+        // Dec 24/25 closed: after Wed Dec 23 comes Mon Dec 28.
+        assert_eq!(next_trading_session_after(d(2026, 12, 23)).unwrap(), d(2026, 12, 28));
+        // Dec 31 + Jan 1 closed: after Wed Dec 30 comes Mon Jan 4 2027.
+        assert_eq!(next_trading_session_after(d(2026, 12, 30)).unwrap(), d(2027, 1, 4));
+        // Friday -> Monday; Carnival: after Fri Feb 13 2026 comes Wed Feb 18.
+        assert_eq!(next_trading_session_after(d(2026, 10, 16)).unwrap(), d(2026, 10, 19));
+        assert_eq!(next_trading_session_after(d(2026, 2, 13)).unwrap(), d(2026, 2, 18));
+        // Thursday before Good Friday -> Monday.
+        assert_eq!(next_trading_session_after(d(2026, 4, 2)).unwrap(), d(2026, 4, 6));
+    }
+}

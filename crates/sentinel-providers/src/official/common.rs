@@ -39,10 +39,12 @@ pub(crate) const fn days_from_civil(year: i32, month: u32, day: u32) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-/// `Date` -> epoch nanoseconds at midnight UTC.
-pub(crate) fn date_to_ns(date: Date) -> i64 {
+/// `Date` -> epoch nanoseconds at midnight UTC; a typed error instead of overflow
+/// (dates beyond ~year 2262 do not fit `i64` nanoseconds).
+pub(crate) fn date_to_ns(date: Date) -> Result<i64, ProviderError> {
     days_from_civil(i32::from(date.year()), date.month() as u32, date.day() as u32)
-        * NANOS_PER_DAY
+        .checked_mul(NANOS_PER_DAY)
+        .ok_or_else(|| ProviderError::Unsupported(format!("date {date} overflows i64 nanoseconds")))
 }
 
 /// Resolves a vendor symbol at the ingestion boundary (Rule D1). Only

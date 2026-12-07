@@ -200,3 +200,40 @@ fn non_quote_topics_are_rejected() {
     };
     assert!(provider.transform_query(&req).is_err());
 }
+
+#[tokio::test(start_paused = true)]
+async fn out_of_range_request_bounds_are_a_typed_error_not_an_overflow() {
+    let t = ScriptedTransport::new();
+    t.push(RawResponse::ok(fixture("cotahist_sample.txt")));
+    let provider = B3Cotahist::with_base_url(gateway(&t), "https://example.invalid/").unwrap();
+    let req = ProviderRequest {
+        topic: DataHubTopic::MarketQuote(Figi::parse(FIGI_PETR4).unwrap()),
+        as_of_date: ts("2026-12-07T12:00:00Z"),
+        start: Some(date(9999, 1, 1)),
+        end: Some(date(9999, 12, 31)),
+    };
+    let q = provider.transform_query(&req).unwrap();
+    let raw = provider.extract_raw(&q).await.unwrap();
+    assert!(provider.transform_data(raw, &resolver()).is_err());
+}
+
+#[test]
+fn year_9999_record_is_a_typed_error_through_the_stream_reader() {
+    let line = format_quote_line((9999, 1, 1), "PETR4", [1; 4], 1, 1, 1);
+    assert_eq!(line.len(), RECORD_LEN);
+    assert!(for_each_quote(line.as_bytes(), |_| Ok(())).is_err());
+}
+
+#[test]
+fn multi_year_windows_are_rejected_instead_of_silently_truncated() {
+    let t = ScriptedTransport::new();
+    let provider = B3Cotahist::new(gateway(&t)).unwrap();
+    let req = ProviderRequest {
+        topic: DataHubTopic::MarketQuote(Figi::parse(FIGI_PETR4).unwrap()),
+        as_of_date: ts("2026-12-07T12:00:00Z"),
+        start: Some(date(2025, 12, 1)),
+        end: Some(date(2026, 1, 31)),
+    };
+    let err = provider.transform_query(&req).unwrap_err();
+    assert!(err.to_string().contains("one calendar year"), "{err}");
+}

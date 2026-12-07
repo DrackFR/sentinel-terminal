@@ -9,6 +9,7 @@
 //! Peak RAM: the compressed download is held once; the decompressed text is streamed
 //! through a 64 KiB buffer and only the bars of the requested instrument are kept.
 
+pub mod calendar;
 pub mod parser;
 
 use std::collections::{BTreeMap, HashMap};
@@ -167,10 +168,6 @@ impl B3Cotahist {
     }
 }
 
-fn ymd_to_ns(date: Date) -> i64 {
-    date_to_ns(date)
-}
-
 impl DataProvider for B3Cotahist {
     type VendorQuery = CotahistQuery;
     type RawPayload = CotahistPayload;
@@ -194,6 +191,12 @@ impl DataProvider for B3Cotahist {
                     year: i32::from(s.year()),
                     month: s.month() as u8,
                 }
+            }
+            (Some(s), Some(e)) if s.year() != e.year() => {
+                return Err(ProviderError::Unsupported(format!(
+                    "COTAHIST windows must stay within one calendar year ({s}..{e});                      request each year separately"
+                ))
+                .into());
             }
             (Some(s), _) => CotahistFile::Annual(i32::from(s.year())),
             (None, Some(e)) => CotahistFile::Annual(i32::from(e.year())),
@@ -225,7 +228,8 @@ impl DataProvider for B3Cotahist {
     ) -> Result<ProviderOutput, CoreError> {
         let q = &raw.query;
         let as_of_ns = q.as_of.as_nanosecond();
-        let (start_ns, end_ns) = (q.start.map(ymd_to_ns), q.end.map(ymd_to_ns));
+        let start_ns = q.start.map(date_to_ns).transpose()?;
+        let end_ns = q.end.map(date_to_ns).transpose()?;
         let mut map = Self::bars_by_figi(&raw.bytes, resolver, |rec| {
             start_ns.is_none_or(|s| rec.timestamp_ns >= s)
                 && end_ns.is_none_or(|e| rec.timestamp_ns <= e)

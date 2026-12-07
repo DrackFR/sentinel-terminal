@@ -5,10 +5,13 @@ mod common;
 
 use common::*;
 use sentinel_core::{
-    DataHubTopic, DataProvider, MacroObservation, ProviderOutput, ProviderRequest, SeriesId,
+    select_pit_series, DataHubTopic, DataProvider, MacroObservation, PointInTimeQuery,
+    ProviderOutput, ProviderRequest, SeriesId,
 };
 use sentinel_providers::http::{RawResponse, ScriptedTransport};
 use sentinel_providers::official::bcb::{Bcb, BcbConfig};
+use sentinel_providers::official::clock::FixedClock;
+use std::sync::Arc;
 
 fn request(series: &str) -> ProviderRequest {
     ProviderRequest {
@@ -19,10 +22,21 @@ fn request(series: &str) -> ProviderRequest {
     }
 }
 
+const CAPTURE: &str = "2026-12-07T12:00:00Z";
+
 async fn run(
     series: &str,
     fixture_name: &str,
     cfg: BcbConfig,
+) -> (Vec<MacroObservation>, ScriptedTransport) {
+    run_at(series, fixture_name, cfg, CAPTURE).await
+}
+
+async fn run_at(
+    series: &str,
+    fixture_name: &str,
+    cfg: BcbConfig,
+    capture: &str,
 ) -> (Vec<MacroObservation>, ScriptedTransport) {
     let t = ScriptedTransport::new();
     t.push(RawResponse::ok(fixture(fixture_name)));
@@ -32,7 +46,8 @@ async fn run(
         "https://example.invalid/sgs",
         "https://example.invalid/focus",
     )
-    .unwrap();
+    .unwrap()
+    .with_clock(Arc::new(FixedClock(ts(capture))));
     let q = p.transform_query(&request(series)).unwrap();
     let raw = p.extract_raw(&q).await.unwrap();
     let ProviderOutput::MacroObservations(obs) =
@@ -62,8 +77,11 @@ async fn current_unfinished_month_is_flagged_preliminary() {
         ]
     );
     assert_eq!(obs[3].value, 141.40);
-    assert_eq!(obs[0].known_at, ts("2026-12-07T12:00:00Z"));
-    assert_eq!(obs[0].vintage_id.as_str(), "bcb-sgs-24363-20261207");
+    assert_eq!(obs[0].known_at, ts(CAPTURE), "known_at is the capture instant");
+    assert!(obs[0]
+        .vintage_id
+        .as_str()
+        .starts_with("bcb-sgs-24363-20261207T120000Z-"));
     assert_eq!(obs[0].source_provider.as_str(), "bcb");
 
     let url = t.requests()[0].url.clone();
@@ -104,9 +122,13 @@ async fn focus_maps_survey_date_to_known_at_and_reference_period_to_observation(
     let (obs, t) = run("bcb.focus.IPCA", "bcb_focus_ipca.json", BcbConfig::default()).await;
     assert_eq!(obs.len(), 2, "null Mediana is skipped");
     assert_eq!(obs[0].observation_date, date(2026, 12, 1));
-    assert_eq!(obs[0].known_at, ts("2026-12-04T00:00:00Z"));
+    assert_eq!(obs[0].known_at, ts(CAPTURE), "first-capture instant, not the survey date");
     assert_eq!(obs[1].observation_date, date(2027, 1, 1));
-    assert_eq!(obs[0].vintage_id.as_str(), "bcb-focus-IPCA-20261204");
+    assert!(obs[0]
+        .vintage_id
+        .as_str()
+        .starts_with("bcb-focus-IPCA-20261207T120000Z-"));
+    assert_ne!(obs[0].vintage_id, obs[1].vintage_id);
     let filter = t.requests()[0]
         .url
         .query_pairs()
@@ -125,4 +147,70 @@ fn unknown_series_and_bad_windows_are_errors() {
     let mut bad = request("bcb.sgs.432");
     bad.start = Some(date(2027, 1, 1));
     assert!(p.transform_query(&bad).is_err());
+}
+
+fn pit(as_of: &str) -> PointInTimeQuery {
+    PointInTimeQuery {
+        series_id: SeriesId::new("bcb.sgs.24363").unwrap(),
+        as_of_date: ts(as_of),
+        start_observation: None,
+        end_observation: None,
+        include_preliminary: true,
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn historical_cutoff_before_first_capture_returns_nothing() {
+    let (obs, _) = run("bcb.sgs.24363", "bcb_sgs_24363.json", BcbConfig::default()).await;
+    // Request as_of is 2026-12-07T12:00Z; a backfill captured *now* must stay invisible
+    // to a point-in-time query that predates the capture.
+    assert!(select_pit_series(&obs, &pit("2026-06-30T00:00:00Z")).is_empty());
+    assert!(select_pit_series(&obs, &pit("2026-12-07T11:59:59Z")).is_empty());
+    assert_eq!(select_pit_series(&obs, &pit(CAPTURE)).len(), 4);
+}
+
+#[tokio::test(start_paused = true)]
+async fn same_day_revisions_get_distinct_vintages() {
+    // Same series, same capture day, value revised between two captures.
+    let (first, _) = run_at("bcb.sgs.24363", "bcb_sgs_24363.json", BcbConfig::default(), "2026-12-07T12:00:00Z").await;
+    let (second, _) = run_at("bcb.sgs.24363", "bcb_sgs_24363.json", BcbConfig::default(), "2026-12-07T18:00:00Z").await;
+    assert_eq!(first[0].value, second[0].value);
+    assert_ne!(first[0].vintage_id, second[0].vintage_id, "different capture instants");
+    // Same instant but a revised value (hash of the canonical value differs).
+    let t = ScriptedTransport::new();
+    t.push(RawResponse::ok(br#"[{"data":"01/09/2026","valor":"140.15"}]"#.to_vec()));
+    t.push(RawResponse::ok(br#"[{"data":"01/09/2026","valor":"140.16"}]"#.to_vec()));
+    let p = Bcb::with_endpoints(gateway(&t), BcbConfig::default(), "https://example.invalid/sgs", "https://example.invalid/focus")
+        .unwrap()
+        .with_clock(Arc::new(FixedClock(ts(CAPTURE))));
+    let q = p.transform_query(&request("bcb.sgs.24363")).unwrap();
+    let a = p.parse_payload(&p.extract_raw(&q).await.unwrap()).unwrap();
+    let b = p.parse_payload(&p.extract_raw(&q).await.unwrap()).unwrap();
+    assert_ne!(a[0].vintage_id, b[0].vintage_id);
+}
+
+#[tokio::test(start_paused = true)]
+async fn preliminary_month_is_evaluated_in_sao_paulo_not_utc() {
+    let body = br#"[{"data":"01/01/2024","valor":"1.0"},{"data":"01/02/2024","valor":"2.0"}]"#;
+    let flags = |capture: &'static str| async move {
+        let t = ScriptedTransport::new();
+        t.push(RawResponse::ok(body.to_vec()));
+        let p = Bcb::with_endpoints(gateway(&t), BcbConfig::default(), "https://example.invalid/sgs", "https://example.invalid/focus")
+            .unwrap()
+            .with_clock(Arc::new(FixedClock(ts(capture))));
+        let mut req = request("bcb.sgs.24363");
+        req.start = Some(date(2024, 1, 1));
+        req.end = Some(date(2024, 2, 1));
+        let q = p.transform_query(&req).unwrap();
+        let raw = p.extract_raw(&q).await.unwrap();
+        p.parse_payload(&raw)
+            .unwrap()
+            .iter()
+            .map(|o| o.is_preliminary)
+            .collect::<Vec<_>>()
+    };
+    // 2024-02-01T01:00Z is still 2024-01-31 22:00 in Sao Paulo: January is unfinished.
+    assert_eq!(flags("2024-02-01T01:00:00Z").await, [true, true]);
+    // 2024-02-01T03:00Z = 00:00 in Sao Paulo: January is final, February in progress.
+    assert_eq!(flags("2024-02-01T03:00:00Z").await, [false, true]);
 }

@@ -11,25 +11,28 @@
 //!   * `stockDividends` -> `Split` (`DESDOBRAMENTO`, `factor` new shares per old),
 //!     `ReverseSplit` (`GRUPAMENTO`, `factor` old shares per new) or `Bonus`
 //!     (`BONIFICACAO`, `factor` read as a percentage, e.g. `10` = 11 new per 10 old).
-//!   * `ex_date` = first weekday after `lastDatePrior` (the last "data com"); exchange
-//!     holidays are not modelled, which can only make `ex_date` earlier by a holiday.
-//!   * `known_at` = `approvedOn`; events approved after the request's `as_of_date` are
-//!     dropped (no look-ahead).
+//!   * `ex_date` = the vendor ex-date when present (`exDate`), otherwise the next **B3
+//!     trading session** after `lastDatePrior` (deterministic calendar in
+//!     [`crate::official::b3_cotahist::calendar`]; never "next weekday").
+//!   * `known_at` = `approvedOn`; when it is missing, the **first-capture instant** of the
+//!     injectable [`Clock`] (Amendment A3), never the caller's `as_of_date`. Events whose
+//!     `known_at` is after the request's `as_of_date` are dropped (no look-ahead).
 //! * **Freshness (Rule D5):** 5-minute intraday -> [`FreshnessBadge::DelayedShort`]
 //!   (`L`); end-of-day -> [`FreshnessBadge::DelayedEod`] (`*`).
 //! * **Budget:** a configurable monthly request budget (default 500,000 for Brapi Pro)
-//!   is enforced in addition to the token-bucket profile of `provider.toml`.
+//!   is enforced in addition to the token-bucket profile of `provider.toml`. **Every
+//!   attempt** (429 retries included) is charged before dispatch, and the counter is keyed
+//!   to the UTC calendar month of the injected clock, so rollover needs no reset.
 //! * **BYOK:** the token is a [`SecretString`] sent as `Authorization: Bearer`; it is
 //!   never placed in the URL or logged.
 //! * **D1:** callers register `Figi -> vendor symbol` pairs (from the identity graph);
 //!   the response symbol is resolved back through the [`EntityResolver`] and must match.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
-use jiff::civil::{Date, Weekday};
-use jiff::{Timestamp, ToSpan};
+use jiff::civil::Date;
+use jiff::Timestamp;
 use sentinel_core::{
     CoreError, CorporateActionEvent, CorporateActionKind, CurrencyCode, DataHubTopic,
     DataProvider, EntityResolver, Figi, FreshnessBadge, ProviderId, ProviderManifest,
@@ -38,10 +41,13 @@ use sentinel_core::{
 use serde::Deserialize;
 
 use crate::error::ProviderError;
-use crate::http::{Auth, GatewayRequest, HttpGateway, SecretString};
+use crate::http::{Auth, GatewayRequest, HttpGateway, RequestBudget, SecretString};
 use crate::manifest::{parse_manifest, BRAPI_TOML};
+use crate::official::b3_cotahist::calendar::next_trading_session_after;
+use crate::official::clock::{system_clock, Clock};
 use crate::official::common::{
-    date_to_ns, date_to_timestamp, parse_iso_date, provider_id, resolve_figi, NANOS_PER_DAY,
+    date_to_ns, date_to_timestamp, parse_iso_date, provider_id, resolve_figi, timestamp_date,
+    NANOS_PER_DAY,
 };
 
 const PROVIDER: &str = "brapi";
@@ -124,6 +130,8 @@ pub struct BrapiPayload {
     pub body: Vec<u8>,
     /// Originating query.
     pub query: BrapiQuery,
+    /// First-capture instant (injectable clock, taken when the body was received).
+    pub captured_at: Timestamp,
 }
 
 /// Fully transformed Brapi answer: raw bars and corporate actions kept apart (Rule D3).
@@ -182,6 +190,8 @@ struct CashRow {
     approved_on: Option<String>,
     #[serde(rename = "lastDatePrior")]
     last_date_prior: Option<String>,
+    #[serde(default, rename = "exDate", alias = "exDividendDate")]
+    ex_date: Option<String>,
     label: Option<String>,
 }
 
@@ -192,7 +202,53 @@ struct StockRow {
     approved_on: Option<String>,
     #[serde(rename = "lastDatePrior")]
     last_date_prior: Option<String>,
+    #[serde(default, rename = "exDate", alias = "exDividendDate")]
+    ex_date: Option<String>,
     label: Option<String>,
+}
+
+#[derive(Debug)]
+/// Monthly request quota keyed to the UTC calendar month of the injected clock.
+struct MonthlyBudget {
+    limit: u64,
+    clock: Arc<dyn Clock>,
+    /// `(year, month, attempts charged this month)`. Never held across an await.
+    state: Mutex<(i16, i8, u64)>,
+}
+
+impl MonthlyBudget {
+    fn period(&self) -> Result<(i16, i8), ProviderError> {
+        let today = timestamp_date(self.clock.now())?;
+        Ok((today.year(), today.month()))
+    }
+
+    fn used(&self) -> u64 {
+        let Ok((y, m)) = self.period() else { return 0 };
+        let st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if (st.0, st.1) == (y, m) {
+            st.2
+        } else {
+            0
+        }
+    }
+}
+
+impl RequestBudget for MonthlyBudget {
+    fn charge(&self) -> Result<(), ProviderError> {
+        let (y, m) = self.period()?;
+        let mut st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if (st.0, st.1) != (y, m) {
+            *st = (y, m, 0); // billing-period rollover
+        }
+        if self.limit != 0 && st.2 >= self.limit {
+            return Err(ProviderError::BudgetExhausted(format!(
+                "{} of {} requests used in {y:04}-{m:02}",
+                st.2, self.limit
+            )));
+        }
+        st.2 += 1;
+        Ok(())
+    }
 }
 
 /// Brapi Pro provider.
@@ -204,20 +260,8 @@ pub struct Brapi {
     token: SecretString,
     config: BrapiConfig,
     symbols: HashMap<Figi, String>,
-    used: Arc<AtomicU64>,
-}
-
-/// First weekday strictly after `d`.
-fn next_weekday(d: Date) -> Result<Date, ProviderError> {
-    let mut next = d
-        .checked_add(1.day())
-        .map_err(|e| ProviderError::parse(PROVIDER, e.to_string()))?;
-    while matches!(next.weekday(), Weekday::Saturday | Weekday::Sunday) {
-        next = next
-            .checked_add(1.day())
-            .map_err(|e| ProviderError::parse(PROVIDER, e.to_string()))?;
-    }
-    Ok(next)
+    clock: Arc<dyn Clock>,
+    budget: Arc<MonthlyBudget>,
 }
 
 fn range_for(interval: BrapiInterval, start: Option<Date>, end: Option<Date>) -> &'static str {
@@ -256,40 +300,40 @@ impl Brapi {
         config: BrapiConfig,
         symbols: HashMap<Figi, String>,
     ) -> Result<Self, ProviderError> {
+        let clock = system_clock();
         Ok(Self {
             manifest: parse_manifest(BRAPI_TOML)?,
             id: provider_id(PROVIDER)?,
             gateway,
             token,
+            budget: Arc::new(MonthlyBudget {
+                limit: config.monthly_budget,
+                clock: Arc::clone(&clock),
+                state: Mutex::new((0, 0, 0)),
+            }),
             config,
             symbols,
-            used: Arc::new(AtomicU64::new(0)),
+            clock,
         })
     }
 
-    /// Requests issued in the current budget period.
+    /// Replaces the clock used for first-capture stamping and the billing period
+    /// (tests use a fixed/advanceable clock). Resets the budget counter.
+    #[must_use]
+    pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
+        self.budget = Arc::new(MonthlyBudget {
+            limit: self.config.monthly_budget,
+            clock: Arc::clone(&clock),
+            state: Mutex::new((0, 0, 0)),
+        });
+        self.clock = clock;
+        self
+    }
+
+    /// Billable attempts charged in the current (UTC calendar-month) billing period.
     #[must_use]
     pub fn requests_used(&self) -> u64 {
-        self.used.load(Ordering::Relaxed)
-    }
-
-    /// Starts a new monthly budget period.
-    pub fn reset_budget(&self) {
-        self.used.store(0, Ordering::Relaxed);
-    }
-
-    fn consume_budget(&self) -> Result<(), ProviderError> {
-        let budget = self.config.monthly_budget;
-        if budget == 0 {
-            self.used.fetch_add(1, Ordering::Relaxed);
-            return Ok(());
-        }
-        self.used
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |u| {
-                (u < budget).then_some(u + 1)
-            })
-            .map(|_| ())
-            .map_err(|u| ProviderError::BudgetExhausted(format!("{u} of {budget} requests used")))
+        self.budget.used()
     }
 
     /// Runs the full TET cycle and returns raw bars, corporate actions and the badge.
@@ -333,10 +377,11 @@ impl Brapi {
             });
         }
         let as_of_ns = q.as_of.as_nanosecond();
-        let (start_ns, end_ns) = (
-            q.start.map(date_to_ns),
-            q.end.map(|e| date_to_ns(e) + NANOS_PER_DAY - 1),
-        );
+        let start_ns = q.start.map(date_to_ns).transpose()?;
+        let end_ns = q
+            .end
+            .map(|e| date_to_ns(e).map(|ns| i128::from(ns) + i128::from(NANOS_PER_DAY) - 1))
+            .transpose()?;
 
         let mut bars = Vec::with_capacity(row.historical.len());
         for b in &row.historical {
@@ -349,12 +394,13 @@ impl Brapi {
                 BrapiInterval::Min5 => i128::from(ts_ns),
                 // An EOD bar is only knowable once its UTC day has ended.
                 BrapiInterval::Day1 => {
-                    i128::from(ts_ns.div_euclid(NANOS_PER_DAY) * NANOS_PER_DAY + NANOS_PER_DAY)
+                    i128::from(ts_ns.div_euclid(NANOS_PER_DAY)) * i128::from(NANOS_PER_DAY)
+                        + i128::from(NANOS_PER_DAY)
                 }
             };
             if visible_ns > as_of_ns
                 || start_ns.is_some_and(|s| ts_ns < s)
-                || end_ns.is_some_and(|e| ts_ns > e)
+                || end_ns.is_some_and(|e| i128::from(ts_ns) > e)
             {
                 continue;
             }
@@ -371,7 +417,7 @@ impl Brapi {
 
         let currency = CurrencyCode::parse(row.currency.as_deref().unwrap_or("BRL"))?;
         let actions = match row.dividends {
-            Some(d) => self.corporate_actions(&q.figi, &currency, &d, q.as_of)?,
+            Some(d) => self.corporate_actions(&q.figi, &currency, &d, q.as_of, raw.captured_at)?,
             None => Vec::new(),
         };
         Ok(BrapiOutput {
@@ -388,10 +434,12 @@ impl Brapi {
         currency: &CurrencyCode,
         d: &DividendsData,
         as_of: Timestamp,
+        captured_at: Timestamp,
     ) -> Result<Vec<CorporateActionEvent>, ProviderError> {
         let mut out = Vec::new();
         let mut push = |kind,
                         last_prior: &Option<String>,
+                        vendor_ex: &Option<String>,
                         approved: &Option<String>,
                         pay: Option<Date>,
                         ratio: (f64, f64),
@@ -401,9 +449,15 @@ impl Brapi {
                 return Ok(());
             };
             let data_com = parse_iso_date(PROVIDER, last_prior)?;
+            // Vendor ex-date wins; otherwise the next B3 trading session (A3).
+            let ex_date = match vendor_ex {
+                Some(e) => parse_iso_date(PROVIDER, e)?,
+                None => next_trading_session_after(data_com)?,
+            };
+            // `approvedOn` is vendor data; without it, first-capture instant (A3).
             let known_at = match approved {
                 Some(a) => date_to_timestamp(parse_iso_date(PROVIDER, a)?)?,
-                None => as_of,
+                None => captured_at,
             };
             if known_at > as_of {
                 return Ok(());
@@ -411,7 +465,7 @@ impl Brapi {
             out.push(CorporateActionEvent {
                 figi: figi.clone(),
                 kind,
-                ex_date: next_weekday(data_com)?,
+                ex_date,
                 record_date: Some(data_com),
                 pay_date: pay,
                 known_at,
@@ -437,7 +491,7 @@ impl Brapi {
                 Some(p) => Some(parse_iso_date(PROVIDER, p)?),
                 None => None,
             };
-            push(kind, &c.last_date_prior, &c.approved_on, pay, (1.0, 1.0), Some(c.rate))?;
+            push(kind, &c.last_date_prior, &c.ex_date, &c.approved_on, pay, (1.0, 1.0), Some(c.rate))?;
         }
         for s in &d.stock {
             if !(s.factor.is_finite() && s.factor > 0.0) {
@@ -453,7 +507,7 @@ impl Brapi {
             } else {
                 continue;
             };
-            push(kind, &s.last_date_prior, &s.approved_on, None, ratio, None)?;
+            push(kind, &s.last_date_prior, &s.ex_date, &s.approved_on, None, ratio, None)?;
         }
         out.sort_by_key(|e| (e.ex_date, e.known_at));
         Ok(out)
@@ -489,17 +543,18 @@ impl DataProvider for Brapi {
     }
 
     async fn extract_raw(&self, query: &Self::VendorQuery) -> Result<Self::RawPayload, CoreError> {
-        self.consume_budget()?;
         let url = format!("{}/{}", self.config.base_url.trim_end_matches('/'), query.symbol);
         let request = GatewayRequest::new(PROVIDER, &url)?
             .with_query("range", query.range)
             .with_query("interval", query.interval.as_param())
             .with_query("dividends", "true")
-            .with_auth(Auth::Bearer(self.token.clone()));
+            .with_auth(Auth::Bearer(self.token.clone()))
+            .with_budget(Arc::clone(&self.budget) as Arc<dyn RequestBudget>);
         let resp = self.gateway.get(&request).await?;
         Ok(BrapiPayload {
             body: resp.body,
             query: query.clone(),
+            captured_at: self.clock.now(),
         })
     }
 

@@ -58,6 +58,9 @@ pub enum ProviderError {
     /// The canonical request cannot be expressed as a vendor query.
     #[error("unsupported request: {0}")]
     Unsupported(String),
+    /// Invalid connector / gateway configuration (e.g. a malformed `User-Agent`).
+    #[error("invalid configuration: {0}")]
+    InvalidConfig(String),
     /// Canonical domain error.
     #[error(transparent)]
     Core(#[from] CoreError),

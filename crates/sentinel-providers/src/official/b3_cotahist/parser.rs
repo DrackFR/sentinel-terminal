@@ -180,7 +180,9 @@ fn parse_quote(line: &[u8]) -> Result<QuoteRecord<'_>, ProviderError> {
         year,
         month,
         day,
-        timestamp_ns: days_from_civil(year, u32::from(month), u32::from(day)) * NANOS_PER_DAY,
+        timestamp_ns: days_from_civil(year, u32::from(month), u32::from(day))
+            .checked_mul(NANOS_PER_DAY)
+            .ok_or_else(|| bad(format!("trade date {year:04}{month:02}{day:02} out of range")))?,
         bdi_code: text(&line[10..12])?,
         ticker: text(&line[12..24])?,
         market_type: digits(&line[24..27])? as u16,
@@ -356,6 +358,10 @@ mod tests {
         let mut nondigit = format_quote_line((2026, 12, 4), "X", [1; 4], 1, 1, 1);
         nondigit.replace_range(56..58, "1A");
         assert!(parse_line(nondigit.as_bytes()).is_err());
+        // Year 9999 does not fit i64 nanoseconds: typed error, never an overflow panic.
+        let far = format_quote_line((9999, 1, 1), "X", [1; 4], 1, 1, 1);
+        assert_eq!(far.len(), RECORD_LEN);
+        assert!(parse_line(far.as_bytes()).is_err());
     }
 
     #[test]

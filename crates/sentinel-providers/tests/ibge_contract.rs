@@ -6,6 +6,8 @@ mod common;
 use common::*;
 use sentinel_core::{DataHubTopic, DataProvider, ProviderOutput, ProviderRequest, SeriesId};
 use sentinel_providers::http::{RawResponse, ScriptedTransport};
+use sentinel_providers::official::clock::FixedClock;
+use std::sync::Arc;
 use sentinel_providers::official::ibge::{
     parse_period, periods_between, plan_chunks, Ibge, Periodicity, VALUE_CAP,
 };
@@ -79,7 +81,9 @@ fn requests_are_chunked_strictly_below_the_100k_value_cap() {
 async fn ipca_payload_parses_and_skips_suppressed_values() {
     let t = ScriptedTransport::new();
     t.push(RawResponse::ok(fixture("ibge_ipca_7060.json")));
-    let p = Ibge::with_base_url(gateway(&t), "https://example.invalid/agregados/").unwrap();
+    let p = Ibge::with_base_url(gateway(&t), "https://example.invalid/agregados/")
+        .unwrap()
+        .with_clock(Arc::new(FixedClock(ts("2026-12-07T12:00:00Z"))));
     let q = p
         .transform_query(&request("ibge.sidra.7060.63", (2025, 10), (2026, 1)))
         .unwrap();
@@ -105,7 +109,11 @@ async fn ipca_payload_parses_and_skips_suppressed_values() {
     assert_eq!(obs[0].observation_date, date(2025, 10, 1));
     assert_eq!(obs[0].value, 0.16);
     assert_eq!(obs[1].observation_date, date(2025, 11, 1));
-    assert_eq!(obs[1].vintage_id.as_str(), "ibge-7060-63-20261207");
+    assert_eq!(obs[1].known_at, ts("2026-12-07T12:00:00Z"));
+    assert!(obs[1]
+        .vintage_id
+        .as_str()
+        .starts_with("ibge-7060-63-20261207T120000Z-"));
     assert!(obs
         .iter()
         .all(|o| !o.is_preliminary && o.realtime_end.is_none()));
@@ -152,4 +160,46 @@ fn unknown_series_are_rejected() {
     assert!(p
         .transform_query(&request("bcb.sgs.432", (2025, 1), (2025, 2)))
         .is_err());
+}
+
+async fn capture(clock: &str, body: &str) -> Vec<sentinel_core::MacroObservation> {
+    let t = ScriptedTransport::new();
+    t.push(RawResponse::ok(body.as_bytes().to_vec()));
+    let p = Ibge::with_base_url(gateway(&t), "https://example.invalid/agregados")
+        .unwrap()
+        .with_clock(Arc::new(FixedClock(ts(clock))));
+    let q = p
+        .transform_query(&request("ibge.sidra.7060.63", (2025, 10), (2025, 10)))
+        .unwrap();
+    let raw = p.extract_raw(&q).await.unwrap();
+    p.parse_payload(&raw).unwrap()
+}
+
+fn body(v: &str) -> String {
+    format!(
+        r#"[{{"id":"63","resultados":[{{"series":[{{"serie":{{"202510":"{v}"}}}}]}}]}}]"#
+    )
+}
+
+#[tokio::test(start_paused = true)]
+async fn backfill_is_invisible_before_first_capture() {
+    let obs = capture("2026-12-07T12:00:00Z", &body("0.16")).await;
+    let q = |as_of: &str| sentinel_core::PointInTimeQuery {
+        series_id: SeriesId::new("ibge.sidra.7060.63").unwrap(),
+        as_of_date: ts(as_of),
+        start_observation: None,
+        end_observation: None,
+        include_preliminary: true,
+    };
+    assert!(sentinel_core::select_pit_series(&obs, &q("2025-11-30T00:00:00Z")).is_empty());
+    assert_eq!(sentinel_core::select_pit_series(&obs, &q("2026-12-07T12:00:00Z")).len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn same_day_revisions_get_distinct_vintages() {
+    let a = capture("2026-12-07T12:00:00Z", &body("0.16")).await;
+    let b = capture("2026-12-07T12:00:00Z", &body("0.17")).await; // same instant, revised value
+    let c = capture("2026-12-07T20:00:00Z", &body("0.16")).await; // same value, later capture
+    assert_ne!(a[0].vintage_id, b[0].vintage_id);
+    assert_ne!(a[0].vintage_id, c[0].vintage_id);
 }

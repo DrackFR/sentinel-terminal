@@ -6,7 +6,10 @@ mod common;
 use std::collections::HashMap;
 
 use common::*;
-use sentinel_core::{DataHubTopic, DataProvider, ProviderOutput, ProviderRequest, SeriesId};
+use sentinel_core::{
+    select_pit_series, DataHubTopic, DataProvider, PointInTimeQuery, ProviderOutput,
+    ProviderRequest, SeriesId,
+};
 use sentinel_providers::http::{Auth, RawResponse, ScriptedTransport, SecretString};
 use sentinel_providers::official::fred_alfred::FredAlfred;
 
@@ -49,7 +52,8 @@ async fn realtime_window_is_preserved_as_known_at_realtime_end_and_vintage() {
     assert_eq!(first.observation_date, date(2026, 9, 1));
     assert_eq!(first.value, 320.0);
     assert_eq!(first.known_at, ts("2026-10-15T00:00:00Z"));
-    assert_eq!(first.realtime_end, Some(ts("2026-11-12T00:00:00Z")));
+    // Inclusive ALFRED end 2026-11-12 => exclusive core end = next UTC midnight.
+    assert_eq!(first.realtime_end, Some(ts("2026-11-13T00:00:00Z")));
     assert_eq!(first.vintage_id.as_str(), "alfred-CPIAUCSL-20261015");
 
     let revised = &obs[1];
@@ -61,7 +65,8 @@ async fn realtime_window_is_preserved_as_known_at_realtime_end_and_vintage() {
 
     // The first vintage is only visible inside its window (point-in-time correctness).
     assert!(first.is_visible_as_of(ts("2026-11-01T00:00:00Z")));
-    assert!(!first.is_visible_as_of(ts("2026-11-12T00:00:00Z")));
+    assert!(first.is_visible_as_of(ts("2026-11-12T12:00:00Z")));
+    assert!(!first.is_visible_as_of(ts("2026-11-13T00:00:00Z")));
     assert!(revised.is_visible_as_of(ts("2026-12-01T00:00:00Z")));
     assert_eq!(obs[2].value, 321.1);
     assert_eq!(obs[2].observation_date, date(2026, 10, 1));
@@ -139,4 +144,37 @@ fn foreign_series_are_rejected() {
     let mut bad = request();
     bad.topic = DataHubTopic::MacroPit(SeriesId::new("bcb.sgs.432").unwrap());
     assert!(p.transform_query(&bad).is_err());
+}
+
+#[tokio::test(start_paused = true)]
+async fn pit_selection_is_correct_on_both_sides_of_the_vintage_boundary() {
+    let t = ScriptedTransport::new();
+    t.push(RawResponse::ok(fixture("fred_cpiaucsl_alfred.json")));
+    let p = provider(&t);
+    let q = p.transform_query(&request()).unwrap();
+    let raw = p.extract_raw(&q).await.unwrap();
+    let ProviderOutput::MacroObservations(obs) =
+        p.transform_data(raw, &StubResolver::default()).unwrap()
+    else {
+        panic!()
+    };
+    let value_at = |as_of: &str| {
+        let query = PointInTimeQuery {
+            series_id: SeriesId::new("fred.CPIAUCSL").unwrap(),
+            as_of_date: ts(as_of),
+            start_observation: Some(date(2026, 9, 1)),
+            end_observation: Some(date(2026, 9, 1)),
+            include_preliminary: true,
+        };
+        select_pit_series(&obs, &query)
+            .first()
+            .map(|o| (o.value, o.vintage_id.to_string()))
+    };
+    // Noon on Nov 12 (last inclusive day of the first vintage) still sees it ...
+    assert_eq!(value_at("2026-11-12T12:00:00Z").unwrap().0, 320.0);
+    // ... and from Nov 13 00:00Z the revision is the visible one.
+    assert_eq!(value_at("2026-11-13T00:00:00Z").unwrap().0, 320.5);
+    assert_eq!(value_at("2026-11-13T12:00:00Z").unwrap().0, 320.5);
+    // Before the first vintage was published nothing is visible.
+    assert!(value_at("2026-10-14T23:59:59Z").is_none());
 }
