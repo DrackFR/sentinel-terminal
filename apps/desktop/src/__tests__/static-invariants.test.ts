@@ -23,24 +23,23 @@ function sourceFiles(): { rel: string; text: string }[] {
 const foreign = (rel: string): boolean => /^(ipc|widgets)\//.test(rel);
 const prod = () => sourceFiles().filter((f) => !f.rel.startsWith("__tests__/") && !foreign(f.rel));
 
-describe("design tokens", () => {
+describe("design tokens (UI 2.0)", () => {
   const tokens = fs.readFileSync(new URL("styles/tokens.css", srcDir), "utf-8");
 
   it.each([
-    ["--bg-canvas", "#000000"], ["--bg-panel", "#07080A"], ["--bg-header", "#0E1116"], ["--bg-elevated", "#161B22"],
-    ["--border-default", "#1F242D"], ["--border-focus", "#384152"], ["--border-active-indicator", "#C0C8D2"],
-    ["--text-primary", "#E6EAF0"], ["--text-secondary", "#9AA4B2"], ["--text-muted", "#5C6675"],
-    ["--semantic-up", "#18C97E"], ["--semantic-down", "#F2484B"], ["--semantic-warn", "#F5A524"], ["--semantic-ai", "#4CC9F0"],
+    ["--bg", "#000000"], ["--surface", "#0a0a0b"], ["--surface-2", "#111113"], ["--surface-3", "#18181b"],
+    ["--text-strong", "#ffffff"], ["--text", "#ededee"], ["--accent", "#78aaff"],
+    ["--up", "#4cc38a"], ["--down", "#e5484d"], ["--warn", "#d6a64a"],
   ])("%s = %s", (name, value) => {
     expect(tokens).toMatch(new RegExp(`${name}:\\s*${value};`, "i"));
   });
 
-  it("defines typography tokens and tabular-nums", () => {
-    for (const name of ["--font-ui", "--font-mono", "--text-size-ui", "--text-size-data", "--line-height-data"]) {
+  it("defines the UI 2.0 typography tokens and tabular figures, and no mono token", () => {
+    for (const name of ["--font-display", "--font-ui", "--font-chip", "--fs-micro", "--fs-label", "--fs-data", "--fs-title", "--row-h"]) {
       expect(tokens).toContain(`${name}:`);
     }
-    expect(tokens).toContain("--line-height-data: 1.25");
-    expect(tokens).toContain("font-variant-numeric: tabular-nums");
+    expect(tokens).toContain("--numeric: tabular-nums;");
+    expect(tokens).not.toContain("--font-mono");
   });
 });
 

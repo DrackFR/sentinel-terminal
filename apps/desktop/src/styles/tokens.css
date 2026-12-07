@@ -1,177 +1,104 @@
-/*
- * Obsidian & Brushed Silver — design tokens.
- * Single source of truth for every color in apps/desktop. Components consume
- * these custom properties exclusively; no hex values outside this file.
- */
+/* Sentinel UI 2.0 tokens. Source of truth: docs/design/ui-2.0/tokens.css (parity-tested). */
+
+/* Self-hosted fonts (SIL OFL 1.1). Prototype: ./fonts/. App: @fontsource-variable packages. */
+
 :root {
-  /* Surfaces (Obsidian) */
-  --bg-canvas: #000000;
-  --bg-panel: #07080A;
-  --bg-header: #0E1116;
-  --bg-elevated: #161B22;
-
-  /* Hairlines (1px) */
-  --border-default: #1F242D;
-  --border-focus: #384152;
-  --border-active-indicator: #C0C8D2;
-
-  /* Brushed Silver text */
-  --text-primary: #E6EAF0;
-  --text-secondary: #9AA4B2;
-  --text-muted: #5C6675;
-
-  /* Strict functional semantics */
-  --semantic-up: #18C97E;
-  --semantic-down: #F2484B;
-  --semantic-warn: #F5A524;
-  --semantic-ai: #4CC9F0;
-
-  /* Typography: geometric sans 11-12px, monospace 11-13px, tabular numerals */
-  --font-ui: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
-  --font-mono: "JetBrains Mono", "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
-  --text-size-ui: 12px;
-  --text-size-label: 11px;
-  --text-size-data: 12px;
-  --text-size-data-lg: 13px;
-  --line-height-data: 1.25;
-  --numeric-variant: tabular-nums;
-
-  /* Legacy aliases kept for the SPEC-0001 boot screen */
-  --surface-root: var(--bg-canvas);
-  --surface-panel: var(--bg-panel);
-  --surface-header: var(--bg-header);
-  --surface-elevated: var(--bg-elevated);
-  --hairline-default: var(--border-default);
-  --hairline-focus: var(--border-focus);
-  --hairline-active: var(--border-active-indicator);
-  --text-meta: var(--text-muted);
-  --signal-up: var(--semantic-up);
-  --signal-down: var(--semantic-down);
-  --signal-warn: var(--semantic-warn);
-  --signal-ai: var(--semantic-ai);
-  --font-sans: var(--font-ui);
-  --font-size-label: var(--text-size-label);
-  --font-size-body: var(--text-size-ui);
-  --font-size-value: var(--text-size-data-lg);
-  --line-height-mono: var(--line-height-data);
-
-  /* Geometry */
-  --hairline: 1px;
-  --space-1: 4px;
-  --space-2: 8px;
-  --space-3: 12px;
-
   color-scheme: dark;
+
+  /* ---- Ground & surfaces ---- */
+  --bg: #000000;                 /* page ground, canvas, chart background */
+  --surface: #0a0a0b;            /* panel body, menus, command palette */
+  --surface-2: #111113;          /* panel header, toolbar, table header, row hover */
+  --surface-3: #18181b;          /* pressed / selected row, input fill on focus */
+  --glass: rgba(237, 237, 238, 0.06);      /* quiet fills (chips, segmented controls) */
+  --glass-hover: rgba(237, 237, 238, 0.10);
+  --glass-strong: rgba(237, 237, 238, 0.14); /* secondary button */
+  --glass-strong-hover: rgba(237, 237, 238, 0.22);
+
+  /* ---- Hairlines (always 1px) ---- */
+  --line: rgba(237, 237, 238, 0.12);         /* default divider, panel border */
+  --line-soft: rgba(237, 237, 238, 0.07);    /* table row separators, chart grid */
+  --line-strong: rgba(237, 237, 238, 0.22);  /* focused panel border, input border hover */
+
+  /* ---- Text ladder ---- */
+  --text-strong: #ffffff;                    /* headline figures, active tab, focused values */
+  --text: #ededee;                           /* primary values */
+  --text-muted: rgba(237, 237, 238, 0.62);   /* labels, secondary, dimmed continuation */
+  --text-faint: rgba(237, 237, 238, 0.40);   /* metadata, inactive rows, axis labels */
+  --text-ghost: rgba(237, 237, 238, 0.24);   /* placeholders, disabled */
+
+  /* ---- The single accent ---- */
+  --accent: #78aaff;                                   /* focus, selection, links, live dot */
+  --accent-dim: rgba(120, 170, 255, 0.14);             /* selection fill */
+  --accent-line: rgba(120, 170, 255, 0.45);            /* focus ring, active underline */
+  --glow: 0 0 5px rgba(120, 170, 255, 0.38);           /* the only shadow in the system */
+
+  /* ---- Market semantics (muted, never neon) ---- */
+  --up: #4cc38a;
+  --down: #e5484d;
+  --up-fill: rgba(76, 195, 138, 0.16);
+  --down-fill: rgba(229, 72, 77, 0.16);
+  --up-fill-strong: rgba(76, 195, 138, 0.34);
+  --down-fill-strong: rgba(229, 72, 77, 0.34);
+  --warn: #d6a64a;               /* STALE, delayed "*", human checkpoint */
+  --ai: var(--accent);           /* AI provenance markers reuse the accent */
+
+  /* Heatmap ramp (diverging, 7 steps) */
+  --heat-n3: #5c1f22; --heat-n2: #7d2a2e; --heat-n1: #3a1c1e;
+  --heat-0: #161618;
+  --heat-p1: #16301f; --heat-p2: #1d5236; --heat-p3: #23704a;
+
+  /* Categorical series palette (muted, ordered; accent first) */
+  --series-1: #78aaff; --series-2: #ededee; --series-3: #e3c07b; --series-4: #7fd1b9;
+  --series-5: #e58fa0; --series-6: #b59cff; --series-7: #f0a36b; --series-8: #93a7bb;
+
+  /* Link-group colors (panel linking, like A/B/C groups) */
+  --link-a: #78aaff; --link-b: #e3c07b; --link-c: #7fd1b9; --link-d: #e58fa0;
+
+  /* ---- Typography ---- */
+  --font-display: "Inter Tight", "Inter", "Helvetica Neue", Arial, sans-serif; /* figures, titles */
+  --font-ui: "Inter", system-ui, -apple-system, "Segoe UI", Arial, sans-serif;  /* everything else */
+  --font-chip: "Unbounded", "Inter", sans-serif;                                /* tiny codes only */
+  --numeric: tabular-nums;      /* every number uses Inter with tabular figures; no monospace face */
+
+  --fs-micro: 10px;   /* chip codes, axis ticks */
+  --fs-label: 11px;   /* labels, table headers, eyebrows (uppercase, +0.06em) */
+  --fs-data: 12px;    /* table cells, values, menu items, tabs */
+  --fs-ui: 12.5px;    /* inputs, command line */
+  --fs-title: 13px;   /* panel titles (Inter 500) */
+  --fs-h3: 18px;      /* section figures (Inter Tight 300, -0.02em) */
+  --fs-h2: 28px;      /* hero stat in a panel (Inter Tight 300, -0.03em) */
+  --fs-h1: 44px;      /* full-screen function hero (Inter Tight 300, -0.035em) */
+  --lh-data: 1.35;
+  --track-display: -0.03em;
+  --track-eyebrow: 0.06em;
+
+  /* ---- Geometry ---- */
+  --radius: 2px;      /* buttons, inputs, chips, panels */
+  --radius-md: 4px;   /* media frames, cards */
+  --space-1: 2px; --space-2: 4px; --space-3: 6px; --space-4: 8px; --space-5: 12px;
+  --space-6: 16px; --space-7: 24px; --space-8: 36px;
+  --row-h: 20px;      /* dense table row */
+  --row-h-comfy: 24px;
+  --titlebar-h: 32px; /* custom window titlebar with tabs */
+  --toolbar-h: 28px;  /* launchpad toolbar */
+  --panel-header-h: 26px;
+  --statusbar-h: 20px;
+
+  /* ---- Motion (slow fades, nothing bouncy) ---- */
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --dur-fast: 120ms;
+  --dur: 240ms;
+  --dur-slow: 600ms;
 }
 
-*,
-*::before,
-*::after {
-  box-sizing: border-box;
-}
-
-html,
-body {
-  margin: 0;
-  height: 100%;
-  background: var(--surface-root);
-  color: var(--text-primary);
-  font-family: var(--font-sans);
-  font-size: var(--font-size-body);
-}
-
-/* Monospace + tabular numerals for every number, ticker and command. */
-.mono,
-[data-numeric] {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  line-height: var(--line-height-data);
-}
-
-.boot {
-  display: grid;
-  grid-template-rows: auto 1fr;
-  height: 100%;
-}
-
-.boot__header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: var(--space-1) var(--space-2);
-  background: var(--surface-header);
-  border-bottom: var(--hairline) solid var(--hairline-default);
-}
-
-.boot__mark {
-  font-family: var(--font-mono);
-  font-size: var(--font-size-value);
-  letter-spacing: 0.2em;
-  color: var(--text-primary);
-}
-
-.boot__badge {
-  font-family: var(--font-mono);
-  font-size: var(--font-size-label);
-  font-variant-numeric: tabular-nums;
-  padding: 0 var(--space-1);
-  border: var(--hairline) solid var(--hairline-focus);
-  color: var(--text-secondary);
-}
-
-body[data-boot-state="ok"] .boot__badge {
-  color: var(--signal-up);
-  border-color: var(--signal-up);
-}
-
-body[data-boot-state="error"] .boot__badge {
-  color: var(--signal-warn);
-  border-color: var(--signal-warn);
-}
-
-.boot__panel {
-  align-self: center;
-  justify-self: center;
-  min-width: 360px;
-  padding: var(--space-3);
-  background: var(--surface-panel);
-  border: var(--hairline) solid var(--hairline-default);
-}
-
-.boot__label {
-  margin: 0;
-  font-size: var(--font-size-label);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--text-secondary);
-}
-
-.boot__value {
-  margin: var(--space-1) 0 var(--space-3);
-  font-family: var(--font-mono);
-  font-size: var(--font-size-value);
-  line-height: var(--line-height-mono);
-  color: var(--text-primary);
-}
-
-.boot__meta {
-  display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: var(--space-1) var(--space-3);
-  margin: 0;
-  padding-top: var(--space-2);
-  border-top: var(--hairline) solid var(--hairline-default);
-}
-
-.boot__meta dt {
-  font-size: var(--font-size-label);
-  color: var(--text-meta);
-}
-
-.boot__meta dd {
-  margin: 0;
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  line-height: var(--line-height-mono);
-  color: var(--text-primary);
+html, body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--fs-data);
+  line-height: var(--lh-data);
+  font-variant-numeric: var(--numeric);
+  font-feature-settings: "tnum" 1, "cv11" 1, "ss01" 1; /* Inter: tabular, single-storey a, open digits */
+  -webkit-font-smoothing: antialiased;
 }
