@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "maintainer": "Tech Lead orchestrator (Architect role). Hand-maintained development ledger; see SPEC-0019 §4.2 for the schema.",
-  "updated_at": "2026-12-07T23:10:00Z",
+  "updated_at": "2026-12-07T23:20:00Z",
   "waves": [
     {
       "id": 0,
@@ -653,6 +653,21 @@
       "date": "2026-12-07",
       "by": "human",
       "text": "Model routing: Claude Opus 5.5 (high) and Antigravity Gemini 4 Neon only; no Codex"
+    },
+    {
+      "date": "2026-12-07",
+      "by": "human",
+      "text": "Usage: Sentinel is private, non-commercial for now; future distribution at most BYOK, open-source at launch, possibly under a nonprofit. License posture revisited before public release."
+    },
+    {
+      "date": "2026-12-07",
+      "by": "human",
+      "text": "COTAHIST/B3-site auto-download stays opt-in (off by default); manual import is the default path."
+    },
+    {
+      "date": "2026-12-07",
+      "by": "human",
+      "text": "Soar-Terminal (owner's own project) code may be reused; FinceptTerminal (AGPL) only via clean-room rewrite (functional inventory by a tainted reader, implementation by untainted agents from official docs)."
     }
   ],
   "open_risks": [
