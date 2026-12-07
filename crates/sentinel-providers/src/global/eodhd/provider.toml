@@ -1,0 +1,20 @@
+id = "eodhd"
+region = "Global"
+asset_classes = ["EQ", "ETF", "IDX", "CUR", "CC"]
+protocols = ["rest"]
+pit_vintages = false
+byok_required = true
+# Personal / non-commercial BYOK tier: never bundle, cache for redistribution or commit
+# EODHD payloads (crates/sentinel-providers/AGENTS.md section 4).
+commercial_redistribution_allowed = false
+contract_tests = ["tests/eodhd_contract.rs"]
+
+# EODHD: 1,000 API calls per minute. Limiter tokens are *API calls*, not HTTP requests:
+# a Bulk EOD request costs 100 calls (`GatewayRequest::cost = 100`), single-symbol EOD,
+# splits and dividends cost 1 each. `burst` must stay >= 100 so one bulk call fits the
+# bucket. The 100,000 calls/day plan quota is tracked in code (`daily_call_budget`).
+[rate_limit]
+kind = "token_bucket"
+requests = 1000
+per_seconds = 60
+burst = 1000
