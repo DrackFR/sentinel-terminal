@@ -61,6 +61,64 @@
 > - §4.2.4 defines `data_age` as the delivery delay of the last data payload and `silence` as the time since the last receipt of any envelope, `Status` included. A quiet but healthy venue therefore stays `A`, and staleness of a quiet stream is decided by silence alone (SPEC-0007 A2 keepalives).
 > - `BrokerPublisher` implements `DataHubSink` unconditionally. `CommandResolutionDto` carries `invokedCode` (from `ParsedCommand::invoked_code`, SPEC-0011 §4.4.8). Adjusted OHLCV uses `AnalyticalBatch::to_ohlcv_bars`.
 > - Process and CI checks moved out of §7 into a stage-gate list, so every §7 item is verifiable offline.
+>
+> **Amendment A3 (2026-12-08, Architect — D3 knowable instant of a bar; issue #27 item 9; follow-up milestone F-D3):** §4.4 steps 2–3 and the §7 `fetch_ohlcv_arrow` criterion are corrected in place. SPEC-0003 Amendment A2 carries the matching storage contract.
+> - **Finding (audited against `main` @ `16d2d0b`).** A bar's `timestamp_ns` is a **label**, not the instant the bar became knowable, and `raw_ohlcv` stores no knowable instant. The step-2 clamp `end = min(end, as_of_ns)` therefore filters on the label, which leaks data that was not knowable at `as_of` (Rule D3, `/AGENTS.md` §4: "`known_at` must never be earlier than the moment the value became public"):
+>   - *Intraday bars are open-stamped.* The recorder roll-up stamps the bucket start (`crates/sentinel-providers/src/stream/recorder/rollup.rs:26`, `:75`, `:89`; SPEC-0007 §4.6.8). brapi `5m` bars keep the vendor epoch (`src/brapi/mod.rs:609`). A 1-minute bar that opens at `as_of − 30 s` is returned with its final high, low, close and volume.
+>   - *Daily bars are date-stamped at `00:00:00Z` of the trade date* (`official/b3_cotahist/parser.rs:50`, `global/eodhd/parse.rs:28`, `global/tiingo/mod.rs:379`; SPEC-0035 §4.2 convention, CS-35-13). The clamp returns the whole day's final bar to any `as_of` later in that UTC day, mid-session included.
+>   - *The merged test asserts the leak.* `apps/desktop/src-tauri/tests/commands.rs:64-89` seeds 1-minute bars and, at `as_of = T0 + 50 min`, expects 51 rows: the bar that **opens** at `as_of` is returned with values that close at `T0 + 51 min`.
+>   - *The storage join has no bar cutoff at all.* `query_ohlcv_with_macro_pit_arrow` applies the PIT guard to the macro side only; bars are bounded by `start_ns..=end_ns` alone (`crates/sentinel-storage/src/analytical/mod.rs:239-257`).
+>   - *Reach today.* On the UI path the leak is real at the contract level: `fetch_ohlcv_arrow` (`apps/desktop/src-tauri/src/commands/storage.rs:123-137`) serves whatever storage holds. In practice it is latent: the only callers of `write_raw_ohlcv_parquet` are tests and benches, because no vendor producer runs in the desktop (A1, gap G1). No strategy path reads `raw_ohlcv` yet: SPEC-0015 is drafting and its §4.3 PIT column for `raw_ohlcv` ("bar close (market event)") names a column that does not exist. Producer-side guards are uneven. brapi `5m` treats the open as the visible instant (`src/brapi/mod.rs:626`), so a still-forming bar passes. The daily guards of brapi, EODHD, Tiingo and COTAHIST use the end of the **UTC** day (`src/brapi/mod.rs:627-631`, `global/eodhd/mod.rs:598-600`, `global/tiingo/mod.rs:380-382`, `official/b3_cotahist/mod.rs:327-328`), which is earlier than D3's date-only rule for every zone west of UTC. The recorder query filters trades by `received_at_ns <= as_of` (`stream/recorder/segment.rs:713-714`), so its bars hold only known trades, but the last bucket is partial and carries no flag.
+> - **Decision.** A bar is visible at `as_of` iff `known_at_ns <= as_of_ns`, where `known_at_ns` is the bar's **knowable instant**, never its open or its label. `known_at_ns` is computed once, at write time, by one pure core function, and stored per row in `raw_ohlcv`:
+>   - `sentinel_core::BarClock` is `Intraday { interval_secs: u32 }` or `Daily { exchange_tz: Option<jiff::tz::TimeZone> }`. `sentinel_core::bar_known_at_ns(bar: &RawOhlcvBar, clock: &BarClock) -> Result<i64, CoreError>` returns:
+>     - **intraday:** `timestamp_ns + interval_secs × 10⁹`, the bar's end. `timestamp_ns` is the bar's **start**; a producer whose vendor stamps the end converts to the start first. `interval_secs = 0` or an overflow is an error.
+>     - **daily:** `timestamp_ns` must be exactly `00:00:00Z` (a multiple of `86_400 × 10⁹`), otherwise an error, never a guess (SPEC-0035 §4.2). Let `D` be the UTC civil date of `timestamp_ns`, i.e. the exchange trade date. The result is the first instant of civil day `D + 1` in `exchange_tz` (DST-aware). With `None` it is `D + 1 12:00:00Z`, the D3 rule for an unknown zone. This is the D3 date-only rule (`/AGENTS.md` §4), with the same vectors as SPEC-0028 §4.4.7 and the same rule as SPEC-0035 §4.2 `bar_known_at`. It is deliberately not the session close: no v1 source publishes a close instant (SPEC-0035 Q11).
+>   - **Invariant:** `known_at_ns > timestamp_ns` on every row. A bar's label is never visible before the bar exists, so the step-2 clamp stays valid as a pruning bound.
+> - **Forming bars.** `raw_ohlcv` never holds a forming bar. `write_raw_ohlcv_parquet` takes the producer's `captured_at` (the instant the vendor response was fully received). If any row has `known_at_ns > captured_at`, the call fails with `StorageError::InvalidInput` and nothing is written. Consequence: a daily bar of trade date `D` is ingestible only from `bar_known_at(D)` on, for example from `D + 1 03:00Z` for B3. Outside storage, a forming bar may reach a **display** path only if all of these hold:
+>   - it is computed solely from inputs received at or before `as_of`;
+>   - it is visibly marked as forming;
+>   - it is never persisted.
+>
+>   The SPEC-0008 `GIP`/`GIP5` live overlay meets this as specified. A forming bar never reaches a **strategy** path (SPEC-0015 queries, SPEC-0017 `Context`/`snapshot()`, BQuant jobs). There, "visible" always means `known_at_ns <= decision_ts` or `as_of`.
+> - **Query rule.** `AnalyticalStore::query_raw_ohlcv_arrow` gains a required `as_of_ns: i64`, and its SQL adds `AND known_at_ns <= ?`. `query_ohlcv_with_macro_pit_arrow` filters bars by `known_at_ns <= query.as_of_date` as well. `start_ns`/`end_ns` stay bounds on the label `timestamp_ns`. The returned schema stays exactly `ohlcv_arrow_schema()`: six columns, 48 bytes per row. `known_at_ns` is a storage column; it is not on the wire, not in `RawOhlcvBar` and not in the §5 benches. A `raw_ohlcv` file without `known_at_ns` fails the query (fail closed); nothing infers a knowable instant from a label. No production file exists on `main`, so no migration is needed.
+> - **Acceptance vectors (F-D3; all binding).** `T0 = 2026-03-02T14:00:00Z`. "Rows" means rows returned through `fetch_ohlcv_arrow` (`tauri::test`) and through `query_raw_ohlcv_arrow` directly.
+>   - **V1, intraday bar straddling `as_of`.** 1-minute bars `k = 0..119` at `T0 + k min`, written with `Intraday { 60 }` and `captured_at = T0 + 3 h`, queried over `[T0, T0 + 119 min]`:
+>     - `as_of = T0 + 50 min 30 s` returns 50 rows (`k = 0..49`). Bar 50 (`14:50`–`14:51`) is excluded.
+>     - `as_of = T0 + 50 min` returns 50 rows, the last at `14:49:00Z`. Bar 49 is visible because `known_at == as_of` is inclusive. The bar that opens at `as_of` is excluded. This **replaces** the 51-row expectation of `tests/commands.rs:87`.
+>     - `as_of = T0 + 50 min − 1 ns` returns 49 rows.
+>   - **V2, daily bar on the date boundary.** A B3 bar for trade date `2026-03-02` (`timestamp_ns = 2026-03-02T00:00:00Z`, `Daily { America/Sao_Paulo }`) has `known_at = 2026-03-03T03:00:00Z`:
+>     - It is excluded at `as_of` `2026-03-02T15:00:00Z` (mid-session; today's code returns it), `2026-03-02T21:30:00Z` (after the close, same evening), `2026-03-03T00:00:00Z` (midnight UTC, today's provider rule) and `2026-03-03T02:59:59.999999999Z`.
+>     - It is included at `2026-03-03T03:00:00Z`.
+>     - `bar_known_at_ns` unit vectors:
+>       - `Daily { America/New_York }` gives `2026-03-06` → `2026-03-07T05:00:00Z` (EST) and `2026-03-09` → `2026-03-10T04:00:00Z` (EDT; DST began 2026-03-08).
+>       - `Daily { America/Sao_Paulo }` gives `2024-03-28` → `2024-03-29T03:00:00Z` and `2018-02-10` → `2018-02-11T02:00:00Z` (BRST).
+>       - `Daily { None }` gives `2026-03-02` → `2026-03-03T12:00:00Z`.
+>       - A daily stamp `2026-03-02T13:00:00Z` (the brapi vendor epoch) is an error.
+>   - **V3, last intraday bar of the session.** 5-minute bars `Intraday { 300 }` from `2026-03-02T13:00:00Z` to the last bar at `20:55:00Z`, written with `captured_at = 2026-03-02T22:00:00Z`:
+>     - The last bar is excluded at `as_of = 20:59:59.999999999Z` and included at `21:00:00Z`.
+>     - With `endNs = 2026-03-02T23:59:59Z` and `as_of = 20:58:00Z`, the last row returned is the `20:50:00Z` bar.
+>   - **V4, a forming bar is never stored.** Writing the `20:55:00Z` bar of V3 with `captured_at = 20:57:00Z` fails with `StorageError::InvalidInput`, and the partition's file set is unchanged. Writing the V2 daily bar with `captured_at = 2026-03-03T00:30:00Z` fails the same way.
+>   - **V5, the join path.** `query_ohlcv_with_macro_pit_arrow` over `[2026-03-02T00:00Z, 2026-03-02T00:00Z]` with `as_of_date = 2026-03-02T15:00:00Z` returns 0 rows when the only bar is the V2 bar.
+>   - **V6, legacy file.** A `raw_ohlcv` Parquet file written without `known_at_ns` makes `query_raw_ohlcv_arrow` return an error, never rows.
+>   - **V7, wire schema.** Every `fetch_ohlcv_arrow` response decodes to exactly `ohlcv_arrow_schema()`, and the §5.1 bench numbers stay in force unchanged.
+> - **Implementation: follow-up milestone F-D3** (closes issue #27 item 9).
+>   - *Branch and routing:* `fix/spec-0006-d3-bar-known-at`, from `main`. Implementer Claude Opus 5.5 (high effort); reviewer in a clean context (A1 routing).
+>   - *Closed boundary:*
+>     - `crates/sentinel-core/src/ohlcv.rs` (`BarClock`, `bar_known_at_ns`, unit vectors) and the one re-export line next to `pub use ohlcv::RawOhlcvBar;` in `crates/sentinel-core/src/lib.rs`;
+>     - `crates/sentinel-storage/src/analytical/{mod.rs,partitions.rs}`, `crates/sentinel-storage/tests/analytical.rs` and the call sites in `crates/sentinel-storage/benches/storage_bench.rs`;
+>     - `apps/desktop/src-tauri/src/commands/storage.rs`, `apps/desktop/src-tauri/tests/{commands.rs,common/app.rs}`.
+>   - *No new dependency.* Nothing else changes, and no provider file is touched.
+>   - *Ordering:*
+>     - F-D3 must merge before any production `raw_ohlcv` writer (the gap-G1 host), before any panel that reads historical bars (SPEC-0008 `G`/`GIP`, SPEC-0020 M2), and before SPEC-0015/0017 read `raw_ohlcv`.
+>     - SPEC-0027 (planned) owns `crates/sentinel-storage/src/**`. F-D3 is a serialization point inside `src/analytical/**`, handled like SPEC-0027 A1's `src/lib.rs` rule: whichever branch merges second rebases and keeps the other's hunks.
+>     - The stage gate is the usual one: `cargo fmt/clippy/test --locked` on the touched crates, with literal outputs in the handoff.
+> - **Cross-spec requests (not blocking F-D3; the storage filter is authoritative):**
+>   - **X-06-A3-1, brapi owner (SPEC-0004 line, together with CS-35-13).** The `5m` visibility guard must use the bar end (`ts + 300 s`), not the open (`src/brapi/mod.rs:626`). Daily bars must be stamped at `00:00Z` of the `America/Sao_Paulo` trade date and written with `Daily { America/Sao_Paulo }`.
+>   - **X-06-A3-2, SPEC-0010 follow-up and SPEC-0028 M2 (§4.4.7).** Align the EODHD, Tiingo and COTAHIST daily guards (end of UTC day) with the date-only rule in the exchange zone. Until then, a provider may return a bar that storage will not show until the D3 instant. That is safe, but inconsistent.
+>   - **X-06-A3-3, SPEC-0015 (with CS-35-10).** The §4.3 PIT column of `raw_ohlcv` becomes `known_at_ns` (Int64 ns, this amendment) instead of "bar close (market event)".
+>   - **X-06-A3-4, SPEC-0007 owner.** `trade_bars_from_segments` (`stream/recorder/segment.rs:688-736`) returns a last bucket whose end is after `as_of_received_ns`, and the bucket is not flagged. Either drop it or add a completeness flag. Until then, a strategy consumer drops any `TradeBar` with `timestamp_ns + interval_secs × 10⁹ > as_of_received_ns`.
+>   - SPEC-0017 needs no change: its fill rule "first bar with `timestamp > decision_ts`" uses the label, which is the correct fill clock, and its visibility rule `known_at <= decision_ts` now has a stored column. SPEC-0024 §4.4.1 ("bar close ≤ as_of") and SPEC-0035 §4.2 (daily `bar_known_at`) already agree with this rule.
+> - **Out of scope:** vendor revisions of an already-stored bar (raw OHLCV stays non-bitemporal, D3), an `interval` column in `raw_ohlcv` (SPEC-0035 CS-35-13 allows one but does not require it), and any `contracts.ts` change, since the wire schema is unchanged.
 
 ---
 
@@ -341,8 +399,8 @@ Never echo user-typed command text or secret material in an error or a log (S5).
    - `startNs`/`endNs` parse as `i64` from `^-?[0-9]{1,19}$` (otherwise `InvalidArgument`);
    - `start ≤ end`;
    - `asOfUtc` parses as `jiff::Timestamp` (RFC 3339 with `Z` or an explicit offset).
-2. **Clamp to the knowledge time:** `end = min(end, as_of_ns)`, so bars after the cutoff are never returned (Rule D3). If `as_of < start`, return a schema-only stream.
-3. **Read:** call `AnalyticalStore::query_raw_ohlcv_arrow(&figi, start, end)`.
+2. **Prune by the knowledge time:** `end = min(end, as_of_ns)`. This is only a pruning bound on the label, which is valid because `known_at_ns > timestamp_ns` (A3). If `as_of < start`, return a schema-only stream.
+3. **Read:** call `AnalyticalStore::query_raw_ohlcv_arrow(&figi, start, end, as_of_ns)`. Storage returns only bars with `known_at_ns <= as_of_ns`, the bar's knowable instant: the bar end for intraday bars, and the D3 date-only instant for daily bars. A bar's open or label is never used (Rule D3, A3; SPEC-0003 A2).
 4. **Transform:**
    - `Raw`: return as is.
    - `SplitAdjusted` / `TotalReturn`: return `IpcError::AdjustmentUnavailable` until storage exposes `AnalyticalStore::query_corporate_actions(&Figi, as_of: jiff::Timestamp) -> Result<Vec<CorporateActionEvent>, StorageError>` (storage amendment request). After that, convert the batch to bars with `AnalyticalBatch::to_ohlcv_bars` (SPEC-0011 §4.4.5), call `sentinel_core::compute_adjusted_ohlcv(&bars, &actions, mode, as_of)`, then `AnalyticalBatch::from_ohlcv`.
@@ -478,7 +536,7 @@ git diff -w --name-only origin/main...HEAD
 - [ ] `tests/bindings_sync.rs` proves `apps/desktop/src/ipc/bindings.ts` is byte-identical to the tauri-specta export, and the bindings compile under `npm --prefix apps/desktop run typecheck`. Every handler is either specta-collected or listed in `BINARY_COMMANDS`, and no wire DTO uses a 64-bit integer.
 - [ ] §5.1 Criterion output shows `ohlcv_100k_roundtrip` median and p95 **< 8.33 ms**. §5.2 proves exact numeric fidelity through `tauri::test`, and §5.3 proves zero-copy hand-off. Literal outputs are pasted, and the §5.4 WebView timing is recorded.
 - [ ] `fetch_ohlcv_arrow`:
-  - never returns bars after `asOfUtc`;
+  - returns only bars with `known_at_ns <= asOfUtc`: never a bar that opens before `asOfUtc` but closes after it, and never a daily bar before its D3 date-only instant. The A3 vectors V1–V3 and V5–V7 pass, and storage tests V4 and V6 pass;
   - rejects a malformed `startNs`/`endNs`/`asOfUtc` with `InvalidArgument`;
   - returns `AdjustmentUnavailable` for adjusted modes while storage lacks a corporate-action reader.
 - [ ] `fetch_macro_pit_arrow` requires `asOfUtc`.
