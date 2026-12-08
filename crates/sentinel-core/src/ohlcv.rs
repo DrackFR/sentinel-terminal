@@ -108,6 +108,7 @@ pub fn bar_known_at_ns(bar: &RawOhlcvBar, clock: &BarClock) -> Result<i64, CoreE
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
     use super::*;
 
     #[test]
