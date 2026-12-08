@@ -335,6 +335,74 @@ describe("launchpad toolbar through DOM events (§4.5)", () => {
     expect(m.redoDepth).toBe(1);
   });
 
+  it("the canvas follows a host resize: dock, placement and the offscreen check use the new size", () => {
+    vi.useFakeTimers();
+    const host = { width: 1600, height: 820 };
+    h = makeShell("16:9", {
+      measureHost: () => ({ ...host }),
+      raf: (cb) => {
+        cb(0);
+        return 0;
+      },
+    });
+    h.shell.layout.setZoom(1);
+    h.open("AAPL DES");
+    const m = h.shell.layout;
+    expect(m.canvasSize).toEqual({ width: 1600, height: 820 });
+    host.width = 1920;
+    host.height = 1000;
+    window.dispatchEvent(new Event("resize"));
+    expect(m.canvasSize).toEqual({ width: 1920, height: 1000 });
+    expect(m.dockPanel(m.panels[0]!.id, "fill")).toBe(true);
+    expect(m.panels[0]!.rect).toEqual({ x: 4, y: 4, w: 1912, h: 992 });
+    host.width = 1280;
+    host.height = 700;
+    window.dispatchEvent(new Event("resize"));
+    vi.advanceTimersByTime(OFFSCREEN_CHECK_MS + 10);
+    expect(m.canvasSize).toEqual({ width: 1280, height: 700 });
+    // After destroy the listener is gone: a later resize changes nothing and throws nothing.
+    h.destroy();
+    h = undefined;
+    host.width = 1700;
+    expect(() => window.dispatchEvent(new Event("resize"))).not.toThrow();
+    expect(m.canvasSize).toEqual({ width: 1280, height: 700 });
+  });
+
+  it("with ResizeObserver the canvas host is observed, re-measured on change and disconnected on destroy", () => {
+    const observers: { cb: () => void; observed: Element[]; disconnected: boolean }[] = [];
+    class FakeRO {
+      readonly rec: { cb: () => void; observed: Element[]; disconnected: boolean };
+      constructor(cb: () => void) {
+        this.rec = { cb, observed: [], disconnected: false };
+        observers.push(this.rec);
+      }
+      observe(t: Element): void {
+        this.rec.observed.push(t);
+      }
+      unobserve(): void {}
+      disconnect(): void {
+        this.rec.disconnected = true;
+      }
+    }
+    vi.stubGlobal("ResizeObserver", FakeRO);
+    try {
+      const host = { width: 1600, height: 820 };
+      h = makeShell("16:9", { measureHost: () => ({ ...host }) });
+      const m = h.shell.layout;
+      const ro = observers.find((o) => o.observed.some((e) => e === h!.shell.activeView.el))!;
+      expect(ro).toBeDefined();
+      host.width = 1920;
+      host.height = 1000;
+      ro.cb();
+      expect(m.canvasSize).toEqual({ width: 1920, height: 1000 });
+      h.destroy();
+      h = undefined;
+      expect(ro.disconnected).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("WS opens the launchpad control panel: no badge, counts toward 12", () => {
     h = shell();
     for (let i = 0; i < 11; i += 1) h.open("AAPL DES");

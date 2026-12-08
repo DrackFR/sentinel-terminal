@@ -44,6 +44,11 @@ export class LaunchpadView {
   private lastMax: string | undefined;
   private docListeners: (() => void) | undefined;
   private readonly onScroll = (): void => this.scheduleOffscreenCheck();
+  /** Host resize (window maximize, side panes): dock, tile, cascade, placement and "fit" follow it. */
+  private readonly onHostResize = (): void => {
+    if (this.active) this.measure();
+  };
+  private readonly resizeObserver: ResizeObserver | undefined;
 
   constructor(
     readonly page: PageModel,
@@ -67,6 +72,12 @@ export class LaunchpadView {
     this.overlay.hidden = true;
     this.el.append(this.sizer, this.overlay);
     this.el.addEventListener("scroll", this.onScroll);
+    if (typeof ResizeObserver === "function") {
+      this.resizeObserver = new ResizeObserver(this.onHostResize);
+      this.resizeObserver.observe(this.el);
+    } else {
+      globalThis.addEventListener?.("resize", this.onHostResize);
+    }
     this.gestures = new GestureController(
       page.layout,
       {
@@ -336,6 +347,8 @@ export class LaunchpadView {
     this.gestures.cancel();
     this.unsubscribe();
     this.el.removeEventListener("scroll", this.onScroll);
+    if (this.resizeObserver !== undefined) this.resizeObserver.disconnect();
+    else globalThis.removeEventListener?.("resize", this.onHostResize);
     this.overlayParts?.destroy();
     this.dehydrate();
     this.el.remove();
