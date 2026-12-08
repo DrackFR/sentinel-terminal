@@ -70,6 +70,30 @@
 >
 >    The M3 `bcb` SGS `revision.json` preliminary→final flip (§4.8.2) uses a forward-filled 432 row. If M2 has already merged when this amendment lands, it ships as a SPEC-0028 follow-up PR inside the same boundary.
 
+> **Amendment A3 (2026-12-07, Architect — disjoint providers boundaries with SPEC-0029, SPEC-0030 and SPEC-0031; all milestones):**
+> 1. **Carve-outs.** Later Specs own these `crates/sentinel-providers` paths, so they are excluded from this Spec's boundary in every milestone. The `src/**` and `tests/**` globs in §2 do not reach them:
+>    - SPEC-0029 §2.1: `src/fundamentals_br/**`, including its synthetic fixtures under `src/fundamentals_br/fixtures/**`;
+>    - SPEC-0030 §2: `src/rates/**`, `tests/rates_*.rs` and `tests/fixtures/rates/**`;
+>    - SPEC-0031 §2: `src/official/econ_calendar/**`, `tests/econ_calendar_*.rs` and `tests/fixtures/econ_calendar/**`. `src/official/econ_calendar/**` is carved out of the `src/official/**` tree that this Spec otherwise owns. SPEC-0031's `benches/econ_calendar_bench.rs` is already outside §2, which lists only `benches/providers_bench.rs`.
+>
+>    The `sentinel-core` paths of these Specs are already disjoint from this Spec's core boundary (`src/calendar/**`, `tests/calendar.rs`), so they need no carve-out: SPEC-0029 `src/fundamentals/**`; SPEC-0030 `src/rates/**` and `tests/rates_*.rs`; SPEC-0031 `src/econ_calendar/**` and `tests/econ_calendar_*.rs`.
+> 2. **Shared hunks.** Other Specs add hunks to the files below. The §2 shared-hunk protocol applies; it is the same rule Amendment A1 applies under X-07b. Whichever branch merges second rebases onto `main`, re-applies only its own hunk and never hand-merges another Spec's lines.
+>    - `src/lib.rs`: `#[cfg(sentinel_has_fundamentals_br)] pub mod fundamentals_br;` (SPEC-0029 PF-2) and `#[cfg(sentinel_has_rates)] pub mod rates;` (SPEC-0030 PF-4). Both are Architect pre-flight hunks. This Spec's own hunk stays `pub mod policy; pub mod vintage;` and their re-exports.
+>    - `build.rs`: the `sentinel_has_fundamentals_br` (SPEC-0029 PF-2) and `sentinel_has_rates` (SPEC-0030 PF-4) file-existence hooks. `build.rs` is not in this Spec's closed list, so this Spec never edits it and cannot conflict there.
+>    - `src/manifest.rs`: `RATES_BUNDLED` merged into the manifest scan (SPEC-0030 PF-4, an Architect pre-flight hunk).
+>    - `src/official/mod.rs`: exactly one line, `pub mod econ_calendar;` (SPEC-0031).
+>    - `Cargo.toml`: exactly one `[[bench]]` stanza, `econ_calendar_bench` (SPEC-0031). This Spec's own edit stays the one §2 allows (an already-locked dev-dependency feature).
+>    - `src/policy/providers.toml`: the frozen `[providers.tesouro_transparente]` row and its one `limits` row (SPEC-0030 §4.8.4), and the `bea_ics`, `bls_ics` and `fred_release_dates` rows (SPEC-0031 §4.8). They are appended like the SPEC-0032 rows of Amendment A1.
+>    - `tests/fixtures/FIXTURES.toml`: one `[[fixture]]` row per file under `tests/fixtures/rates/**` (SPEC-0030) and `tests/fixtures/econ_calendar/**` (SPEC-0031).
+>
+>    SPEC-0030 and SPEC-0031 depend on M1–M3, so in practice they are the second branch.
+> 3. **Fixture gates (M3).** Unlike `tests/fixtures/news/**` (Amendment A1), the `rates` and `econ_calendar` folders stay in the global `FIXTURES.toml` inventory, because their owners append rows there.
+>    - `fixtures_provenance` still requires exactly one row per file under `tests/fixtures/rates/**` and `tests/fixtures/econ_calendar/**`. It skips only `tests/fixtures/news/**`.
+>    - `tests/fixture_families.rs` discovery skips `tests/fixtures/{news,rates,econ_calendar}/**`. These folders are not PersonalBB families: `FAMILIES.toml` stays at 24 (SPEC-0030 §2), and their files are not held to the §4.8.2 four-file shape.
+>    - `src/fundamentals_br/fixtures/**` is outside `tests/fixtures/`, so neither test reaches it. SPEC-0029's own `SYNTHETIC_FIXTURES_OK` gate covers it.
+>    - `policy_gate` (§4.3.4) still globs every `src/**/provider.toml`, including the carved-out trees, which it only reads. Each owner lands its `providers.toml` row in the same PR as its manifest.
+> 4. **Scope.** No contract, vector or milestone order changes. Only the wording of §2, §4.3.4, §4.8.3 and §7 changes, to point to these carve-outs.
+
 > **GitHub process (human owner):**
 > - Open a branch and a **draft PR** for each milestone with its first commit. Commit and push often, without `[skip ci]`, because these pushes exercise code.
 > - CI must be green on the PR. Reviews happen on the PR diff, and merges go through the PR.
@@ -138,6 +162,9 @@ The implementing agent may create or modify **only** the paths below, inside an 
   - `src/global/**` (SPEC-0010);
   - `src/rosetta/**` (SPEC-0025);
   - `src/news/**` (SPEC-0032, Amendment A1);
+  - `src/fundamentals_br/**` (SPEC-0029, Amendment A3);
+  - `src/rates/**` (SPEC-0030, Amendment A3);
+  - `src/official/econ_calendar/**` (SPEC-0031, Amendment A3), carved out of the `src/official/**` tree;
   - `src/brapi/**` (owned by the P-01 fix branch, PR #8, and its follow-ups), with one exception: in **M2 only**, the `approvedOn` → `known_at` mapping in `src/brapi/mod.rs` may be edited to call `date_known_at` (see the D3 migration below);
   - `src/official/b3_cotahist/**` (PR #8), with one exception: in **M2 only**, `src/official/b3_cotahist/calendar.rs` may be edited for the §4.4.6 delegation.
 - New subtrees created by this Spec: `src/http/{breaker.rs, retry.rs, single_flight.rs, admission.rs, redact.rs}`, `src/policy/**` (including `src/policy/providers.toml`), and `src/vintage/**`.
@@ -147,7 +174,7 @@ The implementing agent may create or modify **only** the paths below, inside an 
   - SPEC-0011 (PR #5): `tests/wiring.rs`;
   - PR #8: `tests/brapi_raw_rate.rs`, `tests/b3_cotahist_contract.rs`, `tests/fixtures/brapi_synm3_*.json`.
 
-  New tests go into new files. SPEC-0007 and SPEC-0025 keep their tests and fixtures under `src/stream/**` and `src/rosetta/**`, so they own nothing under `tests/`.
+  New tests go into new files. SPEC-0007 and SPEC-0025 keep their tests and fixtures under `src/stream/**` and `src/rosetta/**`, so they own nothing under `tests/`. Amendments A1 and A3 carve these paths out of the `tests/**` glob: `tests/news_*.rs` and `tests/fixtures/news/**` (SPEC-0032), `tests/rates_*.rs` and `tests/fixtures/rates/**` (SPEC-0030), `tests/econ_calendar_*.rs` and `tests/fixtures/econ_calendar/**` (SPEC-0031). `tests/fixtures/FIXTURES.toml` stays here; SPEC-0030 and SPEC-0031 append their rows to it (Amendment A3).
 - `crates/sentinel-providers/benches/providers_bench.rs`: new bench functions only.
 - `crates/sentinel-providers/Cargo.toml`: no new dependency. A dev-dependency edit is allowed only to enable an already-locked feature, and must be listed in the handoff.
 
@@ -171,13 +198,13 @@ The implementing agent may create or modify **only** the paths below, inside an 
 - `Cargo.toml`, `Cargo.lock`, `deny.toml`, `rust-toolchain.toml`
 - All of `crates/sentinel-core/**` except the paths listed above. In particular `provider.rs` (`ProviderManifest`), `bitemporal.rs` (`MacroObservation`), `error.rs` and `src/rosetta/**` (SPEC-0025) are read-only.
 - `crates/sentinel-storage/**`, `crates/sentinel-mcp/**`, `crates/sentinel-squant/**`, `crates/sentinel-llm/**`, `apps/**`, `python/**`
-- `crates/sentinel-providers/src/{stream,global,rosetta}/**`
+- `crates/sentinel-providers/src/{stream,global,rosetta,news,fundamentals_br,rates}/**`, `crates/sentinel-providers/src/official/econ_calendar/**` and the carved-out test paths of Amendments A1 and A3
 - `docs/**`, `specs/**`, `.sentinel/**`, `tools/check_deps.py`, `tools/dashboard/**`, `tools/sentinel_progress.py`
 
 > **Shared-hunk protocol (M1 against SPEC-0007 and SPEC-0025; M2 against SPEC-0022, SPEC-0025 and SPEC-0026).** Some files are edited by more than one live Spec.
 > - **SPEC-0007** must not change `rate_limit/**` or `http/**` while M1 is open (cross-spec request X-07a; SPEC-0007's own boundary already lists both trees as read-only). If it needs to, it asks the Architect, who sequences the change after M1.
 > - **SPEC-0025 CS-2** adds `Method::Post`, a body and `RecordedRequest{method, body}` to `transport.rs`/`gateway.rs` (`HttpGateway::post(&self, &GatewayRequest)`, `GatewayRequest::with_json_body`). Whichever of M1 and CS-2 merges **second** rebases onto the other and owns the merge resolution. M1 expresses idempotency on the merged request type as `GatewayRequest::idempotent: bool` with the builder `GatewayRequest::with_idempotent(bool)`, defaulting to `true`. `HttpGateway::get` always treats the request as idempotent; `HttpGateway::post` treats it as non-idempotent unless the caller set `with_idempotent(true)`.
-> - **`crates/sentinel-providers/src/lib.rs`** is also edited by SPEC-0025 CS-1 (`#[cfg(sentinel_has_rosetta)] pub mod rosetta;`). **`crates/sentinel-core/src/lib.rs`** (M2: `pub mod calendar;`) is also edited by SPEC-0022 (`pub mod analytics;`), SPEC-0025 (`pub mod rosetta;`) and SPEC-0026 (`pub mod shp1;`). **`crates/sentinel-core/Cargo.toml`** (M2: the `jiff` feature) is also edited by SPEC-0022 (a `[[bench]]` entry). For these files the SPEC-0025 §2 rule applies: whichever branch merges second rebases onto `main`, re-applies **only** its own hunk (keeping `pub mod` lines alphabetical) and never hand-merges another Spec's lines.
+> - **`crates/sentinel-providers/src/lib.rs`** is also edited by SPEC-0025 CS-1 (`#[cfg(sentinel_has_rosetta)] pub mod rosetta;`), SPEC-0029 PF-2 (`#[cfg(sentinel_has_fundamentals_br)] pub mod fundamentals_br;`) and SPEC-0030 PF-4 (`#[cfg(sentinel_has_rates)] pub mod rates;`; Amendment A3). **`crates/sentinel-core/src/lib.rs`** (M2: `pub mod calendar;`) is also edited by SPEC-0022 (`pub mod analytics;`), SPEC-0025 (`pub mod rosetta;`) and SPEC-0026 (`pub mod shp1;`). **`crates/sentinel-core/Cargo.toml`** (M2: the `jiff` feature) is also edited by SPEC-0022 (a `[[bench]]` entry). For these files the SPEC-0025 §2 rule applies: whichever branch merges second rebases onto `main`, re-applies **only** its own hunk (keeping `pub mod` lines alphabetical) and never hand-merges another Spec's lines.
 > - **Pre-flight gate (each milestone).** Before writing code, the implementer verifies that:
 >   - for M1, SPEC-0011 and SPEC-0010 are merged on `main`, and PR #8 is merged or closed;
 >   - for M2, M1 is merged on `main`;
@@ -557,7 +584,7 @@ unit       = "request" | "weight" | "symbol" | "job"
 
 #### 4.3.4 Policy gate (test `policy_gate`, runs in `cargo test`)
 
-The test globs every `crates/sentinel-providers/src/**/provider.toml`, including the read-only `stream/`, `global/` and `rosetta/` trees, which are only read, and loads `providers.toml`. It fails if any of the following holds:
+The test globs every `crates/sentinel-providers/src/**/provider.toml`, including the read-only `stream/`, `global/` and `rosetta/` trees and the Amendment A1/A3 carve-outs (`news/`, `fundamentals_br/`, `rates/`, `official/econ_calendar/`), which are only read, and loads `providers.toml`. It fails if any of the following holds:
 
 1. A manifest `id` has no `[providers.<id>]` row.
 2. A row lacks a mandatory field or has an unknown field.
@@ -1116,7 +1143,7 @@ status = 200
 ```
 
 A test (`fixtures_provenance`) asserts:
-- every file under `tests/fixtures/` has exactly one row, **except** `tests/fixtures/news/**`, which is delegated to SPEC-0032's own provenance gate (SPEC-0032 §4.12.3; Amendment A1). `fixtures_provenance` and `tests/fixture_families.rs` discovery both skip that folder;
+- every file under `tests/fixtures/` has exactly one row, **except** `tests/fixtures/news/**`, which is delegated to SPEC-0032's own provenance gate (SPEC-0032 §4.12.3; Amendment A1). `fixtures_provenance` and `tests/fixture_families.rs` discovery both skip that folder. Files under `tests/fixtures/rates/**` (SPEC-0030) and `tests/fixtures/econ_calendar/**` (SPEC-0031) still need one row each, appended by their owners; only `tests/fixture_families.rs` discovery skips those two folders (Amendment A3);
 - every provider whose policy `tos_class ∈ {byok_vendor, prohibited_automated}` has only `origin = "synthetic"` fixtures;
 - `official_public` is used only for providers with `export_class ∈ {allowed, attribution_required}`.
 
@@ -1354,7 +1381,7 @@ Each item is ticked only with pasted, literal command output in the handoff (`.s
 **M3 — fixtures, canary, license gate**
 - [ ] `FAMILIES.toml` lists all 24 families with exactly one treatment each, and its test passes.
 - [ ] `fixture_families` passes for bcb (sgs, ptax, focus, selic_auctions), fred (series, alfred), ibge (sidra, calendario), brapi and b3_cotahist: success, empty, revision and error each give the §4.8.3 result.
-- [ ] `fixtures_provenance` passes: every fixture file has one row, and brapi and COTAHIST fixtures are `synthetic`.
+- [ ] `fixtures_provenance` passes: every fixture file has one row (except `tests/fixtures/news/**`, Amendment A1; `rates` and `econ_calendar` rows are checked when present, Amendment A3), and brapi and COTAHIST fixtures are `synthetic`.
 - [ ] `canary_expected_matches_fixtures` passes for all 9 checks. `canary_classify_*` covers all 10 classes. `canary_checks_are_clean` passes (no byok, opt-in, prohibited or personal-data provider).
 - [ ] `cargo test -p sentinel-providers --test canary_live` (without `--ignored`) reports `0 passed; … N ignored`, with N ≥ 9. With `--ignored` but without `SENTINEL_CANARY=1`, every test returns without a network call (asserted through a `ScriptedTransport` that panics on use).
 - [ ] `canary.yml` triggers only on `schedule` (`17 9 * * *`) and `workflow_dispatch`, and has `permissions` exactly `contents: read` and `issues: write`. `tools/tests/test_canary_workflow.py` reads the YAML as text (standard library only) and asserts these, plus the absence of `push:` and `pull_request:`.
