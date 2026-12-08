@@ -19,7 +19,7 @@ use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, TryLockError};
 use std::time::Duration;
 
 use sentinel_core::{
@@ -30,7 +30,7 @@ use tokio::sync::Notify;
 use tokio::time::MissedTickBehavior;
 
 use super::clock::{rfc3339_utc, to_ns, SystemClock, WallClock};
-use super::frame::{encode_frame, FrameHeaderDto, FrameKindDto, FreshnessCodeDto};
+use super::frame::{encode_frame, FrameError, FrameHeaderDto, FrameKindDto, FreshnessCodeDto};
 use super::ring_buffer::{CoalescingRing, Drained, PushOutcome};
 use super::watchdog::{effective_badge, span, FreshnessView};
 use crate::arrow_ipc::encode_stream;
@@ -174,13 +174,96 @@ impl CoreSub {
     }
 }
 
-type Sinks = Vec<(u32, Arc<dyn FrameSink>)>;
+#[derive(Clone)]
+struct FrameSub {
+    id: u32,
+    sink: Arc<dyn FrameSink>,
+    awaiting_base: bool,
+}
+
+struct EncodedFrame {
+    kind: FrameKindDto,
+    rows: u32,
+    dropped: u32,
+    bytes: Vec<u8>,
+    body_offset: usize,
+}
+
+impl EncodedFrame {
+    fn new(header: &FrameHeaderDto, body: &[u8]) -> Result<Self, FrameError> {
+        let bytes = encode_frame(header, body)?;
+        Ok(Self {
+            kind: header.kind,
+            rows: header.rows,
+            dropped: header.dropped,
+            body_offset: bytes.len() - body.len(),
+            bytes,
+        })
+    }
+
+    fn with_header(&self, base: &FrameHeaderDto, dropped: u32) -> Result<Vec<u8>, FrameError> {
+        let header = FrameHeaderDto {
+            kind: self.kind,
+            rows: self.rows,
+            dropped,
+            ..base.clone()
+        };
+        encode_frame(&header, &self.bytes[self.body_offset..])
+    }
+}
+
+#[derive(Default)]
+struct BookReplay {
+    // Changes when the book loses continuity, including while a flush encodes Arrow.
+    epoch: Arc<()>,
+    frames: Vec<Arc<EncodedFrame>>,
+    bytes: usize,
+}
+
+impl BookReplay {
+    fn append(&mut self, frame: &Arc<EncodedFrame>, max_bytes: usize) {
+        match frame.kind {
+            FrameKindDto::BookSnapshot => {
+                self.frames = Vec::new();
+                self.bytes = 0;
+            }
+            FrameKindDto::BookDelta if !self.frames.is_empty() => {}
+            _ => return,
+        }
+        let bytes = self
+            .bytes
+            .saturating_add(frame.bytes.capacity())
+            .saturating_add(std::mem::size_of::<EncodedFrame>());
+        if bytes <= max_bytes {
+            self.bytes = bytes;
+            self.frames.push(Arc::clone(frame));
+        } else {
+            // An incomplete replay is unusable. Only absent/new sinks wait for a base.
+            self.frames = Vec::new();
+            self.bytes = 0;
+        }
+    }
+}
+
+struct BookFlush {
+    topic: DataHubTopic,
+    epoch: Arc<()>,
+    has_snapshot: bool,
+}
+
+struct FlushWork {
+    header: FrameHeaderDto,
+    drained: Option<Drained>,
+    sinks: Vec<FrameSub>,
+    book: Option<BookFlush>,
+}
 
 struct TopicState {
     topic_str: String,
     policy: TopicPolicy,
     is_book: bool,
     ring: Option<CoalescingRing>,
+    book_replay: Option<BookReplay>,
     seq_by_provider: HashMap<ProviderId, u64>,
     last_seq: u64,
     last_provider: Option<ProviderId>,
@@ -191,17 +274,19 @@ struct TopicState {
     resync_required: bool,
     dropped_since_frame: u32,
     last_emitted: Option<FreshnessBadge>,
-    frame_subs: Sinks,
+    frame_subs: Vec<FrameSub>,
     core_subs: Vec<(u64, Arc<CoreSub>)>,
 }
 
 impl TopicState {
     fn new(topic: &DataHubTopic, policy: TopicPolicy) -> Self {
+        let is_book = is_book_topic(topic);
         Self {
             topic_str: topic.to_string(),
             policy,
-            is_book: is_book_topic(topic),
+            is_book,
             ring: None,
+            book_replay: None,
             seq_by_provider: HashMap::new(),
             last_seq: 0,
             last_provider: None,
@@ -209,7 +294,7 @@ impl TopicState {
             last_receipt_ns: None,
             data_delay: None,
             newest_data_ts_ns: None,
-            resync_required: false,
+            resync_required: is_book,
             dropped_since_frame: 0,
             last_emitted: None,
             frame_subs: Vec::new(),
@@ -554,10 +639,15 @@ impl DataHubBroker {
     }
 
     fn record_ring_outcome(&self, st: &mut TopicState, outcome: PushOutcome) {
-        if outcome.resync && !st.resync_required {
-            st.resync_required = true;
-            // A stale topic must announce that a snapshot is now required too.
-            st.last_emitted = None;
+        if outcome.resync {
+            if !st.resync_required {
+                st.resync_required = true;
+                // A stale topic must announce that a snapshot is now required too.
+                st.last_emitted = None;
+            }
+            if let Some(replay) = &mut st.book_replay {
+                *replay = BookReplay::default();
+            }
         }
         if outcome.dropped > 0 {
             st.dropped_since_frame = st.dropped_since_frame.saturating_add(outcome.dropped);
@@ -587,7 +677,8 @@ impl DataHubBroker {
     }
 
     /// Subscribes the WebView `sink` to a canonical topic string. The sink immediately
-    /// receives one freshness-only frame with the topic's current state.
+    /// receives a cached book base and deltas when available, then a freshness-only
+    /// frame. A book sink without a replay waits for the next broadcast snapshot.
     ///
     /// # Errors
     ///
@@ -611,66 +702,98 @@ impl DataHubBroker {
         if self.is_closed() {
             return Err(IpcError::not_ready("datahub"));
         }
-        let now_ns = self.now_ns();
-        let (badge, header) = {
-            let mut hub = self
-                .lock()
-                .map_err(|_| IpcError::internal("datahub_lock"))?;
-            let st = hub
-                .topic_mut(&parsed, self.inner.policy_fn)
-                .map_err(|_| IpcError::internal("datahub_topic_table_full"))?;
-            let badge = if st.is_book {
-                FreshnessBadge::Stale
-            } else {
-                st.badge(now_ns)
+        let mut sent_freshness = None;
+        let mut replayed: Option<(Arc<EncodedFrame>, usize)> = None;
+        loop {
+            let (header, freshness, frames) = {
+                let now_ns = self.now_ns();
+                let mut hub = self
+                    .lock()
+                    .map_err(|_| IpcError::internal("datahub_lock"))?;
+                if self.is_closed() {
+                    return Err(IpcError::not_ready("datahub"));
+                }
+                let st = hub
+                    .topic_mut(&parsed, self.inner.policy_fn)
+                    .map_err(|_| IpcError::internal("datahub_topic_table_full"))?;
+                let cached = st
+                    .book_replay
+                    .as_ref()
+                    .map_or(&[][..], |r| r.frames.as_slice());
+                let awaiting_base = st.is_book && cached.is_empty();
+                let badge = if awaiting_base {
+                    FreshnessBadge::Stale
+                } else {
+                    st.badge(now_ns)
+                };
+                let mut header = st.header_base(badge);
+                header.resync_required |= awaiting_base;
+                let freshness = (badge, header.resync_required);
+                let start = cached
+                    .first()
+                    .zip(replayed.as_ref())
+                    .filter(|(base, (sent, _))| Arc::ptr_eq(base, sent))
+                    .map_or(0, |(_, (_, count))| *count);
+
+                // Flush commits replay frames and chooses its recipients under this same
+                // lock. Anything flushed during the initial sends is replayed before join.
+                if let Some(sent) = sent_freshness.filter(|_| {
+                    start == cached.len() && (!st.is_book || sent_freshness == Some(freshness))
+                }) {
+                    st.ring
+                        .get_or_insert_with(|| CoalescingRing::new(&st.policy, st.is_book));
+                    if st.is_book {
+                        st.book_replay.get_or_insert_with(BookReplay::default);
+                    }
+                    if st.frame_subs.is_empty() {
+                        st.last_emitted = Some(badge);
+                    }
+                    if sent != freshness {
+                        st.last_emitted = None;
+                    }
+                    let id = self.next_handle(&hub);
+                    let Some(st) = hub.topics.get_mut(&parsed) else {
+                        return Err(IpcError::internal("datahub_topic_table_full"));
+                    };
+                    st.frame_subs.push(FrameSub {
+                        id,
+                        sink,
+                        awaiting_base,
+                    });
+                    hub.handles.insert(id, parsed);
+                    return Ok(id);
+                }
+                replayed = cached.first().map(|base| (Arc::clone(base), cached.len()));
+                (header, freshness, cached[start..].to_vec())
             };
-            let mut header = st.header_base(badge);
-            header.resync_required |= st.is_book;
-            (badge, header)
-        };
-        let frame = encode_frame(&header, freshness_body()).map_err(|_| {
+            if frames.is_empty() {
+                bump(&self.inner.counters.freshness_frames, 1);
+                self.send_initial(sink.as_ref(), encode_frame(&header, freshness_body()))?;
+                sent_freshness = Some(freshness);
+            } else {
+                for frame in frames {
+                    self.send_initial(sink.as_ref(), frame.with_header(&header, 0))?;
+                }
+            }
+        }
+    }
+
+    fn send_initial(
+        &self,
+        sink: &dyn FrameSink,
+        frame: Result<Vec<u8>, FrameError>,
+    ) -> Result<(), IpcError> {
+        let frame = frame.map_err(|_| {
             bump(&self.inner.counters.encode_failures, 1);
             IpcError::internal("frame_encode")
         })?;
-        // Keep the sink out of flush work until its freshness frame has been delivered.
-        bump(&self.inner.counters.freshness_frames, 1);
         if !sink.send_frame(frame) {
             let total = bump(&self.inner.counters.channel_failures, 1);
             tracing::info!(target: "sentinel::datahub", total, "initial_channel_closed");
             return Err(IpcError::internal("channel_closed"));
         }
         bump(&self.inner.counters.frames_sent, 1);
-
-        let now_ns = self.now_ns();
-        let mut hub = self
-            .lock()
-            .map_err(|_| IpcError::internal("datahub_lock"))?;
-        if self.is_closed() {
-            return Err(IpcError::not_ready("datahub"));
-        }
-        let id = self.next_handle(&hub);
-        let st = hub
-            .topic_mut(&parsed, self.inner.policy_fn)
-            .map_err(|_| IpcError::internal("datahub_topic_table_full"))?;
-        let ring = st
-            .ring
-            .get_or_insert_with(|| CoalescingRing::new(&st.policy, st.is_book));
-        if st.is_book && !ring.has_snapshot() {
-            // A queued snapshot can reach the newcomer. A snapshot already drained by a
-            // flush cannot, so refresh the shared book and let the producer supply a base.
-            let outcome = ring.require_snapshot();
-            self.record_ring_outcome(st, outcome);
-        }
-        if st.frame_subs.is_empty() {
-            st.last_emitted = Some(badge);
-        }
-        if st.badge(now_ns) != badge || st.resync_required != header.resync_required {
-            // A flush during the initial send may have already emitted the current state.
-            st.last_emitted = None;
-        }
-        st.frame_subs.push((id, sink));
-        hub.handles.insert(id, parsed);
-        Ok(id)
+        Ok(())
     }
 
     /// Cancels a WebView subscription. The topic's ring is released with its last
@@ -688,9 +811,11 @@ impl DataHubBroker {
             .remove(&handle_id)
             .ok_or(IpcError::UnknownSubscription { handle_id })?;
         if let Some(st) = hub.topics.get_mut(&topic) {
-            st.frame_subs.retain(|(h, _)| *h != handle_id);
+            st.frame_subs.retain(|sub| sub.id != handle_id);
             if st.frame_subs.is_empty() {
                 st.ring = None;
+                st.book_replay = None;
+                st.resync_required = st.is_book;
                 st.last_emitted = None;
             }
         }
@@ -710,8 +835,15 @@ impl DataHubBroker {
     /// `status`), runs the freshness watchdog, and fans the frames out.
     pub fn flush_tick(&self) -> FlushReport {
         // Serialize drains through delivery so a later flush cannot overtake a snapshot.
-        let Ok(_flush) = self.inner.flush.try_lock() else {
-            return FlushReport::default();
+        let _flush = match self.inner.flush.try_lock() {
+            Ok(guard) => guard,
+            Err(TryLockError::WouldBlock) => return FlushReport::default(),
+            Err(TryLockError::Poisoned(poisoned)) => {
+                let guard = poisoned.into_inner();
+                tracing::error!(target: "sentinel::datahub", "recovered poisoned flush lock");
+                self.inner.flush.clear_poison();
+                guard
+            }
         };
         let now_ns = self.now_ns();
         let cadence = self.cadence_ms();
@@ -722,13 +854,13 @@ impl DataHubBroker {
             .ticks
             .fetch_add(1, Ordering::Relaxed)
             .wrapping_add(1);
-        let mut work: Vec<(FrameHeaderDto, Option<Drained>, Sinks)> = Vec::new();
+        let mut work = Vec::new();
         {
             let Ok(mut hub) = self.lock() else {
                 tracing::error!(target: "sentinel::datahub", "flush skipped: datahub lock poisoned");
                 return FlushReport::default();
             };
-            for st in hub.topics.values_mut() {
+            for (topic, st) in &mut hub.topics {
                 if st.frame_subs.is_empty() {
                     continue;
                 }
@@ -738,40 +870,64 @@ impl DataHubBroker {
                     Some(ring) if due && !ring.is_empty() => Some(ring.drain()),
                     _ => None,
                 };
-                if drained.as_ref().is_some_and(|d| d.book_snapshot.is_some()) {
-                    st.resync_required = false;
-                }
-                let badge = st.badge(now_ns);
+                let has_snapshot = drained.as_ref().is_some_and(|d| d.book_snapshot.is_some());
+                let mut view = st.view();
+                view.resync_required &= !has_snapshot;
+                let badge = effective_badge(&st.policy.freshness, &view, now_ns);
                 let pending = st.ring.as_ref().is_some_and(|r| !r.is_empty());
                 if drained.is_some() || (!pending && st.last_emitted != Some(badge)) {
                     st.last_emitted = Some(badge);
                     let mut header = st.header_base(badge);
+                    header.resync_required = view.resync_required;
                     header.dropped = std::mem::take(&mut st.dropped_since_frame);
-                    work.push((header, drained, st.frame_subs.clone()));
+                    let book = st.book_replay.as_ref().map(|replay| BookFlush {
+                        topic: topic.clone(),
+                        epoch: Arc::clone(&replay.epoch),
+                        has_snapshot,
+                    });
+                    let sinks = if book.is_some() {
+                        Vec::new()
+                    } else {
+                        st.frame_subs.clone()
+                    };
+                    work.push(FlushWork {
+                        header,
+                        drained,
+                        sinks,
+                        book,
+                    });
                 }
             }
         }
         let mut report = FlushReport::default();
         let mut dead: Vec<u32> = Vec::new();
-        for (header, drained, sinks) in work {
+        for FlushWork {
+            header,
+            drained,
+            sinks,
+            book,
+        } in work
+        {
             let frames = match drained {
                 Some(d) => {
                     report.topics_flushed += 1;
                     let frames = match self.encode_drained(&header, d) {
                         Ok(frames) => frames,
                         Err(dropped) => {
-                            self.restore_book_resync(&header, dropped);
+                            if let Some(book) = &book {
+                                self.restore_book_resync(book, header.dropped, dropped);
+                            }
                             continue;
                         }
                     };
                     report.data_frames += frames.len();
                     frames
                 }
-                None => match encode_frame(&header, freshness_body()) {
+                None => match EncodedFrame::new(&header, freshness_body()) {
                     Ok(frame) => {
                         report.freshness_frames += 1;
                         bump(&self.inner.counters.freshness_frames, 1);
-                        vec![frame]
+                        vec![Arc::new(frame)]
                     }
                     Err(_) => {
                         bump(&self.inner.counters.encode_failures, 1);
@@ -779,15 +935,40 @@ impl DataHubBroker {
                     }
                 },
             };
+            let sinks = match book {
+                Some(book) => self.commit_book_flush(&book, &frames, header.dropped),
+                None => sinks,
+            };
             for frame in frames {
-                for (id, sink) in &sinks {
-                    if dead.contains(id) {
+                let waiting_frame = if !header.resync_required
+                    && frame.kind != FrameKindDto::BookDelta
+                    && sinks.iter().any(|sub| sub.awaiting_base)
+                {
+                    let mut waiting_header = header.clone();
+                    waiting_header.code = FreshnessCodeDto::S;
+                    waiting_header.resync_required = true;
+                    frame.with_header(&waiting_header, frame.dropped).ok()
+                } else {
+                    None
+                };
+                for sub in &sinks {
+                    if dead.contains(&sub.id)
+                        || (sub.awaiting_base && frame.kind == FrameKindDto::BookDelta)
+                    {
                         continue;
                     }
-                    if sink.send_frame(frame.clone()) {
+                    let bytes = if sub.awaiting_base && !header.resync_required {
+                        let Some(waiting) = &waiting_frame else {
+                            continue;
+                        };
+                        waiting
+                    } else {
+                        &frame.bytes
+                    };
+                    if sub.sink.send_frame(bytes.clone()) {
                         bump(&self.inner.counters.frames_sent, 1);
                     } else {
-                        dead.push(*id);
+                        dead.push(sub.id);
                     }
                 }
             }
@@ -798,16 +979,53 @@ impl DataHubBroker {
         report
     }
 
-    fn restore_book_resync(&self, header: &FrameHeaderDto, dropped: u32) {
-        let Ok(topic) = DataHubTopic::from_str(&header.topic) else {
-            return;
+    fn commit_book_flush(
+        &self,
+        book: &BookFlush,
+        frames: &[Arc<EncodedFrame>],
+        dropped: u32,
+    ) -> Vec<FrameSub> {
+        let Ok(mut hub) = self.lock() else {
+            return Vec::new();
         };
+        let Some(st) = hub.topics.get_mut(&book.topic) else {
+            return Vec::new();
+        };
+        let (Some(replay), Some(ring)) = (&mut st.book_replay, &st.ring) else {
+            return Vec::new();
+        };
+        if !Arc::ptr_eq(&replay.epoch, &book.epoch) {
+            // A resync or last-sink teardown superseded this drain during encoding.
+            st.dropped_since_frame = st.dropped_since_frame.saturating_add(dropped);
+            return Vec::new();
+        }
+        for frame in frames {
+            replay.append(frame, ring.max_bytes());
+        }
+        if book.has_snapshot {
+            st.resync_required = false;
+            for sub in &mut st.frame_subs {
+                sub.awaiting_base = false;
+            }
+        }
+        st.frame_subs.clone()
+    }
+
+    fn restore_book_resync(&self, book: &BookFlush, previous_drops: u32, dropped: u32) {
         let Ok(mut hub) = self.lock() else {
             return;
         };
-        let Some(st) = hub.topics.get_mut(&topic) else {
+        let Some(st) = hub.topics.get_mut(&book.topic) else {
             return;
         };
+        st.dropped_since_frame = st.dropped_since_frame.saturating_add(previous_drops);
+        if !st
+            .book_replay
+            .as_ref()
+            .is_some_and(|replay| Arc::ptr_eq(&replay.epoch, &book.epoch))
+        {
+            return;
+        }
         let mut outcome = PushOutcome {
             dropped,
             resync: true,
@@ -818,13 +1036,16 @@ impl DataHubBroker {
                 .dropped
                 .saturating_add(ring.require_snapshot().dropped);
         }
-        st.dropped_since_frame = st.dropped_since_frame.saturating_add(header.dropped);
         self.record_ring_outcome(st, outcome);
     }
 
     /// Encodes one drained ring with the SPEC-0011 builders, one frame per payload kind.
-    /// On snapshot failure, returns the number of discarded entries instead of deltas.
-    fn encode_drained(&self, base: &FrameHeaderDto, d: Drained) -> Result<Vec<Vec<u8>>, u32> {
+    /// On book encode failure, returns the number of discarded entries.
+    fn encode_drained(
+        &self,
+        base: &FrameHeaderDto,
+        d: Drained,
+    ) -> Result<Vec<Arc<EncodedFrame>>, u32> {
         let mut out = Vec::with_capacity(6);
         let mut dropped = base.dropped;
         let mut emit = |kind: FrameKindDto, batch: Result<AnalyticalBatch, CoreError>| {
@@ -843,11 +1064,11 @@ impl DataHubBroker {
                         dropped: std::mem::take(&mut dropped),
                         ..base.clone()
                     };
-                    encode_frame(&header, &bytes).map_err(|e| e.to_string())
+                    EncodedFrame::new(&header, &bytes).map_err(|e| e.to_string())
                 });
             match encoded {
                 Ok(frame) => {
-                    out.push(frame);
+                    out.push(Arc::new(frame));
                     true
                 }
                 Err(reason) => {
@@ -866,11 +1087,16 @@ impl DataHubBroker {
             let discarded = 1 + d.book_deltas.len() + usize::from(d.status.is_some());
             return Err(u32::try_from(discarded).unwrap_or(u32::MAX));
         }
-        if !d.book_deltas.is_empty() {
-            emit(
+        if !d.book_deltas.is_empty()
+            && !emit(
                 FrameKindDto::BookDelta,
                 AnalyticalBatch::from_book_deltas(&d.book_deltas),
-            );
+            )
+        {
+            let discarded = usize::from(d.book_snapshot.is_some())
+                + d.book_deltas.len()
+                + usize::from(d.status.is_some());
+            return Err(u32::try_from(discarded).unwrap_or(u32::MAX));
         }
         if !d.trades.is_empty() {
             emit(FrameKindDto::Trade, AnalyticalBatch::from_trades(&d.trades));

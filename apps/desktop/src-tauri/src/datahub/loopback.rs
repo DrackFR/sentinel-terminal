@@ -208,7 +208,7 @@ pub(crate) async fn run_dev_feed(broker: super::DataHubBroker) {
     };
     let publisher = broker.publisher();
     let now = || to_ns(SystemClock.now());
-    let mut snapshots = interval(Duration::from_secs(1));
+    let mut snapshots = interval(Duration::from_millis(1_000));
     snapshots.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut ticks = interval(Duration::from_millis(2));
     ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
