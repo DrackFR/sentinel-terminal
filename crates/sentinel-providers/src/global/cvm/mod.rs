@@ -10,9 +10,13 @@
 //! # Rules enforced
 //! - **D1 (Canonical Identity):** Every `CNPJ_CIA` is validated into [`sentinel_core::Cnpj`]
 //!   and every `CD_CVM` into [`sentinel_core::CvmCode`] at ingestion.
-//! - **D3 (Bitemporal PIT):** `DT_RECEB` maps to `known_at`, `DT_FIM_EXERC` (or `DT_REFER`)
-//!   maps to `observation_date`, `VERSAO` maps to `vintage_id`, and strict `known_at <= as_of_date`
-//!   filtering excludes revisions filed after the cutoff.
+//! - **D3 (Bitemporal PIT):** `DT_RECEB` maps to `known_at` (date-only -> start of
+//!   `DT_RECEB + 1` in `America/Sao_Paulo`; local wall-clock -> `America/Sao_Paulo` via
+//!   `jiff`), `DT_FIM_EXERC` (or `DT_REFER`) maps to `observation_date`, and `vintage_id`
+//!   uniquely identifies each filing (`<DT_REFER>.v<VERSAO>` for DFP/ITR statements,
+//!   `Protocolo_Entrega` for IPE, and `ID_DOC` for FRE/FCA/index metadata when present,
+//!   falling back to `<DT_REFER>.v<VERSAO>`). Strict `known_at <= as_of_date` filtering
+//!   excludes revisions filed after the cutoff.
 //!   **Official CVM archive limitation (PIT gap):** CVM Dados Abertos ZIP archives retain only
 //!   the **latest** revision (`VERSAO`) of each filing. When an issuer restates a historical
 //!   period *after* `as_of_date`, the superseded revision (`VERSAO = 1`) is absent from the
@@ -53,8 +57,8 @@ pub use self::parser::{
 pub use self::types::{
     canonical_statement_series_id, compare_cvm_vintage_ids, hex_encode, select_pit_filing_meta,
     select_pit_ipe_documents, select_pit_statements, sha256_bytes, sha256_hex,
-    statement_group_codes, statement_period_code, vintage_id_from_filing, vintage_id_from_version,
-    CurrencyScale, CvmDataset, CvmFilingMeta, CvmFilingMetaArchive, CvmFilingMetaRef,
+    statement_group_codes, statement_period_code, vintage_id_from_doc_key, vintage_id_from_filing,
+    vintage_id_from_version, CurrencyScale, CvmDataset, CvmFilingMeta, CvmFilingMetaArchive, CvmFilingMetaRef,
     CvmIpeArchive, CvmIpeDocument, CvmIpeDocumentRef, CvmIpeFilter, CvmParseStats, CvmRawArchive,
     CvmStatementArchive, CvmStatementFilter, CvmStatementRow, CvmStatementRowRef, FiscalOrder,
 };

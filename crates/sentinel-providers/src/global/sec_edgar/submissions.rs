@@ -4,20 +4,25 @@
 //! | EDGAR column | Canonical |
 //! |---|---|
 //! | `accessionNumber` | `accession_number` (and the archive folder, dashes removed) |
-//! | `acceptanceDateTime` | `accepted_at`: wall-clock `America/New_York` (EDGAR appends `.000Z` to ET) converted to UTC |
-//! | `filingDate` + `accepted_at` | `known_at = max(midnight_utc(filingDate), accepted_at)` when valid; start of `filingDate + 1` in `America/New_York` when absent or unparseable (Rule D3) |
+//! | `acceptanceDateTime` | `accepted_at`: strict `YYYY-MM-DDTHH:MM:SS[.frac][Z]` in `America/New_York` (EDGAR appends `.000Z` to ET) or full RFC 3339 with explicit numeric offset (`+HH:MM`/`-HH:MM`, `HH <= 23`, `MM <= 59`, `abs(offset) <= 14:00`), converted to UTC. Implausible instants (`America/New_York` date more than 7 calendar days before `filingDate`) are malformed; an acceptance after `filingDate` (Reg S-T Rule 13(b) filing-date adjustments, backlog acceptances) stays valid |
+//! | `filingDate` + `accepted_at` | `known_at = max(midnight_utc(filingDate), accepted_at)` when valid; start of `filingDate + 1` in `America/New_York` when absent, malformed or implausible (Rule D3). `acceptance_map()` uses `accepted_at.unwrap_or(known_at)` for CompanyFacts joins, built from every parsed row regardless of `as_of` |
 //! | `reportDate` | `observation_date` (`None` when blank) |
 //! | `primaryDocument` | `filing_url` = `<archives>/<cik>/<accn>/<doc>` |
 //!
-//! Every filing whose `known_at` is after the request's `as_of` cutoff is dropped
-//! (Rule D3: no intraday look-ahead).
+//! Every filing whose `known_at` is after the request's `as_of` cutoff is dropped from
+//! the visible `filings` list (Rule D3: no intraday look-ahead). The acceptance map is
+//! *not* as-of filtered: it records publication instants, not visibility, so a filing
+//! whose `filingDate + 1` (New York) is before `as_of` but whose acceptance is after it
+//! still lends its real acceptance to the CompanyFacts join instead of letting the join
+//! fall back to the earlier `filed + 1` stamp (look-ahead). CompanyFacts applies its own
+//! `known_at <= as_of` filter to the joined value.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
 
 use jiff::civil::{Date, DateTime};
 use jiff::tz::TimeZone;
-use jiff::Timestamp;
+use jiff::{Span, Timestamp};
 use sentinel_core::SecCik;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -29,6 +34,16 @@ use crate::official::common::date_to_timestamp;
 
 /// Item code of "Results of Operations and Financial Condition" (earnings) on Form 8-K.
 pub const ITEM_RESULTS_OF_OPERATIONS: &str = "2.02";
+
+/// Largest absolute explicit UTC offset accepted on `acceptanceDateTime`, in minutes
+/// (`14:00`: the real-world range is UTC-12:00..=UTC+14:00). `jiff` alone would accept
+/// offsets up to `+/-25:59`, which can shift an acceptance a full day earlier (Rule D3).
+const MAX_ACCEPTANCE_OFFSET_MINUTES: u32 = 14 * 60;
+
+/// Most calendar days an `acceptanceDateTime` (`America/New_York` date) may precede
+/// `filingDate` before it is treated as implausible (covers after-hours acceptances
+/// rolled over weekends and holidays).
+const MAX_ACCEPTANCE_LEAD_DAYS: i64 = 7;
 
 /// One filing from the Submissions JSON, bitemporally stamped.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,10 +117,64 @@ pub struct SecSubmissions {
     /// Older pages whose first filing is not after the cutoff.
     pub history_files: Vec<SecSubmissionsFile>,
     /// Count of filings in this payload whose non-empty `acceptanceDateTime` could not
-    /// be parsed and fell back to start of `filingDate + 1` in `America/New_York`.
+    /// be parsed (or was implausible against `filingDate`) and fell back to start of
+    /// `filingDate + 1` in `America/New_York`.
     pub malformed_acceptance_count: u64,
     /// SHA-256 of the raw payload bytes (Rule D5 provenance).
     pub payload_sha256: [u8; 32],
+    /// `accession_number -> accepted_at.unwrap_or(known_at)` over **every** parsed row,
+    /// including filings not yet visible at `as_of` (see [`Self::acceptance_map`]).
+    pub(super) acceptances: HashMap<String, Timestamp>,
+}
+
+/// Parsed older submissions page (`CIK##########-submissions-NNN.json`) with
+/// malformed-timestamp diagnostics (Rule D3 / SPEC-0010 A1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SecSubmissionsPage {
+    /// Filings with `known_at <= as_of`, newest first (EDGAR order).
+    pub filings: Vec<SecFilingRecord>,
+    /// Count of filings in this page whose non-empty `acceptanceDateTime` could not be
+    /// parsed (or was implausible against `filingDate`) and fell back to start of
+    /// `filingDate + 1` in `America/New_York`.
+    pub malformed_acceptance_count: u64,
+    /// `accession_number -> accepted_at.unwrap_or(known_at)` over **every** parsed row,
+    /// including filings not yet visible at `as_of` (see [`Self::acceptance_map`]).
+    pub(super) acceptances: HashMap<String, Timestamp>,
+}
+
+impl SecSubmissionsPage {
+    /// Map of `accession_number -> accepted_at.unwrap_or(known_at)` for joining with
+    /// CompanyFacts (Rule D3). On duplicate accessions, retains the later timestamp.
+    ///
+    /// Built from every parsed row, regardless of `as_of`: it holds publication
+    /// instants, not visibility, and CompanyFacts filters the joined `known_at` against
+    /// its own `as_of`.
+    #[must_use]
+    pub fn acceptance_map(&self) -> HashMap<String, Timestamp> {
+        self.acceptances.clone()
+    }
+
+    /// Folds `other` into `self` (history aggregation): appends its visible filings,
+    /// sums the malformed counters and merges acceptance maps keeping the later
+    /// timestamp on duplicate accessions.
+    pub(super) fn absorb(&mut self, other: Self) {
+        self.filings.extend(other.filings);
+        self.malformed_acceptance_count += other.malformed_acceptance_count;
+        for (accn, ts) in other.acceptances {
+            insert_later(&mut self.acceptances, accn, ts);
+        }
+    }
+}
+
+/// Inserts `accn -> ts`, keeping the later (more conservative) timestamp on duplicates.
+fn insert_later(map: &mut HashMap<String, Timestamp>, accn: String, ts: Timestamp) {
+    map.entry(accn)
+        .and_modify(|existing| {
+            if ts > *existing {
+                *existing = ts;
+            }
+        })
+        .or_insert(ts);
 }
 
 impl SecSubmissions {
@@ -114,13 +183,24 @@ impl SecSubmissions {
         self.filings.iter().filter(|f| f.is_earnings_8k())
     }
 
-    /// Map of `accession_number -> known_at` for joining with CompanyFacts (Rule D3).
+    /// Map of `accession_number -> accepted_at.unwrap_or(known_at)` for joining with
+    /// CompanyFacts (Rule D3).
+    ///
+    /// Uses the actual acceptance instant `accepted_at` when available rather than the
+    /// `max(midnight_utc(filingDate), accepted_at)` floor, falling back to `known_at`
+    /// when `accepted_at` is absent/malformed. On duplicate accessions, keeps the later
+    /// (more conservative) timestamp.
+    ///
+    /// The map covers **every** parsed row of the payload, including filings whose
+    /// `known_at` is after the parse's `as_of` (absent from [`Self::filings`]): it holds
+    /// publication instants, not visibility. Dropping them would let a CompanyFacts row
+    /// whose `filed + 1` (New York) is before `as_of` but whose real acceptance is after
+    /// it (Rule 13(b) adjusted `filingDate`, backlog acceptance) fall back to the earlier
+    /// `filed + 1` stamp (look-ahead). CompanyFacts filters the joined value against its
+    /// own `as_of`.
     #[must_use]
     pub fn acceptance_map(&self) -> HashMap<String, Timestamp> {
-        self.filings
-            .iter()
-            .map(|f| (f.accession_number.clone(), f.known_at))
-            .collect()
+        self.acceptances.clone()
     }
 }
 
@@ -293,20 +373,120 @@ fn json_error(what: &str, e: &sonic_rs::Error) -> ProviderError {
     )
 }
 
+/// Strict check for a civil wall-clock timestamp `YYYY-MM-DDTHH:MM:SS` with optional
+/// fractional seconds (`.digits`, 1..=9 digits).
+///
+/// Rejects date-only strings (`2024-10-31`), partial times (`2024-10-31T16`,
+/// `2024-10-31T16:30`), space separators, and trailing offsets/suffixes so `jiff` never
+/// zero-fills missing time components into an intraday look-ahead timestamp (Rule D3).
+fn is_strict_wall_datetime(s: &str) -> bool {
+    let b = s.as_bytes();
+    if b.len() < 19 {
+        return false;
+    }
+    let digits = |r: std::ops::Range<usize>| b[r].iter().all(u8::is_ascii_digit);
+    let core_ok = digits(0..4)
+        && b[4] == b'-'
+        && digits(5..7)
+        && b[7] == b'-'
+        && digits(8..10)
+        && b[10] == b'T'
+        && digits(11..13)
+        && b[13] == b':'
+        && digits(14..16)
+        && b[16] == b':'
+        && digits(17..19);
+    if !core_ok {
+        return false;
+    }
+    if b.len() == 19 {
+        return true;
+    }
+    let frac = &b[19..];
+    frac[0] == b'.' && (2..=10).contains(&frac.len()) && frac[1..].iter().all(u8::is_ascii_digit)
+}
+
+/// Checks whether `s` ends with an explicit RFC 3339 numeric offset shape (`+HH:MM` or
+/// `-HH:MM`, any digits). Range validity is checked by [`is_valid_numeric_offset`].
+fn has_explicit_numeric_offset(s: &str) -> bool {
+    let b = s.as_bytes();
+    if b.len() < 6 {
+        return false;
+    }
+    let off = &b[b.len() - 6..];
+    matches!(off[0], b'+' | b'-')
+        && off[1].is_ascii_digit()
+        && off[2].is_ascii_digit()
+        && off[3] == b':'
+        && off[4].is_ascii_digit()
+        && off[5].is_ascii_digit()
+}
+
+/// Validates the trailing `[+-]HH:MM` of `s` (shape already checked by
+/// [`has_explicit_numeric_offset`]): `HH` in `00..=23`, `MM` in `00..=59` and
+/// `abs(offset) <= 14:00` ([`MAX_ACCEPTANCE_OFFSET_MINUTES`]). Rejects `+24:00`,
+/// `+25:00`, `-25:59` and `+14:01`, which `jiff` would otherwise accept (Rule D3).
+fn is_valid_numeric_offset(s: &str) -> bool {
+    if !has_explicit_numeric_offset(s) {
+        return false;
+    }
+    let b = s.as_bytes();
+    let Some(&[_, h1, h2, _, m1, m2]) = b.len().checked_sub(6).and_then(|start| b.get(start..))
+    else {
+        return false;
+    };
+    let two =
+        |hi: u8, lo: u8| u32::from(hi.wrapping_sub(b'0')) * 10 + u32::from(lo.wrapping_sub(b'0'));
+    let hours = two(h1, h2);
+    let minutes = two(m1, m2);
+    hours <= 23 && minutes <= 59 && hours * 60 + minutes <= MAX_ACCEPTANCE_OFFSET_MINUTES
+}
+
+/// Whether `accepted_at` is plausible for `filing_date`: its `America/New_York` calendar
+/// date is not more than [`MAX_ACCEPTANCE_LEAD_DAYS`] calendar days before it (Rule D3 /
+/// SPEC-0010 A1).
+///
+/// There is deliberately no upper bound: an acceptance whose New York date is after
+/// `filingDate` is a legitimate EDGAR state (Reg S-T Rule 13(b) filing-date adjustments
+/// move `filingDate` earlier without touching the acceptance time; backlog or outage
+/// acceptances land after the assigned filing date). Such a stamp keeps
+/// `known_at = max(midnight_utc(filingDate), accepted_at) = accepted_at`, which is never
+/// earlier than publication. Rejecting it would route it to the `filingDate + 1` New York
+/// fallback, which is *earlier* than the stated acceptance (look-ahead). The lower-bound
+/// rejection only ever moves `known_at` later, so it is conservative.
+fn is_plausible_acceptance(accepted_at: Timestamp, filing_date: Date, ny_tz: &TimeZone) -> bool {
+    let accepted_date = ny_tz.to_datetime(accepted_at).date();
+    filing_date
+        .checked_sub(Span::new().days(MAX_ACCEPTANCE_LEAD_DAYS))
+        .map_or(true, |earliest| accepted_date >= earliest)
+}
+
 /// Parses an SEC EDGAR `acceptanceDateTime` string into its true UTC [`Timestamp`].
 ///
-/// EDGAR Submissions JSON formats `acceptanceDateTime` as `YYYY-MM-DDTHH:MM:SS.000Z`
-/// where the wall-clock portion is `America/New_York` (Eastern Time) copied from the
-/// filing header's `ACCEPTANCE-DATETIME` with a trailing `Z` appended. Stripping the
-/// trailing `Z` and interpreting the civil wall-clock in `America/New_York` (taking the
-/// conservative `.later()` instant on DST fall-back) prevents a 4–5 hour intraday
-/// look-ahead bias. Explicit numeric offsets (e.g. `-04:00`) are parsed directly.
+/// Accepted forms (Rule D3):
+/// 1. EDGAR wall-clock with trailing `Z`/`z`: `YYYY-MM-DDTHH:MM:SS[.frac]Z`, interpreted
+///    in `America/New_York` (taking `.later()` on DST fall-back) because EDGAR appends
+///    `.000Z` to Eastern Time from `ACCEPTANCE-DATETIME`.
+/// 2. Full RFC 3339 with explicit numeric offset: `YYYY-MM-DDTHH:MM:SS[.frac][+-]HH:MM`
+///    (including `+00:00` as true UTC), parsed directly. The offset must have `HH <= 23`,
+///    `MM <= 59` and `abs(offset) <= 14:00`; anything else (e.g. `+25:00`) is malformed.
+/// 3. Bare wall-clock `YYYY-MM-DDTHH:MM:SS[.frac]`, interpreted in `America/New_York`.
+///
+/// Date-only strings (`2024-10-31`, `2024-10-31Z`), partial times (`2024-10-31T16`,
+/// `2024-10-31T16Z`), and contradictory suffixes (`...-05:00Z`) return `None` so callers
+/// route them through the conservative malformed fallback (`filingDate + 1` NY + warn).
 fn parse_edgar_acceptance_datetime(raw: &str, ny_tz: &TimeZone) -> Option<Timestamp> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return None;
     }
-    if let Some(wall) = trimmed.strip_suffix('Z').or_else(|| trimmed.strip_suffix('z')) {
+    if let Some(wall) = trimmed
+        .strip_suffix('Z')
+        .or_else(|| trimmed.strip_suffix('z'))
+    {
+        if !is_strict_wall_datetime(wall) {
+            return None;
+        }
         let dt: DateTime = wall.parse().ok()?;
         return ny_tz
             .to_ambiguous_zoned_datetime(dt)
@@ -314,8 +494,15 @@ fn parse_edgar_acceptance_datetime(raw: &str, ny_tz: &TimeZone) -> Option<Timest
             .ok()
             .map(|z| z.timestamp());
     }
-    if let Ok(ts) = trimmed.parse::<Timestamp>() {
-        return Some(ts);
+    if has_explicit_numeric_offset(trimmed) {
+        let wall = &trimmed[..trimmed.len() - 6];
+        if !is_valid_numeric_offset(trimmed) || !is_strict_wall_datetime(wall) {
+            return None;
+        }
+        return trimmed.parse::<Timestamp>().ok();
+    }
+    if !is_strict_wall_datetime(trimmed) {
+        return None;
     }
     let dt: DateTime = trimmed.parse().ok()?;
     ny_tz
@@ -325,12 +512,19 @@ fn parse_edgar_acceptance_datetime(raw: &str, ny_tz: &TimeZone) -> Option<Timest
         .map(|z| z.timestamp())
 }
 
+/// Output of [`rows`]: as-of-visible filings plus the unfiltered acceptance map.
+struct ParsedRows {
+    filings: Vec<SecFilingRecord>,
+    acceptances: HashMap<String, Timestamp>,
+    malformed_acceptance_count: u64,
+}
+
 fn rows(
     cols: &Columns<'_>,
     cik: &SecCik,
     as_of: Timestamp,
     archives: &str,
-) -> Result<(Vec<SecFilingRecord>, u64), ProviderError> {
+) -> Result<ParsedRows, ProviderError> {
     let n = cols.accession_number.len();
     let required = [
         cols.filing_date.len(),
@@ -358,21 +552,25 @@ fn rows(
     let col = |v: &[Cow<'_, str>], i: usize| v.get(i).map_or("", |s| s.as_ref()).to_owned();
     let ny_tz = new_york_tz()?;
     let mut out = Vec::with_capacity(n);
+    let mut acceptances: HashMap<String, Timestamp> = HashMap::with_capacity(n);
     let mut malformed_acceptance_count = 0_u64;
     for i in 0..n {
         let filing_date = ymd(cols.filing_date[i].trim())?;
         let accession_number = cols.accession_number[i].trim().to_owned();
-        let raw_acc = cols
-            .acceptance_date_time
-            .get(i)
-            .map_or("", |s| s.trim());
+        let raw_acc = cols.acceptance_date_time.get(i).map_or("", |s| s.trim());
         // Rule D3 (no intraday look-ahead): when `acceptanceDateTime` is valid, `known_at`
         // is `max(midnight_utc(filingDate), accepted_at)`. When absent or unparseable,
         // `known_at` falls back conservatively to the start of `filingDate + 1` in
-        // `America/New_York`, never midnight UTC of `filingDate`.
+        // `America/New_York`, never midnight UTC of `filingDate`. A parsed instant whose
+        // New York date is more than `MAX_ACCEPTANCE_LEAD_DAYS` before `filingDate` is
+        // implausible and takes the same malformed fallback (always later than the parsed
+        // instant, so conservative). An instant after `filingDate` (Rule 13(b) adjustment)
+        // stays valid: the fallback would be earlier than the stated acceptance.
+        let parsed = parse_edgar_acceptance_datetime(raw_acc, ny_tz)
+            .filter(|acc| is_plausible_acceptance(*acc, filing_date, ny_tz));
         let (accepted_at, known_at) = if raw_acc.is_empty() {
             (None, date_known_at_in_tz(filing_date, ny_tz)?)
-        } else if let Some(acc) = parse_edgar_acceptance_datetime(raw_acc, ny_tz) {
+        } else if let Some(acc) = parsed {
             let filing_midnight = date_to_timestamp(filing_date)?;
             (Some(acc), filing_midnight.max(acc))
         } else {
@@ -380,10 +578,19 @@ fn rows(
             tracing::warn!(
                 provider = PROVIDER,
                 accn = %accession_number,
-                "unparseable acceptanceDateTime; falling back to start of next America/New_York day"
+                "unparseable or implausible acceptanceDateTime; falling back to start of next America/New_York day"
             );
             (None, date_known_at_in_tz(filing_date, ny_tz)?)
         };
+        // The acceptance map records publication instants for every row, before the
+        // as-of visibility filter: CompanyFacts re-applies `known_at <= as_of` to the
+        // joined value, and omitting a not-yet-visible accession would let its facts fall
+        // back to the earlier `filed + 1` New York stamp (look-ahead).
+        insert_later(
+            &mut acceptances,
+            accession_number.clone(),
+            accepted_at.unwrap_or(known_at),
+        );
         if known_at > as_of {
             continue;
         }
@@ -420,7 +627,11 @@ fn rows(
             is_xbrl: cols.is_xbrl.get(i).is_some_and(|&x| x != 0),
         });
     }
-    Ok((out, malformed_acceptance_count))
+    Ok(ParsedRows {
+        filings: out,
+        acceptances,
+        malformed_acceptance_count,
+    })
 }
 
 /// Parses a Submissions JSON document (pure, offline).
@@ -443,7 +654,11 @@ pub fn parse_submissions(
             format!("submissions CIK {cik} does not match requested {expected}"),
         ));
     }
-    let (filings, malformed_acceptance_count) = rows(&doc.filings.recent, &cik, as_of, archives)?;
+    let ParsedRows {
+        filings,
+        acceptances,
+        malformed_acceptance_count,
+    } = rows(&doc.filings.recent, &cik, as_of, archives)?;
     let mut history_files = Vec::with_capacity(doc.filings.files.len());
     for f in &doc.filings.files {
         let filing_from = f
@@ -471,20 +686,31 @@ pub fn parse_submissions(
         history_files,
         malformed_acceptance_count,
         payload_sha256: sha256(body),
+        acceptances,
     })
 }
 
 /// Parses an older submissions page (`CIK##########-submissions-NNN.json`): the same
-/// columnar arrays as `filings.recent`, at the top level.
+/// columnar arrays as `filings.recent`, at the top level, propagating
+/// `malformed_acceptance_count` for diagnostics (Rule D3 / SPEC-0010 A1).
 pub fn parse_submissions_page(
     body: &[u8],
     cik: &SecCik,
     as_of: Timestamp,
     archives: &str,
-) -> Result<Vec<SecFilingRecord>, ProviderError> {
+) -> Result<SecSubmissionsPage, ProviderError> {
     let cols: Columns<'_> =
         sonic_rs::from_slice(body).map_err(|e| json_error("submissions page json", &e))?;
-    rows(&cols, cik, as_of, archives).map(|(filings, _)| filings)
+    let ParsedRows {
+        filings,
+        acceptances,
+        malformed_acceptance_count,
+    } = rows(&cols, cik, as_of, archives)?;
+    Ok(SecSubmissionsPage {
+        filings,
+        malformed_acceptance_count,
+        acceptances,
+    })
 }
 
 #[derive(Deserialize)]
