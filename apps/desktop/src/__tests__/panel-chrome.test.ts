@@ -2,7 +2,6 @@
 // SPEC-0020 §4.6 / §4.7 panel chrome: header order, focus, security selector, link groups, Options,
 // export, help, the Panel Host API, mount hardening and the A1 freshness popover (PersonalBB P-27
 // (semantics)).
-import * as fs from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { COMMANDS } from "../command-bar/catalog";
 import { buildRegistry } from "../registry/bootstrap";
@@ -14,6 +13,13 @@ import { type PanelHost, getPanelHost } from "../ui/panel-host";
 import { type Harness, makeShell } from "./ui-helpers";
 
 const DEMO_INSTANT = Date.parse("2026-12-07T15:45:01Z");
+
+// Same pattern as static-invariants.test.ts: node:fs without Node typings (cwd = apps/desktop).
+interface Fs {
+  readFileSync(p: string, enc: string): string;
+}
+const fsName = "node:fs";
+const fs = (await import(/* @vite-ignore */ fsName)) as Fs;
 
 let h: Harness | undefined;
 afterEach(() => {

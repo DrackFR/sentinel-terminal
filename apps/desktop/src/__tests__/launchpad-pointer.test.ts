@@ -37,7 +37,7 @@ function mouse(target: EventTarget, type: string, x: number, y: number): void {
   target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y }));
 }
 
-function drag(x: Harness, from: Element, dx: number, dy: number, x0 = 500, y0 = 300): void {
+function drag(from: Element, dx: number, dy: number, x0 = 500, y0 = 300): void {
   mouse(from, "mousedown", x0, y0);
   mouse(document, "mousemove", x0 + dx, y0 + dy);
   mouse(document, "mouseup", x0 + dx, y0 + dy);
@@ -85,7 +85,7 @@ describe("launchpad pointer gestures", () => {
     const p = layout.panels[0]!;
     layout.commitRect(p.id, { x: 400, y: 400, w: 480, h: 320 });
     const depth = layout.undoDepth;
-    drag(h, el(h, p.id).querySelector(".panel__header")!, 13, 21);
+    drag(el(h, p.id).querySelector(".panel__header")!, 13, 21);
     expect(layout.undoDepth).toBe(depth + 1);
     const r = layout.getPanel(p.id)!.rect;
     expect((r.x - 4) % 8).toBe(0);
@@ -100,9 +100,9 @@ describe("launchpad pointer gestures", () => {
     const p = layout.panels[0]!;
     layout.commitRect(p.id, { x: 400, y: 400, w: 480, h: 320 });
     layout.setSnap(false);
-    drag(h, el(h, p.id).querySelector(".panel__header")!, 13, 21);
+    drag(el(h, p.id).querySelector(".panel__header")!, 13, 21);
     expect(layout.getPanel(p.id)!.rect).toEqual({ x: 413, y: 421, w: 480, h: 320 });
-    drag(h, el(h, p.id).querySelector('.panel__rz[data-handle="se"]')!, 7, 3);
+    drag(el(h, p.id).querySelector('.panel__rz[data-handle="se"]')!, 7, 3);
     const r = layout.getPanel(p.id)!.rect;
     expect(r).toEqual({ x: 413, y: 421, w: 487, h: 323 });
     expect(Object.values(r).every(Number.isInteger)).toBe(true);
@@ -161,7 +161,7 @@ describe("launchpad pointer gestures", () => {
     h = shell();
     h.open("AAPL G");
     const id = h.shell.layout.panels[0]!.id;
-    drag(h, el(h, id).querySelector('.panel__rz[data-handle="se"]')!, -3000, -3000);
+    drag(el(h, id).querySelector('.panel__rz[data-handle="se"]')!, -3000, -3000);
     const r = h.shell.layout.getPanel(id)!.rect;
     expect(r.w).toBe(MIN_PANEL.w);
     expect(r.h).toBe(MIN_PANEL.h);
