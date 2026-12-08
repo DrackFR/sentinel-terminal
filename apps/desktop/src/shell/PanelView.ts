@@ -505,12 +505,13 @@ export class PanelView {
     if (plan.parsed.kind !== "security" || plan.spec.symbol === undefined) return "Type a security";
     const sp = plan.spec;
     const symbol = sp.symbol as string;
-    this.env.layout.retargetSecurity(this.panelId, {
+    const applied = this.env.layout.retargetSecurity(this.panelId, {
       symbol,
       ...(sp.figi !== undefined ? { figi: sp.figi, figiOrigin: "mock" as const } : {}),
       ...(sp.exchange !== undefined ? { exchange: sp.exchange } : {}),
       ...(sp.assetClass !== undefined ? { assetClass: sp.assetClass } : {}),
     });
+    if (!applied) return "Page is locked";
     if (!mock) {
       const parsed = plan.parsed;
       this.env.resolveIdentity(this.panelId, symbol, {
@@ -843,7 +844,8 @@ export class PanelView {
         if (live()) this.env.layout.setFreshness(state.id, meta);
       },
       onNavigateSymbol: (figi, symbolDisplay) => {
-        if (live()) this.env.layout.setSymbol(state.id, figi, symbolDisplay);
+        // S4/D2: a FIGI from a mock-path widget is stamped "mock" so a live restore drops it.
+        if (live()) this.env.layout.setSymbol(state.id, figi, symbolDisplay, this.env.registry.usingMockDataHub ? "mock" : undefined);
       },
     };
     if (state.figi !== undefined) ctx.canonicalFigi = state.figi;

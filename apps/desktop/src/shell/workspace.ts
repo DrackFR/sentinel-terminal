@@ -3,7 +3,7 @@
 import { resolveCommand } from "../command-bar/catalog";
 import { getLogger } from "../telemetry/logger";
 import { type CanvasSize, DEFAULT_CANVAS } from "./geometry";
-import { LayoutManager, type PresetId } from "./layout";
+import { LayoutManager, MAX_ID_DIGITS, type PresetId } from "./layout";
 import {
   CAPS,
   MAX_PINNED,
@@ -186,15 +186,24 @@ export class WorkspaceModel {
     return ids;
   }
 
+  /**
+   * A persisted id is kept only when it is `t<n>` / `p<n>` with n a small safe integer (at most
+   * MAX_ID_DIGITS digits) and unused; anything else is re-keyed. The counter therefore stays far
+   * below 2^53, so `nextId` always advances, and the collision loop is bounded by the used count.
+   */
   private uniqueId(kind: "t" | "p", wanted: string | undefined): string {
     const used = this.usedIds();
     const m = wanted === undefined ? null : /^[tp](\d+)$/.exec(wanted);
-    if (wanted !== undefined && m !== null && wanted.startsWith(kind) && !used.has(wanted)) {
-      this.seq = Math.max(this.seq, Number(m[1]));
-      return wanted;
+    const digits = m?.[1];
+    if (wanted !== undefined && digits !== undefined && digits.length <= MAX_ID_DIGITS && wanted.startsWith(kind) && !used.has(wanted)) {
+      const n = Number(digits);
+      if (Number.isSafeInteger(n)) {
+        this.seq = Math.max(this.seq, n);
+        return wanted;
+      }
     }
     let id = this.nextId(kind);
-    while (used.has(id)) id = this.nextId(kind);
+    for (let i = 0; i <= used.size && used.has(id); i += 1) id = this.nextId(kind);
     return id;
   }
 

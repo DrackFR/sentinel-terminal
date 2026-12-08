@@ -28,6 +28,8 @@ export type { CanvasSize, DockZone, Rect };
 
 export const MAX_PANELS_PER_PAGE = 12;
 export const UNDO_LIMIT = 100;
+/** Persisted tab, page and panel ids keep a numeric suffix of at most this many digits (a safe integer); longer ones are re-keyed. */
+export const MAX_ID_DIGITS = 9;
 /** z values are renumbered once they pass this bound. */
 export const Z_NORMALIZE_AT = 10_000;
 
@@ -730,8 +732,9 @@ export class LayoutManager {
     }
   }
 
-  /** Assigns a panel to group A-D/None. Joining a group adopts that group's current symbol. */
+  /** Assigns a panel to group A-D/None. Joining a group adopts that group's current symbol. Refused while locked. */
   setGroup(id: string, group: TickerGroup): boolean {
+    if (this.isLocked) return false;
     const panel = this.getPanel(id);
     if (panel === undefined || panel.group === group) {
       return false;
@@ -753,14 +756,20 @@ export class LayoutManager {
     return true;
   }
 
-  /** Widget navigation (user action): propagates to the panel's non-None group. */
-  setSymbol(id: string, figi: string, symbol: string): boolean {
+  /**
+   * Widget navigation (user action): propagates to the panel's non-None group. Refused while locked.
+   * `origin` stamps the FIGI's provenance (S4/D2): the shell passes "mock" on the mock path, so a
+   * synthetic FIGI never persists without its origin. Without an origin the FIGI counts as
+   * unverified and a live restore drops it until resolution.
+   */
+  setSymbol(id: string, figi: string, symbol: string, origin?: "mock" | "verified"): boolean {
+    if (this.isLocked) return false;
     const panel = this.getPanel(id);
     if (panel === undefined) {
       return false;
     }
     this.pushUndo();
-    const identity: PanelIdentity = { symbol, figi };
+    const identity: PanelIdentity = { symbol, figi, ...(origin !== undefined ? { figiOrigin: origin } : {}) };
     LayoutManager.applyIdentity(panel, identity);
     if (panel.group !== "None") {
       this.groupSymbols.set(panel.group, identity);
@@ -778,6 +787,7 @@ export class LayoutManager {
     id: string,
     target: { symbol: string; figi?: string; exchange?: string; assetClass?: string; figiOrigin?: "mock" | "verified" },
   ): boolean {
+    if (this.isLocked) return false;
     const panel = this.getPanel(id);
     if (panel === undefined) {
       return false;
@@ -891,8 +901,9 @@ export class LayoutManager {
   }
 
   /**
-   * Builds a page from persisted data. Every panel starts pending (D5). Under a live DataHub a
-   * "mock" FIGI is dropped (S4/D2). Corrupt rects are re-placed with placeRect over the panels
+   * Builds a page from persisted data. Every panel starts pending (D5). Under a live DataHub every
+   * FIGI whose origin is not "verified" (a "mock" or a missing origin) is dropped until resolution
+   * (S4/D2). Corrupt rects are re-placed with placeRect over the panels
    * already accepted; `repairedOnLoad` reports how many.
    */
   static fromPersisted(page: PersistedPageV1, opts: { live: boolean; canvas?: CanvasSize; idPrefix?: string }): LayoutManager {
@@ -920,8 +931,8 @@ export class LayoutManager {
         freshness: pendingFreshness(),
       };
       if (p.symbol !== undefined) st.symbol = p.symbol;
-      const dropMock = opts.live && p.figiOrigin === "mock";
-      if (p.figi !== undefined && !dropMock) {
+      const dropUnverified = opts.live && p.figiOrigin !== "verified";
+      if (p.figi !== undefined && !dropUnverified) {
         st.figi = p.figi;
         if (p.figiOrigin !== undefined) st.figiOrigin = p.figiOrigin;
       }
@@ -929,14 +940,24 @@ export class LayoutManager {
       if (p.assetClass !== undefined) st.assetClass = p.assetClass;
       if (p.modifier !== undefined) st.modifier = p.modifier;
       if (p.functionTab !== undefined) st.functionTab = p.functionTab;
-      const n = Number(/(\d+)$/.exec(p.id)?.[1] ?? 0);
-      maxSeq = Math.max(maxSeq, n);
       return st;
     });
-    // Unique ids even for hand-edited data.
+    // Unique ids even for hand-edited data. An id whose numeric suffix is not a small safe integer
+    // (more than 9 digits) is re-keyed: a counter past 2^53 would stop advancing and repeat ids.
+    const suffixOf = (id: string): number | undefined => {
+      const digits = /(\d+)$/.exec(id)?.[1];
+      if (digits === undefined) return 0;
+      if (digits.length > MAX_ID_DIGITS) return undefined;
+      return Number(digits);
+    };
+    for (const p of m.panelList) {
+      const n = suffixOf(p.id);
+      if (n !== undefined) maxSeq = Math.max(maxSeq, n);
+    }
     const seen = new Set<string>();
     for (const p of m.panelList) {
-      if (seen.has(p.id)) {
+      if (seen.has(p.id) || suffixOf(p.id) === undefined) {
+        // maxSeq is above every accepted suffix, so the new id cannot collide.
         maxSeq += 1;
         p.id = `${m.idPrefix}panel-${maxSeq}`;
       }

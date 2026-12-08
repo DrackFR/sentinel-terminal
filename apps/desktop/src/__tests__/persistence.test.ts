@@ -245,6 +245,122 @@ describe("persistence v1", () => {
     s.destroy();
   });
 
+  it("a mock-path widget navigation stamps the FIGI \"mock\"; a live restore drops it with zero market:quote subscriptions (S4/D2)", async () => {
+    const desWidget = (onMount: (ctx: { canonicalFigi?: string; dataHub: DataHubClient; onNavigateSymbol: (f: string, s: string) => void }) => void) => ({
+      w: {
+        WIDGET_REGISTRATIONS: [
+          {
+            codes: ["DES"],
+            title: "Description",
+            supportedAssetClasses: ["EQ"],
+            mount(_c: HTMLElement, ctx: { canonicalFigi?: string; dataHub: DataHubClient; onNavigateSymbol: (f: string, s: string) => void }) {
+              onMount(ctx);
+              return { unmount() {}, setVisible() {} };
+            },
+          },
+        ],
+      },
+    });
+    const store = createMemoryPersistence();
+    // Session 1: mock path. The widget navigates to a synthetic FIGI on its first mount.
+    let navigated = false;
+    const mockRegistry = buildRegistry({}, desWidget((ctx) => {
+      if (!navigated) {
+        navigated = true;
+        ctx.onNavigateSymbol("BBGSYNTHETIC1", "MSFT");
+      }
+    }));
+    expect(mockRegistry.usingMockDataHub).toBe(true);
+    document.body.replaceChildren();
+    const root1 = document.createElement("div");
+    document.body.append(root1);
+    const s1 = new Shell(root1, { registry: mockRegistry, persistence: store, clock: false, autosave: false });
+    expect(s1.executeInput("AAPL US DES")).toBeUndefined();
+    await Promise.resolve();
+    expect(navigated).toBe(true);
+    const after = s1.layout.panels[0]!;
+    expect(after.figi).toBe("BBGSYNTHETIC1");
+    expect(after.figiOrigin).toBe("mock");
+    s1.destroy();
+    const saved = store.load()!.tabs[0]!.pages[0]!.panels[0]!;
+    expect(saved.figi).toBe("BBGSYNTHETIC1");
+    expect(saved.figiOrigin).toBe("mock");
+    // Session 2: same store, live stub DataHub without a resolver.
+    const topics: string[] = [];
+    const live: DataHubClient = {
+      subscribeTopic: (topic: string) => {
+        topics.push(topic);
+        return Promise.resolve(() => Promise.resolve());
+      },
+      queryArrowBatch: () => Promise.resolve(new ArrayBuffer(0)),
+      executeControlCommand: <T>() => Promise.resolve(undefined as T),
+    } as unknown as DataHubClient;
+    const liveRegistry = buildRegistry(
+      { "../ipc/index.ts": { createDataHubClient: () => live } },
+      desWidget((ctx) => {
+        if (ctx.canonicalFigi !== undefined) void ctx.dataHub.subscribeTopic(`market:quote:${ctx.canonicalFigi}`, () => undefined);
+      }),
+    );
+    expect(liveRegistry.usingMockDataHub).toBe(false);
+    document.body.replaceChildren();
+    const root2 = document.createElement("div");
+    document.body.append(root2);
+    const s2 = new Shell(root2, { registry: liveRegistry, persistence: store, clock: false, autosave: false });
+    await Promise.resolve();
+    expect(s2.layout.panels[0]?.symbol).toBe("MSFT");
+    expect(s2.layout.panels[0]?.figi).toBeUndefined();
+    expect(topics.filter((t) => t.startsWith("market:quote:"))).toEqual([]);
+    s2.destroy();
+  });
+
+  it("under a live DataHub a persisted FIGI without an origin counts as unverified and is dropped (S4/D2)", () => {
+    const a = sample();
+    const panel = a.tabs[0]!.pages[0]!.panels[0]!;
+    panel.figi = "BBGNOORIGIN1";
+    delete panel.figiOrigin;
+    const liveWs = new WorkspaceModel({ persistence: createMemoryPersistence(a), autosave: false, live: true });
+    expect(liveWs.tabs[0]!.pages[0]!.layout.panels[0]!.figi).toBeUndefined();
+    expect(liveWs.tabs[0]!.pages[0]!.layout.panels[0]!.symbol).toBe("AAPL");
+    liveWs.destroy();
+    const mockWs = new WorkspaceModel({ persistence: createMemoryPersistence(a), autosave: false, live: false });
+    expect(mockWs.tabs[0]!.pages[0]!.layout.panels[0]!.figi).toBe("BBGNOORIGIN1");
+    mockWs.destroy();
+    const verified = sample();
+    const vws = new WorkspaceModel({ persistence: createMemoryPersistence(verified), autosave: false, live: true });
+    expect(vws.tabs[0]!.pages[0]!.layout.panels[0]!.figi).toBe("BBG000B9XRY4");
+    vws.destroy();
+  });
+
+  it("huge numeric tab, page and panel ids are re-keyed: two newTab and two openPanel calls give unique ids", () => {
+    const a = sample();
+    a.tabs[0]!.id = "t99999999999999999999";
+    a.activeTabId = "t99999999999999999999";
+    a.tabs[0]!.pages[0]!.id = "p99999999999999999999";
+    const panels = a.tabs[0]!.pages[0]!.panels;
+    panels[0]!.id = "p1:panel-99999999999999999999";
+    panels[1]!.id = "p1:panel-100000000000000000000";
+    const ws = new WorkspaceModel({ persistence: createMemoryPersistence(a), autosave: false });
+    const t1 = ws.newTab();
+    const t2 = ws.newTab();
+    expect(t1).toBeDefined();
+    expect(t2).toBeDefined();
+    const tabIds = ws.tabs.map((t) => t.id);
+    expect(new Set(tabIds).size).toBe(tabIds.length);
+    for (const id of tabIds) expect(id).toMatch(/^t\d{1,9}$/);
+    const pageIds = ws.tabs.flatMap((t) => t.pages.map((p) => p.id));
+    expect(new Set(pageIds).size).toBe(pageIds.length);
+    for (const id of pageIds) expect(id).toMatch(/^p\d{1,9}$/);
+    const layout = ws.tabs[0]!.pages[0]!.layout;
+    const spec = { commandCode: "DES", invokedCode: "DES", title: "Description", freshness: { code: "STALE" as const, sourceProvider: "mock", updatedAtUtc: "1970-01-01T00:00:00.000Z" } };
+    expect(layout.openPanel(spec)).toBeDefined();
+    expect(layout.openPanel(spec)).toBeDefined();
+    const panelIds = layout.panels.map((p) => p.id);
+    expect(panelIds.length).toBe(4);
+    expect(new Set(panelIds).size).toBe(4);
+    for (const id of panelIds) expect(/(\d+)$/.exec(id)![1]!.length).toBeLessThanOrEqual(9);
+    ws.destroy();
+  });
+
   it("corrupt rects are re-placed and logged with only a count (A1)", () => {
     const a = sample();
     const page = a.tabs[0]!.pages[0]!;

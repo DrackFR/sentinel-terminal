@@ -280,6 +280,25 @@ describe("LayoutManager (launchpad page model)", () => {
     expect(m.openPanel(spec("NEW"))).toBeDefined();
   });
 
+  it("locked pages refuse setGroup, setSymbol and retargetSecurity without an undo entry", () => {
+    const m = page(2);
+    const id = m.panels[0]!.id;
+    const before = JSON.stringify(m.toPersisted());
+    m.setLocked(true);
+    const d = m.undoDepth;
+    expect(m.setGroup(id, "B")).toBe(false);
+    expect(m.setSymbol(id, "BBGSYNTHETIC1", "MSFT", "mock")).toBe(false);
+    expect(m.retargetSecurity(id, { symbol: "PETR4", exchange: "BZ" })).toBe(false);
+    expect(m.undoDepth).toBe(d);
+    expect(JSON.stringify(m.toPersisted())).toBe(before.replace('"locked":false', '"locked":true'));
+    m.setLocked(false);
+    expect(m.setGroup(id, "B")).toBe(true);
+    expect(m.setSymbol(id, "BBGSYNTHETIC1", "MSFT", "mock")).toBe(true);
+    expect(m.getPanel(id)!.figiOrigin).toBe("mock");
+    expect(m.retargetSecurity(id, { symbol: "PETR4", exchange: "BZ" })).toBe(true);
+    expect(m.undoDepth).toBe(d + 3);
+  });
+
   it("undo and redo are refused while locked: no geometry change", () => {
     const m = page(1);
     const id = m.panels[0]!.id;
