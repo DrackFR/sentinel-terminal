@@ -751,7 +751,7 @@ Record literal outputs in `.sentinel/handoff.json` (schema `.sentinel/handoff-te
 ## Open Questions for the Human Owner (defaults applied until answered)
 
 - **Q1 — Numerical engine.** *Recommendation:* Python in the SQuant worker pool (reuses SPEC-0017's audited stack and tests; Clarabel via cvxpy), not a new Rust linear-algebra/solver stack in the desktop.
-- **Q2 — SPEC-0017 Amendment A1.** *Recommendation:* approve now, before Wave 6 starts, so SPEC-0017 never builds a throw-away `PORT` UI.
+- **Q2 — SPEC-0017 Amendment A1.** *Recommendation:* approve now, before Wave 6 starts, so SPEC-0017 never builds a throw-away `PORT` UI. *Resolved (Architect, 2026-12-08):* SPEC-0017 Amendment A1 is written and approved; the `PORT`/`PRTU` widget belongs to this Spec.
 - **Q3 — Benchmarks.** *Recommendation:* v1 = user CSV constituents, single-security (e.g. an index ETF) and a clearly labelled membership proxy; add a small provider Spec for B3's free official index theoretical portfolios; never present licensed index weights we do not have.
 - **Q4 — Default model.** *Recommendation:* `hybrid` when fundamentals exist, automatic fall-back to `statistical` with a visible notice.
 - **Q5 — Integer constraints.** *Recommendation:* ship the flagged round-and-repair heuristic in v1; evaluate SCIP (Apache-2.0, via PySCIPOpt, MIT) for exact MIQP later, after a license and packaging review.

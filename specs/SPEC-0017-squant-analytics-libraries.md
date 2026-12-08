@@ -12,6 +12,13 @@
 
 > **Parallel Worktree Hygiene:** Do NOT commit `Cargo.lock` or `docs/progress.*` inside this Wave 6 branch. This Spec MUST NOT edit `crates/sentinel-squant/{Cargo.toml,build.rs,src/lib.rs}`, `python/squant/{pyproject.toml,uv.lock}`, `apps/desktop/src-tauri/**`, `apps/desktop/src/registry/**`, `apps/desktop/src/squant/{index.ts,studio,apps,shared}/**` or `apps/desktop/package.json` — all were pre-wired by `SPEC-0015` / are owned by `SPEC-0016`. Every library used here is already declared in the `analytics`/`viz` layers by SPEC-0015 §4.12.
 
+
+> **Amendment A1 (2026-12-08, Architect — `PORT`/`PRTU` desktop widget moves to SPEC-0024; requested by SPEC-0024 §4.11 / Q2):**
+> 1. **Removed from this Spec.** The `PORT`/`PRTU` desktop widget is now owned by SPEC-0024 (`PORT` function tabs, SPEC-0024 Amendment A1). That means the §4.6 `PRTU` manager UI, the §4.6 `PORT` analytics UI and its tabs, the `codes: ['PORT', 'PRTU']` entry of `SQUANT_REGISTRATIONS`, and the two §7 widget criteria. With two registrations for `PORT`, `findWidget` would depend on discovery order. SPEC-0024 owns the vitest that exactly one discovered registration claims `PORT`.
+> 2. **Kept in this Spec, unchanged.** The portfolio project files and `src/analytics/portfolio_store.rs`, the `analytics.portfolio.*` control ops, the `analytics.port.snapshot { portfolio, as_of }` job and its Arrow outputs, and all Python libraries (`backtest`, `portfolio`, `risk`, `factors`, `viz`). SPEC-0024 consumes these as frozen contracts. `SQUANT_REGISTRATIONS` keeps this Spec's other registrations, if any, and must not claim `PORT` or `PRTU`.
+> 3. **Math ownership.** This Spec still owns the risk, VaR/CVaR, attribution and optimization math (§4.4, §4.5). SPEC-0024 references it and does not duplicate it. SPEC-0024's cross-spec request X-24-04 (VaR tail and 10-day horizon rules, skewness/kurtosis estimators) is answered by this Spec before SPEC-0024 M2.
+> 4. **Boundary.** `apps/desktop/src/squant/analytics/**` stays in this Spec's closed list for the native renderers, charts and `renderers.ts`. SPEC-0024's own `PORT` UI paths are disjoint from it (SPEC-0024 §2). No other contract, vector or milestone of this Spec changes.
+
 ---
 
 ## 1. Goal
@@ -145,9 +152,9 @@ class BacktestResult:
 ### 4.6 `PORT` / `PRTU` Widgets (`apps/desktop/src/squant/analytics/**`, `src/analytics/portfolio_store.rs`)
 
 - Portfolios are project files: `portfolios/<name>.toml` (base currency, benchmark FIGI literal, owner notes) + `portfolios/<name>.ledger.csv` (header `trade_date,figi,side,quantity,price,currency,fees,note`; sides `BUY|SELL|DEPOSIT|WITHDRAW|FEE`; deterministic ordering; git-friendly). Ops: `analytics.portfolio.{list,create,read,append_entries,import_csv_preview,import_csv_commit}`; append is atomic and validated (FIGI literal D1, positive quantity, ISO dates). Imports map columns explicitly and show a preview; unresolved tickers are rejected, never guessed.
-- `PRTU` (alias, via `invokedCode`): portfolio manager (list, create, ledger editor in a Perspective grid, CSV import).
-- `PORT`: analytics for the selected portfolio — tabs Holdings (Perspective grid fed by Arrow), Performance (Lightweight Charts equity + drawdown vs benchmark), Attribution, Exposures, Risk (VaR/CVaR, factor split). Historical analytics run as SPEC-0009 jobs (`analytics.port.snapshot { portfolio, as_of }` → Arrow outputs). Intraday P&L subscribes `ctx.dataHub` `market:quote:<FIGI>` per holding (Rule S4, no parallel cache) and reports freshness via `ctx.onFreshnessChange` (Rule D5); holdings without live quotes fall back to last close with `*`.
-- `registration.ts` exports `SQUANT_REGISTRATIONS = [{ codes: ['PORT', 'PRTU'], … }]` (discovered by SPEC-0016's `index.ts` glob).
+- *(Superseded by Amendment A1: the `PRTU` UI moves to SPEC-0024.)* `PRTU` (alias, via `invokedCode`): portfolio manager (list, create, ledger editor in a Perspective grid, CSV import).
+- *(Superseded by Amendment A1: the `PORT` UI moves to SPEC-0024; the `analytics.port.snapshot` job stays here.)* `PORT`: analytics for the selected portfolio — tabs Holdings (Perspective grid fed by Arrow), Performance (Lightweight Charts equity + drawdown vs benchmark), Attribution, Exposures, Risk (VaR/CVaR, factor split). Historical analytics run as SPEC-0009 jobs (`analytics.port.snapshot { portfolio, as_of }` → Arrow outputs). Intraday P&L subscribes `ctx.dataHub` `market:quote:<FIGI>` per holding (Rule S4, no parallel cache) and reports freshness via `ctx.onFreshnessChange` (Rule D5); holdings without live quotes fall back to last close with `*`.
+- *(Amended by A1: `SQUANT_REGISTRATIONS` must not claim `PORT`/`PRTU`.)* `registration.ts` exports `SQUANT_REGISTRATIONS = [{ codes: ['PORT', 'PRTU'], … }]` (discovered by SPEC-0016's `index.ts` glob).
 
 ### 4.7 Visualization (`python/squant/src/squant/viz/`, `apps/desktop/src/squant/analytics/renderers.ts`, `…/analytics/charts/**`)
 
@@ -224,12 +231,12 @@ git checkout -- docs/progress.json docs/history.jsonl docs/progress.html Cargo.l
 - [ ] Metrics/attribution tests against closed-form fixtures (constant-return series, known drawdown path) within `1e-12`; Brinson allocation + selection + interaction equals active return within `1e-12`; Carino-linked multi-period attribution sums to the geometric active return within `1e-10`.
 - [ ] Risk tests: Ledoit–Wolf equals scikit-learn reference; historical/parametric/Cornish–Fisher VaR/CVaR match reference values; component risk contributions sum to total risk within `1e-10`; factor-model WLS reproduces a planted factor-return fixture within `1e-8`.
 - [ ] Optimization tests: unconstrained min-variance matches the analytic solution within `1e-6`; group caps and bounds respected; infeasible problems return a typed error.
-- [ ] `PORT`/`PRTU` tests (vitest + mock `SquantClient` + mock `DataHubClient`): `PRTU` opens the manager and `PORT` the analytics via `invokedCode`; ledger append rejects bare tickers; holdings subscribe to exactly the held `market:quote:<FIGI>` topics and unsubscribe on `unmount()`; freshness transitions reported; grids use Perspective (no `<table>`).
+- [ ] *(Moved to SPEC-0024 by Amendment A1; not a criterion of this Spec.)* `PORT`/`PRTU` tests (vitest + mock `SquantClient` + mock `DataHubClient`): `PRTU` opens the manager and `PORT` the analytics via `invokedCode`; ledger append rejects bare tickers; holdings subscribe to exactly the held `market:quote:<FIGI>` topics and unsubscribe on `unmount()`; freshness transitions reported; grids use Perspective (no `<table>`).
 - [ ] Viz tests: theme parity (`squant/viz/theme.py` colors equal `tokens.css`); each native renderer renders fixture Arrow data, pauses on `setVisible(false)`, and leaks nothing across 20 cycles; no hex literals in `apps/desktop/src/squant/analytics/**`.
 - [ ] License: the resolved environment contains none of the excluded packages (`vectorbt`, `riskfolio-lib`, `backtrader`, `ecos`, `quantstats`, `empyrical*`), verified by the SPEC-0009 license audit command.
 - [ ] §5 budgets met; benchmark output recorded.
 - [ ] Zero `.unwrap()`, `.expect()`, `println!`, `dbg!`, locks across `.await` in production Rust; zero `print(` in `python/squant/src/squant/{backtest,portfolio,risk,factors,viz}/**`.
-- [ ] `PORT` (alias `PRTU`) reported for promotion to `Implemented` in the handoff (status edit is an Architect cross-cutting change).
+- [ ] *(Moved to SPEC-0024 by Amendment A1; not a criterion of this Spec.)* `PORT` (alias `PRTU`) reported for promotion to `Implemented` in the handoff (status edit is an Architect cross-cutting change).
 - [ ] All commands in Section 6 exit with code `0` and literal outputs are recorded in `.sentinel/handoff.json`.
 - [ ] `git diff --name-only` contains zero files outside Section 2 (`Scope & Ownership Boundary`).
 - [ ] Zero unrelated auto-formatter churn outside lines changed for this Spec.
