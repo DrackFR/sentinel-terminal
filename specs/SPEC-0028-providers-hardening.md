@@ -33,6 +33,11 @@
 > - **Never commit a real response from a paid or BYOK vendor** (brapi, EODHD, Tiingo, Finnhub, Polygon, …). Vendor fixtures are synthetic. The corpus `brapi` objects are removed on import (§4.7).
 > - The reviewer rejects a PR that contains AGPL-derived code or a real paid-vendor payload.
 
+> **Amendment A1 (2026-12-07, Architect — SPEC-0032 pre-flight PF-2):**
+> - SPEC-0032 owns these news paths, so they are excluded from this Spec's `crates/sentinel-providers` boundary in every milestone: `src/news/**`, `tests/news_*.rs` and `tests/fixtures/news/**`. The `tests/**` glob in §2 does not reach them.
+> - M3 delegates `tests/fixtures/news/**` to SPEC-0032 §4.12.3. That folder is left out of the global `FIXTURES.toml` inventory, `fixtures_provenance` and `fixture_families` discovery. It still follows the same field names (`path`, `provider`, `origin = "synthetic"`, `status`).
+> - Both Specs append to `src/policy/providers.toml` (SPEC-0032 N2). Under the X-07b rule, the second branch to merge rebases.
+
 > **GitHub process (human owner):**
 > - Open a branch and a **draft PR** for each milestone with its first commit. Commit and push often, without `[skip ci]`, because these pushes exercise code.
 > - CI must be green on the PR. Reviews happen on the PR diff, and merges go through the PR.
@@ -100,6 +105,7 @@ The implementing agent may create or modify **only** the paths below, inside an 
   - `src/stream/**` (SPEC-0007);
   - `src/global/**` (SPEC-0010);
   - `src/rosetta/**` (SPEC-0025);
+  - `src/news/**` (SPEC-0032, Amendment A1);
   - `src/brapi/**` (owned by the P-01 fix branch, PR #8, and its follow-ups), with one exception: in **M2 only**, the `approvedOn` → `known_at` mapping in `src/brapi/mod.rs` may be edited to call `date_known_at` (see the D3 migration below);
   - `src/official/b3_cotahist/**` (PR #8), with one exception: in **M2 only**, `src/official/b3_cotahist/calendar.rs` may be edited for the §4.4.6 delegation.
 - New subtrees created by this Spec: `src/http/{breaker.rs, retry.rs, single_flight.rs, admission.rs, redact.rs}`, `src/policy/**` (including `src/policy/providers.toml`), and `src/vintage/**`.
@@ -1078,7 +1084,7 @@ status = 200
 ```
 
 A test (`fixtures_provenance`) asserts:
-- every file under `tests/fixtures/` has exactly one row;
+- every file under `tests/fixtures/` has exactly one row, **except** `tests/fixtures/news/**`, which is delegated to SPEC-0032's own provenance gate (SPEC-0032 §4.12.3; Amendment A1). `fixtures_provenance` and `tests/fixture_families.rs` discovery both skip that folder;
 - every provider whose policy `tos_class ∈ {byok_vendor, prohibited_automated}` has only `origin = "synthetic"` fixtures;
 - `official_public` is used only for providers with `export_class ∈ {allowed, attribution_required}`.
 
