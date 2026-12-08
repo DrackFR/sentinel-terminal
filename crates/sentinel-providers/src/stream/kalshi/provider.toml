@@ -1,0 +1,17 @@
+id = "kalshi"
+region = "US"
+asset_classes = ["PM"]
+protocols = ["rest", "ws"]
+pit_vintages = false
+# Required for the signed WebSocket handshake; public REST orderbook reads are keyless.
+byok_required = true
+commercial_redistribution_allowed = true
+contract_tests = ["src/stream/kalshi/mod.rs"]
+
+# Basic tier: 200 read tokens/s; an orderbook GET costs 10 tokens. Read-only ingestion,
+# so there is no write bucket.
+[rate_limit]
+kind = "token_bucket"
+requests = 200
+per_seconds = 1
+burst = 200

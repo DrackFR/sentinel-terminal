@@ -1,0 +1,9 @@
+{"stream":"btcusdt@depth@100ms","data":{"e":"depthUpdate","E":1796601600050,"T":1796601600040,"s":"BTCUSDT","U":990,"u":999,"pu":989,"b":[["77999.90","2.500"]],"a":[]}}
+{"stream":"btcusdt@depth@100ms","data":{"e":"depthUpdate","E":1796601600150,"T":1796601600140,"s":"BTCUSDT","U":1000,"u":1004,"pu":999,"b":[["78000.00","1.600"]],"a":[["78000.10","0"]]}}
+{"stream":"btcusdt@depth@100ms","data":{"e":"depthUpdate","E":1796601600250,"T":1796601600240,"s":"BTCUSDT","U":1005,"u":1009,"pu":1004,"b":[],"a":[["78000.20","0.400"]]}}
+{"stream":"btcusdt@aggTrade","data":{"e":"aggTrade","E":1796601600300,"a":5933014,"s":"BTCUSDT","p":"78000.10","q":"0.250","f":100,"l":105,"T":1796601600295,"m":true}}
+{"stream":"btcusdt@markPrice@1s","data":{"e":"markPriceUpdate","E":1796601601000,"s":"BTCUSDT","p":"78000.05000000","i":"77998.12000000","P":"78001.00000000","r":"0.00010000","T":1796630400000}}
+{"stream":"!forceOrder@arr","data":{"e":"forceOrder","E":1796601601100,"o":{"s":"BTCUSDT","S":"SELL","o":"LIMIT","f":"IOC","q":"0.014","p":"77990.0","ap":"77995.5","X":"FILLED","l":"0.014","z":"0.014","T":1796601601090}}}
+{"stream":"1000pepeusdt@aggTrade","data":{"e":"aggTrade","E":1796601601200,"a":77,"s":"1000PEPEUSDT","p":"0.0123456","q":"250","f":1,"l":1,"T":1796601601195,"m":false}}
+{"stream":"1000pepeusdt@markPrice@1s","data":{"e":"markPriceUpdate","E":1796601602000,"s":"1000PEPEUSDT","p":"0.01234000","i":"0.01233000","P":"0.01235000","r":"0.00005000","T":1796616000000}}
+{"stream":"btcusdt@depth@100ms","data":{"e":"depthUpdate","E":1796601602250,"T":1796601602240,"s":"BTCUSDT","U":1012,"u":1015,"pu":1011,"b":[["77999.50","0"]],"a":[]}}
