@@ -221,7 +221,8 @@ fn ipe_extracts_smartfit_earnings_releases_and_fatos_relevantes_in_both_header_s
     // Date-only `Data_Entrega = 2025-05-08` -> start of 2025-05-09 in America/Sao_Paulo (03:00Z).
     assert_eq!(d0.known_at, ts("2025-05-09T03:00:00Z"));
     assert_eq!(d0.version, 1);
-    assert_eq!(d0.vintage_id.as_str(), "2025-03-31.v1");
+    // F4: IPE uses `Protocolo_Entrega` as `vintage_id` when present.
+    assert_eq!(d0.vintage_id.as_str(), "025780IPE080520250100123456-77");
     assert_eq!(d0.category, "Dados Econômico-Financeiros");
     assert_eq!(d0.doc_type, "Press-release");
     assert_eq!(d0.species, "Divulgação de Resultados");
@@ -244,6 +245,11 @@ fn ipe_extracts_smartfit_earnings_releases_and_fatos_relevantes_in_both_header_s
     let zip_upper = build_win1252_zip(&[("ipe_upper.csv", ipe_upper)]);
     let parsed_upper = parse_ipe_zip(&zip_upper, &CvmIpeFilter::default()).unwrap();
     assert_eq!(parsed_upper.documents.len(), 1);
+    // Without `Protocolo_Entrega`, IPE falls back to `<DT_REFER>.v<VERSAO>`.
+    assert_eq!(
+        parsed_upper.documents[0].vintage_id.as_str(),
+        "2025-03-31.v1"
+    );
     assert_eq!(
         parsed_upper.documents[0].link_doc,
         "https://dados.cvm.gov.br/doc/smft3_1t25.pdf"
@@ -273,7 +279,8 @@ fn fre_and_fca_metadata_and_multifile_dfp_receipt_index_work() {
     )
     .unwrap();
     assert_eq!(fre_early.filings.len(), 1);
-    assert_eq!(fre_early.filings[0].vintage_id.as_str(), "2025-01-01.v1");
+    // F4: FRE/FCA metadata uses `ID_DOC` as `vintage_id` when present.
+    assert_eq!(fre_early.filings[0].vintage_id.as_str(), "140001");
     assert_eq!(fre_early.stats.rows_filtered_pit, 1);
 
     // FCA metadata ZIP.
@@ -285,7 +292,7 @@ fn fre_and_fca_metadata_and_multifile_dfp_receipt_index_work() {
     let fca = parse_filing_meta_zip(CvmDataset::Fca, &fca_zip, None, None, None).unwrap();
     assert_eq!(fca.filings.len(), 1);
     assert_eq!(fca.filings[0].cvm_code.as_str(), CVM_SMARTFIT);
-    assert_eq!(fca.filings[0].vintage_id.as_str(), "2025-01-01.v3");
+    assert_eq!(fca.filings[0].vintage_id.as_str(), "200555");
 
     // Multi-file official CVM DFP ZIP where DT_RECEB lives ONLY in the root metadata CSV.
     let dfp_index = concat!(
@@ -925,4 +932,45 @@ fn oversized_csv_line_returns_typed_parse_error() {
     big_line.push_str("\";9512;DRE;REAL;MIL;ÚLTIMO;2024-01-01;2024-12-31;2025-03-01;3.01;Receita;100;S\n");
     let err = for_each_statement_row_zip(CvmDataset::Dfp, big_line.as_bytes(), |_| Ok(())).unwrap_err();
     assert!(err.to_string().contains("limit"), "{err}");
+}
+
+#[test]
+fn cvm_ipe_protocol_and_meta_id_doc_prevent_same_day_vintage_collisions() {
+    // F4: Two Fatos Relevantes filed on the same day with `Versao = 1` must produce
+    // distinct `vintage_id`s from `Protocolo_Entrega`; missing protocol falls back to
+    // `<DT_REFER>.v<VERSAO>`.
+    let ipe_csv = concat!(
+        "CNPJ_Companhia;Nome_Companhia;Codigo_CVM;Data_Referencia;Categoria;Tipo;Especie;Assunto;Data_Entrega;Tipo_Apresentacao;Protocolo_Entrega;Versao;Link_Download\r\n",
+        "07.594.978/0001-78;SMARTFIT S.A.;25780;2025-06-15;Fato Relevante;-;Aquisição;Fato Relevante A;2025-06-15;AP;025780IPE150620250100000111-01;1;https://rad.cvm.gov.br/ipe/111\r\n",
+        "07.594.978/0001-78;SMARTFIT S.A.;25780;2025-06-15;Fato Relevante;-;Guidance;Fato Relevante B;2025-06-15;AP;025780IPE150620250100000222-02;1;https://rad.cvm.gov.br/ipe/222\r\n",
+        "07.594.978/0001-78;SMARTFIT S.A.;25780;2025-06-15;Fato Relevante;-;Outro;Fato Relevante Sem Protocolo;2025-06-15;AP;;1;https://rad.cvm.gov.br/ipe/333\r\n",
+    );
+    let ipe_zip = build_win1252_zip(&[("ipe_cia_aberta_2025.csv", ipe_csv)]);
+    let ipe = parse_ipe_zip(&ipe_zip, &CvmIpeFilter::default()).unwrap();
+    assert_eq!(ipe.documents.len(), 3);
+    assert_eq!(
+        ipe.documents[0].vintage_id.as_str(),
+        "025780IPE150620250100000111-01"
+    );
+    assert_eq!(
+        ipe.documents[1].vintage_id.as_str(),
+        "025780IPE150620250100000222-02"
+    );
+    assert_ne!(ipe.documents[0].vintage_id, ipe.documents[1].vintage_id);
+    assert_eq!(ipe.documents[2].vintage_id.as_str(), "2025-06-15.v1");
+
+    // FRE/FCA metadata uses `ID_DOC` when present and falls back to `<DT_REFER>.v<VERSAO>`.
+    let fre_csv = concat!(
+        "CNPJ_CIA;DT_REFER;VERSAO;DENOM_CIA;CD_CVM;CATEG_DOC;ID_DOC;DT_RECEB;LINK_DOC\n",
+        "33.000.167/0001-01;2025-01-01;1;PETROBRAS S.A.;9512;FRE;140111;2025-05-30;https://rad.cvm.gov.br/fre/140111\n",
+        "33.000.167/0001-01;2025-01-01;1;PETROBRAS S.A.;9512;FRE;140222;2025-05-30;https://rad.cvm.gov.br/fre/140222\n",
+        "33.000.167/0001-01;2025-01-01;1;PETROBRAS S.A.;9512;FRE;;2025-05-30;https://rad.cvm.gov.br/fre/none\n",
+    );
+    let fre_zip = build_win1252_zip(&[("fre_cia_aberta_2025.csv", fre_csv)]);
+    let fre = parse_filing_meta_zip(CvmDataset::Fre, &fre_zip, None, None, None).unwrap();
+    assert_eq!(fre.filings.len(), 3);
+    assert_eq!(fre.filings[0].vintage_id.as_str(), "140111");
+    assert_eq!(fre.filings[1].vintage_id.as_str(), "140222");
+    assert_ne!(fre.filings[0].vintage_id, fre.filings[1].vintage_id);
+    assert_eq!(fre.filings[2].vintage_id.as_str(), "2025-01-01.v1");
 }

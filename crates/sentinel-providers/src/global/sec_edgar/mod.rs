@@ -14,15 +14,18 @@
 //! # Point-in-time (Rule D3)
 //!
 //! For Submissions and Form 8-K exhibits, `known_at` is
-//! `max(midnight_utc(filingDate), acceptanceDateTime)` when `acceptanceDateTime` is
-//! valid (interpreted in `America/New_York`), and the start of `filingDate + 1` in
-//! `America/New_York` when `acceptanceDateTime` is absent or malformed (logged with
-//! `tracing::warn!` and counted in `malformed_acceptance_count`). For CompanyFacts
-//! XBRL, when the same `accn` appears in Submissions its acceptance instant is used;
-//! otherwise `filed` maps to the start of `filed + 1` in `America/New_York`. `end`
-//! becomes `observation_date`, `accn` becomes `vintage_id`, and `fy`/`fp` are anchored
-//! to the earliest visible filing for each period end (`observation_date` + duration
-//! class). Anything known after `as_of_date` is excluded at parse time.
+//! `max(midnight_utc(filingDate), accepted_at)` when `acceptanceDateTime` is a strict
+//! `YYYY-MM-DDTHH:MM:SS[.frac][Z]` (`America/New_York`, `.later()` on DST fall-back) or
+//! full RFC 3339 timestamp with explicit numeric offset (`+HH:MM`/`-HH:MM`), and falls
+//! back to the start of `filingDate + 1` in `America/New_York` when absent or malformed
+//! (logged with `tracing::warn!` and counted in `malformed_acceptance_count` on both
+//! [`SecSubmissions`] and [`SecSubmissionsPage`]). For CompanyFacts XBRL,
+//! [`SecSubmissions::acceptance_map`] supplies `accepted_at.unwrap_or(known_at)` (keeping
+//! the later timestamp on duplicate accessions); accessions absent from Submissions fall
+//! back to the start of `filed + 1` in `America/New_York`. `end` becomes
+//! `observation_date`, `accn` becomes `vintage_id`, and `fy`/`fp` are anchored to the
+//! earliest visible filing for each period end (`observation_date` + duration class).
+//! Anything known after `as_of_date` is excluded at parse time.
 //!
 //! # TET mapping
 //!
@@ -52,7 +55,7 @@ pub use companyfacts::{
 pub use submissions::{
     exhibit_99_priority, hex, is_exhibit_99_1, parse_filing_index, parse_submissions,
     parse_submissions_page, sha256, EarningsReleaseExhibit, SecFilingRecord, SecSubmissions,
-    SecSubmissionsFile, ITEM_RESULTS_OF_OPERATIONS,
+    SecSubmissionsFile, SecSubmissionsPage, ITEM_RESULTS_OF_OPERATIONS,
 };
 pub use user_agent::validate_sec_user_agent;
 
@@ -259,13 +262,15 @@ impl SecEdgar {
     }
 
     /// Downloads the older submissions pages listed in `subs.history_files`
-    /// (sequentially, through the limiter) and returns their filings known by `as_of`.
+    /// (sequentially, through the limiter) and returns their filings known by `as_of`
+    /// along with the aggregated `malformed_acceptance_count`.
     pub async fn fetch_submissions_history(
         &self,
         subs: &SecSubmissions,
         as_of: Timestamp,
-    ) -> Result<Vec<SecFilingRecord>, ProviderError> {
-        let mut out = Vec::new();
+    ) -> Result<SecSubmissionsPage, ProviderError> {
+        let mut filings = Vec::new();
+        let mut malformed_acceptance_count = 0_u64;
         for file in &subs.history_files {
             let name = file.name.as_str();
             let safe = name.starts_with("CIK")
@@ -281,14 +286,15 @@ impl SecEdgar {
             }
             let url = format!("{}/submissions/{name}", self.data_root());
             let raw = self.get(&url).await?;
-            out.extend(parse_submissions_page(
-                &raw.body,
-                &subs.cik,
-                as_of,
-                &self.endpoints.archives,
-            )?);
+            let page =
+                parse_submissions_page(&raw.body, &subs.cik, as_of, &self.endpoints.archives)?;
+            filings.extend(page.filings);
+            malformed_acceptance_count += page.malformed_acceptance_count;
         }
-        Ok(out)
+        Ok(SecSubmissionsPage {
+            filings,
+            malformed_acceptance_count,
+        })
     }
 
     /// Locates Exhibit 99.1 in `filing`'s folder and downloads it, stamping the

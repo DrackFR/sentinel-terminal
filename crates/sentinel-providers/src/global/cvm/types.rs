@@ -205,6 +205,27 @@ pub fn vintage_id_from_filing(
     Ok(VintageId::new(format!("{reference_date}.v{version}"))?)
 }
 
+/// Derives a canonical [`VintageId`] from a filing-unique CVM document key
+/// (`Protocolo_Entrega` for IPE, `ID_DOC` for FRE/FCA/index metadata) when present and
+/// valid as a [`VintageId`], falling back to `<DT_REFER>.v<VERSAO>` when absent or empty
+/// (Rule D3 / SPEC-0010 A1).
+///
+/// Using `Protocolo_Entrega` / `ID_DOC` avoids collisions when an issuer files multiple
+/// documents (e.g. two Fatos Relevantes) on the same reference date with `VERSAO = 1`.
+pub fn vintage_id_from_doc_key(
+    doc_key: &str,
+    reference_date: Date,
+    version: u32,
+) -> Result<VintageId, ProviderError> {
+    let trimmed = doc_key.trim();
+    if !trimmed.is_empty() && trimmed != "-" {
+        if let Ok(id) = VintageId::new(trimmed) {
+            return Ok(id);
+        }
+    }
+    vintage_id_from_filing(reference_date, version)
+}
+
 /// Formats a standalone CVM `VERSAO` integer into `v{version}`.
 ///
 /// Prefer [`vintage_id_from_filing`] for bitemporal storage rows so comparative
@@ -408,7 +429,7 @@ impl CvmIpeDocumentRef<'_> {
             known_at: self.known_at,
             delivery_date: self.delivery_date,
             version: self.version,
-            vintage_id: vintage_id_from_filing(self.observation_date, self.version)?,
+            vintage_id: vintage_id_from_doc_key(self.protocol, self.observation_date, self.version)?,
             category: self.category.to_owned(),
             doc_type: self.doc_type.to_owned(),
             species: self.species.to_owned(),
@@ -438,7 +459,7 @@ pub struct CvmIpeDocument {
     pub delivery_date: Date,
     /// Filing revision number (`VERSAO`).
     pub version: u32,
-    /// Canonical vintage identifier (`<DT_REFER>.v<VERSAO>`, e.g. `2024-12-31.v1`).
+    /// Canonical vintage identifier (`Protocolo_Entrega` when present, else `<DT_REFER>.v<VERSAO>`).
     pub vintage_id: VintageId,
     /// Document category (`CATEGORIA`).
     pub category: String,
@@ -502,7 +523,7 @@ impl CvmFilingMetaRef<'_> {
             observation_date: self.observation_date,
             known_at: self.known_at,
             version: self.version,
-            vintage_id: vintage_id_from_filing(self.observation_date, self.version)?,
+            vintage_id: vintage_id_from_doc_key(self.doc_id, self.observation_date, self.version)?,
             category: self.category.to_owned(),
             doc_id: self.doc_id.to_owned(),
             link_doc: self.link_doc.to_owned(),
@@ -528,7 +549,7 @@ pub struct CvmFilingMeta {
     pub known_at: Timestamp,
     /// Filing revision number (`VERSAO`).
     pub version: u32,
-    /// Canonical vintage identifier (`<DT_REFER>.v<VERSAO>`, e.g. `2024-12-31.v1`).
+    /// Canonical vintage identifier (`ID_DOC` when present, else `<DT_REFER>.v<VERSAO>`).
     pub vintage_id: VintageId,
     /// Document category (`CATEG_DOC`).
     pub category: String,
