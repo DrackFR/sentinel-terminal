@@ -3,6 +3,7 @@
 // (semantics)): header move, 8 resize handles, snap, dock zones, Esc, maximize, MIN_PANEL, the
 // all-offscreen overlay and Cascade panels.
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { COMMANDS } from "../command-bar/catalog";
 import { MIN_PANEL, cascadeRects } from "../shell/geometry";
 import { RESIZE_HANDLES } from "../shell/interaction";
 import { OFFSCREEN_CHECK_MS } from "../shell/LaunchpadView";
@@ -201,5 +202,120 @@ describe("offscreen overlay and Cascade (A1)", () => {
     expect(layout.undoDepth).toBe(depth + 1);
     const want = cascadeRects(order.length, layout.canvasSize);
     expect(order.map((id) => layout.getPanel(id)!.rect)).toEqual(want);
+  });
+});
+
+describe("launchpad toolbar through DOM events (§4.5)", () => {
+  const tb = (x: Harness): HTMLElement => x.root.querySelector<HTMLElement>(".lp-toolbar")!;
+  const btn = (x: Harness, label: string): HTMLButtonElement =>
+    [...tb(x).querySelectorAll<HTMLButtonElement>("button")].find((b) => (b.getAttribute("aria-label") ?? b.textContent ?? "").startsWith(label))!;
+  const item = (id: string): HTMLElement => document.querySelector<HTMLElement>(`.ui-menu__item[data-id="${id}"]`)!;
+  const button = (text: string): HTMLButtonElement => [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === text)!;
+
+  it("Save screen, then Screens: load into page (one undo entry) or open in a new tab", () => {
+    h = shell();
+    h.open("AAPL DES");
+    h.open("MSFT G");
+    btn(h, "Save screen").click();
+    const input = document.querySelector<HTMLInputElement>(".save-screen input")!;
+    input.value = "Desk A";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    button("Save").click();
+    expect(h.shell.tabs.screens.map((s) => s.name)).toEqual(["Desk A"]);
+    h.shell.layout.closePanel(h.shell.layout.panels[0]!.id);
+    const depth = h.shell.layout.undoDepth;
+    btn(h, "Screens").click();
+    item("load:Desk A").click();
+    expect(h.shell.layout.undoDepth).toBe(depth + 1);
+    expect(h.shell.layout.panels.map((p) => p.commandCode)).toEqual(["DES", "G"]);
+    const tabs = h.shell.tabs.tabs.length;
+    btn(h, "Screens").click();
+    item("tab:Desk A").click();
+    expect(h.shell.tabs.tabs.length).toBe(tabs + 1);
+    expect(h.shell.layout.panels.map((p) => p.commandCode)).toEqual(["DES", "G"]);
+  });
+
+  it("Add component filters all commands, shows Widget/Placeholder and adopts the focused security", () => {
+    h = shell();
+    h.open("AAPL DES");
+    btn(h, "Add component").click();
+    const picker = document.querySelector<HTMLElement>(".picker")!;
+    expect(picker.querySelector(".picker__count")?.textContent).toBe(`${COMMANDS.length} of ${COMMANDS.length} functions`);
+    expect(new Set([...picker.querySelectorAll(".picker__row .ui-chip--tag")].map((c) => c.textContent))).toEqual(new Set(["Placeholder"]));
+    const input = picker.querySelector<HTMLInputElement>("input")!;
+    input.value = "G";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    picker.querySelector<HTMLElement>('.picker__row[data-code="G"]')!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
+    const opened = h.shell.layout.panels[1]!;
+    expect([opened.commandCode, opened.symbol]).toEqual(["G", "AAPL"]);
+  });
+
+  it("undo/redo are disabled at depth 0 and work by click", () => {
+    h = shell();
+    expect(btn(h, "Undo").disabled).toBe(true);
+    expect(btn(h, "Redo").disabled).toBe(true);
+    h.open("AAPL DES");
+    h.shell.layout.commitRect(h.shell.layout.panels[0]!.id, { x: 400, y: 400, w: 480, h: 320 });
+    expect(btn(h, "Undo").disabled).toBe(false);
+    btn(h, "Undo").click();
+    expect(btn(h, "Redo").disabled).toBe(false);
+    btn(h, "Redo").click();
+    expect(h.shell.layout.panels[0]!.rect).toEqual({ x: 400, y: 400, w: 480, h: 320 });
+  });
+
+  it("Page menu adds up to 8 pages, renames, and deletes with confirm", () => {
+    h = shell();
+    for (let i = 0; i < 9; i += 1) {
+      btn(h, "Page").click();
+      const add = item("add");
+      if (add.getAttribute("aria-disabled") === "true") {
+        h.key({ key: "Escape" });
+        break;
+      }
+      add.click();
+    }
+    expect(h.shell.tabs.activeTab.pages).toHaveLength(8);
+    expect(btn(h, "Page").textContent).toContain("of 8");
+    btn(h, "Page").click();
+    item("rename").click();
+    const input = document.querySelector<HTMLInputElement>(".ui-popover input")!;
+    input.value = "Rates";
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(h.shell.tabs.activePage.name).toBe("Rates");
+    btn(h, "Page").click();
+    item("delete").click();
+    button("Delete page").click();
+    expect(h.shell.tabs.activeTab.pages).toHaveLength(7);
+  });
+
+  it("Lock, Snap, Desktop preset, zoom and the panel count", () => {
+    h = shell();
+    h.open("AAPL DES");
+    h.open("MSFT DES");
+    expect(tb(h).querySelector(".count")?.textContent).toBe("2 panels");
+    btn(h, "Lock layout").click();
+    expect(h.shell.layout.locked).toBe(true);
+    expect(h.shell.layout.commitRect(h.shell.layout.panels[0]!.id, { x: 800, y: 400, w: 480, h: 320 })).toBe(false);
+    btn(h, "Lock layout").click();
+    btn(h, "Snap 8px").click();
+    expect(h.shell.layout.snap).toBe(false);
+    h.root.querySelector<HTMLElement>('.tbtn[data-action="desktop"]')!.click();
+    item("preset:32:9").click();
+    expect(h.shell.layout.preset.id).toBe("32:9");
+    h.root.querySelector<HTMLElement>('.tbtn[data-action="zoom"]')!.click();
+    item("zoom:1.15").click();
+    expect(h.shell.layout.zoom).toBe(1.15);
+    expect(h.root.querySelector('.tbtn[data-action="zoom"]')?.textContent).toContain("115%");
+  });
+
+  it("WS opens the launchpad control panel: no badge, counts toward 12", () => {
+    h = shell();
+    for (let i = 0; i < 11; i += 1) h.open("AAPL DES");
+    h.open("WS");
+    expect(h.shell.layout.panels).toHaveLength(12);
+    const ws = h.root.querySelector<HTMLElement>(".panel--system")!;
+    expect(ws.querySelector(".freshness-badge")).toBeNull();
+    expect(ws.querySelector(".ws-row")).not.toBeNull();
+    expect(h.shell.executeInput("MSFT DES")).toBeDefined();
   });
 });
