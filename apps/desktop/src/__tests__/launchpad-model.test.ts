@@ -402,4 +402,28 @@ describe("LayoutManager (launchpad page model)", () => {
     expect(m.panels[0]!.rect).toEqual(placeRect([], D));
     expect(m.panels[2]!.rect).toEqual(placeRect([m.panels[0]!.rect, m.panels[1]!.rect], D));
   });
+
+  it("keyboard move / resize of a panel past the canvas edge steps 8px and never shrinks or jumps", () => {
+    const m = new LayoutManager({ preset: "16:9", canvas: D });
+    const p = m.openPanel(spec("P0"))!;
+    // Arranged in a larger window, then the host shrank back to D: the panel extends past it.
+    expect(m.commitRect(p.id, R(1800, 4, 632, 488))).toBe(true);
+    expect(m.resizePanel(p.id, "right")).toBe(false); // no 8px room inside the canvas: unchanged
+    expect(m.getPanel(p.id)!.rect).toEqual(R(1800, 4, 632, 488));
+    expect(m.movePanel(p.id, "left")).toBe(true);
+    expect(m.getPanel(p.id)!.rect).toEqual(R(1792, 4, 632, 488));
+    expect(m.movePanel(p.id, "right")).toBe(false); // never pushed further out
+    expect(m.commitRect(p.id, R(4, 900, 632, 488))).toBe(true);
+    expect(m.resizePanel(p.id, "down")).toBe(false);
+    expect(m.getPanel(p.id)!.rect.h).toBe(488);
+    expect(m.movePanel(p.id, "up")).toBe(true);
+    expect(m.getPanel(p.id)!.rect).toEqual(R(4, 892, 632, 488));
+    expect(m.movePanel(p.id, "left")).toBe(true); // the other axis is never pulled in
+    expect(m.getPanel(p.id)!.rect).toEqual(R(0, 892, 632, 488));
+    // Inside the canvas the 8px steps keep their old behavior.
+    expect(m.commitRect(p.id, R(100, 100, 400, 300))).toBe(true);
+    m.resizePanel(p.id, "right");
+    m.movePanel(p.id, "right");
+    expect(m.getPanel(p.id)!.rect).toEqual(R(108, 100, 408, 300));
+  });
 });

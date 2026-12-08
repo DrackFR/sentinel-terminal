@@ -602,13 +602,23 @@ export class LayoutManager {
       if (dir === "right") r.x = W - GUTTER_PX - r.w;
       if (dir === "up") r.y = GUTTER_PX;
       if (dir === "down") r.y = H - GUTTER_PX - r.h;
-    } else {
-      if (dir === "left") r.x -= GRID_PX;
-      if (dir === "right") r.x += GRID_PX;
-      if (dir === "up") r.y -= GRID_PX;
-      if (dir === "down") r.y += GRID_PX;
+      return this.applyRect(id, clampMove(r, this.canvas));
     }
-    return this.applyRect(id, clampMove(r, this.canvas));
+    if (dir === "left") r.x -= GRID_PX;
+    if (dir === "right") r.x += GRID_PX;
+    if (dir === "up") r.y -= GRID_PX;
+    if (dir === "down") r.y += GRID_PX;
+    // One step moves at most GRID_PX and only in its own direction: a panel left past the canvas
+    // (the host shrank after it was arranged) steps back in 8px instead of jumping inside, and is
+    // never pushed further out nor pulled in on the other axis.
+    const c = clampMove(r, this.canvas);
+    const from = p.rect;
+    return this.applyRect(id, {
+      x: Math.min(Math.max(c.x, Math.min(from.x, r.x)), Math.max(from.x, r.x)),
+      y: Math.min(Math.max(c.y, Math.min(from.y, r.y)), Math.max(from.y, r.y)),
+      w: r.w,
+      h: r.h,
+    });
   }
 
   /** Alt+Arrow: right/down grow, left/up shrink by GRID_PX. toEdge: expand to that canvas edge. */
@@ -631,8 +641,9 @@ export class LayoutManager {
         r.y = GUTTER_PX;
       }
     } else {
-      if (dir === "right") r.w = Math.min(r.w + GRID_PX, Math.max(MIN_PANEL.w, W - r.x));
-      if (dir === "down") r.h = Math.min(r.h + GRID_PX, Math.max(MIN_PANEL.h, H - r.y));
+      // Grow is capped at the canvas edge but never shrinks a panel that already extends past it.
+      if (dir === "right") r.w = Math.max(r.w, Math.min(r.w + GRID_PX, Math.max(MIN_PANEL.w, W - r.x)));
+      if (dir === "down") r.h = Math.max(r.h, Math.min(r.h + GRID_PX, Math.max(MIN_PANEL.h, H - r.y)));
       if (dir === "left") r.w = Math.max(MIN_PANEL.w, r.w - GRID_PX);
       if (dir === "up") r.h = Math.max(MIN_PANEL.h, r.h - GRID_PX);
     }
