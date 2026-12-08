@@ -11,9 +11,9 @@ use arrow_schema::Schema;
 use common::*;
 use sentinel_core::{
     orderbook_delta_arrow_schema, orderbook_snapshot_arrow_schema, perp_stats_arrow_schema,
-    quote_snapshot_arrow_schema, stream_status_arrow_schema, trade_tick_arrow_schema, CoreError,
-    DataHubPublisher, DataHubSubscriber, DataHubTopic, FreshnessBadge, InstrumentKey,
-    SinkPublisher, StreamState, TopicPolicy,
+    quote_snapshot_arrow_schema, stream_status_arrow_schema, trade_tick_arrow_schema, BookLevel,
+    CoreError, DataHubPublisher, DataHubSubscriber, DataHubTopic, FreshnessBadge, InstrumentKey,
+    MarketTickPayload, SinkPublisher, StreamState, TopicPolicy,
 };
 use sentinel_desktop_lib::datahub::ring_buffer::ring_budget_bytes;
 use sentinel_desktop_lib::datahub::{
@@ -590,6 +590,66 @@ async fn resync_survives_the_last_book_subscriber_leaving() {
     assert_eq!(kinds(&frames), vec![FrameKindDto::BookSnapshot]);
     assert!(!frames[0].0.resync_required);
     assert_eq!(frames[0].0.code, FreshnessCodeDto::A);
+}
+
+#[test]
+fn a_failed_book_snapshot_encode_cannot_release_deltas() {
+    let clock = Arc::new(ManualClock::from_unix_ns(T0));
+    let broker = DataHubBroker::with_policy_fn(clock, |topic| TopicPolicy {
+        ring_capacity: 8_192,
+        ..TopicPolicy::for_topic(topic)
+    });
+    let f = figi(4);
+    let topic = DataHubTopic::MarketBook(f.clone());
+    let key = InstrumentKey::Figi(f);
+    let sink = Collect::new();
+    broker
+        .subscribe_topic(&topic.to_string(), sink.clone())
+        .unwrap();
+    sink.take();
+
+    let MarketTickPayload::BookSnapshot(mut oversized) = snapshot(key.clone(), T0, 1) else {
+        unreachable!();
+    };
+    oversized.bids = (1..=65_536)
+        .rev()
+        .map(|price| BookLevel {
+            price: f64::from(price),
+            size: 1.0,
+        })
+        .collect();
+    oversized.asks.clear();
+    broker
+        .accept(env(
+            topic.clone(),
+            1,
+            T0,
+            MarketTickPayload::BookSnapshot(oversized),
+        ))
+        .unwrap();
+    broker
+        .accept(env(topic.clone(), 2, T0, delta(key.clone(), T0, 2, 0.5)))
+        .unwrap();
+    broker.flush_tick();
+    assert!(sink.take().is_empty());
+    assert_eq!(broker.stats().encode_failures, 1);
+    assert!(matches!(
+        broker.accept(env(topic.clone(), 3, T0, delta(key.clone(), T0, 3, 0.5))),
+        Err(CoreError::Provider(_))
+    ));
+    broker.flush_tick();
+    let notice = sink.take();
+    assert_eq!(kinds(&notice), vec![FrameKindDto::Freshness]);
+    assert!(notice[0].0.resync_required);
+    assert_eq!(notice[0].0.dropped, 3);
+
+    broker
+        .accept(env(topic, 4, T0, snapshot(key, T0, 4)))
+        .unwrap();
+    broker.flush_tick();
+    let frames = sink.take();
+    assert_eq!(kinds(&frames), vec![FrameKindDto::BookSnapshot]);
+    assert!(!frames[0].0.resync_required);
 }
 
 #[tokio::test]

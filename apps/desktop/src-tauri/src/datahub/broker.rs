@@ -757,7 +757,13 @@ impl DataHubBroker {
             let frames = match drained {
                 Some(d) => {
                     report.topics_flushed += 1;
-                    let frames = self.encode_drained(&header, d);
+                    let frames = match self.encode_drained(&header, d) {
+                        Ok(frames) => frames,
+                        Err(dropped) => {
+                            self.restore_book_resync(&header, dropped);
+                            continue;
+                        }
+                    };
                     report.data_frames += frames.len();
                     frames
                 }
@@ -792,8 +798,33 @@ impl DataHubBroker {
         report
     }
 
+    fn restore_book_resync(&self, header: &FrameHeaderDto, dropped: u32) {
+        let Ok(topic) = DataHubTopic::from_str(&header.topic) else {
+            return;
+        };
+        let Ok(mut hub) = self.lock() else {
+            return;
+        };
+        let Some(st) = hub.topics.get_mut(&topic) else {
+            return;
+        };
+        let mut outcome = PushOutcome {
+            dropped,
+            resync: true,
+            rejected: false,
+        };
+        if let Some(ring) = st.ring.as_mut().filter(|ring| !ring.has_snapshot()) {
+            outcome.dropped = outcome
+                .dropped
+                .saturating_add(ring.require_snapshot().dropped);
+        }
+        st.dropped_since_frame = st.dropped_since_frame.saturating_add(header.dropped);
+        self.record_ring_outcome(st, outcome);
+    }
+
     /// Encodes one drained ring with the SPEC-0011 builders, one frame per payload kind.
-    fn encode_drained(&self, base: &FrameHeaderDto, d: Drained) -> Vec<Vec<u8>> {
+    /// On snapshot failure, returns the number of discarded entries instead of deltas.
+    fn encode_drained(&self, base: &FrameHeaderDto, d: Drained) -> Result<Vec<Vec<u8>>, u32> {
         let mut out = Vec::with_capacity(6);
         let mut dropped = base.dropped;
         let mut emit = |kind: FrameKindDto, batch: Result<AnalyticalBatch, CoreError>| {
@@ -815,18 +846,25 @@ impl DataHubBroker {
                     encode_frame(&header, &bytes).map_err(|e| e.to_string())
                 });
             match encoded {
-                Ok(frame) => out.push(frame),
+                Ok(frame) => {
+                    out.push(frame);
+                    true
+                }
                 Err(reason) => {
                     let total = bump(&self.inner.counters.encode_failures, 1);
                     tracing::error!(target: "sentinel::datahub", topic = %base.topic, ?kind, %reason, total, "frame_encode_failed");
+                    false
                 }
             }
         };
-        if let Some(s) = &d.book_snapshot {
-            emit(
+        if d.book_snapshot.as_ref().is_some_and(|snapshot| {
+            !emit(
                 FrameKindDto::BookSnapshot,
-                AnalyticalBatch::from_book_snapshot(s),
-            );
+                AnalyticalBatch::from_book_snapshot(snapshot),
+            )
+        }) {
+            let discarded = 1 + d.book_deltas.len() + usize::from(d.status.is_some());
+            return Err(u32::try_from(discarded).unwrap_or(u32::MAX));
         }
         if !d.book_deltas.is_empty() {
             emit(
@@ -855,7 +893,7 @@ impl DataHubBroker {
                 AnalyticalBatch::from_stream_status(std::slice::from_ref(s)),
             );
         }
-        out
+        Ok(out)
     }
 
     /// Flush loop on the global cadence; returns once the broker is closed. The cadence
