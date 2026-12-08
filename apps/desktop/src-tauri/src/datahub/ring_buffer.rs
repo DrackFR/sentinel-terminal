@@ -10,6 +10,9 @@
 //! - Resync (book rings): an overflow, or a `Status` whose state is `Stale`, `Resyncing`
 //!   or `Closed`, drops the pending book entries and reports `resync`; deltas are then
 //!   dropped (and counted) until the next snapshot.
+//! - Every push that discards the payload being pushed (an overflowing delta, a delta
+//!   awaiting a snapshot, a newest-dropped trade, an unknown kind) reports `rejected`, so
+//!   the broker can return an error to the producer.
 //!
 //! The ring is bounded twice: by `TopicPolicy::ring_capacity` entries and by an accounted
 //! byte budget of `ring_capacity × ENTRY_BYTE_BUDGET` (stack size of each held payload
@@ -33,6 +36,20 @@ pub struct PushOutcome {
     pub dropped: u32,
     /// The book lost continuity: the subscriber must wait for the next snapshot.
     pub resync: bool,
+    /// The payload being pushed was itself discarded (it is counted in `dropped`).
+    /// Evicting an older entry to make room never sets this.
+    pub rejected: bool,
+}
+
+impl PushOutcome {
+    /// The pushed payload alone was discarded; continuity is unaffected.
+    fn rejected_one(dropped: usize) -> Self {
+        Self {
+            dropped: saturating_u32(dropped),
+            resync: false,
+            rejected: true,
+        }
+    }
 }
 
 /// Everything pending in a ring, ready to be encoded, one field per payload kind.
@@ -193,12 +210,15 @@ impl CoalescingRing {
         n
     }
 
-    fn resync(&mut self, extra_dropped: usize) -> PushOutcome {
+    /// Drops the pending book and waits for a snapshot. `incoming_dropped` = the payload
+    /// being pushed was discarded too (an overflowing delta).
+    fn resync(&mut self, incoming_dropped: bool) -> PushOutcome {
         let cleared = self.clear_book();
         self.awaiting_snapshot = true;
         PushOutcome {
-            dropped: saturating_u32(cleared + extra_dropped),
+            dropped: saturating_u32(cleared + usize::from(incoming_dropped)),
             resync: true,
+            rejected: incoming_dropped,
         }
     }
 
@@ -232,7 +252,7 @@ impl CoalescingRing {
                 }
                 self.bytes += b;
                 if self.is_book && breaks_book {
-                    self.resync(0)
+                    self.resync(false)
                 } else {
                     PushOutcome::default()
                 }
@@ -241,10 +261,7 @@ impl CoalescingRing {
             MarketTickPayload::BookDelta(d) => self.push_delta(d),
             MarketTickPayload::BookSnapshot(s) => self.push_snapshot(s),
             // `MarketTickPayload` is `#[non_exhaustive]`: an unknown kind is dropped and counted.
-            _ => PushOutcome {
-                dropped: 1,
-                resync: false,
-            },
+            _ => PushOutcome::rejected_one(1),
         }
     }
 
@@ -253,18 +270,12 @@ impl CoalescingRing {
         let mut dropped = 0_usize;
         if !self.fits(1, b) {
             if !self.drop_oldest {
-                return PushOutcome {
-                    dropped: 1,
-                    resync: false,
-                };
+                return PushOutcome::rejected_one(1);
             }
             while !self.fits(1, b) {
                 let Some(old) = self.trades.pop_front() else {
                     // A single trade larger than the whole budget: drop it.
-                    return PushOutcome {
-                        dropped: saturating_u32(dropped + 1),
-                        resync: false,
-                    };
+                    return PushOutcome::rejected_one(dropped + 1);
                 };
                 self.bytes = self.bytes.saturating_sub(trade_bytes(&old));
                 dropped += 1;
@@ -274,30 +285,24 @@ impl CoalescingRing {
         self.trades.push_back(t);
         PushOutcome {
             dropped: saturating_u32(dropped),
-            resync: false,
+            ..PushOutcome::default()
         }
     }
 
     fn push_delta(&mut self, d: OrderBookDelta) -> PushOutcome {
         if self.awaiting_snapshot {
-            return PushOutcome {
-                dropped: 1,
-                resync: false,
-            };
+            return PushOutcome::rejected_one(1);
         }
         let b = delta_bytes(&d);
         if !self.fits(1, b) {
             if self.is_book || !self.drop_oldest {
                 // Book topics never coalesce deltas silently: overflow forces a resync.
-                return self.resync(1);
+                return self.resync(true);
             }
             let mut dropped = 0_usize;
             while !self.fits(1, b) {
                 let Some(old) = self.deltas.pop_front() else {
-                    return PushOutcome {
-                        dropped: saturating_u32(dropped + 1),
-                        resync: false,
-                    };
+                    return PushOutcome::rejected_one(dropped + 1);
                 };
                 self.bytes = self.bytes.saturating_sub(delta_bytes(&old));
                 dropped += 1;
@@ -306,7 +311,7 @@ impl CoalescingRing {
             self.deltas.push_back(d);
             return PushOutcome {
                 dropped: saturating_u32(dropped),
-                resync: false,
+                ..PushOutcome::default()
             };
         }
         self.bytes += b;
@@ -324,6 +329,7 @@ impl CoalescingRing {
             return PushOutcome {
                 dropped: 1,
                 resync: self.is_book,
+                rejected: true,
             };
         }
         self.bytes += b;
@@ -445,7 +451,8 @@ mod tests {
             out,
             PushOutcome {
                 dropped: 5,
-                resync: true
+                resync: true,
+                rejected: true,
             }
         );
         assert!(ring.is_empty());
@@ -454,7 +461,8 @@ mod tests {
             ring.push(delta(6)),
             PushOutcome {
                 dropped: 1,
-                resync: false
+                resync: false,
+                rejected: true,
             }
         );
         assert_eq!(ring.push(snapshot(7)), PushOutcome::default());
@@ -487,7 +495,12 @@ mod tests {
         for p in 1..=3 {
             ring.push(trade(f64::from(p)));
         }
-        assert_eq!(ring.push(trade(4.0)).dropped, 1);
+        let evicted = ring.push(trade(4.0));
+        assert_eq!(evicted.dropped, 1);
+        assert!(
+            !evicted.rejected,
+            "evicting the oldest still takes the new trade"
+        );
         let drained = ring.drain();
         assert_eq!(
             drained.trades.iter().map(|t| t.price).collect::<Vec<_>>(),
@@ -513,7 +526,14 @@ mod tests {
         let mut ring = CoalescingRing::new(&policy, false);
         ring.push(trade(1.0));
         ring.push(trade(2.0));
-        assert_eq!(ring.push(trade(3.0)).dropped, 1);
+        assert_eq!(
+            ring.push(trade(3.0)),
+            PushOutcome {
+                dropped: 1,
+                resync: false,
+                rejected: true,
+            }
+        );
         assert_eq!(
             ring.drain()
                 .trades

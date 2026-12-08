@@ -473,7 +473,13 @@ impl DataHubBroker {
     ///
     /// The `validate()` error, [`CoreError::InvalidTopic`] for a non-increasing sequence
     /// of the same `(topic, source_provider)`, or [`CoreError::Provider`] when the hub is
-    /// closed or cannot track the topic.
+    /// closed, cannot track the topic, or the topic's ring discarded this envelope (a book
+    /// overflow that forces a resync, a delta while the book awaits a snapshot, a trade
+    /// dropped as newest under `drop_oldest = false`, or an unknown payload kind). In the
+    /// last case the envelope still counts as received (sequence, freshness and core
+    /// subscribers are updated, `dropped_overflow` is counted and `resyncRequired` is set);
+    /// the error tells the producer that frame subscribers never got it, so a book producer
+    /// knows to send a fresh `BookSnapshot`.
     pub fn accept(&self, envelope: MarketTickEnvelope) -> Result<(), CoreError> {
         if self.is_closed() {
             return Err(CoreError::Provider("datahub is closed".into()));
@@ -517,8 +523,10 @@ impl DataHubBroker {
         for (_, sub) in &st.core_subs {
             queue_drops += sub.push(envelope.clone());
         }
+        let mut rejected = false;
         if let Some(ring) = st.ring.as_mut() {
             let outcome = ring.push(envelope.payload);
+            rejected = outcome.rejected;
             if outcome.resync {
                 st.resync_required = true;
             }
@@ -533,6 +541,7 @@ impl DataHubBroker {
                     topic = %st.topic_str,
                     dropped = outcome.dropped,
                     resync = outcome.resync,
+                    rejected = outcome.rejected,
                     total,
                     "ring_overflow"
                 );
@@ -541,6 +550,21 @@ impl DataHubBroker {
         if queue_drops > 0 {
             let total = bump(&self.inner.counters.dropped_overflow, queue_drops);
             tracing::warn!(target: "sentinel::datahub", dropped = queue_drops, total, "subscriber_queue_overflow");
+        }
+        if rejected {
+            let reason = if st
+                .ring
+                .as_ref()
+                .is_some_and(CoalescingRing::awaiting_snapshot)
+            {
+                "resync required, send a book snapshot"
+            } else {
+                "ring full"
+            };
+            return Err(CoreError::Provider(format!(
+                "datahub ring dropped the envelope on {}: {reason}",
+                st.topic_str
+            )));
         }
         Ok(())
     }
@@ -927,7 +951,8 @@ impl DataHubPublisher for BrokerPublisher {
 
 impl DataHubSink for BrokerPublisher {
     /// Never blocks or awaits; validates the envelope; [`CoreError::Provider`] when the
-    /// broker is closed or cannot take the topic.
+    /// broker is closed, cannot track the topic, or its ring discarded this envelope
+    /// (see [`DataHubBroker::accept`]).
     fn try_publish(&self, envelope: MarketTickEnvelope) -> Result<(), CoreError> {
         self.broker.accept(envelope)
     }

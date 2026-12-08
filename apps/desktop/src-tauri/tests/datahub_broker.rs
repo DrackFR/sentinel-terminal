@@ -476,7 +476,7 @@ async fn book_overflow_forces_resync_and_stale_until_the_next_snapshot() {
     let mut seq = live_book(&broker, &topic, &key, &sink).await;
     let capacity = TopicPolicy::for_topic(&topic).ring_capacity;
     assert!(!TopicPolicy::for_topic(&topic).drop_oldest);
-    for _ in 0..=capacity {
+    for _ in 0..capacity {
         seq += 1;
         broker
             .accept(env(
@@ -487,6 +487,17 @@ async fn book_overflow_forces_resync_and_stale_until_the_next_snapshot() {
             ))
             .unwrap();
     }
+    // The overflowing delta is refused: the producer learns it must send a snapshot.
+    seq += 1;
+    assert!(matches!(
+        broker.accept(env(
+            topic.clone(),
+            seq,
+            T0,
+            delta(key.clone(), T0, seq, 0.5),
+        )),
+        Err(CoreError::Provider(_))
+    ));
     assert!(broker.stats().dropped_overflow >= u64::try_from(capacity).unwrap());
     broker.flush_tick();
     let frames = sink.take();
@@ -495,16 +506,17 @@ async fn book_overflow_forces_resync_and_stale_until_the_next_snapshot() {
     assert!(h.resync_required);
     assert_eq!(h.code, FreshnessCodeDto::S);
     assert_eq!(usize::try_from(h.dropped).unwrap(), capacity + 1);
-    // Deltas before the snapshot are dropped; the badge stays S.
+    // Deltas before the snapshot are dropped and refused; the badge stays S.
     seq += 1;
-    broker
-        .accept(env(
+    assert!(matches!(
+        broker.accept(env(
             topic.clone(),
             seq,
             T0,
             delta(key.clone(), T0, seq, 0.5),
-        ))
-        .unwrap();
+        )),
+        Err(CoreError::Provider(_))
+    ));
     broker.flush_tick();
     assert!(sink.take().is_empty());
     assert_eq!(broker.topic_badge(&topic), Some(FreshnessBadge::Stale));
@@ -518,6 +530,120 @@ async fn book_overflow_forces_resync_and_stale_until_the_next_snapshot() {
     assert!(!frames[0].0.resync_required);
     assert_eq!(frames[0].0.code, FreshnessCodeDto::A);
     assert_eq!(frames[0].0.dropped, 1);
+}
+
+fn keep_oldest_trades(topic: &DataHubTopic) -> TopicPolicy {
+    let policy = TopicPolicy::for_topic(topic);
+    if matches!(topic, DataHubTopic::MarketTrade(_)) {
+        TopicPolicy {
+            ring_capacity: 2,
+            drop_oldest: false,
+            ..policy
+        }
+    } else {
+        policy
+    }
+}
+
+/// Every ring rejection reaches the producer as `CoreError::Provider`, through the
+/// generic `publish` and the object-safe `try_publish` (gap G1 seam) alike; evicting
+/// the oldest trade under `drop_oldest` stays accepted.
+#[tokio::test]
+async fn ring_rejections_reach_the_producer_as_provider_errors() {
+    let clock = Arc::new(ManualClock::from_unix_ns(T0));
+    let broker = DataHubBroker::with_policy_fn(clock, keep_oldest_trades);
+    let publisher = broker.publisher();
+    let sink = SinkPublisher(Arc::new(broker.publisher()));
+    let is_provider = |r: Result<(), CoreError>| matches!(r, Err(CoreError::Provider(_)));
+
+    // Book overflow forcing a resync, then a delta while awaiting the snapshot.
+    let f = figi(10);
+    let book = DataHubTopic::MarketBook(f.clone());
+    let key = InstrumentKey::Figi(f);
+    broker
+        .subscribe_topic(&book.to_string(), Collect::new())
+        .unwrap();
+    let capacity = TopicPolicy::for_topic(&book).ring_capacity;
+    let mut seq = 0_u64;
+    for _ in 0..capacity {
+        seq += 1;
+        sentinel_core::DataHubSink::try_publish(
+            &publisher,
+            env(book.clone(), seq, T0, delta(key.clone(), T0, seq, 0.5)),
+        )
+        .unwrap();
+    }
+    seq += 1;
+    let overflow = env(book.clone(), seq, T0, delta(key.clone(), T0, seq, 0.5));
+    assert!(is_provider(sentinel_core::DataHubSink::try_publish(
+        &publisher, overflow
+    )));
+    let dropped_after_overflow = broker.stats().dropped_overflow;
+    assert_eq!(
+        dropped_after_overflow,
+        u64::try_from(capacity).unwrap() + 1,
+        "the pending book and the refused delta are counted"
+    );
+    seq += 1;
+    let waiting = env(book.clone(), seq, T0, delta(key.clone(), T0, seq, 0.5));
+    assert!(is_provider(sink.publish(waiting).await));
+    seq += 1;
+    let waiting = env(book.clone(), seq, T0, delta(key.clone(), T0, seq, 0.5));
+    assert!(is_provider(publisher.publish(waiting).await));
+    assert_eq!(broker.stats().dropped_overflow, dropped_after_overflow + 2);
+    // The snapshot the producer is asked for is accepted and ends the resync.
+    seq += 1;
+    sink.publish(env(book.clone(), seq, T0, snapshot(key.clone(), T0, seq)))
+        .await
+        .unwrap();
+    seq += 1;
+    publisher
+        .publish(env(book.clone(), seq, T0, delta(key.clone(), T0, seq, 0.5)))
+        .await
+        .unwrap();
+
+    // A trade dropped as newest under `drop_oldest = false`.
+    let f = figi(11);
+    let trades = DataHubTopic::MarketTrade(f.clone());
+    let key = InstrumentKey::Figi(f);
+    broker
+        .subscribe_topic(&trades.to_string(), Collect::new())
+        .unwrap();
+    for seq in 1..=2 {
+        publisher
+            .publish(env(trades.clone(), seq, T0, trade(key.clone(), T0, 1.0)))
+            .await
+            .unwrap();
+    }
+    let newest = env(trades.clone(), 3, T0, trade(key.clone(), T0, 3.0));
+    assert!(is_provider(sentinel_core::DataHubSink::try_publish(
+        &publisher, newest
+    )));
+    let newest = env(trades.clone(), 4, T0, trade(key.clone(), T0, 4.0));
+    assert!(is_provider(sink.publish(newest).await));
+    broker.flush_tick();
+    publisher
+        .publish(env(trades.clone(), 5, T0, trade(key.clone(), T0, 5.0)))
+        .await
+        .unwrap();
+
+    // Evicting the oldest trade under the default `drop_oldest = true` is accepted.
+    let (_, default_broker) = rig();
+    let f = figi(12);
+    let trades = DataHubTopic::MarketTrade(f.clone());
+    let key = InstrumentKey::Figi(f);
+    default_broker
+        .subscribe_topic(&trades.to_string(), Collect::new())
+        .unwrap();
+    let n = TopicPolicy::for_topic(&trades).ring_capacity + 1;
+    for seq in 1..=u64::try_from(n).unwrap() {
+        default_broker
+            .publisher()
+            .publish(env(trades.clone(), seq, T0, trade(key.clone(), T0, 1.0)))
+            .await
+            .unwrap();
+    }
+    assert_eq!(default_broker.stats().dropped_overflow, 1);
 }
 
 #[tokio::test]
