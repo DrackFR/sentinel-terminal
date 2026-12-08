@@ -4,6 +4,7 @@
 
 mod common;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use arrow_schema::Schema;
@@ -16,7 +17,7 @@ use sentinel_core::{
 };
 use sentinel_desktop_lib::datahub::ring_buffer::ring_budget_bytes;
 use sentinel_desktop_lib::datahub::{
-    DataHubBroker, FrameKindDto, FreshnessCodeDto, LoopbackProducer, ManualClock,
+    DataHubBroker, FrameKindDto, FrameSink, FreshnessCodeDto, LoopbackProducer, ManualClock,
 };
 use sentinel_desktop_lib::IpcError;
 
@@ -818,6 +819,93 @@ fn coalesces_500_tps_over_12_topics_at_16_and_8_ms_with_bounded_ram() {
         );
         assert_eq!(broker.stats().dropped_overflow, 0);
     }
+}
+
+#[test]
+fn subscribe_sends_freshness_before_a_flush_can_reach_the_new_sink() {
+    struct FlushDuringFirstSend {
+        broker: DataHubBroker,
+        started: AtomicBool,
+        frames: Arc<Collect>,
+    }
+
+    impl FrameSink for FlushDuringFirstSend {
+        fn send_frame(&self, frame: Vec<u8>) -> bool {
+            if !self.started.swap(true, Ordering::Relaxed) {
+                // Flush before this callback records the initial frame, exercising the
+                // interleaving without a thread scheduling dependency.
+                self.broker.flush_tick();
+            }
+            self.frames.send_frame(frame)
+        }
+    }
+
+    let (_, broker) = rig();
+    let f = figi(7);
+    let topic = DataHubTopic::MarketQuote(f.clone());
+    let existing = Collect::new();
+    broker
+        .subscribe_topic(&topic.to_string(), existing.clone())
+        .unwrap();
+    existing.take();
+    broker
+        .accept(env(topic.clone(), 1, T0, quote(&f, T0, 1.0)))
+        .unwrap();
+    let frames = Collect::new();
+    let handle = broker
+        .subscribe_topic(
+            &topic.to_string(),
+            Arc::new(FlushDuringFirstSend {
+                broker: broker.clone(),
+                started: AtomicBool::new(false),
+                frames: frames.clone(),
+            }),
+        )
+        .unwrap();
+    assert_eq!(kinds(&existing.take()), vec![FrameKindDto::Quote]);
+    broker
+        .accept(env(topic, 2, T0, quote(&f, T0, 2.0)))
+        .unwrap();
+    broker.flush_tick();
+    broker.unsubscribe_topic(handle).unwrap();
+    assert_eq!(
+        kinds(&frames.take()),
+        vec![FrameKindDto::Freshness, FrameKindDto::Quote]
+    );
+}
+
+#[test]
+fn initial_freshness_does_not_consume_drops_pending_for_existing_sinks() {
+    let clock = Arc::new(ManualClock::from_unix_ns(T0));
+    let broker = DataHubBroker::with_policy_fn(clock, keep_oldest_trades);
+    let f = figi(8);
+    let topic = DataHubTopic::MarketTrade(f.clone());
+    let key = InstrumentKey::Figi(f);
+    let existing = Collect::new();
+    broker
+        .subscribe_topic(&topic.to_string(), existing.clone())
+        .unwrap();
+    existing.take();
+    for seq in 1..=2 {
+        broker
+            .accept(env(topic.clone(), seq, T0, trade(key.clone(), T0, 1.0)))
+            .unwrap();
+    }
+    assert!(broker
+        .accept(env(topic.clone(), 3, T0, trade(key, T0, 1.0)))
+        .is_err());
+
+    let late = Collect::new();
+    broker
+        .subscribe_topic(&topic.to_string(), late.clone())
+        .unwrap();
+    let initial = late.take();
+    assert_eq!(kinds(&initial), vec![FrameKindDto::Freshness]);
+    assert_eq!(initial[0].0.dropped, 0);
+    broker.flush_tick();
+    let frames = existing.take();
+    assert_eq!(kinds(&frames), vec![FrameKindDto::Trade]);
+    assert_eq!(frames[0].0.dropped, 1);
 }
 
 #[test]

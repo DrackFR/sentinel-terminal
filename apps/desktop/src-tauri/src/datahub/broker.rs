@@ -234,8 +234,8 @@ impl TopicState {
         effective_badge(&self.policy.freshness, &self.view(), now_ns)
     }
 
-    /// Header shared by every frame of one emission; takes the pending drop count.
-    fn header_base(&mut self, badge: FreshnessBadge) -> FrameHeaderDto {
+    /// Header shared by every frame of one emission.
+    fn header_base(&self, badge: FreshnessBadge) -> FrameHeaderDto {
         FrameHeaderDto {
             topic: self.topic_str.clone(),
             kind: FrameKindDto::Freshness,
@@ -247,7 +247,7 @@ impl TopicState {
                 .map_or_else(|| NO_PROVIDER.to_owned(), |p| p.as_str().to_owned()),
             updated_at_utc: rfc3339_utc(self.newest_data_ts_ns.unwrap_or(0)),
             rows: 0,
-            dropped: std::mem::take(&mut self.dropped_since_frame),
+            dropped: 0,
             resync_required: self.resync_required,
         }
     }
@@ -604,44 +604,51 @@ impl DataHubBroker {
             return Err(IpcError::not_ready("datahub"));
         }
         let now_ns = self.now_ns();
-        let (id, frame) = {
+        let (badge, header) = {
             let mut hub = self
                 .lock()
                 .map_err(|_| IpcError::internal("datahub_lock"))?;
-            let id = self.next_handle(&hub);
             let st = hub
                 .topic_mut(&parsed, self.inner.policy_fn)
                 .map_err(|_| IpcError::internal("datahub_topic_table_full"))?;
-            if st.ring.is_none() {
-                st.ring = Some(CoalescingRing::new(&st.policy, st.is_book));
-            }
-            st.frame_subs.push((id, Arc::clone(&sink)));
             let badge = st.badge(now_ns);
-            if st.last_emitted.is_none() {
-                st.last_emitted = Some(badge);
-            }
-            let mut header = st.header_base(badge);
-            header.kind = FrameKindDto::Freshness;
-            hub.handles.insert(id, parsed);
-            (id, encode_frame(&header, freshness_body()))
+            (badge, st.header_base(badge))
         };
-        match frame {
-            Ok(frame) => {
-                bump(&self.inner.counters.freshness_frames, 1);
-                if sink.send_frame(frame) {
-                    bump(&self.inner.counters.frames_sent, 1);
-                    Ok(id)
-                } else {
-                    self.drop_dead(id);
-                    Err(IpcError::internal("channel_closed"))
-                }
-            }
-            Err(_) => {
-                bump(&self.inner.counters.encode_failures, 1);
-                let _ = self.unsubscribe_topic(id);
-                Err(IpcError::internal("frame_encode"))
-            }
+        let frame = encode_frame(&header, freshness_body()).map_err(|_| {
+            bump(&self.inner.counters.encode_failures, 1);
+            IpcError::internal("frame_encode")
+        })?;
+        // Keep the sink out of flush work until its freshness frame has been delivered.
+        bump(&self.inner.counters.freshness_frames, 1);
+        if !sink.send_frame(frame) {
+            let total = bump(&self.inner.counters.channel_failures, 1);
+            tracing::info!(target: "sentinel::datahub", total, "initial_channel_closed");
+            return Err(IpcError::internal("channel_closed"));
         }
+        bump(&self.inner.counters.frames_sent, 1);
+
+        let now_ns = self.now_ns();
+        let mut hub = self
+            .lock()
+            .map_err(|_| IpcError::internal("datahub_lock"))?;
+        if self.is_closed() {
+            return Err(IpcError::not_ready("datahub"));
+        }
+        let id = self.next_handle(&hub);
+        let st = hub
+            .topic_mut(&parsed, self.inner.policy_fn)
+            .map_err(|_| IpcError::internal("datahub_topic_table_full"))?;
+        if st.ring.is_none() {
+            st.ring = Some(CoalescingRing::new(&st.policy, st.is_book));
+            st.last_emitted = Some(badge);
+        }
+        if st.badge(now_ns) != badge || st.resync_required != header.resync_required {
+            // A flush during the initial send may have already emitted the current state.
+            st.last_emitted = None;
+        }
+        st.frame_subs.push((id, sink));
+        hub.handles.insert(id, parsed);
+        Ok(id)
     }
 
     /// Cancels a WebView subscription. The topic's ring is released with its last
@@ -712,7 +719,8 @@ impl DataHubBroker {
                 let pending = st.ring.as_ref().is_some_and(|r| !r.is_empty());
                 if drained.is_some() || (!pending && st.last_emitted != Some(badge)) {
                     st.last_emitted = Some(badge);
-                    let header = st.header_base(badge);
+                    let mut header = st.header_base(badge);
+                    header.dropped = std::mem::take(&mut st.dropped_since_frame);
                     work.push((header, drained, st.frame_subs.clone()));
                 }
             }
