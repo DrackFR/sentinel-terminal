@@ -19,6 +19,7 @@ pub mod finnhub;
 pub mod kalshi;
 pub mod perps;
 pub mod polymarket;
+pub mod recorder;
 pub mod ws_supervisor;
 
 pub use error::StreamError;
