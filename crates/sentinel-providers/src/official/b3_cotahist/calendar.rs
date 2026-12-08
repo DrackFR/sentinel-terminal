@@ -128,10 +128,24 @@ mod tests {
 
     #[test]
     fn fixed_national_days_and_year_end_closures() {
-        for (m, day) in [(1, 1), (4, 21), (5, 1), (9, 7), (10, 12), (11, 2), (11, 15), (12, 24), (12, 25), (12, 31)] {
+        for (m, day) in [
+            (1, 1),
+            (4, 21),
+            (5, 1),
+            (9, 7),
+            (10, 12),
+            (11, 2),
+            (11, 15),
+            (12, 24),
+            (12, 25),
+            (12, 31),
+        ] {
             assert!(is_holiday(d(2026, m, day)), "{m}-{day}");
         }
-        assert!(is_holiday(d(2026, 11, 20)), "Nov 20 is a national holiday from 2024");
+        assert!(
+            is_holiday(d(2026, 11, 20)),
+            "Nov 20 is a national holiday from 2024"
+        );
         assert!(is_holiday(d(2024, 11, 20)));
         assert!(!is_holiday(d(2023, 11, 20)), "not a B3 closure before 2024");
         assert!(!is_holiday(d(2026, 12, 23)));
@@ -143,15 +157,21 @@ mod tests {
         assert_eq!(year_end_closure(2021), d(2021, 12, 31)); // Friday
         assert_eq!(year_end_closure(2024), d(2024, 12, 31)); // Tuesday
         assert_eq!(year_end_closure(2026), d(2026, 12, 31)); // Thursday
-        // Dec 31 on Saturday (2022, 2033) / Sunday (2023, 2028): the Friday before.
+                                                             // Dec 31 on Saturday (2022, 2033) / Sunday (2023, 2028): the Friday before.
         assert_eq!(year_end_closure(2022), d(2022, 12, 30));
         assert_eq!(year_end_closure(2023), d(2023, 12, 29));
         assert_eq!(year_end_closure(2028), d(2028, 12, 29));
         assert_eq!(year_end_closure(2033), d(2033, 12, 30));
 
-        assert!(!is_trading_day(d(2022, 12, 30)), "Fri Dec 30 2022: no session");
+        assert!(
+            !is_trading_day(d(2022, 12, 30)),
+            "Fri Dec 30 2022: no session"
+        );
         assert!(is_trading_day(d(2022, 12, 29)), "Thu Dec 29 2022 trades");
-        assert!(!is_trading_day(d(2023, 12, 29)), "Fri Dec 29 2023: no session");
+        assert!(
+            !is_trading_day(d(2023, 12, 29)),
+            "Fri Dec 29 2023: no session"
+        );
         assert!(is_trading_day(d(2023, 12, 28)), "Thu Dec 28 2023 trades");
         // Weekday Dec 30 before a weekday Dec 31 still trades.
         assert!(is_trading_day(d(2026, 12, 30)));
@@ -161,26 +181,56 @@ mod tests {
     #[test]
     fn last_session_of_the_year_skips_the_year_end_closure() {
         // From Wed Dec 28 2022 the next session is Thu Dec 29; after it, Mon Jan 2 2023.
-        assert_eq!(next_trading_session_after(d(2022, 12, 28)).unwrap(), d(2022, 12, 29));
-        assert_eq!(next_trading_session_after(d(2022, 12, 29)).unwrap(), d(2023, 1, 2));
+        assert_eq!(
+            next_trading_session_after(d(2022, 12, 28)).unwrap(),
+            d(2022, 12, 29)
+        );
+        assert_eq!(
+            next_trading_session_after(d(2022, 12, 29)).unwrap(),
+            d(2023, 1, 2)
+        );
         // After Thu Dec 28 2023 comes Tue Jan 2 2024 (Fri 29 closed, Jan 1 holiday).
-        assert_eq!(next_trading_session_after(d(2023, 12, 28)).unwrap(), d(2024, 1, 2));
+        assert_eq!(
+            next_trading_session_after(d(2023, 12, 28)).unwrap(),
+            d(2024, 1, 2)
+        );
         // Data-com on the last session (DI1F29-style: last trade Thu Dec 28 2028).
-        assert_eq!(next_trading_session_after(d(2028, 12, 28)).unwrap(), d(2029, 1, 2));
+        assert_eq!(
+            next_trading_session_after(d(2028, 12, 28)).unwrap(),
+            d(2029, 1, 2)
+        );
     }
 
     #[test]
     fn next_session_skips_weekends_and_holidays() {
         // Fri Nov 20 2026 is a holiday: the session after Thu Nov 19 is Mon Nov 23.
-        assert_eq!(next_trading_session_after(d(2026, 11, 19)).unwrap(), d(2026, 11, 23));
+        assert_eq!(
+            next_trading_session_after(d(2026, 11, 19)).unwrap(),
+            d(2026, 11, 23)
+        );
         // Dec 24/25 closed: after Wed Dec 23 comes Mon Dec 28.
-        assert_eq!(next_trading_session_after(d(2026, 12, 23)).unwrap(), d(2026, 12, 28));
+        assert_eq!(
+            next_trading_session_after(d(2026, 12, 23)).unwrap(),
+            d(2026, 12, 28)
+        );
         // Dec 31 + Jan 1 closed: after Wed Dec 30 comes Mon Jan 4 2027.
-        assert_eq!(next_trading_session_after(d(2026, 12, 30)).unwrap(), d(2027, 1, 4));
+        assert_eq!(
+            next_trading_session_after(d(2026, 12, 30)).unwrap(),
+            d(2027, 1, 4)
+        );
         // Friday -> Monday; Carnival: after Fri Feb 13 2026 comes Wed Feb 18.
-        assert_eq!(next_trading_session_after(d(2026, 10, 16)).unwrap(), d(2026, 10, 19));
-        assert_eq!(next_trading_session_after(d(2026, 2, 13)).unwrap(), d(2026, 2, 18));
+        assert_eq!(
+            next_trading_session_after(d(2026, 10, 16)).unwrap(),
+            d(2026, 10, 19)
+        );
+        assert_eq!(
+            next_trading_session_after(d(2026, 2, 13)).unwrap(),
+            d(2026, 2, 18)
+        );
         // Thursday before Good Friday -> Monday.
-        assert_eq!(next_trading_session_after(d(2026, 4, 2)).unwrap(), d(2026, 4, 6));
+        assert_eq!(
+            next_trading_session_after(d(2026, 4, 2)).unwrap(),
+            d(2026, 4, 6)
+        );
     }
 }

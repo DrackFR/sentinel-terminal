@@ -196,11 +196,7 @@ impl FredAlfred {
         })
     }
 
-    fn page_request(
-        &self,
-        q: &FredQuery,
-        offset: u64,
-    ) -> Result<GatewayRequest, ProviderError> {
+    fn page_request(&self, q: &FredQuery, offset: u64) -> Result<GatewayRequest, ProviderError> {
         let mut req = GatewayRequest::new(PROVIDER, &self.url)?
             .with_query("series_id", q.fred_id.as_str())
             .with_query("file_type", "json")

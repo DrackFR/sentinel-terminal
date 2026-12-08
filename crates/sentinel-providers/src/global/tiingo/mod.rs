@@ -35,9 +35,9 @@ use std::sync::Arc;
 use jiff::civil::Date;
 use jiff::Timestamp;
 use sentinel_core::{
-    CoreError, CorporateActionEvent, CorporateActionKind, CurrencyCode, DataHubTopic,
-    DataProvider, EntityResolver, Figi, FreshnessBadge, ProviderId, ProviderManifest,
-    ProviderOutput, ProviderRequest, QuoteSnapshot, RawOhlcvBar,
+    CoreError, CorporateActionEvent, CorporateActionKind, CurrencyCode, DataHubTopic, DataProvider,
+    EntityResolver, Figi, FreshnessBadge, ProviderId, ProviderManifest, ProviderOutput,
+    ProviderRequest, QuoteSnapshot, RawOhlcvBar,
 };
 use serde::Deserialize;
 
@@ -45,7 +45,9 @@ use crate::error::ProviderError;
 use crate::http::{Auth, GatewayRequest, HttpGateway, RequestBudget, SecretString};
 use crate::manifest::parse_manifest;
 use crate::official::clock::{system_clock, Clock};
-use crate::official::common::{date_to_ns, parse_iso_date, provider_id, resolve_figi, NANOS_PER_DAY};
+use crate::official::common::{
+    date_to_ns, parse_iso_date, provider_id, resolve_figi, NANOS_PER_DAY,
+};
 
 pub use market_hours::is_us_regular_market_hours;
 pub use quota::{
@@ -217,9 +219,9 @@ fn validate_symbol(symbol: &str) -> Result<(), ProviderError> {
         && !symbol.contains("..")
         && !symbol.starts_with('.')
         && !symbol.ends_with('.')
-        && symbol.bytes().all(|b| {
-            b.is_ascii_graphic() && !matches!(b, b'/' | b'\\' | b'?' | b'#' | b'%')
-        });
+        && symbol
+            .bytes()
+            .all(|b| b.is_ascii_graphic() && !matches!(b, b'/' | b'\\' | b'?' | b'#' | b'%'));
     if !ok {
         return Err(ProviderError::InvalidConfig(
             "invalid tiingo symbol in symbol map".into(),
@@ -486,16 +488,23 @@ impl Tiingo {
         self.verify_symbol(resolver, &row.ticker, &q.figi)?;
 
         let quote_ts = match (
-            row.quote_timestamp.as_deref().map(parse_rfc3339_ts).transpose()?,
-            row.last_sale_timestamp.as_deref().map(parse_rfc3339_ts).transpose()?,
+            row.quote_timestamp
+                .as_deref()
+                .map(parse_rfc3339_ts)
+                .transpose()?,
+            row.last_sale_timestamp
+                .as_deref()
+                .map(parse_rfc3339_ts)
+                .transpose()?,
         ) {
             (Some(qt), Some(ls)) => qt.max(ls),
             (Some(qt), None) => qt,
             (None, Some(ls)) => ls,
             (None, None) => {
-                let ts_str = row.timestamp.as_deref().ok_or_else(|| {
-                    ProviderError::parse(PROVIDER, "iex quote missing timestamp")
-                })?;
+                let ts_str = row
+                    .timestamp
+                    .as_deref()
+                    .ok_or_else(|| ProviderError::parse(PROVIDER, "iex quote missing timestamp"))?;
                 parse_rfc3339_ts(ts_str)?
             }
         };
@@ -523,7 +532,8 @@ impl Tiingo {
         let ask_size = row.ask_size.filter(|v| v.is_finite()).unwrap_or(0.0);
         let volume = row.volume.filter(|v| v.is_finite()).unwrap_or(0.0);
 
-        let has_active_quote = row.last.is_some() || row.bid_price.is_some() || row.ask_price.is_some();
+        let has_active_quote =
+            row.last.is_some() || row.bid_price.is_some() || row.ask_price.is_some();
         let freshness = classify_iex_freshness(raw.captured_at, quote_ts, has_active_quote)?;
 
         Ok(TiingoQuoteOutput {
@@ -570,12 +580,11 @@ impl Tiingo {
         symbol: &str,
         expected: &Figi,
     ) -> Result<(), ProviderError> {
-        let resolved = resolve_figi(resolver, &self.id, symbol)?.ok_or_else(|| {
-            ProviderError::Unresolved {
+        let resolved =
+            resolve_figi(resolver, &self.id, symbol)?.ok_or_else(|| ProviderError::Unresolved {
                 provider: PROVIDER,
                 symbol: symbol.to_owned(),
-            }
-        })?;
+            })?;
         if &resolved != expected {
             return Err(ProviderError::Unresolved {
                 provider: PROVIDER,
@@ -683,7 +692,12 @@ mod tests {
         assert_eq!(m.region, "US");
         assert_eq!(
             m.asset_classes,
-            vec![AssetClass::Eq, AssetClass::Etf, AssetClass::Cur, AssetClass::Cc]
+            vec![
+                AssetClass::Eq,
+                AssetClass::Etf,
+                AssetClass::Cur,
+                AssetClass::Cc
+            ]
         );
         assert_eq!(m.protocols, vec![Protocol::Rest]);
         assert!(!m.pit_vintages);

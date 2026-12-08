@@ -81,7 +81,11 @@ async fn current_unfinished_month_is_flagged_preliminary() {
         ]
     );
     assert_eq!(obs[3].value, 141.40);
-    assert_eq!(obs[0].known_at, ts(CAPTURE), "known_at is the capture instant");
+    assert_eq!(
+        obs[0].known_at,
+        ts(CAPTURE),
+        "known_at is the capture instant"
+    );
     assert!(obs[0]
         .vintage_id
         .as_str()
@@ -123,10 +127,19 @@ async fn daily_series_are_never_preliminary() {
 
 #[tokio::test(start_paused = true)]
 async fn focus_maps_survey_date_to_known_at_and_reference_period_to_observation() {
-    let (obs, t) = run("bcb.focus.IPCA", "bcb_focus_ipca.json", BcbConfig::default()).await;
+    let (obs, t) = run(
+        "bcb.focus.IPCA",
+        "bcb_focus_ipca.json",
+        BcbConfig::default(),
+    )
+    .await;
     assert_eq!(obs.len(), 2, "null Mediana is skipped");
     assert_eq!(obs[0].observation_date, date(2026, 12, 1));
-    assert_eq!(obs[0].known_at, ts(CAPTURE), "first-capture instant, not the survey date");
+    assert_eq!(
+        obs[0].known_at,
+        ts(CAPTURE),
+        "first-capture instant, not the survey date"
+    );
     assert_eq!(obs[1].observation_date, date(2027, 1, 1));
     assert!(obs[0]
         .vintage_id
@@ -176,17 +189,41 @@ async fn historical_cutoff_before_first_capture_returns_nothing() {
 #[tokio::test(start_paused = true)]
 async fn same_day_revisions_get_distinct_vintages() {
     // Same series, same capture day, value revised between two captures.
-    let (first, _) = run_at("bcb.sgs.24363", "bcb_sgs_24363.json", BcbConfig::default(), "2026-12-07T12:00:00Z").await;
-    let (second, _) = run_at("bcb.sgs.24363", "bcb_sgs_24363.json", BcbConfig::default(), "2026-12-07T18:00:00Z").await;
+    let (first, _) = run_at(
+        "bcb.sgs.24363",
+        "bcb_sgs_24363.json",
+        BcbConfig::default(),
+        "2026-12-07T12:00:00Z",
+    )
+    .await;
+    let (second, _) = run_at(
+        "bcb.sgs.24363",
+        "bcb_sgs_24363.json",
+        BcbConfig::default(),
+        "2026-12-07T18:00:00Z",
+    )
+    .await;
     assert_eq!(first[0].value, second[0].value);
-    assert_ne!(first[0].vintage_id, second[0].vintage_id, "different capture instants");
+    assert_ne!(
+        first[0].vintage_id, second[0].vintage_id,
+        "different capture instants"
+    );
     // Same instant but a revised value (hash of the canonical value differs).
     let t = ScriptedTransport::new();
-    t.push(RawResponse::ok(br#"[{"data":"01/09/2026","valor":"140.15"}]"#.to_vec()));
-    t.push(RawResponse::ok(br#"[{"data":"01/09/2026","valor":"140.16"}]"#.to_vec()));
-    let p = Bcb::with_endpoints(gateway(&t), BcbConfig::default(), "https://example.invalid/sgs", "https://example.invalid/focus")
-        .unwrap()
-        .with_clock(Arc::new(FixedClock(ts(CAPTURE))));
+    t.push(RawResponse::ok(
+        br#"[{"data":"01/09/2026","valor":"140.15"}]"#.to_vec(),
+    ));
+    t.push(RawResponse::ok(
+        br#"[{"data":"01/09/2026","valor":"140.16"}]"#.to_vec(),
+    ));
+    let p = Bcb::with_endpoints(
+        gateway(&t),
+        BcbConfig::default(),
+        "https://example.invalid/sgs",
+        "https://example.invalid/focus",
+    )
+    .unwrap()
+    .with_clock(Arc::new(FixedClock(ts(CAPTURE))));
     let q = p.transform_query(&request("bcb.sgs.24363")).unwrap();
     let a = p.parse_payload(&p.extract_raw(&q).await.unwrap()).unwrap();
     let b = p.parse_payload(&p.extract_raw(&q).await.unwrap()).unwrap();
@@ -199,9 +236,14 @@ async fn preliminary_month_is_evaluated_in_sao_paulo_not_utc() {
     let flags = |capture: &'static str| async move {
         let t = ScriptedTransport::new();
         t.push(RawResponse::ok(body.to_vec()));
-        let p = Bcb::with_endpoints(gateway(&t), BcbConfig::default(), "https://example.invalid/sgs", "https://example.invalid/focus")
-            .unwrap()
-            .with_clock(Arc::new(FixedClock(ts(capture))));
+        let p = Bcb::with_endpoints(
+            gateway(&t),
+            BcbConfig::default(),
+            "https://example.invalid/sgs",
+            "https://example.invalid/focus",
+        )
+        .unwrap()
+        .with_clock(Arc::new(FixedClock(ts(capture))));
         let mut req = request("bcb.sgs.24363");
         req.start = Some(date(2024, 1, 1));
         req.end = Some(date(2024, 2, 1));

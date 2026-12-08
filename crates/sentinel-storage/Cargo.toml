@@ -15,8 +15,13 @@ arrow-array = "60.2.0"
 arrow-ipc = "60.2.0"
 arrow-schema = "60.2.0"
 arrow-select = "60.2.0"
-# The bundled build has no need for the default library downloader.
-duckdb = { version = "~1.20001.0", default-features = false, features = ["bundled", "parquet"] }
+# Dev, test and CI link the prebuilt DuckDB shared library pinned by libduckdb-sys
+# (`download-lib`: fetched once over HTTPS into `<target>/duckdb-download/<triple>/<version>`
+# and copied into the build-script OUT_DIR, which Cargo puts on PATH / LD_LIBRARY_PATH for
+# `cargo test` and `cargo run`). The official library already has Parquet statically linked;
+# the duckdb `parquet` feature only exists for `bundled`. `DUCKDB_LIB_DIR` overrides the
+# download with a local copy. Release builds that ship one binary use `duckdb-bundled`.
+duckdb = { version = "~1.20001.0", default-features = false, features = ["download-lib"] }
 getrandom = "0.4.3"
 jiff = { version = "1.1", default-features = false, features = ["std"] }
 parquet = { version = "60.2.0", default-features = false, features = ["arrow"] }
@@ -33,6 +38,12 @@ criterion = "0.8.2"
 tokio = { version = "1.54", features = ["macros", "rt-multi-thread"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt"] }
+
+[features]
+# Opt-in for release/distribution builds: compile DuckDB (with Parquet) from C++ source and
+# link it statically, so the shipped binary does not need duckdb.dll / libduckdb.so beside it.
+# Slow (most of a cold build) and RAM/disk heavy; never enable it for dev or CI.
+duckdb-bundled = ["duckdb/bundled", "duckdb/parquet"]
 
 [lints]
 workspace = true

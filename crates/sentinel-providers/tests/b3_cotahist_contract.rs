@@ -279,7 +279,10 @@ async fn default_config_never_builds_a_download_request() {
         let q = petr4_query(&provider);
         assert!(provider.download_request(&q).unwrap().is_none());
         let err = provider.extract_raw(&q).await.unwrap_err();
-        assert!(err.to_string().contains("allow_automated_download"), "{err}");
+        assert!(
+            err.to_string().contains("allow_automated_download"),
+            "{err}"
+        );
     }
     assert!(t.requests().is_empty(), "no request may leave the process");
 }

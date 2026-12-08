@@ -88,7 +88,10 @@ mod tests {
         let fred = by("fred_alfred");
         assert!(fred.pit_vintages && fred.byok_required);
         assert_eq!(fred.rate_limit.kind, RateLimitKind::FixedWindow);
-        assert_eq!((fred.rate_limit.requests, fred.rate_limit.per_seconds), (120, 60));
+        assert_eq!(
+            (fred.rate_limit.requests, fred.rate_limit.per_seconds),
+            (120, 60)
+        );
         assert!(by("bcb").pit_vintages && !by("bcb").byok_required);
         assert!(by("ibge").pit_vintages);
         let brapi = by("brapi");

@@ -16,6 +16,13 @@ Inherits `/AGENTS.md`. This crate owns local analytical persistence, transaction
 - **Optional tick/orderbook recorder:** Continuous real-time streams (perps L2/trades, Polymarket/Kalshi books) route to Zstd/Parquet snapshots+deltas or an optional **QuestDB** connector (QWP/Arrow), never high-concurrency row-by-row writes into DuckDB.
 - Retroactively republished datasets (e.g., Tesouro Nacional RTN spreadsheets) MUST be stored as immutable snapshots keyed by content SHA-256 hash.
 
+### Building DuckDB (dev, CI, release)
+
+- **Dev and CI link the prebuilt DuckDB.** They never compile DuckDB's C++. `libduckdb-sys` (`download-lib`) fetches the shared library pinned in its `.duckdb-release` (DuckDB v2.0.1) once, over HTTPS. It caches it in `<target-dir>/duckdb-download/<triple>/<version>` and copies `duckdb.dll` / `libduckdb.so` into its build-script `OUT_DIR`. Cargo puts that directory on `PATH` / `LD_LIBRARY_PATH`, so a plain `cargo test -p sentinel-storage` or `cargo run` finds the library with no setup. Parquet is built into the official library. The `parquet` feature is only needed with `bundled`.
+- **The crate verifies no checksum of the download.** CI pins the SHA-256 of the linked `libduckdb.so` (`LIBDUCKDB_SO_SHA256` in `.github/workflows/ci.yml`). Update that pin together with any `libduckdb-sys` bump.
+- **Offline or local copy:** set `DUCKDB_LIB_DIR` to a directory that holds the library and its import library from a `duckdb-shared-libs-<platform>.tar.gz` release archive. On Windows that is `duckdb.dll` + `duckdb.lib`; on Linux it is `libduckdb.so`. The build then skips the download. A binary run outside Cargo needs the library next to it or on `PATH` / `LD_LIBRARY_PATH`.
+- **Release/distribution builds** that must ship one self-contained binary enable the opt-in feature `duckdb-bundled`. It compiles DuckDB with Parquet from source and links it statically, for example `cargo build -p sentinel-desktop --release --features sentinel-storage/duckdb-bundled`. It is slow and RAM/disk heavy, so never enable it for dev or CI.
+
 ## 3. Transactional State & Encrypted BYOK Vault (SQLite)
 
 - **SQLite** stores local transactional state: watchlists, workspace layouts, job metadata, and provider entitlements.

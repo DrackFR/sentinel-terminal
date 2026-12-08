@@ -21,8 +21,8 @@ use sentinel_core::{
     ProviderRequest, RateLimitKind, SeriesId,
 };
 use sentinel_providers::global::tiingo::{
-    Tiingo, TiingoConfig, TiingoEndpoint, TiingoQuotaLimits, TiingoQuotaUsage,
-    STARTER_DAILY_LIMIT, STARTER_HOURLY_LIMIT, STARTER_MONTHLY_UNIQUE_SYMBOLS, TIINGO_TOML,
+    Tiingo, TiingoConfig, TiingoEndpoint, TiingoQuotaLimits, TiingoQuotaUsage, STARTER_DAILY_LIMIT,
+    STARTER_HOURLY_LIMIT, STARTER_MONTHLY_UNIQUE_SYMBOLS, TIINGO_TOML,
 };
 use sentinel_providers::http::{
     Auth, HttpGateway, RawResponse, ReqwestTransport, ScriptedTransport, SecretString,
@@ -134,7 +134,11 @@ fn connector(t: &ScriptedTransport, cfg: TiingoConfig, capture: &str) -> Tiingo 
         .with_clock(Arc::new(FixedClock(ts(capture))))
 }
 
-fn req_at(as_of: &str, start: Option<(i16, i8, i8)>, end: Option<(i16, i8, i8)>) -> ProviderRequest {
+fn req_at(
+    as_of: &str,
+    start: Option<(i16, i8, i8)>,
+    end: Option<(i16, i8, i8)>,
+) -> ProviderRequest {
     ProviderRequest {
         topic: DataHubTopic::MarketQuote(synth_figi()),
         as_of_date: ts(as_of),
@@ -155,7 +159,12 @@ fn manifest_declares_tiingo_starter_profile_and_non_commercial_redistribution() 
     assert_eq!(embedded.region, "US");
     assert_eq!(
         embedded.asset_classes,
-        vec![AssetClass::Eq, AssetClass::Etf, AssetClass::Cur, AssetClass::Cc]
+        vec![
+            AssetClass::Eq,
+            AssetClass::Etf,
+            AssetClass::Cur,
+            AssetClass::Cc
+        ]
     );
     assert_eq!(embedded.protocols, vec![Protocol::Rest]);
     assert!(!embedded.pit_vintages);
@@ -517,7 +526,11 @@ async fn entity_resolver_enforces_d1_trusted_mappings_only() {
 
     let t2 = ScriptedTransport::new();
     t2.push(RawResponse::ok(IEX_LIVE_FIXTURE));
-    let p2 = connector(&t2, config(TiingoEndpoint::IexQuote), "2026-12-07T15:30:10Z");
+    let p2 = connector(
+        &t2,
+        config(TiingoEndpoint::IexQuote),
+        "2026-12-07T15:30:10Z",
+    );
     let err2 = p2
         .fetch_iex_quote(&req_at("2026-12-07T15:30:10Z", None, None), &pending)
         .await
@@ -542,7 +555,9 @@ async fn entity_resolver_enforces_d1_trusted_mappings_only() {
         HashMap::new(),
     )
     .unwrap();
-    assert!(empty_p.transform_query(&req_at(CAPTURE_EOD, None, None)).is_err());
+    assert!(empty_p
+        .transform_query(&req_at(CAPTURE_EOD, None, None))
+        .is_err());
     let macro_req = ProviderRequest {
         topic: DataHubTopic::MacroPit(SeriesId::new("fred.CPIAUCSL").unwrap()),
         as_of_date: ts(CAPTURE_EOD),
@@ -641,14 +656,23 @@ async fn authorization_token_header_injected_and_never_leaks_in_logs_debug_or_er
     let dbg = format!("{p:?} {seen:?} {:?}", seen.auth);
     assert!(dbg.contains("[REDACTED]") && !dbg.contains(SECRET), "{dbg}");
     for err_text in [status_err.to_string(), budget_err.to_string()] {
-        assert!(!err_text.contains(SECRET), "secret leaked in error: {err_text}");
+        assert!(
+            !err_text.contains(SECRET),
+            "secret leaked in error: {err_text}"
+        );
     }
 
     // 3) Captured tracing logs recorded the real Tiingo traffic without leaking the secret.
     let logs = String::from_utf8(cap.0.lock().unwrap().clone()).unwrap();
-    assert!(logs.contains("tiingo"), "expected tiingo log entries: {logs}");
+    assert!(
+        logs.contains("tiingo"),
+        "expected tiingo log entries: {logs}"
+    );
     assert!(logs.contains("429"), "expected 429 warning log: {logs}");
-    assert!(logs.contains("http response"), "expected debug response log: {logs}");
+    assert!(
+        logs.contains("http response"),
+        "expected debug response log: {logs}"
+    );
     assert!(
         !logs.contains(SECRET),
         "Rule S5 violation: secret leaked into tracing logs: {logs}"
@@ -756,24 +780,35 @@ async fn incremental_eod_refetch_applies_7_day_overlap_and_blocks_path_traversal
     assert_eq!(out.bars.len(), 4);
     let sent = &t.requests()[0];
     let qmap: HashMap<String, String> = sent.url.query_pairs().into_owned().collect();
-    assert_eq!(qmap.get("startDate").map(String::as_str), Some("2026-12-01"));
+    assert_eq!(
+        qmap.get("startDate").map(String::as_str),
+        Some("2026-12-01")
+    );
 
     // 2) Path-traversal symbols (`.` / `..` / leading or trailing dot) are rejected; `BRK.B` is allowed.
     for bad in [".", "..", "A..B", ".AAPL", "AAPL."] {
         let mut syms = HashMap::new();
         syms.insert(synth_figi(), bad.to_owned());
         assert!(
-            Tiingo::new(gateway(&t), SecretString::new(TOKEN), config(TiingoEndpoint::DailyEod), syms)
-                .is_err(),
+            Tiingo::new(
+                gateway(&t),
+                SecretString::new(TOKEN),
+                config(TiingoEndpoint::DailyEod),
+                syms
+            )
+            .is_err(),
             "symbol `{bad}` should be rejected"
         );
     }
     let mut ok_syms = HashMap::new();
     ok_syms.insert(synth_figi(), "BRK.B".to_owned());
-    assert!(
-        Tiingo::new(gateway(&t), SecretString::new(TOKEN), config(TiingoEndpoint::DailyEod), ok_syms)
-            .is_ok()
-    );
+    assert!(Tiingo::new(
+        gateway(&t),
+        SecretString::new(TOKEN),
+        config(TiingoEndpoint::DailyEod),
+        ok_syms
+    )
+    .is_ok());
 
     // 3) Malformed JSON parse errors never echo body fragments (NB3 / Rule S5).
     let t_bad = ScriptedTransport::new();

@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use common::*;
+use jiff::Timestamp;
 use sentinel_core::{
     CorporateActionKind, DataHubTopic, DataProvider, Figi, FreshnessBadge, ProviderOutput,
     ProviderRequest,
@@ -15,7 +16,6 @@ use sentinel_core::{
 use sentinel_providers::brapi::{Brapi, BrapiConfig, BrapiInterval};
 use sentinel_providers::http::{Auth, RawResponse, ScriptedTransport, SecretString};
 use sentinel_providers::official::clock::{Clock, FixedClock};
-use jiff::Timestamp;
 
 const TOKEN: &str = "BRAPI-TOKEN-do-not-leak-7731";
 
@@ -201,26 +201,42 @@ async fn monthly_budget_is_enforced_per_attempt() {
     assert_eq!(p.requests_used(), 2);
     let err = p.fetch(&request(None), &resolver()).await.unwrap_err();
     assert!(err.to_string().contains("budget"), "{err}");
-    assert_eq!(t.requests().len(), 2, "no request may be sent past the budget");
+    assert_eq!(
+        t.requests().len(),
+        2,
+        "no request may be sent past the budget"
+    );
 }
 
 #[tokio::test(start_paused = true)]
 async fn every_retry_attempt_is_charged_before_dispatch() {
     // Budget 1: the 429 consumes it, so the retry must be refused (and never sent).
     let t = ScriptedTransport::new();
-    t.push(RawResponse { status: 429, retry_after: None, body: vec![] });
+    t.push(RawResponse {
+        status: 429,
+        retry_after: None,
+        body: vec![],
+    });
     t.push(RawResponse::ok(fixture("brapi_petr4_1d.json")));
     let mut c = cfg(BrapiInterval::Day1);
     c.monthly_budget = 1;
     let p = connector(&t, c);
     let err = p.fetch(&request(None), &resolver()).await.unwrap_err();
     assert!(err.to_string().contains("budget"), "{err}");
-    assert_eq!(t.requests().len(), 1, "only the first attempt left the process");
+    assert_eq!(
+        t.requests().len(),
+        1,
+        "only the first attempt left the process"
+    );
     assert_eq!(p.requests_used(), 1);
 
     // Budget 2: 429 + successful retry = two billable attempts.
     let t = ScriptedTransport::new();
-    t.push(RawResponse { status: 429, retry_after: None, body: vec![] });
+    t.push(RawResponse {
+        status: 429,
+        retry_after: None,
+        body: vec![],
+    });
     t.push(RawResponse::ok(fixture("brapi_petr4_1d.json")));
     let mut c = cfg(BrapiInterval::Day1);
     c.monthly_budget = 2;
@@ -245,7 +261,10 @@ async fn budget_rolls_over_with_the_calendar_month_of_the_injected_clock() {
         .unwrap()
         .with_clock(clock.clone());
     p.fetch(&request(None), &resolver()).await.unwrap();
-    assert!(p.fetch(&request(None), &resolver()).await.is_err(), "December exhausted");
+    assert!(
+        p.fetch(&request(None), &resolver()).await.is_err(),
+        "December exhausted"
+    );
     assert_eq!(p.requests_used(), 1);
     // New billing month: no external reset needed.
     *clock.0.lock().unwrap() = ts("2027-01-01T00:00:00Z");

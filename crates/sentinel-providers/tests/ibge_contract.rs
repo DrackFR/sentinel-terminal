@@ -7,10 +7,10 @@ use common::*;
 use sentinel_core::{DataHubTopic, DataProvider, ProviderOutput, ProviderRequest, SeriesId};
 use sentinel_providers::http::{RawResponse, ScriptedTransport};
 use sentinel_providers::official::clock::FixedClock;
-use std::sync::Arc;
 use sentinel_providers::official::ibge::{
     parse_period, periods_between, plan_chunks, Ibge, Periodicity, VALUE_CAP,
 };
+use std::sync::Arc;
 
 fn request(series: &str, start: (i16, i8), end: (i16, i8)) -> ProviderRequest {
     ProviderRequest {
@@ -179,9 +179,7 @@ async fn capture(clock: &str, body: &str) -> Vec<sentinel_core::MacroObservation
 }
 
 fn body(v: &str) -> String {
-    format!(
-        r#"[{{"id":"63","resultados":[{{"series":[{{"serie":{{"202510":"{v}"}}}}]}}]}}]"#
-    )
+    format!(r#"[{{"id":"63","resultados":[{{"series":[{{"serie":{{"202510":"{v}"}}}}]}}]}}]"#)
 }
 
 #[tokio::test(start_paused = true)]
@@ -195,7 +193,10 @@ async fn backfill_is_invisible_before_first_capture() {
         include_preliminary: true,
     };
     assert!(sentinel_core::select_pit_series(&obs, &q("2025-11-30T00:00:00Z")).is_empty());
-    assert_eq!(sentinel_core::select_pit_series(&obs, &q("2026-12-07T12:00:00Z")).len(), 1);
+    assert_eq!(
+        sentinel_core::select_pit_series(&obs, &q("2026-12-07T12:00:00Z")).len(),
+        1
+    );
 }
 
 #[tokio::test(start_paused = true)]

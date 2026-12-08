@@ -72,7 +72,10 @@ fn manifest_parses_strictly_and_matches_file_on_disk() {
     let embedded = ProviderManifest::from_toml_str(CVM_TOML).unwrap();
     assert_eq!(embedded.id.as_str(), "cvm_dados_abertos");
     assert_eq!(embedded.region, "BR");
-    assert_eq!(embedded.asset_classes, vec![AssetClass::Eq, AssetClass::Bnd]);
+    assert_eq!(
+        embedded.asset_classes,
+        vec![AssetClass::Eq, AssetClass::Bnd]
+    );
     assert_eq!(
         embedded.protocols,
         vec![Protocol::Rest, Protocol::PositionalFile]
@@ -105,15 +108,18 @@ fn decodes_latin1_and_windows1252_portuguese_accents_losslessly() {
     );
     let zip_bytes = build_win1252_zip(&[("dfp_cia_aberta_DRE_con_2024.csv", csv)]);
 
-    let archive = parse_statement_zip(CvmDataset::Dfp, &zip_bytes, &CvmStatementFilter::default())
-        .unwrap();
+    let archive =
+        parse_statement_zip(CvmDataset::Dfp, &zip_bytes, &CvmStatementFilter::default()).unwrap();
     assert_eq!(archive.rows.len(), 3);
 
     let r0 = &archive.rows[0];
     assert_eq!(r0.cnpj.as_str(), CNPJ_PETROBRAS_RAW);
     assert_eq!(r0.cvm_code.as_str(), CVM_PETROBRAS);
     assert_eq!(r0.company_name, "PETRÓLEO BRASILEIRO S.A. – PETROBRAS");
-    assert_eq!(r0.statement_group, "DF Consolidado - DEMONSTRAÇÃO DO RESULTADO");
+    assert_eq!(
+        r0.statement_group,
+        "DF Consolidado - DEMONSTRAÇÃO DO RESULTADO"
+    );
     assert_eq!(r0.account_name, "RECEITA LÍQUIDA DE VENDAS E SERVIÇOS");
     assert_eq!(r0.currency_scale, CurrencyScale::Thousand);
     assert_eq!(r0.fiscal_order, FiscalOrder::Last);
@@ -147,7 +153,8 @@ fn validates_canonical_cnpj_and_cvm_code_and_rejects_malformed_ids() {
         "12.ABC.345/01DE-35;2025-12-31;1;EMPRESA ALFANUMÉRICA S.A.;012345;2025-12-31;2026-03-10;3.01;RECEITA LÍQUIDA;1000.00\n",
     );
     let zip_ok = build_win1252_zip(&[("dfp.csv", valid_csv)]);
-    let parsed = parse_statement_zip(CvmDataset::Dfp, &zip_ok, &CvmStatementFilter::default()).unwrap();
+    let parsed =
+        parse_statement_zip(CvmDataset::Dfp, &zip_ok, &CvmStatementFilter::default()).unwrap();
     assert_eq!(parsed.rows[0].cnpj, Cnpj::parse("12ABC34501DE35").unwrap());
     assert_eq!(parsed.rows[0].cvm_code, CvmCode::parse("012345").unwrap());
 
@@ -157,8 +164,12 @@ fn validates_canonical_cnpj_and_cvm_code_and_rejects_malformed_ids() {
         "33.000.167/0001-99;2025-12-31;1;BAD CNPJ;9512;2025-12-31;2026-03-10;3.01;RECEITA;100.0\n",
     );
     let zip_bad_cnpj = build_win1252_zip(&[("dfp.csv", bad_cnpj_csv)]);
-    let err = parse_statement_zip(CvmDataset::Dfp, &zip_bad_cnpj, &CvmStatementFilter::default())
-        .unwrap_err();
+    let err = parse_statement_zip(
+        CvmDataset::Dfp,
+        &zip_bad_cnpj,
+        &CvmStatementFilter::default(),
+    )
+    .unwrap_err();
     assert!(err.to_string().contains("invalid CNPJ"), "{err}");
 
     // Rejects invalid CVM code (> 6 digits).
@@ -167,8 +178,12 @@ fn validates_canonical_cnpj_and_cvm_code_and_rejects_malformed_ids() {
         "33.000.167/0001-01;2025-12-31;1;BAD CVM;1234567;2025-12-31;2026-03-10;3.01;RECEITA;100.0\n",
     );
     let zip_bad_cvm = build_win1252_zip(&[("dfp.csv", bad_cvm_csv)]);
-    let err = parse_statement_zip(CvmDataset::Dfp, &zip_bad_cvm, &CvmStatementFilter::default())
-        .unwrap_err();
+    let err = parse_statement_zip(
+        CvmDataset::Dfp,
+        &zip_bad_cvm,
+        &CvmStatementFilter::default(),
+    )
+    .unwrap_err();
     assert!(err.to_string().contains("invalid CD_CVM"), "{err}");
 }
 
@@ -264,7 +279,8 @@ fn fre_and_fca_metadata_and_multifile_dfp_receipt_index_work() {
         "33.000.167/0001-01;2025-01-01;1;PETROBRAS S.A.;9512;FRE;140001;2025-05-30;https://rad.cvm.gov.br/fre/140001\n",
         "33.000.167/0001-01;2025-01-01;2;PETROBRAS S.A.;9512;FRE;140999;2025-08-14;https://rad.cvm.gov.br/fre/140999\n",
     );
-    let fre_detail = "CNPJ_CIA;DT_REFER;VERSAO;CAPITAL_SOCIAL\n33.000.167/0001-01;2025-01-01;1;205432000000\n";
+    let fre_detail =
+        "CNPJ_CIA;DT_REFER;VERSAO;CAPITAL_SOCIAL\n33.000.167/0001-01;2025-01-01;1;205432000000\n";
     let fre_zip = build_win1252_zip(&[
         ("fre_cia_aberta_2025.csv", fre_meta),
         ("fre_cia_aberta_capital_social_2025.csv", fre_detail),
@@ -417,8 +433,9 @@ async fn full_tet_cycle_over_scripted_transport_for_dfp_and_ipe() {
         t.requests()[0].url.as_str(),
         "https://example.invalid/cvm/DFP/DADOS/dfp_cia_aberta_2024.zip"
     );
-    let ProviderOutput::MacroObservations(obs1) =
-        provider.transform_data(raw1, &StubResolver::default()).unwrap()
+    let ProviderOutput::MacroObservations(obs1) = provider
+        .transform_data(raw1, &StubResolver::default())
+        .unwrap()
     else {
         panic!("expected MacroObservations for DFP");
     };
@@ -437,8 +454,9 @@ async fn full_tet_cycle_over_scripted_transport_for_dfp_and_ipe() {
     };
     let q2 = provider.transform_query(&req_v2).unwrap();
     let raw2 = provider.extract_raw(&q2).await.unwrap();
-    let ProviderOutput::MacroObservations(obs2) =
-        provider.transform_data(raw2, &StubResolver::default()).unwrap()
+    let ProviderOutput::MacroObservations(obs2) = provider
+        .transform_data(raw2, &StubResolver::default())
+        .unwrap()
     else {
         panic!("expected MacroObservations for DFP");
     };
@@ -562,15 +580,26 @@ fn streaming_100k_latin1_dfp_zip_meets_80ms_median_budget_in_release() {
     // Includes authentic Portuguese accented descriptions (`ç`, `ã`, `õ`, `é`, `í`, `ó`, `ú`, `ê`)
     // and cycles through 3 valid Brazilian issuers (realistic ~200 rows per issuer block).
     let issuers = [
-        (CNPJ_PETROBRAS_MASKED, "PETRÓLEO BRASILEIRO S.A.", CVM_PETROBRAS),
+        (
+            CNPJ_PETROBRAS_MASKED,
+            "PETRÓLEO BRASILEIRO S.A.",
+            CVM_PETROBRAS,
+        ),
         (CNPJ_VALE_MASKED, "VALE S.A. — MINERAÇÃO", CVM_VALE),
-        (CNPJ_SMARTFIT_MASKED, "SMARTFIT GINÁSTICA E DANÇA S.A.", CVM_SMARTFIT),
+        (
+            CNPJ_SMARTFIT_MASKED,
+            "SMARTFIT GINÁSTICA E DANÇA S.A.",
+            CVM_SMARTFIT,
+        ),
     ];
     let accounts = [
         ("3.01", "RECEITA LÍQUIDA DE VENDAS E SERVIÇOS"),
         ("3.02", "CUSTO DOS BENS E/OU SERVIÇOS VENDIDOS"),
         ("3.03", "RESULTADO BRUTO DAS OPERAÇÕES"),
-        ("3.05", "RESULTADO ANTES DO RESULTADO FINANCEIRO E DOS TRIBUTOS"),
+        (
+            "3.05",
+            "RESULTADO ANTES DO RESULTADO FINANCEIRO E DOS TRIBUTOS",
+        ),
         ("3.11", "LUCRO/PREJUÍZO CONSOLIDADO DO PERÍODO — AÇÕES"),
     ];
 
@@ -685,9 +714,14 @@ async fn statement_series_keys_and_pit_selector_disambiguate_con_ind_periods_dfc
     let zip = build_win1252_zip(&[("itr_cia_aberta_2024.csv", csv)]);
 
     // 1) Pure PIT selector preserves all 7 distinct rows (3M and YTD do not collapse, DMPL columns stay distinct).
-    let parsed = parse_statement_zip(CvmDataset::Itr, &zip, &CvmStatementFilter::default()).unwrap();
+    let parsed =
+        parse_statement_zip(CvmDataset::Itr, &zip, &CvmStatementFilter::default()).unwrap();
     let pit = select_pit_statements(&parsed.rows, ts("2024-12-01T00:00:00Z"));
-    assert_eq!(pit.len(), 7, "all 7 distinct rows must survive PIT selection");
+    assert_eq!(
+        pit.len(),
+        7,
+        "all 7 distinct rows must survive PIT selection"
+    );
 
     // 2) Full TET cycle (both unfiltered and filtered by CNPJ + account 3.01) emits strictly unique
     // `(series_id, observation_date, vintage_id)` tuples with zero key collision.
@@ -716,7 +750,11 @@ async fn statement_series_keys_and_pit_selector_disambiguate_con_ind_periods_dfc
         let mut unique = std::collections::BTreeSet::new();
         for o in &obs {
             assert!(
-                unique.insert((o.series_id.as_str().to_owned(), o.observation_date, o.vintage_id.as_str().to_owned())),
+                unique.insert((
+                    o.series_id.as_str().to_owned(),
+                    o.observation_date,
+                    o.vintage_id.as_str().to_owned()
+                )),
                 "duplicate bitemporal key emitted: {:?}",
                 o.series_id
             );
@@ -773,7 +811,10 @@ fn latest_only_cvm_archive_yields_explicit_pit_gap_when_restated_after_as_of() {
     .unwrap();
     assert_eq!(after_restatement.rows.len(), 1);
     assert_eq!(after_restatement.rows[0].version, 2);
-    assert_eq!(after_restatement.rows[0].vintage_id.as_str(), "2024-12-31.v2");
+    assert_eq!(
+        after_restatement.rows[0].vintage_id.as_str(),
+        "2024-12-31.v2"
+    );
 }
 
 #[test]
@@ -878,7 +919,8 @@ async fn cvm_vintage_id_disambiguates_comparative_filings_and_orders_numerically
     );
     let zip = build_win1252_zip(&[("itr_cia_aberta_BPA_con_2024.csv", csv)]);
 
-    let parsed = parse_statement_zip(CvmDataset::Itr, &zip, &CvmStatementFilter::default()).unwrap();
+    let parsed =
+        parse_statement_zip(CvmDataset::Itr, &zip, &CvmStatementFilter::default()).unwrap();
     assert_eq!(parsed.rows.len(), 2);
     assert_eq!(parsed.rows[0].observation_date, date(2023, 12, 31));
     assert_eq!(parsed.rows[1].observation_date, date(2023, 12, 31));
@@ -898,8 +940,9 @@ async fn cvm_vintage_id_disambiguates_comparative_filings_and_orders_numerically
     };
     let q = provider.transform_query(&req).unwrap();
     let raw = provider.extract_raw(&q).await.unwrap();
-    let ProviderOutput::MacroObservations(obs) =
-        provider.transform_data(raw, &StubResolver::default()).unwrap()
+    let ProviderOutput::MacroObservations(obs) = provider
+        .transform_data(raw, &StubResolver::default())
+        .unwrap()
     else {
         panic!("expected MacroObservations");
     };
@@ -912,7 +955,10 @@ async fn cvm_vintage_id_disambiguates_comparative_filings_and_orders_numerically
     // Numeric ordering: `v10` sorts after `v2`, and later `DT_REFER` sorts after earlier `DT_REFER`.
     let v2 = vintage_id_from_filing(date(2024, 12, 31), 2).unwrap();
     let v10 = vintage_id_from_filing(date(2024, 12, 31), 10).unwrap();
-    assert_eq!(compare_cvm_vintage_ids(&v10, &v2), std::cmp::Ordering::Greater);
+    assert_eq!(
+        compare_cvm_vintage_ids(&v10, &v2),
+        std::cmp::Ordering::Greater
+    );
     assert_eq!(compare_cvm_vintage_ids(&v2, &v10), std::cmp::Ordering::Less);
     let q1_v9 = vintage_id_from_filing(date(2024, 3, 31), 9).unwrap();
     let q2_v1 = vintage_id_from_filing(date(2024, 6, 30), 1).unwrap();
@@ -929,8 +975,11 @@ fn oversized_csv_line_returns_typed_parse_error() {
     );
     big_line.push_str("33.000.167/0001-01;2024-12-31;1;\"");
     big_line.push_str(&"A".repeat(1024 * 1024 + 64));
-    big_line.push_str("\";9512;DRE;REAL;MIL;ÚLTIMO;2024-01-01;2024-12-31;2025-03-01;3.01;Receita;100;S\n");
-    let err = for_each_statement_row_zip(CvmDataset::Dfp, big_line.as_bytes(), |_| Ok(())).unwrap_err();
+    big_line.push_str(
+        "\";9512;DRE;REAL;MIL;ÚLTIMO;2024-01-01;2024-12-31;2025-03-01;3.01;Receita;100;S\n",
+    );
+    let err =
+        for_each_statement_row_zip(CvmDataset::Dfp, big_line.as_bytes(), |_| Ok(())).unwrap_err();
     assert!(err.to_string().contains("limit"), "{err}");
 }
 

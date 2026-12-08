@@ -359,8 +359,14 @@ mod tests {
 
     #[test]
     fn dates_are_strict_and_placeholders_are_none() {
-        assert_eq!(parse_date("2026-12-04"), Some(jiff::civil::date(2026, 12, 4)));
-        assert_eq!(parse_date("2026-12-04 00:00:00"), Some(jiff::civil::date(2026, 12, 4)));
+        assert_eq!(
+            parse_date("2026-12-04"),
+            Some(jiff::civil::date(2026, 12, 4))
+        );
+        assert_eq!(
+            parse_date("2026-12-04 00:00:00"),
+            Some(jiff::civil::date(2026, 12, 4))
+        );
         assert_eq!(parse_date("0000-00-00"), None);
         assert_eq!(parse_date("2026-02-30"), None);
         assert_eq!(parse_date("26-12-04"), None);
@@ -388,7 +394,10 @@ mod tests {
         assert_eq!(p.records.len(), 1);
         let r = &p.records[0];
         assert_eq!(r.code, "AAA");
-        assert_eq!((r.bar.open, r.bar.high, r.bar.low, r.bar.close), (10.0, 11.5, 9.5, 11.0));
+        assert_eq!(
+            (r.bar.open, r.bar.high, r.bar.low, r.bar.close),
+            (10.0, 11.5, 9.5, 11.0)
+        );
         assert_eq!(r.bar.timestamp_ns, date_to_ns(r.date).unwrap());
     }
 

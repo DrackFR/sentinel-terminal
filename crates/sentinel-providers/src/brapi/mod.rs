@@ -60,9 +60,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use jiff::civil::Date;
 use jiff::Timestamp;
 use sentinel_core::{
-    CoreError, CorporateActionEvent, CorporateActionKind, CurrencyCode, DataHubTopic,
-    DataProvider, EntityResolver, Figi, FreshnessBadge, ProviderId, ProviderManifest,
-    ProviderOutput, ProviderRequest, RawOhlcvBar,
+    CoreError, CorporateActionEvent, CorporateActionKind, CurrencyCode, DataHubTopic, DataProvider,
+    EntityResolver, Figi, FreshnessBadge, ProviderId, ProviderManifest, ProviderOutput,
+    ProviderRequest, RawOhlcvBar,
 };
 use serde::Deserialize;
 
@@ -250,9 +250,7 @@ impl BarRow {
     /// As-traded OHLC when brapi sent all four finite `raw*` fields.
     fn raw_ohlc(&self) -> Option<(f64, f64, f64, f64)> {
         match (self.raw_open, self.raw_high, self.raw_low, self.raw_close) {
-            (Some(o), Some(h), Some(l), Some(c))
-                if [o, h, l, c].iter().all(|v| v.is_finite()) =>
-            {
+            (Some(o), Some(h), Some(l), Some(c)) if [o, h, l, c].iter().all(|v| v.is_finite()) => {
                 Some((o, h, l, c))
             }
             _ => None,
@@ -535,7 +533,11 @@ impl Brapi {
         query: &BrapiQuery,
         include_raw: bool,
     ) -> Result<GatewayRequest, ProviderError> {
-        let url = format!("{}/{}", self.config.base_url.trim_end_matches('/'), query.symbol);
+        let url = format!(
+            "{}/{}",
+            self.config.base_url.trim_end_matches('/'),
+            query.symbol
+        );
         let mut request = GatewayRequest::new(PROVIDER, &url)?
             .with_query("range", query.range)
             .with_query("interval", query.interval.as_param())
@@ -746,7 +748,9 @@ impl Brapi {
         };
         for c in &d.cash {
             let label = c.label.as_deref().unwrap_or("").to_ascii_uppercase();
-            let kind = if label.contains("JUROS") || label.contains("JCP") || label.contains("CAP PROPRIO")
+            let kind = if label.contains("JUROS")
+                || label.contains("JCP")
+                || label.contains("CAP PROPRIO")
             {
                 CorporateActionKind::Jcp
             } else if label.contains("DIVIDEND") || label.contains("RENDIMENTO") {
@@ -762,13 +766,29 @@ impl Brapi {
                 rate: c.rate,
                 raw: c.raw_rate.filter(|r| r.is_finite()),
             };
-            push(kind, &c.last_date_prior, &c.ex_date, &c.approved_on, pay, (1.0, 1.0), Some(amount))?;
+            push(
+                kind,
+                &c.last_date_prior,
+                &c.ex_date,
+                &c.approved_on,
+                pay,
+                (1.0, 1.0),
+                Some(amount),
+            )?;
         }
         for s in &d.stock {
             let Some((kind, ratio)) = share_event(s.label.as_deref(), s.factor) else {
                 continue;
             };
-            push(kind, &s.last_date_prior, &s.ex_date, &s.approved_on, None, ratio, None)?;
+            push(
+                kind,
+                &s.last_date_prior,
+                &s.ex_date,
+                &s.approved_on,
+                None,
+                ratio,
+                None,
+            )?;
         }
         set.events.sort_by_key(|e| (e.ex_date, e.known_at));
         set.derived.sort_by_key(|e| e.ex_date);
@@ -821,13 +841,15 @@ impl DataProvider for Brapi {
 
     async fn extract_raw(&self, query: &Self::VendorQuery) -> Result<Self::RawPayload, CoreError> {
         let mut include_raw = !self.raw_refused_recently();
-        let first = self.gateway.get(&self.quote_request(query, include_raw)?).await;
+        let first = self
+            .gateway
+            .get(&self.quote_request(query, include_raw)?)
+            .await;
         let resp = match first {
             Ok(resp) => resp,
             // A plan without `includeRaw` (Pro) refuses it: ask once more without it.
             Err(ProviderError::Status {
-                status: 400 | 403,
-                ..
+                status: 400 | 403, ..
             }) if include_raw => {
                 tracing::warn!(
                     provider = PROVIDER,

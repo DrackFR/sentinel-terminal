@@ -235,7 +235,10 @@ mod tests {
                 value: SecretString::new("SUPERSECRETKEY"),
             });
         let err = gw.get(&req).await.unwrap_err().to_string();
-        assert!(err.contains("500") && !err.contains("SUPERSECRETKEY"), "{err}");
+        assert!(
+            err.contains("500") && !err.contains("SUPERSECRETKEY"),
+            "{err}"
+        );
     }
 
     #[tokio::test(start_paused = true)]
@@ -271,7 +274,14 @@ mod tests {
             "Sentinel x@y.z"
         );
         let long = "a".repeat(257);
-        for bad in ["", "   ", "bad\r\nX-Evil: 1", "tab\there", "caf\u{e9}", long.as_str()] {
+        for bad in [
+            "",
+            "   ",
+            "bad\r\nX-Evil: 1",
+            "tab\there",
+            "caf\u{e9}",
+            long.as_str(),
+        ] {
             assert!(
                 matches!(
                     crate::http::validate_user_agent(bad),

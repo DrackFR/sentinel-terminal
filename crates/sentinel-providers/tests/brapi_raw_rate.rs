@@ -55,9 +55,14 @@ fn connector(t: &ScriptedTransport, clock: Arc<SettableClock>) -> Brapi {
         interval: BrapiInterval::Day1,
         monthly_budget: 500_000,
     };
-    Brapi::new(gateway(t), SecretString::new("SYNTHETIC-TOKEN"), cfg, symbols)
-        .unwrap()
-        .with_clock(clock)
+    Brapi::new(
+        gateway(t),
+        SecretString::new("SYNTHETIC-TOKEN"),
+        cfg,
+        symbols,
+    )
+    .unwrap()
+    .with_clock(clock)
 }
 
 fn clock() -> Arc<SettableClock> {
@@ -124,9 +129,17 @@ fn assert_dividend_applied_once(out: &BrapiOutput) {
 
     // Split view of the last cum close = raw / 26.88 (all five share events after it).
     let raw_cum = bar_on(&out.bars, 2026, 1, 5);
-    assert!(close(raw_cum.close, RAW_CLOSE_BEFORE_EX, 1e-9), "{}", raw_cum.close);
+    assert!(
+        close(raw_cum.close, RAW_CLOSE_BEFORE_EX, 1e-9),
+        "{}",
+        raw_cum.close
+    );
     let split_cum = bar_on(&split, 2026, 1, 5);
-    assert!(close(split_cum.close, RAW_CLOSE_BEFORE_EX / SHARE_FACTOR, 1e-9));
+    assert!(close(
+        split_cum.close,
+        RAW_CLOSE_BEFORE_EX / SHARE_FACTOR,
+        1e-9
+    ));
 
     // TR / split on the cum bar isolates the dividend factor.
     let tr_cum = bar_on(&total, 2026, 1, 5);
@@ -152,7 +165,9 @@ fn assert_dividend_applied_once(out: &BrapiOutput) {
 #[tokio::test(start_paused = true)]
 async fn raw_rate_and_raw_bars_apply_the_dividend_once() {
     let t = ScriptedTransport::new();
-    t.push(RawResponse::ok(fixture("brapi_synm3_split_dividend_raw.json")));
+    t.push(RawResponse::ok(fixture(
+        "brapi_synm3_split_dividend_raw.json",
+    )));
     let p = connector(&t, clock());
     let out = p.fetch(&request(), &resolver()).await.unwrap();
 
@@ -223,7 +238,9 @@ async fn refused_include_raw_is_retried_once_without_it_then_not_asked_for_a_whi
     t.push(RawResponse::ok(fixture(
         "brapi_synm3_split_dividend_adjusted_only.json",
     )));
-    t.push(RawResponse::ok(fixture("brapi_synm3_split_dividend_raw.json")));
+    t.push(RawResponse::ok(fixture(
+        "brapi_synm3_split_dividend_raw.json",
+    )));
     let c = clock();
     let p = connector(&t, Arc::clone(&c));
 
@@ -256,7 +273,9 @@ async fn bad_request_is_also_retried_but_other_errors_are_not() {
         retry_after: None,
         body: vec![],
     });
-    t.push(RawResponse::ok(fixture("brapi_synm3_split_dividend_raw.json")));
+    t.push(RawResponse::ok(fixture(
+        "brapi_synm3_split_dividend_raw.json",
+    )));
     let p = connector(&t, clock());
     p.fetch(&request(), &resolver()).await.unwrap();
     assert_eq!(t.requests().len(), 2);

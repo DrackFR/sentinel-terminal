@@ -28,7 +28,9 @@ Two passes are run:
 2. **Transitive** (full ``cargo metadata`` resolve graph, filtered to the desktop
    target triples Sentinel ships): the normal + build dependency closure of each
    member must not reach a forbidden crate, so an inversion cannot sneak in
-   through an intermediate crate. Mobile-only edges (e.g. Tauri's Android/iOS
+   through an intermediate crate. The only exemption is a build-script edge listed in
+   ``BUILD_ONLY_EXEMPT_EDGES`` (code that runs at build time and is never linked into a
+   Sentinel binary); the same edge as a normal dependency still fails. Mobile-only edges (e.g. Tauri's Android/iOS
    ``reqwest`` asset loader) are outside the desktop graph by construction.
 
 Usage::
@@ -67,6 +69,11 @@ HTTP_CLIENTS = frozenset({"reqwest", "hyper", "ureq"})
 HTTP_SERVERS = frozenset({"axum", "actix-web", "warp", "tiny_http", "poem", "salvo"})
 WS_CLIENTS = frozenset({"tokio-tungstenite", "tungstenite"})
 DB_DRIVERS = frozenset({"duckdb", "rusqlite"})
+# Build-script-only edges exempt from the transitive pass, as (from crate, to crate).
+# libduckdb-sys `download-lib` fetches the pinned prebuilt DuckDB at build time with ureq;
+# ureq is never linked into or executed by a Sentinel binary. Exempt only when the edge's
+# dep kinds are exclusively "build"; a normal edge between the same crates still fails.
+BUILD_ONLY_EXEMPT_EDGES = frozenset({("libduckdb-sys", "ureq")})
 UI_CRATES = frozenset({"tauri", "tauri-build", "tauri-specta", "wry", "tao"})
 DESKTOP_TARGETS = (
     "x86_64-pc-windows-msvc",
@@ -160,8 +167,11 @@ def check_transitive(metadata: dict) -> list[str]:
         targets = []
         for dep in node.get("deps", []):
             kinds = {k.get("kind") or "normal" for k in dep.get("dep_kinds", [])}
-            if kinds & {"normal", "build"}:
-                targets.append(dep["pkg"])
+            if not kinds & {"normal", "build"}:
+                continue
+            if kinds == {"build"} and (names.get(node["id"]), names.get(dep["pkg"])) in BUILD_ONLY_EXEMPT_EDGES:
+                continue
+            targets.append(dep["pkg"])
         edges[node["id"]] = targets
 
     for member_id, member in member_names(metadata).items():
@@ -209,19 +219,24 @@ def _fake_metadata(graph: dict[str, list[str]], extra_members: tuple[str, ...] =
 
     Graph nodes named in ``RULES`` are workspace members; ``extra_members`` marks further
     nodes as members even without a ``RULES`` entry (to prove the closed map rejects them).
+    A dependency written ``"build:<name>"`` is a build-dependency edge.
     """
+
+    def split(dep: str) -> tuple[str, str | None]:
+        return (dep[len("build:"):], "build") if dep.startswith("build:") else (dep, None)
+
     packages = [
         {
             "id": f"{name} 0.0.0",
             "name": name,
-            "dependencies": [{"name": dep, "kind": None} for dep in deps],
+            "dependencies": [{"name": n, "kind": k} for n, k in map(split, deps)],
         }
         for name, deps in graph.items()
     ]
     nodes = [
         {
             "id": f"{name} 0.0.0",
-            "deps": [{"pkg": f"{dep} 0.0.0", "dep_kinds": [{"kind": None}]} for dep in deps],
+            "deps": [{"pkg": f"{n} 0.0.0", "dep_kinds": [{"kind": k}]} for n, k in map(split, deps)],
         }
         for name, deps in graph.items()
     ]
@@ -346,6 +361,29 @@ def self_test() -> int:
             (legacy,),
             True,
             f"`{legacy}` is not a recognised workspace member (closed map)",
+        ),
+        "storage -> duckdb -> libduckdb-sys -build-> ureq (exempt build-only edge)": (
+            {
+                **plus("sentinel-storage", "duckdb"),
+                "duckdb": ["libduckdb-sys"],
+                "libduckdb-sys": ["build:ureq"],
+                "ureq": [],
+            },
+            (),
+            False,
+            "",
+        ),
+        "storage -> duckdb -> libduckdb-sys -> ureq as a normal edge still fails": (
+            {**plus("sentinel-storage", "duckdb"), "duckdb": ["libduckdb-sys"], "libduckdb-sys": ["ureq"], "ureq": []},
+            (),
+            True,
+            "[transitive] `sentinel-storage` reaches forbidden `ureq`",
+        ),
+        "storage -> shim -build-> ureq (build edge not on the exempt list) still fails": (
+            {**plus("sentinel-storage", "shim"), "shim": ["build:ureq"], "ureq": []},
+            (),
+            True,
+            "[transitive] `sentinel-storage` reaches forbidden `ureq`",
         ),
         "desktop with tauri-specta + specta + specta-typescript only (explicit allow)": (
             {**clean, "sentinel-desktop": [*desktop_base, "tauri-specta", "specta", "specta-typescript"]},

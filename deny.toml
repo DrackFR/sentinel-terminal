@@ -49,6 +49,10 @@ exceptions = [
     { crate = "selectors", allow = ["MPL-2.0"] },        # tauri-utils -> dom_query
     { crate = "option-ext", allow = ["MPL-2.0"] },       # tauri -> dirs -> dirs-sys
     { crate = "target-lexicon", allow = ["Apache-2.0 WITH LLVM-exception"] }, # tauri-build -> cfg-expr
+    # Build-script only (never linked into Sentinel): libduckdb-sys `download-lib` -> ureq ->
+    # webpki-roots, the Mozilla CA bundle used to fetch the pinned prebuilt DuckDB library.
+    # CDLA-Permissive-2.0 is a permissive, non-copyleft data licence; the bundle is not shipped.
+    { crate = "webpki-roots", allow = ["CDLA-Permissive-2.0"] },
 ]
 # Keep the full SPEC-0001 allowlist even if some licenses are not yet encountered.
 unused-allowed-license = "allow"

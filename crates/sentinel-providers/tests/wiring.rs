@@ -33,7 +33,10 @@ fn build_script_emits_the_required_directives() {
     ] {
         assert!(build.contains(needle), "build.rs misses `{needle}`");
     }
-    assert!(!build.contains("println!"), "build.rs must use std::io::Write");
+    assert!(
+        !build.contains("println!"),
+        "build.rs must use std::io::Write"
+    );
 }
 
 #[test]
@@ -77,6 +80,9 @@ fn only_the_core_workspace_edge_exists() {
         "tauri",
         "chrono",
     ] {
-        assert!(!toml.contains(banned), "Cargo.toml must not mention `{banned}`");
+        assert!(
+            !toml.contains(banned),
+            "Cargo.toml must not mention `{banned}`"
+        );
     }
 }

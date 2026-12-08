@@ -205,21 +205,15 @@ mod tests {
     #[test]
     fn iex_freshness_classifies_live_delayed_and_off_hours() {
         // Active quote 10s old during US market hours -> Live (`A`).
-        let badge = classify_iex_freshness(
-            ts("2026-12-07T15:30:10Z"),
-            ts("2026-12-07T15:30:00Z"),
-            true,
-        )
-        .unwrap();
+        let badge =
+            classify_iex_freshness(ts("2026-12-07T15:30:10Z"), ts("2026-12-07T15:30:00Z"), true)
+                .unwrap();
         assert_eq!(badge, FreshnessBadge::Live);
 
         // After-hours -> DelayedEod (`*`).
-        let off = classify_iex_freshness(
-            ts("2026-12-07T22:00:00Z"),
-            ts("2026-12-07T21:00:00Z"),
-            true,
-        )
-        .unwrap();
+        let off =
+            classify_iex_freshness(ts("2026-12-07T22:00:00Z"), ts("2026-12-07T21:00:00Z"), true)
+                .unwrap();
         assert_eq!(off, FreshnessBadge::DelayedEod);
 
         // During market hours, but quote has no active trade/book fields -> DelayedEod (`*`).
@@ -232,12 +226,9 @@ mod tests {
         assert_eq!(inactive, FreshnessBadge::DelayedEod);
 
         // During market hours, but quote is from previous trading day -> DelayedEod (`*`).
-        let prior_day = classify_iex_freshness(
-            ts("2026-12-07T15:30:10Z"),
-            ts("2026-12-04T21:00:00Z"),
-            true,
-        )
-        .unwrap();
+        let prior_day =
+            classify_iex_freshness(ts("2026-12-07T15:30:10Z"), ts("2026-12-04T21:00:00Z"), true)
+                .unwrap();
         assert_eq!(prior_day, FreshnessBadge::DelayedEod);
     }
 }

@@ -77,10 +77,16 @@ mod tests {
         };
 
         let eodhd = by("eodhd");
-        assert!(eodhd.byok_required && !eodhd.pit_vintages && !eodhd.commercial_redistribution_allowed);
+        assert!(
+            eodhd.byok_required && !eodhd.pit_vintages && !eodhd.commercial_redistribution_allowed
+        );
 
         let tiingo = by("tiingo");
-        assert!(tiingo.byok_required && !tiingo.pit_vintages && !tiingo.commercial_redistribution_allowed);
+        assert!(
+            tiingo.byok_required
+                && !tiingo.pit_vintages
+                && !tiingo.commercial_redistribution_allowed
+        );
 
         let sec = by("sec_edgar");
         assert!(!sec.byok_required && sec.pit_vintages && sec.commercial_redistribution_allowed);

@@ -128,7 +128,13 @@ fn manifest_parses_strictly_and_forbids_commercial_redistribution() {
     assert_eq!(m.region, "Global");
     assert_eq!(
         m.asset_classes,
-        [AssetClass::Eq, AssetClass::Etf, AssetClass::Idx, AssetClass::Cur, AssetClass::Cc]
+        [
+            AssetClass::Eq,
+            AssetClass::Etf,
+            AssetClass::Idx,
+            AssetClass::Cur,
+            AssetClass::Cc
+        ]
     );
     assert_eq!(m.protocols, [Protocol::Rest]);
     assert!(!m.pit_vintages);
@@ -191,7 +197,11 @@ async fn bulk_eod_charges_100_calls_and_keeps_raw_prices_for_trusted_symbols_onl
     );
     let b = &out.bars[1];
     assert_eq!(b.figi, Figi::parse(FIGI_VALE3).unwrap());
-    assert_eq!((b.bar.close, b.bar.volume), (10.75, 1200.0), "numeric strings parsed");
+    assert_eq!(
+        (b.bar.close, b.bar.volume),
+        (10.75, 1200.0),
+        "numeric strings parsed"
+    );
     assert!(out.bars.iter().all(|x| x.bar.close > 1.0));
 }
 
@@ -202,7 +212,12 @@ async fn bulk_eod_for_a_historical_date_hides_days_not_yet_closed() {
     let p = connector(&t, cfg(100_000));
     // as_of is during the 2026-12-04 UTC day: the bar is not knowable yet.
     let out = p
-        .fetch_bulk_eod("US", Some(date(2026, 12, 4)), ts("2026-12-04T21:00:00Z"), &resolver())
+        .fetch_bulk_eod(
+            "US",
+            Some(date(2026, 12, 4)),
+            ts("2026-12-04T21:00:00Z"),
+            &resolver(),
+        )
         .await
         .unwrap();
     let q = query_of(&t.requests()[0].url);
@@ -223,9 +238,13 @@ async fn bulk_cost_of_100_is_paced_by_the_token_bucket() {
     ));
     let p = connector_on(gw, cfg(0));
     let started = tokio::time::Instant::now();
-    p.fetch_bulk_eod("LSE", None, ts(CAPTURE), &resolver()).await.unwrap();
+    p.fetch_bulk_eod("LSE", None, ts(CAPTURE), &resolver())
+        .await
+        .unwrap();
     assert!(started.elapsed() < Duration::from_millis(1));
-    p.fetch_bulk_eod("XETRA", None, ts(CAPTURE), &resolver()).await.unwrap();
+    p.fetch_bulk_eod("XETRA", None, ts(CAPTURE), &resolver())
+        .await
+        .unwrap();
     let waited = started.elapsed();
     assert!(
         waited >= Duration::from_secs(59) && waited <= Duration::from_secs(61),
@@ -234,7 +253,11 @@ async fn bulk_cost_of_100_is_paced_by_the_token_bucket() {
     let reqs = t.requests();
     assert_eq!(reqs[0].url.path(), "/api/eod-bulk-last-day/LSE");
     assert_eq!(reqs[1].url.path(), "/api/eod-bulk-last-day/XETRA");
-    assert_eq!(p.api_calls_used(), 200, "counted even with the guard disabled");
+    assert_eq!(
+        p.api_calls_used(),
+        200,
+        "counted even with the guard disabled"
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -244,7 +267,9 @@ async fn daily_call_budget_blocks_a_bulk_call_before_dispatch_and_bills_retries(
     t.push(RawResponse::ok("[]"));
     t.push(RawResponse::ok("[]"));
     let p = connector(&t, cfg(150));
-    p.fetch_bulk_eod("US", None, ts(CAPTURE), &resolver()).await.unwrap();
+    p.fetch_bulk_eod("US", None, ts(CAPTURE), &resolver())
+        .await
+        .unwrap();
     let err = p
         .fetch_bulk_eod("TO", None, ts(CAPTURE), &resolver())
         .await
@@ -262,7 +287,9 @@ async fn daily_call_budget_blocks_a_bulk_call_before_dispatch_and_bills_retries(
     });
     t.push(RawResponse::ok("[]"));
     let p = connector(&t, cfg(100_000));
-    p.fetch_bulk_eod("US", None, ts(CAPTURE), &resolver()).await.unwrap();
+    p.fetch_bulk_eod("US", None, ts(CAPTURE), &resolver())
+        .await
+        .unwrap();
     assert_eq!(t.requests().len(), 2);
     assert_eq!(p.api_calls_used(), 200);
 }
@@ -272,8 +299,14 @@ async fn invalid_exchange_codes_are_rejected_without_a_request() {
     let t = ScriptedTransport::new();
     let p = connector(&t, cfg(0));
     for bad in ["", "US/../x", "US?x=1", "U S"] {
-        let err = p.fetch_bulk_eod(bad, None, ts(CAPTURE), &resolver()).await.unwrap_err();
-        assert!(matches!(err, ProviderError::InvalidConfig(_)), "{bad}: {err}");
+        let err = p
+            .fetch_bulk_eod(bad, None, ts(CAPTURE), &resolver())
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, ProviderError::InvalidConfig(_)),
+            "{bad}: {err}"
+        );
     }
     assert!(t.requests().is_empty());
 }
@@ -301,7 +334,14 @@ async fn history_separates_raw_bars_from_splits_and_dividends() {
     // Three endpoints, 1 call each, all authenticated by query parameter.
     let reqs = t.requests();
     let paths: Vec<&str> = reqs.iter().map(|r| r.url.path()).collect();
-    assert_eq!(paths, ["/api/eod/SYNA.US", "/api/splits/SYNA.US", "/api/div/SYNA.US"]);
+    assert_eq!(
+        paths,
+        [
+            "/api/eod/SYNA.US",
+            "/api/splits/SYNA.US",
+            "/api/div/SYNA.US"
+        ]
+    );
     for r in &reqs {
         let q = query_of(&r.url);
         assert_eq!(q.get("fmt").map(String::as_str), Some("json"));
@@ -313,11 +353,19 @@ async fn history_separates_raw_bars_from_splits_and_dividends() {
     assert_eq!(out.freshness, FreshnessBadge::DelayedEod);
     assert_eq!(out.bars.len(), 2);
     assert_eq!(
-        (out.bars[0].open, out.bars[0].high, out.bars[0].low, out.bars[0].close),
+        (
+            out.bars[0].open,
+            out.bars[0].high,
+            out.bars[0].low,
+            out.bars[0].close
+        ),
         (50.0, 52.0, 49.5, 51.0)
     );
     assert_eq!(out.bars[1].close, 52.5);
-    assert!(out.bars.iter().all(|b| b.close > 50.0), "adjusted_close never leaks");
+    assert!(
+        out.bars.iter().all(|b| b.close > 50.0),
+        "adjusted_close never leaks"
+    );
 
     // Corporate actions are separate events; the dividend declared 2026-12-08 is not
     // yet knowable and the one without `unadjustedValue` is dropped (never `value`).
@@ -338,7 +386,10 @@ async fn history_separates_raw_bars_from_splits_and_dividends() {
     assert_eq!(out.dividends_without_raw_amount, 1);
     let ev = &out.corporate_actions;
     assert_eq!((ev[0].ratio_numerator, ev[0].ratio_denominator), (4.0, 1.0));
-    assert_eq!((ev[1].ratio_numerator, ev[1].ratio_denominator), (1.0, 10.0));
+    assert_eq!(
+        (ev[1].ratio_numerator, ev[1].ratio_denominator),
+        (1.0, 10.0)
+    );
     // Splits carry no announcement date: first-capture instant.
     assert_eq!(ev[0].known_at, ts(CAPTURE));
     // Declared dividend (`declarationDate = 2026-07-30` on US exchange): start of
@@ -350,7 +401,9 @@ async fn history_separates_raw_bars_from_splits_and_dividends() {
     assert_eq!(ev[2].currency.as_str(), "USD");
     // Undeclared dividend: first-capture instant, never the caller's as_of_date.
     assert_eq!(ev[3].known_at, ts(CAPTURE));
-    assert!(ev.iter().all(|e| e.figi == figi_a() && e.source_provider.as_str() == "eodhd"));
+    assert!(ev
+        .iter()
+        .all(|e| e.figi == figi_a() && e.source_provider.as_str() == "eodhd"));
 }
 
 #[tokio::test(start_paused = true)]
@@ -369,9 +422,15 @@ async fn point_in_time_query_before_capture_sees_no_look_ahead() {
         .iter()
         .map(|e| (e.kind, e.ex_date.to_string()))
         .collect();
-    assert_eq!(kinds, [(CorporateActionKind::Dividend, "2026-08-10".into())]);
+    assert_eq!(
+        kinds,
+        [(CorporateActionKind::Dividend, "2026-08-10".into())]
+    );
     assert_eq!(out.corporate_actions.len(), 1);
-    assert_eq!(out.corporate_actions[0].known_at, ts("2026-07-31T04:00:00Z"));
+    assert_eq!(
+        out.corporate_actions[0].known_at,
+        ts("2026-07-31T04:00:00Z")
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -380,9 +439,24 @@ async fn dividend_declaration_date_uses_next_exchange_day_and_unknown_fallback()
     // IANA timezone (or `D + 1 12:00:00Z` when the exchange timezone is unknown), never
     // midnight UTC of `declarationDate`.
     let cases = [
-        ("US", "SYNA.US", "2026-07-31T03:59:59Z", "2026-07-31T04:00:00Z"),
-        ("SA", "SYNA.SA", "2026-07-31T02:59:59Z", "2026-07-31T03:00:00Z"),
-        ("ZZEX", "SYNA.ZZEX", "2026-07-31T11:59:59Z", "2026-07-31T12:00:00Z"),
+        (
+            "US",
+            "SYNA.US",
+            "2026-07-31T03:59:59Z",
+            "2026-07-31T04:00:00Z",
+        ),
+        (
+            "SA",
+            "SYNA.SA",
+            "2026-07-31T02:59:59Z",
+            "2026-07-31T03:00:00Z",
+        ),
+        (
+            "ZZEX",
+            "SYNA.ZZEX",
+            "2026-07-31T11:59:59Z",
+            "2026-07-31T12:00:00Z",
+        ),
     ];
     let single_div = r#"[{"date":"2026-08-10","declarationDate":"2026-07-30","recordDate":"2026-08-11","paymentDate":"2026-08-20","period":"Quarterly","value":0.05,"unadjustedValue":0.2,"currency":"USD"}]"#;
 
@@ -396,10 +470,18 @@ async fn dividend_declaration_date_uses_next_exchange_day_and_unknown_fallback()
         t.push(RawResponse::ok("[]"));
         t.push(RawResponse::ok("[]"));
         t.push(RawResponse::ok(single_div));
-        let p = Eodhd::new(gateway(&t), SecretString::new(TOKEN), cfg(100_000), syms.clone())
-            .unwrap()
-            .with_clock(Arc::new(FixedClock(ts(CAPTURE))));
-        let hidden = p.fetch_history(&request(before_cutoff), &res).await.unwrap();
+        let p = Eodhd::new(
+            gateway(&t),
+            SecretString::new(TOKEN),
+            cfg(100_000),
+            syms.clone(),
+        )
+        .unwrap()
+        .with_clock(Arc::new(FixedClock(ts(CAPTURE))));
+        let hidden = p
+            .fetch_history(&request(before_cutoff), &res)
+            .await
+            .unwrap();
         assert!(
             hidden.corporate_actions.is_empty(),
             "exchange={exchange} must hide dividend at {before_cutoff}"
@@ -413,7 +495,10 @@ async fn dividend_declaration_date_uses_next_exchange_day_and_unknown_fallback()
         let p = Eodhd::new(gateway(&t), SecretString::new(TOKEN), cfg(100_000), syms)
             .unwrap()
             .with_clock(Arc::new(FixedClock(ts(CAPTURE))));
-        let visible = p.fetch_history(&request(exact_known_at), &res).await.unwrap();
+        let visible = p
+            .fetch_history(&request(exact_known_at), &res)
+            .await
+            .unwrap();
         assert_eq!(visible.corporate_actions.len(), 1, "exchange={exchange}");
         assert_eq!(
             visible.corporate_actions[0].known_at,
@@ -456,7 +541,10 @@ async fn corporate_action_endpoints_can_be_disabled() {
     let mut c = cfg(100_000);
     c.include_corporate_actions = false;
     let p = connector(&t, c);
-    let out = p.fetch_history(&request(CAPTURE), &resolver()).await.unwrap();
+    let out = p
+        .fetch_history(&request(CAPTURE), &resolver())
+        .await
+        .unwrap();
     assert_eq!(t.requests().len(), 1);
     assert_eq!(out.bars.len(), 2);
     assert!(out.corporate_actions.is_empty());
@@ -473,15 +561,25 @@ async fn d1_only_trusted_mappings_of_the_requested_figi_are_accepted() {
     push_history(&t);
     let p = connector(&t, cfg(100_000));
     let pending = StubResolver::default().with_pending("eodhd", SYN_A, FIGI_PETR4);
-    let err = p.fetch_history(&request(CAPTURE), &pending).await.unwrap_err();
-    assert!(err.to_string().contains("unresolved vendor symbol `SYNA.US`"), "{err}");
+    let err = p
+        .fetch_history(&request(CAPTURE), &pending)
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("unresolved vendor symbol `SYNA.US`"),
+        "{err}"
+    );
 
     // Trusted mapping, but to another instrument.
     let t = ScriptedTransport::new();
     push_history(&t);
     let p = connector(&t, cfg(100_000));
     let other = StubResolver::default().with("eodhd", SYN_A, FIGI_VALE3);
-    let err = p.fetch_history(&request(CAPTURE), &other).await.unwrap_err();
+    let err = p
+        .fetch_history(&request(CAPTURE), &other)
+        .await
+        .unwrap_err();
     assert!(err.to_string().contains("unresolved"), "{err}");
 
     // A FIGI without a registered EODHD symbol is never guessed.
@@ -546,7 +644,9 @@ async fn api_token_never_leaks_into_logs_debug_or_errors() {
     // Bulk: transport failure.
     t.push_error("connection reset");
     // Bulk: malformed body echoing the token.
-    t.push(RawResponse::ok(format!("[{{\"code\":\"{TOKEN}\",\"date\":1")));
+    t.push(RawResponse::ok(format!(
+        "[{{\"code\":\"{TOKEN}\",\"date\":1"
+    )));
     let p = connector(&t, cfg(100_000));
 
     let ok = p
@@ -576,7 +676,9 @@ async fn api_token_never_leaks_into_logs_debug_or_errors() {
 
     // The token *was* sent (query parameter inside the transport only).
     let reqs = t.requests();
-    assert!(reqs.iter().all(|r| query_of(&r.url).get("api_token").map(String::as_str) == Some(TOKEN)));
+    assert!(reqs
+        .iter()
+        .all(|r| query_of(&r.url).get("api_token").map(String::as_str) == Some(TOKEN)));
 
     let mut debug = vec![
         format!("{p:?}"),
@@ -588,12 +690,22 @@ async fn api_token_never_leaks_into_logs_debug_or_errors() {
     debug.push(format!("{query:?}"));
 
     let logs = String::from_utf8(cap.0.lock().unwrap().clone()).unwrap();
-    assert!(logs.contains("http 429; backing off"), "warn path exercised: {logs}");
+    assert!(
+        logs.contains("http 429; backing off"),
+        "warn path exercised: {logs}"
+    );
     assert!(logs.contains("eodhd"), "logs carry the provider id: {logs}");
-    for (what, text) in [("logs", vec![logs.clone()]), ("errors", errors), ("debug", debug)] {
+    for (what, text) in [
+        ("logs", vec![logs.clone()]),
+        ("errors", errors),
+        ("debug", debug),
+    ] {
         for s in text {
             assert!(!s.contains(TOKEN), "{what} leaked the token: {s}");
-            assert!(!s.contains("api_token="), "{what} leaked a credential URL: {s}");
+            assert!(
+                !s.contains("api_token="),
+                "{what} leaked a credential URL: {s}"
+            );
         }
     }
 }
@@ -656,10 +768,17 @@ fn eodhd_bulk_50k_parse_under_60ms() {
     // Warm-up + correctness.
     let parsed = parse_bulk_eod(body.as_bytes()).unwrap();
     assert_eq!(parsed.records.len(), ROWS as usize);
-    assert_eq!(parsed.records[1].bar.close, 10.75, "raw close, not adjusted_close");
+    assert_eq!(
+        parsed.records[1].bar.close, 10.75,
+        "raw close, not adjusted_close"
+    );
 
     // Debug builds only report timings: keep their runtime short.
-    let (parse_runs, full_runs) = if cfg!(debug_assertions) { (3, 1) } else { (9, 5) };
+    let (parse_runs, full_runs) = if cfg!(debug_assertions) {
+        (3, 1)
+    } else {
+        (9, 5)
+    };
     let mut samples = Vec::new();
     for _ in 0..parse_runs {
         let t0 = StdInstant::now();
@@ -679,13 +798,19 @@ fn eodhd_bulk_50k_parse_under_60ms() {
     let mut full = Vec::new();
     for _ in 0..full_runs {
         let t0 = StdInstant::now();
-        let out = p.resolve_bulk("US", body.as_bytes(), ts(CAPTURE), &r).unwrap();
+        let out = p
+            .resolve_bulk("US", body.as_bytes(), ts(CAPTURE), &r)
+            .unwrap();
         full.push(t0.elapsed());
         assert_eq!(out.bars.len(), ROWS as usize);
     }
     let full_median = median(full);
 
-    let profile = if cfg!(debug_assertions) { "debug" } else { "release" };
+    let profile = if cfg!(debug_assertions) {
+        "debug"
+    } else {
+        "release"
+    };
     eprintln!(
         "eodhd_bulk_50k [{profile}]: body {:.2} MiB, parse median {:.3} ms (budget < 60 ms, enforced in release), \
          parse+resolve median {:.3} ms",
