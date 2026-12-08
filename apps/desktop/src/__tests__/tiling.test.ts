@@ -351,6 +351,24 @@ describe("tile round trips keep every panel", () => {
     m.tile("32:9");
     expect(m.panels.every((p) => p.symbol === "MSFT")).toBe(true);
   });
+
+  it("the UI Desktop preset menu round-trips 16:9 -> 32:9 without losing panels", () => {
+    // Replaces "UI preset buttons round-trip without losing panels": no panel is parked any more,
+    // so all 8 stay rendered on both presets.
+    h = makeShell("32:9");
+    for (const l of ["MOST", "WEI", "TOP", "MECO", "N", "ECAL", "AAPL G", "MSFT DES"]) h.open(l);
+    const pick = (id: string): void => {
+      h!.root.querySelector<HTMLButtonElement>('.tbtn[data-action="desktop"]')?.click();
+      document.querySelector<HTMLButtonElement>(`.ui-menu__item[data-id="preset:${id}"]`)?.click();
+    };
+    pick("16:9");
+    expect(h.shell.layout.preset.id).toBe("16:9");
+    expect(h.root.querySelectorAll(".canvas > .panel")).toHaveLength(8);
+    pick("32:9");
+    expect(h.shell.layout.preset.id).toBe("32:9");
+    expect(h.root.querySelectorAll(".canvas > .panel")).toHaveLength(8);
+    expect(h.shell.layout.panels).toHaveLength(8);
+  });
 });
 
 describe("ticker-group seeding", () => {
