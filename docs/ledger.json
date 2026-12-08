@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "maintainer": "Tech Lead orchestrator (Architect role). Hand-maintained development ledger; see SPEC-0019 §4.2 for the schema.",
-  "updated_at": "2026-12-08T18:35:00Z",
+  "updated_at": "2026-12-08T23:45:00Z",
   "waves": [
     {
       "id": 0,
@@ -169,7 +169,8 @@
           "verdict": "APPROVE",
           "blocking": 0
         }
-      ]
+      ],
+      "note": "A2 (raw_ohlcv PIT column known_at_ns, jointly with SPEC-0006 A3) approved via PR #36 (4e56421); implemented by PR #39 (912671d, F-D3)"
     },
     {
       "id": "SPEC-0004",
@@ -266,7 +267,7 @@
       "implementer_models": [
         "claude/opus-5.5"
       ],
-      "note": "DataHub broker + Arrow IPC (Tauri host); bench arrow IPC roundtrip p95 3.4 ms (ceiling 8.33 ms), flush p95 87.5 us (ceiling 500 us). Follow-ups: issue #27 (9 items); items 1-5 in PR #28 (fix/spec-0006-datahub-followups), correction round 1/2 after REQUEST_CHANGES (a new book subscriber forced a shared resync); round 1 head 30fc375 under clean-context re-review; not merged"
+      "note": "DataHub broker + Arrow IPC (Tauri host); bench arrow IPC roundtrip p95 3.4 ms (ceiling 8.33 ms), flush p95 87.5 us (ceiling 500 us). Follow-ups: issue #27 (9 items); items 1-5 fixed by PR #28 (fix/spec-0006-datahub-followups, final read-only review APPROVE at head 93312a5), merged 16d2d0b 2026-12-08T19:53:50Z. A3 (D3 knowable instant of OHLCV bars, jointly with SPEC-0003 A2) approved via PR #36 (4e56421). F-D3 implementation merged via PR #39 (912671d, 2026-12-08T23:16:41Z): core BarClock and bar_known_at_ns, raw_ohlcv.known_at_ns, query gate known_at_ns <= as_of, forming bars rejected on write, fetch_ohlcv_arrow serves only complete bars; closes issue #27 item 9. Issue #27 is closed on GitHub but items 6-8 stay open (comment 2026-12-08T23:18Z). Cross-spec requests X-06-A3-1..X-06-A3-4 pending with their owners (brapi/SPEC-0004, SPEC-0010 + SPEC-0028 M2, SPEC-0015, SPEC-0007). DataHub liveness bound for late book subscribers: issue #32"
     },
     {
       "id": "SPEC-0007",
@@ -308,7 +309,7 @@
       "implementer_models": [
         "antigravity/gemini-4-neon"
       ],
-      "note": "EODHD, Tiingo, SEC EDGAR, CVM; A1 D3 time-of-day rule applied; A1 follow-ups F1-F5 merged via PR #21 (d27790e): strict RFC 3339 offsets, acceptance plausibility, acceptance map built before the as_of filter",
+      "note": "EODHD, Tiingo, SEC EDGAR, CVM; A1 D3 time-of-day rule applied; A1 follow-ups F1-F5 merged via PR #21 (d27790e): strict RFC 3339 offsets, acceptance plausibility, acceptance map built before the as_of filter; A2 (decides R7: one EDGAR rule known_at = max(accepted, 06:00 America/New_York on filingDate); joined CompanyFacts take the Submissions known_at; unjoined facts keep the A1 start of filed+1 NY) approved via PR #35 (6d38281); implemented by PR #38 (fix/spec-0010-edgar-known-at), merged 92ba868 2026-12-08T22:48:28Z",
       "merge_commit": "32d510d",
       "merged_at": "2026-12-07",
       "reviewer_models": [
@@ -398,7 +399,8 @@
     {
       "id": "SPEC-0017",
       "wave": 6,
-      "status": "drafting"
+      "status": "drafting",
+      "note": "A1 (PR #37, 308189a): the PORT/PRTU desktop widget moves to SPEC-0024 (PORT function tabs)"
     },
     {
       "id": "SPEC-0018",
@@ -446,7 +448,7 @@
           "note": "M1 Tech Lead extension after 2 rounds: 3 residual blockers confirmed and fixed (f230746 Enter opens keyword/title matches again; f4d97c1 8px keyboard steps never shrink or jump an off-canvas panel; 27df664 reopened tabs and loaded screens re-resolve their FIGIs), verified APPROVE; rounds 0-2 not itemized here"
         }
       ],
-      "note": "Partially delivered (ledger has no milestone field): M1 merged via PR #19 (85379d7, 2026-12-08); TL visual check vs prototypes 01/03 passed for the chrome, panel bodies are placeholders by design in M1; follow-ups: issue #30. M2 (live widgets on the DataHub) still planned, NOT done: unblocked by SPEC-0006 but waits for PR #28"
+      "note": "Partially delivered (ledger has no milestone field): M1 merged via PR #19 (85379d7, 2026-12-08); TL visual check vs prototypes 01/03 passed for the chrome, panel bodies are placeholders by design in M1; follow-ups: issue #30. M2 (live widgets on the DataHub) still planned, NOT done: its PR #28 prerequisite merged (16d2d0b, 2026-12-08); remaining prerequisite issue #32 (DataHub liveness bound for late book subscribers)"
     },
     {
       "id": "SPEC-0021",
@@ -470,7 +472,7 @@
       "id": "SPEC-0024",
       "wave": 6,
       "status": "drafting",
-      "note": "Portfolio & risk analytics (PORT risk, attribution, optimization, scenarios); prototypes 18-22 and 26 (PR #23) add PORT tabs beyond §4.10: amendment pending, tabs not implemented until then"
+      "note": "Portfolio & risk analytics (PORT risk, attribution, optimization, scenarios); A1 merged via PR #37 (308189a, 2026-12-08T22:44:27Z): PORT function tabs (prototypes 18-22, 26) in milestones M1-M3, and the PORT widget moves here from SPEC-0017 (SPEC-0017 A1). M1 blocked by PT-1 (27-port-performance prototype) on main; M2 blocked by X-24-04 (SPEC-0017 VaR/statistics estimators) and PT-2/PT-3"
     },
     {
       "id": "SPEC-0025",
@@ -496,7 +498,7 @@
       "id": "SPEC-0028",
       "wave": 4,
       "status": "planned",
-      "note": "providers hardening; M1 may run late Wave 3 after PR #4; M2/M3 Wave 4; spec approved via PR #17; A1 news carve-out (PR #20), A2 SGS forward-fill preliminary (PR #22), A3 carve-out for 0029/0030/0031 (PR #24)"
+      "note": "providers hardening; M1 may run late Wave 3 after PR #4; M2/M3 Wave 4; spec approved via PR #17; A1 news carve-out (PR #20), A2 SGS forward-fill preliminary (PR #22), A3 carve-out for 0029/0030/0031 (PR #24); A4 joint carve-out for macro_intl, macro_us and prediction (SPEC-0033/0034/0036 requests) merged via PR #33 (9dcc606, 2026-12-08T19:03:29Z)"
     },
     {
       "id": "SPEC-0031",
@@ -527,14 +529,14 @@
       "id": "SPEC-0033",
       "wave": 5,
       "status": "planned",
-      "note": "global macro intl (SDMX: Eurostat, OECD, BIS, World Bank, DBnomics); clean-room; approved via PR #26 (93be9d6); implementation waits for the SPEC-0028 A4 joint amendment (macro_intl / macro_us / prediction)",
+      "note": "global macro intl (SDMX: Eurostat, OECD, BIS, World Bank, DBnomics); clean-room; approved via PR #26 (93be9d6); unblocked by the SPEC-0028 A4 joint amendment (PR #33, 9dcc606)",
       "pr": 26
     },
     {
       "id": "SPEC-0034",
       "wave": 5,
       "status": "planned",
-      "note": "US federal statistics providers (BLS, BEA, EIA, Treasury fiscal, CFTC); clean-room; approved via PR #26 (93be9d6)",
+      "note": "US federal statistics providers (BLS, BEA, EIA, Treasury fiscal, CFTC); clean-room; approved via PR #26 (93be9d6); unblocked by the SPEC-0028 A4 joint amendment (PR #33, 9dcc606)",
       "pr": 26
     },
     {
@@ -548,7 +550,7 @@
       "id": "SPEC-0036",
       "wave": 6,
       "status": "planned",
-      "note": "options positioning (GEX) and prediction-markets board; clean-room; approved via PR #26 (93be9d6)",
+      "note": "options positioning (GEX) and prediction-markets board; clean-room; approved via PR #26 (93be9d6); unblocked by the SPEC-0028 A4 joint amendment (PR #33, 9dcc606)",
       "pr": 26
     }
   ],
@@ -940,6 +942,17 @@
       },
       "tests_passed": 506,
       "note": "Joint merge gate for PRs #18 (SPEC-0007) and #19 (SPEC-0020 M1), run by the Tech Lead on main e203724 with both merged: check_deps CHECK_DEPS_OK 9 members; cargo clippy --workspace --all-targets --locked -D warnings exit 0; cargo test --workspace --locked exit 0, 506 passed 0 failed 1 ignored; cargo deny advisories/bans/licenses/sources ok; desktop npm typecheck exit 0, npm test 32 files 422 tests passed, npm build ok; GitHub CI rust + rust-desktop pass on both PRs. Pending measurement: Front C cargo bench -p sentinel-providers --bench providers_bench on e3139e3 NOT measured (2h idle-window monitor saw 1 idle sample of 60, Wave 3 builds kept the CPU busy); re-run in a reserved quiet window"
+    },
+    {
+      "at": "2026-12-08T23:16:41Z",
+      "ref": "fix/spec-0006-d3-bar-known-at@fc2a940",
+      "checks": {
+        "ci_rust": "pass",
+        "ci_rust_desktop": "pass",
+        "ci_guards": "pass",
+        "ci_desktop": "pass"
+      },
+      "note": "PR #39 (F-D3) GitHub CI on its head before merge 912671d: rust, rust-desktop, guards (deny, check_deps, catalog, dashboard) and desktop pass. Benches NOT run under the machine resource budget (only cargo check --benches). Pending measurement in an idle window: cargo bench -p sentinel-storage --bench storage_bench (ohlcv_100k_duckdb_to_arrow_ipc, macro_pit_join_screen at the new as_of 2025-09-08T00:00Z) and cargo bench -p sentinel-providers --bench providers_bench"
     }
   ],
   "decisions": [
@@ -1067,6 +1080,31 @@
       "date": "2026-12-08",
       "by": "architect",
       "text": "Tech Lead extensions after 2 correction rounds use skeptic votes (2 per blocker); only confirmed blockers are fixed and only those fixes are verified; other findings go to issues unless they are data loss or look-ahead. Applied to SPEC-0007 and SPEC-0020."
+    },
+    {
+      "date": "2026-12-08",
+      "by": "architect",
+      "text": "PR #34 merged (f4728b3): dev/CI link prebuilt DuckDB via libduckdb-sys download-lib (pinned v2.0.1, CI checks the libduckdb.so SHA-256; opt-in duckdb-bundled feature for release builds); cargo fmt --all applied and cargo fmt --all -- --check added to CI; tools/check_deps.py S1 build-only exemption BUILD_ONLY_EXEMPT_EDGES = {(libduckdb-sys, ureq)} (build-script code, never linked into Sentinel)."
+    },
+    {
+      "date": "2026-12-08",
+      "by": "architect",
+      "text": "PR #40 merged (1413f71): Cargo.lock bumps serde 1.0.229 -> 1.0.230 because 1.0.229 was yanked and cargo-deny was failing."
+    },
+    {
+      "date": "2026-12-08",
+      "by": "architect",
+      "text": "F-D3 bench: macro_pit_join_screen moves its as_of from 2025-08-15 to 2025-09-08T00:00Z (the instant the last fixture bar is knowable) so all 100k bars stay visible. Rejected: asserting 90,400 rows, which would shrink the gated workload by ~10%. The bench re-run is still owed."
+    },
+    {
+      "date": "2026-12-08",
+      "by": "architect",
+      "text": "SPEC-0010 A2: unjoined CompanyFacts facts keep the A1 fallback (start of filed+1 in America/New_York), as A2 accepts. Candidate later amendment: merge the history-page acceptance maps into the CompanyFacts join and add a map to DataProvider::transform_data."
+    },
+    {
+      "date": "2026-12-08",
+      "by": "human",
+      "text": "Machine resource budget: one shared cargo target, one compiling agent at a time, read-only reviewers that do not build, no scratch clones, cleanup after each merge; prebuilt DuckDB for dev."
     }
   ],
   "open_risks": [
@@ -1093,7 +1131,7 @@
     {
       "id": "R5",
       "severity": "medium",
-      "text": "Cold CI build of bundled DuckDB C++ takes ~25-40 min; mitigated by rust-cache, first warm run pending"
+      "text": "Cold CI build of bundled DuckDB C++ takes ~25-40 min; mitigated by rust-cache, first warm run pending — further mitigated by PR #34 (f4728b3): dev/CI link a prebuilt DuckDB (download-lib) instead of compiling the C++."
     },
     {
       "id": "R6",
@@ -1105,13 +1143,13 @@
       "id": "R7",
       "severity": "low",
       "owner": "architect",
-      "text": "SEC EDGAR: Submissions known_at keeps a midnight-UTC(filingDate) floor while the CompanyFacts join uses the raw acceptance instant, so the two can disagree for after-hours acceptances (no look-ahead; A1 wording says they agree). Decide in a SPEC-0010 amendment: drop the floor or document the divergence."
+      "text": "SEC EDGAR: Submissions known_at keeps a midnight-UTC(filingDate) floor while the CompanyFacts join uses the raw acceptance instant, so the two can disagree for after-hours acceptances (no look-ahead; A1 wording says they agree). Decide in a SPEC-0010 amendment: drop the floor or document the divergence. — RESOLVED: SPEC-0010 A2 (PR #35, 6d38281) found the 'no look-ahead' premise wrong (EDGAR defers dissemination of most after-hours filings to 06:00 ET on filingDate), so both instants were a real D3 look-ahead; fixed by PR #38 (92ba868). The related bar look-ahead (issue #27 item 9) was fixed by PR #39 (912671d, F-D3)."
     },
     {
       "id": "R8",
       "severity": "low",
       "owner": "architect",
-      "text": "main fails cargo fmt --all -- --check: drift in 14 files in sentinel-core and sentinel-providers, mostly tests and benches; CI has no rustfmt step. Mitigation: a chore PR that formats them and adds a fmt step to CI, after the open branches merge."
+      "text": "main fails cargo fmt --all -- --check: drift in 14 files in sentinel-core and sentinel-providers, mostly tests and benches; CI has no rustfmt step. Mitigation: a chore PR that formats them and adds a fmt step to CI, after the open branches merge. — RESOLVED by PR #34 (f4728b3): cargo fmt applied (36 files) and a fmt check added to the CI rust job."
     }
   ]
 }
