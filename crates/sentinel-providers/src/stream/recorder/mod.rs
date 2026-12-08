@@ -431,8 +431,13 @@ async fn run(mut w: Writer, mut rx: mpsc::Receiver<Cmd>, period: Duration) {
     }
 }
 
-/// Tee publisher: forwards every envelope to `inner`, then records the recordable ones
+/// Tee publisher: forwards every envelope to `inner` and records the recordable ones
 /// (one envelope clone per recorded event). Recording never blocks the caller.
+///
+/// Recording does not depend on the hub's ring: an envelope that passes
+/// [`MarketTickEnvelope::validate`] is recorded even when `inner` rejects it (ring
+/// overflow, a delta while the hub book waits for a snapshot), and the inner error is
+/// still returned. An invalid envelope is never recorded.
 #[derive(Debug)]
 pub struct RecordingPublisher<P> {
     inner: P,
@@ -461,13 +466,14 @@ impl<P: DataHubPublisher + Sync> DataHubPublisher for RecordingPublisher<P> {
         &self,
         envelope: MarketTickEnvelope,
     ) -> impl std::future::Future<Output = Result<(), CoreError>> + Send {
-        let copy = recordable(&envelope.topic).map(|_| envelope.clone());
+        let copy = (recordable(&envelope.topic).is_some() && envelope.validate().is_ok())
+            .then(|| envelope.clone());
         async move {
-            self.inner.publish(envelope).await?;
+            let result = self.inner.publish(envelope).await;
             if let Some(copy) = copy {
                 self.recorder.record(copy);
             }
-            Ok(())
+            result
         }
     }
 }

@@ -1778,3 +1778,102 @@ async fn deltas_on_a_first_empty_snapshot_replay_from_an_empty_book() {
     assert_eq!(mid.asks, levels(&[(0.55, 4.0)]));
     rig.shutdown_at(at + 20 * NS).await;
 }
+
+/// Inner publisher that rejects every book delta, like the SPEC-0006 broker when its
+/// ring discards an envelope (overflow, or a delta while the hub book waits for a
+/// snapshot). Everything else goes to a [`CapturingPublisher`].
+#[derive(Debug, Default)]
+struct RejectingDeltas {
+    inner: CapturingPublisher,
+    rejected: AtomicU64,
+}
+
+impl DataHubPublisher for RejectingDeltas {
+    fn publish(
+        &self,
+        envelope: MarketTickEnvelope,
+    ) -> impl std::future::Future<Output = Result<(), sentinel_core::CoreError>> + Send {
+        let reject = matches!(envelope.payload, MarketTickPayload::BookDelta(_));
+        let forward = (!reject).then(|| self.inner.publish(envelope));
+        async move {
+            match forward {
+                Some(fut) => fut.await,
+                None => {
+                    self.rejected.fetch_add(1, Ordering::SeqCst);
+                    Err(sentinel_core::CoreError::Provider("ring dropped".into()))
+                }
+            }
+        }
+    }
+}
+
+/// An envelope the hub's ring rejects is still recorded (the inner error is returned),
+/// so the recorder never claims coverage over rows it never wrote. An invalid
+/// envelope is never recorded.
+#[tokio::test]
+async fn envelopes_rejected_by_the_hub_ring_are_still_recorded() {
+    let tmp = TempRoot::new("ringreject");
+    let root = tmp.0.as_path();
+    let at = T0 + NS;
+    let clock = StepClock::at(at);
+    let handle = RecorderHandle::spawn(config(root, &clock)).await.unwrap();
+    let tee = RecordingPublisher::new(RejectingDeltas::default(), handle);
+    let k = vk("binance:BTCUSDT");
+
+    clock.set(at);
+    tee.publish(snap(&k, at, &[(100.0, 1.0)], &[(101.0, 1.0)]))
+        .await
+        .unwrap();
+    for i in 1..=10_i64 {
+        let t = at + i * NS;
+        clock.set(t);
+        let price = 99.0 - f64::from(u32::try_from(i).unwrap()) * 0.5;
+        let rejected = tee
+            .publish(delta(
+                &k,
+                t,
+                100 + u64::try_from(i).unwrap(),
+                BookSide::Bid,
+                price,
+                2.0,
+            ))
+            .await;
+        assert_eq!(
+            rejected,
+            Err(sentinel_core::CoreError::Provider("ring dropped".into())),
+            "the inner error reaches the caller"
+        );
+        let t2 = t + NS / 2;
+        clock.set(t2);
+        tee.publish(trade(&k, t2, 100.5, 0.1, &format!("t{i}")))
+            .await
+            .unwrap();
+    }
+    // A topic/payload mismatch fails validation and is never recorded.
+    let mut bad = trade(&k, at + 11 * NS, 100.5, 0.1, "bad");
+    bad.topic = book_topic(&k);
+    assert!(tee.publish(bad).await.is_err());
+
+    tee.recorder().watch(&book_topic(&k)).await.unwrap();
+    clock.set(at + 20 * NS);
+    tee.recorder().flush().await.unwrap();
+    assert_eq!(tee.recorder().stats().dropped_events, 0);
+
+    let (inner, handle) = tee.into_parts();
+    assert_eq!(inner.rejected.load(Ordering::SeqCst), 10);
+    let rows = rows_by_dataset(root);
+    assert_eq!(rows[StreamDataset::BookDeltas.dir_name()], 10, "{rows:?}");
+    assert_eq!(rows[StreamDataset::BookSnapshots.dir_name()], 2, "{rows:?}");
+    assert_eq!(rows[StreamDataset::Trades.dir_name()], 10, "{rows:?}");
+
+    let deltas_dir = part_dir(root, StreamDataset::BookDeltas, &k, at);
+    let mut both =
+        partition_segments(&part_dir(root, StreamDataset::BookSnapshots, &k, at)).unwrap();
+    both.extend(partition_segments(&deltas_dir).unwrap());
+    let book =
+        reconstruct_book_from_segments(&both, &InstrumentKey::Venue(k.clone()), at + 20 * NS)
+            .unwrap();
+    assert_eq!(book.bids.len(), 11, "{:?}", book.bids);
+    assert_eq!(book.sequence, 110);
+    handle.shutdown().await.unwrap();
+}
