@@ -25,11 +25,11 @@ const meta = (code: FreshnessCode): FreshnessMeta => ({
 
 describe("freshness badge states", () => {
   const expected: [FreshnessCode, string][] = [
-    ["A", "--semantic-up"],
-    ["L", "--text-primary"],
-    ["S", "--semantic-warn"],
-    ["STALE", "--semantic-warn"],
-    ["*", "--semantic-warn"],
+    ["A", "--accent"],
+    ["L", "--text-muted"],
+    ["S", "--warn"],
+    ["STALE", "--warn"],
+    ["*", "--warn"],
   ];
 
   it.each(expected)("renders %s with token %s", (code, token) => {
@@ -38,8 +38,8 @@ describe("freshness badge states", () => {
     expect(el.dataset["code"]).toBe(code);
     expect(el.dataset["token"]).toBe(token);
     expect(FRESHNESS_COLOR_TOKEN[code]).toBe(token);
-    expect(el.title).toContain("mock");
-    expect(el.title).toContain("test");
+    expect(el.dataset["tip"]).toContain("mock");
+    expect(el.dataset["tip"]).toContain("test");
     expect(el.style.getPropertyValue("color")).toBe(`var(${token})`);
   });
 
@@ -47,7 +47,7 @@ describe("freshness badge states", () => {
     const el = createFreshnessBadge(meta("A"));
     updateFreshnessBadge(el, meta("STALE"));
     expect(el.textContent).toBe("STALE");
-    expect(el.dataset["token"]).toBe("--semantic-warn");
+    expect(el.dataset["token"]).toBe("--warn");
   });
 
   it("classifies by age: <1 min A, 1-20 min L, older S, delayed *", () => {
@@ -141,12 +141,12 @@ describe("freshness badge states", () => {
       const base = { code: "L" as const, sourceProvider: "p", updatedAtUtc: new Date(Date.now() - 5 * 60_000).toISOString() };
       h.shell.layout.setFreshness(id, { ...base, entitlementNote: "delayed 15m per exchange rules" });
       const badge = h.root.querySelector<HTMLElement>(".freshness-badge");
-      expect(badge?.title).toContain("delayed 15m per exchange rules");
+      expect(badge?.dataset["tip"]).toContain("delayed 15m per exchange rules");
       h.shell.layout.setFreshness(id, { ...base, entitlementNote: "entitled: real-time" });
-      expect(badge?.title).toContain("entitled: real-time");
-      expect(badge?.title).not.toContain("delayed 15m");
+      expect(badge?.dataset["tip"]).toContain("entitled: real-time");
+      expect(badge?.dataset["tip"]).not.toContain("delayed 15m");
       h.shell.layout.setFreshness(id, base);
-      expect(badge?.title).not.toContain("entitled");
+      expect(badge?.dataset["tip"]).not.toContain("entitled");
       h.destroy();
     });
   });

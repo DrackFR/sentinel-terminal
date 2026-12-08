@@ -1,4 +1,6 @@
-// Freshness badge (Rule D5). Colors come exclusively from design tokens.
+// Freshness badge (Rule D5). Colors come exclusively from design tokens; the semantics are those of
+// SPEC-0005/0011, only the visuals are UI 2.0 (SPEC-0020 §4.7).
+import { attachTooltip } from "../ui/Tooltip";
 
 export type FreshnessCode = "A" | "L" | "S" | "STALE" | "*";
 
@@ -9,13 +11,13 @@ export interface FreshnessMeta {
   entitlementNote?: string;
 }
 
-/** Token backing each badge state (spec 4.3). */
+/** Token backing each badge state (SPEC-0020 §4.7). */
 export const FRESHNESS_COLOR_TOKEN: Readonly<Record<FreshnessCode, string>> = {
-  A: "--semantic-up",
-  L: "--text-primary",
-  S: "--semantic-warn",
-  STALE: "--semantic-warn",
-  "*": "--semantic-warn",
+  A: "--accent",
+  L: "--text-muted",
+  S: "--warn",
+  STALE: "--warn",
+  "*": "--warn",
 };
 
 export const FRESHNESS_DESCRIPTION: Readonly<Record<FreshnessCode, string>> = {
@@ -92,10 +94,31 @@ export function msUntilNextThreshold(meta: FreshnessMeta, nowMs: number = Date.n
   return undefined;
 }
 
-export function createFreshnessBadge(meta: FreshnessMeta): HTMLElement {
-  const el = document.createElement("span");
+/** SPEC-0005 tooltip wording: description | source | updated | entitlement note. */
+export function freshnessTooltip(meta: FreshnessMeta): string {
+  const parts = [FRESHNESS_DESCRIPTION[meta.code], `source ${meta.sourceProvider}`, `updated ${meta.updatedAtUtc}`];
+  if (meta.entitlementNote !== undefined) {
+    parts.push(meta.entitlementNote);
+  }
+  return parts.join(" | ");
+}
+
+/**
+ * The badge: a button holding a 5px dot and the code letter (its textContent is the code alone).
+ * The kit tooltip reads `data-tip`; the panel wires the A1 popover on activation.
+ */
+export function createFreshnessBadge(meta: FreshnessMeta): HTMLButtonElement {
+  const el = document.createElement("button");
+  el.type = "button";
   el.className = "freshness-badge";
+  el.setAttribute("aria-haspopup", "dialog");
+  el.setAttribute("aria-expanded", "false");
+  const dot = document.createElement("span");
+  dot.className = "freshness-badge__dot";
+  dot.setAttribute("aria-hidden", "true");
+  el.append(dot, document.createTextNode(""));
   updateFreshnessBadge(el, meta);
+  attachTooltip(el, () => el.dataset["tip"] ?? "");
   return el;
 }
 
@@ -103,15 +126,12 @@ export function updateFreshnessBadge(el: HTMLElement, meta: FreshnessMeta): void
   el.dataset["code"] = meta.code;
   el.dataset["token"] = FRESHNESS_COLOR_TOKEN[meta.code];
   el.style.setProperty("color", `var(${FRESHNESS_COLOR_TOKEN[meta.code]})`);
-  el.textContent = meta.code;
-  const parts = [
-    FRESHNESS_DESCRIPTION[meta.code],
-    `source ${meta.sourceProvider}`,
-    `updated ${meta.updatedAtUtc}`,
-  ];
-  if (meta.entitlementNote !== undefined) {
-    parts.push(meta.entitlementNote);
+  const text = el.lastChild;
+  if (text !== null && text.nodeType === Node.TEXT_NODE) {
+    text.textContent = meta.code;
+  } else {
+    el.append(document.createTextNode(meta.code));
   }
-  el.title = parts.join(" | ");
+  el.dataset["tip"] = freshnessTooltip(meta);
   el.setAttribute("aria-label", `Data freshness ${meta.code}: ${FRESHNESS_DESCRIPTION[meta.code]}`);
 }

@@ -1,123 +1,327 @@
-// DOM for one tiled panel: standardized header (title, symbol, ticker group,
-// freshness badge, close) plus a body hosting either a registered widget or the
-// Wave-2 placeholder renderer.
+// Panel chrome + widget mount lifecycle (SPEC-0020 §4.6). Header, left to right:
+// [drag] [CODE chip] [Title + suffix] ··· [security ▾] [link square] ··· [freshness] [Options] [max] [close]
+// The WS system panel renders before any registry lookup and has no chip, selector, link or badge.
+import { resolveCommand } from "../command-bar/catalog";
+import { mockIdentityResolver, planCommand, unresolvedIdentity } from "../command-bar/dispatcher";
 import type { Registry } from "../registry/bootstrap";
-import type { WidgetMountContext } from "../registry/contracts";
+import type { IdentityQuery, WidgetMountContext } from "../registry/contracts";
 import { getLogger } from "../telemetry/logger";
-import { createFreshnessBadge, type FreshnessMeta, msUntilNextThreshold, updateFreshnessBadge } from "./FreshnessBadge";
+import { DemoBadge } from "../ui/DemoBadge";
+import { EmptyState } from "../ui/EmptyState";
+import { fmtDate } from "../ui/format";
+import { icon } from "../ui/icons";
+import { KeyValue, type KeyValueRow } from "../ui/KeyValue";
+import { MARKET_PHASE_LABEL, marketPhase, sessionStateAt } from "../ui/market-phase";
+import { Button } from "../ui/Button";
+import {
+  type ExportFormat,
+  type ExportResult,
+  type FunctionTab,
+  type PanelHelp,
+  type PanelHost,
+  registerPanelHost,
+} from "../ui/panel-host";
+import { openPopover, type PopoverHandle } from "../ui/popover";
+import { Statement } from "../ui/Statement";
+import {
+  EPOCH_UTC,
+  FRESHNESS_DESCRIPTION,
+  type FreshnessMeta,
+  createFreshnessBadge,
+  isPlausibleTimestamp,
+  msUntilNextThreshold,
+  pendingFreshness,
+  updateFreshnessBadge,
+} from "./FreshnessBadge";
+import { RESIZE_HANDLES, type ResizeHandle } from "./interaction";
 import type { LayoutManager, PanelState, TickerGroup } from "./layout";
-import { TICKER_GROUPS } from "./layout";
+import { openLinkGroupMenu } from "./LinkGroupMenu";
+import { openPanelOptionsMenu } from "./PanelOptionsMenu";
+import { SecuritySelector } from "./SecuritySelector";
 
 const log = getLogger("panel");
+
+export const WS_CODE = "WS";
+export const MOUNT_FAILED_LEAD = "This function failed to load.";
+/** The WS control panel renders compact (header 26 + one 30px row + borders), whatever its model height. */
+export const WS_PANEL_HEIGHT_PX = 58;
 
 interface Mounted {
   unmount(): void;
   setVisible(visible: boolean): void;
 }
 
+/** Everything a panel needs from its page and the shell. */
+export interface PanelEnv {
+  readonly registry: Registry;
+  readonly layout: LayoutManager;
+  readonly demo: boolean;
+  wallClock(): number;
+  tabTitle(): string;
+  openHelp(panelId: string): void;
+  /** Live path: resolves identity after a selector re-target (no undo entry). */
+  resolveIdentity(panelId: string, expectedSymbol: string, query: IdentityQuery): void;
+  /** Starts a pointer gesture (header move or a resize handle). */
+  beginGesture(panelId: string, kind: "move" | ResizeHandle, ev: MouseEvent): void;
+  /** Shell-owned body of the WS launchpad control panel. */
+  buildWsBody(): { readonly el: HTMLElement; refresh(): void; destroy(): void };
+}
+
+/** "45 s", "4 min", "3 h", "2 d" (floored), or "—" for an implausible timestamp. */
+export function formatAge(updatedAtUtc: string, nowMs: number): string {
+  if (!isPlausibleTimestamp(updatedAtUtc, nowMs)) return "—";
+  const s = Math.max(0, Math.floor((nowMs - Date.parse(updatedAtUtc)) / 1000));
+  if (s < 60) return `${s} s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m} min`;
+  const hr = Math.floor(m / 60);
+  if (hr < 48) return `${hr} h`;
+  return `${Math.floor(hr / 24)} d`;
+}
+
+const isPending = (f: FreshnessMeta): boolean => f.sourceProvider === "pending" && f.updatedAtUtc === EPOCH_UTC;
+
+function downloadResult(r: ExportResult): void {
+  const blob = typeof r.data === "string" ? new Blob([r.data], { type: r.mime }) : r.data;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = r.filename;
+  a.hidden = true;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+function btn(className: string, label: string): HTMLButtonElement {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = className;
+  b.setAttribute("aria-label", label);
+  return b;
+}
+
 export class PanelView {
   readonly element: HTMLElement;
-  private readonly titleEl: HTMLElement;
-  private readonly symbolEl: HTMLElement;
-  private readonly groupBtn: HTMLButtonElement;
-  private readonly badge: HTMLElement;
-  private readonly body: HTMLElement;
+  readonly isSystem: boolean;
+  private readonly header: HTMLElement;
+  private readonly chip: HTMLElement;
+  private readonly titleText: HTMLElement;
+  private readonly suffixEl: HTMLElement;
+  private readonly clockEl: HTMLElement;
+  private readonly selector: SecuritySelector | undefined;
+  private readonly linkBtn: HTMLButtonElement;
+  private readonly badge: HTMLButtonElement;
+  private readonly optBtn: HTMLButtonElement;
+  private readonly maxBtn: HTMLButtonElement;
+  private readonly closeBtn: HTMLButtonElement;
+  private readonly busyEl: HTMLElement;
+  private readonly ftabs: HTMLElement;
+  readonly body: HTMLElement;
   private mounted: Mounted | undefined;
-  /** Canonical command code of the current mount (telemetry only). */
-  private mountedCommandCode = "";
+  private ws: { el: HTMLElement; refresh(): void; destroy(): void } | undefined;
+  private mountedCode = "";
   private mountKey = "";
   private rectKey = "";
+  private headerKey = "";
   private focused: boolean | undefined;
   private lastFreshness = "";
   private lastGroup: TickerGroup | undefined;
-  private lastHeader = "";
-  /** Bumped before every unmount (remount, identity change, dispose); older mounts' callbacks are ignored. */
+  private lastZ = -1;
+  private lastLocked: boolean | undefined;
+  private visible = true;
+  private maximized = false;
+  /** Bumped before every unmount; older mounts' callbacks and hosts are ignored. */
   private generation = 0;
   private freshnessTimer: ReturnType<typeof setTimeout> | undefined;
+  private unregisterHost: (() => void) | undefined;
+  private exportHandler: ((format: ExportFormat) => Promise<ExportResult>) | undefined;
+  private exportFormats: readonly ExportFormat[] = [];
+  private settingsRenderer: ((container: HTMLElement) => () => void) | undefined;
+  private refreshHandler: (() => Promise<void>) | undefined;
+  private helpInfo: PanelHelp | undefined;
+  private suffix: string | undefined;
+  private busy = false;
+  private demoBadge: { el: HTMLElement; destroy(): void } | undefined;
+  private freshPop: PopoverHandle | undefined;
+  private freshBody: HTMLElement | undefined;
+  private parts: { destroy(): void }[] = [];
 
   constructor(
     private readonly panelId: string,
-    private readonly layout: LayoutManager,
-    private readonly registry: Registry,
+    private readonly env: PanelEnv,
   ) {
+    const state = env.layout.getPanel(panelId);
+    this.isSystem = state?.commandCode === WS_CODE;
     const el = document.createElement("section");
-    el.className = "panel";
+    el.className = `panel${this.isSystem ? " panel--system" : ""}`;
     el.dataset["panelId"] = panelId;
     el.setAttribute("role", "group");
 
     const header = document.createElement("header");
     header.className = "panel__header";
-    this.titleEl = document.createElement("span");
-    this.titleEl.className = "panel__title mono";
-    this.symbolEl = document.createElement("span");
-    this.symbolEl.className = "panel__symbol mono";
-    this.groupBtn = document.createElement("button");
-    this.groupBtn.type = "button";
-    this.groupBtn.className = "panel__group mono";
-    this.groupBtn.addEventListener("click", (ev) => {
-      ev.stopPropagation();
-      const cur = this.layout.getPanel(this.panelId);
-      if (cur !== undefined) {
-        const next = TICKER_GROUPS[(TICKER_GROUPS.indexOf(cur.group) + 1) % TICKER_GROUPS.length] as TickerGroup;
-        this.layout.setGroup(this.panelId, next);
-      }
-    });
-    this.badge = createFreshnessBadge({ code: "L", sourceProvider: "", updatedAtUtc: "" });
-    const close = document.createElement("button");
-    close.type = "button";
-    close.className = "panel__close";
-    close.textContent = "x";
-    close.setAttribute("aria-label", "Close panel");
-    close.addEventListener("click", (ev) => {
-      ev.stopPropagation();
-      this.layout.closePanel(this.panelId);
-    });
-    header.append(this.titleEl, this.symbolEl, this.groupBtn, this.badge, close);
+    const drag = document.createElement("span");
+    drag.className = "panel__drag";
+    drag.append(icon("drag", 12));
+    this.chip = document.createElement("span");
+    this.chip.className = "panel__chip";
+    const title = document.createElement("span");
+    title.className = "panel__title";
+    this.clockEl = document.createElement("span");
+    this.clockEl.className = "panel__clock";
+    this.titleText = document.createElement("span");
+    this.titleText.className = "panel__title-text";
+    this.suffixEl = document.createElement("span");
+    this.suffixEl.className = "panel__suffix";
+    title.append(this.clockEl, this.titleText, this.suffixEl);
+    const sp = document.createElement("span");
+    sp.className = "panel__sp";
+    const gap = document.createElement("span");
+    gap.className = "panel__gap";
 
+    const cmd = state === undefined ? undefined : resolveCommand(state.commandCode);
+    const hasSelector = !this.isSystem && cmd !== undefined && cmd.scope !== "global";
+    this.selector = hasSelector
+      ? new SecuritySelector({
+          commit: (text) => this.retarget(text),
+        })
+      : undefined;
+
+    this.linkBtn = btn("panel__group panel__link", "Link group");
+    this.linkBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const cur = env.layout.getPanel(panelId);
+      if (cur !== undefined) openLinkGroupMenu(this.linkBtn, cur.group, (g) => env.layout.setGroup(panelId, g));
+    });
+
+    this.badge = createFreshnessBadge(pendingFreshness());
+    this.badge.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      this.toggleFreshnessPopover();
+    });
+
+    this.optBtn = btn("panel__opt", "Options");
+    this.optBtn.append(icon("menu", 12), document.createTextNode("Options"));
+    this.optBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      this.openOptions();
+    });
+    this.maxBtn = btn("panel__btn panel__max", "Maximize");
+    this.maxBtn.append(icon("maximize", 10));
+    this.maxBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      env.layout.toggleMaximize(panelId);
+    });
+    this.closeBtn = btn("panel__btn panel__close", "Close panel");
+    this.closeBtn.append(icon("close", 10));
+    this.closeBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      env.layout.closePanel(panelId);
+    });
+
+    if (this.isSystem) {
+      header.append(drag, title, sp, gap, this.optBtn, this.maxBtn, this.closeBtn);
+    } else {
+      header.append(drag, this.chip, title, sp);
+      if (this.selector !== undefined) header.append(this.selector.el);
+      header.append(this.linkBtn, gap, this.badge, this.optBtn, this.maxBtn, this.closeBtn);
+    }
+    header.addEventListener("mousedown", (ev) => {
+      if (ev.button !== 0 || (ev.target as HTMLElement).closest("button, input") !== null) return;
+      env.beginGesture(panelId, "move", ev);
+    });
+    header.addEventListener("dblclick", (ev) => {
+      if ((ev.target as HTMLElement).closest("button, input") !== null) return;
+      env.layout.toggleMaximize(panelId);
+    });
+
+    this.busyEl = document.createElement("div");
+    this.busyEl.className = "panel__busy";
+    this.busyEl.hidden = true;
+    this.ftabs = document.createElement("div");
+    this.ftabs.className = "panel__ftabs";
+    this.ftabs.setAttribute("role", "tablist");
+    this.ftabs.hidden = true;
     this.body = document.createElement("div");
     this.body.className = "panel__body";
-    el.append(header, this.body);
-    el.addEventListener("mousedown", () => this.layout.focus(this.panelId));
+    el.append(header, this.busyEl, this.ftabs, this.body);
+    for (const hdl of RESIZE_HANDLES) {
+      const rz = document.createElement("div");
+      rz.className = `panel__rz panel__rz--${hdl}`;
+      rz.dataset["handle"] = hdl;
+      rz.addEventListener("mousedown", (ev) => {
+        if (ev.button !== 0) return;
+        ev.stopPropagation();
+        env.layout.focus(panelId);
+        env.beginGesture(panelId, hdl, ev);
+      });
+      el.append(rz);
+    }
+    el.addEventListener("mousedown", () => env.layout.focus(panelId));
+    this.header = header;
     this.element = el;
   }
 
+  get id(): string {
+    return this.panelId;
+  }
+
+  get help(): PanelHelp | undefined {
+    return this.helpInfo;
+  }
+
+  get canExportCsv(): boolean {
+    return this.exportHandler !== undefined && this.exportFormats.includes("csv");
+  }
+
+  // --- reconcile ----------------------------------------------------------
   update(state: PanelState): void {
-    const isFocused = this.layout.focusedPanelId === state.id;
+    const layout = this.env.layout;
+    const isFocused = layout.focusedPanelId === state.id;
     if (isFocused !== this.focused) {
       this.focused = isFocused;
       this.element.classList.toggle("panel--focused", isFocused);
-      if (isFocused) {
-        this.element.setAttribute("aria-current", "true");
-      } else {
-        this.element.removeAttribute("aria-current");
-      }
+      if (isFocused) this.element.setAttribute("aria-current", "true");
+      else this.element.removeAttribute("aria-current");
     }
     const { x, y, w, h } = state.rect;
     const rectKey = `${x},${y},${w},${h}`;
-    if (rectKey !== this.rectKey) {
+    if (rectKey !== this.rectKey && !this.maximized) {
       this.rectKey = rectKey;
-      this.element.style.gridColumn = `${x + 1} / span ${w}`;
-      this.element.style.gridRow = `${y + 1} / span ${h}`;
+      const s = this.element.style;
+      s.setProperty("left", `${x}px`);
+      s.setProperty("top", `${y}px`);
+      s.setProperty("width", `${w}px`);
+      s.setProperty("height", `${this.isSystem ? Math.min(h, WS_PANEL_HEIGHT_PX) : h}px`);
     }
-    const headerKey = `${state.title}|${state.symbol ?? ""}`;
-    if (headerKey !== this.lastHeader) {
-      this.lastHeader = headerKey;
-      this.titleEl.textContent = state.title;
-      this.symbolEl.textContent = state.symbol ?? "";
+    if (state.z !== this.lastZ) {
+      this.lastZ = state.z;
+      this.element.style.setProperty("z-index", String(state.z));
     }
-    if (state.group !== this.lastGroup) {
-      this.lastGroup = state.group;
-      this.groupBtn.textContent = state.group === "None" ? "-" : state.group;
-      this.groupBtn.dataset["group"] = state.group;
-      this.groupBtn.setAttribute("aria-label", `Ticker group ${state.group}`);
+    if (layout.locked !== this.lastLocked) {
+      this.lastLocked = layout.locked;
+      this.closeBtn.hidden = layout.locked;
+      this.element.classList.toggle("panel--locked", layout.locked);
     }
-    const fKey = `${state.freshness.code}|${state.freshness.sourceProvider}|${state.freshness.updatedAtUtc}|${state.freshness.entitlementNote ?? ""}`;
-    if (fKey !== this.lastFreshness) {
-      this.lastFreshness = fKey;
-      updateFreshnessBadge(this.badge, state.freshness);
-      this.armFreshnessTimer();
-    } else if (this.freshnessTimer === undefined) {
-      this.armFreshnessTimer();
+    this.renderHeader(state);
+    if (!this.isSystem) {
+      if (state.group !== this.lastGroup) {
+        this.lastGroup = state.group;
+        this.linkBtn.dataset["group"] = state.group;
+        this.linkBtn.className = `panel__group panel__link is-${state.group.toLowerCase()}`;
+        this.linkBtn.setAttribute("aria-label", `Link group ${state.group}`);
+      }
+      const f = state.freshness;
+      const fKey = `${f.code}|${f.sourceProvider}|${f.updatedAtUtc}|${f.entitlementNote ?? ""}`;
+      if (fKey !== this.lastFreshness) {
+        this.lastFreshness = fKey;
+        updateFreshnessBadge(this.badge, f);
+        this.armFreshnessTimer();
+        this.refreshFreshnessPopover();
+      } else if (this.freshnessTimer === undefined) {
+        this.armFreshnessTimer();
+      }
     }
     const key = `${state.commandCode}|${state.invokedCode}|${state.figi ?? ""}|${state.symbol ?? ""}|${state.modifier ?? ""}|${state.group}`;
     if (key !== this.mountKey) {
@@ -126,21 +330,265 @@ export class PanelView {
     }
   }
 
-  /** One timer for the next age threshold; re-armed after each transition. */
-  private armFreshnessTimer(): void {
-    this.clearFreshnessTimer();
-    const meta = this.layout.getPanel(this.panelId)?.freshness;
-    const delay = meta === undefined ? undefined : msUntilNextThreshold(meta);
-    if (delay === undefined) {
+  private renderHeader(state: PanelState): void {
+    const o = state.displayOverride;
+    const titleText = this.isSystem ? `Launchpad: ${this.env.tabTitle()}` : (o?.title ?? state.title);
+    const suffix = o?.suffix ?? this.suffix ?? "";
+    const chip = o?.chip ?? state.invokedCode;
+    const key = `${titleText}|${suffix}|${chip}`;
+    if (key !== this.headerKey) {
+      this.headerKey = key;
+      this.chip.textContent = chip;
+      this.titleText.textContent = titleText;
+      this.suffixEl.textContent = suffix === "" ? "" : ` ${suffix}`;
+      this.suffixEl.hidden = suffix === "";
+      this.element.setAttribute("aria-label", this.isSystem ? titleText : `${chip} ${titleText}`);
+    }
+    if (this.isSystem) {
+      this.clockEl.textContent = `${fmtDate(new Date(this.env.wallClock()).toISOString(), "time")} `;
+    } else {
+      this.clockEl.hidden = true;
+    }
+    if (this.selector !== undefined) {
+      this.selector.update({
+        symbol: state.symbol,
+        assetClass: state.assetClass,
+        override: o?.sec,
+        phaseLabel: MARKET_PHASE_LABEL[this.phase(state)],
+      });
+    }
+  }
+
+  private phase(state: PanelState): ReturnType<typeof marketPhase> {
+    const hours = state.exchange === undefined ? undefined : sessionStateAt(state.exchange, this.env.wallClock());
+    return marketPhase(
+      {
+        ...(state.symbol !== undefined ? { symbol: state.symbol } : {}),
+        ...(state.assetClass !== undefined ? { assetClass: state.assetClass } : {}),
+        ...(state.exchange !== undefined ? { exchange: state.exchange } : {}),
+      },
+      hours,
+    );
+  }
+
+  /** A maximized panel fills the canvas host; restoring rewrites its px rect on the next update. */
+  setMaximized(on: boolean): void {
+    if (on === this.maximized) return;
+    this.maximized = on;
+    this.element.classList.toggle("panel--maximized", on);
+    this.maxBtn.replaceChildren(icon(on ? "restore" : "maximize", 10));
+    this.maxBtn.setAttribute("aria-label", on ? "Restore" : "Maximize");
+    this.rectKey = "";
+    if (on) {
+      const s = this.element.style;
+      s.setProperty("left", "0px");
+      s.setProperty("top", "0px");
+      s.setProperty("width", "100%");
+      s.setProperty("height", "100%");
+    }
+  }
+
+  /** One-second tick: market phase, WS clock and an open freshness popover. */
+  tick(): void {
+    const state = this.env.layout.getPanel(this.panelId);
+    if (state === undefined) return;
+    this.renderHeader(state);
+    this.ws?.refresh();
+    this.refreshFreshnessPopover();
+  }
+
+  // --- security selector ----------------------------------------------------
+  private retarget(text: string): string | undefined {
+    const state = this.env.layout.getPanel(this.panelId);
+    if (state === undefined) return "Panel closed";
+    const mock = this.env.registry.usingMockDataHub;
+    const plan = planCommand(`${text} ${state.invokedCode}`, mock ? mockIdentityResolver : unresolvedIdentity);
+    if (!plan.ok) return plan.error;
+    if (plan.parsed.kind !== "security" || plan.spec.symbol === undefined) return "Type a security";
+    const sp = plan.spec;
+    const symbol = sp.symbol as string;
+    this.env.layout.retargetSecurity(this.panelId, {
+      symbol,
+      ...(sp.figi !== undefined ? { figi: sp.figi, figiOrigin: "mock" as const } : {}),
+      ...(sp.exchange !== undefined ? { exchange: sp.exchange } : {}),
+      ...(sp.assetClass !== undefined ? { assetClass: sp.assetClass } : {}),
+    });
+    if (!mock) {
+      const parsed = plan.parsed;
+      this.env.resolveIdentity(this.panelId, symbol, {
+        symbol: parsed.symbol,
+        ...(parsed.exchange !== undefined ? { exchange: parsed.exchange } : {}),
+        ...(parsed.assetClass !== undefined ? { assetClass: parsed.assetClass } : {}),
+      });
+    }
+    return undefined;
+  }
+
+  // --- options ------------------------------------------------------------
+  openOptions(focusId?: string): { close(): void; readonly el: HTMLElement } {
+    this.optBtn.classList.add("is-open");
+    const state = this.env.layout.getPanel(this.panelId);
+    const handle = openPanelOptionsMenu(this.header, {
+      exportFormats: this.exportHandler === undefined ? [] : this.exportFormats,
+      hasSettings: this.settingsRenderer !== undefined,
+      group: state?.group ?? "None",
+      linkable: !this.isSystem,
+      onExport: (f) => this.runExport(f),
+      onSettings: () => this.openSettings(),
+      onLinkGroup: () => {
+        const cur = this.env.layout.getPanel(this.panelId);
+        if (cur !== undefined) openLinkGroupMenu(this.linkBtn, cur.group, (g) => this.env.layout.setGroup(this.panelId, g));
+      },
+      onHelp: () => this.env.openHelp(this.panelId),
+      ...(focusId !== undefined ? { focusId } : {}),
+    });
+    const frame = handle.el;
+    const obs = new MutationObserver(() => {
+      if (!frame.isConnected) {
+        this.optBtn.classList.remove("is-open");
+        obs.disconnect();
+      }
+    });
+    if (frame.parentElement !== null) obs.observe(frame.parentElement, { childList: true });
+    return handle;
+  }
+
+  /** Ctrl+E and the Options menu. */
+  runExport(format: ExportFormat): boolean {
+    const handler = this.exportHandler;
+    if (handler === undefined || !this.exportFormats.includes(format)) return false;
+    const code = this.mountedCode;
+    handler(format).then(downloadResult, () => log.warn("panel export failed", { code }));
+    return true;
+  }
+
+  private openSettings(): void {
+    const render = this.settingsRenderer;
+    if (render === undefined) return;
+    const box = document.createElement("div");
+    box.className = "panel__settings";
+    let dispose: (() => void) | undefined;
+    try {
+      dispose = render(box);
+    } catch {
+      log.error("panel settings threw", { code: this.mountedCode });
       return;
     }
-    this.freshnessTimer = setTimeout(() => {
-      this.freshnessTimer = undefined;
-      const cur = this.layout.getPanel(this.panelId);
-      if (cur !== undefined) {
-        this.layout.setFreshness(this.panelId, cur.freshness); // re-normalizes against the clock
-      }
-    }, Math.min(delay, 2_000_000_000));
+    openPopover(this.optBtn, box, { width: 280, align: "end", onClose: () => dispose?.() });
+  }
+
+  // --- freshness popover (A1, P-27) ------------------------------------------
+  private toggleFreshnessPopover(): void {
+    if (this.freshPop !== undefined) {
+      this.freshPop.close();
+      return;
+    }
+    this.freshBody = document.createElement("div");
+    this.freshBody.className = "fresh-pop";
+    this.freshBody.setAttribute("role", "dialog");
+    this.freshBody.setAttribute("aria-label", "Data freshness");
+    this.fillFreshness();
+    this.badge.setAttribute("aria-expanded", "true");
+    this.freshPop = openPopover(this.badge, this.freshBody, {
+      width: 240,
+      autoFocus: false,
+      onClose: () => {
+        this.freshPop = undefined;
+        this.freshBody = undefined;
+        this.badge.setAttribute("aria-expanded", "false");
+        if (this.badge.isConnected) this.badge.focus();
+      },
+    });
+  }
+
+  private refreshFreshnessPopover(): void {
+    if (this.freshPop !== undefined) this.fillFreshness();
+  }
+
+  private fillFreshness(): void {
+    const box = this.freshBody;
+    const state = this.env.layout.getPanel(this.panelId);
+    if (box === undefined || state === undefined) return;
+    for (const p of this.parts) p.destroy();
+    this.parts = [];
+    const f = state.freshness;
+    const now = this.env.wallClock();
+    const head = document.createElement("div");
+    head.className = "fresh-pop__head";
+    const dot = document.createElement("span");
+    dot.className = "freshness-badge__dot";
+    dot.dataset["code"] = f.code;
+    head.dataset["code"] = f.code;
+    head.append(dot, document.createTextNode(isPending(f) ? "Waiting for data" : FRESHNESS_DESCRIPTION[f.code]));
+    const dash = "—";
+    const rows: KeyValueRow[] = [
+      { key: "Source", value: f.sourceProvider === "pending" ? dash : f.sourceProvider },
+      { key: "Updated", value: isPlausibleTimestamp(f.updatedAtUtc, now) ? fmtDate(f.updatedAtUtc, "datetime") : dash },
+      { key: "Age", value: formatAge(f.updatedAtUtc, now) },
+    ];
+    if (state.symbol !== undefined) {
+      const ph = this.phase(state);
+      const hours = state.exchange === undefined ? undefined : sessionStateAt(state.exchange, now);
+      const note = hours?.basis === "schedule" && ph !== "live" && ph !== "unknown" ? " · regular hours, holidays not checked" : "";
+      rows.push({ key: "Market", value: `${MARKET_PHASE_LABEL[ph]}${note}` });
+    }
+    if (f.entitlementNote !== undefined) rows.push({ key: "Entitlement", value: f.entitlementNote });
+    if (this.env.demo || this.demoBadge !== undefined) rows.push({ key: "Data", value: "Demo data" });
+    const kv = KeyValue({ groups: [{ rows }], dense: true });
+    this.parts.push(kv);
+    box.replaceChildren(head, kv.el);
+    if (this.refreshHandler !== undefined) {
+      const foot = document.createElement("div");
+      foot.className = "fresh-pop__foot";
+      const b = Button({ label: "Refresh now", variant: "primary", size: "sm", disabled: this.busy, onClick: () => this.refreshNow() });
+      this.parts.push(b);
+      foot.append(b.el);
+      box.append(foot);
+    }
+  }
+
+  private refreshNow(): void {
+    const handler = this.refreshHandler;
+    if (handler === undefined || this.busy) return;
+    this.freshPop?.close();
+    const gen = this.generation;
+    const code = this.mountedCode;
+    this.setBusy(true);
+    let p: Promise<void>;
+    try {
+      p = Promise.resolve(handler());
+    } catch (e) {
+      p = Promise.reject(e);
+    }
+    p.then(
+      () => undefined,
+      () => log.warn("panel refresh failed", { code }),
+    ).finally(() => {
+      if (gen === this.generation) this.setBusy(false);
+    });
+  }
+
+  private setBusy(busy: boolean): void {
+    this.busy = busy;
+    this.busyEl.hidden = !busy;
+    if (busy) this.body.dataset["busy"] = "true";
+    else delete this.body.dataset["busy"];
+  }
+
+  // --- freshness timer (D5) ------------------------------------------------
+  private armFreshnessTimer(): void {
+    this.clearFreshnessTimer();
+    const meta = this.env.layout.getPanel(this.panelId)?.freshness;
+    const delay = meta === undefined ? undefined : msUntilNextThreshold(meta);
+    if (delay === undefined) return;
+    this.freshnessTimer = setTimeout(
+      () => {
+        this.freshnessTimer = undefined;
+        const cur = this.env.layout.getPanel(this.panelId);
+        if (cur !== undefined) this.env.layout.setFreshness(this.panelId, cur.freshness);
+      },
+      Math.min(delay, 2_000_000_000),
+    );
   }
 
   private clearFreshnessTimer(): void {
@@ -150,24 +598,128 @@ export class PanelView {
     }
   }
 
+  // --- function tabs -------------------------------------------------------
+  private renderFunctionTabs(tabs: readonly FunctionTab[], activeId: string, onSelect: (id: string) => void): void {
+    this.ftabs.hidden = false;
+    this.ftabs.replaceChildren(
+      ...tabs.map((t) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = `panel__ftab${t.id === activeId ? " is-active" : ""}`;
+        b.dataset["id"] = t.id;
+        b.textContent = t.label;
+        b.setAttribute("role", "tab");
+        b.setAttribute("aria-selected", String(t.id === activeId));
+        b.disabled = t.disabled === true;
+        b.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          this.activateFunctionTab(t.id);
+          onSelect(t.id);
+        });
+        return b;
+      }),
+    );
+  }
+
+  private activateFunctionTab(id: string): void {
+    for (const b of this.ftabs.querySelectorAll<HTMLElement>(".panel__ftab")) {
+      const on = b.dataset["id"] === id;
+      b.classList.toggle("is-active", on);
+      b.setAttribute("aria-selected", String(on));
+    }
+    this.env.layout.setFunctionTab(this.panelId, id);
+  }
+
+  // --- mount lifecycle ------------------------------------------------------
+  private resetHostState(): void {
+    this.unregisterHost?.();
+    this.unregisterHost = undefined;
+    this.exportHandler = undefined;
+    this.exportFormats = [];
+    this.settingsRenderer = undefined;
+    this.refreshHandler = undefined;
+    this.helpInfo = undefined;
+    this.suffix = undefined;
+    this.headerKey = "";
+    this.ftabs.hidden = true;
+    this.ftabs.replaceChildren();
+    this.demoBadge?.destroy();
+    this.demoBadge = undefined;
+    this.setBusy(false);
+  }
+
   /**
-   * D5 provenance: invalidates the outgoing mount BEFORE its `unmount()` runs, so a
-   * callback fired synchronously from inside `unmount()` (or any time later) can never
-   * stamp the old identity's freshness or symbol onto the new mount.
+   * D5 provenance: invalidates the outgoing mount BEFORE its `unmount()` runs, so a callback fired
+   * from inside `unmount()` (or later) can never stamp the old identity onto the new mount.
    */
   private unmountCurrent(): void {
     this.generation += 1;
+    this.resetHostState();
+    this.ws?.destroy();
+    this.ws = undefined;
     const old = this.mounted;
     this.mounted = undefined;
-    if (old === undefined) {
-      return;
-    }
+    if (old === undefined) return;
     try {
       old.unmount();
     } catch {
       // A faulty widget must not abort the remount; the error text is never logged (S5).
-      log.warn("widget unmount threw; remount continues", { panel: this.panelId, commandCode: this.mountedCommandCode });
+      log.error("widget unmount threw", { panel: this.panelId, code: this.mountedCode });
     }
+  }
+
+  private makeHost(state: PanelState, live: () => boolean): PanelHost {
+    return {
+      panelId: state.id,
+      initialFunctionTab: state.functionTab,
+      setFunctionTabs: (tabs, activeId, onSelect) => {
+        if (live()) this.renderFunctionTabs(tabs, activeId, onSelect);
+      },
+      setActiveFunctionTab: (id) => {
+        if (live()) this.activateFunctionTab(id);
+      },
+      clearFunctionTabs: () => {
+        if (!live()) return;
+        this.ftabs.hidden = true;
+        this.ftabs.replaceChildren();
+      },
+      setExportHandler: (handler, formats) => {
+        if (!live()) return;
+        this.exportHandler = handler;
+        this.exportFormats = handler === undefined ? [] : [...(formats ?? ["csv"])];
+      },
+      setSettingsRenderer: (render) => {
+        if (live()) this.settingsRenderer = render;
+      },
+      setHelp: (help) => {
+        if (live()) this.helpInfo = help;
+      },
+      setTitleSuffix: (text) => {
+        if (!live()) return;
+        this.suffix = text;
+        this.headerKey = "";
+        const cur = this.env.layout.getPanel(this.panelId);
+        if (cur !== undefined) this.renderHeader(cur);
+      },
+      setDemoData: (on) => {
+        if (!live()) return;
+        if (on && this.demoBadge === undefined) {
+          this.demoBadge = DemoBadge();
+          this.body.append(this.demoBadge.el);
+        } else if (!on) {
+          this.demoBadge?.destroy();
+          this.demoBadge = undefined;
+        }
+      },
+      setBusy: (b) => {
+        if (live()) this.setBusy(b);
+      },
+      setRefreshHandler: (handler) => {
+        if (!live()) return;
+        this.refreshHandler = handler;
+        this.refreshFreshnessPopover();
+      },
+    };
   }
 
   private remount(state: PanelState): void {
@@ -176,41 +728,88 @@ export class PanelView {
     this.generation += 1; // the new mount's own generation
     const gen = this.generation;
     const live = (): boolean => gen === this.generation;
+    this.mountedCode = state.commandCode;
+    if (this.isSystem) {
+      this.ws = this.env.buildWsBody();
+      this.body.append(this.ws.el);
+      return;
+    }
+    this.unregisterHost = registerPanelHost(this.body, this.makeHost(state, live));
     const ctx: WidgetMountContext = {
       panelId: state.id,
       commandCode: state.commandCode,
       invokedCode: state.invokedCode,
       tickerGroup: state.group,
-      dataHub: this.registry.dataHub,
+      dataHub: this.env.registry.dataHub,
       onFreshnessChange: (meta: FreshnessMeta) => {
-        if (live()) this.layout.setFreshness(state.id, meta);
+        if (live()) this.env.layout.setFreshness(state.id, meta);
       },
       onNavigateSymbol: (figi, symbolDisplay) => {
-        if (live()) this.layout.setSymbol(state.id, figi, symbolDisplay);
+        if (live()) this.env.layout.setSymbol(state.id, figi, symbolDisplay);
       },
     };
     if (state.figi !== undefined) ctx.canonicalFigi = state.figi;
     if (state.symbol !== undefined) ctx.symbolDisplay = state.symbol;
     if (state.modifier !== undefined) ctx.modifier = state.modifier;
-    const widget = this.registry.findWidget(state.invokedCode, state.commandCode);
-    this.mountedCommandCode = state.commandCode;
-    this.mounted = widget !== undefined ? widget.mount(this.body, ctx) : mountPlaceholder(this.body, state, ctx, this.registry.usingMockDataHub);
+    const widget = this.env.registry.findWidget(state.invokedCode, state.commandCode);
+    if (widget === undefined) {
+      this.mounted = this.env.demo
+        ? mountDemoPlaceholder(this.body, state, ctx, this.makeHost(state, live))
+        : mountPlaceholder(this.body, state, ctx, this.env.registry.usingMockDataHub);
+      return;
+    }
+    try {
+      this.mounted = widget.mount(this.body, ctx);
+    } catch {
+      log.error("widget mount threw", { panel: this.panelId, code: state.commandCode });
+      this.showMountFailure(state);
+    }
+  }
+
+  private showMountFailure(state: PanelState): void {
+    this.env.layout.setFreshness(this.panelId, pendingFreshness());
+    const empty = EmptyState({
+      lead: MOUNT_FAILED_LEAD,
+      rest: "Close the panel or try again.",
+      actions: [
+        {
+          label: "Retry",
+          onClick: () => {
+            this.mountKey = "";
+            const cur = this.env.layout.getPanel(this.panelId);
+            if (cur !== undefined) this.update(cur);
+          },
+        },
+      ],
+    });
+    empty.el.classList.add("panel__failed");
+    this.body.replaceChildren(empty.el);
+    void state;
   }
 
   setVisible(visible: boolean): void {
-    this.mounted?.setVisible(visible);
+    if (visible === this.visible) return;
+    this.visible = visible;
+    this.element.hidden = !visible;
+    if (!visible) this.freshPop?.close();
+    try {
+      this.mounted?.setVisible(visible);
+    } catch {
+      log.error("widget setVisible threw", { panel: this.panelId, code: this.mountedCode });
+    }
   }
 
   dispose(): void {
     this.clearFreshnessTimer();
+    this.freshPop?.close();
+    for (const p of this.parts) p.destroy();
+    this.selector?.destroy();
     this.unmountCurrent(); // callbacks during or after unmount() become no-ops
     this.element.remove();
   }
 }
 
-function mountPlaceholder(container: HTMLElement, state: PanelState, ctx: WidgetMountContext, simulate: boolean): Mounted {
-  const dl = document.createElement("dl");
-  dl.className = "placeholder mono";
+function placeholderRows(state: PanelState): KeyValueRow[] {
   const rows: [string, string][] = [
     ["Command", state.commandCode],
     ["Invoked", state.invokedCode],
@@ -222,47 +821,86 @@ function mountPlaceholder(container: HTMLElement, state: PanelState, ctx: Widget
     ["Modifier", state.modifier ?? "-"],
     ["Group", state.group],
   ];
-  for (const [k, v] of rows) {
-    const dt = document.createElement("dt");
-    dt.textContent = k;
-    const dd = document.createElement("dd");
-    dd.textContent = v;
-    dl.append(dt, dd);
-  }
-  const note = document.createElement("p");
-  note.className = "placeholder__note";
-  note.textContent = "Placeholder: widget not registered (Wave 4).";
-  container.append(dl, note);
+  return rows.map(([key, value]) => ({ key, value }));
+}
 
+/** Subscribes the placeholder's freshness topic (S4/D2: a live DataHub only for a resolved FIGI). */
+function subscribePlaceholder(state: PanelState, ctx: WidgetMountContext, simulate: boolean): () => void {
   let unsub: (() => Promise<void>) | undefined;
   let disposed = false;
-  // S4/D2: only a resolved canonical identity (FIGI) may subscribe through a live DataHub.
-  // Identity-less panels (MOST, NASK, ...) subscribe only on the mock path, where the
-  // simulated topic exists purely to exercise freshness; otherwise they stay pending/STALE.
   const topic =
-    state.figi !== undefined
-      ? `market:quote:${state.figi}`
-      : simulate
-        ? `macro:pit:${state.commandCode.replace(/[^A-Za-z0-9_]/g, "_")}`
-        : undefined;
+    state.figi !== undefined ? `market:quote:${state.figi}` : simulate ? `macro:pit:${state.commandCode.replace(/[^A-Za-z0-9_]/g, "_")}` : undefined;
   if (topic !== undefined) {
     void ctx.dataHub
       .subscribeTopic(topic, (_buf, meta) => ctx.onFreshnessChange(meta))
       .then((u) => {
-        if (disposed) {
-          void u();
-        } else {
-          unsub = u;
-        }
+        if (disposed) void u();
+        else unsub = u;
       })
       .catch(() => undefined);
   }
+  return () => {
+    disposed = true;
+    if (unsub !== undefined) void unsub();
+  };
+}
+
+function mountPlaceholder(container: HTMLElement, state: PanelState, ctx: WidgetMountContext, simulate: boolean): Mounted {
+  const wrap = document.createElement("div");
+  wrap.className = "panel__placeholder";
+  const kv = KeyValue({ groups: [{ rows: placeholderRows(state) }], dense: true, className: "placeholder" });
+  const st = Statement({ lead: `${state.invokedCode} is not available yet.`, rest: "Its widget arrives with a later Spec.", size: "sm" });
+  st.el.classList.add("placeholder__note");
+  wrap.append(st.el, kv.el);
+  container.append(wrap);
+  const stop = subscribePlaceholder(state, ctx, simulate);
   return {
     unmount() {
-      disposed = true;
-      if (unsub !== undefined) {
-        void unsub();
-      }
+      stop();
+      kv.destroy();
+      st.destroy();
+    },
+    setVisible(visible) {
+      container.hidden = !visible;
+    },
+  };
+}
+
+/** Demo-only body for unregistered functions (§4.14): code chip, title, Demo data. */
+function mountDemoPlaceholder(container: HTMLElement, state: PanelState, ctx: WidgetMountContext, host: PanelHost): Mounted {
+  const wrap = document.createElement("div");
+  wrap.className = "panel__placeholder panel__placeholder--demo";
+  const chip = document.createElement("span");
+  chip.className = "ui-chip ui-chip--code";
+  chip.textContent = state.displayOverride?.chip ?? state.invokedCode;
+  const title = document.createElement("span");
+  title.className = "panel__placeholder-title";
+  title.textContent = state.displayOverride?.title ?? state.title;
+  const row = document.createElement("div");
+  row.className = "panel__placeholder-head";
+  row.append(chip, title);
+  wrap.append(row);
+  container.append(wrap);
+  host.setDemoData(true);
+  host.setExportHandler(
+    (format) =>
+      Promise.resolve({
+        filename: `${state.invokedCode.toLowerCase()}-demo.${format}`,
+        mime: format === "csv" ? "text/csv" : "image/png",
+        data: format === "csv" ? "field,value\ncode," + state.invokedCode + "\n" : new Blob([], { type: "image/png" }),
+      }),
+    ["csv", "png"],
+  );
+  host.setSettingsRenderer((box) => {
+    const st = Statement({ lead: "Demo settings.", rest: "Functions register their own settings.", size: "sm" });
+    box.append(st.el);
+    return () => st.destroy();
+  });
+  // Demo freshness is set by the demo workspace (layout.setFreshness); nothing subscribes here.
+  void ctx;
+  return {
+    unmount() {
+      /* nothing to release */
     },
     setVisible(visible) {
       container.hidden = !visible;
