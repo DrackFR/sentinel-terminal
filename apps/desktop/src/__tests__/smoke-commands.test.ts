@@ -75,7 +75,7 @@ function inspect(s: Shell, root: HTMLElement, c: CommandSpec, invoked: string): 
   const errors = recentLogs().filter((r) => r.level === "error");
   if (errors.length > 0) problems.push(`errors: ${errors.map((r) => r.message).join("; ")}`);
   for (const w of recentLogs().filter((r) => r.level === "warn")) {
-    process.stdout.write(`warn ${c.code}: ${w.message}\n`);
+    console.log(`warn ${c.code}: ${w.message}`);
   }
   return problems;
 }
@@ -117,9 +117,9 @@ describe("smoke gate: every catalog command opens (A1, P-29)", () => {
       else failures.push(`line "${line}": ${p.join(", ")}`);
     }
     const ms = performance.now() - t0;
-    process.stdout.write(`smoke: ${openedPicker.size}/${COMMANDS.length} commands opened (picker path)\n`);
-    process.stdout.write(`smoke: ${openedLine.size}/${COMMANDS.length} commands opened (line path)\n`);
-    process.stdout.write(`smoke: ${Math.min(openedPicker.size, openedLine.size)}/${COMMANDS.length} commands opened in ${Math.round(ms)} ms\n`);
+    console.log(`smoke: ${openedPicker.size}/${COMMANDS.length} commands opened (picker path)`);
+    console.log(`smoke: ${openedLine.size}/${COMMANDS.length} commands opened (line path)`);
+    console.log(`smoke: ${Math.min(openedPicker.size, openedLine.size)}/${COMMANDS.length} commands opened in ${Math.round(ms)} ms`);
     expect(failures).toEqual([]);
     expect(openedPicker.size).toBe(COMMANDS.length);
     expect(openedLine.size).toBe(COMMANDS.length);

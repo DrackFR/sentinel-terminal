@@ -1,0 +1,266 @@
+// @vitest-environment jsdom
+// SPEC-0020 §4.9 workspace persistence (v1): round trip, fallbacks, caps, quota, demo isolation,
+// S4/D2 mock-FIGI drop, and the A1 rect repair (PersonalBB P-25 (semantics)).
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { buildRegistry } from "../registry/bootstrap";
+import type { DataHubClient } from "../registry/contracts";
+import {
+  CAPS,
+  type PersistedWorkspaceV1,
+  WORKSPACE_STORAGE_KEY,
+  createLocalStoragePersistence,
+  createMemoryPersistence,
+  validateWorkspace,
+} from "../shell/persistence";
+import { Shell } from "../shell/Shell";
+import { WorkspaceModel } from "../shell/workspace";
+import { clearLogs, recentLogs } from "../telemetry/logger";
+
+class MapStorage implements Storage {
+  readonly m = new Map<string, string>();
+  quota = false;
+  calls = 0;
+  get length(): number {
+    return this.m.size;
+  }
+  clear(): void {
+    this.m.clear();
+  }
+  getItem(k: string): string | null {
+    this.calls += 1;
+    return this.m.get(k) ?? null;
+  }
+  key(i: number): string | null {
+    return [...this.m.keys()][i] ?? null;
+  }
+  removeItem(k: string): void {
+    this.m.delete(k);
+  }
+  setItem(k: string, v: string): void {
+    this.calls += 1;
+    if (this.quota) throw new DOMException("full", "QuotaExceededError");
+    this.m.set(k, v);
+  }
+}
+
+function sample(): PersistedWorkspaceV1 {
+  const ws = new WorkspaceModel({
+    persistence: createMemoryPersistence(),
+    autosave: false,
+    now: () => Date.parse("2026-12-07T15:45:01Z"),
+  });
+  const l = ws.activePage.layout;
+  const p = l.openPanel({
+    commandCode: "DES",
+    invokedCode: "DES",
+    title: "Security description",
+    symbol: "AAPL",
+    figi: "BBG000B9XRY4",
+    exchange: "US",
+    assetClass: "EQ",
+    freshness: {
+      code: "A",
+      sourceProvider: "mock",
+      updatedAtUtc: "2026-12-07T15:45:00Z",
+    },
+  })!;
+  l.markFigiOrigin(p.id, "verified");
+  l.setGroup(p.id, "C");
+  l.openPanel({
+    commandCode: "NASK",
+    invokedCode: "NASK",
+    title: "Ask",
+    modifier: "why",
+    freshness: {
+      code: "STALE",
+      sourceProvider: "mock",
+      updatedAtUtc: "1970-01-01T00:00:00.000Z",
+    },
+  });
+  ws.renameTab(ws.activeTab.id, "Desk");
+  ws.addPage();
+  ws.saveScreen("Morning");
+  ws.addRecent("AAPL DES");
+  ws.setPinned(["AAPL", "PETR4"]);
+  ws.setMarketClockZone("LN");
+  const out = ws.toPersisted();
+  ws.destroy();
+  return out;
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+  clearLogs();
+});
+
+describe("persistence v1", () => {
+  it("round trip is lossless and never contains freshness", () => {
+    const a = sample();
+    const store = new MapStorage();
+    const p = createLocalStoragePersistence(store);
+    expect(p.save(a)).toBe(true);
+    const text = store.m.get(WORKSPACE_STORAGE_KEY)!;
+    expect(text).not.toMatch(/freshness|updatedAtUtc|sourceProvider/);
+    const b = p.load()!;
+    expect(b).toEqual(a);
+    const ws = new WorkspaceModel({
+      persistence: createMemoryPersistence(b),
+      autosave: false,
+      now: () => Date.parse("2026-12-07T15:45:01Z"),
+    });
+    expect(ws.toPersisted()).toEqual(a);
+    ws.destroy();
+  });
+
+  it("corrupt JSON and version 2 fall back; the v2 payload is backed up", () => {
+    const store = new MapStorage();
+    const p = createLocalStoragePersistence(store);
+    store.m.set(WORKSPACE_STORAGE_KEY, "{not json");
+    expect(p.load()).toBeUndefined();
+    const v2 = JSON.stringify({ ...sample(), version: 2 });
+    store.m.set(WORKSPACE_STORAGE_KEY, v2);
+    expect(p.load()).toBeUndefined();
+    expect(store.m.get("sentinel.workspace.v2.bak")).toBe(v2);
+    const ws = new WorkspaceModel({ persistence: p, autosave: false });
+    expect(ws.tabs).toHaveLength(1);
+    ws.destroy();
+  });
+
+  it("caps and integer rects are re-enforced on load", () => {
+    const a = sample();
+    const tab = a.tabs[0]!;
+    const many = {
+      ...a,
+      tabs: Array.from({ length: 20 }, (_, i) => ({ ...tab, id: `t${i}` })),
+      activeTabId: "t0",
+    };
+    many.tabs[0]!.pages[0]!.panels[0]!.rect = {
+      x: 10.6,
+      y: 20.2,
+      w: 400.4,
+      h: 300.7,
+    };
+    const v = validateWorkspace(JSON.parse(JSON.stringify(many)))!;
+    expect(v.tabs.length).toBeLessThanOrEqual(CAPS.tabs);
+    // Rects are carried by the validator and made integer when the page is built (sanitizeRect).
+    const ws = new WorkspaceModel({
+      persistence: createMemoryPersistence(v),
+      autosave: false,
+    });
+    expect(ws.tabs).toHaveLength(CAPS.tabs);
+    const r = ws.tabs[0]!.pages[0]!.layout.panels[0]!.rect;
+    expect(r).toEqual({ x: 11, y: 20, w: 400, h: 301 });
+    ws.destroy();
+  });
+
+  it("a quota error returns false, keeps memory state and logs no payload", () => {
+    const store = new MapStorage();
+    store.quota = true;
+    const p = createLocalStoragePersistence(store);
+    clearLogs();
+    expect(p.save(sample())).toBe(false);
+    const logs = JSON.stringify(recentLogs());
+    expect(logs).toContain("workspace save failed");
+    expect(logs).not.toMatch(/AAPL|Desk|Morning|PETR4/);
+  });
+
+  it("demo mode never calls localStorage", () => {
+    const get = vi.spyOn(Storage.prototype, "getItem");
+    const set = vi.spyOn(Storage.prototype, "setItem");
+    document.body.replaceChildren();
+    const root = document.createElement("div");
+    document.body.append(root);
+    const s = new Shell(root, {
+      registry: buildRegistry({}, {}),
+      demo: { screen: "01", frozenWallClockUtc: "2026-12-07T15:45:01Z" },
+      clock: false,
+    });
+    s.executeInput("AAPL DES");
+    s.tabs.flush();
+    s.destroy();
+    expect(get).not.toHaveBeenCalled();
+    expect(set).not.toHaveBeenCalled();
+    get.mockRestore();
+    set.mockRestore();
+  });
+
+  it("under a live DataHub a persisted mock FIGI is dropped and makes zero market:quote subscriptions (S4/D2)", async () => {
+    const topics: string[] = [];
+    const live: DataHubClient = {
+      subscribeTopic: (topic: string) => {
+        topics.push(topic);
+        return Promise.resolve(() => Promise.resolve());
+      },
+      queryArrowBatch: () => Promise.resolve(new ArrayBuffer(0)),
+      executeControlCommand: <T>() => Promise.resolve(undefined as T),
+    } as unknown as DataHubClient;
+    const a = sample();
+    const panel = a.tabs[0]!.pages[0]!.panels[0]!;
+    panel.figiOrigin = "mock";
+    panel.figi = "BBGMOCK00001";
+    const registry = buildRegistry(
+      { "../ipc/index.ts": { createDataHubClient: () => live } },
+      {
+        w: {
+          WIDGET_REGISTRATIONS: [
+            {
+              codes: ["DES"],
+              title: "Description",
+              supportedAssetClasses: ["EQ"],
+              mount(
+                _c: HTMLElement,
+                ctx: { canonicalFigi?: string; dataHub: DataHubClient },
+              ) {
+                if (ctx.canonicalFigi !== undefined)
+                  void ctx.dataHub.subscribeTopic(
+                    `market:quote:${ctx.canonicalFigi}`,
+                    () => undefined,
+                  );
+                return { unmount() {}, setVisible() {} };
+              },
+            },
+          ],
+        },
+      },
+    );
+    document.body.replaceChildren();
+    const root = document.createElement("div");
+    document.body.append(root);
+    const s = new Shell(root, {
+      registry,
+      persistence: createMemoryPersistence(a),
+      clock: false,
+      autosave: false,
+    });
+    await Promise.resolve();
+    expect(s.layout.panels[0]?.figi).toBeUndefined();
+    expect(topics.filter((t) => t.startsWith("market:quote:"))).toEqual([]);
+    s.destroy();
+  });
+
+  it("corrupt rects are re-placed and logged with only a count (A1)", () => {
+    const a = sample();
+    const page = a.tabs[0]!.pages[0]!;
+    const good = { ...page.panels[0]!.rect };
+    page.panels[1]!.rect = { x: 1, y: 1, w: -1, h: -1 };
+    page.panels.push({
+      ...page.panels[1]!,
+      id: "bad2",
+      rect: { x: "0", y: 0, w: 10, h: 10 } as never,
+    });
+    clearLogs();
+    const ws = new WorkspaceModel({
+      persistence: createMemoryPersistence(JSON.parse(JSON.stringify(a))),
+      autosave: false,
+      canvas: () => ({ width: 1920, height: 1000 }),
+    });
+    const panels = ws.tabs[0]!.pages[0]!.layout.panels;
+    expect(panels[0]!.rect).toEqual(good);
+    for (const p of panels.slice(1)) expect(p.rect.w).toBeGreaterThan(0);
+    const rec = recentLogs().filter(
+      (r) => r.message === "workspace rects repaired",
+    );
+    expect(rec.map((r) => r.fields)).toEqual([{ count: 2 }]);
+    ws.destroy();
+  });
+});

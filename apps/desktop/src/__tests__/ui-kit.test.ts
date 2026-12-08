@@ -274,16 +274,16 @@ describe("format.ts (A1 P-27)", () => {
 describe("market phase (A1 P-27)", () => {
   const S = { symbol: "X", assetClass: "EQ", exchange: "US" };
   it("marketPhase", () => {
-    expect(marketPhase(S, { open: true })).toBe("open");
-    expect(marketPhase(S, { open: true, reason: "before" })).toBe("open");
-    expect(marketPhase(S, { open: false, reason: "before" })).toBe("pre");
-    expect(marketPhase(S, { open: false, reason: "after" })).toBe("after");
+    expect(marketPhase(S, { open: true, basis: "schedule" })).toBe("open");
+    expect(marketPhase(S, { open: true, reason: "before", basis: "schedule" })).toBe("open");
+    expect(marketPhase(S, { open: false, reason: "before", basis: "schedule" })).toBe("pre");
+    expect(marketPhase(S, { open: false, reason: "after", basis: "schedule" })).toBe("after");
     for (const reason of ["holiday", "weekend", "break", null, undefined] as const) {
       expect(marketPhase(S, { open: false, ...(reason !== undefined ? { reason } : {}) } as never)).toBe("closed");
     }
     expect(marketPhase(S, undefined)).toBe("unknown");
     expect(marketPhase(S, null)).toBe("unknown");
-    expect(marketPhase({ assetClass: "EQ" }, { open: true })).toBe("unknown");
+    expect(marketPhase({ assetClass: "EQ" }, { open: true, basis: "schedule" })).toBe("unknown");
     expect(marketPhase({ symbol: "BTC", assetClass: "CC" }, undefined)).toBe("live");
     expect(marketPhase({ symbol: "BTC", assetClass: "PERP" }, undefined)).toBe("live");
   });
