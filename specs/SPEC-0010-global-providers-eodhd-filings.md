@@ -1,7 +1,7 @@
 # SPEC-0010: Global Market & Official Filings Providers (EODHD, Tiingo, SEC EDGAR & CVM Dados Abertos)
 
 - **Spec ID:** `SPEC-0010`
-- **Status:** `Approved (A1)`
+- **Status:** `Approved (A2)`
 - **Execution Wave:** `Wave 4 (Parallel — 3 Agents)`
 - **Model Routing (Implementer):** `Claude Sonnet`
 - **Model Routing (Reviewer):** `Codex`
@@ -21,6 +21,50 @@
 >    - **Helper placement.** The helpers stay inside `src/global/**`; `official/common.rs` is SPEC-0028's. SPEC-0028 M2 will consolidate them into one shared `date_known_at(date, tz)` and fix the same midnight-UTC convention in `official/fred_alfred` (ALFRED `realtime_start`).
 > 3. **§6 addition.** `cargo test -p sentinel-providers --test eodhd_contract --test tiingo_contract --test sec_edgar_contract --test cvm_dados_abertos_contract` must pass, and the tests above must contain the time-of-day vectors of item 2.
 > 4. **Routing note.** This Spec was implemented by Antigravity Gemini 4 Neon and reviewed by Claude Opus 5.5. The Sonnet/Codex routing in the header is historical.
+
+> **Amendment A2 (2026-12-08, Architect — risk R7, SEC EDGAR `known_at` after hours):**
+> 1. **Evidence.** EDGAR does not make every accepted filing public at acceptance. Primary SEC sources:
+>    - SEC, "Determine the Status of My Filing" (<https://www.sec.gov/page/edgar-how-do-i-determine-status-my-filing>): "Most live submissions that begin transmission after 5:30 p.m. ET" … "will receive a filing date of 6:00 a.m. ET the next business day" and "will not be disseminated by EDGAR until the next business day." The same page lists the exceptions. Forms 3, 4, 5 and 144, POS 462B and the `*MEF` forms sent after 5:30 p.m. and before 10:00 p.m. ET keep that day's filing date and are "disseminated by EDGAR until 10:00 p.m. ET on that date." It also states that EDGAR's hours of operation are 6:00 a.m. to 10:00 p.m. ET, Monday through Friday, except federal holidays.
+>    - 17 CFR 232.13(a)(2)–(a)(4) (Reg S-T Rule 13; <https://www.ecfr.gov/current/title-17/chapter-II/part-232/subject-group-ECFRb47776402eba41a/section-232.13>, mirrored at <https://www.law.cornell.edu/cfr/text/17/232.13>). A filing whose transmission begins after 5:30 p.m. ET is "deemed filed as of the next business day." The same-business-day exceptions are: by 10 p.m., Rule 462(b) filings; and Forms 3, 4, 5 and 144, Schedule 14N, and Schedules 13D and 13G.
+>    - SEC, "Accessing EDGAR Data" (<https://www.sec.gov/os/accessing-edgar-data>): submissions that begin after 5:30 p.m. ET (10:00 p.m. for Forms 3, 4 and 5) "will be disseminated the next business day, showing up in the following business day's index."
+>    - SEC, "Update for Fee-Related EDGAR Filings Submitted after 5:30 p.m. ET", effective 2025-04-14 (<https://www.sec.gov/newsroom/whats-new/fee-related-edgar-filings-update>). These filings are now *accepted* the same evening, but they "continue to receive a filing date that corresponds to the next business day."
+>
+>    Consequence: for a deferred filing, `acceptanceDateTime` is the evening acceptance, but the filing is not public until the next business day. Neither existing stamp was safe. Submissions used `max(midnight_utc(filingDate), accepted_at)`, which is 19:00 or 20:00 ET the evening before `filingDate`. The CompanyFacts join used the raw acceptance. Both are before dissemination, so both were D3 look-ahead. R7's statement "no look-ahead" was wrong.
+> 2. **Rule (binding for Submissions, Form 8-K exhibits and the CompanyFacts join).** For one accession:
+>    - **Dissemination floor.** `edgar_floor(filingDate)` is `06:00:00` wall-clock on `filingDate` in `America/New_York`, converted with `jiff` and `.later()`, as for every D3 wall-clock conversion. 06:00 is never in a New York DST gap or fold. This is the SEC's stated filing time for deferred filings and the opening of EDGAR's business day.
+>    - **Valid acceptance.** A valid `acceptanceDateTime` is strict-parsed and passes the 7-day lead plausibility check; both rules are unchanged from PR #21. For a valid acceptance, `known_at = max(accepted_at, edgar_floor(filingDate))`.
+>      - When EDGAR disseminated at acceptance, the acceptance wins. That covers intraday filings, the 10 p.m. exception forms, and acceptances after `filingDate`.
+>      - When EDGAR moved the filing to a later business day, the floor wins.
+>      - The rule keys on the `filingDate` that EDGAR assigned, so Sentinel needs no form-type list and no holiday calendar. The 10 p.m. exceptions, weekends, federal holidays and the 2025 fee-related change are all handled by EDGAR's own date.
+>    - **Absent, unparseable or implausible acceptance.** `known_at` is the start of `filingDate + 1 day` in `America/New_York`, unchanged from A1. Unparseable and implausible values keep the `tracing::warn!` (provider and accession only) and `malformed_acceptance_count`. An empty value is not counted.
+>    - **CompanyFacts join.** The join uses the Submissions `known_at` above, never the raw `accepted_at`. `acceptance_map()` therefore maps `accession_number -> known_at` for every parsed row, before the `as_of` filter. Duplicate accessions still keep the later value. A fact whose `accn` is absent from Submissions keeps the A1 fallback: the start of `filed + 1 day` in `America/New_York`.
+>      - Result: Submissions, 8-K exhibits and CompanyFacts carry the identical `known_at` for one accession at every `as_of`. A1 item 2's "agree" wording now holds exactly.
+>    - **Removed.** `max(midnight_utc(filingDate), accepted_at)` and every other midnight-UTC form are removed (D3). `SecFilingRecord.accepted_at` keeps the raw acceptance instant as an audit field. It is never used as a `known_at`.
+>    - **Residual (accepted).** The SEC gives the deferred filing time as 6:00 a.m. ET but publishes no dissemination SLA. If evidence shows that EDGAR releases the overnight queue materially after 06:00 ET, the floor moves later through a new amendment. It never moves earlier.
+> 3. **Required vectors.** Each vector goes in `tests/sec_edgar_contract.rs` or the `submissions.rs` / `companyfacts.rs` unit tests. The raw `acceptanceDateTime` values are EDGAR's ET wall clock with the `.000Z` suffix. December 2026 is EST (UTC−5) and July 2026 is EDT (UTC−4). Every vector also asserts that the joined CompanyFacts `known_at` for the same `accn` equals the Submissions `known_at`. The "PR #21" column is the old value, kept for the record.
+>
+>    | # | Case | `filingDate` | `acceptanceDateTime` | `known_at` (A2) | PR #21 Submissions / join |
+>    |---|---|---|---|---|---|
+>    | V1 | Intraday | `2026-12-08` (Tue) | `2026-12-08T16:05:30.000Z` | `2026-12-08T21:05:30Z` | same / same |
+>    | V2 | After hours, deferred | `2026-12-09` (Wed) | `2026-12-08T17:45:12.000Z` | `2026-12-09T11:00:00Z` | `2026-12-09T00:00:00Z` / `2026-12-08T22:45:12Z` |
+>    | V3 | Weekend | `2026-12-14` (Mon) | `2026-12-11T18:02:00.000Z` (Fri) | `2026-12-14T11:00:00Z` | `2026-12-14T00:00:00Z` / `2026-12-11T23:02:00Z` |
+>    | V4 | Holiday + weekend (Fri 2026-07-03 is Independence Day observed) | `2026-07-06` (Mon) | `2026-07-02T18:10:00.000Z` (Thu) | `2026-07-06T10:00:00Z` | `2026-07-06T00:00:00Z` / `2026-07-02T22:10:00Z` |
+>    | V5 | 10 p.m. exception (Form 4) | `2026-12-08` | `2026-12-08T21:30:00.000Z` | `2026-12-09T02:30:00Z` | same / same |
+>    | V6 | Acceptance after `filingDate` (Rule 13(b), backlog) | `2026-12-07` | `2026-12-08T10:00:00.000Z` | `2026-12-08T15:00:00Z` | same / same |
+>    | V7 | Missing acceptance (fallback) | `2026-12-09` | `""` | `2026-12-10T05:00:00Z`, not counted | same / same |
+>    | V8 | Unparseable acceptance (fallback) | `2026-12-09` | `2026-12-09T25:00:00` | `2026-12-10T05:00:00Z`, warned and counted | same / same |
+>
+>    **Visibility boundary.** Use V2 at `as_of = 2026-12-09T10:59:59Z`: the filing is absent from Submissions `filings` and its joined CompanyFacts facts are dropped. At `as_of = 2026-12-09T11:00:00Z` both are visible.
+>
+>    **Unjoined fact.** For V7's `accn`, a CompanyFacts fact with `filed = 2026-12-09` and no Submissions map gives `2026-12-10T05:00:00Z`.
+>
+>    **Rewritten vectors.** Existing vectors that asserted the midnight-UTC floor are rewritten to this rule. None is deleted.
+> 4. **Who implements it.** One small SPEC-0010 follow-up PR on `fix/spec-0010-edgar-known-at`, inside this Spec's boundary as A1 item 1 extends it.
+>    - **Code.** `src/global/sec_edgar/{submissions,mod,companyfacts}.rs` (rule, `acceptance_map`, module docs) and `tests/sec_edgar_contract.rs`. `edgar_floor` lives in `src/global/sec_edgar/submissions.rs` and reuses `global::time::wall_clock_in_tz`.
+>    - **Fixtures.** Any new fixture rows go under `src/global/sec_edgar/fixtures/**`.
+>    - **Not touched.** No other path, and no new dependency.
+>    - **§6 checks.** Add `cargo test -p sentinel-providers --test sec_edgar_contract` and `cargo test -p sentinel-providers --lib global::sec_edgar`. Both must pass with V1–V8 and the boundary checks of item 3.
+> 5. **R7 restated (this Spec only; `docs/ledger.json` is left to the ledger owner).** "SEC EDGAR: after-hours filings deferred under Reg S-T Rule 13(a)(2) are not disseminated until `filingDate`. The PR #21 stamps, the `midnight_utc(filingDate)` floor in Submissions and the raw acceptance in the CompanyFacts join, were therefore hours to days early (D3 look-ahead). Decided in SPEC-0010 A2: `known_at = max(accepted_at, 06:00 America/New_York on filingDate)` for both, with the A1 fallbacks unchanged. Open until the SPEC-0010 follow-up PR lands with vectors V1–V8."
 
 ---
 
