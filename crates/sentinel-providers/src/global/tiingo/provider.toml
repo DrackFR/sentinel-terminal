@@ -1,0 +1,18 @@
+# License/ToS: Tiingo Personal/BYOK — commercial redistribution strictly prohibited
+# (`commercial_redistribution_allowed = false`); user supplies own BYOK API token.
+id = "tiingo"
+region = "US"
+asset_classes = ["EQ", "ETF", "CUR", "CC"]
+protocols = ["rest"]
+pit_vintages = false
+byok_required = true
+commercial_redistribution_allowed = false
+contract_tests = ["tests/tiingo_contract.rs"]
+
+# Tiingo Starter tier: 50 req/hour (1,000 req/day, 500 unique symbols/month).
+# Hourly/daily request caps and monthly unique-symbol budget are also enforced in code.
+[rate_limit]
+kind = "token_bucket"
+requests = 50
+per_seconds = 3600
+burst = 10
