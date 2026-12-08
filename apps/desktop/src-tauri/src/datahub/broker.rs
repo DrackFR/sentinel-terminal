@@ -31,7 +31,7 @@ use tokio::time::MissedTickBehavior;
 
 use super::clock::{rfc3339_utc, to_ns, SystemClock, WallClock};
 use super::frame::{encode_frame, FrameHeaderDto, FrameKindDto, FreshnessCodeDto};
-use super::ring_buffer::{CoalescingRing, Drained};
+use super::ring_buffer::{CoalescingRing, Drained, PushOutcome};
 use super::watchdog::{effective_badge, span, FreshnessView};
 use crate::arrow_ipc::encode_stream;
 use crate::ipc_error::IpcError;
@@ -294,6 +294,7 @@ struct Inner {
     clock: Arc<dyn WallClock>,
     policy_fn: fn(&DataHubTopic) -> TopicPolicy,
     hub: Mutex<Hub>,
+    flush: Mutex<()>,
     next_handle: AtomicU32,
     next_core: AtomicU64,
     ticks: AtomicU64,
@@ -354,6 +355,7 @@ impl DataHubBroker {
                 clock,
                 policy_fn,
                 hub: Mutex::new(Hub::default()),
+                flush: Mutex::new(()),
                 next_handle: AtomicU32::new(1),
                 next_core: AtomicU64::new(1),
                 ticks: AtomicU64::new(0),
@@ -527,25 +529,7 @@ impl DataHubBroker {
         if let Some(ring) = st.ring.as_mut() {
             let outcome = ring.push(envelope.payload);
             rejected = outcome.rejected;
-            if outcome.resync {
-                st.resync_required = true;
-            }
-            if outcome.dropped > 0 {
-                st.dropped_since_frame = st.dropped_since_frame.saturating_add(outcome.dropped);
-                let total = bump(
-                    &self.inner.counters.dropped_overflow,
-                    u64::from(outcome.dropped),
-                );
-                tracing::warn!(
-                    target: "sentinel::datahub",
-                    topic = %st.topic_str,
-                    dropped = outcome.dropped,
-                    resync = outcome.resync,
-                    rejected = outcome.rejected,
-                    total,
-                    "ring_overflow"
-                );
-            }
+            self.record_ring_outcome(st, outcome);
         }
         if queue_drops > 0 {
             let total = bump(&self.inner.counters.dropped_overflow, queue_drops);
@@ -567,6 +551,30 @@ impl DataHubBroker {
             )));
         }
         Ok(())
+    }
+
+    fn record_ring_outcome(&self, st: &mut TopicState, outcome: PushOutcome) {
+        if outcome.resync && !st.resync_required {
+            st.resync_required = true;
+            // A stale topic must announce that a snapshot is now required too.
+            st.last_emitted = None;
+        }
+        if outcome.dropped > 0 {
+            st.dropped_since_frame = st.dropped_since_frame.saturating_add(outcome.dropped);
+            let total = bump(
+                &self.inner.counters.dropped_overflow,
+                u64::from(outcome.dropped),
+            );
+            tracing::warn!(
+                target: "sentinel::datahub",
+                topic = %st.topic_str,
+                dropped = outcome.dropped,
+                resync = outcome.resync,
+                rejected = outcome.rejected,
+                total,
+                "ring_entries_dropped"
+            );
+        }
     }
 
     fn next_handle(&self, hub: &Hub) -> u32 {
@@ -611,8 +619,14 @@ impl DataHubBroker {
             let st = hub
                 .topic_mut(&parsed, self.inner.policy_fn)
                 .map_err(|_| IpcError::internal("datahub_topic_table_full"))?;
-            let badge = st.badge(now_ns);
-            (badge, st.header_base(badge))
+            let badge = if st.is_book {
+                FreshnessBadge::Stale
+            } else {
+                st.badge(now_ns)
+            };
+            let mut header = st.header_base(badge);
+            header.resync_required |= st.is_book;
+            (badge, header)
         };
         let frame = encode_frame(&header, freshness_body()).map_err(|_| {
             bump(&self.inner.counters.encode_failures, 1);
@@ -638,8 +652,16 @@ impl DataHubBroker {
         let st = hub
             .topic_mut(&parsed, self.inner.policy_fn)
             .map_err(|_| IpcError::internal("datahub_topic_table_full"))?;
-        if st.ring.is_none() {
-            st.ring = Some(CoalescingRing::new(&st.policy, st.is_book));
+        let ring = st
+            .ring
+            .get_or_insert_with(|| CoalescingRing::new(&st.policy, st.is_book));
+        if st.is_book && !ring.has_snapshot() {
+            // A queued snapshot can reach the newcomer. A snapshot already drained by a
+            // flush cannot, so refresh the shared book and let the producer supply a base.
+            let outcome = ring.require_snapshot();
+            self.record_ring_outcome(st, outcome);
+        }
+        if st.frame_subs.is_empty() {
             st.last_emitted = Some(badge);
         }
         if st.badge(now_ns) != badge || st.resync_required != header.resync_required {
@@ -687,6 +709,10 @@ impl DataHubBroker {
     /// in the order `book_snapshot`, `book_delta`, `trade`, `quote`, `perp_stats`,
     /// `status`), runs the freshness watchdog, and fans the frames out.
     pub fn flush_tick(&self) -> FlushReport {
+        // Serialize drains through delivery so a later flush cannot overtake a snapshot.
+        let Ok(_flush) = self.inner.flush.try_lock() else {
+            return FlushReport::default();
+        };
         let now_ns = self.now_ns();
         let cadence = self.cadence_ms();
         // Windows are aligned on the global tick counter, so every topic with the same

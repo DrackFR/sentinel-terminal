@@ -154,7 +154,7 @@ impl CoalescingRing {
             perp_stats: None,
             status: None,
             bytes: 0,
-            awaiting_snapshot: false,
+            awaiting_snapshot: is_book,
         }
     }
 
@@ -191,6 +191,14 @@ impl CoalescingRing {
     #[must_use]
     pub const fn awaiting_snapshot(&self) -> bool {
         self.awaiting_snapshot
+    }
+
+    pub(super) const fn has_snapshot(&self) -> bool {
+        self.snapshot.is_some()
+    }
+
+    pub(super) fn require_snapshot(&mut self) -> PushOutcome {
+        self.resync(false)
     }
 
     fn fits(&self, extra_entries: usize, extra_bytes: usize) -> bool {
@@ -416,6 +424,9 @@ mod tests {
     #[test]
     fn deltas_are_never_coalesced_and_a_snapshot_supersedes_them() {
         let mut ring = CoalescingRing::new(&book_policy(), true);
+        assert!(ring.push(delta(0)).rejected);
+        ring.push(snapshot(0));
+        ring.drain();
         for seq in 1..=3 {
             assert_eq!(ring.push(delta(seq)), PushOutcome::default());
         }
@@ -443,6 +454,8 @@ mod tests {
             ..book_policy()
         };
         let mut ring = CoalescingRing::new(&policy, true);
+        ring.push(snapshot(0));
+        ring.drain();
         for seq in 1..=4 {
             assert_eq!(ring.push(delta(seq)), PushOutcome::default());
         }
@@ -472,6 +485,8 @@ mod tests {
     #[test]
     fn breaking_status_resyncs_a_book_but_not_a_trade_ring() {
         let mut book = CoalescingRing::new(&book_policy(), true);
+        book.push(snapshot(0));
+        book.drain();
         book.push(delta(1));
         let out = book.push(status(StreamState::Resyncing));
         assert!(out.resync);
@@ -547,6 +562,8 @@ mod tests {
     #[test]
     fn byte_budget_bounds_the_ring() {
         let mut ring = CoalescingRing::new(&book_policy(), true);
+        ring.push(snapshot(0));
+        ring.drain();
         let mut accepted = 0_u64;
         for seq in 1..=10_000 {
             let out = ring.push(delta(seq));
