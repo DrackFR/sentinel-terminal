@@ -17,8 +17,8 @@ use sentinel_core::{
     ProviderOutput, ProviderRequest, RateLimitKind, SecCik, SeriesId,
 };
 use sentinel_providers::global::sec_edgar::{
-    hex, parse_company_facts, parse_company_facts_with_acceptances, parse_submissions,
-    parse_submissions_page, FactFilter, SecEdgar, SecEndpoints, SEC_EDGAR_TOML,
+    hex, parse_company_facts, parse_company_facts_with_acceptances, parse_filing_index,
+    parse_submissions, parse_submissions_page, FactFilter, SecEdgar, SecEndpoints, SEC_EDGAR_TOML,
 };
 use sentinel_providers::http::{RawResponse, ReqwestTransport, ScriptedTransport};
 use sentinel_providers::ProviderError;
@@ -346,6 +346,12 @@ fn submissions_metadata_is_point_in_time() {
     // Only the history page starting before the cutoff is listed.
     let pages: Vec<&str> = subs.history_files.iter().map(|f| f.name.as_str()).collect();
     assert_eq!(pages, ["CIK0001234567-submissions-001.json"]);
+    let before_page =
+        parse_submissions(SUBMISSIONS, &cik(), ts("2026-01-02T10:59:59Z"), ARCHIVES).unwrap();
+    assert_eq!(before_page.history_files.len(), 1);
+    let at_page =
+        parse_submissions(SUBMISSIONS, &cik(), ts("2026-01-02T11:00:00Z"), ARCHIVES).unwrap();
+    assert_eq!(at_page.history_files.len(), 2);
 
     // Provenance: SHA-256 of the raw payload bytes.
     assert_eq!(
@@ -713,7 +719,7 @@ fn submissions_and_exhibit_known_at_enforce_acceptance_timestamp_no_intraday_loo
 
     // EDGAR 17:30 ET filing-date cutoff case: accepted at 18:08:27 EDT on 2024-10-31
     // (`2024-10-31T22:08:27Z`) gets next business day `filingDate = 2024-11-01`.
-    // `known_at = max(midnight_utc(2024-11-01), 2024-10-31T22:08:27Z) = 2024-11-01T00:00:00Z`.
+    // The 06:00 EDT dissemination floor is `2024-11-01T10:00:00Z`.
     let cutoff_body = br#"{
         "cik": "1234567",
         "name": "Synthetic Filer Corp",
@@ -732,17 +738,156 @@ fn submissions_and_exhibit_known_at_enforce_acceptance_timestamp_no_intraday_loo
             "files": []
         }
     }"#;
-    let before_midnight =
-        parse_submissions(cutoff_body, &cik(), ts("2024-10-31T23:59:59Z"), ARCHIVES).unwrap();
-    assert!(before_midnight.filings.is_empty());
-    let at_midnight =
-        parse_submissions(cutoff_body, &cik(), ts("2024-11-01T00:00:00Z"), ARCHIVES).unwrap();
-    assert_eq!(at_midnight.filings.len(), 1);
+    let before_floor =
+        parse_submissions(cutoff_body, &cik(), ts("2024-11-01T09:59:59Z"), ARCHIVES).unwrap();
+    assert!(before_floor.filings.is_empty());
+    let at_floor =
+        parse_submissions(cutoff_body, &cik(), ts("2024-11-01T10:00:00Z"), ARCHIVES).unwrap();
+    assert_eq!(at_floor.filings.len(), 1);
     assert_eq!(
-        at_midnight.filings[0].accepted_at,
+        at_floor.filings[0].accepted_at,
         Some(ts("2024-10-31T22:08:27Z"))
     );
-    assert_eq!(at_midnight.filings[0].known_at, ts("2024-11-01T00:00:00Z"));
+    assert_eq!(at_floor.filings[0].known_at, ts("2024-11-01T10:00:00Z"));
+    let exhibit = parse_filing_index(FILING_INDEX, &at_floor.filings[0])
+        .unwrap()
+        .unwrap();
+    assert_eq!(exhibit.known_at, at_floor.filings[0].known_at);
+}
+
+#[test]
+fn a2_dissemination_vectors_keep_submissions_and_companyfacts_in_sync() {
+    let vectors = [
+        (
+            "V1",
+            "2026-12-08",
+            "2026-12-08T16:05:30.000Z",
+            "10-Q",
+            "2026-12-08T21:05:30Z",
+            0,
+        ),
+        (
+            "V2",
+            "2026-12-09",
+            "2026-12-08T17:45:12.000Z",
+            "10-Q",
+            "2026-12-09T11:00:00Z",
+            0,
+        ),
+        (
+            "V3",
+            "2026-12-14",
+            "2026-12-11T18:02:00.000Z",
+            "10-Q",
+            "2026-12-14T11:00:00Z",
+            0,
+        ),
+        (
+            "V4",
+            "2026-07-06",
+            "2026-07-02T18:10:00.000Z",
+            "10-Q",
+            "2026-07-06T10:00:00Z",
+            0,
+        ),
+        (
+            "V5",
+            "2026-12-08",
+            "2026-12-08T21:30:00.000Z",
+            "4",
+            "2026-12-09T02:30:00Z",
+            0,
+        ),
+        (
+            "V6",
+            "2026-12-07",
+            "2026-12-08T10:00:00.000Z",
+            "10-Q",
+            "2026-12-08T15:00:00Z",
+            0,
+        ),
+        ("V7", "2026-12-09", "", "10-Q", "2026-12-10T05:00:00Z", 0),
+        (
+            "V8",
+            "2026-12-09",
+            "2026-12-09T25:00:00",
+            "10-Q",
+            "2026-12-10T05:00:00Z",
+            1,
+        ),
+    ];
+    let filer = cik();
+    for (i, (id, filing_date, acceptance, form, expected, malformed_count)) in
+        vectors.into_iter().enumerate()
+    {
+        let accn = format!("0001234567-26-{i:06}");
+        let submissions_body = format!(
+            r#"{{
+                "cik": "1234567",
+                "filings": {{
+                    "recent": {{
+                        "accessionNumber": ["{accn}"],
+                        "filingDate": ["{filing_date}"],
+                        "acceptanceDateTime": ["{acceptance}"],
+                        "form": ["{form}"],
+                        "primaryDocument": ["filing.htm"]
+                    }}
+                }}
+            }}"#
+        );
+        let facts_body = format!(
+            r#"{{
+                "cik": 1234567,
+                "facts": {{"us-gaap": {{"Assets": {{"units": {{"USD": [{{
+                    "end": "2026-06-30", "val": 42, "accn": "{accn}",
+                    "fy": 2026, "fp": "Q2", "form": "{form}", "filed": "{filing_date}"
+                }}]}}}}}}}}
+            }}"#
+        );
+        let known_at = ts(expected);
+        // V2 crosses the visibility boundary at 10:59:59Z / 11:00:00Z.
+        let before = known_at
+            .checked_sub(jiff::SignedDuration::from_secs(1))
+            .unwrap();
+        let submissions = |as_of| {
+            parse_submissions(submissions_body.as_bytes(), &filer, as_of, ARCHIVES).unwrap()
+        };
+        let facts = |as_of, map| {
+            parse_company_facts_with_acceptances(
+                facts_body.as_bytes(),
+                Some(&filer),
+                as_of,
+                &FactFilter::default(),
+                map,
+            )
+            .unwrap()
+        };
+
+        let hidden = submissions(before);
+        assert!(hidden.filings.is_empty(), "{id}");
+        assert_eq!(hidden.malformed_acceptance_count, malformed_count, "{id}");
+        let hidden_map = hidden.acceptance_map();
+        assert_eq!(hidden_map.get(&accn), Some(&known_at), "{id}");
+        assert!(facts(before, Some(&hidden_map)).facts.is_empty(), "{id}");
+
+        let visible = submissions(known_at);
+        assert_eq!(visible.filings.len(), 1, "{id}");
+        assert_eq!(visible.filings[0].known_at, known_at, "{id}");
+        assert_eq!(visible.acceptance_map(), hidden_map, "{id}");
+        let joined = facts(known_at, Some(&hidden_map));
+        assert_eq!(joined.facts.len(), 1, "{id}");
+        assert_eq!(
+            joined.facts[0].known_at, visible.filings[0].known_at,
+            "{id}"
+        );
+
+        if id == "V7" {
+            assert!(facts(before, None).facts.is_empty(), "unjoined {id}");
+            let unjoined = facts(known_at, None);
+            assert_eq!(unjoined.facts.len(), 1, "unjoined {id}");
+            assert_eq!(unjoined.facts[0].known_at, known_at, "unjoined {id}");
+        }
+    }
 }
 
 #[test]
@@ -808,7 +953,7 @@ fn companyfacts_fiscal_label_uses_earliest_filing_for_period_end() {
 
 #[test]
 fn exhibit_8k_fallback_ranks_ex9901_over_ex99_over_ex99x() {
-    use sentinel_providers::global::sec_edgar::{exhibit_99_priority, parse_filing_index};
+    use sentinel_providers::global::sec_edgar::exhibit_99_priority;
 
     assert_eq!(exhibit_99_priority("ex99-01.htm"), Some(1));
     assert_eq!(exhibit_99_priority("ex99-1.htm"), Some(1));
@@ -853,7 +998,7 @@ fn exhibit_8k_fallback_ranks_ex9901_over_ex99_over_ex99x() {
 async fn companyfacts_with_submissions_aligns_known_at_and_falls_back_to_next_ny_day() {
     // R3-1: When Submissions acceptance timestamps are supplied, CompanyFacts matches the
     // exact Submissions `known_at`; accessions absent from Submissions fall back to start
-    // of `filed + 1` in `America/New_York` (never midnight UTC of `filed`).
+    // of `filed + 1` in `America/New_York`.
     let as_of = ts("2025-01-31T00:00:00Z");
     let subs = parse_submissions(SUBMISSIONS, &cik(), as_of, ARCHIVES).unwrap();
     let acc_map = subs.acceptance_map();
@@ -1312,16 +1457,16 @@ fn implausible_acceptance_versus_filing_date_falls_back_to_next_ny_day() {
             "2024-11-04",
             "2024-11-01T18:08:27.000Z",
             "2024-11-01T22:08:27Z",
-            "2024-11-04T00:00:00Z",
+            "2024-11-04T11:00:00Z",
         ),
         // Exactly 7 calendar days before filingDate (NY) is still plausible.
         (
             "2024-10-31",
             "2024-10-24T12:00:00.000Z",
             "2024-10-24T16:00:00Z",
-            "2024-10-31T00:00:00Z",
+            "2024-10-31T10:00:00Z",
         ),
-        // Late evening ET on filingDate is after midnight UTC of filingDate + 1.
+        // Late evening ET on filingDate is already the next UTC day.
         (
             "2024-10-31",
             "2024-11-01T01:00:00+00:00",
@@ -1364,7 +1509,7 @@ fn implausible_acceptance_versus_filing_date_falls_back_to_next_ny_day() {
         assert_eq!(subs.filings[0].known_at, ts(known), "{acc_dt}");
         assert_eq!(
             subs.acceptance_map().get("0001234567-24-000601"),
-            Some(&ts(accepted)),
+            Some(&ts(known)),
             "{acc_dt}"
         );
     }
@@ -1566,7 +1711,7 @@ fn acceptance_map_built_before_as_of_filter_blocks_same_as_of_companyfacts_look_
 
 #[tokio::test(start_paused = true)]
 async fn submissions_history_keeps_acceptances_of_filings_hidden_at_as_of() {
-    // History aggregation must carry acceptance instants of rows hidden at `as_of`.
+    // History aggregation must carry `known_at` for rows hidden at `as_of`.
     let page_body = br#"{
         "accessionNumber": ["0001234567-20-000801"],
         "filingDate": ["2020-10-30"],
@@ -1592,12 +1737,8 @@ async fn submissions_history_keeps_acceptances_of_filings_hidden_at_as_of() {
 }
 
 #[test]
-fn acceptance_map_uses_true_accepted_at_and_keeps_later_on_duplicate_accn() {
-    // F2:
-    // 1. After-hours filing accepted 2024-10-31T18:08:27 EDT (2024-10-31T22:08:27Z) with
-    //    `filingDate = 2024-11-01` has `known_at = 2024-11-01T00:00:00Z` on SecFilingRecord,
-    //    but `acceptance_map()` must return the true `accepted_at = 2024-10-31T22:08:27Z`.
-    // 2. Duplicate accession numbers must retain the LATER timestamp, not the last entry.
+fn acceptance_map_uses_dissemination_known_at_and_keeps_later_on_duplicate_accn() {
+    // The deferred filing uses the 06:00 EDT floor. Duplicates retain the later timestamp.
     let body = br#"{
         "cik": "1234567",
         "name": "Synthetic Filer Corp",
@@ -1626,7 +1767,7 @@ fn acceptance_map_uses_true_accepted_at_and_keeps_later_on_duplicate_accn() {
     }"#;
 
     let subs = parse_submissions(body, &cik(), ts("2025-01-01T00:00:00Z"), ARCHIVES).unwrap();
-    assert_eq!(subs.filings[0].known_at, ts("2024-11-01T00:00:00Z"));
+    assert_eq!(subs.filings[0].known_at, ts("2024-11-01T10:00:00Z"));
     assert_eq!(
         subs.filings[0].accepted_at,
         Some(ts("2024-10-31T22:08:27Z"))
@@ -1635,8 +1776,8 @@ fn acceptance_map_uses_true_accepted_at_and_keeps_later_on_duplicate_accn() {
     let map = subs.acceptance_map();
     assert_eq!(
         map.get("0001234567-24-000200"),
-        Some(&ts("2024-10-31T22:08:27Z")),
-        "acceptance_map must prefer accepted_at over midnight UTC floor"
+        Some(&subs.filings[0].known_at),
+        "acceptance_map must carry the filing's dissemination timestamp"
     );
     assert_eq!(
         map.get("0001234567-24-000201"),
@@ -1644,18 +1785,18 @@ fn acceptance_map_uses_true_accepted_at_and_keeps_later_on_duplicate_accn() {
         "duplicate accession must retain the later timestamp, not overwrite with earlier last row"
     );
 
-    // CompanyFacts join receives the true `accepted_at` (`2024-10-31T22:08:27Z`).
+    // CompanyFacts uses the same dissemination timestamp.
     let cf_body = br#"{"cik":1234567,"entityName":"Synthetic Filer Corp","facts":{"us-gaap":{"Revenues":{"units":{"USD":[{"start":"2024-01-01","end":"2024-09-30","val":42,"accn":"0001234567-24-000200","fy":2024,"fp":"Q3","form":"8-K","filed":"2024-11-01"}]}}}}}"#;
     let joined = parse_company_facts_with_acceptances(
         cf_body,
         Some(&cik()),
-        ts("2024-10-31T22:08:27Z"),
+        ts("2024-11-01T10:00:00Z"),
         &FactFilter::default(),
         Some(&map),
     )
     .unwrap();
     assert_eq!(joined.facts.len(), 1);
-    assert_eq!(joined.facts[0].known_at, ts("2024-10-31T22:08:27Z"));
+    assert_eq!(joined.facts[0].known_at, subs.filings[0].known_at);
 }
 
 #[tokio::test(start_paused = true)]

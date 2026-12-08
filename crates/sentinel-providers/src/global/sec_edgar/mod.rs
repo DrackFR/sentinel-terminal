@@ -13,31 +13,25 @@
 //!
 //! # Point-in-time (Rule D3)
 //!
-//! For Submissions and Form 8-K exhibits, `known_at` is
-//! `max(midnight_utc(filingDate), accepted_at)` when `acceptanceDateTime` is a strict
-//! `YYYY-MM-DDTHH:MM:SS[.frac][Z]` (`America/New_York`, `.later()` on DST fall-back) or
-//! full RFC 3339 timestamp with explicit numeric offset (`+HH:MM`/`-HH:MM` with
-//! `HH <= 23`, `MM <= 59` and `abs(offset) <= 14:00`; `jiff` alone would accept up to
-//! `+/-25:59`, shifting an acceptance a full day earlier), and falls back to the start of
-//! `filingDate + 1` in `America/New_York` when absent, malformed or implausible (logged
-//! with `tracing::warn!` and counted in `malformed_acceptance_count` on both
-//! [`SecSubmissions`] and [`SecSubmissionsPage`]).
+//! For Submissions and Form 8-K exhibits, `known_at` is the later of a valid acceptance
+//! and 06:00 `America/New_York` on the EDGAR-assigned `filingDate` (SPEC-0010 A2).
+//! The floor accounts for filings deferred to the next EDGAR business day.
+//! `acceptanceDateTime` accepts strict `YYYY-MM-DDTHH:MM:SS[.frac][Z]` New York wall time
+//! (`.later()` on DST fall-back) or full RFC 3339 with an explicit numeric offset
+//! (`HH <= 23`, `MM <= 59`, `abs(offset) <= 14:00`).
 //!
-//! Plausibility is a lower bound only: an acceptance whose `America/New_York` date is
-//! more than 7 calendar days before `filingDate` is implausible (the fallback is then
-//! later than the parsed instant, so conservative). There is deliberately no upper
-//! bound: an acceptance after `filingDate` is a legitimate EDGAR state (Reg S-T Rule
-//! 13(b) filing-date adjustments, backlog or outage acceptances), it keeps
-//! `known_at = accepted_at`, and rejecting it would route it to the `filingDate + 1`
-//! fallback, which is *earlier* than the real acceptance (look-ahead).
+//! Acceptance is implausible if its New York date is more than 7 calendar days before
+//! `filingDate`. Acceptance after `filingDate` remains valid, for example under Reg S-T
+//! Rule 13(b) or during backlogs. Missing, malformed and implausible acceptances fall
+//! back to the start of `filingDate + 1` in New York. Malformed and implausible values
+//! emit a warning and increment `malformed_acceptance_count` on [`SecSubmissions`]
+//! and [`SecSubmissionsPage`].
 //!
 //! For CompanyFacts XBRL, [`SecSubmissions::acceptance_map`] supplies
-//! `accepted_at.unwrap_or(known_at)` (keeping the later timestamp on duplicate
-//! accessions). The map is built from every parsed Submissions row regardless of
-//! `as_of` (it holds publication instants, not visibility), so a filing hidden at
-//! `as_of` still lends its real acceptance to the join; CompanyFacts then applies its
-//! own `known_at <= as_of` filter. Accessions absent from Submissions fall back to the
-//! start of `filed + 1` in `America/New_York`. `end` becomes
+//! the filing's `known_at`, keeping the later timestamp on duplicate accessions.
+//! The map covers every parsed Submissions row regardless of `as_of`. CompanyFacts
+//! applies its own `known_at <= as_of` filter. Accessions absent from Submissions fall
+//! back to the start of `filed + 1` in `America/New_York`. `end` becomes
 //! `observation_date`, `accn` becomes `vintage_id`, and `fy`/`fp` are anchored to the
 //! earliest visible filing for each period end (`observation_date` + duration class).
 //! Anything known after `as_of_date` is excluded at parse time.
@@ -363,8 +357,7 @@ impl SecEdgar {
     }
 
     /// Downloads and parses CompanyFacts aligned with a previously fetched [`SecSubmissions`]
-    /// so every accession present in Submissions receives its exact acceptance `known_at`
-    /// (R3-1 / `SPEC-0010` A1).
+    /// so every joined accession receives its Submissions `known_at` (`SPEC-0010` A2).
     pub async fn fetch_company_facts_with_submissions(
         &self,
         cik: &SecCik,
