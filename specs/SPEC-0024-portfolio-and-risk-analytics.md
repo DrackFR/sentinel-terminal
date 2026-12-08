@@ -2,15 +2,329 @@
 
 - **Spec ID:** `SPEC-0024`
 - **Status:** `Draft`
-- **Execution Wave:** `Wave 7 (Parallel — SPEC-0023 ∥ SPEC-0024; boundaries 100% disjoint)`
+- **Execution Wave:** `Wave 7 (Parallel — SPEC-0023 ∥ SPEC-0024; boundaries 100% disjoint)`; delivered as milestones M1 → M2 → M3, in sequence (Amendment A1 item 10)
 - **Model Routing (Implementer):** `Claude Opus 5.5 (high)` *(or `Gemini 4 Neon`)*
 - **Model Routing (Reviewer):** `Claude Opus 5.5 (high), independent clean context` *(never the implementing session)*
 - **Depends On:**
   - *Hard (pre-flight gate, §2):* `SPEC-0017` merged *(`squant.portfolio` Brinson/Carino, `squant.risk` covariance helpers, `squant.backtest.run`, `analytics.portfolio.*` ledger store)* **with Amendment A1** (its `PORT`/`PRTU` desktop widget moves here, §4.11); `SPEC-0015` *(`squant_control`/`squant_arrow`, SQuant Query compiler, field catalog, `sq.entities.resolve`)*; `SPEC-0009` *(jobs, scratch store)*; `SPEC-0020` *(UI 2.0 shell, tokens, UI kit `apps/desktop/src/ui/**`, demo workspace `?demo=1&fn=`)*; `SPEC-0011` *(A1 widget-pack glob; A2 consolidated contracts incl. XS-1 and the `PORT` keyword update)*; `SPEC-0006` follow-up amendment *(XS-1 ipc routing, XS-2)*; cross-spec contract **XS-1** and **XS-2** (§4.12).
   - *Soft (served fail-closed until they land):* writers for the `fundamentals_pit`, `entity_map` and `index_membership_pit` datasets (SPEC-0015 §4.3 lists them as "no writer yet"; required by the fundamental/hybrid model, sectors and membership benchmarks — see Q6); `fx.close` instruments (multi-currency); SPEC-0023 `rms_idea_events` mirror (idea-based trade universes and expected-return goals); a B3 index-portfolio connector (official IBOV/IBrX weights, Q3).
 - **Target Subsystem(s):** `crates/sentinel-squant/src/analytics/port` (op routing, validation, jobs), `python/squant/src/squant/port` (numerical engine), `apps/desktop/src/widgets/port` (widget pack)
-- **Branch / Worktree Convention:** `feat/spec-0024-portfolio-and-risk-analytics`, worktree `../sentinel-spec-0024`
+- **Branch / Worktree Convention:** `feat/spec-0024-portfolio-and-risk-analytics`, worktree `../sentinel-spec-0024`. Since Amendment A1, each milestone has its own branch: `feat/spec-0024-m1-core-tabs`, `feat/spec-0024-m2-scen-opt-var-stat`, `feat/spec-0024-m3-trend-intraday`
 - **Architectural References:** `docs/architecture/01-data-architecture-and-sources.md` (§4–§5 sources, corporate actions, raw-vs-adjusted), `docs/architecture/02-engineering-governance-and-ui.md` (domain 7 `PORT`/`PRTU`), `docs/design/ui-2.0/DESIGN.md` (§3 rows 19–23), `docs/design/ui-2.0/tokens.css`, `specs/SPEC-0017-squant-analytics-libraries.md` §4.4–§4.6, `apps/desktop/AGENTS.md`
+
+> **Amendment A1 (2026-12-08, Architect — PORT function tabs per the owner's UI 2.0 mandate; milestones M1–M3):**
+> The owner's UI 2.0 mandate asks for these PORT tabs: Intraday, Trend, Risk, VaR, ESG, Performance, Attribution, Dashboard, Scenarios, Optimize and Statistical summary. The look is professional-terminal density in the discreet Obsidian & Brushed Silver style (`DESIGN.md` §1: Inter/Inter Tight, tokens only), with no third-party branding or copy. The original text specifies six tabs (Holdings, Risk, Attribution, Dashboard, Optimize, Scenarios) and leaves VaR and ESG out of scope. This amendment:
+> - fixes the tab set and order;
+> - specifies the missing tabs;
+> - splits delivery into three milestones;
+> - adds acceptance criteria for each tab.
+>
+> **The §2 closed boundary is unchanged in every milestone.** Every new file below sits under a path §2 already authorizes: `crates/sentinel-squant/src/analytics/port/**`, `python/squant/src/squant/port/**`, `apps/desktop/src/widgets/port/**`, their test paths, and `docs/screenshots/ui-2.0/spec-0024/**`. SPEC-0023 and SPEC-0035 list these paths as this Spec's. SPEC-0017's `crates/sentinel-squant/src/analytics/**` glob also covers `analytics/port/**`; that overlap predates this amendment and is still resolved by order, because SPEC-0017 must merge before this Spec starts (§2 pre-flight). No other Spec's contract changes. Everything this amendment needs from other Specs is a named request in item 12.
+>
+> 1. **Tab set and order (binding).** Prototypes `18`–`22` and `26` already draw this 12-tab row. Holdings stays first because `PRTU` opens it.
+>
+>    | # | Tab | Id (= `PORT` modifier) | Prototype | Milestone |
+>    |---|---|---|---|---|
+>    | 1 | Holdings | `HOLD` (also `PRTU`) | `26-port-holdings.html` | M1 |
+>    | 2 | Intraday | `INTRA` | none yet: PT-5 | M3 |
+>    | 3 | Trend | `TREND` | none yet: PT-4 | M3 |
+>    | 4 | Risk | `RISK` (default) | `18-port-risk.html` | M1 |
+>    | 5 | VaR | `VAR` | none yet: PT-2 | M2 |
+>    | 6 | ESG | `ESG` | none; the gated state needs none (PT-6 later) | M1, gated state only |
+>    | 7 | Performance | `PERF` | none yet: PT-1 | M1 |
+>    | 8 | Attribution | `ATTR` | `19-port-attribution.html` | M1 |
+>    | 9 | Dashboard | `DASH` | `22-port-dashboard.html` | M1 |
+>    | 10 | Scenarios | `SCEN` | `21-port-scenarios.html` | M2 |
+>    | 11 | Optimize | `OPT` | `20-port-optimize.html` | M2 |
+>    | 12 | Statistical summary | `STAT` | none yet: PT-3 | M2 |
+>
+>    - **Tab row.** The row is the SPEC-0020 §4.6 function tab row. The pack calls `PanelHost.setFunctionTabs` with all 12 tabs in this order and never draws its own tab row. This replaces "Tab row: …" in §4.10.
+>    - **Disabled tabs.** Tabs whose milestone has not merged go in with `disabled: true`. The panel help (`setHelp`) names the milestone that brings each one. `FunctionTab` has no tooltip field, and this amendment requests none.
+>    - **Initial tab.** The pack opens the tab named by the modifier, else `PanelHost.initialFunctionTab`, else `RISK`. `PRTU` always opens `HOLD`. An unknown modifier, or the modifier of a disabled tab, opens `RISK` with a one-line kit `Statement`, for example "VaR arrives with SPEC-0024 M2."
+>    - **Parsing.** The parser takes the one token after a global command as its modifier (`command-bar/parser.ts`, `modifierAfter`). So `PORT STAT` and `PORT TREND` parse as PORT modifiers, even though `STAT` and `TREND` are also catalog codes. The help text change is X-24-01.
+>    - **Header row.** The §4.10 header row (Portfolio, Benchmark, Risk model, As of, Currency, Manage, Export, Settings) is shared by every tab. The As of control gains a `Now` choice, which is the default. `Now` sends the current UTC instant as an RFC 3339 `asOf`. A date is sent as before (§4.9).
+>
+> 2. **Shared return series (`python/squant/src/squant/port/returns.py`, new, owned here).** Performance, Statistical summary, the VaR backtest and Trend all read one daily series builder. So they agree with each other and with Attribution.
+>    - **Model portfolios, and `holdings` and `membership_proxy` benchmarks.** `R_t = Σ_i w_{i,t−1} r^val_it`. Weights are start-of-day and drift buy-and-hold between snapshots (§4.3). Cash returns 0. This is the holdings-based series of §4.6.
+>    - **Valuation return.** `r^val_it` is the §4.4.1 total return measured from the holding's last close before `t`, applying, in ex-date order, every corporate action whose ex-date falls in that gap and whose `known_at ≤ as_of`. A holding with no bar on session `t` keeps its last close, so it returns 0 that day. Its move is booked on its next bar, so no move is lost and none is zero-filled. The weight priced from a carried close is reported per date as `stale_weight`. A holding stale for more than 5 sessions is listed in **Exceptions**.
+>    - **Ledger portfolios.** The NAV return series of SPEC-0017 `squant.portfolio` valuation, with SPEC-0017's flow convention (math owner: SPEC-0017 §4.4). The §4.6 Trading/unexplained residual stays visible.
+>    - **Other benchmarks.** A `single_security` benchmark uses its own §4.4.1 total return. A `b3_official` benchmark returns `DATASET_UNAVAILABLE`.
+>    - **Active return and annualization.** `A_t = R^P_t − R^B_t` (arithmetic, as in §4.6). The annualization factor `A` is 252 (daily), 52 (weekly) or 12 (monthly), as in SPEC-0022 §4.2.7. Weekly and monthly returns compound the sessions of each SPEC-0022 §4.2.1 period: `Π(1 + R_t) − 1`.
+>    - **API.** `returns.series(portfolio, benchmark, as_of, start, basis)` returns Arrow `(date, port_ret, bmrk_ret, active_ret, stale_weight)`.
+>
+> 3. **Per-tab summary.** One D3 rule applies to every tab:
+>    - every op takes `asOf` and reads only data with `known_at ≤ as_of` (`pit = "rolling"`, with the job `as_of_ceiling`);
+>    - the last price session `T` is the last complete session whose bar close is `≤ as_of` (§4.4.1).
+>
+>    The "D3 addition" column says what each tab adds to that rule. Items 4–9 specify the tabs that have no section yet.
+>
+>    | Tab | Purpose | Inputs | Computation, math owner | D3 addition | Empty / partial state |
+>    |---|---|---|---|---|---|
+>    | Holdings | Positions, weights, live P&L, import | Snapshots (§4.3), ledger (SPEC-0017), `raw_ohlcv`, `market:quote:<FIGI>` for visible rows | §4.3; valuation SPEC-0017 §4.4 | Snapshot and ledger rows dated `≤ as_of` | No portfolio: `EmptyState` "No portfolio yet." with Import CSV and Create actions. Unresolved import rows are exceptions (§4.3). |
+>    | Intraday | Live session P&L, contributions, movers | Item 8 | Item 8 (owned here) | Item 8 | Item 8 |
+>    | Trend | How composition, exposures and characteristics changed over time | Item 7 | Item 7 (owned here; risk via §4.5) | Item 7 | Item 7 |
+>    | Risk | Ex-ante TEV decomposition | §4.4 model artifacts, holdings, benchmark | §4.4–§4.5 (owned here); EWMA and Ledoit–Wolf helpers SPEC-0017 §4.5 | Exposures use inputs known at the previous close (§4.4.3) | `DATASET_UNAVAILABLE`: statistical-model notice (§4.2). `ModelNotEstimated`: Estimate action. Exceptions (n) with their weight. Stale artifacts: `S` with Re-estimate. |
+>    | VaR | Loss distribution, VaR and expected shortfall, contributions, backtest | Item 5 | SPEC-0017 §4.5 functions; components and backtest owned here (item 5) | Item 5 | Item 5 |
+>    | ESG | Portfolio ESG analytics | None exists | None | Item 9 | Always gated (item 9) |
+>    | Performance | Realized return and risk-adjusted performance | Item 4 | SPEC-0017 §4.4 metrics with SPEC-0022 §4.2.7 definitions; period table owned here | Item 4 | Item 4 |
+>    | Attribution | Brinson–Fachler with a currency term | Item 2 daily weights and returns | §4.6; Brinson and Carino in SPEC-0017 §4.4 | Start-of-day weights; returns `≤ T` | `single_security` benchmark: `EmptyState` "Attribution needs a benchmark with constituents." Performance still works. Unmapped codes go to the `UNCLASSIFIED` bucket. |
+>    | Dashboard | Attribution on one screen, with the parameter rail | Same as Attribution | §4.6 | Same as Attribution | Same as Attribution. A KPI is `—` when its effect is switched off. |
+>    | Scenarios | Historical and hypothetical stress | §4.8 | §4.8 (owned here) | A window whose `end` is after `T` is `unavailable` | Coverage chips. Unavailable weight is never zero-filled (§4.8). |
+>    | Optimize | Constrained rebalancing | §4.7 | §4.7 (owned here), Clarabel | Goals are evaluated at `as_of`. The backtest is PIT at each rebalance date (§4.7.5). | `OptimizationInfeasible` names the groups. If `rms.expected_return` is absent, that goal is disabled and the reason is shown. |
+>    | Statistical summary | Distribution statistics of portfolio, benchmark and active returns | Item 6 | SPEC-0017 §4.4 metrics; SPEC-0022 §4.2.2 OLS; extras owned here | Item 6 | Item 6 |
+>
+> 4. **Performance (`PERF`, M1).** `python/squant/src/squant/port/performance.py`, `widgets/port/performance/**`.
+>    - **Inputs.** The item 2 series; `fx.close` for multi-currency portfolios.
+>    - **Periods.** Period returns compound as `Π(1 + R_t) − 1` over 1D, MTD, QTD, YTD, 1M, 3M, 6M, 1Y, 3Y, 5Y and since inception. A period starts at the close of the last session before it. Periods longer than one year are annualized as `(1 + R)^{252/n} − 1`, with `n` sessions. Active period return is `R^P − R^B`: the quantity that Carino linking explains in §4.6.
+>    - **Metrics.** Volatility, Sharpe, Sortino, max drawdown with duration, Calmar, beta, alpha, tracking error and information ratio come from SPEC-0017 §4.4, which follows the SPEC-0022 §4.2.7 definitions (XS-11a). They are not re-implemented here.
+>    - **Other outputs.** Calendar returns (year × month, plus YTD) and the drawdown series.
+>    - **Ops.**
+>      - `port.perf.summary` (JSON): KPIs, the period table and the metrics.
+>      - `port.perf.series` (Arrow): `date, port_ret, bmrk_ret, active_ret, port_cum, bmrk_cum, drawdown, stale_weight`.
+>      - `port.perf.calendar` (JSON).
+>    - **Layout (no prototype; follows `22-port-dashboard`).**
+>      - Top: a KPI strip of `StatFigure`s: Portfolio return, Benchmark return, Active return, Ann. volatility, Sharpe and Max drawdown, for the selected interval.
+>      - Left: the Dashboard parameter rail (portfolio, end date, benchmark, currency, interval, return basis, risk-free rate).
+>      - Centre top: one Lightweight Charts surface with a shared time axis and three panes: cumulative return (Port vs Bmrk), active return, and drawdown (underwater).
+>      - Centre bottom: the period-returns `DataTable` (rows Port, Bmrk and Active; one column per period) and the calendar-returns `DataTable` with `HeatCell` tints.
+>      - Right: a `KeyValue` block of risk-adjusted metrics in three columns (Port, Bmrk, Active).
+>    - **Empty / partial.**
+>      - No holdings at `as_of`: `EmptyState` "No holdings at this date."
+>      - No usable benchmark: the Bmrk and Active cells are `—`, with a "No benchmark" `Chip`.
+>      - A period that starts before the first return: `—` with the tooltip "Insufficient history". It is never silently shortened.
+>      - Fewer than 2 returns: every metric is `—`.
+>      - `stale_weight > 0` on any date: a coverage `Chip`.
+>      - Mixed currencies without FX: the `CurrencyConversionUnavailable` `EmptyState`.
+>    - **D3.** The series ends at `T`. Snapshots and ledger rows are dated `≤ as_of`. Corporate actions and `fx.close` rows have `known_at ≤ as_of`.
+>
+> 5. **VaR (`VAR`, M2).** `python/squant/src/squant/port/var.py`, `widgets/port/var/**`.
+>    - **Inputs.** Current weights at `as_of` (§4.3); `raw_ohlcv` and corporate actions for every holding (and benchmark constituent for relative VaR) over a lookback of `N` sessions ending `T` (250, 500 (default) or 1,000); `fx.close`; and the §4.4.10 model artifacts for the factor method.
+>    - **Simulated P&L.** `L_s = −Σ_i w_i r^val_is` (absolute) or `−Σ_i (w^P_i − w^B_i) r^val_is` (relative), for each session `s` of the lookback. Current weights are applied to past returns; the UI labels the result "simulated". A holding with less than 95% bar coverage over the lookback is excluded and listed in **Exceptions** with its weight.
+>    - **Methods.** Historical, parametric normal and Cornish–Fisher VaR and CVaR, at 95% and 99%, for 1 day and 10 days. They are computed by the SPEC-0017 §4.5 `squant.risk` functions on `L` and are not re-implemented here. The horizon rule and the tail convention are the ones SPEC-0017 pins (X-24-04). The UI footnote prints the rule the function reports.
+>    - **Factor-model parametric VaR (owned here).** `VaR_α = z_α · σ_d`, with `σ_d = σ_P / √252` (or `σ_A / √252` for relative VaR) from §4.5 and a zero mean. `z_95 = 1.6448536269514722` and `z_99 = 2.3263478740408408`.
+>    - **Components (owned here).**
+>      - Parametric (Euler): `cVaR_i = z_α · w_i (Σ w)_i / σ_d`, where `Σ w` is the daily covariance product. For the factor model it is computed in factor space as `(X(Σ_F(Xᵀw)) + Δw) / 252` (§4.4.10). The components sum to `VaR_α`.
+>      - Historical: the tail set `𝒯` holds the `k` worst scenarios under the X-24-04 convention, and `cES_i = (1/k) Σ_{s∈𝒯} (−w_i r^val_is)`. The components sum to the displayed historical ES.
+>      - Components roll up by bucket (classification of §4.5).
+>    - **Backtest (owned here).** For each of the last 250 sessions `s`, the 1-day historical VaR is computed with the same SPEC-0017 function. It uses only returns dated before `s` and the holdings in force at the close of `s − 1`. An exception is a session where the item 2 realized loss `−R^P_s` exceeds `VaR_s`.
+>      - Kupiec's proportion-of-failures statistic, with `x` exceptions in `n` sessions and `p = 1 − α`, is `LR = −2[(n − x) ln(1 − p) + x ln p] + 2[(n − x) ln(1 − x/n) + x ln(x/n)]`, with `0 · ln 0 = 0`.
+>      - It is compared with the χ²(1) 95% critical value `3.841458820694124`.
+>    - **Ops.**
+>      - `port.var.summary` (JSON): all methods, both levels, both horizons, absolute and relative.
+>      - `port.var.components`: JSON up to 1,000 rows, Arrow above that.
+>      - `port.var.distribution` (JSON, `N ≤ 1,000` values).
+>      - `port.var.backtest` (JSON).
+>    - **Layout (no prototype; follows the density of `18-port-risk`).**
+>      - Top: a KPI strip of `StatFigure`s: VaR 1D 95%, VaR 1D 99%, ES 1D 99% (each as % of NAV and in base currency), Relative VaR 95%, and backtest exceptions (`x / expected`).
+>      - Left: a controls rail with `Segmented`s for Method (Historical, Parametric, Cornish–Fisher, Factor model), Confidence (95, 99), Horizon (1D, 10D) and Absolute/Relative, plus a Lookback `Select`.
+>      - Centre top: a histogram of `L` with VaR and ES markers (pack-local Canvas 2D `charts/histogram.ts`, colours through `readToken`).
+>      - Centre bottom: a method-comparison `DataTable` (rows = methods; columns = VaR 95, VaR 99, ES 95, ES 99).
+>      - Right: a component `DataTable` grouped by bucket (Security, Weight, Component, % of total, `InlineBar`).
+>      - Bottom: the backtest chart in Lightweight Charts (daily realized P&L histogram, the `−VaR` line, exceptions marked), with a Kupiec `KeyValue`.
+>    - **Empty / partial.**
+>      - Fewer than 250 usable scenarios: `InsufficientHistory { needed, got }`, a new `PortErrorCode` variant owned here, shown as an `EmptyState`.
+>      - Excluded holdings: **Exceptions (n)** with their weight. Below 90% covered weight, a warn `Chip`.
+>      - No constituent benchmark: Relative is disabled.
+>      - `ModelNotEstimated`: the factor method shows an Estimate action.
+>      - Fewer than 250 backtest sessions: the backtest card shows `—` and the count.
+>    - **D3.** Scenarios end at `T`. Weights are taken at `as_of`. The backtest forecast for `s` sees no return dated `s` or later.
+>
+> 6. **Statistical summary (`STAT`, M2).** `python/squant/src/squant/port/stats.py`, `widgets/port/stats/**`.
+>    - **Inputs.** The item 2 series at a daily, weekly or monthly frequency, over a window of 1Y, 3Y (default), 5Y, since inception, or custom.
+>    - **Statistics from other Specs.** Mean, volatility, Sharpe, Sortino, max drawdown, Calmar, hit rate, skewness, excess kurtosis, beta, alpha, tracking error and information ratio come from SPEC-0017 §4.4, with the estimators SPEC-0017 pins (X-24-04). Correlation, R² and the OLS standard errors use the SPEC-0022 §4.2.2 formulas.
+>    - **Statistics owned here.**
+>      - Count; min, max, best and worst period.
+>      - Percentiles 1, 5, 25, 50, 75, 95 and 99, by linear interpolation: Hyndman–Fan type 7, `h = (n − 1)p`.
+>      - Up capture `mean_{U}(R^P) / mean_{U}(R^B)`, with `U = {t : R^B_t > 0}`, and down capture likewise, with `R^B_t < 0`. Each is `—` when its set has fewer than 3 periods or a zero denominator.
+>      - Longest winning and losing streaks.
+>    - **Ops.**
+>      - `port.stats.summary` (JSON).
+>      - `port.stats.histogram` (JSON, at most 60 bins of equal width over `[min, max]`).
+>      - `port.stats.rolling` (JSON or Arrow): rolling 63-period volatility, beta and tracking error.
+>    - **Layout (no prototype).**
+>      - Left: a rail with Frequency (`Segmented` D/W/M), Window and Risk-free rate.
+>      - Centre: a statistics `DataTable` with columns Port, Bmrk and Active, grouped Return / Risk / Distribution / Relative.
+>      - Under it: a return histogram of Port vs Bmrk (Canvas `charts/histogram.ts`) and a percentile strip.
+>      - Right: a Port-vs-Bmrk returns scatter with the OLS line (uPlot, as in the frontier), a `KeyValue` with beta, alpha, R² and correlation, and three `Sparkline`s with the rolling statistics.
+>    - **Empty / partial.** Fewer than 3 observations: every statistic is `—`. No benchmark: the Active column and the relative statistics are `—`.
+>    - **D3.** As Performance.
+>
+> 7. **Trend (`TREND`, M3).** `python/squant/src/squant/port/trend.py`, `widgets/port/trend/**`.
+>    - **Sample dates.** `d_k` are month-end sessions (the last session of each month that is `≤ T`): 12 by default, at most 60. A weekly option gives 52 by default, at most 260. The last point is always `T`.
+>    - **Computed at each point.** Each point is a full PIT evaluation at `as_of_k` = the bar close of `d_k`.
+>      - Composition: weight and active weight by bucket (§4.4.6 classification at `d_k`), names, cash weight, top-10 weight, effective N `1 / Σ w_i²`, and active share `½ Σ_i |w^P_i − w^B_i|` over the union of holdings and benchmark names.
+>      - Risk: `σ_P`, `σ_B`, `σ_A` and `β` from the per-date artifacts of §4.5 "Historical TEV". They are the same artifacts, estimated lazily as one batch job.
+>      - Exposures: the active style exposures `x_A,k` for `STY.*` (fundamental and hybrid models) or `STAT.*` (statistical model).
+>      - Characteristics: weighted earnings yield and book-to-price from the §4.4.3 descriptors, shown as P/E = `1 / Σ w_i EYLD_i` and P/B likewise; and trailing dividend yield `Σ_i w_i · (Σ_{252 sessions} d_is) / C_i`, which needs only corporate actions.
+>    - **Ops.** `port.trend.run` (Batch job, with progress) and `port.trend.result` (JSON; Arrow above 1,000 rows).
+>    - **Layout (no prototype; follows `18-port-risk`).**
+>      - Top: a KPI strip of current values, each with its change since the first point: Active share, Names, Effective N, TEV and Beta.
+>      - Middle left: an "Active weight by sector" `DataTable` (rows = buckets, columns = dates, `HeatCell` tints, and a closing `Sparkline` column).
+>      - Middle right: TEV and beta lines (Lightweight Charts).
+>      - Bottom left: an active style exposure `DataTable` with one `Sparkline` per factor.
+>      - Bottom right: a characteristics table (Port and Bmrk, with a `Sparkline` each).
+>    - **Empty / partial.**
+>      - Points before the portfolio's first snapshot or ledger row are omitted, and the count is shown.
+>      - A point whose model artifacts are still estimating shows `—` and the job progress.
+>      - Without `fundamentals_pit` (XS-3; its writers are specified by SPEC-0029), the P/E and P/B rows and the `STY.*` rows are gated with `DATASET_UNAVAILABLE`, and the statistical exposures are shown instead. Dividend yield and composition still work.
+>    - **D3.** Point `k` reads only data with `known_at ≤ as_of_k`. Later data never restates it. Holdings are those in force at `d_k`.
+>
+> 8. **Intraday (`INTRA`, M3).** `widgets/port/intraday/**` and `crates/sentinel-squant/src/analytics/port/**` (the basis op). This tab shows live P&L. It is not intraday risk, which stays out of scope (§3).
+>    - **Basis op.** `port.intraday.basis { portfolio, benchmark, asOf }` (JSON up to 1,000 rows, Arrow above that). Per holding, and per benchmark constituent, it returns:
+>      - the quantity `q` (ledger quantity, or for a model portfolio `w · NAV / C_T` from the snapshot drifted to `T`);
+>      - the last two bars with bar close `≤ as_of`: `(date_T, C_T)` and `(date_{T−1}, C_{T−1})`;
+>      - the corporate actions with `known_at ≤ as_of` and an ex-date after `date_{T−1}`, each with its `m` and `d` (§4.4.1);
+>      - the currency, the latest `fx.close` `X` with `known_at ≤ as_of`, and the bucket;
+>      - `zone`: the listing exchange's IANA timezone, derived from the MIC through `sentinel_core::calendar` (SPEC-0028 M2). If that module is not on `main`, or the MIC is unknown, `zone` is null.
+>    - **Live P&L (pure module `widgets/port/intraday/pnl.ts`, owned here).**
+>      - Session date: the quote session date is the civil date of `QuoteSnapshot.timestamp_ns` in the row's `zone`, computed with `Intl.DateTimeFormat` (no new dependency). It is never read as UTC (D3). A row whose `zone` is null gets no live P&L: it is valued close-to-close (`P = C_T`, `C_prev = C_{T−1}`), marked `*`, and counted in coverage as "no zone".
+>      - Base close: `C_prev = C_T` if the quote session date is after `date_T`; `C_prev = C_{T−1}` if it equals `date_T`.
+>      - Price: `P = last` when finite and `> 0`, else the mid `(bid + ask)/2` when both sides are `> 0`, else no price.
+>      - Formulas: `ret_i = (P_i m_i + d_i) / C_prev,i − 1` (§4.4.1 with `P` in place of `C_t`), where `m` and `d` come from the actions whose ex-date equals the quote session date. `P&L_i = q_i · X_i · (P_i m_i + d_i − C_prev,i)`. Contribution in bp is `10⁴ · P&L_i / NAV_prev`.
+>      - FX: held at the last `fx.close` in v1, labelled "FX at last close".
+>      - Benchmark: `Σ w^B_i ret_i` over constituents with a price. Active return is Port % minus Bmrk %.
+>    - **Subscriptions.** The tab subscribes `market:quote:<FIGI>` for every holding and benchmark constituent, up to 500 FIGIs (S4: no parallel cache; the newest frame replaces the previous one). Names beyond the cap, and names without a price, count at `C_prev` with P&L 0 and are reported in coverage as "not subscribed" or "no quote". The pack repaints at most 4 times a second and pauses on `setVisible(false)`.
+>    - **Past dates.** When As of is a date rather than `Now`, the tab subscribes to nothing. It shows the close-to-close P&L of session `T`, with `P = C_T` and `C_prev = C_{T−1}`, labelled "Session close <date>".
+>    - **Session curve.** The intraday session P&L curve needs recorded intraday bars, and no PIT dataset holds them yet (X-24-03). Its card shows the gated `EmptyState` "Intraday curve needs recorded intraday bars." It never plots a curve accumulated in the panel.
+>    - **Layout (no prototype; follows the `26-port-holdings` header strip).**
+>      - Top: a KPI strip: P&L day (base currency), P&L day %, Bmrk %, Active %, and a coverage line (live / delayed / no quote), as in prototype 26's "Coverage & honesty" block.
+>      - Left: Top 10 and Bottom 10 contributors (`DataTable`: Security, Last, Chg %, P&L, Ctb bp, `InlineBar`).
+>      - Centre: contribution by bucket, with the bucket return against the benchmark bucket.
+>      - Right: the gated session-curve card.
+>      - Bottom: the full intraday grid, reusing the Holdings Perspective columns "Position & quote" and "P&L day".
+>    - **Empty / partial.**
+>      - No quote producer for any holding: the coverage line reads "0 live", and the KPIs show close-to-close values with `*`.
+>      - Partial coverage: a coverage `Chip`. Freshness follows D5: `L`, delayed, and `S`/STALE per the broker.
+>
+> 9. **ESG (`ESG`, gated; ships in M1 as a state only).** Sentinel has no ESG data provider. No Spec writes an ESG dataset, and SPEC-0023 keeps third-party ESG ratings out of v1.
+>    - **The op.** `port.esg.summary { portfolio, asOf }` returns `DatasetUnavailable { dataset: "esg_scores_pit" }`, because no such dataset is in the SQuant dataset catalog (SPEC-0015 §4.3).
+>    - **What the tab shows.** The kit `EmptyState` with lead "No ESG source configured." and rest "Sentinel has no ESG data provider yet. Portfolio ESG analytics arrive with a BYOK ESG provider Spec. No scores are estimated or shown in the meantime."
+>    - **No invented data.** The tab has no numeric cell. The demo adapter ships no ESG fixture: in demo mode the tab shows the same gated state under the panel's "Demo data" badge.
+>    - **Later.** A future amendment specifies ESG analytics, and prototype PT-6, once the provider Spec of X-24-02 exists. That future work reads `esg_scores_pit` with `pit = "rolling"`. A date-only publication maps to `known_at` by the AGENTS.md D3 date-only rule. The user's own internal grades in SPEC-0023 could feed it through X-24-05.
+>    - **Other data-gated surfaces** follow the same honest-state pattern:
+>      - the Intraday session curve (X-24-03);
+>      - the Trend fundamentals rows (XS-3);
+>      - `b3_official` benchmarks (§4.3);
+>      - the `rms.expected_return` goal (§4.7.2).
+>
+> 10. **Milestones.** These replace the single delivery of §6.1. They run in sequence (M1, then M2, then M3), with one worktree and one compiling agent at a time. The §2 boundary is the same for all three. Each milestone has its own branch, draft PR and handoff, and the §5 budgets and §7 criteria apply to the tabs it ships.
+>
+>     | Milestone | Branch | Ships | §6.1 increments | Pre-flight (in addition to the §2 gate) |
+>     |---|---|---|---|---|
+>     | **M1** (Wave 7) | `feat/spec-0024-m1-core-tabs` | The pack shell with all 12 tabs (M2 and M3 tabs disabled), Holdings, Risk, Attribution, Dashboard, Performance, and the ESG gated state | 1–5, plus 8 and 9 for these tabs | PT-1 on `main` |
+>     | **M2** | `feat/spec-0024-m2-scen-opt-var-stat` | Scenarios, Optimize, VaR, Statistical summary | 6 and 7, plus 8 and 9 for these tabs | M1 merged; PT-2 and PT-3 on `main`; X-24-04 answered |
+>     | **M3** | `feat/spec-0024-m3-trend-intraday` | Trend, Intraday | 8 and 9 for these tabs | M2 merged; PT-4 and PT-5 on `main` |
+>
+>     - ESG analytics are not a milestone of this Spec (item 9).
+>     - SPEC-0023's `TEAR` consumes `port.weight_history` (§4.9). That op ships in M1.
+>     - The demo adapter (seed `20261207`, frozen instant `2026-12-07T15:45:01Z`) grows with each milestone: 5 years of performance series, VaR scenarios, a statistics fixture, 12 Trend points, and an intraday quote snapshot at the frozen instant.
+>     - Demo names stay neutral. The third-party index and company names in the prototypes are placeholders: captures use demo names, and `PORT_NO_BRANDS_OK` (§6) already rejects them in code.
+>
+> 11. **Prototype follow-ups (Architect tasks; `docs/design/**` stays read-only for the implementer).** Each prototype keeps the 12-tab row of item 1 and the shell, tokens and density of `18`–`22`, and is committed with its PNG.
+>     - PT-1: `27-port-performance` (M1).
+>     - PT-2: `28-port-var` (M2).
+>     - PT-3: `29-port-statistical-summary` (M2).
+>     - PT-4: `30-port-trend` (M3).
+>     - PT-5: `31-port-intraday` (M3).
+>     - PT-6: `32-port-esg`, only after the X-24-02 provider Spec exists.
+>
+>     The written layouts of items 4–8 are the brief for each prototype. Where a prototype differs from the text, the prototype wins for visual detail and the text wins for data and math.
+>
+> 12. **Cross-Spec requests (the Architect routes them; this Spec executes none).** They continue this Spec's XS-1 to XS-3.
+>     - **X-24-01 (catalog; Architect catalog edit, as in §4.11).** List the 12 PORT modifiers of item 1 in the `PORT` keywords and help text. No new code, and the command count does not change. Needed by M1.
+>     - **X-24-02 (future BYOK ESG provider Spec).** Define an `esg_scores_pit` dataset with these fields: `figi`, `provider_id`, `metric_id`, `value`, `scale`, `observation_date`, `known_at`, `vintage_id`, and a licence class. Register it in the SQuant dataset catalog through a SPEC-0015 amendment. Review its redistribution and caching terms under the SPEC-0028 licence gate. No milestone needs it; until it exists, the ESG tab stays gated.
+>     - **X-24-03 (SPEC-0007 recorder with SPEC-0003 storage).** Add a PIT-readable intraday bar dataset built from the recorder roll-ups. SPEC-0007 Amendment A3 notes that persisting bars needs a core dataset that does not exist yet. It unlocks the Intraday session curve and intraday replay at a past As of. No milestone needs it; until then the curve stays gated.
+>     - **X-24-04 (SPEC-0017 §4.4–§4.5 clarification).** Pin, in the Spec text and the reference fixtures:
+>       - (a) the historical VaR quantile and the ES tail set (the number `k` of worst scenarios, and how ties break);
+>       - (b) the 10-day horizon rule of each VaR method;
+>       - (c) the skewness and excess-kurtosis estimators.
+>
+>       Report each choice in the function's result metadata. Needed by M2. If SPEC-0017 has already merged, the Architect records the implemented conventions as a SPEC-0017 amendment, and the M2 tests are written against them.
+>     - **X-24-05 (SPEC-0023, soft).** Mirror `rms_custom_values` rows with an ESG key (the internal Leading/Average/Lagging grade) into a bitemporal Parquet dataset, like the existing RMS mirrors. A later PORT ESG amendment could then show the user's own grades weighted by holdings. No milestone needs it.
+>     - **XS-3 status.** The writers of `fundamentals_pit`, `entity_map` and `index_membership_pit` are now specified by SPEC-0029. XS-3 stays soft.
+>
+> 13. **Acceptance per tab** (added to §7; each milestone checks the items tagged with it).
+>     - **M1, Shell.**
+>       - [ ] `setFunctionTabs` receives exactly the 12 ids of item 1, in order. Before M2 and M3 merge, the M2 and M3 tabs are `disabled`.
+>       - [ ] Each modifier opens its tab. `PRTU` opens `HOLD`. An unknown or disabled modifier opens `RISK` with the `Statement`.
+>       - [ ] The pack draws no tab row of its own (DOM test).
+>     - **M1, Shared series.**
+>       - [ ] Port daily returns `[0.01, −0.02, 0.03]` against Bmrk `[0.005, −0.01, 0.02]` give cumulative `0.019494`, `0.014849` and active `0.004645`, within `1e−12`.
+>       - [ ] A holding with no bar on day 2 and a +10% move on day 3 contributes 0 on day 2 and the whole two-day move on day 3, and day 2 reports its `stale_weight`.
+>       - [ ] Holdings-based `R^P_t` equals the §4.6 attribution total for the same period within `1e−12`.
+>     - **M1, Performance.**
+>       - [ ] A 504-session series with cumulative return `0.21` annualizes to `0.1` within `1e−12`.
+>       - [ ] A 3Y period with 500 sessions of history is `—`.
+>       - [ ] Sharpe, Sortino, max drawdown and Calmar equal SPEC-0017's functions on the same series, bit for bit (no re-implementation; source scan).
+>       - [ ] Calendar cells compound the sessions of each month.
+>       - [ ] D3 trap: a bar whose close is 1 s after `as_of`, and a split with `known_at` 1 s after `as_of`, leave every output byte-identical. At exactly `as_of`, both are included.
+>     - **M1, ESG.**
+>       - [ ] `port.esg.summary` returns `DatasetUnavailable { dataset: "esg_scores_pit" }`.
+>       - [ ] The tab renders the item 9 `EmptyState` text exactly and has no numeric cell.
+>       - [ ] Neither the demo fixtures nor the pack source contain ESG values (source scan).
+>     - **M2, VaR.**
+>       - [ ] Parametric Euler, with `w = [0.5, 0.5]` and daily `Σ = [[0.0004, 0.0001], [0.0001, 0.0009]]`, gives `σ_d = 0.019364916731037084`, `VaR_95 = 0.031852453520659595` and `VaR_99 = 0.04504953286822603`. The components are `[0.010617484506886533, 0.021234969013773065]` at 95% and sum to `VaR_95`. All within `1e−12`.
+>       - [ ] The factor-space product equals the dense product within `1e−10` (N = 200).
+>       - [ ] Historical component ES sums to the displayed ES within `1e−12` under the X-24-04 convention.
+>       - [ ] Kupiec with `n = 250` and `p = 0.01` gives `LR = 1.956809788230622` for `x = 5` and `5.025167926750726` for `x = 0`, within `1e−12`.
+>       - [ ] Backtest trap: changing any return dated `s` or later leaves `VaR_s` byte-identical.
+>       - [ ] A holding with less than 95% coverage is excluded and listed with its weight.
+>       - [ ] Fewer than 250 scenarios return `InsufficientHistory`.
+>     - **M2, Statistical summary.**
+>       - [ ] For `[0.01, 0.02, −0.01, 0.03, 0.00]`: sample standard deviation `0.015811388300841896`, p25 `0.0`, p50 `0.01`, p95 `0.028`, within `1e−12`.
+>       - [ ] Port `[0.02, −0.01, 0.03, −0.02]` against Bmrk `[0.01, −0.02, 0.02, −0.01]` gives up capture `5/3` and down capture `1.0`.
+>       - [ ] With fewer than 3 up periods, up capture is `—`.
+>       - [ ] Weekly returns compound per ISO week.
+>       - [ ] Every SPEC-0017 statistic is called, not re-implemented (source scan).
+>       - [ ] The D3 trap is the Performance one.
+>     - **M2, Scenarios and Optimize.** The existing §7 criteria apply unchanged.
+>     - **M3, Trend.**
+>       - [ ] With `w^P = {A: 0.5, B: 0.5}` and `w^B = {A: 0.25, C: 0.75}`, active share is `0.75` and effective N is `2`.
+>       - [ ] Point `k`'s risk values equal `port.risk.history` at `d_k` bit for bit.
+>       - [ ] D3 trap: a fundamentals row or corporate action whose `known_at` falls between `d_k` and `d_{k+1}` changes only points `k + 1` and later. Points up to `k` are byte-identical.
+>       - [ ] Without `fundamentals_pit`, the fundamentals rows show `DATASET_UNAVAILABLE` and dividend yield still computes.
+>     - **M3, Intraday.**
+>       - [ ] `pnl.ts` vectors, with `q = 100` and `C_prev = 50`:
+>         - a 2:1 split on the quote session date, `known_at ≤ as_of`, `P = 25.5`: P&L `100`;
+>         - the same split with `known_at > as_of` (absent from the basis): P&L `−2450`;
+>         - a dividend `d = 1` on the session date, `P = 49`: P&L `0`;
+>         - quote session date equal to `date_T`: `C_prev = C_{T−1}`;
+>         - quote session date after `date_T`: `C_prev = C_T`;
+>         - `last = 0` with `bid = 49.9` and `ask = 50.1`: `P = 50`.
+>         - a row with `zone = null`: no live P&L, valued close-to-close with `*`, and counted as "no zone".
+>       - [ ] With a past As of, no subscription is opened and the KPIs equal the close-to-close values.
+>       - [ ] Subscriptions are capped at 500, and the surplus is reported in coverage.
+>       - [ ] Repaint is at most 4 Hz, and polling and repaint stop on `setVisible(false)`.
+>       - [ ] The session-curve card shows the gated state.
+>     - **Visual acceptance.**
+>       - [ ] The six existing captures of §7 are checked in the milestone that ships their tab.
+>       - [ ] New captures go through the same `shot` helper (§6): `PORT%20PERF` → `performance` (M1), `PORT%20ESG` → `esg` (M1), `PORT%20VAR` → `var` (M2), `PORT%20STAT` → `statistical-summary` (M2), `PORT%20TREND` → `trend` (M3), `PORT%20INTRA` → `intraday` (M3).
+>       - [ ] Each new capture is compared with its PT prototype (27–31) and a PASS verdict is recorded with both paths. The ESG capture is checked against `DESIGN.md` §1 and the kit `EmptyState` only.
+>       - [ ] A DOM test asserts every label named in items 4–9 for the tab.
+>       - [ ] Every capture shows the 12-tab row of item 1.
+>
+> 14. **Budgets** (added to §5; warm worker, the §5 fixtures, 200 holdings and a 500-name benchmark).
+>
+>     | Path | Budget |
+>     |---|---|
+>     | `port.perf.summary` + `port.perf.series` (5 years daily) | < 500 ms |
+>     | `port.var.summary` + `port.var.components` (historical, 500 scenarios × 700 names) | < 300 ms |
+>     | `port.var.backtest` (250 sessions) | < 2 s |
+>     | `port.stats.summary` + `port.stats.histogram` | < 200 ms |
+>     | `port.trend.run` (12 month-ends, cached artifacts) | < 5 s (a cold point adds the §5 estimate budget) |
+>     | `port.intraday.basis` | < 150 ms |
+>     | `pnl.ts` recompute for 500 names | < 2 ms |
+>     | Tab switch | p95 frame < 16.67 ms (as §5) |
+>
+> 15. **Text changes.** Only the wording that points to this amendment changes:
+>     - the header Execution Wave and Branch lines;
+>     - §3: VaR moves into scope in M2; ESG analytics and intraday risk stay out;
+>     - §4.9: the new ops of items 4–9 and `InsufficientHistory`;
+>     - §4.10: the tab row and routing;
+>     - §4.11: the modifiers;
+>     - §6.1 and §7: the milestone mapping.
+>
+>     The risk model, the analytics formulas of §4.4–§4.8, the Arrow contracts already frozen and the §2 boundary are unchanged.
 
 ---
 
@@ -65,8 +379,8 @@ The implementing agent may create or modify **ONLY** the paths below inside `../
 - Order routing, OMS/EMS, broker connectivity, live trading (Sentinel is a research terminal).
 - **Vendor risk models and licensed index data.** No third-party factor model, no licensed index constituent weights; official benchmark weights only where an official free source exists and a connector Spec delivers it (Q3).
 - Exact mixed-integer optimization (cardinality, round lots, minimum hold/trade as hard integer constraints). v1 uses a documented **round-and-repair heuristic** (§4.7.4) and says so in the UI (Q5).
-- Intraday risk, options/derivatives Greeks, fixed-income risk (curves, duration, spread), currency hedging programs, multi-period/dynamic optimization, market-impact cost models beyond linear bps.
-- VaR/CVaR UI (functions exist in SPEC-0017; a `VaR` tab is a later increment), ESG portfolio analytics, "Custom" and "Risk change" risk sub-tabs.
+- Intraday risk (the Intraday tab of Amendment A1 item 8 is live P&L, not risk), options/derivatives Greeks, fixed-income risk (curves, duration, spread), currency hedging programs, multi-period/dynamic optimization, market-impact cost models beyond linear bps.
+- ESG portfolio analytics (the ESG tab is a gated state, Amendment A1 item 9), "Custom" and "Risk change" risk sub-tabs. *(The VaR/CVaR UI moved into scope in M2, Amendment A1 item 5.)*
 - Editing SPEC-0017's `squant.portfolio`/`squant.risk`/`squant.backtest` code, the SQuant field catalog, or any storage writer.
 - New catalog codes (PORT sub-functions are modifiers, §4.11).
 
@@ -271,6 +585,8 @@ All payloads are serde-validated camelCase JSON ≤ 256 KiB; every data op requi
 | `port.scen.library`, `port.scen.save_custom`, `port.scen.run` | JSON | §4.8 |
 | `port.security_scores`, `port.weight_history` | JSON | style z-scores and `Triage` for one FIGI; weight history per portfolio (consumed by SPEC-0023 `TEAR`) |
 
+Amendment A1 items 4–9 add `port.perf.{summary,series,calendar}`, `port.var.{summary,components,distribution,backtest}`, `port.stats.{summary,histogram,rolling}`, `port.trend.{run,result}`, `port.intraday.basis` and `port.esg.summary`, and the error code `InsufficientHistory { needed, got }`.
+
 Typed error codes (`PortErrorCode`, mapped into `SQuantError` → `IpcError` per SPEC-0015): `DatasetUnavailable { dataset }`, `CurrencyConversionUnavailable`, `InvalidAsOf`, `UnknownPortfolio`, `UnknownBenchmark`, `ImportRejected { exceptions }`, `ModelNotEstimated`, `OptimizationInfeasible { groups }`, `OptimizationUnbounded`, `SolverFailed { status }`, `TooManyRows`, `JobCancelled`.
 
 ### 4.10 Widget Pack (`apps/desktop/src/widgets/port/**`)
@@ -282,6 +598,7 @@ data/port-client.ts       # json(op, payload) -> ctx.dataHub.executeControlComma
 data/demo.ts, fixtures/   # DemoPortSource (seed 20261207)
 shell/ holdings/ risk/ attribution/ dashboard/ optimize/ scenarios/ charts/ shared/
 ```
+- **Tabs and routing (Amendment A1 item 1 supersedes the tab row and the modifier list below):** 12 function tabs through `PanelHost.setFunctionTabs`, in the order Holdings, Intraday, Trend, Risk, VaR, ESG, Performance, Attribution, Dashboard, Scenarios, Optimize, Statistical summary.
 - **Routing:** `PRTU` (via `invokedCode`) → Holdings manager (ledger editor and CSV import through SPEC-0017 `analytics.portfolio.*` plus §4.3). `PORT` + modifier → tab: `HOLD`, `RISK` (default), `ATTR`, `DASH`, `OPT`, `SCEN`.
 - **Header row:** Portfolio ▾, Benchmark ▾ (proxy label when applicable), Risk model ▾, As of, Currency, **Manage ▾**, **Export ▾** (CSV/PNG), **Settings ▾**. Tab row: `Holdings | Risk | Attribution | Dashboard | Optimize | Scenarios`.
 - **Risk (ref TEV):** hero `StatFigure` "Total active risk" (e.g. `5.7%`), Factor % / Idiosyncratic % with `InlineBar`, Beta (ex-ante); three cards "Top 5 CTEV by factor group / by classification / by security" with inline bars; `Exceptions (n)`; sub-tabs `Overview | Factor risk | Idiosyncratic | Securities | Historical`; Overview = Portfolio info and Benchmark info `KeyValue` + "Top 15 CTEV by factor" (Factor, Active exp., Vol %, CTEV) + "Top 15 CTEV by idiosyncratic" (Security, Active wgt, Spec. vol, CTEV).
@@ -296,7 +613,7 @@ shell/ holdings/ risk/ attribution/ dashboard/ optimize/ scenarios/ charts/ shar
 
 ### 4.11 Catalog & SPEC-0017 Amendment A1
 
-- **No new codes.** `PORT` (alias `PRTU`) stays in domain 7; sub-functions are **modifiers** parsed by the existing grammar (`PORT RISK`, `PORT ATTR`, `PORT DASH`, `PORT OPT`, `PORT SCEN`, `PORT HOLD`). Architect edit: add these modifiers to the `PORT` keywords/help text. `PORT` is reported for promotion to `Implemented`.
+- **No new codes.** `PORT` (alias `PRTU`) stays in domain 7; sub-functions are **modifiers** parsed by the existing grammar (`PORT RISK`, `PORT ATTR`, `PORT DASH`, `PORT OPT`, `PORT SCEN`, `PORT HOLD`; Amendment A1 adds `INTRA`, `TREND`, `VAR`, `ESG`, `PERF` and `STAT`, X-24-01). Architect edit: add these modifiers to the `PORT` keywords/help text. `PORT` is reported for promotion to `Implemented`.
 - **SPEC-0017 Amendment A1 (Architect, before Wave 6):** remove the `PORT`/`PRTU` desktop widget (§4.6 UI and the `registration.ts` entry) from SPEC-0017; keep `analytics.portfolio.*`, `analytics.port.snapshot`, `portfolio_store.rs` and all Python libraries. Two registrations for `PORT` would make `findWidget` order-dependent; a vitest in this Spec asserts exactly one discovered registration claims `PORT`.
 
 ### 4.12 Cross-Spec Contracts Required (pre-flight)
@@ -371,12 +688,14 @@ git diff --name-only origin/main...HEAD
 ```
 Record literal outputs in `.sentinel/handoff.json` (schema `.sentinel/handoff-template.json`).
 
-### 6.1 Increments (each = commit + push to the draft PR)
+### 6.1 Increments (each = commit + push to the draft PR; Amendment A1 item 10 maps them to milestones M1–M3)
 1. Rust `port.` router, DTOs, validation, file store, job plumbing, contract fixtures. 2. Holdings import + benchmarks. 3. Risk model (returns, descriptors, regression, PCA, covariance, specific, artifacts). 4. Risk analytics. 5. Attribution views. 6. Optimizer (problem, solve, diagnosis, round-and-repair, frontier, backtest, trades). 7. Scenarios. 8. Widget pack + demo adapter + vitest. 9. Perf runs, captures, handoff.
 
 ---
 
 ## 7. Binary Acceptance Criteria
+
+*Amendment A1 item 13 adds per-tab criteria. Each milestone checks the criteria for the tabs it ships, plus the architecture, hygiene and process items.*
 
 **Architecture & hygiene**
 - [ ] `python3 tools/check_deps.py` exits `0`; `cargo deny check` passes unchanged; `git diff origin/main...HEAD -- Cargo.lock python/squant/uv.lock apps/desktop/package-lock.json` is empty and no manifest dependency changed.
@@ -432,7 +751,7 @@ Record literal outputs in `.sentinel/handoff.json` (schema `.sentinel/handoff-te
 ## Open Questions for the Human Owner (defaults applied until answered)
 
 - **Q1 — Numerical engine.** *Recommendation:* Python in the SQuant worker pool (reuses SPEC-0017's audited stack and tests; Clarabel via cvxpy), not a new Rust linear-algebra/solver stack in the desktop.
-- **Q2 — SPEC-0017 Amendment A1.** *Recommendation:* approve now, before Wave 6 starts, so SPEC-0017 never builds a throw-away `PORT` UI.
+- **Q2 — SPEC-0017 Amendment A1.** *Recommendation:* approve now, before Wave 6 starts, so SPEC-0017 never builds a throw-away `PORT` UI. *Resolved (Architect, 2026-12-08):* SPEC-0017 Amendment A1 is written and approved; the `PORT`/`PRTU` widget belongs to this Spec.
 - **Q3 — Benchmarks.** *Recommendation:* v1 = user CSV constituents, single-security (e.g. an index ETF) and a clearly labelled membership proxy; add a small provider Spec for B3's free official index theoretical portfolios; never present licensed index weights we do not have.
 - **Q4 — Default model.** *Recommendation:* `hybrid` when fundamentals exist, automatic fall-back to `statistical` with a visible notice.
 - **Q5 — Integer constraints.** *Recommendation:* ship the flagged round-and-repair heuristic in v1; evaluate SCIP (Apache-2.0, via PySCIPOpt, MIT) for exact MIQP later, after a license and packaging review.
