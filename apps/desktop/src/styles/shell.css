@@ -726,7 +726,6 @@
   gap: 4px;
   height: 20px;
   padding: 0 6px;
-  flex: none;
   border-radius: var(--radius);
   font-size: var(--fs-label);
   color: var(--text-muted);
@@ -738,13 +737,14 @@
   color: var(--text-strong);
 }
 
+/* Header buttons shrink like the prototype's (flex 0 1 20px, down to the icon) when a narrow
+ * panel's header overflows; the title gives up most of the space first. */
 .panel__btn {
   width: 20px;
   height: 20px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex: none;
   border-radius: var(--radius);
   color: var(--text-faint);
 }
@@ -1012,6 +1012,47 @@
 .fresh-pop__foot {
   display: flex;
   justify-content: flex-end;
+}
+
+/* Demo header action (prototype 02: the G header's ALRT bell and its popover). */
+.panel__action.is-open {
+  background: var(--glass-hover);
+  color: var(--text-strong);
+}
+
+.ui-popover.action-pop-frame {
+  padding: 0;
+}
+
+.action-pop__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 6px 0 8px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-2);
+}
+
+.action-pop__title {
+  font-size: var(--fs-data);
+  font-weight: 500;
+  color: var(--text-strong);
+  white-space: nowrap;
+}
+
+.action-pop__body {
+  padding: 10px;
+}
+
+.action-pop__foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  height: 32px;
+  padding: 0 8px 0 10px;
+  border-top: 1px solid var(--line);
 }
 
 .notif-pop {

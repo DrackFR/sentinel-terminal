@@ -2,6 +2,7 @@
 // maximize, lock, snap, dock / tile / cascade presets, layout undo / redo and ticker-group sync.
 // Pure state (no DOM). All geometry comes from geometry.ts.
 import type { CanonicalIdentity } from "../registry/contracts";
+import type { IconName } from "../ui/icons";
 import { type FreshnessMeta, normalizeFreshness, pendingFreshness } from "./FreshnessBadge";
 import {
   type CanvasSize,
@@ -52,12 +53,27 @@ export const PRESETS: Readonly<Record<PresetId, LayoutPreset>> = {
 export type Direction = "left" | "right" | "up" | "down";
 export type ZoomLevel = "fit" | number;
 
+/**
+ * Demo-only header action (§4.14, prototype 02: the G header's ALRT bell, P1b). It is the entry point
+ * of a function that is not in the catalog yet: activating it opens a popover that says so.
+ */
+export interface DemoHeaderAction {
+  readonly icon: IconName;
+  /** Function code shown in the popover chip, e.g. "ALRT". */
+  readonly code: string;
+  /** Button label and tooltip, e.g. "New alert (ALRT)". */
+  readonly label: string;
+  /** Popover title, e.g. "New price alert". */
+  readonly title: string;
+}
+
 /** Demo-only header text (§4.14). `sec` is the selector's visible text (e.g. "AAPL US" + "EQ"). */
 export interface DisplayOverride {
   chip?: string;
   title?: string;
   suffix?: string;
   sec?: { text: string; cls: string };
+  action?: DemoHeaderAction;
 }
 
 export interface PanelState {

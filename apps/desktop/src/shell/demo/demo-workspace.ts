@@ -3,7 +3,7 @@
 // persistence, frozen clock, connection "Demo". Never reads or writes the user's workspace.
 import { resolveCommand } from "../../command-bar/catalog";
 import { type FreshnessCode, type FreshnessMeta, pendingFreshness } from "../FreshnessBadge";
-import type { DisplayOverride, LayoutManager, PanelSpec, PresetId, Rect, TickerGroup } from "../layout";
+import type { DemoHeaderAction, DisplayOverride, LayoutManager, PanelSpec, PresetId, Rect, TickerGroup } from "../layout";
 import type { WorkspaceModel } from "../workspace";
 
 export const DEMO_FROZEN_UTC = "2026-12-07T15:45:01Z";
@@ -50,7 +50,12 @@ export interface DemoPanel {
   readonly group: TickerGroup;
   readonly fresh: FreshnessCode;
   readonly focused?: boolean;
+  /** Header action of a function that is not in the catalog yet (prototype 02: ALRT from G). */
+  readonly action?: DemoHeaderAction;
 }
+
+/** Screen 02 (P1b): the ALRT form became a popover opened from the G header's bell. */
+export const DEMO_ALERT_ACTION: DemoHeaderAction = { icon: "bell", code: "ALRT", label: "New alert (ALRT)", title: "New price alert" };
 
 const r = (x: number, y: number, w: number, h: number): Rect => ({ x, y, w, h });
 
@@ -72,7 +77,7 @@ export const SCREEN_02: readonly DemoPanel[] = [
   { chip: "GRID", rect: r(4, 4, 1100, 1352), title: "Chart grid", suffix: "Cross-asset \u00b7 5 min", group: "A", fresh: "A" },
   { chip: "MOST", rect: r(1108, 4, 540, 900), title: "Most active", suffix: "Global", group: "A", fresh: "A", focused: true },
   { chip: "FX", rect: r(1108, 908, 540, 448), title: "FX cross rates", group: "B", fresh: "A" },
-  { chip: "G", rect: r(1652, 4, 880, 560), title: "Graph", suffix: "Intraday bars with studies", sec: { symbol: "NVDA", exchange: "US", cls: "EQ" }, group: "A", fresh: "A" },
+  { chip: "G", rect: r(1652, 4, 880, 560), title: "Graph", suffix: "Intraday bars with studies", sec: { symbol: "NVDA", exchange: "US", cls: "EQ" }, group: "A", fresh: "A", action: DEMO_ALERT_ACTION },
   { chip: "N", rect: r(1652, 568, 880, 400), title: "Intelligence feed", suffix: "Main \u00b7 66 items", group: "B", fresh: "A" },
   { chip: "HMAP", rect: r(1652, 972, 438, 384), title: "Market heatmap", suffix: "S&P 500 \u00b7 %Chg", group: "A", fresh: "A" },
   { chip: "ECO", rect: r(2094, 972, 438, 384), title: "Economic calendar", group: "B", fresh: "*" },
@@ -114,6 +119,7 @@ export function openDemoPanel(layout: LayoutManager, p: DemoPanel): string | und
   const override: DisplayOverride = { title: p.title };
   if (sub !== undefined) override.chip = p.chip;
   if (p.suffix !== undefined) override.suffix = p.suffix;
+  if (p.action !== undefined) override.action = p.action;
   if (p.sec !== undefined) override.sec = { text: p.sec.exchange !== undefined ? `${p.sec.symbol} ${p.sec.exchange}` : p.sec.symbol, cls: p.sec.cls };
   layout.setDisplayOverride(panel.id, override);
   // Groups are set after opening so a panel keeps its own prototype security text.
@@ -145,9 +151,10 @@ function addPages(ws: WorkspaceModel, n: number): void {
 
 /**
  * Builds the demo state for one screen. Returns the ids the shell needs for the overlays
- * (the GLCO panel whose Options menu is open on screen 01).
+ * (the GLCO panel whose Options menu is open on screen 01, the G panel whose ALRT popover is open
+ * on screen 02).
  */
-export function buildDemoWorkspace(host: DemoHost, demo: DemoOptions): { menuPanelId?: string } {
+export function buildDemoWorkspace(host: DemoHost, demo: DemoOptions): { menuPanelId?: string; actionPanelId?: string } {
   const ws = host.tabs;
   const first = ws.activeTab;
   if (demo.fn !== undefined) {
@@ -185,7 +192,8 @@ export function buildDemoWorkspace(host: DemoHost, demo: DemoOptions): { menuPan
     case "02": {
       ws.renameTab(first.id, "Launchpad: Cross-asset");
       addPages(ws, 3);
-      fillPage(ws.activePage.layout, "32:9", SCREEN_02);
+      const layout = ws.activePage.layout;
+      fillPage(layout, "32:9", SCREEN_02);
       tabsAfter([
         ["Launchpad: Credit PM", undefined],
         ["Macro", undefined],
@@ -198,7 +206,8 @@ export function buildDemoWorkspace(host: DemoHost, demo: DemoOptions): { menuPan
         fillPage(ws.activePage.layout, "16:9", SCREEN_01.slice(0, 1));
       }
       ws.activateTab(first.id);
-      return {};
+      const bell = layout.panels.find((p) => p.displayOverride?.action !== undefined);
+      return bell === undefined ? {} : { actionPanelId: bell.id };
     }
     case "03": {
       ws.renameTab(first.id, "Launchpad: Credit PM");

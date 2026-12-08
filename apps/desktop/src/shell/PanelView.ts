@@ -23,6 +23,7 @@ import {
 } from "../ui/panel-host";
 import { openPopover, type PopoverHandle } from "../ui/popover";
 import { Statement } from "../ui/Statement";
+import { attachTooltip } from "../ui/Tooltip";
 import {
   EPOCH_UTC,
   FRESHNESS_DESCRIPTION,
@@ -34,7 +35,7 @@ import {
   updateFreshnessBadge,
 } from "./FreshnessBadge";
 import { RESIZE_HANDLES, type ResizeHandle } from "./interaction";
-import type { LayoutManager, PanelState, TickerGroup } from "./layout";
+import type { DemoHeaderAction, LayoutManager, PanelState, TickerGroup } from "./layout";
 import { openLinkGroupMenu } from "./LinkGroupMenu";
 import { openPanelOptionsMenu } from "./PanelOptionsMenu";
 import { SecuritySelector } from "./SecuritySelector";
@@ -148,6 +149,11 @@ export class PanelView {
   private busy = false;
   private demoBadge: { el: HTMLElement; destroy(): void } | undefined;
   private freshPop: PopoverHandle | undefined;
+  /** Demo-only header action (§4.14): button, its tooltip and its "not available yet" popover. */
+  private actionBtn: HTMLButtonElement | undefined;
+  private actionKey = "";
+  private actionTip: (() => void) | undefined;
+  private actionPop: PopoverHandle | undefined;
   private freshBody: HTMLElement | undefined;
   private parts: { destroy(): void }[] = [];
 
@@ -355,6 +361,7 @@ export class PanelView {
       this.clockEl.textContent = `${this.env.clockText()} `;
     } else {
       this.clockEl.hidden = true;
+      this.syncHeaderAction(o?.action);
     }
     if (this.selector !== undefined) {
       // An `either` command opened without a security shows no empty selector (prototype 01/02).
@@ -366,6 +373,81 @@ export class PanelView {
         phaseLabel: MARKET_PHASE_LABEL[this.phase(state)],
       });
     }
+  }
+
+  /** Places, replaces or removes the demo header action between the freshness badge and Options. */
+  private syncHeaderAction(a: DemoHeaderAction | undefined): void {
+    const key = a === undefined ? "" : `${a.icon}|${a.code}|${a.label}|${a.title}`;
+    if (key === this.actionKey) return;
+    this.actionKey = key;
+    this.actionPop?.close();
+    this.actionTip?.();
+    this.actionTip = undefined;
+    this.actionBtn?.remove();
+    this.actionBtn = undefined;
+    if (a === undefined) return;
+    const b = btn("panel__btn panel__action", a.label);
+    b.append(icon(a.icon, 10));
+    b.setAttribute("aria-haspopup", "dialog");
+    b.setAttribute("aria-expanded", "false");
+    b.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      if (this.actionPop !== undefined) this.actionPop.close();
+      else this.openHeaderAction();
+    });
+    this.header.insertBefore(b, this.optBtn);
+    this.actionTip = attachTooltip(b, a.label);
+    this.actionBtn = b;
+  }
+
+  /** Opens the demo header action's popover; false when the panel has no header action. */
+  openHeaderAction(): boolean {
+    const b = this.actionBtn;
+    const a = this.env.layout.getPanel(this.panelId)?.displayOverride?.action;
+    if (b === undefined || a === undefined) return false;
+    if (this.actionPop !== undefined) return true;
+    const box = document.createElement("div");
+    box.className = "action-pop";
+    box.setAttribute("role", "dialog");
+    box.setAttribute("aria-label", a.title);
+    const head = document.createElement("div");
+    head.className = "action-pop__head";
+    const chip = document.createElement("span");
+    chip.className = "panel__chip";
+    chip.textContent = a.code;
+    const title = document.createElement("span");
+    title.className = "action-pop__title";
+    title.textContent = a.title;
+    head.append(chip, title);
+    const body = document.createElement("div");
+    body.className = "action-pop__body";
+    const note = Statement({ lead: `${a.code} is not available yet.`, rest: "This function arrives with a later Spec.", size: "sm" });
+    body.append(note.el);
+    const foot = document.createElement("div");
+    foot.className = "action-pop__foot";
+    const close = Button({ label: "Close", variant: "ghost", size: "sm", onClick: () => this.actionPop?.close() });
+    foot.append(close.el);
+    box.append(head, body, foot);
+    b.classList.add("is-open");
+    b.setAttribute("aria-expanded", "true");
+    this.actionPop = openPopover(b, box, {
+      width: 316,
+      align: "end",
+      autoFocus: false,
+      className: "action-pop-frame",
+      onClose: () => {
+        this.actionPop = undefined;
+        note.destroy();
+        close.destroy();
+        b.classList.remove("is-open");
+        b.setAttribute("aria-expanded", "false");
+      },
+    });
+    // Below the header, never over its bottom hairline (prototype 02: header bottom + 1px).
+    const headerBottom = this.header.getBoundingClientRect().bottom;
+    const frame = this.actionPop.el;
+    if (frame.getBoundingClientRect().top < headerBottom + 1) frame.style.setProperty("top", `${Math.round(headerBottom + 1)}px`);
+    return true;
   }
 
   private phase(state: PanelState): ReturnType<typeof marketPhase> {
@@ -818,6 +900,8 @@ export class PanelView {
   dispose(): void {
     this.clearFreshnessTimer();
     this.freshPop?.close();
+    this.actionPop?.close();
+    this.actionTip?.();
     for (const p of this.parts) p.destroy();
     this.selector?.destroy();
     this.unmountCurrent(); // callbacks during or after unmount() become no-ops

@@ -674,6 +674,8 @@ export class Shell {
     } else if (out.menuPanelId !== undefined) {
       const view = this.activeView.viewOf(out.menuPanelId);
       view?.openOptions("settings");
+    } else if (out.actionPanelId !== undefined) {
+      this.activeView.viewOf(out.actionPanelId)?.openHeaderAction();
     }
   }
 

@@ -66,6 +66,37 @@ describe("demo workspace", () => {
     expect(s.layout.panels.map((p) => p.rect)).toEqual(SCREEN_02.map((p) => p.rect));
   });
 
+  it("screen=02: the G header carries the ALRT bell (P1b) between freshness and Options, its popover open", () => {
+    const s = boot("?demo=1&screen=02");
+    const g = s.layout.panels.find((p) => p.invokedCode === "G")!;
+    const header = root!.querySelector<HTMLElement>(`.panel[data-panel-id="${g.id}"] .panel__header`)!;
+    const kids = [...header.children].map((c) => c.className);
+    const bellAt = kids.findIndex((c) => c.includes("panel__action"));
+    expect(kids[bellAt - 1]).toContain("freshness-badge");
+    expect(kids[bellAt + 1]).toContain("panel__opt");
+    const bell = header.querySelector<HTMLButtonElement>(".panel__action")!;
+    expect(bell.getAttribute("aria-label")).toBe("New alert (ALRT)");
+    expect(bell.getAttribute("aria-expanded")).toBe("true");
+    expect(bell.classList.contains("is-open")).toBe(true);
+    const pop = document.querySelector<HTMLElement>(".ui-popover.action-pop-frame")!;
+    expect(pop.querySelector(".panel__chip")?.textContent).toBe("ALRT");
+    expect(pop.querySelector(".action-pop__title")?.textContent).toBe("New price alert");
+    expect(pop.textContent).toContain("ALRT is not available yet.");
+    [...pop.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Close")!.click();
+    expect(document.querySelector(".action-pop-frame")).toBeNull();
+    expect(bell.getAttribute("aria-expanded")).toBe("false");
+    bell.click();
+    expect(document.querySelector(".action-pop-frame")).not.toBeNull();
+    bell.click();
+    expect(document.querySelector(".action-pop-frame")).toBeNull();
+    // Only the G panel has a header action; no other screen opens one.
+    expect(root!.querySelectorAll(".panel__action")).toHaveLength(1);
+    shell!.destroy();
+    shell = undefined;
+    boot("?demo=1");
+    expect(root!.querySelectorAll(".panel__action")).toHaveLength(0);
+  });
+
   it("screen=03 shows the New-tab page after Credit PM, Macro, Brazil", () => {
     const s = boot("?demo=1&screen=03");
     expect(s.tabs.tabs.map((t) => t.title)).toEqual(["Launchpad: Credit PM", "Macro", "Brazil", "New tab"]);
