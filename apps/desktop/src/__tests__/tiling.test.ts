@@ -263,39 +263,51 @@ describe("ticker-group propagation", () => {
     expect(a.symbol).toBe("PEP");
   });
 
-  it("group buttons in the UI cycle A -> B -> C -> None and sync headers", () => {
+  it("the link-group menu in the UI sets A / B / None and syncs headers", () => {
+    // SPEC-0020 §4.6: the header's cycling group button became a link square opening a None/A/B/C/D menu.
     h = makeShell();
     h.open("AAPL G");
     h.open("MSFT DES");
-    const btns = h.root.querySelectorAll<HTMLButtonElement>(".panel__group");
-    expect(btns[0]?.dataset["group"]).toBe("None");
-    btns[0]?.click();
+    const root = h.root;
+    const links = () => root.querySelectorAll<HTMLButtonElement>(".panel__link");
+    const pick = (i: number, group: string): void => {
+      links()[i]?.click();
+      document.querySelector<HTMLButtonElement>(`.ui-menu__item[data-id="group-${group}"]`)?.click();
+    };
+    expect(links()[0]?.classList.contains("is-a")).toBe(false);
+    pick(0, "A");
     expect(h.shell.layout.panels[0]?.group).toBe("A");
-    expect(h.root.querySelectorAll<HTMLButtonElement>(".panel__group")[0]?.dataset["group"]).toBe("A");
-    h.root.querySelectorAll<HTMLButtonElement>(".panel__group")[1]?.click();
-    h.root.querySelectorAll<HTMLButtonElement>(".panel__group")[1]?.click(); // None -> A, then A -> B? cycle check below
-    expect(["A", "B"]).toContain(h.shell.layout.panels[1]?.group);
+    expect(links()[0]?.classList.contains("is-a")).toBe(true);
+    pick(1, "B");
+    expect(h.shell.layout.panels[1]?.group).toBe("B");
+    pick(0, "None");
+    expect(h.shell.layout.panels[0]?.group).toBe("None");
+    expect(links()[0]?.classList.contains("is-a")).toBe(false);
   });
 });
 
-describe("top bar scale and presets in the shell", () => {
-  it("Ctrl+Alt+Up/Down steps the top bar scale within bounds", () => {
+describe("canvas zoom and presets in the shell", () => {
+  it("Ctrl+Alt+Up/Down steps the canvas zoom within bounds", () => {
+    // SPEC-0020 §4.5: the top bar scale (Ctrl+Alt+Up/Down) became the launchpad zoom.
     h = makeShell();
-    expect(h.shell.topbarScale).toBe(1);
+    h.open("AAPL G");
+    expect(h.shell.layout.zoom).toBe(1);
     h.key({ key: "ArrowUp", ctrlKey: true, altKey: true });
-    expect(h.shell.topbarScale).toBe(1.15);
+    expect(h.shell.layout.zoom).toBe(1.15);
     for (let i = 0; i < 10; i += 1) h.key({ key: "ArrowUp", ctrlKey: true, altKey: true });
-    expect(h.shell.topbarScale).toBe(1.5);
+    expect(h.shell.layout.zoom).toBe(1.5);
     h.key({ key: "ArrowDown", ctrlKey: true, altKey: true });
-    expect(h.shell.topbarScale).toBe(1.3);
-    expect(h.root.querySelector<HTMLElement>(".topbar")?.style.getPropertyValue("--topbar-scale")).toBe("1.3");
+    expect(h.shell.layout.zoom).toBe(1.3);
+    expect(h.root.querySelector<HTMLElement>(".canvas")?.style.getPropertyValue("transform")).toBe("scale(1.3)");
   });
 
-  it("preset buttons switch the grid", () => {
+  it("the Desktop preset menu switches the tile preset", () => {
+    // SPEC-0020 §4.5: the preset buttons became the toolbar's Desktop ▾ menu.
     h = makeShell("32:9");
-    h.root.querySelector<HTMLButtonElement>('.preset[data-preset="16:9"]')?.click();
-    expect(h.shell.workspace.dataset["preset"]).toBe("16:9");
-    expect(h.shell.workspace.style.gridTemplateColumns).toContain("12");
+    h.open("AAPL G");
+    h.root.querySelector<HTMLButtonElement>('.tbtn[data-action="desktop"]')?.click();
+    document.querySelector<HTMLButtonElement>('.ui-menu__item[data-id="preset:16:9"]')?.click();
+    expect(h.shell.layout.preset.id).toBe("16:9");
   });
 });
 

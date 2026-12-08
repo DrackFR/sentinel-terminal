@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { buildRegistry } from "../registry/bootstrap";
 import type { WidgetMountContext, WidgetRegistration } from "../registry/contracts";
+import { createMemoryPersistence } from "../shell/persistence";
 import { Shell } from "../shell/Shell";
 
 let shell: Shell | undefined;
@@ -11,7 +12,13 @@ function setup(registrations: WidgetRegistration[]): HTMLElement {
   document.body.replaceChildren();
   const root = document.createElement("div");
   document.body.append(root);
-  shell = new Shell(root, { registry: buildRegistry({}, { w: { WIDGET_REGISTRATIONS: registrations } }) });
+  // SPEC-0020: the workspace persists; tests start from an empty in-memory store.
+  shell = new Shell(root, {
+    registry: buildRegistry({}, { w: { WIDGET_REGISTRATIONS: registrations } }),
+    persistence: createMemoryPersistence(),
+    clock: false,
+    autosave: false,
+  });
   return root;
 }
 

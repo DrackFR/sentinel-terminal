@@ -2,6 +2,7 @@
 import { buildRegistry } from "../registry/bootstrap";
 import { Shell, type ShellOptions } from "../shell/Shell";
 import type { PresetId } from "../shell/layout";
+import { createMemoryPersistence } from "../shell/persistence";
 
 export interface Harness {
   shell: Shell;
@@ -17,7 +18,15 @@ export function makeShell(preset: PresetId = "32:9", extra: Partial<ShellOptions
   const root = document.createElement("div");
   document.body.append(root);
   const clock = { t: 1000 };
-  const shell = new Shell(root, { registry: buildRegistry({}, {}), preset, now: () => clock.t, ...extra });
+  const shell = new Shell(root, {
+    registry: buildRegistry({}, {}),
+    preset,
+    now: () => clock.t,
+    persistence: createMemoryPersistence(),
+    clock: false,
+    autosave: false,
+    ...extra,
+  });
   return {
     shell,
     root,
