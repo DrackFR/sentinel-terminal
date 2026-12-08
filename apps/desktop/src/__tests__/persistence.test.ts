@@ -186,6 +186,7 @@ describe("persistence v1", () => {
 
   it("under a live DataHub a persisted mock FIGI is dropped and makes zero market:quote subscriptions (S4/D2)", async () => {
     const topics: string[] = [];
+    let mounts = 0;
     const live: DataHubClient = {
       subscribeTopic: (topic: string) => {
         topics.push(topic);
@@ -198,6 +199,7 @@ describe("persistence v1", () => {
     const panel = a.tabs[0]!.pages[0]!.panels[0]!;
     panel.figiOrigin = "mock";
     panel.figi = "BBGMOCK00001";
+    a.tabs[0]!.activePageIndex = 0;
     const registry = buildRegistry(
       { "../ipc/index.ts": { createDataHubClient: () => live } },
       {
@@ -211,6 +213,7 @@ describe("persistence v1", () => {
                 _c: HTMLElement,
                 ctx: { canonicalFigi?: string; dataHub: DataHubClient },
               ) {
+                mounts += 1;
                 if (ctx.canonicalFigi !== undefined)
                   void ctx.dataHub.subscribeTopic(
                     `market:quote:${ctx.canonicalFigi}`,
@@ -233,6 +236,8 @@ describe("persistence v1", () => {
       autosave: false,
     });
     await Promise.resolve();
+    expect(registry.usingMockDataHub).toBe(false);
+    expect(mounts).toBeGreaterThan(0);
     expect(s.layout.panels[0]?.figi).toBeUndefined();
     expect(topics.filter((t) => t.startsWith("market:quote:"))).toEqual([]);
     s.destroy();
