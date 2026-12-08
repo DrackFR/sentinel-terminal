@@ -23,24 +23,23 @@ function sourceFiles(): { rel: string; text: string }[] {
 const foreign = (rel: string): boolean => /^(ipc|widgets)\//.test(rel);
 const prod = () => sourceFiles().filter((f) => !f.rel.startsWith("__tests__/") && !foreign(f.rel));
 
-describe("design tokens", () => {
+describe("design tokens (UI 2.0)", () => {
   const tokens = fs.readFileSync(new URL("styles/tokens.css", srcDir), "utf-8");
 
   it.each([
-    ["--bg-canvas", "#000000"], ["--bg-panel", "#07080A"], ["--bg-header", "#0E1116"], ["--bg-elevated", "#161B22"],
-    ["--border-default", "#1F242D"], ["--border-focus", "#384152"], ["--border-active-indicator", "#C0C8D2"],
-    ["--text-primary", "#E6EAF0"], ["--text-secondary", "#9AA4B2"], ["--text-muted", "#5C6675"],
-    ["--semantic-up", "#18C97E"], ["--semantic-down", "#F2484B"], ["--semantic-warn", "#F5A524"], ["--semantic-ai", "#4CC9F0"],
+    ["--bg", "#000000"], ["--surface", "#0a0a0b"], ["--surface-2", "#111113"], ["--surface-3", "#18181b"],
+    ["--text-strong", "#ffffff"], ["--text", "#ededee"], ["--accent", "#78aaff"],
+    ["--up", "#4cc38a"], ["--down", "#e5484d"], ["--warn", "#d6a64a"],
   ])("%s = %s", (name, value) => {
     expect(tokens).toMatch(new RegExp(`${name}:\\s*${value};`, "i"));
   });
 
-  it("defines typography tokens and tabular-nums", () => {
-    for (const name of ["--font-ui", "--font-mono", "--text-size-ui", "--text-size-data", "--line-height-data"]) {
+  it("defines the UI 2.0 typography tokens and tabular figures, and no mono token", () => {
+    for (const name of ["--font-display", "--font-ui", "--font-chip", "--fs-micro", "--fs-label", "--fs-data", "--fs-title", "--row-h"]) {
       expect(tokens).toContain(`${name}:`);
     }
-    expect(tokens).toContain("--line-height-data: 1.25");
-    expect(tokens).toContain("font-variant-numeric: tabular-nums");
+    expect(tokens).toContain("--numeric: tabular-nums;");
+    expect(tokens).not.toContain("--font-mono");
   });
 });
 
@@ -74,9 +73,53 @@ describe("hygiene (src/**)", () => {
     expect(bootstrap).not.toMatch(/^import .*["']\.\.\/(ipc|widgets)/m);
   });
 
-  it("no external CDN references and no shadows or gradients in styles", () => {
+  it("no external CDN references and no gradients in styles; box-shadow only var(--glow) or none (rules 5, 6, 8)", () => {
     const css = prod().filter((f) => f.rel.endsWith(".css"));
-    expect(css.filter((f) => /box-shadow|gradient\(/.test(f.text.replace(/\/\*[\s\S]*?\*\//g, ""))).map((f) => f.rel)).toEqual([]);
+    const shadow = (text: string): boolean =>
+      [...stripComments(text).matchAll(/box-shadow\s*:\s*([^;}]+)/g)].some((m) => !/^(var\(--glow\)|none)$/.test((m[1] ?? "").trim()));
+    expect(css.filter((f) => shadow(f.text)).map((f) => f.rel)).toEqual([]);
+    expect(css.filter((f) => /gradient\(/.test(stripComments(f.text))).map((f) => f.rel)).toEqual([]);
     expect(prod().filter((f) => /https?:\/\//.test(f.text)).map((f) => f.rel)).toEqual([]);
+  });
+});
+
+// SPEC-0020 §4.1 static style rules (CSS checked with comments stripped; tokens.css exempt from 1-3).
+function stripComments(text: string): string {
+  return text.replace(/\/\*[\s\S]*?\*\//g, "");
+}
+function declValues(text: string, prop: string): string[] {
+  return [...stripComments(text).matchAll(new RegExp(`(?<![-\\w])${prop}\\s*:\\s*([^;}]+)`, "g"))].map((m) => (m[1] ?? "").trim());
+}
+
+describe("UI 2.0 static style rules (SPEC-0020 §4.1)", () => {
+  const css = () => prod().filter((f) => f.rel.endsWith(".css") && f.rel !== "styles/tokens.css");
+
+  it("rule 2: every font-family is a var(--font-display|--font-ui|--font-chip); no monospace anywhere", () => {
+    const bad = css().filter((f) => declValues(f.text, "font-family").some((v) => !/^var\(--font-(display|ui|chip)\)$/.test(v)));
+    expect(bad.map((f) => f.rel)).toEqual([]);
+    const text = (f: { rel: string; text: string }): string => (f.rel === "styles/tokens.css" ? stripComments(f.text) : f.text);
+    expect(prod().filter((f) => /monospace|JetBrains|--font-mono/.test(text(f))).map((f) => f.rel)).toEqual([]);
+  });
+
+  it("rule 3: every font-size is a var(--fs-*) or inherit", () => {
+    const bad = css().filter((f) => declValues(f.text, "font-size").some((v) => !/^(var\(--fs-[a-z0-9-]+\)|inherit)$/.test(v)));
+    expect(bad.map((f) => f.rel)).toEqual([]);
+  });
+
+  it("rule 4: border-radius is var(--radius), var(--radius-md), 0 or 50%", () => {
+    const all = prod().filter((f) => f.rel.endsWith(".css"));
+    const bad = all.filter((f) => declValues(f.text, "border-radius").some((v) => !/^(var\(--radius\)|var\(--radius-md\)|0|50%)$/.test(v)));
+    expect(bad.map((f) => f.rel)).toEqual([]);
+  });
+
+  it("rule 7: no !important", () => {
+    const all = prod().filter((f) => f.rel.endsWith(".css"));
+    expect(all.filter((f) => /!important/.test(stripComments(f.text))).map((f) => f.rel)).toEqual([]);
+  });
+
+  it("rule 9: TS never writes HTML strings or style attributes (CSSOM setProperty only)", () => {
+    const ts = prod().filter((f) => f.rel.endsWith(".ts"));
+    const bad = ts.filter((f) => /\.innerHTML\s*=|insertAdjacentHTML|outerHTML\s*=|setAttribute\(\s*["']style|\.style\.cssText/.test(f.text));
+    expect(bad.map((f) => f.rel)).toEqual([]);
   });
 });

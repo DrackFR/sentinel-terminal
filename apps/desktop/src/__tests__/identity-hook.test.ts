@@ -12,6 +12,7 @@ import type {
 } from "../registry/contracts";
 import { mockFreshness } from "../registry/mock-datahub";
 import { LayoutManager } from "../shell/layout";
+import { createMemoryPersistence } from "../shell/persistence";
 import { Shell } from "../shell/Shell";
 import { clearLogs, recentLogs } from "../telemetry/logger";
 
@@ -54,7 +55,8 @@ function mount(registry: Registry): Shell {
   document.body.replaceChildren();
   const root = document.createElement("div");
   document.body.append(root);
-  shell = new Shell(root, { registry });
+  // SPEC-0020: the workspace persists; tests start from an empty in-memory store.
+  shell = new Shell(root, { registry, persistence: createMemoryPersistence(), clock: false, autosave: false });
   return shell;
 }
 
@@ -230,7 +232,7 @@ describe("3-6. live identity resolution", () => {
 
 describe("7. layout.ts:515 navigation clears a stale exchange / asset class", () => {
   it("setSymbol replaces the full identity and keeps its public signature", () => {
-    const m = new LayoutManager("32:9");
+    const m = new LayoutManager({ preset: "32:9" });
     const p = m.openPanel({
       commandCode: "DES",
       title: "DES",
@@ -251,7 +253,7 @@ describe("7. layout.ts:515 navigation clears a stale exchange / asset class", ()
   });
 
   it("group propagation carries the full identity to every member", () => {
-    const m = new LayoutManager("32:9");
+    const m = new LayoutManager({ preset: "32:9" });
     const a = m.openPanel({ commandCode: "DES", title: "DES", symbol: "PETR4", figi: "BBG000BBSNB3", exchange: "B3", assetClass: "EQ", freshness: mockFreshness() });
     const b = m.openPanel({ commandCode: "G", title: "G", symbol: "VALE3", figi: "BBG000BBNJ44", exchange: "B3", assetClass: "EQ", freshness: mockFreshness() });
     m.setGroup(a!.id, "B");
@@ -290,9 +292,10 @@ describe("8. PanelView.ts:152 a throwing unmount() does not abort the remount", 
     expect(() => s.layout.setSymbol(id, "BBG000BPH459", "MSFT")).not.toThrow();
     expect(mounts).toBe(2);
     expect(document.querySelector(".panel__body")?.textContent).toBe("mount 2");
-    const w = warnings();
-    expect(w.map((x) => x.message)).toEqual(["widget unmount threw; remount continues"]);
-    expect(w[0]?.fields).toEqual({ panel: id, commandCode: "DES" });
+    // SPEC-0020 §4.7 item 1: one `error` record `widget unmount threw` with { panel, code }.
+    const w = recentLogs().filter((r) => r.level === "error");
+    expect(w.map((x) => x.message)).toEqual(["widget unmount threw"]);
+    expect(w[0]?.fields).toEqual({ panel: id, code: "DES" });
     expect(JSON.stringify(recentLogs())).not.toContain("secret widget failure");
   });
 });
