@@ -13,18 +13,21 @@ use arrow_schema::{DataType, Field, Schema, SchemaRef};
 use arrow_select::concat::concat_batches;
 use duckdb::{params, params_from_iter, types::Value};
 use sentinel_core::{
-    macro_pit_arrow_schema, ohlcv_arrow_schema, AnalyticalBatch, AssetClass, CorporateActionEvent,
-    ExtractedKpi, Figi, MacroObservation, PointInTimeQuery, RawOhlcvBar,
+    macro_pit_arrow_schema, ohlcv_arrow_schema, AnalyticalBatch, AssetClass, BarClock,
+    CorporateActionEvent, ExtractedKpi, Figi, MacroObservation, PointInTimeQuery, RawOhlcvBar,
 };
 
 use crate::blocking::Connection;
 use crate::config::ensure_parent;
 use crate::{pit_guard, ReadOnlyStoragePaths, StorageConfig, StorageError};
 
+/// Bars whose label is in `[start, end]` and that were knowable at `as_of` (Rule D3).
+/// A file without `known_at_ns` fails the scan: nothing infers it from a label.
 const RAW_BARS: &str = "
     SELECT timestamp_ns, open, high, low, close, volume
     FROM read_parquet(?, hive_partitioning = false) AS raw_ohlcv
-    WHERE timestamp_ns BETWEEN ? AND ?";
+    WHERE timestamp_ns BETWEEN ? AND ?
+      AND known_at_ns <= ?";
 
 /// Local analytical store. Parquet files are the source of truth for history.
 #[derive(Clone)]
@@ -98,17 +101,40 @@ impl AnalyticalStore {
     }
 
     /// Writes one calendar-year partition. Bars may be supplied in any order.
+    ///
+    /// Each row stores `known_at_ns = bar_known_at_ns(bar, clock)`. `captured_at` is the
+    /// instant the vendor response was fully received.
+    ///
+    /// # Errors
+    ///
+    /// [`StorageError::InvalidInput`], with nothing written, when a bar has no valid
+    /// knowable instant under `clock` or is still forming (`known_at_ns > captured_at`).
     pub async fn write_raw_ohlcv_parquet(
         &self,
         figi: &Figi,
         asset_class: AssetClass,
         region: &str,
+        clock: &BarClock,
+        captured_at: jiff::Timestamp,
         bars: &[RawOhlcvBar],
     ) -> Result<PathBuf, StorageError> {
         let root = self.paths.parquet_root.clone();
-        let (figi, region, bars) = (figi.clone(), region.to_owned(), bars.to_vec());
+        let (figi, region, clock, bars) = (
+            figi.clone(),
+            region.to_owned(),
+            clock.clone(),
+            bars.to_vec(),
+        );
         tokio::task::spawn_blocking(move || {
-            partitions::write_ohlcv(&root, &figi, asset_class, &region, bars)
+            partitions::write_ohlcv(
+                &root,
+                &figi,
+                asset_class,
+                &region,
+                &clock,
+                captured_at,
+                bars,
+            )
         })
         .await?
     }
@@ -163,12 +189,14 @@ impl AnalyticalStore {
         partitions::snapshot_path(&self.paths.parquet_root, dataset_id, hash)
     }
 
-    /// Returns the six raw price columns for an inclusive nanosecond range.
+    /// Returns the six raw price columns for an inclusive label range `start_ns..=end_ns`,
+    /// limited to bars knowable at `as_of_ns` (`known_at_ns <= as_of_ns`, Rule D3).
     pub async fn query_raw_ohlcv_arrow(
         &self,
         figi: &Figi,
         start_ns: i64,
         end_ns: i64,
+        as_of_ns: i64,
     ) -> Result<AnalyticalBatch, StorageError> {
         let root = self.paths.parquet_root.clone();
         let figi = figi.clone();
@@ -189,7 +217,7 @@ impl AnalyticalStore {
                 let mut stmt = db.prepare_cached(&sql)?;
                 collect_arrow(
                     schema,
-                    stmt.stream_arrow(params![Value::List(files), start_ns, end_ns])?,
+                    stmt.stream_arrow(params![Value::List(files), start_ns, end_ns, as_of_ns])?,
                 )
             })
             .await
@@ -222,6 +250,7 @@ impl AnalyticalStore {
 
     /// Joins raw bars to the latest macro observation date at or before each
     /// UTC bar date, using one fixed knowledge cutoff for the whole screen.
+    /// The same cutoff gates the bars: `known_at_ns <= query.as_of_date` (Rule D3).
     /// A historical backtest must perform separate queries for its cutoffs.
     pub async fn query_ohlcv_with_macro_pit_arrow(
         &self,
@@ -241,7 +270,13 @@ impl AnalyticalStore {
                 return empty(schema);
             }
             let macros = macro_files(&root, &query)?;
-            let bar_args = [Value::List(bars), Value::BigInt(start_ns), Value::BigInt(end_ns)];
+            // Same i128 binding as the macro-side PIT guard.
+            let bar_args = [
+                Value::List(bars),
+                Value::BigInt(start_ns),
+                Value::BigInt(end_ns),
+                Value::HugeInt(query.as_of_date.as_nanosecond()),
+            ];
             if macros.is_empty() {
                 let sql = format!("SELECT b.*, NULL::DOUBLE AS macro_value FROM ({RAW_BARS}) b ORDER BY timestamp_ns");
                 let mut stmt = db.prepare_cached(&sql)?;

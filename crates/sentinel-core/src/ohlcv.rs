@@ -78,7 +78,9 @@ pub fn bar_known_at_ns(bar: &RawOhlcvBar, clock: &BarClock) -> Result<i64, CoreE
             .and_then(|length| bar.timestamp_ns.checked_add(length))
             .ok_or_else(|| invalid("intraday bar end overflows"))?,
         BarClock::Daily { .. } if bar.timestamp_ns.rem_euclid(NANOS_PER_DAY) != 0 => {
-            return Err(invalid("daily bar label must be 00:00:00Z of the trade date"));
+            return Err(invalid(
+                "daily bar label must be 00:00:00Z of the trade date",
+            ));
         }
         BarClock::Daily { exchange_tz: None } => bar
             .timestamp_ns

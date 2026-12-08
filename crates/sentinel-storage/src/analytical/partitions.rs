@@ -13,8 +13,8 @@ use duckdb::types::Value;
 use jiff::{tz::TimeZone, Timestamp};
 use parquet::{arrow::ArrowWriter, file::properties::WriterProperties};
 use sentinel_core::{
-    macro_pit_arrow_schema, parquet_partition_path, AnalyticalBatch, AssetClass,
-    CorporateActionEvent, CorporateActionKind, ExtractedKpi, Figi, KpiReviewStatus,
+    bar_known_at_ns, macro_pit_arrow_schema, parquet_partition_path, AnalyticalBatch, AssetClass,
+    BarClock, CorporateActionEvent, CorporateActionKind, ExtractedKpi, Figi, KpiReviewStatus,
     MacroObservation, RawOhlcvBar,
 };
 use sha2::{Digest, Sha256};
@@ -23,6 +23,8 @@ use tempfile::NamedTempFile;
 use crate::{pit_guard::epoch_day, StorageError};
 
 pub(super) const OHLCV: &str = "raw_ohlcv";
+/// Storage-only column of `raw_ohlcv`: the bar's knowable instant (Rule D3, SPEC-0003 A2).
+pub(super) const KNOWN_AT_NS: &str = "known_at_ns";
 pub(super) const MACRO: &str = "macro_pit_vintages";
 const ACTIONS: &str = "corporate_actions";
 const KPIS: &str = "extracted_kpis";
@@ -110,11 +112,17 @@ fn write_partition(dir: &Path, prefix: &str, batch: &RecordBatch) -> Result<Path
     Ok(path)
 }
 
+/// Writes one `raw_ohlcv` partition with each bar's knowable instant.
+///
+/// Every check runs before any file is created: a bar without a valid knowable
+/// instant, or a forming bar (`known_at_ns > captured_at`), writes nothing.
 pub(super) fn write_ohlcv(
     root: &Path,
     figi: &Figi,
     asset_class: AssetClass,
     region: &str,
+    clock: &BarClock,
+    captured_at: Timestamp,
     mut bars: Vec<RawOhlcvBar>,
 ) -> Result<PathBuf, StorageError> {
     bars.sort_by_key(|bar| bar.timestamp_ns);
@@ -125,14 +133,29 @@ pub(super) fn write_ohlcv(
         ohlcv_year(first.timestamp_ns)?,
         ohlcv_year(last.timestamp_ns)?,
     ])?;
+    let captured_at_ns = archived_timestamp(captured_at)?;
+    let mut known_at = Vec::with_capacity(bars.len());
+    for bar in &bars {
+        let instant = bar_known_at_ns(bar, clock).map_err(|_| {
+            StorageError::InvalidInput("bar has no valid knowable instant for its clock")
+        })?;
+        if instant > captured_at_ns {
+            return Err(StorageError::InvalidInput(
+                "forming bar: known_at_ns is later than captured_at",
+            ));
+        }
+        known_at.push(instant);
+    }
     let dir = parquet_partition_path(&root.join(OHLCV), asset_class, region, year);
     let batch = AnalyticalBatch::from_ohlcv(&bars)?;
     let mut fields = batch.record_batch().schema().fields().to_vec();
     fields.push(Arc::new(Field::new("figi", DataType::Utf8, false)));
+    fields.push(Arc::new(Field::new(KNOWN_AT_NS, DataType::Int64, false)));
     let mut columns = batch.record_batch().columns().to_vec();
     columns.push(Arc::new(StringArray::from_iter_values(
         std::iter::repeat_n(figi.as_str(), bars.len()),
     )));
+    columns.push(Arc::new(Int64Array::from(known_at)));
     let batch = RecordBatch::try_new(Arc::new(Schema::new(fields)), columns)?;
     write_partition(&dir, &format!("{figi}-"), &batch)
 }
