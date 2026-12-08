@@ -26,7 +26,7 @@
 >
 > **Code and governance facts.**
 > - C1. **Binding rule (AGENTS.md D3 and SPEC-0010 A1, `main` @ `84c7d92`).** For CVM `DT_RECEB`, a date-only value maps to the start of `D + 1` in `America/Sao_Paulo`. A `YYYY-MM-DD HH:MM:SS` value is São Paulo wall-clock time, converted with `jiff` (`.later()` on ambiguity), never UTC. An RFC 3339 instant with an explicit offset keeps that instant. A1 fixes the vectors `2024-03-28` → `2024-03-29T03:00:00Z`, `2018-02-10` → `2018-02-11T02:00:00Z` and `2024-03-28 18:30:15` → `2024-03-28T21:30:15Z`. **Implementation gate:** PR #4 head `f761104` implements these branches in `parse_cvm_timestamp` and contains the A1 checks in `cvm_dados_abertos_contract.rs`. The corrected connector merged as `32d510d`. Its composed E1 test remains the branch gate (CS-1). This Spec never edits PR #4; it consumes the corrected connector.
-> - C2. The connector's public API is `CvmDadosAbertos::fetch_archive(dataset, year) -> CvmRawArchive { bytes, archive_sha256, .. }`, `parse_statement_zip` (with a filter whose `as_of_date` is optional), `parse_filing_meta_zip`, `CvmStatementRow` (with `known_at`, `version`, `vintage_id`, `fiscal_order`, `currency_scale`, `scaled_value`, `period_start`, `observation_date`) and `CvmFilingMeta`. `CvmStatementRow` exposes **no** source-precision field. The connector parses **no** `composicao_capital` CSV, **no** FCA `valor_mobiliario` CSV and **no** cadastro file.
+> - C2. The connector's public API is `CvmDadosAbertos::fetch_archive(dataset, year) -> CvmRawArchive { bytes, archive_sha256, .. }`, `parse_statement_zip` (with a filter whose `as_of_date` is optional), `parse_filing_meta_zip`, `CvmStatementRow` (with `known_at`, `delivery_date: Option<Date>`, `version`, `vintage_id`, `fiscal_order`, `currency_scale`, `scaled_value`, `period_start`, `observation_date`) and `CvmFilingMeta`. `vintage_id` has the core type `sentinel_core::VintageId` (validated: non-empty, at most 128 bytes, no whitespace or control characters) and is built by `global::cvm::vintage_id_from_filing(dt_refer, version)` as `{DT_REFER}.v{VERSAO}`. `global::cvm::compare_cvm_vintage_ids` parses only that plain form. `CvmStatementRow` exposes **no** source-precision field. The connector parses **no** `composicao_capital` CSV, **no** FCA `valor_mobiliario` CSV and **no** cadastro file.
 > - C3. The connector's module doc states that CVM ZIPs keep only the latest `VERSAO` of each filing (observed behaviour; no CVM page states it, see U2).
 > - C4. `TickerAlias` visibility in SPEC-0025 uses a single `as_of` on both axes (`known_at <= as_of` and `valid_from <= as_of`). A historical ticker learned today is therefore invisible to `RosettaIndex::resolve` at a past `as_of` (§4.1.2 there). This Spec reads listing identities from the public `RosettaSnapshot` and keeps identity knowledge on its own axis (§4.1, §4.6.3, CS-2).
 > - C5. `sentinel-core` has `jiff` without a tz database; `sentinel-providers` has `jiff` with `tzdb-bundle-always`. Every civil-date → instant conversion in `America/Sao_Paulo` happens in providers.
@@ -34,13 +34,21 @@
 > - C7. Ledger decisions (2026-12-07): the B3 site is never downloaded automatically by default (manual import is the default path); usage is private and non-commercial for now; FinceptTerminal is clean-room only. No FinceptTerminal code or data informs this Spec.
 > - C8. `crates/sentinel-storage/Cargo.toml` declares `parquet` with `default-features = false, features = ["arrow"]`: no compression codec is compiled. The existing writer (`analytical/partitions.rs`, `write_partition`) builds `WriterProperties` with dictionary encoding disabled and no codec, so its files are uncompressed. Every `Cargo.toml` is protected (§2.4).
 > - C9. Other Specs already name a `KnownAtBasis` enum with different variants: SPEC-0013 (`FilingAcceptance`, `PublisherDeclared`, `FirstCapture`), the SPEC-0028 draft (`Official`, `Fetch`; its X-02 moves the type into core) and SPEC-0031 (`FirstCapture`). This Spec therefore uses the distinct name `FundamentalsKnownAtBasis` with frozen literals (§4.2, CS-9).
+> - C10. `crates/sentinel-providers/src/global/time.rs` (merged with SPEC-0010 A1) is public (`pub mod time` in `global/mod.rs`). It exposes `sao_paulo_tz()`, `wall_clock_in_tz(dt, tz)` (`.later()` on ambiguity) and `date_known_at_in_tz(date, tz)` (start of `D + 1` in `tz`, `.later()`). This Spec **calls** these helpers for every São Paulo conversion and never re-implements them (§4.2).
+> - C11. **Connector knowledge-date precedence (merged code, `global/cvm/parser.rs`).** For statement rows and filing-index rows the connector uses `DT_RECEB` when non-empty. When `DT_RECEB` is absent or empty, it falls back to `DT_ENTREGA` (alias `DATA_ENTREGA`) through the same `parse_cvm_timestamp`, so a date-only `DT_ENTREGA` maps to the start of `D + 1` in `America/Sao_Paulo`. Statement rows with neither column take the `known_at` of the archive's index CSV for `(CNPJ, DT_REFER, VERSAO)`. With no date at all the parse fails with a `ProviderError`; no capture time and no midnight UTC is substituted.
 >
 > **Unverified items (Architect verifies in PF-5 before `Approved`; the implementer never guesses them).**
 > - U1. Exact CSV column literals of `*_composicao_capital_*.csv`, `fca_cia_aberta_valor_mobiliario_*.csv` and the cadastro file `cad_cia_aberta.csv`, and whether share quantities carry an explicit scale column.
 > - U2. Whether DFP/ITR ZIPs ever hold more than one `VERSAO` per `(CNPJ_CIA, DT_REFER)`. The design handles both cases (§4.3.3).
 > - U3. The account-code/description literals of the frozen metric map (§4.3.2), including `3.99.01.xx` (basic EPS per class).
 > - U4. Whether the cadastro file keeps cancelled issuers (`SIT` cancelled, `DT_CANCEL` filled).
-> - U5. The layout of the B3 portfolio CSV that a user downloads by hand (header line, `Código;Ação;Tipo;Qtde. Teórica;Part. (%)` columns, `Quantidade Teórica Total` and `Redutor` footer lines).
+> - U5. The layout of the B3 portfolio CSV that a user downloads by hand (header line, `Código;Ação;Tipo;Qtde. Teórica;Part. (%)` columns, `Quantidade Teórica Total` and `Redutor` footer lines). PF-5 also records whether the daily-portfolio page shows the portfolio of day `D` on or before `D` (the basis of `effective_date_next_day`, §4.7.1).
+> - U6. Whether `DT_ENTREGA` / `DATA_ENTREGA` is date-only (`AAAA-MM-DD`, no time of day) in every DFP, ITR and FCA CSV that the connector reads (C11).
+>
+> **Review round 3 (2026-12-07, Architect cross-check; two blocking D3 defects, each confirmed 2-0).**
+> - **B1 — silent revisions.** A silent revision (same `(dataset, issuer, DT_REFER, VERSAO)`, new content) used to reuse the connector `vintage_id`, so two publications shared one id and derived rows inherited it. Fixed in §4.3.1 and §4.3.3: each publication gets its own frozen `vintage_id` (`{DT_REFER}.v{VERSAO}+{12 hex}`), a stored `source_vintage_id` keeps the connector id, and `known_at` is the capture time. Derived rows take the max input `known_at` and embed the latest input's stored id (§4.4). Vectors: E2 stores D and E. Acceptance: vintage uniqueness (§7).
+> - **B2 — index snapshot `known_at`.** The `effective_date_floor` inference (00:00 São Paulo on the effective date) cited no B3 publication rule. It is removed for every snapshot kind. Without a declared date, `known_at` is the start of `effective_date + 1` in São Paulo. A declared publication date is never ignored and always maps to the start of `declared + 1` (§4.2, §4.7.1). Vectors: E1, E6.
+> - **Non-blocking.** Every date-only and wall-clock São Paulo conversion calls `global::time` (C10). `vintage_id` uses `sentinel_core::VintageId`. `entity_map` removals are tombstone rows (`removed = true`), never deletes. The `DT_ENTREGA` fallback is documented (C11, U6, §4.2). Staging files use the `.sentinel-tmp-` prefix (SPEC-0027) before the atomic rename (§4.9).
 
 ---
 
@@ -77,7 +85,7 @@ The implementing agent may create or modify **ONLY** the paths below, inside an 
 | **PF-2** | `crates/sentinel-providers/build.rs`, `crates/sentinel-providers/src/lib.rs` | Mirror the existing `sentinel_has_global` lines: `cargo::rustc-check-cfg=cfg(sentinel_has_fundamentals_br)`, `cargo::rerun-if-changed=src/fundamentals_br/mod.rs`, and `cargo::rustc-cfg=sentinel_has_fundamentals_br` when that file exists; in `lib.rs`, `#[cfg(sentinel_has_fundamentals_br)] pub mod fundamentals_br;` plus one doc line. | File-existence hook; compiles with no stub. Same pattern as SPEC-0004 and SPEC-0025 CS-1. |
 | **PF-3** | `crates/sentinel-storage/src/lib.rs`; new `crates/sentinel-storage/src/fundamentals/mod.rs` | One line `pub mod fundamentals;` and a `//!`-only stub. | Storage `lib.rs` is protected for implementers. |
 | **PF-4** | `docs/ledger.json` | Add SPEC-0029 (status `drafting`), reserve the ten dataset names of §4.8, record CS-1..CS-9 and the open risks of §4.13. | Ledger is Architect-owned. |
-| **PF-5** | this Spec | Verify U1–U5 against the official dictionaries (`meta_*_txt.zip` on each dataset page) and one hand-downloaded B3 portfolio file. Replace every *(PF-5)* marker in §4.3.2, §4.5.1, §4.6.1, §4.7.2 with the verified literal. Confirm on `main` that the merged connector passes the CS-1 vectors (§4.11 E1) and still exposes no source-precision field (C2); if it exposes one, amend §4.2 and E1 to use it. Then move the Spec to `Approved`. No real data enters the repository. | Column literals and the upstream contract must be verified, never guessed. |
+| **PF-5** | this Spec | Verify U1–U6 against the official dictionaries (`meta_*_txt.zip` on each dataset page) and one hand-downloaded B3 portfolio file. Replace every *(PF-5)* marker in §4.3.2, §4.5.1, §4.6.1, §4.7.2 with the verified literal. Confirm on `main` that the merged connector passes the CS-1 vectors (§4.11 E1) and still exposes no source-precision field (C2); if it exposes one, amend §4.2 and E1 to use it. Then move the Spec to `Approved`. No real data enters the repository. | Column literals and the upstream contract must be verified, never guessed. |
 
 If PF-1..PF-3 are not on `main` at branch time, the implementer stops and asks the Architect. There is **no** implementer fallback hunk.
 
@@ -150,9 +158,9 @@ pub enum FundamentalsKnownAtBasis {
     SourceDateNextDay,          // official date-only field → start of the next civil day in the source's zone (CVM: America/Sao_Paulo)
     SourceInstant,              // official instant: explicit offset kept, or source wall clock converted per AGENTS.md D3
     SourcePrecisionUnspecified, // instant passed through from the SPEC-0010 connector, which applies A1 but does not say which branch applied
-    CaptureTime,                // no source date: the capture instant from the injected Clock
-    EffectiveDateFloor,         // inferred: 00:00 America/Sao_Paulo on a B3 portfolio's effective date (no publication declared)
-    UserDeclaredPublication,    // a user-declared publication date d ≤ effective date: next-day rule on d; approx
+    CaptureTime,                // no usable source date (cadastro, capture log) or a silent revision: the capture instant from the injected Clock
+    EffectiveDateNextDay,       // inferred upper bound: start of effective_date + 1 in America/Sao_Paulo (B3 portfolio, no publication declared)
+    UserDeclaredPublication,    // a user-declared publication date d (any d, before or after the effective date): start of d + 1 in America/Sao_Paulo; approx
 }
 impl FundamentalsKnownAtBasis {
     pub fn as_str(self) -> &'static str;                 // the frozen literal below
@@ -169,13 +177,15 @@ impl FundamentalsKnownAtBasis {
 | `SourceInstant` | `source_instant` | official field, exact instant | `official` |
 | `SourcePrecisionUnspecified` | `source_precision_unspecified` | official field converted by the A1 connector; only the branch label is missing | `official` |
 | `CaptureTime` | `capture_time` | Sentinel's own capture instant | `fetch` |
-| `EffectiveDateFloor` | `effective_date_floor` | **inference** (not a publication observation) | none |
+| `EffectiveDateNextDay` | `effective_date_next_day` | **inference** (a conservative upper bound, not a publication observation) | none |
 | `UserDeclaredPublication` | `user_declared_publication` | **user claim** (not an official observation) | none |
 
 An inferred or user-declared basis is never projected to `official`, even though doing so would simplify consumers. Rows with no projection are never exposed as SPEC-0028 vintages (CS-9).
 
 - **Connector contract (C1, CS-1).** Pass `known_at` through unchanged from `CvmStatementRow` and `CvmFilingMeta`. Because the connector exposes no source precision (C2), every CVM statement, filing and FCA row gets `source_precision_unspecified`. `SourceDateNextDay` and `SourceInstant` are used only if PF-5 finds an explicit precision field on the merged connector; this Spec never infers the branch from the UTC time of day (a true `00:00:00Z` instant exists).
-- **Local rule for B3 imports (`fundamentals_br::known_at`).** `next_day_start_sp(d)` returns the first representable instant of civil day `d + 1` in `America/Sao_Paulo` from the bundled tz database (C5). The first representable instant exists even when 00:00 is skipped by a DST change. `effective_floor_sp(d)` returns the first representable instant of `d` itself. These helpers serve only §4.7. When SPEC-0028 M2 publishes a shared `date_known_at(date, tz)`, an amendment replaces them (CS-9). They never touch CVM rows.
+- **`DT_RECEB` missing: the `DT_ENTREGA` fallback (C11).** This Spec never parses `DT_RECEB` or `DT_ENTREGA` itself; every CVM filing `known_at` comes from the connector. When `DT_RECEB` is absent or empty, the connector uses `DT_ENTREGA` / `DATA_ENTREGA`. That fallback must be **date-only**: `D` maps to the start of `D + 1` in `America/Sao_Paulo` (`date_known_at_in_tz(D, sao_paulo_tz())`), basis `source_precision_unspecified` like every connector row. Statement rows with neither column take the archive index CSV's `known_at` for `(CNPJ, DT_REFER, VERSAO)`. If no date exists at all, the connector's parse error is returned as `FundamentalsBrError::Connector` for that archive, and nothing from the archive except its `cvm_capture_log` row is written. No row ever gets capture time or midnight UTC as a substitute for a missing filing date. If PF-5 finds a time of day in any `DT_ENTREGA` (U6), the implementer stops and the Architect amends CS-1 (a SPEC-0010 change); this Spec never re-derives `known_at` from `DT_ENTREGA`. E1 pins the fallback vectors.
+- **Local rule for B3 imports (`fundamentals_br::known_at`).** `next_day_start_sp(d)` is a one-line wrapper that **calls** `global::time::date_known_at_in_tz(d, global::time::sao_paulo_tz()?)` (C10). It returns the first representable instant of civil day `d + 1` in `America/Sao_Paulo` (`.later()`), which exists even when 00:00 is skipped by a DST change. The valid-time instant `valid_at` of §4.6.3 (00:00 São Paulo of a civil date) is likewise `global::time::wall_clock_in_tz(d.at(0, 0, 0, 0), sao_paulo_tz()?)`. Nothing under `fundamentals_br/**` calls `TimeZone::get`, `to_ambiguous_zoned` or `to_zoned` (§6 `TZ_HELPERS_REUSED_OK`). These wrappers serve only §4.6.3 and §4.7; they never touch CVM rows. When SPEC-0028 M2 publishes the shared `date_known_at(date, tz)`, an amendment points the wrapper at it (CS-9).
+- **Silent revisions** (§4.3.3) use `capture_time`: `known_at` is the capture instant, never the original filing's `known_at`.
 - **`ingested_at`** (system time) is written on every row from the injected clock and never used as knowledge time. Readers may filter `ingested_at <= ingested_before` to reproduce an earlier run.
 - Every row carries `known_at` (`Timestamp(ns, "UTC")`, non-null) and `known_at_basis` (utf8, a frozen literal).
 
@@ -190,9 +200,12 @@ pub enum FactSource { OwnFiling, Comparative }   // ORDEM_EXERC: ÚLTIMO → Own
 pub struct FilingRef {
     pub dataset: CvmFilingKind,                  // Dfp | Itr | Fca
     pub issuer: IssuerRef, pub dt_refer: jiff::civil::Date, pub version: u32,
-    pub vintage_id: String,                      // connector value per SPEC-0010 A1: "{DT_REFER}.v{VERSAO}"
+    pub vintage_id: sentinel_core::VintageId,    // stored id of this publication (§4.3.3): the connector id for the first
+                                                 // publication, "{DT_REFER}.v{VERSAO}+{12 hex}[.r{k}]" for a silent revision
+    pub source_vintage_id: sentinel_core::VintageId, // connector value per SPEC-0010 A1: "{DT_REFER}.v{VERSAO}", always plain
+    pub silent_revision: bool,
     pub known_at: Timestamp, pub known_at_basis: FundamentalsKnownAtBasis,
-    pub archive_sha256: [u8; 32], pub filing_content_sha256: [u8; 32], // per-filing content hash (all rows of that filing)
+    pub archive_sha256: [u8; 32], pub filing_content_sha256: [u8; 32], // per-filing content hash (§4.3.3)
 }
 pub struct AccountFact {
     pub filing: FilingRef, pub source: FactSource, pub consolidation: Consolidation,
@@ -205,7 +218,7 @@ pub struct AccountFact {
 }
 ```
 
-`AccountFact` is built from `CvmStatementRow` by `fundamentals_br::cvm_statements::to_account_fact` (pure), which preserves the connector `known_at` (§4.2). Every DFP/ITR line, fixed or not, is kept in `fundamentals_accounts_pit` (the audit trail of the account map). `vintage_id` values are identifiers, never compared lexicographically; ordering always uses the frozen `order_by` of §4.8.
+`AccountFact` is built from `CvmStatementRow` by `fundamentals_br::cvm_statements::to_account_fact` (pure), which preserves the connector `known_at` (§4.2). Every DFP/ITR line, fixed or not, is kept in `fundamentals_accounts_pit` (the audit trail of the account map). `vintage_id` values are identifiers, never compared lexicographically and never passed to `compare_cvm_vintage_ids` (which does not parse the silent-revision suffix); ordering always uses the frozen `order_by` of §4.8. Every `vintage_id` and `source_vintage_id` in this Spec has the type `sentinel_core::VintageId` (never a raw `String`); building one that fails `VintageId::new` is a typed error, never a truncation.
 
 #### 4.3.2 Frozen canonical metric map (`metric.rs`)
 
@@ -225,13 +238,25 @@ A canonical metric is emitted **only** when both the account code and the normal
 | `eps_basic_on` / `eps_basic_pn` | DRE | `3.99.01.01` / `3.99.01.02` | `on` / `pn` under `lucro basico por acao` | flow | currency_per_share |
 | `operating_cash_flow` | DFC | `6.01` | `caixa liquido atividades operacionais` | flow | currency |
 
-- `total_debt = debt_current + debt_noncurrent` is derived (`quality = 'derived'`) only when both come from the same filing and version.
+- `total_debt = debt_current + debt_noncurrent` is derived (`quality = 'derived'`) only when both come from the same publication (same stored `vintage_id`).
 - `ebitda` and `capex` are **not** mapped: their CVM lines are not fixed accounts. SPEC-0015 fields over them return null with `_quality = 'not_available'` (CS-4).
 - The table is frozen. Changing it needs a Spec amendment. A PF-5 mismatch makes the implementer stop and ask the Architect, never edit the table to fit.
 
 #### 4.3.3 Version store, capture coverage and PIT selection (`version.rs`)
 
-**Write rule (append-only, D3).** A fact row is never mutated. Rows are deduplicated by `(issuer, dataset, dt_refer, version, statement, consolidation, account_code, equity_column, period, source, filing_content_sha256)`. `equity_column` is part of the key because one DMPL account line repeats once per equity column (`COLUNA_DF`) with the same code and period; a null `equity_column` (every non-DMPL statement) compares equal to null. If a later capture finds the same `(issuer, dataset, dt_refer, version)` with a **different** `filing_content_sha256` (CVM changed a filing without bumping `VERSAO`), the new rows are written with `known_at_basis = 'capture_time'`, `known_at = capture instant`, and `silent_revision = true`.
+**Write rule (append-only, D3).** A row is never mutated or deleted. A **filing key** is `(dataset, issuer, dt_refer, version)`. A **publication** is one content of a filing key, seen first at one knowledge instant. Every publication has exactly one `vintage_id`, and no two publications of a filing key share one (rule D3: `vintage_id` is unique per publication within a series).
+
+- **`filing_content_sha256`** (frozen). For each source row of the filing in the archive, compute `SHA-256(tag ‖ enc)`, where `enc` is the §4.9 frozen row encoding of the row's content columns and `tag` is one byte: `0x01` statement row (`statement`, `consolidation`, `account_code`, `account_name`, `fixed_account`, `period_start`, `period_end`, `source`, `value`, `currency`, `equity_column`), `0x02` composição-do-capital row (`share_class`, `kind`, `reference_date`, `raw_value`), `0x03` FCA `valor_mobiliario` row (its parsed listing columns, §4.6.1). Sort these digests ascending bytewise, concatenate them, and hash the result. The hash excludes every knowledge, ingestion and archive field (`known_at`, `ingested_at`, `archive_sha256`), so a re-zipped archive with unchanged content changes nothing.
+- **Classification.** For each filing in a capture, the pipeline compares its `filing_content_sha256` with the **current** publication of its filing key, which is the first row under the `cvm_filing_index_pit` frozen order among `ctx.known_filings` (§4.10):
+  1. **First publication** (no row for the filing key). `vintage_id = source_vintage_id` = the connector id (for example `2023-12-31.v2`); `known_at` and basis come from the connector (§4.2); `silent_revision = false`.
+  2. **Unchanged** (same hash as the current publication). Nothing is written except the capture-log row.
+  3. **Silent revision** (a different hash: CVM changed the filing without bumping `VERSAO`). A new publication with:
+     - `source_vintage_id` = the connector id, unchanged;
+     - `vintage_id = "{source_vintage_id}+{h}"`, where `h` is the first 12 lowercase hex characters of the new `filing_content_sha256` (for example `2023-12-31.v2+3f9a0c27b1d4`). If another publication of the same filing key already uses that id (the content went back to an earlier silent revision, A → B → A → B), append `.r{k}` with the smallest integer `k ≥ 2` that no publication of the filing key uses (`2023-12-31.v2+3f9a0c27b1d4.r2`). If the id with this `h` belongs to a publication with a **different** full hash (a 48-bit prefix collision), the archive fails closed with `FundamentalsBrError::VintageIdCollision` and nothing but its capture-log row is written. A return to the first content (A → B → A) is also case 3: it gets `"{id}+{h(A)}"`, never the plain id again;
+     - `known_at = max(captured_at, current.known_at + 1 ns)`, basis `capture_time`, `silent_revision = true`. `captured_at` is the capture that first shows the new content, an allowed upper bound (D3: first capture), and **never** the original filing's `known_at`. The second term applies only when the current publication's rule-derived `known_at` lies after this capture (a same-day capture of a date-only `DT_RECEB`). It keeps the publications of one filing key strictly increasing in `known_at`, so `known_at DESC` always ranks the newest publication first.
+  4. **Silent revision of a superseded version.** If case 3 hits a filing whose `version` is lower than the highest `version` known for `(dataset, issuer, dt_refer)` (possible only if U2 finds multi-version archives), the filing-index row is written with the case-3 ids and `known_at`, but no fact, share-count or listing row is written, because `known_at DESC` would rank it above the newer version. `PipelineStats.superseded_version_revisions` counts it.
+- **Propagation.** Every row of one publication (account facts, `fundamentals_pit` own rows, share counts, FCA listing rows and its `cvm_filing_index_pit` row) carries the same `vintage_id`, `source_vintage_id`, `known_at`, `known_at_basis` and `silent_revision`. Derived rows follow §4.4.
+- **Row dedup inside one publication.** Fact rows are deduplicated by `(issuer, dataset, dt_refer, vintage_id, statement, consolidation, account_code, equity_column, period, source)`. `equity_column` is part of the key because one DMPL account line repeats once per equity column (`COLUNA_DF`) with the same code and period; a null `equity_column` (every non-DMPL statement) compares equal to null.
 
 **Capture log.** Every capture of a CVM archive (DFP, ITR or FCA year ZIP, or the cadastro file) appends one `cvm_capture_log` row `(source, year, archive_sha256, captured_at, known_at = captured_at, known_at_basis = 'capture_time')`, including captures whose archive is unchanged. It records only when Sentinel observed an archive. It holds no issuer data, so it reveals nothing about any issuer.
 
@@ -244,7 +269,7 @@ pub enum Coverage {
     Captured,     // at least one such capture is known at as_of, and no row of the period is visible
 }
 pub enum PitOutcome<T> {
-    Value { value: T, vintage_id: String, known_at: Timestamp, source: FactSource },
+    Value { value: T, vintage_id: VintageId, known_at: Timestamp, source: FactSource },
     NotVisible { coverage: Coverage },
 }
 pub fn select_pit(facts: &[AccountFact], captures: &[ArchiveCapture], key: &FactKey,
@@ -271,7 +296,7 @@ pub struct TtmValue {
     pub value: f64, pub quality: TtmQuality,
     pub last_period_end: Date,                   // end of the latest quarter (Quarters) or of the FY (FyFallback)
     pub stale: bool,                             // (UTC civil date of as_of − last_period_end) > 200 days (Q4)
-    pub components: Vec<String>,                 // vintage_id of every summed quarter, or of the FY
+    pub components: Vec<VintageId>,              // stored vintage_id of every summed quarter, or of the FY
 }
 pub fn ttm_at(issuer: &IssuerId, metric: Metric, as_of: Timestamp, facts: &[SelectedFact],
               captures: &[ArchiveCapture]) -> Result<PitOutcome<TtmValue>, FundamentalsError>;
@@ -280,7 +305,7 @@ pub fn ttm_at(issuer: &IssuerId, metric: Metric, as_of: Timestamp, facts: &[Sele
 - **Classification:** months between `period.start` and `period.end` (inclusive end): 3 → `Discrete`; 6 or 9 → `Ytd`; 12 → `Fy`. The quarter number is `months from fiscal-year start to period end / 3`. The fiscal-year start comes from the DFP `DT_INI_EXERC`, so non-December fiscal years work. Any other span is stored as an account fact and gets no canonical period.
 - **Discrete quarters:** ITR DRE gives 3-month rows (used directly). ITR DFC gives YTD only: `Q(n) = YTD(n) − YTD(n−1)`. Q4 is never filed: `Q4 = FY(DFP) − YTD9M(ITR Q3)`. A missing input means no derived quarter (never a guess).
 - **Inputs are own filings only.** Comparative (`PENÚLTIMO`) rows never feed a derived quarter, a Q4 or a TTM. They answer only direct queries for the restated period (E2).
-- **Derived rows are versioned like inputs (D3), one per knowledge instant.** Let `t` range over the `known_at` values of the inputs of a derivation. At each `t`, a derived row is written only if **every** input is the `LatestKnown` own version at `t` (ties broken by the frozen total order), and only if this pair of inputs was not already written. Its `known_at = t` (the max input `known_at`), its `known_at_basis` is the basis of the input whose `known_at` is `t` (if several inputs have `known_at = t` with different bases, the first in the order `capture_time`, `source_precision_unspecified`, `source_instant`, `source_date_next_day`, so a silent revision is never relabelled as official), `quality = 'derived'`, `derived_from` lists the input vintages, and its `vintage_id` is `derived(<derived_from>)`. Example: `derived_from = "dfp:2024-12-31.v1|itr:2024-09-30.v1"` and `vintage_id = "derived(dfp:2024-12-31.v1|itr:2024-09-30.v1)"`. A restatement of either input yields a new derived row at its own `known_at`. Earlier derived rows stay visible to earlier `as_of`. Input pairs that were never simultaneously latest are never written. This also means two derived rows never tie on `known_at` for one key.
+- **Derived rows are versioned like inputs (D3), one per knowledge instant.** Let `t` range over the `known_at` values of the inputs of a derivation. At each `t`, a derived row is written only if **every** input is the `LatestKnown` own version at `t` (ties broken by the frozen total order), and only if this pair of inputs was not already written. Its `known_at = t` (the max input `known_at`), its `known_at_basis` is the basis of the input whose `known_at` is `t` (if several inputs have `known_at = t` with different bases, the first in the order `capture_time`, `source_precision_unspecified`, `source_instant`, `source_date_next_day`, so a silent revision is never relabelled as official), `quality = 'derived'`, `derived_from` lists the inputs as `<dataset>:<stored vintage_id>` (the suffixed id for a silent revision, never `source_vintage_id`), its `source_vintage_id` is null, and its `vintage_id` is `derived(<derived_from>)`. Example: `derived_from = "dfp:2024-12-31.v1|itr:2024-09-30.v1"` and `vintage_id = "derived(dfp:2024-12-31.v1|itr:2024-09-30.v1)"`. The latest input (max `known_at`) is always one of the components, so a derived row built on a silent revision takes that revision's `known_at` and basis (`capture_time`) and has a `vintage_id` distinct from every earlier derived row of the same key (E2 store D). A restatement or silent revision of either input yields a new derived row at its own `known_at`. **Same-filing derivations** (`total_debt`, `OutstandingExTreasury`, the `shares_outstanding` projection) have inputs from one publication only, so they take that publication's `vintage_id`, `source_vintage_id`, `known_at` and basis unchanged. Earlier derived rows stay visible to earlier `as_of`. Input pairs that were never simultaneously latest are never written. This also means two derived rows never tie on `known_at` for one key.
 - **TTM** (flow currency metrics only) at `as_of` is the sum of the four most recent **consecutive** discrete quarters visible at `as_of` (`quality = Quarters`). Each quarter is its `LatestKnown` own or derived row; all inputs are read with `latest_per_key = false`. If four consecutive quarters are not available, it is the latest visible own FY with `quality = FyFallback` (matches SPEC-0015 §4.7). Otherwise it is the `NotVisible` outcome of the FY selection. `stale` is always computed, so a value from a cancelled or silent issuer is flagged rather than repeated silently. TTM is computed at read time and never stored. Stock metrics have no TTM. EPS is not summed.
 
 ### 4.5 Share counts — "pitshares" (`shares.rs`)
@@ -311,11 +336,11 @@ pub struct ShareCountObservation {
 #### 4.5.2 Scale inference (deterministic, flagged `approx`)
 
 The inference uses only inputs with `known_at <=` this filing's `known_at`, so the stored result is itself point-in-time. Candidate scales are `{1, 1000}`. Rules apply to `IssuedPaidIn` in this order; the first that yields exactly one passing scale wins.
-1. **EPS cross-check** (same filing, same version, consolidated if available): applicable when `|net_income_parent| ≥ 1,000,000` BRL and every class with a non-zero count has `|eps_basic_<class>| ≥ 0.01`. For each scale *s*: `implied = Σ_class eps_basic_class × raw_issued_class × s`, `r(s) = |implied − net_income_parent| / |net_income_parent|`. A scale passes when `r(s) ≤ 0.10` (period-end vs weighted-average share counts explain the tolerance).
+1. **EPS cross-check** (same publication, i.e. same stored `vintage_id`, consolidated if available): applicable when `|net_income_parent| ≥ 1,000,000` BRL and every class with a non-zero count has `|eps_basic_<class>| ≥ 0.01`. For each scale *s*: `implied = Σ_class eps_basic_class × raw_issued_class × s`, `r(s) = |implied − net_income_parent| / |net_income_parent|`. A scale passes when `r(s) ≤ 0.10` (period-end vs weighted-average share counts explain the tolerance).
 2. **Continuity:** the latest resolved `IssuedPaidIn` observation of the same issuer and class with `known_at <=` this filing's `known_at`. The expected ratio is `e = 1`, or the product of share-ratio factors of `Split`/`ReverseSplit`/`Bonus` events with `ex_date` in `(prev.reference_date, this.reference_date]` and `known_at <=` this filing's `known_at`. Those events are matched on the class FIGI whose `identity_known_at <=` this filing's `known_at` (§4.6.3). Without such a FIGI, `e = 1`. A scale passes when `raw × s / (prev × e) ∈ [0.5, 2.0]`.
 3. Otherwise `ScaleUnresolved`: `value_shares = None`, `raw_value` kept. The observation is excluded from every per-share or market-cap computation.
 
-`Treasury(class)` never gets an independent inference: it takes the scale resolved for `IssuedPaidIn(class)` of the same filing and version (`ScaleInferred { SameFilingIssued }`, or `Reported`), or `ScaleUnresolved` if that scale is unresolved. `OutstandingExTreasury(class) = IssuedPaidIn(class) − Treasury(class)` is emitted (`Derived`) only when both resolve. A negative result yields `ScaleUnresolved` with `approx = true`. The `Total` class is summed from `On` and `Pn` when the source total is absent. The issuer-level `Total`/`OutstandingExTreasury` is also projected into `fundamentals_pit` as metric `shares_outstanding` (unit `shares`) for SPEC-0015 `fa.shares_outstanding`.
+`Treasury(class)` never gets an independent inference: it takes the scale resolved for `IssuedPaidIn(class)` of the same publication (same stored `vintage_id`) (`ScaleInferred { SameFilingIssued }`, or `Reported`), or `ScaleUnresolved` if that scale is unresolved. `OutstandingExTreasury(class) = IssuedPaidIn(class) − Treasury(class)` is emitted (`Derived`) only when both resolve. A negative result yields `ScaleUnresolved` with `approx = true`. The `Total` class is summed from `On` and `Pn` when the source total is absent. The issuer-level `Total`/`OutstandingExTreasury` is also projected into `fundamentals_pit` as metric `shares_outstanding` (unit `shares`) for SPEC-0015 `fa.shares_outstanding`.
 
 The pipeline processes filings of one issuer in ascending `known_at`. If a later ingestion (for example, a back-filled earlier filing) changes an inference, it writes a new row with the same `known_at`. The frozen order (`ingested_at` desc) selects the new row, and `ingested_before` reproduces the old one.
 
@@ -335,7 +360,7 @@ Take the latest `OutstandingExTreasury` with `known_at <= as_of` and `reference_
 
 #### 4.6.1 Sources
 - **Cadastro** (`cad_cia_aberta.csv`, *URL and columns: PF-5, U1/U4*): issuer registration interval `[DT_REG, DT_CANCEL)`, status, CVM code. It is a current-state file without per-row receipt dates, so its rows get `known_at_basis = 'capture_time'`. It is fetched by `fundamentals_br::cvm_cad::fetch` through the **injected** gateway that the host built for `cvm_dados_abertos`, with that provider id, so it shares that rate-limit bucket. No new manifest and no new provider id. Every capture appends a `cvm_capture_log` row with `source = 'cad'`.
-- **FCA `valor_mobiliario`** (fetched with `CvmDadosAbertos::fetch_archive(CvmDataset::Fca, year)`; *columns: PF-5, U1*): per security, the class, trading code, market, listing segment, and trading start and end dates. Rows inherit the FCA filing's `known_at` and `version` (§4.2, §4.3.3). The horizon at `as_of` is the oldest FCA year among the FCA captures visible at `as_of` (F3). Before it, security-level history is not recoverable from CVM.
+- **FCA `valor_mobiliario`** (fetched with `CvmDadosAbertos::fetch_archive(CvmDataset::Fca, year)`; *columns: PF-5, U1*): per security, the class, trading code, market, listing segment, and trading start and end dates. Rows inherit the `known_at` and basis of their FCA publication (§4.2, §4.3.3); a silently revised FCA filing gives rows with `known_at` = its capture time and basis `capture_time`. The horizon at `as_of` is the oldest FCA year among the FCA captures visible at `as_of` (F3). Before it, security-level history is not recoverable from CVM.
 - **Rosetta** (`RosettaSnapshot`, public SPEC-0025 type): ticker → FIGI identity history (§4.6.3).
 
 #### 4.6.2 Strict rule and completeness
@@ -368,7 +393,8 @@ impl ListingAliasView {
     pub fn from_snapshot(s: &RosettaSnapshot) -> Self;
     /// Point lookup at knowledge time `t`: DeterministicVerified versions in namespace ExchangeTicker(BVMF)
     /// with known_at <= t and (superseded_known_at is None or > t), whose valid interval [valid_from, valid_to)
-    /// covers `valid_at` (the caller passes 00:00 America/Sao_Paulo of the civil date, computed in providers, C5).
+    /// covers `valid_at` (the caller passes 00:00 America/Sao_Paulo of the civil date, computed in providers with
+    /// global::time::wall_clock_in_tz, C5, C10).
     /// Exactly one canonical FIGI → Resolved.
     pub fn figi_on(&self, ticker: &str, valid_at: Timestamp, t: Timestamp) -> ListingIdentity;
     /// Identity history: figi_on evaluated at every distinct known_at / superseded_known_at of that symbol's
@@ -421,12 +447,16 @@ pub fn snapshot_completeness(s: &IndexSnapshot, members_at_as_of: &[SnapshotMemb
 ```
 
 - **Completeness is a read-time verdict**, never a stored column. A snapshot is `Complete` iff it parsed fully with its footer, `Σ weight_bp ∈ [9_950, 10_050]`, every member is resolved under its latest identity state visible at `as_of`, and `kind != Preview`. A snapshot that fails only on `UnresolvedMembers` is **structurally sound**.
-- **known_at:** `effective_date_floor` (`effective_floor_sp(effective_date)`) unless the import declares a publication date `≤ effective_date`. That gives `user_declared_publication` (`next_day_start_sp(d)`, `approx`). Import time is never used as `known_at`; it is `ingested_at`. Member rows repeat the snapshot's `known_at` and `known_at_basis`.
+- **known_at** (`fundamentals_br::known_at::snapshot_known_at(effective_date, declared_publication)`; the same rule for `TheoreticalPortfolio`, `DailyPortfolio` and `Preview`):
+  - **Declared publication date `p`** (any `p`, before, on or after `effective_date`): `known_at = next_day_start_sp(p)`, basis `user_declared_publication`, `approx`. A declared date is **never ignored**. It is date-only, so it always maps to the start of `p + 1` in `America/Sao_Paulo`. If `p > effective_date`, `known_at` follows `p`: the snapshot is known after it took effect, and nothing is rejected.
+  - **No declared date:** `known_at = next_day_start_sp(effective_date)`, basis `effective_date_next_day`. This is a conservative upper bound: B3 announces a theoretical portfolio through previews before it takes effect (F5), and the daily portfolio of day `D` is shown on or before `D` (PF-5, U5). A user who knows a later publication must declare it, and the declared date then governs.
+  - **No floor.** No snapshot ever gets a `known_at` on or before its own effective date from inference: this Spec cites no B3 rule that fixes when a theoretical portfolio is published, so the former `effective_date_floor` (00:00 São Paulo on the effective date) is removed. A future B3-citing amendment may add one for `TheoreticalPortfolio` only.
+  - Import time is never used as `known_at`; it is `ingested_at`. Member rows repeat the snapshot's `known_at` and `known_at_basis`. E1 fixes the vectors.
 - **Raw tickers and B3 weights** are user-local data: rows carry `redistributable = false` (SPEC-0014 exports must drop them, CS-6). Nothing from a real portfolio file is ever committed.
 
 #### 4.7.2 Manual import parser (`fundamentals_br::b3_portfolio`)
 
-`parse(bytes: &[u8], index: IndexId, kind: SnapshotKind, effective_date: Date, declared_publication: Option<Date>) -> Result<ParsedPortfolio, FundamentalsBrError>`. Input is decoded from Windows-1252 with `encoding_rs`. The layout *(PF-5, U5)* is frozen on a synthetic fixture. The user supplies `effective_date` and `kind` explicitly; the parser never infers them from a calendar. Member rows keep their file order as `member_ordinal`.
+`parse(bytes: &[u8], index: IndexId, kind: SnapshotKind, effective_date: Date, declared_publication: Option<Date>) -> Result<ParsedPortfolio, FundamentalsBrError>`. Input is decoded from Windows-1252 with `encoding_rs`. The layout *(PF-5, U5)* is frozen on a synthetic fixture. The user supplies `effective_date`, `kind` and the optional `declared_publication` explicitly; the parser never infers them from a calendar, and it passes `declared_publication` to `snapshot_known_at` unchanged (§4.7.1). Member rows keep their file order as `member_ordinal`.
 
 #### 4.7.3 Intervals as a knowledge-stamped history
 
@@ -468,7 +498,7 @@ pub struct DatasetSpec {
     pub order_by: &'static [&'static str],      // frozen total order (SQL fragments); last entry is "row_sha256 ASC"
     pub identity_axis: bool,                    // has identity_known_at; SQL adds the identity predicate (§4.9)
     pub generational: bool,                     // index datasets; SQL adds the generation filter (§4.9)
-    pub tombstone: Option<&'static str>,        // "retracted" for index_membership_pit
+    pub tombstone: Option<&'static str>,        // "retracted" for index_membership_pit, "removed" for entity_map
     pub partition: PartitionYear,               // which year directory a row is written to (table below)
     pub date_column: Option<&'static str>,      // column PitReadQuery.date_range filters on; None = no date_range
 }
@@ -497,19 +527,21 @@ There is one `pub const` per dataset. Timestamps are `Timestamp(Nanosecond, "UTC
 
 | Dataset | Columns (non-null unless `?`) | Natural key | Frozen `order_by` |
 |---|---|---|---|
-| `fundamentals_accounts_pit` | `issuer_scheme`, `issuer_id`, `cvm_code?`, `dataset`, `statement`, `consolidation`, `account_code`, `account_name`, `fixed_account?` bool, `period_start?`, `period_end`, `dt_refer`, `source` (`own_filing`\|`comparative`), `value` f64, `currency`, `version` u32, `vintage_id`, `known_at`, `known_at_basis`, `silent_revision` bool, `archive_sha256`, `filing_content_sha256`, `equity_column?`, `ingested_at`, `row_sha256` | issuer, dataset, statement, consolidation, account_code, equity_column, period_start, period_end | `known_at DESC`, `SRC ASC`, `version DESC`, `ingested_at DESC`, `row_sha256 ASC` |
-| `fundamentals_pit` *(superset of SPEC-0015 §4.3)* | `open_data_id?` (null live), `issuer_scheme`, `issuer_id`, `metric`, `period_end`, `period_start?`, `fiscal_period` (`FY`/`Q1`..`Q4`), `fiscal_year` i32, `period_kind` (`discrete`\|`ytd`\|`fy`), `value` f64, `unit` (`currency`\|`currency_per_share`\|`shares`), `currency?` (ISO 4217 when mapped from `MOEDA`, else null), `consolidation`, `source`, `version?` u32 (null for derived rows), `vintage_id`, `source_provider` (`cvm_dados_abertos`), `known_at`, `known_at_basis`, `quality`, `approx` bool, `derived_from?`, `ingested_at`, `row_sha256` | issuer, metric, fiscal_period, fiscal_year, period_kind, consolidation | `known_at DESC`, `SRC ASC`, `version DESC NULLS LAST`, `ingested_at DESC`, `row_sha256 ASC` |
-| `share_counts_pit` | `issuer_scheme`, `issuer_id`, `share_class`, `kind`, `reference_date`, `raw_value` f64, `scale`, `value_shares?` i64, `quality`, `approx` bool, `dataset`, `version` u32, `vintage_id`, `known_at`, `known_at_basis`, `archive_sha256`, `ingested_at`, `row_sha256` | issuer, share_class, kind, reference_date | `known_at DESC`, `version DESC`, `ingested_at DESC`, `row_sha256 ASC` |
-| `cvm_filing_index_pit` | `dataset`, `issuer_scheme`, `issuer_id`, `cvm_code`, `dt_refer`, `version` u32, `vintage_id`, `known_at`, `known_at_basis`, `filing_content_sha256`, `archive_sha256`, `captured_at`, `ingested_at`, `row_sha256` | dataset, issuer, dt_refer, version | `known_at DESC`, `captured_at DESC`, `ingested_at DESC`, `row_sha256 ASC` |
+| `fundamentals_accounts_pit` | `issuer_scheme`, `issuer_id`, `cvm_code?`, `dataset`, `statement`, `consolidation`, `account_code`, `account_name`, `fixed_account?` bool, `period_start?`, `period_end`, `dt_refer`, `source` (`own_filing`\|`comparative`), `value` f64, `currency`, `version` u32, `vintage_id`, `source_vintage_id`, `known_at`, `known_at_basis`, `silent_revision` bool, `archive_sha256`, `filing_content_sha256`, `equity_column?`, `ingested_at`, `row_sha256` | issuer, dataset, statement, consolidation, account_code, equity_column, period_start, period_end | `known_at DESC`, `SRC ASC`, `version DESC`, `ingested_at DESC`, `row_sha256 ASC` |
+| `fundamentals_pit` *(superset of SPEC-0015 §4.3)* | `open_data_id?` (null live), `issuer_scheme`, `issuer_id`, `metric`, `period_end`, `period_start?`, `fiscal_period` (`FY`/`Q1`..`Q4`), `fiscal_year` i32, `period_kind` (`discrete`\|`ytd`\|`fy`), `value` f64, `unit` (`currency`\|`currency_per_share`\|`shares`), `currency?` (ISO 4217 when mapped from `MOEDA`, else null), `consolidation`, `source`, `version?` u32 (null for derived rows), `vintage_id`, `source_vintage_id?` (null for derived rows), `silent_revision` bool, `source_provider` (`cvm_dados_abertos`), `known_at`, `known_at_basis`, `quality`, `approx` bool, `derived_from?`, `ingested_at`, `row_sha256` | issuer, metric, fiscal_period, fiscal_year, period_kind, consolidation | `known_at DESC`, `SRC ASC`, `version DESC NULLS LAST`, `ingested_at DESC`, `row_sha256 ASC` |
+| `share_counts_pit` | `issuer_scheme`, `issuer_id`, `share_class`, `kind`, `reference_date`, `raw_value` f64, `scale`, `value_shares?` i64, `quality`, `approx` bool, `dataset`, `version` u32, `vintage_id`, `source_vintage_id`, `known_at`, `known_at_basis`, `silent_revision` bool, `archive_sha256`, `ingested_at`, `row_sha256` | issuer, share_class, kind, reference_date | `known_at DESC`, `version DESC`, `ingested_at DESC`, `row_sha256 ASC` |
+| `cvm_filing_index_pit` | `dataset`, `issuer_scheme`, `issuer_id`, `cvm_code`, `dt_refer`, `version` u32, `vintage_id`, `source_vintage_id`, `known_at`, `known_at_basis`, `silent_revision` bool, `filing_content_sha256`, `archive_sha256`, `captured_at`, `ingested_at`, `row_sha256` | dataset, issuer, dt_refer, version | `known_at DESC`, `captured_at DESC`, `ingested_at DESC`, `row_sha256 ASC` |
 | `cvm_capture_log` | `source` (`dfp`\|`itr`\|`fca`\|`cad`), `year?` i32 (null for `cad`), `archive_sha256`, `row_count` u64, `captured_at`, `known_at` (= `captured_at`), `known_at_basis` (`capture_time`), `ingested_at`, `row_sha256` | source, year, captured_at | `known_at DESC`, `ingested_at DESC`, `row_sha256 ASC` |
-| `entity_map` *(superset of SPEC-0015 §4.3)* | `figi`, `open_data_id?`, `lei?`, `isin?`, `mic?`, `asset_class?`, `country?`, `currency?`, `sector?` (null in v1), `name?`, `valid_from`, `valid_to?`, `known_at`, `known_at_basis` (`capture_time`), `issuer_scheme?`, `issuer_id?`, `cvm_code?`, `ticker`, `share_class?`, `resolution_state` (`verified`\|`pending`), `source`, `ingested_at`, `row_sha256` | figi, ticker, valid_from | `known_at DESC`, `ingested_at DESC`, `row_sha256 ASC` |
+| `entity_map` *(superset of SPEC-0015 §4.3)* | `figi`, `open_data_id?`, `lei?`, `isin?`, `mic?`, `asset_class?`, `country?`, `currency?`, `sector?` (null in v1), `name?`, `valid_from`, `valid_to?`, `known_at`, `known_at_basis` (`capture_time`), `issuer_scheme?`, `issuer_id?`, `cvm_code?`, `ticker`, `share_class?`, `resolution_state` (`verified`\|`pending`), `source`, `removed` bool, `ingested_at`, `row_sha256` | figi, ticker, valid_from | `known_at DESC`, `ingested_at DESC`, `row_sha256 ASC` |
 | `br_listing_pit` | `issuer_scheme`, `issuer_id`, `cvm_code`, `figi?`, `identity_known_at?`, `ticker?`, `share_class?`, `market?`, `listing_segment?`, `level` (`issuer`\|`security`), `valid_from`, `valid_to?`, `known_at`, `known_at_basis`, `resolution_state` (`verified`\|`unresolved`\|`not_applicable`), `unresolved_reason?`, `source` (`cvm_cad`\|`cvm_fca`), `ingested_at`, `row_sha256` | issuer, level, share_class, ticker, valid_from | `known_at DESC`, `identity_known_at DESC NULLS LAST`, `ingested_at DESC`, `row_sha256 ASC` |
 | `index_snapshots` | `index_id`, `snapshot_id`, `kind`, `effective_date`, `declared_publication?`, `known_at`, `known_at_basis`, `structurally_truncated` bool, `member_count` u32, `weight_sum_bp` u32, `redistributable` bool (=false), `ingest_generation` u32, `ingested_at`, `row_sha256` | index_id, snapshot_id | `known_at DESC`, `ingested_at DESC`, `row_sha256 ASC` |
 | `index_snapshot_members` | `index_id`, `snapshot_id`, `member_ordinal` u32, `ticker` (raw), `figi?`, `identity_known_at?`, `resolution_state` (`verified`\|`unresolved`), `unresolved_reason?`, `theoretical_qty` f64, `weight_bp` u32, `effective_date` (= the snapshot's), `known_at`, `known_at_basis`, `redistributable` bool (=false), `ingest_generation` u32, `ingested_at`, `row_sha256` | index_id, snapshot_id, member_ordinal | `known_at DESC`, `identity_known_at DESC NULLS LAST`, `ingested_at DESC`, `row_sha256 ASC` |
 | `index_membership_pit` *(superset of SPEC-0015 §4.3)* | `index_id`, `figi`, `valid_from`, `valid_to?`, `known_at`, `known_at_basis`, `identity_known_at?`, `open_continuity` (`certain`\|`uncertain`\|`left_censored`), `close_continuity?` (`certain`\|`uncertain`), `retracted` bool, `opening_snapshot_id`, `closing_snapshot_id?`, `ingest_generation` u32, `ingested_at`, `row_sha256` | index_id, figi, valid_from | `PIT DESC`, `ingested_at DESC`, `row_sha256 ASC` |
 
-- `identity_axis = true` for `br_listing_pit`, `index_snapshot_members` and `index_membership_pit`. `generational = true` for the three `index_*` datasets.
-- `entity_map` rows are a projection (`identity::project_entity_map(&RosettaSnapshot, &[ListingRow], ingested_at)`): one row per `TickerAlias` version in `ExchangeTicker(BVMF)`, with `known_at` = that alias version's `known_at`. Every attribute is joined **at that instant `a` = the alias version's `known_at`**, on both knowledge axes. Instrument and issuer attributes come from the `InstrumentRecord`/`EntityProfile` versions with `known_at <= a`. BR listing attributes (`issuer_scheme`, `issuer_id`, `cvm_code`, `share_class`) come only from a `ListingRow` security row with the alias's ticker, `known_at <= a`, and a `Resolved` identity state to the alias's FIGI with `identity_known_at <= a`; among several, the first under the `br_listing_pit` frozen order. With no such row the listing columns are null. A listing row or identity learned after `a` never fills a row stamped `a`; it reaches `entity_map` only through a later alias version, and `br_listing_pit` remains the PIT source of listing attributes. (Fixture: the `ZZAA3` alias row of `2022-01-03T12:00:00Z` has null listing columns, because the FCA 2023 row is known only from `2023-06-01T03:00:00Z`.) A SPEC-0025 close-and-open writes the closing version under the same key with a later `known_at`, so the latest visible row per key is the current belief at `as_of`. `superseded_known_at` is never projected, because it is a future fact relative to the row. `Pending` aliases are projected with `resolution_state = 'pending'` (SPEC-0015 `sq.entities.resolve` needs them). Non-BVMF aliases are out of scope in v1.
+- `identity_axis = true` for `br_listing_pit`, `index_snapshot_members` and `index_membership_pit`. `generational = true` for the three `index_*` datasets. `tombstone` is `Some("retracted")` for `index_membership_pit`, `Some("removed")` for `entity_map`, and `None` elsewhere.
+- `vintage_id` and `source_vintage_id` are utf8 columns holding `sentinel_core::VintageId` values (§4.3.1). The writer and the `fundamentals_br` producers build them only through `VintageId::new`.
+- `entity_map` rows are a projection (`identity::project_entity_map(&RosettaSnapshot, &[ListingRow], ingested_at)`): one row per `TickerAlias` version in `ExchangeTicker(BVMF)`, with `known_at` = that alias version's `known_at`. Every attribute is joined **at that instant `a` = the alias version's `known_at`**, on both knowledge axes. Instrument and issuer attributes come from the `InstrumentRecord`/`EntityProfile` versions with `known_at <= a`. BR listing attributes (`issuer_scheme`, `issuer_id`, `cvm_code`, `share_class`) come only from a `ListingRow` security row with the alias's ticker, `known_at <= a`, and a `Resolved` identity state to the alias's FIGI with `identity_known_at <= a`; among several, the first under the `br_listing_pit` frozen order. With no such row the listing columns are null. A listing row or identity learned after `a` never fills a row stamped `a`; it reaches `entity_map` only through a later alias version, and `br_listing_pit` remains the PIT source of listing attributes. (Fixture: the `ZZAA3` alias row of `2022-01-03T12:00:00Z` has null listing columns, because the FCA 2023 row is known only from `2023-06-01T03:00:00Z`.) A SPEC-0025 close-and-open writes the closing version under the same key with a later `known_at`, so the latest visible row per key is the current belief at `as_of`. `superseded_known_at` is never projected onto the row it supersedes, because it is a future fact relative to that row. `Pending` aliases are projected with `resolution_state = 'pending'` (SPEC-0015 `sq.entities.resolve` needs them). Non-BVMF aliases are out of scope in v1.
+- **`entity_map` tombstones (append-only removal).** A projected key is never deleted and no file is rewritten. When an alias version projected under key `(figi, ticker, valid_from)` has `superseded_known_at = s` and no alias version under the **same** key has `known_at = s` (a FIGI correction, a rejected `Pending` alias, or any withdrawal; a SPEC-0025 close-and-open keeps its key and is not a removal), `project_entity_map` emits one tombstone row: the same key, `known_at = s`, `known_at_basis = 'capture_time'`, `removed = true`, the removed row's `resolution_state` and `source`, and null in every nullable attribute column. Every other row has `removed = false`. A `latest_per_key` read drops the key when its latest visible row has `removed = true` (the `tombstone` column, §4.9), so at `as_of < s` the alias is visible and from `s` on it is absent. A later alias version under the same key (`known_at > s`) re-opens it with a normal row. Re-projection is deterministic: the same snapshot yields the same tombstones.
 - `natural_key`, `order_by`, `identity_axis`, `generational` and `tombstone` are schema metadata used by the generic SQL (§4.9). They hold no domain rule.
 
 ### 4.9 Storage writers and readers (`sentinel_storage::fundamentals`)
@@ -521,7 +553,9 @@ impl FundamentalsStore {
     /// Pure Arrow→Parquet with the existing codec (C8): WriterProperties with dictionary disabled and no compression
     /// (uncompressed), the same settings as analytical::partitions. Appends row_sha256 to the producer batch and
     /// splits it by `partition` year (a Fixed0 batch is one file). Each file is written to a staging temp file in
-    /// its target directory (tempfile::NamedTempFile, whose name never ends in ".parquet"), synced, then published by
+    /// its target directory, created with tempfile::Builder::new().prefix(".sentinel-tmp-").suffix(".tmp")
+    /// .tempfile_in(dir) (never NamedTempFile::new_in), so its name starts with ".sentinel-tmp-" (the SPEC-0027
+    /// staging prefix that its GC recognises) and never ends in ".parquet"; synced, then published by
     /// one no-clobber rename to its content-addressed name (SHA-256 of the file bytes), the same pattern as
     /// analytical::partitions::commit_file (re-implemented here; analytical/** is reserved): never overwrite, and an
     /// identical batch is a no-op. No DuckDB is opened (compatible with the SPEC-0026 host rule).
@@ -563,11 +597,11 @@ WHERE t.known_at <= $as_of
   AND <key and date filters>
 -- latest_per_key:
 QUALIFY row_number() OVER (PARTITION BY <natural_key> ORDER BY <order_by>) = 1
--- tombstone (outer query, latest_per_key only): WHERE NOT retracted
+-- tombstone (outer query, latest_per_key only): WHERE NOT <tombstone column>  (retracted | removed)
 ```
 
 - **Every** SQL statement, including the generation CTE, carries `known_at <= $as_of` (storage AGENTS §5). There is no knowledge cutoff other than `as_of`. The generation CTE is invariant under the deletion of rows known after `as_of`: every generation contains every earlier snapshot (§4.7.3), so the latest pair among the visible snapshot rows is always the latest published generation under the ingestion cutoff.
-- **Published generations only (atomic commit, §4.7.3).** A generation is published when its single `index_snapshots` file is renamed into place. Member and interval rows are joined on the **pair** `(ingest_generation, ingested_at)` of that file, so rows written before the commit, and orphan rows of a failed attempt (same number, other `ingested_at`), are never returned. Staging temp files never match the `*.parquet` glob. If no snapshot row of the index is visible at `as_of`, the CTE is empty and the read returns `Ok(vec![])`.
+- **Published generations only (atomic commit, §4.7.3).** A generation is published when its single `index_snapshots` file is renamed into place. Member and interval rows are joined on the **pair** `(ingest_generation, ingested_at)` of that file, so rows written before the commit, and orphan rows of a failed attempt (same number, other `ingested_at`), are never returned. Staging temp files (`.sentinel-tmp-*.tmp`) never match the `*.parquet` glob. If no snapshot row of the index is visible at `as_of`, the CTE is empty and the read returns `Ok(vec![])`.
 - **`latest_per_key = false` is mandatory** for `FirstReported`, derived-quarter inputs, `ttm_at`, scale-inference lookups, `cvm_capture_log` coverage and `build_interval_history`. Readers built for those uses do not expose the flag. Coverage labels, `FirstReported`, TTM, scale handling, completeness and interval building are core functions applied to the returned batches; storage holds no domain rule.
 - Results are Arrow `RecordBatch`es. Anything above 1,000 rows leaves the process only as Arrow IPC (S3/D4); no JSON serializer exists for these types.
 - If the dataset directory is absent or holds no `*.parquet` file (only staging files, or nothing), the result is `Ok(vec![])` without opening DuckDB, and the caller maps it to `DatasetUnavailable` (SPEC-0015 semantics). For a generational dataset the same check also applies to `<root>/index_snapshots/`: with no published snapshot file, every read of the three `index_*` datasets returns `Ok(vec![])`, even when member or interval files exist.
@@ -580,9 +614,14 @@ pub struct CvmCapture<'a> { pub archive: &'a CvmRawArchive, pub dataset: CvmData
 pub struct PipelineContext<'a> {
     pub listing_identity: &'a ListingAliasView, pub ingested_at: Timestamp,
     pub prior_shares: &'a [ShareCountObservation],     // read by the host from share_counts_pit
-    pub known_filings: &'a [FilingKey],                // read by the host from cvm_filing_index_pit
+    pub known_filings: &'a [KnownFiling],              // every cvm_filing_index_pit row (write-path bookkeeping, below)
     pub known_archives: &'a [(CaptureSource, Option<i32>, [u8; 32])], // read by the host from cvm_capture_log
     pub corporate_actions: &'a [CorporateActionEvent],
+}
+pub struct KnownFiling {                               // one cvm_filing_index_pit row = one publication (§4.3.3)
+    pub dataset: CvmFilingKind, pub issuer: IssuerId, pub dt_refer: Date, pub version: u32,
+    pub vintage_id: VintageId, pub source_vintage_id: VintageId, pub filing_content_sha256: [u8; 32],
+    pub known_at: Timestamp, pub captured_at: Timestamp, pub ingested_at: Timestamp, pub row_sha256: [u8; 32],
 }
 pub struct PipelineOutput {
     pub batches: Vec<(&'static DatasetSpec, RecordBatch)>,
@@ -599,6 +638,7 @@ pub const CVM_ATTRIBUTION: &str = "Fonte: CVM — Portal Dados Abertos (dados.cv
 ```
 
 - The `normalize_*` functions are pure and synchronous (no I/O, no clock). The host runs them inside `spawn_blocking`. ZIPs are streamed entry by entry (no full-archive `String`). Statement CSVs reuse the connector's `parse_statement_zip` with the filter's `as_of_date = None`: the connector must not pre-filter, and PIT filtering happens only in readers. `FilingRef` data comes from the connector's index CSV of the same archive.
+- **`known_filings`** is every row of `cvm_filing_index_pit`, read by the host with `latest_per_key = false` and `as_of = Timestamp::MAX`. This is write-path bookkeeping, never a strategy read, and its result never reaches a consumer. A read at `captured_at` would be wrong: a connector `known_at` can lie after the capture that saw the filing (a date-only `DT_RECEB` captured the same day), so such a filing would be classified again as a first publication. The vintage classification of §4.3.3 depends only on `known_filings` and the archive bytes, so re-running a capture is deterministic and idempotent (case 2).
 - Every capture emits one `cvm_capture_log` row. If an archive's `archive_sha256` equals an already-ingested one for the same `(source, year)` (`known_archives`), the output holds only that capture-log row.
 - `normalize_index_generation` receives **every** portfolio of the index (all imports so far, from the host's import store, CS-3) and emits the complete generation (§4.7.3), with exactly one `index_snapshots` batch, ordered last in `batches`, which the host writes as the commit. The host never reconstructs portfolios through a PIT reader, because a portfolio imported before its effective date has a future `known_at`.
 - `fetch_cadastro` is the only network function. It takes an injected gateway; nothing under `fundamentals_br/**` constructs `HttpGateway` or a transport.
@@ -629,16 +669,35 @@ The real-world restatement and share-unit cases named in the PersonalBB audit (P
   | `2018-02-10` | date only: start of the next day in São Paulo, BRST UTC−02:00 in force until 2018-02-18 | `2018-02-11T02:00:00Z` |
   | `2024-03-28 18:30:15` | São Paulo wall-clock time | `2024-03-28T21:30:15Z` |
   | `2024-03-28T00:00:00Z` | explicit RFC 3339 instant | `2024-03-28T00:00:00Z` (unchanged) |
+  | `DT_RECEB` empty, `DT_ENTREGA 2024-03-28` | `DT_ENTREGA` fallback, date only (C11) | `2024-03-29T03:00:00Z` |
+  | `DT_RECEB` empty, `DT_ENTREGA 2018-02-10` | `DT_ENTREGA` fallback, date only, BRST | `2018-02-11T02:00:00Z` |
+  | `DT_RECEB` and `DT_ENTREGA` both empty in the statement CSV; index CSV `DT_RECEB 2024-03-28` for the same `(CNPJ, DT_REFER, VERSAO)` | index CSV fallback | `2024-03-29T03:00:00Z` |
+  | `DT_RECEB` and `DT_ENTREGA` both empty, no index row | none | `Err(FundamentalsBrError::Connector)`; only the capture-log row is written |
 
   The test fails on a connector that still maps dates to midnight UTC or reads wall-clock time as UTC.
-- *Local B3 helpers.*
+- *Local B3 wrappers (calls into `global::time`, C10).*
 
   | Call | Result |
   |---|---|
   | `next_day_start_sp(2025-05-02)` | `2025-05-03T03:00:00Z` |
   | `next_day_start_sp(2018-02-10)` | `2018-02-11T02:00:00Z` |
   | `next_day_start_sp(2018-11-03)` | `2018-11-04T03:00:00Z`; 00:00 on 2018-11-04 does not exist, so the day starts at 01:00 BRST |
-  | `effective_floor_sp(2025-01-06)` | `2025-01-06T03:00:00Z` |
+
+  Each result equals `global::time::date_known_at_in_tz(d, sao_paulo_tz())` for the same `d` (asserted).
+- *B3 snapshot knowledge time* (`snapshot_known_at`, §4.7.1):
+
+  | `kind` | `effective_date` | `declared_publication` | `known_at` | `known_at_basis` |
+  |---|---|---|---|---|
+  | `TheoreticalPortfolio` | `2025-01-06` | none | `2025-01-07T03:00:00Z` | `effective_date_next_day` |
+  | `TheoreticalPortfolio` | `2025-05-05` | `2025-05-02` | `2025-05-03T03:00:00Z` | `user_declared_publication` |
+  | `DailyPortfolio` | `2025-03-10` | none | `2025-03-11T03:00:00Z` | `effective_date_next_day` |
+  | `DailyPortfolio` | `2025-03-10` | `2025-03-12` (after the effective date) | `2025-03-13T03:00:00Z` (follows the declared date) | `user_declared_publication` |
+  | `DailyPortfolio` | `2018-02-09` (BRST, UTC−02:00) | none | `2018-02-10T02:00:00Z` | `effective_date_next_day` |
+  | `TheoreticalPortfolio` | `2018-01-02` | `2017-12-29` (BRST) | `2017-12-30T02:00:00Z` | `user_declared_publication` |
+  | `DailyPortfolio` | `2018-11-05` | `2018-11-03` | `2018-11-04T03:00:00Z` (DST gap: 01:00 BRST) | `user_declared_publication` |
+  | `Preview` | `2025-09-01` | none | `2025-09-02T03:00:00Z` | `effective_date_next_day` |
+
+  **São Paulo midnight boundary** (snapshot S1 of E6, `known_at 2025-01-07T03:00:00Z`): S1 and its members and interval rows 1–4 are invisible at `as_of 2025-01-07T00:00:00Z` (midnight UTC, still 2025-01-06 21:00 in São Paulo) and at `2025-01-07T02:59:59.999999999Z` (23:59:59.999999999 on 2025-01-06 in São Paulo), and visible at `2025-01-07T03:00:00Z` (00:00 on 2025-01-07 in São Paulo).
 
 **E2 — versions, comparatives, visibility** (ALFA, `revenue`, FY2023, consolidated, BRL million):
 - **Filings.**
@@ -668,6 +727,27 @@ The real-world restatement and share-unit cases named in the PersonalBB audit (P
   | `2024-09-02T21:00:00Z` | 1,000 (no flag of any kind) | 1,000 |
   | `2024-11-22T21:00:00Z` | 960 | 1,000 |
 
+- **Store D — silent revisions (§4.3.3).** Store D is the E3 fixture (which uses store A for FY2023) plus four more captures of the DFP 2023 archive. In each, ALFA's FY2023 `VERSAO` stays `2`. `<h1>` and `<h2>` are the first 12 lowercase hex characters of the computed `filing_content_sha256` of the 950 and 955 contents; the test computes them, asserts they match `^[0-9a-f]{12}$` and differ, and uses them in the expected ids.
+
+  | Capture (`captured_at`) | Content | Case | `vintage_id` | `known_at` | `known_at_basis` | `silent_revision` |
+  |---|---|---|---|---|---|---|
+  | `2024-08-19T12:00:00Z` (store A) | 950 | 1 | `2023-12-31.v2` | `2024-08-16T03:00:00Z` | `source_precision_unspecified` | false |
+  | `2024-10-07T12:00:00Z` | 955 | 3 | `2023-12-31.v2+<h2>` | `2024-10-07T12:00:00Z` | `capture_time` | true |
+  | `2024-10-14T12:00:00Z` | 955 | 2 | nothing written but the capture-log row | — | — | — |
+  | `2024-11-04T12:00:00Z` | 950 (back to the first content) | 3 | `2023-12-31.v2+<h1>` | `2024-11-04T12:00:00Z` | `capture_time` | true |
+  | `2024-12-02T12:00:00Z` | 955 again | 3 | `2023-12-31.v2+<h2>.r2` | `2024-12-02T12:00:00Z` | `capture_time` | true |
+
+  Every row has `source_vintage_id = 2023-12-31.v2`. Reads of `revenue` FY2023 (`FirstReported` is 1,000 at every `as_of` below):
+
+  | `as_of` | `LatestKnown` | `vintage_id` |
+  |---|---|---|
+  | `2024-10-07T11:59:59Z` | 950 | `2023-12-31.v2` |
+  | `2024-10-07T12:00:00Z` | 955 | `2023-12-31.v2+<h2>` |
+  | `2024-11-05T21:00:00Z` | 950 | `2023-12-31.v2+<h1>` |
+  | `2024-12-02T21:00:00Z` | 955 | `2023-12-31.v2+<h2>.r2` |
+
+  Derived Q4 2023 (`FY − ITR 3Q23 YTD9M 700`) has exactly five rows, with five distinct `vintage_id`s: 300 and 250 (as in E3), then 255 (`known_at 2024-10-07T12:00:00Z`, `capture_time`, `vintage_id derived(dfp:2023-12-31.v2+<h2>|itr:2023-09-30.v1)`), 250 (`2024-11-04T12:00:00Z`, `derived(dfp:2023-12-31.v2+<h1>|itr:2023-09-30.v1)`) and 255 (`2024-12-02T12:00:00Z`, `derived(dfp:2023-12-31.v2+<h2>.r2|itr:2023-09-30.v1)`). `ttm_at(ALFA, revenue, as_of 2024-10-08T21:00:00Z)` = 230 + 255 + 200 + 250 = **935** (store A gives 930), and its `components` contain `derived(dfp:2023-12-31.v2+<h2>|itr:2023-09-30.v1)`.
+- **Store E — silent revision captured before the rule-derived `known_at`.** BETA DFP 2024 v1 has `DT_RECEB 2025-03-27` (`known_at 2025-03-28T03:00:00Z`) and is first captured at `2025-03-27T20:00:00Z` (case 1, `vintage_id 2024-12-31.v1`). A capture at `2025-03-27T23:00:00Z` shows changed content (case 3): `vintage_id 2024-12-31.v1+<hb>`, `known_at 2025-03-28T03:00:00.000000001Z` (`max(captured_at, current.known_at + 1 ns)`), basis `capture_time`. At `as_of 2025-03-28T03:00:00Z` `LatestKnown` returns the first content; from `2025-03-28T03:00:00.000000001Z` on, the revision.
 - **Pruning invariance.** Every result above is identical after deleting every row with `known_at > as_of` from every dataset (`cvm_capture_log` included).
 
 **E3 — discrete quarters, Q4, TTM** (ALFA, `revenue`, BRL million, fiscal year = calendar year):
@@ -716,19 +796,19 @@ The real-world restatement and share-unit cases named in the PersonalBB audit (P
 
 **E6 — index membership** (`IBOV`, synthetic files). Generation 1 imports all four files together, `ingested_at 2025-09-02T12:00:00Z`.
 - **Snapshots.**
-  - **S1** `TheoreticalPortfolio`, effective **2025-01-06** (Monday), no declared publication → `known_at 2025-01-06T03:00:00Z` (`effective_date_floor`). Members ZZAA3 4,000 bp, ZZBB4 3,000, ZZCC3 2,000, ZZDD3 1,000 (Σ 10,000).
+  - **S1** `TheoreticalPortfolio`, effective **2025-01-06** (Monday), no declared publication → `known_at 2025-01-07T03:00:00Z` (`effective_date_next_day`). Members ZZAA3 4,000 bp, ZZBB4 3,000, ZZCC3 2,000, ZZDD3 1,000 (Σ 10,000).
   - **S2** effective **2025-05-05** (Monday), declared publication 2025-05-02 → `known_at 2025-05-03T03:00:00Z` (`user_declared_publication`, approx). Members ZZAA3 4,500, ZZBB4 3,000, ZZCC3 1,500, ZZEE3 1,000. In generation 1, ZZEE3 on 2025-05-05 has no identity state (its only alias starts 2025-08-20), so it gets only an unresolved row.
-  - **S3** effective **2025-09-01** (Monday) → `known_at 2025-09-01T03:00:00Z`. Members ZZAA3 4,001, ZZCC3 2,500, ZZEE3 2,000, ZZFF3 1,501 (Σ 10,002). ZZEE3 → `H68` has `identity_known_at 2025-08-20T12:00:00Z`; ZZFF3 → `J73` has `2025-08-25T12:00:00Z`.
+  - **S3** effective **2025-09-01** (Monday), no declared publication → `known_at 2025-09-02T03:00:00Z` (`effective_date_next_day`). Members ZZAA3 4,001, ZZCC3 2,500, ZZEE3 2,000, ZZFF3 1,501 (Σ 10,002). ZZEE3 → `H68` has `identity_known_at 2025-08-20T12:00:00Z`; ZZFF3 → `J73` has `2025-08-25T12:00:00Z`.
   - A `Preview` of S3 is stored and never builds intervals or counts as a rebalance.
 - **Interval history.** Generation 1 holds rows 1–8. Generation 2 (`ingested_at 2025-10-01T13:00:00Z`) holds rows 1–13, and its rows 1–8 are identical to generation 1's.
 
   | # | Event `t` | Row (`index_membership_pit`) |
   |---|---|---|
-  | 1–4 | `2025-01-06T03:00:00Z` | `B16`, `D30`, `F44`, `G51` `[2025-01-06, open)`, `open_continuity = left_censored` |
+  | 1–4 | `2025-01-07T03:00:00Z` | `B16`, `D30`, `F44`, `G51` `[2025-01-06, open)`, `open_continuity = left_censored` |
   | 5 | `2025-05-03T03:00:00Z` | `G51 [2025-01-06, 2025-05-05)`, `close_continuity = uncertain` (S2 incomplete at `t`) |
-  | 6 | `2025-09-01T03:00:00Z` | `D30 [2025-01-06, 2025-09-01)`, `close_continuity = uncertain` |
-  | 7 | `2025-09-01T03:00:00Z` | `H68 [2025-09-01, open)`, `open_continuity = uncertain`, `identity_known_at 2025-08-20T12:00:00Z` |
-  | 8 | `2025-09-01T03:00:00Z` | `J73 [2025-09-01, open)`, `open_continuity = uncertain`, `identity_known_at 2025-08-25T12:00:00Z` |
+  | 6 | `2025-09-02T03:00:00Z` | `D30 [2025-01-06, 2025-09-01)`, `close_continuity = uncertain` |
+  | 7 | `2025-09-02T03:00:00Z` | `H68 [2025-09-01, open)`, `open_continuity = uncertain`, `identity_known_at 2025-08-20T12:00:00Z` |
+  | 8 | `2025-09-02T03:00:00Z` | `J73 [2025-09-01, open)`, `open_continuity = uncertain`, `identity_known_at 2025-08-25T12:00:00Z` |
   | 9 | `2025-10-01T12:00:00Z` | `G51 [2025-01-06, 2025-05-05)`, `close_continuity = certain` (`known_at 2025-05-03T03:00:00Z`, `identity_known_at 2025-10-01T12:00:00Z`) |
   | 10 | `2025-10-01T12:00:00Z` | `H68 [2025-05-05, open)`, `open_continuity = certain` (`known_at 2025-05-03T03:00:00Z`, `identity_known_at 2025-10-01T12:00:00Z`) |
   | 11 | `2025-10-01T12:00:00Z` | `H68 [2025-09-01, open)`, `retracted = true` |
@@ -772,15 +852,15 @@ The real-world restatement and share-unit cases named in the PersonalBB audit (P
 
 ### 4.12 Rule S1 and dependencies
 
-- `sentinel-core::fundamentals` uses only `std`, `jiff`, `arrow-*`, `thiserror`, `serde` and the crate's own `entity`, `corporate_actions`, `datahub` and `rosetta` modules.
-- `sentinel-providers::fundamentals_br` depends on core and the providers crate's own `global::cvm`, `http` and `official::clock` modules, never on storage (`tools/check_deps.py` unchanged).
+- `sentinel-core::fundamentals` uses only `std`, `jiff`, `arrow-*`, `thiserror`, `serde` and the crate's own `entity`, `corporate_actions`, `datahub`, `rosetta` and `bitemporal` (`VintageId`) modules.
+- `sentinel-providers::fundamentals_br` depends on core and the providers crate's own `global::cvm`, `global::time` (called, never copied, C10), `http` and `official::clock` modules, never on storage (`tools/check_deps.py` unchanged).
 - `sentinel-storage::fundamentals` depends on core only and uses its existing `parquet` (no codec feature), `duckdb`, `arrow-*` and `sha2` dependencies. No new crate, no new dependency, no new feature, no new SQLite migration, no new DataHub topic.
 
 ### 4.13 Cross-Spec Needs, future ports and owners
 
 | ID | Owner | Need | Until it lands |
 |---|---|---|---|
-| **CS-1** | SPEC-0010 owner (hard dependency) | Land the binding A1 rule for CVM `DT_RECEB` in PR #4 (C1). A date-only value maps to the start of `D + 1` in `America/Sao_Paulo`. A `YYYY-MM-DD HH:MM:SS` value is São Paulo wall-clock time via `jiff`, with `.later()` on ambiguity. An RFC 3339 instant with an explicit offset is kept. The A1 vectors, including `2024-03-28 18:30:15` → `2024-03-28T21:30:15Z`, must be in `cvm_dados_abertos_contract`. Optionally expose the applied branch as an explicit precision field (§4.2). | The branch is not cut. PR #4 merged as `32d510d` with the A1 branches and vectors. The composed E1 test (the connector on a synthetic ZIP, PF-5) remains pre-flight. SPEC-0029 never edits PR #4. |
+| **CS-1** | SPEC-0010 owner (hard dependency) | Land the binding A1 rule for CVM `DT_RECEB` in PR #4 (C1). A date-only value maps to the start of `D + 1` in `America/Sao_Paulo`. A `YYYY-MM-DD HH:MM:SS` value is São Paulo wall-clock time via `jiff`, with `.later()` on ambiguity. An RFC 3339 instant with an explicit offset is kept. The A1 vectors, including `2024-03-28 18:30:15` → `2024-03-28T21:30:15Z`, must be in `cvm_dados_abertos_contract`. The `DT_ENTREGA` fallback (C11) must stay date-only (U6); if PF-5 finds a time of day there, SPEC-0010 must map only its date part. Optionally expose the applied branch, and which column supplied `known_at`, as an explicit precision field (§4.2). | The branch is not cut. PR #4 merged as `32d510d` with the A1 branches and vectors. The composed E1 test (the connector on a synthetic ZIP, PF-5) remains pre-flight. SPEC-0029 never edits PR #4. |
 | **CS-2** | SPEC-0025 follow-up | A native bitemporal lookup `resolve_on(valid_on, known_by)` and a public BVMF alias iterator on `RosettaIndex`. | `ListingAliasView::from_snapshot` over the public `RosettaSnapshot` (§4.6.3). |
 | **CS-3** | SPEC-0026 amendment (**callback/registration owner**) | Host job `fundamentals_br`: a weekly capture of every available DFP/ITR/FCA year archive plus the cadastro, with every capture logged. A restatement updates the archive of its reference year; an unchanged archive is a no-op after the SHA-256 check. Run `normalize_*` in `spawn_blocking`. Forward `entity_identifiers` to `link_entity_identifiers`. Resolve `unresolved` through `RosettaService` and re-run. Write through `FundamentalsStore::write`, with the index generation order members → intervals → the single `index_snapshots` file last (the atomic commit, §4.7.3); after a failed write, retry the generation with a new `ingested_at` at any time, since readers keep serving the last published generation. Emit `HostEvent::DataReady` per dataset. Keep an import store of every B3 portfolio file (path, index, kind, effective date, optional publication date) for generation rebuilds, and accept manual imports from the desktop. | Library and tests only; datasets are produced by test wiring. |
 | **CS-4** | SPEC-0015 amendment | Accept the superset schemas. Add issuer literals `CNPJ:<14>` mapped to `(issuer_scheme, issuer_id)` while `open_data_id` is null. Map `quality`/`approx` and `NotVisible { coverage }` into `_quality`. `members()` raises `UniverseIncomplete` unless `allow_incomplete = true`. Add the universe `BR:LISTED` over `br_listing_pit` with the Strict identity rule. Add an LTM parity test with `ttm_at`, including `stale`. | SPEC-0015 keeps `DatasetUnavailable` for these fields. |
@@ -788,7 +868,7 @@ The real-world restatement and share-unit cases named in the PersonalBB audit (P
 | **CS-6** | SPEC-0014 | Drop `redistributable = false` rows (`index_snapshots`, `index_snapshot_members`) from every export; show `CVM_ATTRIBUTION` next to CVM-derived rows. | Not exported. |
 | **CS-7** | Architect | PF-1..PF-5. After merge, update the ledger: datasets have writers; the SPEC-0015 "no writer yet" note is closed for these three datasets, plus seven new datasets. | — |
 | **CS-8** | Human owner | ODbL share-alike posture for derived datasets before any public release (ledger: private and non-commercial now). | Private use only. |
-| **CS-9** | SPEC-0028 owner + Architect (ledger) | Record the vocabulary boundary. SPEC-0028's `KnownAtBasis { Official, Fetch }` (X-02 moves it into core) and SPEC-0029's `FundamentalsKnownAtBasis` are distinct types. The projection table of §4.2 is frozen: inferred and user-declared bases have no projection, and are never mapped to `official`. Decide whether SPEC-0028 adds a non-official variant; adding one needs an amendment here before any projection. When SPEC-0028 M2 publishes the shared `date_known_at(date, tz)` helper, an amendment replaces the local `fundamentals_br::known_at` helpers. | SPEC-0029 rows are never exposed as SPEC-0028 vintages. |
+| **CS-9** | SPEC-0028 owner + Architect (ledger) | Record the vocabulary boundary. SPEC-0028's `KnownAtBasis { Official, Fetch }` (X-02 moves it into core) and SPEC-0029's `FundamentalsKnownAtBasis` are distinct types. The projection table of §4.2 is frozen: inferred and user-declared bases have no projection, and are never mapped to `official`. Decide whether SPEC-0028 adds a non-official variant; adding one needs an amendment here before any projection. When SPEC-0028 M2 publishes the shared `date_known_at(date, tz)` helper, an amendment points the `fundamentals_br::known_at` wrappers (today one-line calls into `global::time`, C10) at it. | SPEC-0029 rows are never exposed as SPEC-0028 vintages. |
 
 **Future ports (not in this Spec):**
 - FP-1 FRE free float and capital distribution (future BR fundamentals amendment).
@@ -811,6 +891,8 @@ The real-world restatement and share-unit cases named in the PersonalBB audit (P
 - R-F: PF-5 literals are unverified until the Architect checks them.
 - R-G: PR #4 is merged with A1. Branching still requires the composed E1 verification (CS-1, PF-5).
 - R-H: Parquet files are uncompressed (C8), so disk use is higher than with zstd. Adding a codec needs a separate dependency change outside this Spec.
+- R-I: a silent revision is known only from the capture that first shows it (§4.3.3). With weekly captures its `known_at` can be up to a week later than CVM's real change. This is conservative (never early), and the suffixed `vintage_id` keeps it distinct from the original publication.
+- R-J: without a declared publication date, a B3 snapshot is known only from the start of `effective_date + 1` in São Paulo (§4.7.1). No B3 publication rule is cited, so this upper bound is at least one day later than B3's real publication. Members on the effective day itself are governed by the previous snapshot unless the user declares the publication date.
 
 ### 4.14 Merge preconditions
 
@@ -855,6 +937,9 @@ if git diff --name-only origin/main...HEAD | grep -vE '^(crates/sentinel-core/sr
 if grep -rnE 'HttpGateway::new|ReqwestTransport::new|reqwest::' crates/sentinel-providers/src/fundamentals_br; then echo GATEWAY_CONSTRUCTION_FOUND; exit 1; else echo NO_GATEWAY_CONSTRUCTION_OK; fi
 if grep -rnE 'Compression::(ZSTD|SNAPPY|GZIP|LZ4|LZ4_RAW|BROTLI|LZO)' crates/sentinel-storage/src/fundamentals; then echo CODEC_NOT_COMPILED; exit 1; else echo CODEC_OK; fi
 if grep -rnE '\bKnownAtBasis\b' crates/sentinel-core/src/fundamentals crates/sentinel-providers/src/fundamentals_br crates/sentinel-storage/src/fundamentals; then echo BASIS_NAME_CLASH; exit 1; else echo BASIS_NAME_OK; fi
+if grep -rnE 'TimeZone::get|to_ambiguous_zoned|\.to_zoned\(' crates/sentinel-providers/src/fundamentals_br crates/sentinel-core/src/fundamentals; then echo LOCAL_TZ_MATH_FOUND; exit 1; else echo TZ_HELPERS_REUSED_OK; fi
+if grep -rnE 'vintage_id: *(String|&str)|components: *Vec<String>' crates/sentinel-core/src/fundamentals crates/sentinel-providers/src/fundamentals_br crates/sentinel-storage/src/fundamentals; then echo VINTAGE_STRING_FOUND; exit 1; else echo VINTAGE_TYPE_OK; fi
+if grep -q '".sentinel-tmp-"' crates/sentinel-storage/src/fundamentals/writer.rs && ! grep -n 'NamedTempFile::new_in' crates/sentinel-storage/src/fundamentals/writer.rs; then echo TMP_PREFIX_OK; else echo TMP_PREFIX_MISSING; exit 1; fi
 for f in crates/sentinel-providers/src/fundamentals_br/fixtures/*; do case "$(basename "$f")" in synthetic_*) grep -q SINTETICA "$f" || { echo "NOT_SYNTHETIC $f"; exit 1; };; *) echo "BAD_FIXTURE_NAME $f"; exit 1;; esac; done; echo SYNTHETIC_FIXTURES_OK
 git checkout -- docs/progress.json docs/history.jsonl docs/progress.html Cargo.lock 2>/dev/null || true
 ```
@@ -865,8 +950,10 @@ git checkout -- docs/progress.json docs/history.jsonl docs/progress.html Cargo.l
 
 **Knowledge time and identity**
 - [ ] E1 composed connector vectors hold exactly through `global::cvm::parse_statement_zip` with `as_of_date = None`: `2024-03-28` → `2024-03-29T03:00:00Z`, `2018-02-10` → `2018-02-11T02:00:00Z`, `2024-03-28 18:30:15` → `2024-03-28T21:30:15Z`, `2024-03-28T00:00:00Z` unchanged. `to_account_fact` keeps each instant with basis `source_precision_unspecified`.
-- [ ] E1 local helper vectors hold, including the 2018-11-04 DST gap (`2018-11-04T03:00:00Z`).
-- [ ] `FundamentalsKnownAtBasis::as_str`/`parse` round-trip exactly the six frozen literals of §4.2, and `spec0028_projection` returns exactly the frozen column (`None` for `effective_date_floor` and `user_declared_publication`). `BASIS_NAME_OK` is printed.
+- [ ] E1 `DT_ENTREGA` fallback vectors hold through the connector (`2024-03-28` → `2024-03-29T03:00:00Z`, `2018-02-10` → `2018-02-11T02:00:00Z`, the index-CSV fallback, and `Err(FundamentalsBrError::Connector)` with only a capture-log row when no date exists). No row ever has a `known_at` equal to midnight UTC of its filing date or to a capture time substituted for a missing filing date.
+- [ ] E1 local wrapper vectors hold, including the 2018-11-04 DST gap (`2018-11-04T03:00:00Z`), and each equals `global::time::date_known_at_in_tz` for the same date. `TZ_HELPERS_REUSED_OK` is printed.
+- [ ] E1 snapshot knowledge-time vectors hold for every row of the table: `effective_date_next_day` without a declared date for all three kinds; `user_declared_publication` = `next_day_start_sp(declared)` whenever a date is declared, including a declared date after the effective date (`2025-03-13T03:00:00Z`), a BRST date (`2017-12-30T02:00:00Z`) and the DST gap (`2018-11-04T03:00:00Z`). No code path ignores a declared date or produces a `known_at` on the effective date from inference, and the literal `effective_date_floor` appears nowhere in the code. The São Paulo midnight boundary holds: S1 is invisible at `2025-01-07T00:00:00Z` and `2025-01-07T02:59:59.999999999Z` and visible at `2025-01-07T03:00:00Z`.
+- [ ] `FundamentalsKnownAtBasis::as_str`/`parse` round-trip exactly the six frozen literals of §4.2, and `spec0028_projection` returns exactly the frozen column (`None` for `effective_date_next_day` and `user_declared_publication`). `BASIS_NAME_OK` is printed.
 - [ ] No dataset row has a raw ticker as its sole natural key. A test over every `DatasetSpec.natural_key` asserts that `ticker` appears only in `entity_map`/`br_listing_pit` keys, where `figi` or `issuer_id` is also part of the key, and that `index_snapshot_members` is keyed by `member_ordinal`.
 - [ ] `open_data_id` is null in every row written from fixtures with no `OpenDataId` in the Rosetta snapshot (no fabricated id).
 - [ ] `ListingAliasView::identity_history` returns, for a ticker whose verified alias has `known_at` after the valid date (C4 case), a single `Resolved` state from that `known_at`. A Strict read before it shows the row as unresolved. Two verified FIGIs at one knowledge instant yield `Ambiguous`. A FIGI correction yields two states, and a Strict read between them returns the first FIGI.
@@ -876,6 +963,7 @@ git checkout -- docs/progress.json docs/history.jsonl docs/progress.html Cargo.l
   - *Transition to unresolved.* `Resolved(X)` from `t1`, then `Ambiguous` from `t2`: `identity_history` returns both states, both rows carry `identity_known_at` (`t1`, `t2`), and only the fallback row before `t1` has a null `identity_known_at`. Reads return `X` at `as_of ∈ [t1, t2)` and unresolved from `t2`; `build_interval_history` emits rows at event `t2`.
   - All three cases pass the pruning-invariance check below.
 - [ ] `entity_map` joins at the alias instant: the `ZZAA3` row of `2022-01-03T12:00:00Z` has null `issuer_scheme`, `issuer_id`, `cvm_code` and `share_class`. Variants: a listing row known before the alias whose identity is known after it gives null listing columns; a listing row and identity both known before the alias fill them. The `entity_map` read at `as_of 2022-06-01T21:00:00Z` passes the pruning-invariance check.
+- [ ] `entity_map` tombstones: a variant Rosetta fixture (`ZZDD3` omitted) where ticker `ZZCC3` maps to `BBGSYNTH0F44` from `t1 = 2022-01-03T12:00:00Z` and is corrected to `BBGSYNTH0G51` at `t2 = 2025-10-01T12:00:00Z` (the `F44` alias superseded at `t2` with no successor under its key) yields a tombstone row `(F44, ZZCC3, 2010-07-01)` with `known_at = t2` and `removed = true`. A `latest_per_key` read returns the `F44` row at `as_of ∈ [t1, t2)` and no `F44` row from `t2` on, while the `G51` row appears from `t2`. A close-and-open under one key writes no tombstone. No Parquet file is deleted or rewritten (the file set before the projection is a subset of the set after it), and the reads pass the pruning-invariance check.
 
 **PIT invariance (B1)**
 - [ ] For every dataset, every reader and every core function, over the `as_of` grid of E1–E7, the full output is byte-identical after deleting from the store every row with `known_at > as_of` or `identity_known_at > as_of`. The output includes values, `NotVisible` coverage, completeness reasons, `stale`/`approx` flags, continuity labels, unresolved counts and retractions.
@@ -885,7 +973,8 @@ git checkout -- docs/progress.json docs/history.jsonl docs/progress.html Cargo.l
 - [ ] E2 stores A, B and C return exactly the listed values and `NotVisible { Captured | PreCapture }` outcomes in both `LatestKnown` and `FirstReported` modes. No test path returns 950 for store B at `2024-06-28T21:00:00Z`. No output field reveals a version that is not visible at `as_of`, and `fundamentals_pit` has no `version_gap` column.
 - [ ] DMPL equity columns: a synthetic DMPL line with one `account_code` and period under three `equity_column` values is three rows after deduplication and three rows under a `latest_per_key = true` read of `fundamentals_accounts_pit`.
 - [ ] A derived row's `known_at_basis` is the basis of its latest input; with a `capture_time` input (silent revision) tied on `known_at` with a `source_precision_unspecified` input, it is `capture_time`.
-- [ ] A silent revision (same version, different content hash) is written with basis `capture_time` and `silent_revision = true`; the earlier rows are unchanged.
+- [ ] A silent revision (same version, different content hash) is written with basis `capture_time`, `silent_revision = true`, `known_at = max(captured_at, current.known_at + 1 ns)`, `source_vintage_id` = the connector id and `vintage_id = "{source_vintage_id}+{12 hex}"` (`.r{k}` on reuse); the earlier rows are unchanged. E2 stores D and E hold exactly: every capture's case, id, `known_at` and basis; the `LatestKnown`/`FirstReported` reads; the five derived Q4 2023 rows with five distinct ids; TTM 935 with the suffixed derived component; and the store E boundary at `2025-03-28T03:00:00Z`. A forced 12-hex prefix collision (test-only hash override) returns `VintageIdCollision` and writes only the capture-log row.
+- [ ] **Vintage uniqueness (D3).** For `fundamentals_accounts_pit`, `fundamentals_pit`, `share_counts_pit` and `cvm_filing_index_pit`, over every store of E2–E5 (stores D and E included), a test asserts on the written Parquet files: (a) within one natural key, each `vintage_id` has exactly one `known_at` and one `known_at_basis`; (b) within one natural key, rows with different `filing_content_sha256` (where the column exists) never share a `vintage_id`; (c) `cvm_filing_index_pit` has no two rows with the same `(natural key, vintage_id)`; (d) every `vintage_id` and `source_vintage_id` passes `VintageId::new`; (e) `source_vintage_id` equals `vintage_id_from_filing(dt_refer, version)` on every non-derived row and is null on every derived row. The same assertion runs on the old behaviour's counter-example (a silent revision reusing the connector id) and fails, proving the test detects it. `VINTAGE_TYPE_OK` is printed.
 - [ ] E3 values hold: Q4 = 290; Q4 2023 has exactly the derived versions 300 and 250, and none from the comparative; TTM is 970, 960, 1,000 and 1,030 with the listed `last_period_end` and `stale = false`; DFC is 120/80/130/170; BETA's `FyFallback` is 2,000 with `stale` false, then true.
 - [ ] Derived rows exist only for input pairs that were simultaneously `LatestKnown`. A fixture where an FY v2 and an ITR v2 share one `known_at` writes no `(FY v1, ITR v2)` or `(FY v2, ITR v1)` row. With rows tied on `known_at`, `LatestKnown` returns the same row on 100 shuffled input orders, and it is the first row under the frozen `order_by`.
 - [ ] The metric map emits no canonical metric for a synthetic bank-plan filing whose `3.01` description differs; its account facts are stored.
@@ -914,10 +1003,10 @@ git checkout -- docs/progress.json docs/history.jsonl docs/progress.html Cargo.l
 - [ ] Every `DatasetSpec.order_by` ends with `row_sha256 ASC`, and every column it names exists in the schema. Every `partition` and `date_column` matches the §4.8 table and names an existing `Date32` or timestamp column; `index_snapshot_members.effective_date` equals its snapshot's; a `date_range` query on `cvm_capture_log` cannot be built (all asserted).
 - [ ] Generation atomicity (synthetic E6 store, offline):
   - each generation of `index_snapshots` is exactly one file under `year=0`;
-  - a simulated failure after the members and intervals of generation 2 and before its snapshot file, with a leftover staging temp file in `index_snapshots/`: every read of the three `index_*` datasets over the E6 `as_of` grid is byte-identical to the generation-1-only store;
+  - a simulated failure after the members and intervals of generation 2 and before its snapshot file, with a leftover staging temp file `.sentinel-tmp-*.tmp` in `index_snapshots/`: every read of the three `index_*` datasets over the E6 `as_of` grid is byte-identical to the generation-1-only store;
   - after a retry of generation 2 with a new `ingested_at`, no orphan row of the failed attempt is returned and the E6 generation-2 results hold;
   - with member and interval files but no published snapshot file (or no `index_snapshots/` directory), every read of the three datasets returns `Ok(vec![])`.
-- [ ] Writing the same batch twice produces one file (content-addressed no-op); no existing Parquet file is ever opened for writing. Every written file is uncompressed, read back through `parquet` metadata, and `CODEC_OK` is printed.
+- [ ] Writing the same batch twice produces one file (content-addressed no-op); no existing Parquet file is ever opened for writing. Every written file is uncompressed, read back through `parquet` metadata, and `CODEC_OK` is printed. Every staging file the writer creates is named `.sentinel-tmp-*.tmp` (asserted by a test that stops the writer before the rename), and `TMP_PREFIX_OK` is printed.
 - [ ] Every `DatasetSpec` schema is a column superset of its SPEC-0015 §4.3 row (asserted for `fundamentals_pit`, `entity_map`, `index_membership_pit`), and reads of >1,000 rows are returned only as Arrow `RecordBatch`/IPC.
 - [ ] Reading an absent dataset returns `Ok(vec![])`.
 
@@ -926,7 +1015,7 @@ git checkout -- docs/progress.json docs/history.jsonl docs/progress.html Cargo.l
 - [ ] §5 ceilings are met; the perf test outputs are pasted literally.
 - [ ] `git diff` of every `Cargo.toml`, `Cargo.lock`, `lib.rs`, `build.rs`, `global/**`, `rosetta/**`, `official/**` and `migrations/**` is empty.
 - [ ] Zero `.unwrap()`, `.expect()`, `println!`, `dbg!` or locks held across `.await` in production code (`cargo clippy -- -D warnings` exits `0`).
-- [ ] All commands in Section 6 exit with code `0` and their literal outputs are recorded in `.sentinel/handoff.json`. The outputs include `SCOPE_OK`, `NO_GATEWAY_CONSTRUCTION_OK`, `CODEC_OK`, `BASIS_NAME_OK` and `SYNTHETIC_FIXTURES_OK`, and the handoff also records the open risks R-A..R-H.
+- [ ] All commands in Section 6 exit with code `0` and their literal outputs are recorded in `.sentinel/handoff.json`. The outputs include `SCOPE_OK`, `NO_GATEWAY_CONSTRUCTION_OK`, `CODEC_OK`, `BASIS_NAME_OK`, `TZ_HELPERS_REUSED_OK`, `VINTAGE_TYPE_OK`, `TMP_PREFIX_OK` and `SYNTHETIC_FIXTURES_OK`, and the handoff also records the open risks R-A..R-J.
 - [ ] `git diff --name-only` contains zero files outside Section 2.1.
 - [ ] Zero unrelated auto-formatter churn outside lines changed for this Spec.
 
@@ -936,7 +1025,7 @@ git checkout -- docs/progress.json docs/history.jsonl docs/progress.html Cargo.l
 
 - **Q1 — Default version mode.** *Default:* `LatestKnown` (matches SPEC-0015); `FirstReported` is opt-in.
 - **Q2 — Listing reconstruction.** *Withdrawn from this Spec (review round 1).* It needs a knowledge cutoff later than `as_of`, which is an explicit breach of `crates/sentinel-storage/AGENTS.md` §5. It is forwarded to FP-10 for its own Spec and sign-off. This Spec is Strict only.
-- **Q3 — Index knowledge time without a declared publication date.** *Default:* `effective_date_floor` (an inference, never projected as official). Alternative: require a declared publication date for every import.
+- **Q3 — Index knowledge time without a declared publication date.** *Default (review round 3):* `effective_date_next_day`, the start of `effective_date + 1` in São Paulo (an inference, never projected as official). The former `effective_date_floor` is removed because no B3 publication rule is cited (R-J). Alternatives: require a declared publication date for every import, or a later amendment that cites a B3 rule and adds a floor for `TheoreticalPortfolio` only.
 - **Q4 — Thresholds.** *Default:* scale tolerance 10%; continuity band [0.5, 2.0]; staleness 200 days (shares and TTM); weight-sum band ±0.5 pp.
 - **Q5 — Bank and insurer metric maps.** *Default:* raw account facts only in v1 (FP-3).
 - **Q6 — ODbL share-alike for derived datasets.** *Default:* private, non-commercial use only until the license posture is revisited before public release (CS-8).
