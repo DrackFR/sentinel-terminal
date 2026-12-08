@@ -1,7 +1,7 @@
 # SPEC-0034: Add US Federal Statistics Providers (BLS, BEA, EIA, FiscalData, CFTC COT)
 
 - **Spec ID:** `SPEC-0034`
-- **Status:** `Draft`
+- **Status:** `Approved`
 - **Execution Wave:** `Wave 5 (proposal)`. It starts after the gates of §2.3: SPEC-0028 M1 and M2 merged, SPEC-0025 CS-2 (HTTP POST) merged, and the Architect pre-flight (§2.4) merged on `main`. It runs in parallel with SPEC-0029..0033, whose trees are disjoint from this one.
 - **Model Routing:** Implementer: Claude Opus 5.5 (high) or Antigravity Gemini 4 Neon; Reviewer: Claude Opus 5.5 (high). The reviewer works in a clean context on the PR diff only and is never the implementing session.
 - **Depends On:**
@@ -1653,3 +1653,4 @@ Each box is ticked only with literal output from the current run, pasted into th
   - **Renumbering.** SPEC-0028 Amendment A3 is taken by the merged carve-outs (PR #24). So P5 is now the joint **Amendment A4** with SPEC-0033 PF-3 and SPEC-0036 P7, written in A3's shape: a carve-out, the Protected list, shared hunks, fixture gates, rule-9 tolerance for `macro_intl`, `macro_us` and `prediction`, and the Architect named as the one who lands the rule-9 code hunk.
   - **Non-blocking notes applied.** Connector constructors and pure parse entry points (§4.1); the `ProviderError` → `CoreError` mapping; a pinned `ecal_candidates` signature, with `Tentative` non-terminal; `local_release` delegates to `global::time`; the `"DEMO_KEY"` grep matches the quoted literal only; no cfg names in `mod.rs` comments; the 129-byte id case; a bench-output §7 line; bulk limited to `PET` and `NG`, with the manifest object shape and an `accessURL` check; the `is_late` 2 h rationale; the documented EIA error form; the SODA 2.1 label; the BLS `footnotes: [{}]` and code `X` rows; the Debt to the Penny `"null"` note; the P2 cfg list; the SNL routes in Q12; and the retry case named as the idempotence proof.
   - **Not applied.** The Goal stays a table plus a list (cosmetic). `TotalsExcludeTipsFrn` still covers every `Total …` description until the owner or Architect confirms the non-marketable case.
+- Approval pass (2026-12-07): 0 skeptic-confirmed finding(s) fixed; status Approved by the Tech Lead.

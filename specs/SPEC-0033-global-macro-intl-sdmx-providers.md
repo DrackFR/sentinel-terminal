@@ -1,7 +1,7 @@
 # SPEC-0033: International & SDMX Macro Providers (World Bank, DBnomics, Eurostat, OECD, BIS) and the Global Series Address Layer
 
 - **Spec ID:** `SPEC-0033`
-- **Status:** `Draft`
+- **Status:** `Approved`
 - **Execution Wave (proposal):** `Wave 5, providers side lane (docs/ledger.json places SPEC-0029 to SPEC-0032 in wave 5). Runs in parallel with SPEC-0029, SPEC-0030, SPEC-0031, SPEC-0032 and SPEC-0034 because the module trees are disjoint. Branch from main only after SPEC-0028 M2 and Architect pre-flight PF-1 to PF-4 and PF-5(a) (§2.3) are on main. PF-5(b) is soft.`
 - **Model Routing:** Implementer: Claude Opus 5.5 (high) or Antigravity Gemini 4 Neon; Reviewer: Claude Opus 5.5 (high). The reviewer works in a clean context and is never the implementing session.
 - **Depends On:**
@@ -1314,3 +1314,4 @@ git checkout -- docs/progress.json docs/history.jsonl docs/progress.html Cargo.l
     - the Eurostat datacode link next to the DOI: the DOI already resolves to the dataset page;
     - switching BIS to SDMX-CSV 1.0.0: it needs a live re-check of the `WS_DPP` attribute-only row first, so it stays the documented fallback;
     - text-verifying the `pp-sources.pdf` quote: the reviewers could not text-verify it, and the quote is unchanged.
+- Approval pass (2026-12-07): 0 skeptic-confirmed finding(s) fixed; status Approved by the Tech Lead.
