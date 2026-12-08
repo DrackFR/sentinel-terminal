@@ -6,6 +6,9 @@ name: ci
 # - no debug info in CI builds (the bundled DuckDB C++ build with -g exhausted the runner disk);
 # - rust-cache saved even on failure, so a broken build never forces a full DuckDB rebuild;
 # - docs/spec-only pushes skip CI; superseded runs on the same ref are cancelled.
+# Prebuilt DuckDB (chore, 2026-12-08): CI no longer compiles DuckDB's C++. libduckdb-sys
+# downloads its pinned prebuilt shared library into target/duckdb-download (cached below),
+# and the library actually linked is checked against a pinned SHA-256 before tests run.
 
 on:
   push:
@@ -31,6 +34,12 @@ env:
   CARGO_PROFILE_TEST_DEBUG: "0"
   CARGO_NET_RETRY: "10"
   RUST_TOOLCHAIN: "1.99.0" # pinned MSRV; keep in sync with rust-toolchain.toml
+  # Link the prebuilt DuckDB pinned in libduckdb-sys' `.duckdb-release`; fail rather than probe
+  # the system if the download is unavailable. `sentinel-storage/duckdb-bundled` is release-only.
+  DUCKDB_DOWNLOAD_LIB: "1"
+  # libduckdb-sys verifies no checksum, so pin the linux-amd64 libduckdb.so it stages (DuckDB
+  # v2.0.1, libduckdb-sys 1.20001.0). Update together with any libduckdb-sys bump.
+  LIBDUCKDB_SO_SHA256: "8c21ed8e6016bda56658332f00cc3c36c9fe37950a18ce5fd25d963d848e2b8b"
 
 jobs:
   guards:
@@ -81,7 +90,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install pinned MSRV toolchain
-        run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component clippy
+        run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component clippy --component rustfmt
 
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
@@ -90,8 +99,28 @@ jobs:
           shared-key: sentinel-core-crates
           cache-on-failure: true
 
+      - name: libduckdb-sys version (download cache key)
+        id: duckdb
+        run: echo "version=$(grep -A1 'name = "libduckdb-sys"' Cargo.lock | sed -n 's/^version = "\([^"]*\)".*/\1/p')" >> "$GITHUB_OUTPUT"
+
+      # Defined after rust-cache so its post step saves first: rust-cache prunes target/ to
+      # build/deps/.fingerprint and would otherwise drop the downloaded archive.
+      - name: Prebuilt DuckDB download cache
+        uses: actions/cache@v4
+        with:
+          path: target/duckdb-download
+          key: duckdb-download-${{ runner.os }}-libduckdb-sys-${{ steps.duckdb.outputs.version }}
+
+      - name: fmt
+        run: cargo fmt --all -- --check
+
       - name: clippy
         run: cargo clippy --workspace --exclude sentinel-desktop --all-targets --locked -- -D warnings
+
+      - name: Verify linked libduckdb checksum
+        run: |
+          lib=$(ls -t target/debug/build/libduckdb-sys-*/out/libduckdb.so | head -n1)
+          echo "$LIBDUCKDB_SO_SHA256  $lib" | sha256sum -c -
 
       - name: test
         run: cargo test --workspace --exclude sentinel-desktop --locked
@@ -133,8 +162,25 @@ jobs:
           shared-key: sentinel-desktop-host
           cache-on-failure: true
 
+      - name: libduckdb-sys version (download cache key)
+        id: duckdb
+        run: echo "version=$(grep -A1 'name = "libduckdb-sys"' Cargo.lock | sed -n 's/^version = "\([^"]*\)".*/\1/p')" >> "$GITHUB_OUTPUT"
+
+      # Defined after rust-cache so its post step saves first: rust-cache prunes target/ to
+      # build/deps/.fingerprint and would otherwise drop the downloaded archive.
+      - name: Prebuilt DuckDB download cache
+        uses: actions/cache@v4
+        with:
+          path: target/duckdb-download
+          key: duckdb-download-${{ runner.os }}-libduckdb-sys-${{ steps.duckdb.outputs.version }}
+
       - name: clippy
         run: cargo clippy -p sentinel-desktop --all-targets --locked -- -D warnings
+
+      - name: Verify linked libduckdb checksum
+        run: |
+          lib=$(ls -t target/debug/build/libduckdb-sys-*/out/libduckdb.so | head -n1)
+          echo "$LIBDUCKDB_SO_SHA256  $lib" | sha256sum -c -
 
       - name: test
         run: cargo test -p sentinel-desktop --locked
