@@ -429,7 +429,11 @@ impl CvmIpeDocumentRef<'_> {
             known_at: self.known_at,
             delivery_date: self.delivery_date,
             version: self.version,
-            vintage_id: vintage_id_from_doc_key(self.protocol, self.observation_date, self.version)?,
+            vintage_id: vintage_id_from_doc_key(
+                self.protocol,
+                self.observation_date,
+                self.version,
+            )?,
             category: self.category.to_owned(),
             doc_type: self.doc_type.to_owned(),
             species: self.species.to_owned(),
@@ -754,8 +758,11 @@ pub fn statement_period_code(start: Option<Date>, end: Date) -> String {
     let Some(s) = start else {
         return "I".to_owned();
     };
-    let start_days =
-        crate::official::common::days_from_civil(i32::from(s.year()), s.month() as u32, s.day() as u32);
+    let start_days = crate::official::common::days_from_civil(
+        i32::from(s.year()),
+        s.month() as u32,
+        s.day() as u32,
+    );
     let end_days = crate::official::common::days_from_civil(
         i32::from(end.year()),
         end.month() as u32,
@@ -853,10 +860,7 @@ type PitStatementKey<'a> = (
 /// PIT gap rather than fabricating or leaking the later revision) unless earlier snapshots
 /// were captured into local bitemporal storage before the restatement.
 #[must_use]
-pub fn select_pit_statements(
-    rows: &[CvmStatementRow],
-    as_of: Timestamp,
-) -> Vec<&CvmStatementRow> {
+pub fn select_pit_statements(rows: &[CvmStatementRow], as_of: Timestamp) -> Vec<&CvmStatementRow> {
     let mut best: BTreeMap<PitStatementKey<'_>, &CvmStatementRow> = BTreeMap::new();
     for row in rows {
         if !row.is_visible_as_of(as_of) {
@@ -887,10 +891,7 @@ pub fn select_pit_statements(
 /// Filters to `known_at <= as_of` and deduplicates revisions per
 /// `(cnpj, observation_date, category, doc_type, subject)` by greatest `(known_at, version)`.
 #[must_use]
-pub fn select_pit_ipe_documents(
-    docs: &[CvmIpeDocument],
-    as_of: Timestamp,
-) -> Vec<&CvmIpeDocument> {
+pub fn select_pit_ipe_documents(docs: &[CvmIpeDocument], as_of: Timestamp) -> Vec<&CvmIpeDocument> {
     let mut best: BTreeMap<(&str, Date, &str, &str, &str), &CvmIpeDocument> = BTreeMap::new();
     for doc in docs {
         if !doc.is_visible_as_of(as_of) {
@@ -919,10 +920,7 @@ pub fn select_pit_ipe_documents(
 /// Filters to `known_at <= as_of` and per `(cnpj, observation_date, category)` keeps the
 /// latest visible vintage by `(known_at, version)`.
 #[must_use]
-pub fn select_pit_filing_meta(
-    filings: &[CvmFilingMeta],
-    as_of: Timestamp,
-) -> Vec<&CvmFilingMeta> {
+pub fn select_pit_filing_meta(filings: &[CvmFilingMeta], as_of: Timestamp) -> Vec<&CvmFilingMeta> {
     let mut best: BTreeMap<(&str, Date, &str), &CvmFilingMeta> = BTreeMap::new();
     for filing in filings {
         if !filing.is_visible_as_of(as_of) {

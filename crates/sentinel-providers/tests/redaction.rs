@@ -99,16 +99,28 @@ async fn logs_captured_during_real_fetches_never_contain_secrets() {
 
     // Both tokens did reach their transports...
     assert!(t2.requests()[0].url.as_str().contains(FRED_KEY));
-    assert!(matches!(&t.requests()[0].auth, sentinel_providers::http::Auth::Bearer(_)));
+    assert!(matches!(
+        &t.requests()[0].auth,
+        sentinel_providers::http::Auth::Bearer(_)
+    ));
 
     // ...but never the logs.
     let logs = String::from_utf8(cap.0.lock().unwrap().clone()).unwrap();
-    assert!(logs.contains("http response"), "expected debug logs: {logs}");
+    assert!(
+        logs.contains("http response"),
+        "expected debug logs: {logs}"
+    );
     assert!(logs.contains("429"), "expected the 429 warning: {logs}");
-    assert!(logs.contains("brapi") && logs.contains("fred_alfred"), "{logs}");
+    assert!(
+        logs.contains("brapi") && logs.contains("fred_alfred"),
+        "{logs}"
+    );
     for secret in [BRAPI_TOKEN, FRED_KEY] {
         assert!(!logs.contains(secret), "secret leaked into logs: {logs}");
     }
     assert!(!logs.contains("api_key"), "query key leaked: {logs}");
-    assert!(!logs.to_lowercase().contains("bearer"), "auth header leaked: {logs}");
+    assert!(
+        !logs.to_lowercase().contains("bearer"),
+        "auth header leaked: {logs}"
+    );
 }

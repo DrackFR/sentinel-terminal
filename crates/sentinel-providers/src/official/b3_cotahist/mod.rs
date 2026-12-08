@@ -28,8 +28,8 @@ use std::sync::Arc;
 use jiff::civil::Date;
 use jiff::Timestamp;
 use sentinel_core::{
-    CoreError, DataHubTopic, DataProvider, EntityResolver, Figi, ProviderManifest,
-    ProviderOutput, ProviderRequest, RawOhlcvBar,
+    CoreError, DataHubTopic, DataProvider, EntityResolver, Figi, ProviderManifest, ProviderOutput,
+    ProviderRequest, RawOhlcvBar,
 };
 
 use self::parser::{for_each_quote, QuoteRecord};
@@ -138,10 +138,7 @@ impl B3Cotahist {
 
     /// Connector with a custom archive root. Automated download stays **disabled**;
     /// enable it explicitly through [`Self::with_config`].
-    pub fn with_base_url(
-        gateway: Arc<HttpGateway>,
-        base_url: &str,
-    ) -> Result<Self, ProviderError> {
+    pub fn with_base_url(gateway: Arc<HttpGateway>, base_url: &str) -> Result<Self, ProviderError> {
         Self::with_config(
             gateway,
             CotahistConfig {
@@ -198,7 +195,9 @@ impl B3Cotahist {
         let bytes = tokio::task::spawn_blocking(move || std::fs::read(path))
             .await
             .map_err(|e| ProviderError::Transport(format!("COTAHIST import task failed: {e}")))?
-            .map_err(|e| ProviderError::parse(PROVIDER, format!("cannot read COTAHIST file: {e}")))?;
+            .map_err(|e| {
+                ProviderError::parse(PROVIDER, format!("cannot read COTAHIST file: {e}"))
+            })?;
         Ok(Self::import_bytes(bytes, query))
     }
 

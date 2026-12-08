@@ -43,7 +43,8 @@ impl ProviderRegistry {
             )));
         }
         let limiter = RateLimiter::from_profile(&manifest.rate_limit)?;
-        self.entries.insert(manifest.id.clone(), (manifest, limiter));
+        self.entries
+            .insert(manifest.id.clone(), (manifest, limiter));
         Ok(())
     }
 

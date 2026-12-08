@@ -58,9 +58,10 @@ pub use self::types::{
     canonical_statement_series_id, compare_cvm_vintage_ids, hex_encode, select_pit_filing_meta,
     select_pit_ipe_documents, select_pit_statements, sha256_bytes, sha256_hex,
     statement_group_codes, statement_period_code, vintage_id_from_doc_key, vintage_id_from_filing,
-    vintage_id_from_version, CurrencyScale, CvmDataset, CvmFilingMeta, CvmFilingMetaArchive, CvmFilingMetaRef,
-    CvmIpeArchive, CvmIpeDocument, CvmIpeDocumentRef, CvmIpeFilter, CvmParseStats, CvmRawArchive,
-    CvmStatementArchive, CvmStatementFilter, CvmStatementRow, CvmStatementRowRef, FiscalOrder,
+    vintage_id_from_version, CurrencyScale, CvmDataset, CvmFilingMeta, CvmFilingMetaArchive,
+    CvmFilingMetaRef, CvmIpeArchive, CvmIpeDocument, CvmIpeDocumentRef, CvmIpeFilter,
+    CvmParseStats, CvmRawArchive, CvmStatementArchive, CvmStatementFilter, CvmStatementRow,
+    CvmStatementRowRef, FiscalOrder,
 };
 
 use self::types::PROVIDER;
@@ -125,10 +126,7 @@ impl CvmDadosAbertos {
     }
 
     /// Connector with a custom base URL (tests / mirrors).
-    pub fn with_base_url(
-        gateway: Arc<HttpGateway>,
-        base_url: &str,
-    ) -> Result<Self, ProviderError> {
+    pub fn with_base_url(gateway: Arc<HttpGateway>, base_url: &str) -> Result<Self, ProviderError> {
         Ok(Self {
             manifest: parse_manifest(CVM_TOML)?,
             id: provider_id(PROVIDER)?,
@@ -220,7 +218,9 @@ fn parse_cvm_series_query(req: &ProviderRequest) -> Result<CvmQuery, ProviderErr
     };
 
     let rest = series_id.as_str().strip_prefix("cvm.").ok_or_else(|| {
-        ProviderError::Unsupported(format!("unknown CVM series `{series_id}` (expected `cvm.*`)"))
+        ProviderError::Unsupported(format!(
+            "unknown CVM series `{series_id}` (expected `cvm.*`)"
+        ))
     })?;
 
     let mut parts = rest.splitn(3, '.');
@@ -302,7 +302,8 @@ fn parse_issuer_segment(
 
 fn date_to_epoch_days_i32(d: Date) -> Result<i32, ProviderError> {
     let days = days_from_civil(i32::from(d.year()), d.month() as u32, d.day() as u32);
-    i32::try_from(days).map_err(|_| ProviderError::parse(PROVIDER, format!("date {d} out of Date32 range")))
+    i32::try_from(days)
+        .map_err(|_| ProviderError::parse(PROVIDER, format!("date {d} out of Date32 range")))
 }
 
 fn timestamp_to_ns_i64(ts: Timestamp) -> Result<i64, ProviderError> {
@@ -381,7 +382,9 @@ fn build_ipe_arrow_batch(archive: &CvmIpeArchive) -> Result<AnalyticalBatch, Pro
     Ok(AnalyticalBatch::new(batch))
 }
 
-fn build_meta_arrow_batch(archive: &CvmFilingMetaArchive) -> Result<AnalyticalBatch, ProviderError> {
+fn build_meta_arrow_batch(
+    archive: &CvmFilingMetaArchive,
+) -> Result<AnalyticalBatch, ProviderError> {
     let n = archive.filings.len();
     let schema = Arc::new(Schema::new(vec![
         Field::new("cnpj", DataType::Utf8, false),
@@ -620,9 +623,15 @@ mod tests {
 
         // SPEC-0010 A1 / R3-3 required vectors:
         let ts_date = parse_cvm_timestamp(b"2024-03-28").unwrap();
-        assert_eq!(ts_date, "2024-03-29T03:00:00Z".parse::<Timestamp>().unwrap());
+        assert_eq!(
+            ts_date,
+            "2024-03-29T03:00:00Z".parse::<Timestamp>().unwrap()
+        );
         let ts_brst = parse_cvm_timestamp(b"2018-02-10").unwrap();
-        assert_eq!(ts_brst, "2018-02-11T02:00:00Z".parse::<Timestamp>().unwrap());
+        assert_eq!(
+            ts_brst,
+            "2018-02-11T02:00:00Z".parse::<Timestamp>().unwrap()
+        );
         let ts_dt = parse_cvm_timestamp(b"2024-03-28 18:30:15").unwrap();
         assert_eq!(ts_dt, "2024-03-28T21:30:15Z".parse::<Timestamp>().unwrap());
         let ts_rfc = parse_cvm_timestamp(b"2024-03-28T21:30:15Z").unwrap();

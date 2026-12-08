@@ -70,7 +70,11 @@ const FAR_FUTURE: Duration = Duration::from_secs(100 * 365 * 86_400);
 #[must_use]
 pub fn backoff_with_jitter(attempt: u32, jitter: f64) -> Duration {
     let exp = BACKOFF_BASE.saturating_mul(1u32 << attempt.min(16));
-    let j = if jitter.is_finite() { jitter.clamp(0.0, 1.0) } else { 0.0 };
+    let j = if jitter.is_finite() {
+        jitter.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     exp.mul_f64(1.0 + 0.5 * j).min(BACKOFF_CAP)
 }
 
@@ -645,7 +649,10 @@ mod tests {
         assert_eq!(rl.reserve(4).unwrap(), Duration::ZERO); // 6 left
         assert_eq!(rl.reserve(6).unwrap(), Duration::ZERO); // 0 left
         assert_eq!(rl.reserve(5).unwrap(), Duration::from_secs(1)); // debt 5 => 1 s
-        assert!(rl.reserve(11).is_err(), "cost above capacity must be rejected");
+        assert!(
+            rl.reserve(11).is_err(),
+            "cost above capacity must be rejected"
+        );
         assert!(rl.reserve(0).is_err());
         tokio::time::advance(Duration::from_secs(2)).await;
         // 0 - 5 + 10 = 5 tokens available again.
@@ -671,11 +678,17 @@ mod tests {
         // The limiter is blocked for the last backoff window.
         assert_eq!(rl.reserve(1).unwrap(), d1);
         // Retry-After wins when larger.
-        assert_eq!(rl.on_throttled(Some(Duration::from_secs(7))), Duration::from_secs(7));
+        assert_eq!(
+            rl.on_throttled(Some(Duration::from_secs(7))),
+            Duration::from_secs(7)
+        );
         rl.on_success();
         tokio::time::advance(Duration::from_secs(8)).await;
         let again = rl.on_throttled(None);
-        assert!(again < MS(75), "ladder must restart after success: {again:?}");
+        assert!(
+            again < MS(75),
+            "ladder must restart after success: {again:?}"
+        );
     }
 
     #[tokio::test(start_paused = true)]
@@ -710,7 +723,10 @@ mod tests {
         let rl2 = rl.clone();
         let second = tokio::spawn(async move { rl2.acquire(1).await.unwrap() });
         tokio::task::yield_now().await;
-        assert!(!second.is_finished(), "second permit must wait for the first");
+        assert!(
+            !second.is_finished(),
+            "second permit must wait for the first"
+        );
         drop(first);
         second.await.unwrap();
     }
@@ -757,7 +773,8 @@ mod tests {
             per_seconds,
             burst,
         };
-        let fred = RateLimiter::from_profile(&p(RateLimitKind::FixedWindow, 120, 60, None)).unwrap();
+        let fred =
+            RateLimiter::from_profile(&p(RateLimitKind::FixedWindow, 120, 60, None)).unwrap();
         fred.reserve(1).unwrap();
         assert_eq!(fred.reserve(1).unwrap(), MS(500));
         let seq = RateLimiter::from_profile(&p(RateLimitKind::SequentialBurstOne, 1, 40, Some(1)))

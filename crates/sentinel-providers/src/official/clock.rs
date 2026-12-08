@@ -64,9 +64,7 @@ pub fn capture_vintage(
     captured_at: Timestamp,
     canonical: &str,
 ) -> Result<VintageId, ProviderError> {
-    let compact: String = captured_at
-        .strftime("%Y%m%dT%H%M%SZ")
-        .to_string();
+    let compact: String = captured_at.strftime("%Y%m%dT%H%M%SZ").to_string();
     Ok(VintageId::new(format!(
         "{prefix}-{compact}-{}",
         sha256_hex(canonical)

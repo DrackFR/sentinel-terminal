@@ -79,11 +79,11 @@ pub enum BcbSeries {
 
 /// Series catalog: `(code, frequency)` of the SGS series we support out of the box.
 const SGS_CATALOG: [(u32, Frequency); 5] = [
-    (432, Frequency::Daily),    // Selic target
-    (11, Frequency::Daily),     // Selic daily
-    (1, Frequency::Daily),      // PTAX USD (sell)
+    (432, Frequency::Daily),     // Selic target
+    (11, Frequency::Daily),      // Selic daily
+    (1, Frequency::Daily),       // PTAX USD (sell)
     (24363, Frequency::Monthly), // IBC-Br
-    (433, Frequency::Monthly),  // IPCA monthly variation
+    (433, Frequency::Monthly),   // IPCA monthly variation
 ];
 
 impl BcbSeries {
@@ -107,7 +107,9 @@ impl BcbSeries {
                 });
             }
         }
-        Err(ProviderError::Unsupported(format!("unknown BCB series `{id}`")))
+        Err(ProviderError::Unsupported(format!(
+            "unknown BCB series `{id}`"
+        )))
     }
 }
 

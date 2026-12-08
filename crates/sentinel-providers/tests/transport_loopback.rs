@@ -75,13 +75,16 @@ async fn redirects_to_another_origin_are_not_followed_and_the_key_never_leaks() 
         Arc::new(ReqwestTransport::new(Duration::from_secs(5)).unwrap()),
         RateLimiter::token_bucket(100, 100.0).unwrap(),
     );
-    let req = GatewayRequest::new("fred_alfred", &format!("http://127.0.0.1:{port_a}/fred/obs"))
-        .unwrap()
-        .with_query("series_id", "CPIAUCSL")
-        .with_auth(Auth::Query {
-            name: "api_key",
-            value: SecretString::new(KEY),
-        });
+    let req = GatewayRequest::new(
+        "fred_alfred",
+        &format!("http://127.0.0.1:{port_a}/fred/obs"),
+    )
+    .unwrap()
+    .with_query("series_id", "CPIAUCSL")
+    .with_auth(Auth::Query {
+        name: "api_key",
+        value: SecretString::new(KEY),
+    });
     let err = gw.get(&req).await.unwrap_err();
     assert!(
         matches!(err, ProviderError::Status { status: 302, .. }),
@@ -92,7 +95,10 @@ async fn redirects_to_another_origin_are_not_followed_and_the_key_never_leaks() 
     // The key did go to origin A (that is the request we made) ...
     let raw_a = String::from_utf8_lossy(&seen_by_a.lock().unwrap()).to_lowercase();
     assert!(raw_a.contains(&KEY.to_lowercase()), "{raw_a}");
-    assert!(!raw_a.contains("referer"), "no Referer may be sent: {raw_a}");
+    assert!(
+        !raw_a.contains("referer"),
+        "no Referer may be sent: {raw_a}"
+    );
 
     // ... but origin B never received a connection (redirect not followed).
     let followed = tokio::time::timeout(Duration::from_millis(300), origin_b.accept()).await;

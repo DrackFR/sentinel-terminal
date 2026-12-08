@@ -144,10 +144,7 @@ const fn days_in_month(year: i32, month: u8) -> u8 {
 /// Parses one 245-byte line (without CR/LF).
 pub fn parse_line(line: &[u8]) -> Result<Record<'_>, ProviderError> {
     if line.len() != RECORD_LEN {
-        return Err(bad(format!(
-            "record length {} != {RECORD_LEN}",
-            line.len()
-        )));
+        return Err(bad(format!("record length {} != {RECORD_LEN}", line.len())));
     }
     match &line[0..2] {
         b"00" => Ok(Record::Header {
@@ -169,7 +166,9 @@ fn parse_quote(line: &[u8]) -> Result<QuoteRecord<'_>, ProviderError> {
     let month = digits(&line[6..8])? as u8;
     let day = digits(&line[8..10])? as u8;
     if !(1..=12).contains(&month) || day == 0 || day > days_in_month(year, month) {
-        return Err(bad(format!("invalid trade date {year:04}{month:02}{day:02}")));
+        return Err(bad(format!(
+            "invalid trade date {year:04}{month:02}{day:02}"
+        )));
     }
     let fatcot = digits(&line[210..217])?;
     let factor = if fatcot == 0 { 1 } else { fatcot };
@@ -182,7 +181,11 @@ fn parse_quote(line: &[u8]) -> Result<QuoteRecord<'_>, ProviderError> {
         day,
         timestamp_ns: days_from_civil(year, u32::from(month), u32::from(day))
             .checked_mul(NANOS_PER_DAY)
-            .ok_or_else(|| bad(format!("trade date {year:04}{month:02}{day:02} out of range")))?,
+            .ok_or_else(|| {
+                bad(format!(
+                    "trade date {year:04}{month:02}{day:02} out of range"
+                ))
+            })?,
         bdi_code: text(&line[10..12])?,
         ticker: text(&line[12..24])?,
         market_type: digits(&line[24..27])? as u16,
@@ -313,7 +316,14 @@ mod tests {
 
     #[test]
     fn formatted_line_is_exactly_245_bytes_and_roundtrips() {
-        let line = format_quote_line((2026, 12, 4), "PETR4", [3100, 3250, 3050, 3199], 1_000_000, 319_000_000, 1);
+        let line = format_quote_line(
+            (2026, 12, 4),
+            "PETR4",
+            [3100, 3250, 3050, 3199],
+            1_000_000,
+            319_000_000,
+            1,
+        );
         assert_eq!(line.len(), RECORD_LEN);
         let Record::Quote(q) = parse_line(line.as_bytes()).unwrap() else {
             panic!("not a quote");
@@ -332,11 +342,21 @@ mod tests {
 
     #[test]
     fn fatcot_scales_prices_to_per_unit_but_not_quantity() {
-        let line = format_quote_line((2026, 1, 2), "OLDLOT", [1_000_000, 1_000_000, 1_000_000, 1_000_000], 5_000, 500_000_000, 1000);
+        let line = format_quote_line(
+            (2026, 1, 2),
+            "OLDLOT",
+            [1_000_000, 1_000_000, 1_000_000, 1_000_000],
+            5_000,
+            500_000_000,
+            1000,
+        );
         let Record::Quote(q) = parse_line(line.as_bytes()).unwrap() else {
             panic!()
         };
-        assert!((q.close - 10.0).abs() < 1e-9, "10,000.00 per 1000 units = 10.00/unit");
+        assert!(
+            (q.close - 10.0).abs() < 1e-9,
+            "10,000.00 per 1000 units = 10.00/unit"
+        );
         assert_eq!(q.quantity, 5_000);
         assert_eq!(q.quotation_factor, 1000);
         let zero = format_quote_line((2026, 1, 2), "LEGACY", [100; 4], 1, 100, 0);

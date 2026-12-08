@@ -159,8 +159,8 @@ fn loggable(url: &Url) -> String {
 impl GatewayRequest {
     /// New request with cost 1 and no credential.
     pub fn new(provider: &'static str, url: &str) -> Result<Self, ProviderError> {
-        let url = Url::parse(url)
-            .map_err(|e| ProviderError::Unsupported(format!("invalid url: {e}")))?;
+        let url =
+            Url::parse(url).map_err(|e| ProviderError::Unsupported(format!("invalid url: {e}")))?;
         Ok(Self {
             provider,
             url,
@@ -454,8 +454,10 @@ impl HttpTransport for ReqwestTransport {
                     builder = builder.bearer_auth(secret.expose());
                 }
                 Auth::Header { name, value } => {
-                    let mut hv = reqwest::header::HeaderValue::from_str(value.expose())
-                        .map_err(|_| ProviderError::Transport("invalid credential header".into()))?;
+                    let mut hv =
+                        reqwest::header::HeaderValue::from_str(value.expose()).map_err(|_| {
+                            ProviderError::Transport("invalid credential header".into())
+                        })?;
                     hv.set_sensitive(true);
                     builder = builder.header(*name, hv);
                 }
@@ -497,7 +499,10 @@ struct NoDiagnostics<F>(Pin<Box<F>>);
 impl<F: Future> Future for NoDiagnostics<F> {
     type Output = F::Output;
 
-    fn poll(mut self: Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<F::Output> {
+    fn poll(
+        mut self: Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<F::Output> {
         let none = tracing::Dispatch::none();
         tracing::dispatcher::with_default(&none, || self.0.as_mut().poll(cx))
     }
@@ -606,7 +611,9 @@ impl HttpTransport for ScriptedTransport {
             match next {
                 Some(Ok(resp)) => Ok(resp),
                 Some(Err(msg)) => Err(ProviderError::Transport(msg)),
-                None => Err(ProviderError::Transport("scripted transport exhausted".into())),
+                None => Err(ProviderError::Transport(
+                    "scripted transport exhausted".into(),
+                )),
             }
         })
     }

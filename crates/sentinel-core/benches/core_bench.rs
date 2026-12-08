@@ -34,7 +34,9 @@ use sentinel_core::{
 const NANOS_PER_MINUTE: i64 = 60_000_000_000;
 
 fn utc(y: i16, m: i8, d: i8) -> Timestamp {
-    TimeZone::UTC.to_timestamp(date(y, m, d).at(0, 0, 0, 0)).unwrap()
+    TimeZone::UTC
+        .to_timestamp(date(y, m, d).at(0, 0, 0, 0))
+        .unwrap()
 }
 
 fn plus_days(ts: Timestamp, days: i64) -> Timestamp {

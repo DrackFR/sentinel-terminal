@@ -280,16 +280,17 @@ impl DataProvider for Ibge {
             );
         };
         let bad = || ProviderError::Unsupported(format!("unknown IBGE series `{series_id}`"));
-        let rest = series_id.as_str().strip_prefix("ibge.sidra.").ok_or_else(bad)?;
+        let rest = series_id
+            .as_str()
+            .strip_prefix("ibge.sidra.")
+            .ok_or_else(bad)?;
         let (agregado, variavel) = rest.split_once('.').ok_or_else(bad)?;
         let agregado: u32 = agregado.parse().map_err(|_| bad())?;
         let variavel: u32 = variavel.parse().map_err(|_| bad())?;
         let periodicity = periodicity_of(agregado);
         let as_of_date = timestamp_date(req.as_of_date)?;
         let end = req.end.unwrap_or(as_of_date);
-        let start = req
-            .start
-            .unwrap_or_else(|| Date::constant(1994, 1, 1));
+        let start = req.start.unwrap_or_else(|| Date::constant(1994, 1, 1));
         if start > end {
             return Err(ProviderError::Unsupported("start after end".into()).into());
         }
@@ -314,8 +315,7 @@ impl DataProvider for Ibge {
                 "{}/{}/periodos/{first}-{last}/variaveis/{}",
                 self.base_url, query.agregado, query.variavel
             );
-            let request =
-                GatewayRequest::new(PROVIDER, &url)?.with_query("localidades", "N1[all]");
+            let request = GatewayRequest::new(PROVIDER, &url)?.with_query("localidades", "N1[all]");
             bodies.push(self.gateway.get(&request).await?.body);
         }
         Ok(IbgePayload {

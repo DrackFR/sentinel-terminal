@@ -37,9 +37,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use jiff::civil::Date;
 use jiff::Timestamp;
 use sentinel_core::{
-    CoreError, CorporateActionEvent, CorporateActionKind, CurrencyCode, DataHubTopic,
-    DataProvider, EntityResolver, Figi, FreshnessBadge, ProviderId, ProviderManifest,
-    ProviderOutput, ProviderRequest, RawOhlcvBar,
+    CoreError, CorporateActionEvent, CorporateActionKind, CurrencyCode, DataHubTopic, DataProvider,
+    EntityResolver, Figi, FreshnessBadge, ProviderId, ProviderManifest, ProviderOutput,
+    ProviderRequest, RawOhlcvBar,
 };
 
 pub use parse::{
@@ -97,7 +97,8 @@ impl Default for EodhdConfig {
 fn valid_ticker(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= MAX_TICKER_LEN
-        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 fn valid_exchange(s: &str) -> bool {
@@ -128,7 +129,11 @@ impl EodhdSymbol {
     /// Validates the ticker (`[A-Za-z0-9_-]`, 1 to 32 bytes) and exchange code.
     /// `currency` is the trading currency (used for split events and dividends whose
     /// row carries no currency).
-    pub fn new(ticker: &str, exchange: &str, currency: CurrencyCode) -> Result<Self, ProviderError> {
+    pub fn new(
+        ticker: &str,
+        exchange: &str,
+        currency: CurrencyCode,
+    ) -> Result<Self, ProviderError> {
         if !valid_ticker(ticker) {
             return Err(ProviderError::InvalidConfig(
                 "EODHD ticker must be 1-32 bytes of [A-Za-z0-9_-]".into(),
@@ -514,19 +519,23 @@ impl Eodhd {
                 } else {
                     continue; // 1:1 is not an event
                 };
-                push_visible(&mut actions, q.as_of, CorporateActionEvent {
-                    figi: q.figi.clone(),
-                    kind,
-                    ex_date: s.ex_date,
-                    record_date: None,
-                    pay_date: None,
-                    known_at: raw.captured_at,
-                    ratio_numerator: s.new_shares,
-                    ratio_denominator: s.old_shares,
-                    cash_amount: None,
-                    currency: q.symbol.currency().clone(),
-                    source_provider: self.id.clone(),
-                });
+                push_visible(
+                    &mut actions,
+                    q.as_of,
+                    CorporateActionEvent {
+                        figi: q.figi.clone(),
+                        kind,
+                        ex_date: s.ex_date,
+                        record_date: None,
+                        pay_date: None,
+                        known_at: raw.captured_at,
+                        ratio_numerator: s.new_shares,
+                        ratio_denominator: s.old_shares,
+                        cash_amount: None,
+                        currency: q.symbol.currency().clone(),
+                        source_provider: self.id.clone(),
+                    },
+                );
             }
         }
         let mut dividends_without_raw_amount = 0usize;
@@ -548,19 +557,23 @@ impl Eodhd {
                     Some(Ok(c)) => c,
                     _ => q.symbol.currency().clone(),
                 };
-                push_visible(&mut actions, q.as_of, CorporateActionEvent {
-                    figi: q.figi.clone(),
-                    kind: CorporateActionKind::Dividend,
-                    ex_date: d.ex_date,
-                    record_date: d.record_date,
-                    pay_date: d.payment_date,
-                    known_at,
-                    ratio_numerator: 1.0,
-                    ratio_denominator: 1.0,
-                    cash_amount: Some(amount),
-                    currency,
-                    source_provider: self.id.clone(),
-                });
+                push_visible(
+                    &mut actions,
+                    q.as_of,
+                    CorporateActionEvent {
+                        figi: q.figi.clone(),
+                        kind: CorporateActionKind::Dividend,
+                        ex_date: d.ex_date,
+                        record_date: d.record_date,
+                        pay_date: d.payment_date,
+                        known_at,
+                        ratio_numerator: 1.0,
+                        ratio_denominator: 1.0,
+                        cash_amount: Some(amount),
+                        currency,
+                        source_provider: self.id.clone(),
+                    },
+                );
             }
         }
         actions.sort_by_key(|e| (e.ex_date, e.known_at));
@@ -572,7 +585,6 @@ impl Eodhd {
             dividends_without_raw_amount,
         })
     }
-
 }
 
 /// Keeps an event only if it was knowable at `as_of` (no look-ahead).
@@ -693,7 +705,10 @@ mod tests {
         let q = DailyCallQuota::new(150, Arc::new(FixedClock(day1)));
         q.charge(100).unwrap();
         assert_eq!(q.used(), 100);
-        assert!(matches!(q.charge(100), Err(ProviderError::BudgetExhausted(_))));
+        assert!(matches!(
+            q.charge(100),
+            Err(ProviderError::BudgetExhausted(_))
+        ));
         assert_eq!(q.used(), 100, "a refused charge is not counted");
         q.charge(50).unwrap();
         assert_eq!(q.used(), 150);

@@ -71,8 +71,8 @@ fn bench_rate_limiter(c: &mut Criterion) {
             black_box(permit.waited)
         });
     });
-    let gcra = RateLimiter::gcra_fixed_window(1_000_000_000, Duration::from_secs(1), 1_000_000)
-        .unwrap();
+    let gcra =
+        RateLimiter::gcra_fixed_window(1_000_000_000, Duration::from_secs(1), 1_000_000).unwrap();
     c.bench_function("rate_limiter_acquire_uncontended_gcra", |b| {
         b.iter(|| {
             let permit = poll_ready(gcra.acquire(black_box(1))).unwrap().unwrap();

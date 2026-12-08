@@ -295,7 +295,10 @@ pub fn resolve(code_or_alias: &str) -> Option<&'static CommandDescriptor> {
 /// Number of catalog entries in `domain`.
 #[must_use]
 pub fn count_in_domain(domain: Domain) -> usize {
-    CANONICAL_COMMANDS.iter().filter(|cmd| cmd.domain == domain).count()
+    CANONICAL_COMMANDS
+        .iter()
+        .filter(|cmd| cmd.domain == domain)
+        .count()
 }
 
 /// Maximum accepted command-bar input length in bytes.
@@ -576,7 +579,10 @@ mod tests {
     fn status_strings_are_canonical() {
         assert_eq!(CommandStatus::Planned.as_str(), "Planned");
         assert_eq!(CommandStatus::BlockedByKey.as_str(), "BlockedByKey");
-        assert_eq!(Domain::DerivativesFxCryptoPerps.name(), "Derivatives, FX & Crypto/Perps");
+        assert_eq!(
+            Domain::DerivativesFxCryptoPerps.name(),
+            "Derivatives, FX & Crypto/Perps"
+        );
         assert_eq!(Domain::SQuantAiCockpit.name(), "SQuant & AI Cockpit");
         assert_eq!(Domain::SQuantAiCockpit.ident(), "SQuantAiCockpit");
     }

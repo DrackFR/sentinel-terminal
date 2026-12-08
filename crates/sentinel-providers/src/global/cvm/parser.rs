@@ -332,7 +332,8 @@ impl CnpjCache {
                 return Ok(cnpj);
             }
         }
-        let cnpj = Cnpj::parse(field).map_err(|e| parse_err(format!("invalid CNPJ `{field}`: {e}")))?;
+        let cnpj =
+            Cnpj::parse(field).map_err(|e| parse_err(format!("invalid CNPJ `{field}`: {e}")))?;
         if bytes.len() <= self.raw.len() {
             self.raw[..bytes.len()].copy_from_slice(bytes);
             self.len = bytes.len();
@@ -373,8 +374,8 @@ impl CvmCodeCache {
                 return Ok(code);
             }
         }
-        let code =
-            CvmCode::parse(field).map_err(|e| parse_err(format!("invalid CD_CVM `{field}`: {e}")))?;
+        let code = CvmCode::parse(field)
+            .map_err(|e| parse_err(format!("invalid CD_CVM `{field}`: {e}")))?;
         if bytes.len() <= self.raw.len() {
             self.raw[..bytes.len()].copy_from_slice(bytes);
             self.len = bytes.len();
@@ -522,7 +523,12 @@ pub fn parse_cvm_date(bytes: &[u8]) -> Result<Date, ProviderError> {
 /// - **Explicit RFC 3339 (`Z` or numeric offset):** parsed directly as UTC [`Timestamp`].
 pub fn parse_cvm_timestamp(bytes: &[u8]) -> Result<Timestamp, ProviderError> {
     let b = trim_ascii(bytes);
-    let bad = || parse_err(format!("bad CVM timestamp `{}`", String::from_utf8_lossy(b)));
+    let bad = || {
+        parse_err(format!(
+            "bad CVM timestamp `{}`",
+            String::from_utf8_lossy(b)
+        ))
+    };
     // Date-only (`YYYY-MM-DD` or `DD/MM/YYYY`) -> start of D + 1 in America/Sao_Paulo.
     if b.len() == 10 {
         let d = parse_cvm_date(b)?;
@@ -596,9 +602,7 @@ fn parse_cvm_f64(s: &str) -> Result<f64, ProviderError> {
                 }
             }
             if ok && total_digits > 0 && frac_digits <= 10 {
-                const POW10: [f64; 11] = [
-                    1.0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10,
-                ];
+                const POW10: [f64; 11] = [1.0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10];
                 let mut v = (int_val as f64) / POW10[frac_digits as usize];
                 if neg {
                     v = -v;
@@ -794,8 +798,7 @@ impl IpeColumns {
 
         Ok(Self {
             cnpj: cnpj.ok_or_else(|| parse_err("IPE CSV missing CNPJ_CIA / CNPJ_Companhia"))?,
-            cvm_code: cvm_code
-                .ok_or_else(|| parse_err("IPE CSV missing CD_CVM / Codigo_CVM"))?,
+            cvm_code: cvm_code.ok_or_else(|| parse_err("IPE CSV missing CD_CVM / Codigo_CVM"))?,
             company_name,
             dt_refer: dt_refer
                 .ok_or_else(|| parse_err("IPE CSV missing DT_REFER / Data_Referencia"))?,
