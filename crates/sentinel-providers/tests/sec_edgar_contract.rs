@@ -1242,10 +1242,12 @@ fn out_of_range_offsets_do_not_leak_companyfacts_before_next_ny_day() {
 
 #[test]
 fn implausible_acceptance_versus_filing_date_falls_back_to_next_ny_day() {
-    // F2 hardening: an `acceptanceDateTime` whose America/New_York date is after
-    // `filingDate`, or more than 7 calendar days before it, is malformed (fallback to
-    // start of filingDate + 1 in NY, counted). An after-hours Friday acceptance with a
-    // Monday `filingDate` stays valid.
+    // F2 hardening: an `acceptanceDateTime` whose America/New_York date is more than 7
+    // calendar days before `filingDate` is malformed (fallback to start of filingDate + 1
+    // in NY, counted); that fallback is always later than the stated instant. An
+    // after-hours Friday acceptance with a Monday `filingDate` stays valid, and so does
+    // an acceptance after `filingDate` (Reg S-T Rule 13(b) adjustments): it keeps
+    // `known_at = accepted_at`, never the earlier filingDate + 1 NY fallback.
     let make_body = |filing_date: &str, acc_dt: &str| {
         format!(
             r#"{{
@@ -1281,19 +1283,6 @@ fn implausible_acceptance_versus_filing_date_falls_back_to_next_ny_day() {
         (
             "2024-10-31",
             "2024-10-23T12:00:00.000Z",
-            "2024-11-01T04:00:00Z",
-        ),
-        // NY date after filingDate.
-        (
-            "2024-10-31",
-            "2024-11-01T09:00:00.000Z",
-            "2024-11-01T04:00:00Z",
-        ),
-        // Valid offset whose NY date is after filingDate (2024-11-01T01:00:00Z = 21:00 EDT
-        // on 2024-10-31 is fine, but 2024-11-01T05:00:00Z = 01:00 EDT on 2024-11-01 is not).
-        (
-            "2024-10-31",
-            "2024-11-01T05:00:00+00:00",
             "2024-11-01T04:00:00Z",
         ),
     ] {
@@ -1339,6 +1328,34 @@ fn implausible_acceptance_versus_filing_date_falls_back_to_next_ny_day() {
             "2024-11-01T01:00:00Z",
             "2024-11-01T01:00:00Z",
         ),
+        // NY date after filingDate (Rule 13(b) / backlog): known_at is the acceptance,
+        // not the earlier start of filingDate + 1 NY (2024-11-01T04:00:00Z).
+        (
+            "2024-10-31",
+            "2024-11-01T09:00:00.000Z",
+            "2024-11-01T13:00:00Z",
+            "2024-11-01T13:00:00Z",
+        ),
+        (
+            "2024-10-31",
+            "2024-11-01T05:00:00+00:00",
+            "2024-11-01T05:00:00Z",
+            "2024-11-01T05:00:00Z",
+        ),
+        // Valid -14:00 offset whose instant is 2024-11-01T06:30:44Z.
+        (
+            "2024-10-31",
+            "2024-10-31T16:30:44-14:00",
+            "2024-11-01T06:30:44Z",
+            "2024-11-01T06:30:44Z",
+        ),
+        // Rule 13(b): filingDate D, real acceptance D+3 10:00 ET (EST after fall-back).
+        (
+            "2024-10-31",
+            "2024-11-03T10:00:00.000Z",
+            "2024-11-03T15:00:00Z",
+            "2024-11-03T15:00:00Z",
+        ),
     ] {
         let body = make_body(filing_date, acc_dt);
         let subs = parse_submissions(body.as_bytes(), &cik(), far_future, ARCHIVES).unwrap();
@@ -1350,6 +1367,107 @@ fn implausible_acceptance_versus_filing_date_falls_back_to_next_ny_day() {
             Some(&ts(accepted)),
             "{acc_dt}"
         );
+    }
+}
+
+#[test]
+fn acceptance_after_filing_date_never_leaks_filing_or_companyfacts_before_acceptance() {
+    // Regression: an acceptance whose New York date is after `filingDate` (Reg S-T
+    // Rule 13(b) filing-date adjustment, backlog/outage acceptance) must not be routed to
+    // the filingDate + 1 NY fallback, which is earlier than the stated acceptance. The
+    // filing and its joined CompanyFacts fact stay hidden until the acceptance instant.
+    let cf_body = br#"{"cik":1234567,"entityName":"Synthetic Filer Corp","facts":{"us-gaap":{"Revenues":{"units":{"USD":[{"start":"2024-07-01","end":"2024-09-28","val":42,"accn":"0001234567-24-000701","fy":2024,"fp":"Q3","form":"10-Q","filed":"2024-10-31"}]}}}}}"#;
+    for (acc_dt, accepted, hidden_at) in [
+        (
+            "2024-11-01T09:00:00.000Z",
+            "2024-11-01T13:00:00Z",
+            &["2024-11-01T04:00:00Z", "2024-11-01T12:59:59Z"][..],
+        ),
+        (
+            "2024-10-31T16:30:44-14:00",
+            "2024-11-01T06:30:44Z",
+            &["2024-11-01T04:00:00Z", "2024-11-01T06:30:43Z"][..],
+        ),
+        (
+            "2024-11-03T10:00:00.000Z",
+            "2024-11-03T15:00:00Z",
+            &[
+                "2024-11-01T04:00:00Z",
+                "2024-11-02T12:00:00Z",
+                "2024-11-03T14:59:59Z",
+            ][..],
+        ),
+    ] {
+        let body = format!(
+            r#"{{
+                "cik": "1234567",
+                "name": "Synthetic Filer Corp",
+                "tickers": ["SYNF"],
+                "filings": {{
+                    "recent": {{
+                        "accessionNumber": ["0001234567-24-000701"],
+                        "filingDate": ["2024-10-31"],
+                        "reportDate": ["2024-09-28"],
+                        "acceptanceDateTime": ["{acc_dt}"],
+                        "form": ["10-Q"],
+                        "items": [""],
+                        "isXBRL": [1],
+                        "primaryDocument": ["syn-13b.htm"]
+                    }},
+                    "files": []
+                }}
+            }}"#
+        );
+        let subs = parse_submissions(
+            body.as_bytes(),
+            &cik(),
+            ts("2099-01-01T00:00:00Z"),
+            ARCHIVES,
+        )
+        .unwrap();
+        assert_eq!(subs.malformed_acceptance_count, 0, "{acc_dt}");
+        assert_eq!(subs.filings[0].accepted_at, Some(ts(accepted)), "{acc_dt}");
+        assert_eq!(subs.filings[0].known_at, ts(accepted), "{acc_dt}");
+        let map = subs.acceptance_map();
+        assert_eq!(
+            map.get("0001234567-24-000701"),
+            Some(&ts(accepted)),
+            "{acc_dt}"
+        );
+
+        for &at in hidden_at {
+            let hidden_subs = parse_submissions(body.as_bytes(), &cik(), ts(at), ARCHIVES).unwrap();
+            assert!(
+                hidden_subs.filings.is_empty(),
+                "{acc_dt}: filing must be hidden at {at}"
+            );
+            let facts = parse_company_facts_with_acceptances(
+                cf_body,
+                Some(&cik()),
+                ts(at),
+                &FactFilter::default(),
+                Some(&map),
+            )
+            .unwrap();
+            assert!(
+                facts.facts.is_empty(),
+                "{acc_dt}: joined fact must be hidden at {at}"
+            );
+        }
+
+        let visible_subs =
+            parse_submissions(body.as_bytes(), &cik(), ts(accepted), ARCHIVES).unwrap();
+        assert_eq!(visible_subs.filings.len(), 1, "{acc_dt}");
+        let visible = parse_company_facts_with_acceptances(
+            cf_body,
+            Some(&cik()),
+            ts(accepted),
+            &FactFilter::default(),
+            Some(&map),
+        )
+        .unwrap();
+        assert_eq!(visible.facts.len(), 1, "{acc_dt}");
+        assert_eq!(visible.facts[0].known_at, ts(accepted), "{acc_dt}");
     }
 }
 

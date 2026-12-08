@@ -4,7 +4,7 @@
 //! | EDGAR column | Canonical |
 //! |---|---|
 //! | `accessionNumber` | `accession_number` (and the archive folder, dashes removed) |
-//! | `acceptanceDateTime` | `accepted_at`: strict `YYYY-MM-DDTHH:MM:SS[.frac][Z]` in `America/New_York` (EDGAR appends `.000Z` to ET) or full RFC 3339 with explicit numeric offset (`+HH:MM`/`-HH:MM`, `HH <= 23`, `MM <= 59`, `abs(offset) <= 14:00`), converted to UTC. Implausible instants (`America/New_York` date after `filingDate` or more than 7 calendar days before it) are malformed |
+//! | `acceptanceDateTime` | `accepted_at`: strict `YYYY-MM-DDTHH:MM:SS[.frac][Z]` in `America/New_York` (EDGAR appends `.000Z` to ET) or full RFC 3339 with explicit numeric offset (`+HH:MM`/`-HH:MM`, `HH <= 23`, `MM <= 59`, `abs(offset) <= 14:00`), converted to UTC. Implausible instants (`America/New_York` date more than 7 calendar days before `filingDate`) are malformed; an acceptance after `filingDate` (Reg S-T Rule 13(b) filing-date adjustments, backlog acceptances) stays valid |
 //! | `filingDate` + `accepted_at` | `known_at = max(midnight_utc(filingDate), accepted_at)` when valid; start of `filingDate + 1` in `America/New_York` when absent, malformed or implausible (Rule D3). `acceptance_map()` uses `accepted_at.unwrap_or(known_at)` for CompanyFacts joins |
 //! | `reportDate` | `observation_date` (`None` when blank) |
 //! | `primaryDocument` | `filing_url` = `<archives>/<cik>/<accn>/<doc>` |
@@ -413,13 +413,19 @@ fn is_valid_numeric_offset(s: &str) -> bool {
 }
 
 /// Whether `accepted_at` is plausible for `filing_date`: its `America/New_York` calendar
-/// date is neither after `filing_date` nor more than [`MAX_ACCEPTANCE_LEAD_DAYS`]
-/// calendar days before it (Rule D3 / SPEC-0010 A1).
+/// date is not more than [`MAX_ACCEPTANCE_LEAD_DAYS`] calendar days before it (Rule D3 /
+/// SPEC-0010 A1).
+///
+/// There is deliberately no upper bound: an acceptance whose New York date is after
+/// `filingDate` is a legitimate EDGAR state (Reg S-T Rule 13(b) filing-date adjustments
+/// move `filingDate` earlier without touching the acceptance time; backlog or outage
+/// acceptances land after the assigned filing date). Such a stamp keeps
+/// `known_at = max(midnight_utc(filingDate), accepted_at) = accepted_at`, which is never
+/// earlier than publication. Rejecting it would route it to the `filingDate + 1` New York
+/// fallback, which is *earlier* than the stated acceptance (look-ahead). The lower-bound
+/// rejection only ever moves `known_at` later, so it is conservative.
 fn is_plausible_acceptance(accepted_at: Timestamp, filing_date: Date, ny_tz: &TimeZone) -> bool {
     let accepted_date = ny_tz.to_datetime(accepted_at).date();
-    if accepted_date > filing_date {
-        return false;
-    }
     filing_date
         .checked_sub(Span::new().days(MAX_ACCEPTANCE_LEAD_DAYS))
         .map_or(true, |earliest| accepted_date >= earliest)
@@ -518,8 +524,10 @@ fn rows(
         // is `max(midnight_utc(filingDate), accepted_at)`. When absent or unparseable,
         // `known_at` falls back conservatively to the start of `filingDate + 1` in
         // `America/New_York`, never midnight UTC of `filingDate`. A parsed instant whose
-        // New York date is after `filingDate`, or more than `MAX_ACCEPTANCE_LEAD_DAYS`
-        // before it, is implausible and takes the same malformed fallback.
+        // New York date is more than `MAX_ACCEPTANCE_LEAD_DAYS` before `filingDate` is
+        // implausible and takes the same malformed fallback (always later than the parsed
+        // instant, so conservative). An instant after `filingDate` (Rule 13(b) adjustment)
+        // stays valid: the fallback would be earlier than the stated acceptance.
         let parsed = parse_edgar_acceptance_datetime(raw_acc, ny_tz)
             .filter(|acc| is_plausible_acceptance(*acc, filing_date, ny_tz));
         let (accepted_at, known_at) = if raw_acc.is_empty() {
