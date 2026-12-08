@@ -16,13 +16,28 @@
 //! For Submissions and Form 8-K exhibits, `known_at` is
 //! `max(midnight_utc(filingDate), accepted_at)` when `acceptanceDateTime` is a strict
 //! `YYYY-MM-DDTHH:MM:SS[.frac][Z]` (`America/New_York`, `.later()` on DST fall-back) or
-//! full RFC 3339 timestamp with explicit numeric offset (`+HH:MM`/`-HH:MM`), and falls
-//! back to the start of `filingDate + 1` in `America/New_York` when absent or malformed
-//! (logged with `tracing::warn!` and counted in `malformed_acceptance_count` on both
-//! [`SecSubmissions`] and [`SecSubmissionsPage`]). For CompanyFacts XBRL,
-//! [`SecSubmissions::acceptance_map`] supplies `accepted_at.unwrap_or(known_at)` (keeping
-//! the later timestamp on duplicate accessions); accessions absent from Submissions fall
-//! back to the start of `filed + 1` in `America/New_York`. `end` becomes
+//! full RFC 3339 timestamp with explicit numeric offset (`+HH:MM`/`-HH:MM` with
+//! `HH <= 23`, `MM <= 59` and `abs(offset) <= 14:00`; `jiff` alone would accept up to
+//! `+/-25:59`, shifting an acceptance a full day earlier), and falls back to the start of
+//! `filingDate + 1` in `America/New_York` when absent, malformed or implausible (logged
+//! with `tracing::warn!` and counted in `malformed_acceptance_count` on both
+//! [`SecSubmissions`] and [`SecSubmissionsPage`]).
+//!
+//! Plausibility is a lower bound only: an acceptance whose `America/New_York` date is
+//! more than 7 calendar days before `filingDate` is implausible (the fallback is then
+//! later than the parsed instant, so conservative). There is deliberately no upper
+//! bound: an acceptance after `filingDate` is a legitimate EDGAR state (Reg S-T Rule
+//! 13(b) filing-date adjustments, backlog or outage acceptances), it keeps
+//! `known_at = accepted_at`, and rejecting it would route it to the `filingDate + 1`
+//! fallback, which is *earlier* than the real acceptance (look-ahead).
+//!
+//! For CompanyFacts XBRL, [`SecSubmissions::acceptance_map`] supplies
+//! `accepted_at.unwrap_or(known_at)` (keeping the later timestamp on duplicate
+//! accessions). The map is built from every parsed Submissions row regardless of
+//! `as_of` (it holds publication instants, not visibility), so a filing hidden at
+//! `as_of` still lends its real acceptance to the join; CompanyFacts then applies its
+//! own `known_at <= as_of` filter. Accessions absent from Submissions fall back to the
+//! start of `filed + 1` in `America/New_York`. `end` becomes
 //! `observation_date`, `accn` becomes `vintage_id`, and `fy`/`fp` are anchored to the
 //! earliest visible filing for each period end (`observation_date` + duration class).
 //! Anything known after `as_of_date` is excluded at parse time.
@@ -269,8 +284,11 @@ impl SecEdgar {
         subs: &SecSubmissions,
         as_of: Timestamp,
     ) -> Result<SecSubmissionsPage, ProviderError> {
-        let mut filings = Vec::new();
-        let mut malformed_acceptance_count = 0_u64;
+        let mut history = SecSubmissionsPage {
+            filings: Vec::new(),
+            malformed_acceptance_count: 0,
+            acceptances: std::collections::HashMap::new(),
+        };
         for file in &subs.history_files {
             let name = file.name.as_str();
             let safe = name.starts_with("CIK")
@@ -288,13 +306,9 @@ impl SecEdgar {
             let raw = self.get(&url).await?;
             let page =
                 parse_submissions_page(&raw.body, &subs.cik, as_of, &self.endpoints.archives)?;
-            filings.extend(page.filings);
-            malformed_acceptance_count += page.malformed_acceptance_count;
+            history.absorb(page);
         }
-        Ok(SecSubmissionsPage {
-            filings,
-            malformed_acceptance_count,
-        })
+        Ok(history)
     }
 
     /// Locates Exhibit 99.1 in `filing`'s folder and downloads it, stamping the
@@ -360,7 +374,13 @@ impl SecEdgar {
     ) -> Result<SecCompanyFacts, ProviderError> {
         let raw = self.fetch_company_facts_raw(cik).await?;
         let acceptances = subs.acceptance_map();
-        parse_company_facts_with_acceptances(&raw.body, Some(cik), as_of, filter, Some(&acceptances))
+        parse_company_facts_with_acceptances(
+            &raw.body,
+            Some(cik),
+            as_of,
+            filter,
+            Some(&acceptances),
+        )
     }
 }
 

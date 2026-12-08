@@ -5,12 +5,17 @@
 //! |---|---|
 //! | `accessionNumber` | `accession_number` (and the archive folder, dashes removed) |
 //! | `acceptanceDateTime` | `accepted_at`: strict `YYYY-MM-DDTHH:MM:SS[.frac][Z]` in `America/New_York` (EDGAR appends `.000Z` to ET) or full RFC 3339 with explicit numeric offset (`+HH:MM`/`-HH:MM`, `HH <= 23`, `MM <= 59`, `abs(offset) <= 14:00`), converted to UTC. Implausible instants (`America/New_York` date more than 7 calendar days before `filingDate`) are malformed; an acceptance after `filingDate` (Reg S-T Rule 13(b) filing-date adjustments, backlog acceptances) stays valid |
-//! | `filingDate` + `accepted_at` | `known_at = max(midnight_utc(filingDate), accepted_at)` when valid; start of `filingDate + 1` in `America/New_York` when absent, malformed or implausible (Rule D3). `acceptance_map()` uses `accepted_at.unwrap_or(known_at)` for CompanyFacts joins |
+//! | `filingDate` + `accepted_at` | `known_at = max(midnight_utc(filingDate), accepted_at)` when valid; start of `filingDate + 1` in `America/New_York` when absent, malformed or implausible (Rule D3). `acceptance_map()` uses `accepted_at.unwrap_or(known_at)` for CompanyFacts joins, built from every parsed row regardless of `as_of` |
 //! | `reportDate` | `observation_date` (`None` when blank) |
 //! | `primaryDocument` | `filing_url` = `<archives>/<cik>/<accn>/<doc>` |
 //!
-//! Every filing whose `known_at` is after the request's `as_of` cutoff is dropped
-//! (Rule D3: no intraday look-ahead).
+//! Every filing whose `known_at` is after the request's `as_of` cutoff is dropped from
+//! the visible `filings` list (Rule D3: no intraday look-ahead). The acceptance map is
+//! *not* as-of filtered: it records publication instants, not visibility, so a filing
+//! whose `filingDate + 1` (New York) is before `as_of` but whose acceptance is after it
+//! still lends its real acceptance to the CompanyFacts join instead of letting the join
+//! fall back to the earlier `filed + 1` stamp (look-ahead). CompanyFacts applies its own
+//! `known_at <= as_of` filter to the joined value.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -117,6 +122,9 @@ pub struct SecSubmissions {
     pub malformed_acceptance_count: u64,
     /// SHA-256 of the raw payload bytes (Rule D5 provenance).
     pub payload_sha256: [u8; 32],
+    /// `accession_number -> accepted_at.unwrap_or(known_at)` over **every** parsed row,
+    /// including filings not yet visible at `as_of` (see [`Self::acceptance_map`]).
+    pub(super) acceptances: HashMap<String, Timestamp>,
 }
 
 /// Parsed older submissions page (`CIK##########-submissions-NNN.json`) with
@@ -129,30 +137,44 @@ pub struct SecSubmissionsPage {
     /// parsed (or was implausible against `filingDate`) and fell back to start of
     /// `filingDate + 1` in `America/New_York`.
     pub malformed_acceptance_count: u64,
+    /// `accession_number -> accepted_at.unwrap_or(known_at)` over **every** parsed row,
+    /// including filings not yet visible at `as_of` (see [`Self::acceptance_map`]).
+    pub(super) acceptances: HashMap<String, Timestamp>,
 }
 
 impl SecSubmissionsPage {
     /// Map of `accession_number -> accepted_at.unwrap_or(known_at)` for joining with
     /// CompanyFacts (Rule D3). On duplicate accessions, retains the later timestamp.
+    ///
+    /// Built from every parsed row, regardless of `as_of`: it holds publication
+    /// instants, not visibility, and CompanyFacts filters the joined `known_at` against
+    /// its own `as_of`.
     #[must_use]
     pub fn acceptance_map(&self) -> HashMap<String, Timestamp> {
-        acceptance_map_from_filings(&self.filings)
+        self.acceptances.clone()
+    }
+
+    /// Folds `other` into `self` (history aggregation): appends its visible filings,
+    /// sums the malformed counters and merges acceptance maps keeping the later
+    /// timestamp on duplicate accessions.
+    pub(super) fn absorb(&mut self, other: Self) {
+        self.filings.extend(other.filings);
+        self.malformed_acceptance_count += other.malformed_acceptance_count;
+        for (accn, ts) in other.acceptances {
+            insert_later(&mut self.acceptances, accn, ts);
+        }
     }
 }
 
-fn acceptance_map_from_filings(filings: &[SecFilingRecord]) -> HashMap<String, Timestamp> {
-    let mut map: HashMap<String, Timestamp> = HashMap::with_capacity(filings.len());
-    for f in filings {
-        let ts = f.accepted_at.unwrap_or(f.known_at);
-        map.entry(f.accession_number.clone())
-            .and_modify(|existing| {
-                if ts > *existing {
-                    *existing = ts;
-                }
-            })
-            .or_insert(ts);
-    }
-    map
+/// Inserts `accn -> ts`, keeping the later (more conservative) timestamp on duplicates.
+fn insert_later(map: &mut HashMap<String, Timestamp>, accn: String, ts: Timestamp) {
+    map.entry(accn)
+        .and_modify(|existing| {
+            if ts > *existing {
+                *existing = ts;
+            }
+        })
+        .or_insert(ts);
 }
 
 impl SecSubmissions {
@@ -168,9 +190,17 @@ impl SecSubmissions {
     /// `max(midnight_utc(filingDate), accepted_at)` floor, falling back to `known_at`
     /// when `accepted_at` is absent/malformed. On duplicate accessions, keeps the later
     /// (more conservative) timestamp.
+    ///
+    /// The map covers **every** parsed row of the payload, including filings whose
+    /// `known_at` is after the parse's `as_of` (absent from [`Self::filings`]): it holds
+    /// publication instants, not visibility. Dropping them would let a CompanyFacts row
+    /// whose `filed + 1` (New York) is before `as_of` but whose real acceptance is after
+    /// it (Rule 13(b) adjusted `filingDate`, backlog acceptance) fall back to the earlier
+    /// `filed + 1` stamp (look-ahead). CompanyFacts filters the joined value against its
+    /// own `as_of`.
     #[must_use]
     pub fn acceptance_map(&self) -> HashMap<String, Timestamp> {
-        acceptance_map_from_filings(&self.filings)
+        self.acceptances.clone()
     }
 }
 
@@ -482,12 +512,19 @@ fn parse_edgar_acceptance_datetime(raw: &str, ny_tz: &TimeZone) -> Option<Timest
         .map(|z| z.timestamp())
 }
 
+/// Output of [`rows`]: as-of-visible filings plus the unfiltered acceptance map.
+struct ParsedRows {
+    filings: Vec<SecFilingRecord>,
+    acceptances: HashMap<String, Timestamp>,
+    malformed_acceptance_count: u64,
+}
+
 fn rows(
     cols: &Columns<'_>,
     cik: &SecCik,
     as_of: Timestamp,
     archives: &str,
-) -> Result<(Vec<SecFilingRecord>, u64), ProviderError> {
+) -> Result<ParsedRows, ProviderError> {
     let n = cols.accession_number.len();
     let required = [
         cols.filing_date.len(),
@@ -515,6 +552,7 @@ fn rows(
     let col = |v: &[Cow<'_, str>], i: usize| v.get(i).map_or("", |s| s.as_ref()).to_owned();
     let ny_tz = new_york_tz()?;
     let mut out = Vec::with_capacity(n);
+    let mut acceptances: HashMap<String, Timestamp> = HashMap::with_capacity(n);
     let mut malformed_acceptance_count = 0_u64;
     for i in 0..n {
         let filing_date = ymd(cols.filing_date[i].trim())?;
@@ -544,6 +582,15 @@ fn rows(
             );
             (None, date_known_at_in_tz(filing_date, ny_tz)?)
         };
+        // The acceptance map records publication instants for every row, before the
+        // as-of visibility filter: CompanyFacts re-applies `known_at <= as_of` to the
+        // joined value, and omitting a not-yet-visible accession would let its facts fall
+        // back to the earlier `filed + 1` New York stamp (look-ahead).
+        insert_later(
+            &mut acceptances,
+            accession_number.clone(),
+            accepted_at.unwrap_or(known_at),
+        );
         if known_at > as_of {
             continue;
         }
@@ -580,7 +627,11 @@ fn rows(
             is_xbrl: cols.is_xbrl.get(i).is_some_and(|&x| x != 0),
         });
     }
-    Ok((out, malformed_acceptance_count))
+    Ok(ParsedRows {
+        filings: out,
+        acceptances,
+        malformed_acceptance_count,
+    })
 }
 
 /// Parses a Submissions JSON document (pure, offline).
@@ -603,7 +654,11 @@ pub fn parse_submissions(
             format!("submissions CIK {cik} does not match requested {expected}"),
         ));
     }
-    let (filings, malformed_acceptance_count) = rows(&doc.filings.recent, &cik, as_of, archives)?;
+    let ParsedRows {
+        filings,
+        acceptances,
+        malformed_acceptance_count,
+    } = rows(&doc.filings.recent, &cik, as_of, archives)?;
     let mut history_files = Vec::with_capacity(doc.filings.files.len());
     for f in &doc.filings.files {
         let filing_from = f
@@ -631,6 +686,7 @@ pub fn parse_submissions(
         history_files,
         malformed_acceptance_count,
         payload_sha256: sha256(body),
+        acceptances,
     })
 }
 
@@ -645,10 +701,15 @@ pub fn parse_submissions_page(
 ) -> Result<SecSubmissionsPage, ProviderError> {
     let cols: Columns<'_> =
         sonic_rs::from_slice(body).map_err(|e| json_error("submissions page json", &e))?;
-    let (filings, malformed_acceptance_count) = rows(&cols, cik, as_of, archives)?;
+    let ParsedRows {
+        filings,
+        acceptances,
+        malformed_acceptance_count,
+    } = rows(&cols, cik, as_of, archives)?;
     Ok(SecSubmissionsPage {
         filings,
         malformed_acceptance_count,
+        acceptances,
     })
 }
 

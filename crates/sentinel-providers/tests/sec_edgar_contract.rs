@@ -1472,6 +1472,126 @@ fn acceptance_after_filing_date_never_leaks_filing_or_companyfacts_before_accept
 }
 
 #[test]
+fn acceptance_map_built_before_as_of_filter_blocks_same_as_of_companyfacts_look_ahead() {
+    // Regression (verifier probe at e036ae8): Submissions and CompanyFacts parsed with
+    // the SAME `as_of`, where `filingDate + 1` NY <= as_of < accepted_at (Rule 13(b)
+    // adjusted filingDate / backlog acceptance). The filing is hidden from the visible
+    // list, but its accession must still be in the acceptance map; otherwise the
+    // CompanyFacts join falls back to `filed + 1` NY (2024-11-01T04:00Z), which is
+    // earlier than the real acceptance (look-ahead).
+    let subs_body = br#"{
+        "cik": "1234567",
+        "name": "Synthetic Filer Corp",
+        "tickers": ["SYNF"],
+        "filings": {
+            "recent": {
+                "accessionNumber": ["0001234567-24-000801"],
+                "filingDate": ["2024-10-31"],
+                "reportDate": ["2024-09-28"],
+                "acceptanceDateTime": ["2024-11-03T10:00:00.000Z"],
+                "form": ["10-Q"],
+                "items": [""],
+                "isXBRL": [1],
+                "primaryDocument": ["syn-13b.htm"]
+            },
+            "files": []
+        }
+    }"#;
+    let page_body = br#"{
+        "accessionNumber": ["0001234567-24-000801"],
+        "filingDate": ["2024-10-31"],
+        "reportDate": ["2024-09-28"],
+        "acceptanceDateTime": ["2024-11-03T10:00:00.000Z"],
+        "form": ["10-Q"],
+        "items": [""],
+        "isXBRL": [1],
+        "primaryDocument": ["syn-13b.htm"]
+    }"#;
+    let cf_body = br#"{"cik":1234567,"entityName":"Synthetic Filer Corp","facts":{"us-gaap":{"Revenues":{"units":{"USD":[{"start":"2024-07-01","end":"2024-09-28","val":42,"accn":"0001234567-24-000801","fy":2024,"fp":"Q3","form":"10-Q","filed":"2024-10-31"}]}}}}}"#;
+    let accn = "0001234567-24-000801";
+    // 2024-11-03T10:00 America/New_York (EST after the fall-back at 06:00Z) = 15:00Z.
+    let accepted = ts("2024-11-03T15:00:00Z");
+
+    for at in ["2024-11-02T12:00:00Z", "2024-11-03T14:59:59Z"] {
+        let as_of = ts(at);
+        let subs = parse_submissions(subs_body, &cik(), as_of, ARCHIVES).unwrap();
+        assert!(subs.filings.is_empty(), "filing must be hidden at {at}");
+        assert_eq!(subs.malformed_acceptance_count, 0, "{at}");
+        let map = subs.acceptance_map();
+        assert_eq!(
+            map.get(accn),
+            Some(&accepted),
+            "acceptance map must hold the hidden filing's acceptance at {at}"
+        );
+        let facts = parse_company_facts_with_acceptances(
+            cf_body,
+            Some(&cik()),
+            as_of,
+            &FactFilter::default(),
+            Some(&map),
+        )
+        .unwrap();
+        assert!(
+            facts.facts.is_empty(),
+            "same-as_of joined fact must be hidden at {at}"
+        );
+
+        let page = parse_submissions_page(page_body, &cik(), as_of, ARCHIVES).unwrap();
+        assert!(
+            page.filings.is_empty(),
+            "page filing must be hidden at {at}"
+        );
+        assert_eq!(page.acceptance_map().get(accn), Some(&accepted), "{at}");
+    }
+
+    let as_of = accepted;
+    let subs = parse_submissions(subs_body, &cik(), as_of, ARCHIVES).unwrap();
+    assert_eq!(subs.filings.len(), 1);
+    assert_eq!(subs.filings[0].known_at, accepted);
+    let map = subs.acceptance_map();
+    let visible = parse_company_facts_with_acceptances(
+        cf_body,
+        Some(&cik()),
+        as_of,
+        &FactFilter::default(),
+        Some(&map),
+    )
+    .unwrap();
+    assert_eq!(visible.facts.len(), 1);
+    assert_eq!(visible.facts[0].known_at, accepted);
+    let page = parse_submissions_page(page_body, &cik(), as_of, ARCHIVES).unwrap();
+    assert_eq!(page.filings.len(), 1);
+    assert_eq!(page.acceptance_map().get(accn), Some(&accepted));
+}
+
+#[tokio::test(start_paused = true)]
+async fn submissions_history_keeps_acceptances_of_filings_hidden_at_as_of() {
+    // History aggregation must carry acceptance instants of rows hidden at `as_of`.
+    let page_body = br#"{
+        "accessionNumber": ["0001234567-20-000801"],
+        "filingDate": ["2020-10-30"],
+        "reportDate": ["2020-09-30"],
+        "acceptanceDateTime": ["2020-11-02T10:00:00.000Z"],
+        "form": ["10-Q"],
+        "items": [""],
+        "isXBRL": [1],
+        "primaryDocument": ["a.htm"]
+    }"#;
+    let t = ScriptedTransport::new();
+    t.push(RawResponse::ok(page_body.to_vec()));
+    let p = provider(&t);
+    let as_of = ts("2020-11-01T12:00:00Z");
+    let subs =
+        parse_submissions(SUBMISSIONS, &cik(), ts("2025-01-31T00:00:00Z"), ARCHIVES).unwrap();
+    let history = p.fetch_submissions_history(&subs, as_of).await.unwrap();
+    assert!(history.filings.is_empty());
+    assert_eq!(
+        history.acceptance_map().get("0001234567-20-000801"),
+        Some(&ts("2020-11-02T15:00:00Z"))
+    );
+}
+
+#[test]
 fn acceptance_map_uses_true_accepted_at_and_keeps_later_on_duplicate_accn() {
     // F2:
     // 1. After-hours filing accepted 2024-10-31T18:08:27 EDT (2024-10-31T22:08:27Z) with
