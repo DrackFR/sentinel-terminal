@@ -38,6 +38,38 @@
 > - M3 delegates `tests/fixtures/news/**` to SPEC-0032 §4.12.3. That folder is left out of the global `FIXTURES.toml` inventory, `fixtures_provenance` and `fixture_families` discovery. It still follows the same field names (`path`, `provider`, `origin = "synthetic"`, `status`).
 > - Both Specs append to `src/policy/providers.toml` (SPEC-0032 N2). Under the X-07b rule, the second branch to merge rebases.
 
+> **Amendment A2 (2026-12-07, Architect — SPEC-0030 cross-Spec request X-30-04; milestone M2):**
+> 1. **Forward-filled SGS rows are preliminary (§4.5.1).** The `SGS_CATALOG` entries for `432` (Meta Selic, % a.a.) and `4389` (CDI annualized base 252, % a.a.) get the daily preliminary rule `FutureDated`. A parsed row has `is_preliminary = true` exactly when its `observation_date` is **later than** `sp_today`. `sp_today` is the civil date of the capture's `captured_at` in `America/Sao_Paulo`, using the bundled tzdb; it is the same `sp_today` the monthly rule already uses. A row dated on or before `sp_today` has `is_preliminary = false`. SGS returns 432 rows dated after the capture day: they are forward-filled up to the next scheduled Copom decision (SPEC-0030 S-06), and they are not observations yet.
+> 2. **`drop_preliminary`.** `BcbConfig::drop_preliminary` filters these rows exactly as it filters preliminary monthly rows. A dropped row forms no segment, and the first capture on or after its date starts a `New` non-preliminary segment.
+> 3. **Fold interaction (§4.6.2; wording only, `fold_capture` is unchanged).** Rule 3 already requires an unchanged `is_preliminary` for `Extend`. Rule 4 applies when the value **or** `is_preliminary` differs. So a recapture of a forward-filled date, made on or after that date with the same value, emits two deltas:
+>    - `Close { realtime_end = captured_at }` for the preliminary segment;
+>    - then `New` with `is_preliminary = false`, `known_at = captured_at`, basis `Fetch` and a fresh `capture_vintage`.
+>
+>    Recaptures made while the date is still in the future `Extend` the preliminary segment. A non-preliminary segment never turns preliminary under this rule, because `captured_at` only moves forward; an out-of-order capture is `Ignored` under rule 2.
+> 4. **Scope.** Only the 432 and 4389 catalogue entries in `src/official/bcb/**` change, plus new tests. Other daily series keep `is_preliminary = false`. `MacroObservation`, `capture_vintage` and `src/vintage/**` are unchanged. Consumers:
+>    - SPEC-0030 §4.6.1 reads the resulting non-preliminary vintage as recapture evidence (`ObsEvidence::Recaptured`).
+>    - SPEC-0031 §4.5 already ignores preliminary vintages for publication evidence and revision markers.
+> 5. **Vectors** (synthetic values, series `bcb.sgs.432`; São Paulo is UTC−3 from 2019 on and UTC−2 under BRST):
+>    - `captured_at = 2027-03-16T02:59:59Z` (2027-03-15 23:59:59 local): row `2027-03-16` ⇒ `is_preliminary = true`; row `2027-03-15` ⇒ `false`.
+>    - `captured_at = 2027-03-16T03:00:00Z` (2027-03-16 00:00 local): row `2027-03-16` ⇒ `false`.
+>    - BRST: with `captured_at = 2018-02-11T01:59:59Z`, row `2018-02-11` is preliminary. With `captured_at = 2018-02-11T02:00:00Z`, it is not.
+>    - Fold sequence, with T1 = `2027-03-15T12:00:00Z`, T2 = `2027-03-16T12:00:00Z` and T3 = `2027-03-18T12:00:00Z`, applying each capture's deltas before the next:
+>
+>      | Capture | Rows (date: value, preliminary) | Deltas |
+>      |---|---|---|
+>      | T1 | 03-15: 11.00 F; 03-16: 11.00 T; 03-17: 11.00 T | New 3 |
+>      | T2 | 03-15: 11.00 F; 03-16: 11.00 F; 03-17: 11.00 T | Extend 03-15; Close+New 03-16 (`known_at = T2`, non-preliminary, same value); Extend 03-17 |
+>      | T3 | 03-17: 11.25 F; 03-18: 11.25 F | Close+New 03-17 (`known_at = T3`); New 03-18 |
+>
+>      For 03-16, the PIT-latest vintage at `as_of = T2` is non-preliminary with `known_at = T2`. At `as_of = T2 − 1 s` it is the preliminary T1 vintage.
+> 6. **Acceptance.** A new test file under `crates/sentinel-providers/tests/` (for example `bcb_sgs_forward_fill.rs`) asserts:
+>    - every vector of item 5;
+>    - that a same-value flip (a Copom hold) still produces `Close + New`;
+>    - that a further capture of 03-16 identical to T2 emits `Extend`;
+>    - that the same rule applies to `4389`.
+>
+>    The M3 `bcb` SGS `revision.json` preliminary→final flip (§4.8.2) uses a forward-filled 432 row. If M2 has already merged when this amendment lands, it ships as a SPEC-0028 follow-up PR inside the same boundary.
+
 > **GitHub process (human owner):**
 > - Open a branch and a **draft PR** for each milestone with its first commit. Commit and push often, without `[skip ci]`, because these pushes exercise code.
 > - CI must be green on the PR. Reviews happen on the PR diff, and merges go through the PR.
