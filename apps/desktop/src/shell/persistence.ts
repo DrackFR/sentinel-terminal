@@ -118,7 +118,7 @@ function panel(raw: unknown): PersistedPanelV1 | undefined {
 export function validatePage(raw: unknown): PersistedPageV1 | undefined {
   if (!isObj(raw)) return undefined;
   const { id, name, preset, locked, snap, zoom, focusedId, maximizedId, panels } = raw;
-  if (!isStr(id) || !isStr(name) || !isStr(preset) || !(preset in PRESETS)) return undefined;
+  if (!isStr(id) || !isStr(name) || !isStr(preset) || !Object.hasOwn(PRESETS, preset)) return undefined;
   if (typeof locked !== "boolean" || typeof snap !== "boolean") return undefined;
   if (zoom !== "fit" && !(isNum(zoom) && zoom > 0)) return undefined;
   if (!optStr(focusedId) || !optStr(maximizedId) || !Array.isArray(panels)) return undefined;
@@ -262,4 +262,22 @@ export function createMemoryPersistence(initial?: PersistedWorkspaceV1): Workspa
       return true;
     },
   };
+}
+
+/**
+ * Boot recovery: the saved workspace made the shell throw. The raw payload is copied once to
+ * `<key>.crash.bak` (best effort, never logged), then the app starts from a fresh workspace that
+ * saves normally.
+ */
+export function createRecoveryPersistence(storage?: Storage): WorkspacePersistence {
+  const base = createLocalStoragePersistence(storage);
+  const s = storage ?? defaultStorage();
+  try {
+    const text = s?.getItem(WORKSPACE_STORAGE_KEY);
+    if (text !== null && text !== undefined) s?.setItem(`${WORKSPACE_STORAGE_KEY}.crash.bak`, text);
+  } catch {
+    // The backup is best effort; the recovery still happens.
+  }
+  log.warn("workspace reset after a failed start");
+  return { load: () => undefined, save: (ws) => base.save(ws) };
 }

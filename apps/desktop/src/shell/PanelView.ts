@@ -369,7 +369,14 @@ export class PanelView {
   }
 
   private phase(state: PanelState): ReturnType<typeof marketPhase> {
-    const hours = state.exchange === undefined ? undefined : sessionStateAt(state.exchange, this.env.wallClock());
+    // A bad persisted or resolved field never breaks the reconcile: the phase degrades to "unknown".
+    let hours: ReturnType<typeof sessionStateAt>;
+    try {
+      hours = state.exchange === undefined ? undefined : sessionStateAt(state.exchange, this.env.wallClock());
+    } catch {
+      log.warn("market phase failed", { code: state.commandCode });
+      return "unknown";
+    }
     return marketPhase(
       {
         ...(state.symbol !== undefined ? { symbol: state.symbol } : {}),

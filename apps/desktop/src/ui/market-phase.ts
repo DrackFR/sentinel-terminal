@@ -106,7 +106,8 @@ const hm = (s: string): number => {
 const inside = (ms: number, r: readonly [string, string] | undefined): boolean => r !== undefined && ms >= hm(r[0]) && ms < hm(r[1]);
 
 export function sessionStateAt(exchange: string, nowMs: number): (MarketHours & { msToChange?: number }) | undefined {
-  const s = MARKET_SESSIONS[exchange];
+  // Own keys only: a persisted or resolved exchange such as "constructor" is not a session.
+  const s = Object.hasOwn(MARKET_SESSIONS, exchange) ? MARKET_SESSIONS[exchange] : undefined;
   if (s === undefined) {
     return undefined;
   }

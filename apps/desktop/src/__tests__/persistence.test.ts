@@ -10,6 +10,8 @@ import {
   WORKSPACE_STORAGE_KEY,
   createLocalStoragePersistence,
   createMemoryPersistence,
+  createRecoveryPersistence,
+  validatePage,
   validateWorkspace,
 } from "../shell/persistence";
 import { Shell } from "../shell/Shell";
@@ -267,5 +269,48 @@ describe("persistence v1", () => {
     );
     expect(rec.map((r) => r.fields)).toEqual([{ count: 2 }]);
     ws.destroy();
+  });
+  it("prototype keys are not presets: preset \"constructor\" or \"__proto__\" rejects the page", () => {
+    const a = sample();
+    const page = a.tabs[0]!.pages[0]!;
+    for (const preset of ["constructor", "__proto__", "toString", "hasOwnProperty"]) {
+      expect(validatePage({ ...page, preset })).toBeUndefined();
+    }
+    expect(validatePage({ ...page })?.preset).toBe(page.preset);
+  });
+
+  it("a persisted exchange \"constructor\" boots the Shell, tiles and logs no error", () => {
+    const a = sample();
+    const page = a.tabs[0]!.pages[0]!;
+    page.panels[0]!.exchange = "constructor";
+    page.panels[1]!.exchange = "__proto__";
+    a.tabs[0]!.activePageIndex = 0;
+    clearLogs();
+    document.body.replaceChildren();
+    const root = document.createElement("div");
+    document.body.append(root);
+    const s = new Shell(root, {
+      registry: buildRegistry({}, {}),
+      persistence: createMemoryPersistence(JSON.parse(JSON.stringify(a))),
+      clock: false,
+      autosave: false,
+    });
+    expect(s.layout.panels.map((p) => p.exchange)).toEqual(["constructor", "__proto__"]);
+    expect(() => s.layout.tile(s.layout.preset.id)).not.toThrow();
+    expect(recentLogs().filter((r) => r.level === "error")).toEqual([]);
+    s.destroy();
+  });
+  it("boot recovery backs up the raw payload once, loads nothing and saves normally", () => {
+    const st = new MapStorage();
+    st.m.set(WORKSPACE_STORAGE_KEY, '{"broken":true}');
+    clearLogs();
+    const rec = createRecoveryPersistence(st);
+    expect(st.m.get(`${WORKSPACE_STORAGE_KEY}.crash.bak`)).toBe('{"broken":true}');
+    expect(rec.load()).toBeUndefined();
+    const a = sample();
+    expect(rec.save(a)).toBe(true);
+    expect(JSON.parse(st.m.get(WORKSPACE_STORAGE_KEY)!)).toEqual(a);
+    expect(recentLogs().map((r) => r.message)).toEqual(["workspace reset after a failed start"]);
+    expect(JSON.stringify(recentLogs())).not.toContain("broken");
   });
 });

@@ -6,6 +6,7 @@ import "./ui";
 import { bootstrapRegistry } from "./registry/bootstrap";
 import { Shell } from "./shell/Shell";
 import { parseDemoOptions } from "./shell/demo/demo-workspace";
+import { createRecoveryPersistence } from "./shell/persistence";
 import { registerFonts } from "./styles/fonts";
 
 function start(): void {
@@ -13,7 +14,15 @@ function start(): void {
   host.id = "sentinel-root";
   document.body.append(host);
   const demo = parseDemoOptions(window.location.search);
-  new Shell(host, { registry: bootstrapRegistry(), ...(demo !== undefined ? { demo } : {}) });
+  const registry = bootstrapRegistry();
+  try {
+    new Shell(host, { registry, ...(demo !== undefined ? { demo } : {}) });
+  } catch (e) {
+    // A saved workspace that breaks the shell must not lock the app out: back it up, start fresh.
+    if (demo !== undefined) throw e;
+    host.replaceChildren();
+    new Shell(host, { registry, persistence: createRecoveryPersistence() });
+  }
   // First paint: the chrome (titlebar, toolbar, status bar) is in the DOM and fonts are ready.
   requestAnimationFrame(() => performance.mark("sentinel:first-paint"));
 }

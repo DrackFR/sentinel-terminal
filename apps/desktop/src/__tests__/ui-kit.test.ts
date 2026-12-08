@@ -316,6 +316,14 @@ describe("market phase (A1 P-27)", () => {
     expect(at("FX", "2026-12-07T15:45:01Z")).toBeUndefined();
   });
 
+  it("sessionStateAt ignores prototype keys (constructor, __proto__, toString)", () => {
+    for (const ex of ["constructor", "__proto__", "toString", "hasOwnProperty", "valueOf"]) {
+      expect(() => at(ex, "2026-12-07T15:45:01Z")).not.toThrow();
+      expect(at(ex, "2026-12-07T15:45:01Z")).toBeUndefined();
+      expect(marketPhase({ symbol: "AAPL", exchange: ex }, at(ex, "2026-12-07T15:45:01Z"))).toBe("unknown");
+    }
+  });
+
   it("every session row cites a source without a URL; time-to-change text", () => {
     for (const s of Object.values(MARKET_SESSIONS)) {
       expect(s.source.trim()).not.toBe("");
