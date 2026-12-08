@@ -57,6 +57,9 @@ describe("command bar interaction", () => {
     expect(items.length).toBeGreaterThan(0);
     expect(items[0]?.getAttribute("data-code")).toBe("DES");
     expect(items[0]?.getAttribute("aria-selected")).toBe("true");
+    // SPEC-0020 A1 ranking: "des" now lists DES alone, so the arrows are exercised on "g".
+    type("g");
+    expect(h.root.querySelectorAll(".command-bar__item").length).toBeGreaterThan(1);
     h.key({ key: "ArrowDown" });
     expect(h.shell.commandBar.selectedIndex).toBe(1);
     h.key({ key: "ArrowUp" });
@@ -141,9 +144,10 @@ describe("command bar interaction", () => {
     expect(h.shell.layout.panels[1]?.modifier).toBe("why did NVDA gap");
   });
 
-  it("pinned pills launch commands and F1 opens contextual HELP", () => {
+  it("New-tab function cards launch commands and F1 opens contextual HELP", () => {
     h = makeShell();
-    h.root.querySelector<HTMLButtonElement>('.pill[data-line="MOST"]')?.click();
+    // SPEC-0020 §4.11: the pinned pills became the New-tab page's suggested-function cards.
+    h.root.querySelector<HTMLButtonElement>('.fcard[data-code="MOST"]')?.click();
     expect(h.shell.layout.panels[0]?.commandCode).toBe("MOST");
     h.key({ key: "F1" });
     expect(h.shell.isHelpOpen).toBe(true);
