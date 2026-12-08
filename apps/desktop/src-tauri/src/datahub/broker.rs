@@ -1,0 +1,987 @@
+//! In-process DataHub broker (SPEC-0006 §4.1, §4.2).
+//!
+//! - Producers publish through `sentinel_core::DataHubPublisher` (the broker itself, or a
+//!   cheap [`BrokerPublisher`] handle) or the object-safe `sentinel_core::DataHubSink`
+//!   (`BrokerPublisher` again). Every envelope is validated by
+//!   `MarketTickEnvelope::validate()` and by a stateful sequence check keyed by
+//!   `(topic, source_provider)`.
+//! - In-process consumers use `sentinel_core::DataHubSubscriber` (envelope queues).
+//! - The WebView subscribes with [`DataHubBroker::subscribe_topic`] and receives `SNF1`
+//!   frames through a [`FrameSink`]: one bounded coalescing ring per active topic, flushed
+//!   by [`DataHubBroker::flush_tick`] on the global 16 ms / 8 ms cadence
+//!   ([`DataHubBroker::run`]).
+//!
+//! The hub state sits behind one `std::sync::Mutex`; critical sections are short, never
+//! span an `.await`, and Arrow encoding plus channel sends happen after the lock is
+//! released. A poisoned lock is mapped to an error, never a panic.
+
+use std::collections::{HashMap, VecDeque};
+use std::future::Future;
+use std::str::FromStr;
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::time::Duration;
+
+use sentinel_core::{
+    AnalyticalBatch, CoreError, DataHubPublisher, DataHubSink, DataHubSubscriber, DataHubTopic,
+    FreshnessBadge, MarketTickEnvelope, MarketTickPayload, ProviderId, SubscriptionId, TopicPolicy,
+};
+use tokio::sync::Notify;
+use tokio::time::MissedTickBehavior;
+
+use super::clock::{rfc3339_utc, to_ns, SystemClock, WallClock};
+use super::frame::{encode_frame, FrameHeaderDto, FrameKindDto, FreshnessCodeDto};
+use super::ring_buffer::{CoalescingRing, Drained};
+use super::watchdog::{effective_badge, span, FreshnessView};
+use crate::arrow_ipc::encode_stream;
+use crate::ipc_error::IpcError;
+
+/// Longest topic string accepted from the WebView (checked before parsing).
+pub const MAX_TOPIC_LEN: usize = 256;
+/// Most topics tracked at once (topics without subscribers are evicted first).
+pub const MAX_TOPICS: usize = 4096;
+/// Default flush cadence in milliseconds (one frame per display refresh at 16 ms).
+pub const CADENCE_60HZ_MS: u16 = 16;
+/// Fast flush cadence in milliseconds (8 ms).
+pub const CADENCE_120HZ_MS: u16 = 8;
+/// `sourceProvider` of a frame for a topic that never accepted an envelope.
+pub const NO_PROVIDER: &str = "datahub";
+
+/// Receiver of encoded `SNF1` frames (a Tauri `Channel` in the app, a collector in tests).
+pub trait FrameSink: Send + Sync {
+    /// Delivers one frame; `false` when the receiver is gone (the WebView reloaded or
+    /// closed), which auto-unsubscribes the sink.
+    fn send_frame(&self, frame: Vec<u8>) -> bool;
+}
+
+/// Monotonic broker counters (structured `tracing` reports the same events).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct BrokerStats {
+    pub published: u64,
+    pub rejected_invalid: u64,
+    pub dropped_out_of_order: u64,
+    pub dropped_overflow: u64,
+    pub frames_sent: u64,
+    pub freshness_frames: u64,
+    pub channel_failures: u64,
+    pub encode_failures: u64,
+}
+
+#[derive(Debug, Default)]
+struct Counters {
+    published: AtomicU64,
+    rejected_invalid: AtomicU64,
+    dropped_out_of_order: AtomicU64,
+    dropped_overflow: AtomicU64,
+    frames_sent: AtomicU64,
+    freshness_frames: AtomicU64,
+    channel_failures: AtomicU64,
+    encode_failures: AtomicU64,
+}
+
+fn bump(counter: &AtomicU64, by: u64) -> u64 {
+    counter.fetch_add(by, Ordering::Relaxed).saturating_add(by)
+}
+
+/// What one [`DataHubBroker::flush_tick`] emitted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct FlushReport {
+    /// Topics whose ring was drained.
+    pub topics_flushed: usize,
+    /// Data frames encoded (one per payload kind per flushed topic).
+    pub data_frames: usize,
+    /// Freshness-only frames encoded.
+    pub freshness_frames: usize,
+}
+
+/// Flush period of a topic in cadence ticks: `max(cadence, coalesce_window_ms rounded up
+/// to a multiple of the cadence)`; `0` means every tick.
+#[must_use]
+pub fn effective_window_ticks(cadence_ms: u16, coalesce_window_ms: u16) -> u32 {
+    let cadence = u32::from(cadence_ms.max(1));
+    u32::from(coalesce_window_ms).div_ceil(cadence).max(1)
+}
+
+const fn is_book_topic(topic: &DataHubTopic) -> bool {
+    matches!(
+        topic,
+        DataHubTopic::MarketBook(_) | DataHubTopic::PredictionBook(_) | DataHubTopic::PerpBook(_)
+    )
+}
+
+/// Venue event time of a data payload (`Status` carries none).
+fn data_timestamp_ns(payload: &MarketTickPayload) -> Option<i64> {
+    match payload {
+        MarketTickPayload::Quote(q) => Some(q.timestamp_ns),
+        MarketTickPayload::BookDelta(d) => Some(d.timestamp_ns),
+        MarketTickPayload::BookSnapshot(s) => Some(s.timestamp_ns),
+        MarketTickPayload::Trade(t) => Some(t.timestamp_ns),
+        MarketTickPayload::PerpStats(p) => Some(p.timestamp_ns),
+        _ => None,
+    }
+}
+
+/// Bounded envelope queue of one in-process (`DataHubSubscriber`) subscription.
+#[derive(Debug)]
+struct CoreSub {
+    capacity: usize,
+    drop_oldest: bool,
+    queue: Mutex<VecDeque<MarketTickEnvelope>>,
+    notify: Notify,
+    closed: AtomicBool,
+}
+
+impl CoreSub {
+    fn new(policy: &TopicPolicy) -> Self {
+        Self {
+            capacity: policy.ring_capacity.max(1),
+            drop_oldest: policy.drop_oldest,
+            queue: Mutex::new(VecDeque::new()),
+            notify: Notify::new(),
+            closed: AtomicBool::new(false),
+        }
+    }
+
+    /// Enqueues; returns how many envelopes were dropped.
+    fn push(&self, envelope: MarketTickEnvelope) -> u64 {
+        let Ok(mut queue) = self.queue.lock() else {
+            return 1;
+        };
+        let mut dropped = 0;
+        if queue.len() >= self.capacity {
+            if !self.drop_oldest {
+                return 1;
+            }
+            let _ = queue.pop_front();
+            dropped = 1;
+        }
+        queue.push_back(envelope);
+        drop(queue);
+        self.notify.notify_one();
+        dropped
+    }
+
+    fn pop(&self) -> Result<Option<MarketTickEnvelope>, CoreError> {
+        self.queue
+            .lock()
+            .map(|mut q| q.pop_front())
+            .map_err(|_| CoreError::Provider("datahub subscription queue poisoned".into()))
+    }
+
+    fn close(&self) {
+        self.closed.store(true, Ordering::Release);
+        self.notify.notify_one();
+    }
+}
+
+type Sinks = Vec<(u32, Arc<dyn FrameSink>)>;
+
+struct TopicState {
+    topic_str: String,
+    policy: TopicPolicy,
+    is_book: bool,
+    ring: Option<CoalescingRing>,
+    seq_by_provider: HashMap<ProviderId, u64>,
+    last_seq: u64,
+    last_provider: Option<ProviderId>,
+    last_badge: Option<FreshnessBadge>,
+    last_receipt_ns: Option<i64>,
+    data_delay: Option<Duration>,
+    newest_data_ts_ns: Option<i64>,
+    resync_required: bool,
+    dropped_since_frame: u32,
+    last_emitted: Option<FreshnessBadge>,
+    frame_subs: Sinks,
+    core_subs: Vec<(u64, Arc<CoreSub>)>,
+}
+
+impl TopicState {
+    fn new(topic: &DataHubTopic, policy: TopicPolicy) -> Self {
+        Self {
+            topic_str: topic.to_string(),
+            policy,
+            is_book: is_book_topic(topic),
+            ring: None,
+            seq_by_provider: HashMap::new(),
+            last_seq: 0,
+            last_provider: None,
+            last_badge: None,
+            last_receipt_ns: None,
+            data_delay: None,
+            newest_data_ts_ns: None,
+            resync_required: false,
+            dropped_since_frame: 0,
+            last_emitted: None,
+            frame_subs: Vec::new(),
+            core_subs: Vec::new(),
+        }
+    }
+
+    fn has_subscribers(&self) -> bool {
+        !self.frame_subs.is_empty() || !self.core_subs.is_empty()
+    }
+
+    fn view(&self) -> FreshnessView {
+        FreshnessView {
+            last_badge: self.last_badge,
+            last_receipt_ns: self.last_receipt_ns,
+            data_delay: self.data_delay,
+            resync_required: self.resync_required,
+        }
+    }
+
+    fn badge(&self, now_ns: i64) -> FreshnessBadge {
+        effective_badge(&self.policy.freshness, &self.view(), now_ns)
+    }
+
+    /// Header shared by every frame of one emission; takes the pending drop count.
+    fn header_base(&mut self, badge: FreshnessBadge) -> FrameHeaderDto {
+        FrameHeaderDto {
+            topic: self.topic_str.clone(),
+            kind: FrameKindDto::Freshness,
+            seq: self.last_seq.to_string(),
+            code: FreshnessCodeDto::from(badge),
+            source_provider: self
+                .last_provider
+                .as_ref()
+                .map_or_else(|| NO_PROVIDER.to_owned(), |p| p.as_str().to_owned()),
+            updated_at_utc: rfc3339_utc(self.newest_data_ts_ns.unwrap_or(0)),
+            rows: 0,
+            dropped: std::mem::take(&mut self.dropped_since_frame),
+            resync_required: self.resync_required,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Hub {
+    topics: HashMap<DataHubTopic, TopicState>,
+    handles: HashMap<u32, DataHubTopic>,
+    core_handles: HashMap<u64, (DataHubTopic, Arc<CoreSub>)>,
+}
+
+impl Hub {
+    /// Topic state for `topic`, created on first use. When the table is full, a topic with
+    /// no subscriber is evicted first; [`CoreError::Provider`] if none can be.
+    fn topic_mut(
+        &mut self,
+        topic: &DataHubTopic,
+        policy_fn: fn(&DataHubTopic) -> TopicPolicy,
+    ) -> Result<&mut TopicState, CoreError> {
+        if !self.topics.contains_key(topic) {
+            if self.topics.len() >= MAX_TOPICS {
+                let victim = self
+                    .topics
+                    .iter()
+                    .filter(|(_, st)| !st.has_subscribers())
+                    .min_by_key(|(_, st)| st.last_receipt_ns.unwrap_or(i64::MIN))
+                    .map(|(t, _)| t.clone());
+                let Some(victim) = victim else {
+                    return Err(CoreError::Provider("datahub topic table is full".into()));
+                };
+                self.topics.remove(&victim);
+            }
+            self.topics
+                .insert(topic.clone(), TopicState::new(topic, policy_fn(topic)));
+        }
+        self.topics
+            .get_mut(topic)
+            .ok_or_else(|| CoreError::Provider("datahub topic table is inconsistent".into()))
+    }
+}
+
+struct Inner {
+    clock: Arc<dyn WallClock>,
+    policy_fn: fn(&DataHubTopic) -> TopicPolicy,
+    hub: Mutex<Hub>,
+    next_handle: AtomicU32,
+    next_core: AtomicU64,
+    ticks: AtomicU64,
+    cadence_ms: AtomicU16,
+    wake: Notify,
+    closed: AtomicBool,
+    counters: Counters,
+}
+
+/// The single in-process DataHub (Rules S4, D2). Cheap to clone (shared state).
+#[derive(Clone)]
+pub struct DataHubBroker {
+    inner: Arc<Inner>,
+}
+
+impl std::fmt::Debug for DataHubBroker {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DataHubBroker")
+            .field("cadence_ms", &self.cadence_ms())
+            .field("closed", &self.is_closed())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Default for DataHubBroker {
+    fn default() -> Self {
+        Self::new(Arc::new(SystemClock))
+    }
+}
+
+/// Zero-row Arrow stream with `stream_status_arrow_schema()` (freshness-only frames).
+fn freshness_body() -> &'static [u8] {
+    static BODY: OnceLock<Vec<u8>> = OnceLock::new();
+    BODY.get_or_init(|| {
+        AnalyticalBatch::from_stream_status(&[])
+            .ok()
+            .and_then(|b| encode_stream(b.record_batch()).ok())
+            .unwrap_or_default()
+    })
+}
+
+impl DataHubBroker {
+    /// A broker on `clock` with the default `TopicPolicy::for_topic` table.
+    #[must_use]
+    pub fn new(clock: Arc<dyn WallClock>) -> Self {
+        Self::with_policy_fn(clock, TopicPolicy::for_topic)
+    }
+
+    /// A broker with a custom policy table (benches and tests only; the WebView can never
+    /// override a policy).
+    #[must_use]
+    pub fn with_policy_fn(
+        clock: Arc<dyn WallClock>,
+        policy_fn: fn(&DataHubTopic) -> TopicPolicy,
+    ) -> Self {
+        Self {
+            inner: Arc::new(Inner {
+                clock,
+                policy_fn,
+                hub: Mutex::new(Hub::default()),
+                next_handle: AtomicU32::new(1),
+                next_core: AtomicU64::new(1),
+                ticks: AtomicU64::new(0),
+                cadence_ms: AtomicU16::new(CADENCE_60HZ_MS),
+                wake: Notify::new(),
+                closed: AtomicBool::new(false),
+                counters: Counters::default(),
+            }),
+        }
+    }
+
+    /// A cheap, clonable producer handle (`DataHubPublisher` + `DataHubSink`).
+    #[must_use]
+    pub fn publisher(&self) -> BrokerPublisher {
+        BrokerPublisher {
+            broker: self.clone(),
+        }
+    }
+
+    fn lock(&self) -> Result<MutexGuard<'_, Hub>, CoreError> {
+        self.inner
+            .hub
+            .lock()
+            .map_err(|_| CoreError::Provider("datahub lock poisoned".into()))
+    }
+
+    fn now_ns(&self) -> i64 {
+        to_ns(self.inner.clock.now())
+    }
+
+    /// Current flush cadence in milliseconds (8 or 16).
+    #[must_use]
+    pub fn cadence_ms(&self) -> u16 {
+        self.inner.cadence_ms.load(Ordering::Acquire)
+    }
+
+    /// Sets the global flush cadence; only 8 and 16 ms are accepted.
+    ///
+    /// # Errors
+    ///
+    /// [`IpcError::InvalidCoalesceInterval`] for any other value.
+    pub fn set_cadence_ms(&self, interval_ms: u16) -> Result<(), IpcError> {
+        if interval_ms != CADENCE_60HZ_MS && interval_ms != CADENCE_120HZ_MS {
+            return Err(IpcError::InvalidCoalesceInterval { interval_ms });
+        }
+        self.inner.cadence_ms.store(interval_ms, Ordering::Release);
+        self.inner.wake.notify_one();
+        Ok(())
+    }
+
+    /// `true` once [`DataHubBroker::close`] ran.
+    #[must_use]
+    pub fn is_closed(&self) -> bool {
+        self.inner.closed.load(Ordering::Acquire)
+    }
+
+    /// Closes the hub: publishing fails, every in-process subscription ends and
+    /// [`DataHubBroker::run`] returns.
+    pub fn close(&self) {
+        self.inner.closed.store(true, Ordering::Release);
+        if let Ok(mut hub) = self.lock() {
+            for (_, (_, sub)) in hub.core_handles.drain() {
+                sub.close();
+            }
+        }
+        self.inner.wake.notify_one();
+    }
+
+    /// Snapshot of the broker counters.
+    #[must_use]
+    pub fn stats(&self) -> BrokerStats {
+        let c = &self.inner.counters;
+        let load = |a: &AtomicU64| a.load(Ordering::Relaxed);
+        BrokerStats {
+            published: load(&c.published),
+            rejected_invalid: load(&c.rejected_invalid),
+            dropped_out_of_order: load(&c.dropped_out_of_order),
+            dropped_overflow: load(&c.dropped_overflow),
+            frames_sent: load(&c.frames_sent),
+            freshness_frames: load(&c.freshness_frames),
+            channel_failures: load(&c.channel_failures),
+            encode_failures: load(&c.encode_failures),
+        }
+    }
+
+    /// Accounted bytes held by every ring right now.
+    #[must_use]
+    pub fn ring_bytes(&self) -> usize {
+        self.lock().map_or(0, |hub| {
+            hub.topics
+                .values()
+                .filter_map(|st| st.ring.as_ref().map(CoalescingRing::bytes))
+                .sum()
+        })
+    }
+
+    /// Current effective badge of `topic` (watchdog view), if the topic is tracked.
+    #[must_use]
+    pub fn topic_badge(&self, topic: &DataHubTopic) -> Option<FreshnessBadge> {
+        let now = self.now_ns();
+        self.lock()
+            .ok()
+            .and_then(|hub| hub.topics.get(topic).map(|st| st.badge(now)))
+    }
+
+    /// Number of WebView (frame) subscribers of `topic`.
+    #[must_use]
+    pub fn frame_subscriber_count(&self, topic: &DataHubTopic) -> usize {
+        self.lock().map_or(0, |hub| {
+            hub.topics.get(topic).map_or(0, |st| st.frame_subs.len())
+        })
+    }
+
+    /// Validates and accepts one envelope (shared by every producer entry point).
+    ///
+    /// # Errors
+    ///
+    /// The `validate()` error, [`CoreError::InvalidTopic`] for a non-increasing sequence
+    /// of the same `(topic, source_provider)`, or [`CoreError::Provider`] when the hub is
+    /// closed, cannot track the topic, or the topic's ring discarded this envelope (a book
+    /// overflow that forces a resync, a delta while the book awaits a snapshot, a trade
+    /// dropped as newest under `drop_oldest = false`, or an unknown payload kind). In the
+    /// last case the envelope still counts as received (sequence, freshness and core
+    /// subscribers are updated, `dropped_overflow` is counted and `resyncRequired` is set);
+    /// the error tells the producer that frame subscribers never got it, so a book producer
+    /// knows to send a fresh `BookSnapshot`.
+    pub fn accept(&self, envelope: MarketTickEnvelope) -> Result<(), CoreError> {
+        if self.is_closed() {
+            return Err(CoreError::Provider("datahub is closed".into()));
+        }
+        if let Err(e) = envelope.validate() {
+            bump(&self.inner.counters.rejected_invalid, 1);
+            return Err(e);
+        }
+        let now_ns = self.now_ns();
+        let mut hub = self.lock()?;
+        let st = hub.topic_mut(&envelope.topic, self.inner.policy_fn)?;
+        match st.seq_by_provider.get_mut(&envelope.source_provider) {
+            Some(last) if envelope.sequence <= *last => {
+                let total = bump(&self.inner.counters.dropped_out_of_order, 1);
+                tracing::debug!(
+                    target: "sentinel::datahub",
+                    topic = %st.topic_str,
+                    total,
+                    "dropped_out_of_order"
+                );
+                return Err(CoreError::InvalidTopic(st.topic_str.clone()));
+            }
+            Some(last) => *last = envelope.sequence,
+            None => {
+                st.seq_by_provider
+                    .insert(envelope.source_provider.clone(), envelope.sequence);
+            }
+        }
+        bump(&self.inner.counters.published, 1);
+        st.last_seq = envelope.sequence;
+        if st.last_provider.as_ref() != Some(&envelope.source_provider) {
+            st.last_provider = Some(envelope.source_provider.clone());
+        }
+        st.last_badge = Some(envelope.freshness);
+        st.last_receipt_ns = Some(now_ns);
+        if let Some(event_ns) = data_timestamp_ns(&envelope.payload) {
+            st.data_delay = Some(span(event_ns, envelope.received_at_ns));
+            st.newest_data_ts_ns = Some(st.newest_data_ts_ns.map_or(event_ns, |n| n.max(event_ns)));
+        }
+        let mut queue_drops = 0;
+        for (_, sub) in &st.core_subs {
+            queue_drops += sub.push(envelope.clone());
+        }
+        let mut rejected = false;
+        if let Some(ring) = st.ring.as_mut() {
+            let outcome = ring.push(envelope.payload);
+            rejected = outcome.rejected;
+            if outcome.resync {
+                st.resync_required = true;
+            }
+            if outcome.dropped > 0 {
+                st.dropped_since_frame = st.dropped_since_frame.saturating_add(outcome.dropped);
+                let total = bump(
+                    &self.inner.counters.dropped_overflow,
+                    u64::from(outcome.dropped),
+                );
+                tracing::warn!(
+                    target: "sentinel::datahub",
+                    topic = %st.topic_str,
+                    dropped = outcome.dropped,
+                    resync = outcome.resync,
+                    rejected = outcome.rejected,
+                    total,
+                    "ring_overflow"
+                );
+            }
+        }
+        if queue_drops > 0 {
+            let total = bump(&self.inner.counters.dropped_overflow, queue_drops);
+            tracing::warn!(target: "sentinel::datahub", dropped = queue_drops, total, "subscriber_queue_overflow");
+        }
+        if rejected {
+            let reason = if st
+                .ring
+                .as_ref()
+                .is_some_and(CoalescingRing::awaiting_snapshot)
+            {
+                "resync required, send a book snapshot"
+            } else {
+                "ring full"
+            };
+            return Err(CoreError::Provider(format!(
+                "datahub ring dropped the envelope on {}: {reason}",
+                st.topic_str
+            )));
+        }
+        Ok(())
+    }
+
+    fn next_handle(&self, hub: &Hub) -> u32 {
+        loop {
+            let id = self.inner.next_handle.fetch_add(1, Ordering::Relaxed);
+            if id != 0 && !hub.handles.contains_key(&id) {
+                return id;
+            }
+        }
+    }
+
+    /// Subscribes the WebView `sink` to a canonical topic string. The sink immediately
+    /// receives one freshness-only frame with the topic's current state.
+    ///
+    /// # Errors
+    ///
+    /// [`IpcError::InvalidTopic`] for a topic over [`MAX_TOPIC_LEN`] bytes or not in one of
+    /// the 11 canonical forms (raw vendor symbols included); [`IpcError::NotReady`] when
+    /// the hub is closed; [`IpcError::Internal`] when the topic cannot be tracked or the
+    /// sink is already gone.
+    pub fn subscribe_topic(&self, topic: &str, sink: Arc<dyn FrameSink>) -> Result<u32, IpcError> {
+        if topic.len() > MAX_TOPIC_LEN {
+            let mut cut = 64;
+            while !topic.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            return Err(IpcError::InvalidTopic {
+                topic: topic.get(..cut).unwrap_or_default().to_owned(),
+            });
+        }
+        let parsed = DataHubTopic::from_str(topic).map_err(|_| IpcError::InvalidTopic {
+            topic: topic.to_owned(),
+        })?;
+        if self.is_closed() {
+            return Err(IpcError::not_ready("datahub"));
+        }
+        let now_ns = self.now_ns();
+        let (id, frame) = {
+            let mut hub = self
+                .lock()
+                .map_err(|_| IpcError::internal("datahub_lock"))?;
+            let id = self.next_handle(&hub);
+            let st = hub
+                .topic_mut(&parsed, self.inner.policy_fn)
+                .map_err(|_| IpcError::internal("datahub_topic_table_full"))?;
+            if st.ring.is_none() {
+                st.ring = Some(CoalescingRing::new(&st.policy, st.is_book));
+            }
+            st.frame_subs.push((id, Arc::clone(&sink)));
+            let badge = st.badge(now_ns);
+            if st.last_emitted.is_none() {
+                st.last_emitted = Some(badge);
+            }
+            let mut header = st.header_base(badge);
+            header.kind = FrameKindDto::Freshness;
+            hub.handles.insert(id, parsed);
+            (id, encode_frame(&header, freshness_body()))
+        };
+        match frame {
+            Ok(frame) => {
+                bump(&self.inner.counters.freshness_frames, 1);
+                if sink.send_frame(frame) {
+                    bump(&self.inner.counters.frames_sent, 1);
+                    Ok(id)
+                } else {
+                    self.drop_dead(id);
+                    Err(IpcError::internal("channel_closed"))
+                }
+            }
+            Err(_) => {
+                bump(&self.inner.counters.encode_failures, 1);
+                let _ = self.unsubscribe_topic(id);
+                Err(IpcError::internal("frame_encode"))
+            }
+        }
+    }
+
+    /// Cancels a WebView subscription. The topic's ring is released with its last
+    /// subscriber.
+    ///
+    /// # Errors
+    ///
+    /// [`IpcError::UnknownSubscription`] when no live subscription has this handle.
+    pub fn unsubscribe_topic(&self, handle_id: u32) -> Result<(), IpcError> {
+        let mut hub = self
+            .lock()
+            .map_err(|_| IpcError::internal("datahub_lock"))?;
+        let topic = hub
+            .handles
+            .remove(&handle_id)
+            .ok_or(IpcError::UnknownSubscription { handle_id })?;
+        if let Some(st) = hub.topics.get_mut(&topic) {
+            st.frame_subs.retain(|(h, _)| *h != handle_id);
+            if st.frame_subs.is_empty() {
+                st.ring = None;
+                st.last_emitted = None;
+            }
+        }
+        Ok(())
+    }
+
+    /// Auto-unsubscribe after a failed `Channel::send` (the WebView reloaded or closed).
+    fn drop_dead(&self, handle_id: u32) {
+        if self.unsubscribe_topic(handle_id).is_ok() {
+            let total = bump(&self.inner.counters.channel_failures, 1);
+            tracing::info!(target: "sentinel::datahub", handle_id, total, "channel_closed_auto_unsubscribe");
+        }
+    }
+
+    /// One cadence tick: drains every due ring into `SNF1` frames (one per payload kind,
+    /// in the order `book_snapshot`, `book_delta`, `trade`, `quote`, `perp_stats`,
+    /// `status`), runs the freshness watchdog, and fans the frames out.
+    pub fn flush_tick(&self) -> FlushReport {
+        let now_ns = self.now_ns();
+        let cadence = self.cadence_ms();
+        // Windows are aligned on the global tick counter, so every topic with the same
+        // window flushes on the same tick (16 ms boundaries at the 8 ms cadence).
+        let tick = self
+            .inner
+            .ticks
+            .fetch_add(1, Ordering::Relaxed)
+            .wrapping_add(1);
+        let mut work: Vec<(FrameHeaderDto, Option<Drained>, Sinks)> = Vec::new();
+        {
+            let Ok(mut hub) = self.lock() else {
+                tracing::error!(target: "sentinel::datahub", "flush skipped: datahub lock poisoned");
+                return FlushReport::default();
+            };
+            for st in hub.topics.values_mut() {
+                if st.frame_subs.is_empty() {
+                    continue;
+                }
+                let window = effective_window_ticks(cadence, st.policy.coalesce_window_ms);
+                let due = tick.is_multiple_of(u64::from(window));
+                let drained = match st.ring.as_mut() {
+                    Some(ring) if due && !ring.is_empty() => Some(ring.drain()),
+                    _ => None,
+                };
+                if drained.as_ref().is_some_and(|d| d.book_snapshot.is_some()) {
+                    st.resync_required = false;
+                }
+                let badge = st.badge(now_ns);
+                let pending = st.ring.as_ref().is_some_and(|r| !r.is_empty());
+                if drained.is_some() || (!pending && st.last_emitted != Some(badge)) {
+                    st.last_emitted = Some(badge);
+                    let header = st.header_base(badge);
+                    work.push((header, drained, st.frame_subs.clone()));
+                }
+            }
+        }
+        let mut report = FlushReport::default();
+        let mut dead: Vec<u32> = Vec::new();
+        for (header, drained, sinks) in work {
+            let frames = match drained {
+                Some(d) => {
+                    report.topics_flushed += 1;
+                    let frames = self.encode_drained(&header, d);
+                    report.data_frames += frames.len();
+                    frames
+                }
+                None => match encode_frame(&header, freshness_body()) {
+                    Ok(frame) => {
+                        report.freshness_frames += 1;
+                        bump(&self.inner.counters.freshness_frames, 1);
+                        vec![frame]
+                    }
+                    Err(_) => {
+                        bump(&self.inner.counters.encode_failures, 1);
+                        Vec::new()
+                    }
+                },
+            };
+            for frame in frames {
+                for (id, sink) in &sinks {
+                    if dead.contains(id) {
+                        continue;
+                    }
+                    if sink.send_frame(frame.clone()) {
+                        bump(&self.inner.counters.frames_sent, 1);
+                    } else {
+                        dead.push(*id);
+                    }
+                }
+            }
+        }
+        for id in dead {
+            self.drop_dead(id);
+        }
+        report
+    }
+
+    /// Encodes one drained ring with the SPEC-0011 builders, one frame per payload kind.
+    fn encode_drained(&self, base: &FrameHeaderDto, d: Drained) -> Vec<Vec<u8>> {
+        let mut out = Vec::with_capacity(6);
+        let mut dropped = base.dropped;
+        let mut emit = |kind: FrameKindDto, batch: Result<AnalyticalBatch, CoreError>| {
+            let encoded = batch
+                .map_err(|e| e.to_string())
+                .and_then(|b| {
+                    let rows = u32::try_from(b.num_rows()).unwrap_or(u32::MAX);
+                    encode_stream(b.record_batch())
+                        .map(|bytes| (rows, bytes))
+                        .map_err(|e| e.to_string())
+                })
+                .and_then(|(rows, bytes)| {
+                    let header = FrameHeaderDto {
+                        kind,
+                        rows,
+                        dropped: std::mem::take(&mut dropped),
+                        ..base.clone()
+                    };
+                    encode_frame(&header, &bytes).map_err(|e| e.to_string())
+                });
+            match encoded {
+                Ok(frame) => out.push(frame),
+                Err(reason) => {
+                    let total = bump(&self.inner.counters.encode_failures, 1);
+                    tracing::error!(target: "sentinel::datahub", topic = %base.topic, ?kind, %reason, total, "frame_encode_failed");
+                }
+            }
+        };
+        if let Some(s) = &d.book_snapshot {
+            emit(
+                FrameKindDto::BookSnapshot,
+                AnalyticalBatch::from_book_snapshot(s),
+            );
+        }
+        if !d.book_deltas.is_empty() {
+            emit(
+                FrameKindDto::BookDelta,
+                AnalyticalBatch::from_book_deltas(&d.book_deltas),
+            );
+        }
+        if !d.trades.is_empty() {
+            emit(FrameKindDto::Trade, AnalyticalBatch::from_trades(&d.trades));
+        }
+        if let Some(q) = &d.quote {
+            emit(
+                FrameKindDto::Quote,
+                AnalyticalBatch::from_quotes(std::slice::from_ref(q)),
+            );
+        }
+        if let Some(p) = &d.perp_stats {
+            emit(
+                FrameKindDto::PerpStats,
+                AnalyticalBatch::from_perp_stats(std::slice::from_ref(p)),
+            );
+        }
+        if let Some(s) = &d.status {
+            emit(
+                FrameKindDto::Status,
+                AnalyticalBatch::from_stream_status(std::slice::from_ref(s)),
+            );
+        }
+        out
+    }
+
+    /// Flush loop on the global cadence; returns once the broker is closed. The cadence
+    /// change of [`DataHubBroker::set_cadence_ms`] takes effect on the next tick.
+    pub async fn run(self) {
+        while !self.is_closed() {
+            let period = Duration::from_millis(u64::from(self.cadence_ms()));
+            let mut interval =
+                tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+            interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
+            loop {
+                tokio::select! {
+                    _ = interval.tick() => {
+                        let _ = self.flush_tick();
+                    }
+                    () = self.inner.wake.notified() => break,
+                }
+                if self.is_closed() {
+                    return;
+                }
+            }
+        }
+    }
+
+    fn subscribe_envelopes(
+        &self,
+        topic: &DataHubTopic,
+        policy: &TopicPolicy,
+    ) -> Result<SubscriptionId, CoreError> {
+        policy.validate()?;
+        if self.is_closed() {
+            return Err(CoreError::Provider("datahub is closed".into()));
+        }
+        let id = self.inner.next_core.fetch_add(1, Ordering::Relaxed);
+        let sub = Arc::new(CoreSub::new(policy));
+        let mut hub = self.lock()?;
+        let st = hub.topic_mut(topic, self.inner.policy_fn)?;
+        st.core_subs.push((id, Arc::clone(&sub)));
+        hub.core_handles.insert(id, (topic.clone(), sub));
+        Ok(SubscriptionId(id))
+    }
+
+    fn core_sub(&self, id: SubscriptionId) -> Result<Option<Arc<CoreSub>>, CoreError> {
+        Ok(self
+            .lock()?
+            .core_handles
+            .get(&id.0)
+            .map(|(_, sub)| Arc::clone(sub)))
+    }
+
+    fn unsubscribe_envelopes(&self, id: SubscriptionId) -> Result<(), CoreError> {
+        let mut hub = self.lock()?;
+        if let Some((topic, sub)) = hub.core_handles.remove(&id.0) {
+            sub.close();
+            if let Some(st) = hub.topics.get_mut(&topic) {
+                st.core_subs.retain(|(i, _)| *i != id.0);
+            }
+        }
+        Ok(())
+    }
+}
+
+impl DataHubPublisher for DataHubBroker {
+    fn publish(
+        &self,
+        envelope: MarketTickEnvelope,
+    ) -> impl Future<Output = Result<(), CoreError>> + Send {
+        std::future::ready(self.accept(envelope))
+    }
+}
+
+impl DataHubSubscriber for DataHubBroker {
+    fn subscribe(
+        &self,
+        topic: &DataHubTopic,
+        policy: TopicPolicy,
+    ) -> impl Future<Output = Result<SubscriptionId, CoreError>> + Send {
+        std::future::ready(self.subscribe_envelopes(topic, &policy))
+    }
+
+    fn recv(
+        &self,
+        id: SubscriptionId,
+    ) -> impl Future<Output = Result<Option<MarketTickEnvelope>, CoreError>> + Send {
+        let sub = self.core_sub(id);
+        async move {
+            let Some(sub) = sub? else {
+                return Ok(None);
+            };
+            loop {
+                if let Some(envelope) = sub.pop()? {
+                    return Ok(Some(envelope));
+                }
+                if sub.closed.load(Ordering::Acquire) {
+                    return Ok(None);
+                }
+                sub.notify.notified().await;
+            }
+        }
+    }
+
+    fn unsubscribe(
+        &self,
+        id: SubscriptionId,
+    ) -> impl Future<Output = Result<(), CoreError>> + Send {
+        std::future::ready(self.unsubscribe_envelopes(id))
+    }
+}
+
+/// Clonable producer handle of a [`DataHubBroker`]: implements the generic
+/// `DataHubPublisher` and the object-safe `DataHubSink`, so
+/// `SinkPublisher(Arc::new(broker.publisher()))` drives any `P: DataHubPublisher`
+/// producer (the gap G1 seam).
+#[derive(Clone, Debug)]
+pub struct BrokerPublisher {
+    broker: DataHubBroker,
+}
+
+impl DataHubPublisher for BrokerPublisher {
+    fn publish(
+        &self,
+        envelope: MarketTickEnvelope,
+    ) -> impl Future<Output = Result<(), CoreError>> + Send {
+        std::future::ready(self.broker.accept(envelope))
+    }
+}
+
+impl DataHubSink for BrokerPublisher {
+    /// Never blocks or awaits; validates the envelope; [`CoreError::Provider`] when the
+    /// broker is closed, cannot track the topic, or its ring discarded this envelope
+    /// (see [`DataHubBroker::accept`]).
+    fn try_publish(&self, envelope: MarketTickEnvelope) -> Result<(), CoreError> {
+        self.broker.accept(envelope)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+
+    #[test]
+    fn window_ticks_round_up_to_the_cadence() {
+        assert_eq!(effective_window_ticks(16, 0), 1);
+        assert_eq!(effective_window_ticks(16, 16), 1);
+        assert_eq!(effective_window_ticks(8, 16), 2);
+        assert_eq!(effective_window_ticks(8, 0), 1);
+        assert_eq!(effective_window_ticks(16, 17), 2);
+        assert_eq!(effective_window_ticks(8, 5), 1);
+    }
+
+    #[test]
+    fn cadence_accepts_only_8_and_16() {
+        let broker = DataHubBroker::default();
+        assert_eq!(broker.cadence_ms(), 16);
+        broker.set_cadence_ms(8).unwrap();
+        assert_eq!(broker.cadence_ms(), 8);
+        assert_eq!(
+            broker.set_cadence_ms(10),
+            Err(IpcError::InvalidCoalesceInterval { interval_ms: 10 })
+        );
+    }
+}

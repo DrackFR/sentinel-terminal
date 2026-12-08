@@ -1,41 +1,177 @@
 //! Sentinel desktop shell (Tauri 2).
 //!
-//! `SPEC-0001` scope: a minimal boot shell exposing a single health/version IPC
-//! stub. Typed `tauri-specta` IPC, DataHub subscriptions and Arrow IPC streams
-//! land in later specs. This crate never depends on `sentinel-providers` or on
-//! direct HTTP clients (Rule S1).
+//! SPEC-0006: the single DataHub pub/sub with tick-coalescing rings ([`datahub`]),
+//! `tauri-specta` typed control commands ([`commands`], `src/ipc/bindings.ts`) and the
+//! binary Apache Arrow IPC bridge ([`arrow_ipc`]). This crate never depends on
+//! `sentinel-providers`, on HTTP/WS clients or on DB drivers (Rule S1): producers reach the
+//! DataHub only through `sentinel-core` traits.
 
-use serde::Serialize;
+pub mod arrow_ipc;
+pub mod commands;
+pub mod datahub;
+pub mod ipc_error;
+pub mod state;
 
-/// Boot health snapshot returned to the WebView by [`boot_health`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct BootHealth {
-    /// Desktop shell version (`CARGO_PKG_VERSION`).
-    pub version: &'static str,
-    /// Number of canonical commands registered in the `sentinel-core` catalog.
-    pub commands_total: usize,
-    /// Backend layers linked into this shell, in dependency order.
-    pub layers: [&'static str; 3],
+use std::path::Path;
+
+use specta_typescript::Typescript;
+use tauri::{generate_handler, Manager, Runtime};
+use tauri_specta::collect_commands;
+
+pub use commands::health::{health_snapshot, BootHealth};
+pub use ipc_error::IpcError;
+pub use state::{AppState, StorageHandles};
+
+/// Expands `$m![<every control command> $(, extra handlers)]`: the single list shared by
+/// `collect_commands!` (bindings) and `generate_handler!` (registration).
+macro_rules! control_commands {
+    ($m:ident $(, $($extra:tt)+)?) => {
+        $m![
+            commands::health::boot_health,
+            commands::datahub::unsubscribe_topic,
+            commands::datahub::set_coalesce_interval_ms,
+            commands::identity::resolve_identity,
+            commands::identity::parse_and_resolve_command,
+            commands::storage::get_storage_health,
+            commands::workspace::get_workspace_layout,
+            commands::workspace::save_workspace_layout,
+            commands::byok::list_byok_metadata
+            $(, $($extra)+)?
+        ]
+    };
 }
 
-/// Builds the boot health snapshot without any I/O.
+/// Every registered handler: the control commands plus the binary commands.
+macro_rules! registered_commands {
+    ($m:ident) => {
+        control_commands!(
+            $m,
+            commands::datahub::subscribe_topic,
+            commands::storage::fetch_ohlcv_arrow,
+            commands::storage::fetch_macro_pit_arrow
+        )
+    };
+}
+
+/// `["commands :: health :: boot_health", ...]` for a handler path list.
+macro_rules! command_paths {
+    ($($($seg:ident)::+),* $(,)?) => {
+        vec![$(stringify!($($seg)::+)),*]
+    };
+}
+
+fn last_segment(path: &'static str) -> &'static str {
+    path.rsplit("::").next().unwrap_or(path).trim()
+}
+
+/// Names of every handler registered in `generate_handler!`.
 #[must_use]
-pub fn health_snapshot() -> BootHealth {
-    BootHealth {
-        version: env!("CARGO_PKG_VERSION"),
-        commands_total: sentinel_core::commands::catalog().len(),
-        layers: [
-            sentinel_core::CRATE_ID,
-            sentinel_storage::CRATE_ID,
-            sentinel_squant::CRATE_ID,
-        ],
-    }
+pub fn registered_command_names() -> Vec<&'static str> {
+    registered_commands!(command_paths)
+        .into_iter()
+        .map(last_segment)
+        .collect()
 }
 
-/// Minimal health/version boot stub exposed over IPC.
-#[tauri::command]
-fn boot_health() -> BootHealth {
-    health_snapshot()
+/// Names of the specta-collected control commands (the TS `CONTROL_COMMANDS`).
+#[must_use]
+pub fn control_command_names() -> Vec<&'static str> {
+    control_commands!(command_paths)
+        .into_iter()
+        .map(last_segment)
+        .collect()
+}
+
+/// The tauri-specta builder: typed control commands plus the binary-command DTOs.
+#[must_use]
+pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
+    tauri_specta::Builder::<tauri::Wry>::new()
+        .commands(control_commands!(collect_commands))
+        .typ::<commands::datahub::SubscriptionHandleDto>()
+        .typ::<commands::storage::OhlcvArrowArgs>()
+        .typ::<commands::storage::MacroPitArrowArgs>()
+        .typ::<datahub::FrameHeaderDto>()
+        .typ::<IpcError>()
+}
+
+/// Writes the TypeScript bindings (BigInt behavior left at `Fail`).
+///
+/// # Errors
+///
+/// Any exporter or I/O failure.
+pub fn export_bindings(path: &Path) -> Result<(), specta_typescript::Error> {
+    specta_builder().export(Typescript::default(), path)
+}
+
+/// Registers every command and the setup hook on `builder` (used by [`run`] and by
+/// `tauri::test` tests).
+///
+/// When the builder does not already manage an [`AppState`], setup creates one, starts the
+/// DataHub cadence loop and opens storage under the app data directory in the background
+/// (commands answer `NotReady` until then). A pre-managed `AppState` (tests) is used as is.
+pub fn build_app<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
+    builder
+        .invoke_handler(registered_commands!(generate_handler))
+        .setup(|app| {
+            setup(app)?;
+            Ok(())
+        })
+}
+
+fn setup<R: Runtime>(app: &mut tauri::App<R>) -> Result<(), Box<dyn std::error::Error>> {
+    if app.try_state::<AppState>().is_some() {
+        return Ok(());
+    }
+    app.manage(AppState::default());
+    let Some(state) = app.try_state::<AppState>() else {
+        return Err(Box::new(IpcError::internal("app_state")));
+    };
+    let broker = state.broker.clone();
+    tauri::async_runtime::spawn(broker.clone().run());
+    #[cfg(debug_assertions)]
+    if std::env::var_os("SENTINEL_LOOPBACK").is_some_and(|v| v == "1") {
+        tauri::async_runtime::spawn(dev_loopback(broker));
+    }
+    let data_root = app.path().app_data_dir()?;
+    let handle = app.handle().clone();
+    tauri::async_runtime::spawn(async move {
+        let config = sentinel_storage::StorageConfig::new(data_root);
+        match StorageHandles::open(&config).await {
+            Ok(handles) => {
+                if let Some(state) = handle.try_state::<AppState>() {
+                    let _ = state.storage.set(handles);
+                    tracing::info!(target: "sentinel::desktop", "storage ready");
+                }
+            }
+            Err(error) => {
+                tracing::error!(target: "sentinel::desktop", %error, "storage failed to open");
+            }
+        }
+    });
+    Ok(())
+}
+
+/// Dev-only synthetic feed (`SENTINEL_LOOPBACK=1`, debug builds): ~500 ticks/s on the 12
+/// loopback topics. Never compiled into release builds.
+#[cfg(debug_assertions)]
+async fn dev_loopback(broker: datahub::DataHubBroker) {
+    use datahub::clock::to_ns;
+    use datahub::WallClock;
+    use sentinel_core::DataHubPublisher;
+
+    let Ok(mut producer) = datahub::LoopbackProducer::standard() else {
+        return;
+    };
+    let publisher = broker.publisher();
+    let now = || to_ns(datahub::SystemClock.now());
+    for envelope in producer.initial_snapshots(now()) {
+        let _ = publisher.publish(envelope).await;
+    }
+    let mut interval = tokio::time::interval(std::time::Duration::from_millis(2));
+    while !broker.is_closed() {
+        interval.tick().await;
+        let _ = publisher.publish(producer.next_envelope(now())).await;
+    }
 }
 
 /// Builds and runs the Tauri application.
@@ -44,9 +180,7 @@ fn boot_health() -> BootHealth {
 ///
 /// Returns the underlying [`tauri::Error`] if the runtime fails to start.
 pub fn run() -> Result<(), tauri::Error> {
-    tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![boot_health])
-        .run(tauri::generate_context!())
+    build_app(tauri::Builder::default()).run(tauri::generate_context!())
 }
 
 #[cfg(test)]
@@ -54,13 +188,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn health_snapshot_reports_full_catalog_and_layers() {
-        let health = health_snapshot();
-        assert_eq!(health.commands_total, 82);
+    fn every_handler_is_collected_or_binary() {
+        let control = control_command_names();
+        let binary = commands::BINARY_COMMANDS;
+        for name in registered_command_names() {
+            assert!(
+                control.contains(&name) ^ binary.contains(&name),
+                "{name} must be exactly one of control / binary"
+            );
+        }
         assert_eq!(
-            health.layers,
-            ["sentinel-core", "sentinel-storage", "sentinel-squant"]
+            registered_command_names().len(),
+            control.len() + binary.len()
         );
-        assert!(!health.version.is_empty());
+        assert_eq!(control.len(), 9);
     }
 }

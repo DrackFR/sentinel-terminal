@@ -1,0 +1,71 @@
+//! Application state managed by Tauri (SPEC-0006 §4.3).
+
+use std::sync::Arc;
+
+use sentinel_core::EntityResolver;
+use sentinel_storage::{AnalyticalStore, StateStore, StorageConfig, Vault};
+use tokio::sync::{OnceCell, RwLock};
+
+use crate::datahub::DataHubBroker;
+use crate::ipc_error::IpcError;
+
+/// Open storage engines.
+#[derive(Clone)]
+pub struct StorageHandles {
+    pub analytical: AnalyticalStore,
+    pub state: StateStore,
+}
+
+impl StorageHandles {
+    /// Opens both stores under `config` (DuckDB + Parquet, SQLite WAL).
+    ///
+    /// # Errors
+    ///
+    /// The mapped storage failure (variant name only, details to `tracing`).
+    pub async fn open(config: &StorageConfig) -> Result<Self, IpcError> {
+        let analytical = AnalyticalStore::open(config).await?;
+        let state = StateStore::open(config).await?;
+        Ok(Self { analytical, state })
+    }
+}
+
+/// Shared desktop state: the DataHub, storage, the (always locked in Wave 3) vault and the
+/// optional entity resolver.
+pub struct AppState {
+    pub broker: DataHubBroker,
+    pub storage: OnceCell<StorageHandles>,
+    /// Always `None` in Wave 3: there is no unlock flow (future `KEYS` Spec).
+    pub vault: RwLock<Option<Vault>>,
+    /// `None` in Wave 3: storage has no instrument / ticker table yet.
+    pub entity_resolver: Option<Arc<dyn EntityResolver + Send + Sync>>,
+}
+
+impl Default for AppState {
+    fn default() -> Self {
+        Self::new(DataHubBroker::default())
+    }
+}
+
+impl AppState {
+    /// State around `broker`, storage not open yet, vault locked, no resolver.
+    #[must_use]
+    pub fn new(broker: DataHubBroker) -> Self {
+        Self {
+            broker,
+            storage: OnceCell::new(),
+            vault: RwLock::new(None),
+            entity_resolver: None,
+        }
+    }
+
+    /// Open storage, or [`IpcError::NotReady`] before `setup` finished opening it.
+    ///
+    /// # Errors
+    ///
+    /// [`IpcError::NotReady`] with component `storage`.
+    pub fn storage(&self) -> Result<&StorageHandles, IpcError> {
+        self.storage
+            .get()
+            .ok_or_else(|| IpcError::not_ready("storage"))
+    }
+}

@@ -1,0 +1,104 @@
+// SPEC-0006 §4.4: the real `DataHubClient` over Tauri IPC. Construction is pure and lazy (no
+// IPC); outside the Tauri runtime it throws so `bootstrap.ts` falls back to the mock.
+import { Channel, invoke, isTauri, type InvokeArgs } from "@tauri-apps/api/core";
+import type { ArrowQueryRequest, DataHubClient } from "../registry/contracts";
+import type { FreshnessMeta } from "../shell/FreshnessBadge";
+import { getLogger } from "../telemetry/logger";
+import { queryArrowBatch } from "./arrow_client";
+import type { IpcError, SubscriptionHandleDto } from "./bindings";
+import { decodeFrame } from "./frame";
+
+/** The tauri-specta-collected commands, in `bindings.ts` order (checked by a vitest test). */
+export const CONTROL_COMMANDS = [
+  "boot_health",
+  "unsubscribe_topic",
+  "set_coalesce_interval_ms",
+  "resolve_identity",
+  "parse_and_resolve_command",
+  "get_storage_health",
+  "get_workspace_layout",
+  "save_workspace_layout",
+  "list_byok_metadata",
+] as const;
+
+export type ControlCommandName = (typeof CONTROL_COMMANDS)[number];
+
+const log = getLogger("ipc");
+
+export function isControlCommand(name: unknown): name is ControlCommandName {
+  return typeof name === "string" && (CONTROL_COMMANDS as readonly string[]).includes(name);
+}
+
+function isIpcError(value: unknown): value is IpcError {
+  return typeof value === "object" && value !== null && typeof (value as { kind?: unknown }).kind === "string";
+}
+
+function errorKind(err: unknown): string {
+  return isIpcError(err) ? err.kind : "unknown";
+}
+
+async function subscribeTopic(
+  topic: string,
+  onArrowBatch: (buffer: ArrayBuffer, meta: FreshnessMeta) => void,
+): Promise<() => Promise<void>> {
+  let active = true;
+  const channel = new Channel<ArrayBuffer>((message) => {
+    if (!active) {
+      return;
+    }
+    const frame = decodeFrame(message);
+    if (frame === undefined) {
+      return; // dropped and counted by frame.ts
+    }
+    try {
+      onArrowBatch(frame.arrow, frame.meta);
+    } catch {
+      log.warn("subscriber callback threw; frame discarded", { kind: frame.header.kind });
+    }
+  });
+  let handle: SubscriptionHandleDto;
+  try {
+    handle = await invoke<SubscriptionHandleDto>("subscribe_topic", { topic, onFrame: channel });
+  } catch (err) {
+    active = false;
+    throw err;
+  }
+  let pending: Promise<void> | undefined;
+  return () => {
+    if (pending === undefined) {
+      active = false;
+      pending = invoke<null>("unsubscribe_topic", { handleId: handle.handleId }).then(
+        () => undefined,
+        (err: unknown) => {
+          // Already gone (e.g. evicted by the broker): unsubscribing is idempotent.
+          if (errorKind(err) !== "unknown_subscription") {
+            log.warn("unsubscribe_topic failed", { kind: errorKind(err) });
+          }
+        },
+      );
+    }
+    return pending;
+  };
+}
+
+function executeControlCommand<TRes>(name: string, payload: unknown): Promise<TRes> {
+  if (!isControlCommand(name)) {
+    log.warn("rejected a non-control command name");
+    return Promise.reject(new Error("not a control command"));
+  }
+  if (payload !== undefined && payload !== null && (typeof payload !== "object" || Array.isArray(payload))) {
+    return Promise.reject(new Error("control command payload must be an object"));
+  }
+  return invoke<TRes>(name, (payload ?? {}) as InvokeArgs);
+}
+
+export function createDataHubClient(): DataHubClient {
+  if (!isTauri()) {
+    throw new Error("tauri runtime unavailable");
+  }
+  return {
+    subscribeTopic,
+    queryArrowBatch: (request: ArrowQueryRequest) => queryArrowBatch(request),
+    executeControlCommand,
+  };
+}

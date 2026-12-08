@@ -19,13 +19,42 @@ tauri-build.workspace = true
 
 # Rule S1: the UI layer may depend on core, storage and squant only.
 # It NEVER depends on `sentinel-providers`, `sentinel-llm`, `sentinel-extract`, `sentinel-mcp`
-# or direct HTTP/WS clients (reqwest, hyper, ureq, tokio-tungstenite).
+# or direct HTTP/WS clients (reqwest, hyper, ureq, tokio-tungstenite), DB drivers
+# (duckdb, rusqlite, parquet: storage owns every engine) or any date-time crate but jiff.
+# The list below is closed (SPEC-0006 §4.1); versions are inline because the root
+# manifest is protected.
 [dependencies]
+arrow-array = "60.2.0"
+arrow-ipc = "60.2.0"
+arrow-schema = "60.2.0"
+jiff = { version = "1.1", default-features = false, features = ["std"] }
 sentinel-core.workspace = true
-sentinel-storage.workspace = true
 sentinel-squant.workspace = true
+sentinel-storage.workspace = true
 serde.workspace = true
+serde_json.workspace = true
+# No specta time / serde_json features: timestamps cross IPC as RFC 3339 strings.
+specta = { version = "=2.0.0-rc.25", features = ["derive"] }
+specta-typescript = "0.0.12"
 tauri.workspace = true
+tauri-specta = { version = "=2.0.0-rc.25", features = ["derive", "typescript"] }
+thiserror = "2.0.21"
+tokio = { version = "1.54", features = ["rt", "sync", "time", "macros"] }
+tracing = "0.1"
+
+[dev-dependencies]
+criterion = "0.8.2"
+tauri = { workspace = true, features = ["test"] }
+tempfile = "3"
+tokio = { version = "1.54", features = ["rt", "sync", "time", "macros", "test-util"] }
+
+[[bench]]
+name = "arrow_ipc_bench"
+harness = false
+
+[[bench]]
+name = "ring_buffer_bench"
+harness = false
 
 [lints]
 workspace = true
