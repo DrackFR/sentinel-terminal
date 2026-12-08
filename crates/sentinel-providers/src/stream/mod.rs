@@ -17,6 +17,8 @@ pub mod book;
 pub mod error;
 pub mod finnhub;
 pub mod kalshi;
+#[cfg(test)]
+mod perf;
 pub mod perps;
 pub mod polymarket;
 pub mod recorder;
