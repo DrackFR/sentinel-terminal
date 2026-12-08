@@ -4,3 +4,6 @@
 //! grids, canonical funding (raw rate and interval kept) and base-asset lot units.
 
 pub mod normalize;
+
+pub mod binance;
+pub mod hyperliquid;

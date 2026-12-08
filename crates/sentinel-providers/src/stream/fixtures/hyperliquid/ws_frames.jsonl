@@ -1,0 +1,9 @@
+{"channel":"subscriptionResponse","data":{"method":"subscribe","subscription":{"type":"l2Book","coin":"BTC"}}}
+{"channel":"post","data":{"id":1,"response":{"type":"info","payload":{"universe":[{"name":"BTC","szDecimals":5,"maxLeverage":40},{"name":"ETH","szDecimals":4,"maxLeverage":25},{"name":"kPEPE","szDecimals":0,"maxLeverage":10}]}}}}
+{"channel":"l2Book","data":{"coin":"BTC","time":1796601600100,"levels":[[{"px":"78000.0","sz":"1.5","n":3},{"px":"77999.0","sz":"0.8","n":1},{"px":"77990.0","sz":"2.25","n":4}],[{"px":"78001.0","sz":"0.6","n":2},{"px":"78005.0","sz":"1.1","n":1}]]}}
+{"channel":"trades","data":[{"coin":"BTC","side":"B","px":"78001.0","sz":"0.05","hash":"0x00","time":1796601600200,"tid":900001},{"coin":"BTC","side":"A","px":"78000.0","sz":"0.10","hash":"0x00","time":1796601600210,"tid":900002}]}
+{"channel":"activeAssetCtx","data":{"coin":"BTC","ctx":{"dayNtlVlm":"1000000.0","prevDayPx":"77000.0","markPx":"78000.5","midPx":"78000.5","funding":"0.0000125","openInterest":"1234.5","oraclePx":"77998.0"}}}
+{"channel":"l2Book","data":{"coin":"kPEPE","time":1796601600300,"levels":[[{"px":"0.012345","sz":"1000","n":1}],[{"px":"0.012346","sz":"2500","n":2}]]}}
+{"channel":"trades","data":[{"coin":"kPEPE","side":"B","px":"0.012346","sz":"400","hash":"0x00","time":1796601600400,"tid":900003}]}
+{"channel":"l2Book","data":{"coin":"BTC","time":1796601600500,"levels":[[{"px":"78000.5","sz":"1.0","n":1}],[{"px":"78001.0","sz":"0.6","n":2}]]}}
+{"channel":"pong"}
