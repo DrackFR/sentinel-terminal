@@ -1686,3 +1686,95 @@ async fn a_snapshot_with_a_repeated_stamp_replaces_the_previous_book_on_replay()
     assert_eq!(book.asks, levels(&[(0.43, 6.0), (0.44, 7.0)]));
     rig.shutdown_at(at + 20 * NS).await;
 }
+
+/// An empty snapshot (a resync to an empty book) writes no snapshot rows, yet it is
+/// the base of later deltas: replay starts from an empty book, not from the older one.
+#[tokio::test]
+async fn an_empty_snapshot_is_the_replay_base_of_its_deltas() {
+    let tmp = TempRoot::new("emptysnap");
+    let root = tmp.0.as_path();
+    let at = T0 + 7 * 3_600 * NS;
+    let clock = StepClock::at(at);
+    let rig = Rig::spawn(root, &clock, |_| {}).await.unwrap();
+    let k = vk("polymarket:12345");
+    rig.send(snap(&k, at, &[(0.40, 1.0)], &[(0.45, 3.0)])).await;
+    rig.send(snap(&k, at + NS, &[], &[])).await;
+    rig.send(delta(&k, at + 2 * NS, 101, BookSide::Bid, 0.30, 2.0))
+        .await;
+    rig.flush_at(at + 10 * NS).await.unwrap();
+
+    let mut both =
+        partition_segments(&part_dir(root, StreamDataset::BookSnapshots, &k, at)).unwrap();
+    let deltas = partition_segments(&part_dir(root, StreamDataset::BookDeltas, &k, at)).unwrap();
+    let sids: BTreeSet<u64> = deltas
+        .iter()
+        .flat_map(|p| {
+            let reader = ParquetRecordBatchReaderBuilder::try_new(fs::File::open(p).unwrap())
+                .unwrap()
+                .build()
+                .unwrap();
+            reader
+                .flat_map(|b| {
+                    let b = b.unwrap();
+                    let sid = b
+                        .column_by_name("snapshot_id")
+                        .unwrap()
+                        .as_any()
+                        .downcast_ref::<UInt64Array>()
+                        .unwrap()
+                        .values()
+                        .to_vec();
+                    sid
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    assert_eq!(sids, BTreeSet::from([u64::try_from(at + NS).unwrap()]));
+    both.extend(deltas);
+    let key = InstrumentKey::Venue(k.clone());
+    let book = reconstruct_book_from_segments(&both, &key, at + 10 * NS).unwrap();
+    assert_eq!(
+        book.bids,
+        levels(&[(0.30, 2.0)]),
+        "live book is one bid at 0.30"
+    );
+    assert!(book.asks.is_empty(), "{:?}", book.asks);
+    assert_eq!(book.sequence, 101);
+    // Before the empty snapshot the replay still sees the first book.
+    let before = reconstruct_book_from_segments(&both, &key, at + NS / 2).unwrap();
+    assert_eq!(before.bids, levels(&[(0.40, 1.0)]));
+    assert_eq!(before.asks, levels(&[(0.45, 3.0)]));
+    rig.shutdown_at(at + 20 * NS).await;
+}
+
+/// With no earlier non-empty snapshot, the deltas on top of an empty snapshot replay
+/// from an empty book instead of failing with "no snapshot".
+#[tokio::test]
+async fn deltas_on_a_first_empty_snapshot_replay_from_an_empty_book() {
+    let tmp = TempRoot::new("emptyfirst");
+    let root = tmp.0.as_path();
+    let at = T0 + 8 * 3_600 * NS;
+    let clock = StepClock::at(at);
+    let rig = Rig::spawn(root, &clock, |_| {}).await.unwrap();
+    let k = vk("polymarket:12345");
+    rig.send(snap(&k, at, &[], &[])).await;
+    rig.send(delta(&k, at + NS, 101, BookSide::Ask, 0.55, 4.0))
+        .await;
+    rig.send(delta(&k, at + 2 * NS, 102, BookSide::Bid, 0.30, 2.0))
+        .await;
+    rig.flush_at(at + 10 * NS).await.unwrap();
+
+    let mut both =
+        partition_segments(&part_dir(root, StreamDataset::BookSnapshots, &k, at)).unwrap();
+    assert!(both.iter().map(|p| rows_of(p)).sum::<i64>() == 0);
+    both.extend(partition_segments(&part_dir(root, StreamDataset::BookDeltas, &k, at)).unwrap());
+    let key = InstrumentKey::Venue(k.clone());
+    let book = reconstruct_book_from_segments(&both, &key, at + 10 * NS).unwrap();
+    assert_eq!(book.bids, levels(&[(0.30, 2.0)]));
+    assert_eq!(book.asks, levels(&[(0.55, 4.0)]));
+    assert_eq!(book.sequence, 102);
+    let mid = reconstruct_book_from_segments(&both, &key, at + NS).unwrap();
+    assert!(mid.bids.is_empty());
+    assert_eq!(mid.asks, levels(&[(0.55, 4.0)]));
+    rig.shutdown_at(at + 20 * NS).await;
+}

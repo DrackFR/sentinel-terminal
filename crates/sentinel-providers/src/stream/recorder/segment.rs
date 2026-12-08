@@ -586,6 +586,12 @@ fn sorted_by_name(segments: &[PathBuf]) -> Vec<&PathBuf> {
 
 /// Rebuilds the L2 book of `instrument` at `at_ns` from snapshot and delta segments:
 /// the latest snapshot with `received_at_ns <= at_ns`, plus its deltas up to `at_ns`.
+///
+/// An empty snapshot (no bids and no asks, e.g. a resync to an empty book) writes no
+/// snapshot rows, yet its `snapshot_id` is the base of every later delta. The base is
+/// therefore the newest `snapshot_id` seen in either the snapshot rows or the delta rows
+/// at or before `at_ns`; when that id has no snapshot rows the replay starts from an
+/// empty book. Callers must pass every snapshot and delta segment of the window.
 pub fn reconstruct_book_from_segments(
     segments: &[PathBuf],
     instrument: &InstrumentKey,
@@ -632,7 +638,10 @@ pub fn reconstruct_book_from_segments(
             }
         }
     }
-    let Some((&base, (snap_ts, snap_seq, levels))) = snaps.iter().next_back() else {
+    // A delta's `snapshot_id` newer than every snapshot row names an empty snapshot.
+    let newest_rows = snaps.keys().next_back().copied();
+    let newest_delta_base = deltas.iter().map(|d| d.0).max();
+    let Some(base) = newest_rows.max(newest_delta_base) else {
         return Err(StreamError::recorder(
             "no snapshot at or before the instant",
         ));
@@ -640,13 +649,16 @@ pub fn reconstruct_book_from_segments(
     // price bits → size (prices are positive, so bit order is numeric order).
     let mut bids: BTreeMap<u64, f64> = BTreeMap::new();
     let mut asks: BTreeMap<u64, f64> = BTreeMap::new();
-    let mut ordered = levels.clone();
-    ordered.sort_by_key(|l| (l.0, l.1));
-    for (side, _, price, size) in ordered {
-        let book = if side == 0 { &mut bids } else { &mut asks };
-        book.insert(price.to_bits(), size);
+    let (mut ts, mut seq) = (0, 0);
+    if let Some((snap_ts, snap_seq, levels)) = snaps.get(&base) {
+        let mut ordered = levels.clone();
+        ordered.sort_by_key(|l| (l.0, l.1));
+        for (side, _, price, size) in ordered {
+            let book = if side == 0 { &mut bids } else { &mut asks };
+            book.insert(price.to_bits(), size);
+        }
+        (ts, seq) = (*snap_ts, *snap_seq);
     }
-    let (mut ts, mut seq) = (*snap_ts, *snap_seq);
     for (sid, dts, dseq, side, price, size) in deltas {
         if sid != base {
             continue;
