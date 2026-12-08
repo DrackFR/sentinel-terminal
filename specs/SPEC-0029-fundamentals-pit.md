@@ -1,7 +1,7 @@
 # SPEC-0029: Point-in-Time Brazilian Fundamentals, Share Counts, Listing Universe & Index Membership (CVM DFP/ITR/FCA + Manual B3 Portfolio Import)
 
 - **Spec ID:** `SPEC-0029`
-- **Status:** `Draft`
+- **Status:** `Approved`
 - **Execution Wave:** `Wave 6 side lane. The branch is cut from main only after SPEC-0010 (PR #4, implementing its A1 rule) and the SPEC-0025 implementation are merged and the Architect pre-flight PF-1..PF-5 (§2.2) has landed.`
 - **Model Routing (Implementer):** `Claude Opus 5.5 (high effort)` *(alternate: `Antigravity Gemini 4 Neon`)*
 - **Model Routing (Reviewer):** `Antigravity Gemini 4 Neon (clean context, PR diff)` *(alternate: `Claude Opus 5.5 (high effort)`, clean context, never the implementing session)*. Codex is not used (quota).
@@ -1219,4 +1219,4 @@ git checkout -- docs/progress.json docs/history.jsonl docs/progress.html Cargo.l
 - **Q4 — Thresholds.** *Default:* scale tolerance 10%; continuity band [0.5, 2.0]; staleness 200 days (shares and TTM); weight-sum band ±0.5 pp.
 - **Q5 — Bank and insurer metric maps.** *Default:* raw account facts only in v1 (FP-3).
 - **Q6 — ODbL share-alike for derived datasets.** *Default:* private, non-commercial use only until the license posture is revisited before public release (CS-8).
-- **Q7 — Pre-capture CVM history.** *Default (review round 4):* rule (a), D3-strict. A CVM publication is known from `max(connector instant, first capture)`, so nothing is visible before Sentinel's first capture (R-K). Alternative: the human owner signs an explicit D3 exception that lets a separate, flagged reconstruction read use `source_known_at` (FP-10). Until then no reader uses `source_known_at`.
+- **Q7 — Pre-capture CVM history.** *Resolved by the human owner (2026-12-07):* **Strict store now, reconstructed-history mode later.** This Spec keeps rule (a), D3-strict: a CVM publication is known from `max(connector instant, first capture)`, so nothing is visible before Sentinel's first capture (R-K). Pre-capture history is delivered only by FP-10 as a separate, always-labelled `reconstructed` read mode based on `source_known_at`. It is never mixed into the Strict store or reachable from strategy paths. Until FP-10 lands, no reader uses `source_known_at`.
