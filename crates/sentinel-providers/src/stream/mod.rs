@@ -15,6 +15,7 @@
 
 pub mod book;
 pub mod error;
+pub mod kalshi;
 pub mod perps;
 pub mod polymarket;
 pub mod ws_supervisor;
@@ -107,6 +108,62 @@ pub(crate) mod test_support {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .len()
+        }
+    }
+
+    thread_local! {
+        static LOG_SINK: std::cell::RefCell<Option<Arc<Mutex<Vec<u8>>>>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    /// Clears this thread's log sink on drop.
+    pub(crate) struct LogGuard;
+
+    impl Drop for LogGuard {
+        fn drop(&mut self) {
+            LOG_SINK.with(|s| s.borrow_mut().take());
+        }
+    }
+
+    /// Captures every `tracing` event (all levels) emitted on this thread. A single global
+    /// TRACE subscriber routes events to the calling thread's buffer, so callsite interest
+    /// caching can never hide an event from a capture.
+    pub(crate) fn capture_logs() -> (LogGuard, Arc<Mutex<Vec<u8>>>) {
+        static INIT: std::sync::Once = std::sync::Once::new();
+        INIT.call_once(|| {
+            let subscriber = tracing_subscriber::fmt()
+                .with_max_level(tracing::Level::TRACE)
+                .with_ansi(false)
+                .with_writer(|| LogWriter)
+                .finish();
+            let _ = tracing::subscriber::set_global_default(subscriber);
+        });
+        let buf: Arc<Mutex<Vec<u8>>> = Arc::default();
+        LOG_SINK.with(|s| *s.borrow_mut() = Some(Arc::clone(&buf)));
+        (LogGuard, buf)
+    }
+
+    /// Captured log text.
+    pub(crate) fn logged(buf: &Arc<Mutex<Vec<u8>>>) -> String {
+        String::from_utf8_lossy(&buf.lock().unwrap_or_else(PoisonError::into_inner)).into_owned()
+    }
+
+    struct LogWriter;
+
+    impl std::io::Write for LogWriter {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            LOG_SINK.with(|s| {
+                if let Some(buf) = s.borrow().as_ref() {
+                    buf.lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .extend_from_slice(data);
+                }
+            });
+            Ok(data.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
         }
     }
 

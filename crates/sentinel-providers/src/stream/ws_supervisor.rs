@@ -558,12 +558,16 @@ pub struct CoreActions {
     pub fetch: Vec<(usize, u64)>,
     /// Instruments closed by this step (send their unsubscribe frames).
     pub closed: Vec<usize>,
+    /// The session must be re-established: a contiguous-sequence venue (Kalshi) only
+    /// re-bases its sequence on a WebSocket snapshot, which a fresh subscription sends.
+    pub reconnect: bool,
 }
 
 impl CoreActions {
     fn merge(&mut self, other: Self) {
         self.fetch.extend(other.fetch);
         self.closed.extend(other.closed);
+        self.reconnect |= other.reconnect;
     }
 }
 
@@ -972,7 +976,12 @@ impl StreamCore {
             _ => SupervisorStats::bump(&self.stats.parse_errors),
         }
         tracing::warn!(venue = self.venue, error = %err, "book frame rejected; resyncing");
-        self.start_resync(idx, true, received, now)
+        let mut actions = self.start_resync(idx, true, received, now);
+        if self.rule == SeqRule::Contiguous {
+            actions.fetch.clear();
+            actions.reconnect = true;
+        }
+        actions
     }
 
     fn synced_snapshot(
@@ -1371,12 +1380,13 @@ impl<A: VenueAdapter, P: DataHubPublisher + Send + Sync> Supervisor<A, P> {
         }))
     }
 
+    /// Starts fetches and sends unsubscribes; `true` when the session must reconnect.
     async fn apply_actions(
         &mut self,
         actions: CoreActions,
         fetches: &mut FuturesUnordered<FetchFuture>,
         tx: &mpsc::Sender<Outbound>,
-    ) {
+    ) -> bool {
         for (idx, generation) in actions.fetch {
             if let Some(f) = self.fetch_future(idx, generation, Duration::ZERO) {
                 fetches.push(f);
@@ -1387,6 +1397,7 @@ impl<A: VenueAdapter, P: DataHubPublisher + Send + Sync> Supervisor<A, P> {
                 self.send(tx, frame).await;
             }
         }
+        actions.reconnect
     }
 
     async fn send(&self, tx: &mpsc::Sender<Outbound>, frame: String) {
@@ -1489,7 +1500,7 @@ impl<A: VenueAdapter, P: DataHubPublisher + Send + Sync> Supervisor<A, P> {
         let mut polls: FuturesUnordered<PollFuture> = FuturesUnordered::new();
         let actions = self.core.begin_session(Instant::now());
         self.flush_out().await;
-        self.apply_actions(actions, &mut fetches, &tx).await;
+        let _ = self.apply_actions(actions, &mut fetches, &tx).await;
 
         let mut last_data = Instant::now();
         let mut fetch_attempts = vec![0_u32; self.adapter.instruments().len()];
@@ -1560,7 +1571,9 @@ impl<A: VenueAdapter, P: DataHubPublisher + Send + Sync> Supervisor<A, P> {
                         let received = now_ns(self.core.clock.as_ref());
                         let actions = self.core.on_events(&mut events, received, Instant::now());
                         self.flush_out().await;
-                        self.apply_actions(actions, &mut fetches, &tx).await;
+                        if self.apply_actions(actions, &mut fetches, &tx).await {
+                            break EndCause::Disconnected;
+                        }
                     }
                 }
                 Some((idx, generation, result)) = fetches.next(), if !fetches.is_empty() => {
@@ -1569,7 +1582,9 @@ impl<A: VenueAdapter, P: DataHubPublisher + Send + Sync> Supervisor<A, P> {
                             fetch_attempts[idx] = 0;
                             let actions = self.core.on_snapshot(idx, generation, outcome, Instant::now());
                             self.flush_out().await;
-                            self.apply_actions(actions, &mut fetches, &tx).await;
+                            if self.apply_actions(actions, &mut fetches, &tx).await {
+                                break EndCause::Disconnected;
+                            }
                         }
                         Err(err) => {
                             tracing::warn!(venue, error = %err, "snapshot fetch failed; retrying");
@@ -1589,7 +1604,9 @@ impl<A: VenueAdapter, P: DataHubPublisher + Send + Sync> Supervisor<A, P> {
                             let received = now_ns(self.core.clock.as_ref());
                             let actions = self.core.on_events(&mut polled, received, Instant::now());
                             self.flush_out().await;
-                            self.apply_actions(actions, &mut fetches, &tx).await;
+                            if self.apply_actions(actions, &mut fetches, &tx).await {
+                                break EndCause::Disconnected;
+                            }
                         }
                         Err(err) => tracing::warn!(venue, error = %err, "poll failed"),
                     }
@@ -2236,7 +2253,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn off_tick_frames_are_counted_and_force_a_resync() {
-        let mut c = core(SeqRule::Contiguous);
+        let mut c = core(SeqRule::Unsequenced);
         let now = Instant::now();
         c.begin_session(now);
         c.on_snapshot(0, 1, SnapshotOutcome::Book(snap(5, 1)), now);
@@ -2244,7 +2261,15 @@ mod tests {
         let mut ev = vec![delta(2, 2, None, 100.25)]; // tick is 0.5
         let a = c.on_events(&mut ev, 1, now);
         assert_eq!(a.fetch, [(0, 2)]);
+        assert!(!a.reconnect);
         assert_eq!(SupervisorStats::get(&c.stats.off_tick_frames), 1);
+        // A contiguous venue re-bases only on a fresh WebSocket snapshot: reconnect.
+        let mut c = core(SeqRule::Contiguous);
+        c.begin_session(now);
+        c.on_snapshot(0, 1, SnapshotOutcome::Book(snap(5, 1)), now);
+        let mut ev = vec![delta(3, 3, None, 100.0)];
+        let a = c.on_events(&mut ev, 1, now);
+        assert!(a.reconnect && a.fetch.is_empty());
         // A buffer overflow restarts the resync.
         let mut c = core(SeqRule::Contiguous);
         c.cfg.resync_buffer_max = 2;
