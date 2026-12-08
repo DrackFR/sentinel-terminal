@@ -2,10 +2,10 @@
 
 - **Spec ID:** `SPEC-0033`
 - **Status:** `Draft`
-- **Execution Wave (proposal):** `Wave 5, providers side lane (docs/ledger.json places SPEC-0029 to SPEC-0032 in wave 5). Runs in parallel with SPEC-0029, SPEC-0030, SPEC-0031, SPEC-0032 and SPEC-0034 because the module trees are disjoint. Branch from main only after SPEC-0028 M2 and Architect pre-flight PF-1 to PF-5 (§2.3) are on main.`
+- **Execution Wave (proposal):** `Wave 5, providers side lane (docs/ledger.json places SPEC-0029 to SPEC-0032 in wave 5). Runs in parallel with SPEC-0029, SPEC-0030, SPEC-0031, SPEC-0032 and SPEC-0034 because the module trees are disjoint. Branch from main only after SPEC-0028 M2 and Architect pre-flight PF-1 to PF-4 and PF-5(a) (§2.3) are on main. PF-5(b) is soft.`
 - **Model Routing:** Implementer: Claude Opus 5.5 (high) or Antigravity Gemini 4 Neon; Reviewer: Claude Opus 5.5 (high). The reviewer works in a clean context and is never the implementing session.
 - **Depends On:**
-  - **Hard:** `SPEC-0002` (`MacroObservation`, `SeriesId`, `VintageId`, `ProviderManifest`, `DataProvider`), `SPEC-0004` with A1 to A3 (`HttpGateway`, `RateLimiter`, `ScriptedTransport`, `official::clock::Clock`, `capture_vintage`), `SPEC-0011` (merged workspace and `tests/wiring.rs`), Architect pre-flight **PF-1 to PF-5** (§2.3), and `SPEC-0028` M2 for the shared helper `official::common::date_known_at(date, tz)` (SPEC-0028 §4.4.7), which §4.4.1 calls for every date-only stamp.
+  - **Hard:** `SPEC-0002` (`MacroObservation`, `SeriesId`, `VintageId`, `ProviderManifest`, `DataProvider`), `SPEC-0004` with A1 to A3 (`HttpGateway`, `RateLimiter`, `ScriptedTransport`, `official::clock::Clock`, `capture_vintage`), `SPEC-0011` (merged workspace and `tests/wiring.rs`), Architect pre-flight **PF-1 to PF-4 and PF-5(a)** (§2.3; PF-5(b) is soft and PF-6 is Spec text only), and `SPEC-0028` M2 for the shared helper `official::common::date_known_at(date, tz)` (SPEC-0028 §4.4.7), which §4.4.1 calls for every date-only stamp.
   - **Coordinated, not blocking:** the rest of `SPEC-0028`. Its M1 resilience (retry, breaker, redaction) applies automatically through `HttpGateway`. Its `policy_gate` needs the PF-4 rows. Its M2 `vintage::fold_capture` consumes this Spec's `KnownAtBasis` mapping (§4.4.6). Also `SPEC-0034` (US federal statistics): the adapter that registers its five US prefixes is written by whichever of the two Specs merges **second**, inside its own tree (§4.2.8, X-33, PF-6). Either merge order works; the two PRs are never merged without re-running the §4.2.8 check.
 - **Target Subsystem(s):** `crates/sentinel-providers` (new module `src/macro_intl/**` only)
 - **Branch / Worktree Convention:** `feat/spec-0033-global-macro-intl-sdmx-providers`
@@ -15,7 +15,7 @@
   - `crates/sentinel-providers/AGENTS.md`.
   - `specs/SPEC-0004-providers-base-and-brapi.md` (A3 first-capture rule).
   - `specs/SPEC-0010-global-providers-eodhd-filings.md` A1 (`known_at` time-of-day rule).
-  - `specs/SPEC-0028-providers-hardening.md` (draft): §4.3 policy manifest, §4.6 vintage segments.
+  - `specs/SPEC-0028-providers-hardening.md` (on `main`, with Amendments A1 to A3): §2 boundary and its A3 carve-outs, §4.3 policy manifest, §4.4.7 `date_known_at`, §4.6 vintage segments.
 
 > **Clean-room provenance rule (binding, legal).**
 > - This Spec was written without opening FinceptTerminal or any fork or clone of it. It was also written without opening any PersonalBB path that `docs/research/2026-12-07-personalbb-port-audit.md` marks as Fincept-lineage: its §6 exclusion list ("Lista do que NÃO portar") and the source files of its row P-42. (The clean-room inventory itself names no internal path; its protocol only forbids the lineage.)
@@ -104,11 +104,18 @@ pub mod macro_intl;
 
 Also add one module-doc line naming `sentinel_has_macro_intl` next to the existing cfg names. No re-export is needed.
 
-**PF-3: SPEC-0028 boundary amendment.** This amendment is needed because SPEC-0028's closed list authorizes all of `crates/sentinel-providers/src/**` except its listed trees. It must:
-- add `src/macro_intl/**` to SPEC-0028's read-only exceptions (§2 there);
-- add `src/macro_intl/**` to `policy_gate` rule 9's pending-tolerance trees, next to `src/stream/**` and `src/rosetta/**`. While a `macro_intl` manifest's row says `implemented = false`, the gate prints `POLICY_PENDING <id>` instead of failing.
+**PF-3: SPEC-0028 boundary amendment (Amendment A4).** SPEC-0028's closed list authorizes all of `crates/sentinel-providers/src/**` except its listed trees. The letters A1 to A3 are taken: A1 is SPEC-0032 (news), A2 is SPEC-0030 X-30-04, and A3 (merged, PR #24) carves out `src/fundamentals_br/**`, `src/rates/**` and `src/official/econ_calendar/**` for SPEC-0029 to SPEC-0031. This Spec asks for the same treatment of `src/macro_intl/**` in **Amendment A4**, following the A3 pattern item by item:
+1. **Carve-out.** Exclude `src/macro_intl/**` from SPEC-0028's boundary in every milestone. Add it to the read-only exception list of SPEC-0028 §2 and to its §2 Protected list (`crates/sentinel-providers/src/{…,macro_intl}/**`). The `src/**` glob of §2 no longer reaches it.
+2. **Tests and fixtures.** This Spec adds no file under `crates/sentinel-providers/tests/**`, so no `tests/**` carve-out is needed. Its synthetic fixtures live under `src/macro_intl/fixtures/**`, outside `tests/fixtures/`, so neither `fixtures_provenance` nor `tests/fixture_families.rs` reaches them. This is the same case as `src/fundamentals_br/fixtures/**` in A3 item 3; this Spec's own `FIXTURES.toml` scan (§7) covers them.
+3. **`policy_gate`.** The gate keeps globbing `src/macro_intl/*/provider.toml`, which it only reads, as it does for the A1 and A3 trees. A4 also adds `src/macro_intl/**` to rule 9's pending-tolerance trees, next to `src/stream/**` and `src/rosetta/**`: while a `macro_intl` manifest's row says `implemented = false`, the gate prints `POLICY_PENDING <id>` instead of failing.
+4. **Shared hunks** (the A3 item 2 protocol: whichever branch merges second rebases, re-applies only its own hunk and never hand-merges another Spec's lines):
+   - `src/lib.rs`: the PF-2 line `#[cfg(sentinel_has_macro_intl)] pub mod macro_intl;` (an Architect pre-flight hunk);
+   - `build.rs`: the PF-1 hooks (not in SPEC-0028's closed list, so no conflict there);
+   - `src/policy/providers.toml`: the five PF-4 rows, appended like the A1 and A3 rows;
+   - `src/http/**`: the PF-5 surface, when the Architect lands it rather than SPEC-0028 M1.
+5. **Scope.** No SPEC-0028 contract, vector or milestone order changes.
 
-The Architect lands PF-3, SPEC-0034 P5 (`src/macro_us/**`) and SPEC-0036 P7 (`src/prediction/**`) as **one** SPEC-0028 amendment under the next free letter (A3 at drafting time; A1 is SPEC-0032, A2 is SPEC-0030 X-30-04), and extends the §2 Protected list with the same trees.
+A4 is **one joint amendment**. The Architect lands PF-3 together with SPEC-0034 P5 (`src/macro_us/**`) and SPEC-0036 P7 (`src/prediction/**`), and applies items 1 to 4 to each of the three trees as the sibling Spec requests them (rule-9 tolerance included for `macro_us`). If a later amendment takes the letter first, A4 becomes the next free letter; the content does not change.
 
 **PF-4: policy rows** in `crates/sentinel-providers/src/policy/providers.toml`. These are needed only if SPEC-0028 M1 is on `main`; otherwise they go into M1 itself. Each row has `implemented = false` until this Spec merges, after which SPEC-0028 flips it.
 
@@ -140,7 +147,7 @@ The `attribution` strings are exactly the `terms.toml` `attribution` values of �
 
 **PF-5: additive HTTP surface** (owner: SPEC-0028 M1 or the Architect; `src/http/**`).
 - **(a) `Accept` header, hard prerequisite.** BIS API v2 negotiates its format only through `Accept`; no `format` query parameter is documented (`https://stats.bis.org/api-doc/v2/bis-stats-api-latest.yaml`).
-  - `GatewayRequest::with_accept(self, media_type: &'static str) -> Result<Self, ProviderError>` accepts only the members of `pub const ACCEPT_ALLOWLIST: &[&str] = &["application/vnd.sdmx.data+csv;version=2.0.0", "application/vnd.sdmx.data+csv;version=1.0.0"]`, otherwise `InvalidConfig`.
+  - `GatewayRequest::with_accept(self, media_type: &'static str) -> Result<Self, ProviderError>` accepts only the members of `pub const ACCEPT_ALLOWLIST: &[&str] = &["application/vnd.sdmx.data+csv;version=2.0.0", "application/vnd.sdmx.data+csv;version=1.0.0"]`, otherwise `InvalidConfig`. This Spec sends 2.0.0 (Decision in §4.5.2); 1.0.0 is listed so a fallback needs no new pre-flight.
   - `GatewayRequest::accept(&self) -> Option<&'static str>`.
   - `ReqwestTransport` sends the header when it is set.
   - `RecordedRequest` gains `pub accept: Option<&'static str>`.
@@ -148,16 +155,18 @@ The `attribution` strings are exactly the `terms.toml` `attribution` values of �
   - New variant `ProviderError::Redirect { status: u16, host: String, location: Option<String> }`, returned by `HttpGateway::get` for 3xx. Its `Display` prints status and host only.
   - `RawResponse` gains `pub location: Option<String>`. `ScriptedTransport` can script it.
   - Until (b) lands, `DBN:…:latest` fails with `MacroIntlError::ReleaseResolutionUnavailable` (§4.7). Every other path works.
+  - **Which branch the code takes.** Whether `ProviderError::Redirect` exists is a compile-time fact, not something a test can detect. The implementer writes the branch that matches `main` when the branch is cut, records `PF5B_PRESENT` or `PF5B_ABSENT` in the handoff, and the §7 DBnomics criteria assert that branch only.
+  - **If (b) lands after this Spec merges.** The gateway would then return `Redirect` instead of `Status { 3xx }`, and the `:latest` result would silently become `Provider(inner)`. So (b) may land after this Spec only together with a SPEC-0033 follow-up PR inside `src/macro_intl/**` that switches §4.7 item 2 to the redirect path and flips its tests to the `PF5B_PRESENT` branch. The Tech Lead files that follow-up with (b) and merges them back to back.
 
 **PF-6: SPEC-0034 text amendment (Spec text only; not a code prerequisite).** In `specs/SPEC-0034-us-federal-statistics-providers.md`, the Architect makes these edits, so that both Specs state the same owner rule (§4.2.8). SPEC-0034's owner rule itself, "the adapter is written by whichever Spec merges second", stays as it is, including its deferral branch (`ADAPTER_DEFERRED_TO_SPEC-0033`), which this Spec now accepts as X-33.
-1. **§4.2.6, "The adapter" paragraph:** replace "`impl PrefixHandler` + `register_us_prefixes`" with "a private handler type implementing SPEC-0033's `NamespacedPrefix` (and so `PrefixHandler` through its blanket impl) + `register_us_prefixes`". Add: "`common/ids.rs` never implements a SPEC-0033 trait; it stays resolver-independent and always compiled." The four methods (`prefix`, `namespace`, `provider_id`, `normalize`) are unchanged.
+1. **§4.2.6, "The adapter" paragraph, and the P7 sentence "The adapter is the `impl PrefixHandler`…":** in both places replace "`impl PrefixHandler` + `register_us_prefixes`" with "a private handler type implementing SPEC-0033's `NamespacedPrefix` (and so `PrefixHandler` through its blanket impl) + `register_us_prefixes`". Add: "`common/ids.rs` never implements a SPEC-0033 trait; it stays resolver-independent and always compiled." The four methods (`prefix`, `namespace`, `provider_id`, `normalize`) are unchanged.
 2. **P7, "SPEC-0033 not on `main`" branch, and §4.2.6:** append "SPEC-0033 accepts this as X-33: its §2.1 lists `src/macro_intl/us_adapter.rs` as a conditional path, and its §4.2.8 check decides it."
 3. **P7 and §4.2.6, timing:** append "The check runs at the final rebase and again immediately before merge, on the current `main`. If SPEC-0033 merged in between, rebase and redo the adapter step. The Tech Lead never merges this PR and SPEC-0033's PR without re-running the check after the first of the two merges."
 4. **P7, "`+` in CFTC codes":** append "Accepted by SPEC-0033 §4.2.1 and §4.2.7 for every registered handler, whichever Spec writes the adapter."
 
-PF-6 is already applied in the SPEC-0034 draft of this batch (§4.2.6 and P7 carry items 1 to 4). The Architect only re-verifies the four items before either Spec branches; if a later SPEC-0034 edit drops one, re-apply it. See Q13.
+PF-6 is already applied in the SPEC-0034 draft of this batch (§4.2.6 and P7 carry items 1 to 4, including the P7 adapter sentence of item 1). The Architect only re-verifies the four items before either Spec branches; if a later SPEC-0034 edit drops one, re-apply it. See Q13.
 
-> **Merge-order note.** PF-1 and PF-2 are additive line hunks, like the `rosetta` CS-1 hook of SPEC-0025. Several provider Specs drafted in parallel add sibling hooks: `fundamentals_br` (SPEC-0029), `rates` (SPEC-0030), `macro_intl` (this Spec), `macro_us` (SPEC-0034) and `prediction` (SPEC-0036). The Architect lands them in one pre-flight commit, with the `lib.rs` lines in alphabetical order, to avoid five conflicting edits.
+> **Merge-order note.** PF-1 and PF-2 are additive line hunks, like the `rosetta` CS-1 hook of SPEC-0025. Several provider Specs drafted in parallel add sibling hooks: `fundamentals_br` (SPEC-0029), `rates` (SPEC-0030), `macro_intl` (this Spec), `macro_us` (SPEC-0034) and `prediction` (SPEC-0036). The Architect lands them in one pre-flight commit, with the `lib.rs` lines in alphabetical order, to avoid five conflicting edits. The matching SPEC-0028 boundary text for `macro_intl`, `macro_us` and `prediction` is the joint Amendment A4 (PF-3); `fundamentals_br` and `rates` are already carved out by A3.
 
 ---
 
@@ -184,7 +193,30 @@ PF-6 is already applied in the SPEC-0034 draft of this batch (§4.2.6 and P7 car
 - **Rule S5:** logs carry `provider`, `host`, `path`, `status` and `latency` only, through `HttpGateway`. All requests use `Auth::None`.
 - **Time and hashing:** `jiff` 1.x with the bundled tzdb, and `sha2`. Parsing uses `sonic-rs` for JSON, `csv` for CSV and `reqwest::Url` (already a dependency) for URL building. **No new dependency and no `Cargo.toml` edit.**
 - **Response bodies:** a body over `MAX_BODY_BYTES = 32 * 1024 * 1024` is refused with `MacroIntlError::Parse` before decoding. Bodies must be valid UTF-8 after removing one optional leading BOM (`EF BB BF`).
-- **Errors:** this module never adds a `ProviderError` variant. It uses `MacroIntlError`, and `From<MacroIntlError> for CoreError` maps to `CoreError::Provider(display)`.
+- **Errors:** this module never adds a `ProviderError` variant. It uses `MacroIntlError` (`error.rs`, `thiserror`), which is exactly:
+
+  ```rust
+  pub enum MacroIntlError {
+      Address(AddressError),                                    // parse or routing failure (§4.2.5)
+      NotFound { provider: &'static str },
+      SourceRejected { provider: &'static str, code: String },  // "http_400", "http_406", "wb_<id>", "dbn_errors"
+      TooLarge { provider: &'static str },
+      Parse { provider: &'static str, reason: String },         // `reason` never contains a URL
+      Period { label: String },
+      KeyMismatch { position: usize, requested: String, returned: String },  // 1-based SDMX key position
+      IdentityMismatch { component: &'static str, requested: String, returned: String },
+          // component: "area" | "indicator" (World Bank), "provider" | "dataset" | "series" (DBnomics),
+          //            "dataflow" (OECD), "structure_id" (BIS)
+      DimensionCount { expected: usize, returned: usize },
+      NotASingleSeries,
+      UnsupportedFrequency { raw: String },
+      UnsupportedWbSource { source_id: String },
+      ReleaseResolutionUnavailable,
+      Provider(ProviderError),                                  // gateway errors, passed through
+  }
+  ```
+
+  `Display` truncates every `String` field to 64 bytes. `From<MacroIntlError> for CoreError` maps `Provider(ProviderError::Core(c))` to `c` and every other value to `CoreError::Provider(display)`. A request this module cannot serve (§4.12 `transform_query`) is not a `MacroIntlError`: it follows the repository convention `ProviderError::Unsupported(format!("macro_intl: {reason}")).into()`, which becomes `CoreError::Provider` whose text starts with `unsupported request: macro_intl: `.
 - **Manifests:** they are registered by `register_macro_intl_providers(&mut ProviderRegistry)`. The protected `manifest::BUNDLED` is never edited.
 
 ### 4.1 Source register, licences and redistribution classes (S6)
@@ -201,7 +233,8 @@ All facts below were accessed on **2026-12-07**. Each provider directory has a `
 
 **Rule for the planned open-source release under a nonprofit:**
 - DBnomics share-alike and per-upstream terms, the Eurostat non-EU commercial ban and the BIS "no other use" clause are **flagged** in `terms.toml` (`share_alike`, `restrictions`).
-- `SeriesMeta.licence` (§4.3.4) carries them, so no export path can ignore them.
+- `SeriesMeta.licence` (§4.3.4) carries them on every `SeriesCapture`.
+- **Accepted limitation.** The `DataProvider` path (§4.12) emits only `ProviderOutput::MacroObservations`, which has no licence field. Until X-03 persists `SeriesMeta` and the host checks it, the host's export gate sees only the provider-level class of PF-4, which can be looser than the series class (Eurostat non-EU geos, `ERT_`/`IRT_` datasets, BIS property prices, OECD `CONF_STATUS`, the WB `License_Type` override). X-26 therefore asks the host to treat every `macro_intl` series as `PersonalUse` (not exportable) on that path until X-03 lands. Nothing in this module exports data.
 - Fixtures are **synthetic** (§4.13). No real response body is committed, even from CC BY sources.
 
 ### 4.2 Global series address layer (`address.rs`)
@@ -220,12 +253,12 @@ wb-area     = 3( ALPHA / DIGIT )                      ; normalized to uppercase;
 dbn-code    = dbn-part "/" dbn-dataset "/" dbn-part
 dbn-dataset = dbn-part [ ":" dbn-release ]
 dbn-release = 1*30( ALPHA / DIGIT / "-" / "_" / "." ) / "latest"
-dbn-part    = 1*64( %x21-7E except "/" / ":" / "{" / "}" / "%" )   ; case preserved
+dbn-part    = 1*64( %x21-7E except "/" / ":" / "{" / "}" / "%" )   ; case preserved; identity checked against the response (§4.7)
 
 estat-code  = sdmx-id "/" sdmx-key                    ; dataset normalized to uppercase
 oecd-code   = oecd-agency "/" oecd-flow "/" sdmx-key  ; e.g. OECD.SDD.STES / DSD_STES@DF_CLI
-oecd-agency = 1*48( ALPHA / DIGIT / "." / "_" )
-oecd-flow   = 1*64( ALPHA / DIGIT / "_" / "@" )
+oecd-agency = 1*48( ALPHA / DIGIT / "." / "_" )       ; case preserved; checked against DATAFLOW (§4.9)
+oecd-flow   = 1*64( ALPHA / DIGIT / "_" / "@" )       ; case preserved; checked against DATAFLOW (§4.9)
 bis-code    = "WS_" sdmx-id "/" sdmx-key              ; flow id taken literally; must start with "WS_" (no implicit prefix)
 
 sdmx-id     = 1*40( ALPHA / DIGIT / "_" )
@@ -237,7 +270,8 @@ key-part    = 1*40( ALPHA / DIGIT / "_" / "-" )       ; case preserved
 
 **Decisions:**
 - **Separator.** `/` separates structural components, following DBnomics' own `provider/dataset/series` model. `.` stays inside SDMX keys and WDI codes. This removes the old "last dot is the country" ambiguity (inventory §1 and §11 [obs]).
-- **Case.** WB is upper-cased: the API is case-insensitive (live 2026-12-07, `bra`/`ny.gdp.mktp.kd.zg` equal `BRA`/`NY.GDP.MKTP.KD.ZG`). DBnomics case is preserved, because codes such as `ei_bsco_m` are case-sensitive in practice (inventory §2). SDMX keys are preserved and then checked byte-exactly against the response (§4.5.5). They are never re-cased silently.
+- **Case.** WB is upper-cased: the API is case-insensitive (live 2026-12-07, `bra`/`ny.gdp.mktp.kd.zg` equal `BRA`/`NY.GDP.MKTP.KD.ZG`). DBnomics case is preserved, because codes such as `ei_bsco_m` are case-sensitive in practice (inventory §2). SDMX keys are preserved and then checked byte-exactly against the response (§4.5.3, §4.5.4). They are never re-cased silently.
+- **One canonical id per series (D1), by response identity.** The grammar alone cannot stop two spellings of one series: DBnomics accepts series masks (live 2026-12-07, `ECB/EXR/M.USD+ZZZ.EUR.SP00.A` returned exactly one series, `M.USD.EUR.SP00.A`), and the OECD API is case-insensitive for agency and flow (live 2026-12-07, `oecd.sdd.stes,dsd_stes@df_cli,` answered 200 with `DATAFLOW = OECD.SDD.STES:DSD_STES@DF_CLI(4.1)`). The World Bank serves legacy area codes as aliases (live 2026-12-07, `/v2/country/ROM/indicator/NY.GDP.MKTP.KD.ZG` returned the Romania rows with `countryiso3code "ROU"`; likewise `ZAR` → `COD`, `KSV` → `XKX`, `TMP` → `TLS`). **Decision:** every connector fails closed unless the identity the response returns equals the requested one byte for byte (World Bank §4.6 item 2, DBnomics §4.7 item 1, OECD §4.9 item 1, BIS §4.10 item 1, SDMX key parts §4.5.3 and §4.5.4). The grammar is not narrowed further: DBnomics codes are upstream-defined, and this post-validation alone rejects every mask, `+` and empty part, because the returned code is always the concrete one. So a non-canonical spelling never yields data and never becomes a stored id.
 - **BIS flow id.** It is literal: `BIS:CBPOL/…` is rejected with a hint `did you mean WS_CBPOL?`. Omitting `WS_` was an old UI convenience [obs] that Sentinel does not adopt.
 
 #### 4.2.2 Canonical `SeriesId` (Rule D1)
@@ -262,7 +296,7 @@ For the **five built-in handlers**, `SeriesId = <ns> ":" <normalized code withou
 | `BIS:WS_CBPOL/M.US` | `bis:WS_CBPOL/M.US` | — |
 
 **Invariants:**
-- `alias(id)` is `PREFIX_UPPER:code`, and `parse(alias(id)).series_id == id` for every valid id (round-trip test). This round trip is also the contract of every registered handler (§4.2.3).
+- `alias(id)` is `PREFIX_UPPER:code`, and `parse(alias(id)).series_id == id` for every valid id (round-trip test). This round trip is also the contract of every registered handler (§4.2.3). An id that fails the round trip is not valid: routing rejects it with `address.non_canonical` (§4.2.3 canonical check).
 - The canonical length must be ≤ 128 bytes (the `SeriesId` limit). Otherwise the result is `AddressError::TooLong { len }`. There is no silent hashing (Q8).
 - `EA`, `EA20` and `EA21` are distinct Eurostat geos, and the layer never maps one to another (inventory §3, live).
 - **The DBnomics release is not part of the `SeriesId`.** A release is a *vintage* of the logical series (§4.4). A stored `dbn:` id therefore resolves to pin `None`, whose fetch rule (§4.7 item 2) serves both plain datasets and datasets published by release.
@@ -296,7 +330,8 @@ pub trait PrefixHandler: Send + Sync {
     /// True iff `id` has the shape of an id this handler produces. Pure, O(len).
     fn owns(&self, id: &SeriesId) -> bool;
     /// "PREFIX:code" for an owned id, None otherwise.
-    /// Contract: canonical(code_of(alias(id))) == id for every owned id.
+    /// Contract: canonical(code_of(alias(id))) == id for every id that canonical() produced.
+    /// The resolver checks this on every routed id and rejects any other owned id (canonical check below).
     fn alias(&self, id: &SeriesId) -> Option<String>;
     /// Optional namespace label, used only to reject duplicate registrations.
     fn namespace_hint(&self) -> Option<&'static str> { None }
@@ -336,19 +371,40 @@ impl GlobalSeriesResolver {
 - `BLS`, `BEA`, `EIA`, `FISCAL`, `CFTC` → `PrefixNotImplemented`;
 - `YF` → `PrefixExcluded`.
 
-**Not series prefixes.** The SQuant entity literals owned by SPEC-0015 §4.4 (`FIGI:`, `LEI:`, `ODI:`, `IDX:`, plus `CNPJ:` from SPEC-0029 CS-4 and `CIK:` from SPEC-0035 CS-35-12) and the SQuant output ids `score:` and `breadth:` (SPEC-0035) are a different namespace. They are never added to the reserved list and no `PrefixHandler` may claim them.
+**The reserved list (closed).** The only prefixes `register` accepts are:
+
+```rust
+pub const REGISTRABLE_PREFIXES: [&str; 5] = ["BLS", "BEA", "EIA", "FISCAL", "CFTC"];
+```
+
+`YF` and the five built-in prefixes (`WB`, `DBN`, `ESTAT`, `OECD`, `BIS`) are **not** registrable. Adding a prefix to this list needs an amendment to this Spec.
+
+**Not series prefixes.** The SQuant entity literals owned by SPEC-0015 §4.4 (`FIGI:`, `LEI:`, `ODI:`, `IDX:`, plus `CNPJ:` from SPEC-0029 CS-4 and `CIK:` from SPEC-0035 CS-35-12) and the SQuant output ids `score:` and `breadth:` (SPEC-0035) are a different namespace. They are never added to `REGISTRABLE_PREFIXES` and no `PrefixHandler` may claim them.
 
 **Routing rules (normative):**
 - `parse(input)` selects the handler by the case-insensitive prefix and calls `handler.canonical(code)`. For a built-in it also builds the typed `AddressTarget`; for a registered handler it first applies only the generic checks of §4.2.1 ("Codes of registered handlers"), and the target is `External`.
 - `from_series_id`, `alias` and `provider_for` ask every registered handler `owns(id)`. Exactly one owner is required: zero owners → `address.unknown_namespace` (`provider_for` returns `None`); two or more → `address.ambiguous_owner` (`provider_for` returns `None`). The handler table holds at most 16 entries, so the scan is bounded.
-- `register` fails with `address.duplicate_handler` when the prefix is already handled, or when `namespace_hint()` is `Some` and equals that of a registered handler. It fails with `address.prefix_not_reserved` when the prefix is not on the reserved list (§4.2.6).
+- **Canonical check (D1).** `owns` checks only the shape (for a `NamespacedPrefix`, only the `{ns}:` prefix), and `SeriesId::new` checks only whitespace and length. So after the single owner is found, `from_series_id`, `alias` and `provider_for` accept the id only if `handler.canonical(code_of(handler.alias(id)?)) == id`, compared byte for byte. Here `code_of` is the text after the first `:` of the alias. If `alias` returns `None`, `canonical` returns an error, or the result differs from `id`, then `from_series_id` and `alias` return `address.non_canonical`, and `provider_for` returns `None`. This applies to the built-ins and to every registered handler. Examples: `estat:prc_hicp_minr/M.RCH_A.TOTAL.EA` (canonical `estat:PRC_HICP_MINR/…`), `wb:ny.gdp.mktp.kd.zg/bra` (canonical `wb:NY.GDP.MKTP.KD.ZG/BRA`) and `dbn:IMF/WEO:2025-04/BRA.NGDP_RPCH.pcent_change` (the release is not part of the id) are all `address.non_canonical`. The check is O(len) and never fetches.
+- **`GlobalAddress.series_id` from `from_series_id`** is the given id. After the canonical check it is byte-identical to the canonical form, so no row is ever emitted under a non-canonical id.
+- `register` runs exactly two checks, **in this order**, and stops at the first failure:
+  1. the prefix is already handled (a built-in or an earlier registration), or `namespace_hint()` is `Some` and equals that of a handler already in the table → `address.duplicate_handler`;
+  2. the prefix is not in `REGISTRABLE_PREFIXES` → `address.prefix_not_reserved`.
+
+  So `WB` gives `address.duplicate_handler`, and `YF` or `ZZ` gives `address.prefix_not_reserved`. `register` never inspects ids and never calls `owns`; overlapping ownership is caught only at routing time (next rules).
 - Ownership must be disjoint. The registering Spec proves this for its own handlers against the five built-ins in its tests. At routing time, `address.ambiguous_owner` is the fail-closed backstop: an id with two owners is never routed.
 
 #### 4.2.4 World Bank areas
 
-- `wb-area` accepts 3 characters only: an ISO 3166-1 alpha-3 code or a World Bank 3-letter aggregate `id` (for example `WLD`, `EMU`, `EUU`, `LCN`).
-- A 2-character input succeeds only when a `WbAreaTable` is loaded (`WorldBankProvider::load_area_table`, `GET /v2/country?format=json&per_page=400`). It is then mapped `iso2Code → id`. Without the table it is `AddressError::WbAreaNeedsIso3`.
-- An aggregate's `iso2Code` (for example `1W`, `XC`, `EU`, `ZJ`) is **never** used as a canonical code, even though `/v2/country` lists it (inventory §1, live).
+- The canonical `wb-area` is 3 characters only: an ISO 3166-1 alpha-3 code or a World Bank 3-letter aggregate `id` (for example `WLD`, `EMU`, `EUU`, `LCN`).
+- A 2-character input needs a loaded `WbAreaTable` (`WorldBankProvider::load_area_table`, `GET /v2/country?format=json&per_page=400`). The table holds two parts, both built from that one response:
+  - `iso2_to_id`: built **only** from non-aggregate rows (`region.value != "Aggregates"`);
+  - `aggregate_iso2`: the `iso2Code → id` pairs of the aggregate rows (`region.value == "Aggregates"`), kept only to name the 3-letter id in an error hint.
+- The 2-character rules, in order:
+  1. no table loaded → `address.wb_area_needs_iso3`;
+  2. the upper-cased input is a key of `iso2_to_id` → the mapped `id` (for example `BR` → `BRA`);
+  3. it is a key of `aggregate_iso2` → `address.wb_aggregate_iso2`, whose message names the 3-letter id (for example `1W` → "use WLD");
+  4. otherwise → `address.wb_area_needs_iso3`.
+- So an aggregate's `iso2Code` (for example `1W`, `XC`, `EU`, `ZJ`) is **never** a canonical code, even though `/v2/country` lists it (inventory §1: aggregates use the 3-letter `id`, never the `iso2Code`; live). The 3-letter aggregate ids (`WLD`, `EMU`, `EUU`) stay valid through the first bullet.
 - pt-BR/EN country-name synonyms are a UX concern and out of scope.
 
 #### 4.2.5 Errors
@@ -367,11 +423,13 @@ impl GlobalSeriesResolver {
 | `address.wildcard` | empty key part |
 | `address.multi_value` | `+` in an SDMX key of a built-in prefix (never applied to an External code, §4.2.1) |
 | `address.too_long` | over 128 bytes |
-| `address.wb_area_needs_iso3` | 2-character WB area without a loaded table |
+| `address.wb_area_needs_iso3` | 2-character WB area without a loaded table, or not in the loaded table (§4.2.4 rules 1 and 4) |
+| `address.wb_aggregate_iso2` | 2-character WB area that is an aggregate's `iso2Code` (§4.2.4 rule 3); the message names the 3-letter id |
 | `address.unknown_namespace` | `SeriesId` that no registered handler `owns` |
-| `address.ambiguous_owner` | `SeriesId` owned by two or more handlers, or a registration whose `owns` claims another handler's sample id |
-| `address.duplicate_handler` | registration of an already handled prefix or namespace |
-| `address.prefix_not_reserved` | registration of a prefix outside the reserved list |
+| `address.non_canonical` | `SeriesId` with exactly one owner that is not that owner's canonical form (§4.2.3 canonical check); produced by `from_series_id` and `alias` (`provider_for` returns `None`) |
+| `address.ambiguous_owner` | `SeriesId` owned by two or more handlers; produced only at routing time by `from_series_id` and `alias` (`provider_for` returns `None`), never by `register` |
+| `address.duplicate_handler` | registration of an already handled prefix or namespace (check 1 of `register`) |
+| `address.prefix_not_reserved` | registration of a prefix outside `REGISTRABLE_PREFIXES` (check 2 of `register`) |
 | `address.too_many_refs` | more than 16 references in one expression |
 | `address.unbalanced_brace` | unbalanced `{` or `}` in an expression |
 
@@ -381,7 +439,7 @@ Error messages never echo more than 64 bytes of input.
 
 - A later provider Spec implements `PrefixHandler`, or `NamespacedPrefix` for `<ns>:<code>` ids, **in its own module**, and the host registers it through `GlobalSeriesResolver::register`. Registration replaces the `PrefixNotImplemented` entry. For SPEC-0034 (BLS, BEA, EIA, FISCAL, CFTC) the adapter lives in whichever tree merges second (§4.2.8).
 - **Direction of calls.** The resolver only calls the trait methods of a registered handler. `address.rs`, `source.rs` and every other file of this module except `us_adapter.rs` never name, import or call another provider module (for example `macro_us`). The single exception is the conditional, cfg-gated `us_adapter.rs` of §4.2.8 (X-33), which calls only SPEC-0034's always-compiled `crate::macro_us::common::ids::{US_PREFIXES, normalize_us_code}`. The resolver itself never depends on any registering module.
-- The `prefix` must be on the reserved list of §4.2.3. Any other prefix needs an amendment to this Spec.
+- The `prefix` must be in `REGISTRABLE_PREFIXES` (§4.2.3). Any other prefix needs an amendment to this Spec.
 - The id shape is the handler's choice. A handler may own dotted ids (`bls.X`) or colon ids (`bls:X`). The resolver routes both correctly because it asks `owns`. The only constraints are the `SeriesId` rules (≤ 128 bytes, D1), the round-trip contract on `alias`, and disjoint ownership.
 
 #### 4.2.7 Expression references (for a future CALC)
@@ -416,7 +474,11 @@ If the result of the check changes between the final rebase and the merge (the o
 ```rust
 use crate::macro_us::common::ids::{normalize_us_code, UsPrefix, US_PREFIXES};
 
-struct UsHandler(&'static UsPrefix);           // private
+// `US_PREFIXES` is a `const` array: runtime indexing of a const gives no `&'static`.
+// A module-local static promotes it once; handlers borrow from it.
+static US_TABLE: &[UsPrefix] = &US_PREFIXES;
+
+struct UsHandler(&'static UsPrefix);           // private; built from US_TABLE.iter()
 
 impl NamespacedPrefix for UsHandler {
     fn prefix(&self) -> &'static str { self.0.prefix }
@@ -577,6 +639,7 @@ pub struct CaptureDiagnostics {
     pub page_stamp_mismatch: u32,     // WB: pages of one capture disagreed on `lastupdated` (§4.6)
     pub attribute_rows: u32,          // SDMX-CSV attribute-only rows merged into metadata (§4.5.3)
     pub projection_by_period: u32,    // rows flagged by the period rule (§4.3.2)
+    pub stamp_unusable: u32,          // 1 when an expected stamp was absent or unparseable (§4.4.1)
 }
 
 pub struct FreshnessHint { pub latest_observation: Option<Date>, pub lagging: bool }
@@ -593,7 +656,7 @@ pub struct SeriesCapture {
 }
 ```
 
-**Freshness (D5). Decision:** `lagging = true` when `captured_at − end_of_period(latest_observation)` exceeds the frequency's maximum lag:
+**Freshness (D5). Decision:** `lagging = true` when `captured_at − end_of_period(latest_observation)` exceeds the frequency's maximum lag. `end_of_period` is `period_end_exclusive(frequency, observation_date)` of §4.3.2 for A, S, Q, M and W, and 00:00:00Z of the next day for D and B:
 
 | Frequency | Maximum lag |
 |---|---|
@@ -652,7 +715,12 @@ The S6 rules per source are in §4.6.5, §4.7.4, §4.8.5, §4.9.4 and §4.10.4. 
 
 **One date-only helper.** `pit.rs` never re-implements the next-day rule. Every date-only upper bound goes through SPEC-0028's `official::common::date_known_at`, so V1 and the Eurostat date-only vector stay equal to SPEC-0028's own vectors by construction.
 
-**Never used:** `DISSEMINATION_TIMESTAMP_PLANNED`, which can be a future planned time; response `Date` headers; and the caller's `as_of_date`.
+**Absent or unusable stamps (Decision: fall back to `Capture`).** In each case below the whole capture uses `Capture` basis (`stamp = None`, every row `known_at = captured_at`) and `stamp_unusable = 1`. It never fails the capture:
+- World Bank: every page carries the same `lastupdated`, but it is not exactly `YYYY-MM-DD`. (A page with no `lastupdated` at all is a page mismatch, §4.6 item 1.)
+- Eurostat: `updated` is absent, or is none of the three accepted forms (instant with offset, local date-time without offset, date only).
+- DBnomics: `indexed_at` is absent, unparseable, or has no UTC offset (neither `Z` nor `±hh:mm`).
+
+**Never used for `known_at`:** `DISSEMINATION_TIMESTAMP_PLANNED`, which can be a future planned time; the Eurostat annotations `UPDATE_DATA` and `DISSEMINATION_TIMESTAMP_DATA` (`UPDATE_DATA` is read as metadata only, §4.5.4); response `Date` headers; and the caller's `as_of_date`.
 
 #### 4.4.2 Rule
 
@@ -670,6 +738,7 @@ else:
 **Why this is D3-safe.** A "last updated" stamp read in the same response as the values is, by definition, at or after the publication of every value in that response, so `known_at` never precedes publication. When the stamp lies after `captured_at` (clock skew), the value was demonstrably public at `captured_at`, which is the D3-allowed first-capture bound.
 - This matches SPEC-0028 §4.6.2 rule 5, which uses `Official` only when `r ≤ captured_at`.
 - It deliberately omits SPEC-0028's 35-day `RELEASE_GAP_DAYS`. That gap protects *calendar*-derived dates, which may belong to a different release. A last-updated stamp covers every value currently served, so it is correct at any age.
+- SPEC-0028 §4.6.2 rule 5, as written, would still demote a WB or Eurostat stamp older than 35 days to `Fetch` when M2's `fold_capture` consumes these rows. X-28a asks SPEC-0028 to exempt rows whose `segment_basis()` comes from a same-response stamp. If SPEC-0028 declines, the demotion is accepted: it only affects stored segments, and the `known_at` this module emits is unchanged.
 
 #### 4.4.3 Prior guard (defence in depth against a source whose stamp did not move)
 
@@ -680,7 +749,9 @@ pub struct PriorRow { pub observation_date: Date, pub value: f64, pub flags_raw:
 `fetch_capture` takes `prior: &[PriorRow]`, the open rows the host already holds. The host supplies them once storage request X-03 exists; the `DataProvider` path passes `&[]`. For each emitted row whose date has a prior row, let `changed = value ≠ prior.value || flags_raw ≠ prior.flags_raw || stamp_raw ≠ prior.stamp_raw` (values compared with SPEC-0028's `VALUE_REL_TOL` rule). The guard **fails** (→ `Capture` basis for that row only, counted in `prior_guard_fallbacks`) when any of these holds:
 1. (value or flags differ) **and** `stamp_raw == prior.stamp_raw`. The data changed while the stamp did not, so the stamp is not trustworthy.
 2. The new stamp's upper bound is earlier than the prior stamp's upper bound (the stamp went backwards). This also emits `tracing::warn!` with the provider and series id only.
-3. `changed` **and** `stamp.upper_bound ≤ prior.last_seen`. Sentinel's own evidence says the prior row was still being served at `prior.last_seen`, so a different row cannot have been published at or before that instant. Taking the stamp would put `known_at` before a moment when Sentinel saw the old data: look-ahead under D3.
+3. `changed` **and** `stamp.upper_bound ≤ prior.last_seen`. Sentinel's own evidence says the prior row was still being served at `prior.last_seen`, so a different row cannot have been published at or before that instant. Taking the stamp would put `known_at` before a moment when Sentinel saw the old data, which contradicts Sentinel's own evidence.
+
+**Accepted limitation: the guard is inert on the `DataProvider` path.** That path passes `prior = &[]`, so rules 1 to 3 never fire in production until X-03 and X-26 supply prior rows. This is not a D3 breach: each stamp is read from the same response as the values and so bounds their publication (§4.4.2). The guard is defence in depth; without prior rows there is no Sentinel evidence for a stamp to contradict.
 
 **Why rule 3 is needed.** The source stamps (`lastupdated`, `indexed_at`, `updated`) are only *lower bounds* on when Sentinel could have seen the current data (inventory §1 and §2: "limite inferior"). Rule 1 and rule 2 catch a stamp that did not move or moved backwards, but not a stamp that moved forward to a point that Sentinel's own observations have already passed. Rule 3 is the same principle as SPEC-0028 §4.6.2 rule 5, which allows `Official` only when "there is no earlier segment for that date". Rule 3 is narrower: it keeps the official stamp whenever the stamp lies after the last time Sentinel saw the prior row, which is the only case where the stamp cannot contradict Sentinel's evidence.
 
@@ -691,7 +762,7 @@ pub struct PriorRow { pub observation_date: Date, pub value: f64, pub flags_raw:
 | Part | Value |
 |---|---|
 | `instant` | the row's `known_at` |
-| `tag` | `"<provider>.s"` for `SourceStamp*`, `"<provider>.i"` for `DatasetIndexed`, `"<provider>.c"` for `Capture`. DBnomics with a concrete release: `"dbnomics.i.<release>"` when the release is ≤ 30 bytes, otherwise `"dbnomics.i.r" + first 16 hex chars of sha256(release)` |
+| `tag` | `"<provider>.s"` for `SourceStamp*`, `"<provider>.i"` for `DatasetIndexed`, `"<provider>.c"` for `Capture`. DBnomics with a concrete release and `DatasetIndexed` basis: `"dbnomics.i.<release>"` when the release is ≤ 30 bytes, otherwise `"dbnomics.i.r" + first 16 hex chars of sha256(release)`. A DBnomics row on `Capture` basis uses `"dbnomics.c"`; its release still enters `canonical` |
 | `canonical` | `"{series_id}\|{period_label}\|{value}\|{flags_raw}\|{stamp_raw_or_empty}\|{release_or_empty}"`, where `value` uses Rust's `f64` `Display` (shortest round-trip) |
 
 **Decision (per-row content address).**
@@ -722,6 +793,8 @@ Maximum length: tag ≤ 46 bytes + 82 = 128, asserted by a test using the longes
 | V15 | As V14, but prior `last_seen = 2026-12-02T08:00:00Z` (before the new stamp) | 2026-12-07T23:31:16Z | 2026-12-03T10:00:00Z; `prior_guard_fallbacks = 0` | SourceStampInstant |
 | V16 | As V14, but the new value equals 3.6 and only `stamp_raw` differs; `last_seen = 2026-12-03T10:00:00Z` (equal to the upper bound) | 2026-12-07T23:31:16Z | 2026-12-07T23:31:16Z; `prior_guard_fallbacks = 1` (boundary `≤`) | Capture |
 | V17 | WB capture of 2 pages, page 1 `lastupdated "2026-11-11"`, page 2 `"2026-12-04"` | 2026-12-07T23:31:00Z | every row 2026-12-07T23:31:00Z; `stamp = None`; `page_stamp_mismatch = 1` | Capture |
+| V18 | ESTAT response without `updated` | 2026-12-07T23:31:16Z | 2026-12-07T23:31:16Z; `stamp = None`; `stamp_unusable = 1`; tag `eurostat.c` | Capture |
+| V19 | DBN `indexed_at = "2025-05-15T11:13:27"` (no offset), release `2025-04` | 2026-12-07T00:00:00Z | 2026-12-07T00:00:00Z; `stamp_unusable = 1`; tag `dbnomics.c` | Capture |
 
 #### 4.4.6 Mapping for SPEC-0028 segments
 
@@ -745,12 +818,15 @@ All URLs are built with `reqwest::Url` path segments (percent-encoding is handle
 |---|---|
 | eurostat | `GET https://ec.europa.eu/eurostat/api/dissemination/sdmx/2.1/data/{DATASET}/{key}?format=JSON&lang=EN[&startPeriod=YYYY][&endPeriod=YYYY]`. SDMX 2.1 data query, `format=JSON` = JSON-stat ([data-query](https://ec.europa.eu/eurostat/web/user-guides/data-browser/api-data-access/api-detailed-guidelines/sdmx2-1/data-query)) |
 | oecd | `GET https://sdmx.oecd.org/public/rest/data/{agency},{flow},/{key}?format=csvfile[&startPeriod=YYYY][&endPeriod=YYYY]`. The empty version means latest (inventory §4 [doc]). `csvfile` = SDMX-CSV 1.0, live 2026-12-07 |
-| bis | `GET https://stats.bis.org/api/v2/data/dataflow/BIS/{flow}/~/{key}[?c[TIME_PERIOD]=ge:YYYY+le:YYYY]` with `Accept: application/vnd.sdmx.data+csv;version=2.0.0` (PF-5a). `~` = latest version ([v2 spec](https://stats.bis.org/api-doc/v2/bis-stats-api-latest.yaml)). Live 2026-12-07: `~` → 200 and `latest` → 400 |
+| bis | `GET https://stats.bis.org/api/v2/data/dataflow/BIS/{flow}/+/{key}[?c[TIME_PERIOD]=ge:YYYY+le:YYYY]` with `Accept: application/vnd.sdmx.data+csv;version=2.0.0` (PF-5a). `+` = the latest **stable** version; `~` would be the latest version "regardless of its status (stable, draft, etc.)" ([v2 spec](https://stats.bis.org/api-doc/v2/bis-stats-api-latest.yaml)), so it is not used. Live 2026-12-07: `+` → 200 (`WS_CBPOL`, `M.US`), `latest` → 400 |
+
+**Decision: BIS media type SDMX-CSV 2.0.0.** In the official v2 OpenAPI file the `…csv;version=2.0.0` media type is commented out; the documented CSV type is `…csv;version=1.0.0`. Both answered 200 live on 2026-12-07. Sentinel keeps 2.0.0 because the attribute-only row behaviour of §4.5.3 (`WS_DPP`) was verified live only under 2.0.0. Risk: the BIS may drop the undocumented type. Then the request fails with `SourceRejected { code: "http_406" }` (§4.5.5), never with wrong data; the fallback is 1.0.0, which is already in `ACCEPT_ALLOWLIST` and whose `DATAFLOW` header the OECD path of §4.5.3 already decodes. Switching needs a re-check of the attribute-only rule under 1.0.0 and an amendment to this Spec.
 
 #### 4.5.3 SDMX-CSV decoder (`csv.rs`, OECD and BIS)
 
 The decoder is header-driven and follows the SDMX-CSV column order: structure columns, then dimensions in DSD order, then `TIME_PERIOD`, `OBS_VALUE`, then attributes.
 - **Leading structure columns.** Either `DATAFLOW` (SDMX-CSV 1.0, OECD) or `STRUCTURE`, `STRUCTURE_ID` and an optional `ACTION` (SDMX-CSV 2.0, BIS; live 2026-12-07 the BIS header starts `STRUCTURE,STRUCTURE_ID,ACTION` with `STRUCTURE = dataflow`). The structure reference (the `DATAFLOW` value, for example `OECD.SDD.STES:DSD_STES@DF_CLI(4.1)`, or the `STRUCTURE_ID` value, for example `BIS:WS_CBPOL(1.0)`) goes into `SeriesMeta.structure`, and its parenthesized version is recorded as is.
+- **Structure identity (fail closed).** On every observation row, the structure value with its `(version)` suffix removed must equal the requested `{agency}:{flow}` byte for byte: OECD `DATAFLOW` against the request's `oecd-agency` and `oecd-flow` as typed (component `"dataflow"`), BIS `STRUCTURE_ID` against `BIS:{flow}` (component `"structure_id"`). Otherwise `IdentityMismatch`. So `oecd:oecd.sdd.stes/dsd_stes@df_cli/…` never yields data, because the OECD returns the upper-case `OECD.SDD.STES:DSD_STES@DF_CLI(4.1)` (live 2026-12-07).
 - **Dimension columns** are those between the structure columns and `TIME_PERIOD`. Their count must equal `SeriesKey::len()`, otherwise `DimensionCount`.
 - **Each observation row's dimension values** must equal the key parts byte-exactly, otherwise `KeyMismatch { position, requested, returned }`. More than one distinct dimension tuple gives `NotASingleSeries`.
 - **Attribute-only rows (SDMX-CSV 2.0).** A row whose `TIME_PERIOD` and `OBS_VALUE` are both empty carries group- or series-level attributes, not an observation. Live 2026-12-07, a single-series BIS `WS_DPP` request returns one such row first, with `FREQ` empty and the group attributes (`PUBLICATIONS`, `TITLE_GRP`, `DOC_METHOD`, `META_UPDATE`, …) filled. Rule: each **non-empty** dimension value of the row must equal the key part at that position (otherwise `KeyMismatch`); an empty dimension value is a wildcard for that row only. Its non-empty attributes are merged into the series metadata (first value wins), the row is never emitted, and it is counted in `attribute_rows`, not in `rows_in`. A row with exactly one of `TIME_PERIOD`/`OBS_VALUE` empty is handled by the missing-value rule of §4.3.2 (empty `OBS_VALUE`) or is `Parse` (empty `TIME_PERIOD` with a value).
@@ -765,7 +841,7 @@ The decoder follows [json-stat.org/format](https://json-stat.org/format/) and th
 - **Dimensions.** It reads `id` (dimension order), `size`, each `dimension.<id>.category.index` (object or array) and `label`. The time dimension is the one with id `time`.
 - **Single series.** Every non-time dimension must have size 1, otherwise `NotASingleSeries`. The non-time ids, in order, must match the key parts byte-exactly, otherwise `KeyMismatch`, and their count must equal the key length, otherwise `DimensionCount`.
 - **Values.** `value` is accepted as an array or as a sparse object of `"index": value`. `status` is accepted as an array, an object or a string. The flat index is computed row-major.
-- **Metadata.** It reads `updated` (the stamp, §4.4.1) and `extension.datastructure.version`. It also reads the `extension.annotation` entries `UPDATE_DATA`, `OBS_PERIOD_OVERALL_LATEST` and `DISSEMINATION_DOI_XML`; the DOI is confirmed by the substring `10.2908/{DATASET}` and needs no XML parser.
+- **Metadata.** It reads `updated` (the stamp, §4.4.1) and `extension.version`, the dataflow version (live 2026-12-07: `1.0` for `PRC_HICP_MINR`), which goes into `SeriesMeta.structure` (§4.8 item 3), like the dataflow version of OECD and BIS. `extension.datastructure.version` (the DSD version, live `27.0`) is not read. It also reads the `extension.annotation` entries `UPDATE_DATA`, `OBS_PERIOD_OVERALL_LATEST` and `DISSEMINATION_DOI_XML`; the DOI is confirmed by the substring `10.2908/{DATASET}` and needs no XML parser.
 
 #### 4.5.5 Error mapping (`ProviderError` from `HttpGateway::get`, plus body checks)
 
@@ -778,6 +854,7 @@ The decoder follows [json-stat.org/format](https://json-stat.org/format/) and th
 | `Throttled`, `Transport`, other `Status`, `Redirect` (PF-5b) | `Provider(inner)` |
 | DBnomics only: a 404 on the plain path of pin `None`, or a 3xx / `Redirect` on a `:latest` path | handled by §4.7 item 2 (one `:latest` fallback; release resolution or `ReleaseResolutionUnavailable`) before this table applies |
 | body > 32 MiB, invalid UTF-8, malformed shape | `Parse { provider, reason }` (no URL in `reason`) |
+| returned WB area or indicator, DBnomics provider, dataset or series, OECD dataflow or BIS structure id differs from the request (§4.5.3, §4.6 item 2, §4.7 item 1) | `IdentityMismatch { component, requested, returned }` |
 
 ### 4.6 World Bank connector (`worldbank/`)
 
@@ -789,23 +866,25 @@ The decoder follows [json-stat.org/format](https://json-stat.org/format/) and th
 2. **Shape.** The response is `[header, rows]`.
    - `rows = null`, `[]` or `total = 0` → an empty capture (`Ok`).
    - Each row has `indicator{id,value}`, `country{id,value}`, `countryiso3code`, `date`, `value`, `unit`, `obs_status` and `decimal`.
+   - **Response identity (fail closed, §4.2.1).** On every row of every page, `countryiso3code` must equal the requested `AREA` and `indicator.id` must equal the requested `IND`, both byte for byte. Otherwise the capture fails with `IdentityMismatch { component: "area" | "indicator", .. }` and emits no row. Live 2026-12-07, the legacy code `ROM` returns rows with `countryiso3code "ROU"`, so `wb:…/ROM` never yields data and never becomes a second stored id next to `wb:…/ROU`. Aggregates pass: their `countryiso3code` is the 3-letter id (live: `WLD`, `EMU`, `EUU`, `LCN`).
    - Rows arrive in descending order (live) and are sorted ascending.
 3. **Errors in a 200 body.** `[{"message":[{"id":"120",…}]}]` with HTTP 200 (live 2026-12-07, invalid indicator) → `SourceRejected { code: "wb_<id>" }`. The parser always inspects the body before reading data.
 4. **Source restriction.** `header.sourceid` must be `"2"` (WDI), otherwise `UnsupportedWbSource`.
 5. **Metadata and S6 override:**
    - `GET /v2/sources/2/series/{IND}/metadata?format=json` (live 2026-12-07) gives `IndicatorName`, `Unitofmeasure`, `License_Type`, `License_URL` and `Source`. The result is cached in memory per indicator for the life of the provider.
    - `License_Type` normalized (case- and space-insensitive) to `cc by-4.0` or `cc by 4.0` → `CC-BY-4.0`, `AttributionRequired`. Any other value, or a metadata failure → `licence = "LicenseRef-WB-<License_Type or unknown>"`, `PersonalUse`. This fails closed.
-   - The attribution is `"Source: World Bank, World Development Indicators ({licence}). Original source: {Source}."`.
+   - The attribution is `"Source: World Bank, World Development Indicators ({LICENCE}). Original source: {SOURCE}."`.
    - `source_url` = `https://data.worldbank.org/indicator/{IND}`.
-6. **Area table.** `load_area_table()` → `GET /v2/country?format=json&per_page=400`. It maps `iso2Code → id` and records `region.value == "Aggregates"` (live) as `SeriesMeta.dimensions ("aggregate","true")`.
+6. **Area table.** `load_area_table()` → `GET /v2/country?format=json&per_page=400`. It builds `iso2_to_id` from non-aggregate rows only and `aggregate_iso2` from the rows with `region.value == "Aggregates"` (live), as §4.2.4 defines. A capture of an aggregate area records `SeriesMeta.dimensions ("aggregate","true")`.
 7. **Request budget.** At most `pages + 1` requests per capture, the extra one being metadata on the first capture of an indicator.
 
 ### 4.7 DBnomics connector (`dbnomics/`)
 
 1. **Request:**
    - `GET https://api.db.nomics.world/v22/series/{provider}/{dataset[:release]}/{series}?observations=1&metadata=true` ([web-api](https://docs.db.nomics.world/web-api/), [apispec](https://api.db.nomics.world/v22/apispec_1.json)).
-   - The response holds `series.docs[0]` with `@frequency`, `period[]`, `period_start_day[]`, `value[]`, `indexed_at`, `series_name`, `dimensions` and `dataset_code`, plus `dataset.dimensions_values_labels` and `provider.terms_of_use` (live 2026-12-07).
-   - `series.num_found` ≠ 1 → `NotASingleSeries`. A non-empty `errors` → `SourceRejected`.
+   - The response holds `series.docs[0]` with `@frequency`, `period[]`, `period_start_day[]`, `value[]`, `indexed_at`, `series_name`, `dimensions`, `provider_code`, `dataset_code` and `series_code`, plus `dataset.dimensions_values_labels` and `provider.terms_of_use` (live 2026-12-07).
+   - `series.num_found` ≠ 1 → `NotASingleSeries`. A non-empty `errors` → `SourceRejected { code: "dbn_errors" }`.
+   - **Response identity (fail closed, §4.2.1).** These must each equal the requested value byte for byte, otherwise `IdentityMismatch`: `docs[0].provider_code` (component `"provider"`), the dataset part of `docs[0].dataset_code` with any `:release` suffix removed (component `"dataset"`), and `docs[0].series_code` (component `"series"`). Live 2026-12-07, `ECB/EXR/M.USD+ZZZ.EUR.SP00.A` returned `num_found = 1` with `series_code = M.USD.EUR.SP00.A`; this check rejects it, so a mask never becomes a second stored id.
    - The three arrays must have equal lengths, otherwise `Parse`.
 2. **Releases:**
    - **Facts (live 2026-12-07).** DBnomics has two kinds of dataset, and neither answers to the other's path form:
@@ -814,7 +893,7 @@ The decoder follows [json-stat.org/format](https://json-stat.org/format/) and th
      - A missing series inside an existing dataset is also a 404 ("Series '…' not found"). `HttpGateway` exposes only the status of a 404, not its body, so the module cannot tell the two 404s apart, and it does not try.
    - `Release(r)` → one request to `{dataset}:{r}`. A 404 is `NotFound`; there is no fallback.
    - `Latest` → the request uses `{dataset}:latest`. A 404 is `NotFound`; there is no fallback to the plain path.
-     - With PF-5b, a 3xx yields `ProviderError::Redirect`; its `Location` path is parsed (same host and same `/v22/series/{provider}/{dataset}:` prefix only, otherwise `Parse`). The concrete release is extracted, and exactly one follow-up GET is made to it.
+     - With PF-5b, a 3xx yields `ProviderError::Redirect`; its `Location` is parsed. Both forms are accepted: a relative path, or an absolute URL whose scheme is `https` and whose host is exactly `api.db.nomics.world` (live 2026-12-07 the `Location` is absolute: `https://api.db.nomics.world/v22/series/IMF/WEO:2025-04/…?observations=1&metadata=true`). The path must start with the same `/v22/series/{provider}/{dataset}:` prefix; anything else is `Parse`. The query of the `Location` is ignored and rebuilt by item 1. The concrete release is extracted, and exactly one follow-up GET is made to it.
      - Without PF-5b, the gateway returns the 3xx as `Status { status: 3xx }` (the production transport never follows redirects, `redirect::Policy::none()`), and the result is `ReleaseResolutionUnavailable`.
    - **`None` (Decision: plain first, then one `:latest` fallback).** This is the pin of every stored `dbn:` id (`from_series_id`) and of user input without a release. One request goes to the plain path. On 200 it is used. On **404 only**, exactly one retry follows the `Latest` procedure above for the same series. On any other error there is no retry. Outcomes:
      - plain dataset: 1 request;
@@ -829,7 +908,7 @@ The decoder follows [json-stat.org/format](https://json-stat.org/format/) and th
    - `observation_date` = `period_start_day` (§4.3.1).
 4. **S6:**
    - Every DBnomics series is `PersonalUse`, `share_alike = true` and `licence = "LicenseRef-DBnomics-upstream-terms"`.
-   - The attribution is `"Source: {provider.name} via DBnomics (CEPREMAP). Terms: {provider.terms_of_use}."`, with `upstream = provider_code`.
+   - The attribution is `"Source: {UPSTREAM_NAME} via DBnomics (CEPREMAP). Terms: {UPSTREAM_TERMS}."`, with `upstream = provider_code`.
    - The restriction `dbnomics.upstream_terms_unmapped` is always set (Q3).
    - `source_url` = the API URL of the series (no query).
 5. **Mirror lag.** `FreshnessHint.lagging` uses §4.3.3. `indexed_at` is shown as provenance.
@@ -844,7 +923,7 @@ The decoder follows [json-stat.org/format](https://json-stat.org/format/) and th
    - `structure` = `"ESTAT:{DATASET}({extension.version})"`. `source_url` = `https://doi.org/10.2908/{DATASET}`.
 4. **Discontinued datasets.** When the response for `PRC_HICP_MANR` is used, `SeriesMeta.dimensions` gains `("note","discontinued; superseded by PRC_HICP_MINR")`. It has been discontinued since 2025, replaced by `prc_hicp_minr` (inventory §3 [doc]). No silent redirection to another dataset.
 5. **S6 (`licence.rs`):**
-   - Base: `CC-BY-4.0`, `AttributionRequired`. The attribution is `"Source: Eurostat, DOI 10.2908/{DATASET}, accessed {captured_at:%Y-%m-%d}. Sentinel may have transformed or translated these data; Eurostat is not responsible for this use."` ([copyright-notice](https://ec.europa.eu/eurostat/help/copyright-notice)).
+   - Base: `CC-BY-4.0`, `AttributionRequired`. The attribution is `"Source: Eurostat, DOI 10.2908/{DATASET}, accessed {DATE}. Sentinel may have transformed or translated these data; Eurostat is not responsible for this use."` ([copyright-notice](https://ec.europa.eu/eurostat/help/copyright-notice)).
    - **Geo rule.** If the series has a `geo` dimension and its code is not in `ESTAT_COMMERCIAL_OK_GEOS`, the export class becomes `PersonalUse` with restriction `estat.non_eu_geo_noncommercial`.
      - `ESTAT_COMMERCIAL_OK_GEOS` (verified 2026-12-07, Q9) contains:
        - the EU-27 codes `AT BE BG CY CZ DE DK EE EL ES FI FR HR HU IE IT LT LU LV MT NL PL PT RO SE SI SK`;
@@ -856,6 +935,7 @@ The decoder follows [json-stat.org/format](https://json-stat.org/format/) and th
 ### 4.9 OECD connector (`oecd/`)
 
 1. **Request** per §4.5.2. Decoding per §4.5.3.
+   - **Identity.** The agency and flow are sent as typed. The API is case-insensitive for them, so the `DATAFLOW` identity check of §4.5.3 is what keeps one canonical id per series (D1): only the exact upper/lower case that the OECD returns yields data.
    - **Decision:** the rate limit is a token bucket of 48 per 3600 s with burst 8. That is 80% of the documented 60 downloads per hour; the English best-practice page still says 20, see Q1.
    - Lots with `+` are out of scope (one series per id).
    - HTTP 429 is handled by the gateway's backoff. 403 → `Provider` (VPN or anonymized traffic may be barred, inventory §4).
@@ -867,18 +947,18 @@ The decoder follows [json-stat.org/format](https://json-stat.org/format/) and th
    - `unit` = `UNIT_MEASURE`, `unit_mult` = `UNIT_MULT`, `decimals` = `DECIMALS`.
    - `source_url` = `https://data-explorer.oecd.org/vis?df[ds]=dsDisseminateFinalDMZ&df[ag]={agency}&df[id]={flow}&dq={key}` (inventory §4).
 4. **S6:**
-   - Base: `LicenseRef-OECD-TC-Data`, `AttributionRequired`. The attribution is `"Source: OECD ({flow}), {captured_at:%Y-%m-%d}."`.
+   - Base: `LicenseRef-OECD-TC-Data`, `AttributionRequired`. The attribution is `"Source: OECD ({FLOW}), {DATE}."`.
    - If any row has a `CONF_STATUS` column with a value other than `F` (`F` = "Free (free for publication)", inventory §4), the series becomes `PersonalUse` with restriction `oecd.conf_status_restricted`.
 
 ### 4.10 BIS connector (`bis/`)
 
-1. **Request** per §4.5.2 (v2, `Accept` via PF-5a). Decoding per §4.5.3.
+1. **Request** per §4.5.2 (v2, version `+`, `Accept` via PF-5a). Decoding per §4.5.3, including the `STRUCTURE_ID` identity check (a lower-case flow already answers 404 live, so the check is defensive).
    - A key with too many dimensions is rejected by the address layer and, defensively, by `DimensionCount`. The v1 quirk that returned the whole flow [obs] is handled by post-validation. Live on 2026-12-07, v2 answered 404 for `M.US.X`.
 2. **Values** arrive as CSV strings and are parsed with `f64::from_str`. Gaps are kept; for example, US daily policy rates skip dates (inventory §5).
 3. **Metadata.** `title` = `TITLE`, else `TITLE_TS`, else `TITLE_GRP`. `unit` = `UNIT_MEASURE`. The `SUPP_INFO_BREAKS` or `BREAKS` value, when non-empty, goes to `dimensions ("breaks", …)`. `SOURCE_REF`, when non-empty, goes to `upstream`. `PUBLICATIONS`, when non-empty, goes to `dimensions ("publications", …)` as provenance only (see the Decision below).
 4. **S6:**
    - `LicenseRef-BIS-terms-of-permitted-use`, `AttributionRequired`, with restrictions `bis.no_additional_charge`, `bis.translation_not_official` and `bis.no_endorsement`.
-   - The attribution is `"Source: BIS ({flow})."`. When `SOURCE_REF` is non-empty (for example in `WS_CBPOL`), it appends `" Original source: {SOURCE_REF}."`.
+   - The attribution is `"Source: BIS ({FLOW})."`. When `SOURCE_REF` is non-empty (for example in `WS_CBPOL`), it appends `" Original source: {SOURCE_REF}."`.
    - **Property prices (`WS_SPP`, `WS_DPP`, `WS_CPP`).** The BIS requires the national source to be quoted: "Series may be downloaded, reproduced and disseminated as long as the appropriate national source is quoted and the Terms of permitted use of BIS statistics are observed" (BIS, *Residential and commercial property prices – data sources*, `https://www.bis.org/pages/statistics/pp-sources.pdf`, last updated 31 July 2026, the target of the 301 from `https://www.bis.org/statistics/pp/disclaimer.htm`; accessed 2026-12-07).
    - **What the data actually carries (live 2026-12-07, DSDs from `https://stats.bis.org/api/v1/dataflow/BIS/{flow}/latest?references=datastructure`):**
      - `WS_SPP` (`BIS:BIS_SELECTED_PP(1.0)`) has dimensions `FREQ, REF_AREA, VALUE, UNIT_MEASURE` and attributes `BREAKS, COVERAGE, TITLE_TS, UNIT_MULT, OBS_STATUS, OBS_CONF, OBS_PRE_BREAK`. It has **no** per-series source attribute.
@@ -941,6 +1021,18 @@ docs         = ["https://ec.europa.eu/eurostat/web/user-guides/data-browser/api-
 accessed     = 2026-12-07
 ```
 
+The five files hold these values. `licence`, `export_class`, `share_alike` and `terms_url` equal the PF-4 row; `docs` lists the official URLs that §4.1 and the provider's own section cite; `accessed = 2026-12-07` everywhere.
+
+| `provider` | `attribution` (template) | `restrictions` |
+|---|---|---|
+| `worldbank` | `Source: World Bank, World Development Indicators ({LICENCE}). Original source: {SOURCE}.` | `[]` |
+| `dbnomics` | `Source: {UPSTREAM_NAME} via DBnomics (CEPREMAP). Terms: {UPSTREAM_TERMS}.` | `["dbnomics.upstream_terms_unmapped"]` |
+| `eurostat` | as in the example above | `["estat.non_eu_geo_noncommercial", "estat.third_party_ecb"]` |
+| `oecd` | `Source: OECD ({FLOW}), {DATE}.` | `["oecd.conf_status_restricted"]` |
+| `bis` | `Source: BIS ({FLOW}).` | `["bis.no_additional_charge", "bis.translation_not_official", "bis.no_endorsement", "bis.pp_national_source_required"]` |
+
+**Placeholders (one style everywhere).** `{DATE}` is `captured_at` in UTC as `YYYY-MM-DD`. `{DATASET}`, `{FLOW}` and `{REF_AREA}` are the requested codes. `{LICENCE}` and `{SOURCE}` are the WB metadata values of §4.6 item 5. `{UPSTREAM_NAME}` and `{UPSTREAM_TERMS}` are DBnomics `provider.name` and `provider.terms_of_use`. `{SOURCE_REF}` is the BIS attribute. The BIS suffixes `" Original source: {SOURCE_REF}."` and `" National source: see https://www.bis.org/pages/statistics/pp-sources.pdf ({REF_AREA})."` (§4.10 item 4) are appended by `licence.rs` and are not part of the `terms.toml` string. The `restrictions` array lists every id the provider can emit; a given series carries only those that apply.
+
 A test asserts three things:
 - each `terms.toml` `export_class` and `share_alike` matches PF-4;
 - `commercial_redistribution_allowed` is consistent with SPEC-0028 gate rule 3;
@@ -963,7 +1055,10 @@ pub struct MacroIntlProvider<S: MacroIntlSource> { source: S, resolver: Arc<Glob
 impl<S: MacroIntlSource> DataProvider for MacroIntlProvider<S> {
     type VendorQuery = MacroIntlQuery;
     type RawPayload = (SeriesCapture, Timestamp /* as_of */);
-    // transform_query: topic must be MacroPit(id) with provider_for(id) == source.provider_id(); else Unsupported.
+    // transform_query: topic must be MacroPit(id) with provider_for(id) == source.provider_id();
+    //   else ProviderError::Unsupported(..).into() (§4.0), with no transport request.
+    //   provider_for applies the §4.2.3 canonical check, so a non-canonical id is rejected here too.
+    //   The address is from_series_id(id); its series_id is the canonical id itself.
     // extract_raw: fetch_capture(addr, window, &[]).
     // transform_data: MacroObservations(observations filtered by obs.is_visible_as_of(as_of)), sorted.
 }
@@ -978,7 +1073,8 @@ pub struct WorldBankProvider; pub struct DbnomicsProvider; pub struct EurostatPr
 
 **Rules:**
 - **Visibility.** `transform_data` drops rows that are not visible at `as_of`, matching SPEC-0028 §4.6.5 for FRED. A request whose `as_of` precedes every `known_at` returns an empty `Ok`.
-- **Gateway.** Each connector must be built with a gateway whose limiter comes from `ProviderRegistry::limiter(id)`, so that every user of a provider shares one budget. A test asserts this via the registry.
+- **Window (Decision).** `ProviderRequest.start` and `end` map 1:1 to `ObsWindow.start` and `end` (inclusive, on `observation_date`). `None` means full history. There is no default or minimum window.
+- **Gateway.** The host builds each connector with a gateway whose limiter comes from `ProviderRegistry::limiter(id)`, so that every user of a provider shares one budget. `RateLimiter` exposes no identity, so the test is behavioural: two `EurostatProvider`s built over two `ScriptedTransport` gateways that share the one limiter of `registry.limiter("eurostat")` capture under `start_paused` time, and the second request is recorded ≥ 2 s after the first.
 - **Injection only.** The gateway and the clock are always injected by the host. No file under `src/macro_intl/**`, test or non-test, constructs a production transport, gateway or clock: the identifiers `ReqwestTransport`, `HttpGateway::new(`, `system_clock(`, `SystemClock` and `reqwest::Client` never appear there. Tests build gateways only with `HttpGateway::with_transport(Arc<ScriptedTransport>, …)` and clocks only with `FixedClock`. This makes "no live network in tests" mechanically checkable (§7).
 
 ### 4.13 Fixtures (`fixtures/**`, synthetic only)
@@ -990,22 +1086,22 @@ Every fixture is **hand-authored and synthetic**:
 
 | Provider | Files |
 |---|---|
-| worldbank | `wb_country.json` (BRA/BR, USA/US, WLD/1W aggregate, EMU/XC aggregate); `wb_series_page1.json` + `wb_series_page2.json` (`pages = 2`, descending, same `lastupdated`); `wb_series_page2_stamp_mismatch.json` (page 2 of the same capture with a different `lastupdated`, vector V17); `wb_series_forecast.json` (`obs_status "F"`); `wb_empty.json` (`[{…"total":0}, null]`); `wb_error_120.json` (HTTP 200); `wb_meta_ccby.json`; `wb_meta_other.json` (`License_Type "Custom"`); `wb_source_57.json` (`sourceid "57"`) |
-| dbnomics | `dbn_release.json` (provider `IMF`, `dataset_code "WEO:2025-04"`, `@frequency "annual"`, periods 2023 to 2027, `indexed_at "2025-05-15T11:13:27.379Z"`); `dbn_monthly_na.json` (contains `"NA"`); `dbn_unknown_freq.json` (`"@frequency": "bi-monthly"`); `dbn_errors.json`; `dbn_two_docs.json`; `dbn_period_mismatch.json` |
+| worldbank | `wb_country.json` (BRA/BR, USA/US, WLD/1W aggregate, EMU/XC aggregate); `wb_series_page1.json` + `wb_series_page2.json` (`pages = 2`, descending, same `lastupdated`); `wb_series_page2_stamp_mismatch.json` (page 2 of the same capture with a different `lastupdated`, vector V17); `wb_series_forecast.json` (`obs_status "F"`); `wb_empty.json` (`[{…"total":0}, null]`); `wb_error_120.json` (HTTP 200); `wb_meta_ccby.json`; `wb_meta_other.json` (`License_Type "Custom"`); `wb_source_57.json` (`sourceid "57"`); `wb_area_alias.json` (served for a request for area `ROM`, indicator `NY.GDP.MKTP.KD.ZG`; rows carry `countryiso3code "ROU"` and `indicator.id "NY.GDP.MKTP.KD.ZG"`, `sourceid "2"`, invented values) |
+| dbnomics | `dbn_release.json` (provider `IMF`, `dataset_code "WEO:2025-04"`, `@frequency "annual"`, periods 2023 to 2027, `indexed_at "2025-05-15T11:13:27.379Z"`); `dbn_monthly_na.json` (contains `"NA"`); `dbn_unknown_freq.json` (`"@frequency": "bi-monthly"`); `dbn_errors.json`; `dbn_two_docs.json`; `dbn_period_mismatch.json`; `dbn_series_code_mismatch.json` (`num_found = 1`, requested `ECB/EXR/M.USD+ZZZ.EUR.SP00.A`, returned `provider_code "ECB"`, `dataset_code "EXR"`, `series_code "M.USD.EUR.SP00.A"`, invented values) |
 | eurostat | `estat_hicp.json` (`updated "…+0100"`, status `e` on the last period); `estat_no_offset_summer.json`; `estat_dst_fold.json`; `estat_date_only.json`; `estat_sparse_fx.json` (`ERT_BIL_EUR_D`, weekend gaps); `estat_geo_us.json`; `estat_multi.json` (geo size 2); `estat_key_case.json` (`ea` versus `EA`); `estat_flags_combined.json` (`ep`, `m`, `:`) |
-| oecd | `oecd_cli.csv` (SDMX-CSV 1.0, **with BOM**, unordered periods); `oecd_eo_mixed.csv` (header exactly `DATAFLOW,REF_AREA,MEASURE,FREQ,TIME_PERIOD,OBS_VALUE,OBS_STATUS,UNIT_MEASURE,UNIT_MULT,CURRENCY,BASE_PER,METHODOLOGY,DECIMALS,PRICE_BASE,ADJUSTMENT` as observed live 2026-12-07; `DATAFLOW = OECD.ECO.MAD:DSD_EO@DF_EO(1.6)`, key `USA.GDPV_ANNPCT.A`, periods 2024 to 2028 in non-chronological order, **every `OBS_STATUS` empty**, invented values); `oecd_conf_c.csv`; `oecd_two_series.csv`; `oecd_dim_count.csv`; `oecd_dup_period.csv` |
+| oecd | `oecd_cli.csv` (SDMX-CSV 1.0, **with BOM**, unordered periods); `oecd_eo_mixed.csv` (header exactly `DATAFLOW,REF_AREA,MEASURE,FREQ,TIME_PERIOD,OBS_VALUE,OBS_STATUS,UNIT_MEASURE,UNIT_MULT,CURRENCY,BASE_PER,METHODOLOGY,DECIMALS,PRICE_BASE,ADJUSTMENT` as observed live 2026-12-07; `DATAFLOW = OECD.ECO.MAD:DSD_EO@DF_EO(1.6)`, key `USA.GDPV_ANNPCT.A`, periods 2024 to 2028 in non-chronological order, **every `OBS_STATUS` empty**, invented values); `oecd_conf_c.csv`; `oecd_two_series.csv`; `oecd_dim_count.csv`; `oecd_dup_period.csv`; `oecd_flow_case.csv` (same shape as `oecd_cli.csv`, `DATAFLOW = OECD.SDD.STES:DSD_STES@DF_CLI(4.1)`, served for a request typed in lower case) |
 | bis | `bis_cbpol.csv` (SDMX-CSV 2.0, header exactly `STRUCTURE,STRUCTURE_ID,ACTION,FREQ,REF_AREA,TIME_PERIOD,OBS_VALUE,UNIT_MEASURE,UNIT_MULT,TIME_FORMAT,COMPILATION,DECIMALS,SOURCE_REF,SUPP_INFO_BREAKS,TITLE,OBS_STATUS,OBS_CONF,OBS_PRE_BREAK`, invented `SOURCE_REF` text); `bis_spp.csv` (header exactly `STRUCTURE,STRUCTURE_ID,ACTION,FREQ,REF_AREA,VALUE,UNIT_MEASURE,TIME_PERIOD,OBS_VALUE,UNIT_MULT,BREAKS,COVERAGE,TITLE_TS,OBS_STATUS,OBS_CONF,OBS_PRE_BREAK`, `STRUCTURE_ID = BIS:WS_SPP(1.0)`, key `Q.US.N.628`); `bis_dpp.csv` (header exactly `STRUCTURE,STRUCTURE_ID,ACTION,FREQ,REF_AREA,COVERED_AREA,RE_TYPE,RE_VINTAGE,COMPILING_ORG,PRICED_UNIT,ADJUST_CODED,TIME_PERIOD,OBS_VALUE,COLLECTION,TIME_FORMAT,AVAILABILITY,BREAKS,COLLECTION_DETAIL,COVERAGE,DATA_COMP,DECIMALS,DOC_METHOD,MEASURE_DETAIL,META_UPDATE,PUBLICATIONS,TITLE_GRP,TITLE_GRP_COMPL,TITLE_GRP_NAT,UNIT_MEASURE,UNIT_MULT,OBS_CONF,OBS_PRE_BREAK,OBS_STATUS`, `STRUCTURE_ID = BIS:WS_DPP(1.0)`, key `Q.US.3.2.1.3.6.0`; first row attribute-only with `FREQ`, `TIME_PERIOD` and `OBS_VALUE` empty and an invented `PUBLICATIONS` URL under `example.org`; then 3 observation rows); `bis_daily_gaps.csv`; `bis_obs_conf_c.csv`; `bis_action_bad.csv` |
 
 ### 4.14 Cross-Spec Requests (filed by the Architect)
 
 | Id | Target | Request |
 |---|---|---|
-| X-28a | SPEC-0028 | PF-3 (boundary exception and rule-9 tolerance), PF-4 (five policy rows, flipped to `implemented = true` after merge), PF-5 (`with_accept`, `Redirect`/`location`). Add a parity test between `macro_intl/*/terms.toml` and the policy rows once both exist. |
+| X-28a | SPEC-0028 | (1) PF-3 as **Amendment A4**, one joint amendment with SPEC-0034 P5 and SPEC-0036 P7: carve-out and Protected-list entry for `src/macro_intl/**`, `src/macro_us/**` and `src/prediction/**`, rule-9 tolerance, and the shared hunks, on the A3 pattern. (2) PF-4 (five policy rows, flipped to `implemented = true` after merge). (3) PF-5 (`with_accept`, `Redirect`/`location`). (4) Not part of A4: M2 `fold_capture` exempts rows whose `segment_basis()` comes from a same-response stamp from `RELEASE_GAP_DAYS` (§4.4.2); if declined, the demotion is accepted. (5) A parity test between `macro_intl/*/terms.toml` and the policy rows once both exist. |
 | X-21 | SPEC-0021 | Eurostat series ids are `estat:<DATASET>/<KEY>` (§4.2.2), not the proposed `eurostat.<DATASET>.<KEY>`. HICP uses `PRC_HICP_MINR` (`prc_hicp_manr` is discontinued). ECB Data Portal stays unspecced (Q7 there). |
 | X-33 | SPEC-0033 (this Spec; filed by SPEC-0034 P7) | **Accepted.** (a) The US adapter is written by whichever Spec merges second; when SPEC-0034 merged first and recorded `ADAPTER_DEFERRED_TO_SPEC-0033`, this Spec writes `src/macro_intl/us_adapter.rs` (§2.1 conditional path, §4.2.8). (b) External codes skip `address.multi_value` and `address.wildcard`, and `scan_refs` keeps a `+` inside `{…}` (§4.2.1, §4.2.7). Both are tested in §7. |
 | X-34 | SPEC-0034 | Applied through PF-6. The adapter, wherever it lives (`macro_us/common/intl_adapter.rs` or `macro_intl/us_adapter.rs`), implements `NamespacedPrefix` on a private handler type, with the four methods of SPEC-0034 §4.2.6 unchanged, and so gets `PrefixHandler` by the blanket impl. `common/ids.rs` never implements a SPEC-0033 trait: it stays resolver-independent and always compiled. `register_us_prefixes(&mut GlobalSeriesResolver)` is called **by the host**, after `with_builtin()`. SPEC-0034's tests (or, in the deferred branch, `us_adapter_round_trip`) prove that the US handlers own no id of the five built-in namespaces (§4.2.3 disjointness). |
-| X-26 | SPEC-0026 | The `ProviderOrchestrator` routes `macro:pit:*` ids through `GlobalSeriesResolver::provider_for` (owner lookup, §4.2.3), for the built-ins and for any registered handler. It registers the US prefixes after `with_builtin()` through `crate::macro_intl::register_us_prefixes` or `crate::macro_us::register_us_prefixes`, whichever exists (§4.2.8; exactly one does when both modules are present). Once X-03 exists, it passes the open `PriorRow`s (including `last_seen`, needed by guard rule 3) to `fetch_capture`. |
-| X-03 | SPEC-0003 / SPEC-0027 | Persist `SeriesMeta` (title, unit, `unit_mult`, notes, licence, restrictions) and `ObsFlags` (including `projection_by_period`) in a side table keyed by `(series_id, vintage_id)`, so that S6 export checks survive restarts. Expose each open row's `last_seen`, so the host can build `PriorRow` (guard rule 3, §4.4.3). |
+| X-26 | SPEC-0026 | The `ProviderOrchestrator` routes `macro:pit:*` ids through `GlobalSeriesResolver::provider_for` (owner lookup, §4.2.3), for the built-ins and for any registered handler. It registers the US prefixes after `with_builtin()` through `crate::macro_intl::register_us_prefixes` or `crate::macro_us::register_us_prefixes`, whichever exists (§4.2.8; exactly one does when both modules are present). When `from_series_id` gives `address.unknown_namespace` (for example the dotted legacy ids `fred.*`, `bcb.sgs.*`, `ibge.sidra.*`), the host falls back to its existing routing; an `address.ambiguous_owner` or `address.non_canonical` id is never routed and never falls back. Until X-03 lands, the host treats every `macro_intl` series as `PersonalUse` (not exportable) on the `DataProvider` path (§4.1). Once X-03 exists, it passes the open `PriorRow`s (including `last_seen`, needed by guard rule 3) to `fetch_capture`. |
+| X-03 | SPEC-0003 / SPEC-0027 | Persist `SeriesMeta` (title, unit, `unit_mult`, notes, licence, restrictions) and `ObsFlags` (including `projection_by_period`) in a side table keyed by `(series_id, vintage_id)`, so that S6 export checks survive restarts. Expose each open row's `last_seen`, so the host can build `PriorRow` (guard rule 3, §4.4.3). SPEC-0027 Amendment A1 is taken (the SPEC-0029/SPEC-0030 storage carve-outs), so this is a later SPEC-0027 amendment or a new storage Spec. |
 | X-02 | SPEC-0002 | When the core gains `KnownAtBasis` and `ExportClass`, replace the local mirrors (§4.3.4, §4.4.6). |
 | X-31 | SPEC-0031 | `BIS_REL_CAL` (columns `FREQ.CATEGORY.RELEASE_TYPE`, release date in `OBS_VALUE` as `YYYYMMDD`) is left to the calendar Spec. It must decode `RELEASE_TYPE` from an official source before any `known_at` use. |
 
@@ -1027,8 +1123,8 @@ Every fixture is **hand-authored and synthetic**:
 **Memory ceilings:**
 - `size_of::<IntlObservation>() ≤ 256` bytes and `size_of::<ObsFlags>() ≤ 64` bytes (asserted).
 - The decoders never copy the body into a second `String`. `csv` reads from `&[u8]`, and JSON is parsed with `sonic-rs` from the byte slice.
-- Peak transient memory per capture ≤ `body_len + 2 × rows × size_of::<IntlObservation>()`. This is reviewed, plus a test asserting `observations.capacity() ≤ rows_in`.
-- The idle state of the whole module (WB area table + metadata cache for 30 indicators) is ≤ 256 KiB (a count/size test).
+- Peak transient memory per capture ≤ `body_len + 2 × rows × size_of::<IntlObservation>()` is a **design bound**, enforced by the no-second-copy rule above (review). Its mechanical part is a test asserting `observations.capacity() ≤ rows_in` for every contract-test capture.
+- The idle state of the whole module (WB area table + metadata cache for 30 indicators) is ≤ 256 KiB. Test `idle_footprint`: load a synthetic area table of 300 rows and 30 synthetic metadata entries, then sum `size_of` of every map entry plus `capacity()` of every stored `String` and `Vec`, and assert the sum ≤ 262,144 bytes.
 - Request fan-out per capture: WB ≤ pages + 1; DBnomics ≤ 3 (pin `None` on a release-based dataset, §4.7 item 2; ≤ 2 for `Latest`, 1 for `Release`); Eurostat = 1; OECD = 1; BIS = 1. These are asserted with `ScriptedTransport::requests()`.
 
 No UI, DuckDB or Arrow IPC hot path is touched. The output reuses `macro_pit_arrow_schema()` unchanged.
@@ -1051,7 +1147,7 @@ cargo deny check
 python3 tools/check_deps.py
 python3 tools/sentinel_progress.py --local
 git checkout -- docs/progress.json docs/history.jsonl docs/progress.html Cargo.lock 2>/dev/null || true
-git diff --name-only origin/main...HEAD | grep -v '^crates/sentinel-providers/src/macro_intl/' && echo SCOPE_VIOLATION && exit 1 || echo SCOPE_OK
+( git diff --name-only origin/main...HEAD | grep -v '^crates/sentinel-providers/src/macro_intl/' && echo SCOPE_VIOLATION && exit 1 || echo SCOPE_OK )
 ```
 
 ---
@@ -1059,7 +1155,7 @@ git diff --name-only origin/main...HEAD | grep -v '^crates/sentinel-providers/sr
 ## 7. Binary Acceptance Criteria
 
 **Wiring and boundary:**
-- [ ] With PF-1 and PF-2 on `main`, `cfg!(sentinel_has_macro_intl)` is `true` exactly when `src/macro_intl/mod.rs` exists (asserted in `scan_tests.rs`), and this diff modifies neither `build.rs`, `lib.rs` nor `Cargo.toml`.
+- [ ] With PF-1 and PF-2 on `main`, `scan_tests.rs` asserts `cfg!(sentinel_has_macro_intl)` is `true` (the module compiles only then, so only this direction is testable from inside it), and this diff modifies neither `build.rs`, `lib.rs` nor `Cargo.toml`.
 - [ ] `python3 tools/check_deps.py` exits `0`, so `sentinel-providers` still depends only on `sentinel-core`.
 - [ ] `macro_intl_manifests()` returns exactly 5 manifests (`worldbank`, `dbnomics`, `eurostat`, `oecd`, `bis`) whose fields equal §4.11, and `register_macro_intl_providers` registers them into an empty `ProviderRegistry` without error.
 - [ ] `python3 tools/sentinel_progress.py --local` reports `providers_total` increased by exactly 5 against `main`.
@@ -1068,19 +1164,20 @@ git diff --name-only origin/main...HEAD | grep -v '^crates/sentinel-providers/sr
 - [ ] Every row of the §4.2.2 table parses to the stated `SeriesId` and pin.
 - [ ] `parse(alias(id)) == id` holds for 200 generated valid ids.
 - [ ] Each §4.2.5 error code is produced by at least one test input. `YF:` → `address.prefix_excluded`. `BLS:` → `address.prefix_not_implemented`. `BIS:CBPOL/M.US` → `address.syntax`, and the message contains `WS_CBPOL`.
-- [ ] A 129-byte canonical id → `address.too_long`. `WB:NY.GDP.MKTP.KD.ZG/BR` without a table → `address.wb_area_needs_iso3`; with `wb_country.json` loaded → `wb:NY.GDP.MKTP.KD.ZG/BRA`. `WB:…/1W` → error (aggregate iso2 never canonical).
+- [ ] A 129-byte canonical id → `address.too_long`. `WB:NY.GDP.MKTP.KD.ZG/BR` without a table → `address.wb_area_needs_iso3`; with `wb_country.json` loaded → `wb:NY.GDP.MKTP.KD.ZG/BRA`. `WB:NY.GDP.MKTP.KD.ZG/1W` with `wb_country.json` loaded → `address.wb_aggregate_iso2`, and its English message contains `WLD`; the same input without a table → `address.wb_area_needs_iso3`. With the table loaded, `WB:NY.GDP.MKTP.KD.ZG/QQ` (in no row) → `address.wb_area_needs_iso3`, and `WB:NY.GDP.MKTP.KD.ZG/WLD` → `wb:NY.GDP.MKTP.KD.ZG/WLD`.
 - [ ] `scan_refs` returns 2 ordered ranges for `"{ESTAT:PRC_HICP_MINR/M.RCH_A.TOTAL.EA} - {WB:FP.CPI.TOTL.ZG/WLD}"`; 17 references → `address.too_many_refs`; `"{WB:X/BRA"` → `address.unbalanced_brace`.
-- [ ] Registering a test-only `NamespacedPrefix` for `BLS` (namespace `bls`) succeeds, after which `parse("BLS:X1").series_id == "bls:X1"`, `provider_for("bls:X1")` is that handler's provider id, and `alias` round-trips. Registering a second handler for `WB` fails with `address.duplicate_handler`. Registering prefix `ZZ` fails with `address.prefix_not_reserved`.
-- [ ] A test-only `PrefixHandler` for `BEA` that owns **dotted** ids (`canonical("X") == "beatest.X"`) registers, and `provider_for("beatest.X")` routes to it, while `provider_for("bls.X")` (no owner) returns `None` and `from_series_id` gives `address.unknown_namespace`. Two test handlers that both own `dup:X` make `provider_for("dup:X")` return `None` and `from_series_id` give `address.ambiguous_owner`.
-- [ ] `address.rs` contains no reference to any other provider module (`macro_us`, `official`, `stream`, `global`, `rosetta`), asserted by `scan_tests.rs`. No file under `src/macro_intl/` other than `us_adapter.rs` contains `macro_us::` (needle built with `concat!`).
+- [ ] Registering a test-only `NamespacedPrefix` for `BLS` (namespace `bls`) succeeds, after which `parse("BLS:X1").series_id == "bls:X1"`, `provider_for("bls:X1")` is that handler's provider id, and `alias` round-trips. Registering a second `BLS` handler then fails with `address.duplicate_handler`. Registering a handler for `WB` (handled, and not in `REGISTRABLE_PREFIXES`) fails with `address.duplicate_handler`, proving check 1 runs before check 2. Registering prefix `ZZ` or `YF` fails with `address.prefix_not_reserved`. `REGISTRABLE_PREFIXES == ["BLS", "BEA", "EIA", "FISCAL", "CFTC"]`.
+- [ ] A test-only `PrefixHandler` for `BEA` that owns **dotted** ids (`canonical("X") == "beatest.X"`) registers, and `provider_for("beatest.X")` routes to it, while `provider_for("bls.X")` (no owner) returns `None` and `from_series_id` gives `address.unknown_namespace`. On a fresh `with_builtin()` resolver, two test-only `PrefixHandler`s for `EIA` and `FISCAL` (`namespace_hint() == None`) that both own `dup:X` **both register successfully** (`register` never inspects ids), and then `provider_for("dup:X")` returns `None` and `from_series_id` and `alias` give `address.ambiguous_owner`.
+- [ ] **Canonical check (§4.2.3).** `from_series_id` and `alias` give `address.non_canonical`, and `provider_for` returns `None`, for `estat:prc_hicp_minr/M.RCH_A.TOTAL.EA`, `wb:ny.gdp.mktp.kd.zg/bra` and `dbn:IMF/WEO:2025-04/BRA.NGDP_RPCH.pcent_change`. Through `MacroIntlProvider` (Eurostat and World Bank), a `MacroPit` topic with either of the first two ids gives `CoreError::Provider(s)` with `s.starts_with("unsupported request: macro_intl: ")` and zero transport requests. The canonical forms `estat:PRC_HICP_MINR/M.RCH_A.TOTAL.EA` and `wb:NY.GDP.MKTP.KD.ZG/BRA` route to `eurostat` and `worldbank`, and `from_series_id(id).series_id == id`.
+- [ ] `address.rs` contains no reference to any other provider module, asserted by `scan_tests.rs` with case-sensitive path needles: `crate::X` and `super::X` for each X in `macro_us`, `official`, `stream`, `global`, `rosetta` (bare words are not needles, so doc text such as "global series address layer" passes). No file under `src/macro_intl/` other than `us_adapter.rs` contains `macro_us::` (needle built with `concat!`).
 - [ ] **External codes (always runs).** A test-only `NamespacedPrefix` for `CFTC` (namespace `cftctest`, identity `normalize`) registers, and `parse("CFTC:tff/fo/13874+/oi").series_id == "cftctest:tff/fo/13874+/oi"` (no `address.multi_value`), while `parse("ESTAT:PRC_HICP_MINR/M.RCH_A+B.TOTAL.EA")` still gives `address.multi_value`. `parse("CFTC:a{b")` gives `address.invalid_char`. With that handler registered, `scan_refs(r, "{CFTC:tff/fo/13874+/oi} + {WB:FP.CPI.TOTL.ZG/WLD}")` returns 2 ordered ranges, and the first address's id ends in `13874+/oi`.
-- [ ] **US adapter (§4.2.8).** The handoff contains the literal output of the §4.2.8 check from the final rebase and from the pre-merge re-run, and both are equal.
+- [ ] **US adapter (§4.2.8).** The handoff contains the literal output of the §4.2.8 check from the final rebase. The Tech Lead posts the literal output of the pre-merge re-run as a PR comment before merging, and it equals the handoff value (otherwise §4.2.8's rebase rule applies).
   - If it is `US_ADAPTER_NOT_HERE`: `test ! -e crates/sentinel-providers/src/macro_intl/us_adapter.rs` succeeds, and `grep -rn "sentinel_has_macro_us" crates/sentinel-providers/src/macro_intl | wc -l` prints `0`.
   - If it is `US_ADAPTER_REQUIRED_HERE`: `us_adapter.rs` exists, and the test `us_adapter_round_trip` (`#[cfg(all(test, sentinel_has_macro_us))]`) runs in `cargo test -p sentinel-providers macro_intl::` and passes (its name appears in the pasted output). After `with_builtin()` and `register_us_prefixes`: `parse("BLS:CUUR0000SA0").series_id == "bls:CUUR0000SA0"`; `parse("CFTC:tff/fo/13874+/lev_money_net").series_id == "cftc:tff/fo/13874+/lev_money_net"`; `alias` round-trips for both; `provider_for("fiscal:dtp/total") == Some("fiscal_data")`; `provider_for` of every §4.2.2 built-in example is unchanged (disjoint ownership); `parse("BLS:cuur 0000")` gives `address.invalid_char` (generic check, §4.2.1); a second `register_us_prefixes` gives `address.duplicate_handler`; `YF:` still gives `address.prefix_excluded`.
 
 **Periods, flags and D3:**
 - [ ] All 13 period vectors of §4.3.1 pass.
-- [ ] All `known_at` vectors V1 to V17 of §4.4.5 pass with exact UTC instants and the stated counters, and no emitted `known_at` in any contract test equals midnight UTC of a date-only stamp.
+- [ ] All `known_at` vectors V1 to V19 of §4.4.5 pass with exact UTC instants and the stated counters, and no emitted `known_at` in any contract test equals midnight UTC of a date-only stamp.
 - [ ] All period-rule vectors P1 to P10 of §4.3.2 pass.
 - [ ] `oecd_eo_mixed.csv` (empty `OBS_STATUS` everywhere) captured with `FixedClock(2026-12-07T23:31:16Z)`: the rows 2024 and 2025 have `projection = false` and `is_preliminary = false`; the rows 2026, 2027 and 2028 have `projection = true`, `projection_by_period = true`, `is_preliminary = true` and `flags.raw == ""`; `diagnostics.projection_by_period == 3`; `meta.notes` contains `"mixed_history_projection"`. `sentinel_core::select_pit_series` over the emitted `MacroObservation`s with `PointInTimeQuery { include_preliminary: false, as_of_date: captured_at, .. }` returns exactly the 2024 and 2025 rows.
 - [ ] `dbn_release.json` (`IMF`, `WEO:2025-04`, `indexed_at 2025-05-15T11:13:27.379Z`): rows 2023 and 2024 have `projection = false`; rows 2025, 2026 and 2027 have `projection = true`; `meta.notes` contains `"mixed_history_projection"`.
@@ -1101,7 +1198,8 @@ git diff --name-only origin/main...HEAD | grep -v '^crates/sentinel-providers/sr
   - `wb_empty.json` → `Ok` and empty;
   - `wb_source_57.json` → `UnsupportedWbSource`;
   - `wb_meta_other.json` → `ExportClass::PersonalUse`;
-  - a metadata 500 → data returned with `PersonalUse`.
+  - a metadata 500 → data returned with `PersonalUse`;
+  - `wb_area_alias.json` served for `WB:NY.GDP.MKTP.KD.ZG/ROM` → `IdentityMismatch { component: "area", .. }`, and zero rows are emitted; a variant whose rows carry `indicator.id "NY.GDP.MKTP.CD"` for a request of `NY.GDP.MKTP.KD.ZG/BRA` → `IdentityMismatch { component: "indicator", .. }`, and zero rows are emitted.
 - [ ] **DBnomics:**
   - `dbn_release.json` → `SeriesId` without the release, tag `dbnomics.i.2025-04`, `known_at == indexed_at`;
   - `"NA"` rows skipped and counted;
@@ -1109,8 +1207,9 @@ git diff --name-only origin/main...HEAD | grep -v '^crates/sentinel-providers/sr
   - `dbn_two_docs.json` → `NotASingleSeries`;
   - `dbn_period_mismatch.json` → `Parse`;
   - every series has `share_alike = true` and `PersonalUse`;
-  - `:latest` → `ReleaseResolutionUnavailable` without PF-5b, or a 302 + follow-up GET with exactly 2 requests with PF-5b, whichever is on `main` (the test detects which);
-  - **stored id of a release-based dataset:** `from_series_id("dbn:IMF/WEO/BRA.NGDP_RPCH.pcent_change")` gives pin `None`; through `MacroIntlProvider` with a `MacroPit` topic, scripted plain path → 404, `IMF/WEO:latest/…` → 302 with `Location: /v22/series/IMF/WEO:2025-04/BRA.NGDP_RPCH.pcent_change?observations=1`, concrete path → `dbn_release.json`. With PF-5b: exactly 3 requests in that path order, rows emitted, tag `dbnomics.i.2025-04`. Without PF-5b: exactly 2 requests and `ReleaseResolutionUnavailable`;
+  - the handoff records `PF5B_PRESENT` or `PF5B_ABSENT` (§2.3 PF-5(b)), and the tests assert only the matching branch: `:latest` → `ReleaseResolutionUnavailable` under `PF5B_ABSENT`, or a 302 + follow-up GET with exactly 2 requests under `PF5B_PRESENT`;
+  - `dbn_series_code_mismatch.json` → `IdentityMismatch { component: "series", .. }`, and no row is emitted;
+  - **stored id of a release-based dataset:** `from_series_id("dbn:IMF/WEO/BRA.NGDP_RPCH.pcent_change")` gives pin `None`; through `MacroIntlProvider` with a `MacroPit` topic, scripted plain path → 404, `IMF/WEO:latest/…` → 302 with the live absolute form `Location: https://api.db.nomics.world/v22/series/IMF/WEO:2025-04/BRA.NGDP_RPCH.pcent_change?observations=1&metadata=true`, concrete path → `dbn_release.json`. Under `PF5B_PRESENT` the same test also runs with the relative form `/v22/series/IMF/WEO:2025-04/…` and with `https://example.org/v22/series/IMF/WEO:2025-04/…` (→ `Parse`, no third request). With PF-5b: exactly 3 requests in that path order, rows emitted, tag `dbnomics.i.2025-04`. Without PF-5b: exactly 2 requests and `ReleaseResolutionUnavailable`;
   - **plain dataset:** pin `None` with a scripted 200 on the plain path → exactly 1 request, no `:latest` request;
   - **unknown series:** plain 404 then `:latest` 404 → `NotFound` with exactly 2 requests;
   - **no fallback for explicit pins:** `Release("2025-04")` with a scripted 404 → `NotFound` with exactly 1 request; `Latest` with a scripted 404 → `NotFound` with exactly 1 request; pin `None` with a scripted 400 on the plain path → `SourceRejected` with exactly 1 request (only a 404 triggers the fallback).
@@ -1121,7 +1220,7 @@ git diff --name-only origin/main...HEAD | grep -v '^crates/sentinel-providers/sr
   - `estat_sparse_fx.json` emits only non-null positions with `estat.third_party_ecb`;
   - `estat_geo_us.json` → `PersonalUse` with `estat.non_eu_geo_noncommercial`;
   - the attribution contains `DOI 10.2908/PRC_HICP_MINR`;
-  - two sequential captures are spaced ≥ 2 s under `start_paused` time.
+  - two sequential captures are spaced ≥ 2 s under `start_paused` time, including two `EurostatProvider`s that share `registry.limiter("eurostat")` (§4.12 Gateway rule);
 - [ ] **OECD:**
   - the request is `…/data/OECD.SDD.STES,DSD_STES@DF_CLI,/USA.M.LI.IX._Z.AA.IX._Z.H?format=csvfile`;
   - the BOM-prefixed `oecd_cli.csv` parses and comes out sorted;
@@ -1130,29 +1229,31 @@ git diff --name-only origin/main...HEAD | grep -v '^crates/sentinel-providers/sr
   - `oecd_two_series.csv` → `NotASingleSeries`;
   - `oecd_dim_count.csv` → `DimensionCount`;
   - `oecd_dup_period.csv` → `Parse`;
+  - `oecd_flow_case.csv` served for `OECD:oecd.sdd.stes/dsd_stes@df_cli/USA.M.LI.IX._Z.AA.IX._Z.H` → `IdentityMismatch { component: "dataflow", .. }`, and no row is emitted;
   - basis `Capture`, tag `oecd.c`.
 - [ ] **BIS:**
-  - the request path is `/api/v2/data/dataflow/BIS/WS_CBPOL/~/M.US` with `accept == Some("application/vnd.sdmx.data+csv;version=2.0.0")`;
+  - the request path is `/api/v2/data/dataflow/BIS/WS_CBPOL/+/M.US` (the `+` is not percent-encoded) with `accept == Some("application/vnd.sdmx.data+csv;version=2.0.0")`;
   - attributes are read by name from `bis_cbpol.csv`; its `SOURCE_REF` becomes `meta.upstream`, and the attribution contains `Original source: `;
   - `bis_spp.csv` (real `WS_SPP` column set, no source attribute): the attribution ends with `National source: see https://www.bis.org/pages/statistics/pp-sources.pdf (US).`, `restrictions` contains `bis.pp_national_source_required`, and `export_class == PersonalUse`;
   - `bis_dpp.csv`: exactly 3 observations are emitted, `diagnostics.attribute_rows == 1`, `rows_in == 3`, no `KeyMismatch` from the attribute-only row's empty `FREQ`; `meta.title` comes from `TITLE_GRP`; `meta.dimensions` contains `("compiling_org", "3 General Government")` and `("publications", <the fixture URL>)`; the attribution does **not** contain the `PUBLICATIONS` URL and does contain the `pp-sources.pdf` pointer; `restrictions` contains `bis.pp_national_source_required`;
   - a `bis_dpp.csv` variant whose attribute-only row has `REF_AREA = GB` → `KeyMismatch` at position 2;
   - `bis_daily_gaps.csv` keeps its gaps (emitted count equals non-empty rows);
   - `bis_obs_conf_c.csv` rows are skipped as `confidential`;
-  - `bis_action_bad.csv` → `Parse`.
+  - `bis_action_bad.csv` → `Parse`;
+  - a `bis_cbpol.csv` variant whose `STRUCTURE_ID` is `BIS:WS_XYZ(1.0)` → `IdentityMismatch { component: "structure_id", .. }`.
 - [ ] **Errors:** for each provider, scripted 404 → `NotFound`, 400 → `SourceRejected`, 413 → `TooLarge`, and a 33 MiB body → `Parse`.
 
 **Adapter, S6, S5, freshness:**
 - [ ] `MacroIntlProvider` returns `ProviderOutput::MacroObservations` filtered by `as_of`: with `as_of` one second before V3's `known_at`, the Eurostat capture yields 0 rows; one second after, all rows.
-- [ ] A `MacroPit` topic whose id is owned by another handler, or by none, → `Unsupported`, with zero transport requests.
+- [ ] A `MacroPit` topic whose id is owned by another handler, or by none, gives `CoreError::Provider(s)` with `s.starts_with("unsupported request: macro_intl: ")` (§4.0), with zero transport requests.
 - [ ] `FreshnessHint` is `lagging = true` and `badge() == Stale` for a monthly series whose last period ended 121 days before `captured_at`, and `DelayedEod` at 119 days. An empty series is `lagging = true`.
 - [ ] Every `terms.toml` parses (`deny_unknown_fields`), and its export class is consistent with the manifest and PF-4 (§4.11).
-- [ ] Every request recorded across all contract tests has `Auth::None`. No log line captured by a `tracing` test subscriber contains `?` or a query string.
+- [ ] Every request recorded across all contract tests has `Auth::None`. No log line captured by a `tracing` test subscriber contains the query string of any recorded request (the text after `?` in its URL), nor any of the substrings `format=`, `per_page=`, `observations=`, `metadata=`, `startPeriod=`, `endPeriod=` or `TIME_PERIOD]=`.
 
 **Provenance, fixtures and hygiene:**
 - [ ] `scan_tests.rs` asserts these things. Every needle is built with `concat!` (for example `concat!("Reqwest", "Transport")`), so that `scan_tests.rs` itself is scanned like every other file and contains no literal needle:
   - every file under `fixtures/` has exactly one `FIXTURES.toml` row with `origin = "synthetic"`;
-  - no file under `src/macro_intl/` contains the strings `Fincept`, `PersonalBB` or `globalseries`;
+  - no file under `src/macro_intl/` contains the strings `Fincept`, `PersonalBB` or `globalseries` (case-sensitive byte match, so the Spec's own `GlobalSeriesResolver` does not match; `globalseries` is a file stem from the port-audit §6 exclusion list);
   - **no `.rs` file under `src/macro_intl/`** (every file, test or non-test, including `test_support.rs`, `perf.rs`, `scan_tests.rs`, every `contract_tests.rs` and every inline `#[cfg(test)]` module) contains `ReqwestTransport`, `HttpGateway::new(`, `system_clock(`, `SystemClock` or `reqwest::Client`. The file list is produced by walking the directory, not by a hard-coded list, and the test asserts that it found at least 25 `.rs` files.
 - [ ] **No live network in tests (mechanical).** This criterion passes **if and only if** (a) the `scan_tests.rs` network scan above passes, and (b) every contract test that performs a fetch asserts `!transport.requests().is_empty()` on its `ScriptedTransport` after the capture, which proves the scripted path was used. Tests that assert "no transport call" (address parse failures) assert `transport.requests().is_empty()` instead. A `ScriptedTransport` with no scripted response for a request returns an error, so an unscripted request fails the test rather than reaching the network.
 - [ ] All §5 perf gates pass in release mode, with medians recorded in the handoff.
@@ -1167,7 +1268,7 @@ git diff --name-only origin/main...HEAD | grep -v '^crates/sentinel-providers/sr
 
 ## 8. Owner Questions (each with a recommendation)
 
-1. **Q1: OECD rate limit.** The OECD news page documents 60 data downloads per hour, but the English best-practice page still says 20, and the official pages answer 403 to automated clients. *Recommendation:* keep the token bucket at 48 per hour with burst 8. The owner confirms the current figure in a browser before merge and lowers it to 16/h if the page still says 20.
+1. **Q1: OECD rate limit.** The OECD news page documents 60 data downloads per hour, but the English best-practice page still says 20, and the official pages answer 403 to automated clients. *Recommendation:* keep the token bucket at 48 per hour with burst 8. The owner confirms the current figure in a browser before merge and lowers it to 16/h if the page still says 20. Such a change moves three values together before merge: the PF-4 `oecd` row (`limits`; Architect), `oecd/provider.toml` (implementer) and the §4.11 table of this Spec (Architect), so the policy parity test stays green.
 2. **Q2: BIS commercial redistribution.** The BIS allows commercial products only "without additional charge" and says "No other use is permissible". *Recommendation:* keep `commercial_redistribution_allowed = false` and `ai_exposure = personal_unverified` while Sentinel is private and non-commercial. Revisit when the nonprofit open-source release is defined; a free nonprofit distribution most likely qualifies.
 3. **Q3: DBnomics upstream licences.** Each upstream (IMF, ECB, Eurostat, OECD, …) has its own terms, and DBnomics-aggregated datasets are ODbL share-alike. *Recommendation:* keep every DBnomics series `PersonalUse` with share-alike flagged. Prefer the direct connectors of this Spec for the same data. Add a per-upstream mapping table later, in an amendment, only for upstreams whose terms the owner has read.
 4. **Q4: Eurostat `ERT_*` and `IRT_*` datasets (ECB-sourced).** *Recommendation:* `PersonalUse` until a future ECB Data Portal Spec verifies the ECB's reuse terms. The data stays usable for private analysis.
@@ -1180,3 +1281,36 @@ git diff --name-only origin/main...HEAD | grep -v '^crates/sentinel-providers/sr
 11. **Q11: World Bank time zone.** The World Bank publishes no time zone for `lastupdated`. *Recommendation:* keep D3's unknown-zone rule (`D + 1 12:00Z`). Assuming `America/New_York` would move `known_at` about 7 hours earlier with no documentary basis.
 12. **Q12: BIS property-price national sources.** The BIS lets property-price series be reproduced only when "the appropriate national source is quoted", but the data names no source per series: `WS_SPP` has no source attribute, `COMPILING_ORG` in `WS_DPP`/`WS_CPP` is only a category, and `PUBLICATIONS` can point to a commercial distributor (§4.10.4, live 2026-12-07). Several listed sources are private compilers. *Recommendation:* keep the fixed pointer to `pp-sources.pdf` plus `bis.pp_national_source_required` and `PersonalUse` for all three flows. Lift it later, in an amendment, with a per-country source table that the owner has read from the BIS document, and only for countries whose national source is a public body.
 13. **Q13: Coordination of the prefix seam with SPEC-0034.** The owner rule is the same in both Specs: the adapter that registers BLS, BEA, EIA, FISCAL and CFTC is written by whichever Spec merges **second**, in its own tree, so that its own CI compiles and tests it (SPEC-0034 P7 and §4.2.6; this Spec §4.2.8 and X-33). If this Spec merges first, SPEC-0034 writes `macro_us/common/intl_adapter.rs`. If SPEC-0034 merges first, it records `ADAPTER_DEFERRED_TO_SPEC-0033` and this Spec writes `macro_intl/us_adapter.rs`. The real merge-order constraint is not an order but a serialization: the two PRs must not be merged back to back without re-running the §4.2.8 check (and SPEC-0034's check 6) on the `main` that results from the first merge; if it changed, the second branch is rebased and its adapter step redone. *Recommendation:* the Architect lands PF-6 (trait name `NamespacedPrefix` for the adapter, `ids.rs` stays resolver-independent, the re-check rule) in the same pre-flight commit as PF-1/PF-2, and the Tech Lead merges the two PRs on different days or re-runs both checks in between. Alternative considered and rejected: this Spec always owns the adapter. It would then be compiled for the first time by SPEC-0034's merge whenever this Spec lands first, which SPEC-0034 explicitly forbids.
+
+---
+
+## 9. Review Log
+
+- **Final round (2026-12-07, Architect-delegated spec editor).** Closes the three residual blocking findings left after two review rounds and the two skeptic-confirmed findings of the final fix (B4, B5), renumbers the SPEC-0028 request and takes the cheap non-blocking notes.
+  - **B1, World Bank aggregate `iso2Code`.** The area table maps `iso2Code → id` from non-aggregate rows only. With the table loaded, an aggregate's `iso2Code` gives the new code `address.wb_aggregate_iso2`, whose message names the 3-letter id. Without the table it gives `address.wb_area_needs_iso3`. The §7 criterion now names the table state and the code for each case (§4.2.4, §4.2.5, §4.6 item 6). Option chosen: a new named code rather than `address.syntax`.
+  - **B2, `register`.** The reserved list is the closed `REGISTRABLE_PREFIXES` (`BLS`, `BEA`, `EIA`, `FISCAL`, `CFTC`); `YF` and the five built-ins are not registrable. The check order is fixed: `duplicate_handler` first, then `prefix_not_reserved`. `address.ambiguous_owner` is produced only at routing time, and `register` never inspects ids (§4.2.3, §4.2.5, §4.2.6, §7). Option chosen: no `sample_ids()` trait method; the `dup:X` criterion stays and now says both registrations succeed.
+  - **B3, one canonical id per series (D1).** Every connector now checks the identity the response returns, fails closed with the new `MacroIntlError::IdentityMismatch`, and has a fixture and criterion for it: DBnomics `provider_code`, dataset and `series_code` (`dbn_series_code_mismatch.json`), OECD `DATAFLOW` (`oecd_flow_case.csv`) and BIS `STRUCTURE_ID` (§4.2.1, §4.5.3, §4.7 item 1, §4.9 item 1, §4.10 item 1). Options chosen: rely on post-validation for DBnomics masks, with no grammar change; and a byte-for-byte `DATAFLOW` check for OECD instead of upper-casing.
+  - **B4, World Bank response identity (final fix).** The WB API serves legacy area codes as aliases (live 2026-12-07: `ROM` → `ROU`, `ZAR` → `COD`, `KSV` → `XKX`, `TMP` → `TLS`), so `wb:…/ROM` and `wb:…/ROU` would have stored one series twice. §4.6 item 2 now requires `countryiso3code` and `indicator.id` on every row to equal the requested `AREA` and `IND` byte for byte, otherwise `IdentityMismatch { component: "area" | "indicator", .. }` with no row emitted. World Bank joins the §4.2.1 Decision list, the §4.0 component comment and the §4.5.5 row. New fixture `wb_area_alias.json` and a §7 World Bank criterion.
+  - **B5, non-canonical stored ids at routing time (final fix).** `owns` checks only the namespace, and `SeriesId::new` only whitespace and length, so `estat:prc_hicp_minr/…` or `wb:ny.gdp.mktp.kd.zg/bra` could be routed and stored next to the canonical id. §4.2.3 now adds a canonical check: `from_series_id`, `alias` and `provider_for` accept an owned id only if `handler.canonical(code_of(handler.alias(id)?)) == id`; otherwise the new code `address.non_canonical` (§4.2.5), and `provider_for` returns `None`, so `transform_query` rejects the topic with zero requests (§4.12). `GlobalAddress.series_id` is the given id, now provably canonical. X-26 never routes or falls back on that code. New §7 criterion. Option chosen: a new named code rather than `address.syntax`, so the host can tell it apart from a parse error.
+  - **SPEC-0028 amendment letter.** A3 is taken by the SPEC-0029 to SPEC-0031 carve-outs (merged, PR #24). PF-3, SPEC-0034 P5 and SPEC-0036 P7 are now one joint **Amendment A4**, on the A3 pattern (carve-out, Protected list, fixtures note, `policy_gate` rule 9, shared hunks). The `RELEASE_GAP_DAYS` exemption is a separate X-28a item, outside A4.
+  - **Non-blocking notes taken:**
+    - the `MacroIntlError` enum is written out, and the `Unsupported` assertion is exact (§4.0);
+    - PF-5(b) handling: `PF5B_PRESENT`/`PF5B_ABSENT` is recorded in the handoff, and a follow-up rule covers (b) landing late. The header lists PF-5(b) as soft;
+    - the S6 `DataProvider`-path limitation is stated, with an X-26 rule (§4.1);
+    - the inert prior guard on that path is an accepted limitation (§4.4.3);
+    - absent or odd stamps fall back to `Capture` with `stamp_unusable`, with vectors V18 and V19 (§4.4.1);
+    - BIS version token `+` instead of `~`; BIS media type 2.0.0 is kept as an explicit Decision (§4.5.2);
+    - Eurostat structure from `extension.version` (§4.5.4);
+    - DBnomics absolute `Location` (§4.7);
+    - `end_of_period` defined (§4.3.3);
+    - window mapping (§4.12);
+    - all five `terms.toml` values, with one placeholder style (§4.11);
+    - measurable memory and limiter tests (§5, §4.12);
+    - `us_adapter.rs` static table (§4.2.8);
+    - PF-6 covers the P7 sentence;
+    - X-26 fallback routing; scan needles are case-sensitive path needles; the S5 log check is narrowed to query strings; the cfg criterion runs one way only; the pre-merge re-run goes in a PR comment; the §6 scope line runs in a subshell;
+    - the Q1 change set is named.
+  - **Not taken:**
+    - the Eurostat datacode link next to the DOI: the DOI already resolves to the dataset page;
+    - switching BIS to SDMX-CSV 1.0.0: it needs a live re-check of the `WS_DPP` attribute-only row first, so it stays the documented fallback;
+    - text-verifying the `pp-sources.pdf` quote: the reviewers could not text-verify it, and the quote is unchanged.

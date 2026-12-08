@@ -9,7 +9,7 @@
     - `SPEC-0022` M1: `sentinel_core::analytics` (`vol::{OptionRight, implied_vol}`, `AnalyticsError`), the `option_chain_snapshots` schema, the `fetch_analytics_arrow` door, `SXA1`, `AnalyticsHostContext` and the live-vs-demo rule.
     - `SPEC-0028` M1: the `providers.toml` policy rows, the opt-in gate (`FetchMode`, `OptInGrant`) and HTTP resilience.
     - `SPEC-0028` M2: `sentinel_core::calendar::Anbima`.
-    - `SPEC-0028` Amendment carving `src/prediction/**` out of its boundary (pre-flight P7).
+    - `SPEC-0028` Amendment A4 carving `src/prediction/**` out of its boundary (pre-flight P7; one joint amendment with SPEC-0033 PF-3 and SPEC-0034 P5).
     - `SPEC-0011` consolidated catalog amendment (pre-flight P5).
     - `SPEC-0020`: UI kit, Panel Host and the demo workspace.
   - **Soft (demo data is served until they land):**
@@ -78,7 +78,7 @@ When the Spec is complete:
 
 The implementing agent may create or modify **only** the paths below, in an isolated Git worktree. Everything else is a blocking violation. These are all **new** directories or files. SPEC-0022 globs (`crates/sentinel-core/src/analytics/**`, `crates/sentinel-core/tests/analytics_*.rs`, `crates/sentinel-core/tests/fixtures/analytics/**`, `apps/desktop/src-tauri/src/analytics/**`) cover some of them by pattern. They stay disjoint because SPEC-0022 M1 must be merged before this Spec starts (it is a hard dependency), and SPEC-0022 never creates these sub-paths.
 
-**Disjointness with SPEC-0028.** SPEC-0028 §2 claims `crates/sentinel-providers/src/**` in every milestone, with a closed list of read-only exceptions (`src/stream/**`, `src/global/**`, `src/rosetta/**`, `src/news/**` by its Amendment A1, `src/brapi/**`, `src/official/b3_cotahist/**`). `src/prediction/**` is not in that list, so it falls inside the SPEC-0028 glob. This matters because SPEC-0036 M1 depends only on SPEC-0028 M1 (and M2 on SPEC-0028 M2), while SPEC-0028 M3 may still be open in parallel and still holds the `src/**` claim. Pre-flight **P7** removes the overlap: a SPEC-0028 amendment, worded like A1, excludes `src/prediction/**` from SPEC-0028 in every milestone. Without P7 on `main` the two Specs overlap, and M1 stops with `BLOCKED: pre-flight P7`. Reading is not owning: SPEC-0028's `policy_gate` may still glob `src/**/provider.toml` read-only, and this module ships no `provider.toml` (§4.5). The `crates/sentinel-core` paths of this Spec do not touch SPEC-0028's core paths (`src/calendar/**`, `src/lib.rs`, `tests/calendar.rs`).
+**Disjointness with SPEC-0028.** SPEC-0028 §2 claims `crates/sentinel-providers/src/**` in every milestone, with a closed list of read-only exceptions: `src/stream/**`, `src/global/**`, `src/rosetta/**`, `src/news/**` (Amendment A1), `src/fundamentals_br/**`, `src/rates/**` and `src/official/econ_calendar/**` (Amendment A3), `src/brapi/**` and `src/official/b3_cotahist/**`. `src/prediction/**` is not in that list, so it falls inside the SPEC-0028 glob. This matters because SPEC-0036 M1 depends only on SPEC-0028 M1 (and M2 on SPEC-0028 M2), while SPEC-0028 M3 may still be open in parallel and still holds the `src/**` claim. Pre-flight **P7** removes the overlap: SPEC-0028 **Amendment A4**, worded like A3, excludes `src/prediction/**` from SPEC-0028 in every milestone. Without P7 on `main` the two Specs overlap, and M1 stops with `BLOCKED: pre-flight P7`. Reading is not owning: SPEC-0028's `policy_gate` may still glob `src/**/provider.toml` read-only, and this module ships no `provider.toml` (§4.5). The `crates/sentinel-core` paths of this Spec do not touch SPEC-0028's core paths (`src/calendar/**`, `src/lib.rs`, `tests/calendar.rs`).
 
 ### Authorized Paths — Milestone M1 (Closed List)
 - `crates/sentinel-core/src/analytics/positioning/**` *(pure kernels, §4.2; the `mod.rs` stub is pre-created by P3)*
@@ -101,9 +101,9 @@ The implementing agent may create or modify **only** the paths below, in an isol
 | **P2** | M1 | `crates/sentinel-providers/src/lib.rs` | Add `#[cfg(sentinel_has_prediction)]` / `pub mod prediction;` next to the other `cfg` modules (alphabetical), and a module-doc bullet "`prediction` (SPEC-0036): keyless Kalshi/Polymarket REST metadata". The Cargo.toml is unchanged: `reqwest`, `sonic-rs`, `jiff`, `tracing` and `thiserror` are already declared. |
 | **P3** | M1 | `crates/sentinel-core/src/analytics/mod.rs` (SPEC-0022-owned) | Add `pub mod positioning;` and `pub mod prediction;` (alphabetical). Create `crates/sentinel-core/src/analytics/positioning/mod.rs` and `.../prediction/mod.rs`, each containing only a `//!` module doc, so `main` compiles. Core `Cargo.toml` is unchanged: the kernels use only dependencies core already declares (`arrow-array`, `arrow-schema`, `jiff` with `std`, `serde`, `thiserror`) plus `std`. There is no regex or Unicode-normalization crate; text folding is the closed std-only table of §4.3.7. |
 | **P4** | M2 | (a) `apps/desktop/src-tauri/src/analytics/mod.rs` (SPEC-0022-owned).<br>(b) Every construction site of `AnalyticsHostContext` outside `analytics/mod.rs` (SPEC-0006 XS-3 code; expected to be the single `fetch_analytics_arrow` handler in `apps/desktop/src-tauri/src/commands/datahub.rs`). The Architect locates them with `grep -rn "AnalyticsHostContext {" apps/desktop/src-tauri/src` and edits every hit that is not the struct definition. | 1. In (a), add `mod positioning;` and `mod prediction;`, with stubs `positioning/mod.rs` and `prediction/mod.rs` that each contain a `//!` doc and `pub(crate) async fn dispatch(_ctx: &AnalyticsHostContext, op: &str, _args_json: &str, _as_of: jiff::Timestamp) -> Result<Vec<u8>, crate::ipc_error::IpcError> { Err(crate::ipc_error::IpcError::UnknownOp { op: op.to_owned() }) }`.<br>2. In (a), in the op match, add two prefix arms before the unknown-op fallback: `op if op.starts_with("xa.opos.") => positioning::dispatch(ctx, op, args_json, as_of).await,` and `op if op.starts_with("xa.pred.") => prediction::dispatch(ctx, op, args_json, as_of).await,`.<br>3. In (a), add the field `pub prediction: Option<std::sync::Arc<dyn sentinel_core::analytics::prediction::PredictionSource>>` to `AnalyticsHostContext`, and an inherent constructor taking the pre-existing fields in declaration order: `pub(crate) fn new(analytical: sentinel_storage::AnalyticalStore, state: sentinel_storage::StateStore /* , any other field present on main, in order */) -> Self { Self { analytical, state, /* … */ prediction: None } }`, plus `pub(crate) fn with_prediction(mut self, p: std::sync::Arc<dyn sentinel_core::analytics::prediction::PredictionSource>) -> Self { self.prediction = Some(p); self }`.<br>4. In (b), replace each struct literal `AnalyticsHostContext { … }` with `AnalyticsHostContext::new(…)` carrying the same field values. X-4 later chains `.with_prediction(bridge)` at that site.<br>Done when `grep -rn "AnalyticsHostContext {" apps/desktop/src-tauri/src` returns only the struct definition, and `cargo check -p sentinel-desktop --all-targets` passes. |
-| **P5** | M2 | Consolidated catalog amendment (`commands.rs`, `registry.rs`, `command_status.rs`, `catalog.ts`, parity test, dashboard tables, CI `CATALOG_OK` count) | Add two codes:<br>• `OPOS` "Options positioning", domain *Derivatives, FX & Crypto/Perps*, scope `Security`, asset classes `EQ`, `ETF`, `IDX`, `CC`.<br>• `PRED` "Prediction markets board", domain *News, Events & Predictions*, scope `Global`, no classes.<br>`POLY` and `KALSHI` already exist and are not changed. Status stays `Planned`. Both codes are subject to Q3. |
+| **P5** | M2 | Consolidated catalog amendment (`commands.rs`, `registry.rs`, `command_status.rs`, `catalog.ts`, parity test, dashboard tables, CI `CATALOG_OK` count) | Add two codes:<br>• `OPOS` "Options positioning", domain *Derivatives, FX & Crypto/Perps*, scope `Security`, asset classes `EQ`, `ETF`, `IDX`, `CC`.<br>• `PRED` "Prediction markets board", domain *News, Events & Predictions*, scope `Global`, no classes.<br>`POLY` and `KALSHI` already exist and are not changed. Status stays `Planned`. Both codes are subject to Q3.<br>Resulting counts: the `CATALOG_OK` total rises by exactly 2 over its value on `main` at pre-flight. The domain *Derivatives, FX & Crypto/Perps* gains exactly 1 code, the domain *News, Events & Predictions* gains exactly 1, and every other domain count is unchanged. The Architect records the before and after numbers in the P5 PR. |
 | **P6** | M1 | `crates/sentinel-providers/src/policy/providers.toml` (SPEC-0028-owned) | Both rows already exist on `main` from SPEC-0028 M1 §4.3.3 (`personal_use`, `personal_unverified`, `automatic`, `implemented = false`). P6 **overwrites only the fields listed here** and adds no row; every other field keeps its SPEC-0028 value.<br>`[providers.kalshi]`: `tos_class = "free_api_terms"`, `export_class = "forbidden"`, `licence = "LicenseRef-Kalshi-Developer-Agreement-1.1"`, `ai_exposure = "never"`, `fetch_mode = "opt_in_download"`, `default_enabled = false`, `terms_url = "https://kalshi-public-docs.s3.amazonaws.com/Kalshi-Developer-Agreement.pdf"`, `verified_at = 2026-12-07`.<br>`[providers.polymarket]`: `export_class = "personal_use"`, `licence = "LicenseRef-Polymarket-ToS"`, `ai_exposure = "never"`, `terms_url = "https://polymarket.com/tos"`, `unverified = ["ai_exposure"]`.<br>Policy-gate rule 3 then also requires X-1. |
-| **P7** | M1 | `specs/SPEC-0028-providers-hardening.md` (SPEC-0028-owned), as an Architect amendment | Add a blockquote **Amendment A3** under Amendment A2 (A1 is SPEC-0032 `src/news/**`; A2 is SPEC-0030 X-30-04), and one bullet in §2:<br>• In the header blockquote: "**Amendment A3 (Architect — SPEC-0036 pre-flight P7):** SPEC-0036 owns `crates/sentinel-providers/src/prediction/**` (including `src/prediction/fixtures/**`), so that tree is excluded from this Spec's `crates/sentinel-providers` boundary in every milestone. The `tests/**` glob in §2 is unaffected: SPEC-0036 writes nothing under `tests/`. M3's `FIXTURES.toml` inventory, `fixtures_provenance` and `fixture_families` discovery cover `tests/fixtures/**` only and never read `src/prediction/fixtures/**`; SPEC-0036 §6 (`FIXTURES.md` check) and §7 enforce synthetic-only provenance for that folder."<br>• In §2, under "`crates/sentinel-providers/src/**`, **except** these trees", add the bullet `src/prediction/**` (SPEC-0036, Amendment A3); and extend the Protected list line `crates/sentinel-providers/src/{stream,global,rosetta}/**` to `{stream,global,rosetta,news,prediction}/**`.<br>If SPEC-0028 M3 is open when P7 lands, its branch rebases and re-applies only its own hunks. The Architect may fold this carve-out into the same SPEC-0028 amendment that carves out `src/macro_intl/**` (SPEC-0033 PF-3) and `src/macro_us/**` (SPEC-0034 P5); one amendment, one letter. If the next free amendment letter is not A3 when P7 lands, the Architect uses that letter and SPEC-0036 cites it unchanged in meaning. |
+| **P7** | M1 | `specs/SPEC-0028-providers-hardening.md` (SPEC-0028-owned), as an Architect amendment | **One joint amendment, A4.** A1 is SPEC-0032 (`news`), A2 is SPEC-0030 X-30-04 and A3 is the SPEC-0029/0030/0031 carve-outs (merged PR #24). P7, SPEC-0033 PF-3 (`src/macro_intl/**`) and SPEC-0034 P5 (`src/macro_us/**`) land together as **Amendment A4**, placed after A3 and shaped like A3. The SPEC-0036 items of A4 are:<br>1. **Carve-out.** `src/prediction/**`, including `src/prediction/fixtures/**`, is excluded from SPEC-0028's `crates/sentinel-providers` boundary in every milestone. The `src/**` glob of §2 does not reach it. SPEC-0036 writes nothing under `tests/` or `benches/`, so the `tests/**` glob needs no carve-out. In `sentinel-core`, SPEC-0036's paths (`src/analytics/{positioning,prediction}/**`, `tests/analytics_*.rs`, `tests/fixtures/analytics/**`) are disjoint from SPEC-0028's core paths and need no carve-out.<br>2. **§2 wording.** Under "`crates/sentinel-providers/src/**`, **except** these trees", add the bullet `src/prediction/**` (SPEC-0036, Amendment A4). In the Protected list, extend `crates/sentinel-providers/src/{stream,global,rosetta,news,fundamentals_br,rates}/**` to `{stream,global,rosetta,news,fundamentals_br,rates,macro_intl,macro_us,prediction}/**`.<br>3. **Shared hunks** (the §2 shared-hunk protocol; the second branch to merge rebases and re-applies only its own hunk): `src/lib.rs` gets `#[cfg(sentinel_has_prediction)] pub mod prediction;` (P2, alphabetical); `build.rs` gets the `sentinel_has_prediction` hook (P1); `src/policy/providers.toml` gets the P6 field overwrites on the existing `kalshi` and `polymarket` rows (no new row).<br>4. **Fixture gates.** `src/prediction/fixtures/**` is outside `tests/fixtures/`, so M3's `FIXTURES.toml` inventory, `fixtures_provenance` and `fixture_families` discovery never read it, like `src/fundamentals_br/fixtures/**` under A3 item 3. SPEC-0036 §6 (`FIXTURES.md` check) and §7 enforce synthetic-only provenance there.<br>5. **Policy gate.** `policy_gate` keeps globbing `src/**/provider.toml` read-only. `src/prediction/**` ships no `provider.toml` (§4.5), so it needs no rule-9 pending tolerance (unlike `macro_intl` and `macro_us`).<br>If SPEC-0028 M3 is open when A4 lands, its branch rebases and re-applies only its own hunks. If a different letter is free when A4 lands, the Architect uses it and SPEC-0036 cites it unchanged in meaning. |
 
 Pre-flight gate: before writing code, the implementer verifies that P1–P3, P6 and P7 (M1), or P4–P5 (M2), are on `main`, together with the hard dependencies in the header. If any is missing, stop and report `BLOCKED: pre-flight <id>` (for example `BLOCKED: pre-flight P7` when the SPEC-0028 carve-out of `src/prediction/**` is absent).
 
@@ -155,7 +155,7 @@ Rules S1–S6 and D1–D5 apply throughout. These rules bind every milestone:
 
 The data path for PRED: providers `PredictionService` runs in `sentinel-host` (SPEC-0026) and implements the core `PredictionSource` trait. The host exposes it over SHP1 (X-3). The desktop bridge implements the same trait over SHP1 (X-4) and injects it into `AnalyticsHostContext.prediction` (P4). The `xa.pred.*` ops then call it.
 
-While `prediction` is `None`, every `xa.pred.*` op returns `IpcError::DatasetUnavailable { dataset: "prediction_source" }`, so the widget switches to demo (SPEC-0022 §4.1 rule). No secret and no vendor HTTP client ever reaches `apps/desktop`.
+While `prediction` is `None`, every `xa.pred.*` op whose arguments and `asOfUtc` are valid returns `IpcError::DatasetUnavailable { dataset: "prediction_source" }` (check order of §4.6), so the widget switches to demo (SPEC-0022 §4.1 rule). No secret and no vendor HTTP client ever reaches `apps/desktop`.
 
 ### 4.1 Sources, Licences and Redistribution Classes (S6)
 
@@ -202,11 +202,13 @@ pub enum IvSource { ProvidedThenSolved, Solved }
 pub enum StalePolicy { Exclude, Include }
 pub enum MultiplierStatus { Verified, Inferred }
 pub enum PriceBasis { Mid, Mark, Settle }             // reported per series
+pub enum ExerciseStyle { European, American }         // SPEC-0022 `style` column: "E" | "A"
 
 /// One row of `option_chain_snapshots` (SPEC-0022 §4.2.8) after the host's as-of read.
 /// Optional X-2 columns are `None` until that amendment lands.
+/// The row's `known_at` stays in the host (§4.6.1 warnings); the kernel never sees it.
 pub struct ChainRow {
-    pub expiry_ts_ns: i64, pub strike: f64, pub right: OptionRight,
+    pub expiry_ts_ns: i64, pub strike: f64, pub right: OptionRight, pub style: ExerciseStyle,
     pub bid: Option<f64>, pub ask: Option<f64>, pub mark: Option<f64>, pub settle: Option<f64>,
     pub volume: Option<f64>, pub open_interest: Option<f64>, pub provided_iv: Option<f64>,
     pub open_interest_as_of: Option<jiff::civil::Date>,   // X-2
@@ -220,14 +222,15 @@ pub struct ResolveContext {
     pub t_years: Vec<f64>,                 // one per row, computed by the host per §4.2.2 (core has no calendar I/O)
     pub default_multiplier: Option<(f64, MultiplierStatus)>, // venue default, §4.2.3
     pub iv_source: IvSource, pub provided_iv_convention_matches: bool,
-    pub snapshot_ts_ns: i64, pub stale_after_ns: i64,        // §4.2.5
+    pub snapshot_ts_ns: i64,
+    pub stale_cutoff_ns: i64,              // an instant computed by the host, §4.2.5; a trade before it is stale
 }
 pub enum ExclusionReason {
     MissingOpenInterest, NonPositiveTime, MultiplierUnknown, MissingPrice,
     IvFailed, StalePremium, NonFinite,
 }
 pub struct Series {                         // a resolved row
-    pub row_index: u32, pub expiry_ts_ns: i64, pub strike: f64, pub right: OptionRight,
+    pub row_index: u32, pub expiry_ts_ns: i64, pub strike: f64, pub right: OptionRight, pub style: ExerciseStyle,
     pub t_years: f64, pub open_interest: Option<f64>, pub multiplier: Option<(f64, MultiplierStatus)>,
     pub sigma: Option<f64>, pub price_basis: Option<PriceBasis>, pub stale: Option<bool>,
     pub gamma_exclusion: Option<ExclusionReason>,        // None = usable for gamma metrics
@@ -263,12 +266,24 @@ The fields of each are fixed by the part schemas of §4.6.1.
 - **`Business252`** (B3 convention per the B3 *Manual de Apreçamento – Opções* v27, `T = DU/252`): `DU = Anbima::business_days(D + 1 day, E + 1 day)`. `D` is the snapshot's civil date in `America/Sao_Paulo` and `E` is the expiry date, so DU counts the business days in `(D, E]`.
   - This is a Sentinel decision: an end-of-day snapshot has no life left on D, and expiry day counts.
   - On expiry day DU = 0, which gives `NonPositiveTime` (inventory §18 edge case "DU = 0").
-- **Day-count routing**, a const table in `chain.rs`: `source_provider ∈ {"b3_cotahist", "brapi"}` maps to `Business252`; every other provider maps to `Act365F`. The host computes `t_years` with `sentinel_core::calendar::Anbima` (SPEC-0028 M2). The kernel never computes a calendar.
+- **Source-provider table** (`SOURCE_PROVIDERS`, a const table in `chain.rs`, keyed by the chain row's `source_provider`). It is the only place that maps a writer to its conventions. Every writer of `option_chain_snapshots` has a row, and any other id falls to the last row:
+
+  | `source_provider` | Day count | Venue zone (civil dates, D3) | Default multiplier (§4.2.3) | Currency fallback |
+  |---|---|---|---|---|
+  | `b3_cotahist`, `brapi` | `Business252` | `America/Sao_Paulo` | 1.0, `Inferred` | `BRL` |
+  | `deribit` (XS-8) | `Act365F` | `UTC` | 1.0, `Inferred` | null |
+  | any other id | `Act365F` | none: the D3 fallback applies (a date-only `D` is known at `D+1 12:00Z`, the end of `D` in UTC−12) | none (`MultiplierUnknown` unless X-2 supplies one) | null |
+
+  No US options writer exists in v1 (SPEC-0022: US options are BYOK and not in v1). When one lands, its id is added to this table with `Act365F`, `America/New_York` and a default multiplier of 100, `Inferred` (Cboe: "Generally, 100 shares"), through an amendment of this Spec. Until then a US id takes the "any other id" row.
+- **Day count.** The host computes `t_years` with `sentinel_core::calendar::Anbima` (SPEC-0028 M2) for `Business252`, and with the `Act365F` formula otherwise. The kernel never computes a calendar.
+- **Venue zone.** The host uses the table's zone for every civil date of this Spec: `D` for `Business252`, `provenance.observation_date`, the stale cutoff (§4.2.5) and the OI-date checks (§4.6.1). With no zone, `observation_date` is the UTC civil date of `snapshot_ts`, and the date-only bound is the D3 fallback above.
 - **Rate:**
-  - `rate_cc` comes from op argument `rateCc`, or from `rateSeriesId` read from `macro_pit` with `known_at ≤ asOf`.
-  - A series quoted as an annual-effective percentage (op argument `rateQuote = "annual_effective_pct"`) converts as `r = ln(1 + x/100)`.
-  - The default for B3 underlyings is `rateSeriesId = "bcb.sgs.4389"` with `annual_effective_pct`. The meaning of SGS 4389 ("CDI annualized, base 252") must be confirmed against the SGS metadata at implementation, and the result recorded in the handoff. If it is not confirmed, there is no default and a rate argument is required.
-  - When nothing is given, `r = 0` and the warning `rate_assumed_zero` is raised.
+  - `rate_cc` comes from op argument `rateCc`, or from a rate series read from `macro_pit`.
+  - **Which observation.** The host takes the row with the latest `observation_date ≤ provenance.observation_date`, among rows with `known_at ≤ asOf` and `is_preliminary = false`. SPEC-0028 Amendment A2 marks forward-filled SGS 432 and 4389 rows as preliminary, so they are never used. The row's `known_at` enters `provenance.known_at_ns`.
+  - A series quoted as an annual-effective percentage (`rateQuote = "annual_effective_pct"`) converts as `r = ln(1 + x/100)`. `rateQuote = "cc"` uses `x` as a continuous rate.
+  - The default for `Business252` underlyings is `bcb.sgs.4389` with `annual_effective_pct`. SPEC-0028 Amendment A2 catalogues 4389 as "CDI annualized base 252, % a.a.", so no live check is needed.
+  - An explicit `rateSeriesId` with no qualifying row returns `IpcError::InvalidArgument { field: "rateSeriesId", reason: "no_observation" }`. The default series with no qualifying row gives `r = 0` and the warning `rate_assumed_zero`.
+  - When no rate argument is given and there is no default (`Act365F`), `r = 0` with the warning `rate_assumed_zero`.
   - DI1 curve interpolation is out of scope (§3).
 - **Dividend yield:** `div_yield_cc` comes from op argument `divYieldCc`. When absent, `q = 0` with the warning `dividend_yield_assumed_zero`.
 
@@ -277,10 +292,10 @@ The fields of each are fixed by the part schemas of §4.6.1.
 The multiplier is the number of underlying units per contract. Its precedence:
 
 1. `ChainRow.contract_multiplier` (X-2), with `Verified` status when `multiplier_verified == Some(true)`.
-2. The venue default, all **`Inferred`**:
-   - `b3_cotahist`/`brapi`: **1.0**. B3 states contract size as "Quantidade de Ativos-objeto da opção" and quotes the premium per unit or lot by the quotation factor (OC 007/2026-VPC). Sentinel assumes that B3 open interest counts options, each on one underlying unit. This must be verified (Q4).
-   - US listed equity and ETF options providers: **100** (Cboe: "Generally, 100 shares").
+2. The venue default from the `SOURCE_PROVIDERS` table (§4.2.2), always **`Inferred`**:
+   - `b3_cotahist`/`brapi`: **1.0**. The B3 options product page (Appendix A) states contract size as "Quantidade de Ativos-objeto da opção" and quotes the premium per unit or lot by the quotation factor. Sentinel assumes that B3 open interest counts options, each on one underlying unit. This must be verified (Q4).
    - `deribit`: **1.0** (one coin per contract; verify in XS-8).
+   - A future US options writer: **100**, added to the table by amendment (§4.2.2).
 3. Otherwise `None`, which gives `MultiplierUnknown`.
 
 The `levels` and `meta` parts always carry the multiplier and its `verified`/`inferred` status (D5).
@@ -294,7 +309,7 @@ $$d_1=\frac{\ln(S/K)+(r-q+\tfrac12\sigma^2)T}{\sigma\sqrt T},\qquad \Gamma=\frac
 `bsm_gamma` returns `None` when any input is non-finite, or when `S ≤ 0`, `K ≤ 0`, `T ≤ 0` or `σ ≤ 0`.
 
 **Implied volatility per series** (`resolve_series`):
-- **Provided IV.** `ProvidedThenSolved` uses `provided_iv` only when `provided_iv_convention_matches` is true. The host sets that flag only for `deribit`, whose IV is ACT/365 like `Act365F`. The value must also be finite and in `[1e-4, 10]`.
+- **Provided IV.** `ProvidedThenSolved` uses `provided_iv` only when `provided_iv_convention_matches` is true. The host sets that flag only for `deribit`. Sentinel assumes Deribit IV is ACT/365 like `Act365F`; no Appendix A source confirms it, so it must be verified in XS-8, like the Deribit multiplier. The value must also be finite and in `[1e-4, 10]`.
 - **Solved IV.** Otherwise the series is solved with `analytics::vol::implied_vol(price, F, K, T, DF, right)` (SPEC-0022). The inputs are `F = S·e^{(r−q)T}` and `DF = e^{−rT}`, so Black-76 on `F` equals BSM with continuous yield `q`.
 - **Price used.** The order is:
   1. `Mid = (bid+ask)/2` when `0 < bid ≤ ask` and `(ask−bid)/mid ≤ 0.5` (the SPEC-0022 rule);
@@ -302,7 +317,7 @@ $$d_1=\frac{\ln(S/K)+(r-q+\tfrac12\sigma^2)T}{\sigma\sqrt T},\qquad \Gamma=\frac
   3. else `settle`.
   
   If there is none, the series gets `MissingPrice`. If the solver returns `None`, the series gets `IvFailed`.
-- **American exercise.** American-style series are inverted as European. The `meta` warning `american_as_european` is raised when any series is American. This is exact for calls without dividends and approximate for puts.
+- **American exercise.** Series with `style == American` are inverted as European. The host raises the `meta` warning `american_as_european=<n>` (§4.6.1), where `n` counts the selected series with `style == American`. This is exact for calls without dividends and approximate for puts.
 
 **Sign hypothesis.** A sign is always chosen by the user and never inferred. Each series gets a sign $s_i$:
 
@@ -330,15 +345,18 @@ The white paper states that a positive figure implies hedging that dampens volat
 
 - **A missing value never becomes zero.** A series with missing OI is `MissingOpenInterest`: it is excluded from gamma metrics and from max pain, and its count is reported.
 - **No valid series.** If no series is usable, every `totals` value is `null` (never 0), `profile` has 0 rows, and every gamma `levels` row has `value = null` with reason `no_usable_series`.
-- **Stale premium.** A premium is stale when `last_trade_ts_ns` is present and older than `stale_after_ns`. The host sets that window to 5 business days for `Business252` and 7 calendar days for `Act365F`.
-  - `StalePolicy::Exclude` (default) marks the series `StalePremium`. `Include` keeps it with the flag `stale_included`.
-  - When `last_trade_ts_ns` is absent, the series is included, `stale = None` is recorded, and the warning `staleness_unknown` is raised.
+- **Stale premium.** A premium is stale when `last_trade_ts_ns` is present and `last_trade_ts_ns < stale_cutoff_ns`. The host computes the cutoff instant:
+  - `Business252`: the start of `Anbima::add_business_days(D, −5)` in the venue zone (`D` as in §4.2.2);
+  - `Act365F`: `snapshot_ts_ns − 7 · 86_400 · 10⁹`.
+  
+  `StalePolicy::Exclude` (the op default) marks the series `StalePremium`. `Include` keeps it, counts it in the `stale_included` coverage row and raises the warning `stale_included=<n>`. When `last_trade_ts_ns` is absent, the series is included, `stale = None` is recorded, and the warning `staleness_unknown=<n>` is raised.
 - **Display filters do not change totals.** The strike-range display filter changes only rendering. Totals always cover every series of the selected expiries. Expiry selection (`expiries` argument) is an analysis choice, and it is part of `result_id`.
 - **Coverage ledger.** Coverage is reported by reason (series count and OI sum). The used OI share is `used_oi / total_oi`. Providers list only recently quoted series (brapi: series quoted within 10 days), so the widget always shows "partial chain" when the source is brapi.
-- **OI date.**
-  - `oi_lag_days = D − open_interest_as_of`. A lag > 1 business day raises the flag `oi_lagged`.
-  - If `open_interest_as_of` is absent, the flag is `oi_date_unknown`.
-  - **D3 check:** when `known_at < start of (open_interest_as_of + 1 day)` in the venue zone (`America/Sao_Paulo` for B3, `America/New_York` for US), the row is flagged `known_at_suspect`. The bound is the SPEC-0028 §4.4.7 `date_known_at` rule. S1 forbids this core op from calling the providers helper, so it computes the same instant with `jiff` (start of day, `.later()`), and a test pins it to SPEC-0028's vectors `(2024-03-28, America/Sao_Paulo)` → `2024-03-29T03:00:00Z` and `(2018-02-10, America/Sao_Paulo)` → `2018-02-11T02:00:00Z`. The op never corrects the row; correcting it is the writer's duty.
+- **OI date and D3 check: host only.** These checks need each row's `known_at` and a time zone, so they run in the host op (M2), never in the kernel. The kernel has no `known_at` input. The host reads `known_at` beside each `ChainRow` and applies the rules below to the selected rows that have OI. The emitted tokens are listed in the §4.6.1 warnings table.
+  - `oi_as_of` is the earliest `open_interest_as_of` among those rows (the most lagged), or null when every one is absent.
+  - `oi_lag_days = D − oi_as_of`, counted in business days (`Anbima`) for `Business252` and in calendar days otherwise. The warning `oi_lagged` is raised when the lag is > 1 business day (`Business252`) or > 3 calendar days (`Act365F`, so a normal weekend is not flagged; a Sentinel decision).
+  - A row with OI and no `open_interest_as_of` counts toward `oi_date_unknown=<n>`.
+  - **D3 check.** A row is suspect when `known_at < bound(open_interest_as_of)`. The bound is the SPEC-0028 §4.4.7 `date_known_at` rule: the start of `open_interest_as_of + 1 day` in the venue zone of §4.2.2 (start of day, `.later()` on a gap), or the D3 fallback `D+1 12:00Z` when the table gives no zone. The host computes it with `jiff`, since the desktop never links `sentinel-providers` (S1). Suspect rows count toward `known_at_suspect=<n>`. A host test pins the bound to SPEC-0028's vectors `(2024-03-28, America/Sao_Paulo)` → `2024-03-29T03:00:00Z` and `(2018-02-10, America/Sao_Paulo)` → `2018-02-11T02:00:00Z`, and to the fallback `(2024-03-28, no zone)` → `2024-03-29T12:00:00Z`. The op never corrects the row; correcting it is the writer's duty.
 
 #### 4.2.6 Gamma profile and flip (Sentinel definition; there is no official one)
 
@@ -352,7 +370,7 @@ The white paper states that a positive figure implies hedging that dampens volat
 - **Choice:** `flip` is the root nearest $S_0$, with ties going to the lower level. `flip_roots` reports every root.
 - **No root:** `flip = null` with reason `no_crossing_in_range`. Under `Unknown` the reason is `sign_unknown`.
 - **Arguments:** `analyze` validates `params` before any work. A non-finite value gives `AnalyticsError::InvalidParameter { name: "flip_range" | "flip_step", reason: "non_finite" }`. A finite value outside its range (`flip_range ∈ [0.05, 0.50]`, `flip_step ∈ [0.0005, 0.01]`, bounds inclusive) gives the same variant with `reason: "out_of_range"`. `flip_range` is checked first. The kernel has no `InvalidArgument` variant; that name exists only on the IPC side.
-- **Host mapping (§4.6.1).** The host divides `flipRangePct`/`flipStepPct` by 100 and calls `analyze`. It maps `AnalyticsError::InvalidParameter { name, reason }` to `IpcError::InvalidArgument { field, reason }` (SPEC-0006 payload `{ field: String, reason: String }`, wire shape `{ "kind": "InvalidArgument", "detail": { "field": …, "reason": … } }`). `reason` is copied unchanged, and `field` is the camelCase argument name from the closed table `flip_range → "flipRangePct"`, `flip_step → "flipStepPct"`. Any other `name` keeps its kernel spelling.
+- **Host mapping (§4.6.1).** The host divides `flipRangePct`/`flipStepPct` by 100 and calls `analyze`. It maps `AnalyticsError::InvalidParameter { name, reason }` to `IpcError::InvalidArgument { field, reason }` (SPEC-0006 payload `{ field: String, reason: String }`). SPEC-0006 declares `IpcError` with `#[serde(tag = "kind", content = "detail", rename_all = "snake_case")]`, so the wire shape is `{ "kind": "invalid_argument", "detail": { "field": …, "reason": … } }`. `reason` is copied unchanged, and `field` is the camelCase argument name from the closed table `flip_range → "flipRangePct"`, `flip_step → "flipStepPct"`. Any other `name` keeps its kernel spelling.
 
 #### 4.2.7 Walls and OI peaks (Sentinel definition)
 
@@ -502,7 +520,13 @@ Polymarket's documented rule is: "the midpoint of the bid-ask spread. If the spr
 - **Rows.** There is one row per event in state `Open` or `Paused`. `Closed`, `Determined`, `Disputed`, `Amended` and `Finalized` events leave the open board.
 - **Leading outcome** (the highlighted one):
   - for `MutuallyExclusive` and `Independent`, the outcome with the largest defined `p`. Ties go to the larger `volume_24h` (compared within the venue only), then to the lexically smaller `market_key`;
-  - for a ladder, the bucket that holds the median (§4.3.5).
+  - for a ladder, the bucket that holds the median (§4.3.5). A ladder has no single leading market, so the `events` row holds:
+    - `leading_label`: the median bucket as text, `"<lower>–<upper>"` for an interior bucket, `"≤ <k₁>"` for the lowest and `"> <kₙ>"` for the highest; numbers use Rust's shortest round-trip `f64` `Display`;
+    - `leading_p`: that bucket's `prob` (from the fitted survival values);
+    - `leading_basis`: `last` when any ladder point has basis `Last`, else `mid`;
+    - `delta_24h`, `spread` and `volume_24h`: null.
+    
+    When `ladder` returns an error (for example `InsufficientData`), the event falls back to the `Independent` rule for these columns.
 - **Units.** Volumes and OI stay in their native unit: Kalshi `Contracts`, Polymarket `Usd { unit_verified: false }` until the unit is confirmed. They are **never summed or compared across venues**.
 - **Ranking within a venue:** `volume_24h` descending, then `close_time` ascending, then `event_key`.
 - **The "All venues" view** merges by within-venue percentile rank: `rank_pct = (n − rank)/n`, ties broken by venue order (`Polymarket`, `Kalshi`) and then `event_key`. It never ranks by raw volume.
@@ -586,12 +610,12 @@ pub fn compare(a: &Market, b: &Market, polarity: Polarity) -> PairComparison;
 
 **Meeting date.** The meeting date comes from the official calendar (SPEC-0031) when that dataset exists. Otherwise it is Kalshi `strike_date` or Polymarket `endDate`, flagged `DateProxy`, because a market close is not the decision time.
 
-**Cross-venue comparison.** Pairs exist only for links the user created (`pred.links` in C4 `userState`, at most 50).
+**Cross-venue comparison.** Pairs exist only for links the user created (`pred.links` in C4 `userState`, at most 50). Each link side stores `{ venue, eventKey, marketKey }`, and the link stores its `polarity`. The `eventKey` lets the host fetch the market through `PredictionSource::event` (§4.6.2), so the port needs no by-market lookup.
 - With `Inverse` polarity, venue B's quote is transformed: $b' = 1-a_B$, $a' = 1-b_B$, $p' = 1-p_B$.
 - `delta_p = p_A − p'_B`.
 - `quote_gap = max(bid_A, bid'_B) − min(ask_A, ask'_B)`. `overlap = quote_gap ≤ 0`.
 - `rules_differ` is always true unless both rule texts are byte-identical. It is shown as a fixed caveat: "Different venues, fees, rules and resolution sources. This is not an arbitrage signal."
-- Pairs that include Kalshi require the Kalshi opt-in, because §3.5 forbids benchmarking.
+- **Kalshi pairs.** A pair with a Kalshi side needs the Kalshi grant; without it the pair gets status `opt_in_required` and no Kalshi request is made. The grant does **not** lift Developer Agreement §3.5, which bars access "for any other benchmarking or competitive purposes" for members too. A Kalshi-versus-Polymarket comparison is close to that use, so enabling Kalshi pairs is part of owner decision Q1 and needs legal review (Q1).
 
 #### 4.3.7 Text folding and tokens (`text.rs`, std only)
 
@@ -657,6 +681,9 @@ pub struct PriceHistory { pub points: Vec<HistoryPoint>, pub granularity_secs: u
 /// D3 bound for one history point (pure; §4.6.3). `period_end_ns` is Kalshi `end_period_ts`,
 /// or Polymarket `t + granularity_secs` (the conservative reading of the undocumented `t`).
 pub fn history_known_at(period_end_ns: i64, captured_at_ns: i64) -> i64; // min(period_end_ns + 60 s, captured_at_ns)
+/// `Unavailable(token)`: the venue cannot serve this query (for example `"historical"`, §4.5.2).
+/// `Upstream { status: None }` is a timeout or transport failure. `Invalid(token)`: the port rejected
+/// the query before any request; `token` is a snake_case reason. Host mapping: §4.6.2.
 pub enum PortError { OptInRequired(Venue), Unavailable(String), Upstream { venue: Venue, status: Option<u16> }, Invalid(String) }
 pub trait PredictionSource: Send + Sync {
     fn board(&self, q: &BoardQuery) -> PortFuture<'_, BoardSnapshot>;
@@ -674,7 +701,7 @@ pub trait PredictionSource: Send + Sync {
 #### 4.5.1 Common rules
 
 - **Transport.** Every call goes through `HttpGateway::get` with a module-owned `RateLimiter`. The base URLs live in `KalshiEndpoints` and `PolymarketEndpoints` structs (production constants; tests use loopback or `ScriptedTransport`).
-- **Gate before the first transport call.** The module calls the SPEC-0028 M1 registry fetch-mode gate for `kalshi` and `polymarket`, using the exact API name on `main` (verified at pre-flight). `OptInRequired` becomes `VenueStatus { state: OptInRequired }` with zero HTTP calls.
+- **Gate before the first transport call.** The module calls the SPEC-0028 M1 registry fetch-mode gate for `kalshi` and `polymarket`, using the exact API name on `main` (verified at pre-flight). `OptInRequired` becomes `VenueStatus { state: OptInRequired }` in a board, and `Err(PortError::OptInRequired(Venue::Kalshi))` from `event` and `history`, in both cases with zero HTTP calls.
 - **No credentials.** Requests carry no `Authorization` header, cookie or key. A test asserts that no request URL contains `key=`, `token=`, `signature`, `apikey` or `auth` (case-insensitive), and that no request has an `Authorization` header (S5).
 - **Parsing.** Responses are parsed with `sonic-rs`.
 - **Time fields.**
@@ -685,13 +712,13 @@ pub trait PredictionSource: Send + Sync {
 #### 4.5.2 Kalshi client (`kalshi.rs`)
 
 - **Base:** `https://external-api.kalshi.com/trade-api/v2`, the documented "Production" server. The documented "production shared" host `https://api.elections.kalshi.com/trade-api/v2` is an alternate constant and is not used by default.
-- **Limiter:** `RateLimiter::token_bucket(50, 50.0)`, cost 10 per request, so ≤ 5 req/s. That is 25 % of the documented Basic read budget of 200 tokens/s, at about 10 tokens per request. The unauthenticated limits are "separate" and unpublished, so the budget is conservative.
-  - **HTTP 429** carries `X-RateLimit-Reset` (seconds) and no `Retry-After`. The reset value is passed as `retry_after` when the SPEC-0028 gateway exposes response headers. Otherwise the call uses `on_throttled(None)` (jittered exponential backoff), bounded by the gateway retry cap. This satisfies Developer Agreement §4.3.
+- **Limiter:** `RateLimiter::token_bucket(50, 50.0)`, cost 10 per request, so ≤ 5 req/s from this module. This limiter is independent of SPEC-0007's own Kalshi limiter (`token_bucket(200, 200.0)`) on the same host, so it does not bound the combined rate. It only keeps this module's share small: SPEC-0007 uses Kalshi REST only for book resync. The unauthenticated limits are "separate" and unpublished.
+  - **HTTP 429** carries `X-RateLimit-Reset` and no `Retry-After`. Kalshi documents the reset as seconds "to the millisecond", so it is parsed as a fractional number of seconds. Publicly cacheable responses carry no rate-limit headers, so only a 429 is expected to carry it. The reset value is passed as `retry_after` when the SPEC-0028 gateway exposes response headers. Otherwise the call uses `on_throttled(None)` (jittered exponential backoff), bounded by the gateway retry cap. This satisfies Developer Agreement §4.3.
 
 | Call | Parameters | Use |
 |---|---|---|
 | `GET /events` | `status=open`, `with_nested_markets=true`, `limit=200`, `series_ticker=<one ticker>` (themed) or no `series_ticker` (no theme), `cursor`; follow the cursor until it is empty; deduplicate markets by `ticker` | board |
-| `GET /events/{event_ticker}` | `with_nested_markets=true` | event detail and rules |
+| `GET /events/{event_ticker}` | `with_nested_markets=true` | event detail and rules; compare (one call per distinct Kalshi `eventKey`, §4.6.2) |
 | `GET /series` | `category=<c>`; catalogue cached for 24 h in memory; fetched **only** by local search (§4.5.4), never by a board refresh | local search |
 | `GET /series/{series_ticker}` | — | `category`, `frequency` |
 | `GET /series/{s}/markets/{t}/candlesticks` | `start_ts`, `end_ts` (seconds), `period_interval` ∈ {1, 60, 1440}; split so that each request is ≤ 5,000 periods | history |
@@ -706,7 +733,7 @@ pub trait PredictionSource: Send + Sync {
   - `book_symbol` is the ticker, with `KalshiTicker` source.
 - **Event field mapping:** `collateral_return_type` (→ `KalshiMecnet` when `MECNET`), `strike_date`, `settlement_sources`, `last_updated_ts`. The category comes from the **series**, because event `category` is deprecated.
 - **Candles:** `price.close_dollars` gives `Trade`. When it is null and both `yes_bid.close_dollars` and `yes_ask.close_dollars` exist with a spread ≤ 0.10, the point is their mid with basis `QuoteMid`. Otherwise there is no point; a gap is never filled.
-  - **Timestamp:** `ts_ns = end_period_ts · 10⁹`. Kalshi documents `end_period_ts` as the "inclusive end of the candlestick period", so a close value is never stamped before the period it closes. `known_at_ns = history_known_at(ts_ns, captured_at_ns)` (§4.4, §4.6.3). A period start is never used as `ts_ns`.
+  - **Timestamp:** `ts_ns = end_period_ts · 10⁹`. Kalshi documents `end_period_ts` as the "inclusive end of the candlestick period", so a close value is never stamped before the period it closes. `known_at_ns = history_known_at(ts_ns, captured_at_ns)` (§4.4, §4.6.3). A period start is never used as `ts_ns`. A still-forming candle can have `ts_ns` later than `captured_at` (for example `end_period_ts = T0 + 30`). It is kept and plotted at its `ts_ns`, with `known_at_ns = captured_at_ns`. This is not look-ahead: `captured_at` is read after the last response body of the refresh (§4.5.5), so the value was in hand then, and the §4.6.3 filter uses `known_at_ns`.
   - **Request window:** `start_ts = floor(end_ns/10⁹) − len`, `end_ts = floor(end_ns/10⁹)`; Kalshi selects candles by their end (`start_ts` and `end_ts` both filter on the ending time).
   - Granularity: `Day1` → period 1, `Week1` → 60, `Month1` → 60, `All` → 1440.
   - Markets settled before the historical cutoff (`/historical/...`) are out of scope in v1: they return `Unavailable("historical")`.
@@ -718,21 +745,20 @@ pub trait PredictionSource: Send + Sync {
 
   | Limiter | This module | Documented limit |
   |---|---|---|
-  | Gamma `/events` | 100 per 10 s | 500 |
-  | Gamma `/markets` | 60 per 10 s | 300 |
+  | Gamma `/events` (shared by `/events/keyset` and `/events/{id}`) | 100 per 10 s | 500 |
   | Gamma `/public-search` | 70 per 10 s | 350 |
   | Gamma `/tags` (also used for `/tags/slug/{slug}`, whose limit is not listed separately) | 40 per 10 s | 200 |
   | CLOB `/prices-history` | 200 per 10 s | 1,000 |
 
-  A CLOB error body's `retry_after_seconds` is honoured.
+  A CLOB error body's `retry_after_seconds` is honoured. This module calls no Gamma `/markets` endpoint, so it declares no `/markets` limiter.
 
 | Call | Parameters | Use |
 |---|---|---|
 | Gamma `GET /events/keyset` | **Only** documented keyset parameters: `limit=100`, `closed=false`, `tag_id=<n>` (one integer; the parameter is documented as an integer array and is sent once), `after_cursor=<next_cursor>` from the second page on. Follow `next_cursor` until the response omits it, at most 10 pages per refresh (then `VenueStatus.detail` gets `truncated`). Never sent: `active`, `archived` (documented only for the offset `/events` endpoint, not for keyset), `offset` (documented to return 422), `order`, `ascending`. `active`/`archived`/`acceptingOrders` are applied on the client through the §4.3.4 mapping. Events are sorted locally by `volume24hr`. | board |
-| Gamma `GET /events/{id}` | — | detail |
+| Gamma `GET /events/{id}` | — | detail; compare (one call per distinct Polymarket `eventKey`, §4.6.2) |
 | Gamma `GET /tags/slug/{slug}` | — | resolves the theme's tag slug to its `id` (a string in the `Tag` schema; it must be all ASCII digits and parse as `u64`, else the theme is unresolved for Polymarket and `VenueStatus.detail` gets `tag_unresolved`); cached 24 h per slug; a `404` is cached as unresolved for the same 24 h |
 | Gamma `GET /public-search` | `q`, `page`, `limit_per_type`; read `pagination.hasMore`; keep only event results. Other parameters are sent only if documented at implementation. | search |
-| CLOB `GET /prices-history` | `market=<YES asset id>`, explicit `startTs`/`endTs` (seconds) in chunks ≤ 15 days ending at `floor(end_ns/10⁹)`, and `fidelity` (minutes): `Day1` 5, `Week1` 60, `Month1` 240, `All` 1440; `granularity_secs = fidelity · 60`. Never sent: `interval`. | history (basis `VenuePrice`) |
+| CLOB `GET /prices-history` | `market=<YES asset id>`, explicit `startTs`/`endTs` (seconds) in chunks ≤ 15 days ending at `floor(end_ns/10⁹)` (the CLOB reference states no maximum span; the 15-day chunk is a conservative Sentinel decision), and `fidelity` (minutes): `Day1` 5, `Week1` 60, `Month1` 240, `All` 1440; `granularity_secs = fidelity · 60`. Never sent: `interval`. | history (basis `VenuePrice`) |
 
 - **Outcome arrays.** `outcomes` and `outcomePrices` are JSON arrays encoded inside strings and are parsed as a second level. If either fails to parse, or their lengths differ, that **market** gets `MalformedOutcomes` and is excluded; the event is kept. `clobTokenIds` is **not** part of this check: it is decoded only for `version == "v1"` markets (below), and a null or absent `clobTokenIds` on a `v2` market is expected and raises nothing.
 - **YES index.** The YES index is the position of the decoded `outcomes` entry equal to `Yes` (ASCII case-insensitive, trimmed). A market whose decoded `outcomes` is not exactly two entries, one `Yes` and one `No`, gets `UnsupportedOutcomes` and is excluded from board rows (counted in `VenueStatus.detail` as `unsupported_outcomes=<n>`). Index 0 is never assumed.
@@ -742,7 +768,7 @@ pub trait PredictionSource: Send + Sync {
   - `version` null, absent or any other value; the selected field missing, not decodable or shorter than `yes_index + 1`; or the selected id empty or not all ASCII digits: `book_symbol = None`, source `Missing`, flag `NoBookSymbol`. The market stays on the board with its Gamma quote; only the live strip is disabled.
   - SPEC-0007 resolves both id forms to the same CLOB asset-id `VenueSymbol` (SPEC-0007: "Both `version=v2` markets (`positionIds`) and legacy markets (`clobTokenIds`) resolve to the same CLOB token-id `VenueSymbol`").
 - **Quote side.** Gamma does not document which outcome token its market-level `bestBid`, `bestAsk` and `lastTradePrice` refer to. Sentinel decision: they are read as the YES quote only when `yes_index == 0`. When `yes_index == 1`, they are not used (`Quote` sides and `last` are `None`, so the displayed probability is `Undefined` until the live strip has a book), and the market gets `QuoteSideUnverified`.
-- **History timestamps.** The official `/prices-history` reference gives `t` only as `uint32` with no stated meaning (bucket start, end or sample instant). Sentinel decision, the conservative reading: `t` is treated as the **start** of a `granularity_secs` bucket. `ts_ns = t · 10⁹` is plotted as returned, and `known_at_ns = history_known_at((t + granularity_secs) · 10⁹, captured_at_ns)` (§4.4). For the last, still-forming bucket this gives `captured_at_ns`. If a later official source defines `t` as a sample instant, the bound may change to `t + 60 s` only through a Spec amendment, never silently.
+- **History timestamps.** The official `/prices-history` reference gives `t` only as `uint32` with no stated meaning (bucket start, end or sample instant). Sentinel decision, the conservative reading: `t` is treated as the **start** of a bucket. Nothing guarantees that the server honours `fidelity`, so the bucket length is taken from the response, never below the requested one. The points of all chunks of one refresh are first merged and sorted by `t` ascending (ties keep the response order). For each point but the last, `bucket_secs = max(granularity_secs, t_next − t)`, where `t_next` is the `t` of the next point. For the last point, `bucket_secs = max(granularity_secs, t − t_prev)`, where `t_prev` is the `t` of the previous point, or `granularity_secs` when the response has one point. `ts_ns = t · 10⁹` is plotted as returned, and `known_at_ns = history_known_at((t + bucket_secs) · 10⁹, captured_at_ns)` (§4.4). For the last, still-forming bucket this gives `captured_at_ns`. Example: at fidelity 5, points at `t = T − 7200` and `t = T − 3600` give both points `bucket_secs = 3600`, not 300. If a later official source defines `t` as a sample instant, the bound may change to `t + 60 s` only through a Spec amendment, never silently.
 - **Market field mapping:**
   - `bestBid`, `bestAsk`, `lastTradePrice` map to `Micros`;
   - `traded = volumeNum > 0`;
@@ -755,7 +781,7 @@ pub trait PredictionSource: Send + Sync {
 
 #### 4.5.4 Themes (`themes.rs`)
 
-`Theme` maps to a versioned const table `THEMES_V1: [(Theme, &[&str] /* Kalshi series allowlist, ordered */, Option<&str> /* Polymarket tag slug */)]`. The assignment of seeds to themes is a Sentinel decision:
+`Theme` maps to a versioned const table `THEMES_V1: &[ThemeEntry]`, with `pub type ThemeEntry = (Theme, &'static [&'static str] /* Kalshi series allowlist, ordered */, Option<&'static str> /* Polymarket tag slug */)`. The assignment of seeds to themes is a Sentinel decision:
 
 | `Theme` | Kalshi series allowlist (order = request order) | Polymarket tag slug |
 |---|---|---|
@@ -769,7 +795,8 @@ pub trait PredictionSource: Send + Sync {
 | `Featured` | unfiltered (no `series_ticker`) | unfiltered (no `tag_id`) |
 
 - An empty allowlist (`—`) means zero Kalshi requests for that theme and `VenueStatus.detail = "no_theme_mapping"`.
-- The seeds come from inventory §19 and §20, which are `[obs]`. They are **seed values to verify, not facts.** At implementation, each seed is checked once against the live API (Kalshi `GET /series/{t}` with Q1 granted, or skipped otherwise; Polymarket `GET /tags/slug/{slug}`). The result goes in the handoff (`verified` / `dropped`), and dropped seeds are removed from the table.
+- The seeds come from inventory §19 and §20, which are `[obs]`. They are **seed values to verify, not facts.** At implementation, each seed is checked once against the live API (Kalshi `GET /series/{t}` with Q1 granted, or skipped otherwise; Polymarket `GET /tags/slug/{slug}`). The result goes in the handoff (`verified` / `dropped` / `unverified` when Q1 is not granted), and dropped seeds are removed from the table. Kalshi seeds stay `unverified` without Q1, because any API access is binding acceptance of the Developer Agreement (§1).
+- **Tests do not depend on `THEMES_V1`.** `PredictionService::with_themes(table)` (test-only, like `with_endpoints`) replaces the table. The §7 budget and pagination fixtures inject their own table with the synthetic series `KXFEDDECISION` and `KXFED` and the tag slug `fed-rates` under `FedUsRates`, so dropping a seed from `THEMES_V1` never breaks them.
 - Discovery uses only stable keys (series tickers, numeric tag `id`). Title patterns are never used.
 - **Local search** (Kalshi catalogue, and a re-rank of Polymarket results), using `sentinel_core::analytics::prediction::text::{fold, tokens}` (§4.3.7):
   - The query's `Word` and `Num` tokens are the terms. Each term must equal, or be a prefix of, the text of some token of the folded title, subtitle, outcome labels or ticker. So matching is case-insensitive and insensitive to the accents of the §4.3.7 table only.
@@ -789,12 +816,17 @@ pub struct PredictionService { /* gateways, limiters, cache, clock: Arc<dyn Cloc
 impl PredictionService {
     pub fn new(cfg: PredictionConfig, registry: &ProviderRegistry, clock: Arc<dyn Clock>) -> Result<Self, ProviderError>;
     pub fn with_endpoints(self, k: KalshiEndpoints, p: PolymarketEndpoints) -> Self; // tests
+    pub fn with_themes(self, t: &'static [ThemeEntry]) -> Self;                     // tests, §4.5.4
 }
 impl sentinel_core::analytics::prediction::PredictionSource for PredictionService { /* … */ }
 ```
 
 - **Single-flight per query key.** Concurrent identical queries share one upstream fetch.
-- **Snapshot identity.** Each snapshot gets `captured_at_ns` from the injected `Clock` and a `fetch_id` = SHA-256 hex (`official::clock::sha256_hex`) of the canonical string `venue|endpoint-template|sorted-params|captured_at_ns`.
+- **Snapshot identity.** Each upstream refresh (board, event or history) reads the injected `Clock` for `captured_at_ns` exactly once, **after** the last response body of the refresh has been read (or its last request has failed or timed out). That completion instant is the snapshot's `captured_at_ns` for every venue and request in it. It is never the start of the refresh, because the data arrive later (limiter waits, Cloudflare delay, up to 10 pages or 25 history chunks), so only the completion instant is a true upper bound on what the snapshot holds. `fetch_id` = SHA-256 hex (`official::clock::sha256_hex`) of one canonical string per snapshot, fields joined by `|`:
+  - board: `board|<venues as wire names, sorted, joined by ",">|<theme wire name or "-">|<fold(query) or "-">|<max_events>|<captured_at_ns>`;
+  - event: `event|<venue>|<event_key>|<captured_at_ns>`.
+  
+  `fetch_id` hashes the completion instant, so it stays unique per fetch. A cache hit returns the stored snapshot with its original `captured_at_ns` and `fetch_id`.
 - **Venue isolation.** One venue failing gives `VenueStatus::Error` for that venue, and the other venue's rows are still returned.
 - **Memory only.** Nothing is written to disk: no `std::fs` in `src/prediction/**` (enforced by a scan, §6). Revoking the Kalshi grant clears every Kalshi cache entry before the next call returns.
 
@@ -808,24 +840,32 @@ Execution rules follow SPEC-0022 §4.3:
 
 `meta.freshness` is the worst badge of the inputs.
 
+**Clock seam.** The P4 stub signature `dispatch(ctx, op, args_json, as_of)` has no clock, and M2 cannot edit `analytics/mod.rs`. So each sub-module's `dispatch` reads `jiff::Timestamp::now()` once and calls its own `pub(crate) async fn dispatch_at(ctx, op, args_json, as_of, now: jiff::Timestamp)`. All logic lives in `dispatch_at`. Tests call `dispatch_at` with a fixed `now = T0`; this is what §7 means by "at `T0`".
+
+**Check order** (every op): 1. parse the arguments (`deny_unknown_fields`, ranges, required fields) → `InvalidArgument`; 2. the `asOfUtc` rule of §4.6.2 (`xa.pred.*` only) → `InvalidArgument`; 3. the data source: `prediction` is `None` → `DatasetUnavailable { dataset: "prediction_source" }`, or no chain reader → `DatasetUnavailable { dataset: "option_chain_snapshots" }`; 4. the work.
+
 #### 4.6.1 `xa.opos.positioning.v1`
 
 **Arguments** (camelCase, `deny_unknown_fields`):
 
+A `?` marks an optional argument. Every argument without `?` and without a default is required; a missing one returns `InvalidArgument { field: <name>, reason: "required" }`. Defaults are applied before `result_id` is computed, so an omitted argument and its explicit default give the same `result_id`.
+
 | Argument | Type / values | Default |
 |---|---|---|
-| `underlyingFigi` | string | — |
-| `snapshotUtc` | RFC 3339; the latest `snapshot_ts ≤ min(snapshotUtc, asOf)` is used | — |
-| `expiries` | `"all"` \| `"next"` \| `{ "maxDays": n }` \| `["YYYY-MM-DD", …]` | — |
-| `signHypothesis` | `"paper"` \| `"inverse"` \| `"unknown"` | `"paper"` |
-| `ivSource` | `"providedThenSolved"` \| `"solved"` | — |
-| `stalePolicy` | `"exclude"` \| `"include"` | — |
-| `flipRangePct` | number | 30 |
-| `flipStepPct` | number | 0.25 |
-| `rateCc?` | number | — |
-| `rateSeriesId?` | string | — |
-| `rateQuote` | `"cc"` \| `"annual_effective_pct"` | — |
-| `divYieldCc?` | number | — |
+| `underlyingFigi` | string | required |
+| `snapshotUtc` | RFC 3339; the latest `snapshot_ts ≤ min(snapshotUtc, asOf)` is used | required |
+| `expiries?` | `"all"` \| `"next"` \| `{ "maxDays": n }` \| `["YYYY-MM-DD", …]` | `"all"` |
+| `signHypothesis?` | `"paper"` \| `"inverse"` \| `"unknown"` | `"paper"` |
+| `ivSource?` | `"providedThenSolved"` \| `"solved"` | `"providedThenSolved"` |
+| `stalePolicy?` | `"exclude"` \| `"include"` | `"exclude"` |
+| `flipRangePct?` | number | 30 |
+| `flipStepPct?` | number | 0.25 |
+| `rateCc?` | number (continuous) | none |
+| `rateSeriesId?` | string | `"bcb.sgs.4389"` for `Business252` when `rateCc` is absent; else none |
+| `rateQuote?` | `"cc"` \| `"annual_effective_pct"` | `"annual_effective_pct"` for `bcb.sgs.4389`, else `"cc"` |
+| `divYieldCc?` | number | none |
+
+`rateCc` together with `rateSeriesId` returns `InvalidArgument { field: "rateCc", reason: "conflicts_with_rate_series" }`. `rateQuote` without a rate series (explicit or default) returns `InvalidArgument { field: "rateQuote", reason: "requires_rate_series" }`.
 
 `flipRangePct` (5..=50) and `flipStepPct` (0.05..=1) are percent of spot. Out-of-range or non-finite values return `IpcError::InvalidArgument { field: "flipRangePct" | "flipStepPct", reason: "out_of_range" | "non_finite" }`, through the mapping of §4.2.6. The op reads `option_chain_snapshots` and, when needed, `macro_pit`. Without a storage reader (XS-6) it returns `DatasetUnavailable { dataset: "option_chain_snapshots" }`.
 
@@ -835,13 +875,13 @@ Execution rules follow SPEC-0022 §4.3:
 |---|---|---|---|---|
 | `meta` | — | — | — | SPEC-0022 §4.1 |
 | `provenance` (1 row) | `model_version` | Utf8 | no | `opos-1` |
-| | `result_id` | Utf8 | no | 64 lowercase hex: SHA-256 of canonical args + dataset fingerprints + `MODEL_VERSION` |
+| | `result_id` | Utf8 | no | 64 lowercase hex: SHA-256 of the canonical string defined below this table (args and resolved inputs) |
 | | `underlying_figi` | Utf8 | no | |
 | | `source_provider` | Utf8 | no | the chain writer's provider id |
 | | `snapshot_ts_ns` | Int64 | no | |
 | | `observation_date` | Date32 | no | snapshot civil date in the venue zone |
 | | `known_at_ns` | Int64 | no | max of every input `known_at` |
-| | `oi_as_of` | Date32 | yes | X-2 |
+| | `oi_as_of` | Date32 | yes | earliest X-2 `open_interest_as_of` of the selected rows with OI (§4.2.5) |
 | | `oi_lag_days` | Int32 | yes | business days for `business252`, else calendar days |
 | | `day_count` | Utf8 | no | `act365f` \| `business252` |
 | | `spot` | Float64 | no | |
@@ -884,29 +924,76 @@ Execution rules follow SPEC-0022 §4.3:
 | `neighbors` (exactly 4 rows, this order) | `metric` | Utf8 | no | `pcr_oi`, `pcr_volume`, `pcr_premium`, `top5_oi_concentration` |
 | | `value` | Float64 | yes | null per §4.2.9 |
 
+**`result_id` preimage.** `asOf` is not an argument, but it changes which inputs are selected (the snapshot, the rate row and the ΔOI previous snapshot). So the preimage names the resolved inputs, not dataset fingerprints. It is one UTF-8 string, fields joined by `|`, in this order:
+
+`opos-1|<args>|<underlying_figi>|<source_provider>|<snapshot_ts_ns>|<known_at_ns>|<spot>|<rate_cc>|<rate_source>|<rate_row>|<div_yield_cc>|<div_source>|<multiplier>|<multiplier_status>|<prev_snapshot_ts_ns>`
+
+- `<args>` is the arguments after defaults are applied, as JSON with sorted keys and no whitespace (the SPEC-0022 canonical sorted-key form).
+- The fields from `<underlying_figi>` to `<multiplier_status>`, except `<rate_row>`, are the `provenance` columns of the same name.
+- `<rate_row>` is `<series_id>,<observation_date YYYY-MM-DD>,<known_at_ns>` of the rate row used when `rate_source = series`, else `-`.
+- `<prev_snapshot_ts_ns>` is the `snapshot_ts` of the ΔOI previous snapshot (§4.2.9), else `-`.
+- Integers are decimal. Floats use Rust `f64` `Display` (shortest round-trip). Null is `-`.
+
+`asOf` itself is not in the preimage: two calls that resolve the same inputs give the same `result_id`, and two calls that resolve different inputs give different ones.
+
 **`provenance` value rules (D3):**
-- `observation_date` is the chain's snapshot date in the venue zone.
-- `currency` comes from X-2, else the `source_provider` table (`b3_*`/`brapi` → BRL, else null).
-- `known_at_ns` is never earlier than any input `known_at`. Results are never persisted.
+- `observation_date` is the chain's snapshot date in the venue zone of §4.2.2 (UTC when the table gives no zone).
+- `currency` comes from X-2, else the currency fallback of the `SOURCE_PROVIDERS` table (§4.2.2).
+- `known_at_ns` is never earlier than any input `known_at` (chain rows and the rate row). Results are never persisted.
 
 **Freshness:**
 - End-of-day sources (`b3_cotahist`, `brapi` EOD) give `*`.
 - Intraday sources use `FreshnessBadge::from_age(now − snapshot_ts)`.
-- `oi_lagged` and `partial_chain` go into `meta.warnings`.
+
+**`meta.warnings` (closed vocabulary for `xa.opos.positioning.v1`).** The host emits every token; the kernel emits none. Tokens appear at most once each, in this table's order. A `=<n>` token carries the count of affected selected series or rows, which is how per-row flags surface; it is emitted only when `n > 0`. The TS decoder rejects any other token.
+
+| Token | Emitted when | Source of the rule |
+|---|---|---|
+| `rate_assumed_zero` | `provenance.rate_source = assumed_zero` | §4.2.2 |
+| `dividend_yield_assumed_zero` | `provenance.div_source = assumed_zero` | §4.2.2 |
+| `american_as_european=<n>` | `n` selected series have `style == American` | §4.2.4 |
+| `staleness_unknown=<n>` | `n` selected series have no `last_trade_ts_ns` | §4.2.5 |
+| `stale_included=<n>` | `stalePolicy = include` and `n` stale series were kept (equal to the `stale_included` coverage row) | §4.2.5 |
+| `oi_lagged` | `provenance.oi_lag_days` is over the §4.2.5 threshold | §4.2.5 |
+| `oi_date_unknown=<n>` | `n` selected rows with OI have no `open_interest_as_of` | §4.2.5 |
+| `known_at_suspect=<n>` | `n` selected rows with OI fail the D3 check | §4.2.5 |
+| `partial_chain` | `provenance.source_provider = brapi` | §4.2.5 coverage ledger |
 
 #### 4.6.2 `xa.pred.*`
 
 **`asOfUtc` rule (D3).** Snapshots are not persisted, so no as-of reconstruction of a board is possible, and the op never presents present data as past knowledge.
-- `xa.pred.board.v1`, `xa.pred.event.v1` and `xa.pred.compare.v1`: `asOfUtc` must be within 120 s of the host clock (either side). Otherwise the op returns `IpcError::InvalidArgument { field: "asOfUtc".to_owned(), reason: "prediction_as_of_must_be_now".to_owned() }`.
-- `xa.pred.history.v1` is **exempt** from the 120 s window. `asOfUtc` more than 120 s **after** the host clock returns `IpcError::InvalidArgument { field: "asOfUtc".to_owned(), reason: "prediction_as_of_in_future".to_owned() }`.
-- On the wire (SPEC-0006, `#[serde(tag = "kind", content = "detail")]`) both arrive as `{ "kind": "InvalidArgument", "detail": { "field": "asOfUtc", "reason": "<token>" } }`. The boundary is exclusive: a difference of exactly 120 s is accepted. Any earlier `asOfUtc` is accepted: the window ends at `asOfUtc` (`HistoryQuery.end_ns`) and only points with `known_at_ns ≤ asOfUtc` are returned (§4.6.3).
+- `xa.pred.board.v1`, `xa.pred.event.v1` and `xa.pred.compare.v1`: `asOfUtc` must be within 120 s of the host clock (either side). Otherwise the op returns `IpcError::InvalidArgument { field: "asOfUtc".to_owned(), reason: "prediction_as_of_must_be_now".to_owned() }`. This window is a **liveness check only**: it rejects a request for a past or future instant more than 120 s away, and it tolerates clock skew between the widget and the host. It does not make the result known at `asOfUtc`.
+- **Effective as-of of board, event and compare ("as of capture").** These ops always serve a live snapshot, and every value in it has `known_at = captured_at` (§4.5.5). So the host computes `E = max(asOfUtc, C)`, where `C` is the largest `captured_at_ns` among the snapshots the result uses (the board snapshot; the event snapshot; every event snapshot that compare resolved), and writes `meta.as_of_utc = E` (RFC 3339 UTC) instead of the requested `asOfUtc`. When no snapshot is used (every venue or side failed), `E = asOfUtc`. `E` is never earlier than any `known_at` in the result, so an `asOfUtc` up to 120 s in the past never yields look-ahead. Each snapshot's own instant also travels in the parts: `venues.captured_at_ns` and `venues.fetch_id`, `event.captured_at_ns` and `event.fetch_id`, and `pairs.captured_at_ns`.
+- `xa.pred.history.v1` is **exempt** from the 120 s window. `asOfUtc` more than 120 s **after** the host clock returns `IpcError::InvalidArgument { field: "asOfUtc".to_owned(), reason: "prediction_as_of_in_future".to_owned() }`. Any earlier `asOfUtc` is accepted: the window ends at `asOfUtc` (`HistoryQuery.end_ns`), only points with `known_at_ns ≤ asOfUtc` are returned (§4.6.3), and `meta.as_of_utc = asOfUtc`.
+- On the wire (SPEC-0006, `#[serde(tag = "kind", content = "detail", rename_all = "snake_case")]`) both errors arrive as `{ "kind": "invalid_argument", "detail": { "field": "asOfUtc", "reason": "<token>" } }`. The 120 s bound is inclusive: a difference of exactly 120 s is accepted.
 
 | Op | Arguments | Parts after `meta`, in order (always all present, possibly 0 rows) |
 |---|---|---|
 | `xa.pred.board.v1` | `venues[]`, `theme?`, `query?`, `maxEvents` (1..=500) | `venues`, `events` |
 | `xa.pred.event.v1` | `venue`, `eventKey`, `decisionMode` (`"auto"` \| `"off"`) | `event`, `outcomes`, `ladder`, `ladder_stats`, `decision`, `decision_stats`, `rules`, `sources` |
 | `xa.pred.history.v1` | `venue`, `seriesKey?`, `marketKey`, `bookSymbol?`, `window` (`"1d"` \| `"1w"` \| `"1m"` \| `"all"`) | `points` |
-| `xa.pred.compare.v1` | `links[{a:{venue,marketKey}, b:{venue,marketKey}, polarity}]` (1..=50) | `pairs` |
+| `xa.pred.compare.v1` | `links[{a:{venue,eventKey,marketKey}, b:{venue,eventKey,marketKey}, polarity}]` (1..=50; `polarity` is `"same"` \| `"inverse"`) | `pairs` |
+
+**Argument vocabularies and rules.**
+- `venue` and each `venues[]` entry: `"kalshi"` \| `"polymarket"`. `venues` is 1..=2 distinct entries.
+- `theme`: `"fed_us_rates"` \| `"us_inflation"` \| `"us_activity"` \| `"brazil"` \| `"us_politics"` \| `"geopolitics"` \| `"crypto"` \| `"featured"`, mapping one to one to the `Theme` variants of §4.4. Absent means no theme filter, like `"featured"`.
+- `query`: ≤ 128 chars; otherwise `InvalidArgument { field: "query", reason: "too_long" }`.
+- `xa.pred.history.v1` with `venue = "kalshi"` and no `seriesKey` returns `InvalidArgument { field: "seriesKey", reason: "required_for_kalshi" }`. With `venue = "polymarket"` and no `bookSymbol` it returns `InvalidArgument { field: "bookSymbol", reason: "required_for_polymarket" }`. A market whose source is `Missing` therefore has no history.
+- **Compare resolution.** The host collects the distinct `(venue, eventKey)` pairs over all link sides (at most 100) and calls `PredictionSource::event` once for each, in first-appearance order, including Kalshi pairs. The port has no grant query, so the host learns that Kalshi is not granted only from that call: it returns `Err(PortError::OptInRequired(Venue::Kalshi))`, and the provider makes zero Kalshi HTTP requests for it (§4.5.1, §5). Each event comes from the event cache when fresh (`event_ttl`). A side whose `event()` call failed gets the compare-column status of the `PortError` table below. Otherwise the host finds the side's market by `market_key` in that event's markets, and a side whose market is not in its event gives the pair status `market_not_found`.
+
+**`PortError` mapping.** No `PortError` maps to a demo-mode kind (`unknown_op`, `dataset_unavailable`, `engine_unavailable`, `not_ready`); only `prediction = None` does (§4.0). So a venue failure never swaps live data for demo data.
+
+| `PortError` | `xa.pred.board.v1` | `xa.pred.event.v1` and `xa.pred.history.v1` | `xa.pred.compare.v1` (pair `status`) |
+|---|---|---|---|
+| `OptInRequired(v)` | not an error: the `venues` row of `v` is `opt_in_required` | `InvalidArgument { field: "venue", reason: "opt_in_required" }` | `opt_in_required` (returned by the side's `event()` call, Compare resolution above) |
+| `Unavailable("historical")` | — | history: `InvalidArgument { field: "marketKey", reason: "historical_market" }` | — |
+| `Unavailable(_)`, any other token | `venues` row `unavailable` | `Internal { code: "prediction_unavailable" }` | `unavailable` |
+| `Upstream { status: Some(404) }` | `venues` row `error`, detail `http_404` | event: `InvalidArgument { field: "eventKey", reason: "not_found" }`; history: `InvalidArgument { field: "marketKey", reason: "not_found" }` | `not_found` |
+| `Upstream { status: Some(s) }`, `s ≠ 404` | `venues` row `error`, detail `http_<s>` | `Internal { code: "prediction_upstream" }` | `upstream_error` |
+| `Upstream { status: None }` | `venues` row `error`, detail `timeout` | `Internal { code: "prediction_upstream" }` | `upstream_error` |
+| `Invalid(token)` | `InvalidArgument { field: "args", reason: token }` | `InvalidArgument { field: "args", reason: token }` | `invalid` |
+
+The board op itself fails only on its arguments, the `asOfUtc` rule and `prediction = None`. The compare op fails only on those too; every per-link failure becomes a pair `status`.
 
 **Part schemas** (closed vocabularies; `venue` is always `kalshi` \| `polymarket`; `flags` is the sorted comma-joined wire-name list of §4.3.1; prices and probabilities are Float64 in `[0, 1]` converted exactly from `Micros`):
 
@@ -915,6 +1002,8 @@ Execution rules follow SPEC-0022 §4.3:
 | `venues` (1 row per requested venue) | `venue` | Utf8 | no | |
 | | `state` | Utf8 | no | `ok` \| `opt_in_required` \| `unavailable` \| `error` |
 | | `detail` | Utf8 | no | comma-joined tokens from: `truncated`, `tag_unresolved`, `no_theme_mapping`, `unsupported_outcomes=<n>`, `malformed_outcomes=<n>`, `http_<status>`, `timeout`; empty when none |
+| | `captured_at_ns` | Int64 | no | `BoardSnapshot.captured_at_ns` (§4.5.5); the same on every row of one board |
+| | `fetch_id` | Utf8 | no | `BoardSnapshot.fetch_id` = `vintage_id` (D3); the same on every row |
 | `events` (≤ `maxEvents` rows, ranked §4.3.4) | `venue`, `event_key`, `title` | Utf8 | no | |
 | | `structure` | Utf8 | no | `exclusive_exactly_one` \| `exclusive_at_most_one` \| `ladder_above` \| `ladder_below` \| `independent` |
 | | `leading_label` | Utf8 | yes | null when no outcome has a defined `p` |
@@ -973,23 +1062,26 @@ Execution rules follow SPEC-0022 §4.3:
 | | `basis` | Utf8 | no | `trade` \| `quote_mid` \| `venue_price` |
 | `pairs` (1 row per link) | `a_key`, `b_key` | Utf8 | no | `<venue>:<market_key>` |
 | | `polarity` | Utf8 | no | `same` \| `inverse` |
-| | `p_a`, `p_b_adj`, `delta_p`, `quote_gap` | Float64 | yes | |
+| | `status` | Utf8 | no | `ok` \| `opt_in_required` \| `market_not_found` \| `not_found` \| `unavailable` \| `upstream_error` \| `invalid`; when a pair has two failing sides, side A's status wins |
+| | `p_a`, `p_b_adj`, `delta_p`, `quote_gap` | Float64 | yes | null unless `status = ok` |
 | | `overlap` | Boolean | yes | |
 | | `rules_differ` | Boolean | no | |
+| | `captured_at_ns` | Int64 | yes | the larger `captured_at_ns` of the two side events; null when either side's `event()` call failed |
 
 **Decision mode.** `decisionMode = "auto"` fills `decision` and `decision_stats` only when ≥ 2 outcomes parse to `Mapped` buckets **and** the event belongs to `Theme::FedUsRates` or `Theme::Brazil` (its series is in that theme's allowlist, or it carries that theme's tag). `"off"` leaves both empty.
 
-**Freshness:** board, event and history use `FreshnessBadge::from_age(now − captured_at)`. `meta.source_provider` lists the venues. `meta.warnings` always contains `implied_not_forecast`.
+**Freshness:** board, event and history use `FreshnessBadge::from_age(now − captured_at)`. `meta.source_provider` lists the venues. `meta.warnings` of every `xa.pred.*` op is exactly `["implied_not_forecast"]` (a closed vocabulary of one token); per-market and per-event conditions travel in the `flags` columns and the `venues.detail` tokens instead.
 
 #### 4.6.3 History time rule (D3)
 
 | Venue | `ts_ns` | `known_at_ns` |
 |---|---|---|
 | Kalshi | `end_period_ts · 10⁹` (documented inclusive period end) | `history_known_at(ts_ns, captured_at_ns)` = `min(end_period_ts + 60 s, captured_at)` |
-| Polymarket | `t · 10⁹` as returned (`t` undocumented) | `history_known_at((t + granularity_secs) · 10⁹, captured_at_ns)` = `min(t + granularity + 60 s, captured_at)` |
+| Polymarket | `t · 10⁹` as returned (`t` undocumented) | `history_known_at((t + bucket_secs) · 10⁹, captured_at_ns)` = `min(t + bucket_secs + 60 s, captured_at)`, with `bucket_secs = max(granularity_secs, t_next − t)`, and `max(granularity_secs, t − t_prev)` for the last point (§4.5.3) |
 
 - The `+ 60 s` covers the documented few-second lag of recent Kalshi candles and the unspecified Polymarket aggregation delay.
-- `captured_at` is a true upper bound (the point was in hand then), so a still-forming last bucket gets `known_at = captured_at`, never an instant before it existed.
+- `captured_at` is a true upper bound: it is read after the last response body of the refresh (§4.5.5), so the point was in hand then. A still-forming last bucket gets `known_at = captured_at`, never an instant before it existed.
+- A Polymarket response whose spacing is coarser than the requested `fidelity` never gets a `known_at` earlier than the end of its actual bucket.
 - Points with `known_at_ns > asOfUtc` are dropped. `ts_ns` is never moved earlier than the venue's value.
 
 ### 4.7 Widgets
@@ -1045,7 +1137,7 @@ The demo fixtures are generated by the real Rust kernels from synthetic inputs a
     - ladder histogram (uPlot) with an "adjusted" badge;
     - decision bars with E[Δ] and the date-proxy flag;
     - rules and settlement sources as plain text. URLs are opened only through C5 `openExternalUrl` with a confirm.
-  - Compare tab: user-created links.
+  - Compare tab: user-created links. A link is created from two selected outcomes, so each side stores the `venue`, `eventKey` and `marketKey` it was selected from (§4.3.6). The tab shows each pair's `status`.
 - **Live strip.** The selected outcome subscribes to `prediction:book:<venue>:<book_symbol>` and `prediction:trade:<venue>:<book_symbol>` (SPEC-0007). It shows best bid and ask, the spread and the displayed probability, using a TS port of `displayed_probability` that must pass `prediction_vectors.json`. Unsubscribe happens on deselect or unmount. When the topic is absent or stale, the strip shows the stream state and never fabricates a quote.
 - **Fixed banners:** "Prices are traders' implied probabilities, not forecasts. They include spread, fees and risk premium." and "Source: Kalshi" / "Source: Polymarket" per row group.
 - **Venue states.** `OptInRequired` renders "Kalshi is off. Its developer agreement limits API use to members' own trading. Enable it in Settings → Providers after reading the terms." Settings is the host's opt-in UI (X-26 of SPEC-0028). The widget never grants.
@@ -1058,7 +1150,7 @@ The demo fixtures are generated by the real Rust kernels from synthetic inputs a
 |---|---|
 | D1 | Prediction keys are venue-native, as in SPEC-0011 and SPEC-0007 (`prediction:book:kalshi:<TICKER>` with the ticker upper-case as returned; `prediction:book:polymarket:<token>`). Board identity is `(venue, event_key)` and `(venue, market_key)`, with Polymarket aliases kept but never used as keys: the event alias is `slug` (part `event`, column `slug`; the Gamma event `id` is already `event_key`) and the market alias is `conditionId` (part `outcomes`, column `condition_id`, one per market). Kalshi has neither alias. Option underlyings arrive as FIGIs. Bare tickers never reach an op (C5). |
 | D2 | Widgets are read-only subscribers. The only producer of live books is SPEC-0007. |
-| D3 | Positioning results are never persisted, and `provenance.known_at_ns` is the max of the input `known_at`. A date-only OI date is checked against the start of the next day in the venue zone. Prediction snapshots: `known_at = captured_at`, `vintage_id = fetch_id` (unique per fetch: it hashes `captured_at_ns`), never persisted, and a past `as_of` is refused for board, event and compare. History (§4.6.3): Kalshi points are stamped at the inclusive `end_period_ts`; Polymarket's undocumented `t` is read as a bucket start; `known_at = min(period end + 60 s, captured_at)`; points are filtered by `known_at ≤ asOf`. Times are offset-aware only. |
+| D3 | Positioning results are never persisted, and `provenance.known_at_ns` is the max of the input `known_at`. The host checks a date-only OI date against the start of the next day in the venue zone, or against `D+1 12:00Z` when the zone is unknown (§4.2.5). Prediction snapshots: `known_at = captured_at`, where `captured_at` is read after the last response body of the refresh (§4.5.5); `vintage_id = fetch_id` (unique per fetch: it hashes `captured_at_ns`); never persisted. For board, event and compare, an `as_of` more than 120 s from the host clock is refused (a liveness check), and the result is stamped "as of capture": `meta.as_of_utc = max(asOfUtc, captured_at)`, so no value is presented as known before it was captured (§4.6.2). History (§4.6.3): Kalshi points are stamped at the inclusive `end_period_ts`; Polymarket's undocumented `t` is read as a bucket start, with a bucket never shorter than the returned spacing; `known_at = min(period end + 60 s, captured_at)`; points are filtered by `known_at ≤ asOf`. OPOS `result_id` hashes the resolved inputs, so two `asOf` values that select different snapshots give different ids (§4.6.1). Times are offset-aware only. |
 | D5 | Badges per surface. The flags of §4.3.1 and §4.2.5. Multiplier verified or inferred. Sign hypothesis shown. "Implied, not a forecast". "Partial chain". |
 | S3 / D4 | Every table travels as Arrow (SXA1, and SHP1 for X-3/X-4). Boards are capped at 500 events per op. |
 | S5 | Keyless, with the URL and header assertions (§4.5.1). Logs carry no query text. |
@@ -1093,16 +1185,18 @@ All gates are measured in release mode by `#[ignore]` tests in `crates/sentinel-
 | `parse_bucket` | 1,000 labels | p95 **≤ 2 ms** total |
 | providers parse (`sonic-rs` + map) | synthetic Kalshi `/events` page (200 events × 10 markets); Polymarket keyset page (100 events × 8 markets) | p95 **≤ 8 ms** each (`prediction::perf`, `#[ignore]`, release) |
 | providers cache | any workload | **≤ 32 MiB** (`cache_budget_bytes`, asserted by byte accounting) |
-| `SXA1` payloads | `OPOS` 20,000 series; board 500 events | **≤ 2 MiB** and **≤ 1 MiB** |
-| Widgets | `OPOS` tab switch; board refresh of 500 rows | main-thread work p95 **≤ 8.33 ms**; frame p95 **< 16.67 ms** (Playwright trace, demo hub) |
-| Lazy chunks (excluding shared libraries) | each pack | **≤ 60 KB gz** |
+| `SXA1` payloads | `OPOS` 20,000 series; board 500 events | **≤ 2 MiB** and **≤ 1 MiB**, asserted by the host tests `sxa1_payload_ceiling` in `analytics::positioning` and `analytics::prediction` (run by the §6 `cargo test -p sentinel-desktop` lines) |
+| Widgets: main-thread work | `OPOS` tab switch; board refresh of 500 rows | p95 **≤ 8.33 ms**, asserted by vitest `apps/desktop/src/widgets/{positioning,predictions}/__tests__/perf.test.ts` (run by `npm --prefix apps/desktop run test`) |
+| Widgets: frames | same | frame p95 **< 16.67 ms**: a manual Edge performance trace on the demo hub, recorded in the handoff `perf_notes` (not a CI gate; the SPEC-0020 practice) |
+| Lazy chunks (excluding shared libraries) | each pack | **≤ 60 KB gz**: the gzip sizes that `npm --prefix apps/desktop run build` prints for each pack chunk, copied into the handoff `perf_notes` |
 | Upstream request budget | board refresh of one theme, both venues | Formula: Kalshi `min(Σ_{s ∈ allowlist} pages_s, 10)` + Polymarket `min(pages, 10)` + `1` when the theme's tag slug is not cached (0 when cached); no other request. Upper bound **≤ 21** cold and **≤ 20** warm. Exact counts on the `ScriptedTransport` fixtures of §7 (Throttling and budget). |
+| Upstream request budget | `xa.pred.compare.v1` | Exactly one event request (Kalshi `GET /events/{event_ticker}` or Gamma `GET /events/{id}`) per distinct `(venue, eventKey)` whose event is not fresh in the event cache, and no other request. Upper bound **≤ 100** (50 links × 2 sides). Kalshi sides without the grant make 0 requests. |
 
 ---
 
 ## 6. Deterministic Verification Commands
 
-Run from the worktree root. Paste the literal outputs into `.sentinel/handoff.json` (schema `.sentinel/handoff-template.json`) and the PR. Every test is offline: synthetic fixtures, `ScriptedTransport` or loopback, `FixedClock`, and zero live network calls in CI.
+Run from the worktree root. Paste the literal outputs into `.sentinel/handoff.json` (schema `.sentinel/handoff-template.json`) and the PR. Every test is offline: synthetic fixtures, `ScriptedTransport` or loopback, `FixedClock` (providers) or `dispatch_at` with a fixed `now` (host, §4.6), and zero live network calls in CI.
 
 ```bash
 # M1 and M2
@@ -1168,7 +1262,9 @@ Until P5 lands, captures use the pack harness pattern of SPEC-0021 §6 (`__visua
   - a stale premium is excluded under `Exclude` and kept with a flag under `Include`;
   - an unknown multiplier gives `MultiplierUnknown`;
   - totals are identical with and without a display strike filter;
-  - an OI row whose `known_at` is before the start of the next day of `open_interest_as_of` in `America/Sao_Paulo` is flagged `known_at_suspect`.
+  - a stale-premium fixture with `stale_cutoff_ns = C` marks a series with `last_trade_ts_ns = C − 1` stale and one with `last_trade_ts_ns = C` not stale.
+  
+  (The OI-date and D3 checks are host tests; see M2 below.)
 - [ ] **B3 day count:** `t_years` for snapshot 2025-04-14 and expiry 2025-04-25 equals `Anbima::business_days(2025-04-15, 2025-04-26)/252` exactly. Expiry-day snapshots give 0.
 - [ ] **Displayed probability** (all in `prediction_vectors.json`):
   - bid 0.40 / ask 0.48 gives `Mid` 0.44;
@@ -1196,7 +1292,7 @@ Until P5 lands, captures use the pack harness pattern of SPEC-0021 §6 (`__visua
   - `open_bucket_bound = true`.
   
   Every grammar vector of §4.3.6 and every fold and token vector of §4.3.7 passes. Labels `"Cut"` (no size), `"Hold 25bps"`, `"Cut or hike 25bps"` and `"Threshold"` are `Unmapped`. An unmapped mass > 0.05 gives E[Δ] `None`. `SPEC0036_CORE_PURITY_OK` shows that no regex crate is used in core.
-- [ ] **Compare:** A bid 0.55 / ask 0.58 and B (`Inverse`) bid 0.40 / ask 0.43 give `delta_p = −0.02`, `quote_gap = −0.01` and `overlap = true`. `rules_differ = true` unless the rule texts are identical.
+- [ ] **Compare:** A bid 0.55 / ask 0.58 and B (`Inverse`) bid 0.40 / ask 0.43 give `delta_p = −0.02` and `quote_gap = −0.01`, each within `1e-12` **absolute**, and `overlap = true`. `rules_differ = true` unless the rule texts are identical.
 - [ ] **Classification:** `MECNET` gives `MutuallyExclusive { exactly_one: false }`; `negRisk` gives `{ exactly_one: true }`; a Kalshi all-`greater` event with ≥ 2 floors gives `CumulativeLadder { Above }`; mixed `between` gives `Independent`. The status mapping table of §4.3.4 is asserted entry by entry.
 
 **Providers (offline, `ScriptedTransport` and synthetic fixtures only):**
@@ -1213,20 +1309,28 @@ Until P5 lands, captures use the pack harness pattern of SPEC-0021 §6 (`__visua
   - a `negRisk: true` event with `id = "7001"`, `slug = "syn-fed-dec"` and two markets whose `conditionId` are `"0xsyn01"` and `"0xsyn02"` → `event_key = "7001"`, `Event.slug = Some("syn-fed-dec")`, and `Market.condition_id` equal to `Some("0xsyn01")` and `Some("0xsyn02")` respectively; a market with `conditionId: ""` or no `conditionId` → `None`. Every Kalshi-parsed `Event.slug` and `Market.condition_id` is `None`;
   - `/book` and `/orderbook` are never requested by this module.
 - [ ] **Kalshi gate:** with the `kalshi` registry row `fetch_mode = opt_in_download` and no grant, a board query makes **zero** Kalshi requests and returns `VenueStatus::OptInRequired`, while Polymarket rows are still returned. After grant and then revoke, the Kalshi cache is empty and the next call makes zero Kalshi requests.
-- [ ] **Throttling and budget:** a 429 with no `Retry-After` follows the backoff path, with bounded retries. A CLOB error with `retry_after_seconds: 3` waits ≥ 3 s under paused time. Request counts on `ScriptedTransport`, theme `FedUsRates`, Kalshi granted:
+- [ ] **Throttling and budget:** a 429 with no `Retry-After` follows the backoff path, with bounded retries. The Kalshi reset parser maps `"1.250"` to 1.25 s and `"2"` to 2 s, and rejects `"-1"` and `"abc"` (backoff path). A CLOB error with `retry_after_seconds: 3` waits ≥ 3 s under paused time. Request counts on `ScriptedTransport`, with the test theme table injected through `with_themes` (§4.5.4; independent of `THEMES_V1`), theme `FedUsRates`, Kalshi granted:
   - fixture `budget_normal`: `KXFEDDECISION` scripted as 2 pages, `KXFED` as 1 page; `/tags/slug/fed-rates` returns id `"9001"`; keyset scripted as 3 pages. Cold refresh = **exactly 7** requests (3 Kalshi `/events`, 1 tag, 3 keyset); a second refresh after `board_ttl` = **exactly 6** (tag cached);
   - fixture `budget_cap`: `KXFEDDECISION` scripted as 12 pages, keyset as 12 pages, tag cached. Refresh = **exactly 20** requests (10 + 10), `KXFED` is never requested, and both venues' `detail` contains `truncated`;
-  - no `/series` request occurs during any board refresh.
+  - no `/series` request occurs during any board refresh;
+  - fixture `event_cache`: `event()` for one Kalshi and two Polymarket events makes **exactly 3** requests (`GET /events/{event_ticker}` once, Gamma `GET /events/{id}` twice); the same three calls again within `event_ttl` make **0**. With Kalshi not granted, the Kalshi `event()` call returns `Err(PortError::OptInRequired(Venue::Kalshi))` and makes **0** Kalshi requests (the compare gate; §4.6.2 Compare resolution).
 - [ ] **No credentials:** no captured request URL matches `(?i)key=|token=|signature|apikey|auth`, no request has an `Authorization` header, and a `tracing` capture contains no query text or response body.
 - [ ] **No persistence:** `SPEC0036_PRED_NO_PERSIST_NO_AUTH_OK` is printed. The cache stays within `cache_budget_bytes` under a 10,000-query LRU churn test.
-- [ ] **Time parsing:** an RFC 3339 time without an offset gives `UnparsedTime` and `None`. `fetch_id` is deterministic under `FixedClock`.
+- [ ] **Time parsing:** an RFC 3339 time without an offset gives `UnparsedTime` and `None`. `fetch_id` is deterministic under `FixedClock`, equals the SHA-256 hex of the §4.5.5 canonical string for a board and an event fixture, and both venues of one board refresh share one `captured_at_ns`.
+- [ ] **Capture instant (§4.5.5):** with a test-local `Clock` that starts at `T0` and that the `ScriptedTransport` advances by 1 s as each response body is read, a board refresh with 3 scripted responses (2 Kalshi `/events` pages and 1 keyset page; tag cached) has `captured_at_ns = (T0 + 3 s)·10⁹`, shared by both venues and hashed into `fetch_id`. An event refresh of 1 response has `captured_at_ns = (T0 + 1 s)·10⁹`. Neither equals `T0`, the instant before the first request.
 
 **Host ops and widgets (M2):**
-- [ ] With `AnalyticsHostContext.prediction = None`, every `xa.pred.*` op returns `DatasetUnavailable { dataset: "prediction_source" }`. `xa.opos.positioning.v1` without the chain reader returns `DatasetUnavailable { dataset: "option_chain_snapshots" }`. Both widgets then render demo mode with the demo label.
-- [ ] Under `FixedClock` at `T0`: `xa.pred.board.v1`, `xa.pred.event.v1` and `xa.pred.compare.v1` with `asOfUtc = T0 − 121 s` and with `asOfUtc = T0 + 121 s` each return `Err(IpcError::InvalidArgument { field, reason })` with `field == "asOfUtc"` and `reason == "prediction_as_of_must_be_now"`, and with `asOfUtc = T0 ± 120 s` they do not return `InvalidArgument`. `xa.pred.history.v1` with `asOfUtc = T0 + 121 s` returns `Err(IpcError::InvalidArgument { field, reason })` with `field == "asOfUtc"` and `reason == "prediction_as_of_in_future"`, and with `asOfUtc = T0 − 86 400 s` returns `Ok`. The serialized error of the first case equals `{"kind":"InvalidArgument","detail":{"field":"asOfUtc","reason":"prediction_as_of_must_be_now"}}`.
+- [ ] With `AnalyticsHostContext.prediction = None`, every `xa.pred.*` op with valid arguments and `asOfUtc = now` returns `DatasetUnavailable { dataset: "prediction_source" }`. `xa.opos.positioning.v1` without the chain reader returns `DatasetUnavailable { dataset: "option_chain_snapshots" }`. Both widgets then render demo mode with the demo label. With `prediction = None` and `asOfUtc = now − 121 s`, `xa.pred.board.v1` returns the `asOfUtc` `InvalidArgument` (check order of §4.6).
+- [ ] Through `dispatch_at` with `now = T0` (§4.6 clock seam), with a fake `PredictionSource`: `xa.pred.board.v1`, `xa.pred.event.v1` and `xa.pred.compare.v1` with `asOfUtc = T0 − 121 s` and with `asOfUtc = T0 + 121 s` each return `Err(IpcError::InvalidArgument { field, reason })` with `field == "asOfUtc"` and `reason == "prediction_as_of_must_be_now"`, and with `asOfUtc = T0 ± 120 s` they do not return `InvalidArgument`. `xa.pred.history.v1` with `asOfUtc = T0 + 121 s` returns `Err(IpcError::InvalidArgument { field, reason })` with `field == "asOfUtc"` and `reason == "prediction_as_of_in_future"`, and with `asOfUtc = T0 − 86 400 s` returns `Ok`. The serialized error of the first case equals `{"kind":"invalid_argument","detail":{"field":"asOfUtc","reason":"prediction_as_of_must_be_now"}}`.
+- [ ] **As of capture (§4.6.2):** through `dispatch_at` with `now = T0` and a fake `PredictionSource` whose snapshots have `captured_at_ns = T0·10⁹`: `xa.pred.board.v1`, `xa.pred.event.v1` and `xa.pred.compare.v1` with `asOfUtc = T0 − 120 s` each emit `meta.as_of_utc = T0`, so the emitted as-of is ≥ every `captured_at_ns` in the result. The board's `venues.captured_at_ns`, the event's `event.captured_at_ns` and every `ok` pair's `pairs.captured_at_ns` equal `T0·10⁹`. With a cached snapshot captured at `T0 − 30 s` and `asOfUtc = T0 − 120 s`, `meta.as_of_utc = T0 − 30 s`. With `asOfUtc = T0 + 120 s`, `meta.as_of_utc = T0 + 120 s`. `xa.pred.history.v1` with `asOfUtc = T0 − 3600 s` emits `meta.as_of_utc = T0 − 3600 s`.
 - [ ] `xa.opos.positioning.v1` with `flipRangePct = 60` returns `Err(IpcError::InvalidArgument { field, reason })` with `field == "flipRangePct"` and `reason == "out_of_range"`, and with `flipStepPct = 0.01` (fraction `0.0001`) returns `field == "flipStepPct"`, `reason == "out_of_range"` (host mapping of §4.2.6).
-- [ ] **History D3 vectors** (`FixedClock`, captured_at = `T0`): a Kalshi candle with `end_period_ts = T0 − 3600` gives `ts_ns = (T0 − 3600)·10⁹` and `known_at_ns = (T0 − 3540)·10⁹`; a Kalshi candle with `end_period_ts = T0 + 30` gives `known_at_ns = T0·10⁹`; a Polymarket point at fidelity 60 with `t = T0 − 7200` gives `known_at_ns = (T0 − 3540)·10⁹`; a Polymarket point with `t = T0 − 600` at fidelity 60 gives `known_at_ns = T0·10⁹`. With `asOfUtc = T0 − 3540` exactly the first and third points are returned; with `asOfUtc = T0 − 3541` none is.
-- [ ] `xa.opos.positioning.v1` on chain A (an in-memory test reader) produces all 9 parts with the schemas of §4.6.1, and the values asserted above. `provenance.result_id` changes when any of sign, expiries, stale policy, flip parameters, rate or multiplier changes, and is stable otherwise.
+- [ ] **History arguments:** `xa.pred.history.v1` with `venue = "kalshi"` and no `seriesKey` returns `InvalidArgument { field: "seriesKey", reason: "required_for_kalshi" }`; with `venue = "polymarket"` and no `bookSymbol` it returns `field: "bookSymbol"`, `reason: "required_for_polymarket"`.
+- [ ] **`PortError` mapping:** a fake `PredictionSource` that returns each `PortError` of the §4.6.2 table yields exactly the listed result for board, event, history and compare. No case yields a demo-mode kind.
+- [ ] **Compare resolution:** links `[{a:{polymarket,"E1","M1"}, b:{polymarket,"E2","M2"}}, {a:{polymarket,"E1","M3"}, b:{kalshi,"KE","KM"}}, {a:{polymarket,"E1","M9"}, b:{polymarket,"E2","M2"}}]` on a fake source where `E1` holds `M1` and `M3`, `E2` holds `M2`, and Kalshi is not granted: the fake records exactly 3 `event()` calls (`E1`, `E2`, `KE`, in that order) and returns `Err(PortError::OptInRequired(Venue::Kalshi))` for `KE`; the `pairs` statuses are `ok`, `opt_in_required` and `market_not_found`; the numeric columns of rows 2 and 3 are null, and `pairs.captured_at_ns` is null on row 2 only. (Zero Kalshi HTTP requests is asserted at the providers level, in the `event_cache` fixture and the §5 compare budget, where the `PredictionService` gate applies.)
+- [ ] **OPOS warnings (host):** a chain fixture with `source_provider = "brapi"`, snapshot date `D = 2024-03-28`, no rate or dividend argument, and a qualifying `bcb.sgs.4389` row. Every row is European, has a fresh `last_trade_ts_ns`, `open_interest_as_of = 2024-03-28` and `known_at = 2024-03-29T03:00:00Z`, except: one American series; one series without `last_trade_ts_ns`; one OI row without `open_interest_as_of`; one OI row with `known_at = 2024-03-29T02:59:59Z`. `meta.warnings` equals, in order, `["dividend_yield_assumed_zero", "american_as_european=1", "staleness_unknown=1", "oi_date_unknown=1", "known_at_suspect=1", "partial_chain"]`. The same fixture with that last row at `known_at = 2024-03-29T03:00:00Z` drops `known_at_suspect=1`. The D3 bound helper passes the three vectors of §4.2.5 (two SPEC-0028 vectors and the no-zone fallback). `oi_lagged` appears for a `Business252` lag of 2 business days and not for 1.
+- [ ] **OPOS arguments:** omitting every optional argument gives the same `result_id` as passing each default explicitly. `rateCc` with `rateSeriesId` returns `InvalidArgument { field: "rateCc", reason: "conflicts_with_rate_series" }`. An explicit `rateSeriesId` with no qualifying row returns `field: "rateSeriesId"`, `reason: "no_observation"`. A `bcb.sgs.4389` fixture with a preliminary row dated after the snapshot date and a non-preliminary row on the snapshot date uses the non-preliminary row.
+- [ ] **History D3 vectors** (`FixedClock`, captured_at = `T0`): a Kalshi candle with `end_period_ts = T0 − 3600` gives `ts_ns = (T0 − 3600)·10⁹` and `known_at_ns = (T0 − 3540)·10⁹`; a Kalshi candle with `end_period_ts = T0 + 30` gives `known_at_ns = T0·10⁹`; a Polymarket point at fidelity 60 with `t = T0 − 7200` gives `known_at_ns = (T0 − 3540)·10⁹`; a Polymarket point with `t = T0 − 600` at fidelity 60 gives `known_at_ns = T0·10⁹` (each Polymarket point here comes in its own one-point response, so `bucket_secs = granularity_secs`). With `asOfUtc = T0 − 3540` exactly the first and third points are returned; with `asOfUtc = T0 − 3541` none is. **Coarser-than-requested spacing:** a Polymarket response at fidelity 5 (`granularity_secs = 300`) holding `t = T0 − 7200` and `t = T0 − 3600` (1-hour spacing) gives the first point `known_at_ns = (T0 − 3540)·10⁹` (bucket 3600 s, not `T0 − 6840`) and the last point `known_at_ns = T0·10⁹` (bucket 3600 s from the previous spacing, capped by `captured_at`); with `asOfUtc = T0 − 6840` neither point is returned.
+- [ ] `xa.opos.positioning.v1` on chain A (an in-memory test reader whose rows have `source_provider = "deribit"`, `provided_iv = 0.25`, `contract_multiplier = 100` with `multiplier_verified = true`, expiry exactly 30 days after the snapshot, and `ivSource = "providedThenSolved"`, so that σ = 0.25, M = 100 and T = 30/365 hold exactly) produces all 9 parts with the schemas of §4.6.1, and the values asserted above. `provenance.result_id` equals the SHA-256 hex of the §4.6.1 preimage, changes when any of sign, expiries, stale policy, flip parameters, rate or multiplier changes, and is stable otherwise. **`asOf` and `result_id`:** a reader holding the chain A rows at two snapshots, `snapshot_ts = 2024-03-27T20:00:00Z` with `known_at = 2024-03-28T00:00:00Z` and `snapshot_ts = 2024-03-28T20:00:00Z` with `known_at = 2024-03-29T00:00:00Z`, and identical args with `snapshotUtc = 2024-03-29T00:00:00Z`: `asOf = 2024-03-28T12:00:00Z` selects the first snapshot and `asOf = 2024-03-29T12:00:00Z` selects the second, and their `result_id`s differ. `asOf = 2024-03-29T13:00:00Z` resolves the same inputs as `2024-03-29T12:00:00Z` and gives the same `result_id`.
 - [ ] `SPEC0036_PACK_HYGIENE_OK`, `SPEC0036_NO_TRADEMARK_OK` and `SPEC0036_PRED_NO_EXPORT_OK` are printed. The `predictions` pack registers no export handler (asserted in a vitest with a fake Panel Host). The `OPOS` export includes the footer text of §4.7.1.
 - [ ] Vitest: the TS `displayedProbability` port passes every case of `prediction_vectors.json`. The live strip never shows a probability when the book topic is absent or `Stale`. The `PRED`, `POLY` and `KALSHI` registrations mount the same widget with the stated venue presets.
 - [ ] The §5 gates pass, with literal numbers in the handoff.
@@ -1240,7 +1344,7 @@ Until P5 lands, captures use the pack harness pattern of SPEC-0021 §6 (`__visua
 
 ## 8. Owner Questions (with recommendations)
 
-- **Q1 — Enable Kalshi at all? (blocking for live Kalshi only).** The Developer Agreement v1.1 allows API use only to facilitate a Kalshi member's own trading, and forbids collecting, caching, aggregating or storing otherwise. *Recommendation:* build and test the code path on synthetic fixtures, but keep `kalshi` `opt_in_download` and `default_enabled = false`. Grant it only if you are a Kalshi member using it for your own trading, or you hold written authorization from Kalshi. Otherwise PRED is Polymarket-only, and the `KALSHI` code shows the opt-in statement.
+- **Q1 — Enable Kalshi at all? (blocking for live Kalshi only).** The Developer Agreement v1.1 allows API use only to facilitate a Kalshi member's own trading, and forbids collecting, caching, aggregating or storing otherwise. *Recommendation:* build and test the code path on synthetic fixtures, but keep `kalshi` `opt_in_download` and `default_enabled = false`. Grant it only if you are a Kalshi member using it for your own trading, or you hold written authorization from Kalshi. Otherwise PRED is Polymarket-only, and the `KALSHI` code shows the opt-in statement. Two uses depend on the §3.1 exception ("except for purposes of facilitating your own trading on Kalshi") and need it explicitly: the in-memory caches, including the 24 h series catalogue of §4.5.4, which are "caching" and "aggregating"; and Kalshi pairs in compare (§4.3.6). §3.5 bars access "for any other benchmarking or competitive purposes" whether or not the user is a member, and a Kalshi-versus-Polymarket comparison is close to that use. *Recommendation for compare:* even with the grant, do not use Kalshi pairs until a legal review confirms that the own-trading exception covers them.
 - **Q2 — Default sign hypothesis and the "GEX" name.** *Recommendation:* default to the documented paper convention, with the permanent assumption statement. Never use "GEX" or "Gamma Exposure™" in the UI, because the white paper restricts use and the name is trademarked. The internal op name stays `xa.opos.*`.
 - **Q3 — Catalog codes.** *Recommendation:* add `OPOS` and `PRED` in the next consolidated catalog amendment (P5), keeping `POLY` and `KALSHI` as venue presets. If you prefer no new codes, `PRED` can be dropped (the `POLY` and `KALSHI` presets suffice), but `OPOS` needs a code.
 - **Q4 — B3 multiplier and OI unit.** *Recommendation:* keep the inferred default of 1.0 (OI counted in options on one share each) until X-2 provides a verified `contract_multiplier` from the instrument master. Show "inferred" until then. Verify against OC 007/2026-VPC and a B3 open-positions file before promoting `OPOS` to `Implemented` for B3.
@@ -1256,7 +1360,7 @@ Until P5 lands, captures use the pack harness pattern of SPEC-0021 §6 (`__visua
 | Source | Facts confirmed |
 |---|---|
 | https://kalshi-public-docs.s3.amazonaws.com/Kalshi-Developer-Agreement.pdf (v1.1, full text read) | §1 acceptance by use; §3 member's own trading only; §3.1 no collect, cache, aggregate or store, and no sharing; §3.5 no benchmarking or competitive use; §3.7 no sublicensing; §4.1.1 membership required; §4.3 exponential backoff, bounded retries; §6.4 public statements need approval |
-| https://docs.kalshi.com/getting_started/rate_limits.md | Basic 200 read / 100 write tokens per second; most requests cost 10 tokens; 429 body `too_many_requests`, headers `X-RateLimit-{Limit,Remaining,Reset,Cost}`, no `Retry-After`, no cooldown; unauthenticated limits "separate" and unpublished |
+| https://docs.kalshi.com/getting_started/rate_limits.md | Basic 200 read / 100 write tokens per second; most requests cost 10 tokens; 429 body `too_many_requests`, headers `X-RateLimit-{Limit,Remaining,Reset,Cost}`, no `Retry-After`, no cooldown; `X-RateLimit-Reset` is "Seconds, to the millisecond, until the bucket is full again"; "Publicly cacheable responses (`Cache-Control: public`), which include most market data, carry none of these headers"; unauthenticated limits "separate" and unpublished |
 | https://docs.kalshi.com/api-reference/market/get-markets.md | servers (production, shared, demo); `limit` 0–1000, default 100; cursor semantics; `status` filter values versus response values; the `*_dollars` and `*_fp` fields; `strike_type` enum; `floor_strike`/`cap_strike`; deprecated `title`, `subtitle`, `no_sub_title`; responses cached, may lag by seconds; deduplicate by `ticker` |
 | https://docs.kalshi.com/api-reference/events/get-events.md | `limit` 1–200; `with_nested_markets`; `collateral_return_type` `MECNET`/`DIRECNET`; `mutually_exclusive` means "at most one" market resolves Yes; event `category` deprecated; `strike_date` and `strike_period` exclusive; `settlement_sources`; `last_updated_ts` |
 | https://docs.kalshi.com/api-reference/market/get-market-candlesticks.md | path; `period_interval` ∈ {1, 60, 1440}; ≤ 5,000 periods; seconds only; `price` OHLC nullable with no trade; `yes_bid`/`yes_ask` OHLC; `end_period_ts` = "Unix timestamp for the inclusive end of the candlestick period"; `start_ts`/`end_ts` both select candles by their ending time; "The most recent candlesticks can be a few seconds behind" |
@@ -1265,7 +1369,7 @@ Until P5 lands, captures use the pack harness pattern of SPEC-0021 §6 (`__visua
 | https://docs.polymarket.com/concepts/markets-events.md | event and market hierarchy; one Yes and one No token; the negative-risk group has exactly one Yes; CLOB trading only when `enableOrderBook` |
 | https://docs.polymarket.com/api-reference/markets/get-market-by-id.md | Market field types (`volume`/`liquidity` are strings, `*Num` are numbers, `outcomes`/`outcomePrices`/`clobTokenIds` are strings, `positionIds` is an array; `version` is a nullable string); `negRiskOther`; `restricted` |
 | https://docs.polymarket.com/api-reference/events/list-events.md | `security: []`; filters; `closed` `true`/`false`/`any`, invalid gives 422; Event field types including `negRisk`, `openInterest` |
-| https://docs.polymarket.com/api-reference/markets/get-prices-history.md | `market` (asset id) required; `startTs`, `endTs`, `interval` enum, `fidelity` in minutes (default 1); `history[{t,p}]`; `t` is given only as `uint32` and `p` only as `float`, with **no stated meaning** for `t` (hence the bucket-start reading of §4.6.3); error `retry_after_seconds` |
+| https://docs.polymarket.com/api-reference/markets/get-prices-history.md | `market` (asset id) required; `startTs`, `endTs`, `interval` enum, `fidelity` in minutes (default 1); `history[{t,p}]`; `t` is given only as `uint32` and `p` only as `float`, with **no stated meaning** for `t` (hence the bucket-start reading of §4.6.3); **no maximum span** for `startTs`/`endTs` (so the ≤ 15-day chunk of §4.5.3 is a Sentinel decision); error `retry_after_seconds` |
 | https://docs.polymarket.com/api-reference/events/list-events-keyset-pagination.md | `/events/keyset` query parameters: `limit` 1–100 (default 20), `order`, `ascending`, `after_cursor`, `offset` ("Not allowed. Returns 422"), `closed` (boolean or `any`), `tag_id` (integer array), `tag_slug`, others; **no `active` or `archived` query parameters**; response `next_cursor`, omitted on the last page |
 | https://docs.polymarket.com/api-reference/tags/get-tag-by-slug.md | `GET /tags/slug/{slug}`; `Tag.id` is a string; `404` when not found |
 | https://docs.polymarket.com/migrate/polymarket-v2/api-integrations.md | "Choose the ID field by `version`, even when both fields are present": `"v2"` → `positionIds` (array of decimal strings), `"v1"` → `clobTokenIds` (JSON-encoded array of decimal strings); select the id at the intended outcome's index after decoding `outcomes`; reject missing or unsupported versions, unmatched outcomes and missing or non-decimal ids. It does not say whether `clobTokenIds` is null on v2 markets. |
@@ -1281,9 +1385,9 @@ Until P5 lands, captures use the pack harness pattern of SPEC-0021 §6 (`__visua
 | Inventory item | Resolution in this Spec |
 |---|---|
 | §18.1 B3 multiplier and quote factor | §4.2.3: inferred default and X-2 column; Q4 |
-| §18.2 `openInterestDate` and publication time | X-2 `open_interest_as_of`; D3 check (§4.2.5) |
+| §18.2 `openInterestDate` and publication time | X-2 `open_interest_as_of`; host D3 check with the `SOURCE_PROVIDERS` venue zones (§4.2.2, §4.2.5) |
 | §18.3 aggregator IV convention | Provided IV used only when its convention matches (Deribit); B3 is always solved (§4.2.4) |
-| §18.4 SGS 4389 / 432 | Default 4389 with `ln(1+x)`, verified at implementation, else no default (§4.2.2); DI1 is X-8 |
+| §18.4 SGS 4389 / 432 | Default 4389 with `ln(1+x)`; its meaning is settled by SPEC-0028 Amendment A2 ("CDI annualized base 252, % a.a."), and forward-filled preliminary rows are never read (§4.2.2); DI1 is X-8 |
 | §18.5 series code rules | Not used: identity comes from FIGI rows; codes are never parsed |
 | §18.6 flip grid, range and root rule | §4.2.6 |
 | §18.7 filters and liquidity groups | Display filters do not affect totals; expiry selection is an argument (§4.2.5) |
@@ -1293,7 +1397,7 @@ Until P5 lands, captures use the pack harness pattern of SPEC-0021 §6 (`__visua
 | §18.11 versioned flip and walls | `MODEL_VERSION = "opos-1"` and `result_id` |
 | §18.12 aggregator and B3 terms | §4.1 inherited class; Q7 |
 | §18.13 "GEX" label | Q2; scan `SPEC0036_NO_TRADEMARK_OK` |
-| §18.14 American series | `american_as_european` warning (§4.2.4) |
+| §18.14 American series | `ChainRow.style`; host warning `american_as_european=<n>` (§4.2.4, §4.6.1) |
 | §19.1 Developer Agreement | Read in full; opt-in, no persistence, no export (P6, X-1, Q1) |
 | §19.2 unauthenticated limits | Unpublished; 5 req/s conservative (§4.5.2) |
 | §19.3 tickers | Seeds verified at implementation; category-based discovery (§4.5.4) |
@@ -1314,3 +1418,10 @@ Until P5 lands, captures use the pack harness pattern of SPEC-0021 §6 (`__visua
 | §21 monotonicity and tails | PAVA and the half-step tail convention (§4.3.5) |
 | §21 decision buckets and cross-venue combination | §4.3.6 (whole-token grammar over the closed fold table of §4.3.7); Q6 |
 | §19 / §20 history timestamps | Kalshi `end_period_ts` (inclusive end); Polymarket `t` read as a bucket start; `known_at = min(period end + 60 s, captured_at)` (§4.6.3) |
+
+## Appendix C — Review log
+
+| Round | Date | Outcome and changes |
+|---|---|---|
+| Rounds 1–2 | 2026-12-07 | Independent reviewers and the cross-spec critic. P6 now only overwrites fields of the existing `kalshi`/`polymarket` rows; the D3 open-interest bound is defined as the SPEC-0028 §4.4.7 rule; earlier findings applied in place. Three blocking findings remained. |
+| Final round | 2026-12-07 | Fixes for the three residual blocking findings: (1) `IpcError` wire kinds are snake_case (`invalid_argument`), and the full SPEC-0006 attribute with `rename_all = "snake_case"` is quoted (§4.2.6, §4.6.2, §7). (2) Compare resolution: of the two offered options, the simpler option (a) was chosen. Each link side carries `eventKey`, the host resolves markets through `PredictionSource::event`, and the port gains no method. Added: a per-pair `status` column, the compare request budget (§5), the `event_cache` and compare-resolution criteria (§7), and a `PortError` → `IpcError` mapping table. The unused Gamma `/markets` limiter was removed. (3) OPOS warnings: `ChainRow` and `Series` gain `style: ExerciseStyle`. The OI-date and D3 checks move explicitly to the host (they need `known_at` and a zone; the kernel never sees `known_at`). The criterion moves to the M2 host tests. There is a closed `meta.warnings` vocabulary with `=<n>` counts, and a `SOURCE_PROVIDERS` table covers every writer (B3/brapi → `America/Sao_Paulo`, `deribit` → `UTC`, any other → D3 fallback `D+1 12:00Z`). The SPEC-0028 carve-out is renumbered **A4** (A3 is taken by PR #24). It is one joint amendment with SPEC-0033 PF-3 and SPEC-0034 P5, and the Protected-list extension now includes `macro_intl`, `macro_us` and `prediction`. Non-blocking notes applied: `stale_cutoff_ns` as a host-computed instant; required and default OPOS arguments; the rate row choice (latest non-preliminary, per SPEC-0028 A2, which also settles the meaning of SGS 4389); the per-snapshot `fetch_id`; the `theme` wire vocabulary; history missing-key errors; the `dispatch_at` clock seam and check order; measuring tests for the §5 gates; the 15-day chunk labelled a Sentinel decision; Kalshi limiter framing and fractional `X-RateLimit-Reset`; an absolute compare tolerance; a defined host chain-A fixture; the still-forming candle rule; Q1 covering §3.5 compare and the §3.1 caches; tests independent of `THEMES_V1`; ladder `leading_*` columns; the B3 citation aligned; Deribit IV marked "verify in XS-8"; P5 count deltas. Not applied (optional): replacing `/tags/slug` with keyset `tag_slug`. **Final-round follow-up (skeptic-confirmed findings):** (a) Compare resolution: the host calls `event()` for every distinct `(venue, eventKey)`, Kalshi included, and learns of a missing grant only from `Err(PortError::OptInRequired(Kalshi))`; the §7 criterion now expects 3 calls (`E1`, `E2`, `KE`), and zero Kalshi HTTP requests is asserted only at the providers level (§4.5.1, `event_cache`, §5). (b) `asOfUtc` for board, event and compare: the ±120 s window is a liveness check only; results are "as of capture", with `meta.as_of_utc = max(asOfUtc, captured_at)`, `venues.captured_at_ns`/`fetch_id` and `pairs.captured_at_ns` added, the §4.8 D3 row reworded, and a §7 "As of capture" vector. (c) `captured_at` is read after the last response body of the refresh, not at its start (§4.5.5, §4.5.2, §4.6.3), with a §7 stepping-clock criterion. (d) Polymarket `known_at` uses `bucket_secs = max(granularity_secs, observed spacing)`, with a §7 coarser-spacing vector. (e) OPOS `result_id` hashes a defined preimage of args and resolved inputs (snapshot, `known_at`, rate row, ΔOI previous snapshot), with a §7 case where two `asOf` values select different snapshots. The SPEC-0028 request stays the joint Amendment A4 (A3 = PR #24 carve-outs for `fundamentals_br`, `rates`, `official/econ_calendar`), giving `macro_intl`, `macro_us` and `prediction` the same treatment. |

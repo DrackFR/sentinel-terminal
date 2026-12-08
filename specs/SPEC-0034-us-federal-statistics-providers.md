@@ -5,12 +5,13 @@
 - **Execution Wave:** `Wave 5 (proposal)`. It starts after the gates of §2.3: SPEC-0028 M1 and M2 merged, SPEC-0025 CS-2 (HTTP POST) merged, and the Architect pre-flight (§2.4) merged on `main`. It runs in parallel with SPEC-0029..0033, whose trees are disjoint from this one.
 - **Model Routing:** Implementer: Claude Opus 5.5 (high) or Antigravity Gemini 4 Neon; Reviewer: Claude Opus 5.5 (high). The reviewer works in a clean context on the PR diff only and is never the implementing session.
 - **Depends On:**
-  - Hard: `SPEC-0002` (`MacroObservation`, `SeriesId`, `VintageId`, `DataProvider`), `SPEC-0004` (+A1–A3: `HttpGateway`, `RateLimiter`, `SecretString`, `official::clock`), `SPEC-0028` M1 (redaction, policy gate, multi-window limits) and M2 (`crate::vintage::{VintageSegment, SegmentDelta, KnownAtBasis, VALUE_REL_TOL}` and the shared helper `crate::official::common::date_known_at(date, tz)` of SPEC-0028 §4.4.7), `SPEC-0025` CS-2 (`HttpGateway::post`, `GatewayRequest::with_json_body`, and `GatewayRequest::with_idempotent` from the SPEC-0028 M1 merge protocol). The BLS key uses the existing `Auth::Query` (§4.6); no new `Auth` variant is needed (Q13).
+  - Hard: `SPEC-0002` (`MacroObservation`, `SeriesId`, `VintageId`, `DataProvider`), `SPEC-0004` (+A1–A3: `HttpGateway`, `RateLimiter`, `SecretString`, `official::clock`), `SPEC-0028` M1 (redaction, policy gate, multi-window limits) and M2 (`crate::vintage::{VintageSegment, SegmentDelta, KnownAtBasis, VALUE_REL_TOL}` and the shared helper `crate::official::common::date_known_at(date, tz)` of SPEC-0028 §4.4.7), `SPEC-0025` CS-2 (`HttpGateway::post`, `GatewayRequest::with_json_body`, and `GatewayRequest::with_idempotent` from the SPEC-0028 M1 merge protocol). BLS ships keyless only (v1) in this Spec, so no new `Auth` variant is needed (§4.6, Q13). The registered tier waits for P9.
+  - Boundary: SPEC-0028 Amendment A4 (P5), which carves `src/macro_us/**` out of SPEC-0028's `src/**` claim and extends `policy_gate` rule 9's pending tolerance to it.
   - Soft, not blocking: `SPEC-0031` (official economic calendars). Today it supplies BEA iCalendar events and, when enabled, BLS iCalendar events. This Spec maps them to its `bea.any` and `bls.*` programs through the `ReleaseSource` port of §4.3. It supplies nothing for CFTC, EIA or Treasury (§4.3.2, X-31-b). The SPEC-0031 adapter is written by whichever Spec's code reaches `main` **second** (§4.3.4, P6). `SPEC-0033`: this Spec reuses its `<ns>:<code>` canonical form. The `NamespacedPrefix` adapter is written by whichever of SPEC-0033 and this Spec merges **second**, inside its own tree; SPEC-0033 accepts this as X-33 (its §2.1 and §4.2.8). See §4.2.6, P7 and Q1.
 - **Target Subsystem(s):** `crates/sentinel-providers` (new module `src/macro_us/**` only)
 - **Branch / Worktree Convention:** `feat/spec-0034-us-federal-statistics`, worktree `../sentinel-spec-0034`
 - **Architectural References:** `docs/architecture/01-data-architecture-and-sources.md`, `docs/architecture/02-engineering-governance-and-ui.md`, `crates/sentinel-providers/AGENTS.md`
-- **Clean-room source:** `docs/research/2026-12-07-fincept-functional-inventory.md` §6–§11, used as leads only. Every fact this Spec relies on was re-checked against the official documentation or the official API on 2026-12-07 (§8). Where the inventory says "definir na spec", the decision is this Spec's and is justified inline. The implementer and the reviewer must never open FinceptTerminal, any fork of it, or the PersonalBB paths the inventory's protocol lists as Fincept-derived, not even to check a detail.
+- **Clean-room source:** `docs/research/2026-12-07-fincept-functional-inventory.md` §6–§11, used as leads only. Every fact this Spec relies on was re-checked against the official documentation or the official API on 2026-12-07 (§8). Where the inventory says "definir na spec", the decision is this Spec's and is justified inline. The implementer and the reviewer must never open FinceptTerminal or any fork or clone of it. They must also never open any PersonalBB path that `docs/research/2026-12-07-personalbb-port-audit.md` marks as Fincept-lineage (its §6 exclusion list), not even to check a detail. The clean-room inventory itself names no internal path, and this Spec names none either.
 
 > **Delivery cadence (owner rule).** Open the branch and a draft PR with the first commit. Push often, never with `[skip ci]`. CI must be green on the PR. Never commit `Cargo.lock` or `docs/progress.*`; the Architect reconciles them on `main`.
 
@@ -22,7 +23,7 @@ Sentinel reads US macro data only through FRED/ALFRED, which is a secondary aggr
 
 | Provider id | Source | Auth | What it serves |
 |---|---|---|---|
-| `bls` | BLS Public Data API v2 (v1 when keyless) | optional BYOK `registrationkey` | any BLS time-series id (CPI, CES, CPS, JOLTS, PPI, ECI, productivity, import prices) |
+| `bls` | BLS Public Data API v1 (keyless; the registered v2 tier is deferred to P9) | none | any BLS time-series id (CPI, CES, CPS, JOLTS, PPI, ECI, productivity, import prices), sub-annual periods only |
 | `bea` | BEA Data API, datasets `NIPA` and `NIUnderlyingDetail` | mandatory BYOK `UserID` | any series of a NIPA or underlying-detail table |
 | `eia` | EIA API v2 (`/v2/seriesid/`), plus EIA bulk files | mandatory BYOK `api_key` for the API; none for bulk | any EIA series that has a legacy series id |
 | `fiscal_data` | Treasury FiscalData API | none | Debt to the Penny, DTS cash balance (TGA), Average Interest Rates, MTS Table 1 |
@@ -75,7 +76,7 @@ Tests live **inside** `src/macro_us/**`, as `#[cfg(test)]` modules. This follows
 The implementer verifies all of the following on `origin/main`:
 1. `crates/sentinel-providers/build.rs` emits `sentinel_has_macro_us` and declares `cfg(sentinel_has_macro_intl)` with `rustc-check-cfg`, and `src/lib.rs` contains `#[cfg(sentinel_has_macro_us)] pub mod macro_us;` (P1, P2).
 2. `benches/macro_us_bench.rs` exists and is registered in `crates/sentinel-providers/Cargo.toml` (P3).
-3. `src/policy/providers.toml` has the five rows of P4, each with `implemented = false`, and SPEC-0028's `policy_gate` rule 9 tolerates `src/macro_us/**` (P5).
+3. `src/policy/providers.toml` has the five rows of P4, each with `implemented = false`. SPEC-0028 Amendment A4 is merged in `specs/SPEC-0028-providers-hardening.md`, and SPEC-0028's `policy_gate` rule 9 tolerates `src/macro_us/**` in code (P5).
 4. `crate::vintage::{VintageSegment, SegmentDelta, KnownAtBasis, VALUE_REL_TOL}` and `crate::official::common::date_known_at` exist (SPEC-0028 M2), and `crate::http::HttpGateway::post`, `GatewayRequest::with_json_body` and `GatewayRequest::with_idempotent` exist (SPEC-0025 CS-2 and the SPEC-0028 M1 merge protocol).
 5. The implementer records whether `crates/sentinel-providers/src/official/econ_calendar/mod.rs` (SPEC-0031 code) exists on `origin/main`. This check is repeated at the final rebase and again immediately before merge, on the current `main`. Its result there decides who writes the SPEC-0031 adapter (§4.3.4). Either answer is a pass. The command and its two outputs are:
    ```bash
@@ -105,7 +106,7 @@ if Path::new("src/macro_us/mod.rs").exists() {
 
 The `sentinel_has_macro_intl` check-cfg line is the same line as SPEC-0033 PF-1. It is needed here because the adapter of §4.2.6 is gated on it, and `cargo clippy -- -D warnings` fails on an undeclared cfg (`unexpected_cfgs`) if this Spec lands first. When PF-1 is already on `main`, the Architect skips the duplicate line. If both land, the duplicate is harmless: cargo accepts repeated `rustc-check-cfg` declarations of the same name.
 
-**P2. `crates/sentinel-providers/src/lib.rs`.** Add only the following, keeping the `#[cfg]` blocks alphabetical (`global`, `macro_us`, `rosetta`, `stream`):
+**P2. `crates/sentinel-providers/src/lib.rs`.** Add only the following, keeping the `#[cfg]` blocks alphabetical among those present on `main` (the full set is `fundamentals_br`, `global`, `macro_intl`, `macro_us`, `prediction`, `rates`, `rosetta`, `stream`; see P7):
 
 ```rust
 #[cfg(sentinel_has_macro_us)]
@@ -259,13 +260,20 @@ EIA keeps `unverified = ["export_class"]` until the owner answers Q6. Its `ai_ex
 **`implemented = false` and who flips it.** The rows land on `main` before any `macro_us` manifest exists, so `implemented = true` would fail SPEC-0028 §4.3.4 rule 9 ("a row with `implemented = true` has no manifest") from the moment P4 merges. With `implemented = false`, rule 9 stays green before this Spec merges (no manifest) and after it (P5 adds the pending tolerance, so the gate prints `POLICY_PENDING <id>`). The flip to `implemented = true` is made by the first SPEC-0028 milestone PR cut after this Spec merges, as SPEC-0028 §4.3.3 already does for the `stream` and `rosetta` rows. If SPEC-0028 has no open milestone at that time, the Architect flips the five rows in the post-merge reconciliation commit on `main`. This Spec never edits the rows.
 
 **Limit rows and GCRA bursts.** SPEC-0028 §4.2.6 builds each window as a GCRA cell `per / max` with tolerance `burst × cell`, and `burst` defaults to 1. A daily row without `burst` would therefore mean "one request every 3 456 s" (keyless BLS) or "one every 172.8 s" (registered BLS), not "25 or 500 per day". The rows above set `burst = max`:
-- **BLS 25/86 400 s and 500/86 400 s, `burst = max`.** The GCRA then admits the first `max` calls at once. It is never stricter than the rolling 24 h window of `DailyBudget` (§4.7): when at most `max − 1` calls fell in the last 24 h, the GCRA debt is at most `(max − 1) × cell`, below the tolerance. `DailyBudget` stays the authoritative, whole-plan refusal. These rows are a backstop. Short-term spacing comes from the manifest `[rate_limit]` (50 per 10 s), which also keeps rule 10 satisfied.
+- **BLS 25/86 400 s and 500/86 400 s, `burst = max`.** The GCRA then admits the first `max` calls at once. It is never stricter than the rolling 24 h window of `DailyBudget` (§4.7): when at most `max − 1` calls fell in the last 24 h, the GCRA debt is at most `(max − 1) × cell`, below the tolerance. `DailyBudget` stays the authoritative, whole-plan refusal. These rows are a backstop. Short-term spacing comes from the manifest `[rate_limit]` (50 per 10 s), which also keeps rule 10 satisfied. This Spec ships BLS keyless only (§4.6), so SPEC-0028 §4.2.7 always selects the `credential = "none"` row. The `credential = "key"` row describes the source's registered limit and is used only once the registered tier lands (P9).
 - **EIA 8 000/3 600 s, `burst = 8000`.** With `burst = 1` it would space calls 0.45 s apart. The short-term limit is the second row (4 per second, burst 4), which matches the documented "burst under 5 per second".
 - **BEA 60/60 s, FiscalData 2/1 s and CFTC 1/1 s keep `burst = 1` on purpose.** They encode serial pacing (one call per second for BEA and CFTC, one per 500 ms for FiscalData), as decided in §4.8, §4.9 and §4.10.
 
-**P5. SPEC-0028 boundary and policy-gate amendment** (same shape as SPEC-0033 PF-3, and landed with it and SPEC-0036 P7 as one SPEC-0028 amendment under the next free letter, A3 at drafting time). It must:
-- add `src/macro_us/**` to SPEC-0028 §2's list of read-only trees ("except …"), next to `stream`, `global` and `rosetta`. Otherwise SPEC-0028's `src/**` glob would overlap this Spec;
-- add `src/macro_us/**` to `policy_gate` rule 9's pending-tolerance trees, next to `src/stream/**` and `src/rosetta/**` (and `src/macro_intl/**` once SPEC-0033 PF-3 lands). While a `macro_us` manifest's row says `implemented = false`, the gate prints `POLICY_PENDING <id>` instead of failing.
+**P5. SPEC-0028 Amendment A4 (boundary carve-out and policy-gate tolerance).** A1 is SPEC-0032 PF-2, A2 is SPEC-0030 X-30-04, and A3 is the merged carve-out for SPEC-0029, SPEC-0030 and SPEC-0031 (PR #24). So the next free letter is **A4**. The Architect lands SPEC-0033 PF-3 (`src/macro_intl/**`), this P5 (`src/macro_us/**`) and SPEC-0036 P7 (`src/prediction/**`) as **one** joint Amendment A4, written in the same shape as A3. For this Spec, A4 must:
+1. **Carve-out.** Exclude `src/macro_us/**` from SPEC-0028 §2's `src/**` glob in every milestone. This includes its synthetic fixtures under `src/macro_us/fixtures/**`. Add `macro_us` to the §2 Protected list (`crates/sentinel-providers/src/{stream,global,rosetta,news,fundamentals_br,rates,macro_intl,macro_us,prediction}/**`). `benches/macro_us_bench.rs` is already outside SPEC-0028 §2, which lists only `benches/providers_bench.rs`, so it needs no carve-out (the same reasoning A3 gives for `econ_calendar_bench`). This Spec owns nothing under `tests/**`, so no test-path carve-out is needed.
+2. **Shared hunks.** List this Spec's pre-flight hunks under A3 item 2's rule (the second branch rebases and re-applies only its own hunk):
+   - `src/lib.rs`: `#[cfg(sentinel_has_macro_us)] pub mod macro_us;` (P2);
+   - `build.rs`: the `sentinel_has_macro_us` file-existence hook and the `sentinel_has_macro_intl` check-cfg line (P1);
+   - `Cargo.toml`: the `[[bench]] macro_us_bench` stanza (P3), next to SPEC-0031's `econ_calendar_bench`;
+   - `src/policy/providers.toml`: the five rows of P4, appended like the A1 and A3 rows.
+3. **Fixture gates.** `src/macro_us/fixtures/**` is outside `tests/fixtures/`, so neither `fixtures_provenance` nor `tests/fixture_families.rs` reaches it. This Spec's own `fixtures_all_synthetic_and_listed` gate covers it (§7), as SPEC-0029's gate covers `src/fundamentals_br/fixtures/**` under A3.
+4. **Policy gate.** `policy_gate` still globs every `src/**/provider.toml`, including `src/macro_us/**`, which it only reads. Rule 9's pending tolerance (SPEC-0028 §4.3.4) is extended from `src/stream/**` and `src/rosetta/**` to also cover `src/macro_intl/**`, `src/macro_us/**` and `src/prediction/**`. While a `macro_us` manifest's row says `implemented = false`, the gate prints `POLICY_PENDING <id>` instead of failing. The §7 line "`policy_gate` prints `POLICY_PENDING` only for ids whose manifest is under …" of SPEC-0028 is reworded to the same list.
+5. **Who lands the code.** Rule 9 is code in SPEC-0028's `policy_gate` test, so A4 needs a code hunk, not only spec text. The Architect lands that hunk in the same pre-flight commit as P1–P4, as a SPEC-0028 follow-up inside SPEC-0028's boundary. If a SPEC-0028 milestone PR is open at that time, the hunk may go into it instead. Either way it must be on `main` before §2.3 check 3 can pass.
 
 **P6. SPEC-0031 coordination (X-31-a).** SPEC-0031 owns calendar ingestion; this Spec owns the `ReleaseSource` port, the supplier rules and the selection helper (§4.3). The **SPEC-0031 adapter** maps SPEC-0031's `ReleaseEventVersion`s and snapshot metadata to this Spec's `CalendarCandidate`s (§4.3.4). It is the only code that names both modules. It has exactly one owner for each merge order, decided by §2.3 check 5 at this Spec's final rebase and again immediately before merge:
 - **SPEC-0031 code on `main` (`src/official/econ_calendar/mod.rs` exists): this Spec writes it**, as `src/macro_us/common/ecal_adapter.rs`, declared in `common/mod.rs` as `pub mod ecal_adapter;`. It needs no cfg: `official::econ_calendar` is already compiled on `main`. CI compiles and tests it in this PR (`ecal_adapter_maps_versions`, §7). Handoff: `RELEASE_ADAPTER_WRITTEN_HERE`.
@@ -282,6 +290,8 @@ The Architect files the second branch as **X-31-a**, an amendment to SPEC-0031's
 - **Shared hunks.** SPEC-0033 §2.3 PF-1 and P1 above both add hunks to `build.rs`, and SPEC-0033 PF-2 and P2 above both add hunks to `lib.rs`. All these hunks are additive. The Architect lands them in one pre-flight commit when both are pending, keeping the `#[cfg]` blocks alphabetical (`fundamentals_br`, `global`, `macro_intl`, `macro_us`, `prediction`, `rates`, `rosetta`, `stream`; SPEC-0029, SPEC-0030 and SPEC-0036 add the other sibling hooks in the same commit). See Q1.
 
 **P8. Cross-spec requests (filed by the Architect, not implemented here):**
+- **X-25-a (SPEC-0025 CS-2; P9; not a gate).** Add `Auth::JsonBodyField` so a key can travel in a JSON body with full redaction. It unlocks the BLS registered tier in a later SPEC-0034 amendment (§4.6, Q13).
+- **X-28-A4 (SPEC-0028; P5; a gate, §2.3 check 3).** The joint Amendment A4 with SPEC-0033 PF-3 and SPEC-0036 P7, including the rule-9 code hunk.
 - **X-14 (SPEC-0014 MCP).** Honour the per-series `RedistributionClass` of `UsSeriesMeta`. A `ThirdPartyRestricted` or `Unverified` series is never returned in bulk exports.
 - **X-20 (SPEC-0020 desktop "About / Data sources" surface).** Display the BEA notice and the BLS disclaimer as the terms require.
 - **X-28 (SPEC-0028 M3, optional).** Later add `bls`, `fiscal_data` and `cftc_cot` to the canary. All three are keyless and public domain.
@@ -289,7 +299,7 @@ The Architect files the second branch as **X-31-a**, an amendment to SPEC-0031's
 - **X-31-b (SPEC-0031 amendment or a follow-up calendar Spec; required before rule F can fire).** SPEC-0031 supplies no CFTC, EIA or Treasury schedule. Its curated loader accepts only `www.bcb.gov.br` and `www.federalreserve.gov`. So the programs `cftc.cot`, `eia.wpsr`, `eia.gasdiesel`, `fiscal.dts` and `fiscal.mts` have **no supplier** today (§4.3.2). The request is to add official schedule sources for them. Recommended form: curated files under SPEC-0031 §4.7.5, with `www.cftc.gov`, `fiscaldata.treasury.gov` and `www.eia.gov` added to the host allow-list, and with `reference_period` set to the COT as-of Tuesday and the MTS/DTS `record_date` (start = end). The adapter then maps them through the table of §4.3.4. Archived past schedules (Q5) belong to the same request. Until it lands, those series use rule C, and the MTS revision history of Goal 3 is not rebuilt (Q4).
 - **X-31-c (SPEC-0031, optional).** If SPEC-0031 later ingests the EIA WNGSR out-of-cycle revision notices (§4.4.1), it may propose an `eia.wngsr` program through an amendment to this Spec. Until then, WNGSR series have no program (rule C).
 
-**P9 (withdrawn in round 2).** The earlier `Auth::JsonBodyField` amendment to SPEC-0025 CS-2 is no longer requested. BLS documents the key as a URL query parameter for the multi-series POST (§4.6), so the existing `Auth::Query` carries it. Q13 keeps P9 only as the fallback.
+**P9 (reinstated in the final round; not a gate of this Spec).** A live probe on 2026-12-07 showed that BLS ignores a `registrationkey` sent in the URL query of a v2 JSON POST and checks only the key in the JSON body (§8). So `Auth::Query` cannot carry the BLS key, and this Spec ships BLS keyless only (§4.6). P9 is a cross-spec request, X-25-a, to SPEC-0025 CS-2 (the `http/**` owner): add `Auth::JsonBodyField { name: &'static str, value: SecretString }`. The transport splices the member into the JSON body at send time. The body that `Debug`, `tracing`, error text and `RecordedRequest`'s `Debug` show is always the body **without** the member, and `RecordedRequest` exposes the spliced value only through the same test-only accessor as `Auth::Query`. When P9 is on `main`, a SPEC-0034 amendment adds the registered tier: v2, `catalog`, `annualaverage`, `/AAVG` ids and the 500-per-day budget. Until then, none of these exists in this Spec.
 
 ---
 
@@ -309,6 +319,7 @@ The Architect files the second branch as **X-31-a**, an amendment to SPEC-0031's
 - **Any change** to `MacroObservation`, `ProviderError`, the HTTP gateway, the rate limiter or the policy schema.
 - **Committing real vendor payloads.** Fixtures are synthetic (§4.12).
 - **Any use of the EIA `DEMO_KEY`.** The connector refuses it (§4.6).
+- **The BLS registered tier** (v2, a `registrationkey`, `catalog`, annual averages and `/AAVG` fetches, the 500-per-day budget). It needs P9 (X-25-a) and a later amendment of this Spec (§4.6, Q13).
 
 ---
 
@@ -350,15 +361,39 @@ pub fn manifests() -> Result<Vec<sentinel_core::ProviderManifest>, ProviderError
 pub fn parse_series_id(id: &sentinel_core::SeriesId) -> Result<UsSeriesKey, ProviderError>;
 pub fn format_series_id(key: &UsSeriesKey) -> Result<sentinel_core::SeriesId, ProviderError>;
 
-// SPEC-0033 seam (§4.2.6). Present only when this Spec merges second; then
-// common/mod.rs declares `#[cfg(sentinel_has_macro_intl)] pub mod intl_adapter;` and:
-// #[cfg(sentinel_has_macro_intl)]
-// pub use common::intl_adapter::register_us_prefixes;
-// SPEC-0031 seam (§4.3.4). Present only when SPEC-0031 code is on main at the final
-// rebase; then common/mod.rs declares `pub mod ecal_adapter;` (no cfg needed).
+// SPEC-0033 seam: see §4.2.6 for the gated `mod` and `pub use` lines, which exist only
+// when this Spec merges second. SPEC-0031 seam: see §4.3.4.
 
 pub enum UsSeriesKey { Bls(BlsKey), Bea(BeaKey), Eia(EiaKey), Fiscal(FiscalKey), Cftc(CftcKey) }
 ```
+
+The `mod.rs` comment above deliberately names no cfg. In the deferral case, the §7 grep for `sentinel_has_macro_intl|crate::macro_intl` must print `0`, so no comment in `src/macro_us/**` may contain either string.
+
+**Connector surface (the same shape for all five).** Each connector type (`Bls`, `Bea`, `Eia`, `FiscalData`, `CftcCot`) exposes exactly these public items. Only the key argument differs:
+
+```rust
+impl Bls        { pub fn new(gateway: Arc<HttpGateway>, releases: Arc<dyn ReleaseSource>, clock: Arc<dyn Clock>) -> Result<Self, ProviderError>; }
+impl Bea        { pub fn new(gateway: Arc<HttpGateway>, key: SecretString, releases: Arc<dyn ReleaseSource>, clock: Arc<dyn Clock>) -> Result<Self, ProviderError>; }
+impl Eia        { pub fn new(gateway: Arc<HttpGateway>, config: EiaConfig, releases: Arc<dyn ReleaseSource>, clock: Arc<dyn Clock>) -> Result<Self, ProviderError>; }
+impl FiscalData { pub fn new(gateway: Arc<HttpGateway>, releases: Arc<dyn ReleaseSource>, clock: Arc<dyn Clock>) -> Result<Self, ProviderError>; }
+impl CftcCot    { pub fn new(gateway: Arc<HttpGateway>, releases: Arc<dyn ReleaseSource>, clock: Arc<dyn Clock>) -> Result<Self, ProviderError>; }
+
+// On each of the five types:
+/// Several series in one plan. The TET `DataProvider` path calls it with one id.
+pub async fn fetch_many(&self, ids: &[SeriesId], start: Option<Date>, end: Option<Date>,
+                        as_of: Timestamp) -> Result<UsFetchOutput, ProviderError>;
+
+// One pure parse entry point per family, used by the connector, its tests and §5's benches:
+pub fn bls::parse_response(body: &[u8], requested: &[BlsKey], d: &mut UsDiagnostics) -> Result<Vec<(BlsKey, UsRow)>, ProviderError>;
+pub fn bea::parse_response(body: &[u8], key: &BeaKey, d: &mut UsDiagnostics) -> Result<(Vec<UsRow>, UsSeriesMeta), ProviderError>;
+pub fn eia::parse_page(body: &[u8], key: &EiaKey, d: &mut UsDiagnostics) -> Result<EiaPage, ProviderError>;
+pub fn fiscal::parse_page(body: &[u8], endpoint: FiscalEndpoint, d: &mut UsDiagnostics) -> Result<FiscalPage, ProviderError>;
+pub fn cftc::parse_and_derive(body: &[u8], key: &CftcKey, d: &mut UsDiagnostics) -> Result<Vec<(CftcKey, UsRow)>, ProviderError>;
+```
+
+(The `fn module::name` lines are notation for "a free function `name` in that module".) `EiaPage` and `FiscalPage` hold the parsed rows plus the paging fields (`total`, `total-pages`) the connector needs. `cftc::fetch_contract` (§4.10.3) is a private helper of `CftcCot::fetch_many`.
+
+**Error mapping into `DataProvider`.** `fold_us_capture` and `observations_from_deltas` return `ProviderError`. `DataProvider::transform_data` returns `CoreError`, so it converts with the existing `impl From<ProviderError> for CoreError` (`crates/sentinel-providers/src/error.rs`), through `?`. No new mapping is defined.
 
 ### 4.2 Canonical series ids (D1) and the SPEC-0033 address layer
 
@@ -379,7 +414,7 @@ Further rules:
 - The base id carries the sub-annual periods and `A01`.
 - The suffix `/AAVG` names the BLS **annual average** (periods `M13`, `Q05` and `S03`) as a separate series.
   - *Decision:* an annual average is a different statistic from the sub-annual values, so it gets its own id instead of being dropped (inventory §6, pending 6).
-  - BLS returns these periods only when the request sets `"annualaverage":true`, which is a v2, registered-only option that defaults to `false` (`api_signature_v2.htm`; the FAQ lists "Optional annual averages" under v2). A keyless v1 POST for `CUUR0000SA0`, 2023–2024, returned only `M01`–`M12` (checked 2026-12-07). Therefore a `/AAVG` id is served only on the registered tier. On the keyless tier it is `Unsupported("BLS annual averages need a registered key")`, with **no** transport call.
+  - BLS returns these periods only when the request sets `"annualaverage":true`, which is a v2, registered-only option that defaults to `false` (`api_signature_v2.htm`; the FAQ lists "Optional annual averages" under v2). A keyless v1 POST for `CUUR0000SA0`, 2023–2024, returned only `M01`–`M12` (checked 2026-12-07). This Spec ships BLS keyless only (§4.6), so the `/AAVG` grammar is reserved: `parse_series_id` and `format_series_id` accept it, but every fetch of a `/AAVG` id is `Unsupported("BLS annual averages need a registered key")`, with **no** transport call. The registered tier that serves it waits for P9.
 
 Examples: `bls:CUUR0000SA0`, `bls:CUUR0000SA0/AAVG`, `bls:JTS000000000000000JOL`.
 
@@ -475,7 +510,7 @@ impl NamespacedPrefix for UsHandler {
 pub fn register_us_prefixes(resolver: &mut GlobalSeriesResolver) -> Result<(), AddressError>;
 ```
 
-The name `GlobalSeriesResolver` is SPEC-0033's own type and is allowed here. The provenance grep of §6 matches only the Fincept-derived file name `globalseries.py`, never this type name.
+The name `GlobalSeriesResolver` is SPEC-0033's own type and is allowed here. The provenance grep of §6 uses only the generic markers `fincept` and `personalbb`, so it never matches this type name.
 
 Ownership follows P7. It is decided by the state of `main` at this Spec's **final rebase**, and checked again immediately before merge (§2.3 check 6):
 - **SPEC-0033 already on `main` (`ADAPTER_WRITTEN_HERE`).** This Spec writes `src/macro_us/common/intl_adapter.rs`, declared in `common/mod.rs` as `#[cfg(sentinel_has_macro_intl)] pub mod intl_adapter;`, and re-exports `register_us_prefixes` from `macro_us`. Because `macro_intl` exists, CI compiles and tests it in this PR, and `register_us_prefixes_round_trip` (§7) is mandatory. If SPEC-0033's merged names differ, the implementer adapts only this file and lists the difference in the handoff.
@@ -503,20 +538,35 @@ pub struct ReleaseEvent {
     pub label: Option<String>,
 }
 
-/// Port. Returns the events of `program` with `from <= released_at <= to`, sorted
-/// ascending by `released_at`, as the supplier's calendar stood at `as_of` (R1–R6).
-/// Synchronous: suppliers pre-load their calendars. The fold always passes `as_of = C`.
-pub trait ReleaseSource: Send + Sync + std::fmt::Debug {
-    fn releases(&self, program: ReleaseProgramId, from: jiff::Timestamp, to: jiff::Timestamp,
-                as_of: jiff::Timestamp) -> Vec<ReleaseEvent>;
+/// What a supplier returns for one program and one window, as its calendar stood at
+/// `as_of` (R1–R6). All three parts are needed: rule L reads `pending` (§4.4.2), and a
+/// non-zero `row_errors` disables calendar evidence for the capture (§4.3.3).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReleaseSelection {
+    /// Confirmed events (R4), `from <= released_at <= to`, sorted ascending (R6).
+    pub events: Vec<ReleaseEvent>,
+    /// R3 instants of events whose latest non-terminal version (R1, R2) is NOT confirmed
+    /// under R4, with `from <= instant <= to`, sorted ascending, deduplicated.
+    pub pending: Vec<jiff::Timestamp>,
+    /// Candidates of `program` that survived R1 and R2 but whose instant R3 could not
+    /// compute. They are in neither list.
+    pub row_errors: u32,
 }
 
-/// Default when no calendar is wired: every known_at falls back to capture evidence.
+/// Port. Synchronous: suppliers pre-load their calendars. The fold always passes `as_of = C`.
+pub trait ReleaseSource: Send + Sync + std::fmt::Debug {
+    fn releases(&self, program: ReleaseProgramId, from: jiff::Timestamp, to: jiff::Timestamp,
+                as_of: jiff::Timestamp) -> ReleaseSelection;
+}
+
+/// Default when no calendar is wired: an empty selection, so every known_at falls back
+/// to capture evidence.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct NoReleases;
 
-/// Pre-resolved events, for fold tests only. Ignores `as_of` except that it never returns
-/// an event with `released_at > as_of`.
+/// Pre-resolved events, for fold tests only. Returns the events of `program` inside the
+/// window with `released_at <= as_of`, an empty `pending` and `row_errors = 0`.
+/// Tests that need `pending` or `row_errors` use `CandidateReleases`.
 #[derive(Debug, Default, Clone)]
 pub struct StaticReleases(pub Vec<ReleaseEvent>);
 
@@ -526,6 +576,9 @@ pub enum ScheduleInstant {
     Utc(jiff::Timestamp),
     Zoned { local: jiff::civil::DateTime, tz: String },
     DateOnly { date: jiff::civil::Date, tz: String },
+    /// The supplier could not map the source's schedule or status (for example a new
+    /// `#[non_exhaustive]` variant). R3 treats it as a row error; nothing is guessed.
+    Unmappable,
 }
 
 /// One version of one calendar event, as a supplier holds it.
@@ -541,35 +594,39 @@ pub struct CalendarCandidate {
     pub label: Option<String>,
 }
 
-/// The only way a real supplier builds ReleaseEvents: applies R1–R6. Pure.
+/// The only way a real supplier builds ReleaseEvents: applies R1–R6. Pure and total:
+/// it has no whole-input failure, so it returns no Result. A row error is counted in
+/// `ReleaseSelection::row_errors` and never guessed.
 pub fn select_release_events(c: &[CalendarCandidate], program: ReleaseProgramId,
-    from: jiff::Timestamp, to: jiff::Timestamp, as_of: jiff::Timestamp)
-    -> Result<Vec<ReleaseEvent>, ProviderError>;
+    from: jiff::Timestamp, to: jiff::Timestamp, as_of: jiff::Timestamp) -> ReleaseSelection;
 
-/// Supplier over candidates (calls select_release_events; a row error drops that event
-/// and is counted, never guessed).
+/// Supplier over candidates. `releases` is exactly `select_release_events(&self.0, …)`,
+/// so its row-error count is the returned `ReleaseSelection::row_errors`.
 #[derive(Debug, Default, Clone)]
 pub struct CandidateReleases(pub Vec<CalendarCandidate>);
 
 /// Local wall-clock -> UTC in an IANA zone with jiff's bundled tzdb, DST-aware,
-/// `.later()` on an ambiguous or skipped wall time (D3).
+/// `.later()` on an ambiguous or skipped wall time (D3). A thin wrapper: it calls the
+/// merged SPEC-0010 helpers `crate::global::time::resolve_tz(tz)` and
+/// `crate::global::time::wall_clock_in_tz(date.to_datetime(time), &zone)` (read-only),
+/// so the D3 conversion has one implementation.
 pub fn local_release(date: jiff::civil::Date, time: jiff::civil::Time, tz: &str)
     -> Result<jiff::Timestamp, ProviderError>;
 ```
 
 **Supplier rules (normative; `select_release_events` implements them, and a test proves each one).** For a `program` and an `as_of`:
 - **R1. Calendar view at `as_of`.** Only candidates with `version_known_at <= as_of` count. For each `event_key`, only the **latest** of them counts (largest `version_known_at`; ties go to the later slice position, as SPEC-0031's `select_calendar_as_of` does). A superseded version, such as the old instant of a rescheduled release, is never returned.
-- **R2. Terminal versions.** If that latest version is `terminal` (SPEC-0031 `Cancelled` status, or `Withdrawn` change), the event is not returned at all.
+- **R2. Terminal versions.** If that latest version is `terminal` (SPEC-0031 `Cancelled` status, or `Withdrawn` change), the event goes into neither `events` nor `pending`.
 - **R3. One instant per version.**
   - `Utc(t)` → `t`.
   - `Zoned { local, tz }` → `local_release(local.date(), local.time(), tz)`, which converts with `.later()` on ambiguity (D3). SPEC-0031 rejects ambiguous and skipped wall times itself and stores `at`, so its adapter passes `Utc(at)`.
   - `DateOnly { date, tz }` → `crate::official::common::date_known_at(date, &tz)` (SPEC-0028 §4.4.7), which is the start of `date + 1 day` in `tz` (D3: a date-only field maps to the start of the next day in the source zone). This Spec never re-implements the next-day rule. For SPEC-0031 this is its `window_end`.
-  - An unknown `tz` is a row error.
-- **R4. Post-schedule confirmation.** The event is returned only if some `c ∈ confirmed_at` has `instant <= c <= as_of`. In other words, the supplier captured the calendar after the scheduled instant had passed, and that capture still held this exact version, not rescheduled and not cancelled. A version seen only before its instant is **not** evidence that the release happened. `released_at` is the R3 instant.
+  - An unknown `tz`, or `Unmappable`, is a **row error**: the candidate goes into neither `events` nor `pending`, and `row_errors` is incremented by one. Only candidates that survived R1 and R2 for `program` are converted, so only they can be counted. Row errors are not windowed, because their instant is unknown.
+- **R4. Post-schedule confirmation.** The event goes into `events` only if some `c ∈ confirmed_at` has `instant <= c <= as_of`. In other words, the supplier captured the calendar after the scheduled instant had passed, and that capture still held this exact version, not rescheduled and not cancelled. A version seen only before its instant is **not** evidence that the release happened. `released_at` is the R3 instant. Every other surviving event goes into `pending` with its R3 instant: it may or may not have happened, so rule L must not date a value at an earlier release while it is in the window (§4.4.2 rule 4).
 - **R5. No circular evidence.** SPEC-0031's `publication_observed_by` is never used. It is derived from linked observations, which are this Spec's own outputs.
-- **R6.** The result holds only events with `from <= released_at <= to`, sorted ascending by `released_at`, ties by `event_key`.
+- **R6.** `events` holds only events with `from <= released_at <= to`, sorted ascending by `released_at`, ties by `event_key`. `pending` holds only instants with `from <= instant <= to`, sorted ascending and deduplicated.
 
-**Why R4 instead of `max(instant, version_known_at)`.** The `max` form is safe, but it dates every backfilled event at the instant Sentinel first captured the calendar. That would make rule F useless for history. R4 keeps the scheduled instant, and it accepts that instant only when a capture taken after that instant still showed the event unchanged. The remaining risk is an agency that misses a release and leaves its calendar entry unchanged. That is an exception to assumption A, listed in §4.4.1 and accepted in Q2.
+**Why R4 instead of `max(instant, version_known_at)`.** The `max` form is safe, but it dates every backfilled event at the instant Sentinel first captured the calendar. That would make rule F useless for history. R4 keeps the scheduled instant, and it accepts that instant only when a capture taken after that instant still showed the event unchanged. Until then the instant is `pending`, which blocks rule L across it. The remaining risk is an agency that misses a release and leaves its calendar entry unchanged. That is an exception to assumption A, listed in §4.4.1 and accepted in Q2.
 
 #### 4.3.2 Program ids (closed list), suppliers and `reference` convention
 
@@ -600,18 +657,31 @@ A program without a supplier returns no event, so its series use rule C until X-
 
 #### 4.3.3 Host wiring
 
-Each connector takes an `Arc<dyn ReleaseSource>`. The host passes `NoReleases` until a supplier exists, and otherwise the `CandidateReleases` built by the SPEC-0031 adapter (§4.3.4) from the calendars it has stored. Persistence of calendars is SPEC-0031's and the host's, not this Spec's. The connector computes `EvidenceCtx.releases` for a capture at `C` as the sorted union, over the programs `p` of the series, of `releases(p, T0, C, C)`. `T0` is `C − max_gap` for a `Revisable` series, which is all rule L needs. For a `FrozenPerPublication` series it is the earlier of `C − max_gap` and the start of the earliest `pub_key` day of the capture in America/New_York, because rule F needs every past event of the capture's keys.
+Each connector takes an `Arc<dyn ReleaseSource>`. The host passes `NoReleases` until a supplier exists, and otherwise the `CandidateReleases` built by the SPEC-0031 adapter (§4.3.4) from the calendars it has stored. Persistence of calendars is SPEC-0031's and the host's, not this Spec's. For a capture at `C`, the connector calls `releases(p, T0, C, C)` once for each program `p` of the series. `T0` is `C − max_gap` for a `Revisable` series, which is all rule L needs. For a `FrozenPerPublication` series it is the earlier of `C − max_gap` and the start of the earliest `pub_key` day of the capture in America/New_York, because rule F needs every past event of the capture's keys. Then:
+- `EvidenceCtx.releases` is the sorted union of the selections' `events`;
+- `EvidenceCtx.pending` is the sorted, deduplicated union of their `pending`;
+- the sum of their `row_errors` is added to `UsDiagnostics.release_row_errors`. If that sum is **non-zero**, the connector builds `EvidenceCtx` with empty `releases` and `pending`, exactly as for `NoReleases`, and emits `tracing::warn!` (provider and program ids only). A row error hides an instant that could be a missing confirmed or pending release, which is the unsafe direction for rules F and L. So every row of that capture uses rule C, the safe fallback.
 
 #### 4.3.4 The SPEC-0031 adapter (ownership by P6; contract here)
 
-The adapter turns SPEC-0031 data into `CalendarCandidate`s and defines nothing else:
-- **Input.** SPEC-0031 `ReleaseEventVersion`s of the scopes `bea_ics` and `bls_ics`, and the `captured_at` and `CaptureHealth` of their snapshots.
+The adapter turns SPEC-0031 data into `CalendarCandidate`s and defines nothing else. Its one public function has this exact signature, whichever Spec writes it:
+
+```rust
+pub fn ecal_candidates(
+    versions: &[sentinel_core::econ_calendar::ReleaseEventVersion],
+    snapshots: &[sentinel_core::econ_calendar::CalendarSnapshot],
+) -> CandidateReleases;
+```
+
+If SPEC-0031 merges these types under a submodule path (for example `econ_calendar::event`), the adapter uses that path; this is a spelling difference under §2.3. SPEC-0031 persists nothing itself, so the host passes the versions and the snapshots (with their `events`) that it holds. The function is pure and total.
+- **Input.** SPEC-0031 `ReleaseEventVersion`s of the scopes `bea_ics` and `bls_ics`, and the `captured_at`, `CaptureHealth` and `events` of their snapshots.
 - **Candidate fields.**
   - `event_key` is the rendered `ReleaseEventKey`.
   - `version_known_at` is the version's `known_at`.
   - `schedule` is `Utc(at)` for `UtcInstant` and `ZonedWallTime` (SPEC-0031 has already converted, rejecting ambiguous times), and `DateOnly { date, tz }` for `DateOnly`.
-  - `terminal` is true iff the status is `Cancelled` or the change is `Withdrawn`.
-  - `confirmed_at` lists the `captured_at` of every `Usable` snapshot of the same scope whose events contain this key with this exact content.
+  - `terminal` is true iff the status is `Cancelled` or the change is `Withdrawn`. `Scheduled` and `Tentative` are non-terminal.
+  - **Unknown variants.** SPEC-0031's enums are `#[non_exhaustive]`. A `ScheduledFor`, `ReleaseStatus` or `ChangeKind` variant that this table does not name gives `schedule = Unmappable`, which R3 counts as a row error. The adapter never guesses a mapping.
+  - `confirmed_at` lists the `captured_at` of every `Usable` snapshot of the same scope whose `events` contain this key with this exact content. A `Degraded` snapshot, or a `CaptureHealth` variant not named here, never confirms.
   - `reference = None`.
   - `label` is the title.
 - **Mapping table (closed).** The title test is a case-sensitive prefix test on SPEC-0031's normalized `title`. One version may yield several candidates, one per program.
@@ -636,12 +706,18 @@ The adapter turns SPEC-0031 data into `CalendarCandidate`s and defines nothing e
 
 #### 4.4.1 Assumption and evidence
 
-**Assumption A**, written in each program's doc comment: values of a program change only at the release instants that the supplier returns for that program under R1–R6 (§4.3.1). That means the latest non-terminal schedule version, confirmed by a calendar capture taken after its instant. A program for which A cannot be stated gets no program at all, and its series always use capture evidence.
+**Assumption A**, written in each program's doc comment, has two parts:
+- **A(a) (release instants).** Values of a program change only at the program's scheduled release instants.
+- **A(b) (calendar completeness).** Every release of the program with an instant `≤ C` appears in the supplier's calendar view at `C` (R1–R3) as the latest non-terminal version of its event. It appears either as a confirmed event (R4) or as a `pending` instant. Agencies publish their schedules well ahead, so a release that is first listed after it happened is an exception, listed below.
+
+A program for which A cannot be stated gets no program at all, and its series always use capture evidence. R4 decides only which listed instants count as **confirmed**. It does not shrink what A(b) requires: an unconfirmed instant is still reported as `pending`, and rule L stops at it.
 
 Each program's doc comment also states the documented exceptions to A that the author checked, and how the Spec handles them:
-- **Rescheduled releases.** R1 returns only the latest version of an event known at `C`, so a superseded instant is never used. R4 also refuses a version that no post-instant capture has confirmed. A release moved from `T` to `T′` is therefore dated at `T′` once a capture after `T′` confirms it, and before that it is not an event at all, so rule C applies. Test: `rule_l_superseded_schedule_not_used`.
+- **Rescheduled releases.** R1 returns only the latest version of an event known at `C`, so a superseded instant is never used. R4 also refuses a version that no post-instant capture has confirmed. A release moved from `T` to `T′` is therefore dated at `T′` once a capture after `T′` confirms it. Before that, `T′` is `pending`, so rule L cannot fire across it, and rule C applies. Test: `rule_l_superseded_schedule_not_used`.
+- **Calendar captured late (normal case).** SPEC-0031 calendar captures can lag a release by days, while the data scheduler polls within minutes. A release that has happened but is not yet confirmed is `pending`. Rule L then refuses to date a value at an earlier confirmed release (§4.4.2 rule 4), and the value falls to rule C. Test: `rule_l_unconfirmed_later_release_forces_capture`.
 - **Cancelled and withdrawn releases.** R2 drops them, so a cancelled release is never an event.
 - **Missed release with a stale calendar (residual).** An agency may miss its scheduled instant `T` (for example during a lapse in appropriations) without changing its calendar entry, and publish at `T′` within `max_gap` of `T`. A capture between `T` and `T′` then confirms `T`, and a value first seen after `T′` but within `max_gap` is dated `T`, too early. No source in §8 documents such a case without a calendar update, but SPEC-0031 cites a BLS warning that dates were "subject to change" in October 2025. The owner accepts or refuses this residual risk in Q2.
+- **Release missing from the calendar view (residual, A(b)).** A release that the agency adds to its calendar only after it happened, or that the supplier's last usable capture before `C` did not list, is neither confirmed nor `pending` at `C`. Within `max_gap` of an earlier confirmed release, rule L could then date its value too early. BEA and BLS publish annual schedules in advance, and no source in §8 documents an unlisted release. This risk is part of the Q2 decision.
 - **EIA WNGSR:** out-of-cycle revisions at 2:00 p.m. ET (`ir.eia.gov/ngs/revisions.html`). A is false, so there is no `eia.wngsr` program (§4.3.2).
 - **EIA WPSR and Gasoline/Diesel:** errata without a documented schedule. This is handled by the 3 h `max_gap` (§4.3.2). The residual risk, an erratum published within 3 h of a release, is the owner decision of Q2. These programs have no supplier yet (X-31-b).
 - **CFTC COT:** holiday-delayed releases are listed in the official schedule, so a supplier for them (X-31-b) states them as calendar instants. Rule F uses the event, not the nominal Friday.
@@ -663,7 +739,8 @@ pub struct EvidenceCtx<'a> {
     pub provider_id: &'static str,          // "bls", "bea", "eia", "fiscal_data", "cftc_cot" (vintage tag base)
     pub class: RevisionClass,
     pub programs: &'a [ReleaseProgramId],   // empty = no calendar evidence
-    pub releases: &'a [ReleaseEvent],       // union for `programs` with as_of = C (§4.3.3), sorted ascending
+    pub releases: &'a [ReleaseEvent],       // union of confirmed events for `programs`, as_of = C (§4.3.3), sorted ascending
+    pub pending: &'a [jiff::Timestamp],     // union of unconfirmed instants for `programs`, as_of = C (§4.3.3), sorted ascending
     pub max_gap: jiff::SignedDuration,      // the smallest max_gap of `programs`
 }
 
@@ -691,11 +768,16 @@ pub struct UsCapture {
 2. **Rule F (frozen publication).** It applies when `class == FrozenPerPublication`, `r.pub_key == Some(k)`, and some `e ∈ releases` has `e.reference == Some(k)` and `e.released_at ≤ C`. Let `R_k = max{e.released_at}` over those events. Rule 1 has already handled an equal value, so here the value differs from `P` (or there is no `P`):
    - **(a) New publication.** If there is no `P`, or `P.known_at < R_k`: `known_at = R_k`, evidence `CalendarReference`. Done.
    - **(b) Older publication: skip.** If `R_k < P.known_at`: the row is the content of a publication older than the one `P` already holds (for example the September MTS report's August row, when `P` came from the October report). Emit **nothing**: no delta, no diagnostic, `P` untouched. Older content never replaces newer content, and a recapture of several reports is therefore idempotent.
-   - **(c) Conflict.** If `R_k == P.known_at`: the same publication now shows a different value. For CFTC, whose `pub_key` is the as-of date, this means the source broke its "not updated once published" promise. Increment `diagnostics.frozen_violations`, emit `tracing::warn!` (provider and series id only), and fall through to rule L. Rules L and C never return an instant earlier than `P.last_seen`, so the `Close` stays well-formed.
+   - **(c) Conflict.** If `R_k == P.known_at`: the same publication now shows a different value. For CFTC, whose `pub_key` is the as-of date, this means the source broke its "not updated once published" promise. Increment `diagnostics.frozen_violations`, emit `tracing::warn!` (provider and series id only), and go **straight to rule C** (rule 5, with its same-instant guard). Rule L is **not** evaluated: the change has just shown that assumption A is false for this publication, and rule L depends on A. Rule C returns `C ≥ P.last_seen` (rule 0), so the `Close` stays well-formed.
 
    A row whose `pub_key` has no event `≤ C` is not handled by rule F. Which such rows reach rules L and C is fixed by the selection step of §4.4.5.
 3. **No source-stamp rule (decision, round 2).** An earlier draft dated CFTC rows at the Socrata dataset stamp `rowsUpdatedAt`. Neither CFTC nor Socrata documents that this stamp is never earlier than public visibility, and COT data is embargoed until Friday 3:30 p.m. ET. Rows loaded before the embargo lifts would carry a stamp earlier than publication, which breaks D3. The same reasoning already excludes EIA bulk `last_updated` (§4.11.3). So no rule uses a source stamp, and the connector does not read `rowsUpdatedAt`. A CFTC row without a calendar event falls to rule C. Q2 records how the rule could come back.
-4. **Rule L (latest release).** Let `R*` be the largest `e.released_at ≤ C` in `releases`. It fires when `R*` exists, `C − R* ≤ max_gap`, and either there is no `P` or `P.last_seen < R*`. Then `known_at = R*`, evidence `CalendarLatest`.
+4. **Rule L (latest release).** Let `R*` be the largest `e.released_at ≤ C` in `releases`. It fires when **all** of these hold:
+   - `R*` exists and `C − R* ≤ max_gap`;
+   - there is no `P`, or `P.last_seen < R*`;
+   - **no pending instant lies after `R*`:** no `t ∈ pending` has `R* < t ≤ C`. Such a `t` is a release of the series' programs that may already have happened but that no calendar capture has confirmed yet (R4). The value could have been published there, after `R*`, so dating it at `R*` could be too early.
+
+   Then `known_at = R*`, evidence `CalendarLatest`. If any condition fails, go to rule C.
 5. **Rule C (capture).** Otherwise `known_at = C`, evidence `Capture`, subject to the same-instant guard below.
 
 When a new segment replaces `P`, the fold emits `Close { realtime_end = new.known_at }` for `P` and then `New`, with the Close first. In every case `new.known_at > P.known_at`, so a closed segment never has an empty or negative validity window:
@@ -705,7 +787,8 @@ When a new segment replaces `P`, the fold emits `Close { realtime_end = new.know
 
 **Why every rule is conservative (proof sketch, to be copied into the module doc):**
 - **Rule F.** The row's value is the content of publication `k`. Under assumption A, `k` became public at the confirmed, non-terminal, latest scheduled instant `e.released_at` of the event that names `k` (R1–R4). A superseded or cancelled instant never reaches the fold. Taking the max over duplicate events is never earlier than the real release. Skipping an older publication (F(b)) emits nothing, so it cannot date anything early.
-- **Rule L.** Under assumption A, a value first seen, or seen changed, after the last sighting `L < R*` became **public** at a release `≤ R*`, because `R*` is the latest confirmed release `≤ C` in the calendar as it stood at `C`. A label later than the true publication is allowed. A label earlier than it is impossible, except in the stale-calendar case that §4.4.1 lists as residual risk.
+- **Rule L.** Take a value that is new (no `P`) or changed since the last sighting `L = P.last_seen < R*`. By A(a), it became public at some release `T ≤ C` of the series' programs (and `T > L` when `P` exists). By A(b), every release with an instant in `(R*, C]` is in the calendar view at `C`, either as a confirmed event or as a `pending` instant. There is no confirmed event in `(R*, C]`, because `R*` is the largest confirmed instant `≤ C`. There is no pending instant in `(R*, C]`, because rule L checks that. So no release lies in `(R*, C]`, and `T ≤ R*`. The label `R*` is therefore never earlier than the true publication; a later label is allowed. The only ways to break this are the residual cases that §4.4.1 lists: a missed release with a stale calendar, and a release missing from the calendar view.
+- **Rule F(c).** A conflict shows that A is false for that publication, so it never reaches rule L, and rule C dates it at the capture.
 - **Rule C.** `C` itself is an upper bound (D3: `captured_at`).
 
 #### 4.4.3 Vintage ids (unique per publication within a series)
@@ -815,7 +898,7 @@ Two rows of one series falling into the same ISO week is a `Parse` error. Neithe
 
 Non-finite results (`NaN`, `inf`) are always a `Parse` error. Missing rows are counted per marker in `UsDiagnostics.missing: BTreeMap<String, u32>`.
 
-**FiscalData exception.** In `debt_held_public_amt` and `intragov_hold_amt`, the exact value `0` is treated as missing (marker `zero_placeholder`). The dataset page documents that the historical "not reported" values appear as `$0.00`, and neither component of US federal debt can be zero.
+**FiscalData exception.** In `debt_held_public_amt` and `intragov_hold_amt`, the exact value `0` is treated as missing (marker `zero_placeholder`). The dataset page documents that the historical "not reported" values appear as `$0.00`, and neither component of US federal debt can be zero. The API itself was seen returning `"null"` for those early component rows (1993-04-01, checked 2026-12-07), which the `"null"` rule already covers. The zero rule stays as a guard in case a `0` reappears.
 
 #### 4.5.3 Series metadata (D5 provenance)
 
@@ -845,6 +928,7 @@ pub struct UsDiagnostics {
     pub rows_in: u32, pub missing: std::collections::BTreeMap<String, u32>,
     pub duplicates_collapsed: u32, pub frozen_violations: u32,
     pub superseded_rows: u32, pub same_instant_conflicts: u32,   // §4.4.5, §4.4.2
+    pub release_row_errors: u32,                                  // sum of ReleaseSelection::row_errors (§4.3.3)
     pub non_fatal_messages: u32, pub evidence: std::collections::BTreeMap<&'static str, u32>,
 }
 
@@ -879,57 +963,56 @@ pub fn is_late(programs: &[ReleaseProgramId], releases: &[ReleaseEvent],
                last_capture: Option<jiff::Timestamp>, now: jiff::Timestamp) -> bool;
 ```
 
+The 2 h threshold is a Sentinel decision. It matches the EIA FAQ statement that weekly data reaches the API "within two hours" of release, and Sentinel applies the same allowance to every agency. `is_late` reads only confirmed events, so under R4 it cannot fire until a calendar capture taken after the release confirms it. A late calendar capture therefore delays the flag; it never raises a false one.
+
 It is `false` when `programs` is empty (no calendar means no claim). Programs whose id ends in `.any` (`bls.any`, `bea.any`) are ignored here: they serve as evidence only, because a release of the agency is not necessarily a release of the series. A series whose only programs are `.any` programs is therefore never flagged late. The `releases` passed in come from the port with `as_of = now`, so R1–R6 apply.
 
 ### 4.6 Secrets (S5)
 
-The keys are `SecretString`: BLS `registrationkey`, BEA `UserID` and EIA `api_key`. The host passes them in from the vault (SPEC-0003/SPEC-0027).
+The keys are `SecretString`: BEA `UserID` and EIA `api_key`. The host passes them in from the vault (SPEC-0003/SPEC-0027). This Spec takes **no** BLS key.
 
-1. **BEA, EIA and BLS** all use `Auth::Query`, with `name` `"UserID"`, `"api_key"` and `"registrationkey"` respectively.
+1. **BEA and EIA** use `Auth::Query`, with `name` `"UserID"` and `"api_key"` respectively.
    - BEA documents only query parameters for `GetData`.
    - EIA says the key "must always appear in the URL; it will not be detected in the HTTP headers".
-   - BLS documents the key in three places on `api_signature_v2.htm`. The section "One or More Series with Optional Parameters" (HTTP POST) gives the URL form `https://api.bls.gov/publicAPI/v2/timeseries/data/?registrationkey=XXXX…&catalog=true&startyear=2010&endyear=2014&calculations=true&annualaverage=true&aspects=true`. The same page also shows the key as a form-encoded `&registrationkey=` parameter and as the JSON payload member `"registrationkey"`. The single-series GET section shows no key at all. *Decision (Q13):* the connector uses the documented URL query form on the JSON POST. The body never holds the key, so SPEC-0025 CS-2's rule "the body must contain no secret" holds without any new `Auth` variant.
-   - `loggable_url` strips the query. SPEC-0028 `redact_url` already masks `userid`, `api_key` and `registrationkey` (its keyed-parameter list). `RecordedRequest.url` holds the key only for test inspection, and its `Debug` prints the loggable URL only.
-2. **BLS body and retries.**
-   - `bls::plan` serializes the body **without** the key: `seriesid`, `startyear` and `endyear`, plus `catalog` and `annualaverage` when a key is set. The key goes only in `Auth::Query { name: "registrationkey" }`.
-   - Every BLS POST sets `with_idempotent(true)`. The call is a read, and SPEC-0028 retries a POST only when it is marked idempotent (X-25).
-3. **Echoed secrets.** BEA echoes every request parameter, including `USERID`, in `BEAAPI.Request.RequestParam` (BEA guide, "Example – JSON formatted results"). EIA responses carry a `request` object.
+   - `loggable_url` strips the query. SPEC-0028 `redact_url` already masks `userid` and `api_key` (its keyed-parameter list). `RecordedRequest.url` holds the key only for test inspection, and its `Debug` prints the loggable URL only.
+2. **BLS: keyless only (decision, final round; Q13).**
+   - `api_signature_v2.htm` shows the key in more than one form. Its "One or More Series with Optional Parameters" section puts `?registrationkey=…` in the URL example, but its payload example also puts `"registrationkey"` in the JSON body. A live probe on 2026-12-07 settled which one BLS reads (§8). With a fake 32-zero key **in the URL query** of a v2 JSON POST that asked for `"catalog":true`, BLS answered `REQUEST_SUCCEEDED` with the message "The catalog has been disabled for this request." It treated the call as unregistered and never checked the key. With the same fake key **in the JSON body**, BLS answered `REQUEST_NOT_PROCESSED`, "The key … provided by the User is invalid". So BLS checks only the body key.
+   - A body key needs a transport-side splice that SPEC-0025 CS-2 does not have, because CS-2 forbids secrets in the body. That splice is P9 (X-25-a). Until P9 is on `main`, this Spec ships the **keyless v1 tier only**. `Bls::new` takes no key. No BLS request carries a key, a query or a `registrationkey` member. `/AAVG` ids are `Unsupported` (§4.2.1). The planner and budget use `KEYLESS` limits.
+   - This removes the silent failure the probe found. A registered key sent in the query would have been ignored, and BLS would then have applied the keyless 25-per-day limit while `DailyBudget` counted 500.
+3. **BLS body and retries.**
+   - `bls::plan` serializes the body as exactly `seriesid`, `startyear` and `endyear`.
+   - Every BLS POST sets `with_idempotent(true)`. The call is a read, and SPEC-0028 retries a POST only when it is marked idempotent (X-25). `RecordedRequest` has no idempotent field, so the 503-then-200 retry case of `bls_request_shape` (§7) is the proof.
+4. **Echoed secrets.** BEA echoes every request parameter, including `USERID`, in `BEAAPI.Request.RequestParam` (BEA guide, "Example – JSON formatted results"). EIA responses carry a `request` object.
    - Raw BEA and EIA bodies are treated as secret-bearing: they are parsed and then dropped.
    - They are never logged, persisted, hashed into `snapshot_sha256`, or quoted in an error. The `Parse` reasons of this module never contain body bytes.
    - The parsers read only `BEAAPI.Results`, and from EIA only `response`, `request.route` and `request.command` (both plain strings; provenance and the redistribution rule of §4.11.2). EIA `request.params`, which echoes `api_key`, is never read.
    - Every `*Payload` type's `Debug` prints sizes only.
-4. **`DEMO_KEY`.** `EiaConfig` refuses `DEMO_KEY` (compared case-insensitively against the single constant `REFUSED_EIA_KEY`) with `InvalidConfig("EIA DEMO_KEY is not supported")`.
+5. **`DEMO_KEY`.** `EiaConfig` refuses `DEMO_KEY` (compared case-insensitively against the single constant `const REFUSED_EIA_KEY: &str = "DEMO_KEY";` in `eia/mod.rs`) with `InvalidConfig("EIA demo key is not supported")`. The quoted literal `"DEMO_KEY"` appears exactly once in non-test code, which the §6 grep checks.
 
 ### 4.7 BLS connector (`bls/**`)
 
 ```rust
-pub const V2_URL: &str = "https://api.bls.gov/publicAPI/v2/timeseries/data/";
 pub const V1_URL: &str = "https://api.bls.gov/publicAPI/v1/timeseries/data/";
-pub enum BlsTier { Keyless, Registered }          // Keyless -> v1, Registered -> v2
 pub struct BlsLimits { pub series_per_call: usize, pub years_per_call: u16, pub calls_per_day: u32 }
 pub const KEYLESS: BlsLimits = BlsLimits { series_per_call: 25, years_per_call: 10, calls_per_day: 25 };
+/// The documented registered limits. The planner is pure and is tested with both, but the
+/// connector of this Spec uses only KEYLESS until the registered tier lands (P9).
 pub const REGISTERED: BlsLimits = BlsLimits { series_per_call: 50, years_per_call: 20, calls_per_day: 500 };
 
 pub struct BlsCall { pub series: Vec<String>, pub start_year: i16, pub end_year: i16 }
 pub fn bls_plan(series: &[String], start_year: i16, end_year: i16, limits: &BlsLimits) -> Vec<BlsCall>;
 
-pub struct Bls { /* manifest, id, gateway, key: Option<SecretString>, budget: Arc<DailyBudget>, releases: Arc<dyn ReleaseSource>, clock: Arc<dyn Clock> */ }
-impl Bls {
-    pub fn new(gateway: Arc<HttpGateway>, key: Option<SecretString>, releases: Arc<dyn ReleaseSource>, clock: Arc<dyn Clock>) -> Result<Self, ProviderError>;
-    /// Several series in one plan (one SeriesId per DataProvider request is the TET path).
-    pub async fn fetch_many(&self, ids: &[SeriesId], start: Option<Date>, end: Option<Date>, as_of: Timestamp) -> Result<UsFetchOutput, ProviderError>;
-}
+pub struct Bls { /* manifest, id, gateway, budget: Arc<DailyBudget>, releases: Arc<dyn ReleaseSource>, clock: Arc<dyn Clock> */ }
+// Bls::new and Bls::fetch_many: see the connector surface in §4.1. Bls::new takes no key.
 ```
 
-- **Limits.** These are the documented BLS FAQ limits: 500/25 queries per day, 50/25 series per query, 20/10 years per query, 50 requests per 10 s for both versions.
-- **Tier decision.** With a key, the connector uses v2. Without one, it uses v1. The FAQ maps registered use to v2 and unregistered use to v1, and the optional parameters (`catalog` and the others) need a key.
+- **Limits.** These are the documented BLS FAQ limits: 500/25 queries per day, 50/25 series per query, 20/10 years per query, 50 requests per 10 s for both versions. This Spec uses the keyless values.
+- **Tier decision (final round).** The connector always uses v1 without a key. The FAQ maps unregistered use to v1. The registered v2 tier needs the key in the JSON body (§4.6, live probe in §8), so it waits for P9. `V2_URL`, `catalog`, `annualaverage` and the 500-per-day budget are not part of this Spec.
 - **Request.**
-  - `POST` with `Content-Type: application/json` (a missing content type yields HTTP 415), built with `with_json_body` and `with_idempotent(true)`.
-  - The body is `{"seriesid":[…],"startyear":"YYYY","endyear":"YYYY"}`.
-  - With a key, the body adds `"catalog":true,"annualaverage":true`, and the key travels as `Auth::Query { name: "registrationkey" }` on the POST URL (§4.6). `catalog` supplies `series_title` for the label. `annualaverage` makes BLS return the `M13`/`Q05`/`S03` periods, which default to off (`api_signature_v2.htm`); they feed the `/AAVG` ids (§4.2.1) and are dropped when no `/AAVG` id was requested.
-  - `calculations` and `aspects` are never sent.
-  - A `/AAVG` id puts its base `SERIESID` in the plan (deduplicated with the base id if both are requested).
-  - Without a key, a request containing any `/AAVG` id fails as a whole with `Unsupported` before planning, with **zero** transport calls (§4.2.1).
+  - `POST` to `V1_URL` with `Content-Type: application/json` (a missing content type yields HTTP 415), built with `with_json_body` and `with_idempotent(true)`.
+  - The body is exactly `{"seriesid":[…],"startyear":"YYYY","endyear":"YYYY"}`.
+  - `catalog`, `annualaverage`, `calculations`, `aspects` and `registrationkey` are never sent.
+  - A request containing any `/AAVG` id fails as a whole with `Unsupported` before planning, with **zero** transport calls (§4.2.1).
 - **Plan.**
   - The years `[start_year, end_year]` are split into consecutive windows of `years_per_call`, starting at `start_year`.
   - Each window is crossed with chunks of `series_per_call`, in input order.
@@ -954,10 +1037,10 @@ impl Bls {
   | `S01` | base | S | Jan 1 |
   | `S02` | base | S | Jul 1 |
   | `A01` | base | A | Jan 1 |
-  | `M13`, `Q05`, `S03` | `/AAVG` | A | Jan 1 |
+  | `M13`, `Q05`, `S03` | `/AAVG` (reserved) | A | Jan 1 |
 
-  Any other period is a `Parse` error. Semiannual is never folded into quarterly.
-- **Preliminary values.** `is_preliminary` is true iff some footnote has `code == "P"`. BLS marks preliminary data with footnote `P` (`ce.txt`).
+  Any other period is a `Parse` error. Semiannual is never folded into quarterly. A keyless v1 response does not carry `M13`, `Q05` or `S03`, because `annualaverage` is never sent. If one appears anyway, the row is dropped (no observation, since no `/AAVG` id can be requested here) and counted in `non_fatal_messages`.
+- **Preliminary values.** `is_preliminary` is true iff some footnote has `code == "P"`. BLS marks preliminary data with footnote `P` (`ce.txt`). Live rows carry `footnotes: [{}]` (empty objects), so the parser accepts a footnote object without `code` and treats it as no flag. A row with footnote code `X` (lapse in appropriations) has value `"-"`, which is the missing marker.
 - **Evidence.**
   - `class = Revisable`.
   - A curated catalogue (`bls/catalog.rs`) maps each id to its program:
@@ -969,8 +1052,8 @@ impl Bls {
     - `PRS85006092` → `bls.productivity`;
     - `EIUIR` → `bls.mxp`.
   - Every other id uses `bls.any`. This stays safe under assumption A: the latest BLS release `≤ C` is never earlier than the series' own release (§4.4.2 proof).
-  - All 18 catalogue ids were confirmed by the author on 2026-12-07 with one keyless v1 POST for 2025 (`REQUEST_SUCCEEDED`, data returned for every id). No online step is left to the implementer: the catalogue only maps an id to a program, so an id that later stops resolving is harmless (BLS then returns no data for it, and it is never fetched unless requested). Labels always come from the response, never from the catalogue.
-- **Seasonal.** For `CU`, `CW` and `SU` ids, the 3rd character (`S`/`U`) gives `Adjusted`/`NotAdjusted` (the BLS series-id format, `cu.txt`). Other surveys use `catalog.seasonality` when present, else `Unknown`.
+  - All 18 catalogue ids were confirmed by the author on 2026-12-07 with one keyless v1 POST for 2025 (`REQUEST_SUCCEEDED`, data returned for every id). No online step is left to the implementer: the catalogue only maps an id to a program, so an id that later stops resolving is harmless (BLS then returns no data for it, and it is never fetched unless requested). The catalogue never supplies a label. A keyless v1 response carries no `catalog`, so the BLS `label` is the native series id.
+- **Seasonal.** For `CU`, `CW` and `SU` ids, the 3rd character (`S`/`U`) gives `Adjusted`/`NotAdjusted` (the BLS series-id format, `cu.txt`). Other surveys use `Unknown`, because the keyless v1 response carries no `catalog`.
 - **Manifest** `bls/provider.toml`: `id="bls"`, `region="US"`, `asset_classes=["MAC"]`, `protocols=["rest"]`, `pit_vintages=true`, `byok_required=false`, `commercial_redistribution_allowed=true`, `contract_tests=["src/macro_us/bls/tests.rs"]`, `[rate_limit] kind="fixed_window", requests=50, per_seconds=10, burst=1`.
 
 ### 4.8 BEA connector (`bea/**`)
@@ -1080,7 +1163,7 @@ Every other label (opening balance, deposits, withdrawals) is ignored. More than
 | `disagg` (Disaggregated) | `72hh-3qpy` | `kh3c-gbw2` |
 | `tff` (Traders in Financial Futures) | `gpe5-46if` | `yw9f-hn96` |
 
-- Data comes from `https://publicreporting.cftc.gov/resource/<id>.json`, SODA 2.0, where the maximum `$limit` is 50 000.
+- Data comes from `https://publicreporting.cftc.gov/resource/<id>.json`. The views report `newBackend = true`, which Socrata documents as SODA 2.1, with no maximum `$limit`. The connector's `$limit = 5000` is far below any limit either way.
 - The dataset metadata `https://publicreporting.cftc.gov/api/views/<id>.json` was read by the author to confirm names and columns (§8). The connector never calls it.
 - No token is sent. The COT page says "Currently, we are not providing tokens" and that use without a token is fine absent overuse.
 
@@ -1169,9 +1252,9 @@ The EIA documentation shows `/v2/seriesid/<V1>` only in the bare form `https://a
    - **Integrity.** The data route's `response.total` must equal call 1's `total`. Otherwise the result is `Parse("eia: facet resolution mismatch")`, and no observation is emitted.
    - Total: `2 + ceil(total / 5000)` requests.
 5. **Frequency.** `daily`, `weekly`, `monthly`, `quarterly` or `annual` must agree with the id suffix (`D`, `W`, `M`, `Q`, `A`). A mismatch, or a missing frequency, is a `Parse` error. The suffix alone never decides.
-6. **Errors.** A body with a top-level `error` object (the shape `{"error":{"code":"…","message":"…"}}` was observed on 2026-12-07 for `OVER_RATE_LIMIT`) is handled by its `code` only, and the `message` is never read:
+6. **Errors.** Two error-body shapes exist. EIA's documentation shows its own form, `{"error": "<text>", "code": <int>}`, with a string `error` and a numeric `code`. The gateway form `{"error":{"code":"…","message":"…"}}` (api.data.gov) was observed on 2026-12-07 for `OVER_RATE_LIMIT`. The documented EIA form arrives with a matching non-2xx HTTP status (since API v2.1.10), so the gateway's `Status` error applies and the connector reads nothing from it; a 2xx body in that form is `Parse("eia error")`, which fails closed. A body with a top-level `error` **object** is handled by its `code` only, and the `message` is never read:
    - `OVER_RATE_LIMIT` → `Throttled { host, retry_after: 3600 s }`;
-   - `API_KEY_INVALID`, `API_KEY_MISSING` or `API_KEY_DISABLED` → `InvalidConfig("EIA api_key rejected")`. Only `OVER_RATE_LIMIT` was observed; these three names are a Sentinel mapping of the same error family, and a different spelling still fails closed through the next bullet;
+   - `API_KEY_INVALID`, `API_KEY_MISSING` or `API_KEY_DISABLED` → `InvalidConfig("EIA api_key rejected")`. Only `OVER_RATE_LIMIT` was observed at EIA. These three names are api.data.gov gateway codes, and their use here is a Sentinel mapping; a different spelling still fails closed through the next bullet;
    - any other code matching `^[A-Z_]{1,40}$` → `Parse("eia error <code>")`, and any other code → `Parse("eia error")`.
    - A non-2xx status without such a body goes through the gateway as today (`Status`). An unknown series id is therefore one of these outcomes, or a 2xx with `total == 0`, which yields an empty capture. All three fail closed or emit nothing, so the connector needs no prior knowledge of which one EIA returns.
 
@@ -1193,9 +1276,9 @@ EIA's own page says it republishes its spot and futures prices "with permission"
 
 #### 4.11.3 Bulk path (`eia/bulk.rs`; keyless; only when `allow_bulk`)
 
-- **Manifest.** `GET {BULK_BASE}/manifest.txt` is parsed as JSON. The `dataset` entries give `identifier`, `accessURL` and `last_updated`.
+- **Manifest.** `GET {BULK_BASE}/manifest.txt` is parsed as JSON. `dataset` is a JSON **object** keyed by identifier (for example `"PET"`), not an array. Each entry gives `identifier`, `accessURL` and `last_updated`. The entry's `accessURL` must equal `{BULK_BASE}/<identifier>.zip`; any other value is a `Parse` error, and the connector never follows it.
 - **Skip rule.** `bulk_needed(prev_last_updated, manifest)` returns `false` when the dataset's `last_updated` is unchanged. Unchanged files are never downloaded. This applies the BEA guide's advice against fetching data that has not changed to EIA as well.
-- **File.** `GET {BULK_BASE}/<DATASET>.zip`. Only `PET`, `NG`, `ELEC`, `COAL`, `TOTAL` and `INTL` are accepted; any other name is `Unsupported`. The single entry is streamed line by line, through `zip` and `BufRead`, never fully decompressed in memory.
+- **File.** `GET {BULK_BASE}/<DATASET>.zip`. Only `PET` and `NG` are accepted (decision, final round; Q3); any other name, including `ELEC`, `COAL`, `TOTAL` and `INTL`, is `Unsupported` with no transport call. `RawResponse` buffers the whole compressed body, and the larger files would make that term of the §5 heap budget unbounded in practice. The single entry is streamed line by line, through `zip` and `BufRead`, never fully decompressed in memory.
 - **Lines.**
   - A line with `series_id` in the requested set is parsed for `name`, `units`, `f`, `copyright`, `last_updated` and `data` (pairs `[period, value]`, newest first, so the connector reverses them).
   - Category lines (no `series_id`) and other series are skipped without being parsed beyond the key test.
@@ -1236,11 +1319,11 @@ EIA's own page says it republishes its spot and futures prices "with permission"
 
 ## 5. Performance & RAM Budget
 
-Benches live in `benches/macro_us_bench.rs` (criterion, offline, `ScriptedTransport` returning immediately, release profile). They are reported in the handoff and are not CI gates. The memory items are asserted by tests.
+Benches live in `benches/macro_us_bench.rs` (criterion, offline, `ScriptedTransport` returning immediately, release profile). They call the pure parse entry points of §4.1. They are not CI gates, but §7 requires their output in the handoff, compared with these budgets. The two heap rows are design targets that no test can measure; the reviewer checks them in the diff.
 
 | Metric | Budget | Bench / test |
 |---|---|---|
-| BLS parse: 50 series × 240 monthly points (12 000 rows) | ≤ 5 ms | `macro_us_bench::bls_parse_12k` |
+| BLS parse: 25 series × 120 monthly points (3 000 rows, the largest keyless response) | ≤ 2 ms | `macro_us_bench::bls_parse_3k` |
 | BEA parse: a 9 000-row table response (~2 MB) | ≤ 10 ms | `bea_parse_9k` |
 | EIA parse: one 5 000-row page | ≤ 3 ms | `eia_parse_page` |
 | FiscalData parse: one 5 000-row page with **all** columns (no `fields`, §4.9.1), DTS and MTS shapes | ≤ 8 ms | `fiscal_parse_page` |
@@ -1248,8 +1331,8 @@ Benches live in `benches/macro_us_bench.rs` (criterion, offline, `ScriptedTransp
 | CFTC parse and derive: 5 000 rows × 14 measures | ≤ 10 ms | `cftc_parse_derive` |
 | `fold_us_capture`: 100 000 rows against 100 000 open segments, 2 000 release events | ≤ 40 ms | `fold_100k` |
 | Rule L lookup (binary search over sorted releases) | O(log n); ≤ 200 ns per row | `attribution_lookup` |
-| Peak extra heap per API call | ≤ 3 × response body | doc-asserted, reviewed |
-| EIA bulk streaming peak extra heap | ≤ compressed body + 2 × `BULK_MAX_LINE` (≤ body + 32 MiB) | test `eia_bulk_streams_lines` asserts that no `Vec` of the decompressed entry is built (line-reader API) |
+| Peak extra heap per API call | ≤ 3 × response body | design target, checked by the reviewer (not measured at run time) |
+| EIA bulk streaming peak extra heap | ≤ compressed body + 2 × `BULK_MAX_LINE` (≤ body + 32 MiB); `PET` and `NG` only (§4.11.3) | design target. Test `eia_bulk_streams_lines` checks the structure only: the entry is read through a `BufRead` line reader, and a synthetic entry larger than `2 × BULK_MAX_LINE` made of short lines parses without error |
 | Embedded manifests and catalogues | ≤ 32 KiB total | test `macro_us_static_size` |
 | Existing `providers_bench` results | no regression > +10 % | `cargo bench -p sentinel-providers --bench providers_bench -- --quick` (report) |
 
@@ -1274,12 +1357,12 @@ python3 tools/check_deps.py
 python3 tools/sentinel_progress.py --local
 git diff --name-only origin/main...HEAD                         # must be inside §2.1
 git diff origin/main...HEAD -- Cargo.lock | wc -l               # must print 0
-grep -rniE "fincept|personalbb|pw/lean|globalseries\.py" crates/sentinel-providers/src/macro_us crates/sentinel-providers/benches/macro_us_bench.rs | wc -l   # must print 0 in both check-6 outcomes; it matches only taint markers and the file name globalseries.py, never SPEC-0033's type GlobalSeriesResolver (allowed, §4.2.6)
+grep -rniE "fincept|personalbb" crates/sentinel-providers/src/macro_us crates/sentinel-providers/benches/macro_us_bench.rs | wc -l   # must print 0 in both check-6 outcomes; generic taint markers only, so SPEC-0033's type GlobalSeriesResolver (allowed, §4.2.6) never matches
 git cat-file -e origin/main:crates/sentinel-providers/src/official/econ_calendar/mod.rs 2>/dev/null && echo RELEASE_ADAPTER_WRITTEN_HERE || echo RELEASE_ADAPTER_DEFERRED_TO_SPEC-0031   # §2.3 check 5, at the final rebase and again before merge
 git cat-file -e origin/main:crates/sentinel-providers/src/macro_intl/mod.rs 2>/dev/null && echo ADAPTER_WRITTEN_HERE || echo ADAPTER_DEFERRED_TO_SPEC-0033            # §2.3 check 6, idem
 grep -rnE "official::econ_calendar|sentinel_core::econ_calendar" crates/sentinel-providers/src/macro_us | grep -v "common/ecal_adapter.rs" | wc -l   # must print 0 (only the adapter names SPEC-0031 code)
 grep -rnE '"rowsUpdatedAt"|/api/views/' crates/sentinel-providers/src/macro_us --include=*.rs | grep -v "/tests.rs:" | grep -v "^[^:]*:[0-9]*:\s*//" | wc -l   # must print 0 (no source-stamp code, §4.4.2; comment lines and tests.rs are exempt)
-grep -rn "DEMO_KEY" crates/sentinel-providers/src/macro_us --include=*.rs | grep -v "tests.rs" | wc -l   # must print 1 (only `const REFUSED_EIA_KEY: &str = "DEMO_KEY";` in eia/mod.rs)
+grep -rn '"DEMO_KEY"' crates/sentinel-providers/src/macro_us --include=*.rs | grep -v "tests.rs" | wc -l   # must print 1 (only `const REFUSED_EIA_KEY: &str = "DEMO_KEY";` in eia/mod.rs; the error text says "demo key")
 grep -rnE "ReqwestTransport|HttpGateway::new\(" crates/sentinel-providers/src/macro_us | wc -l   # must print 0 (connectors take Arc<HttpGateway>; tests use ScriptedTransport)
 cargo bench -p sentinel-providers --bench macro_us_bench -- --quick     # report only
 cargo bench -p sentinel-providers --bench providers_bench -- --quick    # report only (+10 % rule)
@@ -1313,20 +1396,21 @@ Each box is ticked only with literal output from the current run, pasted into th
   - `cftc:legacy/fo/10274'/oi` (SoQL injection);
   - `cftc:legacy/fo/1387+4/oi` (`+` not in last position);
   - `cftc:legacy/fo/13874++/oi` (seven characters);
-  - `cftc:legacy/fo/102741/comm_spread`;
-  - a 129-byte id.
+  - `cftc:legacy/fo/102741/comm_spread`.
+
+  The test also passes a 129-byte string as `code` to `normalize_us_code("BLS", …)`, which returns `Unsupported`. The same string can never reach `parse_series_id`, because `SeriesId::new` (`validate_key`, 128-byte maximum) already rejects it with a `CoreError`; the test asserts that error too. Both cases record 0 requests.
 - [ ] `prefix_handlers_normalize` (always compiled; it calls `common::ids::normalize_us_code`) passes: `BLS` + `CUUR0000SA0` → `CUUR0000SA0`; `BEA` + `niunderlyingdetail/U20405/DPCERG/M` → `NIUnderlyingDetail/U20405/DPCERG/M`; `EIA` + `pet.rwtc.d` → `PET.RWTC.D`; `CFTC` + `tff/fo/13874+/lev_money_net` → unchanged; `CFTC` + `legacy/fo/102741/{x}` → error. `US_PREFIXES` maps `FISCAL` → (`fiscal`, `fiscal_data`) and `CFTC` → (`cftc`, `cftc_cot`).
 - [ ] Only if §2.3 check 6 prints `ADAPTER_WRITTEN_HERE`: `register_us_prefixes_round_trip` (`#[cfg(all(test, sentinel_has_macro_intl))]`) runs in `cargo test -p sentinel-providers --locked macro_us::`, and its name appears in the pasted output. It checks the same vectors as SPEC-0033's `us_adapter_round_trip`, so both branches prove the same behaviour. After `with_builtin()` and `register_us_prefixes`: `parse("BLS:CUUR0000SA0").series_id == "bls:CUUR0000SA0"`; `parse("CFTC:tff/fo/13874+/lev_money_net").series_id == "cftc:tff/fo/13874+/lev_money_net"` (the SPEC-0033 §4.2.1 External rule); `alias` round-trips for both; `provider_for("fiscal:dtp/total") == Some("fiscal_data")`; `provider_for` of every SPEC-0033 §4.2.2 built-in example is unchanged (disjoint ownership); `parse("BLS:cuur0000sa0")` gives the `AddressError` whose `code()` is `address.syntax`, and its message does not contain the `ProviderError` text; a second `register_us_prefixes` gives `address.duplicate_handler`. If check 6 prints `ADAPTER_DEFERRED_TO_SPEC-0033`, the boundary criterion's deferral line replaces this box.
 
-**Release port (§4.3).** Every test calls `select_release_events` (or `CandidateReleases::releases`) on synthetic `CalendarCandidate`s for program `bls.cpi`.
+**Release port (§4.3).** Every test calls `select_release_events` (or `CandidateReleases::releases`) on synthetic `CalendarCandidate`s for program `bls.cpi`. Both return a `ReleaseSelection`; "returns an event" means its `events` field, and unless a test says otherwise, `row_errors == 0`.
 - [ ] `release_select_latest_version_only` (R1): key `k1`, version v1 `Utc(2026-01-13T13:30:00Z)` with `version_known_at = 2026-01-02T00:00:00Z`, and v2 `Utc(2026-01-15T13:30:00Z)` with `version_known_at = 2026-01-12T00:00:00Z`. v1 has `confirmed_at = [2026-01-14T00:00:00Z]`, and v2 has `confirmed_at = [2026-01-16T00:00:00Z]`.
   - `as_of = 2026-01-16T12:00:00Z` returns exactly one event, `released_at = 2026-01-15T13:30:00Z`.
   - `as_of = 2026-01-14T12:00:00Z` returns **no** event. v2 is the latest version, and nothing has confirmed it yet. The superseded instant `2026-01-13T13:30:00Z` is not returned, even though a capture confirmed v1.
   - `as_of = 2026-01-11T00:00:00Z` (v2 not yet known) returns nothing, because v1 is not confirmed until `2026-01-14`.
   - No output of any `as_of` ever contains `2026-01-13T13:30:00Z`.
 - [ ] `release_select_terminal_dropped` (R2): a latest version with `terminal = true` and a valid confirmation returns no event. Its earlier non-terminal version is not returned either.
-- [ ] `release_select_requires_confirmation` (R4): a version `Utc(T)` with `confirmed_at = [T − 1 s]` returns nothing for every `as_of`. The same version with `confirmed_at = [T − 1 s, T + 1 h]` returns `T` for `as_of >= T + 1 h`, and nothing for `as_of = T + 30 min`.
-- [ ] `release_select_instants` (R3): `DateOnly { 2026-02-10, America/New_York }` → `2026-02-11T05:00:00Z`; `DateOnly { 2026-03-07, America/New_York }` → `2026-03-08T05:00:00Z` (start of the next civil day, before the 02:00 spring-forward); `Zoned { 2026-11-01T01:30, America/New_York }` → `2026-11-01T06:30:00Z` (`.later()`); `Zoned { 2026-03-08T02:30, America/New_York }` → `2026-03-08T07:30:00Z`; an unknown zone `Mars/Base` drops that candidate and counts one row error.
+- [ ] `release_select_requires_confirmation` (R4): a version `Utc(T)` with `confirmed_at = [T − 1 s]` returns no event for every `as_of`; for every `as_of >= T` its `pending` is exactly `[T]`, and for `as_of < T` its `pending` is empty. The same version with `confirmed_at = [T − 1 s, T + 1 h]` returns the event `T` with an empty `pending` for `as_of >= T + 1 h`, and no event with `pending == [T]` for `as_of = T + 30 min`. A terminal latest version appears in neither list.
+- [ ] `release_select_instants` (R3): `DateOnly { 2026-02-10, America/New_York }` → `2026-02-11T05:00:00Z`; `DateOnly { 2026-03-07, America/New_York }` → `2026-03-08T05:00:00Z` (start of the next civil day, before the 02:00 spring-forward); `Zoned { 2026-11-01T01:30, America/New_York }` → `2026-11-01T06:30:00Z` (`.later()`); `Zoned { 2026-03-08T02:30, America/New_York }` → `2026-03-08T07:30:00Z`; a candidate with an unknown zone `Mars/Base` appears in neither `events` nor `pending`, and the returned `ReleaseSelection::row_errors == 1`; a candidate with `schedule = Unmappable` gives the same result. A host-level fold over a `CandidateReleases` that holds the `Mars/Base` candidate plus a valid confirmed event within 72 h before `C` yields evidence `Capture` for a new row (the whole capture falls back, §4.3.3), and `UsDiagnostics.release_row_errors == 1`.
 - [ ] `release_select_window_and_order` (R6): from five confirmed events, `from`/`to` keep exactly the inclusive range, and the output is sorted by `released_at`, with ties broken by `event_key`.
 - [ ] `ecal_adapter_maps_versions`, mandatory only when check 5 prints `RELEASE_ADAPTER_WRITTEN_HERE` (otherwise SPEC-0031 runs the same vectors as `macro_us_releases_maps_versions`, X-31-a). Synthetic SPEC-0031 versions and snapshot metadata are used:
   - a `bea_ics` event titled `Synthetic Indicator A` maps to exactly one candidate, `bea.any`;
@@ -1357,7 +1441,10 @@ Each box is ticked only with literal output from the current run, pasted into th
   - The result is `known_at = 2026-12-28T20:30:00Z`, evidence `CalendarReference` (also via `evidence_of`), a `vintage_id` starting with `cftc_cot.f-20261228T203000Z-`, and `observation_date = 2026-12-21` (the ISO Monday) with `period_label = "2026-12-22T00:00:00.000"`.
   - The test also asserts that `known_at` is **not** the nominal Friday `2026-12-25T20:30:00Z`.
 - [ ] `cftc_without_calendar_uses_capture`: a CFTC row for as-of `2026-12-01` with `NoReleases`, captured at `2026-12-04T20:31:00Z`. The result is `known_at = 2026-12-04T20:31:00Z`, evidence `Capture`, and a `vintage_id` starting with `cftc_cot.c-20261204T203100Z-`. The connector makes data requests only: no recorded request path contains `/api/views/`.
-- [ ] `frozen_violation_detected`: a prior CFTC segment created by rule F at instant `R`, then, at a later capture, a different value for the same `pub_key` whose rule-F instant is again `R`. `frozen_violations == 1`, the output is `Close` then `New`, and the new segment's `vintage_id` starts with `cftc_cot.c-` (`evidence_of` = `Capture`).
+- [ ] `frozen_violation_detected`: a prior CFTC segment for as-of `2026-12-01`, created by rule F at `R = 2026-12-04T20:30:00Z` (event `cftc.cot`, `reference = 2026-12-01`), with `last_seen = 2026-12-04T21:00:00Z`. A second `cftc.cot` event, `reference = 2026-12-08`, `released_at = 2026-12-11T20:30:00Z`, is in `releases`. At `C = 2026-12-14T16:00:00Z` (67.5 h after the second event, inside `max_gap`), a different value arrives for `pub_key = 2026-12-01`. Expected: `frozen_violations == 1`; the output is `Close{realtime_end = C}` then `New{known_at = C}`; the new `vintage_id` starts with `cftc_cot.c-20261214T160000Z-` (`evidence_of` = `Capture`). It is **not** dated `2026-12-11T20:30:00Z` (rule L is never evaluated after F(c)).
+- [ ] `rule_l_unconfirmed_later_release_forces_capture`: `CandidateReleases` for `bls.any` with two events. E1 is `Utc(2026-12-03T13:30:00Z)`, known since `2026-11-01T00:00:00Z`, with `confirmed_at = [2026-12-03T20:00:00Z]`. E2 is `Utc(2026-12-04T13:30:00Z)`, known since `2026-11-01T00:00:00Z`, with `confirmed_at = [2026-12-04T20:00:00Z]`. A series with `programs = [bls.any]` has a prior segment with `last_seen = 2026-12-02T00:00:00Z`.
+  - A changed value captured at `C = 2026-12-04T13:45:00Z` (E2 has happened but is not yet confirmed, so it is `pending`) gives `known_at = C`, evidence `Capture`, and a `vintage_id` starting with `bls.c-20261204T134500Z-`. It is **not** dated at E1 (`2026-12-03T13:30:00Z`), although E1 is confirmed and only 24 h 15 min earlier.
+  - The same changed value captured, in a separate run from the same prior, at `C = 2026-12-04T21:00:00Z` (E2 now confirmed) gives `known_at = 2026-12-04T13:30:00Z`, evidence `CalendarLatest`.
 - [ ] `rule_c_same_instant_guard`: open segment `P` with `known_at = last_seen = C`, a row with a different value folded at the same `C` with no releases and no stamp. The output is empty for that date and `same_instant_conflicts == 1`.
 - [ ] `older_publication_skipped`: open segment `P` = (Aug, 99.0, `known_at = R_oct`, tag `.f`); a capture later than `P.last_seen` holding only the September report's August row (100.0), with `fiscal.mts` events for both reports. The output is **empty** for August, and `frozen_violations == 0`.
 - [ ] `mts_backfill_rebuilds_revisions`:
@@ -1366,7 +1453,7 @@ Each box is ticked only with literal output from the current run, pasted into th
   - An identical third report gives `Extend`.
 - [ ] `mts_refold_is_idempotent`: apply the deltas of `mts_backfill_rebuilds_revisions` to get the open segments, then fold the **same** two-report capture again at a later `C2`. The output is exactly one `Extend` for August (on the `R_oct` segment) and nothing else for August; `frozen_violations == 0`; no `New`.
 - [ ] `mts_refold_is_idempotent_without_calendar`: the same two reports with `NoReleases`. The first fold gives exactly one `New` for August, with value 99.0 (the newest report) and a `fiscal_data.c-` tag, and `superseded_rows == 1` (the September report's August row). Folding the same capture again at `C2` against that output gives exactly one `Extend`, `frozen_violations == 0`, and no `New`.
-- [ ] `mts_transform_single_visible`: `transform_data` on the two-report capture (with both events) returns two August observations: (100.0, `known_at = R_sep`, `realtime_end = Some(R_oct)`) and (99.0, `known_at = R_oct`, `realtime_end = None`). For `as_of = R_oct` and `as_of = R_oct + 30 d`, exactly one August observation is visible, with value 99.0; for `as_of = R_oct − 1 s`, exactly one is visible, with value 100.0.
+- [ ] `mts_transform_single_visible`: `observations_from_deltas(fold_us_capture(&[], …))` on the two-report capture (with both events) returns two August observations: A = (100.0, `known_at = R_sep`, `realtime_end = Some(R_oct)`) and B = (99.0, `known_at = R_oct`, `realtime_end = None`). Then `transform_data` with `request.as_of_date = R_oct − 1 s` returns only A (100.0), and with `request.as_of_date = R_oct` or `R_oct + 30 d` returns only B (99.0). So exactly one August observation is visible at each of these three instants.
 - [ ] `vintage_ids_unique_per_series`: a property test (10 000 random capture sequences, seeded) asserts that no two `New` deltas of one `(series_id, observation_date)` share a `vintage_id`, and that every `vintage_id` is ≤ 128 bytes.
 - [ ] `transform_data_respects_as_of`: a `New` row with `known_at` after `request.as_of_date` is absent from `ProviderOutput`.
 - [ ] `at_most_one_visible_per_date`: a property test (1 000 seeded random multi-publication captures, with and without events) feeds `fold_us_capture(&[], …)` into `observations_from_deltas`, and asserts that for every `as_of` in the set {each `known_at`, each `known_at − 1 s`, each `realtime_end`}, at most one observation per `(series_id, observation_date)` is visible.
@@ -1375,26 +1462,30 @@ Each box is ticked only with literal output from the current run, pasted into th
   - release at `T`, last capture before `T`, `now = T + 2h01m` → `true`;
   - `now = T + 1h59m` → `false`;
   - capture after `T` → `false`;
-  - empty programs → `false`.
+  - empty programs → `false`;
+  - only `.any` programs → `false`.
 
 **BLS**
-- [ ] `bls_plan_vectors` passes:
-  - Registered, 60 series, 1990–2026 → 4 calls: windows `[1990–2009]` and `[2010–2026]` × chunks of 50 and 10.
-  - Keyless → 12 calls: windows `[1990–1999]`, `[2000–2009]`, `[2010–2019]`, `[2020–2026]` × chunks of 25, 25 and 10.
+- [ ] `bls_plan_vectors` passes (the planner is pure, so both limit sets are tested):
+  - `REGISTERED`, 60 series, 1990–2026 → 4 calls: windows `[1990–2009]` and `[2010–2026]` × chunks of 50 and 10.
+  - `KEYLESS` → 12 calls: windows `[1990–1999]`, `[2000–2009]`, `[2010–2019]`, `[2020–2026]` × chunks of 25, 25 and 10.
+  - `Bls::fetch_many` with 60 series, 1990–2026, plans exactly the 12 `KEYLESS` calls.
 - [ ] `bls_budget_refuses_whole_plan`: keyless with 11 calls left and a 12-call plan. The result is `BudgetExhausted` with **0** recorded requests.
 - [ ] `bls_request_shape`:
-  - with a key: `RecordedRequest.method == "POST"`, the URL path is that of `V2_URL`, and `RecordedRequest.body.is_some()`. The content type is not asserted here: under the SPEC-0025 CS-2 invariant the transport sets it whenever a body is present, and `ScriptedTransport` records no headers. `RecordedRequest.auth` is `Auth::Query { name: "registrationkey", .. }`, and its exposed value is the test key. `RecordedRequest.url.query()` contains `registrationkey=` and no other key name. `RecordedRequest.body` parses as JSON with exactly the members `seriesid`, `startyear`, `endyear`, `"catalog":true` and `"annualaverage":true`. It has **no** `registrationkey` member, does not contain the key's bytes, and has no `calculations` or `aspects`. The request is idempotent (`with_idempotent(true)`). The `Debug` of the `RecordedRequest` does not contain the key;
-  - with a key, a scripted 503 then 200 gives exactly 2 recorded requests (the POST is retried);
-  - keyless: `method == "POST"`, the URL path is that of `V1_URL`, `auth` is `Auth::None`, the URL has no query, and the body has no `registrationkey`, `catalog` or `annualaverage`.
-- [ ] `bls_aavg_keyless_unsupported`: keyless, a request for `bls:CUUR0000SA0/AAVG` (alone, or together with `bls:CUUR0000SA0`) returns `Unsupported` with **0** recorded requests. With a key, `bls:CUUR0000SA0` and `bls:CUUR0000SA0/AAVG` together give **1** request whose `seriesid` is `["CUUR0000SA0"]`.
+  - `RecordedRequest.method == "POST"`, the URL path is that of `V1_URL`, the URL has **no** query, `auth` is `Auth::None`, and `RecordedRequest.body.is_some()`. The content type is not asserted here: under the SPEC-0025 CS-2 invariant the transport sets it whenever a body is present, and `ScriptedTransport` records no headers.
+  - `RecordedRequest.body` parses as JSON with exactly the members `seriesid`, `startyear` and `endyear`. It has no `registrationkey`, `catalog`, `annualaverage`, `calculations` or `aspects` member.
+  - A scripted 503 then 200 gives exactly 2 recorded requests. This is the proof that the POST is marked `with_idempotent(true)`, because `RecordedRequest` has no idempotent field and SPEC-0028 retries only idempotent POSTs.
+- [ ] `bls_aavg_unsupported`: a request for `bls:CUUR0000SA0/AAVG`, alone or together with `bls:CUUR0000SA0`, returns `Unsupported` with **0** recorded requests. `parse_series_id` still accepts `bls:CUUR0000SA0/AAVG` (it is in `ids_round_trip`).
 - [ ] `bls_limits_rows_do_not_space_calls`: with the P4 keyless windows (`25/86 400 s, burst 25`) plus the manifest window (50/10 s, burst 1) under paused time, a 12-call keyless plan dispatches all 12 requests within 3 s of virtual time.
 - [ ] `bls_periods`:
   - `M01` → `2026-01-01` (M); `Q03` → `2026-07-01` (Q); `S02` → `2025-07-01` (S); `A01` → `2025-01-01` (A);
-  - `M13`, `Q05` and `S03` go to the `/AAVG` id at Jan 1 (A);
+  - a response row with `M13`, `Q05` or `S03` gives no observation and increments `non_fatal_messages` by one;
   - `M14` → `Parse`.
 - [ ] `bls_values_and_flags`:
   - `"-"` → missing (counted under marker `-`, no observation);
   - footnote code `P` → `is_preliminary = true`;
+  - `footnotes: [{}]` (an object without `code`) parses, with `is_preliminary = false`;
+  - value `"-"` with footnote code `X` (lapse in appropriations) → missing, with no `Parse` error;
   - `"1,2"` and `"abc"` → `Parse`;
   - `status = "REQUEST_NOT_PROCESSED"` → `Parse` whose text contains no body bytes;
   - `Results` as an object and as an array both parse.
@@ -1427,7 +1518,8 @@ Each box is ticked only with literal output from the current run, pasted into th
   - a bulk line whose `copyright` is a third-party name → `ThirdPartyRestricted`;
   - bulk periods (synthetic values): under a `.W` id with `f = "W"`, `20261127` → `observation_date = 2026-11-23`, `period_label = "20261127"`; under a `.D` id, `20261201` → `2026-12-01`; under a `.M` id, `202611` → `2026-11-01`; under a `.A` id, `2025` → `2025-01-01`. Under a `.W` id, `2026-11-27` (the API form) → `Parse`; under a `.Q` id, any period → `Parse`; a line whose `f` differs from the id suffix → `Parse`;
   - a requested id ending in `.4` → `Unsupported` with 0 requests, and a `.4` line in the zip that was not requested is skipped without error.
-- [ ] `eia_bulk_disabled_by_default`: `allow_bulk = false` → `Unsupported`, with 0 requests.
+- [ ] `eia_bulk_disabled_by_default`: `allow_bulk = false` → `Unsupported`, with 0 requests. With `allow_bulk = true`, a series of dataset `ELEC` (or `COAL`, `TOTAL`, `INTL`) → `Unsupported` with 0 requests, and a manifest entry whose `accessURL` is not `{BULK_BASE}/<identifier>.zip` → `Parse` with no zip request.
+- [ ] `eia_bulk_streams_lines`: an in-test zip whose single entry is larger than `2 × BULK_MAX_LINE`, made only of short lines, parses without error, and the code path reads the entry through a `BufRead` line reader (§4.11.3, §5).
 
 **FiscalData**
 - [ ] `fiscal_request_shape`: for each of the four endpoints (`debt_to_penny`, `operating_cash_balance`, `avg_interest_rates`, `mts_table_1`), the decoded query pairs of every request contain **no** `fields` key. They contain exactly `filter=record_date:gte:<start>,record_date:lte:<end>`, the §4.9.1 `sort` for that endpoint, `format=json`, `page[number]=<n>` and `page[size]=5000`, and nothing else. `total-pages = 3` → exactly 3 requests (`page[number]` 1, 2, 3). `total-pages = 1001` → `Parse` after 1 request.
@@ -1458,7 +1550,7 @@ Each box is ticked only with literal output from the current run, pasted into th
 - [ ] `cftc_name_history`: three rows with names A, A, B → `label = B`, and `notes` has 2 name entries. The id is unchanged.
 
 **Secrets (S5)**
-- [ ] `secrets_never_leak`, for each of BLS (`Auth::Query` `registrationkey`; the recorded body must not contain the key), BEA (query, and the response echo in the fixture) and EIA (query, and the `request` echo):
+- [ ] `secrets_never_leak`, for BEA (query, and the response echo in the fixture) and EIA (query, and the `request` echo). It also asserts that no recorded BLS request has a URL query, an `Auth` other than `Auth::None`, or a body member named `registrationkey` (§4.6). For BEA and EIA:
   - `loggable_url()` of every request, and `redact_url` of its resolved URL, contain neither test key;
   - a `tracing` capture of the whole fetch, at `TRACE` level, contains neither test key;
   - the `Debug` of every payload, query and request type of this module contains neither key;
@@ -1468,6 +1560,7 @@ Each box is ticked only with literal output from the current run, pasted into th
 **Process**
 - [ ] All §6 commands exit `0`, the greps print the values §6 states, and their literal outputs are in the handoff.
 - [ ] The handoff records the literal §2.3 check-5 and check-6 outputs at the final rebase and again immediately before merge (`RELEASE_ADAPTER_WRITTEN_HERE` or `RELEASE_ADAPTER_DEFERRED_TO_SPEC-0031`; `ADAPTER_WRITTEN_HERE` or `ADAPTER_DEFERRED_TO_SPEC-0033`), and the two runs agree. No criterion requires a network call or a BYOK key.
+- [ ] The handoff pastes the literal output of `cargo bench -p sentinel-providers --bench macro_us_bench -- --quick` and of `providers_bench`. Each `macro_us_bench` median is at or below its §5 budget, and no `providers_bench` result regresses by more than 10 % against `origin/main` on the same machine. Any miss is listed in the handoff as a blocking item for the reviewer.
 - [ ] Zero formatter churn outside lines changed for this Spec.
 
 ---
@@ -1475,7 +1568,8 @@ Each box is ticked only with literal output from the current run, pasted into th
 ## 8. Sources consulted (official; accessed 2026-12-07)
 
 - **BLS**
-  - API signatures v2: https://www.bls.gov/developers/api_signature_v2.htm. It covers the single-series GET (no key shown), the multi-series POST (key as the JSON member and as a form-encoded `&registrationkey=`) and "One or More Series with Optional Parameters" (POST; URL form `…/timeseries/data/?registrationkey=XXXX…&catalog=true&…`, which §4.6 uses). It also gives the payload fields, the default 3-year window and the id character set. Re-read on 2026-12-07 in round 2.
+  - API signatures v2: https://www.bls.gov/developers/api_signature_v2.htm. It covers the single-series GET (no key shown), the multi-series POST (key as the JSON member and as a form-encoded `&registrationkey=`) and "One or More Series with Optional Parameters" (POST). That last section shows the key in **both** places: its URL example is `…/timeseries/data/?registrationkey=XXXX…&catalog=true&…`, and its payload example also holds a `"registrationkey"` member. It also gives the payload fields, the default 3-year window and the id character set. Re-read on 2026-12-07 in round 2 and in the final round.
+  - Live key-transport probe (final round, 2026-12-07, by a reviewer, with a fake key of 32 zeros; nothing committed): (1) a v2 POST with `?registrationkey=000…0` in the URL and the body `{"seriesid":["CUUR0000SA0"],…,"catalog":true}` returned `REQUEST_SUCCEEDED` with the message "The catalog has been disabled for this request.", so the query key was not checked; (2) the same POST with the fake key as the body member `"registrationkey"` returned `REQUEST_NOT_PROCESSED`, "The key … provided by the User is invalid". BLS reads only the body key. This is why §4.6 ships BLS keyless and P9 is reinstated.
   - FAQ: https://www.bls.gov/developers/api_faqs.htm (500/25 queries per day, 50/25 series, 20/10 years, 50 requests per 10 s, yearly renewal, `application/json`, HTTP codes).
   - Terms of service: https://www.bls.gov/developers/termsOfService.htm (access date, the disclaimer quoted in §4.5.4, no logo, no modification, limits).
   - Release calendar ICS: https://www.bls.gov/schedule/news_release/bls.ics (`DTSTART;TZID=US-Eastern:…`, for SPEC-0031).
@@ -1507,7 +1601,7 @@ Each box is ticked only with literal output from the current run, pasted into th
   - Dataset metadata: `https://publicreporting.cftc.gov/api/views/<id>.json` for the six ids of §4.10.1 (names; empty `license`). Its `rowsUpdatedAt` field is not defined in CFTC or Socrata documentation, so it is not used (§4.4.2 item 3).
   - Field names: one-row queries of `6dca-aqww`, `72hh-3qpy` and `gpe5-46if` confirmed the columns of §4.10.2. The `columns[].fieldName` sets of each `fo`/`fc` pair are identical (133, 194 and 90 columns).
   - Contract codes: a SoQL `$group` on `cftc_contract_market_code` returned codes ending in `+` (`13874+`, `12460+`, `20974+`).
-  - Socrata `$limit`: https://dev.socrata.com/docs/queries/limit.html (default 1 000; maximum 50 000 on SODA 2.0).
+  - Socrata `$limit`: https://dev.socrata.com/docs/queries/limit.html (default 1 000; maximum 50 000 on SODA 2.0, none on SODA 2.1, which the CFTC views use).
 
 ### Licence and redistribution summary (S6)
 
@@ -1524,20 +1618,38 @@ Each box is ticked only with literal output from the current run, pasted into th
 ## 9. Owner Questions (recommendations given)
 
 1. **Q1 — Naming against SPEC-0033.** This Spec adopts SPEC-0033's canonical form `<ns>:<code>`, its `/` separator and its `NamespacedPrefix` seam, and adds only the five US namespaces. The existing connectors keep their dotted ids (`fred.CPIAUCSL`, `bcb.sgs.432`), so the repository then has two styles. *Recommendation:* keep this Spec on SPEC-0033's form, and file a later, separate migration Spec for `fred.`/`bcb.`/`ibge.` aliases. Renaming stored series ids is a storage-level change, and it should not ride on a provider Spec. Two coordination points with SPEC-0033 need the owner's nod: (a) CFTC codes keep their official trailing `+` (`cftc:tff/fo/13874+/…`), which needs SPEC-0033's resolver to leave `External` codes to the handler (X-33); the alternative, an escape such as `13874P`, would invent a code CFTC does not publish, so it is not recommended; (b) the adapter is written by whichever Spec merges second (P7). SPEC-0033 accepts this as X-33, and its PF-6 text edits are already applied here.
-2. **Q2 — Official-basis `known_at` under assumption A.** *Recommendation:* accept rules F and L, with `max_gap` 72 h (3 h for EIA), and with release instants taken only under supplier rules R1–R6. That means the latest non-terminal schedule version, confirmed by a calendar capture taken after its instant (§4.3.1). WNGSR stays excluded, because its documented out-of-cycle revisions break assumption A. The owner accepts two residual risks:
+2. **Q2 — Official-basis `known_at` under assumption A.** *Recommendation:* accept rules F and L, with `max_gap` 72 h (3 h for EIA), and with release instants taken only under supplier rules R1–R6. That means the latest non-terminal schedule version, confirmed by a calendar capture taken after its instant (§4.3.1). Rule L also stops at any listed but unconfirmed (`pending`) instant after `R*`, and a frozen-publication conflict (rule F(c)) always falls to capture time. WNGSR stays excluded, because its documented out-of-cycle revisions break assumption A. The owner accepts three residual risks:
    - an undocumented same-day correction (for example a WPSR erratum) inside the 3 h window. The stricter alternative drops `eia.wpsr` and `eia.gasdiesel` too;
-   - an agency missing a scheduled release without updating its calendar, then publishing within 72 h (§4.4.1). The stricter alternative is `released_at = max(instant, version_known_at)`, which is always safe but dates every backfilled release at the calendar's first capture.
+   - an agency missing a scheduled release without updating its calendar, then publishing within 72 h (§4.4.1). The stricter alternative is `released_at = max(instant, version_known_at)`, which is always safe but dates every backfilled release at the calendar's first capture;
+   - a release missing from the supplier's calendar view at `C` (assumption A(b), §4.4.1). A release that is listed but not yet confirmed is **not** a residual: it is `pending`, and rule L stops at it (§4.4.2).
 
    **Source stamps (round 2).** Rule S, which dated CFTC rows at Socrata's `rowsUpdatedAt`, is removed. No documentation says that the stamp is never earlier than the 3:30 p.m. ET public release. *Recommendation:* keep it out. It can come back only through an amendment that cites CFTC or Socrata documentation tying the stamp to public visibility, or that accepts the stamp only when it is at or after a confirmed `cftc.cot` release instant for the row's as-of week (which needs X-31-b anyway). The alternative, capture-only for every series, is always safe but makes historical first prints invisible to backtests.
-3. **Q3 — EIA bulk default.** *Recommendation:* `allow_bulk = false` by default. Enable it per profile for keyless backfills of the PET or NG families. The files are large, and the API path covers interactive use.
+3. **Q3 — EIA bulk default.** *Recommendation:* `allow_bulk = false` by default. Enable it per profile for keyless backfills of the PET or NG families, which are the only bulk datasets this Spec accepts (§4.11.3). The other files are larger, the gateway buffers the whole compressed body, and the API path covers interactive use.
 4. **Q4 — MTS reports as frozen publications.** Each MTS report in the API keeps the values as published in that report. *Recommendation:* accept. Rule F then rebuilds the MTS revision history exactly, once a `fiscal.mts` supplier exists (X-31-b; SPEC-0031 has none today). Until then, each capture folds only the newest report (§4.4.5). The `frozen_violations` diagnostic reports any report that changes after the fact.
 5. **Q5 — Historical calendars for CFTC, Treasury, EIA, BLS and BEA.** Rules F and L need past release dates, confirmed by a calendar capture taken after them (R4). A calendar captured today confirms only the events it still lists with past instants. The current CFTC page lists only 2026, and SPEC-0031 has no CFTC, Treasury or EIA source at all. *Recommendation:* fold this into X-31-b. The curated official schedules (current and archived) get their own provenance, and date-only entries map to the start of the next day under D3. Until then, history before the first capture falls to the capture time.
 6. **Q6 — EIA third-party series.** *Recommendation:* treat them as display-only and keep them out of exports and AI tools (X-14) until written permission exists. Keep the policy row's `export_class` under `unverified` until the owner confirms.
 7. **Q7 — STEO, AEO and dnav spreadsheets.** *Recommendation:* defer them to a later Spec that first approves an xlsx/xls reader (e.g. an MIT/Apache crate, checked by `cargo deny`). The v2 API and bulk files cover the weekly and monthly series.
-8. **Q8 — BLS without a key.** *Recommendation:* allow keyless use through v1 (25 queries per day, 25 series, 10 years), with a UI hint to add a free BLS key. Daily budgets are in memory only, so persisting them is a host follow-up.
+8. **Q8 — BLS without a key.** In this Spec keyless v1 is the only BLS mode (25 queries per day, 25 series, 10 years; Q13). *Recommendation:* accept it, and add the UI hint for a free BLS key only when the registered tier lands (P9). Daily budgets are in memory only, so persisting them is a host follow-up.
 9. **Q9 — Wave placement.** *Recommendation:* Wave 5, right after SPEC-0028 M2 and SPEC-0025 CS-2. The Spec touches only its own tree, so it can run alongside SPEC-0029..0033.
 10. **Q10 — More BEA datasets.** Regional, ITA and GDPbyIndustry have other parameter shapes. *Recommendation:* add them in a later amendment, after their appendices are read. The id grammar already reserves `ds` for that.
 11. **Q11 — Weekly snapshot dating.** SPEC-0033's single convention dates W series on the ISO-week Monday. EIA weekly stocks and CFTC positions are end-of-week *snapshots*, so a chart shows `2026-11-30` for positions as of Tuesday `2026-12-01`. The exact date stays in `period_label`. *Recommendation:* keep the single convention, so that SERIES and CALC align across providers (the inventory §11 lesson), and have the UI show `period_label` in tooltips. If the owner prefers as-of dating for snapshots, amend SPEC-0033 §4.3.1 first, so that both Specs change together.
-12. **Q12 — EIA catalogue confirmation.** The nine EIA catalogue ids (§4.11.4) were not confirmed live, because no BYOK key was available to the author and the demo key was rate-limited. *Recommendation:* the Architect may confirm them with a BYOK key before approval; nothing in §7 depends on it, because an unknown id is harmless (§4.11.4).
-13. **Q13 — BLS key transport.** The official `api_signature_v2.htm` documents the key in three forms for POST requests. The section "One or More Series with Optional Parameters" gives the URL form `…/timeseries/data/?registrationkey=XXXX…&catalog=true&startyear=2010&…`. The page also shows a form-encoded `&registrationkey=` and the JSON payload member. The single-series GET shows no key. The URL example also puts the optional parameters in the query, so it does not say in so many words that a query key is honoured together with a JSON body. *Options:* (a) `Auth::Query { name: "registrationkey" }` on the JSON POST. This needs no new gateway surface, SPEC-0028's `redact_url` already masks the name, and `loggable_url` strips the query. (b) P9 (`Auth::JsonBodyField`, a transport-side splice into the body; text in the round-1 draft). It needs an amendment to SPEC-0025 CS-2 in the `http/**` owner's tree. *Recommendation:* (a), as specified in §4.6. Before approval, the Architect may confirm it with one registered POST that sends the key only in the query and `catalog=true` in the body. Catalog data in the response confirms (a). Otherwise the owner switches to (b), and this Spec's §4.6, `bls_request_shape` and `secrets_never_leak` are amended together. The alternative of keyless v1 only loses annual averages and cuts the budget to 25 queries a day.
+12. **Q12 — EIA catalogue confirmation.** The nine EIA catalogue ids (§4.11.4) were not confirmed live, because no BYOK key was available to the author and the demo key was rate-limited. *Recommendation:* the Architect may confirm them with a BYOK key before approval; nothing in §7 depends on it, because an unknown id is harmless (§4.11.4). The same check should list the spot-price routes of EIA's "Select Spot Prices" (SNL Energy) for natural gas and electricity, in case some sit outside the prefixes of §4.11.2. Until then, an unlisted third-party route that is not covered by `RESTRICTED_IDS` or a bulk `copyright` field is the known gap of the redistribution rule.
+13. **Q13 — BLS key transport (decided in the final round).** A live probe (§8) showed that BLS ignores a `registrationkey` sent in the URL query of a v2 JSON POST and checks only the key in the JSON body. So the round-2 choice, `Auth::Query`, would have silently run every "registered" call as unregistered: no catalog, no annual averages, and the keyless 25-per-day limit while `DailyBudget` counted 500. *Options:* (a) reinstate P9 (`Auth::JsonBodyField`, an amendment to SPEC-0025 CS-2 in the `http/**` owner's tree) and ship the registered tier now, which adds a new hard dependency; (b) ship BLS keyless only (v1) and add the registered tier in a later amendment once P9 is on `main`. *Decision:* (b), the simplest correct option. It needs no new gateway surface and no secret in any BLS request, and it keeps this Spec's dependencies unchanged. Its cost is no `/AAVG` series and a budget of 25 queries a day of up to 25 series and 10 years until P9 lands. *Owner question:* should the Architect file P9 (X-25-a) now, so the registered tier can follow soon? *Recommendation:* yes.
 14. **Q14 — Who supplies US release calendars.** SPEC-0031 supplies only BEA and BLS iCalendar events, and BLS is off by default with an unverified feed (HTTP 403 to automated clients). So today rule L can fire for BEA series and, once BLS is enabled, for BLS series. Rule F can fire for nothing: there is no `cftc.cot`, `fiscal.mts` or `fiscal.dts` supplier. *Recommendation:* (1) approve P6, under which the SPEC-0031 adapter is written by whichever code lands second, with X-31-a as the boundary amendment for SPEC-0031's branch; (2) file X-31-b as a small SPEC-0031 amendment that adds curated official schedules for CFTC, Treasury MTS/DTS and EIA WPSR/Gasoline-Diesel (hosts `www.cftc.gov`, `fiscaldata.treasury.gov`, `www.eia.gov`). The alternative is a dedicated follow-up calendar Spec. It keeps SPEC-0031 closed but adds a Spec for about three curated files.
+
+---
+
+## 10. Review log
+
+- **Round 1.** The draft carried the BLS key through `Auth::JsonBodyField` (P9).
+- **Round 2.** Rule S (CFTC `rowsUpdatedAt`) was removed (§4.4.2 item 3). FiscalData requests stopped sending `fields` (§4.9.1). The EIA bulk period grammar and the BEA iCalendar titles were re-checked live (§8). P9 was withdrawn in favour of `Auth::Query`, on the reading that the BLS documentation's URL example carried the key.
+- **Final round (2026-12-07).** Fixes for the six residual blocking findings, the SPEC-0028 amendment renumbering, and cheap non-blocking notes:
+  1. **Rule L and unconfirmed releases.** The port now returns `ReleaseSelection { events, pending, row_errors }` (§4.3.1). Rule L also requires that no `pending` instant lies in `(R*, C]` (§4.4.2 rule 4). Assumption A is split into A(a) release instants and A(b) calendar completeness, and the proof sketch is rewritten around the pending check. New test: `rule_l_unconfirmed_later_release_forces_capture`.
+  2. **Rule F(c).** A frozen-publication conflict now goes straight to rule C and never evaluates rule L. `frozen_violation_detected` now has a second `cftc.cot` event 67.5 h before `C` and still expects `Capture`.
+  3. **Row errors.** `select_release_events` returns `ReleaseSelection` (no `Result`), whose `row_errors` field carries the count. A non-zero count makes the whole capture use rule C and is added to `UsDiagnostics.release_row_errors` (§4.3.3). `ScheduleInstant::Unmappable` covers unknown SPEC-0031 variants. `release_select_instants` asserts on `row_errors`.
+  4. **BLS key.** A live probe showed that BLS checks only the JSON-body key and ignores a query key. Of the two options offered, the simpler correct one was chosen: BLS ships **keyless only (v1)**, `/AAVG` fetches are `Unsupported`, and P9 is reinstated as a non-gating request (X-25-a) for a later registered tier (§4.6, §4.7, Q13, §8).
+  5. **Clean room.** The provenance grep keeps only `fincept|personalbb`. No old-code path or file name appears in this Spec. The clean-room line points to `docs/research/2026-12-07-personalbb-port-audit.md` §6.
+  6. **`mts_transform_single_visible` (§7).** The criterion asked `transform_data` to return both August observations, which no single `request.as_of_date` allows under `MacroObservation::is_visible_as_of` (`known_at <= as_of` and `as_of < realtime_end`). It now checks the two observations on `observations_from_deltas(fold_us_capture(&[], …))`, and then that `transform_data` returns only A at `R_oct − 1 s` and only B at `R_oct` and `R_oct + 30 d`, in line with §4.4.4.
+  - **Renumbering.** SPEC-0028 Amendment A3 is taken by the merged carve-outs (PR #24). So P5 is now the joint **Amendment A4** with SPEC-0033 PF-3 and SPEC-0036 P7, written in A3's shape: a carve-out, the Protected list, shared hunks, fixture gates, rule-9 tolerance for `macro_intl`, `macro_us` and `prediction`, and the Architect named as the one who lands the rule-9 code hunk.
+  - **Non-blocking notes applied.** Connector constructors and pure parse entry points (§4.1); the `ProviderError` → `CoreError` mapping; a pinned `ecal_candidates` signature, with `Tentative` non-terminal; `local_release` delegates to `global::time`; the `"DEMO_KEY"` grep matches the quoted literal only; no cfg names in `mod.rs` comments; the 129-byte id case; a bench-output §7 line; bulk limited to `PET` and `NG`, with the manifest object shape and an `accessURL` check; the `is_late` 2 h rationale; the documented EIA error form; the SODA 2.1 label; the BLS `footnotes: [{}]` and code `X` rows; the Debt to the Penny `"null"` note; the P2 cfg list; the SNL routes in Q12; and the retry case named as the idempotence proof.
+  - **Not applied.** The Goal stays a table plus a list (cosmetic). `TotalsExcludeTipsFrn` still covers every `Total …` description until the owner or Architect confirms the non-marketable case.
