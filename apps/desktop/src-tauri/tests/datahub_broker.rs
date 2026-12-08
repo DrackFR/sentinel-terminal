@@ -4,7 +4,7 @@
 
 mod common;
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
 use arrow_schema::Schema;
@@ -770,6 +770,196 @@ fn a_delta_flushed_during_replay_reaches_the_new_sink_exactly_once() {
     );
 }
 
+#[test]
+fn a_book_resync_discarded_during_flush_is_announced_on_the_next_tick() {
+    fn reject_snapshot(
+        broker: &DataHubBroker,
+        topic: &DataHubTopic,
+        key: &InstrumentKey,
+        seq: u64,
+    ) {
+        let MarketTickPayload::BookSnapshot(mut oversized) = snapshot(key.clone(), T0, seq) else {
+            unreachable!();
+        };
+        oversized.bids = (1..=128)
+            .rev()
+            .map(|price| BookLevel {
+                price: f64::from(price),
+                size: 1.0,
+            })
+            .collect();
+        oversized.asks.clear();
+        assert!(matches!(
+            broker.accept(env(
+                topic.clone(),
+                seq,
+                T0,
+                MarketTickPayload::BookSnapshot(oversized),
+            )),
+            Err(CoreError::Provider(_))
+        ));
+    }
+
+    struct ResyncDuringSend {
+        broker: DataHubBroker,
+        armed: Arc<AtomicBool>,
+        peer: DataHubTopic,
+        peer_key: InstrumentKey,
+        frames: Arc<Collect>,
+    }
+
+    impl FrameSink for ResyncDuringSend {
+        fn send_frame(&self, frame: Vec<u8>) -> bool {
+            if self.armed.swap(false, Ordering::Relaxed) {
+                reject_snapshot(&self.broker, &self.peer, &self.peer_key, 3);
+            }
+            self.frames.send_frame(frame)
+        }
+    }
+
+    let clock = Arc::new(ManualClock::from_unix_ns(T0));
+    let broker = DataHubBroker::with_policy_fn(clock, |topic| TopicPolicy {
+        ring_capacity: 8,
+        ..TopicPolicy::for_topic(topic)
+    });
+    let armed = Arc::new(AtomicBool::new(false));
+    let figis = [figi(4), figi(5)];
+    let sinks = [Collect::new(), Collect::new()];
+    let handles = std::array::from_fn::<_, 2, _>(|i| {
+        broker
+            .subscribe_topic(
+                &DataHubTopic::MarketBook(figis[i].clone()).to_string(),
+                Arc::new(ResyncDuringSend {
+                    broker: broker.clone(),
+                    armed: armed.clone(),
+                    peer: DataHubTopic::MarketBook(figis[1 - i].clone()),
+                    peer_key: InstrumentKey::Figi(figis[1 - i].clone()),
+                    frames: sinks[i].clone(),
+                }),
+            )
+            .unwrap()
+    });
+    for f in &figis {
+        broker
+            .accept(env(
+                DataHubTopic::MarketBook(f.clone()),
+                1,
+                T0,
+                snapshot(InstrumentKey::Figi(f.clone()), T0, 1),
+            ))
+            .unwrap();
+    }
+    broker.flush_tick();
+    for sink in &sinks {
+        let live = sink.take();
+        assert_eq!(live.last().unwrap().0.code, FreshnessCodeDto::A);
+        assert!(!live.last().unwrap().0.resync_required);
+    }
+
+    for f in figis {
+        let topic = DataHubTopic::MarketBook(f.clone());
+        reject_snapshot(&broker, &topic, &InstrumentKey::Figi(f), 2);
+        assert_eq!(broker.topic_badge(&topic), Some(FreshnessBadge::Stale));
+    }
+    // Both topics have drained before either sink runs. The first sink invalidates
+    // the other topic's in-flight notice regardless of HashMap iteration order.
+    armed.store(true, Ordering::Relaxed);
+    broker.flush_tick();
+    let first: Vec<_> = sinks.iter().flat_map(|sink| sink.take()).collect();
+    broker.flush_tick();
+    let next: Vec<_> = sinks.iter().flat_map(|sink| sink.take()).collect();
+    for handle in handles {
+        broker.unsubscribe_topic(handle).unwrap();
+    }
+    assert_eq!(kinds(&first), vec![FrameKindDto::Freshness]);
+    assert_eq!(kinds(&next), vec![FrameKindDto::Freshness]);
+    assert_ne!(first[0].0.topic, next[0].0.topic);
+    assert_eq!(next[0].0.code, FreshnessCodeDto::S);
+    assert!(next[0].0.resync_required);
+    assert_eq!(next[0].0.dropped, 2);
+}
+
+#[test]
+fn a_new_book_sink_waits_for_a_snapshot_when_replay_keeps_changing() {
+    struct AdvanceReplay {
+        broker: DataHubBroker,
+        topic: DataHubTopic,
+        key: InstrumentKey,
+        seq: Arc<AtomicU64>,
+        frames: Arc<Collect>,
+    }
+
+    impl FrameSink for AdvanceReplay {
+        fn send_frame(&self, frame: Vec<u8>) -> bool {
+            let seq = self.seq.fetch_add(1, Ordering::Relaxed);
+            if seq < 16 {
+                self.broker
+                    .accept(env(
+                        self.topic.clone(),
+                        seq,
+                        T0,
+                        snapshot(self.key.clone(), T0, seq),
+                    ))
+                    .unwrap();
+                self.broker.flush_tick();
+            }
+            self.frames.send_frame(frame)
+        }
+    }
+
+    let (_, broker) = rig();
+    let f = figi(4);
+    let topic = DataHubTopic::MarketBook(f.clone());
+    let key = InstrumentKey::Figi(f);
+    let existing = Collect::new();
+    broker
+        .subscribe_topic(&topic.to_string(), existing.clone())
+        .unwrap();
+    broker
+        .accept(env(topic.clone(), 1, T0, snapshot(key.clone(), T0, 1)))
+        .unwrap();
+    broker.flush_tick();
+
+    let late = Collect::new();
+    let seq = Arc::new(AtomicU64::new(2));
+    let handle = broker
+        .subscribe_topic(
+            &topic.to_string(),
+            Arc::new(AdvanceReplay {
+                broker: broker.clone(),
+                topic: topic.clone(),
+                key: key.clone(),
+                seq: seq.clone(),
+                frames: late.clone(),
+            }),
+        )
+        .unwrap();
+    seq.store(16, Ordering::Relaxed);
+    let initial = late.take();
+    let notice = &initial.last().unwrap().0;
+    assert_eq!(notice.kind, FrameKindDto::Freshness);
+    assert_eq!(notice.code, FreshnessCodeDto::S);
+    assert!(notice.resync_required);
+    assert_eq!(broker.topic_badge(&topic), Some(FreshnessBadge::Live));
+
+    existing.take();
+    broker
+        .accept(env(topic.clone(), 16, T0, delta(key.clone(), T0, 16, 0.5)))
+        .unwrap();
+    broker.flush_tick();
+    assert_eq!(kinds(&existing.take()), vec![FrameKindDto::BookDelta]);
+    assert!(late.take().is_empty());
+    broker
+        .accept(env(topic, 17, T0, snapshot(key, T0, 17)))
+        .unwrap();
+    broker.flush_tick();
+    broker.unsubscribe_topic(handle).unwrap();
+    let recovered = late.take();
+    assert_eq!(kinds(&recovered), vec![FrameKindDto::BookSnapshot]);
+    assert_eq!(recovered[0].0.code, FreshnessCodeDto::A);
+    assert!(!recovered[0].0.resync_required);
+}
+
 #[tokio::test]
 async fn resync_survives_the_last_book_subscriber_leaving() {
     let (_, broker) = rig();
@@ -1298,7 +1488,7 @@ fn a_sink_panic_does_not_disable_later_flushes() {
     impl FrameSink for PanickingSink {
         fn send_frame(&self, _: Vec<u8>) -> bool {
             assert!(
-                !self.0.swap(true, Ordering::Relaxed),
+                !self.0.swap(false, Ordering::Relaxed),
                 "sink panicked during flush"
             );
             true
@@ -1307,21 +1497,55 @@ fn a_sink_panic_does_not_disable_later_flushes() {
 
     let (_, broker) = rig();
     let f = figi(7);
-    let topic = DataHubTopic::MarketQuote(f.clone());
+    let book = DataHubTopic::MarketBook(f.clone());
+    let key = InstrumentKey::Figi(f.clone());
+    let panicking = Arc::new(PanickingSink(AtomicBool::new(false)));
     let bad = broker
-        .subscribe_topic(
-            &topic.to_string(),
-            Arc::new(PanickingSink(AtomicBool::new(false))),
-        )
+        .subscribe_topic(&book.to_string(), panicking.clone())
         .unwrap();
+    let book_sink = Collect::new();
     broker
-        .accept(env(topic.clone(), 1, T0, quote(&f, T0, 1.0)))
+        .subscribe_topic(&book.to_string(), book_sink.clone())
         .unwrap();
+    book_sink.take();
+    broker
+        .accept(env(book.clone(), 1, T0, snapshot(key.clone(), T0, 1)))
+        .unwrap();
+    broker.flush_tick();
+    assert_eq!(kinds(&book_sink.take()), vec![FrameKindDto::BookSnapshot]);
+    broker
+        .accept(env(book.clone(), 2, T0, delta(key.clone(), T0, 2, 0.5)))
+        .unwrap();
+    panicking.0.store(true, Ordering::Relaxed);
     assert!(
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| broker.flush_tick())).is_err()
     );
     broker.unsubscribe_topic(bad).unwrap();
+    assert!(
+        book_sink.take().is_empty(),
+        "the delta missed the healthy sink"
+    );
 
+    broker.flush_tick();
+    let notice = book_sink.take();
+    assert_eq!(kinds(&notice), vec![FrameKindDto::Freshness]);
+    assert_eq!(notice[0].0.code, FreshnessCodeDto::S);
+    assert!(notice[0].0.resync_required);
+    assert_eq!(broker.topic_badge(&book), Some(FreshnessBadge::Stale));
+    assert!(matches!(
+        broker.accept(env(book.clone(), 3, T0, delta(key.clone(), T0, 3, 0.5))),
+        Err(CoreError::Provider(_))
+    ));
+    broker
+        .accept(env(book, 4, T0, snapshot(key, T0, 4)))
+        .unwrap();
+    broker.flush_tick();
+    let recovered = book_sink.take();
+    assert_eq!(kinds(&recovered), vec![FrameKindDto::BookSnapshot]);
+    assert_eq!(recovered[0].0.code, FreshnessCodeDto::A);
+    assert!(!recovered[0].0.resync_required);
+
+    let topic = DataHubTopic::MarketQuote(f.clone());
     let good = Collect::new();
     broker
         .subscribe_topic(&topic.to_string(), good.clone())
