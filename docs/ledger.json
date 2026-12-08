@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "maintainer": "Tech Lead orchestrator (Architect role). Hand-maintained development ledger; see SPEC-0019 §4.2 for the schema.",
-  "updated_at": "2026-12-08T03:30:00Z",
+  "updated_at": "2026-12-08T18:35:00Z",
   "waves": [
     {
       "id": 0,
@@ -259,22 +259,35 @@
     {
       "id": "SPEC-0006",
       "wave": 3,
-      "status": "in_progress",
+      "status": "merged",
       "pr": 11,
-      "branch": "feat/spec-0006-datahub-and-arrow-ipc",
+      "merge_commit": "e203724",
+      "merged_at": "2026-12-08T03:39:51Z",
       "implementer_models": [
         "claude/opus-5.5"
-      ]
+      ],
+      "note": "DataHub broker + Arrow IPC (Tauri host); bench arrow IPC roundtrip p95 3.4 ms (ceiling 8.33 ms), flush p95 87.5 us (ceiling 500 us). Follow-ups: issue #27 (9 items); items 1-5 in PR #28 (fix/spec-0006-datahub-followups), correction round 1/2 after REQUEST_CHANGES (a new book subscriber forced a shared resync); round 1 head 30fc375 under clean-context re-review; not merged"
     },
     {
       "id": "SPEC-0007",
       "wave": 3,
-      "status": "in_progress",
+      "status": "merged",
       "pr": 18,
-      "branch": "feat/spec-0007-realtime-streaming-providers",
+      "merge_commit": "dcd7fc6",
+      "merged_at": "2026-12-08T05:05:35Z",
       "implementer_models": [
         "claude/opus-5.5"
-      ]
+      ],
+      "rounds": [
+        {
+          "round": 3,
+          "commit": "dc583b4",
+          "verdict": "APPROVE",
+          "blocking": 0,
+          "note": "Tech Lead extension after the 2 correction rounds: 2 skeptics confirmed 1 residual blocker (recorder lost rows the hub ring rejected while still claiming coverage), fixed at dc583b4, verified APPROVE; rounds 0-2 not itemized here"
+        }
+      ],
+      "note": "realtime streaming providers + recorder; stream perf gate p95 binance 1.2-1.3 us, polymarket 0.9-1.5 us, hyperliquid 2.2 us (ceiling 20 us); follow-ups: issue #29"
     },
     {
       "id": "SPEC-0008",
@@ -420,12 +433,20 @@
       "id": "SPEC-0020",
       "wave": 3,
       "status": "in_progress",
-      "note": "M1 in Wave 3; M2 (window chrome, Perspective engine) after SPEC-0006",
       "pr": 19,
-      "branch": "feat/spec-0020-terminal-ui-2",
       "implementer_models": [
         "claude/opus-5.5"
-      ]
+      ],
+      "rounds": [
+        {
+          "round": 3,
+          "commit": "27df664",
+          "verdict": "APPROVE",
+          "blocking": 0,
+          "note": "M1 Tech Lead extension after 2 rounds: 3 residual blockers confirmed and fixed (f230746 Enter opens keyword/title matches again; f4d97c1 8px keyboard steps never shrink or jump an off-canvas panel; 27df664 reopened tabs and loaded screens re-resolve their FIGIs), verified APPROVE; rounds 0-2 not itemized here"
+        }
+      ],
+      "note": "Partially delivered (ledger has no milestone field): M1 merged via PR #19 (85379d7, 2026-12-08); TL visual check vs prototypes 01/03 passed for the chrome, panel bodies are placeholders by design in M1; follow-ups: issue #30. M2 (live widgets on the DataHub) still planned, NOT done: unblocked by SPEC-0006 but waits for PR #28"
     },
     {
       "id": "SPEC-0021",
@@ -505,30 +526,30 @@
     {
       "id": "SPEC-0033",
       "wave": 5,
-      "status": "drafting",
-      "branch": "docs/specs-0033-0036-clean-room",
-      "note": "global macro intl (SDMX: Eurostat, OECD, BIS, World Bank, DBnomics); clean-room draft, final review round"
+      "status": "planned",
+      "note": "global macro intl (SDMX: Eurostat, OECD, BIS, World Bank, DBnomics); clean-room; approved via PR #26 (93be9d6); implementation waits for the SPEC-0028 A4 joint amendment (macro_intl / macro_us / prediction)",
+      "pr": 26
     },
     {
       "id": "SPEC-0034",
       "wave": 5,
-      "status": "drafting",
-      "branch": "docs/specs-0033-0036-clean-room",
-      "note": "US federal statistics providers (BLS, BEA, EIA, Treasury fiscal, CFTC); clean-room draft, final review round"
+      "status": "planned",
+      "note": "US federal statistics providers (BLS, BEA, EIA, Treasury fiscal, CFTC); clean-room; approved via PR #26 (93be9d6)",
+      "pr": 26
     },
     {
       "id": "SPEC-0035",
       "wave": 6,
-      "status": "drafting",
-      "branch": "docs/specs-0033-0036-clean-room",
-      "note": "fundamental scores, breadth and strategy templates; clean-room draft, final review round"
+      "status": "planned",
+      "note": "fundamental scores, breadth and strategy templates; clean-room; approved via PR #26 (93be9d6)",
+      "pr": 26
     },
     {
       "id": "SPEC-0036",
       "wave": 6,
-      "status": "drafting",
-      "branch": "docs/specs-0033-0036-clean-room",
-      "note": "options positioning (GEX) and prediction-markets board; clean-room draft, final review round"
+      "status": "planned",
+      "note": "options positioning (GEX) and prediction-markets board; clean-room; approved via PR #26 (93be9d6)",
+      "pr": 26
     }
   ],
   "benchmarks": [
@@ -751,6 +772,63 @@
       "measured_at": "2026-12-07",
       "scope": "branch",
       "proxy": false
+    },
+    {
+      "spec": "SPEC-0006",
+      "name": "ohlcv_100k_roundtrip",
+      "stat": "p95",
+      "value": 3.4,
+      "unit": "ms",
+      "budget": 8.33,
+      "measured_at": "2026-12-08",
+      "scope": "branch",
+      "proxy": false
+    },
+    {
+      "spec": "SPEC-0006",
+      "name": "flush_cycle_12_topics_500tps",
+      "stat": "p95",
+      "value": 87.5,
+      "unit": "us",
+      "budget": 500.0,
+      "measured_at": "2026-12-08",
+      "scope": "branch",
+      "proxy": false
+    },
+    {
+      "spec": "SPEC-0007",
+      "name": "frame_parse_binance",
+      "stat": "p95",
+      "value": 1.3,
+      "unit": "us",
+      "budget": 20.0,
+      "measured_at": "2026-12-08",
+      "scope": "branch",
+      "proxy": false,
+      "note": "range 1.2-1.3 us across runs; upper bound recorded"
+    },
+    {
+      "spec": "SPEC-0007",
+      "name": "frame_parse_polymarket",
+      "stat": "p95",
+      "value": 1.5,
+      "unit": "us",
+      "budget": 20.0,
+      "measured_at": "2026-12-08",
+      "scope": "branch",
+      "proxy": false,
+      "note": "range 0.9-1.5 us across runs; upper bound recorded"
+    },
+    {
+      "spec": "SPEC-0007",
+      "name": "frame_parse_hyperliquid",
+      "stat": "p95",
+      "value": 2.2,
+      "unit": "us",
+      "budget": 20.0,
+      "measured_at": "2026-12-08",
+      "scope": "branch",
+      "proxy": false
     }
   ],
   "gates": [
@@ -845,6 +923,23 @@
         "ci": "pass"
       },
       "note": "PR #21 TL gate at 988d022 + adversarial verify (F1 offset >23h look-ahead confirmed 2-0) + 2 correction rounds; final 2-lens APPROVE at 140f507; merged d27790e"
+    },
+    {
+      "at": "2026-12-08",
+      "ref": "main@e203724+PR#18+PR#19",
+      "checks": {
+        "check_deps": "pass",
+        "clippy": "pass",
+        "cargo_test": "pass",
+        "cargo_deny": "pass",
+        "npm_typecheck": "pass",
+        "vitest": "pass",
+        "vite_build": "pass",
+        "ci_rust": "pass",
+        "ci_rust_desktop": "pass"
+      },
+      "tests_passed": 506,
+      "note": "Joint merge gate for PRs #18 (SPEC-0007) and #19 (SPEC-0020 M1), run by the Tech Lead on main e203724 with both merged: check_deps CHECK_DEPS_OK 9 members; cargo clippy --workspace --all-targets --locked -D warnings exit 0; cargo test --workspace --locked exit 0, 506 passed 0 failed 1 ignored; cargo deny advisories/bans/licenses/sources ok; desktop npm typecheck exit 0, npm test 32 files 422 tests passed, npm build ok; GitHub CI rust + rust-desktop pass on both PRs. Pending measurement: Front C cargo bench -p sentinel-providers --bench providers_bench on e3139e3 NOT measured (2h idle-window monitor saw 1 idle sample of 60, Wave 3 builds kept the CPU busy); re-run in a reserved quiet window"
     }
   ],
   "decisions": [
@@ -967,6 +1062,11 @@
       "date": "2026-12-07",
       "by": "architect",
       "text": "UI 2.0 prototypes 23-26 (RMS note, journal, hub reports/controls, PORT holdings) merged via PR #23 (cbb3f07); PORT tab row accepted as the family standard pending a SPEC-0024 amendment."
+    },
+    {
+      "date": "2026-12-08",
+      "by": "architect",
+      "text": "Tech Lead extensions after 2 correction rounds use skeptic votes (2 per blocker); only confirmed blockers are fixed and only those fixes are verified; other findings go to issues unless they are data loss or look-ahead. Applied to SPEC-0007 and SPEC-0020."
     }
   ],
   "open_risks": [
@@ -1006,6 +1106,12 @@
       "severity": "low",
       "owner": "architect",
       "text": "SEC EDGAR: Submissions known_at keeps a midnight-UTC(filingDate) floor while the CompanyFacts join uses the raw acceptance instant, so the two can disagree for after-hours acceptances (no look-ahead; A1 wording says they agree). Decide in a SPEC-0010 amendment: drop the floor or document the divergence."
+    },
+    {
+      "id": "R8",
+      "severity": "low",
+      "owner": "architect",
+      "text": "main fails cargo fmt --all -- --check: drift in 14 files in sentinel-core and sentinel-providers, mostly tests and benches; CI has no rustfmt step. Mitigation: a chore PR that formats them and adds a fmt step to CI, after the open branches merge."
     }
   ]
 }
