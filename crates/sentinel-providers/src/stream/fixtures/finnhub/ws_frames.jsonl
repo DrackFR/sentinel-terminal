@@ -1,0 +1,5 @@
+{"type":"ping"}
+{"type":"trade","data":[{"s":"AAPL","p":231.47,"v":100,"t":1796601600123,"c":["1","12"]},{"s":"IBM","p":250.05,"v":15,"t":1796601600200,"c":null}]}
+{"type":"trade","data":[{"s":"AAPL","p":231.5,"v":0.5,"t":1796601600300}]}
+{"type":"trade","data":[{"s":"MSFT","p":480.1,"v":3,"t":1796601600400}]}
+{"type":"error","msg":"Subscribing to too many symbols"}

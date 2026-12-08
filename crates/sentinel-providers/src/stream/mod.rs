@@ -15,6 +15,7 @@
 
 pub mod book;
 pub mod error;
+pub mod finnhub;
 pub mod kalshi;
 pub mod perps;
 pub mod polymarket;
@@ -237,6 +238,11 @@ mod tests {
         for ((_, src), dir) in STREAM_BUNDLED.iter().zip(dirs) {
             let on_disk = load_manifest(&root.join(dir).join("provider.toml")).unwrap();
             assert_eq!(on_disk, parse_manifest(src).unwrap());
+            // Every declared contract test exists in the crate.
+            for path in &on_disk.contract_tests {
+                let file = Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
+                assert!(file.is_file(), "missing contract test {}", file.display());
+            }
         }
     }
 
