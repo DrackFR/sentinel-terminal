@@ -143,8 +143,8 @@ impl CoalescingRing {
     #[must_use]
     pub fn new(policy: &TopicPolicy, is_book: bool) -> Self {
         Self {
-            capacity: policy.ring_capacity.max(1),
-            max_bytes: ring_budget_bytes(policy).max(ENTRY_BYTE_BUDGET),
+            capacity: policy.ring_capacity,
+            max_bytes: ring_budget_bytes(policy),
             drop_oldest: policy.drop_oldest,
             is_book,
             snapshot: None,
@@ -205,6 +205,17 @@ impl CoalescingRing {
         self.len() + extra_entries <= self.capacity && self.bytes + extra_bytes <= self.max_bytes
     }
 
+    /// Account for a coalescing slot after replacing its old value, if present.
+    fn bytes_with_slot(&self, old_bytes: Option<usize>, new_bytes: usize) -> Option<usize> {
+        if old_bytes.is_none() && self.len() >= self.capacity {
+            return None;
+        }
+        let retained = self.bytes - old_bytes.unwrap_or(0);
+        retained
+            .checked_add(new_bytes)
+            .filter(|&b| b <= self.max_bytes)
+    }
+
     /// Drops every pending book entry; returns how many were discarded.
     fn clear_book(&mut self) -> usize {
         let mut n = self.deltas.len();
@@ -234,43 +245,55 @@ impl CoalescingRing {
     pub fn push(&mut self, payload: MarketTickPayload) -> PushOutcome {
         match payload {
             MarketTickPayload::Quote(q) => {
-                let b = quote_bytes(&q);
-                if let Some(old) = self.quote.replace(q) {
-                    self.bytes = self.bytes.saturating_sub(quote_bytes(&old));
-                }
-                self.bytes += b;
+                let Some(bytes) =
+                    self.bytes_with_slot(self.quote.as_ref().map(quote_bytes), quote_bytes(&q))
+                else {
+                    return PushOutcome::rejected_one(1);
+                };
+                self.quote = Some(q);
+                self.bytes = bytes;
                 PushOutcome::default()
             }
             MarketTickPayload::PerpStats(p) => {
-                let b = stats_bytes(&p);
-                if let Some(old) = self.perp_stats.replace(p) {
-                    self.bytes = self.bytes.saturating_sub(stats_bytes(&old));
-                }
-                self.bytes += b;
+                let Some(bytes) =
+                    self.bytes_with_slot(self.perp_stats.as_ref().map(stats_bytes), stats_bytes(&p))
+                else {
+                    return PushOutcome::rejected_one(1);
+                };
+                self.perp_stats = Some(p);
+                self.bytes = bytes;
                 PushOutcome::default()
             }
-            MarketTickPayload::Status(s) => {
-                let breaks_book = matches!(
-                    s.state,
-                    StreamState::Stale | StreamState::Resyncing | StreamState::Closed
-                );
-                let b = status_bytes(&s);
-                if let Some(old) = self.status.replace(s) {
-                    self.bytes = self.bytes.saturating_sub(status_bytes(&old));
-                }
-                self.bytes += b;
-                if self.is_book && breaks_book {
-                    self.resync(false)
-                } else {
-                    PushOutcome::default()
-                }
-            }
+            MarketTickPayload::Status(s) => self.push_status(s),
             MarketTickPayload::Trade(t) => self.push_trade(t),
             MarketTickPayload::BookDelta(d) => self.push_delta(d),
             MarketTickPayload::BookSnapshot(s) => self.push_snapshot(s),
             // `MarketTickPayload` is `#[non_exhaustive]`: an unknown kind is dropped and counted.
             _ => PushOutcome::rejected_one(1),
         }
+    }
+
+    fn push_status(&mut self, status: StreamStatusUpdate) -> PushOutcome {
+        let old_bytes = self.status.as_ref().map(status_bytes);
+        let new_bytes = status_bytes(&status);
+        let mut bytes = self.bytes_with_slot(old_bytes, new_bytes);
+        let mut outcome = PushOutcome::default();
+        let breaks_book = matches!(
+            status.state,
+            StreamState::Stale | StreamState::Resyncing | StreamState::Closed
+        );
+        if self.is_book && (breaks_book || bytes.is_none()) {
+            outcome = self.require_snapshot();
+            bytes = self.bytes_with_slot(old_bytes, new_bytes);
+        }
+        if let Some(bytes) = bytes {
+            self.status = Some(status);
+            self.bytes = bytes;
+        } else {
+            outcome.dropped = outcome.dropped.saturating_add(1);
+            outcome.rejected = true;
+        }
+        outcome
     }
 
     fn push_trade(&mut self, t: TradeTick) -> PushOutcome {
@@ -364,7 +387,7 @@ impl CoalescingRing {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
-    use sentinel_core::{BookSide, DataHubTopic, Figi, TradeSide};
+    use sentinel_core::{BookSide, DataHubTopic, Figi, TradeSide, VenueInstrumentKey};
 
     fn figi() -> Figi {
         Figi::parse("BBG000B9XRY4").unwrap()
@@ -418,6 +441,30 @@ mod tests {
             instrument: InstrumentKey::Figi(figi()),
             state,
             silent_for_ms: 0,
+        })
+    }
+
+    fn quote() -> MarketTickPayload {
+        MarketTickPayload::Quote(QuoteSnapshot {
+            figi: figi(),
+            timestamp_ns: 1,
+            bid: 9.0,
+            ask: 11.0,
+            last: 10.0,
+            bid_size: 1.0,
+            ask_size: 1.0,
+            volume: 2.0,
+        })
+    }
+
+    fn stats() -> MarketTickPayload {
+        MarketTickPayload::PerpStats(PerpStatsUpdate {
+            instrument: "venue-a:BTC-PERP".parse::<VenueInstrumentKey>().unwrap(),
+            timestamp_ns: 1,
+            mark_price: Some(10.0),
+            index_price: None,
+            open_interest_base: None,
+            funding: None,
         })
     }
 
@@ -557,6 +604,78 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![1.0, 2.0]
         );
+    }
+
+    #[test]
+    fn coalescing_slots_respect_capacity_and_can_replace_at_capacity() {
+        let policy = TopicPolicy {
+            ring_capacity: 4,
+            ..TopicPolicy::default()
+        };
+        for slot in [quote(), stats(), status(StreamState::Live)] {
+            let mut ring = CoalescingRing::new(&policy, false);
+            for _ in 0..policy.ring_capacity {
+                assert_eq!(ring.push(trade(1.0)), PushOutcome::default());
+            }
+            let full_bytes = ring.bytes();
+            assert_eq!(ring.push(slot.clone()), PushOutcome::rejected_one(1));
+            assert_eq!(ring.len(), policy.ring_capacity);
+            assert_eq!(ring.bytes(), full_bytes);
+
+            ring.drain();
+            assert_eq!(ring.push(slot.clone()), PushOutcome::default());
+            for _ in 1..policy.ring_capacity {
+                assert_eq!(ring.push(trade(1.0)), PushOutcome::default());
+            }
+            let full_bytes = ring.bytes();
+            assert_eq!(ring.push(slot), PushOutcome::default());
+            assert_eq!(ring.len(), policy.ring_capacity);
+            assert_eq!(ring.bytes(), full_bytes);
+        }
+    }
+
+    #[test]
+    fn coalescing_slots_respect_byte_budget_with_entries_to_spare() {
+        let policy = TopicPolicy {
+            ring_capacity: 2,
+            ..TopicPolicy::default()
+        };
+        let mut ring = CoalescingRing::new(&policy, false);
+        let MarketTickPayload::Trade(mut large_trade) = trade(1.0) else {
+            unreachable!();
+        };
+        large_trade.trade_id = Some("x".repeat(ring.max_bytes() - trade_bytes(&large_trade)));
+        assert_eq!(
+            ring.push(MarketTickPayload::Trade(large_trade)),
+            PushOutcome::default()
+        );
+
+        for slot in [quote(), stats(), status(StreamState::Live)] {
+            assert_eq!(ring.push(slot), PushOutcome::rejected_one(1));
+            assert_eq!(ring.len(), 1);
+            assert_eq!(ring.bytes(), ring.max_bytes());
+        }
+    }
+
+    #[test]
+    fn book_status_overflow_keeps_status_and_requires_another_snapshot() {
+        let policy = TopicPolicy {
+            ring_capacity: 2,
+            ..book_policy()
+        };
+        let mut ring = CoalescingRing::new(&policy, true);
+        assert_eq!(ring.push(snapshot(1)), PushOutcome::default());
+        assert_eq!(ring.push(delta(2)), PushOutcome::default());
+        let outcome = ring.push(status(StreamState::Live));
+        assert!(outcome.resync);
+        assert!(!outcome.rejected);
+        assert_eq!(outcome.dropped, 2);
+        assert!(ring.awaiting_snapshot());
+        assert_eq!(ring.len(), 1);
+        let drained = ring.drain();
+        assert_eq!(drained.status.unwrap().state, StreamState::Live);
+        assert!(drained.book_snapshot.is_none());
+        assert!(drained.book_deltas.is_empty());
     }
 
     #[test]
