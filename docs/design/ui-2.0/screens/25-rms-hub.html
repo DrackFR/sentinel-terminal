@@ -1,0 +1,689 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1920">
+<title>Sentinel UI 2.0 · 25 RMS hub (Reports, Controls)</title>
+<!-- Sentinel UI 2.0 static prototype. SPEC-0023 §4.12 / §4.14. Illustrative deterministic demo data (seed 20261207).
+     Opens on Reports. The #controls fragment opens Controls (tiny inline script below, no external code). -->
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../base.css">
+<style>
+
+body { width: 1920px; height: 1080px; }
+.app.fn { grid-template-rows: var(--titlebar-h) var(--panel-header-h) var(--toolbar-h) minmax(0, 1fr) var(--statusbar-h); }
+.app.fn > .ph { border-top: 0; padding: 0 4px 0 6px; }
+.fn-body { position: relative; overflow: hidden; background: var(--bg); padding: 4px; display: grid; gap: 4px; min-height: 0; }
+.mod { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+.mod-h { flex: none; display: flex; align-items: center; gap: 8px; height: 24px; padding: 0 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.mod-h .t { font-size: var(--fs-label); font-weight: 500; text-transform: uppercase; letter-spacing: var(--track-eyebrow); color: var(--text-muted); }
+.mod-h .t span { color: var(--text-faint); font-weight: 400; text-transform: none; letter-spacing: 0; margin-left: 6px; }
+.mod-h .r { margin-left: auto; display: flex; align-items: center; gap: 4px; font-size: var(--fs-label); color: var(--text-faint); }
+.mod-h .i-chev { width: 10px; height: 10px; color: var(--text-faint); }
+.mod-b { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; }
+.mod-b.pad { padding: 8px 10px; }
+.tbl td.tk { font-weight: 500; color: var(--text-strong); }
+.tbl td.up { color: var(--up); }
+.tbl td.down { color: var(--down); }
+.tbl td.strong { color: var(--text-strong); }
+.tbl td.ac { color: var(--accent); }
+.tbl tr.sel td.up { color: var(--up); } .tbl tr.sel td.down { color: var(--down); }
+.tbl tr.grp td { background: var(--surface-2); }
+.ai-mark { display: inline-flex; align-items: center; gap: 4px; color: var(--accent); font-size: var(--fs-label); font-weight: 500; }
+.ai-mark .i { width: 10px; height: 10px; }
+
+/* ---- tab switch (Reports default, #controls) ---- */
+a.ftab { text-decoration: none; }
+.view-controls, .only-controls { display: none !important; }
+.app.is-controls .view-reports, .app.is-controls .only-reports { display: none !important; }
+.app.is-controls .view-controls { display: grid !important; }
+.app.is-controls .only-controls { display: inline-flex !important; }
+.app.is-controls .ftab.t-reports { color: var(--text-faint); }
+.app.is-controls .ftab.t-reports::after { display: none; }
+.app.is-controls .ftab.t-controls { color: var(--text-strong); }
+.app.is-controls .ftab.t-controls::after { content: ""; position: absolute; left: 6px; right: 6px; bottom: -1px; height: 1px; background: var(--accent); }
+
+/* ---- header band ---- */
+.fn-body { grid-template-rows: 76px minmax(0, 1fr); }
+.band { grid-column: 1 / -1; display: grid; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); min-width: 0; overflow: hidden; }
+.band > div { padding: 8px 14px 0; border-right: 1px solid var(--line-soft); min-width: 0; overflow: hidden; }
+.band > div:last-child { border-right: 0; }
+.band .ttl { padding-top: 10px; }
+.band .ttl .eyebrow { display: flex; align-items: center; gap: 6px; }
+.band .ttl h1 { margin: 3px 0 0; font-family: var(--font-display); font-weight: 300; font-size: var(--fs-h3); letter-spacing: -0.02em; color: var(--text-strong); white-space: nowrap; }
+.band .ttl .sub { font-size: var(--fs-label); color: var(--text-faint); margin-top: 2px; white-space: nowrap; }
+.band .stat .eyebrow { font-size: 10px; white-space: nowrap; }
+.band .stat .v { font-size: 26px; margin-top: 4px; }
+.band .stat .v.sm { font-size: var(--fs-h3); padding-top: 5px; padding-bottom: 3px; letter-spacing: -0.01em; }
+.band .stat .d { font-size: var(--fs-label); color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+.band .acts { display: flex; flex-direction: column; justify-content: center; gap: 4px; padding: 0 10px; }
+.band .acts .btn { justify-content: flex-start; }
+.v .ok-i { display: inline-block; width: 18px; height: 18px; margin-right: 6px; color: var(--up); vertical-align: -1px; }
+
+/* ---- shared marks ---- */
+.st { display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-label); color: var(--text-muted); }
+.st .dot { width: 5px; height: 5px; }
+.st.ok { color: var(--text); }
+.st.cu { color: var(--accent); }
+.st.sk { color: var(--warn); }
+.tbl td.warn, .kvx dd.warn { color: var(--warn); }
+.tbl td.ghost { color: var(--text-ghost); }
+.st.fl { color: var(--down); }
+.st.off { color: var(--text-ghost); }
+.hash { color: var(--text-muted); letter-spacing: 0.02em; }
+.hash b { font-weight: 500; color: var(--text); }
+.fmt { display: inline-flex; gap: 3px; }
+.code { color: var(--text); font-weight: 500; letter-spacing: 0.02em; }
+.code em { font-style: normal; font-weight: 400; color: var(--text-faint); margin-left: 6px; }
+.sec-t { display: flex; align-items: center; gap: 8px; height: 22px; padding: 0 10px; border-bottom: 1px solid var(--line-soft);
+  font-size: 10px; font-weight: 500; text-transform: uppercase; letter-spacing: var(--track-eyebrow); color: var(--text-faint); white-space: nowrap; background: var(--surface-2); }
+.sec-t .r { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 400; }
+.foot { flex: none; display: flex; align-items: center; gap: 16px; height: 24px; padding: 0 8px; border-top: 1px solid var(--line); font-size: var(--fs-label); color: var(--text-faint); white-space: nowrap; overflow: hidden; }
+.foot b { color: var(--text); font-weight: 500; }
+.kvx { display: grid; grid-template-columns: auto 1fr; margin: 0; font-size: var(--fs-data); }
+.kvx dt, .kvx dd { margin: 0; height: 20px; line-height: 20px; border-bottom: 1px solid var(--line-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kvx dt { color: var(--text-muted); padding-right: 10px; }
+.kvx dd { text-align: right; color: var(--text); }
+.kvx dd .faint { margin-left: 4px; }
+.lock { display: inline-flex; align-items: center; gap: 4px; color: var(--text-faint); }
+.lock .i { width: 10px; height: 10px; }
+
+/* ================= REPORTS ================= */
+.view-reports { grid-template-columns: minmax(0, 1fr) 730px; }
+.view-reports .band { grid-template-columns: 290px repeat(6, minmax(0, 1fr)) 150px; }
+.rp-left { display: grid; grid-template-rows: 248px minmax(0, 1fr); gap: 4px; min-height: 0; min-width: 0; }
+.rp-bot { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 4px; min-height: 0; min-width: 0; }
+.sched td .sw-c { display: flex; align-items: center; }
+.sched .switch { transform: scale(0.85); }
+.ed { display: flex; flex-direction: column; min-height: 0; }
+.ed .fld { display: grid; grid-template-columns: 92px 1fr; align-items: center; gap: 8px; min-height: 26px; padding: 0 10px; border-bottom: 1px solid var(--line-soft); }
+.ed .fld .lbl { font-size: var(--fs-label); color: var(--text-faint); }
+.ed .fld .input, .ed .fld .select { width: 100%; height: 20px; font-size: var(--fs-data); }
+.ed .fld .input.code-in { color: var(--text-strong); font-weight: 500; letter-spacing: 0.04em; }
+.ed .fld .hint { font-size: var(--fs-label); color: var(--text-faint); }
+.ed .rad { display: flex; flex-direction: column; gap: 3px; padding: 4px 0; }
+.ed .rad .check { font-size: var(--fs-data); color: var(--text); }
+.ed .rad .check span.faint { font-size: var(--fs-label); }
+.nxt { display: grid; grid-template-columns: 1fr auto; padding: 2px 10px 4px; font-size: var(--fs-data); }
+.nxt div { height: 19px; line-height: 19px; border-bottom: 1px solid var(--line-soft); }
+.nxt div:nth-child(odd) { color: var(--text); }
+.nxt div:nth-child(even) { color: var(--text-faint); text-align: right; font-size: var(--fs-label); }
+.strip { display: flex; gap: 2px; padding: 6px 10px 2px; }
+.strip i { flex: 1; height: 14px; border-radius: 1px; background: var(--up-fill-strong); }
+.strip i.cu { background: var(--accent-line); }
+.strip i.fl { background: var(--down-fill-strong); }
+.strip i.sk { background: var(--glass-strong); }
+.strip-l { display: flex; justify-content: space-between; padding: 0 10px; font-size: 10px; color: var(--text-faint); }
+.ed .btns { display: flex; gap: 4px; padding: 8px 10px; border-top: 1px solid var(--line); margin-top: auto; }
+.pathline { padding: 5px 10px 6px; font-size: var(--fs-label); color: var(--text-muted); line-height: 1.45; border-bottom: 1px solid var(--line-soft); }
+.pathline .faint { display: block; font-size: 10px; text-transform: uppercase; letter-spacing: var(--track-eyebrow); }
+
+/* digest preview (rendered Markdown) */
+.prev-meta { flex: none; display: flex; align-items: center; gap: 14px; height: 26px; padding: 0 10px; border-bottom: 1px solid var(--line-soft); font-size: var(--fs-label); color: var(--text-faint); white-space: nowrap; overflow: hidden; background: var(--surface-2); }
+.prev-meta b { color: var(--text); font-weight: 500; }
+.paper { position: absolute; inset: 8px 14px 0 8px; background: var(--bg); border: 1px solid var(--line-soft); border-bottom: 0; border-radius: var(--radius-md) var(--radius-md) 0 0; padding: 14px 18px 0; overflow: hidden; }
+.paper h1 { margin: 0; font-family: var(--font-display); font-weight: 300; font-size: var(--fs-h2); letter-spacing: var(--track-display); line-height: 1.1; color: var(--text-strong); }
+.paper .dsub { margin-top: 4px; font-size: var(--fs-label); color: var(--text-faint); }
+.paper .statement.sm { margin: 10px 0 2px; font-size: var(--fs-data); line-height: 1.45; }
+.paper h2 { display: flex; align-items: baseline; gap: 8px; margin: 12px 0 2px; font-family: var(--font-ui); font-size: var(--fs-title); font-weight: 500; color: var(--text-strong); }
+.paper h2 em { font-style: normal; font-size: var(--fs-label); font-weight: 400; color: var(--text-faint); }
+.paper h2 .n { color: var(--text-faint); font-weight: 400; width: 14px; }
+.paper .tbl th { background: var(--bg); }
+.paper .tbl td, .paper .tbl th { padding: 0 5px; }
+.paper .tbl.xs th, .paper .tbl.xs td { height: 18px; }
+.paper .tbl td:first-child, .paper .tbl th:first-child { padding-left: 0; }
+.paper .tbl td:last-child, .paper .tbl th:last-child { padding-right: 0; }
+.rq { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0 0; }
+.rq .tag b { color: var(--text-strong); font-weight: 500; margin-left: 2px; }
+.paper .chg { color: var(--text-muted); }
+.paper .chg b { font-weight: 500; color: var(--text); }
+.paper .arr { color: var(--text-faint); margin: 0 4px; }
+.stage { display: inline-flex; align-items: center; justify-content: center; min-width: 58px; height: 15px; padding: 0 5px; border-radius: var(--radius);
+  font-size: 10px; font-weight: 600; letter-spacing: .06em; }
+.stage.idea { background: var(--glass); color: var(--text-muted); }
+.stage.wip { background: color-mix(in srgb, var(--series-6) 18%, transparent); color: var(--series-6); }
+.stage.act { background: color-mix(in srgb, var(--series-4) 16%, transparent); color: var(--series-4); }
+.stage.inv { background: color-mix(in srgb, var(--series-3) 16%, transparent); color: var(--series-3); }
+.stage.cls { background: var(--glass); color: var(--text-faint); }
+.paper .pfoot { position: absolute; left: 18px; right: 18px; bottom: 0; height: 24px; display: flex; align-items: center; gap: 12px; border-top: 1px solid var(--line-soft); background: var(--bg); font-size: 10px; color: var(--text-faint); white-space: nowrap; }
+
+/* ================= CONTROLS ================= */
+.view-controls { grid-template-columns: 520px 664px minmax(0, 1fr); }
+.view-controls .band { grid-template-columns: 250px repeat(7, minmax(0, 1fr)) 140px; }
+.cc-col { display: grid; gap: 4px; min-height: 0; min-width: 0; }
+.col-a { grid-template-rows: minmax(0, 1fr); }
+.col-b { grid-template-rows: 310px 190px minmax(0, 1fr); }
+.col-c { grid-template-rows: 468px minmax(0, 1fr); }
+.honest { padding: 7px 10px 8px; border-bottom: 1px solid var(--line-soft); }
+.honest .statement.sm { font-size: var(--fs-label); line-height: 1.45; }
+.mx th.rc, .mx td.rc { text-align: center; }
+.mx td.op { color: var(--text); font-weight: 500; }
+.mx td.op em { font-style: normal; font-weight: 400; color: var(--text-faint); margin-left: 6px; }
+.mx td.rc .i-check { width: 11px; height: 11px; color: var(--accent); }
+.mx td.rc .no { color: var(--text-ghost); }
+.mx td.rc .pt { font-size: 10px; font-weight: 500; color: var(--warn); }
+.mx th.me { color: var(--text-strong); }
+.mx th.me::before { content: ""; display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); box-shadow: var(--glow); margin-right: 5px; vertical-align: 1px; }
+.mx td.rc.me { background: var(--accent-dim); }
+.mx tr.grp td.rc.me { background: var(--accent-dim); }
+.mx tr.total td { height: 22px; }
+.role { display: inline-flex; align-items: center; height: 15px; padding: 0 6px; border-radius: var(--radius); font-size: 10px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; background: var(--glass); color: var(--text-muted); }
+.role.owner { background: var(--accent-dim); color: var(--accent); }
+.verify { display: grid; grid-template-columns: 226px minmax(0, 1fr); border-bottom: 1px solid var(--line-soft); }
+.verify .big { padding: 10px 12px; border-right: 1px solid var(--line-soft); }
+.verify .big .v { font-family: var(--font-display); font-weight: 300; font-size: var(--fs-h2); letter-spacing: var(--track-display); color: var(--text-strong); display: flex; align-items: center; gap: 8px; line-height: 1.1; margin-top: 4px; }
+.verify .big .v .i { width: 20px; height: 20px; color: var(--up); }
+.verify .big .d { font-size: var(--fs-label); color: var(--text-faint); margin-top: 4px; line-height: 1.5; }
+.verify .kvx { padding: 0 10px; }
+.drill { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; padding: 7px 10px; border-bottom: 1px solid var(--line-soft); font-size: var(--fs-label); color: var(--text-muted); line-height: 1.45; }
+.drill b { color: var(--text-strong); font-weight: 500; }
+.chain td.h { color: var(--text-muted); letter-spacing: 0.02em; }
+.chain td.h.cur { color: var(--text); }
+.chain td.act { color: var(--text); font-weight: 500; }
+.chain td.sys { color: var(--text-faint); }
+.ret-top { display: grid; grid-template-columns: 290px minmax(0, 1fr); border-bottom: 1px solid var(--line-soft); }
+.ret-top > div { min-width: 0; }
+.ret-top > div:first-child { border-right: 1px solid var(--line-soft); }
+.num-in { display: inline-flex; align-items: center; justify-content: flex-end; height: 16px; min-width: 38px; padding: 0 5px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-3); color: var(--text-strong); font-size: var(--fs-label); }
+.dry { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 10px; border-bottom: 1px solid var(--line-soft); font-size: var(--fs-label); color: var(--text-muted); white-space: nowrap; }
+.dry b { color: var(--text-strong); font-weight: 500; }
+.holds { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-bottom: 1px solid var(--line-soft); }
+.holds > div { padding: 6px 10px; border-right: 1px solid var(--line-soft); min-width: 0; }
+.holds > div:last-child { border-right: 0; }
+.holds .hn { display: flex; align-items: center; gap: 6px; font-size: var(--fs-data); font-weight: 500; color: var(--text); white-space: nowrap; }
+.holds .hn .i { width: 10px; height: 10px; color: var(--warn); }
+.holds .hd { font-size: var(--fs-label); color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
+.held { display: inline-flex; align-items: center; gap: 4px; color: var(--warn); font-size: var(--fs-label); }
+.held .i { width: 9px; height: 9px; }
+.purge { color: var(--text-muted); font-size: var(--fs-label); }
+.bun { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-height: 0; }
+.bun > div { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.bun > div:first-child { border-right: 1px solid var(--line-soft); }
+.bun .kvx { padding: 0 10px; }
+.bun .kvx dt, .bun .kvx dd { height: 19px; line-height: 19px; font-size: var(--fs-label); }
+.bun .kvx dd { font-size: var(--fs-data); }
+.vok { display: inline-flex; align-items: center; gap: 4px; color: var(--up); }
+.vok .i { width: 10px; height: 10px; }
+.bun .btns { display: flex; gap: 4px; padding: 6px 10px; margin-top: auto; border-top: 1px solid var(--line-soft); align-items: center; }
+.bun .btns .faint { font-size: var(--fs-label); margin-left: auto; }
+.rdefs { flex: 1 1 auto; display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: 1fr; min-height: 0; }
+.rdefs > div { padding: 6px 10px; border-bottom: 1px solid var(--line-soft); border-right: 1px solid var(--line-soft); font-size: var(--fs-label); color: var(--text-muted); line-height: 1.45; min-width: 0; }
+.rdefs > div:nth-child(2n) { border-right: 0; }
+.rdefs .role { margin-right: 6px; }
+.rdefs .n { float: right; margin-left: 8px; color: var(--text-faint); }
+.verify .big .d b { color: var(--text-muted); font-weight: 500; }
+</style>
+</head>
+<body>
+<div class="app fn" id="app">
+<header class="titlebar">
+  <div class="tb-mark"><span>SENTINEL</span></div>
+  <nav class="tabs"><div class="tab"><span class="tab-title">Launchpad: Credit PM</span><span class="tab-x"><i class="i i-close"></i></span></div><div class="tab active"><span class="dot live"></span><span class="chip accent">RMS</span><span class="tab-title">Research</span><span class="tab-x"><i class="i i-close"></i></span></div><div class="tab"><span class="chip">PORT</span><span class="tab-title">Portfolio</span><span class="tab-x"><i class="i i-close"></i></span></div><div class="tab"><span class="tab-title">Macro</span><span class="tab-x"><i class="i i-close"></i></span></div><button class="tab-add" title="New tab (Ctrl+T)"><i class="i i-plus"></i></button></nav>
+  <div class="tb-drag"></div>
+  <div class="cmdline"><i class="i i-search"></i><span class="ph">Search functions, securities, commands</span><span class="kbd">Ctrl K</span></div>
+  <div class="tb-status"><span><b>NY 10:45:01</b></span><span>UTC 15:45:01</span><span class="row" style="gap:5px"><span class="dot live"></span><b>Live</b></span><span class="notif"><i class="i i-bell"></i><em>3</em></span></div>
+  <div class="winctl"><button><i class="i i-min"></i></button><button><i class="i i-max"></i></button><button class="close"><i class="i i-close"></i></button></div>
+</header>
+<div class="ph"><i class="i i-drag ph-drag"></i><span class="chip accent">RMS</span><span class="ph-title">Research management <span class="only-reports">Hub · Reports · scheduled digests, pipeline and tearsheet packs</span><span class="only-controls">Hub · Controls · roles, audit, retention and bundles</span></span><span class="ph-sp"></span><span class="ph-sec">Buyside EQ <em>TEAM</em><i class="i i-chev"></i></span><span class="ph-link a" title="Link group"></span><span class="ph-sp" style="flex:0 0 6px"></span><span class="fresh a">A</span><button class="ph-opt"><i class="i i-menu"></i>Options</button><button class="ph-btn" title="Restore"><i class="i i-restore"></i></button><button class="ph-btn close"><i class="i i-close"></i></button></div>
+<nav class="ftabs app-row"><button class="tbtn icon"><i class="i i-back"></i></button><button class="tbtn icon disabled"><i class="i i-fwd"></i></button><span class="vsep" style="margin:6px 6px"></span><a class="ftab" href="#ideas">Ideas</a><a class="ftab" href="#notebook">Notebook</a><a class="ftab" href="#search">Search</a><a class="ftab" href="#tearsheet">Tearsheet</a><a class="ftab" href="#journal">Journal</a><a class="ftab active t-reports" href="#reports">Reports</a><a class="ftab t-controls" href="#controls">Controls</a><div class="right"><button class="tbtn"><i class="i i-ai" style="color:var(--accent)"></i>Ask research</button><button class="tbtn"><i class="i i-plus"></i>Create note</button><span class="vsep"></span><button class="tbtn"><span class="dot live"></span>Profile: Me · Owner<i class="i i-chev"></i></button><button class="tbtn">Buyside EQ team<i class="i i-chev"></i></button></div></nav>
+
+<!-- ============================================================ REPORTS ============================================================ -->
+<main class="fn-body view-reports">
+
+<section class="band">
+  <div class="ttl"><div class="eyebrow"><span class="dot live"></span>RMS · Reports</div><h1>Automated reporting</h1><div class="sub">In-app delivery · Markdown + PDF, A4</div></div>
+  <div class="stat"><span class="eyebrow">Schedules</span><span class="v">10<small>8 enabled</small></span><span class="d">4 kinds · max 1 concurrent</span></div>
+  <div class="stat"><span class="eyebrow">Next run</span><span class="v">12:00<small>ET</small></span><span class="d">Search digest · AI capex · in 1h 15m</span></div>
+  <div class="stat"><span class="eyebrow">Runs · 30 days</span><span class="v">214</span><span class="d">209 ok · 4 skipped · 1 failed</span></div>
+  <div class="stat"><span class="eyebrow">Success rate</span><span class="v">99.5<small>%</small></span><span class="d">209 of 210 executed</span></div>
+  <div class="stat"><span class="eyebrow">Determinism · digest</span><span class="v sm"><span class="vok"><i class="i i-check"></i></span> 2/2 equal</span><span class="d">fixed-clock rerun · SHA-256 bfaf5cc8</span></div>
+  <div class="stat"><span class="eyebrow">Report store</span><span class="v">212<small>MB</small></span><span class="d">486 files · last 90 runs / schedule</span></div>
+  <div class="acts"><button class="btn glass sm"><i class="i i-plus i-sm"></i>New schedule</button><button class="btn ghost sm"><i class="i i-folder i-sm"></i>Open folder</button></div>
+</section>
+
+<div class="rp-left">
+  <section class="mod">
+    <div class="mod-h"><span class="t">Scheduled reports<span>rms_report_schedules · cron + IANA time zone · runs only while Sentinel runs</span></span><span class="r"><span class="seg sm"><span class="on">All 10</span><span>Digest 3</span><span>Pipeline 3</span><span>Tearsheet 2</span><span>Search 2</span></span><button class="btn ghost sm"><i class="i i-refresh i-sm"></i>Run now</button></span></div>
+    <div class="mod-b">
+      <table class="tbl flush sched">
+        <colgroup><col style="width:40px"><col style="width:204px"><col style="width:96px"><col style="width:120px"><col style="width:150px"><col style="width:76px"><col style="width:80px"><col style="width:92px"><col style="width:92px"><col style="width:96px"><col></colgroup>
+        <thead><tr><th>On</th><th>Name</th><th>Kind</th><th>Scope</th><th>Cron · TZ</th><th>Format</th><th>Catch up</th><th>Next run</th><th>Last run</th><th>Status</th><th>Output SHA-256</th></tr></thead>
+        <tbody>
+          <tr class="sel"><td><span class="sw-c"><span class="switch on"></span></span></td><td class="tk">Daily digest · Buyside EQ</td><td class="dim">daily_digest</td><td>Team Buyside EQ</td><td><span class="code">0 7 * * 1-5<em>ET</em></span></td><td><span class="fmt"><span class="chip">MD</span><span class="chip">PDF</span></span></td><td>run_once</td><td>12-08 07:00</td><td>12-07 07:00</td><td><span class="st ok"><span class="dot up"></span>OK</span></td><td><span class="hash"><b>bfaf5cc8</b>…1505</span></td></tr>
+          <tr><td><span class="sw-c"><span class="switch on"></span></span></td><td class="tk">Evening digest · Buyside EQ</td><td class="dim">daily_digest</td><td>Team Buyside EQ</td><td><span class="code">30 17 * * 1-5<em>ET</em></span></td><td><span class="fmt"><span class="chip">MD</span></span></td><td class="dim">skip</td><td>12-07 17:30</td><td>12-04 17:30</td><td><span class="st ok"><span class="dot up"></span>OK</span></td><td><span class="hash"><b>3602b6c2</b>…76ef</span></td></tr>
+          <tr><td><span class="sw-c"><span class="switch on"></span></span></td><td class="tk">Daily digest · LatAm EQ</td><td class="dim">daily_digest</td><td>Team LatAm EQ</td><td><span class="code">0 7 * * 1-5<em>BRT</em></span></td><td><span class="fmt"><span class="chip">MD</span></span></td><td>run_once</td><td>12-08 07:00</td><td>12-07 08:52</td><td><span class="st cu"><span class="dot live"></span>Caught up</span></td><td><span class="hash"><b>d504736a</b>…ec84</span></td></tr>
+          <tr><td><span class="sw-c"><span class="switch on"></span></span></td><td class="tk">Weekly pipeline</td><td class="dim">pipeline</td><td>All stages</td><td><span class="code">0 18 * * 5<em>ET</em></span></td><td><span class="fmt"><span class="chip">PDF</span></span></td><td>run_once</td><td>12-11 18:00</td><td>12-04 18:00</td><td><span class="st ok"><span class="dot up"></span>OK</span></td><td><span class="hash"><b>252609a8</b>…9ce6</span></td></tr>
+          <tr><td><span class="sw-c"><span class="switch on"></span></span></td><td class="tk">Pipeline · Invested only</td><td class="dim">pipeline</td><td>Stage = Invested</td><td><span class="code">0 8 1 * *<em>ET</em></span></td><td><span class="fmt"><span class="chip">MD</span><span class="chip">PDF</span></span></td><td class="dim">skip</td><td>01-01 08:00</td><td>12-01 08:00</td><td><span class="st ok"><span class="dot up"></span>OK</span></td><td><span class="hash"><b>59ac7bd4</b>…d9a0</span></td></tr>
+          <tr><td><span class="sw-c"><span class="switch on"></span></span></td><td class="tk">Tearsheet pack · NVDA US</td><td class="dim">tearsheet</td><td>NVDA US</td><td><span class="code">0 6 * * 1<em>ET</em></span></td><td><span class="fmt"><span class="chip">PDF</span></span></td><td>run_once</td><td>12-14 06:00</td><td>12-07 06:52</td><td><span class="st cu"><span class="dot live"></span>Caught up</span></td><td><span class="hash"><b>6a847e78</b>…e406</span></td></tr>
+          <tr><td><span class="sw-c"><span class="switch on"></span></span></td><td class="tk">Tearsheet pack · Top 5</td><td class="dim">tearsheet</td><td>5 securities</td><td><span class="code">0 6 * * 1<em>ET</em></span></td><td><span class="fmt"><span class="chip">PDF</span></span></td><td class="dim">skip</td><td>12-14 06:00</td><td>11-30 06:00</td><td><span class="st sk"><span class="dot warn"></span>Skipped</span></td><td class="faint">missed window</td></tr>
+          <tr><td><span class="sw-c"><span class="switch on"></span></span></td><td class="tk">Search digest · AI capex</td><td class="dim">search_digest</td><td>Saved search</td><td><span class="code">0 */4 * * 1-5<em>ET</em></span></td><td><span class="fmt"><span class="chip">MD</span></span></td><td class="dim">skip</td><td>12-07 12:00</td><td>12-07 08:00</td><td><span class="st ok"><span class="dot up"></span>OK</span></td><td><span class="hash"><b>8d3a9d71</b>…d275</span></td></tr>
+          <tr><td><span class="sw-c"><span class="switch"></span></span></td><td class="tk">Search digest · Guidance cuts</td><td class="dim">search_digest</td><td>Saved search</td><td><span class="code">15 9 * * 1-5<em>ET</em></span></td><td><span class="fmt"><span class="chip">MD</span></span></td><td>run_once</td><td class="faint">paused</td><td>12-07 09:15</td><td><span class="st off"><span class="dot"></span>Paused</span></td><td><span class="hash"><b>93bc1eb7</b>…97fd</span></td></tr>
+          <tr><td><span class="sw-c"><span class="switch"></span></span></td><td class="tk">Quarterly pipeline review</td><td class="dim">pipeline</td><td>All teams</td><td><span class="code">0 9 1 1,4,7,10 *<em>ET</em></span></td><td><span class="fmt"><span class="chip">PDF</span></span></td><td class="dim">skip</td><td class="faint">paused</td><td>10-01 09:00</td><td><span class="st off"><span class="dot"></span>Paused</span></td><td><span class="hash"><b>f034906b</b>…0a4b</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <div class="rp-bot">
+    <section class="mod">
+      <div class="mod-h"><span class="t">Report history<span>rms_report_runs · newest first · times UTC</span></span><span class="r"><span class="tag on">All schedules<i class="i i-close"></i></span><span class="tag">Outcome: any</span><span class="tag">30 days</span></span></div>
+      <div class="mod-b">
+        <table class="tbl flush">
+          <colgroup><col style="width:116px"><col style="width:192px"><col style="width:70px"><col style="width:50px"><col style="width:90px"><col style="width:76px"><col style="width:64px"><col></colgroup>
+          <thead><tr><th class="sorted">Started</th><th>Report</th><th>Trigger</th><th class="num">Dur.</th><th>Outcome</th><th>Format</th><th class="num">Size</th><th>Output SHA-256</th></tr></thead>
+          <tbody>
+            <tr><td>12-07 15:12:40</td><td class="tk">Tearsheet pack · NVDA US</td><td class="ac">manual</td><td class="num">3.4 s</td><td><span class="st ok"><span class="dot up"></span>OK</span></td><td><span class="chip">PDF</span></td><td class="num">412 KB</td><td><span class="hash"><b>28cd6ee7</b>…0620</span></td></tr>
+            <tr><td>12-07 14:15:00</td><td class="tk">Search digest · Guidance cuts</td><td class="dim">schedule</td><td class="num">0.6 s</td><td><span class="st ok"><span class="dot up"></span>OK</span></td><td><span class="chip">MD</span></td><td class="num">6.2 KB</td><td><span class="hash"><b>93bc1eb7</b>…97fd</span></td></tr>
+            <tr><td>12-07 13:00:01</td><td class="tk">Search digest · AI capex</td><td class="dim">schedule</td><td class="num">0.8 s</td><td><span class="st ok"><span class="dot up"></span>OK</span></td><td><span class="chip">MD</span></td><td class="num">9.4 KB</td><td><span class="hash"><b>8d3a9d71</b>…d275</span></td></tr>
+            <tr class="sel"><td>12-07 12:00:04</td><td class="tk">Daily digest · Buyside EQ</td><td class="dim">schedule</td><td class="num">2.1 s</td><td><span class="st ok"><span class="dot up"></span>OK</span></td><td><span class="fmt"><span class="chip">MD</span><span class="chip">PDF</span></span></td><td class="num">14.2 KB</td><td><span class="hash"><b>bfaf5cc8</b>…1505</span></td></tr>
+            <tr><td>12-07 11:52:36</td><td class="tk">Tearsheet pack · NVDA US</td><td class="ac">catch-up</td><td class="num">3.2 s</td><td><span class="st cu"><span class="dot live"></span>Caught up</span></td><td><span class="chip">PDF</span></td><td class="num">409 KB</td><td><span class="hash"><b>6a847e78</b>…e406</span></td></tr>
+            <tr><td>12-07 11:52:34</td><td class="tk">Daily digest · LatAm EQ</td><td class="ac">catch-up</td><td class="num">1.7 s</td><td><span class="st cu"><span class="dot live"></span>Caught up</span></td><td><span class="chip">MD</span></td><td class="num">11.8 KB</td><td><span class="hash"><b>d504736a</b>…ec84</span></td></tr>
+            <tr><td>12-07 11:52:31</td><td class="tk">Tearsheet pack · Top 5</td><td class="dim">schedule</td><td class="num">–</td><td><span class="st sk"><span class="dot warn"></span>Skipped</span></td><td class="faint">–</td><td class="num faint">–</td><td class="faint">skip · 1 window missed</td></tr>
+            <tr><td>12-07 11:52:31</td><td class="tk">Search digest · AI capex</td><td class="dim">schedule</td><td class="num">–</td><td><span class="st sk"><span class="dot warn"></span>Skipped</span></td><td class="faint">–</td><td class="num faint">–</td><td class="faint">skip · 2 windows missed</td></tr>
+            <tr><td>12-04 23:00:00</td><td class="tk">Weekly pipeline</td><td class="dim">schedule</td><td class="num">4.8 s</td><td><span class="st ok"><span class="dot up"></span>OK</span></td><td><span class="chip">PDF</span></td><td class="num">688 KB</td><td><span class="hash"><b>252609a8</b>…9ce6</span></td></tr>
+            <tr><td>12-04 22:30:02</td><td class="tk">Evening digest · Buyside EQ</td><td class="dim">schedule</td><td class="num">1.9 s</td><td><span class="st ok"><span class="dot up"></span>OK</span></td><td><span class="chip">MD</span></td><td class="num">12.6 KB</td><td><span class="hash"><b>3602b6c2</b>…76ef</span></td></tr>
+            <tr><td>12-04 21:00:01</td><td class="tk">Search digest · AI capex</td><td class="dim">schedule</td><td class="num">0.7 s</td><td><span class="st ok"><span class="dot up"></span>OK</span></td><td><span class="chip">MD</span></td><td class="num">8.8 KB</td><td><span class="hash"><b>c3aab7dd</b>…8fe6</span></td></tr>
+            <tr><td>12-04 17:00:02</td><td class="tk">Search digest · AI capex</td><td class="dim">schedule</td><td class="num">0.7 s</td><td><span class="st ok"><span class="dot up"></span>OK</span></td><td><span class="chip">MD</span></td><td class="num">8.1 KB</td><td><span class="hash"><b>714fae23</b>…a83c</span></td></tr>
+            <tr><td>12-04 14:15:01</td><td class="tk">Search digest · Guidance cuts</td><td class="dim">schedule</td><td class="num">0.5 s</td><td><span class="st ok"><span class="dot up"></span>OK</span></td><td><span class="chip">MD</span></td><td class="num">4.9 KB</td><td><span class="hash"><b>8231ac47</b>…7b8a</span></td></tr>
+            <tr><td>12-04 13:00:01</td><td class="tk">Search digest · AI capex</td><td class="dim">schedule</td><td class="num">0.8 s</td><td><span class="st ok"><span class="dot up"></span>OK</span></td><td><span class="chip">MD</span></td><td class="num">7.6 KB</td><td><span class="hash"><b>01b304b1</b>…cbc1</span></td></tr>
+            <tr><td>12-04 12:00:03</td><td class="tk">Daily digest · Buyside EQ</td><td class="dim">schedule</td><td class="num">2.0 s</td><td><span class="st ok"><span class="dot up"></span>OK</span></td><td><span class="fmt"><span class="chip">MD</span><span class="chip">PDF</span></span></td><td class="num">13.9 KB</td><td><span class="hash"><b>6db24f1f</b>…e037</span></td></tr>
+            <tr><td>12-04 10:00:02</td><td class="tk">Daily digest · LatAm EQ</td><td class="dim">schedule</td><td class="num">1.6 s</td><td><span class="st ok"><span class="dot up"></span>OK</span></td><td><span class="chip">MD</span></td><td class="num">10.7 KB</td><td><span class="hash"><b>aa2aa9c8</b>…ca99</span></td></tr>
+            <tr><td>12-04 09:00:01</td><td class="tk">Search digest · AI capex</td><td class="dim">schedule</td><td class="num">0.6 s</td><td><span class="st ok"><span class="dot up"></span>OK</span></td><td><span class="chip">MD</span></td><td class="num">5.2 KB</td><td><span class="hash"><b>7d88364c</b>…1a31</span></td></tr>
+            <tr><td>12-03 22:41:17</td><td class="tk">Evening digest · Buyside EQ</td><td class="ac">manual</td><td class="num">2.0 s</td><td><span class="st ok"><span class="dot up"></span>OK</span></td><td><span class="chip">MD</span></td><td class="num">12.2 KB</td><td><span class="hash"><b>bd968398</b>…fa7a</span></td></tr>
+            <tr><td>12-03 22:30:00</td><td class="tk">Evening digest · Buyside EQ</td><td class="dim">schedule</td><td class="num">0.3 s</td><td><span class="st fl"><span class="dot down"></span>Failed</span></td><td class="faint">–</td><td class="num faint">–</td><td class="faint">PortUnavailable · quotes</td></tr>
+            <tr><td>12-03 21:00:01</td><td class="tk">Search digest · AI capex</td><td class="dim">schedule</td><td class="num">0.7 s</td><td><span class="st ok"><span class="dot up"></span>OK</span></td><td><span class="chip">MD</span></td><td class="num">7.9 KB</td><td><span class="hash"><b>9b0d2488</b>…3687</span></td></tr>
+            <tr><td>12-03 17:00:01</td><td class="tk">Search digest · AI capex</td><td class="dim">schedule</td><td class="num">0.6 s</td><td><span class="st ok"><span class="dot up"></span>OK</span></td><td><span class="chip">MD</span></td><td class="num">6.4 KB</td><td><span class="hash"><b>fbdb02ea</b>…59c1</span></td></tr>
+            <tr><td>12-03 14:15:01</td><td class="tk">Search digest · Guidance cuts</td><td class="dim">schedule</td><td class="num">0.5 s</td><td><span class="st ok"><span class="dot up"></span>OK</span></td><td><span class="chip">MD</span></td><td class="num">5.5 KB</td><td><span class="hash"><b>922f776b</b>…9156</span></td></tr>
+            <tr><td>12-03 13:00:02</td><td class="tk">Search digest · AI capex</td><td class="dim">schedule</td><td class="num">0.7 s</td><td><span class="st ok"><span class="dot up"></span>OK</span></td><td><span class="chip">MD</span></td><td class="num">7.0 KB</td><td><span class="hash"><b>1d6b9132</b>…1766</span></td></tr>
+            <tr><td>12-03 12:00:03</td><td class="tk">Daily digest · Buyside EQ</td><td class="dim">schedule</td><td class="num">2.2 s</td><td><span class="st ok"><span class="dot up"></span>OK</span></td><td><span class="fmt"><span class="chip">MD</span><span class="chip">PDF</span></span></td><td class="num">14.6 KB</td><td><span class="hash"><b>741b31b1</b>…9476</span></td></tr>
+            <tr><td>12-03 10:00:02</td><td class="tk">Daily digest · LatAm EQ</td><td class="dim">schedule</td><td class="num">1.5 s</td><td><span class="st ok"><span class="dot up"></span>OK</span></td><td><span class="chip">MD</span></td><td class="num">10.2 KB</td><td><span class="hash"><b>200b322d</b>…84bd</span></td></tr>
+            <tr><td>12-01 13:00:02</td><td class="tk">Pipeline · Invested only</td><td class="dim">schedule</td><td class="num">3.9 s</td><td><span class="st ok"><span class="dot up"></span>OK</span></td><td><span class="fmt"><span class="chip">MD</span><span class="chip">PDF</span></span></td><td class="num">402 KB</td><td><span class="hash"><b>59ac7bd4</b>…d9a0</span></td></tr>
+            <tr><td>12-01 12:00:03</td><td class="tk">Daily digest · Buyside EQ</td><td class="dim">schedule</td><td class="num">2.0 s</td><td><span class="st ok"><span class="dot up"></span>OK</span></td><td><span class="fmt"><span class="chip">MD</span><span class="chip">PDF</span></span></td><td class="num">14.0 KB</td><td><span class="hash"><b>0249edaa</b>…7d15</span></td></tr>
+            <tr><td>12-01 10:00:02</td><td class="tk">Daily digest · LatAm EQ</td><td class="dim">schedule</td><td class="num">1.6 s</td><td><span class="st ok"><span class="dot up"></span>OK</span></td><td><span class="chip">MD</span></td><td class="num">10.4 KB</td><td><span class="hash"><b>97a678ae</b>…b969</span></td></tr>
+          </tbody>
+        </table>
+        <div class="fake-scroll" style="top:22px;height:120px"></div>
+      </div>
+      <div class="foot"><span><b>214</b> runs in 30 days</span><span><b>28</b> shown</span><span>Retention keeps the last <b>90</b> runs per schedule</span><span class="grow"></span><span>Times UTC · schedule columns in the schedule's zone</span></div>
+    </section>
+
+    <section class="mod ed">
+      <div class="mod-h"><span class="t">Schedule<span>Daily digest · Buyside EQ</span></span><span class="r"><span class="switch on"></span>Enabled</span></div>
+      <div class="fld"><span class="lbl">Name</span><span class="input">Daily digest · Buyside EQ</span></div>
+      <div class="fld"><span class="lbl">Kind</span><span class="select">daily_digest<i class="i i-chev"></i></span></div>
+      <div class="fld"><span class="lbl">Scope</span><span class="select">Team · Buyside EQ<i class="i i-chev"></i></span></div>
+      <div class="fld"><span class="lbl">Cron</span><span class="input code-in is-focus">0 7 * * 1-5</span></div>
+      <div class="fld" style="min-height:22px"><span class="lbl"></span><span class="hint">At 07:00, Monday through Friday</span></div>
+      <div class="fld"><span class="lbl">Time zone</span><span class="select">America/New_York<i class="i i-chev"></i></span></div>
+      <div class="fld"><span class="lbl">Format</span><span><span class="seg"><span>MD</span><span>PDF</span><span class="on">MD + PDF</span></span></span></div>
+      <div class="fld"><span class="lbl">Catch-up</span><span class="rad"><span class="check"><span class="radio on"></span>run_once <span class="faint">one run after a missed window</span></span><span class="check"><span class="radio"></span>skip <span class="faint">wait for the next window</span></span></span></div>
+      <div class="fld"><span class="lbl">Delivery</span><span class="hint" style="color:var(--text)">In-app notification · Open folder</span></div>
+      <div class="fld"><span class="lbl">Determinism</span><span class="row" style="gap:5px;font-size:11px;color:var(--text-muted)"><span class="vok"><i class="i i-check"></i></span>Fixed-clock rerun byte-identical</span></div>
+      <div class="fld"><span class="lbl">Owner</span><span class="hint" style="color:var(--text)">Me · created 06-11 · edited 11-20</span></div>
+      <div class="sec-t">Next 5 runs<span class="r">America/New_York</span></div>
+      <div class="nxt"><div>Tue 12-08 07:00</div><div>in 20h 15m</div><div>Wed 12-09 07:00</div><div>12:00 UTC</div><div>Thu 12-10 07:00</div><div>12:00 UTC</div><div>Fri 12-11 07:00</div><div>12:00 UTC</div><div>Mon 12-14 07:00</div><div>12:00 UTC</div></div>
+      <div class="sec-t">Last 30 runs<span class="r">29 ok · 1 caught up</span></div>
+      <div class="strip"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="cu"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      <div class="strip-l"><span>10-26</span><span>12-07</span></div>
+      <div class="pathline" style="margin-top:6px"><span class="faint">Last output</span>rms/reports/2026/12/daily-digest-buyside-eq-20261207T120004Z.md<br>…-20261207T120004Z.pdf · A4 · Inter, Inter Tight embedded</div>
+      <div class="btns"><button class="btn glass sm"><i class="i i-refresh i-sm"></i>Run now</button><button class="btn primary sm">Save</button><button class="btn ghost sm" style="margin-left:auto">Delete</button></div>
+    </section>
+  </div>
+</div>
+
+<section class="mod">
+  <div class="mod-h"><span class="t">Preview<span>Daily digest · Buyside EQ · run 12-07 12:00:04 UTC</span></span><span class="r"><span class="seg sm"><span class="on">Markdown</span><span>PDF</span></span><button class="btn ghost sm"><i class="i i-folder i-sm"></i>Open folder</button><button class="btn ghost sm"><i class="i i-export i-sm"></i>Export</button></span></div>
+  <div class="prev-meta"><span>File <b>daily-digest-buyside-eq-20261207T120004Z.md</b></span><span><b>14.2 KB</b></span><span>SHA-256 <b>bfaf5cc8a21b</b>…1505</span><span class="row" style="gap:4px"><span class="vok"><i class="i i-check"></i></span>byte-identical rerun</span></div>
+  <div class="mod-b">
+    <div class="paper">
+      <h1>Daily research digest</h1>
+      <div class="dsub">Buyside EQ · Monday, 7 December 2026 · window 12-04 12:00 → 12-07 12:00 UTC · prepared for Me (owner)</div>
+      <p class="statement sm"><b>7 notes, 9 idea changes, 14 extractions awaiting review.</b> Largest move since recommendation: MBX US +123.1% (Active, Buy). One idea closed: UBER US.</p>
+
+      <h2><span class="n">1</span>Notes new or updated <em>7 documents</em></h2>
+      <table class="tbl xs">
+        <colgroup><col><col style="width:80px"><col style="width:84px"><col style="width:58px"><col style="width:50px"><col style="width:64px"></colgroup>
+        <thead><tr><th>Title</th><th>Security</th><th>Author</th><th>Kind</th><th class="num">Rev</th><th>Change</th></tr></thead>
+        <tbody>
+          <tr><td class="strong">Defense sonar contract pipeline</td><td class="tk">KRKNF US</td><td class="dim">J. Tanaka</td><td class="dim">note</td><td class="num">1</td><td class="ac">new</td></tr>
+          <tr><td class="strong">Q3 call notes: Neutron first launch</td><td class="tk">RKLB US</td><td class="dim">D. Park</td><td class="dim">note</td><td class="num">3</td><td class="dim">updated</td></tr>
+          <tr><td class="strong">Recommendation update: Hold, PT 400</td><td class="tk">NVDA US</td><td class="dim">A. Moreau</td><td class="dim">note</td><td class="num">4</td><td class="dim">updated</td></tr>
+          <tr><td class="strong">Company model v7, DCF and SOTP</td><td class="tk">WBD US</td><td class="dim">M. Chen</td><td class="dim">model</td><td class="num">7</td><td class="dim">updated</td></tr>
+          <tr><td class="strong">HBM pricing, broker e-mails (3)</td><td class="tk">SKHY US</td><td class="dim">Me</td><td class="dim">email</td><td class="num">1</td><td class="ac">new</td></tr>
+          <tr><td class="strong">10-Q foundry segment margin</td><td class="tk">INTC US</td><td class="dim">J. Tanaka</td><td class="dim">pdf</td><td class="num">1</td><td class="ac">new</td></tr>
+          <tr><td class="strong">Post-mortem: exit at 83.90</td><td class="tk">UBER US</td><td class="dim">L. Okafor</td><td class="dim">note</td><td class="num">1</td><td class="ac">new</td></tr>
+        </tbody>
+      </table>
+
+      <h2><span class="n">2</span>Idea changes <em>stage, recommendation and target events</em></h2>
+      <table class="tbl xs">
+        <colgroup><col style="width:76px"><col style="width:96px"><col><col style="width:76px"><col style="width:76px"></colgroup>
+        <thead><tr><th>Security</th><th>Event</th><th>Change</th><th>By</th><th class="num">Effective</th></tr></thead>
+        <tbody>
+          <tr><td class="tk">ULTA US</td><td class="dim">rec_change</td><td class="chg"><b>Hold</b><span class="arr">→</span><b>Buy</b></td><td class="dim">A. Moreau</td><td class="num">12-07 08:12</td></tr>
+          <tr><td class="tk">ULTA US</td><td class="dim">target_change</td><td class="chg">Base <b>720</b><span class="arr">→</span><b>800</b> · bull 980 · bear 494</td><td class="dim">A. Moreau</td><td class="num">12-07 08:12</td></tr>
+          <tr><td class="tk">KRKNF US</td><td class="dim">stage_change</td><td class="chg"><span class="stage idea">IDEA</span><span class="arr">→</span><span class="stage wip">WIP</span></td><td class="dim">J. Tanaka</td><td class="num">12-04 15:40</td></tr>
+          <tr><td class="tk">MCD US</td><td class="dim">stage_change</td><td class="chg"><span class="stage idea">IDEA</span><span class="arr">→</span><span class="stage wip">WIP</span></td><td class="dim">R. Silva</td><td class="num">12-04 14:02</td></tr>
+          <tr><td class="tk">NVDA US</td><td class="dim">target_change</td><td class="chg">Base <b>350</b><span class="arr">→</span><b>400</b> · model v9</td><td class="dim">A. Moreau</td><td class="num">12-05 10:31</td></tr>
+          <tr><td class="tk">SKHY US</td><td class="dim">rec_change</td><td class="chg"><b>Buy</b><span class="arr">→</span><b>Add</b></td><td class="dim">J. Tanaka</td><td class="num">12-06 19:47</td></tr>
+          <tr><td class="tk">DBVT US</td><td class="dim">rec_change</td><td class="chg"><b>Buy</b><span class="arr">→</span><b>Hold</b></td><td class="dim">M. Chen</td><td class="num">12-04 16:20</td></tr>
+          <tr><td class="tk">INTC US</td><td class="dim">thesis_update</td><td class="chg">Filing linked as <b>contradicting</b></td><td class="dim">J. Tanaka</td><td class="num">12-07 09:05</td></tr>
+          <tr><td class="tk">UBER US</td><td class="dim">close</td><td class="chg"><span class="stage inv">INVESTED</span><span class="arr">→</span><span class="stage cls">CLOSED</span> · +34.2% since rec</td><td class="dim">L. Okafor</td><td class="num">12-04 20:55</td></tr>
+        </tbody>
+      </table>
+
+      <h2><span class="n">3</span>Review queue <em>auto_extracted, waiting for a human</em></h2>
+      <div class="rq"><span class="tag">Total<b>14</b></span><span class="tag">Older than 48 h<b>3</b></span><span class="tag">kpi_mention<b>6</b></span><span class="tag">price_target<b>3</b></span><span class="tag">rec_change<b>2</b></span><span class="tag">sentiment<b>2</b></span><span class="tag">entity<b>1</b></span></div>
+
+      <h2><span class="n">4</span>Top 10 ideas by |Px chg since rec| <em>close on or before 12-07 12:00 UTC</em></h2>
+      <table class="tbl xs">
+        <colgroup><col style="width:80px"><col style="width:78px"><col style="width:50px"><col style="width:76px"><col style="width:76px"><col style="width:70px"><col></colgroup>
+        <thead><tr><th>Security</th><th>Stage</th><th>Rec</th><th class="num">Rec px</th><th class="num">Last</th><th class="num">Chg</th><th></th></tr></thead>
+        <tbody>
+          <tr><td class="tk">MBX US</td><td><span class="stage act">ACTIVE</span></td><td>Buy</td><td class="num">26.98</td><td class="num">60.20</td><td class="num up">+123.1%</td><td><span class="bar2"><i class="p" style="width:50%"></i></span></td></tr>
+          <tr><td class="tk">ENGN US</td><td><span class="stage wip">WIP</span></td><td>Buy</td><td class="num">7.16</td><td class="num">2.04</td><td class="num down">−71.5%</td><td><span class="bar2"><i class="n" style="width:29%"></i></span></td></tr>
+          <tr><td class="tk">OCS US</td><td><span class="stage wip">WIP</span></td><td>Buy</td><td class="num">26.67</td><td class="num">11.20</td><td class="num down">−58.0%</td><td><span class="bar2"><i class="n" style="width:23.6%"></i></span></td></tr>
+          <tr><td class="tk">DBVT US</td><td><span class="stage act">ACTIVE</span></td><td>Hold</td><td class="num">21.72</td><td class="num">14.40</td><td class="num down">−33.7%</td><td><span class="bar2"><i class="n" style="width:13.7%"></i></span></td></tr>
+          <tr><td class="tk">SNDK US</td><td><span class="stage inv">INVESTED</span></td><td>Hold</td><td class="num">1,590.7</td><td class="num">1,096.0</td><td class="num down">−31.1%</td><td><span class="bar2"><i class="n" style="width:12.6%"></i></span></td></tr>
+          <tr><td class="tk">INTC US</td><td><span class="stage wip">WIP</span></td><td>Sell</td><td class="num">116.00</td><td class="num">86.30</td><td class="num down">−25.6%</td><td><span class="bar2"><i class="n" style="width:10.4%"></i></span></td></tr>
+          <tr><td class="tk">STZ US</td><td><span class="stage wip">WIP</span></td><td>Buy</td><td class="num">175.30</td><td class="num">132.00</td><td class="num down">−24.7%</td><td><span class="bar2"><i class="n" style="width:10%"></i></span></td></tr>
+          <tr><td class="tk">SKHY US</td><td><span class="stage wip">WIP</span></td><td>Add</td><td class="num">168.30</td><td class="num">130.40</td><td class="num down">−22.5%</td><td><span class="bar2"><i class="n" style="width:9.1%"></i></span></td></tr>
+          <tr><td class="tk">SHOP US</td><td><span class="stage inv">INVESTED</span></td><td>Add</td><td class="num">132.14</td><td class="num">158.30</td><td class="num up">+19.8%</td><td><span class="bar2"><i class="p" style="width:8%"></i></span></td></tr>
+          <tr><td class="tk">005930 KS</td><td><span class="stage inv">INVESTED</span></td><td>Buy</td><td class="num">267,200</td><td class="num">218,000</td><td class="num down">−18.4%</td><td><span class="bar2"><i class="n" style="width:7.5%"></i></span></td></tr>
+        </tbody>
+      </table>
+      <div class="pfoot"><span>sentinel.rms · daily_digest v1</span><span>generated 2026-12-07T12:00:04Z (injected clock)</span><span class="grow"></span><span>page 1 of 2</span></div>
+    </div>
+    <div class="fake-scroll" style="top:8px;height:420px;right:4px"></div>
+  </div>
+</section>
+</main>
+
+<!-- ============================================================ CONTROLS ============================================================ -->
+<main class="fn-body view-controls">
+
+<section class="band">
+  <div class="ttl"><div class="eyebrow"><span class="dot live"></span>RMS · Controls</div><h1>Centralized controls</h1><div class="sub">Every mutating op is audited</div></div>
+  <div class="stat"><span class="eyebrow">Active profile</span><span class="v">Me<small>owner</small></span><span class="d">local profile · no e-mail stored</span></div>
+  <div class="stat"><span class="eyebrow">Principals</span><span class="v">8</span><span class="d">2 PM · 4 analysts · 1 viewer</span></div>
+  <div class="stat"><span class="eyebrow">Audit chain</span><span class="v sm"><span class="vok"><i class="i i-check"></i></span> Intact</span><span class="d">48,213 rows · verified 15:44:58</span></div>
+  <div class="stat"><span class="eyebrow">Matrix test</span><span class="v">92<small>/ 92</small></span><span class="d">4 roles × 23 mutating ops</span></div>
+  <div class="stat"><span class="eyebrow">Deleted docs</span><span class="v">14</span><span class="d">9 purge-eligible · 3 held</span></div>
+  <div class="stat"><span class="eyebrow">Legal holds</span><span class="v">3<small>holds</small></span><span class="d">11 documents frozen</span></div>
+  <div class="stat"><span class="eyebrow">Last bundle</span><span class="v sm">12-04 23:05</span><span class="d">1,284 docs · 17 excluded</span></div>
+  <div class="acts"><button class="btn glass sm"><i class="i i-refresh i-sm"></i>Verify chain</button><button class="btn ghost sm"><i class="i i-export i-sm"></i>Export bundle</button></div>
+</section>
+
+<!-- Column A: roles -->
+<div class="cc-col col-a">
+  <section class="mod">
+    <div class="mod-h"><span class="t">Roles &amp; capabilities<span>checked in RmsService for every mutating op</span></span><span class="r">Viewing as <b style="color:var(--text);font-weight:500;margin-left:3px">Owner</b></span></div>
+    <div class="honest"><p class="statement sm"><b>Roles are guard-rails, not a security boundary.</b> On a single machine anyone with OS access can open rms.sqlite directly. The hash-chained audit log makes such edits evident, not impossible.</p></div>
+    <div style="flex:none">
+      <table class="tbl flush mx">
+        <colgroup><col><col style="width:74px"><col style="width:66px"><col style="width:78px"><col style="width:74px"></colgroup>
+        <thead><tr><th>Mutating operation</th><th class="rc me">Owner</th><th class="rc">PM</th><th class="rc">Analyst</th><th class="rc">Viewer</th></tr></thead>
+        <tbody>
+          <tr class="grp"><td>Documents &amp; notes<span class="n">5</span></td><td class="rc me"></td><td></td><td></td><td></td></tr>
+          <tr><td class="op">NoteCreate / NoteUpdate</td><td class="rc me"><i class="i i-check"></i></td><td class="rc"><i class="i i-check"></i></td><td class="rc"><i class="i i-check"></i></td><td class="rc"><span class="no">–</span></td></tr>
+          <tr><td class="op">DocDelete / DocRestore</td><td class="rc me"><i class="i i-check"></i></td><td class="rc"><i class="i i-check"></i></td><td class="rc"><span class="pt">own</span></td><td class="rc"><span class="no">–</span></td></tr>
+          <tr><td class="op">DocSetTerms<em>data terms, legal hold</em></td><td class="rc me"><i class="i i-check"></i></td><td class="rc"><span class="no">–</span></td><td class="rc"><span class="no">–</span></td><td class="rc"><span class="no">–</span></td></tr>
+          <tr><td class="op">AttachmentAdd</td><td class="rc me"><i class="i i-check"></i></td><td class="rc"><i class="i i-check"></i></td><td class="rc"><i class="i i-check"></i></td><td class="rc"><span class="no">–</span></td></tr>
+          <tr><td class="op">TemplateSave</td><td class="rc me"><i class="i i-check"></i></td><td class="rc"><i class="i i-check"></i></td><td class="rc"><i class="i i-check"></i></td><td class="rc"><span class="no">–</span></td></tr>
+          <tr class="grp"><td>Ingest &amp; extraction<span class="n">2</span></td><td class="rc me"></td><td></td><td></td><td></td></tr>
+          <tr><td class="op">IngestPaths</td><td class="rc me"><i class="i i-check"></i></td><td class="rc"><i class="i i-check"></i></td><td class="rc"><i class="i i-check"></i></td><td class="rc"><span class="no">–</span></td></tr>
+          <tr><td class="op">ExtractionReview / Apply</td><td class="rc me"><i class="i i-check"></i></td><td class="rc"><i class="i i-check"></i></td><td class="rc"><i class="i i-check"></i></td><td class="rc"><span class="no">–</span></td></tr>
+          <tr class="grp"><td>Search<span class="n">2</span></td><td class="rc me"></td><td></td><td></td><td></td></tr>
+          <tr><td class="op">SynonymSave</td><td class="rc me"><i class="i i-check"></i></td><td class="rc"><i class="i i-check"></i></td><td class="rc"><i class="i i-check"></i></td><td class="rc"><span class="no">–</span></td></tr>
+          <tr><td class="op">SavedSearchSave / Delete</td><td class="rc me"><i class="i i-check"></i></td><td class="rc"><i class="i i-check"></i></td><td class="rc"><i class="i i-check"></i></td><td class="rc"><span class="no">–</span></td></tr>
+          <tr class="grp"><td>Ideas &amp; tearsheet<span class="n">4</span></td><td class="rc me"></td><td></td><td></td><td></td></tr>
+          <tr><td class="op">IdeaCreate</td><td class="rc me"><i class="i i-check"></i></td><td class="rc"><i class="i i-check"></i></td><td class="rc"><i class="i i-check"></i></td><td class="rc"><span class="no">–</span></td></tr>
+          <tr><td class="op">IdeaEventAppend<em>up to Active</em></td><td class="rc me"><i class="i i-check"></i></td><td class="rc"><i class="i i-check"></i></td><td class="rc"><i class="i i-check"></i></td><td class="rc"><span class="no">–</span></td></tr>
+          <tr><td class="op">IdeaEventAppend<em>Invested, Closed</em></td><td class="rc me"><i class="i i-check"></i></td><td class="rc"><i class="i i-check"></i></td><td class="rc"><span class="no">–</span></td><td class="rc"><span class="no">–</span></td></tr>
+          <tr><td class="op">CustomValueSet</td><td class="rc me"><i class="i i-check"></i></td><td class="rc"><i class="i i-check"></i></td><td class="rc"><i class="i i-check"></i></td><td class="rc"><span class="no">–</span></td></tr>
+          <tr class="grp"><td>Reports<span class="n">3</span></td><td class="rc me"></td><td></td><td></td><td></td></tr>
+          <tr><td class="op">ReportScheduleSave / Delete</td><td class="rc me"><i class="i i-check"></i></td><td class="rc"><i class="i i-check"></i></td><td class="rc"><span class="no">–</span></td><td class="rc"><span class="no">–</span></td></tr>
+          <tr><td class="op">ReportRunNow</td><td class="rc me"><i class="i i-check"></i></td><td class="rc"><i class="i i-check"></i></td><td class="rc"><span class="no">–</span></td><td class="rc"><span class="no">–</span></td></tr>
+          <tr><td class="op">Export</td><td class="rc me"><i class="i i-check"></i></td><td class="rc"><i class="i i-check"></i></td><td class="rc"><span class="no">–</span></td><td class="rc"><span class="no">–</span></td></tr>
+          <tr class="grp"><td>Controls<span class="n">5</span></td><td class="rc me"></td><td></td><td></td><td></td></tr>
+          <tr><td class="op">PrincipalSave</td><td class="rc me"><i class="i i-check"></i></td><td class="rc"><span class="no">–</span></td><td class="rc"><span class="no">–</span></td><td class="rc"><span class="no">–</span></td></tr>
+          <tr><td class="op">ActivePrincipalSet<em>switch profile</em></td><td class="rc me"><i class="i i-check"></i></td><td class="rc"><i class="i i-check"></i></td><td class="rc"><i class="i i-check"></i></td><td class="rc"><i class="i i-check"></i></td></tr>
+          <tr><td class="op">RetentionSet</td><td class="rc me"><i class="i i-check"></i></td><td class="rc"><span class="no">–</span></td><td class="rc"><span class="no">–</span></td><td class="rc"><span class="no">–</span></td></tr>
+          <tr><td class="op">PurgeRun</td><td class="rc me"><i class="i i-check"></i></td><td class="rc"><span class="no">–</span></td><td class="rc"><span class="no">–</span></td><td class="rc"><span class="no">–</span></td></tr>
+          <tr><td class="op">SettingsSet</td><td class="rc me"><i class="i i-check"></i></td><td class="rc"><span class="no">–</span></td><td class="rc"><span class="no">–</span></td><td class="rc"><span class="no">–</span></td></tr>
+          <tr class="grp"><td>Bundles<span class="n">2</span></td><td class="rc me"></td><td></td><td></td><td></td></tr>
+          <tr><td class="op">BundleExport</td><td class="rc me"><i class="i i-check"></i></td><td class="rc"><i class="i i-check"></i></td><td class="rc"><span class="no">–</span></td><td class="rc"><span class="no">–</span></td></tr>
+          <tr><td class="op">BundleImportCommit</td><td class="rc me"><i class="i i-check"></i></td><td class="rc"><span class="no">–</span></td><td class="rc"><span class="no">–</span></td><td class="rc"><span class="no">–</span></td></tr>
+          <tr class="total"><td>Allowed ops</td><td class="rc me">23</td><td class="rc">17</td><td class="rc">12</td><td class="rc">1</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="sec-t">Role definitions<span class="r">SPEC-0023 §4.12 · principals per role</span></div>
+    <div class="rdefs">
+      <div><span class="role owner">Owner</span><span class="n">1</span>Everything, including controls, retention, purge and bundle import.</div>
+      <div><span class="role">PM</span><span class="n">2</span>All idea stages incl. Invested and Closed, reports and exports.</div>
+      <div><span class="role">Analyst</span><span class="n">4</span>Notes, ideas up to Active, extraction review. Deletes own docs only.</div>
+      <div><span class="role">Viewer</span><span class="n">1</span>Read only. May switch the active profile.</div>
+    </div>
+    <div class="foot"><span>Capability test <b>92 / 92</b> pass</span><span>PermissionDenied on every <b>–</b> cell</span><span class="grow"></span><span>Matrix is read-only here</span></div>
+  </section>
+
+</div>
+
+<!-- Column B: audit -->
+<div class="cc-col col-b">
+  <section class="mod">
+    <div class="mod-h"><span class="t">Audit log verification<span>AuditVerify · SHA-256 hash chain</span></span><span class="r"><button class="btn glass sm"><i class="i i-refresh i-sm"></i>Verify now</button></span></div>
+    <div class="verify">
+      <div class="big"><span class="eyebrow">Result · live store</span><div class="v"><i class="i i-check"></i>Chain intact</div><div class="d">48,213 hashes recomputed · <b>1.84 s</b><br>15:44:58 UTC · by Me<br>First broken seq: <b>none</b></div></div>
+      <dl class="kvx">
+        <dt>Rows verified</dt><dd>48,213</dd>
+        <dt>Last seq</dt><dd class="strong">48,213</dd>
+        <dt>Head hash</dt><dd><span class="hash"><b>c3be7dc082b0</b>…9429</span></dd>
+        <dt>Genesis prev_hash</dt><dd><span class="hash">32 × 0x00</span></dd>
+        <dt>Hash input</dt><dd class="faint" style="font-size:11px">SHA-256(prev ‖ canonical_json(row))</dd>
+        <dt>Purge policy</dt><dd><span class="lock"><i class="i i-lock"></i>never purged, append-only</span></dd>
+      </dl>
+    </div>
+    <div class="sec-t">Tamper check<span class="r">fixture drill on a copied database, never the live store</span></div>
+    <div class="drill"><span class="chip warn lg">BROKEN</span><span><b>rms-copy-20261204.sqlite</b> · one detail edited → first broken <b>seq 31,877</b><br>expected <span class="hash"><b>8e120871</b>…3bca</span> · computed <span class="hash"><b>66875b54</b>…e261</span></span><span class="st ok"><span class="dot up"></span>Detected</span></div>
+    <div class="mod-b">
+      <table class="tbl flush xs">
+        <colgroup><col style="width:110px"><col style="width:110px"><col><col style="width:80px"><col style="width:80px"></colgroup>
+        <thead><tr><th>Verify run</th><th>Target</th><th>Result</th><th class="num">Rows</th><th class="num">Elapsed</th></tr></thead>
+        <tbody>
+          <tr><td>12-07 15:44:58</td><td>live</td><td class="up">intact · last seq 48,213</td><td class="num">48,213</td><td class="num">1.84 s</td></tr>
+          <tr><td>12-07 11:52:30</td><td>live · startup</td><td class="up">intact · last seq 48,199</td><td class="num">48,199</td><td class="num">1.81 s</td></tr>
+          <tr><td>12-04 23:05:10</td><td>live · pre-export</td><td class="up">intact · last seq 48,197</td><td class="num">48,197</td><td class="num">1.80 s</td></tr>
+          <tr><td>12-04 22:58:41</td><td>copy · drill</td><td class="warn">broken at seq 31,877</td><td class="num">31,877</td><td class="num">1.19 s</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+  <section class="mod">
+    <div class="mod-h"><span class="t">Principals<span>rms_principals · local profiles</span></span><span class="r"><button class="btn ghost sm"><i class="i i-plus i-sm"></i>Add profile</button></span></div>
+    <div class="mod-b">
+      <table class="tbl flush xs">
+        <colgroup><col><col style="width:92px"><col style="width:110px"><col style="width:92px"><col style="width:92px"></colgroup>
+        <thead><tr><th>Display name</th><th>Role</th><th>Team</th><th>Created</th><th>Status</th></tr></thead>
+        <tbody>
+          <tr class="sel"><td class="tk">Me</td><td><span class="role owner">Owner</span></td><td class="dim">–</td><td class="dim">06-11 09:02</td><td><span class="st cu"><span class="dot live"></span>Active</span></td></tr>
+          <tr><td class="tk">D. Park</td><td><span class="role">PM</span></td><td>Buyside EQ</td><td class="dim">06-12 14:20</td><td><span class="st ok">Enabled</span></td></tr>
+          <tr><td class="tk">L. Okafor</td><td><span class="role">PM</span></td><td>LatAm EQ</td><td class="dim">06-12 14:21</td><td><span class="st ok">Enabled</span></td></tr>
+          <tr><td class="tk">A. Moreau</td><td><span class="role">Analyst</span></td><td>Buyside EQ</td><td class="dim">06-14 10:05</td><td><span class="st ok">Enabled</span></td></tr>
+          <tr><td class="tk">J. Tanaka</td><td><span class="role">Analyst</span></td><td>Buyside EQ</td><td class="dim">07-02 08:47</td><td><span class="st ok">Enabled</span></td></tr>
+          <tr><td class="tk">M. Chen</td><td><span class="role">Analyst</span></td><td>Buyside EQ</td><td class="dim">08-19 16:12</td><td><span class="st ok">Enabled</span></td></tr>
+          <tr><td class="tk">R. Silva</td><td><span class="role">Analyst</span></td><td>LatAm EQ</td><td class="dim">09-30 11:38</td><td><span class="st ok">Enabled</span></td></tr>
+          <tr><td class="tk">K. Brandt</td><td><span class="role">Viewer</span></td><td class="dim">–</td><td class="dim">10-14 13:00</td><td><span class="st off">Disabled</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="mod">
+    <div class="mod-h"><span class="t">Audit log<span>rms_audit_log · tail · detail holds ids and counts only</span></span><span class="r"><span class="tag">Principal: any</span><span class="tag">Action: any</span><button class="btn ghost sm"><i class="i i-export i-sm"></i>CSV</button></span></div>
+    <div class="mod-b">
+      <table class="tbl flush chain">
+        <colgroup><col style="width:58px"><col style="width:70px"><col style="width:78px"><col style="width:128px"><col><col style="width:80px"><col style="width:80px"></colgroup>
+        <thead><tr><th class="num sorted">Seq</th><th>At</th><th>Principal</th><th>Action</th><th>Object · detail</th><th>Prev</th><th>Hash</th></tr></thead>
+        <tbody>
+          <tr class="sel"><td class="num">48,213</td><td>15:40:52</td><td>Me</td><td class="act">legal_hold.set</td><td class="dim">document · held 1</td><td class="h">a2c0a71b</td><td class="h cur">c3be7dc0</td></tr>
+          <tr><td class="num">48,212</td><td>15:12:40</td><td>Me</td><td class="act">report.run_now</td><td class="dim">schedule · run 1</td><td class="h">e151ce52</td><td class="h cur">a2c0a71b</td></tr>
+          <tr><td class="num">48,211</td><td>15:06:19</td><td>A. Moreau</td><td class="act">idea.event_append</td><td class="dim">idea · thesis_update</td><td class="h">9edf4922</td><td class="h cur">e151ce52</td></tr>
+          <tr><td class="num">48,210</td><td>15:06:19</td><td>A. Moreau</td><td class="act">idea.event_append</td><td class="dim">idea · stage_change</td><td class="h">1f6d5a27</td><td class="h cur">9edf4922</td></tr>
+          <tr><td class="num">48,209</td><td>14:58:03</td><td>J. Tanaka</td><td class="act">note.update</td><td class="dim">document · revision 3</td><td class="h">f53c4214</td><td class="h cur">1f6d5a27</td></tr>
+          <tr><td class="num">48,208</td><td>14:31:47</td><td>D. Park</td><td class="act">extraction.review</td><td class="dim">extraction · verified</td><td class="h">b18c684c</td><td class="h cur">f53c4214</td></tr>
+          <tr><td class="num">48,207</td><td>14:31:40</td><td>D. Park</td><td class="act">extraction.review</td><td class="dim">extraction · rejected</td><td class="h">d0945b42</td><td class="h cur">b18c684c</td></tr>
+          <tr><td class="num">48,206</td><td>14:15:00</td><td class="sys">system</td><td class="act">report.run</td><td class="dim">schedule · bytes 6,214</td><td class="h">aa24df2c</td><td class="h cur">d0945b42</td></tr>
+          <tr><td class="num">48,205</td><td>13:48:22</td><td>M. Chen</td><td class="act">note.create</td><td class="dim">document · revision 1</td><td class="h">4bb9f1d8</td><td class="h cur">aa24df2c</td></tr>
+          <tr><td class="num">48,204</td><td>13:02:15</td><td>J. Tanaka</td><td class="act">ingest.paths</td><td class="dim">job · files 3</td><td class="h">6d1c6877</td><td class="h cur">4bb9f1d8</td></tr>
+          <tr><td class="num">48,203</td><td>13:00:01</td><td class="sys">system</td><td class="act">report.run</td><td class="dim">schedule · bytes 9,402</td><td class="h">c6fb9d0a</td><td class="h cur">6d1c6877</td></tr>
+          <tr><td class="num">48,202</td><td>12:00:04</td><td class="sys">system</td><td class="act">report.run</td><td class="dim">schedule · bytes 14,231</td><td class="h">cf124ae1</td><td class="h cur">c6fb9d0a</td></tr>
+          <tr><td class="num">48,201</td><td>11:52:36</td><td class="sys">system</td><td class="act">report.run</td><td class="dim">schedule · catch-up</td><td class="h">e587b4b7</td><td class="h cur">cf124ae1</td></tr>
+          <tr><td class="num">48,200</td><td>11:52:34</td><td class="sys">system</td><td class="act">report.run</td><td class="dim">schedule · catch-up</td><td class="h">b648ae6f</td><td class="h cur">e587b4b7</td></tr>
+          <tr><td class="num">48,199</td><td>11:52:30</td><td class="sys">system</td><td class="act">audit.verify</td><td class="dim">chain · startup · intact</td><td class="h">71e0c3d9</td><td class="h cur">b648ae6f</td></tr>
+        </tbody>
+      </table>
+      <div class="fake-scroll" style="top:22px;height:60px"></div>
+    </div>
+    <div class="foot"><span>Rows <b>48,213</b></span><span>Each row's prev equals the previous row's hash</span><span class="grow"></span><span>No note text, e-mail addresses or paths</span></div>
+  </section>
+</div>
+
+<!-- Column C: retention + bundles -->
+<div class="cc-col col-c">
+  <section class="mod">
+    <div class="mod-h"><span class="t">Retention &amp; legal hold<span>rms/controls/retention</span></span><span class="r"><button class="btn glass sm"><i class="i i-refresh i-sm"></i>Dry run</button><button class="btn outline sm">Purge 9 documents…</button></span></div>
+    <div class="ret-top">
+      <div>
+        <div class="sec-t">Policy</div>
+        <dl class="kvx" style="padding:0 10px">
+          <dt>Purge deleted after</dt><dd><span class="num-in">30</span><span class="faint">days</span></dd>
+          <dt>Rejected extractions after</dt><dd>365 <span class="faint">days</span></dd>
+          <dt>Report runs kept</dt><dd>90 / schedule</dd>
+          <dt>Audit rows</dt><dd><span class="lock"><i class="i i-lock"></i>never purged</span></dd>
+          <dt>Legal hold</dt><dd><span class="lock"><i class="i i-lock"></i>blocks purge</span></dd>
+        </dl>
+      </div>
+      <div>
+        <div class="sec-t">Purge dry-run<span class="r">PurgeRun { dry_run: true } · 15:42:10 UTC · nothing changed</span></div>
+        <table class="tbl flush">
+          <colgroup><col><col style="width:68px"><col style="width:50px"><col style="width:76px"></colgroup>
+          <thead><tr><th>Would purge</th><th class="num">Eligible</th><th class="num">Held</th><th class="num">Frees</th></tr></thead>
+          <tbody>
+            <tr><td>Deleted documents &gt; 30 d</td><td class="num strong">9</td><td class="num warn">3</td><td class="num">38.4 MB</td></tr>
+            <tr><td>Note revisions of those</td><td class="num strong">41</td><td class="num warn">12</td><td class="num">2.1 MB</td></tr>
+            <tr><td>Unreferenced blobs</td><td class="num strong">12</td><td class="num faint">–</td><td class="num">184.3 MB</td></tr>
+            <tr><td>Rejected extractions &gt; 365 d</td><td class="num strong">27</td><td class="num faint">–</td><td class="num">0.2 MB</td></tr>
+            <tr><td>Runs beyond last 90 / schedule</td><td class="num strong">28</td><td class="num faint">–</td><td class="num">61.7 MB</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+    <div class="sec-t">Legal holds<span class="r">3 holds · 11 documents · held items never purge</span></div>
+    <div class="holds">
+      <div><div class="hn"><i class="i i-lock"></i>RI-2026-11</div><div class="hd">Regulatory inquiry · 7 docs · since 11-18</div></div>
+      <div><div class="hn"><i class="i i-lock"></i>LIT-0412</div><div class="hd">Litigation · 3 docs · since 10-02</div></div>
+      <div><div class="hn"><i class="i i-lock"></i>REV-SKHY</div><div class="hd">Internal review · 1 doc · since 15:40</div></div>
+    </div>
+    <div class="mod-b">
+      <table class="tbl flush xs">
+        <colgroup><col><col style="width:72px"><col style="width:62px"><col style="width:44px"><col style="width:156px"></colgroup>
+        <thead><tr><th>Deleted document</th><th>Kind</th><th>Deleted</th><th class="num">Revs</th><th>Dry-run result</th></tr></thead>
+        <tbody>
+          <tr><td class="strong">SKHY channel checks, November</td><td class="dim">email</td><td>10-21</td><td class="num">1</td><td><span class="held"><i class="i i-lock"></i>held · RI-2026-11</span></td></tr>
+          <tr><td class="strong">Broker call notes 11-03</td><td class="dim">note</td><td>11-04</td><td class="num">5</td><td><span class="held"><i class="i i-lock"></i>held · RI-2026-11</span></td></tr>
+          <tr><td class="strong">INTC foundry model v2</td><td class="dim">model</td><td>09-30</td><td class="num">6</td><td><span class="held"><i class="i i-lock"></i>held · LIT-0412</span></td></tr>
+          <tr><td class="strong">Draft: retail traffic tracker</td><td class="dim">note</td><td>10-29</td><td class="num">3</td><td class="purge">purge</td></tr>
+          <tr><td class="strong">Duplicate upload, Q3 10-Q</td><td class="dim">pdf</td><td>10-12</td><td class="num">1</td><td class="purge">purge · blob shared, kept</td></tr>
+          <tr><td class="strong">Old template: initiation v1</td><td class="dim">note</td><td>09-08</td><td class="num">9</td><td class="purge">purge</td></tr>
+          <tr><td class="strong">Conference transcript, day 2</td><td class="dim">transcript</td><td>10-30</td><td class="num">1</td><td class="purge">purge</td></tr>
+          <tr><td class="strong">Scratch: CAVA unit economics</td><td class="dim">note</td><td>11-01</td><td class="num">8</td><td class="purge">purge</td></tr>
+          <tr><td class="strong">Retracted e-mail: DBVT trial timing</td><td class="dim">email</td><td>10-16</td><td class="num">1</td><td class="purge">purge · 2 attachments</td></tr>
+          <tr><td class="strong">Old pipeline export, Sep</td><td class="dim">report</td><td>10-03</td><td class="num">1</td><td class="purge">purge</td></tr>
+          <tr><td class="strong">Copy of NVDA tearsheet notes</td><td class="dim">note</td><td>11-02</td><td class="num">4</td><td class="purge">purge</td></tr>
+          <tr><td class="strong">Unparsed scan, broker PDF</td><td class="dim">pdf</td><td>11-09</td><td class="num">1</td><td class="ghost">not yet · eligible 12-10</td></tr>
+        </tbody>
+      </table>
+      <div class="fake-scroll" style="top:20px;height:70px"></div>
+    </div>
+  </section>
+
+  <section class="mod">
+    <div class="mod-h"><span class="t">Bundles<span>.srms · sentinel.rms.bundle.v1 · collaboration v1</span></span><span class="r"><span class="lock"><i class="i i-lock"></i>signing key never exported</span></span></div>
+    <div class="bun mod-b">
+      <div>
+        <div class="sec-t">Export<span class="r">Team · Buyside EQ</span></div>
+        <dl class="kvx">
+          <dt>Documents · revisions</dt><dd>1,284 · 3,912</dd>
+          <dt>Ideas · idea events</dt><dd>38 · 612</dd>
+          <dt>Extractions</dt><dd>418 <span class="faint">human_verified only</span></dd>
+          <dt>Templates · synonyms</dt><dd>9 · 40 groups</dd>
+          <dt>Blobs</dt><dd>2,311 · 388.0 MB</dd>
+          <dt>Excluded · licensed_restricted</dt><dd class="warn">17 docs</dd>
+          <dt>Owner override</dt><dd><span class="switch"></span> <span class="faint">off · audited</span></dd>
+          <dt>Last export</dt><dd>12-04 23:05 · 412.6 MB</dd>
+          <dt>MANIFEST.sha256</dt><dd><span class="hash"><b>e31a7c40b29f</b>…5606</span></dd>
+          <dt>Signing key</dt><dd><span class="hash">ed25519 · <b>7f02d6a3</b>…1a98</span></dd>
+        </dl>
+        <div class="btns"><button class="btn glass sm"><i class="i i-export i-sm"></i>Export bundle…</button><span class="faint">signed · ed25519</span></div>
+      </div>
+      <div>
+        <div class="sec-t">Import preview<span class="r">okafor-latam-20261206.srms</span></div>
+        <dl class="kvx">
+          <dt>Author · created</dt><dd>L. Okafor · 12-06 21:14</dd>
+          <dt>Signature</dt><dd><span class="vok"><i class="i i-check"></i>trusted · L. Okafor</span></dd>
+          <dt>MANIFEST</dt><dd><span class="vok"><i class="i i-check"></i>2,904 entries verified</span></dd>
+          <dt>Safety</dt><dd><span class="vok"><i class="i i-check"></i>no ‘..’ / absolute / symlinks</span></dd>
+          <dt>Size · ratio</dt><dd>88 MB → 214 MB · max 6.2×</dd>
+          <dt>New docs · revisions</dt><dd>12 · 31 appended</dd>
+          <dt>Ideas · events</dt><dd>2 · 47 new <span class="faint">112 present</span></dd>
+          <dt>Extractions</dt><dd>19 <span class="faint">human_verified</span></dd>
+          <dt>Templates · synonyms</dt><dd>1 · 3 groups</dd>
+          <dt>Conflicts</dt><dd class="strong">0</dd>
+        </dl>
+        <div class="btns"><button class="btn ghost sm">Cancel</button><button class="btn primary sm">Commit import</button><span class="faint">idempotent</span></div>
+      </div>
+    </div>
+    <div class="sec-t" style="border-top:1px solid var(--line-soft)">Excluded from export<span class="r">licensed_restricted · 6 of 17 shown</span></div>
+    <table class="tbl flush xs" style="flex:none">
+      <colgroup><col><col style="width:120px"><col style="width:80px"><col style="width:80px"></colgroup>
+      <thead><tr><th>Document</th><th>Provider</th><th>Kind</th><th>Added</th></tr></thead>
+      <tbody>
+        <tr><td class="strong">Broker research: memory pricing outlook 2027</td><td class="dim">provider brk-a</td><td class="dim">pdf</td><td>11-26</td></tr>
+        <tr><td class="strong">Sell-side model: SKHY</td><td class="dim">provider brk-a</td><td class="dim">model</td><td>11-19</td></tr>
+        <tr><td class="strong">Industry data pack, Q3 shipments</td><td class="dim">provider data-c</td><td class="dim">attachment</td><td>11-05</td></tr>
+        <tr><td class="strong">Consensus estimates snapshot</td><td class="dim">provider est-b</td><td class="dim">attachment</td><td>12-01</td></tr>
+        <tr><td class="strong">Broker research: HBM supply tracker</td><td class="dim">provider brk-a</td><td class="dim">pdf</td><td>11-12</td></tr>
+        <tr><td class="strong">Credit desk morning call, 11-30</td><td class="dim">provider brk-d</td><td class="dim">transcript</td><td>11-30</td></tr>
+      </tbody>
+    </table>
+  </section>
+</div>
+</main>
+
+<footer class="statusbar">
+  <span class="seg-i">Function <b class="only-reports">RMS · REPORTS</b><b class="only-controls">RMS · CONTROLS</b></span>
+  <span class="seg-i">Layout <b>maximized</b></span>
+  <span class="seg-i"><span class="dot live"></span>DataHub <b>1,284</b> ticks/s</span>
+  <span class="seg-i">Research store <b>2,418</b> docs indexed</span>
+  <span class="seg-i only-reports">Scheduler <b>running</b> · next 12:00 ET</span>
+  <span class="seg-i only-controls">Audit <b>48,213</b> rows · chain intact</span>
+  <span class="seg-i">Mem <b>604 MB</b></span>
+  <span class="sp"></span>
+  <span class="seg-i err">No errors</span>
+  <span style="width:96px"></span>
+</footer>
+<div class="demo-tag">Demo data</div>
+</div>
+<script>
+(function () {
+  var app = document.getElementById('app');
+  function sync() { app.classList.toggle('is-controls', location.hash === '#controls'); }
+  sync();
+  window.addEventListener('hashchange', sync);
+})();
+</script>
+</body>
+</html>

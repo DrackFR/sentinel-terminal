@@ -1,0 +1,537 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1920">
+<title>Sentinel UI 2.0 · 24 RMS journal</title>
+<!-- Sentinel UI 2.0 static prototype. NVDA JRNL (SPEC-0023 §4.2, §4.6, §4.8, §4.14). Illustrative deterministic demo data (seed 20261207). -->
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../base.css">
+<style>
+body { width: 1920px; height: 1080px; }
+.app.fn { grid-template-rows: var(--titlebar-h) var(--panel-header-h) var(--toolbar-h) minmax(0, 1fr) var(--statusbar-h); }
+.app.fn > .ph { border-top: 0; padding: 0 4px 0 6px; }
+.fn-body { position: relative; overflow: hidden; background: var(--bg); padding: 4px; display: grid; gap: 4px; min-height: 0;
+  grid-template-columns: 236px minmax(0, 1fr) 444px; grid-template-rows: 32px minmax(0, 1fr); }
+.mod { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+.mod-h { flex: none; display: flex; align-items: center; gap: 8px; height: 24px; padding: 0 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.mod-h .t { font-size: var(--fs-label); font-weight: 500; text-transform: uppercase; letter-spacing: var(--track-eyebrow); color: var(--text-muted); }
+.mod-h .t span { color: var(--text-faint); font-weight: 400; text-transform: none; letter-spacing: 0; margin-left: 6px; }
+.mod-h .r { margin-left: auto; display: flex; align-items: center; gap: 6px; font-size: var(--fs-label); color: var(--text-faint); }
+.mod-h .i-chev { width: 10px; height: 10px; color: var(--text-faint); }
+.mod-b { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; }
+
+/* ---- top control strip ---- */
+.mod.ctl > * { flex: none; }
+.mod.ctl { grid-column: 1 / -1; flex-direction: row; display: flex; align-items: center; gap: 6px; padding: 0 6px; white-space: nowrap; }
+.ctl .lbl { font-size: var(--fs-label); color: var(--text-faint); }
+.ctl .r { margin-left: auto; display: flex; align-items: center; gap: 4px; }
+.ctl .asof { display: inline-flex; align-items: center; gap: 6px; height: 18px; padding: 0 6px; border: 1px solid var(--line);
+  border-radius: var(--radius); background: var(--bg); font-size: var(--fs-label); color: var(--text-strong); }
+.ctl .asof .i { width: 10px; height: 10px; color: var(--text-faint); }
+
+/* ---- filter rail ---- */
+.fsec { padding: 2px 0 4px; border-bottom: 1px solid var(--line-soft); }
+.fsec:last-child { border-bottom: 0; }
+.fsec-h { display: flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; }
+.fsec-h .n { margin-left: auto; font-size: var(--fs-label); color: var(--text-faint); }
+.fi { display: flex; align-items: center; gap: 6px; height: 20px; padding: 0 8px 0 10px; font-size: var(--fs-data); color: var(--text); white-space: nowrap; }
+.fi .chip { width: 44px; justify-content: center; }
+.fi .n { margin-left: auto; color: var(--text-muted); font-size: var(--fs-label); }
+.fi.off { color: var(--text-faint); }
+.fi.off .n { color: var(--text-ghost); }
+.fi.hid { color: var(--text-faint); padding-left: 27px; font-size: var(--fs-label); }
+.fi.hid .n { color: var(--warn); }
+.fi .sw { width: 7px; height: 7px; border-radius: 1px; flex: none; }
+.fdate { display: flex; align-items: center; gap: 4px; padding: 2px 8px 0 10px; }
+.fdate .input { flex: 1; min-width: 0; }
+.sv { display: flex; align-items: center; gap: 6px; height: 20px; padding: 0 8px 0 10px; font-size: var(--fs-data); color: var(--text-muted); }
+.sv.on { color: var(--text-strong); background: var(--accent-dim); box-shadow: inset 1px 0 0 var(--accent); }
+.sv .n { margin-left: auto; font-size: var(--fs-label); color: var(--text-faint); }
+
+/* ---- feed ---- */
+.ftool { flex: none; display: flex; align-items: center; gap: 4px; height: 28px; padding: 0 6px; border-bottom: 1px solid var(--line-soft); white-space: nowrap; }
+.ftool .tag b { font-weight: 500; color: var(--text); margin-left: 2px; }
+.ftool .tag.on b { color: var(--accent); }
+.ftool .lbl { font-size: var(--fs-label); color: var(--text-faint); }
+.jcols, .je { display: grid; grid-template-columns: 46px 18px 152px minmax(0, 1fr) 94px 176px; column-gap: 0; }
+.jcols { flex: none; height: 20px; align-items: center; border-bottom: 1px solid var(--line); font-size: var(--fs-label); font-weight: 500;
+  text-transform: uppercase; letter-spacing: var(--track-eyebrow); color: var(--text-faint); }
+.jcols > span { padding: 0 6px; white-space: nowrap; }
+.jcols .sorted { color: var(--text-muted); }
+.jcols .sorted::after { content: " \2193"; color: var(--accent); }
+.feed { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; }
+.feed::before { content: ""; position: absolute; left: 58px; top: 0; bottom: 0; width: 1px; background: var(--line); }
+.day { position: relative; z-index: 1; display: flex; align-items: center; gap: 8px; height: 20px; padding: 0 8px;
+  background: var(--surface-2); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); white-space: nowrap; }
+.day:first-child { border-top: 0; }
+.day .d { font-size: var(--fs-label); font-weight: 600; text-transform: uppercase; letter-spacing: var(--track-eyebrow); color: var(--text-strong); }
+.day .n { font-size: var(--fs-label); color: var(--text-faint); }
+.day .sp { flex: 1; }
+.day .px { font-size: var(--fs-label); color: var(--text-faint); }
+.day .px b { font-weight: 500; color: var(--text); margin: 0 4px; }
+.day .st { font-size: var(--fs-label); color: var(--text-faint); }
+.day .st b { font-weight: 500; color: var(--text-muted); }
+.je { position: relative; padding: 2px 0 3px; border-bottom: 1px solid var(--line-soft); font-size: var(--fs-data); }
+.je > div { min-width: 0; padding: 0 6px; }
+.je .tm { line-height: 18px; color: var(--text-muted); font-weight: 500; text-align: right; padding-right: 4px; }
+.je .tm small { display: block; font-size: var(--fs-micro); font-weight: 400; color: var(--text-faint); line-height: 12px; }
+.input .hint { color: var(--text-ghost); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.je .rl { position: relative; padding: 0; }
+.je .rl i { position: absolute; left: 4px; top: 5px; width: 9px; height: 9px; border-radius: 50%; background: var(--surface);
+  border: 1px solid var(--text-faint); }
+.je .rl i.ev { border-radius: 1px; transform: rotate(45deg) scale(.85); border-color: var(--text); background: var(--surface-3); }
+.je .rl i.ex { border-color: var(--accent); background: var(--accent-dim); transform: rotate(45deg) scale(.85); border-radius: 1px; }
+.je .rl i.cr { border-color: var(--warn); background: var(--surface); }
+.je .rl i.nt { width: 7px; height: 7px; left: 5px; top: 6px; background: var(--text-muted); border-color: var(--text-muted); }
+.je .kd { display: flex; align-items: center; gap: 6px; height: 18px; white-space: nowrap; }
+.je .kd .chip { width: 50px; justify-content: center; }
+.je .kd .kn { font-size: var(--fs-label); color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; }
+.je .bd { line-height: 18px; }
+.je .ttl { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text-strong); font-weight: 500; }
+.je .ttl .x { color: var(--text-muted); font-weight: 400; }
+.je .ttl .arw { color: var(--text-faint); font-weight: 400; margin: 0 4px 0 0; }
+.je .meta { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; font-size: var(--fs-label); line-height: 17px; color: var(--text-faint); white-space: nowrap; overflow: hidden; }
+.je .meta b { font-weight: 500; color: var(--text-muted); }
+.je .meta .s { color: var(--text-ghost); }
+.je .q { margin: 1px 0 1px; padding-left: 8px; border-left: 1px solid var(--accent-line); color: var(--text); line-height: 18px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.je .q mark { background: var(--accent-dim); color: var(--text-strong); padding: 0 2px; border-radius: 1px; }
+.je .ex-line { color: var(--text-muted); line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pg { display: inline-flex; align-items: center; height: 15px; padding: 0 4px; border: 1px solid var(--line-strong); border-radius: var(--radius);
+  font-size: var(--fs-micro); font-weight: 600; color: var(--text); }
+.rv { display: inline-flex; align-items: center; gap: 3px; height: 15px; padding: 0 5px; border-radius: var(--radius); font-size: var(--fs-micro);
+  font-weight: 500; background: var(--up-fill); color: var(--up); white-space: nowrap; }
+.rv .i { width: 8px; height: 8px; }
+.rv.na { background: var(--glass); color: var(--text-muted); }
+.rv.w { background: transparent; color: var(--warn); box-shadow: inset 0 0 0 1px var(--warn); }
+.je .by { line-height: 18px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.je .by small { display: block; font-size: var(--fs-micro); color: var(--text-faint); line-height: 12px; }
+.je .ef { line-height: 18px; white-space: nowrap; color: var(--text-ghost); font-size: var(--fs-label); }
+.je .ef b { font-weight: 500; color: var(--text-strong); font-size: var(--fs-data); }
+.je .ef .bk { display: block; line-height: 14px; color: var(--warn); font-size: var(--fs-micro); font-weight: 500; letter-spacing: 0.02em; }
+.je .ef .bk.m { color: var(--text-faint); }
+.je.sel { background: var(--accent-dim); box-shadow: inset 1px 0 0 var(--accent); }
+.je.sup .ttl { color: var(--text-faint); }
+.je.sup .ttl .st-x { text-decoration: line-through; text-decoration-color: var(--text-faint); }
+.je.sup .kd .chip { opacity: .55; }
+.je.sup .tm { color: var(--text-faint); }
+.dlt { display: inline-flex; align-items: center; gap: 4px; }
+.dlt s { color: var(--text-faint); text-decoration-color: var(--text-faint); }
+.dlt em { font-style: normal; color: var(--text-strong); font-weight: 500; }
+.side { display: inline-flex; align-items: center; gap: 5px; height: 18px; padding: 0 6px; border-radius: var(--radius); background: var(--glass);
+  font-size: var(--fs-label); color: var(--text-muted); white-space: nowrap; }
+.side .chip { height: 13px; padding: 0 3px; }
+.side b { font-weight: 500; color: var(--text-strong); }
+.gap-row { position: relative; z-index: 1; display: flex; align-items: center; gap: 10px; height: 30px; padding: 0 10px 0 66px; background: var(--bg);
+  border-bottom: 1px solid var(--line); font-size: var(--fs-label); color: var(--text-faint); white-space: nowrap; }
+.gap-row b { font-weight: 500; color: var(--text-muted); }
+.gap-row .sp { flex: 1; }
+.gap-row .gl { position: absolute; left: 58px; top: 6px; bottom: 6px; width: 1px; border-left: 1px dotted var(--text-faint); }
+.endrow { position: relative; display: flex; align-items: center; gap: 10px; height: 26px; padding: 0 10px 0 66px; font-size: var(--fs-label); color: var(--text-faint); white-space: nowrap; }
+.endrow b { font-weight: 500; color: var(--text-muted); }
+.endrow .sp { flex: 1; }
+.ffoot { flex: none; display: flex; align-items: center; gap: 14px; height: 24px; padding: 0 8px; border-top: 1px solid var(--line); font-size: var(--fs-label); color: var(--text-faint); white-space: nowrap; }
+.ffoot b { font-weight: 500; color: var(--text-muted); }
+.ffoot .sp { flex: 1; }
+
+/* ---- right rail ---- */
+.rail { display: flex; flex-direction: column; gap: 4px; min-height: 0; }
+.hero { display: grid; grid-template-columns: repeat(3, 1fr); border-bottom: 1px solid var(--line-soft); }
+.hero > div { padding: 7px 10px 8px; border-right: 1px solid var(--line-soft); min-width: 0; }
+.hero > div:last-child { border-right: 0; }
+.hero .stat .v { font-size: var(--fs-h2); }
+.hero .stat .d { font-size: var(--fs-label); color: var(--text-faint); }
+.kv2 { display: grid; grid-template-columns: 1fr 1fr; column-gap: 16px; padding: 2px 10px 4px; }
+.kv2 .kv dt, .kv2 .kv dd { height: 19px; line-height: 19px; }
+.kv2 .kv dd { color: var(--text-strong); }
+.kv2 .kv dd.up { color: var(--up); }
+.stg { display: inline-flex; align-items: center; height: 15px; padding: 0 5px; border-radius: var(--radius); font-family: var(--font-chip);
+  font-size: 8.5px; font-weight: 500; letter-spacing: 0.02em; text-transform: uppercase; line-height: 1; }
+.stg.idea { background: var(--glass); color: var(--text-muted); }
+.stg.wip { background: var(--accent-dim); color: var(--accent); }
+.stg.act { background: var(--up-fill); color: var(--up); }
+.stg.inv { background: var(--glass-strong); color: var(--text-strong); }
+.svgc { position: absolute; inset: 0; }
+.svgc text { font-family: var(--font-ui); font-size: var(--fs-micro); fill: var(--text-faint); font-variant-numeric: tabular-nums; }
+.svgc .gl { stroke: var(--line-soft); shape-rendering: crispEdges; }
+.svgc .bandl { stroke: var(--line); stroke-dasharray: 2 3; shape-rendering: crispEdges; }
+.svgc .bt { font-size: 9px; letter-spacing: 0.06em; fill: var(--text-faint); font-weight: 500; }
+.lg-inline { display: flex; gap: 10px; align-items: center; font-size: var(--fs-label); color: var(--text-faint); }
+.lg-inline .mk { display: inline-block; width: 7px; height: 7px; margin-right: 4px; vertical-align: 0; }
+.tbl td.up, .tbl tr.sel td.up { color: var(--up); } .tbl td.down { color: var(--down); }
+.tbl td.strong { color: var(--text-strong); }
+.tbl td.ac { color: var(--accent); }
+.dkv { margin: 0; padding: 2px 10px 0; }
+.dkv dt, .dkv dd { height: 19px; line-height: 19px; }
+.dkv dd { color: var(--text-strong); }
+.dkv dd.w { color: var(--warn); }
+.dkv dd.s { color: var(--text-faint); }
+.dkv dd .id { color: var(--text-muted); }
+.btl { display: grid; grid-template-columns: 70px 1fr; gap: 0 8px; align-items: center; padding: 6px 10px 2px; font-size: var(--fs-label); color: var(--text-faint); }
+.btl .trk { position: relative; height: 14px; border-bottom: 1px solid var(--line); }
+.btl .trk i { position: absolute; top: 3px; height: 8px; border-radius: 1px; }
+.btl .trk em { position: absolute; top: -1px; font-style: normal; font-size: var(--fs-micro); color: var(--text-muted); white-space: nowrap; transform: translateX(-50%); }
+.rq { display: flex; align-items: center; gap: 8px; height: 22px; padding: 0 10px; border-bottom: 1px solid var(--line-soft); font-size: var(--fs-data); white-space: nowrap; }
+.rq:last-child { border-bottom: 0; }
+.rq .k { color: var(--text-faint); font-size: var(--fs-label); width: 80px; flex: none; }
+.rq .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
+.rq .when { color: var(--text-faint); font-size: var(--fs-label); }
+</style>
+</head>
+<body>
+<div class="app fn">
+<header class="titlebar">
+  <div class="tb-mark"><span>SENTINEL</span></div>
+  <nav class="tabs"><div class="tab"><span class="tab-title">Launchpad: Credit PM</span><span class="tab-x"><i class="i i-close"></i></span></div><div class="tab active"><span class="dot live"></span><span class="chip accent">RMS</span><span class="tab-title">Research</span><span class="tab-x"><i class="i i-close"></i></span></div><div class="tab"><span class="chip">PORT</span><span class="tab-title">Portfolio</span><span class="tab-x"><i class="i i-close"></i></span></div><div class="tab"><span class="tab-title">Macro</span><span class="tab-x"><i class="i i-close"></i></span></div><button class="tab-add" title="New tab (Ctrl+T)"><i class="i i-plus"></i></button></nav>
+  <div class="tb-drag"></div>
+  <div class="cmdline"><i class="i i-search"></i><span class="ph">Search functions, securities, commands</span><span class="kbd">Ctrl K</span></div>
+  <div class="tb-status"><span><b>NY 10:45:01</b></span><span>UTC 15:45:01</span><span class="row" style="gap:5px"><span class="dot live"></span><b>Live</b></span><span class="notif"><i class="i i-bell"></i><em>3</em></span></div>
+  <div class="winctl"><button><i class="i i-min"></i></button><button><i class="i i-max"></i></button><button class="close"><i class="i i-close"></i></button></div>
+</header>
+<div class="ph"><i class="i i-drag ph-drag"></i><span class="chip accent">JRNL</span><span class="ph-title">Research journal <span>NVIDIA Corp · Buyside EQ · idea events, notes and verified extractions</span></span><span class="ph-sp"></span><span class="ph-sec">NVDA US <em>EQ</em><i class="i i-chev"></i></span><span class="ph-link a" title="Link group"></span><span class="ph-sp" style="flex:0 0 6px"></span><span class="fresh a">A</span><button class="ph-opt"><i class="i i-menu"></i>Options</button><button class="ph-btn" title="Restore"><i class="i i-restore"></i></button><button class="ph-btn close"><i class="i i-close"></i></button></div>
+<nav class="ftabs app-row"><button class="tbtn icon"><i class="i i-back"></i></button><button class="tbtn icon disabled"><i class="i i-fwd"></i></button><span class="vsep" style="margin:6px 6px"></span><span class="ftab">Ideas</span><span class="ftab">Documents</span><span class="ftab">Tearsheet</span><span class="ftab">Notes</span><span class="ftab active">Journal</span><span class="ftab">Authoring</span><span class="ftab">Reports</span><span class="ftab">Controls</span><span class="ftab">Activity</span><div class="right"><button class="tbtn"><i class="i i-ai" style="color:var(--accent)"></i>Ask research</button><button class="tbtn"><i class="i i-plus"></i>Create note</button><span class="vsep"></span><button class="tbtn">Buyside EQ team<i class="i i-chev"></i></button></div></nav>
+
+<main class="fn-body">
+<!-- ===== control strip ===== -->
+<section class="mod ctl">
+  <span class="lbl">Security</span><span class="select sm" style="width:122px;color:var(--text-strong)">NVDA US <span class="faint">EQ</span><i class="i i-chev"></i></span>
+  <span class="lbl" style="margin-left:6px">Idea</span><span class="select sm" style="width:230px"><span>NVDA US · Long · <span style="color:var(--text-strong)">Invested</span> · D. Park</span><i class="i i-chev"></i></span>
+  <span class="lbl" style="margin-left:6px">Range</span><span class="select sm" style="width:128px">Since initiation<i class="i i-chev"></i></span>
+  <span class="vsep"></span>
+  <span class="lbl">Order by</span><span class="seg"><span class="on">Recorded (tx)</span><span>Effective (valid)</span></span>
+  <span class="lbl" style="margin-left:6px">As of tx</span><span class="asof"><i class="i i-clock"></i>2026-12-07 15:45:01Z<span class="faint">now</span></span>
+  <span class="lbl" style="margin-left:4px">Valid at</span><span class="asof">now<i class="i i-chev"></i></span>
+  <span class="vsep"></span>
+  <span class="check"><span class="cb on"></span>Show superseded</span>
+  <span class="check" style="margin-left:6px"><span class="cb on"></span>Group by day</span>
+    <div class="r">
+    
+    <button class="btn glass sm"><i class="i i-plus"></i>Add note</button>
+    <button class="btn glass sm"><i class="i i-pen"></i>Record event</button>
+    <button class="btn ghost sm"><i class="i i-export"></i>Export MD / PDF<i class="i i-chev" style="width:9px;height:9px"></i></button>
+  </div>
+</section>
+
+<!-- ===== filter rail ===== -->
+<section class="mod">
+  <div class="mod-h"><span class="t">Filters</span><span class="r"><span class="accent">Reset</span></span></div>
+  <div class="mod-b">
+    <div class="fsec">
+      <div class="fsec-h"><span class="cb on"></span><span class="eyebrow m">Idea events</span><span class="n">22</span></div>
+      <div class="fi"><span class="cb on"></span><span class="chip accent">INIT</span>Initiation<span class="n">1</span></div>
+      <div class="fi"><span class="cb on"></span><span class="chip outline">STAGE</span>Stage change<span class="n">4</span></div>
+      <div class="fi"><span class="cb on"></span><span class="chip outline">REC</span>Rec change<span class="n">3</span></div>
+      <div class="fi"><span class="cb on"></span><span class="chip outline">PT</span>Target change<span class="n">4</span></div>
+      <div class="fi"><span class="cb on"></span><span class="chip outline">THESIS</span>Thesis update<span class="n">5</span></div>
+      <div class="fi"><span class="cb on"></span><span class="chip outline">LINK</span>Note link<span class="n">3</span></div>
+      <div class="fi"><span class="cb on"></span><span class="chip warn">CORR</span>Correction<span class="n">2</span></div>
+      <div class="fi off"><span class="cb on"></span><span class="chip outline">CLOSE</span>Close / reopen<span class="n">0</span></div>
+    </div>
+    <div class="fsec">
+      <div class="fsec-h"><span class="cb on"></span><span class="eyebrow m">Notes</span><span class="n">24</span></div>
+      <div class="fi"><span class="cb on"></span><span class="chip">NOTE</span>Thesis<span class="n">5</span></div>
+      <div class="fi"><span class="cb on"></span><span class="chip">NOTE</span>Rec update<span class="n">3</span></div>
+      <div class="fi"><span class="cb on"></span><span class="chip">NOTE</span>Meeting / call<span class="n">6</span></div>
+      <div class="fi"><span class="cb on"></span><span class="chip">NOTE</span>Company model<span class="n">4</span></div>
+      <div class="fi"><span class="cb on"></span><span class="chip">NOTE</span>Earnings recap<span class="n">4</span></div>
+      <div class="fi"><span class="cb on"></span><span class="chip">NOTE</span>Memo<span class="n">2</span></div>
+    </div>
+    <div class="fsec">
+      <div class="fsec-h"><span class="cb on"></span><span class="eyebrow m">Extractions</span><span class="n">18</span></div>
+      <div class="fi"><span class="cb on"></span><span class="chip accent">KPI</span>KPI mention<span class="n">8</span></div>
+      <div class="fi"><span class="cb on"></span><span class="chip accent">PX TGT</span>Price target<span class="n">3</span></div>
+      <div class="fi"><span class="cb on"></span><span class="chip accent">REC</span>Rec change<span class="n">2</span></div>
+      <div class="fi"><span class="cb on"></span><span class="chip accent">SENT</span>Sentiment<span class="n">4</span></div>
+      <div class="fi"><span class="cb on"></span><span class="chip accent">TOPIC</span>Topic<span class="n">1</span></div>
+      <div class="fi" style="margin-top:2px"><span class="radio on"></span>Human verified only<span class="n">D5</span></div>
+      <div class="fi hid">auto_extracted, hidden<span class="n">3</span></div>
+      <div class="fi hid">rejected, hidden<span class="n" style="color:var(--text-faint)">1</span></div>
+    </div>
+    <div class="fsec">
+      <div class="fsec-h"><span class="eyebrow m">Recorded by</span><span class="n">3</span></div>
+      <div class="fi"><span class="cb on"></span>A. Moreau <span class="faint" style="font-size:var(--fs-label)">analyst</span><span class="n">31</span></div>
+      <div class="fi"><span class="cb on"></span>D. Park <span class="faint" style="font-size:var(--fs-label)">PM</span><span class="n">22</span></div>
+      <div class="fi"><span class="cb on"></span>J. Tanaka <span class="faint" style="font-size:var(--fs-label)">analyst</span><span class="n">11</span></div>
+    </div>
+    <div class="fsec">
+      <div class="fsec-h"><span class="eyebrow m">Event source</span></div>
+      <div class="fi"><span class="cb on"></span>User<span class="n">15</span></div>
+      <div class="fi"><span class="cb on"></span>Note<span class="n">4</span></div>
+      <div class="fi"><span class="cb on"></span>Extraction<span class="n">3</span></div>
+      <div class="fi off"><span class="cb"></span>Bundle import<span class="n">0</span></div>
+    </div>
+    <div class="fsec">
+      <div class="fsec-h"><span class="eyebrow m">Effective range</span><span class="n">valid time</span></div>
+      <div class="fdate"><span class="input sm" style="color:var(--text)">06/11/2025</span><span class="faint">→</span><span class="input sm" style="color:var(--text)">12/07/2026</span></div>
+    </div>
+    <div class="fsec">
+      <div class="fsec-h"><span class="eyebrow m">Saved views</span></div>
+      <div class="sv on">All activity<span class="n">64</span></div>
+      <div class="sv">Decisions only<span class="n">22</span></div>
+      <div class="sv">Evidence, verified<span class="n">18</span></div>
+      <div class="sv">Back-dated &amp; corrections<span class="n">9</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- ===== feed (hero) ===== -->
+<section class="mod">
+  <div class="mod-h"><span class="t">Journal<span>NVDA US · NVIDIA Corp · 64 entries since initiation 06/11/2025 · newest first by recorded time</span></span>
+    <span class="r"><span>Day</span><i class="i i-chev"></i><span class="vsep" style="margin:5px 2px"></span><span>Expand all</span><span class="vsep" style="margin:5px 2px"></span><i class="i i-refresh"></i></span></div>
+  <div class="ftool">
+    <span class="lbl" style="margin-right:2px">Kinds</span>
+    <span class="tag on">All<b>64</b></span>
+    <span class="tag on">Idea events<b>22</b></span>
+    <span class="tag on">Notes<b>24</b></span>
+    <span class="tag on">Verified extractions<b>18</b></span>
+    <span class="vsep" style="margin:6px 4px"></span>
+    <span class="tag">Initiation</span><span class="tag">Stage</span><span class="tag">Rec</span><span class="tag">Target</span><span class="tag">Thesis</span><span class="tag">Correction</span><span class="tag">KPI</span><span class="tag">Sentiment</span>
+    <span class="grow"></span>
+    <span class="input sm" style="width:250px"><i class="i i-search" style="width:10px;height:10px;color:var(--text-faint)"></i><span class="hint">Filter title, quote, author, event id</span></span>
+  </div>
+  <div class="jcols"><span class="sorted" style="grid-column:1 / 3">Tx NY</span><span>Kind</span><span>Entry · evidence</span><span>By</span><span>Effective (valid time)</span></div>
+  <div class="feed">
+
+    <div class="day"><span class="d">Mon 07 Dec 2026</span><span class="tag on" style="height:16px">Today</span><span class="n">4 entries</span><span class="sp"></span><span class="st">State as recorded now <b>Invested · Hold · PT 400</b></span><span class="px">NVDA<b>197.08</b><span class="up">+1.19%</span></span></div>
+
+    <div class="je">
+      <div class="tm">10:44</div><div class="rl"><i class="nt"></i></div>
+      <div class="kd"><span class="chip">NOTE</span><span class="kn">Rec update</span></div>
+      <div class="bd"><span class="ttl">NVIDIA Corp: upgrade to Add, base target raised to 420 <span class="x">· revision r7 saved · draft r8 open (3 unsaved changes)</span></span>
+        <div class="meta" style="margin-top:2px"><span class="side"><span class="chip outline">REC</span>Hold <span class="faint">→</span> <b>Add</b></span><span class="side"><span class="chip outline">PT</span>250 / 400 / 500 <span class="faint">→</span> <b>260 / 420 / 520</b> USD</span><span class="rv w">proposed · not applied</span><span>awaits explicit confirm on save</span></div></div>
+      <div class="by">A. Moreau<small>analyst</small></div>
+      <div class="ef">= recorded</div>
+    </div>
+
+    <div class="je">
+      <div class="tm">10:31</div><div class="rl"><i class="ex"></i></div>
+      <div class="kd"><span class="chip accent">KPI</span><span class="kn">KPI mention</span></div>
+      <div class="bd"><span class="ttl">Data center revenue <span class="x">USD 51.2 bn · +66% YoY · Q3 FY27</span></span>
+        <div class="q">“Data center revenue was a record <mark>$51.2 billion</mark>, up <mark>66%</mark> from a year ago.”</div>
+        <div class="meta"><span class="rv"><i class="i i-check"></i>human verified</span><i class="i i-doc" style="width:10px;height:10px"></i><b>Q3 FY27 results release</b><span>PDF · 14 pp</span><span class="pg">p. 2</span><span class="s">·</span><span>sha256 <b>7c1e…a4d0</b></span><span class="s">·</span><span>chars 1,204–1,276</span><span class="s">·</span><span>kpi_mention</span></div></div>
+      <div class="by">rules:v1<small>verified D. Park</small></div>
+      <div class="ef"><b>11/19/26 16:20</b><span class="bk">DOC TIME · BACK-DATED 17D</span></div>
+    </div>
+
+    <div class="je">
+      <div class="tm">09:58</div><div class="rl"><i class="ev"></i></div>
+      <div class="kd"><span class="chip outline">LINK</span><span class="kn">NoteLink</span></div>
+      <div class="bd"><span class="ttl">Linked “Q3 FY27 results release” to idea <span class="x">· PDF · 14 pp · parsed 12/04 · 3 extractions (2 verified, 1 awaiting review)</span></span></div>
+      <div class="by">A. Moreau</div>
+      <div class="ef">= recorded</div>
+    </div>
+
+    <div class="je sel">
+      <div class="tm" style="color:var(--text-strong)">09:12</div><div class="rl"><i class="cr"></i></div>
+      <div class="kd"><span class="chip warn">CORR</span><span class="kn">Correction</span></div>
+      <div class="bd"><span class="ttl">Stage Invested: effective date corrected <span class="x">· supersedes StageChange <span style="color:var(--text)">0193a6e2-4b1c</span> recorded 11/09 08:55</span></span>
+        <div class="meta" style="margin-top:2px"><span class="side">effective <span class="dlt"><s>11/04 16:00</s><span class="faint">→</span><em>11/05 16:00</em></span></span><span class="side">px ref <span class="dlt"><s>186.02</s><span class="faint">→</span><em>189.33</em></span><span class="faint">close 11/05</span></span><span class="side">days in stage <b>32</b></span><span class="side">chg in stage <b class="up">+4.1%</b></span></div><div class="ex-line">Reason: “Custodian confirms the fill at the 11/05 close; the stage change was entered for 11/04 by mistake.”</div></div>
+      <div class="by">D. Park<small>PM · append-only</small></div>
+      <div class="ef"><b>11/05/26 16:00</b><span class="bk">BACK-DATED 31D 17H · CORR.</span></div>
+    </div>
+
+    <div class="day"><span class="d">Fri 04 Dec 2026</span><span class="n">3 entries</span><span class="sp"></span><span class="st">State as recorded EOD <b>Invested · Hold · PT 400</b></span><span class="px">close<b>194.77</b><span class="down">−0.89%</span></span></div>
+
+    <div class="je">
+      <div class="tm">17:05</div><div class="rl"><i class="ex"></i></div>
+      <div class="kd"><span class="chip accent">KPI</span><span class="kn">KPI mention</span></div>
+      <div class="bd"><span class="ttl">Gross margin (GAAP) <span class="x">73.5% · Q3 FY27</span></span>
+        <div class="q">“GAAP gross margin was <mark>73.5%</mark>, up 1.1 points sequentially on rack-scale mix.”</div>
+        <div class="meta"><span class="rv"><i class="i i-check"></i>human verified</span><i class="i i-doc" style="width:10px;height:10px"></i><b>Q3 FY27 results release</b><span>PDF</span><span class="pg">p. 3</span><span class="s">·</span><span>sha256 <b>7c1e…a4d0</b></span><span class="s">·</span><span>chars 388–455</span><span class="s">·</span><span>rms.structure.v1</span></div></div>
+      <div class="by">llm gateway<small>verified D. Park</small></div>
+      <div class="ef"><b>11/19/26 16:20</b><span class="bk">DOC TIME · BACK-DATED 15D</span></div>
+    </div>
+
+    <div class="je">
+      <div class="tm">16:20</div><div class="rl"><i class="ex"></i></div>
+      <div class="kd"><span class="chip accent">SENT</span><span class="kn">Sentiment</span></div>
+      <div class="bd"><span class="ttl">Positive <span class="x">score +0.42 · topic supply-chain · packaging lead times easing</span></span>
+        <div class="q">“…lead times for CoWoS-L slots shortened to <mark>14 weeks</mark>, the first easing this cycle.”</div>
+        <div class="meta"><span class="rv"><i class="i i-check"></i>human verified</span><i class="i i-doc" style="width:10px;height:10px"></i><b>Broker e-mail: packaging lead times</b><span>EML</span><span class="pg">p. 1</span><span class="s">·</span><span>sha256 <b>3b90…e61f</b></span><span class="s">·</span><span>chunk c:a07d</span><span class="s">·</span><span>sentiment_en.toml</span></div></div>
+      <div class="by">rules:v1<small>verified A. Moreau</small></div>
+      <div class="ef"><b>11/27/26 07:14</b><span class="bk">SENT TIME · BACK-DATED 7D</span></div>
+    </div>
+
+    <div class="je">
+      <div class="tm">14:05</div><div class="rl"><i class="nt"></i></div>
+      <div class="kd"><span class="chip">NOTE</span><span class="kn">Model</span></div>
+      <div class="bd"><span class="ttl">Company model v10 <span class="x">· DCF + SOTP tabs, data center mix scenarios · Company model v10.xlsx · 2.4 MB · blob 9f2c41e7</span></span></div>
+      <div class="by">D. Park</div>
+      <div class="ef">= recorded</div>
+    </div>
+
+    <div class="day"><span class="d">Thu 03 Dec 2026</span><span class="n">2 entries</span><span class="sp"></span><span class="st">State as recorded EOD <b>Invested · Hold · PT 400</b></span><span class="px">close<b>196.52</b><span class="up">+2.31%</span></span></div>
+
+    <div class="je">
+      <div class="tm">15:30</div><div class="rl"><i class="ex"></i></div>
+      <div class="kd"><span class="chip accent">PX TGT</span><span class="kn">Price target</span></div>
+      <div class="bd"><span class="ttl">External price target 410 <span class="arw">→</span>460 USD <span class="x">· rating outperform → maps to Buy (rec_scale.toml)</span></span>
+        <div class="q">“…we raise our price target to <mark>$460</mark> from <mark>$410</mark>, reiterating Outperform on rack-scale ramp.”</div>
+        <div class="meta"><span class="rv"><i class="i i-check"></i>human verified</span><i class="i i-doc" style="width:10px;height:10px"></i><b>Broker e-mail 12/03</b><span>EML</span><span class="pg">p. 1</span><span class="s">·</span><span>sha256 <b>d24a…58b3</b></span><span class="s">·</span><span>rec_change.toml</span><span class="s">·</span><span class="rv na">not applied to idea</span><button class="btn outline sm" style="height:16px">Apply to idea…</button></div></div>
+      <div class="by">rules:v1<small>verified A. Moreau</small></div>
+      <div class="ef"><b>12/03/26 07:02</b><span class="bk m">SENT TIME · 8H 28M EARLIER</span></div>
+    </div>
+
+    <div class="je">
+      <div class="tm">11:12</div><div class="rl"><i class="ev"></i></div>
+      <div class="kd"><span class="chip outline">THESIS</span><span class="kn">ThesisUpdate</span></div>
+      <div class="bd"><span class="ttl">Thesis v5 <span class="x">· drift low · supply constraint easing; custom ASIC share (12% vs &lt;10% threshold) kept on watch</span></span>
+        <div class="ex-line">KPIs: data center +66% <span class="faint">vs &gt;50%</span> on track · gross margin 73.5% <span class="faint">vs &gt;72%</span> on track · capex +24% <span class="faint">vs &gt;30%</span> watch</div></div>
+      <div class="by">A. Moreau<small>source note r5</small></div>
+      <div class="ef">= recorded</div>
+    </div>
+
+    <div class="day"><span class="d">Tue 01 Dec 2026</span><span class="n">1 entry</span><span class="sp"></span><span class="st">State as recorded EOD <b>Invested · Hold · PT 400</b></span><span class="px">close<b>192.10</b><span class="up">+0.64%</span></span></div>
+
+    <div class="je">
+      <div class="tm">09:40</div><div class="rl"><i class="nt"></i></div>
+      <div class="kd"><span class="chip">NOTE</span><span class="kn">Meeting / call</span></div>
+      <div class="bd"><span class="ttl">Expert call: rack-scale power and liquid cooling <span class="x">· 3 pp · tags supply-chain, ai-capex · 1 KPI mention awaiting review</span></span></div>
+      <div class="by">J. Tanaka</div>
+      <div class="ef">= recorded</div>
+    </div>
+
+    <div class="day"><span class="d">Wed 18 Nov 2026</span><span class="n">2 entries</span><span class="sp"></span><span class="st">State as recorded EOD <b>Invested · Buy → Hold · PT 350 → 400</b></span><span class="px">close<b>175.03</b><span class="down">−3.94%</span></span></div>
+
+    <div class="je">
+      <div class="tm">16:05</div><div class="rl"><i class="ev"></i></div>
+      <div class="kd"><span class="chip down">REC</span><span class="kn">RecChange</span></div>
+      <div class="bd"><span class="ttl">Buy <span class="arw">→</span>Hold <span class="x">· px ref 175.03 (close 11/18) · “Position at full 5.8% weight; a risk-budget call, not a view change.”</span></span></div>
+      <div class="by">D. Park</div>
+      <div class="ef">= recorded</div>
+    </div>
+
+    <div class="je">
+      <div class="tm">16:05</div><div class="rl"><i class="ev"></i></div>
+      <div class="kd"><span class="chip outline">PT</span><span class="kn">TargetChange</span></div>
+      <div class="bd"><span class="ttl">Base 350 <span class="arw">→</span>400 <span class="x">· bull 450 → 500 · bear 230 → 250 USD · exp. return <span class="up">+128.5%</span> at ref · model v9 · source note 0193a1f0</span></span></div>
+      <div class="by">A. Moreau</div>
+      <div class="ef">= recorded</div>
+    </div>
+
+    <div class="day"><span class="d">Mon 09 Nov 2026</span><span class="n">1 entry · superseded</span><span class="sp"></span><span class="st">State as recorded EOD <b>Active → Invested</b></span><span class="px">close<b>183.88</b><span class="down">−1.14%</span></span></div>
+
+    <div class="je sup">
+      <div class="tm">08:55</div><div class="rl"><i class="ev" style="opacity:.5"></i></div>
+      <div class="kd"><span class="chip outline">STAGE</span><span class="kn">StageChange</span></div>
+      <div class="bd"><span class="ttl"><span class="st-x">Active → Invested · effective 11/04 16:00 · px ref 186.02</span> <span class="rv w" style="vertical-align:1px">superseded by CORR 12/07 09:12</span></span></div>
+      <div class="by" style="color:var(--text-faint)">D. Park</div>
+      <div class="ef" style="color:var(--text-faint)"><span style="text-decoration:line-through">11/04/26 16:00</span><span class="bk m">BACK-DATED 4D 17H</span></div>
+    </div>
+
+    <div class="day"><span class="d">Fri 06 Nov 2026</span><span class="n">1 entry</span><span class="sp"></span><span class="st">State as recorded EOD <b>Active</b></span><span class="px">close<b>186.00</b><span class="down">−1.76%</span></span></div>
+
+    <div class="je">
+      <div class="tm">12:30</div><div class="rl"><i class="nt"></i></div>
+      <div class="kd"><span class="chip">NOTE</span><span class="kn">Memo</span></div>
+      <div class="bd"><span class="ttl">Position sizing memo: initiate 5.8% in US core equity <span class="x">· 2 pp · linked to PRTU · approved by D. Park</span></span></div>
+      <div class="by">A. Moreau</div>
+      <div class="ef">= recorded</div>
+    </div>
+
+    <div class="gap-row"><span class="gl"></span><i class="i i-more"></i><b>49 entries collapsed</b><span>12 Jun 2025 – 05 Nov 2026</span><span>15 idea events · 20 notes · 14 verified extractions</span><span class="sp"></span><span>incl. WIP 07/22/25 · Active 10/27/25 · PT 240, 300, 350</span><button class="btn ghost sm">Expand<i class="i i-chev" style="width:9px;height:9px"></i></button></div>
+
+    <div class="day"><span class="d">Wed 11 Jun 2025</span><span class="n">1 entry · idea created</span><span class="sp"></span><span class="st">State as recorded EOD <b>Idea · Buy · PT 180</b></span><span class="px">close<b>142.30</b><span class="up">+0.41%</span></span></div>
+
+    <div class="je">
+      <div class="tm">09:30</div><div class="rl"><i class="ev" style="border-color:var(--accent)"></i></div>
+      <div class="kd"><span class="chip accent">INIT</span><span class="kn">Created</span></div>
+      <div class="bd"><span class="ttl">Idea created: NVDA US long <span class="x">· stage <span class="stg idea">Idea</span> · rec Buy · targets bear 120 / base 180 / bull 240 USD · px ref 142.30</span></span>
+        <div class="ex-line">“AI infrastructure leader; demand for training and inference outruns supply through 2026.” <span class="faint">· thesis note v1 · Buyside EQ</span></div></div>
+      <div class="by">A. Moreau<small>owner</small></div>
+      <div class="ef">= recorded</div>
+    </div>
+
+    <div class="endrow"><span class="gl"></span><i class="i i-check" style="width:10px;height:10px;color:var(--up)"></i><b>Start of journal</b><span>idea initiated 06/11/2025 09:30 NY · 544 days · 64 entries in the append-only log</span><span class="sp"></span><span>hash chain verified seq 1 → 2,418</span></div>
+
+    <div class="fake-scroll" style="top:0;height:64px"></div>
+  </div>
+  <div class="ffoot"><span><b>64</b> entries</span><span><b>15</b> shown · 49 collapsed</span><span>Events <b>22</b> · Notes <b>24</b> · Extractions <b>18</b> verified</span><span>Back-dated <b>9</b></span><span>Superseded <b>2</b></span><span class="sp"></span><span>Fold as of tx <b>2026-12-07 15:45:01Z</b> · valid now</span><span>Times NY · tx clock injected</span></div>
+</section>
+
+<!-- ===== right rail ===== -->
+<div class="rail">
+  <section class="mod" style="flex:none">
+    <div class="mod-h"><span class="t">Idea state<span>PIT fold · tx now · valid now</span></span><span class="r">evt 64 · <span class="accent">TEAR</span></span></div>
+    <div class="hero">
+      <div><div class="eyebrow">Stage</div><div class="stat sm" style="margin-top:4px"><div class="v"><span class="stg inv" style="height:18px;font-size:var(--fs-micro);vertical-align:4px">Invested</span></div><div class="d">since 11/05/26 · 32 d</div></div></div>
+      <div><div class="eyebrow">Rec</div><div class="stat sm"><div class="v">Hold</div><div class="d">since 11/18 · 175.03</div></div></div>
+      <div><div class="eyebrow">Base PT</div><div class="stat sm"><div class="v">400<small>USD</small></div><div class="d">bull 500 · bear 250</div></div></div>
+    </div>
+    <div class="kv2">
+      <dl class="kv"><dt>Last <span class="fresh a" style="margin-left:4px">A</span></dt><dd>197.08</dd><dt>Chg in stage</dt><dd class="up">+4.1%</dd><dt>Chg since rec</dt><dd class="up">+12.6%</dd><dt>Exp. return</dt><dd class="up">+103.0%</dd><dt>Risk / reward</dt><dd><span class="faint" style="font-size:var(--fs-label)">bear ≥ last</span> —</dd></dl>
+      <dl class="kv"><dt>Direction</dt><dd>Long</dd><dt>Owner</dt><dd>D. Park</dd><dt>Analyst</dt><dd>A. Moreau</dd><dt>Theme</dt><dd>Tech trifecta</dd><dt>Initiated</dt><dd>06/11/2025</dd></dl>
+    </div>
+  </section>
+
+  <section class="mod" style="flex:none;height:236px">
+    <div class="mod-h"><span class="t">Price &amp; lifecycle<span>NVDA US · daily close · split-adj.</span></span><span class="r"><span class="seg sm"><span>3M</span><span>1Y</span><span class="on">Since init.</span></span></span></div>
+    <div style="flex:none;display:flex;align-items:center;gap:10px;height:20px;padding:0 10px" class="lg-inline">
+      <span><i class="mk" style="background:var(--text);transform:rotate(45deg) scale(.8)"></i>stage</span>
+      <span><i class="mk" style="background:var(--up);clip-path:polygon(50% 0,100% 100%,0 100%);margin-right:1px"></i><i class="mk" style="background:var(--down);clip-path:polygon(50% 100%,0 0,100% 0)"></i>rec</span>
+      
+      <span><i class="mk" style="background:var(--text-muted);border-radius:50%"></i>note</span>
+      <span><i class="mk" style="border:1px solid var(--accent);transform:rotate(45deg) scale(.8)"></i>extraction</span>
+      <span><i class="mk" style="border:1px solid var(--warn);border-radius:50%"></i>correction</span>
+    </div>
+    <div class="mod-b"><svg class="svgc" width="442" height="190"><rect x="8.0" y="20" width="29.4" height="4" fill="var(--glass)"/><line class="bandl" x1="8.0" x2="8.0" y1="20" y2="168"/><text class="bt" x="11.0" y="15">IDEA</text><rect x="37.4" y="20" width="69.5" height="4" fill="var(--accent-dim)"/><line class="bandl" x1="37.4" x2="37.4" y1="20" y2="168"/><text class="bt" x="40.4" y="15">WIP</text><rect x="106.9" y="20" width="268.1" height="4" fill="var(--up-fill)"/><line class="bandl" x1="106.9" x2="106.9" y1="20" y2="168"/><text class="bt" x="109.9" y="15">ACTIVE</text><rect x="375.1" y="20" width="22.9" height="4" fill="var(--glass-strong)"/><line class="bandl" x1="375.1" x2="375.1" y1="20" y2="168"/><text class="bt" x="373.1" y="15" text-anchor="end" style="fill:var(--text-muted)">INVESTED</text><line class="gl" x1="8" x2="398" y1="146.4" y2="146.4"/><text x="404" y="149.4">140</text><line class="gl" x1="8" x2="398" y1="115.6" y2="115.6"/><text x="404" y="118.6">160</text><line class="gl" x1="8" x2="398" y1="84.8" y2="84.8"/><text x="404" y="87.8">180</text><line class="gl" x1="8" x2="398" y1="53.9" y2="53.9"/><line class="gl" x1="8" x2="398" y1="23.1" y2="23.1"/><text x="404" y="26.1">220</text><text x="22.3" y="182" text-anchor="middle">Jul 25</text><text x="88.3" y="182" text-anchor="middle">Oct</text><text x="154.2" y="182" text-anchor="middle">Jan 26</text><text x="218.8" y="182" text-anchor="middle">Apr</text><text x="284.0" y="182" text-anchor="middle">Jul</text><text x="350.0" y="182" text-anchor="middle">Oct</text><path d="M8.0 142.9 L8.7 142.2 L9.4 141.2 L11.6 139.5 L12.3 140.3 L13.0 141.7 L13.7 140.3 L14.5 139.4 L16.6 140.3 L17.3 141.0 L18.0 141.2 L18.8 141.5 L19.5 144.1 L21.6 143.0 L22.3 140.1 L23.1 139.1 L23.8 139.9 L24.5 138.3 L26.6 136.5 L27.4 131.0 L28.1 133.8 L28.8 136.9 L29.5 137.8 L31.7 138.4 L32.4 143.0 L33.1 136.2 L33.8 136.3 L34.5 136.1 L36.7 130.8 L37.4 129.3 L38.1 129.5 L38.8 129.4 L39.5 129.2 L41.7 129.5 L42.4 128.0 L43.1 132.8 L43.8 133.3 L44.6 132.8 L46.7 130.9 L47.4 128.7 L48.1 128.4 L48.9 127.8 L49.6 127.4 L51.7 129.9 L52.4 127.5 L53.2 129.9 L53.9 129.6 L54.6 129.7 L56.8 124.3 L57.5 121.7 L58.2 119.9 L58.9 123.4 L59.6 122.0 L61.8 124.7 L62.5 124.0 L63.2 123.3 L63.9 125.0 L64.6 123.9 L66.8 121.8 L67.5 122.3 L68.2 120.7 L68.9 120.5 L69.7 120.0 L71.8 116.0 L72.5 115.8 L73.2 113.9 L74.0 115.1 L74.7 116.5 L76.8 115.0 L77.5 115.2 L78.3 114.8 L79.0 115.0 L79.7 111.6 L81.8 106.8 L82.6 107.9 L83.3 107.3 L84.0 109.8 L84.7 111.8 L86.9 114.3 L87.6 113.6 L88.3 114.9 L89.0 119.0 L89.7 115.9 L91.9 117.2 L92.6 116.5 L93.3 119.2 L94.0 116.3 L94.7 112.0 L96.9 108.0 L97.6 107.1 L98.3 106.4 L99.0 105.7 L99.8 105.5 L101.9 102.6 L102.6 106.2 L103.3 107.2 L104.1 108.9 L104.8 109.2 L106.9 108.6 L107.7 109.3 L108.4 110.3 L109.1 110.4 L109.8 110.9 L112.0 113.2 L112.7 115.1 L113.4 113.7 L114.1 110.4 L114.8 109.4 L117.0 109.1 L117.7 110.7 L118.4 112.6 L119.1 114.4 L119.8 115.7 L122.0 112.4 L122.7 110.7 L123.4 113.1 L124.1 114.0 L124.9 118.4 L127.0 115.5 L127.7 117.7 L128.4 116.7 L129.2 115.1 L129.9 113.2 L132.0 113.9 L132.7 114.0 L133.5 114.9 L134.2 118.5 L134.9 121.1 L137.0 119.5 L137.8 119.6 L138.5 121.6 L139.2 120.3 L139.9 120.0 L142.1 121.9 L142.8 118.1 L143.5 121.9 L144.2 118.9 L144.9 119.0 L147.1 116.0 L147.8 118.6 L148.5 121.5 L149.2 119.1 L149.9 121.4 L152.1 122.0 L152.8 120.2 L153.5 124.2 L154.2 125.3 L155.0 127.0 L157.1 128.1 L157.8 129.6 L158.6 129.8 L159.3 130.5 L160.0 131.3 L162.1 126.9 L162.9 125.8 L163.6 126.5 L164.3 126.9 L165.0 125.3 L167.2 117.6 L167.9 119.9 L168.6 116.7 L169.3 119.6 L170.0 115.5 L172.2 114.4 L172.9 113.5 L173.6 112.7 L174.3 116.1 L175.0 111.0 L177.2 107.5 L177.9 106.7 L178.6 108.1 L179.3 111.4 L180.1 111.1 L182.2 108.2 L182.9 109.4 L183.6 110.8 L184.4 108.1 L185.1 106.3 L187.2 103.6 L187.9 106.1 L188.7 100.8 L189.4 98.5 L190.1 96.7 L192.2 95.6 L193.0 94.1 L193.7 92.8 L194.4 96.0 L195.1 94.4 L197.3 96.5 L198.0 96.1 L198.7 94.5 L199.4 95.1 L200.1 95.8 L202.3 90.5 L203.0 88.8 L203.7 91.6 L204.4 94.2 L205.2 95.6 L207.3 97.0 L208.0 99.1 L208.7 103.6 L209.5 99.4 L210.2 98.9 L212.3 100.9 L213.0 102.1 L213.8 99.8 L214.5 97.6 L215.2 98.2 L217.3 96.9 L218.1 96.4 L218.8 93.3 L219.5 96.9 L220.2 98.5 L222.4 95.2 L223.1 94.0 L223.8 94.7 L224.5 95.7 L225.2 96.3 L227.4 97.2 L228.1 98.3 L228.8 98.0 L229.5 97.1 L230.2 97.1 L232.4 96.7 L233.1 96.7 L233.8 96.5 L234.5 96.0 L235.3 96.6 L237.4 94.2 L238.1 99.3 L238.8 99.5 L239.6 100.3 L240.3 103.5 L242.4 104.9 L243.1 106.7 L243.9 108.4 L244.6 108.3 L245.3 109.8 L247.4 106.9 L248.2 102.0 L248.9 104.3 L249.6 105.6 L250.3 102.9 L252.5 105.1 L253.2 107.8 L253.9 110.0 L254.6 103.8 L255.3 100.9 L257.5 104.2 L258.2 106.2 L258.9 104.8 L259.6 104.5 L260.4 106.9 L262.5 110.2 L263.2 108.2 L263.9 108.4 L264.7 106.8 L265.4 105.4 L267.5 103.6 L268.2 102.9 L269.0 103.7 L269.7 103.2 L270.4 103.2 L272.5 102.2 L273.3 102.8 L274.0 102.6 L274.7 102.8 L275.4 104.4 L277.6 104.3 L278.3 105.8 L279.0 102.2 L279.7 102.9 L280.4 102.6 L282.6 101.0 L283.3 99.8 L284.0 95.8 L284.7 97.5 L285.4 95.1 L287.6 94.1 L288.3 89.9 L289.0 90.3 L289.7 87.1 L290.5 85.0 L292.6 79.8 L293.3 77.6 L294.0 77.7 L294.8 77.4 L295.5 75.1 L297.6 73.6 L298.3 72.8 L299.1 72.8 L299.8 70.8 L300.5 69.7 L302.7 68.0 L303.4 64.8 L304.1 63.8 L304.8 61.6 L305.5 63.0 L307.7 60.2 L308.4 65.5 L309.1 67.7 L309.8 68.2 L310.5 65.2 L312.7 66.5 L313.4 66.7 L314.1 65.3 L314.8 65.5 L315.6 66.2 L317.7 63.3 L318.4 61.3 L319.1 59.9 L319.9 59.3 L320.6 58.5 L322.7 55.7 L323.4 56.0 L324.2 55.6 L324.9 55.0 L325.6 57.5 L327.7 56.8 L328.5 50.5 L329.2 55.7 L329.9 56.5 L330.6 56.5 L332.8 51.7 L333.5 55.9 L334.2 51.0 L334.9 49.7 L335.6 49.0 L337.8 48.0 L338.5 48.2 L339.2 50.9 L339.9 48.0 L340.6 46.4 L342.8 44.8 L343.5 48.1 L344.2 48.9 L344.9 48.0 L345.7 46.1 L347.8 46.5 L348.5 46.8 L349.2 45.9 L350.0 47.2 L350.7 46.1 L352.8 44.1 L353.6 42.6 L354.3 43.3 L355.0 50.2 L355.7 48.1 L357.9 45.3 L358.6 44.1 L359.3 43.7 L360.0 43.6 L360.7 42.8 L362.9 42.4 L363.6 41.7 L364.3 46.0 L365.0 47.8 L365.7 49.7 L367.9 57.1 L368.6 56.6 L369.3 55.3 L370.0 54.4 L370.8 61.2 L372.9 70.4 L373.6 74.5 L374.3 75.5 L375.1 70.4 L375.8 78.7 L377.9 78.8 L378.6 86.1 L379.4 90.6 L380.1 90.2 L380.8 90.3 L382.9 95.7 L383.7 98.1 L384.4 92.4 L385.1 82.5 L385.8 85.8 L388.0 87.2 L388.7 84.9 L389.4 83.9 L390.1 79.9 L390.8 77.7 L393.0 71.4 L393.7 66.1 L394.4 71.6 L395.1 59.3 L395.8 62.0 L398.0 58.4 L398.0 168 L8.0 168 Z" fill="var(--glass)" stroke="none"/><path d="M8.0 142.9 L8.7 142.2 L9.4 141.2 L11.6 139.5 L12.3 140.3 L13.0 141.7 L13.7 140.3 L14.5 139.4 L16.6 140.3 L17.3 141.0 L18.0 141.2 L18.8 141.5 L19.5 144.1 L21.6 143.0 L22.3 140.1 L23.1 139.1 L23.8 139.9 L24.5 138.3 L26.6 136.5 L27.4 131.0 L28.1 133.8 L28.8 136.9 L29.5 137.8 L31.7 138.4 L32.4 143.0 L33.1 136.2 L33.8 136.3 L34.5 136.1 L36.7 130.8 L37.4 129.3 L38.1 129.5 L38.8 129.4 L39.5 129.2 L41.7 129.5 L42.4 128.0 L43.1 132.8 L43.8 133.3 L44.6 132.8 L46.7 130.9 L47.4 128.7 L48.1 128.4 L48.9 127.8 L49.6 127.4 L51.7 129.9 L52.4 127.5 L53.2 129.9 L53.9 129.6 L54.6 129.7 L56.8 124.3 L57.5 121.7 L58.2 119.9 L58.9 123.4 L59.6 122.0 L61.8 124.7 L62.5 124.0 L63.2 123.3 L63.9 125.0 L64.6 123.9 L66.8 121.8 L67.5 122.3 L68.2 120.7 L68.9 120.5 L69.7 120.0 L71.8 116.0 L72.5 115.8 L73.2 113.9 L74.0 115.1 L74.7 116.5 L76.8 115.0 L77.5 115.2 L78.3 114.8 L79.0 115.0 L79.7 111.6 L81.8 106.8 L82.6 107.9 L83.3 107.3 L84.0 109.8 L84.7 111.8 L86.9 114.3 L87.6 113.6 L88.3 114.9 L89.0 119.0 L89.7 115.9 L91.9 117.2 L92.6 116.5 L93.3 119.2 L94.0 116.3 L94.7 112.0 L96.9 108.0 L97.6 107.1 L98.3 106.4 L99.0 105.7 L99.8 105.5 L101.9 102.6 L102.6 106.2 L103.3 107.2 L104.1 108.9 L104.8 109.2 L106.9 108.6 L107.7 109.3 L108.4 110.3 L109.1 110.4 L109.8 110.9 L112.0 113.2 L112.7 115.1 L113.4 113.7 L114.1 110.4 L114.8 109.4 L117.0 109.1 L117.7 110.7 L118.4 112.6 L119.1 114.4 L119.8 115.7 L122.0 112.4 L122.7 110.7 L123.4 113.1 L124.1 114.0 L124.9 118.4 L127.0 115.5 L127.7 117.7 L128.4 116.7 L129.2 115.1 L129.9 113.2 L132.0 113.9 L132.7 114.0 L133.5 114.9 L134.2 118.5 L134.9 121.1 L137.0 119.5 L137.8 119.6 L138.5 121.6 L139.2 120.3 L139.9 120.0 L142.1 121.9 L142.8 118.1 L143.5 121.9 L144.2 118.9 L144.9 119.0 L147.1 116.0 L147.8 118.6 L148.5 121.5 L149.2 119.1 L149.9 121.4 L152.1 122.0 L152.8 120.2 L153.5 124.2 L154.2 125.3 L155.0 127.0 L157.1 128.1 L157.8 129.6 L158.6 129.8 L159.3 130.5 L160.0 131.3 L162.1 126.9 L162.9 125.8 L163.6 126.5 L164.3 126.9 L165.0 125.3 L167.2 117.6 L167.9 119.9 L168.6 116.7 L169.3 119.6 L170.0 115.5 L172.2 114.4 L172.9 113.5 L173.6 112.7 L174.3 116.1 L175.0 111.0 L177.2 107.5 L177.9 106.7 L178.6 108.1 L179.3 111.4 L180.1 111.1 L182.2 108.2 L182.9 109.4 L183.6 110.8 L184.4 108.1 L185.1 106.3 L187.2 103.6 L187.9 106.1 L188.7 100.8 L189.4 98.5 L190.1 96.7 L192.2 95.6 L193.0 94.1 L193.7 92.8 L194.4 96.0 L195.1 94.4 L197.3 96.5 L198.0 96.1 L198.7 94.5 L199.4 95.1 L200.1 95.8 L202.3 90.5 L203.0 88.8 L203.7 91.6 L204.4 94.2 L205.2 95.6 L207.3 97.0 L208.0 99.1 L208.7 103.6 L209.5 99.4 L210.2 98.9 L212.3 100.9 L213.0 102.1 L213.8 99.8 L214.5 97.6 L215.2 98.2 L217.3 96.9 L218.1 96.4 L218.8 93.3 L219.5 96.9 L220.2 98.5 L222.4 95.2 L223.1 94.0 L223.8 94.7 L224.5 95.7 L225.2 96.3 L227.4 97.2 L228.1 98.3 L228.8 98.0 L229.5 97.1 L230.2 97.1 L232.4 96.7 L233.1 96.7 L233.8 96.5 L234.5 96.0 L235.3 96.6 L237.4 94.2 L238.1 99.3 L238.8 99.5 L239.6 100.3 L240.3 103.5 L242.4 104.9 L243.1 106.7 L243.9 108.4 L244.6 108.3 L245.3 109.8 L247.4 106.9 L248.2 102.0 L248.9 104.3 L249.6 105.6 L250.3 102.9 L252.5 105.1 L253.2 107.8 L253.9 110.0 L254.6 103.8 L255.3 100.9 L257.5 104.2 L258.2 106.2 L258.9 104.8 L259.6 104.5 L260.4 106.9 L262.5 110.2 L263.2 108.2 L263.9 108.4 L264.7 106.8 L265.4 105.4 L267.5 103.6 L268.2 102.9 L269.0 103.7 L269.7 103.2 L270.4 103.2 L272.5 102.2 L273.3 102.8 L274.0 102.6 L274.7 102.8 L275.4 104.4 L277.6 104.3 L278.3 105.8 L279.0 102.2 L279.7 102.9 L280.4 102.6 L282.6 101.0 L283.3 99.8 L284.0 95.8 L284.7 97.5 L285.4 95.1 L287.6 94.1 L288.3 89.9 L289.0 90.3 L289.7 87.1 L290.5 85.0 L292.6 79.8 L293.3 77.6 L294.0 77.7 L294.8 77.4 L295.5 75.1 L297.6 73.6 L298.3 72.8 L299.1 72.8 L299.8 70.8 L300.5 69.7 L302.7 68.0 L303.4 64.8 L304.1 63.8 L304.8 61.6 L305.5 63.0 L307.7 60.2 L308.4 65.5 L309.1 67.7 L309.8 68.2 L310.5 65.2 L312.7 66.5 L313.4 66.7 L314.1 65.3 L314.8 65.5 L315.6 66.2 L317.7 63.3 L318.4 61.3 L319.1 59.9 L319.9 59.3 L320.6 58.5 L322.7 55.7 L323.4 56.0 L324.2 55.6 L324.9 55.0 L325.6 57.5 L327.7 56.8 L328.5 50.5 L329.2 55.7 L329.9 56.5 L330.6 56.5 L332.8 51.7 L333.5 55.9 L334.2 51.0 L334.9 49.7 L335.6 49.0 L337.8 48.0 L338.5 48.2 L339.2 50.9 L339.9 48.0 L340.6 46.4 L342.8 44.8 L343.5 48.1 L344.2 48.9 L344.9 48.0 L345.7 46.1 L347.8 46.5 L348.5 46.8 L349.2 45.9 L350.0 47.2 L350.7 46.1 L352.8 44.1 L353.6 42.6 L354.3 43.3 L355.0 50.2 L355.7 48.1 L357.9 45.3 L358.6 44.1 L359.3 43.7 L360.0 43.6 L360.7 42.8 L362.9 42.4 L363.6 41.7 L364.3 46.0 L365.0 47.8 L365.7 49.7 L367.9 57.1 L368.6 56.6 L369.3 55.3 L370.0 54.4 L370.8 61.2 L372.9 70.4 L373.6 74.5 L374.3 75.5 L375.1 70.4 L375.8 78.7 L377.9 78.8 L378.6 86.1 L379.4 90.6 L380.1 90.2 L380.8 90.3 L382.9 95.7 L383.7 98.1 L384.4 92.4 L385.1 82.5 L385.8 85.8 L388.0 87.2 L388.7 84.9 L389.4 83.9 L390.1 79.9 L390.8 77.7 L393.0 71.4 L393.7 66.1 L394.4 71.6 L395.1 59.3 L395.8 62.0 L398.0 58.4" fill="none" stroke="var(--text)" stroke-width="1.1"/><line x1="375.1" x2="375.1" y1="20" y2="168" stroke="var(--warn)" stroke-dasharray="2 2" stroke-width="1"/><path d="M37.4 125.3L41.4 129.3L37.4 133.3L33.4 129.3Z" fill="var(--surface-3)" stroke="var(--text)" stroke-width="1"/><path d="M106.9 104.6L110.9 108.6L106.9 112.6L102.9 108.6Z" fill="var(--surface-3)" stroke="var(--text)" stroke-width="1"/><circle cx="53.9" cy="138.6" r="2" fill="var(--text-muted)"/><circle cx="133.5" cy="123.9" r="2" fill="var(--text-muted)"/><circle cx="194.4" cy="105.0" r="2" fill="var(--text-muted)"/><circle cx="254.6" cy="112.8" r="2" fill="var(--text-muted)"/><circle cx="324.9" cy="64.0" r="2" fill="var(--text-muted)"/><circle cx="375.8" cy="87.7" r="2" fill="var(--text-muted)"/><circle cx="389.4" cy="92.9" r="2" fill="var(--text-muted)"/><circle cx="393.7" cy="75.1" r="2" fill="var(--text-muted)"/><circle cx="395.8" cy="71.0" r="2" fill="var(--text-muted)"/><path d="M63.9 113.0L66.9 116.0L63.9 119.0L60.9 116.0Z" fill="none" stroke="var(--accent)" stroke-width="1"/><path d="M124.1 102.0L127.1 105.0L124.1 108.0L121.1 105.0Z" fill="none" stroke="var(--accent)" stroke-width="1"/><path d="M194.4 84.0L197.4 87.0L194.4 90.0L191.4 87.0Z" fill="none" stroke="var(--accent)" stroke-width="1"/><path d="M259.6 92.5L262.6 95.5L259.6 98.5L256.6 95.5Z" fill="none" stroke="var(--accent)" stroke-width="1"/><path d="M324.9 43.0L327.9 46.0L324.9 49.0L321.9 46.0Z" fill="none" stroke="var(--accent)" stroke-width="1"/><path d="M385.1 70.5L388.1 73.5L385.1 76.5L382.1 73.5Z" fill="none" stroke="var(--accent)" stroke-width="1"/><path d="M390.8 65.7L393.8 68.7L390.8 71.7L387.8 68.7Z" fill="none" stroke="var(--accent)" stroke-width="1"/><path d="M393.6 43.8L396.6 46.8L393.6 49.8L390.6 46.8Z" fill="none" stroke="var(--accent)" stroke-width="1"/><path d="M106.9 120.6L110.9 113.6L102.9 113.6Z" fill="var(--down)"/><path d="M228.1 103.3L232.1 110.3L224.1 110.3Z" fill="var(--up)"/><path d="M384.4 104.4L388.4 97.4L380.4 97.4Z" fill="var(--down)"/><path d="M8.0 137.9L13.0 142.9L8.0 147.9L3.0 142.9Z" fill="var(--accent-dim)" stroke="var(--accent)" stroke-width="1"/><text x="16.0" y="146.9" style="fill:var(--accent)">Init</text><path d="M375.1 66.4L379.1 70.4L375.1 74.4L371.1 70.4Z" fill="var(--surface-3)" stroke="var(--text)" stroke-width="1"/><circle cx="375.1" cy="70.4" r="7.5" fill="none" stroke="var(--warn)" stroke-width="1"/><path d="M374.3 72.5L377.3 75.5L374.3 78.5L371.3 75.5Z" fill="none" stroke="var(--text-faint)" stroke-width="1"/><rect x="400" y="51.4" width="36" height="14" rx="1" fill="var(--text)"/><text x="418" y="61.9" text-anchor="middle" style="fill:var(--bg);font-weight:600">197.08</text><text x="371.1" y="164" text-anchor="end" style="fill:var(--warn)">corr. 11/05</text></svg></div>
+  </section>
+
+  <section class="mod" style="flex:none">
+    <div class="mod-h"><span class="t">Stage history<span>effective dates after corrections</span></span><span class="r">4 stages</span></div>
+    <div class="btl"><span>Since init.</span><div class="trk"><i style="left:0.00%;width:calc(7.54% - 1px);background:var(--glass-strong)"></i><i style="left:7.54%;width:calc(17.83% - 1px);background:var(--accent-line)"></i><i style="left:25.37%;width:calc(68.75% - 1px);background:var(--up-fill-strong)"></i><i style="left:94.12%;width:calc(5.88% - 1px);background:var(--text)"></i></div><span></span><div style="position:relative;height:12px;font-size:var(--fs-micro);color:var(--text-faint)"><span style="position:absolute;left:3.8%;transform:translateX(-50%);white-space:nowrap">41d</span><span style="position:absolute;left:16.5%;transform:translateX(-50%);white-space:nowrap">97d</span><span style="position:absolute;left:59.7%;transform:translateX(-50%);white-space:nowrap">374d</span><span style="position:absolute;left:96.0%;transform:translateX(-50%);white-space:nowrap">32d</span></div></div>
+    <table class="tbl xs flush" style="margin-top:2px">
+      <colgroup><col style="width:84px"><col style="width:98px"><col style="width:42px"><col style="width:60px"><col><col style="width:92px"></colgroup>
+      <thead><tr><th>Stage</th><th>From</th><th class="num">Days</th><th class="num">Px ref</th><th class="num">Px chg</th><th class="num">Rec at start</th></tr></thead>
+      <tbody>
+        <tr><td><span class="stg idea">Idea</span></td><td class="dim">06/11/25</td><td class="num">41</td><td class="num">142.30</td><td class="num up">+6.2%</td><td class="num">Buy</td></tr>
+        <tr><td><span class="stg wip">WIP</span></td><td class="dim">07/22/25</td><td class="num">97</td><td class="num">151.12</td><td class="num up">+8.9%</td><td class="num">Buy</td></tr>
+        <tr><td><span class="stg act">Active</span></td><td class="dim">10/27/25</td><td class="num">374</td><td class="num">164.55</td><td class="num up">+15.1%</td><td class="num">Add</td></tr>
+        <tr class="sel"><td><span class="stg inv">Invested</span></td><td>11/05/26 <span class="warn" style="font-size:var(--fs-micro)">corr.</span></td><td class="num">32</td><td class="num">189.33</td><td class="num up">+4.1%</td><td class="num">Buy</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section class="mod" style="flex:1 1 auto">
+    <div class="mod-h"><span class="t">Selected entry<span>Correction · bitemporal</span></span><span class="r"><span class="accent">Open audit</span></span></div>
+    <div class="mod-b">
+      <dl class="kv dkv">
+        <dt>event_id</dt><dd><span class="id">0193b7f4-2a9e-7c1d-b6a0-5e3f91c2d804</span></dd>
+        <dt>kind · supersedes</dt><dd>Correction · <span class="id">0193a6e2-4b1c-7e55-9d12</span></dd>
+        <dt>effective_at (valid)</dt><dd class="w">2026-11-05 21:00:00Z</dd>
+        <dt>recorded_at (tx, injected)</dt><dd>2026-12-07 14:12:37Z</dd>
+        <dt>Prior effective_at</dt><dd class="s">2026-11-04 21:00:00Z · recorded 11/09</dd>
+        <dt>px_ref</dt><dd>189.33 · bar 11/05 · raw · <span class="fresh eod" style="vertical-align:1px">*</span></dd>
+        <dt>recorded_by · source</dt><dd>D. Park (PM) · User</dd>
+                <dt>Audit chain</dt><dd><span class="up">verified</span> · seq 2,418 · <span class="id">a91f…07cd</span></dd>
+      </dl>
+      <div style="padding:6px 10px 0"><p class="statement sm"><b>Nothing is updated in place.</b> The original event stays in the log, struck through; folds before 12/07 09:12 still return 11/04.</p></div>
+    </div>
+  </section>
+
+  <section class="mod" style="flex:none">
+    <div class="mod-h"><span class="t">Awaiting review<span>not in the journal until verified (D5)</span></span><span class="r"><span class="accent">Review 3</span></span></div>
+    <div class="rq"><span class="k">KPI · auto</span><span class="t">Networking revenue $8.2 bn, +162% YoY</span><span class="pg">p. 2</span><span class="when">12/04</span></div>
+    <div class="rq"><span class="k">KPI · auto</span><span class="t">Liquid-cooled rack share above 40%</span><span class="pg">p. 2</span><span class="when">12/01</span></div>
+    <div class="rq"><span class="k">REC · auto</span><span class="t">Broker reiterates Buy, PT $455</span><span class="pg">p. 1</span><span class="when">11/30</span></div>
+  </section>
+</div>
+</main>
+
+<footer class="statusbar">
+  <span class="seg-i">Function <b>RMS · JRNL</b></span>
+  <span class="seg-i">Layout <b>maximized</b></span>
+  <span class="seg-i"><span class="dot live"></span>DataHub <b>1,284</b> ticks/s</span>
+  <span class="seg-i">Journal <b>64</b> entries · fold <b>3 ms</b></span>
+  <span class="seg-i">Research store <b>2,418</b> docs indexed</span>
+  <span class="seg-i">Mem <b>602 MB</b></span>
+  <span class="sp"></span>
+  <span class="seg-i err">No errors</span>
+  <span style="width:96px"></span>
+</footer>
+<div class="demo-tag">Demo data</div>
+</div>
+</body>
+</html>
