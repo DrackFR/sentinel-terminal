@@ -1,6 +1,8 @@
 //! Shared synthetic fixtures for the SPEC-0006 integration tests (no real vendor data).
 #![allow(dead_code, clippy::unwrap_used, clippy::expect_used)]
 
+pub mod app;
+
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
