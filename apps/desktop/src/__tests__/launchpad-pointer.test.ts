@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-// SPEC-0020 §4.5 pointer gestures on the launchpad and the A1 geometry wiring (PersonalBB P-24/P-25
-// (semantics)): header move, 8 resize handles, snap, dock zones, Esc, maximize, MIN_PANEL, the
-// all-offscreen overlay and Cascade panels.
+// SPEC-0020 §4.5 pointer gestures on the launchpad and the A1 geometry wiring: header move, 8 resize
+// handles, snap, dock zones, Esc, maximize, MIN_PANEL, the all-offscreen overlay, Cascade panels,
+// host resize and undo/redo on a locked page.
+// A1 source: PersonalBB P-25 (semantics)
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { COMMANDS } from "../command-bar/catalog";
 import { MIN_PANEL, cascadeRects } from "../shell/geometry";
@@ -306,6 +307,32 @@ describe("launchpad toolbar through DOM events (§4.5)", () => {
     item("zoom:1.15").click();
     expect(h.shell.layout.zoom).toBe(1.15);
     expect(h.root.querySelector('.tbtn[data-action="zoom"]')?.textContent).toContain("115%");
+  });
+
+  it("a locked page refuses Ctrl+Z / Ctrl+Y and disables the undo and redo buttons", () => {
+    h = shell();
+    h.open("AAPL DES");
+    h.open("MSFT DES");
+    const m = h.shell.layout;
+    const id = m.panels[0]!.id;
+    expect(m.commitRect(id, { x: 400, y: 400, w: 480, h: 320 })).toBe(true);
+    expect(btn(h, "Undo").disabled).toBe(false);
+    btn(h, "Lock layout").click();
+    expect(btn(h, "Undo").disabled).toBe(true);
+    expect(btn(h, "Redo").disabled).toBe(true);
+    h.key({ key: "z", ctrlKey: true });
+    expect(m.getPanel(id)!.rect).toEqual({ x: 400, y: 400, w: 480, h: 320 });
+    expect(m.panels).toHaveLength(2);
+    btn(h, "Undo").click();
+    expect(m.getPanel(id)!.rect).toEqual({ x: 400, y: 400, w: 480, h: 320 });
+    btn(h, "Lock layout").click();
+    expect(btn(h, "Undo").disabled).toBe(false);
+    h.key({ key: "z", ctrlKey: true });
+    expect(m.getPanel(id)!.rect).not.toEqual({ x: 400, y: 400, w: 480, h: 320 });
+    btn(h, "Lock layout").click();
+    h.key({ key: "y", ctrlKey: true });
+    expect(m.getPanel(id)!.rect).not.toEqual({ x: 400, y: 400, w: 480, h: 320 });
+    expect(m.redoDepth).toBe(1);
   });
 
   it("WS opens the launchpad control panel: no badge, counts toward 12", () => {

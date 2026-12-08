@@ -280,6 +280,38 @@ describe("LayoutManager (launchpad page model)", () => {
     expect(m.openPanel(spec("NEW"))).toBeDefined();
   });
 
+  it("undo and redo are refused while locked: no geometry change", () => {
+    const m = page(1);
+    const id = m.panels[0]!.id;
+    expect(m.commitRect(id, R(400, 400, 480, 320))).toBe(true);
+    expect(m.undo()).toBe(true);
+    expect(m.redo()).toBe(true);
+    m.setLocked(true);
+    expect(m.undo()).toBe(false);
+    expect(m.getPanel(id)!.rect).toEqual(R(400, 400, 480, 320));
+    m.setLocked(false);
+    expect(m.undo()).toBe(true);
+    m.setLocked(true);
+    expect(m.redo()).toBe(false);
+    expect(m.getPanel(id)!.rect).not.toEqual(R(400, 400, 480, 320));
+    m.setLocked(false);
+    expect(m.redo()).toBe(true);
+    expect(m.getPanel(id)!.rect).toEqual(R(400, 400, 480, 320));
+  });
+
+  it("undo while locked never removes a panel opened on that page", () => {
+    const m = new LayoutManager({ preset: "16:9", canvas: D });
+    m.openPanel(spec("A"));
+    m.openPanel(spec("B"));
+    m.setLocked(true);
+    expect(m.closePanel(m.panels[1]!.id)).toBe(false);
+    const depth = m.undoDepth;
+    expect(m.undo()).toBe(false);
+    expect(m.panels.length).toBe(2);
+    expect(m.undoDepth).toBe(depth);
+    expect(m.redoDepth).toBe(0);
+  });
+
   it("commitRect normalizes and rejects a non-finite rect without an undo entry", () => {
     const m = page(1);
     const id = m.panels[0]!.id;

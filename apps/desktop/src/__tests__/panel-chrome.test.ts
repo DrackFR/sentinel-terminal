@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // SPEC-0020 §4.6 / §4.7 panel chrome: header order, focus, security selector, link groups, Options,
-// export, help, the Panel Host API, mount hardening and the A1 freshness popover (PersonalBB P-27
-// (semantics)).
+// export, help, the Panel Host API, mount hardening and the A1 freshness popover.
+// A1 source: PersonalBB P-27 (semantics)
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { COMMANDS } from "../command-bar/catalog";
 import { buildRegistry } from "../registry/bootstrap";

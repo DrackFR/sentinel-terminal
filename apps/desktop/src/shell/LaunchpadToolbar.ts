@@ -156,10 +156,13 @@ export class LaunchpadToolbar {
     const toggle = (b: HTMLButtonElement, cls: string, on: boolean): void => {
       if (b.classList.contains(cls) !== on) b.classList.toggle(cls, on);
     };
-    toggle(this.undoBtn, "disabled", layout.undoDepth === 0);
-    toggle(this.redoBtn, "disabled", layout.redoDepth === 0);
-    this.undoBtn.disabled = layout.undoDepth === 0;
-    this.redoBtn.disabled = layout.redoDepth === 0;
+    // Undo and redo are refused on a locked page (they would move, open or close panels).
+    const noUndo = layout.locked || layout.undoDepth === 0;
+    const noRedo = layout.locked || layout.redoDepth === 0;
+    toggle(this.undoBtn, "disabled", noUndo);
+    toggle(this.redoBtn, "disabled", noRedo);
+    this.undoBtn.disabled = noUndo;
+    this.redoBtn.disabled = noRedo;
     setLabel(this.pageBtn, `Page ${tab.activePageIndex + 1}`);
     const meta = `of ${tab.pages.length}`;
     if (this.pageMeta.textContent !== meta) this.pageMeta.textContent = meta;
@@ -218,8 +221,10 @@ export function buildLaunchpadControls(actions: ToolbarActions): { readonly el: 
   const refresh = (): void => {
     const tab = ws.activeTab;
     const layout = ws.activePage.layout;
-    undo.classList.toggle("disabled", layout.undoDepth === 0);
-    redo.classList.toggle("disabled", layout.redoDepth === 0);
+    undo.classList.toggle("disabled", layout.locked || layout.undoDepth === 0);
+    redo.classList.toggle("disabled", layout.locked || layout.redoDepth === 0);
+    undo.disabled = layout.locked || layout.undoDepth === 0;
+    redo.disabled = layout.locked || layout.redoDepth === 0;
     const key = `${tab.pages.length}|${tab.activePageIndex}`;
     if (key !== segKey) {
       segKey = key;

@@ -331,7 +331,9 @@ export class LayoutManager {
     this.notify();
   }
 
+  /** Refused while locked: an undo or redo would move, open or close panels on a locked page. */
   undo(): boolean {
+    if (this.isLocked) return false;
     const snap = this.undoStack.pop();
     if (snap === undefined) {
       return false;
@@ -342,6 +344,7 @@ export class LayoutManager {
   }
 
   redo(): boolean {
+    if (this.isLocked) return false;
     const snap = this.redoStack.pop();
     if (snap === undefined) {
       return false;
