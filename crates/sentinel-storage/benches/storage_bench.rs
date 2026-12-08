@@ -6,8 +6,8 @@ use arrow_array::{Array, Float64Array};
 use criterion::{criterion_group, criterion_main, Criterion};
 use jiff::{civil::date, Span, Timestamp};
 use sentinel_core::{
-    AssetClass, Figi, MacroObservation, PointInTimeQuery, ProviderId, RawOhlcvBar, SeriesId,
-    VintageId,
+    AssetClass, BarClock, Figi, MacroObservation, PointInTimeQuery, ProviderId, RawOhlcvBar,
+    SeriesId, VintageId,
 };
 use sentinel_storage::{
     export_batch_to_arrow_ipc, AnalyticalStore, SecretBytes, SecretString, StateStore,
@@ -19,6 +19,10 @@ const DAY_NS: i64 = 86_400_000_000_000;
 const DAYS: i32 = 250;
 const BARS_PER_DAY: i32 = 400;
 const VINTAGES_PER_DAY: i32 = 40;
+/// Each fixture bar spans `DAY_NS / BARS_PER_DAY` = 216 s, so the last bar of the
+/// fixture is knowable at `FIRST_NS + DAYS × DAY_NS` (2025-09-08T00:00:00Z).
+const BAR_CLOCK: BarClock = BarClock::Intraday { interval_secs: 216 };
+const ALL_BARS_KNOWN_NS: i64 = FIRST_NS + DAYS as i64 * DAY_NS;
 
 fn fixture_observations(series: &SeriesId, provider: &ProviderId) -> Vec<MacroObservation> {
     let mut observations = Vec::new();
@@ -73,7 +77,8 @@ fn benches(criterion: &mut Criterion) {
     assert_eq!(observations.len(), 10_000);
     let query = PointInTimeQuery {
         series_id: series,
-        as_of_date: "2025-08-15T00:00:00Z".parse().unwrap(),
+        // F-D3: bars are gated on the same cutoff; it covers all 100,000 fixture bars.
+        as_of_date: Timestamp::from_nanosecond(i128::from(ALL_BARS_KNOWN_NS)).unwrap(),
         start_observation: None,
         end_observation: None,
         include_preliminary: true,
@@ -82,7 +87,14 @@ fn benches(criterion: &mut Criterion) {
     let (store, vault) = runtime.block_on(async {
         let store = AnalyticalStore::open(&config).await.unwrap();
         store
-            .write_raw_ohlcv_parquet(&figi, AssetClass::Eq, "US", &bars)
+            .write_raw_ohlcv_parquet(
+                &figi,
+                AssetClass::Eq,
+                "US",
+                &BAR_CLOCK,
+                Timestamp::from_nanosecond(i128::from(ALL_BARS_KNOWN_NS)).unwrap(),
+                &bars,
+            )
             .await
             .unwrap();
         store
@@ -100,7 +112,7 @@ fn benches(criterion: &mut Criterion) {
         b.iter(|| {
             runtime.block_on(async {
                 let batch = store
-                    .query_raw_ohlcv_arrow(black_box(&figi), FIRST_NS, end_ns)
+                    .query_raw_ohlcv_arrow(black_box(&figi), FIRST_NS, end_ns, ALL_BARS_KNOWN_NS)
                     .await
                     .unwrap();
                 assert_eq!(batch.num_rows(), 100_000);

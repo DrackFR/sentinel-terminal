@@ -99,7 +99,8 @@ pub fn parse_as_of(field: &str, value: &str) -> Result<jiff::Timestamp, IpcError
         .map_err(|_| IpcError::invalid_argument(field, "must be RFC 3339 with Z or an offset"))
 }
 
-/// Arrow IPC stream of raw OHLCV bars for `args`, never past `asOfUtc` (Rule D3).
+/// Arrow IPC stream of raw OHLCV bars for `args` that were complete at `asOfUtc`
+/// (`known_at_ns <= asOfUtc`, Rule D3; SPEC-0006 A3). `startNs`/`endNs` bound the bar label.
 ///
 /// # Errors
 ///
@@ -130,10 +131,11 @@ pub async fn ohlcv_arrow_bytes(
         return schema_only_stream(&ohlcv_arrow_schema())
             .map_err(|_| IpcError::internal("arrow_encode"));
     }
+    // A bar's label precedes its knowable instant, so `as_of` also bounds the label range.
     let end = end.min(as_of_ns);
     let batch = storage
         .analytical
-        .query_raw_ohlcv_arrow(&figi, start, end)
+        .query_raw_ohlcv_arrow(&figi, start, end, as_of_ns)
         .await?;
     Ok(export_batch_to_arrow_ipc(&batch).await?)
 }

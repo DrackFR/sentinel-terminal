@@ -1,7 +1,7 @@
 //! `tauri::test` mock-runtime harness: `build_app` + a pre-managed `AppState`.
 #![allow(dead_code, clippy::unwrap_used, clippy::expect_used)]
 
-use sentinel_core::{AssetClass, Figi, RawOhlcvBar};
+use sentinel_core::{AssetClass, BarClock, Figi, RawOhlcvBar};
 use sentinel_desktop_lib::{build_app, AppState, StorageHandles};
 use sentinel_storage::StorageConfig;
 use tauri::ipc::{CallbackFn, InvokeBody, InvokeResponseBody};
@@ -110,11 +110,33 @@ pub fn minute_bars(start_ns: i64, n: usize) -> Vec<RawOhlcvBar> {
         .collect()
 }
 
+/// Seeds complete one-minute bars (`minute_bars`), captured when the last one closed.
 pub fn seed_bars(handles: &StorageHandles, figi: &Figi, bars: &[RawOhlcvBar]) {
+    let last = bars.iter().map(|bar| bar.timestamp_ns).max().unwrap();
+    let captured_at = jiff::Timestamp::from_nanosecond(i128::from(last) + 60_000_000_000).unwrap();
+    seed_bars_with(
+        handles,
+        figi,
+        &BarClock::Intraday { interval_secs: 60 },
+        captured_at,
+        bars,
+    );
+}
+
+/// Seeds `bars` under `clock`, as received at `captured_at` (SPEC-0006 A3).
+pub fn seed_bars_with(
+    handles: &StorageHandles,
+    figi: &Figi,
+    clock: &BarClock,
+    captured_at: jiff::Timestamp,
+    bars: &[RawOhlcvBar],
+) {
     tauri::async_runtime::block_on(handles.analytical.write_raw_ohlcv_parquet(
         figi,
         AssetClass::Eq,
         "SYN",
+        clock,
+        captured_at,
         bars,
     ))
     .unwrap();

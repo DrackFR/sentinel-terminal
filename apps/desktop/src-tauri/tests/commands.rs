@@ -5,11 +5,13 @@ mod common;
 
 use std::sync::Arc;
 
-use common::app::{error_kind, minute_bars, seed_bars, state_with_storage, Harness};
+use arrow_ipc::reader::StreamReader;
+use common::app::{error_kind, minute_bars, seed_bars_with, state_with_storage, Harness};
 use common::{figi, provider, T0};
+use jiff::tz::TimeZone;
 use sentinel_core::{
-    CoreError, EntityNode, EntityResolver, Figi, InstrumentNode, Lei, ProviderId,
-    VendorTickerMapping,
+    ohlcv_arrow_schema, AnalyticalBatch, BarClock, CoreError, EntityNode, EntityResolver, Figi,
+    InstrumentNode, Lei, ProviderId, RawOhlcvBar, VendorTickerMapping,
 };
 use sentinel_desktop_lib::arrow_ipc::{decode_stream, json_guard};
 use sentinel_desktop_lib::{AppState, IpcError, StorageHandles};
@@ -60,55 +62,146 @@ fn boot_health_and_storage_health_are_typed_json() {
     );
 }
 
+/// UTC epoch ns of an RFC 3339 instant.
+fn ns(rfc3339: &str) -> i64 {
+    i64::try_from(rfc3339.parse::<jiff::Timestamp>().unwrap().as_nanosecond()).unwrap()
+}
+
+/// Rows of one `fetch_ohlcv_arrow` call. Every response, schema-only streams included,
+/// decodes to exactly `ohlcv_arrow_schema()` (SPEC-0006 A3 V7).
+fn fetch_rows(h: &Harness, f: &Figi, start: i64, end: i64, as_of: &str) -> Vec<RawOhlcvBar> {
+    let bytes = h
+        .invoke_raw("fetch_ohlcv_arrow", ohlcv_args(f, start, end, "Raw", as_of))
+        .unwrap();
+    let reader = StreamReader::try_new(std::io::Cursor::new(&bytes), None).unwrap();
+    assert_eq!(reader.schema().as_ref(), &ohlcv_arrow_schema());
+    decode_stream(&bytes)
+        .unwrap()
+        .into_iter()
+        .flat_map(|b| AnalyticalBatch::new(b).to_ohlcv_bars().unwrap())
+        .collect()
+}
+
+/// SPEC-0006 A3 V1: a bar is visible only once it has closed (`known_at <= as_of`).
 #[test]
-fn fetch_ohlcv_arrow_never_returns_bars_after_as_of() {
+fn fetch_ohlcv_arrow_returns_only_bars_complete_at_as_of() {
     let dir = tempfile::tempdir().unwrap();
     let state = state_with_storage(dir.path());
     let f = figi(21);
-    let bars = minute_bars(T0, 120);
-    seed_bars(state.storage().unwrap(), &f, &bars);
+    let t0 = ns("2026-03-02T14:00:00Z");
+    let bars = minute_bars(t0, 120);
+    seed_bars_with(
+        state.storage().unwrap(),
+        &f,
+        &BarClock::Intraday { interval_secs: 60 },
+        "2026-03-02T17:00:00Z".parse().unwrap(),
+        &bars,
+    );
     let h = Harness::new(state);
-    let as_of = T0 + 50 * MIN;
-    let bytes = h
-        .invoke_raw(
-            "fetch_ohlcv_arrow",
-            ohlcv_args(&f, T0, T0 + 119 * MIN, "Raw", &rfc3339(as_of)),
-        )
-        .unwrap();
-    let batches = decode_stream(&bytes).unwrap();
-    let rows: Vec<_> = batches
-        .iter()
-        .flat_map(|b| {
-            sentinel_core::AnalyticalBatch::new(b.clone())
-                .to_ohlcv_bars()
-                .unwrap()
-        })
-        .collect();
-    assert_eq!(rows.len(), 51);
-    assert!(rows.iter().all(|b| b.timestamp_ns <= as_of));
-    assert_eq!(rows, bars[..51].to_vec());
+    let end = t0 + 119 * MIN;
+    // Bar 50 (14:50-14:51) is still forming at 14:50:30.
+    assert_eq!(
+        fetch_rows(&h, &f, t0, end, "2026-03-02T14:50:30Z"),
+        bars[..50]
+    );
+    // Replaces the pre-F-D3 51-row expectation: bar 49 closes at as_of (inclusive), and
+    // the bar that opens at as_of is excluded.
+    let as_of = t0 + 50 * MIN;
+    let rows = fetch_rows(&h, &f, t0, end, &rfc3339(as_of));
+    assert_eq!(rows.len(), 50);
+    assert!(rows.iter().all(|b| b.timestamp_ns + MIN <= as_of));
+    assert_eq!(rows, bars[..50]);
+    assert_eq!(rows[49].timestamp_ns, ns("2026-03-02T14:49:00Z"));
+    assert_eq!(fetch_rows(&h, &f, t0, end, &rfc3339(as_of - 1)).len(), 49);
     // asOf before start: a schema-only stream.
     let bytes = h
         .invoke_raw(
             "fetch_ohlcv_arrow",
-            ohlcv_args(&f, T0, T0 + 10 * MIN, "Raw", &rfc3339(T0 - MIN)),
+            ohlcv_args(&f, t0, t0 + 10 * MIN, "Raw", &rfc3339(t0 - MIN)),
         )
         .unwrap();
     assert!(decode_stream(&bytes).unwrap().is_empty());
-    // An offset other than Z is accepted.
-    let bytes = h
-        .invoke_raw(
-            "fetch_ohlcv_arrow",
-            ohlcv_args(&f, T0, T0 + 10 * MIN, "Raw", "2025-12-31T21:05:00-03:00"),
-        )
-        .unwrap();
+    assert!(fetch_rows(&h, &f, t0, t0 + 10 * MIN, &rfc3339(t0 - MIN)).is_empty());
+    // An offset other than Z is accepted: 11:05-03:00 is 14:05Z, when bars 0..=4 are closed.
     assert_eq!(
-        decode_stream(&bytes)
-            .unwrap()
-            .iter()
-            .map(|b| b.num_rows())
-            .sum::<usize>(),
-        6
+        fetch_rows(&h, &f, t0, t0 + 10 * MIN, "2026-03-02T11:05:00-03:00"),
+        bars[..5]
+    );
+}
+
+/// SPEC-0006 A3 V2: a B3 daily bar is knowable at the start of the next São Paulo day.
+#[test]
+fn fetch_ohlcv_arrow_hides_a_daily_bar_until_the_next_exchange_day() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = state_with_storage(dir.path());
+    let f = figi(22);
+    let label = ns("2026-03-02T00:00:00Z");
+    let daily = minute_bars(label, 1);
+    // America/Sao_Paulo since 2019 (no summer time); the app ships no tz database.
+    let b3 = BarClock::Daily {
+        exchange_tz: Some(TimeZone::posix("<-03>3").unwrap()),
+    };
+    seed_bars_with(
+        state.storage().unwrap(),
+        &f,
+        &b3,
+        "2026-03-03T03:00:00Z".parse().unwrap(),
+        &daily,
+    );
+    let h = Harness::new(state);
+    for as_of in [
+        "2026-03-02T15:00:00Z",
+        "2026-03-02T21:30:00Z",
+        "2026-03-03T00:00:00Z",
+        "2026-03-03T02:59:59.999999999Z",
+    ] {
+        assert!(
+            fetch_rows(&h, &f, label, label, as_of).is_empty(),
+            "{as_of}"
+        );
+    }
+    assert_eq!(
+        fetch_rows(&h, &f, label, label, "2026-03-03T03:00:00Z"),
+        daily
+    );
+}
+
+/// SPEC-0006 A3 V3: the last 5-minute bar of the session waits for its close.
+#[test]
+fn fetch_ohlcv_arrow_hides_the_last_session_bar_until_its_close() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = state_with_storage(dir.path());
+    let f = figi(23);
+    let first = ns("2026-03-02T13:00:00Z");
+    let bars: Vec<_> = minute_bars(first, 96 * 5).into_iter().step_by(5).collect();
+    let last = bars[95].timestamp_ns;
+    assert_eq!(last, ns("2026-03-02T20:55:00Z"));
+    seed_bars_with(
+        state.storage().unwrap(),
+        &f,
+        &BarClock::Intraday { interval_secs: 300 },
+        "2026-03-02T22:00:00Z".parse().unwrap(),
+        &bars,
+    );
+    let h = Harness::new(state);
+    assert_eq!(
+        fetch_rows(&h, &f, first, last, "2026-03-02T20:59:59.999999999Z"),
+        bars[..95]
+    );
+    assert_eq!(
+        fetch_rows(&h, &f, first, last, "2026-03-02T21:00:00Z"),
+        bars
+    );
+    let rows = fetch_rows(
+        &h,
+        &f,
+        first,
+        ns("2026-03-02T23:59:59Z"),
+        "2026-03-02T20:58:00Z",
+    );
+    assert_eq!(
+        rows.last().unwrap().timestamp_ns,
+        ns("2026-03-02T20:50:00Z")
     );
 }
 
