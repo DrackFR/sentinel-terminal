@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "maintainer": "Tech Lead orchestrator (Architect role). Hand-maintained development ledger; see SPEC-0019 §4.2 for the schema.",
-  "updated_at": "2026-12-08T00:20:00Z",
+  "updated_at": "2026-12-08T03:30:00Z",
   "waves": [
     {
       "id": 0,
@@ -295,7 +295,7 @@
       "implementer_models": [
         "antigravity/gemini-4-neon"
       ],
-      "note": "EODHD, Tiingo, SEC EDGAR, CVM; A1 D3 time-of-day rule applied",
+      "note": "EODHD, Tiingo, SEC EDGAR, CVM; A1 D3 time-of-day rule applied; A1 follow-ups F1-F5 merged via PR #21 (d27790e): strict RFC 3339 offsets, acceptance plausibility, acceptance map built before the as_of filter",
       "merge_commit": "32d510d",
       "merged_at": "2026-12-07",
       "reviewer_models": [
@@ -449,7 +449,7 @@
       "id": "SPEC-0024",
       "wave": 6,
       "status": "drafting",
-      "note": "Portfolio & risk analytics (PORT risk, attribution, optimization, scenarios)"
+      "note": "Portfolio & risk analytics (PORT risk, attribution, optimization, scenarios); prototypes 18-22 and 26 (PR #23) add PORT tabs beyond §4.10: amendment pending, tabs not implemented until then"
     },
     {
       "id": "SPEC-0025",
@@ -469,13 +469,13 @@
       "id": "SPEC-0027",
       "wave": 4,
       "status": "planned",
-      "note": "storage and vault hardening (PersonalBB audit); spec approved via PR #17"
+      "note": "storage and vault hardening (PersonalBB audit); spec approved via PR #17; A1 boundary carve-out for SPEC-0029/0030/0031 (PR #24, 4009406)"
     },
     {
       "id": "SPEC-0028",
       "wave": 4,
       "status": "planned",
-      "note": "providers hardening; M1 may run late Wave 3 after PR #4; M2/M3 Wave 4; spec approved via PR #17"
+      "note": "providers hardening; M1 may run late Wave 3 after PR #4; M2/M3 Wave 4; spec approved via PR #17; A1 news carve-out (PR #20), A2 SGS forward-fill preliminary (PR #22), A3 carve-out for 0029/0030/0031 (PR #24)"
     },
     {
       "id": "SPEC-0031",
@@ -486,20 +486,49 @@
     {
       "id": "SPEC-0029",
       "wave": 5,
-      "status": "drafting",
-      "note": "fundamentals PIT and CVM universe; drafting (PR #16)"
+      "status": "planned",
+      "note": "fundamentals PIT and CVM universe; approved via PR #16 (f70b2c9) after 5 review rounds + Tech Lead DEC-1..DEC-5; owner resolved Q7 (strict store, FP-10 reconstruction later)",
+      "pr": 16
     },
     {
       "id": "SPEC-0030",
       "wave": 5,
-      "status": "drafting",
-      "note": "BR rates and fixed income; in review (PR #14)"
+      "status": "planned",
+      "note": "BR rates and fixed income; approved via PR #14; A2-style X-30-04 landed in SPEC-0028 A2 (PR #22)"
     },
     {
       "id": "SPEC-0032",
       "wave": 5,
+      "status": "planned",
+      "note": "news providers; approved via PR #15"
+    },
+    {
+      "id": "SPEC-0033",
+      "wave": 5,
       "status": "drafting",
-      "note": "news providers; in review (PR #15)"
+      "branch": "docs/specs-0033-0036-clean-room",
+      "note": "global macro intl (SDMX: Eurostat, OECD, BIS, World Bank, DBnomics); clean-room draft, final review round"
+    },
+    {
+      "id": "SPEC-0034",
+      "wave": 5,
+      "status": "drafting",
+      "branch": "docs/specs-0033-0036-clean-room",
+      "note": "US federal statistics providers (BLS, BEA, EIA, Treasury fiscal, CFTC); clean-room draft, final review round"
+    },
+    {
+      "id": "SPEC-0035",
+      "wave": 6,
+      "status": "drafting",
+      "branch": "docs/specs-0033-0036-clean-room",
+      "note": "fundamental scores, breadth and strategy templates; clean-room draft, final review round"
+    },
+    {
+      "id": "SPEC-0036",
+      "wave": 6,
+      "status": "drafting",
+      "branch": "docs/specs-0033-0036-clean-room",
+      "note": "options positioning (GEX) and prediction-markets board; clean-room draft, final review round"
     }
   ],
   "benchmarks": [
@@ -801,6 +830,21 @@
       },
       "tests_passed": 580,
       "note": "SPEC-0010 TL gate + adversarial R3 verification (4/5 items compliant; F1 malformed acceptanceDateTime deferred to follow-up)"
+    },
+    {
+      "at": "2026-12-08T03:30:00Z",
+      "ref": "fix/spec-0010-a1-followups@140f507",
+      "checks": {
+        "cargo_check": "pass",
+        "clippy": "pass",
+        "cargo_test": "pass",
+        "contract_tests_a1": "pass",
+        "cargo_deny": "pass",
+        "check_deps": "pass",
+        "merge_with_main": "pass",
+        "ci": "pass"
+      },
+      "note": "PR #21 TL gate at 988d022 + adversarial verify (F1 offset >23h look-ahead confirmed 2-0) + 2 correction rounds; final 2-lens APPROVE at 140f507; merged d27790e"
     }
   ],
   "decisions": [
@@ -903,6 +947,26 @@
       "date": "2026-12-07",
       "by": "architect",
       "text": "Fincept clean-room inventory committed (c05e38b); SPEC-0033..0036 are drafted by untainted agents from it; the audit thread is the tainted reader and never drafts or implements those topics."
+    },
+    {
+      "date": "2026-12-07",
+      "by": "human",
+      "text": "Owner decision (SPEC-0029 Q7): CVM fundamentals are strict from Sentinel's first capture (no look-ahead); pre-capture history only via a future FP-10 reconstructed mode, always labelled, never mixed with the strict store."
+    },
+    {
+      "date": "2026-12-07",
+      "by": "architect",
+      "text": "SPEC-0029 DEC-1..DEC-5 (Tech Lead): single-writer CVM pipeline in a global captured_at order with stale-context check at commit; captured_at read after the full body; connector index-CSV fallback per header; two derived-row classes; cheap fixes (PF-5 stop rule, .r{k} on full id, dataset in uniqueness, declared-date sanity bound, capture_floor basis)."
+    },
+    {
+      "date": "2026-12-07",
+      "by": "architect",
+      "text": "Boundary carve-outs: SPEC-0027 A1 and SPEC-0028 A3 exclude SPEC-0029/0030/0031 subtrees; shared lib.rs/Cargo.toml/providers.toml hunks follow second-to-merge-rebases. Requests from SPEC-0033/0034/0036 go into a joint SPEC-0028 A4."
+    },
+    {
+      "date": "2026-12-07",
+      "by": "architect",
+      "text": "UI 2.0 prototypes 23-26 (RMS note, journal, hub reports/controls, PORT holdings) merged via PR #23 (cbb3f07); PORT tab row accepted as the family standard pending a SPEC-0024 amendment."
     }
   ],
   "open_risks": [
@@ -933,9 +997,15 @@
     },
     {
       "id": "R6",
-      "text": "SEC EDGAR: a date-only/truncated acceptanceDateTime is parsed as midnight New York of the filing date (look-ahead on malformed input only; EDGAR emits full .000Z today). Fix tracked as fix/spec-0010-a1-followups (F1).",
+      "text": "SEC EDGAR: a date-only/truncated acceptanceDateTime is parsed as midnight New York of the filing date (look-ahead on malformed input only; EDGAR emits full .000Z today). Fix tracked as fix/spec-0010-a1-followups (F1). — RESOLVED by PR #21 (d27790e).",
       "owner": "antigravity",
       "severity": "low"
+    },
+    {
+      "id": "R7",
+      "severity": "low",
+      "owner": "architect",
+      "text": "SEC EDGAR: Submissions known_at keeps a midnight-UTC(filingDate) floor while the CompanyFacts join uses the raw acceptance instant, so the two can disagree for after-hours acceptances (no look-ahead; A1 wording says they agree). Decide in a SPEC-0010 amendment: drop the floor or document the divergence."
     }
   ]
 }
