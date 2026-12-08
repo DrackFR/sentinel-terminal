@@ -87,6 +87,7 @@ pub use error::CoreError;
 pub use freshness::{FreshnessBadge, FreshnessPolicy};
 pub use kpi::{ExtractedKpi, KpiReviewStatus};
 pub use ohlcv::RawOhlcvBar;
+pub use ohlcv::{bar_known_at_ns, BarClock};
 pub use provider::{
     DataProvider, Protocol, ProviderId, ProviderManifest, ProviderOutput, ProviderRequest,
     RateLimit, RateLimitKind,
