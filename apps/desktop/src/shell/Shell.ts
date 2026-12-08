@@ -542,6 +542,7 @@ export class Shell {
         registry: this.registry,
         demo: this.demo !== undefined,
         wallClock: () => this.wallClock(),
+        clockText: () => clockTime(this.wallClock(), zoneById(this.tabs.marketClockZone).timeZone),
         tabTitle: () => this.tabs.tabOf(page)?.title ?? "",
         openHelp: (panelId) => this.openHelp(panelId),
         resolveIdentity: (panelId, expectedSymbol, query) => {

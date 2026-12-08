@@ -902,10 +902,7 @@
 
 .ui-kv__key {
   padding-right: 12px;
-  color: var(--text-faint);
-  font-size: var(--fs-label);
-  text-transform: uppercase;
-  letter-spacing: var(--track-eyebrow);
+  color: var(--text-muted);
 }
 
 .ui-kv__value {
@@ -1593,4 +1590,73 @@
 .gallery__t-micro {
   font-size: var(--fs-micro);
   color: var(--text-faint);
+}
+
+.gallery__card--anatomy {
+  flex: none;
+  height: 402px;
+}
+
+.gallery__toolrow {
+  border-bottom: 0;
+}
+
+.gallery__canvas {
+  position: relative;
+  height: 140px;
+  margin: 0 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+
+.gallery__ghost {
+  position: absolute;
+  left: 240px;
+  top: 8px;
+  width: 200px;
+  height: 120px;
+  border: 1px dashed var(--accent-line);
+  background: var(--accent-dim);
+  border-radius: var(--radius);
+}
+
+.gallery__mini {
+  overflow: hidden;
+}
+
+.gallery__mini--a {
+  left: 8px;
+  top: 8px;
+  width: 220px;
+  height: 120px;
+}
+
+.gallery__mini--b {
+  left: 180px;
+  top: 40px;
+  width: 200px;
+  height: 96px;
+}
+
+.gallery__mini .ui-statement {
+  padding: 8px 10px;
+}
+
+.gallery__empty {
+  position: relative;
+  height: 150px;
+}
+
+.gallery__empty-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 18px;
+}
+
+.gallery__palette {
+  position: relative;
+  width: auto;
+  z-index: auto;
 }

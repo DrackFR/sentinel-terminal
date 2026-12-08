@@ -188,6 +188,11 @@ function thumb(s: ScreenSnapshot, highlight: boolean): SVGElement {
   return svg;
 }
 
+const CATALOG_ORDER = new Map(COMMANDS.map((c, i) => [c.code, i]));
+function catalogIndex(s: ReturnType<typeof suggest>[number]): number {
+  return s.kind === "command" ? (CATALOG_ORDER.get(s.command.code) ?? Number.MAX_SAFE_INTEGER) : Number.MAX_SAFE_INTEGER;
+}
+
 export class NewTabPage {
   readonly el: HTMLElement;
   readonly launcher: HTMLInputElement;
@@ -430,7 +435,11 @@ export class NewTabPage {
     if (v.trim() === "" || /^[?/.]/.test(v.trim())) return undefined;
     const ctx = analyzeInput(v);
     if (ctx.segment !== "command") return undefined;
-    const top = suggest(v, 1)[0];
+    const q0 = ctx.commandQuery;
+    // A typed prefix takes the ranked top; after a bare security the catalog's first applicable
+    // function (DES for an equity) is offered, as in the prototype.
+    const ranked = suggest(v, q0 === "" ? COMMANDS.length : 1).filter((x) => x.kind === "command");
+    const top = q0 === "" ? ranked.sort((a, b) => catalogIndex(a) - catalogIndex(b))[0] : ranked[0];
     if (top === undefined || top.kind !== "command") return undefined;
     const code = top.command.code;
     const q = ctx.commandQuery;

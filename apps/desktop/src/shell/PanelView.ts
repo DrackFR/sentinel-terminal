@@ -57,6 +57,8 @@ export interface PanelEnv {
   readonly layout: LayoutManager;
   readonly demo: boolean;
   wallClock(): number;
+  /** The titlebar's market clock (hh:mm:ss in the selected zone) for the WS header. */
+  clockText(): string;
   tabTitle(): string;
   openHelp(panelId: string): void;
   /** Live path: resolves identity after a selector re-target (no undo entry). */
@@ -135,6 +137,7 @@ export class PanelView {
   /** Bumped before every unmount; older mounts' callbacks and hosts are ignored. */
   private generation = 0;
   private freshnessTimer: ReturnType<typeof setTimeout> | undefined;
+  private eitherScope = false;
   private unregisterHost: (() => void) | undefined;
   private exportHandler: ((format: ExportFormat) => Promise<ExportResult>) | undefined;
   private exportFormats: readonly ExportFormat[] = [];
@@ -182,6 +185,7 @@ export class PanelView {
 
     const cmd = state === undefined ? undefined : resolveCommand(state.commandCode);
     const hasSelector = !this.isSystem && cmd !== undefined && cmd.scope !== "global";
+    this.eitherScope = cmd?.scope === "either";
     this.selector = hasSelector
       ? new SecuritySelector({
           commit: (text) => this.retarget(text),
@@ -332,7 +336,10 @@ export class PanelView {
 
   private renderHeader(state: PanelState): void {
     const o = state.displayOverride;
-    const titleText = this.isSystem ? `Launchpad: ${this.env.tabTitle()}` : (o?.title ?? state.title);
+    const tabTitle = this.env.tabTitle();
+    // `Launchpad: <tab title>`, without doubling the prefix when the tab is already a launchpad.
+    const wsTitle = tabTitle.startsWith("Launchpad: ") ? tabTitle : `Launchpad: ${tabTitle}`;
+    const titleText = this.isSystem ? wsTitle : (o?.title ?? state.title);
     const suffix = o?.suffix ?? this.suffix ?? "";
     const chip = o?.chip ?? state.invokedCode;
     const key = `${titleText}|${suffix}|${chip}`;
@@ -345,11 +352,13 @@ export class PanelView {
       this.element.setAttribute("aria-label", this.isSystem ? titleText : `${chip} ${titleText}`);
     }
     if (this.isSystem) {
-      this.clockEl.textContent = `${fmtDate(new Date(this.env.wallClock()).toISOString(), "time")} `;
+      this.clockEl.textContent = `${this.env.clockText()} `;
     } else {
       this.clockEl.hidden = true;
     }
     if (this.selector !== undefined) {
+      // An `either` command opened without a security shows no empty selector (prototype 01/02).
+      this.selector.el.hidden = this.eitherScope && (state.symbol === undefined || state.symbol === "") && o?.sec === undefined;
       this.selector.update({
         symbol: state.symbol,
         assetClass: state.assetClass,

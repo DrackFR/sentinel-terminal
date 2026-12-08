@@ -84,7 +84,7 @@
   left: 50%;
   top: 4px;
   transform: translateX(-50%);
-  width: clamp(360px, 25vw, 520px);
+  width: 480px;
   height: 23px;
   display: flex;
   align-items: center;
@@ -214,7 +214,7 @@
   align-items: center;
   gap: 7px;
   flex: 0 1 auto;
-  min-width: 96px;
+  min-width: 0;
   max-width: 260px;
   height: 100%;
   padding: 0 8px 0 12px;
@@ -230,7 +230,7 @@
 }
 
 .tab-title {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1611,8 +1611,8 @@
 
 .nt-cmd__input {
   flex: 0 1 auto;
-  width: 100%;
-  min-width: 0;
+  max-width: 100%;
+  min-width: 2px;
   height: 30px;
   padding: 0;
   border: 0;
@@ -1887,4 +1887,10 @@
   position: absolute;
   inset: 0;
   z-index: 1;
+}
+
+/* The hidden attribute wins over the display of any single chrome class. */
+.shell [hidden],
+.ui-layer [hidden] {
+  display: none;
 }

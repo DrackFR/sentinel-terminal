@@ -133,6 +133,7 @@ export function renderKitGallery(root: HTMLElement): () => void {
   // --- column 1: panel anatomy + chrome ----------------------------------------
   const c1 = col();
   const anatomy = card(c1, "Panel anatomy", "header 26px, DESIGN §2.4", false);
+  anatomy.parentElement?.classList.add("gallery__card--anatomy");
   const anat = h("div", "gallery__block gallery__anatomy");
   const sample = h("section", "panel panel--focused gallery__panel");
   const sh = h("div", "panel__header");
@@ -152,7 +153,16 @@ export function renderKitGallery(root: HTMLElement): () => void {
   const opt = h("span", "panel__opt");
   opt.append(icon("menu", 12), document.createTextNode("Options"));
   sh.append(sd, sc, st, h("span", "panel__sp"), sec, link, h("span", "panel__gap"), fresh, opt, btnIcon("maximize", "panel__btn"), btnIcon("close", "panel__btn panel__close"));
-  sample.append(sh, h("div", "panel__body"));
+  const ftabRow = h("div", "panel__ftabs");
+  ["Security view", "Market view", "Broker view"].forEach((t, i) => ftabRow.append(h("span", `panel__ftab${i === 0 ? " is-active" : ""}`, t)));
+  const toolRow = h("div", "ui-toolrow gallery__toolrow");
+  toolRow.append(
+    h("span", "faint", "Exchange"),
+    keep(Select({ options: [{ value: "b3", label: "Brazil (B3)" }], value: "b3", onChange: noop })).el,
+    h("span", "faint", "Filter"),
+    keep(Select({ options: [{ value: "all", label: "All" }], value: "all", onChange: noop })).el,
+  );
+  sample.append(sh, ftabRow, toolRow);
   anat.append(sample);
   anatomy.append(anat);
   const legend = h("div", "gallery__legend");
@@ -166,12 +176,31 @@ export function renderKitGallery(root: HTMLElement): () => void {
     "Options",
     "Maximize",
     "Close",
+    "Function tabs 22px",
+    "Tool row 24px",
   ].forEach((t, i) => {
     const li = h("span", "gallery__legend-item");
     li.append(h("b", "", String(i + 1)), document.createTextNode(t));
     legend.append(li);
   });
   anatomy.append(legend);
+  label(anatomy, "Canvas · 8px snap · overlap · focus");
+  const canvas = h("div", "gallery__canvas");
+  const mini = (code: string, title: string, cls: string, link: string): HTMLElement => {
+    const p = h("section", `panel ${cls}`);
+    const hd = h("div", "panel__header");
+    const dg = h("span", "panel__drag");
+    dg.append(icon("drag", 12));
+    hd.append(dg, h("span", "panel__chip", code), h("span", "panel__title", title), h("span", "panel__sp"), h("span", `panel__link is-${link}`), btnIcon("close", "panel__btn panel__close"));
+    p.append(hd);
+    return p;
+  };
+  const news = mini("N", "News", "gallery__mini gallery__mini--a", "b");
+  news.append(keep(Statement({ lead: "Waiting for stories.", rest: "Headlines for the linked security appear here.", size: "sm" })).el);
+  const graph = mini("G", "Graph", "panel--focused gallery__mini gallery__mini--b", "a");
+  graph.append(keep(Sparkline({ values: walk(21, 60, 0.12), width: 196, height: 60, tone: "accent", area: true })).el);
+  canvas.append(h("div", "gallery__ghost"), news, graph);
+  anatomy.append(canvas);
 
   const chrome = card(c1, "Chrome", "titlebar, toolbar, status bar", true);
   label(chrome, "Launchpad toolbar 28px");
@@ -368,6 +397,34 @@ export function renderKitGallery(root: HTMLElement): () => void {
   );
   data.append(statements);
 
+  label(data, "Empty panel");
+  const empty = h("section", "panel gallery__empty");
+  const eh = h("div", "panel__header");
+  const ed = h("span", "panel__drag");
+  ed.append(icon("drag", 12));
+  const esec = h("span", "panel__sec is-empty");
+  const esb = h("span", "panel__sec-btn", "Portfolio");
+  esb.append(icon("chevron-down", 10));
+  esec.append(esb);
+  const eopt = h("span", "panel__opt");
+  eopt.append(icon("menu", 12), document.createTextNode("Options"));
+  eh.append(ed, h("span", "panel__chip", "PORT"), h("span", "panel__title", "Portfolio"), h("span", "panel__sp"), esec, h("span", "panel__link"), h("span", "panel__gap"), eopt, btnIcon("maximize", "panel__btn"), btnIcon("close", "panel__btn panel__close"));
+  const eb = h("div", "gallery__empty-body");
+  eb.append(
+    keep(Statement({ lead: "No positions yet.", rest: "Import a portfolio or add securities with the command line." })).el,
+  );
+  const ebtns = h("div", "gallery__items gallery__items--flush");
+  ebtns.append(
+    keep(Button({ label: "Import CSV", variant: "primary", size: "sm", onClick: noop })).el,
+    keep(Button({ label: "Add security", icon: "plus", variant: "glass", size: "sm", onClick: noop })).el,
+    kbd("Ctrl K"),
+  );
+  eb.append(ebtns);
+  empty.append(eh, eb);
+  const emptyWrap = h("div", "gallery__block");
+  emptyWrap.append(empty);
+  data.append(emptyWrap);
+
   // --- column 3: controls ----------------------------------------------------
   const c3 = col();
   const ctl = card(c3, "Controls", "buttons, inputs, choices, chips", true);
@@ -489,6 +546,26 @@ export function renderKitGallery(root: HTMLElement): () => void {
     ).el,
   );
   ctl.append(ftabs);
+  label(ctl, "Command palette (Ctrl K)");
+  const pal = h("div", "command-bar gallery__palette");
+  const ph = h("div", "command-bar__head");
+  ph.append(icon("search", 12), h("span", "strong", "nvda g"), h("span", "grow"), h("span", "command-bar__count", "3 results"));
+  const pl = h("ul", "command-bar__list");
+  [
+    ["G", "Graph", "NVDA US EQ · price chart with studies", true],
+    ["GIP", "Intraday graph", "NVDA US EQ", false],
+    ["GV", "Volume graph", "NVDA US EQ", false],
+  ].forEach(([code, title, meta, sel]) => {
+    const li = h("li", "command-bar__item");
+    li.setAttribute("aria-selected", sel === true ? "true" : "false");
+    li.append(h("span", "command-bar__code", String(code)), h("span", "command-bar__label", String(title)), h("span", "command-bar__meta", String(meta)));
+    if (sel === true) li.append(h("span", "grow"), h("span", "faint", "Enter"));
+    pl.append(li);
+  });
+  pal.append(ph, pl);
+  const palWrap = h("div", "gallery__block");
+  palWrap.append(pal);
+  ctl.append(palWrap);
 
   // --- column 4: marks ---------------------------------------------------------
   const c4 = col();
