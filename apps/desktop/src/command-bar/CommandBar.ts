@@ -256,6 +256,17 @@ export class CommandBar {
     return `${text.slice(0, text.length - last.length)}${word}`;
   }
 
+  /**
+   * Enter completes only a typed prefix (SPEC-0005 behavior). A typo-tier match (A1) is never
+   * applied silently: the line fails and the "Did you mean" offer proposes the correction.
+   */
+  private completesByPrefix(): boolean {
+    const s = this.suggestions[this.selected];
+    if (s === undefined || s.kind !== "command") return true;
+    const q = asciiUpper(analyzeInput(this.input.value).commandQuery);
+    return q === "" || [s.command.code, ...s.command.aliases].some((c) => c.startsWith(q));
+  }
+
   private autocomplete(): void {
     // Same precedence as the parser: once the parser already resolves a command and the
     // user moved on (trailing space), the command is committed; never append another.
@@ -275,7 +286,7 @@ export class CommandBar {
 
   private submit(target: ExecuteTarget): void {
     let text = this.input.value;
-    if (!parseCommandInput(text).ok) {
+    if (!parseCommandInput(text).ok && this.completesByPrefix()) {
       this.autocomplete();
       text = this.input.value;
     }
