@@ -168,6 +168,27 @@ describe("palette (restyled command bar)", () => {
     expect(JSON.stringify(recentLogs())).not.toMatch(/DESS|AAPL/);
   });
 
+  it("Enter opens the top keyword / title match; only typo-tier matches wait for the offer", () => {
+    const enter = (line: string): { panels: string[]; open: boolean; offer: string | undefined } => {
+      h?.destroy();
+      h = makeShell();
+      h.key({ key: "k", ctrlKey: true });
+      h.shell.commandBar.setValue(line);
+      h.key({ key: "Enter" });
+      return {
+        panels: h.shell.layout.panels.map((p) => p.commandCode),
+        open: h.shell.commandBar.isOpen,
+        offer: h.shell.commandBar.offeredLine,
+      };
+    };
+    expect(enter("fomc")).toEqual({ panels: ["MECO"], open: false, offer: undefined });
+    expect(enter("jupyter")).toEqual({ panels: ["QNT"], open: false, offer: undefined });
+    expect(enter("vault")).toEqual({ panels: ["KEYS"], open: false, offer: undefined });
+    expect(enter("AAPL descr")).toEqual({ panels: ["DES"], open: false, offer: undefined });
+    expect(enter("AAPL DE")).toEqual({ panels: ["DES"], open: false, offer: undefined });
+    expect(enter("AAPL DESS")).toEqual({ panels: [], open: true, offer: "AAPL DES" });
+  });
+
   it("typing, Esc and the 8 s timer clear the offer", () => {
     vi.useFakeTimers();
     h = makeShell();

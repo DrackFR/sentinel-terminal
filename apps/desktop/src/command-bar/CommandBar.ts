@@ -6,7 +6,7 @@ import { asciiUpper, resolveCommand } from "./catalog";
 import { getLogger } from "../telemetry/logger";
 import { Button } from "../ui/Button";
 import { type ParsedCommand, parseCommandInput } from "./parser";
-import { analyzeInput, didYouMean, suggest, type Suggestion } from "./search";
+import { type MatchTier, analyzeInput, didYouMean, rankCommands, suggest, type Suggestion } from "./search";
 
 const log = getLogger("command-bar");
 
@@ -24,6 +24,8 @@ export const KEYS_HINT = "Enter open · Shift+Enter new tab · Tab complete · E
 export const PALETTE_WIDTH_PX = 640;
 export const OFFER_TIMEOUT_MS = 8000;
 export const OFFER_BLUR_GRACE_MS = 150;
+/** A1 tiers that only guess at a misspelling; Enter leaves them to the "Did you mean" offer. */
+const FUZZY_TIERS: ReadonlySet<MatchTier> = new Set<MatchTier>(["typo", "letters", "title-letters"]);
 
 export class CommandBar {
   readonly element: HTMLElement;
@@ -257,14 +259,17 @@ export class CommandBar {
   }
 
   /**
-   * Enter completes only a typed prefix (SPEC-0005 behavior). A typo-tier match (A1) is never
-   * applied silently: the line fails and the "Did you mean" offer proposes the correction.
+   * Enter applies the selected suggestion (SPEC-0005 behavior) for the exact, prefix, alias,
+   * keyword, word and title tiers (`fomc` opens MECO). A fuzzy-tier match (A1 `typo`, `letters`,
+   * `title-letters`) is never applied silently: the line fails and "Did you mean" proposes the fix.
    */
-  private completesByPrefix(): boolean {
+  private completesOnEnter(): boolean {
     const s = this.suggestions[this.selected];
     if (s === undefined || s.kind !== "command") return true;
-    const q = asciiUpper(analyzeInput(this.input.value).commandQuery);
-    return q === "" || [s.command.code, ...s.command.aliases].some((c) => c.startsWith(q));
+    const q = analyzeInput(this.input.value).commandQuery;
+    if (q.trim() === "") return true;
+    const tier = rankCommands(q, [s.command])[0]?.tier;
+    return tier === undefined || !FUZZY_TIERS.has(tier);
   }
 
   private autocomplete(): void {
@@ -286,7 +291,7 @@ export class CommandBar {
 
   private submit(target: ExecuteTarget): void {
     let text = this.input.value;
-    if (!parseCommandInput(text).ok && this.completesByPrefix()) {
+    if (!parseCommandInput(text).ok && this.completesOnEnter()) {
       this.autocomplete();
       text = this.input.value;
     }
