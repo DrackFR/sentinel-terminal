@@ -10,6 +10,9 @@
 //! - Resync (book rings): an overflow, or a `Status` whose state is `Stale`, `Resyncing`
 //!   or `Closed`, drops the pending book entries and reports `resync`; deltas are then
 //!   dropped (and counted) until the next snapshot.
+//! - A new book ring starts awaiting its first snapshot. Subscriber joins on an active
+//!   ring leave its continuity intact. The broker can also require a replacement
+//!   snapshot when it cannot encode a drained book frame.
 //! - Every push that discards the payload being pushed (an overflowing delta, a delta
 //!   awaiting a snapshot, a newest-dropped trade, an unknown kind) reports `rejected`, so
 //!   the broker can return an error to the producer.
@@ -143,8 +146,8 @@ impl CoalescingRing {
     #[must_use]
     pub fn new(policy: &TopicPolicy, is_book: bool) -> Self {
         Self {
-            capacity: policy.ring_capacity,
-            max_bytes: ring_budget_bytes(policy),
+            capacity: policy.ring_capacity.max(1),
+            max_bytes: ring_budget_bytes(policy).max(ENTRY_BYTE_BUDGET),
             drop_oldest: policy.drop_oldest,
             is_book,
             snapshot: None,
@@ -255,8 +258,8 @@ impl CoalescingRing {
                 PushOutcome::default()
             }
             MarketTickPayload::PerpStats(p) => {
-                let Some(bytes) =
-                    self.bytes_with_slot(self.perp_stats.as_ref().map(stats_bytes), stats_bytes(&p))
+                let Some(bytes) = self
+                    .bytes_with_slot(self.perp_stats.as_ref().map(stats_bytes), stats_bytes(&p))
                 else {
                     return PushOutcome::rejected_one(1);
                 };
@@ -694,5 +697,20 @@ mod tests {
         }
         assert!(accepted <= 4096);
         assert_eq!(ring.max_bytes(), 4096 * ENTRY_BYTE_BUDGET);
+    }
+
+    #[test]
+    fn zero_capacity_still_allocates_one_entry_of_budget() {
+        let policy = TopicPolicy {
+            ring_capacity: 0,
+            ..TopicPolicy::default()
+        };
+        let mut ring = CoalescingRing::new(&policy, false);
+        assert_eq!(ring.max_bytes(), ENTRY_BYTE_BUDGET);
+        assert_eq!(ring.push(quote()), PushOutcome::default());
+        assert_eq!(
+            ring.push(status(StreamState::Live)),
+            PushOutcome::rejected_one(1)
+        );
     }
 }

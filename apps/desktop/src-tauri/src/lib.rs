@@ -155,23 +155,7 @@ fn setup<R: Runtime>(app: &mut tauri::App<R>) -> Result<(), Box<dyn std::error::
 /// loopback topics. Never compiled into release builds.
 #[cfg(debug_assertions)]
 async fn dev_loopback(broker: datahub::DataHubBroker) {
-    use datahub::clock::to_ns;
-    use datahub::WallClock;
-    use sentinel_core::DataHubPublisher;
-
-    let Ok(mut producer) = datahub::LoopbackProducer::standard() else {
-        return;
-    };
-    let publisher = broker.publisher();
-    let now = || to_ns(datahub::SystemClock.now());
-    for envelope in producer.initial_snapshots(now()) {
-        let _ = publisher.publish(envelope).await;
-    }
-    let mut interval = tokio::time::interval(std::time::Duration::from_millis(2));
-    while !broker.is_closed() {
-        interval.tick().await;
-        let _ = publisher.publish(producer.next_envelope(now())).await;
-    }
+    datahub::loopback::run_dev_feed(broker).await;
 }
 
 /// Builds and runs the Tauri application.

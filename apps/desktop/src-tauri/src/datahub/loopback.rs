@@ -196,6 +196,37 @@ impl LoopbackProducer {
     }
 }
 
+/// Sends periodic bases so a book panel can open after the dev producer starts.
+#[cfg(debug_assertions)]
+pub(crate) async fn run_dev_feed(broker: super::DataHubBroker) {
+    use super::clock::{to_ns, SystemClock, WallClock};
+    use std::time::Duration;
+    use tokio::time::{interval, MissedTickBehavior};
+
+    let Ok(mut producer) = LoopbackProducer::standard() else {
+        return;
+    };
+    let publisher = broker.publisher();
+    let now = || to_ns(SystemClock.now());
+    let mut snapshots = interval(Duration::from_secs(1));
+    snapshots.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    let mut ticks = interval(Duration::from_millis(2));
+    ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    while !broker.is_closed() {
+        tokio::select! {
+            biased;
+            _ = snapshots.tick() => {
+                for envelope in producer.initial_snapshots(now()) {
+                    let _ = publisher.publish(envelope).await;
+                }
+            }
+            _ = ticks.tick() => {
+                let _ = publisher.publish(producer.next_envelope(now())).await;
+            }
+        }
+    }
+}
+
 /// Synthetic, check-digit-valid FIGI `SNGLP<6 digits><check>` (never a real instrument).
 ///
 /// # Errors
@@ -249,5 +280,44 @@ mod tests {
         for _ in 0..50 {
             assert_eq!(a.next_envelope(7), b.next_envelope(7));
         }
+    }
+
+    #[cfg(debug_assertions)]
+    #[tokio::test(start_paused = true)]
+    async fn dev_feed_supplies_a_snapshot_to_a_panel_opened_after_startup() {
+        use crate::datahub::{
+            decode_frame, DataHubBroker, FrameHeaderDto, FrameKindDto, FrameSink, FreshnessCodeDto,
+        };
+        use std::sync::{Arc, Mutex};
+        use std::time::Duration;
+
+        #[derive(Default)]
+        struct Sink(Mutex<Vec<FrameHeaderDto>>);
+        impl FrameSink for Sink {
+            fn send_frame(&self, frame: Vec<u8>) -> bool {
+                self.0.lock().unwrap().push(decode_frame(&frame).unwrap().0);
+                true
+            }
+        }
+
+        let broker = DataHubBroker::default();
+        let task = tokio::spawn(run_dev_feed(broker.clone()));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(broker.stats().published > 0);
+        let topic = DataHubTopic::MarketBook(synthetic_figi(7).unwrap());
+        let sink = Arc::new(Sink::default());
+        broker
+            .subscribe_topic(&topic.to_string(), sink.clone())
+            .unwrap();
+        assert!(sink.0.lock().unwrap()[0].resync_required);
+        tokio::time::sleep(Duration::from_millis(950)).await;
+        broker.flush_tick();
+        broker.close();
+        task.await.unwrap();
+        let frames = sink.0.lock().unwrap();
+        assert_eq!(frames[1].kind, FrameKindDto::BookSnapshot);
+        assert_eq!(frames[1].code, FreshnessCodeDto::A);
+        assert!(!frames[1].resync_required);
+        assert!(frames[1].rows > 0);
     }
 }
