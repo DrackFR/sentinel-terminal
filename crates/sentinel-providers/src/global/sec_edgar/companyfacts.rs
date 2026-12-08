@@ -5,13 +5,13 @@
 //! |---|---|
 //! | `end` | `observation_date` |
 //! | `start` | `start` (`None` for instant facts) |
-//! | `accn` (via Submissions) or `filed` | `known_at`: exact EDGAR acceptance UTC when joined; start of `filed + 1` in `America/New_York` otherwise (Rule D3) |
+//! | `accn` (via Submissions) or `filed` | `known_at`: Submissions `known_at` when joined, or the start of `filed + 1` in `America/New_York` otherwise (Rule D3, SPEC-0010 A2) |
 //! | `accn` | `vintage_id` |
 //! | `form`, `fy`, `fp`, `frame`, `val` | `form`, `fiscal_year`, `fiscal_period`, `frame`, `value` |
 //!
 //! Every restated figure is a separate vintage (its own `accn` / `filed`), so a
-//! point-in-time query sees the originally filed figure until the restatement's filing
-//! date and the restated one afterwards. Facts with `known_at > as_of` are dropped at
+//! point-in-time query sees the originally filed figure until the restatement's
+//! `known_at` and the restated one afterwards. Facts with `known_at > as_of` are dropped at
 //! parse time (Rule D3).
 //!
 //! Canonical series key: `sec.<cik10>.<taxonomy>.<concept>.<unit>.<period>` where
@@ -180,7 +180,7 @@ pub struct XbrlFact {
     pub observation_date: Date,
     /// Filing date (`filed`).
     pub filed: Date,
-    /// Knowledge timestamp: exact EDGAR acceptance instant (UTC) when joined with
+    /// Knowledge timestamp: the filing's `known_at` when joined with
     /// Submissions, or start of `filed + 1` in `America/New_York` otherwise (Rule D3).
     pub known_at: Timestamp,
     /// Accession number of the reporting filing (`accn`).
@@ -344,8 +344,8 @@ fn json_error(what: &str, e: &sonic_rs::Error) -> ProviderError {
 ///
 /// Standalone parses without a Submissions acceptance map stamp each fact's `known_at`
 /// conservatively at the start of `filed + 1` in `America/New_York` (Rule D3). Call
-/// [`parse_company_facts_with_acceptances`] when Submissions acceptance timestamps are
-/// available so CompanyFacts and Submissions share identical intraday `known_at` values.
+/// [`parse_company_facts_with_acceptances`] when Submissions timestamps are available
+/// so CompanyFacts uses the same dissemination rule as Submissions.
 ///
 /// Fiscal labels (`fiscal_year` / `fiscal_period`) are anchored to the **earliest
 /// visible filing** across all visible facts (`known_at <= as_of`) for each period end
@@ -373,7 +373,7 @@ pub fn parse_company_facts_with_acceptances(
     expected: Option<&SecCik>,
     as_of: Timestamp,
     filter: &FactFilter,
-    acceptances: Option<&HashMap<String, Timestamp>>,
+    submission_known_at: Option<&HashMap<String, Timestamp>>,
 ) -> Result<SecCompanyFacts, ProviderError> {
     let doc: RawCompanyFacts<'_> =
         sonic_rs::from_slice(body).map_err(|e| json_error("companyfacts json", &e))?;
@@ -440,7 +440,7 @@ pub fn parse_company_facts_with_acceptances(
                 for raw in rows {
                     let filed = ymd(&raw.filed.0)?;
                     let known_at = if let Some(&ts) =
-                        acceptances.and_then(|map| map.get(raw.accn.0.as_ref()))
+                        submission_known_at.and_then(|map| map.get(raw.accn.0.as_ref()))
                     {
                         ts
                     } else if let Some(&ts) = filed_known_at_cache.get(&filed) {
