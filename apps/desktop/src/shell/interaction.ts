@@ -60,10 +60,14 @@ export class GestureController {
     a.x = clientX;
     a.y = clientY;
     if (this.frame === undefined) {
-      this.frame = this.raf(() => {
+      // A synchronous raf (tests, fallbacks) has already run the step: keep no stale frame id.
+      let ran = false;
+      const id = this.raf(() => {
+        ran = true;
         this.frame = undefined;
         this.step();
       });
+      if (!ran) this.frame = id;
     }
   }
 
