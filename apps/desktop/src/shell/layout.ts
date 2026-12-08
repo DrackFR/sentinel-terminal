@@ -52,6 +52,14 @@ export const PRESETS: Readonly<Record<PresetId, LayoutPreset>> = {
 export type Direction = "left" | "right" | "up" | "down";
 export type ZoomLevel = "fit" | number;
 
+/** Demo-only header text (§4.14). `sec` is the selector's visible text (e.g. "AAPL US" + "EQ"). */
+export interface DisplayOverride {
+  chip?: string;
+  title?: string;
+  suffix?: string;
+  sec?: { text: string; cls: string };
+}
+
 export interface PanelState {
   id: string;
   commandCode: string;
@@ -70,7 +78,7 @@ export interface PanelState {
   /** Stacking order; focus raises to max + 1. */
   z: number;
   /** Demo-only header text (§4.14); never set by the dispatcher. */
-  displayOverride?: { chip?: string; title?: string; suffix?: string };
+  displayOverride?: DisplayOverride;
   /** S4/D2: a "mock" FIGI is never kept on a live DataHub. */
   figiOrigin?: "mock" | "verified";
   /** Last active function tab (PanelHost). */
@@ -111,7 +119,7 @@ interface Snapshot {
 
 function clonePanel(p: PanelState): PanelState {
   const c: PanelState = { ...p, rect: { ...p.rect }, freshness: { ...p.freshness } };
-  if (p.displayOverride !== undefined) c.displayOverride = { ...p.displayOverride };
+  if (p.displayOverride !== undefined) c.displayOverride = { ...p.displayOverride, ...(p.displayOverride.sec !== undefined ? { sec: { ...p.displayOverride.sec } } : {}) };
   return c;
 }
 
