@@ -39,6 +39,15 @@ The implementing agent is authorized to create or modify **ONLY** the paths list
 > **Amendment A1 (2026-12-07, Architect — Wave 2 pre-flight):** (a) Carry over SPEC-0002 A2: every time type is `jiff` 1.x (`jiff::Timestamp`, `jiff::civil::Date`); `sentinel-storage` MUST NOT depend on `chrono` directly (RUSTSEC-2026-0543 fails `cargo deny`). (b) `duckdb` 1.20001.x depends on `arrow ^60`, the same major as `sentinel-core`'s `arrow-array`/`arrow-schema` 60, so DuckDB Arrow results wrap directly into `sentinel_core::AnalyticalBatch` — never introduce a second Arrow major. (c) Every new dependency must pass the unchanged `deny.toml`. (d) The Criterion bench in `benches/storage_bench.rs` must be run for real and its p95/median reported against Section 5.
 >
 > **Parallel Worktree Hygiene:** Do NOT commit `Cargo.lock` or `docs/progress.*` inside this Wave 2 branch (`SPEC-0003` runs concurrently with `SPEC-0004`). Reconcile lockfile updates centrally on `main` at Wave 2 merge.
+>
+> **Amendment A2 (2026-12-08, Architect — D3 knowable instant of `raw_ohlcv` bars; cross-reference to SPEC-0006 Amendment A3, follow-up milestone F-D3):** SPEC-0006 A3 owns the rule, the evidence and the acceptance vectors. This block records only the storage contract change, and §4.2 is corrected in place.
+> - **Why.** `raw_ohlcv` stored only the label `timestamp_ns`: the bucket start for intraday bars, `00:00:00Z` of the trade date for daily bars. Every query bounded bars by that label (`src/analytical/mod.rs:24-27`), so a bar that opened before `as_of` but closed after it, and a daily bar on its own trade date, were visible with final values. `query_ohlcv_with_macro_pit_arrow` had no bar cutoff (`src/analytical/mod.rs:239-257`).
+> - **Physical schema.** Each `raw_ohlcv` Parquet file gains a non-null `known_at_ns` (Int64, UTC epoch ns) column. It holds `sentinel_core::bar_known_at_ns(bar, clock)` (SPEC-0006 A3), and `known_at_ns > timestamp_ns` on every row. The Arrow result schema of every bar query stays exactly `ohlcv_arrow_schema()`: six columns, 48 bytes per row. `known_at_ns` is never returned.
+> - **Write.** `write_raw_ohlcv_parquet(figi, asset_class, region, clock: &BarClock, captured_at: jiff::Timestamp, bars)` computes `known_at_ns` per row. The call fails with `StorageError::InvalidInput` and writes nothing in any of these cases:
+>   - `bar_known_at_ns` fails, for example a daily stamp that is not `00:00:00Z`, or `interval_secs = 0`;
+>   - any row has `known_at_ns > captured_at`, which means a forming bar.
+> - **Read.** `query_raw_ohlcv_arrow(figi, start_ns, end_ns, as_of_ns)` adds `AND known_at_ns <= ?` to its SQL. `query_ohlcv_with_macro_pit_arrow` applies `known_at_ns <= query.as_of_date` to bars. `start_ns`/`end_ns` still bound the label. A file without `known_at_ns` fails the query (fail closed). No production file exists on `main` (writers are tests and benches only), so no migration is needed.
+> - **Ownership.** SPEC-0006 follow-up F-D3 implements this in `src/analytical/{mod.rs,partitions.rs}`, `tests/analytical.rs` and `benches/storage_bench.rs`. SPEC-0027 (planned) keeps the rest of `crates/sentinel-storage/src/**`; whichever branch merges second rebases.
 
 ---
 
@@ -76,13 +85,13 @@ pub struct StorageConfig {
 ### 4.2 Immutable Parquet & DuckDB Analytical Store (`src/analytical/`)
 
 - Partitioned immutable Parquet layout via `sentinel_core::parquet_partition_path` (`asset_class=<ac>/region=<reg>/year=<yyyy>/...parquet`):
-  - `write_raw_ohlcv_parquet(figi: &Figi, asset_class: AssetClass, region: &str, bars: &[RawOhlcvBar]) -> Result<PathBuf, StorageError>` (atomic write-to-temp + rename; never overwrites prior immutable snapshots silently).
+  - `write_raw_ohlcv_parquet(figi: &Figi, asset_class: AssetClass, region: &str, clock: &BarClock, captured_at: jiff::Timestamp, bars: &[RawOhlcvBar]) -> Result<PathBuf, StorageError>` (atomic write-to-temp + rename; never overwrites prior immutable snapshots silently). It stores the per-row `known_at_ns` and rejects forming bars (A2; SPEC-0006 A3).
   - `write_corporate_actions_parquet(events: &[CorporateActionEvent]) -> Result<PathBuf, StorageError>`.
   - `write_macro_vintages_parquet(obs: &[MacroObservation]) -> Result<PathBuf, StorageError>` (append-only bitemporal vintages; never updates historical rows in place).
   - `write_immutable_snapshot(dataset_id: &str, payload: &[u8]) -> Result<[u8; 32], StorageError>` (content-addressed SHA-256 archival for retroactively republished datasets like Tesouro Nacional RTN).
   - `write_extracted_kpis_parquet(kpis: &[ExtractedKpi]) -> Result<PathBuf, StorageError>` (preserving `source_file_hash`, `literal_quote`, `page_number`, `review_status`).
 - **Arrow IPC Binary Analytical Queries (Rules S3, D4):**
-  - `pub async fn query_raw_ohlcv_arrow(&self, figi: &Figi, start_ns: i64, end_ns: i64) -> Result<AnalyticalBatch, StorageError>`
+  - `pub async fn query_raw_ohlcv_arrow(&self, figi: &Figi, start_ns: i64, end_ns: i64, as_of_ns: i64) -> Result<AnalyticalBatch, StorageError>`: label range `start_ns..=end_ns`, visibility `known_at_ns <= as_of_ns` (Rule D3, A2)
   - `pub async fn query_macro_pit_arrow(&self, query: &PointInTimeQuery) -> Result<AnalyticalBatch, StorageError>`
   - `pub async fn export_batch_to_arrow_ipc(batch: &AnalyticalBatch) -> Result<Vec<u8>, StorageError>`
   - Every analytical query exceeding **1,000 rows** MUST return `AnalyticalBatch` / Arrow IPC bytes (never JSON).
