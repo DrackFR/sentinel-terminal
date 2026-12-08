@@ -537,6 +537,10 @@ struct TopicState {
     topic: DataHubTopic,
     next_seq: u64,
     last_publish: Instant,
+    /// Newest `received_at_ns` stamped on this topic (stamps never go back).
+    last_received: i64,
+    /// `received_at_ns` of the newest `BookSnapshot` on this topic.
+    last_snapshot_received: Option<i64>,
 }
 
 #[derive(Debug)]
@@ -666,6 +670,8 @@ impl StreamCore {
                         topic,
                         next_seq: 1,
                         last_publish: now,
+                        last_received: i64::MIN,
+                        last_snapshot_received: None,
                     })
                 }),
                 last_snapshot: now,
@@ -727,6 +733,20 @@ impl StreamCore {
         let sequence = ts.next_seq;
         ts.next_seq += 1;
         ts.last_publish = now;
+        // `received_at_ns` never goes back on a topic, and successive snapshots of one
+        // instrument carry strictly increasing stamps: the recorder's `snapshot_id` is
+        // the snapshot's `received_at_ns`, so a REST base snapshot and a buffered
+        // WebSocket snapshot replayed from the same frame batch must not share one
+        // (they would merge into a phantom book on replay). Moving a stamp forward by
+        // a few nanoseconds only makes it later, which Rule D3 tolerates.
+        let mut received_at_ns = received_at_ns.max(ts.last_received);
+        if matches!(payload, MarketTickPayload::BookSnapshot(_)) {
+            if let Some(prev) = ts.last_snapshot_received {
+                received_at_ns = received_at_ns.max(prev.saturating_add(1));
+            }
+            ts.last_snapshot_received = Some(received_at_ns);
+        }
+        ts.last_received = received_at_ns;
         self.out.push(MarketTickEnvelope {
             topic: ts.topic.clone(),
             sequence,
@@ -2289,5 +2309,65 @@ mod tests {
         assert_eq!(closed.len(), 3);
         assert!(closed.iter().all(|e| e.freshness == FreshnessBadge::Stale));
         assert!(!c.any_active());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_buffered_ws_snapshot_replayed_after_the_rest_base_gets_its_own_stamp() {
+        // Kalshi order: the WS snapshot arrives while the REST GET is in flight, and the
+        // whole replay happens at one clock reading (the clock here never moves).
+        let mut c = core(SeqRule::Contiguous);
+        let now = Instant::now();
+        c.begin_session(now);
+        let ws = BookFrame {
+            timestamp_ns: 20,
+            sequence: 7,
+            bids: vec![(100.0, 3.0)],
+            asks: vec![(101.0, 8.0)],
+        };
+        let mut ev = vec![
+            VenueEvent::Snapshot {
+                idx: 0,
+                frame: ws.clone(),
+            },
+            delta(8, 8, None, 99.5),
+        ];
+        let received = now_ns(c.clock.as_ref());
+        c.on_events(&mut ev, received, now);
+        let rest = BookFrame {
+            timestamp_ns: 10,
+            sequence: 5,
+            bids: vec![(100.0, 3.0), (99.0, 1.5), (98.0, 1.0)],
+            asks: vec![(100.5, 1.0)],
+        };
+        c.on_snapshot(0, 1, SnapshotOutcome::Book(rest), now);
+        let book: Vec<MarketTickEnvelope> = c
+            .drain()
+            .filter(|e| e.topic == DataHubTopic::PerpBook(key("BTC")))
+            .collect();
+        let snaps: Vec<&MarketTickEnvelope> = book
+            .iter()
+            .filter(|e| matches!(e.payload, MarketTickPayload::BookSnapshot(_)))
+            .collect();
+        assert_eq!(snaps.len(), 2);
+        assert!(
+            snaps[0].received_at_ns < snaps[1].received_at_ns,
+            "snapshots share a stamp: {} vs {}",
+            snaps[0].received_at_ns,
+            snaps[1].received_at_ns
+        );
+        // Stamps never go back on the topic, and the replayed delta follows its base.
+        assert!(book
+            .windows(2)
+            .all(|w| w[0].received_at_ns <= w[1].received_at_ns));
+        let last = book.last().unwrap();
+        assert!(matches!(&last.payload, MarketTickPayload::BookDelta(d) if d.sequence == 8));
+        assert_eq!(last.received_at_ns, snaps[1].received_at_ns);
+        // The live book is the WS snapshot plus its delta, not a merge with the REST base.
+        let MarketTickPayload::BookSnapshot(s) = &snaps[1].payload else {
+            unreachable!()
+        };
+        assert_eq!(s.sequence, 7);
+        assert_eq!(s.bids.len(), 1);
+        assert_eq!(s.asks.len(), 1);
     }
 }

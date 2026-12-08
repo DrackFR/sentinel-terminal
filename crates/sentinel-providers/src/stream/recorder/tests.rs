@@ -1557,3 +1557,132 @@ async fn config_and_topic_guards() {
     );
     rig.shutdown_at(T0 + NS).await;
 }
+
+// ---------------------------------------------------------------------------------
+// Resync replay: a REST base snapshot and a buffered WS snapshot never merge.
+
+/// Kalshi resync order: the WS `orderbook_snapshot` is buffered while the REST GET is in
+/// flight, then both are published from one clock reading. The recorded book replays to
+/// the WS book, not to a merge of the two snapshots.
+#[tokio::test]
+async fn a_buffered_ws_snapshot_after_the_rest_base_replays_to_the_ws_book() {
+    use crate::stream::perps::normalize::{TickRule, Units};
+    use crate::stream::ws_supervisor::{
+        BookFrame, CoreVenue, InstrumentSpec, SeqRule, SnapshotOutcome, StreamCore,
+        SupervisorConfig, SupervisorStats, VenueEvent,
+    };
+
+    let tmp = TempRoot::new("resync");
+    let root = tmp.0.as_path();
+    let at = T0 + 12 * 3_600 * NS;
+    let clock = StepClock::at(at);
+    let rig = Rig::spawn(root, &clock, |_| {}).await.unwrap();
+    let k = vk("kalshi:KXBTCD-26DEC07-T100000");
+    let mut core = StreamCore::new(
+        CoreVenue {
+            venue: "kalshi",
+            provider: k.venue.clone(),
+            rule: SeqRule::Contiguous,
+            rest_resync: true,
+        },
+        &[InstrumentSpec {
+            key: InstrumentKey::Venue(k.clone()),
+            topics: [
+                Some(DataHubTopic::PredictionBook(k.clone())),
+                Some(DataHubTopic::PredictionTrade(k.clone())),
+                None,
+            ],
+            units: Units::identity(),
+            tick: TickRule::Fixed { tick: 0.01 },
+        }],
+        Arc::clone(&clock) as Arc<dyn Clock>,
+        SupervisorConfig::default(),
+        Arc::new(SupervisorStats::default()),
+    );
+    let now = tokio::time::Instant::now();
+    let actions = core.begin_session(now);
+    assert_eq!(actions.fetch, [(0, 1)]);
+    // The WS snapshot is buffered while the REST snapshot is in flight.
+    let mut ev = vec![VenueEvent::Snapshot {
+        idx: 0,
+        frame: BookFrame {
+            timestamp_ns: at - NS,
+            sequence: 1,
+            bids: vec![(0.40, 300.0)],
+            asks: vec![(0.50, 80.0)],
+        },
+    }];
+    core.on_events(&mut ev, at, now);
+    core.on_snapshot(
+        0,
+        1,
+        SnapshotOutcome::Book(BookFrame {
+            timestamp_ns: at - 2 * NS,
+            sequence: 0,
+            bids: vec![(0.40, 300.0), (0.42, 150.0), (0.44, 120.0)],
+            asks: vec![(0.48, 10.0)],
+        }),
+        now,
+    );
+    let envs: Vec<MarketTickEnvelope> = core.drain().collect();
+    let snap_stamps: Vec<i64> = envs
+        .iter()
+        .filter(|e| matches!(e.payload, MarketTickPayload::BookSnapshot(_)))
+        .map(|e| e.received_at_ns)
+        .collect();
+    assert_eq!(snap_stamps.len(), 2);
+    assert!(snap_stamps[0] < snap_stamps[1], "{snap_stamps:?}");
+    for env in envs {
+        env.validate().unwrap();
+        rig.tee.publish(env).await.unwrap();
+    }
+    rig.flush_at(at + 10 * NS).await.unwrap();
+
+    let snaps = partition_segments(&part_dir(root, StreamDataset::BookSnapshots, &k, at)).unwrap();
+    let book =
+        reconstruct_book_from_segments(&snaps, &InstrumentKey::Venue(k.clone()), at + 10 * NS)
+            .unwrap();
+    assert_eq!(book.bids, levels(&[(0.40, 300.0)]));
+    assert_eq!(book.asks, levels(&[(0.50, 80.0)]));
+    assert_eq!(book.sequence, 1);
+    // At the REST snapshot's own stamp the replay still sees the REST book alone.
+    let base =
+        reconstruct_book_from_segments(&snaps, &InstrumentKey::Venue(k.clone()), snap_stamps[0])
+            .unwrap();
+    assert_eq!(base.bids.len(), 3);
+    assert_eq!(base.asks, levels(&[(0.48, 10.0)]));
+    rig.shutdown_at(at + 20 * NS).await;
+}
+
+/// Defense in depth: two snapshots of one instrument stamped with the same
+/// `received_at_ns` are recorded as successive books, the second replacing the first.
+#[tokio::test]
+async fn a_snapshot_with_a_repeated_stamp_replaces_the_previous_book_on_replay() {
+    let tmp = TempRoot::new("dupstamp");
+    let root = tmp.0.as_path();
+    let at = T0 + 6 * 3_600 * NS;
+    let clock = StepClock::at(at);
+    let rig = Rig::spawn(root, &clock, |_| {}).await.unwrap();
+    let k = vk("polymarket:12345");
+    rig.send(snap(&k, at, &[(0.40, 1.0), (0.39, 2.0)], &[(0.45, 3.0)]))
+        .await;
+    rig.send(snap(&k, at, &[(0.41, 5.0)], &[(0.43, 6.0), (0.44, 7.0)]))
+        .await;
+    rig.send(delta(&k, at, 101, BookSide::Bid, 0.42, 1.5)).await;
+    rig.flush_at(at + 10 * NS).await.unwrap();
+
+    let snaps = partition_segments(&part_dir(root, StreamDataset::BookSnapshots, &k, at)).unwrap();
+    let mut both = snaps.clone();
+    both.extend(partition_segments(&part_dir(root, StreamDataset::BookDeltas, &k, at)).unwrap());
+    let ids: BTreeSet<i64> = snaps
+        .iter()
+        .flat_map(|p| read_i64(p, "received_at_ns"))
+        .collect();
+    assert_eq!(ids, BTreeSet::from([at, at + 1]));
+    let book =
+        reconstruct_book_from_segments(&both, &InstrumentKey::Venue(k.clone()), at + 10 * NS)
+            .unwrap();
+    assert_eq!(book.bids, levels(&[(0.42, 1.5), (0.41, 5.0)]));
+    assert_eq!(book.asks, levels(&[(0.43, 6.0), (0.44, 7.0)]));
+    rig.shutdown_at(at + 20 * NS).await;
+}

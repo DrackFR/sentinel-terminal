@@ -716,7 +716,7 @@ impl Writer {
         let Some((key, ac)) = recordable(&env.topic) else {
             return Ok(());
         };
-        let recv = env.received_at_ns;
+        let mut recv = env.received_at_ns;
         self.note_drops(recv);
         self.last_recv = Some(recv);
         if !self.insts.contains_key(key) {
@@ -725,6 +725,22 @@ impl Writer {
         let Some(inst) = self.insts.get_mut(key) else {
             return Ok(());
         };
+        // `snapshot_id` is the snapshot's `received_at_ns`, and replay groups snapshot
+        // rows by it: a snapshot stamped at or before the previous one of the instrument
+        // would merge into it. It is recorded one nanosecond after its predecessor, so it
+        // replaces that book on replay instead of merging with it.
+        if matches!(env.payload, MarketTickPayload::BookSnapshot(_)) {
+            if let Some(prev) = inst.snapshot_id.and_then(|id| i64::try_from(id).ok()) {
+                if recv <= prev {
+                    tracing::debug!(
+                        received_at_ns = recv,
+                        previous_snapshot_id = prev,
+                        "snapshot stamp not after the previous one; recorded 1 ns later"
+                    );
+                    recv = prev.saturating_add(1);
+                }
+            }
+        }
         let live = env.freshness == FreshnessBadge::Live;
         let dataset = match &env.payload {
             MarketTickPayload::Status(s) => {
