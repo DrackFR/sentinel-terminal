@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "maintainer": "Tech Lead orchestrator (Architect role). Hand-maintained development ledger; see SPEC-0019 §4.2 for the schema.",
-  "updated_at": "2026-12-07T23:50:00Z",
+  "updated_at": "2026-12-08T00:20:00Z",
   "waves": [
     {
       "id": 0,
@@ -289,14 +289,49 @@
     {
       "id": "SPEC-0010",
       "wave": 4,
-      "status": "in_progress",
+      "status": "merged",
       "pr": 4,
       "branch": "feat/spec-0010-global-providers-eodhd-filings",
       "implementer_models": [
-        "claude/opus-5.5",
         "antigravity/gemini-4-neon"
       ],
-      "note": "parallel Antigravity thread"
+      "note": "EODHD, Tiingo, SEC EDGAR, CVM; A1 D3 time-of-day rule applied",
+      "merge_commit": "32d510d",
+      "merged_at": "2026-12-07",
+      "reviewer_models": [
+        "claude/opus-5.5"
+      ],
+      "rounds": [
+        {
+          "round": 0,
+          "commit": "662648f",
+          "verdict": "REQUEST_CHANGES",
+          "blocking": 2,
+          "reviewer": "claude/opus-5.5"
+        },
+        {
+          "round": 1,
+          "commit": "33443ae",
+          "verdict": "REQUEST_CHANGES",
+          "blocking": 1,
+          "reviewer": "claude/opus-5.5"
+        },
+        {
+          "round": 2,
+          "commit": "568fd82",
+          "verdict": "APPROVE",
+          "blocking": 0,
+          "reviewer": "claude/opus-5.5"
+        },
+        {
+          "round": 3,
+          "commit": "f761104",
+          "verdict": "APPROVE",
+          "blocking": 0,
+          "reviewer": "claude/opus-5.5",
+          "note": "TL D3 round (A1); 1 malformed-input hardening finding deferred to fix/spec-0010-a1-followups"
+        }
+      ]
     },
     {
       "id": "SPEC-0011",
@@ -441,6 +476,30 @@
       "wave": 4,
       "status": "planned",
       "note": "providers hardening; M1 may run late Wave 3 after PR #4; M2/M3 Wave 4; spec approved via PR #17"
+    },
+    {
+      "id": "SPEC-0031",
+      "wave": 5,
+      "status": "planned",
+      "note": "official economic calendars; approved via PR #13"
+    },
+    {
+      "id": "SPEC-0029",
+      "wave": 5,
+      "status": "drafting",
+      "note": "fundamentals PIT and CVM universe; drafting (PR #16)"
+    },
+    {
+      "id": "SPEC-0030",
+      "wave": 5,
+      "status": "drafting",
+      "note": "BR rates and fixed income; in review (PR #14)"
+    },
+    {
+      "id": "SPEC-0032",
+      "wave": 5,
+      "status": "drafting",
+      "note": "news providers; in review (PR #15)"
     }
   ],
   "benchmarks": [
@@ -725,6 +784,23 @@
       },
       "tests_passed": 180,
       "note": "SPEC-0011 TL gate: vitest 180/180, unittest 62 OK, CHECK_DEPS_OK 9 members, self-test 30 cases; CI rust 22m / rust-desktop 25m on cold cache"
+    },
+    {
+      "at": "2026-12-08T00:20:00Z",
+      "ref": "feat/spec-0010@f761104",
+      "checks": {
+        "cargo_check": "pass",
+        "clippy": "pass",
+        "cargo_test": "pass",
+        "contract_tests_a1": "pass",
+        "cargo_deny": "pass",
+        "check_deps": "pass",
+        "unittest": "pass",
+        "merge_with_main": "pass",
+        "ci": "pass"
+      },
+      "tests_passed": 580,
+      "note": "SPEC-0010 TL gate + adversarial R3 verification (4/5 items compliant; F1 malformed acceptanceDateTime deferred to follow-up)"
     }
   ],
   "decisions": [
@@ -854,6 +930,12 @@
       "id": "R5",
       "severity": "medium",
       "text": "Cold CI build of bundled DuckDB C++ takes ~25-40 min; mitigated by rust-cache, first warm run pending"
+    },
+    {
+      "id": "R6",
+      "text": "SEC EDGAR: a date-only/truncated acceptanceDateTime is parsed as midnight New York of the filing date (look-ahead on malformed input only; EDGAR emits full .000Z today). Fix tracked as fix/spec-0010-a1-followups (F1).",
+      "owner": "antigravity",
+      "severity": "low"
     }
   ]
 }
