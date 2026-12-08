@@ -22,6 +22,10 @@ Every screen uses the full app chrome: the 32px titlebar with workspace tabs, th
 | `01-launchpad.html` | 1920×1080 | The "Launchpad: Credit PM" workspace (tabs: Credit PM, Macro, Brazil, +) with 9 panels: `G` intraday bars with bands/MA studies and Z-score, RSI and MACD sub-panes; `N` news feed; `BAS` broker activity table plus multi-line net-volume chart; `WEI` world indices (Americas/EMEA/APAC, 2D sparklines); `CRYP` crypto monitor with index strip, futures, crypto news and a hover tooltip; `GLCO` commodities with its Options menu open; `WL` performance map with heat cells; `ECO` economic calendar; and a floating Launchpad toolbar panel. |
 | `02-launchpad-ultrawide.html` | 3440×1440 | A 32:9 "Cross-asset" launchpad with 12 panels (the apps/desktop cap): `GRID` 6×7 mini candlestick charts with pagination; `MOST` most-active list; `FX` cross-rate heat matrix; `G` chart; `N` intelligence feed with severity rows; `HMAP` sector treemap; `ECO`; `MOV` top gainers/losers tiles by asset class; `CRYP` (compact); `AI` assistant chat with citations and a contribution chart; and compact `WEI` and `GLCO`. The `ALRT` price-alert form is not a panel: it is a popover (the `.menu` primitive) anchored to the bell control in the `G` panel header. |
 | `03-new-tab.html` | 1920×1080 | The New tab start page. It has a market-hours line, the Sentinel statement, a large command input with inline completion and syntax examples, 12 suggested functions, recent screens with layout thumbnails, pinned securities, a market snapshot (hero figures plus a grouped quote table), and a "For you" footer. |
+| `23-rms-note.html` | 1920×1080 | `NOTE` (SPEC-0023 §4.4): editor toolbar (H1–H3, bold, italic, list, table, link, security tag, template, attach, AI assist), Markdown editor with split preview, front-matter strip and revision line. |
+| `24-rms-journal.html` | 1920×1080 | `NVDA JRNL` (SPEC-0023): chronological feed of idea events, notes and verified extractions, with day separators and kind chips. |
+| `25-rms-hub.html` | 1920×1080 | `RMS` hub (SPEC-0023 §4.12), tab row `Ideas \| Notebook \| Search \| Tearsheet \| Journal \| Reports \| Controls`. It opens on Reports (`png/25-rms-hub.png`). The `#controls` fragment opens Controls with the roles matrix, audit verification, retention/legal hold and bundles (`png/25-rms-hub-controls.png`). |
+| `26-port-holdings.html` | 1920×1080 | `PRTU` holdings (SPEC-0024 §4.3/§4.10): portfolio header, Holdings tab, holdings grid with intraday P&L, Import CSV and the column-mapping preview. |
 
 ## Re-rendering
 
@@ -31,4 +35,4 @@ Every screen uses the full app chrome: the 32px titlebar with workspace tabs, th
   --screenshot=<abs>/png/01-launchpad.png file:///<abs>/screens/01-launchpad.html
 ```
 
-Use `--window-size=3440,1440` for the ultrawide screen. The capture flag hides real scrollbars, so screens draw a static `.fake-scroll` thumb where a panel would scroll.
+Use `--window-size=3440,1440` for the ultrawide screen. For the Controls capture of `25-rms-hub`, open `25-rms-hub.html#controls`. The capture flag hides real scrollbars, so screens draw a static `.fake-scroll` thumb where a panel would scroll.
