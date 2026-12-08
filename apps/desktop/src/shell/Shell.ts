@@ -115,6 +115,7 @@ export class Shell {
   private activeLayoutSub: (() => void) | undefined;
   private activeLayoutRef: LayoutManager | undefined;
   private readonly unsubscribeWs: () => void;
+  private readonly unsubscribeRestored: () => void;
   private lastEscAt = Number.NEGATIVE_INFINITY;
   private tickTimer: ReturnType<typeof setTimeout> | ReturnType<typeof setInterval> | undefined;
   private tickAlign: ReturnType<typeof setTimeout> | undefined;
@@ -191,6 +192,7 @@ export class Shell {
       recentLines: () => this.tabs.recent,
     });
     this.unsubscribeWs = this.tabs.subscribe(() => this.sync());
+    this.unsubscribeRestored = this.tabs.onPagesRestored((pages) => this.resolvePages(pages));
     this.keyTarget.addEventListener("keydown", this.keyListener);
     document.addEventListener("visibilitychange", this.onHidden);
     window.addEventListener("pagehide", this.onPageHide);
@@ -316,17 +318,20 @@ export class Shell {
 
   /** §4.9 D5/S4 on restore: symbol-bearing panels without a verified FIGI are re-resolved (live only). */
   private resolveRestored(): void {
+    for (const tab of this.tabs.tabs) this.resolvePages(tab.pages);
+  }
+
+  /** Same rule for pages rebuilt later: a reopened tab (Ctrl+Shift+T) or a loaded screen. */
+  private resolvePages(pages: readonly PageModel[]): void {
     if (this.registry.usingMockDataHub || this.registry.resolveIdentity === undefined) return;
-    for (const tab of this.tabs.tabs) {
-      for (const page of tab.pages) {
-        for (const p of page.layout.panels) {
-          if (p.symbol !== undefined && p.figiOrigin !== "verified") {
-            this.resolveIdentityDetached(page.layout, p, {
-              symbol: p.symbol,
-              ...(p.exchange !== undefined ? { exchange: p.exchange } : {}),
-              ...(p.assetClass !== undefined ? { assetClass: p.assetClass } : {}),
-            });
-          }
+    for (const page of pages) {
+      for (const p of page.layout.panels) {
+        if (p.symbol !== undefined && p.figiOrigin !== "verified") {
+          this.resolveIdentityDetached(page.layout, p, {
+            symbol: p.symbol,
+            ...(p.exchange !== undefined ? { exchange: p.exchange } : {}),
+            ...(p.assetClass !== undefined ? { assetClass: p.assetClass } : {}),
+          });
         }
       }
     }
@@ -870,6 +875,7 @@ export class Shell {
     window.removeEventListener("pagehide", this.onPageHide);
     closeAllPopovers();
     this.unsubscribeWs();
+    this.unsubscribeRestored();
     this.activeLayoutSub?.();
     for (const v of this.views.values()) v.destroy();
     this.views.clear();

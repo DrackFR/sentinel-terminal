@@ -65,6 +65,8 @@ export interface WorkspaceOptions {
 }
 
 type Listener = () => void;
+/** Pages rebuilt from a snapshot after construction (reopened tab, loaded screen). */
+export type RestoredPagesListener = (pages: readonly PageModel[]) => void;
 
 export class WorkspaceModel {
   private readonly persistence: WorkspacePersistence;
@@ -81,6 +83,7 @@ export class WorkspaceModel {
   private clockZone = DEFAULT_CLOCK_ZONE;
   private readonly closed: PersistedTabV1[] = [];
   private readonly listeners = new Set<Listener>();
+  private readonly restoredListeners = new Set<RestoredPagesListener>();
   private readonly layoutSubs = new Map<string, () => void>();
   private seq = 0;
   private saveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -127,6 +130,21 @@ export class WorkspaceModel {
     return () => {
       this.listeners.delete(listener);
     };
+  }
+
+  /**
+   * Called after Ctrl+Shift+T and after a screen loads, with the rebuilt pages. On a live hub their
+   * unverified FIGIs were dropped (S4/D2), so the shell re-resolves them (D1).
+   */
+  onPagesRestored(listener: RestoredPagesListener): () => void {
+    this.restoredListeners.add(listener);
+    return () => {
+      this.restoredListeners.delete(listener);
+    };
+  }
+
+  private restored(pages: readonly PageModel[]): void {
+    for (const l of [...this.restoredListeners]) l(pages);
   }
 
   private changed(): void {
@@ -327,6 +345,7 @@ export class WorkspaceModel {
     this.tabList.splice(idx + 1, 0, tab);
     this.activeId = tab.id;
     this.changed();
+    this.restored(tab.pages);
     return tab;
   }
 
@@ -449,12 +468,10 @@ export class WorkspaceModel {
   loadScreen(name: string, target: "current-page" | "new-tab"): boolean {
     const snap = this.screenList.find((s) => s.name === name);
     if (snap === undefined) return false;
-    if (target === "current-page") {
-      return this.activePage.layout.replaceWith(snap.page, { live: this.live });
-    }
-    const tab = this.newTab({ title: snap.name });
-    if (tab === undefined) return false;
-    return (tab.pages[0] as PageModel).layout.replaceWith(snap.page, { live: this.live });
+    const page = target === "current-page" ? this.activePage : this.newTab({ title: snap.name })?.pages[0];
+    if (page === undefined || !page.layout.replaceWith(snap.page, { live: this.live })) return false;
+    this.restored([page]);
+    return true;
   }
 
   // --- recents, pins, clock --------------------------------------------------
