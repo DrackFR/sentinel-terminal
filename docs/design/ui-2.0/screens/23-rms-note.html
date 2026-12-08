@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1920">
+<title>Sentinel UI 2.0 · 23 RMS note editor</title>
+<!-- Sentinel UI 2.0 static prototype. NOTE widget of SPEC-0023 (§4.4 authoring, §4.6 D5 provenance). Illustrative deterministic demo data (seeded). -->
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../base.css">
+<style>
+
+body { width: 1920px; height: 1080px; }
+.app.fn { grid-template-rows: var(--titlebar-h) var(--panel-header-h) var(--toolbar-h) minmax(0, 1fr) var(--statusbar-h); }
+.app.fn > .ph { border-top: 0; padding: 0 4px 0 6px; }
+.fn-body { position: relative; overflow: hidden; background: var(--bg); padding: 4px; display: grid; gap: 4px; min-height: 0; }
+.mod { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+.mod-h { flex: none; display: flex; align-items: center; gap: 8px; height: 24px; padding: 0 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.mod-h .t { font-size: var(--fs-label); font-weight: 500; text-transform: uppercase; letter-spacing: var(--track-eyebrow); color: var(--text-muted); }
+.mod-h .t span { color: var(--text-faint); font-weight: 400; text-transform: none; letter-spacing: 0; margin-left: 6px; }
+.mod-h .r { margin-left: auto; display: flex; align-items: center; gap: 4px; font-size: var(--fs-label); color: var(--text-faint); }
+.mod-h .i-chev { width: 10px; height: 10px; color: var(--text-faint); }
+.mod-b { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; }
+.tbl td.tk { font-weight: 500; color: var(--text-strong); }
+.tbl td.up { color: var(--up); }
+.tbl td.down { color: var(--down); }
+.tbl td.ac { color: var(--accent); }
+.ai-mark { display: inline-flex; align-items: center; gap: 4px; color: var(--accent); font-size: var(--fs-label); font-weight: 500; }
+.ai-mark .i { width: 10px; height: 10px; }
+
+/* ---- screen-local icons (masks; colour comes from currentColor) ---- */
+.i-list   { --i: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1'><path d='M4.5 3h6M4.5 6h6M4.5 9h6'/><circle cx='2' cy='3' r='.6' fill='black'/><circle cx='2' cy='6' r='.6' fill='black'/><circle cx='2' cy='9' r='.6' fill='black'/></svg>"); }
+.i-olist  { --i: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1'><path d='M4.5 3h6M4.5 6h6M4.5 9h6M1.6 2.2l.8-.4v2.6M1.4 7.4h1.4L1.4 9.8h1.6'/></svg>"); }
+.i-clip   { --i: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1' stroke-linecap='round'><path d='M8.6 5.6L5.3 8.9a1.9 1.9 0 0 1-2.7-2.7l3.9-3.9a1.25 1.25 0 0 1 1.8 1.8L4.6 7.8a.6.6 0 0 1-.9-.9l3.2-3.2'/></svg>"); }
+.i-quote  { --i: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1'><path d='M2.5 9V6.5h2.5V9zM2.5 6.5C2.5 4.5 3 3.5 5 3M7 9V6.5h2.5V9zM7 6.5C7 4.5 7.5 3.5 9.5 3'/></svg>"); }
+.i-code   { --i: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1'><path d='M4 3.2L1.5 6 4 8.8M8 3.2L10.5 6 8 8.8'/></svg>"); }
+.i-hist   { --i: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1'><path d='M2.2 6a3.8 3.8 0 1 0 1.1-2.7M2 1.8v2h2M6 3.8V6l1.5 1'/></svg>"); }
+.i-split  { --i: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1'><rect x='1.5' y='2.5' width='9' height='7'/><path d='M6 2.5v7'/></svg>"); }
+
+/* ---- layout ---- */
+.fn-body { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 452px; grid-template-rows: auto 30px minmax(0, 1fr); }
+.doc { grid-column: 1 / 4; }
+.etb { grid-column: 1 / 3; }
+.rail { grid-column: 3; grid-row: 2 / 4; display: flex; flex-direction: column; gap: 4px; min-height: 0; }
+
+/* document header: title row, revision line, front matter */
+.titlerow { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 8px 0 10px; white-space: nowrap; }
+.titlerow h1 { margin: 0; font-family: var(--font-display); font-weight: 300; font-size: var(--fs-h3); letter-spacing: -0.02em; color: var(--text-strong); }
+.titlerow .tag.warn { background: transparent; color: var(--warn); box-shadow: inset 0 0 0 1px var(--warn); }
+.revline { display: flex; align-items: center; gap: 0; height: 22px; padding: 0 10px; border-top: 1px solid var(--line-soft); font-size: var(--fs-label); color: var(--text-faint); white-space: nowrap; }
+.revline .k { margin-right: 5px; }
+.revline b { font-weight: 500; color: var(--text); }
+.revline .sep { width: 1px; height: 10px; background: var(--line); margin: 0 10px; }
+.revline .lock { display: inline-flex; align-items: center; gap: 4px; color: var(--text-muted); }
+.revline .lock .i { width: 10px; height: 10px; color: var(--up); }
+.fm { border-top: 1px solid var(--line); }
+.fm-h { display: flex; align-items: center; gap: 8px; height: 22px; padding: 0 10px; }
+.fm-h .fence { font-size: var(--fs-label); color: var(--text-ghost); letter-spacing: 0.1em; }
+.fm-row { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; white-space: nowrap; }
+.fm-row + .fm-row { border-top: 1px solid var(--line-soft); }
+.fm-row .lbl { font-size: var(--fs-label); color: var(--text-faint); }
+.fm-row .fsep { width: 1px; height: 14px; background: var(--line); margin: 0 6px; }
+.fm-row .arrow { color: var(--text-faint); font-size: var(--fs-label); }
+.vbox { display: inline-flex; align-items: center; gap: 5px; height: 18px; padding: 0 6px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg);
+  font-size: var(--fs-label); color: var(--text); white-space: nowrap; }
+.vbox .i-chev { width: 9px; height: 9px; color: var(--text-faint); }
+.vbox.num { justify-content: flex-end; min-width: 42px; }
+.vbox.edit { border-color: var(--accent-line); background: var(--surface-3); color: var(--text-strong); }
+.vbox .was { color: var(--text-faint); text-decoration: line-through; }
+.sectag { display: inline-flex; align-items: center; gap: 5px; height: 18px; padding: 0 6px 0 5px; border-radius: var(--radius);
+  background: var(--accent-dim); color: var(--accent); font-size: var(--fs-label); font-weight: 500; white-space: nowrap; }
+.sectag em { font-style: normal; font-weight: 400; color: var(--text-muted); }
+.sectag .i { width: 9px; height: 9px; }
+.sectag.pend { background: transparent; color: var(--warn); box-shadow: inset 0 0 0 1px var(--warn); }
+
+/* editor toolbar */
+.etb { display: flex; align-items: center; gap: 1px; padding: 0 4px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); white-space: nowrap; overflow: hidden; }
+.etb .tbtn { height: 22px; padding: 0 7px; gap: 5px; }
+.etb .tbtn.icon { width: 26px; }
+.etb .vsep { margin: 7px 4px; }
+.etb .hx { font-weight: 600; font-size: var(--fs-data); color: var(--text); letter-spacing: 0; }
+.etb .hx small { font-size: 9px; font-weight: 500; color: var(--text-muted); margin-left: 1px; }
+.etb .bb { font-weight: 700; color: var(--text); }
+.etb .ii { font-style: italic; font-family: var(--font-display); font-size: 13px; color: var(--text); }
+.etb .ai { color: var(--accent); border: 1px solid var(--accent-line); height: 22px; }
+.etb .ai .i-chev { color: var(--accent); }
+.etb .right { margin-left: auto; display: flex; align-items: center; gap: 10px; padding-right: 4px; font-size: var(--fs-label); color: var(--text-faint); }
+.etb .right b { color: var(--text-muted); font-weight: 500; }
+
+/* markdown editor (CodeMirror-like, Inter, tokens only) */
+.ed { position: absolute; inset: 0; padding: 4px 0; font-size: 12.5px; line-height: 20px; color: var(--text); }
+.ln { position: relative; display: flex; min-height: 20px; }
+.ln .g { flex: none; width: 40px; padding-right: 10px; text-align: right; color: var(--text-ghost); font-size: var(--fs-label); }
+.ln .x { flex: 1 1 auto; min-width: 0; padding-right: 14px; white-space: pre-wrap; word-break: break-word; }
+.ln.cur { background: var(--surface-2); }
+.ln.cur .g { color: var(--text-muted); }
+.gutter-rule { position: absolute; left: 44px; top: 0; bottom: 0; width: 1px; background: var(--line-soft); }
+.ln .x { padding-left: 10px; }
+.mk { color: var(--text-faint); }          /* markup characters: # ** | > - */
+.mh1 { color: var(--text-strong); font-weight: 600; }
+.mh2 { color: var(--text-strong); font-weight: 600; }
+.mb { color: var(--text-strong); font-weight: 600; }
+.mlink { color: var(--accent); }
+.murl { color: var(--text-faint); }
+.mq { color: var(--text-muted); font-style: italic; }
+.mc { color: var(--text-ghost); }
+.mnum { color: var(--text); }
+.fold { display: inline-flex; align-items: center; gap: 6px; height: 16px; padding: 0 6px; border-radius: var(--radius); background: var(--glass); color: var(--text-faint); font-size: var(--fs-label); vertical-align: 1px; }
+.fold .i { width: 9px; height: 9px; }
+.caret { display: inline-block; width: 1px; height: 15px; background: var(--accent); vertical-align: -3px; margin: 0 -1px; }
+.selrange { background: var(--accent-dim); box-shadow: inset 0 -1px 0 var(--accent-line); }
+.sug { margin: 4px 14px 4px 54px; border: 1px solid var(--accent-line); border-left: 2px solid var(--accent); border-radius: var(--radius); background: var(--accent-dim); }
+.sug-h { display: flex; align-items: center; gap: 8px; height: 22px; padding: 0 4px 0 8px; border-bottom: 1px solid var(--accent-line); font-size: var(--fs-label); color: var(--text-muted); white-space: nowrap; }
+.sug-h .ai-mark { text-transform: uppercase; letter-spacing: var(--track-eyebrow); }
+.sug-h .sp { flex: 1; }
+.sug-b { padding: 5px 8px 6px; font-size: 12.5px; line-height: 19px; color: var(--text); }
+.sug-b .cite { display: inline-flex; align-items: center; height: 14px; padding: 0 4px; margin: 0 1px; border-radius: 1px; background: var(--bg);
+  box-shadow: inset 0 0 0 1px var(--accent-line); color: var(--accent); font-size: var(--fs-micro); font-weight: 500; vertical-align: 1px; }
+.sug-f { display: flex; align-items: center; gap: 10px; white-space: nowrap; overflow: hidden; padding: 0 8px 5px; font-size: var(--fs-micro); color: var(--text-faint); }
+
+/* rendered preview (sanitized HTML from NoteRender) */
+.pv { position: absolute; inset: 0; padding: 12px 22px 10px 20px; color: var(--text); font-size: 12.5px; line-height: 1.55; }
+.pv h1 { margin: 0 0 4px; font-family: var(--font-display); font-weight: 300; font-size: 24px; letter-spacing: -0.025em; line-height: 1.2; color: var(--text-strong); }
+.pv .byline { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; font-size: var(--fs-label); color: var(--text-faint); }
+.pv .byline b { color: var(--text-muted); font-weight: 500; }
+.pv h2 { margin: 12px 0 4px; padding-bottom: 3px; border-bottom: 1px solid var(--line-soft); font-size: var(--fs-label); font-weight: 500; text-transform: uppercase; letter-spacing: var(--track-eyebrow); color: var(--text-muted); }
+.pv p { margin: 0 0 6px; }
+.pv strong { color: var(--text-strong); font-weight: 600; }
+.pv ul { margin: 0 0 6px; padding-left: 16px; }
+.pv li { margin: 1px 0; }
+.pv li::marker { color: var(--text-faint); }
+.pv a.ref { color: var(--accent); text-decoration: none; box-shadow: inset 0 -1px 0 var(--accent-line); }
+.pv .rsec { display: inline-flex; align-items: center; gap: 4px; height: 17px; padding: 0 5px; border-radius: var(--radius); background: var(--accent-dim); color: var(--accent);
+  font-size: var(--fs-label); font-weight: 600; vertical-align: 1px; line-height: 1; }
+.pv .rsec em { font-style: normal; font-weight: 400; color: var(--text-muted); }
+.pv .tblw { margin: 4px 0 6px; border: 1px solid var(--line); border-radius: var(--radius); }
+.pv .tbl th { background: var(--surface-2); }
+.pv .tbl tr:last-child td { border-bottom: 0; }
+.pv .note { font-size: var(--fs-label); color: var(--text-faint); margin: 0 0 8px; }
+.pv .note b { color: var(--text-muted); font-weight: 500; }
+.prov { margin: 6px 0 4px; border: 1px solid var(--line); border-left: 2px solid var(--text-muted); border-radius: var(--radius); background: var(--bg); }
+.prov blockquote { margin: 0; padding: 7px 10px 5px; font-family: var(--font-display); font-weight: 300; font-size: 15px; line-height: 1.4; letter-spacing: -0.01em; color: var(--text-strong); }
+.prov .src { display: flex; align-items: center; gap: 8px; height: 24px; padding: 0 8px 0 10px; border-top: 1px solid var(--line-soft); font-size: var(--fs-label); color: var(--text-faint); white-space: nowrap; overflow: hidden; }
+.prov .src b { color: var(--text); font-weight: 500; }
+.prov .src .pg { display: inline-flex; align-items: center; height: 15px; padding: 0 5px; border-radius: var(--radius); background: var(--glass-strong); color: var(--text-strong); font-weight: 500; }
+.prov .src .ok { display: inline-flex; align-items: center; gap: 3px; color: var(--up); }
+.prov .src .ok .i { width: 10px; height: 10px; }
+.pv ol.srcs { margin: 0 0 6px; padding-left: 18px; font-size: var(--fs-data); }
+.pv ol.srcs li { margin: 1px 0; }
+.pv ol.srcs li::marker { color: var(--text-faint); }
+.pv ol.srcs .faint { font-size: var(--fs-label); margin-left: 4px; }
+.pv .att { display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 8px; margin-top: 6px; border: 1px solid var(--line); border-radius: var(--radius); font-size: var(--fs-label); color: var(--text-muted); }
+.pv .att .i { color: var(--text-faint); }
+.pv .att b { color: var(--text); font-weight: 500; }
+
+/* rail */
+.rail .mod { flex: none; }
+.rail .mod.fill { flex: 1 1 auto; }
+.fx { padding: 4px 0 0; }
+.fx-row { display: grid; grid-template-columns: 96px minmax(0, 1fr) auto; align-items: center; gap: 8px; height: 22px; padding: 0 10px; border-bottom: 1px solid var(--line-soft); font-size: var(--fs-data); white-space: nowrap; }
+.fx-row .ev { font-size: var(--fs-label); color: var(--text-muted); }
+.fx-row .val { color: var(--text-strong); }
+.fx-row .val .was { color: var(--text-faint); }
+.fx-row .val .ar { color: var(--text-faint); margin: 0 4px; }
+.fx-foot { display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 8px 0 10px; }
+.fx-foot .statement.sm { font-size: var(--fs-label); color: var(--text-faint); }
+.fx-foot .statement.sm b { color: var(--text-muted); }
+
+.xr { padding: 5px 10px 6px; border-bottom: 1px solid var(--line-soft); }
+.xr-h { display: flex; align-items: center; gap: 6px; height: 18px; font-size: var(--fs-label); white-space: nowrap; }
+.xr-h .kind { color: var(--text-muted); font-weight: 500; text-transform: uppercase; letter-spacing: var(--track-eyebrow); font-size: var(--fs-micro); }
+.xr-h .v { color: var(--text-strong); font-weight: 500; font-size: var(--fs-data); }
+.xr-h .sp { flex: 1; }
+.xr-q { margin: 2px 0 2px; padding-left: 8px; border-left: 1px solid var(--line-strong); font-size: var(--fs-label); line-height: 16px; color: var(--text-muted); }
+.xr-q mark { background: var(--glass-strong); color: var(--text-strong); padding: 0 2px; border-radius: 1px; }
+.xr-f { display: flex; align-items: center; gap: 8px; font-size: var(--fs-micro); color: var(--text-faint); white-space: nowrap; }
+.xr-f .pg { color: var(--text); font-weight: 500; }
+.st { display: inline-flex; align-items: center; height: 15px; padding: 0 5px; border-radius: var(--radius); font-size: var(--fs-micro); font-weight: 500; white-space: nowrap; }
+.st.ver { color: var(--up); background: var(--up-fill); }
+.st.auto { color: var(--text-muted); background: var(--glass); }
+.st.pend { color: var(--warn); box-shadow: inset 0 0 0 1px var(--warn); }
+
+.aib { padding: 6px 8px 8px; display: flex; flex-direction: column; gap: 4px; }
+.aact { display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 4px 0 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); font-size: var(--fs-data); color: var(--text); white-space: nowrap; }
+.aact .i-ai { width: 10px; height: 10px; color: var(--accent); }
+.aact .d { color: var(--text-faint); font-size: var(--fs-label); }
+.aact .sp { flex: 1; }
+.aimeta { display: flex; flex-wrap: wrap; gap: 2px 12px; padding: 2px 2px 0; font-size: var(--fs-label); color: var(--text-faint); }
+.aimeta b { color: var(--text-muted); font-weight: 500; }
+
+.dk { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 15px; border-radius: var(--radius); background: var(--glass); color: var(--text-muted); font-size: var(--fs-micro); font-weight: 600; letter-spacing: 0.04em; }
+.rv td .cur { color: var(--accent); font-size: var(--fs-micro); font-weight: 600; margin-left: 6px; }
+
+</style>
+</head>
+<body>
+<div class="app fn">
+<header class="titlebar">
+  <div class="tb-mark"><span>SENTINEL</span></div>
+  <nav class="tabs"><div class="tab"><span class="tab-title">Launchpad: Credit PM</span><span class="tab-x"><i class="i i-close"></i></span></div><div class="tab active"><span class="dot live"></span><span class="chip accent">RMS</span><span class="tab-title">Research</span><span class="tab-x"><i class="i i-close"></i></span></div><div class="tab"><span class="chip">PORT</span><span class="tab-title">Portfolio</span><span class="tab-x"><i class="i i-close"></i></span></div><div class="tab"><span class="tab-title">Macro</span><span class="tab-x"><i class="i i-close"></i></span></div><button class="tab-add" title="New tab (Ctrl+T)"><i class="i i-plus"></i></button></nav>
+  <div class="tb-drag"></div>
+  <div class="cmdline"><i class="i i-search"></i><span class="ph">Search functions, securities, commands</span><span class="kbd">Ctrl K</span></div>
+  <div class="tb-status"><span><b>NY 10:45:01</b></span><span>UTC 15:45:01</span><span class="row" style="gap:5px"><span class="dot live"></span><b>Live</b></span><span class="notif"><i class="i i-bell"></i><em>3</em></span></div>
+  <div class="winctl"><button><i class="i i-min"></i></button><button><i class="i i-max"></i></button><button class="close"><i class="i i-close"></i></button></div>
+</header>
+<div class="ph"><i class="i i-drag ph-drag"></i><span class="chip accent">NOTE</span><span class="ph-title">Note editor <span>NVIDIA Corp · Recommendation update · Buyside EQ</span></span><span class="ph-sp"></span><span class="ph-sec">NVDA US <em>EQ</em><i class="i i-chev"></i></span><span class="ph-link a" title="Link group"></span><span class="ph-sp" style="flex:0 0 6px"></span><span class="fresh a">A</span><button class="ph-opt"><i class="i i-menu"></i>Options</button><button class="ph-btn" title="Restore"><i class="i i-restore"></i></button><button class="ph-btn close"><i class="i i-close"></i></button></div>
+<nav class="ftabs app-row"><button class="tbtn icon"><i class="i i-back"></i></button><button class="tbtn icon"><i class="i i-fwd"></i></button><span class="vsep" style="margin:6px 6px"></span><span class="ftab">Ideas</span><span class="ftab">Documents</span><span class="ftab">Tearsheet</span><span class="ftab">Notes</span><span class="ftab active">Authoring</span><span class="ftab">Reports</span><span class="ftab">Controls</span><span class="ftab">Activity</span><div class="right"><button class="tbtn"><i class="i i-ai" style="color:var(--accent)"></i>Ask research</button><button class="tbtn"><i class="i i-plus"></i>Create note</button><span class="vsep"></span><button class="tbtn">Buyside EQ team<i class="i i-chev"></i></button></div></nav>
+
+<main class="fn-body">
+
+<!-- ===== Document header: title, revision line, front-matter strip ===== -->
+<section class="mod doc">
+  <div class="titlerow">
+    <span class="chip lg">NOTE</span>
+    <h1>NVIDIA Corp: upgrade to Add, base target raised to 420</h1>
+    <span class="tag">Recommendation update</span>
+    <span class="tag warn">Draft · 3 unsaved changes</span>
+    <span class="grow"></span>
+    <span class="seg"><span><i class="i i-pen i-sm" style="margin-right:5px"></i>Editor</span><span class="on"><i class="i i-split i-sm" style="margin-right:5px"></i>Split</span><span><i class="i i-doc i-sm" style="margin-right:5px"></i>Preview</span></span>
+    <span class="vsep" style="margin:9px 4px"></span>
+    <button class="btn ghost sm"><i class="i i-hist i-sm"></i>Revisions <span class="faint">7</span></button>
+    <button class="btn ghost sm"><i class="i i-link i-sm"></i>Link to idea</button>
+    <button class="btn ghost sm"><i class="i i-export i-sm"></i>Export</button>
+    <button class="btn ghost sm">Discard</button>
+    <button class="btn glass sm"><i class="i i-save i-sm"></i>Save draft <span class="kbd" style="margin-left:2px">Ctrl S</span></button>
+    <button class="btn primary sm">Save &amp; review side effects…</button>
+  </div>
+  <div class="revline">
+    <span class="k">Revision</span><b>r7</b>
+    <span class="sep"></span><span class="k">Base revision</span><b>r7</b>
+    <span class="sep"></span><span class="k">Saved</span><b>2026-12-07 10:44:12 NY</b>&nbsp;<span>(15:44:12 UTC)</span>
+    <span class="sep"></span><span class="k">Author</span><b>A. Moreau</b>
+    <span class="sep"></span><span class="k">Next save</span><b>r8</b>&nbsp;<span>· NoteUpdate { base_revision: 7 }</span>
+    <span class="sep"></span><span class="lock"><i class="i i-check"></i>No revision conflict</span>
+    <span class="sep"></span><span class="k">Autosave</span><b>local draft · 30 s</b>
+    <span class="grow"></span>
+    <span class="k">Doc</span><span style="color:var(--text-muted)">0193a7c2-5d1e-7c41-9a0b-3f6e2d1c8b57</span>
+    <span class="sep"></span><span class="k">Created</span><span style="color:var(--text-muted)">2026-12-04 by A. Moreau</span>
+  </div>
+  <div class="fm">
+    <div class="fm-row">
+      <span class="eyebrow" style="margin-right:4px">Front matter</span><span class="fm-h fence" style="padding:0;height:auto">+++ TOML</span>
+      <span class="fsep"></span>
+      <span class="lbl">Template</span><span class="vbox" style="color:var(--text-strong)">recommendation_update@1<i class="i i-chev"></i></span>
+      <span class="fsep"></span>
+      <span class="lbl">Security</span><span class="sectag"><i class="i i-check"></i>NVDA US <em>EQ</em></span><span class="faint" style="font-size:10px">deterministic_verified</span><span class="vbox" style="color:var(--text-faint)"><i class="i i-plus i-sm"></i>Add</span>
+      <span class="fsep"></span>
+      <span class="lbl">Rec</span><span class="vbox">Hold</span><span class="arrow">→</span><span class="vbox edit">Add<i class="i i-chev"></i></span>
+      <span class="fsep"></span>
+      <span class="lbl">Targets USD</span><span class="lbl">bear</span><span class="vbox num edit"><span class="was">250</span>&nbsp;260</span><span class="lbl">base</span><span class="vbox num edit"><span class="was">400</span>&nbsp;420</span><span class="lbl">bull</span><span class="vbox num edit"><span class="was">500</span>&nbsp;520</span>
+      <span class="fsep"></span>
+      <span class="lbl">Effective date</span><span class="vbox">2026-12-07<i class="i i-clock i-sm" style="color:var(--text-faint)"></i></span>
+      <span class="grow"></span>
+      <span class="lbl">Schema</span><span class="st ver">valid · 11 fields</span>
+    </div>
+    <div class="fm-row">
+      <span class="lbl">Tags</span><span class="tag">ai-capex<i class="i i-close"></i></span><span class="tag">data-center<i class="i i-close"></i></span><span class="tag">supply-chain<i class="i i-close"></i></span><span class="tag">valuation<i class="i i-close"></i></span><span class="vbox" style="color:var(--text-faint)"><i class="i i-plus i-sm"></i>Tag</span>
+      <span class="fsep"></span>
+      <span class="lbl">Visibility</span><span class="vbox">Team · Buyside EQ<i class="i i-chev"></i></span>
+      <span class="fsep"></span>
+      <span class="lbl">Data terms / licence</span><span class="vbox">Internal<i class="i i-chev"></i></span><span class="faint" style="font-size:10px">DataClass PrivateDocument</span>
+      <span class="fsep"></span>
+      <span class="lbl">Author</span><span class="vbox">A. Moreau</span><span class="lbl">Reviewer</span><span class="vbox">D. Park<i class="i i-chev"></i></span>
+      <span class="fsep"></span>
+      <span class="lbl">Idea</span><span class="vbox">NVDA US · Invested · Long<i class="i i-chev"></i></span>
+      <span class="grow"></span>
+      <span class="lbl">Px ref</span><span style="color:var(--text-strong);font-size:12px">197.08</span><span class="faint" style="font-size:11px">close 2026-12-04</span><span class="fresh eod">*</span>
+    </div>
+  </div>
+</section>
+
+<!-- ===== Editor toolbar (spans editor + preview) ===== -->
+<div class="etb">
+  <button class="tbtn icon" title="Undo"><i class="i i-undo"></i></button><button class="tbtn icon" title="Redo"><i class="i i-redo"></i></button>
+  <span class="vsep"></span>
+  <button class="tbtn" title="Heading 1 (Ctrl+1)"><span class="hx">H<small>1</small></span></button><button class="tbtn on" title="Heading 2 (Ctrl+2)"><span class="hx" style="color:var(--accent)">H<small style="color:var(--accent)">2</small></span></button><button class="tbtn" title="Heading 3 (Ctrl+3)"><span class="hx">H<small>3</small></span></button>
+  <span class="vsep"></span>
+  <button class="tbtn icon" title="Bold (Ctrl+B)"><span class="bb">B</span></button><button class="tbtn icon" title="Italic (Ctrl+I)"><span class="ii">I</span></button>
+  <span class="vsep"></span>
+  <button class="tbtn" title="Bulleted list"><i class="i i-list"></i>List</button><button class="tbtn icon" title="Numbered list"><i class="i i-olist"></i></button><button class="tbtn icon" title="Quote with source"><i class="i i-quote"></i></button>
+  <button class="tbtn" title="Insert GFM table"><i class="i i-table"></i>Table</button><button class="tbtn" title="Link (Ctrl+K)"><i class="i i-link"></i>Link</button>
+  <span class="vsep"></span>
+  <button class="tbtn" title="Security tag ($ or @)"><span style="color:var(--accent);font-weight:600">$</span>Security tag <span class="kbd">$</span></button>
+  <button class="tbtn" title="Insert template section"><i class="i i-doc"></i>Template<i class="i i-chev"></i></button>
+  <button class="tbtn" title="Attach file (≤ 64 MiB)"><i class="i i-clip"></i>Attach</button>
+  <span class="vsep"></span>
+  <button class="tbtn ai" title="AI assist: runs only when you invoke it"><i class="i i-ai"></i>AI assist<i class="i i-chev"></i></button>
+  <span style="font-size:11px;color:var(--text-faint);margin-left:6px">on request only · inserts a suggestion</span>
+  <div class="right">
+    <span><b>CommonMark + GFM</b></span>
+    <span>Ln <b>19</b>, Col <b>64</b></span>
+    <span><b>412</b> words</span>
+    <span class="check"><span class="switch on"></span>Sync scroll</span>
+  </div>
+</div>
+
+<!-- ===== Markdown editor ===== -->
+<section class="mod" style="grid-column:1;grid-row:3">
+  <div class="mod-h"><span class="t">Markdown<span>note.md · UTF-8 · draft (→ r8 on save)</span></span><span class="r"><span class="dot" style="background:var(--warn)"></span>3 unsaved changes</span></div>
+  <div class="mod-b">
+    <div class="ed">
+      <span class="gutter-rule"></span>
+      <div class="ln"><span class="g">1</span><span class="x"><span class="fold"><i class="i i-chev-r"></i>+++ front matter · recommendation_update@1 · 11 fields · edited in the strip above +++</span></span></div>
+      <div class="ln"><span class="g">14</span><span class="x"> </span></div>
+      <div class="ln"><span class="g">15</span><span class="x"><span class="mk"># </span><span class="mh1">NVIDIA Corp: upgrade to Add, base target raised to 420</span></span></div>
+      <div class="ln"><span class="g">16</span><span class="x"> </span></div>
+      <div class="ln"><span class="g">17</span><span class="x"><span class="mk">## </span><span class="mh2">Summary</span></span></div>
+      <div class="ln"><span class="g">18</span><span class="x">We move <span class="mk">[</span><span class="mlink">$NVDA</span><span class="mk">](</span><span class="murl">sentinel:sec/NVDA.US</span><span class="mk">)</span> from <span class="mk">**</span><span class="mb">Hold</span><span class="mk">**</span> to <span class="mk">**</span><span class="mb">Add</span><span class="mk">**</span> and raise the base target to <span class="mk">**</span><span class="mb">USD 420</span><span class="mk">**</span> (from 400). Q3 FY27 data center revenue grew <span class="mk">**</span><span class="mb">66% YoY</span><span class="mk">**</span>, ahead of our &gt;50% thesis KPI, and gross margin held at 73.5% through the rack-scale ramp.</span></div>
+      <div class="ln cur"><span class="g">19</span><span class="x">Probability-weighted target <span class="selrange">405 (25 / 50 / 25)</span><span class="caret"></span>; the upgrade is sized, not a full Buy, given the ASIC share watch item.</span></div>
+      <div class="ln"><span class="g">20</span><span class="x"> </span></div>
+      <div class="ln"><span class="g">21</span><span class="x"><span class="mk">- </span>Hyperscaler capex guides imply +28% YoY in 2027; we model data center +41% in FY28.</span></div>
+      <div class="ln"><span class="g">22</span><span class="x"><span class="mk">- </span>CoWoS capacity adds at <span class="mk">[</span><span class="mlink">$2330</span><span class="mk">](</span><span class="murl">sentinel:sec/2330.TT</span><span class="mk">)</span> ease the H1 2027 supply constraint.</span></div>
+      <div class="ln"><span class="g">23</span><span class="x"><span class="mk">- </span>Custom ASIC share loss reached 12%, above our &lt;10% threshold: kept on <span class="mk">_</span><span style="font-style:italic">watch</span><span class="mk">_</span>.</span></div>
+      <div class="ln"><span class="g">24</span><span class="x"> </span></div>
+      <div class="ln"><span class="g">25</span><span class="x"><span class="mk">## </span><span class="mh2">Valuation</span></span></div>
+      <div class="ln"><span class="g">26</span><span class="x"><span class="mk">| </span>Case <span class="mk">| </span>Target (USD) <span class="mk">| </span>Target P/E FY28E <span class="mk">| </span>Exp. return <span class="mk">|</span></span></div>
+      <div class="ln"><span class="g">27</span><span class="x"><span class="mk">|:-----|-----------:|--------:|-----------:|</span></span></div>
+      <div class="ln"><span class="g">28</span><span class="x"><span class="mk">| </span>Bear <span class="mk">| </span><span class="mnum">260</span> <span class="mk">| </span>24.0x <span class="mk">| </span>+31.9% <span class="mk">|</span></span></div>
+      <div class="ln"><span class="g">29</span><span class="x"><span class="mk">| </span><span class="mk">**</span><span class="mb">Base</span><span class="mk">**</span> <span class="mk">| </span><span class="mk">**</span><span class="mb">420</span><span class="mk">**</span> <span class="mk">| </span>31.0x <span class="mk">| </span>+113.1% <span class="mk">|</span></span></div>
+      <div class="ln"><span class="g">30</span><span class="x"><span class="mk">| </span>Bull <span class="mk">| </span><span class="mnum">520</span> <span class="mk">| </span>36.0x <span class="mk">| </span>+163.9% <span class="mk">|</span></span></div>
+      <div class="ln"><span class="g">31</span><span class="x"> </span></div>
+      <div class="ln"><span class="g">32</span><span class="x"><span class="mk">&gt; </span><span class="mq">"Data center revenue was a record $51.2 billion, up 66% from a year ago."</span></span></div>
+      <div class="ln"><span class="g">33</span><span class="x"><span class="mk">&gt; </span><span class="mq">Source: </span><span class="mk">[</span><span class="mlink">Q3 FY27 results release, p. 2</span><span class="mk">](</span><span class="murl">sentinel:doc/0193a1f0-88c2#p2</span><span class="mk">)</span></span></div>
+      <div class="ln"><span class="g">34</span><span class="x"> </span></div>
+      <div class="ln"><span class="g">35</span><span class="x"><span class="mk">## </span><span class="mh2">Risks</span></span></div>
+      <div class="ln"><span class="g">36</span><span class="x"><span class="mk">- </span>Export licensing for China-bound accelerators remains the largest binary risk.</span></div>
+      <div class="ln"><span class="g">37</span><span class="x"><span class="mk">- </span>Gross margin dilution if rack-scale systems pass 60% of data center mix.</span></div>
+      <div class="ln"><span class="g">38</span><span class="x"><span class="mk">- </span>At 31.8x NTM P/E the stock already trades above the peer median of 28.6x.</span></div>
+      <div class="sug">
+        <div class="sug-h"><span class="ai-mark"><i class="i i-ai"></i>AI suggestion</span><span>Draft from template · 4 linked docs</span><span class="faint">invoked by A. Moreau 10:41:30</span><span class="sp"></span><button class="btn accent sm">Accept</button><button class="btn ghost sm">Edit</button><button class="btn ghost sm">Discard</button></div>
+        <div class="sug-b"><b style="font-weight:500;color:var(--text-strong)">Read-across:</b> the foundry guided CoWoS capacity +60% for 2027<span class="cite">c:4e1b · p.3</span>, consistent with the 11/28 broker e-mail on packaging lead times<span class="cite">c:a07d · p.1</span>; supply is no longer the binding constraint for FY28 shipments.</div>
+        <div class="sug-f"><span style="color:var(--warn)">Not saved until accepted</span><span>model_ref <b style="color:var(--text-muted);font-weight:500">gateway:research-default</b></span><span>2 chunks cited</span><span class="ellip" style="font-feature-settings:'tnum','calt' 0">on accept keeps &lt;!-- ai:model_ref:chunk_ids --&gt;</span></div>
+      </div>
+      <div class="ln"><span class="g">39</span><span class="x"> </span></div>
+      <div class="ln"><span class="g">40</span><span class="x"><span class="mk">## </span><span class="mh2">What would change our mind</span></span></div>
+      <div class="ln"><span class="g">41</span><span class="x"><span class="mk">- </span>Data center growth below 35% YoY for two quarters, or ASIC share loss above 15%.</span></div>
+      <div class="ln"><span class="g">42</span><span class="x"> </span></div>
+      <div class="ln"><span class="g">43</span><span class="x"><span class="mk">[</span><span class="mlink">Company model v10 (xlsx)</span><span class="mk">](</span><span class="murl">rms-blob:9f2c41e7…e71a</span><span class="mk">)</span></span></div>
+      <div class="ln"><span class="g">44</span><span class="x"> </span></div>
+    </div>
+    <span class="fake-scroll" style="top:6px;height:420px"></span>
+  </div>
+</section>
+
+<!-- ===== Rendered preview ===== -->
+<section class="mod" style="grid-column:2;grid-row:3">
+  <div class="mod-h"><span class="t">Preview<span>sanitized HTML · rendered draft (→ r8 on save)</span></span><span class="r"><span>Allowlist rendering</span><span class="vsep" style="margin:6px 4px"></span><i class="i i-export i-sm"></i>PDF</span></div>
+  <div class="mod-b">
+    <article class="pv">
+      <h1>NVIDIA Corp: upgrade to Add, base target raised to 420</h1>
+      <div class="byline"><span class="rsec">NVDA US <em>EQ</em></span><span>Recommendation update</span><span>by <b>A. Moreau</b></span><span>effective <b>2026-12-07</b></span><span>Buyside EQ · Internal</span></div>
+      <h2>Summary</h2>
+      <p>We move <span class="rsec">$NVDA</span> from <strong>Hold</strong> to <strong>Add</strong> and raise the base target to <strong>USD 420</strong> (from 400). Q3 FY27 data center revenue grew <strong>66% YoY</strong>, ahead of our &gt;50% thesis KPI, and gross margin held at 73.5% through the rack-scale ramp. Probability-weighted target 405 (25 / 50 / 25); the upgrade is sized, not a full Buy, given the ASIC share watch item.</p>
+      <ul>
+        <li>Hyperscaler capex guides imply +28% YoY in 2027; we model data center +41% in FY28.</li>
+        <li>CoWoS capacity adds at <span class="rsec">$2330</span> ease the H1 2027 supply constraint.</li>
+        <li>Custom ASIC share loss reached 12%, above our &lt;10% threshold: kept on <em>watch</em>.</li>
+      </ul>
+      <h2>Valuation</h2>
+      <div class="tblw">
+        <table class="tbl">
+          <colgroup><col style="width:22%"><col style="width:26%"><col style="width:24%"><col style="width:28%"></colgroup>
+          <thead><tr><th>Case</th><th class="num">Target (USD)</th><th class="num">Target P/E FY28E</th><th class="num">Exp. return</th></tr></thead>
+          <tbody>
+            <tr><td>Bear</td><td class="num">260.00</td><td class="num">24.0x</td><td class="num up">+31.9%</td></tr>
+            <tr><td class="tk">Base</td><td class="num tk">420.00</td><td class="num">31.0x</td><td class="num up">+113.1%</td></tr>
+            <tr><td>Bull</td><td class="num">520.00</td><td class="num">36.0x</td><td class="num up">+163.9%</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="note">Returns vs px ref <b>197.08</b> (close 2026-12-04, end of day). Prior targets 250 / 400 / 500.</p>
+      <div class="prov">
+        <blockquote>“Data center revenue was a record $51.2 billion, up 66% from a year ago.”</blockquote>
+        <div class="src"><i class="i i-doc"></i><b>Q3 FY27 results release</b><span class="pg">p. 2</span><span>chars 1,204–1,276</span><span>rules:v1 · kpi_mention</span><span class="grow"></span><span class="ok"><i class="i i-check"></i>quote matched · human verified</span></div>
+      </div>
+      <h2>Risks</h2>
+      <ul>
+        <li>Export licensing for China-bound accelerators remains the largest binary risk.</li>
+        <li>Gross margin dilution if rack-scale systems pass 60% of data center mix.</li>
+        <li>At 31.8x NTM P/E the stock already trades above the peer median of 28.6x.</li>
+      </ul>
+      <h2>What would change our mind</h2>
+      <ul>
+        <li>Data center growth below 35% YoY for two quarters, or ASIC share loss above 15%.</li>
+      </ul>
+      <h2>Sources</h2>
+      <ol class="srcs">
+        <li><a class="ref">Q3 FY27 results release</a> <span class="faint">PDF · p. 2 · sha256 7c1e…a4d0 · official company document</span></li>
+        <li><a class="ref">Broker e-mail: packaging lead times</a> <span class="faint">EML · sent 2026-11-28 08:12 UTC · thread 3 msgs</span></li>
+        <li><a class="ref">2330 TT Q3 call transcript</a> <span class="faint">TXT · p. 3 · chunk c:4e1b</span></li>
+      </ol>
+      <div class="att"><i class="i i-clip"></i><b>Company model v10.xlsx</b><span>model attachment · 2.4 MB</span><span class="faint">rms-blob 9f2c41e7…e71a</span><span class="grow"></span><span class="faint">open in</span><span class="chip">TEAR</span></div>
+      <p class="note" style="margin-top:8px">Rendered by <b>NoteRender</b> · allowlist sanitizer · <b>0</b> elements stripped · links limited to http(s) and sentinel: schemes · images only rms-blob references</p>
+    </article>
+  </div>
+</section>
+
+<!-- ===== Right rail ===== -->
+<aside class="rail">
+  <section class="mod">
+    <div class="mod-h"><span class="t">Save side effects<span>recommendation_update@1</span></span><span class="r">after explicit confirm</span></div>
+    <div class="fx">
+      <div class="fx-row"><span class="ev">RecChange</span><span class="val"><span class="was">Hold</span><span class="ar">→</span>Add</span><span class="st auto">idea event</span></div>
+      <div class="fx-row"><span class="ev">TargetChange</span><span class="val"><span class="was">250 / 400 / 500</span><span class="ar">→</span>260 / 420 / 520 USD</span><span class="st auto">idea event</span></div>
+      <div class="fx-row"><span class="ev">effective_at</span><span class="val">2026-12-07 <span class="was">(note front matter)</span></span><span class="faint" style="font-size:10px">valid time</span></div>
+      <div class="fx-row"><span class="ev">recorded_at</span><span class="val">on save <span class="was">· injected clock</span></span><span class="faint" style="font-size:10px">tx time</span></div>
+      <div class="fx-row"><span class="ev">source</span><span class="val">note 0193a7c2 · r8</span><span class="faint" style="font-size:10px">px_ref 197.08 *</span></div>
+    </div>
+    <div class="fx-foot"><span class="cb on"></span><span class="statement sm"><b>Nothing is applied automatically.</b> Save opens a review of both events.</span></div>
+  </section>
+
+  <section class="mod" style="height:286px">
+    <div class="mod-h"><span class="t">Provenance<span>extractions on this note and linked docs</span></span><span class="r">4 · D5</span></div>
+    <div class="mod-b">
+      <div class="xr">
+        <div class="xr-h"><span class="kind">KPI mention</span><span class="v">Data center revenue +66% YoY</span><span class="sp"></span><span class="st ver">human verified</span></div>
+        <div class="xr-q">“…data center revenue was a record $51.2 billion, <mark>up 66%</mark> from a year ago.”</div>
+        <div class="xr-f"><span>Q3 FY27 results release</span><span class="pg">p. 2</span><span>chars 1,204–1,276</span><span>rules:v1</span></div>
+      </div>
+      <div class="xr">
+        <div class="xr-h"><span class="kind">Price target</span><span class="v">Sell-side PT 380 → 430 USD</span><span class="sp"></span><span class="st auto">auto extracted</span><button class="btn ghost sm" style="height:16px;padding:0 5px">Verify</button></div>
+        <div class="xr-q">“…raising our 12-month price target to <mark>USD 430</mark> from 380.”</div>
+        <div class="xr-f"><span>Broker e-mail 11/28 · packaging</span><span class="pg">p. 1</span><span>rules:v1 · price_target</span></div>
+      </div>
+      <div class="xr">
+        <div class="xr-h"><span class="kind">KPI mention</span><span class="v">CoWoS capacity +60% 2027</span><span class="sp"></span><span class="st auto">auto extracted</span><button class="btn ghost sm" style="height:16px;padding:0 5px">Verify</button></div>
+        <div class="xr-q">“…we expect advanced packaging capacity to grow <mark>about 60%</mark> next year.”</div>
+        <div class="xr-f"><span>2330 TT Q3 call transcript</span><span class="pg">p. 3</span><span>chunk c:4e1b</span><span>llm · rms.structure.v1</span></div>
+      </div>
+      <div class="xr" style="border-bottom:0">
+        <div class="xr-h"><span class="kind">Sentiment</span><span class="v">Positive · +0.42</span><span class="sp"></span><span class="st ver">human verified</span></div>
+        <div class="xr-q">“…CoWoS-L lead times shortened to <mark>14 weeks</mark>, first easing.”</div>
+        <div class="xr-f"><span>Broker e-mail 11/28 · packaging</span><span class="pg">p. 1</span><span>chunk c:a07d</span><span>rules:v1</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="mod">
+    <div class="mod-h"><span class="t">AI assist<span>user-invoked only</span></span><span class="r"><span class="dot live"></span>gateway connected</span></div>
+    <div class="aib">
+      <div class="aact"><i class="i i-ai"></i>Summarize document<span class="d">linked PDF · 14 pp</span><span class="sp"></span><button class="btn glass sm">Run</button></div>
+      <div class="aact"><i class="i i-ai"></i>Draft from template<span class="d">uses 4 linked documents</span><span class="sp"></span><span class="st pend">1 pending</span><button class="btn glass sm">Run</button></div>
+      <div class="aact"><i class="i i-ai"></i>What changed since my last note<span class="d">NVDA · vs r4 06/12</span><span class="sp"></span><button class="btn glass sm">Run</button></div>
+      <div class="aimeta"><span>Egress <b>PrivateDocument policy</b></span><span>Budget <b>50,000 µUSD</b> / doc</span><span>Spent today <b>3,120 µUSD</b></span></div>
+    </div>
+  </section>
+
+  <section class="mod">
+    <div class="mod-h"><span class="t">Linked &amp; attached<span>child documents</span></span><span class="r"><i class="i i-clip i-sm"></i>Drop files · ≤ 64 MiB</span></div>
+    <table class="tbl flush xs">
+      <colgroup><col style="width:48px"><col><col style="width:68px"><col style="width:58px"></colgroup>
+      <tbody>
+        <tr><td><span class="dk">PDF</span></td><td class="name">Q3 FY27 results release</td><td class="faint">parsed</td><td class="num faint">12/04</td></tr>
+        <tr><td><span class="dk">EML</span></td><td class="name">Broker e-mail: packaging lead times</td><td class="faint">parsed</td><td class="num faint">11/28</td></tr>
+        <tr><td><span class="dk">TXT</span></td><td class="name">2330 TT Q3 call transcript</td><td class="faint">parsed</td><td class="num faint">10/16</td></tr>
+        <tr><td><span class="dk">NOTE</span></td><td class="name">NVDA thesis note v4</td><td class="faint">r4</td><td class="num faint">06/12</td></tr>
+        <tr><td><span class="dk">XLSX</span></td><td class="name">Company model v10</td><td class="faint">attached</td><td class="num faint">12/07</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section class="mod fill">
+    <div class="mod-h"><span class="t">Revisions<span>append-only</span></span><span class="r">Compare r6 ↔ r7</span></div>
+    <div class="mod-b">
+    <table class="tbl flush xs rv">
+      <colgroup><col style="width:84px"><col style="width:100px"><col style="width:72px"><col></colgroup>
+      <tbody>
+        <tr class="sel"><td>r8 <span class="cur">DRAFT</span></td><td class="faint">unsaved</td><td>A. Moreau</td><td class="dim">PT 420, rec Add, read-across</td></tr>
+        <tr><td>r7</td><td class="dim">12/07 10:44:12</td><td>A. Moreau</td><td class="dim">Valuation table, risks</td></tr>
+        <tr><td>r6</td><td class="dim">12/07 09:58:40</td><td>A. Moreau</td><td class="dim">Linked results release</td></tr>
+        <tr><td>r5</td><td class="dim">12/05 16:21:03</td><td>D. Park</td><td class="dim">Review comments</td></tr>
+        <tr><td>r4</td><td class="dim">12/05 11:02:47</td><td>A. Moreau</td><td class="dim">Summary draft</td></tr>
+        <tr><td>r1</td><td class="dim">12/04 18:30:15</td><td>A. Moreau</td><td class="dim">Created from template</td></tr>
+      </tbody>
+    </table>
+    <span class="fake-scroll" style="top:2px;height:44px"></span>
+    </div>
+  </section>
+</aside>
+
+</main>
+
+<footer class="statusbar">
+  <span class="seg-i">Function <b>RMS · NOTE</b></span>
+  <span class="seg-i">Layout <b>maximized</b></span>
+  <span class="seg-i"><span class="dot live"></span>DataHub <b>1,284</b> ticks/s</span>
+  <span class="seg-i">Note <b>r7</b> saved 10:44:12 · draft <b>r8</b></span>
+  <span class="seg-i">Render <b>6 ms</b> · sanitized</span>
+  <span class="seg-i">Research store <b>2,418</b> docs indexed</span>
+  <span class="seg-i">Mem <b>596 MB</b></span>
+  <span class="sp"></span>
+  <span class="seg-i err">No errors</span>
+  <span style="width:96px"></span>
+</footer>
+<div class="demo-tag">Demo data</div>
+</div>
+</body>
+</html>

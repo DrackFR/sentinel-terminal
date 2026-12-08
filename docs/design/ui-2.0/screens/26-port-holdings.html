@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1920">
+<title>Sentinel UI 2.0 · 26 PORT holdings</title>
+<!-- Sentinel UI 2.0 static prototype. PRTU holdings manager (SPEC-0024 §4.3, §4.10). Illustrative deterministic demo data (seeded). -->
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../base.css">
+<style>
+
+body { width: 1920px; height: 1080px; }
+.app.fn { grid-template-rows: var(--titlebar-h) var(--panel-header-h) var(--toolbar-h) minmax(0, 1fr) var(--statusbar-h); }
+.app.fn > .ph { border-top: 0; padding: 0 4px 0 6px; }
+.fn-body { position: relative; overflow: hidden; background: var(--bg); padding: 4px; display: grid; gap: 4px; min-height: 0; }
+.mod { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+.mod-h { flex: none; display: flex; align-items: center; gap: 8px; height: 24px; padding: 0 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.mod-h .t { font-size: var(--fs-label); font-weight: 500; text-transform: uppercase; letter-spacing: var(--track-eyebrow); color: var(--text-muted); }
+.mod-h .t span { color: var(--text-faint); font-weight: 400; text-transform: none; letter-spacing: 0; margin-left: 6px; }
+.mod-h .r { margin-left: auto; display: flex; align-items: center; gap: 4px; font-size: var(--fs-label); color: var(--text-faint); }
+.mod-h .i-chev { width: 10px; height: 10px; color: var(--text-faint); }
+.mod-b { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; }
+.mod-b.pad { padding: 8px 10px; }
+.bar-row { display: flex; align-items: center; gap: 8px; }
+.svgc { position: absolute; inset: 0; }
+.svgc text { font-family: var(--font-ui); font-size: 10px; fill: var(--text-faint); font-variant-numeric: tabular-nums; }
+.svgc .gl { stroke: var(--line-soft); shape-rendering: crispEdges; }
+.svgc .ax { stroke: var(--line); shape-rendering: crispEdges; }
+.svgc .zr { stroke: var(--line-strong); stroke-dasharray: 2 3; shape-rendering: crispEdges; }
+.ws-bar { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 6px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); white-space: nowrap; }
+.ws-bar .lbl { font-size: var(--fs-label); color: var(--text-faint); }
+.crumb { display: flex; align-items: center; gap: 6px; font-size: var(--fs-label); color: var(--text-faint); white-space: nowrap; }
+.crumb b { color: var(--text); font-weight: 500; }
+.hb { position: relative; display: block; height: 10px; }
+.hb > i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--accent-line); }
+.hb.n > i { background: var(--down-fill-strong); }
+.hb.p > i { background: var(--up-fill-strong); }
+.hb2 { position: relative; display: block; height: 10px; }
+.hb2::before { content: ""; position: absolute; left: 50%; top: -4px; bottom: -4px; width: 1px; background: var(--line); }
+.hb2 > i { position: absolute; top: 0; bottom: 0; max-width: 50%; }
+.hb2 > i.p { left: 50%; background: var(--up-fill-strong); }
+.hb2 > i.n { right: 50%; background: var(--down-fill-strong); }
+.tbl td.tk { font-weight: 500; color: var(--text-strong); }
+.tbl td.up, .kv dd.up { color: var(--up); }
+.tbl td.down, .kv dd.down { color: var(--down); }
+.tbl td.flat { color: var(--text-faint); }
+.tbl td.strong { color: var(--text-strong); }
+.tbl td.warn { color: var(--warn); }
+.tbl tr.sel td.up { color: var(--up); } .tbl tr.sel td.down { color: var(--down); }
+.tbl td.ac { color: var(--accent); }
+.tbl tr.total td { border-bottom: 1px solid var(--line); }
+.cell-in { display: flex; align-items: center; justify-content: space-between; gap: 4px; height: 16px; padding: 0 5px; border: 1px solid var(--line);
+  border-radius: var(--radius); background: var(--surface-3); color: var(--text-strong); font-size: var(--fs-label); }
+.cell-in.r { justify-content: flex-end; }
+.cell-in.empty { background: var(--surface-2); color: var(--text-ghost); }
+.cell-in .i-chev { width: 9px; height: 9px; color: var(--text-faint); }
+.ai-mark { display: inline-flex; align-items: center; gap: 4px; color: var(--accent); font-size: var(--fs-label); font-weight: 500; }
+.ai-mark .i { width: 10px; height: 10px; }
+
+
+.port-ws .ws-row { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 6px; white-space: nowrap; }
+.port-ws .lbl { font-size: var(--fs-label); color: var(--text-faint); }
+.ptabs { display: flex; align-items: stretch; height: 28px; }
+.ptab { position: relative; display: flex; align-items: center; gap: 5px; padding: 0 12px; font-size: var(--fs-data); font-weight: 500; color: var(--text-muted); border-right: 1px solid var(--line-soft); }
+.ptab:first-child { border-left: 1px solid var(--line-soft); }
+.ptab span { color: var(--text-faint); font-weight: 400; }
+.ptab.active { color: var(--text-strong); background: var(--surface-2); }
+.ptab.active::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: var(--accent); }
+.ptab.add { padding: 0 9px; color: var(--text-faint); }
+.meta-r { display: flex; align-items: center; gap: 12px; font-size: var(--fs-label); color: var(--text-faint); }
+.meta-r b { color: var(--text-muted); font-weight: 500; }
+
+.fn-body { grid-template-columns: minmax(0, 1fr) 640px; grid-template-rows: auto 78px minmax(0, 1fr); }
+.port-ws { grid-column: 1 / 3; }
+.port-ws .select { color: var(--text-strong); }
+.hon { display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-label); color: var(--text-faint); }
+.hon b { font-weight: 500; color: var(--text-muted); }
+
+/* KPI band */
+.kband { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)) 372px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); min-height: 0; }
+.kband .stat { justify-content: center; padding: 0 12px; border-right: 1px solid var(--line-soft); gap: 3px; }
+.kband .stat .v { font-size: 30px; }
+.kband .stat .v small { font-size: 13px; }
+.kband .stat .d { font-size: var(--fs-label); color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kband .stat .d b { font-weight: 500; }
+.kband .stat.acc { border-bottom: 1px solid var(--accent); }
+.cov { padding: 3px 10px; display: flex; flex-direction: column; justify-content: center; }
+.cov .eyebrow { margin-bottom: 2px; display: flex; align-items: center; gap: 6px; }
+.cov .cl { display: grid; grid-template-columns: 66px 1fr auto; align-items: center; gap: 8px; height: 17px; font-size: var(--fs-label); color: var(--text-muted); white-space: nowrap; }
+.cov .cl .k { color: var(--text-faint); }
+.cov .cl .v { overflow: hidden; text-overflow: ellipsis; }
+.cov .cl .v b { color: var(--text); font-weight: 500; }
+
+/* Holdings grid (Perspective theme: header --surface-2, 11px uppercase at 40%, 20px rows) */
+.hold { grid-row: 3; }
+.psp-cfg { flex: none; display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 6px; border-bottom: 1px solid var(--line); font-size: var(--fs-label); color: var(--text-faint); white-space: nowrap; overflow: hidden; background: var(--surface); }
+.pill { display: inline-flex; align-items: center; gap: 5px; height: 18px; padding: 0 4px 0 6px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); color: var(--text); font-size: var(--fs-label); font-weight: 500; }
+.pill .i-close { width: 8px; height: 8px; color: var(--text-faint); }
+.pill .ar { color: var(--accent); }
+.pill.ghost { border-style: dashed; color: var(--text-ghost); font-weight: 400; padding: 0 6px; }
+.psp { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; }
+.psp .tbl th { background: var(--surface-2); height: 22px; }
+.psp .tbl th.grp-h { border-bottom: 0; height: 18px; font-size: var(--fs-micro); color: var(--text-ghost); text-align: center; }
+.psp .tbl th.grp-h span { display: block; border-bottom: 1px solid var(--line); line-height: 17px; margin: 0 2px; color: var(--text-faint); }
+.psp .tbl td.tree { padding: 0 0 0 6px; }
+.tg { display: inline-flex; align-items: center; justify-content: center; width: 11px; height: 11px; border: 1px solid var(--line-strong); border-radius: var(--radius); font-size: 10px; line-height: 1; color: var(--text-muted); }
+.ind2 { display: inline-block; width: 11px; height: 10px; border-left: 1px solid var(--line); margin-left: 5px; }
+.tbl tr.pg td { background: var(--surface-2); font-weight: 500; color: var(--text); border-bottom: 1px solid var(--line); }
+.tbl tr.pg td.gname { color: var(--text-strong); }
+.tbl tr.pg.coll td { color: var(--text-muted); }
+.tbl tr.pg td .n, .tbl tr.ptot td .n { margin-left: 8px; color: var(--text-faint); font-weight: 400; }
+.tbl tr.ptot td { background: var(--surface-3); font-weight: 500; color: var(--text-strong); border-bottom: 1px solid var(--line-strong); }
+.tbl tr.ptot td.up, .tbl tr.pg td.up { color: var(--up); }
+.tbl tr.ptot td.down, .tbl tr.pg td.down { color: var(--down); }
+.tbl tr.ptot td.faint, .tbl tr.pg td.faint { color: var(--text-faint); }
+.tbl td.dim { color: var(--text-muted); }
+.psp-foot { flex: none; display: flex; align-items: center; gap: 14px; height: 22px; padding: 0 8px; border-top: 1px solid var(--line); font-size: var(--fs-label); color: var(--text-faint); white-space: nowrap; }
+.psp-foot b { color: var(--text-muted); font-weight: 500; }
+
+/* Import drawer */
+.imp { grid-column: 2; grid-row: 2 / 4; border-color: var(--line-strong); }
+.imp::before { content: ""; position: absolute; left: -1px; right: -1px; top: -1px; height: 1px; background: var(--accent); z-index: 2; }
+.steps { flex: none; display: flex; align-items: stretch; height: 26px; border-bottom: 1px solid var(--line); font-size: var(--fs-label); }
+.step { position: relative; flex: 1; display: flex; align-items: center; gap: 6px; padding: 0 10px; color: var(--text-faint); font-weight: 500; border-right: 1px solid var(--line-soft); white-space: nowrap; }
+.step:last-child { border-right: 0; }
+.step .sn { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; border-radius: 50%; border: 1px solid var(--line-strong); font-size: var(--fs-micro); }
+.step.done { color: var(--text-muted); }
+.step.done .sn { background: var(--accent-dim); border-color: var(--accent-line); color: var(--accent); }
+.step.on { color: var(--text-strong); background: var(--surface-2); }
+.step.on::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; background: var(--accent); }
+.step.on .sn { background: var(--accent); border-color: var(--accent); color: var(--bg); }
+.file { flex: none; display: grid; grid-template-columns: 30px 1fr auto; gap: 8px; align-items: center; padding: 7px 10px; border-bottom: 1px solid var(--line); }
+.file .fi { width: 28px; height: 32px; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 4px; border: 1px solid var(--line-strong); border-radius: var(--radius); font-family: var(--font-ui); font-size: var(--fs-micro); font-weight: 600; color: var(--text-muted); }
+.file .fn { font-weight: 500; color: var(--text-strong); }
+.file .fm { font-size: var(--fs-label); color: var(--text-faint); margin-top: 2px; }
+.file .fm b { color: var(--text-muted); font-weight: 500; }
+.tgt { flex: none; display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-bottom: 1px solid var(--line); font-size: var(--fs-label); color: var(--text-faint); white-space: nowrap; }
+.imp .sect-h { flex: none; height: 22px; background: var(--surface); }
+.imp .sect-h .r { margin-left: auto; font-size: var(--fs-label); color: var(--text-faint); display: flex; align-items: center; gap: 6px; }
+.imp .tbl th { background: var(--surface-2); }
+.map-to { display: inline-flex; align-items: center; justify-content: space-between; width: 100%; height: 16px; padding: 0 4px 0 6px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); color: var(--text-strong); font-size: var(--fs-label); font-weight: 500; }
+.map-to .i-chev { width: 9px; height: 9px; color: var(--text-faint); }
+.map-to.ign { color: var(--text-ghost); font-weight: 400; border-style: dashed; }
+.map-to.req { border-color: var(--accent-line); }
+.arr { color: var(--text-faint); text-align: center; }
+.ok-i { color: var(--up); }
+.ok-i .i { width: 10px; height: 10px; }
+.tbl td.wn { color: var(--warn); }
+.tbl td.er { color: var(--down); }
+.tbl tr.xrow td { background: var(--down-fill); }
+.tbl tr.wrow td { background: transparent; }
+.rs { display: inline-flex; align-items: center; height: 14px; padding: 0 5px; border-radius: var(--radius); font-size: var(--fs-micro); font-weight: 600; letter-spacing: 0.02em; }
+.rs.v { color: var(--up); background: var(--up-fill); }
+.rs.u { color: var(--down); background: var(--down-fill); }
+.rs.a { color: var(--warn); outline: 1px solid var(--warn); outline-offset: -1px; }
+.rs.n { color: var(--text-faint); background: var(--glass); }
+.xc { flex: none; display: flex; align-items: center; gap: 4px; height: 28px; padding: 0 10px; border-bottom: 1px solid var(--line-soft); flex-wrap: nowrap; white-space: nowrap; }
+.xc .tag b { font-weight: 600; color: var(--text-strong); margin-left: 2px; }
+.xc .tag.bad { color: var(--down); background: var(--down-fill); }
+.xc .tag.bad b { color: var(--down); }
+.xc .tag.wrn { color: var(--warn); background: transparent; outline: 1px solid var(--warn); outline-offset: -1px; }
+.xc .tag.wrn b { color: var(--warn); }
+.xc .tag.okk { color: var(--up); background: var(--up-fill); }
+.xc .tag.okk b { color: var(--up); }
+.imp-foot { flex: none; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 10px; border-top: 1px solid var(--line); background: var(--surface-2); white-space: nowrap; }
+.imp-foot .note { font-size: var(--fs-label); color: var(--text-faint); }
+.diffl { display: grid; grid-template-columns: repeat(4, 1fr); border-bottom: 1px solid var(--line-soft); }
+.diffl .stat { padding: 6px 10px; border-right: 1px solid var(--line-soft); }
+.diffl .stat:last-child { border-right: 0; }
+.diffl .stat .d { font-size: var(--fs-label); color: var(--text-faint); }
+.outl { flex: none; display: flex; align-items: center; gap: 8px; height: 24px; padding: 0 10px; border-bottom: 1px solid var(--line-soft); font-size: var(--fs-label); color: var(--text-muted); white-space: nowrap; }
+.outl .k { color: var(--text-faint); }
+.outl b { font-weight: 500; color: var(--text); }
+.psp .tbl td.c { line-height: 0; }
+.psp .tbl td .fresh { vertical-align: middle; }
+.tbtn.imp-on { color: var(--accent); background: var(--accent-dim); outline: 1px solid var(--accent-line); outline-offset: -1px; }
+</style>
+</head>
+<body>
+<div class="app fn">
+<header class="titlebar">
+  <div class="tb-mark"><span>SENTINEL</span></div>
+  <nav class="tabs"><div class="tab"><span class="tab-title">Launchpad: Credit PM</span><span class="tab-x"><i class="i i-close"></i></span></div><div class="tab"><span class="chip">RMS</span><span class="tab-title">Research</span><span class="tab-x"><i class="i i-close"></i></span></div><div class="tab active"><span class="dot live"></span><span class="chip accent">PORT</span><span class="tab-title">Portfolio</span><span class="tab-x"><i class="i i-close"></i></span></div><div class="tab"><span class="tab-title">Macro</span><span class="tab-x"><i class="i i-close"></i></span></div><button class="tab-add" title="New tab (Ctrl+T)"><i class="i i-plus"></i></button></nav>
+  <div class="tb-drag"></div>
+  <div class="cmdline"><i class="i i-search"></i><span class="ph">Search functions, securities, commands</span><span class="kbd">Ctrl K</span></div>
+  <div class="tb-status"><span><b>NY 10:45:01</b></span><span>UTC 15:45:01</span><span class="row" style="gap:5px"><span class="dot live"></span><b>Live</b></span><span class="notif"><i class="i i-bell"></i><em>3</em></span></div>
+  <div class="winctl"><button><i class="i i-min"></i></button><button><i class="i i-max"></i></button><button class="close"><i class="i i-close"></i></button></div>
+</header>
+<div class="ph"><i class="i i-drag ph-drag"></i><span class="chip accent">PRTU</span><span class="ph-title">Holdings manager <span>Holdings · snapshot editor &amp; CSV import</span></span><span class="ph-sp"></span><span class="ph-sec">BR+US equity <em>PORT</em><i class="i i-chev"></i></span><span class="ph-link b" title="Link group"></span><span class="ph-sp" style="flex:0 0 6px"></span><span class="fresh a">A</span><button class="ph-opt"><i class="i i-menu"></i>Options</button><button class="ph-btn" title="Restore"><i class="i i-restore"></i></button><button class="ph-btn close"><i class="i i-close"></i></button></div>
+<nav class="ftabs app-row"><button class="tbtn icon"><i class="i i-back"></i></button><button class="tbtn icon disabled"><i class="i i-fwd"></i></button><span class="vsep" style="margin:6px 6px"></span><span class="ftab active">Holdings</span><span class="ftab">Intraday</span><span class="ftab">Trend</span><span class="ftab">Risk</span><span class="ftab">VaR</span><span class="ftab">ESG</span><span class="ftab">Performance</span><span class="ftab">Attribution</span><span class="ftab">Dashboard</span><span class="ftab">Scenarios</span><span class="ftab">Optimize</span><span class="ftab">Statistical summary</span><div class="right"><button class="tbtn">Manage<i class="i i-chev"></i></button><button class="tbtn"><i class="i i-export"></i>Export<i class="i i-chev"></i></button><button class="tbtn"><i class="i i-gear"></i>Settings<i class="i i-chev"></i></button></div></nav>
+<main class="fn-body">
+
+<section class="mod port-ws">
+  <div class="ws-row">
+    <span class="lbl">Portfolio</span><span class="select sm" style="width:200px">BR+US equity <span class="faint" style="font-weight:400">model</span><i class="i i-chev"></i></span>
+    <button class="btn ghost sm icon"><i class="i i-star i-sm"></i></button>
+    <span class="vsep"></span>
+    <span class="lbl">Benchmark</span><span class="select sm" style="width:236px">BR/US blend 60/40<i class="i i-chev"></i></span><span class="chip outline" title="Benchmark kind: holdings (user-imported constituent weights)">Holdings</span><span class="hon">142 names · <b>11/28/26</b></span>
+    <span class="vsep"></span>
+    <span class="lbl">Risk model</span><span class="select sm" style="width:150px">Statistical v1<i class="i i-chev"></i></span><span class="hon warn" style="color:var(--warn)"><span class="dot warn"></span>Fundamental model unavailable: <b style="color:var(--warn)">fundamentals_pit</b> missing</span>
+    <span class="vsep"></span>
+    <span class="lbl">As of</span><span class="input sm" style="width:84px;color:var(--text-strong)">12/07/26</span>
+    <span class="lbl">Currency</span><span class="select sm" style="width:64px">BRL<i class="i i-chev"></i></span>
+    <span class="grow"></span>
+    <span class="meta-r"><span>Snapshot <b>12/01/26</b> · weights drift with total returns</span><span>NAV <b>R$ 43,925,150</b></span><span class="fresh a">A</span></span>
+  </div>
+</section>
+
+<section class="kband">
+  <div class="stat"><span class="eyebrow">NAV · BRL</span><span class="v">43.93<small>M</small></span><span class="d">Cash <b style="color:var(--text-muted)">1.87%</b> · 2 ccys</span></div>
+  <div class="stat acc"><span class="eyebrow">P&amp;L day · BRL</span><span class="v" style="color:var(--up)">+108.1<small>K</small></span><span class="d">since 12/04 close</span></div>
+  <div class="stat"><span class="eyebrow">P&amp;L day %</span><span class="v" style="color:var(--up)">+0.25<small>%</small></span><span class="d">vs bmrk <b class="up">+0.18%</b></span></div>
+  <div class="stat"><span class="eyebrow">P&amp;L MTD %</span><span class="v">+1.84<small>%</small></span><span class="d">YTD <b class="up">+14.62%</b></span></div>
+  <div class="stat"><span class="eyebrow">Active share</span><span class="v">34.4<small>%</small></span><span class="d">TE ex-ante <b style="color:var(--text-muted)">4.12%</b></span></div>
+  <div class="stat"><span class="eyebrow">Positions</span><span class="v">30<small>+2 cash</small></span><span class="d">BR <b style="color:var(--text-muted)">18</b> · US <b style="color:var(--text-muted)">12</b></span></div>
+  <div class="cov">
+    <span class="eyebrow">Coverage &amp; honesty</span>
+    <div class="cl"><span class="k">Prices</span><span class="v" title="30/30 priced · 22 live · 4 delayed 15 min · 4 off-screen (collapsed groups) at last quote"><b>30/30</b> · <b>22</b> live · <b>4</b> delayed 15m · <b>4</b> off-screen</span><span class="fresh l">L</span></div>
+    <div class="cl"><span class="k">Identifiers</span><span class="v"><b>30/30</b> FIGI verified · 0 excluded</span><span class="ok-i"><i class="i i-check"></i></span></div>
+    <div class="cl"><span class="k">FX USD/BRL</span><span class="v"><b>5.4120</b> BYOK FX · PTAX 12/04 mapped</span><span class="ok-i"><i class="i i-check"></i></span></div>
+  </div>
+</section>
+
+<section class="mod hold">
+  <div class="mod-h"><span class="t">Holdings<span>Perspective grid · grouped by sector · base BRL · intraday P&amp;L</span></span>
+    <span class="r" style="gap:2px"><button class="tbtn imp-on" style="height:20px"><i class="i i-export" style="transform:rotate(180deg)"></i>Import CSV</button><button class="tbtn" style="height:20px"><i class="i i-plus"></i>Add position</button><button class="tbtn" style="height:20px"><i class="i i-pen"></i>Edit snapshot</button><button class="tbtn" style="height:20px"><i class="i i-save"></i>Save snapshot</button><span class="vsep"></span><button class="tbtn" style="height:20px"><i class="i i-table"></i>Columns<span class="meta">17/31</span></button><button class="tbtn icon" style="height:20px"><i class="i i-more"></i></button></span></div>
+  <div class="psp-cfg">
+    <span>Group by</span><span class="pill">Sector<i class="i i-close"></i></span>
+    <span>Split by</span><span class="pill ghost">Drop column</span>
+    <span>Sort</span><span class="pill">P&amp;L day <span class="ar">↓</span><i class="i i-close"></i></span>
+    <span>Filter</span><span class="pill">Quantity ≠ 0<i class="i i-close"></i></span><span class="pill">Region in BR, US<i class="i i-close"></i></span>
+    <span class="vsep"></span>
+    <span class="input sm" style="width:180px"><i class="i i-search i-sm"></i><span class="ghost">Filter ticker or name</span></span>
+    <span class="grow"></span>
+    <span class="hon"><span class="dot live"></span>Quotes <b>26</b> subscriptions · visible rows only</span>
+  </div>
+  <div class="psp">
+    <table class="tbl flush">
+      <colgroup><col style="width:24px"><col style="width:84px"><col><col style="width:38px"><col style="width:78px"><col style="width:70px"><col style="width:58px"><col style="width:62px"><col style="width:84px"><col style="width:66px"><col style="width:56px"><col style="width:96px"><col style="width:64px"><col style="width:58px"><col style="width:62px"><col style="width:78px"><col style="width:104px"><col style="width:40px"></colgroup>
+      <thead>
+        <tr><th class="grp-h" colspan="4"></th><th class="grp-h" colspan="4"><span>Position &amp; quote · local ccy</span></th><th class="grp-h" colspan="3"><span>P&amp;L day · BRL</span></th><th class="grp-h" colspan="5"><span>Weight vs benchmark · %</span></th><th class="grp-h" colspan="2"></th></tr>
+        <tr><th></th><th>Ticker</th><th>Name</th><th>Ccy</th><th class="num">Position</th><th class="num">Last</th><th class="num">Chg</th><th class="num">Chg %</th><th class="num sorted">P&amp;L</th><th class="num">P&amp;L %</th><th class="num">Ctb bp</th><th class="num">Mkt val</th><th class="num">Weight</th><th class="num">Bmrk</th><th class="num">Active</th><th class="faint" title="Active weight, one scale for rows and groups: half-track = ±5.53 pp">Bar ±5.5</th><th>Sector</th><th class="c">Src</th></tr>
+      </thead>
+      <tbody>
+<tr class="ptot"><td class="tree"><span class="tg">−</span></td><td colspan="3" class="gname">Total<span class="n">30 positions + 2 cash</span></td><td></td><td></td><td></td><td></td><td class="num up">+108,098</td><td class="num up">+0.25%</td><td class="num up">+24.7</td><td class="num">43,925,150</td><td class="num">100.00</td><td class="num faint">100.00</td><td class="num flat">0.00</td><td></td><td></td><td></td></tr>
+<tr class="pg"><td class="tree"><span class="tg">−</span></td><td colspan="3" class="gname">Industrials<span class="n">4</span></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num up">+73,058</td><td class="num up">+1.31%</td><td class="num up">+16.7</td><td class="num">5,637,281</td><td class="num">12.83</td><td class="num faint">7.30</td><td class="num up">+5.53</td><td><span class="hb2"><i class="p" style="width:50.0%"></i></span></td><td></td><td></td></tr>
+<tr class="sel"><td class="tree"><span class="ind2"></span></td><td class="tk">EMBR3 BZ</td><td class="dim ellip">Embraer ON</td><td class="faint">BRL</td><td class="num">22,100</td><td class="num strong">78.40</td><td class="num up">+2.18</td><td class="num up">+2.86%</td><td class="num up">+48,176</td><td class="num up">+2.86%</td><td class="num up">+11.0</td><td class="num">1,732,640</td><td class="num strong">3.94</td><td class="num faint">1.40</td><td class="num up">+2.54</td><td><span class="hb2"><i class="p" style="width:23.0%"></i></span></td><td class="dim">Industrials</td><td class="c"><span class="fresh a">A</span></td></tr>
+<tr class=""><td class="tree"><span class="ind2"></span></td><td class="tk">WEGE3 BZ</td><td class="dim ellip">WEG ON</td><td class="faint">BRL</td><td class="num">43,900</td><td class="num strong">46.10</td><td class="num up">+0.43</td><td class="num up">+0.95%</td><td class="num up">+19,045</td><td class="num up">+0.95%</td><td class="num up">+4.3</td><td class="num">2,023,790</td><td class="num strong">4.61</td><td class="num faint">2.60</td><td class="num up">+2.01</td><td><span class="hb2"><i class="p" style="width:18.2%"></i></span></td><td class="dim">Industrials</td><td class="c"><span class="fresh a">A</span></td></tr>
+<tr class=""><td class="tree"><span class="ind2"></span></td><td class="tk">CAT US</td><td class="dim ellip">Caterpillar Inc</td><td class="faint">USD</td><td class="num">540</td><td class="num strong">412.60</td><td class="num up">+4.41</td><td class="num up">+1.08%</td><td class="num up">+10,733</td><td class="num up">+0.90%</td><td class="num up">+2.4</td><td class="num">1,205,815</td><td class="num strong">2.75</td><td class="num faint">0.55</td><td class="num up">+2.20</td><td><span class="hb2"><i class="p" style="width:19.9%"></i></span></td><td class="dim">Industrials</td><td class="c"><span class="fresh a">A</span></td></tr>
+<tr class=""><td class="tree"><span class="ind2"></span></td><td class="tk">RENT3 BZ</td><td class="dim ellip">Localiza ON</td><td class="faint">BRL</td><td class="num">15,300</td><td class="num strong">44.12</td><td class="num down">−0.32</td><td class="num down">−0.72%</td><td class="num down">−4,896</td><td class="num down">−0.72%</td><td class="num down">−1.1</td><td class="num">675,036</td><td class="num strong">1.54</td><td class="num faint">1.20</td><td class="num up">+0.34</td><td><span class="hb2"><i class="p" style="width:3.1%"></i></span></td><td class="dim">Industrials</td><td class="c"><span class="fresh a">A</span></td></tr>
+<tr class="pg"><td class="tree"><span class="tg">−</span></td><td colspan="3" class="gname">Info tech<span class="n">4</span></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num up">+50,657</td><td class="num up">+0.79%</td><td class="num up">+11.6</td><td class="num">6,423,798</td><td class="num">14.62</td><td class="num faint">14.80</td><td class="num down">−0.18</td><td><span class="hb2"><i class="n" style="width:1.6%"></i></span></td><td></td><td></td></tr>
+<tr class=""><td class="tree"><span class="ind2"></span></td><td class="tk">NVDA US</td><td class="dim ellip">NVIDIA Corp</td><td class="faint">USD</td><td class="num">2,490</td><td class="num strong">186.20</td><td class="num up">+3.90</td><td class="num up">+2.14%</td><td class="num up">+48,142</td><td class="num up">+1.96%</td><td class="num up">+11.0</td><td class="num">2,509,209</td><td class="num strong">5.71</td><td class="num faint">3.90</td><td class="num up">+1.81</td><td><span class="hb2"><i class="p" style="width:16.4%"></i></span></td><td class="dim">Info tech</td><td class="c"><span class="fresh a">A</span></td></tr>
+<tr class=""><td class="tree"><span class="ind2"></span></td><td class="tk">MSFT US</td><td class="dim ellip">Microsoft Corp</td><td class="faint">USD</td><td class="num">750</td><td class="num strong">512.40</td><td class="num up">+2.45</td><td class="num up">+0.48%</td><td class="num up">+6,203</td><td class="num up">+0.30%</td><td class="num up">+1.4</td><td class="num">2,079,832</td><td class="num strong">4.73</td><td class="num faint">3.60</td><td class="num up">+1.13</td><td><span class="hb2"><i class="p" style="width:10.2%"></i></span></td><td class="dim">Info tech</td><td class="c"><span class="fresh a">A</span></td></tr>
+<tr class=""><td class="tree"><span class="ind2"></span></td><td class="tk">TOTS3 BZ</td><td class="dim ellip">TOTVS ON</td><td class="faint">BRL</td><td class="num">15,000</td><td class="num strong">38.60</td><td class="num up">+0.20</td><td class="num up">+0.52%</td><td class="num up">+2,995</td><td class="num up">+0.52%</td><td class="num up">+0.7</td><td class="num">579,000</td><td class="num strong">1.32</td><td class="num faint">0.45</td><td class="num up">+0.87</td><td><span class="hb2"><i class="p" style="width:7.9%"></i></span></td><td class="dim">Info tech</td><td class="c"><span class="fresh l">L</span></td></tr>
+<tr class=""><td class="tree"><span class="ind2"></span></td><td class="tk">AAPL US</td><td class="dim ellip">Apple Inc</td><td class="faint">USD</td><td class="num">960</td><td class="num strong">241.70</td><td class="num down">−0.85</td><td class="num down">−0.35%</td><td class="num down">−6,683</td><td class="num down">−0.53%</td><td class="num down">−1.5</td><td class="num">1,255,757</td><td class="num strong">2.86</td><td class="num faint">3.40</td><td class="num down">−0.54</td><td><span class="hb2"><i class="n" style="width:4.9%"></i></span></td><td class="dim">Info tech</td><td class="c"><span class="fresh a">A</span></td></tr>
+<tr class="pg"><td class="tree"><span class="tg">−</span></td><td colspan="3" class="gname">Materials<span class="n">2</span></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num up">+40,009</td><td class="num up">+0.94%</td><td class="num up">+9.1</td><td class="num">4,286,070</td><td class="num">9.76</td><td class="num faint">11.20</td><td class="num down">−1.44</td><td><span class="hb2"><i class="n" style="width:13.0%"></i></span></td><td></td><td></td></tr>
+<tr class=""><td class="tree"><span class="ind2"></span></td><td class="tk">VALE3 BZ</td><td class="dim ellip">Vale ON</td><td class="faint">BRL</td><td class="num">53,400</td><td class="num strong">61.35</td><td class="num up">+0.68</td><td class="num up">+1.12%</td><td class="num up">+36,286</td><td class="num up">+1.12%</td><td class="num up">+8.3</td><td class="num">3,276,090</td><td class="num strong">7.46</td><td class="num faint">8.20</td><td class="num down">−0.74</td><td><span class="hb2"><i class="n" style="width:6.7%"></i></span></td><td class="dim">Materials</td><td class="c"><span class="fresh a">A</span></td></tr>
+<tr class=""><td class="tree"><span class="ind2"></span></td><td class="tk">SUZB3 BZ</td><td class="dim ellip">Suzano ON</td><td class="faint">BRL</td><td class="num">18,100</td><td class="num strong">55.80</td><td class="num up">+0.21</td><td class="num up">+0.37%</td><td class="num up">+3,723</td><td class="num up">+0.37%</td><td class="num up">+0.8</td><td class="num">1,009,980</td><td class="num strong">2.30</td><td class="num faint">1.45</td><td class="num up">+0.85</td><td><span class="hb2"><i class="p" style="width:7.7%"></i></span></td><td class="dim">Materials</td><td class="c"><span class="fresh l">L</span></td></tr>
+<tr class="pg"><td class="tree"><span class="tg">−</span></td><td colspan="3" class="gname">Financials<span class="n">6</span></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num up">+30,287</td><td class="num up">+0.32%</td><td class="num up">+6.9</td><td class="num">9,401,539</td><td class="num">21.40</td><td class="num faint">22.40</td><td class="num down">−1.00</td><td><span class="hb2"><i class="n" style="width:9.0%"></i></span></td><td></td><td></td></tr>
+<tr class=""><td class="tree"><span class="ind2"></span></td><td class="tk">ITUB4 BZ</td><td class="dim ellip">Itau Unibanco PN</td><td class="faint">BRL</td><td class="num">76,600</td><td class="num strong">38.42</td><td class="num up">+0.32</td><td class="num up">+0.84%</td><td class="num up">+24,515</td><td class="num up">+0.84%</td><td class="num up">+5.6</td><td class="num">2,942,972</td><td class="num strong">6.70</td><td class="num faint">7.85</td><td class="num down">−1.15</td><td><span class="hb2"><i class="n" style="width:10.4%"></i></span></td><td class="dim">Financials</td><td class="c"><span class="fresh a">A</span></td></tr>
+<tr class=""><td class="tree"><span class="ind2"></span></td><td class="tk">B3SA3 BZ</td><td class="dim ellip">B3 SA ON</td><td class="faint">BRL</td><td class="num">106,900</td><td class="num strong">13.08</td><td class="num up">+0.18</td><td class="num up">+1.40%</td><td class="num up">+19,305</td><td class="num up">+1.40%</td><td class="num up">+4.4</td><td class="num">1,398,252</td><td class="num strong">3.18</td><td class="num faint">2.05</td><td class="num up">+1.13</td><td><span class="hb2"><i class="p" style="width:10.2%"></i></span></td><td class="dim">Financials</td><td class="c"><span class="fresh a">A</span></td></tr>
+<tr class=""><td class="tree"><span class="ind2"></span></td><td class="tk">JPM US</td><td class="dim ellip">JPMorgan Chase & Co</td><td class="faint">USD</td><td class="num">1,130</td><td class="num strong">268.40</td><td class="num up">+1.65</td><td class="num up">+0.62%</td><td class="num up">+7,172</td><td class="num up">+0.44%</td><td class="num up">+1.6</td><td class="num">1,641,416</td><td class="num strong">3.74</td><td class="num faint">1.55</td><td class="num up">+2.19</td><td><span class="hb2"><i class="p" style="width:19.8%"></i></span></td><td class="dim">Financials</td><td class="c"><span class="fresh a">A</span></td></tr>
+<tr class=""><td class="tree"><span class="ind2"></span></td><td class="tk">V US</td><td class="dim ellip">Visa Inc-Class A</td><td class="faint">USD</td><td class="num">590</td><td class="num strong">346.10</td><td class="num up">+0.73</td><td class="num up">+0.21%</td><td class="num up">+327</td><td class="num up">+0.03%</td><td class="num up">+0.1</td><td class="num">1,105,125</td><td class="num strong">2.52</td><td class="num faint">1.20</td><td class="num up">+1.32</td><td><span class="hb2"><i class="p" style="width:11.9%"></i></span></td><td class="dim">Financials</td><td class="c"><span class="fresh a">A</span></td></tr>
+<tr class=""><td class="tree"><span class="ind2"></span></td><td class="tk">BBDC4 BZ</td><td class="dim ellip">Bradesco PN</td><td class="faint">BRL</td><td class="num">50,700</td><td class="num strong">15.22</td><td class="num down">−0.07</td><td class="num down">−0.46%</td><td class="num down">−3,566</td><td class="num down">−0.46%</td><td class="num down">−0.8</td><td class="num">771,654</td><td class="num strong">1.76</td><td class="num faint">3.10</td><td class="num down">−1.34</td><td><span class="hb2"><i class="n" style="width:12.1%"></i></span></td><td class="dim">Financials</td><td class="c"><span class="fresh l">L</span></td></tr>
+<tr class=""><td class="tree"><span class="ind2"></span></td><td class="tk">BBAS3 BZ</td><td class="dim ellip">Banco do Brasil ON</td><td class="faint">BRL</td><td class="num">56,800</td><td class="num strong">27.15</td><td class="num down">−0.31</td><td class="num down">−1.12%</td><td class="num down">−17,467</td><td class="num down">−1.12%</td><td class="num down">−4.0</td><td class="num">1,542,120</td><td class="num strong">3.51</td><td class="num faint">2.40</td><td class="num up">+1.11</td><td><span class="hb2"><i class="p" style="width:10.0%"></i></span></td><td class="dim">Financials</td><td class="c"><span class="fresh a">A</span></td></tr>
+<tr class="pg"><td class="tree"><span class="tg">−</span></td><td colspan="3" class="gname">Comm svcs<span class="n">2</span></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num up">+16,060</td><td class="num up">+0.82%</td><td class="num up">+3.7</td><td class="num">1,977,537</td><td class="num">4.50</td><td class="num faint">5.30</td><td class="num down">−0.80</td><td><span class="hb2"><i class="n" style="width:7.2%"></i></span></td><td></td><td></td></tr>
+<tr class=""><td class="tree"><span class="ind2"></span></td><td class="tk">GOOGL US</td><td class="dim ellip">Alphabet Inc-Class A</td><td class="faint">USD</td><td class="num">1,350</td><td class="num strong">204.30</td><td class="num up">+2.50</td><td class="num up">+1.24%</td><td class="num up">+15,624</td><td class="num up">+1.06%</td><td class="num up">+3.6</td><td class="num">1,492,657</td><td class="num strong">3.40</td><td class="num faint">2.05</td><td class="num up">+1.35</td><td><span class="hb2"><i class="p" style="width:12.2%"></i></span></td><td class="dim">Comm svcs</td><td class="c"><span class="fresh a">A</span></td></tr>
+<tr class=""><td class="tree"><span class="ind2"></span></td><td class="tk">VIVT3 BZ</td><td class="dim ellip">Telefonica Brasil ON</td><td class="faint">BRL</td><td class="num">8,800</td><td class="num strong">55.10</td><td class="num up">+0.05</td><td class="num up">+0.09%</td><td class="num up">+436</td><td class="num up">+0.09%</td><td class="num up">+0.1</td><td class="num">484,880</td><td class="num strong">1.10</td><td class="num faint">0.85</td><td class="num up">+0.25</td><td><span class="hb2"><i class="p" style="width:2.3%"></i></span></td><td class="dim">Comm svcs</td><td class="c"><span class="fresh l">L</span></td></tr>
+<tr class="pg coll" title="Members unsubscribed while collapsed; P&amp;L from last quote"><td class="tree"><span class="tg">+</span></td><td colspan="3" class="gname">Utilities<span class="n">2</span></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num up">+6,059</td><td class="num up">+0.28%</td><td class="num up">+1.4</td><td class="num">2,166,155</td><td class="num">4.93</td><td class="num faint">6.20</td><td class="num down">−1.27</td><td><span class="hb2"><i class="n" style="width:11.5%"></i></span></td><td class="faint">last quote only</td><td class="c"><span class="fresh l">L</span></td></tr>
+<tr class="pg"><td class="tree"><span class="tg">−</span></td><td colspan="3" class="gname">Consumer discr.<span class="n">2</span></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num up">+4,527</td><td class="num up">+0.20%</td><td class="num up">+1.0</td><td class="num">2,215,825</td><td class="num">5.04</td><td class="num faint">6.90</td><td class="num down">−1.86</td><td><span class="hb2"><i class="n" style="width:16.8%"></i></span></td><td></td><td></td></tr>
+<tr class=""><td class="tree"><span class="ind2"></span></td><td class="tk">AMZN US</td><td class="dim ellip">Amazon.com Inc</td><td class="faint">USD</td><td class="num">1,360</td><td class="num strong">228.90</td><td class="num up">+2.00</td><td class="num up">+0.88%</td><td class="num up">+11,685</td><td class="num up">+0.70%</td><td class="num up">+2.7</td><td class="num">1,684,777</td><td class="num strong">3.84</td><td class="num faint">2.10</td><td class="num up">+1.74</td><td><span class="hb2"><i class="p" style="width:15.7%"></i></span></td><td class="dim">Cons. discr.</td><td class="c"><span class="fresh a">A</span></td></tr>
+<tr class=""><td class="tree"><span class="ind2"></span></td><td class="tk">LREN3 BZ</td><td class="dim ellip">Lojas Renner ON</td><td class="faint">BRL</td><td class="num">32,700</td><td class="num strong">16.24</td><td class="num down">−0.22</td><td class="num down">−1.33%</td><td class="num down">−7,158</td><td class="num down">−1.33%</td><td class="num down">−1.6</td><td class="num">531,048</td><td class="num strong">1.21</td><td class="num faint">0.70</td><td class="num up">+0.51</td><td><span class="hb2"><i class="p" style="width:4.6%"></i></span></td><td class="dim">Cons. discr.</td><td class="c"><span class="fresh a">A</span></td></tr>
+<tr class="pg"><td class="tree"><span class="tg">−</span></td><td colspan="3" class="gname">Health care<span class="n">3</span></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num up">+3,846</td><td class="num up">+0.13%</td><td class="num up">+0.9</td><td class="num">3,070,237</td><td class="num">6.99</td><td class="num faint">6.10</td><td class="num up">+0.89</td><td><span class="hb2"><i class="p" style="width:8.0%"></i></span></td><td></td><td></td></tr>
+<tr class=""><td class="tree"><span class="ind2"></span></td><td class="tk">LLY US</td><td class="dim ellip">Eli Lilly & Co</td><td class="faint">USD</td><td class="num">290</td><td class="num strong">884.10</td><td class="num up">+14.52</td><td class="num up">+1.67%</td><td class="num up">+20,331</td><td class="num up">+1.49%</td><td class="num up">+4.6</td><td class="num">1,387,577</td><td class="num strong">3.16</td><td class="num faint">1.30</td><td class="num up">+1.86</td><td><span class="hb2"><i class="p" style="width:16.8%"></i></span></td><td class="dim">Health care</td><td class="c"><span class="fresh a">A</span></td></tr>
+<tr class=""><td class="tree"><span class="ind2"></span></td><td class="tk">RDOR3 BZ</td><td class="dim ellip">Rede D'Or ON</td><td class="faint">BRL</td><td class="num">31,800</td><td class="num strong">33.40</td><td class="num down">−0.20</td><td class="num down">−0.60%</td><td class="num down">−6,411</td><td class="num down">−0.60%</td><td class="num down">−1.5</td><td class="num">1,062,120</td><td class="num strong">2.42</td><td class="num faint">0.95</td><td class="num up">+1.47</td><td><span class="hb2"><i class="p" style="width:13.3%"></i></span></td><td class="dim">Health care</td><td class="c"><span class="fresh a">A</span></td></tr>
+<tr class=""><td class="tree"><span class="ind2"></span></td><td class="tk">UNH US</td><td class="dim ellip">UnitedHealth Group</td><td class="faint">USD</td><td class="num">360</td><td class="num strong">318.50</td><td class="num down">−4.59</td><td class="num down">−1.42%</td><td class="num down">−10,074</td><td class="num down">−1.60%</td><td class="num down">−2.3</td><td class="num">620,540</td><td class="num strong">1.41</td><td class="num faint">0.80</td><td class="num up">+0.61</td><td><span class="hb2"><i class="p" style="width:5.5%"></i></span></td><td class="dim">Health care</td><td class="c"><span class="fresh a">A</span></td></tr>
+<tr class="pg coll" title="Members unsubscribed while collapsed; P&amp;L from last quote"><td class="tree"><span class="tg">+</span></td><td colspan="3" class="gname">Consumer staples<span class="n">2</span></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num down">−2,052</td><td class="num down">−0.10%</td><td class="num down">−0.5</td><td class="num">1,996,084</td><td class="num">4.54</td><td class="num faint">5.40</td><td class="num down">−0.86</td><td><span class="hb2"><i class="n" style="width:7.8%"></i></span></td><td class="faint">last quote only</td><td class="c"><span class="fresh l">L</span></td></tr>
+<tr class="pg"><td class="tree"><span class="tg">−</span></td><td colspan="3" class="gname">Energy<span class="n">3</span></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num down">−113,962</td><td class="num down">−1.89%</td><td class="num down">−26.0</td><td class="num">5,930,924</td><td class="num">13.50</td><td class="num faint">12.60</td><td class="num up">+0.90</td><td><span class="hb2"><i class="p" style="width:8.1%"></i></span></td><td></td><td></td></tr>
+<tr class=""><td class="tree"><span class="ind2"></span></td><td class="tk">XOM US</td><td class="dim ellip">Exxon Mobil Corp</td><td class="faint">USD</td><td class="num">1,370</td><td class="num strong">117.30</td><td class="num down">−1.11</td><td class="num down">−0.94%</td><td class="num down">−9,836</td><td class="num down">−1.12%</td><td class="num down">−2.2</td><td class="num">869,714</td><td class="num strong">1.98</td><td class="num faint">1.10</td><td class="num up">+0.88</td><td><span class="hb2"><i class="p" style="width:8.0%"></i></span></td><td class="dim">Energy</td><td class="c"><span class="fresh a">A</span></td></tr>
+<tr class=""><td class="tree"><span class="ind2"></span></td><td class="tk">PRIO3 BZ</td><td class="dim ellip">PRIO ON</td><td class="faint">BRL</td><td class="num">33,400</td><td class="num strong">44.70</td><td class="num down">−1.10</td><td class="num down">−2.41%</td><td class="num down">−36,869</td><td class="num down">−2.41%</td><td class="num down">−8.4</td><td class="num">1,492,980</td><td class="num strong">3.40</td><td class="num faint">1.30</td><td class="num up">+2.10</td><td><span class="hb2"><i class="p" style="width:19.0%"></i></span></td><td class="dim">Energy</td><td class="c"><span class="fresh a">A</span></td></tr>
+<tr class=""><td class="tree"><span class="ind2"></span></td><td class="tk">PETR4 BZ</td><td class="dim ellip">Petrobras PN</td><td class="faint">BRL</td><td class="num">96,700</td><td class="num strong">36.90</td><td class="num down">−0.70</td><td class="num down">−1.85%</td><td class="num down">−67,257</td><td class="num down">−1.85%</td><td class="num down">−15.3</td><td class="num">3,568,230</td><td class="num strong">8.12</td><td class="num faint">6.90</td><td class="num up">+1.22</td><td><span class="hb2"><i class="p" style="width:11.0%"></i></span></td><td class="dim">Energy</td><td class="c"><span class="fresh a">A</span></td></tr>
+<tr class="pg"><td class="tree"><span class="tg">−</span></td><td colspan="3" class="gname">Cash<span class="n">2</span></td><td></td><td></td><td></td><td></td><td class="num down">−391</td><td class="num down">−0.05%</td><td class="num down">−0.1</td><td class="num">819,700</td><td class="num">1.87</td><td class="num faint">0.00</td><td class="num up">+1.87</td><td><span class="hb2"><i class="p" style="width:16.9%"></i></span></td><td></td><td></td></tr>
+<tr><td class="tree"><span class="ind2"></span></td><td class="tk">CASH:BRL</td><td class="dim">Cash, Brazilian real</td><td class="faint">BRL</td><td class="num">602,700</td><td class="num faint">1.00</td><td class="num flat">0.00</td><td class="num flat">0.00%</td><td class="num flat">0</td><td class="num flat">0.00%</td><td class="num flat">0.0</td><td class="num">602,700</td><td class="num strong">1.37</td><td class="num faint">0.00</td><td class="num up">+1.37</td><td><span class="hb2"><i class="p" style="width:12.4%"></i></span></td><td class="faint">Cash</td><td class="c"><span class="fresh eod">*</span></td></tr>
+<tr><td class="tree"><span class="ind2"></span></td><td class="tk">CASH:USD</td><td class="dim">Cash, US dollar</td><td class="faint">USD</td><td class="num">40,096</td><td class="num faint">1.00</td><td class="num flat">0.00</td><td class="num flat">0.00%</td><td class="num down">−391</td><td class="num down">−0.18%</td><td class="num down">−0.1</td><td class="num">217,000</td><td class="num strong">0.49</td><td class="num faint">0.00</td><td class="num up">+0.49</td><td><span class="hb2"><i class="p" style="width:4.4%"></i></span></td><td class="faint">Cash</td><td class="c"><span class="fresh eod">*</span></td></tr>
+      </tbody>
+    </table>
+    <span class="fake-scroll" style="top:44px;height:560px"></span>
+  </div>
+  <div class="psp-foot"><span><b>32</b> rows · <b>11</b> groups · 2 collapsed</span><span>Engine <b>Perspective</b> · shared worker · Arrow <b>port.holdings</b></span><span>US P&amp;L includes USD/BRL <b class="down">−0.18%</b></span><span class="grow"></span><span>Selected <b>EMBR3 BZ</b> · snapshot 12/01/26 qty <b>22,100</b> · wt 3.71% → 3.94% drift</span><span>Last tick <b>15:45:01Z</b></span></div>
+</section>
+
+<section class="mod imp">
+  <div class="mod-h"><span class="t" style="color:var(--text-strong)">Import holdings CSV<span>preview writes nothing</span></span><span class="r"><span class="kbd">Esc</span><button class="ph-btn close"><i class="i i-close"></i></button></span></div>
+  <div class="steps"><span class="step done"><span class="sn">✓</span>File</span><span class="step on"><span class="sn">2</span>Map columns</span><span class="step"><span class="sn">3</span>Validate</span><span class="step"><span class="sn">4</span>Commit</span></div>
+  <div class="file">
+    <span class="fi">CSV</span>
+    <div style="min-width:0"><div class="fn">custodia_posicao_2026-12-07.csv</div><div class="fm"><b>38.4 KB</b> · UTF-8 with BOM · delimiter <b>;</b> sniffed · decimal <b>,</b> · <b>38</b> data rows · 1 date</div></div>
+    <button class="btn ghost sm">Replace file</button>
+  </div>
+  <div class="tgt"><span>Target</span><span class="select sm" style="width:156px;color:var(--text-strong)">Model snapshot<i class="i i-chev"></i></span><span>Date</span><span class="input sm" style="width:84px;color:var(--text-strong)">2026-12-07</span><span>Id type</span><span class="select sm" style="width:96px;color:var(--text-strong)">ticker_mic<i class="i i-chev"></i></span><span class="grow"></span><span class="faint">holdings/2026-12-07.csv</span></div>
+
+  <div class="sect-h"><span class="eyebrow m">Column mapping</span><span class="r">9 source columns · 6 mapped · 3 ignored</span></div>
+  <table class="tbl xs flush">
+    <colgroup><col style="width:104px"><col style="width:112px"><col><col style="width:22px"><col style="width:150px"><col style="width:26px"></colgroup>
+    <thead><tr><th>Source</th><th>Sample</th><th>Detected type</th><th></th><th>Sentinel field</th><th></th></tr></thead>
+    <tbody>
+      <tr><td class="name">data_posicao</td><td class="dim">07/12/2026</td><td class="dim">date · dd/mm/yyyy · 1 value</td><td class="arr">→</td><td><span class="map-to req">date<i class="i i-chev"></i></span></td><td class="ok-i c"><i class="i i-check"></i></td></tr>
+      <tr><td class="name">ativo</td><td class="dim">PETR4</td><td class="dim">text · 37 unique</td><td class="arr">→</td><td><span class="map-to req">identifier<i class="i i-chev"></i></span></td><td class="ok-i c"><i class="i i-check"></i></td></tr>
+      <tr><td class="name">mic</td><td class="dim">BVMF</td><td class="dim">MIC · 3 values (BVMF, XNAS, XNYS)</td><td class="arr">→</td><td><span class="map-to">identifier (MIC part)<i class="i i-chev"></i></span></td><td class="ok-i c"><i class="i i-check"></i></td></tr>
+      <tr><td class="name">quantidade</td><td class="dim">96.700</td><td class="dim">number · pt-BR grouping · 1 bad</td><td class="arr">→</td><td><span class="map-to req">quantity<i class="i i-chev"></i></span></td><td class="c" style="color:var(--warn)">!</td></tr>
+      <tr><td class="name">moeda</td><td class="dim">BRL</td><td class="dim">ISO 4217 · 2 values</td><td class="arr">→</td><td><span class="map-to">currency<i class="i i-chev"></i></span></td><td class="ok-i c"><i class="i i-check"></i></td></tr>
+      <tr><td class="name">preco_fech</td><td class="dim">36,90</td><td class="dim">number · decimal comma</td><td class="arr">→</td><td><span class="map-to">price<i class="i i-chev"></i></span></td><td class="ok-i c"><i class="i i-check"></i></td></tr>
+      <tr><td class="name">isin</td><td class="dim">BRPETRACNPR6</td><td class="dim">ISIN · 36 of 38 valid</td><td class="arr">→</td><td><span class="map-to ign">ignore<i class="i i-chev"></i></span></td><td class="faint c">–</td></tr>
+      <tr><td class="name">valor_mercado</td><td class="dim">3.568.230,00</td><td class="dim">number · one of qty/weight/MV only</td><td class="arr">→</td><td><span class="map-to ign">ignore<i class="i i-chev"></i></span></td><td class="faint c">–</td></tr>
+      <tr><td class="name">conta</td><td class="dim">0012-7</td><td class="dim">text · 1 value</td><td class="arr">→</td><td><span class="map-to ign">ignore<i class="i i-chev"></i></span></td><td class="faint c">–</td></tr>
+    </tbody>
+  </table>
+
+  <div class="sect-h"><span class="eyebrow m">Sample rows after mapping</span><span class="r">first 12 of 38 · resolved as of 2026-12-07</span></div>
+  <table class="tbl xs flush">
+    <colgroup><col style="width:28px"><col style="width:82px"><col style="width:82px"><col style="width:50px"><col><col style="width:40px"><col style="width:66px"><col style="width:84px"></colgroup>
+    <thead><tr><th class="num">#</th><th>Date</th><th>Identifier</th><th>MIC</th><th class="num">Quantity</th><th>Ccy</th><th class="num">Price</th><th>Resolution</th></tr></thead>
+    <tbody>
+      <tr><td class="num faint">1</td><td class="dim">2026-12-07</td><td class="name">PETR4</td><td class="dim">BVMF</td><td class="num">96,700</td><td class="dim">BRL</td><td class="num">36.90</td><td><span class="rs v">verified</span></td></tr>
+      <tr><td class="num faint">2</td><td class="dim">2026-12-07</td><td class="name">VALE3</td><td class="dim">BVMF</td><td class="num">53,400</td><td class="dim">BRL</td><td class="num">61.35</td><td><span class="rs v">verified</span></td></tr>
+      <tr><td class="num faint">3</td><td class="dim">2026-12-07</td><td class="name">ITUB4</td><td class="dim">BVMF</td><td class="num">76,600</td><td class="dim">BRL</td><td class="num">38.42</td><td><span class="rs v">verified</span></td></tr>
+      <tr><td class="num faint">4</td><td class="dim">2026-12-07</td><td class="name">NVDA</td><td class="dim">XNAS</td><td class="num">2,490</td><td class="dim">USD</td><td class="num">186.20</td><td><span class="rs v">verified</span></td></tr>
+      <tr><td class="num faint">5</td><td class="dim">2026-12-07</td><td class="name">MSFT</td><td class="dim">XNAS</td><td class="num">750</td><td class="dim">USD</td><td class="num">512.40</td><td><span class="rs v">verified</span></td></tr>
+      <tr class="xrow"><td class="num faint">6</td><td class="dim">2026-12-07</td><td class="name">XPTO3</td><td class="dim">BVMF</td><td class="num">12,000</td><td class="dim">BRL</td><td class="num">8.14</td><td><span class="rs u">unresolved</span></td></tr>
+      <tr><td class="num faint">7</td><td class="dim">2026-12-07</td><td class="name">EMBR3</td><td class="dim">BVMF</td><td class="num">22,100</td><td class="dim">BRL</td><td class="num">78.40</td><td><span class="rs v">verified</span></td></tr>
+      <tr><td class="num faint">8</td><td class="dim">2026-12-07</td><td class="name">BRKB34</td><td class="dim">BVMF</td><td class="num">4,300</td><td class="dim">BRL</td><td class="num">131.06</td><td><span class="rs a">ambiguous</span></td></tr>
+      <tr><td class="num faint">9</td><td class="dim">2026-12-07</td><td class="name">CAT</td><td class="dim">XNYS</td><td class="num">540</td><td class="dim">USD</td><td class="num">412.60</td><td><span class="rs v">verified</span></td></tr>
+      <tr><td class="num faint">10</td><td class="dim">2026-12-07</td><td class="name">JPM</td><td class="dim">XNYS</td><td class="num">1,130</td><td class="dim">USD</td><td class="num">268.40</td><td><span class="rs v">verified</span></td></tr>
+      <tr><td class="num faint">11</td><td class="dim">2026-12-07</td><td class="name">RADL3</td><td class="dim">BVMF</td><td class="num">41,500</td><td class="dim">BRL</td><td class="num">27.86</td><td><span class="rs v">verified</span></td></tr>
+      <tr><td class="num faint">12</td><td class="dim">2026-12-07</td><td class="name">PRIO3</td><td class="dim">BVMF</td><td class="num">41,800</td><td class="dim">BRL</td><td class="num">44.70</td><td><span class="rs v">verified</span></td></tr>
+    </tbody>
+  </table>
+
+  <div class="sect-h"><span class="eyebrow m">Validation</span><span class="r">row-level exceptions are never guessed</span></div>
+  <div class="xc"><span class="tag okk">verified<b>33</b></span><span class="tag bad">unresolved<b>2</b></span><span class="tag wrn">ambiguous<b>1</b></span><span class="tag bad">bad_number<b>1</b></span><span class="tag wrn">duplicate<b>1</b></span><span class="tag">bad_date<b>0</b></span></div>
+  <table class="tbl xs flush">
+    <colgroup><col style="width:30px"><col style="width:98px"><col style="width:86px"><col></colgroup>
+    <tbody>
+      <tr><td class="num faint">6</td><td class="name">XPTO3 BVMF</td><td class="er">unresolved</td><td class="dim ellip">No verified entity for ticker + MIC as of 2026-12-07</td></tr>
+      <tr><td class="num faint">8</td><td class="name">BRKB34 BVMF</td><td class="wn">ambiguous</td><td class="dim ellip">2 verified candidates (depositary receipt, class B share)</td></tr>
+      <tr><td class="num faint">23</td><td class="name">SMTO3 BVMF</td><td class="er">bad_number</td><td class="dim ellip">quantidade “1.2.50” is not a pt-BR number</td></tr>
+      <tr><td class="num faint">31</td><td class="name">MSFT XNAS</td><td class="wn">duplicate</td><td class="dim ellip">Same identifier and date as row 5; quantities differ (750 vs 720)</td></tr>
+      <tr><td class="num faint">37</td><td class="name">ZZUP11 BVMF</td><td class="er">unresolved</td><td class="dim ellip">Delisted 2025-08-29: no verified row on the snapshot date</td></tr>
+    </tbody>
+  </table>
+
+  <div class="sect-h"><span class="eyebrow m">Change vs current snapshot</span><span class="r">12/01/26 → 12/07/26</span></div>
+  <div class="diffl">
+    <div class="stat sm"><span class="eyebrow">Added</span><span class="v up">+2</span><span class="d">RADL3, COST</span></div>
+    <div class="stat sm"><span class="eyebrow">Removed</span><span class="v down">−1</span><span class="d">LREN3</span></div>
+    <div class="stat sm"><span class="eyebrow">Qty changed</span><span class="v">11</span><span class="d">largest PRIO3 +8,400</span></div>
+    <div class="stat sm"><span class="eyebrow">Unchanged</span><span class="v">20</span><span class="d">of 33 committed rows</span></div>
+  </div>
+  <div class="outl"><span class="k">Output</span><span><b>figi,quantity,weight,currency</b> · FIGI-sorted · LF · %.10g</span><span class="grow"></span><span class="k">NAV at commit</span><b>R$ 44.21M</b></div>
+  <div class="mod-b" style="padding:7px 10px">
+    <p class="statement sm"><b>Quantity mode.</b> Weights are computed at commit from prices and FX, so no sum-to-one check applies. Commit is atomic and idempotent: identical canonical bytes are a no-op.</p>
+  </div>
+
+  <div class="imp-foot">
+    <span class="check"><span class="cb on"></span>Skip 5 exception rows</span>
+    <span class="check" style="color:var(--text-ghost)"><span class="cb"></span>Normalize weights</span>
+    <span class="grow"></span>
+    <button class="btn ghost">Cancel</button><button class="btn glass"><i class="i i-chev-l i-sm"></i>Back</button><button class="btn primary">Confirm · commit 33 rows</button>
+  </div>
+</section>
+
+</main>
+<footer class="statusbar">
+  <span class="seg-i">Function <b>PORT · Holdings</b> (PRTU)</span>
+  <span class="seg-i">Layout <b>maximized</b></span>
+  <span class="seg-i"><span class="dot live"></span>DataHub <b>1,284</b> ticks/s</span>
+  <span class="seg-i">Quotes <b>26</b> subscriptions · Perspective <b>1</b> worker</span>
+  <span class="seg-i">Import preview <b>38</b> rows · 5 exceptions · 38 ms</span>
+  <span class="seg-i">Mem <b>618 MB</b></span>
+  <span class="sp"></span>
+  <span class="seg-i err">No errors</span>
+  <span style="width:96px"></span>
+</footer>
+<div class="demo-tag">Demo data</div>
+</div>
+</body>
+</html>
