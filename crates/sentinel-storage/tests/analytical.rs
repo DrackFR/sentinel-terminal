@@ -786,7 +786,8 @@ async fn v6_a_legacy_file_without_known_at_fails_closed() {
             .query_ohlcv_with_macro_pit_arrow(&figi, label, label, &query)
             .await,
     );
-    // Next to an F-D3 file, the scan still fails instead of skipping the legacy rows.
+    // Next to an F-D3 file, the scan still fails instead of skipping the legacy rows,
+    // whichever of the two files is listed first.
     write_br(
         &store,
         &ONE_MINUTE_BARS,
@@ -795,9 +796,37 @@ async fn v6_a_legacy_file_without_known_at_fails_closed() {
     )
     .await
     .unwrap();
-    fails_on_missing_known_at(
-        store
-            .query_raw_ohlcv_arrow(&figi, label, label + MINUTE, ALL_KNOWN)
-            .await,
-    );
+    let f_d3 = fs::read_dir(&partition)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .find(|name| name != &format!("{figi}-legacy.parquet"))
+        .unwrap();
+    // F-D3 files are `{figi}-<hex>.parquet`: `l` sorts after every hex digit and `-`
+    // before every one, so the two legacy names cover both orders of the sorted scan.
+    for legacy_name in [
+        format!("{figi}-legacy.parquet"),
+        format!("{figi}--legacy.parquet"),
+    ] {
+        let current = fs::read_dir(&partition)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .find(|name| name != &f_d3)
+            .unwrap();
+        fs::rename(partition.join(current), partition.join(&legacy_name)).unwrap();
+        assert_eq!(
+            legacy_name < f_d3,
+            legacy_name.starts_with(&format!("{figi}--")),
+            "{legacy_name} vs {f_d3}"
+        );
+        fails_on_missing_known_at(
+            store
+                .query_raw_ohlcv_arrow(&figi, label, label + MINUTE, ALL_KNOWN)
+                .await,
+        );
+        fails_on_missing_known_at(
+            store
+                .query_ohlcv_with_macro_pit_arrow(&figi, label, label + MINUTE, &query)
+                .await,
+        );
+    }
 }

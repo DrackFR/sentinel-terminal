@@ -157,8 +157,11 @@ mod tests {
     // strings that match tzdata over the dates under test.
     const NEW_YORK: &str = "EST5EDT,M3.2.0,M11.1.0";
     const SAO_PAULO_SINCE_2019: &str = "<-03>3";
-    /// America/Sao_Paulo for the 2017-11-05 .. 2018-02-18 summer-time season.
-    const SAO_PAULO_2017_2018: &str = "<-03>3<-02>,M11.1.0/0,M2.3.0/0";
+    /// Brazil's summer-time rule for the 2018-19 season: it starts at 00:00 local on
+    /// the first Sunday of November (M11.1.0) and ends on the third Sunday of
+    /// February (M2.3.0). It also matches America/Sao_Paulo in February 2018, the
+    /// tail of the 2017-18 season, which began earlier, on 2017-10-15.
+    const SAO_PAULO_2018_2019: &str = "<-03>3<-02>,M11.1.0/0,M2.3.0/0";
 
     #[test]
     fn intraday_known_at_is_the_bar_end() {
@@ -192,7 +195,7 @@ mod tests {
             "2024-03-29T03:00:00Z"
         );
         assert_eq!(
-            known_at("2018-02-10T00:00:00Z", &daily(SAO_PAULO_2017_2018)),
+            known_at("2018-02-10T00:00:00Z", &daily(SAO_PAULO_2018_2019)),
             "2018-02-11T02:00:00Z"
         );
         let nyse = daily(NEW_YORK);
@@ -216,10 +219,12 @@ mod tests {
 
     #[test]
     fn daily_known_at_skips_a_midnight_dst_gap() {
-        // Brazil's summer time began at 00:00 local on 2017-11-05: that day starts at 01:00 -02.
+        // Brazil's 2018-19 summer time began at 00:00 local on 2018-11-04, so local
+        // midnight did not exist that day; jiff's compatible strategy moves it to
+        // 01:00 -02, which is 03:00Z.
         assert_eq!(
-            known_at("2017-11-04T00:00:00Z", &daily(SAO_PAULO_2017_2018)),
-            "2017-11-05T03:00:00Z"
+            known_at("2018-11-03T00:00:00Z", &daily(SAO_PAULO_2018_2019)),
+            "2018-11-04T03:00:00Z"
         );
     }
 }
