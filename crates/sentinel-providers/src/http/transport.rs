@@ -316,6 +316,12 @@ impl GatewayRequest {
         self.accept
     }
 
+    /// The JSON body of a POST (never a secret), if any.
+    #[must_use]
+    pub fn json_body(&self) -> Option<&[u8]> {
+        self.body.as_deref()
+    }
+
     /// The validated `User-Agent` override, if any.
     #[must_use]
     pub fn user_agent(&self) -> Option<&str> {

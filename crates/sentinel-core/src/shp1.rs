@@ -6933,6 +6933,49 @@ mod m1_tests {
     }
 
     #[test]
+    fn monitor_batch_b_wire_is_desktop_only_and_validated() {
+        for (op, wire) in [
+            (ControlOp::MarketCryptoSnapshot, OP_MARKET_CRYPTO_SNAPSHOT),
+            (ControlOp::NewsBacklog, OP_NEWS_BACKLOG),
+            (ControlOp::CbSnapshot, OP_CB_SNAPSHOT),
+        ] {
+            assert_eq!(ControlOp::from_op(wire), Some(op));
+            assert!(op.allows(ClientRole::Desktop));
+            assert!(!op.allows(ClientRole::Squant));
+            assert!(!op.allows(ClientRole::Admin));
+        }
+        let at = "2026-12-09T15:00:00Z";
+        let crypto = |u: &str, a: &str| CryptoSnapshotReq {
+            universe: u.to_owned(),
+            as_of: a.to_owned(),
+        };
+        assert!(crypto(UNIVERSE_CRYP_DEFAULT, at).validate().is_ok());
+        assert!(crypto("CRYP.ALL", at).validate().is_err());
+        assert!(crypto(UNIVERSE_CRYP_DEFAULT, "2026-12-09")
+            .validate()
+            .is_err());
+        let cb = |b: &str| CbSnapshotReq {
+            bank: b.to_owned(),
+            as_of: at.to_owned(),
+        };
+        for bank in CB_BANKS {
+            assert!(cb(bank).validate().is_ok());
+        }
+        assert!(cb("BOJ").validate().is_err());
+        let news: NewsBacklogReq =
+            json::from_str(r#"{"limit":50,"as_of":"2026-12-09T15:00:00Z"}"#).unwrap();
+        assert!(news.validate().is_ok());
+        for bad in [
+            r#"{"limit":0,"as_of":"2026-12-09T15:00:00Z"}"#,
+            r#"{"limit":501,"as_of":"2026-12-09T15:00:00Z"}"#,
+            r#"{"limit":5,"as_of":"soon"}"#,
+        ] {
+            let req: NewsBacklogReq = json::from_str(bad).unwrap();
+            assert!(req.validate().is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn index_snapshot_wire_is_desktop_only_and_validated() {
         assert_eq!(OP_MARKET_INDEX_SNAPSHOT, "market.index_snapshot");
         assert_eq!(

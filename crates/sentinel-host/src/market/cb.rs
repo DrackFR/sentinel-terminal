@@ -57,6 +57,8 @@ const COLD_WAIT: Duration = Duration::from_secs(8);
 const HISTORY_YEARS: i16 = 6;
 /// Most decisions listed.
 const MAX_DECISIONS: usize = 24;
+/// The source answered, with no observation in the window.
+const NO_DATA: &str = "NO_DATA";
 
 /// One visible-or-not observation.
 #[derive(Debug, Clone, Copy)]
@@ -421,8 +423,12 @@ impl View<'_> {
                     .copied()
                     .filter(|p| p.visible(self.as_of))
                     .collect();
-                if visible.is_empty() && !points.is_empty() {
-                    return Series::Missing(NOT_KNOWN_AS_OF);
+                if visible.is_empty() {
+                    return Series::Missing(if points.is_empty() {
+                        NO_DATA
+                    } else {
+                        NOT_KNOWN_AS_OF
+                    });
                 }
                 visible.sort_by_key(|p| (p.date, p.known_at));
                 // Keep the latest visible vintage per date.
@@ -457,7 +463,7 @@ impl View<'_> {
                     m.source = Some(id.to_owned());
                     m.known_at = Some(rfc3339(p.known_at));
                 }
-                None => m.reason = Some(UPSTREAM.to_owned()),
+                None => m.reason = Some(NO_DATA.to_owned()),
             },
             Series::Missing(code) => m.reason = Some(code.to_owned()),
         }
@@ -475,7 +481,7 @@ impl View<'_> {
             }
         };
         let Some(last) = points.last() else {
-            m.reason = Some(UPSTREAM.to_owned());
+            m.reason = Some(NO_DATA.to_owned());
             return m;
         };
         match yoy_at(&points, last.date) {
@@ -485,7 +491,7 @@ impl View<'_> {
                 m.source = Some(id.to_owned());
                 m.known_at = Some(rfc3339(last.known_at));
             }
-            None => m.reason = Some(UPSTREAM.to_owned()),
+            None => m.reason = Some(NO_DATA.to_owned()),
         }
         m
     }
@@ -620,7 +626,7 @@ fn bcb_view(view: &View<'_>, year: i16) -> ViewOut {
             None => {
                 m.reason = Some(match view.get(&id) {
                     Series::Missing(code) => code.to_owned(),
-                    Series::Points(_) => UPSTREAM.to_owned(),
+                    Series::Points(_) => NO_DATA.to_owned(),
                 });
             }
         }
@@ -724,7 +730,7 @@ fn fed_view(view: &View<'_>, year: i16) -> ViewOut {
             None => {
                 m.reason = Some(match view.get(id) {
                     Series::Missing(code) => code.to_owned(),
-                    Series::Points(_) => UPSTREAM.to_owned(),
+                    Series::Points(_) => NO_DATA.to_owned(),
                 });
             }
         }
