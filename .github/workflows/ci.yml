@@ -199,6 +199,12 @@ jobs:
       - name: clippy
         run: cargo clippy -p sentinel-desktop --all-targets --locked -- -D warnings
 
+      # SPEC-0003 A3.1 W1, the authoritative pass: rustc refuses any source-level allow of the
+      # forbidden lint (E0453), so macros, cfg_attr and include tricks cannot silence it.
+      # Production targets only: tests/, benches/ and cfg(test) code are not compiled here.
+      - name: W1 forbid pass (production targets)
+        run: cargo clippy -p sentinel-desktop --lib --bins --locked -- -D warnings -F clippy::disallowed_methods
+
       - name: Verify linked libduckdb checksum
         run: |
           lib=$(ls -t "$CARGO_TARGET_DIR"/debug/build/libduckdb-sys-*/out/libduckdb.so | head -n1)

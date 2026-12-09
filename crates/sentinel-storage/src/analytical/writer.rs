@@ -56,11 +56,16 @@ pub struct ParquetWriter {
 }
 
 impl ParquetWriter {
-    /// No I/O and no profile check. For tests, benches and `AnalyticalStore`'s delegates.
+    /// No I/O and no profile check. For tests and benches.
     pub fn new(parquet_root: impl Into<PathBuf>) -> Self {
-        Self {
-            parquet_root: parquet_root.into(),
-        }
+        Self::for_store(parquet_root.into())
+    }
+
+    /// `AnalyticalStore`'s own delegate writer. It is crate-private and not on the W1
+    /// `disallowed-methods` list, so storage needs no `allow` site and passes the
+    /// `-F clippy::disallowed_methods` forbid pass (SPEC-0003 A3 W1).
+    pub(super) fn for_store(parquet_root: PathBuf) -> Self {
+        Self { parquet_root }
     }
 
     /// The production constructor: the SPEC-0026 host uses only this one.

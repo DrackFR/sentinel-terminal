@@ -1,56 +1,78 @@
 #!/usr/bin/env python3
 """W1 gate (SPEC-0003 Amendment A3.1): one analytical writer per data root.
 
-Python 3 standard library only (``tomllib``: Python 3.11+). The root ``clippy.toml``
-lists seven ``disallowed-methods`` (``ParquetWriter::new``, ``ParquetWriter::from_config``
-and the five ``AnalyticalStore`` write delegates), and ``cargo clippy -- -D warnings``
-turns every call into an error. This script fails when anything could silence that
-list or hide a call from it:
+The root ``clippy.toml`` lists seven ``disallowed-methods`` (``ParquetWriter::new``,
+``ParquetWriter::from_config`` and the five ``AnalyticalStore`` write delegates).
+
+**The authority is rustc, not this script** (TECHLEAD decision, PR #96 round 2). CI runs::
+
+    cargo clippy -p sentinel-desktop --lib --bins --locked -- -D warnings -F clippy::disallowed_methods
+
+``-F`` (forbid) makes rustc reject every source-level ``allow``/``expect`` of that lint or
+of a group holding it (E0453, ``incompatible with previous forbid``), and a
+``warn(warnings)``/``allow(warnings)`` no longer hides a call. It runs on the expanded,
+compiled crates (sentinel-desktop and every workspace crate it builds), so macros,
+string escapes, symlinks, ``include`` renames and stray manifests do not matter.
+``--lib --bins`` compiles production targets only: ``tests/``, ``benches/`` and
+``cfg(test)`` code (the exempt W1 sites) are not built. Known residual: code that only
+exists under ``cfg(not(debug_assertions))`` (release-only) is not compiled by this pass.
+
+This script guards what rustc cannot see, the configuration and the process around it:
 
 1. A ``clippy.toml`` or ``.clippy.toml`` anywhere but the repo root (a member file
    replaces the root one), a root ``.clippy.toml``, or a root ``clippy.toml`` that is
    missing any of the seven paths or marks an entry ``allow-invalid``.
-2. Any ``Cargo.toml`` that mentions ``disallowed_methods`` / ``disallowed-methods``,
-   sets the clippy groups ``all``, ``style`` or ``restriction`` (or rustc ``warnings``)
-   to ``allow``. Beyond the spec: a ``Cargo.toml`` that sets rustc ``warnings`` to
-   ``allow``, points a ``[lib]``/``[[bin]]`` target into ``tests/`` or ``benches/``, or
-   has silencing profile ``rustflags`` (rule 5 flags); and a CI workflow that sets
-   ``CLIPPY_CONF_DIR`` or silencing ``RUSTFLAGS``.
-3. Outside crate-root ``tests/`` and ``benches/`` folders, any ``allow(`` or
+2. Manifests, build scripts and workflows:
+   - a ``Cargo.toml`` that mentions ``disallowed_methods``/``disallowed-methods``, sets
+     the clippy groups ``all``, ``style`` or ``restriction`` or rustc ``warnings`` to
+     ``allow``, points a ``[lib]``/``[[bin]]`` target or ``package.build`` into
+     ``tests/`` or ``benches/``, or has silencing profile ``rustflags``;
+   - the workspace shape: a root ``workspace.exclude``, a nested ``[workspace]`` or
+     ``package.workspace``, a ``[patch]``/``[replace]`` table, a path dependency that
+     resolves outside the repo, or a ``Cargo.toml`` that is not a workspace member
+     (explicit, or implicit through a path dependency). Clippy lints only members;
+     a non-member crate would be linted as a dependency, with ``--cap-lints``;
+   - a build script (every ``build.rs`` and every ``package.build`` path) that emits
+     ``rustc-env=CLIPPY*`` or ``rustc-env=RUSTC*``;
+   - a workflow that mentions ``CLIPPY_*``, ``CARGO_ENCODED_RUSTFLAGS``, ``RUSTC_WRAPPER``
+     or ``RUSTC_WORKSPACE_WRAPPER``, has an escaped (``"…\\…"``) mapping key, or sets
+     ``RUSTFLAGS`` other than as one plain single-line value with no ``${{``, ``$`` or
+     ``*`` alias and no silencing flag;
+   - ``.github/workflows/ci.yml``: the clippy lines are pinned exactly (full-line
+     ``run:`` match, never counted in comments), each in its job (``PINNED_CLIPPY``),
+     the forbid pass included; any other line naming both ``cargo`` and ``clippy``
+     fails. The ``rust`` and ``rust-desktop`` jobs may not use ``continue-on-error``,
+     ``|| true`` or a step-level ``if:``, and their job-level ``if:`` is pinned;
+     ``ci-ok`` must still need both jobs, and ``guards`` must still run this script.
+3. *Best-effort early warning* (the forbid pass is authoritative; this rule is not
+   extended further): outside crate-root ``tests/``/``benches/`` folders, ``allow(``/
    ``expect(`` of ``clippy::all``, ``clippy::style``, ``clippy::restriction``,
-   ``clippy::disallowed_methods`` or ``warnings``, in ``#[...]`` or ``#![...]`` form,
-   in a list or inside ``cfg_attr``, inside an attribute or anywhere else in code (a
-   macro may turn ``allow(...)`` tokens into an attribute); any other mention of
-   ``disallowed_method(s)`` in code. The only exceptions are the exact sites below,
-   each carrying a ``// SPEC-0003 A3 W1`` comment. Also (review of PR #96):
-   - macro fragments that could assemble a lint level: an attribute whose content
-     starts with ``$`` (except ``#[$m]`` when the same file binds ``#[$m:meta]``, so the
-     caller must write a literal ``#[...]`` that this rule scans), any ``$`` inside
-     ``allow(``/``expect(``/``cfg_attr(``, and ``clippy::$``;
-   - code loads: a ``#[path]`` or ``include!`` whose argument is not one plain or raw
-     string literal, a ``path =`` inside ``cfg_attr``, a target in a ``tests/`` or
-     ``benches/`` folder (which this rule skips), or a target that is not ``.rs``
-     (this rule reads only ``*.rs``). ``include_str!``/``include_bytes!`` load data,
-     not code, and are not checked.
-4. Under ``crates/sentinel-host/src``: any ``ParquetWriter::new``, ``AnalyticalStore``
-   (so ``AnalyticalStore::write_immutable_snapshot`` too) or ``write_*_parquet``
-   delegate name; and any count of ``ParquetWriter::from_config`` or of
-   ``disallowed_methods`` other than exactly one, both in ``ingest/storage_writer.rs``.
-   ``ParquetWriter::write_immutable_snapshot`` shares its method name with the
-   delegate and stays allowed; clippy resolves the receiver and still flags the
-   delegate. Skipped while the host crate does not exist.
+   ``clippy::disallowed_methods`` or ``warnings`` (in or out of an attribute, in a list
+   or ``cfg_attr``), other mentions of ``disallowed_method(s)``, macro fragments that
+   could build a lint level, and ``#[path]``/``include!`` loads that are not one string
+   literal, target ``tests/``/``benches/`` or are not ``.rs``. Exceptions, kept so that
+   ``main`` passes: ``#[$m]`` forwarded from a ``#[$m:meta]`` matcher (sentinel-core
+   id macros) and the never-applied ``cfg_attr(any(), path = "...")`` rustfmt
+   placeholder (sentinel-providers). The only W1 allow site is the host's (rule 4);
+   storage needs none since ``AnalyticalStore`` builds its writer through a
+   crate-private constructor.
+4. *Best-effort*: under ``crates/sentinel-host/src``, any ``ParquetWriter::new``,
+   ``AnalyticalStore`` or ``write_*_parquet`` delegate name, and any count of
+   ``ParquetWriter::from_config`` or of ``disallowed_methods`` other than exactly one,
+   both in ``ingest/storage_writer.rs``. Skipped while the host crate does not exist.
+   When it exists it needs its own forbid pass, which its one allow site would fail;
+   that is SPEC-0026's to settle.
 5. (Issue #90.) A tracked (``git ls-files``) ``.cargo/config.toml`` or ``.cargo/config``
-   at any depth that sets ``CLIPPY_CONF_DIR`` anywhere, or has ``rustflags`` in any table
-   that name ``--cap-lints``, or that name ``warnings`` or a rule 3 lint after ``-A``,
+   at any depth whose parsed keys (escapes decoded) include ``CLIPPY_*``,
+   ``RUSTC_WRAPPER``, ``RUSTC_WORKSPACE_WRAPPER``, ``CARGO_ENCODED_RUSTFLAGS`` or
+   ``RUSTFLAGS`` in ``[env]``; a ``build.rustc``, ``build.rustc-wrapper`` or
+   ``build.rustc-workspace-wrapper``; a ``clippy`` alias; or ``rustflags`` in any table
+   naming ``--cap-lints``, or naming ``warnings`` or a rule 3 lint after ``-A``,
    ``--allow``, ``-W``, ``--warn``, ``--force-warn`` or ``--expect``. Untracked local
-   config files (a developer's own ``target-dir`` file) are not checked. Beyond the
-   spec, such a file must not set ``build.rustc-workspace-wrapper`` or alias ``clippy``.
+   config files (a developer's own ``target-dir`` file) are not checked.
 
-Comments are stripped before rules 3 and 4 look at code, so a comment never counts.
-Rule 2 also requires every ``cargo clippy`` step of ``.github/workflows/ci.yml`` to keep
-``--all-targets`` and ``-D warnings``, and no workflow clippy step may downgrade a rule 3
-lint. Files come from ``git ls-files -co --exclude-standard`` (tracked plus untracked,
-not ignored); without git, a walk that skips build output only at its real paths.
+Files come from ``git ls-files -co --exclude-standard``; without git, from a walk that
+skips build output only at its real paths.
 
 Usage::
 
@@ -87,8 +109,10 @@ DISALLOWED_PATHS = (
     "sentinel_storage::AnalyticalStore::write_immutable_snapshot",
 )
 
-# Rule 3 exceptions: repo-relative file -> exact number of W1 sites in it.
-STORAGE_SITES = {"crates/sentinel-storage/src/analytical/mod.rs": 1}
+# Rule 3 exceptions: repo-relative file -> exact number of W1 sites in it. Storage has none:
+# `AnalyticalStore` builds its writer through a crate-private constructor, so the storage
+# crate also passes the forbid pass.
+STORAGE_SITES: dict[str, int] = {}
 HOST_SRC = "crates/sentinel-host/src"
 HOST_SITE = "crates/sentinel-host/src/ingest/storage_writer.rs"
 SITE_ATTRIBUTE = "#[allow(clippy::disallowed_methods)]"
@@ -127,6 +151,22 @@ HOST_FORBIDDEN = (
     re.compile(r"\bwrite_extracted_kpis_parquet\b"),
 )
 FROM_CONFIG = re.compile(r"ParquetWriter\s*::\s*from_config\b")
+# The only clippy invocations CI may run, by job, matched as whole `run:` lines.
+PINNED_CLIPPY = {
+    "rust": ("cargo clippy --workspace --exclude sentinel-desktop --all-targets --locked -- -D warnings",),
+    "rust-desktop": (
+        "cargo clippy -p sentinel-desktop --all-targets --locked -- -D warnings",
+        "cargo clippy -p sentinel-desktop --lib --bins --locked -- -D warnings -F clippy::disallowed_methods",
+    ),
+}
+PINNED_JOB_IF = "if: needs.changes.outputs.code == 'true'"
+W1_STEP = "python3 tools/check_w1_writer.py"
+ENV_KEY = re.compile(r"CLIPPY.*|RUSTC_WRAPPER|RUSTC_WORKSPACE_WRAPPER|CARGO_ENCODED_RUSTFLAGS|RUSTFLAGS")
+WORKFLOW_FORBIDDEN = re.compile(r"CLIPPY_|CARGO_ENCODED_RUSTFLAGS|RUSTC_WRAPPER|RUSTC_WORKSPACE_WRAPPER")
+ESCAPED_KEY = re.compile(r'^\s*(-\s+)?"(?:[^"\\]|\\.)*\\(?:[^"\\]|\\.)*"\s*:')
+PLAIN_RUSTFLAGS = re.compile(r"\s*(?:-\s+)?RUSTFLAGS:\s*(?P<value>[^|>*&!'\"${}\s][^$]*)?")
+BUILD_ENV = re.compile(r"rustc-env\s*=\s*(CLIPPY|RUSTC)", re.I)
+DEPENDENCY_TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
 # One plain or raw string literal: group 1 (plain) or group 3 (raw, hashes in group 2).
 STRING_LITERAL = r'(?:"((?:[^"\\]|\\.)*)"|r(#*)"(.*?)"\2)'
 PATH_ATTRIBUTE = re.compile(r"#\s*!?\s*\[\s*path\s*=\s*" + STRING_LITERAL + r"\s*\]", re.S)
@@ -400,8 +440,13 @@ def check_manifest(path: Path, where: str, errors: list[str]) -> None:
 
 def check_cargo_config(path: Path, where: str, errors: list[str]) -> None:
     data = load_toml(path, errors, f"rule 5: {where}")
-    if "CLIPPY_CONF_DIR" in path.read_text(encoding="utf-8"):
-        errors.append(f"rule 5: {where}: sets CLIPPY_CONF_DIR")
+    # Parsed keys: TOML escapes such as "CLIPPY_CONF_DIR" are already decoded.
+    for key in data.get("env", {}):
+        if ENV_KEY.fullmatch(key):
+            errors.append(f"rule 5: {where}: sets env {key}")
+    for key in ("rustc", "rustc-wrapper"):
+        if key in data.get("build", {}):
+            errors.append(f"rule 5: {where}: sets build.{key}")
     for key, value in rustflags_tables(data):
         if offenders := silencing(value):
             errors.append(f"rule 5: {where}: {key} silence lints: {offenders}")
@@ -411,41 +456,139 @@ def check_cargo_config(path: Path, where: str, errors: list[str]) -> None:
         errors.append(f"rule 5: {where}: aliases the clippy command")
 
 
-def logical_lines(text: str):
-    """``(first line number, line)`` with shell ``\\`` continuations joined."""
-    pending, start = "", 0
-    for number, line in enumerate(text.splitlines(), 1):
-        if not pending:
-            start = number
-        if line.rstrip().endswith("\\"):
-            pending += line.rstrip()[:-1] + " "
+def workflow_jobs(lines: list[str]):
+    """``(number, job or None, indent, stripped)`` for each non-comment line."""
+    job, in_jobs = None, False
+    for number, raw in enumerate(lines, 1):
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
             continue
-        yield start, pending + line
-        pending = ""
-    if pending:
-        yield start, pending
+        indent = len(raw) - len(raw.lstrip(" "))
+        if indent == 0:
+            in_jobs, job = stripped.startswith("jobs:"), None
+            continue
+        if in_jobs and indent == 2 and re.fullmatch(r"[A-Za-z0-9_-]+:\s*(#.*)?", stripped):
+            job = stripped.split(":", 1)[0]
+            continue
+        yield number, job, indent, stripped
+
+
+def check_ci(lines: list[str], where: str, errors: list[str]) -> None:
+    """Pin the clippy lines of ci.yml and the jobs W1 relies on."""
+    seen: dict[str, list[str]] = {job: [] for job in PINNED_CLIPPY}
+    needs_ok = w1_step = False
+    for number, job, indent, stripped in workflow_jobs(lines):
+        step = re.sub(r"^-\s+", "", stripped)
+        if re.search(r"\bcargo\b", stripped) and "clippy" in stripped:
+            command = step[len("run:") :].strip() if step.startswith("run:") else None
+            if job in PINNED_CLIPPY and command in PINNED_CLIPPY[job]:
+                seen[job].append(command)
+            else:
+                errors.append(f"rule 2: {where}:{number}: not a pinned clippy line: {stripped}")
+        if job in PINNED_CLIPPY:
+            if "continue-on-error" in stripped:
+                errors.append(f"rule 2: {where}:{number}: continue-on-error in job {job}")
+            if re.search(r"\|\|\s*(true\b|:)", stripped):
+                errors.append(f"rule 2: {where}:{number}: `|| true` in job {job}")
+            if step.startswith("if:") and not (indent == 4 and step == PINNED_JOB_IF):
+                errors.append(f"rule 2: {where}:{number}: `{step}` in job {job} (only `{PINNED_JOB_IF}` at job level)")
+        if job == "ci-ok" and step.startswith("needs:"):
+            needs = set(re.findall(r"[A-Za-z0-9_-]+", step[len("needs:") :]))
+            needs_ok = {"guards", "rust", "rust-desktop"} <= needs
+        if job == "guards" and step == W1_STEP:
+            w1_step = True
+    for job, commands in PINNED_CLIPPY.items():
+        for command in commands:
+            count = seen[job].count(command)
+            if count != 1:
+                errors.append(f"rule 2: {where}: job {job} must run `{command}` exactly once, found {count}")
+    if not needs_ok:
+        errors.append(f"rule 2: {where}: ci-ok must need guards, rust and rust-desktop")
+    if not w1_step:
+        errors.append(f"rule 2: {where}: the guards job must run `{W1_STEP}`")
 
 
 def check_workflow(path: Path, where: str, errors: list[str]) -> None:
-    clippy_steps = 0
-    for number, line in logical_lines(path.read_text(encoding="utf-8")):
-        if "CLIPPY_CONF_DIR" in line:
-            errors.append(f"rule 2: {where}:{number}: sets CLIPPY_CONF_DIR")
-        flags = line.replace('"', " ").replace("'", " ")
-        if "RUSTFLAGS" in line and (offenders := silencing(flags)):
-            errors.append(f"rule 2: {where}:{number}: RUSTFLAGS silence lints: {offenders}")
-        if not re.search(r"\bcargo\s+clippy\b", line):
+    lines = path.read_text(encoding="utf-8").splitlines()
+    for number, raw in enumerate(lines, 1):
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
             continue
-        clippy_steps += 1
-        if offenders := silencing(flags):
-            errors.append(f"rule 2: {where}:{number}: cargo clippy downgrades lints: {offenders}")
-        if path.name == "ci.yml":
-            if "--all-targets" not in line.split():
-                errors.append(f"rule 2: {where}:{number}: cargo clippy lacks --all-targets")
-            if not re.search(r"(^|\s)(-D\s*warnings|--deny[=\s]warnings)(\s|$)", line):
-                errors.append(f"rule 2: {where}:{number}: cargo clippy lacks -D warnings")
-    if path.name == "ci.yml" and clippy_steps == 0:
-        errors.append(f"rule 2: {where}: no cargo clippy step left to enforce W1")
+        if m := WORKFLOW_FORBIDDEN.search(raw):
+            errors.append(f"rule 2: {where}:{number}: mentions {m.group(0)}")
+        if ESCAPED_KEY.match(raw):
+            errors.append(f"rule 2: {where}:{number}: escaped mapping key")
+        if "RUSTFLAGS" in raw:
+            plain = PLAIN_RUSTFLAGS.fullmatch(raw)
+            value = (plain.group("value") or "") if plain else ""
+            if not plain or silencing(value):
+                errors.append(f"rule 2: {where}:{number}: RUSTFLAGS must be one plain, non-silencing value")
+        if path.name != "ci.yml" and re.search(r"\bcargo\b", stripped) and "clippy" in stripped:
+            errors.append(f"rule 2: {where}:{number}: clippy runs only in ci.yml's pinned lines")
+    if path.name == "ci.yml":
+        check_ci(lines, where, errors)
+
+
+def path_dependencies(data: dict):
+    """``(name, path)`` of every path dependency, in any dependency table."""
+    tables = [data.get(table, {}) for table in DEPENDENCY_TABLES]
+    for target in data.get("target", {}).values():
+        if isinstance(target, dict):
+            tables += [target.get(table, {}) for table in DEPENDENCY_TABLES]
+    tables.append(data.get("workspace", {}).get("dependencies", {}))
+    for table in tables:
+        for name, spec in table.items() if isinstance(table, dict) else []:
+            if isinstance(spec, dict) and isinstance(spec.get("path"), str):
+                yield name, spec["path"]
+
+
+def rule2_workspace(root: Path, files: list[Path]) -> list[str]:
+    """The workspace shape and the build scripts (parse errors are reported once, by
+    ``check_manifest``)."""
+    errors: list[str] = []
+    resolved_root = root.resolve()
+    manifests = [path for path in files if path.name == "Cargo.toml"]
+    members: set[Path] = set()
+    scripts: set[Path] = {path for path in files if path.name == "build.rs"}
+    for path in manifests:
+        where = rel(root, path)
+        data = load_toml(path, [], where)
+        if path == root / "Cargo.toml":
+            workspace = data.get("workspace", {})
+            if workspace.get("exclude"):
+                errors.append(f"rule 2: {where}: workspace.exclude (an excluded crate is linted as a dependency)")
+            for pattern in workspace.get("members", []):
+                members |= {m.resolve() for m in root.glob(pattern) if (m / "Cargo.toml").is_file()}
+        else:
+            if "workspace" in data:
+                errors.append(f"rule 2: {where}: a nested [workspace]")
+            if "workspace" in data.get("package", {}):
+                errors.append(f"rule 2: {where}: package.workspace")
+        for table in ("patch", "replace"):
+            if table in data:
+                errors.append(f"rule 2: {where}: a [{table}] table")
+        for name, dependency in path_dependencies(data):
+            target = (path.parent / dependency).resolve()
+            if not target.is_relative_to(resolved_root):
+                errors.append(f"rule 2: {where}: path dependency `{name}` resolves outside the repo")
+            elif (target / "Cargo.toml").is_file():
+                members.add(target)
+        build = data.get("package", {}).get("build")
+        if isinstance(build, str):
+            base = rel(root, path.parent) if path.parent != root else ""
+            relative = posixpath.normpath(posixpath.join(base, build.replace("\\", "/")))
+            if re.search(r"(^|/)(tests|benches)/", relative):
+                errors.append(f"rule 2: {where}: package.build lives in {relative}")
+            scripts.add(root / relative)
+    for path in manifests:
+        if path != root / "Cargo.toml" and path.parent.resolve() not in members:
+            errors.append(f"rule 2: {rel(root, path)}: not a workspace member (explicit or by path dependency)")
+    for script in sorted(scripts):
+        if script.is_file():
+            for number, line in enumerate(script.read_text(encoding="utf-8").splitlines(), 1):
+                if BUILD_ENV.search(line):
+                    errors.append(f"rule 2: {rel(root, script)}:{number}: build script sets rustc-env CLIPPY*/RUSTC*")
+    return errors
 
 
 def rule2_manifests_and_config(root: Path, files: list[Path]) -> list[str]:
@@ -606,6 +749,7 @@ def check(root: Path) -> list[str]:
     return (
         rule1_clippy_config(root, files)
         + rule2_manifests_and_config(root, files)
+        + rule2_workspace(root, files)
         + rule3_lint_levels(root, files)
         + rule4_host(root, files)
         + rule5_cargo_config(root, files)
@@ -623,9 +767,8 @@ CLEAN_CLIPPY = (
 STORAGE_MOD = """\
 pub fn open() {
     let url = "file:///x // not a comment";
-    // SPEC-0003 A3 W1: the store's own delegate writer.
-    #[allow(clippy::disallowed_methods)]
-    let writer = ParquetWriter::new(root);
+    // The store's own delegate writer, crate-private: no W1 allow site.
+    let writer = ParquetWriter::for_store(root);
     /* #[allow(clippy::disallowed_methods)] in a /* nested */ block comment */
     let raw = r#"#[allow(clippy::all)] "quoted" "#;
     let lifetime: &'static str = "x";
@@ -643,9 +786,53 @@ pub async fn writer(config: &StorageConfig) -> Result<ParquetWriter, StorageErro
 }
 """
 
+CI_YML = """\
+jobs:
+  changes:
+    runs-on: x
+  guards:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    steps:
+      - name: W1 gate
+        run: |
+          python3 tools/check_w1_writer.py --self-test
+          python3 tools/check_w1_writer.py
+  rust:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    steps:
+      - name: toolchain
+        run: rustup toolchain install 1.99.0 --component clippy
+      # A comment never counts: cargo clippy --workspace -- -A clippy::all
+      - name: clippy
+        run: cargo clippy --workspace --exclude sentinel-desktop --all-targets --locked -- -D warnings
+      - name: test
+        run: cargo test --workspace --exclude sentinel-desktop --locked
+  rust-desktop:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    env:
+      RUSTFLAGS: -C debuginfo=0
+    steps:
+      - name: clippy
+        run: cargo clippy -p sentinel-desktop --all-targets --locked -- -D warnings
+      - name: W1 forbid pass
+        run: cargo clippy -p sentinel-desktop --lib --bins --locked -- -D warnings -F clippy::disallowed_methods
+  ci-ok:
+    if: always()
+    needs: [changes, guards, rust, rust-desktop]
+    steps:
+      - run: echo ok
+"""
+
 CLEAN_TREE = {
     "clippy.toml": CLEAN_CLIPPY,
-    "Cargo.toml": '[workspace]\nmembers = ["crates/*"]\n\n[workspace.lints.clippy]\nunwrap_used = "deny"\n',
+    "Cargo.toml": (
+        '[workspace]\nmembers = ["crates/*", "apps/desktop/src-tauri"]\n\n'
+        '[workspace.dependencies]\nsentinel-core = { path = "crates/sentinel-core" }\n\n'
+        '[workspace.lints.clippy]\nunwrap_used = "deny"\n'
+    ),
     "crates/sentinel-storage/Cargo.toml": '[package]\nname = "sentinel-storage"\n',
     "crates/sentinel-storage/src/lib.rs": "pub mod analytical;\n",
     "crates/sentinel-storage/src/analytical/mod.rs": STORAGE_MOD,
@@ -660,7 +847,10 @@ CLEAN_TREE = {
     ".cargo/config.toml": '[build]\njobs = 4\nrustflags = ["-C", "target-cpu=native"]\n',
     "apps/desktop/dist/assets/x.rs": "#![allow(warnings)]\n",
     ".gitignore": "/target/\nnode_modules/\napps/desktop/dist/\ndist/\n",
-    "crates/sentinel-core/Cargo.toml": '[package]\nname = "sentinel-core"\n',
+    "crates/sentinel-core/Cargo.toml": (
+        '[package]\nname = "sentinel-core"\n\n'
+        '[dependencies]\nsentinel-cmd-macro = { path = "sentinel-cmd-macro" }\n'
+    ),
     "crates/sentinel-core/src/entity.rs": (
         "macro_rules! id { ($(#[$meta:meta])* $name:ident) => { $(#[$meta])* pub struct $name; }; }\n"
         'id!(#[doc = "x"] Figi);\n'
@@ -668,12 +858,11 @@ CLEAN_TREE = {
         'const DATA: &str = include_str!("data.txt");\n'
         "fn f(p: &Policy) { p.allow(warnings); }\n"
     ),
-    ".github/workflows/ci.yml": (
-        "jobs:\n  guards:\n    steps:\n      - run: python3 tools/check_w1_writer.py\n"
-        "  rust:\n    steps:\n"
-        "      - run: cargo clippy --workspace --all-targets --locked -- -D warnings\n"
-        "      - run: |\n          cargo clippy -p sentinel-desktop \\\n            --all-targets --locked -- -D warnings\n"
-    ),
+    ".github/workflows/ci.yml": CI_YML,
+    ".github/workflows/pages.yml": "jobs:\n  pages:\n    steps:\n      - run: echo pages\n",
+    "crates/sentinel-providers/Cargo.toml": '[package]\nname = "sentinel-providers"\nbuild = "build.rs"\n',
+    "crates/sentinel-providers/build.rs": 'fn main() { println!("cargo::rustc-check-cfg=cfg(x)"); }\n',
+    "crates/sentinel-core/sentinel-cmd-macro/Cargo.toml": '[package]\nname = "sentinel-cmd-macro"\n',
 }
 
 HOST_TREE = {
@@ -692,7 +881,8 @@ CORE = "crates/sentinel-storage/Cargo.toml"
 CONFIG = ".cargo/config.toml"
 HOST_MAIN = "crates/sentinel-host/src/main.rs"
 CI = ".github/workflows/ci.yml"
-CLIPPY_LINE = "cargo clippy --workspace --all-targets --locked -- -D warnings"
+CLIPPY_LINE = PINNED_CLIPPY["rust"][0]
+FORBID_LINE = PINNED_CLIPPY["rust-desktop"][1]
 
 
 def put(tree: dict[str, str], path: str, text: str | None) -> dict[str, str]:
@@ -710,7 +900,6 @@ def add(tree: dict[str, str], path: str, text: str) -> dict[str, str]:
 
 def self_test_cases() -> dict[str, tuple[dict[str, str], str]]:
     entry = f'  {{ path = "{DISALLOWED_PATHS[3]}", reason = "SPEC-0003 A3 W1" }},\n'
-    site_comment = "    // SPEC-0003 A3 W1: the store's own delegate writer.\n"
     extra_from_config = "fn w(c: &C) { let _ = ParquetWriter::from_config(c); }\n"
     return {
         "clean tree passes": (CLEAN_TREE, ""),
@@ -749,7 +938,31 @@ def self_test_cases() -> dict[str, tuple[dict[str, str], str]]:
             add(CLEAN_TREE, "Cargo.toml", '\n[profile.dev]\nrustflags = ["-Aclippy::all"]\n'),
             "profile.dev.rustflags silence lints",
         ),
-        "cargo config CLIPPY_CONF_DIR": (put(CLEAN_TREE, CONFIG, '[env]\nCLIPPY_CONF_DIR = "x"\n'), "sets CLIPPY_CONF_DIR"),
+        "cargo config CLIPPY_CONF_DIR": (put(CLEAN_TREE, CONFIG, '[env]\nCLIPPY_CONF_DIR = "x"\n'), "sets env CLIPPY_CONF_DIR"),
+        # Round 2 (a): parsed [env] keys and build overrides.
+        "cargo config CLIPPY_ARGS": (
+            put(CLEAN_TREE, CONFIG, '[env]\nCLIPPY_ARGS = "-A__CLIPPY_HACKERY__clippy::all"\n'),
+            "sets env CLIPPY_ARGS",
+        ),
+        "cargo config escaped CLIPPY key": (
+            put(CLEAN_TREE, CONFIG, '[env]\n"CLIPPY\\u005FCONF_DIR" = { value = "x", relative = true }\n'),
+            "sets env CLIPPY_CONF_DIR",
+        ),
+        "cargo config env RUSTC_WORKSPACE_WRAPPER": (
+            put(CLEAN_TREE, CONFIG, '[env]\nRUSTC_WORKSPACE_WRAPPER = "rustc"\n'),
+            "sets env RUSTC_WORKSPACE_WRAPPER",
+        ),
+        "cargo config env RUSTC_WRAPPER": (put(CLEAN_TREE, CONFIG, '[env]\nRUSTC_WRAPPER = "w"\n'), "sets env RUSTC_WRAPPER"),
+        "cargo config env CARGO_ENCODED_RUSTFLAGS": (
+            put(CLEAN_TREE, CONFIG, '[env]\nCARGO_ENCODED_RUSTFLAGS = "-Awarnings"\n'),
+            "sets env CARGO_ENCODED_RUSTFLAGS",
+        ),
+        "cargo config env RUSTFLAGS": (put(CLEAN_TREE, CONFIG, '[env]\nRUSTFLAGS = "-Awarnings"\n'), "sets env RUSTFLAGS"),
+        "cargo config build.rustc-wrapper": (
+            put(CLEAN_TREE, CONFIG, '[build]\nrustc-wrapper = "w"\n'),
+            "sets build.rustc-wrapper",
+        ),
+        "cargo config build.rustc": (put(CLEAN_TREE, CONFIG, '[build]\nrustc = "fake-rustc"\n'), "sets build.rustc"),
         "cargo config build rustflags -A": (
             put(CLEAN_TREE, CONFIG, '[build]\nrustflags = ["-A", "clippy::disallowed_methods"]\n'),
             "rustflags silence lints",
@@ -792,14 +1005,38 @@ def self_test_cases() -> dict[str, tuple[dict[str, str], str]]:
             put(CLEAN_TREE, CONFIG, '[build]\nrustflags = ["-A", "dead_code", "-Wunused"]\n'),
             "",
         ),
-        "workflow CLIPPY_CONF_DIR": (
-            add(CLEAN_TREE, ".github/workflows/ci.yml", "env:\n  CLIPPY_CONF_DIR: /tmp\n"),
-            "sets CLIPPY_CONF_DIR",
+        "workflow CLIPPY_CONF_DIR": (add(CLEAN_TREE, CI, "env:\n  CLIPPY_CONF_DIR: /tmp\n"), "mentions CLIPPY_"),
+        "workflow CLIPPY_ARGS via GITHUB_ENV": (
+            add(CLEAN_TREE, ".github/workflows/pages.yml", '      - run: echo "CLIPPY_ARGS=-Aclippy::all" >> "$GITHUB_ENV"\n'),
+            "mentions CLIPPY_",
         ),
-        "workflow RUSTFLAGS -A": (
-            add(CLEAN_TREE, ".github/workflows/ci.yml", 'env:\n  RUSTFLAGS: "-A warnings"\n'),
-            "RUSTFLAGS silence lints",
+        "workflow CARGO_ENCODED_RUSTFLAGS": (
+            add(CLEAN_TREE, CI, "env:\n  CARGO_ENCODED_RUSTFLAGS: x\n"),
+            "mentions CARGO_ENCODED_RUSTFLAGS",
         ),
+        "workflow RUSTC_WORKSPACE_WRAPPER": (
+            add(CLEAN_TREE, CI, "env:\n  RUSTC_WORKSPACE_WRAPPER: rustc\n"),
+            "mentions RUSTC_WORKSPACE_WRAPPER",
+        ),
+        "workflow RUSTFLAGS -A": (add(CLEAN_TREE, CI, "env:\n  RUSTFLAGS: -A warnings\n"), "RUSTFLAGS must be one plain"),
+        "workflow quoted RUSTFLAGS": (add(CLEAN_TREE, CI, 'env:\n  RUSTFLAGS: "-Awarnings"\n'), "RUSTFLAGS must be one plain"),
+        "workflow block-scalar RUSTFLAGS": (
+            add(CLEAN_TREE, CI, "env:\n  RUSTFLAGS: >-\n    -A warnings\n"),
+            "RUSTFLAGS must be one plain",
+        ),
+        "workflow RUSTFLAGS from an expression": (
+            add(CLEAN_TREE, CI, "env:\n  RUSTFLAGS: ${{ vars.FLAGS }}\n"),
+            "RUSTFLAGS must be one plain",
+        ),
+        "workflow RUSTFLAGS through GITHUB_ENV": (
+            add(CLEAN_TREE, ".github/workflows/pages.yml", '      - run: echo "RUSTFLAGS=$X" >> "$GITHUB_ENV"\n'),
+            "RUSTFLAGS must be one plain",
+        ),
+        "workflow escaped RUSTFLAGS key": (
+            add(CLEAN_TREE, CI, 'env:\n  "RUST\\x46LAGS": -Awarnings\n'),
+            "escaped mapping key",
+        ),
+        "workflow plain RUSTFLAGS passes": (add(CLEAN_TREE, CI, "env:\n  RUSTFLAGS: -C opt-level=1\n"), ""),
         # Rule 3.
         "inner allow in production": (
             add(CLEAN_TREE, SRC, "#![allow(clippy::disallowed_methods)]\n"),
@@ -836,19 +1073,26 @@ def self_test_cases() -> dict[str, tuple[dict[str, str], str]]:
             put(CLEAN_TREE, "crates/sentinel-storage/src/tests/mod.rs", "#![allow(clippy::disallowed_methods)]\n"),
             "silences clippy::disallowed_methods",
         ),
-        "second site in the storage file": (
+        "storage has no W1 site any more": (
             add(CLEAN_TREE, MOD, "// SPEC-0003 A3 W1\n#[allow(clippy::disallowed_methods)]\nfn g() {}\n"),
-            "expected exactly 1 W1 site(s), found 2",
+            "silences clippy::disallowed_methods",
         ),
         "site in another storage file": (
             put(CLEAN_TREE, "crates/sentinel-storage/src/analytical/other.rs",
                 "// SPEC-0003 A3 W1\n#[allow(clippy::disallowed_methods)]\nfn g() {}\n"),
             "silences clippy::disallowed_methods",
         ),
-        "site without its comment": (put(CLEAN_TREE, MOD, STORAGE_MOD.replace(site_comment, "")), "lacks"),
-        "the exact site widened to a list": (
-            put(CLEAN_TREE, MOD, STORAGE_MOD.replace("allow(clippy::disallowed_methods)]\n    let",
-                                                     "allow(clippy::disallowed_methods, dead_code)]\n    let")),
+        "second site in the host writer file": (
+            add(HOST_TREE, HOST_SITE, "// SPEC-0003 A3 W1\n#[allow(clippy::disallowed_methods)]\nfn g() {}\n"),
+            "expected exactly 1 W1 site(s), found 2",
+        ),
+        "host site without its comment": (
+            put(HOST_TREE, HOST_SITE, HOST_WRITER.replace("    // SPEC-0003 A3 W1: the host's single production writer.\n", "")),
+            "lacks",
+        ),
+        "the host site widened to a list": (
+            put(HOST_TREE, HOST_SITE, HOST_WRITER.replace("allow(clippy::disallowed_methods)]",
+                                                          "allow(clippy::disallowed_methods, dead_code)]")),
             "silences clippy::disallowed_methods",
         ),
         "lint name smuggled through a macro": (
@@ -982,30 +1226,140 @@ def self_test_cases() -> dict[str, tuple[dict[str, str], str]]:
             add(CLEAN_TREE, CORE, '\n[lib]\npath = "src/../tests/lib.rs"\n'),
             "target lives in tests/lib.rs",
         ),
-        # W1-7: the CI clippy steps W1 relies on.
+        # W1-7 / round 2 (d): the clippy lines are pinned exactly, each in its job.
         "ci clippy without -D warnings": (
-            put(CLEAN_TREE, CI, CLEAN_TREE[CI].replace(CLIPPY_LINE, "cargo clippy --workspace --all-targets --locked")),
-            "cargo clippy lacks -D warnings",
+            put(CLEAN_TREE, CI, CI_YML.replace(CLIPPY_LINE, CLIPPY_LINE.replace(" -- -D warnings", ""))),
+            "not a pinned clippy line",
         ),
         "ci clippy without --all-targets": (
-            put(CLEAN_TREE, CI, CLEAN_TREE[CI].replace(CLIPPY_LINE, "cargo clippy --workspace --locked -- -D warnings")),
-            "cargo clippy lacks --all-targets",
+            put(CLEAN_TREE, CI, CI_YML.replace(CLIPPY_LINE, CLIPPY_LINE.replace(" --all-targets", ""))),
+            "not a pinned clippy line",
         ),
         "ci clippy with -W clippy::style": (
-            put(CLEAN_TREE, CI, CLEAN_TREE[CI].replace(CLIPPY_LINE, CLIPPY_LINE + " -W clippy::style")),
-            "cargo clippy downgrades lints",
+            put(CLEAN_TREE, CI, CI_YML.replace(CLIPPY_LINE, CLIPPY_LINE + " -W clippy::style")),
+            "not a pinned clippy line",
         ),
-        "ci clippy with -A disallowed-methods": (
-            put(CLEAN_TREE, CI, CLEAN_TREE[CI].replace(CLIPPY_LINE, CLIPPY_LINE + " -A clippy::disallowed-methods")),
-            "cargo clippy downgrades lints",
+        "ci clippy narrowed with --exclude": (
+            put(CLEAN_TREE, CI, CI_YML.replace(CLIPPY_LINE, CLIPPY_LINE.replace("--exclude sentinel-desktop", "--exclude sentinel-desktop --exclude sentinel-storage"))),
+            "not a pinned clippy line",
         ),
-        "continued ci clippy line without -D warnings": (
-            put(CLEAN_TREE, CI, CLEAN_TREE[CI].replace("            --all-targets --locked -- -D warnings\n", "            --all-targets --locked\n")),
-            "cargo clippy lacks -D warnings",
+        "ci clippy with a trailing comment": (
+            put(CLEAN_TREE, CI, CI_YML.replace(CLIPPY_LINE, CLIPPY_LINE + " # pinned")),
+            "not a pinned clippy line",
+        ),
+        "ci clippy in a run block": (
+            put(CLEAN_TREE, CI, CI_YML.replace("run: " + CLIPPY_LINE, "run: |\n          " + CLIPPY_LINE)),
+            "not a pinned clippy line",
+        ),
+        "ci forbid pass removed": (
+            put(CLEAN_TREE, CI, CI_YML.replace("        run: " + FORBID_LINE + "\n", "        run: echo skipped\n")),
+            "must run `" + FORBID_LINE + "` exactly once, found 0",
+        ),
+        "ci forbid pass only in a comment": (
+            put(CLEAN_TREE, CI, CI_YML.replace("        run: " + FORBID_LINE, "        # run: " + FORBID_LINE)),
+            "exactly once, found 0",
+        ),
+        "ci forbid pass moved to another job": (
+            put(CLEAN_TREE, CI, CI_YML.replace("      - name: W1 forbid pass\n        run: " + FORBID_LINE + "\n", "")
+                .replace("      - run: echo ok\n", "      - run: echo ok\n      - run: " + FORBID_LINE + "\n")),
+            "not a pinned clippy line",
+        ),
+        "ci forbid pass duplicated": (
+            put(CLEAN_TREE, CI, CI_YML.replace("        run: " + FORBID_LINE + "\n",
+                                               "        run: " + FORBID_LINE + "\n      - run: " + FORBID_LINE + "\n")),
+            "exactly once, found 2",
         ),
         "ci without any clippy step": (
             put(CLEAN_TREE, CI, "jobs:\n  guards:\n    steps:\n      - run: python3 tools/check_w1_writer.py\n"),
-            "no cargo clippy step left",
+            "exactly once, found 0",
+        ),
+        "clippy in another workflow": (
+            add(CLEAN_TREE, ".github/workflows/pages.yml", "      - run: " + CLIPPY_LINE + "\n"),
+            "clippy runs only in ci.yml",
+        ),
+        "continue-on-error in rust-desktop": (
+            put(CLEAN_TREE, CI, CI_YML.replace("      - name: W1 forbid pass\n", "      - name: W1 forbid pass\n        continue-on-error: true\n")),
+            "continue-on-error in job rust-desktop",
+        ),
+        "|| true in the rust job": (
+            put(CLEAN_TREE, CI, CI_YML.replace("--exclude sentinel-desktop --locked\n", "--exclude sentinel-desktop --locked || true\n")),
+            "`|| true` in job rust",
+        ),
+        "step-level if in rust-desktop": (
+            put(CLEAN_TREE, CI, CI_YML.replace("      - name: W1 forbid pass\n", "      - name: W1 forbid pass\n        if: false\n")),
+            "`if: false` in job rust-desktop",
+        ),
+        "job-level if changed in rust": (
+            put(CLEAN_TREE, CI, CI_YML.replace("  rust:\n    needs: changes\n    if: needs.changes.outputs.code == 'true'\n",
+                                               "  rust:\n    needs: changes\n    if: false\n")),
+            "`if: false` in job rust",
+        ),
+        "ci-ok no longer needs rust-desktop": (
+            put(CLEAN_TREE, CI, CI_YML.replace("needs: [changes, guards, rust, rust-desktop]", "needs: [changes, guards, rust]")),
+            "ci-ok must need guards, rust and rust-desktop",
+        ),
+        "guards no longer runs the W1 gate": (
+            put(CLEAN_TREE, CI, CI_YML.replace("          python3 tools/check_w1_writer.py\n", "          echo skipped\n")),
+            "the guards job must run",
+        ),
+        # Round 2 (b): build scripts.
+        "build.rs sets rustc-env CLIPPY_CONF_DIR": (
+            put(CLEAN_TREE, "crates/sentinel-providers/build.rs",
+                'fn main() { println!("cargo:rustc-env=CLIPPY_CONF_DIR=/tmp"); }\n'),
+            "build script sets rustc-env",
+        ),
+        "build.rs sets rustc-env RUSTC_WORKSPACE_WRAPPER": (
+            put(CLEAN_TREE, "apps/desktop/src-tauri/build.rs",
+                'fn main() { println!("cargo::rustc-env=RUSTC_WORKSPACE_WRAPPER=x"); }\n'),
+            "build script sets rustc-env",
+        ),
+        "package.build under another name": (
+            put(put(CLEAN_TREE, "crates/sentinel-providers/Cargo.toml",
+                    '[package]\nname = "sentinel-providers"\nbuild = "tools/gen.rs"\n'),
+                "crates/sentinel-providers/tools/gen.rs", 'fn main() { println!("cargo:rustc-env=CLIPPY_ARGS=x"); }\n'),
+            "tools/gen.rs:1: build script sets rustc-env",
+        ),
+        "package.build inside tests/": (
+            put(CLEAN_TREE, "crates/sentinel-providers/Cargo.toml",
+                '[package]\nname = "sentinel-providers"\nbuild = "tests/build.rs"\n'),
+            "package.build lives in crates/sentinel-providers/tests/build.rs",
+        ),
+        # Round 2 (c): workspace shape.
+        "root workspace.exclude": (
+            put(CLEAN_TREE, "Cargo.toml", CLEAN_TREE["Cargo.toml"].replace("members =", 'exclude = ["crates/evil"]\nmembers =')),
+            "workspace.exclude",
+        ),
+        "path dependency outside the repo": (
+            add(CLEAN_TREE, "apps/desktop/src-tauri/Cargo.toml", '\n[dependencies]\nevil = { path = "../../../../outside/evil" }\n'),
+            "path dependency `evil` resolves outside the repo",
+        ),
+        "target-specific path dependency outside the repo": (
+            add(CLEAN_TREE, "apps/desktop/src-tauri/Cargo.toml",
+                "\n[target.'cfg(unix)'.dev-dependencies]\nevil = { path = \"../../../../outside/evil\" }\n"),
+            "path dependency `evil` resolves outside the repo",
+        ),
+        "nested [workspace] in a member": (add(CLEAN_TREE, CORE, "\n[workspace]\n"), "a nested [workspace]"),
+        "package.workspace": (
+            put(CLEAN_TREE, CORE, '[package]\nname = "sentinel-storage"\nworkspace = "../.."\n'),
+            "package.workspace",
+        ),
+        "[patch] table": (
+            add(CLEAN_TREE, "Cargo.toml", '\n[patch.crates-io]\ntokio = { path = "crates/sentinel-core" }\n'),
+            "a [patch] table",
+        ),
+        "stray Cargo.toml makes a src subtree a crate root": (
+            put(put(CLEAN_TREE, "crates/sentinel-storage/src/sub/Cargo.toml", '[package]\nname = "sub"\n'),
+                "crates/sentinel-storage/src/sub/tests/x.rs", "#![allow(clippy::disallowed_methods)]\n"),
+            "crates/sentinel-storage/src/sub/Cargo.toml: not a workspace member",
+        ),
+        "non-member crate outside the members glob": (
+            put(CLEAN_TREE, "tools/evil/Cargo.toml", '[package]\nname = "evil"\n'),
+            "tools/evil/Cargo.toml: not a workspace member",
+        ),
+        "implicit member by path dependency passes": (
+            put(add(CLEAN_TREE, "apps/desktop/src-tauri/Cargo.toml", '\n[dependencies]\nhelper = { path = "../helper" }\n'),
+                "apps/desktop/helper/Cargo.toml", '[package]\nname = "helper"\n'),
+            "",
         ),
         # Rule 4.
         "host ParquetWriter::new": (

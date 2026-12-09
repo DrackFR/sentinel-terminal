@@ -80,9 +80,8 @@ impl AnalyticalStore {
             duckdb_path: config.duckdb_path.clone(),
             parquet_root: config.parquet_root.clone(),
         };
-        // SPEC-0003 A3 W1: the store's own delegate writer, the one storage-internal site.
-        #[allow(clippy::disallowed_methods)]
-        let writer = ParquetWriter::new(config.parquet_root.clone());
+        // The store's own delegate writer: crate-private, so no W1 allow site is needed.
+        let writer = ParquetWriter::for_store(config.parquet_root.clone());
         let config = config.clone();
         let memory_limit_bytes = u64::from(config.duckdb_memory_limit_mb) * 1_000_000;
         let connection = Connection::open(move || {
@@ -476,14 +475,22 @@ mod tests {
         let late = file(root, "a", capture + 60, 2.0);
         assert_eq!(winner(&[&late, &early]), 1.0);
         assert_eq!(winner(&[&early, &late]), 1.0);
-        // 2. On a capture tie, the lower provider id wins.
+        // 2. On a capture tie, the lower provider id wins, even when its file name is the
+        //    higher one (file names are content hashes: try closes until `y`'s sorts first).
         let x = file(root, "x", capture - 60, 3.0);
-        let y = file(root, "y", capture - 60, 4.0);
+        let (y, y_close) = (0..64)
+            .map(|k| 4.0 + f64::from(k))
+            .map(|close| (file(root, "y", capture - 60, close), close))
+            .find(|(y, _)| *y < x)
+            .expect("a `y` file name below `x`'s within 64 tries");
+        assert!(y < x);
+        assert_ne!(y_close, 3.0);
         assert_eq!(winner(&[&y, &x]), 3.0);
         assert_eq!(winner(&[&x, &y]), 3.0);
         // 3. On a tie of both, the lower file name wins.
         let one = file(root, "w", capture - 120, 5.0);
         let two = file(root, "w", capture - 120, 6.0);
+        assert_ne!(one, two);
         let (lower, higher, lower_close) = if one < two {
             (&one, &two, 5.0)
         } else {
