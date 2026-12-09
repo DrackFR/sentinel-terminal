@@ -1,9 +1,10 @@
 id = "hyperliquid"
 region = "GLOBAL"
 asset_classes = ["PERP"]
-# The info API is POST-only and the HTTP gateway is GET-only: metadata travels as
-# WebSocket `post` requests and every `l2Book` message is a full snapshot.
-protocols = ["ws"]
+# The info API is POST-only: the stream adapter sends metadata as WebSocket `post`
+# requests (every `l2Book` message is a full snapshot); the CRYP snapshot (SPEC-0021
+# A4) polls `metaAndAssetCtxs` and `candleSnapshot` through the gateway's POST.
+protocols = ["rest", "ws"]
 pit_vintages = false
 byok_required = false
 # Licensing risk recorded in the SPEC-0007 handoff.

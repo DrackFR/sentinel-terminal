@@ -5,6 +5,7 @@
 import type { DataHubClient } from "../../../registry/contracts";
 import { getLogger } from "../../../telemetry/logger";
 import { encodeTable } from "./arrow";
+import { demoDatasetB } from "./batch-b";
 import { DATASET_BARS_SPARSE, DATASET_GRID_BARS, DATASET_HEATMAP, DATASET_INDEX_SNAPSHOT, DATASET_MOVERS, STATUS_KEY } from "./datasets";
 import { gaussian, mulberry32, seedFor } from "./rng";
 import { GLCO_CONTRACTS, GLCO_DEFAULT } from "./universes/glco";
@@ -336,7 +337,7 @@ export function demoDataset(dataset: string, key: string, params: Readonly<Recor
   if (dataset === DATASET_MOVERS && key.startsWith("MOST.")) return demoMovers(key, params);
   if (dataset === DATASET_HEATMAP && key.startsWith("IDX.")) return demoHeatmap(key);
   if (dataset === DATASET_GRID_BARS && key.startsWith("GRID.")) return demoGridBars(key, params);
-  return null;
+  return demoDatasetB(dataset, key, params);
 }
 
 export function withDemoFallback(hub: DataHubClient): MonitorsDemoHub {

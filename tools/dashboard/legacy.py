@@ -42,7 +42,7 @@ CATALOG: list[tuple[str, str, list[tuple[str, tuple[str, ...]]]]] = [
         [
             ("QM", ()), ("WL", ()), ("FOCUS", ()), ("MOST", ("MOV",)), ("IMAP", ("HMAP",)),
             ("WEI", ()), ("WEIF", ()), ("MKT", ()), ("GC", ()), ("WIRP", ()), ("GTM", ()),
-            ("MECO", ("ECO",)), ("COT", ()), ("MAP", ()),
+            ("MECO", ("ECO",)), ("CENB", ()), ("COT", ()), ("MAP", ()),
         ],
     ),
     (
@@ -50,7 +50,7 @@ CATALOG: list[tuple[str, str, list[tuple[str, tuple[str, ...]]]]] = [
         "DerivativesFxCryptoPerps",
         [
             ("OMON", ("VOMON",)), ("OVD", ()), ("OVME", ()), ("DOM", ()), ("TAS", ()),
-            ("FX", ("FXIP", "FXG")), ("GLCO", ("CO",)), ("FG", ()), ("HYPE", ("PERP",)), ("ALLQ", ()),
+            ("FX", ("FXIP", "FXG")), ("GLCO", ("CO",)), ("FG", ()), ("HYPE", ("PERP",)), ("CRYP", ()), ("ALLQ", ()),
         ],
     ),
     (
@@ -70,7 +70,7 @@ CATALOG: list[tuple[str, str, list[tuple[str, tuple[str, ...]]]]] = [
         ],
     ),
 ]
-EXPECTED_DOMAIN_TOTALS = [12, 18, 11, 14, 10, 10, 8]
+EXPECTED_DOMAIN_TOTALS = [12, 18, 11, 15, 11, 10, 8]
 # Pre-SPEC-0011 names of the 7th domain (BQuant -> SQuant rename); both resolve to the same domain.
 DOMAIN_ALIASES = {"BQuantAiCockpit": "SQuantAiCockpit", "BQuant & AI Cockpit": "SQuant & AI Cockpit"}
 

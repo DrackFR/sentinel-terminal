@@ -7,3 +7,4 @@ pub mod normalize;
 
 pub mod binance;
 pub mod hyperliquid;
+pub mod rest;

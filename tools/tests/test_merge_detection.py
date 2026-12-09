@@ -171,7 +171,7 @@ class SQuantDomainAliasTest(unittest.TestCase):
         )
         self.assertEqual(anomalies, [])
         self.assertEqual([d["total"] for d in domains], EXPECTED_DOMAIN_TOTALS)
-        self.assertEqual(sum(d["total"] for d in domains), 83)
+        self.assertEqual(sum(d["total"] for d in domains), 85)
         cockpit = domains[6]
         self.assertEqual(cockpit["name"], "SQuant & AI Cockpit")
         self.assertEqual(cockpit["id"], "SQuantAiCockpit")

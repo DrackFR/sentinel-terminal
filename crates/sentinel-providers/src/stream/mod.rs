@@ -314,7 +314,7 @@ mod tests {
             assert!(!m.byok_required && !m.pit_vintages);
         }
         assert_eq!(by("binance").protocols, [Protocol::Rest, Protocol::Ws]);
-        assert_eq!(by("hyperliquid").protocols, [Protocol::Ws]);
+        assert_eq!(by("hyperliquid").protocols, [Protocol::Rest, Protocol::Ws]);
         assert_eq!(by("binance").rate_limit.requests, 2400);
         assert_eq!(by("hyperliquid").rate_limit.requests, 1200);
 

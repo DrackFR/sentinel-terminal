@@ -1,6 +1,6 @@
 //! `#[sentinel_cmd(code = "...", domain = "...", status = "...")]` attribute macro.
 //!
-//! The macro validates, at compile time, that a registered command is one of the 83
+//! The macro validates, at compile time, that a registered command is one of the 85
 //! canonical Sentinel commands (`SPEC-0001` section 4.4), that its `domain` matches the
 //! canonical domain of that command and that `status` is one of the five lifecycle
 //! states. The annotated item is passed through unchanged; for non-generic `struct` /
@@ -71,7 +71,7 @@
 use proc_macro::{Group, Span, TokenStream, TokenTree};
 
 /// Canonical `(code, domain)` pairs; the order mirrors `SPEC-0001` section 4.4.
-const CANONICAL: [(&str, &str); 83] = [
+const CANONICAL: [(&str, &str); 85] = [
     ("CMD", "CoreNavigation"),
     ("WS", "CoreNavigation"),
     ("HELP", "CoreNavigation"),
@@ -125,6 +125,7 @@ const CANONICAL: [(&str, &str); 83] = [
     ("WIRP", "MarketSurveillanceMacro"),
     ("GTM", "MarketSurveillanceMacro"),
     ("MECO", "MarketSurveillanceMacro"),
+    ("CENB", "MarketSurveillanceMacro"),
     ("COT", "MarketSurveillanceMacro"),
     ("MAP", "MarketSurveillanceMacro"),
     ("OMON", "DerivativesFxCryptoPerps"),
@@ -136,6 +137,7 @@ const CANONICAL: [(&str, &str); 83] = [
     ("GLCO", "DerivativesFxCryptoPerps"),
     ("FG", "DerivativesFxCryptoPerps"),
     ("HYPE", "DerivativesFxCryptoPerps"),
+    ("CRYP", "DerivativesFxCryptoPerps"),
     ("ALLQ", "DerivativesFxCryptoPerps"),
     ("N", "NewsEventsPredictions"),
     ("TOP", "NewsEventsPredictions"),
@@ -249,7 +251,7 @@ fn validate(args: TokenStream) -> Result<Spec, String> {
 
     let Some((_, canonical_domain)) = CANONICAL.iter().find(|(c, _)| *c == code) else {
         return Err(format!(
-            "sentinel_cmd: unknown command code `{code}` (not one of the 83 canonical commands)"
+            "sentinel_cmd: unknown command code `{code}` (not one of the 85 canonical commands)"
         ));
     };
     if domain != *canonical_domain {

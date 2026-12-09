@@ -369,7 +369,7 @@ const suggestionKey = (s: Suggestion): string => (s.kind === "command" ? s.comma
 
 /**
  * Ranked suggestions for the current input. Hot path: runs on every keystroke
- * over 82 commands + 1,000 mock symbols (budget p95 < 8 ms).
+ * over 85 commands + 1,000 mock symbols (budget p95 < 8 ms).
  */
 export function suggest(input: string, limit = 12, opts: { recentLines?: readonly string[] } = {}): Suggestion[] {
   const ctx = analyzeInput(input);

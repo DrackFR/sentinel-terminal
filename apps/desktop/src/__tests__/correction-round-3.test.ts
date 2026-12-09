@@ -83,7 +83,7 @@ describe("item 1: completion segment follows the parser's command position (spec
   it("`BTC PERP ` (committed HYPE alias per the Tech Lead ruling) offers no suggestions", () => {
     expect(analyzeInput("BTC PERP ").segment).toBe("modifier");
     expect(suggest("BTC PERP ")).toEqual([]);
-    expect(suggest("BTC PERP ", 82)).toEqual([]);
+    expect(suggest("BTC PERP ", 85)).toEqual([]);
     h = makeShell();
     h.key({ key: "k", ctrlKey: true });
     h.shell.commandBar.setValue("BTC PERP ");
@@ -151,7 +151,7 @@ describe("item 1: completion segment follows the parser's command position (spec
     for (const text of committed) {
       const before = projection(text);
       // Programmatic accept of every offered suggestion (there must be none) ...
-      for (const s of suggest(text, 82)) {
+      for (const s of suggest(text, 85)) {
         expect(projection(h.shell.commandBar.completionFor(s)), `${text} accept ${JSON.stringify(s)}`).toEqual(before);
       }
       // ... and the keyboard paths.

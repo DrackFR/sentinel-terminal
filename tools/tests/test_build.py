@@ -54,9 +54,9 @@ V2_TOP_KEYS = {
 
 def ci_assertions(progress: dict, page: str) -> None:
     """The literal CATALOG_OK / HTML_SELF_CONTAINED_OK assertions from ci.yml."""
-    assert progress["summary"]["functions_total"] == 83
-    assert sum(x["total"] for x in progress["domains"]) == 83
-    assert [x["total"] for x in progress["domains"]] == [12, 18, 11, 14, 10, 10, 8]
+    assert progress["summary"]["functions_total"] == 85
+    assert sum(x["total"] for x in progress["domains"]) == 85
+    assert [x["total"] for x in progress["domains"]] == [12, 18, 11, 15, 11, 10, 8]
     low = page.lower()
     assert "cdn." not in low and "<script src=" not in low and '<link rel="stylesheet" href="http' not in low
     assert len(page.encode("utf-8")) < 250 * 1024
@@ -76,7 +76,7 @@ class EndToEndTest(unittest.TestCase):
     def test_exit_code_and_summary_line(self) -> None:
         self.assertEqual(self.code, 0)
         last = self.stdout.strip().splitlines()[-1]
-        self.assertTrue(last.startswith("PROGRESS_OK commands 0/83 implemented"), last)
+        self.assertTrue(last.startswith("PROGRESS_OK commands 0/85 implemented"), last)
         for field in ("| specs ", "| tests ", "| loc ", "| bench "):
             self.assertIn(field, last)
 
