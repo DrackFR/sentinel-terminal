@@ -15,7 +15,8 @@ pub mod state;
 use std::path::Path;
 
 use specta_typescript::Typescript;
-use tauri::{generate_handler, Manager, Runtime};
+use tauri::webview::{PageLoadEvent, PageLoadPayload};
+use tauri::{generate_handler, Manager, Runtime, Webview};
 use tauri_specta::collect_commands;
 
 pub use commands::health::{health_snapshot, BootHealth};
@@ -112,10 +113,23 @@ pub fn export_bindings(path: &Path) -> Result<(), specta_typescript::Error> {
 pub fn build_app<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
     builder
         .invoke_handler(registered_commands!(generate_handler))
+        .on_page_load(release_page_subscriptions)
         .setup(|app| {
             setup(app)?;
             Ok(())
         })
+}
+
+/// A page that starts loading (reload or navigation) orphans every DataHub subscription
+/// of its WebView: the old page's `Channel`s still accept sends, so the broker would never
+/// see a failure (SPEC-0006 §4.2.1 auto-unsubscribe).
+fn release_page_subscriptions<R: Runtime>(webview: &Webview<R>, payload: &PageLoadPayload<'_>) {
+    if payload.event() != PageLoadEvent::Started {
+        return;
+    }
+    if let Some(state) = webview.try_state::<AppState>() {
+        let _ = state.broker.unsubscribe_owner(webview.label());
+    }
 }
 
 fn setup<R: Runtime>(app: &mut tauri::App<R>) -> Result<(), Box<dyn std::error::Error>> {

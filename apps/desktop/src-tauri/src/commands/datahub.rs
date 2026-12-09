@@ -6,7 +6,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::ipc::{Channel, InvokeResponseBody};
-use tauri::State;
+use tauri::{Runtime, State, Webview};
 
 use crate::datahub::FrameSink;
 use crate::ipc_error::IpcError;
@@ -32,18 +32,26 @@ impl FrameSink for ChannelSink {
 /// Subscribes to a canonical DataHub topic; frames arrive on `on_frame` (binary command,
 /// hand-typed wrapper in `src/ipc/datahub_client.ts`).
 ///
+/// The subscription is owned by the calling WebView: a `Channel` send keeps succeeding
+/// after a reload, so the page-load hook in `build_app` releases the WebView's
+/// subscriptions through [`crate::datahub::DataHubBroker::unsubscribe_owner`]. The injected
+/// `webview` argument does not change the JS payload.
+///
 /// # Errors
 ///
 /// [`IpcError::InvalidTopic`] for a non-canonical or over-long topic.
 #[tauri::command]
-pub fn subscribe_topic(
+pub fn subscribe_topic<R: Runtime>(
+    webview: Webview<R>,
     state: State<'_, AppState>,
     topic: String,
     on_frame: Channel<InvokeResponseBody>,
 ) -> Result<SubscriptionHandleDto, IpcError> {
-    let handle_id = state
-        .broker
-        .subscribe_topic(&topic, Arc::new(ChannelSink(on_frame)))?;
+    let handle_id = state.broker.subscribe_topic_for(
+        webview.label(),
+        &topic,
+        Arc::new(ChannelSink(on_frame)),
+    )?;
     Ok(SubscriptionHandleDto { handle_id, topic })
 }
 

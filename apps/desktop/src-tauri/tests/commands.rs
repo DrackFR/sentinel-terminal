@@ -528,6 +528,31 @@ fn datahub_control_commands_are_typed() {
 }
 
 #[test]
+fn subscribe_topic_is_owned_by_the_calling_webview() {
+    let h = Harness::new(AppState::default());
+    let topic = "provider:health:loopback";
+    let parsed: sentinel_core::DataHubTopic = topic.parse().unwrap();
+    let dto = h
+        .invoke_json(
+            "subscribe_topic",
+            json!({ "topic": topic, "onFrame": "__CHANNEL__:7" }),
+        )
+        .unwrap();
+    assert_eq!(dto["topic"], topic);
+    let broker = &h.state().broker;
+    assert_eq!(broker.frame_subscriber_count(&parsed), 1);
+    assert_eq!(broker.unsubscribe_owner("other"), 0);
+    // What the page-load hook runs when the "main" WebView reloads.
+    assert_eq!(broker.unsubscribe_owner("main"), 1);
+    assert_eq!(broker.frame_subscriber_count(&parsed), 0);
+    let handle_id = dto["handleId"].as_u64().unwrap();
+    let err = h
+        .invoke_json("unsubscribe_topic", json!({ "handleId": handle_id }))
+        .unwrap_err();
+    assert_eq!(error_kind(&err), "unknown_subscription");
+}
+
+#[test]
 fn workspace_layouts_round_trip_per_profile() {
     let dir = tempfile::tempdir().unwrap();
     let h = Harness::new(state_with_storage(dir.path()));
