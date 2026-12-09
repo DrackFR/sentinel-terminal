@@ -27,14 +27,14 @@ use super::types::{
 use crate::error::ProviderError;
 use crate::global::time::{date_known_at_in_tz, sao_paulo_tz, wall_clock_in_tz};
 
-const IO_BUF_BYTES: usize = 64 * 1024;
+pub(super) const IO_BUF_BYTES: usize = 64 * 1024;
 const UTF8_BOM: &[u8] = b"\xEF\xBB\xBF";
 
 /// Cross-file filing receipt date lookup (`(cnpj_14, dt_refer, version) -> known_at`),
 /// populated from a ZIP's root metadata index CSV only when statement CSVs omit `DT_RECEB`.
 pub type MetaReceiptIndex = HashMap<(String, Date, u32), Timestamp>;
 
-fn parse_err(reason: impl Into<String>) -> ProviderError {
+pub(super) fn parse_err(reason: impl Into<String>) -> ProviderError {
     ProviderError::parse(PROVIDER, reason)
 }
 
@@ -98,7 +98,7 @@ const MAX_CSV_DECOMPRESSED_BYTES: u64 = 256 * 1024 * 1024;
 
 /// Zero-allocation streaming semicolon CSV reader with whole-line Windows-1252 decoding
 /// and full RFC-4180 quote handling.
-struct StreamingSemicolonReader<R: Read> {
+pub(super) struct StreamingSemicolonReader<R: Read> {
     reader: BufReader<R>,
     raw_line: Vec<u8>,
     utf8_line: String,
@@ -110,7 +110,7 @@ struct StreamingSemicolonReader<R: Read> {
 }
 
 impl<R: Read> StreamingSemicolonReader<R> {
-    fn new(reader: R, buf_capacity: usize) -> Self {
+    pub(super) fn new(reader: R, buf_capacity: usize) -> Self {
         Self {
             reader: BufReader::with_capacity(buf_capacity, reader),
             raw_line: Vec::with_capacity(512),
@@ -158,7 +158,7 @@ impl<R: Read> StreamingSemicolonReader<R> {
     }
 
     /// Reads the next non-empty logical CSV row. Returns `Ok(false)` at EOF.
-    fn next_row(&mut self) -> Result<bool, ProviderError> {
+    pub(super) fn next_row(&mut self) -> Result<bool, ProviderError> {
         loop {
             self.raw_line.clear();
             let n = self.read_bounded_line()?;
@@ -280,7 +280,7 @@ impl<R: Read> StreamingSemicolonReader<R> {
     }
 
     #[inline]
-    fn field(&self, idx: usize) -> &str {
+    pub(super) fn field(&self, idx: usize) -> &str {
         let Some(&(s, e)) = self.fields.get(idx) else {
             return "";
         };
@@ -297,7 +297,7 @@ impl<R: Read> StreamingSemicolonReader<R> {
         idx.map_or("", |i| self.field(i))
     }
 
-    fn header_names_upper(&self) -> Vec<String> {
+    pub(super) fn header_names_upper(&self) -> Vec<String> {
         (0..self.field_count())
             .map(|i| self.field(i).to_ascii_uppercase())
             .collect()
@@ -306,14 +306,14 @@ impl<R: Read> StreamingSemicolonReader<R> {
 
 /// Single-slot cache for validated canonical [`Cnpj`] (avoids repeated mod-11 checks across
 /// consecutive rows of the same issuer while strictly validating every distinct value).
-struct CnpjCache {
+pub(super) struct CnpjCache {
     raw: [u8; 20],
     len: usize,
     parsed: Option<Cnpj>,
 }
 
 impl CnpjCache {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             raw: [0u8; 20],
             len: 0,
@@ -322,7 +322,7 @@ impl CnpjCache {
     }
 
     #[inline]
-    fn parse_cached(&mut self, field: &str) -> Result<&Cnpj, ProviderError> {
+    pub(super) fn parse_cached(&mut self, field: &str) -> Result<&Cnpj, ProviderError> {
         let bytes = field.as_bytes();
         if bytes.is_empty() {
             return Err(parse_err("missing CNPJ_CIA"));
@@ -474,7 +474,7 @@ fn parse_digits_u16(b: &[u8]) -> Option<u16> {
 }
 
 #[inline]
-fn parse_u32_ascii(s: &str) -> Result<u32, ProviderError> {
+pub(super) fn parse_u32_ascii(s: &str) -> Result<u32, ProviderError> {
     let trimmed = s.trim().as_bytes();
     if trimmed.is_empty() {
         return Err(parse_err("empty integer field"));
@@ -634,12 +634,12 @@ fn parse_cvm_f64(s: &str) -> Result<f64, ProviderError> {
 }
 
 #[inline]
-fn is_zip_archive(bytes: &[u8]) -> bool {
+pub(super) fn is_zip_archive(bytes: &[u8]) -> bool {
     bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"PK\x05\x06")
 }
 
 #[inline]
-fn is_csv_entry_name(name: &str) -> bool {
+pub(super) fn is_csv_entry_name(name: &str) -> bool {
     !name.ends_with('/') && name.to_ascii_lowercase().ends_with(".csv")
 }
 

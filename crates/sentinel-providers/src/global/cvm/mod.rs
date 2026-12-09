@@ -28,9 +28,13 @@
 //! - **D4 / D5 (Streaming & Provenance):** ZIP archives are decompressed and decoded from
 //!   ISO-8859-1 / Windows-1252 via [`encoding_rs::WINDOWS_1252`] row-by-row with bounded memory
 //!   (`< 32 MB`), and every archive carries its exact SHA-256 digest (`snapshot_sha256`).
+//! - **FCA cadastral sections ([`fca`]):** streaming parsers for the `geral`, `endereco` and
+//!   `valor_mobiliario` CSVs of `fca_cia_aberta_YYYY.zip` and the pure B3 ticker → CNPJ link
+//!   [`link_ticker_to_issuer`] (vertical slice 2; layout verified against the real archives).
 //! - **S2 / S5 (Hygiene):** Zero `.unwrap()`, `.expect()`, `println!`, `dbg!`, or locks held
 //!   across `.await` in production code.
 
+pub mod fca;
 pub mod parser;
 pub mod types;
 
@@ -48,6 +52,10 @@ use sentinel_core::{
     MacroObservation, ProviderId, ProviderManifest, ProviderOutput, ProviderRequest, SeriesId,
 };
 
+pub use self::fca::{
+    link_ticker_to_issuer, parse_fca_zip, FcaAddress, FcaArchive, FcaFiling, FcaFilter, FcaGeneral,
+    FcaParseStats, FcaProfile, FcaSection, FcaSecurity, IssuerLink, LinkError,
+};
 pub use self::parser::{
     for_each_filing_meta_row_csv, for_each_filing_meta_row_zip, for_each_ipe_row_csv,
     for_each_ipe_row_zip, for_each_statement_row_csv, for_each_statement_row_zip, parse_cvm_date,
