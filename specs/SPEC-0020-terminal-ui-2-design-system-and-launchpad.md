@@ -63,6 +63,10 @@
 >   - *Fix.* Both packs now treat M2 as a hard prerequisite and have no pack-local engine (SPEC-0008 A3.2, SPEC-0021 A1.2). SPEC-0023 `IDEA` uses the same engine (SPEC-0023 A1.1).
 >   - *Body change.* §4.15 drops its "when this module exists" escape.
 >   - *Owner question.* Q8 stays open for the owner. These edits follow its recommendation.
+> - **A3.3 — SPEC-0011 A2 now exists (§3).**
+>   - *Where it lives.* The consolidated catalog amendment cited in §3, §4.14 and the §7 sanctioned deviations 10–11 is SPEC-0011 A2, unit A2-b (§4.8.6 there).
+>   - *Context members.* SPEC-0011 A2 freezes the optional `WidgetMountContext` members C3–C5 (unit A2-a) and names this Spec as the owner of their shell wiring. That wiring is a later SPEC-0020 follow-up amendment, not M1 or M2 (§3), and widgets feature-detect the members until then.
+>   - *C7.* C7 `paintSparkline` was delivered by M1.
 
 > **Amendment A4 — PROPOSED, NOT APPROVED (2026-12-09, Architect; needs owner and Tech Lead sign-off, and MUST NOT be implemented before both sign it off):** the production CSP that the M2 shared Perspective engine (§4.15) needs inside the Tauri window. It stays inside M2's closed boundary (`tauri.conf.json` is already an M2 path). Until sign-off the body does not change: §2, §4.2, §6 and §7 keep their current text, and this block holds the exact text to apply.
 > - **Why the current CSP blocks the engine.** The production `app.security.csp` on `main` @ `441e81f` is `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`. §4.2 adds only `font-src 'self'`. With the A3.1 design, three things fail:
@@ -198,6 +202,7 @@ The implementing agent is authorized to create or modify **ONLY** the paths belo
 - **Catalog and registry changes:**
   - new catalog commands or aliases (none are added here; the UI 2.0 codes arrive through the consolidated catalog amendment, SPEC-0011 A2, before Wave 4). Until then, New-tab suggestions and demo panels whose code is absent from the catalog follow the rules of §4.11 and §4.14;
   - any edit to `registry/contracts.ts` or `bootstrap.ts`;
+  - wiring the optional SPEC-0011 A2 context members C3–C5 (`openFunction`, `userState`, `resolveIdentity`, `openExternalUrl`, `requestMaximize`) into the `WidgetMountContext` the shell builds *(a later SPEC-0020 follow-up amendment, not M1 or M2; A3.3)*;
   - the `widgets/*/index.ts` pack glob *(SPEC-0011)*.
 - **Multi-window and native OS integration:**
   - native pop-out windows ("Detach" ships disabled, §4.6; Q4);

@@ -5,7 +5,7 @@
 - **Execution Wave:** `Wave 4 (Parallel — SPEC-0008 ∥ SPEC-0009 ∥ SPEC-0010 ∥ SPEC-0021, disjoint paths)`
 - **Model Routing (Implementer):** `Claude Opus 5.5 (high) or Gemini 4 Neon`
 - **Model Routing (Reviewer):** `Claude Opus 5.5 (high), independent clean context` *(never the implementing session)*
-- **Depends On:** `SPEC-0005` *(A2 frozen contracts)*, `SPEC-0006` *(DataHub client, binary endpoints)*, `SPEC-0011` *(A1: pack discovery glob `../widgets/*/index.ts`; **A2 (Wave 4 pre-flight, Architect-routed)**: contract items C1–C6, the dataset-id registry and the consolidated catalog expansion of §4.0.3)*, `SPEC-0020` *(M1: C7 `paintSparkline`, UI 2.0 tokens, fonts, ui kit `apps/desktop/src/ui/**` incl. `Radio`, `Slider`, `TreeNav`, Panel Host API, keyboard routing §4.8, demo workspace and Playwright; **M2 (hard: merged before this branch is cut, A1.2)**: shared Perspective engine)*; npm dependencies via the pre-Wave-4 chore (Q8); **Architect precondition P2** *(prototypes `06-monitors-grid.html`, `07-heatmap.html`, `08-central-bank.html` and their PNGs committed on `main` before the branch is cut; none exists at critic time)*
+- **Depends On:** `SPEC-0005` *(A2 frozen contracts)*, `SPEC-0006` *(DataHub client, binary endpoints)*, `SPEC-0011` *(A1: pack discovery glob `../widgets/*/index.ts`; **A2 (Wave 4 pre-flight, Architect-routed; SPEC-0011 §4.8)**: contract items C1–C5 (unit A2-a, hard: merged before this branch is cut), the dataset-id registry and the consolidated catalog expansion of §4.0.3 (unit A2-b); C6 is owned by SPEC-0032, A1.3)*, `SPEC-0020` *(M1: C7 `paintSparkline`, UI 2.0 tokens, fonts, ui kit `apps/desktop/src/ui/**` incl. `Radio`, `Slider`, `TreeNav`, Panel Host API, keyboard routing §4.8, demo workspace and Playwright; **M2 (hard: merged before this branch is cut, A1.2)**: shared Perspective engine)*; npm dependencies via the pre-Wave-4 chore (Q8); **Architect precondition P2** *(prototypes `06-monitors-grid.html`, `07-heatmap.html`, `08-central-bank.html` and their PNGs committed on `main` before the branch is cut; none exists at critic time)*
 - **Soft data dependencies (served by the DEMO adapter until they land):** `SPEC-0004` (BCB SGS/Focus, FRED/ALFRED, B3 COTAHIST, Brapi), `SPEC-0007` (Binance/Hyperliquid perps, Kalshi, Finnhub WS), `SPEC-0010` (EODHD, SEC EDGAR, CVM), the reference-dataset endpoint `fetch_dataset_arrow` (SPEC-0006 follow-up), gap G1 (out-of-process provider host), and the unspecced providers named in §4.2
 - **Target Subsystem(s):** `apps/desktop/src/widgets/monitors`
 - **Branch / Worktree Convention:** `feat/spec-0021-market-monitors-pack`, worktree `../sentinel-spec-0021`
@@ -24,6 +24,10 @@
 >   - *Boundary.* The `engines/**` path is removed from §2, and a pack-local engine or worker is out of scope (§3).
 >   - *Data path.* Grids receive Arrow buffers through `table.update` on the leased client, so they are no longer "transferable" buffers posted by the pack.
 >   - *Owner question.* This follows the recommendation of SPEC-0020 Q8, which stays open for the owner.
+> - **A1.3 — SPEC-0011 A2 now exists (header, §2, §4.0.2, §4.2).**
+>   - *SPEC-0011 A2.* SPEC-0011 A2 (§4.8 there) freezes C1–C5 in unit **A2-a**, which must be on `main` before this branch is cut. Its dataset-id registry (§4.8.4 there) freezes the §4.2 schemas by reference and appends the nullable `close_5d` and `close_1m` to `mkt.session_ref` for SPEC-0008; this pack may ignore them.
+>   - *Catalog.* The four new codes arrive with the catalog unit A2-b. Until then the harness rule of §4.0.3 applies.
+>   - *C6 owner.* C6 moves from "SPEC-0011 A2" to SPEC-0032 §4.3. That schema equals this Spec's §4.8 C6 column for column in its first 15 columns and appends five columns this pack may ignore (SPEC-0032 PF-1/X-21, resolved in SPEC-0011 §4.8.8). The other X-21 requests (text-only rendering, attribution, export exclusions) need a separate SPEC-0021 amendment and are not made here.
 
 ---
 
@@ -72,7 +76,7 @@ The implementing agent may create or modify **ONLY** the paths below, inside an 
 - `specs/**`, `.sentinel/**` *(except the gitignored `.sentinel/handoff.json`)*
 
 > **Worktree, Branch & PR Hygiene (human owner, 2026-12-07):**
-> - Create worktree `../sentinel-spec-0021` on `feat/spec-0021-market-monitors-pack` from an up-to-date `main` that already contains SPEC-0006, SPEC-0011 and SPEC-0020 M1 **and M2** (A1.2).
+> - Create worktree `../sentinel-spec-0021` on `feat/spec-0021-market-monitors-pack` from an up-to-date `main` that already contains SPEC-0006, SPEC-0011 with its A2-a unit (A1.3), and SPEC-0020 M1 **and M2** (A1.2).
 > - Push the branch and open a **draft PR** before the first substantive commit.
 > - Commit **and push** after every coherent increment (suggested order: pack skeleton + DEMO adapter → shared grid/sparkline → WEI → GLCO → CRYP → MOST → GRID → TOP/N → HMAP → CENB → BAS → perf → screenshots). CI runs on the PR.
 > - Reviews happen on the PR diff; the merge goes through the PR after the human stage-gate.
@@ -124,7 +128,7 @@ This pack adds:
 
 | Id | Item | Owner | Behavior while absent |
 |---|---|---|---|
-| C6 | Canonical **news item** Arrow schema for `news:stream:<CHANNEL>` frames (§4.8) and the `news.backlog` dataset | SPEC-0011 A2 (core schema) | DEMO adapter serves both |
+| C6 | Canonical **news item** Arrow schema for `news:stream:<CHANNEL>` frames (§4.8) and the `news.backlog` dataset | SPEC-0032 §4.3 (core schema; moved from SPEC-0011 A2 by SPEC-0011 §4.8.2, A1.3) | DEMO adapter serves both |
 | C7 | ui kit pure painter `paintSparkline(ctx, values, opts)` exported next to the `Sparkline` component | SPEC-0020 M1 §4.12 (specified there) | not applicable: it ships with the kit the pack depends on |
 
 Keyboard routing follows SPEC-0020 §4.8 (restated in SPEC-0008 §4.1): widgets consume only the keys listed per widget, `stopPropagation()` only for those, and never consume `Ctrl+K`, `` ` ``, `§`, `F1`, `Tab`, `Shift/Alt+Arrows`, `Ctrl+Alt+Arrows` or `Ctrl+Z`.
@@ -175,7 +179,7 @@ Lifecycle is SPEC-0008 §4.2: `setVisible(false)` stops rAF loops, polls, DEMO t
 
 **Topics used (all already canonical or added by SPEC-0011/0007):** `market:quote:<FIGI>`, `perp:stats:<venue>:<symbol>`, `perp:book:<venue>:<symbol>`, `prediction:book:kalshi:<ticker>`, `macro:pit:<SERIES>` (series ids `bcb.sgs.<code>`, `bcb.focus.<IND>`, `fred.<SERIES>`, proposed `ecb.<FLOW>.<KEY>` and `eurostat.<DATASET>.<KEY>`), `news:stream:<CHANNEL>`.
 
-**Datasets (C1 ids; the authoritative registry and Arrow schemas are frozen by SPEC-0011 A2). "SPEC-0006 follow-up (derived)" means the proposed reference & derived datasets serving Spec (`fetch_dataset_arrow` + derived `mkt.*`), which the Architect must commission; until it exists these datasets are DEMO-only:**
+**Datasets (C1 ids; the authoritative registry and Arrow schemas are frozen by SPEC-0011 A2, §4.8.4 there). "SPEC-0006 follow-up (derived)" means the proposed reference & derived datasets serving Spec (`fetch_dataset_arrow` + derived `mkt.*`), which the Architect must commission; until it exists these datasets are DEMO-only:**
 
 | Dataset | Key / params | Arrow columns (all non-null unless `?`) | Real source and v1 status | Feeding Spec |
 |---|---|---|---|---|
