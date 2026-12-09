@@ -3,10 +3,44 @@
 // copy, so callers can transfer it (`postMessage(buf, [buf])`, SPEC-0008).
 import { invoke } from "@tauri-apps/api/core";
 import type { ArrowQueryRequest } from "../registry/contracts";
-import type { DatasetArrowArgs, IpcError, MacroPitArrowArgs, OhlcvArrowArgs } from "./bindings";
+import type {
+  DatasetArrowArgs,
+  EconCalendarArrowArgs,
+  IpcError,
+  MacroMonitorArrowArgs,
+  MacroPitArrowArgs,
+  MacroVintagesArrowArgs,
+  OhlcvArrowArgs,
+} from "./bindings";
 
 /** Binary commands: hand-typed here, never in `bindings.ts` and never control commands. */
-export const BINARY_COMMANDS = ["subscribe_topic", "fetch_ohlcv_arrow", "fetch_macro_pit_arrow", "fetch_dataset_arrow"] as const;
+export const BINARY_COMMANDS = [
+  "subscribe_topic",
+  "fetch_ohlcv_arrow",
+  "fetch_macro_pit_arrow",
+  "fetch_dataset_arrow",
+  "fetch_macro_vintages_arrow",
+  "fetch_macro_monitor_arrow",
+  "fetch_econ_calendar_arrow",
+] as const;
+
+// Vertical slice 3 (macro): every read takes a mandatory `asOfUtc` (Rule D3; the host-side
+// command refuses a missing one). The buffers are returned exactly as received.
+
+/** Every stored vintage of one macro series knowable at `asOfUtc` (the revisions table). */
+export function fetchMacroVintagesArrow(args: MacroVintagesArrowArgs & { readonly asOfUtc: string }): Promise<ArrayBuffer> {
+  return invoke<ArrayBuffer>("fetch_macro_vintages_arrow", { args });
+}
+
+/** The `ECO` monitor (two latest observation dates per catalog series) at `asOfUtc`. */
+export function fetchMacroMonitorArrow(args: MacroMonitorArrowArgs & { readonly asOfUtc: string }): Promise<ArrayBuffer> {
+  return invoke<ArrayBuffer>("fetch_macro_monitor_arrow", { args });
+}
+
+/** The `ECAL` calendar at `asOfUtc`, with `display_state`, `actual` and `actual_known_at`. */
+export function fetchEconCalendarArrow(args: EconCalendarArrowArgs & { readonly asOfUtc: string }): Promise<ArrayBuffer> {
+  return invoke<ArrayBuffer>("fetch_econ_calendar_arrow", { args });
+}
 
 /**
  * C1 datasets `fetch_dataset_arrow` serves live (vertical slice 2). Every other dataset id is

@@ -5,7 +5,7 @@
 //! piece of shared state: the supervisor's view of the host (state, vault flag, provider
 //! health from `Heartbeat` and `ProviderHealthChanged`), the live connection, and the
 //! single-flight table of `request_ohlcv_sync` and `request_fundamentals_sync` (one entry
-//! per dataset and FIGI).
+//! per dataset and FIGI) and of `request_macro_sync` (one entry per dataset and region).
 //!
 //! Rule S5: passphrases and API keys cross only as binary-secret frames built in a
 //! zeroizing buffer; nothing here logs, formats or stores them.
@@ -23,8 +23,8 @@ use std::time::Duration;
 
 use sentinel_core::shp1::{
     self, encode_binary_secret_frame, BinarySecretReq, ControlOp, EmptyDto, HeartbeatPayload,
-    HostEvent, ProviderHealthState, ProviderSetEnabledReq, QuotaResetProviderReq, ReadyMsg,
-    SyncState, TriggerSyncReq, TriggerSyncResp, VaultDeleteSecretReq, VaultMetadataDto,
+    HostEvent, MacroSyncReq, ProviderHealthState, ProviderSetEnabledReq, QuotaResetProviderReq,
+    ReadyMsg, SyncState, TriggerSyncReq, TriggerSyncResp, VaultDeleteSecretReq, VaultMetadataDto,
 };
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -146,6 +146,36 @@ pub struct FundamentalsSyncArgs {
     /// The exchange token the user typed; `None` is refused before any host call.
     pub exchange: Option<String>,
     pub force: bool,
+}
+
+/// `request_macro_sync` arguments (vertical slice 3): a closed dataset
+/// (`macro_series` | `econ_calendar`) and region (`BR` | `US`). The UI never sends series
+/// ids: the host syncs the region's whole closed catalog. The answer is an
+/// [`OhlcvSyncDto`], the job outcome shape shared by every dataset.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MacroSyncArgs {
+    pub dataset: String,
+    pub region: String,
+    pub force: bool,
+}
+
+/// One sync request on the wire: `provider.trigger_sync` or
+/// `provider.trigger_macro_sync`.
+#[derive(Debug, Clone)]
+enum SyncRequest {
+    Listing(TriggerSyncReq),
+    Macro(MacroSyncReq),
+}
+
+impl SyncRequest {
+    /// The single-flight key: `<dataset>:<figi>` or `<dataset>:<region>`.
+    fn key(&self) -> String {
+        match self {
+            Self::Listing(req) => format!("{}:{}", req.dataset, req.figi),
+            Self::Macro(req) => format!("{}:{}", req.dataset, req.region),
+        }
+    }
 }
 
 /// Commands from the handle to the supervisor task.
@@ -600,7 +630,7 @@ impl HostHandle {
                 "figi, ticker, exchange or dates malformed",
             ));
         }
-        self.single_flight(req).await
+        self.single_flight(SyncRequest::Listing(req)).await
     }
 
     /// `request_fundamentals_sync` (vertical slice 2): the `fundamentals` dataset of
@@ -634,12 +664,37 @@ impl HostHandle {
                 "figi, ticker or exchange malformed",
             ));
         }
-        self.single_flight(req).await
+        self.single_flight(SyncRequest::Listing(req)).await
     }
 
-    /// Shares one `provider.trigger_sync` per (dataset, FIGI) among concurrent callers.
-    async fn single_flight(&self, req: TriggerSyncReq) -> SyncResult {
-        let key = format!("{}:{}", req.dataset, req.figi);
+    /// `request_macro_sync` (vertical slice 3): `provider.trigger_macro_sync` for one
+    /// closed dataset and region, then a wait for the job, as [`Self::request_ohlcv_sync`].
+    /// The rows are read afterwards through the `fetch_macro_*` / `fetch_econ_calendar`
+    /// Arrow commands; they never cross this call.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidArgument` (before any host call) for a dataset or region outside the
+    /// closed sets; `IpcError::Host` codes (`NO_ROUTE` for `US` until the FRED branch).
+    pub async fn request_macro_sync(&self, args: MacroSyncArgs) -> SyncResult {
+        let req = MacroSyncReq {
+            dataset: args.dataset,
+            region: args.region,
+            force: args.force,
+        };
+        if req.validate().is_err() {
+            return Err(IpcError::invalid_argument(
+                "args",
+                "dataset must be macro_series or econ_calendar, region BR or US",
+            ));
+        }
+        self.single_flight(SyncRequest::Macro(req)).await
+    }
+
+    /// Shares one sync request per single-flight key (dataset and FIGI, or dataset and
+    /// region) among concurrent callers.
+    async fn single_flight(&self, req: SyncRequest) -> SyncResult {
+        let key = req.key();
         let (leader, mut rx) = {
             let mut inflight = lock(&self.inner.inflight);
             if let Some(rx) = inflight.get(&key) {
@@ -667,14 +722,21 @@ impl HostHandle {
         joined
     }
 
-    async fn run_sync(&self, req: TriggerSyncReq) -> SyncResult {
+    async fn run_sync(&self, req: SyncRequest) -> SyncResult {
         let conn = self.conn()?;
         // Subscribe to the epoch before the request so a loss is never missed.
         let mut epoch = self.inner.epoch.subscribe();
-        let resp: TriggerSyncResp = conn
-            .call(ControlOp::ProviderTriggerSync, &req, CONTROL_TIMEOUT)
-            .await
-            .map_err(map_call_error)?;
+        let resp: TriggerSyncResp = match &req {
+            SyncRequest::Listing(req) => {
+                conn.call(ControlOp::ProviderTriggerSync, req, CONTROL_TIMEOUT)
+                    .await
+            }
+            SyncRequest::Macro(req) => {
+                conn.call(ControlOp::ProviderTriggerMacroSync, req, CONTROL_TIMEOUT)
+                    .await
+            }
+        }
+        .map_err(map_call_error)?;
         if resp.validate().is_err() {
             return Err(IpcError::host("HOST_PROTOCOL"));
         }

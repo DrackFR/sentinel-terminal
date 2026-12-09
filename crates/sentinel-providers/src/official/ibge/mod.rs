@@ -1,7 +1,8 @@
 //! IBGE SIDRA / Agregados v3 connector (`servicodados.ibge.gov.br`).
 //!
 //! Canonical series id: `ibge.sidra.<agregado>.<variavel>` (IPCA monthly variation is
-//! `ibge.sidra.7060.63`; quarterly GDP is `ibge.sidra.5932.6564`).
+//! `ibge.sidra.7060.63` since 2020 or `ibge.sidra.1737.63` since 1979; quarterly GDP is
+//! `ibge.sidra.5932.6564`, requested with its [`DEFAULT_CLASSIFICATIONS`] row).
 //!
 //! * `AAAAMM` period codes become `jiff::civil::Date` (first day of the month);
 //!   quarterly tables use `AAAATT` (`TT` = 01..04) mapped to the first month of the
@@ -47,8 +48,8 @@ use crate::official::common::{provider_id, timestamp_date};
 pub mod calendar;
 
 pub use calendar::{
-    parse_calendar_page, parse_divulgacao, release_known_at, IbgeRelease, CALENDAR_MAX_PAGES,
-    CALENDAR_PAGE_SIZE, CALENDAR_URL, IBGE_RELEASE_PRODUCTS,
+    parse_calendar_page, parse_divulgacao, parse_divulgacao_full, release_known_at, Divulgacao,
+    IbgeRelease, CALENDAR_MAX_PAGES, CALENDAR_PAGE_SIZE, CALENDAR_URL, IBGE_RELEASE_PRODUCTS,
 };
 
 const PROVIDER: &str = "ibge";
@@ -129,6 +130,19 @@ struct Resultado {
 #[derive(Deserialize)]
 struct Serie {
     serie: BTreeMap<String, String>,
+}
+
+/// `(agregado, variavel, classificacao)`: the SIDRA classification a catalog series must
+/// request. Without it, 5932 / 6564 answers only the `..` marker for every quarter (the
+/// default category of classification 11255 "Setores e subsetores" is empty); 90707 is
+/// "PIB a preços de mercado" (verified against the live API, 2026-12-09).
+pub const DEFAULT_CLASSIFICATIONS: &[(u32, u32, &str)] = &[(5932, 6564, "11255[90707]")];
+
+fn classification_of(agregado: u32, variavel: u32) -> Option<&'static str> {
+    DEFAULT_CLASSIFICATIONS
+        .iter()
+        .find(|(a, v, _)| *a == agregado && *v == variavel)
+        .map(|(_, _, c)| *c)
 }
 
 /// Quarterly SIDRA tables we know of; everything else is monthly.
@@ -393,7 +407,11 @@ impl DataProvider for Ibge {
                 "{}/{}/periodos/{first}-{last}/variaveis/{}",
                 self.base_url, query.agregado, query.variavel
             );
-            let request = GatewayRequest::new(PROVIDER, &url)?.with_query("localidades", "N1[all]");
+            let mut request =
+                GatewayRequest::new(PROVIDER, &url)?.with_query("localidades", "N1[all]");
+            if let Some(classification) = classification_of(query.agregado, query.variavel) {
+                request = request.with_query("classificacao", classification);
+            }
             bodies.push(self.gateway.get(&request).await?.body);
         }
         Ok(IbgePayload {

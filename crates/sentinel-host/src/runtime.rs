@@ -239,6 +239,21 @@ impl HostRuntimeBuilder {
         };
         #[cfg(not(sentinel_has_global))]
         let cvm = None;
+        // The keyless BR macro gateways (BCB, IBGE): the raw transport (no quota) under
+        // each provider's registry limiter, breaker and fetch gate.
+        let macro_br = {
+            let gateway = |id: &str| -> Result<Arc<sentinel_providers::HttpGateway>, HostError> {
+                let id = ProviderId::new(id).map_err(|_| HostError::Internal("provider id"))?;
+                registry
+                    .gateway(&id, Arc::clone(&transport))
+                    .map(Arc::new)
+                    .map_err(|_| HostError::Internal("macro gateway"))
+            };
+            Some(crate::ingest::macro_sync::BrGateways {
+                bcb: gateway("bcb")?,
+                ibge: gateway("ibge")?,
+            })
+        };
         let vault = Arc::new(VaultHost::new(state.clone()));
         // Identity: the test seam, else SPEC-0025 Rosetta when compiled in (M1-R), else
         // the fail-closed passthrough.
@@ -286,6 +301,7 @@ impl HostRuntimeBuilder {
             shutdown: shutdown_rx,
             edgar,
             cvm,
+            macro_br,
         }));
         let inner = Arc::new(HostInner {
             config: self.config,

@@ -47,7 +47,9 @@ macro_rules! control_commands {
             commands::host::reset_quota_ledger,
             commands::host::set_provider_opt_in,
             commands::host::request_ohlcv_sync,
-            commands::host::request_fundamentals_sync
+            commands::host::request_fundamentals_sync,
+            commands::host::request_macro_sync,
+            commands::storage::macro_catalog
             $(, $($extra)+)?
         ]
     };
@@ -61,7 +63,10 @@ macro_rules! registered_commands {
             commands::datahub::subscribe_topic,
             commands::storage::fetch_ohlcv_arrow,
             commands::storage::fetch_macro_pit_arrow,
-            commands::storage::fetch_dataset_arrow
+            commands::storage::fetch_dataset_arrow,
+            commands::storage::fetch_macro_vintages_arrow,
+            commands::storage::fetch_macro_monitor_arrow,
+            commands::storage::fetch_econ_calendar_arrow
         )
     };
 }
@@ -104,6 +109,9 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         .typ::<commands::storage::OhlcvArrowArgs>()
         .typ::<commands::storage::MacroPitArrowArgs>()
         .typ::<commands::storage::DatasetArrowArgs>()
+        .typ::<commands::storage::MacroVintagesArrowArgs>()
+        .typ::<commands::storage::MacroMonitorArrowArgs>()
+        .typ::<commands::storage::EconCalendarArrowArgs>()
         .typ::<datahub::FrameHeaderDto>()
         .typ::<IpcError>()
 }
@@ -284,7 +292,7 @@ mod tests {
             registered_command_names().len(),
             control.len() + binary.len()
         );
-        assert_eq!(control.len(), 19);
+        assert_eq!(control.len(), 21);
     }
 
     #[test]

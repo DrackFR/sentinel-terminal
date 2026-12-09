@@ -244,8 +244,16 @@ impl FocusEntity {
 pub struct FocusSeries {
     /// Entity.
     pub entity: FocusEntity,
-    /// `Indicador` (always `Selic` for the Selic entity).
+    /// Olinda `Indicador` as sent in the filter (always `Selic` for the Selic entity;
+    /// `PIB Total` for the id token `PIB_Total`, see [`focus_indicator_name`]).
     pub indicator: String,
+    /// The `[A-Za-z0-9_]` token of the series id (equal to `indicator` except for the
+    /// aliased annual indicators). Used in `vintage_id`s.
+    pub token: String,
+    /// Reference-pinned annual ids (`anuais.<IND>.<YYYY>`): the `DataReferencia` year.
+    /// The observation date of such a series is the **survey date** (`Data`), so each
+    /// weekly median is its own observation (Rule D3, brief §3 problem 1).
+    pub reference_year: Option<i16>,
     /// `baseCalculo`: 0 = answers of the last 30 days, 1 = of the last 5 business days.
     pub base_calculo: u8,
 }
@@ -254,11 +262,61 @@ fn valid_indicator(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
+/// The Olinda `Indicador` of an annual-expectations id token (`PIB_Total` →
+/// `PIB Total`, `Cambio` → `Câmbio`, `IGP_M` → `IGP-M`; `IPCA` and `Selic` map to
+/// themselves). The map is core's closed [`FOCUS_ANNUAL_INDICATORS`]: a token outside it
+/// is `None` and never guessed.
+///
+/// [`FOCUS_ANNUAL_INDICATORS`]: sentinel_core::macro_catalog::FOCUS_ANNUAL_INDICATORS
+#[must_use]
+pub fn focus_indicator_name(token: &str) -> Option<&'static str> {
+    sentinel_core::macro_catalog::FOCUS_ANNUAL_INDICATORS
+        .iter()
+        .find(|i| i.token == token)
+        .map(|i| i.olinda_name)
+}
+
+/// The inverse of [`focus_indicator_name`]: the id token of an Olinda `Indicador`.
+#[must_use]
+pub fn focus_indicator_token(olinda_name: &str) -> Option<&'static str> {
+    sentinel_core::macro_catalog::FOCUS_ANNUAL_INDICATORS
+        .iter()
+        .find(|i| i.olinda_name == olinda_name)
+        .map(|i| i.token)
+}
+
+/// Percent-encodes an OData query value: every byte outside `[A-Za-z0-9-._~',:$]` as
+/// `%XX` (so a space is `%20`, never `+`: Olinda answers HTTP 400 to a `+`).
+fn odata_encode(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() * 3);
+    for b in value.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~',:$".contains(&b) {
+            out.push(char::from(b));
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// `url?k1=v1&k2=v2…` with [`odata_encode`]d values (Olinda rejects the `+` that a
+/// form-encoded query uses for a space).
+#[must_use]
+pub fn odata_url(url: &str, params: &[(&str, &str)]) -> String {
+    let query: Vec<String> = params
+        .iter()
+        .map(|(k, v)| format!("{k}={}", odata_encode(v)))
+        .collect();
+    format!("{url}?{}", query.join("&"))
+}
+
 impl FocusSeries {
     /// Parses the part of a series id after `bcb.focus.`:
     ///
     /// - `<IND>` → monthly entity (the pre-existing ids keep their meaning);
     /// - `anuais.<IND>` → annual entity;
+    /// - `anuais.<TOKEN>.<YYYY>` → annual entity pinned to reference year `YYYY`, where
+    ///   `TOKEN` must be in the closed alias map ([`focus_indicator_name`]);
     /// - `selic.<YYYY>r<N>` → Selic entity, meeting `R<N>/<YYYY>`;
     ///
     /// each optionally suffixed `:b1` to select `baseCalculo eq 1`.
@@ -268,6 +326,27 @@ impl FocusSeries {
             Some(b) => (b, 1),
             None => (rest, 0),
         };
+        if let Some((token, year)) = body
+            .strip_prefix("anuais.")
+            .and_then(|pinned| pinned.split_once('.'))
+        {
+            let year: i16 = year
+                .parse()
+                .ok()
+                .filter(|y| (1900..=9999).contains(y) && year.len() == 4)
+                .ok_or_else(bad)?;
+            if !valid_indicator(token) {
+                return Err(bad());
+            }
+            let name = focus_indicator_name(token).ok_or_else(bad)?;
+            return Ok(Self {
+                entity: FocusEntity::Annual,
+                indicator: name.to_owned(),
+                token: token.to_owned(),
+                reference_year: Some(year),
+                base_calculo,
+            });
+        }
         let (entity, indicator) = if let Some(ind) = body.strip_prefix("anuais.") {
             (FocusEntity::Annual, ind.to_owned())
         } else if let Some(m) = body.strip_prefix("selic.") {
@@ -291,7 +370,9 @@ impl FocusSeries {
         }
         Ok(Self {
             entity,
+            token: indicator.clone(),
             indicator,
+            reference_year: None,
             base_calculo,
         })
     }
@@ -305,6 +386,9 @@ impl FocusSeries {
         );
         if let FocusEntity::Selic { meeting } = &self.entity {
             f.push_str(&format!(" and Reuniao eq '{meeting}'"));
+        }
+        if let Some(year) = self.reference_year {
+            f.push_str(&format!(" and DataReferencia eq '{year}'"));
         }
         f.push_str(&format!(" and Data ge '{start}' and Data le '{end}'"));
         f
@@ -326,6 +410,37 @@ impl FocusSeries {
             "{olinda_base}/Expectativas/versao/v1/odata/{}",
             self.entity.entity_set()
         )
+    }
+
+    /// The full request URL of a survey-date window on `entity_url` (`$filter`,
+    /// `$format`, `$select`; values `%20`-encoded, see [`odata_url`]).
+    #[must_use]
+    pub fn request_url(&self, entity_url: &str, start: Date, end: Date) -> String {
+        odata_url(
+            entity_url,
+            &[
+                ("$filter", &self.filter(start, end)),
+                ("$format", "json"),
+                ("$select", self.select()),
+            ],
+        )
+    }
+
+    /// The vintage tag of this series (`IPCA`, `anuais-IPCA`, `anuais-PIB_Total-2027`,
+    /// `selic-R1-2027`, each with `-b1` for `baseCalculo` 1).
+    #[must_use]
+    pub fn vintage_tag(&self) -> String {
+        let tag = match (&self.entity, self.reference_year) {
+            (FocusEntity::Monthly, _) => self.token.clone(),
+            (FocusEntity::Annual, None) => format!("anuais-{}", self.token),
+            (FocusEntity::Annual, Some(year)) => format!("anuais-{}-{year}", self.token),
+            (FocusEntity::Selic { meeting }, _) => format!("selic-{}", meeting.replace('/', "-")),
+        };
+        if self.base_calculo == 1 {
+            format!("{tag}-b1")
+        } else {
+            tag
+        }
     }
 }
 

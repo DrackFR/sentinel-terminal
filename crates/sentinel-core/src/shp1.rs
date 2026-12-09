@@ -1178,6 +1178,8 @@ pub enum ControlOp {
     ProviderListStatus,
     /// `provider.set_enabled` (M1)
     ProviderSetEnabled,
+    /// `provider.trigger_macro_sync` (vertical slice 3; Desktop only)
+    ProviderTriggerMacroSync,
     /// `identity.resolve`
     IdentityResolve,
     /// `vault.unlock` (binary-secret only)
@@ -1210,7 +1212,7 @@ pub enum ControlOp {
 
 impl ControlOp {
     /// Every op, in §4.3.4 table order with the M1 ops after their family.
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 22] = [
         Self::HealthPing,
         Self::DataHubSubscribe,
         Self::DataHubUnsubscribe,
@@ -1218,6 +1220,7 @@ impl ControlOp {
         Self::ProviderTriggerSync,
         Self::ProviderListStatus,
         Self::ProviderSetEnabled,
+        Self::ProviderTriggerMacroSync,
         Self::IdentityResolve,
         Self::VaultUnlock,
         Self::VaultLock,
@@ -1245,6 +1248,7 @@ impl ControlOp {
             Self::ProviderTriggerSync => OP_PROVIDER_TRIGGER_SYNC,
             Self::ProviderListStatus => OP_PROVIDER_LIST_STATUS,
             Self::ProviderSetEnabled => OP_PROVIDER_SET_ENABLED,
+            Self::ProviderTriggerMacroSync => OP_PROVIDER_TRIGGER_MACRO_SYNC,
             Self::IdentityResolve => OP_IDENTITY_RESOLVE,
             Self::VaultUnlock => OP_VAULT_UNLOCK,
             Self::VaultLock => OP_VAULT_LOCK,
@@ -1274,7 +1278,8 @@ impl ControlOp {
     ///
     /// `Squant` may call `health.ping` and the five `llm.*` ops other than
     /// `llm.update_config`; everything else is `Desktop` and `Admin`, except
-    /// `provider.set_enabled` and `quota.reset_provider`, which are `Desktop` only.
+    /// `provider.set_enabled`, `provider.trigger_macro_sync` and `quota.reset_provider`,
+    /// which are `Desktop` only.
     #[must_use]
     pub const fn allows(self, role: ClientRole) -> bool {
         match self {
@@ -1284,7 +1289,9 @@ impl ControlOp {
             | Self::LlmStream
             | Self::LlmCompleteStructured
             | Self::LlmCancel => true,
-            Self::ProviderSetEnabled | Self::QuotaResetProvider => {
+            Self::ProviderSetEnabled
+            | Self::ProviderTriggerMacroSync
+            | Self::QuotaResetProvider => {
                 matches!(role, ClientRole::Desktop)
             }
             Self::DataHubSubscribe
@@ -2035,9 +2042,9 @@ pub enum SyncState {
 /// macro dataset for one region. Desktop role only. The request is [`MacroSyncReq`], the
 /// response reuses [`TriggerSyncResp`], and `DataReady`/`JobFailed` carry the dataset.
 ///
-/// Only the op string and its role check ([`authorize_trigger_macro_sync`]) land with the
-/// core contract; the [`ControlOp`] variant arrives with the host dispatch arm, since the
-/// host matches `ControlOp` exhaustively and advertises `ControlOp::ALL`.
+/// The op is [`ControlOp::ProviderTriggerMacroSync`] (added with the host dispatch arm in
+/// PR2; the frozen codec's frames, header and flags are unchanged), and its role check
+/// [`authorize_trigger_macro_sync`] agrees with [`authorize_op`].
 pub const OP_PROVIDER_TRIGGER_MACRO_SYNC: &str = "provider.trigger_macro_sync";
 /// The macro observation dataset (`macro_pit_vintages`) of `provider.trigger_macro_sync`.
 pub const DATASET_MACRO_SERIES: &str = "macro_series";
@@ -4882,7 +4889,7 @@ mod m1_tests {
             assert_eq!(ControlOp::from_op(op.as_str()), Some(op));
             assert_eq!(op.to_string(), op.as_str());
         }
-        assert_eq!(seen.len(), 21);
+        assert_eq!(seen.len(), 22);
         assert_eq!(
             ControlOp::DataHubRequestSnapshot.as_str(),
             OP_DATAHUB_REQUEST_SNAPSHOT
@@ -4930,7 +4937,11 @@ mod m1_tests {
             .collect();
         assert_eq!(
             admin_denied,
-            [ControlOp::ProviderSetEnabled, ControlOp::QuotaResetProvider]
+            [
+                ControlOp::ProviderSetEnabled,
+                ControlOp::ProviderTriggerMacroSync,
+                ControlOp::QuotaResetProvider
+            ]
         );
         for role in ClientRole::ALL {
             assert_eq!(
@@ -5851,6 +5862,7 @@ mod m1_tests {
                 "provider.trigger_sync",
                 "provider.list_status",
                 "provider.set_enabled",
+                "provider.trigger_macro_sync",
                 "identity.resolve",
                 "vault.unlock",
                 "vault.lock",
@@ -6211,15 +6223,24 @@ mod m1_tests {
             authorize_trigger_macro_sync(ClientRole::Admin),
             Err(FORBIDDEN_ROLE)
         );
-        // A new op string: no clash with the frozen set, and the existing sync op is
-        // untouched.
+        // A new op string, distinct from the existing sync op, whose `ControlOp` variant
+        // (PR2) round-trips and whose role check agrees with `authorize_op`.
         assert_eq!(
             OP_PROVIDER_TRIGGER_MACRO_SYNC,
             "provider.trigger_macro_sync"
         );
-        assert!(ControlOp::ALL
-            .into_iter()
-            .all(|op| op.as_str() != OP_PROVIDER_TRIGGER_MACRO_SYNC));
+        assert_ne!(OP_PROVIDER_TRIGGER_MACRO_SYNC, OP_PROVIDER_TRIGGER_SYNC);
+        assert_eq!(
+            ControlOp::from_op(OP_PROVIDER_TRIGGER_MACRO_SYNC),
+            Some(ControlOp::ProviderTriggerMacroSync)
+        );
+        for role in ClientRole::ALL {
+            assert_eq!(
+                authorize_trigger_macro_sync(role),
+                authorize_op(role, ControlOp::ProviderTriggerMacroSync)
+            );
+        }
+        assert!(!ControlOp::ProviderTriggerMacroSync.requires_binary_secret());
         assert_eq!(DATASET_MACRO_SERIES, "macro_series");
         assert_eq!(DATASET_ECON_CALENDAR, "econ_calendar");
     }

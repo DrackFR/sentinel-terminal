@@ -364,3 +364,77 @@ async fn fetch_ptax_requests_the_period_with_quoted_olinda_dates() {
     assert!(pairs.contains(&("@dataFinalCotacao".into(), "'10-27-2026'".into())));
     assert!(pairs.contains(&("$filter".into(), "tipoBoletim eq 'Fechamento'".into())));
 }
+
+/// Brief PR2 test: the Focus indicator alias map round-trips (id token ↔ Olinda
+/// `Indicador`), every catalog token parses as a pinned id, and a token outside the map
+/// is refused as `Unsupported`, never guessed.
+#[test]
+fn focus_indicator_alias_map_round_trips() {
+    use sentinel_core::macro_catalog::{focus_annual_series, FOCUS_ANNUAL_INDICATORS};
+    use sentinel_providers::official::bcb::{
+        focus_indicator_name, focus_indicator_token, FocusEntity,
+    };
+    let pairs = [
+        ("IPCA", "IPCA"),
+        ("PIB_Total", "PIB Total"),
+        ("Cambio", "Câmbio"),
+        ("Selic", "Selic"),
+        ("IGP_M", "IGP-M"),
+    ];
+    assert_eq!(pairs.len(), FOCUS_ANNUAL_INDICATORS.len());
+    for (token, name) in pairs {
+        assert_eq!(focus_indicator_name(token), Some(name), "{token}");
+        assert_eq!(focus_indicator_token(name), Some(token), "{name}");
+    }
+    for id in focus_annual_series(2026).unwrap() {
+        let BcbSeries::Focus(focus) = BcbSeries::from_series_id(id.as_str()).unwrap() else {
+            panic!("{id} is not a Focus series");
+        };
+        assert_eq!(focus.entity, FocusEntity::Annual);
+        assert!((2026..=2028).contains(&focus.reference_year.unwrap()));
+        assert_eq!(
+            focus_indicator_token(&focus.indicator),
+            Some(focus.token.as_str())
+        );
+    }
+    for bad in [
+        "bcb.focus.anuais.PIB Total.2027",
+        "bcb.focus.anuais.IGP-M.2027",
+        "bcb.focus.anuais.Divida.2027",
+        "bcb.focus.anuais.IPCA.27",
+        "bcb.focus.anuais.IPCA.1899",
+        "bcb.focus.anuais.IPCA.",
+    ] {
+        let err = BcbSeries::from_series_id(bad).unwrap_err();
+        assert!(matches!(err, ProviderError::Unsupported(_)), "{bad}: {err}");
+    }
+    // The pre-existing unpinned annual id keeps its meaning.
+    let BcbSeries::Focus(old) = BcbSeries::from_series_id("bcb.focus.anuais.IPCA").unwrap() else {
+        panic!("not Focus");
+    };
+    assert_eq!(old.reference_year, None);
+}
+
+/// SGS answers HTTP 404 ("Value(s) not found") for a window without any observation (for
+/// example a window before the series starts): it is an empty window, never a failure.
+#[tokio::test(start_paused = true)]
+async fn sgs_404_window_is_empty() {
+    let t = ScriptedTransport::new();
+    t.push(RawResponse {
+        status: 404,
+        retry_after: None,
+        body: br#"{"erro":{"statusCode":404,"detail":"Value(s) not found"}}"#.to_vec(),
+    });
+    t.push(RawResponse::ok(
+        br#"[{"data":"05/03/1999","valor":"45.00"}]"#.to_vec(),
+    ));
+    let p = provider(&t);
+    let q = p
+        .transform_query(&request("bcb.sgs.432", date(1989, 1, 1), date(1999, 3, 5)))
+        .unwrap();
+    let raw = p.extract_raw(&q).await.unwrap();
+    assert_eq!(raw.bodies.len(), 2);
+    let obs = p.parse_payload(&raw).unwrap();
+    assert_eq!(obs.len(), 1);
+    assert_eq!(obs[0].observation_date, date(1999, 3, 5));
+}

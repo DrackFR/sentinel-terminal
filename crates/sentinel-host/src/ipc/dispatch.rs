@@ -8,9 +8,9 @@
 use sentinel_core::shp1::{
     authorize_op, BinarySecretReq, ClientRole, ControlOp, ControlRequest, ControlResponse,
     DataHubRequestSnapshotDto, DataHubSubscriptionReq, EmptyDto, ErrorPayload, HostEvent,
-    IdentityLookupDto, ProviderSetEnabledReq, ProviderStatusDto, QuotaResetProviderReq,
-    TriggerSyncReq, VaultDeleteSecretReq, VaultMetadataDto, FORBIDDEN_ROLE, INVALID_ARGUMENT,
-    NOT_AVAILABLE, PROTOCOL_ERROR, STORAGE, VAULT_LOCKED,
+    IdentityLookupDto, MacroSyncReq, ProviderSetEnabledReq, ProviderStatusDto,
+    QuotaResetProviderReq, TriggerSyncReq, VaultDeleteSecretReq, VaultMetadataDto, FORBIDDEN_ROLE,
+    INVALID_ARGUMENT, NOT_AVAILABLE, PROTOCOL_ERROR, STORAGE, VAULT_LOCKED,
 };
 use sentinel_core::ProviderId;
 use sentinel_providers::OptInGrant;
@@ -122,6 +122,13 @@ pub(crate) async fn dispatch_json(host: &HostInner, role: ClientRole, json: &str
         | ControlOp::LlmUpdateConfig => err(NOT_AVAILABLE, "llm ops arrive with SPEC-0026 M2"),
         ControlOp::ProviderTriggerSync => match payload::<TriggerSyncReq>(json) {
             Ok(req) => match host.ingest.trigger_sync(req).await {
+                Ok(resp) => ok(op, &resp),
+                Err((code, message)) => err(code, message),
+            },
+            Err(reply) => reply,
+        },
+        ControlOp::ProviderTriggerMacroSync => match payload::<MacroSyncReq>(json) {
+            Ok(req) => match host.ingest.trigger_macro_sync(req).await {
                 Ok(resp) => ok(op, &resp),
                 Err((code, message)) => err(code, message),
             },

@@ -1,7 +1,19 @@
 // SPEC-0006 A4.2 / X-06-A4-3: the daily-history sync trigger shared by G and the DES price card.
 import { describe, expect, it } from "vitest";
 import type { DataHubClient } from "../../../registry/contracts";
-import { MAX_RUNNING_RETRIES, RAW_PRICES_REFUSED_LEAD, RAW_PRICES_REFUSED_REST, READY_RETRY_MS, READY_WAIT_MS, parseListing, syncDailyBars, syncFailure, syncFundamentals } from "../data/host-sync";
+import {
+  FRED_KEY_LEAD,
+  MAX_RUNNING_RETRIES,
+  RAW_PRICES_REFUSED_LEAD,
+  RAW_PRICES_REFUSED_REST,
+  READY_RETRY_MS,
+  READY_WAIT_MS,
+  parseListing,
+  syncDailyBars,
+  syncFailure,
+  syncFundamentals,
+  syncMacro,
+} from "../data/host-sync";
 
 function hub(answers: unknown[]): { hub: DataHubClient; calls: { name: string; payload: unknown }[] } {
   const calls: { name: string; payload: unknown }[] = [];
@@ -20,6 +32,46 @@ function hub(answers: unknown[]): { hub: DataHubClient; calls: { name: string; p
     },
   };
 }
+
+describe("macro sync trigger (vertical slice 3)", () => {
+  it("sends the closed dataset, region and force, and reloads on completed or fresh", async () => {
+    for (const state of ["completed", "fresh"]) {
+      const h = hub([{ state }]);
+      expect(await syncMacro(h.hub, "macro_series", "BR", false, () => true)).toEqual({ kind: "reload" });
+      expect(h.calls).toEqual([{ name: "request_macro_sync", payload: { args: { dataset: "macro_series", region: "BR", force: false } } }]);
+    }
+    const forced = hub([{ state: "completed" }]);
+    await syncMacro(forced.hub, "econ_calendar", "BR", true, () => true);
+    expect(forced.calls[0]?.payload).toEqual({ args: { dataset: "econ_calendar", region: "BR", force: true } });
+  });
+
+  it("running joins the same job; cold start retries; failures map to macro wording", async () => {
+    const h = hub([{ state: "running" }, { state: "completed" }]);
+    expect(await syncMacro(h.hub, "macro_series", "BR", false, () => true)).toEqual({ kind: "reload" });
+    expect(h.calls.length).toBe(2);
+    const sleeps: number[] = [];
+    const cold = hub([{ kind: "host", detail: { code: "HOST_UNAVAILABLE" } }, { state: "completed" }]);
+    const sleep = (ms: number) => {
+      sleeps.push(ms);
+      return Promise.resolve();
+    };
+    expect(await syncMacro(cold.hub, "macro_series", "BR", false, () => true, { sleep })).toEqual({ kind: "reload" });
+    expect(sleeps).toEqual([READY_RETRY_MS]);
+    const us = hub([{ kind: "host", detail: { code: "MISSING_CREDENTIAL" } }]);
+    expect(await syncMacro(us.hub, "macro_series", "US", false, () => true)).toMatchObject({
+      kind: "error",
+      code: "MISSING_CREDENTIAL",
+      lead: FRED_KEY_LEAD,
+    });
+    expect(syncFailure({ kind: "host", detail: { code: "NO_ROUTE" } }, "macro")).toMatchObject({ lead: "No macro source for this region yet." });
+    expect(syncFailure({ kind: "host", detail: { code: "UPSTREAM" } }, "macro")).toMatchObject({ lead: "Macro sync failed." });
+    expect(syncFailure({ kind: "vault_locked" }, "macro")).toMatchObject({ rest: "Unlock it in KEYS to fetch US macro data." });
+    // A closed panel stops asking.
+    const gone = hub([{ state: "completed" }]);
+    expect(await syncMacro(gone.hub, "macro_series", "BR", false, () => false)).toEqual({ kind: "none" });
+    expect(gone.calls.length).toBe(0);
+  });
+});
 
 describe("host sync trigger", () => {
   it("parses a qualified listing", () => {
