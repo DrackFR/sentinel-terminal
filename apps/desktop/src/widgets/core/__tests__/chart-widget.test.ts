@@ -464,6 +464,18 @@ describe("C2 interval rejection (A3.5)", () => {
     expect(container.querySelector(".ui-demo-badge")).toBeNull();
   });
 
+  it("an intraday default the source cannot serve falls back to D with D's default range (1Y), not 5D", async () => {
+    const userState = createMemoryUserState([["chart.settings", "panel-1", JSON.stringify({ interval: "5m" })]]);
+    const hub = fakeHub((q) => {
+      if (q.interval !== undefined && q.interval !== "1d") throw rejection;
+      return encodeOhlcvArrow(weekdayBars(400, Date.UTC(2024, 0, 1) / 1000));
+    });
+    mount(hub, { userState });
+    await settle();
+    expect(container.querySelector(".chart-topbar__interval")?.textContent).toBe("D");
+    expect(container.querySelector(".chart-topbar__range .is-on")?.textContent).toBe("1Y");
+  });
+
   it("GIP shows its explicit demoOhlcv('1m') history with the Demo data label", async () => {
     const hub = fakeHub((q) => {
       if (q.interval !== undefined && q.interval !== "1d") throw rejection;

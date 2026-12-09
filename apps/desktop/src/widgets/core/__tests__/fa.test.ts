@@ -21,6 +21,8 @@ import {
   formatFaValue,
   mountFa,
   unitCaption,
+  spanItems,
+  spanPeriods,
   unitKind,
 } from "../fa";
 import type { FaHandle } from "../fa";
@@ -281,7 +283,7 @@ describe("FA widget", () => {
     expect(rowCells("eps_diluted")).toEqual(["EPS, diluted", "5.61", "6.11", "6.13", "6.08", "7.46"]);
     expect(rowCells("diluted_shares")[3]).toBe("—");
     expect(q(".fa__cap").textContent).toContain("USD millions");
-    expect(h.reads[0]?.params).toEqual({ statement: "income", freq: "annual" });
+    expect(h.reads[0]?.params).toEqual({ statement: "income", freq: "annual", periods: "5" });
     expect(h.reads[0]?.key).toBe(FIGI);
     expect(Number.isFinite(Date.parse(h.reads[0]?.asOfUtc ?? ""))).toBe(true);
     // D5 freshness: filings are end-of-period data (`*`) with the latest known_at.
@@ -305,14 +307,31 @@ describe("FA widget", () => {
     await settle();
     seg("statement", "Cash flow").click();
     await settle();
-    expect(h.reads.at(-1)?.params).toEqual({ statement: "cash_flow", freq: "annual" });
+    expect(h.reads.at(-1)?.params).toEqual({ statement: "cash_flow", freq: "annual", periods: "5" });
     seg("freq", "Quarterly").click();
     await settle();
-    expect(h.reads.at(-1)?.params).toEqual({ statement: "cash_flow", freq: "quarterly" });
+    expect(h.reads.at(-1)?.params).toEqual({ statement: "cash_flow", freq: "quarterly", periods: "8" });
     expect(headers()).toEqual(["", "Q3 FY2025", "Q4 FY2025", "Q1 FY2026"]);
     seg("statement", "Balance").click();
     await settle();
-    expect(h.reads.at(-1)?.params).toEqual({ statement: "balance", freq: "quarterly" });
+    expect(h.reads.at(-1)?.params).toEqual({ statement: "balance", freq: "quarterly", periods: "8" });
+  });
+
+  it("the history selector re-reads with 10 / all periods and follows the frequency", async () => {
+    const h = liveHub();
+    mount(makeCtx(h.hub));
+    await settle();
+    expect([...container.querySelectorAll('[data-role="span"] .ui-seg__item')].map((b) => b.textContent)).toEqual(["5Y", "10Y", "All"]);
+    seg("span", "10Y").click();
+    await settle();
+    expect(h.reads.at(-1)?.params["periods"]).toBe("10");
+    seg("span", "All").click();
+    await settle();
+    expect(h.reads.at(-1)?.params["periods"]).toBe("all");
+    seg("freq", "Quarterly").click();
+    await settle();
+    expect(h.reads.at(-1)?.params["periods"]).toBe("all");
+    expect([...container.querySelectorAll('[data-role="span"] .ui-seg__item')].map((b) => b.textContent)).toEqual(["8Q", "16Q", "All"]);
   });
 
   it("cells carry D5 tooltips; derived cells are italic with their formula", async () => {
@@ -438,5 +457,47 @@ describe("FA empty states", () => {
     expect(h.syncs).toHaveLength(0);
     expect(state()).toBe("not-synced");
     expect(leadText()).toBe(NOT_SYNCED_LEAD);
+  });
+});
+
+describe("FA history span and the known-at lines", () => {
+  const base = {
+    value: 1,
+    unit: "BRL",
+    form: "DFP",
+    vintageId: "v1",
+    knownAtUtc: "2026-12-09T18:47:00Z",
+    knownAtBasis: "capture_time",
+    sourcePublishedUtc: null as string | null,
+    formula: null,
+    derived: false,
+  };
+  const line = { id: "revenue", label: "Revenue", cells: [] };
+  const period = { label: "2024", fiscalYear: 2024, fiscalPeriod: "FY", periodEnd: "2024-12-31" };
+
+  it("maps the span to the periods request and its labels", () => {
+    expect(spanPeriods("annual", "default")).toBe("5");
+    expect(spanPeriods("annual", "more")).toBe("10");
+    expect(spanPeriods("quarterly", "more")).toBe("16");
+    expect(spanPeriods("quarterly", "all")).toBe("all");
+    expect(spanItems("annual").map((i) => i.label)).toEqual(["5Y", "10Y", "All"]);
+    expect(spanItems("quarterly").map((i) => i.label)).toEqual(["8Q", "16Q", "All"]);
+  });
+
+  it("shows the source publication and Sentinel's capture on separate lines when both are stored", () => {
+    const tip = cellTooltip(line, period, { ...base, sourcePublishedUtc: "2025-03-20T03:00:00Z" });
+    expect(tip).toContain("Published by CVM: 2025-03-20T03:00:00Z\nIn Sentinel since: 2026-12-09T18:47:00Z");
+    expect(tip).not.toContain("Known at");
+  });
+
+  it("labels a capture-only time as Sentinel's, never as the source's", () => {
+    const tip = cellTooltip(line, period, base);
+    expect(tip).toContain("In Sentinel since: 2026-12-09T18:47:00Z");
+    expect(tip).not.toContain("Published by");
+  });
+
+  it("keeps the plain Known at line for a source-instant cell", () => {
+    const tip = cellTooltip(line, period, { ...base, form: "10-K", knownAtBasis: "source_instant", sourcePublishedUtc: "2026-12-09T18:47:00Z" });
+    expect(tip).toContain("Known at 2026-12-09T18:47:00Z (filing acceptance time)");
   });
 });

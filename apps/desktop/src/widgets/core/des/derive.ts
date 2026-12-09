@@ -137,6 +137,15 @@ function amountText(field: string, row: SnapshotRow | undefined, absent: string,
 }
 
 /** A missing value ("—", faint) with its reason as the tooltip. */
+/** Shown instead of "—" while the issuer's first filings sync is still running (the data is on its way). */
+export const LOADING = "Loading…";
+export const LOADING_TIP = "Loading: waiting for this issuer's filings to be fetched.";
+
+/** A value that does not exist yet because its source is still being fetched (rendered faint). */
+export function loadingCell(): Cell {
+  return { value: null, text: LOADING, tooltip: LOADING_TIP, missing: true };
+}
+
 export function missing(tooltip: string): Cell {
   return { value: null, text: MISSING, tooltip, missing: true };
 }

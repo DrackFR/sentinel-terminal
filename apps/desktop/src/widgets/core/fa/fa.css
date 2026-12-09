@@ -52,3 +52,12 @@
   font-style: italic;
   color: var(--text-muted);
 }
+
+/* Long histories scroll sideways; the line-item column stays in view. */
+.fa__body > .ui-table .ui-table__th:first-child,
+.fa__body > .ui-table .ui-table__td:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--surface);
+}

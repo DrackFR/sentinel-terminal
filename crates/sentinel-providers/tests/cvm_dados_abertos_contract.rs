@@ -1783,6 +1783,7 @@ fn cvm_line_map_matches_real_dfp_literals_and_rejects_bank_plans() {
         vintage_id: "2025-12-31.v1".to_owned(),
         known_at: ts("2026-03-06T03:00:00Z"),
         known_at_basis: "source_precision_unspecified".to_owned(),
+        source_known_at: None,
     };
     // (code, DS_CONTA consolidated, DS_CONTA individual) exactly as published.
     let real: &[(&str, &str, &str)] = &[

@@ -276,9 +276,10 @@ export class WorkspaceModel {
     return tab;
   }
 
-  /** "<CODE> <catalog title>" of the tab's first panel once one exists; "New tab" before. */
+  /** "<CODE> <catalog title>" of the tab's first panel, re-derived on every layout change until the
+   *  user renames the tab (a replaced panel renames the tab); "New tab" when no panel is left. */
   private autoTitle(tab: TabModel): void {
-    if (tab.titleIsCustom || tab.title !== NEW_TAB_TITLE) return;
+    if (tab.titleIsCustom) return;
     for (const p of tab.pages) {
       const first = p.layout.panels[0];
       if (first !== undefined) {
@@ -287,6 +288,7 @@ export class WorkspaceModel {
         return;
       }
     }
+    tab.title = NEW_TAB_TITLE;
   }
 
   // --- tabs ---------------------------------------------------------------
