@@ -181,7 +181,7 @@
 
 > **Amendment A6 — M2 shared-engine follow-ups and Milestone M2.1 (2026-12-09, Architect — issue #89; audited against `main` @ `155b22b`, `@perspective-dev/*` 5.12.0).** A6 decides OI-1, OI-2 and OI-3, specifies how a worker lost after start is detected, records that `devCsp` is not enforced under `tauri dev` on Windows, and settles the PR #73 review nits. It adds **Milestone M2.1**, one small engine PR whose closed list is in §2. The body is corrected in place (header, Open items note, §2 M2.1 list, §4.1 rule 2, §4.15, §6 `NO_MONOSPACE_OK` and the M2.1 commands, §7 M2 built-binary item and M2.1 items, Q3). This block lists every change and why.
 > - *Numbering.* A5 is reserved for the Studio `frame-src` amendment (D-CSP-1, named in ADR-0002 and SPEC-0015 A1 in open PR #66), so this block is A6.
-> - *Authority.* OI-2 was marked as an owner decision. The owner assigned OI-1 to OI-3 to the Architect in issue #89, which they opened, so A6 decides them. The owner may overrule any part through a later amendment.
+> - *Authority.* OI-2 was marked as an owner decision. Issue #89 (opened by the Tech Lead from the PR #73 review) assigns OI-1 to OI-3 to the Architect, so A6 decides them. The owner may overrule any part through a later amendment.
 > - *CSP.* **A6 changes no CSP.** `csp` stays exactly the A4.1 string and `devCsp` stays the Q3 string, so no owner CSP sign-off is needed (A6.3 has the evidence and a stop rule).
 > - **Evidence (how A6 was measured).** All runs were local and nothing was committed.
 >   - *Pages.* One scratch probe ran the same viewer code on three pages:
