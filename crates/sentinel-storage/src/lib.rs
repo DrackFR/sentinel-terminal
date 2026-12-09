@@ -8,15 +8,21 @@ pub mod analytical;
 mod blocking;
 pub mod config;
 mod error;
+mod housekeeping;
+pub mod path_guard;
 mod pit_guard;
+mod profile;
 pub mod state;
 pub mod vault;
 
 pub use analytical::{
     export_batch_to_arrow_ipc, AnalyticalStore, OhlcvCoverage, OhlcvProvenance, ParquetWriter,
 };
-pub use config::{ReadOnlyStoragePaths, StorageConfig};
+pub use config::{dev_slot_for_checkout, ReadOnlyStoragePaths, StorageConfig};
 pub use error::StorageError;
+pub use housekeeping::{damaged_reason, retained, BackupReport, BackupSet, DbKind};
+pub use path_guard::{locate, Location};
+pub use profile::{KeyringEntry, StorageProfile, DEV_DIR_NAME, PROD_DIR_NAME};
 pub use state::StateStore;
 pub use vault::{SecretBytes, SecretMetadata, SecretString, Vault};
 

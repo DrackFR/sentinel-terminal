@@ -12,7 +12,7 @@ use sentinel_storage::{SecretBytes, SecretString, StateStore, StorageConfig, Sto
 #[tokio::test]
 async fn sqlite_migration_and_transactional_state_survive_reopen() {
     let dir = tempfile::tempdir().unwrap();
-    let config = StorageConfig::new(dir.path());
+    let config = StorageConfig::for_test(dir.path());
     let state = StateStore::open(&config).await.unwrap();
     let provider = ProviderId::new("test").unwrap();
     let watchlist = state.create_watchlist("Rates").await.unwrap();
@@ -82,7 +82,7 @@ async fn sqlite_migration_and_transactional_state_survive_reopen() {
 #[tokio::test]
 async fn fail_unfinished_marks_only_queued_and_running() {
     let dir = tempfile::tempdir().unwrap();
-    let state = StateStore::open(&StorageConfig::new(dir.path()))
+    let state = StateStore::open(&StorageConfig::for_test(dir.path()))
         .await
         .unwrap();
     let provider = ProviderId::new("test").unwrap();
@@ -164,7 +164,7 @@ async fn fail_unfinished_marks_only_queued_and_running() {
 #[tokio::test]
 async fn fail_unfinished_sweeps_more_than_one_routine_batch() {
     let dir = tempfile::tempdir().unwrap();
-    let state = StateStore::open(&StorageConfig::new(dir.path()))
+    let state = StateStore::open(&StorageConfig::for_test(dir.path()))
         .await
         .unwrap();
     let provider = ProviderId::new("test").unwrap();
@@ -205,7 +205,7 @@ async fn fail_unfinished_sweeps_more_than_one_routine_batch() {
 #[tokio::test]
 async fn vault_reopens_and_rotates_nonce_without_plaintext_on_disk() {
     let dir = tempfile::tempdir().unwrap();
-    let config = StorageConfig::new(dir.path());
+    let config = StorageConfig::for_test(dir.path());
     let provider = ProviderId::new("fixture").unwrap();
     let token = "sentinel-utf8-fixture-crédito-0123456789";
     let state = StateStore::open(&config).await.unwrap();
@@ -283,7 +283,7 @@ async fn read_nonce(path: PathBuf) -> Vec<u8> {
 #[tokio::test]
 async fn vault_authentication_rejects_paired_nonce_and_ciphertext_swap() {
     let dir = tempfile::tempdir().unwrap();
-    let config = StorageConfig::new(dir.path());
+    let config = StorageConfig::for_test(dir.path());
     let state = StateStore::open(&config).await.unwrap();
     let vault = Vault::open_with_key_material(&state, SecretBytes::new(vec![4; 32]))
         .await

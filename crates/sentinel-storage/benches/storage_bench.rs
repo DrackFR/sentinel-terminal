@@ -54,7 +54,7 @@ fn benches(criterion: &mut Criterion) {
         .build()
         .unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let mut config = StorageConfig::new(dir.path());
+    let mut config = StorageConfig::for_test(dir.path());
     config.duckdb_threads = Some(4);
     let figi = Figi::parse("BBG000B9XRY4").unwrap();
     let provider = ProviderId::new("fixture").unwrap();
@@ -171,7 +171,7 @@ fn benches(criterion: &mut Criterion) {
     // SPEC-0003 A3 (SA-7): two 50k-row files with the same labels from two providers, so
     // the multi-file scan keeps the earlier capture of every label. Recorded, not gated.
     let dedup_dir = tempfile::tempdir().unwrap();
-    let dedup_config = StorageConfig::new(dedup_dir.path());
+    let dedup_config = StorageConfig::for_test(dedup_dir.path());
     let half = &bars[..50_000];
     let dedup_end_ns = half.last().unwrap().timestamp_ns;
     let dedup_as_of_ns = ALL_BARS_KNOWN_NS + DAY_NS;

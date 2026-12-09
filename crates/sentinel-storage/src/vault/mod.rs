@@ -248,10 +248,10 @@ fn entry(provider_id: &ProviderId, key_name: &str) -> Result<(String, String), S
     Ok((provider_id.as_str().to_owned(), key_name.to_owned()))
 }
 
-fn kdf_salt(db: &mut rusqlite::Connection) -> Result<[u8; 16], StorageError> {
+fn kdf_salt(db: &mut crate::state::StateDb) -> Result<[u8; 16], StorageError> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let existing: Option<Vec<u8>> = tx
-        .query_row("SELECT salt FROM byok_vault_kdf WHERE id = 1", [], |row| {
+        .query_row("SELECT salt FROM byok_vault_key WHERE id = 1", [], |row| {
             row.get(0)
         })
         .optional()?;
@@ -262,8 +262,9 @@ fn kdf_salt(db: &mut rusqlite::Connection) -> Result<[u8; 16], StorageError> {
         None => {
             let salt = random::<16>()?;
             tx.execute(
-                "INSERT INTO byok_vault_kdf (id, salt) VALUES (1, ?)",
-                [salt.as_slice()],
+                "INSERT INTO byok_vault_key (id, key_id, kdf_id, salt, check_tag, seals, created_at)
+                 VALUES (1, 1, 1, ?, NULL, 0, ?)",
+                params![salt.as_slice(), Timestamp::now().to_string()],
             )?;
             salt
         }

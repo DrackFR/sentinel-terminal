@@ -1,20 +1,30 @@
 //! SQLite transactional state shared with the encrypted vault.
 
-use std::time::Duration;
+mod open;
+
+use std::path::PathBuf;
 
 use jiff::Timestamp;
 use rusqlite::{params, OptionalExtension, TransactionBehavior};
 use sentinel_core::{Figi, OpenDataId, ProviderId};
 
 use crate::blocking::Connection;
-use crate::config::ensure_parent;
+use crate::housekeeping::BackupReport;
+use crate::profile::StorageProfile;
 use crate::{StorageConfig, StorageError};
 
-const MIGRATIONS: &[(u32, &str)] = &[(1, include_str!("../../migrations/0001_init.sql"))];
+pub(crate) use open::{lock_path, try_lock, LockMode, StateDb, APPLICATION_ID};
+
+const MIGRATIONS: &[(u32, &str)] = &[
+    (1, include_str!("../../migrations/0001_init.sql")),
+    (2, include_str!("../../migrations/0002_vault_v2_and_meta.sql")),
+];
 
 #[derive(Clone)]
 pub struct StateStore {
-    pub(crate) connection: Connection<rusqlite::Connection>,
+    pub(crate) connection: Connection<StateDb>,
+    pub(crate) profile: StorageProfile,
+    pub(crate) sqlite_path: PathBuf,
 }
 
 /// An identifier already normalized by the core domain layer.
@@ -48,25 +58,45 @@ pub struct IngestionJob {
 }
 
 impl StateStore {
+    /// Opens the state database under `config` (SPEC-0027 §4.3): the isolation check, a
+    /// shared lock, the unfinished-restore and damaged-state checks, a read-only probe of
+    /// the identity and profile marker, then (under an exclusive lock, once) a
+    /// pre-migration copy and the migrations.
+    ///
+    /// # Errors
+    ///
+    /// Among others: [`StorageError::ProfileRefused`], [`StorageError::StoreBusy`],
+    /// [`StorageError::RestoreUnfinished`], [`StorageError::DamagedState`],
+    /// [`StorageError::ForeignDatabase`] and [`StorageError::ProfileMismatch`], each with
+    /// nothing written.
     pub async fn open(config: &StorageConfig) -> Result<Self, StorageError> {
-        let path = config.sqlite_path.clone();
-        let connection = Connection::open(move || {
-            ensure_parent(&path)?;
-            let mut db = rusqlite::Connection::open(path)?;
-            db.busy_timeout(Duration::from_secs(5))?;
-            let mode: String = db.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))?;
-            if !mode.eq_ignore_ascii_case("wal") {
-                return Err(StorageError::InvalidData("SQLite could not enable WAL"));
-            }
-            // WAL NORMAL syncs at checkpoints and preserves atomic transactions.
-            // Recent commits may be lost after a system crash or power loss.
-            db.pragma_update(None, "synchronous", "NORMAL")?;
-            db.pragma_update(None, "foreign_keys", true)?;
-            migrate(&mut db)?;
-            Ok(db)
+        Self::open_with(config, MIGRATIONS).await
+    }
+
+    pub(crate) async fn open_with(
+        config: &StorageConfig,
+        migrations: &'static [(u32, &'static str)],
+    ) -> Result<Self, StorageError> {
+        let (profile, sqlite_path) = (config.profile(), config.sqlite_path.clone());
+        let config = config.clone();
+        let connection = Connection::open(move || open::open_state(&config, migrations)).await?;
+        Ok(Self {
+            connection,
+            profile,
+            sqlite_path,
         })
-        .await?;
-        Ok(Self { connection })
+    }
+
+    /// The daily backup (SPEC-0027 §4.10): recovers leftovers, `VACUUM INTO` a work folder,
+    /// validates the copy against itself, installs it as `backups/<day>` (the day is never
+    /// left without a set) and prunes by retention. Scheduling belongs to the desktop.
+    ///
+    /// # Errors
+    ///
+    /// I/O and SQLite errors; [`StorageError::InvalidData`] when the copy fails validation
+    /// (the work folder is then removed and the previous set stays).
+    pub async fn backup_now(&self, day: jiff::civil::Date) -> Result<BackupReport, StorageError> {
+        crate::housekeeping::backup_now(self, day).await
     }
 
     pub async fn create_watchlist(&self, name: &str) -> Result<i64, StorageError> {
@@ -285,21 +315,4 @@ impl StateStore {
             ).optional()?)
         }).await
     }
-}
-
-fn migrate(db: &mut rusqlite::Connection) -> Result<(), StorageError> {
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let current: u32 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if current > MIGRATIONS.last().map_or(0, |&(version, _)| version) {
-        return Err(StorageError::InvalidData(
-            "SQLite schema is newer than this application",
-        ));
-    }
-    for &(version, sql) in MIGRATIONS {
-        if version > current {
-            tx.execute_batch(sql)?;
-            tx.pragma_update(None, "user_version", version)?;
-        }
-    }
-    Ok(tx.commit()?)
 }

@@ -49,7 +49,7 @@ fn provenance(clock: &BarClock, captured_at: Timestamp) -> OhlcvProvenance {
 async fn memory_limit() {
     let dir = tempfile::tempdir().unwrap();
     for (name, mb) in [("default", 256), ("custom", 128)] {
-        let mut config = StorageConfig::new(dir.path().join(name));
+        let mut config = StorageConfig::for_test(dir.path().join(name));
         if mb != 256 {
             config.duckdb_memory_limit_mb = mb;
         }
@@ -107,7 +107,7 @@ fn observation(snapshot_sha256: Option<[u8; 32]>) -> MacroObservation {
 #[tokio::test]
 async fn immutable_parquet_and_snapshot_round_trips_survive_reopen() {
     let dir = tempfile::tempdir().unwrap();
-    let config = StorageConfig::new(dir.path());
+    let config = StorageConfig::for_test(dir.path());
     let store = AnalyticalStore::open(&config).await.unwrap();
     let figi = Figi::parse("BBG000B9XRY4").unwrap();
     let bars = [bar(FIRST_NS, 20.0), bar(FIRST_NS + 1, 24.0)];
@@ -314,7 +314,7 @@ async fn immutable_parquet_and_snapshot_round_trips_survive_reopen() {
 #[tokio::test]
 async fn ohlcv_100k_arrow_ipc_preserves_all_six_columns() {
     let dir = tempfile::tempdir().unwrap();
-    let store = AnalyticalStore::open(&StorageConfig::new(dir.path()))
+    let store = AnalyticalStore::open(&StorageConfig::for_test(dir.path()))
         .await
         .unwrap();
     let figi = Figi::parse("BBG000B9XRY4").unwrap();
@@ -349,7 +349,7 @@ async fn ohlcv_100k_arrow_ipc_preserves_all_six_columns() {
 #[tokio::test]
 async fn extracted_kpi_retains_provenance_and_review_status() {
     let dir = tempfile::tempdir().unwrap();
-    let store = AnalyticalStore::open(&StorageConfig::new(dir.path()))
+    let store = AnalyticalStore::open(&StorageConfig::for_test(dir.path()))
         .await
         .unwrap();
     let mut kpi = ExtractedKpi::auto_extracted(
@@ -400,7 +400,7 @@ async fn extracted_kpi_retains_provenance_and_review_status() {
 #[tokio::test]
 async fn joined_bars_use_the_same_macro_cutoff_and_span_year_partitions() {
     let dir = tempfile::tempdir().unwrap();
-    let store = AnalyticalStore::open(&StorageConfig::new(dir.path()))
+    let store = AnalyticalStore::open(&StorageConfig::for_test(dir.path()))
         .await
         .unwrap();
     let figi = Figi::parse("BBG000B9XRY4").unwrap();
@@ -537,7 +537,7 @@ fn session_bars() -> Vec<RawOhlcvBar> {
 #[tokio::test]
 async fn v1_intraday_bar_straddling_as_of_is_hidden_until_its_end() {
     let dir = tempfile::tempdir().unwrap();
-    let store = AnalyticalStore::open(&StorageConfig::new(dir.path()))
+    let store = AnalyticalStore::open(&StorageConfig::for_test(dir.path()))
         .await
         .unwrap();
     let t0 = ns("2026-03-02T14:00:00Z");
@@ -564,7 +564,7 @@ async fn v1_intraday_bar_straddling_as_of_is_hidden_until_its_end() {
 #[tokio::test]
 async fn v2_daily_bar_is_hidden_until_the_next_exchange_day() {
     let dir = tempfile::tempdir().unwrap();
-    let store = AnalyticalStore::open(&StorageConfig::new(dir.path()))
+    let store = AnalyticalStore::open(&StorageConfig::for_test(dir.path()))
         .await
         .unwrap();
     let label = ns("2026-03-02T00:00:00Z");
@@ -593,7 +593,7 @@ async fn v2_daily_bar_is_hidden_until_the_next_exchange_day() {
 #[tokio::test]
 async fn v3_last_intraday_bar_of_the_session_waits_for_its_close() {
     let dir = tempfile::tempdir().unwrap();
-    let store = AnalyticalStore::open(&StorageConfig::new(dir.path()))
+    let store = AnalyticalStore::open(&StorageConfig::for_test(dir.path()))
         .await
         .unwrap();
     let bars = session_bars();
@@ -621,7 +621,7 @@ async fn v3_last_intraday_bar_of_the_session_waits_for_its_close() {
 #[tokio::test]
 async fn v4_a_forming_bar_is_never_stored() {
     let dir = tempfile::tempdir().unwrap();
-    let config = StorageConfig::new(dir.path());
+    let config = StorageConfig::for_test(dir.path());
     let store = AnalyticalStore::open(&config).await.unwrap();
     let bars = session_bars();
     // Seed the partition with the complete bars so "unchanged" is not trivially empty.
@@ -683,7 +683,7 @@ async fn v4_a_forming_bar_is_never_stored() {
 #[tokio::test]
 async fn v5_macro_join_gates_bars_on_the_same_cutoff() {
     let dir = tempfile::tempdir().unwrap();
-    let store = AnalyticalStore::open(&StorageConfig::new(dir.path()))
+    let store = AnalyticalStore::open(&StorageConfig::for_test(dir.path()))
         .await
         .unwrap();
     let label = ns("2026-03-02T00:00:00Z");
@@ -746,7 +746,7 @@ fn fails_on_missing_known_at(result: Result<AnalyticalBatch, StorageError>) {
 #[tokio::test]
 async fn v6_a_legacy_file_without_known_at_fails_closed() {
     let dir = tempfile::tempdir().unwrap();
-    let config = StorageConfig::new(dir.path());
+    let config = StorageConfig::for_test(dir.path());
     let store = AnalyticalStore::open(&config).await.unwrap();
     let figi = b3_figi();
     let label = ns("2026-03-02T14:00:00Z");

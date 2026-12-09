@@ -20,7 +20,8 @@ use sentinel_core::{
 
 use crate::blocking::Connection;
 use crate::config::ensure_parent;
-use crate::{pit_guard, ReadOnlyStoragePaths, StorageConfig, StorageError};
+use crate::housekeeping::{damaged_reason, DbKind};
+use crate::{pit_guard, ReadOnlyStoragePaths, StorageConfig, StorageError, StorageProfile};
 
 pub use writer::{OhlcvCoverage, OhlcvProvenance, ParquetWriter};
 
@@ -85,10 +86,35 @@ impl AnalyticalStore {
         let config = config.clone();
         let memory_limit_bytes = u64::from(config.duckdb_memory_limit_mb) * 1_000_000;
         let connection = Connection::open(move || {
+            // SPEC-0027 §4.3: isolation, the damaged-state check and the profile marker,
+            // all before any folder is created.
+            config.verify_isolation()?;
+            if let Some(reason) = damaged_reason_after_close(&config.duckdb_path)? {
+                return Err(StorageError::DamagedState(reason));
+            }
+            let profile = config.profile();
+            let existing = std::fs::metadata(&config.duckdb_path).is_ok_and(|meta| meta.len() > 0);
+            let existing = if existing {
+                let connection = duckdb::Connection::open(&config.duckdb_path)?;
+                check_profile(&connection, profile)?;
+                Some(connection)
+            } else {
+                None
+            };
             std::fs::create_dir_all(&config.data_root)?;
             std::fs::create_dir_all(&config.parquet_root)?;
             ensure_parent(&config.duckdb_path)?;
-            let connection = duckdb::Connection::open(config.duckdb_path)?;
+            let connection = match existing {
+                Some(connection) => connection,
+                None => duckdb::Connection::open(&config.duckdb_path)?,
+            };
+            connection.execute_batch(
+                "CREATE TABLE IF NOT EXISTS sentinel_meta (key VARCHAR PRIMARY KEY, value VARCHAR NOT NULL);",
+            )?;
+            connection.execute(
+                "INSERT INTO sentinel_meta (key, value) VALUES ('profile', ?) ON CONFLICT DO NOTHING",
+                [profile.to_string()],
+            )?;
             // PRAGMA assignments accept literals only. Both substitutions are validated integers.
             connection.execute_batch(&format!(
                 "PRAGMA memory_limit='{}MB';",
@@ -308,6 +334,52 @@ impl AnalyticalStore {
             collect_arrow(schema, stmt.stream_arrow(params_from_iter(values))?)
         }).await
     }
+}
+
+/// [`damaged_reason`] for the DuckDB file, retried for up to 5 s while Windows reports a
+/// sharing violation: a dropped store closes its connection asynchronously on the blocking
+/// pool, so a drop-then-reopen may briefly find the file still held.
+fn damaged_reason_after_close(path: &std::path::Path) -> Result<Option<String>, StorageError> {
+    const SHARING_VIOLATION: i32 = 32;
+    const LOCK_VIOLATION: i32 = 33;
+    let start = std::time::Instant::now();
+    loop {
+        match damaged_reason(path, DbKind::DuckDb) {
+            Err(StorageError::Io(error))
+                if cfg!(windows)
+                    && matches!(error.raw_os_error(), Some(SHARING_VIOLATION | LOCK_VIOLATION))
+                    && start.elapsed() < std::time::Duration::from_secs(5) =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            other => return other,
+        }
+    }
+}
+
+/// Refuses a DuckDB file whose `sentinel_meta.profile` names another profile. A file
+/// without the table (or the row) is adopted by the caller.
+fn check_profile(
+    connection: &duckdb::Connection,
+    running: StorageProfile,
+) -> Result<(), StorageError> {
+    let has_meta: bool = connection.query_row(
+        "SELECT count(*) > 0 FROM duckdb_tables() WHERE schema_name = 'main' AND table_name = 'sentinel_meta'",
+        [],
+        |row| row.get(0),
+    )?;
+    if !has_meta {
+        return Ok(());
+    }
+    let mut stmt = connection.prepare("SELECT value FROM sentinel_meta WHERE key = 'profile'")?;
+    let mut rows = stmt.query([])?;
+    if let Some(row) = rows.next()? {
+        let stored: String = row.get(0)?;
+        if stored != running.to_string() {
+            return Err(StorageError::ProfileMismatch { stored, running });
+        }
+    }
+    Ok(())
 }
 
 fn ohlcv_files(
