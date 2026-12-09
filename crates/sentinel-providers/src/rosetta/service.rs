@@ -12,12 +12,11 @@ use jiff::{SignedDuration, Timestamp};
 use sentinel_core::rosetta::{
     coalesce_listing_observations, composite_for_exch_code, composite_for_mic,
     normalize_alias_symbol, AliasLineage, AliasNamespace, AliasObservation, EntityKey,
-    EntityProfile, ExchangeToken, FigiExchCode, Generation, GleifParentLink, GleifParentLinks,
-    IdentifierKind, IdentityFuture, IdentityLookup, IdentityResolution, IdentityResolutionPort,
-    InstrumentRecord, ListingObservation, LookupHint, NegativeReason, ResolutionEvidence,
-    ResolutionObservation, RevalidationSubject, RosettaIndex, RosettaSnapshot, RosettaStore,
-    RosettaWriteBatch, RosettaWriteOp, ScreeningSubject, SharedRosettaIndex, SymbolClass,
-    UnavailableReason,
+    EntityProfile, ExchangeToken, FigiExchCode, Generation, GleifParentLinks, IdentifierKind,
+    IdentityFuture, IdentityLookup, IdentityResolution, IdentityResolutionPort, InstrumentRecord,
+    ListingObservation, LookupHint, NegativeReason, ResolutionEvidence, ResolutionObservation,
+    RevalidationSubject, RosettaIndex, RosettaSnapshot, RosettaStore, RosettaWriteBatch,
+    RosettaWriteOp, ScreeningSubject, SharedRosettaIndex, SymbolClass, UnavailableReason,
 };
 use sentinel_core::{
     AssetClass, Cnpj, CvmCode, Figi, Isin, Lei, OpenDataId, ProviderId, ResolutionState, SecCik,
@@ -807,6 +806,9 @@ impl<S: RosettaStore> RosettaService<S> {
                     continue;
                 }
             };
+            // Rule D3: this chunk is stamped after its response arrived, never with the
+            // instant the batch started (earlier chunks waited on the rate limiter).
+            let now = self.clock.now();
 
             let mut batch_ops = Vec::new();
             let mut planned_instruments: HashSet<Figi> = HashSet::new();
@@ -957,7 +959,6 @@ impl<S: RosettaStore> RosettaService<S> {
         &self,
         ids: EntityIdentifiers,
     ) -> Result<(), RosettaError> {
-        let now = self.clock.now();
         let mut lei = ids.lei;
         let mut legal_name = ids.legal_name;
         let mut jurisdiction = ids.jurisdiction;
@@ -978,6 +979,8 @@ impl<S: RosettaStore> RosettaService<S> {
             }
         }
 
+        // Rule D3: stamped after the optional GLEIF response arrived.
+        let now = self.clock.now();
         let idx = self.index.load();
         let existing = lei
             .as_ref()
@@ -1095,7 +1098,8 @@ impl<S: RosettaStore> RosettaService<S> {
         &self,
         budget_jobs: u32,
     ) -> Result<MaintenanceReport, RosettaError> {
-        let now = self.clock.now();
+        // Rule D3: no tick-wide `now`. Each task stamps its writes with an instant read after
+        // its own network responses arrived (see `enrich_one`, `revalidate_*`).
         let mut report = MaintenanceReport::default();
         let mut remaining = budget_jobs;
 
@@ -1105,12 +1109,13 @@ impl<S: RosettaStore> RosettaService<S> {
                 break;
             };
             remaining -= 1;
-            self.enrich_one(task, now, &mut report).await;
+            self.enrich_one(task, &mut report).await;
             report.enriched += 1;
         }
 
         // 2. TTL revalidation of stale subjects (re-resolution, never demotion)
         if remaining > 0 {
+            let now = self.clock.now();
             self.revalidate_stale(now, remaining, &mut report).await;
         }
 
@@ -1130,17 +1135,16 @@ impl<S: RosettaStore> RosettaService<S> {
 
     /// One enrichment task: GLEIF ISIN->LEI -> GLEIF L1 -> GLEIF L2 -> OpenData identifier
     /// link (name route counted as `Pending` only) -> OpenSanctions (opt-in).
+    ///
+    /// Rule D3: every write is stamped with a `now` read from the clock AFTER the network
+    /// responses it depends on arrived (never the tick start), so no `known_at`, `at` or
+    /// link `known_at` predates the moment the data was received.
     #[allow(clippy::too_many_lines)]
-    async fn enrich_one(
-        &self,
-        task: EnrichmentTask,
-        now: Timestamp,
-        report: &mut MaintenanceReport,
-    ) {
+    async fn enrich_one(&self, task: EnrichmentTask, report: &mut MaintenanceReport) {
         let inst = self
             .index
             .load()
-            .instrument_record_at(&task.canonical_figi, now)
+            .instrument_record_at(&task.canonical_figi, self.clock.now())
             .cloned();
 
         let mut lei = task
@@ -1170,6 +1174,8 @@ impl<S: RosettaStore> RosettaService<S> {
             }
         }
 
+        // Every Level 1 response has arrived: stamp what was learned from it.
+        let now = self.clock.now();
         let existing = lei
             .as_ref()
             .and_then(|l| self.index.load().entity_profile_at(l, now).cloned());
@@ -1256,14 +1262,27 @@ impl<S: RosettaStore> RosettaService<S> {
                     },
                     now,
                 );
-                let _ = self.apply_and_sync(batch).await;
+                let n = batch.len();
+                let applied = self.apply_and_sync(batch).await;
+                log_apply_outcome("enrichment_instrument", n, &applied);
             }
         }
 
         // EntityProfile + GLEIF L2 + optional OpenSanctions screening. Nothing is written
         // or screened without a real legal name.
         if let (Some(l), Some(name), Some(key)) = (lei.as_ref(), legal_name, entity_key) {
-            let links = self.gleif.fetch_l2_parents(l, now).await.ok();
+            let fetched = self.gleif.fetch_l2_parents(l, now).await.ok();
+            // Every Level 2 response has arrived: the links, the entity version and its
+            // touch share this one instant (links `known_at == at`).
+            let now = self.clock.now();
+            let links = fetched.map(|mut links| {
+                links.direct.known_at = now;
+                links.ultimate.known_at = now;
+                links
+            });
+            // The CURRENT stored version, read after the network calls (another write may
+            // have landed while they were in flight).
+            let current = self.index.load().entity_profile_at(l, now).cloned();
             // One current holder per OpenDataId: never move it off another entity.
             let entity_open_data_id = open_data_id.clone().filter(|od| {
                 !self
@@ -1273,47 +1292,44 @@ impl<S: RosettaStore> RosettaService<S> {
                     .open_data_held_elsewhere(od, Some(key))
             });
             let profile = EntityProfile {
-                entity_key: key,
+                entity_key: current.as_ref().map_or(key, |c| c.entity_key),
                 open_data_id: entity_open_data_id,
                 lei: Some(l.clone()),
-                cnpj: existing.as_ref().and_then(|e| e.cnpj.clone()),
-                cvm_code: existing.as_ref().and_then(|e| e.cvm_code.clone()),
-                sec_cik: existing.as_ref().and_then(|e| e.sec_cik.clone()),
+                cnpj: current.as_ref().and_then(|e| e.cnpj.clone()),
+                cvm_code: current.as_ref().and_then(|e| e.cvm_code.clone()),
+                sec_cik: current.as_ref().and_then(|e| e.sec_cik.clone()),
                 legal_name: name,
                 jurisdiction,
                 registration_status: gleif_rec
                     .as_ref()
                     .map(|r| r.registration_status.clone())
-                    .or_else(|| {
-                        existing
-                            .as_ref()
-                            .and_then(|e| e.registration_status.clone())
-                    }),
+                    .or_else(|| current.as_ref().and_then(|e| e.registration_status.clone())),
                 parents: links
                     .clone()
-                    .or_else(|| existing.as_ref().map(|e| e.parents.clone()))
+                    .or_else(|| current.as_ref().map(|e| e.parents.clone()))
                     .unwrap_or_default(),
-                sanctions: existing.as_ref().and_then(|e| e.sanctions.clone()),
-                state: existing
+                sanctions: current.as_ref().and_then(|e| e.sanctions.clone()),
+                state: current
                     .as_ref()
                     .map_or(ResolutionState::DeterministicVerified, |e| e.state),
                 known_at: now,
                 superseded_known_at: None,
             };
             let idx = self.index.load();
-            let mut ops =
-                plan_entity_with_parents(&idx, existing.as_ref(), profile.clone(), links, now);
+            let mut ops = plan_entity_with_parents(&idx, profile.clone(), links, now);
             drop(idx);
             ops.push(RosettaWriteOp::TouchValidated {
-                subject: RevalidationSubject::Entity(key),
+                subject: RevalidationSubject::Entity(profile.entity_key),
                 at: now,
             });
-            let _ = self.apply_and_sync(RosettaWriteBatch(ops)).await;
+            let n = ops.len();
+            let applied = self.apply_and_sync(RosettaWriteBatch(ops)).await;
+            log_apply_outcome("enrichment_entity", n, &applied);
 
             // OpenSanctions (opt-in only: sanctions_enabled && key present). The profile
             // carries the stored CNPJ/CIK so the registrationNumber exact routes apply.
             if self.cfg.sanctions_enabled {
-                let _ = self.screen_and_record(&profile, now, report).await;
+                let _ = self.screen_and_record(&profile, report).await;
             }
         } else if lei.is_some() {
             tracing::debug!(
@@ -1324,27 +1340,35 @@ impl<S: RosettaStore> RosettaService<S> {
         }
 
         // Operational touch on the instrument
+        let now = self.clock.now();
         let touch = self.index.load().plan_upsert(
             ResolutionObservation::TouchValidated(RevalidationSubject::Instrument(
                 task.canonical_figi,
             )),
             now,
         );
-        let _ = self.apply_and_sync(touch).await;
+        let n = touch.len();
+        let applied = self.apply_and_sync(touch).await;
+        log_apply_outcome("enrichment_touch", n, &applied);
     }
 
     /// Screens one entity and appends the record plus its revalidation touch. Returns
-    /// whether a screening record was written.
+    /// whether a screening record was written. The record and the touch are stamped with an
+    /// instant read after the OpenSanctions response arrived (Rule D3).
     async fn screen_and_record(
         &self,
         profile: &EntityProfile,
-        now: Timestamp,
         report: &mut MaintenanceReport,
     ) -> bool {
-        let Ok(ScreenResult::Screened(rec)) = self.opensanctions.screen_entity(profile, now).await
+        let Ok(ScreenResult::Screened(mut rec)) = self
+            .opensanctions
+            .screen_entity(profile, self.clock.now())
+            .await
         else {
             return false;
         };
+        let now = self.clock.now();
+        rec.known_at = now;
         let subject = rec.subject.clone();
         let mut ops = self
             .index
@@ -1404,9 +1428,9 @@ impl<S: RosettaStore> RosettaService<S> {
                 }
             }
         }
-        self.revalidate_aliases(lineages, now, report).await;
-        self.revalidate_entities(entities, now, report).await;
-        self.revalidate_screenings(screenings, now, report).await;
+        self.revalidate_aliases(lineages, report).await;
+        self.revalidate_entities(entities, report).await;
+        self.revalidate_screenings(screenings, report).await;
     }
 
     /// Due subjects, oldest first, at most `budget`, plus the stale subjects that can only be
@@ -1497,12 +1521,12 @@ impl<S: RosettaStore> RosettaService<S> {
     async fn revalidate_aliases(
         &self,
         lineages: Vec<AliasLineage>,
-        now: Timestamp,
         report: &mut MaintenanceReport,
     ) {
         if lineages.is_empty() {
             return;
         }
+        let now = self.clock.now();
         let Ok(openfigi_src) = ProviderId::new("openfigi") else {
             return;
         };
@@ -1548,6 +1572,8 @@ impl<S: RosettaStore> RosettaService<S> {
                     continue;
                 }
             };
+            // Rule D3: stamp this chunk after its response arrived.
+            let now = self.clock.now();
 
             let idx = self.index.load();
             let mut ops = Vec::new();
@@ -1627,15 +1653,11 @@ impl<S: RosettaStore> RosettaService<S> {
     /// GLEIF L1 refetch of due entities (one batched call per 200 LEIs). A status (or name /
     /// jurisdiction) change writes a new `PutEntityVersion`; an unchanged record writes only
     /// `TouchValidated`. A failed request writes nothing.
-    async fn revalidate_entities(
-        &self,
-        keys: Vec<EntityKey>,
-        now: Timestamp,
-        report: &mut MaintenanceReport,
-    ) {
+    async fn revalidate_entities(&self, keys: Vec<EntityKey>, report: &mut MaintenanceReport) {
         if keys.is_empty() {
             return;
         }
+        let now = self.clock.now();
         let (with_lei, without_lei): (Vec<(EntityKey, Option<Lei>)>, Vec<_>) = {
             let dir = self
                 .directory
@@ -1667,6 +1689,8 @@ impl<S: RosettaStore> RosettaService<S> {
         let Ok(records) = self.gleif.fetch_l1_batch(&leis).await else {
             return;
         };
+        // Rule D3: stamp the refetched records after the response arrived.
+        let now = self.clock.now();
         let by_lei: HashMap<Lei, GleifL1Record> =
             records.into_iter().map(|r| (r.lei.clone(), r)).collect();
 
@@ -1708,10 +1732,11 @@ impl<S: RosettaStore> RosettaService<S> {
     async fn revalidate_screenings(
         &self,
         subjects: Vec<ScreeningSubject>,
-        now: Timestamp,
         report: &mut MaintenanceReport,
     ) {
         for subject in subjects {
+            // Fresh per subject: earlier iterations waited on the network.
+            let now = self.clock.now();
             let lei = match &subject {
                 ScreeningSubject::Lei(l) => Some(l.clone()),
                 ScreeningSubject::OpenData(od) => self
@@ -1730,7 +1755,7 @@ impl<S: RosettaStore> RosettaService<S> {
                 let _ = self.apply_and_sync(RosettaWriteBatch(vec![touch])).await;
                 continue;
             };
-            if self.screen_and_record(&profile, now, report).await {
+            if self.screen_and_record(&profile, report).await {
                 report.revalidated += 1;
             }
         }
@@ -1962,67 +1987,63 @@ fn opendata_identifier_link(
     }
 }
 
-fn same_parent_link(a: &GleifParentLink, b: &GleifParentLink) -> bool {
-    a.relationship == b.relationship && a.reporting_exception == b.reporting_exception
-}
-
-fn same_parent_links(a: &GleifParentLinks, b: &GleifParentLinks) -> bool {
-    same_parent_link(&a.direct, &b.direct) && same_parent_link(&a.ultimate, &b.ultimate)
-}
-
-/// Plans an entity observation together with freshly learned GLEIF L2 links.
+/// Plans an entity observation together with freshly fetched GLEIF L2 links.
 ///
-/// Parent links are an append-only history; the `parents` of an entity version are derived
-/// by the store from the links known at that version's `known_at`. When the links changed,
-/// the batch carries `AppendParentLinks` (links `known_at == now`) AND a `PutEntityVersion`
-/// at `now`, so the new version picks them up. `EntityProfile::same_payload` ignores
-/// `parents`, so a parents-only change replaces the planned `TouchValidated` with that
-/// version. When the current version is already at `now`, its derived parents include the
-/// new links and no second version is written.
+/// Parent links are an append-only history; the `parents` of a stored version are derived by
+/// the store from the links known at that version's `known_at`. `profile.parents` carries the
+/// fresh links, so core `plan_upsert` (whose `EntityProfile::same_payload` compares parents,
+/// ignoring link `known_at`) emits a `PutEntityVersion` at `now` for a parents-only change,
+/// against the CURRENT version it reads from `idx` at plan time. The links (`known_at == now`)
+/// are appended when they differ from that same current version, and never when `now` would
+/// back-date them before it. When the current version is already at `now`, its derived
+/// parents include the appended links and no second version is written.
 fn plan_entity_with_parents(
     idx: &RosettaIndex,
-    existing: Option<&EntityProfile>,
     profile: EntityProfile,
     links: Option<GleifParentLinks>,
     now: Timestamp,
 ) -> Vec<RosettaWriteOp> {
-    let lei = profile.lei.clone();
-    let mut ops = idx
-        .plan_upsert(ResolutionObservation::Entity(profile.clone()), now)
-        .0;
-    let (Some(links), Some(lei)) = (links, lei) else {
-        return ops;
+    let current = idx.current_entity_for(&profile);
+    let append = match (&links, current) {
+        (Some(l), Some(cur)) => !cur.parents.same_links(l) && now >= cur.known_at,
+        (Some(_), None) => true,
+        (None, _) => false,
     };
-    if existing.is_some_and(|e| same_parent_links(&e.parents, &links)) {
-        return ops;
+    let mut ops = Vec::new();
+    if let (true, Some(links), Some(lei)) = (append, links, profile.lei.clone()) {
+        // Core drops invalid or future-dated links.
+        ops.extend(
+            idx.plan_upsert(ResolutionObservation::ParentLinks { lei, links }, now)
+                .0,
+        );
     }
-    let has_version = ops
-        .iter()
-        .any(|op| matches!(op, RosettaWriteOp::PutEntityVersion { .. }));
-    if !has_version {
-        if let Some(cur) = existing.filter(|cur| now > cur.known_at) {
-            ops.retain(|op| {
-                !matches!(
-                    op,
-                    RosettaWriteOp::TouchValidated {
-                        subject: RevalidationSubject::Entity(_),
-                        ..
-                    }
-                )
-            });
-            let mut next = profile;
-            next.entity_key = cur.entity_key;
-            next.parents = links.clone();
-            next.known_at = now;
-            next.superseded_known_at = None;
-            ops.push(RosettaWriteOp::PutEntityVersion {
-                at: now,
-                profile: next,
-            });
-        }
-    }
-    ops.insert(0, RosettaWriteOp::AppendParentLinks { lei, links });
+    ops.extend(
+        idx.plan_upsert(ResolutionObservation::Entity(profile), now)
+            .0,
+    );
     ops
+}
+
+/// Structured outcome of one best-effort batch apply. Rule S5: only the provider, a fixed
+/// stage name, the op count, a status and the generation are logged, never an identifier.
+fn log_apply_outcome(stage: &'static str, ops: usize, applied: &Result<Generation, RosettaError>) {
+    match applied {
+        Ok(generation) => tracing::debug!(
+            provider = "rosetta",
+            stage,
+            ops,
+            status = "applied",
+            generation = generation.0,
+            "rosetta batch applied"
+        ),
+        Err(_) => tracing::warn!(
+            provider = "rosetta",
+            stage,
+            ops,
+            status = "apply_failed",
+            "rosetta batch rejected; it is retried on a later tick"
+        ),
+    }
 }
 
 /// Adds `TouchValidated` for every open, non-rejected alias lineage the batch writes, so
@@ -3116,5 +3137,246 @@ mod tests {
                 fuzzy_candidates: 0
             }
         )));
+    }
+
+    // ---- Rule D3: every write is stamped after the response it depends on -----------------
+
+    /// Clock that advances one second on EVERY `now()` call, so an instant read before a
+    /// network call is always earlier than one read after its response arrived.
+    #[derive(Debug)]
+    struct TickClock(std::sync::Mutex<Timestamp>);
+
+    impl crate::official::clock::Clock for TickClock {
+        fn now(&self) -> Timestamp {
+            let mut t = self.0.lock().unwrap();
+            *t = t.checked_add(SignedDuration::from_secs(1)).unwrap();
+            *t
+        }
+    }
+
+    type Received = Arc<std::sync::Mutex<Vec<(String, Timestamp)>>>;
+
+    /// Scripted transport that records, per request path, the clock instant at which the
+    /// response was received (reading the shared clock advances it).
+    #[derive(Clone)]
+    struct ClockedTransport {
+        inner: ScriptedTransport,
+        clock: Arc<TickClock>,
+        received: Received,
+    }
+
+    impl crate::http::HttpTransport for ClockedTransport {
+        fn execute<'a>(
+            &'a self,
+            req: &'a crate::http::GatewayRequest,
+        ) -> crate::http::BoxFuture<'a, Result<RawResponse, crate::error::ProviderError>> {
+            let call = self.inner.execute(req);
+            let path = req.resolved_url().path().to_owned();
+            Box::pin(async move {
+                let resp = call.await;
+                let at = crate::official::clock::Clock::now(self.clock.as_ref());
+                self.received.lock().unwrap().push((path, at));
+                resp
+            })
+        }
+    }
+
+    fn received_where(received: &Received, pred: impl Fn(&str) -> bool) -> Vec<Timestamp> {
+        received
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(path, _)| pred(path))
+            .map(|(_, at)| *at)
+            .collect()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn every_persisted_instant_is_stamped_after_its_response_arrived() {
+        let clock = Arc::new(TickClock(std::sync::Mutex::new(t0())));
+        let received: Received = Arc::default();
+        let (of, gl, os) = (
+            ScriptedTransport::new(),
+            ScriptedTransport::new(),
+            ScriptedTransport::new(),
+        );
+        let gw = |t: &ScriptedTransport| {
+            crate::http::HttpGateway::with_transport(
+                Arc::new(ClockedTransport {
+                    inner: t.clone(),
+                    clock: Arc::clone(&clock),
+                    received: Arc::clone(&received),
+                }),
+                crate::rate_limit::RateLimiter::token_bucket(500, 500.0).unwrap(),
+            )
+        };
+        let cfg = RosettaConfig {
+            opensanctions_key: Some(SecretString::new("TEST-KEY-DO-NOT-LOG")),
+            sanctions_enabled: true,
+            ticker_revalidate_after: days(3_650),
+            identifier_revalidate_after: days(3_650),
+            screening_revalidate_after: days(3_650),
+            // Every entity is due on the next tick that has budget left for revalidation.
+            entity_revalidate_after: SignedDuration::ZERO,
+            ..RosettaConfig::default()
+        };
+        let svc = RosettaService::open(
+            MemoryRosettaStore::new(),
+            RosettaGateways {
+                openfigi: gw(&of),
+                gleif: gw(&gl),
+                opensanctions: gw(&os),
+            },
+            None,
+            cfg,
+            Arc::clone(&clock) as Arc<dyn crate::official::clock::Clock>,
+        )
+        .await
+        .unwrap();
+        let is_openfigi = |p: &str| p.contains("/mapping");
+        let is_l1 = |p: &str| p.ends_with("/lei-records");
+        let is_l2 = |p: &str| p.contains("parent");
+        let is_match = |p: &str| p.contains("/match");
+
+        // A. Vendor batch: one OpenFIGI POST. Every alias and instrument version is stamped
+        // after the response arrived (never with the instant the batch started).
+        of.push(RawResponse::ok(PETR4));
+        let brapi = ProviderId::new("brapi").unwrap();
+        let out = svc.resolve_vendor_batch(&brapi, &["PETR4".into()]).await;
+        let figi = resolved_figi(&out[0]);
+        let [of_at] = received_where(&received, is_openfigi)[..] else {
+            panic!("expected one OpenFIGI response");
+        };
+        let snap = svc.store.snapshot().await.unwrap();
+        assert!(!snap.aliases.is_empty() && !snap.instruments.is_empty());
+        for a in &snap.aliases {
+            assert!(
+                a.alias.known_at >= of_at,
+                "alias stamped before the response"
+            );
+        }
+        for i in &snap.instruments {
+            assert!(
+                i.known_at >= of_at,
+                "instrument stamped before the response"
+            );
+        }
+
+        // B. Enrichment (exactly the two queued tasks, no revalidation in this tick):
+        // GLEIF L1 -> instrument version with the issuer LEI; GLEIF L2 -> parent links and
+        // a new entity version at one instant; OpenSanctions -> screening.
+        let lei = synth_lei(71);
+        let name = "Fictitious Alderwood Holdings SA";
+        gl.push(RawResponse::ok(gleif_l1_json(&[(
+            &lei, name, "BR", "ISSUED",
+        )])));
+        gl.push(RawResponse::ok(include_str!(
+            "fixtures/gleif/l2_direct_parent_present.json"
+        )));
+        gl.push(http_404());
+        gl.push(RawResponse::ok(include_str!(
+            "fixtures/gleif/l2_exception_natural_persons.json"
+        )));
+        os.push(RawResponse::ok(include_str!(
+            "fixtures/opensanctions/match_empty.json"
+        )));
+        svc.enqueue_enrichment_for_test(figi.clone(), None, Some(lei.clone()));
+        assert_eq!(svc.enrichment_queue_len(), 2);
+        let report = svc.maintenance_tick(2).await.unwrap();
+        assert_eq!(report.enriched, 2);
+        assert_eq!(report.screened, 1);
+        let [l1_at] = received_where(&received, is_l1)[..] else {
+            panic!("expected one GLEIF L1 response");
+        };
+        let l2 = received_where(&received, is_l2);
+        assert_eq!(
+            l2.len(),
+            3,
+            "direct parent + ultimate 404 + ultimate exception"
+        );
+        let l2_at = l2.iter().copied().max().unwrap();
+        let [os_at] = received_where(&received, is_match)[..] else {
+            panic!("expected one OpenSanctions response");
+        };
+
+        let snap = svc.store.snapshot().await.unwrap();
+        let with_issuer: Vec<_> = snap
+            .instruments
+            .iter()
+            .filter(|i| i.issuer_lei.as_ref() == Some(&lei))
+            .collect();
+        assert_eq!(with_issuer.len(), 1);
+        assert!(
+            with_issuer[0].known_at >= l1_at,
+            "issuer LEI stamped before L1"
+        );
+        let entities: Vec<_> = snap
+            .entities
+            .iter()
+            .filter(|e| e.lei.as_ref() == Some(&lei))
+            .collect();
+        assert_eq!(entities.len(), 1);
+        let v1 = entities[0];
+        assert!(
+            v1.known_at >= l2_at,
+            "entity version stamped before GLEIF L2"
+        );
+        assert!(matches!(
+            v1.parents.direct.relationship,
+            ParentRelationship::KnownParent { .. }
+        ));
+        assert_eq!(
+            v1.parents.direct.known_at, v1.known_at,
+            "links.known_at == at"
+        );
+        assert_eq!(
+            v1.parents.ultimate.known_at, v1.known_at,
+            "links.known_at == at"
+        );
+        assert_eq!(snap.screenings.len(), 1);
+        assert!(
+            snap.screenings[0].known_at >= os_at,
+            "screening stamped before response"
+        );
+        let entity_touch = last_validated(&svc, &RevalidationSubject::Entity(v1.entity_key))
+            .await
+            .unwrap();
+        assert!(entity_touch >= l2_at);
+        let screening_touch = last_validated(
+            &svc,
+            &RevalidationSubject::Screening(ScreeningSubject::Lei(lei.clone())),
+        )
+        .await
+        .unwrap();
+        assert!(screening_touch >= os_at);
+        let instrument_touch = last_validated(&svc, &RevalidationSubject::Instrument(figi))
+            .await
+            .unwrap();
+        assert!(instrument_touch >= os_at);
+
+        // C. Entity revalidation (TTL 0): one GLEIF L1 refetch reporting LAPSED. The new
+        // version is stamped after that response, not at the tick start.
+        gl.push(RawResponse::ok(gleif_l1_json(&[(
+            &lei, name, "BR", "LAPSED",
+        )])));
+        let report = svc.maintenance_tick(10).await.unwrap();
+        assert!(report.revalidated >= 1);
+        let l1_refetch_at = received_where(&received, is_l1).into_iter().max().unwrap();
+        assert!(l1_refetch_at > l1_at);
+        let snap = svc.store.snapshot().await.unwrap();
+        let lapsed: Vec<_> = snap
+            .entities
+            .iter()
+            .filter(|e| {
+                e.lei.as_ref() == Some(&lei)
+                    && e.registration_status == Some(GleifRegistrationStatus::Lapsed)
+            })
+            .collect();
+        assert_eq!(lapsed.len(), 1);
+        assert!(
+            lapsed[0].known_at >= l1_refetch_at,
+            "revalidation stamped before L1"
+        );
+        assert_eq!(lapsed[0].parents, v1.parents, "parents carried unchanged");
     }
 }
