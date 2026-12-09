@@ -17,6 +17,8 @@ pub mod identity;
 pub mod ingest;
 pub mod ipc;
 pub mod logging;
+#[cfg(sentinel_has_rosetta)]
+pub mod rosetta_host;
 pub mod runtime;
 pub mod vault;
 

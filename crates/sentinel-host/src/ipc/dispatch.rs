@@ -148,6 +148,7 @@ pub(crate) async fn dispatch_json(host: &HostInner, role: ClientRole, json: &str
             Ok(_) => {
                 host.vault.lock().await;
                 host.push_vault_state();
+                host.rekey_identity(true);
                 ok(op, &EmptyDto {})
             }
             Err(reply) => reply,
@@ -158,7 +159,12 @@ pub(crate) async fn dispatch_json(host: &HostInner, role: ClientRole, json: &str
                     return err(INVALID_ARGUMENT, "invalid provider id or key name");
                 };
                 match host.vault.delete_secret(&provider, &req.key_name).await {
-                    Ok(()) => ok(op, &EmptyDto {}),
+                    Ok(()) => {
+                        if is_identity_key(&provider) {
+                            host.rekey_identity(false);
+                        }
+                        ok(op, &EmptyDto {})
+                    }
                     Err(e) => vault_error(&e),
                 }
             }
@@ -269,6 +275,7 @@ pub(crate) async fn dispatch_secret(host: &HostInner, role: ClientRole, payload:
             {
                 Ok(()) => {
                     host.push_vault_state();
+                    host.rekey_identity(false);
                     ok(op, &EmptyDto {})
                 }
                 Err(e) => vault_error(&e),
@@ -282,6 +289,7 @@ pub(crate) async fn dispatch_secret(host: &HostInner, role: ClientRole, payload:
             {
                 Ok(()) => {
                     host.push_vault_state();
+                    host.rekey_identity(false);
                     ok(op, &EmptyDto {})
                 }
                 Err(e) => vault_error(&e),
@@ -309,12 +317,20 @@ pub(crate) async fn dispatch_secret(host: &HostInner, role: ClientRole, payload:
                     {
                         host.ingest.clear_plan_mark().await;
                     }
+                    if is_identity_key(&provider) {
+                        host.rekey_identity(false);
+                    }
                     ok(op, &EmptyDto {})
                 }
                 Err(e) => vault_error(&e),
             }
         }
     }
+}
+
+/// Whether a key change of `provider` re-keys the identity service (M1-R).
+fn is_identity_key(provider: &ProviderId) -> bool {
+    ["openfigi", "opensanctions"].contains(&provider.as_str())
 }
 
 /// An event as a JSON frame payload.

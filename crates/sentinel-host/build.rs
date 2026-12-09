@@ -2,7 +2,7 @@
 //! reach downstream crates, so the host probes the same files.
 //!
 //! - `sentinel_has_global`: SPEC-0010 global connectors (Tiingo) are compiled.
-//! - `sentinel_has_rosetta`: SPEC-0025 (`sentinel_core::rosetta`) is compiled (M1-R).
+//! - `sentinel_has_rosetta`: SPEC-0025 (`sentinel_providers::rosetta`) is compiled (M1-R).
 //!
 //! Directives go through `std::io::Write`, so `clippy::print_stdout` stays denied.
 
@@ -22,7 +22,7 @@ fn main() {
         ),
         (
             "sentinel_has_rosetta",
-            "../sentinel-core/src/rosetta/mod.rs",
+            "../sentinel-providers/src/rosetta/mod.rs",
         ),
     ];
     for (cfg, file) in probes {

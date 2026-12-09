@@ -158,6 +158,10 @@ impl HostRuntimeBuilder {
         #[cfg(sentinel_has_global)]
         sentinel_providers::global::register_global_providers(&mut registry)
             .map_err(|_| HostError::Internal("global providers"))?;
+        #[cfg(sentinel_has_rosetta)]
+        sentinel_providers::rosetta::register_rosetta_providers(&mut registry)
+            .map_err(|_| HostError::Internal("rosetta providers"))?;
+        let registry = Arc::new(registry);
         let metrics = Arc::new(Metrics::default());
         replay_opt_ins(&state, &registry, &metrics, clock.now()).await?;
         let transport: Arc<dyn HttpTransport> = match self.transport {
@@ -202,9 +206,35 @@ impl HostRuntimeBuilder {
             }
         }
         let vault = Arc::new(VaultHost::new(state.clone()));
-        let identity: Arc<dyn HostIdentity> = self
-            .identity
-            .unwrap_or_else(|| Arc::new(CanonicalPassthroughResolver));
+        // Identity: the test seam, else SPEC-0025 Rosetta when compiled in (M1-R), else
+        // the fail-closed passthrough.
+        #[cfg(sentinel_has_rosetta)]
+        let rosetta = match self.identity {
+            Some(_) => None,
+            None => Some(
+                crate::rosetta_host::RosettaHost::open(
+                    state.clone(),
+                    Arc::clone(&registry),
+                    Arc::clone(&transport),
+                    Arc::clone(&vault),
+                    self.config.clone(),
+                    Arc::clone(&clock),
+                    Arc::clone(&events),
+                )
+                .await
+                .map_err(HostError::Internal)?,
+            ),
+        };
+        let identity: Arc<dyn HostIdentity> = match self.identity {
+            Some(identity) => identity,
+            #[cfg(sentinel_has_rosetta)]
+            None => match &rosetta {
+                Some(rosetta) => Arc::clone(rosetta) as Arc<dyn HostIdentity>,
+                None => Arc::new(CanonicalPassthroughResolver),
+            },
+            #[cfg(not(sentinel_has_rosetta))]
+            None => Arc::new(CanonicalPassthroughResolver),
+        };
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
         let ingest = Arc::new(Ingest::new(IngestParts {
             clock: Arc::clone(&clock),
@@ -234,6 +264,8 @@ impl HostRuntimeBuilder {
             ingest,
             shutdown_tx,
             parquet_root: self.storage.parquet_root.clone(),
+            #[cfg(sentinel_has_rosetta)]
+            rosetta,
         });
         Ok(Host { inner, _lock: lock })
     }
@@ -290,12 +322,14 @@ pub struct HostInner {
     pub(crate) state: StateStore,
     pub(crate) vault: Arc<VaultHost>,
     pub(crate) identity: Arc<dyn HostIdentity>,
-    pub(crate) registry: ProviderRegistry,
+    pub(crate) registry: Arc<ProviderRegistry>,
     pub(crate) events: Arc<Events>,
     pub(crate) metrics: Arc<Metrics>,
     pub(crate) ingest: Arc<Ingest>,
     shutdown_tx: watch::Sender<bool>,
     parquet_root: PathBuf,
+    #[cfg(sentinel_has_rosetta)]
+    rosetta: Option<Arc<crate::rosetta_host::RosettaHost>>,
 }
 
 impl HostInner {
@@ -309,6 +343,17 @@ impl HostInner {
 
     pub(crate) fn shutdown_rx(&self) -> watch::Receiver<bool> {
         self.shutdown_tx.subscribe()
+    }
+
+    /// Re-keys Rosetta after a vault change (M1-R rebuild-and-swap), in the background.
+    pub(crate) fn rekey_identity(&self, after_lock: bool) {
+        #[cfg(sentinel_has_rosetta)]
+        if let Some(rosetta) = &self.rosetta {
+            let rosetta = Arc::clone(rosetta);
+            tokio::spawn(async move { rosetta.rekey(after_lock).await });
+        }
+        #[cfg(not(sentinel_has_rosetta))]
+        let _ = after_lock;
     }
 
     pub(crate) fn push_vault_state(&self) {
@@ -412,6 +457,10 @@ impl Host {
     pub async fn teardown(&self) {
         self.inner.request_shutdown();
         self.inner.ingest.join_jobs().await;
+        #[cfg(sentinel_has_rosetta)]
+        if let Some(rosetta) = &self.inner.rosetta {
+            rosetta.shutdown().await;
+        }
         self.inner.vault.lock().await;
     }
 }
