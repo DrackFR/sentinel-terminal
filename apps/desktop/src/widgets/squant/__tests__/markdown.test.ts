@@ -137,7 +137,7 @@ describe("safe markdown renderer — hostile input", () => {
     ["'> '×20000 lines", "> *q* `c`\n".repeat(20000)],
   ];
   for (const [name, md] of cases) {
-    it(`renders ${name} (${md.length.toLocaleString("en-US")} chars) in < 100 ms`, () => {
+    it(`renders ${name} (${md.length.toLocaleString("en-US")} chars) in < 100 ms`, { retry: 1 }, () => {
       const t0 = performance.now();
       const el = markdownElement(md);
       const inline = renderInlineMarkdown(md);

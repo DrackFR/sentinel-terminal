@@ -135,9 +135,8 @@ async function freshMount(): Promise<Sample> {
 }
 const round = (v: number): number => Math.round(v * 10) / 10;
 const cold = await freshMount();
-const samples: Sample[] = [];
-for (let i = 0; i < 7; i += 1) samples.push(await freshMount());
-const stat = (key: "cards" | "thumbs" | "cpu"): { median: number; p95: number; all: string } => {
+type Stat = { median: number; p95: number; all: string };
+const stat = (samples: readonly Sample[], key: "cards" | "thumbs" | "cpu"): Stat => {
   const xs = samples.map((x) => x[key]).sort((a, b) => a - b);
   return {
     median: round(xs[Math.floor(xs.length / 2)] ?? Number.NaN),
@@ -145,9 +144,8 @@ const stat = (key: "cards" | "thumbs" | "cpu"): { median: number; p95: number; a
     all: samples.map((x) => round(x[key])).join(", "),
   };
 };
-const cardsStat = stat("cards");
-const thumbsStat = stat("thumbs");
-const cpuStat = stat("cpu");
+const out = (globalThis as { process?: { stdout: { write(s: string): void } } }).process?.stdout;
+let attempt = 0;
 
 beforeEach(() => {
   stubCanvas("record");
@@ -192,11 +190,21 @@ describe("Featured gallery", () => {
     expect(cold.cards).toBeLessThan(150);
   });
 
-  it(`first paint, ${samples.length} fresh-module mounts: cards median ${cardsStat.median} / p95 ${cardsStat.p95} ms [${cardsStat.all}]; incl. 7 thumbnails wall median ${thumbsStat.median} / p95 ${thumbsStat.p95} ms [${thumbsStat.all}], CPU median ${cpuStat.median} / p95 ${cpuStat.p95} ms [${cpuStat.all}] (budget < 150 ms)`, () => {
+  // Owner rule for jsdom perf proxies (SPEC-0020, issue #77): a perf assertion may be re-measured
+  // once; every attempt's numbers are printed, and the budget itself is never changed.
+  it("first paint, 7 fresh-module mounts: cards p95 and incl.-7-thumbnails wall median < 150 ms (numbers printed per attempt)", { retry: 1, timeout: 30_000 }, async () => {
+    attempt += 1;
+    const samples: Sample[] = [];
+    for (let i = 0; i < 7; i += 1) samples.push(await freshMount());
+    const cardsStat = stat(samples, "cards");
+    const thumbsStat = stat(samples, "thumbs");
+    const cpuStat = stat(samples, "cpu");
+    out?.write(
+      `[featured first paint, attempt ${attempt}] cards median ${cardsStat.median} / p95 ${cardsStat.p95} ms [${cardsStat.all}]; incl. 7 thumbnails wall median ${thumbsStat.median} / p95 ${thumbsStat.p95} ms [${thumbsStat.all}]; CPU median ${cpuStat.median} / p95 ${cpuStat.p95} ms [${cpuStat.all}] (budget < 150 ms)\n`,
+    );
     for (const x of samples) expect(x.painted).toBe(7);
     expect(cardsStat.p95).toBeLessThan(150);
-    // The §5 budget is wall time: the median of fresh-module mounts incl. all seven thumbnails is
-    // asserted; CPU time and the p95 are reported beside it (never the minimum).
+    // The section 5 budget is wall time: the median of fresh-module mounts incl. all seven thumbnails.
     expect(thumbsStat.median).toBeLessThan(150);
   });
 
