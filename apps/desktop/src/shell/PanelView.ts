@@ -345,7 +345,12 @@ export class PanelView {
     const tabTitle = this.env.tabTitle();
     // `Launchpad: <tab title>`, without doubling the prefix when the tab is already a launchpad.
     const wsTitle = tabTitle.startsWith("Launchpad: ") ? tabTitle : `Launchpad: ${tabTitle}`;
-    const titleText = this.isSystem ? wsTitle : (o?.title ?? state.title);
+    // An `either` command opened without a security shows no empty selector (prototype 01/02).
+    const selectorHidden = this.eitherScope && (state.symbol === undefined || state.symbol === "") && o?.sec === undefined;
+    // With a visible selector the symbol is already shown there: the title is the function's
+    // (registration, else catalog) title, not the dispatcher's `<SYMBOL> <CODE>` (prototype 04).
+    const baseTitle = this.selector !== undefined && !selectorHidden ? this.functionTitle(state) : state.title;
+    const titleText = this.isSystem ? wsTitle : (o?.title ?? baseTitle);
     const suffix = o?.suffix ?? this.suffix ?? "";
     const chip = o?.chip ?? state.invokedCode;
     const key = `${titleText}|${suffix}|${chip}`;
@@ -364,8 +369,7 @@ export class PanelView {
       this.syncHeaderAction(o?.action);
     }
     if (this.selector !== undefined) {
-      // An `either` command opened without a security shows no empty selector (prototype 01/02).
-      this.selector.el.hidden = this.eitherScope && (state.symbol === undefined || state.symbol === "") && o?.sec === undefined;
+      this.selector.el.hidden = selectorHidden;
       this.selector.update({
         symbol: state.symbol,
         assetClass: state.assetClass,
@@ -373,6 +377,13 @@ export class PanelView {
         phaseLabel: MARKET_PHASE_LABEL[this.phase(state)],
       });
     }
+  }
+
+  /** The function's own title: the widget registration's, else the catalog's, else the panel's. */
+  private functionTitle(state: PanelState): string {
+    const reg = this.env.registry.findWidget(state.invokedCode, state.commandCode)?.title;
+    if (reg !== undefined && reg !== "") return reg;
+    return resolveCommand(state.commandCode)?.title ?? state.title;
   }
 
   /** Places, replaces or removes the demo header action between the freshness badge and Options. */
@@ -557,7 +568,13 @@ export class PanelView {
     const handler = this.exportHandler;
     if (handler === undefined || !this.exportFormats.includes(format)) return false;
     const code = this.mountedCode;
-    handler(format).then(downloadResult, () => log.warn("panel export failed", { code }));
+    let p: Promise<ExportResult>;
+    try {
+      p = Promise.resolve(handler(format));
+    } catch (e) {
+      p = Promise.reject(e);
+    }
+    p.then(downloadResult).catch(() => log.warn("panel export failed", { code }));
     return true;
   }
 

@@ -269,6 +269,18 @@ describe("format.ts (A1 P-27)", () => {
     expect(kit.fmtSigned(-1.5)).toContain("−");
     expect(kit.fmtNumber(Number.NaN)).toBe("—");
   });
+
+  it("format helpers clamp out-of-range digits instead of throwing", () => {
+    expect(kit.fmtNumber(1.5, { dp: 101 })).toBe(kit.fmtNumber(1.5, { dp: 100 }));
+    expect(kit.fmtNumber(1.5, { dp: -1 })).toBe("2");
+    expect(kit.fmtNumber(1.25, { dp: 2.7 })).toBe("1.25");
+    expect(kit.fmtSigned(1, Number.NaN)).toBe("+1.00");
+    expect(kit.fmtSigned(-1, -3)).toBe("−1");
+    expect(kit.fmtPct(1.5, 500)).toBe(`${kit.fmtNumber(1.5, { dp: 100 })}%`);
+    expect(() => kit.formatChange(1, 1, { digits: 101, pctDigits: 500 })).not.toThrow();
+    expect(kit.formatChange(1, 1, { digits: 101, pctDigits: 500 }).dir).toBe("up");
+    expect(kit.formatChange(1, 1, { digits: Number.NaN, pctDigits: -4 })).toMatchObject({ abs: "+1.00", pct: "+1%", dir: "up" });
+  });
 });
 
 describe("market phase (A1 P-27)", () => {

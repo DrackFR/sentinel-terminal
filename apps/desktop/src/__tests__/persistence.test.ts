@@ -429,4 +429,42 @@ describe("persistence v1", () => {
     expect(recentLogs().map((r) => r.message)).toEqual(["workspace reset after a failed start"]);
     expect(JSON.stringify(recentLogs())).not.toContain("broken");
   });
+
+  it("a shell that throws during construction leaves no listeners and never saves", () => {
+    vi.useFakeTimers();
+    document.body.replaceChildren();
+    const root = document.createElement("div");
+    const keyTarget = document.createElement("div");
+    document.body.append(root, keyTarget);
+    const saved = JSON.stringify(sample());
+    const save = vi.fn((_ws: PersistedWorkspaceV1) => true);
+    expect(
+      () =>
+        new Shell(root, {
+          registry: buildRegistry({}, {}),
+          persistence: { load: () => JSON.parse(saved) as PersistedWorkspaceV1, save },
+          keyTarget,
+          clock: false,
+          measureHost: () => {
+            throw new Error("boom");
+          },
+        }),
+    ).toThrow("boom");
+    expect(root.classList.contains("shell")).toBe(false);
+
+    window.dispatchEvent(new Event("pagehide"));
+    const vis = Object.getOwnPropertyDescriptor(document, "visibilityState");
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+    try {
+      document.dispatchEvent(new Event("visibilitychange"));
+    } finally {
+      if (vis !== undefined) Object.defineProperty(document, "visibilityState", vis);
+      else delete (document as unknown as { visibilityState?: string }).visibilityState;
+    }
+    expect(() =>
+      keyTarget.dispatchEvent(new KeyboardEvent("keydown", { key: "t", ctrlKey: true, bubbles: true, cancelable: true })),
+    ).not.toThrow();
+    vi.advanceTimersByTime(5_000);
+    expect(save).not.toHaveBeenCalled();
+  });
 });

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // SPEC-0020 §4.3 workspace tabs: create, close, restore, cycle, rename, reorder, automatic title.
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildRegistry } from "../registry/bootstrap";
 import type {
   CanonicalIdentity,
@@ -85,6 +85,32 @@ describe("tabs", () => {
     expect(h.shell.tabs.activeTab.id).toBe(ids[2]);
     h.key({ key: "9", ctrlKey: true });
     expect(h.shell.tabs.activeTab.id).toBe(ids[ids.length - 1]);
+  });
+
+  it("the tab strip scrolls to the active tab only when it changes", () => {
+    const proto = HTMLElement.prototype as { scrollIntoView?: unknown };
+    const had = Object.prototype.hasOwnProperty.call(proto, "scrollIntoView");
+    const original = proto.scrollIntoView;
+    const scroll = vi.fn();
+    proto.scrollIntoView = scroll;
+    try {
+      h = makeShell();
+      // The first attached render scrolls (a restored off-screen tab must come into view).
+      expect(scroll.mock.calls.length).toBeGreaterThanOrEqual(1);
+      h.key({ key: "t", ctrlKey: true });
+      scroll.mockClear();
+      h.shell.tick();
+      h.shell.tick();
+      h.shell.tick();
+      expect(scroll).toHaveBeenCalledTimes(0);
+      h.key({ key: "Tab", ctrlKey: true });
+      expect(scroll).toHaveBeenCalledTimes(1);
+      h.shell.tick();
+      expect(scroll).toHaveBeenCalledTimes(1);
+    } finally {
+      if (had) proto.scrollIntoView = original;
+      else delete proto.scrollIntoView;
+    }
   });
 
   it("F2 and double-click rename: trim, 48-character cap, empty reverts to automatic", () => {
