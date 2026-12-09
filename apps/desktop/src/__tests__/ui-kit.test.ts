@@ -3,7 +3,7 @@
 // operation, DataTable caps, formatting (A1 PersonalBB P-27 (semantics)) and market phase vectors.
 import { afterEach, describe, expect, it } from "vitest";
 import * as kit from "../ui";
-import { TABLE_ROW_CAP } from "../ui/DataTable";
+import { TABLE_ROW_CAP, TABLE_ROW_PX_XS } from "../ui/DataTable";
 import { MARKET_SESSIONS, formatMsToChange, marketPhase, sessionStateAt } from "../ui/market-phase";
 import { clearLogs, recentLogs } from "../telemetry/logger";
 
@@ -198,6 +198,29 @@ describe("DataTable", () => {
     expect(visible.some((t2) => t2.startsWith("r0"))).toBe(true);
     g.destroy();
   });
+
+  it("size xs adds the compact class and windows on 18px rows", () => {
+    const md = kit.DataTable<R>({ columns, rows: rows(3), rowKey: (r) => r.id });
+    expect(md.el.classList.contains("ui-table--xs")).toBe(false);
+    md.destroy();
+    const t = kit.DataTable<R>({ columns, rows: rows(300), rowKey: (r) => r.id, size: "xs" });
+    document.body.append(t.el);
+    expect(t.el.classList.contains("ui-table--xs")).toBe(true);
+    expect(TABLE_ROW_PX_XS).toBe(18);
+    const spacer = t.el.querySelector<HTMLElement>(".ui-table__spacer")!;
+    const rowsHost = t.el.querySelector<HTMLElement>(".ui-table__rows")!;
+    const body = t.el.querySelector<HTMLElement>(".ui-table__body")!;
+    expect(spacer.style.getPropertyValue("height")).toBe(`${300 * 18}px`);
+    // Scroll to row 50: the window starts 10 rows of overscan earlier, at 40 * 18px.
+    Object.defineProperty(body, "scrollTop", { configurable: true, get: () => 50 * 18 });
+    body.dispatchEvent(new Event("scroll"));
+    expect(rowsHost.style.getPropertyValue("transform")).toBe(`translateY(${40 * 18}px)`);
+    expect(rowsHost.querySelector<HTMLElement>("[role='row']")?.dataset["key"]).toBe("r40");
+    t.update({ size: "md" });
+    expect(t.el.classList.contains("ui-table--xs")).toBe(false);
+    expect(spacer.style.getPropertyValue("height")).toBe(`${300 * 20}px`);
+    t.destroy();
+  });
 });
 
 describe("paintSparkline is pure", () => {
@@ -268,6 +291,18 @@ describe("format.ts (A1 P-27)", () => {
   it("uses U+2212 and returns an em dash for NaN", () => {
     expect(kit.fmtSigned(-1.5)).toContain("−");
     expect(kit.fmtNumber(Number.NaN)).toBe("—");
+  });
+
+  it("format helpers clamp out-of-range digits instead of throwing", () => {
+    expect(kit.fmtNumber(1.5, { dp: 101 })).toBe(kit.fmtNumber(1.5, { dp: 100 }));
+    expect(kit.fmtNumber(1.5, { dp: -1 })).toBe("2");
+    expect(kit.fmtNumber(1.25, { dp: 2.7 })).toBe("1.25");
+    expect(kit.fmtSigned(1, Number.NaN)).toBe("+1.00");
+    expect(kit.fmtSigned(-1, -3)).toBe("−1");
+    expect(kit.fmtPct(1.5, 500)).toBe(`${kit.fmtNumber(1.5, { dp: 100 })}%`);
+    expect(() => kit.formatChange(1, 1, { digits: 101, pctDigits: 500 })).not.toThrow();
+    expect(kit.formatChange(1, 1, { digits: 101, pctDigits: 500 }).dir).toBe("up");
+    expect(kit.formatChange(1, 1, { digits: Number.NaN, pctDigits: -4 })).toMatchObject({ abs: "+1.00", pct: "+1%", dir: "up" });
   });
 });
 

@@ -21,6 +21,8 @@ export class TabStrip {
   private readonly marker: HTMLElement;
   private readonly items = new Map<string, { el: HTMLElement; key: string }>();
   private renaming: string | undefined;
+  /** Tab last scrolled into view (render() scrolls only when the active tab changes). */
+  private scrolledTo: string | undefined;
   private drag: { id: string; x0: number; active: boolean; index: number } | undefined;
   private readonly detach: (() => void)[] = [];
   private readonly onMove = (ev: MouseEvent): void => this.dragMove(ev);
@@ -99,7 +101,13 @@ export class TabStrip {
       }
     }
     this.updateChevrons();
-    this.items.get(activeId)?.el.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    // Scroll only when the active tab changes, so the 1 s tick never undoes a manual
+    // scroll. A detached strip (constructor render) does not count as scrolled.
+    const active = this.items.get(activeId);
+    if (active !== undefined && active.el.isConnected && activeId !== this.scrolledTo) {
+      this.scrolledTo = activeId;
+      active.el.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    }
   }
 
   private buildTab(id: string): HTMLElement {

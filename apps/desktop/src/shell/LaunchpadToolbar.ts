@@ -44,6 +44,9 @@ function setLabel(b: HTMLButtonElement, text: string): void {
   if (s !== null && s.textContent !== text) s.textContent = text;
 }
 
+/** Toolbar label of the page preset (prototype 01: "Desktop 16:9", prototype 02: "Ultrawide 32:9"). */
+const PRESET_BUTTON_LABEL: Readonly<Record<PresetId, string>> = { "16:9": "Desktop 16:9", "32:9": "Ultrawide 32:9" };
+
 /** Desktop ▾: tile presets, then Cascade panels (A1). */
 export function openDesktopMenu(anchor: HTMLElement, ws: WorkspaceModel): { close(): void } {
   const layout = ws.activePage.layout;
@@ -170,7 +173,7 @@ export class LaunchpadToolbar {
     this.lockBtn.setAttribute("aria-pressed", String(layout.locked));
     toggle(this.snapBtn, "on", layout.snap);
     this.snapBtn.setAttribute("aria-pressed", String(layout.snap));
-    setLabel(this.desktopBtn, `Desktop ${layout.preset.id}`);
+    setLabel(this.desktopBtn, PRESET_BUTTON_LABEL[layout.preset.id]);
     setLabel(this.zoomBtn, zoomLabel(layout.zoom));
     const n = layout.panels.length;
     const text = `${n} ${n === 1 ? "panel" : "panels"}`;

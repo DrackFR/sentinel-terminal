@@ -37,6 +37,8 @@ export class CommandBar {
   private opened = false;
   private suggestions: Suggestion[] = [];
   private selected = 0;
+  /** The user moved the selection with the arrow keys since the last refresh (explicit choice). */
+  private selectionMoved = false;
   private target: ExecuteTarget = "current";
   private anchor: HTMLElement | undefined;
   private offer: { line: string; button: ReturnType<typeof Button>; timer: ReturnType<typeof setTimeout> } | undefined;
@@ -190,6 +192,7 @@ export class CommandBar {
     const recent = this.opts.recentLines?.();
     this.suggestions = recent === undefined ? suggest(this.input.value) : suggest(this.input.value, 12, { recentLines: recent });
     this.selected = 0;
+    this.selectionMoved = false;
     this.renderList();
     this.renderHint();
   }
@@ -228,6 +231,7 @@ export class CommandBar {
       return;
     }
     this.selected = (this.selected + delta + n) % n;
+    this.selectionMoved = true;
     this.renderList();
   }
 
@@ -262,10 +266,11 @@ export class CommandBar {
    * Enter applies the selected suggestion (SPEC-0005 behavior) for the exact, prefix, alias,
    * keyword, word and title tiers (`fomc` opens MECO). A fuzzy-tier match (A1 `typo`, `letters`,
    * `title-letters`) is never applied silently: the line fails and "Did you mean" proposes the fix.
+   * A suggestion the user explicitly selected with the arrow keys is not silent, so it applies.
    */
   private completesOnEnter(): boolean {
     const s = this.suggestions[this.selected];
-    if (s === undefined || s.kind !== "command") return true;
+    if (s === undefined || s.kind !== "command" || this.selectionMoved) return true;
     const q = analyzeInput(this.input.value).commandQuery;
     if (q.trim() === "") return true;
     const tier = rankCommands(q, [s.command])[0]?.tier;

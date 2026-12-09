@@ -9,15 +9,20 @@ import { DemoBadge } from "./DemoBadge";
 import { HeatCell } from "./HeatCell";
 import { InlineBar } from "./InlineBar";
 import { KeyValue } from "./KeyValue";
+import { PanelToolbar } from "./PanelToolbar";
 import { Radio } from "./Radio";
 import { Segmented } from "./Segmented";
 import { Select } from "./Select";
+import { Slider } from "./Slider";
 import { Sparkline } from "./Sparkline";
 import { StatFigure } from "./StatFigure";
 import { Statement } from "./Statement";
 import { Switch } from "./Switch";
 import { Tabs } from "./Tabs";
 import { TextInput } from "./TextInput";
+import { attachTooltip } from "./Tooltip";
+import { TreeNav } from "./TreeNav";
+import { fmtSigned } from "./format";
 import { ICON_NAMES, type IconName, icon } from "./icons";
 import { type Tone, h } from "./types";
 
@@ -93,6 +98,19 @@ export function renderKitGallery(root: HTMLElement): () => void {
       }),
     ).el;
   const kbd = (text: string): HTMLElement => h("span", "kbd", text);
+  /** Numbered anatomy marker (prototype .callout); `inline` sits in the row without a stem. */
+  const callout = (n: number, inline = false): HTMLElement => h("span", `gallery__callout${inline ? " gallery__callout--inl" : ""}`, String(n));
+  /** Wraps a header part with its numbered callout above it (prototype .cw). */
+  const cw = (part: HTMLElement, n: number): HTMLElement => {
+    const w = h("span", "gallery__cw");
+    w.append(part, callout(n));
+    return w;
+  };
+  const smSelect = (value: string, text: string, mod: "sm" | "bare" = "sm"): HTMLElement => {
+    const s = keep(Select({ options: [{ value, label: text }], value, onChange: noop })).el;
+    s.classList.add(`ui-select--${mod}`);
+    return s;
+  };
   const btnIcon = (name: IconName, cls: string): HTMLElement => {
     const b = h("button", cls);
     b.type = "button";
@@ -140,7 +158,8 @@ export function renderKitGallery(root: HTMLElement): () => void {
   const sd = h("span", "panel__drag");
   sd.append(icon("drag", 12));
   const sc = h("span", "panel__chip", "BAS");
-  const st = h("span", "panel__title", "Broker activity");
+  const st = h("span", "panel__title gallery__cw", "Broker activity");
+  st.append(callout(3));
   const sec = h("span", "panel__sec");
   const secBtn = h("span", "panel__sec-btn");
   secBtn.append(document.createTextNode("WDOZ6 "), h("em", "", "FUT"), icon("chevron-down", 10));
@@ -152,24 +171,37 @@ export function renderKitGallery(root: HTMLElement): () => void {
   fresh.append(h("span", "freshness-badge__dot"), document.createTextNode("A"));
   const opt = h("span", "panel__opt");
   opt.append(icon("menu", 12), document.createTextNode("Options"));
-  sh.append(sd, sc, st, h("span", "panel__sp"), sec, link, h("span", "panel__gap"), fresh, opt, btnIcon("maximize", "panel__btn"), btnIcon("close", "panel__btn panel__close"));
+  sh.append(
+    cw(sd, 1),
+    cw(sc, 2),
+    st,
+    h("span", "panel__sp"),
+    cw(sec, 4),
+    cw(link, 5),
+    h("span", "panel__gap"),
+    cw(fresh, 6),
+    cw(opt, 7),
+    cw(btnIcon("maximize", "panel__btn"), 8),
+    cw(btnIcon("close", "panel__btn panel__close"), 9),
+  );
   const ftabRow = h("div", "panel__ftabs");
   ["Security view", "Market view", "Broker view"].forEach((t, i) => ftabRow.append(h("span", `panel__ftab${i === 0 ? " is-active" : ""}`, t)));
-  const toolRow = h("div", "ui-toolrow gallery__toolrow");
-  toolRow.append(
-    h("span", "faint", "Exchange"),
-    keep(Select({ options: [{ value: "b3", label: "Brazil (B3)" }], value: "b3", onChange: noop })).el,
-    h("span", "faint", "Filter"),
-    keep(Select({ options: [{ value: "all", label: "All" }], value: "all", onChange: noop })).el,
-  );
+  ftabRow.append(callout(10, true), h("span", "faint gallery__callnote", "function tabs"));
+  const toolRow = keep(
+    PanelToolbar({
+      left: [h("span", "faint", "Exchange"), smSelect("b3", "Brazil (B3)"), h("span", "faint", "Filter"), smSelect("all", "All")],
+      right: [callout(11, true), h("span", "faint", "tool row")],
+    }),
+  ).el;
+  toolRow.classList.add("gallery__toolrow");
   sample.append(sh, ftabRow, toolRow);
   anat.append(sample);
   anatomy.append(anat);
   const legend = h("div", "gallery__legend");
   [
     "Drag handle",
-    "Function code",
-    "Title",
+    "Code chip",
+    "Function title",
     "Security selector",
     "Link group",
     "Freshness",
@@ -350,6 +382,41 @@ export function renderKitGallery(root: HTMLElement): () => void {
   );
   data.append(table.el);
 
+  label(data, "Compact variant .xs (18px rows, 11px)");
+  interface Flow {
+    readonly ticker: string;
+    readonly last: number;
+    readonly pct: number;
+    readonly vol: string;
+    readonly flow: number;
+  }
+  const flows: Flow[] = [
+    { ticker: "PETR4", last: 38.12, pct: 1.42, vol: "41.2M", flow: 72 },
+    { ticker: "VALE3", last: 61.4, pct: -0.86, vol: "28.9M", flow: -44 },
+    { ticker: "ITUB4", last: 39.85, pct: 0.21, vol: "22.4M", flow: 18 },
+  ];
+  const xs = keep(
+    DataTable<Flow>({
+      size: "xs",
+      columns: [
+        { id: "ticker", header: "Ticker", value: (r) => r.ticker },
+        { id: "last", header: "Last", align: "right", width: "51px", value: (r) => r.last.toFixed(2) },
+        { id: "pct", header: "%Chg", align: "right", width: "63px", value: (r) => `${fmtSigned(r.pct)}%`, tone: (r) => tone(r.pct) },
+        { id: "vol", header: "Vol", align: "right", width: "54px", value: (r) => r.vol },
+        {
+          id: "flow",
+          header: "Net flow",
+          width: "110px",
+          value: () => null,
+          render: (r) => keep(InlineBar({ value: Math.abs(r.flow), min: 0, max: 100, tone: tone(r.flow) })).el,
+        },
+      ],
+      rows: flows,
+      rowKey: (r) => r.ticker,
+    }),
+  );
+  data.append(xs.el);
+
   label(data, "Heat cells (7-step diverging ramp)");
   const heat = h("div", "gallery__heat");
   for (const v of [-3, -2, -1, 0, 1, 2, 3]) {
@@ -455,12 +522,15 @@ export function renderKitGallery(root: HTMLElement): () => void {
   in2.el.classList.add("gallery__w150");
   in3.el.classList.add("gallery__w90");
   items(ctl, in1.el, in2.el, in3.el);
-  items(
-    ctl,
-    keep(Select({ options: [{ value: "1Y", label: "1 Year" }], value: "1Y", onChange: noop })).el,
-    keep(Select({ options: [{ value: "reg", label: "Regression" }], value: "reg", onChange: noop })).el,
-    keep(TextInput({ value: "120", kind: "number", size: "sm", label: "Window" })).el,
-  );
+  const year = keep(Select({ options: [{ value: "1Y", label: "1 Year" }], value: "1Y", onChange: noop })).el;
+  const reg = keep(Select({ options: [{ value: "reg", label: "Regression" }], value: "reg", onChange: noop })).el;
+  year.classList.add("gallery__w120");
+  reg.classList.add("gallery__w120");
+  const windowField = h("span", "gallery__field");
+  const windowInput = keep(TextInput({ value: "120", kind: "number", size: "sm", label: "Window" })).el;
+  windowInput.classList.add("gallery__w46");
+  windowField.append(h("span", "faint", "Window"), windowInput);
+  items(ctl, year, reg, smSelect("10D", "10D"), windowField, smSelect("USD", "USD", "bare")).classList.add("gallery__inputs");
   label(ctl, "Segmented · checkbox · radio · switch");
   items(
     ctl,
@@ -516,7 +586,7 @@ export function renderKitGallery(root: HTMLElement): () => void {
     pairOf(badge("*", "--warn"), h("span", "faint", "end of day")),
     keep(DemoBadge()).el,
   );
-  label(ctl, "Menu · function tabs");
+  label(ctl, "Menu · tooltip");
   const mrow = h("div", "gallery__items gallery__items--top");
   mrow.append(
     staticMenu(220, [
@@ -533,9 +603,21 @@ export function renderKitGallery(root: HTMLElement): () => void {
       { label: "Close panel", icon: "close", key: "Esc Esc", cls: "is-danger" },
     ]),
   );
+  // Static samples of the kit tooltip (plain text, as attachTooltip renders it; the prototype's rich
+  // cards are a recorded deviation).
+  const tips = h("div", "gallery__tips");
+  tips.append(
+    h("div", "ui-tooltip is-static", "Ethereum Classic · ETC CRYPTO. Click to open all quotes (QM); drag to load the ticker into a panel."),
+    h("div", "ui-tooltip is-static", "AI extracted: “Net revenue rose 14% year on year” · 10-Q p.12 · auto_extracted"),
+  );
+  mrow.append(tips);
   ctl.append(mrow);
-  const ftabs = h("div", "gallery__block");
-  ftabs.append(
+  label(ctl, "Function tab row 22px · tool row 24px");
+  const ftFrame = h("div", "gallery__frame gallery__ftframe");
+  const ftRow = h("div", "gallery__ftrow");
+  const ftExport = h("span", "ui-tabs__tab gallery__ftexport");
+  ftExport.append(icon("export", 10));
+  ftRow.append(
     keep(
       Tabs({
         items: ["Vol table", "3D surface", "Term", "Skew", "Dividends", "Prices"].map((x) => ({ id: x, label: x })),
@@ -544,8 +626,34 @@ export function renderKitGallery(root: HTMLElement): () => void {
         onSelect: noop,
       }),
     ).el,
+    ftExport,
   );
-  ctl.append(ftabs);
+  const sized = (el: HTMLElement, cls: string): HTMLElement => {
+    el.classList.add(cls);
+    return el;
+  };
+  ftFrame.append(
+    ftRow,
+    keep(
+      PanelToolbar({
+        left: [
+          h("span", "faint", "Period"),
+          smSelect("1Y", "1 Year"),
+          // The prototype's Regression checkbox is left out: the ISO dates are wider than the prototype's
+          // MM/DD/YY, and the checkbox already appears in the choices row above.
+          h("span", "faint", "Window"),
+          sized(keep(TextInput({ value: "120", kind: "number", size: "sm", label: "Window" })).el, "gallery__w46"),
+          sized(keep(TextInput({ value: "2026-12-01", kind: "date", size: "sm", label: "From" })).el, "gallery__wdate"),
+          h("span", "faint", "–"),
+          sized(keep(TextInput({ value: "2026-12-07", kind: "date", size: "sm", label: "To" })).el, "gallery__wdate"),
+          keep(Button({ label: "Set", variant: "glass", size: "sm", onClick: noop })).el,
+        ],
+      }),
+    ).el,
+  );
+  const ftWrap = h("div", "gallery__block");
+  ftWrap.append(ftFrame);
+  ctl.append(ftWrap);
   label(ctl, "Command palette (Ctrl K)");
   const pal = h("div", "command-bar gallery__palette");
   const ph = h("div", "command-bar__head");
@@ -607,6 +715,7 @@ export function renderKitGallery(root: HTMLElement): () => void {
     const cell = h("span", "gallery__icon");
     cell.dataset["icon"] = name;
     cell.append(icon(name, 12));
+    keep({ destroy: attachTooltip(cell, name) });
     icons.append(cell);
   }
   marks.append(icons);
@@ -623,6 +732,24 @@ export function renderKitGallery(root: HTMLElement): () => void {
     chip("CHIP", "code"),
   );
   marks.append(type1, type2);
+  // Kit components prototype 00 does not draw (owner decision 30.v8: Slider and TreeNav only).
+  label(marks, "Slider · tree");
+  const sliderTree = h("div", "gallery__items gallery__items--top");
+  const slider = keep(Slider({ value: 60, min: 0, max: 100, step: 5, label: "Opacity", format: (v) => `${v}%`, onChange: noop })).el;
+  slider.classList.add("gallery__slider");
+  const tree = keep(
+    TreeNav({
+      sections: [
+        { id: "eq", label: "Equities", items: [{ id: "br", label: "Brazil" }, { id: "us", label: "United States" }] },
+        { id: "rates", label: "Rates", collapsed: true, items: [{ id: "di", label: "DI futures" }] },
+      ],
+      activeId: "br",
+      onSelect: noop,
+    }),
+  ).el;
+  tree.classList.add("gallery__tree");
+  sliderTree.append(slider, tree);
+  marks.append(sliderTree);
 
   root.append(page);
 

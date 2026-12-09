@@ -105,6 +105,24 @@ describe("new-tab page", () => {
     expect(h.shell.layout.panels.map((p) => p.commandCode)).toEqual(["DES"]);
   });
 
+  it("each recent thumbnail accents the panel that was focused when the screen was saved", () => {
+    h = shell();
+    h.open("AAPL DES");
+    h.open("MSFT G");
+    const [first, second] = h.shell.layout.panels.map((p) => p.id);
+    h.shell.layout.focus(second!);
+    h.shell.tabs.saveScreen("A");
+    h.shell.layout.focus(first!);
+    h.shell.tabs.saveScreen("B");
+    h.key({ key: "t", ctrlKey: true });
+    const accent = (name: string): number[] => {
+      const row = nt(h!).querySelector<HTMLElement>(`.nt-recent .rec[data-screen="${name}"]`)!;
+      return [...row.querySelectorAll(".thumb__r")].flatMap((r, i) => (r.classList.contains("is-on") ? [i] : []));
+    };
+    expect(accent("A")).toEqual([1]);
+    expect(accent("B")).toEqual([0]);
+  });
+
   it("pinned securities persist (max 12) and render as chips outside demo mode; snapshot shows the Statement", () => {
     const store = createMemoryPersistence();
     h = shell({ persistence: store });

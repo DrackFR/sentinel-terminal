@@ -263,6 +263,23 @@ describe("LayoutManager (launchpad page model)", () => {
     expect(Math.max(...m.panels.map((p) => p.z))).toBeLessThanOrEqual(10_001);
   });
 
+  it("cycleFocus from no focus: +1 picks the first panel, -1 picks the last", () => {
+    const m = page(3);
+    const ids = m.panels.map((p) => p.id);
+    // No public API clears focus while panels exist; force the latent state.
+    const clear = (): void => {
+      (m as unknown as { focusedId: string | undefined }).focusedId = undefined;
+    };
+    clear();
+    expect(m.cycleFocus(-1)).toBe(ids[2]);
+    clear();
+    expect(m.cycleFocus(1)).toBe(ids[0]);
+    // With focus present, wrapping is unchanged.
+    m.focus(ids[0]!);
+    expect(m.cycleFocus(-1)).toBe(ids[2]);
+    expect(m.cycleFocus(1)).toBe(ids[0]);
+  });
+
   it("locked pages refuse geometry changes and close but still open panels", () => {
     const m = page(2);
     const id = m.panels[0]!.id;

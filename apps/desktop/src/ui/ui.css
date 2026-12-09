@@ -272,6 +272,12 @@
   pointer-events: none;
 }
 
+/* In-flow sample of the tooltip look (kit gallery). */
+.ui-tooltip.is-static {
+  position: relative;
+  z-index: auto;
+}
+
 /* ---------- buttons (§12) ---------- */
 .ui-btn {
   display: inline-flex;
@@ -478,6 +484,20 @@
 
 .ui-select .ui-icon {
   color: var(--text-faint);
+}
+
+/* base.css .select.sm / .select.bare (tool rows, inline unit pickers). */
+.ui-select--sm {
+  height: 18px;
+  padding: 0 5px;
+  gap: 4px;
+  font-size: var(--fs-label);
+}
+
+.ui-select--bare {
+  padding: 0 4px;
+  border-color: transparent;
+  background: transparent;
 }
 
 .ui-listbox {
@@ -1141,6 +1161,28 @@
   color: var(--text-faint);
 }
 
+/* Compact variant (base.css .tbl.xs): 18px rows, 11px cells, 10px headers. DataTable's
+   windowing uses the matching 18px row constant for size "xs". */
+.ui-table--xs {
+  font-size: var(--fs-label);
+}
+
+.ui-table--xs .ui-table__head,
+.ui-table--xs .ui-table__row,
+.ui-table--xs .ui-table__group {
+  height: 18px;
+}
+
+.ui-table--xs .ui-table__th,
+.ui-table--xs .ui-table__td {
+  padding: 0 5px;
+}
+
+.ui-table--xs .ui-table__th,
+.ui-table--xs .ui-table__group {
+  font-size: var(--fs-micro);
+}
+
 /* ---------- data marks (§15) ---------- */
 .ui-ibar {
   position: relative;
@@ -1446,6 +1488,68 @@
   height: 72px;
 }
 
+/* The anatomy callouts sit above the sample header: nothing on their path may clip. */
+.panel.gallery__panel,
+.gallery__panel .panel__title,
+.ui-toolrow.gallery__toolrow {
+  overflow: visible;
+}
+
+.gallery__cw {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.gallery__callout {
+  position: absolute;
+  left: 50%;
+  top: -22px;
+  z-index: 5;
+  width: 14px;
+  height: 14px;
+  margin-left: -7px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--bg);
+  font-family: var(--font-ui);
+  font-size: var(--fs-chip);
+  font-weight: 600;
+  line-height: 14px;
+  text-align: center;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.gallery__callout::after {
+  content: "";
+  position: absolute;
+  left: 6.5px;
+  top: 14px;
+  width: 1px;
+  height: 6px;
+  background: var(--accent-line);
+}
+
+.gallery__callout--inl {
+  position: relative;
+  left: auto;
+  top: auto;
+  flex: none;
+  align-self: center;
+  margin: 0 0 0 10px;
+}
+
+.gallery__callout--inl::after {
+  display: none;
+}
+
+.gallery__callnote {
+  align-self: center;
+  margin-left: 6px;
+  font-weight: 400;
+}
+
 .gallery__legend {
   display: flex;
   flex-wrap: wrap;
@@ -1478,6 +1582,21 @@
   display: flex;
   align-items: stretch;
   height: var(--titlebar-h);
+  overflow: hidden;
+}
+
+/* Sample tabs keep their natural width (prototype); the trailing window controls clip instead. */
+.gallery__tabsrow .tabs,
+.gallery__tabsrow .tab,
+.gallery__tabsrow .winctl__btn {
+  flex: none;
+}
+
+.gallery__tabsrow .winctl {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  justify-content: flex-end;
 }
 
 .gallery__cmdline {
@@ -1543,6 +1662,72 @@
 
 .gallery__w90 {
   width: 90px;
+}
+
+.gallery__w120 {
+  width: 120px;
+}
+
+/* Fits an ISO date (YYYY-MM-DD) in a size "sm" input. */
+.gallery__wdate {
+  width: 83px;
+}
+
+.gallery__w46 {
+  width: 46px;
+}
+
+.gallery__field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-label);
+}
+
+.gallery__tips {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 0;
+}
+
+.gallery__ftframe {
+  margin: 0;
+  overflow: hidden;
+}
+
+.gallery__ftrow {
+  display: flex;
+  align-items: stretch;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+
+/* ISO dates are wider than the prototype's MM/DD/YY: a 6px gap keeps the row on one line. */
+.gallery__ftframe .ui-toolrow {
+  gap: 6px;
+}
+
+.gallery__ftframe .ui-toolrow > * {
+  flex: none;
+}
+
+.gallery__ftrow .ui-tabs {
+  flex: 1 1 auto;
+  border-bottom: 0;
+}
+
+.gallery__ftexport {
+  margin-left: auto;
+}
+
+.gallery__slider {
+  width: 180px;
+}
+
+.gallery__tree {
+  width: 180px;
 }
 
 .gallery__pairs {

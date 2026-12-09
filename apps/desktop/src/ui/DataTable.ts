@@ -1,5 +1,6 @@
-// DataTable (SPEC-0020 §4.12): div grid with ARIA table roles, sticky header, 20px rows, collapsible
-// groups, windowed above 100 rows, hard cap of 1,000 rows (S3). Static or reference data only.
+// DataTable (SPEC-0020 §4.12): div grid with ARIA table roles, sticky header, 20px rows (18px for the
+// compact size "xs"), collapsible groups, windowed above 100 rows, hard cap of 1,000 rows (S3). Static
+// or reference data only.
 import { getLogger } from "../telemetry/logger";
 import { icon } from "./icons";
 import { Listeners, type Tone, type UiComponent, h } from "./types";
@@ -9,6 +10,8 @@ const log = getLogger("ui");
 export const TABLE_ROW_CAP = 1000;
 export const TABLE_WINDOW_THRESHOLD = 100;
 export const TABLE_ROW_PX = 20;
+/** Row height of the compact `size: "xs"` variant (base.css `.tbl.xs`). */
+export const TABLE_ROW_PX_XS = 18;
 const OVERSCAN = 10;
 
 export interface Column<R> {
@@ -33,6 +36,8 @@ export interface DataTableProps<R> {
   onSelect?: (key: string) => void;
   onActivate?: (key: string) => void;
   maxRows?: number;
+  /** Density: `md` (default, 20px rows, 12px) or the compact `xs` (18px rows, 11px). */
+  size?: "md" | "xs";
 }
 
 type Line<R> = { kind: "group"; name: string; count: number } | { kind: "row"; row: R };
@@ -151,21 +156,23 @@ export function DataTable<R>(props: DataTableProps<R>): UiComponent<DataTablePro
   const renderRows = (): void => {
     const windowed = lines.length > TABLE_WINDOW_THRESHOLD;
     el.classList.toggle("is-windowed", windowed);
+    const rowPx = p.size === "xs" ? TABLE_ROW_PX_XS : TABLE_ROW_PX;
     if (!windowed) {
       spacer.style.setProperty("height", "0px");
       rowsHost.style.setProperty("transform", "none");
       rowsHost.replaceChildren(...lines.map(lineEl));
       return;
     }
-    const visible = Math.max(30, Math.ceil(body.clientHeight / TABLE_ROW_PX));
-    const start = Math.max(0, Math.floor(body.scrollTop / TABLE_ROW_PX) - OVERSCAN);
+    const visible = Math.max(30, Math.ceil(body.clientHeight / rowPx));
+    const start = Math.max(0, Math.floor(body.scrollTop / rowPx) - OVERSCAN);
     const end = Math.min(lines.length, start + visible + 2 * OVERSCAN);
-    spacer.style.setProperty("height", `${lines.length * TABLE_ROW_PX}px`);
-    rowsHost.style.setProperty("transform", `translateY(${start * TABLE_ROW_PX}px)`);
+    spacer.style.setProperty("height", `${lines.length * rowPx}px`);
+    rowsHost.style.setProperty("transform", `translateY(${start * rowPx}px)`);
     rowsHost.replaceChildren(...lines.slice(start, end).map(lineEl));
   };
 
   const render = (): void => {
+    el.classList.toggle("ui-table--xs", p.size === "xs");
     buildLines();
     renderHead();
     renderRows();

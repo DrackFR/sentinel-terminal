@@ -508,7 +508,8 @@ export class LayoutManager {
       return undefined;
     }
     const idx = this.panelList.findIndex((p) => p.id === this.focusedId);
-    const next = this.panelList[(idx + delta + n * 2) % n] as PanelState;
+    const nextIdx = idx < 0 ? (delta > 0 ? 0 : n - 1) : (idx + delta + n) % n;
+    const next = this.panelList[nextIdx] as PanelState;
     this.focus(next.id);
     return next.id;
   }

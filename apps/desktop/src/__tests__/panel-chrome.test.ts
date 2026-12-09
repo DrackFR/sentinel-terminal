@@ -2,7 +2,7 @@
 // SPEC-0020 §4.6 / §4.7 panel chrome: header order, focus, security selector, link groups, Options,
 // export, help, the Panel Host API, mount hardening and the A1 freshness popover.
 // A1 source: PersonalBB P-27 (semantics)
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { COMMANDS } from "../command-bar/catalog";
 import { buildRegistry } from "../registry/bootstrap";
 import type { WidgetMountContext, WidgetRegistration } from "../registry/contracts";
@@ -177,6 +177,37 @@ describe("Options, export and help", () => {
     expect(create).toHaveBeenCalledTimes(1);
     expect(create.mock.calls[0]![0]).toBeInstanceOf(Blob);
     expect(clicks).toHaveBeenCalledTimes(1);
+  });
+
+  it("a synchronously throwing export handler is logged, never thrown", async () => {
+    const probe = newProbe();
+    const handler = vi.fn((_format: string): Promise<{ filename: string; mime: string; data: string }> => {
+      throw new Error("boom AAPL");
+    });
+    h = withWidgets([widget(["DES"], probe, (host) => host.setExportHandler(handler, ["csv"]))]);
+    h.open("AAPL DES");
+    const code = h.shell.layout.panels[0]!.invokedCode;
+    clearLogs();
+    // jsdom reports listener exceptions as window 'error' events rather than rethrowing them.
+    const reported: unknown[] = [];
+    const onError = (e: ErrorEvent): void => {
+      reported.push(e.error);
+      e.preventDefault();
+    };
+    window.addEventListener("error", onError);
+    onTestFinished(() => window.removeEventListener("error", onError));
+    expect(() => h!.key({ key: "e", ctrlKey: true })).not.toThrow();
+    await flush();
+    const failures = () => recentLogs().filter((r) => r.message === "panel export failed");
+    expect(failures().map((r) => r.fields)).toEqual([{ code }]);
+    // The same handler through the Options menu item.
+    panelEl(h).querySelector<HTMLButtonElement>(".panel__opt")!.click();
+    const item = document.querySelector<HTMLElement>('.ui-menu__item[data-id="export-csv"]')!;
+    expect(() => item.click()).not.toThrow();
+    await flush();
+    expect(handler).toHaveBeenCalledTimes(2);
+    expect(failures().map((r) => r.fields)).toEqual([{ code }, { code }]);
+    expect(reported).toEqual([]);
   });
 
   it("F1 opens the help sheet with the PanelHelp text", () => {
@@ -384,6 +415,36 @@ describe("freshness badge and popover (A1, P-27)", () => {
     const btn = panelEl(h).querySelector<HTMLElement>(".panel__sec-btn")!;
     expect(btn.getAttribute("aria-label")).toBe("AAPL EQ · Open");
     expect(btn.textContent).toBe("AAPLEQ");
+  });
+
+  it("a panel with a visible selector shows the function title, not '<SYMBOL> <CODE>'", () => {
+    const titleOf = (i = 0): string => panelEl(h!, i).querySelector(".panel__title-text")?.textContent ?? "";
+    // Catalog title when no widget is registered.
+    h = withWidgets([]);
+    h.open("AAPL DES");
+    const des = COMMANDS.find((c) => c.code === "DES")!;
+    expect(titleOf()).toBe(des.title);
+    expect(titleOf()).not.toContain("AAPL");
+    expect(panelEl(h).querySelector(".panel__sec-btn")?.textContent).toContain("AAPL");
+    // The accessible name keeps the symbol, so same-function panels stay distinguishable.
+    expect(panelEl(h).getAttribute("aria-label")).toBe(`DES AAPL ${des.title}`);
+    h.open("MSFT DES");
+    expect(panelEl(h, 1).getAttribute("aria-label")).toBe(`DES MSFT ${des.title}`);
+    h.shell.layout.closePanel(h.shell.layout.panels[1]!.id);
+    // The persisted / tab-facing PanelSpec title is unchanged.
+    expect(h.shell.layout.panels[0]!.title).toBe("AAPL DES");
+    // displayOverride.title still wins.
+    h.shell.layout.setDisplayOverride(h.shell.layout.panels[0]!.id, { title: "Override title" });
+    expect(titleOf()).toBe("Override title");
+    // A global panel keeps its own title.
+    h.open("WEI");
+    const wei = h.shell.layout.panels[1]!;
+    expect(titleOf(1)).toBe(wei.title);
+    h.destroy();
+    // The widget registration title wins over the catalog title.
+    h = withWidgets([widget(["DES"], newProbe())]);
+    h.open("AAPL DES");
+    expect(titleOf()).toBe("Probe");
   });
 
   it("the WS system panel has no badge and no popover", () => {

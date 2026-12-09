@@ -300,9 +300,12 @@ describe("launchpad toolbar through DOM events (§4.5)", () => {
     btn(h, "Lock layout").click();
     btn(h, "Snap 8px").click();
     expect(h.shell.layout.snap).toBe(false);
-    h.root.querySelector<HTMLElement>('.tbtn[data-action="desktop"]')!.click();
+    const desktop = h.root.querySelector<HTMLElement>('.tbtn[data-action="desktop"]')!;
+    expect(desktop.textContent).toContain("Desktop 16:9");
+    desktop.click();
     item("preset:32:9").click();
     expect(h.shell.layout.preset.id).toBe("32:9");
+    expect(desktop.textContent).toContain("Ultrawide 32:9");
     h.root.querySelector<HTMLElement>('.tbtn[data-action="zoom"]')!.click();
     item("zoom:1.15").click();
     expect(h.shell.layout.zoom).toBe(1.15);

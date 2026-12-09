@@ -193,18 +193,31 @@ export class Shell {
     });
     this.unsubscribeWs = this.tabs.subscribe(() => this.sync());
     this.unsubscribeRestored = this.tabs.onPagesRestored((pages) => this.resolvePages(pages));
-    this.keyTarget.addEventListener("keydown", this.keyListener);
-    document.addEventListener("visibilitychange", this.onHidden);
-    window.addEventListener("pagehide", this.onPageHide);
+    try {
+      this.keyTarget.addEventListener("keydown", this.keyListener);
+      document.addEventListener("visibilitychange", this.onHidden);
+      window.addEventListener("pagehide", this.onPageHide);
 
-    if (this.demo !== undefined) {
-      this.applyDemo(this.demo);
-    } else {
-      this.sync();
-      this.resolveRestored();
+      if (this.demo !== undefined) {
+        this.applyDemo(this.demo);
+      } else {
+        this.sync();
+        this.resolveRestored();
+      }
+      this.tick();
+      if (opts.clock !== false) this.startClock();
+    } catch (e) {
+      // A half-built shell must not survive as a zombie: its key, visibility
+      // and pagehide listeners would keep flushing the broken workspace over
+      // the recovery shell's. Destroy the model first so teardown never saves.
+      try {
+        this.tabs.destroy();
+        this.destroy();
+      } catch {
+        // Keep the original error.
+      }
+      throw e;
     }
-    this.tick();
-    if (opts.clock !== false) this.startClock();
   }
 
   // --- accessors (test compatibility) ----------------------------------------

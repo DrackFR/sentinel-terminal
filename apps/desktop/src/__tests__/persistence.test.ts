@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // SPEC-0020 §4.9 workspace persistence (v1): round trip, fallbacks, caps, quota, demo isolation,
 // S4/D2 mock-FIGI drop, and the A1 rect repair (PersonalBB P-25 (semantics)).
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { buildRegistry } from "../registry/bootstrap";
 import type { DataHubClient } from "../registry/contracts";
 import {
@@ -428,5 +428,52 @@ describe("persistence v1", () => {
     expect(JSON.parse(st.m.get(WORKSPACE_STORAGE_KEY)!)).toEqual(a);
     expect(recentLogs().map((r) => r.message)).toEqual(["workspace reset after a failed start"]);
     expect(JSON.stringify(recentLogs())).not.toContain("broken");
+  });
+
+  it("a shell that throws during construction leaves no listeners and never saves", () => {
+    vi.useFakeTimers();
+    document.body.replaceChildren();
+    const root = document.createElement("div");
+    const keyTarget = document.createElement("div");
+    document.body.append(root, keyTarget);
+    const saved = JSON.stringify(sample());
+    const save = vi.fn((_ws: PersistedWorkspaceV1) => true);
+    expect(
+      () =>
+        new Shell(root, {
+          registry: buildRegistry({}, {}),
+          persistence: { load: () => JSON.parse(saved) as PersistedWorkspaceV1, save },
+          keyTarget,
+          clock: false,
+          measureHost: () => {
+            throw new Error("boom");
+          },
+        }),
+    ).toThrow("boom");
+    expect(root.classList.contains("shell")).toBe(false);
+
+    // jsdom reports listener exceptions as window 'error' events rather than rethrowing them.
+    const reported: unknown[] = [];
+    const onError = (e: ErrorEvent): void => {
+      reported.push(e.error);
+      e.preventDefault();
+    };
+    window.addEventListener("error", onError);
+    onTestFinished(() => window.removeEventListener("error", onError));
+    window.dispatchEvent(new Event("pagehide"));
+    const vis = Object.getOwnPropertyDescriptor(document, "visibilityState");
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+    try {
+      document.dispatchEvent(new Event("visibilitychange"));
+    } finally {
+      if (vis !== undefined) Object.defineProperty(document, "visibilityState", vis);
+      else delete (document as unknown as { visibilityState?: string }).visibilityState;
+    }
+    expect(() =>
+      keyTarget.dispatchEvent(new KeyboardEvent("keydown", { key: "t", ctrlKey: true, bubbles: true, cancelable: true })),
+    ).not.toThrow();
+    vi.advanceTimersByTime(5_000);
+    expect(save).not.toHaveBeenCalled();
+    expect(reported).toEqual([]);
   });
 });

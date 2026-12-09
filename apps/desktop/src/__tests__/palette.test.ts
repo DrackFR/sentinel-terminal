@@ -168,7 +168,7 @@ describe("palette (restyled command bar)", () => {
     expect(JSON.stringify(recentLogs())).not.toMatch(/DESS|AAPL/);
   });
 
-  it("Enter opens the top keyword / title match; only typo-tier matches wait for the offer", () => {
+  it("Enter opens the top keyword / title match; fuzzy-tier (typo, letters) top matches wait for the offer", () => {
     const enter = (line: string): { panels: string[]; open: boolean; offer: string | undefined } => {
       h?.destroy();
       h = makeShell();
@@ -187,6 +187,43 @@ describe("palette (restyled command bar)", () => {
     expect(enter("AAPL descr")).toEqual({ panels: ["DES"], open: false, offer: undefined });
     expect(enter("AAPL DE")).toEqual({ panels: ["DES"], open: false, offer: undefined });
     expect(enter("AAPL DESS")).toEqual({ panels: [], open: true, offer: "AAPL DES" });
+    // letters tier (subsequence only, not one typo away) waits too.
+    expect(enter("FUS")).toMatchObject({ panels: [], open: true });
+  });
+
+  it("an arrow-selected fuzzy suggestion applies on Enter; the default top one still waits", () => {
+    const run = (line: string, arrows: ("ArrowDown" | "ArrowUp")[]): { panels: string[]; open: boolean } => {
+      h?.destroy();
+      h = makeShell();
+      h.key({ key: "k", ctrlKey: true });
+      h.shell.commandBar.setValue(line);
+      for (const key of arrows) h.key({ key });
+      h.key({ key: "Enter" });
+      return { panels: h.shell.layout.panels.map((p) => p.commandCode), open: h.shell.commandBar.isOpen };
+    };
+    // typo tier: an explicit Down/Up round trip back onto DES is a choice, not a silent guess.
+    expect(run("AAPL DESS", [])).toEqual({ panels: [], open: true });
+    expect(run("AAPL DESS", ["ArrowDown", "ArrowUp"])).toEqual({ panels: ["DES"], open: false });
+    // letters tier: CCT ranks COT (typo) first and CONNECT (letters) second.
+    h!.destroy();
+    h = makeShell();
+    h.key({ key: "k", ctrlKey: true });
+    h.shell.commandBar.setValue("CCT");
+    const codes = h.shell.commandBar.currentSuggestions.map((s) => (s.kind === "command" ? s.command.code : ""));
+    const at = codes.indexOf("CONNECT");
+    expect(at).toBeGreaterThan(0);
+    expect(run("CCT", [])).toEqual({ panels: [], open: true });
+    expect(run("CCT", Array.from({ length: at }, () => "ArrowDown" as const))).toEqual({ panels: ["CONNECT"], open: false });
+    // Typing after an arrow move clears the explicit choice again.
+    h!.destroy();
+    h = makeShell();
+    h.key({ key: "k", ctrlKey: true });
+    h.shell.commandBar.setValue("AAPL DES");
+    h.key({ key: "ArrowDown" });
+    h.shell.commandBar.setValue("AAPL DESS");
+    h.key({ key: "Enter" });
+    expect(h.shell.layout.panels).toHaveLength(0);
+    expect(h.shell.commandBar.offeredLine).toBe("AAPL DES");
   });
 
   it("typing, Esc and the 8 s timer clear the offer", () => {
