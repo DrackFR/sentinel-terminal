@@ -12,11 +12,10 @@ list or hide a call from it:
    missing any of the seven paths or marks an entry ``allow-invalid``.
 2. Any ``Cargo.toml`` that mentions ``disallowed_methods`` / ``disallowed-methods``,
    sets the clippy groups ``all``, ``style`` or ``restriction`` (or rustc ``warnings``)
-   to ``allow``, or points a ``[lib]``/``[[bin]]`` target into ``tests/`` or ``benches/``.
-   Also (issue #90) any ``.cargo/config.toml`` / ``.cargo/config`` in the tree, or any
-   CI workflow, that sets ``CLIPPY_CONF_DIR``, passes lint-silencing rustflags
-   (``-A``, ``--allow``, ``--cap-lints``, ``--force-warn``), sets
-   ``rustc-workspace-wrapper``, or aliases ``clippy``.
+   to ``allow``. Beyond the spec: a ``Cargo.toml`` that sets rustc ``warnings`` to
+   ``allow``, points a ``[lib]``/``[[bin]]`` target into ``tests/`` or ``benches/``, or
+   has silencing profile ``rustflags`` (rule 5 flags); and a CI workflow that sets
+   ``CLIPPY_CONF_DIR`` or silencing ``RUSTFLAGS``.
 3. Outside crate-root ``tests/`` and ``benches/`` folders, any ``allow(`` or
    ``expect(`` of ``clippy::all``, ``clippy::style``, ``clippy::restriction``,
    ``clippy::disallowed_methods`` or ``warnings``, in ``#[...]`` or ``#![...]`` form,
@@ -30,6 +29,12 @@ list or hide a call from it:
    ``ParquetWriter::write_immutable_snapshot`` shares its method name with the
    delegate and stays allowed; clippy resolves the receiver and still flags the
    delegate. Skipped while the host crate does not exist.
+5. (Issue #90.) A tracked (``git ls-files``) ``.cargo/config.toml`` or ``.cargo/config``
+   at any depth that sets ``CLIPPY_CONF_DIR`` anywhere, or has ``rustflags`` in any table
+   that name ``--cap-lints``, or that name ``warnings`` or a rule 3 lint after ``-A``,
+   ``--allow``, ``-W``, ``--warn``, ``--force-warn`` or ``--expect``. Untracked local
+   config files (a developer's own ``target-dir`` file) are not checked. Beyond the
+   spec, such a file must not set ``build.rustc-workspace-wrapper`` or alias ``clippy``.
 
 Comments are stripped before rules 3 and 4 look at code, so a comment never counts.
 
@@ -44,6 +49,7 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -86,7 +92,7 @@ FORBIDDEN_LINTS = frozenset(
     }
 )
 DISALLOWED_TOKEN = re.compile(r"disallowed[_-]methods?\b")
-SILENCING_FLAG = re.compile(r"(?:^|\s|[\"'\[,=])(-A|--allow|--cap-lints|--force-warn)")
+LEVEL_FLAGS = ("--force-warn", "--expect", "--allow", "--warn", "-A", "-W")
 HOST_FORBIDDEN = (
     re.compile(r"ParquetWriter\s*::\s*new\b"),
     re.compile(r"\bAnalyticalStore\b"),
@@ -239,9 +245,57 @@ def level_of(value) -> str | None:
     return value if isinstance(value, str) else None
 
 
-def silences(value) -> bool:
-    flags = [value] if isinstance(value, str) else value if isinstance(value, list) else []
-    return any(SILENCING_FLAG.search(str(flag)) for flag in flags)
+def silencing(value) -> list[str]:
+    """Rule 5 offenders among rustflags (a string or a list): ``--cap-lints``, or a lint
+    level flag (``-A``/``--allow``/``-W``/``--warn``/``--force-warn``/``--expect``)
+    naming ``warnings`` or a rule 3 lint, in ``-Ax``, ``-A x`` or ``--allow=x`` form."""
+    items = [value] if isinstance(value, str) else value if isinstance(value, list) else []
+    tokens = [token for item in items for token in str(item).split()]
+    found: list[str] = []
+    for index, token in enumerate(tokens):
+        if token.startswith("--cap-lints"):
+            found.append(token)
+            continue
+        for flag in LEVEL_FLAGS:
+            if token == flag:
+                lint = tokens[index + 1] if index + 1 < len(tokens) else ""
+            elif token.startswith(flag + "="):
+                lint = token[len(flag) + 1 :]
+            elif flag in {"-A", "-W"} and token.startswith(flag):
+                lint = token[2:]
+            else:
+                continue
+            if lint.replace("-", "_") in FORBIDDEN_LINTS:
+                found.append(f"{flag} {lint}")
+            break
+    return found
+
+
+def rustflags_tables(data, path: str = ""):
+    """Yield ``(dotted key, value)`` for every ``rustflags`` key in any table."""
+    if isinstance(data, dict):
+        for key, value in data.items():
+            dotted = f"{path}.{key}" if path else key
+            if key == "rustflags":
+                yield dotted, value
+            else:
+                yield from rustflags_tables(value, dotted)
+
+
+def tracked_files(root: Path) -> set[str] | None:
+    """Repo-relative tracked paths, or ``None`` when ``root`` is not a git work tree
+    (the synthetic self-test trees), in which case every file counts as tracked."""
+    if not (root / ".git").exists():
+        return None
+    try:
+        listed = subprocess.run(
+            ["git", "-C", str(root), "ls-files", "-z"],
+            check=True,
+            capture_output=True,
+        ).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return {name for name in listed.decode("utf-8").split("\0") if name}
 
 
 # ---------------------------------------------------------------------------- rules
@@ -287,33 +341,31 @@ def check_manifest(path: Path, where: str, errors: list[str]) -> None:
         target_path = str(target.get("path", "")).replace("\\", "/")
         if re.match(r"(\./)?(tests|benches)/", target_path):
             errors.append(f"rule 2: {where}: a lib/bin target lives in {target_path}")
-    for profile in data.get("profile", {}).values():
-        if isinstance(profile, dict) and silences(profile.get("rustflags")):
-            errors.append(f"rule 2: {where}: profile rustflags silence lints")
+    for key, value in rustflags_tables(data.get("profile", {}), "profile"):
+        if offenders := silencing(value):
+            errors.append(f"rule 2: {where}: {key} silence lints: {offenders}")
 
 
 def check_cargo_config(path: Path, where: str, errors: list[str]) -> None:
-    data = load_toml(path, errors, f"rule 2: {where}")
+    data = load_toml(path, errors, f"rule 5: {where}")
     if "CLIPPY_CONF_DIR" in path.read_text(encoding="utf-8"):
-        errors.append(f"rule 2: {where}: sets CLIPPY_CONF_DIR")
-    build = data.get("build", {})
-    sections = [build, *(v for v in data.get("target", {}).values() if isinstance(v, dict))]
-    for section in sections:
-        for key in ("rustflags", "rustdocflags"):
-            if silences(section.get(key)):
-                errors.append(f"rule 2: {where}: {key} silence lints")
-    if "rustc-workspace-wrapper" in build:
-        errors.append(f"rule 2: {where}: sets build.rustc-workspace-wrapper")
+        errors.append(f"rule 5: {where}: sets CLIPPY_CONF_DIR")
+    for key, value in rustflags_tables(data):
+        if offenders := silencing(value):
+            errors.append(f"rule 5: {where}: {key} silence lints: {offenders}")
+    if "rustc-workspace-wrapper" in data.get("build", {}):
+        errors.append(f"rule 5: {where}: sets build.rustc-workspace-wrapper")
     if "clippy" in data.get("alias", {}):
-        errors.append(f"rule 2: {where}: aliases the clippy command")
+        errors.append(f"rule 5: {where}: aliases the clippy command")
 
 
 def check_workflow(path: Path, where: str, errors: list[str]) -> None:
     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         if "CLIPPY_CONF_DIR" in line:
             errors.append(f"rule 2: {where}:{number}: sets CLIPPY_CONF_DIR")
-        if "RUSTFLAGS" in line and SILENCING_FLAG.search(line):
-            errors.append(f"rule 2: {where}:{number}: RUSTFLAGS silence lints")
+        flags = line.replace('"', " ").replace("'", " ")
+        if "RUSTFLAGS" in line and (offenders := silencing(flags)):
+            errors.append(f"rule 2: {where}:{number}: RUSTFLAGS silence lints: {offenders}")
 
 
 def rule2_manifests_and_config(root: Path, files: list[Path]) -> list[str]:
@@ -322,8 +374,6 @@ def rule2_manifests_and_config(root: Path, files: list[Path]) -> list[str]:
         where = rel(root, path)
         if path.name == "Cargo.toml":
             check_manifest(path, where, errors)
-        elif path.parent.name == ".cargo" and path.name in {"config.toml", "config"}:
-            check_cargo_config(path, where, errors)
         elif where.startswith(".github/workflows/") and path.suffix in {".yml", ".yaml"}:
             check_workflow(path, where, errors)
     return errors
@@ -407,6 +457,19 @@ def rule4_host(root: Path, files: list[Path]) -> list[str]:
     return errors
 
 
+def rule5_cargo_config(root: Path, files: list[Path]) -> list[str]:
+    errors: list[str] = []
+    tracked = tracked_files(root)
+    for path in files:
+        where = rel(root, path)
+        if path.parent.name != ".cargo" or path.name not in {"config.toml", "config"}:
+            continue
+        if tracked is not None and where not in tracked:
+            continue
+        check_cargo_config(path, where, errors)
+    return errors
+
+
 def check(root: Path) -> list[str]:
     files = list(walk(root))
     return (
@@ -414,6 +477,7 @@ def check(root: Path) -> list[str]:
         + rule2_manifests_and_config(root, files)
         + rule3_lint_levels(root, files)
         + rule4_host(root, files)
+        + rule5_cargo_config(root, files)
     )
 
 
@@ -535,7 +599,7 @@ def self_test_cases() -> dict[str, tuple[dict[str, str], str]]:
         "lib target inside tests/": (add(CLEAN_TREE, CORE, '\n[lib]\npath = "tests/lib.rs"\n'), "target lives in tests/lib.rs"),
         "profile rustflags": (
             add(CLEAN_TREE, "Cargo.toml", '\n[profile.dev]\nrustflags = ["-Aclippy::all"]\n'),
-            "profile rustflags silence lints",
+            "profile.dev.rustflags silence lints",
         ),
         "cargo config CLIPPY_CONF_DIR": (put(CLEAN_TREE, CONFIG, '[env]\nCLIPPY_CONF_DIR = "x"\n'), "sets CLIPPY_CONF_DIR"),
         "cargo config build rustflags -A": (
@@ -560,6 +624,26 @@ def self_test_cases() -> dict[str, tuple[dict[str, str], str]]:
             "rustc-workspace-wrapper",
         ),
         "cargo config clippy alias": (put(CLEAN_TREE, CONFIG, '[alias]\nclippy = "check"\n'), "aliases the clippy command"),
+        "cargo config -W of a rule 3 lint": (
+            put(CLEAN_TREE, CONFIG, '[build]\nrustflags = "-W clippy::disallowed_methods"\n'),
+            "rustflags silence lints",
+        ),
+        "cargo config --expect=warnings": (
+            put(CLEAN_TREE, CONFIG, '[build]\nrustflags = ["--expect=warnings"]\n'),
+            "rustflags silence lints",
+        ),
+        "cargo config dashed lint name": (
+            put(CLEAN_TREE, CONFIG, '[build]\nrustflags = ["--allow", "clippy::disallowed-methods"]\n'),
+            "rustflags silence lints",
+        ),
+        "cargo config rustflags in any table": (
+            put(CLEAN_TREE, CONFIG, '[host]\nrustflags = ["-Aclippy::style"]\n'),
+            "host.rustflags silence lints",
+        ),
+        "cargo config other lints pass": (
+            put(CLEAN_TREE, CONFIG, '[build]\nrustflags = ["-A", "dead_code", "-Wunused"]\n'),
+            "",
+        ),
         "workflow CLIPPY_CONF_DIR": (
             add(CLEAN_TREE, ".github/workflows/ci.yml", "env:\n  CLIPPY_CONF_DIR: /tmp\n"),
             "sets CLIPPY_CONF_DIR",
@@ -692,11 +776,35 @@ def self_test() -> int:
     lexer_ok = code.count("\n") == 3 and "x" not in code and "s" in code and "s" not in bare
     print(f"  [{'ok' if lexer_ok else 'FAIL'}] lexer keeps line numbers, blanks comments and strings")
     failures += not lexer_ok
+    git_ok = git_rule5_self_test()
+    print(f"  [{'ok' if git_ok else 'FAIL'}] rule 5 checks tracked cargo configs only")
+    failures += not git_ok
     if failures:
         print(f"W1_SELF_TEST_FAILED {failures}")
         return 1
-    print(f"W1_SELF_TEST_OK {len(cases) + 1}")
+    print(f"W1_SELF_TEST_OK {len(cases) + 2}")
     return 0
+
+
+def git_rule5_self_test() -> bool:
+    """In a real git tree, an untracked silencing config is ignored and a tracked one fails."""
+    bad = '[env]\nCLIPPY_CONF_DIR = "elsewhere"\n'
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for path, text in {**CLEAN_TREE, CONFIG: bad}.items():
+            target = root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8")
+        try:
+            subprocess.run(["git", "-C", tmp, "init", "-q"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", tmp, "add", "clippy.toml"], check=True, capture_output=True)
+            untracked_ok = not check(root)
+            subprocess.run(["git", "-C", tmp, "add", CONFIG], check=True, capture_output=True)
+        except (OSError, subprocess.CalledProcessError) as exc:
+            print(f"  git unavailable for the rule 5 self-test: {exc}")
+            return False
+        tracked_errors = check(root)
+        return untracked_ok and any("rule 5" in error and "CLIPPY_CONF_DIR" in error for error in tracked_errors)
 
 
 def main() -> int:
