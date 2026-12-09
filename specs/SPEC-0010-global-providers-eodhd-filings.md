@@ -157,6 +157,12 @@ All 4 connectors MUST implement `sentinel_core::DataProvider` (TET cycle), route
 > - **D3.** The parser exposes `DT_RECEB` as a date and its connector instant (start of `D + 1` in `America/Sao_Paulo`); the host applies SPEC-0029 rule (a). A parse with a ticker filter keeps every version of each matching issuer.
 > - **DFP/ITR literals.** The 2021–2025 DFP and 2025–2026 ITR statement CSVs match `StatementColumns` (`…;GRUPO_DFP;MOEDA;ESCALA_MOEDA;ORDEM_EXERC;[DT_INI_EXERC;]DT_FIM_EXERC;[COLUNA_DF;]CD_CONTA;DS_CONTA;VL_CONTA;ST_CONTA_FIXA`, no `DT_RECEB`, resolved from the index). DFP `CD_CVM` is zero-padded (`009512`).
 
+> **Note (2026-12-09, vertical slice 2 PR4b — host B3 path).** `crates/sentinel-host/src/ingest/fundamentals/cvm.rs` drives this connector for the `fundamentals` dataset of a B3 listing. No connector code changes.
+> - **Archives.** FCA of year `Y` (the São Paulo civil year), else `Y-1` when `Y` is not published or no issuer lists the code there; a `Y-1` link is refused when the issuer already filed an FCA in `Y` (its latest filing then no longer lists the code). Then DFP `Y-5..=Y-1` and ITR `Y-1..=Y` (`fundamentals_br_dfp_years = 5`, `fundamentals_br_itr_years = 2`), oldest first, sequentially, one raw archive in memory at a time; an HTTP 404 archive is skipped. Keyless, unmetered, the manifest limiter and breaker; the production transport of this gateway has a 300 s whole-request timeout (ITR archives are about 30 MB).
+> - **Parse.** `parse_statement_zip` with the CNPJ filter and no `as_of` filter; BPA, BPP, DRE, DFC_MD/DFC_MI rows, consolidated and individual, `ÚLTIMO` (`own_filing`) and `PENÚLTIMO` (`comparative`). DRA, DVA and DMPL are not stored.
+> - **Per-share literal (verified on the real DFP 2024).** The `3.99` "Lucro por Ação" rows and their children are published in R$ per share even when the statement's `ESCALA_MOEDA` is `MIL` (Petrobras 2024 PN: `2.8400000000`). The host stores them unscaled (`VL_CONTA`, unit `BRL/shares`) and every other account as `scaled_value` (unit `BRL`); `CvmStatementRow::scaled_value` must not be used for `3.99.*`.
+> - **D3.** `captured_at` is read after each archive body; publications `(dataset, DT_REFER, VERSAO)` are classified with SPEC-0029 rule (a) (`max(connector known_at, captured_at, floor + 1 ns)`), so no stored row is known before Sentinel captured it, and a silent revision gets the `+{12hex}` vintage suffix (SPEC-0029 §4.15 note).
+
 ---
 
 ## 5. Performance & RAM Budget

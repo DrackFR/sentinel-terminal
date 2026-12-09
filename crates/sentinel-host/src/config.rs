@@ -46,6 +46,13 @@ pub struct HostConfig {
     /// Freshness cooldown of the `fundamentals` dataset per FIGI after a successful job
     /// (`force` bypasses it within the force bounds); range `0..=604_800_000`.
     pub fundamentals_sync_cooldown_ms: u32,
+    /// Freshness cooldown of a B3 (CVM) `fundamentals` job per FIGI; CVM refreshes its
+    /// archives weekly, so it is longer than EDGAR's; range `0..=604_800_000`.
+    pub fundamentals_br_sync_cooldown_ms: u32,
+    /// DFP (annual) archives fetched per B3 job: years `Y-n..=Y-1`; range `1..=10`.
+    pub fundamentals_br_dfp_years: u8,
+    /// ITR (quarterly) archives fetched per B3 job: years `Y-n+1..=Y`; range `1..=5`.
+    pub fundamentals_br_itr_years: u8,
 }
 
 impl Default for HostConfig {
@@ -66,6 +73,9 @@ impl Default for HostConfig {
             ohlcv_upstream_cooldown_ms: 60_000,
             ohlcv_history_floor_ttl_ms: 604_800_000,
             fundamentals_sync_cooldown_ms: 21_600_000,
+            fundamentals_br_sync_cooldown_ms: 86_400_000,
+            fundamentals_br_dfp_years: 5,
+            fundamentals_br_itr_years: 2,
         }
     }
 }
@@ -171,6 +181,24 @@ impl HostConfig {
             self.fundamentals_sync_cooldown_ms,
             0,
             604_800_000,
+        )?;
+        check(
+            "fundamentals_br_sync_cooldown_ms",
+            self.fundamentals_br_sync_cooldown_ms,
+            0,
+            604_800_000,
+        )?;
+        check(
+            "fundamentals_br_dfp_years",
+            self.fundamentals_br_dfp_years,
+            1,
+            10,
+        )?;
+        check(
+            "fundamentals_br_itr_years",
+            self.fundamentals_br_itr_years,
+            1,
+            5,
         )?;
         Ok(())
     }
