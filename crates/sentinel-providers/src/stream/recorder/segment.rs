@@ -592,6 +592,15 @@ fn sorted_by_name(segments: &[PathBuf]) -> Vec<&PathBuf> {
 /// therefore the newest `snapshot_id` seen in either the snapshot rows or the delta rows
 /// at or before `at_ns`; when that id has no snapshot rows the replay starts from an
 /// empty book. Callers must pass every snapshot and delta segment of the window.
+///
+/// Known limitation (#29, open Architect note for SPEC-0011 / SA-5): an empty snapshot
+/// that **no later delta references** leaves no trace in the frozen segment schema, so
+/// the base falls back to the previous non-empty snapshot and this returns that stale
+/// book instead of an empty one.
+///
+/// Snapshots and deltas lost to the recorder are not visible here either: deltas after
+/// a loss still chain to the pre-loss `snapshot_id`. Callers must consult the ledger
+/// gaps (`recorder_dropped`, `over_budget`) before trusting the result across a loss.
 pub fn reconstruct_book_from_segments(
     segments: &[PathBuf],
     instrument: &InstrumentKey,

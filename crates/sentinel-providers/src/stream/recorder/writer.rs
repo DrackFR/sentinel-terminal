@@ -109,6 +109,12 @@ struct Inst {
     /// Closed runs not yet claimed.
     runs: Vec<(i64, i64)>,
     first_snapshot: Option<i64>,
+    /// `snapshot_id` stamped on later delta rows (§4.6.2): the newest **recorded**
+    /// snapshot. A snapshot or delta lost to the recorder (channel full, over budget, a
+    /// discarded late partition) does not reset it, so deltas after the loss still chain
+    /// to the pre-loss base. Readers must consult the ledger gaps (`recorder_dropped`,
+    /// `over_budget`) before trusting a book rebuilt across such a span (#29, open
+    /// Architect decision).
     snapshot_id: Option<u64>,
     no_base_from: Option<i64>,
     source_err: Option<(i64, String)>,
@@ -221,10 +227,16 @@ impl Inst {
         }
     }
 
-    /// Evidence claimable up to `claim`; claimed closed runs are forgotten.
+    /// Evidence claimable up to `claim`; claimed closed runs are forgotten and the live
+    /// run starts again at `claim`, so a flush costs O(window), not O(run length). The
+    /// ledger already holds the claimed part (coverage is a union), and an out-of-order
+    /// `evidence` before `claim` still widens the run backwards.
     fn claim(&mut self, claim: i64) -> Vec<(i64, i64)> {
         let mut spans = std::mem::take(&mut self.runs);
         spans.extend(self.run);
+        if let Some((s, e)) = self.run {
+            self.run = Some((s.max(claim).min(e), e));
+        }
         merge(clip(&merge(spans), i64::MIN, claim))
     }
 }
@@ -267,6 +279,10 @@ fn duration_ns(d: Duration) -> i64 {
 /// `sentinel.tick_rule` of a venue: the recorder sees normalized envelopes only, so it
 /// records which venue-native grid the connector enforced (`book.rs` rejects off-tick
 /// prices; nothing is rounded).
+///
+/// This is a **per-venue rule descriptor**, not an instrument's actual tick size or
+/// `szDecimals`: the recorder has no per-instrument tick input, replay works on `f64`
+/// prices, and a Polymarket tick can change inside one segment (spec erratum, #29).
 fn tick_rule_of(venue: &str) -> &'static str {
     match venue {
         "binance" => "fixed:exchangeInfo.PRICE_FILTER.tickSize",
@@ -545,6 +561,14 @@ impl Writer {
                 if matches(&fin)? {
                     kept.push(s);
                 } else if matches(&tmp)? {
+                    // §4.6.3: no rename ever overwrites an existing `.parquet`, here
+                    // one whose hash does not match the journal either.
+                    if fin.exists() {
+                        return Err(StreamError::Integrity {
+                            path: rel_path(&self.root, &fin),
+                            reason: "rename target already exists",
+                        });
+                    }
                     rename_retry(&tmp, &fin)?;
                     sync_dir(&pdir);
                     report.segments_completed += 1;
@@ -1543,5 +1567,47 @@ impl Writer {
             });
         self.parts.insert(pk.clone(), PState::Dropped);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod inst_tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn claim_trims_the_live_run_and_late_evidence_still_widens_it() {
+        let key: VenueInstrumentKey = "binance:BTCUSDT".parse().unwrap();
+        let mut inst = Inst::new(&key, AssetClass::ALL[0]);
+        let mut pending = Vec::new();
+        let s = 1_000 * EVIDENCE_NS;
+        let mut t = s;
+        while t <= s + 100 * EVIDENCE_NS {
+            inst.evidence(t, &mut pending);
+            t += EVIDENCE_NS / 3;
+        }
+        let claim = s + 50 * EVIDENCE_NS;
+        assert_eq!(inst.claim(claim), [(s, claim)]);
+        // The live run now starts at the claim: the next flush only re-claims the new
+        // window, and the ledger already holds the part before it.
+        let (start, end) = inst.run.unwrap();
+        assert_eq!(start, claim);
+        assert!(end > claim);
+        let next = claim + 10 * EVIDENCE_NS;
+        assert_eq!(inst.claim(next), [(claim, next)]);
+        // Out-of-order evidence before the claim still widens the run backwards.
+        inst.evidence(next - EVIDENCE_NS / 2, &mut pending);
+        assert_eq!(inst.run.unwrap().0, next - EVIDENCE_NS / 2);
+        assert_eq!(
+            inst.claim(next + EVIDENCE_NS),
+            [(next - EVIDENCE_NS / 2, next + EVIDENCE_NS)]
+        );
+        // A run that ended before the claim leaves only an empty remainder behind.
+        let mut ended = Inst::new(&key, AssetClass::ALL[0]);
+        ended.evidence(s, &mut pending);
+        let late = s + 10 * EVIDENCE_NS;
+        assert_eq!(ended.claim(late), [(s, s + EVIDENCE_NS)]);
+        assert!(ended.claim(late + EVIDENCE_NS).is_empty());
+        assert!(pending.is_empty());
     }
 }
