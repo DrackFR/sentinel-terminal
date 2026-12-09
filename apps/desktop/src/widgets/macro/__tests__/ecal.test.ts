@@ -4,8 +4,8 @@
 // window and asOfUtc on the read, the US blocked state and the FRED notice.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AnalyticsArrowQuery, DataHubClient, WidgetMountContext } from "../../../registry/contracts";
-import { AHEAD_DAYS, BACK_DAYS, US_NOT_YET_LEAD, mountEcal, scheduleCells, statusText, type EcalHandle } from "../ecal/index";
-import type { CalendarRow } from "../model";
+import { AHEAD_DAYS, BACK_DAYS, US_NOT_YET_LEAD, ecalLines, eventTitle, mountEcal, scheduleCells, statusText, type EcalHandle } from "../ecal/index";
+import type { CalendarRow, MonitorRow } from "../model";
 import { type StoredEvent, type StoredVintage, fakeMacroHub } from "./fake-store";
 
 const NOW = "2026-12-09T15:00:00Z";
@@ -110,6 +110,24 @@ describe("ECAL status and schedule", () => {
     expect(statusText({ ...base, displayState: "bogus" })).toBe("Due");
     expect(scheduleCells({ ...base, displayState: "due", precision: "day", localWall: "2026-12-05", tz: "America/Sao_Paulo" })).toEqual({ day: "2026-12-05", time: "TBA" });
     expect(scheduleCells({ ...base, displayState: "due", localWall: "2026-12-11T09:00:00", tz: "America/Sao_Paulo" })).toEqual({ day: "2026-12-11", time: "09:00 Sao Paulo" });
+  });
+
+  it("drops IBGE page anchors from titles and takes actual/prior from the first link in catalog order", () => {
+    expect(eventTitle("PIM-PF Brasil#pimpf1")).toBe("PIM-PF Brasil");
+    expect(eventTitle("IPCA")).toBe("IPCA");
+    const catalog = {
+      series: [
+        { seriesId: "ibge.sidra.1737.63", region: "BR", label: "IPCA m/m", unit: "% m/m", frequency: "monthly", source: "ibge_sidra", transform: "level", calendarProduct: "IPCA" },
+        { seriesId: "ibge.sidra.1737.2265", region: "BR", label: "IPCA 12m", unit: "%", frequency: "monthly", source: "ibge_sidra", transform: "level", calendarProduct: "IPCA" },
+      ],
+      focusIndicators: [],
+      focusReferenceYears: 3,
+    };
+    const m = (seriesId: string, date: string, value: number): MonitorRow => ({ seriesId, rank: 1, date: Date.parse(`${date}T00:00:00Z`), value, preliminary: false, knownAt: 0, vintageId: "v", firstKnownAt: 0, firstVintageId: "v", revisions: 0 });
+    const row: CalendarRow = { eventId: "e", region: "BR", authority: "IBGE", title: "Índice Nacional de Preços ao Consumidor Amplo#ipca", precision: "minute", scheduledUtc: Date.parse("2026-12-11T12:00:00Z"), localWall: "2026-12-11T09:00:00", tz: "America/Sao_Paulo", referenceStart: Date.parse("2026-11-01T00:00:00Z"), referenceEnd: Date.parse("2026-11-30T00:00:00Z"), seriesLinks: ["ibge.sidra.1737.2265", "ibge.sidra.1737.63"], displayState: "upcoming", actual: null, actualKnownAt: null, knownAt: 0 };
+    const [line] = ecalLines([row], catalog, [m("ibge.sidra.1737.2265", "2026-10-01", 4.63), m("ibge.sidra.1737.63", "2026-10-01", 0.14)]);
+    expect(line?.event).toBe("Índice Nacional de Preços ao Consumidor Amplo");
+    expect(line?.prior).toBe("0.14");
   });
 
   it("renders the window grouped by day: Released with actual, Due for a past date without evidence, TBA, prior", async () => {

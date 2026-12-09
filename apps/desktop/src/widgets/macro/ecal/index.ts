@@ -69,6 +69,8 @@ export const DEMO_REST = "The calendar comes from the data host; open ECAL BR in
 
 export interface EcalLine {
   readonly row: CalendarRow;
+  /** The event title for display (an IBGE page anchor such as `#pimpf1` dropped). */
+  readonly event: string;
   /** Source-zone calendar date `YYYY-MM-DD` (the group). */
   readonly day: string;
   readonly time: string;
@@ -99,6 +101,12 @@ export function scheduleCells(row: CalendarRow): { day: string; time: string } {
   return { day, time: `${t} ${zoneLabel(tz)}` };
 }
 
+/** Display title: IBGE product names can carry a page anchor (`PIM-PF Brasil#pimpf1`). */
+export function eventTitle(title: string): string {
+  const cut = title.split("#")[0]?.trim() ?? "";
+  return cut === "" ? title : cut;
+}
+
 /** The status text; `Released ✓` only with the host's evidence (`display_state = released`). */
 export function statusText(row: CalendarRow): string {
   return STATUS_TEXT[row.displayState] ?? "Due";
@@ -111,7 +119,8 @@ export function ecalLines(rows: readonly CalendarRow[], catalog: MacroCatalog | 
     // Schedule order; a date-only row leads its instant (SPEC-0031 §4.2).
     .sort((a, b) => a.scheduledUtc - b.scheduledUtc || (a.precision === "day" ? 0 : 1) - (b.precision === "day" ? 0 : 1) || a.title.localeCompare(b.title))
     .map((row) => {
-      const link = row.seriesLinks.find((id) => series.has(id)) ?? row.seriesLinks[0];
+      // The first linked series in catalog order (IPCA: m/m before 12m), else the first link.
+      const link = (catalog?.series ?? []).find((s) => row.seriesLinks.includes(s.seriesId))?.seriesId ?? row.seriesLinks[0];
       const spec = link === undefined ? undefined : series.get(link);
       const unit = spec?.unit ?? "";
       const { day, time } = scheduleCells(row);
@@ -123,6 +132,7 @@ export function ecalLines(rows: readonly CalendarRow[], catalog: MacroCatalog | 
       }
       return {
         row,
+        event: eventTitle(row.title),
         day,
         time,
         refPeriod: row.referenceStart === null ? "—" : fmtPeriod(row.referenceStart, spec?.frequency ?? "monthly"),
@@ -206,7 +216,7 @@ export function mountEcal(container: HTMLElement, ctx: WidgetMountContext): Ecal
     { id: "time", header: "Time", width: "minmax(88px, 0.9fr)", value: (l) => l.time, render: (l) => h("span", l.time === "TBA" ? "macro__dim" : "macro__v", l.time) },
     { id: "region", header: "Region", width: "minmax(40px, 0.4fr)", value: (l) => l.row.region },
     { id: "authority", header: "Authority", width: "minmax(56px, 0.6fr)", value: (l) => l.row.authority, render: (l) => h("span", "macro__dim", l.row.authority) },
-    { id: "event", header: "Event", width: "minmax(140px, 2fr)", value: (l) => l.row.title, render: (l) => h("span", "macro__ind", l.row.title) },
+    { id: "event", header: "Event", width: "minmax(140px, 2fr)", value: (l) => l.event, render: (l) => h("span", "macro__ind", l.event) },
     { id: "ref", header: "Ref. period", width: "minmax(64px, 0.7fr)", value: (l) => l.refPeriod, render: (l) => h("span", "macro__dim", l.refPeriod) },
     {
       id: "status",

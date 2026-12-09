@@ -51,6 +51,12 @@
   min-height: 80px;
   display: flex;
   flex-direction: column;
+  overflow: auto;
+}
+
+/* ECAL: the calendar table scrolls inside the panel body. */
+.ecal .macro__body {
+  overflow: auto;
 }
 
 .macro__top > .ui-table {
@@ -62,6 +68,7 @@
   flex: 1 1 48%;
   min-height: 120px;
   display: flex;
+  overflow: hidden;
   border-top: 1px solid var(--line);
 }
 
@@ -107,6 +114,7 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
+  overflow: auto;
 }
 
 .macro__rev-host > .ui-table {

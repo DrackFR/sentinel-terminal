@@ -336,7 +336,8 @@ export function mountMeco(container: HTMLElement, ctx: WidgetMountContext): Meco
         align: "right",
         width: "minmax(56px, 0.7fr)",
         value: delta,
-        render: (l) => h("span", "macro__v", fmtDelta(delta(l), l.series.unit)),
+        // No colour class: the cell takes the Δ tone.
+        render: (l) => h("span", "macro__delta", fmtDelta(delta(l), l.series.unit)),
         tone: (l) => {
           const d = delta(l);
           return d === null || d === 0 ? "neutral" : d > 0 ? "up" : "down";
@@ -525,7 +526,7 @@ export function mountMeco(container: HTMLElement, ctx: WidgetMountContext): Meco
         align: "right",
         width: "minmax(56px, 0.7fr)",
         value: (r) => r.delta,
-        render: (r) => h("span", "macro__v", fmtDelta(r.delta, r.unit)),
+        render: (r) => h("span", "macro__delta", fmtDelta(r.delta, r.unit)),
         tone: (r) => (r.delta === null || r.delta === 0 ? "neutral" : r.delta > 0 ? "up" : "down"),
       },
       { id: "survey", header: "Survey", width: "minmax(80px, 1fr)", value: (r) => r.surveyDate, render: (r) => h("span", "macro__dim", r.surveyDate === null ? "—" : fmtPeriod(r.surveyDate, "daily")) },
