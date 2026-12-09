@@ -337,6 +337,7 @@ export function mountStudio(container: HTMLElement, env: SquantTabEnv, opts: Stu
   async function openProject(projectId: string, path?: string): Promise<void> {
     const seq = (loadSeq += 1);
     env.host?.setBusy(true);
+    root.dataset["busy"] = "true";
     try {
       if (projects.length === 0 || !projects.some((p) => p.id === projectId)) projects = await client.control<ProjectSummary[]>("studio.project.list", {});
       const p = await client.control<ProjectSummary>("studio.project.open", { project_id: projectId });
@@ -364,7 +365,10 @@ export function mountStudio(container: HTMLElement, env: SquantTabEnv, opts: Stu
     } catch {
       consoleLog("error", "Could not open the project.");
     } finally {
-      if (seq === loadSeq) env.host?.setBusy(false);
+      if (seq === loadSeq) {
+        env.host?.setBusy(false);
+        delete root.dataset["busy"];
+      }
     }
   }
 

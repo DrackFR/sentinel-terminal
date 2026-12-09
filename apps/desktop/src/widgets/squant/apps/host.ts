@@ -105,7 +105,13 @@ export function mountDotApp(container: HTMLElement, ctx: WidgetMountContext, opt
   let lastProgress = "";
   let pendingToken: object | undefined;
 
-  const setBusy = (b: boolean): void => host?.setBusy(b);
+  // The pack root also carries `data-busy` so capture tooling that waits on a busy descendant of the
+  // panel body sees runs in flight.
+  const setBusy = (b: boolean): void => {
+    host?.setBusy(b);
+    if (b) root.dataset["busy"] = "true";
+    else delete root.dataset["busy"];
+  };
 
   const showError = (lead: string, rest: string): void => {
     const st = d.own(EmptyState({ lead, rest }));
