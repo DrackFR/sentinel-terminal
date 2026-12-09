@@ -24,9 +24,9 @@ export const APP_LAYOUTS: Readonly<Record<string, ViewLayout>> = {
   "OSCBT|Stock analysis": { columns: "1fr", rows: "minmax(160px, 1fr) minmax(180px, 1fr)", areas: { stock_metrics: "1 / 1 / 2 / 2", equity_curve: "2 / 1 / 3 / 2" } },
   "OSCBT|Sector analysis": { columns: "1fr", rows: "minmax(0, 1fr)", areas: { sector_metrics: "1 / 1 / 2 / 2" } },
   "BONDRV|": {
-    columns: "minmax(0, 1.3fr) minmax(0, 1fr)",
-    rows: "minmax(0, 1fr) minmax(0, 1fr)",
-    areas: { zmatrix: "1 / 1 / 3 / 2", pair_spread: "1 / 2 / 2 / 3", pair_z: "2 / 2 / 3 / 3" },
+    columns: "minmax(0, 1fr) minmax(0, 1fr)",
+    rows: "auto minmax(220px, 1fr)",
+    areas: { zmatrix: "1 / 1 / 2 / 3", pair_spread: "2 / 1 / 3 / 2", pair_z: "2 / 2 / 3 / 3" },
   },
   "EQRV|": { columns: "minmax(0, 1.4fr) minmax(0, 1fr)", rows: "minmax(0, 1fr)", areas: { members: "1 / 1 / 2 / 2", history: "1 / 2 / 2 / 3" } },
   "ECODASH|": {
@@ -51,19 +51,5 @@ export function layoutFor(app: string, view: string): ViewLayout | undefined {
   return APP_LAYOUTS[`${app}|${view}`];
 }
 
-/** `.TECHA` `sma`: comma-separated integers, each 2–400, at most 5 (Tech Lead, 2026-12-09). */
-export const smaListValidator: ParamValidator = (v) => {
-  if (typeof v !== "string") return "comma-separated integers";
-  const parts = v.split(",").map((s) => s.trim()).filter((s) => s !== "");
-  if (parts.length === 0) return undefined;
-  if (parts.length > 5) return "at most 5 windows";
-  for (const s of parts) {
-    if (!/^\d+$/.test(s)) return "integers only";
-    const n = Number(s);
-    if (n < 2 || n > 400) return "each window 2–400";
-  }
-  return undefined;
-};
-
-/** Extra validators keyed `NAME.param`. */
-export const PARAM_VALIDATORS: Readonly<Record<string, ParamValidator>> = { "TECHA.sma": smaListValidator };
+/** Extra validators keyed `NAME.param` (none needed by the built-in samples). */
+export const PARAM_VALIDATORS: Readonly<Record<string, ParamValidator>> = {};

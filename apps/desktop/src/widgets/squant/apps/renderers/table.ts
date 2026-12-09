@@ -1,17 +1,22 @@
 // `Table` renderer (SPEC-0016 §4.5) behind the frozen `OutputRenderer` contract. The grid engine is
 // isolated in this one file so it can be swapped for the shared SPEC-0020 M2 engine when that lands
 // (Tech Lead, 2026-12-09); until then it composes the UI-kit `DataTable` (sample tables are small)
-// with a visible "Showing the first N of M rows" notice above the 1,000-row cap.
+// with the Statement footer "Showing first 1,000 of N rows" above the 1,000-row cap (SPEC-0016 A1-r1).
 //
 // Options: `columns: { <name>: { label?, format?, hidden?, width? } }`, `heat: { columns, scale,
 // range? }` (7-step --heat ramp, matrices ≤ 50×50), `matrix: true` (cell click selects
 // "rowKey|colKey"), `size: "md" | "xs"`. Row key: the `squant.key` column, else the first column.
-import { type Column, DataTable, HeatCell, fmtNumber, heatStep } from "../../../../ui";
+import { type Column, DataTable, HeatCell, Statement, fmtNumber, heatStep } from "../../../../ui";
 import { type Cell, type DecodedColumn, type DecodedTable, decodeArrow } from "../../shared/arrow";
 import { Disposer, el } from "../../shared/dom";
 import { META, type OutputRenderer } from "../contracts";
 
 export const TABLE_ROW_CAP = 1000;
+
+/** Footer shown above the cap, exactly "Showing first 1,000 of N rows". */
+export function capText(rows: number): string {
+  return `Showing first ${TABLE_ROW_CAP.toLocaleString("en-US")} of ${rows.toLocaleString("en-US")} rows`;
+}
 
 type Fmt = "num" | "num0" | "num1" | "num2" | "num3" | "pct" | "pct1" | "signed" | "date" | "text";
 interface ColOpt {
@@ -79,9 +84,11 @@ export const TABLE_RENDERER: OutputRenderer = {
   render(container, arrow, options, onSelect) {
     const d = new Disposer();
     const root = el("div", "sq-out-table");
-    const notice = el("div", "sq-out-table__notice");
-    notice.hidden = true;
-    root.append(notice);
+    // Statement re-renders its own class list, so the footer box carries the pack class.
+    const notice = Statement({ lead: "", size: "sm" });
+    const foot = el("div", "sq-out-table__notice");
+    foot.hidden = true;
+    foot.append(notice.el);
     container.append(root);
     const colOpts = obj(options["columns"]) as Record<string, ColOpt>;
     const heatRaw = obj(options["heat"]);
@@ -140,8 +147,8 @@ export const TABLE_RENDERER: OutputRenderer = {
         }
         columns.push(col);
       });
-      notice.hidden = t.rows <= TABLE_ROW_CAP;
-      notice.textContent = t.rows > TABLE_ROW_CAP ? `Showing the first ${TABLE_ROW_CAP.toLocaleString("en-US")} of ${t.rows.toLocaleString("en-US")} rows` : "";
+      foot.hidden = t.rows <= TABLE_ROW_CAP;
+      notice.update({ lead: t.rows > TABLE_ROW_CAP ? capText(t.rows) : "" });
       const props = {
         columns,
         rows,
@@ -160,7 +167,7 @@ export const TABLE_RENDERER: OutputRenderer = {
       };
       if (table === undefined) {
         table = DataTable<Row>(props);
-        root.append(table.el);
+        root.append(table.el, foot);
       } else table.update(props);
     };
     if (matrix && onSelect !== undefined) {
@@ -184,6 +191,7 @@ export const TABLE_RENDERER: OutputRenderer = {
         d.dispose();
         table?.destroy();
         table = undefined;
+        notice.destroy();
         root.remove();
       },
     };

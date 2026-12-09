@@ -8,7 +8,7 @@ const choice = (...choices: string[]): ParamKind => ({ Enum: { choices } });
 const text = (max_len: number): ParamKind => ({ Text: { max_len } });
 
 function p(id: string, label: string, kind: ParamKind, dflt: unknown, extra: { group?: string; required?: boolean } = {}): ParamSpec {
-  return { id, label, kind, default_json: dflt === undefined ? null : JSON.stringify(dflt), required: extra.required ?? false, group: extra.group ?? null };
+  return { id, label, kind, default_json: dflt === undefined || dflt === null ? null : JSON.stringify(dflt), required: extra.required ?? false, group: extra.group ?? null };
 }
 
 function o(id: string, kind: OutputSpec["kind"], title: string, extra: { tab?: string; select?: string } = {}): OutputSpec {
@@ -130,7 +130,8 @@ export const TECHA_SPEC: DotWidgetSpec = {
     p("security", "Security", "Figi", "FIGI:DMG00TECH011", { required: true }),
     p("start", "Start", "Date", "2023-12-07"),
     p("end", "End", "Date", "2026-12-07"),
-    p("sma", "SMA windows", text(32), "20,50", { group: "Indicators" }),
+    p("sma_fast", "Fast SMA", int(0, 400), 20, { group: "Indicators" }),
+    p("sma_slow", "Slow SMA", int(0, 400), 50, { group: "Indicators" }),
     p("bollinger", "Bollinger bands", "Bool", true, { group: "Indicators" }),
     p("rsi_period", "RSI period", int(2, 50), 14, { group: "Indicators" }),
     p("macd", "MACD", "Bool", true, { group: "Indicators" }),

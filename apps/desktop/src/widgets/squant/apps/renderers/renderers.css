@@ -1,0 +1,85 @@
+/* Chart renderers (SPEC-0016 §4.5): legend row + plot surface. Tokens only. */
+.sq-chart {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  box-sizing: border-box;
+}
+.sq-chart[hidden] {
+  display: none;
+}
+.sq-chart__legend-host {
+  flex: none;
+}
+.sq-chart__legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 14px;
+  padding: 4px 8px 0;
+  font-family: var(--font-ui);
+  font-size: var(--fs-label);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  line-height: 16px;
+}
+.sq-chart__legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.sq-chart__swatch {
+  flex: none;
+  display: inline-block;
+}
+.sq-chart__swatch--line {
+  width: 12px;
+  height: 0;
+  border-top: 2px solid var(--sq-swatch);
+}
+.sq-chart__swatch--line.is-dashed {
+  border-top-style: dashed;
+}
+.sq-chart__swatch--block {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius);
+  background: var(--sq-swatch);
+}
+.sq-chart__legend-value {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.sq-chart__plot {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+.sq-chart__canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+}
+.sq-chart__canvas.is-pointing {
+  cursor: pointer;
+}
+.sq-chart__canvas:focus-visible {
+  box-shadow: none;
+  outline: 1px solid var(--accent-line);
+  outline-offset: -1px;
+}
+.sq-chart__tip {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
+}
+.sq-chart__plot > .ui-statement {
+  padding: 10px;
+}
