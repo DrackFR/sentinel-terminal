@@ -18,6 +18,7 @@
 >   - *Packages.* They are the `@perspective-dev/*` successors of the deprecated `@finos/perspective*`, version 5.x (SPEC-0020 A3.1). `group_by`, expression columns and `table.update` with Arrow buffers keep their meaning in 5.x.
 >   - *No embedded agent.* No RMS code calls the viewer's embedded LLM agent (`agentConfig`, `agentPrompt`). RMS AI goes only through SPEC-0012.
 >   - *License gate.* The license gate of SPEC-0020 A3.1 is decided (MPL-2.0 per-package exception; PR #57).
+> - **A1.2 — Grid engine unavailable (§4.15, §7; Tech Lead fix round, 2026-12-09).** This is the same defence in depth as SPEC-0008 A3.4: a deterministic statement when `acquirePerspective()` rejects, tested in §7.
 
 ---
 
@@ -461,6 +462,10 @@ hub/  ideas/  search/  notes/  tearsheet/  journal/  reports/  controls/  ingest
 - **Data:** only `ctx.dataHub` (`rms_control`, `resolve_identity`, `squant_control` for SPEC-0024 ops, `subscribeTopic('market:quote:<FIGI>')` for visible idea rows only, ≤ 200 subscriptions, released on scroll-out and `unmount()`), plus `queryArrowBatch({ kind: 'ohlcv', mode: 'Raw', … })` for the lifecycle chart. No `fetch`, `WebSocket`, `localStorage` data caches or vendor imports.
 - **Demo adapter:** used **only** when the hub rejects `rms_control` as not implemented (the mock hub, i.e. no Tauri runtime). It serves seeded fixtures (35 ideas across stages, 60 documents incl. e-mails, 12 extractions, 1 tearsheet per idea ticker), reports freshness `*` with `sourceProvider: "demo"`, and every RMS panel shows the kit `DemoBadge` ("Demo data"). Real-hub errors never fall back to demo data; they show an `EmptyState` with the error key.
 - **Rendering engines:** `IDEA` grid = FINOS Perspective on the shared SPEC-0020 M2 engine (`acquirePerspective()`, packages `@perspective-dev/*`; A1.1) (grouped rows via `group_by: ["stage_order"]`, expression columns for live `Px chg` math, quote batches applied with `table.update`); `DOCS` results, extraction review, reports, controls and tearsheet tables = UI-kit `DataTable` (static, paged); lifecycle chart = Lightweight Charts (line + step series + markers); trends = uPlot. Hidden panels pause chart rendering and quote subscriptions in `setVisible(false)`.
+- **Grid engine unavailable (A1.2):** if `acquirePerspective()` rejects:
+  - the `IDEA` grid area shows "**Grid engine unavailable.** Other panels keep working; restart Sentinel to retry.";
+  - `IDEA` subscribes no quote topic, uses no DOM-table fallback for the live grid, and never retries in a loop;
+  - it writes one `log.warn` without the error text and leaves no unhandled rejection.
 - **UI kit only (exact SPEC-0020 §4.12 export names):** `Button`, `TextInput` (incl. `kind: "date"` for as-of fields), `Tabs`, `Segmented`, `Select`, `Checkbox`, `Switch`, `TreeNav` (Notebook folders), `openMenu`, `attachTooltip`, `openPopover`, `KeyValue`, `StatFigure`, `Statement`, `Chip`, `InlineBar`, `Sparkline`, `EmptyState`, `PanelToolbar`, `DataTable`, `DemoBadge`, `icon` from `apps/desktop/src/ui/**`; the pack registers only through `widgets/rms/index.ts`; no re-implemented chrome, no hex literals, no inline colors, Inter/Inter Tight only, 12px data, 20px rows.
 - **Freshness:** `IDEA`/`TEAR` report the worst freshness of their visible price cells; `DOCS`, `NOTE`, `JRNL`, `RMS` report `A` with `sourceProvider: "rms.local"` and `updatedAtUtc` = last RMS write.
 - **Editor:** CodeMirror 6 (`@codemirror/state`, `@codemirror/view`, `@codemirror/commands`, `@codemirror/language`, `@codemirror/lang-markdown`, `@lezer/highlight`; all MIT) themed from tokens; toolbar (H1–H3, bold, italic, list, table, link, security tag, template, attach, AI assist); split preview with sanitized HTML from `NoteRender`.
@@ -573,6 +578,10 @@ Record literal outputs in `.sentinel/handoff.json` (schema `.sentinel/handoff-te
 **Widgets (vitest + mock DataHub + demo fixtures)**
 - [ ] `index.ts` exports `WIDGET_REGISTRATIONS` with codes `RMS`, `IDEA`, `DOCS`, `TEAR`, `NOTE`, `JRNL`; the shell discovers it through the glob with zero edits outside §2.
 - [ ] Demo mode activates only on the mock hub's "not implemented" rejection, every RMS panel shows "Demo data", and a real-hub `Storage` error shows an `EmptyState` instead of demo data.
+- [ ] **Grid engine unavailable (A1.2):** with `acquirePerspective()` stubbed to reject, `IDEA`:
+  - mounts and shows exactly the §4.15 statement;
+  - subscribes no `market:quote:*` topic and creates no `<table>`;
+  - logs one warning without the error text and raises no unhandled rejection.
 - [ ] `IDEA` subscribes exactly the visible rows' `market:quote:<FIGI>` topics (≤ 200), unsubscribes on scroll-out/`unmount()`, pauses on `setVisible(false)`, and uses Perspective (no DOM table).
 - [ ] Every panel reports freshness per §4.15 and no file contains hex/rgb/hsl colors, monospace fonts or DOM tables (hygiene command).
 

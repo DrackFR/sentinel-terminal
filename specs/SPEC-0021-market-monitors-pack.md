@@ -28,6 +28,9 @@
 >   - *SPEC-0011 A2.* SPEC-0011 A2 (§4.8 there) freezes C1–C5 in unit **A2-a**, which must be on `main` before this branch is cut. Its dataset-id registry (§4.8.4 there) freezes the §4.2 schemas by reference and appends the nullable `close_5d` and `close_1m` to `mkt.session_ref` for SPEC-0008; this pack may ignore them.
 >   - *Catalog.* The four new codes arrive with the catalog unit A2-b. Until then the harness rule of §4.0.3 applies.
 >   - *C6 owner.* C6 moves from "SPEC-0011 A2" to SPEC-0032 §4.3. That schema equals this Spec's §4.8 C6 column for column in its first 15 columns and appends five columns this pack may ignore (SPEC-0032 PF-1/X-21, resolved in SPEC-0011 §4.8.8). The other X-21 requests (text-only rendering, attribution, export exclusions) need a separate SPEC-0021 amendment and are not made here.
+> - **A1.4 — Grid engine unavailable and the shared-engine criterion (§4.1, §7; Tech Lead fix round, 2026-12-09).**
+>   - *Unavailable state.* This is the same defence in depth as SPEC-0008 A3.4: a deterministic statement when `acquirePerspective()` rejects. It backs the SPEC-0020 A3.4 merge gate.
+>   - *Binary §7 criteria.* §7 gains two of them: one for the shared-engine rule of A1.2, one for this state.
 
 ---
 
@@ -173,6 +176,11 @@ Lifecycle is SPEC-0008 §4.2: `setVisible(false)` stops rAF loops, polls, DEMO t
 - **Formatting:** the ui kit `format.ts` (`fmtNumber`, `fmtPct`, `fmtSigned`, `fmtCompact`, `fmtDate`, `toneOf`; U+2212 minus; `—` for null) is used everywhere; `shared/format.ts` adds only instrument precision, basis points and exchange-time helpers. Canvas code reads colors with the ui kit `readToken`. Rules: prices by instrument precision (indices 2 dp, FX 4–5 dp, crypto by magnitude); changes signed (`+1.23`, `−0.45`, true minus sign U+2212); percentages 2 dp with `%`; bond moves in basis points (`+4.5 bp`); compact volumes (`213.4M`); time `HH:MM` in the instrument's exchange time zone when the last update is today there, else `MM/DD`.
 - **Freshness aggregation:** each widget reports the worst freshness of its live inputs; rows whose input is `S`/`STALE` render at `--text-faint` with a trailing amber `*`/`S` marker. A widget whose every row is stale shows a 20 px `--warn` statement bar: "**Data is stale.** Last update HH:MM."
 - **Empty states:** UI 2.0 statements (white lead phrase, dimmed continuation) via `EmptyState`; texts are given per widget.
+- **Grid engine unavailable (A1.4).** Every widget backed by Perspective (`WEI`, `GLCO`, `CRYP`, `MOST`, `TOP`/`N`, `BAS`, `IMAP`/`HMAP`) handles a rejecting `acquirePerspective()` the same way:
+  - its grid or engine area shows the statement "**Grid engine unavailable.** Other panels keep working; restart Sentinel to retry.";
+  - the widget subscribes no topic for that area, creates no DOM grid in its place, and never retries in a loop;
+  - it writes exactly one `log.warn("perspective engine unavailable", { panel })`, without the error text, and leaves no unhandled rejection.
+  - `CENB` and `GRID` do not use the engine and are unaffected.
 - **Keyboard helper (`shared/keys.ts`):** container-scoped handler implementing the per-widget key tables; active only while focus is inside the panel and not in a text input (except the listed input shortcuts).
 
 ### 4.2 Data access, datasets and the DEMO adapter (`data/`)
@@ -415,6 +423,14 @@ shot "${A}IMAP" 13-imap-sp500;    shot "${A}HMAP%20IBOV" 14-hmap-ibov
 
 **Registration & contracts**
 - [ ] `apps/desktop/src/widgets/monitors/index.ts` exports `WIDGET_REGISTRATIONS` with exactly the codes of §4.0.3 (`WEI`, `WEIF`, `CRYP`, `GLCO`, `CO`, `MOST`, `MOV`, `GRID`, `TOP`, `N`, `BAS`, `CENB`, `IMAP`, `HMAP`); `apps/desktop/src/widgets/index.ts` does not exist; no file outside the pack is imported except `registry/contracts`, `ui/**` and `telemetry/logger` (§6 scan).
+- [ ] **Shared engine (A1.2):**
+  - every Perspective-backed widget takes exactly one `acquirePerspective()` lease per mount and releases it on `unmount()` (spy on the engine module);
+  - a static scan of `widgets/monitors/**` (tests excluded) finds no `new Worker`, `new SharedWorker`, `?worker`, `init(`, `init_client(`, `init_server(`, `worker(` or `get_worker_url` call on Perspective modules, and no `agentConfig`/`agentPrompt`.
+- [ ] **Grid engine unavailable (A1.4):** with `acquirePerspective()` stubbed to reject, each Perspective-backed widget:
+  - mounts and shows exactly the §4.1 statement;
+  - subscribes no topic for that area and creates no `<table>`;
+  - logs one warning without the error text and raises no unhandled rejection;
+  - unmounts cleanly.
 - [ ] Every widget feature-detects C1–C7 and, with each absent, behaves as specified in SPEC-0008 §4.1 / §4.0.2 (tests with a context lacking each optional member).
 
 **Data path & DEMO**

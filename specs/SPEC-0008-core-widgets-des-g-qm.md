@@ -94,6 +94,10 @@
 >   - *SPEC-0011 A2.* SPEC-0011 A2 (§4.8 there) freezes C1–C5 in unit **A2-a**, which must be on `main` before this branch is cut. It also freezes the dataset-id registry with the Arrow schemas of `ref.profile`, `ref.snapshot`, `est.eps`, `est.ratings` and `mkt.session_ref` (§4.8.4 there), and the §4.5.1 quote-list document. This pack does not need the catalog unit A2-b: `DES`, `G`, `GIP`, `GIP5` and `QM` already exist.
 >   - *C5 reference.* C5's `resolveIdentity` comes from SPEC-0011 §4.5, not "SPEC-0006 §4.5".
 >   - *Performance view.* `QM` reads `5D %` and `1M %` from the appended `mkt.session_ref` columns `close_5d` and `close_1m`.
+> - **A3.4 — Grid engine unavailable (§4.0 table, §4.5 "States", §7; Tech Lead fix round, 2026-12-09).**
+>   - *Gate.* SPEC-0020 A3.4 lets M2 merge only once its engine starts inside a built Tauri app.
+>   - *Defence in depth.* If `acquirePerspective()` rejects anyway, `QM` shows a deterministic "Grid engine unavailable" statement. It never falls back to a DOM grid and never retries in a loop. A §7 test stubs the rejection.
+>   - *§4.0 table.* The table says the `QM` grid runs on the shared engine, no longer "a dedicated Web Worker".
 
 ---
 
@@ -178,7 +182,7 @@ All widgets MUST obey:
 | Package | License | Use |
 |---|---|---|
 | `lightweight-charts` `^5` | Apache-2.0 | `G`, `GIP`, DES price card. `layout.attributionLogo = false` (no third-party logo in chrome); the license NOTICE is shipped in the app's third-party notices (SPEC-0020 `HELP`/About). |
-| `@perspective-dev/client`, `@perspective-dev/viewer`, `@perspective-dev/viewer-datagrid` `^5` *(A3.1; successors of the deprecated `@finos/perspective*`)* | Apache-2.0 *(the viewer pulls two MPL-2.0 packages, accepted per package: SPEC-0020 A3.1)* | `QM` grid in a dedicated Web Worker |
+| `@perspective-dev/client`, `@perspective-dev/viewer`, `@perspective-dev/viewer-datagrid` `^5` *(A3.1; successors of the deprecated `@finos/perspective*`)* | Apache-2.0 *(the viewer pulls two MPL-2.0 packages, accepted per package: SPEC-0020 A3.1)* | `QM` grid on the shared SPEC-0020 M2 engine, one Perspective worker per app *(A3.2, A3.4)* |
 | `apache-arrow` `^18` (or the current major) | Apache-2.0 | decoding Arrow IPC for Canvas/DOM views and building DEMO fixtures |
 
 - **Shared Perspective engine:** SPEC-0020 M2 ships `apps/desktop/src/ui/engines/perspective.ts` (`acquirePerspective()`, `PERSPECTIVE_THEME`; one lazily started worker shared by every pack) before Wave 4, and `QM` MUST use it. M2 is a hard prerequisite (A3.2). If `src/ui/engines/perspective.ts` is absent from `main` at branch time, STOP with `BLOCKED: pre-flight SPEC-0020 M2`. This pack never creates its own Perspective engine or worker.
@@ -584,6 +588,11 @@ volgap = walk(160, 99, 20); volume null at i in {5, 30, 31, 77, 120}; high and l
 - Up/down coloring via `--up`/`--down` text; value changes flash `--up-fill`/`--down-fill` for 240 ms (no neon).
 - **Interaction:** row click → `ctx.onNavigateSymbol(figi, symbol)` (link-group sync with `DES`/`G`); double-click → C3 `openFunction('DES')`; `↑/↓` move selection, `Enter` = click, `Delete` removes the row from the current list, `/` focuses the filter.
 - **States:** empty list → statement "**This list is empty.** Add a security with the field above."; per-row stale → row at `--text-faint`.
+- **Grid engine unavailable (A3.4).** If `acquirePerspective()` rejects:
+  - the grid area shows the statement "**Grid engine unavailable.** Other panels keep working; restart Sentinel to retry." and the toolbar is disabled;
+  - no topic is subscribed, no `<table>` or other DOM grid replaces it, and nothing retries in a loop;
+  - exactly one `log.warn("perspective engine unavailable", { panel })` is written, without the error text, and the rejection is handled (never unhandled);
+  - `unmount()` still succeeds.
 - **Missing values (A2):**
   - `Net`, `%`, `5D %`, `1M %`, `YTD %` and `52W range` without their reference value render `—`, never 0;
   - the change flash fires only when the old and the new value are both present and differ.
@@ -764,6 +773,11 @@ shot "${A}AVGO%20GIP" 04-gip
 - [ ] DEMO adapter: serves fixtures only under the §4.6 conditions (tested with a fake real hub that serves one dataset and rejects another); same seed ⇒ byte-identical Arrow buffers; demo inputs report `sourceProvider: 'demo'` and call `PanelHost.setDemoData(true)` (or render `DemoBadge` without a host); `demo=1` or `freeze=1` stops ticks; demo-mode drawings never touch `localStorage`.
 - [ ] `setVisible(false)` stops rAF loops, DEMO ticks and redraws (fake timers + rAF spy); 20 mount/unmount cycles per widget leave zero listener, DOM-node, chart or worker-view growth and every topic unsubscribed.
 - [ ] `perf/frame_budget.test.ts` (12 panels: QM, G, GIP, DES; 500 ticks/s in 16 ms batches; initial 100,000-bar load) passes with main-thread p95 **< 16.67 ms** and emits `webview_frame_p95_ms` and `arrow_ipc_100k_ms` for the handoff.
+- [ ] **Grid engine unavailable (A3.4):** with `acquirePerspective()` stubbed to reject, QM:
+  - mounts and shows exactly the §4.5 statement;
+  - subscribes no topic and creates no `<table>`;
+  - logs one warning without the error text and raises no unhandled rejection;
+  - unmounts cleanly.
 - [ ] **Missing values (A2, §4.4.1):** an Arrow OHLCV fixture with nulls at rows 3 and 41 (all columns) and a null volume at row 5 yields `NaN` at exactly those indices of the typed arrays and never 0. The `setData` payload (spied) holds whitespace items at those times. The CSV export has empty fields there. The legend shows `—`. A close-only fixture opens as `Line` with the candle types disabled.
 - [ ] **Chart core (A2, §4.4.1):**
   - `resampleBars` reproduces the W and M vectors exactly, including ∅ (`NaN`), volume 16 and `lastTime`;
