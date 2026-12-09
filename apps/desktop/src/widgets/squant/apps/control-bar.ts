@@ -30,6 +30,8 @@ export interface ControlBar {
   errors(): Readonly<Record<string, string>>;
   setRunning(running: boolean): void;
   setProgress(done: number, total: number, message: string): void;
+  /** Last-run status shown next to the run button ("Completed · 40/40", "Cancelled"). */
+  setStatus(text: string): void;
   focusRun(): void;
   destroy(): void;
 }
@@ -177,7 +179,9 @@ export function createControlBar(o: ControlBarOptions): ControlBar {
   cancel.el.hidden = true;
   const progress = d.own(ProgressBar());
   progress.el.hidden = true;
-  runRow.append(run.el, cancel.el, progress.el);
+  const status = el("span", "sq-cbar__status");
+  status.setAttribute("aria-live", "polite");
+  runRow.append(status, progress.el, cancel.el, run.el);
   top.append(runRow);
   root.append(top);
   if (groups.size > 0) {
@@ -210,7 +214,13 @@ export function createControlBar(o: ControlBarOptions): ControlBar {
       run.update({ disabled: r || Object.keys(errs).length > 0 });
       cancel.el.hidden = !r;
       progress.el.hidden = !r;
-      if (r) progress.set(0, 0, "Starting…");
+      if (r) {
+        status.textContent = "";
+        progress.set(0, 0, "Starting…");
+      }
+    },
+    setStatus(text) {
+      status.textContent = text;
     },
     setProgress(done, total, message) {
       progress.el.hidden = false;
