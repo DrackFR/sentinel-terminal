@@ -855,7 +855,7 @@ The budget splits into gated and recorded measurements (Amendment A1).
 **5. Ring buffer (gate).** `benches/ring_buffer_bench.rs` runs 500 ticks/s across 12 canonical topics, using the `LoopbackProducer` and `ManualClock`.
 - flush cycle p95 must be **< 0.5 ms**;
 - bounded ring RAM must be **≤ 8 MB**, asserted in a test from the capacity × entry-size accounting;
-- bounded book replay RAM (A7) must be **≤ 8 MB** as a separate ceiling (each book topic with a frame subscriber keeps at most `ring.max_bytes()`, 655,360 B, of replay frames), so ring plus replay is **≤ 16 MB**; both are asserted in a test through `DataHubBroker::ring_bytes()` and `DataHubBroker::replay_bytes()`;
+- bounded book replay RAM (A7) must be **≤ 7,864,320 B** (12 × 655,360 B, so ≤ 8 MB) as a separate ceiling: each book topic with a frame subscriber keeps at most `ring.max_bytes()` = 655,360 B of replay frames. Ring plus replay is therefore **≤ 15,728,640 B (≤ 16 MB)**. The 12-topic test proves both after every flush tick: `DataHubBroker::replay_bytes()` ≤ 8 MiB and `ring_bytes() + replay_bytes()` ≤ 16 MiB. A second test, `replay_ram_is_bounded_per_book_topic_and_in_total`, saturates 12 book replay caches and asserts `replay_bytes()` ≤ 12 × the book ring budget (A7.3);
 - control commands are never dropped (they never queue behind ticks).
 
 **Anti-regression and bundle size:** metrics MUST NOT regress by more than **`+10%`** against the first recorded baseline. Monitor the release binary against the `< 50 MB` operational SLA (bundling stays `active: false`).
