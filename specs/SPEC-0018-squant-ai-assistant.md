@@ -5,8 +5,8 @@
 - **Execution Wave:** `Wave 6 (Parallel — SPEC-0013 ∥ SPEC-0016 ∥ SPEC-0017 ∥ SPEC-0018)` *(if Wave 6 capacity is 3 agents, run as `Wave 7` with this boundary unchanged)*; *(A1)* milestones in §8 — the M1 UI track may start as soon as SPEC-0016 M1's extension contract is merged
 - **Model Routing (Implementer):** `Claude Opus 5.5`
 - **Model Routing (Reviewer):** `Antigravity Gemini 4 Neon (clean context)`
-- **Depends On:** *(A1, per milestone, §8)* **M1-UI:** `SPEC-0016` M1 (`StudioExtension` contract §4.8, demo client). **M1-core:** `SPEC-0009` M1 (crate dependencies, `SQuantError`, host services), `SPEC-0015` M2 (control router, `cfg(squant_has_assistant)` wiring, `query.compile`, `catalog.functions`). **M2:** `SPEC-0012` *(gateway library)* and **the host/composition-root process (gap G1 in SPEC-0012; `SPEC-0026`)** that runs `LlmGateway` out of process with vault-injected keys and exposes it over a local IPC endpoint; `SPEC-0016` M3 for live-notebook gates. Integrates into Studio exclusively through `SPEC-0016`'s frozen `StudioExtension` contract (§4.8 there)
-- **Target Subsystem(s):** `crates/sentinel-squant/src/assistant`, `python/squant/src/squant/ai`, `apps/desktop/src/widgets/squant/assistant` *(A1 path)*
+- **Depends On:** *(A1, per milestone, §8)* **M1-UI:** `SPEC-0016` M1 (`StudioExtension` contract §4.8, demo client) *(A2: and `SPEC-0016` M1.1, which creates `apps/squant`)*. **M1-core:** `SPEC-0009` M1 (crate dependencies, `SQuantError`, host services), `SPEC-0015` M2 (control router, `cfg(squant_has_assistant)` wiring, `query.compile`, `catalog.functions`). **M2:** `SPEC-0012` *(gateway library)* and **the host/composition-root process (gap G1 in SPEC-0012; `SPEC-0026`)** that runs `LlmGateway` out of process with vault-injected keys and exposes it over a local IPC endpoint *(A2: reached by the SQuant runtime over its own host channel, SPEC-0026 "M-SQ")*; `SPEC-0016` M3 for live-notebook gates. Integrates into Studio exclusively through `SPEC-0016`'s frozen `StudioExtension` contract (§4.8 there)
+- **Target Subsystem(s):** `crates/sentinel-squant/src/assistant`, `python/squant/src/squant/ai`, ~~`apps/desktop/src/widgets/squant/assistant`~~ *(A1 path)* *(A2)* `apps/squant/src/assistant`
 - **Branch / Worktree Convention:** `feat/spec-0018-m1-assistant-ui`, `feat/spec-0018-m1-assistant-core`, `feat/spec-0018-m2-gateway-ipc`
 - **Architectural References:** `docs/architecture/02-engineering-governance-and-ui.md` (AI cockpit, human checkpoints, provenance), `crates/sentinel-squant/AGENTS.md` §6, `apps/desktop/AGENTS.md` §3, `docs/adr/ADR-0002-squant-jupyter-notebook-engine.md`, `docs/research/2026-12-08-bquant-feature-inventory.md` §4, §6.4
 
@@ -27,7 +27,13 @@
 > **Amendment A1.1 (2026-12-09, Architect — errata on A1; GitHub issue #102; item labels as in SPEC-0009 A2.1).** Errata only; changed passages are marked *(A1.1)*. **TL-1:** record tags are now computed by `sentinel-host` (SPEC-0009 §4.8.1), so reading the policy record can also fail with `PolicyKeyUnavailable` (vault locked or host not running) at any time; `ProjectPolicyPort` then returns that error and the assistant treats `sdk_enabled` and `allow_data_samples` as `false`, exactly as for `PolicyTampered` (§4.5). **i4:** the extended publish lint (SPEC-0016 §4.4, now the authoritative raw-reader list) also flags environment access, computed file paths and any patching or private use of `squant`; code the assistant generates never assigns to `squant`/`sq` attributes, never imports `squant._*` and never touches `os.environ` (§4.2; the existing lint check of generated code covers it). No contract or criterion changes otherwise; nothing is relaxed.
 > - **Review fix (2026-12-09, Tech Lead review of PR #103).** Item 8: the two section references above were wrong. The `PolicyTampered`/`PolicyKeyUnavailable` handling is in §4.5 (the `ProjectPolicyPort` bullet; was "§4.3"), and the lint check of generated code is §4.2's "Generated-code validation" (was "§4.3", the retrieval section). B1, B2 and items 3–7 change SPEC-0009, SPEC-0015 and ADR-0002 only and touch nothing in this Spec.
 >
-> **Parallel Worktree Hygiene:** Do NOT commit `docs/progress.*` inside this branch. This Spec MUST NOT edit `crates/sentinel-squant/{Cargo.toml,build.rs,src/lib.rs}`, `python/squant/{pyproject.toml,uv.lock}`, `apps/desktop/src-tauri/**`, `apps/desktop/src/registry/**`, `apps/desktop/src/ipc/**`, `apps/desktop/src/widgets/squant/{index.ts,studio,help,featured,sqq,apps,shared,demo,analytics}/**`, or anything under `crates/sentinel-llm/**`.
+> **Amendment A2 (2026-12-09, Architect — owner decision of 2026-12-09, GitHub issue #104; recorded in `docs/adr/ADR-0003-squant-process-split.md`).** Changed passages are marked *(A2)*.
+> - **Where it runs.** The assistant rail is part of Studio, so it lives in the SQuant app: `apps/squant/src/assistant/**` (was `apps/desktop/src/widgets/squant/assistant/**`); M1-UI therefore starts after SPEC-0016 M1.1 (if it merged earlier at the old path, SPEC-0016 M1.1 moves it). The orchestrator (`src/assistant/**`) runs in the SQuant runtime (SPEC-0015 M3), with the rest of the router.
+> - **Gateway.** `GatewayIpcClient` (M2) becomes an `LlmPort` over the runtime's host channel (`llm.*` as role `squant_runtime`, on the existing `Squant` daily sub-ledger and `role:squant` audit tag); it opens no named endpoint and holds no `K_squant` (withdrawn, X-15-A2-1). `SquantHostConfig.llm_gateway_endpoint` stays `None`.
+> - **Approval gates.** The `StudioContext` gates this Spec relies on (read, edit, run, `screen_preview`, `sample_data` consent, the egress manifest) are **in-app gates** of the SQuant app (SPEC-0016 §4.17): they protect the user from the model, not from the process. The record fields `sdk_enabled` and `allow_data_samples` change only through a main-app approval.
+> - No contract or criterion of this Spec is relaxed; criteria that name the desktop now name the SQuant app or the runtime.
+>
+> **Parallel Worktree Hygiene:** Do NOT commit `docs/progress.*` inside this branch. This Spec MUST NOT edit `crates/sentinel-squant/{Cargo.toml,build.rs,src/lib.rs}`, `python/squant/{pyproject.toml,uv.lock}`, `apps/desktop/src-tauri/**`, `apps/desktop/src/registry/**`, `apps/desktop/src/ipc/**`, `apps/desktop/src/widgets/squant/{index.ts,studio,help,featured,sqq,apps,shared,demo,analytics}/**`, *(A2)* `apps/squant/**` other than `apps/squant/src/assistant/**`, or anything under `crates/sentinel-llm/**`.
 
 ---
 
@@ -42,7 +48,7 @@ Give SQuant Studio a domain-grounded AI coding assistant that answers questions 
 The implementing agent is authorized to create or modify **ONLY** the paths below inside an isolated Git Worktree. Disjoint from `SPEC-0013` (`crates/sentinel-extract/**`, `python/sentinel_extract/**`), `SPEC-0009`, `SPEC-0015`, `SPEC-0016`, `SPEC-0017` and from `SPEC-0012` (`crates/sentinel-llm/**`).
 
 ### Authorized Paths (Closed List)
-- **M1-UI:** `apps/desktop/src/widgets/squant/assistant/**` *(A1 path; incl. `studio-extension.ts` exporting `STUDIO_EXTENSIONS`, the demo assistant backend `demo/**` and tests `__tests__/**`)*
+- **M1-UI:** *(A2)* `apps/squant/src/assistant/**` (was `apps/desktop/src/widgets/squant/assistant/**`) *(A1 path; incl. `studio-extension.ts` exporting `STUDIO_EXTENSIONS`, the demo assistant backend `demo/**` and tests `__tests__/**`)*
 - **M1-core:** `crates/sentinel-squant/src/assistant/**`; `crates/sentinel-squant/tests/assistant_*.rs`, `crates/sentinel-squant/tests/fixtures/assistant/**`; `python/squant/src/squant/ai/**`; `python/squant/tests/ai/**`
 - **M2:** `crates/sentinel-squant/src/assistant/gateway_ipc.rs` and its tests *(within the M1-core globs)*
 
@@ -51,7 +57,7 @@ The implementing agent is authorized to create or modify **ONLY** the paths belo
 - `Cargo.toml`, `Cargo.lock` *(except per the A1 lockfile rule)*, `deny.toml`, `rust-toolchain.toml`, `crates/sentinel-squant/{Cargo.toml,build.rs,src/lib.rs}`
 - All other `crates/sentinel-squant/src/**`, `python/squant/**` except `python/squant/src/squant/ai/**` and `python/squant/tests/ai/**`
 - `crates/sentinel-llm/**`, `crates/sentinel-mcp/**`, `crates/sentinel-extract/**`, `crates/sentinel-core/**`, `crates/sentinel-storage/**`, `crates/sentinel-providers/**`
-- `apps/desktop/src-tauri/**`, `apps/desktop/src/**` except `apps/desktop/src/widgets/squant/assistant/**`, `apps/desktop/package.json` *(A1: the SPEC-0016 pack modules `widgets/squant/shared/**` may be **imported** read-only, e.g. the safe markdown renderer and DTO types)*
+- `apps/desktop/src-tauri/**`, `apps/desktop/src/**`, `apps/desktop/package.json` *(A1: the SPEC-0016 pack modules `widgets/squant/shared/**` may be **imported** read-only, e.g. the safe markdown renderer and DTO types; *(A2)* from `apps/squant` through the `@sentinel/squant-shared` alias, SPEC-0016 §4.18)*; *(A2)* `apps/squant/**` except `apps/squant/src/assistant/**`
 - `tools/**`, `docs/architecture/**`, `docs/adr/**`, `docs/progress.*`, `docs/history.jsonl`, `specs/**`, `.sentinel/**`
 
 ---
@@ -106,7 +112,7 @@ pub trait LlmPort: Send + Sync + 'static {
 }
 ```
 
-- `GatewayIpcClient` (M2) implements `LlmPort` against the SPEC-0012 gateway's local out-of-process endpoint named by `SquantHostConfig.llm_gateway_endpoint` (Windows named pipe / Unix domain socket). It is the **only** file allowed to encode SPEC-0012 wire details (no new dependency; framing over `tokio` named pipes / `UnixStream`).
+- `GatewayIpcClient` (M2) implements `LlmPort` against the SPEC-0012 gateway's local out-of-process endpoint named by `SquantHostConfig.llm_gateway_endpoint` (Windows named pipe / Unix domain socket). It is the **only** file allowed to encode SPEC-0012 wire details (no new dependency; framing over `tokio` named pipes / `UnixStream`). *(A2; replaces the endpoint, which is withdrawn)* It sends `llm.*` frames on the SQuant runtime's host channel (role `squant_runtime`, SPEC-0015 §4.9 as amended by A2) through a `HostChannel` handle the runtime's composition root passes to `assistant::register`; it opens no pipe or socket of its own and holds no key.
 - When the endpoint is absent or unreachable, `LlmPort` resolves to `UnavailablePort` and the UI shows setup guidance; nothing else degrades.
 - `MockLlmPort` (scripted chunk fixtures, deterministic) backs every test; tests never contact a real provider or local server. *(A1)* The scripted transcripts live in `crates/sentinel-squant/tests/fixtures/assistant/*.json`; the desktop demo backend (§4.6) replays a byte-identical copy.
 
@@ -156,7 +162,7 @@ def complete_json(prompt: str, schema: Mapping[str, Any], *, profile: str | None
 - Tables in `context` are reduced to schema + at most 20 rows, and rows are included only when `allow_data_samples = true`; otherwise schema only. Budgets are enforced host-side per project/day; the worker or kernel sees neither keys nor the gateway endpoint; the broker adds the redaction pass of §4.4.
 - `profile=None` uses the project's default profile; an unknown profile raises `ValueError`.
 
-### 4.6 Desktop Assistant Rail (`apps/desktop/src/widgets/squant/assistant/**`) *(A1 path)*
+### 4.6 Desktop Assistant Rail (`apps/desktop/src/widgets/squant/assistant/**`) *(A1 path)* *(A2: `apps/squant/src/assistant/**`, in the SQuant app)*
 
 - `studio-extension.ts` exports `STUDIO_EXTENSIONS = [{ id: 'assistant', title: 'Assistant', mount }]` implementing SPEC-0016's frozen `StudioExtension` (§4.8 there), discovered by SPEC-0016's `../*/studio-extension.ts` glob.
 - UI: streamed replies (event topic `assistant.stream`, coalesced to one DOM update per animation frame); code blocks with **Insert** (→ `proposeEdit` with an `insert` op after the active cell), **Replace cell** (→ `replace` op, when the reply targets a cell), **Open in SQQ Editor** (SQQ blocks, → `openSqqEditor`); quick actions **Explain selection** (→ `read_selection`), **Fix last error** (→ `last_error` + `replace` proposal), **Generate screen/universe**, **Suggest chart**; validation state per SQQ block (valid / error code); profile picker (from `assistant.profiles`, locality badge); egress-consent modal; token budget meter; stop button (`assistant.cancel`). Approval cards are rendered by the SPEC-0016 host, never by the rail.
@@ -183,7 +189,7 @@ def complete_json(prompt: str, schema: Mapping[str, Any], *, profile: str | None
 - **Generated-query validation:** **< 3 ms** per snippet (SPEC-0015 compile budget).
 - **Streaming render:** 100 tokens/s sustained with **p95 frame < 16.67 ms**.
 - *(A1)* **Cell-op proposal assembly** (diff of ≤ 50 ops over a 200-cell notebook, before the approval card renders): **< 20 ms**.
-- **RAM:** retrieval index **< 30 MB** in the host; assistant UI **< 20 MB** WebView heap; zero impact on worker or kernel RAM (all LLM I/O is host-side).
+- **RAM:** retrieval index **< 30 MB** in the host *(A2: the SQuant runtime; counted inside its process)*; assistant UI **< 20 MB** WebView heap *(A2: of the SQuant app)*; zero impact on worker or kernel RAM (all LLM I/O is host-side).
 - **Anti-regression gate:** Benchmark metrics MUST NOT regress by more than **`+10%`**.
 
 ---
@@ -215,7 +221,7 @@ git checkout -- docs/progress.json docs/history.jsonl docs/progress.html 2>/dev/
 ## 7. Binary Acceptance Criteria
 
 **M1-UI**
-- [ ] *(A1, replaces the path-based one-liner with a stricter test)* `assistant-hygiene.test.ts` passes over `apps/desktop/src/widgets/squant/assistant/**` (tests excluded): no `#hex`/`rgb(`/`hsl(`, `console.log`, `.innerHTML =`, `insertAdjacentHTML`, `outerHTML =`, `fetch(`, `WebSocket`, `XMLHttpRequest`, `http(s)://` literals, `<table`; CSS `font-family` only `var(--font-ui|--font-display|--font-chip)` or `var(--font-code, var(--font-ui))`; AI accents only `var(--ai)`; no third-party product names in source text, file names or demo data.
+- [ ] *(A1, replaces the path-based one-liner with a stricter test)* `assistant-hygiene.test.ts` passes over *(A2)* `apps/squant/src/assistant/**` (tests excluded): no `#hex`/`rgb(`/`hsl(`, `console.log`, `.innerHTML =`, `insertAdjacentHTML`, `outerHTML =`, `fetch(`, `WebSocket`, `XMLHttpRequest`, `http(s)://` literals, `<table`; CSS `font-family` only `var(--font-ui|--font-display|--font-chip)` or `var(--font-code, var(--font-ui))`; AI accents only `var(--ai)`; no third-party product names in source text, file names or demo data.
 - [ ] UI tests: `STUDIO_EXTENSIONS` mounts/unmounts cleanly through a fixture `StudioContext` (no leaks over 20 cycles); streamed rendering coalesces per frame; **Insert** produces exactly one `proposeEdit` with an `insert` op at the active index and the provenance header + `sentinel.ai` metadata; **Explain selection** calls `readSelection` only; **Fix last error** produces `replace` ops on the failing cell id; SQQ blocks show their validation state and **Open in SQQ Editor** calls `openSqqEditor` only for valid blocks.
 - [ ] Demo-backend test: in demo mode the scripted transcripts replay deterministically and are labeled; with the real client and no gateway the rail shows setup guidance instead.
 
@@ -233,7 +239,7 @@ git checkout -- docs/progress.json docs/history.jsonl docs/progress.html 2>/dev/
 - [ ] Zero `.unwrap()`, `.expect()`, `println!`, `dbg!`, locks across `.await` in production Rust; zero `print(` in `python/squant/src/squant/ai/**`.
 
 **M2**
-- [ ] `GatewayIpcClient` contract test against a loopback fake of the SPEC-0012 endpoint (named pipe / UDS): profiles, streaming, cancel, `Error` chunks and an unreachable endpoint (→ `UnavailablePort`) behave as specified; the gateway's `EgressPolicy` refusal surfaces as a non-retryable error; no key or endpoint string appears in logs.
+- [ ] `GatewayIpcClient` contract test against a loopback fake of the SPEC-0012 endpoint (named pipe / UDS) *(A2: a fake host channel speaking `llm.*` to role `squant_runtime`)*: profiles, streaming, cancel, `Error` chunks and an unreachable endpoint (→ `UnavailablePort`; *(A2)* a closed channel or `FORBIDDEN_ROLE`) behave as specified; the gateway's `EgressPolicy` refusal surfaces as a non-retryable error; no key or endpoint string appears in logs.
 - [ ] With SPEC-0016 M3 merged: the scripted end-to-end test also passes against a live notebook (ops applied through the bridge, undoable in the editor; run in the live kernel).
 - [ ] *(A1-r1, I17 — moved from M1-core)* With SPEC-0016 M3 (hence SPEC-0009 M2) merged: in a broker-spawned kernel, `sq.ai.ask` raises `PermissionError` for a project whose record has `sdk_enabled = false` and round-trips for one with `true`; the kernel environment and memory contain no gateway endpoint or key.
 - [ ] *(A1-r1, I13/I18)* `run(path, cell_ids)` on a **closed** notebook executes SPEC-0016's headless prefix run with the ceiling of SPEC-0016 §4.1.1 (project `as_of` at approval) and on an **open** notebook in the live kernel; neither starts without the Run approval.
@@ -250,8 +256,8 @@ git checkout -- docs/progress.json docs/history.jsonl docs/progress.html 2>/dev/
 
 | Milestone | Deliverables | Depends on (on `main`) | Can start |
 |---|---|---|---|
-| **M1-UI** | §4.6 rail (all buttons, consent modal, budget meter, validation states), demo backend replaying the scripted transcripts, hygiene test | SPEC-0016 M1 (`studio/extensions.ts` contract, demo client, shared markdown renderer) | As soon as SPEC-0016 M1 merges |
+| **M1-UI** | §4.6 rail (all buttons, consent modal, budget meter, validation states), demo backend replaying the scripted transcripts, hygiene test *(A2: in `apps/squant/src/assistant/**`)* | SPEC-0016 M1 (`studio/extensions.ts` contract, demo client, shared markdown renderer); *(A2)* SPEC-0016 M1.1 (`apps/squant`) | As soon as SPEC-0016 M1.1 merges *(A2; was M1)* |
 | **M1-core** | §4.1 port + `MockLlmPort` + `UnavailablePort`, §4.2 orchestrator/tools/validation/provenance, §4.3 retrieval + corpus, §4.4 consent/redaction, §4.5 `sq.ai` broker, `assistant::register` + `assistant.*` ops | SPEC-0009 M1 (tokio/serde graph, `SQuantError`, host services); SPEC-0015 M2 (`ControlRouter`, `cfg(squant_has_assistant)` in `build.rs`/`lib.rs`, `query.compile`, `catalog.functions`) | After those merge (in parallel with M1-UI) |
-| **M2** | `GatewayIpcClient` over the SPEC-0012 endpoint; live-notebook end-to-end; *(A1-r1)* `sq.ai` in broker kernels | SPEC-0012, SPEC-0026 host process (gap G1); SPEC-0016 M3 (which needs SPEC-0009 M2) for the live-notebook and broker-kernel criteria | After those merge |
+| **M2** | `GatewayIpcClient` over the SPEC-0012 endpoint *(A2: over the runtime's host channel)*; live-notebook end-to-end; *(A1-r1)* `sq.ai` in broker kernels | SPEC-0012, SPEC-0026 host process (gap G1) *(A2: and its "M-SQ" runtime channel)*; SPEC-0015 M3 (the runtime); SPEC-0016 M3 (which needs SPEC-0009 M2) for the live-notebook and broker-kernel criteria | After those merge |
 
 Each milestone is one PR from its own worktree; a milestone is accepted when its §7 block and the "All milestones" block pass. M1-UI and M1-core together satisfy the original single-milestone end state with `MockLlmPort`.
