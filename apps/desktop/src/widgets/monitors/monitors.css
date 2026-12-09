@@ -124,6 +124,12 @@
   color: var(--text-faint);
 }
 
+/* The Perspective 5 per-panel tab (table id, row counter, settings toggle) is engine chrome: the pack has its own
+   toolbar and footer, and the tab showed the internal table name (same rule as the core QM grid). */
+.mon perspective-viewer > perspective-viewer-tab {
+  display: none;
+}
+
 /* ---- batch B (SPEC-0021 A3): CRYP, TOP/N, CENB. Layout only, tokens only. ---------------------------- */
 .mon-toolbar,
 .mon-cryp__index,

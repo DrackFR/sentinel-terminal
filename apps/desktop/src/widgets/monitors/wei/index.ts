@@ -112,6 +112,7 @@ export function mountWei(container: HTMLElement, ctx: WidgetMountContext): { unm
   let appliedWidth = -1;
   let tableSeq = 0;
   let lastFreshness = "";
+  let lastLoggedError: string | null = null;
   let renderQueue: Promise<void> = Promise.resolve();
 
   // ---- DOM ---------------------------------------------------------------------------------------------
@@ -478,13 +479,17 @@ export function mountWei(container: HTMLElement, ctx: WidgetMountContext): { unm
       sparks = decodeBarsSparse(sparkBuf);
       refreshing = snapshot.refreshing;
       hostError = null;
+      lastLoggedError = null;
       loaded = true;
       if (refreshing) next = WEI_REFRESH_POLL_MS;
       reportFreshness();
     } catch (err) {
       if (unmounted) return;
       hostError = hostCode(err);
-      log.warn("wei snapshot unavailable", { code: hostError });
+      // The panel states the failure itself; the log line is informational (a host still starting is
+      // routine) and written once per distinct code, never once per poll.
+      if (hostError !== lastLoggedError) log.info("wei snapshot unavailable", { code: hostError });
+      lastLoggedError = hostError;
     } finally {
       polling = false;
     }
