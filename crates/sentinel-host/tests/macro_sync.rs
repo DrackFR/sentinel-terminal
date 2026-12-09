@@ -21,7 +21,7 @@ use jiff::Timestamp;
 use jiff::ToSpan;
 use sentinel_core::econ_calendar::CalendarRegion;
 use sentinel_core::shp1::{ClientRole, HostEvent};
-use sentinel_core::SeriesId;
+use sentinel_core::{parquet_partition_path, AssetClass, SeriesId};
 use sentinel_providers::http::{GatewayRequest, HttpTransport, RawResponse};
 use sentinel_providers::ProviderError;
 use sentinel_storage::AnalyticalStore;
@@ -544,6 +544,7 @@ struct FredDouble {
     release_dates: Mutex<HashMap<u32, Vec<String>>>,
     fail_status: Mutex<Option<u16>>,
     seen_paths: Mutex<Vec<(String, Option<String>)>>,
+    seen_vintage_queries: Mutex<Vec<(String, Option<String>)>>,
     seen_keys: Mutex<Vec<String>>,
 }
 
@@ -586,6 +587,12 @@ impl HttpTransport for FredDouble {
                 .lock()
                 .unwrap()
                 .push((url.path().to_owned(), query.get("realtime_start").cloned()));
+            if url.path() == "/fred/series/vintagedates" {
+                self.seen_vintage_queries.lock().unwrap().push((
+                    query.get("series_id").cloned().unwrap_or_default(),
+                    query.get("realtime_start").cloned(),
+                ));
+            }
             if let Some(status) = *self.fail_status.lock().unwrap() {
                 return Ok(RawResponse {
                     status,
@@ -888,6 +895,204 @@ async fn us_macro_series_vintages_pit_no_lookahead_and_incremental_fold() {
             .value(0);
         assert_eq!(val, want, "as_of {as_of}");
     }
+}
+
+/// Review Finding 2 (Rule D3): a mid-write failure after writing an older year file
+/// (carrying a recent comprehensive-revision `known_at`) must NOT advance the incremental
+/// `since` watermark. Rerun recovers every vintage of the unwritten year partitions with
+/// their true ALFRED `known_at`, both on a first sync and on a later incremental sync.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn us_macro_series_partial_write_failure_recovers_all_vintages() {
+    let double = Arc::new(FredDouble::default());
+    // Year 2020 has a comprehensive revision on 2026-09-25; year 2025 has four vintages
+    // (advance, second, third, and the same 2026-09-25 annual revision).
+    double.set_series(
+        "GDPC1",
+        &[
+            "2020-04-29",
+            "2025-04-30",
+            "2025-05-29",
+            "2025-06-26",
+            "2026-09-25",
+        ],
+        vec![
+            fred_obs("2020-01-01", "21000.0", "2020-04-29", "2026-09-24"),
+            fred_obs("2020-01-01", "21150.0", "2026-09-25", "9999-12-31"),
+            fred_obs("2025-01-01", "23500.0", "2025-04-30", "2025-05-28"),
+            fred_obs("2025-01-01", "23520.0", "2025-05-29", "2025-06-25"),
+            fred_obs("2025-01-01", "23540.0", "2025-06-26", "2026-09-24"),
+            fred_obs("2025-01-01", "23600.0", "2026-09-25", "9999-12-31"),
+        ],
+    );
+
+    let t = Setup::new(NOW)
+        .transport(Arc::clone(&double) as Arc<dyn HttpTransport>)
+        .boot()
+        .await;
+    t.unlock_with_key("fred_alfred").await;
+
+    // Block creation of the `year=2025` partition directory with a regular file so year 2020
+    // writes cleanly and year 2025 fails mid-way with `STORAGE`.
+    let macro_root = t.handle.parquet_root().join("macro_pit_vintages");
+    let blocker_2025 = parquet_partition_path(&macro_root, AssetClass::Mac, "UNKNOWN", 2025);
+    std::fs::create_dir_all(blocker_2025.parent().unwrap()).unwrap();
+    std::fs::write(&blocker_2025, b"block-year-2025").unwrap();
+
+    // 1. First sync writes year 2020 (carrying known_at 2026-09-26T05:00Z), then fails on 2025.
+    {
+        let mut events = t.handle.events();
+        let resp = macro_sync(&t, "macro_series", "US", false).await.unwrap();
+        assert_eq!(state(&resp), "accepted", "{resp}");
+        match wait_job(&mut events, &job_id(&resp)).await {
+            HostEvent::JobFailed { code, .. } => assert_eq!(code, "STORAGE"),
+            other => panic!("expected JobFailed(STORAGE), got {other:?}"),
+        }
+    }
+    let partial = vintages(&t, "fred.GDPC1").await;
+    assert_eq!(partial.len(), 2, "only year 2020 should exist: {partial:?}");
+    assert!(partial.iter().all(|r| r.0 == "2020-01-01"));
+
+    // Remove the blocker and clear recorded queries before rerunning.
+    std::fs::remove_file(&blocker_2025).unwrap();
+    double.seen_vintage_queries.lock().unwrap().clear();
+
+    // 2. Rerun must NOT jump `since` to 2026-09-25: it refetches full history (1776-07-04),
+    //    writes all 4 vintages of 2025-01-01 (0 duplicates for 2020-01-01), and persists
+    //    the completed watermark only after all writes finish.
+    let (rows, paths) = run_us(&t, "macro_series", false).await;
+    assert_eq!((rows, paths.len()), (4, 1));
+    let gdpc1_starts: Vec<Option<String>> = double
+        .seen_vintage_queries
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(sid, _)| sid == "GDPC1")
+        .map(|(_, s)| s.clone())
+        .collect();
+    assert_eq!(
+        gdpc1_starts,
+        vec![Some("1776-07-04".to_owned())],
+        "rerun after partial first sync must refetch full history"
+    );
+
+    let recovered = vintages(&t, "fred.GDPC1").await;
+    let y2020: Vec<_> = recovered.iter().filter(|r| r.0 == "2020-01-01").collect();
+    let y2025: Vec<_> = recovered.iter().filter(|r| r.0 == "2025-01-01").collect();
+    assert_eq!(y2020.len(), 2, "2020 must not be duplicated: {y2020:?}");
+    assert_eq!(
+        y2025.len(),
+        4,
+        "all 4 vintages of 2025 must exist: {y2025:?}"
+    );
+    assert_eq!(
+        y2025
+            .iter()
+            .map(|r| (r.1, r.2))
+            .collect::<Vec<(f64, Timestamp)>>(),
+        vec![
+            (23500.0, ts("2025-05-01T05:00:00Z")),
+            (23520.0, ts("2025-05-30T05:00:00Z")),
+            (23540.0, ts("2025-06-27T05:00:00Z")),
+            (23600.0, ts("2026-09-26T05:00:00Z")),
+        ]
+    );
+
+    // PIT as-of queries before each revision return the exact earlier vintage.
+    let pit_value = |obs_date: Date, as_of: &'static str| {
+        let dir = t.dir.path().to_path_buf();
+        async move {
+            let store = AnalyticalStore::open(&storage(&dir)).await.unwrap();
+            let batch = store
+                .query_macro_pit_arrow(&sentinel_core::PointInTimeQuery {
+                    series_id: SeriesId::new("fred.GDPC1").unwrap(),
+                    as_of_date: ts(as_of),
+                    start_observation: Some(obs_date),
+                    end_observation: Some(obs_date),
+                    include_preliminary: true,
+                })
+                .await
+                .unwrap();
+            let pb = batch.record_batch();
+            assert_eq!(pb.num_rows(), 1, "expected 1 PIT row at {as_of}");
+            pb.column_by_name("value")
+                .unwrap()
+                .as_any()
+                .downcast_ref::<Float64Array>()
+                .unwrap()
+                .value(0)
+        }
+    };
+    let d2025 = Date::constant(2025, 1, 1);
+    assert_eq!(pit_value(d2025, "2025-05-15T00:00:00Z").await, 23500.0);
+    assert_eq!(pit_value(d2025, "2025-06-15T00:00:00Z").await, 23520.0);
+    assert_eq!(pit_value(d2025, "2026-09-01T00:00:00Z").await, 23540.0);
+    assert_eq!(pit_value(d2025, "2026-10-01T00:00:00Z").await, 23600.0);
+
+    // 3. Incremental-sync mid-way failure: now that the completed watermark is 2026-09-25,
+    //    add a 2026-10-29 advance print for 2026-07-01 and a 2026-11-25 revision touching
+    //    both 2020-01-01 and 2026-07-01. Block year=2026 so year=2020 writes (carrying
+    //    known_at 2026-11-26T06:00Z) and year=2026 fails.
+    double.set_series(
+        "GDPC1",
+        &[
+            "2020-04-29",
+            "2025-04-30",
+            "2025-05-29",
+            "2025-06-26",
+            "2026-09-25",
+            "2026-10-29",
+            "2026-11-25",
+        ],
+        vec![
+            fred_obs("2020-01-01", "21000.0", "2020-04-29", "2026-09-24"),
+            fred_obs("2020-01-01", "21150.0", "2026-09-25", "2026-11-24"),
+            fred_obs("2020-01-01", "21160.0", "2026-11-25", "9999-12-31"),
+            fred_obs("2025-01-01", "23500.0", "2025-04-30", "2025-05-28"),
+            fred_obs("2025-01-01", "23520.0", "2025-05-29", "2025-06-25"),
+            fred_obs("2025-01-01", "23540.0", "2025-06-26", "2026-09-24"),
+            fred_obs("2025-01-01", "23600.0", "2026-09-25", "9999-12-31"),
+            fred_obs("2026-07-01", "24100.0", "2026-10-29", "2026-11-24"),
+            fred_obs("2026-07-01", "24150.0", "2026-11-25", "9999-12-31"),
+        ],
+    );
+    let blocker_2026 = parquet_partition_path(&macro_root, AssetClass::Mac, "UNKNOWN", 2026);
+    std::fs::write(&blocker_2026, b"block-year-2026").unwrap();
+    double.seen_vintage_queries.lock().unwrap().clear();
+
+    {
+        let mut events = t.handle.events();
+        let resp = macro_sync(&t, "macro_series", "US", true).await.unwrap();
+        assert_eq!(state(&resp), "accepted", "{resp}");
+        match wait_job(&mut events, &job_id(&resp)).await {
+            HostEvent::JobFailed { code, .. } => assert_eq!(code, "STORAGE"),
+            other => panic!("expected JobFailed(STORAGE), got {other:?}"),
+        }
+    }
+
+    // Remove the 2026 blocker and rerun: `since` must still be 2026-09-25 (not 2026-11-25),
+    // recovering both 2026-10-29 and 2026-11-25 vintages for 2026-07-01.
+    std::fs::remove_file(&blocker_2026).unwrap();
+    double.seen_vintage_queries.lock().unwrap().clear();
+
+    let (rows, paths) = run_us(&t, "macro_series", true).await;
+    assert_eq!((rows, paths.len()), (2, 1));
+    let gdpc1_inc_starts: Vec<Option<String>> = double
+        .seen_vintage_queries
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(sid, _)| sid == "GDPC1")
+        .map(|(_, s)| s.clone())
+        .collect();
+    assert_eq!(
+        gdpc1_inc_starts,
+        vec![Some("2026-09-25".to_owned())],
+        "rerun after partial incremental sync must keep the last completed watermark"
+    );
+
+    let d2026 = Date::constant(2026, 7, 1);
+    assert_eq!(pit_value(d2026, "2026-11-15T00:00:00Z").await, 24100.0);
+    assert_eq!(pit_value(d2026, "2026-12-01T00:00:00Z").await, 24150.0);
 }
 
 /// Brief PR4 test: US economic calendar maps FRED `release/dates` to `DateOnly` in

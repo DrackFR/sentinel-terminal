@@ -20,6 +20,9 @@
 pub(crate) mod calendar;
 pub(crate) mod fold;
 pub(crate) mod series;
+pub(crate) mod watermarks;
+
+pub(crate) use watermarks::MacroWatermarks;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -81,16 +84,22 @@ struct Table {
 pub(crate) struct MacroState {
     br: Option<BrGateways>,
     us: Option<Arc<HttpGateway>>,
+    pub(crate) watermarks: Arc<MacroWatermarks>,
     table: Mutex<Table>,
     /// One macro job host-wide.
     run: Arc<Semaphore>,
 }
 
 impl MacroState {
-    pub(crate) fn new(br: Option<BrGateways>, us: Option<Arc<HttpGateway>>) -> Self {
+    pub(crate) fn new(
+        br: Option<BrGateways>,
+        us: Option<Arc<HttpGateway>>,
+        watermarks: Arc<MacroWatermarks>,
+    ) -> Self {
         Self {
             br,
             us,
+            watermarks,
             table: Mutex::new(Table::default()),
             run: Arc::new(Semaphore::new(1)),
         }

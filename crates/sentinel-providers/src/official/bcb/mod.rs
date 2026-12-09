@@ -417,7 +417,7 @@ fn is_sgs_not_found(body: &[u8]) -> bool {
         .ok()
         .and_then(|b| b.erro)
         .and_then(|e| e.detail)
-        .is_some_and(|d| d.trim().eq_ignore_ascii_case("Value(s) not found"))
+        .is_some_and(|d| d.trim_end().ends_with("Value(s) not found"))
 }
 
 impl DataProvider for Bcb {

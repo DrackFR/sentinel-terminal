@@ -157,6 +157,16 @@ impl HostRuntimeBuilder {
                     .map_err(|_| HostError::Internal("floor boot task failed"))?,
             )
         };
+        let macro_watermarks = {
+            let dir = host_dir.clone();
+            Arc::new(
+                tokio::task::spawn_blocking(move || {
+                    crate::ingest::macro_sync::MacroWatermarks::open_blocking(dir)
+                })
+                .await
+                .map_err(|_| HostError::Internal("macro watermarks boot task failed"))?,
+            )
+        };
         let mut registry =
             ProviderRegistry::bundled().map_err(|_| HostError::Internal("provider registry"))?;
         #[cfg(sentinel_has_global)]
@@ -303,6 +313,7 @@ impl HostRuntimeBuilder {
             cvm,
             macro_br,
             macro_us,
+            macro_watermarks,
         }));
         let inner = Arc::new(HostInner {
             config: self.config,

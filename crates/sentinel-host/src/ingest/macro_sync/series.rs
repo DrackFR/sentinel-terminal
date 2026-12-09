@@ -14,7 +14,7 @@
 //! the calendar cannot be read the job degrades to the capture basis (still D3-safe: the
 //! capture is an upper bound) and says so in the log.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use jiff::civil::Date;
@@ -290,17 +290,40 @@ fn us_plans() -> Result<Vec<UsPlanned>, &'static str> {
     Ok(out)
 }
 
+/// The ALFRED `realtime_start` date corresponding to a `known_at` instant (`known_at` is
+/// the start of `realtime_start + 1 day` in `America/Chicago`).
+fn alfred_date_of(known_at: Timestamp) -> Result<Date, &'static str> {
+    let day = known_at
+        .in_tz(FRED_TZ)
+        .map(|z| z.date())
+        .map_err(|_| STORAGE)?;
+    day.yesterday().map_err(|_| PRODUCER_PARSE)
+}
+
 /// The ALFRED `realtime_start` date corresponding to the latest stored head of a US
 /// series (`known_at` is the start of `realtime_start + 1 day` in `America/Chicago`).
 fn alfred_since(heads: &[&MacroHead]) -> Result<Option<Date>, &'static str> {
     let Some(last_known) = heads.iter().map(|h| h.known_at).max() else {
         return Ok(None);
     };
-    let day = last_known
-        .in_tz(FRED_TZ)
-        .map(|z| z.date())
-        .map_err(|_| STORAGE)?;
-    day.yesterday().map(Some).map_err(|_| PRODUCER_PARSE)
+    alfred_date_of(last_known).map(Some)
+}
+
+/// Incremental `since` for one US series: requires **both** stored heads and a persisted
+/// completed watermark from a prior job that wrote every year partition, taking the
+/// earlier of the two. Otherwise `None` (full history refetch), so a mid-write crash can
+/// never skip earlier vintages of unwritten year partitions (Rule D3).
+fn completed_alfred_since(
+    completed_watermark: Option<Date>,
+    heads: &[&MacroHead],
+) -> Result<Option<Date>, &'static str> {
+    let Some(watermark) = completed_watermark else {
+        return Ok(None);
+    };
+    let Some(head_date) = alfred_since(heads)? else {
+        return Ok(None);
+    };
+    Ok(Some(watermark.min(head_date)))
 }
 
 /// Runs the US series job (FRED/ALFRED). Must run inside `CURRENT_JOB.scope`.
@@ -323,12 +346,14 @@ pub(crate) async fn run_us(
 
     let fred = super::fred_client(ingest, gateway).await?;
     let mut rows: Vec<MacroObservation> = Vec::new();
+    let mut completed_dates: BTreeMap<String, Date> = BTreeMap::new();
     for planned in &plans {
         let series_heads = by_series
             .get(planned.id.as_str())
             .cloned()
             .unwrap_or_default();
-        let since = alfred_since(&series_heads)?;
+        let watermark = ingest.macros.watermarks.us_series(planned.id.as_str());
+        let since = completed_alfred_since(watermark, &series_heads)?;
         let runs = fred
             .fetch_vintage_runs(planned.fred_id, since, today, MAX_VINTAGES)
             .await
@@ -336,12 +361,16 @@ pub(crate) async fn run_us(
         let captured_at = ingest.clock.now();
         let parsed = runs_to_observations(&runs, planned.fred_id, captured_at)
             .map_err(|e| provider_error_code(&e))?;
-        rows.extend(new_alfred_rows(
-            &series_heads,
-            &parsed,
-            &planned.prefix,
-            captured_at,
-        )?);
+        let emitted = new_alfred_rows(&series_heads, &parsed, &planned.prefix, captured_at)?;
+        if let Some(max_known) = series_heads
+            .iter()
+            .map(|h| h.known_at)
+            .chain(emitted.iter().map(|r| r.known_at))
+            .max()
+        {
+            completed_dates.insert(planned.id.as_str().to_owned(), alfred_date_of(max_known)?);
+        }
+        rows.extend(emitted);
     }
     // Zeroize the BYOK key before touching disk.
     drop(fred);
@@ -356,6 +385,13 @@ pub(crate) async fn run_us(
         done.row_count += year_rows.len() as u64;
         done.partition_paths.push(super::relative(ingest, &path));
     }
+    // Persist the per-series completed watermarks only after every year partition of the
+    // job has been written atomically to disk.
+    ingest
+        .macros
+        .watermarks
+        .record_us_series(completed_dates)
+        .await;
     Ok(done)
 }
 
@@ -445,6 +481,21 @@ mod tests {
         assert_eq!(
             alfred_since(&[&h_cdt, &h_cst]).unwrap(),
             Some(date(2026, 11, 13))
+        );
+        // Without a completed watermark, stored heads alone must NOT advance `since`.
+        assert_eq!(
+            completed_alfred_since(None, &[&h_cdt, &h_cst]).unwrap(),
+            None
+        );
+        // With a completed watermark older than a partially-written head, keep the watermark.
+        assert_eq!(
+            completed_alfred_since(Some(date(2026, 10, 15)), &[&h_cdt, &h_cst]).unwrap(),
+            Some(date(2026, 10, 15))
+        );
+        // With no stored heads, even a stale watermark falls back to full fetch.
+        assert_eq!(
+            completed_alfred_since(Some(date(2026, 10, 15)), &[]).unwrap(),
+            None
         );
     }
 }

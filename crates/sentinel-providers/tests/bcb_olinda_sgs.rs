@@ -423,7 +423,7 @@ async fn sgs_404_window_is_empty() {
     t.push(RawResponse {
         status: 404,
         retry_after: None,
-        body: br#"{"erro":{"statusCode":404,"detail":"Value(s) not found"}}"#.to_vec(),
+        body: br#"{"erro":{"statusCode":404,"detail":"br.gov.bcb.pec.sgs.comum.excecoes.SGSNegocioException: Value(s) not found"}}"#.to_vec(),
     });
     t.push(RawResponse::ok(
         br#"[{"data":"05/03/1999","valor":"45.00"}]"#.to_vec(),
@@ -447,6 +447,7 @@ async fn sgs_404_without_not_found_body_is_an_error() {
         b"".as_slice(),
         b"<html><body>404 Not Found</body></html>",
         br#"{"erro":{"statusCode":404,"detail":"Endpoint not found"}}"#,
+        br#"{"erro":{"statusCode":404,"detail":"br.gov.bcb.pec.sgs.comum.excecoes.SGSNegocioException: Series does not exist"}}"#,
         br#"{"message":"not found"}"#,
     ] {
         let t = ScriptedTransport::new();
