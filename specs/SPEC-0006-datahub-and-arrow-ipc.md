@@ -210,6 +210,7 @@
 >         - The host closes every connection that has not completed the handshake within 5 s (SPEC-0026 §4.3.2). It keeps at most `max_concurrent_connections − 1` unauthenticated connections, closing the oldest when a new one arrives, so one instance is always reachable.
 >         - A connect or handshake failure on the supervisor side is **not** a crash. The state becomes `restarting` with reason `host_unreachable`, and the supervisor retries with the restart backoff **without** killing a live host or advancing the crash breaker.
 >         - Only a process exit or heartbeat silence counts toward the breaker.
+>       - **Kill and wait before every respawn.** The supervisor kills the previous child, if it is still alive, and awaits its exit, bounded by 5 s, before it spawns a new one. If the old child has not exited by then, the state is `faulted` with reason `host_stuck`, and no second host is spawned. The host's own `host.lock` (SPEC-0026 PA-2 §0.5.2) is the backstop: a second host would exit `2`.
 >       - Every restart uses a fresh token and endpoint. The vault is then locked again, because nothing caches the passphrase.
 >     - *Exit.* On `RunEvent::ExitRequested`, send `host.shutdown`, wait at most 2 s, then close `stdin`. `kill_on_drop` covers the rest. App exit never waits more than 3 s on the host.
 >     - *S2.* All pipe, socket and process I/O is async on the Tauri runtime. Std mutexes guard only short sections and are never held across `.await`.
@@ -286,6 +287,14 @@
 >     - **Keyring unlock (SPEC-0027 Q3 default).** Read the 32-byte material from the exact `StorageProfile::vault_keyring_entry(profile)` pair, never by wildcard, and send it as a binary-secret `vault.unlock` sub-op 2 frame. It needs an OS keyring crate, which is a new dependency and owner decision A4-Q2. Until that is decided, only passphrase unlock (A4.1) exists.
 >     - **Refusal mapping.** Every non-destructive refusal of SPEC-0027 §4.9 maps to a stable `IpcError::Storage { code }` or `Host { code }`, with no reset offer.
 >     - **Scheduling.** Once per local day after storage is ready, the desktop calls `StateStore::backup_now(today)` and `collect_garbage(&config, now, false)`. The GC only removes temp files older than 6 h, so it never races a host write.
+>     - **Stop-the-host maintenance flow (restore, or any open that needs the exclusive state lock; SPEC-0027 A2.4).**
+>       1. The desktop sets the host state to `maintenance`, so it will not respawn.
+>       2. It sends `host.shutdown` and awaits the child's exit for at most 5 s, then kills it and waits.
+>       3. It drops its own `StateStore` and `AnalyticalStore` handles, which releases its shared lock.
+>       4. It runs `restore_state_backup`, or the reopen that migrates.
+>       5. It reopens storage, then restarts the host through the normal A4.1.3 path.
+
+>       If step 4 fails, step 5 still runs and the refusal is shown (no reset offer). The app-start migration needs no such flow, because the desktop opens and migrates storage before it ever spawns the host (SPEC-0006 A4.1.2).
 >     - **Audit.** `audit()` results are exposed through a control command for the quarantine view.
 >   - TS wrappers for every A4 command live in `apps/desktop/src/ipc/host.ts`, inside §2. The panels that use them (vault unlock, key entry, COTAHIST opt-in, host status) are **outside** this Spec's boundary: cross-spec need **X-06-A4-1**, for SPEC-0020 (shell and launchpad UI) or a small KEYS Spec, an owner decision. The chart gate of SPEC-0026 PA-2 §0.9 needs them.
 >   - **X-06-A4-3, for SPEC-0008 (`G` widget).** The chart triggers the sync: on mount and on a symbol change it calls `request_ohlcv_sync(figi, ticker, exchange)`, then re-runs `fetch_ohlcv_arrow` on `completed` or `fresh`. On `running` it shows the stored bars and calls again. On an `IpcError::Host` code it shows a typed empty state. The chart gate of SPEC-0026 PA-2 §0.9 needs it.

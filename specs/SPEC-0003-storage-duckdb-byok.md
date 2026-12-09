@@ -125,7 +125,10 @@ The implementing agent is authorized to create or modify **ONLY** the paths list
 >   ```
 >   - *Same code path.* Each method runs the existing `partitions::write_*` function inside `spawn_blocking`, including the shared temp-file helper, `persist_noclobber` and the content-hash check. The `AnalyticalStore::write_*` methods become thin delegates to an internal `ParquetWriter`, and `write_raw_ohlcv_parquet` takes `provenance: &OhlcvProvenance` in place of `(clock, captured_at)`. `ParquetWriter` never opens or creates `analytical.duckdb` or `state.sqlite3`, and never deletes, renames or rewrites an existing `.parquet` file.
 >   - *Single-writer rule (binding on every consumer).*
->     - **W1 — One analytical writer per data root.** In a production composition, the SPEC-0026 host is the only process that calls a `ParquetWriter` or `AnalyticalStore::write_*` method. The datasets are `raw_ohlcv`, `corporate_actions`, `macro_pit_vintages`, `extracted_kpis` and immutable snapshots. The SPEC-0007 recorder's own `stream_*` datasets stay with the recorder, which also runs in the host. The desktop and `sentinel-mcp` never write analytical data. SPEC-0006 A4 adds the desktop grep gate `DESKTOP_NO_ANALYTICAL_WRITER_OK`.
+>     - **W1 — One analytical writer per data root.** In a production composition, the SPEC-0026 host is the only process that calls a `ParquetWriter` or `AnalyticalStore::write_*` method. The datasets are `raw_ohlcv`, `corporate_actions`, `macro_pit_vintages`, `extracted_kpis` and immutable snapshots. The SPEC-0007 recorder's own `stream_*` datasets stay with the recorder, which also runs in the host. The desktop and `sentinel-mcp` never write analytical data. Enforcement:
+>       - **One host per data root.** The host takes an exclusive `try_lock` on `<data_root>/host/host.lock` before it constructs a `ParquetWriter` or opens the vault (SPEC-0026 PA-2 §0.5.2). A second host exits.
+>       - **Only the host constructs the production writer.** The workspace gate `PARQUET_WRITER_ONLY_IN_HOST_OK`, run by SPEC-0026 M1.1 §6 and by every later Spec that touches a writer, greps every `*.rs` outside `crates/sentinel-storage/**` and outside `tests/` and `benches/` folders. It fails if `ParquetWriter::from_config` or `ParquetWriter::new` appears anywhere except `crates/sentinel-host/src/**`.
+>       - The desktop grep gate `DESKTOP_NO_ANALYTICAL_WRITER_OK` (SPEC-0006 A4) also bans the `AnalyticalStore::write_*` delegates from desktop production code.
 >     - **W2 — DuckDB file ownership.** Only the desktop process opens `analytical.duckdb`, through `AnalyticalStore`, until it moves to the SA-1 reader. The host never opens it. `sentinel-mcp` and other readers use the SA-1 `AnalyticalReader`, which never opens it.
 >     - **W3 — Visibility without refresh.** No query relies on a persistent DuckDB catalog, view or `ATTACH`. Each query lists its files from disk when it runs (`partitions::paths`) and passes that explicit list to `read_parquet`. A new file appears atomically, through `persist_noclobber` from a temp file in the same folder, and a temp file never matches the `*.parquet` filter.
 >       - A file another process commits is therefore visible to the **next** query of an already-open `AnalyticalStore` or `AnalyticalReader`, with no reopen, refresh or re-attach.
@@ -139,6 +142,7 @@ The implementing agent is authorized to create or modify **ONLY** the paths list
 >       - **`storage_meta` and migrations:** the process that holds the exclusive migration lock (SPEC-0027 A2).
 >
 >       Storage cannot enforce table ownership. Each consumer Spec enforces it with its own gate.
+>       - **Transactions.** Every multi-statement write to `state.sqlite3` uses `BEGIN IMMEDIATE`, so a writer never upgrades from a read lock into `SQLITE_BUSY`. Every transaction commits within 250 ms or 500 rows, whichever comes first, well under the 5 s `busy_timeout`. A bulk write (for example a SPEC-0025 snapshot load) is split into such batches. This bounds how long one process can make the other wait.
 > - **A3.2 — SA-1: `AnalyticalReader` (SPEC-0014 hard pre-flight; not needed by SPEC-0026 M1).**
 >   ```rust
 >   // src/analytical/reader.rs, re-exported from lib.rs
@@ -195,7 +199,13 @@ The implementing agent is authorized to create or modify **ONLY** the paths list
 >     - `dedup_respects_visibility`: a file whose rows are not knowable at `as_of` never displaces a knowable one.
 >     - `coverage_spans_all_files_of_a_figi`: two years and two regions give the right `min`/`max`/`files`; another FIGI is ignored; `None` when there is no file.
 >     - `writer_never_creates_a_duckdb_file`: after every `ParquetWriter` method, no file other than `*.parquet` and snapshot payloads exists under the temp data root.
->     - `committed_file_is_visible_to_an_open_store_without_reopen`: an `AnalyticalStore` opened first sees a file written afterwards by a separate `ParquetWriter` on its next query.
+>     - `committed_file_is_visible_to_an_open_store_without_reopen` (exercises the **cached prepared statement**):
+>       1. Write two files for one FIGI.
+>       2. Run the multi-file query once on an open `AnalyticalStore`, so its statement is cached by `prepare_cached`.
+>       3. Write a third file through a separate `ParquetWriter`, overlapping one label with an earlier `captured_at` than the stored row.
+>       4. Query again on the same store.
+
+>       The new labels are present, the overlapped label carries the third file's values (the earliest capture wins), and the store was never reopened.
 >     - `writer_in_child_process_while_store_open`: the test binary re-executes itself as a child (`std::env::current_exe`, a test filter and an env flag). The parent holds `AnalyticalStore::open`, and the child writes through `ParquetWriter`. Both succeed with zero lock errors, and the parent's next query returns the child's rows.
 >     - The A2 vectors V1–V7 (SPEC-0006 A3) still pass unchanged, apart from the provenance argument at the call sites.
 >   - *A3.2, new `tests/analytical_reader.rs`:*

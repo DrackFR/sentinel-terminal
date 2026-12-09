@@ -41,6 +41,10 @@
 >   - `src/analytical/{mod.rs,partitions.rs}`, `src/lib.rs`, `tests/analytical.rs` and `benches/storage_bench.rs` become shared serialization points with SPEC-0003 A3 under the §2 rule: whichever branch merges second rebases, re-applies only its own hunks and never hand-merges.
 >   - The `.sentinel-tmp-` temp prefix of §4.10 lives in the shared `partitions.rs` temp helper, which A3's `ParquetWriter` calls and never re-implements, so `TMP_PREFIX_OK` keeps holding.
 >   - The §6 `ISOLATION_SCAN_OK` command also skips `tests/host_storage.rs` and `tests/analytical_reader.rs`. Once this Spec is on `main`, those files construct configs with `StorageConfig::for_test`; that switch is SPEC-0003 A3's job (XS-27-10, §4.14).
+> - **A2.4 — Maintenance under a shared lock.** While the SPEC-0026 host holds the shared lock, a restore or a migration (each needs the exclusive lock) returns `StoreBusy`, and nothing waits indefinitely: `STATE_LOCK_WAIT` is 5 s, and restore never waits.
+>   - The defined way to run one is the **stop-the-host flow** of SPEC-0006 A4.3: stop the host, drop the desktop's handles, run the operation, then reopen and restart.
+>   - At app start the desktop migrates before it spawns the host, so the normal path never needs the flow.
+>   - Storage itself adds nothing for this. The flow lives in the desktop, which owns both processes.
 > - **A2.3 — Order (Q8).** Q8 said this Spec "must merge before the Wave 5 pre-flight storage amendments (SPEC-0003 A2 SA-5/7/8/9)". That reference is stale (`docs/ledger.json` R9): A2 is F-D3, SA-7 and SA-9 are SPEC-0003 A3, and SA-5 and SA-8 stay with SPEC-0014. Under A2.2, SPEC-0003 A3.1 may merge before or after this Spec. This Spec must merge **before the SPEC-0026 host merges** (SPEC-0026 PA-2 §0.3 item 5) and together with its Amendment A3 (the desktop profile wiring), so that a debug `tauri dev` keeps working.
 >
 > **Amendment A3 (2026-12-08, Architect — XS-27-1a: the desktop profile wiring lands with this Spec; resolves Q9; audited against `main` @ `441e81f`):** §2, §4.1, §4.11, §4.14 (XS-27-1, XS-27-7), §6, §7 and Q9 are corrected in place; this block lists every change and why.
