@@ -5,11 +5,17 @@ adjustment mode). Both filter strictly by ``known_at <= as_of_date`` and, inside
 ``as_of_date`` later than the job's ``as_of_ceiling``. Data is read from the Parquet partitions
 written by ``sentinel-storage`` under ``SENTINEL_PARQUET_ROOT``; the production DuckDB file is
 only ever opened ``read_only=True``.
+
+Every DuckDB connection this package opens is locked down before first use (SPEC-0009 §4.3
+A2-r4): external access is limited to the Parquet root and the process's scratch dir, extensions
+cannot be installed or loaded, and the configuration is locked. The SDK's query connection is
+private to this module and never returned to user code.
 """
 
 from __future__ import annotations
 
 import os
+import threading
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
@@ -103,16 +109,92 @@ def _files(dataset: str, pattern: str = "*.parquet") -> list[str]:
     return sorted(str(p) for p in (root / dataset).glob(f"**/{pattern}"))
 
 
-def _connect() -> duckdb.DuckDBPyConnection:
-    return duckdb.connect(":memory:", config=DUCKDB_CONFIG)
+def _sql_list(paths: list[str]) -> str:
+    return "[" + ", ".join("'" + p.replace("'", "''") + "'" for p in paths) + "]"
+
+
+def lock_down(con: duckdb.DuckDBPyConnection, directories: list[str]) -> None:
+    """Applies the SPEC-0009 §4.3 lockdown, in the required order, before any other statement.
+
+    DuckDB refuses to change ``allowed_directories`` once external access is off, and refuses the
+    same settings in ``duckdb.connect(config=...)``; ``lock_configuration`` then freezes them.
+    """
+    for statement in (
+        f"SET allowed_directories = {_sql_list(directories)}",
+        "SET allowed_paths = []",
+        "SET autoinstall_known_extensions = false",
+        "SET autoload_known_extensions = false",
+        "SET enable_external_access = false",
+        "SET lock_configuration = true",
+    ):
+        con.execute(statement)
+
+
+def _scratch_env_dir() -> str | None:
+    value = os.environ.get("SENTINEL_SCRATCH_DIR")
+    return value or None
+
+
+_query_lock = threading.Lock()
+_query_con: duckdb.DuckDBPyConnection | None = None
+
+
+def _query_connection() -> duckdb.DuckDBPyConnection:
+    """The SDK's private, locked query connection (created once per process).
+
+    With a production DuckDB configured it is that file opened ``read_only=True`` (so any later
+    ``duckdb.connect`` of the same file in this process shares this locked instance); otherwise
+    an in-memory database. Allowed directories: the Parquet root and the scratch dir.
+    """
+    global _query_con
+    with _query_lock:
+        if _query_con is None:
+            prod = os.environ.get("SENTINEL_READONLY_DUCKDB")
+            if prod and Path(prod).is_file():
+                con = duckdb.connect(prod, read_only=True)
+            else:
+                con = duckdb.connect(":memory:")
+            dirs = [str(p) for p in (_parquet_root(), _scratch_env_dir()) if p]
+            lock_down(con, dirs)
+            _query_con = con
+        return _query_con
+
+
+class _Cursor:
+    """A cursor on the SDK query connection, closed after use (the connection stays private)."""
+
+    def __enter__(self) -> duckdb.DuckDBPyConnection:
+        self._cur = _query_connection().cursor()
+        return self._cur
+
+    def __exit__(self, *exc: object) -> None:
+        self._cur.close()
+
+
+def _reset_query_connection() -> None:
+    """Test hook: drop the cached SDK connection (the next use re-reads the environment)."""
+    global _query_con
+    with _query_lock:
+        if _query_con is not None:
+            _query_con.close()
+        _query_con = None
+
+
+def _connect() -> _Cursor:
+    return _Cursor()
 
 
 def readonly_connection() -> duckdb.DuckDBPyConnection:
-    """Connection to the production DuckDB file opened strictly ``read_only=True``."""
+    """A connection to the production DuckDB file, ``read_only=True``.
+
+    It is opened after the SDK's locked instance of the same file, so it shares that instance and
+    its lockdown (§4.3); it is a separate connection object, never the SDK's own.
+    """
     path = os.environ.get("SENTINEL_READONLY_DUCKDB")
     if not path:
         raise RuntimeError("no production DuckDB is configured (SENTINEL_READONLY_DUCKDB)")
-    return duckdb.connect(path, read_only=True, config=DUCKDB_CONFIG)
+    _query_connection()
+    return duckdb.connect(path, read_only=True)
 
 
 def macro(
