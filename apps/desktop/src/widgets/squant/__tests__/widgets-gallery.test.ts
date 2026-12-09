@@ -43,3 +43,18 @@ describe("WIDGETS gallery", () => {
     expect(box.childElementCount).toBe(0);
   });
 });
+
+describe("WIDGETS gallery with the shell's openFunction (SPEC-0011 C3)", () => {
+  it("Open asks the shell for a new panel instead of mounting in place", async () => {
+    const box = document.createElement("div");
+    document.body.append(box);
+    const opened: string[] = [];
+    const m = mountWidgetsGallery(box, mountCtx("WIDGETS", { openFunction: (code) => opened.push(code) }), { client: demoPicked() });
+    await until(() => box.querySelectorAll(".sq-gallery__table .ui-table__row").length === 8);
+    (box.querySelector('.ui-table__row[data-key="TECHA"]') as HTMLElement).click();
+    (box.querySelector('[data-sq-action="open-app"]') as HTMLElement).click();
+    expect(opened).toEqual([".TECHA"]);
+    expect((box.querySelector(".sq-gallery__overlay") as HTMLElement).hidden).toBe(true);
+    m.unmount();
+  });
+});

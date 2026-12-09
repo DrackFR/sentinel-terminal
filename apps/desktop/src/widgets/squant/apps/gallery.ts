@@ -165,6 +165,11 @@ export function mountWidgetsGallery(container: HTMLElement, ctx: WidgetMountCont
   };
 
   const openApp = (name: string): void => {
+    // SPEC-0011 C3: a new launchpad panel when the shell provides `openFunction`; else in place.
+    if (ctx.openFunction !== undefined) {
+      ctx.openFunction(`.${name}`);
+      return;
+    }
     app?.unmount();
     overlay.replaceChildren();
     const bar = el("div", "sq-qnt__overlay-bar");
