@@ -160,6 +160,9 @@ describe("paste", () => {
     expect(tokenize('"Symbol","Name"\n"jpm";"<SCRIPT>"\tbrk.b ^gspc eurusd=x')).toEqual(["JPM", "BRK.B", "^GSPC", "EURUSD=X"]);
     expect(tokenize("FIGI\nbbg000blnnh6")).toEqual(["BBG000BLNNH6"]);
     expect(tokenize("")).toEqual([]);
+    // v0.1: a ticker and the exchange token right after it are one `TICKER EXCHANGE` token.
+    expect(tokenize("petr4 b3, VALE3 B3" + String.fromCharCode(10) + "AAPL US PETR4 B3 msft")).toEqual(["PETR4 B3", "VALE3 B3", "AAPL US", "MSFT"]);
+    expect(tokenize("B3 US bbg000blnnh6 B3")).toEqual(["B3", "US", "BBG000BLNNH6"]);
     expect(tokenize(".X -Y A".concat("B".repeat(32)))).toEqual([]);
   });
 
@@ -187,6 +190,21 @@ describe("paste", () => {
     ]);
     expect(r.notFound).toEqual(["XXXX", "BAD", "BOOM", "YYYY"]);
     expect(r.statement).toBe("Not found: XXXX, BAD, BOOM, YYYY");
+  });
+
+  it("a `TICKER EXCHANGE` token is resolved with its exchange (v0.1)", async () => {
+    const queries: { symbol: string; exchange?: string }[] = [];
+    const resolve: ResolveIdentityFn = async (q) => {
+      queries.push({ ...q });
+      return q.symbol === "PETR4" && q.exchange === "B3" ? { figi: figi(45), symbolDisplay: "PETR4 BVMF", exchange: "BVMF", resolution: "deterministic_verified" } : undefined;
+    };
+    const r = await resolvePaste(tokenize("PETR4 B3 ZZZQ B3"), resolve);
+    expect(queries).toEqual([
+      { symbol: "PETR4", exchange: "B3" },
+      { symbol: "ZZZQ", exchange: "B3" },
+    ]);
+    expect(r.items).toEqual([{ figi: figi(45), symbol: "PETR4 BVMF" }]);
+    expect(r.statement).toBe("Not found: ZZZQ B3");
   });
 
   it("without a resolver accepts only FIGIs and names the rest", async () => {

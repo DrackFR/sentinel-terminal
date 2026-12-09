@@ -8,6 +8,7 @@ import type {
   DataHubClient,
   IdentityQuery,
   ResolveIdentityFn,
+  WidgetMountContext,
   WidgetRegistration,
 } from "../registry/contracts";
 import { mockFreshness } from "../registry/mock-datahub";
@@ -316,6 +317,35 @@ describe("9. the mock path never calls resolveIdentity", () => {
     await s.whenIdentityResolved();
     expect(calls).toBe(0);
     expect(s.layout.panels[0]?.figi).toBeDefined(); // mock resolver path, unchanged
+  });
+});
+
+describe("11. C5: a mounted widget gets the live resolver (v0.1: QM's add field)", () => {
+  const capture = (seen: WidgetMountContext[]): ModuleMap => ({
+    "../widgets/index.ts": {
+      WIDGET_REGISTRATIONS: [
+        {
+          codes: ["QM"],
+          title: "Quote monitor",
+          supportedAssetClasses: [],
+          mount(_c: HTMLElement, ctx: WidgetMountContext) {
+            seen.push(ctx);
+            return { unmount() {}, setVisible() {} };
+          },
+        },
+      ],
+    },
+  });
+
+  it("is passed on a real DataHub and absent on the mock path", () => {
+    const seen: WidgetMountContext[] = [];
+    const { fn } = deferredResolver();
+    mount(liveRegistry(fn, capture(seen))).executeInput("QM");
+    expect(seen[0]?.resolveIdentity).toBe(fn);
+
+    const mock: WidgetMountContext[] = [];
+    mount({ ...buildRegistry({}, capture(mock)), resolveIdentity: fn }).executeInput("QM");
+    expect(mock[0]?.resolveIdentity).toBeUndefined();
   });
 });
 

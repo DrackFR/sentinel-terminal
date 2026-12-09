@@ -13,7 +13,7 @@ import { decodeQuoteRows, encodeOhlcv } from "../data/arrow";
 import { RAW_PRICES_REFUSED_LEAD, RAW_PRICES_REFUSED_REST } from "../data/host-sync";
 import { createMemoryUserState, resetDemoUserState } from "../data/user-state";
 import { mountQm } from "../qm";
-import { MAX_SYNC_CONCURRENCY, createPool, eodFromBars } from "../qm/eod";
+import { MAX_SYNC_CONCURRENCY, createPool, eodFromBars, sessionDisplayNs } from "../qm/eod";
 import { LISTS_NS, ORDER_KEY, serializeListDoc } from "../qm/lists/doc";
 import { createFakeHub, createMockHub, defineFakeViewer, engine, makeCtx, settle, type FakeHub } from "./helpers/qm-fakes";
 
@@ -51,6 +51,15 @@ describe("eodFromBars (D3)", () => {
     expect(eodFromBars("F", bars([d("2026-12-08T00:00:00Z")], [12]), now)?.prevClose).toBeNull();
     expect(eodFromBars("F", bars([d("2026-12-10T00:00:00Z")], [12]), now)).toBeNull();
     expect(eodFromBars("F", allocBars(0), now)).toBeNull();
+  });
+});
+
+describe("sessionDisplayNs", () => {
+  it("stamps the session date at noon UTC, so the exchange-local date is the session's", () => {
+    const d8 = Date.parse("2026-12-08T00:00:00Z") * 1e6;
+    expect(sessionDisplayNs(d8)).toBe(Date.parse("2026-12-08T12:00:00Z") * 1e6);
+    // In Sao Paulo (UTC-3) that is 09:00 on Dec 8, not Dec 7.
+    expect(new Date(sessionDisplayNs(d8) / 1e6 - 3 * 3_600_000).toISOString().slice(0, 10)).toBe("2026-12-08");
   });
 });
 

@@ -11,18 +11,32 @@ export const HEADER_WORDS: ReadonlySet<string> = new Set(["TICKER", "SYMBOL", "N
 const SPLIT_RE = /[\s,;"]+/;
 /** Identity lookups in flight at once while resolving a paste. */
 const RESOLVE_CONCURRENCY = 8;
+/**
+ * Exchange tokens a ticker may be followed by (`PETR4 B3`, `AAPL US`): the exchanges the v0.1 host
+ * routes (SPEC-0026 §0.5.4). The pair becomes one `TICKER EXCHANGE` token, resolved with that exchange.
+ */
+export const EXCHANGE_TOKENS: ReadonlySet<string> = new Set(["B3", "BZ", "BVMF", "US", "XNYS", "XNAS", "ARCX"]);
 
 /**
  * Splits on whitespace, `,`, `;`, `"` and newlines; upper-cases; drops the header words and
- * tokens failing TOKEN_RE; dedupes keeping first occurrence; keeps at most 500 accepted tokens.
+ * tokens failing TOKEN_RE; joins a ticker and the exchange token right after it (`PETR4 B3`);
+ * dedupes keeping first occurrence; keeps at most 500 accepted tokens.
  */
 export function tokenize(text: string): string[] {
-  const out: string[] = [];
-  const seen = new Set<string>();
+  const words: string[] = [];
   for (const raw of String(text).split(SPLIT_RE)) {
     if (raw === "") continue;
     const token = raw.toUpperCase();
-    if (HEADER_WORDS.has(token) || !TOKEN_RE.test(token) || seen.has(token)) continue;
+    if (HEADER_WORDS.has(token) || !TOKEN_RE.test(token)) continue;
+    const prev = words[words.length - 1];
+    if (EXCHANGE_TOKENS.has(token) && prev !== undefined && !prev.includes(" ") && !EXCHANGE_TOKENS.has(prev) && !isFigi(prev)) {
+      words[words.length - 1] = `${prev} ${token}`;
+    } else words.push(token);
+  }
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const token of words) {
+    if (seen.has(token)) continue;
     seen.add(token);
     out.push(token);
     if (out.length >= MAX_PASTE_TOKENS) break;
@@ -62,11 +76,13 @@ export async function resolvePaste(tokens: readonly string[], resolve?: ResolveI
       while (next < pending.length) {
         const i = pending[next] as number;
         next += 1;
-        const symbol = tokens[i] as string;
+        const token = tokens[i] as string;
+        // `TICKER EXCHANGE` (tokenize) is resolved with its exchange; a bare ticker without one.
+        const [symbol = token, exchange] = token.split(" ");
         try {
-          const id = await resolve({ symbol });
+          const id = await resolve(exchange === undefined ? { symbol } : { symbol, exchange });
           if (id !== undefined && isFigi(id.figi)) {
-            const label = typeof id.symbolDisplay === "string" && id.symbolDisplay.trim() !== "" ? id.symbolDisplay.trim() : symbol;
+            const label = typeof id.symbolDisplay === "string" && id.symbolDisplay.trim() !== "" ? id.symbolDisplay.trim() : token;
             slots[i] = { figi: id.figi, symbol: label };
           }
         } catch {

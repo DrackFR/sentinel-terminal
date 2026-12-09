@@ -54,12 +54,21 @@ export function eodMeta(row: EodRow): FreshnessMeta {
   return { code: "*", sourceProvider: "datahub", updatedAtUtc: new Date(row.tsNs / 1e6).toISOString() };
 }
 
+/** A daily bar is labelled by its session date at 00:00 UTC; QM's `Time` column shows that instant in
+ *  the exchange zone, which would be the evening before west of UTC. The EOD row is stamped at noon
+ *  UTC of the session date instead, so `Time` shows the session's calendar day (MM/DD) in every zone
+ *  from UTC-12 to UTC+11. The freshness `updatedAtUtc` keeps the bar's own time. */
+export function sessionDisplayNs(tsNs: number): number {
+  const day = Math.floor(tsNs / 1e9 / 86_400);
+  return (day * 86_400 + 43_200) * 1e9;
+}
+
 /** A quote-snapshot buffer carrying the EOD values (no bid/ask), written like a live quote. */
 export function eodQuoteBuffer(rows: readonly EodRow[]): ArrayBuffer {
   return encodeQuotes(
     rows.map((r) => ({
       figi: r.figi,
-      tsNs: r.tsNs,
+      tsNs: sessionDisplayNs(r.tsNs),
       bid: Number.NaN,
       ask: Number.NaN,
       last: r.last,

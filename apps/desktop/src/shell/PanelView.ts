@@ -867,6 +867,10 @@ export class PanelView {
     if (state.figi !== undefined) ctx.canonicalFigi = state.figi;
     if (state.symbol !== undefined) ctx.symbolDisplay = state.symbol;
     if (state.modifier !== undefined) ctx.modifier = state.modifier;
+    // C5: the live identity resolver (set only on a real DataHub), so a widget can resolve what the
+    // user types into it (QM's add field). Read-only: it never changes the layout.
+    const resolver = this.env.registry.resolveIdentity;
+    if (resolver !== undefined && !this.env.registry.usingMockDataHub) ctx.resolveIdentity = resolver;
     const widget = this.env.registry.findWidget(state.invokedCode, state.commandCode);
     this.setFeedless(widget?.dataFeed === false);
     if (widget === undefined) {
