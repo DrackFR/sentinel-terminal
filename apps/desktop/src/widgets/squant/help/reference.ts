@@ -55,7 +55,9 @@ export function mountReference(env: SquantTabEnv, data: HelpData): ReferenceSect
       onSelect: (id) => select(id as ReferencePart),
     }),
   );
-  bar.append(seg.el, el("span", "sq-hr__hint", "SQQ functions and fields with their point-in-time rules, and the sq Python API."));
+  const hint = el("span", "sq-hr__hint", "SQQ functions and fields with their point-in-time rules, and the sq Python API.");
+  hint.title = hint.textContent ?? "";
+  bar.append(seg.el, hint);
 
   const sqqEnv: SqqEnv = {
     client: env.client,

@@ -2,8 +2,14 @@
 // of the seven sample apps in their fixed order; the first card is the featured hero and spans two
 // or more columns so the grid always fills its rows. Card data (description, chips, guide article)
 // comes from `studio.examples.list`, dataset states from `catalog.datasets`; each thumbnail is a
-// deterministic Canvas miniature of the app's outputs from the demo fixtures.
+// deterministic Canvas miniature of the app's main view from the precomputed demo fixture.
 // Example → `env.openCommand(code)`; Guide → the User Guide article.
+//
+// First paint (§5, A1.1 P-6): `mountFeatured` builds the seven cards synchronously — title, code,
+// Example link and a CSS skeleton thumbnail — with no layout read, no 2D context and no demo
+// generator. Catalogue text fills the same cards in place when it arrives. The miniatures are
+// painted after the first frame, in short slices that yield to the browser; the root stays
+// `data-busy` until every one is painted (capture tooling waits on it).
 import "./featured.css";
 import { Chip, DemoBadge, Statement } from "../../../ui";
 import { findDemoApp } from "../demo/apps";
@@ -42,42 +48,82 @@ export function demoOnly(ex: ExampleDef | undefined, catalog: readonly DatasetIn
 }
 
 export interface FeaturedMount extends TabMount {
-  /** Resolves once the cards are in the DOM (thumbnails show their skeleton). */
+  /** Resolves once the catalogue text is in the cards (the cards themselves exist at mount). */
   readonly ready: Promise<void>;
-  /** Resolves once all seven thumbnails are painted (progressively, after `ready`). */
+  /** Resolves once all seven thumbnails are painted (progressively, after the first frame). */
   readonly thumbnails: Promise<void>;
 }
 
 /** Time budget of one thumbnail slice before yielding to the browser (ms). */
 const SLICE_MS = 8;
 
+type Schedule = (cb: () => void) => () => void;
+
+/** Next macrotask (a posted message when available: no 4 ms timer clamping). */
+const nextTask: Schedule = (cb) => {
+  if (typeof MessageChannel === "function") {
+    const ch = new MessageChannel();
+    let live = true;
+    const close = (): void => {
+      ch.port1.close();
+      ch.port2.close();
+    };
+    ch.port1.onmessage = () => {
+      close();
+      if (live) cb();
+    };
+    ch.port2.postMessage(0);
+    return () => {
+      live = false;
+      close();
+    };
+  }
+  const t = setTimeout(cb, 0);
+  return () => clearTimeout(t);
+};
+
+/** After the next frame is painted: a task posted from the next animation frame (or a plain task). */
+const afterPaint: Schedule = (cb) => {
+  if (typeof requestAnimationFrame !== "function") return nextTask(cb);
+  let cancelTask: (() => void) | undefined;
+  const id = requestAnimationFrame(() => {
+    cancelTask = nextTask(cb);
+  });
+  return () => {
+    cancelAnimationFrame(id);
+    cancelTask?.();
+  };
+};
+
+const now = (): number => (typeof performance !== "undefined" ? performance.now() : 0);
+
 /**
- * Paints skeleton canvases in order, a few per macrotask: each slice stops once SLICE_MS is spent,
- * so input and frames are never blocked for long and the first paint never waits for the data.
+ * Paints the skeleton canvases in order after the first frame, a few per task: a slice stops once
+ * SLICE_MS is spent, so input and frames are never blocked for long. Each canvas is painted once.
  */
 function paintProgressively(canvases: readonly HTMLCanvasElement[], d: Disposer): Promise<void> {
   return new Promise((resolve) => {
     let next = 0;
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let cancel: (() => void) | undefined;
     d.add(() => {
-      if (timer !== undefined) clearTimeout(timer);
+      cancel?.();
       resolve();
     });
     const slice = (): void => {
-      timer = undefined;
+      cancel = undefined;
       if (d.disposed) return;
-      const t0 = performance.now();
+      const t0 = now();
       while (next < canvases.length) {
         const c = canvases[next] as HTMLCanvasElement;
         next += 1;
         fillThumbnail(c);
         c.closest(".sq-fcard__frame")?.classList.remove("is-loading");
-        if (performance.now() - t0 >= SLICE_MS) break;
+        if (now() - t0 >= SLICE_MS) break;
       }
-      if (next < canvases.length) timer = setTimeout(slice, 0);
+      if (next < canvases.length) cancel = nextTask(slice);
       else resolve();
     };
-    timer = setTimeout(slice, 0);
+    cancel = afterPaint(slice);
   });
 }
 
@@ -86,10 +132,19 @@ const outputTitles = (code: string): string[] => {
   return app === undefined ? [] : app.spec.outputs.map((o) => o.title ?? o.id).filter((t) => t !== "");
 };
 
+interface Card {
+  readonly el: HTMLElement;
+  readonly canvas: HTMLCanvasElement;
+  /** Fills the catalogue text (description, chips, Guide, Demo data badge, dataset count). */
+  fill(ex: ExampleDef | undefined, catalog: readonly DatasetInfo[]): void;
+}
+
 export function mountFeatured(container: HTMLElement, env: SquantTabEnv): FeaturedMount {
   const d = new Disposer();
   const root = el("div", "sq-root sq-featured");
   root.dataset["sqPanel"] = "featured";
+  // Busy (for capture tooling and the panel) until every miniature has painted.
+  root.dataset["busy"] = "true";
   const head = el("div", "sq-featured__head");
   const statement = d.own(Statement({ lead: "Featured workflows.", rest: "Seven sample apps built on SQuant — open one, or read how it's built.", size: "md" }));
   const meta = el("span", "sq-featured__meta", `${FEATURED_CODES.length} sample apps`);
@@ -99,14 +154,15 @@ export function mountFeatured(container: HTMLElement, env: SquantTabEnv): Featur
   const scroller = el("div", "sq-featured__scroll");
   scroller.append(head, grid);
   root.append(scroller);
-  container.append(root);
 
+  // Columns follow the observed width (no synchronous layout read: the first observation arrives
+  // after layout and before the first paint).
   const setCols = (w: number): void => {
     const cols = featuredColumns(w);
     grid.style.setProperty("--sq-feat-cols", String(cols));
     grid.dataset["cols"] = String(cols);
   };
-  setCols(container.clientWidth - 24);
+  setCols(0);
   if (typeof ResizeObserver !== "undefined") {
     const ro = new ResizeObserver((entries) => {
       const w = entries[0]?.contentRect.width;
@@ -125,28 +181,24 @@ export function mountFeatured(container: HTMLElement, env: SquantTabEnv): Featur
     return b;
   };
 
-  const card = (code: string, ex: ExampleDef | undefined, catalog: readonly DatasetInfo[], hero: boolean): HTMLElement => {
+  const card = (code: string, hero: boolean): Card => {
     const app = findDemoApp(code);
-    const title = ex?.title ?? app?.spec.title ?? code;
+    let title = app?.spec.title ?? code;
     const c = el("article", hero ? "sq-fcard sq-fcard--hero" : "sq-fcard");
     c.dataset["code"] = code;
     c.setAttribute("role", "listitem");
     c.setAttribute("aria-label", title);
 
-    // Media: a miniature panel — header bar (code chip, output count, Demo data) over the thumbnail.
+    // Media: a miniature panel — header bar (code chip, outputs, Demo data) over the thumbnail.
     const media = el("div", "sq-fcard__media");
     media.title = `Open ${code}`;
     const bar = el("div", "sq-fcard__bar");
     const outs = outputTitles(code);
-    bar.append(d.own(Chip({ text: code.replace(/^\./, ""), kind: "code" })).el, el("span", "sq-fcard__bar-text", outs.length > 0 ? outs.join(" · ") : title));
-    if (demoOnly(ex, catalog, env.demo)) {
-      const badge = d.own(DemoBadge());
-      badge.el.classList.add("sq-fcard__demo");
-      bar.append(badge.el);
-    }
+    const barText = el("span", "sq-fcard__bar-text", outs.length > 0 ? outs.join(" · ") : title);
+    barText.title = barText.textContent ?? "";
+    bar.append(d.own(Chip({ text: code.replace(/^\./, ""), kind: "code" })).el, barText);
     const frame = el("div", "sq-fcard__frame is-loading");
     const canvas = thumbnailSkeleton(code, `${title} preview`);
-    pending.push(canvas);
     frame.append(canvas);
     const hint = el("span", "sq-fcard__hint", `Open ${code}`);
     hint.setAttribute("aria-hidden", "true");
@@ -160,33 +212,33 @@ export function mountFeatured(container: HTMLElement, env: SquantTabEnv): Featur
     h.title = title;
     titleRow.append(h, el("span", "sq-fcard__code", code));
     const desc = el("p", "sq-fcard__desc");
-    if (ex !== undefined) desc.append(renderInlineMarkdown(firstParagraph(ex.description)));
-
     const chips = el("div", "sq-fcard__chips");
-    if (ex !== undefined) chips.append(d.own(Chip({ text: ex.asset_class, kind: "code" })).el, d.own(Chip({ text: ex.workflow, kind: "tag" })).el);
 
     const links = el("div", "sq-fcard__links");
     const exampleBtn = link("Example", "featured-example", code, `Open ${title} (${code})`);
     d.on(exampleBtn, "click", () => env.openCommand(code));
     const guideBtn = link("Guide", "featured-guide", code, `Read how ${title} is built`);
-    if (ex === undefined || ex.guide === "") guideBtn.disabled = true;
-    else {
-      const article = ex.guide;
-      d.on(guideBtn, "click", () => env.openHelp("guide", article));
-    }
+    guideBtn.disabled = true;
+    let article = "";
+    d.on(guideBtn, "click", () => {
+      if (article !== "") env.openHelp("guide", article);
+    });
     const sep = el("span", "sq-fcard__sep");
     sep.setAttribute("aria-hidden", "true");
     links.append(exampleBtn, sep, guideBtn);
 
+    let datasetsValue: HTMLElement | undefined;
     if (hero) {
       const eyebrow = el("div", "sq-fcard__eyebrow", "Featured sample app");
       const stats = el("div", "sq-fcard__stats");
       const stat = (value: number, label: string): HTMLElement => {
         const s = el("div", "sq-fcard__stat");
-        s.append(el("span", "sq-fcard__stat-value", String(value)), el("span", "sq-fcard__stat-label", label));
+        const v = el("span", "sq-fcard__stat-value", String(value));
+        s.append(v, el("span", "sq-fcard__stat-label", label));
+        if (label === "Datasets") datasetsValue = v;
         return s;
       };
-      stats.append(stat(outs.length, outs.length === 1 ? "Output" : "Outputs"), stat(app?.spec.params.length ?? 0, "Parameters"), stat(ex?.datasets.length ?? 0, "Datasets"));
+      stats.append(stat(outs.length, outs.length === 1 ? "Output" : "Outputs"), stat(app?.spec.params.length ?? 0, "Parameters"), stat(0, "Datasets"));
       const outBox = el("div", "sq-fcard__outputs");
       if (outs.length > 0) {
         outBox.append(el("span", "sq-label", "Outputs"));
@@ -204,36 +256,59 @@ export function mountFeatured(container: HTMLElement, env: SquantTabEnv): Featur
       body.append(titleRow, desc, foot);
     }
     c.append(media, body);
-    return c;
+
+    const fill = (ex: ExampleDef | undefined, catalog: readonly DatasetInfo[]): void => {
+      if (ex !== undefined) {
+        if (ex.title !== title) {
+          title = ex.title;
+          h.textContent = title;
+          h.title = title;
+          c.setAttribute("aria-label", title);
+          canvas.setAttribute("aria-label", `${title} preview`);
+          exampleBtn.setAttribute("aria-label", `Open ${title} (${code})`);
+          guideBtn.setAttribute("aria-label", `Read how ${title} is built`);
+          if (outs.length === 0) barText.textContent = barText.title = title;
+        }
+        const summary = firstParagraph(ex.description);
+        desc.replaceChildren(renderInlineMarkdown(summary));
+        // The description is clamped to a few lines: its full text is the tooltip.
+        desc.title = desc.textContent ?? "";
+        chips.replaceChildren(d.own(Chip({ text: ex.asset_class, kind: "code" })).el, d.own(Chip({ text: ex.workflow, kind: "tag" })).el);
+        article = ex.guide;
+        guideBtn.disabled = article === "";
+        if (datasetsValue !== undefined) datasetsValue.textContent = String(ex.datasets.length);
+      }
+      if (demoOnly(ex, catalog, env.demo) && bar.querySelector(".ui-demo-badge") === null) {
+        const badge = d.own(DemoBadge());
+        badge.el.classList.add("sq-fcard__demo");
+        bar.append(badge.el);
+      }
+    };
+    return { el: c, canvas, fill };
   };
 
-  let pending: HTMLCanvasElement[] = [];
-  let resolveThumbs: () => void = () => undefined;
-  const thumbnails = new Promise<void>((resolve) => {
-    resolveThumbs = resolve;
-  });
-  d.add(() => resolveThumbs());
-  // Busy (for capture tooling and the panel) until every miniature has painted.
-  root.dataset["busy"] = "true";
-  void thumbnails.then(() => {
-    delete root.dataset["busy"];
+  const cards = FEATURED_CODES.map((code, i) => card(code, i === 0));
+  grid.append(...cards.map((c) => c.el));
+  container.append(root);
+
+  const thumbnails = paintProgressively(
+    cards.map((c) => c.canvas),
+    d,
+  ).then(() => {
+    if (!d.disposed) delete root.dataset["busy"];
   });
 
-  const render = (examples: readonly ExampleDef[], catalog: readonly DatasetInfo[]): void => {
-    pending = [];
-    grid.replaceChildren(...FEATURED_CODES.map((code, i) => card(code, examples.find((e) => e.app === code), catalog, i === 0)));
-    void paintProgressively(pending, d).then(() => resolveThumbs());
+  const fillAll = (examples: readonly ExampleDef[], catalog: readonly DatasetInfo[]): void => {
+    cards.forEach((c, i) => c.fill(examples.find((e) => e.app === FEATURED_CODES[i]), catalog));
   };
-
   const catalog = env.client.control<readonly DatasetInfo[]>("catalog.datasets", {}).catch((): readonly DatasetInfo[] => []);
   const ready = Promise.all([env.client.control<readonly ExampleDef[]>("studio.examples.list", {}), catalog]).then(
     ([list, ds]) => {
-      if (!d.disposed) render(list, ds);
+      if (!d.disposed) fillAll(list, ds);
     },
     () => {
-      if (d.disposed) return;
       // The gallery still works without catalogue text: titles come from the app specs.
-      render([], []);
+      if (!d.disposed) fillAll([], []);
     },
   );
 

@@ -11,8 +11,11 @@
 //
 // Hostile input is bounded: parsing is linear (no regex with overlapping quantifiers, no rescans),
 // the whole source is capped at MARKDOWN_MAX_CHARS, every block at MARKDOWN_MAX_BLOCK_CHARS and one
-// render at MARKDOWN_MAX_NODES elements; a cut is marked with a visible "… (truncated)"
-// (`.sq-md__truncated`).
+// render at MARKDOWN_MAX_NODES elements — STRICT: every element of the result, the "… (truncated)"
+// notice (`.sq-md__truncated`) included, is created through one budget, and one slot is held back
+// for that notice, so a render never holds more than MARKDOWN_MAX_NODES elements. Element nesting
+// is bounded too (one list level, no nested quotes, MARKDOWN_MAX_LINK_DEPTH link levels and
+// MARKDOWN_MAX_EMPHASIS_DEPTH open emphasis markers per level).
 import "./markdown.css";
 
 type ListItem = { text: string; children: ListBlock | undefined };
@@ -29,10 +32,29 @@ type Block =
 export const MARKDOWN_MAX_CHARS = 60_000;
 /** Characters per block (paragraph, heading, list item, code block, quote). */
 export const MARKDOWN_MAX_BLOCK_CHARS = 5_000;
-/** Elements (blocks and inline spans) one render may create; the rest stays text or is cut. */
+/** Elements one render may create, the truncation notice included; the rest stays text or is cut. */
 export const MARKDOWN_MAX_NODES = 1_500;
-let nodesLeft = MARKDOWN_MAX_NODES;
+/** Elements left in the current render, not counting the slot held back for the final notice. */
+let nodesLeft = MARKDOWN_MAX_NODES - 1;
+/** Content was dropped because the element budget ran out (the final notice is then shown). */
+let budgetCut = false;
 const TRUNCATED = "… (truncated)";
+
+/** Starts a render: the whole budget minus the slot reserved for the final truncation notice. */
+function resetBudget(): void {
+  nodesLeft = MARKDOWN_MAX_NODES - 1;
+  budgetCut = false;
+}
+
+/** Creates an element against the budget, or returns undefined (and marks the render cut). */
+function make<K extends keyof HTMLElementTagNameMap>(tag: K): HTMLElementTagNameMap[K] | undefined {
+  if (nodesLeft <= 0) {
+    budgetCut = true;
+    return undefined;
+  }
+  nodesLeft -= 1;
+  return document.createElement(tag);
+}
 
 /** Fence on a trimmed line (classes do not overlap, so matching is linear). */
 const FENCE_RE = /^(`{3,}|~{3,})[ \t]*([\w+#.-]*)$/;
@@ -187,10 +209,12 @@ function parseBlocks(md: string, allowQuote = true): Block[] {
 // pair backtick runs of equal length through precomputed run lists, and link candidates use
 // precomputed "next `]` / next stop character" tables. Nothing here calls indexOf in a loop.
 
-/** Maximum open emphasis openers (nesting depth); further openers stay literal. */
-const MAX_OPENERS = 8;
+/** Maximum open emphasis openers (nesting depth) per inline level; further openers stay literal. */
+export const MARKDOWN_MAX_EMPHASIS_DEPTH = 8;
 /** Maximum nesting of link text re-parsing. */
-const MAX_INLINE_DEPTH = 4;
+export const MARKDOWN_MAX_LINK_DEPTH = 4;
+const MAX_OPENERS = MARKDOWN_MAX_EMPHASIS_DEPTH;
+const MAX_INLINE_DEPTH = MARKDOWN_MAX_LINK_DEPTH;
 
 const isSpace = (c: string | undefined): boolean => c === undefined || c === " " || c === "\t" || c === "\n" || c === "\r";
 
@@ -275,10 +299,9 @@ function appendInline(parent: Node, text: string, depth: number): void {
       while (text[i + n] === "`") n += 1;
       runs ??= backtickRuns(text);
       const end = firstAtLeast(runs.get(n) ?? [], i + n);
-      if (end >= 0) {
+      const code = end >= 0 ? make("code") : undefined;
+      if (code !== undefined) {
         flush();
-        const code = document.createElement("code");
-        nodesLeft -= 1;
         code.className = "sq-md__code";
         const raw = text.slice(i + n, end);
         code.textContent = raw.length > 2 && raw.startsWith(" ") && raw.endsWith(" ") ? raw.slice(1, -1) : raw;
@@ -303,8 +326,8 @@ function appendInline(parent: Node, text: string, depth: number): void {
         while (left > 0 && openers.length > 0) {
           const o = openers[openers.length - 1] as Opener;
           const use = o.count >= 2 && left >= 2 ? 2 : 1;
-          const wrap = document.createElement(use === 2 ? "strong" : "em");
-          nodesLeft -= 1;
+          const wrap = make(use === 2 ? "strong" : "em");
+          if (wrap === undefined) break;
           // Everything after the opener's node is this span's content (siblings in `parent`).
           while (o.node.nextSibling !== null) wrap.appendChild(o.node.nextSibling);
           parent.appendChild(wrap);
@@ -318,10 +341,14 @@ function appendInline(parent: Node, text: string, depth: number): void {
       }
       if (left > 0) {
         if (canOpen && openers.length < MAX_OPENERS) {
+          // An opener holds at most three markers (strong + em, two wraps); extra markers stay literal,
+          // so one long run cannot build a deep chain of nested elements.
+          const keep = Math.min(left, 3);
+          buf += "*".repeat(left - keep);
           flush();
-          const node = document.createTextNode("*".repeat(left));
+          const node = document.createTextNode("*".repeat(keep));
           parent.appendChild(node);
-          openers.push({ node, count: left });
+          openers.push({ node, count: keep });
         } else buf += "*".repeat(left);
       }
       i += n;
@@ -333,10 +360,9 @@ function appendInline(parent: Node, text: string, depth: number): void {
       const nl = links.nl[i + 1] ?? -1;
       if (close > i + 1 && (nl < 0 || nl > close) && text[close + 1] === "(") {
         const stop = links.stop[close + 2] ?? -1;
-        if (stop >= 0 && text[stop] === ")") {
+        const span = stop >= 0 && text[stop] === ")" ? make("span") : undefined;
+        if (span !== undefined) {
           flush();
-          const span = document.createElement("span");
-          nodesLeft -= 1;
           span.className = "sq-md__link";
           const target = text.slice(close + 2, stop);
           if (target !== "") span.title = target;
@@ -356,11 +382,22 @@ function appendInline(parent: Node, text: string, depth: number): void {
 
 // ---- Rendering ----
 
-function truncMarker(tag: "span" | "p"): HTMLElement {
+/** The final "… (truncated)" notice: uses the slot every render holds back for it. */
+function finalNotice(tag: "span" | "p"): HTMLElement {
   const m = document.createElement(tag);
   m.className = "sq-md__truncated";
   m.textContent = TRUNCATED;
   return m;
+}
+
+/** A block-level "… (truncated)" marker from the budget (the final notice covers a refusal). */
+function appendMarker(into: Node, sep: boolean): void {
+  const m = make("span");
+  if (m === undefined) return;
+  m.className = "sq-md__truncated";
+  m.textContent = TRUNCATED;
+  if (sep) into.appendChild(document.createTextNode(" "));
+  into.appendChild(m);
 }
 
 /** Inline content of one block, capped at MARKDOWN_MAX_BLOCK_CHARS with a visible marker. */
@@ -370,19 +407,21 @@ function blockInline(into: Node, text: string): void {
     return;
   }
   appendInline(into, text.slice(0, MARKDOWN_MAX_BLOCK_CHARS), 0);
-  into.appendChild(document.createTextNode(" "));
-  into.appendChild(truncMarker("span"));
+  appendMarker(into, true);
 }
 
-function renderList(b: ListBlock): HTMLElement {
-  const list = document.createElement(b.ordered ? "ol" : "ul");
+function renderList(b: ListBlock): HTMLElement | undefined {
+  const list = make(b.ordered ? "ol" : "ul");
+  if (list === undefined) return undefined;
   if (b.ordered && b.start !== 1) (list as HTMLOListElement).start = b.start;
   for (const it of b.items) {
-    if (nodesLeft <= 0) break;
-    nodesLeft -= 1;
-    const li = document.createElement("li");
+    const li = make("li");
+    if (li === undefined) break;
     blockInline(li, it.text);
-    if (it.children !== undefined) li.appendChild(renderList({ ...it.children, items: it.children.items.map((c) => ({ text: c.text, children: undefined })) }));
+    if (it.children !== undefined) {
+      const sub = renderList({ ...it.children, items: it.children.items.map((c) => ({ text: c.text, children: undefined })) });
+      if (sub !== undefined) li.appendChild(sub);
+    }
     list.appendChild(li);
   }
   return list;
@@ -391,45 +430,61 @@ function renderList(b: ListBlock): HTMLElement {
 /** Renders blocks until the element budget is spent; returns true when blocks were cut. */
 function renderBlocks(blocks: readonly Block[], into: Node): boolean {
   for (const b of blocks) {
-    if (nodesLeft <= 0) return true;
-    nodesLeft -= 1;
+    if (nodesLeft <= 0) {
+      budgetCut = true;
+      return true;
+    }
     switch (b.t) {
       case "h": {
-        const h = document.createElement(`h${b.level}`);
+        const h = make(`h${b.level}`);
+        if (h === undefined) return true;
         blockInline(h, b.text);
         into.appendChild(h);
         break;
       }
       case "p": {
-        const p = document.createElement("p");
+        const p = make("p");
+        if (p === undefined) return true;
         blockInline(p, b.text);
         into.appendChild(p);
         break;
       }
       case "code": {
-        const pre = document.createElement("pre");
+        // A code block is two elements: never start one that cannot be finished.
+        if (nodesLeft < 2) {
+          budgetCut = true;
+          return true;
+        }
+        const pre = make("pre") as HTMLPreElement;
         pre.className = "sq-code sq-md__pre";
         if (b.lang !== "") pre.dataset["lang"] = b.lang;
-        const code = document.createElement("code");
+        const code = make("code") as HTMLElement;
         code.textContent = b.text.length > MARKDOWN_MAX_BLOCK_CHARS ? b.text.slice(0, MARKDOWN_MAX_BLOCK_CHARS) : b.text;
         pre.appendChild(code);
-        if (b.text.length > MARKDOWN_MAX_BLOCK_CHARS) pre.appendChild(truncMarker("span"));
+        if (b.text.length > MARKDOWN_MAX_BLOCK_CHARS) appendMarker(pre, false);
         into.appendChild(pre);
         break;
       }
-      case "hr":
-        into.appendChild(document.createElement("hr"));
+      case "hr": {
+        const hr = make("hr");
+        if (hr === undefined) return true;
+        into.appendChild(hr);
         break;
+      }
       case "quote": {
-        const q = document.createElement("blockquote");
+        const q = make("blockquote");
+        if (q === undefined) return true;
         const cut = renderBlocks(parseBlocks(b.text, false), q);
         into.appendChild(q);
         if (cut) return true;
         break;
       }
-      case "list":
-        into.appendChild(renderList(b));
+      case "list": {
+        const list = renderList(b);
+        if (list === undefined) return true;
+        into.appendChild(list);
         break;
+      }
     }
   }
   return false;
@@ -439,9 +494,9 @@ function renderBlocks(blocks: readonly Block[], into: Node): boolean {
 export function renderMarkdown(md: string): DocumentFragment {
   const frag = document.createDocumentFragment();
   const long = md.length > MARKDOWN_MAX_CHARS;
-  nodesLeft = MARKDOWN_MAX_NODES;
+  resetBudget();
   const cut = renderBlocks(parseBlocks(long ? md.slice(0, MARKDOWN_MAX_CHARS) : md), frag);
-  if (long || cut) frag.appendChild(truncMarker("p"));
+  if (long || cut || budgetCut) frag.appendChild(finalNotice("p"));
   return frag;
 }
 
@@ -468,10 +523,11 @@ function oneLine(text: string): string {
 /** Renders one line of inline markdown (emphasis, code, link text) — e.g. a one-line description. */
 export function renderInlineMarkdown(text: string): DocumentFragment {
   const frag = document.createDocumentFragment();
-  nodesLeft = MARKDOWN_MAX_NODES;
+  resetBudget();
   // Only the first block's worth is ever shown, so only that much is normalised.
   const cap = 2 * MARKDOWN_MAX_BLOCK_CHARS;
   blockInline(frag, oneLine(text.length > cap ? text.slice(0, cap) : text));
+  if (budgetCut) frag.append(" ", finalNotice("span"));
   return frag;
 }
 
@@ -498,7 +554,7 @@ export function markdownTitle(md: string): string | undefined {
 /** Inline markdown reduced to plain text (no markers). */
 export function plainInline(text: string): string {
   const span = document.createElement("span");
-  nodesLeft = MARKDOWN_MAX_NODES;
+  resetBudget();
   blockInline(span, text);
   return span.textContent ?? "";
 }

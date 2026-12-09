@@ -305,6 +305,8 @@ export function mountExamples(env: SquantTabEnv, data: HelpData): ExamplesSectio
       }),
     );
     facts.el.classList.add("sq-hx__facts");
+    // Values are cut with an ellipsis in a narrow pane: each carries its full text as a tooltip.
+    for (const v of facts.el.querySelectorAll<HTMLElement>(".ui-kv__value")) v.title = v.textContent ?? "";
 
     const dsBox = el("section", "sq-hx__datasets");
     dsBox.append(sectionHead("Datasets", ex.datasets.length === 0 ? "none catalogued" : String(ex.datasets.length)));

@@ -383,15 +383,30 @@
   }
 }
 
-/* Skeleton → painted: the quiet grid shows dimmed until the miniature is painted, then fades in. */
+/* Skeleton → painted: until its miniature is painted (after the first frame) the canvas is a quiet
+   surface block that breathes slowly; nothing is drawn into it on the first-paint path. */
 .sq-fcard__frame .sq-thumb {
-  transition: opacity var(--dur) var(--ease);
+  transition:
+    opacity var(--dur) var(--ease),
+    background-color var(--dur) var(--ease);
 }
 .sq-fcard__frame.is-loading .sq-thumb {
-  opacity: 0.5;
+  background-color: var(--surface-2);
+  animation: sq-fcard-skeleton var(--dur-slow) var(--ease) infinite alternate;
+}
+@keyframes sq-fcard-skeleton {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.6;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .sq-fcard__frame .sq-thumb {
     transition: none;
+  }
+  .sq-fcard__frame.is-loading .sq-thumb {
+    animation: none;
   }
 }

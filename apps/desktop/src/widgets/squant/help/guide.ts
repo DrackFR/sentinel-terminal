@@ -120,6 +120,7 @@ export function mountGuide(): GuideSection {
     aside.append(el("div", "sq-hg__toc-label", "On this page"));
     tocItems = hs.map((h) => {
       const b = el("button", "sq-hg__toc-item", h.textContent ?? "");
+      b.title = b.textContent ?? "";
       b.type = "button";
       outlineD.on(b, "click", () => {
         reader.scrollTop = Math.max(0, h.offsetTop - 12);
@@ -140,7 +141,9 @@ export function mountGuide(): GuideSection {
       const b = el("button", `sq-hg__pager-link sq-hg__pager-link--${dir}`);
       b.type = "button";
       b.dataset["article"] = a.id;
-      b.append(el("span", "sq-hg__pager-dir", dir === "prev" ? "← Previous" : "Next →"), el("span", "sq-hg__pager-title", a.title));
+      const t = el("span", "sq-hg__pager-title", a.title);
+      t.title = a.title;
+      b.append(el("span", "sq-hg__pager-dir", dir === "prev" ? "← Previous" : "Next →"), t);
       outlineD.on(b, "click", () => api.show(a.id));
       return b;
     };

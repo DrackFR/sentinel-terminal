@@ -36,7 +36,9 @@ export function openAddDialog(anchor: HTMLElement, env: SquantTabEnv, data: Help
   closeBtn.el.tabIndex = -1;
   head.append(title, closeBtn.el);
   const sub = el("div", "sq-add__sub");
-  sub.append(el("span", "sq-add__sub-label", "Example"), el("span", "sq-add__sub-title", example.title));
+  const subTitle = el("span", "sq-add__sub-title", example.title);
+  subTitle.title = example.title;
+  sub.append(el("span", "sq-add__sub-label", "Example"), subTitle);
   const targetLabel = el("div", "sq-label sq-add__label", "Add to");
   let target: Target = "new";
   let projects: readonly ProjectSummary[] = [];

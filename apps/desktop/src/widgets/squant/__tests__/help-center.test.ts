@@ -104,6 +104,47 @@ describe("Help Center", () => {
     expect(box.childElementCount).toBe(0);
   });
 
+  // SPEC-0016 §4.11 (A1.1, P-3) "The catalogue, exactly (19 entries)": the errata table, verbatim.
+  it("Examples lists exactly the 19 entries of §4.11: 7 samples, 5 tutorials, 7 example notebooks (ids, titles, asset classes, workflows, datasets, gating)", async () => {
+    const SAMPLE_ROWS: readonly [string, string, string][] = [
+      ["factor-scoring", "Factor Scoring Dashboard", ".FSCORE"],
+      ["oscillator-backtest", "Oscillator Backtest", ".OSCBT"],
+      ["bond-relative-value", "Bond Relative Value", ".BONDRV"],
+      ["equity-relative-value", "Equity Relative Value", ".EQRV"],
+      ["economics-dashboard", "Economics Dashboard", ".ECODASH"],
+      ["technical-analysis", "Technical Analysis", ".TECHA"],
+      ["earnings-monitor", "Earnings Season Factor Monitor", ".EARNMON"],
+    ];
+    // id | Title | Asset class · Workflow | Datasets | Gated? (errata table)
+    const NOTEBOOKS: readonly [string, string, string, string, readonly string[], boolean][] = [
+      ["value-screen-pit", "Value Screen with Point-in-Time Fundamentals", "Equity", "Screening", ["fundamentals_pit", "entity_map", "raw_ohlcv"], true],
+      ["sector-momentum-rotation", "Sector Momentum Rotation", "Equity", "Backtesting", ["raw_ohlcv", "corporate_actions", "entity_map"], true],
+      ["rolling-beta", "Rolling Beta to a Benchmark", "Equity", "Risk", ["raw_ohlcv", "corporate_actions"], false],
+      ["dividends-total-return", "Dividends and Total Return", "Equity", "Corporate actions", ["raw_ohlcv", "corporate_actions"], false],
+      ["index-membership-changes", "Index Membership Changes", "Equity", "Universe", ["index_membership_pit"], true],
+      ["inflation-vintages", "Inflation Vintage Monitor", "Macro", "Monitoring", ["macro_pit_vintages"], false],
+      ["cross-asset-correlation", "Cross-Asset Correlation Matrix", "Multi-asset", "Risk", ["raw_ohlcv"], false],
+    ];
+    const all = demoExamples();
+    expect(all).toHaveLength(19);
+    const samples = all.filter((e) => e.kind === "sample" && e.app !== null);
+    const tutorials = all.filter((e) => e.kind === "tutorial");
+    const notebooks = all.filter((e) => e.kind === "sample" && e.app === null);
+    expect(samples.map((e) => [e.id, e.title, e.app])).toEqual(SAMPLE_ROWS);
+    expect(tutorials.map((e) => e.title)).toEqual(TUTORIALS);
+    for (const t of tutorials) expect(t.app, t.id).toBeNull();
+    expect(notebooks.map((e) => [e.id, e.title, e.asset_class, e.workflow, e.datasets.map((d) => d.id), e.datasets.some((d) => !d.available)])).toEqual(NOTEBOOKS);
+    // Gating follows the datasets: the ones without a writer on main are exactly the unavailable ones.
+    const NO_WRITER = new Set(["fundamentals_pit", "entity_map", "index_membership_pit", "estimates_pit", "holdings_pit", "peers", "portfolios"]);
+    for (const e of all) for (const d of e.datasets) expect(d.available, `${e.id}: ${d.id}`).toBe(!NO_WRITER.has(d.id));
+    // And the Examples tab lists all nineteen rows.
+    const { box, m } = setup();
+    await ready(box);
+    expect(rows(box)).toHaveLength(19);
+    expect(rows(box).map((r) => r.dataset["key"]).sort()).toEqual(all.map((e) => e.id).sort());
+    m.unmount();
+  });
+
   it("Examples lists the seven samples plus the tutorials with columns Title / Asset Class / Workflow", async () => {
     const { box, m, rec } = setup();
     await ready(box);

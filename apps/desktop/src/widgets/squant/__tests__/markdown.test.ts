@@ -119,37 +119,10 @@ describe("safe markdown renderer", () => {
   });
 });
 
-// I9: the renderer is linear on hostile input and caps long sources with a visible marker. Each case
-// must render in < 100 ms and produce no script / anchor / image nodes.
+// I9: hostile input is bounded. The deterministic work bounds (elements incl. the notice, nesting,
+// text nodes) for every hostile case are asserted in `markdown-bounds.test.ts`; the timing proxy
+// for the same inputs is `perf/markdown.perf.test.ts` (SENTINEL_PERF=1 only, A1.1 P-6).
 describe("safe markdown renderer — hostile input", () => {
-  const nested = Array.from({ length: 4000 }, (_, i) => `${"  ".repeat(i % 400)}- item ${i} *x*`).join("\n");
-  const cases: [string, string][] = [
-    ["'**a '×20000", "**a ".repeat(20000)],
-    ["'*'×100000", "*".repeat(100000)],
-    ["'`'×50000", "`".repeat(50000)],
-    ["'`a'×30000", "`a".repeat(30000)],
-    ["'*a '×30000", "*a ".repeat(30000)],
-    ["'[x'×30000", "[x".repeat(30000)],
-    ["'[a](b'×20000", "[a](b".repeat(20000)],
-    ["'# ' + spaces + 'x #'", `# ${" ".repeat(60000)}x #`],
-    ["'```' + spaces + 'x y'", `\`\`\`${" ".repeat(60000)}x y`],
-    ["deeply nested lists", nested],
-    ["'> '×20000 lines", "> *q* `c`\n".repeat(20000)],
-  ];
-  for (const [name, md] of cases) {
-    it(`renders ${name} (${md.length.toLocaleString("en-US")} chars) in < 100 ms`, { retry: 1 }, () => {
-      const t0 = performance.now();
-      const el = markdownElement(md);
-      const inline = renderInlineMarkdown(md);
-      const ms = performance.now() - t0;
-      expect(ms).toBeLessThan(100);
-      expect(el.querySelectorAll("script, a, img, iframe")).toHaveLength(0);
-      const span = document.createElement("span");
-      span.append(inline);
-      expect(span.querySelectorAll("script, a, img, iframe")).toHaveLength(0);
-    });
-  }
-
   it("caps the source and long blocks with a visible '… (truncated)' marker", () => {
     const long = `${"word ".repeat(MARKDOWN_MAX_BLOCK_CHARS / 5 + 10)}`;
     const el = host(long);

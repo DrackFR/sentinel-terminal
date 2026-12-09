@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
 // SPEC-0016 §7 M1 Featured tests: seven cards in the fixed order with deterministic thumbnails
 // (identical canvas call hashes across two renders), chips and Example | Guide links; Example opens
-// the built-in `.CODE`, Guide opens the article; first paint (cards, then 7 progressively painted
-// thumbnails) under 150 ms, measured on a cold process and on fresh-module mounts (never a minimum).
+// the built-in `.CODE`, Guide opens the article. First paint is asserted as deterministic work done
+// (A1.1 P-6; no wall clock here): the synchronous mount builds exactly 7 cards, paints 0 thumbnails,
+// runs 0 demo generators and makes no layout read; after the idle slices exactly 7 thumbnails are
+// painted, each once, within a draw-call bound. The timing proxy is `perf/featured.perf.test.ts`.
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DEMO_APPS } from "../demo/apps";
 import { clearTokenCache } from "../../../ui";
 import { FEATURED_CODES, demoOnly, featuredColumns, mountFeatured } from "../featured/featured";
 import { clearThumbnailCache, paintThumbnail } from "../featured/thumbnails";
@@ -40,23 +43,10 @@ function recordingContext(canvas: HTMLCanvasElement): CanvasRenderingContext2D {
   }) as unknown as CanvasRenderingContext2D;
 }
 
-/** A no-op context (real canvases do not stringify calls) for the first-paint timing. */
-function noopContext(): CanvasRenderingContext2D {
-  const props: Record<string, unknown> = {};
-  const noop = (): void => undefined;
-  return new Proxy(props, {
-    get: (_t, prop) => (typeof prop === "string" && prop in props ? props[prop] : noop),
-    set: (_t, prop, value: unknown) => {
-      props[String(prop)] = value;
-      return true;
-    },
-  }) as unknown as CanvasRenderingContext2D;
-}
-
-function stubCanvas(kind: "record" | "noop"): void {
+function stubCanvas(): void {
   HTMLCanvasElement.prototype.getContext = function getContext(this: HTMLCanvasElement, id: string) {
     if (id !== "2d") return null;
-    return kind === "record" ? recordingContext(this) : noopContext();
+    return recordingContext(this);
   } as typeof HTMLCanvasElement.prototype.getContext;
 }
 
@@ -92,63 +82,8 @@ function fakeEnv(calls: Calls, demo = true, client?: SquantClient): SquantTabEnv
   };
 }
 
-// ---- First paint, measured at collection time so the numbers appear in the test names ----
-// Every sample is a *fresh-module* mount: `vi.resetModules()` + dynamic import, so the featured,
-// thumbnail, demo-generator and UI-kit modules are re-evaluated with empty caches (generators re-run,
-// outputs decoded, tokens re-read). `cards` = cards in the DOM with skeleton thumbnails; `thumbs` =
-// all seven thumbnails painted. The first sample is the cold process. Every number is reported.
-// `cpu` is this test process's CPU time for the same span (vitest runs files in parallel forks, so
-// wall time includes waiting for a core while the rest of the suite runs; CPU time does not).
-
-stubCanvas("noop");
-interface Sample {
-  cards: number;
-  cardsCpu: number;
-  thumbs: number;
-  cpu: number;
-  canvases: number;
-  painted: number;
-}
-type CpuUsage = { user: number; system: number };
-const proc = (globalThis as { process?: { cpuUsage(prev?: CpuUsage): CpuUsage } }).process;
-async function freshMount(): Promise<Sample> {
-  vi.resetModules();
-  const fresh = await import("../featured/featured");
-  const box = document.createElement("div");
-  document.body.append(box);
-  const c0 = proc?.cpuUsage();
-  const t0 = performance.now();
-  const m = fresh.mountFeatured(box, fakeEnv({ command: [], help: [] }));
-  await m.ready;
-  const cards = performance.now() - t0;
-  const cu = proc !== undefined && c0 !== undefined ? proc.cpuUsage(c0) : undefined;
-  const cardsCpu = cu === undefined ? cards : (cu.user + cu.system) / 1000;
-  await m.thumbnails;
-  const thumbs = performance.now() - t0;
-  const used = proc !== undefined && c0 !== undefined ? proc.cpuUsage(c0) : undefined;
-  const cpu = used === undefined ? thumbs : (used.user + used.system) / 1000;
-  const canvases = box.querySelectorAll(".sq-fcard canvas").length;
-  const painted = box.querySelectorAll('.sq-fcard canvas[data-state="painted"]').length;
-  m.unmount();
-  box.remove();
-  return { cards, cardsCpu, thumbs, cpu, canvases, painted };
-}
-const round = (v: number): number => Math.round(v * 10) / 10;
-const cold = await freshMount();
-type Stat = { median: number; p95: number; all: string };
-const stat = (samples: readonly Sample[], key: "cards" | "thumbs" | "cpu"): Stat => {
-  const xs = samples.map((x) => x[key]).sort((a, b) => a - b);
-  return {
-    median: round(xs[Math.floor(xs.length / 2)] ?? Number.NaN),
-    p95: round(xs[Math.min(xs.length - 1, Math.ceil(xs.length * 0.95) - 1)] ?? Number.NaN),
-    all: samples.map((x) => round(x[key])).join(", "),
-  };
-};
-const out = (globalThis as { process?: { stdout: { write(s: string): void } } }).process?.stdout;
-let attempt = 0;
-
 beforeEach(() => {
-  stubCanvas("record");
+  stubCanvas();
   clearTokenCache();
 });
 
@@ -170,6 +105,24 @@ async function mount(calls: Calls = { command: [], help: [] }, demo = true, clie
   return { box, m, calls };
 }
 
+// ---- Work-done bounds (A1.1 P-6), recorded in the PR ----
+/** Cards built by the synchronous mount (one per sample, never rebuilt when the catalogue arrives). */
+const CARD_MOUNTS = 7;
+/** Thumbnails painted (2D contexts obtained) before mount returns. */
+const SYNC_THUMB_PAINTS = 0;
+/** Demo generator runs at mount (and ever, for the gallery). */
+const GENERATOR_RUNS_AT_MOUNT = 0;
+/** Forced layout reads (getBoundingClientRect, client*, offset*, scroll*) during the first paint. */
+const LAYOUT_READS_AT_MOUNT = 0;
+/** getComputedStyle calls during the first paint (token reads happen in the thumbnail slices). */
+const STYLE_READS_AT_MOUNT = 0;
+/** Elements of the first paint (header, 7 cards with their chips and links). */
+const MAX_ELEMENTS_AT_MOUNT = 200;
+/** Draw calls per thumbnail on the counting stub (every painter draws real content). The maximum is
+ *  set by .ECODASH: the world outline at miniature scale (vertices < 1 px apart skipped) is ~6.8k calls. */
+const MIN_DRAW_CALLS_PER_THUMB = 40;
+const MAX_DRAW_CALLS_PER_THUMB = 8_000;
+
 const TITLES = [
   "Factor Scoring Dashboard",
   "Oscillator Backtest",
@@ -181,45 +134,110 @@ const TITLES = [
 ];
 
 describe("Featured gallery", () => {
-  // The cold-process sample also pays first-time JIT of the Arrow codec and the seven demo generators
-  // inside jsdom; it is reported in full. The budget is asserted on the cold first paint of the cards
-  // and on the p95 of the fresh-module mounts below (cards and all seven thumbnails).
-  it(`first paint, cold process: cards ${round(cold.cards)} ms wall (asserted < 150 ms) / ${round(cold.cardsCpu)} ms CPU, incl. 7 thumbnails ${round(cold.thumbs)} ms wall / ${round(cold.cpu)} ms CPU (reported; cold jsdom pays generator JIT)`, () => {
-    expect(cold.canvases).toBe(7);
-    expect(cold.painted).toBe(7);
-    expect(cold.cards).toBeLessThan(150);
+  // §5 item 2 work-done bounds for "Featured gallery first paint incl. 7 thumbnails < 150 ms".
+  it(`first paint work: mount builds ${CARD_MOUNTS} cards with ${SYNC_THUMB_PAINTS} thumbnail paints, ${GENERATOR_RUNS_AT_MOUNT} generator runs and ${LAYOUT_READS_AT_MOUNT} layout reads; then exactly ${CARD_MOUNTS} thumbnails, each painted once, ≤ ${MAX_DRAW_CALLS_PER_THUMB} draw calls each`, async () => {
+    clearThumbnailCache();
+    // Counting 2D stub: contexts handed out per canvas and draw calls per canvas.
+    const contexts = new Map<HTMLCanvasElement, number>();
+    const draws = new Map<HTMLCanvasElement, number>();
+    HTMLCanvasElement.prototype.getContext = function getContext(this: HTMLCanvasElement, id: string) {
+      if (id !== "2d") return null;
+      contexts.set(this, (contexts.get(this) ?? 0) + 1);
+      const props: Record<string, unknown> = {};
+      return new Proxy(props, {
+        get: (_t, prop) => {
+          if (typeof prop !== "string") return undefined;
+          if (prop in props) return props[prop];
+          if (prop === "measureText") return (t: string) => ({ width: t.length * 5.6 });
+          return () => {
+            draws.set(this, (draws.get(this) ?? 0) + 1);
+          };
+        },
+        set: (_t, prop, value: unknown) => {
+          props[String(prop)] = value;
+          return true;
+        },
+      }) as unknown as CanvasRenderingContext2D;
+    } as typeof HTMLCanvasElement.prototype.getContext;
+    // Demo generators must never run for the gallery.
+    const generators = DEMO_APPS.map((a) => vi.spyOn(a, "generate"));
+    const generated = (): number => generators.reduce((n, s) => n + s.mock.calls.length, 0);
+    // Forced layout / style reads.
+    let layoutReads = 0;
+    const count = <T extends object>(proto: T, prop: string): void => {
+      const d = Object.getOwnPropertyDescriptor(proto, prop);
+      if (d === undefined) return;
+      if (typeof d.value === "function") vi.spyOn(proto as Record<string, () => unknown>, prop).mockImplementation(function (this: unknown, ...args: unknown[]) {
+        layoutReads += 1;
+        return (d.value as (...a: unknown[]) => unknown).apply(this, args);
+      });
+      else if (d.get !== undefined) vi.spyOn(proto as Record<string, unknown>, prop, "get").mockImplementation(function (this: unknown) {
+        layoutReads += 1;
+        return (d.get as () => unknown).call(this);
+      });
+    };
+    for (const p of ["getBoundingClientRect", "getClientRects", "clientWidth", "clientHeight", "clientTop", "clientLeft", "scrollWidth", "scrollHeight", "scrollTop", "scrollLeft"]) count(Element.prototype, p);
+    for (const p of ["offsetWidth", "offsetHeight", "offsetTop", "offsetLeft", "offsetParent", "innerText"]) count(HTMLElement.prototype, p);
+    const gcs = vi.spyOn(window, "getComputedStyle");
+    const articles = vi.spyOn(document, "createElement");
+
+    const box = document.createElement("div");
+    document.body.append(box);
+    articles.mockClear();
+    const m = mountFeatured(box, fakeEnv({ command: [], help: [] }));
+    // ---- synchronous first paint ----
+    const cardMounts = articles.mock.calls.filter(([tag]) => String(tag) === "article").length;
+    const syncReads = layoutReads;
+    const syncStyleReads = gcs.mock.calls.length;
+    expect(cardMounts).toBe(CARD_MOUNTS);
+    expect(box.querySelectorAll(".sq-fcard")).toHaveLength(CARD_MOUNTS);
+    expect([...contexts.values()].reduce((a, b) => a + b, 0)).toBe(SYNC_THUMB_PAINTS);
+    expect(generated()).toBe(GENERATOR_RUNS_AT_MOUNT);
+    expect(syncReads).toBe(LAYOUT_READS_AT_MOUNT);
+    expect(syncStyleReads).toBe(STYLE_READS_AT_MOUNT);
+    // DOM size of the first paint is bounded.
+    expect(box.querySelectorAll("*").length).toBeLessThanOrEqual(MAX_ELEMENTS_AT_MOUNT);
+
+    // ---- catalogue text and the idle slices ----
+    await m.ready;
+    expect(articles.mock.calls.filter(([tag]) => String(tag) === "article").length).toBe(CARD_MOUNTS);
+    await m.thumbnails;
+    const canvases = [...box.querySelectorAll<HTMLCanvasElement>(".sq-fcard canvas")];
+    expect(canvases).toHaveLength(CARD_MOUNTS);
+    for (const c of canvases) {
+      expect(contexts.get(c), c.dataset["code"]).toBe(1);
+      expect(draws.get(c) ?? 0, c.dataset["code"]).toBeGreaterThan(MIN_DRAW_CALLS_PER_THUMB);
+      expect(draws.get(c) ?? 0, c.dataset["code"]).toBeLessThanOrEqual(MAX_DRAW_CALLS_PER_THUMB);
+    }
+    expect(contexts.size).toBe(CARD_MOUNTS);
+    expect(generated()).toBe(0);
+    expect(layoutReads).toBe(LAYOUT_READS_AT_MOUNT);
+    expect(box.querySelector<HTMLElement>('[data-sq-panel="featured"]')?.dataset["busy"]).toBeUndefined();
+    m.unmount();
   });
 
-  // Owner rule for jsdom perf proxies (SPEC-0020, issue #77): a perf assertion may be re-measured
-  // once; every attempt's numbers are printed, and the budget itself is never changed.
-  it("first paint, 7 fresh-module mounts: cards p95 and incl.-7-thumbnails wall median < 150 ms (numbers printed per attempt)", { retry: 1, timeout: 30_000 }, async () => {
-    attempt += 1;
-    const samples: Sample[] = [];
-    for (let i = 0; i < 7; i += 1) samples.push(await freshMount());
-    const cardsStat = stat(samples, "cards");
-    const thumbsStat = stat(samples, "thumbs");
-    const cpuStat = stat(samples, "cpu");
-    out?.write(
-      `[featured first paint, attempt ${attempt}] cards median ${cardsStat.median} / p95 ${cardsStat.p95} ms [${cardsStat.all}]; incl. 7 thumbnails wall median ${thumbsStat.median} / p95 ${thumbsStat.p95} ms [${thumbsStat.all}]; CPU median ${cpuStat.median} / p95 ${cpuStat.p95} ms [${cpuStat.all}] (budget < 150 ms)\n`,
-    );
-    for (const x of samples) expect(x.painted).toBe(7);
-    expect(cardsStat.p95).toBeLessThan(150);
-    // The section 5 budget is wall time: the median of fresh-module mounts incl. all seven thumbnails.
-    expect(thumbsStat.median).toBeLessThan(150);
+  it("thumbnails come from the precomputed fixture: painting all seven runs no generator", () => {
+    clearThumbnailCache();
+    const generators = DEMO_APPS.map((a) => vi.spyOn(a, "generate"));
+    for (const code of FEATURED_CODES) expect(paintThumbnail(document.createElement("canvas"), code), code).toBe(true);
+    expect(generators.reduce((n, s) => n + s.mock.calls.length, 0)).toBe(0);
   });
 
   it("cards paint before their thumbnails: skeletons first, then progressively painted miniatures", async () => {
     const box = document.createElement("div");
     document.body.append(box);
     const m = mountFeatured(box, fakeEnv({ command: [], help: [] }));
-    await m.ready;
+    // The cards exist as soon as mount returns; every thumbnail is still the (CSS) skeleton.
     const canvases = [...box.querySelectorAll<HTMLCanvasElement>(".sq-fcard canvas")];
     expect(canvases).toHaveLength(7);
-    // Right after the cards are in, every thumbnail is still the skeleton (no data generated yet).
     expect(canvases.every((c) => c.dataset["state"] === "loading" && c.getAttribute("aria-busy") === "true")).toBe(true);
+    expect(box.querySelectorAll(".sq-fcard__frame.is-loading")).toHaveLength(7);
+    expect(box.querySelector<HTMLElement>('[data-sq-panel="featured"]')?.dataset["busy"]).toBe("true");
+    await m.ready;
     await m.thumbnails;
     expect(canvases.every((c) => c.dataset["state"] === "painted" && !c.hasAttribute("aria-busy"))).toBe(true);
     expect(box.querySelectorAll(".sq-fcard__frame.is-loading")).toHaveLength(0);
+    expect(box.querySelector<HTMLElement>('[data-sq-panel="featured"]')?.dataset["busy"]).toBeUndefined();
     m.unmount();
   });
 

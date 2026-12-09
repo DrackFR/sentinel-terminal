@@ -119,9 +119,8 @@
     "description": "Screens an index for cheap, profitable companies using only the fundamentals that had been filed at each date.\n\nThe screen keeps members with a P/E below 12 and a return on equity above 15%, then ranks them by P/E. Because the query runs with `pit rolling`, a restatement filed later never changes an earlier result.\n\n```sqq\nuniverse screen(members(\"IDX:DEMO50\"), val.pe < 12 and qual.roe > 0.15)\n| select pe = val.pe, roe = qual.roe, sector = ref.sector\n| order pe asc\n| as_of 2026-12-07T21:00:00Z adjust raw\n```\n\nThe notebook saves the universe as `universes/value.sqq` so other queries can reuse it with `saved(\"value\")`.",
     "datasets": [
       { "id": "fundamentals_pit", "available": false },
-      { "id": "raw_ohlcv", "available": true },
       { "id": "entity_map", "available": false },
-      { "id": "index_membership_pit", "available": false }
+      { "id": "raw_ohlcv", "available": true }
     ],
     "guide": "point-in-time",
     "app": null,
@@ -137,8 +136,7 @@
     "datasets": [
       { "id": "raw_ohlcv", "available": true },
       { "id": "corporate_actions", "available": true },
-      { "id": "entity_map", "available": false },
-      { "id": "index_membership_pit", "available": false }
+      { "id": "entity_map", "available": false }
     ],
     "guide": "sqq-basics",
     "app": null,
@@ -153,8 +151,7 @@
     "description": "Measures each member's one-year rolling beta and R² against a benchmark that does not need to be in the universe.\n\nThe benchmark is looked up with `of(...)` and broadcast to every row; beta and R² are ordinary least squares over 252 weekdays of total returns.\n\n```sqq\nuniverse members(\"IDX:DEMO50\")\n| select b = ts.beta(px.return, of(\"FIGI:DMG00DIDX500\", px.return), 252B),\n         r2 = ts.rsq(px.return, of(\"FIGI:DMG00DIDX500\", px.return), 252B)\n| dates -3Y..0D freq M\n| as_of 2026-12-07T21:00:00Z adjust total_return\n```",
     "datasets": [
       { "id": "raw_ohlcv", "available": true },
-      { "id": "corporate_actions", "available": true },
-      { "id": "index_membership_pit", "available": false }
+      { "id": "corporate_actions", "available": true }
     ],
     "guide": "sqq-basics",
     "app": null,
@@ -183,8 +180,7 @@
     "kind": "sample",
     "description": "Lists the securities that entered and left an index each quarter, as the changes were known at the time.\n\nThe notebook compares quarter-end memberships with set difference (`-`) on universes, so additions and deletions come straight out of SQQ without any Python loop.\n\n```sqq\nuniverse members(\"IDX:DEMO50\")\n| select name = ref.name, sector = ref.sector\n| dates -2Y..0D freq Q\n| as_of 2026-12-07T21:00:00Z\n```",
     "datasets": [
-      { "id": "index_membership_pit", "available": false },
-      { "id": "entity_map", "available": false }
+      { "id": "index_membership_pit", "available": false }
     ],
     "guide": "sqq-basics",
     "app": null,
@@ -212,8 +208,7 @@
     "kind": "sample",
     "description": "Builds a rolling correlation matrix across equities, currencies and an index to show how diversification changes over time.\n\nPairwise correlations of daily returns over 126 weekdays are computed in Python from one SQQ query and shown as a heat map for any chosen date.\n\n```sqq\nuniverse ids(\"FIGI:DMG00DIDX500\", \"FIGI:DMG00DEMO011\", \"FIGI:DMG00DEMO022\")\n| select r = px.return\n| dates -2Y..0D\n| as_of 2026-12-07T21:00:00Z adjust total_return\n```",
     "datasets": [
-      { "id": "raw_ohlcv", "available": true },
-      { "id": "corporate_actions", "available": true }
+      { "id": "raw_ohlcv", "available": true }
     ],
     "guide": "sqq-basics",
     "app": null,
