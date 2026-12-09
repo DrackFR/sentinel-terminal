@@ -38,6 +38,81 @@
 
 ---
 
+## 0. Amendment A1 — Pre-flight corrections (Architect, 2026-12-09)
+
+> **Status:** Architect amendment, effective when its PR merges. **Number:** A1 is the first SPEC-0025 amendment. A grep of `specs/` and `docs/ledger.json` at `main` @ `88dc0f3` finds no `SPEC-0025 A<n>` or `SPEC-0025 Amendment` anywhere (R9 records earlier collisions on SPEC-0006 A3 and SPEC-0003 A2, which this Spec does not use). **Trigger:** the implementer stopped at pre-flight with five valid blockers. **Audited against** `main` @ `88dc0f3`; live checks run on **2026-12-09** (read-only `GET`s, no keys).
+>
+> The five items below are applied **in place** in §2, §4.3.2–§4.3.4, §4.5.1–§4.5.3, §6 and §7. Each in-place edit carries an `A1.n` tag. Nothing else in this Spec changes.
+
+### 0.1 Live-check evidence (2026-12-09)
+
+| Check | URL (`GET`) | Field | Value |
+| --- | --- | --- | --- |
+| OpenFIGI `ETP` | `https://api.openfigi.com/v3/mapping/values/securityType2` | `values` (200 entries) contains `"ETP"` | **No** |
+| OpenFIGI `ETP` | `https://api.openfigi.com/v3/mapping/values/securityType` | `values` (452 entries) contains `"ETP"` | **Yes** |
+| OpenFIGI table | the same two lists plus `/v3/mapping/values/marketSecDes` (10 entries) | every other table literal | All present in its own column (see A1.1) |
+| GLEIF Brazil | `https://api.gleif.org/api/v1/registration-authorities/RA000681` | `data.attributes`: `code`, `localName`, `internationalOrganizationName`, `jurisdictions[0].countryCode` | `RA000681`, "Cadastro Nacional da Pessoa Jurídica", "Brazilian Internal Revenue Service", `BR` |
+| GLEIF old constant | `https://api.gleif.org/api/v1/registration-authorities/RA000024` | the same fields | `RA000024`, "Единый государственный регистр юридических лиц и индивидуальных предпринимателей", "Ministry of Justice of the Republic of Belarus", `BY` |
+| OpenFIGI terms | `https://www.openfigi.com/docs/terms-of-service` (page dated 27 Nov 2018) | Section 1 | See A1.4 |
+
+### A1.1 OpenFIGI `ETP` is a `securityType` value (§4.3.2 table)
+
+- **Why.** Row 11 listed `ETP` under `securityType2`. The live `securityType2` list does not contain it, so the revalidation test ("every literal is in the matching list") fails on a correct table, and a real `ETP` row would never match.
+- **Change.** `ETP` moves to the `securityType` column as the new **row 3**, `Equity | * | ETP | ETF`. The table now has 16 rows (the old rows 3–15 are rows 4–16). Old row 11 (now row 12) keeps `Mutual Fund` only.
+- **Shadowing.** The new row sits directly after the `Future`/`Option` rows and above every other `Equity` row. Rows 4–12 test `securityType2` ∈ {`Common Stock`, `Preference`, `Depositary Receipt`, `REIT`, `Mutual Fund`} or `securityType` ∈ {`BDR`, `ADR`, `GDR`, `Receipt`, `Unit`, `REIT`, `Closed-End Fund`}. A row with `securityType = "ETP"` and any of those `securityType2` values would otherwise be shadowed and become `EQ`. Only rows 1 and 2 are above it, and they match on `securityType2` ∈ {`Future`, `Option`}: a futures or options contract is not an ETP, so letting them win is correct. First-match-wins order is otherwise unchanged. The `Pfd`, `Index`, `Curncy`, `Comdty` and bond rows do not apply to an `Equity`-sector ETP.
+- **Whole-table re-check (2026-12-09).** Every literal was compared with the live list **of its own column**:
+  - `marketSector` (`marketSecDes`): `Equity`, `Pfd`, `Index`, `Curncy`, `Comdty`, `Govt`, `Corp`, `Mtge`, `Muni` — all 9 present.
+  - `securityType2`: `Future`, `Option`, `Common Stock`, `Preference`, `Depositary Receipt`, `REIT`, `Mutual Fund` — all 7 present.
+  - `securityType`: `ETP`, `BDR`, `ADR`, `GDR`, `Receipt`, `Unit`, `REIT`, `Closed-End Fund` — all 8 present.
+  - `ETP`, `BDR`, `ADR`, `GDR`, `Receipt` and `Closed-End Fund` are **absent** from `securityType2`. `REIT` and `Unit` are in both lists. The old row 11 was the only mismatch.
+- **Test change.** The revalidation test is column-aware and adds the synthetic-row `ETP` tests of §4.3.2. They need no live `POST`. This amendment did not call `/v3/mapping`, so no recorded `ETP` fixture is claimed.
+- **Not verified.** Which `securityType2` an `ETP` carries in `/v3/mapping` output (probably `Mutual Fund`) was not checked, since the endpoint is a `POST`. Row 3 does not depend on it.
+
+### A1.2 GLEIF Receita Federal registration-authority code (§4.3.3)
+
+- **Why.** The frozen `RECEITA_FEDERAL_RA_CODE = "RA000024"` is the Belarus register (`countryCode` `BY`). With it, every real Brazilian CNPJ link (`entity.registeredAt.id == "RA000681"`) fails closed and no `GleifRegisteredAs` link is ever made.
+- **Change.** `RECEITA_FEDERAL_RA_CODE = "RA000681"`. The binary-verification test now reads the recorded `/registration-authorities/RA000681` fixture and asserts `code`, `countryCode` `BR` and `localName`. It also asserts the constant is not `RA000024`.
+- **Evidence.** §0.1 (both `RA000681` and `RA000024` fetched on 2026-12-09, HTTP 200).
+
+### A1.3 OpenData notice file is `notice.toml` (§2, §4.3.4, §7)
+
+- **Why.** `tests/policy_support/mod.rs` walks `src/**` for every file named `provider.toml` and runs `ProviderManifest::from_toml_str` on it, panicking on a parse error. `opendata/provider.toml` is an `OpenDataSourceNotice` (`access`, `live_api`, `licence`, `notice`), not a manifest, so the policy gate would panic.
+- **Change.** The file is `crates/sentinel-providers/src/rosetta/opendata/notice.toml`, embedded with `include_str!("notice.toml")` from `opendata/mod.rs`. Its content is unchanged. No `provider.toml` exists under `src/rosetta/opendata/`.
+- **Boundary.** Unchanged. `crates/sentinel-providers/src/rosetta/opendata/**` already covers the new name. The `ROSETTA_BUNDLED` and `register_rosetta_providers` rules are unchanged: three manifests (`openfigi`, `gleif`, `opensanctions`), none for OpenData. The `[providers.opendata]` row in `src/policy/providers.toml` is untouched.
+
+### A1.4 OpenFIGI `commercial_redistribution_allowed = false` (§4.3.2)
+
+- **Why.** `src/policy/providers.toml` on `main` classifies `openfigi` as `export_class = "personal_use"` with `unverified = ["tos_class", "export_class", "licence", "ai_exposure"]`. Policy gate Rule 3 fails a manifest that sets `commercial_redistribution_allowed = true` against a `personal_use` or `forbidden` row. (The opposite pairing, `false` with `allowed`, also fails, so `gleif` stays `true` against its `allowed` row, and `opensanctions` stays `false` against `personal_use`.)
+- **Change.** The `openfigi/provider.toml` manifest sets `commercial_redistribution_allowed = false`. This is the conservative value and matches the policy file, which this Spec does not own and does not edit.
+- **Terms evidence (fetched 2026-12-09).** `https://www.openfigi.com/docs/terms-of-service`, last updated 27 Nov 2018, Section 1: Bloomberg "dedicates FIGI Identifiers to the public domain", and the identifiers may be freely reproduced and distributed "for any purpose, commercial or non-commercial", including "redistribution of the FIGI Identifiers to your customers". The page says nothing about redistributing API output or the security descriptions around the identifiers, and notes the API may have separate terms. The **FIGI identifiers** are therefore open, but the policy row for the **API output** stays unverified, so `false` is the safe value for now.
+- **Follow-up (not in this Spec).** If the owner or SPEC-0028 verifies the API terms and moves the `openfigi` row to `export_class = "allowed"`, the manifest flips to `true` in the same change. That is a SPEC-0028 policy edit plus a one-line SPEC-0025 follow-up, never a unilateral edit here.
+
+### A1.5 Desktop tests: `commands.rs` hunk and the `entity_resolver` seam (§2, §4.5)
+
+- **Why.** CS-4 (a) adds `lei`/`openDataId` (explicit `null`) to `ResolvedIdentityDto`, and §4.5.2 step 2 returns `assetClass: null` for an unknown canonical FIGI. Both change the exact JSON that `resolve_identity_never_invents_a_figi_and_mutates_nothing` asserts (`apps/desktop/src-tauri/tests/commands.rs:388–391`). That file was outside §2. Separately, the Rosetta chain would ignore a replaced `AppState.entity_resolver`, which breaks `resolve_identity_accepts_only_trusted_resolver_mappings` (lines 426–447).
+- **Boundary change.** §2 gains `apps/desktop/src-tauri/tests/commands.rs` *(hunk)*: exactly the expected value at lines 388–391 (at `88dc0f3`). The query on line 385 (`"assetClass": "EQ"`) stays, because it proves the typed class is not echoed. The new expected value is:
+
+  ```rust
+  json!({ "figi": f.as_str(), "symbolDisplay": f.as_str().to_lowercase(), "exchange": "XSYN", "assetClass": null, "resolution": "canonical_input", "lei": null, "openDataId": null })
+  ```
+
+  `exchange` stays the trimmed typed qualifier (step 2 is silent on it, and changing it is not needed). The `for ticker in ["AAPL", "PETR4", "BBG000B9XRY5", "SYNTH"]` loop is unchanged: with an empty index and no port every one still returns `null` (`BBG000B9XRY5` fails the FIGI checksum, so it is not a canonical input).
+- **Seam decision (Prefer keeping it).** The identity chain keeps honouring an injected `AppState.entity_resolver`. §4.5.2 gains **step 3b** and §4.5.1 gains `is_index` and `Default`:
+  - The step runs only when the slot holds a resolver that is **not** the identity index, only for non-FIGI input, and only after the local master returns `NotFound` (never after `Ambiguous` or `Resolved`).
+  - Only a trusted mapping answers (`deterministic_verified`, `lei`/`openDataId`/`assetClass` `null`). Fuzzy or unknown falls through to the remote port.
+  - In production the slot is the index, so the step is skipped and nothing is queried twice.
+  - It writes nothing (no `insert_resolved`, no LRU, no `StateStore`).
+- **Test effect.** `resolve_identity_accepts_only_trusted_resolver_mappings` needs **no edit**. With `..Default::default()` the new field is built by `AppState::new`; the empty index misses; step 3b returns `figi(30)` for the trusted resolver and falls through to `null` for the untrusted one. The test therefore keeps proving that a fuzzy mapping never crosses IPC and that the seam works. `parse_and_resolve_command_matches_the_core_grammar` asserts only `resolution` and `figi` for a canonical input, so it is also unaffected.
+- **New acceptance tests** are in §7 (Desktop and IPC) and live in the new `identity_rosetta.rs`.
+
+### 0.2 Boundary and verification delta
+
+- **§2 adds one path:** `apps/desktop/src-tauri/tests/commands.rs` *(hunk, A1.5)*. Nothing else is added or widened. `opendata/**` already covered `notice.toml`, and no other path changed.
+- **§6 adds two commands:** `cargo test -p sentinel-providers --locked --test policy_gate` and `cargo test -p sentinel-desktop --locked --test commands`. The implementer's handoff lists the `commands.rs` hunk next to the CS-4 hunks and confirms the `git diff` of that file is exactly the one changed `json!` line of A1.5 (line 390 at `88dc0f3`).
+- **No new dependency, no `Cargo.toml` change.** `docs/ledger.json` gets one `decisions` entry for this amendment.
+
+---
+
 ## 1. Goal
 
 D1 requires every raw vendor ticker to be converted to a canonical identifier before storage or broadcast. Today nothing performs that conversion, so live panels stay FIGI-less (Risk R1).
@@ -81,7 +156,7 @@ The implementing agent may create or modify **ONLY** the paths below, inside an 
 **Providers (`sentinel-providers`)**
 - `crates/sentinel-providers/src/rosetta/**` *(new)*:
   - `mod.rs` *(module root, `ROSETTA_BUNDLED`, `register_rosetta_providers`)*, `error.rs` (`RosettaError`), `service.rs`, `vendor_rules.rs`, `single_flight.rs`, `perf.rs` (`#[cfg(test)]`);
-  - `openfigi/**`, `gleif/**`, `opendata/**`, `opensanctions/**`, each including its `provider.toml`;
+  - `openfigi/**`, `gleif/**`, `opensanctions/**`, each including its `provider.toml`; and `opendata/**`, which holds a `notice.toml` and **no `provider.toml`** *(A1.3: `tests/policy_support/mod.rs` parses every `src/**/provider.toml` as a `ProviderManifest`)*;
   - `fixtures/**` *(offline JSON loaded with `include_str!` from `#[cfg(test)]` code only: **recorded** responses for OpenFIGI and GLEIF; **synthetic** files for OpenSanctions and OpenData, §4.3.6)*.
 - `crates/sentinel-providers/build.rs` *(hunk, owned by this Spec: CS-1)*: four lines that emit `cargo::rustc-check-cfg=cfg(sentinel_has_rosetta)`, `cargo::rerun-if-changed=src/rosetta/mod.rs` and, when that file exists, `cargo::rustc-cfg=sentinel_has_rosetta`, mirroring the existing `sentinel_has_stream`/`sentinel_has_global` lines.
 - `crates/sentinel-providers/src/lib.rs` *(hunk, owned by this Spec: CS-1)*: `#[cfg(sentinel_has_rosetta)] pub mod rosetta;` plus one module-doc line naming `sentinel_has_rosetta` next to the existing cfg names.
@@ -96,8 +171,9 @@ The implementing agent may create or modify **ONLY** the paths below, inside an 
 - `apps/desktop/src-tauri/src/commands/identity.rs` *(hunk)*: `resolve_identity` delegates to `identity::chain::resolve` (§4.5). Add `mod chain; mod snapshot;` and `pub use chain::{IdentityState, attach_identity_port};`. The same file also receives the two DTO fields `lei`/`openDataId` (§4.5.3; CS-4 (a), always applied).
 - `apps/desktop/src-tauri/src/commands/mod.rs` *(CS-4 (c), hunk)*: already satisfied on `main` (`pub mod identity;` at line 10), so this path normally drops out of the diff. Only if `main` declares `mod identity;` at branch time does this Spec change that one line to `pub mod identity;`. No other line.
 - `apps/desktop/src-tauri/src/commands/identity/**` *(new)*: `chain.rs`, `snapshot.rs`.
-- `apps/desktop/src-tauri/src/state.rs` *(hunk, shared)*: one field `pub identity: crate::commands::identity::IdentityState`, initialised in the existing constructor. The SPEC-0006 `entity_resolver` slot is set to `Some(identity.index())` (§4.5.1).
+- `apps/desktop/src-tauri/src/state.rs` *(hunk, shared)*: one field `pub identity: crate::commands::identity::IdentityState`, initialised in the existing constructor `AppState::new` (so `AppState::default()` and the `..Default::default()` struct updates in existing tests keep compiling). The SPEC-0006 `entity_resolver` slot is set to `Some(identity.index())` there (§4.5.1). The field stays `pub`, and a caller may still overwrite it with its own resolver: the chain honours that (A1.5, §4.5.2 step 3b).
 - `apps/desktop/src-tauri/tests/identity_rosetta.rs` *(new)*
+- `apps/desktop/src-tauri/tests/commands.rs` *(hunk, A1.5)*: exactly one hunk, the expected value of the `assert_eq!` at lines 388–391 of `resolve_identity_never_invents_a_figi_and_mutates_nothing` (lines at `main` @ `88dc0f3`), replaced by the JSON of A1.5. Every other byte of the file stays identical, including `FixedResolver` and `resolve_identity_accepts_only_trusted_resolver_mappings` (it is **not** edited: the injection seam of A1.5 keeps it passing) and `parse_and_resolve_command_matches_the_core_grammar` (asserts only `resolution` and `figi` of a canonical input, so it is unaffected).
 - `apps/desktop/src/ipc/bindings.ts` *(shared; regenerated by `tests/bindings_sync.rs` with `SENTINEL_WRITE_BINDINGS=1`; never hand-edited)*
 - `apps/desktop/src/ipc/identity.ts`, `apps/desktop/src/ipc/identity.test.ts`
 - `apps/desktop/src/registry/contracts.ts` *(fallback for CS-3, hunk)*: two optional readonly fields on `CanonicalIdentity` (§4.5.3).
@@ -604,7 +680,7 @@ asset_classes = ["EQ", "ETF", "IDX", "CUR", "CMD", "FUT", "BND", "OPT"]
 protocols = ["rest"]
 pit_vintages = false
 byok_required = false          # key optional; raises limits
-commercial_redistribution_allowed = true
+commercial_redistribution_allowed = false   # A1.4: must agree with policy row export_class = "personal_use"
 contract_tests = ["src/rosetta/openfigi/mod.rs"]
 
 # Keyless profile (the safe default): 25 requests / 60 s, 10 jobs per request.
@@ -640,23 +716,24 @@ The job carries `micCode` when the exchange token is a MIC and `exchCode` when i
 | --- | --- | --- | --- | --- | --- |
 | 1 | any | `Future` | * | `FUT` | futures |
 | 2 | any | `Option` | * | `OPT` | options |
-| 3 | `Equity` | `Common Stock` | * | `EQ` | ordinary shares (B3 ON, e.g. `PETR3`) |
-| 4 | `Equity`, `Pfd` | `Preference` | * | `EQ` | preferred shares (B3 PN/PNA, e.g. `PETR4`) |
-| 5 | `Pfd` | * | * | `EQ` | any other preferred-sector row |
-| 6 | `Equity` | `Depositary Receipt` | * | `EQ` | ADR/GDR and Brazilian BDRs (e.g. `AAPL34`) |
-| 7 | `Equity` | * | `BDR`, `ADR`, `GDR`, `Receipt` | `EQ` | depositary receipts tagged only by `securityType` |
-| 8 | `Equity` | * | `Unit` | `EQ` | B3 Units (share bundles, e.g. `TAEE11`) |
-| 9 | `Equity` | `REIT` | * | `ETF` | exchange-listed real-estate funds and REITs |
-| 10 | `Equity` | * | `REIT`, `Closed-End Fund` | `ETF` | Brazilian FIIs (e.g. `HGLG11`), closed-end funds |
-| 11 | `Equity` | `Mutual Fund`, `ETP` | * | `ETF` | ETFs, ETPs, listed funds |
-| 12 | `Index` | * | * | `IDX` | indices |
-| 13 | `Curncy` | * | * | `CUR` | currencies |
-| 14 | `Comdty` | * | * | `CMD` | commodities |
-| 15 | `Govt`, `Corp`, `Mtge`, `Muni` | * | * | `BND` | bonds |
+| 3 | `Equity` | * | `ETP` | `ETF` | exchange-traded products (A1.1: `ETP` is a `securityType` value, never a `securityType2` value; this row sits **above** every other `Equity` row so none can shadow it) |
+| 4 | `Equity` | `Common Stock` | * | `EQ` | ordinary shares (B3 ON, e.g. `PETR3`) |
+| 5 | `Equity`, `Pfd` | `Preference` | * | `EQ` | preferred shares (B3 PN/PNA, e.g. `PETR4`) |
+| 6 | `Pfd` | * | * | `EQ` | any other preferred-sector row |
+| 7 | `Equity` | `Depositary Receipt` | * | `EQ` | ADR/GDR and Brazilian BDRs (e.g. `AAPL34`) |
+| 8 | `Equity` | * | `BDR`, `ADR`, `GDR`, `Receipt` | `EQ` | depositary receipts tagged only by `securityType` |
+| 9 | `Equity` | * | `Unit` | `EQ` | B3 Units (share bundles, e.g. `TAEE11`) |
+| 10 | `Equity` | `REIT` | * | `ETF` | exchange-listed real-estate funds and REITs |
+| 11 | `Equity` | * | `REIT`, `Closed-End Fund` | `ETF` | Brazilian FIIs (e.g. `HGLG11`), closed-end funds |
+| 12 | `Equity` | `Mutual Fund` | * | `ETF` | ETFs and listed funds that carry no `ETP` `securityType` |
+| 13 | `Index` | * | * | `IDX` | indices |
+| 14 | `Curncy` | * | * | `CUR` | currencies |
+| 15 | `Comdty` | * | * | `CMD` | commodities |
+| 16 | `Govt`, `Corp`, `Mtge`, `Muni` | * | * | `BND` | bonds |
 
 - **No silent drop.** A row matching no rule is **kept** for identity resolution with `asset_class = None`, and the counter `rosetta_unmapped_security_type_total` is incremented. It is never guessed. It is excluded only when the query carries an asset-class filter (§4.1.3).
 - **FIIs map to `ETF`** because the frozen core `AssetClass` has no fund/REIT variant and they are exchange-listed funds. The raw `securityType` keeps the distinction.
-- **Revalidation is binary.** Recorded fixtures of OpenFIGI `GET /v3/mapping/values/securityType2`, `/values/securityType` and `/values/marketSecDes` (open reference data) are committed. A test asserts that every literal in the table is in the matching list. Recorded `/v3/mapping` fixtures for `PETR4 BZ` (Preference), `TAEE11 BZ` (Unit), `HGLG11 BZ` (FII) and `AAPL34 BZ` (BDR) must each classify to the `AssetClass` shown, never `None`. On any mismatch the implementer stops and asks the Architect for an amendment, and never edits the table to fit.
+- **Revalidation is binary and column-aware (A1.1).** Recorded fixtures of OpenFIGI `GET /v3/mapping/values/securityType2`, `/values/securityType` and `/values/marketSecDes` (open reference data) are committed. A test asserts that every literal in the `marketSector` column is in `marketSecDes`, every literal in the `securityType2` column is in `securityType2`, and every literal in the `securityType` column is in `securityType`, never in the other list. A synthetic-row test (no live `POST` needed) classifies `{Equity, securityType: "ETP", securityType2: "Mutual Fund"}` and `{Equity, securityType: "ETP", securityType2: "Common Stock"}` to `ETF`, and `{Equity, securityType: "Common Stock", securityType2: "Common Stock"}` to `EQ`. Recorded `/v3/mapping` fixtures for `PETR4 BZ` (Preference), `TAEE11 BZ` (Unit), `HGLG11 BZ` (FII) and `AAPL34 BZ` (BDR) must each classify to the `AssetClass` shown, never `None`. On any mismatch the implementer stops and asks the Architect for an amendment, and never edits the table to fit.
 
 #### 4.3.3 GLEIF LEI API (`gleif/`)
 
@@ -672,7 +749,7 @@ The job carries `micCode` when the exchange token is a MIC and `exchCode` when i
   - its `entity.registeredAt.id` equals `RECEITA_FEDERAL_RA_CODE`.
 
   Any other outcome gives no link. A CNPJ stored with punctuation that the filter misses also gives no link: fail closed, never fuzzy.
-  - **`RECEITA_FEDERAL_RA_CODE`** is a frozen constant, `"RA000024"`, **subject to binary verification**. A recorded GLEIF `GET /registration-authorities` fixture (CC0) is committed. A test asserts that the constant names the Receita Federal / CNPJ registry entry in it. If it does not, the implementer stops and asks the Architect for an amendment, and never substitutes a guessed code.
+  - **`RECEITA_FEDERAL_RA_CODE`** is a frozen constant, `"RA000681"` *(A1.2: the earlier value `RA000024` is the Belarus register)*, **subject to binary verification**. A recorded GLEIF `GET /registration-authorities/RA000681` fixture (CC0) is committed. A test asserts that the fixture's `data.attributes` has `code == RECEITA_FEDERAL_RA_CODE`, `jurisdictions[].countryCode` containing `"BR"` and `localName == "Cadastro Nacional da Pessoa Jurídica"`, and that the constant is not `RA000024`. If it does not, the implementer stops and asks the Architect for an amendment, and never substitutes a guessed code.
   - **SEC CIK does not use this route.** A CIK is not a GLEIF `entity.registeredAs` value: US entities carry a state registry number under a subdivision jurisdiction such as `US-DE`. A CIK is attached to an `EntityProfile` only through `link_entity_identifiers` when the caller (SEC EDGAR, SPEC-0010) supplies it together with an already-verified LEI or OpenDataId. A future OpenData bulk import or SEC cross-reference Spec (CS-10) may add a deterministic CIK route.
 - **Level 2.** `GET /lei-records/{lei}/direct-parent` and `/ultimate-parent`. A 200 gives `KnownParent { parent_lei, DirectConsolidation | UltimateConsolidation }`. A 404 gives `NoReportedParent`, followed by `GET …/direct-parent-reporting-exception` / `…/ultimate-parent-reporting-exception` to fill `reporting_exception`; a 404 there leaves `None`.
 - **Status fields.** `registration.status` (`ISSUED`, `LAPSED`, `RETIRED`, `PENDING_TRANSFER`, …) is stored as `GleifRegistrationStatus`. A `LAPSED` LEI stays a valid identifier and is never deleted. A status change is a new `EntityProfile` version (`PutEntityVersion`), never an overwrite. A query at `as_of` before the change sees the old status.
@@ -683,7 +760,7 @@ The job carries `micCode` when the exchange token is a MIC and `exchCode` when i
 
 **OpenData.org: bulk-only, fixture-only adapter (Tech Lead decision).** OpenData.org publishes its entity graph **only as a bulk download**, licensed under **CDLA-Permissive-2.0** (opendata.org/terms §8). It has no public REST API, endpoints, authentication or rate limits. This Spec therefore:
 - **Ships no network adapter, no gateway and no `ProviderManifest` for OpenData.** `RosettaGateways` has no `opendata` field, and `ROSETTA_BUNDLED` has no `opendata` entry. No `protocols = ["rest"]` and no rate limit is invented.
-- **Ships `opendata/provider.toml` as a licence and notice file**, not a `ProviderManifest`. It is parsed (`toml`, `deny_unknown_fields`) into `OpenDataSourceNotice` and never registered:
+- **Ships `opendata/notice.toml` as a licence and notice file** *(A1.3: renamed from `provider.toml`; the policy test walker `tests/policy_support/mod.rs` parses every `src/**/provider.toml` as a `ProviderManifest` and would panic on this file)*, not a `ProviderManifest`. It is embedded with `include_str!("notice.toml")` from `opendata/mod.rs`, parsed (`toml`, `deny_unknown_fields`) into `OpenDataSourceNotice` and never registered. No file named `provider.toml` exists anywhere under `src/rosetta/opendata/`:
 
   ```toml
   # OpenData.org — NOT a ProviderManifest. Never registered, never used to build a gateway.
@@ -959,11 +1036,17 @@ pub struct IdentityState {
     remote: std::sync::OnceLock<Arc<dyn IdentityResolutionPort>>, // set once by SPEC-0006 A4 (desktop host bridge)
     negative: std::sync::Mutex<NegativeLru>,                      // 256 entries, TTL 60 s, in-memory only
 }
-impl IdentityState { pub fn index(&self) -> Arc<dyn EntityResolver + Send + Sync>; }
+impl Default for IdentityState { /* empty index, `loaded` unset, no port, empty LRU */ }
+impl IdentityState {
+    pub fn index(&self) -> Arc<dyn EntityResolver + Send + Sync>;
+    /// A1.5: true when `resolver` is this state's own index. Compares the **data addresses** only
+    /// (`std::ptr::addr_eq` on `Arc::as_ptr`), never the vtable pointers.
+    pub fn is_index(&self, resolver: &Arc<dyn EntityResolver + Send + Sync>) -> bool;
+}
 pub fn attach_identity_port(state: &AppState, port: Arc<dyn IdentityResolutionPort>) -> Result<(), IpcError>; // second call → IpcError::InvalidArgument
 ```
 
-`AppState`'s SPEC-0006 `entity_resolver` slot is set to `Some(identity.index())` at construction. Every other desktop consumer of `EntityResolver` therefore sees the same index.
+`AppState`'s SPEC-0006 `entity_resolver` slot is set to `Some(identity.index())` at construction. Every other desktop consumer of `EntityResolver` therefore sees the same index. **The slot is an injection seam and stays one (A1.5):** a caller that replaces it with a different resolver (the existing `resolve_identity_accepts_only_trusted_resolver_mappings` test does) is still honoured by `resolve_identity` (§4.5.2 step 3b).
 
 #### 4.5.2 `resolve_identity` order (supersedes SPEC-0006 §4.5 steps 1–3)
 
@@ -975,10 +1058,12 @@ The local snapshot is loaded **before** anything consults the index, so a known 
    In both cases the failure is not returned to the caller. The call continues to step 2 against the in-memory index, which then holds only earlier remote insertions. Every local miss falls through to step 4. Once `loaded` is set, a `last_refresh` older than 30 s spawns a **background** `delta_since` refresh that is never awaited.
 2. **Canonical FIGI input.** `query.symbol` parses as a `Figi`:
    - the index knows it as a `FigiAlias` or as a canonical FIGI → return the canonical FIGI with `resolution: "deterministic_verified"`;
-   - otherwise → step 4 with the FIGI lookup (an `ID_BB_GLOBAL` job host-side). If step 4 does not yield `Resolved`, return the FIGI unchanged with `"canonical_input"` and `assetClass: null`.
+   - otherwise → step 4 with the FIGI lookup (an `ID_BB_GLOBAL` job host-side). If step 4 does not yield `Resolved`, return the FIGI unchanged with `"canonical_input"` and `assetClass: null` *(A1.5: the typed `assetClass` qualifier is **not** echoed, since it would be an unverified claim about the instrument; `exchange` stays the trimmed typed qualifier as in SPEC-0006 §4.5, and `lei`/`openDataId` are `null`)*.
 3. **Local Entity Master** (non-FIGI input). `index.resolve(&lookup)` with `as_of = now`:
    - `Resolved` → return `"deterministic_verified"`;
-   - `Ambiguous` / `NotFound` → step 4.
+   - `Ambiguous` / `NotFound` → step 3b (on `NotFound` only) or step 4.
+
+   **3b. Injected resolver (A1.5; the SPEC-0006 §4.5 seam, kept).** Runs only when **all** hold: the lookup is non-FIGI input, step 3 returned `NotFound` (never `Ambiguous`: an injected resolver must not pick a listing the master refused to guess), and `state.entity_resolver` is `Some(r)` with `!identity.is_index(&r)` (so in production, where the slot is the index itself, the step is skipped and nothing is queried twice). It calls `r.resolve_vendor_ticker(&ProviderId::new(IDENTITY_NAMESPACE), &upper)` inside `tokio::task::spawn_blocking`, exactly as `resolve` does on `main` @ `88dc0f3`, and keeps only a mapping with `is_trusted() == true`. A trusted mapping returns a DTO with `resolution: "deterministic_verified"`, the mapping's FIGI, `symbolDisplay` = the trimmed typed symbol, `exchange` = the trimmed typed qualifier, `assetClass: null`, `lei: null`, `openDataId: null`. A fuzzy or untrusted mapping, `Ok(None)`, or a lookup the resolver does not know falls through to step 4 (it is **not** an answer). A resolver error or task failure returns `IpcError::internal("identity_resolver")` / `("identity_resolver_task")`, unchanged. Step 3b writes nothing: it never calls `insert_resolved`, never touches the negative LRU, and never reaches the `StateStore`.
 4. **Remote port** (only when the host bridge has attached one, and the lookup is not in the negative LRU). Await `tokio::time::timeout(IDENTITY_REMOTE_TIMEOUT = 2_500 ms, port.resolve(&lookup))`:
    - `Resolved` → `index.insert_resolved(…)`, then return `"deterministic_verified"`;
    - `NotFound` → add to the negative LRU, return `Ok(None)` (or `canonical_input` for FIGI input);
@@ -994,7 +1079,7 @@ The local snapshot is loaded **before** anything consults the index, so a known 
 - The TS side (SPEC-0011) applies the result through the `LayoutManager` method that never calls `pushUndo()`. That apply is a no-op if the panel was closed or retargeted during the ≤ 2.5 s await.
 
 #### 4.5.3 DTO and TS additions (all additive)
-- **`ResolvedIdentityDto`** gains `lei: Option<String>` and `openDataId: Option<String>` (added by this Spec under CS-4 (a), §2; R9: the former "pre-declared by SPEC-0006 A3" route does not exist). Both are `null` when unknown and never placeholders. `openDataId` stays `null` live until the OpenData bulk import lands (CS-10). `assetClass` stays SPEC-0006's `Option<String>` and is `null` whenever `ResolvedIdentity.asset_class` is `None`. `resolution` stays exactly `"canonical_input" | "deterministic_verified"`; the bindings are regenerated.
+- **`ResolvedIdentityDto`** gains `lei: Option<String>` and `openDataId: Option<String>` (added by this Spec under CS-4 (a), §2; R9: the former "pre-declared by SPEC-0006 A3" route does not exist). Both are `null` when unknown and never placeholders. **Both serialize as explicit `null`** (no `skip_serializing_if`), like the existing `exchange`/`assetClass` options, so the wire JSON of every `ResolvedIdentityDto` always has seven keys (A1.5). `openDataId` stays `null` live until the OpenData bulk import lands (CS-10). `assetClass` stays SPEC-0006's `Option<String>` and is `null` whenever `ResolvedIdentity.asset_class` is `None`. `resolution` stays exactly `"canonical_input" | "deterministic_verified"`; the bindings are regenerated.
 - **`CanonicalIdentity`** (`registry/contracts.ts`, CS-3) gains `readonly lei?: string; readonly openDataId?: string`.
 - **`src/ipc/identity.ts`** maps the DTO to `CanonicalIdentity`. It omits null fields to satisfy `exactOptionalPropertyTypes`, and imports nothing from `shell/**` or `registry/bootstrap.ts`.
 - **No new IPC command, no new `IpcError` variant, no new handler registration.** `src-tauri/src/lib.rs` is untouched.
@@ -1077,7 +1162,9 @@ cargo test --workspace --locked
 cargo test -p sentinel-core --locked rosetta::
 cargo test -p sentinel-storage --locked --test rosetta_store
 cargo test -p sentinel-providers --locked rosetta::
+cargo test -p sentinel-providers --locked --test policy_gate
 cargo test -p sentinel-desktop --locked --test identity_rosetta
+cargo test -p sentinel-desktop --locked --test commands
 cargo test -p sentinel-desktop --locked --test bindings_sync
 cargo test -p sentinel-core --release --locked rosetta::perf -- --ignored --nocapture
 cargo test -p sentinel-providers --release --locked rosetta::perf -- --ignored --nocapture
@@ -1154,11 +1241,11 @@ git diff --name-only origin/main...HEAD
 - [ ] `D3_CLOSE_AND_OPEN_OK` passes: no `DELETE` targets a Rosetta domain table, and the only `UPDATE` on a version table sets `superseded_known_at`.
 
 **Providers**
-- [ ] The three manifests (`openfigi`, `gleif`, `opensanctions`) parse through `ProviderManifest::from_toml_str` and register through `register_rosetta_providers`. `opensanctions` declares `byok_required = true` and `commercial_redistribution_allowed = false`. `opendata/provider.toml` parses as `OpenDataSourceNotice` (`live_api = false`, `licence = "CDLA-Permissive-2.0"`), is **not** a `ProviderManifest`, and is not registered.
+- [ ] The three manifests (`openfigi`, `gleif`, `opensanctions`) parse through `ProviderManifest::from_toml_str` and register through `register_rosetta_providers`. `opensanctions` declares `byok_required = true` and `commercial_redistribution_allowed = false`. `openfigi` declares `commercial_redistribution_allowed = false` (A1.4). `opendata/notice.toml` parses as `OpenDataSourceNotice` (`live_api = false`, `licence = "CDLA-Permissive-2.0"`), is **not** a `ProviderManifest`, and is not registered. No `provider.toml` exists under `src/rosetta/opendata/`, and `cargo test -p sentinel-providers --locked --test policy_gate policy_gate` (the real policy gate over every `src/**/provider.toml`) passes (A1.3, A1.4).
 - [ ] POST surface (CS-2): `RecordedRequest.method` is `"GET"` for every pre-existing test and `"POST"` for Rosetta calls, and `RecordedRequest.body` carries the exact bytes. `Debug` prints only the body length. Every pre-existing `http` test passes unchanged.
 - [ ] OpenFIGI:
   - request bodies (captured via `RecordedRequest.body`) match golden JSON;
-  - asset-class table: every literal exists in the recorded `/v3/mapping/values/*` fixtures, and `PETR4` → `EQ`, `TAEE11` → `EQ`, `HGLG11` → `ETF`, `AAPL34` → `EQ`;
+  - asset-class table (16 rows, A1.1): every literal exists in the recorded `/v3/mapping/values/*` fixture **of its own column**, `ETP` is asserted to be in `securityType` and absent from `securityType2`, the synthetic `ETP` rows of §4.3.2 classify to `ETF`, and `PETR4` → `EQ`, `TAEE11` → `EQ`, `HGLG11` → `ETF`, `AAPL34` → `EQ`;
   - 1,000 lookups → 10 POSTs keyed / 100 POSTs keyless (P10);
   - a length mismatch persists nothing;
   - `No identifier found.` → `NotFound` + negative cache;
@@ -1169,7 +1256,7 @@ git diff --name-only origin/main...HEAD
   - L1 batch parses, with at most 200 LEIs per call;
   - `filter[isin]` produces a link only on exactly one record;
   - `registeredAs` is called only for a CNPJ with `filter[entity.jurisdiction]=BR`, and links only when exactly one record has `registeredAt.id == RECEITA_FEDERAL_RA_CODE`. A synthetic variant of the same fixture with a different `registeredAt.id` gives no link. No `registeredAs` request is ever built for a CIK (asserted on `RecordedRequest`);
-  - `RECEITA_FEDERAL_RA_CODE` matches the recorded `/registration-authorities` fixture;
+  - `RECEITA_FEDERAL_RA_CODE == "RA000681"` and matches the recorded `/registration-authorities/RA000681` fixture (`countryCode` `BR`, `localName` "Cadastro Nacional da Pessoa Jurídica"); it is not `RA000024` (A1.2);
   - L2 known parent / 404 + `NATURAL_PERSONS` / 404 with no exception map as in §4.1.7;
   - the 60/min limiter holds (P11).
 - [ ] OpenData (fixture-only): through `FixtureOpenDataSource`, an identifier cross-reference → verified link, and a name match → `Pending`. With `opendata: None`, `RosettaService` makes zero OpenData calls and every `open_data_id` stays `None`. The handoff records the CS-10 `open_risks` entry.
@@ -1191,7 +1278,8 @@ git diff --name-only origin/main...HEAD
 - [ ] `DESKTOP_NO_PROVIDERS_OK` and `python3 tools/check_deps.py` (with `--self-test`) pass. `src-tauri/Cargo.toml` is unchanged.
 - [ ] `resolve_identity` (tauri::test):
   - against a seeded `state.sqlite3`, `PETR4 B3` → `deterministic_verified` with the canonical FIGI, LEI and (synthetic, seeded) OpenDataId;
-  - a valid unknown FIGI with no port → `canonical_input` with `assetClass: null`;
+  - a valid unknown FIGI with no port → `canonical_input` with `assetClass: null`, even when the query carries `assetClass: "EQ"` (A1.5; the `commands.rs` hunk asserts the full seven-key JSON);
+  - an injected `entity_resolver` that is not the identity index (A1.5, step 3b): a trusted mapping on a local `NotFound` → `deterministic_verified` with `lei`/`openDataId`/`assetClass` `null`; a fuzzy mapping → `null`; a counting resolver is **not** called when step 3 returns `Resolved` or `Ambiguous`, nor when `AppState::default()`'s own index is the slot (`is_index`); step 3b writes nothing;
   - a known exchange-level FIGI on the **very first call** of a fresh `IdentityState` → canonical FIGI (proves the snapshot is awaited before canonicalization);
   - storage not yet initialised (`AppState` `OnceCell<StorageHandles>` empty) on call 1 → no error surfaced, `loaded` stays unset; after storage initialises, call 2 loads the snapshot and resolves locally;
   - a snapshot that returns `StorageError` on call 1 → same retry behaviour on call 2;
