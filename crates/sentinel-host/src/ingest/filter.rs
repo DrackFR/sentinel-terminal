@@ -5,8 +5,9 @@
 //!    is `00:00:00Z`, a weekday on every route at every date, and not a modelled holiday
 //!    (the holiday lookup alone is skipped below the floor and counted). A failure is
 //!    `PRODUCER_STAMP`. The host never re-stamps a vendor bar.
-//! 2. Forming-bar filter (D3): `bar_known_at_ns(bar, route_clock) > min(requested_at,
-//!    captured_at)` drops the bar.
+//! 2. Forming-bar filter (D3), on every bar of the output:
+//!    `bar_known_at_ns(bar, route_clock) > min(requested_at, captured_at)` drops the bar
+//!    and counts it as forming (SPEC-0026 §0.9.1).
 //! 3. Window and no overlap: bars outside the labels to add, or inside the stored
 //!    coverage, are dropped; a label repeated in one output is `PRODUCER_DUPLICATE`.
 
