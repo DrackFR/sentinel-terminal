@@ -12,6 +12,7 @@ use std::fmt;
 use arrow_schema::{DataType, Field, Schema, TimeUnit};
 
 use crate::bitemporal::SeriesId;
+use crate::econ_calendar::ReleaseKind;
 use crate::error::CoreError;
 
 /// A macro region (`MECO` modifier, `ECAL` filter, `provider.trigger_macro_sync` region).
@@ -138,6 +139,75 @@ impl MacroSeriesSpec {
         SeriesId::new(self.series_id)
     }
 }
+
+/// One closed-catalog FRED economic release for `ECAL` (brief §7.6; verified against
+/// `api.stlouisfed.org/fred/release` and `/fred/series/release` on 2026-12-09 per
+/// SPEC-0031 PF-5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FredReleaseSpec {
+    /// FRED numeric `release_id`.
+    pub release_id: u32,
+    /// Issuing US agency (`BLS`, `BEA`, `FRB`, `Census`).
+    pub authority: &'static str,
+    /// Official release title.
+    pub title: &'static str,
+    /// Release kind (`PolicyDecision` for FOMC; `IndicatorRelease` for data releases).
+    pub kind: ReleaseKind,
+}
+
+/// Closed list of FRED releases synced into `ECAL` for US (`release/dates`).
+/// Verified on 2026-12-09:
+/// - 10: Consumer Price Index (`CPIAUCSL`, `CPILFESL`)
+/// - 50: Employment Situation (`UNRATE`, `PAYEMS`)
+/// - 53: Gross Domestic Product (`GDPC1`)
+/// - 54: Personal Income and Outlays (`PCEPILFE`)
+/// - 18: H.15 Selected Interest Rates (`FEDFUNDS`, `DGS10`)
+/// - 9: Advance Monthly Sales for Retail and Food Services
+/// - 101: FOMC Press Release
+pub static FRED_CALENDAR_RELEASES: &[FredReleaseSpec] = &[
+    FredReleaseSpec {
+        release_id: 10,
+        authority: "BLS",
+        title: "Consumer Price Index",
+        kind: ReleaseKind::IndicatorRelease,
+    },
+    FredReleaseSpec {
+        release_id: 50,
+        authority: "BLS",
+        title: "Employment Situation",
+        kind: ReleaseKind::IndicatorRelease,
+    },
+    FredReleaseSpec {
+        release_id: 53,
+        authority: "BEA",
+        title: "Gross Domestic Product",
+        kind: ReleaseKind::IndicatorRelease,
+    },
+    FredReleaseSpec {
+        release_id: 54,
+        authority: "BEA",
+        title: "Personal Income and Outlays",
+        kind: ReleaseKind::IndicatorRelease,
+    },
+    FredReleaseSpec {
+        release_id: 18,
+        authority: "FRB",
+        title: "H.15 Selected Interest Rates",
+        kind: ReleaseKind::IndicatorRelease,
+    },
+    FredReleaseSpec {
+        release_id: 9,
+        authority: "Census",
+        title: "Advance Monthly Sales for Retail and Food Services",
+        kind: ReleaseKind::IndicatorRelease,
+    },
+    FredReleaseSpec {
+        release_id: 101,
+        authority: "FRB",
+        title: "FOMC Press Release",
+        kind: ReleaseKind::PolicyDecision,
+    },
+];
 
 /// IBGE calendar product of IPCA (SIDRA 1737/7060).
 pub const IBGE_PRODUCT_IPCA: &str = "Índice Nacional de Preços ao Consumidor Amplo";
@@ -284,7 +354,7 @@ pub static MACRO_CATALOG: &[MacroSeriesSpec] = &[
         Monthly,
         FredAlfred,
         YoyPercent,
-        None,
+        Some(CalendarLink::FredRelease(10)),
     ),
     spec(
         "fred.CPILFESL",
@@ -294,7 +364,7 @@ pub static MACRO_CATALOG: &[MacroSeriesSpec] = &[
         Monthly,
         FredAlfred,
         YoyPercent,
-        None,
+        Some(CalendarLink::FredRelease(10)),
     ),
     spec(
         "fred.PCEPILFE",
@@ -304,7 +374,7 @@ pub static MACRO_CATALOG: &[MacroSeriesSpec] = &[
         Monthly,
         FredAlfred,
         YoyPercent,
-        None,
+        Some(CalendarLink::FredRelease(54)),
     ),
     spec(
         "fred.UNRATE",
@@ -314,7 +384,7 @@ pub static MACRO_CATALOG: &[MacroSeriesSpec] = &[
         Monthly,
         FredAlfred,
         Level,
-        None,
+        Some(CalendarLink::FredRelease(50)),
     ),
     spec(
         "fred.PAYEMS",
@@ -324,7 +394,7 @@ pub static MACRO_CATALOG: &[MacroSeriesSpec] = &[
         Monthly,
         FredAlfred,
         PeriodChange,
-        None,
+        Some(CalendarLink::FredRelease(50)),
     ),
     spec(
         "fred.GDPC1",
@@ -334,7 +404,7 @@ pub static MACRO_CATALOG: &[MacroSeriesSpec] = &[
         Quarterly,
         FredAlfred,
         QoqAnnualizedPercent,
-        None,
+        Some(CalendarLink::FredRelease(53)),
     ),
     spec(
         "fred.FEDFUNDS",
@@ -344,7 +414,7 @@ pub static MACRO_CATALOG: &[MacroSeriesSpec] = &[
         Monthly,
         FredAlfred,
         Level,
-        None,
+        Some(CalendarLink::FredRelease(18)),
     ),
     spec(
         "fred.DGS10",
@@ -354,7 +424,7 @@ pub static MACRO_CATALOG: &[MacroSeriesSpec] = &[
         Daily,
         FredAlfred,
         Level,
-        None,
+        Some(CalendarLink::FredRelease(18)),
     ),
 ];
 
@@ -512,6 +582,24 @@ mod tests {
         }
         assert_eq!(catalog_for(MacroRegion::Br).count(), 10);
         assert_eq!(catalog_for(MacroRegion::Us).count(), 8);
+        assert_eq!(FRED_CALENDAR_RELEASES.len(), 7);
+        let mut release_ids = HashSet::new();
+        for rel in FRED_CALENDAR_RELEASES {
+            assert!(release_ids.insert(rel.release_id), "{}", rel.release_id);
+            assert!(!rel.authority.is_empty() && rel.authority.len() <= 32);
+            assert!(!rel.title.is_empty() && rel.title.len() <= 256);
+            assert_eq!(rel.title.trim(), rel.title);
+        }
+        for row in catalog_for(MacroRegion::Us) {
+            let Some(CalendarLink::FredRelease(id)) = row.calendar_link else {
+                panic!("US row {} must carry a verified FRED release link", row.series_id);
+            };
+            assert!(
+                release_ids.contains(&id),
+                "US row {} links unknown release {id}",
+                row.series_id
+            );
+        }
         assert_eq!(
             catalog_entry("bcb.sgs.432").map(|r| r.label),
             Some("Selic target")
