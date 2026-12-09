@@ -1,0 +1,18 @@
+# License/ToS: Unofficial Yahoo Finance endpoints — personal use only (owner decision 2026-12-09).
+# Off by default behind a single setting; clearly labelled in UI; never in distributed builds.
+id = "yahoo"
+region = "GLOBAL"
+asset_classes = ["EQ", "ETF", "IDX", "CUR", "FUT", "CC"]
+protocols = ["rest"]
+pit_vintages = false
+byok_required = false
+commercial_redistribution_allowed = false
+use_class = "personal_use"
+contract_tests = ["tests/yahoo_contract.rs"]
+
+# Conservative personal-use pacing (~333 ms spacing, matching PersonalBB's 0.3 s min interval).
+[rate_limit]
+kind = "token_bucket"
+requests = 3
+per_seconds = 1
+burst = 1

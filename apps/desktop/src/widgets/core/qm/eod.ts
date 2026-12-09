@@ -3,10 +3,10 @@
 // helpers plus a bounded host-sync pool; QM owns no cache (S4): every value is re-read from storage
 // through `fetch_ohlcv_arrow` with `as_of = now` (D3).
 import type { DataHubClient, OhlcvArrowQuery, PriceAdjustmentMode } from "../../../registry/contracts";
-import { decodeOhlcvArrow } from "../chart/arrow_ohlcv_adapter";
+import { decodeOhlcvArrow, isPersonalUseArrow } from "../chart/arrow_ohlcv_adapter";
 import type { Bars } from "../chart/core/types";
 import { encodeQuotes } from "../data/arrow";
-import type { FreshnessMeta } from "../data/types";
+import { PERSONAL_USE_NOTE, PERSONAL_USE_SOURCE, type FreshnessMeta } from "../data/types";
 
 const DAY_MS = 86_400_000;
 /** History window read per row: enough sessions to find the one before the last across holidays. */
@@ -23,6 +23,8 @@ export interface EodRow {
   readonly volume: number | null;
   /** The last session's bar time, UTC nanoseconds. */
   readonly tsNs: number;
+  /** Served (in part) by a personal-use source: labelled in the panel (D5). */
+  readonly personalUse?: boolean;
 }
 
 const finite = (v: number | undefined): v is number => v !== undefined && Number.isFinite(v);
@@ -51,7 +53,9 @@ export function eodFromBars(figi: string, bars: Bars, nowMs: number): EodRow | n
 
 /** The `*` (end-of-day) freshness of a row drawn from stored daily bars. */
 export function eodMeta(row: EodRow): FreshnessMeta {
-  return { code: "*", sourceProvider: "datahub", updatedAtUtc: new Date(row.tsNs / 1e6).toISOString() };
+  const updatedAtUtc = new Date(row.tsNs / 1e6).toISOString();
+  if (row.personalUse === true) return { code: "*", sourceProvider: PERSONAL_USE_SOURCE, updatedAtUtc, entitlementNote: PERSONAL_USE_NOTE };
+  return { code: "*", sourceProvider: "datahub", updatedAtUtc };
 }
 
 /** A daily bar is labelled by its session date at 00:00 UTC; QM's `Time` column shows that instant in
@@ -107,7 +111,8 @@ export async function readEod(hub: DataHubClient, figi: string, nowMs: number): 
     buf = await hub.queryArrowBatch(query("Raw"));
   }
   if (buf.byteLength === 0) return null;
-  return eodFromBars(figi, decodeOhlcvArrow(buf), nowMs);
+  const row = eodFromBars(figi, decodeOhlcvArrow(buf), nowMs);
+  return row !== null && isPersonalUseArrow(buf) ? { ...row, personalUse: true } : row;
 }
 
 /** A FIFO of async jobs with at most `limit` running at once. */

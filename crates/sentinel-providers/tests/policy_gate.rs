@@ -4,6 +4,7 @@
 
 mod policy_support;
 
+use sentinel_core::{UseClass, PERSONAL_USE_PROVIDERS};
 use sentinel_providers::policy::gate::{
     classify_rule9, run_gate, GateReport, ManifestFacts, Rule9, PENDING_TREES,
 };
@@ -49,6 +50,21 @@ fn policy_gate() {
             "stale ARCHITECT_PENDING entry ({id}, rule {rule}): it no longer fails"
         );
     }
+    let mut personal_ids: Vec<String> = policy_support::manifest_facts()
+        .into_iter()
+        .filter(|m| m.use_class == UseClass::PersonalUse)
+        .map(|m| m.id)
+        .collect();
+    personal_ids.sort();
+    let mut core_ids: Vec<String> = PERSONAL_USE_PROVIDERS
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+    core_ids.sort();
+    assert_eq!(
+        personal_ids, core_ids,
+        "sentinel_core::PERSONAL_USE_PROVIDERS must match all personal_use manifests"
+    );
 }
 
 // ------------------------------------------------------------------ negative fixtures
@@ -71,6 +87,7 @@ fn facts(id: &str, rel_path: &str) -> ManifestFacts {
         id: id.to_owned(),
         rel_path: rel_path.to_owned(),
         commercial_redistribution_allowed: false,
+        use_class: UseClass::Standard,
         has_rate_limit: true,
     }
 }
@@ -279,4 +296,27 @@ fn policy_gate_rule9_pending_trees() {
         classify_rule9("src/streamer/x/provider.toml", false),
         Rule9::Failure
     );
+}
+
+#[test]
+fn policy_gate_personal_use_invariants() {
+    let mut m = demo();
+    m.use_class = UseClass::PersonalUse;
+    // Mismatch between manifest use_class and providers.toml tos_class fails rule 3,
+    // and automatic fetch_mode fails rule 4.
+    let bad = gate(BASE, &[m.clone()]);
+    assert_fails(&bad, "demo", 3);
+    assert_fails(&bad, "demo", 4);
+
+    let ok_policy = BASE
+        .replace("tos_class = \"open_data\"", "tos_class = \"personal_use\"")
+        .replace(
+            "fetch_mode = \"automatic\"",
+            "fetch_mode = \"opt_in_download\"\ndefault_enabled = false",
+        );
+    let good = gate(&ok_policy, &[m.clone()]);
+    assert!(good.violations.is_empty(), "{:?}", good.violations);
+
+    let enabled_by_default = ok_policy.replace("default_enabled = false", "default_enabled = true");
+    assert_fails(&gate(&enabled_by_default, &[m]), "demo", 4);
 }

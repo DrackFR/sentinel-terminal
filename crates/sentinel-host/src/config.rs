@@ -59,6 +59,10 @@ pub struct HostConfig {
     /// Freshness cooldown of `provider.trigger_macro_sync` `econ_calendar` per region
     /// after a completed job (`force` bypasses it); range `0..=604_800_000`.
     pub macro_calendar_cooldown_ms: u32,
+    /// The single personal-use switch (owner decision 2026-12-09): routes unofficial
+    /// personal-use sources (Yahoo) after the BYOK providers. Off by default; while off,
+    /// no personal-use source is built, routed or granted network access.
+    pub personal_use_sources_enabled: bool,
 }
 
 impl Default for HostConfig {
@@ -84,6 +88,7 @@ impl Default for HostConfig {
             fundamentals_br_itr_years: 2,
             macro_series_cooldown_ms: 21_600_000,
             macro_calendar_cooldown_ms: 86_400_000,
+            personal_use_sources_enabled: false,
         }
     }
 }
@@ -256,6 +261,15 @@ mod tests {
         let defaults = HostConfig::default();
         assert_eq!(defaults.macro_series_cooldown_ms, 6 * 3_600_000);
         assert_eq!(defaults.macro_calendar_cooldown_ms, 24 * 3_600_000);
+        assert!(
+            !defaults.personal_use_sources_enabled,
+            "personal use is off by default"
+        );
+        assert!(
+            HostConfig::from_toml("personal_use_sources_enabled = true\n")
+                .unwrap()
+                .personal_use_sources_enabled
+        );
         assert_eq!(
             HostConfig::from_toml("fundamentals_sync_cooldown_ms = 0\n")
                 .unwrap()

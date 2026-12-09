@@ -32,8 +32,9 @@ use sentinel_core::macro_catalog::{
     MacroSource, FOCUS_ANNUAL_INDICATORS, FOCUS_REFERENCE_YEARS, MACRO_CATALOG,
 };
 use sentinel_core::{
-    ohlcv_arrow_schema, Figi, MacroObservation, PointInTimeQuery, PriceAdjustmentMode, ProviderId,
-    SeriesId, VintageId,
+    is_personal_use_provider_id, ohlcv_arrow_schema, AnalyticalBatch, Figi, MacroObservation,
+    PointInTimeQuery, PriceAdjustmentMode, ProviderId, SeriesId, VintageId,
+    PERSONAL_USE_METADATA_VALUE, USE_CLASS_METADATA_KEY,
 };
 use sentinel_storage::export_batch_to_arrow_ipc;
 
@@ -168,7 +169,37 @@ pub async fn ohlcv_arrow_bytes(
         .analytical
         .query_raw_ohlcv_arrow(&figi, start, end, as_of_ns)
         .await?;
+    if batch.num_rows() == 0 {
+        return Ok(export_batch_to_arrow_ipc(&batch).await?);
+    }
+    // D5: bars served by a personal-use source carry a schema label the widgets show.
+    let sources = storage
+        .analytical
+        .query_raw_ohlcv_sources(&figi, start, end, as_of_ns)
+        .await?;
+    let batch = if sources.iter().any(|p| is_personal_use_provider_id(p)) {
+        label_personal_use(&batch)?
+    } else {
+        batch
+    };
     Ok(export_batch_to_arrow_ipc(&batch).await?)
+}
+
+/// `batch` with the personal-use schema label (same columns, same rows).
+fn label_personal_use(batch: &AnalyticalBatch) -> Result<AnalyticalBatch, IpcError> {
+    let rb = batch.record_batch();
+    let schema = rb.schema().as_ref().clone().with_metadata(
+        [(
+            USE_CLASS_METADATA_KEY.to_owned(),
+            PERSONAL_USE_METADATA_VALUE.to_owned(),
+        )]
+        .into_iter()
+        .collect::<std::collections::HashMap<String, String>>(),
+    );
+    rb.clone()
+        .with_schema(Arc::new(schema))
+        .map(AnalyticalBatch::new)
+        .map_err(|_| IpcError::internal("arrow_encode"))
 }
 
 /// Arrow IPC stream of a point-in-time macro series (`asOfUtc` is mandatory, Rule D3).

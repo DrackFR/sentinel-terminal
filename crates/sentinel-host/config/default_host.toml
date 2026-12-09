@@ -20,3 +20,6 @@ fundamentals_br_dfp_years = 5           # 1..=10 (DFP archives Y-5..=Y-1)
 fundamentals_br_itr_years = 2           # 1..=5 (ITR archives Y-1..=Y)
 macro_series_cooldown_ms = 21600000     # 0..=604_800_000 (6 h)
 macro_calendar_cooldown_ms = 86400000   # 0..=604_800_000 (24 h)
+# Personal use only (owner decision 2026-12-09): routes the unofficial Yahoo source after
+# brapi / Tiingo. Off by default; never enable it in a distributed build.
+personal_use_sources_enabled = false

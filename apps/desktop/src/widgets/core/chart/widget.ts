@@ -27,10 +27,10 @@ import { syncDailyBars } from "../data/host-sync";
 import { DATASET_PROFILE, decodeProfile, isNotReady, queryDataset } from "../data/datasets";
 import { demoSecurityByFigi } from "../data/demo-securities";
 import type { FreshnessMeta } from "../data/types";
-import { DEMO_INSTANT_MS, demoMeta } from "../data/types";
+import { DEMO_INSTANT_MS, PERSONAL_USE_LABEL, PERSONAL_USE_NOTE, PERSONAL_USE_SOURCE, demoMeta } from "../data/types";
 import { resolveUserState } from "../data/user-state";
 import { micTimeZone } from "../qm/lists/time";
-import { decodeOhlcvArrow } from "./arrow_ohlcv_adapter";
+import { decodeOhlcvArrow, isPersonalUseArrow } from "./arrow_ohlcv_adapter";
 import { barsToCsv } from "./core/csv";
 import { formatBarDate, legendFor } from "./core/legend";
 import { resampleBars } from "./core/resample";
@@ -514,6 +514,8 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
   let templateName: string | null = null;
   let linkOn = true;
   let explicitDemo = false;
+  /** The drawn history came (in part) from a personal-use source: labelled in the title (D5). */
+  let personalUse = false;
   let demoShown = false;
   let bars: Bars = allocBars(0);
   /** GIP/GIP5: the fetched history before session slicing (re-sliced when the zone changes). */
@@ -896,7 +898,8 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
   };
 
   const titleSuffix = (): void => {
-    panelHost?.setTitleSuffix(`${intervalTitle(interval)} · ${ADJUSTMENT_LABELS[adjustment]}`);
+    const personal = personalUse ? ` · ${PERSONAL_USE_LABEL}` : "";
+    panelHost?.setTitleSuffix(`${intervalTitle(interval)} · ${ADJUSTMENT_LABELS[adjustment]}${personal}`);
   };
 
   // ---- history load --------------------------------------------------------------------------
@@ -975,10 +978,11 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
   };
 
   /** Fetches the history; sets `seen.demo` when any buffer it used is a demo fixture. */
-  const fetchBars = async (seen: { demo: boolean }): Promise<Bars> => {
+  const fetchBars = async (seen: { demo: boolean; personal: boolean }): Promise<Bars> => {
     const query = async (q: OhlcvArrowQuery): Promise<ArrayBuffer> => {
       const buf = await hub.queryArrowBatch(q);
       if (hub.isDemoBuffer(buf)) seen.demo = true;
+      else if (isPersonalUseArrow(buf)) seen.personal = true;
       return buf;
     };
     if (mode !== "G") {
@@ -1017,7 +1021,7 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
     panelHost?.setBusy(true);
     setStatement("error", null);
     let next: Bars;
-    const seen = { demo: false };
+    const seen = { demo: false, personal: false };
     try {
       next = await fetchBars(seen);
     } catch (err) {
@@ -1073,7 +1077,14 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
     // The label follows the data drawn now: a demo-served history (a cold-start `not_ready` fallback
     // included), GIP's explicit demo history or demo quotes. Real bars re-read after a fallback drop it.
     const demo = seen.demo || explicitDemo || quoteMeta?.sourceProvider === "demo";
-    historyMeta = seen.demo || explicitDemo ? demoMeta() : { code: "*", sourceProvider: "datahub", updatedAtUtc: new Date(nowMs()).toISOString() };
+    personalUse = seen.personal && !seen.demo && !explicitDemo;
+    const updatedAtUtc = new Date(nowMs()).toISOString();
+    historyMeta =
+      seen.demo || explicitDemo
+        ? demoMeta()
+        : personalUse
+          ? { code: "*", sourceProvider: PERSONAL_USE_SOURCE, updatedAtUtc, entitlementNote: PERSONAL_USE_NOTE }
+          : { code: "*", sourceProvider: "datahub", updatedAtUtc };
     if (demo) showDemo();
     else hideDemo();
     report();

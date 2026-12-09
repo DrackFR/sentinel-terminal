@@ -5,9 +5,9 @@
 //! here touches the file system: fixture-directory existence (rule 8) is a callback.
 //! Every [`Violation`] message names the provider id and the rule number.
 
-use sentinel_core::ProviderManifest;
+use sentinel_core::{ProviderManifest, UseClass};
 
-use super::{AiExposure, ExportClass, FetchMode, PolicyRow};
+use super::{AiExposure, ExportClass, FetchMode, PolicyRow, TosClass};
 
 /// Trees whose manifests may still have an `implemented = false` row (rule 9;
 /// Amendment A4 item 3). `src/prediction/**` is deliberately absent.
@@ -27,6 +27,8 @@ pub struct ManifestFacts {
     pub rel_path: String,
     /// `commercial_redistribution_allowed`.
     pub commercial_redistribution_allowed: bool,
+    /// `use_class` (`standard` or `personal_use`).
+    pub use_class: UseClass,
     /// Whether the manifest has a `[rate_limit]` table.
     pub has_rate_limit: bool,
 }
@@ -39,6 +41,7 @@ impl ManifestFacts {
             id: manifest.id.as_str().to_owned(),
             rel_path: normalize(rel_path),
             commercial_redistribution_allowed: manifest.commercial_redistribution_allowed,
+            use_class: manifest.use_class,
             has_rate_limit: true,
         }
     }
@@ -208,6 +211,33 @@ fn check_row(
                     m.rel_path
                 ),
             ));
+        }
+        // Personal-use class invariants (owner decision 2026-12-09):
+        // manifest `use_class = "personal_use"` must match `tos_class = "personal_use"`,
+        // require opt-in (`fetch_mode = "opt_in_download"`), and stay off by default.
+        let is_personal =
+            m.use_class == UseClass::PersonalUse || row.tos_class == TosClass::PersonalUse;
+        if is_personal {
+            if m.use_class != UseClass::PersonalUse || row.tos_class != TosClass::PersonalUse {
+                v.push(Violation::new(
+                    id,
+                    3,
+                    format_args!(
+                        "`{}` use_class ({:?}) and providers.toml tos_class ({:?}) must both be personal_use",
+                        m.rel_path, m.use_class, row.tos_class
+                    ),
+                ));
+            }
+            if row.fetch_mode != FetchMode::OptInDownload {
+                v.push(Violation::new(
+                    id,
+                    4,
+                    format_args!(
+                        "personal_use provider must use fetch_mode = opt_in_download, got {:?}",
+                        row.fetch_mode
+                    ),
+                ));
+            }
         }
     }
     // Rule 4: only automatic sources may be enabled by default.

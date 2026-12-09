@@ -838,3 +838,60 @@ async fn v6_a_legacy_file_without_known_at_fails_closed() {
         );
     }
 }
+
+/// `query_raw_ohlcv_sources` names the provider of every bar the bar query returns, with
+/// the same winner per label (earliest capture) and the same `as_of` mask.
+#[tokio::test]
+async fn ohlcv_sources_follow_the_winning_bars() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = AnalyticalStore::open(&StorageConfig::for_test(dir.path()))
+        .await
+        .unwrap();
+    let figi = Figi::parse("BBG000B9XRY4").unwrap();
+    let from = |id: &str, captured_at: &str| OhlcvProvenance {
+        source_provider: ProviderId::new(id).unwrap(),
+        clock: SECOND_BARS,
+        captured_at: captured_at.parse().unwrap(),
+    };
+    // Labels 0 and 1 from `yahoo` (captured first), labels 1 and 2 from `brapi`.
+    store
+        .write_raw_ohlcv_parquet(
+            &figi,
+            AssetClass::Eq,
+            "BR",
+            &from("yahoo", "2029-01-01T00:00:00Z"),
+            &[bar(FIRST_NS, 1.0), bar(FIRST_NS + 1, 2.0)],
+        )
+        .await
+        .unwrap();
+    store
+        .write_raw_ohlcv_parquet(
+            &figi,
+            AssetClass::Eq,
+            "BR",
+            &from("brapi", "2030-01-01T00:00:00Z"),
+            &[bar(FIRST_NS + 1, 3.0), bar(FIRST_NS + 2, 4.0)],
+        )
+        .await
+        .unwrap();
+    let sources = |start: i64, end: i64| {
+        let store = &store;
+        let figi = &figi;
+        async move {
+            store
+                .query_raw_ohlcv_sources(figi, start, end, ALL_KNOWN)
+                .await
+                .unwrap()
+        }
+    };
+    assert_eq!(sources(FIRST_NS, FIRST_NS + 2).await, ["brapi", "yahoo"]);
+    assert_eq!(sources(FIRST_NS + 1, FIRST_NS + 1).await, ["yahoo"]);
+    assert_eq!(sources(FIRST_NS + 2, FIRST_NS + 2).await, ["brapi"]);
+    assert!(sources(FIRST_NS + 10, FIRST_NS + 20).await.is_empty());
+    // A bar is not knowable before it closes (the same `known_at` mask as the bars).
+    assert!(store
+        .query_raw_ohlcv_sources(&figi, FIRST_NS, FIRST_NS + 2, FIRST_NS)
+        .await
+        .unwrap()
+        .is_empty());
+}
