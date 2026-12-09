@@ -55,7 +55,10 @@ describe("hygiene (src/**)", () => {
   });
 
   it("no direct networking", () => {
-    const bad = prod().filter((f) => /\bfetch\s*\(|\bWebSocket\b|XMLHttpRequest/.test(f.text));
+    // SPEC-0020 A3.1: only the two same-origin wasm fetches of the shared engine are exempt, as in DOM_HYGIENE_OK.
+    const text = (f: { rel: string; text: string }): string =>
+      f.rel === "ui/engines/perspective.ts" ? f.text.replace(/\bfetch\((?:VIEWER|SERVER)_WASM_URL\)/g, "") : f.text;
+    const bad = prod().filter((f) => /\bfetch\s*\(|\bWebSocket\b|XMLHttpRequest/.test(text(f)));
     expect(bad.map((f) => f.rel)).toEqual([]);
   });
 
