@@ -22,7 +22,6 @@ pub use frame::{frame_order, NewsFrame};
 pub use freshness::{classify_source_health, frame_badge, NewsSourceHealth};
 pub use item::{
     is_forbidden_text_char, ContentHash, NewsCategory, NewsExportClass, NewsItem, NewsItemId,
-    NewsLang, NewsRegion, NewsSourceClass, PublishedBasis, UrlKey, HEADLINE_MAX_CHARS,
-    MAX_FIGIS, MAX_SEVERITY_HINT, MAX_VERSION, SOURCE_MAX_CHARS, SUMMARY_MAX_CHARS,
-    URL_MAX_BYTES,
+    NewsLang, NewsRegion, NewsSourceClass, PublishedBasis, UrlKey, HEADLINE_MAX_CHARS, MAX_FIGIS,
+    MAX_SEVERITY_HINT, MAX_VERSION, SOURCE_MAX_CHARS, SUMMARY_MAX_CHARS, URL_MAX_BYTES,
 };

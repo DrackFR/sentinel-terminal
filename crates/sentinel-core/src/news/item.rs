@@ -10,7 +10,10 @@ use crate::error::CoreError;
 use crate::provider::ProviderId;
 
 fn is_lower_hex(value: &str, len: usize) -> bool {
-    value.len() == len && value.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    value.len() == len
+        && value
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 macro_rules! hex_id {
@@ -386,7 +389,11 @@ impl NewsItem {
         if !self.url.starts_with("https://") || self.url.len() > URL_MAX_BYTES {
             return Err(invalid("url"));
         }
-        if self.url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        if self
+            .url
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control())
+        {
             return Err(invalid("url"));
         }
         if self.published_ns <= 0 {
@@ -420,7 +427,9 @@ impl NewsItem {
             let bad = ticker.is_empty()
                 || ticker.len() > 64
                 || ticker.contains(',')
-                || ticker.chars().any(|c| c.is_whitespace() || is_forbidden_text_char(c));
+                || ticker
+                    .chars()
+                    .any(|c| c.is_whitespace() || is_forbidden_text_char(c));
             if bad {
                 return Err(invalid("tickers"));
             }
