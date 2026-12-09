@@ -970,24 +970,48 @@ def render_debt(p: dict[str, Any]) -> str:
     return section("debt", lead, f"{fixme} FIXME(perf) markers and {ignored} ignored tests across {len(rows_data)} crates.", table)
 
 
+# The decision log grows every day; the page shows the newest entries only, so it stays inside the
+# 250 KiB page budget (SPEC-0019). The full log is docs/ledger.json and progress.json.
+DECISIONS_SHOWN = 15
+
+
 def render_decisions(p: dict[str, Any]) -> str:
-    decisions = sorted(p["decisions"], key=lambda d: str(d.get("date", "")), reverse=True)
+    # Newest first; within one date, the later ledger entry first.
+    indexed = list(enumerate(p["decisions"]))
+    decisions = [d for _, d in sorted(indexed, key=lambda t: (str(t[1].get("date", "")), t[0]), reverse=True)]
+    shown = decisions[:DECISIONS_SHOWN]
+    older = len(decisions) - len(shown)
     risks = sorted(p["open_risks"], key=lambda r: (["high", "medium", "low"].index(r["severity"]), str(r.get("id", ""))))
     tl = "".join(
         f'<li><time datetime="{esc(d["date"])}">{esc(d["date"])}</time><span><span class="pill flag">{esc(d["by"])}</span></span><span>{esc(d["text"])}</span></li>'
-        for d in decisions
+        for d in shown
     ) or '<li><span class="ter">No decisions recorded.</span></li>'
+    if older > 0:
+        tl += f'<li><span class="ter">{older} older decisions are in docs/ledger.json.</span></li>'
     rk = "".join(
         f'<li><span class="mono hi">{esc(r.get("id", ""))}</span><span class="sev sev-{esc(r["severity"])}">{esc(r["severity"])}</span><span>{esc(r["text"])}</span></li>'
         for r in risks
     ) or '<li><span class="ter">No open risks.</span></li>'
     high = sum(1 for r in risks if r["severity"] == "high")
-    body = f'<div class="grid2">{panel("Decision log", f"<ul class=tl>{tl}</ul>", aside="newest first")}{panel("Open risks", f"<ul class=risks>{rk}</ul>", aside="by severity")}</div>'
+    body = f'<div class="grid2">{panel("Decision log", f"<ul class=tl>{tl}</ul>", aside=f"newest {len(shown)}, newest first")}{panel("Open risks", f"<ul class=risks>{rk}</ul>", aside="by severity")}</div>'
     return section("decisions", f"{len(decisions)} decisions logged.", f"{len(risks)} open risks, {high} high severity.", body)
 
 
+def daily_points(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The last point of each UTC day, newest HTML_LIMIT days.
+
+    history.jsonl keeps one point per (git_sha, UTC day), so busy days add dozens of points; the
+    page charts one point per day to stay inside the 250 KiB page budget (SPEC-0019)."""
+    by_day: dict[str, dict[str, Any]] = {}
+    for entry in history:
+        by_day[date_of(str(entry.get("generated_at_utc", "")))] = entry
+    if len(by_day) < 2:
+        return history[-HTML_LIMIT:]  # a single day: chart its points as they are
+    return [by_day[day] for day in sorted(by_day)][-HTML_LIMIT:]
+
+
 def render_history(history: list[dict[str, Any]]) -> str:
-    points = history[-HTML_LIMIT:]
+    points = daily_points(history)
     series = history_series(points)
     toggles = "".join(
         f'<button type="button" class="btn" data-series-toggle="{s["key"]}" aria-pressed="true">'
@@ -1008,7 +1032,7 @@ def render_history(history: list[dict[str, Any]]) -> str:
         f'<div class="toggles">{toggles}</div>{history_chart(points)}',
         aside="specs and commands in % of total; tests and LOC in % of their peak",
     )
-    return section("history", f"{len(points)} history points.", f"Normalized since {first}; v1-era points carry the command series only.", body)
+    return section("history", f"{len(points)} daily history points.", f"Normalized since {first}; v1-era points carry the command series only.", body)
 
 
 def render_footer(p: dict[str, Any]) -> str:
@@ -1045,7 +1069,7 @@ def render_html(p: dict[str, Any], history: list[dict[str, Any]]) -> str:
         "generated_at": p["generated_at"],
         "git_sha": p["git_sha"],
         "summary": p["summary"],
-        "history": [{k: e.get(k) for k in HTML_FIELDS} for e in history[-HTML_LIMIT:]],
+        "history": [{k: e.get(k) for k in HTML_FIELDS} for e in daily_points(history)],
     }
     payload = json.dumps(slim, sort_keys=True, separators=(",", ":")).replace("</", "<\\/")
     payload = re.sub(r"(cdn)\.", r"\1\\u002e", payload, flags=re.IGNORECASE)
