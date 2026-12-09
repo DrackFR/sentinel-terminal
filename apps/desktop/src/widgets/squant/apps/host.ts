@@ -26,6 +26,7 @@ import { type ControlBar, createControlBar } from "./control-bar";
 import { PARAM_VALIDATORS, layoutFor } from "./layouts";
 import { type ParamValue, initialValues, parseModifier, selectionParams } from "./params";
 import { findRenderer } from "./renderers";
+import { specViolations } from "./spec-validation";
 
 export interface DotAppHostOptions {
   readonly client?: PickedClient;
@@ -368,6 +369,12 @@ export function mountDotApp(container: HTMLElement, ctx: WidgetMountContext, opt
       return;
     }
     if (disposed) return;
+    const violations = specViolations(desc.spec);
+    if (violations.length > 0) {
+      setBusy(false);
+      showError(`.${name} has an invalid app spec.`, violations.slice(0, 3).join("; "));
+      return;
+    }
     const spec = desc.spec;
     host?.setTitleSuffix(spec.title);
     host?.setHelp({ summary: `${spec.title} (.${spec.name}@${desc.version}). Set the parameters and press ${spec.run_label ?? "Run"}.` });

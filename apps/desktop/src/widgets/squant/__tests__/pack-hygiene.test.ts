@@ -54,6 +54,12 @@ describe("SQuant pack hygiene (SPEC-0016 §7 M1)", () => {
     expect(bad((f) => /\bfetch\s*\(|\bWebSocket\b|XMLHttpRequest/.test(f.text), code)).toEqual([]);
   });
 
+  it("starts no worker and imports no grid engine (A1-r1: Table is the kit DataTable in M1)", () => {
+    expect(bad((f) => /\bnew\s+(Shared)?Worker\s*\(|\bSharedWorker\b/.test(f.text), code)).toEqual([]);
+    expect(bad((f) => /["']@perspective-dev\/|["']@finos\/perspective/.test(f.text), code)).toEqual([]);
+    expect(allPackPaths().filter((p) => /^apps\/workers(\/|$)/.test(p))).toEqual([]);
+  });
+
   it("no http:// or https:// literals", () => {
     expect(bad((f) => /https?:\/\//.test(f.text))).toEqual([]);
   });
