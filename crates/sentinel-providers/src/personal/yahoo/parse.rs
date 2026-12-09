@@ -564,22 +564,21 @@ fn capture_local_date(captured_at: Timestamp, gmtoffset_secs: i64) -> Result<Dat
 enum SplitScale {
     /// The last close before the ex-date runs on into the ex-date prices: history adjusted.
     Adjusted,
-    /// The jump across the ex-date matches the split ratio: history still on the old scale.
+    /// Every valid ex-date price (open and/or close) shows the ratio jump or is nowhere near
+    /// continuous with the prior close, and at least one matches the ratio: refused at any age.
     Unadjusted,
-    /// No bar on one side, or a jump too far from both 1 and the ratio to tell.
+    /// No evidence (a missing bar or no usable price) or mixed evidence (one price looks
+    /// adjusted while another matches or is unclear): refused only while recent.
     Inconclusive,
 }
-
-/// Smallest `|ln ratio|` for which an ex-date price jump can prove history is not re-scaled
-/// (about a 42% move): well above the day-to-day noise of a listed stock.
-const UNADJUSTED_MIN_LN_RATIO: f64 = 0.35;
 
 /// Compares, on Yahoo's scale, the last close before `ex_date` with the open and close of the
 /// first session on or after it. Unadjusted history shows a jump of about `ratio`
 /// (`num / den`); adjusted history shows about 1. A price counts toward one side only when its
 /// log-distance to that side is within a quarter of `|ln ratio|` and smaller than to the other.
-/// `Unadjusted` additionally needs both the open and the close to agree and a large ratio
-/// ([`UNADJUSTED_MIN_LN_RATIO`]).
+/// `Unadjusted` needs at least one price matching the ratio and none looking adjusted, at any
+/// ratio. A small-ratio split (11:10) on adjusted history with an ex-date move of about the
+/// ratio therefore also reads `Unadjusted`: it stays refused (blocking, never wrong data).
 fn split_scale(bars: &BTreeMap<Date, SplitAdjBar>, ex_date: Date, ratio: f64) -> SplitScale {
     let ln_ratio = ratio.ln();
     if !ln_ratio.is_finite() {
@@ -600,28 +599,30 @@ fn split_scale(bars: &BTreeMap<Date, SplitAdjBar>, ex_date: Date, ratio: f64) ->
     }
     let margin = ln_ratio.abs() / 4.0;
     let mut seen = false;
+    let mut any_match = false;
+    let mut any_adjusted = false;
     let mut all_adjusted = true;
-    // Per price: does the jump across the ex-date match the split ratio?
-    let mut matches_ratio = [false; 2];
-    for (i, price) in [on.open, Some(on.close)].into_iter().enumerate() {
-        let Some(price) = price.filter(|p| p.is_finite() && *p > 0.0) else {
+    for price in [on.open, Some(on.close)].into_iter().flatten() {
+        if !(price.is_finite() && price > 0.0) {
             continue;
-        };
+        }
         seen = true;
         let jump = (before.close / price).ln();
         let to_one = jump.abs();
         let to_ratio = (jump - ln_ratio).abs();
-        matches_ratio[i] = to_ratio <= margin && to_ratio < to_one;
-        if !(to_one <= margin && to_one < to_ratio) {
+        if to_ratio <= margin && to_ratio < to_one {
+            any_match = true;
+        }
+        if to_one <= margin && to_one < to_ratio {
+            any_adjusted = true;
+        } else {
             all_adjusted = false;
         }
     }
-    // "Not re-scaled" is claimed only on strong evidence: the open AND the close must both
-    // show the ratio jump, and the ratio itself must be well clear of ordinary one-day moves
-    // (|ln ratio| >= UNADJUSTED_MIN_LN_RATIO, i.e. outside about 0.70..1.42). A small-ratio
-    // split (11:10) cannot be told from a real ~10% move on adjusted history, so it stays
-    // inconclusive: refused only while recent, never as "not re-scaled".
-    if matches_ratio == [true, true] && ln_ratio.abs() >= UNADJUSTED_MIN_LN_RATIO {
+    // Wrong prices are worse than refused ones: "not re-scaled" (refused at any age) holds
+    // whenever some price shows the ratio jump and none looks adjusted. Mixed or absent
+    // evidence is inconclusive and ages out after the recency window.
+    if any_match && !any_adjusted {
         return SplitScale::Unadjusted;
     }
     if seen && all_adjusted {
@@ -637,7 +638,7 @@ fn split_scale(bars: &BTreeMap<Date, SplitAdjBar>, ex_date: Date, ratio: f64) ->
 /// when Yahoo already re-scaled that history. Around an ex-date Yahoo can list the split before
 /// re-scaling (or the reverse), and storage keeps the first bar captured per date, so a wrong
 /// scale would stick. Each split is therefore checked for price continuity: a jump matching the
-/// ratio fails the parse, and an inconclusive check fails it while the ex-date is within
+/// ratio (with no price looking adjusted) fails the parse at any age, and an inconclusive check fails it while the ex-date is within
 /// [`RECENT_SPLIT_DAYS`] of the capture day. A later sync retries.
 ///
 /// Not detectable in-band: a response that silently omits the `events` block (or one split in
@@ -1218,8 +1219,11 @@ mod tests {
     }
 
     #[test]
-    fn small_ratio_split_with_a_big_ex_date_move_on_adjusted_history_is_trusted() {
-        // 11:10 bonus issue on 03-17; history is re-scaled, and the stock fell 9% that day.
+    fn small_ratio_split_with_an_ex_date_move_near_the_ratio_stays_refused() {
+        // 11:10 bonus issue on 03-17; history IS re-scaled and the stock fell 9% that day,
+        // about the ratio. That is indistinguishable from unadjusted history, so it is refused
+        // at any age: blocking, never wrong data. Unblocking needs an independent cross-check
+        // (out of scope).
         let rows = [
             row(day(3, 13), 99.0),
             row(day(3, 14), 100.0),
@@ -1227,25 +1231,25 @@ mod tests {
             row(day(3, 18), 91.5),
         ];
         let body = chart(&rows, &[(day(3, 17), 11.0, 10.0)], "", true);
-        let out = run(
-            &body,
-            Some(day(3, 13)),
-            Some(day(5, 30)),
-            "2025-06-02T18:00:00Z",
-        )
-        .unwrap();
-        assert_eq!(out.bars.len(), 4);
-        // Only refused while recent, because the check is inconclusive.
         assert_refused(
             run(&body, Some(day(3, 13)), Some(day(3, 19)), CAPTURE),
-            "too recent",
+            "not re-scaled",
+        );
+        assert_refused(
+            run(
+                &body,
+                Some(day(3, 13)),
+                Some(day(5, 30)),
+                "2025-06-02T18:00:00Z",
+            ),
+            "not re-scaled",
         );
     }
 
     #[test]
-    fn small_ratio_split_on_unadjusted_history_is_inconclusive_not_unadjusted() {
-        // 11:10 on 03-17 with history still on the old scale: the jump is ~10%, which is
-        // indistinguishable from a normal move, so it is refused only while recent.
+    fn small_ratio_split_on_unadjusted_history_is_refused_at_any_age() {
+        // 11:10 on 03-17 with history still on the old scale: storing it would multiply the
+        // pre-split bars by 1.1 forever, so it is never stored.
         let rows = [
             row(day(3, 13), 109.0),
             row(day(3, 14), 110.0),
@@ -1253,6 +1257,88 @@ mod tests {
             row(day(3, 18), 100.5),
         ];
         let body = chart(&rows, &[(day(3, 17), 11.0, 10.0)], "", true);
+        assert_refused(
+            run(&body, Some(day(3, 13)), Some(day(3, 19)), CAPTURE),
+            "not re-scaled",
+        );
+        assert_refused(
+            run(
+                &body,
+                Some(day(3, 13)),
+                Some(day(5, 30)),
+                "2025-06-02T18:00:00Z",
+            ),
+            "not re-scaled",
+        );
+    }
+
+    #[test]
+    fn unadjusted_split_with_only_the_open_matching_is_refused_at_any_age() {
+        // 2:1 on 03-17, history on the old scale: the open halves (100 -> 50) but the close
+        // then fell a further 24% (38), which matches neither side.
+        let mut ex = row(day(3, 17), 38.0);
+        ex.open = Some(50.0);
+        let rows = [
+            row(day(3, 13), 99.0),
+            row(day(3, 14), 100.0),
+            ex,
+            row(day(3, 18), 38.5),
+        ];
+        let body = chart(&rows, &[(day(3, 17), 2.0, 1.0)], "", true);
+        assert_refused(
+            run(&body, Some(day(3, 13)), Some(day(3, 19)), CAPTURE),
+            "not re-scaled",
+        );
+        assert_refused(
+            run(
+                &body,
+                Some(day(3, 13)),
+                Some(day(5, 30)),
+                "2025-06-02T18:00:00Z",
+            ),
+            "not re-scaled",
+        );
+    }
+
+    #[test]
+    fn unadjusted_split_with_a_null_ex_date_open_is_refused_at_any_age() {
+        // 2:1 on 03-17, history on the old scale, ex-date open missing, close halved.
+        let mut ex = row(day(3, 17), 50.0);
+        ex.open = None;
+        let rows = [
+            row(day(3, 13), 99.0),
+            row(day(3, 14), 100.0),
+            ex,
+            row(day(3, 18), 50.5),
+        ];
+        let body = chart(&rows, &[(day(3, 17), 2.0, 1.0)], "", true);
+        assert_refused(
+            run(&body, Some(day(3, 13)), Some(day(3, 19)), CAPTURE),
+            "not re-scaled",
+        );
+        assert_refused(
+            run(
+                &body,
+                Some(day(3, 13)),
+                Some(day(5, 30)),
+                "2025-06-02T18:00:00Z",
+            ),
+            "not re-scaled",
+        );
+    }
+
+    #[test]
+    fn mixed_ex_date_evidence_is_inconclusive_and_ages_out() {
+        // 2:1 on 03-17: the open looks adjusted (continuous with 100) while the close halved.
+        let mut ex = row(day(3, 17), 50.0);
+        ex.open = Some(99.5);
+        let rows = [
+            row(day(3, 13), 99.0),
+            row(day(3, 14), 100.0),
+            ex,
+            row(day(3, 18), 50.5),
+        ];
+        let body = chart(&rows, &[(day(3, 17), 2.0, 1.0)], "", true);
         assert_refused(
             run(&body, Some(day(3, 13)), Some(day(3, 19)), CAPTURE),
             "too recent",
