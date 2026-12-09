@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "maintainer": "Tech Lead orchestrator (Architect role). Hand-maintained development ledger; see SPEC-0019 §4.2 for the schema.",
-  "updated_at": "2026-12-09T04:00:25Z",
+  "updated_at": "2026-12-09T04:17:49Z",
   "waves": [
     {
       "id": 0,
@@ -1261,6 +1261,11 @@
       "date": "2026-12-09",
       "by": "human",
       "text": "Main-branch protection (owner request, 2026-12-09): changes reach main only through a pull request; the required status check is ci-ok (from PR #81); enforce_admins is on; force-pushes and branch deletion are disallowed. Verified with the GitHub branch-protection API on 2026-12-09: no approving review is required (required_approving_review_count 0). Docs-only PRs run a fast ci-ok."
+    },
+    {
+      "date": "2026-12-09",
+      "by": "architect",
+      "text": "ADR-0001 governance text applied (Tech Lead, PR #91, 2026-12-09). /AGENTS.md section 2 gains the crates/sentinel-host bullet (ADR-0001 section 3.1, verbatim) and the SPEC-0011 map update: crates/sentinel-bquant renamed to crates/sentinel-squant (description unchanged), bullets added for crates/sentinel-llm, crates/sentinel-extract and crates/sentinel-mcp (wording from each crate's Cargo.toml description and lib.rs doc, since SPEC-0011 gives none and those crates have no AGENTS.md). crates/sentinel-host/AGENTS.md created with the content of ADR-0001 section 3.2. Untouched: the BQuant runtime line, the python/ line (ADR-0002, PR #66) and the 82-command registry wording (SPEC-0011 A2-b)."
     }
   ],
   "open_risks": [
