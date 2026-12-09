@@ -33,6 +33,9 @@ export interface DemoFallbackOptions {
   /** One deterministic snapshot at the demo instant and no timers. Default: `isDemoFrozen()`. */
   readonly frozen?: boolean;
   readonly now?: () => number;
+  /** The display symbol of a FIGI, so demo quotes and bars follow the symbol's demo directory entry when the
+   *  FIGI is a placeholder (the shell's mock path). Reference datasets carry `params.symbol` instead. */
+  readonly symbolOf?: (figi: string) => string | undefined;
 }
 
 /** True when the URL query carries `demo=1` (SPEC-0020 demo workspace) or the test flag `freeze=1`. */
@@ -74,10 +77,18 @@ function isC2Rejection(request: ArrowQueryRequest, err: unknown): boolean {
 }
 
 /** The fixture for a query, or null when the pack has none (the original outcome then stands). */
-function demoForQuery(request: ArrowQueryRequest): ArrayBuffer | null {
+function demoForQuery(request: ArrowQueryRequest, symbolOf: (figi: string) => string | undefined): ArrayBuffer | null {
   switch (request.kind) {
     case "ohlcv":
-      return demoOhlcv(request.figi, request.interval ?? "1d", { startNs: request.startNs, endNs: request.endNs, mode: request.mode });
+    {
+      const symbol = symbolOf(request.figi);
+      return demoOhlcv(request.figi, request.interval ?? "1d", {
+        startNs: request.startNs,
+        endNs: request.endNs,
+        mode: request.mode,
+        ...(symbol !== undefined ? { symbol } : {}),
+      });
+    }
     case "dataset":
       return demoDataset(request.dataset, request.key, request.params, request.asOfUtc);
     default:
@@ -106,6 +117,11 @@ function quoteFigi(topic: string): string | null {
 export function withDemoFallback(hub: DataHubClient, opts: DemoFallbackOptions = {}): DemoHub {
   const frozen = opts.frozen ?? isDemoFrozen();
   const now = opts.now ?? ((): number => Date.now());
+  const symbolOf = opts.symbolOf ?? ((): string | undefined => undefined);
+  const symOpt = (figi: string): { symbol?: string } => {
+    const symbol = symbolOf(figi);
+    return symbol !== undefined ? { symbol } : {};
+  };
   const listeners = new Set<(served: boolean) => void>();
   const demoSubs = new Set<Sub>();
   let served = false;
@@ -127,13 +143,13 @@ export function withDemoFallback(hub: DataHubClient, opts: DemoFallbackOptions =
 
   function emit(sub: Sub, atMs: number, iso: string): void {
     if (sub.closed || disposed || sub.figi === null) return;
-    const row = demoQuote(sub.figi, atMs, { last: sub.last, extraVolume: sub.extraVolume });
+    const row = demoQuote(sub.figi, atMs, { last: sub.last, extraVolume: sub.extraVolume, ...symOpt(sub.figi) });
     sub.cb(encodeQuotes([row]), { ...demoMeta(), updatedAtUtc: iso });
   }
 
   function tick(sub: Sub): void {
     if (sub.figi === null) return;
-    const sec = demoSecurityFor(sub.figi);
+    const sec = demoSecurityFor(sub.figi, symbolOf(sub.figi));
     const step = sub.last * 0.0008 * gaussian(sub.rand);
     sub.last = Math.max(sec.tick, roundToTick(sub.last + step, sec.tick));
     sub.extraVolume += Math.round(sub.rand() * 20) * 100;
@@ -157,7 +173,7 @@ export function withDemoFallback(hub: DataHubClient, opts: DemoFallbackOptions =
     if (sub.demo || sub.closed || disposed || sub.figi === null) return;
     sub.demo = true;
     demoSubs.add(sub);
-    sub.last = demoQuote(sub.figi, DEMO_INSTANT_MS).last;
+    sub.last = demoQuote(sub.figi, DEMO_INSTANT_MS, symOpt(sub.figi)).last;
     markServed(sub.topic);
     queueMicrotask(() => {
       if (frozen) {
@@ -240,13 +256,13 @@ export function withDemoFallback(hub: DataHubClient, opts: DemoFallbackOptions =
         buffer = await hub.queryArrowBatch(request);
       } catch (err) {
         if (isC2Rejection(request, err) || !isUnsupportedRejection(err)) throw err;
-        const demo = demoForQuery(request);
+        const demo = demoForQuery(request, symbolOf);
         if (demo === null) throw err;
         markServed(request.kind);
         return demo;
       }
       if (buffer.byteLength === 0) {
-        const demo = demoForQuery(request);
+        const demo = demoForQuery(request, symbolOf);
         if (demo !== null) {
           markServed(request.kind);
           return demo;

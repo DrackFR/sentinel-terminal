@@ -344,3 +344,27 @@ describe("withDemoFallback: ticks, visibility, freeze", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 });
+
+describe("symbolOf (placeholder FIGIs on the shell's mock path)", () => {
+  it("prices demo bars and quotes from the symbol's directory entry", async () => {
+    const placeholder = "DMGPLACEHOLD0";
+    const nvda = demoSecurityBySymbol("NVDA");
+    expect(nvda).toBeDefined();
+    const plain = withDemoFallback(mockHub(), { frozen: true });
+    const bySym = withDemoFallback(mockHub(), { frozen: true, symbolOf: (f) => (f === placeholder ? "NVDA" : undefined) });
+    const q: OhlcvArrowQuery = { kind: "ohlcv", figi: placeholder, startNs: 0n, endNs: BigInt(DEMO_INSTANT_MS) * 1_000_000n, mode: "SplitAdjusted", asOfUtc: DEMO_INSTANT_ISO };
+    const a = decodeOhlcv(await plain.queryArrowBatch(q));
+    const b = decodeOhlcv(await bySym.queryArrowBatch(q));
+    const expected = decodeOhlcv(demoOhlcv(placeholder, "1d", { symbol: "NVDA", startNs: q.startNs, endNs: q.endNs, mode: q.mode }));
+    expect(Array.from(b.close)).toEqual(Array.from(expected.close));
+    expect(Array.from(a.close)).not.toEqual(Array.from(b.close));
+    const quotes: number[] = [];
+    await bySym.subscribeTopic(`market:quote:${placeholder}`, (buf) => {
+      for (const r of decodeQuoteRows(buf)) quotes.push(r.last);
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(quotes[0]).toBe(expected.close[expected.close.length - 1]);
+    plain.dispose();
+    bySym.dispose();
+  });
+});
