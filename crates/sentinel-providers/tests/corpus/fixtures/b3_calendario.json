@@ -1,0 +1,618 @@
+{
+  "publisher": "B3 S.A., Calendário de negociação (Calendário do mercado)",
+  "retrieved": "2026-11-10",
+  "sources": {
+    "2019": "http://web.archive.org/web/20190228211747/http://www.b3.com.br:80/pt_br/solucoes/plataformas/puma-trading-system/para-participantes-e-traders/calendario-de-negociacao/feriados/ (Internet Archive copy of the same B3 page, captured 2019-02-28)",
+    "2020": "http://web.archive.org/web/20200627114556/http://www.b3.com.br:80/pt_br/solucoes/plataformas/puma-trading-system/para-participantes-e-traders/calendario-de-negociacao/feriados/ (Internet Archive copy of the same B3 page, captured 2020-06-27)",
+    "2021-2026": "https://www.b3.com.br/pt_br/solucoes/plataformas/puma-trading-system/para-participantes-e-traders/calendario-de-negociacao/feriados/ (live page; it carries the calendars of 2021 to 2026)"
+  },
+  "note": "One row per dated entry of the calendar that says something about the equity/derivatives session. equities: 'no_trading' = the entry says 'Não haverá negociação nos mercados de renda variável, renda fixa privada [...] e de derivativos listados'; 'trading' = it says 'Haverá negociação nos mercados de renda variável [...]' (São Paulo local holidays from 2022) or, in the 2020 calendar, 'a B3 determinou que as atividades de negociação, liquidação, registro e depósito centralizado de ativos funcionarão normalmente' (9 Jul and 20 Nov 2020, after São Paulo moved its holidays); 'late_open' = Ash Wednesday, 'A negociação e o registro terão início às 13h'. Entries about US holidays or the FX clearing house only are left out.",
+  "years": {
+    "2019": [
+      {
+        "date": "2019-01-01",
+        "event": "Confraternização Universal / New Year's Day",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2019-01-25",
+        "event": "Aniversário de São Paulo (feriado municipal)",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2019-03-04",
+        "event": "Carnaval",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2019-03-05",
+        "event": "Carnaval",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2019-03-06",
+        "event": "Quarta-feira de Cinzas - Horário especial de negociação",
+        "equities": "late_open"
+      },
+      {
+        "date": "2019-04-19",
+        "event": "Paixão de Cristo",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2019-04-21",
+        "event": "Tiradentes",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2019-05-01",
+        "event": "Dia do Trabalho",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2019-06-20",
+        "event": "Corpus Christi",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2019-07-09",
+        "event": "Revolução Constitucionalista",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2019-09-07",
+        "event": "Independência do Brasil",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2019-10-12",
+        "event": "Nossa Senhora Aparecida",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2019-11-02",
+        "event": "Finados",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2019-11-15",
+        "event": "Proclamação da República",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2019-11-20",
+        "event": "Consciência Negra (feriado municipal)",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2019-12-24",
+        "event": "Véspera de Natal",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2019-12-25",
+        "event": "Natal / Christmas day",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2019-12-31",
+        "event": "Expediente interno nas instituições bancárias (sem sessão de negociação na B3)",
+        "equities": "no_trading"
+      }
+    ],
+    "2020": [
+      {
+        "date": "2020-01-01",
+        "event": "Confraternização Universal / New Year's Day",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2020-02-24",
+        "event": "Carnaval",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2020-02-25",
+        "event": "Carnaval",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2020-02-26",
+        "event": "Quarta-feira de Cinzas - Horário especial de negociação",
+        "equities": "late_open"
+      },
+      {
+        "date": "2020-04-10",
+        "event": "Paixão de Cristo",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2020-04-21",
+        "event": "Tiradentes",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2020-05-01",
+        "event": "Dia do Trabalho",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2020-06-11",
+        "event": "Corpus Christi",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2020-07-09",
+        "event": "Revolução Constitucionalista (feriado municipal)",
+        "equities": "trading"
+      },
+      {
+        "date": "2020-09-07",
+        "event": "Independência do Brasil (Brasil) e Labor day (feriado norte-americano)",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2020-10-12",
+        "event": "Nossa Senhora Aparecida (Brasil) e Columbus day (feriado norte-americano)",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2020-11-02",
+        "event": "Finados",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2020-11-20",
+        "event": "Consciência Negra (feriado municipal)",
+        "equities": "trading"
+      },
+      {
+        "date": "2020-12-24",
+        "event": "Véspera de Natal",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2020-12-25",
+        "event": "Natal / Christmas day",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2020-12-31",
+        "event": "Expediente interno nas instituições bancárias (sem sessão de negociação na B3)",
+        "equities": "no_trading"
+      }
+    ],
+    "2021": [
+      {
+        "date": "2021-01-01",
+        "event": "Confraternização Universal / New Year's Day",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2021-01-25",
+        "event": "Aniversário de São Paulo",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2021-02-15",
+        "event": "Carnaval",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2021-02-16",
+        "event": "Carnaval",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2021-02-17",
+        "event": "Quarta-feira de Cinzas - Horário especial de negociação",
+        "equities": "late_open"
+      },
+      {
+        "date": "2021-04-02",
+        "event": "Paixão de Cristo",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2021-04-21",
+        "event": "Tiradentes",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2021-06-03",
+        "event": "Corpus Christi",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2021-07-09",
+        "event": "Revolução Constitucionalista",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2021-09-07",
+        "event": "Independência do Brasil (Brasil)",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2021-10-12",
+        "event": "Nossa Senhora Aparecida (Brasil)",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2021-11-02",
+        "event": "Finados",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2021-11-15",
+        "event": "Proclamação da República",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2021-12-24",
+        "event": "Véspera de Natal / Christmas Day (Observed)",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2021-12-31",
+        "event": "Expediente interno nas instituições bancárias (sem sessão de negociação na B3)",
+        "equities": "no_trading"
+      }
+    ],
+    "2022": [
+      {
+        "date": "2022-01-01",
+        "event": "Confraternização Universal / New Year's Day",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2022-01-25",
+        "event": "Aniversário de São Paulo",
+        "equities": "trading"
+      },
+      {
+        "date": "2022-02-28",
+        "event": "Carnaval",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2022-03-01",
+        "event": "Carnaval",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2022-03-02",
+        "event": "Quarta-feira de Cinzas - Horário especial de negociação",
+        "equities": "late_open"
+      },
+      {
+        "date": "2022-04-15",
+        "event": "Paixão de Cristo",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2022-04-21",
+        "event": "Tiradentes",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2022-06-16",
+        "event": "Corpus Christi",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2022-09-07",
+        "event": "Independência do Brasil",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2022-10-12",
+        "event": "Nossa Senhora Aparecida (Brasil)",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2022-11-02",
+        "event": "Finados",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2022-11-15",
+        "event": "Proclamação da República",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2022-12-30",
+        "event": "Expediente interno nas instituições bancárias (sem sessão de negociação na B3)",
+        "equities": "no_trading"
+      }
+    ],
+    "2023": [
+      {
+        "date": "2023-01-25",
+        "event": "Aniversário de São Paulo",
+        "equities": "trading"
+      },
+      {
+        "date": "2023-02-20",
+        "event": "Carnaval",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2023-02-21",
+        "event": "Carnaval",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2023-02-22",
+        "event": "Quarta-feira de Cinzas - Horário especial de negociação",
+        "equities": "late_open"
+      },
+      {
+        "date": "2023-04-07",
+        "event": "Paixão de Cristo",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2023-04-21",
+        "event": "Tiradentes",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2023-05-01",
+        "event": "Dia do Trabalho",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2023-06-08",
+        "event": "Corpus Christi",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2023-09-07",
+        "event": "Independência do Brasil",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2023-10-12",
+        "event": "Nossa Senhora Aparecida",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2023-11-02",
+        "event": "Finados",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2023-11-15",
+        "event": "Proclamação da República",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2023-11-20",
+        "event": "Consciência Negra",
+        "equities": "trading"
+      },
+      {
+        "date": "2023-12-25",
+        "event": "Natal/Christmas Day",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2023-12-29",
+        "event": "Expediente interno nas instituições bancárias (sem sessão de negociação na B3)",
+        "equities": "no_trading"
+      }
+    ],
+    "2024": [
+      {
+        "date": "2024-01-01",
+        "event": "Confraternização Universal / New Year's Day",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2024-01-25",
+        "event": "Aniversário de São Paulo",
+        "equities": "trading"
+      },
+      {
+        "date": "2024-02-12",
+        "event": "Carnaval",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2024-02-13",
+        "event": "Carnaval",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2024-02-14",
+        "event": "Quarta-feira de Cinzas - Horário especial de negociação",
+        "equities": "late_open"
+      },
+      {
+        "date": "2024-03-29",
+        "event": "Paixão de Cristo",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2024-05-01",
+        "event": "Dia do Trabalho",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2024-05-30",
+        "event": "Corpus Christi",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2024-07-09",
+        "event": "Dia da Revolução Constitucionalista",
+        "equities": "trading"
+      },
+      {
+        "date": "2024-11-15",
+        "event": "Proclamação da República",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2024-11-20",
+        "event": "Consciência Negra",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2024-12-24",
+        "event": "Expediente interno nas instituições bancárias (sem sessão de negociação na B3)",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2024-12-25",
+        "event": "Natal",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2024-12-31",
+        "event": "Expediente interno nas instituições bancárias (sem sessão de negociação na B3)",
+        "equities": "no_trading"
+      }
+    ],
+    "2025": [
+      {
+        "date": "2025-01-01",
+        "event": "Confraternização Universal / New Year's Day",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2025-03-03",
+        "event": "Carnaval",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2025-03-04",
+        "event": "Carnaval",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2025-03-05",
+        "event": "Quarta-feira de Cinzas - Horário especial de negociação",
+        "equities": "late_open"
+      },
+      {
+        "date": "2025-04-18",
+        "event": "Sexta-feira Santa",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2025-04-21",
+        "event": "Tiradentes",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2025-05-01",
+        "event": "Dia do Trabalho",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2025-06-19",
+        "event": "Corpus Christi",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2025-11-20",
+        "event": "Dia Nacional de Zumbi e Consciência Negra",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2025-12-24",
+        "event": "Véspera de Natal (Expediente interno nas instituições bancárias sem sessão de negociação, mas com processo de alocação de registros de Balcão, sem contraparte central na pós-negociação na Câmara B3)",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2025-12-25",
+        "event": "Natal",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2025-12-31",
+        "event": "Expediente interno nas instituições bancárias (sem sessão de negociação na B3)",
+        "equities": "no_trading"
+      }
+    ],
+    "2026": [
+      {
+        "date": "2026-01-01",
+        "event": "Confraternização Universal / New Year's Day",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2026-02-16",
+        "event": "Carnaval",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2026-02-17",
+        "event": "Carnaval",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2026-02-18",
+        "event": "Quarta-feira de Cinzas - Horário especial de negociação",
+        "equities": "late_open"
+      },
+      {
+        "date": "2026-04-03",
+        "event": "Sexta-feira Santa",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2026-04-21",
+        "event": "Tiradentes",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2026-05-01",
+        "event": "Dia do Trabalho",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2026-06-04",
+        "event": "Corpus Christi",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2026-09-07",
+        "event": "Independência do Brasil",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2026-10-12",
+        "event": "Nossa Srª Aparecida",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2026-11-02",
+        "event": "Finados",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2026-11-20",
+        "event": "Dia Nacional de Zumbi e Consciência Negra",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2026-12-24",
+        "event": "Véspera de Natal (Expediente interno nas instituições bancárias sem sessão de negociação, mas com processo de alocação de registros de Balcão, sem contraparte central na pós-negociação na Câmara B3)",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2026-12-25",
+        "event": "Natal",
+        "equities": "no_trading"
+      },
+      {
+        "date": "2026-12-31",
+        "event": "Expediente interno nas instituições bancárias (sem sessão de negociação na B3)",
+        "equities": "no_trading"
+      }
+    ]
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "publisher": "Microsoft Support, 'XIRR function' (Excel documentation), example table",
+  "retrieved": "2026-11-10",
+  "url": "https://support.microsoft.com/en-us/office/xirr-function-de1242ec-6477-445b-b11b-a303ad9adc9d",
+  "note": "The example table as published (page metadata ms.date 05/05/2026): values, dates, formula and result.",
+  "table": [
+    [
+      "-10,000",
+      "1-Jan-08"
+    ],
+    [
+      "2,750",
+      "1-Mar-08"
+    ],
+    [
+      "4,250",
+      "30-Oct-08"
+    ],
+    [
+      "3,250",
+      "15-Feb-09"
+    ],
+    [
+      "2,750",
+      "1-Apr-09"
+    ]
+  ],
+  "formula": "=XIRR(A3:A7, B3:B7, 0.1)",
+  "description": "The internal rate of return (0.373362535 or 37.34%)",
+  "result": "37.34%"
+}

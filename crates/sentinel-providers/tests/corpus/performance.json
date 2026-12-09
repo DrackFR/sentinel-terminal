@@ -1,0 +1,401 @@
+{
+  "corpus": "performance",
+  "version": 1,
+  "description": "Time-weighted return (performance.chain, performance.book, performance.h_perf) and money-weighted return (ledger.xirr, Actual/365 like Excel XIRR). TWR chains r_t = V_t / (V_{t-1} + F_t) - 1 with external flows F at the start of the day, so money moved in or out is never return. Cash proceeds (dividends, JCP) are return.",
+  "cases": [
+    {
+      "id": "TWR-CHAIN",
+      "class": "synthetic",
+      "inputs": {
+        "values": [
+          100.0,
+          110.0,
+          220.0,
+          231.0
+        ],
+        "flows": [
+          100.0,
+          0.0,
+          100.0,
+          0.0
+        ]
+      },
+      "expected": {
+        "index": [
+          1.0,
+          1.1,
+          1.1523809523809523,
+          1.21
+        ]
+      },
+      "derivation": "Day 0: 100 deposited, worth 100 -> 1.0. Day 1: 110/100 -> 1.1. Day 2: 100 deposited at the start, end value 220: 220/(110+100) = 1.047619 -> 1.152381. Day 3: 231/220 = 1.05 -> 1.21. The two deposits are not return: TWR 21%.",
+      "tolerance": {
+        "abs": 1e-12
+      },
+      "tolerance_reason": "Four multiplications.",
+      "sentinel_target": "deferred"
+    },
+    {
+      "id": "TWR-FLOWS-ONLY",
+      "class": "synthetic",
+      "inputs": {
+        "values": [
+          1000.0,
+          1500.0,
+          1200.0,
+          3200.0
+        ],
+        "flows": [
+          1000.0,
+          500.0,
+          -300.0,
+          2000.0
+        ]
+      },
+      "expected": {
+        "index": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "derivation": "Every change in value is a deposit or withdrawal: each day V_t = V_{t-1} + F_t, return 0.",
+      "tolerance": {
+        "abs": 1e-12
+      },
+      "tolerance_reason": "Exact ratios of 1.",
+      "sentinel_target": "deferred"
+    },
+    {
+      "id": "TWR-BOOK-CARTEIRA",
+      "class": "synthetic",
+      "inputs": {
+        "days": [
+          "2024-03-04",
+          "2024-03-05",
+          "2024-03-06",
+          "2024-03-07"
+        ],
+        "closes": {
+          "TEST3": {
+            "2024-03-04": 10.0,
+            "2024-03-05": 10.0,
+            "2024-03-06": 10.5,
+            "2024-03-07": 11.55
+          }
+        },
+        "entries": [
+          {
+            "id": 1,
+            "trade_date": "2024-03-04",
+            "kind": "BUY",
+            "ticker": "TEST3",
+            "qty": 100,
+            "price": 10.0,
+            "amount": -1000.0,
+            "currency": "BRL"
+          },
+          {
+            "id": 2,
+            "trade_date": "2024-03-05",
+            "kind": "JCP",
+            "ticker": "TEST3",
+            "qty": 0,
+            "price": 0,
+            "amount": 50.0,
+            "currency": "BRL"
+          },
+          {
+            "id": 3,
+            "trade_date": "2024-03-06",
+            "kind": "BUY",
+            "ticker": "TEST3",
+            "qty": 100,
+            "price": 10.5,
+            "amount": -1050.0,
+            "currency": "BRL"
+          }
+        ]
+      },
+      "expected": {
+        "values": [
+          1000.0,
+          1050.0,
+          2150.0,
+          2360.0
+        ],
+        "flows": [
+          1000.0,
+          0.0,
+          1050.0,
+          0.0
+        ],
+        "twr": 0.18
+      },
+      "derivation": "D0 buy 100 @ 10: flow 1000, value 1000. D1 JCP 50 into cash: 1050 -> +5%. D2 buy 100 @ 10.5 (new money 1050): 200 x 10.5 + 50 = 2150; 2150/(1050+1050) = 1.0238095. D3: 200 x 11.55 + 50 = 2360; 2360/2150 = 1.0976744. TWR = 1.05 x 1.0238095 x 1.0976744 - 1 = 0.18 (check: 1.05 x 2150/2100 x 2360/2150 = 1.05 x 2360/2100 = 1.18).",
+      "tolerance": {
+        "abs": 1e-12
+      },
+      "tolerance_reason": "Exact decimal-friendly inputs; a few float operations.",
+      "sentinel_target": "deferred"
+    },
+    {
+      "id": "TWR-BOOK-CONTA",
+      "class": "synthetic",
+      "inputs": {
+        "days": [
+          "2024-03-04",
+          "2024-03-05",
+          "2024-03-06",
+          "2024-03-07"
+        ],
+        "closes": {
+          "TEST3": {
+            "2024-03-04": 10.0,
+            "2024-03-05": 11.0,
+            "2024-03-06": 11.0,
+            "2024-03-07": 12.1
+          }
+        },
+        "entries": [
+          {
+            "id": 1,
+            "trade_date": "2024-03-04",
+            "kind": "DEPOSIT",
+            "ticker": null,
+            "qty": 0,
+            "price": 0,
+            "amount": 1000.0,
+            "currency": "BRL"
+          },
+          {
+            "id": 2,
+            "trade_date": "2024-03-04",
+            "kind": "BUY",
+            "ticker": "TEST3",
+            "qty": 100,
+            "price": 10.0,
+            "amount": -1000.0,
+            "currency": "BRL"
+          },
+          {
+            "id": 3,
+            "trade_date": "2024-03-06",
+            "kind": "SELL",
+            "ticker": "TEST3",
+            "qty": 50,
+            "price": 11.0,
+            "amount": 550.0,
+            "currency": "BRL"
+          },
+          {
+            "id": 4,
+            "trade_date": "2024-03-06",
+            "kind": "WITHDRAW",
+            "ticker": null,
+            "qty": 0,
+            "price": 0,
+            "amount": -550.0,
+            "currency": "BRL"
+          }
+        ]
+      },
+      "expected": {
+        "values": [
+          1000.0,
+          1100.0,
+          550.0,
+          605.0
+        ],
+        "flows": [
+          1000.0,
+          0.0,
+          -550.0,
+          0.0
+        ],
+        "twr": 0.21
+      },
+      "derivation": "D0 deposit 1000 and buy: value 1000. D1 close 11: 1100 (+10%). D2 sell half at 11 and withdraw the 550: value 550, base 1100 - 550 = 550, return 0. D3 close 12.1: 605 (+10%). TWR = 1.1 x 1 x 1.1 - 1 = 0.21.",
+      "tolerance": {
+        "abs": 1e-12
+      },
+      "tolerance_reason": "Few float operations.",
+      "sentinel_target": "deferred"
+    },
+    {
+      "id": "TWR-SPLIT-RESTATE",
+      "class": "synthetic",
+      "inputs": {
+        "days": [
+          "2024-03-04",
+          "2024-03-05"
+        ],
+        "closes": {
+          "TEST3": {
+            "2024-03-04": 10.0,
+            "2024-03-05": 11.0
+          }
+        },
+        "entries": [
+          {
+            "id": 1,
+            "trade_date": "2024-03-04",
+            "kind": "BUY",
+            "ticker": "TEST3",
+            "qty": 100,
+            "price": 20.0,
+            "amount": -2000.0,
+            "currency": "BRL"
+          },
+          {
+            "id": 2,
+            "trade_date": "2024-03-05",
+            "kind": "SPLIT",
+            "ticker": "TEST3",
+            "qty": 0,
+            "price": 2.0,
+            "amount": 0.0,
+            "currency": "BRL"
+          }
+        ]
+      },
+      "expected": {
+        "values": [
+          2000.0,
+          2200.0
+        ],
+        "twr": 0.1
+      },
+      "derivation": "Closes are in today's units (after the 2:1 split): the 100 shares bought at 20 count as 200 at 10. D0: 200 x 10 = 2000 (= money paid, no fake loss). D1: 200 x 11 = 2200: +10%.",
+      "tolerance": {
+        "abs": 1e-12
+      },
+      "tolerance_reason": "Exact.",
+      "sentinel_target": "deferred"
+    },
+    {
+      "id": "MWR-XIRR",
+      "class": "synthetic",
+      "inputs": {
+        "cases": [
+          {
+            "flows": [
+              [
+                "2021-01-01",
+                -100.0
+              ],
+              [
+                "2022-01-01",
+                110.0
+              ]
+            ],
+            "irr": 0.1
+          },
+          {
+            "flows": [
+              [
+                "2021-01-01",
+                -100.0
+              ],
+              [
+                "2022-01-01",
+                -100.0
+              ],
+              [
+                "2023-01-01",
+                231.0
+              ]
+            ],
+            "irr": 0.1
+          },
+          {
+            "flows": [
+              [
+                "2021-01-01",
+                -100.0
+              ],
+              [
+                "2022-01-01",
+                -50.0
+              ]
+            ],
+            "irr": null
+          }
+        ]
+      },
+      "expected": {
+        "note": "irr per case"
+      },
+      "derivation": "365-day years (2021, 2022 are not leap years). Case 2: 100 x 1.1^2 + 100 x 1.1 = 121 + 110 = 231. Case 3 has no positive flow: undefined.",
+      "tolerance": {
+        "abs": 1e-09
+      },
+      "tolerance_reason": "Bisection with 200 halvings of [-0.99, 10] converges to ~1e-15; 1e-9 is the display precision of a rate in basis points with margin.",
+      "sentinel_target": "deferred"
+    },
+    {
+      "id": "MWR-EXCEL-XIRR",
+      "class": "published_reference",
+      "source": "Microsoft Support, 'XIRR function' worked example (https://support.microsoft.com/en-us/office/xirr-function-de1242ec-6477-445b-b11b-a303ad9adc9d): -10000 (2008-01-01), 2750 (2008-03-01), 4250 (2008-10-30), 3250 (2009-02-15), 2750 (2009-04-01) -> 0.373362535 (37.34%).",
+      "source_date": "live published source, retrieved 2026-11-10 (page dated 2026-05-05; the example table is stored in fixture microsoft_xirr and the test asserts the case equals it)",
+      "retrieved": "2026-11-10",
+      "fixtures": [
+        "microsoft_xirr"
+      ],
+      "inputs": {
+        "flows": [
+          [
+            "2008-01-01",
+            -10000.0
+          ],
+          [
+            "2008-03-01",
+            2750.0
+          ],
+          [
+            "2008-10-30",
+            4250.0
+          ],
+          [
+            "2009-02-15",
+            3250.0
+          ],
+          [
+            "2009-04-01",
+            2750.0
+          ]
+        ]
+      },
+      "expected": {
+        "irr": 0.373362535
+      },
+      "derivation": "Published; Excel also discounts by days/365. An independent bisection (in the test: sum of v / (1 + x)^(days/365) = 0, 200 halvings of [0, 1]) gives 0.3733625335.",
+      "tolerance": {
+        "abs": 1e-08
+      },
+      "tolerance_reason": "Excel iterates to 0.000001% (1e-8) and the doc prints 9 decimals.",
+      "sentinel_target": "deferred"
+    },
+    {
+      "id": "TWR-HPERF-E2E",
+      "class": "synthetic",
+      "inputs": {
+        "entries": "TWR-BOOK-CARTEIRA entries",
+        "today": "2024-03-07",
+        "cdi_daily_pct": 0.04
+      },
+      "expected": {
+        "twr": 0.18,
+        "cdi": "1.0004^3 - 1",
+        "pct_cdi": "0.18 / (1.0004^3 - 1)"
+      },
+      "derivation": "Same book as TWR-BOOK-CARTEIRA; CDI: 4 business days, each day's rate accrues into the next, so 3 accruals.",
+      "tolerance": {
+        "abs": 1e-12
+      },
+      "tolerance_reason": "As above.",
+      "sentinel_target": "deferred"
+    }
+  ]
+}

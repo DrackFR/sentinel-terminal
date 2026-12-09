@@ -1,0 +1,192 @@
+{
+  "publisher": "Banco Central do Brasil, Olinda PTAX service (CotacaoMoedaPeriodo), open data, no key",
+  "retrieved": "2026-11-10",
+  "USD": {
+    "url": "https://olinda.bcb.gov.br/olinda/servico/PTAX/versao/v1/odata/CotacaoMoedaPeriodo(moeda=@moeda,dataInicial=@dataInicial,dataFinalCotacao=@dataFinalCotacao)?@moeda='USD'&@dataInicial='02-08-2024'&@dataFinalCotacao='02-15-2024'&$format=json",
+    "note": "every bulletin of 8-15 Feb 2024 (12-13 Feb: Carnaval, no bulletin; 14 Feb, Ash Wednesday: late opening)",
+    "value": [
+      {
+        "paridadeCompra": 1.0,
+        "paridadeVenda": 1.0,
+        "cotacaoCompra": 4.977,
+        "cotacaoVenda": 4.9776,
+        "dataHoraCotacao": "2024-02-08 10:09:27.532",
+        "tipoBoletim": "Abertura"
+      },
+      {
+        "paridadeCompra": 1.0,
+        "paridadeVenda": 1.0,
+        "cotacaoCompra": 4.9766,
+        "cotacaoVenda": 4.9771,
+        "dataHoraCotacao": "2024-02-08 11:06:26.846",
+        "tipoBoletim": "Intermediário"
+      },
+      {
+        "paridadeCompra": 1.0,
+        "paridadeVenda": 1.0,
+        "cotacaoCompra": 4.9807,
+        "cotacaoVenda": 4.9813,
+        "dataHoraCotacao": "2024-02-08 12:09:27.121",
+        "tipoBoletim": "Intermediário"
+      },
+      {
+        "paridadeCompra": 1.0,
+        "paridadeVenda": 1.0,
+        "cotacaoCompra": 4.9849,
+        "cotacaoVenda": 4.9855,
+        "dataHoraCotacao": "2024-02-08 15:58:03.344",
+        "tipoBoletim": "Intermediário"
+      },
+      {
+        "paridadeCompra": 1.0,
+        "paridadeVenda": 1.0,
+        "cotacaoCompra": 4.9798,
+        "cotacaoVenda": 4.9804,
+        "dataHoraCotacao": "2024-02-08 15:58:03.35",
+        "tipoBoletim": "Fechamento"
+      },
+      {
+        "paridadeCompra": 1.0,
+        "paridadeVenda": 1.0,
+        "cotacaoCompra": 4.979,
+        "cotacaoVenda": 4.9796,
+        "dataHoraCotacao": "2024-02-09 10:11:29.159",
+        "tipoBoletim": "Abertura"
+      },
+      {
+        "paridadeCompra": 1.0,
+        "paridadeVenda": 1.0,
+        "cotacaoCompra": 4.9716,
+        "cotacaoVenda": 4.9722,
+        "dataHoraCotacao": "2024-02-09 11:03:26.41",
+        "tipoBoletim": "Intermediário"
+      },
+      {
+        "paridadeCompra": 1.0,
+        "paridadeVenda": 1.0,
+        "cotacaoCompra": 4.9676,
+        "cotacaoVenda": 4.9682,
+        "dataHoraCotacao": "2024-02-09 12:07:27.639",
+        "tipoBoletim": "Intermediário"
+      },
+      {
+        "paridadeCompra": 1.0,
+        "paridadeVenda": 1.0,
+        "cotacaoCompra": 4.9661,
+        "cotacaoVenda": 4.9667,
+        "dataHoraCotacao": "2024-02-09 17:00:17.356",
+        "tipoBoletim": "Intermediário"
+      },
+      {
+        "paridadeCompra": 1.0,
+        "paridadeVenda": 1.0,
+        "cotacaoCompra": 4.9711,
+        "cotacaoVenda": 4.9717,
+        "dataHoraCotacao": "2024-02-09 17:00:17.365",
+        "tipoBoletim": "Fechamento"
+      },
+      {
+        "paridadeCompra": 1.0,
+        "paridadeVenda": 1.0,
+        "cotacaoCompra": 4.9721,
+        "cotacaoVenda": 4.9727,
+        "dataHoraCotacao": "2024-02-14 14:41:29.463",
+        "tipoBoletim": "Abertura"
+      },
+      {
+        "paridadeCompra": 1.0,
+        "paridadeVenda": 1.0,
+        "cotacaoCompra": 4.9712,
+        "cotacaoVenda": 4.9718,
+        "dataHoraCotacao": "2024-02-14 16:08:18.883",
+        "tipoBoletim": "Intermediário"
+      },
+      {
+        "paridadeCompra": 1.0,
+        "paridadeVenda": 1.0,
+        "cotacaoCompra": 4.9717,
+        "cotacaoVenda": 4.9723,
+        "dataHoraCotacao": "2024-02-14 16:08:18.894",
+        "tipoBoletim": "Fechamento"
+      },
+      {
+        "paridadeCompra": 1.0,
+        "paridadeVenda": 1.0,
+        "cotacaoCompra": 4.9709,
+        "cotacaoVenda": 4.9715,
+        "dataHoraCotacao": "2024-02-15 10:08:29.141",
+        "tipoBoletim": "Abertura"
+      },
+      {
+        "paridadeCompra": 1.0,
+        "paridadeVenda": 1.0,
+        "cotacaoCompra": 4.966,
+        "cotacaoVenda": 4.9666,
+        "dataHoraCotacao": "2024-02-15 11:08:26.602",
+        "tipoBoletim": "Intermediário"
+      },
+      {
+        "paridadeCompra": 1.0,
+        "paridadeVenda": 1.0,
+        "cotacaoCompra": 4.967,
+        "cotacaoVenda": 4.9676,
+        "dataHoraCotacao": "2024-02-15 12:04:26.635",
+        "tipoBoletim": "Intermediário"
+      },
+      {
+        "paridadeCompra": 1.0,
+        "paridadeVenda": 1.0,
+        "cotacaoCompra": 4.9776,
+        "cotacaoVenda": 4.9782,
+        "dataHoraCotacao": "2024-02-15 15:48:58.702",
+        "tipoBoletim": "Intermediário"
+      },
+      {
+        "paridadeCompra": 1.0,
+        "paridadeVenda": 1.0,
+        "cotacaoCompra": 4.9704,
+        "cotacaoVenda": 4.971,
+        "dataHoraCotacao": "2024-02-15 15:48:58.708",
+        "tipoBoletim": "Fechamento"
+      }
+    ]
+  },
+  "EUR": {
+    "url": "https://olinda.bcb.gov.br/olinda/servico/PTAX/versao/v1/odata/CotacaoMoedaPeriodo(moeda=@moeda,dataInicial=@dataInicial,dataFinalCotacao=@dataFinalCotacao)?@moeda='EUR'&@dataInicial='02-08-2024'&@dataFinalCotacao='02-15-2024'&$filter=tipoBoletim%20eq%20'Fechamento'&$format=json",
+    "note": "closing bulletins only",
+    "value": [
+      {
+        "paridadeCompra": 1.0759,
+        "paridadeVenda": 1.0763,
+        "cotacaoCompra": 5.3578,
+        "cotacaoVenda": 5.3604,
+        "dataHoraCotacao": "2024-02-08 15:58:03.35",
+        "tipoBoletim": "Fechamento"
+      },
+      {
+        "paridadeCompra": 1.0784,
+        "paridadeVenda": 1.0788,
+        "cotacaoCompra": 5.3608,
+        "cotacaoVenda": 5.3635,
+        "dataHoraCotacao": "2024-02-09 17:00:17.365",
+        "tipoBoletim": "Fechamento"
+      },
+      {
+        "paridadeCompra": 1.0727,
+        "paridadeVenda": 1.0728,
+        "cotacaoCompra": 5.3331,
+        "cotacaoVenda": 5.3343,
+        "dataHoraCotacao": "2024-02-14 16:08:18.894",
+        "tipoBoletim": "Fechamento"
+      },
+      {
+        "paridadeCompra": 1.0761,
+        "paridadeVenda": 1.0762,
+        "cotacaoCompra": 5.3486,
+        "cotacaoVenda": 5.3498,
+        "dataHoraCotacao": "2024-02-15 15:48:58.708",
+        "tipoBoletim": "Fechamento"
+      }
+    ]
+  }
+}

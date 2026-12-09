@@ -1,0 +1,355 @@
+# SPEC-0028 §4.7.5: imported cases not executed yet; owner = Spec id, P-01 or "future".
+
+[[case]]
+id = "CAL-VX-EXPIRY"
+file = "calendars.json"
+owner = "future"
+scope = "VX futures expiry calendar: no Sentinel owner yet"
+
+[[case]]
+id = "CAL-CRYPTO-ANNUALISATION"
+file = "calendars.json"
+owner = "SPEC-0017"
+scope = "crypto annualisation (SQuant)"
+
+[[case]]
+id = "CA-01"
+file = "corporate_actions.json"
+owner = "P-01"
+scope = "corporate-action restatement"
+
+[[case]]
+id = "CA-02"
+file = "corporate_actions.json"
+owner = "P-01"
+scope = "corporate-action restatement"
+
+[[case]]
+id = "CA-04"
+file = "corporate_actions.json"
+owner = "P-01"
+scope = "corporate-action restatement"
+
+[[case]]
+id = "CA-05"
+file = "corporate_actions.json"
+owner = "P-01"
+scope = "corporate-action restatement"
+
+[[case]]
+id = "CA-07"
+file = "corporate_actions.json"
+owner = "P-01"
+scope = "corporate-action restatement"
+
+[[case]]
+id = "CA-08"
+file = "corporate_actions.json"
+owner = "P-01"
+scope = "corporate-action restatement"
+
+[[case]]
+id = "FX-CROSS"
+file = "fx_rebalancing.json"
+owner = "SPEC-0017"
+scope = "fx and rebalancing"
+
+[[case]]
+id = "FX-TO-BRL"
+file = "fx_rebalancing.json"
+owner = "SPEC-0017"
+scope = "fx and rebalancing"
+
+[[case]]
+id = "RB-TRADE-INITIAL"
+file = "fx_rebalancing.json"
+owner = "SPEC-0017"
+scope = "fx and rebalancing"
+
+[[case]]
+id = "RB-TRADE-REBALANCE"
+file = "fx_rebalancing.json"
+owner = "SPEC-0017"
+scope = "fx and rebalancing"
+
+[[case]]
+id = "RB-SIMULATE-EW"
+file = "fx_rebalancing.json"
+owner = "SPEC-0017"
+scope = "fx and rebalancing"
+
+[[case]]
+id = "RB-SCHEDULE"
+file = "fx_rebalancing.json"
+owner = "SPEC-0017"
+scope = "fx and rebalancing"
+
+[[case]]
+id = "OFF-CDI-ACCUM-B3"
+file = "official.json"
+owner = "SPEC-0030"
+scope = "CDI accumulation (rates owner)"
+
+[[case]]
+id = "OFF-CDI-MONTH-BCB"
+file = "official.json"
+owner = "SPEC-0030"
+scope = "CDI accumulation (rates owner)"
+
+[[case]]
+id = "OFF-VX-EXPIRY"
+file = "official.json"
+owner = "future"
+scope = "VX futures expiry calendar: no Sentinel owner yet"
+
+[[case]]
+id = "OFF-CDI-ACCUM-B3-2015-2020"
+file = "official.json"
+owner = "SPEC-0030"
+scope = "CDI accumulation (rates owner)"
+
+[[case]]
+id = "OFF-CDI-MONTH-BCB-2015-2020"
+file = "official.json"
+owner = "SPEC-0030"
+scope = "CDI accumulation (rates owner)"
+
+[[case]]
+id = "OFF-VX-EXPIRY-HISTORY"
+file = "official.json"
+owner = "future"
+scope = "VX futures expiry calendar: no Sentinel owner yet"
+
+[[case]]
+id = "OFF-NORMAL-QUANTILES"
+file = "official.json"
+owner = "SPEC-0017"
+scope = "normal quantiles (risk owner)"
+
+[[case]]
+id = "OFF-CDI-ACCUM-BCB"
+file = "official.json"
+owner = "SPEC-0030"
+scope = "CDI accumulation (rates owner)"
+
+[[case]]
+id = "OPT-HAUG-BS"
+file = "options.json"
+owner = "SPEC-0017"
+scope = "options"
+
+[[case]]
+id = "OPT-HAUG-MERTON"
+file = "options.json"
+owner = "SPEC-0017"
+scope = "options"
+
+[[case]]
+id = "OPT-HULL-PRICE"
+file = "options.json"
+owner = "SPEC-0017"
+scope = "options"
+
+[[case]]
+id = "OPT-HULL-GREEKS"
+file = "options.json"
+owner = "SPEC-0017"
+scope = "options"
+
+[[case]]
+id = "OPT-GRID"
+file = "options.json"
+owner = "SPEC-0017"
+scope = "options"
+
+[[case]]
+id = "OPT-PARITY"
+file = "options.json"
+owner = "SPEC-0017"
+scope = "options"
+
+[[case]]
+id = "OPT-IV-ROUNDTRIP"
+file = "options.json"
+owner = "SPEC-0017"
+scope = "options"
+
+[[case]]
+id = "OPT-IV-REFUSALS"
+file = "options.json"
+owner = "SPEC-0017"
+scope = "options"
+
+[[case]]
+id = "OPT-DU-TIME"
+file = "options.json"
+owner = "SPEC-0017"
+scope = "options"
+
+[[case]]
+id = "OPT-QUADRATURE"
+file = "options.json"
+owner = "SPEC-0017"
+scope = "options"
+
+[[case]]
+id = "OPT-GREEKS-FD"
+file = "options.json"
+owner = "SPEC-0017"
+scope = "options"
+
+[[case]]
+id = "TWR-CHAIN"
+file = "performance.json"
+owner = "SPEC-0017"
+scope = "performance"
+
+[[case]]
+id = "TWR-FLOWS-ONLY"
+file = "performance.json"
+owner = "SPEC-0017"
+scope = "performance"
+
+[[case]]
+id = "TWR-BOOK-CARTEIRA"
+file = "performance.json"
+owner = "SPEC-0017"
+scope = "performance"
+
+[[case]]
+id = "TWR-BOOK-CONTA"
+file = "performance.json"
+owner = "SPEC-0017"
+scope = "performance"
+
+[[case]]
+id = "TWR-SPLIT-RESTATE"
+file = "performance.json"
+owner = "SPEC-0017"
+scope = "performance"
+
+[[case]]
+id = "MWR-XIRR"
+file = "performance.json"
+owner = "SPEC-0017"
+scope = "performance"
+
+[[case]]
+id = "MWR-EXCEL-XIRR"
+file = "performance.json"
+owner = "SPEC-0017"
+scope = "performance"
+
+[[case]]
+id = "TWR-HPERF-E2E"
+file = "performance.json"
+owner = "SPEC-0017"
+scope = "performance"
+
+[[case]]
+id = "PIT-TR-CHAIN"
+file = "pit.json"
+owner = "P-01"
+scope = "total-return chain over corporate actions"
+
+[[case]]
+id = "PIT-TR-ANALYSE"
+file = "pit.json"
+owner = "P-01"
+scope = "total-return chain over corporate actions"
+
+[[case]]
+id = "PIT-CDI"
+file = "pit.json"
+owner = "SPEC-0030"
+scope = "CDI accumulation (rates owner)"
+
+[[case]]
+id = "PIT-TWR-BOOK"
+file = "pit.json"
+owner = "SPEC-0017"
+scope = "point-in-time analytics"
+
+[[case]]
+id = "PIT-BTST-ENGINE"
+file = "pit.json"
+owner = "SPEC-0017"
+scope = "point-in-time analytics"
+
+[[case]]
+id = "PIT-DCF-ASOF"
+file = "pit.json"
+owner = "SPEC-0017"
+scope = "point-in-time analytics"
+
+[[case]]
+id = "PIT-BETA-ASOF"
+file = "pit.json"
+owner = "SPEC-0017"
+scope = "point-in-time analytics"
+
+[[case]]
+id = "REC-MULTI-ACCOUNT"
+file = "portfolio_reconcile.json"
+owner = "SPEC-0017"
+scope = "portfolio"
+
+[[case]]
+id = "REC-MISSING-FX"
+file = "portfolio_reconcile.json"
+owner = "SPEC-0017"
+scope = "portfolio"
+
+[[case]]
+id = "RT-DI1-PU"
+file = "rates.json"
+owner = "SPEC-0030"
+scope = "rates (DI1 PU, forwards, LTN, CDI)"
+
+[[case]]
+id = "RT-FORWARD"
+file = "rates.json"
+owner = "SPEC-0030"
+scope = "rates (DI1 PU, forwards, LTN, CDI)"
+
+[[case]]
+id = "RT-LTN"
+file = "rates.json"
+owner = "SPEC-0030"
+scope = "rates (DI1 PU, forwards, LTN, CDI)"
+
+[[case]]
+id = "RT-CDI-CONSTANT"
+file = "rates.json"
+owner = "SPEC-0030"
+scope = "rates (DI1 PU, forwards, LTN, CDI)"
+
+[[case]]
+id = "RT-CDI-TIMING"
+file = "rates.json"
+owner = "SPEC-0030"
+scope = "rates (DI1 PU, forwards, LTN, CDI)"
+
+[[case]]
+id = "VAR-HIST-LADDER"
+file = "risk.json"
+owner = "SPEC-0017"
+scope = "risk"
+
+[[case]]
+id = "VAR-HIST-FRACTIONAL-K"
+file = "risk.json"
+owner = "SPEC-0017"
+scope = "risk"
+
+[[case]]
+id = "VAR-PARAM"
+file = "risk.json"
+owner = "SPEC-0017"
+scope = "risk"
+
+[[case]]
+id = "VAR-PORTFOLIO"
+file = "risk.json"
+owner = "SPEC-0017"
+scope = "risk"

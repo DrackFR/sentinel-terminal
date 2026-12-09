@@ -1,0 +1,22 @@
+{
+  "publisher": "NIST/SEMATECH e-Handbook of Statistical Methods, 1.3.6.7.2 Critical Values of the Student's t Distribution",
+  "retrieved": "2026-11-10",
+  "url": "https://www.itl.nist.gov/div898/handbook/eda/section3/eda3672.htm",
+  "note": "Upper-tail critical values; the table's last row (infinite degrees of freedom) is the standard normal, printed to 3 decimals.",
+  "probabilities": [
+    0.9,
+    0.95,
+    0.975,
+    0.99,
+    0.995,
+    0.999
+  ],
+  "normal_row": [
+    1.282,
+    1.645,
+    1.96,
+    2.326,
+    2.576,
+    3.09
+  ]
+}

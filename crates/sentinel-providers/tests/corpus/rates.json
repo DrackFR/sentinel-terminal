@@ -1,0 +1,135 @@
+{
+  "corpus": "rates",
+  "version": 1,
+  "description": "DU/252 compounding (DI1 PU, forward rates, flat-forward interpolation, LTN pricing) and CDI accrual (quantdata.cdi_index: the SGS 12 daily rate of a business day accrues into the next one).",
+  "cases": [
+    {
+      "id": "RT-DI1-PU",
+      "class": "synthetic",
+      "inputs": {
+        "rate": 0.1,
+        "du": 252
+      },
+      "expected": {
+        "pu": 90909.09090909091,
+        "dv01": 8.264462809917354
+      },
+      "derivation": "PU = 100000 / 1.10^(252/252) = 90909.0909. DV01 = PU x (DU/252)/(1+i) x 1e-4 = 90909.09 / 1.1 x 1e-4 = 82644.63 x 1e-4 = 8.2645 (R$ per contract per bp). Round trip rate_from_pu(PU, 252) = 0.10.",
+      "tolerance": {
+        "rel": 1e-12
+      },
+      "tolerance_reason": "One power and one division.",
+      "sentinel_target": "deferred"
+    },
+    {
+      "id": "RT-FORWARD",
+      "class": "synthetic",
+      "inputs": {
+        "v1": [
+          126,
+          0.1
+        ],
+        "v2": [
+          252,
+          0.11
+        ],
+        "at": 189
+      },
+      "expected": {
+        "forward": 0.1200909090909091,
+        "flat_forward_189": "1.1^(1/3) x 1.11^(2/3) - 1"
+      },
+      "derivation": "f = (1.11^(252/252) / 1.10^(126/252))^(252/126) - 1 = 1.11^2/1.10 - 1 = 1.2321/1.1 - 1 = 0.120090909. At 189 DU: factor = 1.1^0.5 x (1+f)^(63/252) = 1.1^0.5 x (1.11^2/1.1)^0.25 = 1.1^0.25 x 1.11^0.5; rate = factor^(252/189) - 1 = 1.1^(1/3) x 1.11^(2/3) - 1. Before the first vertex the first rate is used; past the last, None.",
+      "tolerance": {
+        "rel": 1e-12
+      },
+      "tolerance_reason": "A few powers; closed form evaluated in the test.",
+      "sentinel_target": "deferred"
+    },
+    {
+      "id": "RT-LTN",
+      "class": "synthetic",
+      "inputs": {
+        "settle": "2025-01-02",
+        "maturity": "2026-01-01",
+        "rate": 0.12
+      },
+      "expected": {
+        "du": 252,
+        "pu": 892.857142,
+        "pu_if_rounded": 892.857143,
+        "pu_formula": "trunc6(1000 / 1.12^(DU/252))",
+        "second_settle": {
+          "settle": "2025-07-01",
+          "du": 130,
+          "pu": 943.212939
+        }
+      },
+      "derivation": "DU from CAL-BR-DU: [2025-01-02, 2026-01-01) = 252 (2025 has 252 business days; 1 Jan 2025 is before the settle date). PU = 1000/1.12^(252/252) = 892.857142857..., truncated (STN T-6 rule as bonds.py documents) = 892.857142; rounding would give 892.857143, so this case separates truncation from rounding. Second settle 2025-07-01: DU = 130 (business days Jul 23, Aug 21, Sep 22, Oct 23, Nov 19 [20 Nov is a holiday; 15 Nov a Saturday], Dec 22 [25 Dec]); PU = 1000 / 1.12^(130/252) = 1000 / exp(0.515873 x 0.113328685) = 943.212939929..., truncated 943.212939. The test re-derives both values in 50-digit decimal arithmetic (ln/exp) and truncates by integer floor.",
+      "tolerance": {
+        "abs": 1e-09
+      },
+      "tolerance_reason": "The product truncates to 6 decimals; the expected values are hand numbers with 6 decimals, re-derived in the test from exact decimal arithmetic truncated by integer floor (not with the product's Decimal.quantize), so they must agree to the representation of a 6-decimal number (1e-9 only absorbs float formatting). One unit of the 6th decimal (1e-6, truncation vs rounding) fails it.",
+      "sentinel_target": "deferred"
+    },
+    {
+      "id": "RT-CDI-CONSTANT",
+      "class": "synthetic",
+      "inputs": {
+        "annual": 0.1365,
+        "start": "2025-01-02",
+        "business_days": 252
+      },
+      "expected": {
+        "index_after_252_du": 1.1365
+      },
+      "derivation": "Daily factor d = 1.1365^(1/252) - 1 on each of 252 consecutive Brazilian business days; the index on the 253rd business day is (1+d)^252 = 1.1365. The index on the start date is 1.0.",
+      "tolerance": {
+        "rel": 1e-12
+      },
+      "tolerance_reason": "252 multiplications accumulate ~252 ulp (~6e-14) of rounding.",
+      "sentinel_target": "deferred"
+    },
+    {
+      "id": "RT-CDI-TIMING",
+      "class": "synthetic",
+      "inputs": {
+        "dates": [
+          "2024-02-08",
+          "2024-02-09",
+          "2024-02-12",
+          "2024-02-14",
+          "2024-02-15"
+        ],
+        "rates": {
+          "2024-02-08": 0.0004,
+          "2024-02-09": 0.0005,
+          "2024-02-14": 0.0006,
+          "2024-02-15": 0.0007
+        }
+      },
+      "expected": {
+        "index_formula": [
+          "1",
+          "1.0004",
+          "1.0004 x 1.0005",
+          "1.0004 x 1.0005",
+          "1.0004 x 1.0005 x 1.0006"
+        ],
+        "index": [
+          1.0,
+          1.0004,
+          1.0009002,
+          1.0009002,
+          1.00150074012
+        ]
+      },
+      "derivation": "idx(d) = product of (1 + r_s) over rate days s with dates[0] <= s < d. 9 Feb: 1.0004. Mon 12 Feb (Carnaval: no CDI, on the calendar because another market traded): the 9 Feb rate has accrued, 1.0004 x 1.0005 = 1.0009002. Wed 14 Feb: no rate on 12-13 Feb, same 1.0009002. Thu 15 Feb: x 1.0006 = 1.00150074012. A rate dated d never moves idx(d) (it accrues into the next day).",
+      "tolerance": {
+        "rel": 1e-14
+      },
+      "tolerance_reason": "Two or three multiplications.",
+      "sentinel_target": "deferred"
+    }
+  ]
+}

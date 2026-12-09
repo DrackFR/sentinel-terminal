@@ -1,0 +1,124 @@
+{
+  "corpus": "pit",
+  "version": 1,
+  "description": "Point-in-time invariance: data dated (or appended) after a date d must not change any result as of d. Each case names the perturbation applied after d and what must stay identical. All synthetic; 'identical' means bit-for-bit unless a tolerance is given.",
+  "cases": [
+    {
+      "id": "PIT-TR-CHAIN",
+      "class": "synthetic",
+      "inputs": {
+        "perturbation": "append 30 random closes, 3 dividends and a 3:1 split after index k; rewrite nothing before k"
+      },
+      "expected": {
+        "invariant": "pr[:k+1] and tr[:k+1] unchanged"
+      },
+      "derivation": "Each step uses only closes i-1 and i and the events of i.",
+      "tolerance": {
+        "exact": true
+      },
+      "tolerance_reason": "Same float operations in the same order.",
+      "sentinel_target": "deferred"
+    },
+    {
+      "id": "PIT-TR-ANALYSE",
+      "class": "synthetic",
+      "inputs": {
+        "perturbation": "append later bars and a proceed whose last cum date is the old last bar"
+      },
+      "expected": {
+        "invariant": "dates/tr/pr up to d unchanged; the proceed enters on the first appended session, never on d"
+      },
+      "derivation": "A proceed goes ex on the session after its last cum date: with d the last bar, it cannot exist in the as-of-d series.",
+      "tolerance": {
+        "exact": true
+      },
+      "tolerance_reason": "Rounded output (6 decimals) of the same operations.",
+      "sentinel_target": "deferred"
+    },
+    {
+      "id": "PIT-CDI",
+      "class": "synthetic",
+      "inputs": {
+        "perturbation": "rates on and after d rewritten (revised), later rates appended"
+      },
+      "expected": {
+        "invariant": "idx(s) for s <= d unchanged"
+      },
+      "derivation": "The rate dated d accrues into the next day, so even a revision of d's own rate cannot move idx(d).",
+      "tolerance": {
+        "exact": true
+      },
+      "tolerance_reason": "Same products.",
+      "sentinel_target": "deferred"
+    },
+    {
+      "id": "PIT-TWR-BOOK",
+      "class": "synthetic",
+      "inputs": {
+        "perturbation": "ledger entries dated after d (buy, dividend, withdrawal) and later closes"
+      },
+      "expected": {
+        "invariant": "values, flows and TWR index up to d unchanged",
+        "non_vacuity": "a close changed BEFORE d does change the values up to d"
+      },
+      "derivation": "Entries count on their own business day; nothing earlier reads them.",
+      "tolerance": {
+        "exact": true
+      },
+      "tolerance_reason": "Same operations.",
+      "sentinel_target": "deferred"
+    },
+    {
+      "id": "PIT-BTST-ENGINE",
+      "class": "synthetic",
+      "inputs": {
+        "perturbation": "closes, total-return index and proceeds after rebalance day R rewritten; a new listing after R"
+      },
+      "expected": {
+        "invariant": "weights decided on R and portfolio values up to R unchanged (docs/backtest-eligibility.md, 'No look-ahead')",
+        "non_vacuity": "closes changed BEFORE R (inside the lookback window) do change the optimised weights on R; a proceed dated the session before R raises the DY score by amount / close (one dated R does not), and a close at the end of the momentum window scales 1 + MOM by the same factor"
+      },
+      "derivation": "Eligibility and estimation windows end on the session before R; the trade uses R's close.",
+      "tolerance": {
+        "abs": 1e-12
+      },
+      "tolerance_reason": "Identical inputs give identical floats; 1e-12 only absorbs dict-order summation differences.",
+      "sentinel_target": "deferred"
+    },
+    {
+      "id": "PIT-DCF-ASOF",
+      "class": "synthetic",
+      "inputs": {
+        "perturbation": "seeded random tails after asof: prices, benchmark, Treasury curve, a 10-K/A restating FY2019 and FY2020 filed after asof, a new cover-page share count, a new FY2021 10-K"
+      },
+      "expected": {
+        "invariant": "the whole historical answer is identical (wall-clock stamps excluded) for three different tails"
+      },
+      "derivation": "docs/dcf-point-in-time.md: every input is taken as known by the end of asof.",
+      "tolerance": {
+        "exact": true
+      },
+      "tolerance_reason": "JSON-serialised answers compared.",
+      "sentinel_target": "deferred"
+    },
+    {
+      "id": "PIT-BETA-ASOF",
+      "class": "synthetic",
+      "inputs": {
+        "construction": "weekly security returns = 1.5 x benchmark returns + 0.001 exactly up to asof; after asof the relation changes (beta 0.2)"
+      },
+      "expected": {
+        "beta_raw": 1.5,
+        "alpha": 0.001,
+        "r2": 1.0,
+        "invariant": "same value with or without the later data"
+      },
+      "derivation": "OLS on an exact linear relation recovers its slope and intercept.",
+      "tolerance": {
+        "abs": 1e-09
+      },
+      "tolerance_reason": "Weekly returns built from closes that are products of float factors: ~1e-15 relative noise per return; 1e-9 on the slope.",
+      "sentinel_target": "deferred"
+    }
+  ]
+}

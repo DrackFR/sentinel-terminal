@@ -1,0 +1,244 @@
+{
+  "corpus": "fx_rebalancing",
+  "version": 1,
+  "description": "Currency conversion (fx.cross, quantdata.to_brl with PTAX carried forward) and portfolio rebalancing (backtest.trade, backtest.simulate, backtest.schedule).",
+  "cases": [
+    {
+      "id": "FX-CROSS",
+      "class": "synthetic",
+      "inputs": {
+        "values_brl": {
+          "BRL": 1.0,
+          "USD": 5.0,
+          "EUR": 5.5,
+          "JPY": 0.035,
+          "GBP": null
+        },
+        "ccys": [
+          "BRL",
+          "USD",
+          "EUR",
+          "JPY",
+          "GBP"
+        ]
+      },
+      "expected": {
+        "EUR/USD": 1.1,
+        "USD/JPY": 142.85714285714286,
+        "USD/BRL": 5.0,
+        "BRL/USD": 0.2,
+        "diagonal": 1.0,
+        "missing": null
+      },
+      "derivation": "cross[a][b] = price of a in b = v_a / v_b with BRL as pivot: EUR in USD = 5.5/5 = 1.1; USD in JPY = 5/0.035 = 142.857; triangular consistency cross[a][b] x cross[b][c] = cross[a][c]; a currency without a fixing gives null, not 0.",
+      "tolerance": {
+        "rel": 1e-12
+      },
+      "tolerance_reason": "One division each.",
+      "sentinel_target": "deferred"
+    },
+    {
+      "id": "FX-TO-BRL",
+      "class": "synthetic",
+      "inputs": {
+        "usd": {
+          "dates": [
+            "2024-02-07",
+            "2024-02-09",
+            "2024-02-12",
+            "2024-02-13",
+            "2024-02-14"
+          ],
+          "close": [
+            99.0,
+            100.0,
+            101.0,
+            102.0,
+            103.0
+          ],
+          "tr": [
+            0.99,
+            1.0,
+            1.01,
+            1.02,
+            1.03
+          ],
+          "divs": [
+            [
+              "2024-02-13",
+              0.5
+            ]
+          ]
+        },
+        "ptax": {
+          "2024-02-08": 4.95,
+          "2024-02-09": 4.97,
+          "2024-02-14": 4.99
+        }
+      },
+      "expected": {
+        "dates": [
+          "2024-02-09",
+          "2024-02-12",
+          "2024-02-13",
+          "2024-02-14"
+        ],
+        "close": [
+          497.0,
+          501.97,
+          506.94,
+          513.97
+        ],
+        "divs": [
+          [
+            "2024-02-13",
+            2.485
+          ]
+        ],
+        "currency": "BRL"
+      },
+      "derivation": "Each USD value x the PTAX of its date, the last fixing carried forward over Brazilian holidays (12-13 Feb 2024 Carnaval: 4.97 of Fri 9 Feb). 7 Feb is before the first fixing (8 Feb): dropped, not converted at a later rate. 100 x 4.97 = 497; 101 x 4.97 = 501.97; 102 x 4.97 = 506.94; 103 x 4.99 = 513.97; dividend 0.5 x 4.97 = 2.485. BRL return = (1 + USD return)(1 + FX return) - 1.",
+      "tolerance": {
+        "rel": 1e-12
+      },
+      "tolerance_reason": "One multiplication each.",
+      "sentinel_target": "deferred"
+    },
+    {
+      "id": "RB-TRADE-INITIAL",
+      "class": "synthetic",
+      "inputs": {
+        "value": 100.0,
+        "current": {},
+        "target": {
+          "A": 0.5,
+          "B": 0.5
+        },
+        "bps": 10
+      },
+      "expected": {
+        "post": 99.9000999000999,
+        "traded": 99.9000999000999
+      },
+      "derivation": "Buying from cash: traded = post (all of it), post = V - c x post -> post = V/(1 + c) = 100/1.001.",
+      "tolerance": {
+        "rel": 1e-11
+      },
+      "tolerance_reason": "The product solves the fixed point by iteration to 1e-12 x value.",
+      "sentinel_target": "deferred"
+    },
+    {
+      "id": "RB-TRADE-REBALANCE",
+      "class": "synthetic",
+      "inputs": {
+        "value": 150.0,
+        "current": {
+          "A": 100.0,
+          "B": 50.0
+        },
+        "target": {
+          "A": 0.5,
+          "B": 0.5
+        },
+        "bps": 20
+      },
+      "expected": {
+        "post": 149.9,
+        "traded": 50.0
+      },
+      "derivation": "For post p between 100 and 200: traded = (100 - p/2) + (p/2 - 50) = 50 regardless of p; cost = 0.002 x 50 = 0.1; post = 149.9.",
+      "tolerance": {
+        "rel": 1e-11
+      },
+      "tolerance_reason": "Fixed-point iteration tolerance.",
+      "sentinel_target": "deferred"
+    },
+    {
+      "id": "RB-SIMULATE-EW",
+      "class": "synthetic",
+      "inputs": {
+        "dates": [
+          "2024-01-30",
+          "2024-01-31",
+          "2024-02-01"
+        ],
+        "px": {
+          "A": [
+            10.0,
+            20.0,
+            10.0
+          ],
+          "B": [
+            10.0,
+            10.0,
+            10.0
+          ]
+        },
+        "targets": {
+          "0": {
+            "A": 0.5,
+            "B": 0.5
+          },
+          "1": {
+            "A": 0.5,
+            "B": 0.5
+          }
+        },
+        "bps": 0,
+        "capital": 100.0
+      },
+      "expected": {
+        "values": [
+          100.0,
+          150.0,
+          112.5
+        ],
+        "buy_and_hold_last": 100.0,
+        "turnover_day1": 0.16666666666666666
+      },
+      "derivation": "D0: 5 units each. D1: A doubles: 100 + 50 = 150; rebalance to 75/75: A 3.75 units, B 7.5. D2: A back to 10: 37.5 + 75 = 112.5 (buy-and-hold would be 50 + 50 = 100). Turnover D1 = 1/2 x (|0.5 - 2/3| + |0.5 - 1/3|) = 1/6.",
+      "tolerance": {
+        "abs": 1e-12
+      },
+      "tolerance_reason": "Exact binary fractions.",
+      "sentinel_target": "deferred"
+    },
+    {
+      "id": "RB-SCHEDULE",
+      "class": "synthetic",
+      "inputs": {
+        "dates": [
+          "2024-01-30",
+          "2024-01-31",
+          "2024-02-01",
+          "2024-02-29",
+          "2024-03-01",
+          "2024-03-28",
+          "2024-04-01"
+        ],
+        "rebal": [
+          "M",
+          "Q"
+        ]
+      },
+      "expected": {
+        "M": [
+          0,
+          1,
+          3,
+          5
+        ],
+        "Q": [
+          0,
+          5
+        ]
+      },
+      "derivation": "Start, then the last session of each month (31 Jan, 29 Feb, 28 Mar), never the final session alone. Quarterly: start and the last session of Q1 (28 Mar).",
+      "tolerance": {
+        "exact": true
+      },
+      "tolerance_reason": "Indices.",
+      "sentinel_target": "deferred"
+    }
+  ]
+}

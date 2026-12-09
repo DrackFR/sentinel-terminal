@@ -1,0 +1,113 @@
+{
+  "corpus": "risk",
+  "version": 1,
+  "description": "Value at Risk and Expected Shortfall as positive loss fractions (risk.hist_var_es, risk.param_var_es, risk.analyse). Historical: k = ceil(n(1-c)) (with a 1e-9 guard against float noise), VaR = k-th worst return, ES = mean of the k worst. Parametric: normal, zero mean, VaR = z_c sigma, ES = sigma phi(z_c)/(1-c). Horizon h: x sqrt(h).",
+  "cases": [
+    {
+      "id": "VAR-HIST-LADDER",
+      "class": "synthetic",
+      "inputs": {
+        "returns": "-k/1000 for k = 1..100, shuffled with seed 7",
+        "conf": [
+          0.95,
+          0.99
+        ]
+      },
+      "expected": {
+        "0.95": {
+          "k": 5,
+          "var": 0.096,
+          "es": 0.098
+        },
+        "0.99": {
+          "k": 1,
+          "var": 0.1,
+          "es": 0.1
+        }
+      },
+      "derivation": "n(1-c) = 100 x 0.05 = 5 (float gives 5.000000000000004: the product's guard must keep k = 5, not 6). Worst five: -0.100 ... -0.096; VaR = 0.096, ES = (0.100+0.099+0.098+0.097+0.096)/5 = 0.098. c = 0.99: k = 1, VaR = ES = 0.100.",
+      "tolerance": {
+        "abs": 1e-12
+      },
+      "tolerance_reason": "Order statistics and a 5-term mean.",
+      "sentinel_target": "deferred"
+    },
+    {
+      "id": "VAR-HIST-FRACTIONAL-K",
+      "class": "synthetic",
+      "inputs": {
+        "returns": "-k/1000 for k = 1..250",
+        "conf": 0.99
+      },
+      "expected": {
+        "k": 3,
+        "var": 0.248,
+        "es": 0.249
+      },
+      "derivation": "n(1-c) = 2.5 -> k = ceil(2.5) = 3: VaR = third worst = 0.248, ES = (0.250 + 0.249 + 0.248)/3 = 0.249.",
+      "tolerance": {
+        "abs": 1e-12
+      },
+      "tolerance_reason": "As above.",
+      "sentinel_target": "deferred"
+    },
+    {
+      "id": "VAR-PARAM",
+      "class": "published_reference",
+      "source": "Standard normal quantiles z_0.95 = 1.644853627, z_0.99 = 2.326347874 (any statistical table, e.g. NIST/SEMATECH e-Handbook of Statistical Methods, 1.3.6.7.1); ES formula: McNeil, Frey & Embrechts, Quantitative Risk Management (2005), Example 2.18.",
+      "source_date": "2005 / NIST e-Handbook (2012 revision); the 10-digit quantiles are recalled offline. NIST's table as published online gives them to 3 decimals (1.645, 2.326): OFF-NORMAL-QUANTILES",
+      "inputs": {
+        "sigma": 0.02,
+        "conf": [
+          0.95,
+          0.99
+        ]
+      },
+      "expected": {
+        "0.95": {
+          "var": 0.03289707254,
+          "es": 0.04125425615
+        },
+        "0.99": {
+          "var": 0.04652695748,
+          "es": 0.0533042844
+        }
+      },
+      "derivation": "VaR = z sigma; ES = sigma phi(z)/(1-c) with phi(z) = exp(-z^2/2)/sqrt(2 pi): phi(1.644853627) = 0.1031356404 -> 0.02 x 0.1031356404/0.05 = 0.0412542562; phi(2.326347874) = 0.0266521422 -> 0.02 x 0.0266521422/0.01 = 0.0533042844.",
+      "tolerance": {
+        "abs": 1e-10
+      },
+      "tolerance_reason": "Quantiles taken from tables to 9-10 significant digits; x sigma = 0.02 keeps the error < 1e-10.",
+      "sentinel_target": "deferred"
+    },
+    {
+      "id": "VAR-PORTFOLIO",
+      "class": "synthetic",
+      "inputs": {
+        "holdings": [
+          {
+            "ticker": "AAA3",
+            "qty": 100
+          },
+          {
+            "ticker": "BBB3",
+            "qty": 50
+          }
+        ],
+        "days": 80,
+        "conf": 0.95,
+        "horizon": 10,
+        "returns": "deterministic sin/cos paths, see test"
+      },
+      "expected": {
+        "note": "Weights from qty x last close; portfolio return r_p,t = sum w_i r_i,t (constant weights); historical VaR/ES on r_p; parametric sigma = sqrt(w' S w), S the sample (n-1) covariance; x sqrt(10) for 10 days; Euler components add up to sigma; BRL = fraction x modelled value. All recomputed in the test by an independent implementation."
+      },
+      "derivation": "Textbook historical simulation and variance-covariance VaR (Jorion, Value at Risk, 3rd ed., ch. 10 and 12).",
+      "tolerance": {
+        "rel": 1e-10
+      },
+      "tolerance_reason": "rel is applied as 1e-10 x max(1, |value|) (corpus.check), i.e. 1e-10 absolute on these fractions (VaR, ES, vol < 1; the BRL VaR is compared per unit of portfolio value). Same arithmetic in a different order (sums of 79 products of ~1e-2 numbers) differs by ~1e-16; 1e-10 leaves 5+ orders of headroom and is still 1e-6 of a basis point.",
+      "sentinel_target": "deferred"
+    }
+  ]
+}

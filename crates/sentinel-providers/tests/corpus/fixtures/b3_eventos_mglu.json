@@ -1,0 +1,38 @@
+{
+  "publisher": "B3 S.A., Empresas listadas, Eventos corporativos (the JSON behind the listed-company page), issuer MGLU (Magazine Luiza S.A.)",
+  "retrieved": "2026-11-10",
+  "b3": {
+    "url": "https://sistemaswebb3-listados.b3.com.br/listedCompaniesProxy/CompanyCall/GetListedSupplementCompany/eyJpc3N1aW5nQ29tcGFueSI6Ik1HTFUiLCJsYW5ndWFnZSI6InB0LWJyIn0=",
+    "note": "path parameter = base64 of {\"issuingCompany\":\"MGLU\",\"language\":\"pt-br\"}; stockDividends exactly as returned. B3 convention: DESDOBRAMENTO and BONIFICACAO factors are percentages of new shares per share held (300 = three new shares per share, 1 becomes 4; 5 = 5% bonus); GRUPAMENTO factors are the ratio new/old (0,1 = 10 shares become 1). lastDatePrior = last cum date.",
+    "numberCommonShares": "775.945.010",
+    "stockDividends": [
+      {
+        "assetIssued": "BRMGLUACNOR2",
+        "factor": "5,00000000000",
+        "approvedOn": "22/12/2025",
+        "isinCode": "BRMGLUACNOR2",
+        "label": "BONIFICACAO",
+        "lastDatePrior": "29/12/2025",
+        "remarks": ""
+      },
+      {
+        "assetIssued": "BRMGLUACNOR2",
+        "factor": "0,10000000000",
+        "approvedOn": "24/04/2024",
+        "isinCode": "BRMGLUACNOR2",
+        "label": "GRUPAMENTO",
+        "lastDatePrior": "24/05/2024",
+        "remarks": ""
+      },
+      {
+        "assetIssued": "BRMGLUACNOR2",
+        "factor": "300,00000000000",
+        "approvedOn": "07/10/2020",
+        "isinCode": "BRMGLUACNOR2",
+        "label": "DESDOBRAMENTO",
+        "lastDatePrior": "13/10/2020",
+        "remarks": ""
+      }
+    ]
+  }
+}

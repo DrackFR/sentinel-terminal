@@ -1,0 +1,328 @@
+{
+  "corpus": "options",
+  "version": 1,
+  "description": "Black-Scholes-Merton European prices and greeks (options.bs_price, options.greeks), put-call parity, implied volatility round trip (options.implied_vol). r and q are continuous rates, T in years. Theta is per year with the sign of dV/dt (negative = value lost), as options.greeks documents.",
+  "cases": [
+    {
+      "id": "OPT-HAUG-BS",
+      "class": "published_reference",
+      "source": "E. G. Haug, The Complete Guide to Option Pricing Formulas, 2nd ed. (McGraw-Hill, 2007), section 1.1.1, Black-Scholes numerical example.",
+      "source_date": "2007",
+      "inputs": {
+        "S": 60,
+        "K": 65,
+        "T": 0.25,
+        "r": 0.08,
+        "sigma": 0.3,
+        "q": 0.0,
+        "kind": "call"
+      },
+      "expected": {
+        "price": 2.1334
+      },
+      "derivation": "Published to 4 decimals; independent reference implementation in the test gives 2.133368.",
+      "tolerance": {
+        "abs": 5e-05
+      },
+      "tolerance_reason": "Half a unit of the published 4th decimal.",
+      "sentinel_target": "deferred"
+    },
+    {
+      "id": "OPT-HAUG-MERTON",
+      "class": "published_reference",
+      "source": "E. G. Haug, The Complete Guide to Option Pricing Formulas, 2nd ed. (2007), section 1.1.2, Merton (1973) continuous-dividend example.",
+      "source_date": "2007",
+      "inputs": {
+        "S": 100,
+        "K": 95,
+        "T": 0.5,
+        "r": 0.1,
+        "sigma": 0.2,
+        "q": 0.05,
+        "kind": "put"
+      },
+      "expected": {
+        "price": 2.4648
+      },
+      "derivation": "Published to 4 decimals; reference implementation gives 2.464788.",
+      "tolerance": {
+        "abs": 5e-05
+      },
+      "tolerance_reason": "Half a unit of the published 4th decimal.",
+      "sentinel_target": "deferred"
+    },
+    {
+      "id": "OPT-HULL-PRICE",
+      "class": "published_reference",
+      "source": "J. C. Hull, Options, Futures, and Other Derivatives (8th ed., Pearson 2012), Black-Scholes-Merton chapter, worked example (example number varies by edition; S0 = 42, K = 40, r = 10%, sigma = 20%, T = 0.5): c = 4.76, p = 0.81.",
+      "source_date": "2012",
+      "inputs": {
+        "S": 42,
+        "K": 40,
+        "T": 0.5,
+        "r": 0.1,
+        "sigma": 0.2,
+        "q": 0.0
+      },
+      "expected": {
+        "call": 4.76,
+        "put": 0.81
+      },
+      "derivation": "Published to 2 decimals; reference gives 4.759422 and 0.808599.",
+      "tolerance": {
+        "abs": 0.005
+      },
+      "tolerance_reason": "Half a cent: the publication rounds to cents.",
+      "sentinel_target": "deferred"
+    },
+    {
+      "id": "OPT-HULL-GREEKS",
+      "class": "published_reference",
+      "source": "J. C. Hull, Options, Futures, and Other Derivatives (8th ed.), chapter 'The Greek Letters' running example: S0 = 49, K = 50, r = 5%, sigma = 20%, T = 20 weeks (0.3846): price 2.40, delta 0.522, gamma 0.066, vega 12.1, theta -4.31 per year, rho 8.91.",
+      "source_date": "2012",
+      "inputs": {
+        "S": 49,
+        "K": 50,
+        "T": 0.38461538461538464,
+        "r": 0.05,
+        "sigma": 0.2,
+        "q": 0.0,
+        "kind": "call"
+      },
+      "expected": {
+        "price": 2.4,
+        "delta": 0.522,
+        "gamma": 0.066,
+        "vega": 12.1,
+        "theta": -4.31,
+        "rho": 8.91
+      },
+      "derivation": "Published values (rounded); T = 20/52.",
+      "tolerance": {
+        "per_metric": true
+      },
+      "tolerances": {
+        "price": 0.005,
+        "delta": 0.0005,
+        "gamma": 0.0005,
+        "vega": 0.05,
+        "theta": 0.005,
+        "rho": 0.005
+      },
+      "tolerance_reason": "Half a unit of the last published digit of each greek.",
+      "sentinel_target": "deferred"
+    },
+    {
+      "id": "OPT-GRID",
+      "class": "synthetic",
+      "inputs": {
+        "S": [
+          80,
+          100,
+          125
+        ],
+        "K": [
+          100
+        ],
+        "T": [
+          0.05,
+          0.5,
+          2.0
+        ],
+        "r": [
+          0.0,
+          0.1365
+        ],
+        "sigma": [
+          0.15,
+          0.6
+        ],
+        "q": [
+          0.0,
+          0.03
+        ],
+        "kind": [
+          "call",
+          "put"
+        ]
+      },
+      "expected": {
+        "note": "Prices and greeks from an independent textbook implementation inside the test (statistics.NormalDist for N and phi, not the product's erfc helpers)."
+      },
+      "derivation": "Closed-form BSM: d1 = (ln(S/K) + (r - q + sigma^2/2)T)/(sigma sqrt T); call delta e^{-qT}N(d1), put delta e^{-qT}(N(d1)-1); gamma e^{-qT}phi(d1)/(S sigma sqrt T); vega S e^{-qT} phi(d1) sqrt T; theta and rho per Hull/Haug.",
+      "tolerance": {
+        "abs_scaled": 1e-09
+      },
+      "tolerance_reason": "Both implementations are exact formulas in double precision; differences come only from N() implementations (~1e-15) amplified by S ~ 1e2: 1e-9 x max(1, |value|) leaves 5 orders of headroom.",
+      "sentinel_target": "deferred"
+    },
+    {
+      "id": "OPT-PARITY",
+      "class": "synthetic",
+      "inputs": {
+        "grid": "same as OPT-GRID"
+      },
+      "expected": {
+        "identity": "C - P = S e^{-qT} - K e^{-rT}"
+      },
+      "derivation": "Put-call parity for European options (no-arbitrage identity, independent of sigma).",
+      "tolerance": {
+        "abs_scaled": 1e-10
+      },
+      "tolerance_reason": "abs_scaled: 1e-10 x max(1, |S e^{-qT} - K e^{-rT}|). The identity holds to rounding: C and P are ~1e2 at most here and carry ~1e-14 of float error, so 1e-10 leaves 4 orders of headroom.",
+      "sentinel_target": "deferred"
+    },
+    {
+      "id": "OPT-IV-ROUNDTRIP",
+      "class": "synthetic",
+      "inputs": {
+        "sigma": [
+          0.05,
+          0.2,
+          0.5,
+          1.5
+        ],
+        "S": [
+          90,
+          100,
+          110
+        ],
+        "K": 100,
+        "T": [
+          0.1,
+          1.0
+        ],
+        "r": 0.1,
+        "q": 0.0,
+        "kind": [
+          "call",
+          "put"
+        ]
+      },
+      "expected": {
+        "note": "implied_vol(reference_price(sigma)) == sigma"
+      },
+      "derivation": "Input prices from the independent reference implementation; the solver must recover sigma.",
+      "tolerance": {
+        "abs": 1e-06,
+        "min_vega": 0.01
+      },
+      "tolerance_reason": "The product stops when |price error| < 1e-8; sigma error <= 1e-8 / vega, and every case kept has vega >= 0.01, so 1e-6. Cases with vega < 0.01 (deep OTM, low vol) are skipped: the price carries no information on sigma there.",
+      "sentinel_target": "deferred"
+    },
+    {
+      "id": "OPT-IV-REFUSALS",
+      "class": "synthetic",
+      "inputs": {
+        "cases": [
+          {
+            "price": 0.5,
+            "S": 120,
+            "K": 100,
+            "T": 0.5,
+            "r": 0.1,
+            "kind": "call",
+            "reason": "below_intrinsic"
+          },
+          {
+            "price": 100.0,
+            "S": 100,
+            "K": 100,
+            "T": 0.5,
+            "r": 0.1,
+            "kind": "call",
+            "reason": "above_max"
+          },
+          {
+            "price": 1.0,
+            "S": 100,
+            "K": 100,
+            "T": 0.0,
+            "r": 0.1,
+            "kind": "call",
+            "reason": "expired"
+          },
+          {
+            "price": 0.0,
+            "S": 100,
+            "K": 100,
+            "T": 0.5,
+            "r": 0.1,
+            "kind": "put",
+            "reason": "invalid_input"
+          }
+        ]
+      },
+      "expected": {
+        "note": "(None, reason)"
+      },
+      "derivation": "Call below S - K e^{-rT} = 120 - 95.12 = 24.88 violates the no-arbitrage floor; a call worth S has unbounded vol; T = 0 expired; price 0 invalid.",
+      "tolerance": {
+        "exact": true
+      },
+      "tolerance_reason": "Reason codes.",
+      "sentinel_target": "deferred"
+    },
+    {
+      "id": "OPT-DU-TIME",
+      "class": "synthetic",
+      "inputs": {
+        "settle": "2024-02-09",
+        "expiry": "2024-02-16",
+        "annual": 0.1365
+      },
+      "expected": {
+        "du": 3,
+        "T": 0.011904761904761904,
+        "r_cont": 0.1279533643104609
+      },
+      "derivation": "DU in [9 Feb, 16 Feb) 2024 = Fri 9, Wed 14, Thu 15 (Carnaval 12-13) = 3; T = 3/252. CDI/Selic are annual effective DU/252 rates: r_cont = ln(1.1365) = 0.127953364.",
+      "tolerance": {
+        "abs": 1e-12
+      },
+      "tolerance_reason": "One log; exact counts.",
+      "sentinel_target": "deferred"
+    },
+    {
+      "id": "OPT-QUADRATURE",
+      "class": "synthetic",
+      "inputs": {
+        "grid": "same as OPT-GRID",
+        "n": 6400,
+        "z_max": 12.0
+      },
+      "expected": {
+        "note": "price = e^{-rT} E[payoff(S_T)] with S_T = S exp((r - q - sigma^2/2) T + sigma sqrt(T) z), z standard normal: the integral of the payoff against the normal density, by Simpson's rule in the test. No closed form and no N()."
+      },
+      "derivation": "Risk-neutral valuation (the definition the Black-Scholes-Merton formula is the solution of). The integral runs over the side of the kink z* = (ln(K/S) - (r - q - sigma^2/2)T)/(sigma sqrt T) where the payoff is positive, so the integrand is smooth, out to 12 standard deviations past max(z*, 0) (call) or min(z*, 0) (put). This does not share d1/d2, N() or any formula with the product or with OPT-GRID's reference, so a mistake common to both closed forms would show here.",
+      "tolerance": {
+        "abs_scaled": 1e-10
+      },
+      "tolerance_reason": "Simpson with 6400 steps: the largest difference from the closed form over the 144 grid points is 6.4e-13 x max(1, price) (2.6e-9 with 800 steps, falling 16x per doubling as the h^4 rule says); 1e-10 leaves two orders of headroom and is far below any formula error.",
+      "sentinel_target": "deferred"
+    },
+    {
+      "id": "OPT-GREEKS-FD",
+      "class": "synthetic",
+      "inputs": {
+        "grid": "same as OPT-GRID",
+        "n": 1600,
+        "steps": {
+          "S": "0.002 S",
+          "sigma": "0.001 sigma",
+          "T": "0.001 T",
+          "r": 0.0001
+        }
+      },
+      "expected": {
+        "note": "delta = dV/dS, gamma = d2V/dS2, vega = dV/dsigma, theta = -dV/dT (per year: value lost as time passes), rho = dV/dr, by five-point central differences of the OPT-QUADRATURE price."
+      },
+      "derivation": "The greeks are the partial derivatives of the price by definition; differentiating the quadrature price numerically checks the sign and unit conventions (theta negative per year, rho per unit of rate, vega per unit of volatility, the q terms) without the textbook greek formulas that the product and OPT-GRID's reference both type in.",
+      "tolerance": {
+        "abs_scaled": 2e-06
+      },
+      "tolerance_reason": "Five-point stencil error h^4 f'''''/30 plus quadrature noise / h: the largest difference from the closed-form greeks over the grid is 1.4e-7 x max(1, |greek|) (delta of the 18-day at-the-money 15% vol put, where gamma changes fastest). 2e-6 leaves an order of headroom; a wrong sign, a per-day theta (/252 or /365) or a missing q term is off by 1e-2 or more.",
+      "sentinel_target": "deferred"
+    }
+  ]
+}
