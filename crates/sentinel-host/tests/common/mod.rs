@@ -392,3 +392,84 @@ pub fn brapi_body(symbol: &str, dates: &[Date], raw: bool) -> RawResponse {
     });
     RawResponse::ok(serde_json::to_vec(&body).unwrap())
 }
+
+// ------------------------------------------------------------------- IPC client
+
+pub fn token_hex(token: &[u8; 32]) -> String {
+    sentinel_core::shp1::encode_hex(token)
+}
+
+pub fn endpoint(dir: &Path) -> String {
+    let mut nonce = [0_u8; 8];
+    getrandom::fill(&mut nonce).unwrap();
+    if cfg!(windows) {
+        format!(
+            r"\\.\pipe\sentinel-host-test-{}",
+            sentinel_core::shp1::encode_hex(&nonce)
+        )
+    } else {
+        dir.join(format!(
+            "h-{}.sock",
+            sentinel_core::shp1::encode_hex(&nonce)
+        ))
+        .to_string_lossy()
+        .into_owned()
+    }
+}
+
+#[cfg(windows)]
+pub type Conn = tokio::net::windows::named_pipe::NamedPipeClient;
+#[cfg(unix)]
+pub type Conn = tokio::net::UnixStream;
+
+pub async fn connect(endpoint: &str) -> Conn {
+    for _ in 0..200 {
+        #[cfg(windows)]
+        let attempt = tokio::net::windows::named_pipe::ClientOptions::new().open(endpoint);
+        #[cfg(unix)]
+        let attempt = tokio::net::UnixStream::connect(endpoint).await;
+        if let Ok(conn) = attempt {
+            return conn;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("cannot connect to {endpoint}");
+}
+
+/// Sends a JSON op and returns the next non-push frame (kind, payload).
+pub async fn request(
+    conn: &mut Conn,
+    request_id: u64,
+    op: &str,
+    payload: Value,
+) -> (sentinel_core::shp1::FrameKind, Value) {
+    use sentinel_core::shp1::FrameKind;
+    let json = json!({"op": op, "payload": payload}).to_string();
+    let bytes =
+        sentinel_core::shp1::encode_frame(FrameKind::ControlReq, request_id, &json).unwrap();
+    sentinel_host::ipc::frame::write_bytes(conn, &bytes)
+        .await
+        .unwrap();
+    next_reply(conn).await
+}
+
+pub async fn next_reply(conn: &mut Conn) -> (sentinel_core::shp1::FrameKind, Value) {
+    use sentinel_core::shp1::FrameKind;
+    loop {
+        let frame = tokio::time::timeout(
+            Duration::from_secs(10),
+            sentinel_host::ipc::frame::read_frame(conn, false),
+        )
+        .await
+        .expect("no reply")
+        .map_err(|_| "closed")
+        .expect("connection closed");
+        let sentinel_host::ipc::frame::Frame::Json(header, text) = frame else {
+            panic!("secret frame")
+        };
+        match header.frame_kind() {
+            FrameKind::Heartbeat | FrameKind::HostEvent => continue,
+            kind => return (kind, serde_json::from_str(&text).unwrap()),
+        }
+    }
+}
