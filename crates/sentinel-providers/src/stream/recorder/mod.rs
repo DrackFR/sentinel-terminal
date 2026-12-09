@@ -418,13 +418,32 @@ async fn run(mut w: Writer, mut rx: mpsc::Receiver<Cmd>, period: Duration) {
                 }
             }
             _ = ticker.tick() => {
-                match blocking(w, Writer::flush_tick).await {
-                    Some((next, Ok(()))) => w = next,
-                    Some((_, Err(err))) => {
+                // Ingest what is already queued before claiming coverage up to now():
+                // every drained command goes through `run_batch` (a drained `Flush` or
+                // `Shutdown` is answered, and `Shutdown` still stops the writer). Bounded
+                // by the queue length at the tick, so producers cannot starve the flush.
+                // Envelopes stamped but not yet queued remain a residual window.
+                let queued = rx.len();
+                let mut cmds = Vec::with_capacity(queued);
+                while cmds.len() < queued {
+                    match rx.try_recv() {
+                        Ok(cmd) => cmds.push(cmd),
+                        Err(_) => break,
+                    }
+                }
+                let flushed = blocking(w, move |w| {
+                    if run_batch(w, cmds) {
+                        return None;
+                    }
+                    Some(w.flush_tick())
+                });
+                match flushed.await {
+                    Some((next, Some(Ok(())))) => w = next,
+                    Some((_, Some(Err(err)))) => {
                         tracing::error!(error = %err, "recorder stopped on a flush failure");
                         return;
                     }
-                    None => return,
+                    Some((_, None)) | None => return,
                 }
             }
         }
@@ -438,6 +457,14 @@ async fn run(mut w: Writer, mut rx: mpsc::Receiver<Cmd>, period: Duration) {
 /// [`MarketTickEnvelope::validate`] is recorded even when `inner` rejects it (ring
 /// overflow, a delta while the hub book waits for a snapshot), and the inner error is
 /// still returned. An invalid envelope is never recorded.
+///
+/// The same holds for the other hub rejections, which are not filtered on the error
+/// variant: a non-increasing sequence (`CoreError::InvalidTopic`) is still venue data
+/// and is recorded (unreachable from one `Supervisor`, whose topic sequences only
+/// grow; duplicate rows are possible only when two producers share one
+/// `source_provider`), and a closed hub (`CoreError::Provider("datahub is closed")`)
+/// does not stop recording: the recorder keeps what the venue sent until
+/// [`RecorderHandle::shutdown`].
 #[derive(Debug)]
 pub struct RecordingPublisher<P> {
     inner: P,

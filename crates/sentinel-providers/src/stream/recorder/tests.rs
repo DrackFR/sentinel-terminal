@@ -1877,3 +1877,174 @@ async fn envelopes_rejected_by_the_hub_ring_are_still_recorded() {
     assert_eq!(book.sequence, 110);
     handle.shutdown().await.unwrap();
 }
+
+// ---------------------------------------------------------------------------------
+// #29 follow-ups.
+
+#[tokio::test]
+async fn recovery_never_overwrites_an_existing_segment_with_a_bad_hash() {
+    let tmp = TempRoot::new("nooverwrite");
+    let root = tmp.0.clone();
+    let c1 = T0 + 3_600 * NS;
+    let clock = StepClock::at(c1);
+    let r1 = Rig::spawn(&root, &clock, |_| {}).await.unwrap();
+    let a = vk("binance:BTCUSDT");
+    r1.h()
+        .watch(&DataHubTopic::PerpBook(a.clone()))
+        .await
+        .unwrap();
+    r1.send(snap(&a, c1, &[(100.0, 1.0)], &[(100.1, 1.0)]))
+        .await;
+    r1.h().arm_crash(CrashPoint::AfterJournal).await.unwrap();
+    for i in 1..=3 {
+        r1.send(trade(&a, c1 + i * NS, 100.0, 1.0, &i.to_string()))
+            .await;
+    }
+    assert!(r1.flush_at(c1 + 10 * NS).await.is_err());
+    let (_, handle) = r1.tee.into_parts();
+    handle.abandon().await;
+
+    // Corruption: every journaled segment name now holds junk, next to a matching .tmp.
+    let tmps = files_named(&root, |n| n.ends_with(".parquet.tmp"));
+    assert!(!tmps.is_empty());
+    let junk = b"not the journaled segment".to_vec();
+    let mut finals = Vec::new();
+    for t in &tmps {
+        let fin = t.with_extension(""); // strips `.tmp`
+        assert!(fin.to_string_lossy().ends_with(".parquet"));
+        fs::write(&fin, &junk).unwrap();
+        finals.push(fin);
+    }
+    let journals = || files_named(&root.join("_stream_recorder/journal"), |_| true);
+    assert_eq!(journals().len(), 1);
+
+    clock.set(c1 + 60 * NS);
+    match Rig::spawn(&root, &clock, |_| {}).await {
+        Err(StreamError::Integrity { reason, .. }) => {
+            assert_eq!(reason, "rename target already exists");
+        }
+        Err(other) => panic!("expected StreamError::Integrity, got {other:?}"),
+        Ok(_) => panic!("recovery overwrote an existing segment"),
+    }
+    // Nothing was overwritten, and recovery stopped before deleting anything.
+    for fin in &finals {
+        assert_eq!(fs::read(fin).unwrap(), junk, "{}", fin.display());
+    }
+    for t in &tmps {
+        assert!(t.is_file(), "{}", t.display());
+    }
+    assert_eq!(journals().len(), 1);
+}
+
+#[tokio::test]
+async fn long_live_run_claims_only_the_new_window() {
+    let tmp = TempRoot::new("longrun");
+    let root = tmp.0.as_path();
+    let clock = StepClock::at(T0);
+    let rig = Rig::spawn(root, &clock, |_| {}).await.unwrap();
+    let a = vk("binance:BTCUSDT");
+    rig.h()
+        .watch(&DataHubTopic::PerpBook(a.clone()))
+        .await
+        .unwrap();
+    rig.send(snap(&a, T0, &[(1.0, 1.0)], &[(1.1, 1.0)])).await;
+    // One `Live` run of 3 days, flushed every hour.
+    let end = T0 + 3 * DAY;
+    let mut t = T0;
+    while t <= end {
+        rig.send(live(&a, t)).await;
+        if (t - T0) % (3_600 * NS) == 0 {
+            rig.flush_at(t).await.unwrap();
+        }
+        t += 10 * NS;
+    }
+    rig.flush_at(end + 30 * NS + GRACE).await.unwrap();
+    assert_eq!(rig.h().stats().dropped_events, 0);
+    for day in 0..3 {
+        let d0 = T0 + day * DAY;
+        for ds in StreamDataset::ALL {
+            let (m, _) = manifest(&part_dir(root, ds, &a, d0), 1);
+            let coverage: Vec<_> = m
+                .coverage
+                .iter()
+                .map(|c| (c.instrument_key.as_str(), c.start_ns, c.end_ns))
+                .collect();
+            assert_eq!(
+                coverage,
+                [("binance:BTCUSDT", d0, d0 + DAY)],
+                "day {day} {}",
+                ds.dir_name()
+            );
+            assert!(
+                m.gaps.is_empty(),
+                "day {day} {}: {:?}",
+                ds.dir_name(),
+                m.gaps
+            );
+        }
+    }
+    rig.shutdown_at(end + 31 * NS + GRACE).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn timer_flush_ingests_queued_events_before_claiming() {
+    let tmp = TempRoot::new("drain");
+    let clock = StepClock::at(T0);
+    let period = Duration::from_secs(60);
+    let rig = Rig::spawn(&tmp.0, &clock, |c| c.max_segment_age = period)
+        .await
+        .unwrap();
+    let a = vk("binance:BTCUSDT");
+    rig.h().watch(&trade_topic(&a)).await.unwrap();
+    let mut sent = 0_u64;
+    let mut recv = T0;
+    // Queues `n` trades without yielding. Called right after `advance`, whose yield let
+    // the timer driver fire the due tick: the writer then wakes with both the queued
+    // trades and the tick ready, and either select arm must leave them on disk.
+    let queue = |rig: &Rig, n: i64, recv: &mut i64| {
+        let mut envs = Vec::new();
+        for i in 0..n {
+            *recv += NS;
+            envs.push(trade(&a, *recv, 100.0, 1.0, &i.to_string()));
+        }
+        rig.clock.set(*recv);
+        for env in envs {
+            rig.tee.recorder().record(env);
+        }
+    };
+    // Rows on disk once the writer went idle (well before the next tick).
+    async fn settle(rig: &Rig, expected: u64) -> u64 {
+        for _ in 0..100 {
+            if rig.h().stats().rows_written >= expected {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        rig.h().stats().rows_written
+    }
+    for _ in 0..8 {
+        tokio::time::advance(period).await;
+        queue(&rig, 5, &mut recv);
+        sent += 5;
+        assert_eq!(settle(&rig, sent).await, sent);
+    }
+    // A `Flush` caught by the drain is still answered.
+    tokio::time::advance(period).await;
+    queue(&rig, 5, &mut recv);
+    sent += 5;
+    {
+        let mut flush = std::pin::pin!(rig.h().flush());
+        assert!(futures_util::FutureExt::now_or_never(&mut flush).is_none());
+        flush.await.unwrap();
+    }
+    assert_eq!(settle(&rig, sent).await, sent);
+    // A `Shutdown` caught by the drain is answered and stops the writer.
+    tokio::time::advance(period).await;
+    queue(&rig, 5, &mut recv);
+    sent += 5;
+    let (_, handle) = rig.tee.into_parts();
+    let mut shutdown = std::pin::pin!(handle.shutdown());
+    assert!(futures_util::FutureExt::now_or_never(&mut shutdown).is_none());
+    let stats = shutdown.await.unwrap();
+    assert_eq!(stats.rows_written, sent);
+}
