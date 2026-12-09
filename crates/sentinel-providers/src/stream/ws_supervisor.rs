@@ -16,6 +16,9 @@
 //!   `BookSnapshot`. Deltas are never applied to an unsynced book;
 //! - `Status(Live)` keepalives on quiet topics of a synced connection (one per 10 s) and
 //!   periodic local `BookSnapshot`s stamped with the newest venue event time;
+//! - early local `BookSnapshot`s after a DataHub-rejected `BookDelta` or on request
+//!   ([`SnapshotRequests`], "snapshot now"), rate-limited per instrument and never a
+//!   venue REST resync;
 //! - producer-side `MarketTickEnvelope::sequence` per topic that keeps increasing across
 //!   reconnects and resyncs.
 //!
@@ -26,7 +29,7 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -72,9 +75,10 @@ pub const ATTEMPT_RESET_AFTER: Duration = Duration::from_secs(60);
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 /// Granularity of silence, keepalive and periodic-snapshot checks.
 pub const HOUSEKEEPING_TICK: Duration = Duration::from_millis(250);
-/// Minimum spacing between local `BookSnapshot`s re-published because the DataHub
-/// rejected one of the instrument's `BookDelta`s (throttles a closed hub, which rejects
-/// everything).
+/// Minimum time since an instrument's last `BookSnapshot` (of any kind) before a local
+/// snapshot is re-published because the DataHub rejected one of its `BookDelta`s
+/// (throttles a closed hub, which rejects everything) or because a [`SnapshotRequests`]
+/// handle asked for one (bounds the snapshot rate whatever the request rate).
 pub const REJECTED_DELTA_SNAPSHOT_MIN: Duration = Duration::from_secs(1);
 /// Default bound of the per-instrument resync buffer (frames).
 pub const RESYNC_BUFFER_MAX: usize = 4_096;
@@ -496,6 +500,11 @@ pub struct SupervisorStats {
     pub top_of_book_mismatches: AtomicU64,
     /// Resync buffer overflows.
     pub buffer_overflows: AtomicU64,
+    /// Snapshot-now requests that named a book instrument of the supervisor.
+    pub snapshot_requests: AtomicU64,
+    /// Snapshot-now requests ignored because they named no book instrument of the
+    /// supervisor (unknown key, or a topic that is not one of its book topics).
+    pub snapshot_requests_ignored: AtomicU64,
 }
 
 impl SupervisorStats {
@@ -573,10 +582,119 @@ struct InstState {
     generation: u64,
     topics: [Option<TopicState>; 3],
     last_snapshot: Instant,
-    /// The DataHub rejected a `BookDelta` of this instrument (resync required): publish
-    /// a local snapshot at the next housekeeping tick, rate-limited by
+    /// The DataHub rejected a `BookDelta` of this instrument (resync required), or a
+    /// [`SnapshotRequests`] request reached housekeeping while the book was synced:
+    /// publish a local snapshot at the next housekeeping tick, rate-limited by
     /// [`REJECTED_DELTA_SNAPSHOT_MIN`]. Cleared by every published snapshot.
     snapshot_due: bool,
+}
+
+/// Shared state behind a [`SnapshotRequests`] handle.
+#[derive(Debug)]
+struct SnapshotRequestState {
+    /// `(instrument index, key, book topic)` of every instrument with a book.
+    books: Vec<(usize, InstrumentKey, DataHubTopic)>,
+    /// Pending request flag per instrument index (repeated requests coalesce here).
+    pending: Vec<AtomicBool>,
+    stats: Arc<SupervisorStats>,
+}
+
+/// "Snapshot now" request handle of one supervisor (SPEC-0007 A5, issue #32 option
+/// 1(a)), from [`Supervisor::snapshot_requests`] or [`StreamCore::snapshot_requests`].
+///
+/// A request names a book instrument, by key or by book topic, and sets that
+/// instrument's pending flag. It never blocks and never awaits (one atomic store per
+/// matching instrument, no lock), so any task or thread may call it. Repeated requests
+/// coalesce into the one flag. At the next housekeeping tick ([`HOUSEKEEPING_TICK`])
+/// the supervisor takes the flag:
+///
+/// - book synced: the flag joins the rejected-delta "snapshot due" flag, and one
+///   `BookSnapshot` of the **local** book (same timestamp and sequence derivation as the
+///   periodic snapshot) is published once at least [`REJECTED_DELTA_SNAPSHOT_MIN`] has
+///   passed since the instrument's last snapshot of any kind. A request inside that
+///   window stays pending and is honoured by the first tick after the window ends;
+/// - book unsynced (resync in progress, between sessions, or closed): the request is
+///   **dropped**, because a resync ends with its own `BookSnapshot`. Starting a resync
+///   also clears a pending flag.
+///
+/// Any `BookSnapshot` the supervisor publishes for the instrument (resync base, synced
+/// venue snapshot, periodic, rejected-delta or requested) clears its pending flag, because it answers
+/// every request made before it.
+///
+/// A request never calls [`VenueAdapter::fetch_snapshot`], so it never reaches a venue.
+/// A request that names no book instrument of the supervisor (unknown key, or a trade
+/// or stats topic) returns `false` and is counted in
+/// [`SupervisorStats::snapshot_requests_ignored`].
+#[derive(Debug, Clone)]
+pub struct SnapshotRequests {
+    state: Arc<SnapshotRequestState>,
+}
+
+impl SnapshotRequests {
+    fn new(specs: &[InstrumentSpec], stats: Arc<SupervisorStats>) -> Self {
+        let books = specs
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, spec)| {
+                spec.topics[Slot::Book as usize]
+                    .clone()
+                    .map(|topic| (idx, spec.key.clone(), topic))
+            })
+            .collect();
+        Self {
+            state: Arc::new(SnapshotRequestState {
+                books,
+                pending: specs.iter().map(|_| AtomicBool::new(false)).collect(),
+                stats,
+            }),
+        }
+    }
+
+    /// Requests a local `BookSnapshot` of `instrument`. `false` (counted as ignored)
+    /// when the supervisor carries no book for that key.
+    pub fn request_instrument(&self, instrument: &InstrumentKey) -> bool {
+        self.mark(|key, _| key == instrument)
+    }
+
+    /// Requests a local `BookSnapshot` on a book topic. `false` (counted as ignored)
+    /// when `topic` is not the book topic of one of the supervisor's instruments.
+    pub fn request_topic(&self, topic: &DataHubTopic) -> bool {
+        self.mark(|_, book| book == topic)
+    }
+
+    fn mark(&self, matches: impl Fn(&InstrumentKey, &DataHubTopic) -> bool) -> bool {
+        let mut hit = false;
+        for (idx, key, topic) in &self.state.books {
+            if matches(key, topic) {
+                if let Some(flag) = self.state.pending.get(*idx) {
+                    flag.store(true, Ordering::Release);
+                }
+                hit = true;
+            }
+        }
+        let stats = &self.state.stats;
+        SupervisorStats::bump(if hit {
+            &stats.snapshot_requests
+        } else {
+            &stats.snapshot_requests_ignored
+        });
+        hit
+    }
+
+    /// Takes (and clears) the pending flag of instrument `idx`.
+    fn take(&self, idx: usize) -> bool {
+        self.state
+            .pending
+            .get(idx)
+            .is_some_and(|flag| flag.swap(false, Ordering::AcqRel))
+    }
+
+    /// Clears the pending flag of instrument `idx` (its resync snapshot answers it).
+    fn clear(&self, idx: usize) {
+        if let Some(flag) = self.state.pending.get(idx) {
+            flag.store(false, Ordering::Release);
+        }
+    }
 }
 
 /// Instructions from the core to the I/O loop.
@@ -621,6 +739,8 @@ pub struct StreamCore {
     out: Vec<MarketTickEnvelope>,
     /// Instrument index of each envelope in `out` (same length, same order).
     out_idx: Vec<usize>,
+    /// Pending "snapshot now" requests, shared with every [`SnapshotRequests`] clone.
+    requests: SnapshotRequests,
 }
 
 impl fmt::Debug for StreamCore {
@@ -680,6 +800,7 @@ impl StreamCore {
             rest_resync,
         } = id;
         let now = Instant::now();
+        let requests = SnapshotRequests::new(specs, Arc::clone(&stats));
         let insts = specs
             .iter()
             .map(|spec| InstState {
@@ -717,7 +838,14 @@ impl StreamCore {
             session_live: false,
             out: Vec::new(),
             out_idx: Vec::new(),
+            requests,
         }
+    }
+
+    /// "Snapshot now" request handle of this core's book instruments.
+    #[must_use]
+    pub fn snapshot_requests(&self) -> SnapshotRequests {
+        self.requests.clone()
     }
 
     /// Envelopes produced since the last drain, in publication order.
@@ -888,6 +1016,8 @@ impl StreamCore {
         if announce {
             self.emit_status(idx, Slot::Book, StreamState::Resyncing, 0, received, now);
         }
+        // The resync ends with a `BookSnapshot`, which answers any pending request.
+        self.requests.clear(idx);
         let inst = &mut self.insts[idx];
         inst.generation += 1;
         inst.sync = SyncState::Unsynced {
@@ -1011,6 +1141,10 @@ impl StreamCore {
         let (bids, asks) = book.levels(inst.units);
         inst.last_snapshot = now;
         inst.snapshot_due = false;
+        // Any snapshot published after a request answers it (resync base, synced WS
+        // snapshot, periodic or requested): the request flag is cleared before this
+        // envelope reaches the publisher, so a request racing the clear still predates it.
+        self.requests.clear(idx);
         let payload = MarketTickPayload::BookSnapshot(OrderBookSnapshot {
             instrument: inst.key.clone(),
             timestamp_ns,
@@ -1324,6 +1458,14 @@ impl StreamCore {
         let received = now_ns(self.clock.as_ref());
         let silent_ms = u64::try_from(silence.as_millis()).unwrap_or(u64::MAX);
         for idx in 0..self.insts.len() {
+            if self.requests.take(idx) {
+                // A snapshot-now request joins the rejected-delta flag on a synced book;
+                // on an unsynced one it is dropped (the resync snapshot follows).
+                let inst = &mut self.insts[idx];
+                if inst.active && matches!(inst.sync, SyncState::Synced { .. }) {
+                    inst.snapshot_due = true;
+                }
+            }
             let inst = &self.insts[idx];
             if !inst.active {
                 continue;
@@ -1428,6 +1570,13 @@ impl<A: VenueAdapter, P: DataHubPublisher + Send + Sync> Supervisor<A, P> {
     #[must_use]
     pub fn stats(&self) -> Arc<SupervisorStats> {
         Arc::clone(&self.stats)
+    }
+
+    /// "Snapshot now" request handle (SPEC-0007 A5): cheap to clone, `Send + Sync`,
+    /// never blocks. Take it before [`Supervisor::run_until`] consumes the supervisor.
+    #[must_use]
+    pub fn snapshot_requests(&self) -> SnapshotRequests {
+        self.core.snapshot_requests()
     }
 
     async fn flush_out(&mut self) {
@@ -2702,6 +2851,235 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    /// [`TestVenue`] that records every `fetch_snapshot` call and never answers the fetch
+    /// of instrument 1, which therefore stays unsynced.
+    struct CountingVenue {
+        inner: TestVenue,
+        fetches: Arc<Mutex<Vec<usize>>>,
+    }
+
+    impl VenueAdapter for CountingVenue {
+        fn venue(&self) -> &'static str {
+            self.inner.venue()
+        }
+        fn provider(&self) -> &ProviderId {
+            self.inner.provider()
+        }
+        fn instruments(&self) -> &[InstrumentSpec] {
+            self.inner.instruments()
+        }
+        fn request(&self) -> Result<WsRequest, StreamError> {
+            self.inner.request()
+        }
+        fn subscribe_frames(&self, active: &[bool]) -> Vec<String> {
+            self.inner.subscribe_frames(active)
+        }
+        fn heartbeat(&self) -> Heartbeat {
+            self.inner.heartbeat()
+        }
+        fn seq_rule(&self) -> SeqRule {
+            self.inner.seq_rule()
+        }
+        fn rest_resync(&self) -> bool {
+            self.inner.rest_resync()
+        }
+        fn parse(
+            &mut self,
+            text: &str,
+            out: &mut Vec<VenueEvent>,
+        ) -> Result<FrameKind, StreamError> {
+            self.inner.parse(text, out)
+        }
+        fn fetch_snapshot(
+            &self,
+            idx: usize,
+        ) -> Option<BoxFuture<'static, Result<SnapshotOutcome, StreamError>>> {
+            self.fetches
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(idx);
+            if idx == 1 {
+                return Some(Box::pin(std::future::pending()));
+            }
+            self.inner.fetch_snapshot(idx)
+        }
+    }
+
+    fn assert_handle<T: Send + Sync + Clone + 'static>(_: &T) {}
+
+    #[tokio::test(start_paused = true)]
+    async fn snapshot_request_publishes_one_local_snapshot_per_window_without_rest() {
+        // One scripted REST snapshot plus a sentinel: the sentinel still queued at the
+        // end proves no request reached `fetch_snapshot`.
+        let snapshots = Arc::new(Mutex::new(VecDeque::from([snap(1_000, 4), snap(9, 99)])));
+        let fetches = Arc::new(Mutex::new(Vec::new()));
+        let venue = CountingVenue {
+            inner: TestVenue {
+                provider: ProviderId::new("testvenue").unwrap(),
+                specs: vec![spec("BTC"), spec("ETH")],
+                snapshots: Arc::clone(&snapshots),
+            },
+            fetches: Arc::clone(&fetches),
+        };
+        let publisher = CapturingPublisher::new();
+        let (connector, mut servers) = duplex_connector();
+        let sup = Supervisor::new(
+            venue,
+            publisher.clone(),
+            Arc::new(connector),
+            clock(),
+            SupervisorConfig::default(),
+        );
+        let stats = sup.stats();
+        let requests = sup.snapshot_requests();
+        assert_handle(&requests);
+        let book_snaps = |sym: &str| -> Vec<OrderBookSnapshot> {
+            publisher
+                .envelopes()
+                .into_iter()
+                .filter(|e| e.topic == DataHubTopic::PerpBook(key(sym)))
+                .filter_map(|e| match e.payload {
+                    MarketTickPayload::BookSnapshot(s) => Some(s),
+                    _ => None,
+                })
+                .collect()
+        };
+        let task = tokio::spawn(sup.run_until(std::future::pending()));
+        let mut s = accept(&mut servers).await;
+        assert_eq!(s.recv_text().await, "sub 2");
+        // Housekeeping ticks at 0, 250, 500, ... ms of the session.
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert_eq!(book_snaps("BTC").len(), 1); // the resync snapshot
+        s.send(r#"{"k":"delta","seq":5,"ts":1100,"b":[[98.0,3.0]]}"#)
+            .await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+
+        // t = 2.1 s, long after the resync snapshot: published at the 2.25 s tick, from
+        // the local book (the delta is in it), stamped like a periodic snapshot.
+        assert!(requests.request_topic(&DataHubTopic::PerpBook(key("BTC"))));
+        // ETH is unsynced (its REST fetch never answers): nothing is published.
+        assert!(requests.request_instrument(&InstrumentKey::Venue(key("ETH"))));
+        tokio::time::sleep(HOUSEKEEPING_TICK).await;
+        let btc = book_snaps("BTC");
+        assert_eq!(btc.len(), 2, "{btc:?}");
+        assert_eq!(btc[1].sequence, 5);
+        assert_eq!(btc[1].timestamp_ns, 1_100);
+        assert!(btc[1].bids.iter().any(|l| l.price == 98.0 && l.size == 3.0));
+
+        // t = 2.35 s, inside the 1 s window: two requests coalesce into one snapshot,
+        // published at the first tick after the window ends (3.25 s).
+        assert!(requests.request_instrument(&InstrumentKey::Venue(key("BTC"))));
+        assert!(requests.request_topic(&DataHubTopic::PerpBook(key("BTC"))));
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(book_snaps("BTC").len(), 2);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let btc = book_snaps("BTC");
+        assert_eq!(btc.len(), 3, "{btc:?}");
+        assert_eq!(btc[2].sequence, 5);
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert_eq!(book_snaps("BTC").len(), 3);
+        assert!(book_snaps("ETH").is_empty());
+
+        // Requests that name no book instrument are ignored and counted.
+        assert!(!requests.request_instrument(&InstrumentKey::Venue(key("SOL"))));
+        assert!(!requests.request_topic(&DataHubTopic::PerpTrade(key("BTC"))));
+        task.abort();
+
+        assert_eq!(
+            *fetches.lock().unwrap_or_else(PoisonError::into_inner),
+            [0, 1]
+        );
+        assert_eq!(
+            snapshots
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .len(),
+            1
+        );
+        assert_eq!(SupervisorStats::get(&stats.snapshot_requests), 4);
+        assert_eq!(SupervisorStats::get(&stats.snapshot_requests_ignored), 2);
+        assert_eq!(SupervisorStats::get(&stats.resyncs), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn snapshot_request_on_an_unsynced_book_is_dropped_not_deferred() {
+        let book_snaps = |c: &mut StreamCore| {
+            c.drain()
+                .filter(|e| matches!(e.payload, MarketTickPayload::BookSnapshot(_)))
+                .count()
+        };
+        let btc = InstrumentKey::Venue(key("BTC"));
+        let t0 = Instant::now();
+        let mut c = core(SeqRule::Contiguous);
+        let requests = c.snapshot_requests();
+        // Made during a resync: dropped at the next tick, not carried past the resync.
+        c.begin_session(t0);
+        assert!(requests.request_instrument(&btc));
+        c.housekeeping(t0 + Duration::from_secs(1), Duration::ZERO);
+        assert_eq!(book_snaps(&mut c), 0);
+        let t1 = t0 + Duration::from_secs(2);
+        c.on_snapshot(0, 1, SnapshotOutcome::Book(snap(5, 4)), t1);
+        assert_eq!(book_snaps(&mut c), 1);
+        c.housekeeping(t1 + Duration::from_secs(5), Duration::ZERO);
+        assert_eq!(book_snaps(&mut c), 0);
+        // Pending between sessions (no housekeeping runs): the next session's resync
+        // clears it.
+        let t2 = t1 + Duration::from_secs(5);
+        c.mark_stale(31_000, t2);
+        assert!(requests.request_instrument(&btc));
+        let a = c.begin_session(t2);
+        assert_eq!(a.fetch, [(0, 2)]);
+        let t3 = t2 + Duration::from_secs(2);
+        c.on_snapshot(0, 2, SnapshotOutcome::Book(snap(6, 10)), t3);
+        assert_eq!(book_snaps(&mut c), 1);
+        c.housekeeping(t3 + Duration::from_secs(5), Duration::ZERO);
+        assert_eq!(book_snaps(&mut c), 0);
+        // Synced: honoured.
+        assert!(requests.request_instrument(&btc));
+        c.housekeeping(t3 + Duration::from_secs(6), Duration::ZERO);
+        assert_eq!(book_snaps(&mut c), 1);
+        assert_eq!(SupervisorStats::get(&c.stats.resyncs), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_snapshot_published_between_ticks_answers_a_pending_request() {
+        let book_snaps = |c: &mut StreamCore| {
+            c.drain()
+                .filter(|e| matches!(e.payload, MarketTickPayload::BookSnapshot(_)))
+                .count()
+        };
+        let btc = InstrumentKey::Venue(key("BTC"));
+        let t0 = Instant::now();
+        let mut c = core(SeqRule::Contiguous);
+        let requests = c.snapshot_requests();
+        // Requested while the resync is in flight, with no tick before the base lands:
+        // the resync snapshot answers it, so no second snapshot follows.
+        c.begin_session(t0);
+        assert!(requests.request_instrument(&btc));
+        let t1 = t0 + Duration::from_millis(100);
+        c.on_snapshot(0, 1, SnapshotOutcome::Book(snap(5, 4)), t1);
+        assert_eq!(book_snaps(&mut c), 1);
+        c.housekeeping(t1 + Duration::from_secs(5), Duration::ZERO);
+        assert_eq!(book_snaps(&mut c), 0);
+        // Synced book: a venue WS snapshot published between ticks answers the request.
+        let t2 = t1 + Duration::from_secs(6);
+        assert!(requests.request_instrument(&btc));
+        let mut ev = vec![VenueEvent::Snapshot {
+            idx: 0,
+            frame: snap(20, 9),
+        }];
+        let received = now_ns(c.clock.as_ref());
+        c.on_events(&mut ev, received, t2);
+        assert_eq!(book_snaps(&mut c), 1);
+        c.housekeeping(t2 + Duration::from_secs(5), Duration::ZERO);
+        assert_eq!(book_snaps(&mut c), 0);
+        // A request after that snapshot is still honoured.
+        assert!(requests.request_instrument(&btc));
+        c.housekeeping(t2 + Duration::from_secs(6), Duration::ZERO);
+        assert_eq!(book_snaps(&mut c), 1);
+        assert_eq!(SupervisorStats::get(&c.stats.snapshot_requests), 3);
     }
 
     #[tokio::test(start_paused = true)]
