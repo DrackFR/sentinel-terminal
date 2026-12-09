@@ -141,17 +141,26 @@ The implementing agent is authorized to create or modify **ONLY** the paths list
 >         ]
 >         ```
 >         - Clippy resolves paths, so an alias import (`use … ParquetWriter as W`) cannot get past it, and `cargo clippy --workspace --all-targets --locked -- -D warnings`, which CI already runs, makes it an error.
->         - **Allowed call sites (exact).** Each carries `#[allow(clippy::disallowed_methods)]` with a `// SPEC-0003 A3 W1` comment, and there are no others:
->           - storage's own delegates in `crates/sentinel-storage/src/analytical/**`;
+>         - **Allowed call sites.** Each carries `#[allow(clippy::disallowed_methods)]` with a `// SPEC-0003 A3 W1` comment, and there are no others:
+>           - storage's own delegates in `crates/sentinel-storage/src/analytical/**`. This site is a folder, not exact lines: the gate allows the attribute anywhere in it, so a new storage wrapper that re-exported writer construction would be caught by review, not by the gate *(issue #90 erratum)*;
 >           - in the host, **only** `crates/sentinel-host/src/ingest/storage_writer.rs` (the SPEC-0026 §4.4 module that owns the writer), with exactly one such attribute and exactly one `ParquetWriter::from_config` call;
 >           - test and bench code (`tests/**`, `benches/**`, including the desktop's `tests/common/app.rs`).
 >         - **Gate `W1_GATE_OK`: a new script `tools/check_w1_writer.py`, owned by A3.1.** It uses the Python 3 standard library only, and has a `--self-test` over synthetic trees, as `tools/check_deps.py` does. It fails on any of these:
 >           1. A `clippy.toml` or `.clippy.toml` anywhere but the repo root, or a root `clippy.toml` missing any of the seven paths above. A member file would replace the root one.
 >           2. Any `Cargo.toml` (root `[workspace.lints]` included) that mentions `disallowed_methods` / `disallowed-methods`, or that sets the `clippy` groups `all`, `style` or `restriction` to `allow`. `disallowed_methods` is in the `style` group, so such a setting would silence it.
->           3. Outside `tests/` and `benches/` folders, any `allow(` or `expect(` of `clippy::all`, `clippy::style`, `clippy::restriction` or `clippy::disallowed_methods`, except the exact sites listed above. Both `#[…]` and `#![…]` forms are checked.
+>           3. Outside crate-root test and bench folders, any `allow(` or `expect(` of `warnings`, `clippy::all`, `clippy::style`, `clippy::restriction` or `clippy::disallowed_methods`, except the sites listed above. *(Issue #90 errata.)*
+>              - Both `#[…]` and `#![…]` forms are checked. A source-level `allow(warnings)` overrides the command-line `-D warnings`, so it is listed too.
+>              - A lint inside a list or a `cfg_attr` matches as well, for example `allow(dead_code, clippy::disallowed_methods)` or `cfg_attr(test, allow(clippy::disallowed_methods))`.
+>              - "Crate-root" means a `tests/` or `benches/` folder next to a workspace member's `Cargo.toml`. A production module such as `src/tests/` is not exempt.
 >           4. Under `crates/sentinel-host/src`, any occurrence of `ParquetWriter::new`, `AnalyticalStore`, or the five `write_*_parquet` / `write_immutable_snapshot` delegate names. Also any count of `ParquetWriter::from_config` or of `disallowed_methods` other than exactly one, both in `ingest/storage_writer.rs`. This rule is skipped while the host crate does not exist.
-
+>           5. *(Issue #90 erratum.)* A tracked (`git ls-files`) `.cargo/config.toml` or `.cargo/config`, at any depth, that either:
+>              - sets `CLIPPY_CONF_DIR` (in `[env]` or anywhere else), which would point clippy at another `clippy.toml`; or
+>              - has `rustflags` in any table that name `--cap-lints`, or that name `warnings` or one of the rule 3 lints after `-A`, `--allow`, `-W`, `--warn`, `--force-warn` or `--expect`.
+>
+>              Untracked local config files are not checked, for example a developer's own `target-dir` file.
+>
 >           It prints `W1_GATE_OK`. It is in A3.1's §6 commands below, and A3.1 adds it to the `guards` job of `.github/workflows/ci.yml` (one step, under the existing `ci-ok` needs), so every PR runs it.
+>         - **Proof that clippy resolves the seven paths (A3.1 handoff; issue #90 erratum).** An unresolved `disallowed-methods` path is only a clippy config warning, and the gate checks the TOML text only. The A3.1 handoff therefore records one literal run on a scratch commit that is never pushed. The scratch adds one call to each of the seven paths in a non-test file of a workspace member. `cargo clippy --workspace --all-targets --locked -- -D warnings` must then fail with seven `disallowed_methods` errors, one per path.
 >       - The desktop grep gate `DESKTOP_NO_ANALYTICAL_WRITER_OK` (SPEC-0006 A4) also bans the `AnalyticalStore::write_*` delegates from desktop production code.
 >     - **W2 — DuckDB file ownership.** Only the desktop process opens `analytical.duckdb`, through `AnalyticalStore`, until it moves to the SA-1 reader. The host never opens it. `sentinel-mcp` and other readers use the SA-1 `AnalyticalReader`, which never opens it.
 >     - **W3 — Visibility without refresh.** No query relies on a persistent DuckDB catalog, view or `ATTACH`. Each query lists its files from disk when it runs (`partitions::paths`) and passes that explicit list to `read_parquet`. A new file appears atomically, through `persist_noclobber` from a temp file in the same folder, and a temp file never matches the `*.parquet` filter.

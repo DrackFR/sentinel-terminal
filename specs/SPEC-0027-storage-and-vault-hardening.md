@@ -43,7 +43,7 @@
 >   - The `.sentinel-tmp-` temp prefix of §4.10 lives in the shared `partitions.rs` temp helper, which A3's `ParquetWriter` calls and never re-implements, so `TMP_PREFIX_OK` keeps holding.
 >   - The §6 `ISOLATION_SCAN_OK` command also skips `tests/host_storage.rs` and `tests/analytical_reader.rs`. Once this Spec is on `main`, those files construct configs with `StorageConfig::for_test`; that switch is SPEC-0003 A3's job (XS-27-10, §4.14).
 > - **A2.4 — Maintenance under a shared lock.** While the SPEC-0026 host holds the shared lock, a restore or a migration (each needs the exclusive lock) returns `StoreBusy`, and nothing waits indefinitely: `STATE_LOCK_WAIT` is 5 s, and `restore_state_backup` itself never waits. The desktop's restart-required flow (SPEC-0006 A4.3) retries it every 100 ms for at most 17 s while an orphan host finishes shutting down, and keeps the request if the store is still busy.
->   - **Restore** is a **restart-required** flow (SPEC-0006 A4.3). The desktop records the request in `<data_root>/pending-restore.json`, and on the next app start runs `restore_state_backup` before it opens storage or spawns the host, so no process holds the lock.
+>   - **Restore** is a **restart-required** flow (SPEC-0006 A4.3). The desktop records the request in `<data_root>/pending-restore.json`, and on the next app start runs `reconcile_restore` and then `restore_state_backup` before it opens storage or spawns the host, so no process holds the lock (corrected by the issue #90 errata below).
 >   - **Migrations** run at app start, before the host is spawned (SPEC-0006 A4.1.2).
 >   - No path stops a running host for storage, and storage itself adds nothing for this.
 > - **A2.5 — The rekey KDF runs before `BEGIN IMMEDIATE` (§4.7, corrected in place).** SPEC-0003 A3 rule W5 bounds a named atomic transaction to ≤ 2 s, and the kdf 2 derivation alone can take about 1 s. Step 0 of §4.7 therefore derives the new key material before the transaction, and the transaction holds only the reseal and key-record writes. Rekey is also the named writer of the `vault.*` rows of `storage_meta` (for example `vault.kdf_floor`) under the shared lock (W5).
@@ -119,6 +119,20 @@
 >     - every `Dev` result passes `verify_isolation` against the fake production root, and that root stays empty.
 >   - `DESKTOP_PROFILE_WIRING_OK` (§6) passes, and `cargo test -p sentinel-desktop --locked` passes unchanged.
 >   - **Recorded local check (Windows, debug):** `cargo tauri dev` reaches "storage ready" with its data root under `%LOCALAPPDATA%\dev.sentinel.devprofile\<slot>`, and `%LOCALAPPDATA%\dev.sentinel.terminal` and `%APPDATA%\dev.sentinel.terminal` gain no entry.
+>
+> **Errata from issue #90 (2026-12-09, Architect; must-fix before the restore work branches; corrected in place; no amendment number).** The issue was found in the final verification of PR #68.
+> - **Finding.** A crash or a power loss inside §4.10 steps 6–7 left a half-moved store, and the next start deleted the SPEC-0006 `.inflight` marker and opened it.
+>   - A crash after the `-wal` was set aside but before the main file was opened a main file without its WAL, so recent writes were silently missing.
+>   - A crash after the main file was set aside but before the swap opened no main file at all, so §4.3 created a fresh, empty `state.sqlite3`.
+>
+>   The originals sat in a `pre-restore-<timestamp>` folder that nothing could tie to the request.
+> - **Fix (§4.3 step 4, §4.10, §4.11, §4.12 R7, §7).**
+>   - `restore_state_backup` takes the SPEC-0006 marker nonce as its `restore_id`. It names the aside folder `backups/pre-restore-<restore_id>/` and the temp copy after it.
+>   - It writes a durable `restore.plan` before the first move and marks it `completed` after the swap.
+>   - It syncs the folders after every rename on Unix. The missing folder syncs were an erratum of the issue too.
+>   - The new `reconcile_restore` rolls an interrupted restore back (before the swap) or completes it (after the swap). It is idempotent, and it refuses any state it cannot classify.
+>   - `StateStore::open` refuses with the new `RestoreUnfinished` while a plan is still `set_aside`, so no process can silently open a half-moved store.
+>   - `RestoreHooks` gains a `Crash` action, and §7 tests a crash at every point.
 
 ---
 
@@ -366,6 +380,10 @@ If `canonical(root)` fails, every candidate is `Unresolvable`: a root that canno
    - The lock is owned by the connection owner and released when the connection is dropped, on the blocking pool.
    - The retry window covers the asynchronous close used by `blocking.rs`, so drop-then-reopen still works.
 4. `damaged_reason(sqlite_path)`, defined below. `Some(reason)` gives `StorageError::DamagedState(reason)`, and nothing is opened.
+   - **Unfinished restore** *(issue #90 errata)*. A restore is **unfinished** when a `backups/pre-restore-*/` folder next to `sqlite_path` holds a `restore.plan` with `state=set_aside` (§4.10), or holds any other file and has no readable plan with `state=completed`. Then the open fails with `StorageError::RestoreUnfinished(<aside folder>)`, and nothing is opened or created. The check only lists `backups/` and reads those plan files; it never moves a file.
+   - This runs before the "main file missing → new database" case, so a store whose main file is set aside is never recreated empty, and a main file whose `-wal` is set aside is never opened without it.
+   - `reconcile_restore` (§4.10) clears the state.
+   - The check is part of `StateStore::open` only. A restore never touches `analytical.duckdb`, so `AnalyticalStore::open` does not run it.
 5. If the main file exists and is not empty, probe it through a **read-only** connection (`SQLITE_OPEN_READ_ONLY`). Read `application_id`, `user_version`, the user tables and `storage_meta.profile` if present. Decide:
 
    | `application_id` | Other conditions | Result |
@@ -644,10 +662,20 @@ A set can carry both tags. Only folders named exactly `^\d{4}-\d{2}-\d{2}$` are 
 | one set per day, 2026-10-01 … 2026-12-07 (68) | 19: 2026-11-24 … 2026-12-07 (daily) plus 2026-10-25 (W43), 2026-11-01 (W44), 2026-11-08 (W45), 2026-11-15 (W46), 2026-11-22 (W47). W48 → 11-29, W49 → 12-06 and W50 → 12-07 are already daily. | the other 49 |
 | one set per day, 2025-12-16 … 2026-01-04 (20, across a year boundary) | 15: 2025-12-22 … 2026-01-04 (daily) plus 2025-12-21 (2025-W51). 2026-W01 → 01-04 and 2025-W52 → 12-28 are already daily. | 2025-12-16 … 2025-12-20 (5) |
 
-**Move-aside restore.** `pub async fn restore_state_backup(config: &StorageConfig, set: BackupSet) -> Result<RestoreReport, StorageError>`, with `pub enum BackupSet { Daily(Date), PreMigration(String) }`. The `PreMigration` folder name must match `^pre-migration-\d{8}T\d{6}Z(-\d+)?$`. Steps:
+**Move-aside restore.** `pub async fn restore_state_backup(config: &StorageConfig, set: BackupSet, restore_id: &str) -> Result<RestoreReport, StorageError>`, with `pub enum BackupSet { Daily(Date), PreMigration(String) }`. The `PreMigration` folder name must match `^pre-migration-\d{8}T\d{6}Z(-\d+)?$`.
+
+`restore_id` must match `^[0-9a-f]{16}$`, or the call returns `InvalidInput` and nothing changes. The desktop passes the nonce of its `pending-restore.json` marker (SPEC-0006 A4.3), so every restore can be matched to the request that started it *(issue #90 errata: the aside folder used to be named by timestamp)*. Below, `A` is the aside folder `backups/pre-restore-<restore_id>/`, and `T` is the temp copy `<dir>/.restore-state.sqlite3-<restore_id>.tmp`.
+
+**Sync rule.** On Unix, every rename and every file create or remove below is followed by a `sync_all` of each folder it changed. `std` offers no folder sync on Windows; see R7 (§4.12).
+
+Steps:
 1. `verify_isolation`.
 2. `try_lock` `<sqlite_path>.lock` **without waiting**. A held lock gives `StoreBusy` and nothing changes.
-3. Remove `.restore-<file>-*.tmp` leftovers.
+3. **Refuse to stack restores.**
+   - An unfinished restore (§4.3 step 4) gives `RestoreUnfinished`.
+   - An existing `A` gives `RestoreFailed("restore id already used")`.
+
+   In both cases nothing changes. Only then are `.restore-*.tmp` leftovers removed.
 4. **Validate the source** before touching anything:
    - SQLite header.
    - Opened through the URI `file:…?mode=ro&immutable=1`.
@@ -656,20 +684,54 @@ A set can carry both tags. Only folders named exactly `^\d{4}-\d{2}-\d{2}$` are 
    - `1 ≤ user_version ≤ latest`.
    - Tables `watchlists` and `byok_vault` present.
    - Record per-table row counts.
-5. Copy the source to `<dir>/.restore-state.sqlite3-<pid>-<nanos>.tmp`. Validate the copy and require equal row counts, then `fsync` it.
+5. Copy the source to `T`. Validate the copy and require equal row counts, then `fsync` it.
 6. **Set aside without reading.**
-   - Create `backups/pre-restore-<UTC %Y%m%dT%H%M%SZ>[-N]/`.
-   - Move the existing `-journal`, `-wal` and `-shm` first, then the main file. Use `rename` only, and record each move **before** it runs.
-   - Healthy, malformed, empty and missing targets are all treated alike. A missing target creates no folder.
-7. Rename the temp copy onto `sqlite_path`.
-8. **On any error in steps 6–7:**
-   - Read back from disk what was actually moved.
-   - If no original location has been re-occupied and the swap did not happen, move the files back, **main file first**, so that a `-wal` is never back without its main file.
-   - Remove the empty aside folder (`rmdir` only) and the temp copy.
-   - Return `RestoreFailed(report)`. The report names every file and where it is now, and states that the backup is unchanged.
-9. **On any error in steps 1–5:** nothing has moved. The temp copy is removed, and the report says so.
+   - The **files to move** are those of `-journal`, `-wal`, `-shm` and the main file that exist now, in that order. If there are none (a missing target), skip to step 7: no folder and no plan are created.
+   - Create `A`.
+   - **Write the plan before any move.** Write `A/restore.plan` (temp file, `sync_all`, rename). It is plain `key=value` text with no serde, as for `pre-migration.manifest`:
+     - `version=1`;
+     - `restore_id=<restore_id>`;
+     - `set=<set name>`;
+     - `files=<the files to move, comma-separated, in move order>`;
+     - `state=set_aside`;
+     - `created_at=<RFC 3339 UTC>`.
+   - Move each listed file into `A`, in the listed order, with `rename` only. Healthy, malformed and empty targets are all treated alike.
+7. Rename `T` onto `sqlite_path` (the **swap**).
+8. If a plan exists, rewrite it with `state=completed` (temp file, `sync_all`, rename). `A` is kept: it is the undo copy, and it is never pruned.
+9. **On any error in steps 6–8,** the restore runs the reconcile procedure below at once, under the lock it already holds.
+   - If that rolls the restore back, it returns `RestoreFailed(report)`.
+   - If that completes it, it returns `Ok(report)`. This is the "failure after the swap" case.
+   - If that refuses, it returns `RestoreFailed(report)`, and the plan stays `set_aside`. Storage then refuses to open until `reconcile_restore` succeeds.
 
-The backup set is never modified. The internal `restore_inner(…, hooks: &dyn RestoreHooks)` exposes failure points after each set-aside rename and after the swap, for unit tests only.
+   Each report names every listed file and where it is now, as a path relative to `data_root`, and states that the backup is unchanged.
+10. **On any error in steps 1–5:** nothing has moved. `T` is removed, and the report says so.
+
+**Reconcile an interrupted restore** *(issue #90 errata)*. `pub async fn reconcile_restore(config: &StorageConfig) -> Result<Option<RestoreReport>, StorageError>`. A crash or a power loss can stop the steps above at any point. This function brings the store back to exactly one whole state: the state before the restore, or the restored backup. The desktop calls it at every start, before `StorageHandles::open` (SPEC-0006 A4.3).
+1. `verify_isolation`, then the exclusive no-wait lock of step 2 above (`StoreBusy`).
+2. Find the unfinished restores (§4.3 step 4).
+   - None: return `Ok(None)`, and change nothing.
+   - More than one, or one whose plan is missing or unreadable: return `RestoreFailed(report)`, and move nothing. Step 3 above makes more than one impossible, except by hand.
+3. Classify the one plan's state on disk. "In place" means at its original path next to `sqlite_path`. "Aside" means in `A`.
+
+   | State on disk (plan `state=set_aside`) | Action |
+   |---|---|
+   | A listed file is both in place and aside, or neither | **Refuse**: `RestoreFailed(report)`, nothing moved |
+   | `T` is absent, `sqlite_path` exists, and every listed file is aside | **The swap happened: complete.** Rewrite the plan with `state=completed`. Return `Ok(Some(report))`, outcome *completed* |
+   | `sqlite_path` is absent, or the main file is listed and still in place | **The swap did not happen: roll back.** Move every aside file back, **main file first**, so that a `-wal` is never back without its main file. Remove `T` if present, then `A/restore.plan`, then `A` (`rmdir` only). Return `Ok(Some(report))`, outcome *rolled back* |
+   | Anything else (`sqlite_path` holds a file the plan does not account for) | **Refuse**, as in the first row |
+
+4. **Idempotent.** A crash inside step 3 leaves a state that classifies the same way the next time, so running the function again finishes the job.
+   - A partial roll-back leaves some files in place and some aside, never one in both places.
+   - A roll-back that removed the plan leaves nothing unfinished, and the next run returns `Ok(None)`.
+
+   Once it has returned `Ok`, a second call returns `Ok(None)` and changes nothing.
+5. A refusal never moves a file. Its report is the recovery message: every listed file and where it is now, relative to `data_root`. The user then moves the files back by hand, and the next start retries.
+
+The backup set is never modified. The internal `restore_inner(…, hooks: &dyn RestoreHooks)` and `reconcile_inner(…, hooks)` are for unit tests only. They call a hook at each **failure point**:
+- in a restore: after the plan write, after each set-aside rename, after the swap, and after the plan is marked `completed`;
+- in a reconcile: after each move-back rename, after `T` is removed, and after the plan is removed.
+
+The hook returns `Continue`, `Fail` (an in-process error, which runs step 9) or `Crash`. `Crash` returns at once and skips every clean-up, as a process death would. The lock is then released.
 
 **Garbage collection.** `pub async fn collect_garbage(config: &StorageConfig, now: Timestamp, dry_run: bool) -> Result<GcReport, StorageError>`. `GcReport` holds `removed: Vec<PathBuf>`, `bytes: u64`, `pruned_sets: Vec<Date>` and `recovered_old_sets: Vec<Date>`. `STALE_TMP = 6 h` (21,600 s). The collector may remove only:
 - **Under `parquet_root`, recursively:**
@@ -677,7 +739,7 @@ The backup set is never modified. The internal `restore_inner(…, hooks: &dyn R
   - Only when their `mtime` is older than `now − STALE_TMP`.
   - Entries whose `symlink_metadata().file_type().is_symlink()` is true (Unix symlinks; Windows symlinks and junctions) are **never followed and never removed**.
   - The walk **never descends** into a top-level directory of `parquet_root` named `stream_*` or `_stream_recorder`. Those trees belong to the SPEC-0007 recorder, which owns their temp files, journals and recovery (SPEC-0007 A3, cross-spec X3).
-- **Next to `sqlite_path`:** `.restore-*.tmp` files older than `STALE_TMP`.
+- **Next to `sqlite_path`:** `.restore-*.tmp` files older than `STALE_TMP`, except a temp copy whose restore is unfinished (§4.3 step 4). Reconciliation needs that copy *(issue #90 errata)*.
 - **Under `backups/`:**
   - `.tmp-*` folders older than `STALE_TMP`.
   - `.old-*` recovery as in the daily backup.
@@ -690,7 +752,7 @@ The collector never touches `*.parquet`, immutable snapshots, `pre-migration-*`,
 
 - `StorageProfile`, `KeyringEntry`, `PROD_DIR_NAME`, `DEV_DIR_NAME`
 - `path_guard::{locate, Location}`
-- `housekeeping::{damaged_reason, DbKind, retained, restore_state_backup, collect_garbage, BackupSet, BackupReport, RestoreReport, GcReport}`
+- `housekeeping::{damaged_reason, DbKind, retained, restore_state_backup, reconcile_restore, collect_garbage, BackupSet, BackupReport, RestoreReport, GcReport}` (`reconcile_restore` and the `restore_id` argument: issue #90 errata)
 - `VaultOpenReport`, `VaultAudit`
 - `StorageConfig::{for_profile, production, dev, for_test, for_desktop, with_extra_protected_root, profile, protected_roots, verify_isolation}` and `dev_slot_for_checkout` (Amendment A3)
 - `StateStore::backup_now`
@@ -703,6 +765,7 @@ The collector never touches `*.parquet`, immutable snapshots, `pre-migration-*`,
 - `DamagedState(String)`
 - `StoreBusy`
 - `RestoreFailed(String)`
+- `RestoreUnfinished(String)` (issue #90 errata; names the aside folder relative to `data_root`)
 - `VaultWrongKey`
 - `VaultKdfDowngrade { record: u16, floor: u16 }`
 - `VaultFormatUnsupported { kdf_id: u16 }`
@@ -721,6 +784,10 @@ The collector never touches `*.parquet`, immutable snapshots, `pre-migration-*`,
 - **R4 — Windows identity.** There is no file-identity comparison on Windows. Aliases that `canonicalize` cannot unify (a non-loopback UNC name of this machine, such as an FQDN or LAN IP) are refused by the "network path" rule, not proven inside. This errs towards refusal.
 - **R5 — Same OS user.** Any process of the same OS user can read the keyring material and the unlocked keys in memory (F8).
 - **R6 — Environment.** The production root comes from environment variables, so a process with a spoofed `%LOCALAPPDATA%` also computes a spoofed production root. `%USERPROFILE%\AppData\Local` is added as a second root on Windows to narrow this.
+- **R7 — Windows folder sync (issue #90 errata).** `std` offers no folder sync on Windows, and `std::fs::rename` is not write-through. After a power loss, a restore's last renames may be lost, or may persist in a different order.
+  - A lost file move leaves that file in exactly one place, which `reconcile_restore` handles.
+  - A lost `restore.plan` leaves set-aside files with no plan. §4.3 step 4 refuses that state, and `reconcile_restore` refuses it with the recovery message. It never opens an empty store.
+  - A write-through rename (`MoveFileExW` with `MOVEFILE_WRITE_THROUGH`) would need a new Windows dependency and an S6 review, as in SPEC-0026 A2 §0.5.5.
 
 ### 4.13 Dependencies & Provenance
 
@@ -941,11 +1008,20 @@ All tests are offline. They create files only inside `tempfile` directories, and
   - 0-byte target → moved.
   - Missing target → no `pre-restore-*` folder is created.
   - Damaged backup (one page overwritten with zeros, so `quick_check ≠ ok`) → `RestoreFailed`; nothing moved and no `.restore-*.tmp` left.
-  - `PreMigration` name validation rejects `../x` and `pre-migration-bad`.
+  - `PreMigration` name validation rejects `../x` and `pre-migration-bad`. A `restore_id` of `../x`, `ABCDEF0123456789` (upper case) or 15 hex characters returns `InvalidInput`, and nothing changes.
+  - A successful restore with `restore_id = 0123456789abcdef` leaves `backups/pre-restore-0123456789abcdef/` with a plan in `state=completed`. A second restore with the same id returns `RestoreFailed` and moves nothing.
 - [ ] **Restore failure injection** (unit, `RestoreHooks`):
-  - A failure after the first set-aside rename → every file is back in place (main file moved first), the aside folder is removed, and the temp copy is removed.
-  - A failure after the swap → reported as a completed restore, naming the aside folder.
-  - A re-occupied original location → nothing is moved back, and the report lists what is still aside.
+  - `Fail` after the first set-aside rename → every file is back in place (main file moved first). `A`, its plan and `T` are removed, and the result is `RestoreFailed`.
+  - `Fail` after the swap → reported as a completed restore, naming `A`, with the plan in `state=completed`.
+  - A re-occupied original location → nothing is moved back, the report lists what is still aside, and the plan stays `set_aside`.
+- [ ] **Crash at each step, then reconcile** *(issue #90 errata; unit, `RestoreHooks`)*. The target is the undo rehearsal's database below, whose newest rows exist only in its `-wal`, with `-shm` and `-journal` planted too. For **every** restore failure point (after the plan write, after each of the four set-aside renames, after the swap, after the plan is marked `completed`), the test injects `Crash`, then:
+  - before `reconcile_restore`, `StateStore::open` returns `RestoreUnfinished` and creates no file, except after the `completed` mark, where it opens with the backup's rows;
+  - `reconcile_restore` returns *rolled back* for every point before the swap, and the store then opens with the original rows, including the `-wal`-only rows. It returns *completed* for the point after the swap, and the store then opens with the backup's rows. For the point after the `completed` mark it returns `Ok(None)`;
+  - a second `reconcile_restore` returns `Ok(None)`, and a full file listing with sizes and hashes is unchanged;
+  - at no point does any open return an empty store, or one without the `-wal`-only rows while `A` holds the `-wal`.
+- [ ] **Crash inside a reconcile.** After a restore crash before the swap, a `reconcile_restore` is crashed in turn at each of its failure points (after each move-back rename, after `T` is removed, after the plan is removed). Running `reconcile_restore` again then always ends in the rolled-back state above, with the `-wal`-only rows present.
+- [ ] **Unreconcilable states are refused.** A plan whose listed `-wal` exists both in place and in `A`, a plan whose listed file exists in neither place, and an `A` that holds files but no plan each make `reconcile_restore` return `RestoreFailed`. The report names each file relative to `data_root`. Nothing moves, `StateStore::open` still returns `RestoreUnfinished`, and a new `restore_state_backup` returns `RestoreUnfinished`.
+- [ ] **GC keeps an unfinished restore's temp copy.** With a plan in `state=set_aside` and its `T` 7 h old, `collect_garbage` keeps `T`.
 - [ ] **Undo rehearsal (docs/recovery.md "Undo a restore", in Rust):**
   - Build a database whose newest rows exist only in its `-wal` (`wal_autocheckpoint=0`; copy main + `-wal` + `-shm` while the writer connection is open).
   - Restore an older backup over it.
