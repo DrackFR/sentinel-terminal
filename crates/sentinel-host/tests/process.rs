@@ -17,7 +17,7 @@ use serde_json::json;
 const TOKEN: [u8; 32] = [0x42; 32];
 
 /// A child with its platform data folders inside `home`, so the production folder it
-/// guards is `home/local/dev.sentinel.terminal` (never the real one).
+/// guards is [`production_root`]`(home)` (never the real one).
 fn host_cmd(home: &Path, args: &[&str]) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_sentinel-host"));
     cmd.args(args)
@@ -33,13 +33,36 @@ fn host_cmd(home: &Path, args: &[&str]) -> Command {
     cmd
 }
 
+/// The production folder SPEC-0027 guards for a child started by [`host_cmd`] (same
+/// platform rules as `sentinel_storage`'s data-folder lookup, applied to the child's
+/// environment): `LOCALAPPDATA` on Windows, `HOME/Library/Application Support` on macOS,
+/// `XDG_DATA_HOME` elsewhere.
+fn production_root(home: &Path) -> std::path::PathBuf {
+    let base = if cfg!(windows) {
+        home.join("local")
+    } else if cfg!(target_os = "macos") {
+        home.join("profile")
+            .join("Library")
+            .join("Application Support")
+    } else {
+        home.join("xdg")
+    };
+    base.join("dev.sentinel.terminal")
+}
+
+/// Waits for the child; on timeout it is killed first, so a failing test never leaves a
+/// host running.
 fn wait_exit(child: &mut Child, limit: Duration) -> i32 {
     let start = Instant::now();
     loop {
         if let Some(status) = child.try_wait().unwrap() {
             return status.code().unwrap_or(-1);
         }
-        assert!(start.elapsed() < limit, "host did not exit in {limit:?}");
+        if start.elapsed() >= limit {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("host did not exit in {limit:?}");
+        }
         std::thread::sleep(Duration::from_millis(20));
     }
 }
@@ -106,7 +129,7 @@ fn daemon_mode_and_missing_endpoint_exit_2() {
 #[test]
 fn a_dev_profile_inside_the_production_folder_exits_2_and_creates_nothing() {
     let home = tempfile::tempdir().unwrap();
-    let prod = home.path().join("local").join("dev.sentinel.terminal");
+    let prod = production_root(home.path());
     std::fs::create_dir_all(&prod).unwrap();
     let inside = prod.join("x").to_string_lossy().into_owned();
     let mut child = host_cmd(
