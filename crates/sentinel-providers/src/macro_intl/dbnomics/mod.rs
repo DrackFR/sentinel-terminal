@@ -74,7 +74,7 @@ fn str_at<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
 
 /// A decoded DBnomics series.
 #[derive(Debug, Clone, PartialEq)]
-struct DbnDoc {
+pub(crate) struct DbnDoc {
     frequency: Frequency,
     rows: Vec<(String, String, Option<f64>, bool)>, // (period, period_start_day, value, nonfinite)
     indexed_at: Option<String>,
@@ -85,7 +85,7 @@ struct DbnDoc {
     terms_of_use: Option<String>,
 }
 
-fn parse_doc(
+pub(crate) fn parse_doc(
     body: &[u8],
     provider: &str,
     dataset: &str,

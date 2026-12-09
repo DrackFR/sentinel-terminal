@@ -112,7 +112,7 @@ struct WbRow {
 
 /// One decoded page.
 #[derive(Debug, Clone, PartialEq)]
-struct WbPage {
+pub(crate) struct WbPage {
     pages: u32,
     lastupdated: Option<String>,
     rows: Vec<WbRow>,
@@ -135,7 +135,11 @@ fn check_message(doc: &Value) -> Result<(), MacroIntlError> {
     Ok(())
 }
 
-fn parse_page(body: &[u8], indicator: &str, area: &str) -> Result<WbPage, MacroIntlError> {
+pub(crate) fn parse_page(
+    body: &[u8],
+    indicator: &str,
+    area: &str,
+) -> Result<WbPage, MacroIntlError> {
     let doc: Value = sonic_rs::from_slice(body).map_err(|_| bad("invalid JSON"))?;
     check_message(&doc)?;
     let arr = doc

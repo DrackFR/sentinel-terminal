@@ -806,3 +806,493 @@ pub fn scan_refs(
     }
     Ok(out)
 }
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use std::collections::BTreeSet;
+
+    use super::*;
+    use crate::macro_intl::test_support::{fixture, sid};
+    use crate::macro_intl::worldbank::parse_area_table;
+
+    const ALL_CODES: [&str; 19] = [
+        "address.empty",
+        "address.no_prefix",
+        "address.unknown_prefix",
+        "address.prefix_not_implemented",
+        "address.prefix_excluded",
+        "address.syntax",
+        "address.invalid_char",
+        "address.wildcard",
+        "address.multi_value",
+        "address.too_long",
+        "address.wb_area_needs_iso3",
+        "address.wb_aggregate_iso2",
+        "address.unknown_namespace",
+        "address.non_canonical",
+        "address.ambiguous_owner",
+        "address.duplicate_handler",
+        "address.prefix_not_reserved",
+        "address.too_many_refs",
+        "address.unbalanced_brace",
+    ];
+
+    fn builtin() -> GlobalSeriesResolver {
+        GlobalSeriesResolver::with_builtin()
+    }
+
+    fn with_table() -> GlobalSeriesResolver {
+        let table = parse_area_table(&fixture("wb_country.json")).unwrap();
+        GlobalSeriesResolver::with_builtin().with_wb_areas(table)
+    }
+
+    fn code_of_err<T: std::fmt::Debug>(r: Result<T, AddressError>) -> &'static str {
+        r.unwrap_err().code()
+    }
+
+    /// `<ns>:<code>` handler with identity normalization (test-only).
+    struct Ns {
+        prefix: &'static str,
+        ns: &'static str,
+        provider: &'static str,
+    }
+
+    impl NamespacedPrefix for Ns {
+        fn prefix(&self) -> &'static str {
+            self.prefix
+        }
+        fn namespace(&self) -> &'static str {
+            self.ns
+        }
+        fn provider_id(&self) -> &'static str {
+            self.provider
+        }
+        fn normalize(&self, code: &str) -> Result<String, AddressError> {
+            Ok(code.to_owned())
+        }
+    }
+
+    fn ns(
+        prefix: &'static str,
+        ns: &'static str,
+        provider: &'static str,
+    ) -> Arc<dyn PrefixHandler> {
+        Arc::new(Ns {
+            prefix,
+            ns,
+            provider,
+        })
+    }
+
+    /// A handler owning ids that start with `stem` (dotted or colon), no namespace hint.
+    struct Stem {
+        prefix: &'static str,
+        stem: &'static str,
+        provider: &'static str,
+    }
+
+    impl PrefixHandler for Stem {
+        fn prefix(&self) -> &'static str {
+            self.prefix
+        }
+        fn provider_id(&self) -> &'static str {
+            self.provider
+        }
+        fn canonical(&self, code: &str) -> Result<SeriesId, AddressError> {
+            Ok(SeriesId::new(format!("{}{code}", self.stem)).unwrap())
+        }
+        fn owns(&self, id: &SeriesId) -> bool {
+            id.as_str().starts_with(self.stem)
+        }
+        fn alias(&self, id: &SeriesId) -> Option<String> {
+            let rest = id.as_str().strip_prefix(self.stem)?;
+            Some(format!("{}:{rest}", self.prefix))
+        }
+    }
+
+    #[test]
+    fn canonical_table_4_2_2() {
+        let r = builtin();
+        let rows: [(&str, &str, Option<DbnReleasePin>); 8] = [
+            ("wb:ny.gdp.mktp.kd.zg/bra", "wb:NY.GDP.MKTP.KD.ZG/BRA", None),
+            (
+                "DBN:IMF/WEO:2025-04/BRA.NGDP_RPCH.pcent_change",
+                "dbn:IMF/WEO/BRA.NGDP_RPCH.pcent_change",
+                Some(DbnReleasePin::Release("2025-04".into())),
+            ),
+            (
+                "DBN:IMF/WEO:latest/BRA.NGDP_RPCH.pcent_change",
+                "dbn:IMF/WEO/BRA.NGDP_RPCH.pcent_change",
+                Some(DbnReleasePin::Latest),
+            ),
+            (
+                "DBN:IMF/WEO/BRA.NGDP_RPCH.pcent_change",
+                "dbn:IMF/WEO/BRA.NGDP_RPCH.pcent_change",
+                Some(DbnReleasePin::None),
+            ),
+            (
+                "DBN:ECB/EXR/M.USD.EUR.SP00.A",
+                "dbn:ECB/EXR/M.USD.EUR.SP00.A",
+                Some(DbnReleasePin::None),
+            ),
+            (
+                "estat:prc_hicp_minr/M.RCH_A.TOTAL.EA",
+                "estat:PRC_HICP_MINR/M.RCH_A.TOTAL.EA",
+                None,
+            ),
+            (
+                "OECD:OECD.SDD.STES/DSD_STES@DF_CLI/USA.M.LI.IX._Z.AA.IX._Z.H",
+                "oecd:OECD.SDD.STES/DSD_STES@DF_CLI/USA.M.LI.IX._Z.AA.IX._Z.H",
+                None,
+            ),
+            ("BIS:WS_CBPOL/M.US", "bis:WS_CBPOL/M.US", None),
+        ];
+        for (input, id, pin) in rows {
+            let a = r.parse(input).unwrap();
+            assert_eq!(a.series_id.as_str(), id, "{input}");
+            if let Some(pin) = pin {
+                match &a.target {
+                    AddressTarget::Dbn { release, .. } => assert_eq!(*release, pin, "{input}"),
+                    other => panic!("{input}: {other:?}"),
+                }
+            }
+            // Leading and trailing ASCII spaces are trimmed.
+            assert_eq!(
+                r.parse(&format!("  {input} ")).unwrap().series_id,
+                a.series_id
+            );
+        }
+        let a = r.parse("BIS:WS_CBPOL/M.US").unwrap();
+        assert_eq!(a.provider_id, "bis");
+        assert_eq!(a.prefix, "BIS");
+    }
+
+    #[test]
+    fn two_hundred_generated_round_trips() {
+        let r = builtin();
+        let mut n = 0;
+        for i in 0..40 {
+            let inputs = [
+                format!("WB:IND.{i}.X_Z/A{:02}", i % 100),
+                format!("DBN:P{i}/DS_{i}:2025-0{}/S.{i}.x+y", i % 9 + 1),
+                format!("ESTAT:ds_{i}/M.K{i}.TOTAL.EA{}", i % 21),
+                format!("OECD:Ag.{i}/Flow_{i}@DF/A.B-{i}._Z"),
+                format!("bis:WS_F{i}/M.C{i}.x"),
+            ];
+            for input in inputs {
+                let a = r.parse(&input).unwrap();
+                let alias = r.alias(&a.series_id).unwrap();
+                assert_eq!(r.parse(&alias).unwrap().series_id, a.series_id, "{input}");
+                assert_eq!(
+                    r.from_series_id(&a.series_id).unwrap().series_id,
+                    a.series_id
+                );
+                assert_eq!(r.provider_for(&a.series_id), Some(a.provider_id));
+                n += 1;
+            }
+        }
+        assert_eq!(n, 200);
+    }
+
+    #[test]
+    fn every_error_code_is_produced() {
+        let r = builtin();
+        let t = with_table();
+        let mut seen = BTreeSet::new();
+        let mut see = |code: &'static str| {
+            seen.insert(code);
+        };
+        see(code_of_err(r.parse("")));
+        see(code_of_err(r.parse("   ")));
+        see(code_of_err(r.parse("WBNYGDP")));
+        see(code_of_err(r.parse("ZZ:abc")));
+        assert_eq!(
+            code_of_err(r.parse("BLS:")),
+            "address.prefix_not_implemented"
+        );
+        see(code_of_err(r.parse("BLS:CUUR0000SA0")));
+        assert_eq!(code_of_err(r.parse("YF:")), "address.prefix_excluded");
+        see(code_of_err(r.parse("YF:PETR4.SA")));
+        let syntax = r.parse("BIS:CBPOL/M.US").unwrap_err();
+        assert_eq!(syntax.code(), "address.syntax");
+        assert!(
+            syntax.message_en().contains("WS_CBPOL"),
+            "{}",
+            syntax.message_en()
+        );
+        see(syntax.code());
+        let syntax = r.parse("ESTAT:PRC_HICP_MINR").unwrap_err();
+        assert!(syntax.message_en().contains("ESTAT:"));
+        assert!(!syntax.message_pt().is_empty());
+        see(code_of_err(r.parse("WB:NY.GDP!/BRA")));
+        see(code_of_err(r.parse("ESTAT:PRC_HICP_MINR/M..TOTAL.EA")));
+        see(code_of_err(
+            r.parse("ESTAT:PRC_HICP_MINR/M.RCH_A+B.TOTAL.EA"),
+        ));
+
+        // 129-byte canonical id (`dbn:` + 60 + "/" + 1 + "/" + 62).
+        let long = format!("DBN:{}/D/{}", "A".repeat(60), "S".repeat(62));
+        let err = r.parse(&long).unwrap_err();
+        assert!(matches!(err, AddressError::TooLong { len: 129 }), "{err:?}");
+        see(err.code());
+        let ok = format!("DBN:{}/D/{}", "A".repeat(60), "S".repeat(61));
+        assert_eq!(r.parse(&ok).unwrap().series_id.as_str().len(), 128);
+
+        see(code_of_err(r.parse("WB:NY.GDP.MKTP.KD.ZG/BR")));
+        let agg = t.parse("WB:NY.GDP.MKTP.KD.ZG/1W").unwrap_err();
+        assert_eq!(agg.code(), "address.wb_aggregate_iso2");
+        assert!(agg.message_en().contains("WLD"), "{}", agg.message_en());
+        see(agg.code());
+        see(code_of_err(r.from_series_id(&sid("fred.CPIAUCSL"))));
+        see(code_of_err(
+            r.from_series_id(&sid("wb:ny.gdp.mktp.kd.zg/bra")),
+        ));
+
+        let mut amb = builtin();
+        amb.register(Arc::new(Stem {
+            prefix: "EIA",
+            stem: "dup:",
+            provider: "eia_test",
+        }))
+        .unwrap();
+        amb.register(Arc::new(Stem {
+            prefix: "FISCAL",
+            stem: "dup:",
+            provider: "fiscal_test",
+        }))
+        .unwrap();
+        see(code_of_err(amb.from_series_id(&sid("dup:X"))));
+        let mut reg = builtin();
+        see(code_of_err(reg.register(ns("WB", "wbx", "x"))));
+        see(code_of_err(reg.register(ns("ZZ", "zz", "x"))));
+        let many = "{WB:FP.CPI.TOTL.ZG/WLD}+".repeat(17);
+        see(code_of_err(scan_refs(&r, &many)));
+        see(code_of_err(scan_refs(&r, "{WB:X/BRA")));
+
+        let expected: BTreeSet<&str> = ALL_CODES.into_iter().collect();
+        assert_eq!(seen, expected);
+        // Messages never echo more than 64 bytes of input.
+        let huge = format!("{}:x", "Q".repeat(500));
+        let msg = r.parse(&huge).unwrap_err().message_en();
+        assert!(msg.len() < 200, "{msg}");
+    }
+
+    #[test]
+    fn world_bank_areas() {
+        let r = builtin();
+        let t = with_table();
+        let wb = |res: &GlobalSeriesResolver, area: &str| {
+            res.parse(&format!("WB:NY.GDP.MKTP.KD.ZG/{area}"))
+        };
+        assert_eq!(
+            wb(&r, "BR").unwrap_err().code(),
+            "address.wb_area_needs_iso3"
+        );
+        assert_eq!(
+            wb(&t, "BR").unwrap().series_id.as_str(),
+            "wb:NY.GDP.MKTP.KD.ZG/BRA"
+        );
+        assert_eq!(
+            wb(&t, "br").unwrap().series_id.as_str(),
+            "wb:NY.GDP.MKTP.KD.ZG/BRA"
+        );
+        assert_eq!(
+            wb(&t, "1W").unwrap_err().code(),
+            "address.wb_aggregate_iso2"
+        );
+        assert_eq!(
+            wb(&r, "1W").unwrap_err().code(),
+            "address.wb_area_needs_iso3"
+        );
+        assert_eq!(
+            wb(&t, "QQ").unwrap_err().code(),
+            "address.wb_area_needs_iso3"
+        );
+        assert_eq!(
+            wb(&t, "WLD").unwrap().series_id.as_str(),
+            "wb:NY.GDP.MKTP.KD.ZG/WLD"
+        );
+        assert_eq!(
+            wb(&r, "WLD").unwrap().series_id.as_str(),
+            "wb:NY.GDP.MKTP.KD.ZG/WLD"
+        );
+        // The table resolves a stored id like any other.
+        let id = sid("wb:NY.GDP.MKTP.KD.ZG/BRA");
+        assert_eq!(t.provider_for(&id), Some("worldbank"));
+    }
+
+    #[test]
+    fn expression_references() {
+        let r = builtin();
+        let expr = "{ESTAT:PRC_HICP_MINR/M.RCH_A.TOTAL.EA} - {WB:FP.CPI.TOTL.ZG/WLD}";
+        let refs = scan_refs(&r, expr).unwrap();
+        assert_eq!(refs.len(), 2);
+        assert!(refs[0].0.end <= refs[1].0.start);
+        assert_eq!(
+            &expr[refs[0].0.clone()],
+            "{ESTAT:PRC_HICP_MINR/M.RCH_A.TOTAL.EA}"
+        );
+        assert_eq!(&expr[refs[1].0.clone()], "{WB:FP.CPI.TOTL.ZG/WLD}");
+        assert_eq!(refs[1].1.series_id.as_str(), "wb:FP.CPI.TOTL.ZG/WLD");
+        let sixteen = "{WB:FP.CPI.TOTL.ZG/WLD}".repeat(16);
+        assert_eq!(
+            scan_refs(&r, &sixteen).unwrap().len(),
+            MAX_REFS_PER_EXPRESSION
+        );
+        let err = scan_refs(&r, &"{WB:FP.CPI.TOTL.ZG/WLD}".repeat(17)).unwrap_err();
+        assert_eq!(err.code(), "address.too_many_refs");
+        assert_eq!(
+            scan_refs(&r, "{WB:X/BRA").unwrap_err().code(),
+            "address.unbalanced_brace"
+        );
+        assert_eq!(
+            scan_refs(&r, "{WB:X{/BRA}").unwrap_err().code(),
+            "address.unbalanced_brace"
+        );
+        assert_eq!(
+            scan_refs(&r, "a } b").unwrap_err().code(),
+            "address.unbalanced_brace"
+        );
+        assert!(scan_refs(&r, "1 + 2").unwrap().is_empty());
+    }
+
+    #[test]
+    fn registered_namespaced_handler() {
+        assert_eq!(
+            REGISTRABLE_PREFIXES,
+            ["BLS", "BEA", "EIA", "FISCAL", "CFTC"]
+        );
+        let mut r = builtin();
+        r.register(ns("BLS", "bls", "bls_test")).unwrap();
+        let a = r.parse("BLS:X1").unwrap();
+        assert_eq!(a.series_id.as_str(), "bls:X1");
+        assert_eq!(r.provider_for(&sid("bls:X1")), Some("bls_test"));
+        assert_eq!(r.alias(&sid("bls:X1")).unwrap(), "BLS:X1");
+        assert_eq!(
+            r.parse(&r.alias(&a.series_id).unwrap()).unwrap().series_id,
+            a.series_id
+        );
+        // Check 1 runs before check 2.
+        assert_eq!(
+            r.register(ns("BLS", "bls2", "x")).unwrap_err().code(),
+            "address.duplicate_handler"
+        );
+        assert_eq!(
+            r.register(ns("BEA", "bls", "x")).unwrap_err().code(),
+            "address.duplicate_handler"
+        );
+        assert_eq!(
+            r.register(ns("WB", "wbx", "x")).unwrap_err().code(),
+            "address.duplicate_handler"
+        );
+        for p in ["ZZ", "YF"] {
+            assert_eq!(
+                r.register(ns(p, "zz", "x")).unwrap_err().code(),
+                "address.prefix_not_reserved"
+            );
+        }
+        // Built-in routing is unchanged.
+        assert_eq!(r.provider_for(&sid("bis:WS_CBPOL/M.US")), Some("bis"));
+    }
+
+    #[test]
+    fn dotted_and_ambiguous_handlers() {
+        let mut r = builtin();
+        r.register(Arc::new(Stem {
+            prefix: "BEA",
+            stem: "beatest.",
+            provider: "bea_test",
+        }))
+        .unwrap();
+        assert_eq!(r.parse("BEA:X").unwrap().series_id.as_str(), "beatest.X");
+        assert_eq!(r.provider_for(&sid("beatest.X")), Some("bea_test"));
+        assert_eq!(r.provider_for(&sid("bls.X")), None);
+        assert_eq!(
+            r.from_series_id(&sid("bls.X")).unwrap_err().code(),
+            "address.unknown_namespace"
+        );
+
+        let mut r = builtin();
+        r.register(Arc::new(Stem {
+            prefix: "EIA",
+            stem: "dup:",
+            provider: "eia_test",
+        }))
+        .unwrap();
+        r.register(Arc::new(Stem {
+            prefix: "FISCAL",
+            stem: "dup:",
+            provider: "fiscal_test",
+        }))
+        .unwrap();
+        let id = sid("dup:X");
+        assert_eq!(r.provider_for(&id), None);
+        assert_eq!(
+            r.from_series_id(&id).unwrap_err().code(),
+            "address.ambiguous_owner"
+        );
+        assert_eq!(r.alias(&id).unwrap_err().code(), "address.ambiguous_owner");
+    }
+
+    #[test]
+    fn canonical_check() {
+        let r = builtin();
+        for id in [
+            "estat:prc_hicp_minr/M.RCH_A.TOTAL.EA",
+            "wb:ny.gdp.mktp.kd.zg/bra",
+            "dbn:IMF/WEO:2025-04/BRA.NGDP_RPCH.pcent_change",
+        ] {
+            let id = sid(id);
+            assert_eq!(
+                r.from_series_id(&id).unwrap_err().code(),
+                "address.non_canonical"
+            );
+            assert_eq!(r.alias(&id).unwrap_err().code(), "address.non_canonical");
+            assert_eq!(r.provider_for(&id), None);
+        }
+        for (id, provider) in [
+            ("estat:PRC_HICP_MINR/M.RCH_A.TOTAL.EA", "eurostat"),
+            ("wb:NY.GDP.MKTP.KD.ZG/BRA", "worldbank"),
+        ] {
+            let id = sid(id);
+            assert_eq!(r.provider_for(&id), Some(provider));
+            assert_eq!(r.from_series_id(&id).unwrap().series_id, id);
+        }
+    }
+
+    #[test]
+    fn external_codes_skip_sdmx_checks() {
+        let mut r = builtin();
+        r.register(ns("CFTC", "cftctest", "cftc_test")).unwrap();
+        assert_eq!(
+            r.parse("CFTC:tff/fo/13874+/oi").unwrap().series_id.as_str(),
+            "cftctest:tff/fo/13874+/oi"
+        );
+        assert_eq!(
+            r.parse("ESTAT:PRC_HICP_MINR/M.RCH_A+B.TOTAL.EA")
+                .unwrap_err()
+                .code(),
+            "address.multi_value"
+        );
+        assert_eq!(
+            r.parse("CFTC:a{b").unwrap_err().code(),
+            "address.invalid_char"
+        );
+        assert_eq!(
+            r.parse("CFTC:a b").unwrap_err().code(),
+            "address.invalid_char"
+        );
+        assert_eq!(r.parse("CFTC:").unwrap_err().code(), "address.syntax");
+        let refs = scan_refs(&r, "{CFTC:tff/fo/13874+/oi} + {WB:FP.CPI.TOTL.ZG/WLD}").unwrap();
+        assert_eq!(refs.len(), 2);
+        assert!(refs[0].1.series_id.as_str().ends_with("13874+/oi"));
+        assert_eq!(
+            refs[0].1.target,
+            AddressTarget::External {
+                code: "tff/fo/13874+/oi".into()
+            }
+        );
+    }
+}
