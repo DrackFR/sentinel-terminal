@@ -126,10 +126,14 @@ mod tests {
                     continue;
                 }
                 let text = std::fs::read_to_string(&path).unwrap();
-                let trimmed = text.trim_start();
+                // First key check, independent of line endings / indentation (CRLF checkouts).
+                let first_key = text
+                    .trim_start()
+                    .strip_prefix('{')
+                    .map(str::trim_start)
+                    .unwrap_or_default();
                 assert!(
-                    trimmed.starts_with("{\n  \"_synthetic\"")
-                        || trimmed.starts_with("{\"_synthetic\""),
+                    first_key.starts_with("\"_synthetic\""),
                     "first key must be _synthetic: {}",
                     path.display()
                 );
