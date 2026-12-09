@@ -174,7 +174,7 @@ afterEach(() => {
 
 describe("WEI registration", () => {
   it("registers WEI and WEIF as one global widget with a delayed badge", () => {
-    expect(WIDGET_REGISTRATIONS.map((r) => [...r.codes])).toEqual([["WEI", "WEIF"], ["CRYP"], ["TOP", "N"], ["CENB"]]);
+    expect(WIDGET_REGISTRATIONS.map((r) => [...r.codes])).toEqual([["WEI", "WEIF"], ["GLCO", "CO"], ["MOST", "MOV"], ["IMAP", "HMAP"], ["GRID"], ["CRYP"], ["TOP", "N"], ["CENB"]]);
     expect(WIDGET_REGISTRATIONS[0]?.supportedAssetClasses).toEqual([]);
     expect(WIDGET_REGISTRATIONS[0]?.freshnessMode).toBe("eod");
   });

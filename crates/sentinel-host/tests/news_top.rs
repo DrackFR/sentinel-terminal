@@ -1,5 +1,5 @@
 //! The `TOP` / `N` news monitor through the real host path (SPEC-0032 §4.3, SPEC-0021
-//! Amendment A3): `news.backlog` over the RSS pipeline (the Fed press feed always, the
+//! Amendment A4): `news.backlog` over the RSS pipeline (the Fed press feed always, the
 //! ECB feed only with personal-use sources on), the C6 rows, the category / region /
 //! channel / text filters, the poll cadence and the Rule D3 `as_of` cutoff.
 //! Synthetic feeds only (never real captures), served by a URL-routing fake transport.

@@ -71,7 +71,7 @@ def build_progress(ctx: Context, include_prs: bool = False, local: bool = False)
     repo = detect_repo(ctx)
     domains, anomalies = scan_commands(ctx)
     totals = [d["total"] for d in domains]
-    if totals != EXPECTED_DOMAIN_TOTALS or sum(totals) != 84:
+    if totals != EXPECTED_DOMAIN_TOTALS or sum(totals) != sum(EXPECTED_DOMAIN_TOTALS):
         raise SystemExit(f"catalog drift: domain totals {totals} != {EXPECTED_DOMAIN_TOTALS}")
 
     ledger = guarded(ctx, "ledger", lambda: load_ledger(ctx), empty_ledger)

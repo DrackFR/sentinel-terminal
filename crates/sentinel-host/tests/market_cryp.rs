@@ -1,4 +1,4 @@
-//! The `CRYP` crypto monitor through the real host path (SPEC-0021 Amendment A3):
+//! The `CRYP` crypto monitor through the real host path (SPEC-0021 Amendment A4):
 //! `market.crypto_snapshot` over the Binance USD-M and Hyperliquid REST endpoints
 //! (spot index, mark, funding, open interest, 15-minute and daily bars), the polling
 //! cadences and the Rule D3 `as_of` cutoff. Synthetic payloads only (never real venue

@@ -1,16 +1,16 @@
 //! Monitor datasets of `fetch_dataset_arrow` for `CRYP`, `TOP`/`N` and `CENB`
-//! (SPEC-0021 Amendment A3), served by the host's `market.crypto_snapshot`,
+//! (SPEC-0021 Amendment A4), served by the host's `market.crypto_snapshot`,
 //! `news.backlog` and `cb.snapshot` ops (Rule S4: the host owns the data; this module
 //! only validates, routes and encodes Arrow).
 //!
 //! | Dataset | Key | Columns |
 //! |---|---|---|
-//! | `crypto.snapshot` | `CRYP.DEFAULT` | one row per instrument (A3, additive) |
+//! | `crypto.snapshot` | `CRYP.DEFAULT` | one row per instrument (A4, additive) |
 //! | `crypto.session_ref` | `CRYP.DEFAULT` | SPEC-0021 §4.2 (frozen) |
 //! | `crypto.bars` | `CRYP.DEFAULT`; `interval` `15m` \| `1d` | SPEC-0021 §4.2 (frozen) |
 //! | `news.backlog` | channel or `*`; `category`, `region`, `coverage`, `query`, `limit` | C6 |
-//! | `news.sources` | `*` | one row per news source (A3, additive) |
-//! | `cb.metrics` / `cb.forecasts` | `BCB` \| `FED` \| `ECB` | A3, additive |
+//! | `news.sources` | `*` | one row per news source (A4, additive) |
+//! | `cb.metrics` / `cb.forecasts` | `BCB` \| `FED` \| `ECB` | A4, additive |
 //! | `cb.decisions` / `cb.calendar` | bank | SPEC-0021 §4.2 (frozen) |
 
 use std::collections::HashMap;

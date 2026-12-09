@@ -1210,17 +1210,23 @@ pub enum ControlOp {
     QuotaResetProvider,
     /// `market.index_snapshot` (SPEC-0021 A2; Desktop only)
     MarketIndexSnapshot,
-    /// `market.crypto_snapshot` (SPEC-0021 A3; Desktop only)
+    /// `market.movers` (SPEC-0021 A3; Desktop only)
+    MarketMovers,
+    /// `market.heatmap` (SPEC-0021 A3; Desktop only)
+    MarketHeatmap,
+    /// `market.bars` (SPEC-0021 A3; Desktop only)
+    MarketBars,
+    /// `market.crypto_snapshot` (SPEC-0021 A4; Desktop only)
     MarketCryptoSnapshot,
-    /// `news.backlog` (SPEC-0021 A3; Desktop only)
+    /// `news.backlog` (SPEC-0021 A4; Desktop only)
     NewsBacklog,
-    /// `cb.snapshot` (SPEC-0021 A3; Desktop only)
+    /// `cb.snapshot` (SPEC-0021 A4; Desktop only)
     CbSnapshot,
 }
 
 impl ControlOp {
     /// Every op, in §4.3.4 table order with the M1 ops after their family.
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 29] = [
         Self::HealthPing,
         Self::DataHubSubscribe,
         Self::DataHubUnsubscribe,
@@ -1244,6 +1250,9 @@ impl ControlOp {
         Self::HostShutdown,
         Self::QuotaResetProvider,
         Self::MarketIndexSnapshot,
+        Self::MarketMovers,
+        Self::MarketHeatmap,
+        Self::MarketBars,
         Self::MarketCryptoSnapshot,
         Self::NewsBacklog,
         Self::CbSnapshot,
@@ -1276,6 +1285,9 @@ impl ControlOp {
             Self::HostShutdown => OP_HOST_SHUTDOWN,
             Self::QuotaResetProvider => OP_QUOTA_RESET_PROVIDER,
             Self::MarketIndexSnapshot => OP_MARKET_INDEX_SNAPSHOT,
+            Self::MarketMovers => OP_MARKET_MOVERS,
+            Self::MarketHeatmap => OP_MARKET_HEATMAP,
+            Self::MarketBars => OP_MARKET_BARS,
             Self::MarketCryptoSnapshot => OP_MARKET_CRYPTO_SNAPSHOT,
             Self::NewsBacklog => OP_NEWS_BACKLOG,
             Self::CbSnapshot => OP_CB_SNAPSHOT,
@@ -1295,8 +1307,9 @@ impl ControlOp {
     /// `Squant` may call `health.ping` and the five `llm.*` ops other than
     /// `llm.update_config`; everything else is `Desktop` and `Admin`, except
     /// `provider.set_enabled`, `provider.trigger_macro_sync`, `quota.reset_provider` and
-    /// the market-monitor ops (`market.index_snapshot`, `market.crypto_snapshot`,
-    /// `news.backlog`, `cb.snapshot`), which are `Desktop` only.
+    /// the market-monitor ops (`market.index_snapshot`, `market.movers`, `market.heatmap`,
+    /// `market.bars`, `market.crypto_snapshot`, `news.backlog`, `cb.snapshot`), which are
+    /// `Desktop` only.
     #[must_use]
     pub const fn allows(self, role: ClientRole) -> bool {
         match self {
@@ -1310,6 +1323,9 @@ impl ControlOp {
             | Self::ProviderTriggerMacroSync
             | Self::QuotaResetProvider
             | Self::MarketIndexSnapshot
+            | Self::MarketMovers
+            | Self::MarketHeatmap
+            | Self::MarketBars
             | Self::MarketCryptoSnapshot
             | Self::NewsBacklog
             | Self::CbSnapshot => {
@@ -2205,6 +2221,11 @@ pub struct ProviderStatusDto {
 pub const OP_MARKET_INDEX_SNAPSHOT: &str = "market.index_snapshot";
 /// The one universe of `market.index_snapshot` in v1: the cash world equity indices.
 pub const UNIVERSE_WEI_CASH: &str = "WEI.CASH";
+/// The commodities universe of `market.index_snapshot` (SPEC-0021 A3, `GLCO`): front-month
+/// futures.
+pub const UNIVERSE_GLCO_DEFAULT: &str = "GLCO.DEFAULT";
+/// Universes `market.index_snapshot` serves.
+pub const SNAPSHOT_UNIVERSES: [&str; 2] = [UNIVERSE_WEI_CASH, UNIVERSE_GLCO_DEFAULT];
 /// Reason of an index row no enabled source can serve (personal-use sources off and no
 /// keyed fallback for that index).
 pub const NO_SOURCE: &str = "NO_SOURCE";
@@ -2230,7 +2251,7 @@ impl IndexSnapshotReq {
     /// # Errors
     /// [`CoreError::InvalidPayload`]; the text never echoes the input.
     pub fn validate(&self) -> Result<jiff::Timestamp, CoreError> {
-        if self.universe != UNIVERSE_WEI_CASH {
+        if !SNAPSHOT_UNIVERSES.contains(&self.universe.as_str()) {
             return Err(wire_error("shp1 index_snapshot: unsupported universe"));
         }
         if self.as_of.is_empty() || self.as_of.len() > 64 {
@@ -2309,6 +2330,12 @@ pub struct IndexSnapshotRowDto {
     /// Realized volatility of the 30 daily log returns before `session_date`, annualized
     /// (`√252`), as a fraction.
     pub vol_30d: Option<f64>,
+    /// Mean of the last 50 daily closes before `session_date` (SPEC-0021 A3, `GLCO` Avg).
+    #[serde(default)]
+    pub ma_50: Option<f64>,
+    /// Mean of the last 200 daily closes before `session_date`.
+    #[serde(default)]
+    pub ma_200: Option<f64>,
     /// Vendor delay of the level in minutes (`None` when unknown).
     pub delay_minutes: Option<u32>,
     /// Capture time of the level, RFC 3339.
@@ -2356,6 +2383,8 @@ impl IndexSnapshotResp {
                 row.close_3m,
                 row.close_1y,
                 row.vol_30d,
+                row.ma_50,
+                row.ma_200,
             ];
             if numbers.iter().flatten().any(|v| !v.is_finite())
                 || row.spark.iter().any(|p| !p.close.is_finite())
@@ -2367,9 +2396,377 @@ impl IndexSnapshotResp {
     }
 }
 
-// --------------- market monitors, batch B (SPEC-0021 A3: CRYP, TOP/N, CENB) ---------------
+// --------------------- market monitors (SPEC-0021 A3: MOST, IMAP, GRID) ---------------------
 
-/// `market.crypto_snapshot` (SPEC-0021 Amendment A3): the crypto monitor (`CRYP`).
+/// `market.movers` (SPEC-0021 Amendment A3, `MOST`): top gainers, losers and most active
+/// of a market over a window. Desktop role only; answered from the host's in-memory
+/// screener snapshot (never persisted).
+pub const OP_MARKET_MOVERS: &str = "market.movers";
+/// `market.heatmap` (SPEC-0021 Amendment A3, `IMAP`): an index's members with sector,
+/// industry, change and size. Desktop role only.
+pub const OP_MARKET_HEATMAP: &str = "market.heatmap";
+/// `market.bars` (SPEC-0021 Amendment A3, `GRID`): mini-chart bars of a page of
+/// instruments. Desktop role only.
+pub const OP_MARKET_BARS: &str = "market.bars";
+/// Markets of `market.movers`.
+pub const MOVERS_MARKETS: [&str; 5] = ["GLOBAL", "US", "BR", "EU", "ASIA"];
+/// Windows of `market.movers`.
+pub const MOVERS_WINDOWS: [&str; 4] = ["1D", "5D", "1M", "YTD"];
+/// Most rows per direction of `market.movers`.
+pub const MAX_MOVERS_PER_DIRECTION: u32 = 50;
+/// Indices of `market.heatmap`.
+pub const HEATMAP_INDICES: [&str; 4] = ["SPX", "NDX", "DJI", "IBOV"];
+/// Most members one heatmap carries.
+pub const MAX_HEATMAP_ROWS: usize = 1_000;
+/// Ranges of `market.bars`.
+pub const BARS_RANGES: [&str; 8] = ["1D", "5D", "1M", "3M", "6M", "YTD", "1Y", "5Y"];
+/// Most instruments one `market.bars` request names.
+pub const MAX_BARS_INSTRUMENTS: usize = 40;
+/// Most bars one series carries.
+pub const MAX_BARS_PER_SERIES: usize = 400;
+
+fn parse_cutoff(as_of: &str, what: &'static str) -> Result<jiff::Timestamp, CoreError> {
+    if as_of.is_empty() || as_of.len() > 64 {
+        return Err(wire_error(what));
+    }
+    as_of
+        .parse::<jiff::Timestamp>()
+        .map_err(|_| wire_error(what))
+}
+
+fn finite_all(values: &[Option<f64>]) -> bool {
+    values.iter().flatten().all(|v| v.is_finite())
+}
+
+/// Provenance and state shared by the monitor answers.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MonitorSourceDto {
+    /// `Live` (delayed intraday), `Pending` (first fetch running) or `Unavailable`.
+    pub state: IndexRowState,
+    /// Why there is no data (`NO_SOURCE`, `UPSTREAM`, `NOT_KNOWN_AS_OF`, …).
+    pub reason: Option<String>,
+    /// Provider id that served the values.
+    pub source: Option<String>,
+    /// `true` for a personal-use source (labelled in the UI, D5).
+    pub personal_use: bool,
+    /// Capture time, RFC 3339 (the sources publish no announcement time, Rule D3).
+    pub known_at: Option<String>,
+    /// Vendor delay in minutes.
+    pub delay_minutes: Option<u32>,
+}
+
+/// `market.movers` request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MoversReq {
+    /// One of [`MOVERS_MARKETS`].
+    pub market: String,
+    /// One of [`MOVERS_WINDOWS`].
+    pub window: String,
+    /// Rows per direction, `1..=`[`MAX_MOVERS_PER_DIRECTION`].
+    pub n: u32,
+    /// Knowledge cutoff, RFC 3339.
+    pub as_of: String,
+}
+
+impl MoversReq {
+    /// Checks the closed sets and parses `as_of`.
+    ///
+    /// # Errors
+    /// [`CoreError::InvalidPayload`]; the text never echoes the input.
+    pub fn validate(&self) -> Result<jiff::Timestamp, CoreError> {
+        if !MOVERS_MARKETS.contains(&self.market.as_str()) {
+            return Err(wire_error("shp1 movers: unsupported market"));
+        }
+        if !MOVERS_WINDOWS.contains(&self.window.as_str()) {
+            return Err(wire_error("shp1 movers: unsupported window"));
+        }
+        if self.n == 0 || self.n > MAX_MOVERS_PER_DIRECTION {
+            return Err(wire_error("shp1 movers: n out of range"));
+        }
+        parse_cutoff(&self.as_of, "shp1 movers: as_of must be RFC 3339")
+    }
+}
+
+/// One mover.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MoverRowDto {
+    /// `gainers`, `losers` or `active`.
+    pub direction: String,
+    /// 1-based rank within its direction and asset class.
+    pub rank: u32,
+    /// Instrument key (`tv:NASDAQ:AAPL`, `cmd:CL`).
+    pub instrument: String,
+    /// Ticker.
+    pub symbol: String,
+    /// Display name.
+    pub name: String,
+    /// `equity` or `commodity`.
+    pub asset_class: String,
+    /// Last price (listing currency).
+    pub last: Option<f64>,
+    /// Change over the window, percent.
+    pub chg_pct: f64,
+    /// Net change over the window (listing currency), when known.
+    pub net: Option<f64>,
+    /// Volume of the day.
+    pub volume: Option<f64>,
+    /// Traded value of the day (listing currency).
+    pub traded_value: Option<f64>,
+    /// Market cap, US$.
+    pub mcap_usd: Option<f64>,
+    /// Listing currency.
+    pub currency: Option<String>,
+    /// Vendor sector.
+    pub sector: Option<String>,
+}
+
+/// One asset class's state inside a movers answer.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MoversClassDto {
+    /// `equity` or `commodity`.
+    pub asset_class: String,
+    /// Source and state of the class.
+    pub source: MonitorSourceDto,
+    /// Listings ranked (after the liquidity floor).
+    pub universe_size: u32,
+}
+
+/// `market.movers` response.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MoversResp {
+    pub market: String,
+    pub window: String,
+    /// `true` while a background refresh runs.
+    pub refreshing: bool,
+    /// Per asset class source and state.
+    pub classes: Vec<MoversClassDto>,
+    /// Ranked rows (`n` per direction and class at most).
+    pub rows: Vec<MoverRowDto>,
+}
+
+impl MoversResp {
+    /// Bounds and number checks.
+    ///
+    /// # Errors
+    /// [`CoreError::InvalidPayload`].
+    pub fn validate(&self) -> Result<(), CoreError> {
+        if self.rows.len() > 3 * 2 * MAX_MOVERS_PER_DIRECTION as usize || self.classes.len() > 8 {
+            return Err(wire_error("shp1 movers: too many rows"));
+        }
+        if self.rows.iter().any(|r| {
+            !r.chg_pct.is_finite()
+                || !finite_all(&[r.last, r.net, r.volume, r.traded_value, r.mcap_usd])
+        }) {
+            return Err(wire_error("shp1 movers: non-finite number"));
+        }
+        Ok(())
+    }
+}
+
+/// `market.heatmap` request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HeatmapReq {
+    /// One of [`HEATMAP_INDICES`].
+    pub index: String,
+    /// Knowledge cutoff, RFC 3339.
+    pub as_of: String,
+}
+
+impl HeatmapReq {
+    /// Checks the closed set and parses `as_of`.
+    ///
+    /// # Errors
+    /// [`CoreError::InvalidPayload`].
+    pub fn validate(&self) -> Result<jiff::Timestamp, CoreError> {
+        if !HEATMAP_INDICES.contains(&self.index.as_str()) {
+            return Err(wire_error("shp1 heatmap: unsupported index"));
+        }
+        parse_cutoff(&self.as_of, "shp1 heatmap: as_of must be RFC 3339")
+    }
+}
+
+/// One heatmap member.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HeatmapRowDto {
+    /// Instrument key (`tv:NASDAQ:AAPL`).
+    pub instrument: String,
+    pub symbol: String,
+    pub name: String,
+    /// Sentinel sector (nearest GICS-like sector of the vendor classification).
+    pub sector: String,
+    /// Vendor industry.
+    pub industry: String,
+    pub last: Option<f64>,
+    /// Day change, percent.
+    pub chg_pct: Option<f64>,
+    /// Day change minus the index's day change, percentage points.
+    pub chg_vs_index_pct: Option<f64>,
+    /// Year-to-date change, percent.
+    pub ytd_pct: Option<f64>,
+    pub volume: Option<f64>,
+    /// Volume over its 10-day average.
+    pub rel_volume: Option<f64>,
+    /// Size: last × float shares of this share class (listing currency), else the
+    /// company-level market cap.
+    pub mcap: Option<f64>,
+    pub currency: Option<String>,
+}
+
+/// `market.heatmap` response.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HeatmapResp {
+    pub index: String,
+    pub refreshing: bool,
+    pub source: MonitorSourceDto,
+    /// The published index's day change, percent, when the source carries it.
+    pub index_chg_pct: Option<f64>,
+    pub rows: Vec<HeatmapRowDto>,
+}
+
+impl HeatmapResp {
+    /// Bounds and number checks.
+    ///
+    /// # Errors
+    /// [`CoreError::InvalidPayload`].
+    pub fn validate(&self) -> Result<(), CoreError> {
+        if self.rows.len() > MAX_HEATMAP_ROWS {
+            return Err(wire_error("shp1 heatmap: too many rows"));
+        }
+        let ok = finite_all(&[self.index_chg_pct])
+            && self.rows.iter().all(|r| {
+                finite_all(&[
+                    r.last,
+                    r.chg_pct,
+                    r.chg_vs_index_pct,
+                    r.ytd_pct,
+                    r.volume,
+                    r.rel_volume,
+                    r.mcap,
+                ])
+            });
+        if ok {
+            Ok(())
+        } else {
+            Err(wire_error("shp1 heatmap: non-finite number"))
+        }
+    }
+}
+
+/// `market.bars` request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BarsReq {
+    /// Instrument keys (`idx:SPX`, `cmd:CL`, `us:AAPL`, `br:PETR4`), at most
+    /// [`MAX_BARS_INSTRUMENTS`].
+    pub instruments: Vec<String>,
+    /// One of [`BARS_RANGES`].
+    pub range: String,
+    /// Knowledge cutoff, RFC 3339.
+    pub as_of: String,
+}
+
+impl BarsReq {
+    /// Checks the sizes and the closed range set and parses `as_of`.
+    ///
+    /// # Errors
+    /// [`CoreError::InvalidPayload`].
+    pub fn validate(&self) -> Result<jiff::Timestamp, CoreError> {
+        if self.instruments.is_empty() || self.instruments.len() > MAX_BARS_INSTRUMENTS {
+            return Err(wire_error("shp1 bars: 1..=40 instruments"));
+        }
+        if self.instruments.iter().any(|i| {
+            i.is_empty()
+                || i.len() > 32
+                || !i
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b":._-^=&".contains(&b))
+        }) {
+            return Err(wire_error("shp1 bars: malformed instrument"));
+        }
+        if !BARS_RANGES.contains(&self.range.as_str()) {
+            return Err(wire_error("shp1 bars: unsupported range"));
+        }
+        parse_cutoff(&self.as_of, "shp1 bars: as_of must be RFC 3339")
+    }
+}
+
+/// One OHLC bar.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BarDto {
+    /// Bar open time, unix seconds (UTC).
+    pub at: i64,
+    pub open: f64,
+    pub high: f64,
+    pub low: f64,
+    pub close: f64,
+}
+
+/// One instrument's bars.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BarSeriesDto {
+    pub instrument: String,
+    pub source: MonitorSourceDto,
+    /// Bar interval (`5m`, `15m`, `60m`, `1d`, `1wk`).
+    pub interval: Option<String>,
+    /// Last price.
+    pub last: Option<f64>,
+    /// Close before the range's first bar (the change base), when known.
+    pub base_close: Option<f64>,
+    /// Bars, oldest first.
+    pub bars: Vec<BarDto>,
+}
+
+/// `market.bars` response.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BarsResp {
+    pub range: String,
+    pub refreshing: bool,
+    /// One series per requested instrument, in request order.
+    pub series: Vec<BarSeriesDto>,
+}
+
+impl BarsResp {
+    /// Bounds and number checks.
+    ///
+    /// # Errors
+    /// [`CoreError::InvalidPayload`].
+    pub fn validate(&self) -> Result<(), CoreError> {
+        if self.series.len() > MAX_BARS_INSTRUMENTS {
+            return Err(wire_error("shp1 bars: too many series"));
+        }
+        for s in &self.series {
+            if s.bars.len() > MAX_BARS_PER_SERIES {
+                return Err(wire_error("shp1 bars: too many bars"));
+            }
+            let ok = finite_all(&[s.last, s.base_close])
+                && s.bars.iter().all(|b| {
+                    b.open.is_finite()
+                        && b.high.is_finite()
+                        && b.low.is_finite()
+                        && b.close.is_finite()
+                });
+            if !ok {
+                return Err(wire_error("shp1 bars: non-finite number"));
+            }
+        }
+        Ok(())
+    }
+}
+
+// --------------- market monitors, batch B (SPEC-0021 A4: CRYP, TOP/N, CENB) ---------------
+
+/// `market.crypto_snapshot` (SPEC-0021 Amendment A4): the crypto monitor (`CRYP`).
 /// Desktop role only. Answered from the host's in-memory snapshot (free public venue
 /// REST data, never persisted); the desktop serves it as the C1 datasets
 /// `crypto.snapshot`, `crypto.session_ref` and `crypto.bars`.
@@ -2533,7 +2930,7 @@ impl CryptoSnapshotResp {
     }
 }
 
-/// `news.backlog` (SPEC-0021 Amendment A3, SPEC-0032 §4.10 `select_backlog`): the
+/// `news.backlog` (SPEC-0021 Amendment A4, SPEC-0032 §4.10 `select_backlog`): the
 /// headline backlog of `TOP`/`N`/`CENB`. Desktop role only; served from the host's
 /// in-memory news state, at most 500 items (JSON stays under the S3 1,000-row bound).
 pub const OP_NEWS_BACKLOG: &str = "news.backlog";
@@ -2691,7 +3088,7 @@ impl NewsBacklogResp {
     }
 }
 
-/// `cb.snapshot` (SPEC-0021 Amendment A3): the central bank monitor (`CENB`) for one
+/// `cb.snapshot` (SPEC-0021 Amendment A4): the central bank monitor (`CENB`) for one
 /// bank. Desktop role only; served from the host's in-memory snapshot of the official
 /// series plus the curated meeting calendar; the desktop serves it as the C1 datasets
 /// `cb.metrics`, `cb.decisions`, `cb.calendar` and `cb.forecasts`.
@@ -5567,7 +5964,7 @@ mod m1_tests {
             assert_eq!(ControlOp::from_op(op.as_str()), Some(op));
             assert_eq!(op.to_string(), op.as_str());
         }
-        assert_eq!(seen.len(), 26);
+        assert_eq!(seen.len(), 29);
         assert_eq!(
             ControlOp::DataHubRequestSnapshot.as_str(),
             OP_DATAHUB_REQUEST_SNAPSHOT
@@ -5620,6 +6017,9 @@ mod m1_tests {
                 ControlOp::ProviderTriggerMacroSync,
                 ControlOp::QuotaResetProvider,
                 ControlOp::MarketIndexSnapshot,
+                ControlOp::MarketMovers,
+                ControlOp::MarketHeatmap,
+                ControlOp::MarketBars,
                 ControlOp::MarketCryptoSnapshot,
                 ControlOp::NewsBacklog,
                 ControlOp::CbSnapshot
@@ -6561,6 +6961,9 @@ mod m1_tests {
                 "host.shutdown",
                 "quota.reset_provider",
                 "market.index_snapshot",
+                "market.movers",
+                "market.heatmap",
+                "market.bars",
                 "market.crypto_snapshot",
                 "news.backlog",
                 "cb.snapshot",
@@ -6992,6 +7395,7 @@ mod m1_tests {
         assert!(ok.validate().is_ok());
         for (universe, as_of) in [
             ("WEI.FUT", "2026-12-09T15:00:00Z"),
+            ("GLCO.FUT", "2026-12-09T15:00:00Z"),
             ("WEI.CASH", "2026-12-09"),
             ("WEI.CASH", ""),
         ] {
@@ -7025,6 +7429,8 @@ mod m1_tests {
             close_3m: None,
             close_1y: None,
             vol_30d: None,
+            ma_50: None,
+            ma_200: None,
             delay_minutes: Some(0),
             known_at: Some("2026-12-09T15:00:05Z".to_owned()),
             spark_interval: Some("15m".to_owned()),
@@ -7043,6 +7449,81 @@ mod m1_tests {
         assert!(text.contains(r#""state":"live""#), "{text}");
         assert_eq!(json::from_str::<IndexSnapshotResp>(&text).unwrap(), resp);
         resp.rows[0].last = Some(f64::NAN);
+        assert!(resp.validate().is_err());
+    }
+
+    #[test]
+    fn movers_heatmap_and_bars_wire_is_desktop_only_and_validated() {
+        for op in [
+            ControlOp::MarketMovers,
+            ControlOp::MarketHeatmap,
+            ControlOp::MarketBars,
+        ] {
+            assert_eq!(ControlOp::from_op(op.as_str()), Some(op));
+            assert!(op.allows(ClientRole::Desktop));
+            assert!(!op.allows(ClientRole::Squant));
+            assert!(!op.allows(ClientRole::Admin));
+        }
+        let at = "2026-12-09T15:00:00Z".to_owned();
+        let movers = |market: &str, window: &str, n: u32| MoversReq {
+            market: market.into(),
+            window: window.into(),
+            n,
+            as_of: at.clone(),
+        };
+        assert!(movers("US", "1D", 10).validate().is_ok());
+        assert!(movers("BR", "YTD", 50).validate().is_ok());
+        assert!(movers("MARS", "1D", 10).validate().is_err());
+        assert!(movers("US", "2W", 10).validate().is_err());
+        assert!(movers("US", "1D", 0).validate().is_err());
+        assert!(movers("US", "1D", 51).validate().is_err());
+        let heat = |index: &str| HeatmapReq {
+            index: index.into(),
+            as_of: at.clone(),
+        };
+        assert!(heat("SPX").validate().is_ok());
+        assert!(heat("FTSE").validate().is_err());
+        let bars = |ids: Vec<&str>, range: &str| BarsReq {
+            instruments: ids.into_iter().map(str::to_owned).collect(),
+            range: range.into(),
+            as_of: at.clone(),
+        };
+        assert!(bars(vec!["idx:SPX", "cmd:CL", "br:PETR4"], "1D")
+            .validate()
+            .is_ok());
+        assert!(bars(vec![], "1D").validate().is_err());
+        assert!(bars(vec!["idx:SPX\"\n"], "1D").validate().is_err());
+        assert!(bars(vec!["idx:SPX"], "2Y").validate().is_err());
+        assert!(bars(vec!["x"; 41], "1D").validate().is_err());
+        let mut resp = BarsResp {
+            range: "1D".into(),
+            refreshing: false,
+            series: vec![BarSeriesDto {
+                instrument: "idx:SPX".into(),
+                source: MonitorSourceDto {
+                    state: IndexRowState::Live,
+                    reason: None,
+                    source: Some("yahoo".into()),
+                    personal_use: true,
+                    known_at: Some(at.clone()),
+                    delay_minutes: None,
+                },
+                interval: Some("5m".into()),
+                last: Some(1.0),
+                base_close: None,
+                bars: vec![BarDto {
+                    at: 1,
+                    open: 1.0,
+                    high: 1.0,
+                    low: 1.0,
+                    close: 1.0,
+                }],
+            }],
+        };
+        assert!(resp.validate().is_ok());
+        let text = json::to_string(&resp).unwrap();
+        assert_eq!(json::from_str::<BarsResp>(&text).unwrap(), resp);
+        resp.series[0].bars[0].close = f64::INFINITY;
         assert!(resp.validate().is_err());
     }
 }

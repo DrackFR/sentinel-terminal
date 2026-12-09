@@ -1,4 +1,4 @@
-// Decoders and DEMO fixtures of the CRYP, TOP/N and CENB datasets (SPEC-0021 §4.2, Amendment A3).
+// Decoders and DEMO fixtures of the CRYP, TOP/N and CENB datasets (SPEC-0021 §4.2, Amendment A4).
 // The host serves them through `fetch_dataset_arrow` (C1): `crypto.snapshot`, `crypto.session_ref`,
 // `crypto.bars`, `news.backlog` (C6), `news.sources`, `cb.metrics`, `cb.decisions`, `cb.calendar`,
 // `cb.forecasts`. Nulls stay nulls; malformed rows are dropped.

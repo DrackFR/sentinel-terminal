@@ -155,6 +155,37 @@ impl YahooDailyRange {
     }
 }
 
+/// Range and bar interval of a mini chart ([`Yahoo::fetch_chart`], the `GRID` monitor's
+/// `Auto` mapping: 1D→5m, 5D→15m, 1M→1h, 3M/6M/YTD/1Y→1d, 5Y→1wk).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum YahooChartSpan {
+    Day1,
+    Day5,
+    Month1,
+    Month3,
+    Month6,
+    Ytd,
+    Year1,
+    Year5,
+}
+
+impl YahooChartSpan {
+    /// Wire `(range, interval)` query parameters.
+    #[must_use]
+    pub const fn params(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Day1 => ("1d", "5m"),
+            Self::Day5 => ("5d", "15m"),
+            Self::Month1 => ("1mo", "60m"),
+            Self::Month3 => ("3mo", "1d"),
+            Self::Month6 => ("6mo", "1d"),
+            Self::Ytd => ("ytd", "1d"),
+            Self::Year1 => ("1y", "1d"),
+            Self::Year5 => ("5y", "1wk"),
+        }
+    }
+}
+
 /// Most symbols one `/v7/finance/quote` request carries.
 pub const MAX_QUOTE_BATCH: usize = 50;
 
@@ -423,6 +454,25 @@ impl Yahoo {
             .with_query("symbols", symbols.join(","));
         let resp = self.get_with_crumb_fallback(&req).await?;
         parse_quote_batch(&resp.body, self.clock.now())
+    }
+
+    /// Bars of a mini chart over `span` (regular session only). Display references: never
+    /// stored as raw OHLCV (raw daily bars go through [`Self::fetch_daily_raw`]).
+    pub async fn fetch_chart(
+        &self,
+        symbol: &str,
+        span: YahooChartSpan,
+    ) -> Result<YahooIntradayOutput, ProviderError> {
+        validate_yahoo_symbol(symbol)?;
+        let (range, interval) = span.params();
+        let seg = encode_path_segment(symbol);
+        let req = self
+            .build_request(&format!("/v8/finance/chart/{seg}"))?
+            .with_query("range", range)
+            .with_query("interval", interval)
+            .with_query("includePrePost", "false");
+        let resp = self.get_with_crumb_fallback(&req).await?;
+        parse_chart_intraday(&resp.body, symbol, self.clock.now())
     }
 
     /// Daily closes of an instrument without corporate actions (an index) over `range`

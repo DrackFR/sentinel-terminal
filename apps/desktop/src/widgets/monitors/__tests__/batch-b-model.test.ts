@@ -1,4 +1,4 @@
-// Pure models of CRYP (Sentinel Crypto 10), TOP/N (deterministic severity) and CENB (SPEC-0021 A3), and
+// Pure models of CRYP (Sentinel Crypto 10), TOP/N (deterministic severity) and CENB (SPEC-0021 A4), and
 // the batch-B decoders' unit handling. Synthetic values only.
 import { describe, expect, it } from "vitest";
 import { encodeTable } from "../data/arrow";

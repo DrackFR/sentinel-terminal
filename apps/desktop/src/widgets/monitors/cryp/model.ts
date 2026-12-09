@@ -1,4 +1,4 @@
-// CRYP model (SPEC-0021 §4.4, Amendment A3). Pure: no DOM.
+// CRYP model (SPEC-0021 §4.4, Amendment A4). Pure: no DOM.
 //
 // "Sentinel Crypto 10" (SNTL10): an equal-weight index of the ten coins of `CRYP_INDEX10`, computed in the
 // widget from host data only (no licensed crypto index). Level 1000 at 2026-01-01 00:00 UTC (the close of

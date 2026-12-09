@@ -15,10 +15,14 @@ use crate::error::ProviderError;
 use crate::manifest::parse_manifest;
 use crate::registry::ProviderRegistry;
 
+pub mod tradingview;
 pub mod yahoo;
 
 /// All bundled personal-use `(connector directory, manifest source)` pairs.
-pub const PERSONAL_BUNDLED: [(&str, &str); 1] = [("yahoo", yahoo::YAHOO_TOML)];
+pub const PERSONAL_BUNDLED: [(&str, &str); 2] = [
+    ("yahoo", yahoo::YAHOO_TOML),
+    ("tradingview", tradingview::TRADINGVIEW_TOML),
+];
 
 /// Parses and validates every bundled personal-use provider manifest.
 pub fn bundled_personal_manifests() -> Result<Vec<ProviderManifest>, ProviderError> {
@@ -58,7 +62,7 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/personal");
         let parsed = bundled_personal_manifests().unwrap();
         let ids: Vec<&str> = parsed.iter().map(|m| m.id.as_str()).collect();
-        assert_eq!(ids, ["yahoo"]);
+        assert_eq!(ids, ["yahoo", "tradingview"]);
         for m in &parsed {
             assert_eq!(m.use_class, UseClass::PersonalUse);
             assert!(!m.commercial_redistribution_allowed);
@@ -76,5 +80,7 @@ mod tests {
         register_personal_providers(&mut reg).unwrap();
         let id = sentinel_core::ProviderId::new("yahoo").unwrap();
         assert_eq!(reg.fetch_mode(&id), Some(FetchMode::OptInDownload));
+        let tv = sentinel_core::ProviderId::new("tradingview").unwrap();
+        assert_eq!(reg.fetch_mode(&tv), Some(FetchMode::OptInDownload));
     }
 }

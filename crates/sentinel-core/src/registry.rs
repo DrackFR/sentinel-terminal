@@ -1,4 +1,4 @@
-//! Compile-time registry of the 84 canonical commands.
+//! Compile-time registry of the 85 canonical commands.
 //!
 //! Every canonical command is registered **exactly once** through the validated
 //! `#[sentinel_cmd]` attribute, which `tools/sentinel_progress.py` scans statically to
@@ -153,6 +153,9 @@ pub struct Gr;
 #[sentinel_cmd(code = "GG", domain = "ChartingQuantStats", status = "Planned")]
 pub struct Gg;
 
+#[sentinel_cmd(code = "GRID", domain = "ChartingQuantStats", status = "Implemented")]
+pub struct Grid;
+
 #[sentinel_cmd(code = "QM", domain = "MarketSurveillanceMacro", status = "Planned")]
 pub struct Qm;
 
@@ -162,10 +165,18 @@ pub struct Wl;
 #[sentinel_cmd(code = "FOCUS", domain = "MarketSurveillanceMacro", status = "Planned")]
 pub struct Focus;
 
-#[sentinel_cmd(code = "MOST", domain = "MarketSurveillanceMacro", status = "Planned")]
+#[sentinel_cmd(
+    code = "MOST",
+    domain = "MarketSurveillanceMacro",
+    status = "Implemented"
+)]
 pub struct Most;
 
-#[sentinel_cmd(code = "IMAP", domain = "MarketSurveillanceMacro", status = "Planned")]
+#[sentinel_cmd(
+    code = "IMAP",
+    domain = "MarketSurveillanceMacro",
+    status = "Implemented"
+)]
 pub struct Imap;
 
 #[sentinel_cmd(
@@ -228,7 +239,11 @@ pub struct Tas;
 #[sentinel_cmd(code = "FX", domain = "DerivativesFxCryptoPerps", status = "Planned")]
 pub struct Fx;
 
-#[sentinel_cmd(code = "GLCO", domain = "DerivativesFxCryptoPerps", status = "Planned")]
+#[sentinel_cmd(
+    code = "GLCO",
+    domain = "DerivativesFxCryptoPerps",
+    status = "Implemented"
+)]
 pub struct Glco;
 
 #[sentinel_cmd(code = "FG", domain = "DerivativesFxCryptoPerps", status = "Planned")]
@@ -306,7 +321,7 @@ pub struct Port;
 pub struct Jrnl;
 
 /// All registrations in canonical catalog order.
-pub const REGISTERED: [Registration; 84] = [
+pub const REGISTERED: [Registration; 85] = [
     Registration {
         code: Cmd::SENTINEL_CMD_CODE,
         domain: Cmd::SENTINEL_CMD_DOMAIN,
@@ -506,6 +521,11 @@ pub const REGISTERED: [Registration; 84] = [
         code: Gg::SENTINEL_CMD_CODE,
         domain: Gg::SENTINEL_CMD_DOMAIN,
         status: Gg::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Grid::SENTINEL_CMD_CODE,
+        domain: Grid::SENTINEL_CMD_DOMAIN,
+        status: Grid::SENTINEL_CMD_STATUS,
     },
     Registration {
         code: Qm::SENTINEL_CMD_CODE,
@@ -737,9 +757,9 @@ mod tests {
 
     #[test]
     fn registry_has_82_unique_codes_matching_the_catalog() {
-        assert_eq!(REGISTERED.len(), 84);
+        assert_eq!(REGISTERED.len(), 85);
         let codes: HashSet<&str> = REGISTERED.iter().map(|r| r.code).collect();
-        assert_eq!(codes.len(), 84, "duplicate registrations");
+        assert_eq!(codes.len(), 85, "duplicate registrations");
         for (reg, cmd) in REGISTERED.iter().zip(CANONICAL_COMMANDS.iter()) {
             assert_eq!(reg.code, cmd.code);
             assert_eq!(reg.domain, cmd.domain.ident(), "domain of {}", reg.code);
@@ -753,7 +773,7 @@ mod tests {
             .iter()
             .map(|d| REGISTERED.iter().filter(|r| r.domain == d.ident()).count())
             .collect();
-        assert_eq!(counts, vec![12, 18, 10, 15, 11, 10, 8]);
+        assert_eq!(counts, vec![12, 18, 11, 15, 11, 10, 8]);
         let catalog: Vec<usize> = Domain::ALL.iter().map(|d| count_in_domain(*d)).collect();
         assert_eq!(counts, catalog);
     }

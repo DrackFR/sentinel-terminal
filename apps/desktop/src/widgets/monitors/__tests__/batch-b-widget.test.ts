@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// CRYP, TOP/N and CENB widgets (SPEC-0021 A3): DEMO adapter fallback with the "Demo data" badge, host rows
+// CRYP, TOP/N and CENB widgets (SPEC-0021 A4): DEMO adapter fallback with the "Demo data" badge, host rows
 // with honest "—", the requests they send, keyboard handling, unmount. Synthetic buffers only.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DataHubClient, WidgetMountContext } from "../../../registry/contracts";

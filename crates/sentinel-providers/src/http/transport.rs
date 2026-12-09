@@ -316,12 +316,6 @@ impl GatewayRequest {
         self.accept
     }
 
-    /// The JSON body of a POST (never a secret), if any.
-    #[must_use]
-    pub fn json_body(&self) -> Option<&[u8]> {
-        self.body.as_deref()
-    }
-
     /// The validated `User-Agent` override, if any.
     #[must_use]
     pub fn user_agent(&self) -> Option<&str> {
@@ -338,6 +332,12 @@ impl GatewayRequest {
     #[must_use]
     pub fn host(&self) -> String {
         self.url.host_str().unwrap_or("?").to_owned()
+    }
+
+    /// The JSON body of a POST (never a secret; fake transports route on it).
+    #[must_use]
+    pub fn json_body(&self) -> Option<&[u8]> {
+        self.body.as_deref()
     }
 
     /// Final URL including the query (and a query credential). **Contains secrets

@@ -1,4 +1,4 @@
-// Mock 84-command catalog. Mirrors crates/sentinel-core/src/commands.rs
+// Mock 85-command catalog. Mirrors crates/sentinel-core/src/commands.rs
 // (codes, aliases, domains, scopes, asset-class applicability); parity is
 // enforced by src/__tests__/catalog-parity.test.ts.
 
@@ -52,7 +52,7 @@ type Row = readonly [
   keywords: string,
 ];
 
-// Rows are grouped by domain in canonical order: 12 + 18 + 10 + 15 + 11 + 10 + 8 = 84.
+// Rows are grouped by domain in canonical order: 12 + 18 + 11 + 15 + 11 + 10 + 8 = 85.
 const ROWS: readonly (readonly Row[])[] = [
   [
     ["CMD", [], "global", NONE, "Command catalog", "commands list palette search"],
@@ -99,6 +99,7 @@ const ROWS: readonly (readonly Row[])[] = [
     ["GV", [], "security", ANY, "Volatility graph", "vol realized implied"],
     ["GR", [], "security", ANY, "Ratio graph", "spread ratio relative"],
     ["GG", [], "security", ANY, "Composite graphs", "multi-chart grid"],
+    ["GRID", [], "global", NONE, "Chart grid", "grid mini charts small multiples universe"],
   ],
   [
     ["QM", [], "either", PRICED, "Quote monitor", "quotes watchlist monitor streaming"],
@@ -167,7 +168,7 @@ export const COMMANDS: readonly CommandSpec[] = ROWS.flatMap((rows, domainIndex)
   })),
 );
 
-export const COMMAND_COUNT = 84;
+export const COMMAND_COUNT = 85;
 
 const BY_NAME = new Map<string, CommandSpec>();
 for (const cmd of COMMANDS) {

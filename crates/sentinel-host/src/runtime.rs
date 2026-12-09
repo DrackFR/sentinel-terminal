@@ -290,35 +290,68 @@ impl HostRuntimeBuilder {
         });
         let macro_us = Some(macro_gateway(crate::ingest::macro_sync::FRED_ALFRED)?);
         let vault = Arc::new(VaultHost::new(state.clone()));
-        // The `WEI` monitor (SPEC-0021 A2): unmetered display references over the raw
-        // transport, under each provider's registry limiter, breaker and fetch gate.
-        // Yahoo exists only while personal-use sources are on.
-        let market_yahoo = if self.config.personal_use_sources_enabled {
-            let id = ProviderId::new("yahoo").map_err(|_| HostError::Internal("provider id"))?;
-            let gateway = Arc::new(
-                registry
-                    .gateway(&id, Arc::clone(&transport))
-                    .map_err(|_| HostError::Internal("provider gateway"))?,
-            );
-            Some(Arc::new(
+        // The market monitors (SPEC-0021 A2/A3): unmetered display references over the raw
+        // transport, under each provider's registry limiter, breaker and fetch gate. The
+        // personal-use connectors exist only while personal-use sources are on, and one
+        // Yahoo connector (one limiter) serves WEI, GLCO and GRID.
+        let personal_gateway =
+            |name: &str| -> Result<Arc<sentinel_providers::HttpGateway>, HostError> {
+                let id = ProviderId::new(name).map_err(|_| HostError::Internal("provider id"))?;
+                Ok(Arc::new(
+                    registry
+                        .gateway(&id, Arc::clone(&transport))
+                        .map_err(|_| HostError::Internal("provider gateway"))?,
+                ))
+            };
+        let provider_clock: Arc<dyn sentinel_providers::official::clock::Clock> =
+            Arc::new(crate::clock::ProviderClock(Arc::clone(&clock)));
+        let (market_yahoo, market_scanner) = if self.config.personal_use_sources_enabled {
+            let yahoo = Arc::new(
                 sentinel_providers::personal::yahoo::Yahoo::new(
-                    gateway,
+                    personal_gateway("yahoo")?,
                     sentinel_providers::personal::yahoo::YahooConfig::default(),
                     HashMap::new(),
                 )
                 .map_err(|_| HostError::Internal("yahoo connector"))?
-                .with_clock(Arc::new(crate::clock::ProviderClock(Arc::clone(&clock)))),
-            ))
+                .with_clock(Arc::clone(&provider_clock)),
+            );
+            let scanner = Arc::new(
+                sentinel_providers::personal::tradingview::TradingViewScanner::new(
+                    personal_gateway("tradingview")?,
+                    sentinel_providers::personal::tradingview::TradingViewConfig::default(),
+                )
+                .with_clock(Arc::clone(&provider_clock)),
+            );
+            (Some(yahoo), Some(scanner))
         } else {
-            None
+            (None, None)
         };
         let market = Arc::new(crate::market::MarketService::new(
+            sentinel_core::shp1::UNIVERSE_WEI_CASH,
+            &crate::market::catalog::WEI_CASH,
             Arc::clone(&clock),
-            market_yahoo,
+            market_yahoo.clone(),
             Some(macro_gateway(crate::ingest::macro_sync::FRED_ALFRED)?),
             Arc::clone(&vault),
         ));
-        // `CRYP`, `TOP`/`N` and `CENB` (SPEC-0021 A3): display references over the raw
+        let market_glco = Arc::new(crate::market::MarketService::new(
+            sentinel_core::shp1::UNIVERSE_GLCO_DEFAULT,
+            &crate::market::catalog::GLCO_DEFAULT,
+            Arc::clone(&clock),
+            market_yahoo.clone(),
+            Some(macro_gateway(crate::ingest::macro_sync::FRED_ALFRED)?),
+            Arc::clone(&vault),
+        ));
+        let screener = Arc::new(crate::market::screener::ScreenerService::new(
+            Arc::clone(&clock),
+            market_scanner,
+            Arc::clone(&market_glco),
+        ));
+        let market_bars = Arc::new(crate::market::bars::BarsService::new(
+            Arc::clone(&clock),
+            market_yahoo,
+        ));
+        // `CRYP`, `TOP`/`N` and `CENB` (SPEC-0021 A4): display references over the raw
         // transport, under each provider's registry limiter, breaker and fetch gate.
         let registry_gateway =
             |id: &str| -> Result<Arc<sentinel_providers::HttpGateway>, HostError> {
@@ -431,6 +464,9 @@ impl HostRuntimeBuilder {
             metrics,
             ingest,
             market,
+            market_glco,
+            screener,
+            market_bars,
             crypto,
             news,
             cb,
@@ -499,6 +535,9 @@ pub struct HostInner {
     pub(crate) metrics: Arc<Metrics>,
     pub(crate) ingest: Arc<Ingest>,
     pub(crate) market: Arc<crate::market::MarketService>,
+    pub(crate) market_glco: Arc<crate::market::MarketService>,
+    pub(crate) screener: Arc<crate::market::screener::ScreenerService>,
+    pub(crate) market_bars: Arc<crate::market::bars::BarsService>,
     pub(crate) crypto: Arc<crate::market::crypto::CryptoService>,
     pub(crate) news: Arc<crate::market::news::NewsService>,
     pub(crate) cb: Arc<crate::market::cb::CbService>,

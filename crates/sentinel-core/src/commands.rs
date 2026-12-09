@@ -1,6 +1,6 @@
-//! Static descriptor catalog of the 84 canonical Sentinel terminal commands.
+//! Static descriptor catalog of the 85 canonical Sentinel terminal commands.
 //!
-//! The catalog spans 7 domains (`12 + 18 + 10 + 15 + 11 + 10 + 8 = 84`). Every entry
+//! The catalog spans 7 domains (`12 + 18 + 11 + 15 + 11 + 10 + 8 = 85`; `GRID` joined Charting in SPEC-0021 A3; `CRYP` and `CENB` joined in A4). Every entry
 //! takes its status from the Architect-owned table [`crate::command_status`]
 //! (`Planned` unless promoted there). The same catalog is
 //! mirrored by `tools/sentinel_progress.py`, which reconciles it against
@@ -179,9 +179,9 @@ use Domain::{
 };
 
 /// Total number of canonical commands.
-pub const COMMAND_COUNT: usize = 84;
+pub const COMMAND_COUNT: usize = 85;
 
-/// The canonical 84-command catalog, grouped by domain in canonical order.
+/// The canonical 85-command catalog, grouped by domain in canonical order.
 pub const CANONICAL_COMMANDS: [CommandDescriptor; COMMAND_COUNT] = [
     // 1. Core & Navigation (12)
     entry("CMD", &[], CN, CommandScope::Global, NO_CLASSES),
@@ -215,7 +215,7 @@ pub const CANONICAL_COMMANDS: [CommandDescriptor; COMMAND_COUNT] = [
     entry("RA", &[], EQ, CommandScope::Security, EQ_ONLY),
     entry("STAT", &[], EQ, CommandScope::Security, PRICED),
     entry("KPI", &[], EQ, CommandScope::Security, EQ_ONLY),
-    // 3. Charting & Quant Stats (10)
+    // 3. Charting & Quant Stats (11)
     entry("G", &[], CH, CommandScope::Security, ANY),
     entry("GIP", &["GIP5"], CH, CommandScope::Security, PRICED),
     entry("GN", &[], CH, CommandScope::Security, PRICED),
@@ -226,6 +226,7 @@ pub const CANONICAL_COMMANDS: [CommandDescriptor; COMMAND_COUNT] = [
     entry("GV", &[], CH, CommandScope::Security, ANY),
     entry("GR", &[], CH, CommandScope::Security, ANY),
     entry("GG", &[], CH, CommandScope::Security, ANY),
+    entry("GRID", &[], CH, CommandScope::Global, NO_CLASSES),
     // 4. Market Surveillance & Macro (15)
     entry("QM", &[], MS, CommandScope::Either, PRICED),
     entry("WL", &[], MS, CommandScope::Global, NO_CLASSES),
@@ -518,15 +519,15 @@ mod tests {
 
     #[test]
     fn catalog_has_exactly_82_unique_canonical_commands() {
-        assert_eq!(CANONICAL_COMMANDS.len(), 84);
+        assert_eq!(CANONICAL_COMMANDS.len(), 85);
         let codes: HashSet<&str> = CANONICAL_COMMANDS.iter().map(|cmd| cmd.code).collect();
-        assert_eq!(codes.len(), 84, "duplicate canonical command codes");
+        assert_eq!(codes.len(), 85, "duplicate canonical command codes");
     }
 
     #[test]
     fn domain_counts_match_canonical_split() {
         let counts: Vec<usize> = Domain::ALL.iter().map(|d| count_in_domain(*d)).collect();
-        assert_eq!(counts, vec![12, 18, 10, 15, 11, 10, 8]);
+        assert_eq!(counts, vec![12, 18, 11, 15, 11, 10, 8]);
         assert_eq!(counts.iter().sum::<usize>(), COMMAND_COUNT);
     }
 

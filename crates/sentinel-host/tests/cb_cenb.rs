@@ -1,4 +1,4 @@
-//! The `CENB` central bank monitor through the real host path (SPEC-0021 Amendment A3):
+//! The `CENB` central bank monitor through the real host path (SPEC-0021 Amendment A4):
 //! `cb.snapshot` for the BCB (SGS + Focus, keyless), the Fed (FRED, BYOK from the
 //! vault) and the ECB (the DBnomics mirror), the decisions derived from the
 //! policy-rate series, the curated calendar, the forecast grid and the Rule D3 `as_of`

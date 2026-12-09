@@ -1,6 +1,6 @@
-// TOP / N: news with intelligence filters (SPEC-0021 §4.8, Amendment A3). Headlines come from the host's
+// TOP / N: news with intelligence filters (SPEC-0021 §4.8, Amendment A4). Headlines come from the host's
 // `news.backlog` (C6, SPEC-0032 official feeds) and `news.sources` (per-feed health) through the pack's DEMO
-// adapter; the UI never fetches. A3: a DOM `DataTable` replaces the Perspective grid (≤ 500 rows), polling
+// adapter; the UI never fetches. A4: a DOM `DataTable` replaces the Perspective grid (≤ 500 rows), polling
 // replaces the `news:stream:<CHANNEL>` topics, and saved feeds / searches, translation and AI rows are not
 // in v1. Severity is deterministic (severity.ts). Text only: headlines and summaries are never parsed as HTML.
 import type { WidgetMountContext } from "../../../registry/contracts";

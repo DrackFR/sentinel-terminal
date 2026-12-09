@@ -1,5 +1,5 @@
 //! The `TOP`/`N` (and `CENB` news tabs) headline backlog behind the Desktop-only
-//! `news.backlog` op (SPEC-0021 Amendment A3, SPEC-0032 §4.9–§4.10).
+//! `news.backlog` op (SPEC-0021 Amendment A4, SPEC-0032 §4.9–§4.10).
 //!
 //! The SPEC-0032 pipeline runs here: `fetch_poll` (network, through an `HttpGateway`)
 //! and `ingest_poll` (identity, de-duplication, versioning) into one in-memory

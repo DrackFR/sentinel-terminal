@@ -1,4 +1,4 @@
-//! REST snapshots of the perps venues for the `CRYP` monitor (SPEC-0021 Amendment A3).
+//! REST snapshots of the perps venues for the `CRYP` monitor (SPEC-0021 Amendment A4).
 //!
 //! The streaming adapters ([`super::binance`], [`super::hyperliquid`]) publish into a
 //! DataHub the host does not run yet (SPEC-0026 M2), so the host polls these free,

@@ -1,4 +1,4 @@
-//! Curated central-bank meeting calendar (`cb.calendar`, SPEC-0021 Amendment A3).
+//! Curated central-bank meeting calendar (`cb.calendar`, SPEC-0021 Amendment A4).
 //!
 //! Configuration, not data: the official schedules each bank publishes once a year,
 //! transcribed by hand with the source and the access date. A date the source marks

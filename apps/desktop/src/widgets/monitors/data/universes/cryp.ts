@@ -1,4 +1,4 @@
-// CRYP.DEFAULT (SPEC-0021 §4.4, Amendment A3). Mirrors `CRYP_DEFAULT` of the host
+// CRYP.DEFAULT (SPEC-0021 §4.4, Amendment A4). Mirrors `CRYP_DEFAULT` of the host
 // (crates/sentinel-host/src/market/crypto.rs): 15 coins (Binance USD-M spot index), then six
 // perpetuals (Binance USD-M, Hyperliquid). The first ten coins make the "Sentinel Crypto 10".
 export const CRYP_DEFAULT = "CRYP.DEFAULT";

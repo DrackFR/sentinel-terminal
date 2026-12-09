@@ -3,7 +3,7 @@ region = "GLOBAL"
 asset_classes = ["PERP"]
 # The info API is POST-only: the stream adapter sends metadata as WebSocket `post`
 # requests (every `l2Book` message is a full snapshot); the CRYP snapshot (SPEC-0021
-# A3) polls `metaAndAssetCtxs` and `candleSnapshot` through the gateway's POST.
+# A4) polls `metaAndAssetCtxs` and `candleSnapshot` through the gateway's POST.
 protocols = ["rest", "ws"]
 pit_vintages = false
 byok_required = false

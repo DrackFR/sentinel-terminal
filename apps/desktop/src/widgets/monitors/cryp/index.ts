@@ -1,4 +1,4 @@
-// CRYP: crypto monitor (SPEC-0021 §4.4, Amendment A3). A DOM `DataTable` (≤ 21 rows; A3 replaces the
+// CRYP: crypto monitor (SPEC-0021 §4.4, Amendment A4). A DOM `DataTable` (≤ 21 rows; A4 replaces the
 // Perspective grid for this small universe) in two sections, COINS then FUTURES (perpetuals), fed by the
 // host's `crypto.snapshot`, `crypto.bars` (15-minute sparkline, daily closes for the index) and the
 // `news.backlog` crypto channel, through the pack's DEMO adapter. Values are never invented: a row the

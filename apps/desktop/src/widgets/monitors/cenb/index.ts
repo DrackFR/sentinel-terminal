@@ -1,8 +1,8 @@
-// CENB: central bank monitor (SPEC-0021 §4.10, Amendment A3). BCB, Fed and ECB from the host's
+// CENB: central bank monitor (SPEC-0021 §4.10, Amendment A4). BCB, Fed and ECB from the host's
 // `cb.metrics` (BCB SGS + Focus, FRED BYOK, ECB via DBnomics), `cb.decisions` (derived from the policy-rate
 // series), `cb.calendar` (curated official schedule) and `cb.forecasts`, plus `news.backlog` channel
 // `cb.<bank>`, through the pack's DEMO adapter. A missing series shows "—" with its provenance; nothing is
-// invented. Kalshi (market-implied path), members, speeches and publications are not in v1 (A3).
+// invented. Kalshi (market-implied path), members, speeches and publications are not in v1 (A4).
 import type { WidgetMountContext } from "../../../registry/contracts";
 import { getLogger } from "../../../telemetry/logger";
 import { DataTable, type Column } from "../../../ui/DataTable";

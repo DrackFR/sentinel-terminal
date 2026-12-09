@@ -1,5 +1,5 @@
 //! The `CRYP` crypto monitor behind the Desktop-only `market.crypto_snapshot` op
-//! (SPEC-0021 Amendment A3).
+//! (SPEC-0021 Amendment A4).
 //!
 //! Free, public, keyless venue REST data (SPEC-0007 venues), polled through each
 //! venue's registry gateway (limiter, breaker, fetch gate) and kept in memory only

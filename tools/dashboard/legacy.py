@@ -33,7 +33,7 @@ CATALOG: list[tuple[str, str, list[tuple[str, tuple[str, ...]]]]] = [
         "ChartingQuantStats",
         [
             ("G", ()), ("GIP", ("GIP5",)), ("GN", ()), ("HMS", ()), ("HP", ()),
-            ("BETA", ()), ("HRH", ()), ("GV", ()), ("GR", ()), ("GG", ()),
+            ("BETA", ()), ("HRH", ()), ("GV", ()), ("GR", ()), ("GG", ()), ("GRID", ()),
         ],
     ),
     (
@@ -70,7 +70,7 @@ CATALOG: list[tuple[str, str, list[tuple[str, tuple[str, ...]]]]] = [
         ],
     ),
 ]
-EXPECTED_DOMAIN_TOTALS = [12, 18, 10, 15, 11, 10, 8]
+EXPECTED_DOMAIN_TOTALS = [12, 18, 11, 15, 11, 10, 8]
 # Pre-SPEC-0011 names of the 7th domain (BQuant -> SQuant rename); both resolve to the same domain.
 DOMAIN_ALIASES = {"BQuantAiCockpit": "SQuantAiCockpit", "BQuant & AI Cockpit": "SQuant & AI Cockpit"}
 

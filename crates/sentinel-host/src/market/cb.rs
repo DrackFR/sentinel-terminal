@@ -1,5 +1,5 @@
 //! The `CENB` central bank monitor behind the Desktop-only `cb.snapshot` op
-//! (SPEC-0021 Amendment A3).
+//! (SPEC-0021 Amendment A4).
 //!
 //! Official series, fetched by the host and kept in memory (display references, never
 //! persisted; the macro sync keeps owning the stored vintages), refreshed hourly per

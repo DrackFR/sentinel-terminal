@@ -47,6 +47,7 @@ export function fetchEconCalendarArrow(args: EconCalendarArrowArgs & { readonly 
  * refused with `not_ready` here, without an IPC call, so the demo fallback keeps serving it.
  */
 export const SERVED_DATASETS: ReadonlySet<string> = new Set(["ref.profile", "ref.snapshot", "fa.statements", "mkt.index_snapshot", "mkt.bars_sparse",
+  "mkt.movers", "mkt.heatmap", "mkt.grid_bars",
   "crypto.snapshot", "crypto.session_ref", "crypto.bars", "news.backlog", "news.sources",
   "cb.metrics", "cb.decisions", "cb.calendar", "cb.forecasts",
 ]);

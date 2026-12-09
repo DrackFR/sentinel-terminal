@@ -124,13 +124,80 @@
   color: var(--text-faint);
 }
 
+/* SPEC-0021 A3 monitors (GLCO, MOST, IMAP, GRID): plain DOM tables and canvases in the shared frame. */
+.mon-content {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.mon-content[hidden] {
+  display: none;
+}
+
+.mon-content > .mon-note {
+  border-top: none;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.mon-table {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+.mon-table > .ui-table {
+  height: 100%;
+}
+
+.mon-canvas {
+  display: block;
+}
+
+.mon-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.mon-tip {
+  position: absolute;
+  z-index: 1;
+  max-width: 240px;
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface);
+  border: 1px solid var(--line-soft);
+  color: var(--text);
+  font-size: var(--fs-label);
+  line-height: 1.4;
+  pointer-events: none;
+}
+
+.mon-tip[hidden] {
+  display: none;
+}
+
+.mon-tip__title {
+  font-weight: 600;
+}
+
+.mon-imap__move {
+  font-size: var(--fs-label);
+  white-space: nowrap;
+}
+
 /* The Perspective 5 per-panel tab (table id, row counter, settings toggle) is engine chrome: the pack has its own
    toolbar and footer, and the tab showed the internal table name (same rule as the core QM grid). */
 .mon perspective-viewer > perspective-viewer-tab {
   display: none;
 }
 
-/* ---- batch B (SPEC-0021 A3): CRYP, TOP/N, CENB. Layout only, tokens only. ---------------------------- */
+/* ---- batch B (SPEC-0021 A4): CRYP, TOP/N, CENB. Layout only, tokens only. ---------------------------- */
 .mon-toolbar,
 .mon-cryp__index,
 .mon-cenb__header,

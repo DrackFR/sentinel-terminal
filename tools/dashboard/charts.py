@@ -189,7 +189,7 @@ def history_series(points: list[dict[str, Any]]) -> list[dict[str, Any]]:
     lt, ll, ls, lc = last(tests_raw), last(loc_raw), last(specs), last(commands)
     return [
         {"key": "specs", "label": "Specs merged", "values": specs, "latest": None if ls is None else f"{ls:.0f}%", "unit": "% of specs"},
-        {"key": "commands", "label": "Commands implemented", "values": commands, "latest": None if lc is None else f"{lc:.1f}%", "unit": "% of 84"},
+        {"key": "commands", "label": "Commands implemented", "values": commands, "latest": None if lc is None else f"{lc:.1f}%", "unit": "% of catalog"},
         {"key": "tests", "label": "Tests (static)", "values": normalize(tests_raw), "latest": None if lt is None else fnum(lt), "unit": "% of peak"},
         {"key": "loc", "label": "Lines of code", "values": normalize(loc_raw), "latest": None if ll is None else fnum(ll), "unit": "% of peak"},
     ]

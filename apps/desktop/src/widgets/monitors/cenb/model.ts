@@ -1,4 +1,4 @@
-// CENB model (SPEC-0021 §4.10, Amendment A3). Pure: no DOM.
+// CENB model (SPEC-0021 §4.10, Amendment A4). Pure: no DOM.
 import type { CbBank, CbDecision, CbEvent, CbForecast, CbMetric } from "../data/batch-b";
 
 export const BANK_LABEL: Readonly<Record<CbBank, string>> = { BCB: "BCB", FED: "Fed", ECB: "ECB" };

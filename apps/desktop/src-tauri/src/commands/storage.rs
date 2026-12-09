@@ -597,7 +597,7 @@ pub async fn fetch_dataset_arrow(
             .await
             .map(Response::new);
     }
-    // SPEC-0021 A3: CRYP, TOP/N and CENB datasets come from the host too.
+    // SPEC-0021 A4: CRYP, TOP/N and CENB datasets come from the host too.
     if crate::commands::monitors::is_monitor_dataset(&args.dataset) {
         return crate::commands::monitors::monitor_dataset_bytes(&state.host, &args)
             .await
