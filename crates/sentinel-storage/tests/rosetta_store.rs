@@ -83,9 +83,9 @@ fn synth_lei(n: u64) -> Lei {
 
 #[tokio::test]
 async fn migration_applies_to_fresh_and_v1_databases() {
-    // 1. Fresh DB -> user_version == 2
+    // 1. Fresh DB -> user_version == 3 (0003_rosetta_entity_master.sql)
     let dir_fresh = tempfile::tempdir().unwrap();
-    let cfg_fresh = StorageConfig::new(dir_fresh.path());
+    let cfg_fresh = StorageConfig::for_test(dir_fresh.path());
     let store = StateStore::open(&cfg_fresh).await.unwrap();
     assert_eq!(store.rosetta_generation().await.unwrap(), Generation(0));
     drop(store);
@@ -93,11 +93,11 @@ async fn migration_applies_to_fresh_and_v1_databases() {
         .unwrap()
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(ver, 2);
+    assert_eq!(ver, 3);
 
-    // 2. Existing v1 DB with rows -> upgrades cleanly to v2 preserving existing rows
+    // 2. Existing v1 DB with rows -> upgrades cleanly to v3 preserving existing rows
     let dir_v1 = tempfile::tempdir().unwrap();
-    let cfg_v1 = StorageConfig::new(dir_v1.path());
+    let cfg_v1 = StorageConfig::for_test(dir_v1.path());
     std::fs::create_dir_all(cfg_v1.sqlite_path.parent().unwrap()).unwrap();
     {
         let db = rusqlite::Connection::open(&cfg_v1.sqlite_path).unwrap();
@@ -116,13 +116,13 @@ async fn migration_applies_to_fresh_and_v1_databases() {
         .unwrap()
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(ver_v1, 2);
+    assert_eq!(ver_v1, 3);
 }
 
 #[tokio::test]
 async fn schema_checks_and_unique_indexes_roll_back_entire_batch() {
     let dir = tempfile::tempdir().unwrap();
-    let cfg = StorageConfig::new(dir.path());
+    let cfg = StorageConfig::for_test(dir.path());
     let store = StateStore::open(&cfg).await.unwrap();
 
     let t1 = ts("2025-01-01T00:00:00Z");
@@ -254,7 +254,7 @@ async fn schema_checks_and_unique_indexes_roll_back_entire_batch() {
 #[tokio::test]
 async fn promotion_lookahead_and_delta_round_trip_through_sqlite_and_reader() {
     let dir = tempfile::tempdir().unwrap();
-    let cfg = StorageConfig::new(dir.path());
+    let cfg = StorageConfig::for_test(dir.path());
     let store = StateStore::open(&cfg).await.unwrap();
 
     let t1 = ts("2025-01-01T00:00:00Z");
@@ -469,7 +469,7 @@ async fn reader_is_strictly_read_only_and_enforces_scoping_and_limit() {
     assert!(RosettaReader::open_read_only(&missing).await.is_err());
     assert!(!missing.exists(), "open_read_only must never create a DB");
 
-    let cfg = StorageConfig::new(dir.path());
+    let cfg = StorageConfig::for_test(dir.path());
     let store = StateStore::open(&cfg).await.unwrap();
     let t1 = ts("2025-01-01T00:00:00Z");
 
@@ -611,7 +611,7 @@ async fn reader_is_strictly_read_only_and_enforces_scoping_and_limit() {
 #[tokio::test]
 async fn apply_enforces_5000_op_cap_and_stale_revalidation() {
     let dir = tempfile::tempdir().unwrap();
-    let cfg = StorageConfig::new(dir.path());
+    let cfg = StorageConfig::for_test(dir.path());
     let store = StateStore::open(&cfg).await.unwrap();
     let t1 = ts("2025-01-01T00:00:00Z");
     let t2 = ts("2025-01-10T00:00:00Z");
@@ -782,7 +782,7 @@ fn assert_check_violation(err: &StorageError) {
 #[tokio::test]
 async fn sub_second_instants_are_fixed_width_and_never_leak_through_sql() {
     let dir = tempfile::tempdir().unwrap();
-    let cfg = StorageConfig::new(dir.path());
+    let cfg = StorageConfig::for_test(dir.path());
     let store = StateStore::open(&cfg).await.unwrap();
 
     let t = ts("2025-01-01T00:00:00Z");
@@ -901,7 +901,7 @@ async fn sub_second_instants_are_fixed_width_and_never_leak_through_sql() {
 #[tokio::test]
 async fn parent_links_are_derived_per_version_and_link_only_batches_reach_delta() {
     let dir = tempfile::tempdir().unwrap();
-    let cfg = StorageConfig::new(dir.path());
+    let cfg = StorageConfig::for_test(dir.path());
     let store = StateStore::open(&cfg).await.unwrap();
 
     let t1 = ts("2025-01-01T00:00:00Z");
@@ -1051,7 +1051,7 @@ async fn parent_links_are_derived_per_version_and_link_only_batches_reach_delta(
 #[tokio::test]
 async fn parent_link_check_violation_rolls_back_the_whole_batch() {
     let dir = tempfile::tempdir().unwrap();
-    let cfg = StorageConfig::new(dir.path());
+    let cfg = StorageConfig::for_test(dir.path());
     let store = StateStore::open(&cfg).await.unwrap();
     let t1 = ts("2025-01-01T00:00:00Z");
     let lei = Lei::parse("HWUPKR0MPOU8FGXBT394").unwrap();
@@ -1122,7 +1122,7 @@ async fn parent_link_check_violation_rolls_back_the_whole_batch() {
 #[tokio::test]
 async fn revise_alias_rejects_a_prior_version_of_another_lineage() {
     let dir = tempfile::tempdir().unwrap();
-    let cfg = StorageConfig::new(dir.path());
+    let cfg = StorageConfig::for_test(dir.path());
     let store = StateStore::open(&cfg).await.unwrap();
     let t1 = ts("2025-01-01T00:00:00Z");
     let t2 = ts("2025-02-01T00:00:00Z");
@@ -1184,7 +1184,7 @@ async fn revise_alias_rejects_a_prior_version_of_another_lineage() {
 #[tokio::test]
 async fn direct_canonical_figi_match_reports_no_valid_from() {
     let dir = tempfile::tempdir().unwrap();
-    let cfg = StorageConfig::new(dir.path());
+    let cfg = StorageConfig::for_test(dir.path());
     let store = StateStore::open(&cfg).await.unwrap();
     let t1 = ts("2025-01-01T00:00:00Z");
     let t2 = ts("2025-02-01T00:00:00Z");
@@ -1227,7 +1227,7 @@ async fn direct_canonical_figi_match_reports_no_valid_from() {
 #[tokio::test]
 async fn check_violation_through_apply_rolls_back_sibling_ops() {
     let dir = tempfile::tempdir().unwrap();
-    let cfg = StorageConfig::new(dir.path());
+    let cfg = StorageConfig::for_test(dir.path());
     let store = StateStore::open(&cfg).await.unwrap();
     let t1 = ts("2025-01-01T00:00:00Z");
     let t2 = ts("2025-02-01T00:00:00Z");
@@ -1302,7 +1302,7 @@ async fn check_violation_through_apply_rolls_back_sibling_ops() {
 #[tokio::test]
 async fn instrument_version_without_composite_or_exchange_figi_is_rejected_by_check() {
     let dir = tempfile::tempdir().unwrap();
-    let cfg = StorageConfig::new(dir.path());
+    let cfg = StorageConfig::for_test(dir.path());
     drop(StateStore::open(&cfg).await.unwrap());
     let f = figi("BBG000B9XRY4");
     let at = "2025-01-01T00:00:00.000000000Z";
@@ -1339,7 +1339,7 @@ async fn instrument_version_without_composite_or_exchange_figi_is_rejected_by_ch
 #[tokio::test]
 async fn delta_since_excludes_untouched_rows_and_includes_later_screenings() {
     let dir = tempfile::tempdir().unwrap();
-    let cfg = StorageConfig::new(dir.path());
+    let cfg = StorageConfig::for_test(dir.path());
     let store = StateStore::open(&cfg).await.unwrap();
     let t1 = ts("2025-01-01T00:00:00Z");
     let t2 = ts("2025-02-01T00:00:00Z");
@@ -1423,7 +1423,7 @@ async fn delta_since_excludes_untouched_rows_and_includes_later_screenings() {
 #[tokio::test]
 async fn reader_late_learned_close_is_invisible_before_it_is_known() {
     let dir = tempfile::tempdir().unwrap();
-    let cfg = StorageConfig::new(dir.path());
+    let cfg = StorageConfig::for_test(dir.path());
     let store = StateStore::open(&cfg).await.unwrap();
     let t1 = ts("2025-01-01T00:00:00Z");
     let t_v = ts("2025-02-01T00:00:00Z");
@@ -1546,7 +1546,7 @@ async fn open_read_only_never_migrates_an_existing_database() {
     assert_eq!(before.0, 7);
 
     // 2. A migrated Entity Master.
-    let cfg = StorageConfig::new(dir.path());
+    let cfg = StorageConfig::for_test(dir.path());
     let store = StateStore::open(&cfg).await.unwrap();
     let t1 = ts("2025-01-01T00:00:00Z");
     let f = figi("BBG000B9XRY4");
@@ -1575,7 +1575,7 @@ async fn open_read_only_never_migrates_an_existing_database() {
     );
     drop(reader);
     assert_eq!(schema_fingerprint(&cfg.sqlite_path), before);
-    assert_eq!(before.0, 2);
+    assert_eq!(before.0, 3);
 }
 
 /// Item 7f (SA-4): exact multi-composite candidates, Verified before Pending, unknown MIC →
@@ -1583,7 +1583,7 @@ async fn open_read_only_never_migrates_an_existing_database() {
 #[tokio::test]
 async fn sa4_candidates_scoping_ordering_and_entity_attribution() {
     let dir = tempfile::tempdir().unwrap();
-    let cfg = StorageConfig::new(dir.path());
+    let cfg = StorageConfig::for_test(dir.path());
     let store = StateStore::open(&cfg).await.unwrap();
     let t1 = ts("2025-01-01T00:00:00Z");
     let t2 = ts("2025-02-01T00:00:00Z");
@@ -1710,7 +1710,7 @@ async fn sa4_candidates_scoping_ordering_and_entity_attribution() {
 #[ignore = "SPEC-0025 §5 P4 release-mode perf gate"]
 async fn perf_p4_apply_1000_mappings_under_80ms() {
     let dir = tempfile::tempdir().unwrap();
-    let cfg = StorageConfig::new(dir.path());
+    let cfg = StorageConfig::for_test(dir.path());
     let store = StateStore::open(&cfg).await.unwrap();
     let t0 = ts("2025-01-01T00:00:00Z");
     let src = prov("openfigi");
@@ -1780,7 +1780,7 @@ async fn perf_p4_apply_1000_mappings_under_80ms() {
 #[ignore = "SPEC-0025 §4.4.3 W5 5,000-op cap release-mode perf gate"]
 async fn perf_apply_cap_batch_commits_within_two_seconds() {
     let dir = tempfile::tempdir().unwrap();
-    let cfg = StorageConfig::new(dir.path());
+    let cfg = StorageConfig::for_test(dir.path());
     let store = StateStore::open(&cfg).await.unwrap();
     let t0 = ts("2025-01-01T00:00:00Z");
     let src = prov("openfigi");
@@ -1842,7 +1842,7 @@ async fn perf_apply_cap_batch_commits_within_two_seconds() {
 #[ignore = "SPEC-0025 §5 P5 & P6 release-mode perf gates"]
 async fn perf_p5_snapshot_and_p6_delta_since() {
     let dir = tempfile::tempdir().unwrap();
-    let cfg = StorageConfig::new(dir.path());
+    let cfg = StorageConfig::for_test(dir.path());
     let store = StateStore::open(&cfg).await.unwrap();
     let t0 = ts("2025-01-01T00:00:00Z");
     let src = prov("openfigi");
@@ -2056,7 +2056,7 @@ fn count_parent_links(path: &std::path::Path) -> i64 {
 #[tokio::test]
 async fn parent_link_relationship_type_must_match_its_level() {
     let dir = tempfile::tempdir().unwrap();
-    let cfg = StorageConfig::new(dir.path());
+    let cfg = StorageConfig::for_test(dir.path());
     let store = StateStore::open(&cfg).await.unwrap();
     let t1 = ts("2025-01-01T00:00:00Z");
     let child = Lei::parse("HWUPKR0MPOU8FGXBT394").unwrap();
@@ -2112,7 +2112,7 @@ async fn parent_link_relationship_type_must_match_its_level() {
 #[tokio::test]
 async fn conflicting_duplicate_parent_link_rolls_back_and_identical_is_a_no_op() {
     let dir = tempfile::tempdir().unwrap();
-    let cfg = StorageConfig::new(dir.path());
+    let cfg = StorageConfig::for_test(dir.path());
     let store = StateStore::open(&cfg).await.unwrap();
     let t1 = ts("2025-01-01T00:00:00Z");
     let t2 = ts("2025-02-01T00:00:00Z");
@@ -2184,7 +2184,7 @@ async fn conflicting_duplicate_parent_link_rolls_back_and_identical_is_a_no_op()
 #[tokio::test]
 async fn back_dated_parent_link_rolls_back_the_whole_batch() {
     let dir = tempfile::tempdir().unwrap();
-    let cfg = StorageConfig::new(dir.path());
+    let cfg = StorageConfig::for_test(dir.path());
     let store = StateStore::open(&cfg).await.unwrap();
     let t1 = ts("2025-01-01T00:00:00Z");
     let t2 = ts("2025-02-01T00:00:00Z");
