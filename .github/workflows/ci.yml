@@ -127,7 +127,7 @@ jobs:
         run: |
           python3 -m unittest discover -s tools/tests
           python3 tools/sentinel_progress.py --local
-          python3 -c "import json; d=json.load(open('docs/progress.json')); assert d['summary']['functions_total']==82; assert sum(x['total'] for x in d['domains'])==82; assert [x['total'] for x in d['domains']]==[12,18,10,14,10,10,8]; print('CATALOG_OK', d['summary']['functions_total'])"
+          python3 -c "import json; d=json.load(open('docs/progress.json')); assert d['summary']['functions_total']==84; assert sum(x['total'] for x in d['domains'])==84; assert [x['total'] for x in d['domains']]==[12,18,10,15,11,10,8]; print('CATALOG_OK', d['summary']['functions_total'])"
           python3 -c "html=open('docs/progress.html',encoding='utf-8').read(); assert 'cdn.' not in html.lower() and '<script src=' not in html.lower() and '<link rel=\"stylesheet\" href=\"http' not in html.lower(); assert len(html.encode('utf-8')) < 250*1024; print('HTML_SELF_CONTAINED_OK', len(html))"
 
   rust:

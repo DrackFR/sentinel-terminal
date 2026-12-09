@@ -20,7 +20,7 @@
 //!   the lean SPEC-0031 calendar subset (schedule, rows, Arrow contract, IBGE keys,
 //!   `display_state`, `revision_marker`) of vertical slice 3.
 //! - [`provider`]: TET `DataProvider` trait and `provider.toml` manifest schema.
-//! - [`commands`], [`registry`] and [`command_status`]: the 82-command catalog, grammar
+//! - [`commands`], [`registry`] and [`command_status`]: the 84-command catalog, grammar
 //!   parser, the compile-time validated [`sentinel_cmd`] registry and the Architect-owned
 //!   command-status table.
 //!
@@ -153,6 +153,6 @@ mod reexport_tests {
             FreshnessBadge::LIVE_MAX
         );
         assert_eq!(StreamDataset::ALL.len(), 4);
-        assert_eq!(sentinel_core::command_status::PROMOTIONS.len(), 7);
+        assert_eq!(sentinel_core::command_status::PROMOTIONS.len(), 10);
     }
 }

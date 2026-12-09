@@ -19,13 +19,22 @@ use crate::commands::CommandStatus;
 /// the 22 cash world equity indices from the host (`market.index_snapshot`, SPEC-0021 A2):
 /// delayed personal-use Yahoo levels when that setting is on, else the keyed FRED EOD close of
 /// the S&P 500, Dow and Nasdaq-100, every other row an honest empty state. `WEIF` stays planned.
+/// Monitors batch B (SPEC-0021 A3, verified in the built app on a Dev profile): `CRYP` shows the
+/// Binance USD-M spot indices and the Binance / Hyperliquid perpetuals (mark, funding, open
+/// interest) with the "Sentinel Crypto 10" header; `TOP` shows the official central-bank press
+/// feeds (Fed always; ECB / BCB / IBGE with personal-use sources on); `CENB` shows the BCB, Fed
+/// (FRED key) and ECB (DBnomics) figures, decisions, calendar and forecasts. `N` stays planned
+/// (no ticker-resolved news source yet).
 pub const PROMOTIONS: &[(&str, CommandStatus)] = &[
+    ("CENB", CommandStatus::Implemented),
+    ("CRYP", CommandStatus::Implemented),
     ("DES", CommandStatus::Implemented),
     ("ECAL", CommandStatus::Implemented),
     ("FA", CommandStatus::Implemented),
     ("G", CommandStatus::Implemented),
     ("KEYS", CommandStatus::Implemented),
     ("MECO", CommandStatus::Implemented),
+    ("TOP", CommandStatus::Implemented),
     ("WEI", CommandStatus::Implemented),
 ];
 
@@ -91,12 +100,15 @@ mod tests {
         assert_eq!(
             PROMOTIONS,
             &[
+                ("CENB", CommandStatus::Implemented),
+                ("CRYP", CommandStatus::Implemented),
                 ("DES", CommandStatus::Implemented),
                 ("ECAL", CommandStatus::Implemented),
                 ("FA", CommandStatus::Implemented),
                 ("G", CommandStatus::Implemented),
                 ("KEYS", CommandStatus::Implemented),
                 ("MECO", CommandStatus::Implemented),
+                ("TOP", CommandStatus::Implemented),
                 ("WEI", CommandStatus::Implemented),
             ]
         );
@@ -105,7 +117,7 @@ mod tests {
 
     #[test]
     fn registry_attributes_agree_with_the_table() {
-        assert_eq!(REGISTERED.len(), 82);
+        assert_eq!(REGISTERED.len(), 84);
         for reg in &REGISTERED {
             assert_eq!(reg.status, status_of(reg.code).as_str(), "{}", reg.code);
         }

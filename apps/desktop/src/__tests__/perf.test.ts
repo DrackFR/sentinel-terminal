@@ -15,7 +15,7 @@ function percentile(samples: number[], p: number): number {
 
 const fmt = (n: number): string => n.toFixed(3);
 
-// --- fuzzy search: every keystroke of realistic inputs over 82 commands + 1,000 symbols
+// --- fuzzy search: every keystroke of realistic inputs over 84 commands + 1,000 symbols
 const typed = ["AAPL EQ DES 5Y", "fomc", "petr4 b3 eq g", "vault", "heatmap", "jupyter", "BTC PERP HYPE", "?why did nvda gap", "sm", "x", "q", "EURUSD CUR FX"];
 const keystrokes: string[] = typed.flatMap((t) => Array.from({ length: t.length }, (_, i) => t.slice(0, i + 1)));
 const ROUNDS = 100;
@@ -56,7 +56,7 @@ const reflowP95 = percentile(reflowSamples, 0.95);
 
 describe("performance budgets (jsdom proxy)", () => {
   it(`fuzzy search over ${COMMANDS.length} commands + ${MOCK_SYMBOLS.length} symbols: p95=${fmt(searchP95)} ms max=${fmt(searchMax)} ms over ${searchSamples.length} keystrokes (budget p95 < 8 ms)`, () => {
-    expect(COMMANDS).toHaveLength(82);
+    expect(COMMANDS).toHaveLength(84);
     expect(MOCK_SYMBOLS).toHaveLength(1000);
     expect(searchP95).toBeLessThan(8);
   });

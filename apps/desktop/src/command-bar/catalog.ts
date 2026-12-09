@@ -1,4 +1,4 @@
-// Mock 82-command catalog. Mirrors crates/sentinel-core/src/commands.rs
+// Mock 84-command catalog. Mirrors crates/sentinel-core/src/commands.rs
 // (codes, aliases, domains, scopes, asset-class applicability); parity is
 // enforced by src/__tests__/catalog-parity.test.ts.
 
@@ -52,7 +52,7 @@ type Row = readonly [
   keywords: string,
 ];
 
-// Rows are grouped by domain in canonical order: 12 + 18 + 10 + 14 + 10 + 10 + 8 = 82.
+// Rows are grouped by domain in canonical order: 12 + 18 + 10 + 15 + 11 + 10 + 8 = 84.
 const ROWS: readonly (readonly Row[])[] = [
   [
     ["CMD", [], "global", NONE, "Command catalog", "commands list palette search"],
@@ -113,6 +113,7 @@ const ROWS: readonly (readonly Row[])[] = [
     ["WIRP", [], "global", NONE, "World interest rate probabilities", "rates probabilities central bank fed ecb"],
     ["GTM", [], "global", NONE, "Global trade monitor", "trade flows tariffs"],
     ["MECO", ["ECO"], "global", NONE, "Macro economics", "fomc macro economy gdp cpi inflation employment"],
+    ["CENB", [], "global", NONE, "Central banks", "central bank copom selic ecb fed policy rate decisions"],
     ["COT", [], "security", COT_SET, "Commitments of traders", "positioning cftc futures"],
     ["MAP", [], "global", NONE, "Geo map", "globe geography world"],
   ],
@@ -126,6 +127,7 @@ const ROWS: readonly (readonly Row[])[] = [
     ["GLCO", ["CO"], "either", COMMODITY, "Global commodities", "commodities oil gold energy metals"],
     ["FG", [], "global", NONE, "Fear and greed", "sentiment index crypto"],
     ["HYPE", ["PERP"], "security", CRYPTO, "Perpetuals", "perps funding crypto hyperliquid"],
+    ["CRYP", [], "global", NONE, "Crypto monitor", "crypto bitcoin coins btc eth binance"],
     ["ALLQ", [], "security", PRICED, "All quotes", "venues composite quotes"],
   ],
   [
@@ -165,7 +167,7 @@ export const COMMANDS: readonly CommandSpec[] = ROWS.flatMap((rows, domainIndex)
   })),
 );
 
-export const COMMAND_COUNT = 82;
+export const COMMAND_COUNT = 84;
 
 const BY_NAME = new Map<string, CommandSpec>();
 for (const cmd of COMMANDS) {

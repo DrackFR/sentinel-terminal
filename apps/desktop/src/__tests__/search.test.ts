@@ -3,7 +3,7 @@ import { COMMANDS } from "../command-bar/catalog";
 import { analyzeInput, suggest, fuzzyScore } from "../command-bar/search";
 import { MOCK_SYMBOLS, MOCK_SYMBOL_COUNT, lookupSymbol, mockFigi } from "../command-bar/symbols";
 
-function codes(input: string, limit = 82): string[] {
+function codes(input: string, limit = 84): string[] {
   return suggest(input, limit).flatMap((s) => (s.kind === "command" ? [s.command.code] : []));
 }
 
