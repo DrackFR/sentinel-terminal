@@ -1,3 +1,1640 @@
-{ "version": "squant.fields.v1", "fields": [
-  { "id": "px.close", "dataset": "raw_ohlcv", "value_type": "f64", "unit": "price", "pit": "market_event", "adjustment_sensitive": true,
-    "params": [], "meta": ["date", "known_at", "currency"], "period_model": "none", "derivation": null, "doc": "Closing price." } ] }
+{
+ "version": "squant.fields.v1",
+ "fields": [
+  {
+   "id": "ca.dividend_cash",
+   "dataset": "corporate_actions",
+   "value_type": "f64",
+   "unit": "currency_per_share",
+   "pit": "bitemporal",
+   "adjustment_sensitive": false,
+   "params": [],
+   "meta": [
+    "date",
+    "known_at",
+    "currency"
+   ],
+   "period_model": "none",
+   "derivation": null,
+   "doc": "Cash dividend per share on its ex-date, visible once announced and gone ex by the cut-off."
+  },
+  {
+   "id": "ca.split_ratio",
+   "dataset": "corporate_actions",
+   "value_type": "f64",
+   "unit": "ratio",
+   "pit": "bitemporal",
+   "adjustment_sensitive": false,
+   "params": [],
+   "meta": [
+    "date",
+    "known_at"
+   ],
+   "period_model": "none",
+   "derivation": null,
+   "doc": "Split ratio (new shares per old share) on its ex-date, visible once announced and effective by the cut-off."
+  },
+  {
+   "id": "est.dps",
+   "dataset": "estimates_pit",
+   "value_type": "f64",
+   "unit": "currency_per_share",
+   "pit": "bitemporal",
+   "adjustment_sensitive": false,
+   "params": [
+    {
+     "name": "stat",
+     "type": "enum",
+     "default": "mean",
+     "choices": [
+      "mean",
+      "median",
+      "high",
+      "low",
+      "count",
+      "std"
+     ],
+     "doc": "Consensus statistic."
+    },
+    {
+     "name": "source",
+     "type": "enum",
+     "default": "consensus",
+     "choices": [
+      "consensus",
+      "guidance"
+     ],
+     "doc": "Estimate source."
+    },
+    {
+     "name": "period",
+     "type": "enum",
+     "default": "FY",
+     "choices": [
+      "FY",
+      "FQ",
+      "NTM",
+      "BF1",
+      "BF2"
+     ],
+     "doc": "Forward period kind; NTM is BF1."
+    },
+    {
+     "name": "offset",
+     "type": "int_range",
+     "default": "1",
+     "doc": "Forward index: 1..5 for FY, 1..8 for FQ (≤ 0 fails E223)."
+    },
+    {
+     "name": "fiscal",
+     "type": "fiscal_range",
+     "default": null,
+     "doc": "Absolute period such as FY2026 or a range (exclusive with offset)."
+    }
+   ],
+   "meta": [
+    "date",
+    "known_at",
+    "period_end",
+    "vintage_id",
+    "currency"
+   ],
+   "period_model": "estimate",
+   "derivation": null,
+   "doc": "Consensus dividend per share. Latest snapshot known by the cut-off; FY1 is the earliest period with an estimate and no actual known yet."
+  },
+  {
+   "id": "est.ebit",
+   "dataset": "estimates_pit",
+   "value_type": "f64",
+   "unit": "currency",
+   "pit": "bitemporal",
+   "adjustment_sensitive": false,
+   "params": [
+    {
+     "name": "stat",
+     "type": "enum",
+     "default": "mean",
+     "choices": [
+      "mean",
+      "median",
+      "high",
+      "low",
+      "count",
+      "std"
+     ],
+     "doc": "Consensus statistic."
+    },
+    {
+     "name": "source",
+     "type": "enum",
+     "default": "consensus",
+     "choices": [
+      "consensus",
+      "guidance"
+     ],
+     "doc": "Estimate source."
+    },
+    {
+     "name": "period",
+     "type": "enum",
+     "default": "FY",
+     "choices": [
+      "FY",
+      "FQ",
+      "NTM",
+      "BF1",
+      "BF2"
+     ],
+     "doc": "Forward period kind; NTM is BF1."
+    },
+    {
+     "name": "offset",
+     "type": "int_range",
+     "default": "1",
+     "doc": "Forward index: 1..5 for FY, 1..8 for FQ (≤ 0 fails E223)."
+    },
+    {
+     "name": "fiscal",
+     "type": "fiscal_range",
+     "default": null,
+     "doc": "Absolute period such as FY2026 or a range (exclusive with offset)."
+    }
+   ],
+   "meta": [
+    "date",
+    "known_at",
+    "period_end",
+    "vintage_id",
+    "currency"
+   ],
+   "period_model": "estimate",
+   "derivation": null,
+   "doc": "Consensus EBIT. Latest snapshot known by the cut-off; FY1 is the earliest period with an estimate and no actual known yet."
+  },
+  {
+   "id": "est.ebitda",
+   "dataset": "estimates_pit",
+   "value_type": "f64",
+   "unit": "currency",
+   "pit": "bitemporal",
+   "adjustment_sensitive": false,
+   "params": [
+    {
+     "name": "stat",
+     "type": "enum",
+     "default": "mean",
+     "choices": [
+      "mean",
+      "median",
+      "high",
+      "low",
+      "count",
+      "std"
+     ],
+     "doc": "Consensus statistic."
+    },
+    {
+     "name": "source",
+     "type": "enum",
+     "default": "consensus",
+     "choices": [
+      "consensus",
+      "guidance"
+     ],
+     "doc": "Estimate source."
+    },
+    {
+     "name": "period",
+     "type": "enum",
+     "default": "FY",
+     "choices": [
+      "FY",
+      "FQ",
+      "NTM",
+      "BF1",
+      "BF2"
+     ],
+     "doc": "Forward period kind; NTM is BF1."
+    },
+    {
+     "name": "offset",
+     "type": "int_range",
+     "default": "1",
+     "doc": "Forward index: 1..5 for FY, 1..8 for FQ (≤ 0 fails E223)."
+    },
+    {
+     "name": "fiscal",
+     "type": "fiscal_range",
+     "default": null,
+     "doc": "Absolute period such as FY2026 or a range (exclusive with offset)."
+    }
+   ],
+   "meta": [
+    "date",
+    "known_at",
+    "period_end",
+    "vintage_id",
+    "currency"
+   ],
+   "period_model": "estimate",
+   "derivation": null,
+   "doc": "Consensus EBITDA. Latest snapshot known by the cut-off; FY1 is the earliest period with an estimate and no actual known yet."
+  },
+  {
+   "id": "est.eps",
+   "dataset": "estimates_pit",
+   "value_type": "f64",
+   "unit": "currency_per_share",
+   "pit": "bitemporal",
+   "adjustment_sensitive": false,
+   "params": [
+    {
+     "name": "stat",
+     "type": "enum",
+     "default": "mean",
+     "choices": [
+      "mean",
+      "median",
+      "high",
+      "low",
+      "count",
+      "std"
+     ],
+     "doc": "Consensus statistic."
+    },
+    {
+     "name": "source",
+     "type": "enum",
+     "default": "consensus",
+     "choices": [
+      "consensus",
+      "guidance"
+     ],
+     "doc": "Estimate source."
+    },
+    {
+     "name": "period",
+     "type": "enum",
+     "default": "FY",
+     "choices": [
+      "FY",
+      "FQ",
+      "NTM",
+      "BF1",
+      "BF2"
+     ],
+     "doc": "Forward period kind; NTM is BF1."
+    },
+    {
+     "name": "offset",
+     "type": "int_range",
+     "default": "1",
+     "doc": "Forward index: 1..5 for FY, 1..8 for FQ (≤ 0 fails E223)."
+    },
+    {
+     "name": "fiscal",
+     "type": "fiscal_range",
+     "default": null,
+     "doc": "Absolute period such as FY2026 or a range (exclusive with offset)."
+    }
+   ],
+   "meta": [
+    "date",
+    "known_at",
+    "period_end",
+    "vintage_id",
+    "currency"
+   ],
+   "period_model": "estimate",
+   "derivation": null,
+   "doc": "Consensus earnings per share. Latest snapshot known by the cut-off; FY1 is the earliest period with an estimate and no actual known yet."
+  },
+  {
+   "id": "est.net_income",
+   "dataset": "estimates_pit",
+   "value_type": "f64",
+   "unit": "currency",
+   "pit": "bitemporal",
+   "adjustment_sensitive": false,
+   "params": [
+    {
+     "name": "stat",
+     "type": "enum",
+     "default": "mean",
+     "choices": [
+      "mean",
+      "median",
+      "high",
+      "low",
+      "count",
+      "std"
+     ],
+     "doc": "Consensus statistic."
+    },
+    {
+     "name": "source",
+     "type": "enum",
+     "default": "consensus",
+     "choices": [
+      "consensus",
+      "guidance"
+     ],
+     "doc": "Estimate source."
+    },
+    {
+     "name": "period",
+     "type": "enum",
+     "default": "FY",
+     "choices": [
+      "FY",
+      "FQ",
+      "NTM",
+      "BF1",
+      "BF2"
+     ],
+     "doc": "Forward period kind; NTM is BF1."
+    },
+    {
+     "name": "offset",
+     "type": "int_range",
+     "default": "1",
+     "doc": "Forward index: 1..5 for FY, 1..8 for FQ (≤ 0 fails E223)."
+    },
+    {
+     "name": "fiscal",
+     "type": "fiscal_range",
+     "default": null,
+     "doc": "Absolute period such as FY2026 or a range (exclusive with offset)."
+    }
+   ],
+   "meta": [
+    "date",
+    "known_at",
+    "period_end",
+    "vintage_id",
+    "currency"
+   ],
+   "period_model": "estimate",
+   "derivation": null,
+   "doc": "Consensus net income. Latest snapshot known by the cut-off; FY1 is the earliest period with an estimate and no actual known yet."
+  },
+  {
+   "id": "est.revenue",
+   "dataset": "estimates_pit",
+   "value_type": "f64",
+   "unit": "currency",
+   "pit": "bitemporal",
+   "adjustment_sensitive": false,
+   "params": [
+    {
+     "name": "stat",
+     "type": "enum",
+     "default": "mean",
+     "choices": [
+      "mean",
+      "median",
+      "high",
+      "low",
+      "count",
+      "std"
+     ],
+     "doc": "Consensus statistic."
+    },
+    {
+     "name": "source",
+     "type": "enum",
+     "default": "consensus",
+     "choices": [
+      "consensus",
+      "guidance"
+     ],
+     "doc": "Estimate source."
+    },
+    {
+     "name": "period",
+     "type": "enum",
+     "default": "FY",
+     "choices": [
+      "FY",
+      "FQ",
+      "NTM",
+      "BF1",
+      "BF2"
+     ],
+     "doc": "Forward period kind; NTM is BF1."
+    },
+    {
+     "name": "offset",
+     "type": "int_range",
+     "default": "1",
+     "doc": "Forward index: 1..5 for FY, 1..8 for FQ (≤ 0 fails E223)."
+    },
+    {
+     "name": "fiscal",
+     "type": "fiscal_range",
+     "default": null,
+     "doc": "Absolute period such as FY2026 or a range (exclusive with offset)."
+    }
+   ],
+   "meta": [
+    "date",
+    "known_at",
+    "period_end",
+    "vintage_id",
+    "currency"
+   ],
+   "period_model": "estimate",
+   "derivation": null,
+   "doc": "Consensus revenue. Latest snapshot known by the cut-off; FY1 is the earliest period with an estimate and no actual known yet."
+  },
+  {
+   "id": "est.target_price",
+   "dataset": "estimates_pit",
+   "value_type": "f64",
+   "unit": "price",
+   "pit": "bitemporal",
+   "adjustment_sensitive": false,
+   "params": [
+    {
+     "name": "stat",
+     "type": "enum",
+     "default": "mean",
+     "choices": [
+      "mean",
+      "median",
+      "high",
+      "low",
+      "count",
+      "std"
+     ],
+     "doc": "Consensus statistic."
+    },
+    {
+     "name": "source",
+     "type": "enum",
+     "default": "consensus",
+     "choices": [
+      "consensus"
+     ],
+     "doc": "Estimate source (consensus only)."
+    }
+   ],
+   "meta": [
+    "date",
+    "known_at",
+    "vintage_id",
+    "currency"
+   ],
+   "period_model": "estimate",
+   "derivation": null,
+   "doc": "Consensus target price (horizon metric, no fiscal period; period, offset and fiscal fail E222)."
+  },
+  {
+   "id": "fa.capex",
+   "dataset": "fundamentals_pit",
+   "value_type": "f64",
+   "unit": "currency",
+   "pit": "bitemporal",
+   "adjustment_sensitive": false,
+   "params": [
+    {
+     "name": "period",
+     "type": "enum",
+     "default": "LTM",
+     "choices": [
+      "FY",
+      "FQ",
+      "LTM"
+     ],
+     "doc": "Fiscal period kind."
+    },
+    {
+     "name": "offset",
+     "type": "sint_range",
+     "default": "0",
+     "doc": "0 = latest period known at d; negative = earlier (range ≤ 40 periods, > 0 fails E322)."
+    },
+    {
+     "name": "fiscal",
+     "type": "fiscal_range",
+     "default": null,
+     "doc": "Absolute period such as FY2023 or 2023Q3, or a range (exclusive with offset)."
+    },
+    {
+     "name": "year_end",
+     "type": "string",
+     "default": "\"fiscal\"",
+     "doc": "\"fiscal\" or \"MM-DD\" to calendarise to that year end."
+    },
+    {
+     "name": "calendarize",
+     "type": "bool",
+     "default": "false",
+     "choices": [
+      "true",
+      "false"
+     ],
+     "doc": "Shorthand for year_end = \"12-31\"."
+    }
+   ],
+   "meta": [
+    "date",
+    "known_at",
+    "period_end",
+    "vintage_id",
+    "currency"
+   ],
+   "period_model": "actual",
+   "derivation": null,
+   "doc": "Capital expenditure. Latest filed vintage per period known by the cut-off; LTM sums the last four quarters."
+  },
+  {
+   "id": "fa.ebit",
+   "dataset": "fundamentals_pit",
+   "value_type": "f64",
+   "unit": "currency",
+   "pit": "bitemporal",
+   "adjustment_sensitive": false,
+   "params": [
+    {
+     "name": "period",
+     "type": "enum",
+     "default": "LTM",
+     "choices": [
+      "FY",
+      "FQ",
+      "LTM"
+     ],
+     "doc": "Fiscal period kind."
+    },
+    {
+     "name": "offset",
+     "type": "sint_range",
+     "default": "0",
+     "doc": "0 = latest period known at d; negative = earlier (range ≤ 40 periods, > 0 fails E322)."
+    },
+    {
+     "name": "fiscal",
+     "type": "fiscal_range",
+     "default": null,
+     "doc": "Absolute period such as FY2023 or 2023Q3, or a range (exclusive with offset)."
+    },
+    {
+     "name": "year_end",
+     "type": "string",
+     "default": "\"fiscal\"",
+     "doc": "\"fiscal\" or \"MM-DD\" to calendarise to that year end."
+    },
+    {
+     "name": "calendarize",
+     "type": "bool",
+     "default": "false",
+     "choices": [
+      "true",
+      "false"
+     ],
+     "doc": "Shorthand for year_end = \"12-31\"."
+    }
+   ],
+   "meta": [
+    "date",
+    "known_at",
+    "period_end",
+    "vintage_id",
+    "currency"
+   ],
+   "period_model": "actual",
+   "derivation": null,
+   "doc": "Earnings before interest and taxes. Latest filed vintage per period known by the cut-off; LTM sums the last four quarters."
+  },
+  {
+   "id": "fa.ebitda",
+   "dataset": "fundamentals_pit",
+   "value_type": "f64",
+   "unit": "currency",
+   "pit": "bitemporal",
+   "adjustment_sensitive": false,
+   "params": [
+    {
+     "name": "period",
+     "type": "enum",
+     "default": "LTM",
+     "choices": [
+      "FY",
+      "FQ",
+      "LTM"
+     ],
+     "doc": "Fiscal period kind."
+    },
+    {
+     "name": "offset",
+     "type": "sint_range",
+     "default": "0",
+     "doc": "0 = latest period known at d; negative = earlier (range ≤ 40 periods, > 0 fails E322)."
+    },
+    {
+     "name": "fiscal",
+     "type": "fiscal_range",
+     "default": null,
+     "doc": "Absolute period such as FY2023 or 2023Q3, or a range (exclusive with offset)."
+    },
+    {
+     "name": "year_end",
+     "type": "string",
+     "default": "\"fiscal\"",
+     "doc": "\"fiscal\" or \"MM-DD\" to calendarise to that year end."
+    },
+    {
+     "name": "calendarize",
+     "type": "bool",
+     "default": "false",
+     "choices": [
+      "true",
+      "false"
+     ],
+     "doc": "Shorthand for year_end = \"12-31\"."
+    }
+   ],
+   "meta": [
+    "date",
+    "known_at",
+    "period_end",
+    "vintage_id",
+    "currency"
+   ],
+   "period_model": "actual",
+   "derivation": null,
+   "doc": "Earnings before interest, taxes, depreciation and amortisation. Latest filed vintage per period known by the cut-off; LTM sums the last four quarters."
+  },
+  {
+   "id": "fa.eps_diluted",
+   "dataset": "fundamentals_pit",
+   "value_type": "f64",
+   "unit": "currency_per_share",
+   "pit": "bitemporal",
+   "adjustment_sensitive": false,
+   "params": [
+    {
+     "name": "period",
+     "type": "enum",
+     "default": "LTM",
+     "choices": [
+      "FY",
+      "FQ",
+      "LTM"
+     ],
+     "doc": "Fiscal period kind."
+    },
+    {
+     "name": "offset",
+     "type": "sint_range",
+     "default": "0",
+     "doc": "0 = latest period known at d; negative = earlier (range ≤ 40 periods, > 0 fails E322)."
+    },
+    {
+     "name": "fiscal",
+     "type": "fiscal_range",
+     "default": null,
+     "doc": "Absolute period such as FY2023 or 2023Q3, or a range (exclusive with offset)."
+    },
+    {
+     "name": "year_end",
+     "type": "string",
+     "default": "\"fiscal\"",
+     "doc": "\"fiscal\" or \"MM-DD\" to calendarise to that year end."
+    },
+    {
+     "name": "calendarize",
+     "type": "bool",
+     "default": "false",
+     "choices": [
+      "true",
+      "false"
+     ],
+     "doc": "Shorthand for year_end = \"12-31\"."
+    }
+   ],
+   "meta": [
+    "date",
+    "known_at",
+    "period_end",
+    "vintage_id",
+    "currency"
+   ],
+   "period_model": "actual",
+   "derivation": null,
+   "doc": "Diluted earnings per share. Latest filed vintage per period known by the cut-off; LTM sums the last four quarters."
+  },
+  {
+   "id": "fa.net_income",
+   "dataset": "fundamentals_pit",
+   "value_type": "f64",
+   "unit": "currency",
+   "pit": "bitemporal",
+   "adjustment_sensitive": false,
+   "params": [
+    {
+     "name": "period",
+     "type": "enum",
+     "default": "LTM",
+     "choices": [
+      "FY",
+      "FQ",
+      "LTM"
+     ],
+     "doc": "Fiscal period kind."
+    },
+    {
+     "name": "offset",
+     "type": "sint_range",
+     "default": "0",
+     "doc": "0 = latest period known at d; negative = earlier (range ≤ 40 periods, > 0 fails E322)."
+    },
+    {
+     "name": "fiscal",
+     "type": "fiscal_range",
+     "default": null,
+     "doc": "Absolute period such as FY2023 or 2023Q3, or a range (exclusive with offset)."
+    },
+    {
+     "name": "year_end",
+     "type": "string",
+     "default": "\"fiscal\"",
+     "doc": "\"fiscal\" or \"MM-DD\" to calendarise to that year end."
+    },
+    {
+     "name": "calendarize",
+     "type": "bool",
+     "default": "false",
+     "choices": [
+      "true",
+      "false"
+     ],
+     "doc": "Shorthand for year_end = \"12-31\"."
+    }
+   ],
+   "meta": [
+    "date",
+    "known_at",
+    "period_end",
+    "vintage_id",
+    "currency"
+   ],
+   "period_model": "actual",
+   "derivation": null,
+   "doc": "Net income attributable to shareholders. Latest filed vintage per period known by the cut-off; LTM sums the last four quarters."
+  },
+  {
+   "id": "fa.operating_cash_flow",
+   "dataset": "fundamentals_pit",
+   "value_type": "f64",
+   "unit": "currency",
+   "pit": "bitemporal",
+   "adjustment_sensitive": false,
+   "params": [
+    {
+     "name": "period",
+     "type": "enum",
+     "default": "LTM",
+     "choices": [
+      "FY",
+      "FQ",
+      "LTM"
+     ],
+     "doc": "Fiscal period kind."
+    },
+    {
+     "name": "offset",
+     "type": "sint_range",
+     "default": "0",
+     "doc": "0 = latest period known at d; negative = earlier (range ≤ 40 periods, > 0 fails E322)."
+    },
+    {
+     "name": "fiscal",
+     "type": "fiscal_range",
+     "default": null,
+     "doc": "Absolute period such as FY2023 or 2023Q3, or a range (exclusive with offset)."
+    },
+    {
+     "name": "year_end",
+     "type": "string",
+     "default": "\"fiscal\"",
+     "doc": "\"fiscal\" or \"MM-DD\" to calendarise to that year end."
+    },
+    {
+     "name": "calendarize",
+     "type": "bool",
+     "default": "false",
+     "choices": [
+      "true",
+      "false"
+     ],
+     "doc": "Shorthand for year_end = \"12-31\"."
+    }
+   ],
+   "meta": [
+    "date",
+    "known_at",
+    "period_end",
+    "vintage_id",
+    "currency"
+   ],
+   "period_model": "actual",
+   "derivation": null,
+   "doc": "Cash flow from operations. Latest filed vintage per period known by the cut-off; LTM sums the last four quarters."
+  },
+  {
+   "id": "fa.revenue",
+   "dataset": "fundamentals_pit",
+   "value_type": "f64",
+   "unit": "currency",
+   "pit": "bitemporal",
+   "adjustment_sensitive": false,
+   "params": [
+    {
+     "name": "period",
+     "type": "enum",
+     "default": "LTM",
+     "choices": [
+      "FY",
+      "FQ",
+      "LTM"
+     ],
+     "doc": "Fiscal period kind."
+    },
+    {
+     "name": "offset",
+     "type": "sint_range",
+     "default": "0",
+     "doc": "0 = latest period known at d; negative = earlier (range ≤ 40 periods, > 0 fails E322)."
+    },
+    {
+     "name": "fiscal",
+     "type": "fiscal_range",
+     "default": null,
+     "doc": "Absolute period such as FY2023 or 2023Q3, or a range (exclusive with offset)."
+    },
+    {
+     "name": "year_end",
+     "type": "string",
+     "default": "\"fiscal\"",
+     "doc": "\"fiscal\" or \"MM-DD\" to calendarise to that year end."
+    },
+    {
+     "name": "calendarize",
+     "type": "bool",
+     "default": "false",
+     "choices": [
+      "true",
+      "false"
+     ],
+     "doc": "Shorthand for year_end = \"12-31\"."
+    }
+   ],
+   "meta": [
+    "date",
+    "known_at",
+    "period_end",
+    "vintage_id",
+    "currency"
+   ],
+   "period_model": "actual",
+   "derivation": null,
+   "doc": "Total revenue. Latest filed vintage per period known by the cut-off; LTM sums the last four quarters."
+  },
+  {
+   "id": "fa.shares_outstanding",
+   "dataset": "fundamentals_pit",
+   "value_type": "f64",
+   "unit": "shares",
+   "pit": "bitemporal",
+   "adjustment_sensitive": false,
+   "params": [
+    {
+     "name": "period",
+     "type": "enum",
+     "default": "LTM",
+     "choices": [
+      "FY",
+      "FQ",
+      "LTM"
+     ],
+     "doc": "Fiscal period kind."
+    },
+    {
+     "name": "offset",
+     "type": "sint_range",
+     "default": "0",
+     "doc": "0 = latest period known at d; negative = earlier (range ≤ 40 periods, > 0 fails E322)."
+    },
+    {
+     "name": "fiscal",
+     "type": "fiscal_range",
+     "default": null,
+     "doc": "Absolute period such as FY2023 or 2023Q3, or a range (exclusive with offset)."
+    },
+    {
+     "name": "year_end",
+     "type": "string",
+     "default": "\"fiscal\"",
+     "doc": "\"fiscal\" or \"MM-DD\" to calendarise to that year end."
+    },
+    {
+     "name": "calendarize",
+     "type": "bool",
+     "default": "false",
+     "choices": [
+      "true",
+      "false"
+     ],
+     "doc": "Shorthand for year_end = \"12-31\"."
+    }
+   ],
+   "meta": [
+    "date",
+    "known_at",
+    "period_end",
+    "vintage_id"
+   ],
+   "period_model": "actual",
+   "derivation": null,
+   "doc": "Shares outstanding at period end (stock metric). Latest filed vintage per period known by the cut-off; LTM sums the last four quarters."
+  },
+  {
+   "id": "fa.total_assets",
+   "dataset": "fundamentals_pit",
+   "value_type": "f64",
+   "unit": "currency",
+   "pit": "bitemporal",
+   "adjustment_sensitive": false,
+   "params": [
+    {
+     "name": "period",
+     "type": "enum",
+     "default": "LTM",
+     "choices": [
+      "FY",
+      "FQ",
+      "LTM"
+     ],
+     "doc": "Fiscal period kind."
+    },
+    {
+     "name": "offset",
+     "type": "sint_range",
+     "default": "0",
+     "doc": "0 = latest period known at d; negative = earlier (range ≤ 40 periods, > 0 fails E322)."
+    },
+    {
+     "name": "fiscal",
+     "type": "fiscal_range",
+     "default": null,
+     "doc": "Absolute period such as FY2023 or 2023Q3, or a range (exclusive with offset)."
+    },
+    {
+     "name": "year_end",
+     "type": "string",
+     "default": "\"fiscal\"",
+     "doc": "\"fiscal\" or \"MM-DD\" to calendarise to that year end."
+    },
+    {
+     "name": "calendarize",
+     "type": "bool",
+     "default": "false",
+     "choices": [
+      "true",
+      "false"
+     ],
+     "doc": "Shorthand for year_end = \"12-31\"."
+    }
+   ],
+   "meta": [
+    "date",
+    "known_at",
+    "period_end",
+    "vintage_id",
+    "currency"
+   ],
+   "period_model": "actual",
+   "derivation": null,
+   "doc": "Total assets at period end (stock metric). Latest filed vintage per period known by the cut-off; LTM sums the last four quarters."
+  },
+  {
+   "id": "fa.total_debt",
+   "dataset": "fundamentals_pit",
+   "value_type": "f64",
+   "unit": "currency",
+   "pit": "bitemporal",
+   "adjustment_sensitive": false,
+   "params": [
+    {
+     "name": "period",
+     "type": "enum",
+     "default": "LTM",
+     "choices": [
+      "FY",
+      "FQ",
+      "LTM"
+     ],
+     "doc": "Fiscal period kind."
+    },
+    {
+     "name": "offset",
+     "type": "sint_range",
+     "default": "0",
+     "doc": "0 = latest period known at d; negative = earlier (range ≤ 40 periods, > 0 fails E322)."
+    },
+    {
+     "name": "fiscal",
+     "type": "fiscal_range",
+     "default": null,
+     "doc": "Absolute period such as FY2023 or 2023Q3, or a range (exclusive with offset)."
+    },
+    {
+     "name": "year_end",
+     "type": "string",
+     "default": "\"fiscal\"",
+     "doc": "\"fiscal\" or \"MM-DD\" to calendarise to that year end."
+    },
+    {
+     "name": "calendarize",
+     "type": "bool",
+     "default": "false",
+     "choices": [
+      "true",
+      "false"
+     ],
+     "doc": "Shorthand for year_end = \"12-31\"."
+    }
+   ],
+   "meta": [
+    "date",
+    "known_at",
+    "period_end",
+    "vintage_id",
+    "currency"
+   ],
+   "period_model": "actual",
+   "derivation": null,
+   "doc": "Total financial debt at period end (stock metric). Latest filed vintage per period known by the cut-off; LTM sums the last four quarters."
+  },
+  {
+   "id": "fa.total_equity",
+   "dataset": "fundamentals_pit",
+   "value_type": "f64",
+   "unit": "currency",
+   "pit": "bitemporal",
+   "adjustment_sensitive": false,
+   "params": [
+    {
+     "name": "period",
+     "type": "enum",
+     "default": "LTM",
+     "choices": [
+      "FY",
+      "FQ",
+      "LTM"
+     ],
+     "doc": "Fiscal period kind."
+    },
+    {
+     "name": "offset",
+     "type": "sint_range",
+     "default": "0",
+     "doc": "0 = latest period known at d; negative = earlier (range ≤ 40 periods, > 0 fails E322)."
+    },
+    {
+     "name": "fiscal",
+     "type": "fiscal_range",
+     "default": null,
+     "doc": "Absolute period such as FY2023 or 2023Q3, or a range (exclusive with offset)."
+    },
+    {
+     "name": "year_end",
+     "type": "string",
+     "default": "\"fiscal\"",
+     "doc": "\"fiscal\" or \"MM-DD\" to calendarise to that year end."
+    },
+    {
+     "name": "calendarize",
+     "type": "bool",
+     "default": "false",
+     "choices": [
+      "true",
+      "false"
+     ],
+     "doc": "Shorthand for year_end = \"12-31\"."
+    }
+   ],
+   "meta": [
+    "date",
+    "known_at",
+    "period_end",
+    "vintage_id",
+    "currency"
+   ],
+   "period_model": "actual",
+   "derivation": null,
+   "doc": "Total shareholders' equity at period end (stock metric). Latest filed vintage per period known by the cut-off; LTM sums the last four quarters."
+  },
+  {
+   "id": "fx.close",
+   "dataset": "fx",
+   "value_type": "f64",
+   "unit": "price",
+   "pit": "market_event",
+   "adjustment_sensitive": false,
+   "params": [
+    {
+     "name": "pair",
+     "type": "string",
+     "default": null,
+     "doc": "Currency pair such as \"USDBRL\" (required)."
+    }
+   ],
+   "meta": [
+    "date",
+    "known_at"
+   ],
+   "period_model": "none",
+   "derivation": null,
+   "doc": "Closing rate of a currency pair; backs per-field currency conversion and the as_of currency option."
+  },
+  {
+   "id": "kpi",
+   "dataset": "kpi_extract",
+   "value_type": "f64",
+   "unit": "metric",
+   "pit": "bitemporal",
+   "adjustment_sensitive": false,
+   "params": [
+    {
+     "name": "metric",
+     "type": "string",
+     "default": null,
+     "doc": "Extracted KPI name (required)."
+    },
+    {
+     "name": "review",
+     "type": "enum",
+     "default": "\"human_verified\"",
+     "choices": [
+      "human_verified",
+      "machine"
+     ],
+     "doc": "Minimum review state."
+    }
+   ],
+   "meta": [
+    "date",
+    "known_at",
+    "period_end",
+    "vintage_id"
+   ],
+   "period_model": "actual",
+   "derivation": null,
+   "doc": "Operating KPI extracted from filings with an audit trail; kpi(\"<metric>\") returns the latest reviewed value known by the cut-off."
+  },
+  {
+   "id": "macro",
+   "dataset": "macro_pit",
+   "value_type": "f64",
+   "unit": "series",
+   "pit": "bitemporal",
+   "adjustment_sensitive": false,
+   "params": [
+    {
+     "name": "series_id",
+     "type": "string",
+     "default": null,
+     "doc": "Official series identifier (required)."
+    },
+    {
+     "name": "include_preliminary",
+     "type": "bool",
+     "default": "false",
+     "choices": [
+      "true",
+      "false"
+     ],
+     "doc": "Include preliminary releases."
+    }
+   ],
+   "meta": [
+    "date",
+    "known_at",
+    "vintage_id"
+   ],
+   "period_model": "none",
+   "derivation": null,
+   "doc": "Official macro series value by vintage: macro(\"<series_id>\") returns the latest release known by the cut-off."
+  },
+  {
+   "id": "member.market_value",
+   "dataset": "holdings_pit",
+   "value_type": "f64",
+   "unit": "currency",
+   "pit": "bitemporal",
+   "adjustment_sensitive": false,
+   "params": [],
+   "meta": [
+    "date",
+    "known_at"
+   ],
+   "period_model": "none",
+   "derivation": null,
+   "doc": "Market value of the position as disclosed. Legal only with a single carrying universe (E232 otherwise)."
+  },
+  {
+   "id": "member.quantity",
+   "dataset": "holdings_pit",
+   "value_type": "f64",
+   "unit": "shares",
+   "pit": "bitemporal",
+   "adjustment_sensitive": false,
+   "params": [],
+   "meta": [
+    "date",
+    "known_at"
+   ],
+   "period_model": "none",
+   "derivation": null,
+   "doc": "Quantity held in its holdings or portfolio universe. Legal only with a single carrying universe (E232 otherwise)."
+  },
+  {
+   "id": "member.rank",
+   "dataset": "peers",
+   "value_type": "i64",
+   "unit": "rank",
+   "pit": "bitemporal",
+   "adjustment_sensitive": false,
+   "params": [],
+   "meta": [
+    "date",
+    "known_at"
+   ],
+   "period_model": "none",
+   "derivation": null,
+   "doc": "Rank of the peer in a curated peer list (peers with scheme \"curated:<id>\"). Legal only with a single carrying universe (E232 otherwise)."
+  },
+  {
+   "id": "member.weight",
+   "dataset": "holdings_pit",
+   "value_type": "f64",
+   "unit": "ratio",
+   "pit": "bitemporal",
+   "adjustment_sensitive": false,
+   "params": [],
+   "meta": [
+    "date",
+    "known_at"
+   ],
+   "period_model": "none",
+   "derivation": null,
+   "doc": "Weight of the position in its holdings or portfolio universe. Legal only with a single carrying universe (E232 otherwise)."
+  },
+  {
+   "id": "mkt.market_cap",
+   "dataset": "fundamentals_pit",
+   "value_type": "f64",
+   "unit": "currency",
+   "pit": "derived",
+   "adjustment_sensitive": false,
+   "params": [],
+   "meta": [
+    "date",
+    "known_at",
+    "currency"
+   ],
+   "period_model": "none",
+   "derivation": "px.close * fa.shares_outstanding(period = FQ)",
+   "doc": "Market capitalisation: as-traded close times the latest shares outstanding known at d."
+  },
+  {
+   "id": "px.close",
+   "dataset": "raw_ohlcv",
+   "value_type": "f64",
+   "unit": "price",
+   "pit": "market_event",
+   "adjustment_sensitive": true,
+   "params": [],
+   "meta": [
+    "date",
+    "known_at",
+    "currency"
+   ],
+   "period_model": "none",
+   "derivation": null,
+   "doc": "Closing price of the session; as-traded at d under pit rolling, back-adjusted relative to as_of under pit fixed."
+  },
+  {
+   "id": "px.high",
+   "dataset": "raw_ohlcv",
+   "value_type": "f64",
+   "unit": "price",
+   "pit": "market_event",
+   "adjustment_sensitive": true,
+   "params": [],
+   "meta": [
+    "date",
+    "known_at",
+    "currency"
+   ],
+   "period_model": "none",
+   "derivation": null,
+   "doc": "Highest traded price of the session."
+  },
+  {
+   "id": "px.low",
+   "dataset": "raw_ohlcv",
+   "value_type": "f64",
+   "unit": "price",
+   "pit": "market_event",
+   "adjustment_sensitive": true,
+   "params": [],
+   "meta": [
+    "date",
+    "known_at",
+    "currency"
+   ],
+   "period_model": "none",
+   "derivation": null,
+   "doc": "Lowest traded price of the session."
+  },
+  {
+   "id": "px.open",
+   "dataset": "raw_ohlcv",
+   "value_type": "f64",
+   "unit": "price",
+   "pit": "market_event",
+   "adjustment_sensitive": true,
+   "params": [],
+   "meta": [
+    "date",
+    "known_at",
+    "currency"
+   ],
+   "period_model": "none",
+   "derivation": null,
+   "doc": "Opening price of the session."
+  },
+  {
+   "id": "px.return",
+   "dataset": "raw_ohlcv",
+   "value_type": "f64",
+   "unit": "ratio",
+   "pit": "market_event",
+   "adjustment_sensitive": true,
+   "params": [],
+   "meta": [
+    "date",
+    "known_at"
+   ],
+   "period_model": "none",
+   "derivation": null,
+   "doc": "Daily return close-to-close under the query adjustment, applied event by event."
+  },
+  {
+   "id": "px.turnover",
+   "dataset": "raw_ohlcv",
+   "value_type": "f64",
+   "unit": "currency",
+   "pit": "market_event",
+   "adjustment_sensitive": false,
+   "params": [],
+   "meta": [
+    "date",
+    "known_at",
+    "currency"
+   ],
+   "period_model": "none",
+   "derivation": null,
+   "doc": "Traded value of the session in the trading currency."
+  },
+  {
+   "id": "px.volume",
+   "dataset": "raw_ohlcv",
+   "value_type": "f64",
+   "unit": "shares",
+   "pit": "market_event",
+   "adjustment_sensitive": true,
+   "params": [],
+   "meta": [
+    "date",
+    "known_at"
+   ],
+   "period_model": "none",
+   "derivation": null,
+   "doc": "Shares traded in the session (split-sensitive)."
+  },
+  {
+   "id": "qual.net_debt_ebitda",
+   "dataset": "fundamentals_pit",
+   "value_type": "f64",
+   "unit": "ratio",
+   "pit": "derived",
+   "adjustment_sensitive": false,
+   "params": [],
+   "meta": [
+    "date",
+    "known_at"
+   ],
+   "period_model": "none",
+   "derivation": "fa.total_debt(period = FQ) / fa.ebitda",
+   "doc": "Leverage: total debt over LTM EBITDA."
+  },
+  {
+   "id": "qual.roe",
+   "dataset": "fundamentals_pit",
+   "value_type": "f64",
+   "unit": "ratio",
+   "pit": "derived",
+   "adjustment_sensitive": false,
+   "params": [],
+   "meta": [
+    "date",
+    "known_at"
+   ],
+   "period_model": "none",
+   "derivation": "fa.net_income / fa.total_equity(period = FQ)",
+   "doc": "Return on equity: LTM net income over the latest equity."
+  },
+  {
+   "id": "ref.asset_class",
+   "dataset": "reference",
+   "value_type": "utf8",
+   "unit": "text",
+   "pit": "reference",
+   "adjustment_sensitive": false,
+   "params": [],
+   "meta": [
+    "date",
+    "known_at"
+   ],
+   "period_model": "none",
+   "derivation": null,
+   "doc": "Asset class (equity, fund, bond, currency, …). As valid at d and known by the cut-off."
+  },
+  {
+   "id": "ref.country",
+   "dataset": "reference",
+   "value_type": "utf8",
+   "unit": "text",
+   "pit": "reference",
+   "adjustment_sensitive": false,
+   "params": [],
+   "meta": [
+    "date",
+    "known_at"
+   ],
+   "period_model": "none",
+   "derivation": null,
+   "doc": "ISO 3166 country of the listing. As valid at d and known by the cut-off."
+  },
+  {
+   "id": "ref.currency",
+   "dataset": "reference",
+   "value_type": "utf8",
+   "unit": "text",
+   "pit": "reference",
+   "adjustment_sensitive": false,
+   "params": [],
+   "meta": [
+    "date",
+    "known_at"
+   ],
+   "period_model": "none",
+   "derivation": null,
+   "doc": "ISO 4217 trading currency. As valid at d and known by the cut-off."
+  },
+  {
+   "id": "ref.lei",
+   "dataset": "reference",
+   "value_type": "utf8",
+   "unit": "text",
+   "pit": "reference",
+   "adjustment_sensitive": false,
+   "params": [],
+   "meta": [
+    "date",
+    "known_at"
+   ],
+   "period_model": "none",
+   "derivation": null,
+   "doc": "Legal entity identifier of the issuer. As valid at d and known by the cut-off."
+  },
+  {
+   "id": "ref.mic",
+   "dataset": "reference",
+   "value_type": "utf8",
+   "unit": "text",
+   "pit": "reference",
+   "adjustment_sensitive": false,
+   "params": [],
+   "meta": [
+    "date",
+    "known_at"
+   ],
+   "period_model": "none",
+   "derivation": null,
+   "doc": "ISO 10383 market identifier code of the listing. As valid at d and known by the cut-off."
+  },
+  {
+   "id": "ref.name",
+   "dataset": "reference",
+   "value_type": "utf8",
+   "unit": "text",
+   "pit": "reference",
+   "adjustment_sensitive": false,
+   "params": [],
+   "meta": [
+    "date",
+    "known_at"
+   ],
+   "period_model": "none",
+   "derivation": null,
+   "doc": "Instrument or issuer name. As valid at d and known by the cut-off."
+  },
+  {
+   "id": "ref.open_data_id",
+   "dataset": "reference",
+   "value_type": "utf8",
+   "unit": "text",
+   "pit": "reference",
+   "adjustment_sensitive": false,
+   "params": [],
+   "meta": [
+    "date",
+    "known_at"
+   ],
+   "period_model": "none",
+   "derivation": null,
+   "doc": "Open entity identifier (null until entity resolution lands). As valid at d and known by the cut-off."
+  },
+  {
+   "id": "ref.sector",
+   "dataset": "reference",
+   "value_type": "utf8",
+   "unit": "text",
+   "pit": "reference",
+   "adjustment_sensitive": false,
+   "params": [],
+   "meta": [
+    "date",
+    "known_at"
+   ],
+   "period_model": "none",
+   "derivation": null,
+   "doc": "Sector classification. As valid at d and known by the cut-off."
+  },
+  {
+   "id": "val.ev_ebitda",
+   "dataset": "fundamentals_pit",
+   "value_type": "f64",
+   "unit": "ratio",
+   "pit": "derived",
+   "adjustment_sensitive": false,
+   "params": [],
+   "meta": [
+    "date",
+    "known_at"
+   ],
+   "period_model": "none",
+   "derivation": "(mkt.market_cap + fa.total_debt(period = FQ)) / fa.ebitda",
+   "doc": "Enterprise value (market cap plus total debt) to LTM EBITDA."
+  },
+  {
+   "id": "val.pb",
+   "dataset": "fundamentals_pit",
+   "value_type": "f64",
+   "unit": "ratio",
+   "pit": "derived",
+   "adjustment_sensitive": false,
+   "params": [],
+   "meta": [
+    "date",
+    "known_at"
+   ],
+   "period_model": "none",
+   "derivation": "mkt.market_cap / fa.total_equity(period = FQ)",
+   "doc": "Price to book on the latest quarterly equity."
+  },
+  {
+   "id": "val.pe",
+   "dataset": "fundamentals_pit",
+   "value_type": "f64",
+   "unit": "ratio",
+   "pit": "derived",
+   "adjustment_sensitive": false,
+   "params": [],
+   "meta": [
+    "date",
+    "known_at"
+   ],
+   "period_model": "none",
+   "derivation": "mkt.market_cap / fa.net_income",
+   "doc": "Price to earnings on LTM net income."
+  }
+ ]
+}
