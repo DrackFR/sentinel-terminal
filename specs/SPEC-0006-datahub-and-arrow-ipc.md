@@ -134,6 +134,15 @@
 >   - **Mid-restore crash (must-fix).** In the A4.3 restart-required restore, `setup` now reconciles an interrupted restore before `StorageHandles::open`, at every start, through SPEC-0027 `reconcile_restore`. It rolls back or completes the restore idempotently and deletes the `.inflight` marker only after that succeeded. If reconciliation fails, storage is not opened and the host is not spawned. The marker nonce is now the restore id that names the aside folder.
 >   - **Smaller items.** These are an exclusive `pending-restore.lock`, so a second instance never handles a marker; the expiry flow (the marker is kept and asked about at each start, and Restore rewrites it); a successful swap reported as completed; and `<data_root>` syncs after the marker renames.
 >   - **Code `QUOTA_RESET_REFUSED`.** It is added to the A4.1.4 pass-through list for the corrected `reset_quota_ledger` (SPEC-0026 A2 §0.5.5).
+> - **Implementation corrections (2026-12-09, PR #118: A4.1 and A4.2 in one PR, authorised by the owner).** Corrected in place where the text is binding; listed here once.
+>   - **One PR, plus a minimal KEYS panel (A4-Q1 overruled for v0.1 by the owner).** A4.1 and A4.2 ship together on `feat/spec-0006-a4-host-bridge-keys`. The owner's v0.1 plan places a minimal `KEYS` panel in the same PR: `apps/desktop/src/widgets/keys/**` (its own widget pack, no shared file edited) shows host and vault state, unlocks the vault by passphrase, and lists the v0.1 providers (`brapi`, `tiingo`) with "key set / not set" from metadata only, a write-only key field (cleared after every submit) and a delete action. Labels are neutral market names (SPEC-0020: no brand names). SOURCES, backup and restore stay in A4.3.
+>   - **`OhlcvSyncArgs.exchange` is `Option<String>`**, so the "no exchange" case of A4.2.1 is representable and refused with `InvalidArgument { field: "exchange" }` before any host call.
+>   - **Lockfile.** tokio's `process` feature adds `signal-hook-registry` (MIT/Apache-2.0, Unix-only) to `Cargo.lock`; the A4.1.5 sentence "all are already in `Cargo.lock`" was wrong for that one crate. `cargo deny check` passes.
+>   - **The A4.2.4 identity port moves to a follow-up PR.** SPEC-0025 is on `main`, but `sentinel_core::shp1` has no conversion between its identity mirror DTOs and `sentinel_core::rosetta` (`IdentityLookup` to `IdentityLookupDto`, `IdentityResolutionDto` to `IdentityResolution`, with `ExchangeToken`, `IdentifierKind`, `ExchangeMic`, `Lei`, `OpenDataId` and `Timestamp` parsing). That conversion is the port's real content and gets its own review. Per the milestone table, the follow-up must merge before the SPEC-0026 A2 §0.9 chart gate. Until then the desktop keeps the local Rosetta index (SPEC-0025 §4.5.1), and the host re-verifies every listing anyway (SPEC-0026 A2 §0.5.4).
+>   - **Supervisor test.** `supervisor_spawn_contract` is `tests/host_supervisor.rs` (`harness = false`, `required-features = ["test-support"]`): the binary re-executes itself as the fake host. It runs the real-time scenarios (argv, stdin token, closed stdin, exit 2, five crashes with the real backoff then `host_restart()`, exit 3 then ready, an unreachable host never killed, a missing binary, exit bounded at 3 s). The paused-clock bounds (the 20 s exit-3 budget, the 60 s breaker window and health reset, unreachable retries never advancing the breaker) are unit tests of the pure `host::policy::RestartPolicy`. The socket-path and symlink cases are unit tests of `host::endpoint` (Unix only).
+>   - **Visibility test** writes through `ParquetWriter::new` (test code, `allow(clippy::disallowed_methods)` under `tests/`).
+>   - **X-06-A4-3 scope.** `G` (daily history) and the DES price card (1-year daily range) trigger the sync once per mount, outside demo mode, and re-read through `fetch_ohlcv_arrow` on `completed` or `fresh`. A symbol change remounts the widget. `GIP`/`GIP5` read intraday bars, which M1 does not ingest, and QM reads C1 reference datasets, not `raw_ohlcv`, so neither triggers a sync. A failed sync becomes a typed empty state only when no stored bar is drawn.
+>   - **`list_byok_metadata`** reads a vault attached to `AppState` by a test directly; production never attaches one (gate `DESKTOP_NO_VAULT_OPEN_OK`).
 > - **Milestones** (each a PR on its own `feat/spec-0006-a4-*` branch inside §2, except F-BR):
 >
 >   | Milestone | Content | Pre-flight (hard) |
@@ -246,14 +255,14 @@
 >       - `ipc_error.rs` is a serialization point with SPEC-0015's one variant (the second branch to merge rebases).
 >   - **SPEC-0006 A4.1.5 Dependencies (closes the A1 list again).**
 >     - `tokio` gains the features `net`, `process` and `io-util`.
->     - New: `hmac = "0.13"`, `sha2 = "0.11.3"`, `subtle = "2.6"`, `getrandom = "0.4"`, `zeroize = "1.9"`, `hex = "0.4"`. All are already in `Cargo.lock`, so the lockfile diff adds only edges from `sentinel-desktop`.
+>     - New: `hmac = "0.13"`, `sha2 = "0.11.3"`, `subtle = "2.6"`, `getrandom = "0.4"`, `zeroize = "1.9"`, `hex = "0.4"`. All are already in `Cargo.lock`; the lockfile diff adds edges from `sentinel-desktop` and one package, `signal-hook-registry` (Unix-only, pulled by tokio `process`; corrected by PR #118).
 >     - None is an HTTP, WebSocket or DB crate, so the `sentinel-desktop` row of `tools/check_deps.py` is unchanged and still passes.
 > - **SPEC-0006 A4.2 — The chart path: on-demand sync and how the result flows back.**
 >   - **SPEC-0006 A4.2.1 Command.**
 >
 >     ```text
 >     request_ohlcv_sync(args: OhlcvSyncArgs) -> Result<OhlcvSyncDto, IpcError>
->     OhlcvSyncArgs { figi, ticker, exchange, startDate: Option<String /*YYYY-MM-DD*/>, endDate: Option<String>, force: bool }
+>     OhlcvSyncArgs { figi, ticker, exchange: Option<String>, startDate: Option<String /*YYYY-MM-DD*/>, endDate: Option<String>, force: bool }
 >     OhlcvSyncDto  { state: "completed" | "fresh" | "running", jobId: String, providerId: Option<String>,
 >                     rowsWritten: u32, completedAtUtc: Option<String>, freshness: FreshnessCodeDto }
 >     ```
@@ -883,6 +892,12 @@ npm --prefix apps/desktop run test
 npm --prefix apps/desktop run build
 python3 -c "import pathlib, re; bad=[str(p) for p in pathlib.Path('apps/desktop/src/ipc').rglob('*.ts') if re.search(r'\bconsole\.(log|debug|info)\s*\(', p.read_text(encoding='utf-8'))]; assert not bad, f'CONSOLE_LOG:{bad}'; print('IPC_NO_CONSOLE_LOG_OK')"
 python3 -c "import pathlib, re; bad=[str(p) for p in pathlib.Path('apps/desktop/src/ipc').rglob('*.ts') if re.search(r'\bfetch\s*\(|\bWebSocket\b|XMLHttpRequest', p.read_text(encoding='utf-8'))]; assert not bad, f'NETWORK:{bad}'; print('IPC_NO_NETWORK_OK')"
+cargo test -p sentinel-desktop --locked --features test-support --test host_supervisor
+cargo clippy -p sentinel-desktop --lib --bins --locked -- -D warnings -F clippy::disallowed_methods
+python3 tools/check_w1_writer.py
+python3 -c "import pathlib,re; bad=[str(p) for p in pathlib.Path('apps/desktop/src-tauri/src').rglob('*.rs') if re.search(r'\b(ParquetWriter|write_raw_ohlcv\w*|write_corporate_actions\w*|write_macro_vintages\w*|write_extracted_kpis\w*|write_immutable_snapshot)\b', p.read_text(encoding='utf-8'))]; assert not bad, bad; print('DESKTOP_NO_ANALYTICAL_WRITER_OK')"
+python3 -c "import pathlib,re; bad=[str(p) for p in pathlib.Path('apps/desktop/src-tauri/src').rglob('*.rs') if re.search(r'\bVault::open\w*|\bput_provider_entitlement\b|\bput_ingestion_job\b', p.read_text(encoding='utf-8'))]; assert not bad, bad; print('DESKTOP_NO_VAULT_OPEN_OK')"
+python3 -c "import pathlib,re; fs=[pathlib.Path('apps/desktop/src-tauri/src/lib.rs')]+sorted(pathlib.Path('apps/desktop/src-tauri/src/host').rglob('*.rs')); prod=lambda t: re.split(r'#\[cfg\(feature = \"test-support\"\)\]', re.split(r'#\[cfg\(test\)\]\s*mod tests', t)[0])[0]; bad=[str(f) for f in fs if re.search(r'(?<!fn )with_program\(', prod(f.read_text(encoding='utf-8'))) or 'SENTINEL_HOST' in f.read_text(encoding='utf-8')]; assert not bad, bad; print('DESKTOP_HOST_PROGRAM_FIXED_OK')"
 python3 tools/sentinel_progress.py --local
 git checkout -- docs/progress.json docs/history.jsonl docs/progress.html 2>/dev/null || true
 git diff --name-only origin/main...HEAD

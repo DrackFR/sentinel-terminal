@@ -1,0 +1,99 @@
+// SPEC-0006 A4.2 / cross-spec need X-06-A4-3: a daily-history widget asks the composition host to
+// sync the listing, then re-reads storage through `fetch_ohlcv_arrow`. Bars never ride this call
+// (S3/D4); the widget keeps no cache of its own (S4). Never used in demo mode.
+import type { DataHubClient } from "../../../registry/contracts";
+
+/** `OhlcvSyncDto` (bindings.ts), as far as the widgets read it. */
+interface OhlcvSyncDto {
+  readonly state: "completed" | "fresh" | "running";
+}
+
+export type HostSyncResult =
+  | { readonly kind: "reload" }
+  | { readonly kind: "none" }
+  | { readonly kind: "error"; readonly code: string; readonly lead: string; readonly rest: string };
+
+/** How many `running` answers (each a 60 s host-side wait) are asked again before giving up. */
+export const MAX_RUNNING_RETRIES = 4;
+
+const EXCHANGE_TOKEN = /^[A-Z0-9]{2,8}$/;
+const TICKER = /^[A-Za-z0-9_-]{1,32}$/;
+
+/** `PETR4 B3` -> ticker `PETR4`, exchange `B3`; `AAPL` -> exchange null (the host needs one). */
+export function parseListing(symbolDisplay: string): { ticker: string; exchange: string | null } | null {
+  const parts = symbolDisplay.trim().split(/\s+/);
+  const ticker = parts[0] ?? "";
+  if (!TICKER.test(ticker)) return null;
+  const second = parts[1]?.toUpperCase();
+  return { ticker: ticker.toUpperCase(), exchange: second !== undefined && EXCHANGE_TOKEN.test(second) ? second : null };
+}
+
+function errorOf(err: unknown): { kind: string; code: string; field: string } {
+  if (typeof err !== "object" || err === null) return { kind: "unknown", code: "", field: "" };
+  const e = err as { kind?: unknown; detail?: { code?: unknown; field?: unknown } };
+  return {
+    kind: typeof e.kind === "string" ? e.kind : "unknown",
+    code: typeof e.detail?.code === "string" ? e.detail.code : "",
+    field: typeof e.detail?.field === "string" ? e.detail.field : "",
+  };
+}
+
+/** The typed empty state of a failed sync (white lead, dimmed continuation). Never echoes input. */
+export function syncFailure(err: unknown): HostSyncResult {
+  const { kind, code, field } = errorOf(err);
+  const fail = (c: string, lead: string, rest: string): HostSyncResult => ({ kind: "error", code: c, lead, rest });
+  if (kind === "invalid_argument" && field === "exchange") {
+    return fail("EXCHANGE_REQUIRED", "Qualify the symbol.", "Type it with its exchange, for example PETR4 B3.");
+  }
+  if (kind === "vault_locked") return fail("VAULT_LOCKED", "Vault locked.", "Unlock it in KEYS to fetch history.");
+  if (kind !== "host") return fail(kind.toUpperCase(), "History sync failed.", "Showing stored bars only.");
+  switch (code) {
+    case "HOST_UNAVAILABLE":
+    case "HOST_RESTARTED":
+      return fail(code, "Data host offline.", "Showing stored bars only.");
+    case "MISSING_CREDENTIAL":
+      return fail(code, "No API key for this market.", "Add one in KEYS.");
+    case "IDENTITY_UNVERIFIED":
+    case "IDENTITY_UNAVAILABLE":
+    case "IDENTITY_MISMATCH":
+      return fail(code, "Listing not verified.", "The symbol could not be matched to this instrument.");
+    case "NO_ROUTE":
+      return fail(code, "No source for this exchange.", "Daily history is not available here yet.");
+    case "OPT_IN_REQUIRED":
+    case "PROVIDER_PLAN_UNSUPPORTED":
+      return fail(code, "Source needs setup.", "Check the provider in KEYS.");
+    case "RATE_LIMITED":
+    case "QUOTA_EXHAUSTED":
+    case "BUSY":
+      return fail(code, "Source busy.", "Try again later.");
+    default:
+      return fail(code === "" ? "HOST" : code, "History sync failed.", `Code ${code === "" ? "HOST" : code}.`);
+  }
+}
+
+/**
+ * Asks the host to sync daily bars for `figi` (the listing typed as `symbolDisplay`). `reload` on
+ * `completed` or `fresh`; a `running` answer is asked again (the host joins the same job) up to
+ * MAX_RUNNING_RETRIES times while `alive()` holds.
+ */
+export async function syncDailyBars(
+  hub: DataHubClient,
+  figi: string,
+  symbolDisplay: string,
+  alive: () => boolean,
+): Promise<HostSyncResult> {
+  const listing = parseListing(symbolDisplay);
+  if (listing === null) return { kind: "none" };
+  const args = { figi, ticker: listing.ticker, exchange: listing.exchange, startDate: null, endDate: null, force: false };
+  for (let attempt = 0; attempt <= MAX_RUNNING_RETRIES; attempt++) {
+    if (!alive()) return { kind: "none" };
+    let dto: OhlcvSyncDto;
+    try {
+      dto = await hub.executeControlCommand<OhlcvSyncDto>("request_ohlcv_sync", { args });
+    } catch (err) {
+      return syncFailure(err);
+    }
+    if (dto.state === "completed" || dto.state === "fresh") return { kind: "reload" };
+  }
+  return { kind: "none" };
+}

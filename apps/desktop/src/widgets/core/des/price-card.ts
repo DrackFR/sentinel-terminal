@@ -82,6 +82,9 @@ export interface PriceCardOptions {
   readonly onBusy: (busy: boolean) => void;
   /** The last daily close of the 1-year history (the derived rows' fallback price); null when none. */
   readonly onLastClose: (last: LastClose | null) => void;
+  /** SPEC-0006 A4.2 (X-06-A4-3): asks the host to sync daily bars once per mount after the first
+   *  1-year render; `true` means storage changed and the card re-reads it. Absent in demo mode. */
+  readonly syncFromHost?: () => Promise<boolean>;
 }
 
 export interface PriceCard {
@@ -191,6 +194,7 @@ export function createPriceCard(o: PriceCardOptions): PriceCard {
   let demoBadge: { destroy(): void } | null = null;
   let mode: PriceAdjustmentMode = PRICE_MODE;
   let adjStatement: { destroy(): void } | null = null;
+  let synced = false;
 
   const intraday = (): boolean => range === "intraday";
 
@@ -396,6 +400,13 @@ export function createPriceCard(o: PriceCardOptions): PriceCard {
       showDemo(res.demo);
       render(res.bars);
       if (r === "1y") o.onLastClose(lastCloseOf(res.bars, mode));
+      if (r === "1y" && !res.demo && !synced && o.syncFromHost !== undefined) {
+        synced = true;
+        const sync = o.syncFromHost;
+        void sync().then((changed) => {
+          if (changed && !disposed && range === "1y") void load("1y");
+        });
+      }
     } catch {
       if (disposed || my !== seq) return;
       log.warn("des price history failed", { range: r });

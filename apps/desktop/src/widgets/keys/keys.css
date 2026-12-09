@@ -1,0 +1,64 @@
+/* KEYS panel (SPEC-0006 A4, minimal v0.1 surface). Pack layout only, tokens only. */
+.keys {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-3) var(--space-4);
+  box-sizing: border-box;
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--fs-data);
+  font-variant-numeric: var(--numeric);
+}
+
+.keys__section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.keys__label {
+  font-size: var(--fs-label);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-faint);
+}
+
+.keys__row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 20px;
+}
+
+.keys__name {
+  flex: none;
+  width: 160px;
+  color: var(--text);
+}
+
+.keys__meta {
+  flex: none;
+  width: 140px;
+  color: var(--text-muted);
+}
+
+.keys__field {
+  width: 220px;
+}
+
+.keys__note {
+  color: var(--text-muted);
+  min-height: 20px;
+}
+
+.keys__note.is-error {
+  color: var(--warn);
+}
