@@ -77,6 +77,13 @@
 >   - (e) **SPEC-0022 (`signals.rs`) and SPEC-0015:** adopt the §4.4.4 conventions and the same parity fixture for Rust and Python parity (audit P-22).
 > - **Critic pass (2026-12-07).** Cross-spec need (d) and the §4.5.1 `MIC_TZ` note now point at `sentinel_core::calendar` (SPEC-0028 M2) plus a later serving path, not SPEC-0002; the reviewer PASS steps, PR attachments and the draft-PR/CI item moved to a stage-gate list after §7, so every §7 item is binary and runs offline; routing normalized. The closed boundary is unchanged.
 
+> **Amendment A3 (2026-12-09, Architect — Wave 4 screens unblock; audited against `main` @ `441e81f`):** the body is corrected in place. This block lists every change and why.
+> - **A3.1 — Erratum: Perspective package names (§4.0, Q4).**
+>   - *Names.* Upstream deprecated `@finos/perspective`, `@finos/perspective-viewer` and `@finos/perspective-viewer-datagrid`: "This package is no longer maintained. Please upgrade to @perspective-dev/client" (npm deprecation notice). Their successors are `@perspective-dev/client`, `@perspective-dev/viewer` and `@perspective-dev/viewer-datagrid`, version 5.x (5.12.0 on 2026-12-09). §4.0 and Q4 now name them. Earlier amendment blocks keep the old names as history.
+>   - *API.* The 5.x API notes that `QM` relies on live in SPEC-0020 §4.15 (its Amendment A3.1). Only the shared engine registers the WebAssembly binaries and starts the worker. The pack imports `@perspective-dev/viewer` and `@perspective-dev/viewer-datagrid` for the custom elements, and it creates a `<perspective-viewer>` only after `acquirePerspective()` resolves. `viewer.load(table)` and `table.update(arrowBuffer)` keep their 3.x meaning.
+>   - *No embedded agent.* The pack never calls the viewer's embedded LLM agent (`agentConfig`, `agentPrompt`). AI reaches data only through SPEC-0012.
+>   - *License gate.* An open license gate remains (owner and Tech Lead). Every 4.x and 5.x release of `@perspective-dev/viewer` depends on two MPL-2.0 packages (SPEC-0020 A3.1). Until the gate is decided, the §4.0 rule "STOP if a package is absent at branch time" applies unchanged.
+
 ---
 
 ## 1. Goal
@@ -160,7 +167,7 @@ All widgets MUST obey:
 | Package | License | Use |
 |---|---|---|
 | `lightweight-charts` `^5` | Apache-2.0 | `G`, `GIP`, DES price card. `layout.attributionLogo = false` (no third-party logo in chrome); the license NOTICE is shipped in the app's third-party notices (SPEC-0020 `HELP`/About). |
-| `@finos/perspective`, `@finos/perspective-viewer`, `@finos/perspective-viewer-datagrid` `^3` | Apache-2.0 | `QM` grid in a dedicated Web Worker |
+| `@perspective-dev/client`, `@perspective-dev/viewer`, `@perspective-dev/viewer-datagrid` `^5` *(A3.1; successors of the deprecated `@finos/perspective*`)* | Apache-2.0 *(the viewer pulls two MPL-2.0 packages: open license gate, A3.1)* | `QM` grid in a dedicated Web Worker |
 | `apache-arrow` `^18` (or the current major) | Apache-2.0 | decoding Arrow IPC for Canvas/DOM views and building DEMO fixtures |
 
 - **Shared Perspective engine:** SPEC-0020 M2 ships `apps/desktop/src/ui/engines/perspective.ts` (`acquirePerspective()`, `PERSPECTIVE_THEME`; one lazily started worker shared by every pack) before Wave 4, and `QM` MUST use it. Only if M2 is not on `main` at branch time does this pack create `widgets/core/engines/perspective.worker.ts` behind the same lease interface (started on the first `QM` mount, terminated when the last unmounts) and record the duplicate-worker RAM as an open risk.
@@ -804,7 +811,7 @@ shot "${A}AVGO%20GIP" 04-gip
 - **Q1 — DEMO adapter in release builds.** *Recommendation:* keep it on in v1 builds (every demo input is badged and reports `sourceProvider: 'demo'`), with a Settings switch to hide demo-served panels once providers land.
 - **Q2 — Per-firm analyst ratings.** No free source exists. *Recommendation:* ship the table on DEMO data now and revisit when a BYOK vendor with an upgrades/downgrades endpoint is approved.
 - **Q3 — Lightweight Charts attribution.** *Recommendation:* disable the in-chart logo (`attributionLogo: false`) and carry the Apache-2.0 NOTICE and attribution link in the app's third-party notices (SPEC-0020), consistent with the "no third-party logos in chrome" rule.
-- **Q4 — Who adds the widget npm dependencies.** `lightweight-charts`, `@finos/perspective*` and `apache-arrow` are declared by no Spec today. *Recommendation:* one Architect chore commit on `main` before Wave 4 (exact versions, licenses checked, lockfile refreshed), shared with SPEC-0021 Q8, so neither widget pack touches `package.json`.
+- **Q4 — Who adds the widget npm dependencies.** `lightweight-charts`, `@perspective-dev/*` *(A3.1; formerly `@finos/perspective*`)* and `apache-arrow` are declared by no Spec today. *Recommendation:* one Architect chore commit on `main` before Wave 4 (exact versions, licenses checked, lockfile refreshed), shared with SPEC-0021 Q8, so neither widget pack touches `package.json`.
 - **Q5 — Drawing scope (A2).** PersonalBB kept date and intraday drawings apart. A price anchor also differs between `Raw` and adjusted series after a split or dividend. *Recommendation:* scope drawings by FIGI × `D`/`I` × adjustment mode (§4.4); switching mode shows that mode's set. The alternative (one set per FIGI, re-priced through the adjustment factors) needs SPEC-0006 factors on the client and is deferred. The default chart mode `Split adj.` is taken from the title-suffix example; confirm it.
 - **Q6 — Indicator reference values (A2).** The PersonalBB golden file is self-generated: it proves parity, not correctness. The audit suggests regenerating it against TA-Lib (BSD-3).
   - The Architect's independent rational re-implementation agrees with it to 8.9e-15, and the hand vectors of §4.4.4 are independent.

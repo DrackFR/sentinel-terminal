@@ -5,7 +5,7 @@
 - **Execution Wave:** `Wave 3 — Milestone M1 (Parallel — SPEC-0006 ∥ SPEC-0007 ∥ SPEC-0020 M1, after the sequential SPEC-0011 kickoff)`; `Milestone M2 (narrow follow-up PR on this Spec, after SPEC-0006 merges and before Wave 4: Tauri window-chrome config + shared Perspective engine, §2, §4.15)`
 - **Model Routing (Implementer):** `Claude Opus 5.5 (high effort)` *(alternate: Antigravity Gemini 4 Neon)*
 - **Model Routing (Reviewer):** `Claude Opus 5.5 (high)`, independent clean context (never the implementing session)
-- **Depends On:** `SPEC-0005` *(merged shell; its frozen contracts stay frozen)*, `SPEC-0011` *(merged first: catalog domain rename, the `widgets/*/index.ts` pack discovery in `bootstrap.ts`, the identity-resolution hook `Registry.resolveIdentity?` and the no-undo `LayoutManager` resolution method)*, **Architect precondition P1** *(the shell prototypes `docs/design/ui-2.0/screens/00-components.html`, `01-launchpad.html`, `02-launchpad-ultrawide.html` (3440×1440), `03-new-tab.html`, their captures `docs/design/ui-2.0/png/00..03-*.png`, `README.md`, `base.css` and the prototype fonts are committed on `main` before the branch is cut; **satisfied**: prototypes 00–22 are on `main`)*, **Architect precondition P1b** *(`02-launchpad-ultrawide.html` draws 13 panels on one page, which breaks the 12-panel cap of `apps/desktop/AGENTS.md` §5; the Architect redraws it with 12 panels, the `ALRT` form becoming a popover, before the branch is cut; Q7; **satisfied** by PR #10)*. **M2 only:** `SPEC-0006` merged, and the pre-Wave-4 npm chore (`@finos/perspective*`, `apache-arrow`) on `main`
+- **Depends On:** `SPEC-0005` *(merged shell; its frozen contracts stay frozen)*, `SPEC-0011` *(merged first: catalog domain rename, the `widgets/*/index.ts` pack discovery in `bootstrap.ts`, the identity-resolution hook `Registry.resolveIdentity?` and the no-undo `LayoutManager` resolution method)*, **Architect precondition P1** *(the shell prototypes `docs/design/ui-2.0/screens/00-components.html`, `01-launchpad.html`, `02-launchpad-ultrawide.html` (3440×1440), `03-new-tab.html`, their captures `docs/design/ui-2.0/png/00..03-*.png`, `README.md`, `base.css` and the prototype fonts are committed on `main` before the branch is cut; **satisfied**: prototypes 00–22 are on `main`)*, **Architect precondition P1b** *(`02-launchpad-ultrawide.html` draws 13 panels on one page, which breaks the 12-panel cap of `apps/desktop/AGENTS.md` §5; the Architect redraws it with 12 panels, the `ALRT` form becoming a popover, before the branch is cut; Q7; **satisfied** by PR #10)*. **M2 only:** `SPEC-0006` merged, and the pre-Wave-4 npm chore (`@perspective-dev/client`, `@perspective-dev/viewer`, `@perspective-dev/viewer-datagrid`, `@perspective-dev/server`, `apache-arrow`; A3.1) on `main`
 - **Target Subsystem(s):** `apps/desktop` (WebView shell, design tokens and fonts, shared UI kit, command palette view, Tauri window chrome)
 - **Branch / Worktree Convention:** `feat/spec-0020-terminal-ui-2` in worktree `../sentinel-spec-0020`
 - **Architectural References:** `docs/design/ui-2.0/DESIGN.md`, `docs/design/ui-2.0/tokens.css`, `apps/desktop/AGENTS.md` (§2 "UI 2.0" is authoritative), `docs/architecture/02-engineering-governance-and-ui.md` (UI governance; its "Obsidian & Brushed Silver" section is superseded), `docs/research/2026-12-07-personalbb-port-audit.md` (items P-23, P-25, P-27, P-29; §6 license alerts; §7 lessons)
@@ -31,6 +31,33 @@
 > - **A2.6 — Panel header title next to a visible selector (§4.6; issue #30 item v22).** The dispatcher's `PanelSpec.title` for a security command is `<SYMBOL> <CODE>` (`command-bar/dispatcher.ts:53`, protected), and the header shows `displayOverride.title ?? state.title` (`shell/PanelView.ts:348`), so `AAPL DES` reads "AAPL DES" next to an "AAPL" selector. *The §4.6 header "Title" rule is extended in place:* the visible title becomes the function title, and the panel `aria-label` becomes `<chip> <SYMBOL> <function title>` so the accessible name still carries the security. Prototype 04 reads "Description"; the catalog title differs from it the way §7 sanctioned-deviation item 9 records.
 > - **A2.7 — "Open in this tab" (§4.11 recent screens; issue #30 item v13).** `NewTabPage.ts:526` tags the first recent row "Open in this tab", and every row opens into the current tab, as §4.11 says. The prototype's "Open in tab 1" means "already open in tab 1", which needs a tab-to-screen link that `workspace.ts` does not track. Kept as is; §4.11 now names the tag, and the §7 list records it (item 14).
 > - **A2.8 — Sanctioned deviations from the prototypes (new list under §7 "Stage-gate process checks"; issue #30 items v21, v9, v11, v14-v20, vc1, vc2, v3, v5, v6, v8, v13).** The 18-item list lives in §7, so the reviewer records these as known, not as merge-blocking deviations. Each item names the rule that mandates it and the owner that may change it.
+
+> **Amendment A3 (2026-12-09, Architect — Wave 4 screens unblock; audited against `main` @ `441e81f`):** the body is corrected in place (header "M2 only", §4.15, §6 `DOM_HYGIENE_OK`, §7 M2 engine item). This block lists every change and why. The closed boundary is unchanged.
+> - **A3.1 — Erratum: Perspective 5.x packages and API (header, §4.15, §6, §7).**
+>   - *Names.*
+>     - Upstream deprecated `@finos/perspective`, `@finos/perspective-viewer` and `@finos/perspective-viewer-datagrid`: "This package is no longer maintained. Please upgrade to @perspective-dev/client".
+>     - Their successors are `@perspective-dev/client`, `@perspective-dev/viewer` and `@perspective-dev/viewer-datagrid`, version 5.x (5.12.0 on 2026-12-09).
+>     - The engine binary ships in `@perspective-dev/server`, a dependency of the client. §4.15 imports its `.wasm` file, so the npm chore declares it directly too, at the same version.
+>     - Every Perspective package on a page must be the same `major.minor`, because `init()` throws otherwise.
+>   - *API changes the §4.15 sketch relies on.* Checked against the 5.12.0 package types and the upstream bundling guide (`perspective-dev.github.io/guide/how_to/javascript/importing.html`).
+>     - **Explicit registration.** WebAssembly is no longer loaded implicitly. One call to `init({ viewer, server })` registers the binaries for the whole page before the first `worker()`, and the `viewer` binary also backs every `Client`. The binaries are fetched from same-origin Vite `?url` assets. `DOM_HYGIENE_OK` (§6) therefore exempts exactly the two calls `fetch(VIEWER_WASM_URL)` and `fetch(SERVER_WASM_URL)` in `src/ui/engines/perspective.ts`; every other `fetch(` stays forbidden.
+>     - **Own same-origin worker.** `worker()` with no argument starts the engine in a `blob:` URL worker built from inlined source. If that fails, it falls back to running the source on the main thread through `Function()`. Both are outside the production CSP. The engine therefore passes its own same-origin worker, `worker(Promise.resolve(new Worker(…)))`, built by Vite from `@perspective-dev/client/dist/cdn/perspective-server.worker.js` (self-contained: no imports, no fetch).
+>     - **Lease type and shutdown.** The lease type is `Client` from `@perspective-dev/client`, and `client.terminate()` stops the worker.
+>     - **`viewer.load()` and `table.update()`.** `viewer.load()` accepts a `Table`, as in 3.x, or a `Client` followed by `viewer.restore({ table })`. `table.update()` still takes an Arrow `ArrayBuffer`. The client copies each request before it posts it to the worker, so the caller's buffer is not detached (SPEC-0008 §4.5 and §7 are corrected to match, SPEC-0008 A3.2).
+>     - **Embedded LLM agent.** `<perspective-viewer>` 5.x embeds an LLM agent (`agentConfig`, `agentPrompt`, with presets for remote chat-completions APIs). No Sentinel code calls it, and the CSP lists no remote origin, so it cannot reach one.
+>   - *Not covered by this erratum.* Compiling WebAssembly inside the Tauri window needs `'wasm-unsafe-eval'` in `script-src`, and the production CSP lacks it today. That change is the **PROPOSED** Amendment A4, not part of this erratum.
+>   - *Bundling.*
+>     - The Perspective modules load through a dynamic `import()` inside `acquirePerspective()`, so they form their own chunk outside the §5 shell budget.
+>     - The `viewer` binary is about 2.1 MB and the wasm32 `server` binary about 2.7 MB. The Memory64 binary is not registered.
+>     - The upstream guide asks Vite to build with `target: 'esnext'`. `apps/desktop` has no `vite.config.*`, and no M2 path adds one. If `npm run build` fails on the Perspective modules, the implementer stops with `BLOCKED: vite target`, and the Architect amends the boundary.
+>   - **Open license gate (owner and Tech Lead).**
+>     - *Finding.* Every 4.x and 5.x release of `@perspective-dev/viewer` depends on `pro_self_extracting_wasm` (Apache-2.0). That package pulls `leb128` 0.0.5 and `buffer-pipe` 0.0.3, both MPL-2.0 (npm registry metadata, read 2026-12-09).
+>     - *Policy.* The SPEC-0001 allowlist has no MPL-2.0. `deny.toml` grants MPL-2.0 per crate for unmodified Rust dependencies, but no npm equivalent exists.
+>     - *Current pin.* PR #57 pins the deprecated `@finos/*` 3.7.1, the last 3.x release without those two packages.
+>     - *Choice.* The owner picks one of two options:
+>       - (a) a per-package MPL-2.0 exception for `leb128` and `buffer-pipe` (unmodified, file-level copyleft, recorded like the `deny.toml` exceptions), followed by the `@perspective-dev/*` 5.x set;
+>       - (b) the deprecated `@finos/*` 3.7.1 set, with this erratum's names reverted.
+>     - *Gate.* M2 does not branch before this choice.
 
 > **Relationship to SPEC-0005.** This Spec **replaces the SPEC-0005 visual layer and shell UX**: SPEC-0005 §4.1 (Obsidian tokens), the grid-tiling and top-bar parts of §4.2, the badge colors of §4.3 and the matching §7 items (Obsidian hex values, `--font-mono`, pinned pills, preset buttons). It **keeps, unchanged**:
 > - the frozen contracts in `apps/desktop/src/registry/contracts.ts` (SPEC-0005 §4.5 + A2, plus the SPEC-0011 identity shapes);
@@ -1060,8 +1087,8 @@ Before the capture, the harness awaits `document.fonts.ready` and the panel sett
 
 Every widget pack (SPEC-0008 `QM`, SPEC-0021 grids, SPEC-0023 `IDEA`, SPEC-0024 `PORT`) uses **one** Perspective worker per app, so RAM stays inside the 1,500 MB ceiling. Packs never start their own worker when this module exists.
 ```ts
-export interface PerspectiveLease { readonly client: import("@finos/perspective").Client; release(): void } // idempotent release
-/** Lazily starts the single Perspective worker on the first acquire; ref-counted; terminates it 30 s after the last release.
+export interface PerspectiveLease { readonly client: import("@perspective-dev/client").Client; release(): void } // idempotent release
+/** Lazily starts the single Perspective worker on the first acquire; ref-counted; terminates it (client.terminate()) 30 s after the last release.
  *  Never rejects silently: a start failure rejects every pending acquire with an Error whose message has no user data. */
 export function acquirePerspective(): Promise<PerspectiveLease>;
 /** perspective-viewer CSS custom properties mapped to UI 2.0 tokens (header --surface-2, 11px uppercase at 40 %, 20px rows,
@@ -1071,6 +1098,15 @@ export function perspectiveWorkerCount(): number;   // test/telemetry hook (0 or
 ```
 - The theme map lives in `src/ui/engines/perspective.css`, token variables only (static rules 1–8 apply).
 - The module is imported only by widget packs; the shell itself never acquires it.
+- **Startup (A3.1, Perspective 5.x).**
+  - The module loads `@perspective-dev/client` through a dynamic `import()`.
+  - On the first acquire it calls `init({ viewer: fetch(VIEWER_WASM_URL), server: fetch(SERVER_WASM_URL) })` exactly once. The two URLs are Vite `?url` imports of `@perspective-dev/viewer/dist/wasm/perspective-viewer.wasm` and `@perspective-dev/server/dist/wasm/perspective-server.wasm` (same origin, never a CDN).
+  - It then calls `worker(Promise.resolve(w))`, where `w` is a same-origin worker that Vite builds from `@perspective-dev/client/dist/cdn/perspective-server.worker.js`.
+  - It never calls `worker()` without an argument, so no `blob:` worker and no `Function()` fallback exist.
+- **Pack rules (A3.1).**
+  - Packs never call `init`, `init_client`, `init_server` or `worker`.
+  - They import `@perspective-dev/viewer` and `@perspective-dev/viewer-datagrid` for the custom elements, and create a `<perspective-viewer>` only after `acquirePerspective()` resolves.
+  - No code calls the viewer's `agentConfig` or `agentPrompt`.
 
 ---
 
@@ -1109,7 +1145,7 @@ npm --prefix apps/desktop run test
 npm --prefix apps/desktop run build
 python3 -c "import pathlib, re; root=pathlib.Path('apps/desktop/src'); skip=lambda p: '__tests__' in p.parts or p.parts[3] in ('ipc','widgets'); bad=[str(p) for p in root.rglob('*') if p.is_file() and p.suffix in {'.ts','.css'} and not skip(p) and p.name!='tokens.css' and re.search(r'#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(', p.read_text(encoding='utf-8'))]; assert not bad, f'COLOR_LITERAL:{bad}'; print('TOKENS_ONLY_OK')"
 python3 -c "import pathlib, re; root=pathlib.Path('apps/desktop'); files=[p for p in list((root/'src').rglob('*'))+[root/'index.html'] if p.is_file() and p.suffix in {'.ts','.css','.html'} and '__tests__' not in p.parts and p.name!='tokens.css']; bad=[str(p) for p in files if re.search(r'monospace|JetBrains|--font-mono|\bmono\b', p.read_text(encoding='utf-8'))]; assert not bad, f'MONOSPACE:{bad}'; t=re.sub(r'/\*.*?\*/', '', (root/'src/styles/tokens.css').read_text(encoding='utf-8'), flags=re.S); assert not re.search(r'monospace|JetBrains|--font-mono|@font-face', t), 'TOKENS_MONO_OR_FONTFACE'; print('NO_MONOSPACE_OK')"
-python3 -c "import pathlib, re; root=pathlib.Path('apps/desktop/src'); bad=[str(p) for d in ('shell','ui','styles') for p in (root/d).rglob('*.ts') if re.search(r'\.innerHTML\s*=|insertAdjacentHTML|outerHTML\s*=|setAttribute\(\s*[\"\x27]style|\.style\.cssText|\bconsole\.(log|debug|info)\s*\(|\bfetch\s*\(|\bWebSocket\b', p.read_text(encoding='utf-8'))]; assert not bad, f'DOM_HYGIENE:{bad}'; print('DOM_HYGIENE_OK')"
+python3 -c "import pathlib, re; root=pathlib.Path('apps/desktop/src'); bad=[str(p) for d in ('shell','ui','styles') for p in (root/d).rglob('*.ts') if re.search(r'\.innerHTML\s*=|insertAdjacentHTML|outerHTML\s*=|setAttribute\(\s*[\"\x27]style|\.style\.cssText|\bconsole\.(log|debug|info)\s*\(|\bfetch\s*\(|\bWebSocket\b', (re.sub(r'\bfetch\((?:VIEWER|SERVER)_WASM_URL\)', '', p.read_text(encoding='utf-8')) if p.as_posix().endswith('ui/engines/perspective.ts') else p.read_text(encoding='utf-8')))]; assert not bad, f'DOM_HYGIENE:{bad}'; print('DOM_HYGIENE_OK')"   # A3.1: only the two wasm fetches in ui/engines/perspective.ts are exempt
 # --- M2 only (window-chrome config + shared engine) ---
 python3 -c "import json; c=json.load(open('apps/desktop/src-tauri/tauri.conf.json')); w=c['app']['windows'][0]; assert w['decorations'] is False and w['label']=='main', w; csp=c['app']['security']['csp']; assert \"font-src 'self'\" in csp and 'unsafe-inline' not in csp, csp; assert 'capabilities' not in c['app']['security']; cap=json.load(open('apps/desktop/src-tauri/capabilities/window-chrome.json')); assert sorted(cap['permissions'])==sorted(['core:window:allow-start-dragging','core:window:allow-minimize','core:window:allow-toggle-maximize','core:window:allow-close','core:window:allow-is-maximized']), cap; print('WINDOW_CHROME_CONFIG_OK')"
 cargo check -p sentinel-desktop --all-targets
@@ -1225,7 +1261,7 @@ No new image-diff dependency is added. `docs/design/ui-2.0/png/**` is never writ
   - `format.ts` uses U+2212 and returns "—" for NaN.
 
 **Demo and visual acceptance**
-- [ ] **(M2)** `perspective-engine.test.ts` (worker stubbed): two concurrent `acquirePerspective()` calls start exactly one worker; releasing both terminates it after 30 s (fake timers); a start failure rejects every pending acquire; `PERSPECTIVE_THEME` values are all `var(--…)` tokens.
+- [ ] **(M2)** `perspective-engine.test.ts` (worker stubbed): two concurrent `acquirePerspective()` calls start exactly one worker; releasing both terminates it after 30 s (fake timers); a start failure rejects every pending acquire; `PERSPECTIVE_THEME` values are all `var(--…)` tokens; *(A3.1)* `init` is called exactly once, and `worker` is always called with a `Worker` argument.
 - [ ] `demo-workspace.test.ts`:
   - `?demo=1` builds the 3-tab (Credit PM, Macro, Brazil) 01-launchpad page with the encoded rects;
   - `screen=00/02/03` and `overlay=palette|picker` produce their states; `screen=02` holds at most 12 panels;

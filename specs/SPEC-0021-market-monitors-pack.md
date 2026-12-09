@@ -12,6 +12,13 @@
 - **Architectural References:** `docs/architecture/01-data-architecture-and-sources.md`, `docs/architecture/02-engineering-governance-and-ui.md`, `apps/desktop/AGENTS.md`
 - **Design References (binding):** `docs/design/ui-2.0/DESIGN.md`, `docs/design/ui-2.0/tokens.css`, prototypes `docs/design/ui-2.0/screens/01-launchpad.html` (the `WEI`, `CRYP`, `GLCO`, `BAS` and `N` panels; their column sets and toolbars are binding), `06-monitors-grid.html` (GRID, MOST, TOP with the intelligence filters), `07-heatmap.html` (IMAP/HMAP), `08-central-bank.html` (CENB). Where a prototype and this text disagree on layout, the prototype wins and the PR notes it; data-honesty statements in this Spec always win. The owner's private reference screenshots #03, #08, #10 and #14 define layout and density; they never enter git.
 
+> **Amendment A1 (2026-12-09, Architect — Wave 4 screens unblock; audited against `main` @ `441e81f`):** the body is corrected in place. This block lists every change and why.
+> - **A1.1 — Erratum: Perspective package names (§4.0.1, Q8).**
+>   - *Names.* Upstream deprecated `@finos/perspective`, `@finos/perspective-viewer` and `@finos/perspective-viewer-datagrid`. Their successors are `@perspective-dev/client`, `@perspective-dev/viewer` and `@perspective-dev/viewer-datagrid`, version 5.x (5.12.0 on 2026-12-09). §4.0.1 and Q8 now name them.
+>   - *API.* The 5.x API notes live in SPEC-0020 §4.15 (its Amendment A3.1). Packs never register WebAssembly binaries or start workers. They create a `<perspective-viewer>` only after `acquirePerspective()` resolves. `table.update(arrowBuffer)` and `table.view({ group_by, sort, expressions })` keep their meaning.
+>   - *No embedded agent.* No widget calls the viewer's embedded LLM agent (`agentConfig`, `agentPrompt`).
+>   - *License gate.* The open license gate of SPEC-0020 A3.1 applies: the viewer pulls two MPL-2.0 packages, and the owner and Tech Lead must decide before the npm chore merges.
+
 ---
 
 ## 1. Goal
@@ -93,7 +100,7 @@ All widgets obey the rules of SPEC-0008 §4 verbatim (S1/S4 data path, S3/D4 Arr
 
 | Package | License | Use |
 |---|---|---|
-| `@finos/perspective`, `@finos/perspective-viewer`, `@finos/perspective-viewer-datagrid` `^3` | Apache-2.0 | streaming grids (WEI, GLCO, CRYP, MOST list view, TOP/N, BAS) and the ranking/aggregation engine (MOST tiles, HMAP) |
+| `@perspective-dev/client`, `@perspective-dev/viewer`, `@perspective-dev/viewer-datagrid` `^5` *(A1.1; successors of the deprecated `@finos/perspective*`)* | Apache-2.0 *(the viewer pulls two MPL-2.0 packages: open license gate, A1.1)* | streaming grids (WEI, GLCO, CRYP, MOST list view, TOP/N, BAS) and the ranking/aggregation engine (MOST tiles, HMAP) |
 | `lightweight-charts` `^5` | Apache-2.0 | BAS multi-line chart (`attributionLogo: false`, NOTICE in third-party notices) |
 | `apache-arrow` (current major) | Apache-2.0 | decoding Arrow for Canvas/DOM views; building DEMO fixtures |
 
@@ -443,4 +450,4 @@ shot "${A}IMAP" 13-imap-sp500;    shot "${A}HMAP%20IBOV" 14-hmap-ibov
 - **Q5 — Prototype coverage.** `01-launchpad.html` already draws WEI, CRYP, GLCO, BAS and N. *Recommendation:* `06-monitors-grid.html` must draw GRID, MOST (tiles) and TOP with the intelligence filters of reference #03 before this Spec starts; the prototype's dated crypto futures and `Sentinel AI` news rows are accepted v1 differences (perpetuals; no AI items).
 - **Q6 — DEMO adapter in release builds.** *Recommendation:* same as SPEC-0008 Q1 (on in v1, always badged, Settings switch later).
 - **Q7 — ECB/Eurostat connector and news providers.** CENB (ECB) and TOP/N need providers that have no Spec yet. *Recommendation:* add a Wave 4/5 provider Spec "ECB Data Portal + Eurostat SDMX" and a "news providers" Spec (Finnhub news REST, EODHD news, official filings and central-bank press feeds) that publish into `macro:pit:*` and `news:stream:*`.
-- **Q8 — Who adds the widget npm dependencies.** `lightweight-charts`, `@finos/perspective*` and `apache-arrow` are declared by no Spec today (SPEC-0020 adds only fonts and Playwright). *Recommendation:* one Architect chore commit on `main` before Wave 4 (exact versions, licenses checked, lockfile refreshed) that also declares the later packs' `uplot`, `maplibre-gl` (SPEC-0022) and `@codemirror/*`, `@lezer/highlight` (SPEC-0023), so no widget Spec ever touches `package.json`.
+- **Q8 — Who adds the widget npm dependencies.** `lightweight-charts`, `@perspective-dev/*` *(A1.1; formerly `@finos/perspective*`)* and `apache-arrow` are declared by no Spec today (SPEC-0020 adds only fonts and Playwright). *Recommendation:* one Architect chore commit on `main` before Wave 4 (exact versions, licenses checked, lockfile refreshed) that also declares the later packs' `uplot`, `maplibre-gl` (SPEC-0022) and `@codemirror/*`, `@lezer/highlight` (SPEC-0023), so no widget Spec ever touches `package.json`.
