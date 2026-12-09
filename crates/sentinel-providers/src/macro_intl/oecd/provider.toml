@@ -1,0 +1,14 @@
+id = "oecd"
+region = "Global"
+asset_classes = ["MAC"]
+protocols = ["rest", "sdmx"]
+pit_vintages = true
+byok_required = false
+commercial_redistribution_allowed = true
+contract_tests = ["src/macro_intl/oecd/contract_tests.rs"]
+
+[rate_limit]
+kind = "token_bucket"
+requests = 48
+per_seconds = 3600
+burst = 8

@@ -1,0 +1,12 @@
+provider     = "worldbank"
+licence      = "CC-BY-4.0"
+export_class = "attribution_required"
+share_alike  = false
+attribution  = "Source: World Bank, World Development Indicators ({LICENCE}). Original source: {SOURCE}."
+restrictions = []
+terms_url    = "https://www.worldbank.org/en/about/legal/terms-of-use-for-datasets"
+docs         = ["https://datacatalog.worldbank.org/search/dataset/0037712/World-Development-Indicators",
+                "https://datacatalog.worldbank.org/public-licenses",
+                "https://datahelpdesk.worldbank.org/knowledgebase/articles/898581-api-basic-call-structures",
+                "https://datahelpdesk.worldbank.org/knowledgebase/articles/1886674-new-features-and-enhancements-in-the-v2-api"]
+accessed     = 2026-12-07

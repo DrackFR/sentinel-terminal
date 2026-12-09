@@ -1,0 +1,14 @@
+id = "eurostat"
+region = "EU"
+asset_classes = ["MAC"]
+protocols = ["rest", "sdmx"]
+pit_vintages = true
+byok_required = false
+commercial_redistribution_allowed = true
+contract_tests = ["src/macro_intl/eurostat/contract_tests.rs"]
+
+[rate_limit]
+kind = "sequential_burst_one"
+requests = 1
+per_seconds = 2
+burst = 1

@@ -1,0 +1,11 @@
+provider     = "dbnomics"
+licence      = "LicenseRef-DBnomics-upstream-terms"
+export_class = "personal_use"
+share_alike  = true
+attribution  = "Source: {UPSTREAM_NAME} via DBnomics (CEPREMAP). Terms: {UPSTREAM_TERMS}."
+restrictions = ["dbnomics.upstream_terms_unmapped"]
+terms_url    = "https://docs.db.nomics.world/legal-terms/"
+docs         = ["https://docs.db.nomics.world/web-api/",
+                "https://api.db.nomics.world/v22/apispec_1.json",
+                "https://docs.db.nomics.world/data-model/"]
+accessed     = 2026-12-07
