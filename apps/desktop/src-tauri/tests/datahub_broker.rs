@@ -1376,6 +1376,8 @@ fn coalesces_500_tps_over_12_topics_at_16_and_8_ms_with_bounded_ram() {
                     .unwrap();
             }
             assert!(broker.ring_bytes() <= budget);
+            // Ring plus replay peaks here: full rings and the previous flush's replay.
+            assert!(broker.ring_bytes() + broker.replay_bytes() <= 16 * 1024 * 1024);
             let report = broker.flush_tick();
             if report.topics_flushed > 0 {
                 tick_with_frames.push(tick);
