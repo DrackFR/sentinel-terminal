@@ -477,7 +477,11 @@ impl<S: RosettaStore> RosettaService<S> {
                 };
             }
             OpenFigiJobOutcome::NotFound => {
-                if let Some(neg_ns) = negative_cache_namespace(lookup) {
+                // A typed asset class became a `marketSecDes` filter on the job, so this miss
+                // says nothing about the unfiltered `(namespace, symbol)` key: caching it would
+                // hide e.g. `PETR4 B3` for 24 h after a `PETR4 B3 IDX` miss.
+                let unfiltered = lookup.asset_class.is_none();
+                if let Some(neg_ns) = negative_cache_namespace(lookup).filter(|_| unfiltered) {
                     let batch = self.index.load().plan_upsert(
                         ResolutionObservation::Negative {
                             namespace: neg_ns,
@@ -925,8 +929,12 @@ impl<S: RosettaStore> RosettaService<S> {
             }
             drop(cur_idx);
 
+            let mut applied_ok = true;
             if !batch_ops.is_empty() {
-                let _ = self.apply_and_sync(RosettaWriteBatch(batch_ops)).await;
+                let n = batch_ops.len();
+                let applied = self.apply_and_sync(RosettaWriteBatch(batch_ops)).await;
+                log_apply_outcome("vendor_batch", n, &applied);
+                applied_ok = applied.is_ok();
             }
             let updated = self.index.load();
             for item in chunk {
@@ -936,7 +944,16 @@ impl<S: RosettaStore> RosettaService<S> {
                     asset_class: None,
                     as_of: now,
                 };
-                let resolved = updated.resolve(&q);
+                // A rejected batch persisted nothing: report it as unavailable, never as a
+                // definitive NotFound.
+                let resolved = match updated.resolve(&q) {
+                    IdentityResolution::NotFound if !applied_ok => {
+                        IdentityResolution::Unavailable {
+                            reason: UnavailableReason::Upstream,
+                        }
+                    }
+                    other => other,
+                };
                 for &pos in &item.indices {
                     if matches!(results[pos], IdentityResolution::NotFound) {
                         results[pos] = resolved.clone();
@@ -2389,6 +2406,49 @@ mod tests {
             1,
             "second identical lookup: zero calls"
         );
+    }
+
+    /// A miss filtered by a typed asset class (`marketSecDes`) must not poison the
+    /// unfiltered negative-cache key: `PETR4 B3 IDX` misses, `PETR4 B3` still resolves.
+    #[tokio::test(start_paused = true)]
+    async fn asset_class_filtered_miss_never_caches_the_unfiltered_key() {
+        let h = harness(RosettaConfig::default(), None, t0()).await;
+        let b3 = || {
+            Some(ExchangeToken::Mic(
+                sentinel_core::ExchangeMic::parse("BVMF").unwrap(),
+            ))
+        };
+        let filtered = IdentityLookup::new(
+            "PETR4",
+            LookupHint::User { exchange: b3() },
+            Some(sentinel_core::AssetClass::Idx),
+            t0(),
+        )
+        .unwrap();
+        h.of.push(RawResponse::ok(NOT_FOUND));
+        assert_eq!(h.svc.resolve(&filtered).await, IdentityResolution::NotFound);
+        assert_eq!(h.of.requests().len(), 1);
+        assert!(body_of(&h.of, 0).contains("\"marketSecDes\":\"Index\""));
+        let bvmf =
+            AliasNamespace::ExchangeTicker(sentinel_core::ExchangeMic::parse("BVMF").unwrap());
+        assert_eq!(
+            h.svc.store.negative(&bvmf, "PETR4", t0()).await.unwrap(),
+            None,
+            "a filtered miss writes no negative entry"
+        );
+
+        h.of.push(RawResponse::ok(PETR4));
+        let plain = lookup("PETR4", b3(), t0());
+        assert!(matches!(
+            h.svc.resolve(&plain).await,
+            IdentityResolution::Resolved(_)
+        ));
+        assert_eq!(h.of.requests().len(), 2, "the plain lookup dispatched");
+
+        // The vendor path shares the key and is not poisoned either.
+        let brapi = ProviderId::new("brapi").unwrap();
+        let out = h.svc.resolve_vendor_batch(&brapi, &["PETR4".into()]).await;
+        assert!(matches!(out[0], IdentityResolution::Resolved(_)));
     }
 
     // ---- 9c: a length mismatch persists nothing ------------------------------------------
