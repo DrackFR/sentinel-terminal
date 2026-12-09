@@ -1,0 +1,452 @@
+/* DES (SPEC-0008 §4.3, prototype 04-des). Token variables only. */
+.des {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 220px;
+  grid-template-rows: 24px minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--fs-data);
+  font-variant-numeric: tabular-nums;
+}
+
+.des.is-narrow {
+  display: block;
+  overflow-y: auto;
+}
+
+.des--empty {
+  display: block;
+}
+
+/* ---------- quote strip (24 px, full width, --surface-2) ---------- */
+.des-strip {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: 24px;
+  padding: 0 12px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+  overflow: hidden;
+  color: var(--text-muted);
+}
+
+.des-strip__id b {
+  font-weight: 500;
+  color: var(--text-strong);
+}
+
+.des-strip__exch {
+  color: var(--text-faint);
+  font-size: var(--fs-label);
+}
+
+.des-strip__last {
+  font-weight: 500;
+  color: var(--text-strong);
+}
+
+.des-strip__glyph {
+  width: 10px;
+  font-size: var(--fs-micro);
+}
+
+.des-strip__k {
+  margin-right: 4px;
+  font-size: var(--fs-label);
+  color: var(--text-faint);
+}
+
+.des-strip__k--after {
+  margin: 0 0 0 4px;
+}
+
+.des-strip__v {
+  font-weight: 500;
+  color: var(--text);
+}
+
+.des-strip__x,
+.des-strip__sz {
+  color: var(--text-faint);
+}
+
+.des-strip__sep {
+  width: 1px;
+  height: 12px;
+  background: var(--line);
+}
+
+.des-strip.is-silent,
+.des-strip.is-silent .des-strip__last,
+.des-strip.is-silent .des-strip__v,
+.des-strip.is-silent .des-strip__id b,
+.des-strip.is-silent .ui-tone--up,
+.des-strip.is-silent .ui-tone--down {
+  color: var(--text-faint);
+}
+
+/* ---------- main column ---------- */
+.des__main {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+  padding: 8px 12px 10px;
+  overflow-y: auto;
+}
+
+.des.is-narrow .des__main {
+  overflow: visible;
+}
+
+.des__row {
+  flex: none;
+  display: grid;
+  grid-template-columns: minmax(240px, 380px) minmax(0, 1fr);
+  gap: 8px;
+}
+
+.des__equity .ui-empty {
+  height: auto;
+  padding: 8px 0;
+}
+
+/* ---------- identity block ---------- */
+.des-id {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
+
+.des-id__l {
+  min-width: 0;
+}
+
+.des-id__nm {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.des-id__name {
+  font-family: var(--font-display);
+  font-weight: 300;
+  font-size: var(--fs-h3);
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+  color: var(--text-strong);
+}
+
+.des-id__web-row {
+  margin-top: 3px;
+  font-size: var(--fs-data);
+}
+
+.des-id__web {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.des-id__web.is-copy {
+  cursor: text;
+  color: var(--text-muted);
+  user-select: all;
+}
+
+.des-id__addr {
+  margin-left: auto;
+  text-align: right;
+  font-size: var(--fs-label);
+  line-height: 18px;
+  letter-spacing: var(--track-eyebrow);
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.des-id__k {
+  color: var(--text-faint);
+}
+
+/* ---------- description (two-line clamp, then up to 8 lines and scroll) ---------- */
+.des-desc {
+  flex: none;
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.des-desc__text {
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-data);
+  line-height: var(--row-h);
+  color: var(--text);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+
+.des-desc.is-expanded .des-desc__text {
+  display: block;
+  -webkit-line-clamp: unset;
+  line-clamp: none;
+  max-height: calc(var(--row-h) * 8);
+  overflow-y: auto;
+}
+
+.des-desc__toggle {
+  flex: none;
+  color: var(--accent);
+}
+
+/* ---------- cards ---------- */
+.des-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg);
+  overflow: hidden;
+}
+
+.des-card[data-region="price"] {
+  flex: 1 0 300px;
+  min-height: 300px;
+}
+
+.des-card__h {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 6px 0 9px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--line);
+}
+
+.des-card__title {
+  font-size: var(--fs-label);
+  font-weight: 500;
+  letter-spacing: var(--track-eyebrow);
+  text-transform: uppercase;
+  color: var(--text);
+}
+
+.des-card__note {
+  margin-left: auto;
+  font-size: var(--fs-label);
+  color: var(--text-faint);
+}
+
+.des-card__sp {
+  flex: 1;
+}
+
+.des-card__b {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.des-card__b > .des-statement {
+  padding: 8px 10px;
+}
+
+.des-go {
+  cursor: pointer;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.des-go.is-disabled {
+  cursor: default;
+  color: var(--text-ghost);
+}
+
+/* ---------- price chart ---------- */
+.des-card__b--chart {
+  display: flex;
+}
+
+.des-chart {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.des-chart__overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg);
+  z-index: 2;
+}
+
+/* Chart notes (theme unavailable, adjustment unavailable), stacked at the top left of the plot. */
+.des-chart__notes {
+  position: absolute;
+  left: 8px;
+  top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 70%;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.des-chart__theme {
+  font-size: var(--fs-label);
+  color: var(--text-faint);
+}
+
+/* ---------- key/values and tables ---------- */
+.des-kv {
+  font-size: var(--fs-data);
+}
+
+.des-stats {
+  padding: 4px 10px;
+}
+
+.des-v {
+  font-variant-numeric: tabular-nums;
+}
+
+.des-v.is-missing {
+  color: var(--text-faint);
+}
+
+.des-table {
+  border: 0;
+}
+
+.des-tgt {
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: var(--radius);
+}
+
+.des-tgt.is-up {
+  background: var(--up-fill);
+  color: var(--text-strong);
+}
+
+.des-tgt.is-down {
+  background: var(--down-fill);
+  color: var(--text-strong);
+}
+
+.des-showall {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  border-top: 1px solid var(--line-soft);
+}
+
+/* ---------- Snapshot rail (220 px) ---------- */
+.des-rail {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 12px 12px;
+  border-left: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.des.is-narrow .des-rail {
+  border-left: 0;
+  border-top: 1px solid var(--line);
+  overflow: visible;
+}
+
+.des-rail__h {
+  display: flex;
+  align-items: center;
+  height: 30px;
+  border-bottom: 1px solid var(--line);
+}
+
+.des-rail__title {
+  font-size: var(--fs-label);
+  font-weight: 500;
+  letter-spacing: var(--track-eyebrow);
+  text-transform: uppercase;
+  color: var(--text-strong);
+}
+
+.des-rail__err {
+  padding: 6px 0;
+}
+
+.des-grp {
+  padding-top: 8px;
+}
+
+.des-grp .ui-kv {
+  gap: 2px;
+}
+
+.des-grp .ui-kv__title {
+  font-size: var(--fs-label);
+  letter-spacing: var(--track-eyebrow);
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+.des-grp .ui-kv__key {
+  font-size: var(--fs-label);
+  color: var(--text-muted);
+}
+
+.des-grp .ui-kv__value {
+  font-size: var(--fs-data);
+  text-align: right;
+}
+
+.des-grp__toggle {
+  width: 100%;
+  justify-content: flex-start;
+  padding: 0;
+  gap: 4px;
+}
+
+.des-badge {
+  display: inline-flex;
+  height: auto;
+  min-height: 18px;
+  margin-top: 6px;
+  white-space: normal;
+  line-height: 1.3;
+}
+
+.des__demo {
+  position: absolute;
+  right: 8px;
+  bottom: 6px;
+  z-index: 3;
+}
+

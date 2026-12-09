@@ -1,0 +1,157 @@
+/* QM quote monitor (SPEC-0008 §4.5; prototype 06-monitors-grid "Quotes" panel). Pack layout only, tokens only. */
+.qm {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--fs-data);
+  font-variant-numeric: var(--numeric);
+}
+
+.qm__toolbar.is-disabled {
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+.qm__add {
+  width: 180px;
+}
+
+.qm__filter {
+  width: 120px;
+}
+
+.qm__note {
+  flex: none;
+  display: flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 var(--space-4);
+  border-bottom: 1px solid var(--line-soft);
+  font-size: var(--fs-label);
+  color: var(--warn);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.qm__note[hidden] {
+  display: none;
+}
+
+.qm__body {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.qm__grid {
+  position: absolute;
+  inset: 0;
+  outline: none;
+}
+
+.qm__grid:focus-visible {
+  outline: 1px solid var(--accent-line);
+  outline-offset: -1px;
+}
+
+/* SPEC-0020 A6.1: the viewer sits in flow, 100 % of the sized grid host, never in a fixed position
+   (a fixed viewer has no offsetParent, and 5.12.0 then defers its first draw). The engine owns the
+   viewer theme (PERSPECTIVE_THEME) and the grid sheet (A6.2): no Perspective property is set here. */
+.qm__viewer {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.qm__overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-start;
+  padding: var(--space-5);
+  background: var(--surface);
+}
+
+.qm__overlay[hidden] {
+  display: none;
+}
+
+.qm__demo {
+  position: absolute;
+  right: var(--space-3);
+  bottom: var(--space-3);
+}
+
+.qm__foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 var(--space-4);
+  border-top: 1px solid var(--line-soft);
+  font-size: var(--fs-label);
+  color: var(--text-faint);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.qm-settings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  font-size: var(--fs-data);
+}
+
+.qm-settings__section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.qm-settings__title {
+  font-size: var(--fs-label);
+  letter-spacing: var(--track-eyebrow);
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+.qm-settings__col,
+.qm-settings__row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.qm-settings__col {
+  height: var(--row-h);
+}
+
+.qm-settings__current {
+  color: var(--text-muted);
+}
+
+.qm-settings__text {
+  width: 100%;
+  box-sizing: border-box;
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: var(--fs-label);
+  resize: vertical;
+}
+
+.qm-settings__text:focus {
+  outline: none;
+  border-color: var(--accent-line);
+  color: var(--text-strong);
+}

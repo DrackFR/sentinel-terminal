@@ -1438,13 +1438,14 @@ export function restorePerspectiveViewer(
 /** perspective-viewer CSS custom properties mapped to UI 2.0 tokens (A6.2: panel --surface under a transparent header,
  *  20px rows, --line-soft row rules and hover rule, no zebra, --up/--down text; A6.3: interface font --font-ui).
  *  The header type, the hover fill and the selection are drawn by the A6.2 grid sheet, not by properties. */
-export const PERSPECTIVE_THEME: Readonly<Record<`--${string}`, `var(--${string})`>>;
+export const PERSPECTIVE_THEME: Readonly<Record<`--${string}`, `var(--${string})` | "none">>;
 export function perspectiveWorkerCount(): number;   // test/telemetry hook (0 or 1)
 ```
 - The theme map lives in `src/ui/engines/perspective.css`, token variables only (static rules 1–8 apply).
   - *A6.2/A6.3:* it holds no key without a 5.12.0 reader (`--psp-active--background`, `--psp-select--background-color`, `--psp-button--font-size` and `--psp-datagrid--border-color` are removed).
   - `--psp-datagrid--hover--border-color` is `var(--line-soft)`, in both places.
   - `--psp-interface-monospace--font-family` is exactly `var(--font-ui)`.
+  - The engine hides the viewer's own status bar (`#status_bar`): `--psp-status-bar--display` is `none`, in both places, the map's one non-token value (PR #92, SPEC-0008 critic C1).
 - The module is imported only by widget packs; the shell itself never acquires it.
 - **Startup (A3.1 and its fix round, Perspective 5.12.0).** The exact sequence:
   ```ts

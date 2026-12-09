@@ -925,6 +925,8 @@ describe("PERSPECTIVE_THEME (SPEC-0020 §4.15, A6.2/A6.3)", () => {
     "--psp-button--font-size",
     "--psp-datagrid--border-color",
   ];
+  /** The viewer's status-bar switch (read by 5.12.0 as `display: var(--psp-status-bar--display, flex)`). */
+  const STATUS_BAR_KEY = "--psp-status-bar--display";
 
   it("maps --psp custom properties to var(--…) UI 2.0 tokens only", async () => {
     const { PERSPECTIVE_THEME } = await loadEngine();
@@ -932,8 +934,11 @@ describe("PERSPECTIVE_THEME (SPEC-0020 §4.15, A6.2/A6.3)", () => {
     expect(entries.length).toBeGreaterThan(0);
     for (const [key, value] of entries) {
       expect(key).toMatch(/^--psp-/);
-      expect(value).toMatch(/^var\(--[a-z0-9-]+\)$/);
+      // The one non-token value: the engine hides the viewer's own status bar (`#status_bar`).
+      if (key === STATUS_BAR_KEY) expect(value).toBe("none");
+      else expect(value).toMatch(/^var\(--[a-z0-9-]+\)$/);
     }
+    expect(PERSPECTIVE_THEME[STATUS_BAR_KEY]).toBe("none");
     expect(Object.isFrozen(PERSPECTIVE_THEME)).toBe(true);
     // The §4.15 mappings that 5.12.0 exposes as custom properties.
     expect(PERSPECTIVE_THEME).toMatchObject({
@@ -972,6 +977,7 @@ describe("PERSPECTIVE_THEME (SPEC-0020 §4.15, A6.2/A6.3)", () => {
     for (const key of DEAD_KEYS) expect(css, key).not.toContain(key);
     const tokens = await readText("../styles/tokens.css");
     for (const value of Object.values(PERSPECTIVE_THEME)) {
+      if (!value.startsWith("var(")) continue; // the status-bar "none" names no token
       const name = value.slice("var(".length, -1);
       expect(tokens, name).toMatch(new RegExp(`${name}:`));
     }
