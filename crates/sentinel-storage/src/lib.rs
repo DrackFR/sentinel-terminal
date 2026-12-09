@@ -24,7 +24,7 @@ pub use housekeeping::{damaged_reason, retained, BackupReport, BackupSet, DbKind
 pub use path_guard::{locate, Location};
 pub use profile::{KeyringEntry, StorageProfile, DEV_DIR_NAME, PROD_DIR_NAME};
 pub use state::StateStore;
-pub use vault::{SecretBytes, SecretMetadata, SecretString, Vault};
+pub use vault::{SecretBytes, SecretMetadata, SecretString, Vault, VaultAudit, VaultOpenReport};
 
 /// Stable identifier of this layer, surfaced by the desktop boot health stub.
 pub const CRATE_ID: &str = "sentinel-storage";
