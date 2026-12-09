@@ -2,6 +2,7 @@
 // description, price chart card, Stats card, EPS estimates, analyst ratings and the Snapshot rail.
 // Data: `market:quote:<FIGI>` (strip, live price) and the C1 datasets ref.profile, ref.snapshot,
 // est.eps, est.ratings and mkt.session_ref through the DEMO adapter (§4.6). Lifecycle per §4.2.
+import { csvText } from "../chart/core/csv";
 import "./des.css";
 import type { WidgetMountContext } from "../../../registry/contracts";
 import { DemoBadge, EmptyState, getPanelHost } from "../../../ui";
@@ -125,13 +126,10 @@ export function worstFreshness(metas: readonly FreshnessMeta[]): FreshnessMeta |
   return worst;
 }
 
-function csvField(s: string): string {
-  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-}
-
-/** The Snapshot rail as `label,value` CSV rows (missing values are empty fields). */
+/** The Snapshot rail as `label,value` CSV rows (missing values are empty fields; provider text is
+ *  formula-neutralised by `csvText`). */
 export function railCsv(rows: readonly { label: string; value: string }[]): string {
-  return `label,value\n${rows.map((r) => `${csvField(r.label)},${csvField(r.value)}`).join("\n")}\n`;
+  return `label,value\n${rows.map((r) => `${csvText(r.label)},${csvText(r.value)}`).join("\n")}\n`;
 }
 
 export interface DesHandle {

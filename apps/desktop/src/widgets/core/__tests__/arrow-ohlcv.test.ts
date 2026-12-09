@@ -419,3 +419,33 @@ describe("crosshair legend (§4.4)", () => {
     expect(b.time[0]).toBe(t);
   });
 });
+
+describe("CSV export hardening (review round 2)", () => {
+  it("D/W/M bars export the session date YYYY-MM-DD, never a midnight instant (D3)", async () => {
+    const { barsToCsv } = await import("../chart/core/csv");
+    const { allocBars } = await import("../chart/core/types");
+    const b = allocBars(2);
+    b.time[0] = Date.UTC(2026, 11, 4) / 1000;
+    b.time[1] = Date.UTC(2026, 11, 7) / 1000;
+    b.close[0] = 1;
+    b.close[1] = 2;
+    const daily = barsToCsv(b, 0, 2, { dateOnly: true }).split("\n");
+    expect(daily[1]).toBe("2026-12-04,,,,1,");
+    expect(daily[2]).toBe("2026-12-07,,,,2,");
+    expect(barsToCsv(b, 0, 1).split("\n")[1]).toBe("2026-12-04T00:00:00Z,,,,1,");
+  });
+
+  it("csvText neutralises formula leads and still quotes", async () => {
+    const { csvText } = await import("../chart/core/csv");
+    expect(csvText("=HYPERLINK(1)")).toBe("'=HYPERLINK(1)");
+    expect(csvText("+1")).toBe("'+1");
+    expect(csvText("-2")).toBe("'-2");
+    expect(csvText("@SUM(A1)")).toBe("'@SUM(A1)");
+    expect(csvText("\tx")).toBe("'\tx");
+    expect(csvText("\rx")).toBe("\"'\rx\"");
+    expect(csvText('a,"b"')).toBe('"a,""b"""');
+    expect(csvText("=a,b")).toBe("\"'=a,b\"");
+    expect(csvText("Plain 1.5")).toBe("Plain 1.5");
+    expect(csvText("−2.81%")).toBe("−2.81%");
+  });
+});

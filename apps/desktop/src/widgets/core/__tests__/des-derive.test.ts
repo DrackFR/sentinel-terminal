@@ -252,3 +252,15 @@ describe("DES EPS, ratings and intraday helpers", () => {
     expect(s.time[0]).toBe(t1);
   });
 });
+
+describe("Snapshot CSV formula neutralisation (review round 2)", () => {
+  it("railCsv neutralises provider text that starts with a formula character", async () => {
+    const { railCsv } = await import("../des/index");
+    const csv = railCsv([
+      { label: "Exchange", value: "=cmd|' /C calc'!A0" },
+      { label: "Beta", value: "0.67" },
+    ]);
+    expect(csv.split("\n")[1]).toBe("Exchange,'=cmd|' /C calc'!A0");
+    expect(csv.split("\n")[2]).toBe("Beta,0.67");
+  });
+});

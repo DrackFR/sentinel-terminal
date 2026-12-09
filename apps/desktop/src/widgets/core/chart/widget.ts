@@ -1282,7 +1282,7 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
       return { filename: `${fileBase()}.png`, mime: "image/png", data: blob ?? new Blob([], { type: "image/png" }) };
     }
     const [from, to] = visibleSlice();
-    return { filename: `${fileBase()}.csv`, mime: "text/csv", data: barsToCsv(bars, from, to) };
+    return { filename: `${fileBase()}.csv`, mime: "text/csv", data: barsToCsv(bars, from, to, { dateOnly: scopeOf(interval) === "D" }) };
   }
 
   // ---- settings (Panel Host) -----------------------------------------------------------------
