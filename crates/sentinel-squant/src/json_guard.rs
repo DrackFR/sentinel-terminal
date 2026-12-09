@@ -78,8 +78,12 @@ mod tests {
 
     #[test]
     fn small_payloads_pass() {
-        check_control_payload(br#"{"window": 20, "figis": ["A", "B"]}"#, MAX_ARGS_BYTES, true)
-            .unwrap();
+        check_control_payload(
+            br#"{"window": 20, "figis": ["A", "B"]}"#,
+            MAX_ARGS_BYTES,
+            true,
+        )
+        .unwrap();
         check_control_payload(b"", MAX_ARGS_BYTES, true).unwrap();
         check_control_payload(&[0xff, 0x00], MAX_HOST_PAYLOAD_BYTES, false).unwrap();
     }
@@ -91,7 +95,10 @@ mod tests {
         let bytes = serde_json::to_vec(&nested).unwrap();
         assert!(matches!(
             check_control_payload(&bytes, MAX_HOST_PAYLOAD_BYTES, true),
-            Err(SQuantError::JsonAnalyticalPayloadForbidden { elements: 1_001, .. })
+            Err(SQuantError::JsonAnalyticalPayloadForbidden {
+                elements: 1_001,
+                ..
+            })
         ));
         let ok: Vec<u32> = (0..1_000).collect();
         check_control_payload(&serde_json::to_vec(&ok).unwrap(), MAX_ARGS_BYTES, true).unwrap();

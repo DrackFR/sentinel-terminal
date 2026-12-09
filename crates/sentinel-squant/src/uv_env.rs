@@ -119,10 +119,7 @@ pub fn required_uv_version() -> Result<String, SQuantError> {
 
 /// Checks `uv --version` output (`uv 0.13.13 (…)`) against the pin.
 pub fn check_uv_version(version_output: &str, required: &str) -> Result<(), SQuantError> {
-    let found = version_output
-        .split_whitespace()
-        .nth(1)
-        .unwrap_or_default();
+    let found = version_output.split_whitespace().nth(1).unwrap_or_default();
     if found == required {
         Ok(())
     } else {
@@ -578,11 +575,18 @@ impl UvProvisioner {
                 .map_err(|e| SQuantError::io("read overlay lock", e))?;
             overlay_packages = requirement_names(&text);
             let mut pip = self.uv_command(req.offline);
-            pip.args(["pip", "install", "--require-hashes", "--no-deps", "--color", "never"])
-                .arg("--python")
-                .arg(venv_python(dir))
-                .arg("-r")
-                .arg(lock);
+            pip.args([
+                "pip",
+                "install",
+                "--require-hashes",
+                "--no-deps",
+                "--color",
+                "never",
+            ])
+            .arg("--python")
+            .arg(venv_python(dir))
+            .arg("-r")
+            .arg(lock);
             run_uv(pip, progress).await?;
         }
 
@@ -710,9 +714,7 @@ async fn run_uv(
     mut cmd: tokio::process::Command,
     progress: &mpsc::Sender<ProvisionEvent>,
 ) -> Result<(), SQuantError> {
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| SQuantError::io("spawn uv", e))?;
+    let mut child = cmd.spawn().map_err(|e| SQuantError::io("spawn uv", e))?;
     let mut tail: Vec<String> = Vec::new();
     if let Some(stderr) = child.stderr.take() {
         let mut lines = BufReader::new(stderr).lines();
@@ -811,9 +813,14 @@ mod tests {
     #[test]
     fn uv_is_pinned_exactly() {
         assert_eq!(required_uv_version().unwrap(), "0.13.13");
-        check_uv_version("uv 0.13.13 (f213d1e48 2026-12-04 x86_64-pc-windows-msvc)", "0.13.13")
-            .unwrap();
-        let err = check_uv_version("uv 0.13.12", "0.13.13").unwrap_err().to_string();
+        check_uv_version(
+            "uv 0.13.13 (f213d1e48 2026-12-04 x86_64-pc-windows-msvc)",
+            "0.13.13",
+        )
+        .unwrap();
+        let err = check_uv_version("uv 0.13.12", "0.13.13")
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("0.13.12") && err.contains("0.13.13"), "{err}");
         assert!(check_uv_version("", "0.13.13").is_err());
     }

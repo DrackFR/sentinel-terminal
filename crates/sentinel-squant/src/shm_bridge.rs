@@ -182,7 +182,9 @@ pub fn shm_dir() -> Result<&'static Path, SQuantError> {
     });
     match dir {
         Ok(path) => Ok(path.as_path()),
-        Err(e) => Err(SQuantError::Shm(format!("cannot create shm directory: {e}"))),
+        Err(e) => Err(SQuantError::Shm(format!(
+            "cannot create shm directory: {e}"
+        ))),
     }
 }
 
@@ -254,7 +256,11 @@ fn spare_pool() -> Option<&'static SparePool> {
                         continue;
                     }
                     if let Ok(spare) = make_spare(wanted) {
-                        let old = pool.slot.lock().ok().and_then(|mut slot| slot.replace(spare));
+                        let old = pool
+                            .slot
+                            .lock()
+                            .ok()
+                            .and_then(|mut slot| slot.replace(spare));
                         if let Some(old) = old {
                             drop(old.region);
                             delete_or_defer(&old.path);
@@ -329,7 +335,9 @@ pub fn write_batch(batch: &RecordBatch) -> Result<ShmBatch, SQuantError> {
         for buffer in &buffers {
             let end = offset + buffer.len();
             let Some(slot) = dst.get_mut(offset..end) else {
-                return Err(SQuantError::Shm("encoded stream overflowed its region".into()));
+                return Err(SQuantError::Shm(
+                    "encoded stream overflowed its region".into(),
+                ));
             };
             slot.copy_from_slice(buffer.as_slice());
             offset = end;
@@ -537,7 +545,10 @@ mod tests {
         let path = region_path(&desc.region_id).unwrap();
         assert!(path.exists());
         drop(back);
-        assert!(eventually_gone(&path), "region must be deleted when buffers drop");
+        assert!(
+            eventually_gone(&path),
+            "region must be deleted when buffers drop"
+        );
     }
 
     #[test]

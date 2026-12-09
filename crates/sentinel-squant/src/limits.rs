@@ -30,7 +30,9 @@ impl WorkerResourceLimits {
     pub fn clamp_to(&self, maxima: &Self) -> Self {
         Self {
             max_ram_mb: self.max_ram_mb.clamp(1, maxima.max_ram_mb.max(1)),
-            max_cpu_percent: self.max_cpu_percent.clamp(1, maxima.max_cpu_percent.clamp(1, 100)),
+            max_cpu_percent: self
+                .max_cpu_percent
+                .clamp(1, maxima.max_cpu_percent.clamp(1, 100)),
             execution_timeout_ms: self
                 .execution_timeout_ms
                 .clamp(1, maxima.execution_timeout_ms.max(1)),

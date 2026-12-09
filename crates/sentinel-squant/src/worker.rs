@@ -8,8 +8,8 @@ use tokio::process::{Child, ChildStdin};
 use tokio::sync::{mpsc, OwnedSemaphorePermit};
 
 use crate::egress::NetworkPolicy;
-use crate::protocol::{read_frame, write_frame, HostMsg, WorkerMsg};
 use crate::pool::spawn_sandboxed;
+use crate::protocol::{read_frame, write_frame, HostMsg, WorkerMsg};
 use crate::sandbox::{kill_tree, SandboxChild, SandboxSpawn};
 use crate::uv_env::EnvFingerprint;
 use crate::SQuantError;
@@ -98,7 +98,14 @@ impl Worker {
         let ready = tokio::time::timeout(STARTUP_TIMEOUT, async {
             loop {
                 match frames.recv().await {
-                    Some(Ok((WorkerMsg::Ready { pid, python, limits }, _))) => {
+                    Some(Ok((
+                        WorkerMsg::Ready {
+                            pid,
+                            python,
+                            limits,
+                        },
+                        _,
+                    ))) => {
                         return Ok((pid, python, limits));
                     }
                     Some(Ok(_)) => {}
@@ -118,7 +125,9 @@ impl Worker {
                 }
                 tracing::warn!(stderr_tail = %tail.join(" | "), "SQuant worker failed to start");
                 return Err(match e {
-                    SQuantError::Spawn(m) => SQuantError::Spawn(format!("{m}: {}", tail.join(" | "))),
+                    SQuantError::Spawn(m) => {
+                        SQuantError::Spawn(format!("{m}: {}", tail.join(" | ")))
+                    }
                     other => other,
                 });
             }
@@ -128,7 +137,11 @@ impl Worker {
             }
         };
         if reported_pid != pid {
-            tracing::warn!(pid, reported_pid, "worker interpreter PID differs from spawned PID");
+            tracing::warn!(
+                pid,
+                reported_pid,
+                "worker interpreter PID differs from spawned PID"
+            );
         }
         tracing::debug!(
             pid,

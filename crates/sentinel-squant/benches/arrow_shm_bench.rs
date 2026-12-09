@@ -27,7 +27,9 @@ fn bars() -> arrow_array::RecordBatch {
             }
         })
         .collect();
-    AnalyticalBatch::from_ohlcv(&bars).unwrap().into_record_batch()
+    AnalyticalBatch::from_ohlcv(&bars)
+        .unwrap()
+        .into_record_batch()
 }
 
 fn bench(c: &mut Criterion) {

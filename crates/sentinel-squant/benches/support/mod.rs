@@ -115,7 +115,8 @@ pub async fn run_ok(pool: &WorkerPool, spec: JobSpec) -> Vec<JobEvent> {
 /// `(p50, p95)` in milliseconds.
 pub fn percentiles(mut samples: Vec<f64>) -> (f64, f64) {
     samples.sort_by(f64::total_cmp);
-    let at = |q: f64| samples[((samples.len() as f64 * q).ceil() as usize).clamp(1, samples.len()) - 1];
+    let at =
+        |q: f64| samples[((samples.len() as f64 * q).ceil() as usize).clamp(1, samples.len()) - 1];
     (at(0.50), at(0.95))
 }
 
@@ -129,5 +130,7 @@ pub fn report(metric: &str, samples: Vec<f64>, budget_ms: f64) {
     } else {
         "FAIL"
     };
-    println!("BENCH {metric}: n={n} p50={p50:.3} ms p95={p95:.3} ms budget<{budget_ms} ms -> {status}");
+    println!(
+        "BENCH {metric}: n={n} p50={p50:.3} ms p95={p95:.3} ms budget<{budget_ms} ms -> {status}"
+    );
 }

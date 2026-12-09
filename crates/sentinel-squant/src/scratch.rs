@@ -139,7 +139,10 @@ mod tests {
         std::fs::write(dir.join("artifacts").join("blob"), vec![0u8; 2048]).unwrap();
         assert!(matches!(
             store.check_quota(Some("alpha")),
-            Err(SQuantError::ScratchQuotaExceeded { used_bytes: 2048, .. })
+            Err(SQuantError::ScratchQuotaExceeded {
+                used_bytes: 2048,
+                ..
+            })
         ));
         assert!(store.project_dir(Some("../etc")).is_err());
         assert!(store.project_dir(None).unwrap().ends_with(SESSION_SCRATCH));

@@ -34,8 +34,10 @@ impl HostService for Echo {
         inputs: Vec<AnalyticalBatch>,
     ) -> HostFuture {
         self.calls.fetch_add(1, Ordering::SeqCst);
-        self.rows
-            .fetch_add(inputs.iter().map(AnalyticalBatch::num_rows).sum(), Ordering::SeqCst);
+        self.rows.fetch_add(
+            inputs.iter().map(AnalyticalBatch::num_rows).sum(),
+            Ordering::SeqCst,
+        );
         let method = method.to_owned();
         Box::pin(async move {
             if method == "rows_json" {
@@ -144,13 +146,21 @@ async fn host_services_round_trip_deny_and_reject_forged_nonces() {
     let calls = echo.calls.load(Ordering::SeqCst);
     let out = run(&pool, job("forged_nonce")).await;
     expect_error(&out.exit, "PermissionError");
-    assert_eq!(echo.calls.load(Ordering::SeqCst), calls, "forged call must not reach the service");
+    assert_eq!(
+        echo.calls.load(Ordering::SeqCst),
+        calls,
+        "forged call must not reach the service"
+    );
 
     run(&pool, job("remember_nonce")).await.assert_ok();
     let calls = echo.calls.load(Ordering::SeqCst);
     let out = run(&pool, job("stale_nonce")).await;
     expect_error(&out.exit, "PermissionError");
-    assert_eq!(echo.calls.load(Ordering::SeqCst), calls, "stale nonce must be rejected");
+    assert_eq!(
+        echo.calls.load(Ordering::SeqCst),
+        calls,
+        "stale nonce must be rejected"
+    );
 
     // An allowlist entry is required even for registered services.
     let mut spec = job("empty_call");
@@ -159,7 +169,10 @@ async fn host_services_round_trip_deny_and_reject_forged_nonces() {
     run(&pool, job("empty_call")).await.assert_ok();
 
     // JSON analytical payloads are refused in both directions.
-    expect_error(&run(&pool, job("json_rows_payload")).await.exit, "ValueError");
+    expect_error(
+        &run(&pool, job("json_rows_payload")).await.exit,
+        "ValueError",
+    );
     expect_error(&run(&pool, job("json_rows_reply")).await.exit, "ValueError");
 }
 
@@ -202,7 +215,10 @@ async fn egress_policy_is_enforced_inside_workers() {
             port: 443,
         }]);
         assert!(
-            matches!(pool.submit(spec).await, Err(SQuantError::InvalidEgressRule(_))),
+            matches!(
+                pool.submit(spec).await,
+                Err(SQuantError::InvalidEgressRule(_))
+            ),
             "{host} must be rejected before dispatch"
         );
     }

@@ -78,7 +78,9 @@ impl std::fmt::Debug for ServiceRegistry {
             .read()
             .map(|s| s.keys().copied().collect())
             .unwrap_or_default();
-        f.debug_struct("ServiceRegistry").field("services", &names).finish()
+        f.debug_struct("ServiceRegistry")
+            .field("services", &names)
+            .finish()
     }
 }
 
@@ -143,7 +145,13 @@ mod tests {
         fn name(&self) -> &'static str {
             self.0
         }
-        fn call(&self, _: HostCallContext, _: &str, _: Vec<u8>, _: Vec<AnalyticalBatch>) -> HostFuture {
+        fn call(
+            &self,
+            _: HostCallContext,
+            _: &str,
+            _: Vec<u8>,
+            _: Vec<AnalyticalBatch>,
+        ) -> HostFuture {
             Box::pin(async { Ok(HostCallReply::default()) })
         }
     }
