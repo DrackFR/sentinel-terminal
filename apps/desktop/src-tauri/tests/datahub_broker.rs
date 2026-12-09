@@ -1380,6 +1380,10 @@ fn coalesces_500_tps_over_12_topics_at_16_and_8_ms_with_bounded_ram() {
             if report.topics_flushed > 0 {
                 tick_with_frames.push(tick);
             }
+            // SPEC-0006 A7: book replay has its own 8 MB ceiling; ring plus replay ≤ 16 MB.
+            let replay = broker.replay_bytes();
+            assert!(replay <= 8 * 1024 * 1024, "{replay}");
+            assert!(broker.ring_bytes() + replay <= 16 * 1024 * 1024, "{replay}");
         }
         // Streaming topics coalesce over max(cadence, 16 ms): every tick at 16 ms, every
         // second tick at 8 ms; never one frame per tick of data.
@@ -1427,6 +1431,128 @@ fn coalesces_500_tps_over_12_topics_at_16_and_8_ms_with_bounded_ram() {
         );
         assert_eq!(broker.stats().dropped_overflow, 0);
     }
+}
+
+#[test]
+fn replay_ram_is_bounded_per_book_topic_and_in_total() {
+    /// Accepts every frame and keeps none, so only the broker holds frame bytes.
+    struct Discard;
+    impl FrameSink for Discard {
+        fn send_frame(&self, _frame: Vec<u8>) -> bool {
+            true
+        }
+    }
+    const DELTAS_PER_FLUSH: u64 = 16;
+
+    // No book sink → no replay cache.
+    let (_, idle) = rig();
+    let f = figi(1);
+    let quote_topic = DataHubTopic::MarketQuote(f.clone());
+    idle.subscribe_topic(&quote_topic.to_string(), Arc::new(Discard))
+        .unwrap();
+    idle.accept(env(quote_topic, 1, T0, quote(&f, T0, 1.0)))
+        .unwrap();
+    let book_topic = DataHubTopic::MarketBook(f.clone());
+    idle.accept(env(
+        book_topic,
+        1,
+        T0,
+        snapshot(InstrumentKey::Figi(f), T0, 1),
+    ))
+    .unwrap();
+    idle.flush_tick();
+    assert_eq!(idle.replay_bytes(), 0);
+
+    let (_, broker) = rig();
+    assert_eq!(broker.replay_bytes(), 0);
+    let books: Vec<(DataHubTopic, InstrumentKey)> = (1..=12)
+        .map(|n| {
+            (
+                DataHubTopic::MarketBook(figi(n)),
+                InstrumentKey::Figi(figi(n)),
+            )
+        })
+        .collect();
+    let bound = ring_budget_bytes(&TopicPolicy::for_topic(&books[0].0));
+    assert_eq!(bound, 655_360);
+    let handles: Vec<u32> = books
+        .iter()
+        .map(|(topic, _)| {
+            broker
+                .subscribe_topic(&topic.to_string(), Arc::new(Discard))
+                .unwrap()
+        })
+        .collect();
+    let mut seq = vec![0_u64; books.len()];
+    let mut held = vec![0_usize; books.len()];
+    let snapshot_all = |seq: &mut [u64], held: &mut [usize]| {
+        for (i, (topic, key)) in books.iter().enumerate() {
+            seq[i] += 1;
+            broker
+                .accept(env(
+                    topic.clone(),
+                    seq[i],
+                    T0,
+                    snapshot(key.clone(), T0, seq[i]),
+                ))
+                .unwrap();
+        }
+        broker.flush_tick();
+        let total = broker.replay_bytes();
+        assert!(total > 0 && total <= 12 * bound, "{total}");
+        // Every book holds the same single snapshot frame.
+        assert_eq!(total % books.len(), 0, "{total}");
+        held.fill(total / books.len());
+    };
+    snapshot_all(&mut seq, &mut held);
+
+    // Round robin: one topic gets deltas per flush, so the change in `replay_bytes()` is
+    // exactly that topic's cache. A cache that would pass its bound is emptied (A6).
+    let mut reached = vec![false; books.len()];
+    let mut peak_total = 0;
+    let mut flushes = 0;
+    while reached.contains(&false) {
+        for (i, (topic, key)) in books.iter().enumerate() {
+            if reached[i] {
+                continue;
+            }
+            let before = broker.replay_bytes();
+            for _ in 0..DELTAS_PER_FLUSH {
+                seq[i] += 1;
+                broker
+                    .accept(env(
+                        topic.clone(),
+                        seq[i],
+                        T0,
+                        delta(key.clone(), T0, seq[i], 0.5),
+                    ))
+                    .unwrap();
+            }
+            broker.flush_tick();
+            flushes += 1;
+            let total = broker.replay_bytes();
+            assert!(total <= 12 * bound, "{total} > 12 × {bound}");
+            let others = before - held[i];
+            held[i] = total - others;
+            assert!(held[i] <= bound, "topic {i}: {} > {bound}", held[i]);
+            if held[i] == 0 {
+                reached[i] = true;
+            }
+            peak_total = peak_total.max(total);
+        }
+        assert!(flushes < 100_000, "replay caches never reached their bound");
+    }
+    // All twelve caches were close to their bound at the same time.
+    assert!(peak_total > 11 * bound, "{peak_total}");
+    assert_eq!(broker.replay_bytes(), 0, "every overflowed cache is empty");
+    assert_eq!(broker.stats().dropped_overflow, 0);
+
+    // Teardown releases the caches (A5/A6).
+    snapshot_all(&mut seq, &mut held);
+    for handle in handles {
+        broker.unsubscribe_topic(handle).unwrap();
+    }
+    assert_eq!(broker.replay_bytes(), 0);
 }
 
 #[test]
