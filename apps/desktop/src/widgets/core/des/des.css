@@ -303,13 +303,22 @@
   z-index: 2;
 }
 
-.des-chart__theme {
+/* Chart notes (theme unavailable, adjustment unavailable), stacked at the top left of the plot. */
+.des-chart__notes {
   position: absolute;
   left: 8px;
   top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 70%;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.des-chart__theme {
   font-size: var(--fs-label);
   color: var(--text-faint);
-  z-index: 2;
 }
 
 /* ---------- key/values and tables ---------- */
@@ -440,3 +449,4 @@
   bottom: 6px;
   z-index: 3;
 }
+

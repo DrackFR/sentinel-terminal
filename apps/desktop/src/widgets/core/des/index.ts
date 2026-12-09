@@ -31,12 +31,26 @@ import { isDemoFrozen, withDemoFallback } from "../data/demo-hub";
 import type { FreshnessMeta } from "../data/types";
 import { DEMO_INSTANT_MS, demoMeta } from "../data/types";
 import { micTimeZone } from "../qm/lists/time";
+import { ADJUSTMENT_LABELS } from "../chart/toolbar/top-bar";
 import { Tips, isEditableTarget } from "./common";
-import { type Cell, type DerivedId, type PriceInput, deriveRows, priceCell, profileCell, servedCell } from "./derive";
+import {
+  type Cell,
+  type DerivedId,
+  NOT_REPORTED,
+  PROFILE_UNAVAILABLE_TIP,
+  type PriceInput,
+  SNAPSHOT_UNAVAILABLE,
+  SNAPSHOT_UNAVAILABLE_TIP,
+  deriveRows,
+  missing,
+  priceCell,
+  profileCell,
+  servedCell,
+} from "./derive";
 import type { ServedFormat } from "./derive";
 import { createEps } from "./eps";
 import { createIdentity } from "./identity";
-import { createPriceCard } from "./price-card";
+import { type LastClose, createPriceCard } from "./price-card";
 import { createQuoteStrip } from "./quote-strip";
 import { createRail } from "./rail";
 import { createRatings } from "./ratings";
@@ -97,6 +111,9 @@ const SERVED_ROWS: readonly (readonly [string, string, ServedFormat])[] = [
   ["short", "short_pct_float", "pct"],
   ["short_r", "short_ratio_days", "num2"],
 ];
+/** Rail rows served from `ref.profile` (FIGI comes from the panel when the profile fails). */
+const PROFILE_ROWS: readonly string[] = ["exchange", "currency", "employees", "isin", "lei", "cik_cnpj", "opendata", "mic"];
+export const FIGI_FROM_PANEL = "Canonical FIGI from the panel";
 const RAIL_DERIVED: readonly DerivedId[] = ["p_sales", "p_book", "ev_ebitda", "ev_r", "ev", "trl_pe", "fwd_pe", "trl_yld", "fwd_yld"];
 
 const CODE_RANK: Readonly<Record<string, number>> = { A: 0, L: 1, "*": 2, S: 3, STALE: 4 };
@@ -183,7 +200,8 @@ export function mountDes(container: HTMLElement, ctx: WidgetMountContext): DesHa
   let quoteMeta: FreshnessMeta | null = null;
   let lastFrameAt = Date.now();
   let silent = false;
-  let lastClose: number | null = null;
+  let lastClose: LastClose | null = null;
+  let snapshotFailed = false;
   let dirty = false;
   let frame: Frame | null = null;
   let silenceTimer: ReturnType<typeof setInterval> | undefined;
@@ -208,8 +226,8 @@ export function mountDes(container: HTMLElement, ctx: WidgetMountContext): DesHa
     timeZone: () => tz,
     onDemo: () => setDemo(),
     onBusy: (b) => host?.setBusy(b),
-    onLastClose: (c) => {
-      lastClose = c;
+    onLastClose: (last) => {
+      lastClose = last;
       updateDerived();
     },
   });
@@ -227,18 +245,22 @@ export function mountDes(container: HTMLElement, ctx: WidgetMountContext): DesHa
 
   const currentPrice = (): PriceInput => {
     const ccy = profile?.currency ?? null;
-    if (quote !== null && Number.isFinite(quote.last)) return { value: quote.last, ccy, source: quoteMeta?.sourceProvider ?? "quote", label: "live quote" };
-    if (lastClose !== null) return { value: lastClose, ccy, source: demo ? "demo" : "OHLCV history", label: "last close" };
-    return { value: null, ccy, source: "quote", label: "no price yet" };
+    if (quote !== null && Number.isFinite(quote.last)) {
+      return { value: quote.last, ccy, source: quoteMeta?.sourceProvider ?? "quote", label: "live quote", knownAtUtc: quoteMeta?.updatedAtUtc ?? null };
+    }
+    if (lastClose !== null) {
+      return { value: lastClose.close, ccy, source: demo ? "demo" : "OHLCV history", label: `last close, ${ADJUSTMENT_LABELS[lastClose.mode]}`, knownAtUtc: lastClose.timeUtc };
+    }
+    return { value: null, ccy, source: "quote", label: "no price yet", knownAtUtc: null };
   };
 
   function updateDerived(force = false): void {
     if (disposed) return;
     const p = currentPrice();
-    const key = `${p.value}|${p.ccy}|${p.source}|${p.label}`;
+    const key = `${p.value}|${p.ccy}|${p.source}|${p.label}|${p.knownAtUtc}`;
     if (!force && key === derivedKey) return;
     derivedKey = key;
-    const cells = deriveRows(p, snapshot);
+    const cells = deriveRows(p, snapshot, snapshotFailed ? SNAPSHOT_UNAVAILABLE : NOT_REPORTED);
     for (const id of RAIL_DERIVED) rail.set(id, cells[id]);
     stats.set("Market Cap", cells.market_cap);
     stats.set("Price", priceCell(p, priceDigits(p.value)));
@@ -353,6 +375,24 @@ export function mountDes(container: HTMLElement, ctx: WidgetMountContext): DesHa
     if (!disposed) log.warn("des dataset failed", { dataset });
   };
   const setCell = (id: string, cell: Cell): void => rail.set(id, cell);
+  setCell("figi", { value: null, text: figi, tooltip: FIGI_FROM_PANEL, missing: false });
+
+  /** ref.profile rejected or returned no row: every profile-sourced row says so. */
+  const profileFailed = (): void => {
+    identity.setError();
+    for (const id of PROFILE_ROWS) setCell(id, missing(PROFILE_UNAVAILABLE_TIP));
+    setCell("figi", { value: null, text: figi, tooltip: FIGI_FROM_PANEL, missing: false });
+  };
+
+  /** ref.snapshot rejected: the served rows, Shares Out and the derived inputs say so. */
+  const snapshotUnavailable = (): void => {
+    snapshotFailed = true;
+    snapshot = new Map();
+    rail.setSnapshotError(true);
+    for (const [id] of SERVED_ROWS) setCell(id, missing(SNAPSHOT_UNAVAILABLE_TIP));
+    stats.set("Shares Out", missing(SNAPSHOT_UNAVAILABLE_TIP));
+    updateDerived(true);
+  };
 
   const applyProfile = (p: ProfileRow): void => {
     profile = p;
@@ -387,12 +427,12 @@ export function mountDes(container: HTMLElement, ctx: WidgetMountContext): DesHa
     .then((buf) => {
       if (disposed) return;
       const p = decodeProfile(buf);
-      if (p === null) identity.setError();
+      if (p === null) profileFailed();
       else applyProfile(p);
     })
     .catch(() => {
       failed(DATASET_PROFILE);
-      if (!disposed) identity.setError();
+      if (!disposed) profileFailed();
     });
 
   const pSnapshot = fetchDs(DATASET_SNAPSHOT)
@@ -405,12 +445,12 @@ export function mountDes(container: HTMLElement, ctx: WidgetMountContext): DesHa
     })
     .catch(() => {
       failed(DATASET_SNAPSHOT);
-      if (!disposed) rail.setSnapshotError(true);
+      if (!disposed) snapshotUnavailable();
     });
 
   const pEps = Promise.all([fetchDs(DATASET_EPS), pProfile])
     .then(([buf]) => {
-      if (!disposed) eps.setRows(decodeEps(buf), profile?.fiscalYearEndMonth ?? null);
+      if (!disposed) eps.setRows(decodeEps(buf), profile?.fiscalYearEndMonth ?? null, asOfUtc);
     })
     .catch(() => {
       failed(DATASET_EPS);

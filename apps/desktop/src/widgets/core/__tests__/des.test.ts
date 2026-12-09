@@ -11,12 +11,15 @@ import { registerPanelHost } from "../../../ui";
 import type { ExportFormat, ExportResult, PanelHost } from "../../../ui";
 import { encodeRows } from "../data/arrow";
 import { DATASET_PROFILE, DATASET_SCHEMAS } from "../data/datasets";
+import { ADJUSTMENT_UNAVAILABLE_LEAD, ADJUSTMENT_UNAVAILABLE_REST } from "../chart/widget";
+import { PROFILE_UNAVAILABLE_TIP, SNAPSHOT_UNAVAILABLE_TIP } from "../des/derive";
 import { DEMO_SECURITIES, demoSecurityBySymbol } from "../data/demo-securities";
 import type { DemoSecurity } from "../data/demo-securities";
 import { DEMO_TICK_MS } from "../data/demo-hub";
 import { demoProfileRow } from "../data/fixtures";
 import {
   DES_REGIONS,
+  FIGI_FROM_PANEL,
   KEY_FUNCTIONS,
   LINKED_FUNCTIONS_TOOLTIP,
   NO_PARENT_BADGE,
@@ -83,6 +86,10 @@ interface HubOptions {
   readonly serve?: Readonly<Record<string, ArrayBuffer>>;
   /** Custom query handler for perf ("cached fixtures"). */
   readonly query?: (r: ArrowQueryRequest) => ArrayBuffer;
+  /** Reject every non-Raw OHLCV mode with `{ kind: 'adjustment_unavailable' }` (the main-branch hub). */
+  readonly rejectAdjusted?: boolean;
+  /** The quote subscription rejects with a plain error (no live price). */
+  readonly noQuotes?: boolean;
 }
 
 /** The mock DataHub: zero-length query results and "mock" quote frames, so the DEMO adapter serves. */
@@ -92,6 +99,7 @@ function mockHub(o: HubOptions = {}): FakeHub {
   let subscribed = 0;
   const hub: DataHubClient = {
     async subscribeTopic(_topic, cb) {
+      if (o.noQuotes === true) throw new Error("quote feed down");
       active++;
       subscribed++;
       queueMicrotask(() => cb(new ArrayBuffer(0), { code: "A", sourceProvider: "mock", updatedAtUtc: "2026-12-07T15:45:01Z" }));
@@ -104,6 +112,7 @@ function mockHub(o: HubOptions = {}): FakeHub {
       if (o.query !== undefined) return o.query(r);
       if (r.kind === "dataset" && o.fail?.includes(r.dataset) === true) throw new Error("storage failure");
       if (r.kind === "dataset" && o.serve?.[r.dataset] !== undefined) return o.serve[r.dataset] as ArrayBuffer;
+      if (r.kind === "ohlcv" && r.mode !== "Raw" && o.rejectAdjusted === true) throw { kind: "adjustment_unavailable", detail: { mode: r.mode } };
       if (r.kind === "ohlcv" && r.interval === "1m" && o.rejectIntraday === true) {
         throw { kind: "not_ready", detail: { component: "fetch_ohlcv_arrow.interval" } };
       }
@@ -712,6 +721,99 @@ describe("DES price chart card (Lightweight Charts, §4.4.5)", () => {
     runFrames();
     expect(lwc.calls.length).toBe(calls);
     document.documentElement.classList.remove("theme-y");
+  });
+});
+
+describe("DES price card adjustment fallback (D3)", () => {
+  const ohlcvModes = (queries: readonly ArrowQueryRequest[]): string[] => queries.flatMap((r) => (r.kind === "ohlcv" ? [`${r.interval}:${r.mode}`] : []));
+
+  it("a hub rejecting non-Raw modes is asked again for Raw, keeps Raw for the mount and says so", async () => {
+    const fake = mockHub({ rejectAdjusted: true, rejectIntraday: true, noQuotes: true });
+    const h = mount(makeCtx(fake.hub));
+    await settle(h);
+    expect(ohlcvModes(fake.queries)).toEqual(["1d:SplitAdjusted", "1d:Raw"]);
+    const price = q('[data-region="price"]');
+    expect(price.querySelector(".des-chart__overlay")?.hasAttribute("hidden")).toBe(true);
+    expect(q(".des-chart__adj .ui-statement__lead", price).textContent).toBe(ADJUSTMENT_UNAVAILABLE_LEAD);
+    expect(q(".des-chart__adj .ui-statement", price).textContent).toBe(`${ADJUSTMENT_UNAVAILABLE_LEAD} ${ADJUSTMENT_UNAVAILABLE_REST}`);
+    expect(q(".des-chart__adj", price).hidden).toBe(false);
+    expect(q(".des-chart", price).dataset["mode"]).toBe("Raw");
+    expect((lwc.liveCharts()[0]?.series[0]?.data.length ?? 0) > 200).toBe(true);
+    // onLastClose fired: the Stats price is the last Raw close with its bar time as known_at.
+    const px = statsValue("Price");
+    expect(px.classList.contains("is-missing")).toBe(false);
+    expect(px.dataset["provenance"]).toMatch(/\(last close, Raw, source demo, known at \d{4}-\d\d-\d\dT00:00:00\.000Z\)/);
+    expect(statsValue("Market Cap").classList.contains("is-missing")).toBe(false);
+    // Later loads of this mount ask for Raw directly (intraday falls back to Raw demo history).
+    const intraday = [...price.querySelectorAll<HTMLButtonElement>(".ui-seg__item")].find((b) => b.textContent === "Intraday");
+    intraday?.click();
+    await tick();
+    await tick();
+    expect(ohlcvModes(fake.queries)).toEqual(["1d:SplitAdjusted", "1d:Raw", "1m:Raw"]);
+    expect(q(".des-card__demo .ui-demo-badge", price).textContent).toBe("Demo data");
+    expect((lwc.liveCharts()[0]?.series[0]?.data.length ?? 0) > 0).toBe(true);
+  });
+
+  it("a hub serving SplitAdjusted shows no adjustment note", async () => {
+    const fake = mockHub();
+    const h = mount(makeCtx(fake.hub));
+    await settle(h);
+    expect(ohlcvModes(fake.queries)).toEqual(["1d:SplitAdjusted"]);
+    expect(q('[data-region="price"] .des-chart__adj').hidden).toBe(true);
+    expect(q('[data-region="price"] .des-chart').dataset["mode"]).toBe("SplitAdjusted");
+  });
+
+  it("the live price's tooltip carries the quote's known_at (D5)", async () => {
+    const h = mount(makeCtx(mockHub().hub));
+    await settle(h);
+    expect(statsValue("Price").dataset["provenance"]).toContain("(live quote, source demo, known at 2026-12-07T15:45:01Z)");
+    expect(statsValue("Market Cap").dataset["provenance"]).toContain("known at 2026-12-07T15:45:01Z");
+  });
+});
+
+describe("DES dataset failures keep provenance on every rail row", () => {
+  const PROFILE_ROWS = ["exchange", "currency", "employees", "isin", "lei", "cik_cnpj", "opendata", "mic"];
+  const SERVED = ["float", "insiders", "institutions", "yld_5y", "payout", "ex_div", "div_date", "beta", "short", "short_r"];
+
+  for (const how of ["reject", "no row"] as const) {
+    it(`ref.profile ${how}: profile rows say so and FIGI comes from the panel`, async () => {
+      const opts: HubOptions =
+        how === "reject" ? { fail: [DATASET_PROFILE] } : { serve: { [DATASET_PROFILE]: encodeRows(DATASET_SCHEMAS[DATASET_PROFILE], []) } };
+      const h = mount(makeCtx(mockHub(opts).hub));
+      await settle(h);
+      for (const id of PROFILE_ROWS) {
+        const v = railValue(id);
+        expect(v.textContent, id).toBe("—");
+        expect(v.classList.contains("is-missing"), id).toBe(true);
+        expect(v.dataset["provenance"], id).toBe(PROFILE_UNAVAILABLE_TIP);
+      }
+      const f = railValue("figi");
+      expect(f.textContent).toBe(NVDA.figi);
+      expect(f.classList.contains("is-missing")).toBe(false);
+      expect(f.dataset["provenance"]).toBe(FIGI_FROM_PANEL);
+      expect(q('[data-region="identity"] .ui-statement__lead').textContent).toBe("Profile unavailable.");
+    });
+  }
+
+  it("ref.snapshot reject: served rows and Shares Out say so; derived tooltips name the snapshot as unavailable", async () => {
+    const h = mount(makeCtx(mockHub({ fail: ["ref.snapshot"] }).hub));
+    await settle(h);
+    for (const id of SERVED) {
+      const v = railValue(id);
+      expect(v.textContent, id).toBe("—");
+      expect(v.dataset["provenance"], id).toBe(SNAPSHOT_UNAVAILABLE_TIP);
+    }
+    const shares = statsValue("Shares Out");
+    expect(shares.textContent).toBe("—");
+    expect(shares.dataset["provenance"]).toBe(SNAPSHOT_UNAVAILABLE_TIP);
+    for (const id of ["p_sales", "p_book", "ev_ebitda", "ev_r", "ev", "trl_pe", "fwd_pe", "trl_yld", "fwd_yld"]) {
+      const tip = railValue(id).dataset["provenance"] ?? "";
+      expect(railValue(id).textContent, id).toBe("—");
+      expect(tip, id).toContain("missing: Snapshot unavailable");
+      expect(tip, id).not.toContain("Not reported by the source");
+    }
+    expect(statsValue("Market Cap").dataset["provenance"]).toContain("Shares Out missing: Snapshot unavailable");
+    expect(railValue("exchange").textContent).toBe("XNAS");
   });
 });
 

@@ -7,6 +7,7 @@ import { fmtNumber } from "../../../ui/format";
 import { h } from "../../../ui/types";
 import type { EpsRow } from "../data/datasets";
 import { type Card, card, monthLong, monthShort } from "./common";
+import { MISSING } from "./derive";
 
 export const EPS_TITLE = "EPS ESTIMATES";
 export const EPS_ROW_LABELS = ["Date", "EPS"] as const;
@@ -25,9 +26,24 @@ export interface EpsColumn {
 const QUARTER_RE = /^(\d{4})Q([1-4])$/;
 const FY_RE = /^FY(\d{4})$/;
 
-/** The next quarter and the next two fiscal years, in that order (missing ones are skipped). */
-export function pickEpsColumns(rows: readonly EpsRow[]): EpsColumn[] {
-  const byEnd = [...rows].sort((a, b) => a.periodEnd.localeCompare(b.periodEnd));
+/** The UTC calendar date ("YYYY-MM-DD") of an ISO date or timestamp; null when unparseable. */
+function isoDay(iso: string | null): string | null {
+  if (iso === null) return null;
+  const m = /^\d{4}-\d{2}-\d{2}/.exec(iso);
+  return m === null ? null : m[0];
+}
+
+/**
+ * The next quarter and the next two fiscal years as of `asOfUtc`, in that order (missing ones are
+ * skipped). Periods already reported before the as-of date (report date, else period end) are past.
+ */
+export function pickEpsColumns(rows: readonly EpsRow[], asOfUtc: string): EpsColumn[] {
+  const asOf = isoDay(asOfUtc);
+  const upcoming = rows.filter((r) => {
+    const day = isoDay(r.reportDate ?? r.periodEnd);
+    return asOf === null || day === null || day >= asOf;
+  });
+  const byEnd = upcoming.sort((a, b) => a.periodEnd.localeCompare(b.periodEnd));
   const out: EpsColumn[] = [];
   const q = byEnd.find((r) => QUARTER_RE.test(r.period));
   if (q !== undefined) out.push({ header: `Q${QUARTER_RE.exec(q.period)?.[2] ?? ""}`, row: q });
@@ -56,7 +72,7 @@ export function fiscalYearEnd(profileMonth: number | null, rows: readonly EpsRow
 
 export interface EpsCard {
   readonly card: Card;
-  setRows(rows: readonly EpsRow[], fyEndMonth: number | null): void;
+  setRows(rows: readonly EpsRow[], fyEndMonth: number | null, asOfUtc: string): void;
   destroy(): void;
 }
 
@@ -68,10 +84,10 @@ export function createEps(): EpsCard {
 
   return {
     card: c,
-    setRows(rows, fyEndMonth) {
+    setRows(rows, fyEndMonth, asOfUtc) {
       const month = fiscalYearEnd(fyEndMonth, rows);
       note.textContent = `(FY ends ${month ?? "—"})`;
-      const cols = pickEpsColumns(rows);
+      const cols = pickEpsColumns(rows, asOfUtc);
       if (cols.length === 0) {
         c.statement("No estimates.", "The source has no consensus estimates for this security.");
         return;
@@ -80,14 +96,17 @@ export function createEps(): EpsCard {
         { id: "date", label: "Date", cells: cols.map((col) => reportMonth(col.row.reportDate)) },
         { id: "eps", label: "EPS", cells: cols.map((col) => (col.row.epsMean === null ? null : fmtNumber(col.row.epsMean, { dp: 2 }))) },
       ];
+      // Date stays above EPS: every column sorts on a constant (a header click keeps the row order;
+      // the kit sort is stable) and the text is drawn by `render`.
       const columns: Column<Line>[] = [
-        { id: "label", header: "", width: "minmax(60px, 1fr)", value: (r) => r.label },
+        { id: "label", header: "", width: "minmax(60px, 1fr)", value: () => null, render: (r) => h("span", "", r.label) },
         ...cols.map(
           (col, i): Column<Line> => ({
             id: col.row.period,
             header: col.header,
             align: "right",
-            value: (r) => r.cells[i] ?? null,
+            value: () => null,
+            render: (r) => h("span", "", r.cells[i] ?? MISSING),
           }),
         ),
       ];

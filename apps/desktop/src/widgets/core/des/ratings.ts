@@ -37,6 +37,12 @@ export function recentRatings(rows: readonly RatingRow[], n = RATINGS_MAX_ROWS):
   return [...rows].sort((a, b) => Date.parse(b.actionTsUtc) - Date.parse(a.actionTsUtc)).slice(0, n);
 }
 
+/** The action instant (epoch ms) for sorting; null when unparseable. */
+export function actionTime(r: RatingRow): number | null {
+  const t = Date.parse(r.actionTsUtc);
+  return Number.isFinite(t) ? t : null;
+}
+
 function dateFormatter(tz: string): Intl.DateTimeFormat {
   const o: Intl.DateTimeFormatOptions = { month: "2-digit", day: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
   try {
@@ -96,7 +102,15 @@ export function createRatings(ctx: WidgetMountContext): RatingsCard {
         return span;
       },
     },
-    { id: "date", header: "Date", align: "right", width: "minmax(0, 1fr)", value: (r) => fmtActionDate(r.actionTsUtc, tz) },
+    {
+      id: "date",
+      header: "Date",
+      align: "right",
+      width: "minmax(0, 1fr)",
+      // Sorts chronologically on the instant; the exchange-time text is drawn by `render`.
+      value: (r) => actionTime(r),
+      render: (r) => h("span", "", fmtActionDate(r.actionTsUtc, tz)),
+    },
   ];
 
   return {

@@ -3,6 +3,8 @@
 // histogram pane, dotted last-price line, last-price and volume tags on the right axis, month ticks.
 // Every colour comes from chart/theme.ts; a theme change repaints once per rAF (hidden: on show).
 // Intraday asks C2 for '1m'; the C2 interval rejection (A3.5) shows the explicit demo history.
+// The card asks for SplitAdjusted bars; a hub that rejects the mode ({ kind: 'adjustment_unavailable' })
+// is asked again for Raw bars, Raw is kept for this mount and the card says so (G's wording).
 import { CandlestickSeries, ColorType, HistogramSeries, LineStyle, TickMarkType, createChart } from "lightweight-charts";
 import type {
   CandlestickData,
@@ -21,6 +23,7 @@ import { DemoBadge, Segmented, Statement } from "../../../ui";
 import { h } from "../../../ui/types";
 import { getLogger } from "../../../telemetry/logger";
 import { decodeOhlcvArrow } from "../chart/arrow_ohlcv_adapter";
+import { ADJUSTMENT_UNAVAILABLE_LEAD, ADJUSTMENT_UNAVAILABLE_REST } from "../chart/widget";
 import { formatBarDate } from "../chart/core/legend";
 import { lastPriceRole, lastPricedIndex, toOhlcData, toVolumeData } from "../chart/core/series";
 import type { ColorRole } from "../chart/core/series";
@@ -45,6 +48,24 @@ export const NO_BARS_LEAD = "No bars in this range.";
 const DAY_MS = 86_400_000;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
 
+/** The last priced daily bar of the 1-year history (the derived rows' fallback price). */
+export interface LastClose {
+  readonly close: number;
+  /** The bar's time, ISO 8601 UTC (its known_at). */
+  readonly timeUtc: string;
+  /** The adjustment mode the bar was served in. */
+  readonly mode: PriceAdjustmentMode;
+}
+
+/** The error kind of a rejected hub query (`{ kind }`), or null. */
+function errKind(err: unknown): string | null {
+  return typeof err === "object" && err !== null && typeof (err as { kind?: unknown }).kind === "string" ? (err as { kind: string }).kind : null;
+}
+
+export function isAdjustmentRejection(err: unknown): boolean {
+  return errKind(err) === "adjustment_unavailable";
+}
+
 export interface PriceCardOptions {
   readonly ctx: WidgetMountContext;
   readonly hub: DataHubClient;
@@ -59,8 +80,8 @@ export interface PriceCardOptions {
   /** Explicit demo history was shown (C2 interval rejection). */
   readonly onDemo: () => void;
   readonly onBusy: (busy: boolean) => void;
-  /** The last daily close of the 1-year history (the derived rows' fallback price). */
-  readonly onLastClose: (close: number | null) => void;
+  /** The last daily close of the 1-year history (the derived rows' fallback price); null when none. */
+  readonly onLastClose: (last: LastClose | null) => void;
 }
 
 export interface PriceCard {
@@ -68,6 +89,8 @@ export interface PriceCard {
   /** Resolves when the first range has rendered (or failed with a statement). */
   readonly ready: Promise<void>;
   readonly range: PriceRange;
+  /** The adjustment mode the card asks for (Raw after an adjustment rejection). */
+  readonly mode: PriceAdjustmentMode;
   setRange(range: PriceRange): Promise<void>;
   setVisible(visible: boolean): void;
   /** PNG of the chart (Options -> Export PNG); null when no chart exists. */
@@ -107,6 +130,16 @@ export function lastSession(bars: Bars): Bars {
   return sliceBars(bars, a);
 }
 
+/** The last priced bar's close, time (ISO) and mode; null when no bar is priced. */
+export function lastCloseOf(bars: Bars, mode: PriceAdjustmentMode): LastClose | null {
+  const i = lastPricedIndex(bars);
+  if (i < 0) return null;
+  const close = bars.close[i];
+  const t = bars.time[i];
+  if (close === undefined || !Number.isFinite(close) || t === undefined || !Number.isFinite(t)) return null;
+  return { close, timeUtc: new Date(t * 1000).toISOString(), mode };
+}
+
 const ns = (ms: number): bigint => BigInt(Math.floor(ms)) * 1_000_000n;
 
 function zoneParts(t: number, tz: string): { hh: string; mm: string } {
@@ -141,8 +174,13 @@ export function createPriceCard(o: PriceCardOptions): PriceCard {
   overlay.hidden = true;
   const themeNote = h("div", "des-chart__theme", THEME_UNAVAILABLE_TEXT);
   themeNote.hidden = true;
+  const adjNote = h("div", "des-chart__adj");
+  adjNote.hidden = true;
   c.body.classList.add("des-card__b--chart");
-  c.body.append(chartHost, overlay, themeNote);
+  const notes = h("div", "des-chart__notes");
+  notes.append(themeNote, adjNote);
+  c.body.append(chartHost, overlay, notes);
+  chartHost.dataset["mode"] = PRICE_MODE;
 
   const warned = new Set<string>();
   let pal: ChartPalette = readChartPalette({ warned }).palette;
@@ -151,6 +189,8 @@ export function createPriceCard(o: PriceCardOptions): PriceCard {
   let disposed = false;
   let seq = 0;
   let demoBadge: { destroy(): void } | null = null;
+  let mode: PriceAdjustmentMode = PRICE_MODE;
+  let adjStatement: { destroy(): void } | null = null;
 
   const intraday = (): boolean => range === "intraday";
 
@@ -297,23 +337,50 @@ export function createPriceCard(o: PriceCardOptions): PriceCard {
     figi: o.figi,
     startNs: ns(startMs),
     endNs: ns(o.nowMs),
-    mode: PRICE_MODE,
+    mode,
     asOfUtc: o.asOfUtc,
     interval,
   });
 
+  /** Raw from now on for this mount, with G's inline note on the card. */
+  const fallBackToRaw = (): void => {
+    mode = "Raw";
+    chartHost.dataset["mode"] = mode;
+    if (adjStatement === null) {
+      const st = Statement({ lead: ADJUSTMENT_UNAVAILABLE_LEAD, rest: ADJUSTMENT_UNAVAILABLE_REST, size: "sm" });
+      adjStatement = st;
+      adjNote.append(st.el);
+    }
+    adjNote.hidden = false;
+  };
+
+  /** One OHLCV request; an adjustment rejection is asked again for Raw bars. */
+  async function ask(interval: OhlcvInterval, startMs: number): Promise<ArrayBuffer> {
+    const first = query(interval, startMs);
+    try {
+      return await o.hub.queryArrowBatch(first);
+    } catch (err) {
+      if (!isAdjustmentRejection(err) || first.mode === "Raw") throw err;
+      if (mode !== "Raw") {
+        log.info("des price adjustment unavailable; showing raw prices", { mode: first.mode });
+        fallBackToRaw();
+      }
+      return o.hub.queryArrowBatch(query(interval, startMs));
+    }
+  }
+
   async function fetchRange(r: PriceRange): Promise<{ bars: Bars; demo: boolean }> {
     if (r === "1y") {
-      const buf = await o.hub.queryArrowBatch(query("1d", o.nowMs - 366 * DAY_MS));
+      const buf = await ask("1d", o.nowMs - 366 * DAY_MS);
       return { bars: decodeOhlcvArrow(buf), demo: false };
     }
     try {
-      const buf = await o.hub.queryArrowBatch(query("1m", o.nowMs - 7 * DAY_MS));
+      const buf = await ask("1m", o.nowMs - 7 * DAY_MS);
       return { bars: lastSession(decodeOhlcvArrow(buf)), demo: false };
     } catch (err) {
       if (!isIntervalRejection(err)) throw err;
       // A3.5: the hub serves no intraday interval; show the explicit, labelled demo history.
-      const buf = demoOhlcv(o.figi, "1m", { ...(o.symbol !== undefined ? { symbol: o.symbol } : {}), mode: PRICE_MODE });
+      const buf = demoOhlcv(o.figi, "1m", { ...(o.symbol !== undefined ? { symbol: o.symbol } : {}), mode });
       return { bars: lastSession(decodeOhlcvArrow(buf)), demo: true };
     }
   }
@@ -327,10 +394,7 @@ export function createPriceCard(o: PriceCardOptions): PriceCard {
       if (disposed || my !== seq) return;
       showDemo(res.demo);
       render(res.bars);
-      if (r === "1y") {
-        const i = lastPricedIndex(res.bars);
-        o.onLastClose(i < 0 ? null : (res.bars.close[i] ?? null));
-      }
+      if (r === "1y") o.onLastClose(lastCloseOf(res.bars, mode));
     } catch {
       if (disposed || my !== seq) return;
       log.warn("des price history failed", { range: r });
@@ -349,6 +413,9 @@ export function createPriceCard(o: PriceCardOptions): PriceCard {
     ready,
     get range() {
       return range;
+    },
+    get mode() {
+      return mode;
     },
     setRange(r) {
       seg.update({ activeId: r });
@@ -375,6 +442,7 @@ export function createPriceCard(o: PriceCardOptions): PriceCard {
       chart.timeScale().unsubscribeSizeChange(onSizeChange);
       chart.remove();
       demoBadge?.destroy();
+      adjStatement?.destroy();
       for (const s of chips) s.destroy();
       for (const p of parts.splice(0)) p.destroy();
       c.el.remove();

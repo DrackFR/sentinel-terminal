@@ -8,6 +8,7 @@ import {
   DERIVED_IDS,
   MISSING,
   QUOTE_CCY_UNKNOWN,
+  SNAPSHOT_UNAVAILABLE,
   deriveRows,
   priceCell,
   priceConversionText,
@@ -16,7 +17,7 @@ import {
 import type { PriceInput } from "../des/derive";
 import { fiscalYearEnd, pickEpsColumns, reportMonth } from "../des/eps";
 import { fmtActionDate, fmtTarget, recentRatings, targetChange } from "../des/ratings";
-import { lastSession } from "../des/price-card";
+import { lastCloseOf, lastSession } from "../des/price-card";
 import type { Bars } from "../chart/core/types";
 
 const KNOWN = "2026-11-20T21:00:00Z";
@@ -51,7 +52,8 @@ function gbSnapshot(): ReadonlyMap<string, SnapshotRow> {
   ]);
 }
 
-const GBP_PRICE: PriceInput = { value: 2345, ccy: "GBp", source: "demo", label: "live quote" };
+const QUOTE_AT = "2026-12-07T15:45:01Z";
+const GBP_PRICE: PriceInput = { value: 2345, ccy: "GBp", source: "demo", label: "live quote", knownAtUtc: QUOTE_AT };
 
 describe("DES derived rows (§4.3 minor units, SPEC-0011 §4.8.4)", () => {
   it("Market Cap is 23,450,000 GBP for 2,345 GBp x 1,000,000 shares, with the conversion in its tooltip", () => {
@@ -102,14 +104,14 @@ describe("DES derived rows (§4.3 minor units, SPEC-0011 §4.8.4)", () => {
   });
 
   it("a major-unit quote needs no conversion (k = 1)", () => {
-    const rows = deriveRows({ value: 208, ccy: "USD", source: "demo", label: "live quote" }, snapshotByField([snap("shares_out", 24_400_000_000, "shares")]));
+    const rows = deriveRows({ value: 208, ccy: "USD", source: "demo", label: "live quote", knownAtUtc: QUOTE_AT }, snapshotByField([snap("shares_out", 24_400_000_000, "shares")]));
     expect(rows.market_cap.text).toBe("5,075,200,000,000 USD");
     expect(rows.market_cap.tooltip).toContain("Price 208 USD");
     expect(rows.market_cap.tooltip).not.toMatch(/Price 208 USD = /);
   });
 
   it("missing price, unit clash and non-positive denominators stay missing, never 0", () => {
-    const noPrice = deriveRows({ value: null, ccy: "GBp", source: "quote", label: "no price yet" }, gbSnapshot());
+    const noPrice = deriveRows({ value: null, ccy: "GBp", source: "quote", label: "no price yet", knownAtUtc: null }, gbSnapshot());
     for (const id of DERIVED_IDS) expect(noPrice[id].text).toBe(MISSING);
     const clash = deriveRows(GBP_PRICE, snapshotByField([snap("shares_out", 1_000_000, "shares"), snap("revenue_ttm", 1_000, "USD")]));
     expect(clash.p_sales.text).toBe(MISSING);
@@ -117,6 +119,36 @@ describe("DES derived rows (§4.3 minor units, SPEC-0011 §4.8.4)", () => {
     const neg = deriveRows(GBP_PRICE, snapshotByField([snap("eps_ttm", -1, "GBP")]));
     expect(neg.trl_pe.text).toBe(MISSING);
     expect(neg.trl_pe.tooltip).toContain("Not meaningful");
+  });
+
+  it("the price input line and the Stats price cell carry the price's known_at (D5)", () => {
+    const rows = deriveRows(GBP_PRICE, gbSnapshot());
+    for (const id of DERIVED_IDS) {
+      expect(rows[id].tooltip, id).toContain(`Price 2,345 GBp = 23.45 GBP (live quote, source demo, known at ${QUOTE_AT})`);
+    }
+    expect(priceCell(GBP_PRICE, 2).tooltip).toContain(`Price (live quote, source demo, known at ${QUOTE_AT})`);
+    const close: PriceInput = { value: 2300, ccy: "GBp", source: "OHLCV history", label: "last close, Raw", knownAtUtc: "2026-12-04T00:00:00.000Z" };
+    expect(deriveRows(close, gbSnapshot()).market_cap.tooltip).toContain("(last close, Raw, source OHLCV history, known at 2026-12-04T00:00:00.000Z)");
+    expect(priceCell(close, 2).tooltip).toContain("known at 2026-12-04T00:00:00.000Z");
+    // Unknown known_at: no empty "known at".
+    expect(priceCell({ ...GBP_PRICE, knownAtUtc: null }, 2).tooltip).not.toContain("known at");
+  });
+
+  it("lastCloseOf gives the last priced bar's close, its time as ISO and the mode", () => {
+    const t = [Date.UTC(2026, 11, 3) / 1000, Date.UTC(2026, 11, 4) / 1000, Date.UTC(2026, 11, 7) / 1000];
+    const f = (v: number[]): Float64Array => Float64Array.from(v);
+    const bars: Bars = { length: 3, time: f(t), open: f([1, 2, Number.NaN]), high: f([1, 2, Number.NaN]), low: f([1, 2, Number.NaN]), close: f([10, 11, Number.NaN]), volume: f([1, 1, Number.NaN]) };
+    expect(lastCloseOf(bars, "Raw")).toEqual({ close: 11, timeUtc: "2026-12-04T00:00:00.000Z", mode: "Raw" });
+    const none: Bars = { ...bars, close: f([Number.NaN, Number.NaN, Number.NaN]), open: f([Number.NaN, Number.NaN, Number.NaN]), high: f([Number.NaN, Number.NaN, Number.NaN]), low: f([Number.NaN, Number.NaN, Number.NaN]) };
+    expect(lastCloseOf(none, "SplitAdjusted")).toBeNull();
+  });
+
+  it("an absent amount names the snapshot as unavailable when ref.snapshot failed", () => {
+    const failed = deriveRows(GBP_PRICE, new Map(), SNAPSHOT_UNAVAILABLE);
+    expect(failed.market_cap.text).toBe(MISSING);
+    expect(failed.market_cap.tooltip).toContain("Shares Out missing: Snapshot unavailable");
+    expect(failed.market_cap.tooltip).not.toContain("Not reported by the source");
+    expect(deriveRows(GBP_PRICE, new Map()).market_cap.tooltip).toContain("Shares Out missing: Not reported by the source");
   });
 
   it("priceConversionText and the Stats price cell show the quote unit with its code", () => {
@@ -156,12 +188,30 @@ describe("DES EPS, ratings and intraday helpers", () => {
 
   it("picks Q<n>, FY<yy>, FY<yy+1> and formats Mon YY", () => {
     const rows = [eps("FY2028", "2028-01-31", null, 3.1), eps("2027Q4", "2027-01-31", "2027-02-28", 0.8), eps("FY2027", "2027-01-31", "2027-03-14", 2.9)];
-    const cols = pickEpsColumns(rows);
+    const cols = pickEpsColumns(rows, "2026-12-07T15:45:01Z");
     expect(cols.map((c) => c.header)).toEqual(["Q4", "FY27", "FY28"]);
     expect(reportMonth("2027-02-28")).toBe("Feb 27");
     expect(reportMonth(null)).toBeNull();
     expect(fiscalYearEnd(1, rows)).toBe("January");
     expect(fiscalYearEnd(null, rows)).toBe("January");
+  });
+
+  it("drops periods reported before the as-of date: next quarter and next two fiscal years", () => {
+    const rows = [
+      eps("2026Q3", "2026-10-31", "2026-11-20", 0.7),
+      eps("2026Q4", "2027-01-31", "2027-02-25", 0.8),
+      eps("FY2026", "2026-01-31", "2026-02-26", 2.5),
+      eps("FY2027", "2027-01-31", "2027-03-14", 2.9),
+      eps("FY2028", "2028-01-31", null, 3.1),
+    ];
+    const cols = pickEpsColumns(rows, "2026-12-07T15:45:01Z");
+    expect(cols.map((c) => c.header)).toEqual(["Q4", "FY27", "FY28"]);
+    expect(cols.map((c) => c.row.period)).toEqual(["2026Q4", "FY2027", "FY2028"]);
+    // A period with no report date is past once its period end is before the as-of date.
+    const noReport = [eps("2026Q3", "2026-10-31", null, 0.7), eps("2026Q4", "2027-01-31", null, 0.8)];
+    expect(pickEpsColumns(noReport, "2026-12-07T15:45:01Z").map((c) => c.row.period)).toEqual(["2026Q4"]);
+    // A period reported on the as-of date is still the next one.
+    expect(pickEpsColumns([eps("2026Q3", "2026-10-31", "2026-12-07", 0.7)], "2026-12-07T15:45:01Z").map((c) => c.row.period)).toEqual(["2026Q3"]);
   });
 
   it("ratings: 5 most recent, $prev → $new with raised/cut, exchange-time date", () => {

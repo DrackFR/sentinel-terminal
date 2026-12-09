@@ -10,6 +10,11 @@ import { minorUnit, toMajorPrice } from "../data/units";
 export const MISSING = "—";
 export const QUOTE_CCY_UNKNOWN = "Quote currency unknown";
 export const NOT_REPORTED = "Not reported by the source";
+/** Reason for an absent snapshot amount when `ref.snapshot` itself failed. */
+export const SNAPSHOT_UNAVAILABLE = "Snapshot unavailable";
+/** Tooltip of a rail / Stats value whose dataset failed (reject or no row). */
+export const SNAPSHOT_UNAVAILABLE_TIP = "Snapshot unavailable: the data source did not return it.";
+export const PROFILE_UNAVAILABLE_TIP = "Profile unavailable: the data source did not return it.";
 
 /** The price the derived rows use, in its quote unit. */
 export interface PriceInput {
@@ -20,6 +25,14 @@ export interface PriceInput {
   readonly source: string;
   /** "live quote" or "last close". */
   readonly label: string;
+  /** known_at of the price (D5): the quote's updatedAtUtc, or the last priced bar's time; null when unknown. */
+  readonly knownAtUtc: string | null;
+}
+
+/** "(live quote, source demo, known at 2026-12-07T15:45:01Z)" — the price's provenance. */
+function priceProvenance(price: PriceInput): string {
+  const known = price.knownAtUtc === null ? "" : `, known at ${price.knownAtUtc}`;
+  return `(${price.label}, source ${price.source}${known})`;
 }
 
 export interface Cell {
@@ -82,15 +95,16 @@ function sourceText(row: SnapshotRow): string {
 }
 
 /** Tooltip fragment for one snapshot amount. */
-function amountText(field: string, row: SnapshotRow | undefined): string {
+function amountText(field: string, row: SnapshotRow | undefined, absent: string): string {
   const label = FIELD_LABEL[field] ?? field;
-  if (row === undefined) return `${label} missing: ${NOT_REPORTED}`;
+  if (row === undefined) return `${label} missing: ${absent}`;
   if (!isNum(row.value)) return `${label} missing: ${row.source}`;
   const unit = row.unit === null || row.unit === "shares" ? "" : ` ${row.unit}`;
   return `${label} ${fmtPlain(row.value)}${unit} (${sourceText(row)})`;
 }
 
-function missing(tooltip: string): Cell {
+/** A missing value ("—", faint) with its reason as the tooltip. */
+export function missing(tooltip: string): Cell {
   return { value: null, text: MISSING, tooltip, missing: true };
 }
 
@@ -102,9 +116,10 @@ interface Inputs {
 /**
  * Every derived row for a price and the snapshot rows. Rows whose inputs are missing render "—"
  * with a tooltip naming the missing input and its provenance; an unknown quote currency renders
- * "—" with "Quote currency unknown" on every row.
+ * "—" with "Quote currency unknown" on every row. `absent` is the reason given for an amount the
+ * snapshot has no row for (SNAPSHOT_UNAVAILABLE when `ref.snapshot` itself failed).
  */
-export function deriveRows(price: PriceInput, snapshot: ReadonlyMap<string, SnapshotRow>): Readonly<Record<DerivedId, Cell>> {
+export function deriveRows(price: PriceInput, snapshot: ReadonlyMap<string, SnapshotRow>, absent: string = NOT_REPORTED): Readonly<Record<DerivedId, Cell>> {
   const out = {} as Record<DerivedId, Cell>;
   if (minorUnit(price.ccy) === null) {
     for (const id of DERIVED_IDS) out[id] = missing(QUOTE_CCY_UNKNOWN);
@@ -114,7 +129,7 @@ export function deriveRows(price: PriceInput, snapshot: ReadonlyMap<string, Snap
   const major = isNum(price.value) ? toMajorPrice(price.value, price.ccy) : null;
   const inputs: Inputs = {
     major: major === null ? null : { value: major.value, ccy: major.ccy },
-    priceLine: conv === null ? `Price missing (${price.label})` : `${conv} (${price.label}, source ${price.source})`,
+    priceLine: conv === null ? `Price missing (${price.label})` : `${conv} ${priceProvenance(price)}`,
   };
   const amount = (field: string): number | null => {
     const r = snapshot.get(field);
@@ -129,7 +144,7 @@ export function deriveRows(price: PriceInput, snapshot: ReadonlyMap<string, Snap
   const build = (id: DerivedId, fields: readonly string[], usesPrice: boolean, compute: () => number | null, fmt: (v: number) => string, nm?: () => string | null): Cell => {
     const parts = [DERIVED_FORMULA[id]];
     if (usesPrice) parts.push(inputs.priceLine);
-    for (const f of fields) parts.push(amountText(f, snapshot.get(f)));
+    for (const f of fields) parts.push(amountText(f, snapshot.get(f), absent));
     const tooltip = parts.join(" · ");
     for (const f of fields) {
       const clash = unitClash(f);
@@ -225,6 +240,6 @@ export function priceCell(price: PriceInput, digits: number): Cell {
   if (!isNum(price.value)) return missing(`Price missing (${price.label})`);
   const code = price.ccy ?? "";
   const conv = priceConversionText(price.value, price.ccy);
-  const tip = [`Price (${price.label}, source ${price.source})`, ...(conv === null ? [QUOTE_CCY_UNKNOWN] : [conv])].join(" · ");
+  const tip = [`Price ${priceProvenance(price)}`, ...(conv === null ? [QUOTE_CCY_UNKNOWN] : [conv])].join(" · ");
   return { value: price.value, text: `${fmtNumber(price.value, { dp: digits })}${code === "" ? "" : ` ${code}`}`, tooltip: tip, missing: false };
 }
