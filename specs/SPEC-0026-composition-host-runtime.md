@@ -114,7 +114,7 @@
 > - **Sync-time check (§0.5.5 vertical-slice-2 note, "Order", credentials step).** A present `sec_edgar / user_agent` entry that fails `validate_sec_user_agent` is refused with the new code `INVALID_CREDENTIAL` plus a short static reason (for example "contact email is a placeholder"), not `MISSING_CREDENTIAL`. `MISSING_CREDENTIAL` stays for an absent entry. The check still runs before any request, so no SEC call is made. The reason never echoes the stored value (S5).
 > - **Code list.** `INVALID_CREDENTIAL` (`sentinel_core::shp1::INVALID_CREDENTIAL`) joins the §0.5.5 error-code vocabulary, and `vault.put_secret` for `sec_edgar / user_agent` answers it too, so KEYS refuses a bad contact on save.
 > - **Desktop pass-through.** SPEC-0006 Amendment A8 owns the desktop mapping (the new `IpcError::CredentialRejected` and the bounded message).
-> - **Test.** `missing_or_invalid_sec_contact_is_refused_before_any_request` (`crates/sentinel-host/tests/fundamentals.rs`) was updated accordingly: absent → `MISSING_CREDENTIAL`, present but invalid → `INVALID_CREDENTIAL`, zero requests in both cases.
+> - **Test.** `missing_or_invalid_sec_contact_is_refused_before_any_request` (`crates/sentinel-host/tests/fundamentals.rs`) covers the absent case (`MISSING_CREDENTIAL`, zero requests); the present-but-invalid case (`INVALID_CREDENTIAL`, zero requests) lives in `invalid_sec_contact_is_refused_when_saved_with_the_exact_reason` and `stored_invalid_sec_contact_is_refused_at_sync_with_the_reason`.
 
 ## 0. Amendment A2 — Milestone Split: M1 "Real OHLCV on Demand" and M2 (APPROVED, owner, 2026-12-09)
 
