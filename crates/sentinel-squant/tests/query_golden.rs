@@ -203,3 +203,40 @@ fn every_golden_shows_pit_predicates() {
         );
     }
 }
+
+/// Look-ahead / survivorship goldens beyond the 24 reference queries (PR #82 review round 2,
+/// N6): committed SQL that the structural PIT check also walks, executed out-of-band.
+pub const LOOKAHEAD_GOLDENS: &[(&str, &str)] = &[(
+    "L_idx_validity",
+    "universe members(\"IDX:IBOVX\") | select k = ref.name | dates 2024-01-31..2024-06-28 freq M | as_of 2024-12-31T21:00:00Z",
+)];
+
+#[test]
+fn lookahead_goldens_match() {
+    let bless = std::env::var("SQQ_BLESS").is_ok_and(|v| v == "1");
+    let dump_dir = std::env::var("SQQ_DUMP_DIR").ok();
+    for (id, text) in LOOKAHEAD_GOLDENS {
+        let c = support::compile(text).unwrap_or_else(|e| panic!("{id}: {e}"));
+        let mut sql = c.sql.clone();
+        sql.push('\n');
+        let params = params_json(&c);
+        let sql_path = golden_dir().join(format!("{id}.sql"));
+        let par_path = golden_dir().join(format!("{id}.params.json"));
+        if bless {
+            std::fs::write(&sql_path, &sql).unwrap();
+            std::fs::write(&par_path, &params).unwrap();
+        }
+        if let Some(d) = &dump_dir {
+            std::fs::create_dir_all(d).unwrap();
+            dump(std::path::Path::new(d), id, &c);
+        }
+        let want = std::fs::read_to_string(&sql_path)
+            .unwrap_or_default()
+            .replace("\r\n", "\n");
+        assert_eq!(want, sql, "{id}: SQL differs (SQQ_BLESS=1 after review)");
+        let want = std::fs::read_to_string(&par_path)
+            .unwrap_or_default()
+            .replace("\r\n", "\n");
+        assert_eq!(want, params, "{id}: params differ");
+    }
+}

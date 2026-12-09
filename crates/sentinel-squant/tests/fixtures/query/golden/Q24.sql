@@ -11,10 +11,11 @@ ds_idx AS (
   WHERE x.known_at <= $1::BIGINT AND x.index_id = $2::VARCHAR
 ),
 u1 AS (
-  SELECT y.d, y.cut, y.figi FROM (SELECT r.d, r.cut, x.figi, x.valid_from, x.valid_to, row_number() OVER (PARTITION BY r.d, r.cut, x.figi, x.valid_from ORDER BY x.known_at DESC) AS rn
+  SELECT g.d, g.cut, g.figi FROM (SELECT y.* FROM (SELECT r.d, r.cut, x.figi, x.valid_from, x.valid_to, row_number() OVER (PARTITION BY r.d, r.cut, x.figi, x.valid_from ORDER BY x.known_at DESC) AS rn
     FROM sq_rd r JOIN ds_idx x ON x.index_id = $2::VARCHAR AND x.known_at <= r.cut AND x.valid_from <= r.d) y
-  WHERE y.rn = 1 AND (y.valid_to IS NULL OR y.valid_to > y.d)
-  GROUP BY y.d, y.cut, y.figi
+    WHERE y.rn = 1
+    QUALIFY row_number() OVER (PARTITION BY y.d, y.cut, y.figi ORDER BY y.valid_from DESC) = 1) g
+  WHERE g.valid_to IS NULL OR g.valid_to > g.d
 ),
 f2 AS (
   SELECT row_number() OVER (ORDER BY u.d, u.figi) AS fk, 0 AS pk, u.d, u.figi, 0 AS ps, u.d AS t, r.tts, r.cut, 0 AS k, r.m1, r.m2
@@ -48,7 +49,7 @@ sq_caf AS (
 n4 AS (
   SELECT f.fk, s.v, s.dt, s.ka, s.pe, s.vi, s.cu, s.fy, s.fp, s.q
   FROM f3 f
-  LEFT JOIN LATERAL (SELECT b.close * (SELECT CASE WHEN count(*) = 0 THEN 1.0 WHEN bool_or(e.sf IS NULL) THEN NULL ELSE product(e.sf) END FROM sq_caf e WHERE e.figi = f.figi AND e.ex_date > f.t AND e.known_at <= f.cut AND e.ex_ns <= f.cut AND e.kind NOT IN ('dividend', 'jcp')) AS v, b.day AS dt, b.known_at_ns AS ka, CAST(NULL AS DATE) AS pe, CAST(NULL AS VARCHAR) AS vi, (SELECT y.currency FROM (SELECT m.currency, m.valid_from, m.valid_to, row_number() OVER (PARTITION BY m.valid_from ORDER BY m.known_at DESC) AS rn FROM ds_em m WHERE m.figi = f.figi AND m.known_at <= f.cut AND m.valid_from <= f.t) y WHERE y.rn = 1 AND (y.valid_to IS NULL OR y.valid_to > f.t) ORDER BY y.valid_from DESC LIMIT 1) AS cu, CAST(NULL AS BIGINT) AS fy, CAST(NULL AS VARCHAR) AS fp, CAST(NULL AS VARCHAR[]) AS q FROM ds_bars b WHERE b.figi = f.figi AND b.day = f.t AND b.known_at_ns <= f.cut ORDER BY b.timestamp_ns DESC, b.known_at_ns DESC LIMIT 1) s ON TRUE
+  LEFT JOIN LATERAL (SELECT b.close * (SELECT CASE WHEN count(*) = 0 THEN 1.0 WHEN bool_or(e.sf IS NULL) THEN NULL ELSE product(e.sf) END FROM sq_caf e WHERE e.figi = f.figi AND e.ex_date > f.t AND e.known_at <= f.cut AND e.ex_ns <= f.cut AND e.kind NOT IN ('dividend', 'jcp')) AS v, b.day AS dt, b.known_at_ns AS ka, CAST(NULL AS DATE) AS pe, CAST(NULL AS VARCHAR) AS vi, (SELECT g.currency FROM (SELECT y.currency, y.valid_to FROM (SELECT m.currency, m.valid_from, m.valid_to, row_number() OVER (PARTITION BY m.valid_from ORDER BY m.known_at DESC) AS rn FROM ds_em m WHERE m.figi = f.figi AND m.known_at <= f.cut AND m.valid_from <= f.t) y WHERE y.rn = 1 ORDER BY y.valid_from DESC LIMIT 1) g WHERE g.valid_to IS NULL OR g.valid_to > f.t) AS cu, CAST(NULL AS BIGINT) AS fy, CAST(NULL AS VARCHAR) AS fp, CAST(NULL AS VARCHAR[]) AS q FROM ds_bars b WHERE b.figi = f.figi AND b.day = f.t AND b.known_at_ns <= f.cut ORDER BY b.timestamp_ns DESC, b.known_at_ns DESC LIMIT 1) s ON TRUE
 ),
 n5 AS (
   SELECT f.pk AS fk, arg_min(n4.v, f.k) FILTER (WHERE n4.v IS NOT NULL) AS v, arg_min(n4.dt, f.k) FILTER (WHERE n4.v IS NOT NULL) AS dt, arg_min(n4.ka, f.k) FILTER (WHERE n4.v IS NOT NULL) AS ka, arg_min(n4.pe, f.k) FILTER (WHERE n4.v IS NOT NULL) AS pe, arg_min(n4.vi, f.k) FILTER (WHERE n4.v IS NOT NULL) AS vi, arg_min(n4.cu, f.k) FILTER (WHERE n4.v IS NOT NULL) AS cu, arg_min(n4.fy, f.k) FILTER (WHERE n4.v IS NOT NULL) AS fy, arg_min(n4.fp, f.k) FILTER (WHERE n4.v IS NOT NULL) AS fp, list_concat(coalesce(arg_min(n4.q, f.k) FILTER (WHERE n4.v IS NOT NULL), []), CASE WHEN min(f.k) FILTER (WHERE n4.v IS NOT NULL) > 0 THEN ['filled'] ELSE [] END) AS q FROM f3 f LEFT JOIN n4 ON n4.fk = f.fk GROUP BY f.pk
@@ -56,12 +57,12 @@ n5 AS (
 n6 AS (
   SELECT f.fk, s.v, s.dt, s.ka, s.pe, s.vi, s.cu, s.fy, s.fp, s.q
   FROM f2 f
-  LEFT JOIN LATERAL (SELECT b.close * (SELECT CASE WHEN count(*) = 0 THEN 1.0 WHEN bool_or(e.sf IS NULL) THEN NULL ELSE product(e.sf) END FROM sq_caf e WHERE e.figi = f.figi AND e.ex_date > f.t AND e.known_at <= f.cut AND e.ex_ns <= f.cut AND e.kind NOT IN ('dividend', 'jcp')) AS v, b.day AS dt, b.known_at_ns AS ka, CAST(NULL AS DATE) AS pe, CAST(NULL AS VARCHAR) AS vi, (SELECT y.currency FROM (SELECT m.currency, m.valid_from, m.valid_to, row_number() OVER (PARTITION BY m.valid_from ORDER BY m.known_at DESC) AS rn FROM ds_em m WHERE m.figi = f.figi AND m.known_at <= f.cut AND m.valid_from <= f.t) y WHERE y.rn = 1 AND (y.valid_to IS NULL OR y.valid_to > f.t) ORDER BY y.valid_from DESC LIMIT 1) AS cu, CAST(NULL AS BIGINT) AS fy, CAST(NULL AS VARCHAR) AS fp, CAST(NULL AS VARCHAR[]) AS q FROM ds_bars b WHERE b.figi = f.figi AND b.day = f.t AND b.known_at_ns <= f.cut ORDER BY b.timestamp_ns DESC, b.known_at_ns DESC LIMIT 1) s ON TRUE
+  LEFT JOIN LATERAL (SELECT b.close * (SELECT CASE WHEN count(*) = 0 THEN 1.0 WHEN bool_or(e.sf IS NULL) THEN NULL ELSE product(e.sf) END FROM sq_caf e WHERE e.figi = f.figi AND e.ex_date > f.t AND e.known_at <= f.cut AND e.ex_ns <= f.cut AND e.kind NOT IN ('dividend', 'jcp')) AS v, b.day AS dt, b.known_at_ns AS ka, CAST(NULL AS DATE) AS pe, CAST(NULL AS VARCHAR) AS vi, (SELECT g.currency FROM (SELECT y.currency, y.valid_to FROM (SELECT m.currency, m.valid_from, m.valid_to, row_number() OVER (PARTITION BY m.valid_from ORDER BY m.known_at DESC) AS rn FROM ds_em m WHERE m.figi = f.figi AND m.known_at <= f.cut AND m.valid_from <= f.t) y WHERE y.rn = 1 ORDER BY y.valid_from DESC LIMIT 1) g WHERE g.valid_to IS NULL OR g.valid_to > f.t) AS cu, CAST(NULL AS BIGINT) AS fy, CAST(NULL AS VARCHAR) AS fp, CAST(NULL AS VARCHAR[]) AS q FROM ds_bars b WHERE b.figi = f.figi AND b.day = f.t AND b.known_at_ns <= f.cut ORDER BY b.timestamp_ns DESC, b.known_at_ns DESC LIMIT 1) s ON TRUE
 ),
 n7 AS (
   SELECT f.fk, s.v, s.dt, s.ka, s.pe, s.vi, s.cu, s.fy, s.fp, s.q
   FROM f2 f
-  LEFT JOIN LATERAL (SELECT y.open_data_id AS v, CAST(NULL AS DATE) AS dt, y.known_at AS ka, CAST(NULL AS DATE) AS pe, CAST(NULL AS VARCHAR) AS vi, CAST(NULL AS VARCHAR) AS cu, CAST(NULL AS BIGINT) AS fy, CAST(NULL AS VARCHAR) AS fp, CAST(NULL AS VARCHAR[]) AS q FROM (SELECT m.open_data_id, m.known_at, m.valid_from, m.valid_to, row_number() OVER (PARTITION BY m.valid_from ORDER BY m.known_at DESC) AS rn FROM ds_em m WHERE m.figi = f.figi AND m.known_at <= f.cut AND m.valid_from <= f.t) y WHERE y.rn = 1 AND (y.valid_to IS NULL OR y.valid_to > f.t) ORDER BY y.valid_from DESC LIMIT 1) s ON TRUE
+  LEFT JOIN LATERAL (SELECT g.v, CAST(NULL AS DATE) AS dt, g.ka, CAST(NULL AS DATE) AS pe, CAST(NULL AS VARCHAR) AS vi, CAST(NULL AS VARCHAR) AS cu, CAST(NULL AS BIGINT) AS fy, CAST(NULL AS VARCHAR) AS fp, CAST(NULL AS VARCHAR[]) AS q FROM (SELECT y.open_data_id AS v, y.known_at AS ka, y.valid_to FROM (SELECT m.open_data_id, m.known_at, m.valid_from, m.valid_to, row_number() OVER (PARTITION BY m.valid_from ORDER BY m.known_at DESC) AS rn FROM ds_em m WHERE m.figi = f.figi AND m.known_at <= f.cut AND m.valid_from <= f.t) y WHERE y.rn = 1 ORDER BY y.valid_from DESC LIMIT 1) g WHERE g.valid_to IS NULL OR g.valid_to > f.t) s ON TRUE
 ),
 ds_fund AS (
   SELECT x.open_data_id, x.figi, x.metric, x.period_end, x.fiscal_period, CAST(x.fiscal_year AS BIGINT) AS fiscal_year, x.value, x.currency, x.vintage_id, x.known_at
@@ -80,7 +81,7 @@ f9 AS (
 n10 AS (
   SELECT f.fk, s.v, s.dt, s.ka, s.pe, s.vi, s.cu, s.fy, s.fp, s.q
   FROM f9 f
-  LEFT JOIN LATERAL (SELECT b.close * (SELECT CASE WHEN count(*) = 0 THEN 1.0 WHEN bool_or(e.sf IS NULL) THEN NULL ELSE product(e.sf) END FROM sq_caf e WHERE e.figi = f.figi AND e.ex_date > f.t AND e.known_at <= f.cut AND e.ex_ns <= f.cut AND e.kind NOT IN ('dividend', 'jcp')) AS v, b.day AS dt, b.known_at_ns AS ka, CAST(NULL AS DATE) AS pe, CAST(NULL AS VARCHAR) AS vi, (SELECT y.currency FROM (SELECT m.currency, m.valid_from, m.valid_to, row_number() OVER (PARTITION BY m.valid_from ORDER BY m.known_at DESC) AS rn FROM ds_em m WHERE m.figi = f.figi AND m.known_at <= f.cut AND m.valid_from <= f.t) y WHERE y.rn = 1 AND (y.valid_to IS NULL OR y.valid_to > f.t) ORDER BY y.valid_from DESC LIMIT 1) AS cu, CAST(NULL AS BIGINT) AS fy, CAST(NULL AS VARCHAR) AS fp, CAST(NULL AS VARCHAR[]) AS q FROM ds_bars b WHERE b.figi = f.figi AND b.day = f.t AND b.known_at_ns <= f.cut ORDER BY b.timestamp_ns DESC, b.known_at_ns DESC LIMIT 1) s ON TRUE
+  LEFT JOIN LATERAL (SELECT b.close * (SELECT CASE WHEN count(*) = 0 THEN 1.0 WHEN bool_or(e.sf IS NULL) THEN NULL ELSE product(e.sf) END FROM sq_caf e WHERE e.figi = f.figi AND e.ex_date > f.t AND e.known_at <= f.cut AND e.ex_ns <= f.cut AND e.kind NOT IN ('dividend', 'jcp')) AS v, b.day AS dt, b.known_at_ns AS ka, CAST(NULL AS DATE) AS pe, CAST(NULL AS VARCHAR) AS vi, (SELECT g.currency FROM (SELECT y.currency, y.valid_to FROM (SELECT m.currency, m.valid_from, m.valid_to, row_number() OVER (PARTITION BY m.valid_from ORDER BY m.known_at DESC) AS rn FROM ds_em m WHERE m.figi = f.figi AND m.known_at <= f.cut AND m.valid_from <= f.t) y WHERE y.rn = 1 ORDER BY y.valid_from DESC LIMIT 1) g WHERE g.valid_to IS NULL OR g.valid_to > f.t) AS cu, CAST(NULL AS BIGINT) AS fy, CAST(NULL AS VARCHAR) AS fp, CAST(NULL AS VARCHAR[]) AS q FROM ds_bars b WHERE b.figi = f.figi AND b.day = f.t AND b.known_at_ns <= f.cut ORDER BY b.timestamp_ns DESC, b.known_at_ns DESC LIMIT 1) s ON TRUE
 ),
 n11 AS (
   SELECT f.pk AS fk, arg_max(n10.v, f.t) FILTER (WHERE n10.v IS NOT NULL) AS v FROM f9 f LEFT JOIN n10 ON n10.fk = f.fk GROUP BY f.pk

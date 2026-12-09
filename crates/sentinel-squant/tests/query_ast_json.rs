@@ -6,13 +6,13 @@
 #[path = "fixtures/query/support.rs"]
 mod support;
 
-use std::panic::{catch_unwind, AssertUnwindSafe};
-
+use sentinel_squant::query::ast::query_to_sqq;
 use sentinel_squant::query::ast::{
     QueryAst, AST_JSON_MAX_BYTES, AST_JSON_MAX_DEPTH, AST_JSON_MAX_VALUES,
 };
 use sentinel_squant::query::error::ErrorCode;
-use sentinel_squant::query::{compile, parse, CompileInput, QueryError};
+use sentinel_squant::query::{parse, QueryError};
+use serde_json::Value;
 
 const SMALL_STACK: usize = 256 * 1024;
 
@@ -149,7 +149,18 @@ fn reference_asts_round_trip_through_the_bounded_reader() {
     }
 }
 
-// ---- fuzz: ≥ 5,000 mutated AST JSON documents ------------------------------------------
+#[test]
+fn limits_outside_the_bound_fail_e109_on_the_json_path() {
+    let (_, q) = support::reference_queries().into_iter().next().unwrap();
+    for limit in [0u64, 20_001, u64::MAX] {
+        let mut ast = parse(&q).unwrap();
+        ast.limit = Some(limit);
+        let e = read(ast.to_canonical_json().unwrap()).unwrap_err();
+        assert_eq!(e.code, ErrorCode::InvalidInteger, "{limit}: {e}");
+    }
+}
+
+// ---- N4 properties: one validation, one canonical form ---------------------------------
 
 struct Rng(u64);
 
@@ -168,143 +179,185 @@ impl Rng {
     }
 }
 
-const JSON_FRAGMENTS: &[&str] = &[
-    "{",
-    "}",
-    "[",
-    "]",
-    ",",
-    ":",
-    "\"",
-    "\\",
-    "null",
+/// Grammar-preserving text substitutions (each keeps the query parseable most of the time).
+const SUBSTITUTIONS: &[(&str, &[&str])] = &[
+    (
+        "px.close",
+        &[
+            "px.open",
+            "px.high",
+            "(px.close + 1)",
+            "-px.close",
+            "abs(px.close)",
+        ],
+    ),
+    ("5B", &["21B", "1M", "63B"]),
+    (
+        "2024-12-31T21:00:00Z",
+        &["2024-12-31T21:00:00.5Z", "2025-01-02T00:00:00Z"],
+    ),
+    (
+        " | as_of ",
+        &[
+            " | where px.close > 0 | as_of ",
+            " | let zz = px.close | as_of ",
+        ],
+    ),
+    ("select ", &["select q0 = px.volume, ", "select "]),
+    ("0.05", &["0.1", "5e-2"]),
+];
+
+fn text_variant(rng: &mut Rng, base: &str) -> String {
+    let mut s = base.to_owned();
+    for _ in 0..1 + rng.below(3) {
+        let (from, tos) = SUBSTITUTIONS[rng.below(SUBSTITUTIONS.len())];
+        if let Some(i) = s.find(from) {
+            let to = tos[rng.below(tos.len())];
+            s.replace_range(i..i + from.len(), to);
+        }
+    }
+    s
+}
+
+/// N4 (a): for valid texts, `parse → to_json → from_json → validate` gives back the same AST
+/// and the same `query_hash`.
+#[test]
+fn valid_texts_round_trip_through_the_json_reader_with_the_same_hash() {
+    let mut corpus: Vec<String> = support::reference_queries()
+        .into_iter()
+        .map(|(_, q)| q)
+        .collect();
+    corpus.extend(support::PRODUCTIONS.iter().map(|p| support::bind(p)));
+    let mut rng = Rng(0x0004_2026_1209_0082);
+    let mut checked = 0usize;
+    for i in 0..2_000 {
+        let base = &corpus[i % corpus.len()];
+        let text = if i < corpus.len() {
+            base.clone()
+        } else {
+            text_variant(&mut rng, base)
+        };
+        let Ok(ast) = parse(&text) else { continue };
+        let json = ast.to_canonical_json().unwrap();
+        let back = read(json.clone()).unwrap_or_else(|e| panic!("{text}\n{e}"));
+        assert_eq!(back.to_canonical_json().unwrap(), json, "{text}");
+        assert_eq!(
+            back.query_hash().unwrap(),
+            ast.query_hash().unwrap(),
+            "{text}"
+        );
+        checked += 1;
+    }
+    assert!(checked >= 1_000, "only {checked} valid texts");
+}
+
+const ADVERSARIAL_STRINGS: &[&str] = &[
+    "",
+    "a.b",
+    "A",
+    "x y",
+    "a\"b",
+    "__c",
+    "2024-01-01",
+    "2024-01-01T00:00:00+02:00",
+    "2024-01-01t00:00:00z",
+    "PORT:../x",
+    "ts.avg",
+    "rolling",
     "true",
-    "1e400",
-    "-0",
-    "99999999999999999999999",
-    "{\"k\":\"neg\",\"e\":",
-    "{\"k\":\"bin\",\"op\":\"add\",\"l\":",
-    "{\"k\":\"call\",\"name\":\"ts.avg\",\"args\":[",
-    "{\"a\":\"pos\",\"e\":",
-    "\"rel\":{\"n\":-99999999999,\"unit\":\"Y\"}",
-    "\"v\":\"3000-01-01T00:00:00Z\"",
+    "rank",
+    "px.close",
+    "FIGI:BBG00SQA0A04",
+    "ODI:",
+    "ntm",
+    "NTM",
+    "BF1",
+    "\u{0}",
     "😀",
 ];
 
-fn mutate(rng: &mut Rng, base: &str) -> String {
-    let mut s: Vec<char> = base.chars().collect();
-    for _ in 0..1 + rng.below(4) {
-        let at = rng.below(s.len() + 1);
-        match rng.below(5) {
-            0 => {
-                let end = (at + rng.below(16)).min(s.len());
-                s.drain(at.min(end)..end);
+fn paths(v: &Value, at: String, out: &mut Vec<String>) {
+    match v {
+        Value::Object(m) => {
+            for (k, x) in m {
+                paths(x, format!("{at}/{k}"), out);
             }
-            1 | 2 => {
-                let f = JSON_FRAGMENTS[rng.below(JSON_FRAGMENTS.len())];
-                for (k, c) in f.chars().enumerate() {
-                    s.insert(at.min(s.len()) + k, c);
-                }
+        }
+        Value::Array(a) => {
+            for (i, x) in a.iter().enumerate() {
+                paths(x, format!("{at}/{i}"), out);
             }
-            3 => {
-                let end = (at + rng.below(60)).min(s.len());
-                let dup: Vec<char> = s[at.min(end)..end].to_vec();
-                for _ in 0..1 + rng.below(30) {
-                    for (k, c) in dup.iter().enumerate() {
-                        if s.len() < 300_000 {
-                            s.insert(end + k, *c);
-                        }
-                    }
-                }
-            }
-            _ => {
-                if !s.is_empty() {
-                    let i = at.min(s.len() - 1);
-                    s[i] = JSON_FRAGMENTS[rng.below(JSON_FRAGMENTS.len())]
-                        .chars()
-                        .next()
-                        .unwrap_or(' ');
+        }
+        _ => {}
+    }
+    out.push(at);
+}
+
+fn mutate_value(rng: &mut Rng, v: &mut Value) {
+    let mut ps = Vec::new();
+    paths(v, String::new(), &mut ps);
+    let p = ps[rng.below(ps.len())].clone();
+    let Some(x) = v.pointer_mut(&p) else { return };
+    match x {
+        Value::String(_) | Value::Null => {
+            *x = Value::from(ADVERSARIAL_STRINGS[rng.below(ADVERSARIAL_STRINGS.len())]);
+        }
+        Value::Number(_) => {
+            let n: [f64; 6] = [-1.0, 0.0, 1e300, 9.3e18, 0.5, 7831.0];
+            *x = serde_json::json!(n[rng.below(n.len())]);
+        }
+        Value::Bool(b) => *b = !*b,
+        Value::Array(a) => {
+            if !a.is_empty() {
+                let i = rng.below(a.len());
+                if rng.below(2) == 0 {
+                    let d = a[i].clone();
+                    a.push(d);
+                } else {
+                    a.remove(i);
                 }
             }
         }
-    }
-    s.into_iter().collect()
-}
-
-fn generated(rng: &mut Rng) -> String {
-    let n = 1 + rng.below(12_000);
-    match rng.below(4) {
-        0 => format!("{}{}", "[".repeat(n), "]".repeat(n)),
-        1 => format!("{}{}", "{\"k\":\"not\",\"e\":".repeat(n), "}".repeat(n)),
-        2 => format!("[{}]", vec!["{}"; n * 20].join(",")),
-        _ => format!(
-            "{{\"select\":[{}]}}",
-            vec!["{\"alias\":null,\"expr\":{\"k\":\"null\"}}"; n].join(",")
-        ),
+        Value::Object(_) => {}
     }
 }
 
+/// N4 (b): anything the AST-JSON reader accepts is something the text grammar produces:
+/// printing it as SQQ and parsing that text gives back the same AST.
 #[test]
-fn fuzzed_ast_json_never_panics_or_overflows() {
-    let seeds: Vec<String> = support::reference_queries()
+fn accepted_json_is_something_the_text_grammar_produces() {
+    let seeds: Vec<Value> = support::reference_queries()
         .into_iter()
-        .map(|(_, q)| parse(&q).unwrap().to_canonical_json().unwrap())
-        .collect();
-    let probe = support::probe_all();
-    let (ok, err) = on_small_stack(move || {
-        let mut rng = Rng(0xA57_2026_1209_0421);
-        let (mut ok, mut err) = (0usize, 0usize);
-        for i in 0..5_000 {
-            let json = if i % 5 == 4 {
-                generated(&mut rng)
-            } else {
-                let base = &seeds[rng.below(seeds.len())];
-                mutate(&mut rng, base)
-            };
-            let len = json.len();
-            let r = catch_unwind(AssertUnwindSafe(|| {
-                let ast = QueryAst::from_json(&json)?;
-                compile(CompileInput {
-                    ast: &ast,
-                    datasets: &probe,
-                    parquet_root: support::root(),
-                })
-            }));
-            match r {
-                Ok(Ok(_)) => ok += 1,
-                Ok(Err(e)) => {
-                    err += 1;
-                    assert!(
-                        e.span.start <= e.span.end && e.span.end as usize <= len.max(1) + 1,
-                        "case {i}: {e}"
-                    );
-                }
-                Err(_) => panic!(
-                    "AST JSON case {i} panicked:\n{}",
-                    json.chars().take(500).collect::<String>()
-                ),
-            }
-        }
-        (ok, err)
-    });
-    assert_eq!(ok + err, 5_000);
-    assert!(err >= 1_000, "ok={ok} err={err}");
-}
-
-#[test]
-fn limits_outside_the_bound_fail_e109_on_the_json_path() {
-    let probe = support::probe_all();
-    let (_, q) = support::reference_queries().into_iter().next().unwrap();
-    for limit in [0u64, 20_001, u64::MAX] {
-        let mut ast = parse(&q).unwrap();
-        ast.limit = Some(limit);
-        let ast = read(ast.to_canonical_json().unwrap()).unwrap();
-        let e = compile(CompileInput {
-            ast: &ast,
-            datasets: &probe,
-            parquet_root: support::root(),
+        .map(|(_, q)| {
+            serde_json::from_str(&parse(&q).unwrap().to_canonical_json().unwrap()).unwrap()
         })
-        .unwrap_err();
-        assert_eq!(e.code, ErrorCode::InvalidInteger, "{limit}: {e}");
+        .collect();
+    let mut rng = Rng(0x0004_B202_6120_9001);
+    let (mut accepted, mut rejected) = (0usize, 0usize);
+    for i in 0..3_000 {
+        let mut v = seeds[i % seeds.len()].clone();
+        for _ in 0..1 + rng.below(2) {
+            mutate_value(&mut rng, &mut v);
+        }
+        let json = v.to_string();
+        match read(json.clone()) {
+            Ok(ast) => {
+                accepted += 1;
+                let text = query_to_sqq(&ast);
+                let re = parse(&text).unwrap_or_else(|e| {
+                    panic!("accepted JSON prints unparseable SQQ `{text}`: {e}")
+                });
+                assert_eq!(
+                    re.to_canonical_json().unwrap(),
+                    ast.to_canonical_json().unwrap(),
+                    "{json}"
+                );
+            }
+            Err(_) => rejected += 1,
+        }
     }
+    assert!(
+        accepted >= 100 && rejected >= 100,
+        "accepted={accepted} rejected={rejected}"
+    );
 }

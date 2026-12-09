@@ -11,10 +11,11 @@ ds_idx AS (
   WHERE x.known_at <= $1::BIGINT AND x.index_id = $2::VARCHAR
 ),
 u1 AS (
-  SELECT y.d, y.cut, y.figi FROM (SELECT r.d, r.cut, x.figi, x.valid_from, x.valid_to, row_number() OVER (PARTITION BY r.d, r.cut, x.figi, x.valid_from ORDER BY x.known_at DESC) AS rn
+  SELECT g.d, g.cut, g.figi FROM (SELECT y.* FROM (SELECT r.d, r.cut, x.figi, x.valid_from, x.valid_to, row_number() OVER (PARTITION BY r.d, r.cut, x.figi, x.valid_from ORDER BY x.known_at DESC) AS rn
     FROM sq_rd r JOIN ds_idx x ON x.index_id = $2::VARCHAR AND x.known_at <= r.cut AND x.valid_from <= r.d) y
-  WHERE y.rn = 1 AND (y.valid_to IS NULL OR y.valid_to > y.d)
-  GROUP BY y.d, y.cut, y.figi
+    WHERE y.rn = 1
+    QUALIFY row_number() OVER (PARTITION BY y.d, y.cut, y.figi ORDER BY y.valid_from DESC) = 1) g
+  WHERE g.valid_to IS NULL OR g.valid_to > g.d
 ),
 u2 AS (
   SELECT r.d, r.cut, w.figi FROM sq_rd r JOIN sq_watchlist w ON w.name = $3::VARCHAR

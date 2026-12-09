@@ -182,8 +182,14 @@ fn pit_modes_change_the_cut_off_column() {
 
 #[test]
 fn golden_files_pass_the_same_structural_check() {
-    // The committed goldens themselves (not only fresh compilations).
-    for (id, text) in support::reference_queries() {
+    // The committed goldens themselves (not only fresh compilations), including the
+    // look-ahead goldens (`L_*`, review round 2).
+    let mut all_goldens = support::reference_queries();
+    all_goldens.push((
+        "L_idx_validity".to_owned(),
+        "universe members(\"IDX:IBOVX\") | select k = ref.name | dates 2024-01-31..2024-06-28 freq M | as_of 2024-12-31T21:00:00Z".to_owned(),
+    ));
+    for (id, text) in all_goldens {
         let golden =
             std::fs::read_to_string(support::fixtures().join("golden").join(format!("{id}.sql")))
                 .unwrap();
@@ -201,6 +207,7 @@ fn planner_nodes_carry_exactly_one_cut_off() {
     for (id, text) in corpus() {
         for t in [text.clone(), as_fixed(&text)] {
             let c = support::compile(&t).unwrap();
+            let all = scopes(&c.sql);
             assert_eq!(
                 c.reads.is_empty(),
                 !c.sql.contains("read_parquet("),
@@ -227,7 +234,7 @@ fn planner_nodes_carry_exactly_one_cut_off() {
                 );
                 match r.kind {
                     "scan" => assert_eq!(
-                        rhs, "$as_of",
+                        rhs, "$1::BIGINT",
                         "{id}: scan {} must be bounded by as_of",
                         r.node
                     ),
@@ -239,12 +246,23 @@ fn planner_nodes_carry_exactly_one_cut_off() {
                     ),
                     other => panic!("{id}: unknown read kind {other}"),
                 }
-                let in_sql = p.replace("$as_of", "$1::BIGINT");
+                // N7: the recorded predicate is the emitted one, inside a SELECT scope that
+                // reads the recorded dataset under the predicate's own alias.
+                let alias = lhs.split('.').next().unwrap();
+                let found = all.iter().any(|s| {
+                    s.is_select()
+                        && s.own.contains(p.as_str())
+                        && if r.kind == "scan" {
+                            s.own.contains("read_parquet(") && s.own.contains(&format!(") {alias}"))
+                        } else {
+                            s.own.contains(&format!("FROM {} {alias} ", r.dataset))
+                                || s.own.contains(&format!("JOIN {} {alias} ", r.dataset))
+                        }
+                });
                 assert!(
-                    c.sql.contains(&in_sql),
-                    "{id}: node {} on {}: predicate `{in_sql}` not in the SQL",
-                    r.node,
-                    r.dataset
+                    found,
+                    "{id}: node {} on {}: `{p}` is not inside a scope reading {} as `{alias}`",
+                    r.node, r.dataset, r.dataset
                 );
             }
             // Every dataset scan CTE in the SQL has a recorded scan node.

@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use sentinel_squant::query::ast::QueryAst;
 use sentinel_squant::query::error::ErrorCode;
-use sentinel_squant::query::{compile, parse, CompileInput};
+use sentinel_squant::query::{compile, CompileInput};
 
 struct Counting;
 
@@ -75,7 +75,8 @@ fn doubling_chain_of_32_fails_fast_without_expanding() {
     let _g = SERIAL
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let text = doubling_chain(32);
+    // 32 bindings (`a0` .. `a31`, the §4.6.12 maximum), each doubling the previous one.
+    let text = doubling_chain(31);
     assert!(text.len() <= 16 * 1024);
     // Warm the compiler (catalog, registry) outside the measurement.
     let _ = support::compile(&doubling_chain(3));
@@ -102,7 +103,8 @@ fn doubling_chain_as_ast_json_fails_the_same_way() {
     let _g = SERIAL
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let json = parse(&doubling_chain(32))
+    // The raw parser (no validation) builds the AST that a sandbox would send as JSON.
+    let json = sentinel_squant::query::parser::parse(&doubling_chain(31))
         .unwrap()
         .to_canonical_json()
         .unwrap();
@@ -159,4 +161,17 @@ fn expansion_of_exactly_twenty_thousand_nodes_compiles() {
         support::compile(&over).unwrap_err().code,
         ErrorCode::QueryTooLarge
     );
+}
+
+#[test]
+fn a_thirty_third_binding_fails_the_binding_cap_before_any_expansion() {
+    let _g = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let text = doubling_chain(32);
+    let (r, peak, el) = measure(|| support::compile(&text));
+    let e = r.expect_err("33 bindings exceed the cap of 32");
+    assert_eq!(e.code, ErrorCode::QueryTooLarge, "{e}");
+    assert!(e.message.contains("32 `let` bindings"), "{e}");
+    assert!(el < LIMIT_TIME && peak < LIMIT_BYTES, "{el:?} {peak}");
 }
