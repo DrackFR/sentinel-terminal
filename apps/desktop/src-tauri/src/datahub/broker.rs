@@ -17,6 +17,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
+use std::panic::AssertUnwindSafe;
 use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, TryLockError};
@@ -39,6 +40,12 @@ use crate::ipc_error::IpcError;
 /// Longest topic string accepted from the WebView (checked before parsing).
 pub const MAX_TOPIC_LEN: usize = 256;
 /// Most topics tracked at once (topics without subscribers are evicted first).
+///
+/// Known limit (SPEC-0006 §4.2.1 rule 2 vs §4.2.2): evicting a topic drops its whole
+/// state, including the per-`(topic, source_provider)` sequence high-water mark. If an
+/// evicted topic is published again, its first envelope is accepted whatever its
+/// sequence, so a replayed lower sequence can get through. Only topics with no subscriber
+/// are evicted, the longest-silent first, and real topic counts are far below this bound.
 pub const MAX_TOPICS: usize = 4096;
 /// Default flush cadence in milliseconds (one frame per display refresh at 16 ms).
 pub const CADENCE_60HZ_MS: u16 = 16;
@@ -51,8 +58,9 @@ const MAX_SUBSCRIBE_CATCH_UP_PASSES: usize = 8;
 /// Receiver of encoded `SNF1` frames (a Tauri `Channel` in the app, a collector in tests).
 pub trait FrameSink: Send + Sync {
     /// Delivers one frame; `false` when the receiver is gone (the WebView reloaded or
-    /// closed), which auto-unsubscribes the sink. Implementations must not panic.
-    /// After interrupted delivery, the next flush forces book topics to resync.
+    /// closed), which auto-unsubscribes the sink. Implementations must not panic; a panic
+    /// is caught, logged and handled like `false`. After interrupted delivery (any other
+    /// panic during a flush), the next flush forces book topics to resync.
     fn send_frame(&self, frame: Vec<u8>) -> bool;
 }
 
@@ -181,6 +189,16 @@ struct FrameSub {
     id: u32,
     sink: Arc<dyn FrameSink>,
     awaiting_base: bool,
+    /// WebView label of the subscriber, if any ([`DataHubBroker::unsubscribe_owner`]).
+    owner: Option<Arc<str>>,
+}
+
+/// Delivers one frame; a panicking sink counts as gone instead of unwinding the caller.
+fn deliver(sink: &dyn FrameSink, frame: Vec<u8>) -> bool {
+    std::panic::catch_unwind(AssertUnwindSafe(|| sink.send_frame(frame))).unwrap_or_else(|_| {
+        tracing::error!(target: "sentinel::datahub", "frame sink panicked");
+        false
+    })
 }
 
 struct EncodedFrame {
@@ -308,6 +326,15 @@ impl TopicState {
         !self.frame_subs.is_empty() || !self.core_subs.is_empty()
     }
 
+    /// Releases the frame-side state once the last WebView subscriber is gone.
+    fn release_frame_state(&mut self) {
+        self.ring = None;
+        self.book_replay = None;
+        self.resync_required = self.is_book;
+        self.dropped_since_frame = 0;
+        self.last_emitted = None;
+    }
+
     fn restore_discarded_flush(&mut self, dropped: u32) {
         self.dropped_since_frame = self.dropped_since_frame.saturating_add(dropped);
         self.last_emitted = None;
@@ -380,6 +407,21 @@ impl Hub {
             .get_mut(topic)
             .ok_or_else(|| CoreError::Provider("datahub topic table is inconsistent".into()))
     }
+}
+
+/// Removes WebView subscription `handle_id`; the topic's frame state goes with its last
+/// subscriber. `false` when no live subscription has this handle.
+fn remove_frame_sub(hub: &mut Hub, handle_id: u32) -> bool {
+    let Some(topic) = hub.handles.remove(&handle_id) else {
+        return false;
+    };
+    if let Some(st) = hub.topics.get_mut(&topic) {
+        st.frame_subs.retain(|sub| sub.id != handle_id);
+        if st.frame_subs.is_empty() {
+            st.release_frame_state();
+        }
+    }
+    true
 }
 
 struct Inner {
@@ -695,6 +737,30 @@ impl DataHubBroker {
     /// the hub is closed; [`IpcError::Internal`] when the topic cannot be tracked or the
     /// sink is already gone.
     pub fn subscribe_topic(&self, topic: &str, sink: Arc<dyn FrameSink>) -> Result<u32, IpcError> {
+        self.subscribe_frames(None, topic, sink)
+    }
+
+    /// [`DataHubBroker::subscribe_topic`] on behalf of the WebView labelled `owner`, so
+    /// [`DataHubBroker::unsubscribe_owner`] can release it when that page goes away.
+    ///
+    /// # Errors
+    ///
+    /// As [`DataHubBroker::subscribe_topic`].
+    pub fn subscribe_topic_for(
+        &self,
+        owner: &str,
+        topic: &str,
+        sink: Arc<dyn FrameSink>,
+    ) -> Result<u32, IpcError> {
+        self.subscribe_frames(Some(Arc::from(owner)), topic, sink)
+    }
+
+    fn subscribe_frames(
+        &self,
+        owner: Option<Arc<str>>,
+        topic: &str,
+        sink: Arc<dyn FrameSink>,
+    ) -> Result<u32, IpcError> {
         if topic.len() > MAX_TOPIC_LEN {
             let mut cut = 64;
             while !topic.is_char_boundary(cut) {
@@ -769,6 +835,7 @@ impl DataHubBroker {
                         id,
                         sink,
                         awaiting_base,
+                        owner,
                     });
                     hub.handles.insert(id, parsed);
                     return Ok(id);
@@ -798,7 +865,7 @@ impl DataHubBroker {
             bump(&self.inner.counters.encode_failures, 1);
             IpcError::internal("frame_encode")
         })?;
-        if !sink.send_frame(frame) {
+        if !deliver(sink, frame) {
             let total = bump(&self.inner.counters.channel_failures, 1);
             tracing::info!(target: "sentinel::datahub", total, "initial_channel_closed");
             return Err(IpcError::internal("channel_closed"));
@@ -817,20 +884,38 @@ impl DataHubBroker {
         let mut hub = self
             .lock()
             .map_err(|_| IpcError::internal("datahub_lock"))?;
-        let topic = hub
-            .handles
-            .remove(&handle_id)
-            .ok_or(IpcError::UnknownSubscription { handle_id })?;
-        if let Some(st) = hub.topics.get_mut(&topic) {
-            st.frame_subs.retain(|sub| sub.id != handle_id);
-            if st.frame_subs.is_empty() {
-                st.ring = None;
-                st.book_replay = None;
-                st.resync_required = st.is_book;
-                st.last_emitted = None;
+        if remove_frame_sub(&mut hub, handle_id) {
+            Ok(())
+        } else {
+            Err(IpcError::UnknownSubscription { handle_id })
+        }
+    }
+
+    /// Releases every WebView subscription made through
+    /// [`DataHubBroker::subscribe_topic_for`] by `owner` (its page reloaded or is
+    /// navigating away, so its channels are orphaned even if sends still succeed).
+    /// Each released sink counts as a channel failure. Returns how many were released.
+    pub fn unsubscribe_owner(&self, owner: &str) -> usize {
+        let Ok(mut hub) = self.lock() else {
+            tracing::error!(target: "sentinel::datahub", "owner unsubscribe skipped: datahub lock poisoned");
+            return 0;
+        };
+        let ids: Vec<u32> = hub
+            .topics
+            .values()
+            .flat_map(|st| &st.frame_subs)
+            .filter(|sub| sub.owner.as_deref() == Some(owner))
+            .map(|sub| sub.id)
+            .collect();
+        let mut released = 0;
+        for id in ids {
+            if remove_frame_sub(&mut hub, id) {
+                released += 1;
+                let total = bump(&self.inner.counters.channel_failures, 1);
+                tracing::info!(target: "sentinel::datahub", handle_id = id, total, "owner_page_unloaded_auto_unsubscribe");
             }
         }
-        Ok(())
+        released
     }
 
     /// Auto-unsubscribe after a failed `Channel::send` (the WebView reloaded or closed).
@@ -943,6 +1028,9 @@ impl DataHubBroker {
                                 self.restore_book_resync(book, header.dropped, dropped);
                                 continue;
                             }
+                            // Unreachable today: `Err` implies book data, which `validate()`
+                            // only admits on book topics, and a book topic with frame
+                            // subscribers always has `book_replay` (so `book` is `Some`).
                             Vec::new()
                         }
                     };
@@ -995,7 +1083,7 @@ impl DataHubBroker {
                     } else {
                         &frame.bytes
                     };
-                    if sub.sink.send_frame(bytes.clone()) {
+                    if deliver(sub.sink.as_ref(), bytes.clone()) {
                         bump(&self.inner.counters.frames_sent, 1);
                     } else {
                         dead.push(sub.id);
@@ -1177,7 +1265,12 @@ impl DataHubBroker {
             loop {
                 tokio::select! {
                     _ = interval.tick() => {
-                        let _ = self.flush_tick();
+                        // A panic outside the hub lock only poisons the flush lock, which the
+                        // next tick recovers (book topics resync); it must not end this loop.
+                        let flush = AssertUnwindSafe(|| self.flush_tick());
+                        if std::panic::catch_unwind(flush).is_err() {
+                            tracing::error!(target: "sentinel::datahub", "flush tick panicked");
+                        }
                     }
                     () = self.inner.wake.notified() => break,
                 }

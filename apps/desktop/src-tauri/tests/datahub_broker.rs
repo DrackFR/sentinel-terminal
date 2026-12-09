@@ -18,6 +18,7 @@ use sentinel_core::{
 use sentinel_desktop_lib::datahub::ring_buffer::ring_budget_bytes;
 use sentinel_desktop_lib::datahub::{
     DataHubBroker, FrameKindDto, FrameSink, FreshnessCodeDto, LoopbackProducer, ManualClock,
+    WallClock,
 };
 use sentinel_desktop_lib::IpcError;
 
@@ -1517,33 +1518,26 @@ fn a_sink_panic_does_not_disable_later_flushes() {
         .accept(env(book.clone(), 2, T0, delta(key.clone(), T0, 2, 0.5)))
         .unwrap();
     panicking.0.store(true, Ordering::Relaxed);
-    assert!(
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| broker.flush_tick())).is_err()
-    );
-    broker.unsubscribe_topic(bad).unwrap();
-    assert!(
-        book_sink.take().is_empty(),
-        "the delta missed the healthy sink"
-    );
-
+    let failures = broker.stats().channel_failures;
+    // The panic is contained: the sink is dropped like a closed channel and the healthy
+    // sink still gets the delta, so the book keeps its continuity.
     broker.flush_tick();
-    let notice = book_sink.take();
-    assert_eq!(kinds(&notice), vec![FrameKindDto::Freshness]);
-    assert_eq!(notice[0].0.code, FreshnessCodeDto::S);
-    assert!(notice[0].0.resync_required);
-    assert_eq!(broker.topic_badge(&book), Some(FreshnessBadge::Stale));
-    assert!(matches!(
-        broker.accept(env(book.clone(), 3, T0, delta(key.clone(), T0, 3, 0.5))),
-        Err(CoreError::Provider(_))
-    ));
+    assert_eq!(broker.frame_subscriber_count(&book), 1);
+    assert_eq!(broker.stats().channel_failures, failures + 1);
+    assert_eq!(
+        broker.unsubscribe_topic(bad),
+        Err(IpcError::UnknownSubscription { handle_id: bad })
+    );
+    let delivered = book_sink.take();
+    assert_eq!(kinds(&delivered), vec![FrameKindDto::BookDelta]);
+    assert_eq!(delivered[0].0.code, FreshnessCodeDto::A);
+    assert!(!delivered[0].0.resync_required);
     broker
-        .accept(env(book, 4, T0, snapshot(key, T0, 4)))
+        .accept(env(book.clone(), 3, T0, delta(key.clone(), T0, 3, 0.5)))
         .unwrap();
     broker.flush_tick();
-    let recovered = book_sink.take();
-    assert_eq!(kinds(&recovered), vec![FrameKindDto::BookSnapshot]);
-    assert_eq!(recovered[0].0.code, FreshnessCodeDto::A);
-    assert!(!recovered[0].0.resync_required);
+    assert_eq!(kinds(&book_sink.take()), vec![FrameKindDto::BookDelta]);
+    assert_eq!(broker.topic_badge(&book), Some(FreshnessBadge::Live));
 
     let topic = DataHubTopic::MarketQuote(f.clone());
     let good = Collect::new();
@@ -1558,6 +1552,135 @@ fn a_sink_panic_does_not_disable_later_flushes() {
         assert_eq!(broker.flush_tick().data_frames, 1);
         assert_eq!(kinds(&good.take()), vec![FrameKindDto::Quote]);
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn run_loop_survives_a_panicking_flush() {
+    struct ArmedClock {
+        inner: ManualClock,
+        armed: AtomicBool,
+    }
+
+    impl WallClock for ArmedClock {
+        fn now(&self) -> jiff::Timestamp {
+            assert!(
+                !self.armed.swap(false, Ordering::Relaxed),
+                "clock panicked during flush"
+            );
+            self.inner.now()
+        }
+    }
+
+    let clock = Arc::new(ArmedClock {
+        inner: ManualClock::from_unix_ns(T0),
+        armed: AtomicBool::new(false),
+    });
+    let broker = DataHubBroker::new(clock.clone());
+    let f = figi(9);
+    let topic = DataHubTopic::MarketQuote(f.clone());
+    let sink = Collect::new();
+    broker
+        .subscribe_topic(&topic.to_string(), sink.clone())
+        .unwrap();
+    sink.take();
+    let task = tokio::spawn(broker.clone().run());
+    broker
+        .accept(env(topic.clone(), 1, T0, quote(&f, T0, 1.0)))
+        .unwrap();
+    // The next `now()` is the first tick's, taken while only the flush lock is held.
+    clock.armed.store(true, Ordering::Relaxed);
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    assert!(
+        !clock.armed.load(Ordering::Relaxed),
+        "the first tick panicked"
+    );
+    assert!(sink.take().is_empty(), "the panicking tick sent nothing");
+    tokio::time::sleep(std::time::Duration::from_millis(16)).await;
+    assert_eq!(kinds(&sink.take()), vec![FrameKindDto::Quote]);
+    broker.close();
+    task.await.unwrap();
+}
+
+#[test]
+fn resubscribe_after_teardown_starts_with_zero_dropped() {
+    let clock = Arc::new(ManualClock::from_unix_ns(T0));
+    let broker = DataHubBroker::with_policy_fn(clock, keep_oldest_trades);
+    let f = figi(8);
+    let topic = DataHubTopic::MarketTrade(f.clone());
+    let key = InstrumentKey::Figi(f);
+    let first = broker
+        .subscribe_topic(&topic.to_string(), Collect::new())
+        .unwrap();
+    for seq in 1..=2 {
+        broker
+            .accept(env(topic.clone(), seq, T0, trade(key.clone(), T0, 1.0)))
+            .unwrap();
+    }
+    assert!(matches!(
+        broker.accept(env(topic.clone(), 3, T0, trade(key.clone(), T0, 1.0))),
+        Err(CoreError::Provider(_))
+    ));
+    broker.unsubscribe_topic(first).unwrap();
+
+    let sink = Collect::new();
+    broker
+        .subscribe_topic(&topic.to_string(), sink.clone())
+        .unwrap();
+    sink.take();
+    broker
+        .accept(env(topic.clone(), 4, T0, trade(key, T0, 1.0)))
+        .unwrap();
+    broker.flush_tick();
+    let frames = sink.take();
+    assert_eq!(kinds(&frames), vec![FrameKindDto::Trade]);
+    assert_eq!(
+        frames[0].0.dropped, 0,
+        "drops of the torn-down ring are gone"
+    );
+}
+
+#[test]
+fn unsubscribe_owner_releases_every_sink_of_a_reloaded_webview() {
+    let (_, broker) = rig();
+    let f = figi(7);
+    let quotes = DataHubTopic::MarketQuote(f.clone());
+    let trades = DataHubTopic::MarketTrade(f.clone());
+    let key = InstrumentKey::Figi(f.clone());
+    let (main_q, main_t, other_q) = (Collect::new(), Collect::new(), Collect::new());
+    let old = broker
+        .subscribe_topic_for("main", &quotes.to_string(), main_q.clone())
+        .unwrap();
+    broker
+        .subscribe_topic_for("main", &trades.to_string(), main_t.clone())
+        .unwrap();
+    broker
+        .subscribe_topic_for("other", &quotes.to_string(), other_q.clone())
+        .unwrap();
+    for sink in [&main_q, &main_t, &other_q] {
+        sink.take();
+    }
+    let failures = broker.stats().channel_failures;
+
+    assert_eq!(broker.unsubscribe_owner("main"), 2);
+    assert_eq!(broker.frame_subscriber_count(&quotes), 1);
+    assert_eq!(broker.frame_subscriber_count(&trades), 0);
+    assert_eq!(broker.stats().channel_failures, failures + 2);
+    assert_eq!(broker.unsubscribe_owner("main"), 0);
+
+    broker
+        .accept(env(quotes.clone(), 1, T0, quote(&f, T0, 1.0)))
+        .unwrap();
+    broker
+        .accept(env(trades.clone(), 1, T0, trade(key, T0, 1.0)))
+        .unwrap();
+    broker.flush_tick();
+    assert!(main_q.take().is_empty());
+    assert!(main_t.take().is_empty());
+    assert_eq!(kinds(&other_q.take()), vec![FrameKindDto::Quote]);
+    assert_eq!(
+        broker.unsubscribe_topic(old),
+        Err(IpcError::UnknownSubscription { handle_id: old })
+    );
 }
 
 #[test]
@@ -1592,6 +1715,41 @@ fn initial_freshness_does_not_consume_drops_pending_for_existing_sinks() {
     let frames = existing.take();
     assert_eq!(kinds(&frames), vec![FrameKindDto::Trade]);
     assert_eq!(frames[0].0.dropped, 1);
+}
+
+#[test]
+fn a_sink_panicking_on_its_initial_frame_is_rejected_and_counted() {
+    struct PanicOnSend;
+
+    impl FrameSink for PanicOnSend {
+        fn send_frame(&self, _: Vec<u8>) -> bool {
+            panic!("sink panicked on the initial frame");
+        }
+    }
+
+    let (_, broker) = rig();
+    let f = figi(7);
+    let topic = DataHubTopic::MarketQuote(f.clone());
+    let failures = broker.stats().channel_failures;
+    assert_eq!(
+        broker.subscribe_topic(&topic.to_string(), Arc::new(PanicOnSend)),
+        Err(IpcError::internal("channel_closed"))
+    );
+    assert_eq!(broker.frame_subscriber_count(&topic), 0);
+    assert_eq!(broker.stats().channel_failures, failures + 1);
+    // The broker stays usable: a healthy sink subscribes and receives the next quote.
+    let healthy = Collect::new();
+    broker
+        .subscribe_topic(&topic.to_string(), healthy.clone())
+        .unwrap();
+    broker
+        .accept(env(topic.clone(), 1, T0, quote(&f, T0, 1.0)))
+        .unwrap();
+    broker.flush_tick();
+    assert_eq!(
+        kinds(&healthy.take()),
+        vec![FrameKindDto::Freshness, FrameKindDto::Quote]
+    );
 }
 
 #[test]

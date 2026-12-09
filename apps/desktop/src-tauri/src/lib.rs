@@ -15,7 +15,8 @@ pub mod state;
 use std::path::Path;
 
 use specta_typescript::Typescript;
-use tauri::{generate_handler, Manager, Runtime};
+use tauri::webview::{PageLoadEvent, PageLoadPayload};
+use tauri::{generate_handler, Manager, Runtime, Webview};
 use tauri_specta::collect_commands;
 
 pub use commands::health::{health_snapshot, BootHealth};
@@ -112,10 +113,39 @@ pub fn export_bindings(path: &Path) -> Result<(), specta_typescript::Error> {
 pub fn build_app<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
     builder
         .invoke_handler(registered_commands!(generate_handler))
+        .on_page_load(release_page_subscriptions)
         .setup(|app| {
             setup(app)?;
             Ok(())
         })
+}
+
+/// A page that starts loading (reload or navigation) orphans every DataHub subscription
+/// of its WebView: the old page's `Channel`s still accept sends, so the broker would never
+/// see a failure (SPEC-0006 §4.2.1 auto-unsubscribe).
+///
+/// Not reachable from `tauri::test` (`MockRuntime` fires no page-load events); the event
+/// filter is unit-tested through [`releases_page_subscriptions`] and the hook itself is
+/// verified by a manual reload in a dev build (`SENTINEL_LOOPBACK=1`).
+fn release_page_subscriptions<R: Runtime>(webview: &Webview<R>, payload: &PageLoadPayload<'_>) {
+    if !releases_page_subscriptions(payload.event()) {
+        return;
+    }
+    if let Some(state) = webview.try_state::<AppState>() {
+        let _ = state.broker.unsubscribe_owner(webview.label());
+    }
+}
+
+/// Whether a page-load `event` releases the WebView's DataHub subscriptions.
+///
+/// Only `Started` does. wry 0.58 emits it once the new document has committed and before
+/// its scripts run on every backend (WebView2 `ContentLoading`, WKWebView
+/// `didCommitNavigation`, webkitgtk `LoadEvent::Committed`), so a cancelled or failed
+/// navigation keeps the live page's sinks and the new page's subscriptions are never
+/// released. `Finished` would fire after the new page has subscribed and release its live
+/// sinks. Re-check this mapping when bumping wry.
+fn releases_page_subscriptions(event: PageLoadEvent) -> bool {
+    event == PageLoadEvent::Started
 }
 
 fn setup<R: Runtime>(app: &mut tauri::App<R>) -> Result<(), Box<dyn std::error::Error>> {
@@ -186,5 +216,11 @@ mod tests {
             control.len() + binary.len()
         );
         assert_eq!(control.len(), 9);
+    }
+
+    #[test]
+    fn only_a_started_page_load_releases_subscriptions() {
+        assert!(releases_page_subscriptions(PageLoadEvent::Started));
+        assert!(!releases_page_subscriptions(PageLoadEvent::Finished));
     }
 }
