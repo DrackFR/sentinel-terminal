@@ -1,0 +1,19 @@
+# License/ToS: Unofficial TradingView stock-screener endpoint — personal use only (owner decision 2026-12-09).
+# Off by default behind a single setting; clearly labelled in UI; never in distributed builds.
+id = "tradingview"
+region = "GLOBAL"
+asset_classes = ["EQ", "ETF"]
+protocols = ["rest"]
+pit_vintages = false
+byok_required = false
+commercial_redistribution_allowed = false
+use_class = "personal_use"
+contract_tests = ["tests/tradingview_contract.rs"]
+
+# Conservative personal-use pacing: one scanner call returns a whole market, so the
+# monitors need a handful of calls per minute at most.
+[rate_limit]
+kind = "token_bucket"
+requests = 1
+per_seconds = 1
+burst = 1

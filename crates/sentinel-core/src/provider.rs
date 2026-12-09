@@ -142,7 +142,7 @@ pub const PERSONAL_USE_ENTITLEMENT_ID: &str = "personal_use";
 /// Provider ids belonging to [`UseClass::PersonalUse`]. Kept in `sentinel-core` so UI and
 /// storage layers can label personal-use provenance without importing `sentinel-providers` (S1).
 /// Enforced against all `provider.toml` manifests by `sentinel-providers`'s `policy_gate` test.
-pub const PERSONAL_USE_PROVIDERS: &[&str] = &["yahoo"];
+pub const PERSONAL_USE_PROVIDERS: &[&str] = &["tradingview", "yahoo"];
 
 /// Arrow schema-metadata key the desktop sets on an analytical stream whose rows came,
 /// at least in part, from a `personal_use` source (value [`PERSONAL_USE_METADATA_VALUE`]),

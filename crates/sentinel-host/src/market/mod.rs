@@ -1,5 +1,7 @@
-//! Market monitors served by the host (SPEC-0021 Amendment A2): the `WEI` world equity
-//! indices snapshot behind the Desktop-only `market.index_snapshot` op.
+//! Market monitors served by the host (SPEC-0021 Amendments A2 and A3): the `WEI` world
+//! equity indices and the `GLCO` commodities snapshots behind the Desktop-only
+//! `market.index_snapshot` op (one [`MarketService`] per universe), the `MOST` / `IMAP`
+//! screener monitors ([`screener`]) and the `GRID` mini-chart bars ([`bars`]).
 //!
 //! Rule S4: the host owns the data. The snapshot lives in memory only (display
 //! references, never a job, never persisted). A request is answered from the cache at
@@ -19,7 +21,9 @@
 //! Rule D3: every piece carries its capture time (`known_at`; the sources publish no
 //! announcement time) and a piece captured after the request's `as_of` is withheld.
 
+pub mod bars;
 pub mod catalog;
+pub mod screener;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -30,7 +34,7 @@ use jiff::{SignedDuration, Timestamp, ToSpan};
 use sentinel_core::provider::DataProvider;
 use sentinel_core::shp1::{
     IndexRowState, IndexSnapshotReq, IndexSnapshotResp, IndexSnapshotRowDto, SparkPointDto,
-    MAX_SPARK_POINTS, MISSING_CREDENTIAL, NO_SOURCE, STORAGE, UNIVERSE_WEI_CASH, VAULT_LOCKED,
+    MAX_SPARK_POINTS, MISSING_CREDENTIAL, NO_SOURCE, STORAGE, VAULT_LOCKED,
 };
 use sentinel_core::{ProviderId, SeriesId};
 use sentinel_providers::official::fred_alfred::{
@@ -49,7 +53,7 @@ use crate::ingest::jobs::API_KEY;
 use crate::ingest::macro_sync::FRED_ALFRED;
 use crate::ingest::source::{extract_error_code, provider_error_code};
 use crate::vault::VaultHost;
-use catalog::{IndexSpec, WEI_CASH};
+use catalog::IndexSpec;
 
 /// Provider id of the personal-use source.
 const YAHOO: &str = "yahoo";
@@ -165,8 +169,10 @@ impl Due {
     }
 }
 
-/// The `market.index_snapshot` service.
+/// The `market.index_snapshot` service of one universe.
 pub struct MarketService {
+    universe: &'static str,
+    specs: &'static [IndexSpec],
     clock: Arc<dyn HostClock>,
     yahoo: Option<Arc<Yahoo>>,
     fred_gateway: Option<Arc<HttpGateway>>,
@@ -178,6 +184,7 @@ pub struct MarketService {
 impl std::fmt::Debug for MarketService {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("MarketService")
+            .field("universe", &self.universe)
             .field("yahoo", &self.yahoo.is_some())
             .field("fred", &self.fred_gateway.is_some())
             .finish_non_exhaustive()
@@ -188,12 +195,16 @@ impl MarketService {
     /// `yahoo` is `Some` only when personal-use sources are on; `fred_gateway` is the
     /// FRED/ALFRED registry gateway (the key is read from the vault per refresh).
     pub(crate) fn new(
+        universe: &'static str,
+        specs: &'static [IndexSpec],
         clock: Arc<dyn HostClock>,
         yahoo: Option<Arc<Yahoo>>,
         fred_gateway: Option<Arc<HttpGateway>>,
         vault: Arc<VaultHost>,
     ) -> Self {
         Self {
+            universe,
+            specs,
             clock,
             yahoo,
             fred_gateway,
@@ -238,12 +249,19 @@ impl MarketService {
             let _ = tokio::time::timeout(COLD_WAIT, wait).await;
         }
         let cache = self.lock();
-        let rows = WEI_CASH
+        if req.universe != self.universe {
+            return Err((
+                sentinel_core::shp1::INVALID_ARGUMENT,
+                "unsupported universe or bad as_of",
+            ));
+        }
+        let rows = self
+            .specs
             .iter()
             .map(|spec| self.row(spec, cache.rows.get(spec.id), as_of))
             .collect();
         Ok(IndexSnapshotResp {
-            universe: UNIVERSE_WEI_CASH.to_owned(),
+            universe: self.universe.to_owned(),
             refreshing: cache.refreshing,
             rows,
         })
@@ -303,7 +321,7 @@ impl MarketService {
         if self.yahoo.is_none() {
             return true;
         }
-        WEI_CASH.iter().filter(|s| s.fred.is_some()).any(|s| {
+        self.specs.iter().filter(|s| s.fred.is_some()).any(|s| {
             cache
                 .rows
                 .get(s.id)
@@ -341,7 +359,7 @@ impl MarketService {
     }
 
     async fn refresh_quotes(&self, yahoo: &Yahoo) {
-        let symbols: Vec<&str> = WEI_CASH.iter().map(|s| s.yahoo).collect();
+        let symbols: Vec<&str> = self.specs.iter().map(|s| s.yahoo).collect();
         let result = yahoo.fetch_quote_batch(&symbols).await;
         let now = self.clock.now();
         let mut cache = self.lock();
@@ -350,7 +368,7 @@ impl MarketService {
             Ok(quotes) => {
                 let by_symbol: HashMap<&str, &YahooBatchQuote> =
                     quotes.iter().map(|q| (q.symbol.as_str(), q)).collect();
-                for spec in &WEI_CASH {
+                for spec in self.specs {
                     let row = cache.rows.entry(spec.id).or_default();
                     if let Some(q) = by_symbol.get(spec.yahoo) {
                         row.quote = Some(Quote::from_batch(q));
@@ -362,8 +380,12 @@ impl MarketService {
             }
             Err(e) => {
                 let code = provider_error_code(&e);
-                tracing::warn!(code, "wei: yahoo quote batch failed");
-                for spec in &WEI_CASH {
+                tracing::warn!(
+                    code,
+                    universe = self.universe,
+                    "market: yahoo quote batch failed"
+                );
+                for spec in self.specs {
                     let row = cache.rows.entry(spec.id).or_default();
                     if row.quote.is_none() {
                         row.yahoo_error = Some(code);
@@ -375,7 +397,7 @@ impl MarketService {
 
     async fn refresh_intraday(&self, yahoo: &Yahoo) {
         let mut failures = 0usize;
-        for spec in &WEI_CASH {
+        for spec in self.specs {
             let result = yahoo
                 .fetch_intraday(
                     spec.yahoo,
@@ -399,14 +421,18 @@ impl MarketService {
             }
         }
         if failures > 0 {
-            tracing::warn!(failures, "wei: yahoo intraday charts failed");
+            tracing::warn!(
+                failures,
+                universe = self.universe,
+                "market: yahoo intraday charts failed"
+            );
         }
         self.lock().next_intraday = Some(self.clock.now() + INTRADAY_EVERY);
     }
 
     async fn refresh_daily(&self, yahoo: &Yahoo) {
         let mut failures = 0usize;
-        for spec in &WEI_CASH {
+        for spec in self.specs {
             let result = yahoo
                 .fetch_daily_chart(spec.yahoo, YahooDailyRange::Year2)
                 .await;
@@ -418,7 +444,11 @@ impl MarketService {
             }
         }
         if failures > 0 {
-            tracing::warn!(failures, "wei: yahoo daily charts failed");
+            tracing::warn!(
+                failures,
+                universe = self.universe,
+                "market: yahoo daily charts failed"
+            );
         }
         let now = self.clock.now();
         let mut cache = self.lock();
@@ -438,7 +468,7 @@ impl MarketService {
                     FRED_EVERY
                 };
                 cache.next_fred = Some(now + retry);
-                for spec in WEI_CASH.iter().filter(|s| s.fred.is_some()) {
+                for spec in self.specs.iter().filter(|s| s.fred.is_some()) {
                     let row = cache.rows.entry(spec.id).or_default();
                     row.fred = None;
                     row.fred_error = Some(code);
@@ -452,7 +482,7 @@ impl MarketService {
         let Ok(start) = today.checked_sub(FRED_WINDOW_DAYS.days()) else {
             return;
         };
-        for spec in &WEI_CASH {
+        for spec in self.specs {
             let Some(fred_id) = spec.fred else { continue };
             let result = fetch_fred(&client, fred_id, start, today, now).await;
             let mut cache = self.lock();
@@ -463,7 +493,7 @@ impl MarketService {
                     row.fred_error = None;
                 }
                 Err(code) => {
-                    tracing::warn!(code, index = spec.id, "wei: fred close failed");
+                    tracing::warn!(code, index = spec.id, "market: fred close failed");
                     row.fred_error = Some(code);
                 }
             }
@@ -629,6 +659,15 @@ struct Bases {
     close_3m: Option<f64>,
     close_1y: Option<f64>,
     vol_30d: Option<f64>,
+    ma_50: Option<f64>,
+    ma_200: Option<f64>,
+}
+
+/// Mean of the last `n` closes (`None` with fewer than `n`).
+fn moving_average(closes: &[&(Date, f64)], n: usize) -> Option<f64> {
+    let window = closes.get(closes.len().checked_sub(n)?..)?;
+    let mean = window.iter().map(|(_, v)| *v).sum::<f64>() / n as f64;
+    Some(mean).filter(|v| v.is_finite())
 }
 
 fn bases(closes: &[(Date, f64)], session: Date) -> Bases {
@@ -652,6 +691,8 @@ fn bases(closes: &[(Date, f64)], session: Date) -> Bases {
         close_3m: on_or_before(session.checked_sub(3.months()).ok()),
         close_1y: on_or_before(session.checked_sub(1.year()).ok()),
         vol_30d: realized_vol(&prior, VOL_RETURNS),
+        ma_50: moving_average(&prior, 50),
+        ma_200: moving_average(&prior, 200),
     }
 }
 
@@ -692,6 +733,8 @@ fn base_row(spec: &IndexSpec, state: IndexRowState) -> IndexSnapshotRowDto {
         close_3m: None,
         close_1y: None,
         vol_30d: None,
+        ma_50: None,
+        ma_200: None,
         delay_minutes: None,
         known_at: None,
         spark_interval: None,
@@ -747,6 +790,8 @@ fn yahoo_row(
     row.close_3m = b.close_3m;
     row.close_1y = b.close_1y;
     row.vol_30d = b.vol_30d;
+    row.ma_50 = b.ma_50;
+    row.ma_200 = b.ma_200;
     row.delay_minutes = quote.delay;
     row.known_at = Some(rfc3339(quote.known_at));
     if let Some(p) = intraday.filter(|p| !p.bars.is_empty()) {
@@ -803,6 +848,8 @@ fn fred_row(spec: &IndexSpec, cache: &IndexCache, as_of: Timestamp) -> Option<In
     row.close_3m = b.close_3m;
     row.close_1y = b.close_1y;
     row.vol_30d = b.vol_30d;
+    row.ma_50 = b.ma_50;
+    row.ma_200 = b.ma_200;
     row.known_at = Some(rfc3339(last.known_at));
     row.spark = daily_spark(closes.iter());
     row.spark_interval = Some("1d".to_owned());

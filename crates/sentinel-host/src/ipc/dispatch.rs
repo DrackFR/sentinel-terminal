@@ -6,11 +6,12 @@
 //! accepted only as binary-secret frames; their JSON form is a protocol error.
 
 use sentinel_core::shp1::{
-    authorize_op, BinarySecretReq, ClientRole, ControlOp, ControlRequest, ControlResponse,
-    DataHubRequestSnapshotDto, DataHubSubscriptionReq, EmptyDto, ErrorPayload, HostEvent,
-    IdentityLookupDto, IndexSnapshotReq, MacroSyncReq, ProviderSetEnabledReq, ProviderStatusDto,
-    QuotaResetProviderReq, TriggerSyncReq, VaultDeleteSecretReq, VaultMetadataDto, FORBIDDEN_ROLE,
-    INVALID_ARGUMENT, INVALID_CREDENTIAL, NOT_AVAILABLE, PROTOCOL_ERROR, STORAGE, VAULT_LOCKED,
+    authorize_op, BarsReq, BinarySecretReq, ClientRole, ControlOp, ControlRequest, ControlResponse,
+    DataHubRequestSnapshotDto, DataHubSubscriptionReq, EmptyDto, ErrorPayload, HeatmapReq,
+    HostEvent, IdentityLookupDto, IndexSnapshotReq, MacroSyncReq, MoversReq, ProviderSetEnabledReq,
+    ProviderStatusDto, QuotaResetProviderReq, TriggerSyncReq, VaultDeleteSecretReq,
+    VaultMetadataDto, FORBIDDEN_ROLE, INVALID_ARGUMENT, INVALID_CREDENTIAL, NOT_AVAILABLE,
+    PROTOCOL_ERROR, STORAGE, VAULT_LOCKED,
 };
 use sentinel_core::ProviderId;
 use sentinel_providers::OptInGrant;
@@ -203,7 +204,35 @@ pub(crate) async fn dispatch_json(host: &HostInner, role: ClientRole, json: &str
             Err(reply) => reply,
         },
         ControlOp::MarketIndexSnapshot => match payload::<IndexSnapshotReq>(json) {
-            Ok(req) => match host.market.snapshot(req).await {
+            Ok(req) => {
+                let service = if req.universe == sentinel_core::shp1::UNIVERSE_GLCO_DEFAULT {
+                    &host.market_glco
+                } else {
+                    &host.market
+                };
+                match service.snapshot(req).await {
+                    Ok(resp) => ok(op, &resp),
+                    Err((code, message)) => err(code, message),
+                }
+            }
+            Err(reply) => reply,
+        },
+        ControlOp::MarketMovers => match payload::<MoversReq>(json) {
+            Ok(req) => match host.screener.movers(req).await {
+                Ok(resp) => ok(op, &resp),
+                Err((code, message)) => err(code, message),
+            },
+            Err(reply) => reply,
+        },
+        ControlOp::MarketHeatmap => match payload::<HeatmapReq>(json) {
+            Ok(req) => match host.screener.heatmap(req).await {
+                Ok(resp) => ok(op, &resp),
+                Err((code, message)) => err(code, message),
+            },
+            Err(reply) => reply,
+        },
+        ControlOp::MarketBars => match payload::<BarsReq>(json) {
+            Ok(req) => match host.market_bars.bars(req).await {
                 Ok(resp) => ok(op, &resp),
                 Err((code, message)) => err(code, message),
             },
