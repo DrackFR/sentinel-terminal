@@ -94,17 +94,21 @@ mod unix {
 
     /// Creates `dir` with mode 0700 (failing if it exists when `fresh`), refuses a
     /// symlink, and verifies mode and owner.
+    ///
+    /// A shared (`fresh == false`) directory may be created by another thread or process
+    /// between the absence check and `create` (two host spawns, parallel tests): that
+    /// `AlreadyExists` falls through to the same symlink, mode and owner checks as an
+    /// existing directory. A `fresh` directory stays strict.
     pub(super) fn private_dir(dir: &Path, fresh: bool) -> Result<(), &'static str> {
         match std::fs::symlink_metadata(dir) {
             Ok(meta) if meta.file_type().is_symlink() => return Err("runtime_dir_unsafe"),
             Ok(_) if fresh => return Err("runtime_dir_unsafe"),
             Ok(_) => {}
-            Err(_) => {
-                std::fs::DirBuilder::new()
-                    .mode(0o700)
-                    .create(dir)
-                    .map_err(|_| "runtime_dir_unsafe")?;
-            }
+            Err(_) => match std::fs::DirBuilder::new().mode(0o700).create(dir) {
+                Ok(()) => {}
+                Err(e) if !fresh && e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(_) => return Err("runtime_dir_unsafe"),
+            },
         }
         let meta = std::fs::symlink_metadata(dir).map_err(|_| "runtime_dir_unsafe")?;
         if !meta.is_dir() || meta.file_type().is_symlink() {
@@ -225,5 +229,30 @@ mod tests {
             unix::private_dir(&existing, true),
             Err("runtime_dir_unsafe")
         );
+    }
+
+    /// Several threads (or host spawns) creating the same absent shared directory at once
+    /// all succeed: the creation race's `AlreadyExists` is checked like an existing
+    /// directory, never refused.
+    #[cfg(unix)]
+    #[test]
+    fn concurrent_creation_of_a_shared_dir_succeeds() {
+        for _ in 0..20 {
+            let dir = tempfile::tempdir().unwrap();
+            let shared = dir.path().join("sentinel");
+            let barrier = std::sync::Arc::new(std::sync::Barrier::new(8));
+            let threads: Vec<_> = (0..8)
+                .map(|_| {
+                    let (shared, barrier) = (shared.clone(), std::sync::Arc::clone(&barrier));
+                    std::thread::spawn(move || {
+                        barrier.wait();
+                        unix::private_dir(&shared, false)
+                    })
+                })
+                .collect();
+            for t in threads {
+                assert_eq!(t.join().unwrap(), Ok(()));
+            }
+        }
     }
 }
