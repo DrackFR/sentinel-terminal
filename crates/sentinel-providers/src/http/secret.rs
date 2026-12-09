@@ -28,6 +28,14 @@ impl SecretString {
     pub fn expose(&self) -> &str {
         self.0.as_str()
     }
+
+    /// SHA-256 of the secret's bytes: an identity for single-flight keys and per-credential
+    /// limiters (SPEC-0028 §4.2.3, §4.2.7). Never log it either.
+    #[must_use]
+    pub(crate) fn fingerprint(&self) -> [u8; 32] {
+        use sha2::{Digest, Sha256};
+        Sha256::digest(self.0.as_bytes()).into()
+    }
 }
 
 impl fmt::Debug for SecretString {

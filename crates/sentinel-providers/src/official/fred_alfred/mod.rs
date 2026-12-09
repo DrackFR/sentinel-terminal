@@ -9,12 +9,20 @@
 //! | ALFRED | Canonical |
 //! |---|---|
 //! | `date` | `observation_date` |
-//! | `realtime_start` (midnight UTC) | `known_at` |
-//! | `realtime_end` (inclusive; `9999-12-31` = still current) | `realtime_end`: the **next** UTC midnight (core treats it as exclusive); `None` when open |
+//! | `realtime_start` (date only) | `known_at`: start of `realtime_start + 1 day` in `America/Chicago` |
+//! | `realtime_end` (inclusive; `9999-12-31` = still current) | `realtime_end`: start of `realtime_end + 2 days` in `America/Chicago` (the next vintage's `known_at`; core treats it as exclusive); `None` when open |
 //! | `realtime_start` | `vintage_id = alfred-<SERIES>-<YYYYMMDD>` |
 //!
 //! `realtime_end` of the request is clamped to the request's `as_of_date`, so the
-//! vendor never returns revisions published after the knowledge cutoff. The API key
+//! vendor never returns revisions published after the knowledge cutoff, and
+//! [`DataProvider::transform_data`] keeps only observations visible at `as_of`
+//! (`MacroObservation::is_visible_as_of`, SPEC-0028 §4.6.5).
+//!
+//! **Date mapping (Rule D3, SPEC-0028 §4.6.5).** FRED publishes `realtime_*` as dates
+//! without a time of day, and its own timestamps carry US Central offsets, so the
+//! source zone is `America/Chicago`. A date-only publication maps to the start of the
+//! next day in that zone (DST-aware, `.later()` on ambiguity); midnight UTC of the date
+//! would be look-ahead. The API key
 //! is a BYOK [`SecretString`] sent as the `api_key` query parameter and never logged.
 //! Pages of up to 100,000 observations are fetched until `count` is exhausted.
 
@@ -31,7 +39,7 @@ use serde::Deserialize;
 use crate::error::ProviderError;
 use crate::http::{Auth, GatewayRequest, HttpGateway, SecretString};
 use crate::manifest::{parse_manifest, FRED_ALFRED_TOML};
-use crate::official::common::{date_to_timestamp, provider_id, timestamp_date};
+use crate::official::common::{provider_id, timestamp_date};
 
 const PROVIDER: &str = "fred_alfred";
 /// Observations endpoint.
@@ -99,6 +107,40 @@ struct Obs<'a> {
     value: &'a str,
 }
 
+/// FRED's source time zone (IANA).
+pub const FRED_TZ: &str = "America/Chicago";
+
+fn chicago() -> Result<&'static jiff::tz::TimeZone, ProviderError> {
+    static TZ: std::sync::OnceLock<Result<jiff::tz::TimeZone, String>> = std::sync::OnceLock::new();
+    TZ.get_or_init(|| jiff::tz::TimeZone::get(FRED_TZ).map_err(|e| e.to_string()))
+        .as_ref()
+        .map_err(|e| ProviderError::Unsupported(format!("{FRED_TZ} timezone unavailable: {e}")))
+}
+
+/// Start of `date + days` in `America/Chicago` (`.later()` on DST ambiguity).
+fn chicago_start_of(date: Date, days: i64) -> Result<Timestamp, ProviderError> {
+    let day = date
+        .checked_add(jiff::Span::new().days(days))
+        .map_err(|e| ProviderError::parse(PROVIDER, e.to_string()))?;
+    chicago()?
+        .to_ambiguous_zoned_datetime(day.at(0, 0, 0, 0))
+        .later()
+        .map(|z| z.timestamp())
+        .map_err(|e| ProviderError::parse(PROVIDER, e.to_string()))
+}
+
+/// `known_at` of an ALFRED `realtime_start` date: the start of the next day in
+/// `America/Chicago` (SPEC-0028 §4.6.5).
+pub fn realtime_start_known_at(realtime_start: Date) -> Result<Timestamp, ProviderError> {
+    chicago_start_of(realtime_start, 1)
+}
+
+/// Exclusive end of an inclusive ALFRED `realtime_end` date E: the start of E + 2
+/// days in `America/Chicago`, i.e. the `known_at` of the vintage starting on E + 1.
+pub fn realtime_end_exclusive(realtime_end: Date) -> Result<Timestamp, ProviderError> {
+    chicago_start_of(realtime_end, 2)
+}
+
 /// Fast `YYYY-MM-DD` parser.
 fn ymd(s: &str) -> Result<Date, ProviderError> {
     let b = s.as_bytes();
@@ -141,7 +183,7 @@ pub fn parse_observations(
             .parse()
             .map_err(|_| ProviderError::parse(PROVIDER, format!("bad value `{}`", obs.value)))?;
         let rt_start = ymd(obs.realtime_start)?;
-        let known_at = date_to_timestamp(rt_start)?;
+        let known_at = realtime_start_known_at(rt_start)?;
         if known_at > query.as_of {
             continue;
         }
@@ -154,10 +196,7 @@ pub fn parse_observations(
             realtime_end: if rt_end >= open_end {
                 None
             } else {
-                let next_day = rt_end
-                    .checked_add(jiff::Span::new().days(1))
-                    .map_err(|e| ProviderError::parse(PROVIDER, e.to_string()))?;
-                Some(date_to_timestamp(next_day)?)
+                Some(realtime_end_exclusive(rt_end)?)
             },
             vintage_id: VintageId::new(format!(
                 "alfred-{}-{:04}{:02}{:02}",
@@ -282,6 +321,8 @@ impl DataProvider for FredAlfred {
         for page in &raw.pages {
             all.extend(parse_observations(page, &raw.query, &self.id)?);
         }
+        // SPEC-0028 §4.6.5: only vintages visible at the knowledge cutoff.
+        all.retain(|o| o.is_visible_as_of(raw.query.as_of));
         Ok(ProviderOutput::MacroObservations(all))
     }
 }

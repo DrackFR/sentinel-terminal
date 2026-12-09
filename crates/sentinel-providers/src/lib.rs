@@ -23,6 +23,7 @@ pub mod error;
 pub mod http;
 pub mod manifest;
 pub mod official;
+pub mod policy;
 pub mod rate_limit;
 pub mod registry;
 
@@ -33,6 +34,7 @@ pub mod stream;
 
 pub use error::ProviderError;
 pub use http::{HttpGateway, SecretString};
+pub use policy::{FetchMode, OptInGrant};
 pub use rate_limit::RateLimiter;
 pub use registry::ProviderRegistry;
 

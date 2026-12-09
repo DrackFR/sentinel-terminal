@@ -11,7 +11,7 @@ use sentinel_core::{
     ProviderRequest, SeriesId,
 };
 use sentinel_providers::http::{Auth, RawResponse, ScriptedTransport, SecretString};
-use sentinel_providers::official::fred_alfred::FredAlfred;
+use sentinel_providers::official::fred_alfred::{parse_observations, FredAlfred};
 
 const KEY: &str = "FRED-KEY-0123456789abcdef";
 
@@ -40,36 +40,46 @@ async fn realtime_window_is_preserved_as_known_at_realtime_end_and_vintage() {
     let p = provider(&t);
     let q = p.transform_query(&request()).unwrap();
     let raw = p.extract_raw(&q).await.unwrap();
-    let ProviderOutput::MacroObservations(obs) =
-        p.transform_data(raw, &StubResolver::default()).unwrap()
-    else {
-        panic!()
-    };
+    // The pure page parser keeps every vintage published by the cutoff (SPEC-0028
+    // §4.6.5 dates: next-day start in America/Chicago, not midnight UTC).
+    let obs = parse_observations(&raw.pages[0], &raw.query, &p.manifest().id).unwrap();
     // 5 rows: one "." (missing) and one published after the cutoff (2026-12-10) are dropped.
     assert_eq!(obs.len(), 3);
 
     let first = &obs[0];
     assert_eq!(first.observation_date, date(2026, 9, 1));
     assert_eq!(first.value, 320.0);
-    assert_eq!(first.known_at, ts("2026-10-15T00:00:00Z"));
-    // Inclusive ALFRED end 2026-11-12 => exclusive core end = next UTC midnight.
-    assert_eq!(first.realtime_end, Some(ts("2026-11-13T00:00:00Z")));
+    // realtime_start 2026-10-15 => start of 2026-10-16 in Chicago (CDT, UTC-5).
+    assert_eq!(first.known_at, ts("2026-10-16T05:00:00Z"));
+    // Inclusive ALFRED end 2026-11-12 => start of 2026-11-14 in Chicago (CST, UTC-6),
+    // which is the revision's known_at: no overlap, no gap.
+    assert_eq!(first.realtime_end, Some(ts("2026-11-14T06:00:00Z")));
     assert_eq!(first.vintage_id.as_str(), "alfred-CPIAUCSL-20261015");
 
     let revised = &obs[1];
     assert_eq!(revised.value, 320.5);
-    assert_eq!(revised.known_at, ts("2026-11-13T00:00:00Z"));
+    assert_eq!(revised.known_at, ts("2026-11-14T06:00:00Z"));
     assert_eq!(revised.realtime_end, None, "9999-12-31 means still current");
     assert_eq!(revised.vintage_id.as_str(), "alfred-CPIAUCSL-20261113");
     assert_ne!(first.vintage_id, revised.vintage_id);
 
     // The first vintage is only visible inside its window (point-in-time correctness).
     assert!(first.is_visible_as_of(ts("2026-11-01T00:00:00Z")));
-    assert!(first.is_visible_as_of(ts("2026-11-12T12:00:00Z")));
-    assert!(!first.is_visible_as_of(ts("2026-11-13T00:00:00Z")));
+    assert!(first.is_visible_as_of(ts("2026-11-13T12:00:00Z")));
+    assert!(!first.is_visible_as_of(ts("2026-11-14T06:00:00Z")));
     assert!(revised.is_visible_as_of(ts("2026-12-01T00:00:00Z")));
     assert_eq!(obs[2].value, 321.1);
     assert_eq!(obs[2].observation_date, date(2026, 10, 1));
+
+    // transform_data keeps only what is visible at the request's as_of: the superseded
+    // first vintage is gone.
+    let ProviderOutput::MacroObservations(visible) =
+        p.transform_data(raw, &StubResolver::default()).unwrap()
+    else {
+        panic!()
+    };
+    let values: Vec<f64> = visible.iter().map(|o| o.value).collect();
+    assert_eq!(values, [320.5, 321.1]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -153,11 +163,7 @@ async fn pit_selection_is_correct_on_both_sides_of_the_vintage_boundary() {
     let p = provider(&t);
     let q = p.transform_query(&request()).unwrap();
     let raw = p.extract_raw(&q).await.unwrap();
-    let ProviderOutput::MacroObservations(obs) =
-        p.transform_data(raw, &StubResolver::default()).unwrap()
-    else {
-        panic!()
-    };
+    let obs = parse_observations(&raw.pages[0], &raw.query, &p.manifest().id).unwrap();
     let value_at = |as_of: &str| {
         let query = PointInTimeQuery {
             series_id: SeriesId::new("fred.CPIAUCSL").unwrap(),
@@ -170,11 +176,13 @@ async fn pit_selection_is_correct_on_both_sides_of_the_vintage_boundary() {
             .first()
             .map(|o| (o.value, o.vintage_id.to_string()))
     };
-    // Noon on Nov 12 (last inclusive day of the first vintage) still sees it ...
+    // The revision dated 2026-11-13 becomes known at the start of 2026-11-14 in
+    // Chicago (06:00Z): until then the first vintage is still the visible one ...
     assert_eq!(value_at("2026-11-12T12:00:00Z").unwrap().0, 320.0);
-    // ... and from Nov 13 00:00Z the revision is the visible one.
-    assert_eq!(value_at("2026-11-13T00:00:00Z").unwrap().0, 320.5);
-    assert_eq!(value_at("2026-11-13T12:00:00Z").unwrap().0, 320.5);
-    // Before the first vintage was published nothing is visible.
-    assert!(value_at("2026-10-14T23:59:59Z").is_none());
+    assert_eq!(value_at("2026-11-14T05:59:59Z").unwrap().0, 320.0);
+    // ... and from that instant the revision is the visible one.
+    assert_eq!(value_at("2026-11-14T06:00:00Z").unwrap().0, 320.5);
+    assert_eq!(value_at("2026-11-14T12:00:00Z").unwrap().0, 320.5);
+    // Before the first vintage was published (2026-10-16T05:00Z) nothing is visible.
+    assert!(value_at("2026-10-16T04:59:59Z").is_none());
 }

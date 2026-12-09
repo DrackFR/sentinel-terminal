@@ -1,0 +1,416 @@
+# Canonical provider terms-and-limits file (SPEC-0028 §4.3). Embedded with
+# `include_str!` and parsed once with `deny_unknown_fields`.
+#
+# `verified_at` is set only when the implementer actually read `terms_url` on that
+# date. Every field the page did not confirm is listed in `unverified`. A row with no
+# `verified_at` means the terms page was not read (or could not be fetched).
+#
+# Other Specs append rows here (Amendments A1, A3, A4): the second branch to merge
+# rebases and re-applies only its own rows.
+
+# ---------------------------------------------------------------------------
+# Wave 2 official and vendor sources (src/official/**, src/brapi/**)
+# ---------------------------------------------------------------------------
+
+[providers.bcb]
+tos_class = "open_data"
+export_class = "attribution_required"
+licence = "ODbL-1.0"
+attribution = "Fonte: Banco Central do Brasil (Portal de Dados Abertos do BCB), Open Database License (ODbL)"
+share_alike = true
+ai_exposure = "open"
+# The dataset pages carry the licence field "Open Data Commons Open Database License (ODbL)".
+terms_url = "https://dadosabertos.bcb.gov.br/dataset/11-taxa-de-juros---selic"
+verified_at = 2026-12-08
+unverified = []
+fetch_mode = "automatic"
+default_enabled = true
+delay = { kind = "release", minutes = 0, basis = "fetch" }
+revision = "preliminary_then_final"
+canary_gap = "pending SPEC-0028 M3"
+fixtures_gap = "pending SPEC-0028 M3"
+implemented = true
+
+[[providers.bcb.limits]]
+credential = "none"
+max = 2
+per_s = 1
+burst = 2
+unit = "request"
+
+[providers.ibge]
+tos_class = "open_data"
+export_class = "attribution_required"
+licence = "LicenseRef-IBGE-terms"
+attribution = "Fonte: IBGE"
+ai_exposure = "open"
+# Not read: the terms page (and the API docs host) returned HTTP 403 on 2026-12-08.
+terms_url = "https://www.ibge.gov.br/acesso-informacao/institucional/termo-de-uso.html"
+unverified = ["licence", "export_class", "attribution", "ai_exposure"]
+fetch_mode = "automatic"
+default_enabled = true
+canary_gap = "pending SPEC-0028 M3"
+fixtures_gap = "pending SPEC-0028 M3"
+implemented = true
+
+[providers.fred_alfred]
+tos_class = "free_api_terms"
+export_class = "attribution_required"
+licence = "LicenseRef-FRED-ToS"
+attribution = "This product uses the FRED® API but is not endorsed or certified by the Federal Reserve Bank of St. Louis."
+ai_exposure = "open"
+notice = "This product uses the FRED® API but is not endorsed or certified by the Federal Reserve Bank of St. Louis."
+terms_url = "https://fred.stlouisfed.org/docs/api/terms_of_use.html"
+verified_at = 2026-12-08
+# Third-party series need their owner's permission beyond personal use; the terms
+# mandate the notice above rather than a general attribution clause.
+unverified = ["export_class"]
+fetch_mode = "automatic"
+default_enabled = true
+delay = { kind = "release", minutes = 0, basis = "official" }
+revision = "vintage_api"
+canary_gap = "pending SPEC-0028 M3"
+fixtures_gap = "pending SPEC-0028 M3"
+implemented = true
+
+[[providers.fred_alfred.limits]]
+credential = "key"
+max = 120
+per_s = 60
+unit = "request"
+
+[providers.b3_cotahist]
+tos_class = "free_api_terms"
+export_class = "personal_use"
+licence = "LicenseRef-B3-ToS"
+ai_exposure = "personal_unverified"
+terms_url = "https://www.b3.com.br/pt_br/termos-de-uso.htm"
+unverified = ["tos_class", "export_class", "licence", "ai_exposure"]
+# Owner decision, 2026-12-07 ledger: opt-in download, disabled by default.
+fetch_mode = "opt_in_download"
+default_enabled = false
+delay = { kind = "eod", minutes = 0, basis = "fetch" }
+revision = "none"
+canary_gap = "pending SPEC-0028 M3"
+fixtures_gap = "pending SPEC-0028 M3"
+implemented = true
+
+[providers.brapi]
+tos_class = "byok_vendor"
+export_class = "personal_use"
+licence = "LicenseRef-brapi-ToS"
+ai_exposure = "personal_unverified"
+notice = "brapi data is for personal use; fixtures are synthetic only."
+terms_url = "https://brapi.dev/termos"
+unverified = ["tos_class", "export_class", "licence", "ai_exposure"]
+fetch_mode = "automatic"
+default_enabled = true
+canary_gap = "pending SPEC-0028 M3"
+fixtures_gap = "pending SPEC-0028 M3"
+implemented = true
+
+# ---------------------------------------------------------------------------
+# SPEC-0010 global providers (src/global/**); owner review requested (X-10)
+# ---------------------------------------------------------------------------
+
+[providers.cvm_dados_abertos]
+tos_class = "open_data"
+export_class = "attribution_required"
+licence = "ODbL-1.0"
+attribution = "Fonte: dados acessados pelo Portal de Dados Abertos da CVM"
+share_alike = true
+ai_exposure = "open"
+terms_url = "https://dados.cvm.gov.br/about"
+verified_at = 2026-12-08
+# The terms page requires citing the source; ODbL appears only as the portal's
+# dataset licence facet, not on the terms page itself.
+unverified = ["licence", "share_alike"]
+fetch_mode = "automatic"
+default_enabled = true
+canary_gap = "pending SPEC-0028 M3"
+fixtures_gap = "pending SPEC-0028 M3"
+implemented = true
+
+[providers.sec_edgar]
+tos_class = "public_domain"
+export_class = "allowed"
+licence = "LicenseRef-SEC-fair-access"
+ai_exposure = "open"
+notice = "SEC fair access: at most 10 requests per second and a declared User-Agent with a contact address."
+terms_url = "https://www.sec.gov/about/privacy-information"
+verified_at = 2026-12-08
+# The page grants copying and redistribution without permission but does not use the
+# words "public domain".
+unverified = ["tos_class"]
+fetch_mode = "automatic"
+default_enabled = true
+canary_gap = "pending SPEC-0028 M3"
+fixtures_gap = "pending SPEC-0028 M3"
+implemented = true
+
+[[providers.sec_edgar.limits]]
+credential = "none"
+max = 10
+per_s = 1
+unit = "request"
+
+[providers.eodhd]
+tos_class = "byok_vendor"
+export_class = "personal_use"
+licence = "LicenseRef-EODHD-ToS"
+ai_exposure = "personal_ai_permitted"
+terms_url = "https://eodhd.com/financial-apis/terms-conditions"
+verified_at = 2026-12-08
+unverified = []
+fetch_mode = "automatic"
+default_enabled = true
+canary_gap = "pending SPEC-0028 M3"
+fixtures_gap = "pending SPEC-0028 M3"
+implemented = true
+
+[providers.tiingo]
+tos_class = "byok_vendor"
+export_class = "personal_use"
+licence = "LicenseRef-Tiingo-ToS"
+ai_exposure = "personal_unverified"
+notice = "No redistribution."
+terms_url = "https://www.tiingo.com/about/terms"
+unverified = ["tos_class", "export_class", "licence", "ai_exposure"]
+fetch_mode = "automatic"
+default_enabled = true
+canary_gap = "pending SPEC-0028 M3"
+fixtures_gap = "pending SPEC-0028 M3"
+implemented = true
+
+[[providers.tiingo.limits]]
+credential = "key"
+max = 50
+per_s = 3600
+unit = "symbol"
+
+[[providers.tiingo.limits]]
+credential = "key"
+max = 1000
+per_s = 86400
+unit = "request"
+
+# ---------------------------------------------------------------------------
+# SPEC-0007 stream venues (src/stream/**; manifests on main at M1 start)
+# ---------------------------------------------------------------------------
+
+[providers.finnhub]
+tos_class = "byok_vendor"
+export_class = "personal_use"
+licence = "LicenseRef-Finnhub-ToS"
+ai_exposure = "personal_unverified"
+terms_url = "https://finnhub.io/terms-of-service"
+unverified = ["tos_class", "export_class", "licence", "ai_exposure"]
+fetch_mode = "automatic"
+default_enabled = true
+canary_gap = "pending SPEC-0028 M3"
+fixtures_gap = "pending SPEC-0028 M3"
+implemented = true
+
+[providers.polymarket]
+tos_class = "free_api_terms"
+export_class = "personal_use"
+licence = "LicenseRef-Polymarket-ToS"
+ai_exposure = "personal_unverified"
+terms_url = "https://polymarket.com/tos"
+unverified = ["tos_class", "export_class", "licence", "ai_exposure"]
+fetch_mode = "automatic"
+default_enabled = true
+canary_gap = "pending SPEC-0028 M3"
+fixtures_gap = "pending SPEC-0028 M3"
+implemented = true
+
+[providers.kalshi]
+tos_class = "byok_vendor"
+export_class = "personal_use"
+licence = "LicenseRef-Kalshi-ToS"
+ai_exposure = "personal_unverified"
+terms_url = "https://kalshi.com/regulatory/rulebook"
+unverified = ["tos_class", "export_class", "licence", "ai_exposure"]
+fetch_mode = "automatic"
+default_enabled = true
+canary_gap = "pending SPEC-0028 M3"
+fixtures_gap = "pending SPEC-0028 M3"
+implemented = true
+
+[providers.binance]
+tos_class = "free_api_terms"
+export_class = "personal_use"
+licence = "LicenseRef-Binance-ToS"
+ai_exposure = "personal_unverified"
+terms_url = "https://www.binance.com/en/terms"
+unverified = ["tos_class", "export_class", "licence", "ai_exposure"]
+fetch_mode = "automatic"
+default_enabled = true
+canary_gap = "pending SPEC-0028 M3"
+fixtures_gap = "pending SPEC-0028 M3"
+implemented = true
+
+[providers.hyperliquid]
+tos_class = "free_api_terms"
+export_class = "personal_use"
+licence = "LicenseRef-Hyperliquid-ToS"
+ai_exposure = "personal_unverified"
+terms_url = "https://hyperliquid.xyz/terms"
+unverified = ["tos_class", "export_class", "licence", "ai_exposure"]
+fetch_mode = "automatic"
+default_enabled = true
+canary_gap = "pending SPEC-0028 M3"
+fixtures_gap = "pending SPEC-0028 M3"
+implemented = true
+
+[[providers.hyperliquid.limits]]
+credential = "none"
+max = 1200
+per_s = 60
+unit = "weight"
+
+# ---------------------------------------------------------------------------
+# SPEC-0025 rosetta ids (src/rosetta/**; no manifest on main at M1 start)
+# ---------------------------------------------------------------------------
+
+[providers.gleif]
+tos_class = "open_data"
+export_class = "allowed"
+licence = "CC0-1.0"
+ai_exposure = "open"
+terms_url = "https://www.gleif.org/en/meta/lei-data-terms-of-use"
+verified_at = 2026-12-08
+unverified = []
+fetch_mode = "automatic"
+default_enabled = true
+implemented = false
+
+[[providers.gleif.limits]]
+credential = "none"
+max = 60
+per_s = 60
+unit = "request"
+
+[providers.openfigi]
+tos_class = "free_api_terms"
+export_class = "personal_use"
+licence = "LicenseRef-OpenFIGI-ToS"
+ai_exposure = "personal_unverified"
+terms_url = "https://www.openfigi.com/docs/terms-of-service"
+unverified = ["tos_class", "export_class", "licence", "ai_exposure"]
+fetch_mode = "automatic"
+default_enabled = true
+implemented = false
+
+# Keyless: 25 requests per 60 s, at most 10 jobs per request (the job row's burst).
+[[providers.openfigi.limits]]
+credential = "none"
+max = 25
+per_s = 60
+unit = "request"
+
+[[providers.openfigi.limits]]
+credential = "none"
+max = 250
+per_s = 60
+burst = 10
+unit = "job"
+
+# Keyed: 25 requests per 6 s, at most 100 jobs per request.
+[[providers.openfigi.limits]]
+credential = "key"
+max = 25
+per_s = 6
+unit = "request"
+
+[[providers.openfigi.limits]]
+credential = "key"
+max = 2500
+per_s = 6
+burst = 100
+unit = "job"
+
+[providers.opendata]
+tos_class = "open_data"
+export_class = "allowed"
+licence = "CDLA-Permissive-2.0"
+ai_exposure = "personal_unverified"
+terms_url = "https://opendata.org/terms"
+unverified = ["tos_class", "export_class", "licence", "ai_exposure"]
+fetch_mode = "automatic"
+default_enabled = true
+implemented = false
+
+[providers.opensanctions]
+tos_class = "free_api_terms"
+export_class = "personal_use"
+licence = "CC-BY-NC-4.0"
+ai_exposure = "personal_unverified"
+notice = "Candidate generator only (audit P-15)."
+terms_url = "https://www.opensanctions.org/licensing/"
+unverified = ["tos_class", "export_class", "licence", "ai_exposure"]
+fetch_mode = "automatic"
+default_enabled = true
+implemented = false
+
+# ---------------------------------------------------------------------------
+# Terms-only rows for known sources that are not implemented
+# ---------------------------------------------------------------------------
+
+[providers.finra]
+tos_class = "free_api_terms"
+export_class = "forbidden"
+licence = "LicenseRef-FINRA-ToS"
+ai_exposure = "never"
+notice = "No redistribution."
+terms_url = "https://www.finra.org/terms-of-use"
+unverified = ["tos_class", "export_class", "licence"]
+fetch_mode = "prohibited"
+default_enabled = false
+implemented = false
+
+[providers.osm_tiles]
+tos_class = "free_api_terms"
+export_class = "forbidden"
+licence = "ODbL-1.0"
+ai_exposure = "never"
+notice = "ODbL-1.0 covers the data; the OSM tile usage policy prohibits tile servers in a distributed app."
+terms_url = "https://operations.osmfoundation.org/policies/tiles/"
+unverified = ["tos_class", "export_class"]
+fetch_mode = "prohibited"
+default_enabled = false
+implemented = false
+
+[providers.receita_cnpj]
+tos_class = "personal_data"
+export_class = "personal_use"
+licence = "LicenseRef-Receita-dados-abertos"
+ai_exposure = "never"
+notice = "LGPD personal data (partner names)."
+terms_url = "https://dados.gov.br/dados/conjuntos-dados/cadastro-nacional-da-pessoa-juridica---cnpj"
+unverified = ["tos_class", "export_class", "licence"]
+fetch_mode = "opt_in_download"
+default_enabled = false
+implemented = false
+
+[providers.b3_taxaswap]
+tos_class = "prohibited_automated"
+export_class = "personal_use"
+licence = "LicenseRef-B3-ToS"
+ai_exposure = "personal_unverified"
+terms_url = "https://www.b3.com.br/pt_br/termos-de-uso.htm"
+unverified = ["tos_class", "export_class", "licence", "ai_exposure"]
+fetch_mode = "manual_import"
+default_enabled = false
+implemented = false
+
+[providers.b3_di1_settlement]
+tos_class = "prohibited_automated"
+export_class = "personal_use"
+licence = "LicenseRef-B3-ToS"
+ai_exposure = "personal_unverified"
+terms_url = "https://www.b3.com.br/pt_br/termos-de-uso.htm"
+unverified = ["tos_class", "export_class", "licence", "ai_exposure"]
+fetch_mode = "opt_in_download"
+default_enabled = false
+implemented = false
