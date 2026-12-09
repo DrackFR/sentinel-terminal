@@ -249,15 +249,24 @@ describe("F3: mkt.session_ref is reloaded when a row's market-local session roll
   });
 
   it("demo mode (a pinned instant) never refreshes", async () => {
-    vi.useFakeTimers({ now: MIDNIGHT_NY - 10_000, toFake: ["Date", "setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
-    const hub = createMockHub();
-    const w = mountQm(container, makeCtx(hub));
-    await settle();
-    const first = hub.queries.length;
-    await vi.advanceTimersByTimeAsync(2 * SESSION_REF_RETRY_MS);
-    await settle();
-    expect(hub.queries).toHaveLength(first);
-    w.unmount();
+    // The frozen demo workspace (?freeze=1) pins the instant and runs no demo tick timers, so ten minutes
+    // of fake time stay cheap (a ticking 16-row demo list made this test time out on a busy machine).
+    const before = window.location.href;
+    window.history.replaceState(null, "", "/?freeze=1");
+    try {
+      vi.useFakeTimers({ now: MIDNIGHT_NY - 10_000, toFake: ["Date", "setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
+      const hub = createMockHub();
+      const w = mountQm(container, makeCtx(hub));
+      await settle();
+      const first = hub.queries.length;
+      expect(first).toBeGreaterThan(0);
+      await vi.advanceTimersByTimeAsync(2 * SESSION_REF_RETRY_MS);
+      await settle();
+      expect(hub.queries).toHaveLength(first);
+      w.unmount();
+    } finally {
+      window.history.replaceState(null, "", before);
+    }
   });
 });
 
