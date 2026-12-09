@@ -1,6 +1,6 @@
 // Run console (SPEC-0016 §4.3.2 right rail): job/schedule/publish events from `studio.job.*`, level
 // filter, timestamps, tracebacks in the code font, copy (write-only clipboard), 5,000-line ring buffer.
-import { Button, Segmented } from "../../../ui";
+import { Button, Segmented, Statement } from "../../../ui";
 import { JOB_TOPICS } from "../apps/contracts";
 import { Disposer, el } from "../shared/dom";
 import type { SquantClient, SquantEvent } from "../shared/squant-client";
@@ -38,6 +38,13 @@ export interface RunConsole extends TabMount {
 }
 
 const TIME = (iso: string): string => iso.slice(11, 19);
+const LEVEL_LABEL: Readonly<Record<LogLevel, string>> = { info: "Info", warn: "Warn", error: "Err" };
+const EMPTY: Readonly<Record<"all" | LogLevel, { lead: string; rest: string; size: "sm" }>> = {
+  all: { lead: "Nothing logged yet.", rest: "Runs, schedules and publishing report here.", size: "sm" },
+  info: { lead: "No info lines.", rest: "Run events appear here as they arrive.", size: "sm" },
+  warn: { lead: "No warnings.", rest: "Cancelled runs and notices land here.", size: "sm" },
+  error: { lead: "No errors.", rest: "Failed runs show their traceback here.", size: "sm" },
+};
 
 export function mountRunConsole(container: HTMLElement, client: SquantClient, now: () => string): RunConsole {
   const d = new Disposer();
@@ -86,6 +93,8 @@ export function mountRunConsole(container: HTMLElement, client: SquantClient, no
   container.append(root);
   let shown = true;
   let dirty = false;
+  let emptyD: { el: HTMLElement; destroy(): void } | undefined;
+  d.add(() => emptyD?.destroy());
 
   const visible = (): readonly LogLine[] => (filter === "all" ? ring.lines() : ring.lines().filter((l) => l.level === filter));
   const paint = (): void => {
@@ -97,14 +106,23 @@ export function mountRunConsole(container: HTMLElement, client: SquantClient, no
     const lines = visible();
     // Render the newest 500 lines; the ring keeps 5,000 for copy.
     const tail = lines.slice(-500);
-    list.replaceChildren(
-      ...tail.map((l) => {
-        const row = el("div", `sq-console__line sq-console__line--${l.level}`);
-        row.append(el("span", "sq-console__ts", TIME(l.ts)), el("span", "sq-console__lvl", l.level), el("span", "sq-console__msg", l.message));
-        if (l.traceback !== undefined) row.append(el("pre", "sq-code sq-console__tb", l.traceback));
-        return row;
-      }),
-    );
+    emptyD?.destroy();
+    emptyD = undefined;
+    if (tail.length === 0) {
+      emptyD = Statement(EMPTY[filter]);
+      const box = el("div", "sq-console__empty");
+      box.append(emptyD.el);
+      list.replaceChildren(box);
+    } else {
+      list.replaceChildren(
+        ...tail.map((l) => {
+          const row = el("div", `sq-console__line sq-console__line--${l.level}`);
+          row.append(el("span", "sq-console__ts", TIME(l.ts)), el("span", "sq-console__lvl", LEVEL_LABEL[l.level]), el("span", "sq-console__msg", l.message));
+          if (l.traceback !== undefined) row.append(el("pre", "sq-code sq-console__tb", l.traceback));
+          return row;
+        }),
+      );
+    }
     count.textContent = `${lines.length.toLocaleString("en-US")} line${lines.length === 1 ? "" : "s"}`;
     list.scrollTop = list.scrollHeight;
   };

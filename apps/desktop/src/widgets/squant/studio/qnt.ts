@@ -54,7 +54,7 @@ export function mountQnt(container: HTMLElement, ctx: WidgetMountContext, opts: 
   host?.setHelp({
     summary: "SQuant Studio: projects, notebooks, SQQ Builder and Reference, run console, publishing. Help Center and Featured are function tabs.",
     sections: [
-      { title: "Keyboard", body: "Tab moves toolbar → library → notebook → rail. Ctrl+Shift+E focuses the SQQ Builder." },
+      { title: "Keyboard", body: "F6 / Shift+F6 move between toolbar, library, notebook and rail; arrow keys move within each (Home/End jump). Ctrl+Shift+E opens and focuses the SQQ Builder. Esc rejects an open approval card." },
       { title: "Point in time", body: "Every run carries an explicit as_of (Rule D3). Change it from the toolbar selector." },
     ],
   });
@@ -155,21 +155,40 @@ export function mountQnt(container: HTMLElement, ctx: WidgetMountContext, opts: 
   }
   ensure(active);
   paint();
-  // Inactive tabs mount after first paint so a later switch is only a visibility change.
+  // Inactive tabs mount in idle slots, one tab per slot, so no long task lands when the user starts
+  // interacting; selecting a tab that is not mounted yet mounts it on the spot (select → ensure).
   const rest = QNT_TABS.map((t) => t.id).filter((t) => t !== active);
-  let idle: ReturnType<typeof setTimeout> | undefined;
+  let cancelIdle: (() => void) | undefined;
+  const schedule = (fn: () => void): (() => void) => {
+    const w = globalThis as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number; cancelIdleCallback?: (h: number) => void };
+    if (typeof w.requestIdleCallback === "function") {
+      const h = w.requestIdleCallback(fn, { timeout: 2000 });
+      return () => w.cancelIdleCallback?.(h);
+    }
+    const t = setTimeout(fn, 200);
+    return () => clearTimeout(t);
+  };
+  const mountNextIdle = (): void => {
+    const next = rest.find((t) => !mounts.has(t));
+    if (next === undefined) {
+      cancelIdle = undefined;
+      return;
+    }
+    cancelIdle = schedule(() => {
+      cancelIdle = undefined;
+      if (!mounts.has(next)) {
+        ensure(next);
+        paint();
+      }
+      mountNextIdle();
+    });
+  };
   if (opts.eager === true) for (const t of rest) ensure(t);
-  else {
-    idle = setTimeout(() => {
-      idle = undefined;
-      for (const t of rest) ensure(t);
-      paint();
-    }, 60);
-  }
+  else mountNextIdle();
 
   return {
     unmount() {
-      if (idle !== undefined) clearTimeout(idle);
+      cancelIdle?.();
       closeOverlay();
       for (const m of mounts.values()) m.unmount();
       mounts.clear();

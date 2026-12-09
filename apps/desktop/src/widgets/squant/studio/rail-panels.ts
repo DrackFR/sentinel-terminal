@@ -30,6 +30,15 @@ function panel(container: HTMLElement, id: string): { root: HTMLElement; d: Disp
   };
 }
 
+/** House-style section header: "TITLE dimmed descriptor", optional right-side meta. */
+export function railHead(title: string, descriptor = "", meta = ""): HTMLElement {
+  const h = el("div", "sq-railhead");
+  h.append(el("span", "sq-railhead__title", title));
+  if (descriptor !== "") h.append(el("span", "sq-railhead__desc", descriptor));
+  if (meta !== "") h.append(el("span", "sq-railhead__meta", meta));
+  return h;
+}
+
 export function envBadgeText(env: EnvStatus): string {
   return `${env.profile} · ${env.fingerprint.slice(0, 8)} · ${env.layers.length} layers`;
 }
@@ -48,7 +57,6 @@ export function mountEnvironment(container: HTMLElement, client: SquantClient, p
         dense: true,
         groups: [
           {
-            title: "Environment",
             rows: [
               { key: "Profile", value: env.profile },
               { key: "Fingerprint", value: env.fingerprint },
@@ -61,7 +69,6 @@ export function mountEnvironment(container: HTMLElement, client: SquantClient, p
           ...(p !== undefined
             ? [
                 {
-                  title: "Policy",
                   rows: [
                     { key: "Network", value: networkText(p) },
                     { key: "Subprocess", value: p.allow_subprocess ? "allowed" : "denied", tone: p.allow_subprocess ? ("warn" as const) : ("neutral" as const) },
@@ -90,7 +97,16 @@ export function mountEnvironment(container: HTMLElement, client: SquantClient, p
       const b = d.own(Button({ label, variant: "outline", size: "sm", disabled: true, title: M2_NOTE, onClick: () => undefined }));
       actions.append(b.el);
     }
-    root.append(kv.el, el("div", "sq-label sq-railpanel__sub", "Packages"), pk.el, actions);
+    const envKv = el("div", "sq-railpanel__kv");
+    envKv.append(kv.el);
+    root.append(
+      railHead("Environment", `${env.profile} · ${env.layers.length} layers`, env.license_warnings.length === 0 ? "verified" : `${env.license_warnings.length} licence warnings`),
+      envKv,
+      railHead("Packages", "locked in the environment", String(env.packages.length)),
+      pk.el,
+      actions,
+      d.own(Statement({ lead: "Changes need the Studio core.", rest: M2_NOTE, size: "sm" })).el,
+    );
   });
   return mount;
 }
@@ -123,18 +139,38 @@ export function mountPublish(container: HTMLElement, client: SquantClient, proje
     row("Notes", d.own(TextInput({ value: "", placeholder: "Release notes", size: "sm", label: "Release notes" })).el),
   );
   const steps = el("ol", "sq-steps");
-  for (const s of ["Lint (no execution)", "Dry run in a fresh worker", "Snapshot + manifest hashes", "Tag the project commit", "Register in the app registry"]) steps.append(el("li", "", s));
+  const STEPS: readonly (readonly [string, string])[] = [
+    ["Lint", "static checks, no execution"],
+    ["Dry run", "in a fresh sandboxed worker"],
+    ["Snapshot", "source + manifest hashes"],
+    ["Tag", "the project commit"],
+    ["Register", "in the app registry"],
+  ];
+  STEPS.forEach(([lead, rest], i) => {
+    const li = el("li", "sq-steps__item");
+    li.append(el("span", "sq-steps__n", String(i + 1)), el("span", "sq-steps__lead", lead), el("span", "sq-steps__rest", rest));
+    steps.append(li);
+  });
   const go = d.own(Button({ label: "Publish", variant: "accent", size: "sm", disabled: true, title: M2_NOTE, onClick: () => undefined }));
   go.el.dataset["sqAction"] = "publish";
   const note = d.own(Statement({ lead: "Publishing is a preview here.", rest: M2_NOTE, size: "sm" }));
-  root.append(el("div", "sq-label", `Publish from ${project()?.name ?? "project"}`), form, el("div", "sq-label sq-railpanel__sub", "Pipeline"), steps, go.el, note.el);
+  const goRow = el("div", "sq-railpanel__actions");
+  goRow.append(go.el);
+  root.append(railHead("Publish", `from ${project()?.name ?? "the open project"}`), form, railHead("Pipeline", "runs in order on Publish", String(STEPS.length)), steps, goRow, note.el);
   const list = el("div", "sq-railpanel__list");
-  root.append(el("div", "sq-label sq-railpanel__sub", "Published apps"), list);
+  const appsHead = railHead("Published apps", "in the app registry");
+  root.append(appsHead, list);
   void client.control<AppSummary[]>("studio.app.list", {}).then((apps) => {
     if (d.disposed) return;
+    appsHead.append(el("span", "sq-railhead__meta", String(apps.length)));
+    if (apps.length === 0) {
+      list.append(d.own(Statement({ lead: "Nothing published yet.", rest: "Published apps appear here with their versions.", size: "sm" })).el);
+      return;
+    }
     for (const a of apps) {
       const item = el("div", "sq-railpanel__item");
-      item.append(el("span", "sq-railpanel__code", `.${a.name}`), el("span", "sq-railpanel__muted", `v${a.version}`), d.own(Chip({ text: a.origin, kind: "tag" })).el);
+      item.title = `${a.title} · v${a.version} · ${a.origin}`;
+      item.append(el("span", "sq-railpanel__code", `.${a.name}`), el("span", "sq-railpanel__title", a.title), el("span", "sq-railpanel__muted", `v${a.version}`), d.own(Chip({ text: a.origin, kind: "tag" })).el);
       list.append(item);
     }
   });
@@ -146,6 +182,7 @@ export function mountSchedules(container: HTMLElement, client: SquantClient): Ta
   void client.control<AppSummary[]>("studio.app.list", {}).then((apps) => {
     if (d.disposed) return;
     const rows = apps.filter((a) => a.schedule !== null).map((a) => ({ target: `.${a.name}`, cron: a.schedule ?? "", catchUp: "skip", last: a.last_run ?? "—" }));
+    root.append(railHead("Schedules", "local, while Sentinel runs", String(rows.length)));
     if (rows.length === 0) {
       root.append(d.own(Statement({ lead: "No schedules.", rest: "Schedules run apps, notebooks or queries while Sentinel is running.", size: "sm" })).el);
       return;
@@ -156,6 +193,7 @@ export function mountSchedules(container: HTMLElement, client: SquantClient): Ta
           { id: "target", header: "Target", value: (r: (typeof rows)[number]) => r.target },
           { id: "cron", header: "Cron · tz", value: (r) => r.cron },
           { id: "catchUp", header: "Catch-up", value: (r) => r.catchUp },
+          { id: "last", header: "Last run", align: "right", value: (r) => (r.last === "—" ? "—" : r.last.slice(5, 16).replace("T", " ")) },
         ],
         rows,
         rowKey: (r) => r.target,

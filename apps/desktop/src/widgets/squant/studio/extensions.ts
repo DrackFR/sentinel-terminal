@@ -49,8 +49,16 @@ export interface ExtensionContext extends StudioContext {
 
 const bytes = (s: string): number => new TextEncoder().encode(s).length;
 
+/** Source lines with a +/− gutter (one row per line; `is-before` = removed, `is-after` = added). */
 function codeBlock(text: string, cls: string): HTMLElement {
-  return el("pre", `sq-code sq-diff__src ${cls}`, text);
+  const box = el("div", `sq-code sq-diff__src ${cls}`);
+  const mark = cls === "is-before" ? "−" : "+";
+  for (const line of text.split(/\r?\n/)) {
+    const row = el("div", "sq-diff__line");
+    row.append(el("span", "sq-diff__g", mark), el("span", "sq-diff__t", line === "" ? " " : line));
+    box.append(row);
+  }
+  return box;
 }
 
 /** Cell-level diff body of an Edit card: before/after source in the code font, insert/delete markers. */
@@ -59,12 +67,12 @@ export function diffBody(snapshot: NotebookSnapshot, ops: readonly CellOp[]): HT
   for (const op of ops) {
     const row = el("div", `sq-diff__op sq-diff__op--${op.kind}`);
     if (op.kind === "insert") {
-      row.append(el("div", "sq-diff__label", `+ insert ${op.cellType} cell at ${op.index + 1}`), codeBlock(op.source, "is-after"));
+      row.append(el("div", "sq-diff__label", `Insert ${op.cellType} cell at position ${op.index + 1}`), codeBlock(op.source, "is-after"));
     } else {
       const i = snapshot.cells.findIndex((c) => c.id === op.cellId);
       const before = snapshot.cells[i]?.source ?? "";
-      if (op.kind === "replace") row.append(el("div", "sq-diff__label", `~ replace cell ${i + 1}`), codeBlock(before, "is-before"), codeBlock(op.source, "is-after"));
-      else row.append(el("div", "sq-diff__label", `− delete cell ${i + 1}`), codeBlock(before, "is-before"));
+      if (op.kind === "replace") row.append(el("div", "sq-diff__label", `Replace cell ${i + 1}`), codeBlock(before, "is-before"), codeBlock(op.source, "is-after"));
+      else row.append(el("div", "sq-diff__label", `Delete cell ${i + 1}`), codeBlock(before, "is-before"));
     }
     box.append(row);
   }

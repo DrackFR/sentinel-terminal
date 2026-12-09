@@ -40,7 +40,7 @@ const FACTOR_NB: DemoNotebook = {
       source:
         "# Factor scoring dashboard\n\nScores every member of the demo index on **value**, **quality**, **momentum** and **growth**, sector-neutral, as of a fixed instant.\n\n- Universe: `members(\"IDX:DEMO50\")`\n- Weights are editable in the app's *Factor settings* section.",
     },
-    { id: "c2-import", type: "code", count: 1, source: "import squant as sq\nfrom squant import ui\n\nAS_OF = \"2026-12-07T21:00:00Z\"" },
+    { id: "c2-import", type: "code", count: 1, source: "import squant as sq\nfrom squant import ui\n\n# One knowledge instant for every query in this notebook (Rule D3)\nAS_OF = \"2026-12-07T21:00:00Z\"", output: "[elapsed: 1.12 s]" },
     {
       id: "c3-query",
       type: "code",
@@ -48,7 +48,7 @@ const FACTOR_NB: DemoNotebook = {
       source:
         "%%sqq as_of=2026-12-07T21:00:00Z\nuniverse members(\"IDX:DEMO50\")\n| select value = xs.zscore(-val.pe, by = ref.sector),\n         quality = xs.zscore(qual.roe, by = ref.sector),\n         momentum = xs.zscore(ts.last(px.close, 5B) / ts.first(px.close, 252B) - 1, by = ref.sector),\n         sector = ref.sector\n| as_of 2026-12-07T21:00:00Z adjust total_return",
       output:
-        "date        figi                 value   quality  momentum  sector\n2026-12-07  FIGI:DMG00DEMO011    1.214    0.882     0.311  Sector A\n2026-12-07  FIGI:DMG00DEMO022   -0.407    1.106    -0.520  Sector B\n2026-12-07  FIGI:DMG00DEMO033    0.093   -0.231     1.447  Sector C\n… 47 more rows (50 × 6)",
+        "date        figi                 value   quality  momentum  sector\n2026-12-07  FIGI:DMG00DEMO011    1.214    0.882     0.311  Sector A\n2026-12-07  FIGI:DMG00DEMO022   -0.407    1.106    -0.520  Sector B\n2026-12-07  FIGI:DMG00DEMO033    0.093   -0.231     1.447  Sector C\n… 47 more rows (50 × 6)\n[elapsed: 0.38 s]",
     },
     {
       id: "c4-md",
@@ -60,11 +60,24 @@ const FACTOR_NB: DemoNotebook = {
       type: "code",
       count: 3,
       source:
-        "weights = {\"value\": 0.30, \"quality\": 0.25, \"momentum\": 0.25, \"growth\": 0.20}\nscores = df.assign(final=sum(df[k].clip(-3, 3) * w for k, w in weights.items()))\nscores[\"final\"] = 50 + 15 * scores[\"final\"]\nscores.nlargest(5, \"final\")[[\"figi\", \"sector\", \"final\"]]",
+        "# Winsorize at ±3 and rescale to 0–100\nweights = {\"value\": 0.30, \"quality\": 0.25, \"momentum\": 0.25, \"growth\": 0.20}\n\ndef composite(frame, w):\n    raw = sum(frame[k].clip(-3, 3) * v for k, v in w.items())\n    return 50 + 15 * raw\n\nscores = df.assign(final=composite(df, weights))\nscores.nlargest(5, \"final\")[[\"figi\", \"sector\", \"final\"]]",
       output:
-        "   figi                 sector     final\n0  FIGI:DMG00DEMO011    Sector A   78.41\n1  FIGI:DMG00DEMO277    Sector F   74.06\n2  FIGI:DMG00DEMO388    Sector H   71.92\n3  FIGI:DMG00DEMO144    Sector D   69.30\n4  FIGI:DMG00DEMO033    Sector C   68.75",
+        "   figi                 sector     final\n0  FIGI:DMG00DEMO011    Sector A   78.41\n1  FIGI:DMG00DEMO277    Sector F   74.06\n2  FIGI:DMG00DEMO388    Sector H   71.92\n3  FIGI:DMG00DEMO144    Sector D   69.30\n4  FIGI:DMG00DEMO033    Sector C   68.75\n[elapsed: 0.06 s]",
     },
-    { id: "c6-app", type: "code", count: 4, source: "app = sq.app.publish(\"apps/FSCORE/app.py\", name=\"FSCORE\", kind=\"dot\", version=\"1.0.0\")\napp", output: "AppRef(name='FSCORE', version='1.0.0', kind='dot', pit='guaranteed')" },
+    {
+      id: "c5b-chart",
+      type: "code",
+      count: 4,
+      source: "@sq.viz.figure(height=220)\ndef distribution(s):\n    return sq.viz.bar(s, bins=20, title=\"Composite score distribution\")\n\ndistribution(scores[\"final\"])",
+      output: "[chart: .FSCORE dist] Composite score distribution · 50 members, 5-point bins\n[elapsed: 0.21 s]",
+    },
+    {
+      id: "c6-app",
+      type: "code",
+      count: 5,
+      source: "app = sq.app.publish(\"apps/FSCORE/app.py\", name=\"FSCORE\", kind=\"dot\", version=\"1.0.0\")\napp",
+      output: "AppRef(name='FSCORE', version='1.0.0', kind='dot', pit='guaranteed')\n[app: .FSCORE] v1.0.0 · dot app · published from this notebook\n[elapsed: 0.84 s]",
+    },
   ],
 };
 
@@ -77,9 +90,9 @@ const SCREEN_NB: DemoNotebook = {
       type: "code",
       count: 1,
       source: "import squant as sq\n\ndf = sq.query(open(\"queries/value_screen.sqq\").read())\ndf.shape",
-      output: "(12, 5)",
+      output: "(12, 5)\n[elapsed: 0.44 s]",
     },
-    { id: "s3", type: "code", count: 2, source: "df.sort_values(\"pe\").head(3)", output: "   figi                 pe     roe   sector\n0  FIGI:DMG00DEMO055   6.8   0.21   Sector E\n1  FIGI:DMG00DEMO166   7.4   0.18   Sector F\n2  FIGI:DMG00DEMO022   8.1   0.24   Sector B" },
+    { id: "s3", type: "code", count: 2, source: "df.sort_values(\"pe\").head(3)", output: "   figi                 pe     roe   sector\n0  FIGI:DMG00DEMO055   6.8   0.21   Sector E\n1  FIGI:DMG00DEMO166   7.4   0.18   Sector F\n2  FIGI:DMG00DEMO022   8.1   0.24   Sector B\n[elapsed: 0.01 s]" },
   ],
 };
 
@@ -87,7 +100,8 @@ const MACRO_NB: DemoNotebook = {
   path: "notebooks/inflation_monitor.ipynb",
   cells: [
     { id: "m1", type: "markdown", source: "# Inflation monitor\n\nLatest CPI prints per country from point-in-time vintages (Rule D3): each value is shown as it was known at `as_of`." },
-    { id: "m2", type: "code", count: 1, source: "cpi = sq.macro(\"CPI:BRA\", as_of_date=\"2026-12-07T21:00:00Z\")\ncpi.tail(3)", output: "observation_date  value  known_at\n2026-08-01        4.31   2026-09-10T12:00:00Z\n2026-09-01        4.42   2026-10-09T12:00:00Z\n2026-10-01        4.38   2026-11-11T12:00:00Z" },
+    { id: "m2", type: "code", count: 1, source: "cpi = sq.macro(\"CPI:BRA\", as_of_date=\"2026-12-05T21:00:00Z\")\ncpi.tail(3)", output: "observation_date  value  known_at\n2026-08-01        4.31   2026-09-10T12:00:00Z\n2026-09-01        4.42   2026-10-09T12:00:00Z\n2026-10-01        4.38   2026-11-11T12:00:00Z\n[elapsed: 0.27 s]" },
+    { id: "m3", type: "code", count: 2, source: "sq.viz.line(cpi, title=\"Headline CPI, point in time\")", output: "[chart: .ECODASH series] Headline CPI, point in time\n[elapsed: 0.18 s]" },
   ],
 };
 
@@ -95,7 +109,8 @@ const CREDIT_NB: DemoNotebook = {
   path: "notebooks/bond_pairs.ipynb",
   cells: [
     { id: "b1", type: "markdown", source: "# Bond pairs\n\nPairwise z-scores of spread differentials over a 90-day lookback. Demo data only: no bond-spread dataset exists in the catalog yet." },
-    { id: "b2", type: "code", count: 1, source: "import squant as sq\nrun = sq.app.run(\"BONDRV\", lookback_days=90)\nrun.outputs", output: "['zmatrix', 'pair_spread', 'pair_z']" },
+    { id: "b2", type: "code", count: 1, source: "import squant as sq\nrun = sq.app.run(\"BONDRV\", lookback_days=90)\nrun.outputs", output: "['zmatrix', 'pair_spread', 'pair_z']\n[elapsed: 0.52 s]" },
+    { id: "b3", type: "code", count: 2, source: "run.plot(\"pair_spread\")", output: "[chart: .BONDRV pair_spread] Pair spread differential, 90-day lookback\n[elapsed: 0.09 s]" },
   ],
 };
 

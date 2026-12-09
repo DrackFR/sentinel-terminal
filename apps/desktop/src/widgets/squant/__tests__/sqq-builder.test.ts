@@ -243,6 +243,42 @@ describe("SQQ Builder (SPEC-0016 §4.10)", () => {
     expect(host.querySelector(".sqqb-error")).toBeNull();
   });
 
+  it("N3: the default empty universe is never valid: message shown, Validate fails locally, Insert/Save/Run off until filled", async () => {
+    const client = clientWithExtra();
+    const spy = vi.spyOn(client, "control");
+    const { b, host } = await mount(client);
+    expect(b.text()).toBe(`universe members("")\n| as_of ${AS_OF}`);
+    const notice = host.querySelector<HTMLElement>("[data-sqq-no-universe]") as HTMLElement;
+    expect(notice.hidden).toBe(false);
+    expect(notice.textContent).toContain("No universe yet.");
+    expect(act(host, "insert").disabled).toBe(true);
+    expect(act(host, "save").disabled).toBe(true);
+    expect(act(host, "run").disabled).toBe(true);
+    act(host, "validate").click();
+    await until(() => host.querySelector(".sqqb__status")?.getAttribute("data-kind") === "error");
+    expect(host.querySelector(".sqqb__status")?.textContent).not.toMatch(/^Valid/);
+    expect(spy).not.toHaveBeenCalledWith("query.compile", expect.anything());
+    type(byLabel(host, "members index"), "IDX:DEMO50");
+    expect(b.text()).toContain('universe members("IDX:DEMO50")');
+    expect(notice.hidden).toBe(true);
+    expect(act(host, "insert").disabled).toBe(false);
+    expect(act(host, "save").disabled).toBe(false);
+    act(host, "validate").click();
+    await until(() => /^Valid ·/.test(host.querySelector(".sqqb__status")?.textContent ?? ""));
+  });
+
+  it("I6: focus() before the catalog arrives lands inside the Builder once the cards exist", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const b = mountSqqBuilder(host, env(clientWithExtra()));
+    b.focus();
+    expect(host.contains(document.activeElement)).toBe(false);
+    await until(() => host.querySelector(".sqqb-card") !== null);
+    await until(() => host.querySelector(".sqqb")?.contains(document.activeElement) === true);
+    expect((document.activeElement as HTMLElement).getAttribute("aria-label")).toBe("members index");
+    b.unmount();
+  });
+
   it("Validate highlights the error span in the code view", async () => {
     const { b, host } = await mount();
     b.load(`universe members("IDX:DEMO50") | select c = px.nope | as_of ${AS_OF}`);

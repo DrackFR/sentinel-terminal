@@ -44,7 +44,7 @@
    "params": [
     {
      "name": "stat",
-     "type": "enum",
+     "type": "enum(mean|median|high|low|count|std)",
      "default": "mean",
      "choices": [
       "mean",
@@ -58,7 +58,7 @@
     },
     {
      "name": "source",
-     "type": "enum",
+     "type": "enum(consensus|guidance)",
      "default": "consensus",
      "choices": [
       "consensus",
@@ -68,7 +68,7 @@
     },
     {
      "name": "period",
-     "type": "enum",
+     "type": "enum(FY|FQ|NTM|BF1|BF2)",
      "default": "FY",
      "choices": [
       "FY",
@@ -81,13 +81,13 @@
     },
     {
      "name": "offset",
-     "type": "int_range",
+     "type": "int",
      "default": "1",
      "doc": "Forward index: 1..5 for FY, 1..8 for FQ (≤ 0 fails E223)."
     },
     {
      "name": "fiscal",
-     "type": "fiscal_range",
+     "type": "any",
      "default": null,
      "doc": "Absolute period such as FY2026 or a range (exclusive with offset)."
     }
@@ -113,7 +113,7 @@
    "params": [
     {
      "name": "stat",
-     "type": "enum",
+     "type": "enum(mean|median|high|low|count|std)",
      "default": "mean",
      "choices": [
       "mean",
@@ -127,7 +127,7 @@
     },
     {
      "name": "source",
-     "type": "enum",
+     "type": "enum(consensus|guidance)",
      "default": "consensus",
      "choices": [
       "consensus",
@@ -137,7 +137,7 @@
     },
     {
      "name": "period",
-     "type": "enum",
+     "type": "enum(FY|FQ|NTM|BF1|BF2)",
      "default": "FY",
      "choices": [
       "FY",
@@ -150,13 +150,13 @@
     },
     {
      "name": "offset",
-     "type": "int_range",
+     "type": "int",
      "default": "1",
      "doc": "Forward index: 1..5 for FY, 1..8 for FQ (≤ 0 fails E223)."
     },
     {
      "name": "fiscal",
-     "type": "fiscal_range",
+     "type": "any",
      "default": null,
      "doc": "Absolute period such as FY2026 or a range (exclusive with offset)."
     }
@@ -182,7 +182,7 @@
    "params": [
     {
      "name": "stat",
-     "type": "enum",
+     "type": "enum(mean|median|high|low|count|std)",
      "default": "mean",
      "choices": [
       "mean",
@@ -196,7 +196,7 @@
     },
     {
      "name": "source",
-     "type": "enum",
+     "type": "enum(consensus|guidance)",
      "default": "consensus",
      "choices": [
       "consensus",
@@ -206,7 +206,7 @@
     },
     {
      "name": "period",
-     "type": "enum",
+     "type": "enum(FY|FQ|NTM|BF1|BF2)",
      "default": "FY",
      "choices": [
       "FY",
@@ -219,13 +219,13 @@
     },
     {
      "name": "offset",
-     "type": "int_range",
+     "type": "int",
      "default": "1",
      "doc": "Forward index: 1..5 for FY, 1..8 for FQ (≤ 0 fails E223)."
     },
     {
      "name": "fiscal",
-     "type": "fiscal_range",
+     "type": "any",
      "default": null,
      "doc": "Absolute period such as FY2026 or a range (exclusive with offset)."
     }
@@ -251,7 +251,7 @@
    "params": [
     {
      "name": "stat",
-     "type": "enum",
+     "type": "enum(mean|median|high|low|count|std)",
      "default": "mean",
      "choices": [
       "mean",
@@ -265,7 +265,7 @@
     },
     {
      "name": "source",
-     "type": "enum",
+     "type": "enum(consensus|guidance)",
      "default": "consensus",
      "choices": [
       "consensus",
@@ -275,7 +275,7 @@
     },
     {
      "name": "period",
-     "type": "enum",
+     "type": "enum(FY|FQ|NTM|BF1|BF2)",
      "default": "FY",
      "choices": [
       "FY",
@@ -288,13 +288,13 @@
     },
     {
      "name": "offset",
-     "type": "int_range",
+     "type": "int",
      "default": "1",
      "doc": "Forward index: 1..5 for FY, 1..8 for FQ (≤ 0 fails E223)."
     },
     {
      "name": "fiscal",
-     "type": "fiscal_range",
+     "type": "any",
      "default": null,
      "doc": "Absolute period such as FY2026 or a range (exclusive with offset)."
     }
@@ -320,7 +320,7 @@
    "params": [
     {
      "name": "stat",
-     "type": "enum",
+     "type": "enum(mean|median|high|low|count|std)",
      "default": "mean",
      "choices": [
       "mean",
@@ -334,7 +334,7 @@
     },
     {
      "name": "source",
-     "type": "enum",
+     "type": "enum(consensus|guidance)",
      "default": "consensus",
      "choices": [
       "consensus",
@@ -344,7 +344,7 @@
     },
     {
      "name": "period",
-     "type": "enum",
+     "type": "enum(FY|FQ|NTM|BF1|BF2)",
      "default": "FY",
      "choices": [
       "FY",
@@ -357,13 +357,13 @@
     },
     {
      "name": "offset",
-     "type": "int_range",
+     "type": "int",
      "default": "1",
      "doc": "Forward index: 1..5 for FY, 1..8 for FQ (≤ 0 fails E223)."
     },
     {
      "name": "fiscal",
-     "type": "fiscal_range",
+     "type": "any",
      "default": null,
      "doc": "Absolute period such as FY2026 or a range (exclusive with offset)."
     }
@@ -389,7 +389,7 @@
    "params": [
     {
      "name": "stat",
-     "type": "enum",
+     "type": "enum(mean|median|high|low|count|std)",
      "default": "mean",
      "choices": [
       "mean",
@@ -403,7 +403,7 @@
     },
     {
      "name": "source",
-     "type": "enum",
+     "type": "enum(consensus|guidance)",
      "default": "consensus",
      "choices": [
       "consensus",
@@ -413,7 +413,7 @@
     },
     {
      "name": "period",
-     "type": "enum",
+     "type": "enum(FY|FQ|NTM|BF1|BF2)",
      "default": "FY",
      "choices": [
       "FY",
@@ -426,13 +426,13 @@
     },
     {
      "name": "offset",
-     "type": "int_range",
+     "type": "int",
      "default": "1",
      "doc": "Forward index: 1..5 for FY, 1..8 for FQ (≤ 0 fails E223)."
     },
     {
      "name": "fiscal",
-     "type": "fiscal_range",
+     "type": "any",
      "default": null,
      "doc": "Absolute period such as FY2026 or a range (exclusive with offset)."
     }
@@ -458,7 +458,7 @@
    "params": [
     {
      "name": "stat",
-     "type": "enum",
+     "type": "enum(mean|median|high|low|count|std)",
      "default": "mean",
      "choices": [
       "mean",
@@ -472,7 +472,7 @@
     },
     {
      "name": "source",
-     "type": "enum",
+     "type": "enum(consensus)",
      "default": "consensus",
      "choices": [
       "consensus"
@@ -500,7 +500,7 @@
    "params": [
     {
      "name": "period",
-     "type": "enum",
+     "type": "enum(FY|FQ|LTM)",
      "default": "LTM",
      "choices": [
       "FY",
@@ -511,19 +511,19 @@
     },
     {
      "name": "offset",
-     "type": "sint_range",
+     "type": "int",
      "default": "0",
      "doc": "0 = latest period known at d; negative = earlier (range ≤ 40 periods, > 0 fails E322)."
     },
     {
      "name": "fiscal",
-     "type": "fiscal_range",
+     "type": "any",
      "default": null,
      "doc": "Absolute period such as FY2023 or 2023Q3, or a range (exclusive with offset)."
     },
     {
      "name": "year_end",
-     "type": "string",
+     "type": "utf8",
      "default": "\"fiscal\"",
      "doc": "\"fiscal\" or \"MM-DD\" to calendarise to that year end."
     },
@@ -559,7 +559,7 @@
    "params": [
     {
      "name": "period",
-     "type": "enum",
+     "type": "enum(FY|FQ|LTM)",
      "default": "LTM",
      "choices": [
       "FY",
@@ -570,19 +570,19 @@
     },
     {
      "name": "offset",
-     "type": "sint_range",
+     "type": "int",
      "default": "0",
      "doc": "0 = latest period known at d; negative = earlier (range ≤ 40 periods, > 0 fails E322)."
     },
     {
      "name": "fiscal",
-     "type": "fiscal_range",
+     "type": "any",
      "default": null,
      "doc": "Absolute period such as FY2023 or 2023Q3, or a range (exclusive with offset)."
     },
     {
      "name": "year_end",
-     "type": "string",
+     "type": "utf8",
      "default": "\"fiscal\"",
      "doc": "\"fiscal\" or \"MM-DD\" to calendarise to that year end."
     },
@@ -618,7 +618,7 @@
    "params": [
     {
      "name": "period",
-     "type": "enum",
+     "type": "enum(FY|FQ|LTM)",
      "default": "LTM",
      "choices": [
       "FY",
@@ -629,19 +629,19 @@
     },
     {
      "name": "offset",
-     "type": "sint_range",
+     "type": "int",
      "default": "0",
      "doc": "0 = latest period known at d; negative = earlier (range ≤ 40 periods, > 0 fails E322)."
     },
     {
      "name": "fiscal",
-     "type": "fiscal_range",
+     "type": "any",
      "default": null,
      "doc": "Absolute period such as FY2023 or 2023Q3, or a range (exclusive with offset)."
     },
     {
      "name": "year_end",
-     "type": "string",
+     "type": "utf8",
      "default": "\"fiscal\"",
      "doc": "\"fiscal\" or \"MM-DD\" to calendarise to that year end."
     },
@@ -677,7 +677,7 @@
    "params": [
     {
      "name": "period",
-     "type": "enum",
+     "type": "enum(FY|FQ|LTM)",
      "default": "LTM",
      "choices": [
       "FY",
@@ -688,19 +688,19 @@
     },
     {
      "name": "offset",
-     "type": "sint_range",
+     "type": "int",
      "default": "0",
      "doc": "0 = latest period known at d; negative = earlier (range ≤ 40 periods, > 0 fails E322)."
     },
     {
      "name": "fiscal",
-     "type": "fiscal_range",
+     "type": "any",
      "default": null,
      "doc": "Absolute period such as FY2023 or 2023Q3, or a range (exclusive with offset)."
     },
     {
      "name": "year_end",
-     "type": "string",
+     "type": "utf8",
      "default": "\"fiscal\"",
      "doc": "\"fiscal\" or \"MM-DD\" to calendarise to that year end."
     },
@@ -736,7 +736,7 @@
    "params": [
     {
      "name": "period",
-     "type": "enum",
+     "type": "enum(FY|FQ|LTM)",
      "default": "LTM",
      "choices": [
       "FY",
@@ -747,19 +747,19 @@
     },
     {
      "name": "offset",
-     "type": "sint_range",
+     "type": "int",
      "default": "0",
      "doc": "0 = latest period known at d; negative = earlier (range ≤ 40 periods, > 0 fails E322)."
     },
     {
      "name": "fiscal",
-     "type": "fiscal_range",
+     "type": "any",
      "default": null,
      "doc": "Absolute period such as FY2023 or 2023Q3, or a range (exclusive with offset)."
     },
     {
      "name": "year_end",
-     "type": "string",
+     "type": "utf8",
      "default": "\"fiscal\"",
      "doc": "\"fiscal\" or \"MM-DD\" to calendarise to that year end."
     },
@@ -795,7 +795,7 @@
    "params": [
     {
      "name": "period",
-     "type": "enum",
+     "type": "enum(FY|FQ|LTM)",
      "default": "LTM",
      "choices": [
       "FY",
@@ -806,19 +806,19 @@
     },
     {
      "name": "offset",
-     "type": "sint_range",
+     "type": "int",
      "default": "0",
      "doc": "0 = latest period known at d; negative = earlier (range ≤ 40 periods, > 0 fails E322)."
     },
     {
      "name": "fiscal",
-     "type": "fiscal_range",
+     "type": "any",
      "default": null,
      "doc": "Absolute period such as FY2023 or 2023Q3, or a range (exclusive with offset)."
     },
     {
      "name": "year_end",
-     "type": "string",
+     "type": "utf8",
      "default": "\"fiscal\"",
      "doc": "\"fiscal\" or \"MM-DD\" to calendarise to that year end."
     },
@@ -854,7 +854,7 @@
    "params": [
     {
      "name": "period",
-     "type": "enum",
+     "type": "enum(FY|FQ|LTM)",
      "default": "LTM",
      "choices": [
       "FY",
@@ -865,19 +865,19 @@
     },
     {
      "name": "offset",
-     "type": "sint_range",
+     "type": "int",
      "default": "0",
      "doc": "0 = latest period known at d; negative = earlier (range ≤ 40 periods, > 0 fails E322)."
     },
     {
      "name": "fiscal",
-     "type": "fiscal_range",
+     "type": "any",
      "default": null,
      "doc": "Absolute period such as FY2023 or 2023Q3, or a range (exclusive with offset)."
     },
     {
      "name": "year_end",
-     "type": "string",
+     "type": "utf8",
      "default": "\"fiscal\"",
      "doc": "\"fiscal\" or \"MM-DD\" to calendarise to that year end."
     },
@@ -913,7 +913,7 @@
    "params": [
     {
      "name": "period",
-     "type": "enum",
+     "type": "enum(FY|FQ|LTM)",
      "default": "LTM",
      "choices": [
       "FY",
@@ -924,19 +924,19 @@
     },
     {
      "name": "offset",
-     "type": "sint_range",
+     "type": "int",
      "default": "0",
      "doc": "0 = latest period known at d; negative = earlier (range ≤ 40 periods, > 0 fails E322)."
     },
     {
      "name": "fiscal",
-     "type": "fiscal_range",
+     "type": "any",
      "default": null,
      "doc": "Absolute period such as FY2023 or 2023Q3, or a range (exclusive with offset)."
     },
     {
      "name": "year_end",
-     "type": "string",
+     "type": "utf8",
      "default": "\"fiscal\"",
      "doc": "\"fiscal\" or \"MM-DD\" to calendarise to that year end."
     },
@@ -971,7 +971,7 @@
    "params": [
     {
      "name": "period",
-     "type": "enum",
+     "type": "enum(FY|FQ|LTM)",
      "default": "LTM",
      "choices": [
       "FY",
@@ -982,19 +982,19 @@
     },
     {
      "name": "offset",
-     "type": "sint_range",
+     "type": "int",
      "default": "0",
      "doc": "0 = latest period known at d; negative = earlier (range ≤ 40 periods, > 0 fails E322)."
     },
     {
      "name": "fiscal",
-     "type": "fiscal_range",
+     "type": "any",
      "default": null,
      "doc": "Absolute period such as FY2023 or 2023Q3, or a range (exclusive with offset)."
     },
     {
      "name": "year_end",
-     "type": "string",
+     "type": "utf8",
      "default": "\"fiscal\"",
      "doc": "\"fiscal\" or \"MM-DD\" to calendarise to that year end."
     },
@@ -1030,7 +1030,7 @@
    "params": [
     {
      "name": "period",
-     "type": "enum",
+     "type": "enum(FY|FQ|LTM)",
      "default": "LTM",
      "choices": [
       "FY",
@@ -1041,19 +1041,19 @@
     },
     {
      "name": "offset",
-     "type": "sint_range",
+     "type": "int",
      "default": "0",
      "doc": "0 = latest period known at d; negative = earlier (range ≤ 40 periods, > 0 fails E322)."
     },
     {
      "name": "fiscal",
-     "type": "fiscal_range",
+     "type": "any",
      "default": null,
      "doc": "Absolute period such as FY2023 or 2023Q3, or a range (exclusive with offset)."
     },
     {
      "name": "year_end",
-     "type": "string",
+     "type": "utf8",
      "default": "\"fiscal\"",
      "doc": "\"fiscal\" or \"MM-DD\" to calendarise to that year end."
     },
@@ -1089,7 +1089,7 @@
    "params": [
     {
      "name": "period",
-     "type": "enum",
+     "type": "enum(FY|FQ|LTM)",
      "default": "LTM",
      "choices": [
       "FY",
@@ -1100,19 +1100,19 @@
     },
     {
      "name": "offset",
-     "type": "sint_range",
+     "type": "int",
      "default": "0",
      "doc": "0 = latest period known at d; negative = earlier (range ≤ 40 periods, > 0 fails E322)."
     },
     {
      "name": "fiscal",
-     "type": "fiscal_range",
+     "type": "any",
      "default": null,
      "doc": "Absolute period such as FY2023 or 2023Q3, or a range (exclusive with offset)."
     },
     {
      "name": "year_end",
-     "type": "string",
+     "type": "utf8",
      "default": "\"fiscal\"",
      "doc": "\"fiscal\" or \"MM-DD\" to calendarise to that year end."
     },
@@ -1140,7 +1140,7 @@
   },
   {
    "id": "fx.close",
-   "dataset": "fx",
+   "dataset": "raw_ohlcv",
    "value_type": "f64",
    "unit": "price",
    "pit": "market_event",
@@ -1148,7 +1148,7 @@
    "params": [
     {
      "name": "pair",
-     "type": "string",
+     "type": "utf8",
      "default": null,
      "doc": "Currency pair such as \"USDBRL\" (required)."
     }
@@ -1163,7 +1163,7 @@
   },
   {
    "id": "kpi",
-   "dataset": "kpi_extract",
+   "dataset": "extracted_kpis",
    "value_type": "f64",
    "unit": "metric",
    "pit": "bitemporal",
@@ -1171,13 +1171,13 @@
    "params": [
     {
      "name": "metric",
-     "type": "string",
+     "type": "utf8",
      "default": null,
      "doc": "Extracted KPI name (required)."
     },
     {
      "name": "review",
-     "type": "enum",
+     "type": "enum(human_verified|machine)",
      "default": "\"human_verified\"",
      "choices": [
       "human_verified",
@@ -1198,7 +1198,7 @@
   },
   {
    "id": "macro",
-   "dataset": "macro_pit",
+   "dataset": "macro_pit_vintages",
    "value_type": "f64",
    "unit": "series",
    "pit": "bitemporal",
@@ -1206,7 +1206,7 @@
    "params": [
     {
      "name": "series_id",
-     "type": "string",
+     "type": "utf8",
      "default": null,
      "doc": "Official series identifier (required)."
     },
@@ -1462,7 +1462,7 @@
   },
   {
    "id": "ref.asset_class",
-   "dataset": "reference",
+   "dataset": "entity_map",
    "value_type": "utf8",
    "unit": "text",
    "pit": "reference",
@@ -1478,7 +1478,7 @@
   },
   {
    "id": "ref.country",
-   "dataset": "reference",
+   "dataset": "entity_map",
    "value_type": "utf8",
    "unit": "text",
    "pit": "reference",
@@ -1494,7 +1494,7 @@
   },
   {
    "id": "ref.currency",
-   "dataset": "reference",
+   "dataset": "entity_map",
    "value_type": "utf8",
    "unit": "text",
    "pit": "reference",
@@ -1510,7 +1510,7 @@
   },
   {
    "id": "ref.lei",
-   "dataset": "reference",
+   "dataset": "entity_map",
    "value_type": "utf8",
    "unit": "text",
    "pit": "reference",
@@ -1526,7 +1526,7 @@
   },
   {
    "id": "ref.mic",
-   "dataset": "reference",
+   "dataset": "entity_map",
    "value_type": "utf8",
    "unit": "text",
    "pit": "reference",
@@ -1542,7 +1542,7 @@
   },
   {
    "id": "ref.name",
-   "dataset": "reference",
+   "dataset": "entity_map",
    "value_type": "utf8",
    "unit": "text",
    "pit": "reference",
@@ -1558,7 +1558,7 @@
   },
   {
    "id": "ref.open_data_id",
-   "dataset": "reference",
+   "dataset": "entity_map",
    "value_type": "utf8",
    "unit": "text",
    "pit": "reference",
@@ -1574,7 +1574,7 @@
   },
   {
    "id": "ref.sector",
-   "dataset": "reference",
+   "dataset": "entity_map",
    "value_type": "utf8",
    "unit": "text",
    "pit": "reference",
