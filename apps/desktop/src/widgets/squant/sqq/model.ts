@@ -148,15 +148,15 @@ function emitArg(p: FnParam, raw: string): string {
   const v = raw.trim();
   switch (p.type) {
     case "id":
-    case "string":
+    case "utf8":
       return unquote(v) !== undefined ? v : quote(v);
-    case "ids":
+    case "id...":
       return v
         .split(/[\s,]+/)
         .filter((x) => x !== "")
         .map((x) => (unquote(x) !== undefined ? x : quote(x)))
         .join(", ");
-    case "strset": {
+    case "utf8...": {
       const parts = v
         .split(",")
         .map((x) => x.trim())
@@ -178,7 +178,7 @@ export function emitTerm(t: UniverseTerm, sigs: UniverseSigs): string {
   const args: string[] = [];
   for (const p of params) {
     const v = t.args[p.name] ?? "";
-    if (p.required) args.push(v.trim() === "" && (p.type === "id" || p.type === "string" || p.type === "ids") ? '""' : emitArg(p, v));
+    if (p.required) args.push(v.trim() === "" && (p.type === "id" || p.type === "utf8" || p.type === "id...") ? '""' : emitArg(p, v));
     else if (v.trim() !== "") args.push(`${p.name} = ${emitArg(p, v)}`);
   }
   return `${t.ctor}(${args.filter((a) => a !== "").join(", ")})`;
@@ -274,13 +274,13 @@ function parseArgValue(p: FnParam, v: string): string | undefined {
   const t = v.trim();
   switch (p.type) {
     case "id":
-    case "string":
+    case "utf8":
       return unquote(t);
-    case "ids": {
+    case "id...": {
       const parts = splitTop(t, ",").map((x) => unquote(x.text));
       return parts.every((x) => x !== undefined) ? parts.join(", ") : undefined;
     }
-    case "strset": {
+    case "utf8...": {
       const inner = /^\(([\s\S]*)\)$/.exec(t)?.[1];
       const parts = (inner !== undefined ? splitTop(inner, ",") : [{ text: t, start: 0 }]).map((x) => unquote(x.text));
       return parts.every((x) => x !== undefined) ? parts.join(", ") : undefined;
@@ -315,7 +315,7 @@ export function parseTerm(text: string, sigs: UniverseSigs): Omit<UniverseTerm, 
     }
     const p = positional[pi];
     if (p === undefined) return undefined;
-    if (p.type === "ids") {
+    if (p.type === "id...") {
       const v = parseArgValue(p, parts.slice(k).join(", "));
       if (v === undefined) return undefined;
       args[p.name] = v;

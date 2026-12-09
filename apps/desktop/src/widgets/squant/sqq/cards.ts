@@ -116,7 +116,7 @@ function ctorOptions(cat: SqqCatalog): { value: string; label: string }[] {
 function idsValid(type: string, v: string): boolean {
   const t = v.trim();
   if (t === "") return true;
-  if (type === "ids") return t.split(/[\s,]+/).filter((x) => x !== "").every((x) => CANONICAL_ID.test(x.replace(/^"|"$/g, "")));
+  if (type === "id...") return t.split(/[\s,]+/).filter((x) => x !== "").every((x) => CANONICAL_ID.test(x.replace(/^"|"$/g, "")));
   return CANONICAL_ID.test(t.replace(/^"|"$/g, ""));
 }
 
@@ -167,8 +167,8 @@ function termRows(ctx: CardCtx, d: Disposer, t: UniverseTerm, i: number): HTMLEl
     );
   const out = [row(...head)];
   for (const p of ctx.cat.universeSigs.get(t.ctor) ?? []) {
-    const isId = p.type === "id" || p.type === "ids";
-    const ti = textInput(d, t.args[p.name] ?? "", `${t.ctor} ${p.name}`, isId ? (p.type === "ids" ? "FIGI:…, FIGI:…" : "IDX:… · FIGI:… · ODI:…") : p.default !== null ? p.default : p.type, (v) => {
+    const isId = p.type === "id" || p.type === "id...";
+    const ti = textInput(d, t.args[p.name] ?? "", `${t.ctor} ${p.name}`, isId ? (p.type === "id..." ? "FIGI:…, FIGI:…" : "IDX:… · FIGI:… · ODI:…") : p.default !== null ? p.default : p.type, (v) => {
       t.args[p.name] = v;
       if (isId) ti.update({ invalid: !idsValid(p.type, v) });
       ctx.changed();
@@ -177,7 +177,7 @@ function termRows(ctx: CardCtx, d: Disposer, t: UniverseTerm, i: number): HTMLEl
     if (isId) {
       ti.update({ invalid: !idsValid(p.type, t.args[p.name] ?? "") });
       attachSuggest(ti.input, ti.el, { mode: "whole", source: identifierSource(ID_PREFIXES), onAccept: (v) => ((t.args[p.name] = v), ctx.changed()), openReference: (n) => ctx.env.openReference(n), browse: true }, d);
-    } else if (p.type === "expr" || p.type === "uexpr") {
+    } else if (p.type === "any" || p.type === "universe") {
       attachSuggest(ti.input, ti.el, { mode: "token", source: expressionSource(ctx.cat), onAccept: (v) => ((t.args[p.name] = v), ctx.changed()), openReference: (n) => ctx.env.openReference(n) }, d);
     }
     const lab = el("span", "sqqb-kv__label", `${p.name}${p.required ? "" : "?"}`);
@@ -552,6 +552,33 @@ export const CARDS: Readonly<Record<CardId, CardSpec>> = {
   raw: rawCard,
 };
 
+/** Dimmed descriptor after each stage title ("TITLE dimmed descriptor"). */
+const CARD_DESC: Readonly<Record<CardId, string>> = {
+  universe: "who is in the query",
+  let: "named expressions",
+  where: "row filters",
+  select: "output columns",
+  group: "one row per group",
+  dates: "date axis",
+  asof: "knowledge instant · required",
+  order: "ranking and row cap",
+  options: "output formatting",
+  shape: "table layout",
+  raw: "kept verbatim",
+};
+
+/** Structural count shown at the right of a stage header ("" = none shown). */
+function cardCount(id: CardId, s: BuilderState): string {
+  const n = (k: number, one: string, many: string): string => (k === 0 ? "none" : `${k} ${k === 1 ? one : many}`);
+  if (id === "universe") return s.universeRaw !== null ? "expression" : n(s.universe.length, "term", "terms");
+  if (id === "let") return n(s.lets.length, "binding", "bindings");
+  if (id === "where") return n(s.wheres.length, "filter", "filters");
+  if (id === "select") return n(s.selects.length, "item", "items");
+  if (id === "group") return n(s.groupBy.length, "key", "keys");
+  if (id === "raw") return n(s.raw.length, "stage", "stages");
+  return "";
+}
+
 /** Renders one card frame (header + body) into `host`. */
 export function renderCard(host: HTMLElement, id: CardId, ctx: CardCtx, d: Disposer): void {
   const spec = CARDS[id];
@@ -561,7 +588,9 @@ export function renderCard(host: HTMLElement, id: CardId, ctx: CardCtx, d: Dispo
     return;
   }
   const head = el("div", "sqqb-card__head");
-  head.append(el("span", "sq-label sqqb-card__title", spec.title), el("span", "sqqb-spacer"));
+  const count = cardCount(id, ctx.state());
+  head.append(el("span", "sq-label sqqb-card__title", spec.title), el("span", "sqqb-card__desc", CARD_DESC[id]), el("span", "sqqb-spacer"));
+  if (count !== "") head.append(el("span", `sqqb-card__count${count === "none" ? " is-none" : ""}`, count));
   if (spec.add !== undefined) {
     const add = spec.add;
     const b = d.own(Button({ label: add.label, icon: "plus", variant: "ghost", size: "sm", title: `Add ${add.label.toLowerCase()}`, onClick: () => add.run(ctx) }));

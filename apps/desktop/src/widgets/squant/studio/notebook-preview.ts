@@ -1,39 +1,133 @@
 // Read-only demo notebook preview (SPEC-0016 §4.3.2, M1): code cells highlighted in the code font
-// with an execution-count gutter, markdown through the shared safe renderer, outputs as text
-// summaries. Clearly a preview — live notebooks arrive with the embedded notebook engine (M3).
-import { Statement } from "../../../ui";
+// with an execution gutter (count, status, run time, collapse caret) and indentation guides,
+// markdown through the shared safe renderer, outputs from the text summaries. Output summaries are
+// text only (§4.8.1); image/HTML outputs arrive as placeholder lines that the preview renders:
+//   [chart: .APP output] caption   → the app's demo output drawn with the pack renderer (lazily)
+//   [app: .APP] caption            → a compact app card (title, KPIs, Open .APP)
+//   [elapsed: 0.42 s]              → the cell's run time in the gutter
+// Clearly a preview — live notebooks arrive with the embedded notebook engine (M3).
+import { Button, Chip, type Column, DataTable, Statement, icon } from "../../../ui";
+import type { OutputKind, OutputRendererHandle } from "../apps/contracts";
+import { initialValues } from "../apps/params";
+import { findRenderer } from "../apps/renderers";
+import { arrowInfo, renderOptions } from "../shared/arrow";
 import { renderMarkdown } from "../shared/markdown";
 import { Disposer, el } from "../shared/dom";
-import type { NotebookSnapshot } from "./extension-contract";
-import { highlightCell } from "./highlight";
+import { DEMO_BASE_SEED, type DemoOutput, findDemoApp } from "../demo/apps";
+import { DEMO_AS_OF } from "../demo/universe";
+import type { NotebookCellView, NotebookSnapshot } from "./extension-contract";
+import { cellTokens, renderLine, toLines } from "./highlight";
+
+// ---- Output summaries ----
+
+export type OutputPart =
+  | { readonly kind: "text"; readonly text: string }
+  | { readonly kind: "chart"; readonly app: string; readonly output: string; readonly caption: string }
+  | { readonly kind: "app"; readonly app: string; readonly caption: string };
+
+const PLACEHOLDER = /^\[(chart|app): \.([A-Z][A-Z0-9]*)(?: ([\w-]+))?\]\s*(.*)$/;
+const ELAPSED = /^\[elapsed: ([^\]]{1,16})\]$/;
+
+/** Splits an output summary into text blocks and placeholders; returns the run time line apart. */
+export function parseOutputSummary(summary: string): { parts: OutputPart[]; elapsed: string | undefined } {
+  const parts: OutputPart[] = [];
+  let elapsed: string | undefined;
+  let buf: string[] = [];
+  const flush = (): void => {
+    const text = buf.join("\n").replace(/^\n+|\n+$/g, "");
+    if (text !== "") parts.push({ kind: "text", text });
+    buf = [];
+  };
+  for (const line of summary.split("\n")) {
+    const e = ELAPSED.exec(line.trim());
+    if (e !== null) {
+      elapsed = e[1];
+      continue;
+    }
+    const m = PLACEHOLDER.exec(line.trim());
+    if (m === null) {
+      buf.push(line);
+      continue;
+    }
+    flush();
+    const app = m[2] ?? "";
+    if (m[1] === "chart") parts.push({ kind: "chart", app, output: m[3] ?? "", caption: m[4] ?? "" });
+    else parts.push({ kind: "app", app, caption: m[4] ?? "" });
+  }
+  flush();
+  return { parts, elapsed };
+}
+
+const NUM = /^[-+−]?[\d.,]+%?$/;
 
 /**
- * Renders a text output summary. Whitespace-aligned tables (pandas-style frames) become a small
- * grid so columns line up without a fixed-width face; any other text stays preformatted.
+ * Renders a text output summary. Whitespace-aligned tables (data-frame style) become a kit
+ * DataTable so columns line up without a fixed-width face; any other text stays preformatted.
  */
-export function outputBlock(text: string): HTMLElement {
+export function outputBlock(text: string, d?: Disposer): HTMLElement {
   const lines = text.split("\n");
   const cells = lines.map((l) => l.trim().split(/\s{2,}/));
-  const counts = cells.map((c) => c.length);
-  const n = Math.max(...counts);
+  const n = Math.max(...cells.map((c) => c.length));
   const body = cells.filter((c) => c.length === n);
-  if (n < 2 || body.length < 2) return el("pre", "sq-code sq-nb__out", text);
-  const grid = el("div", "sq-nb__out sq-nb__grid");
-  grid.style.setProperty("grid-template-columns", `repeat(${n}, max-content)`);
+  if (n < 2 || body.length < 2) return el("pre", "sq-code sq-nb__out sq-nb__out--text", text);
+  let header: string[] | undefined;
+  const rows: string[][] = [];
   const tail: string[] = [];
   cells.forEach((c, i) => {
-    if (c.length === n || (i === 0 && c.length === n - 1)) {
-      const row = c.length === n ? c : ["", ...c];
-      row.forEach((v) => {
-        const cell = el("span", `sq-nb__gcell${i === 0 ? " is-head" : ""}${/^[-+−]?[\d.,]+%?$/.test(v) ? " is-num" : ""}`, v);
-        grid.append(cell);
-      });
-    } else if ((lines[i] ?? "").trim() !== "") tail.push(lines[i] ?? "");
+    if (i === 0 && (c.length === n || c.length === n - 1) && c.some((v) => v !== "" && !NUM.test(v))) header = c.length === n ? c : ["", ...c];
+    else if (c.length === n) rows.push(c);
+    else if ((lines[i] ?? "").trim() !== "") tail.push((lines[i] ?? "").trim());
   });
-  if (tail.length === 0) return grid;
-  const box = el("div", "sq-nb__outbox");
-  box.append(grid, el("div", "sq-nb__out sq-nb__outtail", tail.join("\n")));
+  const head = header ?? Array.from({ length: n }, () => "");
+  const numeric = head.map((_, ci) => rows.length > 0 && rows.every((r) => NUM.test(r[ci] ?? "")));
+  const columns: Column<number>[] = head.map((h, ci) => {
+    const w = Math.max(Math.ceil(h.length * 1.2), ...rows.map((r) => (r[ci] ?? "").length));
+    return {
+      id: `c${ci}`,
+      header: h,
+      align: numeric[ci] === true ? "right" : "left",
+      width: `${Math.min(220, Math.max(28, w * 7 + 14))}px`,
+      value: (r: number) => rows[r]?.[ci] ?? "",
+    };
+  });
+  const table = DataTable<number>({ columns, rows: rows.map((_, i) => i), rowKey: (r) => String(r), size: "xs" });
+  d?.own(table);
+  const box = el("div", "sq-nb__out sq-nb__frame");
+  box.append(table.el);
+  if (tail.length > 0) box.append(el("div", "sq-nb__outtail", tail.join(" · ")));
   return box;
+}
+
+// ---- Demo-rendered outputs (charts, app cards) ----
+
+const runCache = new Map<string, readonly DemoOutput[]>();
+
+function demoOutputs(app: string): readonly DemoOutput[] | undefined {
+  const hit = runCache.get(app);
+  if (hit !== undefined) return hit;
+  const def = findDemoApp(app);
+  if (def === undefined) return undefined;
+  const run = def.generate(initialValues(def.spec), { seed: DEMO_BASE_SEED + def.appIndex, asOf: DEMO_AS_OF });
+  runCache.set(app, run.outputs);
+  return run.outputs;
+}
+
+function renderOutput(frame: HTMLElement, out: DemoOutput, extra: Readonly<Record<string, unknown>> = {}): OutputRendererHandle | undefined {
+  const r = findRenderer(out.kind as OutputKind);
+  if (r === undefined) return undefined;
+  const opts = { ...renderOptions(arrowInfo(out.arrow).metadata), ...extra };
+  return r.render(frame, out.arrow, opts);
+}
+
+const KIND_LABEL: Readonly<Partial<Record<OutputKind, string>>> = { Bar: "bar", Line: "line", TimeSeries: "time series", Radar: "radar", Choropleth: "map", Kpi: "figures", Table: "table" };
+
+// ---- Preview ----
+
+export interface NotebookPreviewOptions {
+  /** Draw chart and app placeholders from the demo app generators (demo client only). */
+  readonly demo?: boolean;
+  /** Opens a function / app code (the app card's "Open .APP"). */
+  readonly openCommand?: (code: string) => void;
 }
 
 export interface NotebookPreview {
@@ -46,18 +140,59 @@ export interface NotebookPreview {
   destroy(): void;
 }
 
-export function createNotebookPreview(): NotebookPreview {
+export function createNotebookPreview(opts: NotebookPreviewOptions = {}): NotebookPreview {
   const d = new Disposer();
   const root = el("div", "sq-nb");
   root.dataset["sqNotebookPreview"] = "";
   const banner = el("div", "sq-nb__banner");
   const st = d.own(Statement({ lead: "Read-only preview.", rest: "Live notebooks arrive with the embedded notebook engine.", size: "sm" }));
-  banner.append(st.el);
+  const meta = el("span", "sq-nb__meta");
+  banner.append(st.el, meta);
   const cellsHost = el("div", "sq-nb__cells");
   cellsHost.setAttribute("role", "list");
   root.append(banner, cellsHost);
   let selected: string[] = [];
   let listener: ((ids: readonly string[]) => void) | undefined;
+  const collapsed = new Set<string>();
+  let cellD = new Disposer();
+  d.add(() => cellD.dispose());
+
+  // Lazy output frames: drawn when scrolled into view. Without an IntersectionObserver (no layout
+  // engine, e.g. tests) DOM-only outputs draw right after paint and canvas charts stay deferred.
+  const lazy = new Map<Element, () => void>();
+  const io =
+    typeof IntersectionObserver === "function"
+      ? new IntersectionObserver(
+          (entries) => {
+            for (const e of entries) {
+              if (!e.isIntersecting) continue;
+              const run = lazy.get(e.target);
+              lazy.delete(e.target);
+              io?.unobserve(e.target);
+              run?.();
+            }
+          },
+          { rootMargin: "200px 0px" },
+        )
+      : undefined;
+  d.add(() => io?.disconnect());
+  const whenVisible = (frame: HTMLElement, run: () => void, cd: Disposer, needsLayout = false): void => {
+    if (io !== undefined) {
+      lazy.set(frame, run);
+      io.observe(frame);
+      cd.add(() => {
+        lazy.delete(frame);
+        io.unobserve(frame);
+      });
+      return;
+    }
+    if (needsLayout) {
+      frame.dataset["deferred"] = "true";
+      return;
+    }
+    const t = setTimeout(run, 0);
+    cd.add(() => clearTimeout(t));
+  };
 
   const paintSelection = (): void => {
     for (const c of cellsHost.querySelectorAll<HTMLElement>(".sq-nb__cell")) {
@@ -72,7 +207,17 @@ export function createNotebookPreview(): NotebookPreview {
     listener?.(selected);
   };
   d.on<MouseEvent>(cellsHost, "click", (ev) => {
-    const cell = (ev.target as HTMLElement).closest<HTMLElement>(".sq-nb__cell");
+    const target = ev.target as HTMLElement;
+    const fold = target.closest<HTMLElement>("[data-fold]");
+    if (fold !== null) {
+      const id = fold.dataset["fold"] ?? "";
+      if (collapsed.has(id)) collapsed.delete(id);
+      else collapsed.add(id);
+      paintFold(id);
+      return;
+    }
+    if (target.closest("button, a, .sq-nb__chart, .sq-nb__app") !== null) return;
+    const cell = target.closest<HTMLElement>(".sq-nb__cell");
     const id = cell?.dataset["cellId"];
     if (id !== undefined) select(id, ev.ctrlKey || ev.metaKey || ev.shiftKey);
   });
@@ -90,11 +235,149 @@ export function createNotebookPreview(): NotebookPreview {
     }
   });
 
+  const paintFold = (id: string): void => {
+    const cell = [...cellsHost.querySelectorAll<HTMLElement>(".sq-nb__cell")].find((c) => c.dataset["cellId"] === id);
+    if (cell === undefined) return;
+    const on = collapsed.has(id);
+    cell.classList.toggle("is-collapsed", on);
+    const caret = cell.querySelector<HTMLElement>(".sq-nb__caret");
+    if (caret !== null) {
+      caret.replaceChildren(icon(on ? "chevron-right" : "chevron-down", 10));
+      caret.setAttribute("aria-expanded", String(!on));
+      caret.setAttribute("aria-label", on ? "Expand cell source" : "Collapse cell source");
+    }
+  };
+
+  // ---- Outputs ----
+  const chartFrame = (p: Extract<OutputPart, { kind: "chart" }>, cd: Disposer): HTMLElement => {
+    const box = el("figure", "sq-nb__chart");
+    box.dataset["sqChart"] = `${p.app}:${p.output}`;
+    const head = el("figcaption", "sq-nb__chart-head");
+    const frame = el("div", "sq-nb__chart-frame");
+    const outs = opts.demo === true ? demoOutputs(p.app) : undefined;
+    const out = outs?.find((o) => o.id === p.output) ?? outs?.find((o) => o.kind !== "Table" && o.kind !== "Text" && o.kind !== "Kpi");
+    head.append(
+      el("span", "sq-nb__chart-title", p.caption !== "" ? p.caption : `${p.app} · ${p.output}`),
+      el("span", "sq-nb__chart-src", `.${p.app} · ${out !== undefined ? (KIND_LABEL[out.kind as OutputKind] ?? out.kind) : "chart"}${opts.demo === true ? " · Demo data" : ""}`),
+    );
+    box.append(head, frame);
+    if (out === undefined) {
+      frame.append(cd.own(Statement({ lead: "Chart output.", rest: "Rendered outputs arrive with the embedded notebook engine.", size: "sm" })).el);
+      frame.classList.add("is-placeholder");
+      return box;
+    }
+    whenVisible(
+      frame,
+      () => {
+        if (cd.disposed) return;
+        try {
+          const h = renderOutput(frame, out);
+          if (h !== undefined) cd.add(() => h.dispose());
+          box.dataset["rendered"] = "true";
+        } catch {
+          frame.replaceChildren(el("span", "sq-nb__outtail", "This output could not be drawn."));
+        }
+      },
+      cd,
+      true,
+    );
+    return box;
+  };
+
+  const appCard = (p: Extract<OutputPart, { kind: "app" }>, cd: Disposer): HTMLElement => {
+    const card = el("div", "sq-nb__app");
+    card.dataset["sqAppCard"] = p.app;
+    const def = findDemoApp(p.app);
+    const head = el("div", "sq-nb__app-head");
+    head.append(cd.own(Chip({ text: `.${p.app}`, kind: "code" })).el);
+    const titles = el("div", "sq-nb__app-titles");
+    titles.append(el("span", "sq-nb__app-title", def?.spec.title ?? p.app), el("span", "sq-nb__app-meta", p.caption !== "" ? p.caption : def !== undefined ? `v${def.version} · dot app` : "app"));
+    head.append(titles);
+    if (opts.openCommand !== undefined) {
+      const open = opts.openCommand;
+      const b = cd.own(Button({ label: `Open .${p.app}`, icon: "detach", variant: "glass", size: "sm", onClick: () => open(`.${p.app}`) }));
+      b.el.dataset["sqAction"] = "open-app";
+      head.append(b.el);
+    }
+    card.append(head);
+    const outs = opts.demo === true ? demoOutputs(p.app) : undefined;
+    const kpi = outs?.find((o) => o.kind === "Kpi");
+    if (kpi !== undefined) {
+      const figs = el("div", "sq-nb__app-kpis");
+      card.append(figs);
+      whenVisible(
+        card,
+        () => {
+          if (cd.disposed) return;
+          try {
+            const h = renderOutput(figs, kpi, { size: "h3" });
+            if (h !== undefined) cd.add(() => h.dispose());
+          } catch {
+            figs.remove();
+          }
+        },
+        cd,
+      );
+    }
+    const outsLine = def?.spec.outputs.map((o) => o.title ?? o.id).slice(0, 6);
+    if (outsLine !== undefined && outsLine.length > 0) card.append(el("div", "sq-nb__app-foot", `Outputs · ${outsLine.join(" · ")}`));
+    return card;
+  };
+
+  // ---- Cells ----
+  const codeCell = (c: NotebookCellView, n: number | undefined, cell: HTMLElement, gutter: HTMLElement, body: HTMLElement, cd: Disposer): void => {
+    const summary = c.outputSummary !== undefined && c.outputSummary !== "" ? parseOutputSummary(c.outputSummary) : undefined;
+    const ran = summary !== undefined;
+    const caret = el("button", "sq-nb__caret");
+    caret.type = "button";
+    caret.dataset["fold"] = c.id;
+    caret.tabIndex = -1;
+    const count = el("span", "sq-nb__count", `[${n === undefined ? " " : String(n)}]`);
+    const top = el("div", "sq-nb__gline");
+    top.append(caret, count);
+    const status = el("div", `sq-nb__gstatus${ran ? " is-ran" : ""}`);
+    status.append(el("span", "sq-nb__dot"), el("span", "sq-nb__time", ran ? (summary.elapsed ?? "ran") : "idle"));
+    status.title = ran ? `Ran${summary.elapsed !== undefined ? ` in ${summary.elapsed}` : ""} (saved output)` : "Not run in this preview";
+    gutter.append(top, status);
+
+    const lines = toLines(cellTokens(c.source));
+    while (lines.length > 1 && (lines[lines.length - 1] as readonly unknown[]).length === 0) lines.pop();
+    const src = el("div", "sq-code sq-nb__src");
+    src.setAttribute("role", "group");
+    src.setAttribute("aria-label", `Source of cell ${n ?? ""}`.trim());
+    for (const l of lines) {
+      const row = el("div", "sq-nb__line");
+      renderLine(l, row);
+      if (row.childNodes.length === 0) row.append(document.createTextNode(" "));
+      src.append(row);
+    }
+    const fold = el("button", "sq-nb__fold");
+    fold.type = "button";
+    fold.dataset["fold"] = c.id;
+    fold.append(el("span", "sq-nb__fold-dots", "⋯"), el("span", "", `${lines.length} line${lines.length === 1 ? "" : "s"} hidden`));
+    body.append(src, fold);
+    if (summary !== undefined) {
+      const outs = el("div", "sq-nb__outs");
+      for (const p of summary.parts) {
+        if (p.kind === "text") outs.append(outputBlock(p.text, cd));
+        else if (p.kind === "chart") outs.append(chartFrame(p, cd));
+        else outs.append(appCard(p, cd));
+      }
+      if (outs.childElementCount > 0) body.append(outs);
+    }
+    cell.classList.toggle("is-ran", ran);
+  };
+
   return {
     el: root,
     show(snap, counts) {
+      cellD.dispose();
+      cellD = new Disposer();
+      const cd = cellD;
       cellsHost.replaceChildren();
       selected = selected.filter((id) => snap.cells.some((c) => c.id === id));
+      const nCode = snap.cells.filter((c) => c.type === "code").length;
+      meta.textContent = `${snap.cells.length} cells · ${nCode} code · rev ${snap.revision.slice(0, 8)}`;
       snap.cells.forEach((c, i) => {
         const cell = el("article", `sq-nb__cell sq-nb__cell--${c.type}`);
         cell.dataset["cellId"] = c.id;
@@ -107,19 +390,14 @@ export function createNotebookPreview(): NotebookPreview {
           const md = el("div", "sq-nb__md sq-md");
           md.append(renderMarkdown(c.source));
           body.append(md);
+        } else if (c.type === "code") {
+          codeCell(c, counts.get(c.id), cell, gutter, body, cd);
         } else {
-          const n = counts.get(c.id);
-          gutter.textContent = c.type === "code" ? `[${n === undefined ? " " : String(n)}]:` : "";
-          const src = el("pre", "sq-code sq-nb__src");
-          if (c.type === "code") highlightCell(c.source, src);
-          else src.textContent = c.source;
-          body.append(src);
-          if (c.outputSummary !== undefined && c.outputSummary !== "") {
-            body.append(outputBlock(c.outputSummary));
-          }
+          body.append(el("pre", "sq-code sq-nb__src sq-nb__src--raw", c.source));
         }
         cell.append(gutter, body);
         cellsHost.append(cell);
+        if (c.type === "code") paintFold(c.id);
       });
       paintSelection();
     },

@@ -35,22 +35,25 @@ export function fieldParams(f: FieldEntry): FormParam[] {
   }));
 }
 
-const STRINGY = new Set(["string", "id"]);
+/** Closed param type vocabulary (`squant.functions.v1` / `squant.fields.v1`); `…` marks a variadic list. */
+export const PARAM_TYPES: readonly string[] = ["num", "int", "f64", "any", "bool", "utf8", "date", "window", "key", "universe", "id"];
+export function isParamType(t: string): boolean {
+  const base = t.replace(/\.\.\.$/, "");
+  return PARAM_TYPES.includes(base) || /^enum\([^|()\s]+(\|[^|()\s]+)*\)$/.test(base);
+}
+
+const STRINGY = new Set(["utf8", "id"]);
 const HINT: Record<string, string> = {
   window: "20B · 3M · 1Y · all",
-  int: "integer",
+  int: "integer, or a range such as -8..0",
   f64: "number",
   num: "expression",
   any: "expression",
-  expr: "expression",
   key: "ref.sector or (a, b)",
-  sint_range: "0 or -8..0",
-  int_range: "1 or 1..3",
-  fiscal_range: "FY2023 or 2023Q3..2024Q2",
-  dbound: "-1M or 2026-06-30",
-  date: "date expression",
+  universe: "universe expression",
+  date: "date, or relative such as -1M",
   bool: "true / false",
-  string: "text",
+  utf8: "text",
   id: "FIGI:…",
 };
 

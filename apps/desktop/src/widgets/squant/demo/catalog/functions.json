@@ -125,35 +125,35 @@
    "params": [
     {
      "name": "asset_class",
-     "type": "strset",
+     "type": "utf8...",
      "required": false,
      "default": null,
      "doc": "Asset class or set of classes."
     },
     {
      "name": "country",
-     "type": "strset",
+     "type": "utf8...",
      "required": false,
      "default": null,
      "doc": "ISO country code or set."
     },
     {
      "name": "mic",
-     "type": "strset",
+     "type": "utf8...",
      "required": false,
      "default": null,
      "doc": "Exchange MIC or set."
     },
     {
      "name": "currency",
-     "type": "strset",
+     "type": "utf8...",
      "required": false,
      "default": null,
      "doc": "ISO currency or set."
     },
     {
      "name": "sector",
-     "type": "strset",
+     "type": "utf8...",
      "required": false,
      "default": null,
      "doc": "Sector or set."
@@ -181,7 +181,7 @@
    "params": [
     {
      "name": "instant",
-     "type": "timestamp",
+     "type": "date",
      "required": true,
      "default": null,
      "doc": "RFC 3339 UTC instant."
@@ -202,7 +202,7 @@
     },
     {
      "name": "currency",
-     "type": "string",
+     "type": "utf8",
      "required": false,
      "default": null,
      "doc": "Output currency for monetary fields."
@@ -360,7 +360,7 @@
    "params": [
     {
      "name": "a",
-     "type": "string...",
+     "type": "utf8...",
      "required": true,
      "default": null,
      "doc": "Two or more texts."
@@ -386,14 +386,14 @@
    "params": [
     {
      "name": "s",
-     "type": "string",
+     "type": "utf8",
      "required": true,
      "default": null,
      "doc": "Input text."
     },
     {
      "name": "sub",
-     "type": "string",
+     "type": "utf8",
      "required": true,
      "default": null,
      "doc": "Substring (no pattern syntax)."
@@ -447,7 +447,7 @@
    "params": [
     {
      "name": "range",
-     "type": "drange",
+     "type": "window",
      "required": true,
      "default": null,
      "doc": "date..date, or relative bounds such as -1Y..0D."
@@ -461,7 +461,7 @@
     },
     {
      "name": "fill",
-     "type": "fill",
+     "type": "enum(none|prev)",
      "required": false,
      "default": "none",
      "doc": "none, prev or prev(n)."
@@ -612,14 +612,14 @@
    "params": [
     {
      "name": "s",
-     "type": "string",
+     "type": "utf8",
      "required": true,
      "default": null,
      "doc": "Input text."
     },
     {
      "name": "p",
-     "type": "string",
+     "type": "utf8",
      "required": true,
      "default": null,
      "doc": "Suffix."
@@ -774,7 +774,7 @@
    "params": [
     {
      "name": "keys",
-     "type": "gkey...",
+     "type": "key...",
      "required": true,
      "default": null,
      "doc": "[alias =] key expression (Utf8, I64, Bool or Date), at most 8."
@@ -807,7 +807,7 @@
     },
     {
      "name": "at",
-     "type": "dbound",
+     "type": "date",
      "required": false,
      "default": null,
      "doc": "Disclosure date bound (date or relative); defaults to each evaluation date."
@@ -836,7 +836,7 @@
    "params": [
     {
      "name": "id",
-     "type": "ids",
+     "type": "id...",
      "required": true,
      "default": null,
      "doc": "One or more canonical literals (FIGI:, LEI:, ODI:)."
@@ -989,7 +989,7 @@
    "params": [
     {
      "name": "s",
-     "type": "string",
+     "type": "utf8",
      "required": true,
      "default": null,
      "doc": "Input text."
@@ -1015,14 +1015,14 @@
    "params": [
     {
      "name": "name",
-     "type": "ident",
+     "type": "key",
      "required": true,
      "default": null,
      "doc": "Binding name."
     },
     {
      "name": "expr",
-     "type": "expr",
+     "type": "any",
      "required": true,
      "default": null,
      "doc": "Inlined expression."
@@ -1074,14 +1074,14 @@
    "params": [
     {
      "name": "u",
-     "type": "uexpr",
+     "type": "universe",
      "required": true,
      "default": null,
      "doc": "Universe to map."
     },
     {
      "name": "mic",
-     "type": "string",
+     "type": "utf8",
      "required": true,
      "default": null,
      "doc": "Exchange MIC."
@@ -1161,7 +1161,7 @@
    "params": [
     {
      "name": "s",
-     "type": "string",
+     "type": "utf8",
      "required": true,
      "default": null,
      "doc": "Input text."
@@ -1197,7 +1197,7 @@
    "alias_of": null,
    "aliases": [],
    "datasets": [
-    "index_membership"
+    "index_membership_pit"
    ],
    "pit": "Membership valid at d and known by eval_ts(d) (rolling) or as_of (fixed).",
    "doc": "Index constituents at each evaluation date.",
@@ -1314,7 +1314,7 @@
     },
     {
      "name": "x",
-     "type": "expr",
+     "type": "any",
      "required": true,
      "default": null,
      "doc": "Expression evaluated for that instrument (ts.* and scalar only)."
@@ -1340,7 +1340,7 @@
    "params": [
     {
      "name": "opts",
-     "type": "opt...",
+     "type": "any...",
      "required": true,
      "default": null,
      "doc": "key = value pairs: nulls, sort, date_format, scale, addcols."
@@ -1496,7 +1496,7 @@
    "params": [
     {
      "name": "expr",
-     "type": "expr",
+     "type": "any",
      "required": true,
      "default": null,
      "doc": "Sort expression (may reference select or group by aliases)."
@@ -1602,7 +1602,7 @@
     },
     {
      "name": "scheme",
-     "type": "string",
+     "type": "utf8",
      "required": false,
      "default": "\"sector\"",
      "doc": "\"sector\" or \"curated:<id>\"."
@@ -1631,7 +1631,7 @@
    "params": [
     {
      "name": "name",
-     "type": "string",
+     "type": "utf8",
      "required": true,
      "default": null,
      "doc": "Local portfolio name."
@@ -1692,7 +1692,7 @@
    "params": [
     {
      "name": "u",
-     "type": "uexpr",
+     "type": "universe",
      "required": true,
      "default": null,
      "doc": "Universe to map."
@@ -2060,7 +2060,7 @@
    "params": [
     {
      "name": "name",
-     "type": "string",
+     "type": "utf8",
      "required": true,
      "default": null,
      "doc": "Saved universe name."
@@ -2086,14 +2086,14 @@
    "params": [
     {
      "name": "base",
-     "type": "uexpr",
+     "type": "universe",
      "required": true,
      "default": null,
      "doc": "Base universe."
     },
     {
      "name": "predicate",
-     "type": "expr",
+     "type": "any",
      "required": true,
      "default": null,
      "doc": "Boolean expression; xs.* inside it ranges over the base members."
@@ -2119,7 +2119,7 @@
    "params": [
     {
      "name": "items",
-     "type": "item...",
+     "type": "any...",
      "required": true,
      "default": null,
      "doc": "[alias =] expression, separated by commas."
@@ -2223,14 +2223,14 @@
    "params": [
     {
      "name": "s",
-     "type": "string",
+     "type": "utf8",
      "required": true,
      "default": null,
      "doc": "Input text."
     },
     {
      "name": "p",
-     "type": "string",
+     "type": "utf8",
      "required": true,
      "default": null,
      "doc": "Prefix."
@@ -3398,7 +3398,7 @@
    "params": [
     {
      "name": "u",
-     "type": "uexpr",
+     "type": "universe",
      "required": true,
      "default": null,
      "doc": "Universe expression; combine terms with + (union), & (intersection), - (difference)."
@@ -3424,7 +3424,7 @@
    "params": [
     {
      "name": "s",
-     "type": "string",
+     "type": "utf8",
      "required": true,
      "default": null,
      "doc": "Input text."
@@ -3450,7 +3450,7 @@
    "params": [
     {
      "name": "name",
-     "type": "string",
+     "type": "utf8",
      "required": true,
      "default": null,
      "doc": "Watchlist name."
@@ -3502,7 +3502,7 @@
    "params": [
     {
      "name": "predicate",
-     "type": "expr",
+     "type": "any",
      "required": true,
      "default": null,
      "doc": "Boolean expression."

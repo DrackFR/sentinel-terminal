@@ -124,11 +124,11 @@ describe("SQQ Reference (SPEC-0016 §4.10)", () => {
     r.show("holdings");
     const d = detail(host);
     expect(d.querySelector(".sqqr__title")?.textContent).toBe("holdings");
-    expect(d.querySelector(".sqqr__sig")?.textContent).toBe("holdings(holder: id [, at: dbound]) → universe");
+    expect(d.querySelector(".sqqr__sig")?.textContent).toBe("holdings(holder: id [, at: date]) → universe");
     expect([...d.querySelectorAll(".sqqr__params .ui-table__row")].map((x) => x.getAttribute("data-key"))).toEqual(["holder", "at"]);
     expect(d.querySelector(".sqqr__pit")?.textContent).toMatch(/report_date/);
     const ds = [...d.querySelectorAll<HTMLElement>(".sqqr__dataset")].map((x) => `${x.dataset["dataset"]}:${x.querySelector(".sq-badge")?.textContent}`);
-    expect(ds).toEqual(["holdings_pit:demo data only", "portfolios:available"]);
+    expect(ds).toEqual(["holdings_pit:demo data only", "portfolios:demo data only"]);
     expect(d.querySelectorAll(".sqqr__example").length).toBeGreaterThanOrEqual(1);
     // Highlighted example code (spans, no innerHTML).
     expect(d.querySelector(".sqqr__example .sqq-tok--stage")?.textContent).toBe("universe");

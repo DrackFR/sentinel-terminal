@@ -73,6 +73,7 @@ export function mountStudio(container: HTMLElement, env: SquantTabEnv, opts: Stu
         onHelp: () => env.showTab("help"),
         onFeatured: () => env.showTab("featured"),
         onNewNotebook: () => consoleLog("warn", "New notebook from a template arrives with the Studio core (M2)."),
+        onEnvironment: () => selectRail("environment"),
       },
       "Python 3 (sandboxed)",
     ),
@@ -90,11 +91,36 @@ export function mountStudio(container: HTMLElement, env: SquantTabEnv, opts: Stu
   const statusLine = el("div", "sq-studio__status");
   statusLine.setAttribute("role", "status");
   root.append(toolbar.el, body, statusLine);
-  const paintStatus = (): void => {
-    const parts = [project?.name ?? "No project", activePath ?? "no notebook", `as_of ${asOf === "now" ? "now" : asOf}`, "Python 3 (sandboxed) · preview"];
-    if (env.demo) parts.push("Demo data — deterministic sample values, not market data");
-    statusLine.textContent = parts.join(" · ");
+  // Segments "label value" (label dim, value bright) separated by hairlines; the demo note closes the line.
+  const statusSeg = (label: string, value: string, key: string): HTMLElement => {
+    const seg = el("span", "sq-status__seg");
+    seg.dataset["seg"] = key;
+    seg.append(el("span", "sq-status__label", label), el("span", "sq-status__value", value));
+    seg.title = `${label} ${value}`;
+    return seg;
   };
+  const paintStatus = (): void => {
+    const segs = [
+      statusSeg("Project", project?.name ?? "none", "project"),
+      statusSeg("Notebook", activePath ?? "none", "notebook"),
+      statusSeg("as_of", asOf === "now" ? "now (per run)" : asOf, "asof"),
+      statusSeg("Kernel", "Python 3 (sandboxed) · preview", "kernel"),
+    ];
+    if (snapshotCount() > 0) segs.push(statusSeg("Cells", String(snapshotCount()), "cells"));
+    const kids: Node[] = [];
+    segs.forEach((sg, i) => {
+      if (i > 0) kids.push(el("span", "sq-status__sep"));
+      kids.push(sg);
+    });
+    kids.push(el("span", "sq-status__fill"));
+    if (env.demo) {
+      const note = el("span", "sq-status__demo");
+      note.append(el("span", "sq-status__value", "Demo data"), el("span", "sq-status__label", "deterministic sample values, not market data"));
+      kids.push(note);
+    }
+    statusLine.replaceChildren(...kids);
+  };
+  const snapshotCount = (): number => (activePath === undefined ? 0 : (snapshots.get(activePath)?.cells.length ?? 0));
 
   // ---- library ----
   const library = d.own(
@@ -114,7 +140,7 @@ export function mountStudio(container: HTMLElement, env: SquantTabEnv, opts: Stu
   const nbTabsHost = el("div", "sq-studio__nbtabs");
   const centreBody = el("div", "sq-studio__centre-body");
   centre.append(nbTabsHost, centreBody);
-  const preview = d.own(createNotebookPreview());
+  const preview = d.own(createNotebookPreview({ demo: env.demo, openCommand: (code) => env.openCommand(code) }));
   let nbTabs: ReturnType<typeof Tabs> | undefined;
   let centreExtra: { destroy(): void }[] = [];
   preview.onSelectionChange(() => undefined);
@@ -290,6 +316,7 @@ export function mountStudio(container: HTMLElement, env: SquantTabEnv, opts: Stu
     }
     preview.show(snap, counts(snap));
     preview.setPresent(present);
+    paintStatus();
     centreBody.append(preview.el);
   }
 
@@ -358,6 +385,8 @@ export function mountStudio(container: HTMLElement, env: SquantTabEnv, opts: Stu
       toolbar.setProject(p);
       if (switched) consoleLog("info", `Opened project "${p.name}" · ${t.files.length} files · ${t.history.length} commits · network ${networkText(p)}`);
       asOf = p.as_of_default;
+      // The toolbar shows the project's as_of (Fixed + instant, or Now) without echoing it to the console.
+      toolbar.setAsOf(asOf);
       const nb = path ?? (switched ? t.files.find((f) => f.path.endsWith(".ipynb"))?.path : activePath);
       paintLibrary();
       if (nb !== undefined) await showNotebook(nb);
@@ -373,10 +402,25 @@ export function mountStudio(container: HTMLElement, env: SquantTabEnv, opts: Stu
   }
 
   // ---- keyboard ----
+  // Ctrl+Shift+E: SQQ Builder. F6 / Shift+F6: next / previous region (toolbar → library → notebook →
+  // rail), since the shell keeps Tab for itself. Arrow keys move within each region.
+  const regions = (): HTMLElement[] => [toolbar.el, left, centre, right];
+  const focusRegion = (r: HTMLElement): void => {
+    const target =
+      r.querySelector<HTMLElement>('[tabindex="0"]:not([hidden]), .ui-tree__row[tabindex="0"]') ??
+      r.querySelector<HTMLElement>("button:not(:disabled), input, [tabindex='0']");
+    target?.focus();
+  };
   d.on<KeyboardEvent>(root, "keydown", (ev) => {
     if (ev.ctrlKey && ev.shiftKey && (ev.key === "E" || ev.key === "e")) {
       ev.preventDefault();
       openSqqBuilder();
+    } else if (ev.key === "F6") {
+      ev.preventDefault();
+      const rs = regions();
+      const i = rs.findIndex((r) => r.contains(document.activeElement));
+      const next = rs[(i + (ev.shiftKey ? -1 : 1) + rs.length) % rs.length];
+      if (next !== undefined) focusRegion(next);
     }
   });
 

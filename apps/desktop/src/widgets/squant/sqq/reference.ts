@@ -50,6 +50,37 @@ export function sqqCode(text: string, className = "sqq-code"): HTMLElement {
   return pre;
 }
 
+/**
+ * A signature line with token tints (`textContent` stays the plain signature): the callable name,
+ * parameter names, `: type` annotations, defaults, brackets and the `→ returns` tail.
+ */
+export function signatureCode(sig: string, className = "sqq-code sqqr__sig"): HTMLElement {
+  const pre = el("pre", className);
+  const arrow = sig.lastIndexOf(" → ");
+  const head = arrow >= 0 ? sig.slice(0, arrow) : sig;
+  const parts = head.split(/(\s*[()[\],]\s*|\s*:\s*|\s*=\s*|\s+)/).filter((x) => x !== "");
+  let prev = "";
+  let first = true;
+  for (const p of parts) {
+    const t = p.trim();
+    let cls = "";
+    if (t === "") cls = "";
+    else if (/^[()[\],]$/.test(t)) cls = "sqq-tok sqq-tok--punct";
+    else if (t === ":" || t === "=") cls = "sqq-tok sqq-tok--operator";
+    else if (first) {
+      cls = "sqq-tok sqq-tok--function";
+      first = false;
+    } else if (prev === ":") cls = "sqq-tok sqq-tok--atom";
+    else if (prev === "=") cls = "sqq-tok sqq-tok--number";
+    else cls = "sqq-tok sqq-tok--param";
+    if (t !== "") prev = t;
+    if (cls === "") pre.append(p);
+    else pre.append(el("span", cls, p));
+  }
+  if (arrow >= 0) pre.append(el("span", "sqq-tok sqq-tok--punct", " → "), el("span", "sqq-tok sqq-tok--atom", sig.slice(arrow + 3)));
+  return pre;
+}
+
 function copyText(text: string): Promise<void> {
   const clip = (navigator as Navigator & { clipboard?: Clipboard }).clipboard;
   if (clip === undefined || typeof clip.writeText !== "function") return Promise.reject(new Error("Clipboard unavailable"));
@@ -277,7 +308,7 @@ export function mountSqqReference(container: HTMLElement, env: SqqEnv): SqqRefer
   const fnDetail = (e: FunctionEntry): HTMLElement[] => {
     const head = el("div", "sqqr__head");
     head.append(detailD.own(Chip({ text: e.namespace, kind: "code" })).el, el("span", "sqqr__title", e.name), el("span", "sqqr__axis", `${AXIS_LABEL[e.axis] ?? e.axis} · ${e.returns}`));
-    const out: HTMLElement[] = [head, el("pre", "sqq-code sqqr__sig", signature(e)), el("p", "sqqr__doc", e.doc)];
+    const out: HTMLElement[] = [head, signatureCode(signature(e)), el("p", "sqqr__doc", e.doc)];
     if (e.alias_of !== null) out.push(section$("Alias of", linkChips([e.alias_of])));
     if (e.params.length > 0) {
       const cols: Column<FunctionEntry["params"][number]>[] = [
@@ -316,7 +347,7 @@ export function mountSqqReference(container: HTMLElement, env: SqqEnv): SqqRefer
         ],
       }),
     );
-    const out: HTMLElement[] = [head, el("pre", "sqq-code sqqr__sig", fieldSignature(f)), el("p", "sqqr__doc", f.doc), kv.el];
+    const out: HTMLElement[] = [head, signatureCode(fieldSignature(f)), el("p", "sqqr__doc", f.doc), kv.el];
     if (f.derivation !== null) out.push(section$("Derivation", sqqCode(f.derivation)));
     if (f.params.length > 0) {
       const cols: Column<FieldEntry["params"][number]>[] = [

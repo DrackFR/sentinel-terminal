@@ -4,6 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { demoDatasets, demoFields, demoFunctions } from "../demo/fixtures";
 import { compileDemo } from "../demo/query";
+import { isParamType } from "../sqq/forms";
 
 const fns = demoFunctions();
 const fields = demoFields();
@@ -137,6 +138,29 @@ describe("demo field catalog (squant.fields.v1) and datasets", () => {
       expect(d.available).toBe(d.state !== "unavailable");
     }
     expect(datasets.find((d) => d.id === "estimates_pit")?.state).toBe("demo data only");
-    expect(datasets.find((d) => d.id === "events")?.state).toBe("unavailable");
+  });
+
+  it("B2: functions and fields use only the canonical SPEC-0015 §4.3 dataset ids", () => {
+    const used = new Set([...fns.entries.flatMap((e) => e.datasets), ...fields.fields.map((f) => f.dataset)]);
+    expect([...used].filter((d) => !CANONICAL_DATASETS.includes(d))).toEqual([]);
+    // Reference fields live in entity_map; FX bars are OHLCV bars.
+    expect(new Set(fields.fields.filter((f) => f.id.startsWith("ref.")).map((f) => f.dataset))).toEqual(new Set(["entity_map"]));
+    expect(fields.fields.find((f) => f.id === "fx.close")?.dataset).toBe("raw_ohlcv");
+    expect(fields.fields.find((f) => f.id === "macro")?.dataset).toBe("macro_pit_vintages");
+    expect(fields.fields.find((f) => f.id === "kpi")?.dataset).toBe("extracted_kpis");
+    expect(fns.entries.find((e) => e.name === "members")?.datasets).toContain("index_membership_pit");
+  });
+
+  it("(a) every function and field param type is in the closed vocabulary", () => {
+    const bad = [
+      ...fns.entries.flatMap((e) => e.params.filter((p) => !isParamType(p.type)).map((p) => `${e.name}.${p.name}: ${p.type}`)),
+      ...fields.fields.flatMap((f) => f.params.filter((p) => !isParamType(p.type)).map((p) => `${f.id}.${p.name}: ${p.type}`)),
+    ];
+    expect(bad).toEqual([]);
+    expect(isParamType("enum(a|b)")).toBe(true);
+    expect(isParamType("id...")).toBe(true);
+    for (const t of ["string", "strset", "dbound", "uexpr", "expr", "timestamp", "int_range", "enum", "enum()"]) expect(isParamType(t), t).toBe(false);
   });
 });
+
+const CANONICAL_DATASETS = ["raw_ohlcv", "corporate_actions", "macro_pit_vintages", "extracted_kpis", "fundamentals_pit", "entity_map", "index_membership_pit", "estimates_pit", "holdings_pit", "peers", "portfolios"];

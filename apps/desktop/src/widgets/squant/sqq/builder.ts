@@ -42,9 +42,16 @@ export function mountSqqBuilder(container: HTMLElement, env: SqqEnv): SqqBuilder
   const statusEl = el("span", "sqqb__status");
   statusEl.setAttribute("role", "status");
   statusEl.setAttribute("aria-live", "polite");
-  dockHead.append(el("span", "sq-label", "SQQ"), el("span", "sqqb-spacer"), statusEl);
+  const dockTitle = el("span", "sqqb__dock-title");
+  dockTitle.append(el("span", "sq-label", "SQQ"), el("span", "sqqb__dock-desc", "emitted query · read-only"));
+  dockHead.append(dockTitle, el("span", "sqqb-spacer"), statusEl);
   const e301 = el("div", "sqqb__e301");
   e301.append(d.own(Statement({ lead: "E301 · no as_of.", rest: "Insert and Save need an explicit knowledge instant.", size: "sm" })).el);
+  // An unfilled universe (e.g. members("")) is never a valid query: Validate, Insert and Save wait for it.
+  const noUniverse = el("div", "sqqb__notice sqqb__nouniv");
+  noUniverse.dataset["sqqNoUniverse"] = "";
+  noUniverse.append(d.own(Statement({ lead: "No universe yet.", rest: "Fill the Universe card (an index, ids or a screen); Insert and Save stay off until then.", size: "sm" })).el);
+  noUniverse.hidden = true;
   const actions = el("div", "sqqb__actions");
   const btnValidate = d.own(Button({ label: "Validate", icon: "check", variant: "glass", size: "sm", onClick: () => void validate() }));
   const btnRun = d.own(Button({ label: "Run preview", icon: "table", variant: "glass", size: "sm", onClick: () => void runPreview() }));
@@ -61,7 +68,7 @@ export function mountSqqBuilder(container: HTMLElement, env: SqqEnv): SqqBuilder
   errorsEl.setAttribute("role", "list");
   errorsEl.setAttribute("aria-label", "Diagnostics");
   const previewEl = el("div", "sqqb__preview");
-  dock.append(dockHead, view.el, e301, actions, saveForm, errorsEl, previewEl);
+  dock.append(dockHead, view.el, noUniverse, e301, actions, saveForm, errorsEl, previewEl);
   let previewD = new Disposer();
   let errorsD = new Disposer();
   d.add(() => previewD.dispose());
@@ -73,23 +80,34 @@ export function mountSqqBuilder(container: HTMLElement, env: SqqEnv): SqqBuilder
   };
 
   // ---- Emit ----
-  const canCommit = (): boolean => hasValidAsOf(state) && /\bas_of\b/.test(current);
+  /** True while no universe term is usable: no terms, an empty raw expression or a required argument left blank. */
+  const universeMissing = (): boolean => {
+    if (cat === undefined) return true;
+    if (state.universeRaw !== null) return state.universeRaw.trim() === "";
+    if (state.universe.length === 0) return true;
+    const sigs = cat.universeSigs;
+    return state.universe.some((t) => (sigs.get(t.ctor) ?? []).some((p) => p.required && (t.args[p.name] ?? "").trim().replace(/^""$/, "") === ""));
+  };
+  const canCommit = (): boolean => hasValidAsOf(state) && /\bas_of\b/.test(current) && !universeMissing();
   let painted = "";
   const paintButtons = (): void => {
     const ok = canCommit();
     const ready = cat !== undefined;
     const project = env.projectId();
+    const noUniv = ready && universeMissing();
     e301.hidden = !ready || state.asOf.instant.trim() !== "";
+    noUniverse.hidden = !noUniv;
     // Kit buttons rebuild their content on update: repaint only when the state actually changes.
-    const key = `${ok}|${ready}|${project ?? ""}`;
+    const key = `${ok}|${ready}|${noUniv}|${project ?? ""}`;
     if (key === painted) return;
     painted = key;
+    const why = noUniv ? "Choose a universe first" : "E301: a query without as_of cannot be";
     btnValidate.update({ disabled: !ready });
-    btnRun.update({ disabled: !ready });
-    btnInsert.update({ disabled: !ok, title: ok ? "Copy the query to the clipboard" : "E301: a query without as_of cannot be inserted" });
+    btnRun.update({ disabled: !ready || noUniv, title: noUniv ? "Choose a universe first" : "Run the query on up to 100 rows" });
+    btnInsert.update({ disabled: !ok, title: ok ? "Copy the query to the clipboard" : noUniv ? why : `${why} inserted` });
     btnSave.update({
       disabled: !ok || project === undefined,
-      title: project === undefined ? "Open a project to save queries" : ok ? "Save into the project's queries folder" : "E301: a query without as_of cannot be saved",
+      title: project === undefined ? "Open a project to save queries" : ok ? "Save into the project's queries folder" : noUniv ? why : `${why} saved`,
     });
   };
   const emit = (): void => {
@@ -187,6 +205,13 @@ export function mountSqqBuilder(container: HTMLElement, env: SqqEnv): SqqBuilder
   const validate = async (): Promise<void> => {
     if (cat === undefined) return;
     const text = current;
+    if (universeMissing()) {
+      validatedText = text;
+      clearDiagnostics();
+      setStatus({ kind: "error", text: "Not valid · no universe" });
+      noUniverse.hidden = false;
+      return;
+    }
     setStatus({ kind: "busy", text: "Validating…" });
     try {
       const res = await env.client.control<CompileResult>("query.compile", { text });
@@ -320,6 +345,13 @@ export function mountSqqBuilder(container: HTMLElement, env: SqqEnv): SqqBuilder
   };
 
   // ---- Load ----
+  let focusPending = false;
+  const focusFirst = (): void => {
+    // The first empty input (usually the universe argument), else the first control.
+    const inputs = [...cardsEl.querySelectorAll<HTMLInputElement>("input")].filter((i) => i.closest("[hidden]") === null);
+    const target = inputs.find((i) => i.value.trim() === "") ?? inputs[0] ?? cardsEl.querySelector<HTMLElement>("button:not([disabled]), [tabindex='0']");
+    target?.focus();
+  };
   const loading = d.own(EmptyState({ lead: "Loading the function registry.", rest: "Stage cards appear when the catalog arrives." }));
   cardsEl.append(loading.el);
   setStatus({ kind: "busy", text: "Loading…" });
@@ -333,14 +365,18 @@ export function mountSqqBuilder(container: HTMLElement, env: SqqEnv): SqqBuilder
         const t = pending;
         pending = undefined;
         applyText(t);
-        return;
+      } else {
+        const first = [...c.universeSigs.keys()].includes("members") ? "members" : ([...c.universeSigs.keys()][0] ?? "ids");
+        state.universe = [{ op: "+", ctor: first, args: {} }];
+        state.selects = [{ alias: "", expr: "" }];
+        buildAll();
+        emit();
+        setStatus({ kind: "idle", text: "Not validated" });
       }
-      const first = [...c.universeSigs.keys()].includes("members") ? "members" : ([...c.universeSigs.keys()][0] ?? "ids");
-      state.universe = [{ op: "+", ctor: first, args: {} }];
-      state.selects = [{ alias: "", expr: "" }];
-      buildAll();
-      emit();
-      setStatus({ kind: "idle", text: "Not validated" });
+      if (focusPending) {
+        focusPending = false;
+        focusFirst();
+      }
     },
     (err: unknown) => {
       if (d.disposed) return;
@@ -355,7 +391,9 @@ export function mountSqqBuilder(container: HTMLElement, env: SqqEnv): SqqBuilder
     },
     text: () => (cat === undefined ? (pending ?? "") : current),
     focus() {
-      cardsEl.querySelector<HTMLElement>("input, button:not([disabled]), [tabindex='0']")?.focus();
+      // Before the catalog arrives there is nothing to focus: focus once the stage cards exist.
+      if (cat === undefined) focusPending = true;
+      else focusFirst();
     },
     setVisible(v) {
       root.hidden = !v;
