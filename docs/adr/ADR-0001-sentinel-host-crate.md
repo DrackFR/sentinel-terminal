@@ -55,7 +55,7 @@ Add **one** workspace member, `crates/sentinel-host` (package `sentinel-host`, l
 SPEC-0026 §2 and §4.1 own the edit, which lands atomically with the root `Cargo.toml` member line:
 
 ```python
-WORKSPACE_CRATES = frozenset({ ..., "sentinel-host" })   # 9 -> 10 members
+WORKSPACE_CRATES = frozenset({ ..., "sentinel-host" })   # check_deps rows 9 -> 10 (Cargo workspace members 8 -> 9)
 
 RULES["sentinel-host"] = Rule(
     frozenset({"sentinel-core", "sentinel-storage", "sentinel-providers", "sentinel-llm"}),
@@ -141,7 +141,7 @@ Inherits `/AGENTS.md`. Authorized by ADR-0001. This crate is Sentinel's out-of-p
   - A second process to supervise, bundle (Tauri sidecar) and keep alive. SPEC-0026 §4.6 specifies restart backoff and a circuit breaker.
   - One more IPC hop for control traffic. Bulk data never crosses it: the host writes Parquet and the desktop reads it through Arrow (S3, D4).
   - Two processes now open the same `state.sqlite3`. SPEC-0027 Amendment A2 makes the state lock shared for normal opens and exclusive only for migration and restore.
-- **Neutral.** The workspace grows from 9 to 10 members, and the S1 gate grows by one row and four self-tests.
+- **Neutral.** The Cargo workspace grows from 8 to 9 members, and `tools/check_deps.py` from 9 to 10 rows (it also checks the nested `sentinel-cmd-macro`). The S1 gate gains one row and four self-tests.
 
 ## 5. Alternatives considered
 

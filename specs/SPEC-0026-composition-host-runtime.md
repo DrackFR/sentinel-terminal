@@ -112,7 +112,9 @@
 
 ## 0. Proposed Amendment PA-2 — Milestone Split: M1 "Real OHLCV on Demand" and M2 (PROPOSED)
 
-> **Status: PROPOSED, pending owner sign-off. Not yet numbered.** At sign-off it takes the next free amendment number of this Spec. A1 is the PA-1 "base wanted" transport on branch `docs/spec-pa1-base-wanted-signoff`, and its owner-approved pre-wire slice A1.1 is a sub-item of A1 that consumes no number. This will therefore be A2 unless another number is taken first; the `docs/ledger.json` R9 rule applies. Until then the body (§1–§7) and the Pre-Flight Gate of §2 stay in force unchanged, and **no implementer may start M1 on the strength of this section.** On sign-off the Architect adds a pointer from the §2 Pre-Flight Gate and from §7 to this section. Everything else lives here, so the body needs no in-place rewrite.
+> **Status: PROPOSED, pending owner sign-off. Not yet numbered.** At sign-off it takes the next free amendment number of this Spec. A1 is the PA-1 "base wanted" transport on branch `docs/spec-pa1-base-wanted-signoff`, and its pre-wire slice SPEC-0026 A1.1 (text PR #74 and code PR #75, both merged; owner approval 2026-12-08/09, recorded in `docs/ledger.json`) is a sub-item of A1 that consumes no number. This will therefore be A2 unless another number is taken first; the `docs/ledger.json` R9 rule applies. Until then the body (§1–§7) and the Pre-Flight Gate of §2 stay in force unchanged, and **no implementer may start M1 on the strength of this section.** On sign-off the Architect adds a pointer from the §2 Pre-Flight Gate and from §7 to this section. Everything else lives here, so the body needs no in-place rewrite. The only in-place body change this PR makes is an erratum, not part of PA-2: the stale self-test count "31–34 / 34 cases" in §1, §2, §4.1 and §7 becomes `N+4` (33 + 4 = 37 at `441e81f`). That applies to M2 as well.
+>
+> **Dependency on sign-off.** Everything this section defines is gated on owner sign-off of PA-2, and M1.1 also on ADR-0001. The same holds for the dependent milestones of SPEC-0006 A4 (SPEC-0006 A4.1 to A4.5), each marked there.
 >
 > **Date and author:** 2026-12-08, Architect. Audited against `main` @ `441e81f`.
 >
@@ -133,12 +135,12 @@
 | --- | --- | --- |
 | **M1 — real OHLCV on demand** | The completion of `sentinel_core::shp1` (§4.3.3) in the file A1.1 created, around A1.1's pre-wired items (§0.5.1); host lifecycle (§4.2, §4.6), the `SHP1` server with mutual auth and RBAC (§4.3), demand-driven daily OHLCV ingestion from the merged connectors (brapi, B3 COTAHIST, EODHD, Tiingo) with BYOK keys from the vault, Parquet persistence through the single writer (SA-9), a minimal `VaultHost`, identity through `CanonicalPassthroughResolver` (and through SPEC-0025 when it is compiled in, see M1-R), the `check_deps.py` row and the root member line | **No** |
 | **M1-R — Rosetta wiring** | The `#[cfg(sentinel_has_rosetta)]` path of §4.4.2: all seven SPEC-0025 CS-5 obligations, `RosettaHost`, and rebuild-and-swap re-keying. **If SPEC-0025 is on `main` when M1 branches, M1-R is part of M1**, and M1 runs every §4.4.2 Rosetta test. Otherwise it is a follow-up PR on `feat/spec-0026-m1r-rosetta` that must merge before the end-to-end chart gate (§0.9) | No |
-| **M2 — the rest** | §4.5 LLM (`VaultCredentialSource`, `LlmService`, budgets, audit, SA-10, `SPEC-0018` alignment), live envelope forwarding (§4.4.1 `HostIngestPublisher`, sequence re-stamping, backpressure, `DemandTracker` for live topics), the SPEC-0007 streaming connectors and recorder, wiring Amendment A1's `datahub.request_snapshot` to the live host (its DTO, validation, `ClientRole`/`FORBIDDEN_ROLE` and `SnapshotRequestGate` already exist in `shp1.rs` from A1.1, so M2 only connects them to the orchestrator; the desktop's real `BaseRequestSink` is SPEC-0006 A4.5), `--mode daemon` and `ClientRole::Admin`, macro, filings and corporate-action sync datasets, and every §5 budget that M1 does not measure | **Yes** (unchanged: SPEC-0012 + A1 key naming) |
+| **M2 — the rest** | §4.5 LLM (`VaultCredentialSource`, `LlmService`, budgets, audit, SA-10, `SPEC-0018` alignment), live envelope forwarding (§4.4.1 `HostIngestPublisher`, sequence re-stamping, backpressure, `DemandTracker` for live topics), the SPEC-0007 streaming connectors and recorder, wiring Amendment A1's `datahub.request_snapshot` to the live host. Its `DataHubRequestSnapshotDto` (with `validate`), `authorize_request_snapshot`, `ClientRole`/`FORBIDDEN_ROLE`, `SNAPSHOT_REQUEST_MIN_INTERVAL` and the host-side `SnapshotRequestGate`/`SnapshotRequestDecision` already exist in `shp1.rs` from A1.1, so M2 only connects them to the orchestrator. The gate stays on the host side, where it limits both desktop requests and the host's own overflow requests. The desktop's real `BaseRequestSink`, plugged into the SPEC-0006 A6.1 pump, is SPEC-0006 A4.5), `--mode daemon` and `ClientRole::Admin`, macro, filings and corporate-action sync datasets, and every §5 budget that M1 does not measure | **Yes** (unchanged: SPEC-0012 + A1 key naming) |
 
 The SPEC-0012 hard dependency is dropped **for M1 and M1-R only**. M2 keeps the full §2 gate as written.
 
 **M1 lands as two PRs, so the host and the desktop bridge can be built in parallel:**
-- **M1.0 — codec completion.** Only `crates/sentinel-core/src/shp1.rs` and its unit tests and golden fixtures (§0.5.1). It creates no crate, so it needs PA-2 sign-off and A1.1 on `main`, but not ADR-0001.
+- **M1.0 — codec completion.** Only `crates/sentinel-core/src/shp1.rs` and its unit tests and golden fixtures (§0.5.1). It creates no crate and touches no manifest, so it needs PA-2 sign-off but not ADR-0001. **A1.1 merged on `main` is a merge gate for M1.0**, not a branch gate. It has been satisfied since PR #75 merged.
 - **M1.1 — the host.** Everything else in M1, under the full §0.3 gate.
 
 SPEC-0006 A4.1 (the desktop supervisor and client) branches as soon as M1.0 and SPEC-0027 (with its A2 and A3) are merged.
@@ -149,15 +151,18 @@ Before writing code, the implementer verifies on `main` that:
 
 1. **Governance (M1.1 only).** ADR-0001 is `ACCEPTED`, `/AGENTS.md` §2 carries its `crates/sentinel-host/` line, and `crates/sentinel-host/AGENTS.md` exists with the ADR-0001 §3.2 text.
 2. **Merged Specs.** `SPEC-0011` and `SPEC-0006` (with A3, F-D3) are merged. Both already are.
-3. **Codec base.** SPEC-0026 A1.1 is merged, so `crates/sentinel-core/src/shp1.rs` and its `pub mod shp1;` line exist. For M1.1, M1.0 is merged as well.
+3. **Codec base (M1.1).** M1.0 is merged, and through its merge gate A1.1 is too. M1.0 itself only needs A1.1 merged before it merges (§0.2).
 4. **Storage seams.** SPEC-0003 Amendment A3 milestone **A3.1** is merged: SA-7 `OhlcvProvenance`, SA-9 `ParquetWriter`, the duplicate-label guard and the read-side dedup. A3.2 (SA-1 `AnalyticalReader`) is **not** required for M1.
 
-Two more items are **merge gates** (M1.1 may branch and be reviewed before they land, but it merges only after them; M1.0 is not affected):
+5. **SPEC-0027 is merged together with its Amendments A2 and A3: a branch gate for M1.1.** M1.1 cannot compile without SPEC-0027's APIs: `StorageProfile`, `StorageConfig::for_profile`, `verify_isolation`, the shared state lock, and the isolation line in `ParquetWriter::from_config`. Stacking M1.1 on an unmerged SPEC-0027 branch is allowed only with the TECHLEAD's explicit agreement, and the M1.1 PR then merges strictly after SPEC-0027.
 
-5. **SPEC-0027 is merged together with its Amendments A2 and A3.** A2 makes the `state.sqlite3` lock shared, so the host and the desktop can both open `StateStore`; with the original exclusive lock, whichever opens second fails with `StoreBusy`. A3 resolves the same profile and data root in the desktop that the host receives. Without SPEC-0027, a debug host would write real vendor data into the production folder: the PersonalBB incident class.
+   A2 makes the `state.sqlite3` lock shared, so the host and the desktop can both open `StateStore`; with the original exclusive lock, whichever opens second fails with `StoreBusy`. A3 resolves the same profile and data root in the desktop that the host receives. Without SPEC-0027, a debug host would write real vendor data into the production folder: the PersonalBB incident class.
+
+One more item is a **merge gate** (M1.1 may branch and be reviewed before it lands, but merges only after it; M1.0 is not affected):
+
 6. **SPEC-0006 A4 milestone F-BR (X-06-A3-1) is merged.** Until it lands, brapi stamps daily bars at the vendor epoch (`13:00Z` or `03:00Z`, `crates/sentinel-providers/src/brapi/mod.rs:611`). `bar_known_at_ns` rejects such a daily label, and M1 fails the job with `PRODUCER_STAMP` (§0.5.6), so no brapi daily bar could ever be stored.
 
-`SPEC-0012`, `SPEC-0025` (see M1-R), SA-1, SA-10, `SPEC-0007` and Amendment A1 beyond its A1.1 slice are **not** M1 pre-flight items. **M1.0 also runs the `HOST_TREE_CLEAN_OK` graph query of §6 once against a `sentinel-host` stub manifest, and records the result.** If `aws-lc-rs` or `webpki-roots` reach the host only through the build-only DuckDB download edge (`libduckdb-sys -build-> ureq`), the gate adopts the `BUILD_ONLY_EXEMPT_EDGES` rule of `tools/check_deps.py` for that edge alone. It is never weakened in any other way. If a hard item fails, stop and report `BLOCKED: pre-flight`.
+`SPEC-0012`, `SPEC-0025` (see M1-R), SA-1, SA-10, `SPEC-0007` and Amendment A1 beyond its A1.1 slice are **not** M1 pre-flight items. **M1.1 runs the `HOST_TREE_CLEAN_OK` graph query of §6 as its first commit**, right after creating `crates/sentinel-host/Cargo.toml` (ADR-0001 is accepted by then), and records the result in the handoff. If `aws-lc-rs` or `webpki-roots` reach the host only through the build-only DuckDB download edge (`libduckdb-sys -build-> ureq`), the gate adopts the `BUILD_ONLY_EXEMPT_EDGES` rule of `tools/check_deps.py` for that edge alone. It is never weakened in any other way. If a hard item fails, stop and report `BLOCKED: pre-flight`.
 
 ### 0.4 M1 Scope & Ownership Boundary (closed)
 
@@ -172,12 +177,16 @@ Everything else in §2 "Protected" stays protected. In particular, `apps/desktop
 ### 0.5 M1 Contracts (deltas against the body; everything not named here is as written in §4)
 
 #### 0.5.1 Wire codec (`sentinel_core::shp1`): frozen once, in M1
-- **A1.1 comes first.** SPEC-0026 A1.1 is the owner-approved pre-wire slice (approved 2026-12-08 and relayed by the TECHLEAD). Its text is being written as a sub-item of A1 on `docs/spec-pa1-base-wanted-signoff`, and **this section depends on that text: it is not defined here.** A1.1 creates `crates/sentinel-core/src/shp1.rs` with:
-  - the `datahub.request_snapshot` DTO and its validation;
-  - `ClientRole` and `FORBIDDEN_ROLE`, with the §4.3 names;
-  - the pure std-only `SnapshotRequestGate`.
+- **A1.1 comes first.** SPEC-0026 A1.1 (text PR #74 and code PR #75, both merged; owner approval 2026-12-08/09, recorded in `docs/ledger.json`) waives the pre-flight only for `crates/sentinel-core/src/shp1.rs` and its `pub mod shp1;` line. **Its text defines these items, not this section.** It creates:
+  - `ClientRole` (`Desktop`, `Squant`, `Admin`) and `FORBIDDEN_ROLE`;
+  - `DataHubRequestSnapshotDto` and its `validate`;
+  - `authorize_request_snapshot`;
+  - `SNAPSHOT_REQUEST_MIN_INTERVAL`;
+  - `SnapshotRequestGate` and `SnapshotRequestDecision`, the pure std-only host-side per-topic gate.
+
+  The desktop half of the slice is SPEC-0006 A6.1 (the base-request pump), not A1.1.
 - **M1.0 completes the §4.3.3 codec in that existing file, around those items and without changing them.** The completion is the 20-byte header, all seven `FrameKind`s, the binary-secret framing, the handshake messages and every other DTO.
-- **The M1 golden fixtures cover the A1.1 items too:** one control-frame fixture for `datahub.request_snapshot`, and the exact role strings of `ClientRole`.
+- **The M1 golden fixtures cover the A1.1 items too:** one control-frame fixture for `DataHubRequestSnapshotDto`, and the exact role strings of `ClientRole`.
 - Later milestones add ops and DTO variants but never change the header, a frame kind or an existing field or name.
 - Two additive DTOs, owned by this Spec:
   - `HostEvent::JobFailed { job_id: String, provider_id: Option<String>, dataset: String, code: String, observed_at: String }`. `code` is one of the §0.5.6 job codes. It never carries vendor text, a path, a URL or a secret.
@@ -274,12 +283,12 @@ pub enum SyncState { Accepted, Joined, Fresh }
      An `end` after `L*` is **clamped**, never refused.
   2. **Route** (`NO_ROUTE`). See the table below.
   3. **Credentials and opt-in** (`VAULT_LOCKED`, `MISSING_CREDENTIAL`, `OPT_IN_REQUIRED`). This is a local check with no vendor call.
-  3a. **Force bounds** (`FORCE_TOO_SOON`, `QUOTA_EXHAUSTED`), only when `force` is set.
-     - A forced request for a FIGI within `ohlcv_force_min_interval_ms` of the last forced request for it gives `FORCE_TOO_SOON`.
-     - Past `ohlcv_forced_jobs_per_hour` forced jobs host-wide in the current UTC hour, it gives `QUOTA_EXHAUSTED`.
+     - **Force bounds** (`FORCE_TOO_SOON`, `QUOTA_EXHAUSTED`), checked only when `force` is set:
+       - A forced request for a FIGI within `ohlcv_force_min_interval_ms` of the last forced request for it gives `FORCE_TOO_SOON`.
+       - Past `ohlcv_forced_jobs_per_hour` forced jobs host-wide in the current UTC hour, it gives `QUOTA_EXHAUSTED`.
   4. **Identity** (`IDENTITY_UNVERIFIED`, `IDENTITY_UNAVAILABLE`; §0.5.4). This runs for every request, including one that will join a running job.
   5. **Need and freshness** (`Fresh`). The host computes the request's **need**, the labels it would add ("Window" below). An empty need returns `Fresh`, with no vendor call and no event, whether or not `force` is set.
-  5a. **Quota reservation** (`QUOTA_EXHAUSTED`). Accepted or merged work reserves its vendor requests in the provider's quota ledger (below) before it is queued. A reservation that would cross any limit is refused with no vendor call.
+     - **Quota reservation** (`QUOTA_EXHAUSTED`). Accepted or merged work reserves its vendor requests in the provider's quota ledger (below) before it is queued. A reservation that would cross any limit is refused with no vendor call.
   6. **Single-flight and queue** (`Joined`, `Accepted` or `BUSY`):
      - At most one job per FIGI runs at a time.
      - A request whose need lies inside the fetch window of the running job for that FIGI returns `Joined` with that job's `job_id`.
@@ -467,7 +476,7 @@ Everything listed for M2 in §0.2. Also out of scope: intraday bars in `raw_ohlc
 - Graceful shutdown **< 5 s**, target **< 500 ms**.
 
 ### 0.9 End-to-end chart gate (not an M1 criterion; recorded for the stage-gate)
-A real chart for a typed ticker needs all of the following on `main`:
+A real chart for a typed ticker needs all of the following on `main`. Note that **the whole SPEC-0027 implementation is on this critical path**, not only its A2 and A3: vault v2, KDF registry, isolation and housekeeping all gate M1.1 (§0.3 item 5).
 1. M1, plus M1-R (or M1 built with SPEC-0025 compiled in).
 2. SPEC-0025, including its desktop hunks (`attach_identity_port`).
 3. SPEC-0006 A4 milestones F-BR, A4.1 and A4.2.
@@ -487,6 +496,7 @@ The gate is a manual, recorded run on the owner's machine:
 ### 0.11 Open questions for the owner (defaults apply until answered)
 - **PA2-Q1 — Approve the split.** *Recommendation:* approve. M1 is the shortest S1/S5-clean path to a real chart and needs nothing from SPEC-0012.
 - **PA2-Q2 — Default history depth** (`ohlcv_default_history_years = 5`). *Recommendation:* 5 years. It is one brapi `5y` range call, and about 1,260 rows per FIGI.
+- **PA2-Q4 — Owners of the two UI needs on the chart gate.** X-06-A4-3 (the `G` widget triggers `request_ohlcv_sync`) and X-06-A4-1 (vault unlock, key entry, COTAHIST opt-in, host status). *Recommendation:* X-06-A4-3 as a SPEC-0008 amendment, and X-06-A4-1 as a small SPEC-0020 follow-up milestone.
 - **PA2-Q3 — US route order (Tiingo before EODHD).** *Recommendation:* accept. Either order is safe. The order matters only when the user stores both keys, and the owner may prefer the vendor whose plan they pay for.
 
 ---
@@ -502,7 +512,7 @@ Deliver **`crates/sentinel-host`** (`sentinel-host`) together with the shared st
 - host health, provider health, credential status, and `DataReady` notifications travel exclusively as **`SHP1` control frames** (`FrameKind::Heartbeat` and `FrameKind::HostEvent`), honoring `SPEC-0011` §4.4.3's rule that no `MarketTickPayload` is valid on `DataHubTopic::ProviderHealth`;
 - `apps/desktop` (AI cockpit) and `sentinel-squant` (`SPEC-0018` `GatewayIpcClient` and `sq.ai` broker) consume `LlmGateway` through the same local authenticated IPC endpoint under host-enforced egress policies, per-client rate/micro-USD budgets (persisted across restarts), and an append-only audit trail.
 
-When complete, `sentinel-host` boots in **supervised** mode (Windows, Linux, macOS desktop child) and **standalone daemon** mode (Unix-only in v1), passes full offline integration suites (mutual-auth handshake, demand-driven provider ingestion into a `SPEC-0006`-faithful broker double, kill/restart sequence continuity, Parquet persistence, Rosetta Stone orchestration, vaulted LLM streaming/structured calls, `sq.ai` RBAC isolation, `stdin` EOF cleanup, secret-redaction scans) with zero live network calls, and satisfies `python3 tools/check_deps.py` (10 members, 34 self-test cases) and `cargo deny check`.
+When complete, `sentinel-host` boots in **supervised** mode (Windows, Linux, macOS desktop child) and **standalone daemon** mode (Unix-only in v1), passes full offline integration suites (mutual-auth handshake, demand-driven provider ingestion into a `SPEC-0006`-faithful broker double, kill/restart sequence continuity, Parquet persistence, Rosetta Stone orchestration, vaulted LLM streaming/structured calls, `sq.ai` RBAC isolation, `stdin` EOF cleanup, secret-redaction scans) with zero live network calls, and satisfies `python3 tools/check_deps.py` (10 members, `N+4` self-test cases *(errata 2026-12-09, PR #68: `N+4` cases, where `N` is the count on `main` at branch time, appended after the existing cases; 33 on `main` @ `441e81f`, so 37)*) and `cargo deny check`.
 
 ---
 
@@ -520,7 +530,7 @@ When complete, `sentinel-host` boots in **supervised** mode (Windows, Linux, mac
 - `crates/sentinel-core/src/shp1.rs` *(NEW, std-only + existing core `serde` only — ZERO new dependencies in `crates/sentinel-core/Cargo.toml` — shared `SHP1` 20-byte frame codec, binary-secret frame codec, mirror wire DTOs, Rule S3 `BookSnapshot` cap, and golden byte fixtures consumed by `sentinel-host`, `sentinel-desktop`, and `sentinel-squant`)*
 - `crates/sentinel-core/src/lib.rs` *(narrow single-line hunk ONLY: `pub mod shp1;`)*
 - `Cargo.toml` *(root — narrow single-line hunk ONLY: add `"crates/sentinel-host"` to `[workspace].members`; MUST NOT add `sentinel-host` to `[workspace.dependencies]`)*
-- `tools/check_deps.py` *(add `"sentinel-host"` to `WORKSPACE_CRATES`, add the `RULES["sentinel-host"]` row reusing `SPEC-0011`'s `HTTP_SERVERS`, add self-test cases 31–34, update the docstring table, and update output counts to `CHECK_DEPS_SELF_TEST_OK 34 cases` and `CHECK_DEPS_OK 10 workspace members satisfy Rule S1 (direct + transitive)`)*
+- `tools/check_deps.py` *(add `"sentinel-host"` to `WORKSPACE_CRATES`, add the `RULES["sentinel-host"]` row reusing `SPEC-0011`'s `HTTP_SERVERS`, add the four self-test cases after the existing ones *(errata 2026-12-09, PR #68: `N+4` cases, where `N` is the count on `main` at branch time, appended after the existing cases; 33 on `main` @ `441e81f`, so 37)*, update the docstring table, and update output counts to `CHECK_DEPS_SELF_TEST_OK <N+4> cases` and `CHECK_DEPS_OK 10 workspace members satisfy Rule S1 (direct + transitive)`)*
 - `Cargo.lock` *(member-only / host-dependency sync following `SPEC-0011` R8 rules — coordinate single lockfile sync commit so CI `--locked` stays green)*
 
 ### Protected / Read-Only Paths
@@ -586,7 +596,7 @@ flowchart LR
         Broker["DataHubBroker (SPEC-0006 a624fab) — BrokerPublisher seam"]
         IdChain["IdentityState + attach_identity_port (SPEC-0025)"]
         SQuant["sentinel-squant Host + WorkerPool (GatewayIpcClient, SPEC-0018)"]
-        Bridge["HostDataHubBridge + Supervisor (SPEC-0006 host-bridge follow-up)"]
+        Bridge["HostDataHubBridge + Supervisor (SPEC-0006 A4)"]
         UI <-->|"tauri-specta + SNF1 Arrow"| Broker
         UI <-->|"resolve_identity"| IdChain
         UI <-->|"squant_control / arrow"| SQuant
@@ -648,12 +658,12 @@ flowchart LR
     ),
     ```
     *(Direct declarations of `HTTP_CLIENTS`, `WS_CLIENTS`, `DB_DRIVERS`, and `chrono` in `crates/sentinel-host/Cargo.toml` are enforced by `HOST_CARGO_TOML_CLEAN_OK` and `HOST_TREE_CLEAN_OK` in §6.)*
-  - Add `"sentinel-host": ["sentinel-core", "sentinel-storage", "sentinel-providers", "sentinel-llm"]` to the `clean` synthetic graph in `self_test()`, and append exactly **4 new self-test cases (cases 31–34)** proving:
+  - Add `"sentinel-host": ["sentinel-core", "sentinel-storage", "sentinel-providers", "sentinel-llm"]` to the `clean` synthetic graph in `self_test()`, and append exactly **4 new self-test cases**, numbered after the existing ones *(errata 2026-12-09, PR #68: `N+4` cases, where `N` is the count on `main` at branch time, appended after the existing cases; 33 on `main` @ `441e81f`, so 37)*, proving:
     - Case 31: `sentinel-desktop -> sentinel-host` is rejected;
     - Case 32: `sentinel-squant -> sentinel-host` is rejected;
     - Case 33: `sentinel-host -> tauri` is rejected;
     - Case 34: `sentinel-host -> axum` is rejected.
-  - Update the expected output counts to `CHECK_DEPS_SELF_TEST_OK 34 cases` and `CHECK_DEPS_OK 10 workspace members satisfy Rule S1 (direct + transitive)`.
+  - Update the expected output counts to `CHECK_DEPS_SELF_TEST_OK <N+4> cases` (37 at `441e81f`) and `CHECK_DEPS_OK 10 workspace members satisfy Rule S1 (direct + transitive)`.
 
 ### 4.2 Workspace Placement, Process Model & CLI (`src/main.rs`, `src/config.rs`)
 
@@ -901,7 +911,7 @@ impl sentinel_core::DataHubPublisher for HostIngestPublisher {
    - `OrderBookSnapshot` payloads exceeding `SHP1_MAX_BOOK_SNAPSHOT_LEVELS_PER_SIDE = 500` levels per side (1,000 total rows, Rule S3) are truncated to top-500 per side with `truncated: true` before `SHP1` framing (or persisted via Arrow IPC).
 4. **IPC Forwarding (`FrameKind::DataHubEnvelope`):**
    - `HostIngestPublisher`'s drain task converts each `MarketTickEnvelope` into `sentinel_core::shp1::DataHubEnvelopeDto` (carrying the host-restamped `sequence`) and writes a `SHP1` `DataHubEnvelope` frame to every subscribed `Desktop` connection.
-5. **Desktop Ingress (`HostDataHubBridge`, the `SPEC-0006` desktop host-bridge follow-up — §4.8 item 4):**
+5. **Desktop Ingress (`HostDataHubBridge`, `SPEC-0006` Amendment A4 — §4.8 item 4):**
    - On the desktop side, `HostDataHubBridge` holds `broker.publisher()` (`BrokerPublisher`), decodes each `SHP1` `DataHubEnvelope` frame via `sentinel_core::shp1` back into `sentinel_core::MarketTickEnvelope`, and calls **`broker_publisher.publish(envelope).await`**.
    - From that point onward, **100%** of `SPEC-0006` runs unchanged: `DataHubBroker` validates topic/payload/sequence, coalesces into its bounded per-topic ring buffer (`16 ms` / `8 ms`), runs its `FreshnessPolicy` watchdog, and emits `SNF1` Arrow IPC frames to WebView `Channel`s.
    - `LoopbackProducer` remains restricted strictly to tests, benches, and explicit `cfg(debug_assertions)` offline-dev fallback when no host is attached.
@@ -939,9 +949,9 @@ impl sentinel_core::DataHubPublisher for HostIngestPublisher {
 #### 4.4.3 Single-Writer Analytical Persistence & Anti-Lock Architecture (`src/ingest/storage_writer.rs`)
 - **Zero DuckDB file-lock contention & zero Windows rename hazard:** `AnalyticalStore::open` in `SPEC-0003` opens `analytical.duckdb` read-write (exclusive OS file lock). Because `apps/desktop` queries Parquet concurrently, `sentinel-host` **NEVER** opens `analytical.duckdb`; it persists ingested `ProviderOutput` batches exclusively through **`sentinel_storage::ParquetWriter`** (Cross-Spec Need **SA-9**, §4.8 item 3), which wraps the existing pure Arrow→Parquet content-addressed `persist_noclobber` partition writers inside `spawn_blocking` (identical atomic invariant to `SPEC-0003` and `SPEC-0007`'s recorder — creating unique content-addressed files so there is zero Windows rename-over-open-file hazard):
   - `ProviderOutput::OhlcvBars { figi, bars }` → `ParquetWriter::write_raw_ohlcv` (raw OHLCV only, Rule D3; tagged with **SA-7** `OhlcvProvenance { source_provider, clock, captured_at }` as defined in `SPEC-0003` A3, where the per-row knowable instant is A2's `known_at_ns`);
-  - `ProviderOutput::CorporateActions(events)` → `write_corporate_actions_parquet`;
-  - `ProviderOutput::MacroObservations(obs)` → `write_macro_vintages_parquet`;
-  - Raw filing/snapshot payloads (SEC/CVM/RTN) → `write_immutable_snapshot` (SHA-256 content-addressed).
+  - `ProviderOutput::CorporateActions(events)` → `ParquetWriter::write_corporate_actions`;
+  - `ProviderOutput::MacroObservations(obs)` → `ParquetWriter::write_macro_vintages`;
+  - Raw filing/snapshot payloads (SEC/CVM/RTN) → `ParquetWriter::write_immutable_snapshot` (SHA-256 content-addressed).
 - **Zero >1,000-row IPC transfer (Rules S3/D4):** After persisting a batch, `sentinel-host` records the job transition in SQLite `ingestion_jobs` via **`StateStore::put_ingestion_job(IngestionJob { job_id, provider_id, status, updated_at })`** (exact merged API in `crates/sentinel-storage/src/state/mod.rs`, WAL mode `busy_timeout = 5 s`) and pushes a compact **`FrameKind::HostEvent(HostEvent::DataReady { job_id, provider_id, dataset, partition_paths, row_count, completed_at })`** control frame over `SHP1` (NEVER a DataHub `ProviderHealth` envelope). The desktop UI then reads the persisted partitions directly as zero-copy Arrow IPC via `SPEC-0006` §4.4 (`fetch_ohlcv_arrow` / `fetch_macro_pit_arrow`).
 
 ---
@@ -1096,7 +1106,7 @@ Root `Cargo.toml`, `tools/check_deps.py`, `Cargo.lock` sync, and `crates/sentine
 3. **Storage Amendments (`SPEC-0003` Amendment A3 — Pre-Flight; A2 is F-D3, R9. A3 carries SA-1, SA-7 and SA-9; SA-10 is not part of it):**
    - **SA-1 (`AnalyticalReader`, Hard Pre-Flight, shared with `SPEC-0014`):** lock-free in-memory DuckDB reader over immutable Parquet so `apps/desktop` and `sentinel-mcp` never contend on `analytical.duckdb`.
    - **SA-7 (`OhlcvProvenance`, Hard Pre-Flight):** provenance metadata passed to `write_raw_ohlcv` (§4.4.3). The binding definition is `SPEC-0003` A3: `OhlcvProvenance { source_provider, clock, captured_at }`, stored as `source_provider` and `captured_at_ns` next to A2's `known_at_ns`, with earliest-capture dedup on read.
-   - **SA-9 (`ParquetWriter`, Hard Pre-Flight):** expose `sentinel_storage::ParquetWriter` (`SPEC-0003` A3: `from_config(&StorageConfig)` for the host, `new(parquet_root)` for tests) wrapping the existing content-addressed `persist_noclobber` Parquet partition writers (`write_raw_ohlcv_parquet`, `write_corporate_actions_parquet`, `write_macro_vintages_parquet`, `write_extracted_kpis_parquet`, `write_immutable_snapshot`) without opening `analytical.duckdb`, guaranteeing zero DuckDB file-lock conflicts and zero Windows rename hazards.
+   - **SA-9 (`ParquetWriter`, Hard Pre-Flight):** expose `sentinel_storage::ParquetWriter` (`SPEC-0003` A3: `from_config(&StorageConfig)` for the host, `new(parquet_root)` for tests) wrapping the existing content-addressed `persist_noclobber` Parquet partition writers as `write_raw_ohlcv`, `write_corporate_actions`, `write_macro_vintages`, `write_extracted_kpis` and `write_immutable_snapshot` (the `SPEC-0003` A3 names) without opening `analytical.duckdb`, guaranteeing zero DuckDB file-lock conflicts and zero Windows rename hazards.
    - **SA-10 (`migrations/NNNN_llm_audit.sql`, Soft Pre-Flight):** SQLite table `llm_audit` + `StateStore::append_llm_audit(&LlmAuditRecord)` + `StateStore::llm_spend_micro_usd_since(role_prefix, since)` for persistent `HostUsageSink` audit & daily spend ceilings (soft: `SPEC-0026` falls back cleanly to `0600` JSONL `<data_root>/host/llm_audit.jsonl` with boot re-summing until `SA-10` merges). SA-10 is **not** part of `SPEC-0003` A3 and has no owning text yet. It is needed only by SPEC-0026 M2 (PA-2).
 4. **Desktop Shell Supervisor & `HostDataHubBridge` (`SPEC-0006` Amendment A4, the desktop host bridge):**
    - **Merge order (binding):** `SPEC-0025` desktop hunks (they carry the CS-4 changes and define `attach_identity_port`) → the `SPEC-0006` A4 identity step (calls `attach_identity_port` exactly once). *(R9, 2026-12-08: `SPEC-0006` A3 is F-D3, and `SPEC-0025` applies the CS-4 changes in its own desktop hunks; no `SPEC-0006` amendment carries CS-4.)* The follow-up is sequenced after both `SPEC-0025` and `SPEC-0026`; it consumes `attach_identity_port` and never defines it, so no cycle exists.
@@ -1206,7 +1216,7 @@ git diff --name-only origin/main...HEAD
 Every criterion MUST evaluate unambiguously to PASS or FAIL:
 
 - [ ] **Rule S1 & Dependency Isolation:**
-  - `python3 tools/check_deps.py --self-test` exits `0` and prints `CHECK_DEPS_SELF_TEST_OK 34 cases` (including cases 31–34 for `sentinel-host`).
+  - `python3 tools/check_deps.py --self-test` exits `0` and prints `CHECK_DEPS_SELF_TEST_OK <N+4> cases`, including the four `sentinel-host` cases *(errata 2026-12-09, PR #68: `N+4` cases, where `N` is the count on `main` at branch time, appended after the existing cases; 33 on `main` @ `441e81f`, so 37)*.
   - `python3 tools/check_deps.py` exits `0` and prints `CHECK_DEPS_OK 10 workspace members satisfy Rule S1 (direct + transitive)`.
   - `HOST_CARGO_TOML_CLEAN_OK` exits `0`: `crates/sentinel-host/Cargo.toml` declares **zero** direct HTTP client, HTTP server, DB driver, Tauri/UI, or `chrono` dependencies.
   - `HOST_TREE_CLEAN_OK` exits `0` on both Windows and Unix (decoding `cargo metadata` as UTF-8, filtered to the three `DESKTOP_TARGETS` of `tools/check_deps.py`): `sentinel-host`'s normal dependency closure contains **zero** `tauri`, `axum`, `aws-lc-rs`, or `webpki-roots`, and `chrono` has only `arrow-*` / `parquet` reverse dependencies.
