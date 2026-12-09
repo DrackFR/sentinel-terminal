@@ -175,6 +175,14 @@ impl HostRuntimeBuilder {
         #[cfg(sentinel_has_rosetta)]
         sentinel_providers::rosetta::register_rosetta_providers(&mut registry)
             .map_err(|_| HostError::Internal("rosetta providers"))?;
+        // Personal-use sources are registered (so their fetch gate exists and stays shut)
+        // but granted network access only when the single host setting is on.
+        sentinel_providers::personal::register_personal_providers(&mut registry)
+            .map_err(|_| HostError::Internal("personal-use providers"))?;
+        if self.config.personal_use_sources_enabled {
+            registry.grant_personal_use(clock.now());
+            tracing::warn!("personal-use sources enabled (unofficial, personal use only)");
+        }
         let registry = Arc::new(registry);
         let metrics = Arc::new(Metrics::default());
         replay_opt_ins(&state, &registry, &metrics, clock.now()).await?;
@@ -189,6 +197,9 @@ impl HostRuntimeBuilder {
         };
         let mut sources = HashMap::new();
         for provider in RouteProvider::ALL {
+            if provider.is_personal_use() && !self.config.personal_use_sources_enabled {
+                continue; // off: never built, never routed (owner decision 2026-12-09)
+            }
             if let Some(double) = self.sources.get(provider.id()) {
                 sources.insert(provider, JobSource::Double(Arc::clone(double)));
                 continue;
@@ -212,6 +223,15 @@ impl HostRuntimeBuilder {
             );
             let real = match provider {
                 RouteProvider::Brapi => Some(RealSource::Brapi(gateway)),
+                RouteProvider::Yahoo => Some(RealSource::Yahoo(Arc::new(
+                    sentinel_providers::personal::yahoo::Yahoo::new(
+                        gateway,
+                        sentinel_providers::personal::yahoo::YahooConfig::default(),
+                        HashMap::new(),
+                    )
+                    .map_err(|_| HostError::Internal("yahoo connector"))?
+                    .with_clock(Arc::new(crate::clock::ProviderClock(Arc::clone(&clock)))),
+                ))),
                 #[cfg(sentinel_has_global)]
                 RouteProvider::Tiingo => Some(RealSource::Tiingo(gateway)),
                 #[cfg(not(sentinel_has_global))]
@@ -427,9 +447,16 @@ impl HostInner {
         });
     }
 
+    /// The route providers of this host: personal-use ones only while the setting is on.
+    fn routed_providers(&self) -> impl Iterator<Item = RouteProvider> + '_ {
+        RouteProvider::ALL
+            .into_iter()
+            .filter(|p| !p.is_personal_use() || self.config.personal_use_sources_enabled)
+    }
+
     fn provider_states(&self) -> BTreeMap<String, ProviderHealthState> {
-        let mut states: BTreeMap<String, ProviderHealthState> = RouteProvider::ALL
-            .iter()
+        let mut states: BTreeMap<String, ProviderHealthState> = self
+            .routed_providers()
             .map(|p| (p.id().to_owned(), ProviderHealthState::Healthy))
             .collect();
         states.extend(self.events.health_map());
@@ -481,10 +508,7 @@ impl HostInner {
                 .map(|op| op.as_str().to_owned())
                 .collect(),
             vault_unlocked: self.vault.is_unlocked(),
-            active_providers: RouteProvider::ALL
-                .iter()
-                .map(|p| p.id().to_owned())
-                .collect(),
+            active_providers: self.routed_providers().map(|p| p.id().to_owned()).collect(),
         }
     }
 }

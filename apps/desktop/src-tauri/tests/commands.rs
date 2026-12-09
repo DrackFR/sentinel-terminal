@@ -129,6 +129,55 @@ fn fetch_ohlcv_arrow_returns_only_bars_complete_at_as_of() {
     );
 }
 
+/// Owner decision 2026-12-09 (D5): bars served by a personal-use source carry the
+/// `sentinel.use_class = personal_use` schema label; other bars carry no label. The fields
+/// stay exactly `ohlcv_arrow_schema()`.
+#[test]
+fn fetch_ohlcv_arrow_labels_personal_use_bars() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = state_with_storage(dir.path());
+    let t0 = ns("2026-03-02T14:00:00Z");
+    let bars = minute_bars(t0, 10);
+    let seed = |figi: &Figi, source: &str| {
+        let provenance = sentinel_storage::OhlcvProvenance {
+            source_provider: provider(source),
+            clock: BarClock::Intraday { interval_secs: 60 },
+            captured_at: "2026-03-02T17:00:00Z".parse().unwrap(),
+        };
+        // SPEC-0003 A3 W1: test code may write through the store's delegates.
+        #[allow(clippy::disallowed_methods)]
+        tauri::async_runtime::block_on(
+            state.storage().unwrap().analytical.write_raw_ohlcv_parquet(
+                figi,
+                sentinel_core::AssetClass::Eq,
+                "SYN",
+                &provenance,
+                &bars,
+            ),
+        )
+        .unwrap();
+    };
+    let (personal, byok) = (figi(22), figi(23));
+    seed(&personal, "yahoo");
+    seed(&byok, "brapi");
+    let h = Harness::new(state);
+    let label = |f: &Figi| {
+        let bytes = h
+            .invoke_raw(
+                "fetch_ohlcv_arrow",
+                ohlcv_args(f, t0, t0 + 9 * MIN, "Raw", "2026-03-02T18:00:00Z"),
+            )
+            .unwrap();
+        let reader = StreamReader::try_new(std::io::Cursor::new(&bytes), None).unwrap();
+        let schema = reader.schema();
+        assert_eq!(schema.fields(), ohlcv_arrow_schema().fields());
+        assert_eq!(decode_stream(&bytes).unwrap().len(), 1);
+        schema.metadata().get("sentinel.use_class").cloned()
+    };
+    assert_eq!(label(&personal).as_deref(), Some("personal_use"));
+    assert_eq!(label(&byok), None);
+}
+
 /// SPEC-0006 A3 V2: a B3 daily bar is knowable at the start of the next São Paulo day.
 #[test]
 fn fetch_ohlcv_arrow_hides_a_daily_bar_until_the_next_exchange_day() {

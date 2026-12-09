@@ -124,6 +124,40 @@ pub struct RateLimit {
     pub burst: Option<u32>,
 }
 
+/// Terms-of-service / distribution class of a provider manifest (owner decision 2026-12-09).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UseClass {
+    /// Standard official, open-data or BYOK provider.
+    #[default]
+    Standard,
+    /// Unofficial / personal-use-only source (e.g. Yahoo Finance, audit P-65):
+    /// off by default behind a single setting, clearly labelled in UI, never in distributed builds.
+    PersonalUse,
+}
+
+/// Canonical opt-in setting key controlling all `personal_use` providers as one switch.
+pub const PERSONAL_USE_ENTITLEMENT_ID: &str = "personal_use";
+
+/// Provider ids belonging to [`UseClass::PersonalUse`]. Kept in `sentinel-core` so UI and
+/// storage layers can label personal-use provenance without importing `sentinel-providers` (S1).
+/// Enforced against all `provider.toml` manifests by `sentinel-providers`'s `policy_gate` test.
+pub const PERSONAL_USE_PROVIDERS: &[&str] = &["yahoo"];
+
+/// Arrow schema-metadata key the desktop sets on an analytical stream whose rows came,
+/// at least in part, from a `personal_use` source (value [`PERSONAL_USE_METADATA_VALUE`]),
+/// so every widget can label that data (Rule D5).
+pub const USE_CLASS_METADATA_KEY: &str = "sentinel.use_class";
+
+/// The [`USE_CLASS_METADATA_KEY`] value of personal-use data.
+pub const PERSONAL_USE_METADATA_VALUE: &str = "personal_use";
+
+/// Returns `true` when `provider_id` is a `personal_use` source.
+#[must_use]
+pub fn is_personal_use_provider_id(provider_id: &str) -> bool {
+    PERSONAL_USE_PROVIDERS.contains(&provider_id)
+}
+
 /// Parsed `provider.toml`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -135,6 +169,8 @@ pub struct ProviderManifest {
     pub pit_vintages: bool,
     pub byok_required: bool,
     pub commercial_redistribution_allowed: bool,
+    #[serde(default)]
+    pub use_class: UseClass,
     pub rate_limit: RateLimit,
     pub contract_tests: Vec<String>,
 }
@@ -173,6 +209,9 @@ impl ProviderManifest {
         }
         if self.contract_tests.iter().any(|t| t.trim().is_empty()) {
             return bad("contract_tests entries must not be empty");
+        }
+        if self.use_class == UseClass::PersonalUse && self.commercial_redistribution_allowed {
+            return bad("personal_use providers cannot allow commercial redistribution");
         }
         Ok(())
     }
@@ -295,6 +334,24 @@ burst = 10
         assert!(ProviderId::new("bcb-sgs_1").is_ok());
         assert!(ProviderId::new("").is_err());
         assert!(ProviderId::new("Has Space").is_err());
+    }
+
+    #[test]
+    fn manifest_use_class_defaults_and_rejects_commercial_personal_use() {
+        let std_m = ProviderManifest::from_toml_str(MANIFEST).unwrap();
+        assert_eq!(std_m.use_class, UseClass::Standard);
+
+        let personal = format!("use_class = \"personal_use\"\n{MANIFEST}");
+        let m = ProviderManifest::from_toml_str(&personal).unwrap();
+        assert_eq!(m.use_class, UseClass::PersonalUse);
+
+        let illegal = personal.replace(
+            "commercial_redistribution_allowed = false",
+            "commercial_redistribution_allowed = true",
+        );
+        assert!(ProviderManifest::from_toml_str(&illegal).is_err());
+        assert!(is_personal_use_provider_id("yahoo"));
+        assert!(!is_personal_use_provider_id("brapi"));
     }
 
     struct NoopResolver;

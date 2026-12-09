@@ -62,6 +62,20 @@ const RAW_BARS_MANY_FILES: &str = "
         PARTITION BY timestamp_ns ORDER BY captured_at_ns, source_provider, filename
     ) = 1";
 
+/// The `source_provider` of every bar [`RAW_BARS_MANY_FILES`] would return (same
+/// predicates, same winner per label), distinct and sorted. Valid for one file too.
+const RAW_BAR_SOURCES: &str = "
+    SELECT DISTINCT source_provider FROM (
+        SELECT source_provider
+        FROM read_parquet(?, hive_partitioning = false, filename = true) AS raw_ohlcv
+        WHERE timestamp_ns BETWEEN ? AND ?
+          AND known_at_ns <= ?
+          AND source_provider IS NOT NULL AND captured_at_ns IS NOT NULL
+        QUALIFY row_number() OVER (
+            PARTITION BY timestamp_ns ORDER BY captured_at_ns, source_provider, filename
+        ) = 1
+    ) ORDER BY source_provider";
+
 /// The bar scan for this file list. Every query lists its files from disk when it runs
 /// and binds that explicit list, so a file another process commits is visible to the
 /// next query without a reopen or refresh (rule W3).
@@ -320,6 +334,38 @@ impl AnalyticalStore {
                     schema,
                     stmt.stream_arrow(params![Value::List(files), start_ns, end_ns, as_of_ns])?,
                 )
+            })
+            .await
+    }
+
+    /// The distinct `source_provider` values of the bars [`Self::query_raw_ohlcv_arrow`]
+    /// returns for the same arguments (provenance labelling, Rule D5), sorted.
+    ///
+    /// # Errors
+    /// [`StorageError`] on a scan failure (a file missing a provenance column fails it).
+    pub async fn query_raw_ohlcv_sources(
+        &self,
+        figi: &Figi,
+        start_ns: i64,
+        end_ns: i64,
+        as_of_ns: i64,
+    ) -> Result<Vec<String>, StorageError> {
+        let root = self.paths.parquet_root.clone();
+        let figi = figi.clone();
+        self.connection
+            .run(move |db| {
+                let files = ohlcv_files(&root, &figi, start_ns, end_ns)?;
+                if files.is_empty() {
+                    return Ok(Vec::new());
+                }
+                let mut stmt = db.prepare_cached(RAW_BAR_SOURCES)?;
+                let rows = stmt
+                    .query_map(
+                        params![Value::List(files), start_ns, end_ns, as_of_ns],
+                        |row| row.get::<_, String>(0),
+                    )?
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(rows)
             })
             .await
     }

@@ -432,6 +432,17 @@ pub trait HttpTransport: Send + Sync {
             Ok(resp)
         })
     }
+
+    /// Like [`HttpTransport::execute_observed`], also returning any `Set-Cookie` response
+    /// headers (used by anonymous cookie/crumb sessions such as Yahoo Finance).
+    fn execute_with_headers<'a>(
+        &'a self,
+        req: &'a GatewayRequest,
+        on_head: HeadObserver<'a>,
+    ) -> BoxFuture<'a, Result<(RawResponse, Vec<String>), ProviderError>> {
+        let call = self.execute_observed(req, on_head);
+        Box::pin(async move { Ok((call.await?, Vec::new())) })
+    }
 }
 
 /// Parses a `Retry-After` value (RFC 9110 section 10.2.3) into a delay measured from `now`.
@@ -551,6 +562,15 @@ impl HttpTransport for ReqwestTransport {
         req: &'a GatewayRequest,
         on_head: HeadObserver<'a>,
     ) -> BoxFuture<'a, Result<RawResponse, ProviderError>> {
+        let call = self.execute_with_headers(req, on_head);
+        Box::pin(async move { call.await.map(|(resp, _)| resp) })
+    }
+
+    fn execute_with_headers<'a>(
+        &'a self,
+        req: &'a GatewayRequest,
+        on_head: HeadObserver<'a>,
+    ) -> BoxFuture<'a, Result<(RawResponse, Vec<String>), ProviderError>> {
         Box::pin(async move {
             let mut builder = match &req.body {
                 // SPEC-0025 CS-2: a body makes the request a JSON POST.
@@ -590,6 +610,12 @@ impl HttpTransport for ReqwestTransport {
             let resp = NoDiagnostics(Box::pin(builder.send()))
                 .await
                 .map_err(classify_send_error)?;
+            let set_cookies: Vec<String> = resp
+                .headers()
+                .get_all(reqwest::header::SET_COOKIE)
+                .iter()
+                .filter_map(|v| v.to_str().ok().map(str::to_owned))
+                .collect();
             let head = ResponseHead {
                 status: resp.status().as_u16(),
                 retry_after: resp
@@ -612,11 +638,14 @@ impl HttpTransport for ReqwestTransport {
                     ProviderError::transport(kind, e.without_url())
                 })?
                 .to_vec();
-            Ok(RawResponse {
-                status: head.status,
-                retry_after: head.retry_after,
-                body,
-            })
+            Ok((
+                RawResponse {
+                    status: head.status,
+                    retry_after: head.retry_after,
+                    body,
+                },
+                set_cookies,
+            ))
         })
     }
 }
@@ -716,8 +745,8 @@ impl fmt::Debug for RecordedRequest {
     }
 }
 
-/// One scripted step: an optional virtual delay, then the outcome.
-type Step = (Duration, Result<RawResponse, ProviderError>);
+/// One scripted step: an optional virtual delay, optional `Set-Cookie` headers, and the outcome.
+type Step = (Duration, Vec<String>, Result<RawResponse, ProviderError>);
 
 /// Deterministic in-memory transport: pops scripted responses in order and records
 /// every request. Used by the offline contract tests (zero network).
@@ -734,21 +763,31 @@ impl ScriptedTransport {
         Self::default()
     }
 
-    fn push_step(&self, delay: Duration, outcome: Result<RawResponse, ProviderError>) {
+    fn push_step(
+        &self,
+        delay: Duration,
+        cookies: Vec<String>,
+        outcome: Result<RawResponse, ProviderError>,
+    ) {
         self.script
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .push_back((delay, outcome));
+            .push_back((delay, cookies, outcome));
     }
 
     /// Queues a response.
     pub fn push(&self, resp: RawResponse) {
-        self.push_step(Duration::ZERO, Ok(resp));
+        self.push_step(Duration::ZERO, Vec::new(), Ok(resp));
+    }
+
+    /// Queues a response with `Set-Cookie` headers.
+    pub fn push_with_cookies(&self, resp: RawResponse, cookies: Vec<String>) {
+        self.push_step(Duration::ZERO, cookies, Ok(resp));
     }
 
     /// Queues a response delivered after `delay` (virtual time under a paused clock).
     pub fn push_after(&self, delay: Duration, resp: RawResponse) {
-        self.push_step(delay, Ok(resp));
+        self.push_step(delay, Vec::new(), Ok(resp));
     }
 
     /// Queues an **unclassified** transport failure (never retried, never counted by
@@ -756,6 +795,7 @@ impl ScriptedTransport {
     pub fn push_error(&self, message: &str) {
         self.push_step(
             Duration::ZERO,
+            Vec::new(),
             Err(ProviderError::Transport(message.to_owned())),
         );
     }
@@ -764,6 +804,7 @@ impl ScriptedTransport {
     pub fn push_transport_error(&self, kind: TransportKind) {
         self.push_step(
             Duration::ZERO,
+            Vec::new(),
             Err(ProviderError::transport(kind, "scripted failure")),
         );
     }
@@ -772,6 +813,7 @@ impl ScriptedTransport {
     pub fn push_transport_error_after(&self, delay: Duration, kind: TransportKind) {
         self.push_step(
             delay,
+            Vec::new(),
             Err(ProviderError::transport(kind, "scripted failure")),
         );
     }
@@ -800,6 +842,15 @@ impl HttpTransport for ScriptedTransport {
         &'a self,
         req: &'a GatewayRequest,
     ) -> BoxFuture<'a, Result<RawResponse, ProviderError>> {
+        let call = self.execute_with_headers(req, &ignore_head);
+        Box::pin(async move { call.await.map(|(resp, _)| resp) })
+    }
+
+    fn execute_with_headers<'a>(
+        &'a self,
+        req: &'a GatewayRequest,
+        on_head: HeadObserver<'a>,
+    ) -> BoxFuture<'a, Result<(RawResponse, Vec<String>), ProviderError>> {
         let recorded = RecordedRequest {
             url: req.resolved_url(),
             auth: req.auth.clone(),
@@ -821,11 +872,16 @@ impl HttpTransport for ScriptedTransport {
         };
         Box::pin(async move {
             match next {
-                Some((delay, outcome)) => {
+                Some((delay, cookies, outcome)) => {
                     if !delay.is_zero() {
                         tokio::time::sleep(delay).await;
                     }
-                    outcome
+                    let resp = outcome?;
+                    on_head(&ResponseHead {
+                        status: resp.status,
+                        retry_after: resp.retry_after,
+                    });
+                    Ok((resp, cookies))
                 }
                 None => Err(ProviderError::Transport(
                     "scripted transport exhausted".into(),

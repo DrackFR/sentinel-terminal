@@ -4,7 +4,10 @@
 //! `{figi → ticker}`, over the provider's long-lived gateway (shared limiter, breaker,
 //! admission and single-flight). brapi runs the TET steps itself and reads
 //! `BrapiOutput.bar_basis`; Tiingo is parsed with `parse_eod`, which reads only the
-//! unadjusted fields. Tests replace a provider with an [`OhlcvSource`] double through
+//! unadjusted fields. Yahoo (personal use) is one long-lived connector, so its anonymous
+//! cookie/crumb session survives across jobs; its daily chart is split-adjusted only and
+//! `parse_daily` multiplies the split factors back out (exact ratios), so the bars stored
+//! are as-traded raw prices (D3). Tests replace a provider with an [`OhlcvSource`] double through
 //! `HostRuntimeBuilder::ohlcv_source` (never called by `src/main.rs`).
 
 use std::collections::HashMap;
@@ -19,6 +22,7 @@ use sentinel_core::{
     CoreError, DataProvider, EntityResolver, Figi, ProviderOutput, ProviderRequest, RawOhlcvBar,
 };
 use sentinel_providers::brapi::{BarBasis, Brapi, BrapiConfig};
+use sentinel_providers::personal::yahoo::{Yahoo, YahooQuery};
 use sentinel_providers::{HttpGateway, ProviderError, SecretString};
 
 use super::metered::CURRENT_JOB;
@@ -98,6 +102,15 @@ pub(crate) enum RealSource {
     /// Tiingo over its gateway.
     #[cfg(sentinel_has_global)]
     Tiingo(Arc<HttpGateway>),
+    /// Yahoo Finance (personal use), one connector for the host's life.
+    Yahoo(Arc<Yahoo>),
+}
+
+impl RealSource {
+    /// Whether this source needs a BYOK key from the vault.
+    pub(crate) fn needs_key(&self) -> bool {
+        !matches!(self, Self::Yahoo(_))
+    }
 }
 
 /// Where a job fetches from.
@@ -181,6 +194,32 @@ impl JobSource {
                     figi: out.figi,
                     bars: out.bars,
                     captured_at,
+                    reconstructed: false,
+                    include_raw_refused: false,
+                })
+            }
+            Self::Real(RealSource::Yahoo(yahoo)) => {
+                let query = YahooQuery {
+                    figi: figi.clone(),
+                    symbol: symbol.to_owned(),
+                    start: request.start,
+                    end: request.end,
+                    as_of: request.as_of_date,
+                };
+                let raw = yahoo
+                    .fetch_daily_raw(&query)
+                    .await
+                    .map_err(|e| provider_error_code(&e))?;
+                let captured_at = clock.now();
+                let out = yahoo
+                    .parse_daily(&raw, resolver)
+                    .map_err(|e| provider_error_code(&e))?;
+                Ok(Fetched {
+                    figi: out.figi,
+                    bars: out.bars,
+                    captured_at,
+                    // Split unadjustment uses exact split ratios: raw, not reconstructed
+                    // from dividend-adjusted prices (`adjclose` is never read).
                     reconstructed: false,
                     include_raw_refused: false,
                 })

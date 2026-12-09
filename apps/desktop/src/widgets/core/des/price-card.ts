@@ -23,7 +23,8 @@ import { DemoBadge, Segmented, Statement } from "../../../ui";
 import type { HostSyncResult } from "../data/host-sync";
 import { h } from "../../../ui/types";
 import { getLogger } from "../../../telemetry/logger";
-import { decodeOhlcvArrow } from "../chart/arrow_ohlcv_adapter";
+import { decodeOhlcvArrow, isPersonalUseArrow } from "../chart/arrow_ohlcv_adapter";
+import { PERSONAL_USE_LABEL, PERSONAL_USE_NOTE } from "../data/types";
 import { ADJUSTMENT_UNAVAILABLE_LEAD, ADJUSTMENT_UNAVAILABLE_REST } from "../chart/widget";
 import { formatBarDate } from "../chart/core/legend";
 import { lastPriceRole, lastPricedIndex, toOhlcData, toVolumeData } from "../chart/core/series";
@@ -56,6 +57,8 @@ export interface LastClose {
   readonly timeUtc: string;
   /** The adjustment mode the bar was served in. */
   readonly mode: PriceAdjustmentMode;
+  /** Served by a personal-use source (D5 label; owner decision 2026-12-09). */
+  readonly personalUse?: boolean;
 }
 
 /** The error kind of a rejected hub query (`{ kind }`), or null. */
@@ -198,6 +201,7 @@ export function createPriceCard(o: PriceCardOptions): PriceCard {
   let disposed = false;
   let seq = 0;
   let demoBadge: { destroy(): void } | null = null;
+  let personalBadge: HTMLElement | null = null;
   let mode: PriceAdjustmentMode = PRICE_MODE;
   let adjStatement: { destroy(): void } | null = null;
   let synced = false;
@@ -341,6 +345,18 @@ export function createPriceCard(o: PriceCardOptions): PriceCard {
     }
   };
 
+  /** The card's "Personal use" label while its bars come from a personal-use source. */
+  const showPersonal = (on: boolean): void => {
+    if (on && personalBadge === null) {
+      personalBadge = h("span", "ui-demo-badge des-card__personal", PERSONAL_USE_LABEL);
+      personalBadge.title = PERSONAL_USE_NOTE;
+      demoSlot.append(personalBadge);
+    } else if (!on && personalBadge !== null) {
+      personalBadge.remove();
+      personalBadge = null;
+    }
+  };
+
   const query = (interval: OhlcvInterval, startMs: number, endMs: number): OhlcvArrowQuery => ({
     kind: "ohlcv",
     figi: o.figi,
@@ -380,21 +396,22 @@ export function createPriceCard(o: PriceCardOptions): PriceCard {
 
   /** `demo`: an explicit demo history (C2 rejection, labelled by the card); `served`: the DEMO
    *  adapter answered in place of the hub. */
-  async function fetchRange(r: PriceRange): Promise<{ bars: Bars; demo: boolean; served: boolean }> {
+  async function fetchRange(r: PriceRange): Promise<{ bars: Bars; demo: boolean; served: boolean; personal: boolean }> {
     const endMs = o.now();
     const served = (buf: ArrayBuffer): boolean => o.isDemoBuffer?.(buf) ?? false;
+    const personal = (buf: ArrayBuffer): boolean => !served(buf) && isPersonalUseArrow(buf);
     if (r === "1y") {
       const buf = await ask("1d", endMs - 366 * DAY_MS, endMs);
-      return { bars: decodeOhlcvArrow(buf), demo: false, served: served(buf) };
+      return { bars: decodeOhlcvArrow(buf), demo: false, served: served(buf), personal: personal(buf) };
     }
     try {
       const buf = await ask("1m", endMs - 7 * DAY_MS, endMs);
-      return { bars: lastSession(decodeOhlcvArrow(buf)), demo: false, served: served(buf) };
+      return { bars: lastSession(decodeOhlcvArrow(buf)), demo: false, served: served(buf), personal: personal(buf) };
     } catch (err) {
       if (!isIntervalRejection(err)) throw err;
       // A3.5: the hub serves no intraday interval; show the explicit, labelled demo history.
       const buf = demoOhlcv(o.figi, "1m", { ...(o.symbol !== undefined ? { symbol: o.symbol } : {}), mode });
-      return { bars: lastSession(decodeOhlcvArrow(buf)), demo: true, served: true };
+      return { bars: lastSession(decodeOhlcvArrow(buf)), demo: true, served: true, personal: false };
     }
   }
 
@@ -406,9 +423,13 @@ export function createPriceCard(o: PriceCardOptions): PriceCard {
       const res = await fetchRange(r);
       if (disposed || my !== seq) return;
       showDemo(res.demo);
+      showPersonal(res.personal);
       o.onDemo(res.demo || res.served, res.demo);
       render(res.bars);
-      if (r === "1y") o.onLastClose(lastCloseOf(res.bars, mode));
+      if (r === "1y") {
+        const last = lastCloseOf(res.bars, mode);
+        o.onLastClose(last !== null && res.personal ? { ...last, personalUse: true } : last);
+      }
       if (r === "1y" && !res.demo && !synced && o.syncFromHost !== undefined) {
         synced = true;
         const sync = o.syncFromHost;
@@ -422,6 +443,7 @@ export function createPriceCard(o: PriceCardOptions): PriceCard {
       if (disposed || my !== seq) return;
       log.warn("des price history failed", { range: r });
       showDemo(false);
+      showPersonal(false);
       o.onDemo(false, false);
       render(emptyBars());
       showStatement("Price history unavailable.", "The data source did not return bars for this range.");

@@ -705,3 +705,32 @@ credential = "none"
 max = 1
 per_s = 1
 unit = "request"
+
+# ---------------------------------------------------------------------------
+# Personal-use unofficial sources (owner decision 2026-12-09; audit P-65).
+# Off by default behind a single setting, clearly labelled, never in distributed builds.
+# ---------------------------------------------------------------------------
+
+[providers.yahoo]
+tos_class = "personal_use"
+export_class = "personal_use"
+licence = "LicenseRef-Yahoo-Personal-Use"
+ai_exposure = "never"
+notice = "Unofficial Yahoo Finance endpoints — personal use only, off by default, never in distributed builds."
+terms_url = "https://legal.yahoo.com/us/en/yahoo/terms/otos/index.html"
+verified_at = 2026-12-09
+unverified = ["licence"]
+fetch_mode = "opt_in_download"
+default_enabled = false
+delay = { kind = "delayed", minutes = 15, basis = "fetch" }
+revision = "silent_revisions"
+canary_gap = "personal-use unofficial source; offline synthetic fixtures only"
+fixtures_gap = "synthetic inline fixtures in tests/yahoo_contract.rs (never real Yahoo captures)"
+implemented = true
+
+[[providers.yahoo.limits]]
+credential = "none"
+max = 3
+per_s = 1
+burst = 1
+unit = "request"

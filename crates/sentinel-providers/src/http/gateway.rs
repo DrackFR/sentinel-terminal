@@ -180,6 +180,100 @@ impl HttpGateway {
         self.get_with(req, RequestOptions::default()).await
     }
 
+    /// Performs a rate-limited, non-deduplicated GET that returns `(RawResponse, set_cookies)`
+    /// for any HTTP status in `accepted_statuses` (in addition to `2xx`). Used for anonymous
+    /// session handshakes such as `fc.yahoo.com` (which issues `Set-Cookie: A3=...` on 404).
+    /// Runs through the full opt-in gate, circuit breaker, rate limiter and admission caps.
+    pub async fn get_with_cookies(
+        &self,
+        req: &GatewayRequest,
+        accepted_statuses: &[u16],
+    ) -> Result<(RawResponse, Vec<String>), ProviderError> {
+        if req.body.is_some() {
+            return Err(ProviderError::InvalidConfig(
+                "request with a body must be sent with HttpGateway::post".into(),
+            ));
+        }
+        if let Some(gate) = &self.fetch_gate {
+            gate.check()?;
+        }
+        let with_ua;
+        let req = match (&self.user_agent, &req.user_agent) {
+            (Some(ua), None) => {
+                with_ua = GatewayRequest {
+                    user_agent: Some(ua.clone()),
+                    ..req.clone()
+                };
+                &with_ua
+            }
+            _ => req,
+        };
+        let ticket = match self.breaker.try_acquire() {
+            Ok(ticket) => ticket,
+            Err(retry_after) => {
+                return Err(ProviderError::CircuitOpen {
+                    provider: Self::provider_id(req)?,
+                    retry_after,
+                })
+            }
+        };
+        if self.limiter.block_remaining() > self.retry.max_wait {
+            return Err(ProviderError::Saturated {
+                host: req.host(),
+                waited: Duration::ZERO,
+            });
+        }
+        let permit = self.limiter.acquire(req.cost).await?;
+        let admitted = self.admission.admit(&req.host()).await?;
+        let head_seen = OnceLock::<ResponseHead>::new();
+        let throttle = OnceLock::<Duration>::new();
+        let limiter = &self.limiter;
+        let on_head = |head: &ResponseHead| {
+            let _ = head_seen.set(*head);
+            if registers_block(head.status, head.retry_after) {
+                throttle.get_or_init(|| limiter.on_throttled(head.retry_after));
+            }
+        };
+        let sent = Instant::now();
+        let result = self.transport.execute_with_headers(req, &on_head).await;
+        let latency = sent.elapsed();
+        self.limiter.record_latency(latency);
+        drop(admitted);
+        drop(permit);
+
+        if let Some(wait) = throttle.get().copied() {
+            ticket.record(Verdict::Unhealthy);
+            return Err(ProviderError::Throttled {
+                host: req.host(),
+                retry_after: wait,
+            });
+        }
+        let (resp, cookies) = match result {
+            Ok(pair) => pair,
+            Err(err) => {
+                if err
+                    .transport_kind()
+                    .is_some_and(super::TransportKind::retried)
+                {
+                    ticket.record(Verdict::Unhealthy);
+                } else {
+                    drop(ticket);
+                }
+                return Err(err);
+            }
+        };
+        if (200..=299).contains(&resp.status) || accepted_statuses.contains(&resp.status) {
+            ticket.record(Verdict::Healthy);
+            self.limiter.on_success();
+            return Ok((resp, cookies));
+        }
+        ticket.record(Verdict::of_status(resp.status));
+        Err(ProviderError::Status {
+            status: resp.status,
+            host: req.host(),
+        })
+    }
+
     /// [`HttpGateway::get`] with per-call options (e.g. a background job's longer
     /// `max_wait`, Owner Question Q6).
     pub async fn get_with(

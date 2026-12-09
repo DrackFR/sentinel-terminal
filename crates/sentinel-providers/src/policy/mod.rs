@@ -41,6 +41,9 @@ pub enum TosClass {
     ProhibitedAutomated,
     /// The data contains personal data (LGPD / GDPR).
     PersonalData,
+    /// Unofficial / personal-use-only source (owner decision 2026-12-09; audit P-65).
+    /// Off by default, clearly labelled, never enabled in distributed builds.
+    PersonalUse,
 }
 
 /// What the user may do with exported data.
@@ -380,7 +383,7 @@ mod tests {
     #[test]
     fn embedded_file_parses_and_fits_the_budget() {
         let p = policy().unwrap();
-        assert_eq!(p.len(), 33, "{}", p.len());
+        assert_eq!(p.len(), 34, "{}", p.len());
         assert!(
             PROVIDERS_TOML.len() <= 64 * 1024,
             "§5: embedded file <= 64 KiB"

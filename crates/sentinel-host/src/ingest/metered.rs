@@ -126,6 +126,17 @@ impl HttpTransport for MeteredTransport {
         req: &'a GatewayRequest,
         on_head: HeadObserver<'a>,
     ) -> BoxFuture<'a, Result<RawResponse, ProviderError>> {
+        let call = self.execute_with_headers(req, on_head);
+        Box::pin(async move { call.await.map(|(resp, _)| resp) })
+    }
+
+    /// The metered round trip; keeps the `Set-Cookie` headers of the inner transport
+    /// (Yahoo's anonymous cookie session needs them).
+    fn execute_with_headers<'a>(
+        &'a self,
+        req: &'a GatewayRequest,
+        on_head: HeadObserver<'a>,
+    ) -> BoxFuture<'a, Result<(RawResponse, Vec<String>), ProviderError>> {
         Box::pin(async move {
             let Ok(job) = CURRENT_JOB.try_with(Arc::clone) else {
                 return Err(ProviderError::Policy(
@@ -146,7 +157,7 @@ impl HttpTransport for MeteredTransport {
                 job.wire.observe(head);
                 on_head(head);
             };
-            let result = self.inner.execute_observed(req, &observe).await;
+            let result = self.inner.execute_with_headers(req, &observe).await;
             if let Err(err) = &result {
                 if is_pre_send(err) {
                     self.quota
