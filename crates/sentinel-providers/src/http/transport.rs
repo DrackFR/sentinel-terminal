@@ -68,7 +68,8 @@ pub trait RequestBudget: Send + Sync {
     fn refund(&self) {}
 }
 
-/// One outbound GET. `url` and `query` must contain no secrets; credentials go in `auth`.
+/// One outbound request: a GET, or a POST when it carries a JSON body (SPEC-0025
+/// CS-2). `url`, `query` and the body must contain no secrets; credentials go in `auth`.
 #[derive(Clone)]
 pub struct GatewayRequest {
     /// Provider id (log field).
@@ -96,6 +97,15 @@ pub struct GatewayRequest {
     /// can only be set through [`GatewayRequest::with_accept`]; read it with
     /// [`GatewayRequest::accept`] (SPEC-0033 PF-5(a)).
     pub(crate) accept: Option<&'static str>,
+    /// JSON request body (SPEC-0025 CS-2). `Some` makes the request a POST. Crate-private
+    /// so it can only be set through [`GatewayRequest::with_json_body`]. Never a secret,
+    /// never logged, and printed by `Debug` as its length only.
+    pub(crate) body: Option<Arc<[u8]>>,
+    /// Whether the caller chose `idempotent` explicitly with
+    /// [`GatewayRequest::with_idempotent`]. When it did not, adding a body lowers the
+    /// default to `false` (SPEC-0028 §2: a POST is non-idempotent unless the caller
+    /// set `with_idempotent(true)`).
+    pub(crate) idempotent_explicit: bool,
 }
 
 /// The only `Accept` values a request may carry (SPEC-0033 PF-5(a)). BIS API v2
@@ -198,14 +208,44 @@ impl GatewayRequest {
             budget: None,
             idempotent: true,
             accept: None,
+            body: None,
+            idempotent_explicit: false,
         })
     }
 
-    /// Marks the request as idempotent (retried, de-duplicated) or not.
+    /// Marks the request as idempotent (retried, de-duplicated) or not. The choice is
+    /// explicit, so a later [`GatewayRequest::with_json_body`] keeps it.
     #[must_use]
     pub fn with_idempotent(mut self, idempotent: bool) -> Self {
         self.idempotent = idempotent;
+        self.idempotent_explicit = true;
         self
+    }
+
+    /// Attaches a JSON body, which makes the request a POST sent with
+    /// `content-type: application/json` (SPEC-0025 CS-2, sent by `HttpGateway::post`).
+    ///
+    /// The body must contain **no secret**: credentials go in `auth`. It is never
+    /// logged, and `Debug` prints its length only.
+    ///
+    /// A POST is non-idempotent (never retried, never de-duplicated) unless the caller
+    /// sets [`GatewayRequest::with_idempotent`]`(true)`, before or after this call.
+    #[must_use]
+    pub fn with_json_body(mut self, body: Vec<u8>) -> Self {
+        self.body = Some(Arc::from(body));
+        if !self.idempotent_explicit {
+            self.idempotent = false;
+        }
+        self
+    }
+
+    /// `"POST"` when the request carries a body, `"GET"` otherwise.
+    pub(crate) fn method(&self) -> &'static str {
+        if self.body.is_some() {
+            "POST"
+        } else {
+            "GET"
+        }
     }
 
     /// Adds a non-secret query parameter.
@@ -313,14 +353,18 @@ impl GatewayRequest {
 
 impl fmt::Debug for GatewayRequest {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("GatewayRequest")
-            .field("provider", &self.provider)
+        let mut d = f.debug_struct("GatewayRequest");
+        d.field("provider", &self.provider)
             .field("url", &self.loggable_url())
             .field("auth", &self.auth)
             .field("cost", &self.cost)
             .field("idempotent", &self.idempotent)
-            .field("accept", &self.accept)
-            .finish_non_exhaustive()
+            .field("accept", &self.accept);
+        if let Some(body) = &self.body {
+            // The length only, never the bytes (SPEC-0025 CS-2).
+            d.field("body_len", &body.len());
+        }
+        d.finish_non_exhaustive()
     }
 }
 
@@ -507,7 +551,18 @@ impl HttpTransport for ReqwestTransport {
         on_head: HeadObserver<'a>,
     ) -> BoxFuture<'a, Result<RawResponse, ProviderError>> {
         Box::pin(async move {
-            let mut builder = self.client.get(req.resolved_url());
+            let mut builder = match &req.body {
+                // SPEC-0025 CS-2: a body makes the request a JSON POST.
+                Some(body) => self
+                    .client
+                    .post(req.resolved_url())
+                    .header(
+                        reqwest::header::CONTENT_TYPE,
+                        HeaderValue::from_static("application/json"),
+                    )
+                    .body(body.to_vec()),
+                None => self.client.get(req.resolved_url()),
+            };
             if let Some(ua) = &req.user_agent {
                 builder = builder.header(reqwest::header::USER_AGENT, ua.header().clone());
             }
@@ -643,13 +698,19 @@ pub struct RecordedRequest {
     pub accept: Option<&'static str>,
     /// Virtual/real time at which the request was dispatched.
     pub at: tokio::time::Instant,
+    /// HTTP method: `"GET"`, or `"POST"` when the request carried a body (SPEC-0025 CS-2).
+    pub method: &'static str,
+    /// The exact body bytes of a POST; `None` for a GET. `Debug` prints the length only.
+    pub body: Option<Arc<[u8]>>,
 }
 
 impl fmt::Debug for RecordedRequest {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("RecordedRequest")
+            .field("method", &self.method)
             .field("url", &loggable(&self.url))
             .field("auth", &self.auth)
+            .field("body_len", &self.body.as_ref().map(|b| b.len()))
             .finish_non_exhaustive()
     }
 }
@@ -744,6 +805,8 @@ impl HttpTransport for ScriptedTransport {
             user_agent: req.user_agent().map(str::to_owned),
             accept: req.accept(),
             at: tokio::time::Instant::now(),
+            method: req.method(),
+            body: req.body.clone(),
         };
         let next = {
             self.seen
@@ -995,5 +1058,92 @@ mod tests {
             2,
             "one wire request per budget charge"
         );
+    }
+
+    /// HTTP/1.1 loopback server: reads one request per connection (head, then a
+    /// `content-length` body), answers `200 ok`, and returns the raw bytes it read.
+    async fn echo_server(
+        connections: usize,
+    ) -> (String, tokio::task::JoinHandle<Vec<(String, Vec<u8>)>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let handle = tokio::spawn(async move {
+            let mut seen = Vec::new();
+            for _ in 0..connections {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut raw = Vec::new();
+                let mut buf = [0u8; 4096];
+                let head_end = loop {
+                    if let Some(i) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break i + 4;
+                    }
+                    let n = sock.read(&mut buf).await.unwrap();
+                    assert!(n > 0, "connection closed before the head ended");
+                    raw.extend_from_slice(&buf[..n]);
+                };
+                let head = String::from_utf8(raw[..head_end].to_vec()).unwrap();
+                let len = head
+                    .lines()
+                    .find_map(|l| {
+                        let (name, value) = l.split_once(':')?;
+                        name.eq_ignore_ascii_case("content-length")
+                            .then(|| value.trim().parse::<usize>().unwrap())
+                    })
+                    .unwrap_or(0);
+                while raw.len() < head_end + len {
+                    let n = sock.read(&mut buf).await.unwrap();
+                    assert!(n > 0, "connection closed before the body ended");
+                    raw.extend_from_slice(&buf[..n]);
+                }
+                sock.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                )
+                .await
+                .unwrap();
+                let _ = sock.shutdown().await;
+                seen.push((head, raw[head_end..head_end + len].to_vec()));
+            }
+            seen
+        });
+        (base, handle)
+    }
+
+    fn header<'h>(head: &'h str, name: &str) -> Option<&'h str> {
+        head.lines().find_map(|l| {
+            let (n, v) = l.split_once(':')?;
+            n.eq_ignore_ascii_case(name).then(|| v.trim())
+        })
+    }
+
+    #[tokio::test]
+    async fn reqwest_sends_a_json_post_only_when_the_request_has_a_body() {
+        let (base, server) = echo_server(2).await;
+        let transport = ReqwestTransport::new(Duration::from_secs(5)).unwrap();
+        let body = br#"{"seriesid":["CUUR0000SA0"],"startyear":"2024"}"#;
+        let post = GatewayRequest::new("loopback", &format!("{base}/v1/timeseries/data/"))
+            .unwrap()
+            .with_json_body(body.to_vec());
+        let get = GatewayRequest::new("loopback", &format!("{base}/v1/x")).unwrap();
+        assert_eq!(transport.execute(&post).await.unwrap().body, b"ok");
+        assert_eq!(transport.execute(&get).await.unwrap().body, b"ok");
+        let seen = server.await.unwrap();
+
+        let (head, wire_body) = &seen[0];
+        assert!(
+            head.starts_with("POST /v1/timeseries/data/ HTTP/1.1\r\n"),
+            "{head}"
+        );
+        assert_eq!(
+            header(head, "content-type"),
+            Some("application/json"),
+            "{head}"
+        );
+        assert_eq!(wire_body.as_slice(), &body[..], "the exact body bytes");
+
+        let (head, wire_body) = &seen[1];
+        assert!(head.starts_with("GET /v1/x HTTP/1.1\r\n"), "{head}");
+        assert_eq!(header(head, "content-type"), None, "{head}");
+        assert!(wire_body.is_empty());
     }
 }
