@@ -37,7 +37,20 @@ from squant._runtime import job as _job
 _NAME = re.compile(r"^[A-Z][A-Z0-9_]{1,15}$")
 _ID = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 _UNIVERSE = re.compile(r"^[A-Za-z0-9_.:\-]{1,64}$")
-OUTPUT_KINDS = ("table", "time_series", "scatter", "heatmap", "histogram", "box_plot", "kpi", "text")
+OUTPUT_KINDS = (
+    "table",
+    "time_series",
+    "scatter",
+    "heatmap",
+    "histogram",
+    "box_plot",
+    "kpi",
+    "text",
+    "bar",  # A2
+    "line",  # A2
+    "radar",  # A2
+    "choropleth",  # A2
+)
 NS_PER_DAY = 86_400 * 1_000_000_000
 _MISSING = object()
 
@@ -106,6 +119,7 @@ class Param:
     kind: dict[str, Any]
     default: Any = _MISSING
     required: bool = True
+    group: str | None = None  # A2: accordion section in the control bar
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -114,6 +128,7 @@ class Param:
             "kind": dict(self.kind),
             "default_json": None if self.default is _MISSING else json.dumps(self.default),
             "required": bool(self.required),
+            "group": self.group,
         }
 
 
@@ -123,9 +138,18 @@ class Output:
 
     id: str
     kind: str
+    title: str | None = None  # A2
+    tab: str | None = None  # A2: outputs sharing a tab render together
+    select_param: str | None = None  # A2: a click sets this declared param and re-runs
 
     def to_json(self) -> dict[str, Any]:
-        return {"id": self.id, "kind": self.kind}
+        return {
+            "id": self.id,
+            "kind": self.kind,
+            "title": self.title,
+            "tab": self.tab,
+            "select_param": self.select_param,
+        }
 
 
 @dataclass
@@ -227,6 +251,9 @@ def validate_spec(spec: dict[str, Any]) -> None:
             raise _fail(name, f"param {p['id']!r}: step must be positive")
         if k["type"] == "enum" and not k["choices"]:
             raise _fail(name, f"param {p['id']!r}: enum without choices")
+        group = p.get("group")
+        if group is not None and (not str(group).strip() or len(group) > 64):
+            raise _fail(name, "param group must be 1..=64 characters")
         if p["default_json"] is not None:
             try:
                 check_value(k, json.loads(p["default_json"]), None)
@@ -240,7 +267,16 @@ def validate_spec(spec: dict[str, Any]) -> None:
             raise _fail(name, f"invalid or duplicate output id {o['id']!r}")
         if o["kind"] not in OUTPUT_KINDS:
             raise _fail(name, f"unknown output kind {o['kind']!r}")
+        if o.get("select_param") is not None and o["select_param"] not in ids:
+            raise _fail(name, f"output {o['id']!r} select_param {o['select_param']!r} is not a declared param")
+        for field in ("title", "tab"):
+            value = o.get(field)
+            if value is not None and (not str(value).strip() or len(value) > 64):
+                raise _fail(name, f"output {o['id']!r} {field} must be 1..=64 characters")
         outs.add(o["id"])
+    run_label = spec.get("run_label")
+    if run_label is not None and (not str(run_label).strip() or len(run_label) > 12):
+        raise _fail(name, "run_label must be 1..=12 characters")
     refresh = spec["refresh"]
     if refresh["type"] == "interval_seconds" and refresh["seconds"] < 60:
         raise _fail(name, "refresh interval must be >= 60 seconds")
@@ -279,6 +315,7 @@ def widget(
     params: list[Param] | tuple[Param, ...] = (),
     outputs: list[Output] | tuple[Output, ...] = (),
     refresh: dict[str, Any] | None = None,
+    run_label: str | None = None,
 ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     """Declares a dot-widget invoked as ``.NAME``; validates the declaration immediately."""
     spec = {
@@ -287,6 +324,7 @@ def widget(
         "params": [p.to_json() for p in params],
         "outputs": [o.to_json() for o in outputs],
         "refresh": refresh or refresh_manual(),
+        "run_label": run_label,  # A2: control-bar run button, <= 12 chars; None = "Run"
     }
     validate_spec(spec)
 

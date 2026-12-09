@@ -9,7 +9,8 @@ use tokio::sync::{mpsc, OwnedSemaphorePermit};
 
 use crate::egress::NetworkPolicy;
 use crate::protocol::{read_frame, write_frame, HostMsg, WorkerMsg};
-use crate::sandbox::{kill_tree, SandboxSpec, SandboxedCommand};
+use crate::pool::spawn_sandboxed;
+use crate::sandbox::{kill_tree, SandboxChild, SandboxSpawn};
 use crate::uv_env::EnvFingerprint;
 use crate::SQuantError;
 
@@ -53,13 +54,12 @@ impl std::fmt::Debug for Worker {
 impl Worker {
     /// Spawns a sandboxed worker and waits for its `ready` frame.
     pub(crate) async fn spawn(
-        spec: &SandboxSpec,
+        spec: &SandboxSpawn,
         key: WorkerKey,
         permit: Option<OwnedSemaphorePermit>,
     ) -> Result<Self, SQuantError> {
         let started = Instant::now();
-        let mut child = SandboxedCommand::python_module(spec, WORKER_MODULE, &[])?.spawn()?;
-        let pid = child.id().unwrap_or_default();
+        let SandboxChild { mut child, pid } = spawn_sandboxed(spec.clone())?;
         let (Some(stdin), Some(stdout), Some(stderr)) =
             (child.stdin.take(), child.stdout.take(), child.stderr.take())
         else {

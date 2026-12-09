@@ -2,9 +2,14 @@
 //!
 //! Defense in depth: (1) the sandbox clears the environment (no proxy variables); (2) the
 //! worker bootstrap installs a PEP 578 audit hook (`squant._runtime.sitecustomize`) before any
-//! user code, enforcing the frozen `SQUANT_EGRESS_POLICY` value built here; (3) on Linux, under
-//! [`NetworkPolicy::Denied`], the bootstrap also moves the worker into a fresh network
+//! user code, enforcing the frozen `SQUANT_EGRESS_POLICY` value built here, the
+//! [`HookProfile`] process-creation rules and the protected-path rules (A2-r1); (3) on Linux,
+//! under [`NetworkPolicy::Denied`], the bootstrap also moves the worker into a fresh network
 //! namespace when unprivileged user namespaces are available.
+//!
+//! Hard deny (owner decision #45, Kalshi data is never stored): `kalshi.com` and
+//! `*.kalshi.com` are refused by [`validate_rule`] and denied by the hook even when a rule
+//! matches them.
 
 use serde_json::json;
 
@@ -12,6 +17,55 @@ use crate::SQuantError;
 
 /// Environment variable carrying the frozen policy into the worker.
 pub const EGRESS_ENV: &str = "SQUANT_EGRESS_POLICY";
+/// Environment variable naming the audit-hook profile.
+pub const HOOK_PROFILE_ENV: &str = "SQUANT_HOOK_PROFILE";
+/// Registrable domain that is always denied, whatever the policy (owner decision #45).
+pub const HARD_DENIED_DOMAIN: &str = "kalshi.com";
+
+/// Which audit-hook profile the sandbox bootstrap installs (`SQUANT_HOOK_PROFILE`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum HookProfile {
+    /// Pool workers: egress rules + protected paths (A1 behaviour).
+    #[default]
+    Worker,
+    /// Notebook server: loopback-only sockets and every process-creation event denied.
+    Server,
+    /// Notebook kernels: egress rules; process creation denied unless the project opts in.
+    Kernel {
+        /// Per-project opt-in (owned by SPEC-0016).
+        allow_subprocess: bool,
+    },
+}
+
+impl HookProfile {
+    /// Frozen value of `SQUANT_HOOK_PROFILE`.
+    #[must_use]
+    pub const fn env_value(self) -> &'static str {
+        match self {
+            Self::Worker => "worker",
+            Self::Server => "server",
+            Self::Kernel {
+                allow_subprocess: false,
+            } => "kernel",
+            Self::Kernel {
+                allow_subprocess: true,
+            } => "kernel+subprocess",
+        }
+    }
+}
+
+/// Whether `host` is the hard-denied domain or one of its subdomains.
+#[must_use]
+pub fn is_hard_denied(host: &str) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    let host = host.strip_prefix("*.").unwrap_or(&host);
+    host == HARD_DENIED_DOMAIN || host.ends_with(&format!(".{HARD_DENIED_DOMAIN}"))
+}
+
+/// Validates one egress rule (shape and hard denies); used by project-manifest validation.
+pub fn validate_rule(rule: &EgressRule) -> Result<(), SQuantError> {
+    rule.validate()
+}
 
 /// Network policy of one job (or notebook kernel).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
@@ -48,6 +102,9 @@ impl EgressRule {
         }
         if host.contains('/') {
             return bad("IP ranges are not allowed");
+        }
+        if is_hard_denied(host) {
+            return bad("hard-denied host (Kalshi data is never stored)");
         }
         let name = host.strip_prefix("*.").unwrap_or(host);
         if name.contains('*') {
@@ -118,6 +175,27 @@ mod tests {
             assert!(rule(bad, 443).validate().is_err(), "{bad}");
         }
         assert!(rule("a.com", 0).validate().is_err());
+    }
+
+    #[test]
+    fn kalshi_is_always_rejected() {
+        for host in ["kalshi.com", "api.elections.kalshi.com", "*.kalshi.com", "KALSHI.COM."] {
+            assert!(validate_rule(&rule(host, 443)).is_err(), "{host}");
+        }
+        assert!(validate_rule(&rule("notkalshi.com", 443)).is_ok());
+        assert!(NetworkPolicy::AllowList(vec![rule("*.kalshi.com", 443)])
+            .to_env_value()
+            .is_err());
+    }
+
+    #[test]
+    fn hook_profiles_have_frozen_names() {
+        assert_eq!(HookProfile::default().env_value(), "worker");
+        assert_eq!(HookProfile::Server.env_value(), "server");
+        assert_eq!(
+            HookProfile::Kernel { allow_subprocess: true }.env_value(),
+            "kernel+subprocess"
+        );
     }
 
     #[test]
