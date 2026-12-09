@@ -1160,7 +1160,7 @@
       "id": "R9",
       "severity": "low",
       "owner": "architect",
-      "text": "Amendment numbering collisions: SPEC-0006 A3 and SPEC-0003 A2 were taken by F-D3 (PR #36/#39), but SPEC-0025 (lines 24, 90, 92, 992, 1030) and SPEC-0026 §4.8 item 4 still reserve SPEC-0006 A3 for SPEC-0025 CS-4, and SPEC-0026 §4.8 item 3 still reserves SPEC-0003 A2 for the storage amendments SA-1/SA-7/SA-9/SA-10. SPEC-0006 A4 stays reserved for the desktop host-bridge follow-up and A5 is the issue #27 amendment. Mitigation: the Architect renumbers CS-4 and the SA bundle to the next free numbers when they land and updates those references; Proposed Amendment P-32 takes its numbers at sign-off."
+      "text": "Amendment numbering collisions: SPEC-0006 A3 and SPEC-0003 A2 were taken by F-D3 (PR #36/#39), but SPEC-0025 (lines 24, 90, 92, 992, 1030) and SPEC-0026 §4.8 item 4 still reserve SPEC-0006 A3 for SPEC-0025 CS-4, and SPEC-0026 §4.8 item 3 still reserves SPEC-0003 A2 for the storage amendments SA-1/SA-7/SA-9/SA-10. SPEC-0006 A4 stays reserved for the desktop host-bridge follow-up and A5 is the issue #27 amendment. Mitigation: the Architect renumbers CS-4 and the SA bundle to the next free numbers when they land and updates those references; Proposed Amendment PA-1 takes its numbers at sign-off."
     }
   ]
 }
