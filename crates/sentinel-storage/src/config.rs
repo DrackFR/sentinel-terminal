@@ -1,8 +1,9 @@
 use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
+use crate::housekeeping::backup_root;
 use crate::path_guard::{self, Location};
 use crate::profile::{local_data_dirs, StorageProfile, DEV_DIR_NAME, PROD_DIR_NAME};
 use crate::StorageError;
@@ -188,12 +189,35 @@ impl StorageConfig {
                 "cannot locate the production data folder to guard it".to_owned(),
             ));
         }
-        let fields = [
+        // The stores work on the configured paths lexically (parents, companions such as
+        // `-wal`, the derived `backups/`), so a path must mean what it says: no `.` or `..`
+        // anywhere, and a file or folder name at the end (review ISO-1).
+        let configured = [
             ("data_root", &self.data_root),
             ("duckdb_path", &self.duckdb_path),
             ("parquet_root", &self.parquet_root),
             ("sqlite_path", &self.sqlite_path),
         ];
+        for (field, path) in configured {
+            let plain = path
+                .components()
+                .all(|part| !matches!(part, Component::ParentDir | Component::CurDir));
+            let named = matches!(path.components().next_back(), Some(Component::Normal(_)));
+            if !plain || !named {
+                return Err(StorageError::ProfileRefused(format!(
+                    "{profile} profile refused: {field}={} must be a plain path ending in a file or folder name",
+                    path.display()
+                )));
+            }
+        }
+        // The derived backup root is guarded too: its sets and restore folders are written,
+        // renamed and pruned.
+        let backups = backup_root(&self.sqlite_path);
+        let mut fields: Vec<(&str, &Path)> = configured
+            .iter()
+            .map(|&(field, path)| (field, path.as_path()))
+            .collect();
+        fields.push(("backup_root", backups.as_path()));
         let candidates: Vec<_> = fields
             .iter()
             .map(|&(field, path)| (field, path, path_guard::canonical(path)))

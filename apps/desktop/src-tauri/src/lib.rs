@@ -168,7 +168,9 @@ fn setup<R: Runtime>(app: &mut tauri::App<R>) -> Result<(), Box<dyn std::error::
         tauri::async_runtime::spawn(dev_loopback(broker));
     }
     #[cfg(debug_assertions)]
-    let checkout = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(3); // repo root
+    let checkout = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(3); // repo root
     #[cfg(not(debug_assertions))]
     let checkout: Option<&'static std::path::Path> = None;
     let handle = app.handle().clone();

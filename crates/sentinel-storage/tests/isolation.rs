@@ -517,3 +517,85 @@ async fn writer_in_child_process() {
     assert_eq!(child, 1, "the parent reads the child's row");
     drop(state);
 }
+
+/// Review ISO-1: a configured path that reaches the production root through `..` is
+/// refused by every entry point, and the production tree is unchanged.
+#[tokio::test]
+async fn dot_segments_cannot_reach_the_production_root() {
+    let fake = Fake::new();
+    let r = &fake.real;
+    let stale = r.join(".restore-state.sqlite3-ffffffffffffffff.tmp");
+    std::fs::write(&stale, b"production").unwrap();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&stale)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(7 * 3600))
+        .unwrap();
+    let old_set = r.join("backups").join(".old-2026-12-01");
+    std::fs::create_dir_all(&old_set).unwrap();
+    std::fs::write(old_set.join("state.sqlite3"), b"production").unwrap();
+    let before = common::listing(r);
+    for field in ["sqlite_path", "data_root", "parquet_root", "duckdb_path"] {
+        let mut config = fake.test_config(fake.sibling.join("x"));
+        match field {
+            "sqlite_path" => config.sqlite_path = r.join(".."),
+            "data_root" => config.data_root = r.join(".."),
+            "parquet_root" => config.parquet_root = r.join(".."),
+            _ => config.duckdb_path = r.join("..").join("a.duckdb"),
+        }
+        let message = refused(config.verify_isolation());
+        assert!(message.contains(&format!("{field}=")), "{message}");
+        assert!(message.contains("plain path"), "{message}");
+        refused(StateStore::open(&config).await);
+        refused(AnalyticalStore::open(&config).await);
+        refused(collect_garbage(&config, jiff::Timestamp::now(), false).await);
+        refused(reconcile_restore(&config).await);
+        refused(
+            restore_state_backup(
+                &config,
+                BackupSet::Daily(jiff::civil::date(2026, 12, 7)),
+                "0123456789abcdef",
+            )
+            .await,
+        );
+    }
+    assert_eq!(
+        common::listing(r),
+        before,
+        "the production tree is unchanged"
+    );
+    assert!(!fake.sibling.join("x").exists());
+}
+
+/// Review ISO-1: the derived `backups/` root is guarded, so a link planted there that
+/// points into the production root is refused.
+#[tokio::test]
+async fn backup_root_linked_into_production_is_refused() {
+    let fake = Fake::new();
+    let data_root = fake.sibling.join("x");
+    std::fs::create_dir_all(&data_root).unwrap();
+    let link = data_root.join("backups");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&fake.real, &link).unwrap();
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let output = std::process::Command::new("cmd")
+            .raw_arg(format!(
+                "/C mklink /J \"{}\" \"{}\"",
+                link.display(),
+                fake.real.display()
+            ))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    }
+    let config = fake.test_config(&data_root);
+    let message = refused(config.verify_isolation());
+    assert!(message.contains("backup_root="), "{message}");
+    refused(collect_garbage(&config, jiff::Timestamp::now(), false).await);
+    assert_eq!(fake.real_entries(), 0);
+    #[cfg(windows)]
+    std::fs::remove_dir(&link).unwrap();
+}

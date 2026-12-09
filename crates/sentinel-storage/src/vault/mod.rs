@@ -416,6 +416,7 @@ impl Vault {
         key_name: &str,
         secret: SecretString,
     ) -> Result<(), StorageError> {
+        check_key_name(key_name)?;
         let (provider_id, key_name) = entry(provider_id, key_name)?;
         let aad = aad_v2(self.keys.key_id, &provider_id, &key_name)?;
         let (keys, nonces) = (Arc::clone(&self.keys), Arc::clone(&self.nonces));
@@ -609,8 +610,13 @@ fn check_material(material: &SecretBytes) -> Result<(), StorageError> {
     Ok(())
 }
 
+/// The v1 name rule for reads and deletes (non-empty, no control characters): a legacy
+/// entry with a name over 255 bytes stays readable and deletable after its upgrade.
+/// `put_secret` adds the 255-byte limit ([`check_key_name`]).
 fn entry(provider_id: &ProviderId, key_name: &str) -> Result<(String, String), StorageError> {
-    check_key_name(key_name)?;
+    if key_name.is_empty() || key_name.chars().any(char::is_control) {
+        return Err(StorageError::InvalidInput("invalid vault key name"));
+    }
     Ok((provider_id.as_str().to_owned(), key_name.to_owned()))
 }
 

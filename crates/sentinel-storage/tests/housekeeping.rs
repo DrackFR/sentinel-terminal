@@ -572,3 +572,14 @@ async fn garbage_collection_removes_only_stale_temp_files() {
     #[cfg(windows)]
     fs::remove_dir(&link).unwrap();
 }
+
+/// Review HK-1: on a first start (or a new dev slot) the state folder does not exist yet:
+/// nothing is pending and nothing is created.
+#[tokio::test]
+async fn reconcile_on_a_missing_state_folder_is_nothing_pending() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("new-slot");
+    let config = StorageConfig::for_test(&root);
+    assert_eq!(reconcile_restore(&config).await.unwrap(), None);
+    assert!(!root.exists());
+}

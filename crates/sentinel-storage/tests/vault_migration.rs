@@ -307,3 +307,36 @@ async fn empty_legacy_vault_upgrades_directly() {
         assert_eq!(tag.map(|tag| tag.len()), Some(32));
     }
 }
+
+/// Review VAULT-1: a v1 entry whose name is over the 255-byte `put_secret` limit stays
+/// readable and deletable after the upgrade.
+#[tokio::test(flavor = "multi_thread")]
+async fn legacy_entry_with_a_long_name_stays_readable_and_deletable() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = StorageConfig::for_profile(StorageProfile::Dev, dir.path());
+    let long = "n".repeat(300);
+    legacy_fixture(
+        &config.sqlite_path,
+        Variant::Material,
+        &[("brapi", long.as_str(), "synthetic-long-name-1")],
+    );
+    let state = StateStore::open(&config).await.unwrap();
+    let vault = Variant::Material.open(&state).await.unwrap();
+    assert_eq!(vault.open_report().resealed, 1);
+    let provider = ProviderId::new("brapi").unwrap();
+    let value = vault.get_secret(&provider, &long).await.unwrap().unwrap();
+    assert_eq!(value.expose_secret(), "synthetic-long-name-1");
+    vault.delete_secret(&provider, &long).await.unwrap();
+    assert!(vault.get_secret(&provider, &long).await.unwrap().is_none());
+    assert_eq!(
+        one::<i64>(&config.sqlite_path, "SELECT count(*) FROM byok_vault"),
+        0
+    );
+    // New entries keep the 255-byte limit.
+    assert!(matches!(
+        vault
+            .put_secret(&provider, &long, SecretString::new("synthetic-x"))
+            .await,
+        Err(StorageError::InvalidInput(_))
+    ));
+}

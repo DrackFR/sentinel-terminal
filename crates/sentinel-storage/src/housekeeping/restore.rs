@@ -465,6 +465,13 @@ pub(crate) fn reconcile_inner(
     hooks: &dyn RestoreHooks,
 ) -> Result<Option<RestoreReport>, StorageError> {
     config.verify_isolation()?;
+    // First start or a new dev slot: no state folder means no restore can be pending, and
+    // nothing is created (review HK-1).
+    match fs::symlink_metadata(parent_dir(&config.sqlite_path)) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+        Ok(_) => {}
+    }
     let lock = crate::state::lock_path(&config.sqlite_path);
     let Some(_lock) = try_lock(&lock, LockMode::Exclusive)? else {
         return Err(StorageError::StoreBusy);

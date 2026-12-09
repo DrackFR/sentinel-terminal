@@ -216,18 +216,7 @@ pub(crate) async fn backup_now(
                 ));
             }
             let bytes = fs::metadata(&copy)?.len();
-            let set = root.join(day.to_string());
-            let old = root.join(format!(".old-{day}"));
-            if set.exists() {
-                fs::rename(&set, &old)?;
-                sync_dir(&root)?;
-            }
-            fs::rename(&work, &set)?;
-            sync_dir(&root)?;
-            if old.exists() {
-                fs::remove_dir_all(&old)?;
-                sync_dir(&root)?;
-            }
+            let set = install_set(&root, &work, day, &|| Ok(()))?;
             let pruned_sets = prune(&root, false)?.0;
             Ok(BackupReport {
                 set,
@@ -242,6 +231,43 @@ pub(crate) async fn backup_now(
         result
     };
     tokio::task::spawn_blocking(install).await?
+}
+
+/// Step 4: installs `work` as `backups/<day>`. An existing set is renamed to
+/// `.old-<day>` first and removed after the swap. If anything fails after that rename and
+/// before the new set is in place, the old set is renamed back, so the day is never left
+/// without a set (review HK-2). `before_swap` is a unit-test failure hook.
+fn install_set(
+    root: &Path,
+    work: &Path,
+    day: Date,
+    before_swap: &dyn Fn() -> Result<(), StorageError>,
+) -> Result<PathBuf, StorageError> {
+    let set = root.join(day.to_string());
+    let old = root.join(format!(".old-{day}"));
+    let set_aside = if set.exists() {
+        fs::rename(&set, &old)?;
+        sync_dir(root)?;
+        true
+    } else {
+        false
+    };
+    let swapped = before_swap()
+        .and_then(|()| Ok(fs::rename(work, &set)?))
+        .and_then(|()| sync_dir(root));
+    if let Err(error) = swapped {
+        if set_aside && !set.exists() && old.exists() {
+            // Best effort: keep the original error either way.
+            let _ = fs::rename(&old, &set);
+            let _ = sync_dir(root);
+        }
+        return Err(error);
+    }
+    if old.exists() {
+        fs::remove_dir_all(&old)?;
+        sync_dir(root)?;
+    }
+    Ok(set)
 }
 
 /// `InvalidData` carries `&'static str`; keep the reason class only.
@@ -391,6 +417,28 @@ mod tests {
     use jiff::civil::date;
 
     use super::*;
+
+    /// Review HK-2: a failure after the old set was set aside puts it back.
+    #[test]
+    fn failed_install_restores_the_previous_set() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let day = date(2026, 12, 7);
+        let set = root.join("2026-12-07");
+        fs::create_dir_all(&set).unwrap();
+        fs::write(set.join(SET_FILE), b"previous").unwrap();
+        let work = root.join(".tmp-2026-12-07-1-1");
+        fs::create_dir_all(&work).unwrap();
+        fs::write(work.join(SET_FILE), b"new").unwrap();
+        let fail = || Err(StorageError::InvalidData("injected install failure"));
+        assert!(install_set(root, &work, day, &fail).is_err());
+        assert_eq!(fs::read(set.join(SET_FILE)).unwrap(), b"previous");
+        assert!(!root.join(".old-2026-12-07").exists());
+        // Without a failure the new set replaces the old one and no `.old-` is left.
+        assert_eq!(install_set(root, &work, day, &|| Ok(())).unwrap(), set);
+        assert_eq!(fs::read(set.join(SET_FILE)).unwrap(), b"new");
+        assert!(!root.join(".old-2026-12-07").exists());
+    }
 
     #[test]
     fn daily_names() {
