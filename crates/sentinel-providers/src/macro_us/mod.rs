@@ -8,5 +8,6 @@
 pub mod bea;
 pub mod bls;
 pub mod common;
+pub mod eia;
 
 pub use common::ids::{format_series_id, parse_series_id, UsSeriesKey};

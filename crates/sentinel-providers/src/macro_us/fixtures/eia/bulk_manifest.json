@@ -1,0 +1,14 @@
+{
+  "dataset": {
+    "PET": {
+      "identifier": "PET",
+      "accessURL": "https://www.eia.gov/opendata/bulk/PET.zip",
+      "last_updated": "2026-12-08T15:00:00-05:00"
+    },
+    "NG": {
+      "identifier": "NG",
+      "accessURL": "https://www.eia.gov/opendata/bulk/NG.zip",
+      "last_updated": "2026-12-08T15:00:00-05:00"
+    }
+  }
+}
