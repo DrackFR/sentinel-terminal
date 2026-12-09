@@ -5,7 +5,8 @@
 //!
 //! **Windows.** First sync: the catalog history. Afterwards: SGS from
 //! `refresh_start(last)` (100-day revision tail), IBGE the last 24 periods, Focus the
-//! survey dates of the last 35 days.
+//! survey dates of the last 35 days, and ALFRED `realtime_start` = the last stored
+//! vintage date (`America/Chicago`).
 //!
 //! **IBGE official instants.** `fetch_release_calendar(today − 60 d, today)` →
 //! `release_known_at`: a first print captured within 35 days of its release gets the
@@ -24,11 +25,14 @@ use sentinel_core::{
     DataHubTopic, DataProvider, MacroObservation, ProviderId, ProviderRequest, SeriesId,
 };
 use sentinel_providers::official::bcb::{refresh_start, Bcb, BcbConfig, BcbSeries};
+use sentinel_providers::official::fred_alfred::chunking::MAX_VINTAGES;
+use sentinel_providers::official::fred_alfred::{runs_to_observations, FRED_TZ};
 use sentinel_providers::official::ibge::{release_known_at, Ibge, IbgeRelease};
+use sentinel_providers::HttpGateway;
 use sentinel_storage::MacroHead;
 
-use super::fold::{by_year, new_rows, SeriesCapture};
-use super::{sao_paulo_today, BrGateways, MacroDone};
+use super::fold::{by_year, new_alfred_rows, new_rows, SeriesCapture};
+use super::{chicago_today, sao_paulo_today, BrGateways, MacroDone};
 use crate::clock::ProviderClock;
 use crate::ingest::jobs::Ingest;
 use crate::ingest::source::{extract_error_code, provider_error_code};
@@ -265,6 +269,99 @@ pub(crate) async fn run_br(
     Ok(done)
 }
 
+#[derive(Debug, Clone)]
+struct UsPlanned {
+    id: SeriesId,
+    fred_id: &'static str,
+    prefix: String,
+}
+
+fn us_plans() -> Result<Vec<UsPlanned>, &'static str> {
+    let mut out = Vec::new();
+    for row in catalog_for(MacroRegion::Us) {
+        let id = row.id().map_err(|_| PRODUCER_PARSE)?;
+        let fred_id = row
+            .series_id
+            .strip_prefix("fred.")
+            .ok_or(PRODUCER_PARSE)?;
+        out.push(UsPlanned {
+            id,
+            fred_id,
+            prefix: format!("fred-{fred_id}"),
+        });
+    }
+    Ok(out)
+}
+
+/// The ALFRED `realtime_start` date corresponding to the latest stored head of a US
+/// series (`known_at` is the start of `realtime_start + 1 day` in `America/Chicago`).
+fn alfred_since(heads: &[&MacroHead]) -> Result<Option<Date>, &'static str> {
+    let Some(last_known) = heads.iter().map(|h| h.known_at).max() else {
+        return Ok(None);
+    };
+    let day = last_known
+        .in_tz(FRED_TZ)
+        .map(|z| z.date())
+        .map_err(|_| STORAGE)?;
+    day.yesterday().map(Some).map_err(|_| PRODUCER_PARSE)
+}
+
+/// Runs the US series job (FRED/ALFRED). Must run inside `CURRENT_JOB.scope`.
+pub(crate) async fn run_us(
+    ingest: &Ingest,
+    gateway: &Arc<HttpGateway>,
+) -> Result<MacroDone, &'static str> {
+    let now = ingest.clock.now();
+    let today = chicago_today(now)?;
+    let plans = us_plans()?;
+    let ids: Vec<SeriesId> = plans.iter().map(|p| p.id.clone()).collect();
+    let heads = ingest.writer.macro_heads(&ids).await.map_err(|_| STORAGE)?;
+    let mut by_series: HashMap<&str, Vec<&MacroHead>> = HashMap::new();
+    for head in &heads {
+        by_series
+            .entry(head.series_id.as_str())
+            .or_default()
+            .push(head);
+    }
+
+    let fred = super::fred_client(ingest, gateway).await?;
+    let mut rows: Vec<MacroObservation> = Vec::new();
+    for planned in &plans {
+        let series_heads = by_series
+            .get(planned.id.as_str())
+            .cloned()
+            .unwrap_or_default();
+        let since = alfred_since(&series_heads)?;
+        let runs = fred
+            .fetch_vintage_runs(planned.fred_id, since, today, MAX_VINTAGES)
+            .await
+            .map_err(|e| provider_error_code(&e))?;
+        let captured_at = ingest.clock.now();
+        let parsed = runs_to_observations(&runs, planned.fred_id, captured_at)
+            .map_err(|e| provider_error_code(&e))?;
+        rows.extend(new_alfred_rows(
+            &series_heads,
+            &parsed,
+            &planned.prefix,
+            captured_at,
+        )?);
+    }
+    // Zeroize the BYOK key before touching disk.
+    drop(fred);
+
+    let mut done = MacroDone::default();
+    for (_, year_rows) in by_year(rows) {
+        let path = ingest
+            .writer
+            .write_macro_vintages(&year_rows)
+            .await
+            .map_err(|_| STORAGE)?;
+        done.row_count += year_rows.len() as u64;
+        done.partition_paths.push(super::relative(ingest, &path));
+    }
+    Ok(done)
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -319,6 +416,34 @@ mod tests {
         assert_eq!(
             window(&focus, Some(date(2026, 12, 4)), today).unwrap().0,
             date(2026, 11, 4)
+        );
+    }
+
+    #[test]
+    fn us_plan_covers_eight_fred_series_and_since_inverts_chicago_next_day() {
+        let plans = us_plans().unwrap();
+        assert_eq!(plans.len(), 8);
+        assert!(plans.iter().any(|p| p.fred_id == "CPIAUCSL" && p.prefix == "fred-CPIAUCSL"));
+        assert!(plans.iter().any(|p| p.fred_id == "DGS10" && p.prefix == "fred-DGS10"));
+        assert_eq!(alfred_since(&[]).unwrap(), None);
+        // 2026-10-15 CDT -> known_at 2026-10-16T05:00:00Z -> since 2026-10-15.
+        let h_cdt = MacroHead {
+            series_id: SeriesId::new("fred.CPIAUCSL").unwrap(),
+            observation_date: date(2026, 9, 1),
+            value: 320.0,
+            is_preliminary: false,
+            known_at: "2026-10-16T05:00:00Z".parse().unwrap(),
+            vintage_id: sentinel_core::VintageId::new("fred-CPIAUCSL-off-1").unwrap(),
+        };
+        assert_eq!(alfred_since(&[&h_cdt]).unwrap(), Some(date(2026, 10, 15)));
+        // 2026-11-13 CST -> known_at 2026-11-14T06:00:00Z -> since 2026-11-13.
+        let h_cst = MacroHead {
+            known_at: "2026-11-14T06:00:00Z".parse().unwrap(),
+            ..h_cdt.clone()
+        };
+        assert_eq!(
+            alfred_since(&[&h_cdt, &h_cst]).unwrap(),
+            Some(date(2026, 11, 13))
         );
     }
 }

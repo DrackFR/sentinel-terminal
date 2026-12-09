@@ -133,8 +133,10 @@ pub(crate) struct IngestParts {
     pub(crate) edgar: Option<EdgarGateway>,
     /// The CVM Dados Abertos gateway of B3 issuers (same condition).
     pub(crate) cvm: Option<CvmGateway>,
-    /// The BCB and IBGE gateways of the macro jobs (`None` when not registered).
+    /// The BCB and IBGE gateways of the BR macro jobs (`None` when not registered).
     pub(crate) macro_br: Option<BrGateways>,
+    /// The FRED/ALFRED gateway of the US macro jobs (`None` when not registered).
+    pub(crate) macro_us: Option<Arc<sentinel_providers::HttpGateway>>,
 }
 
 pub(crate) fn random_job_id() -> Result<String, Refusal> {
@@ -192,7 +194,7 @@ impl Ingest {
             shutdown: parts.shutdown,
             tasks: Mutex::new(Vec::new()),
             fundamentals: FundamentalsState::new(parts.edgar, parts.cvm),
-            macros: MacroState::new(parts.macro_br),
+            macros: MacroState::new(parts.macro_br, parts.macro_us),
         }
     }
 
