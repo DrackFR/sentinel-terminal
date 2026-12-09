@@ -146,6 +146,14 @@ export const META = {
   render: "squant.render",
   /** Name of the key column used for `select_param` (default: first column). */
   key: "squant.key",
+  /**
+   * JSON object of the params the run actually used where the request left them empty, e.g.
+   * `{"security": "FIGI:…"}` when the app chose a default selection. The host shows these values
+   * in the control bar (display only; they are not sent back as user input).
+   */
+  effective: "squant.effective_params",
+  /** Short descriptor shown dimmed after the output title (unit, basis, scope), e.g. "%, by sector". */
+  subtitle: "squant.subtitle",
 } as const;
 
 /** Event topics on `squant_events`. */

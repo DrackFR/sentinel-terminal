@@ -1,15 +1,18 @@
 // `WIDGETS` gallery (SPEC-0016 §4.5, A1-r1: UI-kit DataTable, static list): registered apps with
 // name, title, version, kind, origin (incl. builtin), PIT state, signature, last run and schedule;
 // actions open · set active version · rollback · export · unpublish (hide for built-ins).
-import { Button, Chip, DataTable, DemoBadge, KeyValue, Select, Statement, getPanelHost } from "../../../ui";
+import { Button, Chip, DataTable, DemoBadge, KeyValue, Select, StatFigure, Statement, getPanelHost } from "../../../ui";
 import type { WidgetMountContext } from "../../../registry/contracts";
 import { DEMO_AS_OF } from "../demo/universe";
 import { type PickedClient, pickSquantClient } from "../shared/client";
 import { Disposer, el } from "../shared/dom";
 import { demoFreshness } from "../shared/freshness";
-import type { AppDescription, AppSummary, OutputSpec, ParamSpec } from "./contracts";
+import { arrowInfo, renderOptions } from "../shared/arrow";
+import type { SquantEvent } from "../shared/squant-client";
+import { type AppDescription, type AppRunStarted, type AppSummary, JOB_TOPICS, type OutputRendererHandle, type OutputSpec, type ParamSpec } from "./contracts";
 import { mountDotApp } from "./host";
-import { defaultValue, kindName } from "./params";
+import { defaultValue, initialValues, kindName } from "./params";
+import { findRenderer } from "./renderers";
 
 export interface GalleryOptions {
   readonly client?: PickedClient;
@@ -28,12 +31,111 @@ export function mountWidgetsGallery(container: HTMLElement, ctx: WidgetMountCont
   root.dataset["sqPanel"] = "widgets";
   const intro = d.own(Statement({ lead: "SQuant apps.", rest: "Published dot-apps and the seven built-in samples. Open one, pin a version or roll back.", size: "sm" }));
   const head = el("div", "sq-gallery__head");
-  head.append(intro.el);
+  const stats = el("div", "sq-gallery__stats");
+  head.append(intro.el, stats);
+  let statParts: { destroy(): void }[] = [];
+  const paintStats = (): void => {
+    for (const p of statParts) p.destroy();
+    statParts = [];
+    const shown = apps.filter((a) => !a.hidden);
+    const last = apps.map((a) => a.last_run).filter((x): x is string => x !== null).sort().at(-1);
+    const figs: [string, string, string?][] = [
+      ["Apps", String(shown.length), `${apps.length - shown.length} hidden`],
+      ["Built-in", String(shown.filter((a) => a.origin === "builtin").length), "sample apps"],
+      ["Local", String(shown.filter((a) => a.origin === "local").length), "published here"],
+      ["Scheduled", String(shown.filter((a) => a.schedule !== null).length), "while Sentinel runs"],
+      ["Last run", last === undefined ? "—" : last.slice(11, 16), last === undefined ? "no runs yet" : last.slice(0, 10)],
+    ];
+    stats.replaceChildren(
+      ...figs.map(([label, value, sub]) => {
+        const f = StatFigure({ label, value, size: "h3" });
+        statParts.push(f);
+        const cell = el("div", "sq-gallery__stat");
+        cell.append(f.el);
+        if (sub !== undefined) cell.append(el("div", "sq-gallery__stat-sub", sub));
+        return cell;
+      }),
+    );
+  };
   const actions = el("div", "sq-gallery__actions");
   const tableHost = el("div", "sq-gallery__table");
   const detail = el("aside", "sq-gallery__detail");
   const main = el("div", "sq-gallery__main");
-  main.append(tableHost, detail);
+  const leftCol = el("div", "sq-gallery__left");
+  const previewBox = el("section", "sq-gallery__preview");
+  leftCol.append(tableHost, previewBox);
+  main.append(leftCol, detail);
+  // ---- live preview of the selected app's main view (latest run with default params) ----
+  let previewHandles: OutputRendererHandle[] = [];
+  let previewRun: string | undefined;
+  let previewSeq = 0;
+  const clearPreview = (): void => {
+    for (const h of previewHandles) h.dispose();
+    previewHandles = [];
+    previewBox.replaceChildren();
+  };
+  const previewEmpty = (lead: string, rest: string): void => {
+    clearPreview();
+    const st = Statement({ lead, rest, size: "sm" });
+    detailParts.push(st);
+    previewBox.append(st.el);
+  };
+  const paintPreview = async (desc: AppDescription): Promise<void> => {
+    const seq = (previewSeq += 1);
+    if (previewRun !== undefined) void client.control("studio.job.cancel", { run_id: previewRun }).catch(() => undefined);
+    previewRun = undefined;
+    if (!picked.demo) {
+      previewEmpty("Live preview.", "Previews of the latest scheduled run arrive with the Studio core (M2).");
+      return;
+    }
+    clearPreview();
+    const head = el("header", "sq-gallery__preview-head");
+    head.append(el("span", "sq-label", `Preview · .${desc.name}`), el("span", "sq-gallery__preview-sub", "default parameters · latest demo run"));
+    const grid = el("div", "sq-gallery__preview-grid");
+    previewBox.append(head, grid);
+    const main = desc.spec.outputs.filter((o) => (o.tab ?? "") === "");
+    const pick = (main.length > 0 ? main : desc.spec.outputs.filter((o) => o.tab === desc.spec.outputs[0]?.tab)).filter((o) => findRenderer(o.kind) !== undefined && o.kind !== "Text").slice(0, 2);
+    const frames = pick.map((o) => {
+      const f = el("div", "sq-gallery__preview-frame");
+      f.append(el("div", "sq-gallery__preview-title", o.title ?? o.id), el("div", "sq-skel"));
+      grid.append(f);
+      return f;
+    });
+    try {
+      const started = await client.control<AppRunStarted>("studio.app.run", { name: desc.name, version: desc.version, params: initialValues(desc.spec), as_of: "now" });
+      if (seq !== previewSeq || d.disposed) return;
+      previewRun = started.run_id;
+      await new Promise<void>((resolve) => {
+        const done = (e: SquantEvent): void => {
+          const p = e.payload as { run_id?: string };
+          if (e.topic === JOB_TOPICS.finished && p.run_id === started.run_id) {
+            void unsub.then((u) => u());
+            resolve();
+          }
+        };
+        const unsub = client.events(done);
+      });
+      if (seq !== previewSeq || d.disposed) return;
+      previewRun = undefined;
+      for (const [i, o] of pick.entries()) {
+        const buf = await client.arrow("studio.app.output", { run_id: started.run_id, output_id: o.id });
+        if (seq !== previewSeq || d.disposed) return;
+        const r = findRenderer(o.kind);
+        const frame = frames[i];
+        if (r === undefined || frame === undefined) continue;
+        const body = el("div", "sq-gallery__preview-body");
+        frame.replaceChildren(frame.firstChild ?? el("div"), body);
+        previewHandles.push(r.render(body, buf, renderOptions(arrowInfo(buf).metadata)));
+      }
+    } catch {
+      if (seq === previewSeq) previewEmpty("Preview unavailable.", "The app did not run.");
+    }
+  };
+  d.add(() => {
+    previewSeq += 1;
+    if (previewRun !== undefined) void client.control("studio.job.cancel", { run_id: previewRun }).catch(() => undefined);
+    clearPreview();
+  });
   const overlay = el("div", "sq-gallery__overlay");
   overlay.hidden = true;
   root.append(head, actions, main, overlay);
@@ -48,6 +150,7 @@ export function mountWidgetsGallery(container: HTMLElement, ctx: WidgetMountCont
       const st = Statement({ lead: "No app selected.", rest: "Select a row to see its parameters, outputs and provenance.", size: "sm" });
       detailParts.push(st);
       detail.append(st.el);
+      previewEmpty("Select an app.", "Its main view previews here from the latest demo run with default parameters.");
       return;
     }
     let desc: AppDescription;
@@ -57,6 +160,7 @@ export function mountWidgetsGallery(container: HTMLElement, ctx: WidgetMountCont
       return;
     }
     if (seq !== detailSeq || d.disposed) return;
+    void paintPreview(desc);
     const kv = KeyValue({
       dense: true,
       groups: [
@@ -231,6 +335,7 @@ export function mountWidgetsGallery(container: HTMLElement, ctx: WidgetMountCont
       apps = await client.control<AppSummary[]>("studio.app.list", {});
       if (d.disposed) return;
       paintTable();
+      paintStats();
       paintActions();
     } catch {
       tableHost.replaceChildren(d.own(Statement({ lead: "App registry unavailable.", rest: "The SQuant runtime did not answer.", size: "sm" })).el);
@@ -245,6 +350,7 @@ export function mountWidgetsGallery(container: HTMLElement, ctx: WidgetMountCont
       app?.unmount();
       for (const p of actionParts) p.destroy();
       for (const p of detailParts) p.destroy();
+      for (const p of statParts) p.destroy();
       table?.destroy();
       d.dispose();
       root.remove();
