@@ -38,6 +38,7 @@ Every rule must be enforced via compiler checks, lints, or CI gates:
 - **S4 — Single DataHub & Unified Cache:** Panels only subscribe to canonical DataHub topics (e.g., `market:quote:<FIGI>`, `macro:pit:<SERIES>`) and NEVER maintain parallel local caches or direct vendor fetches.
 - **S5 — Structured Telemetry & Zero Secret Leaks:** Lints forbid `println!`, `dbg!`, and `console.log` in production code. Use structured logging with mandatory credential redaction and pre-commit secret scanning. BYOK keys never enter Git or logs.
 - **S6 — License, MSRV & Security Hygiene:** CI (`cargo-deny`) blocks GPL/AGPL/LGPL dependencies and known vulnerabilities, validates pinned MSRV, and requires auditing code and ML model-weight licenses separately.
+  - **Personal-use data sources (owner decision, 2026-12-09):** Unofficial/personal-use sources (e.g. audit P-65: Yahoo, TradingView, ForexFactory) are allowed for personal local use only; they MUST declare `use_class = "personal_use"` in `provider.toml`, remain **off by default** behind a single setting (`personal_use_sources_enabled` in `host.toml`; zero network calls when off), show a clear "Personal use" label wherever their data appears, and NEVER be enabled or shipped in a distributed build.
 
 ## 4. Single Data-Flow Rules (D1–D5)
 

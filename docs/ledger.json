@@ -1311,6 +1311,11 @@
       "date": "2026-12-09",
       "by": "human",
       "text": "Chart attribution: the price charts use TradingView Lightweight Charts (Apache-2.0); no on-chart logo (attributionLogo false); a small permanent status-bar credit carries the attribution and the NOTICE text as tooltip (SPEC-0020 A7, PRs #108/#109). A third-party notices page and a clickable link are required before any distribution (issue #110)."
+    },
+    {
+      "date": "2026-12-09",
+      "by": "human",
+      "text": "Personal-use sources (owner decision, 2026-12-09): Sentinel is only for the owner. Enable the sources the PersonalBB port audit discarded (P-65: Yahoo, TradingView, ForexFactory, ...) as personal use, starting with Yahoo as the main one. Personal-use sources are allowed in personal local builds, off by default behind a single setting, clearly labelled in the UI wherever their data appears, and never enabled or shipped in a distributed build."
     }
   ],
   "open_risks": [
