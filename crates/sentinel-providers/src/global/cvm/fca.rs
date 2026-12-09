@@ -329,6 +329,39 @@ pub struct FcaArchive {
 }
 
 impl FcaArchive {
+    /// Latest FCA filing `(Data_Referencia, Versao)` of every issuer in the archive, taken
+    /// across all four parsed sections (keyed by the 14-character CNPJ), so a newest
+    /// filing that has index / `geral` rows but no `valor_mobiliario` rows still counts.
+    #[must_use]
+    pub fn latest_versions(&self) -> HashMap<&str, (Date, u32)> {
+        let keys = self
+            .filings
+            .iter()
+            .map(|f| (&f.cnpj, f.reference_date, f.version))
+            .chain(
+                self.general
+                    .iter()
+                    .map(|g| (&g.cnpj, g.reference_date, g.version)),
+            )
+            .chain(
+                self.addresses
+                    .iter()
+                    .map(|a| (&a.cnpj, a.reference_date, a.version)),
+            )
+            .chain(
+                self.securities
+                    .iter()
+                    .map(|s| (&s.cnpj, s.reference_date, s.version)),
+            );
+        let mut latest: HashMap<&str, (Date, u32)> = HashMap::new();
+        for (cnpj, reference_date, version) in keys {
+            let key = (reference_date, version);
+            let entry = latest.entry(cnpj.as_str()).or_insert(key);
+            *entry = (*entry).max(key);
+        }
+        latest
+    }
+
     /// The index row of one FCA version.
     #[must_use]
     pub fn filing(&self, cnpj: &Cnpj, reference_date: Date, version: u32) -> Option<&FcaFiling> {
@@ -1021,25 +1054,24 @@ pub enum LinkError {
 
 /// Links a B3 trading code to its issuer: **exactly one** CNPJ must list `ticker` on the
 /// B3 exchange ([`FcaSecurity::is_b3_exchange`]), with a trading window open on
-/// `as_of_date` ([`FcaSecurity::trading_open_on`]), in that issuer's latest FCA version
-/// (highest `(Data_Referencia, Versao)` among `rows` of that CNPJ). Zero or several
-/// issuers is an error; so is one issuer whose open rows disagree on the share class.
+/// `as_of_date` ([`FcaSecurity::trading_open_on`]), in that issuer's latest FCA **filing**
+/// ([`FcaArchive::latest_versions`]: highest `(Data_Referencia, Versao)` across the index,
+/// `geral`, `endereco` and `valor_mobiliario` rows of that CNPJ). A newest filing with no
+/// `valor_mobiliario` rows (e.g. after a delisting) therefore lists no code at all. Zero or
+/// several issuers is an error; so is one issuer whose open rows disagree on the share class.
 ///
-/// `rows` must hold every version of each candidate issuer, as [`parse_fca_zip`] with a
-/// ticker filter returns them. The function is pure.
+/// `archive` must hold every version of each candidate issuer, as [`parse_fca_zip`] with a
+/// ticker filter returns it. The function is pure.
 pub fn link_ticker_to_issuer(
-    rows: &[FcaSecurity],
+    archive: &FcaArchive,
     ticker: &str,
     as_of_date: Date,
 ) -> Result<IssuerLink, LinkError> {
     let wanted =
         normalize_ticker(ticker).ok_or_else(|| LinkError::InvalidTicker(ticker.to_owned()))?;
 
-    let mut latest: HashMap<&str, (Date, u32)> = HashMap::new();
-    for row in rows {
-        let entry = latest.entry(row.cnpj.as_str()).or_insert(row.version_key());
-        *entry = (*entry).max(row.version_key());
-    }
+    let rows = &archive.securities;
+    let latest = archive.latest_versions();
     let is_latest = |row: &FcaSecurity| latest.get(row.cnpj.as_str()) == Some(&row.version_key());
 
     let on_b3: Vec<&FcaSecurity> = rows

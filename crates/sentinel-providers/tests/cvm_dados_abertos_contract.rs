@@ -23,7 +23,7 @@ use sentinel_providers::global::cvm::{
     parse_cvm_timestamp, parse_fca_zip, parse_filing_meta_zip, parse_ipe_zip, parse_statement_zip,
     select_pit_ipe_documents, select_pit_statements, sha256_bytes, sha256_hex,
     vintage_id_from_filing, CurrencyScale, CvmDadosAbertos, CvmDataset, CvmIpeFilter,
-    CvmStatementFilter, FcaFilter, FiscalOrder, IssuerLink, LinkError, CVM_TOML,
+    CvmStatementFilter, FcaArchive, FcaFilter, FiscalOrder, IssuerLink, LinkError, CVM_TOML,
 };
 use sentinel_providers::http::{RawResponse, ScriptedTransport};
 use sha2::{Digest, Sha256};
@@ -1104,6 +1104,9 @@ fn synthetic_fca_zip() -> Vec<u8> {
         "07.594.978/0001-78;2026-01-01;1;SYNTHETIC FITNESS S.A.;025780;FCA;900004;2026-05-01;https://synthetic.example/fca/900004\r\n",
         "60.872.504/0001-23;2026-01-01;1;SYNTHETIC BANCO S.A.;019348;FCA;900005;2026-05-02;https://synthetic.example/fca/900005\r\n",
         "60.872.504/0001-23;2026-01-01;2;SYNTHETIC BANCO S.A.;019348;FCA;900006;2026-07-09;https://synthetic.example/fca/900006\r\n",
+        // ITAU v3 (newest filing): index and `geral` only, no `valor_mobiliario` rows
+        // (delisted), so no code of ITAU v2 may still link.
+        "60.872.504/0001-23;2026-01-01;3;SYNTHETIC BANCO S.A.;019348;FCA;900007;2026-11-20;https://synthetic.example/fca/900007\r\n",
     ]
     .concat();
 
@@ -1112,6 +1115,7 @@ fn synthetic_fca_zip() -> Vec<u8> {
         "33.000.167/0001-01;2026-01-01;1;900001;SYNTHETIC PETRÓLEO S.A.;;;1953-10-03;009512;1977-07-20;Categoria A;2010-01-01;Ativo;1977-07-20;Brasil;Brasil;Petróleo e Gás;Pesquisa e lavra, especialmente \"exploração\" sintética, atividade fictícia;Fase Operacional;1977-07-20;Estatal Holding;;31;12;;https://synthetic.example/petro\r\n",
         "33.592.510/0001-54;2026-01-01;1;900002;SYNTHETIC MINERAÇÃO ANTIGA S.A.;;;1942-06-01;004170;1970-01-01;Categoria A;2010-01-01;Ativo;1970-01-01;Brasil;Brasil;Extração Mineral;Mineração fictícia;Fase Operacional;1970-01-01;Privado;;31;12;;\r\n",
         "33.592.510/0001-54;2026-01-01;2;900003;SYNTHETIC MINERAÇÃO NOVA S.A.;;;1942-06-01;004170;1970-01-01;Categoria A;2010-01-01;Ativo;1970-01-01;Brasil;Brasil;Extração Mineral;Mineração fictícia;Fase Operacional;1970-01-01;Privado;;31;12;;https://synthetic.example/vale\r\n",
+        "60.872.504/0001-23;2026-01-01;3;900007;SYNTHETIC BANCO S.A.;;;1943-01-01;019348;1970-01-01;Categoria A;2010-01-01;Ativo;1970-01-01;Brasil;Brasil;Bancos;Banco fictício;Fase Operacional;1970-01-01;Privado;;31;12;;\r\n",
     ]
     .concat();
 
@@ -1275,15 +1279,28 @@ fn synthetic_fca_zip() -> Vec<u8> {
     ])
 }
 
+/// An archive with no rows (for link inputs refused before any row is read).
+fn empty_fca_archive() -> FcaArchive {
+    FcaArchive {
+        archive_sha256: [0; 32],
+        archive_sha256_hex: String::new(),
+        filings: Vec::new(),
+        general: Vec::new(),
+        addresses: Vec::new(),
+        securities: Vec::new(),
+        stats: Default::default(),
+    }
+}
+
 fn link_in_archive(ticker: &str, on: Date) -> Result<IssuerLink, LinkError> {
     let filter = FcaFilter {
         ticker: Some(ticker.to_owned()),
         ..FcaFilter::default()
     };
     match parse_fca_zip(&synthetic_fca_zip(), &filter) {
-        Ok(archive) => link_ticker_to_issuer(&archive.securities, ticker, on),
+        Ok(archive) => link_ticker_to_issuer(&archive, ticker, on),
         // An invalid ticker is refused by the filter; mirror the link error for the test.
-        Err(_) => link_ticker_to_issuer(&[], ticker, on),
+        Err(_) => link_ticker_to_issuer(&empty_fca_archive(), ticker, on),
     }
 }
 
@@ -1386,7 +1403,16 @@ fn fca_verified_layout_parses_profile_windows1252_and_source_dates() {
         .find(|r| r.ticker == "ZZNEW3")
         .unwrap();
     assert_eq!(zznew.cvm_code.as_ref().unwrap().as_str(), "004170");
-    assert_eq!(all.profile(&Cnpj::parse(CNPJ_ITAU_MASKED).unwrap()), None);
+    // A `geral`-only newest filing still yields a profile (no address, index dates kept).
+    let itau_profile = all
+        .profile(&Cnpj::parse(CNPJ_ITAU_MASKED).unwrap())
+        .unwrap();
+    assert_eq!(itau_profile.version, 3);
+    assert_eq!(itau_profile.address, None);
+    assert_eq!(
+        itau_profile.filing.as_ref().map(|f| f.received_date),
+        Some(date(2026, 11, 20))
+    );
 }
 
 #[test]
@@ -1500,11 +1526,58 @@ fn fca_ticker_link_reads_only_the_latest_fca_version_of_each_issuer() {
     let versions: std::collections::BTreeSet<u32> =
         filtered.securities.iter().map(|r| r.version).collect();
     assert_eq!(versions, [1, 2].into_iter().collect());
-    assert_eq!(filtered.filings.len(), 2);
+    assert_eq!(filtered.filings.len(), 3);
     assert!(filtered
         .securities
         .iter()
         .all(|r| r.cnpj == Cnpj::parse(CNPJ_ITAU_MASKED).unwrap()));
+
+    // Review fix (D1): the latest FCA *filing* counts, not the latest `valor_mobiliario`
+    // version. ITAU v3 has index + `geral` rows and no securities, so ZZKEEP3 (open in
+    // v2) must not link.
+    assert_eq!(
+        filtered.latest_versions().get("60872504000123"),
+        Some(&(date(2026, 1, 1), 3))
+    );
+    assert_eq!(
+        link_in_archive("ZZKEEP3", on).unwrap_err(),
+        LinkError::NotFound {
+            ticker: "ZZKEEP3".to_owned(),
+            in_older_version: true,
+        }
+    );
+    // Either source alone is enough to mark v3 as the latest filing.
+    let keep = parse_fca_zip(
+        &synthetic_fca_zip(),
+        &FcaFilter {
+            ticker: Some("ZZKEEP3".to_owned()),
+            ..FcaFilter::default()
+        },
+    )
+    .unwrap();
+    let mut index_only = keep.clone();
+    index_only.general.clear();
+    let mut geral_only = keep.clone();
+    geral_only.filings.clear();
+    for archive in [&keep, &index_only, &geral_only] {
+        assert!(matches!(
+            link_ticker_to_issuer(archive, "ZZKEEP3", on),
+            Err(LinkError::NotFound {
+                in_older_version: true,
+                ..
+            })
+        ));
+    }
+    // Control: without the newer filing rows, v2 is the latest and the code links.
+    let mut securities_only = keep;
+    securities_only.filings.clear();
+    securities_only.general.clear();
+    assert_eq!(
+        link_ticker_to_issuer(&securities_only, "ZZKEEP3", on)
+            .unwrap()
+            .version,
+        2
+    );
 }
 
 #[test]
@@ -1536,7 +1609,7 @@ fn fca_ticker_link_rejects_otc_conflicts_and_bad_input() {
     ));
     for bad in ["N/A", "", "PETR-4", "ABCDEFGHIJKLM"] {
         assert_eq!(
-            link_ticker_to_issuer(&[], bad, on).unwrap_err(),
+            link_ticker_to_issuer(&empty_fca_archive(), bad, on).unwrap_err(),
             LinkError::InvalidTicker(bad.to_owned())
         );
     }
@@ -1664,7 +1737,7 @@ fn fca_streaming_parse_of_200k_rows_keeps_only_the_selected_issuer() {
     assert_eq!(archive.stats.rows_seen, 2 * (FILLER_ROWS as u64 + 1));
     assert_eq!(archive.securities.len(), 1);
     assert_eq!(archive.stats.rows_kept, 1);
-    let link = link_ticker_to_issuer(&archive.securities, "PETR4", date(2026, 12, 9)).unwrap();
+    let link = link_ticker_to_issuer(&archive, "PETR4", date(2026, 12, 9)).unwrap();
     assert_eq!(link.cnpj.as_str(), CNPJ_PETROBRAS_RAW);
     println!(
         "FCA 200k-row valor_mobiliario streaming parse (2 passes): {:.2} ms, zip_bytes = {}",
