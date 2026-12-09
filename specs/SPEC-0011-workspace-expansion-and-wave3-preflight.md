@@ -43,6 +43,7 @@
 >   - **A2-c** adds the DataHub news carriage (SPEC-0032 X-11) after SPEC-0032 N1.
 > - **Owners outside A2.** C6's schema moves to SPEC-0032, and C7 was delivered by SPEC-0020 M1.
 > - **Conflicts.** Conflicts between the citing Specs and the choice made for each are listed in §4.8.8.
+> - **AI classes.** Decided (owner, 2026-12-09): Never. `N`, `TOP`, `TREND`, `GN`, `POLY`, `KALSHI`, `BAS` and `CENB` stay `Never` (§4.8.6, §4.8.8 item 3).
 
 ---
 
@@ -735,7 +736,7 @@ This section is spec text. It names, for every contract that a later Spec reques
 | **A2-b** consolidated catalog and AI exposure | §4.8.6 | one SPEC-0011 A2 PR on `feat/spec-0011-a2b-catalog` | **Hard gate** for three Specs: SPEC-0012 (its pre-flight), SPEC-0022 (launch prerequisite P3) and SPEC-0023 (its §2 pre-flight gate lists the `RMS`/`IDEA`/`DOCS`/`TEAR` rows and the `NOTE`/`JRNL` change). **Soft** for SPEC-0021 only: it may branch before A2-b and reach `CRYP`, `GRID`, `BAS` and `CENB` through its pack harness until then (SPEC-0021 §4.0.3). Not needed by SPEC-0008: `DES`, `G`, `GIP`, `GIP5` and `QM` are already in the catalog. Planned to land before Wave 4 (SPEC-0020 §3, SPEC-0021 Q1). |
 | **A2-c** news carriage | SPEC-0032 X-11 (§4.8.3) | one SPEC-0011 A2 PR, after SPEC-0032 N1 merges | SPEC-0026 X-26 publishes live news. Not on the Wave 4 screens path. |
 | Architect governance commit (lands with A2-b) | the hard-coded "82" wording becomes count-neutral ("the canonical catalog", consistent with SPEC-0023 Q4), so it never needs editing again when the catalog grows. It applies to `/AGENTS.md` (§2 workspace map, line ~20), `crates/sentinel-core/AGENTS.md` (lines ~3 and ~31), and the `description` of `crates/sentinel-core/Cargo.toml` and `crates/sentinel-core/sentinel-cmd-macro/Cargo.toml` | the Tech Lead, in one owner-approved governance PR; never an implementer (AGENTS.md §5.3–5.4), and not this amendment | merged together with A2-b, so the governance text never disagrees with the catalog on `main` |
-| Recorded, not implemented by A2 | SPEC-0007 X1 (`StreamDataset::TradeBars`; SPEC-0007 keeps `stream_trades` until then); SPEC-0007 A4 note N1 option (B), the replay API (open owner decision); a shell-level link bus (SPEC-0008 Q7, open owner decision) | a later amendment, when its owner decision or requester needs it | — |
+| Recorded, not implemented by A2 | SPEC-0007 X1 (`StreamDataset::TradeBars`; SPEC-0007 keeps `stream_trades` until then); SPEC-0007 A4 note N1 option (B), the replay API (open owner decision); a shell-level link bus (SPEC-0008 Q7, decided pack-local in v1, owner 2026-12-09) | a later amendment, when its owner decision or requester needs it | — |
 
 Routing for every unit follows this Spec's header. Each PR follows the GitHub process above: a draft PR first, no `Cargo.lock` commit, and no repo-wide formatter.
 
@@ -831,7 +832,7 @@ export interface QuoteListDocV1 {                                    // §4.8.5
 #### 4.8.5 Quote-list document (SPEC-0008 A2 cross-spec need (c))
 
 - A2-a freezes `QuoteListDocV1` in `registry/contracts.ts`. Its semantics (names, 500-item cap, FIGI-only items, column keys) stay SPEC-0008 §4.5.1.
-- Whether SPEC-0021 reads the same `qm.lists` namespace instead of `grid.lists` is SPEC-0008 Q9, an owner decision that A2 does not make.
+- Whether SPEC-0021 reads the same `qm.lists` namespace instead of `grid.lists` is SPEC-0008 Q9, decided by the owner on 2026-12-09 (one shared `qm.lists` store; `WL` assigned to SPEC-0021). A2 freezes only the document shape.
 
 #### 4.8.6 Consolidated UI 2.0 catalog and AI exposure (A2-b)
 
@@ -864,7 +865,7 @@ export interface QuoteListDocV1 {                                    // §4.8.5
   - `Never`: `KEYS`, `SET`, `CONNECT`, `ENT`, `MCP`, `NASK`, `MATRIX` (SPEC-0012), plus `N`, `TOP`, `TREND`, `GN` (news default-deny, SPEC-0032 §4.8.3), `POLY` and `KALSHI` (SPEC-0036 X-6, plus its A1 owner decision for Kalshi, issue #45), and the new `BAS` and `CENB`;
   - `Personal`: `PORT`, `WL`, `AL`, `NOTE`, `JRNL`, `WS`, `QNT`, `WIDGETS`, `FOCUS`, `KPI_EXT` (SPEC-0012), plus `RMS`, `IDEA`, `DOCS`, `TEAR` and `BT`;
   - every other code is `Public`.
-- **Owner question (this is where it lives).** The fail-closed `Never` classes of `N`, `TOP`, `TREND`, `GN`, `POLY`, `KALSHI`, `BAS` and `CENB` are a default, not a decision. This amendment is the single home of that owner question (§4.8.8, item 3). SPEC-0012 Q11 covers the other ambiguous classes (`KPI_EXT`, `FOCUS`/`WS`, `MATRIX`, `WIDGETS`) and should point here for these eight. A different answer changes only the golden file and these lists, in a reviewed diff.
+- **Owner question (this is where it lives). Decided (owner, 2026-12-09): Never.** The fail-closed `Never` classes of `N`, `TOP`, `TREND`, `GN`, `POLY`, `KALSHI`, `BAS` and `CENB` were a default, and the owner has now decided them (given to the Tech Lead in the TECHLEAD thread). This amendment is the single home of that owner question (§4.8.8, item 3). SPEC-0012 Q11 covers the other ambiguous classes (`KPI_EXT`, `FOCUS`/`WS`, `MATRIX`, `WIDGETS`) and should point here for these eight. A different answer changes only the golden file and these lists, in a reviewed diff.
 
 **Protected tests.** SPEC-0020 keeps `apps/desktop/src/__tests__/search.test.ts` byte-identical. If that test, or any SPEC-0020 test outside the list in §4.8.7, fails because of the new rows, A2-b stops with `BLOCKED: protected test` and does not edit the test.
 
@@ -929,7 +930,7 @@ export interface QuoteListDocV1 {                                    // §4.8.5
    - *Chosen.* A2-b has 92 codes. `OPOS` and `PRED` depend on the owner's SPEC-0036 Q3 and land in a later catalog amendment. P5 counts relative to `main` ("rises by exactly 2"), so it still holds then.
 3. **AI class of news and prediction codes.**
    - *Conflict.* SPEC-0012 §4.14.3 makes "every other current code" `Public`. SPEC-0032 §4.8.3 denies news text to every LLM path, and SPEC-0036 X-6 marks Kalshi `never` and Polymarket `never` pending review.
-   - *Default until the owner decides (owner question, not a final choice; this item is its home).* Fail closed. `N`, `TOP`, `TREND`, `GN`, `POLY`, `KALSHI` and the new `CENB` are `Never`. `BAS` is `Never` too, because its licensed data has no recorded AI terms. Loosening any of them takes a reviewed golden diff.
+   - *Decided (owner, 2026-12-09): Never (this item was the owner question's home; the former default is now the decision).* Fail closed. `N`, `TOP`, `TREND`, `GN`, `POLY`, `KALSHI` and the new `CENB` are `Never`. `BAS` is `Never` too, because its licensed data has no recorded AI terms. Loosening any of them takes a reviewed golden diff.
 4. **`mkt.session_ref` columns.**
    - *Conflict.* SPEC-0008's `QM` Performance view (`5D %`, `1M %`) had no source column in SPEC-0021's schema.
    - *Chosen.* Append the nullable `close_5d` and `close_1m`. SPEC-0021 consumers ignore them.

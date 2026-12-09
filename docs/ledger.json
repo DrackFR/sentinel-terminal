@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "maintainer": "Tech Lead orchestrator (Architect role). Hand-maintained development ledger; see SPEC-0019 §4.2 for the schema.",
-  "updated_at": "2026-12-09T02:43:51Z",
+  "updated_at": "2026-12-09T03:27:08Z",
   "waves": [
     {
       "id": 0,
@@ -1226,6 +1226,26 @@
       "date": "2026-12-09",
       "by": "architect",
       "text": "Issue #32 option 1(a), pre-wire slice: the owner (2026-12-08/09, relayed by the TECHLEAD) chose to bring a pre-wire slice of the SPEC-0026 A1 transport forward. Recorded as SPEC-0026 Amendment A1.1 (a sub-item of A1; A2 stays reserved for the TECHLEAD's PA-2 milestone split) and SPEC-0006 Amendment A6.1 (base-request pump; A4 stays reserved for the desktop host bridge). A1.1 waives the SPEC-0026 §2 Pre-Flight Gate only for crates/sentinel-core/src/shp1.rs items and the single pub mod shp1; line; the rest of SPEC-0026 stays BLOCKED. The slice defines ClientRole (Desktop/Squant/Admin, serde \"desktop\"/\"squant\"/\"admin\"), FORBIDDEN_ROLE, the datahub.request_snapshot payload { topic } with its validation (DataHubTopic::from_str, <= 256 bytes, MarketBook/PredictionBook/PerpBook only, CoreError::InvalidTopic), the role check, and a pure std-only per-topic SnapshotRequestGate (window measured from the last forwarded request; requests inside the window mark the topic pending and are forwarded as one request at window end via next_due/take_due; caller-injected Instant; forget and take_due pruning bound memory). Names defined by SPEC-0026 §4.3/§4.3.2/§4.3.3/§4.3.4 are copied verbatim; slice-local names (OP_DATAHUB_REQUEST_SNAPSHOT, SHP1_MAX_TOPIC_BYTES, DataHubRequestSnapshotDto, authorize_request_snapshot, SNAPSHOT_REQUEST_MIN_INTERVAL, SnapshotRequestGate, SnapshotRequestDecision) are listed in the A1.1 names table, and SPEC-0026 M1 completes the SHP1 codec around them unchanged. Left to M1/M2: header and FrameKind, ControlRequest/ControlResponse/op-set type, ErrorPayload and the ack body, the wire error code for an invalid or non-book topic, and the no-demand counter. A6.1: a desktop task awaits base_requests_notified(), stops on is_closed(), drains take_base_requests() into a BaseRequestSink (no-op counting sink until the SPEC-0006 desktop host bridge (A4) supplies the SHP1 sink); no new IPC command, no bindings.ts change, no storage path (issue #45)."
+    },
+    {
+      "date": "2026-12-09",
+      "by": "human",
+      "text": "SPEC-0020 Amendment A4 (the production CSP) APPROVED (owner, 2026-12-09; given to the Tech Lead in the TECHLEAD thread). The approved string is: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; style-src-attr 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; worker-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'. A4's text-to-apply block is applied to SPEC-0020 §2, §4.2, §6 and §7. The A3.4 M2 merge gate item (1), A4 sign-off, is satisfied; item (2), the §7 built-binary check on a tauri build binary, is still required before M2 merges. No other PROPOSED item changes status."
+    },
+    {
+      "date": "2026-12-09",
+      "by": "human",
+      "text": "SPEC-0020 Q1, Q2, Q3 and Q8 decided as recommended (owner, 2026-12-09; TECHLEAD thread). Q1: window chrome stays M2. Q2: keep shadow: true on the frameless window. Q3: devCsp is dev-only and never in csp; it is the A4 string with style-src extended by 'unsafe-inline' for Vite dev only. Q8: M2 owns src/ui/engines/perspective.ts and every pack shares one worker."
+    },
+    {
+      "date": "2026-12-09",
+      "by": "human",
+      "text": "SPEC-0008 Q1-Q9 decided as recommended (owner, 2026-12-09; TECHLEAD thread). Q1: the demo adapter stays on in release builds, always badged. Q2: analyst ratings on demo data until a BYOK vendor is approved. Q3: attributionLogo false, with the NOTICE in the third-party notices. Q4: the npm chore, done as PR #57. Q5: drawings scoped per FIGI x D/I x adjustment mode, default Split adj. confirmed. Q6: hand vectors plus the parity fixture now, TA-Lib later as an offline oracle only. Q7: a pack-local link bus in v1. Q8: keep the tested field-join primitives. Q9: WL is not aliased to QM; WL is assigned to SPEC-0021, sharing one qm.lists store."
+    },
+    {
+      "date": "2026-12-09",
+      "by": "human",
+      "text": "AI exposure classes: fail-closed Never decided (owner, 2026-12-09; TECHLEAD thread). N, TOP, TREND, GN, POLY, KALSHI, BAS and CENB stay Never. Recorded in SPEC-0011 A2 (header, §4.8.6, §4.8.8 item 3); SPEC-0012 Q11 now points there and covers only KPI_EXT, FOCUS/WS, MATRIX and WIDGETS. Loosening any of them still takes a reviewed golden diff."
     }
   ],
   "open_risks": [
@@ -1277,6 +1297,12 @@
       "severity": "low",
       "owner": "architect",
       "text": "Amendment numbering collisions: SPEC-0006 A3 and SPEC-0003 A2 were taken by F-D3 (PR #36/#39), but SPEC-0025 (lines 24, 90, 92, 992, 1030) and SPEC-0026 (lines 72, 96, 468, 627, 640-641 after its Amendment A1, including §4.8 item 4) still reserve SPEC-0006 A3 for SPEC-0025 CS-4, and SPEC-0026 §4.8 item 3 still reserves SPEC-0003 A2 for the storage amendments SA-1/SA-7/SA-9/SA-10. SPEC-0006 A4 stays reserved for the desktop host-bridge follow-up, A5 is the issue #27 amendment and A6 is the signed-off PA-1 \"base wanted\" amendment (2026-12-08; SPEC-0007 A5, SPEC-0026 A1). Mitigation: the Architect renumbers CS-4 (now A7 or later) and the SA bundle to the next free numbers when they land and updates those references."
+    },
+    {
+      "id": "R10",
+      "severity": "low",
+      "owner": "architect",
+      "text": "No spec writes estimates_pit, holdings_pit or peers; SQQ (SPEC-0015 A1, PR #66) gates them with DatasetUnavailable. Owner: Architect backlog."
     }
   ]
 }
