@@ -1,6 +1,9 @@
 // Demo projects, files, history and notebooks served by the demo client (SPEC-0016 §4.3.2 M1 preview,
 // §4.15). Deterministic: fixed ids, fixed timestamps, synthetic names only.
+import { type DecodedTable, decodeArrow, numbers, strings } from "../shared/arrow";
 import type { CommitInfo, EnvStatus, ProjectFile, ProjectSummary } from "../shared/dto";
+import { initialValues } from "../shared/params";
+import { DEMO_BASE_SEED, type DemoOutput, findDemoApp } from "./apps";
 
 export interface DemoCell {
   readonly id: string;
@@ -8,7 +11,11 @@ export interface DemoCell {
   readonly source: string;
   /** Execution count shown in the preview gutter (code cells). */
   readonly count?: number;
-  /** Text-only output summary (≤ 2 KiB). */
+  /**
+   * Text-only output summary (≤ 2 KiB). Besides plain text it may hold placeholder lines that the
+   * preview resolves at the project's as_of: `[chart: .APP output] caption`, `[app: .APP] caption`
+   * and `[derived: key]` (a text block computed from the same generator run, `DERIVED_OUTPUTS`).
+   */
   readonly output?: string;
 }
 
@@ -47,8 +54,7 @@ const FACTOR_NB: DemoNotebook = {
       count: 2,
       source:
         "%%sqq as_of=2026-12-07T21:00:00Z\nuniverse members(\"IDX:DEMO50\")\n| select value = xs.zscore(-val.pe, by = ref.sector),\n         quality = xs.zscore(qual.roe, by = ref.sector),\n         momentum = xs.zscore(ts.last(px.close, 5B) / ts.first(px.close, 252B) - 1, by = ref.sector),\n         sector = ref.sector\n| as_of 2026-12-07T21:00:00Z adjust total_return",
-      output:
-        "date        figi                 value   quality  momentum  sector\n2026-12-07  FIGI:DMG00DEMO011    1.214    0.882     0.311  Sector A\n2026-12-07  FIGI:DMG00DEMO022   -0.407    1.106    -0.520  Sector B\n2026-12-07  FIGI:DMG00DEMO033    0.093   -0.231     1.447  Sector C\n… 47 more rows (50 × 6)\n[elapsed: 0.38 s]",
+      output: "[derived: fscore-zscores]\n[elapsed: 0.38 s]",
     },
     {
       id: "c4-md",
@@ -61,15 +67,14 @@ const FACTOR_NB: DemoNotebook = {
       count: 3,
       source:
         "# Winsorize at ±3 and rescale to 0–100\nweights = {\"value\": 0.30, \"quality\": 0.25, \"momentum\": 0.25, \"growth\": 0.20}\n\ndef composite(frame, w):\n    raw = sum(frame[k].clip(-3, 3) * v for k, v in w.items())\n    return 50 + 15 * raw\n\nscores = df.assign(final=composite(df, weights))\nscores.nlargest(5, \"final\")[[\"figi\", \"sector\", \"final\"]]",
-      output:
-        "   figi                 sector     final\n0  FIGI:DMG00DEMO011    Sector A   78.41\n1  FIGI:DMG00DEMO277    Sector F   74.06\n2  FIGI:DMG00DEMO388    Sector H   71.92\n3  FIGI:DMG00DEMO144    Sector D   69.30\n4  FIGI:DMG00DEMO033    Sector C   68.75\n[elapsed: 0.06 s]",
+      output: "[derived: fscore-top5]\n[elapsed: 0.06 s]",
     },
     {
       id: "c5b-chart",
       type: "code",
       count: 4,
       source: "@sq.viz.figure(height=220)\ndef distribution(s):\n    return sq.viz.bar(s, bins=20, title=\"Composite score distribution\")\n\ndistribution(scores[\"final\"])",
-      output: "[chart: .FSCORE dist] Composite score distribution · 50 members, 5-point bins\n[elapsed: 0.21 s]",
+      output: "[chart: .FSCORE dist] Composite score distribution\n[elapsed: 0.21 s]",
     },
     {
       id: "c6-app",
@@ -84,15 +89,15 @@ const FACTOR_NB: DemoNotebook = {
 const SCREEN_NB: DemoNotebook = {
   path: "notebooks/value_screen.ipynb",
   cells: [
-    { id: "s1", type: "markdown", source: "# Value screen\n\nCheap, profitable members of the demo index. The query lives in `queries/value_screen.sqq`." },
+    { id: "s1", type: "markdown", source: "# Value screen\n\nCheap, profitable members of the demo index: P/E below 15 and ROE above 12 %. The query lives in `queries/value_screen.sqq`." },
     {
       id: "s2",
       type: "code",
       count: 1,
       source: "import squant as sq\n\ndf = sq.query(open(\"queries/value_screen.sqq\").read())\ndf.shape",
-      output: "(12, 5)\n[elapsed: 0.44 s]",
+      output: "[derived: screen-shape]\n[elapsed: 0.44 s]",
     },
-    { id: "s3", type: "code", count: 2, source: "df.sort_values(\"pe\").head(3)", output: "   figi                 pe     roe   sector\n0  FIGI:DMG00DEMO055   6.8   0.21   Sector E\n1  FIGI:DMG00DEMO166   7.4   0.18   Sector F\n2  FIGI:DMG00DEMO022   8.1   0.24   Sector B\n[elapsed: 0.01 s]" },
+    { id: "s3", type: "code", count: 2, source: "df.sort_values(\"pe\").head(3)", output: "[derived: screen-head]\n[elapsed: 0.01 s]" },
   ],
 };
 
@@ -100,7 +105,7 @@ const MACRO_NB: DemoNotebook = {
   path: "notebooks/inflation_monitor.ipynb",
   cells: [
     { id: "m1", type: "markdown", source: "# Inflation monitor\n\nLatest CPI prints per country from point-in-time vintages (Rule D3): each value is shown as it was known at `as_of`." },
-    { id: "m2", type: "code", count: 1, source: "cpi = sq.macro(\"CPI:BRA\", as_of_date=\"2026-12-05T21:00:00Z\")\ncpi.tail(3)", output: "observation_date  value  known_at\n2026-08-01        4.31   2026-09-10T12:00:00Z\n2026-09-01        4.42   2026-10-09T12:00:00Z\n2026-10-01        4.38   2026-11-11T12:00:00Z\n[elapsed: 0.27 s]" },
+    { id: "m2", type: "code", count: 1, source: "cpi = sq.macro(\"CPI:BRA\", as_of_date=\"2026-12-05T21:00:00Z\")\ncpi.tail(3)", output: "[derived: cpi-bra-tail]\n[elapsed: 0.27 s]" },
     { id: "m3", type: "code", count: 2, source: "sq.viz.line(cpi, title=\"Headline CPI, point in time\")", output: "[chart: .ECODASH series] Headline CPI, point in time\n[elapsed: 0.18 s]" },
   ],
 };
@@ -110,7 +115,7 @@ const CREDIT_NB: DemoNotebook = {
   cells: [
     { id: "b1", type: "markdown", source: "# Bond pairs\n\nPairwise z-scores of spread differentials over a 90-day lookback. Demo data only: no bond-spread dataset exists in the catalog yet." },
     { id: "b2", type: "code", count: 1, source: "import squant as sq\nrun = sq.app.run(\"BONDRV\", lookback_days=90)\nrun.outputs", output: "['zmatrix', 'pair_spread', 'pair_z']\n[elapsed: 0.52 s]" },
-    { id: "b3", type: "code", count: 2, source: "run.plot(\"pair_spread\")", output: "[chart: .BONDRV pair_spread] Pair spread differential, 90-day lookback\n[elapsed: 0.09 s]" },
+    { id: "b3", type: "code", count: 2, source: "run.plot(\"pair_spread\")", output: "[chart: .BONDRV pair_spread] Pair spreads, daily\n[elapsed: 0.09 s]" },
   ],
 };
 
@@ -165,3 +170,105 @@ export const DEMO_ENV: EnvStatus = {
   kernelspec: "Python 3 (sandboxed)",
   kernels: [],
 };
+
+// ---- Outputs derived from the demo app generators ----
+// The preview draws charts from the sample-app generators at the project's as_of; the text outputs
+// next to them are computed from the very same runs, so a printed number can never disagree with
+// the chart (SPEC-0016 review item 14). One run per (app, as_of), shared with the preview.
+
+const runs = new Map<string, readonly DemoOutput[]>();
+/** Cached runs kept at most (a few as_of values per app). */
+const MAX_RUNS = 32;
+
+/** The sample app's default run at `asOf` (cached; deterministic: seed = base + app index). */
+export function demoAppRun(app: string, asOf: string): readonly DemoOutput[] | undefined {
+  const key = `${app}|${asOf}`;
+  const hit = runs.get(key);
+  if (hit !== undefined) return hit;
+  const def = findDemoApp(app);
+  if (def === undefined) return undefined;
+  const outputs = def.generate(initialValues(def.spec), { seed: DEMO_BASE_SEED + def.appIndex, asOf }).outputs;
+  if (runs.size >= MAX_RUNS) runs.clear();
+  runs.set(key, outputs);
+  return outputs;
+}
+
+/** A decoded output of the sample app's default run at `asOf`. */
+export function demoOutputTable(app: string, output: string, asOf: string): DecodedTable | undefined {
+  const out = demoAppRun(app, asOf)?.find((o) => o.id === output);
+  return out === undefined ? undefined : decodeArrow(out.arrow);
+}
+
+const isoDay = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
+const isoInstant = (ms: number): string => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+
+/** Whitespace-aligned text table (data-frame style; the preview turns it into a kit table). */
+function textTable(head: readonly string[], rows: readonly (readonly string[])[], index: boolean): string {
+  const all = [head, ...rows].map((r, i) => (index ? [i === 0 ? "" : String(i - 1), ...r] : [...r]));
+  const widths = (all[0] ?? []).map((_, ci) => Math.max(...all.map((r) => (r[ci] ?? "").length)));
+  return all.map((r) => r.map((c, ci) => c.padEnd(widths[ci] ?? 0)).join("  ").trimEnd()).join("\n");
+}
+
+/** The value notebook's screen (`queries/value_screen.sqq`): P/E below `SCREEN_PE` and ROE above `SCREEN_ROE`. */
+export const SCREEN_PE = 15;
+export const SCREEN_ROE = 0.12;
+
+/** Members passing the value screen, from the FSCORE raw-factor table at `asOf`. */
+export function screenRows(asOf: string): { figi: string; pe: number; roe: number; sector: string }[] {
+  const t = demoOutputTable("FSCORE", "quant", asOf);
+  if (t === undefined) return [];
+  const figi = strings(t, "figi");
+  const pe = numbers(t, "pe");
+  const roe = numbers(t, "roe");
+  const sector = strings(t, "sector");
+  return figi.map((f, i) => ({ figi: f, pe: pe[i] ?? Number.NaN, roe: roe[i] ?? Number.NaN, sector: sector[i] ?? "" })).filter((r) => r.pe < SCREEN_PE && r.roe > SCREEN_ROE);
+}
+
+/** `[derived: key]` text blocks, computed at the preview's as_of from the generator runs above. */
+export const DERIVED_OUTPUTS: Readonly<Record<string, (asOf: string) => string>> = {
+  // `%%sqq … select value, quality, momentum, sector` → the FSCORE sector-neutral z-scores.
+  "fscore-zscores": (asOf) => {
+    const t = demoOutputTable("FSCORE", "quant", asOf);
+    if (t === undefined) return "";
+    const figi = strings(t, "figi");
+    const z = ["z_value", "z_quality", "z_momentum"].map((c) => numbers(t, c));
+    const sector = strings(t, "sector");
+    const day = asOf.slice(0, 10);
+    const rows = [0, 1, 2].map((i) => [day, figi[i] ?? "", ...z.map((col) => (col[i] ?? 0).toFixed(2)), sector[i] ?? ""]);
+    return `${textTable(["date", "figi", "value", "quality", "momentum", "sector"], rows, false)}\n… ${t.rows - 3} more rows (${t.rows} × 6)`;
+  },
+  // `scores.nlargest(5, "final")[["figi", "sector", "final"]]` → the FSCORE final ranking.
+  "fscore-top5": (asOf) => {
+    const t = demoOutputTable("FSCORE", "final", asOf);
+    if (t === undefined) return "";
+    const figi = strings(t, "figi");
+    const sector = strings(t, "sector");
+    const fin = numbers(t, "final");
+    return textTable(["figi", "sector", "final"], [0, 1, 2, 3, 4].map((i) => [figi[i] ?? "", sector[i] ?? "", (fin[i] ?? 0).toFixed(2)]), true);
+  },
+  "screen-shape": (asOf) => `(${screenRows(asOf).length}, 5)`,
+  "screen-head": (asOf) => {
+    const rows = screenRows(asOf)
+      .sort((a, b) => a.pe - b.pe || (a.figi < b.figi ? -1 : 1))
+      .slice(0, 3);
+    return textTable(["figi", "pe", "roe", "sector"], rows.map((r) => [r.figi, r.pe.toFixed(2), r.roe.toFixed(4), r.sector]), true);
+  },
+  // `sq.macro("CPI:BRA", …).tail(3)` → the ECODASH Brazil CPI series the chart draws, with each
+  // print's knowledge instant (that country's release lag, read off the generator's latest row).
+  "cpi-bra-tail": (asOf) => {
+    const series = demoOutputTable("ECODASH", "series", asOf);
+    const table = demoOutputTable("ECODASH", "table", asOf);
+    if (series === undefined || table === undefined) return "";
+    const time = numbers(series, "time");
+    const value = numbers(series, "value");
+    const known = numbers(table, "known_at")[strings(table, "iso3").indexOf("BRA")] ?? Number.NaN;
+    const lag = known - (time[time.length - 1] ?? Number.NaN);
+    const idx = [time.length - 3, time.length - 2, time.length - 1];
+    return textTable(["observation_date", "value", "known_at"], idx.map((i) => [isoDay(time[i] ?? 0), (value[i] ?? 0).toFixed(1), isoInstant((time[i] ?? 0) + lag)]), false);
+  },
+};
+
+/** Replaces each `[derived: key]` line of an output summary with its text at `asOf`. */
+export function resolveDerivedOutputs(summary: string, asOf: string): string {
+  return summary.replace(/^\[derived: ([a-z0-9-]+)\]$/gm, (line, key: string) => DERIVED_OUTPUTS[key]?.(asOf) ?? line);
+}

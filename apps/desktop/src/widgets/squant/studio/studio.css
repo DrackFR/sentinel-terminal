@@ -187,6 +187,28 @@
 .sq-tb__asof [hidden] {
   display: none;
 }
+/* As-of editor popover (opened from the overflow menu at any width). */
+.sq-tb__asof-pop {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+}
+.sq-tb__asof-pop .ui-input {
+  width: 100%;
+}
+.sq-tb__asof-err {
+  color: var(--warn);
+  font-size: var(--fs-label);
+}
+.sq-tb__asof-err:empty {
+  display: none;
+}
+.sq-tb__asof-acts {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
 .sq-tb .ui-btn:focus-visible,
 .sq-tb .ui-select:focus-visible,
 .sq-tb .ui-seg__item:focus-visible {
@@ -559,6 +581,14 @@
   white-space: nowrap;
   font-weight: 500;
   color: var(--text-strong);
+}
+.sq-nb__chart-sub {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-label);
+  color: var(--text-muted);
 }
 .sq-nb__chart-src {
   flex: none;

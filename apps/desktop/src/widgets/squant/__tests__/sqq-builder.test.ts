@@ -2,7 +2,7 @@
 // SPEC-0016 §4.10 / §7 M1 SQQ Builder: lists come from the catalog responses (an injected extra
 // function appears without code change), stage edits re-emit SQQ text, Validate surfaces E301 and a
 // query without as_of cannot be inserted or saved, Run preview renders ≤ 100 rows, the loader is
-// tolerant, and re-emit stays inside the 16 ms budget.
+// tolerant, and a re-emit does bounded work (16 ms budget, A1.1 P-6 work-done bounds).
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createDemoSquantClient } from "../demo/client";
 import type { FunctionEntry, FunctionsRegistry } from "../shared/dto";
@@ -63,11 +63,6 @@ function key(target: HTMLElement, k: string): void {
   target.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
 }
 
-function p95(samples: readonly number[]): number {
-  const s = [...samples].sort((a, b) => a - b);
-  return s[Math.min(s.length - 1, Math.floor(s.length * 0.95))] ?? 0;
-}
-
 const byLabel = <T extends HTMLElement = HTMLInputElement>(root: ParentNode, label: string): T => {
   const n = [...root.querySelectorAll<T>("[aria-label]")].find((x) => x.getAttribute("aria-label") === label);
   if (n === undefined) throw new Error(`no control labelled ${label}`);
@@ -87,23 +82,12 @@ async function mount(client: SquantClient = clientWithExtra(), opts: { noProject
 
 const QUERY = `universe members("IDX:DEMO50") | select c = px.close, z = xs.zscore(qual.roe, by = ref.sector) | as_of ${AS_OF} adjust raw`;
 
-// Re-emit budget (SPEC-0016 §5: < 16 ms per edit), measured over 200 edits of one expression input.
-const perf = await (async () => {
-  const { b, host } = await mount();
-  b.load(QUERY);
-  const input = byLabel(host, "Expression 1");
-  for (let i = 0; i < 20; i += 1) type(input, `ts.avg(px.close, ${i + 2}B)`); // warm-up
-  const samples: number[] = [];
-  for (let i = 0; i < 200; i += 1) {
-    const t0 = performance.now();
-    type(input, `ts.avg(px.close, ${(i % 60) + 2}B)`);
-    samples.push(performance.now() - t0);
-  }
-  const ok = b.text().includes("ts.avg(px.close, ");
-  b.unmount();
-  host.remove();
-  return { p95: p95(samples), ok };
-})();
+// Re-emit budget (SPEC-0016 §5: 16 ms per edit) as work-done bounds (A1.1 P-6; the timing proxy is
+// perf/studio.perf.test.ts): a value edit re-emits the text without rebuilding any card.
+/** Elements an expression edit may create (code view line + status), measured per edit. */
+const BUILDER_EMIT_MAX_CREATES = 40;
+/** Elements an expression edit may add inside the stage cards (none: cards are not rebuilt). */
+const BUILDER_EMIT_CARD_NODES = 0;
 
 afterEach(() => {
   document.body.replaceChildren();
@@ -344,9 +328,31 @@ describe("SQQ Builder (SPEC-0016 §4.10)", () => {
     expect(host.childElementCount).toBe(0);
   });
 
-  it(`Builder re-emit on edit: p95=${perf.p95.toFixed(3)} ms over 200 edits (budget < 16 ms)`, () => {
-    expect(perf.ok).toBe(true);
-    expect(perf.p95).toBeLessThan(16);
+  it(`Builder re-emit on edit: 200 edits, each ≤ ${BUILDER_EMIT_MAX_CREATES} elements created and no card rebuilt`, async () => {
+    const { b, host } = await mount();
+    b.load(QUERY);
+    const input = byLabel(host, "Expression 1");
+    const cards = [...host.querySelectorAll(".sqqb-card")];
+    const mo = new MutationObserver(() => undefined);
+    mo.observe(host, { childList: true, subtree: true });
+    const create = vi.spyOn(document, "createElement");
+    for (let i = 0; i < 200; i += 1) {
+      create.mockClear();
+      mo.takeRecords();
+      const v = `ts.avg(px.close, ${(i % 60) + 2}B)`;
+      type(input, v);
+      expect(b.text(), v).toContain(`c = ${v}`);
+      expect(create.mock.calls.length, v).toBeLessThanOrEqual(BUILDER_EMIT_MAX_CREATES);
+      let inCards = 0;
+      for (const rec of mo.takeRecords()) if ((rec.target as Element).closest?.(".sqqb-card") != null) inCards += rec.addedNodes.length;
+      expect(inCards, v).toBeLessThanOrEqual(BUILDER_EMIT_CARD_NODES);
+    }
+    // The same card elements, still focused on the edited input.
+    expect([...host.querySelectorAll(".sqqb-card")]).toEqual(cards);
+    expect(document.activeElement === input || host.contains(input)).toBe(true);
+    create.mockRestore();
+    mo.disconnect();
+    b.unmount();
   });
 });
 

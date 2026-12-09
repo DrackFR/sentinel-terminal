@@ -8,14 +8,16 @@
 // Clearly a preview — live notebooks arrive with the embedded notebook engine (M3).
 import { Button, Chip, type Column, DataTable, Statement, icon } from "../../../ui";
 import type { OutputKind, OutputRendererHandle } from "../apps/contracts";
-import { initialValues } from "../shared/params";
 import type { LoadAppServices, RendererLookup } from "../shared/services";
 import { arrowInfo, renderOptions } from "../shared/arrow";
 import { renderMarkdown } from "../shared/markdown";
 import { Disposer, el } from "../shared/dom";
-import { DEMO_BASE_SEED, type DemoOutput, findDemoApp } from "../demo/apps";
+import { subtitleMeta } from "../shared/wire";
+import { type DemoOutput, findDemoApp } from "../demo/apps";
+import { demoAppRun, resolveDerivedOutputs } from "../demo/projects";
 import { DEMO_AS_OF } from "../demo/universe";
 import type { NotebookCellView, NotebookSnapshot } from "./extension-contract";
+import { fullText } from "../sqq/text";
 import { cellTokens, renderLine, toLines } from "./highlight";
 
 // ---- Output summaries ----
@@ -99,18 +101,8 @@ export function outputBlock(text: string, d?: Disposer): HTMLElement {
 }
 
 // ---- Demo-rendered outputs (charts, app cards) ----
-
-const runCache = new Map<string, readonly DemoOutput[]>();
-
-function demoOutputs(app: string): readonly DemoOutput[] | undefined {
-  const hit = runCache.get(app);
-  if (hit !== undefined) return hit;
-  const def = findDemoApp(app);
-  if (def === undefined) return undefined;
-  const run = def.generate(initialValues(def.spec), { seed: DEMO_BASE_SEED + def.appIndex, asOf: DEMO_AS_OF });
-  runCache.set(app, run.outputs);
-  return run.outputs;
-}
+// Drawn from the sample-app generators at the preview's as_of (the project's), the same runs that
+// the `[derived: …]` text outputs are computed from (demo/projects.ts), so text and charts agree.
 
 function renderOutput(find: RendererLookup, frame: HTMLElement, out: DemoOutput, extra: Readonly<Record<string, unknown>> = {}): OutputRendererHandle | undefined {
   const r = find(out.kind as OutputKind);
@@ -130,6 +122,8 @@ export interface NotebookPreviewOptions {
   readonly openCommand?: (code: string) => void;
   /** Loads the renderers (the `apps` chunk); without it chart outputs stay placeholders. */
   readonly loadApps?: LoadAppServices;
+  /** Initial as_of of the demo outputs (RFC 3339 UTC; default: the demo as-of). */
+  readonly asOf?: string;
 }
 
 export interface NotebookPreview {
@@ -137,6 +131,11 @@ export interface NotebookPreview {
   show(snapshot: NotebookSnapshot, counts: ReadonlyMap<string, number>): void;
   /** Present mode hides code cells (outputs and markdown stay). */
   setPresent(on: boolean): void;
+  /**
+   * The project's resolved as_of (an RFC 3339 instant): demo outputs re-render at it when it
+   * changes, unless `rerender` is false (the caller shows a notebook right after).
+   */
+  setAsOf(asOf: string, rerender?: boolean): void;
   selection(): readonly string[];
   onSelectionChange(cb: (ids: readonly string[]) => void): void;
   destroy(): void;
@@ -146,8 +145,10 @@ export function createNotebookPreview(opts: NotebookPreviewOptions = {}): Notebo
   const d = new Disposer();
   const root = el("div", "sq-nb");
   root.dataset["sqNotebookPreview"] = "";
+  root.dataset["asOf"] = opts.asOf ?? DEMO_AS_OF;
   const banner = el("div", "sq-nb__banner");
   const st = d.own(Statement({ lead: "Read-only preview.", rest: "Live notebooks arrive with the embedded notebook engine.", size: "sm" }));
+  fullText(st.el);
   const meta = el("span", "sq-nb__meta");
   banner.append(st.el, meta);
   const cellsHost = el("div", "sq-nb__cells");
@@ -158,6 +159,9 @@ export function createNotebookPreview(opts: NotebookPreviewOptions = {}): Notebo
   const collapsed = new Set<string>();
   let cellD = new Disposer();
   d.add(() => cellD.dispose());
+  let asOf = opts.asOf ?? DEMO_AS_OF;
+  let shown: { snap: NotebookSnapshot; counts: ReadonlyMap<string, number> } | undefined;
+  const demoOutputs = (app: string): readonly DemoOutput[] | undefined => (opts.demo === true && opts.loadApps !== undefined ? demoAppRun(app, asOf) : undefined);
 
   // Lazy output frames: drawn when scrolled into view. Without an IntersectionObserver (no layout
   // engine, e.g. tests) DOM-only outputs draw right after paint and canvas charts stay deferred.
@@ -256,12 +260,16 @@ export function createNotebookPreview(opts: NotebookPreviewOptions = {}): Notebo
     box.dataset["sqChart"] = `${p.app}:${p.output}`;
     const head = el("figcaption", "sq-nb__chart-head");
     const frame = el("div", "sq-nb__chart-frame");
-    const outs = opts.demo === true && opts.loadApps !== undefined ? demoOutputs(p.app) : undefined;
+    const outs = demoOutputs(p.app);
     const out = outs?.find((o) => o.id === p.output) ?? outs?.find((o) => o.kind !== "Table" && o.kind !== "Text" && o.kind !== "Kpi");
     head.append(
-      el("span", "sq-nb__chart-title", p.caption !== "" ? p.caption : `${p.app} · ${p.output}`),
+      fullText(el("span", "sq-nb__chart-title", p.caption !== "" ? p.caption : `${p.app} · ${p.output}`)),
       el("span", "sq-nb__chart-src", `.${p.app} · ${out !== undefined ? (KIND_LABEL[out.kind as OutputKind] ?? out.kind) : "chart"}${opts.demo === true ? " · Demo data" : ""}`),
     );
+    // The chart's own window and units (the generator's subtitle), so the caption never has to state them.
+    const subText = out !== undefined ? subtitleMeta(arrowInfo(out.arrow).metadata) : undefined;
+    if (subText !== undefined && subText !== "") head.insertBefore(fullText(el("span", "sq-nb__chart-sub", subText)), head.lastElementChild);
+    if (out !== undefined) box.dataset["asOf"] = asOf;
     box.append(head, frame);
     if (out === undefined) {
       frame.append(cd.own(Statement({ lead: "Chart output.", rest: "Rendered outputs arrive with the embedded notebook engine.", size: "sm" })).el);
@@ -300,7 +308,7 @@ export function createNotebookPreview(opts: NotebookPreviewOptions = {}): Notebo
     const head = el("div", "sq-nb__app-head");
     head.append(cd.own(Chip({ text: `.${p.app}`, kind: "code" })).el);
     const titles = el("div", "sq-nb__app-titles");
-    titles.append(el("span", "sq-nb__app-title", def?.spec.title ?? p.app), el("span", "sq-nb__app-meta", p.caption !== "" ? p.caption : def !== undefined ? `v${def.version} · dot app` : "app"));
+    titles.append(el("span", "sq-nb__app-title", def?.spec.title ?? p.app), fullText(el("span", "sq-nb__app-meta", p.caption !== "" ? p.caption : def !== undefined ? `v${def.version} · dot app` : "app")));
     head.append(titles);
     if (opts.openCommand !== undefined) {
       const open = opts.openCommand;
@@ -309,8 +317,9 @@ export function createNotebookPreview(opts: NotebookPreviewOptions = {}): Notebo
       head.append(b.el);
     }
     card.append(head);
-    const outs = opts.demo === true && opts.loadApps !== undefined ? demoOutputs(p.app) : undefined;
+    const outs = demoOutputs(p.app);
     const kpi = outs?.find((o) => o.kind === "Kpi");
+    if (kpi !== undefined) card.dataset["asOf"] = asOf;
     const load = opts.loadApps;
     if (kpi !== undefined) {
       const figs = el("div", "sq-nb__app-kpis");
@@ -342,7 +351,8 @@ export function createNotebookPreview(opts: NotebookPreviewOptions = {}): Notebo
 
   // ---- Cells ----
   const codeCell = (c: NotebookCellView, n: number | undefined, cell: HTMLElement, gutter: HTMLElement, body: HTMLElement, cd: Disposer): void => {
-    const summary = c.outputSummary !== undefined && c.outputSummary !== "" ? parseOutputSummary(c.outputSummary) : undefined;
+    const text = c.outputSummary !== undefined && c.outputSummary !== "" ? (opts.demo === true ? resolveDerivedOutputs(c.outputSummary, asOf) : c.outputSummary) : undefined;
+    const summary = text !== undefined ? parseOutputSummary(text) : undefined;
     const ran = summary !== undefined;
     const caret = el("button", "sq-nb__caret");
     caret.type = "button";
@@ -387,6 +397,7 @@ export function createNotebookPreview(opts: NotebookPreviewOptions = {}): Notebo
   return {
     el: root,
     show(snap, counts) {
+      shown = { snap, counts };
       cellD.dispose();
       cellD = new Disposer();
       const cd = cellD;
@@ -419,6 +430,13 @@ export function createNotebookPreview(opts: NotebookPreviewOptions = {}): Notebo
     },
     setPresent(on) {
       root.classList.toggle("is-present", on);
+    },
+    setAsOf(v, rerender = true) {
+      if (v === asOf) return;
+      asOf = v;
+      root.dataset["asOf"] = v;
+      // Only the demo outputs depend on it: re-render the shown notebook (selection and folds stay).
+      if (rerender && shown !== undefined && opts.demo === true) this.show(shown.snap, shown.counts);
     },
     selection: () => [...selected],
     onSelectionChange(cb) {

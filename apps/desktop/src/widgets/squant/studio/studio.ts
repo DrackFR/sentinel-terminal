@@ -62,6 +62,7 @@ export function mountStudio(container: HTMLElement, env: SquantTabEnv, opts: Stu
         onSqqEditor: () => openSqqBuilder(),
         onAsOf: (v) => {
           asOf = v;
+          preview.setAsOf(resolvedAsOf());
           paintStatus();
           consoleLog("info", `as_of set to ${v === "now" ? "now (resolved per run)" : v}; a live kernel restarts after confirmation.`);
         },
@@ -116,6 +117,7 @@ export function mountStudio(container: HTMLElement, env: SquantTabEnv, opts: Stu
     if (env.demo) {
       const note = el("span", "sq-status__demo");
       note.append(el("span", "sq-status__value", "Demo data"), el("span", "sq-status__label", "deterministic sample values, not market data"));
+      note.title = "Demo data · deterministic sample values, not market data";
       kids.push(note);
     }
     statusLine.replaceChildren(...kids);
@@ -140,7 +142,9 @@ export function mountStudio(container: HTMLElement, env: SquantTabEnv, opts: Stu
   const nbTabsHost = el("div", "sq-studio__nbtabs");
   const centreBody = el("div", "sq-studio__centre-body");
   centre.append(nbTabsHost, centreBody);
-  const preview = d.own(createNotebookPreview({ demo: env.demo, openCommand: (code) => env.openCommand(code), ...(env.loadApps !== undefined ? { loadApps: env.loadApps } : {}) }));
+  /** The project's as_of as an instant: a fixed instant, or "now" (the demo as-of on the demo client). */
+  const resolvedAsOf = (): string => (asOf === "now" ? (env.demo ? DEMO_AS_OF : new Date().toISOString().replace(/\.\d+Z$/, "Z")) : asOf);
+  const preview = d.own(createNotebookPreview({ demo: env.demo, asOf: resolvedAsOf(), openCommand: (code) => env.openCommand(code), ...(env.loadApps !== undefined ? { loadApps: env.loadApps } : {}) }));
   let nbTabs: ReturnType<typeof Tabs> | undefined;
   let centreExtra: { destroy(): void }[] = [];
   preview.onSelectionChange(() => undefined);
@@ -165,7 +169,13 @@ export function mountStudio(container: HTMLElement, env: SquantTabEnv, opts: Stu
   const railBoxes = new Map<RailTab, HTMLElement>();
   const contexts: ExtensionContext[] = [];
   const railTabs = d.own(Tabs({ items: railItems, activeId: railActive, size: "function", onSelect: (id) => selectRail(id as RailTab) }));
-  for (const b of railTabs.el.querySelectorAll<HTMLElement>("[data-id]")) b.dataset["sqRailTab"] = b.dataset["id"] ?? "";
+  const markRailTabs = (): void => {
+    for (const b of railTabs.el.querySelectorAll<HTMLElement>("[data-id]")) {
+      b.dataset["sqRailTab"] = b.dataset["id"] ?? "";
+      b.title = b.textContent ?? "";
+    }
+  };
+  markRailTabs();
   railTabsHost.append(railTabs.el);
 
   const consoleNow = (): string => (env.demo ? DEMO_AS_OF : new Date().toISOString());
@@ -180,7 +190,7 @@ export function mountStudio(container: HTMLElement, env: SquantTabEnv, opts: Stu
     client,
     demo: env.demo,
     projectId: () => project?.id,
-    defaultAsOf: () => (asOf === "now" ? (env.demo ? DEMO_AS_OF : new Date().toISOString().replace(/\.\d+Z$/, "Z")) : asOf),
+    defaultAsOf: () => resolvedAsOf(),
     openInBuilder: (text) => openSqqBuilder({ text }),
     openReference: (name) => {
       selectRail("reference");
@@ -239,7 +249,7 @@ export function mountStudio(container: HTMLElement, env: SquantTabEnv, opts: Stu
     railActive = id;
     ensureRail(id);
     railTabs.update({ activeId: id });
-    for (const b of railTabs.el.querySelectorAll<HTMLElement>("[data-id]")) b.dataset["sqRailTab"] = b.dataset["id"] ?? "";
+    markRailTabs();
     for (const [rid, box] of railBoxes) {
       box.hidden = rid !== id;
       railMounts.get(rid)?.setVisible(rid === id && visible);
@@ -387,6 +397,8 @@ export function mountStudio(container: HTMLElement, env: SquantTabEnv, opts: Stu
       asOf = p.as_of_default;
       // The toolbar shows the project's as_of (Fixed + instant, or Now) without echoing it to the console.
       toolbar.setAsOf(asOf);
+      // The preview's demo outputs follow it (re-drawn when the notebook is shown below).
+      preview.setAsOf(resolvedAsOf(), false);
       const nb = path ?? (switched ? t.files.find((f) => f.path.endsWith(".ipynb"))?.path : activePath);
       paintLibrary();
       if (nb !== undefined) await showNotebook(nb);

@@ -8,6 +8,7 @@ import { fieldSignature, type SqqCatalog, signature } from "./catalog";
 import { emitCall, fieldParams, functionParams, paramForm } from "./forms";
 import { type BuilderState, CANONICAL_ID, type NamedExpr, RFC3339, type SetOp, type UniverseTerm } from "./model";
 import { attachSuggest, expressionSource, fieldSource, functionSource, identifierSource } from "./suggest";
+import { fullText } from "./text";
 import { type WrappedInput, wrapInput } from "./wrap";
 
 export type CardId = "universe" | "let" | "where" | "select" | "group" | "dates" | "asof" | "order" | "options" | "shape" | "raw";
@@ -69,7 +70,7 @@ function row(...kids: HTMLElement[]): HTMLElement {
 
 function field(labelText: string, control: HTMLElement): HTMLElement {
   const r = el("div", "sqqb-kv");
-  r.append(el("span", "sqqb-kv__label", labelText), control);
+  r.append(fullText(el("span", "sqqb-kv__label", labelText)), control);
   return r;
 }
 
@@ -113,11 +114,18 @@ function ctorOptions(cat: SqqCatalog): { value: string; label: string }[] {
   return names.map((n) => ({ value: n, label: n }));
 }
 
-function idsValid(type: string, v: string): boolean {
+/** A `string` constructor param whose doc names a canonical id prefix takes canonical id literals. */
+function takesIds(p: { readonly type: string; readonly doc: string }): boolean {
+  return p.type === "string" && /\b(FIGI|LEI|ODI|IDX|PORT):/.test(p.doc);
+}
+
+function idsValid(v: string): boolean {
   const t = v.trim();
   if (t === "") return true;
-  if (type === "id...") return t.split(/[\s,]+/).filter((x) => x !== "").every((x) => CANONICAL_ID.test(x.replace(/^"|"$/g, "")));
-  return CANONICAL_ID.test(t.replace(/^"|"$/g, ""));
+  return t
+    .split(/[\s,]+/)
+    .filter((x) => x !== "")
+    .every((x) => CANONICAL_ID.test(x.replace(/^"|"$/g, "")));
 }
 
 function termRows(ctx: CardCtx, d: Disposer, t: UniverseTerm, i: number): HTMLElement[] {
@@ -167,21 +175,21 @@ function termRows(ctx: CardCtx, d: Disposer, t: UniverseTerm, i: number): HTMLEl
     );
   const out = [row(...head)];
   for (const p of ctx.cat.universeSigs.get(t.ctor) ?? []) {
-    const isId = p.type === "id" || p.type === "id...";
-    const ti = textInput(d, t.args[p.name] ?? "", `${t.ctor} ${p.name}`, isId ? (p.type === "id..." ? "FIGI:…, FIGI:…" : "IDX:… · FIGI:… · ODI:…") : p.default !== null ? p.default : p.type, (v) => {
+    const isId = takesIds(p);
+    const ti = textInput(d, t.args[p.name] ?? "", `${t.ctor} ${p.name}`, isId ? (/one or more/i.test(p.doc) ? "FIGI:…, FIGI:…" : "IDX:… · FIGI:… · ODI:…") : p.default !== null ? p.default : p.type, (v) => {
       t.args[p.name] = v;
-      if (isId) ti.update({ invalid: !idsValid(p.type, v) });
+      if (isId) ti.update({ invalid: !idsValid(v) });
       ctx.changed();
     });
     ti.el.classList.add("sqqb-grow");
     if (isId) {
-      ti.update({ invalid: !idsValid(p.type, t.args[p.name] ?? "") });
+      ti.update({ invalid: !idsValid(t.args[p.name] ?? "") });
       attachSuggest(ti.input, ti.el, { mode: "whole", source: identifierSource(ID_PREFIXES), onAccept: (v) => ((t.args[p.name] = v), ctx.changed()), openReference: (n) => ctx.env.openReference(n), browse: true }, d);
-    } else if (p.type === "any" || p.type === "universe") {
+    } else if (p.type === "any" || p.type === "universe" || p.type === "predicate") {
       attachSuggest(ti.input, ti.el, { mode: "token", source: expressionSource(ctx.cat), onAccept: (v) => ((t.args[p.name] = v), ctx.changed()), openReference: (n) => ctx.env.openReference(n) }, d);
     }
     const lab = el("span", "sqqb-kv__label", `${p.name}${p.required ? "" : "?"}`);
-    d.add(attachTooltip(lab, p.doc));
+    d.add(attachTooltip(lab, `${lab.textContent ?? ""} · ${p.doc}`));
     const r = el("div", "sqqb-kv sqqb-kv--arg");
     r.append(lab, ti.el);
     out.push(r);
@@ -304,7 +312,7 @@ function composer(ctx: CardCtx, d: Disposer): HTMLElement {
     const head = el("div", "sqqb-composer__head");
     head.append(
       d.own(Chip({ text: fieldEntry !== undefined ? (name.split(".")[0] ?? name) : (fnEntry?.namespace ?? ""), kind: "code" })).el,
-      el("span", "sqqb-composer__sig", fieldEntry !== undefined ? fieldSignature(fieldEntry) : signature(fnEntry as NonNullable<typeof fnEntry>)),
+      fullText(el("span", "sqqb-composer__sig", fieldEntry !== undefined ? fieldSignature(fieldEntry) : signature(fnEntry as NonNullable<typeof fnEntry>))),
       refButton(formD, name, ctx.env),
     );
     const doc = el("div", "sqqb-note", fieldEntry?.doc ?? fnEntry?.doc ?? "");
@@ -486,7 +494,7 @@ const optionsCard: CardSpec = {
         ctx.changed();
       });
       const lab = el("span", "sqqb-kv__label", o.key);
-      d.add(attachTooltip(lab, o.entry.doc));
+      d.add(attachTooltip(lab, `${o.key} · ${o.entry.doc}`));
       const r = el("div", "sqqb-kv");
       r.append(lab, sel);
       return r;
@@ -589,7 +597,7 @@ export function renderCard(host: HTMLElement, id: CardId, ctx: CardCtx, d: Dispo
   }
   const head = el("div", "sqqb-card__head");
   const count = cardCount(id, ctx.state());
-  head.append(el("span", "sq-label sqqb-card__title", spec.title), el("span", "sqqb-card__desc", CARD_DESC[id]), el("span", "sqqb-spacer"));
+  head.append(el("span", "sq-label sqqb-card__title", spec.title), fullText(el("span", "sqqb-card__desc", CARD_DESC[id])), el("span", "sqqb-spacer"));
   if (count !== "") head.append(el("span", `sqqb-card__count${count === "none" ? " is-none" : ""}`, count));
   if (spec.add !== undefined) {
     const add = spec.add;

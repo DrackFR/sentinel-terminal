@@ -125,38 +125,38 @@
    "params": [
     {
      "name": "asset_class",
-     "type": "utf8...",
+     "type": "string",
      "required": false,
      "default": null,
-     "doc": "Asset class or set of classes."
+     "doc": "Asset class or set of classes: a value or (values)."
     },
     {
      "name": "country",
-     "type": "utf8...",
+     "type": "string",
      "required": false,
      "default": null,
-     "doc": "ISO country code or set."
+     "doc": "ISO country code or set: a value or (values)."
     },
     {
      "name": "mic",
-     "type": "utf8...",
+     "type": "string",
      "required": false,
      "default": null,
-     "doc": "Exchange MIC or set."
+     "doc": "Exchange MIC or set: a value or (values)."
     },
     {
      "name": "currency",
-     "type": "utf8...",
+     "type": "string",
      "required": false,
      "default": null,
-     "doc": "ISO currency or set."
+     "doc": "ISO currency or set: a value or (values)."
     },
     {
      "name": "sector",
-     "type": "utf8...",
+     "type": "string",
      "required": false,
      "default": null,
-     "doc": "Sector or set."
+     "doc": "Sector or set: a value or (values)."
     }
    ],
    "returns": "universe",
@@ -181,28 +181,28 @@
    "params": [
     {
      "name": "instant",
-     "type": "date",
+     "type": "syntax",
      "required": true,
      "default": null,
-     "doc": "RFC 3339 UTC instant."
+     "doc": "RFC 3339 UTC instant (mandatory knowledge cut-off)."
     },
     {
      "name": "pit",
-     "type": "enum(rolling|fixed)",
+     "type": "word",
      "required": false,
      "default": "rolling",
-     "doc": "Per-date (rolling) or single (fixed) knowledge cut-off."
+     "doc": "rolling | fixed: per-date (rolling) or single (fixed) knowledge cut-off."
     },
     {
      "name": "adjust",
-     "type": "enum(raw|split_adjusted|total_return)",
+     "type": "word",
      "required": false,
      "default": null,
-     "doc": "Price adjustment; required with adjustment-sensitive fields (E303)."
+     "doc": "raw | split_adjusted | total_return: price adjustment; required with adjustment-sensitive fields (E303)."
     },
     {
      "name": "currency",
-     "type": "utf8",
+     "type": "string",
      "required": false,
      "default": null,
      "doc": "Output currency for monetary fields."
@@ -242,7 +242,7 @@
     },
     {
      "name": "by",
-     "type": "key",
+     "type": "by",
      "required": false,
      "default": null,
      "doc": "Group key or tuple of keys, e.g. ref.sector or (ref.sector, ref.country)."
@@ -334,10 +334,17 @@
    "params": [
     {
      "name": "a",
-     "type": "any...",
+     "type": "any",
      "required": true,
      "default": null,
-     "doc": "Two or more values of one type."
+     "doc": "First value."
+    },
+    {
+     "name": "b",
+     "type": "any",
+     "required": true,
+     "default": null,
+     "doc": "Second value; more values may follow."
     }
    ],
    "returns": "same_as_arg(0)",
@@ -360,10 +367,17 @@
    "params": [
     {
      "name": "a",
-     "type": "utf8...",
+     "type": "utf8",
      "required": true,
      "default": null,
-     "doc": "Two or more texts."
+     "doc": "First text."
+    },
+    {
+     "name": "b",
+     "type": "utf8",
+     "required": true,
+     "default": null,
+     "doc": "Second text; more texts may follow."
     }
    ],
    "returns": "utf8",
@@ -447,24 +461,24 @@
    "params": [
     {
      "name": "range",
-     "type": "window",
+     "type": "syntax",
      "required": true,
      "default": null,
      "doc": "date..date, or relative bounds such as -1Y..0D."
     },
     {
      "name": "freq",
-     "type": "enum(D|W|M|Q|Y)",
+     "type": "word",
      "required": false,
      "default": "D",
-     "doc": "Evaluation frequency."
+     "doc": "D | W | M | Q | Y: evaluation frequency."
     },
     {
      "name": "fill",
-     "type": "enum(none|prev)",
+     "type": "syntax",
      "required": false,
      "default": "none",
-     "doc": "none, prev or prev(n)."
+     "doc": "none, prev or prev(n): carry the last value forward up to n steps."
     }
    ],
    "returns": "stage",
@@ -553,7 +567,7 @@
     },
     {
      "name": "by",
-     "type": "key",
+     "type": "by",
      "required": false,
      "default": null,
      "doc": "Group key or tuple of keys, e.g. ref.sector or (ref.sector, ref.country)."
@@ -748,10 +762,17 @@
    "params": [
     {
      "name": "a",
-     "type": "num...",
+     "type": "num",
      "required": true,
      "default": null,
-     "doc": "Two or more values."
+     "doc": "First value."
+    },
+    {
+     "name": "b",
+     "type": "num",
+     "required": true,
+     "default": null,
+     "doc": "Second value; more values may follow."
     }
    ],
    "returns": "f64",
@@ -774,7 +795,7 @@
    "params": [
     {
      "name": "keys",
-     "type": "key...",
+     "type": "by",
      "required": true,
      "default": null,
      "doc": "[alias =] key expression (Utf8, I64, Bool or Date), at most 8."
@@ -800,14 +821,14 @@
    "params": [
     {
      "name": "holder",
-     "type": "id",
+     "type": "string",
      "required": true,
      "default": null,
      "doc": "ODI:<holder> (disclosed holdings) or PORT:<name> (local portfolio)."
     },
     {
      "name": "at",
-     "type": "date",
+     "type": "dbound",
      "required": false,
      "default": null,
      "doc": "Disclosure date bound (date or relative); defaults to each evaluation date."
@@ -836,10 +857,10 @@
    "params": [
     {
      "name": "id",
-     "type": "id...",
+     "type": "string",
      "required": true,
      "default": null,
-     "doc": "One or more canonical literals (FIGI:, LEI:, ODI:)."
+     "doc": "One or more canonical literals (FIGI:, LEI:, ODI:), separated by commas."
     }
    ],
    "returns": "universe",
@@ -963,10 +984,17 @@
    "params": [
     {
      "name": "a",
-     "type": "num...",
+     "type": "num",
      "required": true,
      "default": null,
-     "doc": "Two or more values."
+     "doc": "First value."
+    },
+    {
+     "name": "b",
+     "type": "num",
+     "required": true,
+     "default": null,
+     "doc": "Second value; more values may follow."
     }
    ],
    "returns": "f64",
@@ -1015,7 +1043,7 @@
    "params": [
     {
      "name": "name",
-     "type": "key",
+     "type": "syntax",
      "required": true,
      "default": null,
      "doc": "Binding name."
@@ -1081,7 +1109,7 @@
     },
     {
      "name": "mic",
-     "type": "utf8",
+     "type": "string",
      "required": true,
      "default": null,
      "doc": "Exchange MIC."
@@ -1187,7 +1215,7 @@
    "params": [
     {
      "name": "index",
-     "type": "id",
+     "type": "string",
      "required": true,
      "default": null,
      "doc": "An index literal, IDX:<index_id>."
@@ -1281,7 +1309,7 @@
     },
     {
      "name": "by",
-     "type": "key",
+     "type": "by",
      "required": true,
      "default": null,
      "doc": "Group key or tuple of keys (required)."
@@ -1307,7 +1335,7 @@
    "params": [
     {
      "name": "id",
-     "type": "id",
+     "type": "string",
      "required": true,
      "default": null,
      "doc": "A FIGI literal, e.g. \"FIGI:…\"."
@@ -1340,7 +1368,7 @@
    "params": [
     {
      "name": "opts",
-     "type": "any...",
+     "type": "syntax",
      "required": true,
      "default": null,
      "doc": "key = value pairs: nulls, sort, date_format, scale, addcols."
@@ -1366,13 +1394,13 @@
    "params": [
     {
      "name": "value",
-     "type": "enum(none|meta)",
+     "type": "word",
      "required": false,
      "default": "none",
-     "doc": "One of none, meta."
+     "doc": "none | meta."
     }
    ],
-   "returns": "option",
+   "returns": "stage",
    "alias_of": null,
    "aliases": [],
    "datasets": [],
@@ -1392,13 +1420,13 @@
    "params": [
     {
      "name": "value",
-     "type": "enum(date|timestamp)",
+     "type": "word",
      "required": false,
      "default": "date",
-     "doc": "One of date, timestamp."
+     "doc": "date | timestamp."
     }
    ],
-   "returns": "option",
+   "returns": "stage",
    "alias_of": null,
    "aliases": [],
    "datasets": [],
@@ -1418,13 +1446,13 @@
    "params": [
     {
      "name": "value",
-     "type": "enum(keep|drop_empty_rows|drop_any)",
+     "type": "word",
      "required": false,
      "default": "keep",
-     "doc": "One of keep, drop_empty_rows, drop_any."
+     "doc": "keep | drop_empty_rows | drop_any."
     }
    ],
-   "returns": "option",
+   "returns": "stage",
    "alias_of": null,
    "aliases": [],
    "datasets": [],
@@ -1444,13 +1472,13 @@
    "params": [
     {
      "name": "value",
-     "type": "enum(none|k|m|bn|tn)",
+     "type": "word",
      "required": false,
      "default": "none",
-     "doc": "One of none, k, m, bn, tn."
+     "doc": "none | k | m | bn | tn."
     }
    ],
-   "returns": "option",
+   "returns": "stage",
    "alias_of": null,
    "aliases": [],
    "datasets": [],
@@ -1470,13 +1498,13 @@
    "params": [
     {
      "name": "value",
-     "type": "enum(date_id|id_date)",
+     "type": "word",
      "required": false,
      "default": "date_id",
-     "doc": "One of date_id, id_date."
+     "doc": "date_id | id_date."
     }
    ],
-   "returns": "option",
+   "returns": "stage",
    "alias_of": null,
    "aliases": [],
    "datasets": [],
@@ -1503,10 +1531,10 @@
     },
     {
      "name": "dir",
-     "type": "enum(asc|desc)",
+     "type": "word",
      "required": false,
      "default": "asc",
-     "doc": "Direction."
+     "doc": "asc | desc: direction."
     }
    ],
    "returns": "stage",
@@ -1569,7 +1597,7 @@
     },
     {
      "name": "by",
-     "type": "key",
+     "type": "by",
      "required": false,
      "default": null,
      "doc": "Group key or tuple of keys, e.g. ref.sector or (ref.sector, ref.country)."
@@ -1595,14 +1623,14 @@
    "params": [
     {
      "name": "anchor",
-     "type": "id",
+     "type": "string",
      "required": true,
      "default": null,
      "doc": "FIGI:<anchor> instrument."
     },
     {
      "name": "scheme",
-     "type": "utf8",
+     "type": "string",
      "required": false,
      "default": "\"sector\"",
      "doc": "\"sector\" or \"curated:<id>\"."
@@ -1631,7 +1659,7 @@
    "params": [
     {
      "name": "name",
-     "type": "utf8",
+     "type": "string",
      "required": true,
      "default": null,
      "doc": "Local portfolio name."
@@ -1754,7 +1782,7 @@
     },
     {
      "name": "by",
-     "type": "key",
+     "type": "by",
      "required": false,
      "default": null,
      "doc": "Group key or tuple of keys, e.g. ref.sector or (ref.sector, ref.country)."
@@ -1829,10 +1857,10 @@
     },
     {
      "name": "R",
-     "type": "enum(avg|sum|min|max|median|std|var|skew|kurt|first|last|count|product|cagr)",
+     "type": "reducer",
      "required": true,
      "default": null,
-     "doc": "Reducer name; canonicalised to ts.R(x, w)."
+     "doc": "avg, sum, min, max, median, std, var, skew, kurt, first, last, count, product, cagr: reducer name; canonicalised to ts.R(x, w)."
     },
     {
      "name": "min_obs",
@@ -2060,7 +2088,7 @@
    "params": [
     {
      "name": "name",
-     "type": "utf8",
+     "type": "string",
      "required": true,
      "default": null,
      "doc": "Saved universe name."
@@ -2093,7 +2121,7 @@
     },
     {
      "name": "predicate",
-     "type": "any",
+     "type": "predicate",
      "required": true,
      "default": null,
      "doc": "Boolean expression; xs.* inside it ranges over the base members."
@@ -2119,7 +2147,7 @@
    "params": [
     {
      "name": "items",
-     "type": "any...",
+     "type": "syntax",
      "required": true,
      "default": null,
      "doc": "[alias =] expression, separated by commas."
@@ -2145,10 +2173,10 @@
    "params": [
     {
      "name": "shape",
-     "type": "enum(long|wide)",
+     "type": "word",
      "required": true,
      "default": null,
-     "doc": "long (one row per date and instrument) or wide."
+     "doc": "long | wide: long (one row per date and instrument) or wide."
     }
    ],
    "returns": "stage",
@@ -3450,7 +3478,7 @@
    "params": [
     {
      "name": "name",
-     "type": "utf8",
+     "type": "string",
      "required": true,
      "default": null,
      "doc": "Watchlist name."
@@ -3502,7 +3530,7 @@
    "params": [
     {
      "name": "predicate",
-     "type": "any",
+     "type": "predicate",
      "required": true,
      "default": null,
      "doc": "Boolean expression."
@@ -3542,7 +3570,7 @@
     },
     {
      "name": "by",
-     "type": "key",
+     "type": "by",
      "required": false,
      "default": null,
      "doc": "Group key or tuple of keys, e.g. ref.sector or (ref.sector, ref.country)."
@@ -3575,7 +3603,7 @@
     },
     {
      "name": "by",
-     "type": "key",
+     "type": "by",
      "required": false,
      "default": null,
      "doc": "Group key or tuple of keys, e.g. ref.sector or (ref.sector, ref.country)."
@@ -3615,7 +3643,7 @@
     },
     {
      "name": "by",
-     "type": "key",
+     "type": "by",
      "required": false,
      "default": null,
      "doc": "Group key or tuple of keys, e.g. ref.sector or (ref.sector, ref.country)."
@@ -3655,7 +3683,7 @@
     },
     {
      "name": "by",
-     "type": "key",
+     "type": "by",
      "required": false,
      "default": null,
      "doc": "Group key or tuple of keys, e.g. ref.sector or (ref.sector, ref.country)."
@@ -3697,7 +3725,7 @@
     },
     {
      "name": "by",
-     "type": "key",
+     "type": "by",
      "required": false,
      "default": null,
      "doc": "Group key or tuple of keys, e.g. ref.sector or (ref.sector, ref.country)."
@@ -3730,7 +3758,7 @@
     },
     {
      "name": "by",
-     "type": "key",
+     "type": "by",
      "required": false,
      "default": null,
      "doc": "Group key or tuple of keys, e.g. ref.sector or (ref.sector, ref.country)."
@@ -3770,7 +3798,7 @@
     },
     {
      "name": "by",
-     "type": "key",
+     "type": "by",
      "required": false,
      "default": null,
      "doc": "Group key or tuple of keys, e.g. ref.sector or (ref.sector, ref.country)."
@@ -3803,7 +3831,7 @@
     },
     {
      "name": "by",
-     "type": "key",
+     "type": "by",
      "required": false,
      "default": null,
      "doc": "Group key or tuple of keys, e.g. ref.sector or (ref.sector, ref.country)."
@@ -3838,7 +3866,7 @@
     },
     {
      "name": "by",
-     "type": "key",
+     "type": "by",
      "required": false,
      "default": null,
      "doc": "Group key or tuple of keys, e.g. ref.sector or (ref.sector, ref.country)."
@@ -3871,7 +3899,7 @@
     },
     {
      "name": "by",
-     "type": "key",
+     "type": "by",
      "required": false,
      "default": null,
      "doc": "Group key or tuple of keys, e.g. ref.sector or (ref.sector, ref.country)."
@@ -3904,7 +3932,7 @@
     },
     {
      "name": "by",
-     "type": "key",
+     "type": "by",
      "required": false,
      "default": null,
      "doc": "Group key or tuple of keys, e.g. ref.sector or (ref.sector, ref.country)."
@@ -3937,7 +3965,7 @@
     },
     {
      "name": "by",
-     "type": "key",
+     "type": "by",
      "required": false,
      "default": null,
      "doc": "Group key or tuple of keys, e.g. ref.sector or (ref.sector, ref.country)."
@@ -3970,7 +3998,7 @@
     },
     {
      "name": "by",
-     "type": "key",
+     "type": "by",
      "required": true,
      "default": null,
      "doc": "Group key or tuple of keys (required)."
@@ -4005,7 +4033,7 @@
     },
     {
      "name": "by",
-     "type": "key",
+     "type": "by",
      "required": false,
      "default": null,
      "doc": "Group key or tuple of keys, e.g. ref.sector or (ref.sector, ref.country)."
@@ -4047,7 +4075,7 @@
     },
     {
      "name": "by",
-     "type": "key",
+     "type": "by",
      "required": false,
      "default": null,
      "doc": "Group key or tuple of keys, e.g. ref.sector or (ref.sector, ref.country)."
@@ -4080,7 +4108,7 @@
     },
     {
      "name": "by",
-     "type": "key",
+     "type": "by",
      "required": false,
      "default": null,
      "doc": "Group key or tuple of keys, e.g. ref.sector or (ref.sector, ref.country)."
@@ -4115,7 +4143,7 @@
     },
     {
      "name": "by",
-     "type": "key",
+     "type": "by",
      "required": false,
      "default": null,
      "doc": "Group key or tuple of keys, e.g. ref.sector or (ref.sector, ref.country)."
@@ -4148,7 +4176,7 @@
     },
     {
      "name": "by",
-     "type": "key",
+     "type": "by",
      "required": false,
      "default": null,
      "doc": "Group key or tuple of keys, e.g. ref.sector or (ref.sector, ref.country)."
@@ -4181,7 +4209,7 @@
     },
     {
      "name": "by",
-     "type": "key",
+     "type": "by",
      "required": false,
      "default": null,
      "doc": "Group key or tuple of keys, e.g. ref.sector or (ref.sector, ref.country)."
@@ -4221,7 +4249,7 @@
     },
     {
      "name": "by",
-     "type": "key",
+     "type": "by",
      "required": false,
      "default": null,
      "doc": "Group key or tuple of keys, e.g. ref.sector or (ref.sector, ref.country)."
@@ -4254,7 +4282,7 @@
     },
     {
      "name": "by",
-     "type": "key",
+     "type": "by",
      "required": false,
      "default": null,
      "doc": "Group key or tuple of keys, e.g. ref.sector or (ref.sector, ref.country)."
@@ -4294,7 +4322,7 @@
     },
     {
      "name": "by",
-     "type": "key",
+     "type": "by",
      "required": false,
      "default": null,
      "doc": "Group key or tuple of keys, e.g. ref.sector or (ref.sector, ref.country)."
@@ -4334,7 +4362,7 @@
     },
     {
      "name": "by",
-     "type": "key",
+     "type": "by",
      "required": false,
      "default": null,
      "doc": "Group key or tuple of keys, e.g. ref.sector or (ref.sector, ref.country)."
@@ -4369,7 +4397,7 @@
     },
     {
      "name": "by",
-     "type": "key",
+     "type": "by",
      "required": false,
      "default": null,
      "doc": "Group key or tuple of keys, e.g. ref.sector or (ref.sector, ref.country)."
@@ -4430,7 +4458,7 @@
     },
     {
      "name": "by",
-     "type": "key",
+     "type": "by",
      "required": false,
      "default": null,
      "doc": "Group key or tuple of keys, e.g. ref.sector or (ref.sector, ref.country)."

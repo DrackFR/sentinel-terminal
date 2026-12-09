@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // SPEC-0016 §4.10 / §7 M1 SQQ Reference: search over the registry and field catalog responses (an
-// injected function appears without code change) within p95 < 16 ms per keystroke, detail pane
+// injected function appears without code change) with bounded work per keystroke, detail pane
 // (signature, parameters, PIT, gated datasets with availability, examples), Open in Builder loads
 // the example into a Builder, Copy writes the clipboard, and fields list unit/PIT/adjustment/params.
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -49,11 +49,6 @@ function env(client: SquantClient, openInBuilder: (t: string) => void = () => un
   return { client, demo: true, refs, projectId: () => "p1", defaultAsOf: () => AS_OF, openInBuilder, openReference: (n) => refs.push(n) };
 }
 
-function p95(samples: readonly number[]): number {
-  const s = [...samples].sort((a, b) => a - b);
-  return s[Math.min(s.length - 1, Math.floor(s.length * 0.95))] ?? 0;
-}
-
 async function mount(client: SquantClient = clientWithExtra(), openInBuilder?: (t: string) => void): Promise<{ r: SqqReferenceMount; host: HTMLElement }> {
   const host = document.createElement("div");
   document.body.append(host);
@@ -65,25 +60,18 @@ async function mount(client: SquantClient = clientWithExtra(), openInBuilder?: (
 const listKeys = (host: HTMLElement): string[] => [...host.querySelectorAll<HTMLElement>(".sqqr__list .ui-table__row")].map((r) => r.dataset["key"] ?? "");
 const detail = (host: HTMLElement): HTMLElement => host.querySelector(".sqqr__detail") as HTMLElement;
 
-// Search budget (SPEC-0016 §5: p95 < 16 ms per keystroke over the full registry): 200 keystrokes,
-// each a full `search()` (index query + result list re-render).
-const perf = await (async () => {
-  const { r, host } = await mount();
-  const words = ["ts.avg", "zscore by sector", "known_at", "fa.revenue", "volatility", "rolling", "market cap", "options.nulls", "point in time", "xs.wav", "estimate", "universe members", "drawdown"];
-  const keystrokes: string[] = [];
-  while (keystrokes.length < 200) for (const w of words) for (let i = 1; i <= w.length && keystrokes.length < 200; i += 1) keystrokes.push(w.slice(0, i));
-  const entries = host.querySelector(".sqqr__count")?.textContent ?? "";
-  for (const q of words) r.search(q); // warm-up
-  const samples: number[] = [];
-  for (const q of keystrokes) {
-    const t0 = performance.now();
-    r.search(q);
-    samples.push(performance.now() - t0);
-  }
-  r.unmount();
-  host.remove();
-  return { p95: p95(samples), n: samples.length, entries };
-})();
+// Search budget (SPEC-0016 §5: 16 ms per keystroke) as work-done bounds (A1.1 P-6; the timing proxy
+// is perf/studio.perf.test.ts): per keystroke the list renders at most the kit's row window whatever
+// the number of matches, builds DOM only for those rows, and reuses its table within a mode.
+/** Rows the result list may render per keystroke (the kit DataTable windows above this many). */
+const REFERENCE_ROW_WINDOW = 100;
+/** Elements created per rendered result row (row, cells, chip) … */
+const REFERENCE_CREATES_PER_ROW = 10;
+/** … plus this many per keystroke (tabs, count, empty state). */
+const REFERENCE_CREATES_FIXED = 40;
+const KEYSTROKE_WORDS = ["ts.avg", "zscore by sector", "known_at", "fa.revenue", "volatility", "rolling", "market cap", "options.nulls", "point in time", "xs.wav", "estimate", "universe members", "drawdown", "a"];
+const KEYSTROKES: string[] = [];
+while (KEYSTROKES.length < 200) for (const w of KEYSTROKE_WORDS) for (let i = 1; i <= w.length && KEYSTROKES.length < 200; i += 1) KEYSTROKES.push(w.slice(0, i));
 
 afterEach(() => {
   document.body.replaceChildren();
@@ -124,7 +112,7 @@ describe("SQQ Reference (SPEC-0016 §4.10)", () => {
     r.show("holdings");
     const d = detail(host);
     expect(d.querySelector(".sqqr__title")?.textContent).toBe("holdings");
-    expect(d.querySelector(".sqqr__sig")?.textContent).toBe("holdings(holder: id [, at: date]) → universe");
+    expect(d.querySelector(".sqqr__sig")?.textContent).toBe("holdings(holder: string [, at: dbound]) → universe");
     expect([...d.querySelectorAll(".sqqr__params .ui-table__row")].map((x) => x.getAttribute("data-key"))).toEqual(["holder", "at"]);
     expect(d.querySelector(".sqqr__pit")?.textContent).toMatch(/report_date/);
     const ds = [...d.querySelectorAll<HTMLElement>(".sqqr__dataset")].map((x) => `${x.dataset["dataset"]}:${x.querySelector(".sq-badge")?.textContent}`);
@@ -199,8 +187,35 @@ describe("SQQ Reference (SPEC-0016 §4.10)", () => {
     expect(host.childElementCount).toBe(0);
   });
 
-  it(`Reference search over ${perf.entries}: p95=${perf.p95.toFixed(3)} ms over ${perf.n} keystrokes (budget < 16 ms)`, () => {
-    expect(perf.n).toBe(200);
-    expect(perf.p95).toBeLessThan(16);
+  it(`Reference search: ${KEYSTROKES.length} keystrokes, each rendering ≤ ${REFERENCE_ROW_WINDOW} rows with ≤ ${REFERENCE_CREATES_PER_ROW} elements per row`, async () => {
+    const { r, host } = await mount();
+    expect(KEYSTROKES.length).toBe(200);
+    const create = vi.spyOn(document, "createElement");
+    let largest = 0;
+    let lastTable: Element | null = null;
+    let lastMode = "";
+    for (const q of KEYSTROKES) {
+      create.mockClear();
+      r.search(q);
+      const rows = host.querySelectorAll(".sqqr__list .ui-table__row, .sqqr__list .ui-table__group").length;
+      const matches = Number(/^(\d+) matches$/.exec(host.querySelector(".sqqr__count")?.textContent ?? "")?.[1] ?? 0);
+      largest = Math.max(largest, matches);
+      expect(rows, q).toBeLessThanOrEqual(REFERENCE_ROW_WINDOW);
+      expect(create.mock.calls.length, q).toBeLessThanOrEqual(REFERENCE_CREATES_PER_ROW * rows + REFERENCE_CREATES_FIXED);
+      // Same section and search mode → the same table instance gets new rows (no remount).
+      const table = host.querySelector(".sqqr__list .ui-table");
+      const mode = `${host.querySelector('[role="tab"][aria-selected="true"]')?.textContent?.split(" ")[0] ?? ""}`;
+      if (table !== null && lastTable !== null && mode === lastMode) expect(table, q).toBe(lastTable);
+      lastTable = table;
+      lastMode = mode;
+    }
+    // The sequence includes a query with more matches than the window (so windowing is exercised).
+    expect(largest).toBeGreaterThan(REFERENCE_ROW_WINDOW);
+    // Browsing the whole registry (empty query) is windowed too.
+    create.mockClear();
+    r.search("");
+    expect(host.querySelectorAll(".sqqr__list .ui-table__row, .sqqr__list .ui-table__group").length).toBeLessThanOrEqual(REFERENCE_ROW_WINDOW);
+    create.mockRestore();
+    r.unmount();
   });
 });

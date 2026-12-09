@@ -29,10 +29,25 @@ export interface SqqCatalog {
   readonly sampleUniverse: string;
 }
 
-/** `enum(a|b|c)` → ["a", "b", "c"], otherwise []. */
+/** Field catalog `enum(a|b|c)` → ["a", "b", "c"], otherwise []. */
 export function enumChoices(type: string): string[] {
   const m = /^enum\((.*)\)$/.exec(type);
   return m === null ? [] : (m[1] ?? "").split("|").filter((x) => x !== "");
+}
+
+/**
+ * Allowed values of a registry `word` / `reducer` param. `squant.functions.v1` has no choice field
+ * (SPEC-0015 §4.5.2, A1.1): the values lead the param's doc ("keep | drop_any: …", "avg, sum, …").
+ * Nothing recognisable → [] (the Builder then shows a free-text input).
+ */
+export function docChoices(doc: string): string[] {
+  const m = /^\s*([A-Za-z0-9_]+(?:\s*[|,]\s*[A-Za-z0-9_]+)+)(?=\s*(?:[:.(]|$))/.exec(doc);
+  return m === null ? [] : (m[1] ?? "").split(/[|,]/).map((x) => x.trim()).filter((x) => x !== "");
+}
+
+/** Choices of a registry param: only `word` and `reducer` params enumerate values (in their doc). */
+export function paramChoices(p: FnParam): string[] {
+  return p.type === "word" || p.type === "reducer" ? docChoices(p.doc) : [];
 }
 
 export function isExpressionFn(e: FunctionEntry): boolean {
@@ -78,7 +93,9 @@ export function buildCatalog(reg: FunctionsRegistry, cat: FieldsCatalog, dataset
     .filter((e) => e.namespace === "option")
     .map((entry) => {
       const p = entry.params[0];
-      return { key: entry.name.replace(/^[a-z_]+\./, ""), entry, choices: p !== undefined ? enumChoices(p.type) : [], def: p?.default ?? null };
+      // The values sit in the param's doc, or (as the registry writes it) in the entry's own doc.
+      const choices = p === undefined ? [] : paramChoices(p).length > 0 ? paramChoices(p) : p.type === "word" ? docChoices(entry.doc) : [];
+      return { key: entry.name.replace(/^[a-z_]+\./, ""), entry, choices, def: p?.default ?? null };
     });
   let sampleUniverse = "";
   for (const e of functions)

@@ -15,7 +15,9 @@ export const INSPECTOR_EXTENSION: StudioExtension = {
     const root = el("div", "sq-inspector");
     root.dataset["sqPanel"] = "inspector";
     const head = el("div", "sq-railhead");
-    head.append(el("span", "sq-railhead__title", "Inspector"), el("span", "sq-railhead__desc", "demo extension"), el("span", "sq-railhead__meta", "host-gated"));
+    const desc = el("span", "sq-railhead__desc", "demo extension");
+    desc.title = "demo extension";
+    head.append(el("span", "sq-railhead__title", "Inspector"), desc, el("span", "sq-railhead__meta", "host-gated"));
     const intro = d.own(Statement({ lead: "Every read, edit and run asks first.", rest: "Approval cards open above the rail; nothing happens until you approve.", size: "sm" }));
     const active = el("div", "sq-inspector__active");
     const activeText = el("span", "sq-inspector__path");

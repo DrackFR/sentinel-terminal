@@ -4,8 +4,9 @@
 import { Select, TextInput, attachTooltip } from "../../../ui";
 import type { FieldEntry, FunctionEntry } from "../shared/dto";
 import { type Disposer, el } from "../shared/dom";
-import { enumChoices, type SqqCatalog } from "./catalog";
+import { enumChoices, paramChoices, type SqqCatalog } from "./catalog";
 import { quote, squash, unquote } from "./model";
+import { fullText } from "./text";
 import { wrapInput } from "./wrap";
 import { attachSuggest, expressionSource } from "./suggest";
 
@@ -16,10 +17,12 @@ export interface FormParam {
   readonly def: string | null;
   readonly choices: readonly string[];
   readonly doc: string;
+  /** The argument is a string literal: typed text is quoted on emit. */
+  readonly literal: boolean;
 }
 
 export function functionParams(e: FunctionEntry): FormParam[] {
-  return e.params.map((p) => ({ name: p.name, type: p.type, required: p.required, def: p.default, choices: enumChoices(p.type), doc: p.doc }));
+  return e.params.map((p) => ({ name: p.name, type: p.type, required: p.required, def: p.default, choices: paramChoices(p), doc: p.doc, literal: p.type === "string" }));
 }
 
 /** Field params: a function-like field (no dot, e.g. a series lookup) takes its default-less params positionally. */
@@ -32,34 +35,47 @@ export function fieldParams(f: FieldEntry): FormParam[] {
     def: p.default,
     choices: p.choices ?? (p.type === "bool" ? ["true", "false"] : enumChoices(p.type)),
     doc: p.doc,
+    literal: p.type === "utf8",
   }));
 }
 
-/** Closed param type vocabulary (`squant.functions.v1` / `squant.fields.v1`); `…` marks a variadic list. */
-export const PARAM_TYPES: readonly string[] = ["num", "int", "f64", "any", "bool", "utf8", "date", "window", "key", "universe", "id"];
+/**
+ * Closed param `type` vocabulary of `squant.functions.v1` (SPEC-0015 §4.5.2, A1.1, P-2). Any other
+ * value still renders: as a free-text input whose text `query.compile` validates (never an error).
+ */
+export const PARAM_TYPES: readonly string[] = ["num", "any", "bool", "utf8", "date", "int", "f64", "window", "reducer", "by", "string", "universe", "predicate", "dbound", "syntax", "word"];
 export function isParamType(t: string): boolean {
-  const base = t.replace(/\.\.\.$/, "");
-  return PARAM_TYPES.includes(base) || /^enum\([^|()\s]+(\|[^|()\s]+)*\)$/.test(base);
+  return PARAM_TYPES.includes(t);
 }
 
-const STRINGY = new Set(["utf8", "id"]);
+/** Field catalog param types (`squant.fields.v1`): scalars plus `enum(a|b)` value lists. */
+export const FIELD_PARAM_TYPES: readonly string[] = ["num", "int", "f64", "any", "bool", "utf8", "date", "window"];
+export function isFieldParamType(t: string): boolean {
+  return FIELD_PARAM_TYPES.includes(t) || /^enum\([^|()\s]+(\|[^|()\s]+)*\)$/.test(t);
+}
+
 const HINT: Record<string, string> = {
   window: "20B · 3M · 1Y · all",
   int: "integer, or a range such as -8..0",
   f64: "number",
   num: "expression",
   any: "expression",
-  key: "ref.sector or (a, b)",
+  by: "ref.sector or (a, b)",
   universe: "universe expression",
-  date: "date, or relative such as -1M",
+  predicate: "boolean expression",
+  date: "date expression",
+  dbound: "date, or relative such as -1M",
   bool: "true / false",
-  utf8: "text",
-  id: "FIGI:…",
+  utf8: "text expression",
+  string: "text",
+  syntax: "as in the grammar",
+  word: "value",
+  reducer: "avg · sum · std …",
 };
 
 function argText(p: FormParam, v: string): string {
   const t = v.trim();
-  if (STRINGY.has(p.type) && unquote(t) === undefined) return quote(t);
+  if (p.literal && unquote(t) === undefined) return quote(t);
   return squash(t);
 }
 
@@ -111,7 +127,7 @@ export function paramForm(params: readonly FormParam[], cat: SqqCatalog, d: Disp
           value: "",
           size: "md",
           label: p.name,
-          placeholder: p.def !== null ? p.def : (HINT[p.type.replace(/\.\.\.$/, "")] ?? p.type),
+          placeholder: p.def !== null ? p.def : (HINT[p.type] ?? p.type),
           onInput: (v) => {
             values.set(p.name, v);
             onChange();
@@ -119,12 +135,12 @@ export function paramForm(params: readonly FormParam[], cat: SqqCatalog, d: Disp
         }),
       );
       const w = wrapInput(ti, true);
-      if (!STRINGY.has(p.type)) {
+      if (!p.literal) {
         attachSuggest(ti.input, w.el, { mode: "token", source: expressionSource(cat), onAccept: (v) => (values.set(p.name, v), onChange()), openReference }, d);
       }
       control = w.el;
     }
-    const type = el("span", "sqqb-form__type", p.type);
+    const type = fullText(el("span", "sqqb-form__type", p.type));
     grid.append(label, control, type);
   }
   return { el: grid, values, missing: () => params.filter((p) => p.required && (values.get(p.name) ?? "").trim() === "").map((p) => p.name) };

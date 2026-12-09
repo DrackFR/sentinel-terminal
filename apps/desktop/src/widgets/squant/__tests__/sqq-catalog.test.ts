@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { demoDatasets, demoFields, demoFunctions } from "../demo/fixtures";
 import { compileDemo } from "../demo/query";
-import { isParamType } from "../sqq/forms";
+import { isFieldParamType, isParamType } from "../sqq/forms";
 
 const fns = demoFunctions();
 const fields = demoFields();
@@ -151,15 +151,18 @@ describe("demo field catalog (squant.fields.v1) and datasets", () => {
     expect(fns.entries.find((e) => e.name === "members")?.datasets).toContain("index_membership_pit");
   });
 
-  it("(a) every function and field param type is in the closed vocabulary", () => {
+  it("(a) every function and field param type is in its closed vocabulary", () => {
     const bad = [
       ...fns.entries.flatMap((e) => e.params.filter((p) => !isParamType(p.type)).map((p) => `${e.name}.${p.name}: ${p.type}`)),
-      ...fields.fields.flatMap((f) => f.params.filter((p) => !isParamType(p.type)).map((p) => `${f.id}.${p.name}: ${p.type}`)),
+      ...fields.fields.flatMap((f) => f.params.filter((p) => !isFieldParamType(p.type)).map((p) => `${f.id}.${p.name}: ${p.type}`)),
     ];
     expect(bad).toEqual([]);
-    expect(isParamType("enum(a|b)")).toBe(true);
-    expect(isParamType("id...")).toBe(true);
-    for (const t of ["string", "strset", "dbound", "uexpr", "expr", "timestamp", "int_range", "enum", "enum()"]) expect(isParamType(t), t).toBe(false);
+    // squant.functions.v1 (SPEC-0015 A1.1, P-2): closed list, no variadic marker, no enum(…) type.
+    for (const t of ["string", "dbound", "word", "reducer", "by", "predicate", "syntax"]) expect(isParamType(t), t).toBe(true);
+    for (const t of ["enum(a|b)", "id", "id...", "key", "num...", "strset", "uexpr", "expr", "timestamp", "int_range", "enum", "enum()"]) expect(isParamType(t), t).toBe(false);
+    // squant.fields.v1 keeps its `enum(a|b)` value lists.
+    expect(isFieldParamType("enum(a|b)")).toBe(true);
+    for (const t of ["enum", "enum()", "id...", "strset"]) expect(isFieldParamType(t), t).toBe(false);
   });
 });
 

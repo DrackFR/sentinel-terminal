@@ -96,6 +96,7 @@ export function attachSuggest(input: HTMLInputElement, anchor: HTMLElement, opts
       row.dataset["i"] = String(i);
       row.setAttribute("role", "option");
       row.append(el("span", "sqq-suggest__label", s.label), el("span", "sqq-suggest__detail", s.detail));
+      row.title = s.detail !== "" ? `${s.label} · ${s.detail}` : s.label;
       const ref = s.ref;
       if (ref !== null) {
         const help = el("button", "sqq-suggest__help", "?");

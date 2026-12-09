@@ -143,30 +143,24 @@ export function splitTop(s: string, sep: string): { text: string; start: number 
 
 // ---- Emitter ----
 
-/** Parameter type → how its text is written. */
-function emitArg(p: FnParam, raw: string): string {
+const lit = (x: string): string => (unquote(x) !== undefined ? x : quote(x));
+
+/**
+ * Parameter type → how its text is written. A `string` param is a string literal: typed text is
+ * quoted. Several comma-separated canonical ids become several literals (a positional list such as
+ * `ids(…)`); a named `string` with several values becomes a tuple (`country = ("BRA", "MEX")`).
+ * Every other type (including unknown ones) is written as typed.
+ */
+function emitArg(p: FnParam, raw: string, named: boolean): string {
   const v = raw.trim();
-  switch (p.type) {
-    case "id":
-    case "utf8":
-      return unquote(v) !== undefined ? v : quote(v);
-    case "id...":
-      return v
-        .split(/[\s,]+/)
-        .filter((x) => x !== "")
-        .map((x) => (unquote(x) !== undefined ? x : quote(x)))
-        .join(", ");
-    case "utf8...": {
-      const parts = v
-        .split(",")
-        .map((x) => x.trim())
-        .filter((x) => x !== "")
-        .map((x) => (unquote(x) !== undefined ? x : quote(x)));
-      return parts.length > 1 ? `(${parts.join(", ")})` : (parts[0] ?? '""');
-    }
-    default:
-      return v;
-  }
+  if (p.type !== "string") return v;
+  if (unquote(v) !== undefined) return v;
+  const parts = v
+    .split(named ? "," : /[\s,]+/)
+    .map((x) => x.trim())
+    .filter((x) => x !== "");
+  if (named) return parts.length > 1 ? `(${parts.map(lit).join(", ")})` : lit(parts[0] ?? "");
+  return parts.length > 1 && parts.every((x) => CANONICAL_ID.test(unquote(x) ?? x)) ? parts.map(lit).join(", ") : lit(v);
 }
 
 export function emitTerm(t: UniverseTerm, sigs: UniverseSigs): string {
@@ -178,8 +172,8 @@ export function emitTerm(t: UniverseTerm, sigs: UniverseSigs): string {
   const args: string[] = [];
   for (const p of params) {
     const v = t.args[p.name] ?? "";
-    if (p.required) args.push(v.trim() === "" && (p.type === "id" || p.type === "utf8" || p.type === "id...") ? '""' : emitArg(p, v));
-    else if (v.trim() !== "") args.push(`${p.name} = ${emitArg(p, v)}`);
+    if (p.required) args.push(v.trim() === "" && p.type === "string" ? '""' : emitArg(p, v, false));
+    else if (v.trim() !== "") args.push(`${p.name} = ${emitArg(p, v, true)}`);
   }
   return `${t.ctor}(${args.filter((a) => a !== "").join(", ")})`;
 }
@@ -272,22 +266,11 @@ function splitSetOps(s: string): { op: SetOp; text: string }[] {
 
 function parseArgValue(p: FnParam, v: string): string | undefined {
   const t = v.trim();
-  switch (p.type) {
-    case "id":
-    case "utf8":
-      return unquote(t);
-    case "id...": {
-      const parts = splitTop(t, ",").map((x) => unquote(x.text));
-      return parts.every((x) => x !== undefined) ? parts.join(", ") : undefined;
-    }
-    case "utf8...": {
-      const inner = /^\(([\s\S]*)\)$/.exec(t)?.[1];
-      const parts = (inner !== undefined ? splitTop(inner, ",") : [{ text: t, start: 0 }]).map((x) => unquote(x.text));
-      return parts.every((x) => x !== undefined) ? parts.join(", ") : undefined;
-    }
-    default:
-      return squash(t);
-  }
+  if (p.type !== "string") return squash(t);
+  // One literal, a list of literals, or a tuple of literals → their texts, comma-separated.
+  const inner = /^\(([\s\S]*)\)$/.exec(t)?.[1];
+  const parts = (inner !== undefined ? splitTop(inner, ",") : splitTop(t, ",")).map((x) => unquote(x.text.trim()));
+  return parts.length > 0 && parts.every((x) => x !== undefined) ? parts.join(", ") : undefined;
 }
 
 export function parseTerm(text: string, sigs: UniverseSigs): Omit<UniverseTerm, "op"> | undefined {
@@ -315,11 +298,17 @@ export function parseTerm(text: string, sigs: UniverseSigs): Omit<UniverseTerm, 
     }
     const p = positional[pi];
     if (p === undefined) return undefined;
-    if (p.type === "id...") {
-      const v = parseArgValue(p, parts.slice(k).join(", "));
+    // The last positional `string` param takes the literals that follow it (`ids("FIGI:A", "FIGI:B")`),
+    // up to the first named argument.
+    let end = k + 1;
+    while (end < parts.length && /^"/.test(parts[end] ?? "")) end += 1;
+    if (p.type === "string" && pi === positional.length - 1 && end > k + 1) {
+      const v = parseArgValue(p, parts.slice(k, end).join(", "));
       if (v === undefined) return undefined;
       args[p.name] = v;
-      break;
+      k = end - 1;
+      pi += 1;
+      continue;
     }
     const v = parseArgValue(p, part);
     if (v === undefined) return undefined;

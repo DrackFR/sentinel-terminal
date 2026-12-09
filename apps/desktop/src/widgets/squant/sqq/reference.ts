@@ -11,6 +11,7 @@ import { fieldNamespace, fieldSignature, loadSqqCatalog, type SqqCatalog, signat
 import { highlightSqq } from "./language";
 import { isFullQuery, wrapExpression } from "./model";
 import { type SearchDoc, SqqSearchIndex } from "./search";
+import { fullText } from "./text";
 import { wrapInput } from "./wrap";
 import "./sqq.css";
 
@@ -158,13 +159,13 @@ export function mountSqqReference(container: HTMLElement, env: SqqEnv): SqqRefer
   let tableMode = "";
   const fnColumns = (c: SqqCatalog): Column<SearchDoc>[] => [
     { id: "ns", header: "NS", width: "76px", value: (r) => r.namespace, render: (r) => chip(r.namespace) },
-    { id: "name", header: "Name", width: "minmax(96px, 1.4fr)", value: (r) => r.name, render: (r) => el("span", "sqqr__name", r.name) },
+    { id: "name", header: "Name", width: "minmax(96px, 1.4fr)", value: (r) => r.name, render: (r) => fullText(el("span", "sqqr__name", r.name)) },
     { id: "axis", header: "Axis", width: "minmax(56px, 0.8fr)", value: (r) => AXIS_LABEL[c.fnByName.get(r.key)?.axis ?? ""] ?? "" },
     { id: "returns", header: "Returns", width: "minmax(72px, 1fr)", value: (r) => c.fnByName.get(r.key)?.returns ?? "" },
   ];
   const fieldColumns = (c: SqqCatalog): Column<SearchDoc>[] => [
     { id: "ns", header: "NS", width: "76px", value: (r) => r.namespace, render: (r) => chip(r.namespace) },
-    { id: "name", header: "Field", width: "minmax(96px, 1.4fr)", value: (r) => r.name, render: (r) => el("span", "sqqr__name", r.name) },
+    { id: "name", header: "Field", width: "minmax(96px, 1.4fr)", value: (r) => r.name, render: (r) => fullText(el("span", "sqqr__name", r.name)) },
     { id: "unit", header: "Unit", width: "minmax(56px, 0.8fr)", value: (r) => c.fieldById.get(r.key)?.unit ?? "" },
     { id: "pit", header: "PIT", width: "minmax(56px, 0.8fr)", value: (r) => PIT_LABEL[c.fieldById.get(r.key)?.pit ?? ""] ?? "" },
   ];
@@ -248,7 +249,7 @@ export function mountSqqReference(container: HTMLElement, env: SqqEnv): SqqRefer
       badge.append(el("span", `sq-badge__dot ${state === "available" ? "sq-badge__dot--accent" : state === "demo data only" ? "sq-badge__dot--warn" : "sq-badge__dot--down"}`), state);
       const r = el("div", "sqqr__dataset");
       r.dataset["dataset"] = id;
-      r.append(el("span", "sqqr__mono", id), el("span", "sqqr__dataset-title", info?.title ?? "Unknown dataset"), badge);
+      r.append(el("span", "sqqr__mono", id), fullText(el("span", "sqqr__dataset-title", info?.title ?? "Unknown dataset")), badge);
       box.append(r);
     }
     return box;

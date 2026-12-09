@@ -3,7 +3,9 @@
 // initialFunctionTab, switching < 50 ms; the Studio tab renders its toolbar (project selector, SQQ
 // Editor, kernel chip "Python 3 (sandboxed) · Idle", env/network badges, as_of selector, Present,
 // Publish), the Project Library, demo notebook tabs and the right rail; demo data is flagged.
-// Also the §5 "QNT open < 150 ms" proxy on the demo client.
+// §5 budgets (QNT open 150 ms, function-tab switch 50 ms) are asserted as deterministic work bounds
+// (SPEC-0016 A1.1 P-6): mounts per action, DOM nodes created, forced layout reads. The timings are
+// on-demand proxies in perf/studio.perf.test.ts (SENTINEL_PERF=1).
 import { adaptShell } from "../shared/host";
 import { afterEach, describe, expect, it } from "vitest";
 import { DEMO_PROJECTS } from "../demo/projects";
@@ -16,8 +18,56 @@ import { demoPicked, fakeHost, mountCtx, until, loadAppServices, testShell } fro
 
 afterEach(() => document.body.replaceChildren());
 
-const p95 = (xs: number[]): number => [...xs].sort((a, b) => a - b)[Math.floor(xs.length * 0.95)] ?? Number.NaN;
-const timing: Record<string, number> = {};
+// ---- Work-done bounds (P-6) ----
+/** DOM elements a switch back to an already mounted function tab may create. */
+const MAX_NODES_ON_MOUNTED_SWITCH = 0;
+/** Tab bodies a first switch into a not-yet-mounted tab may mount. */
+const MOUNTS_PER_FIRST_SWITCH = 1;
+/** Tab bodies mounted synchronously when QNT opens (the active tab only). */
+const MOUNTS_ON_OPEN = 1;
+/** Forced layout reads (`getBoundingClientRect`, `offset*`) during QNT open and first paint. */
+const MAX_FORCED_LAYOUT_READS_ON_OPEN = 0;
+/** Box-size reads (`client*` / `scroll*`: toolbar fit, console scroll) during QNT open and first paint. */
+const MAX_SIZE_READS_ON_OPEN = 8;
+/** DOM elements in the panel once the library and the first notebook have painted. */
+const MAX_ELEMENTS_AFTER_OPEN = 1000;
+
+/** Counts layout-forcing reads on every element until `restore()`. */
+function layoutReads(): { forced(): number; sizes(): number; restore(): void } {
+  const n = { forced: 0, sizes: 0 };
+  const restores: (() => void)[] = [];
+  const gbcr = Element.prototype.getBoundingClientRect;
+  Element.prototype.getBoundingClientRect = function (this: Element): DOMRect {
+    n.forced += 1;
+    return gbcr.call(this);
+  };
+  restores.push(() => void (Element.prototype.getBoundingClientRect = gbcr));
+  const spy = (proto: object, props: readonly string[], key: "forced" | "sizes"): void => {
+    for (const prop of props) {
+      const desc = Object.getOwnPropertyDescriptor(proto, prop);
+      const get = desc?.get;
+      if (desc === undefined || get === undefined) continue;
+      Object.defineProperty(proto, prop, {
+        configurable: true,
+        get(this: Element): unknown {
+          n[key] += 1;
+          return get.call(this);
+        },
+      });
+      restores.push(() => Object.defineProperty(proto, prop, desc));
+    }
+  };
+  spy(HTMLElement.prototype, ["offsetWidth", "offsetHeight", "offsetTop", "offsetLeft"], "forced");
+  spy(Element.prototype, ["clientWidth", "clientHeight", "scrollWidth", "scrollHeight"], "sizes");
+  return { forced: () => n.forced, sizes: () => n.sizes, restore: () => restores.forEach((r) => r()) };
+}
+
+/** Elements added (descendants included) by the mutation records. */
+function addedElements(records: readonly MutationRecord[]): number {
+  let n = 0;
+  for (const r of records) for (const a of r.addedNodes) if (a instanceof Element) n += 1 + a.querySelectorAll("*").length;
+  return n;
+}
 
 describe("QNT panel", () => {
   it("sets studio/help/featured function tabs through the Panel Host API and flags demo data", () => {
@@ -43,7 +93,7 @@ describe("QNT panel", () => {
     m.unmount();
   });
 
-  it("restores the active tab from initialFunctionTab and switches tabs in < 50 ms (p95)", () => {
+  it("restores the active tab from initialFunctionTab; a switch back to a mounted tab mounts nothing and creates no DOM node", () => {
     const box = document.createElement("div");
     document.body.append(box);
     const h = fakeHost(box, "help");
@@ -51,17 +101,20 @@ describe("QNT panel", () => {
     expect(h.calls.tabs[0]?.active).toBe("help");
     expect((box.querySelector('[data-qnt-tab="help"]') as HTMLElement).hidden).toBe(false);
     expect((box.querySelector('[data-qnt-tab="studio"]') as HTMLElement).hidden).toBe(true);
-    const times: number[] = [];
+    const bodies = box.querySelectorAll(".sq-qnt__body").length;
+    expect(bodies).toBe(3);
+    const mo = new MutationObserver(() => undefined);
+    mo.observe(box, { childList: true, subtree: true });
     const order = ["studio", "featured", "help"];
     for (let i = 0; i < 60; i += 1) {
       const id = order[i % 3] as string;
-      const t0 = performance.now();
       h.select(id);
-      times.push(performance.now() - t0);
       expect((box.querySelector(`[data-qnt-tab="${id}"]`) as HTMLElement).hidden).toBe(false);
+      // Work done by the switch itself (synchronous): visibility only.
+      expect(addedElements(mo.takeRecords()), `switch ${i} to ${id}`).toBeLessThanOrEqual(MAX_NODES_ON_MOUNTED_SWITCH);
+      expect(box.querySelectorAll(".sq-qnt__body").length).toBe(bodies);
     }
-    timing["switch"] = p95(times);
-    expect(timing["switch"]).toBeLessThan(50);
+    mo.disconnect();
     m.unmount();
     h.unregister();
   });
@@ -70,10 +123,8 @@ describe("QNT panel", () => {
     const box = document.createElement("div");
     document.body.append(box);
     const h = fakeHost(box);
-    const t0 = performance.now();
     const m = mountQnt(box, adaptShell(box, mountCtx("QNT")), { client: demoPicked(), eager: true, loadApps: loadAppServices });
     await until(() => box.querySelector(".sq-lib .ui-tree__item") !== null);
-    timing["open"] = performance.now() - t0;
     const studio = box.querySelector('[data-qnt-tab="studio"]') as HTMLElement;
     expect(studio.querySelector(".sq-tb__project")?.textContent).toBe("Equity factor research");
     expect(studio.querySelector('[data-sq-action="open-sqq-builder"]')?.textContent).toContain("SQQ Editor");
@@ -109,11 +160,12 @@ describe("QNT panel", () => {
     // Nothing but Studio right after open (no 60 ms timer mounting everything at once).
     expect(box.querySelector('[data-qnt-tab="featured"]')).toBeNull();
     expect(box.querySelector('[data-qnt-tab="help"]')).toBeNull();
-    const t0 = performance.now();
+    expect(box.querySelectorAll(".sq-qnt__body").length).toBe(MOUNTS_ON_OPEN);
     h.select("help");
-    timing["firstSwitch"] = performance.now() - t0;
     expect((box.querySelector('[data-qnt-tab="help"]') as HTMLElement).hidden).toBe(false);
-    process.stdout.write(`QNT first switch into an unmounted tab (help) ${timing["firstSwitch"].toFixed(1)} ms\n`);
+    // A first switch mounts exactly the selected tab, nothing else.
+    expect(box.querySelectorAll(".sq-qnt__body").length).toBe(MOUNTS_ON_OPEN + MOUNTS_PER_FIRST_SWITCH);
+    expect(box.querySelector('[data-qnt-tab="featured"]')).toBeNull();
     // The remaining tab arrives in an idle slot.
     await until(() => box.querySelector('[data-qnt-tab="featured"]') !== null, 3000);
     expect((box.querySelector('[data-qnt-tab="featured"]') as HTMLElement).hidden).toBe(true);
@@ -158,7 +210,9 @@ describe("QNT panel", () => {
     const s = mountStudio(box, env);
     await until(() => box.querySelector('[data-cell-id="c6-app"]') !== null);
     const chart = box.querySelector('[data-sq-chart="FSCORE:dist"]') as HTMLElement;
-    expect(chart.querySelector(".sq-nb__chart-title")?.textContent).toBe("Composite score distribution · 50 members, 5-point bins");
+    // The caption states no window or count; the generator's subtitle (next to it) does.
+    expect(chart.querySelector(".sq-nb__chart-title")?.textContent).toBe("Composite score distribution");
+    expect(chart.querySelector(".sq-nb__chart-sub")?.textContent).toMatch(/5-point bins · 50 securities/);
     expect(chart.querySelector(".sq-nb__chart-src")?.textContent).toBe(".FSCORE · bar · Demo data");
     // No layout engine here: the canvas chart stays deferred until it scrolls into view.
     expect((chart.querySelector(".sq-nb__chart-frame") as HTMLElement).dataset["deferred"]).toBe("true");
@@ -239,20 +293,27 @@ describe("QNT panel", () => {
     m.unmount();
   });
 
-  it(`QNT open (project list rendered) < 150 ms and Present hides code cells`, async () => {
+  it("QNT open: one tab mounted, no forced layout read, bounded DOM; Present hides code cells", async () => {
     const box = document.createElement("div");
     document.body.append(box);
-    const t0 = performance.now();
-    const m = mountQnt(box, adaptShell(box, mountCtx("QNT")), { client: demoPicked(), eager: true, loadApps: loadAppServices });
-    await until(() => box.querySelector(".sq-lib .ui-tree__item") !== null);
-    const open = performance.now() - t0;
-    // eslint-free stdout of the measured numbers for the handoff.
-    process.stdout.write(`QNT open ${open.toFixed(1)} ms; tab switch p95 ${timing["switch"]?.toFixed(3) ?? "n/a"} ms\n`);
-    expect(open).toBeLessThan(150);
-    await until(() => box.querySelector(".sq-nb__cell") !== null);
+    const reads = layoutReads();
+    let m: ReturnType<typeof mountQnt> | undefined;
+    try {
+      m = mountQnt(box, adaptShell(box, mountCtx("QNT")), { client: demoPicked(), loadApps: loadAppServices });
+      expect(box.querySelectorAll(".sq-qnt__body").length).toBe(MOUNTS_ON_OPEN);
+      await until(() => box.querySelector(".sq-lib .ui-tree__item") !== null);
+      await until(() => box.querySelectorAll(".sq-nb__cell").length > 3);
+      expect(reads.forced()).toBeLessThanOrEqual(MAX_FORCED_LAYOUT_READS_ON_OPEN);
+      expect(reads.sizes()).toBeLessThanOrEqual(MAX_SIZE_READS_ON_OPEN);
+    } finally {
+      reads.restore();
+    }
+    expect(box.querySelectorAll("*").length).toBeLessThanOrEqual(MAX_ELEMENTS_AFTER_OPEN);
+    // Still only the Studio tab: the others wait for an idle slot.
+    expect(box.querySelectorAll(".sq-qnt__body").length).toBe(MOUNTS_ON_OPEN);
     (box.querySelector('[data-sq-action="present"]') as HTMLElement).click();
     expect(box.querySelector(".sq-nb")?.classList.contains("is-present")).toBe(true);
-    m.unmount();
+    m?.unmount();
     expect(box.childElementCount).toBe(0);
   });
 });

@@ -7,6 +7,7 @@ import { Disposer, el } from "../shared/dom";
 import type { EnvStatus, ProjectSummary } from "../shared/dto";
 import type { TabMount } from "../shared/env";
 import type { SquantClient } from "../shared/squant-client";
+import { fullText } from "../sqq/text";
 
 const M2_NOTE = "Arrives with the Studio core (M2).";
 
@@ -34,7 +35,7 @@ function panel(container: HTMLElement, id: string): { root: HTMLElement; d: Disp
 export function railHead(title: string, descriptor = "", meta = ""): HTMLElement {
   const h = el("div", "sq-railhead");
   h.append(el("span", "sq-railhead__title", title));
-  if (descriptor !== "") h.append(el("span", "sq-railhead__desc", descriptor));
+  if (descriptor !== "") h.append(fullText(el("span", "sq-railhead__desc", descriptor)));
   if (meta !== "") h.append(el("span", "sq-railhead__meta", meta));
   return h;
 }
@@ -149,6 +150,7 @@ export function mountPublish(container: HTMLElement, client: SquantClient, proje
   STEPS.forEach(([lead, rest], i) => {
     const li = el("li", "sq-steps__item");
     li.append(el("span", "sq-steps__n", String(i + 1)), el("span", "sq-steps__lead", lead), el("span", "sq-steps__rest", rest));
+    li.title = `${lead} · ${rest}`;
     steps.append(li);
   });
   const go = d.own(Button({ label: "Publish", variant: "accent", size: "sm", disabled: true, title: M2_NOTE, onClick: () => undefined }));

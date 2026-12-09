@@ -76,6 +76,7 @@ export function mountSqqBuilder(container: HTMLElement, env: SqqEnv): SqqBuilder
 
   const setStatus = (s: Status): void => {
     statusEl.textContent = s.text;
+    statusEl.title = s.text;
     statusEl.dataset["kind"] = s.kind;
   };
 
