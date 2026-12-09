@@ -15,12 +15,14 @@ use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 use parquet::arrow::ProjectionMask;
 use parquet::file::reader::{FileReader, SerializedFileReader};
 use parquet::file::statistics::Statistics;
+use sentinel_core::econ_calendar::{CalendarScope, ReleaseEventVersion};
 use sentinel_core::fundamentals::{IssuerId, StoredPublication};
 use sentinel_core::{
     AssetClass, BarClock, CorporateActionEvent, ExtractedKpi, Figi, MacroObservation, ProviderId,
-    RawOhlcvBar,
+    RawOhlcvBar, SeriesId,
 };
 
+use super::econ_calendar::{self, EconCalendarHead, MacroHead};
 use super::fundamentals::{self, ContentVersion, Dataset, Partition, StoredIssuerLink};
 use super::partitions;
 use crate::{StorageConfig, StorageError};
@@ -267,6 +269,44 @@ impl ParquetWriter {
     ) -> Result<Vec<StoredIssuerLink>, StorageError> {
         let (root, figi) = (self.parquet_root.clone(), figi.clone());
         tokio::task::spawn_blocking(move || fundamentals::link_versions(&root, &figi)).await?
+    }
+
+    /// The latest stored vintage of every `(series, observation_date)` of `series`
+    /// (greatest `(known_at, vintage_id)`, the point-in-time order), sorted by
+    /// `(series_id, observation_date)`: the fold input of a macro sync. A projection read
+    /// of six columns of the macro files; **never opens DuckDB**.
+    pub async fn macro_heads(&self, series: &[SeriesId]) -> Result<Vec<MacroHead>, StorageError> {
+        let (root, series) = (self.parquet_root.clone(), series.to_vec());
+        tokio::task::spawn_blocking(move || econ_calendar::macro_heads(&root, &series)).await?
+    }
+
+    /// Appends one `econ_calendar` file for the provider of `rows` (append-only, never
+    /// rewritten; an identical call is a no-op). The writer appends `content_sha256`
+    /// ([`super::econ_calendar_content_sha256`]), `ingested_at` and `row_sha256`. The
+    /// caller writes only versions whose `(event_id, content_sha256)` differs from
+    /// [`Self::econ_calendar_heads`]. Never opens DuckDB.
+    ///
+    /// # Errors
+    /// [`StorageError::InvalidInput`], with nothing written, for no rows, rows of several
+    /// providers, a row failing core validation, or a row known after `ingested_at`.
+    pub async fn write_econ_calendar(
+        &self,
+        rows: &[ReleaseEventVersion],
+        ingested_at: Timestamp,
+    ) -> Result<PathBuf, StorageError> {
+        let (root, rows) = (self.parquet_root.clone(), rows.to_vec());
+        tokio::task::spawn_blocking(move || econ_calendar::write(&root, &rows, ingested_at)).await?
+    }
+
+    /// The latest stored version of every event of `(provider, scope)`, sorted by
+    /// `event_id`. Never opens DuckDB.
+    pub async fn econ_calendar_heads(
+        &self,
+        provider: &ProviderId,
+        scope: &CalendarScope,
+    ) -> Result<Vec<EconCalendarHead>, StorageError> {
+        let (root, provider, scope) = (self.parquet_root.clone(), provider.clone(), scope.clone());
+        tokio::task::spawn_blocking(move || econ_calendar::heads(&root, &provider, &scope)).await?
     }
 }
 

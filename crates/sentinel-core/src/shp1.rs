@@ -34,6 +34,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::datahub::DataHubTopic;
 use crate::error::CoreError;
+use crate::macro_catalog::MacroRegion;
 
 /// Role of an authenticated `SHP1` client (SPEC-0026 §4.3.4 `ClientRole` RBAC).
 ///
@@ -2026,6 +2027,85 @@ pub enum SyncState {
     Joined,
     /// Stored bars already cover the request.
     Fresh,
+}
+
+// ----------------------------- macro sync (slice 3) -----------------------------------
+
+/// `provider.trigger_macro_sync` (vertical slice 3, brief §2 "Wire"): sync one closed
+/// macro dataset for one region. Desktop role only. The request is [`MacroSyncReq`], the
+/// response reuses [`TriggerSyncResp`], and `DataReady`/`JobFailed` carry the dataset.
+///
+/// Only the op string and its role check ([`authorize_trigger_macro_sync`]) land with the
+/// core contract; the [`ControlOp`] variant arrives with the host dispatch arm, since the
+/// host matches `ControlOp` exhaustively and advertises `ControlOp::ALL`.
+pub const OP_PROVIDER_TRIGGER_MACRO_SYNC: &str = "provider.trigger_macro_sync";
+/// The macro observation dataset (`macro_pit_vintages`) of `provider.trigger_macro_sync`.
+pub const DATASET_MACRO_SERIES: &str = "macro_series";
+/// The economic release calendar dataset of `provider.trigger_macro_sync`.
+pub const DATASET_ECON_CALENDAR: &str = "econ_calendar";
+
+/// Role check of `provider.trigger_macro_sync`: `Desktop` only (like
+/// `provider.set_enabled`). The host calls it before [`MacroSyncReq::validate`].
+///
+/// # Errors
+/// [`FORBIDDEN_ROLE`] for [`ClientRole::Squant`] and [`ClientRole::Admin`].
+pub fn authorize_trigger_macro_sync(role: ClientRole) -> Result<(), &'static str> {
+    match role {
+        ClientRole::Desktop => Ok(()),
+        ClientRole::Squant | ClientRole::Admin => Err(FORBIDDEN_ROLE),
+    }
+}
+
+/// The closed dataset of a [`MacroSyncReq`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MacroSyncDataset {
+    /// [`DATASET_MACRO_SERIES`]: the region's whole closed catalog.
+    MacroSeries,
+    /// [`DATASET_ECON_CALENDAR`]: the region's release calendar.
+    EconCalendar,
+}
+
+impl MacroSyncDataset {
+    /// The wire value.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::MacroSeries => DATASET_MACRO_SERIES,
+            Self::EconCalendar => DATASET_ECON_CALENDAR,
+        }
+    }
+}
+
+/// `provider.trigger_macro_sync` request: `{ dataset, region, force }`. The UI never
+/// sends series ids: the host syncs the region's whole closed catalog in one job.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MacroSyncReq {
+    /// `"macro_series"` or `"econ_calendar"`.
+    pub dataset: String,
+    /// `"BR"` or `"US"`.
+    pub region: String,
+    /// Bypasses only the cooldown; never single-flight or a budget.
+    pub force: bool,
+}
+
+impl MacroSyncReq {
+    /// Checks the closed values (exact, case-sensitive): `dataset` is
+    /// [`DATASET_MACRO_SERIES`] or [`DATASET_ECON_CALENDAR`], `region` is `"BR"` or
+    /// `"US"`. Returns the typed pair.
+    ///
+    /// # Errors
+    /// [`CoreError::InvalidPayload`]; the text never echoes the input.
+    pub fn validate(&self) -> Result<(MacroSyncDataset, MacroRegion), CoreError> {
+        let dataset = match self.dataset.as_str() {
+            DATASET_MACRO_SERIES => MacroSyncDataset::MacroSeries,
+            DATASET_ECON_CALENDAR => MacroSyncDataset::EconCalendar,
+            _ => return Err(wire_error("shp1 trigger_macro_sync: unsupported dataset")),
+        };
+        let region = MacroRegion::from_wire(&self.region)
+            .ok_or_else(|| wire_error("shp1 trigger_macro_sync: unsupported region"))?;
+        Ok((dataset, region))
+    }
 }
 
 /// `provider.set_enabled` request (§0.5.3, new in M1): `{ provider_id, enabled }`.
@@ -6054,5 +6134,93 @@ mod m1_tests {
                 assert_eq!(DataHubEnvelopeDto::try_from(&env).unwrap(), dto);
             }
         }
+    }
+
+    // ------------------------------ macro sync (slice 3) ------------------------------
+
+    /// Brief PR1 test: the `MacroSyncReq` validation matrix (closed dataset and region,
+    /// exact case, unknown fields refused) and the `Desktop`-only role.
+    #[test]
+    fn macro_sync_req_validation_matrix() {
+        const MACRO_SYNC_REQ_JSON: &str =
+            r#"{"dataset":"macro_series","region":"BR","force":false}"#;
+        let req = MacroSyncReq {
+            dataset: DATASET_MACRO_SERIES.to_owned(),
+            region: "BR".to_owned(),
+            force: false,
+        };
+        assert_eq!(json::to_string(&req).unwrap(), MACRO_SYNC_REQ_JSON);
+        assert_eq!(
+            json::from_str::<MacroSyncReq>(MACRO_SYNC_REQ_JSON).unwrap(),
+            req
+        );
+        for (dataset, typed) in [
+            ("macro_series", MacroSyncDataset::MacroSeries),
+            ("econ_calendar", MacroSyncDataset::EconCalendar),
+        ] {
+            assert_eq!(typed.as_str(), dataset);
+            for (region, typed_region) in [("BR", MacroRegion::Br), ("US", MacroRegion::Us)] {
+                for force in [false, true] {
+                    let req = MacroSyncReq {
+                        dataset: dataset.to_owned(),
+                        region: region.to_owned(),
+                        force,
+                    };
+                    assert_eq!(req.validate().unwrap(), (typed, typed_region));
+                }
+            }
+        }
+        for dataset in [
+            "",
+            "ohlcv_daily",
+            "macro_pit",
+            "Macro_Series",
+            "macro_series ",
+            "econ-calendar",
+            "macro_pit_vintages",
+        ] {
+            let req = MacroSyncReq {
+                dataset: dataset.to_owned(),
+                ..req.clone()
+            };
+            let error = req.validate().unwrap_err();
+            assert!(!error.to_string().contains(dataset) || dataset.is_empty());
+        }
+        for region in ["", "br", "Us", "EU", "BRA", " BR", "BR,US"] {
+            let req = MacroSyncReq {
+                region: region.to_owned(),
+                ..req.clone()
+            };
+            assert!(req.validate().is_err(), "{region:?}");
+        }
+        // deny_unknown_fields, and every field is mandatory.
+        for bad in [
+            r#"{"dataset":"macro_series","region":"BR","force":false,"series_id":"bcb.sgs.432"}"#,
+            r#"{"dataset":"macro_series","region":"BR"}"#,
+            r#"{"dataset":"macro_series","force":false}"#,
+            r#"{"region":"BR","force":false}"#,
+        ] {
+            assert!(json::from_str::<MacroSyncReq>(bad).is_err(), "{bad}");
+        }
+        assert_eq!(authorize_trigger_macro_sync(ClientRole::Desktop), Ok(()));
+        assert_eq!(
+            authorize_trigger_macro_sync(ClientRole::Squant),
+            Err(FORBIDDEN_ROLE)
+        );
+        assert_eq!(
+            authorize_trigger_macro_sync(ClientRole::Admin),
+            Err(FORBIDDEN_ROLE)
+        );
+        // A new op string: no clash with the frozen set, and the existing sync op is
+        // untouched.
+        assert_eq!(
+            OP_PROVIDER_TRIGGER_MACRO_SYNC,
+            "provider.trigger_macro_sync"
+        );
+        assert!(ControlOp::ALL
+            .into_iter()
+            .all(|op| op.as_str() != OP_PROVIDER_TRIGGER_MACRO_SYNC));
+        assert_eq!(DATASET_MACRO_SERIES, "macro_series");
+        assert_eq!(DATASET_ECON_CALENDAR, "econ_calendar");
     }
 }
