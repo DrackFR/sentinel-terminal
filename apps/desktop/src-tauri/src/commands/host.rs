@@ -11,7 +11,7 @@ use specta::Type;
 use tauri::State;
 use zeroize::Zeroizing;
 
-use crate::host::{HostStatusDto, OhlcvSyncArgs, OhlcvSyncDto};
+use crate::host::{FundamentalsSyncArgs, HostStatusDto, OhlcvSyncArgs, OhlcvSyncDto};
 use crate::ipc_error::IpcError;
 use crate::state::AppState;
 
@@ -184,6 +184,24 @@ pub async fn request_ohlcv_sync(
     args: OhlcvSyncArgs,
 ) -> Result<OhlcvSyncDto, IpcError> {
     state.host.request_ohlcv_sync(args).await
+}
+
+/// Asks the host to sync one listing's issuer fundamentals (filings facts, profile and
+/// issuer link), then waits for the job. The facts are read afterwards through
+/// `fetch_dataset_arrow` (`ref.profile`, `ref.snapshot`, `fa.statements`).
+///
+/// # Errors
+///
+/// `InvalidArgument { field: "exchange" }` when the symbol was not qualified;
+/// `IpcError::Host` codes (`MISSING_CREDENTIAL` without an SEC contact in KEYS,
+/// `NO_ROUTE` outside the US, `IDENTITY_MISMATCH`); `VaultLocked`.
+#[tauri::command]
+#[specta::specta]
+pub async fn request_fundamentals_sync(
+    state: State<'_, AppState>,
+    args: FundamentalsSyncArgs,
+) -> Result<OhlcvSyncDto, IpcError> {
+    state.host.request_fundamentals_sync(args).await
 }
 
 #[cfg(test)]

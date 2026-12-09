@@ -1,6 +1,8 @@
 // KEYS panel (SPEC-0006 A4, minimal v0.1 surface; cross-spec need X-06-A4-1). Host status and vault
 // state, a passphrase field that unlocks (or creates) the vault, and one row per v0.1 provider with
-// "key set / not set" from metadata only, a write-only key field and a delete action.
+// "key set / not set" from metadata only, a write-only key field and a delete action. Vertical
+// slice 2 adds the SEC contact row (`sec_edgar` / `user_agent`): the "<app name> <email>" User-Agent
+// SEC requires, stored and handled exactly like an API key (Rule S5).
 //
 // Rule S5: a passphrase or key is read from its input only at submit, passed straight to the host
 // bridge, and the input is cleared right after (success or failure). It is never stored in panel
@@ -15,14 +17,35 @@ import "./keys.css";
 
 const log = getLogger("widgets.keys");
 
-/** v0.1 providers: wire id (host vault namespace) and a label naming the market and the vendor whose
- *  key goes there. BYOK key settings are exempt from the no-brand-name rule, which is about
- *  third-party terminal trade dress (owner ruling, SPEC-0006 A4-Q1). */
-export const KEY_PROVIDERS: readonly { readonly id: string; readonly label: string }[] = [
-  { id: "brapi", label: "Brazil equities (brapi)" },
-  { id: "tiingo", label: "US equities (Tiingo)" },
-];
 export const KEY_NAME = "api_key";
+
+/** One vault entry row: wire id (host vault namespace), key name and labels. A label names the
+ *  market and the vendor whose key goes there; BYOK key settings are exempt from the no-brand-name
+ *  rule, which is about third-party terminal trade dress (owner ruling, SPEC-0006 A4-Q1). */
+export interface KeyProvider {
+  readonly id: string;
+  readonly label: string;
+  readonly keyName: string;
+  /** Field label (also its accessible name) and placeholder. */
+  readonly fieldLabel: string;
+  readonly placeholder: string;
+  /** State text when stored. */
+  readonly setText: string;
+}
+
+/** v0.1 rows. The SEC contact has no default: without it, US filings answer MISSING_CREDENTIAL. */
+export const KEY_PROVIDERS: readonly KeyProvider[] = [
+  { id: "brapi", label: "Brazil equities (brapi)", keyName: KEY_NAME, fieldLabel: "Brazil equities (brapi) API key", placeholder: "Enter key", setText: "Key set" },
+  { id: "tiingo", label: "US equities (Tiingo)", keyName: KEY_NAME, fieldLabel: "US equities (Tiingo) API key", placeholder: "Enter key", setText: "Key set" },
+  {
+    id: "sec_edgar",
+    label: "US filings (SEC) · contact",
+    keyName: "user_agent",
+    fieldLabel: "US filings (SEC) contact",
+    placeholder: "App name and email",
+    setText: "Contact set",
+  },
+];
 const POLL_MS = 2_000;
 
 export function errorText(code: string): string {
@@ -86,15 +109,16 @@ export function mountKeysWith(container: HTMLElement, api: HostApi, opts: { poll
     const row = h("div", "keys__row");
     row.dataset["provider"] = p.id;
     const state = h("span", "keys__meta", "Not set");
-    const field = TextInput({ value: "", size: "sm", label: `${p.label} API key`, placeholder: "Enter key" });
+    const field = TextInput({ value: "", size: "sm", label: p.fieldLabel, placeholder: p.placeholder });
     field.input.type = "password";
+    field.input.autocomplete = "off";
     field.el.classList.add("keys__field");
-    const save = Button({ label: "Save", variant: "accent", size: "sm", onClick: () => void submitKey(p.id, field) });
-    field.update({ onCommit: () => void submitKey(p.id, field) });
-    const del = Button({ label: "Delete", variant: "ghost", size: "sm", onClick: () => void run(() => api.deleteKey(p.id, KEY_NAME)) });
+    const save = Button({ label: "Save", variant: "accent", size: "sm", onClick: () => void submitKey(p, field) });
+    field.update({ onCommit: () => void submitKey(p, field) });
+    const del = Button({ label: "Delete", variant: "ghost", size: "sm", onClick: () => void run(() => api.deleteKey(p.id, p.keyName)) });
     row.append(h("span", "keys__name", p.label), state, field.el, save.el, del.el);
     provSec.append(row);
-    return { id: p.id, state, field, save, del };
+    return { provider: p, state, field, save, del };
   });
 
   const note = h("div", "keys__note");
@@ -120,8 +144,8 @@ export function mountKeysWith(container: HTMLElement, api: HostApi, opts: { poll
     lock.update({ disabled: busy });
     vaultHint.el.hidden = unlocked || !ready;
     for (const r of rows) {
-      const set = keys.some((k) => k.providerId === r.id && k.keyName === KEY_NAME);
-      r.state.textContent = !unlocked ? "Vault locked" : set ? "Key set" : "Not set";
+      const set = keys.some((k) => k.providerId === r.provider.id && k.keyName === r.provider.keyName);
+      r.state.textContent = !unlocked ? "Vault locked" : set ? r.provider.setText : "Not set";
       r.save.update({ label: set ? "Replace" : "Save", disabled: busy || !unlocked });
       r.del.update({ disabled: busy || !unlocked });
       r.del.el.hidden = !set;
@@ -183,11 +207,11 @@ export function mountKeysWith(container: HTMLElement, api: HostApi, opts: { poll
     await run(() => api.unlockVault(value), "Vault unlocked.");
   }
 
-  async function submitKey(providerId: string, field: { input: HTMLInputElement; update(p: { value: string }): void }): Promise<void> {
+  async function submitKey(provider: KeyProvider, field: { input: HTMLInputElement; update(p: { value: string }): void }): Promise<void> {
     if (busy) return;
     const value = takeValue(field);
     if (value.trim() === "") return;
-    await run(() => api.putKey(providerId, KEY_NAME, value), "Key saved.");
+    await run(() => api.putKey(provider.id, provider.keyName, value), provider.keyName === KEY_NAME ? "Key saved." : "Contact saved.");
   }
 
   render();

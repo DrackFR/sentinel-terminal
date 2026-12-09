@@ -3,10 +3,16 @@
 // copy, so callers can transfer it (`postMessage(buf, [buf])`, SPEC-0008).
 import { invoke } from "@tauri-apps/api/core";
 import type { ArrowQueryRequest } from "../registry/contracts";
-import type { IpcError, MacroPitArrowArgs, OhlcvArrowArgs } from "./bindings";
+import type { DatasetArrowArgs, IpcError, MacroPitArrowArgs, OhlcvArrowArgs } from "./bindings";
 
 /** Binary commands: hand-typed here, never in `bindings.ts` and never control commands. */
-export const BINARY_COMMANDS = ["subscribe_topic", "fetch_ohlcv_arrow", "fetch_macro_pit_arrow"] as const;
+export const BINARY_COMMANDS = ["subscribe_topic", "fetch_ohlcv_arrow", "fetch_macro_pit_arrow", "fetch_dataset_arrow"] as const;
+
+/**
+ * C1 datasets `fetch_dataset_arrow` serves live (vertical slice 2). Every other dataset id is
+ * refused with `not_ready` here, without an IPC call, so the demo fallback keeps serving it.
+ */
+export const SERVED_DATASETS: ReadonlySet<string> = new Set(["ref.profile", "ref.snapshot", "fa.statements"]);
 
 function notReady(component: string): Promise<never> {
   const err: IpcError = { kind: "not_ready", detail: { component } };
@@ -37,7 +43,14 @@ export function queryArrowBatch(request: ArrowQueryRequest): Promise<ArrayBuffer
       return invoke<ArrayBuffer>("fetch_macro_pit_arrow", { args });
     }
     case "dataset": {
-      return notReady("fetch_dataset_arrow");
+      if (!SERVED_DATASETS.has(request.dataset)) return notReady("fetch_dataset_arrow");
+      const args: DatasetArrowArgs = {
+        dataset: request.dataset,
+        key: request.key,
+        params: { ...request.params },
+        asOfUtc: request.asOfUtc,
+      };
+      return invoke<ArrayBuffer>("fetch_dataset_arrow", { args });
     }
     case "analytics": {
       return notReady("fetch_analytics_arrow");

@@ -46,7 +46,8 @@ macro_rules! control_commands {
             commands::host::byok_delete_secret,
             commands::host::reset_quota_ledger,
             commands::host::set_provider_opt_in,
-            commands::host::request_ohlcv_sync
+            commands::host::request_ohlcv_sync,
+            commands::host::request_fundamentals_sync
             $(, $($extra)+)?
         ]
     };
@@ -59,7 +60,8 @@ macro_rules! registered_commands {
             $m,
             commands::datahub::subscribe_topic,
             commands::storage::fetch_ohlcv_arrow,
-            commands::storage::fetch_macro_pit_arrow
+            commands::storage::fetch_macro_pit_arrow,
+            commands::storage::fetch_dataset_arrow
         )
     };
 }
@@ -101,6 +103,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         .typ::<commands::datahub::SubscriptionHandleDto>()
         .typ::<commands::storage::OhlcvArrowArgs>()
         .typ::<commands::storage::MacroPitArrowArgs>()
+        .typ::<commands::storage::DatasetArrowArgs>()
         .typ::<datahub::FrameHeaderDto>()
         .typ::<IpcError>()
 }
@@ -281,7 +284,7 @@ mod tests {
             registered_command_names().len(),
             control.len() + binary.len()
         );
-        assert_eq!(control.len(), 18);
+        assert_eq!(control.len(), 19);
     }
 
     #[test]

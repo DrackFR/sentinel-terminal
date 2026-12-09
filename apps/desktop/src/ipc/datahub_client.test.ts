@@ -114,6 +114,30 @@ describe("queryArrowBatch", () => {
     });
   });
 
+  it("maps the served C1 datasets to fetch_dataset_arrow and refuses the others locally", async () => {
+    const payload = new ArrayBuffer(8);
+    core.invoke.mockResolvedValue(payload);
+    const hub = createDataHubClient();
+    for (const dataset of ["ref.profile", "ref.snapshot", "fa.statements"]) {
+      const out = await hub.queryArrowBatch({
+        kind: "dataset",
+        dataset,
+        key: "BBG000B9XRY4",
+        params: { statement: "income", freq: "annual" },
+        asOfUtc: "2026-01-01T00:00:00Z",
+      });
+      expect(out).toBe(payload);
+      expect(core.invoke).toHaveBeenLastCalledWith("fetch_dataset_arrow", {
+        args: { dataset, key: "BBG000B9XRY4", params: { statement: "income", freq: "annual" }, asOfUtc: "2026-01-01T00:00:00Z" },
+      });
+    }
+    core.invoke.mockClear();
+    await expect(
+      hub.queryArrowBatch({ kind: "dataset", dataset: "est.eps", key: "BBG000B9XRY4", params: {}, asOfUtc: "2026-01-01T00:00:00Z" }),
+    ).rejects.toMatchObject({ kind: "not_ready", detail: { component: "fetch_dataset_arrow" } });
+    expect(core.invoke).not.toHaveBeenCalled();
+  });
+
   it("maps macro_pit to fetch_macro_pit_arrow", async () => {
     const payload = new ArrayBuffer(16);
     core.invoke.mockResolvedValue(payload);

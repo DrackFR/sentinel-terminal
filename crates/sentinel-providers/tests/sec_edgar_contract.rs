@@ -17,8 +17,9 @@ use sentinel_core::{
     ProviderOutput, ProviderRequest, RateLimitKind, SecCik, SeriesId,
 };
 use sentinel_providers::global::sec_edgar::{
-    hex, parse_company_facts, parse_company_facts_with_acceptances, parse_filing_index,
-    parse_submissions, parse_submissions_page, FactFilter, SecEdgar, SecEndpoints, SEC_EDGAR_TOML,
+    hex, parse_company_facts, parse_company_facts_with_acceptances, parse_company_tickers_exchange,
+    parse_filing_index, parse_submissions, parse_submissions_page, FactFilter, SecEdgar,
+    SecEndpoints, SecLimiter, SEC_EDGAR_TOML, US_LISTING_EXCHANGES,
 };
 use sentinel_providers::http::{RawResponse, ReqwestTransport, ScriptedTransport};
 use sentinel_providers::ProviderError;
@@ -30,6 +31,7 @@ use tracing_subscriber::fmt::MakeWriter;
 const UA: &str = "SentinelTerminal research-ops@sentinel-terminal.dev";
 const DATA: &str = "https://data.example-mirror.invalid";
 const ARCHIVES: &str = "https://www.example-mirror.invalid/Archives/edgar/data";
+const FILES: &str = "https://www.example-mirror.invalid/files";
 
 const SUBMISSIONS: &[u8] =
     include_bytes!("../src/global/sec_edgar/fixtures/submissions_cik1234567.json");
@@ -38,11 +40,14 @@ const COMPANY_FACTS: &[u8] =
 const FILING_INDEX: &[u8] =
     include_bytes!("../src/global/sec_edgar/fixtures/filing_index_8k_20241031.json");
 const EXHIBIT: &[u8] = include_bytes!("../src/global/sec_edgar/fixtures/exhibit_99_1_20241031.htm");
+const TICKERS: &[u8] =
+    include_bytes!("../src/global/sec_edgar/fixtures/company_tickers_exchange.json");
 
 fn endpoints() -> SecEndpoints {
     SecEndpoints {
         data: DATA.to_owned(),
         archives: ARCHIVES.to_owned(),
+        files: FILES.to_owned(),
     }
 }
 
@@ -191,6 +196,7 @@ async fn the_user_agent_reaches_the_wire_over_loopback() {
         SecEndpoints {
             data: base.clone(),
             archives: format!("{base}/Archives/edgar/data"),
+            files: format!("{base}/files"),
         },
     )
     .unwrap();
@@ -1840,4 +1846,78 @@ async fn submissions_page_and_history_propagate_malformed_acceptance_count() {
         .unwrap();
     assert_eq!(history.malformed_acceptance_count, 2);
     assert_eq!(history.filings.len(), 3);
+}
+
+// ---------------------------------------------------------------- fundamentals (slice 2)
+
+/// Brief PR2 test "ticker file parse": the association file parses, and a listing links
+/// only to exactly one CIK on Nasdaq / NYSE / CBOE (Rule D1).
+#[tokio::test(start_paused = true)]
+async fn company_tickers_exchange_parses_and_links_exactly_one_cik() {
+    let t = ScriptedTransport::new();
+    t.push(RawResponse::ok(TICKERS.to_vec()));
+    let p = provider(&t);
+    let file = p.fetch_company_tickers_exchange().await.unwrap();
+    let seen = t.requests();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(
+        seen[0].url.as_str(),
+        format!("{FILES}/company_tickers_exchange.json")
+    );
+    assert_eq!(seen[0].user_agent.as_deref(), Some(UA));
+    assert_eq!(file.rows.len(), 6);
+    assert_eq!(
+        file.payload_sha256,
+        <[u8; 32]>::from(Sha256::digest(TICKERS))
+    );
+    assert_eq!(file.ciks_for("SYNF", &US_LISTING_EXCHANGES), [cik()]);
+    assert_eq!(
+        file.ciks_for("CBSY", &US_LISTING_EXCHANGES),
+        [SecCik::parse("5550002").unwrap()]
+    );
+    // Two CIKs, an OTC-only listing and a null exchange never link.
+    assert_eq!(file.ciks_for("DUPE", &US_LISTING_EXCHANGES).len(), 2);
+    assert!(file.ciks_for("SYNF-W", &US_LISTING_EXCHANGES).is_empty());
+    assert!(file.ciks_for("NOEX", &US_LISTING_EXCHANGES).is_empty());
+    assert!(file.ciks_for("ZZZZ", &US_LISTING_EXCHANGES).is_empty());
+    // A MIC token narrows the exchanges.
+    assert!(file.ciks_for("SYNF", &["NYSE"]).is_empty());
+    assert!(parse_company_tickers_exchange(b"{}").is_err());
+}
+
+#[test]
+fn submissions_expose_the_registrant_profile_fields() {
+    let subs =
+        parse_submissions(SUBMISSIONS, &cik(), ts("2025-01-31T00:00:00Z"), ARCHIVES).unwrap();
+    let p = &subs.profile;
+    assert_eq!(p.sic.as_deref(), Some("3571"));
+    assert_eq!(p.sic_description.as_deref(), Some("Electronic Computers"));
+    assert_eq!(p.fiscal_year_end.as_deref(), Some("0928"));
+    assert_eq!(p.fiscal_year_end_month(), Some(9));
+    assert_eq!(p.website, None, "a blank website is None");
+    assert_eq!(p.exchanges, ["Nasdaq"]);
+    assert_eq!(
+        p.business_address.as_deref(),
+        Some("1 SYNTHETIC WAY, SUITE 2, TESTVILLE, CA 90000")
+    );
+}
+
+/// Connectors built per job from one `SecLimiter` share the one `<= 10 req/s` budget.
+#[tokio::test(start_paused = true)]
+async fn connectors_sharing_a_limiter_share_the_fair_access_budget() {
+    let t = ScriptedTransport::new();
+    for _ in 0..20 {
+        t.push(RawResponse::ok(TICKERS.to_vec()));
+    }
+    let limiter = SecLimiter::new().unwrap();
+    let start = tokio::time::Instant::now();
+    for _ in 0..10 {
+        let a = SecEdgar::with_limiter(Arc::new(t.clone()), &limiter, UA, endpoints()).unwrap();
+        let b = SecEdgar::with_limiter(Arc::new(t.clone()), &limiter, UA, endpoints()).unwrap();
+        a.fetch_company_tickers_exchange_raw().await.unwrap();
+        b.fetch_company_tickers_exchange_raw().await.unwrap();
+    }
+    // 20 dispatches at 100 ms spacing: the last starts no earlier than 1.9 s.
+    assert!(start.elapsed() >= Duration::from_millis(1_900));
+    assert!(SecEdgar::with_limiter(Arc::new(t), &limiter, "", endpoints()).is_err());
 }

@@ -105,9 +105,9 @@ describe("KEYS panel", () => {
     api.state = { ...api.state, vaultUnlocked: true };
     const panel = mountKeysWith(container, api, { pollMs: 60_000 });
     await panel.refresh();
-    expect(KEY_PROVIDERS.map((p) => p.id)).toEqual(["brapi", "tiingo"]);
+    expect(KEY_PROVIDERS.map((p) => p.id)).toEqual(["brapi", "tiingo", "sec_edgar"]);
     // The label names the vendor, so the user knows which key to paste.
-    expect(KEY_PROVIDERS.map((p) => p.label)).toEqual(["Brazil equities (brapi)", "US equities (Tiingo)"]);
+    expect(KEY_PROVIDERS.map((p) => p.label)).toEqual(["Brazil equities (brapi)", "US equities (Tiingo)", "US filings (SEC) · contact"]);
     const row = container.querySelector<HTMLElement>('[data-provider="brapi"]')!;
     expect(row.textContent).toContain("Not set");
     const field = row.querySelector<HTMLInputElement>("input")!;
@@ -125,6 +125,41 @@ describe("KEYS panel", () => {
     expect(del.hidden).toBe(false);
     del.click();
     await flush();
+    expect(row.textContent).toContain("Not set");
+    panel.unmount();
+  });
+
+  it("the SEC contact row stores sec_edgar / user_agent write-only, like a key (Rule S5)", async () => {
+    const CONTACT = "CanaryApp canary-contact-77@sentinel-terminal.dev";
+    const api = new FakeApi();
+    const seen: [string, string][] = [];
+    const put = api.putKey.bind(api);
+    api.putKey = async (providerId: string, keyName: string, secret: string) => {
+      seen.push([providerId, keyName]);
+      await put(providerId, keyName, secret);
+    };
+    api.state = { ...api.state, vaultUnlocked: true };
+    const panel = mountKeysWith(container, api, { pollMs: 60_000 });
+    await panel.refresh();
+    const row = container.querySelector<HTMLElement>('[data-provider="sec_edgar"]')!;
+    expect(row.textContent).toContain("US filings (SEC) · contact");
+    expect(row.textContent).toContain("Not set");
+    const field = row.querySelector<HTMLInputElement>('input[aria-label="US filings (SEC) contact"]')!;
+    expect(field.type).toBe("password");
+    expect(field.placeholder).toBe("App name and email");
+    type(field, CONTACT);
+    enter(field);
+    await flush();
+    expect(seen).toEqual([["sec_edgar", "user_agent"]]);
+    expect(api.received).toEqual([CONTACT]);
+    expect(field.value).toBe("");
+    expect(row.textContent).toContain("Contact set");
+    expect(container.querySelector(".keys__note")!.textContent).toBe("Contact saved.");
+    expect(container.innerHTML).not.toContain("canary");
+    expect(JSON.stringify(recentLogs())).not.toContain("canary");
+    // An API key stored for the same provider does not count as the contact.
+    api.keys = [{ providerId: "sec_edgar", keyName: "api_key", updatedAtUtc: "2026-12-09T00:00:00Z" }];
+    await panel.refresh();
     expect(row.textContent).toContain("Not set");
     panel.unmount();
   });

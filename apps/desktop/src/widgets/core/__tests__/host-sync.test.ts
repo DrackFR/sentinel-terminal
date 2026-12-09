@@ -1,7 +1,7 @@
 // SPEC-0006 A4.2 / X-06-A4-3: the daily-history sync trigger shared by G and the DES price card.
 import { describe, expect, it } from "vitest";
 import type { DataHubClient } from "../../../registry/contracts";
-import { MAX_RUNNING_RETRIES, RAW_PRICES_REFUSED_LEAD, RAW_PRICES_REFUSED_REST, READY_RETRY_MS, READY_WAIT_MS, parseListing, syncDailyBars, syncFailure } from "../data/host-sync";
+import { MAX_RUNNING_RETRIES, RAW_PRICES_REFUSED_LEAD, RAW_PRICES_REFUSED_REST, READY_RETRY_MS, READY_WAIT_MS, parseListing, syncDailyBars, syncFailure, syncFundamentals } from "../data/host-sync";
 
 function hub(answers: unknown[]): { hub: DataHubClient; calls: { name: string; payload: unknown }[] } {
   const calls: { name: string; payload: unknown }[] = [];
@@ -83,6 +83,39 @@ describe("host sync trigger", () => {
     const h = hub([{ state: "completed" }]);
     expect(await syncDailyBars(h.hub, "F", "X B3", () => false)).toEqual({ kind: "none" });
     expect(h.calls.length).toBe(0);
+  });
+});
+
+describe("fundamentals sync trigger (vertical slice 2)", () => {
+  it("sends request_fundamentals_sync with the typed listing and reloads on completed or fresh", async () => {
+    for (const state of ["completed", "fresh"]) {
+      const h = hub([{ state }]);
+      expect(await syncFundamentals(h.hub, "BBG000000001", "AAPL US", () => true)).toEqual({ kind: "reload" });
+      expect(h.calls).toEqual([
+        { name: "request_fundamentals_sync", payload: { args: { figi: "BBG000000001", ticker: "AAPL", exchange: "US", force: false } } },
+      ]);
+    }
+  });
+
+  it("maps a missing SEC contact to the KEYS hint, and keeps the shared mapping otherwise", async () => {
+    const h = hub([{ kind: "host", detail: { code: "MISSING_CREDENTIAL" } }]);
+    expect(await syncFundamentals(h.hub, "F", "AAPL US", () => true)).toMatchObject({
+      kind: "error",
+      code: "MISSING_CREDENTIAL",
+      lead: "Add your SEC contact in KEYS.",
+    });
+    expect(syncFailure({ kind: "host", detail: { code: "NO_ROUTE" } }, "fundamentals")).toMatchObject({ rest: "Filings are not available here yet." });
+    expect(syncFailure({ kind: "host", detail: { code: "IDENTITY_MISMATCH" } }, "fundamentals")).toMatchObject({ lead: "Listing not verified." });
+    expect(syncFailure({ kind: "host", detail: { code: "PRODUCER_PARSE" } }, "fundamentals")).toMatchObject({ lead: "Fundamentals sync failed." });
+    // Bars keep their own wording.
+    expect(syncFailure({ kind: "host", detail: { code: "MISSING_CREDENTIAL" } })).toMatchObject({ lead: "No API key for this market." });
+  });
+
+  it("retries a cold start like the bars sync", async () => {
+    const h = hub([{ kind: "not_ready", detail: { component: "storage" } }, { state: "completed" }]);
+    const r = await syncFundamentals(h.hub, "F", "AAPL US", () => true, { sleep: async () => undefined });
+    expect(r).toEqual({ kind: "reload" });
+    expect(h.calls.length).toBe(2);
   });
 });
 

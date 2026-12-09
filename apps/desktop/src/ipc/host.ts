@@ -2,9 +2,9 @@
 // rejects with the `IpcError` value ({ kind, detail }); a secret argument is never logged, stored
 // or echoed here (Rule S5): it goes straight into `invoke` and the caller clears its input.
 import { invoke } from "@tauri-apps/api/core";
-import type { HostStatusDto, OhlcvSyncArgs, OhlcvSyncDto, SecretMetadataDto } from "./bindings";
+import type { FundamentalsSyncArgs, HostStatusDto, OhlcvSyncArgs, OhlcvSyncDto, SecretMetadataDto } from "./bindings";
 
-export type { HostStatusDto, OhlcvSyncArgs, OhlcvSyncDto, SecretMetadataDto };
+export type { FundamentalsSyncArgs, HostStatusDto, OhlcvSyncArgs, OhlcvSyncDto, SecretMetadataDto };
 
 /** The host bridge surface the KEYS panel uses (injectable for tests). */
 export interface HostApi {
@@ -34,6 +34,11 @@ export function createHostApi(call: Invoke = invoke): HostApi {
 
 export function requestOhlcvSync(args: OhlcvSyncArgs): Promise<OhlcvSyncDto> {
   return invoke<OhlcvSyncDto>("request_ohlcv_sync", { args });
+}
+
+/** Vertical slice 2: syncs one listing's issuer fundamentals (same outcome shape as bars). */
+export function requestFundamentalsSync(args: FundamentalsSyncArgs): Promise<OhlcvSyncDto> {
+  return invoke<OhlcvSyncDto>("request_fundamentals_sync", { args });
 }
 
 /** The `kind` / `detail.code` of a rejected call (never the payload). */

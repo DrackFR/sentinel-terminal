@@ -45,6 +45,7 @@
 
 mod companyfacts;
 mod submissions;
+mod tickers;
 mod user_agent;
 
 use std::sync::Arc;
@@ -63,8 +64,11 @@ pub use companyfacts::{
 };
 pub use submissions::{
     exhibit_99_priority, hex, is_exhibit_99_1, parse_filing_index, parse_submissions,
-    parse_submissions_page, sha256, EarningsReleaseExhibit, SecFilingRecord, SecSubmissions,
-    SecSubmissionsFile, SecSubmissionsPage, ITEM_RESULTS_OF_OPERATIONS,
+    parse_submissions_page, sha256, EarningsReleaseExhibit, SecFilingRecord, SecProfile,
+    SecSubmissions, SecSubmissionsFile, SecSubmissionsPage, ITEM_RESULTS_OF_OPERATIONS,
+};
+pub use tickers::{
+    parse_company_tickers_exchange, SecCompanyTickers, SecTickerRow, US_LISTING_EXCHANGES,
 };
 pub use user_agent::validate_sec_user_agent;
 
@@ -82,6 +86,8 @@ pub(crate) const PROVIDER: &str = "sec_edgar";
 pub const DEFAULT_DATA_URL: &str = "https://data.sec.gov";
 /// EDGAR archives root (filing folders and documents).
 pub const DEFAULT_ARCHIVES_URL: &str = "https://www.sec.gov/Archives/edgar/data";
+/// Root of SEC's published files (`company_tickers_exchange.json`).
+pub const DEFAULT_FILES_URL: &str = "https://www.sec.gov/files";
 /// SEC fair-access ceiling.
 pub const MAX_REQUESTS_PER_SECOND: u32 = 10;
 
@@ -114,6 +120,8 @@ pub struct SecEndpoints {
     pub data: String,
     /// `https://www.sec.gov/Archives/edgar/data`.
     pub archives: String,
+    /// `https://www.sec.gov/files`.
+    pub files: String,
 }
 
 impl Default for SecEndpoints {
@@ -121,7 +129,38 @@ impl Default for SecEndpoints {
         Self {
             data: DEFAULT_DATA_URL.to_owned(),
             archives: DEFAULT_ARCHIVES_URL.to_owned(),
+            files: DEFAULT_FILES_URL.to_owned(),
         }
+    }
+}
+
+/// The SEC fair-access limiter (`<= 10` requests per second, burst 1), built only from
+/// the bundled manifest. Clones share one budget, so a long-lived owner (the composition
+/// host) can build a [`SecEdgar`] per job with [`SecEdgar::with_limiter`] and keep every
+/// job of the process under the one cap.
+#[derive(Debug, Clone)]
+pub struct SecLimiter(RateLimiter);
+
+impl SecLimiter {
+    /// The manifest's limiter, refused if the manifest ever allowed more than 10 req/s.
+    pub fn new() -> Result<Self, ProviderError> {
+        let manifest = parse_manifest(SEC_EDGAR_TOML)?;
+        let rl = manifest.rate_limit;
+        // requests / per_seconds <= 10 and no burst above one second of budget.
+        if u64::from(rl.requests) > u64::from(MAX_REQUESTS_PER_SECOND) * u64::from(rl.per_seconds)
+            || rl.burst.unwrap_or(1) > MAX_REQUESTS_PER_SECOND
+        {
+            return Err(ProviderError::InvalidConfig(
+                "sec_edgar rate limit exceeds 10 requests per second".into(),
+            ));
+        }
+        Ok(Self(RateLimiter::from_profile(&rl)?))
+    }
+
+    /// The shared limiter.
+    #[must_use]
+    pub fn limiter(&self) -> &RateLimiter {
+        &self.0
     }
 }
 
@@ -189,24 +228,27 @@ impl SecEdgar {
         endpoints: SecEndpoints,
     ) -> Result<Self, ProviderError> {
         let user_agent = validate_sec_user_agent(user_agent)?;
+        let limiter = SecLimiter::new()?;
+        Self::with_limiter(transport, &limiter, &user_agent, endpoints)
+    }
+
+    /// Connector over any transport that shares `limiter` with every other connector
+    /// built from it (one `<= 10 req/s` budget per process).
+    pub fn with_limiter(
+        transport: Arc<dyn HttpTransport>,
+        limiter: &SecLimiter,
+        user_agent: &str,
+        endpoints: SecEndpoints,
+    ) -> Result<Self, ProviderError> {
+        let user_agent = validate_sec_user_agent(user_agent)?;
         let manifest = parse_manifest(SEC_EDGAR_TOML)?;
-        let rl = manifest.rate_limit;
-        // requests / per_seconds <= 10 and no burst above one second of budget.
-        if u64::from(rl.requests) > u64::from(MAX_REQUESTS_PER_SECOND) * u64::from(rl.per_seconds)
-            || rl.burst.unwrap_or(1) > MAX_REQUESTS_PER_SECOND
-        {
-            return Err(ProviderError::InvalidConfig(
-                "sec_edgar rate limit exceeds 10 requests per second".into(),
-            ));
-        }
-        for root in [&endpoints.data, &endpoints.archives] {
+        for root in [&endpoints.data, &endpoints.archives, &endpoints.files] {
             GatewayRequest::new(PROVIDER, root).map_err(|_| {
                 ProviderError::InvalidConfig("sec_edgar endpoint is not a valid URL".into())
             })?;
         }
-        let limiter = RateLimiter::from_profile(&rl)?;
-        let gateway =
-            HttpGateway::with_transport(transport, limiter).with_user_agent(&user_agent)?;
+        let gateway = HttpGateway::with_transport(transport, limiter.limiter().clone())
+            .with_user_agent(&user_agent)?;
         Ok(Self {
             manifest,
             id: provider_id(PROVIDER)?,
@@ -244,6 +286,15 @@ impl SecEdgar {
         format!("{}/submissions/CIK{cik}.json", self.data_root())
     }
 
+    /// `<files>/company_tickers_exchange.json`.
+    #[must_use]
+    pub fn company_tickers_exchange_url(&self) -> String {
+        format!(
+            "{}/company_tickers_exchange.json",
+            self.endpoints.files.trim_end_matches('/')
+        )
+    }
+
     /// `<data>/api/xbrl/companyfacts/CIK##########.json`.
     #[must_use]
     pub fn company_facts_url(&self, cik: &SecCik) -> String {
@@ -253,6 +304,17 @@ impl SecEdgar {
     async fn get(&self, url: &str) -> Result<RawDocument, ProviderError> {
         let req = GatewayRequest::new(PROVIDER, url)?;
         Ok(RawDocument::new(self.gateway.get(&req).await?.body))
+    }
+
+    /// Downloads the raw ticker → CIK association file.
+    pub async fn fetch_company_tickers_exchange_raw(&self) -> Result<RawDocument, ProviderError> {
+        self.get(&self.company_tickers_exchange_url()).await
+    }
+
+    /// Downloads and parses the ticker → CIK association file.
+    pub async fn fetch_company_tickers_exchange(&self) -> Result<SecCompanyTickers, ProviderError> {
+        let raw = self.fetch_company_tickers_exchange_raw().await?;
+        parse_company_tickers_exchange(&raw.body)
     }
 
     /// Downloads the raw Submissions JSON.

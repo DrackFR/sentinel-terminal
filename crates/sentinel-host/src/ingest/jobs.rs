@@ -1,5 +1,6 @@
 //! `provider.trigger_sync` for `ohlcv_daily` and the job runner (SPEC-0026 §0.5.5,
-//! §0.5.6).
+//! §0.5.6). The `fundamentals` dataset branches off right after validation
+//! ([`super::fundamentals`], SPEC-0026 §0.5.3 note).
 //!
 //! Request order (every failure is a synchronous `Error` reply, never a `JobFailed`):
 //! validation → route → credentials (and force bounds) → identity → failure cooldowns →
@@ -26,6 +27,7 @@ use tokio::sync::{watch, Semaphore};
 
 use super::filter::{filter_bars, label_date};
 use super::floor::FloorStore;
+use super::fundamentals::{EdgarGateway, FundamentalsState};
 use super::metered::{JobContext, JobWire, CURRENT_JOB};
 use super::need::{compute, Need, NeedInput};
 use super::quota::QuotaBook;
@@ -90,12 +92,12 @@ struct Table {
 /// The ingestion service.
 pub struct Ingest {
     pub(crate) clock: Arc<dyn HostClock>,
-    config: HostConfig,
-    writer: ParquetWriter,
-    parquet_root: PathBuf,
-    state: StateStore,
-    vault: Arc<VaultHost>,
-    identity: Arc<dyn HostIdentity>,
+    pub(crate) config: HostConfig,
+    pub(crate) writer: ParquetWriter,
+    pub(crate) parquet_root: PathBuf,
+    pub(crate) state: StateStore,
+    pub(crate) vault: Arc<VaultHost>,
+    pub(crate) identity: Arc<dyn HostIdentity>,
     pub(crate) events: Arc<Events>,
     pub(crate) quota: Arc<QuotaBook>,
     floors: Arc<FloorStore>,
@@ -103,8 +105,10 @@ pub struct Ingest {
     pub(crate) metrics: Arc<Metrics>,
     table: Mutex<Table>,
     slots: Arc<Semaphore>,
-    shutdown: watch::Receiver<bool>,
+    pub(crate) shutdown: watch::Receiver<bool>,
     tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
+    /// The `fundamentals` dataset: its gateway and job table.
+    pub(crate) fundamentals: FundamentalsState,
 }
 
 /// Construction parts of [`Ingest`].
@@ -122,15 +126,17 @@ pub(crate) struct IngestParts {
     pub(crate) sources: HashMap<RouteProvider, JobSource>,
     pub(crate) metrics: Arc<Metrics>,
     pub(crate) shutdown: watch::Receiver<bool>,
+    /// The EDGAR gateway (`None` when the SPEC-0010 connectors are not compiled in).
+    pub(crate) edgar: Option<EdgarGateway>,
 }
 
-fn random_job_id() -> Result<String, Refusal> {
+pub(crate) fn random_job_id() -> Result<String, Refusal> {
     let mut bytes = [0_u8; 16];
     getrandom::fill(&mut bytes).map_err(|_| (STORAGE, "no randomness for a job id"))?;
     Ok(sentinel_core::shp1::encode_hex(&bytes))
 }
 
-fn ms(value: impl Into<i64>) -> SignedDuration {
+pub(crate) fn ms(value: impl Into<i64>) -> SignedDuration {
     SignedDuration::from_millis(value.into())
 }
 
@@ -145,7 +151,7 @@ fn coverage_dates(c: Option<sentinel_storage::OhlcvCoverage>) -> Option<(Date, D
     Some((label_date(c.min_label_ns)?, label_date(c.max_label_ns)?))
 }
 
-fn is_failure_with_cooldown(code: &str) -> bool {
+pub(crate) fn is_failure_with_cooldown(code: &str) -> bool {
     [
         PRODUCER_STAMP,
         PRODUCER_DUPLICATE,
@@ -178,6 +184,7 @@ impl Ingest {
             slots,
             shutdown: parts.shutdown,
             tasks: Mutex::new(Vec::new()),
+            fundamentals: FundamentalsState::new(parts.edgar),
         }
     }
 
@@ -235,7 +242,7 @@ impl Ingest {
         }
     }
 
-    fn check_force(&self, figi: &str, now: Timestamp) -> Result<(), Refusal> {
+    pub(crate) fn check_force(&self, figi: &str, now: Timestamp) -> Result<(), Refusal> {
         let mut table = self.table();
         if let Some(last) = table.forced_last.get(figi) {
             if now
@@ -297,6 +304,9 @@ impl Ingest {
         let figi = req
             .validate()
             .map_err(|_| (INVALID_ARGUMENT, "invalid trigger_sync request"))?;
+        if req.dataset == sentinel_core::shp1::DATASET_FUNDAMENTALS {
+            return self.trigger_fundamentals(&req, figi, requested_at).await;
+        }
         let start = parse_date(req.start.as_ref())?;
         let end = parse_date(req.end.as_ref())?;
         // 2. Route.
@@ -536,7 +546,11 @@ impl Ingest {
 
     fn spawn_job(self: &Arc<Self>, spec: JobSpec) {
         let this = Arc::clone(self);
-        let handle = tokio::spawn(async move { this.run_job(spec).await });
+        self.track(tokio::spawn(async move { this.run_job(spec).await }));
+    }
+
+    /// Keeps a job task so shutdown can wait for it.
+    pub(crate) fn track(&self, handle: tokio::task::JoinHandle<()>) {
         let mut tasks = self.tasks.lock().unwrap_or_else(PoisonError::into_inner);
         tasks.retain(|t| !t.is_finished());
         tasks.push(handle);

@@ -4398,6 +4398,7 @@ dependencies = [
 name = "sentinel-host"
 version = "0.1.0"
 dependencies = [
+ "arrow-array",
  "getrandom 0.4.4",
  "hmac",
  "jiff 1.1.0",

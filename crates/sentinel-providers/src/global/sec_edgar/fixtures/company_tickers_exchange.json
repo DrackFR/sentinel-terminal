@@ -1,0 +1,8 @@
+{"fields":["cik","name","ticker","exchange"],"data":[
+[1234567,"Synthetic Filer Corp","SYNF","Nasdaq"],
+[7654321,"Other Synthetic Inc","DUPE","NYSE"],
+[7654322,"Another Synthetic Inc","DUPE","Nasdaq"],
+[1234567,"Synthetic Filer Corp","SYNF-W","OTC"],
+[5550001,"Unlisted Synthetic","NOEX",null],
+[5550002,"Cboe Synthetic","CBSY","CBOE"]
+]}

@@ -2,7 +2,14 @@
   "cik": "1234567",
   "entityType": "operating",
   "sic": "3571",
+  "sicDescription": "Electronic Computers",
   "name": "Synthetic Filer Corp",
+  "website": "",
+  "fiscalYearEnd": "0928",
+  "addresses": {
+    "mailing": {"street1": "1 SYNTHETIC WAY", "street2": null, "city": "TESTVILLE", "stateOrCountry": "CA", "zipCode": "90000"},
+    "business": {"street1": "1 SYNTHETIC WAY", "street2": "SUITE 2", "city": "TESTVILLE", "stateOrCountry": "CA", "zipCode": "90000"}
+  },
   "tickers": ["SYNF"],
   "exchanges": ["Nasdaq"],
   "filings": {

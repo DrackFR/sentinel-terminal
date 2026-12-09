@@ -17,6 +17,7 @@ sentinel-storage.workspace = true
 sentinel-providers.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+arrow-array = "60.2.0"
 getrandom = "0.4.3"
 hmac = "0.13"
 jiff = { version = "1.1", default-features = false, features = ["std", "serde", "tzdb-bundle-always"] }
