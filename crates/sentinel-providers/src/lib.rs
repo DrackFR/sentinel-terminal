@@ -39,6 +39,7 @@ pub mod http;
 pub mod manifest;
 pub mod news;
 pub mod official;
+pub mod personal;
 pub mod policy;
 pub mod rate_limit;
 pub mod registry;

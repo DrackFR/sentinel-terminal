@@ -60,5 +60,9 @@ harness = false
 name = "news_bench"
 harness = false
 
+[features]
+# Distributed / non-personal builds compile out personal-use sources (owner decision 2026-12-09).
+distributed = []
+
 [lints]
 workspace = true

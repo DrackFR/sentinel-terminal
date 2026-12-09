@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use sentinel_core::{AssetClass, ProviderId, ProviderManifest};
+use sentinel_core::{AssetClass, ProviderId, ProviderManifest, UseClass};
 
 use crate::error::ProviderError;
 use crate::http::breaker::{BreakerSnapshot, CircuitBreaker};
@@ -98,6 +98,12 @@ impl ProviderRegistry {
                 manifest.id
             )));
         }
+        if cfg!(feature = "distributed") && manifest.use_class == UseClass::PersonalUse {
+            return Err(ProviderError::Policy(format!(
+                "provider `{}` is personal_use and cannot be registered in a distributed build",
+                manifest.id
+            )));
+        }
         let limiter = RateLimiter::from_profile(&manifest.rate_limit)?;
         self.entries.insert(
             manifest.id.clone(),
@@ -168,6 +174,44 @@ impl ProviderRegistry {
             .write()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(provider);
+    }
+
+    /// Grants opt-in for every registered `personal_use` provider (single setting).
+    /// No-op when compiled with the `distributed` feature.
+    pub fn grant_personal_use(&self, granted_at: jiff::Timestamp) {
+        if cfg!(feature = "distributed") {
+            return;
+        }
+        let ids: Vec<ProviderId> = self
+            .entries
+            .values()
+            .filter(|e| e.manifest.use_class == UseClass::PersonalUse)
+            .map(|e| e.manifest.id.clone())
+            .collect();
+        let mut grants = self.grants.write().unwrap_or_else(PoisonError::into_inner);
+        for provider in ids {
+            grants.insert(
+                provider.clone(),
+                OptInGrant {
+                    provider,
+                    granted_at,
+                },
+            );
+        }
+    }
+
+    /// Revokes opt-in for every registered `personal_use` provider (single setting).
+    pub fn revoke_personal_use(&self) {
+        let ids: Vec<ProviderId> = self
+            .entries
+            .values()
+            .filter(|e| e.manifest.use_class == UseClass::PersonalUse)
+            .map(|e| e.manifest.id.clone())
+            .collect();
+        let mut grants = self.grants.write().unwrap_or_else(PoisonError::into_inner);
+        for provider in ids {
+            grants.remove(&provider);
+        }
     }
 
     /// A gateway for `id` over `transport`, sharing the provider's limiter and breaker,

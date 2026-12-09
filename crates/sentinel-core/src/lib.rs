@@ -100,8 +100,10 @@ pub use kpi::{ExtractedKpi, KpiReviewStatus};
 pub use ohlcv::RawOhlcvBar;
 pub use ohlcv::{bar_known_at_ns, BarClock};
 pub use provider::{
-    DataProvider, Protocol, ProviderId, ProviderManifest, ProviderOutput, ProviderRequest,
-    RateLimit, RateLimitKind,
+    is_personal_use_provider_id, DataProvider, Protocol, ProviderId, ProviderManifest,
+    ProviderOutput, ProviderRequest, RateLimit, RateLimitKind, UseClass,
+    PERSONAL_USE_ENTITLEMENT_ID, PERSONAL_USE_METADATA_VALUE, PERSONAL_USE_PROVIDERS,
+    USE_CLASS_METADATA_KEY,
 };
 pub use rosetta::{
     classify_exchange_token, coalesce_listing_observations, composite_for_exch_code,
