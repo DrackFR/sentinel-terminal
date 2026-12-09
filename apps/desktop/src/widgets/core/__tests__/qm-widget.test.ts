@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // QM widget on the shared Perspective engine (SPEC-0008 §4.5, §7 "QM runs Perspective on the shared
 // SPEC-0020 M2 engine", "Grid engine unavailable (A3.4)", "QM lists", setVisible and leak items) and
-// the SPEC-0020 A6 pack rules: the A6.1 viewer lifecycle (engine helper or the #89 stand-in), no
+// the SPEC-0020 A6 pack rules: the A6.1 viewer lifecycle (the M2.1 engine helper only), no
 // draw and no fixed viewer, no grid styling (A6.2), and the A6.4 worker-loss path.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PanelHost } from "../../../ui";
@@ -123,7 +123,7 @@ afterEach(() => {
 });
 
 describe("QM on the shared Perspective engine (A3.2)", () => {
-  it("takes one lease, creates the viewer after it and in flow, runs the A6.1 stand-in (load, restore, flush, resize), never draws, releases on unmount", async () => {
+  it("takes one lease, creates the viewer after it and in flow, restores only through restorePerspectiveViewer (once per viewer restore, with the lease and the table config), never draws, releases on unmount", async () => {
     const WorkerSpy = vi.fn();
     vi.stubGlobal("Worker", WorkerSpy);
     const hub = realHub();
@@ -131,24 +131,29 @@ describe("QM on the shared Perspective engine (A3.2)", () => {
     expect(container.querySelector("perspective-viewer")).toBeNull(); // created only after acquire resolves
     await settle();
     expect(engine.acquired).toBe(1);
-    const client = engine.clients[0];
     const v = viewer();
-    // Pre-M2.1 engine (no restorePerspectiveViewer export): the #89 shim runs the A6.1 steps itself.
-    expect(engine.helperCalls).toEqual([]);
-    expect(v.load).toHaveBeenCalledTimes(1);
-    expect(v.load.mock.calls[0]?.[0]).toBe(client); // the client, never a table
-    expect(v.calls).toEqual(["load", "restore", "flush", "resize"]);
-    expect(v.connectedAtRestore).toEqual([true]);
     const t = table();
     expect(t.options).toEqual({ index: "figi", name: t.name });
-    const cfg = v.lastConfig();
-    expect(cfg["table"]).toBe(t.name);
-    expect(cfg["plugin"]).toBe("Datagrid");
-    // A later restore (mode switch) loads nothing again: restore, flush, resize only.
+    // A6.1: one helper call for the viewer, with the lease and a config naming the table and the Datagrid.
+    expect(engine.helperCalls).toHaveLength(1);
+    const call = engine.helperCalls[0];
+    expect(call?.viewer).toBe(v);
+    expect((call?.lease as { client: unknown }).client).toBe(engine.clients[0]);
+    expect(call?.config["table"]).toBe(t.name);
+    expect(call?.config["plugin"]).toBe("Datagrid");
+    expect(v.connectedAtRestore).toEqual([true]); // connected before the restore
+    // The pack itself never loads, restores, flushes, resizes or draws the viewer.
+    expect(v.calls).toEqual([]);
+    expect(v.load).not.toHaveBeenCalled();
+    expect(v.restore).not.toHaveBeenCalled();
+    expect(v.flush).not.toHaveBeenCalled();
+    expect(v.resize).not.toHaveBeenCalled();
+    // A later restore (mode switch) goes through the helper too, on the same viewer and lease.
     [...container.querySelectorAll<HTMLButtonElement>(".ui-seg__item")].find((b) => b.textContent === "Performance")?.click();
     await settle();
-    expect(v.load).toHaveBeenCalledTimes(1);
-    expect(v.calls).toEqual(["load", "restore", "flush", "resize", "restore", "flush", "resize"]);
+    expect(engine.helperCalls).toHaveLength(2);
+    expect(engine.helperCalls.every((c) => c.viewer === v && c.lease === call?.lease)).toBe(true);
+    expect(v.calls).toEqual([]);
     // No manual draw, no plugin access, no fixed viewer, no inline style (A6.1, A6.2).
     expect(v.plugin.draw).not.toHaveBeenCalled();
     expect(v.getPlugin).not.toHaveBeenCalled();
@@ -164,38 +169,6 @@ describe("QM on the shared Perspective engine (A3.2)", () => {
     expect(v.isConnected).toBe(false);
     expect(t.deleted).toBe(true);
     vi.unstubAllGlobals();
-  });
-
-  it("with an M2.1 engine, restores only through restorePerspectiveViewer: once per viewer, with the lease and the table config", async () => {
-    engine.exportRestore = true;
-    const hub = realHub();
-    const w = mountQm(container, makeCtx(hub, { userState: storeWith() }));
-    await settle();
-    const v = viewer();
-    expect(engine.helperCalls).toHaveLength(1);
-    const call = engine.helperCalls[0];
-    expect(call?.viewer).toBe(v);
-    expect((call?.lease as { client: unknown }).client).toBe(engine.clients[0]);
-    expect(call?.config["table"]).toBe(table().name);
-    expect(call?.config["plugin"]).toBe("Datagrid");
-    expect(v.connectedAtRestore).toEqual([true]);
-    expect(v.load).not.toHaveBeenCalled();
-    expect(v.restore).not.toHaveBeenCalled();
-    expect(v.flush).not.toHaveBeenCalled();
-    expect(v.resize).not.toHaveBeenCalled();
-    expect(v.plugin.draw).not.toHaveBeenCalled();
-    expect(v.getPlugin).not.toHaveBeenCalled();
-    expect(getComputedStyle(v).position).not.toBe("fixed");
-    // Every later restore goes through the helper too.
-    [...container.querySelectorAll<HTMLButtonElement>(".ui-seg__item")].find((b) => b.textContent === "Performance")?.click();
-    await settle();
-    expect(engine.helperCalls).toHaveLength(2);
-    expect(engine.helperCalls.every((c) => c.viewer === v)).toBe(true);
-    expect(v.load).not.toHaveBeenCalled();
-    expect(v.restore).not.toHaveBeenCalled();
-    w.unmount();
-    await settle();
-    expect(engine.released).toBe(1);
   });
 
   it("passes every quote ArrayBuffer to table.update unchanged (identity), with no decoding on the way", async () => {
@@ -422,7 +395,6 @@ describe("worker lost after start (SPEC-0020 A6.4, A3.4 statement)", () => {
   const proc = (globalThis as unknown as { process?: Proc }).process;
 
   it("lease.lost rejects → viewer removed without awaiting any viewer/client call, topics unsubscribed, lease released, one warning, the statement; unmount stays clean", async () => {
-    engine.withLost = true;
     engine.deleteHangs = true; // a call on a lost client can hang: removal must not wait for it
     const unhandled: unknown[] = [];
     const onUnhandled = (r: unknown): void => {
@@ -476,7 +448,6 @@ describe("worker lost after start (SPEC-0020 A6.4, A3.4 statement)", () => {
   });
 
   it("a loss before the grid exists leaves no viewer; a loss after unmount is a no-op", async () => {
-    engine.withLost = true;
     const unhandled: unknown[] = [];
     const onUnhandled = (r: unknown): void => {
       unhandled.push(r);

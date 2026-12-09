@@ -2,8 +2,9 @@
 // SPEC-0020 M2 engine (SPEC-0008 §4.5, A3.2). The table is indexed on "figi". Quote Arrow buffers go
 // to table.update(buffer) exactly as received: nothing is decoded on the main thread. List,
 // reference, freshness and exchange-clock columns (<= 500 rows) are applied as columnar objects.
-// SPEC-0020 A6: the viewer sits in flow inside the grid host; it is loaded and restored only through
-// `restoreViewer` (qm/perspective-89.ts, the A6.1 helper); the pack adds no style, listener or node
+// SPEC-0020 A6 (M2.1): the viewer sits in flow inside the grid host; it is loaded and restored only through
+// the engine's A6.1 helper, reached lazily via `restoreViewer` (qm/engine.ts); the pack
+// never calls the viewer's load / restore / flush / resize itself and adds no style, listener or node
 // inside the Datagrid's shadow root. Every value the grid shows comes from the view config
 // (`grid-columns.ts`); interaction uses only events of the viewer element itself.
 import { getLogger } from "../../../telemetry/logger";
@@ -21,7 +22,7 @@ import {
   UPDATED_UTC_COLUMN,
   type ViewConfigInput,
 } from "./grid-columns";
-import { restoreViewer, type RestorableViewer } from "./perspective-89";
+import { restoreViewer } from "./engine";
 
 const log = getLogger("widgets.core");
 
@@ -44,8 +45,8 @@ export interface PspClientLike {
   table(data: ArrayBuffer, options: { index: string; name: string }): Promise<PspTableLike>;
 }
 
-/** The <perspective-viewer> API the grid uses besides the A6.1 helper. */
-export interface PerspectiveViewerLike extends RestorableViewer {
+/** The <perspective-viewer> API the grid itself calls; loading and restoring go through the engine (A6.1). */
+export interface PerspectiveViewerLike extends HTMLElement {
   getView(): Promise<PspViewLike>;
   delete(): Promise<void>;
 }

@@ -1,6 +1,6 @@
 // @vitest-environment node
 // QM grid configuration (SPEC-0008 §4.5 Columns / Missing values, §4.5.1 Sort and `Time`), the
-// Datagrid header-click reading, and the #89 shim (SPEC-0020 A6.1 lifecycle stand-in, A6.4 `lost`).
+// Datagrid header-click reading, and QM's lazy route to the engine's A6.1 helper (SPEC-0020 M2.1).
 // The view-config expressions are also run on the real Perspective 5.12.0 engine (Node build), so
 // the §4.5.1 vectors are checked where they are computed, not on a stand-in.
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -21,7 +21,7 @@ import {
   zoneOffsetMs,
 } from "../qm/grid-columns";
 import { PERFORMANCE_COLUMNS, QUOTE_COLUMNS } from "../qm/lists/columns";
-import { leaseLost, restoreViewer, type RestorableViewer } from "../qm/perspective-89";
+import { restoreViewer } from "../qm/engine";
 import { engine } from "./helpers/qm-fakes";
 import type { PerspectiveLease } from "../../../ui/engines/perspective";
 
@@ -242,79 +242,22 @@ describe("view config on the real Perspective 5.12.0 engine (Node build)", () =>
   }, 30_000);
 });
 
-describe("#89 shim (qm/perspective-89.ts): SPEC-0020 A6.1 / A6.4 against the pre-M2.1 engine", () => {
-  type Rec = RestorableViewer & { readonly log: string[]; connected: boolean };
-  function fakeViewer(opts: { loadFails?: boolean } = {}): Rec {
-    const log: string[] = [];
-    let fails = opts.loadFails === true;
-    const v = {
-      log,
-      connected: true,
-      get isConnected() {
-        return v.connected;
-      },
-      load: async (c: unknown) => {
-        log.push(`load:${String(c)}`);
-        if (fails) {
-          fails = false;
-          throw new Error("load failed");
-        }
-      },
-      restore: async (cfg: object) => {
-        log.push(`restore:${JSON.stringify(cfg)}`);
-      },
-      flush: async () => {
-        log.push("flush");
-      },
-      resize: async () => {
-        log.push("resize");
-      },
-    };
-    return v as unknown as Rec;
-  }
-  const lease = (client: string): PerspectiveLease => ({ client, release: () => undefined }) as unknown as PerspectiveLease;
-
-  it("stand-in: load(client) once per viewer, then restore, flush, resize in order; never a draw", async () => {
-    const v = fakeViewer();
-    const l = lease("c1");
-    await restoreViewer(v, l, { table: "t" });
-    await restoreViewer(v, l, { table: "t", sort: [] });
-    expect(v.log).toEqual(["load:c1", 'restore:{"table":"t"}', "flush", "resize", 'restore:{"table":"t","sort":[]}', "flush", "resize"]);
-  });
-
-  it("stand-in: an unmounted viewer or another lease's viewer rejects with fixed texts and calls nothing", async () => {
-    const v = fakeViewer();
-    v.connected = false;
-    await expect(restoreViewer(v, lease("c1"), {})).rejects.toThrow("perspective viewer is not mounted");
-    expect(v.log).toEqual([]);
-    v.connected = true;
-    await restoreViewer(v, lease("c1"), {});
-    v.log.length = 0;
-    await expect(restoreViewer(v, lease("c2"), {})).rejects.toThrow("perspective viewer belongs to another lease");
-    expect(v.log).toEqual([]);
-  });
-
-  it("stand-in: a rejected load is forgotten, so the next restore loads again", async () => {
-    const v = fakeViewer({ loadFails: true });
-    await expect(restoreViewer(v, lease("c1"), {})).rejects.toThrow("load failed");
-    await restoreViewer(v, lease("c1"), {});
-    expect(v.log).toEqual(["load:c1", "load:c1", "restore:{}", "flush", "resize"]);
-  });
-
-  it("uses the engine's restorePerspectiveViewer as soon as the module exports it (M2.1)", async () => {
-    engine.exportRestore = true;
-    const v = fakeViewer();
-    (v as unknown as { client?: unknown; applyConfig(c: object): void }).applyConfig = () => undefined;
-    const l = lease("c1");
-    await restoreViewer(v, l, { table: "t" });
+describe("qm/engine.ts restoreViewer (SPEC-0020 M2.1 A6.1)", () => {
+  it("hands the viewer, the lease and the config to the engine's restorePerspectiveViewer, once per call", async () => {
+    const applied: object[] = [];
+    const v = { isConnected: true, applyConfig: (c: object) => void applied.push(c) } as unknown as HTMLElement;
+    const lease = { client: "c1", release: () => undefined } as unknown as PerspectiveLease;
+    await restoreViewer(v, lease, { table: "t", plugin: "Datagrid" });
     expect(engine.helperCalls).toHaveLength(1);
-    expect(engine.helperCalls[0]?.lease).toBe(l);
-    expect(v.log).toEqual([]);
+    expect(engine.helperCalls[0]?.viewer).toBe(v);
+    expect(engine.helperCalls[0]?.lease).toBe(lease);
+    expect(engine.helperCalls[0]?.config).toEqual({ table: "t", plugin: "Datagrid" });
+    expect(applied).toEqual([{ table: "t", plugin: "Datagrid" }]);
   });
 
-  it("leaseLost returns the lease's `lost` promise, or null on a pre-M2.1 lease", () => {
-    const lost = new Promise<never>(() => undefined);
-    expect(leaseLost({ ...(lease("c") as object), lost } as unknown as PerspectiveLease)).toBe(lost);
-    expect(leaseLost(lease("c"))).toBeNull();
+  it("propagates the engine's rejection (an unmounted viewer)", async () => {
+    const v = { isConnected: false } as unknown as HTMLElement;
+    const lease = { client: "c1", release: () => undefined } as unknown as PerspectiveLease;
+    await expect(restoreViewer(v, lease, {})).rejects.toThrow("perspective viewer is not mounted");
   });
 });

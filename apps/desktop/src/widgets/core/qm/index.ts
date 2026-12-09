@@ -2,7 +2,7 @@
 // acquirePerspective() lease per mount, released on unmount (A3.2). Quote Arrow buffers from
 // "market:quote:<FIGI>" go to table.update(buffer) unchanged; reference data comes from the C1
 // dataset mkt.session_ref. Lists live in C4 namespace qm.lists (qm/lists/doc.ts). If the engine
-// rejects, or the lease's `lost` rejects later (SPEC-0020 A6.4), the grid area shows the "Grid
+// rejects, or the lease's `lost` rejects later (SPEC-0020 M2.1, A6.4), the grid area shows the "Grid
 // engine unavailable" statement and nothing retries (A3.4). The pack never styles the grid (A6.2):
 // the selection is named in the footer, and the freshness code fills the blank-headed last column.
 import "./qm.css";
@@ -25,7 +25,6 @@ import { nextSort, type SortState } from "./lists/sort";
 import { columnByKey, PERFORMANCE_COLUMNS, QUOTE_COLUMNS } from "./lists/columns";
 import { createQmGrid, type QmGrid, type SortGesture } from "./grid";
 import { displayLabels, exchangeClock, FRESH_TABLE_COLUMN, LOCAL_DAY_COLUMN, sanitizeReference, TZ_OFFSET_COLUMN, type QmViewMode } from "./grid-columns";
-import { leaseLost } from "./perspective-89";
 import { createQmToolbar, type QmToolbar } from "./toolbar";
 import { renderQmSettings } from "./settings";
 
@@ -737,7 +736,7 @@ export function mountQm(container: HTMLElement, ctx: WidgetMountContext): { unmo
     }
     lease = leased;
     // A6.4: the handler is attached at once, so a loss is never an unhandled rejection.
-    leaseLost(leased)?.then(undefined, onLost);
+    leased.lost.then(undefined, onLost);
     host?.setBusy(true);
     try {
       await openLists();

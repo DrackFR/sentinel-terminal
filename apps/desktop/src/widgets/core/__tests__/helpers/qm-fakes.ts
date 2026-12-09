@@ -1,7 +1,7 @@
 // Test doubles for the QM widget (SPEC-0008 §4.5, SPEC-0020 A6). jsdom has no Perspective: the shared
-// engine module is mocked with `fakePerspectiveModule()` (optionally exporting the M2.1 helper
-// `restorePerspectiveViewer`, optionally giving leases an A6.4 `lost`), and a fake
-// <perspective-viewer> custom element records load / restore / flush / resize / getView / delete.
+// engine module is mocked with `fakePerspectiveModule()` (the M2.1 API: the A6.1 helper
+// `restorePerspectiveViewer` and an A6.4 `lost` on every lease), and a fake <perspective-viewer>
+// custom element records load / restore / flush / resize / getView / delete.
 import { vi } from "vitest";
 import type { DataHubClient, UserStateStore, WidgetMountContext } from "../../../../registry/contracts";
 import type { FreshnessMeta } from "../../data/types";
@@ -83,7 +83,7 @@ export class FakeClient {
 /** Every fake viewer created, in order. */
 export const viewers: FakeViewer[] = [];
 
-/** One call of the engine's A6.1 helper (`restorePerspectiveViewer`) when the fake engine exports it. */
+/** One call of the engine's A6.1 helper (`restorePerspectiveViewer`). */
 export interface HelperCall {
   readonly viewer: FakeViewer;
   readonly lease: unknown;
@@ -91,10 +91,10 @@ export interface HelperCall {
 }
 
 /**
- * <perspective-viewer> stand-in. `calls` records the lifecycle order (load, restore, flush, resize);
- * `connectedAtRestore` records `isConnected` at each restore. A restore (direct or through the
- * helper) emits "perspective-config-update" like 5.12.0 does, so the pack must ignore its own
- * sort. `plugin.draw` and `getPlugin` exist only to prove the pack never calls them.
+ * <perspective-viewer> stand-in. `connectedAtRestore` records `isConnected` at each restore (through the
+ * engine helper). A restore emits "perspective-config-update" like 5.12.0 does, so the pack must ignore
+ * its own sort. `calls` (load, restore, flush, resize on the viewer itself), `plugin.draw` and
+ * `getPlugin` exist only to prove the pack never calls them: the engine helper does that work.
  */
 /** HTMLElement under jsdom; a placeholder base under the node environment (the class is then never built). */
 const ElementBase: typeof HTMLElement = (globalThis as { HTMLElement?: typeof HTMLElement }).HTMLElement ?? (class {} as unknown as typeof HTMLElement);
@@ -166,11 +166,8 @@ export const engine = {
   acquired: 0,
   released: 0,
   clients: [] as FakeClient[],
-  /** true: the module exports `restorePerspectiveViewer` (SPEC-0020 M2.1); false: pre-M2.1 engine. */
-  exportRestore: false,
   helperCalls: [] as HelperCall[],
-  /** true: each lease carries an A6.4 `lost` promise (rejected through `lose()`). */
-  withLost: false,
+  /** The rejecters of every lease's A6.4 `lost` promise (rejected through `lose()`). */
   lostRejects: [] as ((err: Error) => void)[],
   /** true: viewer.delete() never settles (a call on a lost client can hang). */
   deleteHangs: false,
@@ -179,9 +176,7 @@ export const engine = {
     this.acquired = 0;
     this.released = 0;
     this.clients = [];
-    this.exportRestore = false;
     this.helperCalls = [];
-    this.withLost = false;
     this.lostRejects = [];
     this.deleteHangs = false;
     viewers.length = 0;
@@ -193,7 +188,8 @@ export const engine = {
   },
 };
 
-/** The M2.1 helper as the fake engine exports it: records the call and restores without the viewer's own load/restore. */
+/** The M2.1 helper as the fake engine exports it: records the call and restores without the viewer's own
+ *  load / restore / flush / resize (the real helper calls those; the pack never does). */
 async function fakeRestoreHelper(viewer: FakeViewer, lease: { client: unknown }, config: Record<string, unknown>): Promise<void> {
   engine.helperCalls.push({ viewer, lease, config });
   if (!viewer.isConnected) throw new Error("perspective viewer is not mounted");
@@ -206,31 +202,26 @@ export function fakePerspectiveModule(): Record<string, unknown> {
   return {
     PERSPECTIVE_THEME: {},
     perspectiveWorkerCount: () => 0,
-    // A getter: vitest's mock proxy reads it on each access, so tests switch it with engine.exportRestore.
-    get restorePerspectiveViewer(): unknown {
-      return engine.exportRestore ? fakeRestoreHelper : undefined;
-    },
+    restorePerspectiveViewer: fakeRestoreHelper,
     acquirePerspective: vi.fn(async () => {
       engine.acquired += 1;
       if (engine.fail) throw new Error("perspective engine failed to start");
       const client = new FakeClient();
       engine.clients.push(client);
       let released = false;
-      const lease: { client: FakeClient; release(): void; lost?: Promise<never> } = {
+      // No engine-side catch here: the tests prove the pack attaches its own handler at once.
+      const lost = new Promise<never>((_, reject) => {
+        engine.lostRejects.push(reject);
+      });
+      return {
         client,
+        lost,
         release() {
           if (released) return;
           released = true;
           engine.released += 1;
         },
       };
-      if (engine.withLost) {
-        // No engine-side catch here: the test proves the pack attaches its own handler at once.
-        lease.lost = new Promise<never>((_, reject) => {
-          engine.lostRejects.push(reject);
-        });
-      }
-      return lease;
     }),
   };
 }
