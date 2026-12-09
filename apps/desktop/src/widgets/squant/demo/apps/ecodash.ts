@@ -1,8 +1,14 @@
 // `.ECODASH` Economics Dashboard demo generator (SPEC-0016 §4.13 v): 40 countries (real ISO3 codes
 // and names) × 10 years of monthly synthetic values per indicator, shaped by a shared global cycle
 // (a 2020 shock, a 2021–23 inflation wave and the policy-rate response) around country levels.
-import { buildArrow, date, dayMs, f64, monthEnds, utf8 } from "../arrow";
+// Point in time (Rule D3): each country's series runs on a fixed calendar from Jan 2000 with its own
+// seeded stream; a run sees only the releases known at `as_of` (reference month end + release lag
+// ≤ as_of), so `known_at` and every date stay ≤ as_of and past values never change.
+import { META } from "../../apps/contracts";
+import { buildArrow, date, f64, utf8 } from "../arrow";
 import { mulberry32, normal, round } from "../prng";
+import { DAY, asOfMs, monthEndsBetween, monthIndex } from "./calendar";
+import { runMeta, sub } from "./meta";
 import { median, seedOf } from "./series";
 import { ECODASH_SPEC } from "./specs";
 import { type DemoAppDef, type DemoOutput, param, shortHash } from "./types";
@@ -56,7 +62,9 @@ type Indicator = (typeof INDICATORS)[number];
 /** Release lag after the reference month end (days) per indicator. */
 const LAG: Readonly<Record<Indicator, number>> = { "GDP growth": 30, "CPI inflation": 14, "Policy rate": 3, Unemployment: 24 };
 const MONTHS = 120;
-const LAST_OBS = "2026-10-31";
+const ORIGIN = "2000-01-01";
+/** Calendar month number of Nov 2016 (t = 0 of the global cycle). */
+const T0 = monthIndex(Date.UTC(2016, 10, 30));
 
 /** Global cycle value at month t (0 = Nov 2016) for an indicator. */
 function cycle(ind: Indicator, t: number): number {
@@ -84,43 +92,64 @@ export const ECODASH_APP: DemoAppDef = {
     const raw = param(params, "indicator", "CPI inflation");
     const ind: Indicator = (INDICATORS as readonly string[]).includes(raw) ? (raw as Indicator) : "CPI inflation";
     const k = INDICATORS.indexOf(ind);
-    const rng = mulberry32(ctx.seed + (seedOf(ind) % 10_000));
-    const months = monthEnds(LAST_OBS, MONTHS);
-    const series = ECO_COUNTRIES.map((c) => {
+    const iseed = ctx.seed + (seedOf(ind) % 10_000);
+    const limit = asOfMs(ctx.asOf);
+    // The latest reference month whose release is known for every country at as_of.
+    const lagMax = (LAG[ind] + 4) * DAY;
+    const all = monthEndsBetween(ORIGIN, limit - lagMax);
+    const months = all.slice(-MONTHS);
+    const nm = months.length;
+    const first = all.length - nm;
+    const series = ECO_COUNTRIES.map((c, ci) => {
+      const rng = mulberry32(iseed + 7_919 * (ci + 1));
       const base = Number(c[2 + k] ?? 0);
       const sens = ind === "CPI inflation" ? 0.4 + base / 8 : ind === "Policy rate" ? 0.5 + Math.min(1.5, base / 6) : 0.6 + rng() * 0.8;
       let e = 0;
-      return months.map((_, t) => {
+      const out: number[] = [];
+      all.forEach((m, j) => {
+        const t = monthIndex(m) - T0;
         e = e * 0.85 + normal(rng, 0, ind === "Policy rate" ? 0.08 : ind === "GDP growth" ? 0.45 : 0.18 * (1 + base / 20));
         const v = base + sens * cycle(ind, t) + e;
-        if (ind === "Policy rate") return Math.max(0, Math.round(v * 4) / 4);
-        if (ind === "Unemployment") return round(Math.max(0.5, v), 1);
-        return round(v, 1);
+        if (j < first) return;
+        if (ind === "Policy rate") out.push(Math.max(0, Math.round(v * 4) / 4));
+        else if (ind === "Unemployment") out.push(round(Math.max(0.5, v), 1));
+        else out.push(round(v, 1));
       });
+      return out;
     });
-    const latest = series.map((s) => s[MONTHS - 1] ?? 0);
-    const previous = series.map((s) => s[MONTHS - 2] ?? 0);
-    const knownAt = ECO_COUNTRIES.map((_, i) => dayMs(LAST_OBS) + (LAG[ind] + (i % 5)) * 86_400_000);
+    const lastObs = months[nm - 1] ?? limit;
+    const latest = series.map((s) => s[nm - 1] ?? 0);
+    const previous = series.map((s) => s[nm - 2] ?? 0);
+    const knownAt = ECO_COUNTRIES.map((_, i) => lastObs + (LAG[ind] + (i % 5)) * DAY);
+    const maxKnown = new Date(Math.max(...knownAt)).toISOString();
+    const refMonth = new Date(lastObs).toISOString().slice(0, 7);
 
-    const wanted = param(params, "country", "BRA").toUpperCase();
-    const ci = Math.max(0, ECO_COUNTRIES.findIndex((c) => c[0] === wanted));
+    const wantedIso = param(params, "country", "BRA").toUpperCase();
+    const found = ECO_COUNTRIES.findIndex((c) => c[0] === wantedIso);
+    const ci = found >= 0 ? found : Math.max(0, ECO_COUNTRIES.findIndex((c) => c[0] === "BRA"));
     const me = ECO_COUNTRIES[ci];
     const qh = shortHash(`ECODASH|${ind}|${ctx.asOf}`);
-    const meta = { asOf: ctx.asOf, queryHash: qh };
+    const meta = runMeta(ctx.asOf, qh, found >= 0 ? undefined : { country: me?.[0] ?? "" });
+    const known = { [META.maxKnownAt]: maxKnown };
     const order = ECO_COUNTRIES.map((_, i) => i).sort((a, b) => (ECO_COUNTRIES[a]?.[1] ?? "").localeCompare(ECO_COUNTRIES[b]?.[1] ?? ""));
+    const fmt = ind === "Policy rate" ? "num2" : "num1";
     const map = buildArrow(
-      { iso3: utf8(ECO_COUNTRIES.map((c) => c[0])), value: f64(latest), label: utf8(ECO_COUNTRIES.map((c) => c[1])) },
-      { ...meta, key: "iso3", render: { scale: ind === "GDP growth" ? "diverging" : "sequential", unit: "%", format: ind === "Policy rate" ? "num2" : "num1" } },
+      { iso3: utf8(ECO_COUNTRIES.map((c) => c[0])), value: f64(latest), label: utf8(ECO_COUNTRIES.map((c) => c[1])), known_at: date(knownAt) },
+      {
+        ...sub(meta, `${ind}, % · reference month ${refMonth} · latest release known at as_of`, known),
+        key: "iso3",
+        render: { scale: ind === "GDP growth" ? "diverging" : "sequential", unit: "%", format: fmt, legendTitle: `${ind}, %` },
+      },
     );
     const med = months.map((_, t) => round(median(series.map((s) => s[t] ?? Number.NaN)), 2));
     const hist = buildArrow(
       { time: date(months), value: f64(series[ci] ?? []), median: f64(med) },
       {
-        ...meta,
+        ...sub(meta, `${me?.[1] ?? ""} · ${ind}, % · monthly to ${refMonth}`, known),
         render: {
-          format: ind === "Policy rate" ? "num2" : "num1",
+          format: fmt,
           series: [
-            { column: "value", label: `${me?.[1] ?? ""} · ${ind} (%)`, type: "area" },
+            { column: "value", label: `${me?.[1] ?? ""} · ${ind} (%)`, type: "area", color: "series-1" },
             { column: "median", label: "Median of 40 countries", type: "line", color: "text-muted", dashed: true },
           ],
         },
@@ -136,24 +165,25 @@ export const ECODASH_APP: DemoAppDef = {
         known_at: date(order.map((i) => knownAt[i] ?? 0)),
       },
       {
-        ...meta,
+        ...sub(meta, `${ind}, % · change vs prior month · ${ECO_COUNTRIES.length} countries`, known),
         key: "iso3",
         render: {
           size: "xs",
           selected: me?.[0] ?? "",
           columns: {
-            iso3: { label: "ISO", width: "44px" },
-            latest: { label: "Latest", format: ind === "Policy rate" ? "num2" : "num1" },
-            previous: { label: "Previous", format: ind === "Policy rate" ? "num2" : "num1" },
-            change: { label: "Change", format: "signed" },
-            known_at: { label: "Known at", format: "date" },
+            iso3: { label: "ISO", width: "40px" },
+            country: { width: "minmax(0, 1.3fr)" },
+            latest: { label: "Latest", format: fmt, bar: ind === "GDP growth" ? { diverging: true } : { max: Math.max(...latest.filter((v) => v < 15), 1) }, width: "minmax(0, 1.4fr)" },
+            previous: { label: "Previous", format: fmt },
+            change: { label: "Change", format: "signed", tone: "signed" },
+            known_at: { label: "Known at", format: "date", width: "80px" },
           },
         },
       },
     );
     const outputs: DemoOutput[] = [
       { id: "map", kind: "Choropleth", rows: ECO_COUNTRIES.length, arrow: map },
-      { id: "series", kind: "TimeSeries", rows: MONTHS, arrow: hist },
+      { id: "series", kind: "TimeSeries", rows: nm, arrow: hist },
       { id: "table", kind: "Table", rows: ECO_COUNTRIES.length, arrow: table },
     ];
     return { outputs };

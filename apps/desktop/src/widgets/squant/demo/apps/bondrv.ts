@@ -1,10 +1,13 @@
 // `.BONDRV` Bond Relative Value demo generator (SPEC-0016 §4.13 iii): 12 demo bonds × 3 years of
 // daily spreads (a curve level by maturity + a common credit factor + mean-reverting idiosyncratic
 // noise). `zmatrix[i][j]` = z-score of today's spread differential (i − j) over `lookback_days`;
-// the `pair` param ("rowBond|colBond", set by a matrix click) drives both pair charts.
+// the `pair` param ("rowBond|colBond", set by a matrix click) drives both pair charts, whose
+// crosshairs are synced. The 3-year daily history ends at `as_of` (Rule D3).
 import { buildArrow, date, f64, utf8, weekdays } from "../arrow";
 import { mulberry32, normal, round, uniform } from "../prng";
 import { demoFigi } from "../universe";
+import { clampWindow } from "./calendar";
+import { runMeta, sub } from "./meta";
 import { mean, std } from "./series";
 import { BONDRV_SPEC } from "./specs";
 import { type DemoAppDef, type DemoOutput, param, shortHash } from "./types";
@@ -47,7 +50,8 @@ export const BONDRV_APP: DemoAppDef = {
     const bonds = demoBonds();
     const metric = param(params, "metric", "Z-spread");
     const lookback = Math.max(20, Math.min(750, Math.round(param(params, "lookback_days", 90))));
-    const days = weekdays("2023-12-07", "2026-12-07");
+    const win = clampWindow("2023-12-07", "2026-12-07", ctx.asOf);
+    const days = weekdays(win.start, win.end);
     const n = days.length;
     const rng = mulberry32(ctx.seed);
     // Common credit factor (bp) shared by every bond, then each bond's own mean-reverting part.
@@ -93,7 +97,8 @@ export const BONDRV_APP: DemoAppDef = {
     const [pa, pb] = pairParam.split("|");
     const ia = bonds.findIndex((b) => b.name === pa);
     const ib = bonds.findIndex((b) => b.name === pb);
-    if (ia >= 0 && ib >= 0 && ia !== ib) {
+    const chosen = ia >= 0 && ib >= 0 && ia !== ib;
+    if (chosen) {
       bi = ia;
       bj = ib;
     }
@@ -101,7 +106,8 @@ export const BONDRV_APP: DemoAppDef = {
     const B = bonds[bj] as DemoBond;
 
     const qh = shortHash(`BONDRV|${metric}|${lookback}`);
-    const meta = { asOf: ctx.asOf, queryHash: qh };
+    const meta = runMeta(ctx.asOf, qh, chosen ? undefined : { pair: `${A.name}|${B.name}` });
+    const zNow = z[bi]?.[bj] ?? 0;
     const matrixCols: Record<string, ReturnType<typeof f64>> = {};
     const colRender: Record<string, unknown> = {};
     bonds.forEach((b, j) => {
@@ -111,7 +117,7 @@ export const BONDRV_APP: DemoAppDef = {
     const zmatrix = buildArrow(
       { bond: utf8(bonds.map((b) => b.name)), ...matrixCols },
       {
-        ...meta,
+        ...sub(meta, `${metric} differential (row − column) vs its ${lookback}d history · selected ${A.short} − ${B.short} z ${zNow > 0 ? "+" : zNow < 0 ? "−" : ""}${Math.abs(zNow).toFixed(2)}`),
         key: "bond",
         render: { size: "xs", matrix: true, selected: `${A.name}|${B.name}`, columns: { bond: { label: "Bond", width: "112px" }, ...colRender }, heat: { columns: bonds.map((b) => b.name), scale: "diverging", range: 3 } },
       },
@@ -121,12 +127,13 @@ export const BONDRV_APP: DemoAppDef = {
     const pairSpread = buildArrow(
       { time: date(days), a: f64(sa), b: f64(sb) },
       {
-        ...meta,
+        ...sub(meta, `${metric}, bp · daily · ${days.length} days to ${win.end}`),
         render: {
           format: "num1",
+          sync: "pair",
           series: [
-            { column: "a", label: `${A.name} ${metric}`, type: "line" },
-            { column: "b", label: `${B.name} ${metric}`, type: "line" },
+            { column: "a", label: `${A.name} ${metric}`, type: "line", color: "series-1" },
+            { column: "b", label: `${B.name} ${metric}`, type: "line", color: "series-2" },
           ],
         },
       },
@@ -138,13 +145,15 @@ export const BONDRV_APP: DemoAppDef = {
     const pairZ = buildArrow(
       { time: date(days), z: f64(rz.map((v) => (Number.isFinite(v) ? round(v, 3) : null))) },
       {
-        ...meta,
+        ...sub(meta, `z-score of ${A.short} − ${B.short} · rolling ${lookback}d window · ±2σ = rich / cheap`),
         render: {
           format: "num2",
-          series: [{ column: "z", label: `z(${A.short} − ${B.short}), ${lookback}d`, type: "line" }],
+          sync: "pair",
+          series: [{ column: "z", label: `z(${A.short} − ${B.short}), ${lookback}d`, type: "line", color: "series-4" }],
           guides: [
-            { value: 2, label: "+2" },
-            { value: -2, label: "−2" },
+            { value: 2, label: "+2σ" },
+            { value: 0, label: "mean" },
+            { value: -2, label: "−2σ" },
           ],
         },
       },

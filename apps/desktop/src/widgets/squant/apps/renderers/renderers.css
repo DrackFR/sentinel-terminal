@@ -43,6 +43,9 @@
 .sq-chart__swatch--line.is-dashed {
   border-top-style: dashed;
 }
+.sq-chart__swatch--line.is-dotted {
+  border-top-style: dotted;
+}
 .sq-chart__swatch--block {
   width: 8px;
   height: 8px;
@@ -51,7 +54,11 @@
 }
 .sq-chart__legend-value {
   color: var(--text);
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
+}
+.sq-chart__legend-value:empty {
+  display: none;
 }
 .sq-chart__plot {
   position: relative;
@@ -82,4 +89,123 @@
 }
 .sq-chart__plot > .ui-statement {
   padding: 10px;
+}
+
+/* TimeSeries: one legend box per pane, top-left over the plot (values follow the crosshair). */
+.sq-chart--timeseries {
+  position: relative;
+}
+.sq-chart--timeseries > .sq-chart__legend-host {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+}
+.sq-chart__legend-box {
+  position: absolute;
+  top: 6px;
+  left: 8px;
+  display: grid;
+  grid-template-columns: auto auto auto;
+  align-items: center;
+  column-gap: 6px;
+  row-gap: 1px;
+  padding: 3px 7px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  font-family: var(--font-ui);
+  font-size: var(--fs-label);
+  line-height: 15px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.sq-chart__legend-row {
+  display: contents;
+}
+.sq-chart__legend-box .sq-chart__legend-label {
+  white-space: nowrap;
+}
+.sq-chart__legend-box .sq-chart__legend-value {
+  display: inline;
+  min-width: 36px;
+  padding-left: 10px;
+  text-align: right;
+  color: var(--text-strong);
+}
+
+/* Kpi hero tiles: Inter Tight 300 figure, delta in up/down, inline sparkline. */
+.sq-out-kpi.sq-out-kpi--tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 0;
+  padding: 0;
+  height: 100%;
+  box-sizing: border-box;
+}
+.sq-out-kpi--tiles > .sq-out-kpi__cell {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  padding: 8px 14px 9px;
+  border-right: 1px solid var(--line-soft);
+}
+.sq-out-kpi--tiles > .sq-out-kpi__cell:last-child {
+  border-right: 0;
+}
+.sq-out-kpi__main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.sq-out-kpi--tiles .ui-stat__delta {
+  margin-top: 2px;
+  font-size: var(--fs-label);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.sq-out-kpi--tiles .sq-out-kpi__sub {
+  margin-top: 1px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sq-out-kpi__spark {
+  flex: none;
+  align-self: flex-end;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  padding-bottom: 2px;
+}
+.sq-out-kpi__spark-cap {
+  font-size: var(--fs-micro);
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Table: value + inline bar cells, a compact chart above the rows. */
+.sq-out-table__bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(36px, 0.9fr);
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+.sq-out-table__bar > .sq-out-table__num {
+  text-align: right;
+}
+.sq-out-table__key-sel {
+  color: var(--accent);
+}
+.sq-out-table__chart {
+  flex: 1 1 52%;
+  min-height: 110px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.sq-out-table--charted > .ui-table {
+  flex: 0 1 auto;
 }

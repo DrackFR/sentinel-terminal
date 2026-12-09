@@ -10,6 +10,7 @@ import { mountDotApp } from "../apps/host";
 import { initialValues } from "../apps/params";
 import { findRenderer } from "../apps/renderers";
 import { decodeArrow, renderOptions, strings } from "../shared/arrow";
+import { ordinal } from "../demo/apps/calendar";
 import { DEMO_BASE_SEED, findDemoApp } from "../demo/apps/index";
 import { METRIC_COLUMNS } from "../demo/apps/oscbt";
 import { SAMPLE_SPECS } from "../demo/apps/specs";
@@ -31,10 +32,11 @@ const app = (name: string): DemoAppDef => {
   if (a === undefined) throw new Error(name);
   return a;
 };
-function run(name: string, overrides: Record<string, unknown> = {}): DemoRun {
+function run(name: string, overrides: Record<string, unknown> = {}, asOf: string = DEMO_AS_OF): DemoRun {
   const a = app(name);
-  return a.generate({ ...initialValues(a.spec), ...overrides }, { seed: DEMO_BASE_SEED + a.appIndex, asOf: DEMO_AS_OF });
+  return a.generate({ ...initialValues(a.spec), ...overrides }, { seed: DEMO_BASE_SEED + a.appIndex, asOf });
 }
+const effective = (r: DemoRun, id: string): Record<string, unknown> => JSON.parse(decodeArrow(out(r, id)).metadata.get("squant.effective_params") ?? "{}") as Record<string, unknown>;
 const bytes = (b: ArrayBuffer): number[] => [...new Uint8Array(b)];
 const out = (r: DemoRun, id: string): ArrayBuffer => {
   const o = r.outputs.find((x) => x.id === id);
@@ -95,7 +97,11 @@ describe("sample-app generators (§4.13)", () => {
     const other = run("FSCORE", { security: figis[7] });
     expect(decodeArrow(out(other, "kpi")).columns.find((c) => c.name === "sub")?.values[0]).toContain(names[7] ?? "?");
     for (const id of ["kpi", "evolution", "peers", "radar", "dist"]) expect(bytes(out(other, id))).not.toEqual(bytes(out(base, id)));
-    expect(bytes(out(other, "final"))).toEqual(bytes(out(base, "final")));
+    // The ranking itself does not depend on the selection (only its metadata reports the default).
+    expect(decodeArrow(out(other, "final")).columns).toEqual(decodeArrow(out(base, "final")).columns);
+    // The default run reports the security it picked on every output; an explicit pick reports none.
+    for (const o of base.outputs) expect(JSON.parse(decodeArrow(o.arrow).metadata.get("squant.effective_params") ?? "{}")).toEqual({ security: figis[0] });
+    for (const o of other.outputs) expect(decodeArrow(o.arrow).metadata.has("squant.effective_params")).toBe(false);
     // Score distribution: 20 bins with the security's bin highlighted.
     const dist = decodeArrow(out(other, "dist"));
     expect(dist.rows).toBe(20);
@@ -129,6 +135,99 @@ describe("sample-app generators (§4.13)", () => {
   });
 });
 
+describe("point in time (Rule D3)", () => {
+  const AS_OFS = ["2020-03-15T21:00:00Z", "2024-06-28T21:00:00Z", DEMO_AS_OF];
+  it.each(SAMPLE_SPECS.map((s) => [s.name]))(".%s emits no date, known_at or max_known_at after as_of", (name) => {
+    for (const asOf of AS_OFS) {
+      const limit = Date.parse(asOf);
+      const r = run(name, { as_of: asOf }, asOf);
+      for (const o of r.outputs) {
+        const t = decodeArrow(o.arrow);
+        expect(t.metadata.get("squant.as_of")).toBe(asOf);
+        for (const c of t.columns) {
+          if (!c.temporal) continue;
+          for (const v of c.values) if (typeof v === "number") expect(v, `${name}.${o.id}.${c.name} @ ${asOf}`).toBeLessThanOrEqual(limit);
+        }
+        const mk = t.metadata.get("squant.max_known_at");
+        if (mk !== undefined) expect(Date.parse(mk), `${name}.${o.id} max_known_at @ ${asOf}`).toBeLessThanOrEqual(limit);
+      }
+    }
+  });
+
+  it("calendars end at the last observation ≤ as_of (month ends, release lags, windows, report dates)", () => {
+    const iso = (ms: unknown): string => new Date(Number(ms)).toISOString().slice(0, 10);
+    // FSCORE history: the last month end ≤ 2026-12-07 is 2026-11-30 (newest row first).
+    expect(iso(decodeArrow(out(run("FSCORE"), "evolution")).columns[0]?.values[0])).toBe("2026-11-30");
+    // EQRV history ends at the same month end.
+    expect(iso(decodeArrow(out(run("EQRV"), "history")).columns[0]?.values.at(-1))).toBe("2026-11-30");
+    // ECODASH 2020-03-15: releases known by then, none from later vintages.
+    const eco = decodeArrow(out(run("ECODASH", {}, "2020-03-15T21:00:00Z"), "table"));
+    const known = (eco.columns.find((c) => c.name === "known_at")?.values ?? []).map(Number);
+    expect(Math.max(...known)).toBeLessThanOrEqual(Date.parse("2020-03-15T21:00:00Z"));
+    expect(Math.max(...known)).toBeGreaterThan(Date.parse("2020-02-01T00:00:00Z"));
+    // Past values never change with a later as_of (fixed calendar, per-country streams).
+    const early = decodeArrow(out(run("ECODASH", {}, "2024-06-28T21:00:00Z"), "series"));
+    const late = decodeArrow(out(run("ECODASH"), "series"));
+    const t0 = early.columns[0]?.values.at(-1);
+    const li = late.columns[0]?.values.indexOf(t0 ?? null) ?? -1;
+    expect(li).toBeGreaterThan(0);
+    expect(late.columns[1]?.values[li]).toBe(early.columns[1]?.values.at(-1));
+    // OSCBT windows clamp to as_of and keep their length.
+    const os = decodeArrow(out(run("OSCBT", {}, "2024-06-28T21:00:00Z"), "equity_curve")).columns[0]?.values ?? [];
+    expect(iso(os.at(-1))).toBe("2024-06-28");
+    expect(Number(os.at(-1)) - Number(os[0])).toBeGreaterThan(4.9 * 365 * 86_400_000);
+    // EARNMON before the season opens: nobody has reported yet.
+    expect(run("EARNMON", {}, "2026-10-01T21:00:00Z").outputs.find((o) => o.id === "reporters")?.rows).toBe(0);
+  });
+});
+
+describe("effective selection params, subtitles and labels", () => {
+  it("apps that pick a default selection report it on every output (I7)", () => {
+    const fs = run("FSCORE");
+    expect(effective(fs, "kpi")["security"]).toBe(strings(decodeArrow(out(fs, "final")), "figi")[0]);
+    const os = run("OSCBT");
+    expect(effective(os, "equity_curve")["security_detail"]).toBe(strings(decodeArrow(out(os, "stock_metrics")), "figi")[0]);
+    expect(effective(os, "kde")["security_detail"]).toBe(effective(os, "equity_curve")["security_detail"]);
+    const bo = run("BONDRV");
+    expect(effective(bo, "pair_z")["pair"]).toBe(renderOptions(decodeArrow(out(bo, "zmatrix")).metadata)["selected"]);
+    expect(effective(run("EQRV"), "history")["security"]).toMatch(/^FIGI:/);
+    expect(effective(run("ECODASH", { country: "" }), "series")).toEqual({ country: "BRA" });
+    expect(effective(run("ECODASH"), "series")).toEqual({});
+    // An explicit selection is not reported back.
+    expect(effective(run("OSCBT", { security_detail: strings(decodeArrow(out(os, "stock_metrics")), "figi")[3] }), "equity_curve")).toEqual({});
+  });
+
+  it("every output carries a subtitle", () => {
+    for (const spec of SAMPLE_SPECS) for (const o of run(spec.name).outputs) expect(decodeArrow(o.arrow).metadata.get("squant.subtitle") ?? "", `${spec.name}.${o.id}`).not.toBe("");
+  });
+
+  it("ordinals: 1st 2nd 3rd 4th 11th–13th 21st 22nd 92nd 100th 101st 111th (N1)", () => {
+    const cases: [number, string][] = [
+      [0, "0th"],
+      [1, "1st"],
+      [2, "2nd"],
+      [3, "3rd"],
+      [4, "4th"],
+      [11, "11th"],
+      [12, "12th"],
+      [13, "13th"],
+      [21, "21st"],
+      [22, "22nd"],
+      [23, "23rd"],
+      [92, "92nd"],
+      [100, "100th"],
+      [101, "101st"],
+      [111, "111th"],
+      [112, "112th"],
+    ];
+    for (const [n, text] of cases) expect(ordinal(n)).toBe(text);
+    // FSCORE percentiles use them (rank 5 of 50 → 92nd).
+    const figis = strings(decodeArrow(out(run("FSCORE"), "final")), "figi");
+    const kpi = decodeArrow(out(run("FSCORE", { security: figis[4] }), "kpi"));
+    expect(strings(kpi, "display")[2]).toBe("92nd");
+  });
+});
+
 // ---- end-to-end through the dot-app host ----
 
 interface Rendered {
@@ -158,7 +257,8 @@ describe("sample apps through the dot-app host (demo client)", () => {
       const box = document.createElement("div");
       document.body.append(box);
       const m = mountDotApp(box, mountCtx(`.${spec.name}`), { client: demoPicked() });
-      await until(() => spec.outputs.every((o) => (box.querySelector(`[data-output="${o.id}"] .sq-out__body`)?.childElementCount ?? 0) > 0));
+      // Bodies start with a loading skeleton; an output has rendered once its rows meta is set.
+      await until(() => spec.outputs.every((o) => /rows/.test(box.querySelector(`[data-output="${o.id}"] .sq-out__meta`)?.textContent ?? "")));
       if (spec.name === "EARNMON") expect(box.querySelector('[data-output="bubble"]')?.textContent).toMatch(/renderer unavailable\s*· 60 rows/);
       else expect(box.querySelector(".sq-out__unavailable")).toBeNull();
       m.unmount();
@@ -232,4 +332,30 @@ describe("sample apps through the dot-app host (demo client)", () => {
     await until(() => labels(lastFor(rec.calls, "series") as ArrayBuffer)[0]?.includes("Canada") === true);
     m.unmount();
   });
+
+  it(".ECODASH mounted and unmounted 20 times leaves the DOM at its baseline (tooltip, legends, observers released)", async () => {
+    const count = (): number => document.body.querySelectorAll("*").length;
+    const cycle = async (): Promise<void> => {
+      const box = document.createElement("div");
+      document.body.append(box);
+      const m = mountDotApp(box, mountCtx(".ECODASH"), { client: demoPicked() });
+      await until(() => ["map", "series", "table"].every((id) => /rows/.test(box.querySelector(`[data-output="${id}"] .sq-out__meta`)?.textContent ?? "")));
+      // Walk the map by keyboard so the tooltip anchor and the kit tooltip are exercised.
+      const canvas = box.querySelector('[data-output="map"] canvas') as HTMLCanvasElement;
+      canvas.dispatchEvent(new FocusEvent("focus"));
+      canvas.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
+      await new Promise((r) => setTimeout(r, 80));
+      m.unmount();
+      box.remove();
+    };
+    const before = count();
+    await cycle();
+    // The kit's shared top layer (one tooltip element) persists by design; nothing else may.
+    const warm = count();
+    const layer = document.body.querySelectorAll(".ui-layer, .ui-layer *").length;
+    expect(warm - before).toBeLessThanOrEqual(layer);
+    for (let i = 0; i < 20; i += 1) await cycle();
+    expect(count()).toBe(warm);
+  });
 });
+
