@@ -1,0 +1,30 @@
+/* Shared Perspective engine theme (SPEC-0020 §4.15): perspective-viewer custom properties mapped to
+   UI 2.0 tokens. Token variables only (static rules 1-8). Mirrors PERSPECTIVE_THEME in perspective.ts. */
+perspective-viewer {
+  --psp--background-color: var(--surface);
+  --psp--color: var(--text);
+  --psp-inactive--color: var(--text-faint);
+  --psp-inactive--border-color: var(--line-soft);
+  --psp-active--color: var(--accent);
+  --psp-active--background: var(--accent-dim);
+  --psp-datagrid--row--height: var(--row-h);
+  --psp-datagrid--border-color: var(--line-soft);
+  --psp-datagrid--hover--border-color: var(--line-strong);
+  --psp-datagrid--zebra--color: var(--surface);
+  --psp-datagrid--pos-cell--color: var(--up);
+  --psp-datagrid--neg-cell--color: var(--down);
+  --psp-select--background-color: var(--surface-2);
+  --psp-button--font-family: var(--font-ui);
+  --psp-button--font-size: var(--fs-label);
+  --psp-column-selector--font-size: var(--fs-label);
+  --psp-warning--color: var(--warn);
+  --psp-error--color: var(--down);
+}
+
+/* The Datagrid's own shadow stylesheet re-declares these two on its regular-table, which beats inheritance.
+   A normal declaration from the outer context wins over the shadow tree's own, so they are re-declared on
+   the exposed part with the same token values as above. */
+perspective-viewer-datagrid::part(regular-table) {
+  --psp-datagrid--hover--border-color: var(--line-strong);
+  --psp-datagrid--zebra--color: var(--surface);
+}
