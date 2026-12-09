@@ -40,7 +40,16 @@ def test_round_trip_100k_rows_zero_copy(shm_dir) -> None:
     assert desc["byte_len"] > n * 48
     back = ipc.read_table(desc)
     assert back.equals(table)
-    assert len(list(shm_dir.iterdir())) == 1
+    # A second write uses the pre-faulted spare once the background thread prepared it.
+    import time
+
+    for _ in range(100):
+        if ipc._spare is not None:
+            break
+        time.sleep(0.01)
+    assert ipc._spare is not None and ipc._spare.capacity >= desc["byte_len"]
+    second = ipc.write_table(table)
+    assert ipc.read_table(second).equals(table)
 
 
 def test_json_payloads_are_forbidden(shm_dir) -> None:
@@ -54,7 +63,7 @@ def test_descriptor_validation(shm_dir) -> None:
     with pytest.raises(ValueError):
         ipc.read_table({**desc, "region_id": "../../etc/passwd"})
     with pytest.raises(ValueError):
-        ipc.read_table({**desc, "byte_len": desc["byte_len"] + 1})
+        ipc.read_table({**desc, "byte_len": 1 << 40})
     with pytest.raises(ValueError):
         ipc.read_table({**desc, "schema_fingerprint": "0" * 64})
 

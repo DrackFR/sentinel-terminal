@@ -140,9 +140,14 @@ pub fn sweep(max_age: Duration) -> usize {
         return removed;
     };
     let now = SystemTime::now();
+    let own_spare = spare_pool()
+        .and_then(|pool| pool.slot.lock().ok())
+        .and_then(|slot| slot.as_ref().map(|s| s.path.clone()));
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) != Some(REGION_EXT) {
+        if path.extension().and_then(|e| e.to_str()) != Some(REGION_EXT)
+            || own_spare.as_ref() == Some(&path)
+        {
             continue;
         }
         let old = entry
@@ -209,17 +214,116 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
     out
 }
 
-/// Writes `batch` as an Arrow IPC stream into a new shared-memory region (one copy).
+/// A pre-faulted, never-published region ready for the next [`write_batch`].
+struct Spare {
+    region_id: String,
+    path: PathBuf,
+    region: WritableRegion,
+}
+
+/// Single spare slot plus the background thread that refills it.
+struct SparePool {
+    slot: Mutex<Option<Spare>>,
+    refill: Mutex<std::sync::mpsc::Sender<usize>>,
+}
+
+/// Spare regions are rounded up to this granularity (and sized 25% above the last write).
+const SPARE_GRANULE: usize = 1 << 20;
+/// Writes larger than this never get a spare (avoid pinning large page-cache regions).
+const SPARE_MAX: usize = 256 << 20;
+
+fn spare_pool() -> Option<&'static SparePool> {
+    static POOL: OnceLock<Option<SparePool>> = OnceLock::new();
+    POOL.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<usize>();
+        std::thread::Builder::new()
+            .name("squant-shm-prefault".into())
+            .spawn(move || {
+                while let Ok(mut wanted) = rx.recv() {
+                    // Coalesce bursts: build one spare for the largest pending request.
+                    while let Ok(more) = rx.try_recv() {
+                        wanted = wanted.max(more);
+                    }
+                    let Some(pool) = spare_pool() else { break };
+                    let have = pool
+                        .slot
+                        .lock()
+                        .ok()
+                        .and_then(|slot| slot.as_ref().map(|s| s.region.len()));
+                    if have.is_some_and(|cap| cap >= wanted) {
+                        continue;
+                    }
+                    if let Ok(spare) = make_spare(wanted) {
+                        let old = pool.slot.lock().ok().and_then(|mut slot| slot.replace(spare));
+                        if let Some(old) = old {
+                            drop(old.region);
+                            delete_or_defer(&old.path);
+                        }
+                    }
+                }
+            })
+            .ok()
+            .map(|_| SparePool {
+                slot: Mutex::new(None),
+                refill: Mutex::new(tx),
+            })
+    })
+    .as_ref()
+}
+
+fn make_spare(wanted: usize) -> Result<Spare, SQuantError> {
+    let capacity = wanted.div_ceil(SPARE_GRANULE).max(1) * SPARE_GRANULE;
+    let region_id = random_hex::<16>()?;
+    let path = region_path(&region_id)?;
+    let mut region = WritableRegion::create(&path, capacity as u64)?;
+    region.prefault();
+    Ok(Spare {
+        region_id,
+        path,
+        region,
+    })
+}
+
+/// Takes the spare when it can hold `len` bytes, and asks for a replacement sized for `len`.
+fn take_spare(len: usize) -> Option<Spare> {
+    if len > SPARE_MAX {
+        return None;
+    }
+    let pool = spare_pool()?;
+    let spare = pool.slot.lock().ok().and_then(|mut slot| {
+        if slot.as_ref().is_some_and(|s| s.region.len() >= len) {
+            slot.take()
+        } else {
+            None
+        }
+    });
+    let wanted = len + len / 4;
+    if let Ok(tx) = pool.refill.lock() {
+        let _ = tx.send(wanted);
+    }
+    spare
+}
+
+/// Writes `batch` as an Arrow IPC stream into a shared-memory region (one copy).
+///
+/// The hot path writes into a pre-faulted spare region prepared off-thread (single use: a
+/// published region is never rewritten); the region file may be longer than `byte_len`.
 pub fn write_batch(batch: &RecordBatch) -> Result<ShmBatch, SQuantError> {
     let schema = batch.schema();
     let mut encoder = StreamEncoder::try_new(schema.as_ref())?;
     let mut buffers = encoder.encode(batch)?;
     buffers.extend(encoder.finish()?);
     let len: usize = buffers.iter().map(Buffer::len).sum();
-    let region_id = random_hex::<16>()?;
-    let path = region_path(&region_id)?;
+    let (region_id, path, mut region) = match take_spare(len) {
+        Some(spare) => (spare.region_id, spare.path, spare.region),
+        None => {
+            let region_id = random_hex::<16>()?;
+            let path = region_path(&region_id)?;
+            let region = WritableRegion::create(&path, len as u64)?;
+            (region_id, path, region)
+        }
+    };
     {
-        let mut region = WritableRegion::create(&path, len as u64)?;
         let dst = region.bytes_mut();
         let mut offset = 0;
         for buffer in &buffers {
@@ -231,6 +335,7 @@ pub fn write_batch(batch: &RecordBatch) -> Result<ShmBatch, SQuantError> {
             offset = end;
         }
     }
+    drop(region);
     Ok(ShmBatch {
         descriptor: ShmBatchDescriptor {
             region_id,
@@ -460,7 +565,7 @@ mod tests {
             .into_record_batch();
         let guard = write_batch(&batch).unwrap();
         let mut desc = guard.descriptor().clone();
-        desc.byte_len += 1;
+        desc.byte_len = 1 << 40;
         assert!(matches!(read_batch(&desc), Err(SQuantError::Shm(_))));
         let mut desc = guard.descriptor().clone();
         desc.schema_fingerprint = "0".repeat(64);
