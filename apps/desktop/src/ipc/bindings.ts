@@ -219,7 +219,8 @@ export const commands = {
 	 */
 	redockPanel: (id: string) => typedError<DetachedPanelDto, IpcError>(__TAURI_INVOKE("redock_panel", { id })),
 	/**
-	 *  Shows and focuses the main Launchpad window, recreating it if previously closed.
+	 *  Shows and focuses the main Launchpad window, recreating it if previously closed. Async on
+	 *  purpose: building a webview window inside a sync command deadlocks on Windows.
 	 * 
 	 *  # Errors
 	 * 

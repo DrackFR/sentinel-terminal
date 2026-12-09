@@ -135,14 +135,15 @@ pub fn take_pending_redocks(state: State<'_, AppState>) -> Vec<DetachedPanelDto>
     state.windows.take_pending_redocks()
 }
 
-/// Shows and focuses the main Launchpad window, recreating it if previously closed.
+/// Shows and focuses the main Launchpad window, recreating it if previously closed. Async on
+/// purpose: building a webview window inside a sync command deadlocks on Windows.
 ///
 /// # Errors
 ///
 /// [`IpcError::Internal`] if creating the main window fails.
 #[tauri::command]
 #[specta::specta]
-pub fn show_main_window<R: Runtime>(app: AppHandle<R>) -> Result<(), IpcError> {
+pub async fn show_main_window<R: Runtime>(app: AppHandle<R>) -> Result<(), IpcError> {
     let _ = ensure_main_window(&app)?;
     Ok(())
 }
