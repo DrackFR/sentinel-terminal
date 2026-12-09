@@ -20,6 +20,8 @@ export function toCanonicalIdentity(dto: ResolvedIdentityDto): CanonicalIdentity
     ...(dto.exchange !== null ? { exchange: dto.exchange } : {}),
     ...(dto.assetClass !== null ? { assetClass: dto.assetClass } : {}),
     resolution: dto.resolution,
+    ...(dto.lei !== null ? { lei: dto.lei } : {}),
+    ...(dto.openDataId !== null ? { openDataId: dto.openDataId } : {}),
   };
 }
 

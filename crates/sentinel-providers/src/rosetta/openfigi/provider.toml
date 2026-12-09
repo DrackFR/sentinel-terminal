@@ -1,0 +1,16 @@
+id = "openfigi"
+region = "GLOBAL"
+asset_classes = ["EQ", "ETF", "IDX", "CUR", "CMD", "FUT", "BND", "OPT"]
+protocols = ["rest"]
+pit_vintages = false
+byok_required = false
+# A1.4: conservative default matching src/policy/providers.toml (export_class = "personal_use").
+commercial_redistribution_allowed = false
+contract_tests = ["src/rosetta/openfigi/mod.rs"]
+
+# Keyless profile (the safe default): 25 requests / 60 s, 10 jobs per request.
+[rate_limit]
+kind = "fixed_window"
+requests = 25
+per_seconds = 60
+burst = 1

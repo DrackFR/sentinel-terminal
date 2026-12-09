@@ -1,6 +1,7 @@
 //! SQLite transactional state shared with the encrypted vault.
 
 mod open;
+mod rosetta;
 
 use std::path::PathBuf;
 
@@ -14,12 +15,17 @@ use crate::profile::StorageProfile;
 use crate::{StorageConfig, StorageError};
 
 pub(crate) use open::{lock_path, try_lock, LockMode, StateDb, APPLICATION_ID};
+pub use rosetta::{IdentifierCandidate, IdentifierQuery, RosettaReader};
 
 const MIGRATIONS: &[(u32, &str)] = &[
     (1, include_str!("../../migrations/0001_init.sql")),
     (
         2,
         include_str!("../../migrations/0002_vault_v2_and_meta.sql"),
+    ),
+    (
+        3,
+        include_str!("../../migrations/0003_rosetta_entity_master.sql"),
     ),
 ];
 

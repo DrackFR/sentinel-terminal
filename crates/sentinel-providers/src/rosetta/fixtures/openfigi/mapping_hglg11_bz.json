@@ -1,0 +1,18 @@
+[
+  {
+    "data": [
+      {
+        "figi": "BBG0019ZSV10",
+        "name": "PATRIA LOG INST IMO RESP LIM",
+        "ticker": "HGLG11",
+        "exchCode": "BZ",
+        "compositeFIGI": "BBG0019ZSV10",
+        "securityType": "REIT",
+        "marketSector": "Equity",
+        "shareClassFIGI": "BBG001THB764",
+        "securityType2": "REIT",
+        "securityDescription": "HGLG11"
+      }
+    ]
+  }
+]

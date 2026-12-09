@@ -387,7 +387,7 @@ fn resolve_identity_never_invents_a_figi_and_mutates_nothing() {
         .unwrap();
     assert_eq!(
         hit,
-        json!({ "figi": f.as_str(), "symbolDisplay": f.as_str().to_lowercase(), "exchange": "XSYN", "assetClass": "EQ", "resolution": "canonical_input" })
+        json!({ "figi": f.as_str(), "symbolDisplay": f.as_str().to_lowercase(), "exchange": "XSYN", "assetClass": null, "resolution": "canonical_input", "lei": null, "openDataId": null })
     );
     for ticker in ["AAPL", "PETR4", "BBG000B9XRY5", "SYNTH"] {
         let miss = h

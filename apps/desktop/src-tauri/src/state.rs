@@ -36,7 +36,9 @@ pub struct AppState {
     pub storage: OnceCell<StorageHandles>,
     /// Always `None` in Wave 3: there is no unlock flow (future `KEYS` Spec).
     pub vault: RwLock<Option<Vault>>,
-    /// `None` in Wave 3: storage has no instrument / ticker table yet.
+    /// Rosetta entity-resolution state (SPEC-0025 §4.5.1).
+    pub identity: crate::commands::identity::IdentityState,
+    /// Defaults to `Some(identity.index())`; stays `pub` as an injection seam (A1.5).
     pub entity_resolver: Option<Arc<dyn EntityResolver + Send + Sync>>,
 }
 
@@ -47,14 +49,17 @@ impl Default for AppState {
 }
 
 impl AppState {
-    /// State around `broker`, storage not open yet, vault locked, no resolver.
+    /// State around `broker`, storage not open yet, vault locked, Rosetta identity index ready.
     #[must_use]
     pub fn new(broker: DataHubBroker) -> Self {
+        let identity = crate::commands::identity::IdentityState::default();
+        let entity_resolver = Some(identity.index());
         Self {
             broker,
             storage: OnceCell::new(),
             vault: RwLock::new(None),
-            entity_resolver: None,
+            identity,
+            entity_resolver,
         }
     }
 

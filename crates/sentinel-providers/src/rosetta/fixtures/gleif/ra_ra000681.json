@@ -1,0 +1,24 @@
+{
+  "data": {
+    "type": "registration-authorities",
+    "id": "RA000681",
+    "attributes": {
+      "code": "RA000681",
+      "internationalName": "National Registry for Legal Entity",
+      "localName": "Cadastro Nacional da Pessoa Jurídica",
+      "internationalOrganizationName": "Brazilian Internal Revenue Service",
+      "localOrganizationName": "Receita Federal do Brasil",
+      "website": "http://receita.economia.gov.br/orientacao/tributaria/cadastros/cadastro-nacional-de-pessoas-juridicas-cnpj",
+      "jurisdictions": [
+        {
+          "country": "Brazil",
+          "countryCode": "BR",
+          "jurisdiction": "Brazil"
+        }
+      ]
+    },
+    "links": {
+      "self": "https://api.gleif.org/api/v1/registration-authorities/RA000681"
+    }
+  }
+}

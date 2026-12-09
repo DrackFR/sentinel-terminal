@@ -1,0 +1,16 @@
+id = "opensanctions"
+region = "GLOBAL"
+asset_classes = ["EQ", "BND"]
+protocols = ["rest"]
+pit_vintages = false
+byok_required = true
+# OpenSanctions data is CC BY-NC 4.0; commercial use requires a paid OpenSanctions licence.
+commercial_redistribution_allowed = false
+contract_tests = ["src/rosetta/opensanctions/mod.rs"]
+
+# Sentinel self-throttle (not a published OpenSanctions limit); the API is credit-metered.
+[rate_limit]
+kind = "fixed_window"
+requests = 60
+per_seconds = 60
+burst = 1

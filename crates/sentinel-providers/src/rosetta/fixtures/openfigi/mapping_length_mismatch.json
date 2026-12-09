@@ -1,0 +1,18 @@
+[
+  {
+    "data": [
+      {
+        "figi": "BBG000BF4R45",
+        "name": "PETROBRAS - PETROLEO BRAS-PR",
+        "ticker": "PETR4",
+        "exchCode": "BZ",
+        "compositeFIGI": "BBG000BF4R45",
+        "securityType": "Preference",
+        "marketSector": "Equity",
+        "shareClassFIGI": "BBG001S7GRB2",
+        "securityType2": "Preference",
+        "securityDescription": "PETR4"
+      }
+    ]
+  }
+]

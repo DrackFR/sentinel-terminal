@@ -1,0 +1,9 @@
+# OpenData.org — NOT a ProviderManifest. Never registered, never used to build a gateway.
+# Data licence: Community Data License Agreement – Permissive, Version 2.0 (CDLA-Permissive-2.0).
+# Distribution: bulk download only; no public REST API (verified 2026-12-07).
+id = "opendata"
+access = "bulk_download_only"
+live_api = false
+licence = "CDLA-Permissive-2.0"
+commercial_redistribution_allowed = true
+notice = "Contains data from OpenData.org, made available under CDLA-Permissive-2.0."

@@ -72,6 +72,8 @@ export interface CanonicalIdentity {
   readonly exchange?: string;
   readonly assetClass?: string;
   readonly resolution: 'canonical_input' | 'deterministic_verified';
+  readonly lei?: string;
+  readonly openDataId?: string;
 }
 export type ResolveIdentityFn = (query: IdentityQuery) => Promise<CanonicalIdentity | undefined>;
 

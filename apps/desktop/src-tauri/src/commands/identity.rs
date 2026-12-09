@@ -5,11 +5,16 @@
 //! resolves; anything else is `None`. Both commands are read-only: no layout, undo, panel
 //! or storage state changes. Neither ever logs or echoes the typed text (Rule S5).
 
+mod chain;
+mod snapshot;
+
+pub use chain::{attach_identity_port, IdentityState, IDENTITY_REMOTE_TIMEOUT};
+
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::State;
 
-use sentinel_core::{parse_command_input, CopilotPrefix, Figi, ParsedCommand, ProviderId};
+use sentinel_core::{parse_command_input, CopilotPrefix, ParsedCommand};
 
 use crate::ipc_error::IpcError;
 use crate::state::AppState;
@@ -45,6 +50,8 @@ pub struct ResolvedIdentityDto {
     pub exchange: Option<String>,
     pub asset_class: Option<String>,
     pub resolution: IdentityResolutionDto,
+    pub lei: Option<String>,
+    pub open_data_id: Option<String>,
 }
 
 /// `<SYMBOL> [EXCHANGE] [ASSET_CLASS] <COMMAND> [MODIFIER]`.
@@ -96,6 +103,7 @@ pub struct CopilotResolutionDto {
 /// Parsed and (for securities) identity-resolved command-bar input.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[allow(clippy::large_enum_variant)] // SPEC-0025 CS-4 (a) DTO fields; boxing would not change the wire
 pub enum CommandResolutionDto {
     Security(SecurityResolutionDto),
     Global(GlobalResolutionDto),
@@ -120,49 +128,17 @@ fn checked_opt(field: &str, value: Option<&str>) -> Result<Option<String>, IpcEr
         .transpose()
 }
 
-/// Resolution chain of §4.5 (read-only).
+/// Resolution chain of SPEC-0025 §4.5 (read-only).
 ///
 /// # Errors
 ///
-/// [`IpcError::InvalidArgument`] for malformed input; [`IpcError::Internal`] when the
-/// resolver fails.
+/// [`IpcError::InvalidArgument`] for malformed input; [`IpcError::Internal`] when an
+/// injected resolver fails.
 pub async fn resolve(
     state: &AppState,
     query: &IdentityQueryDto,
 ) -> Result<Option<ResolvedIdentityDto>, IpcError> {
-    let symbol = checked("symbol", &query.symbol, MAX_SYMBOL_LEN)?;
-    let exchange = checked_opt("exchange", query.exchange.as_deref())?;
-    let asset_class = checked_opt("assetClass", query.asset_class.as_deref())?;
-    let upper = symbol.to_ascii_uppercase();
-    if let Ok(figi) = Figi::parse(&upper) {
-        return Ok(Some(ResolvedIdentityDto {
-            figi: figi.as_str().to_owned(),
-            symbol_display: symbol.to_owned(),
-            exchange,
-            asset_class,
-            resolution: IdentityResolutionDto::CanonicalInput,
-        }));
-    }
-    let Some(resolver) = state.entity_resolver.clone() else {
-        return Ok(None);
-    };
-    let namespace = ProviderId::new(IDENTITY_NAMESPACE)
-        .map_err(|_| IpcError::internal("identity_namespace"))?;
-    let lookup = upper.clone();
-    let mapping =
-        tokio::task::spawn_blocking(move || resolver.resolve_vendor_ticker(&namespace, &lookup))
-            .await
-            .map_err(|_| IpcError::internal("identity_resolver_task"))?
-            .map_err(|_| IpcError::internal("identity_resolver"))?;
-    Ok(mapping
-        .filter(sentinel_core::VendorTickerMapping::is_trusted)
-        .map(|m| ResolvedIdentityDto {
-            figi: m.figi.as_str().to_owned(),
-            symbol_display: symbol.to_owned(),
-            exchange,
-            asset_class,
-            resolution: IdentityResolutionDto::DeterministicVerified,
-        }))
+    chain::resolve(state, query).await
 }
 
 /// Resolves a typed symbol to a canonical identity, or `None` (never invents a FIGI).

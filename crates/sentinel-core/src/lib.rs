@@ -11,6 +11,7 @@
 //! - [`ohlcv`] and [`corporate_actions`]: raw bars, dated actions and on-demand
 //!   point-in-time adjustment (Rule D3).
 //! - [`entity`]: the "Rosetta Stone" identifier graph (Rule D1).
+//! - [`rosetta`]: point-in-time entity resolution policy, in-memory index and ports (SPEC-0025).
 //! - [`freshness`], [`kpi`], [`datahub`]: badges and per-topic freshness policy,
 //!   provenance, and DataHub contracts (topics, payloads, envelope validation, Arrow
 //!   schemas and builders, recorder partitioning, the object-safe sink) (Rules S3, S4,
@@ -56,6 +57,7 @@ pub mod news;
 pub mod ohlcv;
 pub mod provider;
 pub mod registry;
+pub mod rosetta;
 pub mod shp1;
 
 pub use sentinel_cmd_macro::sentinel_cmd;
@@ -94,6 +96,19 @@ pub use ohlcv::{bar_known_at_ns, BarClock};
 pub use provider::{
     DataProvider, Protocol, ProviderId, ProviderManifest, ProviderOutput, ProviderRequest,
     RateLimit, RateLimitKind,
+};
+pub use rosetta::{
+    classify_exchange_token, coalesce_listing_observations, composite_for_exch_code,
+    composite_for_mic, effective_flag_as_of, exch_code_level, mic_for_exch_code, promote,
+    AliasLineage, AliasNamespace, AliasObservation, EntityKey, EntityProfile, ExchCodeLevel,
+    ExchangeToken, FigiExchCode, FigiFamily, Generation, GleifParentLink, GleifParentLinks,
+    GleifRegistrationStatus, IdentifierKind, IdentityFuture, IdentityLookup, IdentityResolution,
+    IdentityResolutionPort, IndependenceKnowledge, InstrumentRecord, ListingObservation,
+    LookupHint, MemoryRosettaStore, NegativeReason, ParentReportingException, ResolutionEvidence,
+    ResolutionObservation, ResolvedIdentity, RevalidationSubject, RosettaDelta, RosettaIndex,
+    RosettaSnapshot, RosettaStore, RosettaWriteBatch, RosettaWriteOp, ScreeningOutcome,
+    ScreeningRecord, ScreeningSubject, SharedRosettaIndex, StaleItem, StoredAlias, SymbolClass,
+    TickerAlias, UnavailableReason, MAX_APPLY_BATCH_OPS, OPENSANCTIONS_ATTRIBUTION,
 };
 
 /// Stable identifier of this layer, surfaced by the desktop boot health stub.

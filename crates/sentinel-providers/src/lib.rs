@@ -25,6 +25,7 @@
 //! - `macro_intl` (SPEC-0033): World Bank, DBnomics, Eurostat, OECD and BIS macro series.
 //! - `macro_us` (SPEC-0034): BLS, BEA, EIA, FiscalData, CFTC COT.
 //! - `prediction` (SPEC-0036): keyless Kalshi/Polymarket REST metadata.
+//! - `rosetta` (SPEC-0025, `sentinel_has_rosetta`): OpenFIGI, GLEIF LEI, OpenData (fixture) and OpenSanctions entity resolution.
 //!
 //! Each of these three declarations also carries a never-true
 //! `#[cfg_attr(any(), path = "fmt_placeholder.rs")]`. rustc never applies it. rustfmt
@@ -54,6 +55,8 @@ pub mod macro_us;
 #[cfg(sentinel_has_prediction)]
 #[cfg_attr(any(), path = "fmt_placeholder.rs")]
 pub mod prediction;
+#[cfg(sentinel_has_rosetta)]
+pub mod rosetta;
 #[cfg(sentinel_has_stream)]
 pub mod stream;
 
