@@ -15,6 +15,13 @@ export const SNAPSHOT_UNAVAILABLE = "Snapshot unavailable";
 /** Tooltip of a rail / Stats value whose dataset failed (reject or no row). */
 export const SNAPSHOT_UNAVAILABLE_TIP = "Snapshot unavailable: the data source did not return it.";
 export const PROFILE_UNAVAILABLE_TIP = "Profile unavailable: the data source did not return it.";
+/** Vertical slice 2: B3 listings have no share count yet (Shares Out, Market Cap, P/S, P/B, EV, EV/R). */
+export const B3_SHARES_TIP = "B3 share count not captured yet";
+
+/** The currency of a snapshot amount's unit: `USD` and the per-share `USD/shares` are both USD. */
+export function unitCurrency(unit: string): string {
+  return unit.replace(/\/shares?$/i, "");
+}
 
 /** The price the derived rows use, in its quote unit. */
 export interface PriceInput {
@@ -120,8 +127,9 @@ function sourceText(row: SnapshotRow): string {
 }
 
 /** Tooltip fragment for one snapshot amount. */
-function amountText(field: string, row: SnapshotRow | undefined, absent: string): string {
+function amountText(field: string, row: SnapshotRow | undefined, absent: string, reason?: string): string {
   const label = FIELD_LABEL[field] ?? field;
+  if (reason !== undefined && (row === undefined || !isNum(row.value))) return `${label} missing: ${reason}`;
   if (row === undefined) return `${label} missing: ${absent}`;
   if (!isNum(row.value)) return `${label} missing: ${row.source}`;
   const unit = row.unit === null || row.unit === "shares" ? "" : ` ${row.unit}`;
@@ -142,9 +150,15 @@ interface Inputs {
  * Every derived row for a price and the snapshot rows. Rows whose inputs are missing render "—"
  * with a tooltip naming the missing input and its provenance; an unknown quote currency renders
  * "—" with "Quote currency unknown" on every row. `absent` is the reason given for an amount the
- * snapshot has no row for (SNAPSHOT_UNAVAILABLE when `ref.snapshot` itself failed).
+ * snapshot has no row for (SNAPSHOT_UNAVAILABLE when `ref.snapshot` itself failed). `reasons` names
+ * why a given amount is missing when that is known for the listing (e.g. B3_SHARES_TIP).
  */
-export function deriveRows(price: PriceInput, snapshot: ReadonlyMap<string, SnapshotRow>, absent: string = NOT_REPORTED): Readonly<Record<DerivedId, Cell>> {
+export function deriveRows(
+  price: PriceInput,
+  snapshot: ReadonlyMap<string, SnapshotRow>,
+  absent: string = NOT_REPORTED,
+  reasons: Readonly<Record<string, string>> = {},
+): Readonly<Record<DerivedId, Cell>> {
   const out = {} as Record<DerivedId, Cell>;
   if (minorUnit(price.ccy) === null) {
     for (const id of DERIVED_IDS) out[id] = missing(QUOTE_CCY_UNKNOWN);
@@ -160,11 +174,12 @@ export function deriveRows(price: PriceInput, snapshot: ReadonlyMap<string, Snap
     const r = snapshot.get(field);
     return r !== undefined && isNum(r.value) ? r.value : null;
   };
-  /** The amount's unit must be the price's major currency (shares have no currency). */
+  /** The amount's unit must be the price's major currency (shares have no currency; a per-share
+   *  amount such as `USD/shares` is in its currency). */
   const unitClash = (field: string): string | null => {
     const r = snapshot.get(field);
     if (r === undefined || r.unit === null || r.unit === "shares" || inputs.major === null) return null;
-    return r.unit === inputs.major.ccy ? null : `${FIELD_LABEL[field] ?? field} is in ${r.unit}, the price in ${inputs.major.ccy}`;
+    return unitCurrency(r.unit) === inputs.major.ccy ? null : `${FIELD_LABEL[field] ?? field} is in ${r.unit}, the price in ${inputs.major.ccy}`;
   };
   const build = (
     id: DerivedId,
@@ -177,7 +192,7 @@ export function deriveRows(price: PriceInput, snapshot: ReadonlyMap<string, Snap
   ): Cell => {
     const parts = [DERIVED_FORMULA[id]];
     if (usesPrice) parts.push(inputs.priceLine);
-    for (const f of fields) parts.push(amountText(f, snapshot.get(f), absent));
+    for (const f of fields) parts.push(amountText(f, snapshot.get(f), absent, reasons[f]));
     const tooltip = parts.join(" · ");
     for (const f of fields) {
       const clash = unitClash(f);

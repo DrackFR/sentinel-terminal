@@ -78,8 +78,12 @@ export interface PriceCardOptions {
   readonly now: () => number;
   /** Exchange IANA time zone for intraday labels (read on every format). */
   readonly timeZone: () => string;
-  /** Explicit demo history was shown (C2 interval rejection). */
-  readonly onDemo: () => void;
+  /** Each load reports whether the card shows demo data (`demo`), and whether the card labels it
+   *  itself (`selfLabelled`: the explicit intraday demo history after the C2 interval rejection). The
+   *  1-year history the DEMO adapter served in place of stored bars is labelled by DES (per region). */
+  readonly onDemo: (demo: boolean, selfLabelled: boolean) => void;
+  /** True for a buffer the DEMO adapter served (`DemoHub.isDemoBuffer`); absent means never demo. */
+  readonly isDemoBuffer?: (buffer: ArrayBuffer) => boolean;
   readonly onBusy: (busy: boolean) => void;
   /** The last daily close of the 1-year history (the derived rows' fallback price); null when none. */
   readonly onLastClose: (last: LastClose | null) => void;
@@ -331,7 +335,6 @@ export function createPriceCard(o: PriceCardOptions): PriceCard {
       const b = DemoBadge();
       demoSlot.append(b.el);
       demoBadge = b;
-      o.onDemo();
     } else if (!on && demoBadge !== null) {
       demoBadge.destroy();
       demoBadge = null;
@@ -375,20 +378,23 @@ export function createPriceCard(o: PriceCardOptions): PriceCard {
     }
   }
 
-  async function fetchRange(r: PriceRange): Promise<{ bars: Bars; demo: boolean }> {
+  /** `demo`: an explicit demo history (C2 rejection, labelled by the card); `served`: the DEMO
+   *  adapter answered in place of the hub. */
+  async function fetchRange(r: PriceRange): Promise<{ bars: Bars; demo: boolean; served: boolean }> {
     const endMs = o.now();
+    const served = (buf: ArrayBuffer): boolean => o.isDemoBuffer?.(buf) ?? false;
     if (r === "1y") {
       const buf = await ask("1d", endMs - 366 * DAY_MS, endMs);
-      return { bars: decodeOhlcvArrow(buf), demo: false };
+      return { bars: decodeOhlcvArrow(buf), demo: false, served: served(buf) };
     }
     try {
       const buf = await ask("1m", endMs - 7 * DAY_MS, endMs);
-      return { bars: lastSession(decodeOhlcvArrow(buf)), demo: false };
+      return { bars: lastSession(decodeOhlcvArrow(buf)), demo: false, served: served(buf) };
     } catch (err) {
       if (!isIntervalRejection(err)) throw err;
       // A3.5: the hub serves no intraday interval; show the explicit, labelled demo history.
       const buf = demoOhlcv(o.figi, "1m", { ...(o.symbol !== undefined ? { symbol: o.symbol } : {}), mode });
-      return { bars: lastSession(decodeOhlcvArrow(buf)), demo: true };
+      return { bars: lastSession(decodeOhlcvArrow(buf)), demo: true, served: true };
     }
   }
 
@@ -400,6 +406,7 @@ export function createPriceCard(o: PriceCardOptions): PriceCard {
       const res = await fetchRange(r);
       if (disposed || my !== seq) return;
       showDemo(res.demo);
+      o.onDemo(res.demo || res.served, res.demo);
       render(res.bars);
       if (r === "1y") o.onLastClose(lastCloseOf(res.bars, mode));
       if (r === "1y" && !res.demo && !synced && o.syncFromHost !== undefined) {
@@ -415,6 +422,7 @@ export function createPriceCard(o: PriceCardOptions): PriceCard {
       if (disposed || my !== seq) return;
       log.warn("des price history failed", { range: r });
       showDemo(false);
+      o.onDemo(false, false);
       render(emptyBars());
       showStatement("Price history unavailable.", "The data source did not return bars for this range.");
     } finally {

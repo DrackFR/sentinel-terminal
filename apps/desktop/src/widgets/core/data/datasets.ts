@@ -9,6 +9,9 @@ export const DATASET_SNAPSHOT = "ref.snapshot";
 export const DATASET_EPS = "est.eps";
 export const DATASET_RATINGS = "est.ratings";
 export const DATASET_SESSION_REF = "mkt.session_ref";
+/** Vertical slice 2: one financial statement (params `statement`, `freq`), served live only (no
+ *  demo fixture), long form in the sentinel-core `fa_statement_schema` (see `fa/model.ts`). */
+export const DATASET_FA_STATEMENTS = "fa.statements";
 
 export type CoreDatasetId =
   | typeof DATASET_PROFILE
@@ -132,6 +135,10 @@ export interface ProfileRow {
   readonly opendataId: string | null;
   readonly source: string;
   readonly knownAtUtc: string;
+  /** Vertical slice 2 trailing columns, read by name (absent from the demo fixtures): the SEC SIC
+   *  description or the CVM sector, and the SIC code (US). */
+  readonly sector: string | null;
+  readonly sic: string | null;
 }
 
 export interface SnapshotRow {
@@ -238,6 +245,8 @@ function profileOf(r: PlainRow): ProfileRow {
     opendataId: str(r.opendata_id),
     source: req(r.source),
     knownAtUtc: req(r.known_at_utc),
+    sector: str(r.sector),
+    sic: str(r.sic),
   };
 }
 

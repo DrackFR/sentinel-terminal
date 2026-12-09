@@ -2,10 +2,14 @@
 // description, price chart card, Stats card, EPS estimates, analyst ratings and the Snapshot rail.
 // Data: `market:quote:<FIGI>` (strip, live price) and the C1 datasets ref.profile, ref.snapshot,
 // est.eps, est.ratings and mkt.session_ref through the DEMO adapter (§4.6). Lifecycle per §4.2.
+// Vertical slice 2: outside demo mode DES asks the host to sync the issuer's filings (US and B3
+// listings) and re-reads ref.profile / ref.snapshot; a live profile hides the EPS estimates and
+// analyst ratings cards (no source yet). Demo labelling is per region: the panel says "Demo data"
+// only when every shown data region is demo, otherwise each demo region carries its own label.
 import { csvText } from "../chart/core/csv";
 import "./des.css";
 import type { WidgetMountContext } from "../../../registry/contracts";
-import { DemoBadge, EmptyState, getPanelHost } from "../../../ui";
+import { DemoBadge, EmptyState, Statement, getPanelHost } from "../../../ui";
 import type { ExportFormat, ExportResult, PanelHelp } from "../../../ui";
 import { priceDigits } from "../../../ui/format";
 import { h } from "../../../ui/types";
@@ -29,13 +33,14 @@ import {
 } from "../data/datasets";
 import type { ProfileRow, SnapshotRow } from "../data/datasets";
 import { isDemoFrozen, isDemoStateMode, withDemoFallback } from "../data/demo-hub";
-import { syncDailyBars } from "../data/host-sync";
+import { type HostSyncResult, parseListing, syncDailyBars, syncFundamentals } from "../data/host-sync";
 import type { FreshnessMeta } from "../data/types";
 import { DEMO_INSTANT_MS, demoMeta } from "../data/types";
 import { micTimeZone } from "../qm/lists/time";
 import { ADJUSTMENT_LABELS } from "../chart/toolbar/top-bar";
 import { Tips, isEditableTarget } from "./common";
 import {
+  B3_SHARES_TIP,
   type Cell,
   type DerivedId,
   NOT_REPORTED,
@@ -119,6 +124,13 @@ export const FIGI_FROM_PANEL = "Canonical FIGI from the panel";
 const RAIL_DERIVED: readonly DerivedId[] = ["p_sales", "p_book", "ev_ebitda", "ev_r", "ev", "trl_pe", "fwd_pe", "trl_yld", "fwd_yld"];
 
 const CODE_RANK: Readonly<Record<string, number>> = { A: 0, L: 1, "*": 2, S: 3, STALE: 4 };
+
+/** Exchange tokens whose listings have a filings source (the host routes US to EDGAR, B3 to CVM). */
+export const FUNDAMENTALS_EXCHANGES: readonly string[] = ["US", "XNYS", "XNAS", "ARCX", "B3", "BVMF", "BZ"];
+
+/** The data regions labelled one by one (brief §7.6); `profile` covers identity and description. */
+export const DEMO_REGIONS = ["strip", "profile", "price", "stats", "eps", "ratings", "rail"] as const;
+export type DemoRegion = (typeof DEMO_REGIONS)[number];
 
 /** The worst (most stale) of the live inputs' freshness (D5). */
 export function worstFreshness(metas: readonly FreshnessMeta[]): FreshnessMeta | null {
@@ -206,8 +218,19 @@ export function mountDes(container: HTMLElement, ctx: WidgetMountContext): DesHa
 
   let disposed = false;
   let visible = true;
+  /** Any shown region is demo (freshness `*` demo meta). */
   let demo = false;
+  /** The panel-level label (every shown region is demo). */
+  let panelDemo = false;
   let demoBadge: { destroy(): void } | null = null;
+  const regionDemo = new Map<DemoRegion, boolean>();
+  const regionBadges = new Map<DemoRegion, { destroy(): void }>();
+  /** The price card labels its explicit intraday demo history itself. */
+  let priceSelfLabelled = false;
+  /** ref.profile came from stored filings (live mode: EPS estimates and ratings hidden). */
+  let liveProfile = false;
+  let profileDemo: boolean | null = null;
+  let snapshotDemo: boolean | null = null;
   let profile: ProfileRow | null = null;
   let snapshot: ReadonlyMap<string, SnapshotRow> = new Map();
   let tz = "UTC";
@@ -242,7 +265,11 @@ export function mountDes(container: HTMLElement, ctx: WidgetMountContext): DesHa
     symbol,
     now: clock,
     timeZone: () => tz,
-    onDemo: () => setDemo(),
+    onDemo: (d, self) => {
+      priceSelfLabelled = self;
+      setRegion("price", d);
+    },
+    isDemoBuffer: (buf) => hub.isDemoBuffer(buf),
     onBusy: (b) => host?.setBusy(b),
     onLastClose: (last) => {
       lastClose = last;
@@ -262,7 +289,10 @@ export function mountDes(container: HTMLElement, ctx: WidgetMountContext): DesHa
   row.append(stats.card.el, eps.card.el);
   const equityNote = h("div", "des__equity");
   equityNote.hidden = true;
-  main.append(identity.el, identity.descEl, price.card.el, row, ratings.card.el, equityNote);
+  /** The fundamentals sync failure (plain sentence), above the identity block. */
+  const syncNote = h("div", "des__sync");
+  syncNote.hidden = true;
+  main.append(syncNote, identity.el, identity.descEl, price.card.el, row, ratings.card.el, equityNote);
   root.append(strip.el, main, rail.el);
   const parts: { destroy(): void }[] = [];
 
@@ -274,7 +304,8 @@ export function mountDes(container: HTMLElement, ctx: WidgetMountContext): DesHa
       return { value: quote.last, ccy, source: quoteMeta?.sourceProvider ?? "quote", label: "live quote", knownAtUtc: quoteMeta?.updatedAtUtc ?? null };
     }
     if (lastClose !== null) {
-      return { value: lastClose.close, ccy, source: demo ? "demo" : "OHLCV history", label: `last close, ${ADJUSTMENT_LABELS[lastClose.mode]}`, knownAtUtc: lastClose.timeUtc };
+      const source = regionDemo.get("price") === true ? "demo" : "OHLCV history";
+      return { value: lastClose.close, ccy, source, label: `last close, ${ADJUSTMENT_LABELS[lastClose.mode]}`, knownAtUtc: lastClose.timeUtc };
     }
     return { value: null, ccy, source: "quote", label: "no price yet", knownAtUtc: null };
   };
@@ -285,9 +316,9 @@ export function mountDes(container: HTMLElement, ctx: WidgetMountContext): DesHa
     const key = `${p.value}|${p.ccy}|${p.source}|${p.label}|${p.knownAtUtc}`;
     if (!force && key === derivedKey) return;
     derivedKey = key;
-    const cells = deriveRows(p, snapshot, snapshotFailed ? SNAPSHOT_UNAVAILABLE : NOT_REPORTED);
+    const cells = deriveRows(p, snapshot, snapshotFailed ? SNAPSHOT_UNAVAILABLE : NOT_REPORTED, b3Live() ? { shares_out: B3_SHARES_TIP } : {});
     for (const id of RAIL_DERIVED) rail.set(id, cells[id]);
-    stats.set("Market Cap", cells.market_cap);
+    stats.set("Market Cap", b3Live() ? missing(B3_SHARES_TIP) : cells.market_cap);
     stats.set("Price", priceCell(p, priceDigits(p.value)));
   }
 
@@ -304,19 +335,93 @@ export function mountDes(container: HTMLElement, ctx: WidgetMountContext): DesHa
     ctx.onFreshnessChange(w);
   }
 
-  function setDemo(): void {
-    if (demo || disposed) return;
-    demo = true;
-    if (host !== undefined) host.setDemoData(true);
-    else {
+  /** A B3 listing served live: no share count yet (Shares Out, Market Cap and the ratios using it). */
+  function b3Live(): boolean {
+    return liveProfile && profile !== null && profile.cnpj !== null && profile.cnpj !== "";
+  }
+
+  // ------------------------------------------------------------------ per-region demo labelling
+
+  const railHead = rail.el.querySelector<HTMLElement>(".des-rail__h") ?? rail.el;
+  const labelHost = (r: DemoRegion): HTMLElement => {
+    switch (r) {
+      case "strip":
+        return strip.el;
+      case "profile":
+        return identity.el;
+      case "price":
+        return price.card.head;
+      case "stats":
+        return stats.card.head;
+      case "eps":
+        return eps.card.head;
+      case "ratings":
+        return ratings.card.head;
+      case "rail":
+        return railHead;
+    }
+  };
+  const regionShown = (r: DemoRegion): boolean => !(r === "eps" && eps.card.el.hidden) && !(r === "ratings" && ratings.card.el.hidden);
+
+  function setPanelDemo(on: boolean): void {
+    if (on === panelDemo) return;
+    panelDemo = on;
+    if (host !== undefined) host.setDemoData(on);
+    else if (on) {
       const b = DemoBadge();
       b.el.classList.add("des__demo");
       root.append(b.el);
       demoBadge = b;
+    } else {
+      demoBadge?.destroy();
+      demoBadge = null;
     }
-    reportFreshness();
   }
-  const offDemo = hub.onDemoChange(() => setDemo());
+
+  /** Labels wait for the first load of every card, so a region resolved early (the demo quote
+   *  ticks first) never flashes the panel label before the live datasets arrive. */
+  let labelsArmed = false;
+
+  /** The panel badge when every shown, resolved region is demo; else one label per demo region. */
+  function updateDemoLabels(): void {
+    if (disposed || !labelsArmed) return;
+    const shown = DEMO_REGIONS.filter((r) => regionDemo.has(r) && regionShown(r));
+    const all = shown.length > 0 && shown.every((r) => regionDemo.get(r) === true);
+    setPanelDemo(all);
+    for (const r of DEMO_REGIONS) {
+      const want = !all && regionDemo.get(r) === true && regionShown(r) && !(r === "price" && priceSelfLabelled);
+      const have = regionBadges.get(r);
+      if (want && have === undefined) {
+        const b = DemoBadge();
+        b.el.classList.add("des-region-demo");
+        b.el.dataset["demoRegion"] = r;
+        labelHost(r).append(b.el);
+        regionBadges.set(r, b);
+      } else if (!want && have !== undefined) {
+        have.destroy();
+        regionBadges.delete(r);
+      }
+    }
+    const any = shown.some((r) => regionDemo.get(r) === true);
+    if (any !== demo) {
+      demo = any;
+      reportedKey = "";
+      reportFreshness();
+    }
+  }
+
+  function setRegion(r: DemoRegion, isDemo: boolean): void {
+    if (disposed || regionDemo.get(r) === isDemo) return;
+    regionDemo.set(r, isDemo);
+    updateDemoLabels();
+  }
+
+  /** Stats and rail follow the datasets that feed them. */
+  function updateDatasetRegions(): void {
+    if (snapshotDemo !== null) setRegion("stats", snapshotDemo);
+    const parts = [profileDemo, snapshotDemo].filter((d): d is boolean => d !== null);
+    if (parts.length > 0) setRegion("rail", parts.some((d) => d));
+  }
 
   // ------------------------------------------------------------------ live quotes (once per rAF)
 
@@ -354,6 +459,7 @@ export function mountDes(container: HTMLElement, ctx: WidgetMountContext): DesHa
     if (latest === null) return;
     pending = latest;
     quoteMeta = meta;
+    setRegion("strip", meta.sourceProvider === "demo");
     lastFrameAt = Date.now();
     dirty = true;
     schedule();
@@ -396,7 +502,8 @@ export function mountDes(container: HTMLElement, ctx: WidgetMountContext): DesHa
   // ------------------------------------------------------------------ reference datasets
 
   const params: Readonly<Record<string, string>> = symbol !== undefined ? { symbol } : {};
-  const fetchDs = (dataset: string, key: string = figi): Promise<ArrayBuffer> => queryDataset(hub, dataset, key, params, asOfUtc);
+  /** Every read asks as of the clock now: a re-read after a sync must see rows captured after mount. */
+  const fetchDs = (dataset: string, key: string = figi): Promise<ArrayBuffer> => queryDataset(hub, dataset, key, params, new Date(clock()).toISOString());
   const failed = (dataset: string): void => {
     if (!disposed) log.warn("des dataset failed", { dataset });
   };
@@ -410,6 +517,12 @@ export function mountDes(container: HTMLElement, ctx: WidgetMountContext): DesHa
     setCell("figi", { value: null, text: figi, tooltip: FIGI_FROM_PANEL, missing: false });
   };
 
+  /** Shares Out from the snapshot, or the B3 statement (no share count captured yet). */
+  const applySharesOut = (): void => {
+    if (snapshotFailed) return;
+    stats.set("Shares Out", b3Live() ? missing(B3_SHARES_TIP) : servedCell(snapshot.get("shares_out"), "compact"));
+  };
+
   /** ref.snapshot rejected: the served rows, Shares Out and the derived inputs say so. */
   const snapshotUnavailable = (): void => {
     snapshotFailed = true;
@@ -420,12 +533,20 @@ export function mountDes(container: HTMLElement, ctx: WidgetMountContext): DesHa
     updateDerived(true);
   };
 
+  /** EPS estimates and analyst ratings have no live source: hidden for a live profile (brief §7.2),
+   *  and for non-equities. */
+  const applyCardVisibility = (equity: boolean): void => {
+    eps.card.el.hidden = !equity || liveProfile;
+    ratings.card.el.hidden = !equity || liveProfile;
+    updateDemoLabels();
+  };
+
   const applyProfile = (p: ProfileRow): void => {
     profile = p;
     tz = micTimeZone(p.exchangeMic) ?? "UTC";
     strip.setIdentity(ctx.symbolDisplay ?? figi, p.exchangeMic);
     strip.setTimeZone(tz);
-    identity.setProfile(p);
+    identity.setProfile(p, liveProfile);
     setCell("exchange", profileCell(p, p.exchangeMic));
     setCell("currency", profileCell(p, p.currency));
     setCell("employees", profileCell(p, p.employees, "int"));
@@ -438,59 +559,122 @@ export function mountDes(container: HTMLElement, ctx: WidgetMountContext): DesHa
     rail.setNoParentBadge(p.lei !== null && p.lei !== "" && p.leiParentReported !== true);
     const equity = p.assetClass === "" || p.assetClass === "EQ";
     rail.setEquity(equity);
-    eps.card.el.hidden = !equity;
-    ratings.card.el.hidden = !equity;
+    applyCardVisibility(equity);
     equityNote.hidden = equity;
     if (!equity) {
       const st = EmptyState({ lead: EQUITY_ONLY_LEAD, rest: `Estimates, analyst ratings and company stats apply to equities; this security's asset class is ${p.assetClass}.` });
       parts.push(st);
       equityNote.replaceChildren(st.el);
     }
+    applySharesOut();
     updateDerived(true);
   };
 
-  const pProfile = fetchDs(DATASET_PROFILE)
-    .then((buf) => {
-      if (disposed) return;
-      const p = decodeProfile(buf);
-      if (p === null) profileFailed();
-      else applyProfile(p);
-    })
-    .catch(() => {
-      failed(DATASET_PROFILE);
-      if (!disposed) profileFailed();
-    });
+  const loadProfile = (): Promise<void> =>
+    fetchDs(DATASET_PROFILE)
+      .then((buf) => {
+        if (disposed) return;
+        const p = decodeProfile(buf);
+        // A re-read (after the sync) that returns nothing keeps the profile shown, with its label.
+        if (p === null && profile !== null) return;
+        profileDemo = p !== null && hub.isDemoBuffer(buf);
+        liveProfile = p !== null && !profileDemo;
+        if (p === null) profileFailed();
+        else applyProfile(p);
+        setRegion("profile", profileDemo);
+        updateDatasetRegions();
+      })
+      .catch(() => {
+        failed(DATASET_PROFILE);
+        // A failed re-read keeps the profile already shown (and its demo label, D5).
+        if (disposed || profile !== null) return;
+        profileDemo = false;
+        profileFailed();
+        setRegion("profile", false);
+        updateDatasetRegions();
+      });
 
-  const pSnapshot = fetchDs(DATASET_SNAPSHOT)
-    .then((buf) => {
-      if (disposed) return;
-      snapshot = snapshotByField(decodeSnapshot(buf));
-      for (const [id, field, fmt] of SERVED_ROWS) setCell(id, servedCell(snapshot.get(field), fmt));
-      stats.set("Shares Out", servedCell(snapshot.get("shares_out"), "compact"));
-      updateDerived(true);
-    })
-    .catch(() => {
-      failed(DATASET_SNAPSHOT);
-      if (!disposed) snapshotUnavailable();
-    });
+  const loadSnapshot = (): Promise<void> =>
+    fetchDs(DATASET_SNAPSHOT)
+      .then((buf) => {
+        if (disposed) return;
+        snapshotFailed = false;
+        rail.setSnapshotError(false);
+        snapshot = snapshotByField(decodeSnapshot(buf));
+        snapshotDemo = hub.isDemoBuffer(buf);
+        for (const [id, field, fmt] of SERVED_ROWS) setCell(id, servedCell(snapshot.get(field), fmt));
+        applySharesOut();
+        updateDerived(true);
+        updateDatasetRegions();
+      })
+      .catch(() => {
+        failed(DATASET_SNAPSHOT);
+        if (disposed) return;
+        snapshotDemo = false;
+        snapshotUnavailable();
+        updateDatasetRegions();
+      });
+
+  const pProfile = loadProfile();
+  const pSnapshot = loadSnapshot();
 
   const pEps = Promise.all([fetchDs(DATASET_EPS), pProfile])
     .then(([buf]) => {
-      if (!disposed) eps.setRows(decodeEps(buf), profile?.fiscalYearEndMonth ?? null, asOfUtc);
+      if (disposed) return;
+      eps.setRows(decodeEps(buf), profile?.fiscalYearEndMonth ?? null, asOfUtc);
+      setRegion("eps", hub.isDemoBuffer(buf));
     })
     .catch(() => {
       failed(DATASET_EPS);
-      if (!disposed) eps.card.statement("Estimates unavailable.", "The data source did not return EPS estimates.");
+      if (disposed) return;
+      eps.card.statement("Estimates unavailable.", "The data source did not return EPS estimates.");
+      setRegion("eps", false);
     });
 
   const pRatings = Promise.all([fetchDs(DATASET_RATINGS), pProfile])
     .then(([buf]) => {
-      if (!disposed) ratings.setRows(decodeRatings(buf), tz);
+      if (disposed) return;
+      ratings.setRows(decodeRatings(buf), tz);
+      setRegion("ratings", hub.isDemoBuffer(buf));
     })
     .catch(() => {
       failed(DATASET_RATINGS);
-      if (!disposed) ratings.card.statement("Analyst ratings unavailable.", "The data source did not return rating actions.");
+      if (disposed) return;
+      ratings.card.statement("Analyst ratings unavailable.", "The data source did not return rating actions.");
+      setRegion("ratings", false);
     });
+
+  // ------------------------------------------------------------------ fundamentals sync (slice 2)
+
+  let syncSt: { destroy(): void } | null = null;
+  const setSyncNote = (res: Extract<HostSyncResult, { kind: "error" }> | null): void => {
+    syncSt?.destroy();
+    syncSt = null;
+    syncNote.hidden = res === null;
+    if (res === null) return;
+    const st = Statement({ lead: res.lead, rest: res.rest, size: "sm" });
+    syncSt = st;
+    syncNote.replaceChildren(st.el);
+  };
+
+  /** Outside demo mode, a US or B3 equity listing asks the host to sync its filings once per mount
+   *  (a symbol change remounts) and re-reads ref.profile / ref.snapshot on `completed` / `fresh`. */
+  const syncFilings = async (): Promise<void> => {
+    if (disposed || isDemoStateMode(hub, frozen)) return;
+    const listing = parseListing(ctx.symbolDisplay ?? "");
+    if (listing === null || listing.exchange === null || !FUNDAMENTALS_EXCHANGES.includes(listing.exchange)) return;
+    if (profile !== null && profile.assetClass !== "" && profile.assetClass !== "EQ") return;
+    const res = await syncFundamentals(ctx.dataHub, figi, ctx.symbolDisplay ?? "", () => !disposed);
+    if (disposed) return;
+    if (res.kind === "reload") {
+      setSyncNote(null);
+      await Promise.allSettled([loadProfile(), loadSnapshot()]);
+    } else if (res.kind === "error") {
+      log.info("des fundamentals sync unavailable", { code: res.code });
+      setSyncNote(res);
+    }
+  };
+  const pSync = pProfile.then(() => syncFilings());
 
   // mkt.session_ref (the strip's prev close) is asked again, as of the clock, whenever the
   // exchange-local day has changed since the last request (silence-check tick and setVisible(true)).
@@ -518,7 +702,11 @@ export function mountDes(container: HTMLElement, ctx: WidgetMountContext): DesHa
   };
   const pSession = loadSessionRef();
 
-  const ready = Promise.allSettled([pProfile, pSnapshot, pEps, pRatings, pSession, price.ready]).then(() => undefined);
+  void Promise.allSettled([pProfile, pSnapshot, pEps, pRatings, price.ready]).then(() => {
+    labelsArmed = true;
+    updateDemoLabels();
+  });
+  const ready = Promise.allSettled([pProfile, pSnapshot, pEps, pRatings, pSession, price.ready, pSync]).then(() => undefined);
 
   // ------------------------------------------------------------------ panel host, keyboard, layout
 
@@ -596,7 +784,9 @@ export function mountDes(container: HTMLElement, ctx: WidgetMountContext): DesHa
       stopSilence();
       ro?.disconnect();
       container.removeEventListener("keydown", onKey);
-      offDemo();
+      for (const b of regionBadges.values()) b.destroy();
+      regionBadges.clear();
+      syncSt?.destroy();
       if (unsub !== null) release(unsub);
       unsub = null;
       hub.dispose();
@@ -615,7 +805,7 @@ export function mountDes(container: HTMLElement, ctx: WidgetMountContext): DesHa
         host.setExportHandler(undefined);
         host.setHelp(undefined);
         host.setBusy(false);
-        if (demo) host.setDemoData(false);
+        if (panelDemo) host.setDemoData(false);
       }
     },
   };

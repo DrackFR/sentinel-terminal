@@ -769,4 +769,148 @@ pub(crate) mod tests {
         assert_eq!(fcf[1], ("Q2 FY2024".to_owned(), Some(20.0)));
         assert_eq!(fcf[2].1, None);
     }
+
+    /// Vertical slice 2 (PR3 review note): a reported quarterly EPS (a 3-month fact ending
+    /// at the fiscal Q4, as some 10-Ks tag it) is preferred over `FY − 9M`, which is only an
+    /// approximation for a per-share value (the share counts of the two spans differ). With
+    /// no such fact the derived `FY − 9M` cell stays, labelled with its formula.
+    #[test]
+    fn reported_q4_eps_is_preferred_over_fy_minus_nine_months() {
+        let eps = |start: Date, end: Date, value, form, vintage, known_at| Row {
+            unit: "USD/shares",
+            form,
+            ..us(
+                "EarningsPerShareDiluted",
+                Some(start),
+                end,
+                value,
+                vintage,
+                known_at,
+            )
+        };
+        let fs = date(2023, 10, 1);
+        let ten_k = "2024-11-01T21:00:00Z";
+        let mut rows = vec![
+            us(
+                "RevenueFromContractWithCustomerExcludingAssessedTax",
+                Some(fs),
+                date(2024, 9, 28),
+                391.0,
+                "fy",
+                ten_k,
+            ),
+            eps(
+                fs,
+                date(2023, 12, 30),
+                2.18,
+                "10-Q",
+                "q1",
+                "2024-02-02T21:00:00Z",
+            ),
+            eps(
+                fs,
+                date(2024, 3, 30),
+                3.71,
+                "10-Q",
+                "q2",
+                "2024-05-03T21:00:00Z",
+            ),
+            eps(
+                fs,
+                date(2024, 6, 29),
+                5.11,
+                "10-Q",
+                "q3",
+                "2024-08-02T21:00:00Z",
+            ),
+            eps(fs, date(2024, 9, 28), 6.08, "10-K", "fy", ten_k),
+            // The 10-K's own fourth-quarter EPS: not equal to FY − 9M (6.08 − 5.11 = 0.97).
+            eps(
+                date(2024, 6, 30),
+                date(2024, 9, 28),
+                0.98,
+                "10-K",
+                "fy",
+                ten_k,
+            ),
+        ];
+        let build = |rows: &[Row]| {
+            build_statement(
+                &apple(),
+                &rows_batch(&apple(), rows),
+                Statement::Income,
+                Freq::Quarterly,
+                8,
+                None,
+                AS_OF.parse().unwrap(),
+            )
+            .unwrap()
+        };
+        let q4 = |batch: &RecordBatch| {
+            let label = batch
+                .column_by_name("period_label")
+                .unwrap()
+                .as_any()
+                .downcast_ref::<StringArray>()
+                .unwrap()
+                .clone();
+            let id = batch
+                .column_by_name("line_id")
+                .unwrap()
+                .as_any()
+                .downcast_ref::<StringArray>()
+                .unwrap()
+                .clone();
+            let i = (0..batch.num_rows())
+                .find(|&i| id.value(i) == "eps_diluted" && label.value(i) == "Q4 FY2024")
+                .unwrap();
+            let text = |name: &str| {
+                let col = batch
+                    .column_by_name(name)
+                    .unwrap()
+                    .as_any()
+                    .downcast_ref::<StringArray>()
+                    .unwrap()
+                    .clone();
+                (!col.is_null(i)).then(|| col.value(i).to_owned())
+            };
+            let derived = batch
+                .column_by_name("derived")
+                .unwrap()
+                .as_any()
+                .downcast_ref::<BooleanArray>()
+                .unwrap()
+                .value(i);
+            (text("form"), text("vintage_id"), text("formula"), derived)
+        };
+        let reported = build(&rows);
+        assert_eq!(
+            values(&reported, "eps_diluted")[3],
+            ("Q4 FY2024".to_owned(), Some(0.98))
+        );
+        assert_eq!(
+            q4(&reported),
+            (Some("10-K".to_owned()), Some("fy".to_owned()), None, false)
+        );
+        // Q2 and Q3 have no reported 3-month value here: they stay differenced.
+        let quarters: Vec<Option<f64>> = values(&reported, "eps_diluted")
+            .into_iter()
+            .map(|(_, v)| v.map(|x| (x * 100.0).round() / 100.0))
+            .collect();
+        assert_eq!(quarters, [Some(2.18), Some(1.53), Some(1.4), Some(0.98)]);
+
+        let _ = rows.pop();
+        let derived = build(&rows);
+        let value = values(&derived, "eps_diluted")[3].1.unwrap();
+        assert!((value - 0.97).abs() < 1e-9);
+        assert_eq!(
+            q4(&derived),
+            (
+                None,
+                Some("derived(fy|q3)".to_owned()),
+                Some("FY2024 − 9M FY2024".to_owned()),
+                true
+            )
+        );
+    }
 }
