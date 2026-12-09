@@ -49,7 +49,7 @@ The implementing agent is authorized to create or modify **ONLY** the paths list
 > - **Read.** `query_raw_ohlcv_arrow(figi, start_ns, end_ns, as_of_ns)` adds `AND known_at_ns <= ?` to its SQL. `query_ohlcv_with_macro_pit_arrow` applies `known_at_ns <= query.as_of_date` to bars. `start_ns`/`end_ns` still bound the label. A file without `known_at_ns` fails the query (fail closed). No production file exists on `main` (writers are tests and benches only), so no migration is needed.
 > - **Ownership.** SPEC-0006 follow-up F-D3 implements this in `src/analytical/{mod.rs,partitions.rs}`, `tests/analytical.rs` and `benches/storage_bench.rs`. SPEC-0027 (planned) keeps the rest of `crates/sentinel-storage/src/**`; whichever branch merges second rebases.
 >
-> **Amendment A3 (2026-12-08, Architect — host storage seams SA-1, SA-7, SA-9, requested by SPEC-0026 §4.8 item 3 and SPEC-0014 §4.11; audited against `main` @ `441e81f`):** §4.2 is corrected in place; this block owns the contract, the semantics, the tests and the ownership. **Numbering:** SPEC-0026 §4.8 item 3 reserved "SPEC-0003 Amendment A2" for this bundle, but F-D3 took A2 (`docs/ledger.json` R9), so the bundle is A3. **Sign-off dependency:** A3.1 and A3.2 do not depend on the PROPOSED SPEC-0026 PA-2 or ADR-0001, and may be implemented now. Rule W1's only production writer is the SPEC-0026 host, which exists only after both are signed off. SA-10 (`llm_audit`) is **not** in A3: it stays a soft SPEC-0026 M2 need with its JSONL fallback. SA-2, SA-3, SA-5, SA-6 and SA-8 stay with SPEC-0014 as written there.
+> **Amendment A3 (2026-12-08, Architect — host storage seams SA-1, SA-7, SA-9, requested by SPEC-0026 §4.8 item 3 and SPEC-0014 §4.11; audited against `main` @ `441e81f`):** §4.2 is corrected in place; this block owns the contract, the semantics, the tests and the ownership. **Numbering:** SPEC-0026 §4.8 item 3 reserved "SPEC-0003 Amendment A2" for this bundle, but F-D3 took A2 (`docs/ledger.json` R9), so the bundle is A3. **Sign-off dependency:** A3.1 and A3.2 do not depend on SPEC-0026 A2 or ADR-0001 (both approved by the owner 2026-12-09), and may be implemented now. Rule W1's only production writer is the SPEC-0026 host, which exists only after both are signed off. SA-10 (`llm_audit`) is **not** in A3: it stays a soft SPEC-0026 M2 need with its JSONL fallback. SA-2, SA-3, SA-5, SA-6 and SA-8 stay with SPEC-0014 as written there.
 > - **Why.** The SPEC-0026 host must persist vendor bars, and the desktop must keep reading them, while the two run as separate processes:
 >   - `AnalyticalStore::open` opens `analytical.duckdb` read-write, which takes DuckDB's exclusive file lock (`src/analytical/mod.rs:41-77`). The desktop holds it for its whole life (`apps/desktop/src-tauri/src/state.rs:25`), so a second process can never open that file.
 >   - `raw_ohlcv` records neither the source provider nor the capture instant, so two files holding the same label cannot be told apart. `RAW_BARS` would return both rows (`src/analytical/mod.rs:24-30`).
@@ -87,7 +87,7 @@ The implementing agent is authorized to create or modify **ONLY** the paths list
 >                                ORDER BY captured_at_ns, source_provider, filename) = 1
 >     ORDER BY timestamp_ns
 >     ```
->   - *Why the earliest capture wins (D3).* Raw OHLCV stays non-bitemporal, and vendor revisions of a stored bar stay out of scope (SPEC-0006 A3 "Out of scope"). Of the stored versions of a bar, the earliest capture is the closest to what was knowable. A later re-capture can never replace a value already captured before `as_of`. The SPEC-0026 M1 host also never writes a label already covered (SPEC-0026 PA-2 §0.5.6), so the dedup is a second line of defence, not the normal path.
+>   - *Why the earliest capture wins (D3).* Raw OHLCV stays non-bitemporal, and vendor revisions of a stored bar stay out of scope (SPEC-0006 A3 "Out of scope"). Of the stored versions of a bar, the earliest capture is the closest to what was knowable. A later re-capture can never replace a value already captured before `as_of`. The SPEC-0026 M1 host also never writes a label already covered (SPEC-0026 A2 §0.5.6), so the dedup is a second line of defence, not the normal path.
 >   - *Legacy files.* A `raw_ohlcv` file without `source_provider` or `captured_at_ns` makes every bar query fail (fail closed, like A2's V6). No production file exists, because every writer on `main` is a test or a bench, so no migration is needed. This **supersedes SPEC-0014 §4.11 row SA-7**:
 >     - its "`known_at` (first-capture instant)" column is this `captured_at_ns`;
 >     - the bar's knowable instant is A2's `known_at_ns`, and that is what `ReadProvenance.known_at_min/max` reports for bars (SA-1 below);
@@ -126,7 +126,7 @@ The implementing agent is authorized to create or modify **ONLY** the paths list
 >   - *Same code path.* Each method runs the existing `partitions::write_*` function inside `spawn_blocking`, including the shared temp-file helper, `persist_noclobber` and the content-hash check. The `AnalyticalStore::write_*` methods become thin delegates to an internal `ParquetWriter`, and `write_raw_ohlcv_parquet` takes `provenance: &OhlcvProvenance` in place of `(clock, captured_at)`. `ParquetWriter` never opens or creates `analytical.duckdb` or `state.sqlite3`, and never deletes, renames or rewrites an existing `.parquet` file.
 >   - *Single-writer rule (binding on every consumer).*
 >     - **W1 — One analytical writer per data root.** In a production composition, the SPEC-0026 host is the only process that calls a `ParquetWriter` or `AnalyticalStore::write_*` method. The datasets are `raw_ohlcv`, `corporate_actions`, `macro_pit_vintages`, `extracted_kpis` and immutable snapshots. The SPEC-0007 recorder's own `stream_*` datasets stay with the recorder, which also runs in the host. The desktop and `sentinel-mcp` never write analytical data. Enforcement:
->       - **One host per data root.** The host takes an exclusive `try_lock` on `<data_root>/host/host.lock` before it constructs a `ParquetWriter` or opens the vault (SPEC-0026 PA-2 §0.5.2). A second host exits.
+>       - **One host per data root.** The host takes an exclusive `try_lock` on `<data_root>/host/host.lock` before it constructs a `ParquetWriter` or opens the vault (SPEC-0026 A2 §0.5.2). A second host exits.
 >       - **Only the host constructs the production writer (compiler-enforced).** A3.1 adds a workspace-root `clippy.toml` (a new file, owned by A3.1):
 >         ```toml
 >         disallowed-methods = [
@@ -168,7 +168,7 @@ The implementing agent is authorized to create or modify **ONLY** the paths list
 >
 >           An operation not on this list follows the routine bound. Adding one needs an amendment.
 >         - Together these bound how long one process can make the other wait.
-> - **A3.1 — `StateStore::fail_unfinished_ingestion_jobs` (SPEC-0026 PA-2 boot sweep).**
+> - **A3.1 — `StateStore::fail_unfinished_ingestion_jobs` (SPEC-0026 A2 boot sweep).**
 >   ```rust
 >   /// Sets `status = new_status` and `updated_at = at` on every `ingestion_jobs` row whose status is
 >   /// `queued` or `running`, in one `BEGIN IMMEDIATE` transaction. Returns the number of rows changed.
@@ -268,7 +268,7 @@ The implementing agent is authorized to create or modify **ONLY** the paths list
 >     - The new files of A3.1 and A3.2 belong to this amendment, and SPEC-0027's boundary excludes them.
 >     - `src/analytical/{mod.rs,partitions.rs}`, `src/lib.rs`, `tests/analytical.rs` and `benches/storage_bench.rs` are shared serialization points. Whichever branch merges second rebases, re-applies only its own hunks and never hand-merges the other's.
 >     - **A3.1 may merge before or after SPEC-0027.** Merging it first is recommended, because it is small and on the critical path of SPEC-0026 M1.
->     - The SPEC-0026 M1 host itself merges only after SPEC-0027 (SPEC-0026 PA-2 §0.3).
+>     - The SPEC-0026 M1 host itself merges only after SPEC-0027 (SPEC-0026 A2 §0.3).
 >   - *Order between A3.1 and A3.2:* A3.2 branches after A3.1 merges (it moves A3.1's SQL into `query.rs`).
 
 ---

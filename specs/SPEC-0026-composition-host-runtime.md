@@ -1,7 +1,7 @@
 # SPEC-0026: Composition Host Runtime — Out-of-Process Provider/DataHub Bridge, BYOK Vault Injection & Authenticated Local LLM Gateway IPC
 
 - **Spec ID:** `SPEC-0026`
-- **Status:** `Draft` *(Fix Round 1 — PR #6 review findings & Tech Lead binding decisions applied; Amendment A1 — owner-approved "base wanted" transport, 2026-12-08, applied in place; A1.1 — owner-approved pre-wire slice of A1, 2026-12-08/09, the only part of this Spec exempt from the §2 Pre-Flight Gate)*
+- **Status:** `Draft` *(Fix Round 1 — PR #6 review findings & Tech Lead binding decisions applied; Amendment A1 — owner-approved "base wanted" transport, 2026-12-08, applied in place; A1.1 — owner-approved pre-wire slice of A1, 2026-12-08/09, the only part of this Spec exempt from the §2 Pre-Flight Gate; Amendment A2 — owner-approved M1/M2 milestone split, 2026-12-09, §0, which replaces the §2 gate for M1)*
 - **Execution Wave:** `Wave 5b (Pre-Flight for Live Feeds, NASK/MATRIX & Live SPEC-0018 — strictly AFTER SPEC-0011, SPEC-0006, and SPEC-0012 merge; disjoint from Wave 6 SQuant/Extract worktrees)`
 - **Model Routing (Implementer):** `Claude Opus 5.5 (high effort)` *(alternate: `Antigravity Gemini 4 Neon`)*
 - **Model Routing (Reviewer):** `Antigravity Gemini 4 Neon (clean context)` *(alternate: `Claude Opus 5.5 (high effort)`, clean context, never the implementing session)*
@@ -110,15 +110,22 @@
 
 ---
 
-## 0. Proposed Amendment PA-2 — Milestone Split: M1 "Real OHLCV on Demand" and M2 (PROPOSED)
+## 0. Amendment A2 — Milestone Split: M1 "Real OHLCV on Demand" and M2 (APPROVED, owner, 2026-12-09)
 
-> **Status: PROPOSED, pending owner sign-off. Not yet numbered.** At sign-off it takes the next free amendment number of this Spec. A1 is the PA-1 "base wanted" transport (merged in PR #69), and its pre-wire slice SPEC-0026 A1.1 (text PR #74 and code PR #75, both merged; owner approval 2026-12-08/09, recorded in `docs/ledger.json`) is a sub-item of A1 that consumes no number. This will therefore be A2 unless another number is taken first; the `docs/ledger.json` R9 rule applies. Until then the body (§1–§7) and the Pre-Flight Gate of §2 stay in force unchanged, and **no implementer may start M1 on the strength of this section.** On sign-off the Architect adds a pointer from the §2 Pre-Flight Gate and from §7 to this section. Everything else lives here, so the body needs no in-place rewrite. The only in-place body change this PR makes is an erratum, not part of PA-2: the stale self-test count "31–34 / 34 cases" in §1, §2, §4.1 and §7 becomes `N+4` (33 + 4 = 37 at `441e81f`). That applies to M2 as well.
+> **Status: APPROVED (owner, 2026-12-09).** This section was drafted as Proposed Amendment PA-2. At sign-off it took the next free amendment number of this Spec, **A2**. A1 is the PA-1 "base wanted" transport (merged in PR #69), and its pre-wire slice A1.1 (PRs #74 and #75) is a sub-item that took no number. Every "PA-2" in other Specs and in `docs/adr/ADR-0001` now reads "SPEC-0026 A2"; question labels `PA2-Qn` and cross-spec ids `X-26-PA2-n` keep their names.
 >
-> **Dependency on sign-off.** Everything this section defines is gated on owner sign-off of PA-2, and M1.1 also on ADR-0001. The same holds for the dependent milestones of SPEC-0006 A4 (SPEC-0006 A4.1 to A4.5), each marked there.
+> **Sign-off pointers (applied).**
+> - The §2 Pre-Flight Gate now points to §0.3, which replaces it for M1.0, M1.1 and M1-R.
+> - §7 now points to §0.7, which is the acceptance list for M1.
+> - M2 keeps §2 and §7 as written.
+>
+> The only other in-place body change is an erratum, not part of A2: the stale self-test count "31–34 / 34 cases" in §1, §2, §4.1 and §7 becomes `N+4` (33 + 4 = 37 at `441e81f`), and that applies to M2 as well.
+>
+> **Dependency on sign-off (satisfied 2026-12-09).** A2 and ADR-0001 are both approved, so the dependent milestones of SPEC-0006 A4 (SPEC-0006 A4.1 to A4.5) are no longer blocked on sign-off. Their technical pre-flights still apply.
 >
 > **Date and author:** 2026-12-08, Architect. Audited against `main` @ `441e81f`.
 >
-> **Cross-references:** ADR-0001 (`docs/adr/ADR-0001-sentinel-host-crate.md`, PROPOSED); SPEC-0003 Amendment A3 (SA-1, SA-7, SA-9); SPEC-0006 Amendment A4 (desktop host bridge and the brapi stamp fix F-BR); SPEC-0027 Amendments A2 (shared state lock, storage carve-out) and A3 (desktop profile wiring).
+> **Cross-references:** ADR-0001 (`docs/adr/ADR-0001-sentinel-host-crate.md`, ACCEPTED by the owner 2026-12-09); SPEC-0003 Amendment A3 (SA-1, SA-7, SA-9); SPEC-0006 Amendment A4 (desktop host bridge and the brapi stamp fix F-BR); SPEC-0027 Amendments A2 (shared state lock, storage carve-out) and A3 (desktop profile wiring).
 
 ### 0.1 Why split
 
@@ -140,7 +147,7 @@
 The SPEC-0012 hard dependency is dropped **for M1 and M1-R only**. M2 keeps the full §2 gate as written.
 
 **M1 lands as two PRs, so the host and the desktop bridge can be built in parallel:**
-- **M1.0 — codec completion.** Only `crates/sentinel-core/src/shp1.rs` and its unit tests and golden fixtures (§0.5.1). It creates no crate and touches no manifest, so it needs PA-2 sign-off but not ADR-0001. **A1.1 merged on `main` is a merge gate for M1.0**, not a branch gate. It has been satisfied since PR #75 merged.
+- **M1.0 — codec completion.** Only `crates/sentinel-core/src/shp1.rs` and its unit tests and golden fixtures (§0.5.1). It creates no crate and touches no manifest, so it needed only the A2 sign-off, not ADR-0001; both are approved (2026-12-09). **A1.1 merged on `main` is a merge gate for M1.0**, not a branch gate. It has been satisfied since PR #75 merged.
 - **M1.1 — the host.** Everything else in M1, under the full §0.3 gate.
 
 SPEC-0006 A4.1 (the desktop supervisor and client) branches as soon as M1.0 and SPEC-0027 (with its A2 and A3) are merged.
@@ -538,16 +545,19 @@ The gate is a manual, recorded run on the owner's machine:
 - see bars up to the latest knowable session, with the `*` badge;
 - restart the app and see the same bars with no vendor call (the freshness short-cut reads coverage from disk).
 
-### 0.10 Cross-spec needs raised by PA-2
+### 0.10 Cross-spec needs raised by A2
 - **X-26-PA2-1 — Providers owners (brapi line per SPEC-0028 §2; SPEC-0010 follow-up for EODHD and Tiingo).** Add an additive `register_symbol(&self, figi: Figi, symbol: …)` (interior mutability, never held across `.await`) so the host can keep one long-lived connector per provider and its in-process quota counters. *Until it lands:* the per-job construction of §0.5.5.
 - **X-26-PA2-2 — withdrawn.** `ProviderRegistry::fetch_mode` and `grant_opt_in` already exist on `main` (`crates/sentinel-providers/src/registry/mod.rs:152-160`), and §0.5.3 uses them with an explicit allow-list.
-- **X-26-PA2-3 — Owner decision.** Whether a later milestone adds a DataHub topic family for "dataset updated" notifications, so that every panel on a FIGI refreshes after any sync (SPEC-0006 A4 §A4.2.2 item 5). M1 needs none: every M1 job is started by the panel that waits for it.
+- **X-26-PA2-3 — Decided (Tech Lead, 2026-12-09; the owner may overrule): no "dataset updated" DataHub topic in M1** (PA2-Q7). Every M1 job is started by the panel that waits for it (SPEC-0006 A4 §A4.2.2 item 5). A later milestone may revisit it.
 
 ### 0.11 Open questions for the owner (defaults apply until answered)
-- **PA2-Q1 — Approve the split.** *Recommendation:* approve. M1 is the shortest S1/S5-clean path to a real chart and needs nothing from SPEC-0012.
-- **PA2-Q2 — Default history depth** (`ohlcv_default_history_years = 5`). *Recommendation:* 5 years. It is one brapi `5y` range call, and about 1,260 rows per FIGI.
-- **PA2-Q4 — Owners of the two UI needs on the chart gate.** X-06-A4-3 (the `G` widget triggers `request_ohlcv_sync`) and X-06-A4-1 (vault unlock, key entry, COTAHIST opt-in, host status). *Recommendation:* X-06-A4-3 as a SPEC-0008 amendment, and X-06-A4-1 as a small SPEC-0020 follow-up milestone.
-- **PA2-Q3 — US route order (Tiingo before EODHD).** *Recommendation:* accept. Either order is safe. The order matters only when the user stores both keys, and the owner may prefer the vendor whose plan they pay for.
+- **PA2-Q1 — Approve the split.** **Decided (owner, 2026-12-09): approved** as Amendment A2.
+- **PA2-Q2 — Default history depth** (`ohlcv_default_history_years = 5`). **Decided (owner, 2026-12-09): 5 years.**
+- **PA2-Q4 — Owners of the two UI needs on the chart gate.** **Decided (Tech Lead, 2026-12-09; the owner may overrule):** X-06-A4-3 (the `G` widget triggers `request_ohlcv_sync`) goes to a **SPEC-0008 amendment**. X-06-A4-1 (vault unlock, key entry, COTAHIST opt-in, host status) goes to a **SPEC-0020 follow-up** milestone.
+- **PA2-Q3 — US route order (Tiingo before EODHD).** **Decided (owner, 2026-12-09): Tiingo first, then EODHD.**
+- **PA2-Q5 — US session check before 1998.** **Decided (Tech Lead, 2026-12-09; the owner may overrule):** skip the session check for labels before 1998-01-01, counted in `host_ohlcv_calendar_unchecked` (§0.5.6 step 1). This is D3-safe, because `known_at` still comes from `bar_known_at_ns`. Capping backfill at 1998 was rejected.
+- **PA2-Q6 — brapi plans without `includeRaw`.** **Decided (Tech Lead, 2026-12-09; the owner may overrule):** reconstructed bars are never stored (`PRODUCER_BASIS`). The B3 route then needs the COTAHIST opt-in, or it returns `PROVIDER_PLAN_UNSUPPORTED` (§0.5.4).
+- **PA2-Q7 — "Dataset updated" DataHub topic (X-26-PA2-3).** **Decided (Tech Lead, 2026-12-09; the owner may overrule):** none in M1.
 
 ---
 
@@ -599,6 +609,8 @@ When complete, `sentinel-host` boots in **supervised** mode (Windows, Linux, mac
 > - Do **NOT** commit `docs/progress.*`.
 > - **`Cargo.lock` policy (following `SPEC-0011` R8):** keep the `Cargo.lock` diff strictly limited to entries caused by adding `"crates/sentinel-host"` and `crates/sentinel-host/Cargo.toml` (never re-version unrelated workspace dependencies). If running in parallel with another Rust Spec, coordinate lockfile reconciliation at merge; when CI runs `--locked`, land the clean lockfile-sync commit on the PR before review.
 > - Never run repo-wide formatters.
+>
+> **Amendment A2 pointer (2026-12-09):** for milestones M1.0, M1.1 and M1-R, the gate below is **replaced** by the M1 Pre-Flight Gate of §0.3. In particular, SPEC-0012 is not required for M1. M2 uses the gate below unchanged.
 >
 > **Pre-Flight Gate (hard stop if unsatisfied):**
 > Before writing code, the implementer MUST verify on `main` that:
@@ -1157,7 +1169,7 @@ Root `Cargo.toml`, `tools/check_deps.py`, `Cargo.lock` sync, and `crates/sentine
    - **SA-1 (`AnalyticalReader`, Hard Pre-Flight, shared with `SPEC-0014`):** lock-free in-memory DuckDB reader over immutable Parquet so `apps/desktop` and `sentinel-mcp` never contend on `analytical.duckdb`.
    - **SA-7 (`OhlcvProvenance`, Hard Pre-Flight):** provenance metadata passed to `write_raw_ohlcv` (§4.4.3). The binding definition is `SPEC-0003` A3: `OhlcvProvenance { source_provider, clock, captured_at }`, stored as `source_provider` and `captured_at_ns` next to A2's `known_at_ns`, with earliest-capture dedup on read.
    - **SA-9 (`ParquetWriter`, Hard Pre-Flight):** expose `sentinel_storage::ParquetWriter` (`SPEC-0003` A3: `from_config(&StorageConfig)` for the host, `new(parquet_root)` for tests) wrapping the existing content-addressed `persist_noclobber` Parquet partition writers as `write_raw_ohlcv`, `write_corporate_actions`, `write_macro_vintages`, `write_extracted_kpis` and `write_immutable_snapshot` (the `SPEC-0003` A3 names) without opening `analytical.duckdb`, guaranteeing zero DuckDB file-lock conflicts and zero Windows rename hazards.
-   - **SA-10 (`migrations/NNNN_llm_audit.sql`, Soft Pre-Flight):** SQLite table `llm_audit` + `StateStore::append_llm_audit(&LlmAuditRecord)` + `StateStore::llm_spend_micro_usd_since(role_prefix, since)` for persistent `HostUsageSink` audit & daily spend ceilings (soft: `SPEC-0026` falls back cleanly to `0600` JSONL `<data_root>/host/llm_audit.jsonl` with boot re-summing until `SA-10` merges). SA-10 is **not** part of `SPEC-0003` A3 and has no owning text yet. It is needed only by SPEC-0026 M2 (PA-2).
+   - **SA-10 (`migrations/NNNN_llm_audit.sql`, Soft Pre-Flight):** SQLite table `llm_audit` + `StateStore::append_llm_audit(&LlmAuditRecord)` + `StateStore::llm_spend_micro_usd_since(role_prefix, since)` for persistent `HostUsageSink` audit & daily spend ceilings (soft: `SPEC-0026` falls back cleanly to `0600` JSONL `<data_root>/host/llm_audit.jsonl` with boot re-summing until `SA-10` merges). SA-10 is **not** part of `SPEC-0003` A3 and has no owning text yet. It is needed only by SPEC-0026 M2 (A2).
 4. **Desktop Shell Supervisor & `HostDataHubBridge` (`SPEC-0006` Amendment A4, the desktop host bridge):**
    - **Merge order (binding):** `SPEC-0025` desktop hunks (they carry the CS-4 changes and define `attach_identity_port`) → the `SPEC-0006` A4 identity step (calls `attach_identity_port` exactly once). *(R9, 2026-12-08: `SPEC-0006` A3 is F-D3, and `SPEC-0025` applies the CS-4 changes in its own desktop hunks; no `SPEC-0006` amendment carries CS-4.)* The follow-up is sequenced after both `SPEC-0025` and `SPEC-0026`; it consumes `attach_identity_port` and never defines it, so no cycle exists.
    - Add `apps/desktop/src-tauri/src/host/` implementing:
@@ -1263,6 +1275,8 @@ git diff --name-only origin/main...HEAD
 
 ## 7. Binary Acceptance Criteria
 
+> **Amendment A2 pointer (2026-12-09):** M1 (M1.0, M1.1 and M1-R) is accepted against §0.7 (and §0.8 for its budgets). The list below is the acceptance list for M2, and for any criterion §0.7 does not replace.
+
 Every criterion MUST evaluate unambiguously to PASS or FAIL:
 
 - [ ] **Rule S1 & Dependency Isolation:**
@@ -1319,7 +1333,7 @@ Every criterion MUST evaluate unambiguously to PASS or FAIL:
 
 ## Open Questions / ADR Decisions for Human Sign-Off (defaults applied until answered)
 
-- **Q1 — Closed Workspace Map ADR (`/AGENTS.md` §2):** Placing the composition host binary at `crates/sentinel-host/` mirrors `crates/sentinel-mcp/` (`SPEC-0014`) rather than introducing a second top-level `apps/host/` directory. *Recommendation:* approve `crates/sentinel-host/` in `/AGENTS.md` §2.
+- **Q1 — Closed Workspace Map ADR (`/AGENTS.md` §2):** Placing the composition host binary at `crates/sentinel-host/` mirrors `crates/sentinel-mcp/` (`SPEC-0014`) rather than introducing a second top-level `apps/host/` directory. *Recommendation:* approve `crates/sentinel-host/` in `/AGENTS.md` §2. **Decided (owner, 2026-12-09): approved through ADR-0001 (`ACCEPTED`).** The Tech Lead applies the `/AGENTS.md` §2 line and `crates/sentinel-host/AGENTS.md` in a separate governance PR.
 - **Q2 — `ProviderId` vs `SPEC-0012` Vault Key Prefix (§4.8 item 2):** `ProviderId` currently rejects dots (`.`), while `SPEC-0012` uses `"llm.anthropic"`. *Recommendation:* amend `SPEC-0012` manifests & §4.4 to `"llm_anthropic"` / `"llm_openai"` / `"llm_gemini"` / `"llm_vertex_gemini"` / `"llm_openrouter"` so `sentinel_core::ProviderId` stays unchanged.
 - **Q3 — Windows Named Pipe DACL Hardening under `unsafe_code = "deny"`:** On Windows, `tokio::net::windows::named_pipe::ServerOptions` exposes `first_pipe_instance(true)` and `reject_remote_clients(true)` safely, while custom Win32 `SECURITY_ATTRIBUTES` DACL binding is `unsafe`. *Decision applied for v1:* ship v1 100% safe using `--mode supervised` only on Windows + `first_pipe_instance(true)` + `reject_remote_clients(true)` + mandatory 256-bit mutual HMAC-SHA256 handshake; revisit Windows daemon mode / owner-only DACL only if a small audited safe wrapper crate is approved in `deny.toml`.
 - **Q4 — Default Host Daily LLM Spend Ceilings:** Proposed defaults are `$25.00/day` host-wide and `$5.00/day` for `ClientRole::Squant` (`sq.ai`), user-configurable in `host.toml` and persisted across restarts. *Recommendation:* accept.

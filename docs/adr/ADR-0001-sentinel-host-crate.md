@@ -1,11 +1,11 @@
 # ADR-0001: `crates/sentinel-host` — the out-of-process composition host
 
 - **ADR ID:** `ADR-0001`
-- **Status:** `PROPOSED` *(needs human approval under `/AGENTS.md` §1 and §2; nothing in this file is in force until the owner approves it)*
+- **Status:** `ACCEPTED` (owner, 2026-12-09). The quoted governance text of §3 is applied by the Tech Lead in a separate governance PR after PR #68 merges.
 - **Date:** 2026-12-08
 - **Author:** Architect
 - **Decider:** the human owner
-- **Implementing Specs:** `specs/SPEC-0026-composition-host-runtime.md` (the host; first milestone M1 in its Proposed Amendment PA-2), `specs/SPEC-0006-datahub-and-arrow-ipc.md` Amendment A4 (the desktop side of the bridge), `specs/SPEC-0003-storage-duckdb-byok.md` Amendment A3 (the storage seams the host writes through)
+- **Implementing Specs:** `specs/SPEC-0026-composition-host-runtime.md` (the host; first milestone M1 in its Amendment A2, formerly Proposed Amendment PA-2), `specs/SPEC-0006-datahub-and-arrow-ipc.md` Amendment A4 (the desktop side of the bridge), `specs/SPEC-0003-storage-duckdb-byok.md` Amendment A3 (the storage seams the host writes through)
 - **Closes when accepted and applied:** SPEC-0026 Pre-Flight Gate item 1 and §4.8 item 1; SPEC-0026 Open Question Q1. It is the "human ADR" that gap G1 asks for (SPEC-0006 A1, SPEC-0011 §3, SPEC-0012).
 
 ---
@@ -155,7 +155,7 @@ Inherits `/AGENTS.md`. Authorized by ADR-0001. This crate is Sentinel's out-of-p
 
 ## 6. Approval checklist (for the owner)
 
-- [ ] Approve the decision in §2 and the S1 position in §2.1.
+- [x] Approve the decision in §2 and the S1 position in §2.1 (owner, 2026-12-09).
 - [ ] Apply the `/AGENTS.md` §2 line of §3.1, and decide whether to apply the pending SPEC-0011 map update with it.
 - [ ] Create `crates/sentinel-host/AGENTS.md` with the content of §3.2. This can be done by hand, or by the Architect in a governance PR. It is the only file under `crates/sentinel-host/` created before SPEC-0026 starts.
 - [ ] Record the decision in `docs/ledger.json` (`decisions`) and set this ADR's status to `ACCEPTED`.

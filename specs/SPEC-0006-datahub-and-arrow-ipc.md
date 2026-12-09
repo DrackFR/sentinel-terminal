@@ -129,17 +129,17 @@
 >   - a path from the host's result to the panel.
 >
 >   Today none of them exists, and the vault the desktop holds is always `None` (`state.rs:37-38`).
-> - **Sign-off dependency.** SPEC-0006 A4.1 to SPEC-0006 A4.5 depend on the PROPOSED SPEC-0026 PA-2 and the PROPOSED ADR-0001. **Each is gated on both sign-offs**, and no implementer starts one before them. F-BR is a brapi fix that stands alone, so it is not gated.
+> - **Sign-off dependency (satisfied 2026-12-09).** SPEC-0006 A4.1 to SPEC-0006 A4.5 depended on SPEC-0026 A2 (then Proposed Amendment PA-2) and ADR-0001. The owner approved both on 2026-12-09, so only the technical pre-flights in the table below remain. F-BR never depended on them.
 > - **Milestones** (each a PR on its own `feat/spec-0006-a4-*` branch inside §2, except F-BR):
 >
 >   | Milestone | Content | Pre-flight (hard) |
 >   | --- | --- | --- |
 >   | **F-BR** | X-06-A3-1: brapi daily stamp and visibility guards | none; may start now |
->   | **SPEC-0006 A4.1** | Supervisor, `SHP1` client, host status, vault and provider-opt-in commands, profile pass-through | **PA-2 and ADR-0001 signed off**; SPEC-0026 M1.0 merged (the complete `sentinel_core::shp1` codec, built around the SPEC-0026 A1.1 (text PR #74 and code PR #75, both merged; owner approval 2026-12-08/09, recorded in `docs/ledger.json`) items); SPEC-0027 with A2 and A3 merged |
->   | **SPEC-0006 A4.2** | `request_ohlcv_sync`, the result path, DuckDB visibility, the single-writer gates, the identity port | **PA-2 and ADR-0001 signed off**; SPEC-0006 A4.1 merged; SPEC-0026 M1 merged; SPEC-0003 A3.1 merged. The identity step also needs the SPEC-0025 desktop hunks (`attach_identity_port`); without them, that step moves to a follow-up PR that must merge before the SPEC-0026 PA-2 §0.9 chart gate |
->   | **SPEC-0006 A4.3** | XS-27-1b (keyring unlock, refusal mapping, backup and GC scheduling, the restart-required restore flow), the TS wrappers for a KEYS/SOURCES UI | **PA-2 and ADR-0001 signed off**; SPEC-0006 A4.1 merged |
->   | **SPEC-0006 A4.4** | Release sidecar bundling of `sentinel-host` | **PA-2 and ADR-0001 signed off**; SPEC-0006 A4.1 merged; a release-packaging owner for the copy step (cross-spec need X-06-A4-2) |
->   | **SPEC-0006 A4.5** | Live bridge: `HostDataHubBridge` into `BrokerPublisher`, demand forwarding, subscription replay, and the real `BaseRequestSink` for the A6 base-wanted drain (SPEC-0026 §4.8 item 4) | **PA-2 and ADR-0001 signed off**; SPEC-0026 M2 merged |
+>   | **SPEC-0006 A4.1** | Supervisor, `SHP1` client, host status, vault and provider-opt-in commands, profile pass-through | PA-2/ADR-0001 sign-off (done 2026-12-09); SPEC-0026 M1.0 merged (the complete `sentinel_core::shp1` codec, built around the SPEC-0026 A1.1 (text PR #74 and code PR #75, both merged; owner approval 2026-12-08/09, recorded in `docs/ledger.json`) items); SPEC-0027 with A2 and A3 merged |
+>   | **SPEC-0006 A4.2** | `request_ohlcv_sync`, the result path, DuckDB visibility, the single-writer gates, the identity port | PA-2/ADR-0001 sign-off (done 2026-12-09); SPEC-0006 A4.1 merged; SPEC-0026 M1 merged; SPEC-0003 A3.1 merged. The identity step also needs the SPEC-0025 desktop hunks (`attach_identity_port`); without them, that step moves to a follow-up PR that must merge before the SPEC-0026 A2 §0.9 chart gate |
+>   | **SPEC-0006 A4.3** | XS-27-1b (keyring unlock, refusal mapping, backup and GC scheduling, the restart-required restore flow), the TS wrappers for a KEYS/SOURCES UI | PA-2/ADR-0001 sign-off (done 2026-12-09); SPEC-0006 A4.1 merged |
+>   | **SPEC-0006 A4.4** | Release sidecar bundling of `sentinel-host` | PA-2/ADR-0001 sign-off (done 2026-12-09); SPEC-0006 A4.1 merged; a release-packaging owner for the copy step (cross-spec need X-06-A4-2) |
+>   | **SPEC-0006 A4.5** | Live bridge: `HostDataHubBridge` into `BrokerPublisher`, demand forwarding, subscription replay, and the real `BaseRequestSink` for the A6 base-wanted drain (SPEC-0026 §4.8 item 4) | PA-2/ADR-0001 sign-off (done 2026-12-09); SPEC-0026 M2 merged |
 >
 > - **F-BR — brapi daily stamp (X-06-A3-1; also satisfies CS-35-13 for brapi).**
 >   - *Owner and branch.* The brapi line (SPEC-0004 and its P-01 follow-ups, per SPEC-0028 §2), branch `fix/spec-0004-brapi-daily-stamp`. Implementer: Claude Sonnet 5.5 or Opus 5.5; reviewer in a clean context.
@@ -197,7 +197,7 @@
 >       - `setup` always calls `Supervisor::new()` (the `current_exe` sibling). The §6 gate `DESKTOP_HOST_PROGRAM_FIXED_OK` greps `src/lib.rs` and `src/host/**` for `with_program(` outside `#[cfg(test)]` and for any `SENTINEL_HOST` environment variable name.
 >     - *Spawn.* `tokio::process::Command` (tokio feature `process`) with:
 >       - arguments `serve --mode supervised --ipc-endpoint <E> --auth-token-stdin --data-root <root> --profile <p>`;
->       - `kill_on_drop(true)`, piped `stdin`, null `stdout`, and piped `stderr` forwarded line by line to `tracing` at `debug` on target `sentinel::host`. The host redacts, including its panic hook (SPEC-0026 PA-2 §0.5.8). The desktop also runs every forwarded line through the same URL/key scrubber (the SPEC-0026 §4.5.1 query-key list) The 8 KiB cap is applied **while reading**: a bounded `read_until(b'\n')` stops at 8 KiB, discards the rest of that line up to the next newline, and only then scrubs. Desktop memory per line is therefore bounded, and a non-`tracing` write can never leak;
+>       - `kill_on_drop(true)`, piped `stdin`, null `stdout`, and piped `stderr` forwarded line by line to `tracing` at `debug` on target `sentinel::host`. The host redacts, including its panic hook (SPEC-0026 A2 §0.5.8). The desktop also runs every forwarded line through the same URL/key scrubber (the SPEC-0026 §4.5.1 query-key list) The 8 KiB cap is applied **while reading**: a bounded `read_until(b'\n')` stops at 8 KiB, discards the rest of that line up to the next newline, and only then scrubs. Desktop memory per line is therefore bounded, and a non-`tracing` write can never leak;
 >       - on Windows, `CREATE_NO_WINDOW` (`0x0800_0000`) through tokio's own safe `tokio::process::Command::creation_flags`.
 >
 >       No secret is ever placed in argv or in the environment.
@@ -214,7 +214,7 @@
 >         - This is **bounded, not guaranteed reachable**: under a sustained flood the supervisor's own handshake can be evicted too. The host stays alive, the supervisor keeps retrying (below), and access recovers when the flood stops.
 >         - A connect or handshake failure on the supervisor side is **not** a crash. The state becomes `restarting` with reason `host_unreachable`, and the supervisor retries with the restart backoff **without** killing a live host or advancing the crash breaker.
 >         - Only a process exit or heartbeat silence counts toward the breaker.
->       - **Kill and wait before every respawn.** The supervisor kills the previous child, if it is still alive, and awaits its exit, bounded by 5 s, before it spawns a new one. If the old child has not exited by then, the state is `faulted` with reason `host_stuck`, and no second host is spawned. The host's own `host.lock` (SPEC-0026 PA-2 §0.5.2) is the backstop: a second host exits `3` and is retried as above. An orphan from a crashed desktop is not a child of the new desktop, so only the lock and exit `3` cover that case.
+>       - **Kill and wait before every respawn.** The supervisor kills the previous child, if it is still alive, and awaits its exit, bounded by 5 s, before it spawns a new one. If the old child has not exited by then, the state is `faulted` with reason `host_stuck`, and no second host is spawned. The host's own `host.lock` (SPEC-0026 A2 §0.5.2) is the backstop: a second host exits `3` and is retried as above. An orphan from a crashed desktop is not a child of the new desktop, so only the lock and exit `3` cover that case.
 >       - Every restart uses a fresh token and endpoint. The vault is then locked again, because nothing caches the passphrase.
 >     - *Exit.* On `RunEvent::ExitRequested`, send `host.shutdown`, wait at most 2 s, then close `stdin`. `kill_on_drop` covers the rest. App exit never waits more than 3 s on the host.
 >     - *S2.* All pipe, socket and process I/O is async on the Tauri runtime. Std mutexes guard only short sections and are never held across `.await`.
@@ -229,7 +229,7 @@
 >       | `vault_lock() -> Result<(), IpcError>` | `vault.lock` |
 >       | `byok_put_secret(args: ByokPutArgs { providerId, keyName, secret }) -> Result<(), IpcError>` | `providerId` must pass `ProviderId::new` and `keyName` must match `^[a-z0-9_]{1,32}$`; then a binary-secret `vault.put_secret` frame (sub-op 3). `secret` is zeroized as above |
 >       | `byok_delete_secret(providerId: String, keyName: String) -> Result<(), IpcError>` | `vault.delete_secret` |
->       | `set_provider_opt_in(providerId: String, enabled: bool) -> Result<(), IpcError>` | `provider.set_enabled` (SPEC-0026 PA-2 §0.5.3) |
+>       | `set_provider_opt_in(providerId: String, enabled: bool) -> Result<(), IpcError>` | `provider.set_enabled` (SPEC-0026 A2 §0.5.3) |
 >
 >     - `list_byok_metadata` now reads the host's `vault.list_metadata`. The DTO, the A1 `json_guard` and the S5 rule are unchanged. A locked vault gives `IpcError::VaultLocked`, and no host gives `IpcError::Host { code: "HOST_UNAVAILABLE" }`. `StorageHealthDto.vaultUnlocked` comes from the last `Heartbeat`.
 >     - *S5, user-typed secrets.* A passphrase or an API key typed into the WebView enters the desktop once, inbound only. This is the write-only exception of SPEC-0026 §4.1. Tauri's IPC deserialization buffer is not zeroized; this residual is accepted and documented. No decrypted key ever flows the other way, because the host never sends one.
@@ -252,10 +252,10 @@
 >     ```
 >
 >     - The control command is specta-collected; its payload is a few hundred bytes of JSON (S3).
->     - Arguments are validated as SPEC-0026 PA-2 §0.5.5 does.
+>     - Arguments are validated as SPEC-0026 A2 §0.5.5 does.
 >     - `ticker` is the symbol the user typed, as normalized by the shell. `exchange` is the exchange token the user typed (`ResolvedIdentityDto.exchange` echoes it on `main`, `commands/identity.rs:133-162`). It is a SPEC-0025 §4.1.4 token: a MIC (`BVMF`, `XNYS`, `XNAS`, `ARCX`), an alias (`B3`) or a composite (`BZ`, `US`).
 >       - When the resolved identity has no exchange (the user typed none), the command fails with `IpcError::InvalidArgument { field: "exchange" }` before any host call, and the widget asks for a qualified symbol such as `PETR4 B3`.
->       - The host maps the token to its route and re-verifies `(ticker, exchange)` against the FIGI (D1) before any vendor call (SPEC-0026 PA-2 §0.5.4–§0.5.5).
+>       - The host maps the token to its route and re-verifies `(ticker, exchange)` against the FIGI (D1) before any vendor call (SPEC-0026 A2 §0.5.4–§0.5.5).
 >     - The bridge holds at most one in-flight request per FIGI: concurrent calls for one FIGI share one `provider.trigger_sync` frame and one result.
 >     - `Fresh` returns at once with `state: "fresh"`.
 >     - `Accepted` or `Joined` waits for that job's terminal `HostEvent` (a per-job `tokio::sync::watch` in the bridge) for at most 60 s:
@@ -269,7 +269,7 @@
 >     2. **The DataHub carries live envelopes only** (D2). The host publishes none in SPEC-0026 M1, so SPEC-0006 A4.1/SPEC-0006 A4.2 forward no topic demand and publish nothing into the broker. The broker stays the only injection point; SPEC-0006 A4.5 adds the live bridge through `BrokerPublisher`.
 >     3. **Completion is a typed control response to the panel that asked** (S3). The panel then re-reads storage. It keeps no parallel cache: its drawn series is display state rebuilt from each `fetch_ohlcv_arrow` result (S4).
 >     4. **A panel never contacts a vendor** (S4). It asks the composition host, which owns ingestion, and reads the one local store.
->     5. **Limit.** A panel that did not ask is not told when another panel's sync completes. Every M1 sync is started by the panel that waits for it, so this is enough for M1. A DataHub-level "dataset updated" notification is owner decision X-26-PA2-3 (SPEC-0026 PA-2 §0.10).
+>     5. **Limit.** A panel that did not ask is not told when another panel's sync completes. Every M1 sync is started by the panel that waits for it, so this is enough for M1. A DataHub-level "dataset updated" notification is owner decision X-26-PA2-3 (SPEC-0026 A2 §0.10).
 >   - **SPEC-0006 A4.2.3 The desktop DuckDB view sees host-written Parquet with no refresh or re-attach.** This follows from SPEC-0003 A3 rule W3:
 >     - every `AnalyticalStore` query lists its files on disk when it runs (`partitions::paths`) and passes that list to `read_parquet`;
 >     - there is no catalog, view or `ATTACH`;
@@ -299,8 +299,8 @@
 >       Migrations need no flow: the desktop opens and migrates storage before it ever spawns the host (SPEC-0006 A4.1.2). No path ever needs to stop a running host for storage.
 >       - *Test* `pending_restore_runs_before_storage_opens`: with a marker present, `setup` restores before any `StateStore::open`, deletes the marker, then opens. A bad set name is refused at step 1 with no marker written.
 >     - **Audit.** `audit()` results are exposed through a control command for the quarantine view.
->   - TS wrappers for every A4 command live in `apps/desktop/src/ipc/host.ts`, inside §2. The panels that use them (vault unlock, key entry, COTAHIST opt-in, host status) are **outside** this Spec's boundary: cross-spec need **X-06-A4-1**, for SPEC-0020 (shell and launchpad UI) or a small KEYS Spec, an owner decision. The chart gate of SPEC-0026 PA-2 §0.9 needs them.
->   - **X-06-A4-3, for SPEC-0008 (`G` widget).** The chart triggers the sync: on mount and on a symbol change it calls `request_ohlcv_sync(figi, ticker, exchange)`, then re-runs `fetch_ohlcv_arrow` on `completed` or `fresh`. On `running` it shows the stored bars and calls again. On an `IpcError::Host` code it shows a typed empty state. The chart gate of SPEC-0026 PA-2 §0.9 needs it.
+>   - TS wrappers for every A4 command live in `apps/desktop/src/ipc/host.ts`, inside §2. The panels that use them (vault unlock, key entry, COTAHIST opt-in, host status) are **outside** this Spec's boundary: cross-spec need **X-06-A4-1**, for SPEC-0020 (shell and launchpad UI) or a small KEYS Spec, an owner decision. The chart gate of SPEC-0026 A2 §0.9 needs them.
+>   - **X-06-A4-3, for SPEC-0008 (`G` widget).** The chart triggers the sync: on mount and on a symbol change it calls `request_ohlcv_sync(figi, ticker, exchange)`, then re-runs `fetch_ohlcv_arrow` on `completed` or `fresh`. On `running` it shows the stored bars and calls again. On an `IpcError::Host` code it shows a typed empty state. The chart gate of SPEC-0026 A2 §0.9 needs it.
 > - **SPEC-0006 A4.4 — Sidecar bundling (release only).**
 >   - `tauri.conf.json` is **not** changed: `tauri-build` resolves `externalBin` on every build, so a missing sidecar would break `cargo build` and `cargo test -p sentinel-desktop` and CI.
 >   - A release-only overlay `apps/desktop/src-tauri/tauri.bundle.conf.json` (inside §2) holds `{ "bundle": { "externalBin": ["binaries/sentinel-host"] } }` and is passed with `--config` at bundle time only.
@@ -314,7 +314,7 @@
 >   - it moves host-fed topics to `S` after 15 s of host silence.
 >
 >   **SPEC-0006 A4.5 also supplies the real `BaseRequestSink`.** SPEC-0006 A6.1 (the desktop half of the SPEC-0026 A1.1 (text PR #74 and code PR #75, both merged; owner approval 2026-12-08/09, recorded in `docs/ledger.json`) pre-wire slice) adds a desktop task, `datahub/base_request_pump.rs`. Spawned in `setup`, `run_base_request_pump(broker, Arc<dyn BaseRequestSink>)` drains `take_base_requests()` (A6) into a `BaseRequestSink`, which is the `NoopBaseRequestSink` until the bridge exists. SPEC-0006 A4.5 passes its own sink to that same task, and the trait, task and loop stay unchanged. The sink sends one `datahub.request_snapshot` frame per reported topic over the authenticated `SHP1` connection, using A1.1's `DataHubRequestSnapshotDto`.
->   - It applies **no** `SnapshotRequestGate`: the broker's `BASE_REQUEST_MIN_INTERVAL` (1 s, A6) already limits what the pump reports, and the gate belongs to the host side (SPEC-0026 PA-2 M2).
+>   - It applies **no** `SnapshotRequestGate`: the broker's `BASE_REQUEST_MIN_INTERVAL` (1 s, A6) already limits what the pump reports, and the gate belongs to the host side (SPEC-0026 A2 M2).
 >   - Until SPEC-0026 M2 serves the op, SPEC-0026 M1 answers `NOT_AVAILABLE`, so SPEC-0006 A4.1 and SPEC-0006 A4.2 keep the no-op sink.
 >   - SPEC-0006 A4.5 is specified here only by reference and is implemented after SPEC-0026 M2.
 > - **Tests (binding, `apps/desktop/src-tauri/tests/host_bridge.rs`).** A fake host is built in the test from `sentinel_core::shp1`; the test never links `sentinel-host`.
@@ -345,8 +345,8 @@
 >   - Desktop RSS increase with the bridge idle: **≤ 8 MB**.
 >   - The §5 gates are unchanged.
 > - **Open questions for the owner.**
->   - **A4-Q1 — Where the KEYS/SOURCES UI lives (X-06-A4-1).** *Recommendation:* a small SPEC-0020 follow-up milestone, because it is shell chrome and SPEC-0020 owns the UI kit.
->   - **A4-Q2 — OS keyring crate for the default unlock.** *Recommendation:* defer. Ship passphrase unlock first (SPEC-0006 A4.1) and add the keyring with its `deny.toml` review in SPEC-0006 A4.3.
+>   - **A4-Q1 — Where the KEYS/SOURCES UI lives (X-06-A4-1).** **Decided (Tech Lead, 2026-12-09; the owner may overrule): a SPEC-0020 follow-up milestone.** The `G` sync trigger (X-06-A4-3) goes to a SPEC-0008 amendment.
+>   - **A4-Q2 — OS keyring crate for the default unlock.** **Decided (owner, 2026-12-09): deferred.** Passphrase unlock ships first (SPEC-0006 A4.1). The keyring comes later, with its `deny.toml` review, in SPEC-0006 A4.3.
 >
 > **Amendment A5 (2026-12-08, Architect — issue #27 items 6, 7 and 8; owner decisions of the issue #27/#29/#30 triage; audited against `main` @ `0db16d7`):** §4.2.1 rule 2, §4.2.1 "Read-only subscriptions", the §4.3 `subscribe_topic` line and the §4.3 `IpcError::Storage` row are corrected in place; this block lists every change and why. The code side (the `MAX_TOPICS` doc comment and the page-load hook) ships in the issue #27 follow-up code PR, inside the §2 boundary; that PR also carries fixes that need no spec text (sink-panic containment, item c3, and the `dropped` reset on last-sink teardown, item c6).
 > - **Numbering.** A3 is taken by F-D3 (2026-12-08). SPEC-0026 §2 and §4.8 item 4 reserve A4 for the desktop host-bridge follow-up, so this block is A5. SPEC-0025 (lines 24, 90, 92, 992, 1030) and SPEC-0026 (lines 69, 93, 460, 619, 632-633 at the `0db16d7` audit; 72, 96, 468, 627, 640-641 after SPEC-0026 Amendment A1; including §4.8 item 4) still name "SPEC-0006 A3" for SPEC-0025 CS-4; that reservation collides with F-D3, and CS-4 takes the next free number when it lands (the Architect renames those references then; tracked as `docs/ledger.json` open risk R9). Proposed Amendment PA-1 took the next free number, A6, at its owner sign-off on 2026-12-08; CS-4 had not taken a number by then (Amendment A6 below).
