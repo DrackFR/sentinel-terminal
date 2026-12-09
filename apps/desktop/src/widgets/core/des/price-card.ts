@@ -257,6 +257,16 @@ export function createPriceCard(o: PriceCardOptions): PriceCard {
     overlay.hidden = false;
   };
 
+  // autoSize lays the chart out after the first ResizeObserver callback; a fit done at 0 px width is
+  // dropped, so the card fits again once the plot has a width.
+  let sized = false;
+  const onSizeChange = (width: number): void => {
+    if (sized || !(width > 0)) return;
+    sized = true;
+    if (bars.length > 0) chart.timeScale().fitContent();
+  };
+  chart.timeScale().subscribeSizeChange(onSizeChange);
+
   const render = (next: Bars): void => {
     bars = next;
     role = lastPriceRole(bars);
@@ -361,6 +371,7 @@ export function createPriceCard(o: PriceCardOptions): PriceCard {
       disposed = true;
       seq++;
       watcher.dispose();
+      chart.timeScale().unsubscribeSizeChange(onSizeChange);
       chart.remove();
       demoBadge?.destroy();
       for (const s of chips) s.destroy();

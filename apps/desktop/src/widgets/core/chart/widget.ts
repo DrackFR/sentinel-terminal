@@ -779,6 +779,15 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
   });
 
   // ---- range ---------------------------------------------------------------------------------
+  // autoSize lays the chart out after the first ResizeObserver callback: a range applied while the
+  // plot is still 0 px wide is dropped by the chart, so the selection is applied again once it has a width.
+  let sized = false;
+  const onSizeChange = (width: number): void => {
+    if (sized || !(width > 0)) return;
+    sized = true;
+    applyRangeSelection();
+  };
+  chart.timeScale().subscribeSizeChange(onSizeChange);
   function applyRangeSelection(): void {
     const n = bars.length;
     if (n < 2) return;
@@ -1501,6 +1510,7 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
       popovers.clear();
       root.removeEventListener("keydown", onKey);
       chart.unsubscribeCrosshairMove(onLegendMove);
+      chart.timeScale().unsubscribeSizeChange(onSizeChange);
       if (layer !== null) {
         void layer.flush();
         layer.dispose();
