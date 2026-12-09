@@ -135,11 +135,11 @@
 >   | Milestone | Content | Pre-flight (hard) |
 >   | --- | --- | --- |
 >   | **F-BR** | X-06-A3-1: brapi daily stamp and visibility guards | none; may start now |
->   | **SPEC-0006 A4.1** | Supervisor, `SHP1` client, host status, vault and provider-opt-in commands, profile pass-through | PA-2/ADR-0001 sign-off (done 2026-12-09); SPEC-0026 M1.0 merged (the complete `sentinel_core::shp1` codec, built around the SPEC-0026 A1.1 (text PR #74 and code PR #75, both merged; owner approval 2026-12-08/09, recorded in `docs/ledger.json`) items); SPEC-0027 with A2 and A3 merged |
->   | **SPEC-0006 A4.2** | `request_ohlcv_sync`, the result path, DuckDB visibility, the single-writer gates, the identity port | PA-2/ADR-0001 sign-off (done 2026-12-09); SPEC-0006 A4.1 merged; SPEC-0026 M1 merged; SPEC-0003 A3.1 merged. The identity step also needs the SPEC-0025 desktop hunks (`attach_identity_port`); without them, that step moves to a follow-up PR that must merge before the SPEC-0026 A2 §0.9 chart gate |
->   | **SPEC-0006 A4.3** | XS-27-1b (keyring unlock, refusal mapping, backup and GC scheduling, the restart-required restore flow), the TS wrappers for a KEYS/SOURCES UI | PA-2/ADR-0001 sign-off (done 2026-12-09); SPEC-0006 A4.1 merged |
->   | **SPEC-0006 A4.4** | Release sidecar bundling of `sentinel-host` | PA-2/ADR-0001 sign-off (done 2026-12-09); SPEC-0006 A4.1 merged; a release-packaging owner for the copy step (cross-spec need X-06-A4-2) |
->   | **SPEC-0006 A4.5** | Live bridge: `HostDataHubBridge` into `BrokerPublisher`, demand forwarding, subscription replay, and the real `BaseRequestSink` for the A6 base-wanted drain (SPEC-0026 §4.8 item 4) | PA-2/ADR-0001 sign-off (done 2026-12-09); SPEC-0026 M2 merged |
+>   | **SPEC-0006 A4.1** | Supervisor, `SHP1` client, host status, vault and provider-opt-in commands, profile pass-through | SPEC-0026 A2 and ADR-0001 sign-off (done 2026-12-09); SPEC-0026 M1.0 merged (the complete `sentinel_core::shp1` codec, built around the SPEC-0026 A1.1 (text PR #74 and code PR #75, both merged; owner approval 2026-12-08/09, recorded in `docs/ledger.json`) items); SPEC-0027 with A2 and A3 merged |
+>   | **SPEC-0006 A4.2** | `request_ohlcv_sync`, the result path, DuckDB visibility, the single-writer gates, the identity port | SPEC-0026 A2 and ADR-0001 sign-off (done 2026-12-09); SPEC-0006 A4.1 merged; SPEC-0026 M1 merged; SPEC-0003 A3.1 merged. The identity step also needs the SPEC-0025 desktop hunks (`attach_identity_port`); without them, that step moves to a follow-up PR that must merge before the SPEC-0026 A2 §0.9 chart gate |
+>   | **SPEC-0006 A4.3** | XS-27-1b (keyring unlock, refusal mapping, backup and GC scheduling, the restart-required restore flow), the TS wrappers for a KEYS/SOURCES UI | SPEC-0026 A2 and ADR-0001 sign-off (done 2026-12-09); SPEC-0006 A4.1 merged |
+>   | **SPEC-0006 A4.4** | Release sidecar bundling of `sentinel-host` | SPEC-0026 A2 and ADR-0001 sign-off (done 2026-12-09); SPEC-0006 A4.1 merged; a release-packaging owner for the copy step (cross-spec need X-06-A4-2) |
+>   | **SPEC-0006 A4.5** | Live bridge: `HostDataHubBridge` into `BrokerPublisher`, demand forwarding, subscription replay, and the real `BaseRequestSink` for the A6 base-wanted drain (SPEC-0026 §4.8 item 4) | SPEC-0026 A2 and ADR-0001 sign-off (done 2026-12-09); SPEC-0026 M2 merged |
 >
 > - **F-BR — brapi daily stamp (X-06-A3-1; also satisfies CS-35-13 for brapi).**
 >   - *Owner and branch.* The brapi line (SPEC-0004 and its P-01 follow-ups, per SPEC-0028 §2), branch `fix/spec-0004-brapi-daily-stamp`. Implementer: Claude Sonnet 5.5 or Opus 5.5; reviewer in a clean context.
@@ -206,7 +206,9 @@
 >     - *States (`HostStateDto`).* `starting`, `ready`, `restarting`, `faulted` or `disabled`.
 >       - Restart backoff is `250 ms → 500 ms → 1 s → 2 s → 5 s → 10 s` with ±20 % jitter. The breaker moves to `faulted` after 5 crashes within 60 s, and 60 s of health resets the count.
 >       - A host exit with code `2` (a configuration or profile refusal) goes straight to `faulted` with reason `host_config_refused`, with no restart loop.
->       - A host exit with code **`3`** (`host_already_running`: an earlier host still holds `host.lock`, for example an orphan finishing its graceful shutdown after a desktop crash) is **retryable**. The state is `restarting` with reason `host_already_running`, and the supervisor respawns with the normal backoff. Each exit `3` counts toward the 5-in-60 s breaker, so a lock that never frees ends in `faulted` with reason `host_lock_held`, never in an endless loop.
+>       - A host exit with code **`3`** (`host_already_running`: an earlier host still holds `host.lock`, for example an orphan finishing its graceful shutdown after a desktop crash) is **retryable**. The state is `restarting` with reason `host_already_running`.
+>         - Exit `3` does **not** count toward the crash breaker. It has its own time budget: the supervisor respawns every 1 s until **20 s** have passed since the first exit `3` in a row (the maximum `shutdown_grace_ms` of 15 s plus a 5 s margin).
+>         - Only then does the state become `faulted` with reason `host_lock_held`. A lock that never frees therefore never causes an endless loop.
 >       - From `faulted`, the new control command `host_restart()` (specta-collected, no arguments) resets the breaker and tries one fresh spawn. The UI offers it as a "Retry" action.
 >       - A silence of more than 15 s without a `Heartbeat` counts as a crash.
 >       - **Pre-auth denial of service (bounded, not a crash).** On Windows the pipe keeps its default DACL (ADR-0001 §4.1), so another local user can connect, though never authenticate.
@@ -216,7 +218,7 @@
 >         - Only a process exit or heartbeat silence counts toward the breaker.
 >       - **Kill and wait before every respawn.** The supervisor kills the previous child, if it is still alive, and awaits its exit, bounded by 5 s, before it spawns a new one. If the old child has not exited by then, the state is `faulted` with reason `host_stuck`, and no second host is spawned. The host's own `host.lock` (SPEC-0026 A2 §0.5.2) is the backstop: a second host exits `3` and is retried as above. An orphan from a crashed desktop is not a child of the new desktop, so only the lock and exit `3` cover that case.
 >       - Every restart uses a fresh token and endpoint. The vault is then locked again, because nothing caches the passphrase.
->     - *Exit.* On `RunEvent::ExitRequested`, send `host.shutdown`, wait at most 2 s, then close `stdin`. `kill_on_drop` covers the rest. App exit never waits more than 3 s on the host.
+>     - *Exit.* On `RunEvent::ExitRequested`, send `host.shutdown`, wait at most 2 s, then close `stdin`. `kill_on_drop` covers the rest. App exit never waits more than 3 s on the host. Every desktop path that calls Tauri's `restart()` (which skips `ExitRequested` and destructors) first runs the same shutdown, bounded at 5 s (SPEC-0006 A4.3, "Restart now").
 >     - *S2.* All pipe, socket and process I/O is async on the Tauri runtime. Std mutexes guard only short sections and are never held across `.await`.
 >   - **SPEC-0006 A4.1.4 State and commands.**
 >     - `AppState` gains one field `pub host: crate::host::HostHandle` (`Clone`; holds the supervisor state and a request channel). `AppState::new` sets `HostHandle::disabled()`, so `tauri::test` and benches are unchanged unless a test attaches a fake host. The SPEC-0006 `vault: RwLock<Option<Vault>>` field stays, but no production code ever sets it (gate `DESKTOP_NO_VAULT_OPEN_OK` below).
@@ -229,6 +231,7 @@
 >       | `vault_lock() -> Result<(), IpcError>` | `vault.lock` |
 >       | `byok_put_secret(args: ByokPutArgs { providerId, keyName, secret }) -> Result<(), IpcError>` | `providerId` must pass `ProviderId::new` and `keyName` must match `^[a-z0-9_]{1,32}$`; then a binary-secret `vault.put_secret` frame (sub-op 3). `secret` is zeroized as above |
 >       | `byok_delete_secret(providerId: String, keyName: String) -> Result<(), IpcError>` | `vault.delete_secret` |
+>       | `reset_quota_ledger(providerId: String) -> Result<(), IpcError>` | `quota.reset_provider` (SPEC-0026 A2 §0.5.5, "Supported reset"). The UI shows a confirmation that names the risk before calling it |
 >       | `set_provider_opt_in(providerId: String, enabled: bool) -> Result<(), IpcError>` | `provider.set_enabled` (SPEC-0026 A2 §0.5.3) |
 >
 >     - `list_byok_metadata` now reads the host's `vault.list_metadata`. The DTO, the A1 `json_guard` and the S5 rule are unchanged. A locked vault gives `IpcError::VaultLocked`, and no host gives `IpcError::Host { code: "HOST_UNAVAILABLE" }`. `StorageHealthDto.vaultUnlocked` comes from the last `Heartbeat`.
@@ -292,12 +295,23 @@
 >     - **Refusal mapping.** Every non-destructive refusal of SPEC-0027 §4.9 maps to a stable `IpcError::Storage { code }` or `Host { code }`, with no reset offer.
 >     - **Scheduling.** Once per local day after storage is ready, the desktop calls `StateStore::backup_now(today)` and `collect_garbage(&config, now, false)`. The GC only removes temp files older than 6 h, so it never races a host write.
 >     - **Restore is a restart-required flow (SPEC-0027 A2.4).** `AppState.storage` stays the SPEC-0006 `OnceCell<StorageHandles>`, and the handles are `Clone`, so a running desktop cannot reliably drop every clone. The desktop therefore never restores while storage is open. Instead:
->       1. The control command `request_state_restore(set: BackupSetDto)` validates the set name (the SPEC-0027 §4.10 patterns) and writes the request to `<data_root>/pending-restore.json` (temp file, `sync_all`, rename). It then answers "restart required", and the UI offers "Restart now".
->       2. At the next app start, `setup` reads the marker **before** `StorageHandles::open` and before the host is spawned, so nothing holds the state lock. It runs `restore_state_backup`, deletes the marker whatever the result, and only then opens storage and spawns the host.
->       3. A failed restore is shown with its `RestoreReport`, with no reset offer, and the app continues on the unchanged state.
+>       1. **Request.** The control command `request_state_restore(set: BackupSetDto)` validates the set name (the SPEC-0027 §4.10 patterns). It writes `<data_root>/pending-restore.json` with `{ version: 1, set, created_at, nonce }`, where the nonce is 16 random hex characters (temp file, `sync_all`, rename). It answers "restart required". `cancel_state_restore()` deletes the marker. The UI shows the pending restore with **Restart now** and **Cancel** actions.
+>       2. **Restart now.** Before calling Tauri's `restart()`, the desktop sends `host.shutdown` and awaits the child's exit for at most 5 s, then kills it and waits. This matters because `restart()` exits the process without running destructors (`kill_on_drop` never fires), and an orphan host would keep its shared state lock through its graceful shutdown.
+>       3. **At the next start**, `setup` handles the marker **before** `StorageHandles::open` and before any host spawn:
+>          - **Read and re-validate.** An unparsable marker, an unknown `version`, or a set name that fails the §4.10 patterns is logged (redacted), deleted, and reported in the UI. The app then continues **without** restoring: a bad marker never stops the app from starting.
+>          - **Expiry.** A marker older than **10 minutes** (`created_at`) is not applied. The UI asks once, "restore the backup of <set> requested at <time>?", with Restore or Discard. A deferred request therefore never silently replaces state the user changed in the meantime (new keys, watchlists, layouts).
+>          - **Crash safety.** The marker is renamed to `pending-restore.inflight` before the restore starts. If an `.inflight` marker is found at start, the earlier restore crashed. It is reported, deleted and **not** retried automatically, so a crash inside the restore can never loop.
+>          - **Wait for the lock.** The desktop waits, with a bounded splash, until `<data_root>/host/host.lock` is free (an orphan host still shutting down) and `restore_state_backup` stops returning `StoreBusy`. It retries every 100 ms for at most **17 s**, which covers the maximum `shutdown_grace_ms` of 15 s plus a 2 s margin.
+>          - **Outcome.** On success the `.inflight` marker is deleted. On a non-retryable refusal it is deleted and the `RestoreReport` is shown, with no reset offer. If it is still `StoreBusy` after 17 s, the marker is put back as `pending-restore.json`, the UI shows "restore still pending: storage is busy", and the app continues on the unchanged state. The request is kept, not lost.
+>          - Only after this does `setup` open storage and spawn the host.
 
 >       Migrations need no flow: the desktop opens and migrates storage before it ever spawns the host (SPEC-0006 A4.1.2). No path ever needs to stop a running host for storage.
->       - *Test* `pending_restore_runs_before_storage_opens`: with a marker present, `setup` restores before any `StateStore::open`, deletes the marker, then opens. A bad set name is refused at step 1 with no marker written.
+>       - *Tests:*
+>         - `pending_restore_runs_before_storage_opens`: with a fresh marker, `setup` restores before any `StateStore::open`, deletes the marker, then opens.
+>         - `pending_restore_waits_for_an_orphan_host`: a fake host holds the shared lock and `host.lock` for 3 s. The restore then succeeds within the 17 s bound, and the marker is gone.
+>         - `pending_restore_still_busy_keeps_the_marker`: the lock is held for 30 s. After 17 s, the marker is back as `pending-restore.json` and storage opens on the unchanged state.
+>         - `bad_or_expired_or_inflight_marker_never_blocks_start`: each case starts the app normally. A bad marker is deleted. An expired marker asks once. An `.inflight` marker is reported and deleted.
+>         - `request_state_restore` refuses a bad set name, with no marker written, and `cancel_state_restore` removes the marker.
 >     - **Audit.** `audit()` results are exposed through a control command for the quarantine view.
 >   - TS wrappers for every A4 command live in `apps/desktop/src/ipc/host.ts`, inside §2. The panels that use them (vault unlock, key entry, COTAHIST opt-in, host status) are **outside** this Spec's boundary: cross-spec need **X-06-A4-1**, for SPEC-0020 (shell and launchpad UI) or a small KEYS Spec, an owner decision. The chart gate of SPEC-0026 A2 §0.9 needs them.
 >   - **X-06-A4-3, for SPEC-0008 (`G` widget).** The chart triggers the sync: on mount and on a symbol change it calls `request_ohlcv_sync(figi, ticker, exchange)`, then re-runs `fetch_ohlcv_arrow` on `completed` or `fresh`. On `running` it shows the stored bars and calls again. On an `IpcError::Host` code it shows a typed empty state. The chart gate of SPEC-0026 A2 §0.9 needs it.
@@ -327,7 +341,7 @@
 >     - the token arrives on stdin as 64 hex characters;
 >     - a closed stdin makes the fake exit;
 >     - exit code `2` gives `faulted` with no restart;
->     - a fake host that exits `3` twice (lock held) and then starts gives `restarting` twice, then `ready`. Six exits `3` within 60 s give `faulted` with reason `host_lock_held`, and `host_restart()` then spawns once more;
+>     - a fake host that exits `3` for 6 s (lock held) and then starts gives `restarting` and then `ready`, and the crash breaker count stays 0. A fake host that exits `3` for 25 s gives `faulted` with reason `host_lock_held` after 20 s (paused clock), and `host_restart()` then spawns once more;
 >     - five crashes within 60 s give `faulted` (paused clock);
 >     - a missing binary gives `disabled`;
 >     - a long `data_root` still yields a socket path of at most 100 bytes through the shortened fallbacks, or `faulted` with `socket_path_too_long`, and never a spawn with an over-long endpoint;

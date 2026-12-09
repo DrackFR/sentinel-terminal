@@ -229,6 +229,7 @@ Everything else in §2 "Protected" stays protected. In particular, `apps/desktop
 | `identity.resolve` | Desktop | As §4.3.4, through the active resolver (§0.5.4) |
 | `vault.unlock`, `vault.lock`, `vault.put_secret`, `vault.delete_secret`, `vault.list_metadata` | Desktop | As §4.3.4 and §4.5.1, minimal `VaultHost` (§0.5.7) |
 | `host.shutdown` | Desktop | As §4.6.1 |
+| `quota.reset_provider` **(new)** | Desktop | `{ provider_id }`: the supported ledger reset of §0.5.5 ("Supported reset"), at most once per provider per UTC day |
 | `datahub.subscribe`, `datahub.unsubscribe`, `datahub.request_snapshot` (A1), `llm.*` | as §4.3.4 and A1 | `FrameKind::Error { code: "NOT_AVAILABLE" }` with no side effect, after the role check (so `Squant` still gets `FORBIDDEN_ROLE` on `datahub.*`). M2 serves them |
 
 `ClientRole::Admin` is refused at the handshake in M1 (it is daemon-only).
@@ -260,7 +261,7 @@ Everything else in §2 "Protected" stays protected. In particular, `apps/desktop
   - **Tiingo and EODHD** read only the unadjusted `open/high/low/close/volume` and never the `adj*` or `adjusted_close` fields (`global/tiingo/mod.rs:6-9`, `global/eodhd/mod.rs:15-17`). **COTAHIST** is the exchange's own as-traded file.
   - The M1.1 handoff re-checks these four facts against `main` at branch time and records them. A connector whose basis cannot be shown to be as-traded is not routed.
   - **The B3 route after a `PRODUCER_BASIS`.**
-    - `includeRaw` is refused per brapi **plan**, so the first `PRODUCER_BASIS` marks the brapi credential **`plan_lacks_include_raw`** in host memory and in the host state file of §0.5.5 ("History floor"). The mark lasts until the brapi key is replaced through `vault.put_secret` or 24 h pass.
+    - `includeRaw` is refused per brapi **plan**. So when a `PRODUCER_BASIS` job's `MeteredTransport` attempt log shows the refusal (an HTTP 400 or 403 on the first call, followed by the second call without `includeRaw`, `brapi/mod.rs:845-866`), the host marks the brapi credential **`plan_lacks_include_raw`**. The mark is kept in host memory and in the `brapi_plan_marks` array of the host state file of §0.5.5. A `PRODUCER_BASIS` caused only by rows without `raw*` fields sets no mark. The mark lasts until the brapi key is replaced through `vault.put_secret` or 24 h pass.
     - While it is set, the B3 route **skips brapi**: it uses `b3_cotahist` when the user opted in, and otherwise refuses with the new reply code **`PROVIDER_PLAN_UNSUPPORTED`**.
     - The host pushes one `HostEvent::ProviderHealthChanged { provider_id: "brapi", state: Degraded, detail: Some("plan_lacks_include_raw") }`, so the desktop can tell the user to opt in to COTAHIST or change plan.
     - F-BR (SPEC-0006 A4) makes `bar_basis` count only the bars that pass `parse_bundle`'s visibility and window checks, so a dropped row without `raw*` fields never triggers `PRODUCER_BASIS`.
@@ -321,16 +322,18 @@ pub enum SyncState { Accepted, Joined, Fresh }
 - **Freshness short-cut.**
   - The **latest knowable label** `L*` is the largest `00:00:00Z` label whose `bar_known_at_ns(·, route_clock) <= requested_at`. That is `00:00Z` of (the civil date of `requested_at` in the exchange zone) − 1 day.
   - The **latest knowable session** `S*` is the last session `≤ L*` in the route's session calendar.
-  - **Labels are sessions.** Every need is a set of **sessions** of the route's session calendar (§0.5.6 step 1 names the session test). Calendar days are used only where the session test is unchecked: below the calendar floor, or on a calendar error. A weekend or holiday in a requested range is therefore never "missing".
+  - **Labels are sessions.** Every need is a set of **sessions** of the route's session calendar (§0.5.6 step 1 names the session test). Below the holiday-table floor, or on a calendar error, the need uses **weekdays** (Monday to Friday) instead of sessions, never calendar days. A weekend in a requested range is therefore never "missing", and neither is a modelled holiday.
   - The need has two sides, computed against the stored coverage `[min, max]` read from disk and the **history floor** below:
     - **catch-up**: the sessions in `(max, min(end_label, S*)]`;
     - **backfill**: the sessions in `[max(start_label, floor), min)`. It is empty when `start` is absent and coverage exists, or when `start ≥ min`.
 
-    Without coverage the need is the whole window (its sessions).
-  - **History floor (per `(FIGI, provider)`).** When a fetch window started at `s` and the earliest label the vendor returned is `e > s`, the host records `floor = e`, the earliest history the vendor has. A window that returned no bar at all records `floor` = the window's end + 1 session.
-    - Backfill below the floor counts as **satisfied** for `ohlcv_history_floor_ttl_ms` (new field, default 7 days, range `3_600_000..=2_592_000_000`). After that it is probed once more, because vendors add history.
-    - `force` does **not** bypass the floor; the TTL does.
-    - The floor lives in the host state file `<data_root>/host/history_floor.json`, one row per `(FIGI, provider)` with `floor` and `recorded_at`. It uses the same write rules as the quota ledger (fsync, rename, fail closed on a corrupt file by treating every floor as absent).
+    **Without coverage**, the need is the sessions in `[max(start_label, floor), end_label]`, and it is empty when `floor > end_label`. It counts as a catch-up for the cooldown below, so it is also empty, unless `force` is set, while a job for this FIGI ended less than `ohlcv_sync_cooldown_ms` ago.
+  - **History floor (per `(FIGI, provider)`).**
+    - **Where it may be recorded.** Only from a window that reached **below** the stored coverage: a backfill window whose start `s < min`, or the first window of a FIGI with no coverage. **A catch-up window never records or raises a floor**, so an ad-hoc closure or a truncated catch-up answer cannot block older history.
+    - **What is recorded.** If the earliest label the vendor returned is `e > s`, the host records `floor = e`, clamped to `floor ≤ min` when coverage exists. A no-coverage first window that returned no bar at all records `floor` = the window's `end_label` + 1 session, so a FIGI the vendor has no data for is not re-fetched on every request.
+    - **How long it holds.** Backfill below the floor counts as **satisfied** for `ohlcv_history_floor_ttl_ms` (default 7 days, range `3_600_000..=2_592_000_000`). After that it is probed once more, because vendors add history.
+    - **`force` bypasses the floor.** A forced request treats the floor as absent, and stays bounded by the force interval, the forced-jobs cap and the quota ledger (step 3 of "Order").
+    - **Storage.** The floor lives in the host state file `<data_root>/host/history_floor.json`, one row per `(FIGI, provider)` with `floor` and `recorded_at`, plus the `plan_lacks_include_raw` marks (§0.5.4) in a separate `brapi_plan_marks` array. It uses the same writer rules as the quota ledger. A corrupt file is treated as "no floors, no marks", which errs towards probing once, never towards blocking.
   - **Ad-hoc closures** that the calendar does not model (for example 2001-09-11 or 2025-01-09 on XNYS) can make `S*` a day without a bar. The catch-up for that day then re-checks at most once per cooldown, which is a bounded, documented cost of one request per viewed FIGI per cooldown. It never makes a weekend or a modelled holiday a need.
   - **The catch-up side is empty** when coverage has `max ≥ S*`, or, unless `force` is set, when any job for this FIGI **ended**, completed or failed, less than `ohlcv_sync_cooldown_ms` ago (kept in memory). **The cooldown never empties the backfill side**: an older `start` is always fetched.
   - `Fresh` therefore means "the stored bars already cover what this request asks for", never "something was fetched recently".
@@ -359,24 +362,41 @@ pub enum SyncState { Accepted, Joined, Fresh }
     - **Tiingo:** 50 requests per UTC hour, 1,000 per UTC day and 500 distinct symbols per UTC calendar month (`global/tiingo/provider.toml`);
     - **EODHD:** `DEFAULT_DAILY_CALL_BUDGET` (100,000) calls per UTC day.
 
-    COTAHIST is a public opt-in download with no vendor quota, and it is counted for the log only.
-  - **Every wire attempt is charged.** The host builds each provider's gateway through `ProviderRegistry::gateway(id, transport)` with its own **`MeteredTransport`**, a host-owned wrapper of the production `Arc<dyn HttpTransport>`. Before **each** wire attempt, including every gateway retry, `MeteredTransport` charges one unit to the provider's ledger, and that charge is on disk (write-ahead, below) **before** the request is sent.
-    - If the charge would cross any limit, it returns an error without sending, and the job fails with `RATE_LIMITED`.
-    - The ledger therefore counts what the vendor counts: retries (the gateway allows up to 4 after a 429 and 2 after a transient error, `http/retry.rs:10-12`), the brapi `includeRaw` second call (`brapi/mod.rs:845-866`) and EODHD's per-window calls.
-  - **Admission reservation (worst case).** Before a job is queued, it reserves its worst case:
-    - `logical calls per window × (1 + 4 + 2)` retries;
+    - **COTAHIST** has no vendor quota, but each request downloads a large public archive, so the host bounds it with its own ledger: at most **12 archive downloads per FIGI per UTC day** and **60 per host per UTC day**. Past that, the request returns `QUOTA_EXHAUSTED`.
+  - **Accounting model.** For each provider and period, **`used = charged + outstanding_reserved`**. A limit is crossed when `used` would exceed it.
+  - **Admission reservation (worst case).** Before a job is queued, it reserves its worst case into `outstanding_reserved`, tagged with its `job_id`:
+    - `logical calls per window × (1 + 4 + 2)` attempts, for the 4 throttled and 2 transient retries of `http/retry.rs:10-12`;
     - logical calls: **brapi 2** (`includeRaw` and the refusal retry), **Tiingo 1**, **EODHD 1**. The host builds EODHD with `EodhdConfig { include_corporate_actions: false, .. }`, because M1 stores no corporate actions; the default is `true`, which makes 3 calls (`global/eodhd/mod.rs:92`, `:640-645`);
-    - per year chunk for COTAHIST, counted for the log only;
+    - COTAHIST: one per year chunk, in its own ledger;
     - for Tiingo, its symbol in the month's symbol set (a symbol already in the set costs nothing).
 
-    A reservation that would cross a limit, including a 501st distinct Tiingo symbol in a month, is refused with `QUOTA_EXHAUSTED` and no vendor call. When the job ends, the reservation is **settled** to the attempts `MeteredTransport` actually charged, and the rest is released. A job with an empty need reserves nothing and makes no vendor request.
-  - **Persistence (write-ahead, fail closed).**
-    - **Write.** Every change is written to `<data_root>/host/quota/<provider_id>.json`, mode `0600`: write a temp file in the same folder, `sync_all` it, rename it over the target, then `sync_all` the folder on Unix. Windows has no folder sync in `std`, so there the file is `sync_all`ed before the rename and the rename is `std::fs::rename`. A crash between the two may leave the old file, which only over-counts (fail closed), never under-counts. A charge counts only once this has returned, and only then is the wire request sent.
+    A reservation that would make `used` cross a limit, including a 501st distinct Tiingo symbol in a month, is refused with `QUOTA_EXHAUSTED` and no vendor call. A job with an empty need reserves nothing and makes no vendor request.
+  - **Every wire attempt is charged, against its own job.**
+    - The host builds each provider's gateway through `ProviderRegistry::gateway(id, transport)` with its own **`MeteredTransport`**, a host-owned wrapper of the production `Arc<dyn HttpTransport>`.
+    - The job's id reaches it through a `tokio::task_local!` `CURRENT_JOB` that the job sets around its connector calls.
+    - Before **each** wire attempt, including every gateway retry, `MeteredTransport` moves one unit of that job's reservation from `outstanding_reserved` to `charged`, **with no limit check**, since the unit was admitted already.
+    - Only an attempt **beyond** the job's reservation is limit-checked. Such an attempt is impossible with the worst case above, and is a defect guard.
+    - The charge goes to the period of the **actual send** (UTC hour, day and month at that instant).
+    - The ledger therefore counts what the vendor counts: retries, the brapi `includeRaw` second call (`brapi/mod.rs:845-866`) and EODHD's per-window calls.
+    - **Refusal.** If an over-reservation charge would cross a limit, `MeteredTransport` returns `ProviderError::Policy("quota ledger exhausted")` without sending. That error has no `transport_kind`, so the gateway neither retries it nor counts it in its breaker (`http/gateway.rs:473-482`). The job fails with the job code **`QUOTA_EXHAUSTED`**, which arms **no** vendor `Retry-After` cooldown.
+    - **Pre-send failures are refunded.** A DNS failure, or a connection refused before any byte is written, refunds that attempt's charge back to the job's reservation, mirroring the gateway's own `budget.refund()`. Timeouts after send stay charged.
+    - **Settlement.** When the job ends, its unconsumed reservation is released, in the period it was taken in. At boot, after the HOST_RESTARTED sweep, every reservation left on disk (each is stored with its `job_id`) is dropped, and its charges stay.
+  - **Persistence (write-ahead, single writer, fail closed).**
+    - **Single writer.** Each provider's ledger has exactly one writer: a host task that applies reservations, charges, refunds and releases in arrival order from a bounded channel, and replies only after the write is durable. The in-memory counters are owned by that task, so no `std::sync::Mutex` is held across the write (S2). Every snapshot carries a monotonically increasing `seq`.
+    - **Write.** Each snapshot is written to a unique temp file `<provider_id>.json.<seq>.tmp` in `<data_root>/host/quota/`, mode `0600`. The temp file is `sync_all`ed and renamed over `<provider_id>.json`, then the folder is `sync_all`ed on Unix. A charge counts only once this has returned, and only then is the wire request sent. At boot, stale `*.tmp` files in that folder are removed.
+    - **Windows residual (documented).** `std` offers no folder sync on Windows, and `std::fs::rename` is not write-through. A power loss right after a rename can lose that last snapshot, so the ledger may under-count by the attempts in flight at that moment (at most `ohlcv_max_concurrent_jobs` × 7). This is accepted. A write-through rename (`MoveFileExW` with `MOVEFILE_WRITE_THROUGH`) would need a new Windows dependency and an S6 review.
     - **Write failure.** A sharing violation on the Windows rename is retried at most 5 times over 250 ms. If it still fails, that provider refuses new work with `STORAGE` until a write succeeds.
-    - **First use.** When the host first sees a provider, it creates `<data_root>/host/quota/` and an `initialized` marker in it, both `sync_all`ed.
-    - **Missing or corrupt file at boot.** If the marker exists but a provider's file is missing, unparsable, or has a period in the future, the host **initialises that ledger as exhausted for every current period**. That provider's paid work resumes only when the next hour, day or month window starts, depending on the limit. A deleted or truncated ledger can therefore never read as "fresh".
-    - Without the marker (a first boot on this data root) the ledger starts at zero. Same-user tampering with the whole folder is outside the trust boundary (ADR-0001 §4.1, SPEC-0027 R5).
-    - It is host state, not analytical data, so SPEC-0003 A3 rule W4 does not apply to it.
+    - **Initialisation per provider.** At first boot on a data root, the host creates `<data_root>/host/quota/` and, for **every provider in the route table** (`brapi`, `b3_cotahist`, `tiingo`, `eodhd`), a zero ledger file. Only then does it write the `initialized` marker, which lists those provider ids. All are `sync_all`ed. A provider added to the route table later is created at zero on the next boot and added to the marker, so a provider first used later never boots exhausted.
+    - **Format.** Every ledger file carries `"version": 1`.
+      - A file with a **higher** version (written by a newer binary) is treated as corrupt.
+      - A file with a **lower** version is migrated forward on load. A migration that loses no count is required whenever the version changes.
+    - **Missing or corrupt file at boot.** If a provider is listed in the marker but its file is missing, unparsable or of an unknown version, the host initialises that ledger as **exhausted for the current periods**, and pushes `ProviderHealthChanged { provider_id, state: Degraded, detail: Some("quota_ledger_failclosed") }` so the UI can explain the lockout.
+    - **Clock corrections.** A stored period at most one period ahead of the current clock is treated as the current period. A larger jump forward fails closed for the current **hour and day only**, never for the month, so a clock correction cannot lock a monthly plan for weeks.
+    - **Supported reset (the recovery path).** The new op **`quota.reset_provider { provider_id }`** (role `Desktop`) and the desktop command `reset_quota_ledger(providerId)` (SPEC-0006 A4.1.4) reset one provider's ledger to zero.
+      - The UI must first show a confirmation that names the risk: the vendor may count usage the ledger no longer knows about.
+      - The reset is recorded in the file (a `resets` list with timestamps), and is refused with `QUOTA_EXHAUSTED` if that provider was already reset in the current UTC day.
+      - Deleting the folder by hand is not a supported path. Same-user tampering is outside the trust boundary (ADR-0001 §4.1, SPEC-0027 R5).
+    - The ledger is host state, not analytical data, so SPEC-0003 A3 rule W4 does not apply to it.
 - **Window.**
   - `end_label = min(end or L*, L*)`.
   - Without coverage, `start_label` is `start`, or else `end_label` minus `ohlcv_default_history_years`.
@@ -395,15 +415,19 @@ For each provider output (each COTAHIST chunk, otherwise the one window), **in t
 
 1. **Daily-label convention (CS-35-13) and session check.** These apply to every bar inside the labels to add. Bars outside them are dropped first and counted under step 3, so they can never fail a job.
    - The label must satisfy `timestamp_ns % 86_400_000_000_000 == 0`.
-   - Its UTC date must be a **session** in the route's calendar:
-     - **B3 route:** `sentinel_core::calendar::B3Sessions::is_session(date)`.
-     - **US route:** `date.weekday()` is Monday to Friday **and** `!sentinel_core::calendar::holidays(&CalendarId::Mic(XNYS), date.year())?.contains(&date)`. XNYS has no public `is_session` on `main`.
-     - **Calendar floor (US route).** `rules::nyse` applies today's holiday rules to every year (`date_coverage = Approximate`, `calendar/rules.rs:128-149`). Before 1998, NYSE stayed open on Martin Luther King Jr. Day, and before 1971 several other holiday rules differed. So the US session test applies **only to labels on or after 1998-01-01**, the documented floor. Older labels skip it and are counted in `host_ohlcv_calendar_unchecked`.
-
-       This is D3-safe: the knowable instant comes from `bar_known_at_ns` (next exchange day), not from the calendar, so skipping the session test never makes a bar visible earlier. The other two checks (midnight label, forming-bar filter) still apply. Capping backfill at 1998 was rejected, because it would hide real history the vendor provides.
-     - **B3** uses its calendar's own error as the floor (no table before 1998). Below it, the session test is also skipped and counted.
-   - A label that fails either check fails the whole job with `PRODUCER_STAMP`, and nothing more is written. A weekend or holiday label is a mis-stamped bar: a Sunday label would carry a `known_at` before the real session even opened, which is a one-day look-ahead.
-   - A calendar error for that year (outside the calendar's table, e.g. B3 before 1998) skips the session check for that label only, counted in `host_ohlcv_calendar_unchecked`.
+   - Its UTC date must be a **weekday** (Monday to Friday) on **every** route and at **every** date. This test needs no holiday table, so no floor ever skips it.
+   - Its UTC date must also **not be a modelled holiday** of the route's calendar:
+     - **B3 route:** `sentinel_core::calendar::B3Sessions::is_session(date)` (which also checks the weekday).
+     - **US route:** `!sentinel_core::calendar::holidays(&CalendarId::Mic(XNYS), date.year())?.contains(&date)`. XNYS has no public `is_session` on `main`.
+     - **Holiday-table floor.** Only the **holiday** lookup is skipped below the floor, and each skip is counted in `host_ohlcv_calendar_unchecked`.
+       - **US:** 1998-01-01. `rules::nyse` applies today's holiday rules to every year (`date_coverage = Approximate`, `calendar/rules.rs:128-149`). Before 1998, NYSE stayed open on Martin Luther King Jr. Day, and before 1971 several other holiday rules differed.
+       - **B3:** its calendar's own range error (`B3Sessions::VALID_FROM`, 1998-01-01).
+       - A calendar error in any year skips the holiday lookup the same way.
+     - **Why skipping only the holiday lookup is D3-safe.** On `main`, `bar_known_at_ns` (`crates/sentinel-core/src/ohlcv.rs:70-104`) reads **no** calendar. It returns 00:00 of the **next civil day** in the exchange zone (`date().tomorrow()` in `exchange_tz`), not the next exchange day.
+       - For a correctly labelled bar, a real session, 00:00 local of the next day is after that session's close. So a bar on a holiday the floor cannot see (such as a pre-1998 MLK Monday, which was a real session) still becomes knowable only after it closed.
+       - The dangerous mis-stamp is a session shifted onto a **weekend** day (for example Monday's bar labelled Sunday, knowable at Monday 00:00 local, before Monday's open). The weekday test, which runs at every date, refuses it.
+       - Capping backfill at 1998 was rejected, because it would hide real history the vendor provides.
+   - A label that fails the weekday test or the holiday check fails the whole job with `PRODUCER_STAMP`, and nothing more is written.
    - The host never re-stamps a vendor bar: re-stamping belongs to the producer (F-BR for brapi).
 2. **Forming-bar filter (D3).**
    - `known_at_ns = bar_known_at_ns(bar, route_clock)`. Bars with `known_at_ns > min(requested_at, captured_at)` are dropped and counted in `host_ohlcv_forming_dropped`. `captured_at` is the host clock read when `extract_raw` returned.
@@ -416,7 +440,7 @@ For each provider output (each COTAHIST chunk, otherwise the one window), **in t
    - Steps 3 and 4 run under the job's per-FIGI single-flight slot, so no other host job can write the FIGI between the coverage read and the write.
 5. **Bookkeeping.** `StateStore::put_ingestion_job(IngestionJob { job_id, provider_id, status, updated_at })` at each transition. `status` is `queued`, `running`, `completed` or `failed:<JOB_CODE>`, for example `failed:UPSTREAM`. It is a fixed encoding, so no new column is needed. Then exactly one terminal push:
    - `HostEvent::DataReady { job_id, provider_id, dataset: "ohlcv_daily", partition_paths, row_count, completed_at }`, with paths relative to `parquet_root`, **or**
-   - `HostEvent::JobFailed { .. }`, with one of these job codes: `UPSTREAM`, `RATE_LIMITED`, `PRODUCER_STAMP`, `PRODUCER_DUPLICATE`, `PRODUCER_BASIS`, `PRODUCER_PARSE`, `IDENTITY_MISMATCH`, `STORAGE`, `CANCELLED`, `HOST_SHUTTING_DOWN`, `HOST_RESTARTED`.
+   - `HostEvent::JobFailed { .. }`, with one of these job codes: `UPSTREAM`, `RATE_LIMITED`, `QUOTA_EXHAUSTED`, `PRODUCER_STAMP`, `PRODUCER_DUPLICATE`, `PRODUCER_BASIS`, `PRODUCER_PARSE`, `IDENTITY_MISMATCH`, `STORAGE`, `CANCELLED`, `HOST_SHUTTING_DOWN`, `HOST_RESTARTED`.
 
    A job that keeps zero bars completes with `row_count = 0` and no partition.
    - Coverage on disk is the source of truth. If the bookkeeping write fails after a partition was committed, the host still pushes `DataReady` and logs the bookkeeping failure, redacted.
@@ -479,7 +503,7 @@ Everything listed for M2 in §0.2. Also out of scope: intraday bars in `raw_ohlc
   - a bar labelled `2026-02-17T00:00:00Z` (Carnival Tuesday, no B3 session) fails with `PRODUCER_STAMP`.
 
   In each case the partition file set is unchanged. A bad label outside the labels to add is dropped and does not fail the job. A repeat request within the cooldown returns `PRODUCER_STAMP` with zero vendor requests.
-  - **US calendar floor:** on the US route, a bar labelled `1997-01-20T00:00:00Z` (MLK Day, a real session before 1998) is kept, and `host_ohlcv_calendar_unchecked` counts it. A bar labelled `2026-01-19T00:00:00Z` (MLK Day 2026) fails with `PRODUCER_STAMP`.
+  - **US calendar floor:** on the US route, a bar labelled `1997-01-20T00:00:00Z` (MLK Day, a real session before 1998) is kept, and `host_ohlcv_calendar_unchecked` counts it. A bar labelled `2026-01-19T00:00:00Z` (MLK Day 2026) fails with `PRODUCER_STAMP`. **A bar labelled `1997-01-19T00:00:00Z` (a Sunday, below the floor) fails with `PRODUCER_STAMP` on the US route, and `1997-01-19` fails the same way on the B3 route.**
 - [ ] **Price basis.** A scripted brapi response without `raw*` fields (`bar_basis = ReconstructedFromAdjusted`) fails the job with `PRODUCER_BASIS`, and no file is written. A response with `raw*` fields (`VendorRaw`) is persisted.
   - After that `PRODUCER_BASIS`, a B3 request with COTAHIST opted in runs on `b3_cotahist`. Without the opt-in it returns `PROVIDER_PLAN_UNSUPPORTED`, and exactly one `ProviderHealthChanged { Degraded, "plan_lacks_include_raw" }` is pushed.
 - [ ] **No overlap.** Two syncs with overlapping vendor windows leave each label stored exactly once, so `query_raw_ohlcv_arrow` returns strictly increasing `timestamp_ns`. The second job's `row_count` equals the number of new labels only.
@@ -494,7 +518,9 @@ Everything listed for M2 in §0.2. Also out of scope: intraday bars in `raw_ohlc
   - **Backfill is never short-circuited.** With coverage `[2021-03-08, 2026-03-06]`, a request with `start = 2015-01-01` at `2026-03-09T12:00:00Z` returns `Accepted`, inside the cooldown too, and stores labels before `2021-03-08` only.
   - **Join only when covered.** While a catch-up-only job runs, a request with an earlier `start` returns `Accepted` with a different `job_id` (the follow-up), not `Joined`. When both have ended, coverage reaches the earlier `start`.
   - **The other direction.** While a backfill-only job runs (and, separately, a job with an explicit `end` before `max`), a request with no dates and a non-empty catch-up returns `Accepted` (the follow-up), not `Joined`. Coverage reaches `S*` once both have ended.
-  - **History floor.** A listing whose vendor history starts on `2017-03-01`: the first `start = 2015-01-01` request stores from `2017-03-01`. A second identical request returns `Fresh` with zero requests, and so does a forced one. After `ohlcv_history_floor_ttl_ms` (fake clock), the next request probes again with exactly one request.
+  - **History floor.** A listing whose vendor history starts on `2017-03-01`: the first `start = 2015-01-01` request stores from `2017-03-01`. A second identical request returns `Fresh` with zero requests. A forced one probes again (one request, bounded by the force rules). After `ohlcv_history_floor_ttl_ms` (fake clock), a non-forced request probes again with exactly one request.
+  - **A catch-up never sets a floor.** With coverage `[2021-12-09, 2026-12-07]`, a catch-up window that returns zero bars (an ad-hoc closure) leaves the floor unchanged, and a later `start = 2010-01-01` request returns `Accepted`.
+  - **Zero-bar first window.** For a FIGI with no coverage, a first window that returns zero bars records the floor past `end_label`. An identical second request returns `Fresh` with zero requests, and COTAHIST downloads no archive.
   - **Sessions, not days.** With coverage `[2015-01-02, S*]`, a request with `start = 2015-01-01` (a holiday) returns `Fresh`. So does one with `end` on a Sunday after `S*`.
   - A `force = true` request whose need is empty returns `Fresh` with zero vendor requests.
   - After a host restart with a `running` row in `ingestion_jobs`, that row reads `failed:HOST_RESTARTED`.
@@ -508,8 +534,8 @@ Everything listed for M2 in §0.2. Also out of scope: intraday bars in `raw_ohlc
   - The child holds `AnalyticalStore::open` (and thus `analytical.duckdb`) and queries in a loop, while the host process runs a sync.
   - The child sees zero lock errors, and its **next** query returns the new partition with no reopen.
   - The child's multi-file query is run once **before** the sync, so the repeat uses the cached prepared statement, and it still returns the new rows.
-  - A second host started on the same data root exits `2` (`host_already_running`) without creating, opening or locking anything else.
-- [ ] **W1 gate.** `cargo clippy --workspace --all-targets --locked -- -D warnings` passes with the SPEC-0003 A3.1 `clippy.toml` `disallowed-methods` list, and `W1_ALLOW_SITES_OK` (SPEC-0003 A3 W1) prints, with exactly one allowed `ParquetWriter::from_config` call in `crates/sentinel-host/src`.
+  - A second host started on the same data root exits with code **`3`** (`host_already_running`) without creating, opening or locking anything else. A configuration or profile refusal exits with exactly `2` (asserted separately).
+- [ ] **W1 gate.** `cargo clippy --workspace --all-targets --locked -- -D warnings` passes with the SPEC-0003 A3.1 `clippy.toml` `disallowed-methods` list, and `python3 tools/check_w1_writer.py` (SPEC-0003 A3 W1) prints `W1_GATE_OK`, with the single allowed site in `crates/sentinel-host/src/ingest/storage_writer.rs`.
   - The host process never creates or opens a `*.duckdb` file. This is asserted by a per-process open-file check on Linux, and by an absent-file check on a data root that has no desktop.
 - [ ] **Bookkeeping.** `ingestion_jobs` shows `queued → running → completed|failed` for each job, and exactly one `DataReady` or `JobFailed` is pushed per job. No frame of the whole suite has a JSON payload above 65,536 bytes, and none carries a bar row.
 - [ ] **S5.** The §7 canary run (minus the LLM canaries), with `CANARY-API-KEY-88` stored as the `brapi` key, finds zero occurrences in logs, frames, `ingestion_jobs`, the quota ledger files and the Parquet files. This includes a forced host panic whose message contains the canary in a URL query. The panic is raised through a `#[doc(hidden)]` `HostRuntimeBuilder::panic_trigger(...)` seam (§0.5.4), compiled only under `#[cfg(any(test, feature = "test-support"))]`. Release builds never enable `test-support`, and no SHP1 op can panic the host. The §6 gate `HOST_NO_TEST_SUPPORT_IN_RELEASE_OK` checks that `cargo metadata` for the release profile of `sentinel-host` enables no `test-support` feature, and that `src/main.rs` never names `panic_trigger`.
@@ -517,7 +543,11 @@ Everything listed for M2 in §0.2. Also out of scope: intraday bars in `raw_ohlc
   - With a scripted Tiingo transport, a fake clock that advances by `ohlcv_force_min_interval_ms` (its minimum, `10_000`) between forced requests, and 1,200 forced and unforced sync requests for distinct new labels, Tiingo sees at most 50 wire requests per scripted hour and at most 1,000 per day. Every refused request returns `QUOTA_EXHAUSTED` or `RATE_LIMITED`, with no wire request.
   - **Retries are charged.** A scripted transport that answers `503` and then `200` leaves exactly 2 attempts in the Tiingo ledger for that job. One that answers `429` five times records 5, and the job ends `RATE_LIMITED`; a repeat request within `ohlcv_upstream_cooldown_ms` is refused with zero requests.
   - **EODHD** is built without corporate actions and makes 1 call per window. **brapi** with `includeRaw` refused records 2 attempts.
-  - **Fail closed at boot.** With the `initialized` marker present, deleting `tiingo.json` (and, separately, truncating it) makes the next boot refuse Tiingo work with `QUOTA_EXHAUSTED` until the scripted clock enters the next day. Re-saving the same Tiingo key does not reset the counts.
+  - **Fail closed at boot.** With the `initialized` marker listing Tiingo, deleting `tiingo.json` (and, separately, truncating it) makes the next boot refuse Tiingo work with `QUOTA_EXHAUSTED` until the scripted clock enters the next day. It also pushes one `ProviderHealthChanged { Degraded, "quota_ledger_failclosed" }`. Re-saving the same Tiingo key does not reset the counts.
+  - **No first-use lockout.** Use brapi only, restart the host, then use Tiingo for the first time: it is accepted, because its zero ledger was created at first boot.
+  - **Reservation and charges reconcile.** Two concurrent Tiingo jobs leave the ledger's `charged` equal to the sum of their actual attempts, with `outstanding_reserved = 0` once both end. Seven jobs admitted in one hour reserve 49 of 50, and all seven complete with no `QUOTA_EXHAUSTED`.
+  - **Single writer.** Under two concurrent jobs, the on-disk `charged` after every write equals the attempts sent so far, and `seq` increases strictly.
+  - **Refunds and reset.** A scripted DNS failure leaves the charge refunded. After `quota.reset_provider(tiingo)`, the ledger is zero and records one reset; a second reset on the same day is refused.
   - The 501st distinct Tiingo symbol of a month returns `QUOTA_EXHAUSTED`.
   - Counts survive a host restart.
   - A second forced request for one FIGI inside 60 s returns `FORCE_TOO_SOON`, and the 21st forced job of an hour returns `QUOTA_EXHAUSTED`.
