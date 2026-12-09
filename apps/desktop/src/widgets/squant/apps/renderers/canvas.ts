@@ -357,7 +357,16 @@ export function mountCanvasChart(
     request();
   });
 
-  const ro = typeof ResizeObserver === "function" ? new ResizeObserver(() => request()) : undefined;
+  // Resize repaints synchronously (observer callbacks run after layout, before paint), so a frame
+  // never shows a canvas sized for a previous layout.
+  const ro =
+    typeof ResizeObserver === "function"
+      ? new ResizeObserver(() => {
+          if (!visible) return;
+          cancelFrame();
+          paint();
+        })
+      : undefined;
   ro?.observe(plot);
   d.add(() => ro?.disconnect());
   d.add(cancelFrame);

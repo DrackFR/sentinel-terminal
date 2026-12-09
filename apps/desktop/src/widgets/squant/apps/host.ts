@@ -289,12 +289,16 @@ export function mountDotApp(container: HTMLElement, ctx: WidgetMountContext, opt
     } finally {
       if (token === pendingToken) {
         bar?.setRunning(false);
-        // Busy clears once the renderers' frame-coalesced paints have landed (two frames).
+        // Busy clears once layout has settled and the renderers' resize-driven, frame-coalesced
+        // repaints have landed (a few frames).
+        let frames = 4;
         const settle = (): void => {
-          if (!disposed && token === pendingToken) setBusy(false);
+          if (disposed || token !== pendingToken) return;
+          frames -= 1;
+          if (frames > 0 && typeof requestAnimationFrame === "function") requestAnimationFrame(settle);
+          else setBusy(false);
         };
-        if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => requestAnimationFrame(settle));
-        else settle();
+        settle();
       }
     }
   };
