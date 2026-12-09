@@ -1216,6 +1216,11 @@
       "date": "2026-12-08",
       "by": "human",
       "text": "Issue #32 option 1(a) approved: the owner signed off Proposed Amendment PA-1 (\"base wanted\" signal) and asked for it to be implemented. Final numbers: SPEC-0006 Amendment A6 (broker flag, take_base_requests accessor plus tokio::sync::Notify, 1 s per-topic window with a flush-tick wake-up at window end), SPEC-0007 Amendment A5 (snapshot-now handle, local book only, never REST) and SPEC-0026 Amendment A1 (datahub.request_snapshot SHP1 op, host-internal request on book-queue overflow, desktop bridge drain; SPEC-0026 had no numbered amendment before). Open questions take their defaults: OQ-1 no broker heartbeat, limit documented in SPEC-0006 §4.2.2; OQ-2 an accepted Status(Stale|Resyncing|Closed) does not raise the flag; OQ-3 a 1 s per-topic minimum interval. The §5 replay-cache accounting finding is not part of this approval and stays an open owner decision. SPEC-0026 is still Draft and its host crate does not exist, so its half is spec text only."
+    },
+    {
+      "date": "2026-12-08",
+      "by": "architect",
+      "text": "Issue #32 option 1(a): the SPEC-0006 A6, SPEC-0007 A5 and SPEC-0026 A1 text was synced with the code on feat/spec-0006-a6-base-wanted (1e85908, 3699536) and feat/spec-0007-a5-snapshot-now (2ffdda2, 43d64ee). Broker: take_base_requests(), base_requests_notified() and BASE_REQUEST_MIN_INTERVAL (1 s); the flag exists only on book topics with a WebView frame subscriber, reporting consumes it, and close() stores one wake-up, so a consumer checks is_closed(). Producer: the handle is Supervisor::snapshot_requests() -> SnapshotRequests (request_instrument / request_topic -> bool), taken before run_until; the venue supervisor() builders are unchanged; an unknown instrument or topic is ignored and counted (snapshot_requests_ignored); a request on an unsynced book is dropped, and any published BookSnapshot clears a pending request. Each amendment record lists where the code differs from the PA-1 wording."
     }
   ],
   "open_risks": [
@@ -1266,7 +1271,7 @@
       "id": "R9",
       "severity": "low",
       "owner": "architect",
-      "text": "Amendment numbering collisions: SPEC-0006 A3 and SPEC-0003 A2 were taken by F-D3 (PR #36/#39), but SPEC-0025 (lines 24, 90, 92, 992, 1030) and SPEC-0026 (lines 71, 95, 467, 626, 639-640 after its Amendment A1, including §4.8 item 4) still reserve SPEC-0006 A3 for SPEC-0025 CS-4, and SPEC-0026 §4.8 item 3 still reserves SPEC-0003 A2 for the storage amendments SA-1/SA-7/SA-9/SA-10. SPEC-0006 A4 stays reserved for the desktop host-bridge follow-up, A5 is the issue #27 amendment and A6 is the signed-off PA-1 \"base wanted\" amendment (2026-12-08; SPEC-0007 A5, SPEC-0026 A1). Mitigation: the Architect renumbers CS-4 (now A7 or later) and the SA bundle to the next free numbers when they land and updates those references."
+      "text": "Amendment numbering collisions: SPEC-0006 A3 and SPEC-0003 A2 were taken by F-D3 (PR #36/#39), but SPEC-0025 (lines 24, 90, 92, 992, 1030) and SPEC-0026 (lines 72, 96, 468, 627, 640-641 after its Amendment A1, including §4.8 item 4) still reserve SPEC-0006 A3 for SPEC-0025 CS-4, and SPEC-0026 §4.8 item 3 still reserves SPEC-0003 A2 for the storage amendments SA-1/SA-7/SA-9/SA-10. SPEC-0006 A4 stays reserved for the desktop host-bridge follow-up, A5 is the issue #27 amendment and A6 is the signed-off PA-1 \"base wanted\" amendment (2026-12-08; SPEC-0007 A5, SPEC-0026 A1). Mitigation: the Architect renumbers CS-4 (now A7 or later) and the SA bundle to the next free numbers when they land and updates those references."
     }
   ]
 }
