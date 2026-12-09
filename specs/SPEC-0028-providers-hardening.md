@@ -146,6 +146,12 @@
 >
 > The only code that names two of these trees is the X-33 US prefix adapter. It lives in exactly one of them (SPEC-0033 §4.2.8, SPEC-0034 §2.3 check 6). So the three trees stay disjoint from each other and from this Spec.
 
+> **Amendment A5 (2026-12-09, Architect — errata from the PR #51 review; issue #52):** two text corrections, made in place. Nothing is renumbered, and no contract, vector or milestone order changes.
+> 1. **§4.4.4, weekend substitution.** The old text defined "substituted" as "a Saturday holiday moves to Friday and a Sunday holiday to Monday". That is wrong for the three sets that use the word. LONDON (LSE), CANADA (TSX) and AUSTRALIA (ASX) move a holiday that falls on a Saturday or a Sunday to the **next Monday**, never to Friday. 12-25 and 12-26 move as a pair to the first two weekdays on or after 12-25: a Saturday/Sunday pair moves to Monday/Tuesday; a Sunday 12-25 gives Monday 12-26 and Tuesday 12-27; a Saturday 12-26 after a Friday 12-25 moves to Monday 12-28. Anzac Day (04-25) is never substituted. NYSE's "observed" rule (Saturday to Friday, Sunday to Monday, no holiday for a Saturday 01-01) is unchanged, and so is the Japan rule.
+>    - Facts confirmed in the review: all three exchanges were closed on 2022-01-03 and traded on 2021-12-31; TSX was closed on 2023-07-03 for Canada Day; for Christmas 2021 all three were closed on 2021-12-27 and 2021-12-28; Anzac Day is not substituted.
+>    - The code on `main` already follows this rule (`crates/sentinel-core/src/calendar/rules.rs`: `next_monday` and `christmas_pair`). Only the Spec text was wrong.
+> 2. **§4.6.3, IBGE postponed releases (risk note; follow-up in issue #52).** The IBGE basis is `Official` under rule 5 of §4.6.2. If IBGE postpones a release after the calendar was fetched, the stale calendar's `released_at` comes **before** the real publication, so `known_at` would be stamped too early (a D3 look-ahead). Callers must therefore re-fetch the IBGE calendar at or after capture time. The `official_known_at` of a `Capture` must come from a calendar fetched no earlier than that capture's `captured_at`, never from an older calendar. Enforcing this in code is tracked in issue #52.
+
 > **GitHub process (human owner):**
 > - Open a branch and a **draft PR** for each milestone with its first commit. Commit and push often, without `[skip ci]`, because these pushes exercise code.
 > - CI must be green on the PR. Reviews happen on the PR diff, and merges go through the PR.
@@ -806,9 +812,9 @@ Ash Wednesday is a **session** (with a late open, not modelled): 2019-03-06, 202
 
 Sessions are in exchange-local wall time, converted through the IANA zone. The time zone of each MIC is listed in the code next to its row.
 
-**Rule-based holiday sets** (where "substituted" means a Saturday holiday moves to Friday and a Sunday holiday to Monday, unless noted):
+**Rule-based holiday sets** (where "substituted" means a holiday that falls on a Saturday or a Sunday moves to the next Monday, and 12-25 and 12-26 move as a pair to the first two weekdays on or after 12-25, unless noted; *Amendment A5 errata: the earlier text said a Saturday holiday moves to Friday, which is wrong for LONDON, CANADA and AUSTRALIA*):
 
-- **NYSE (XNYS; XNAS is an alias):**
+- **NYSE (XNYS; XNAS is an alias)** ("observed" means a Saturday holiday moves to Friday and a Sunday holiday to Monday):
   - MLK (3rd Monday of January), Presidents (3rd Monday of February), Good Friday, Memorial (last Monday of May);
   - 07-04 observed; Juneteenth 06-19 observed **from 2022**; Labor (1st Monday of September); Thanksgiving (4th Thursday of November); 12-25 observed;
   - 01-01 observed, **except when it falls on a Saturday** (then no holiday).
@@ -819,7 +825,7 @@ Sessions are in exchange-local wall time, converted through the IANA zone. The t
 - **SWISS:** GERMANY + 01-02 + 08-01 + Easter+39 + Easter+50.
 - **SWEDEN:** EURO + 01-06 + 06-06 + 12-24 + 12-31 + Easter+39 + Midsummer Eve (the Friday in 06-19..06-25).
 - **CANADA:** 01-01 substituted, 3rd Monday of February, Good Friday, Victoria Day (the Monday on or before 05-24), 07-01 substituted, 1st Monday of August, 1st Monday of September, 2nd Monday of October, 12-25 and 12-26 substituted.
-- **AUSTRALIA:** 01-01 and 01-26 substituted, Good Friday, Easter Monday, 04-25, 2nd Monday of June, 12-25 and 12-26 substituted.
+- **AUSTRALIA:** 01-01 and 01-26 substituted, Good Friday, Easter Monday, 04-25 (never substituted, Amendment A5), 2nd Monday of June, 12-25 and 12-26 substituted.
 - **JAPAN:**
   - Holidays: 01-01, 2nd Monday of January, 02-11, 02-23, the vernal equinox, 04-29, 05-03, 05-04, 05-05, 3rd Monday of July, 08-11, 3rd Monday of September, the autumnal equinox, 2nd Monday of October, 11-03, 11-23.
   - Equinox day = `floor(c + 0.242194·(y−1980) − floor((y−1980)/4))`, with `c = 20.8431` (March) or `23.2488` (September).
@@ -1079,6 +1085,8 @@ The segment values for 11-01 are `[2.0, 2.5, 2.0]`. The 10-01 segment has `first
 | BCB SGS, Focus, brapi, COTAHIST | Fetch |
 
 This supersedes the SPEC-0004 A3 first-capture rule for IBGE and PTAX only (X-04).
+
+*Amendment A5, risk note (issue #52):* if IBGE postpones a release after the calendar was fetched, `released_at` comes before the real publication, and the `Official` basis would stamp `known_at` too early. Callers must re-fetch the IBGE calendar at or after capture time. The `official_known_at` passed in a `Capture` comes from a calendar fetched no earlier than that capture's `captured_at`.
 
 #### 4.6.4 ALFRED chunking
 
