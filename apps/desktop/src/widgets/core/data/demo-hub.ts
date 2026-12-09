@@ -107,8 +107,13 @@ function demoForQuery(request: ArrowQueryRequest, symbolOf: (figi: string) => st
         ...(symbol !== undefined ? { symbol } : {}),
       });
     }
-    case "dataset":
-      return demoDataset(request.dataset, request.key, request.params, request.asOfUtc);
+    case "dataset": {
+      // A query without `params.symbol` takes the symbol this adapter knows for its key (symbolOf), so a
+      // widget never sends a ticker for the demo's sake (the frozen C1 key is the FIGI).
+      const known = request.params["symbol"] === undefined ? symbolOf(request.key) : undefined;
+      const params = known !== undefined ? { ...request.params, symbol: known } : request.params;
+      return demoDataset(request.dataset, request.key, params, request.asOfUtc);
+    }
     default:
       return null;
   }

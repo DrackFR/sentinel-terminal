@@ -256,17 +256,19 @@ describe("F2 (D1): G/GIP take the exchange zone from the C1 ref.profile MIC", ()
     expect(mainSeries(c).data).toHaveLength(360);
   });
 
-  it("demo mode (mock hub) uses the directory by FIGI only; a real FIGI with a directory ticker stays UTC", async () => {
+  it("demo mode (mock hub): the zone comes from the DEMO adapter's profile fixture (the same source as the demo bars); real data never uses a ticker", async () => {
     // Mock hub: every answer is empty → demo mode. PETR4's FIGI → BVMF, whatever the display symbol.
     const mock = fakeHub(() => new ArrayBuffer(0));
     mountIn(mock, { code: "GIP", figi: PETR4.figi, symbol: "ZZZZ" });
     await settle();
     const t = utc(2024, 2, 5, 20);
     expect(tickFmt(lastChart())(t, TICK_TIME)).toBe("17:00");
-    // A FIGI outside the directory whose ticker is "PETR4": no symbol-keyed lookup → UTC.
+    // Demo mode, a placeholder FIGI shown as PETR4 (the shell's mock path): the DEMO adapter serves the
+    // PETR4 profile fixture for it, as it serves PETR4's demo bars, so the axis follows BVMF. G itself holds
+    // no ticker lookup (next test); the adapter's FIGI→symbol map is the demo's own.
     mountIn(fakeHub(() => new ArrayBuffer(0)), { code: "GIP", figi: REAL_FIGI, symbol: "PETR4" }, newContainer());
     await settle();
-    expect(tickFmt(lastChart())(t, TICK_TIME)).toBe("20:00");
+    expect(tickFmt(lastChart())(t, TICK_TIME)).toBe("17:00");
     // A real hub without a profile row: UTC as well.
     mountIn(profileHub(() => hist, () => new ArrayBuffer(0)), { code: "GIP", figi: REAL_FIGI, symbol: "PETR4" }, newContainer());
     await settle();

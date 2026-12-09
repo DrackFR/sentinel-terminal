@@ -923,11 +923,14 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
   };
 
   /** The exchange MIC from the real hub's C1 ref.profile (never demo-served: it only sets the zone). */
-  const loadProfileZone = async (): Promise<void> => {
-    if (frozen) return;
+  /** The exchange zone from the C1 ref.profile (D1: the MIC of real identity data, as DES does). Outside
+   *  demo mode it asks the real hub directly, so an empty mock answer cannot switch the chart to demo;
+   *  in demo mode it asks the DEMO adapter, which serves the profile fixture for this FIGI. */
+  let demoProfileAsked = false;
+  const loadProfileZone = async (demo: boolean): Promise<void> => {
     let mic: string | null;
     try {
-      const buf = await queryDataset(ctx.dataHub, DATASET_PROFILE, figi, {}, new Date(nowMs()).toISOString());
+      const buf = await queryDataset(demo ? hub : ctx.dataHub, DATASET_PROFILE, figi, {}, new Date(nowMs()).toISOString());
       if (disposed || buf.byteLength === 0) return;
       const p = decodeProfile(buf);
       if (p === null) return;
@@ -936,7 +939,7 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
       if (!disposed) log.warn("chart profile unavailable", { code: mode, kind: errKind(err) });
       return;
     }
-    if (disposed || isDemoStateMode(hub, frozen)) return;
+    if (disposed || isDemoStateMode(hub, frozen) !== demo) return;
     zoneFromProfile = true;
     applyZone(micTimeZone(mic) ?? "UTC");
   };
@@ -1012,6 +1015,11 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
       if (dz !== zone) {
         zone = dz;
         chart.applyOptions(timeOptions() as never);
+      }
+      // The demo profile fixture names the exchange even for a placeholder FIGI (shell mock path).
+      if (!demoProfileAsked) {
+        demoProfileAsked = true;
+        void loadProfileZone(true);
       }
     }
     if (mode !== "G") {
@@ -1594,7 +1602,7 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
   };
   const start = async (): Promise<void> => {
     if (!frozen) {
-      void loadProfileZone();
+      void loadProfileZone(false);
       // Outside the frozen demo workspace the store depends on whether the hub is the mock (demo state
       // is in memory, never C4 or localStorage), which is known only after the first history load.
       await load("mount");

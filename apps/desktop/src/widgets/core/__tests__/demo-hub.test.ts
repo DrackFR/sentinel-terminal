@@ -406,3 +406,13 @@ describe("symbolOf (placeholder FIGIs on the shell's mock path)", () => {
     bySym.dispose();
   });
 });
+
+describe("dataset queries without params.symbol (review round 2)", () => {
+  it("take the symbol the adapter maps for the key, so a widget never sends a ticker for the demo", async () => {
+    const placeholder = "BBGPLACEHOLD";
+    const hub = withDemoFallback(mockHub(), { frozen: true, symbolOf: (f) => (f === placeholder ? "NVDA" : undefined) });
+    const buf = await hub.queryArrowBatch({ kind: "dataset", dataset: "ref.profile", key: placeholder, params: {}, asOfUtc: DEMO_INSTANT_ISO });
+    expect(decodeProfile(buf)?.name).toBe("NVIDIA Corp.");
+    hub.dispose();
+  });
+});
