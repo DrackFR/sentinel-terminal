@@ -34,6 +34,8 @@ tracing = "0.1"
 thiserror = "2.0.21"
 rand = "0.10"
 zeroize = "1.9"
+# SPEC-0032 PF-4: XML tokenizer for the news RSS/Atom readers (already locked via plist).
+quick-xml = { version = "0.42", default-features = false }
 
 [dev-dependencies]
 criterion = "0.8.2"

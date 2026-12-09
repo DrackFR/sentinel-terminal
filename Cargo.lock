@@ -4407,6 +4407,7 @@ dependencies = [
  "http",
  "jiff 1.1.0",
  "parquet",
+ "quick-xml",
  "rand",
  "reqwest 0.12.28",
  "rsa",
