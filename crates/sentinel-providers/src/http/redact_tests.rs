@@ -1,6 +1,3 @@
-use rand::rngs::SmallRng;
-use rand::{RngExt, SeedableRng};
-
 use super::{redact_text, redact_url, SecretString, KEYED_PARAMS, REDACTED};
 
 const S: &str = "S3cr3tT0kenValue";
@@ -137,29 +134,35 @@ fn matches_reference_on_generated_inputs() {
         "", S, "abc", "abcabc", "é", "中", "REDACTED", REDACTED, ": ",
     ]
     .map(SecretString::new);
-    let mut rng = SmallRng::seed_from_u64(0x28_4a_13);
+    let mut seed = 0x28_4a_13_u64;
+    let mut choose = |count: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % count as u64) as usize
+    };
     for _ in 0..20_000 {
         let mut input = String::new();
-        for i in 0..rng.random_range(0..=18) {
+        for i in 0..choose(19) {
             if i > 0 {
-                input.push_str(boundaries[rng.random_range(..boundaries.len())]);
+                input.push_str(boundaries[choose(boundaries.len())]);
             }
-            if rng.random_range(0..4) == 0 {
-                let key = KEYED_PARAMS[rng.random_range(..KEYED_PARAMS.len())];
-                input.push(separators[rng.random_range(..separators.len())]);
-                if rng.random_range(0..2) == 0 {
+            if choose(4) == 0 {
+                let key = KEYED_PARAMS[choose(KEYED_PARAMS.len())];
+                input.push(separators[choose(separators.len())]);
+                if choose(2) == 0 {
                     input.push_str(&key.to_ascii_uppercase());
                 } else {
                     input.push_str(key);
                 }
                 input.push('=');
-                input.push_str(values[rng.random_range(..values.len())]);
+                input.push_str(values[choose(values.len())]);
             } else {
-                input.push_str(fragments[rng.random_range(..fragments.len())]);
+                input.push_str(fragments[choose(fragments.len())]);
             }
         }
-        let known: Vec<_> = (0..rng.random_range(0..=4))
-            .map(|_| &secrets[rng.random_range(..secrets.len())])
+        let known: Vec<_> = (0..choose(5))
+            .map(|_| &secrets[choose(secrets.len())])
             .collect();
         assert_equivalent(&input, &known);
     }
