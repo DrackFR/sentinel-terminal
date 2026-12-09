@@ -219,10 +219,12 @@ describe("queryArrowBatch A2-a not-served-yet rejections and ohlcv compatibility
   }
 
   it("rejects dataset requests with IpcError not_ready (fetch_dataset_arrow)", async () => {
+    // `ref.profile`, `ref.snapshot` and `fa.statements` are served since vertical slice 2;
+    // every other dataset id is still refused locally.
     await expectNotReady(
       {
         kind: "dataset",
-        dataset: "ref.profile",
+        dataset: "est.eps",
         key: SAMPLE_FIGI,
         params: {},
         asOfUtc: SAMPLE_AS_OF,

@@ -147,6 +147,18 @@ export const commands = {
 	 *  `IpcError::Host` codes; `VaultLocked`.
 	 */
 	requestOhlcvSync: (args: OhlcvSyncArgs) => typedError<OhlcvSyncDto, IpcError>(__TAURI_INVOKE("request_ohlcv_sync", { args })),
+	/**
+	 *  Asks the host to sync one listing's issuer fundamentals (filings facts, profile and
+	 *  issuer link), then waits for the job. The facts are read afterwards through
+	 *  `fetch_dataset_arrow` (`ref.profile`, `ref.snapshot`, `fa.statements`).
+	 * 
+	 *  # Errors
+	 * 
+	 *  `InvalidArgument { field: "exchange" }` when the symbol was not qualified;
+	 *  `IpcError::Host` codes (`MISSING_CREDENTIAL` without an SEC contact in KEYS,
+	 *  `NO_ROUTE` outside the US, `IDENTITY_MISMATCH`); `VaultLocked`.
+	 */
+	requestFundamentalsSync: (args: FundamentalsSyncArgs) => typedError<OhlcvSyncDto, IpcError>(__TAURI_INVOKE("request_fundamentals_sync", { args })),
 };
 
 /* Types */
@@ -187,6 +199,17 @@ export type CopilotResolutionDto = {
 	query: string,
 };
 
+/**
+ *  Arguments of `fetch_dataset_arrow` (the A2 `'dataset'` query). `asOfUtc` is
+ *  mandatory (Rule D3); it is an `Option` only so a missing value is a typed refusal.
+ */
+export type DatasetArrowArgs = {
+	dataset: string,
+	key: string,
+	params?: { [key in string]: string },
+	asOfUtc?: string | null,
+};
+
 /**  `.CMD` SQuant widget command. */
 export type DotResolutionDto = {
 	name: string,
@@ -214,6 +237,18 @@ export type FrameKindDto = "quote" | "book_delta" | "book_snapshot" | "trade" | 
 
 /**  Freshness badge on the wire: `"A"`, `"L"`, `"S"`, `"*"` (`FreshnessBadge::symbol`). */
 export type FreshnessCodeDto = "A" | "L" | "S" | "*";
+
+/**
+ *  `request_fundamentals_sync` arguments (vertical slice 2). The answer is an
+ *  [`OhlcvSyncDto`]: the same job outcome shape for every dataset.
+ */
+export type FundamentalsSyncArgs = {
+	figi: string,
+	ticker: string,
+	/**  The exchange token the user typed; `None` is refused before any host call. */
+	exchange: string | null,
+	force: boolean,
+};
 
 /**  Global (no-ticker) command. */
 export type GlobalResolutionDto = {

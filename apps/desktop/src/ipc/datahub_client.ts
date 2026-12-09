@@ -28,6 +28,7 @@ export const CONTROL_COMMANDS = [
   "reset_quota_ledger",
   "set_provider_opt_in",
   "request_ohlcv_sync",
+  "request_fundamentals_sync",
 ] as const;
 
 export type ControlCommandName = (typeof CONTROL_COMMANDS)[number];

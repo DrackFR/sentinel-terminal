@@ -205,6 +205,15 @@ impl HostRuntimeBuilder {
                 sources.insert(provider, JobSource::Real(real));
             }
         }
+        // The SEC EDGAR gateway of the `fundamentals` dataset: the raw transport (SEC has
+        // no quota) and the one fair-access limiter, shared by every job.
+        #[cfg(sentinel_has_global)]
+        let edgar = Some(
+            crate::ingest::fundamentals::EdgarGateway::new(Arc::clone(&transport))
+                .map_err(|_| HostError::Internal("sec_edgar gateway"))?,
+        );
+        #[cfg(not(sentinel_has_global))]
+        let edgar = None;
         let vault = Arc::new(VaultHost::new(state.clone()));
         // Identity: the test seam, else SPEC-0025 Rosetta when compiled in (M1-R), else
         // the fail-closed passthrough.
@@ -250,6 +259,7 @@ impl HostRuntimeBuilder {
             sources,
             metrics: Arc::clone(&metrics),
             shutdown: shutdown_rx,
+            edgar,
         }));
         let inner = Arc::new(HostInner {
             config: self.config,

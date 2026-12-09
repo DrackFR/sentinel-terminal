@@ -1,6 +1,8 @@
 // SPEC-0006 A4.2 / cross-spec need X-06-A4-3: a daily-history widget asks the composition host to
 // sync the listing, then re-reads storage through `fetch_ohlcv_arrow`. Bars never ride this call
 // (S3/D4); the widget keeps no cache of its own (S4). Never used in demo mode.
+// Vertical slice 2: `syncFundamentals` does the same for issuer fundamentals, re-read through
+// `fetch_dataset_arrow` (`ref.profile`, `ref.snapshot`, `fa.statements`).
 import type { DataHubClient } from "../../../registry/contracts";
 
 /** `OhlcvSyncDto` (bindings.ts), as far as the widgets read it. */
@@ -59,28 +61,39 @@ function errorOf(err: unknown): { kind: string; code: string; field: string } {
 export const RAW_PRICES_REFUSED_LEAD = "Your brapi plan does not include unadjusted prices,";
 export const RAW_PRICES_REFUSED_REST = "so Brazilian price history cannot be stored. Use a plan with raw prices.";
 
+/** What a sync fetches: daily bars (default) or issuer fundamentals (vertical slice 2). */
+export type SyncKind = "history" | "fundamentals";
+
 /** The one mapping from a failed sync to the typed empty state shown by G, DES and QM (white lead,
  *  dimmed continuation): a short plain sentence for every code a user can hit. Never echoes input. */
-export function syncFailure(err: unknown): HostSyncResult {
+export function syncFailure(err: unknown, what: SyncKind = "history"): HostSyncResult {
   const { kind, code, field } = errorOf(err);
   const fail = (c: string, lead: string, rest: string): HostSyncResult => ({ kind: "error", code: c, lead, rest });
+  const fundamentals = what === "fundamentals";
+  const failed = fundamentals ? "Fundamentals sync failed." : "History sync failed.";
+  const storedOnly = fundamentals ? "Showing stored filings only." : "Showing stored bars only.";
   if (kind === "invalid_argument" && field === "exchange") {
     return fail("EXCHANGE_REQUIRED", "Qualify the symbol.", "Type it with its exchange, for example PETR4 B3.");
   }
-  if (kind === "vault_locked") return fail("VAULT_LOCKED", "Vault locked.", "Unlock it in KEYS to fetch history.");
-  if (kind !== "host") return fail(kind.toUpperCase(), "History sync failed.", "Showing stored bars only.");
+  if (kind === "vault_locked") {
+    return fail("VAULT_LOCKED", "Vault locked.", fundamentals ? "Unlock it in KEYS to fetch filings." : "Unlock it in KEYS to fetch history.");
+  }
+  if (kind !== "host") return fail(kind.toUpperCase(), failed, storedOnly);
   switch (code) {
     case "HOST_UNAVAILABLE":
     case "HOST_RESTARTED":
-      return fail(code, "Data host offline.", "Showing stored bars only.");
+      return fail(code, "Data host offline.", storedOnly);
     case "MISSING_CREDENTIAL":
-      return fail(code, "No API key for this market.", "Add one in KEYS.");
+      // The only fundamentals source with a credential is SEC EDGAR (its contact User-Agent).
+      return fundamentals
+        ? fail(code, "Add your SEC contact in KEYS.", "SEC filings need a contact name and email.")
+        : fail(code, "No API key for this market.", "Add one in KEYS.");
     case "IDENTITY_UNVERIFIED":
     case "IDENTITY_UNAVAILABLE":
     case "IDENTITY_MISMATCH":
       return fail(code, "Listing not verified.", "The symbol could not be matched to this instrument.");
     case "NO_ROUTE":
-      return fail(code, "No source for this exchange.", "Daily history is not available here yet.");
+      return fail(code, "No source for this exchange.", fundamentals ? "Filings are not available here yet." : "Daily history is not available here yet.");
     case "PRODUCER_BASIS":
     case "PROVIDER_PLAN_UNSUPPORTED":
       return fail(code, RAW_PRICES_REFUSED_LEAD, RAW_PRICES_REFUSED_REST);
@@ -91,7 +104,7 @@ export function syncFailure(err: unknown): HostSyncResult {
     case "BUSY":
       return fail(code, "Source busy.", "Try again later.");
     default:
-      return fail(code === "" ? "HOST" : code, "History sync failed.", `Code ${code === "" ? "HOST" : code}.`);
+      return fail(code === "" ? "HOST" : code, failed, `Code ${code === "" ? "HOST" : code}.`);
   }
 }
 
@@ -107,18 +120,47 @@ export async function syncDailyBars(
   alive: () => boolean,
   opts: SyncOptions = {},
 ): Promise<HostSyncResult> {
-  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const listing = parseListing(symbolDisplay);
   if (listing === null) return { kind: "none" };
   const args = { figi, ticker: listing.ticker, exchange: listing.exchange, startDate: null, endDate: null, force: false };
+  return runSync(hub, "request_ohlcv_sync", args, "history", alive, opts);
+}
+
+/**
+ * Asks the host to sync issuer fundamentals for `figi` (the listing typed as `symbolDisplay`),
+ * with the retry, cold-start and failure mapping of `syncDailyBars`. `reload` means the widget
+ * re-reads `ref.profile` / `ref.snapshot` / `fa.statements` through `fetch_dataset_arrow`.
+ */
+export async function syncFundamentals(
+  hub: DataHubClient,
+  figi: string,
+  symbolDisplay: string,
+  alive: () => boolean,
+  opts: SyncOptions = {},
+): Promise<HostSyncResult> {
+  const listing = parseListing(symbolDisplay);
+  if (listing === null) return { kind: "none" };
+  const args = { figi, ticker: listing.ticker, exchange: listing.exchange, force: false };
+  return runSync(hub, "request_fundamentals_sync", args, "fundamentals", alive, opts);
+}
+
+async function runSync(
+  hub: DataHubClient,
+  command: "request_ohlcv_sync" | "request_fundamentals_sync",
+  args: Readonly<Record<string, unknown>>,
+  what: SyncKind,
+  alive: () => boolean,
+  opts: SyncOptions,
+): Promise<HostSyncResult> {
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   let waitedMs = 0;
   for (let attempt = 0; attempt <= MAX_RUNNING_RETRIES; ) {
     if (!alive()) return { kind: "none" };
     let dto: OhlcvSyncDto;
     try {
-      dto = await hub.executeControlCommand<OhlcvSyncDto>("request_ohlcv_sync", { args });
+      dto = await hub.executeControlCommand<OhlcvSyncDto>(command, { args });
     } catch (err) {
-      if (!isStarting(err) || waitedMs >= READY_WAIT_MS) return syncFailure(err);
+      if (!isStarting(err) || waitedMs >= READY_WAIT_MS) return syncFailure(err, what);
       await sleep(READY_RETRY_MS);
       waitedMs += READY_RETRY_MS;
       continue;

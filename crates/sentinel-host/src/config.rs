@@ -43,6 +43,9 @@ pub struct HostConfig {
     pub ohlcv_upstream_cooldown_ms: u32,
     /// History-floor lifetime; range `3_600_000..=2_592_000_000`.
     pub ohlcv_history_floor_ttl_ms: u64,
+    /// Freshness cooldown of the `fundamentals` dataset per FIGI after a successful job
+    /// (`force` bypasses it within the force bounds); range `0..=604_800_000`.
+    pub fundamentals_sync_cooldown_ms: u32,
 }
 
 impl Default for HostConfig {
@@ -62,6 +65,7 @@ impl Default for HostConfig {
             ohlcv_forced_jobs_per_hour: 20,
             ohlcv_upstream_cooldown_ms: 60_000,
             ohlcv_history_floor_ttl_ms: 604_800_000,
+            fundamentals_sync_cooldown_ms: 21_600_000,
         }
     }
 }
@@ -162,6 +166,12 @@ impl HostConfig {
             3_600_000,
             2_592_000_000,
         )?;
+        check(
+            "fundamentals_sync_cooldown_ms",
+            self.fundamentals_sync_cooldown_ms,
+            0,
+            604_800_000,
+        )?;
         Ok(())
     }
 }
@@ -192,5 +202,12 @@ mod tests {
         assert!(HostConfig::from_toml("ohlcv_max_concurrent_jobs = 9\n").is_err());
         assert!(HostConfig::from_toml("ohlcv_force_min_interval_ms = 9999\n").is_err());
         assert!(HostConfig::from_toml("ohlcv_force_min_interval_ms = 10000\n").is_ok());
+        assert!(HostConfig::from_toml("fundamentals_sync_cooldown_ms = 604800001\n").is_err());
+        assert_eq!(
+            HostConfig::from_toml("fundamentals_sync_cooldown_ms = 0\n")
+                .unwrap()
+                .fundamentals_sync_cooldown_ms,
+            0
+        );
     }
 }

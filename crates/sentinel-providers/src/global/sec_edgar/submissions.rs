@@ -118,9 +118,43 @@ pub struct SecSubmissions {
     pub malformed_acceptance_count: u64,
     /// SHA-256 of the raw payload bytes (Rule D5 provenance).
     pub payload_sha256: [u8; 32],
+    /// Registrant profile fields of the payload (as of the capture).
+    pub profile: SecProfile,
     /// `accession_number -> known_at` over **every** parsed row,
     /// including filings not yet visible at `as_of` (see [`Self::acceptance_map`]).
     pub(super) acceptances: HashMap<String, Timestamp>,
+}
+
+/// Registrant profile fields of a Submissions payload. They describe the registrant
+/// **as of the capture** (EDGAR keeps no history of them), so a caller stamps them with
+/// its capture time, never with a filing's `known_at`. Blank strings are `None`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SecProfile {
+    /// Standard Industrial Classification code (`3571`).
+    pub sic: Option<String>,
+    /// SIC description (`Electronic Computers`).
+    pub sic_description: Option<String>,
+    /// Fiscal year end as `MMDD` (`0927`).
+    pub fiscal_year_end: Option<String>,
+    /// Registrant website, when EDGAR has one.
+    pub website: Option<String>,
+    /// SEC exchange labels of the registrant's listings (`Nasdaq`, `NYSE`, ...).
+    pub exchanges: Vec<String>,
+    /// Business address on one line (`street1, street2, city, ST zip`).
+    pub business_address: Option<String>,
+}
+
+impl SecProfile {
+    /// The fiscal year-end month (`1..=12`), from `fiscal_year_end`.
+    #[must_use]
+    pub fn fiscal_year_end_month(&self) -> Option<u8> {
+        let text = self.fiscal_year_end.as_deref()?;
+        if text.len() != 4 || !text.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let month: u8 = text.get(..2)?.parse().ok()?;
+        (1..=12).contains(&month).then_some(month)
+    }
 }
 
 /// Parsed older submissions page (`CIK##########-submissions-NNN.json`) with
@@ -289,16 +323,81 @@ struct Filings<'a> {
     files: Vec<FileRef<'a>>,
 }
 
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct RawAddress<'a> {
+    #[serde(borrow)]
+    street1: Option<Cow<'a, str>>,
+    #[serde(borrow)]
+    street2: Option<Cow<'a, str>>,
+    #[serde(borrow)]
+    city: Option<Cow<'a, str>>,
+    #[serde(borrow)]
+    state_or_country: Option<Cow<'a, str>>,
+    #[serde(borrow)]
+    zip_code: Option<Cow<'a, str>>,
+}
+
+impl RawAddress<'_> {
+    /// `street1, street2, city, ST zip`, skipping blank parts.
+    fn one_line(&self) -> Option<String> {
+        let part = |p: &Option<Cow<'_, str>>| {
+            p.as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        };
+        let region = [part(&self.state_or_country), part(&self.zip_code)]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let parts: Vec<String> = [part(&self.street1), part(&self.street2), part(&self.city)]
+            .into_iter()
+            .flatten()
+            .chain((!region.is_empty()).then_some(region))
+            .collect();
+        (!parts.is_empty()).then(|| parts.join(", "))
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct RawAddresses<'a> {
+    #[serde(borrow)]
+    business: Option<RawAddress<'a>>,
+}
+
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Submissions<'a> {
     #[serde(borrow)]
     cik: CikField<'a>,
     #[serde(default, borrow)]
     name: Cow<'a, str>,
     #[serde(default)]
-    tickers: Vec<String>,
+    tickers: Vec<Option<String>>,
+    #[serde(default, borrow)]
+    sic: Option<Cow<'a, str>>,
+    #[serde(default, borrow)]
+    sic_description: Option<Cow<'a, str>>,
+    #[serde(default, borrow)]
+    fiscal_year_end: Option<Cow<'a, str>>,
+    #[serde(default, borrow)]
+    website: Option<Cow<'a, str>>,
+    #[serde(default)]
+    exchanges: Vec<Option<String>>,
+    #[serde(default, borrow)]
+    addresses: Option<RawAddresses<'a>>,
     #[serde(borrow)]
     filings: Filings<'a>,
+}
+
+fn non_blank(value: Option<&Cow<'_, str>>) -> Option<String> {
+    value
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
 }
 
 fn opt_date(s: &str) -> Result<Option<Date>, ProviderError> {
@@ -654,14 +753,37 @@ pub fn parse_submissions(
             filing_to: f.filing_to.as_deref().map(opt_date).transpose()?.flatten(),
         });
     }
+    let profile = SecProfile {
+        sic: non_blank(doc.sic.as_ref()),
+        sic_description: non_blank(doc.sic_description.as_ref()),
+        fiscal_year_end: non_blank(doc.fiscal_year_end.as_ref()),
+        website: non_blank(doc.website.as_ref()),
+        exchanges: doc
+            .exchanges
+            .into_iter()
+            .flatten()
+            .filter(|e| !e.trim().is_empty())
+            .collect(),
+        business_address: doc
+            .addresses
+            .as_ref()
+            .and_then(|a| a.business.as_ref())
+            .and_then(RawAddress::one_line),
+    };
     Ok(SecSubmissions {
         cik,
         entity_name: doc.name.into_owned(),
-        tickers: doc.tickers,
+        tickers: doc
+            .tickers
+            .into_iter()
+            .flatten()
+            .filter(|t| !t.trim().is_empty())
+            .collect(),
         filings,
         history_files,
         malformed_acceptance_count,
         payload_sha256: sha256(body),
+        profile,
         acceptances,
     })
 }

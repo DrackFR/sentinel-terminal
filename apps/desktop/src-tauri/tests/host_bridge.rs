@@ -16,7 +16,9 @@ use common::{figi, SEC};
 use sentinel_core::shp1::ClientRole;
 use sentinel_core::{BarClock, RawOhlcvBar};
 use sentinel_desktop_lib::host::client::{handshake, HandshakeError, SessionToken};
-use sentinel_desktop_lib::host::{HostStateDto, OhlcvSyncArgs, OhlcvSyncStateDto};
+use sentinel_desktop_lib::host::{
+    FundamentalsSyncArgs, HostStateDto, OhlcvSyncArgs, OhlcvSyncStateDto,
+};
 use sentinel_desktop_lib::IpcError;
 use serde_json::json;
 use zeroize::Zeroizing;
@@ -120,6 +122,55 @@ async fn request_ohlcv_sync_maps_every_terminal_event() {
         Err(IpcError::host("HOST_RESTARTED"))
     );
     drop(h);
+}
+
+/// `request_fundamentals_sync` sends the `fundamentals` dataset with no date range, maps
+/// the terminal event like `request_ohlcv_sync`, and shares its single-flight entry only
+/// with fundamentals requests (a bars request for the same FIGI sends its own frame).
+#[tokio::test(start_paused = true)]
+async fn request_fundamentals_sync_sends_the_fundamentals_dataset() {
+    let datasets = Arc::new(std::sync::Mutex::new(Vec::<serde_json::Value>::new()));
+    let seen = Arc::clone(&datasets);
+    let script: Script = Arc::new(move |op, payload| {
+        if op == "provider.trigger_sync" {
+            seen.lock().unwrap().push(payload.clone());
+            Answer::Ok(json!({ "job_id": JOB, "state": "accepted" }))
+        } else {
+            Answer::Ok(json!({}))
+        }
+    });
+    let (h, fake) = connected(script, "pw").await;
+    let ev = fake.events.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        ev.send(data_ready(JOB, 7)).unwrap();
+    });
+    let fundamentals = FundamentalsSyncArgs {
+        figi: figi(9).as_str().to_owned(),
+        ticker: "SYNF".into(),
+        exchange: Some("US".into()),
+        force: false,
+    };
+    let (a, b, bars) = tokio::join!(
+        h.request_fundamentals_sync(fundamentals.clone()),
+        h.request_fundamentals_sync(fundamentals),
+        h.request_ohlcv_sync(args(9))
+    );
+    let a = a.unwrap();
+    assert_eq!(a.state, OhlcvSyncStateDto::Completed);
+    assert_eq!(a.rows_written, 7);
+    assert_eq!(Ok(a), b);
+    assert!(bars.is_ok());
+    let sent = datasets.lock().unwrap().clone();
+    assert_eq!(sent.len(), 2, "one frame per (dataset, FIGI)");
+    let req = sent
+        .iter()
+        .find(|p| p["dataset"] == "fundamentals")
+        .expect("a fundamentals frame");
+    assert_eq!(req["start"], serde_json::Value::Null);
+    assert_eq!(req["end"], serde_json::Value::Null);
+    assert_eq!(req["ticker"], "SYNF");
+    assert_eq!(req["exchange"], "US");
 }
 
 #[tokio::test(start_paused = true)]

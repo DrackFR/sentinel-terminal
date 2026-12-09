@@ -1859,14 +1859,18 @@ impl HostEvent {
 
 // --------------------------------- provider ops ---------------------------------------
 
-/// The one dataset `provider.trigger_sync` accepts in M1 (§0.5.3). M1.0-local name.
+/// The daily-bars dataset of `provider.trigger_sync` (§0.5.3). M1.0-local name.
 pub const DATASET_OHLCV_DAILY: &str = "ohlcv_daily";
+/// The issuer-fundamentals dataset of `provider.trigger_sync` (vertical slice 2,
+/// SPEC-0026 §0.5.3 note): filings facts, the issuer profile and the FIGI → issuer link.
+/// It takes no date range (`start` and `end` must be `None`).
+pub const DATASET_FUNDAMENTALS: &str = "fundamentals";
 
 /// `provider.trigger_sync` request (SPEC-0026 §0.5.5).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TriggerSyncReq {
-    /// `"ohlcv_daily"` in M1.
+    /// [`DATASET_OHLCV_DAILY`] or [`DATASET_FUNDAMENTALS`].
     pub dataset: String,
     /// Canonical FIGI (`Figi::parse`).
     pub figi: String,
@@ -1931,12 +1935,13 @@ fn is_iso_date(text: &str) -> bool {
 
 impl TriggerSyncReq {
     /// Step 1 of the §0.5.5 order (`INVALID_ARGUMENT` on any error), in this order:
-    /// 1. `dataset` is [`DATASET_OHLCV_DAILY`];
+    /// 1. `dataset` is [`DATASET_OHLCV_DAILY`] or [`DATASET_FUNDAMENTALS`];
     /// 2. `figi` passes `Figi::parse`;
     /// 3. `ticker` matches `^[A-Za-z0-9_-]{1,32}$` and does not parse as a `Figi`, `Isin`,
     ///    `Cusip` or `Sedol` (§0.5.4 "a ticker must be a ticker");
     /// 4. `exchange` matches `^[A-Z0-9]{2,8}$`;
-    /// 5. `start` and `end` are valid `YYYY-MM-DD` dates with `start <= end`.
+    /// 5. `start` and `end` are valid `YYYY-MM-DD` dates with `start <= end`; for
+    ///    [`DATASET_FUNDAMENTALS`] both must be `None` (a filings sync has no date range).
     ///
     /// Clamping `end` to `L*` is the host's job (it needs the clock), never a refusal. The
     /// host parses the checked dates with its own date type. Returns the parsed FIGI.
@@ -1945,7 +1950,7 @@ impl TriggerSyncReq {
     /// [`CoreError::InvalidPayload`] or [`CoreError::InvalidIdentifier`]; the text never
     /// echoes the input.
     pub fn validate(&self) -> Result<Figi, CoreError> {
-        if self.dataset != DATASET_OHLCV_DAILY {
+        if self.dataset != DATASET_OHLCV_DAILY && self.dataset != DATASET_FUNDAMENTALS {
             return Err(wire_error("shp1 trigger_sync: unsupported dataset"));
         }
         let figi = Figi::parse(&self.figi)?;
@@ -1973,6 +1978,11 @@ impl TriggerSyncReq {
             if start > end {
                 return Err(wire_error("shp1 trigger_sync: start after end"));
             }
+        }
+        if self.dataset == DATASET_FUNDAMENTALS && (self.start.is_some() || self.end.is_some()) {
+            return Err(wire_error(
+                "shp1 trigger_sync: the fundamentals dataset takes no date range",
+            ));
         }
         Ok(figi)
     }
@@ -5095,6 +5105,47 @@ mod m1_tests {
         // Errors never echo the input.
         let err = check(&|r| r.ticker = "CANARY.X".to_owned()).unwrap_err();
         assert!(!reason(&err).contains("CANARY"));
+    }
+
+    /// Brief PR2 test "dataset validation matrix": `fundamentals` is accepted with no
+    /// date range, refused with any bound; dataset names are exact.
+    #[test]
+    fn trigger_sync_validation_matrix_for_the_fundamentals_dataset() {
+        let req = |dataset: &str, start: Option<&str>, end: Option<&str>| {
+            let mut r = sync_req();
+            r.dataset = dataset.to_owned();
+            r.start = start.map(str::to_owned);
+            r.end = end.map(str::to_owned);
+            r.validate()
+        };
+        let d = Some("2024-01-02");
+        let matrix: [(&str, Option<&str>, Option<&str>, bool); 11] = [
+            (DATASET_OHLCV_DAILY, None, None, true),
+            (DATASET_OHLCV_DAILY, d, None, true),
+            (DATASET_OHLCV_DAILY, None, d, true),
+            (DATASET_OHLCV_DAILY, d, d, true),
+            (DATASET_FUNDAMENTALS, None, None, true),
+            (DATASET_FUNDAMENTALS, d, None, false),
+            (DATASET_FUNDAMENTALS, None, d, false),
+            (DATASET_FUNDAMENTALS, d, d, false),
+            ("Fundamentals", None, None, false),
+            ("fundamentals ", None, None, false),
+            ("", None, None, false),
+        ];
+        for (dataset, start, end, ok) in matrix {
+            assert_eq!(
+                req(dataset, start, end).is_ok(),
+                ok,
+                "{dataset:?} {start:?} {end:?}"
+            );
+        }
+        // Every other step still applies to the fundamentals dataset.
+        let mut bad = sync_req();
+        bad.dataset = DATASET_FUNDAMENTALS.to_owned();
+        bad.start = None;
+        bad.end = None;
+        bad.ticker = "US0378331005".to_owned();
+        assert!(bad.validate().is_err());
     }
 
     #[test]

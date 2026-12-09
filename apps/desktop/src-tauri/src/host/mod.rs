@@ -4,7 +4,8 @@
 //! and talks to it only over authenticated `SHP1` ([`client`]). [`HostHandle`] is the one
 //! piece of shared state: the supervisor's view of the host (state, vault flag, provider
 //! health from `Heartbeat` and `ProviderHealthChanged`), the live connection, and the
-//! single-flight table of `request_ohlcv_sync`.
+//! single-flight table of `request_ohlcv_sync` and `request_fundamentals_sync` (one entry
+//! per dataset and FIGI).
 //!
 //! Rule S5: passphrases and API keys cross only as binary-secret frames built in a
 //! zeroizing buffer; nothing here logs, formats or stores them.
@@ -132,6 +133,18 @@ pub struct OhlcvSyncArgs {
     pub exchange: Option<String>,
     pub start_date: Option<String>,
     pub end_date: Option<String>,
+    pub force: bool,
+}
+
+/// `request_fundamentals_sync` arguments (vertical slice 2). The answer is an
+/// [`OhlcvSyncDto`]: the same job outcome shape for every dataset.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FundamentalsSyncArgs {
+    pub figi: String,
+    pub ticker: String,
+    /// The exchange token the user typed; `None` is refused before any host call.
+    pub exchange: Option<String>,
     pub force: bool,
 }
 
@@ -587,24 +600,60 @@ impl HostHandle {
                 "figi, ticker, exchange or dates malformed",
             ));
         }
-        // Single flight per FIGI.
+        self.single_flight(req).await
+    }
+
+    /// `request_fundamentals_sync` (vertical slice 2): the `fundamentals` dataset of
+    /// `provider.trigger_sync` for one listing, then a wait for the job, as
+    /// [`Self::request_ohlcv_sync`]. The facts are read afterwards through
+    /// `fetch_dataset_arrow`; they never cross this call.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidArgument` (before any host call), `IpcError::Host` codes (`MISSING_CREDENTIAL`
+    /// when no SEC contact is stored), `VaultLocked`.
+    pub async fn request_fundamentals_sync(&self, args: FundamentalsSyncArgs) -> SyncResult {
+        let Some(exchange) = args.exchange.clone() else {
+            return Err(IpcError::invalid_argument(
+                "exchange",
+                "a qualified symbol is required",
+            ));
+        };
+        let req = TriggerSyncReq {
+            dataset: shp1::DATASET_FUNDAMENTALS.to_owned(),
+            figi: args.figi.clone(),
+            ticker: args.ticker.clone(),
+            exchange,
+            start: None,
+            end: None,
+            force: args.force,
+        };
+        if req.validate().is_err() {
+            return Err(IpcError::invalid_argument(
+                "args",
+                "figi, ticker or exchange malformed",
+            ));
+        }
+        self.single_flight(req).await
+    }
+
+    /// Shares one `provider.trigger_sync` per (dataset, FIGI) among concurrent callers.
+    async fn single_flight(&self, req: TriggerSyncReq) -> SyncResult {
+        let key = format!("{}:{}", req.dataset, req.figi);
         let (leader, mut rx) = {
             let mut inflight = lock(&self.inner.inflight);
-            if let Some(rx) = inflight.get(&req.figi) {
+            if let Some(rx) = inflight.get(&key) {
                 (None, rx.clone())
             } else {
                 let (tx, rx) = watch::channel(None);
-                inflight.insert(req.figi.clone(), rx.clone());
+                inflight.insert(key.clone(), rx.clone());
                 (Some(tx), rx)
             }
         };
         if let Some(tx) = leader {
             // Removes the entry even if this future is dropped mid-way, so a cancelled
             // leader never leaves a dead entry that later callers would join.
-            let _guard = InflightGuard {
-                handle: self,
-                figi: req.figi.clone(),
-            };
+            let _guard = InflightGuard { handle: self, key };
             let result = self.run_sync(req).await;
             let _ = tx.send(Some(result.clone()));
             return result;
@@ -718,12 +767,12 @@ impl HostHandle {
 
 struct InflightGuard<'a> {
     handle: &'a HostHandle,
-    figi: String,
+    key: String,
 }
 
 impl Drop for InflightGuard<'_> {
     fn drop(&mut self) {
-        lock(&self.handle.inner.inflight).remove(&self.figi);
+        lock(&self.handle.inner.inflight).remove(&self.key);
     }
 }
 
@@ -824,6 +873,24 @@ mod tests {
             })
             .await;
         assert!(matches!(r, Err(IpcError::InvalidArgument { field, .. }) if field == "exchange"));
+        let r = h
+            .request_fundamentals_sync(FundamentalsSyncArgs {
+                figi: "BBG000B9XRY4".into(),
+                ticker: "AAPL".into(),
+                exchange: None,
+                force: false,
+            })
+            .await;
+        assert!(matches!(r, Err(IpcError::InvalidArgument { field, .. }) if field == "exchange"));
+        let r = h
+            .request_fundamentals_sync(FundamentalsSyncArgs {
+                figi: "AAPL".into(),
+                ticker: "AAPL".into(),
+                exchange: Some("US".into()),
+                force: false,
+            })
+            .await;
+        assert!(matches!(r, Err(IpcError::InvalidArgument { field, .. }) if field == "args"));
     }
 }
 
