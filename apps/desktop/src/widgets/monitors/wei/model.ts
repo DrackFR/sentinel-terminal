@@ -278,7 +278,7 @@ export function sourceStatement(rows: readonly IndexSnapshotRow[]): { lead: stri
   const reasons = new Set(missing.map((r) => r.reason ?? r.state));
   if (missing.every((r) => r.state === "pending")) return { lead: "Loading index levels.", rest: "The first batch is on its way." };
   const parts: string[] = [];
-  if (reasons.has("NO_SOURCE")) parts.push("Turn on personal-use sources in Settings for every index");
+  if (reasons.has("NO_SOURCE")) parts.push("Turn on personal-use sources in host.toml for every index");
   if (reasons.has("MISSING_CREDENTIAL")) parts.push("add a FRED key in KEYS for the S&P 500, Dow and Nasdaq-100 closes");
   if (reasons.has("VAULT_LOCKED")) parts.push("unlock the vault in KEYS for the FRED closes");
   if (reasons.has("RATE_LIMITED")) parts.push("the source is rate limited; Sentinel retries on its own");

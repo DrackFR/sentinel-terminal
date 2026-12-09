@@ -220,7 +220,7 @@ describe("WEI on host data", () => {
     expect(labels).toContain("S&P 500 *");
     expect(labels).toContain("DAX");
     expect(host.textContent).toContain("21 indices have no level.");
-    expect(host.textContent).toContain("Turn on personal-use sources in Settings");
+    expect(host.textContent).toContain("Turn on personal-use sources in host.toml");
     expect(host.textContent).toContain("FRED close · end of day *");
     expect(vi.mocked(ctx.onFreshnessChange).mock.calls.at(-1)?.[0]).toMatchObject({ code: "*", sourceProvider: "FRED" });
     w.unmount();
