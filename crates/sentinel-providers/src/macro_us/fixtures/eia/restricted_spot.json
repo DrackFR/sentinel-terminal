@@ -1,0 +1,20 @@
+{
+  "request": {
+    "command": "/v2/seriesid/PET.EER_EPMRU_PF4_Y35NY_DPG.D",
+    "params": {
+      "api_key": "EIATESTKEY0123456789"
+    },
+    "route": "petroleum/pri/spt"
+  },
+  "response": {
+    "total": 1,
+    "frequency": "daily",
+    "data": [
+      {
+        "period": "2026-11-27",
+        "value": "2.15",
+        "units": "$/GAL"
+      }
+    ]
+  }
+}

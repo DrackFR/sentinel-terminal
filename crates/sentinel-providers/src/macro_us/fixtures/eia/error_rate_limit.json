@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "OVER_RATE_LIMIT",
+    "message": "Rate limit exceeded for key EIATESTKEY0123456789"
+  }
+}

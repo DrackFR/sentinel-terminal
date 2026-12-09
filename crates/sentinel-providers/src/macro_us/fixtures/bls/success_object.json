@@ -1,0 +1,36 @@
+{
+  "status": "REQUEST_SUCCEEDED",
+  "responseTime": 42,
+  "message": ["Synthetic notice: no data available for some requested years"],
+  "Results": {
+    "series": [
+      {
+        "seriesID": "CUUR0000SA0",
+        "data": [
+          {
+            "year": "2026",
+            "period": "M01",
+            "periodName": "January",
+            "latest": "true",
+            "value": "315.20",
+            "footnotes": [{ "code": "P", "text": "Preliminary" }]
+          },
+          {
+            "year": "2025",
+            "period": "M12",
+            "periodName": "December",
+            "value": "314.80",
+            "footnotes": [{}]
+          },
+          {
+            "year": "2025",
+            "period": "M11",
+            "periodName": "November",
+            "value": "-",
+            "footnotes": [{ "code": "X", "text": "Data not collected due to lapse" }]
+          }
+        ]
+      }
+    ]
+  }
+}

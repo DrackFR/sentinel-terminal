@@ -1,0 +1,20 @@
+{
+  "request": {
+    "command": "/v2/seriesid/PET.WCESTUS1.W",
+    "params": {
+      "api_key": "EIATESTKEY0123456789"
+    },
+    "route": "petroleum/sum/sndw"
+  },
+  "response": {
+    "total": 1,
+    "frequency": "weekly",
+    "data": [
+      {
+        "period": "2026-11-27",
+        "value": "425350",
+        "units": "MBBL"
+      }
+    ]
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "request": {
+    "command": "/v2/seriesid/PET.WCESTUS1.W",
+    "params": {
+      "api_key": "EIATESTKEY0123456789"
+    },
+    "route": "petroleum/sum/sndw"
+  },
+  "response": {
+    "total": "2",
+    "frequency": "weekly",
+    "data": [
+      {
+        "period": "2026-11-27",
+        "duoarea": "NUS",
+        "product": "EPC0",
+        "process": "SAX",
+        "series": "WCESTUS1",
+        "value": "425100",
+        "units": "MBBL"
+      },
+      {
+        "period": "2026-11-20",
+        "duoarea": "NUS",
+        "product": "EPC0",
+        "process": "SAX",
+        "series": "WCESTUS1",
+        "value": 424000,
+        "units": "MBBL"
+      }
+    ]
+  }
+}

@@ -1,0 +1,14 @@
+id = "bls"
+region = "US"
+asset_classes = ["MAC"]
+protocols = ["rest"]
+pit_vintages = true
+byok_required = false
+commercial_redistribution_allowed = true
+contract_tests = ["src/macro_us/bls/tests.rs"]
+
+[rate_limit]
+kind = "fixed_window"
+requests = 50
+per_seconds = 10
+burst = 1

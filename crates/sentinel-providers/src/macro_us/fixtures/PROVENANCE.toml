@@ -1,0 +1,194 @@
+# Synthetic fixture provenance registry (SPEC-0034 §4.12).
+# Every file under src/macro_us/fixtures/ must be listed here with kind = "synthetic".
+
+[[fixtures]]
+file = "bls/success_object.json"
+kind = "synthetic"
+shape_source = "https://www.bls.gov/developers/api_signature_v2.htm"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "bls/success_array.json"
+kind = "synthetic"
+shape_source = "https://www.bls.gov/developers/api_signature_v2.htm"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "bls/empty.json"
+kind = "synthetic"
+shape_source = "https://www.bls.gov/developers/api_signature_v2.htm"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "bls/revision_v1.json"
+kind = "synthetic"
+shape_source = "https://www.bls.gov/developers/api_signature_v2.htm"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "bls/revision_v2.json"
+kind = "synthetic"
+shape_source = "https://www.bls.gov/developers/api_signature_v2.htm"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "bls/error_not_processed.json"
+kind = "synthetic"
+shape_source = "https://www.bls.gov/developers/api_signature_v2.htm"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "bea/success.json"
+kind = "synthetic"
+shape_source = "https://apps.bea.gov/api/_pdf/bea_web_service_api_user_guide.pdf"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "bea/empty.json"
+kind = "synthetic"
+shape_source = "https://apps.bea.gov/api/_pdf/bea_web_service_api_user_guide.pdf"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "bea/revision_v1.json"
+kind = "synthetic"
+shape_source = "https://apps.bea.gov/api/_pdf/bea_web_service_api_user_guide.pdf"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "bea/revision_v2.json"
+kind = "synthetic"
+shape_source = "https://apps.bea.gov/api/_pdf/bea_web_service_api_user_guide.pdf"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "bea/error_code1.json"
+kind = "synthetic"
+shape_source = "https://apps.bea.gov/api/_pdf/bea_web_service_api_user_guide.pdf"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "bea/error_code7.json"
+kind = "synthetic"
+shape_source = "https://apps.bea.gov/api/_pdf/bea_web_service_api_user_guide.pdf"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "bea/error_results_array.json"
+kind = "synthetic"
+shape_source = "https://apps.bea.gov/api/_pdf/bea_web_service_api_user_guide.pdf"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "bea/duplicates.json"
+kind = "synthetic"
+shape_source = "https://apps.bea.gov/api/_pdf/bea_web_service_api_user_guide.pdf"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "eia/success.json"
+kind = "synthetic"
+shape_source = "https://www.eia.gov/opendata/documentation.php"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "eia/empty.json"
+kind = "synthetic"
+shape_source = "https://www.eia.gov/opendata/documentation.php"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "eia/revision_v1.json"
+kind = "synthetic"
+shape_source = "https://www.eia.gov/opendata/documentation.php"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "eia/revision_v2.json"
+kind = "synthetic"
+shape_source = "https://www.eia.gov/opendata/documentation.php"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "eia/error_rate_limit.json"
+kind = "synthetic"
+shape_source = "https://www.eia.gov/opendata/documentation.php"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "eia/restricted_spot.json"
+kind = "synthetic"
+shape_source = "https://www.eia.gov/opendata/documentation.php"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "eia/bulk_manifest.json"
+kind = "synthetic"
+shape_source = "https://www.eia.gov/opendata/bulkfiles.php"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "fiscal/dtp_success.json"
+kind = "synthetic"
+shape_source = "https://fiscaldata.treasury.gov/api-documentation/"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "fiscal/dts_labels.json"
+kind = "synthetic"
+shape_source = "https://fiscaldata.treasury.gov/datasets/daily-treasury-statement/"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "fiscal/air_success.json"
+kind = "synthetic"
+shape_source = "https://fiscaldata.treasury.gov/datasets/average-interest-rates-treasury-securities/"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "fiscal/mts_success.json"
+kind = "synthetic"
+shape_source = "https://fiscaldata.treasury.gov/datasets/monthly-treasury-statement/summary-of-receipts-outlays-and-the-deficit-surplus-of-the-u-s-government"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "fiscal/empty.json"
+kind = "synthetic"
+shape_source = "https://fiscaldata.treasury.gov/api-documentation/"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "fiscal/error.json"
+kind = "synthetic"
+shape_source = "https://fiscaldata.treasury.gov/api-documentation/"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "cftc/legacy_success.json"
+kind = "synthetic"
+shape_source = "https://publicreporting.cftc.gov/stories/s/r4w3-av2u"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "cftc/disagg_irregular.json"
+kind = "synthetic"
+shape_source = "https://publicreporting.cftc.gov/stories/s/r4w3-av2u"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "cftc/tff_plus.json"
+kind = "synthetic"
+shape_source = "https://publicreporting.cftc.gov/stories/s/r4w3-av2u"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "cftc/name_history.json"
+kind = "synthetic"
+shape_source = "https://publicreporting.cftc.gov/stories/s/r4w3-av2u"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "cftc/empty.json"
+kind = "synthetic"
+shape_source = "https://publicreporting.cftc.gov/stories/s/r4w3-av2u"
+created = "2026-12-08"

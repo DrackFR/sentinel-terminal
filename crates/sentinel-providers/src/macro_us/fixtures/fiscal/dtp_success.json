@@ -1,0 +1,23 @@
+{
+  "data": [
+    {
+      "record_date": "2026-12-01",
+      "tot_pub_debt_out_amt": "36000000000000.00",
+      "debt_held_public_amt": "28500000000000.00",
+      "intragov_hold_amt": "7500000000000.00",
+      "src_line_nbr": "1"
+    },
+    {
+      "record_date": "1993-04-01",
+      "tot_pub_debt_out_amt": "0.00",
+      "debt_held_public_amt": "0.00",
+      "intragov_hold_amt": "null",
+      "src_line_nbr": "1"
+    }
+  ],
+  "meta": {
+    "count": 2,
+    "total-count": 2,
+    "total-pages": 1
+  }
+}

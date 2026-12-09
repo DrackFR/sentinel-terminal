@@ -1,0 +1,14 @@
+{
+  "request": {
+    "command": "/v2/seriesid/PET.WCESTUS1.W",
+    "params": {
+      "api_key": "EIATESTKEY0123456789"
+    },
+    "route": "petroleum/sum/sndw"
+  },
+  "response": {
+    "total": 0,
+    "frequency": "weekly",
+    "data": []
+  }
+}
