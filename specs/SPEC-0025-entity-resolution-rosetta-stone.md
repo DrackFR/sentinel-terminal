@@ -6,7 +6,7 @@
 - **Model Routing (Implementer):** `Claude Opus 5.5 (high effort)` *(alternate: `Antigravity Gemini 4 Neon`)*
 - **Model Routing (Reviewer):** `Antigravity Gemini 4 Neon (clean context, PR diff)` *(alternate: `Claude Opus 5.5 (high effort)`, clean context, never the implementing session)*. Codex is not used (quota).
 - **Depends On:** `SPEC-0002` *(frozen identifier types and `EntityResolver`)*, `SPEC-0003` *(`StateStore`, SQLite WAL and migrations)*, `SPEC-0004` *(`HttpGateway`, `RateLimiter`, `SecretString`, `Auth`, `provider.toml`)*, `SPEC-0006` *(`resolve_identity` command, `ResolvedIdentityDto`, `AppState`)*, `SPEC-0011` *(desktop `resolveIdentity` discovery and the no-undo apply path; crate rename `sentinel-bquant` → `sentinel-squant`)*.
-- **Consumers (soft, not blocking):** `SPEC-0026` *(composition host: runs the service, holds the BYOK keys and serves the remote port, §4.6)*, the `SPEC-0006` desktop host-bridge follow-up *(attaches the port on the desktop, §4.6 item 8)*, `SPEC-0014` *(MCP tool `sentinel_entity_resolve`, storage request SA-4, §4.4.4)*, `SPEC-0007`/`SPEC-0010` *(ingestion connectors that resolve vendor symbols through `EntityResolver`)*.
+- **Consumers (soft, not blocking):** `SPEC-0026` *(composition host: runs the service, holds the BYOK keys and serves the remote port, §4.6)*, `SPEC-0006` Amendment A4, the desktop host bridge *(attaches the port on the desktop, §4.6 item 8)*, `SPEC-0014` *(MCP tool `sentinel_entity_resolve`, storage request SA-4, §4.4.4)*, `SPEC-0007`/`SPEC-0010` *(ingestion connectors that resolve vendor symbols through `EntityResolver`)*.
 - **Closes:** Open Risk **R1** (`docs/ledger.json`, severity high).
 - **Target Subsystem(s):** `crates/sentinel-core` (new `rosetta` module), `crates/sentinel-storage` (Rosetta tables in the SQLite state store), `crates/sentinel-providers` (new `rosetta` connectors and service), `apps/desktop/src-tauri` (identity chain behind `resolve_identity`), `apps/desktop/src/ipc` (identity mapper).
 - **Branch / Worktree Convention:** `feat/spec-0025-entity-resolution-rosetta-stone`
@@ -21,7 +21,7 @@
 > - **`ResolvedIdentity.asset_class` / `InstrumentRecord.asset_class` are `Option<AssetClass>`.**
 > - **GLEIF `registeredAs` is CNPJ / `BR` only** and requires the Receita Federal registration-authority code; SEC CIK no longer uses that route.
 > - **Exchange and security-type tables revalidated:** composite vs local exchCodes separated; Units, FIIs, BDRs and preferred shares mapped (§4.1.4, §4.3.2).
-> - **Ownership:** CS-1/CS-2 are owned by this Spec (not SPEC-0011); CS-4 is `SPEC-0006 Amendment A3`; CS-5 desktop bridge goes to the SPEC-0006 desktop host-bridge follow-up; shared serialization points are declared (§2).
+> - **Ownership:** CS-1/CS-2 are owned by this Spec (not SPEC-0011); CS-4 is applied by this Spec's own desktop hunks *(R9 correction, 2026-12-08: this line first named `SPEC-0006 Amendment A3`, but F-D3 took that number and no SPEC-0006 amendment carries CS-4; see §4.8)*; CS-5 desktop bridge goes to SPEC-0006 Amendment A4, the desktop host bridge; shared serialization points are declared (§2).
 >
 > **Pre-flight facts (Architect, 2026-12-07, audited against `main` @ `bfd75b9`).** These facts constrain the design below.
 > - **Core identity types are frozen.** `crates/sentinel-core/src/entity.rs` already defines `Figi`, `Lei`, `Isin`, `Cusip`, `Sedol`, `Cnpj`, `CvmCode`, `SecCik`, `OpenDataId`, `ExchangeMic`, `CurrencyCode`, `ResolutionState` (default `Pending`), `ParentRelationship` (default `NoReportedParent`, `proves_independence() == false`), `SanctionsFlag`, `EntityNode`, `InstrumentNode`, `VendorTickerMapping` and the sync, object-safe `EntityResolver`. This Spec **does not edit `entity.rs`**. Every new type lives in a new module, `sentinel_core::rosetta`.
@@ -87,9 +87,14 @@ The implementing agent may create or modify **ONLY** the paths below, inside an 
 - `crates/sentinel-providers/src/lib.rs` *(hunk, owned by this Spec: CS-1)*: `#[cfg(sentinel_has_rosetta)] pub mod rosetta;` plus one module-doc line naming `sentinel_has_rosetta` next to the existing cfg names.
 - `crates/sentinel-providers/src/http/transport.rs`, `crates/sentinel-providers/src/http/gateway.rs` *(hunk, owned by this Spec: CS-2)*: the additive POST surface of §4.3.1, including the `RecordedRequest` `method`/`body` capture in `ScriptedTransport`. `HttpGateway::get` keeps its signature and behaviour byte-for-byte, and every existing test passes unchanged.
 
-**Desktop (`apps/desktop`)**: touched only after SPEC-0006 is merged; CS-4 (SPEC-0006 Amendment A3) applies if it has landed, otherwise the CS-4 *(fallback)* hunks below apply. It is a sequential hand-over, never concurrent.
-- `apps/desktop/src-tauri/src/commands/identity.rs` *(hunk)*: `resolve_identity` delegates to `identity::chain::resolve` (§4.5). Add `mod chain; mod snapshot;` and `pub use chain::{IdentityState, attach_identity_port};`. If CS-4 has not landed, the same file also receives the two DTO fields `lei`/`openDataId` (§4.5.3).
-- `apps/desktop/src-tauri/src/commands/mod.rs` *(fallback for CS-4, hunk)*: change `mod identity;` to `pub mod identity;`, only if SPEC-0006 A3 has not already declared it public. No other line.
+**Desktop (`apps/desktop`)**: touched only after SPEC-0006 is merged (it is). **CS-4 has not landed on `main` as a change, and no other Spec will land it.** The number it was reserved under, SPEC-0006 Amendment A3, went to F-D3 (`docs/ledger.json` R9). State on `main` @ `441e81f`:
+  - item (c) already holds: `commands/mod.rs:10` declares `pub mod identity;`;
+  - item (a) does not: `ResolvedIdentityDto` has no `lei`/`openDataId`;
+  - item (b) does not: `AppState` has no identity field, and `entity_resolver` is `None`.
+
+  This Spec therefore **always** applies the CS-4 (a) and (b) hunks below; they are not conditional. The (c) hunk is applied only if `main` no longer declares `pub mod identity;`. It is a sequential hand-over, never concurrent.
+- `apps/desktop/src-tauri/src/commands/identity.rs` *(hunk)*: `resolve_identity` delegates to `identity::chain::resolve` (§4.5). Add `mod chain; mod snapshot;` and `pub use chain::{IdentityState, attach_identity_port};`. The same file also receives the two DTO fields `lei`/`openDataId` (§4.5.3; CS-4 (a), always applied).
+- `apps/desktop/src-tauri/src/commands/mod.rs` *(CS-4 (c), hunk)*: already satisfied on `main` (`pub mod identity;` at line 10), so this path normally drops out of the diff. Only if `main` declares `mod identity;` at branch time does this Spec change that one line to `pub mod identity;`. No other line.
 - `apps/desktop/src-tauri/src/commands/identity/**` *(new)*: `chain.rs`, `snapshot.rs`.
 - `apps/desktop/src-tauri/src/state.rs` *(hunk, shared)*: one field `pub identity: crate::commands::identity::IdentityState`, initialised in the existing constructor. The SPEC-0006 `entity_resolver` slot is set to `Some(identity.index())` (§4.5.1).
 - `apps/desktop/src-tauri/tests/identity_rosetta.rs` *(new)*
@@ -103,8 +108,8 @@ The implementing agent may create or modify **ONLY** the paths below, inside an 
 - `crates/sentinel-squant/**`, `apps/desktop/src-tauri/src/squant/**`, `python/**` (`SPEC-0009`, `SPEC-0015`–`SPEC-0018`)
 - `crates/sentinel-llm/**` (`SPEC-0012`), `crates/sentinel-mcp/**` (`SPEC-0014`), `crates/sentinel-extract/**` (`SPEC-0013`)
 - `apps/desktop/src/widgets/**` (`SPEC-0008`), `apps/desktop/src/shell/**`, `src/command-bar/**`, `src/registry/bootstrap.ts` (`SPEC-0005`/`SPEC-0011`)
-- `apps/desktop/src-tauri/src/lib.rs`, `ipc_error.rs`, `datahub/**`, `commands/{datahub,storage,workspace,byok,health}.rs`, `arrow_ipc.rs` (`SPEC-0006` legacy; `SPEC-0015` adds one `IpcError` variant). `commands/mod.rs` is reserved except for the single CS-4 fallback hunk above.
-- `crates/sentinel-host/**` (`SPEC-0026`) and the desktop host-bridge module (`apps/desktop/src-tauri/src/host/**`, the SPEC-0006 desktop host-bridge follow-up). Those plug in only through the public `RosettaService` API and the `attach_identity_port` function (§4.6) and never edit SPEC-0025 paths.
+- `apps/desktop/src-tauri/src/lib.rs`, `ipc_error.rs`, `datahub/**`, `commands/{datahub,storage,workspace,byok,health}.rs`, `arrow_ipc.rs` (`SPEC-0006` legacy; `SPEC-0015` adds one `IpcError` variant). `commands/mod.rs` is reserved except for the single CS-4 hunk above.
+- `crates/sentinel-host/**` (`SPEC-0026`) and the desktop host-bridge module (`apps/desktop/src-tauri/src/host/**`, SPEC-0006 Amendment A4). Those plug in only through the public `RosettaService` API and the `attach_identity_port` function (§4.6) and never edit SPEC-0025 paths.
 - Every path owned by `SPEC-0020`…`SPEC-0024`, **except** the hunks that this Spec and those Specs both place in the shared serialization points below. Co-owning a hunk in a shared file does not give either Spec any other line of that file.
 
 ### Shared Serialization Points (rebase and regenerate, never hand-merge)
@@ -133,7 +138,7 @@ Several Specs add narrow, disjoint hunks to the same files. The **rule** (adopte
 
 ## 3. Out of Scope
 
-- **Running the service in production.** That means process placement, opening the vault, passing BYOK keys, the scheduler loop, the host side of the desktop↔host transport, and buffering unresolved vendor symbols at ingestion. All of it belongs to the composition host `SPEC-0026` (§4.6). The desktop side of the transport and the single `attach_identity_port` call belong to the SPEC-0006 desktop host-bridge follow-up. This Spec ships library code plus a test-only wiring.
+- **Running the service in production.** That means process placement, opening the vault, passing BYOK keys, the scheduler loop, the host side of the desktop↔host transport, and buffering unresolved vendor symbols at ingestion. All of it belongs to the composition host `SPEC-0026` (§4.6). The desktop side of the transport and the single `attach_identity_port` call belong to SPEC-0006 Amendment A4 (the desktop host bridge). This Spec ships library code plus a test-only wiring.
 - **Bulk imports:** the GLEIF Golden Copy, GLEIF ISIN↔LEI and BIC↔LEI mapping files, the OpenData.org bulk download (its **only** distribution channel; a future bulk-import Spec, CS-10), and OpenSanctions bulk datasets. Resolution is on demand and incremental.
 - **Any live OpenData.org network call.** OpenData.org has no public REST API; this Spec ships only the `OpenDataSource` trait and a fixture-backed implementation.
 - **Recording live OpenSanctions output** in any form (CC BY-NC 4.0). Changing that needs the owner's written confirmation of a commercial OpenSanctions licence and a Spec amendment.
@@ -915,7 +920,7 @@ impl StateStore {
 }
 ```
 
-- **`apply`** runs one `BEGIN IMMEDIATE` transaction. It executes the `RosettaWriteOp`s verbatim (the plan comes from core `plan_upsert`) and bumps `rosetta_meta.generation` exactly once. Inserted versions get `generation = new`, superseded versions get `superseded_generation = new`, and `apply` returns the new generation. `PutInstrumentVersion` / `PutEntityVersion` insert the key row first (`INSERT OR IGNORE` into `*_keys`), then supersede the current version, if any, and insert the new one.
+- **`apply`** runs one `BEGIN IMMEDIATE` transaction, and a batch holds **at most 5,000 `RosettaWriteOp`s** *(2026-12-09, PR #68: the SPEC-0003 A3 W5 named exception is bounded to ≤ 2 s)*. A larger plan is applied as consecutive batches, each atomic with its own generation bump. An ignored release-mode test `apply_cap_batch_commits_within_two_seconds` asserts that a 5,000-op batch commits in under 2 s. Gate P4 (3,000 ops, < 80 ms) is unchanged. It executes the `RosettaWriteOp`s verbatim (the plan comes from core `plan_upsert`) and bumps `rosetta_meta.generation` exactly once. Inserted versions get `generation = new`, superseded versions get `superseded_generation = new`, and `apply` returns the new generation. `PutInstrumentVersion` / `PutEntityVersion` insert the key row first (`INSERT OR IGNORE` into `*_keys`), then supersede the current version, if any, and insert the new one.
 - **`delta_since(g)`** returns every version row with `generation > g` **or** `superseded_generation > g`, so a remote index learns about closes as well as inserts. `stale()` reads only `rosetta_revalidation`.
 - **Failure.** A constraint failure, such as a second open verified alias, a supersede that matched zero rows, or an identifier alias without a composite scope, rolls back the **whole** batch and returns `StorageError::Sqlite` (or `StorageError::InvalidData` for the zero-row supersede).
 - **Threading.** Every call runs through the existing `blocking::Connection` (`spawn_blocking`, S2).
@@ -951,7 +956,7 @@ pub struct IdentityState {
     index: Arc<SharedRosettaIndex>,                               // starts RosettaIndex::empty()
     loaded: tokio::sync::OnceCell<()>,                            // lazy initial snapshot from StateStore
     last_refresh: std::sync::Mutex<Option<tokio::time::Instant>>, // short sections only
-    remote: std::sync::OnceLock<Arc<dyn IdentityResolutionPort>>, // set once by the SPEC-0006 desktop host-bridge follow-up
+    remote: std::sync::OnceLock<Arc<dyn IdentityResolutionPort>>, // set once by SPEC-0006 A4 (desktop host bridge)
     negative: std::sync::Mutex<NegativeLru>,                      // 256 entries, TTL 60 s, in-memory only
 }
 impl IdentityState { pub fn index(&self) -> Arc<dyn EntityResolver + Send + Sync>; }
@@ -989,14 +994,14 @@ The local snapshot is loaded **before** anything consults the index, so a known 
 - The TS side (SPEC-0011) applies the result through the `LayoutManager` method that never calls `pushUndo()`. That apply is a no-op if the panel was closed or retargeted during the ≤ 2.5 s await.
 
 #### 4.5.3 DTO and TS additions (all additive)
-- **`ResolvedIdentityDto`** gains `lei: Option<String>` and `openDataId: Option<String>` (pre-declared always-`None` by SPEC-0006 A3, CS-4; this Spec only fills them). Both are `null` when unknown and never placeholders. `openDataId` stays `null` live until the OpenData bulk import lands (CS-10). `assetClass` stays SPEC-0006's `Option<String>` and is `null` whenever `ResolvedIdentity.asset_class` is `None`. `resolution` stays exactly `"canonical_input" | "deterministic_verified"`; the bindings are regenerated.
+- **`ResolvedIdentityDto`** gains `lei: Option<String>` and `openDataId: Option<String>` (added by this Spec under CS-4 (a), §2; R9: the former "pre-declared by SPEC-0006 A3" route does not exist). Both are `null` when unknown and never placeholders. `openDataId` stays `null` live until the OpenData bulk import lands (CS-10). `assetClass` stays SPEC-0006's `Option<String>` and is `null` whenever `ResolvedIdentity.asset_class` is `None`. `resolution` stays exactly `"canonical_input" | "deterministic_verified"`; the bindings are regenerated.
 - **`CanonicalIdentity`** (`registry/contracts.ts`, CS-3) gains `readonly lei?: string; readonly openDataId?: string`.
 - **`src/ipc/identity.ts`** maps the DTO to `CanonicalIdentity`. It omits null fields to satisfy `exactOptionalPropertyTypes`, and imports nothing from `shell/**` or `registry/bootstrap.ts`.
 - **No new IPC command, no new `IpcError` variant, no new handler registration.** `src-tauri/src/lib.rs` is untouched.
 
 ### 4.6 Composition host contract (NOT implemented here)
 
-The obligations are split by crate boundary. **Host side** belongs to SPEC-0026 (`crates/sentinel-host/**`). **Desktop side** belongs to the SPEC-0006 desktop host-bridge follow-up (the `apps/desktop/src-tauri/src/host/` supervisor + `HostDataHubBridge` edit that SPEC-0026 §4.8 routes to SPEC-0006). SPEC-0026 owns no `apps/desktop/**` path.
+The obligations are split by crate boundary. **Host side** belongs to SPEC-0026 (`crates/sentinel-host/**`). **Desktop side** belongs to SPEC-0006 Amendment A4, the desktop host bridge (the `apps/desktop/src-tauri/src/host/` supervisor + `HostDataHubBridge` edit that SPEC-0026 §4.8 routes to SPEC-0006). SPEC-0026 owns no `apps/desktop/**` path.
 
 **Host side: SPEC-0026 MUST:**
 1. **Build the gateways.** Construct the three `HttpGateway`s (`openfigi`, `gleif`, `opensanctions`) from `register_rosetta_providers` manifests, using the keyed OpenFIGI profile only when a key is present. Pass `opendata: None` until CS-10 lands.
@@ -1007,7 +1012,7 @@ The obligations are split by crate boundary. **Host side** belongs to SPEC-0026 
 6. **Serve the port.** Serve `RosettaService` as an `IdentityResolutionPort` behind SPEC-0026's `identity.resolve` `SHP1` op.
 7. **Feed connector identifiers.** Pass COTAHIST dated listings to `ingest_listing_history`, and SEC EDGAR / CVM identifiers to `link_entity_identifiers`.
 
-**Desktop side: the SPEC-0006 desktop host-bridge follow-up MUST:**
+**Desktop side: SPEC-0006 Amendment A4 (the desktop host bridge) MUST:**
 8. Implement `IdentityResolutionPort` over the `SHP1` `identity.resolve` op, with no HTTP crate and no `sentinel-providers` (S1), and call `crate::commands::identity::attach_identity_port` **exactly once** after the host handshake.
 
 ### 4.7 Rule S1 and `tools/check_deps.py`
@@ -1027,8 +1032,8 @@ The obligations are split by crate boundary. **Host side** belongs to SPEC-0026 
 | **CS-1** | **SPEC-0025 (owned here, not a fallback)** | The `sentinel_has_rosetta` cfg hook in `crates/sentinel-providers/build.rs` and `#[cfg(sentinel_has_rosetta)] pub mod rosetta;` in `src/lib.rs`, mirroring the SPEC-0004 stream/global hooks. SPEC-0011's closed boundary protects `crates/sentinel-providers/**`, so it cannot own them | — (always in this Spec's diff) |
 | **CS-2** | **SPEC-0025 (owned here, not a fallback)** | Additive POST surface on `HttpGateway`/`GatewayRequest`, plus `RecordedRequest.method`/`body` capture in `ScriptedTransport` (§4.3.1). No other Spec needs it: SPEC-0007 Hyperliquid makes no REST calls | — (always in this Spec's diff); `get` stays byte-identical |
 | **CS-3** | SPEC-0011 | Freeze `CanonicalIdentity` with optional `lei?` and `openDataId?` from the start | SPEC-0025 applies the two-field additive hunk |
-| **CS-4** | **SPEC-0006 Amendment A3** (A2 already exists: the SPEC-0011 sync) | (a) Pre-declare `ResolvedIdentityDto.lei: Option<String>` and `openDataId: Option<String>` as always-`None` in `commands/identity.rs`; (b) set the `AppState` `EntityResolver` slot (an `Arc`) at construction; (c) declare **`pub mod identity;`** in `commands/mod.rs`, so `state.rs` and the host bridge can name `crate::commands::identity::{IdentityState, attach_identity_port}`. SPEC-0023 already assumes the same pattern for `pub mod rms;` | SPEC-0025 makes the §4.5 hunks in `state.rs` and `commands/identity.rs` (including the two DTO fields), and the one-line `commands/mod.rs` fallback hunk (§2) |
-| **CS-5** | **Host side:** SPEC-0026. **Desktop side:** the SPEC-0006 desktop host-bridge follow-up | Host: §4.6 items 1–7 (`RosettaService` construction with `opendata: None`, single read-write Rosetta writer, `maintenance_tick` scheduling, keyed OpenFIGI profile, `register_rosetta_providers`, `service.index()` to `transform_data`, BYOK notice — wired in SPEC-0026 §4.4.2). Desktop: §4.6 item 8 (`attach_identity_port` exactly once). Neither edits a SPEC-0025 path | R1 is closed at the contract level; live FIGIs need both |
+| **CS-4** | **SPEC-0025 (applied here; R9).** It was reserved as SPEC-0006 Amendment A3, which F-D3 took (2026-12-08); no SPEC-0006 amendment carries it | (a) add `ResolvedIdentityDto.lei: Option<String>` and `openDataId: Option<String>` in `commands/identity.rs` (filled by §4.5; `None` when unknown); (b) set the `AppState` `EntityResolver` slot (an `Arc`) at construction; (c) declare **`pub mod identity;`** in `commands/mod.rs`, so `state.rs` and the host bridge can name `crate::commands::identity::{IdentityState, attach_identity_port}`. SPEC-0023 already assumes the same pattern for `pub mod rms;` | **Not conditional:** CS-4 has not landed and nothing else will land it, so SPEC-0025 always makes the §4.5 hunks in `state.rs` and `commands/identity.rs` (including the two DTO fields). Item (c) already holds on `main` (`commands/mod.rs:10`), so the one-line `commands/mod.rs` hunk (§2) applies only if that line has regressed |
+| **CS-5** | **Host side:** SPEC-0026. **Desktop side:** SPEC-0006 Amendment A4 (desktop host bridge) | Host: §4.6 items 1–7 (`RosettaService` construction with `opendata: None`, single read-write Rosetta writer, `maintenance_tick` scheduling, keyed OpenFIGI profile, `register_rosetta_providers`, `service.index()` to `transform_data`, BYOK notice — wired in SPEC-0026 §4.4.2). Desktop: §4.6 item 8 (`attach_identity_port` exactly once). Neither edits a SPEC-0025 path | R1 is closed at the contract level; live FIGIs need both |
 | **CS-6** | SPEC-0014 | Map `RosettaReader::lookup_identifier` → `EntityCandidate` (SA-4), using the frozen `IdentifierKind` ↔ `id_type` table (§4.1.3). Obtain the SQLite path through its own config (`ReadOnlyStoragePaths` has no `sqlite_path`; adding one is a storage amendment SPEC-0014 owns). Drop `redistributable == false` rows from exports, and render `attribution` wherever screening-derived rows are shown | `sentinel_entity_resolve` stays `DATASET_UNAVAILABLE` |
 | **CS-7** | Architect / ledger | On merge: close R1, add SPEC-0025 to the wave table, record the migration number (§4.4.1), keep SA-4 marked fulfilled, register the shared serialization points of §2 with SPEC-0014 SA-8, SPEC-0022 and SPEC-0023, and record CS-10 as an open risk. `tools/check_deps.py`: **no change** | — |
 | **CS-8** | SPEC-0011 (shell no-undo path) | Its regression test must cover a resolution that settles ≥ 1 macrotask after open, with the enriched fields, and must assert the undo stack length is unchanged. Confirm it is in SPEC-0011 §7 before SPEC-0011 merges; otherwise route it to a follow-up | Covered only by the Rust-side invariant test |
@@ -1209,7 +1214,7 @@ git diff --name-only origin/main...HEAD
   It asserts that **none** of those strings, case-insensitively, appears in any captured event or span field. The test fails if the capture is empty.
 - [ ] The P1–P11 literal outputs are pasted and every gate holds.
 - [ ] `git diff --exit-code` on `Cargo.lock`, every `Cargo.toml`, `tools/` and `entity.rs` is empty.
-- [ ] Every command in Section 6 exits with code `0` (including `D3_CLOSE_AND_OPEN_OK` and `SYNTHETIC_FIXTURES_OK`), and literal outputs are recorded in `.sentinel/handoff.json`. The owned CS-1/CS-2 hunks and each fallback hunk applied (CS-3, CS-4) are listed explicitly in the handoff.
+- [ ] Every command in Section 6 exits with code `0` (including `D3_CLOSE_AND_OPEN_OK` and `SYNTHETIC_FIXTURES_OK`), and literal outputs are recorded in `.sentinel/handoff.json`. The owned CS-1/CS-2 hunks, the always-applied CS-4 hunks and the CS-3 fallback hunk (if applied) are listed explicitly in the handoff.
 - [ ] Shared serialization points (§2) were rebased and regenerated, never hand-merged. `bindings.ts` is byte-identical to a fresh `SENTINEL_WRITE_BINDINGS=1` export on the rebased branch.
 - [ ] `git diff --name-only origin/main...HEAD` contains zero files outside Section 2.
 - [ ] The branch was pushed with a draft PR from the start, CI is green on the PR, and the review was done on the PR diff.
