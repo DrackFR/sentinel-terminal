@@ -228,7 +228,7 @@ pub async fn scan_gated(
 /// `InvalidArgument` for a name outside [`MAPPINGS`]; `VaultLocked` and host-code errors from
 /// `put`.
 pub async fn import_selected<S, F, Fut>(
-    source: &S,
+    source: Arc<S>,
     prefix: &str,
     selected: &[String],
     overwrite: &[String],
@@ -236,7 +236,7 @@ pub async fn import_selected<S, F, Fut>(
     put: F,
 ) -> Result<PersonalBbImportDto, IpcError>
 where
-    S: CredentialSource + ?Sized,
+    S: CredentialSource + ?Sized + 'static,
     F: Fn(&'static str, &'static str, Zeroizing<String>) -> Fut,
     Fut: Future<Output = Result<(), IpcError>>,
 {
@@ -268,9 +268,15 @@ where
             out.failed.push(fail("already set"));
             continue;
         }
-        let value = source
-            .read(&format!("{prefix}{}", mapping.pbb_name))
-            .and_then(|bytes| text_of(&bytes));
+        // Credential Manager reads are blocking OS calls (rule S2): off the async runtime.
+        // The value stays in `Zeroizing` and is never logged.
+        let target = format!("{prefix}{}", mapping.pbb_name);
+        let reader = Arc::clone(&source);
+        let value = tokio::task::spawn_blocking(move || {
+            reader.read(&target).and_then(|bytes| text_of(&bytes))
+        })
+        .await
+        .map_err(|_| IpcError::internal("personalbb_import_task"))?;
         let Some(value) = value else {
             out.failed.push(fail("not found"));
             continue;
@@ -333,7 +339,7 @@ pub async fn personalbb_import(
         .collect();
     let host = state.host.clone();
     import_selected(
-        state.personalbb.as_ref(),
+        Arc::clone(&state.personalbb),
         prefix,
         &names,
         &overwrite,
@@ -482,14 +488,14 @@ mod tests {
 
     #[tokio::test]
     async fn import_writes_only_the_ticked_names_through_the_put_path() {
-        let fake = Fake::new(&[
+        let fake = Arc::new(Fake::new(&[
             ("PersonalBB/BRAPI_TOKEN", "brapi-secret\n"),
             ("PersonalBB/TIINGO_API_KEY", "tiingo-secret"),
             ("PersonalBB/FRED_API_KEY", "fred-secret"),
-        ]);
+        ]));
         let puts = Puts::default();
         let out = import_selected(
-            &fake,
+            Arc::clone(&fake),
             PROD_PREFIX,
             &["BRAPI_TOKEN".to_owned(), "FRED_API_KEY".to_owned()],
             &[],
@@ -514,13 +520,13 @@ mod tests {
 
     #[tokio::test]
     async fn a_rejected_value_is_reported_and_the_rest_still_import() {
-        let fake = Fake::new(&[
+        let fake = Arc::new(Fake::new(&[
             ("PersonalBB/SEC_USER_AGENT", "App someone@example.com"),
             ("PersonalBB/BRAPI_TOKEN", CANARY),
-        ]);
+        ]));
         let puts = Puts::default();
         let out = import_selected(
-            &fake,
+            Arc::clone(&fake),
             PROD_PREFIX,
             &["SEC_USER_AGENT".to_owned(), "BRAPI_TOKEN".to_owned()],
             &[],
@@ -541,9 +547,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_locked_vault_aborts_and_unknown_names_are_refused() {
-        let fake = Fake::new(&[("PersonalBB/BRAPI_TOKEN", CANARY)]);
+        let fake = Arc::new(Fake::new(&[("PersonalBB/BRAPI_TOKEN", CANARY)]));
         let locked = import_selected(
-            &fake,
+            Arc::clone(&fake),
             PROD_PREFIX,
             &["BRAPI_TOKEN".to_owned()],
             &[],
@@ -554,7 +560,7 @@ mod tests {
         assert_eq!(locked.unwrap_err(), IpcError::VaultLocked);
         let puts = Puts::default();
         let unknown = import_selected(
-            &fake,
+            Arc::clone(&fake),
             PROD_PREFIX,
             &["POLYGON_API_KEY".to_owned()],
             &[],
@@ -568,10 +574,10 @@ mod tests {
 
     #[tokio::test]
     async fn import_in_a_dev_profile_reads_only_dev_targets() {
-        let fake = Fake::new(&[("PersonalBB/BRAPI_TOKEN", CANARY)]);
+        let fake = Arc::new(Fake::new(&[("PersonalBB/BRAPI_TOKEN", CANARY)]));
         let puts = Puts::default();
         let out = import_selected(
-            &fake,
+            Arc::clone(&fake),
             target_prefix(Some(StorageProfile::Test)),
             &["BRAPI_TOKEN".to_owned()],
             &[],
@@ -611,11 +617,11 @@ mod tests {
 
     #[tokio::test]
     async fn an_already_set_row_is_skipped_unless_explicitly_overwritten() {
-        let fake = Fake::new(&[
+        let fake = Arc::new(Fake::new(&[
             ("PersonalBB/BRAPI_TOKEN", "new-brapi"),
             ("PersonalBB/FRED_API_KEY", "new-fred"),
             ("PersonalBB/TIINGO_API_KEY", "new-tiingo"),
-        ]);
+        ]));
         let existing = set_rows(&[("brapi", "api_key"), ("fred_alfred", "api_key")]);
         let puts = Puts::default();
         let names = [
@@ -624,7 +630,7 @@ mod tests {
             "TIINGO_API_KEY".to_owned(),
         ];
         let out = import_selected(
-            &fake,
+            Arc::clone(&fake),
             PROD_PREFIX,
             &names,
             &["FRED_API_KEY".to_owned()],

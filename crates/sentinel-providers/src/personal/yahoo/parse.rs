@@ -570,10 +570,16 @@ enum SplitScale {
     Inconclusive,
 }
 
+/// Smallest `|ln ratio|` for which an ex-date price jump can prove history is not re-scaled
+/// (about a 42% move): well above the day-to-day noise of a listed stock.
+const UNADJUSTED_MIN_LN_RATIO: f64 = 0.35;
+
 /// Compares, on Yahoo's scale, the last close before `ex_date` with the open and close of the
 /// first session on or after it. Unadjusted history shows a jump of about `ratio`
 /// (`num / den`); adjusted history shows about 1. A price counts toward one side only when its
 /// log-distance to that side is within a quarter of `|ln ratio|` and smaller than to the other.
+/// `Unadjusted` additionally needs both the open and the close to agree and a large ratio
+/// ([`UNADJUSTED_MIN_LN_RATIO`]).
 fn split_scale(bars: &BTreeMap<Date, SplitAdjBar>, ex_date: Date, ratio: f64) -> SplitScale {
     let ln_ratio = ratio.ln();
     if !ln_ratio.is_finite() {
@@ -595,20 +601,28 @@ fn split_scale(bars: &BTreeMap<Date, SplitAdjBar>, ex_date: Date, ratio: f64) ->
     let margin = ln_ratio.abs() / 4.0;
     let mut seen = false;
     let mut all_adjusted = true;
-    for price in [on.open, Some(on.close)].into_iter().flatten() {
-        if !(price.is_finite() && price > 0.0) {
+    // Per price: does the jump across the ex-date match the split ratio?
+    let mut matches_ratio = [false; 2];
+    for (i, price) in [on.open, Some(on.close)].into_iter().enumerate() {
+        let Some(price) = price.filter(|p| p.is_finite() && *p > 0.0) else {
             continue;
-        }
+        };
         seen = true;
         let jump = (before.close / price).ln();
         let to_one = jump.abs();
         let to_ratio = (jump - ln_ratio).abs();
-        if to_ratio <= margin && to_ratio < to_one {
-            return SplitScale::Unadjusted;
-        }
+        matches_ratio[i] = to_ratio <= margin && to_ratio < to_one;
         if !(to_one <= margin && to_one < to_ratio) {
             all_adjusted = false;
         }
+    }
+    // "Not re-scaled" is claimed only on strong evidence: the open AND the close must both
+    // show the ratio jump, and the ratio itself must be well clear of ordinary one-day moves
+    // (|ln ratio| >= UNADJUSTED_MIN_LN_RATIO, i.e. outside about 0.70..1.42). A small-ratio
+    // split (11:10) cannot be told from a real ~10% move on adjusted history, so it stays
+    // inconclusive: refused only while recent, never as "not re-scaled".
+    if matches_ratio == [true, true] && ln_ratio.abs() >= UNADJUSTED_MIN_LN_RATIO {
+        return SplitScale::Unadjusted;
     }
     if seen && all_adjusted {
         SplitScale::Adjusted
@@ -1201,6 +1215,55 @@ mod tests {
             run(&body, Some(day(3, 13)), Some(day(3, 19)), CAPTURE),
             "not re-scaled",
         );
+    }
+
+    #[test]
+    fn small_ratio_split_with_a_big_ex_date_move_on_adjusted_history_is_trusted() {
+        // 11:10 bonus issue on 03-17; history is re-scaled, and the stock fell 9% that day.
+        let rows = [
+            row(day(3, 13), 99.0),
+            row(day(3, 14), 100.0),
+            row(day(3, 17), 91.0),
+            row(day(3, 18), 91.5),
+        ];
+        let body = chart(&rows, &[(day(3, 17), 11.0, 10.0)], "", true);
+        let out = run(
+            &body,
+            Some(day(3, 13)),
+            Some(day(5, 30)),
+            "2025-06-02T18:00:00Z",
+        )
+        .unwrap();
+        assert_eq!(out.bars.len(), 4);
+        // Only refused while recent, because the check is inconclusive.
+        assert_refused(
+            run(&body, Some(day(3, 13)), Some(day(3, 19)), CAPTURE),
+            "too recent",
+        );
+    }
+
+    #[test]
+    fn small_ratio_split_on_unadjusted_history_is_inconclusive_not_unadjusted() {
+        // 11:10 on 03-17 with history still on the old scale: the jump is ~10%, which is
+        // indistinguishable from a normal move, so it is refused only while recent.
+        let rows = [
+            row(day(3, 13), 109.0),
+            row(day(3, 14), 110.0),
+            row(day(3, 17), 100.0),
+            row(day(3, 18), 100.5),
+        ];
+        let body = chart(&rows, &[(day(3, 17), 11.0, 10.0)], "", true);
+        assert_refused(
+            run(&body, Some(day(3, 13)), Some(day(3, 19)), CAPTURE),
+            "too recent",
+        );
+        let out = run(
+            &body,
+            Some(day(3, 13)),
+            Some(day(5, 30)),
+            "2025-06-02T18:00:00Z",
+        );
+        assert!(out.is_ok(), "{out:?}");
     }
 
     #[test]
