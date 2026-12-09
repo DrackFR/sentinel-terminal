@@ -65,6 +65,9 @@ pub const MARKETS: &[&str] = &[
     "korea",
     "india",
     "australia",
+    // Futures (B3 DI1, CBOT fed funds) and government bond yields (`GC`, `WIRP`).
+    "futures",
+    "bonds",
 ];
 
 /// The columns of a [`ScanQuote`], in request order.

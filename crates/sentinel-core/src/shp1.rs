@@ -1222,11 +1222,15 @@ pub enum ControlOp {
     NewsBacklog,
     /// `cb.snapshot` (SPEC-0021 A4; Desktop only)
     CbSnapshot,
+    /// `market.intraday` (SPEC-0011 C2; Desktop only)
+    MarketIntraday,
+    /// `market.rates` (SPEC-0021 A5; Desktop only)
+    MarketRates,
 }
 
 impl ControlOp {
     /// Every op, in §4.3.4 table order with the M1 ops after their family.
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 31] = [
         Self::HealthPing,
         Self::DataHubSubscribe,
         Self::DataHubUnsubscribe,
@@ -1256,6 +1260,8 @@ impl ControlOp {
         Self::MarketCryptoSnapshot,
         Self::NewsBacklog,
         Self::CbSnapshot,
+        Self::MarketIntraday,
+        Self::MarketRates,
     ];
 
     /// The op string (`"health.ping"`, ...).
@@ -1291,6 +1297,8 @@ impl ControlOp {
             Self::MarketCryptoSnapshot => OP_MARKET_CRYPTO_SNAPSHOT,
             Self::NewsBacklog => OP_NEWS_BACKLOG,
             Self::CbSnapshot => OP_CB_SNAPSHOT,
+            Self::MarketIntraday => OP_MARKET_INTRADAY,
+            Self::MarketRates => OP_MARKET_RATES,
         }
     }
 
@@ -1328,7 +1336,9 @@ impl ControlOp {
             | Self::MarketBars
             | Self::MarketCryptoSnapshot
             | Self::NewsBacklog
-            | Self::CbSnapshot => {
+            | Self::CbSnapshot
+            | Self::MarketIntraday
+            | Self::MarketRates => {
                 matches!(role, ClientRole::Desktop)
             }
             Self::DataHubSubscribe
@@ -3241,6 +3251,202 @@ impl CbSnapshotResp {
             });
         if !ok {
             return Err(wire_error("shp1 cb_snapshot: non-finite number"));
+        }
+        Ok(())
+    }
+}
+
+// ------------------- markets batch D (SPEC-0011 C2 / SPEC-0021 A5: GIP, GC, WIRP) -------------------
+
+/// `market.intraday` (SPEC-0011 C2, `GIP`): intraday bars of one verified listing from a
+/// personal-use source. Desktop role only. Display references kept in host memory, never
+/// persisted (an in-progress session bar is flagged `forming`, never final).
+pub const OP_MARKET_INTRADAY: &str = "market.intraday";
+/// Intervals of `market.intraday`.
+pub const INTRADAY_INTERVALS: [&str; 3] = ["1m", "5m", "15m"];
+/// Most bars one intraday answer carries.
+pub const MAX_INTRADAY_BARS: usize = 5_000;
+/// `market.rates` (SPEC-0021 A5, `GC` and `WIRP`): yield curves and implied policy-rate
+/// paths. Desktop role only; display references kept in host memory, never persisted.
+pub const OP_MARKET_RATES: &str = "market.rates";
+/// Keys of `market.rates`.
+pub const RATES_KEYS: [&str; 4] = ["GC.US", "GC.BR", "WIRP.US", "WIRP.BR"];
+/// Most curves one rates answer carries.
+pub const MAX_RATE_CURVES: usize = 8;
+/// Most points one curve carries.
+pub const MAX_RATE_POINTS: usize = 128;
+
+/// `market.intraday` request: the listing the widget shows, verified against `figi` by
+/// the host's identity service before any fetch (Rule D1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IntradayReq {
+    /// Canonical FIGI.
+    pub figi: String,
+    /// `^[A-Za-z0-9_-]{1,32}$`.
+    pub ticker: String,
+    /// `^[A-Z0-9]{2,8}$` exchange token (`B3`, `US`, a MIC).
+    pub exchange: String,
+    /// One of [`INTRADAY_INTERVALS`].
+    pub interval: String,
+    /// Knowledge cutoff, RFC 3339.
+    pub as_of: String,
+}
+
+impl IntradayReq {
+    /// Checks the FIGI, the listing shape and the closed interval set; parses `as_of`.
+    ///
+    /// # Errors
+    /// [`CoreError::InvalidPayload`].
+    pub fn validate(&self) -> Result<(crate::Figi, jiff::Timestamp), CoreError> {
+        let figi = crate::Figi::parse(&self.figi)
+            .map_err(|_| wire_error("shp1 intraday: invalid figi"))?;
+        if !is_ticker(&self.ticker) || !is_exchange_token(&self.exchange) {
+            return Err(wire_error("shp1 intraday: invalid listing"));
+        }
+        if !INTRADAY_INTERVALS.contains(&self.interval.as_str()) {
+            return Err(wire_error("shp1 intraday: unsupported interval"));
+        }
+        let as_of = parse_cutoff(&self.as_of, "shp1 intraday: as_of must be RFC 3339")?;
+        Ok((figi, as_of))
+    }
+}
+
+/// One intraday bar (open time, unix seconds UTC).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IntradayBarDto {
+    pub at: i64,
+    pub open: f64,
+    pub high: f64,
+    pub low: f64,
+    pub close: f64,
+    pub volume: Option<f64>,
+}
+
+/// `market.intraday` response.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IntradayResp {
+    pub figi: String,
+    pub interval: String,
+    pub source: MonitorSourceDto,
+    /// Bars, oldest first, all at or before `as_of`.
+    pub bars: Vec<IntradayBarDto>,
+    /// `true` when the last bar's interval had not ended at capture (an in-progress bar).
+    pub forming: bool,
+    /// Exchange IANA zone reported by the source.
+    pub exchange_tz: Option<String>,
+}
+
+impl IntradayResp {
+    /// Bounds and number checks.
+    ///
+    /// # Errors
+    /// [`CoreError::InvalidPayload`].
+    pub fn validate(&self) -> Result<(), CoreError> {
+        if self.bars.len() > MAX_INTRADAY_BARS {
+            return Err(wire_error("shp1 intraday: too many bars"));
+        }
+        let ok = self.bars.iter().all(|b| {
+            b.open.is_finite()
+                && b.high.is_finite()
+                && b.low.is_finite()
+                && b.close.is_finite()
+                && b.volume.is_none_or(f64::is_finite)
+        });
+        if !ok {
+            return Err(wire_error("shp1 intraday: non-finite number"));
+        }
+        Ok(())
+    }
+}
+
+/// `market.rates` request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RatesReq {
+    /// One of [`RATES_KEYS`].
+    pub key: String,
+    /// Knowledge cutoff, RFC 3339.
+    pub as_of: String,
+}
+
+impl RatesReq {
+    /// Checks the closed key set and parses `as_of`.
+    ///
+    /// # Errors
+    /// [`CoreError::InvalidPayload`].
+    pub fn validate(&self) -> Result<jiff::Timestamp, CoreError> {
+        if !RATES_KEYS.contains(&self.key.as_str()) {
+            return Err(wire_error("shp1 rates: unsupported key"));
+        }
+        parse_cutoff(&self.as_of, "shp1 rates: as_of must be RFC 3339")
+    }
+}
+
+/// One point of a curve: a tenor (`GC`) or a meeting (`WIRP`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RatePointDto {
+    /// `2Y`, `DI1F2028`, `Jan 27 FOMC`, …
+    pub label: String,
+    /// Years from the curve date to the tenor / maturity / meeting.
+    pub years: f64,
+    /// Rate in % p.a.; `None` when the source has no value.
+    pub value: Option<f64>,
+    /// Maturity, expiry or meeting date (`YYYY-MM-DD`).
+    pub date: Option<String>,
+    /// `WIRP`: change against the current policy rate, basis points.
+    pub change_bp: Option<f64>,
+}
+
+/// One curve of a rates answer.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RateCurveDto {
+    /// `latest`, `1W`, `1M`, `1Y` (`GC`); `market`, `survey` (`WIRP`).
+    pub id: String,
+    pub label: String,
+    /// Date the curve describes (`YYYY-MM-DD`), when known.
+    pub date: Option<String>,
+    pub source: MonitorSourceDto,
+    pub points: Vec<RatePointDto>,
+}
+
+/// `market.rates` response.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RatesResp {
+    pub key: String,
+    pub refreshing: bool,
+    /// Current policy rate (% p.a.) and its name, when known.
+    pub policy_rate: Option<f64>,
+    pub policy_label: Option<String>,
+    /// Official source of the policy rate (`bcb.sgs.432`, `fred.DFEDTARU`).
+    pub policy_source: Option<String>,
+    pub curves: Vec<RateCurveDto>,
+}
+
+impl RatesResp {
+    /// Bounds and number checks.
+    ///
+    /// # Errors
+    /// [`CoreError::InvalidPayload`].
+    pub fn validate(&self) -> Result<(), CoreError> {
+        if self.curves.len() > MAX_RATE_CURVES
+            || self.curves.iter().any(|c| c.points.len() > MAX_RATE_POINTS)
+        {
+            return Err(wire_error("shp1 rates: too many rows"));
+        }
+        let ok = finite_all(&[self.policy_rate])
+            && self.curves.iter().all(|c| {
+                c.points
+                    .iter()
+                    .all(|p| p.years.is_finite() && finite_all(&[p.value, p.change_bp]))
+            });
+        if !ok {
+            return Err(wire_error("shp1 rates: non-finite number"));
         }
         Ok(())
     }
@@ -5964,7 +6170,7 @@ mod m1_tests {
             assert_eq!(ControlOp::from_op(op.as_str()), Some(op));
             assert_eq!(op.to_string(), op.as_str());
         }
-        assert_eq!(seen.len(), 29);
+        assert_eq!(seen.len(), 31);
         assert_eq!(
             ControlOp::DataHubRequestSnapshot.as_str(),
             OP_DATAHUB_REQUEST_SNAPSHOT
@@ -6022,7 +6228,9 @@ mod m1_tests {
                 ControlOp::MarketBars,
                 ControlOp::MarketCryptoSnapshot,
                 ControlOp::NewsBacklog,
-                ControlOp::CbSnapshot
+                ControlOp::CbSnapshot,
+                ControlOp::MarketIntraday,
+                ControlOp::MarketRates
             ]
         );
         for role in ClientRole::ALL {
@@ -6967,6 +7175,8 @@ mod m1_tests {
                 "market.crypto_snapshot",
                 "news.backlog",
                 "cb.snapshot",
+                "market.intraday",
+                "market.rates",
             ]
         );
     }

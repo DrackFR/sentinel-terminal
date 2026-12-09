@@ -9,9 +9,10 @@ use sentinel_core::shp1::{
     authorize_op, BarsReq, BinarySecretReq, CbSnapshotReq, ClientRole, ControlOp, ControlRequest,
     ControlResponse, CryptoSnapshotReq, DataHubRequestSnapshotDto, DataHubSubscriptionReq,
     EmptyDto, ErrorPayload, HeatmapReq, HostEvent, IdentityLookupDto, IndexSnapshotReq,
-    MacroSyncReq, MoversReq, NewsBacklogReq, ProviderSetEnabledReq, ProviderStatusDto,
-    QuotaResetProviderReq, TriggerSyncReq, VaultDeleteSecretReq, VaultMetadataDto, FORBIDDEN_ROLE,
-    INVALID_ARGUMENT, INVALID_CREDENTIAL, NOT_AVAILABLE, PROTOCOL_ERROR, STORAGE, VAULT_LOCKED,
+    IntradayReq, MacroSyncReq, MoversReq, NewsBacklogReq, ProviderSetEnabledReq, ProviderStatusDto,
+    QuotaResetProviderReq, RatesReq, TriggerSyncReq, VaultDeleteSecretReq, VaultMetadataDto,
+    FORBIDDEN_ROLE, INVALID_ARGUMENT, INVALID_CREDENTIAL, NOT_AVAILABLE, PROTOCOL_ERROR, STORAGE,
+    VAULT_LOCKED,
 };
 use sentinel_core::ProviderId;
 use sentinel_providers::OptInGrant;
@@ -254,6 +255,20 @@ pub(crate) async fn dispatch_json(host: &HostInner, role: ClientRole, json: &str
         },
         ControlOp::CbSnapshot => match payload::<CbSnapshotReq>(json) {
             Ok(req) => match host.cb.snapshot(req).await {
+                Ok(resp) => ok(op, &resp),
+                Err((code, message)) => err(code, message),
+            },
+            Err(reply) => reply,
+        },
+        ControlOp::MarketIntraday => match payload::<IntradayReq>(json) {
+            Ok(req) => match host.intraday.intraday(req).await {
+                Ok(resp) => ok(op, &resp),
+                Err((code, message)) => err(code, message),
+            },
+            Err(reply) => reply,
+        },
+        ControlOp::MarketRates => match payload::<RatesReq>(json) {
+            Ok(req) => match host.rates.rates(req).await {
                 Ok(resp) => ok(op, &resp),
                 Err((code, message)) => err(code, message),
             },
