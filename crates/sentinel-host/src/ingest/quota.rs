@@ -65,6 +65,14 @@ impl Limits {
                 month: None,
                 month_symbols: Some(500),
             },
+            // Yahoo publishes no quota: a self-imposed personal-use ceiling so a runaway
+            // client never hammers the unofficial endpoints.
+            RouteProvider::Yahoo => Self {
+                hour: Some(500),
+                day: Some(3_000),
+                month: None,
+                month_symbols: None,
+            },
         }
     }
 }

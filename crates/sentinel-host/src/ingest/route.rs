@@ -4,6 +4,11 @@
 //! routed. COTAHIST and EODHD have no route arm: a B3 request without a usable brapi
 //! credential gets the brapi refusal code (`VAULT_LOCKED`, `MISSING_CREDENTIAL`, or
 //! `PROVIDER_PLAN_UNSUPPORTED` after a `plan_lacks_include_raw` mark), never a fallback.
+//!
+//! **Personal-use fallback (owner decision 2026-12-09):** each route lists the unofficial
+//! Yahoo source last. It is eligible only while `personal_use_sources_enabled` is on in
+//! `host.toml` (off by default); the BYOK provider keeps priority whenever its credential
+//! is usable, and with the setting off the route behaves exactly as above.
 
 use std::collections::HashMap;
 
@@ -20,11 +25,13 @@ pub enum RouteProvider {
     Brapi,
     /// Tiingo (US).
     Tiingo,
+    /// Yahoo Finance (B3 and US), personal use only: off by default, last in every route.
+    Yahoo,
 }
 
 impl RouteProvider {
     /// Every routed provider: the quota-ledger set of §0.5.5 for this build.
-    pub const ALL: [Self; 2] = [Self::Brapi, Self::Tiingo];
+    pub const ALL: [Self; 3] = [Self::Brapi, Self::Tiingo, Self::Yahoo];
 
     /// Provider id.
     #[must_use]
@@ -32,7 +39,14 @@ impl RouteProvider {
         match self {
             Self::Brapi => "brapi",
             Self::Tiingo => "tiingo",
+            Self::Yahoo => "yahoo",
         }
+    }
+
+    /// Whether this is a personal-use source (no credential; gated by the host setting).
+    #[must_use]
+    pub fn is_personal_use(self) -> bool {
+        sentinel_core::is_personal_use_provider_id(self.id())
     }
 
     /// Parses a routed provider id.
@@ -47,12 +61,14 @@ impl RouteProvider {
     }
 
     /// Logical vendor calls per window (§0.5.5: brapi 2 for `includeRaw` and its
-    /// refusal retry, Tiingo 1).
+    /// refusal retry, Tiingo 1; Yahoo worst case: chart, cookie, crumb, chart with crumb,
+    /// then one forced session refresh and a last chart).
     #[must_use]
     pub const fn logical_calls(self) -> u64 {
         match self {
             Self::Brapi => 2,
             Self::Tiingo => 1,
+            Self::Yahoo => 7,
         }
     }
 
@@ -96,13 +112,13 @@ impl Route {
             match token {
                 "BVMF" | "B3" | "BZ" => (
                     Market::B3,
-                    &[RouteProvider::Brapi],
+                    &[RouteProvider::Brapi, RouteProvider::Yahoo],
                     "BR",
                     "America/Sao_Paulo",
                 ),
                 "XNYS" | "XNAS" | "ARCX" | "US" => (
                     Market::Us,
-                    &[RouteProvider::Tiingo],
+                    &[RouteProvider::Tiingo, RouteProvider::Yahoo],
                     "US",
                     "America/New_York",
                 ),
@@ -115,6 +131,15 @@ impl Route {
             region,
             tz,
         })
+    }
+
+    /// The exchange token a vendor symbol mapper expects for this market.
+    #[must_use]
+    pub const fn exchange_token(&self) -> &'static str {
+        match self.market {
+            Market::B3 => "B3",
+            Market::Us => "US",
+        }
     }
 
     /// The route's `BarClock`.
@@ -263,12 +288,12 @@ mod tests {
         for token in ["BVMF", "B3", "BZ"] {
             let r = Route::for_token(token).unwrap();
             assert_eq!((r.market, r.region), (Market::B3, "BR"));
-            assert_eq!(r.providers, &[RouteProvider::Brapi]);
+            assert_eq!(r.providers, &[RouteProvider::Brapi, RouteProvider::Yahoo]);
         }
         for token in ["XNYS", "XNAS", "ARCX", "US"] {
             let r = Route::for_token(token).unwrap();
             assert_eq!((r.market, r.region), (Market::Us, "US"));
-            assert_eq!(r.providers, &[RouteProvider::Tiingo]);
+            assert_eq!(r.providers, &[RouteProvider::Tiingo, RouteProvider::Yahoo]);
         }
         for token in ["XLON", "LSE", "bvmf", ""] {
             assert!(Route::for_token(token).is_none(), "{token}");

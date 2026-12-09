@@ -4,7 +4,11 @@
 //!
 //! Request order (every failure is a synchronous `Error` reply, never a `JobFailed`):
 //! validation → route → credentials (and force bounds) → identity → failure cooldowns →
-//! need (`Fresh`) → quota reservation → single-flight and queue. The job maps sit
+//! need (`Fresh`) → quota reservation → single-flight and queue.
+//!
+//! Provider choice inside a route: the BYOK provider (brapi, Tiingo) whenever its
+//! credential is usable; otherwise, only while `personal_use_sources_enabled` is on, the
+//! personal-use Yahoo source; otherwise the BYOK provider's refusal code. The job maps sit
 //! behind a `std::sync::Mutex` that is never held across `.await` (S2).
 
 use std::collections::{BTreeSet, HashMap};
@@ -250,6 +254,35 @@ impl Ingest {
         }
     }
 
+    /// Picks the provider of `route` (module docs): the first BYOK provider whose
+    /// credential is usable, else the personal-use source when the setting is on, else
+    /// the first BYOK refusal.
+    async fn select_provider(
+        &self,
+        route: &Route,
+        now: Timestamp,
+    ) -> Result<RouteProvider, Refusal> {
+        let mut refusal: Option<Refusal> = None;
+        for &provider in route.providers {
+            if !self.sources.contains_key(&provider) {
+                continue;
+            }
+            if provider.is_personal_use() {
+                if self.config.personal_use_sources_enabled {
+                    return Ok(provider);
+                }
+                continue;
+            }
+            match self.check_credentials(provider, now).await {
+                Ok(()) => return Ok(provider),
+                Err(r) => {
+                    refusal.get_or_insert(r);
+                }
+            }
+        }
+        Err(refusal.unwrap_or((NO_ROUTE, "the provider of this route is not compiled in")))
+    }
+
     pub(crate) fn check_force(&self, figi: &str, now: Timestamp) -> Result<(), Refusal> {
         let mut table = self.table();
         if let Some(last) = table.forced_last.get(figi) {
@@ -317,18 +350,11 @@ impl Ingest {
         }
         let start = parse_date(req.start.as_ref())?;
         let end = parse_date(req.end.as_ref())?;
-        // 2. Route.
+        // 2. Route, 3. credentials (the first usable provider of the route).
         let route =
             Route::for_token(&req.exchange).ok_or((NO_ROUTE, "no route for this exchange"))?;
-        let provider = *route
-            .providers
-            .first()
-            .ok_or((NO_ROUTE, "no route for this exchange"))?;
-        if !self.sources.contains_key(&provider) {
-            return Err((NO_ROUTE, "the provider of this route is not compiled in"));
-        }
-        // 3. Credentials and force bounds.
-        self.check_credentials(provider, requested_at).await?;
+        let provider = self.select_provider(&route, requested_at).await?;
+        // 3. Force bounds.
         if req.force {
             self.check_force(figi.as_str(), requested_at)?;
         }
@@ -603,6 +629,7 @@ impl Ingest {
         // Keys are read per job and dropped (zeroized) when the job ends.
         let key = match &source {
             JobSource::Double(_) => None,
+            JobSource::Real(real) if !real.needs_key() => None,
             JobSource::Real(_) => {
                 let key = self
                     .vault
@@ -621,20 +648,23 @@ impl Ingest {
             start: Some(first),
             end: Some(spec.l_star),
         };
+        // The vendor symbol: the Sentinel ticker, or its Yahoo form (`PETR4.SA`, `BRK-B`).
+        let symbol = if spec.provider == RouteProvider::Yahoo {
+            sentinel_providers::personal::yahoo::to_yahoo_symbol(
+                &spec.ticker,
+                Some(spec.route.exchange_token()),
+            )
+            .map_err(|_| IDENTITY_MISMATCH)?
+        } else {
+            spec.ticker.clone()
+        };
         let resolver = JobResolver {
             provider: provider_id.clone(),
-            symbol: spec.ticker.clone(),
+            symbol: symbol.clone(),
             figi: spec.figi.clone(),
         };
         let fetched = source
-            .fetch(
-                &request,
-                &spec.figi,
-                &spec.ticker,
-                key,
-                &resolver,
-                &self.clock,
-            )
+            .fetch(&request, &spec.figi, &symbol, key, &resolver, &self.clock)
             .await?;
         if fetched.figi != spec.figi {
             return Err(IDENTITY_MISMATCH);
