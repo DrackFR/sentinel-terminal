@@ -98,7 +98,7 @@
 > - **A4.8 — The reconnect attempt resets after 60 s of connection, not of `Live` (§4.1 "Reconnect"; issue #29 item r16).** `attempt` resets when a session lived ≥ `ATTEMPT_RESET_AFTER` (60 s), measured from connect (`ws_supervisor.rs:62-63`, `:1457-1460`, `:1500`). *§4.1 "Reconnect" is corrected in place.* "Live" is per instrument on a multi-instrument connection, so "the session stayed `Live`" has no single meaning. The only difference: a session that keeps receiving data frames but never syncs (its snapshot fetches fail and are retried on the same connection, `:1605-1615`) also resets the backoff after 60 s. At worst that is one 50 ms reconnect per session of 60 s or more. A silent session ends at 30 s and never resets. The code PR extends the `ATTEMPT_RESET_AFTER` doc comment.
 > - **A4.9 — Keepalive acceptance window (§7 Supervisor criterion; issue #29 item r20).** The criterion says the quiet instrument is quiet "for 25 s". Its test, `quiet_instrument_gets_one_keepalive_per_10s_and_periodic_snapshot_time` (`ws_supervisor.rs:2089`), keeps the other instrument busy for 65 s and asserts 6 keepalives per quiet topic. Since keepalives are capped at one per topic per 10 s, that is exactly one per 10 s. *The §7 Supervisor criterion is corrected in place.* No code change.
 > - **A4.10 — Loopback transport in tests (§4.1 first bullet; issue #29 item r15).** The supervisor and venue contract tests use an in-memory duplex transport under paused time (`DuplexConnector`, `ws_supervisor.rs:1707-1714`). One test drives the production connector over a real TCP loopback (`polymarket/mod.rs:910`, `real_tcp_loopback_session_with_the_production_connector`). *The §4.1 first bullet is corrected in place.* No code change.
-> - **Architect notes (open; owner decision needed; tracked as §8 Q1 and Q2).**
+> - **Architect notes (decided by the owner on 2026-12-09: N1 takes option A plus C, N2 takes option (a); see Amendment A7 and §8 Q1 and Q2).**
 >   - **N1 — Recorder losses and `snapshot_id` chaining (§4.6.2, §4.6.6, §4.6.9; issue #29 item r6).** `Writer::ingest` sets the instrument's `snapshot_id` only after the over-budget and dropped-partition returns (`writer.rs:794-797`, `:805-809`, `:815-816`). A snapshot lost there, or lost to a full channel in `RecorderHandle::record` (`recorder/mod.rs:285-290`, the tee's `try_send`, which writes only an all-instrument `recorder_dropped` mark, `writer.rs:693-712`), keeps the old id, and later deltas carry it (`writer.rs:852`). `reconstruct_book_from_segments` reads segments only, never the ledger, so it applies post-loss deltas to the pre-loss base and can return a mis-chained, possibly crossed book. This follows §4.6.2 literally. Coverage is protected, because loss spans are subtracted at seal (`ledger.rs:715-739`); replay is not. Options:
 >     - (A) After any recorder loss, clear `snapshot_id` (for every instrument on a channel drop, because that mark is global). Later deltas are skipped, and a `no_base_snapshot`-style mark runs until the next recorded snapshot. Replay then returns the stale pre-loss book. This needs the §4.6.6 `no_base_snapshot` row widened beyond "watch start to first snapshot".
 >     - (B) Keep the writer, and amend §4.6.9 and SPEC-0003 SA-5 so replay takes the ledger or partition and refuses to rebuild across a `recorder_dropped`, `over_budget` or `no_base_snapshot` gap. This changes the frozen replay API (SA-5, SPEC-0011 A2).
@@ -161,6 +161,41 @@
 >
 >   `ws_supervisor.rs` is **not** in the boundary. The supervisor never enables recording: the recorder's only entry points are `RecorderHandle` and `RecordingPublisher`, and no code outside `recorder/**` calls them. `error.rs` is not in the boundary either (A6.3), nor are `kalshi/**` (read only, for `VENUE`), `segment.rs` and `rollup.rs`. `Cargo.toml` and `Cargo.lock` are unchanged.
 > - **Cross-spec notes (not edited here).** SPEC-0026 (the host) may tee every supervisor, Kalshi included, through `RecordingPublisher`. The recorder refuses Kalshi itself, so the host needs no filter for correctness. A host that calls `watch` on a Kalshi topic gets the A6.3 error and should not treat it as fatal. SPEC-0036 A1 needs no change, because it already names this follow-up.
+>
+> **Amendment A7 (2026-12-09, Architect — book-chain breaks on recorder loss, and the empty-book marker row; owner decisions on §8 Q1 and Q2, 2026-12-09: "go with the recommendations"; closes Amendment A4 notes N1 and N2; audited against `main` @ `ee25f34`):** the body is corrected in place (§4.0.4, §4.6.2, §4.6.6, §4.6.9, §7), and §8 Q1 and Q2 are marked decided; this block lists every change and why. The code ships in `fix/spec-0007-a7-recorder-loss-empty-book`; its closed boundary is A7.4.
+> - **Numbering.** A1–A6 are taken (A6 is the Kalshi refusal), so this is A7.
+> - **Decisions.** Q1 (N1) takes option **A plus C**. B was recommended only if the owner accepted a change to the frozen SA-5 replay API, which the decision does not include. Q2 (N2) takes option **(a)**, because its condition holds: SA-5 is not implemented yet (no storage code reads `stream_*`), and the §4.6.3 read rule and §4.6.9 are already binding on it, so it adopts the marker from its first line of code.
+> - **A7.1 — A recorder loss breaks the book chain (§4.6.2 `snapshot_id`, §4.6.6; Q1, option A).**
+>   - *Breaks.* An instrument's chain breaks when the recorder loses one of its book rows:
+>     - (i) `dropped_events` increased (a full channel). This mark covers every instrument, so every instrument breaks, at the start of its `recorder_dropped` mark (the last processed `received_at_ns`).
+>     - (ii) A `BookSnapshot` or `BookDelta` envelope of the instrument is discarded over budget, at its `received_at_ns`.
+>     - (iii) A `BookSnapshot` or `BookDelta` envelope of the instrument is discarded for a dropped partition (late), at its `received_at_ns`.
+>   - *Not breaks.* These do not break a chain: an envelope refused for venue `kalshi` (A6), a late row written into a sealed partition (it is on disk), a delta skipped for lack of a base, and a lost `Trade`, `PerpStats`, `Status` or `Quote`.
+>   - *What a break does.* Only an instrument whose chain is running (it has a recorded `snapshot_id`) is affected:
+>     - Its `snapshot_id` is cleared.
+>     - Its deltas are skipped by the existing no-base rule until its next recorded `BookSnapshot`, which restarts the chain.
+>     - A `no_base_snapshot` mark of `stream_book_deltas` runs from the break until that snapshot. A close or `Status(Closed)` ends it like the start-of-session mark.
+>     - Breaks are counted in a new `RecorderStats::chain_breaks: u64`. A break logs at most one `debug` line, with no field from the envelope (SPEC-0036 A1 R2).
+>   - *Coverage (§4.6.6 `stream_book_deltas` exception, widened).* Delta coverage excludes every no-base span of the instrument: before its first recorded snapshot in the session, as before, and from each break until the next recorded snapshot. Without this, Live evidence would cover the span, and the mark would never label a gap.
+>   - *Result.* Replay never applies post-loss deltas to a pre-loss base. Asked for a time inside a no-base span, `reconstruct_book_from_segments` returns the last book recorded before the break: stale, but consistent and uncrossed. The ledger shows the span as `recorder_dropped`, `over_budget` or `no_base_snapshot`, by priority.
+> - **A7.2 — Readers still consult the gaps (Q1, option C).** The doc comments of the writer's `snapshot_id` field and of `reconstruct_book_from_segments` replace the "open Architect decision" caveat with the A7.1 rule. They also say that a book rebuilt inside a `recorder_dropped`, `over_budget` or `no_base_snapshot` gap is the pre-gap book and that readers decide from the ledger whether to trust it. §4.6.9 says the same.
+> - **A7.3 — The empty-book marker row (§4.0.4 note, §4.6.2, §4.6.9; Q2, option (a)).**
+>   - *Writer.* A `BookSnapshot` with no bids and no asks writes exactly one row into `stream_book_snapshots`. The row carries the snapshot's `instrument_key`, `timestamp_ns`, `received_at_ns`, `snapshot_id` and `sequence`, with `side = 0`, `level = 65535` (`u16::MAX`), `price = 0.0` and `size = 0.0`. It counts as one row everywhere rows are counted (segment rows, `budget_discarded`, `late_discarded`, `late_rows`). A non-empty snapshot never writes one.
+>   - *Why it is unambiguous.* Core validation rejects a snapshot level with `size <= 0.0` (`OrderBookSnapshot` validation in `sentinel_core::datahub`), so no real level row has `size == 0.0`. A row is the marker iff `level == u16::MAX && size == 0.0`. The frozen columns, their types and `sentinel.schema_version = "1"` are unchanged.
+>   - *Readers.* `reconstruct_book_from_segments` treats a marker row as "this snapshot exists and has zero levels". The snapshot becomes a replay base like any other, and the marker never becomes a level. SA-5 readers (X2) and every other reader of `stream_book_snapshots` MUST treat a marker row as "the book is empty at this snapshot" and MUST NOT return it as a level, like the §4.6.3 read rule. The convention lives inside the frozen SPEC-0011 columns: no column, type or schema version changes. The existing fallback (a delta's `snapshot_id` with no snapshot rows starts from an empty book) stays for segments written before A7.
+>   - *Migration.* None. No composition root has run the recorder yet (gap G1), so no production segment exists.
+> - **A7.4 — Closed boundary of the code PR.** Only these files may change:
+>   - `crates/sentinel-providers/src/stream/recorder/writer.rs`: the A7.1 breaks, the widened delta coverage, the A7.3 marker row and the A7.2 doc comment.
+>   - `crates/sentinel-providers/src/stream/recorder/segment.rs`: the A7.3 reader rule and the A7.2 doc comment.
+>   - `crates/sentinel-providers/src/stream/recorder/mod.rs`: `RecorderStats::chain_breaks` and its doc.
+>   - `crates/sentinel-providers/src/stream/recorder/tests.rs`: the A7.5 tests.
+>
+>   `ledger.rs`, `rollup.rs`, `ws_supervisor.rs`, every venue module, `sentinel-core` (the schema doc comment included), `Cargo.toml` and `Cargo.lock` are unchanged.
+> - **A7.5 — Tests (§7, new A7 criterion; synthetic data only, never `kalshi`).**
+>   - A full channel between a recorded snapshot and later deltas: no delta after the drop carries the pre-drop `snapshot_id`; they are skipped until the next snapshot; the sealed ledger of `stream_book_deltas` has a `recorder_dropped` gap and then a `no_base_snapshot` gap that ends at that snapshot; every instrument with a running chain is cleared, not only the one whose envelope revealed the drop (two instruments, the second with no envelope after the drop, so its next delta is still skipped), and `chain_breaks` counts each of them; and replay inside the span returns the pre-drop book while replay after the next snapshot returns the new book.
+>   - A delta discarded over budget, and a snapshot discarded for a dropped partition, each break only their own instrument; another instrument's chain and coverage are unchanged.
+>   - A lost `Trade` breaks nothing, and an instrument with no running chain is not counted.
+>   - An empty snapshot after a non-empty one, with no later delta, writes exactly one marker row (`side 0`, `level 65535`, `price 0.0`, `size 0.0`, asserted on the segment's columns). Replay at or after it returns an empty book (no bids, no asks), not the older non-empty book. A snapshot with levels writes no marker, and an empty snapshot followed by deltas replays to exactly those deltas' levels.
 
 ---
 
@@ -358,7 +393,7 @@ The segment schemas below are frozen. Every time column is `Int64` UTC nanosecon
 
 | Function | Columns |
 |---|---|
-| `stream_book_snapshot_arrow_schema()` | `instrument_key`, `timestamp_ns`, `received_at_ns`, `snapshot_id: UInt64`, `sequence: UInt64`, `side: UInt8` (0 bid, 1 ask), `level: UInt16` (0 = best), `price: Float64`, `size: Float64` |
+| `stream_book_snapshot_arrow_schema()` | `instrument_key`, `timestamp_ns`, `received_at_ns`, `snapshot_id: UInt64`, `sequence: UInt64`, `side: UInt8` (0 bid, 1 ask), `level: UInt16` (0 = best), `price: Float64`, `size: Float64`. An empty snapshot is one marker row with `side = 0`, `level = 65535`, `price = 0.0`, `size = 0.0` (A7.3); no level row has `size == 0.0` |
 | `stream_book_delta_arrow_schema()` | `instrument_key`, `timestamp_ns`, `received_at_ns`, `snapshot_id: UInt64` (base snapshot), `sequence: UInt64`, `side: UInt8`, `price: Float64`, `size: Float64` (0 removes) |
 | `stream_trade_arrow_schema()` | `instrument_key`, `timestamp_ns`, `received_at_ns`, `price: Float64`, `size: Float64`, `aggressor: UInt8` (0 buy, 1 sell, 2 unknown), `is_liquidation: Boolean`, `trade_id: Utf8?` |
 | `stream_perp_stats_arrow_schema()` | `instrument_key`, `timestamp_ns`, `received_at_ns`, `mark_price: Float64?`, `index_price: Float64?`, `open_interest_base: Float64?`, `funding_raw_rate: Float64?`, `funding_interval_secs: UInt32?`, `funding_rate_8h: Float64?`, `funding_apr: Float64?`, `next_funding_ns: Int64?` |
@@ -535,6 +570,8 @@ pub struct RecorderStats {
     pub partitions_sealed: u64, pub versions_created: u64, pub late_rows: u64, pub late_discarded: u64,
     pub gaps_recorded: u64, pub budget_discarded: u64, pub bytes_on_disk: u64, pub over_budget: bool,
     pub recovery: RecoveryReport,
+    // A7.1
+    pub chain_breaks: u64,
 }
 pub struct RecoveryReport { pub journals_replayed: u64, pub segments_completed: u64, pub segments_abandoned: u64,
     pub tmp_removed: u64, pub open_ledgers_removed: u64, pub dropped_files_removed: u64, pub unreferenced_ignored: u64 }
@@ -567,6 +604,8 @@ pub fn trade_bars_from_segments(segments: &[PathBuf], instrument: &InstrumentKey
   - A snapshot row's `snapshot_id` is its envelope's `received_at_ns` as `u64`. It is unique per instrument and increasing across recorder restarts.
   - Every delta row carries the `snapshot_id` of the latest recorded snapshot of its instrument.
   - A delta whose instrument has no recorded snapshot yet in this recorder session is skipped and counted in a `tracing` counter (not in `dropped_events`). The next periodic snapshot (≤ 60 s) starts the chain, and the skipped span becomes a `no_base_snapshot` gap of `stream_book_deltas` (§4.6.6).
+  - **A recorder loss breaks the chain (A7.1).** When the recorder loses a book row of an instrument whose chain is running, the instrument's `snapshot_id` is cleared, so its later deltas are skipped by the rule above until its next recorded snapshot. A row is lost when `dropped_events` increases (every instrument, from the start of the `recorder_dropped` mark), or when a `BookSnapshot` or `BookDelta` of the instrument is discarded over budget or for a dropped partition (that instrument, at its `received_at_ns`). A Kalshi refusal, a late row written to a sealed partition and a lost trade, stats or status row are not losses. Each break counts in `RecorderStats::chain_breaks`. Replay therefore never applies post-loss deltas to a pre-loss base.
+  - **Empty snapshot (A7.3).** A `BookSnapshot` with no bids and no asks writes exactly one marker row: `side = 0`, `level = u16::MAX` (65535), `price = 0.0`, `size = 0.0`, with the snapshot's key, timestamps, `snapshot_id` and `sequence`. A row is the marker iff `level == u16::MAX && size == 0.0`; core validation rejects real levels with `size <= 0.0`, so no level row matches. The marker counts as one row everywhere rows are counted.
 - **Non-blocking I/O:**
   - Events flow through a bounded `tokio::sync::mpsc` channel.
   - A single writer task performs all file I/O inside `tokio::task::spawn_blocking`, with `std::fs` and `parquet::arrow::ArrowWriter`.
@@ -688,7 +727,7 @@ pub fn trade_bars_from_segments(segments: &[PathBuf], instrument: &InstrumentKey
 - **Coverage:**
   - **Evidence:** an envelope of the instrument received at `t` with `freshness == Live` (a data payload or a `Status(Live)` keepalive) covers `[t, min(t + STREAM_SILENCE_STALE_AFTER, r))`. Here `r` is the `received_at_ns` of the instrument's next non-`Live` `Status`.
   - **Per dataset:** coverage per `(dataset, instrument)` is the union of these half-open intervals, merged when they overlap or touch, and clipped to `D` and to `claim_until_ns`.
-  - **`stream_book_deltas` exception:** its coverage starts only at the instrument's first recorded `BookSnapshot` in the recorder session.
+  - **`stream_book_deltas` exception:** its coverage excludes every no-base span of the instrument: before its first recorded `BookSnapshot` in the recorder session, and from each chain break (§4.6.2, A7.1) until its next recorded `BookSnapshot`.
   - **Lost spans are subtracted:** spans of `recorder_dropped` and `over_budget` marks are subtracted from every coverage.
 - **Reason marks** (`ReasonMark { instrument_key: Option<String> /* None = every instrument */, start_ns, end_ns, reason, detail }`) are recorded when the condition happens and stored in `_open.json`. The reason type is `#[serde(rename_all = "snake_case")] pub enum GapReason { CollectorOff, OverBudget, RecorderDropped, SourceError, NoBaseSnapshot, NotServed }`.
 
@@ -698,7 +737,7 @@ pub fn trade_bars_from_segments(segments: &[PathBuf], instrument: &InstrumentKey
   | `over_budget` | from the pause until the resume (§4.6.7) (all instruments) | `"disk budget exceeded"` |
   | `recorder_dropped` | `[last processed received_at_ns, next processed received_at_ns)` around any increase of `dropped_events` (all instruments) | `"<k> events dropped"` |
   | `source_error` | from a `Status(Stale)` or `Status(Resyncing)` of the instrument until its next `Live` evidence | `"stale silent_for_ms=<n>"` / `"resyncing"` |
-  | `no_base_snapshot` | `stream_book_deltas` only: from watch start in the session until the first recorded snapshot | `"no base snapshot"` |
+  | `no_base_snapshot` | `stream_book_deltas` only: from watch start in the session until the first recorded snapshot, and from each chain break (A7.1) until the next recorded snapshot; a close ends it | `"no base snapshot"` |
   | `not_served` | no mark applies (watched, recorder up, no `Live` evidence) | `"watched but not served"` |
 
 - **Gaps at seal:**
@@ -789,6 +828,8 @@ pub fn rollup_bars(bars: &[TradeBar], interval_secs: u32) -> Result<Vec<TradeBar
 - **`reconstruct_book_from_segments`:**
   - It reads the given segments in name order with `parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder`.
   - It takes the latest snapshot with `received_at_ns <= at_ns`, and applies the deltas with the same `snapshot_id` and `received_at_ns <= at_ns`.
+  - **Empty-book marker (A7.3, also binding on SA-5, X2).** A marker row makes its `snapshot_id` a snapshot with zero levels: it is a replay base like any other snapshot, and it never becomes a level. A delta `snapshot_id` with no snapshot rows still starts from an empty book (segments written before A7).
+  - **Gaps (A7.1, A7.2).** Inside a `recorder_dropped`, `over_budget` or `no_base_snapshot` gap of `stream_book_deltas`, the rebuilt book is the last book recorded before the gap: stale, never mis-chained. Readers decide from the ledger whether to trust it.
   - This preserves historical order books that Polymarket discards after resolution.
 - **`trade_bars_from_segments`** reads `stream_trades` rows of `instrument` with `received_at_ns <= as_of_received_ns` (Rule D3) and `from_ns <= timestamp_ns < to_ns`, in segment order and then row order. It returns `bars_from_trades(rows, interval_secs)`.
 
@@ -937,6 +978,12 @@ git diff -w --name-only origin/main...HEAD
   - a pending journal naming a `kalshi` partition makes `spawn` return `StreamError::Recorder(m)`, with `m` equal to `KALSHI_NEVER_RECORDED` + `": pending journal "` + the journal's relative path, and leaves every file untouched;
   - leftover `venue=kalshi` partitions (one of them upper case) give exactly one `WARN` line, with the count and the fixed remediation message and no venue or key. Their bytes are not counted in `bytes_on_disk`, and they are not purged;
   - `recorder/writer.rs` and every recorder write path contain no `"kalshi"` literal, and `tick_rule_of` has no Kalshi arm.
+- [ ] **A7 — Chain breaks and the empty-book marker** (§4.6.2, §4.6.6, §4.6.9; A7.5). Tests in `recorder/tests.rs` prove that:
+  - after a full channel between a recorded snapshot and later deltas, no recorded delta carries the pre-drop `snapshot_id`, deltas are skipped until the next snapshot, the sealed `stream_book_deltas` ledger shows a `recorder_dropped` gap followed by a `no_base_snapshot` gap that ends at that snapshot, `chain_breaks` counts each instrument with a running chain, and replay returns the pre-drop book inside the span and the new book after it;
+  - a delta discarded over budget and a snapshot discarded for a dropped partition each break only their own instrument;
+  - a lost trade breaks nothing, and an instrument with no running chain is not counted;
+  - a channel drop clears every instrument with a running chain, including one with no envelope after the drop; the widened `no_base_snapshot` gap runs from the break to the next recorded snapshot of each instrument, and delta coverage excludes it;
+  - an empty snapshot writes exactly one marker row (`side 0`, `level 65535`, `price 0.0`, `size 0.0`) and replays to an empty book, not to the older non-empty book, even with no later delta, a snapshot with levels writes no marker, and an empty snapshot followed by deltas replays to those deltas' levels.
 - [ ] `stream::perf::frame_parse_p95_under_20us` passes in release mode. Production code has zero `.unwrap()`, `.expect()`, `println!` or `dbg!`, and holds no lock across `.await`.
 - [ ] Every command in Section 6 exits with code `0`, and the literal outputs are recorded in `.sentinel/handoff.json`.
 - [ ] `git diff --name-only origin/main...HEAD` lists **ONLY** files under `crates/sentinel-providers/src/stream/**`, and `Cargo.lock` is unchanged.
@@ -946,7 +993,7 @@ git diff -w --name-only origin/main...HEAD
 
 ## 8. Open Questions (human owner)
 
-Owner decisions that are still open for this Spec. Each one keeps its default until the owner decides. The full analysis, with code references, stays in the amendment block named in the entry; this section is the index. Both questions came from issue #29, which the owner closed on 2026-12-09, so this section is now where they are tracked.
+Owner questions for this Spec. An open question keeps its default until the owner decides; a decided one says so and names the amendment that carries it out. The full analysis, with code references, stays in the amendment block named in the entry; this section is the index. Both questions came from issue #29, which the owner closed on 2026-12-09, so this section is now where they are tracked.
 
 - **Q1 — Replay across a recorder loss chains deltas to the wrong snapshot.** *(Issue #29 item r6; full analysis in Amendment A4, note N1.)*
   - **The gap.** The recorder stamps each delta row with the `snapshot_id` of the newest *recorded* snapshot. A snapshot lost to the recorder (channel full, over budget, a dropped late partition) leaves the old id in place, so later deltas chain to the pre-loss base. `reconstruct_book_from_segments` reads segments only, never the ledger. It can therefore apply post-loss deltas to the pre-loss base and return a mis-chained, possibly crossed book. Coverage is not affected, because loss spans are subtracted at seal; replay is.
@@ -956,8 +1003,10 @@ Owner decisions that are still open for this Spec. Each one keeps its default un
     - (C) Documentation only: readers consult the gaps before trusting a rebuilt book.
   - *Recommendation:* A plus C, or B if the owner accepts the SA-5 API change. A alone turns a mis-chained book into a stale but consistent one; only B prevents a silent wrong answer.
   - *Until decided:* C. The caveat is in the doc comment on the writer's `snapshot_id` field (`recorder/writer.rs`).
+  - **Decided (owner, 2026-12-09):** go with the recommendation, A plus C. B is not taken, because the frozen SA-5 replay API stays as it is. A recorder loss now breaks the chain (Amendment A7.1), and the doc comments and §4.6.9 keep the reader rule (A7.2).
 - **Q2 — An empty book cannot be represented in `stream_book_snapshots`.** *(Issue #29 item r12; full analysis in Amendment A4, note N2; the decision also needs SPEC-0011 and SPEC-0003 SA-5.)*
   - **The gap.** The frozen schema has one row per level, so an empty `BookSnapshot`, for example a Polymarket book near resolution, writes no rows. If no later delta references that snapshot, replay falls back to the older non-empty snapshot and returns a stale book instead of an empty one. Live data is not affected.
   - **Options.** (a) A marker row inside the frozen columns (for example `level = u16::MAX`, `size = 0.0`) that replay and SA-5 readers treat as "book is empty". (b) A SPEC-0011 schema amendment: an explicit marker, or segment key-value metadata listing empty snapshot ids. (c) Accept and document.
   - *Recommendation:* (a) if SA-5 can adopt the marker convention, otherwise (c).
   - *Until decided:* (c). The limitation is documented on `reconstruct_book_from_segments` (`recorder/segment.rs`).
+  - **Decided (owner, 2026-12-09):** go with the recommendation, (a). Its condition holds, because SA-5 is not implemented yet and the §4.6.9 reader rules already bind it. An empty snapshot writes one marker row (Amendment A7.3).

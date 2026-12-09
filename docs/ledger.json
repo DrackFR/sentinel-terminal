@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "maintainer": "Tech Lead orchestrator (Architect role). Hand-maintained development ledger; see SPEC-0019 §4.2 for the schema.",
-  "updated_at": "2026-12-09T04:36:35Z",
+  "updated_at": "2026-12-09T06:26:34Z",
   "waves": [
     {
       "id": 0,
@@ -1271,6 +1271,11 @@
       "date": "2026-12-09",
       "by": "architect",
       "text": "SPEC-0025 Amendment A1, pre-flight corrections (Architect, 2026-12-09; the first SPEC-0025 amendment). (1) OpenFIGI ETP moves from the securityType2 column to securityType as new row 3 of the asset-class table (ETF), above every other Equity row; the revalidation test is column-aware. (2) RECEITA_FEDERAL_RA_CODE RA000024 (Belarus) becomes RA000681 (Cadastro Nacional da Pessoa Juridica, BR). (3) The OpenData notice file is src/rosetta/opendata/notice.toml, not provider.toml (the policy test walker parses every provider.toml as a ProviderManifest). (4) The openfigi manifest sets commercial_redistribution_allowed = false to match export_class = personal_use (policy gate Rule 3); FIGI identifiers are public domain per the 2018 terms page, but API-output terms are unverified, so SPEC-0028 may flip the row later. (5) SPEC-0025 section 2 gains one hunk in apps/desktop/src-tauri/tests/commands.rs (the expected JSON of resolve_identity_never_invents_a_figi_and_mutates_nothing: assetClass null, lei null, openDataId null), and the identity chain keeps honouring an injected AppState.entity_resolver (section 4.5.2 step 3b). Live checks 2026-12-09 recorded in SPEC-0025 section 0.1."
+    },
+    {
+      "date": "2026-12-09",
+      "by": "owner",
+      "text": "Owner decisions on the open questions recorded after issues #27, #29 and #30 closed (PR #105): 'go with the recommendations for all three'. SPEC-0006 section 8 Q1 (book replay RAM) takes option (b), a separate replay ceiling: replay <= 8 MB for 12 topics, ring plus replay <= 16 MB, new DataHubBroker::replay_bytes() (SPEC-0006 Amendment A7; option (a) cannot fit because 12 book rings already take 7,864,320 B of the 8 MiB). SPEC-0007 section 8 Q1 (#29 r6) takes option A plus C: a recorder loss of a book row breaks the instrument's snapshot_id chain, deltas are skipped and a no_base_snapshot gap runs until the next recorded snapshot, RecorderStats::chain_breaks counts it (SPEC-0007 A7.1, A7.2). SPEC-0007 section 8 Q2 (#29 r12) takes option (a): an empty BookSnapshot writes one marker row (side 0, level 65535, price 0.0, size 0.0), binding on SA-5 (SPEC-0007 A7.3)."
     }
   ],
   "open_risks": [
