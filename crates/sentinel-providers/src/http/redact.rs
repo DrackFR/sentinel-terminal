@@ -210,26 +210,27 @@ fn word_boundary_before(b: &[u8], i: usize) -> bool {
 fn mask_header_lines(s: &str) -> String {
     let b = s.as_bytes();
     let mut ranges: Vec<(usize, usize)> = Vec::new();
-    for name in HEADER_NAMES {
-        let needle = format!("{name}:");
-        let mut from = 0;
-        while let Some(i) = find_ci(b, needle.as_bytes(), from) {
-            from = i + needle.len();
-            if !word_boundary_before(b, i) {
-                continue;
-            }
-            let mut v = from;
-            while v < b.len() && (b[v] == b' ' || b[v] == b'\t') {
-                v += 1;
-            }
-            let end = b
-                .iter()
-                .skip(v)
-                .position(|&c| c == b'\r' || c == b'\n')
-                .map_or(b.len(), |p| v + p);
-            if end > v && s.get(v..end) != Some(REDACTED) {
-                ranges.push((v, end));
-            }
+    for (colon, _) in s.match_indices(':') {
+        let sensitive = HEADER_NAMES.iter().any(|name| {
+            colon.checked_sub(name.len()).is_some_and(|start| {
+                word_boundary_before(b, start)
+                    && b[start..colon].eq_ignore_ascii_case(name.as_bytes())
+            })
+        });
+        if !sensitive {
+            continue;
+        }
+        let mut v = colon + 1;
+        while v < b.len() && (b[v] == b' ' || b[v] == b'\t') {
+            v += 1;
+        }
+        let end = b
+            .iter()
+            .skip(v)
+            .position(|&c| c == b'\r' || c == b'\n')
+            .map_or(b.len(), |p| v + p);
+        if end > v && s.get(v..end) != Some(REDACTED) {
+            ranges.push((v, end));
         }
     }
     merge(&mut ranges);
@@ -274,10 +275,18 @@ fn mask_json_values(s: &str) -> String {
     let b = s.as_bytes();
     let mut ranges: Vec<(usize, usize)> = Vec::new();
     for key in JSON_KEYS {
-        let needle = format!("\"{key}\"");
         let mut from = 0;
-        while let Some(i) = find_ci(b, needle.as_bytes(), from) {
-            from = i + needle.len();
+        for (quote, _) in s.match_indices('"') {
+            let key_start = quote + 1;
+            let key_end = key_start + key.len();
+            if quote < from
+                || b.get(key_end) != Some(&b'"')
+                || !b[key_start..key_end].eq_ignore_ascii_case(key.as_bytes())
+            {
+                continue;
+            }
+            // A closing quote cannot also open the next match of this same key.
+            from = key_end + 1;
             let mut v = from;
             while v < b.len() && b[v].is_ascii_whitespace() {
                 v += 1;
@@ -400,18 +409,5 @@ fn merge(ranges: &mut Vec<(usize, usize)>) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn redacted_marker_is_never_re_masked() {
-        let once = redact_text("https://x.test/?token=abc&n=1 Bearer tok", &[]);
-        assert_eq!(redact_text(&once, &[]), once);
-    }
-
-    #[test]
-    fn utf8_text_is_never_split() {
-        let s = "São Paulo ?token=ação&x=1 café";
-        assert_eq!(redact_url(s), "São Paulo ?token=[REDACTED]&x=1 café");
-    }
-}
+#[path = "redact_tests.rs"]
+mod tests;
