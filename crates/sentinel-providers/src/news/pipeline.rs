@@ -407,6 +407,17 @@ pub fn ingest_poll(
     });
     if all_unchanged {
         stats.unchanged_body = 1;
+        // The items of an unchanged feed are still present: refresh the entries seen by
+        // the last successful cycle so the window never evicts them (§4.4.3 rule 5).
+        if let Some(prev) = state
+            .cursors
+            .iter()
+            .filter(|c| c.provider == provider)
+            .filter_map(|c| c.last_success_ns)
+            .max()
+        {
+            state.seen.refresh_provider(&provider, prev, received_ns);
+        }
         commit(state);
         tracing::info!(provider = d.id, unchanged_body = 1, "news poll unchanged");
         let frame = NewsFrame {

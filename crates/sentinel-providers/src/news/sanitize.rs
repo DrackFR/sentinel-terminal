@@ -119,7 +119,12 @@ fn parse_tag(s: &str) -> Option<(usize, String, bool, bool)> {
             Some(_) => {}
             None if b == b'"' || b == b'\'' => quote = Some(b),
             None if b == b'>' => {
-                let self_closing = j > 0 && bytes[j - 1] == b'/';
+                // `/>` closes the tag only right after the name, after whitespace or after
+                // a quoted value: in `<iframe src=a/>` the `/` belongs to the value.
+                let self_closing = j > i
+                    && bytes[j - 1] == b'/'
+                    && (j - 1 == i
+                        || matches!(bytes[j - 2], b' ' | b'\t' | b'\r' | b'\n' | b'"' | b'\''));
                 return Some((j + 1, name, is_end, self_closing));
             }
             None => {}
@@ -130,13 +135,54 @@ fn parse_tag(s: &str) -> Option<(usize, String, bool, bool)> {
     Some((s.len(), name, is_end, false))
 }
 
-/// Step 2a: strips tags, dropping the contents of [`DROP_CONTENT`] elements.
+/// Elements whose content is raw text in HTML: only their literal end tag ends them.
+const RAW_TEXT: &[&str] = &["script", "style", "iframe"];
+
+/// Byte offset just past the end tag `</name ...>` of a raw-text element in `lower`
+/// (an ASCII-lowercased copy of the input) at or after `from`; `None` if absent.
+fn raw_text_end(lower: &str, from: usize, name: &str) -> Option<usize> {
+    let needle = format!("</{name}");
+    let mut at = from;
+    while let Some(pos) = lower.get(at..)?.find(&needle) {
+        let after = at + pos + needle.len();
+        let boundary = lower
+            .as_bytes()
+            .get(after)
+            .is_none_or(|b| matches!(b, b'>' | b'/' | b' ' | b'\t' | b'\r' | b'\n'));
+        if boundary {
+            return Some(
+                lower[after..]
+                    .find('>')
+                    .map_or(lower.len(), |p| after + p + 1),
+            );
+        }
+        at = after;
+    }
+    None
+}
+
+/// Step 2a: strips tags, dropping the contents of [`DROP_CONTENT`] elements. The
+/// contents of raw-text elements (`script`, `style`, `iframe`) end only at their literal
+/// end tag, so a `<` inside a script never ends the drop early or late.
 #[must_use]
 pub fn strip_tags(html: &str) -> String {
+    let lower = html.to_ascii_lowercase();
     let mut out = String::with_capacity(html.len());
     let mut skip: Option<(String, usize)> = None;
     let mut i = 0;
     while i < html.len() {
+        if let Some((name, _)) = &skip {
+            if RAW_TEXT.contains(&name.as_str()) {
+                match raw_text_end(&lower, i, name) {
+                    Some(end) => {
+                        i = end;
+                        skip = None;
+                        continue;
+                    }
+                    None => break,
+                }
+            }
+        }
         let rest = &html[i..];
         let Some(lt) = rest.find('<') else {
             if skip.is_none() {
@@ -192,7 +238,13 @@ pub fn decode_html_entities(text: &str) -> String {
     while let Some(amp) = rest.find('&') {
         out.push_str(&rest[..amp]);
         let after = &rest[amp + 1..];
-        let semi = after.find(';').filter(|&p| p > 0 && p <= 12);
+        // Only the 12 bytes after `&` can hold a reference name: bounded search keeps
+        // decoding linear in the field length.
+        let window = &after.as_bytes()[..after.len().min(13)];
+        let semi = window
+            .iter()
+            .position(|&b| b == b';')
+            .filter(|&p| p > 0 && p <= 12);
         let decoded = semi.and_then(|p| {
             let name = &after[..p];
             if let Some(num) = name.strip_prefix('#') {

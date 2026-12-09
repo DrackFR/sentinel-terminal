@@ -8,7 +8,9 @@
 use super::descriptor::{FeedEntry, ParseContext, MAX_ITEMS_PER_RESPONSE};
 use super::error::{NewsError, XmlError};
 use super::time::TimeFormat;
-use super::xml::{decode_xml_body, XmlGuard, XmlNode, XmlRoot};
+use super::xml::{
+    append_capped, append_child_boundary, decode_xml_body, XmlGuard, XmlNode, XmlRoot,
+};
 
 /// Result of reading one feed document.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -55,6 +57,12 @@ pub fn parse_rss(
         match node {
             XmlNode::Start { name, .. } => {
                 let depth = path.len();
+                if let Some((f, d, buf)) = field.as_mut() {
+                    if depth > *d {
+                        let html = *f == Field::Description && lead_html;
+                        append_child_boundary(buf, &name, false, html);
+                    }
+                }
                 let in_channel = path.len() == 2 && path[0] == "rss" && path[1] == "channel";
                 if in_channel && name == "item" {
                     if feed.entries.len() + usize::from(entry.is_some()) >= MAX_ITEMS_PER_RESPONSE {
@@ -85,16 +93,18 @@ pub fn parse_rss(
             }
             XmlNode::Text(t) => {
                 if let Some((_, _, buf)) = field.as_mut() {
-                    if buf.len() < super::xml::MAX_TEXT_BYTES {
-                        buf.push_str(&t);
-                    }
+                    append_capped(buf, &t);
                 }
             }
             XmlNode::End { name } => {
                 path.pop();
                 let depth = path.len();
-                if let Some((f, d, buf)) = field.take() {
+                if let Some((f, d, mut buf)) = field.take() {
                     if d != depth {
+                        if depth > d {
+                            let html = f == Field::Description && lead_html;
+                            append_child_boundary(&mut buf, &name, true, html);
+                        }
                         field = Some((f, d, buf));
                     } else {
                         store(

@@ -182,9 +182,22 @@ impl SeenIndex {
         self.urls.len()
     }
 
+    /// Refreshes `last_seen_ns`. It never moves backwards (a clock step back keeps the
+    /// later value), so `first_received_ns <= last_seen_ns` always holds.
     fn touch(&mut self, id: &NewsItemId, now_ns: i64) {
         if let Some(entry) = self.entries.get_mut(id) {
-            entry.last_seen_ns = now_ns;
+            entry.last_seen_ns = entry.last_seen_ns.max(now_ns);
+        }
+    }
+
+    /// Refreshes `last_seen_ns` of every entry of `provider` seen at or after `since_ns`:
+    /// used when a cycle's bodies equal the last parsed ones (§4.9.3 step 5), so items
+    /// still present in an unchanged feed are not evicted by the window.
+    pub fn refresh_provider(&mut self, provider: &ProviderId, since_ns: i64, now_ns: i64) {
+        for entry in self.entries.values_mut() {
+            if &entry.provider == provider && entry.last_seen_ns >= since_ns {
+                entry.last_seen_ns = entry.last_seen_ns.max(now_ns);
+            }
         }
     }
 
@@ -222,7 +235,7 @@ impl SeenIndex {
                 entry.version = version;
                 entry.content_hash = content_hash.clone();
                 entry.url_key = url_key.clone();
-                entry.last_seen_ns = now_ns;
+                entry.last_seen_ns = entry.last_seen_ns.max(now_ns);
             }
             if &old_url != url_key {
                 if self.urls.get(&old_url) == Some(id) {

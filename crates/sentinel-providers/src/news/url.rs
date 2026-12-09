@@ -36,10 +36,6 @@ pub fn validate_link(raw: &str, link_hosts: &[&str]) -> Result<ValidatedLink, It
     if raw.is_empty() {
         return Err(ItemReject::MissingLink);
     }
-    // Cheap bound before parsing; the exact limit applies to the serialization below.
-    if raw.len() > 4 * URL_MAX_BYTES {
-        return Err(ItemReject::LinkTooLong);
-    }
     let mut url = Url::parse(raw).map_err(|_| ItemReject::InsecureLink)?;
     if url.scheme() != "https" {
         return Err(ItemReject::InsecureLink);
@@ -60,11 +56,13 @@ pub fn validate_link(raw: &str, link_hosts: &[&str]) -> Result<ValidatedLink, It
     if url.port().is_some_and(|p| p != 443) {
         return Err(ItemReject::ForeignHost);
     }
-    url.set_fragment(None);
-    let display = url.as_str().to_owned();
-    if display.len() > URL_MAX_BYTES {
+    // The limit applies to the serialization of the candidate link as parsed (fragment
+    // included); the stored display form then drops the fragment.
+    if url.as_str().len() > URL_MAX_BYTES {
         return Err(ItemReject::LinkTooLong);
     }
+    url.set_fragment(None);
+    let display = url.as_str().to_owned();
     let canonical = canonical_url(&url);
     Ok(ValidatedLink { display, canonical })
 }

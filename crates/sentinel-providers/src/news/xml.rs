@@ -200,6 +200,9 @@ pub struct XmlGuard<'a> {
     done: bool,
     text: String,
     has_text: bool,
+    /// The current text node was already cut: later pieces of it are ignored, so the
+    /// delivered text is always a prefix of the decoded node.
+    text_cut: bool,
     queue: VecDeque<XmlNode>,
 }
 
@@ -238,6 +241,7 @@ impl<'a> XmlGuard<'a> {
             done: false,
             text: String::new(),
             has_text: false,
+            text_cut: false,
             queue: VecDeque::new(),
         }
     }
@@ -266,6 +270,9 @@ impl<'a> XmlGuard<'a> {
 
     fn push_text(&mut self, s: &str) {
         self.has_text = true;
+        if self.text_cut {
+            return;
+        }
         let room = MAX_TEXT_BYTES.saturating_sub(self.text.len());
         if s.len() <= room {
             self.text.push_str(s);
@@ -275,10 +282,12 @@ impl<'a> XmlGuard<'a> {
                 cut -= 1;
             }
             self.text.push_str(&s[..cut]);
+            self.text_cut = true;
         }
     }
 
     fn flush_text(&mut self) {
+        self.text_cut = false;
         if self.has_text {
             self.has_text = false;
             let text = std::mem::take(&mut self.text);
@@ -422,6 +431,34 @@ impl<'a> XmlGuard<'a> {
             }
         }
         Ok(())
+    }
+}
+
+/// Appends `s` to a field buffer without letting it exceed [`MAX_TEXT_BYTES`]; the
+/// overflow is cut at a UTF-8 boundary.
+pub fn append_capped(buf: &mut String, s: &str) {
+    let room = MAX_TEXT_BYTES.saturating_sub(buf.len());
+    let mut cut = s.len().min(room);
+    while cut > 0 && !s.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    buf.push_str(&s[..cut]);
+}
+
+/// Records a child element boundary inside an open field. For an HTML field the tag is
+/// re-emitted (`<name>` / `</name>`) so the §4.7.3 tag stripper sees it and drops the
+/// contents of `script`, `img`, `figcaption` and the like; for a plain field a space
+/// keeps adjacent words apart.
+pub fn append_child_boundary(buf: &mut String, name: &str, end: bool, html: bool) {
+    if html {
+        let local = name.rsplit(':').next().unwrap_or(name);
+        if end {
+            append_capped(buf, &format!("</{local}>"));
+        } else {
+            append_capped(buf, &format!("<{local}>"));
+        }
+    } else {
+        append_capped(buf, " ");
     }
 }
 

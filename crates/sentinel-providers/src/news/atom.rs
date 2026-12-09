@@ -10,7 +10,9 @@ use super::descriptor::{FeedEntry, ParseContext, MAX_ITEMS_PER_RESPONSE};
 use super::error::{NewsError, XmlError};
 use super::rss::ParsedFeed;
 use super::time::TimeFormat;
-use super::xml::{decode_xml_body, XmlGuard, XmlNode, XmlRoot, MAX_TEXT_BYTES};
+use super::xml::{
+    append_capped, append_child_boundary, decode_xml_body, XmlGuard, XmlNode, XmlRoot,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Field {
@@ -22,8 +24,10 @@ enum Field {
     Content,
 }
 
+/// `type="html"` text and `type="xhtml"` child markup both go through the HTML
+/// sanitization of §4.7.3 (tags stripped, `script`/`img`/... contents dropped).
 fn is_html(type_attr: Option<&str>) -> bool {
-    matches!(type_attr, Some("html"))
+    matches!(type_attr, Some("html" | "xhtml"))
 }
 
 /// Reads an Atom 1.0 document.
@@ -51,6 +55,11 @@ pub fn parse_atom(
         }
         match node {
             XmlNode::Start { ref name, .. } => {
+                if let Some((_, d, html, buf)) = field.as_mut() {
+                    if depth > *d {
+                        append_child_boundary(buf, name, false, *html);
+                    }
+                }
                 if depth == 0 {
                     feed.lang = node.attr("xml:lang").map(str::to_owned);
                 } else if depth == 1 && name == "entry" {
@@ -95,15 +104,16 @@ pub fn parse_atom(
             }
             XmlNode::Text(t) => {
                 if let Some((_, _, _, buf)) = field.as_mut() {
-                    if buf.len() < MAX_TEXT_BYTES {
-                        buf.push_str(&t);
-                    }
+                    append_capped(buf, &t);
                 }
             }
             XmlNode::End { name } => {
                 depth = depth.saturating_sub(1);
-                if let Some((f, d, html, buf)) = field.take() {
+                if let Some((f, d, html, mut buf)) = field.take() {
                     if d != depth {
+                        if depth > d {
+                            append_child_boundary(&mut buf, &name, true, html);
+                        }
                         field = Some((f, d, html, buf));
                     } else if let Some(e) = entry.as_mut() {
                         match f {
