@@ -20,8 +20,8 @@ use sentinel_core::{
     StreamStatusUpdate, TradeSide, TradeTick, VenueInstrumentKey,
 };
 
-use super::ledger::{from_bytes, sha256_hex, to_bytes, utc_date, PartKey};
-use super::writer::CrashPoint;
+use super::ledger::{from_bytes, rel_path, sha256_hex, to_bytes, utc_date, PartKey, RecorderState};
+use super::writer::{never_recorded, CrashPoint, Shared, Writer};
 use super::*;
 use crate::official::clock::Clock;
 use crate::stream::test_support::CapturingPublisher;
@@ -1561,9 +1561,10 @@ async fn config_and_topic_guards() {
 // ---------------------------------------------------------------------------------
 // Resync replay: a REST base snapshot and a buffered WS snapshot never merge.
 
-/// Kalshi resync order: the WS `orderbook_snapshot` is buffered while the REST GET is in
-/// flight, then both are published from one clock reading. The recorded book replays to
-/// the WS book, not to a merge of the two snapshots.
+/// REST resync order: a WS snapshot is buffered while the REST GET is in flight, then
+/// both are published from one clock reading. The recorded book replays to the WS book,
+/// not to a merge of the two snapshots. Polymarket also resyncs from REST
+/// (`rest_resync`); Kalshi is never recorded (SPEC-0007 A6), so this test no longer uses it.
 #[tokio::test]
 async fn a_buffered_ws_snapshot_after_the_rest_base_replays_to_the_ws_book() {
     use crate::stream::perps::normalize::{TickRule, Units};
@@ -1577,10 +1578,10 @@ async fn a_buffered_ws_snapshot_after_the_rest_base_replays_to_the_ws_book() {
     let at = T0 + 12 * 3_600 * NS;
     let clock = StepClock::at(at);
     let rig = Rig::spawn(root, &clock, |_| {}).await.unwrap();
-    let k = vk("kalshi:KXBTCD-26DEC07-T100000");
+    let k = vk("polymarket:12345");
     let mut core = StreamCore::new(
         CoreVenue {
-            venue: "kalshi",
+            venue: "polymarket",
             provider: k.venue.clone(),
             rule: SeqRule::Contiguous,
             rest_resync: true,
@@ -2047,4 +2048,360 @@ async fn timer_flush_ingests_queued_events_before_claiming() {
     assert!(futures_util::FutureExt::now_or_never(&mut shutdown).is_none());
     let stats = shutdown.await.unwrap();
     assert_eq!(stats.rows_written, sent);
+}
+
+// ---------------------------------------------------------------------------------
+// A6: venue `kalshi` is never recorded (owner decision #45, SPEC-0036 A1).
+
+const KALSHI_KEY: &str = "kalshi:KXBTCD-26DEC07-T100000";
+
+fn is_kalshi_refusal(err: &StreamError) -> bool {
+    matches!(err, StreamError::Recorder(m) if m == KALSHI_NEVER_RECORDED)
+}
+
+/// Every file below `root`, by relative path, with its bytes.
+fn tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
+    let mut all = Vec::new();
+    walk(root, &mut all);
+    all.into_iter()
+        .map(|p| (rel_path(root, &p), fs::read(&p).unwrap()))
+        .collect()
+}
+
+/// Every directory and file below `dir` (directories included, unlike `walk`).
+fn every_path(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for e in entries {
+        let p = e.unwrap().path();
+        out.push(p.clone());
+        if p.is_dir() {
+            every_path(&p, out);
+        }
+    }
+}
+
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack.windows(needle.len()).any(|w| w == needle)
+}
+
+/// No directory or file name below `root` names Kalshi, and no file holds a Kalshi
+/// venue or key, except `skip` (a pre-existing partition left untouched), its contents
+/// and the directories that contain it.
+fn assert_no_kalshi(root: &Path, skip: Option<&Path>) {
+    let mut paths = Vec::new();
+    every_path(root, &mut paths);
+    for p in paths {
+        if skip.is_some_and(|s| p.starts_with(s) || s.starts_with(&p)) {
+            continue;
+        }
+        let rel = rel_path(root, &p);
+        assert!(!rel.to_ascii_lowercase().contains("kalshi"), "{rel}");
+        if p.is_file() {
+            let bytes = fs::read(&p).unwrap();
+            assert!(!contains(&bytes, b"kalshi"), "{rel} holds a Kalshi venue");
+            assert!(!contains(&bytes, b"KXBTCD"), "{rel} holds a Kalshi key");
+        }
+    }
+}
+
+/// Kalshi book, trade and status traffic, plus one Polymarket-topic trade whose
+/// `source_provider` is `kalshi` (refused too: the partition path uses it).
+fn kalshi_traffic(
+    kx: &VenueInstrumentKey,
+    pm: &VenueInstrumentKey,
+    at: i64,
+) -> Vec<MarketTickEnvelope> {
+    let mut mixed = trade(pm, at + 3 * NS, 0.41, 2.0, "mixed");
+    mixed.source_provider = kx.venue.clone();
+    vec![
+        live(kx, at),
+        snap(kx, at + NS, &[(0.40, 10.0)], &[(0.45, 5.0)]),
+        delta(kx, at + 2 * NS, 101, BookSide::Bid, 0.41, 3.0),
+        trade(kx, at + 2 * NS, 0.42, 1.0, "k1"),
+        status(kx, at + 4 * NS, StreamState::Stale, 31_000),
+        status(kx, at + 5 * NS, StreamState::Resyncing, 0),
+        mixed,
+        status(kx, at + 6 * NS, StreamState::Closed, 0),
+    ]
+}
+
+/// Publishes the Kalshi traffic through the tee without moving the clock, so a run with
+/// it reads the same clock at every writer step as a run without it.
+async fn publish_kalshi(
+    rig: &Rig,
+    kx: &VenueInstrumentKey,
+    pm: &VenueInstrumentKey,
+    at: i64,
+) -> usize {
+    let envs = kalshi_traffic(kx, pm, at);
+    let n = envs.len();
+    for env in envs {
+        rig.tee.publish(env).await.unwrap();
+    }
+    n
+}
+
+/// One Polymarket script (watch, rows, flush, seal, shutdown). With `with_kalshi`, the
+/// Kalshi traffic is interleaved through every host-facing entry point. Returns the
+/// stats, the Kalshi envelopes published and the Kalshi envelopes `inner` received.
+async fn a6_script(root: &Path, with_kalshi: bool) -> (RecorderStats, usize, usize) {
+    let at = T0 + 3_600 * NS;
+    let clock = StepClock::at(at);
+    let rig = Rig::spawn(root, &clock, |_| {}).await.unwrap();
+    let pm = vk("polymarket:12345");
+    let kx = vk(KALSHI_KEY);
+    rig.h().watch(&book_topic(&pm)).await.unwrap();
+    rig.h().watch(&trade_topic(&pm)).await.unwrap();
+    if with_kalshi {
+        for topic in [book_topic(&kx), trade_topic(&kx)] {
+            let err = rig.h().watch(&topic).await.unwrap_err();
+            assert!(is_kalshi_refusal(&err), "{err:?}");
+            assert!(!err.to_string().contains("KXBTCD"));
+            let err = rig.h().unwatch(&topic).await.unwrap_err();
+            assert!(is_kalshi_refusal(&err), "{err:?}");
+        }
+    }
+    let mut published = 0;
+    rig.send(snap(&pm, at, &[(0.40, 1.0)], &[(0.45, 2.0)]))
+        .await;
+    if with_kalshi {
+        published += publish_kalshi(&rig, &kx, &pm, at + NS).await;
+    }
+    rig.send(delta(&pm, at + 10 * NS, 101, BookSide::Bid, 0.41, 3.0))
+        .await;
+    rig.send(trade(&pm, at + 11 * NS, 0.42, 1.0, "p1")).await;
+    rig.send(live(&pm, at + 20 * NS)).await;
+    rig.flush_at(at + 30 * NS).await.unwrap();
+    if with_kalshi {
+        published += publish_kalshi(&rig, &kx, &pm, at + 31 * NS).await;
+    }
+    rig.send(trade(&pm, at + 50 * NS, 0.43, 1.0, "p2")).await;
+    // Seal the day.
+    rig.flush_at(T0 + DAY + GRACE).await.unwrap();
+    clock.set(T0 + DAY + GRACE + NS);
+    let (inner, handle) = rig.tee.into_parts();
+    let forwarded = inner
+        .envelopes()
+        .iter()
+        .filter(|e| e.source_provider == kx.venue)
+        .count();
+    let stats = handle.shutdown().await.unwrap();
+    (stats, published, forwarded)
+}
+
+/// A6 at the host-facing entry points (`watch`, `unwatch`, the tee) and through the
+/// writer's flush, seal and shutdown: the Kalshi traffic reaches `inner` and nothing
+/// else, so the tree is byte-identical to the Polymarket-only run.
+#[tokio::test]
+async fn kalshi_is_refused_at_every_entry_point_and_writes_zero_bytes() {
+    let only_pm = TempRoot::new("a6-pm");
+    let with_kx = TempRoot::new("a6-kx");
+    let (stats_pm, published_pm, forwarded_pm) = a6_script(&only_pm.0, false).await;
+    let (stats_kx, published_kx, forwarded_kx) = a6_script(&with_kx.0, true).await;
+    assert_eq!((published_pm, forwarded_pm), (0, 0));
+    assert_eq!(published_kx, 16);
+    // Live display is unaffected: every Kalshi envelope reached the inner publisher.
+    assert_eq!(forwarded_kx, published_kx);
+    // A refusal is not a loss.
+    assert_eq!(stats_kx.dropped_events, 0);
+    assert_eq!(stats_kx, stats_pm);
+    assert!(stats_pm.rows_written > 0 && stats_pm.partitions_sealed > 0);
+
+    let (a, b) = (tree(&only_pm.0), tree(&with_kx.0));
+    assert!(a.keys().any(|k| k.ends_with(".parquet")));
+    assert!(a.keys().any(|k| k.ends_with("_v0001.manifest.json")));
+    assert_eq!(a.keys().collect::<Vec<_>>(), b.keys().collect::<Vec<_>>());
+    for (path, bytes) in &a {
+        assert!(b[path] == *bytes, "{path} differs");
+    }
+    assert_no_kalshi(&with_kx.0, None);
+}
+
+/// A6 defensive guards, each on its own: `RecorderHandle::record`, `Writer::watch`,
+/// `Writer::ingest` and `PartKey::dir`.
+#[tokio::test]
+async fn kalshi_defensive_guards_hold_on_their_own() {
+    let at = T0 + 3_600 * NS;
+    let clock = StepClock::at(at);
+    let pm = vk("polymarket:12345");
+    let kx = vk(KALSHI_KEY);
+
+    // `RecorderHandle::record` (the tee's crate-internal target).
+    let tmp = TempRoot::new("a6-record");
+    let root = tmp.0.as_path();
+    let rig = Rig::spawn(root, &clock, |_| {}).await.unwrap();
+    for env in kalshi_traffic(&kx, &pm, at) {
+        rig.h().record(env);
+    }
+    rig.barrier(&pm).await;
+    rig.flush_at(at + 10 * NS).await.unwrap();
+    let stats = rig.shutdown_at(at + 20 * NS).await;
+    assert_eq!((stats.rows_written, stats.dropped_events), (0, 0));
+    assert_no_kalshi(root, None);
+
+    // `Writer::watch` and `Writer::ingest`, driven directly.
+    let tmp = TempRoot::new("a6-writer");
+    let root = tmp.0.as_path();
+    clock.set(at);
+    let (mut w, _) = Writer::open(&config(root, &clock), Arc::new(Shared::default())).unwrap();
+    w.watch(&kx, AssetClass::Pm);
+    w.watch(&pm, AssetClass::Pm);
+    for env in kalshi_traffic(&kx, &pm, at) {
+        w.ingest(env).unwrap();
+    }
+    clock.set(at + 10 * NS);
+    w.flush_tick().unwrap();
+    clock.set(T0 + DAY + GRACE);
+    w.flush_tick().unwrap();
+    drop(w);
+    let state: RecorderState = from_bytes(
+        &fs::read(root.join("_stream_recorder/state.json")).unwrap(),
+        "test",
+    )
+    .unwrap();
+    assert_eq!(state.spans.len(), 1);
+    assert_eq!(state.spans[0].venue, "polymarket");
+    assert!(files_named(root, |n| n.ends_with(".parquet")).is_empty());
+    assert_no_kalshi(root, None);
+
+    // `PartKey::dir`: the segment-open choke point fails closed and creates nothing.
+    for ds in StreamDataset::ALL {
+        let rel = format!(
+            "{}/asset_class=PM/venue=kalshi/date=2026-12-07",
+            ds.dir_name()
+        );
+        let pk = PartKey::parse_rel(&rel).unwrap();
+        let err = pk.dir(root).unwrap_err();
+        assert!(is_kalshi_refusal(&err), "{err:?}");
+    }
+    assert_no_kalshi(root, None);
+    // The guard names the connector's venue id, and only that one.
+    assert!(never_recorded(crate::stream::kalshi::VENUE));
+    assert!(never_recorded("kalshi"));
+    for other in ["polymarket", "binance", "hyperliquid", "finnhub"] {
+        assert!(!never_recorded(other), "{other}");
+    }
+}
+
+/// A6 recovery: a restored Kalshi watch span is dropped, a pre-existing `venue=kalshi`
+/// partition is never sealed, counted or written, and nothing else names Kalshi.
+#[tokio::test]
+async fn recovery_drops_kalshi_spans_and_never_writes_kalshi_partitions() {
+    let tmp = TempRoot::new("a6-recovery");
+    let root = tmp.0.clone();
+    let at = T0 + 3_600 * NS;
+    let clock = StepClock::at(at);
+    let pm = vk("polymarket:12345");
+    let kx = vk(KALSHI_KEY);
+    let r1 = Rig::spawn(&root, &clock, |_| {}).await.unwrap();
+    r1.h().watch(&book_topic(&pm)).await.unwrap();
+    r1.send(snap(&pm, at + NS, &[(0.40, 1.0)], &[(0.45, 2.0)]))
+        .await;
+    r1.flush_at(at + 10 * NS).await.unwrap();
+    r1.shutdown_at(at + 20 * NS).await;
+
+    // A root as an earlier recorder could have left it: a Kalshi watch span in
+    // `state.json` and a Kalshi partition with a ledger and a segment.
+    let state_path = root.join("_stream_recorder/state.json");
+    let mut state: RecorderState = from_bytes(&fs::read(&state_path).unwrap(), "test").unwrap();
+    let mut span = state
+        .spans
+        .iter()
+        .find(|s| s.venue == "polymarket")
+        .unwrap()
+        .clone();
+    span.instrument_key = kx.to_string();
+    span.venue = kx.venue.to_string();
+    state.spans.push(span);
+    state.spans.sort();
+    fs::write(&state_path, to_bytes(&state).unwrap()).unwrap();
+    let pm_dir = part_dir(&root, StreamDataset::BookSnapshots, &pm, at);
+    let kx_dir = part_dir(&root, StreamDataset::BookSnapshots, &kx, at);
+    fs::create_dir_all(&kx_dir).unwrap();
+    fs::copy(pm_dir.join("_open.json"), kx_dir.join("_open.json")).unwrap();
+    fs::write(
+        kx_dir.join("seg-00000000000000000001-000001.parquet"),
+        b"earlier bytes",
+    )
+    .unwrap();
+    let before = tree(&kx_dir);
+
+    // Restart after the day ended: downtime marks, seal and retention all run.
+    let restart = T0 + DAY + GRACE + 3_600 * NS;
+    clock.set(restart);
+    let r2 = Rig::spawn(&root, &clock, |_| {}).await.unwrap();
+    let stats = r2.h().stats();
+    // The Kalshi segment is skipped, not even counted as unreferenced.
+    assert_eq!(stats.recovery.unreferenced_ignored, 0);
+    let pm_bytes: u64 = files_named(&root, |n| n.starts_with("seg-") && n.ends_with(".parquet"))
+        .iter()
+        .filter(|p| !p.starts_with(&kx_dir))
+        .map(|p| fs::metadata(p).unwrap().len())
+        .sum();
+    assert!(pm_bytes > 0);
+    assert_eq!(stats.bytes_on_disk, pm_bytes);
+    r2.flush_at(restart + NS).await.unwrap();
+    r2.shutdown_at(restart + 2 * NS).await;
+
+    // The Polymarket day was sealed; the Kalshi partition is byte-identical.
+    assert!(pm_dir.join("_v0001.manifest.json").exists());
+    assert_eq!(tree(&kx_dir), before);
+    let state: RecorderState = from_bytes(&fs::read(&state_path).unwrap(), "test").unwrap();
+    assert!(!state.spans.is_empty());
+    assert!(state.spans.iter().all(|s| s.venue == "polymarket"));
+    assert_no_kalshi(&root, Some(&kx_dir));
+}
+
+/// A6 recovery: a pending journal naming a Kalshi partition fails `spawn` with the
+/// refusal (through `PartKey::dir`) and leaves every file untouched.
+#[tokio::test]
+async fn a_pending_journal_naming_a_kalshi_partition_fails_spawn() {
+    let tmp = TempRoot::new("a6-journal");
+    let root = tmp.0.clone();
+    let c1 = T0 + 3_600 * NS;
+    let clock = StepClock::at(c1);
+    let pm = vk("polymarket:12345");
+    let r1 = Rig::spawn(&root, &clock, |_| {}).await.unwrap();
+    r1.h().watch(&book_topic(&pm)).await.unwrap();
+    r1.send(snap(&pm, c1, &[(0.40, 1.0)], &[(0.45, 2.0)])).await;
+    r1.h().arm_crash(CrashPoint::AfterJournal).await.unwrap();
+    assert!(r1.flush_at(c1 + 10 * NS).await.is_err());
+    let (_, handle) = r1.tee.into_parts();
+    handle.abandon().await;
+
+    let journals = files_named(&root.join("_stream_recorder/journal"), |_| true);
+    assert_eq!(journals.len(), 1);
+    let text = fs::read_to_string(&journals[0]).unwrap();
+    assert!(text.contains("venue=polymarket"));
+    fs::write(
+        &journals[0],
+        text.replace("venue=polymarket", "venue=kalshi"),
+    )
+    .unwrap();
+    let before = tree(&root);
+
+    clock.set(c1 + 60 * NS);
+    match Rig::spawn(&root, &clock, |_| {}).await {
+        Err(err) => assert!(is_kalshi_refusal(&err), "{err:?}"),
+        Ok(_) => panic!("recovery replayed a Kalshi journal"),
+    }
+    assert_eq!(tree(&root), before);
+}
+
+/// A6: no recorder source file (write paths included) carries a `"kalshi"` literal or
+/// the old Kalshi tick rule; the only Kalshi name is the connector's `VENUE`.
+#[test]
+fn recorder_sources_carry_no_kalshi_literal() {
+    for (name, src) in [
+        ("mod.rs", include_str!("mod.rs")),
+        ("writer.rs", include_str!("writer.rs")),
+        ("ledger.rs", include_str!("ledger.rs")),
+        ("segment.rs", include_str!("segment.rs")),
+        ("rollup.rs", include_str!("rollup.rs")),
+    ] {
+        assert!(!src.contains("\"kalshi\""), "{name}");
+        assert!(!src.contains("fixed:0.01"), "{name}");
+    }
 }

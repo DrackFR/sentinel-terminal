@@ -487,7 +487,12 @@ impl PartKey {
     }
 
     /// Directory under `root` (via `stream_partition_path`).
+    ///
+    /// Every partition file the writer creates is placed through here, so a venue that is
+    /// never recorded fails closed with `StreamError::Recorder(KALSHI_NEVER_RECORDED)`
+    /// before any directory or file exists (SPEC-0007 A6).
     pub fn dir(&self, root: &Path) -> Result<PathBuf, StreamError> {
+        super::writer::refuse_venue(&self.venue)?;
         let venue = ProviderId::new(self.venue.as_str())?;
         Ok(sentinel_core::stream_partition_path(
             root,

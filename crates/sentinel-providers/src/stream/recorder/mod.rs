@@ -11,6 +11,9 @@
 //! [`RecorderHandle::spawn`]. Partitions are sealed with SHA-256 manifests, late rows
 //! create new versions instead of rewrites, a coverage and gap ledger records why data
 //! is missing, and a disk byte budget bounds the store.
+//!
+//! Venue `kalshi` is never recorded (A6; owner decision #45, SPEC-0036 A1): every entry
+//! point refuses it, and no Kalshi segment, ledger entry or file is ever written.
 
 mod ledger;
 pub mod rollup;
@@ -40,7 +43,13 @@ pub use segment::{
 
 use crate::official::clock::{system_clock, Clock};
 use crate::stream::error::StreamError;
-use writer::{recordable, Shared, Writer};
+use writer::{recordable, refuse_venue, refused_envelope, Shared, Writer};
+
+/// The [`StreamError::Recorder`] message of every refusal of venue `kalshi` (SPEC-0007
+/// A6; owner decision #45, SPEC-0036 A1). Match it with
+/// `StreamError::Recorder(m) if m == KALSHI_NEVER_RECORDED`. It carries no Kalshi
+/// value.
+pub const KALSHI_NEVER_RECORDED: &str = "venue kalshi is never recorded (owner decision #45)";
 
 /// Keep-days per dataset; `None` = never age-dropped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -222,7 +231,8 @@ impl RecorderHandle {
         })
     }
 
-    /// Opens a watch span for a `Perp*`/`Prediction*` topic (A3).
+    /// Opens a watch span for a `Perp*`/`Prediction*` topic (A3). A Kalshi topic returns
+    /// `StreamError::Recorder(KALSHI_NEVER_RECORDED)` and queues nothing (A6).
     pub async fn watch(&self, topic: &DataHubTopic) -> Result<(), StreamError> {
         Self::check(topic)?;
         let (reply, rx) = oneshot::channel();
@@ -230,7 +240,8 @@ impl RecorderHandle {
         rx.await.map_err(|_| StreamError::Closed)
     }
 
-    /// Closes the watch span of a `Perp*`/`Prediction*` topic (A3).
+    /// Closes the watch span of a `Perp*`/`Prediction*` topic (A3). A Kalshi topic is
+    /// refused as in [`Self::watch`] (A6).
     pub async fn unwatch(&self, topic: &DataHubTopic) -> Result<(), StreamError> {
         Self::check(topic)?;
         let (reply, rx) = oneshot::channel();
@@ -281,8 +292,12 @@ impl RecorderHandle {
     }
 
     /// Non-blocking tee of one envelope. A full channel counts a dropped event (the
-    /// writer turns it into a `recorder_dropped` mark); never awaits.
+    /// writer turns it into a `recorder_dropped` mark); never awaits. A Kalshi envelope
+    /// is discarded first (A6 defensive guard); that is not a loss and counts nothing.
     pub(crate) fn record(&self, envelope: MarketTickEnvelope) {
+        if refused_envelope(&envelope) {
+            return;
+        }
         match self.tx.try_send(Cmd::Event(envelope)) {
             Ok(()) => {}
             Err(_) => self.note_dropped(),
@@ -297,12 +312,12 @@ impl RecorderHandle {
     }
 
     fn check(topic: &DataHubTopic) -> Result<(), StreamError> {
-        if recordable(topic).is_none() {
+        let Some((key, _)) = recordable(topic) else {
             return Err(StreamError::recorder(
                 "only perp and prediction topics are recorded",
             ));
-        }
-        Ok(())
+        };
+        refuse_venue(key.venue.as_str())
     }
 
     async fn send(&self, cmd: Cmd) -> Result<(), StreamError> {
@@ -458,6 +473,10 @@ async fn run(mut w: Writer, mut rx: mpsc::Receiver<Cmd>, period: Duration) {
 /// overflow, a delta while the hub book waits for a snapshot), and the inner error is
 /// still returned. An invalid envelope is never recorded.
 ///
+/// A Kalshi envelope (topic venue or `source_provider` `kalshi`) is never recorded
+/// (A6): it is forwarded to `inner` unchanged, for on-demand live display, and is not
+/// copied. That is not a loss: `dropped_events` does not move.
+///
 /// The same holds for the other hub rejections, which are not filtered on the error
 /// variant: a non-increasing sequence (`CoreError::InvalidTopic`) is still venue data
 /// and is recorded (unreachable from one `Supervisor`, whose topic sequences only
@@ -493,8 +512,10 @@ impl<P: DataHubPublisher + Sync> DataHubPublisher for RecordingPublisher<P> {
         &self,
         envelope: MarketTickEnvelope,
     ) -> impl std::future::Future<Output = Result<(), CoreError>> + Send {
-        let copy = (recordable(&envelope.topic).is_some() && envelope.validate().is_ok())
-            .then(|| envelope.clone());
+        let copy = (recordable(&envelope.topic).is_some()
+            && !refused_envelope(&envelope)
+            && envelope.validate().is_ok())
+        .then(|| envelope.clone());
         async move {
             let result = self.inner.publish(envelope).await;
             if let Some(copy) = copy {
