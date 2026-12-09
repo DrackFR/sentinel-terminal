@@ -51,6 +51,7 @@ NEVER use standard HTML/DOM tables for streaming market data:
 
 - **Streaming Grids, Heatmaps & Pivots** (`QM`, `EQS`, `MOST`, `HMAP`, `OMON`): **FINOS Perspective WASM** inside a dedicated Web Worker fed directly by Arrow IPC batches.
 - **Financial statements** (`FA`): the ui kit **`DataTable`** (static reference data from filings, at most ~40 line rows × 9 period columns, nothing streams; TECHLEAD decision 2026-12-09, vertical slice 2).
+- **Macro monitor and calendar** (`MECO`/`ECO`, `ECAL`): the ui kit **`DataTable`** (closed catalog, ≤ ~20 monitor rows, ≤ ~200 calendar rows, nothing streams) plus one **TradingView Lightweight Charts** line for the selected series (TECHLEAD decision 2026-12-09, vertical slice 3).
 - **2D Financial Charts** (`G`, `HMS`, `GG`, `BETA`, `GV`): **TradingView Lightweight Charts** (HTML5 Canvas) + lean Canvas (e.g., `uPlot`) for dense histograms (`HRH`) and long macro series.
 - **3D & Complex Graphs** (`OVD`, `SPLC`, `MAP`): Isolated WebGL; MUST auto-pause rendering/timers when hidden.
 - **Tick Coalescing:** Rust ring buffer flushes binary batches every **16 ms (60Hz)** or **8 ms (120Hz)** (~8.33 ticks/batch at 500 tps).
