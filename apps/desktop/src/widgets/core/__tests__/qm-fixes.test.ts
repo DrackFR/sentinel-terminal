@@ -29,6 +29,8 @@ function realHub(): FakeHub {
     if (r.kind === "dataset" && r.dataset === DATASET_SESSION_REF && r.key !== undefined) {
       return demoDataset(DATASET_SESSION_REF, r.key) ?? new ArrayBuffer(0);
     }
+    // v0.1 live EOD: QM reads stored daily bars; this hub has none stored.
+    if (r.kind === "ohlcv") return new ArrayBuffer(0);
     throw { kind: "invalid_request" };
   });
 }
@@ -118,7 +120,7 @@ afterEach(() => {
 });
 
 describe("finding 1/2: §4.6 demo mode for user state = frozen workspace or a mock hub only", () => {
-  it("a real hub that is not_ready (demo-served) keeps lists persistent (localStorage fallback) and sends no synthetic probe", async () => {
+  it("a real hub that is not_ready keeps lists persistent (localStorage fallback) and sends no synthetic probe", async () => {
     const hub = notReadyHub();
     const host = fakeHost();
     registerPanelHost(container, host);
@@ -129,8 +131,10 @@ describe("finding 1/2: §4.6 demo mode for user state = frozen workspace or a mo
     add(A.figi);
     await settle();
     expect(table().rows.has(A.figi)).toBe(true);
-    // Quotes are still demo-served (§4.6 (b)): the panel is badged.
-    expect(host.calls["setDemoData"]?.some((c) => c[0] === true)).toBe(true);
+    // v0.1 live QM: outside demo mode no demo quote or reference stands in for a live row (§4.6 (b)
+    // no longer applies to QM); the row keeps its typed missing cells and the panel is not badged.
+    expect(host.calls["setDemoData"]?.some((c) => c[0] === true) ?? false).toBe(false);
+    expect(table().rows.get(A.figi)?.["last"] ?? null).toBeNull();
     const stored = localStorage.getItem(localStorageKey(LISTS_NS, "MAIN"));
     expect(stored).not.toBeNull();
     expect((JSON.parse(stored ?? "{}") as { items: { figi: string }[] }).items.map((i) => i.figi)).toEqual([A.figi]);

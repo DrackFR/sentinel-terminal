@@ -53,7 +53,14 @@ function errorOf(err: unknown): { kind: string; code: string; field: string } {
   };
 }
 
-/** The typed empty state of a failed sync (white lead, dimmed continuation). Never echoes input. */
+/** Plain words for a raw-price refusal: brapi's plan serves only adjusted prices (`PRODUCER_BASIS`),
+ *  or the route remembers that refusal (`PROVIDER_PLAN_UNSUPPORTED`; v0.1 routes only brapi for B3).
+ *  Adjusted prices rebuilt into raw ones are never stored (SPEC-0026 §0.5.4, D3). */
+export const RAW_PRICES_REFUSED_LEAD = "Your brapi plan does not include unadjusted prices,";
+export const RAW_PRICES_REFUSED_REST = "so Brazilian price history cannot be stored. Use a plan with raw prices.";
+
+/** The one mapping from a failed sync to the typed empty state shown by G, DES and QM (white lead,
+ *  dimmed continuation): a short plain sentence for every code a user can hit. Never echoes input. */
 export function syncFailure(err: unknown): HostSyncResult {
   const { kind, code, field } = errorOf(err);
   const fail = (c: string, lead: string, rest: string): HostSyncResult => ({ kind: "error", code: c, lead, rest });
@@ -74,8 +81,10 @@ export function syncFailure(err: unknown): HostSyncResult {
       return fail(code, "Listing not verified.", "The symbol could not be matched to this instrument.");
     case "NO_ROUTE":
       return fail(code, "No source for this exchange.", "Daily history is not available here yet.");
-    case "OPT_IN_REQUIRED":
+    case "PRODUCER_BASIS":
     case "PROVIDER_PLAN_UNSUPPORTED":
+      return fail(code, RAW_PRICES_REFUSED_LEAD, RAW_PRICES_REFUSED_REST);
+    case "OPT_IN_REQUIRED":
       return fail(code, "Source needs setup.", "Check the provider in KEYS.");
     case "RATE_LIMITED":
     case "QUOTA_EXHAUSTED":

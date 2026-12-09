@@ -187,6 +187,13 @@ export function datasetQuery(dataset: string, key: string, params: Readonly<Reco
   return { kind: "dataset", dataset, key, params, asOfUtc };
 }
 
+/** True for an expected "no source yet" answer: the hub has no C1 dataset backend yet (v0.1:
+ *  `not_ready` on `fetch_dataset_arrow`), or storage is still opening (`not_ready`). Not an error,
+ *  so callers log it below warn level; every other rejection is a real failure. */
+export function isNotReady(err: unknown): boolean {
+  return typeof err === "object" && err !== null && (err as { kind?: unknown }).kind === "not_ready";
+}
+
 /** Request a C1 dataset through the hub (or the DEMO adapter wrapping it). */
 export function queryDataset(
   hub: DataHubClient,

@@ -130,6 +130,8 @@ export class PanelView {
   private headerKey = "";
   private focused: boolean | undefined;
   private lastFreshness = "";
+  /** The mounted widget has no data feed (`WidgetRegistration.dataFeed === false`): no badge. */
+  private feedless = false;
   private lastGroup: TickerGroup | undefined;
   private lastZ = -1;
   private lastLocked: boolean | undefined;
@@ -322,16 +324,8 @@ export class PanelView {
         this.linkBtn.className = `panel__group panel__link is-${state.group.toLowerCase()}`;
         this.linkBtn.setAttribute("aria-label", `Link group ${state.group}`);
       }
-      const f = state.freshness;
-      const fKey = `${f.code}|${f.sourceProvider}|${f.updatedAtUtc}|${f.entitlementNote ?? ""}`;
-      if (fKey !== this.lastFreshness) {
-        this.lastFreshness = fKey;
-        updateFreshnessBadge(this.badge, f);
-        this.armFreshnessTimer();
-        this.refreshFreshnessPopover();
-      } else if (this.freshnessTimer === undefined) {
-        this.armFreshnessTimer();
-      }
+      // A widget without a data feed keeps its badge hidden and never arms the STALE timer.
+      if (!this.feedless) this.renderFreshness(state.freshness);
     }
     const key = `${state.commandCode}|${state.invokedCode}|${state.figi ?? ""}|${state.symbol ?? ""}|${state.modifier ?? ""}|${state.group}`;
     if (key !== this.mountKey) {
@@ -874,6 +868,7 @@ export class PanelView {
     if (state.symbol !== undefined) ctx.symbolDisplay = state.symbol;
     if (state.modifier !== undefined) ctx.modifier = state.modifier;
     const widget = this.env.registry.findWidget(state.invokedCode, state.commandCode);
+    this.setFeedless(widget?.dataFeed === false);
     if (widget === undefined) {
       this.mounted = this.env.demo
         ? mountDemoPlaceholder(this.body, state, ctx, this.makeHost(state, live))
@@ -885,6 +880,33 @@ export class PanelView {
     } catch {
       log.error("widget mount threw", { panel: this.panelId, code: state.commandCode });
       this.showMountFailure(state);
+    }
+  }
+
+  /** Hides the freshness badge (and stops its timer) for a widget without a data feed. */
+  private setFeedless(feedless: boolean): void {
+    if (feedless === this.feedless) return;
+    this.feedless = feedless;
+    this.badge.hidden = feedless;
+    this.lastFreshness = "";
+    if (feedless) {
+      this.freshPop?.close();
+      this.clearFreshnessTimer();
+    } else {
+      const cur = this.env.layout.getPanel(this.panelId);
+      if (cur !== undefined) this.renderFreshness(cur.freshness);
+    }
+  }
+
+  private renderFreshness(f: FreshnessMeta): void {
+    const fKey = `${f.code}|${f.sourceProvider}|${f.updatedAtUtc}|${f.entitlementNote ?? ""}`;
+    if (fKey !== this.lastFreshness) {
+      this.lastFreshness = fKey;
+      updateFreshnessBadge(this.badge, f);
+      this.armFreshnessTimer();
+      this.refreshFreshnessPopover();
+    } else if (this.freshnessTimer === undefined) {
+      this.armFreshnessTimer();
     }
   }
 

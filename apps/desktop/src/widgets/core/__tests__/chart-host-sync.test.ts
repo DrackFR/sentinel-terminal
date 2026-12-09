@@ -14,6 +14,7 @@ import { resetDemoUserState } from "../data/user-state";
 import type { DataHubClient } from "../../../registry/contracts";
 import { DAY, clearRoot, fakeHub, makeCtx, setTokens, settle, stubRaf, weekdayBars } from "./helpers/chart-harness";
 import { lwc } from "./helpers/fake-lwc";
+import { clearLogs, recentLogs } from "../../../telemetry/logger";
 
 const FIGI = demoSecurityBySymbol("AVGO")?.figi ?? "";
 
@@ -153,5 +154,38 @@ describe("G host sync at cold start", () => {
     expect(el.textContent).not.toContain("Vault locked.");
     h.unmount();
     await settle(5);
+  });
+});
+
+describe("G profile zone without a profile source (v0.1 polish)", () => {
+  async function mountWithProfileError(profileError: unknown): Promise<string[]> {
+    const stored = encodeOhlcv(weekdayBars(30, Math.floor(Date.now() / 1000) - 60 * DAY));
+    const base = fakeHub(async () => stored);
+    const hub: DataHubClient = {
+      subscribeTopic: (t, cb) => base.subscribeTopic(t, cb),
+      queryArrowBatch: (q) => (q.kind === "dataset" ? Promise.reject(profileError) : base.queryArrowBatch(q)),
+      executeControlCommand: <T,>(): Promise<T> => Promise.resolve({ state: "fresh" } as T),
+    };
+    clearLogs();
+    const el = document.createElement("div");
+    document.body.append(el);
+    const h = mountChart(el, makeCtx(hub, { figi: FIGI, symbol: "PETR4 B3" }));
+    await settle(80);
+    h.unmount();
+    await settle(5);
+    return recentLogs()
+      .filter((r) => r.level === "warn" || r.level === "error")
+      .map((r) => r.message);
+  }
+
+  it("no C1 dataset backend yet (not_ready) is not a status-bar warning", async () => {
+    const warns = await mountWithProfileError({ kind: "not_ready", detail: { component: "fetch_dataset_arrow" } });
+    expect(warns).not.toContain("chart profile unavailable");
+    expect(warns).toEqual([]);
+  });
+
+  it("a real profile failure stays a warning", async () => {
+    const warns = await mountWithProfileError({ kind: "storage", detail: { message: "io" } });
+    expect(warns).toContain("chart profile unavailable");
   });
 });

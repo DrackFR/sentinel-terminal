@@ -48,6 +48,8 @@ function realHub(): FakeHub {
     if (r.kind === "dataset" && r.dataset === DATASET_SESSION_REF && r.key !== undefined) {
       return demoDataset(DATASET_SESSION_REF, r.key) ?? new ArrayBuffer(0);
     }
+    // v0.1 live EOD: QM reads stored daily bars; this hub has none stored.
+    if (r.kind === "ohlcv") return new ArrayBuffer(0);
     throw { kind: "invalid_request" };
   });
 }
