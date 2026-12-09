@@ -123,6 +123,17 @@ impl Drop for Held {
     }
 }
 
+/// Runs CPU-bound archive work (ZIP inflate, CSV decode) off the async workers (Rule S2):
+/// a 30 MB ITR archive takes seconds to parse, which must never delay the host's
+/// heartbeat or IPC replies.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, &'static str> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|_| PRODUCER_PARSE)
+}
+
 /// Fetches one archive; `None` when CVM does not publish it (HTTP 404).
 async fn fetch(
     gateway: &CvmGateway,
@@ -137,6 +148,13 @@ async fn fetch(
 }
 
 // --------------------------------------------------------------------- the job
+
+/// The outcome of the FCA archive of year `Y`.
+enum ThisYear {
+    Linked(Box<(FcaArchive, IssuerLink)>),
+    /// The code is not listed in `Y`; the CNPJs that filed an FCA in `Y`.
+    NotListed(HashSet<String>),
+}
 
 /// The FCA capture the link was read from.
 struct FcaCapture {
@@ -190,10 +208,17 @@ pub(crate) async fn run(
             continue;
         };
         let captured_at = ingest.clock.now();
-        let parsed = parse_statement_zip(dataset, &raw.0.bytes, &filter)
-            .map_err(|e| provider_error_code(&e))?;
         let payload_sha256 = raw.0.archive_sha256;
-        drop(raw);
+        let archive_filter = filter.clone();
+        // The raw body moves into the blocking task and is dropped there, before the
+        // next archive is requested.
+        let parsed = blocking(move || {
+            let parsed = parse_statement_zip(dataset, &raw.0.bytes, &archive_filter);
+            drop(raw);
+            parsed
+        })
+        .await?
+        .map_err(|e| provider_error_code(&e))?;
         let rows = classify_archive(
             &issuer,
             dataset,
@@ -234,38 +259,53 @@ async fn link(
     let mut filed_this_year: HashSet<String> = HashSet::new();
     if let Some(raw) = fetch(gateway, CvmDataset::Fca, year).await? {
         let captured_at = ingest.clock.now();
-        let archive = parse_fca_zip(&raw.0.bytes, &by_ticker).map_err(|_| PRODUCER_PARSE)?;
-        match link_ticker_to_issuer(&archive, &job.ticker, today) {
-            Ok(link) => {
+        let (filter, ticker) = (by_ticker.clone(), job.ticker.clone());
+        let outcome = blocking(move || -> Result<ThisYear, &'static str> {
+            let archive = parse_fca_zip(&raw.0.bytes, &filter).map_err(|_| PRODUCER_PARSE)?;
+            match link_ticker_to_issuer(&archive, &ticker, today) {
+                Ok(link) => Ok(ThisYear::Linked(Box::new((archive, link)))),
+                Err(LinkError::NotFound {
+                    in_older_version: false,
+                    ..
+                }) => {
+                    drop(archive);
+                    let all = parse_fca_zip(&raw.0.bytes, &FcaFilter::default())
+                        .map_err(|_| PRODUCER_PARSE)?;
+                    Ok(ThisYear::NotListed(
+                        all.latest_versions()
+                            .into_keys()
+                            .map(str::to_owned)
+                            .collect(),
+                    ))
+                }
+                Err(e) => Err(link_refusal(&e)),
+            }
+        })
+        .await??;
+        match outcome {
+            ThisYear::Linked(linked) => {
+                let (archive, link) = *linked;
                 return Ok(FcaCapture {
                     archive,
                     link,
                     captured_at,
-                })
+                });
             }
-            Err(LinkError::NotFound {
-                in_older_version: false,
-                ..
-            }) => {
-                drop(archive);
-                let all = parse_fca_zip(&raw.0.bytes, &FcaFilter::default())
-                    .map_err(|_| PRODUCER_PARSE)?;
-                filed_this_year = all
-                    .latest_versions()
-                    .into_keys()
-                    .map(str::to_owned)
-                    .collect();
-            }
-            Err(e) => return Err(link_refusal(&e)),
+            ThisYear::NotListed(filers) => filed_this_year = filers,
         }
     }
     let raw = fetch(gateway, CvmDataset::Fca, year - 1)
         .await?
         .ok_or(IDENTITY_MISMATCH)?;
     let captured_at = ingest.clock.now();
-    let archive = parse_fca_zip(&raw.0.bytes, &by_ticker).map_err(|_| PRODUCER_PARSE)?;
-    drop(raw);
-    let link = link_ticker_to_issuer(&archive, &job.ticker, today).map_err(|e| link_refusal(&e))?;
+    let ticker = job.ticker.clone();
+    let (archive, link) = blocking(move || -> Result<(FcaArchive, IssuerLink), &'static str> {
+        let archive = parse_fca_zip(&raw.0.bytes, &by_ticker).map_err(|_| PRODUCER_PARSE)?;
+        drop(raw);
+        let link = link_ticker_to_issuer(&archive, &ticker, today).map_err(|e| link_refusal(&e))?;
+        Ok((archive, link))
+    })
+    .await??;
     if filed_this_year.contains(link.cnpj.as_str()) {
         tracing::warn!("B3 link refused: the issuer's latest FCA no longer lists the code");
         return Err(IDENTITY_MISMATCH);
