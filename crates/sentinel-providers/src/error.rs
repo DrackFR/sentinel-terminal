@@ -90,7 +90,9 @@ impl TransportKind {
 }
 
 /// Errors raised by the ingestion engine and its connectors.
-#[derive(Debug, Clone, Error)]
+///
+/// `Debug` prints the redacted `Display` text, so `{:?}` cannot leak either (Rule S5).
+#[derive(Clone, Error)]
 pub enum ProviderError {
     /// A `provider.toml` manifest failed to parse or validate.
     #[error("invalid manifest: {}", r(.0))]
@@ -174,6 +176,14 @@ pub enum ProviderError {
     /// Canonical domain error.
     #[error("{}", r(&.0.to_string()))]
     Core(#[from] CoreError),
+}
+
+impl fmt::Debug for ProviderError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("ProviderError")
+            .field(&self.to_string())
+            .finish()
+    }
 }
 
 /// Redacts free text for `Display` (no registered secrets at this layer).

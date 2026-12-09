@@ -3,13 +3,14 @@
 //! its policy row (§4.3.5).
 
 use std::collections::{BTreeMap, HashMap};
+use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use sentinel_core::{AssetClass, ProviderId, ProviderManifest};
 
 use crate::error::ProviderError;
 use crate::http::breaker::{BreakerSnapshot, CircuitBreaker};
-use crate::http::{HttpGateway, HttpTransport, SecretString};
+use crate::http::{HttpGateway, HttpTransport, SecretString, REDACTED};
 use crate::manifest::bundled_manifests;
 use crate::policy::limits::{windows_for, CredentialState};
 use crate::policy::{policy, FetchGate, FetchMode, GrantTable, OptInGrant};
@@ -24,11 +25,26 @@ struct Entry {
 }
 
 /// Limiter of the current credential of one provider (§4.2.7).
-#[derive(Debug)]
 struct CredentialLimiter {
     state: CredentialState,
+    /// SHA-256 of the credential: an identity, never printed (Rule S5).
     fingerprint: Option<[u8; 32]>,
     limiter: RateLimiter,
+}
+
+impl fmt::Debug for CredentialLimiter {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let fingerprint: &dyn fmt::Debug = if self.fingerprint.is_some() {
+            &REDACTED
+        } else {
+            &None::<()>
+        };
+        f.debug_struct("CredentialLimiter")
+            .field("state", &self.state)
+            .field("fingerprint", fingerprint)
+            .field("limiter", &self.limiter)
+            .finish()
+    }
 }
 
 /// Catalog of registered providers. Cloning limiters shares their state, so every

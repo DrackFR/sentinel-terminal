@@ -340,6 +340,9 @@ Cookie: sid={S}
         for err in errors {
             let shown = err.to_string();
             assert!(!shown.contains(S), "{shown}");
+            let debug = format!("{err:?}");
+            assert!(!debug.contains(S), "{debug}");
+            assert_eq!(debug, format!("ProviderError({shown:?})"));
         }
     }
 
@@ -364,5 +367,69 @@ Cookie: sid={S}
         assert!(!redacted.contains(S), "{redacted}");
         let debug = format!("{req:?}");
         assert!(!debug.contains(S), "{debug}");
+    }
+}
+
+// ------------------------------------------------------------------ SPEC-0028 §4.2.7
+
+mod registry_debug {
+    use sentinel_core::ProviderId;
+    use sentinel_providers::policy::limits::CredentialState;
+    use sentinel_providers::{ProviderRegistry, SecretString};
+    use sha2::{Digest, Sha256};
+
+    const KEY: &str = "FRED-KEY-fingerprint-probe-4410";
+
+    /// Longest run of consecutive ASCII hex digits in `s`.
+    fn longest_hex_run(s: &str) -> usize {
+        let (mut best, mut cur) = (0, 0);
+        for c in s.chars() {
+            if c.is_ascii_hexdigit() {
+                cur += 1;
+                best = best.max(cur);
+            } else {
+                cur = 0;
+            }
+        }
+        best
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn registry_debug_never_prints_the_credential_fingerprint() {
+        let reg = ProviderRegistry::bundled().unwrap();
+        let id = ProviderId::new("fred_alfred").unwrap();
+        let key = SecretString::new(KEY);
+        reg.limiter_for_credential(&id, CredentialState::Key, Some(&key))
+            .unwrap();
+
+        let debug = format!("{reg:?}");
+        assert!(debug.contains("CredentialLimiter"), "{debug}");
+        assert!(debug.contains("[REDACTED]"), "{debug}");
+
+        let digest: [u8; 32] = Sha256::digest(KEY.as_bytes()).into();
+        let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+        let decimal_prefix = format!("{:?}", &digest[..4]);
+        let decimal_prefix = &decimal_prefix[1..decimal_prefix.len() - 1];
+        assert!(!debug.contains(KEY), "key leaked: {debug}");
+        assert!(!debug.contains(&hex), "hex fingerprint leaked: {debug}");
+        assert!(
+            !debug.contains(&hex.to_uppercase()),
+            "hex fingerprint leaked: {debug}"
+        );
+        assert!(
+            !debug.contains(decimal_prefix),
+            "byte-array fingerprint leaked ({decimal_prefix}): {debug}"
+        );
+        assert!(
+            longest_hex_run(&debug) < 64,
+            "a 64-hex-char run appeared: {debug}"
+        );
+
+        // Without a credential the field reads `None`.
+        let reg = ProviderRegistry::bundled().unwrap();
+        reg.limiter_for_credential(&id, CredentialState::None, None)
+            .unwrap();
+        let debug = format!("{reg:?}");
+        assert!(debug.contains("fingerprint: None"), "{debug}");
     }
 }
