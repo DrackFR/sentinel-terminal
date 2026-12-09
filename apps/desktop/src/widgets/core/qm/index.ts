@@ -17,7 +17,7 @@ import { parseListing, syncDailyBars, type HostSyncResult } from "../data/host-s
 import { createPool, eodMeta, eodQuoteBuffer, MAX_SYNC_CONCURRENCY, readEod, type EodRow } from "./eod";
 import { withDemoFallback, isDemoFrozen, isDemoStateMode } from "../data/demo-hub";
 import { DEMO_QM_LIST, demoSecurityByFigi } from "../data/demo-securities";
-import { DEMO_ENTITLEMENT_NOTE, DEMO_INSTANT_ISO, DEMO_INSTANT_MS, type FreshnessMeta } from "../data/types";
+import { DEMO_ENTITLEMENT_NOTE, DEMO_INSTANT_ISO, DEMO_INSTANT_MS, PERSONAL_USE_LABEL, PERSONAL_USE_SOURCE, type FreshnessMeta } from "../data/types";
 import { createMemoryUserState, resolveUserState } from "../data/user-state";
 import { createListsStore, DEFAULT_LIST_NAME, type ListsStore } from "./lists/doc";
 import { addItems, emptyList, removeItem, type QuoteListItem } from "./lists/items";
@@ -242,7 +242,9 @@ export function mountQm(container: HTMLElement, ctx: WidgetMountContext): { unmo
         : `sorted by ${col.header === "" ? col.title : col.header} ${sort.dir === "desc" ? "descending" : "ascending"}`;
     const label = selected === null ? undefined : (grid?.labelOf(selected) ?? doc.items.find((i) => i.figi === selected)?.symbol);
     // A6.2: the pack may not draw a selection inside the grid, so the footer names it.
-    foot.textContent = `${n} ${n === 1 ? "security" : "securities"} · ${by}${label === undefined ? "" : ` · selected ${label}`}`;
+    // D5: rows served by a personal-use source are labelled in the footer (owner decision 2026-12-09).
+    const personal = [...eod.values()].some((m) => m.sourceProvider === PERSONAL_USE_SOURCE) ? ` · ${PERSONAL_USE_LABEL} data` : "";
+    foot.textContent = `${n} ${n === 1 ? "security" : "securities"} · ${by}${label === undefined ? "" : ` · selected ${label}`}${personal}`;
   };
   const select = (figi: string | null): void => {
     selected = figi;
@@ -510,6 +512,7 @@ export function mountQm(container: HTMLElement, ctx: WidgetMountContext): { unmo
       await g.updateQuotes(eodQuoteBuffer([r]));
       await g.upsert({ figi: [figi], prev_close: [r.prevClose] });
       eod.set(figi, eodMeta(r));
+      footText();
       writeFreshness([figi]);
       reportFreshness();
       sayFailures();

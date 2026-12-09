@@ -135,6 +135,23 @@ export function decodeOhlcvArrow(buffer: ArrayBuffer | Uint8Array): Bars {
   return bars;
 }
 
+/** Schema-metadata key/value the desktop backend sets on a stream served (in part) by a
+ *  personal-use source (`sentinel_core::USE_CLASS_METADATA_KEY`, owner decision 2026-12-09). */
+export const USE_CLASS_METADATA_KEY = "sentinel.use_class";
+export const PERSONAL_USE_METADATA_VALUE = "personal_use";
+
+/** Whether an OHLCV Arrow stream carries the personal-use label (D5). An empty or unreadable
+ *  buffer is not labelled. */
+export function isPersonalUseArrow(buffer: ArrayBuffer | Uint8Array): boolean {
+  if (buffer.byteLength === 0) return false;
+  try {
+    const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+    return tableFromIPC(bytes).schema.metadata.get(USE_CLASS_METADATA_KEY) === PERSONAL_USE_METADATA_VALUE;
+  } catch {
+    return false;
+  }
+}
+
 /** Validity bitmap (bit set = valid) for `col`; `null` when every value is valid. */
 function validity(col: Float64Array, n: number): { bitmap: Uint8Array; nulls: number } | null {
   let nulls = 0;

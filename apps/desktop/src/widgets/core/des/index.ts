@@ -35,7 +35,7 @@ import type { ProfileRow, SnapshotRow } from "../data/datasets";
 import { isDemoFrozen, isDemoStateMode, withDemoFallback } from "../data/demo-hub";
 import { type HostSyncResult, parseListing, syncDailyBars, syncFundamentals } from "../data/host-sync";
 import type { FreshnessMeta } from "../data/types";
-import { DEMO_INSTANT_MS, demoMeta } from "../data/types";
+import { DEMO_INSTANT_MS, PERSONAL_USE_LABEL, PERSONAL_USE_NOTE, PERSONAL_USE_SOURCE, demoMeta } from "../data/types";
 import { micTimeZone } from "../qm/lists/time";
 import { ADJUSTMENT_LABELS } from "../chart/toolbar/top-bar";
 import { Tips, isEditableTarget } from "./common";
@@ -305,8 +305,10 @@ export function mountDes(container: HTMLElement, ctx: WidgetMountContext): DesHa
       return { value: quote.last, ccy, source: quoteMeta?.sourceProvider ?? "quote", label: "live quote", knownAtUtc: quoteMeta?.updatedAtUtc ?? null };
     }
     if (lastClose !== null) {
-      const source = regionDemo.get("price") === true ? "demo" : "OHLCV history";
-      return { value: lastClose.close, ccy, source, label: `last close, ${ADJUSTMENT_LABELS[lastClose.mode]}`, knownAtUtc: lastClose.timeUtc };
+      const personal = regionDemo.get("price") !== true && lastClose.personalUse === true;
+      const source = regionDemo.get("price") === true ? "demo" : personal ? PERSONAL_USE_SOURCE : "OHLCV history";
+      const label = `last close, ${ADJUSTMENT_LABELS[lastClose.mode]}${personal ? `, ${PERSONAL_USE_LABEL}` : ""}`;
+      return { value: lastClose.close, ccy, source, label, knownAtUtc: lastClose.timeUtc };
     }
     return { value: null, ccy, source: "quote", label: "no price yet", knownAtUtc: null };
   };
@@ -345,6 +347,10 @@ export function mountDes(container: HTMLElement, ctx: WidgetMountContext): DesHa
       if (eod !== null) metas.push(eod);
     }
     if (demo) metas.push(demoMeta());
+    // D5: a price drawn from personal-use bars labels the panel (owner decision 2026-12-09).
+    else if (quoteMeta === null && lastClose?.personalUse === true) {
+      metas.push({ code: "*", sourceProvider: PERSONAL_USE_SOURCE, updatedAtUtc: lastClose.timeUtc, entitlementNote: PERSONAL_USE_NOTE });
+    }
     const w = worstFreshness(metas);
     if (w === null) return;
     const key = `${w.code}|${w.sourceProvider}|${w.updatedAtUtc}|${w.entitlementNote ?? ""}`;
