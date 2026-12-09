@@ -92,7 +92,19 @@ pub struct GatewayRequest {
     /// POST (SPEC-0025 CS-2) is non-idempotent unless the caller sets
     /// [`GatewayRequest::with_idempotent`]`(true)`.
     pub idempotent: bool,
+    /// `Accept` media type, always a member of [`ACCEPT_ALLOWLIST`]. Crate-private so it
+    /// can only be set through [`GatewayRequest::with_accept`]; read it with
+    /// [`GatewayRequest::accept`] (SPEC-0033 PF-5(a)).
+    pub(crate) accept: Option<&'static str>,
 }
+
+/// The only `Accept` values a request may carry (SPEC-0033 PF-5(a)). BIS API v2
+/// negotiates its format through `Accept` alone; SDMX-CSV 2.0.0 is the value SPEC-0033
+/// sends and 1.0.0 is its listed fallback.
+pub const ACCEPT_ALLOWLIST: &[&str] = &[
+    "application/vnd.sdmx.data+csv;version=2.0.0",
+    "application/vnd.sdmx.data+csv;version=1.0.0",
+];
 
 /// Maximum accepted `User-Agent` length.
 pub const MAX_USER_AGENT_LEN: usize = 256;
@@ -185,6 +197,7 @@ impl GatewayRequest {
             user_agent: None,
             budget: None,
             idempotent: true,
+            accept: None,
         })
     }
 
@@ -238,6 +251,30 @@ impl GatewayRequest {
         Ok(self)
     }
 
+    /// Sets the `Accept` header. Only members of [`ACCEPT_ALLOWLIST`] are accepted;
+    /// any other value is [`ProviderError::InvalidConfig`] (SPEC-0033 PF-5(a)).
+    ///
+    /// ```compile_fail
+    /// use sentinel_providers::http::GatewayRequest;
+    /// let mut req = GatewayRequest::new("bis", "https://example.invalid/x").unwrap();
+    /// req.accept = Some("text/html"); // error: field `accept` is private
+    /// ```
+    pub fn with_accept(mut self, media_type: &'static str) -> Result<Self, ProviderError> {
+        if !ACCEPT_ALLOWLIST.contains(&media_type) {
+            return Err(ProviderError::InvalidConfig(
+                "accept media type is not in ACCEPT_ALLOWLIST".into(),
+            ));
+        }
+        self.accept = Some(media_type);
+        Ok(self)
+    }
+
+    /// The `Accept` media type, if one was set with [`GatewayRequest::with_accept`].
+    #[must_use]
+    pub fn accept(&self) -> Option<&'static str> {
+        self.accept
+    }
+
     /// The validated `User-Agent` override, if any.
     #[must_use]
     pub fn user_agent(&self) -> Option<&str> {
@@ -282,6 +319,7 @@ impl fmt::Debug for GatewayRequest {
             .field("auth", &self.auth)
             .field("cost", &self.cost)
             .field("idempotent", &self.idempotent)
+            .field("accept", &self.accept)
             .finish_non_exhaustive()
     }
 }
@@ -473,6 +511,12 @@ impl HttpTransport for ReqwestTransport {
             if let Some(ua) = &req.user_agent {
                 builder = builder.header(reqwest::header::USER_AGENT, ua.header().clone());
             }
+            if let Some(accept) = req.accept {
+                let hv = HeaderValue::from_str(accept).map_err(|_| {
+                    ProviderError::InvalidConfig("accept media type is not a valid header".into())
+                })?;
+                builder = builder.header(reqwest::header::ACCEPT, hv);
+            }
             match &req.auth {
                 Auth::Bearer(secret) => {
                     builder = builder.bearer_auth(secret.expose());
@@ -595,6 +639,8 @@ pub struct RecordedRequest {
     pub auth: Auth,
     /// `User-Agent` override carried by the request, if any.
     pub user_agent: Option<String>,
+    /// `Accept` media type carried by the request, if any (SPEC-0033 PF-5(a)).
+    pub accept: Option<&'static str>,
     /// Virtual/real time at which the request was dispatched.
     pub at: tokio::time::Instant,
 }
@@ -696,6 +742,7 @@ impl HttpTransport for ScriptedTransport {
             url: req.resolved_url(),
             auth: req.auth.clone(),
             user_agent: req.user_agent().map(str::to_owned),
+            accept: req.accept(),
             at: tokio::time::Instant::now(),
         };
         let next = {

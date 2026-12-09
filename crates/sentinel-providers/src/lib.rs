@@ -17,6 +17,20 @@
 //! `build.rs` sets `sentinel_has_stream` / `sentinel_has_global` when
 //! `src/stream/mod.rs` / `src/global/mod.rs` exist, so SPEC-0007 and SPEC-0010 plug
 //! in without touching this file or `Cargo.toml`.
+//!
+//! `build.rs` also sets `sentinel_has_macro_intl`, `sentinel_has_macro_us` and
+//! `sentinel_has_prediction` when the matching `src/<module>/mod.rs` exists
+//! (Architect pre-flight, SPEC-0028 Amendment A4):
+//!
+//! - `macro_intl` (SPEC-0033): World Bank, DBnomics, Eurostat, OECD and BIS macro series.
+//! - `macro_us` (SPEC-0034): BLS, BEA, EIA, FiscalData, CFTC COT.
+//! - `prediction` (SPEC-0036): keyless Kalshi/Polymarket REST metadata.
+//!
+//! Each of these three declarations also carries a never-true
+//! `#[cfg_attr(any(), path = "fmt_placeholder.rs")]`. rustc never applies it. rustfmt
+//! resolves every `mod` regardless of `cfg` and falls back to that path only while the
+//! real `mod.rs` is absent, so `cargo fmt --check` passes before the tree lands and
+//! still checks the tree once it exists.
 
 pub mod brapi;
 pub mod error;
@@ -30,6 +44,15 @@ pub mod vintage;
 
 #[cfg(sentinel_has_global)]
 pub mod global;
+#[cfg(sentinel_has_macro_intl)]
+#[cfg_attr(any(), path = "fmt_placeholder.rs")]
+pub mod macro_intl;
+#[cfg(sentinel_has_macro_us)]
+#[cfg_attr(any(), path = "fmt_placeholder.rs")]
+pub mod macro_us;
+#[cfg(sentinel_has_prediction)]
+#[cfg_attr(any(), path = "fmt_placeholder.rs")]
+pub mod prediction;
 #[cfg(sentinel_has_stream)]
 pub mod stream;
 

@@ -48,5 +48,10 @@ http = "1"
 name = "providers_bench"
 harness = false
 
+# SPEC-0034 P3 (Amendment A4): stub until SPEC-0034 replaces the body.
+[[bench]]
+name = "macro_us_bench"
+harness = false
+
 [lints]
 workspace = true

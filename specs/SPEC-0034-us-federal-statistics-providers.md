@@ -515,6 +515,7 @@ The name `GlobalSeriesResolver` is SPEC-0033's own type and is allowed here. The
 Ownership follows P7. It is decided by the state of `main` at this Spec's **final rebase**, and checked again immediately before merge (§2.3 check 6):
 - **SPEC-0033 already on `main` (`ADAPTER_WRITTEN_HERE`).** This Spec writes `src/macro_us/common/intl_adapter.rs`, declared in `common/mod.rs` as `#[cfg(sentinel_has_macro_intl)] pub mod intl_adapter;`, and re-exports `register_us_prefixes` from `macro_us`. Because `macro_intl` exists, CI compiles and tests it in this PR, and `register_us_prefixes_round_trip` (§7) is mandatory. If SPEC-0033's merged names differ, the implementer adapts only this file and lists the difference in the handoff.
 - **SPEC-0033 not on `main` (`ADAPTER_DEFERRED_TO_SPEC-0033`).** This Spec writes no adapter and contains no `sentinel_has_macro_intl` item at all. SPEC-0033 writes `src/macro_intl/us_adapter.rs` under X-33 (P7). SPEC-0033 accepts this as X-33: its §2.1 lists `src/macro_intl/us_adapter.rs` as a conditional path, and its §4.2.8 check decides it. Nothing in this Spec's tree is then compiled for the first time by someone else's merge.
+- **Timing.** The check runs at the final rebase and again immediately before merge, on the current `main`. If SPEC-0033 merged in between, rebase and redo the adapter step. The Tech Lead never merges this PR and SPEC-0033's PR without re-running the check after the first of the two merges.
 
 ### 4.3 Release evidence port (this Spec defines it; calendar Specs supply it)
 

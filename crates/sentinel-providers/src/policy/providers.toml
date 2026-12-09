@@ -211,28 +211,35 @@ canary_gap = "pending SPEC-0028 M3"
 fixtures_gap = "pending SPEC-0028 M3"
 implemented = true
 
+# SPEC-0036 P6 (Amendment A4 item 4). Terms of Use (effective 2026-08-11) read on
+# 2026-12-08: a personal, limited site licence, and no resale or redistribution of the
+# Data to capital-market clients. The page names no AI rule and no fee-free API terms,
+# so `tos_class` stays unverified as well as `ai_exposure`.
 [providers.polymarket]
 tos_class = "free_api_terms"
 export_class = "personal_use"
 licence = "LicenseRef-Polymarket-ToS"
-ai_exposure = "personal_unverified"
+ai_exposure = "never"
 terms_url = "https://polymarket.com/tos"
-unverified = ["tos_class", "export_class", "licence", "ai_exposure"]
+unverified = ["tos_class", "ai_exposure"]
 fetch_mode = "automatic"
 default_enabled = true
 canary_gap = "pending SPEC-0028 M3"
 fixtures_gap = "pending SPEC-0028 M3"
 implemented = true
 
+# SPEC-0036 P6 (Amendment A4 item 4). Developer Agreement v1.1 read on 2026-12-08:
+# API use is "expressly limited to facilitating a members own trading" (§3), and §3.1
+# bars storing the data or sharing it "with third parties in any manner".
 [providers.kalshi]
-tos_class = "byok_vendor"
-export_class = "personal_use"
-licence = "LicenseRef-Kalshi-ToS"
-ai_exposure = "personal_unverified"
-terms_url = "https://kalshi.com/regulatory/rulebook"
-unverified = ["tos_class", "export_class", "licence", "ai_exposure"]
-fetch_mode = "automatic"
-default_enabled = true
+tos_class = "free_api_terms"
+export_class = "forbidden"
+licence = "LicenseRef-Kalshi-Developer-Agreement-1.1"
+ai_exposure = "never"
+terms_url = "https://kalshi-public-docs.s3.amazonaws.com/Kalshi-Developer-Agreement.pdf"
+verified_at = 2026-12-08
+fetch_mode = "opt_in_download"
+default_enabled = false
 canary_gap = "pending SPEC-0028 M3"
 fixtures_gap = "pending SPEC-0028 M3"
 implemented = true
@@ -414,3 +421,287 @@ unverified = ["tos_class", "export_class", "licence", "ai_exposure"]
 fetch_mode = "opt_in_download"
 default_enabled = false
 implemented = false
+
+# ---------------------------------------------------------------------------
+# SPEC-0033 international macro (src/macro_intl/**; Amendment A4, PF-4).
+# `implemented = false` until SPEC-0033 merges; SPEC-0028 then flips the rows.
+# ---------------------------------------------------------------------------
+
+# Read on 2026-12-08: the URL serves the general World Bank site terms (amended
+# 2025-07-25). They require attribution but name no dataset licence: dataset terms are
+# "available on the pages through which the relevant Materials are accessible", and
+# other Materials are non-commercial. CC-BY-4.0 and the export class are not confirmed.
+[providers.worldbank]
+tos_class = "open_data"
+export_class = "attribution_required"
+licence = "CC-BY-4.0"
+attribution = "Source: World Bank, World Development Indicators ({LICENCE}). Original source: {SOURCE}."
+share_alike = false
+ai_exposure = "open"
+terms_url = "https://www.worldbank.org/en/about/legal/terms-of-use-for-datasets"
+unverified = ["export_class", "licence"]
+fetch_mode = "automatic"
+default_enabled = true
+delay = { kind = "release", minutes = 0, basis = "official" }
+revision = "silent_revisions"
+canary_gap = "pending SPEC-0033 follow-up canary"
+fixtures_gap = "synthetic fixtures live in src/macro_intl/fixtures (SPEC-0033)"
+implemented = false
+[[providers.worldbank.limits]]
+credential = "none"
+max = 60
+per_s = 60
+burst = 4
+unit = "request"
+
+# Read on 2026-12-08: "subject to the same license and terms of use as its original
+# source provider"; aggregated datasets are ODbL. The page says nothing about API terms.
+[providers.dbnomics]
+tos_class = "free_api_terms"
+export_class = "personal_use"
+licence = "LicenseRef-DBnomics-upstream-terms"
+share_alike = true
+ai_exposure = "personal_unverified"
+notice = "Licence follows each upstream provider; DBnomics-aggregated datasets are ODbL (share-alike)."
+terms_url = "https://docs.db.nomics.world/legal-terms/"
+unverified = ["tos_class"]
+fetch_mode = "automatic"
+default_enabled = true
+delay = { kind = "release", minutes = 0, basis = "official" }
+revision = "silent_revisions"
+canary_gap = "pending SPEC-0033 follow-up canary"
+fixtures_gap = "synthetic fixtures live in src/macro_intl/fixtures (SPEC-0033)"
+implemented = false
+[[providers.dbnomics.limits]]
+credential = "none"
+max = 30
+per_s = 60
+burst = 2
+unit = "request"
+
+# Read on 2026-12-08: statistical data may be reused "for commercial or non-commercial
+# purposes ... provided the source is acknowledged" (Decision 2011/833), except data on
+# non-EU/EFTA/candidate countries. CC BY 4.0 is stated only for the site's editorial
+# content, so the licence id is not confirmed for the data.
+[providers.eurostat]
+tos_class = "open_data"
+export_class = "attribution_required"
+licence = "CC-BY-4.0"
+attribution = "Source: Eurostat, DOI 10.2908/{DATASET}, accessed {DATE}. Sentinel may have transformed or translated these data; Eurostat is not responsible for this use."
+share_alike = false
+ai_exposure = "open"
+notice = "Data on countries outside the EU, EFTA and candidate countries may not be reused commercially; translations or changes must be stated."
+terms_url = "https://ec.europa.eu/eurostat/help/copyright-notice"
+unverified = ["licence"]
+fetch_mode = "automatic"
+default_enabled = true
+delay = { kind = "release", minutes = 0, basis = "official" }
+revision = "silent_revisions"
+canary_gap = "pending SPEC-0033 follow-up canary"
+fixtures_gap = "synthetic fixtures live in src/macro_intl/fixtures (SPEC-0033)"
+implemented = false
+[[providers.eurostat.limits]]
+credential = "none"
+max = 1
+per_s = 2
+burst = 1
+unit = "request"
+
+# Not read: the terms page returned HTTP 403 on 2026-12-08. `ai_exposure = "open"` is the
+# SPEC-0033 PF-4 value and cannot be listed here (gate rule 5); the Architect re-checks it.
+[providers.oecd]
+tos_class = "open_data"
+export_class = "attribution_required"
+licence = "LicenseRef-OECD-TC-Data"
+attribution = "Source: OECD ({FLOW}), {DATE}."
+share_alike = false
+ai_exposure = "personal_unverified"
+notice = "Third-party restrictions may apply per series (CONF_STATUS)."
+terms_url = "https://www.oecd.org/en/about/terms-conditions.html"
+unverified = ["tos_class", "export_class", "licence", "attribution"]
+fetch_mode = "automatic"
+default_enabled = true
+delay = { kind = "release", minutes = 0, basis = "fetch" }
+revision = "silent_revisions"
+canary_gap = "pending SPEC-0033 follow-up canary"
+fixtures_gap = "synthetic fixtures live in src/macro_intl/fixtures (SPEC-0033)"
+implemented = false
+[[providers.oecd.limits]]
+credential = "none"
+max = 48
+per_s = 3600
+burst = 8
+unit = "request"
+
+# Read on 2026-12-08: use is "unrestricted, provided that" the BIS is cited, commercial
+# use adds no charge, translations are marked unofficial and no endorsement is implied.
+# The property-price national-source clause of the notice comes from SPEC-0033 §4.10,
+# not from this page.
+[providers.bis]
+tos_class = "free_api_terms"
+export_class = "attribution_required"
+licence = "LicenseRef-BIS-terms-of-permitted-use"
+attribution = "Source: BIS ({FLOW})."
+share_alike = false
+ai_exposure = "personal_unverified"
+notice = "Commercial use only without additional charge; translations are not official; no endorsement. Property-price series must also cite the national source."
+terms_url = "https://data.bis.org/help/legal"
+verified_at = 2026-12-08
+fetch_mode = "automatic"
+default_enabled = true
+delay = { kind = "release", minutes = 0, basis = "fetch" }
+revision = "silent_revisions"
+canary_gap = "pending SPEC-0033 follow-up canary"
+fixtures_gap = "synthetic fixtures live in src/macro_intl/fixtures (SPEC-0033)"
+implemented = false
+[[providers.bis.limits]]
+credential = "none"
+max = 30
+per_s = 60
+burst = 2
+unit = "request"
+
+# ---------------------------------------------------------------------------
+# SPEC-0034 US federal statistics (src/macro_us/**; Amendment A4, P4).
+# `implemented = false` until SPEC-0034 merges; SPEC-0028 then flips the rows.
+# Limit rows: `burst = max` on the daily and hourly windows (SPEC-0034 P4).
+# ---------------------------------------------------------------------------
+
+# Read on 2026-12-08 (page last modified 2023-08-30): the disclaimer above is quoted
+# verbatim, and data "do not, and should not, include controls over its end use". The
+# 25 and 500 per day limits are not on this page.
+[providers.bls]
+tos_class = "free_api_terms"
+export_class = "attribution_required"
+licence = "LicenseRef-US-PD-BLS-API-ToS"
+attribution = "Source: U.S. Bureau of Labor Statistics (accessed {date}). BLS.gov cannot vouch for the data or analyses derived from these data after the data have been retrieved from BLS.gov."
+share_alike = false
+ai_exposure = "open"
+terms_url = "https://www.bls.gov/developers/termsOfService.htm"
+verified_at = 2026-12-08
+fetch_mode = "automatic"
+default_enabled = true
+delay = { kind = "release", minutes = 0, basis = "official" }
+revision = "preliminary_then_final"
+canary_gap = "not in the SPEC-0028 canary set; SPEC-0034 keeps offline fixtures only"
+fixtures_gap = "SPEC-0034 keeps synthetic fixtures under src/macro_us/fixtures/bls"
+implemented = false
+[[providers.bls.limits]]
+credential = "none"
+max = 25
+per_s = 86400
+burst = 25
+unit = "request"
+[[providers.bls.limits]]
+credential = "key"
+max = 500
+per_s = 86400
+burst = 500
+unit = "request"
+
+# Read on 2026-12-08 (two-page PDF): the notice above is quoted verbatim from its
+# "Attribution" section.
+[providers.bea]
+tos_class = "free_api_terms"
+export_class = "attribution_required"
+licence = "LicenseRef-US-PD-BEA-API-ToS"
+attribution = "Source: U.S. Bureau of Economic Analysis."
+notice = "This product uses the Bureau of Economic Analysis (BEA) Data API but is not endorsed or certified by BEA."
+share_alike = false
+ai_exposure = "open"
+terms_url = "https://apps.bea.gov/API/_pdf/bea_api_tos.pdf"
+verified_at = 2026-12-08
+fetch_mode = "automatic"
+default_enabled = true
+delay = { kind = "release", minutes = 0, basis = "official" }
+revision = "preliminary_then_final"
+canary_gap = "BYOK source; no canary"
+fixtures_gap = "SPEC-0034 keeps synthetic fixtures under src/macro_us/fixtures/bea"
+implemented = false
+[[providers.bea.limits]]
+credential = "key"
+max = 60
+per_s = 60
+unit = "request"
+
+# Read on 2026-12-08: the API terms allow use and ask that "EIA" be named as the
+# source. The third-party series are not on this page (export_class stays unverified
+# until SPEC-0034 Q6).
+[providers.eia]
+tos_class = "free_api_terms"
+export_class = "attribution_required"
+licence = "LicenseRef-US-PD-EIA-ToS"
+attribution = "Source: U.S. Energy Information Administration ({month} {year})."
+notice = "Some EIA price series are republished by EIA with permission from third parties (Refinitiv, an LSEG business; SNL Energy; CME Group; AAA). Those series are display-only in Sentinel."
+share_alike = false
+ai_exposure = "open"
+terms_url = "https://www.eia.gov/opendata/terms-of-service.php"
+unverified = ["export_class"]
+fetch_mode = "automatic"
+default_enabled = true
+delay = { kind = "release", minutes = 0, basis = "official" }
+revision = "silent_revisions"
+canary_gap = "BYOK source; no canary"
+fixtures_gap = "SPEC-0034 keeps synthetic fixtures under src/macro_us/fixtures/eia"
+implemented = false
+[[providers.eia.limits]]
+credential = "key"
+max = 8000
+per_s = 3600
+burst = 8000
+unit = "request"
+[[providers.eia.limits]]
+credential = "key"
+max = 4
+per_s = 1
+burst = 4
+unit = "request"
+
+# Read on 2026-12-08: "The data is offered free, without restriction, and available to
+# copy, adapt, redistribute, or otherwise use for non-commercial or commercial
+# purposes." The page does not use the words "public domain".
+[providers.fiscal_data]
+tos_class = "public_domain"
+export_class = "allowed"
+licence = "LicenseRef-US-PD-FiscalData"
+attribution = "Source: U.S. Department of the Treasury, Bureau of the Fiscal Service, Fiscal Data ({dataset})."
+share_alike = false
+ai_exposure = "open"
+terms_url = "https://fiscaldata.treasury.gov/api-documentation/"
+verified_at = 2026-12-08
+fetch_mode = "automatic"
+default_enabled = true
+delay = { kind = "release", minutes = 0, basis = "fetch" }
+revision = "silent_revisions"
+canary_gap = "not in the SPEC-0028 canary set; SPEC-0034 keeps offline fixtures only"
+fixtures_gap = "SPEC-0034 keeps synthetic fixtures under src/macro_us/fixtures/fiscal"
+implemented = false
+[[providers.fiscal_data.limits]]
+credential = "none"
+max = 2
+per_s = 1
+unit = "request"
+
+# Read on 2026-12-08: "Government information at the CFTC website is in the public
+# domain", and the CFTC asks for "appropriate acknowledgement".
+[providers.cftc_cot]
+tos_class = "public_domain"
+export_class = "attribution_required"
+licence = "LicenseRef-US-PD-CFTC"
+attribution = "Source: CFTC Commitments of Traders ({report}, {variant})."
+share_alike = false
+ai_exposure = "open"
+terms_url = "https://www.cftc.gov/WebPolicy/index.htm"
+verified_at = 2026-12-08
+fetch_mode = "automatic"
+default_enabled = true
+delay = { kind = "release", minutes = 0, basis = "official" }
+revision = "none"
+canary_gap = "not in the SPEC-0028 canary set; SPEC-0034 keeps offline fixtures only"
+fixtures_gap = "SPEC-0034 keeps synthetic fixtures under src/macro_us/fixtures/cftc"
+implemented = false
+[[providers.cftc_cot.limits]]
+credential = "none"
+max = 1
+per_s = 1
+unit = "request"
