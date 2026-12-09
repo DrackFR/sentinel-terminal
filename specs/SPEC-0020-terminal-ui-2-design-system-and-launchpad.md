@@ -1298,6 +1298,12 @@ The budgets below are measured in jsdom by `shell-perf.test.ts` unless stated ot
 
 None of these may regress by more than +10% in later Specs.
 
+**Decided (owner, 2026-12-09; issue #77): retry once.**
+- *Budgets.* The jsdom timing proxies in `shell-perf.test.ts` keep every budget in the table above. No ceiling, fixture size or sample count changes.
+- *Rule.* A timing assertion that fails is re-run once, and it must pass on the second run. A real regression fails on both runs, so it still fails the test.
+- *Scope.* The rule covers only the timing assertions of `shell-perf.test.ts`. Non-timing assertions are never re-run. `perf.test.ts` (palette search), the smoke gate's wall-clock ceiling and the Edge and heap measurements are not covered.
+- *Implementation.* The test-file change is a narrow SPEC-0020 follow-up, implemented in its own PR. It touches only `apps/desktop/src/__tests__/shell-perf.test.ts`, which already belongs to the M1 closed list (§2). It is not part of M2.
+
 ---
 
 ## 6. Deterministic Verification Commands
@@ -1632,7 +1638,7 @@ No new image-diff dependency is added. `docs/design/ui-2.0/png/**` is never writ
   - `TRADE_DRESS_OK` (§6) is printed: no file under `apps/desktop/src/{shell,ui,command-bar,styles}/**` contains `BZ Equity`, `BLOOMBERG` or `FIXTURE`.
 
 **Budgets and gates**
-- [ ] `shell-perf.test.ts` passes every gated row of §5 (drag p95 < 16.67 ms, tab switch p95 < 50 ms, persist p95 < 5 ms, focus and reflow < 8.33 ms, restore < 20 ms), and `perf.test.ts` keeps the palette p95 < 8 ms. The manual Edge trace and heap readings are recorded in the handoff `perf_notes`.
+- [ ] `shell-perf.test.ts` passes every gated row of §5 (drag p95 < 16.67 ms, tab switch p95 < 50 ms, persist p95 < 5 ms, focus and reflow < 8.33 ms, restore < 20 ms), and `perf.test.ts` keeps the palette p95 < 8 ms. A timing assertion of `shell-perf.test.ts` that fails is re-run once and must pass on the second run (§5, decided by the owner on 2026-12-09, issue #77). The manual Edge trace and heap readings are recorded in the handoff `perf_notes`.
 - [ ] Test-adaptation rule (§2): every edited pre-existing test is listed in the handoff with an `old → new` mapping, and no command-bar, D5 or identity assertion lost coverage. `catalog-parity`, `dispatcher`, `parser`, `search`, `logger` and `registry` tests are byte-identical to `main` and pass.
 - [ ] All commands in Section 6 exit with code `0` and literal outputs are recorded in the handoff artifact (`.sentinel/handoff-template.json` schema).
 - [ ] `git diff --name-only` contains zero files outside Section 2 for the milestone's own list: in particular none under `src/registry/**`, `src/ipc/**`, `src/widgets/**`, `src/telemetry/**`, `command-bar/{catalog,parser,dispatcher,symbols}.ts` (`search.ts` is in the M1 list since A1), `crates/**`, `tools/**`, `docs/design/**` or `Cargo.lock`. The M2 `tauri.conf.json` diff touches only the keys of §4.2.
