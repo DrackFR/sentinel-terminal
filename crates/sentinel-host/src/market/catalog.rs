@@ -23,8 +23,8 @@ pub struct IndexSpec {
     pub region: Region,
     /// IANA zone of the listing exchange (session dates are exchange-local).
     pub tz: &'static str,
-    /// Yahoo Finance symbol (personal-use source).
-    pub yahoo: &'static str,
+    /// Yahoo Finance symbol (personal-use source), when the source carries the index.
+    pub yahoo: Option<&'static str>,
     /// FRED series id of the daily close (keyed EOD fallback), when FRED carries one.
     pub fred: Option<&'static str>,
 }
@@ -34,7 +34,7 @@ const fn ix(
     name: &'static str,
     region: Region,
     tz: &'static str,
-    yahoo: &'static str,
+    yahoo: Option<&'static str>,
     fred: Option<&'static str>,
 ) -> IndexSpec {
     IndexSpec {
@@ -56,7 +56,7 @@ pub const WEI_CASH: [IndexSpec; 22] = [
         "Dow Jones",
         Region::Americas,
         "America/New_York",
-        "^DJI",
+        Some("^DJI"),
         Some("DJIA"),
     ),
     ix(
@@ -64,7 +64,7 @@ pub const WEI_CASH: [IndexSpec; 22] = [
         "S&P 500",
         Region::Americas,
         "America/New_York",
-        "^GSPC",
+        Some("^GSPC"),
         Some("SP500"),
     ),
     ix(
@@ -72,7 +72,7 @@ pub const WEI_CASH: [IndexSpec; 22] = [
         "Nasdaq 100",
         Region::Americas,
         "America/New_York",
-        "^NDX",
+        Some("^NDX"),
         Some("NASDAQ100"),
     ),
     ix(
@@ -80,7 +80,7 @@ pub const WEI_CASH: [IndexSpec; 22] = [
         "S&P/TSX",
         Region::Americas,
         "America/Toronto",
-        "^GSPTSE",
+        Some("^GSPTSE"),
         None,
     ),
     ix(
@@ -88,7 +88,7 @@ pub const WEI_CASH: [IndexSpec; 22] = [
         "Mexico IPC",
         Region::Americas,
         "America/Mexico_City",
-        "^MXX",
+        Some("^MXX"),
         None,
     ),
     ix(
@@ -96,7 +96,7 @@ pub const WEI_CASH: [IndexSpec; 22] = [
         "Ibovespa",
         Region::Americas,
         "America/Sao_Paulo",
-        "^BVSP",
+        Some("^BVSP"),
         None,
     ),
     ix(
@@ -104,7 +104,7 @@ pub const WEI_CASH: [IndexSpec; 22] = [
         "Euro Stoxx 50",
         Region::Emea,
         "Europe/Berlin",
-        "^STOXX50E",
+        Some("^STOXX50E"),
         None,
     ),
     ix(
@@ -112,7 +112,7 @@ pub const WEI_CASH: [IndexSpec; 22] = [
         "FTSE 100",
         Region::Emea,
         "Europe/London",
-        "^FTSE",
+        Some("^FTSE"),
         None,
     ),
     ix(
@@ -120,7 +120,7 @@ pub const WEI_CASH: [IndexSpec; 22] = [
         "CAC 40",
         Region::Emea,
         "Europe/Paris",
-        "^FCHI",
+        Some("^FCHI"),
         None,
     ),
     ix(
@@ -128,7 +128,7 @@ pub const WEI_CASH: [IndexSpec; 22] = [
         "DAX",
         Region::Emea,
         "Europe/Berlin",
-        "^GDAXI",
+        Some("^GDAXI"),
         None,
     ),
     ix(
@@ -136,7 +136,7 @@ pub const WEI_CASH: [IndexSpec; 22] = [
         "IBEX 35",
         Region::Emea,
         "Europe/Madrid",
-        "^IBEX",
+        Some("^IBEX"),
         None,
     ),
     ix(
@@ -144,7 +144,7 @@ pub const WEI_CASH: [IndexSpec; 22] = [
         "FTSE MIB",
         Region::Emea,
         "Europe/Rome",
-        "FTSEMIB.MI",
+        Some("FTSEMIB.MI"),
         None,
     ),
     ix(
@@ -152,7 +152,7 @@ pub const WEI_CASH: [IndexSpec; 22] = [
         "OMX Stockholm 30",
         Region::Emea,
         "Europe/Stockholm",
-        "^OMX",
+        Some("^OMX"),
         None,
     ),
     ix(
@@ -160,7 +160,7 @@ pub const WEI_CASH: [IndexSpec; 22] = [
         "Swiss Market Index",
         Region::Emea,
         "Europe/Zurich",
-        "^SSMI",
+        Some("^SSMI"),
         None,
     ),
     ix(
@@ -168,7 +168,7 @@ pub const WEI_CASH: [IndexSpec; 22] = [
         "Nikkei 225",
         Region::Apac,
         "Asia/Tokyo",
-        "^N225",
+        Some("^N225"),
         None,
     ),
     ix(
@@ -176,7 +176,7 @@ pub const WEI_CASH: [IndexSpec; 22] = [
         "TOPIX",
         Region::Apac,
         "Asia/Tokyo",
-        "^TOPX",
+        None, // not carried by the personal-use source
         None,
     ),
     ix(
@@ -184,7 +184,7 @@ pub const WEI_CASH: [IndexSpec; 22] = [
         "Hang Seng",
         Region::Apac,
         "Asia/Hong_Kong",
-        "^HSI",
+        Some("^HSI"),
         None,
     ),
     ix(
@@ -192,7 +192,7 @@ pub const WEI_CASH: [IndexSpec; 22] = [
         "CSI 300",
         Region::Apac,
         "Asia/Shanghai",
-        "000300.SS",
+        Some("000300.SS"),
         None,
     ),
     ix(
@@ -200,7 +200,7 @@ pub const WEI_CASH: [IndexSpec; 22] = [
         "S&P/ASX 200",
         Region::Apac,
         "Australia/Sydney",
-        "^AXJO",
+        Some("^AXJO"),
         None,
     ),
     ix(
@@ -208,7 +208,7 @@ pub const WEI_CASH: [IndexSpec; 22] = [
         "KOSPI",
         Region::Apac,
         "Asia/Seoul",
-        "^KS11",
+        Some("^KS11"),
         None,
     ),
     ix(
@@ -216,7 +216,7 @@ pub const WEI_CASH: [IndexSpec; 22] = [
         "Nifty 50",
         Region::Apac,
         "Asia/Kolkata",
-        "^NSEI",
+        Some("^NSEI"),
         None,
     ),
     ix(
@@ -224,7 +224,7 @@ pub const WEI_CASH: [IndexSpec; 22] = [
         "Taiex",
         Region::Apac,
         "Asia/Taipei",
-        "^TWII",
+        Some("^TWII"),
         None,
     ),
 ];
@@ -244,7 +244,9 @@ mod tests {
         assert!(WEI_CASH.len() <= MAX_QUOTE_BATCH);
         for spec in &WEI_CASH {
             assert!(spec.id.starts_with("idx:"));
-            validate_yahoo_symbol(spec.yahoo).unwrap();
+            if let Some(symbol) = spec.yahoo {
+                validate_yahoo_symbol(symbol).unwrap();
+            }
             jiff::tz::TimeZone::get(spec.tz).unwrap();
         }
         // Regions are contiguous in display order.

@@ -341,7 +341,7 @@ impl MarketService {
     }
 
     async fn refresh_quotes(&self, yahoo: &Yahoo) {
-        let symbols: Vec<&str> = WEI_CASH.iter().map(|s| s.yahoo).collect();
+        let symbols: Vec<&str> = WEI_CASH.iter().filter_map(|s| s.yahoo).collect();
         let result = yahoo.fetch_quote_batch(&symbols).await;
         let now = self.clock.now();
         let mut cache = self.lock();
@@ -351,8 +351,9 @@ impl MarketService {
                 let by_symbol: HashMap<&str, &YahooBatchQuote> =
                     quotes.iter().map(|q| (q.symbol.as_str(), q)).collect();
                 for spec in &WEI_CASH {
+                    let Some(symbol) = spec.yahoo else { continue };
                     let row = cache.rows.entry(spec.id).or_default();
-                    if let Some(q) = by_symbol.get(spec.yahoo) {
+                    if let Some(q) = by_symbol.get(symbol) {
                         row.quote = Some(Quote::from_batch(q));
                         row.yahoo_error = None;
                     } else if row.intraday.is_none() {
@@ -363,7 +364,7 @@ impl MarketService {
             Err(e) => {
                 let code = provider_error_code(&e);
                 tracing::warn!(code, "wei: yahoo quote batch failed");
-                for spec in &WEI_CASH {
+                for spec in WEI_CASH.iter().filter(|s| s.yahoo.is_some()) {
                     let row = cache.rows.entry(spec.id).or_default();
                     if row.quote.is_none() {
                         row.yahoo_error = Some(code);
@@ -376,9 +377,10 @@ impl MarketService {
     async fn refresh_intraday(&self, yahoo: &Yahoo) {
         let mut failures = 0usize;
         for spec in &WEI_CASH {
+            let Some(symbol) = spec.yahoo else { continue };
             let result = yahoo
                 .fetch_intraday(
-                    spec.yahoo,
+                    symbol,
                     YahooIntradayInterval::Min15,
                     YahooIntradayRange::Day5,
                 )
@@ -407,8 +409,9 @@ impl MarketService {
     async fn refresh_daily(&self, yahoo: &Yahoo) {
         let mut failures = 0usize;
         for spec in &WEI_CASH {
+            let Some(symbol) = spec.yahoo else { continue };
             let result = yahoo
-                .fetch_daily_chart(spec.yahoo, YahooDailyRange::Year2)
+                .fetch_daily_chart(symbol, YahooDailyRange::Year2)
                 .await;
             let mut cache = self.lock();
             let row = cache.rows.entry(spec.id).or_default();
@@ -499,7 +502,8 @@ impl MarketService {
         let empty = IndexCache::default();
         let cache = cache.unwrap_or(&empty);
         let fred_enabled = spec.fred.is_some() && self.fred_gateway.is_some();
-        if self.yahoo.is_some() {
+        // An index the personal-use source does not carry falls through to FRED, else NO_SOURCE.
+        if self.yahoo.is_some() && spec.yahoo.is_some() {
             if let Some(row) = yahoo_row(spec, cache, as_of) {
                 return row;
             }

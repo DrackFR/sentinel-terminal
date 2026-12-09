@@ -2,7 +2,7 @@
 // per-row values. Pure: no DOM, no clock (the caller passes `nowMs`).
 import { DASH } from "../../../ui/format";
 import type { IndexSnapshotRow } from "../data/datasets";
-import { WEI_CASH_INDICES, WEI_REGIONS, type WeiIndex, type WeiRegion } from "../data/universes/wei";
+import { WEI_CASH_INDICES, WEI_REGIONS, weiIndexById, type WeiIndex, type WeiRegion } from "../data/universes/wei";
 import { exchangeTime, fmtFractionPct, fmtLevel, ratioChange } from "../shared/format";
 
 export type WeiView = "standard" | "session" | "performance";
@@ -204,7 +204,7 @@ export function tableColumns(rows: readonly DisplayRow[], rowsById: ReadonlyMap<
   return cols;
 }
 
-/** Fixed column widths (px); `Index` takes the rest of the host width. */
+/** Fixed column widths (px); `Index` takes the rest of the host width, up to `MAX_INDEX_PX`. */
 const FIXED_WIDTH: Readonly<Record<string, number>> = {
   [COL.tkr]: 64,
   [COL.spark]: 72,
@@ -223,8 +223,11 @@ const FIXED_WIDTH: Readonly<Record<string, number>> = {
   [COL.p3m]: 64,
   [COL.p1y]: 64,
 };
-const SCROLLBAR_ALLOWANCE_PX = 14;
+/** The Datagrid's own padding and vertical scrollbar (measured: the table is 29 px narrower than its host). */
+const SCROLLBAR_ALLOWANCE_PX = 32;
 const MIN_INDEX_PX = 120;
+/** A wide panel keeps the figures next to the names instead of stretching the name column. */
+const MAX_INDEX_PX = 260;
 
 export function columnWidths(columns: readonly string[], hostWidth: number): Record<string, number> {
   const out: Record<string, number> = {};
@@ -236,7 +239,7 @@ export function columnWidths(columns: readonly string[], hostWidth: number): Rec
       used += w;
     }
   }
-  if (hostWidth > 0) out[COL.index] = Math.max(MIN_INDEX_PX, Math.floor(hostWidth - used - SCROLLBAR_ALLOWANCE_PX));
+  if (hostWidth > 0) out[COL.index] = Math.min(MAX_INDEX_PX, Math.max(MIN_INDEX_PX, Math.floor(hostWidth - used - SCROLLBAR_ALLOWANCE_PX)));
   return out;
 }
 
@@ -278,7 +281,13 @@ export function sourceStatement(rows: readonly IndexSnapshotRow[]): { lead: stri
   const reasons = new Set(missing.map((r) => r.reason ?? r.state));
   if (missing.every((r) => r.state === "pending")) return { lead: "Loading index levels.", rest: "The first batch is on its way." };
   const parts: string[] = [];
-  if (reasons.has("NO_SOURCE")) parts.push("Turn on personal-use sources in host.toml for every index");
+  if (reasons.has("NO_SOURCE")) {
+    // With personal use on, NO_SOURCE means that source does not carry the index (TOPIX): name it.
+    if (rows.some((r) => r.personalUse && hasLevel(r))) {
+      const names = missing.filter((r) => r.reason === "NO_SOURCE").map((r) => weiIndexById(r.instrument)?.name ?? r.instrument);
+      parts.push(`the personal-use source does not carry ${names.join(", ")}`);
+    } else parts.push("Turn on personal-use sources in host.toml for every index");
+  }
   if (reasons.has("MISSING_CREDENTIAL")) parts.push("add a FRED key in KEYS for the S&P 500, Dow and Nasdaq-100 closes");
   if (reasons.has("VAULT_LOCKED")) parts.push("unlock the vault in KEYS for the FRED closes");
   if (reasons.has("RATE_LIMITED")) parts.push("the source is rate limited; Sentinel retries on its own");
