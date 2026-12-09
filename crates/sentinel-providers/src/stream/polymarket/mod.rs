@@ -10,6 +10,11 @@
 //! | `best_bid_ask`     | top-of-book check against the local book, no publish |
 //! | `market_resolved`  | `Status(Closed)` and unsubscribe                     |
 //!
+//! `best_bid_ask` is a consistency check only and is **never published**, whether or
+//! not the top changed: `book` and `price_change` are authoritative for L2, and a
+//! synthetic top-of-book level would invent sizes. A disagreement only bumps
+//! `SupervisorStats::top_of_book_mismatches` (spec erratum tracked in #29).
+//!
 //! Prices are probabilities in `[0, 1]`. A REST `/book` resync runs on every reconnect
 //! (the channel has no replay); a `/book` 404 means the market is resolved, so the
 //! instrument is closed and never retried. The client sends a text `PING` every 10 s.
@@ -474,6 +479,7 @@ impl PolymarketAdapter {
                 Ok(data)
             }
             "best_bid_ask" => {
+                // Consistency probe against the local book; never published.
                 if let Some(idx) = self.idx(ev.asset_id) {
                     out.push(VenueEvent::TopOfBook {
                         idx,
@@ -530,9 +536,10 @@ impl VenueAdapter for PolymarketAdapter {
     fn unsubscribe_frames(&self, idx: usize) -> Vec<String> {
         self.tokens
             .get(idx)
-            .map(|t| {
+            .and_then(|t| sonic_rs::to_string(&[t]).ok())
+            .map(|list| {
                 vec![format!(
-                    r#"{{"assets_ids":["{t}"],"operation":"unsubscribe"}}"#
+                    r#"{{"assets_ids":{list},"operation":"unsubscribe"}}"#
                 )]
             })
             .unwrap_or_default()

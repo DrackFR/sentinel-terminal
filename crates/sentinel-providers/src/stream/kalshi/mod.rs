@@ -67,14 +67,21 @@ pub fn read_limiter() -> Result<RateLimiter, ProviderError> {
     RateLimiter::token_bucket(READ_TOKENS_PER_SEC, f64::from(READ_TOKENS_PER_SEC))
 }
 
-fn cents(c: i64) -> f64 {
+/// A cent price as a probability. Venue input outside `0..=100` is a protocol error
+/// (never an overflow, never a probability outside `[0, 1]`).
+fn cents(c: i64) -> Result<f64, StreamError> {
+    if !(0..=100).contains(&c) {
+        return Err(StreamError::protocol(VENUE, "cent price out of range"));
+    }
     // Cent prices are 0..=100: exact as f64.
     #[allow(clippy::cast_precision_loss)]
     let c = c as f64;
-    c / 100.0
+    Ok(c / 100.0)
 }
 
-fn no_to_yes_ask(no_cents: i64) -> f64 {
+fn no_to_yes_ask(no_cents: i64) -> Result<f64, StreamError> {
+    // Range-checked first, so `100 - no_cents` cannot overflow.
+    cents(no_cents)?;
     cents(100 - no_cents)
 }
 
@@ -106,24 +113,27 @@ struct RestBody {
 /// `(price, size)` levels.
 type Levels = Vec<(f64, f64)>;
 
-fn yes_book(yes: Option<Vec<(i64, f64)>>, no: Option<Vec<(i64, f64)>>) -> (Levels, Levels) {
-    (
+fn yes_book(
+    yes: Option<Vec<(i64, f64)>>,
+    no: Option<Vec<(i64, f64)>>,
+) -> Result<(Levels, Levels), StreamError> {
+    Ok((
         yes.unwrap_or_default()
             .into_iter()
-            .map(|(c, q)| (cents(c), q))
-            .collect(),
+            .map(|(c, q)| Ok((cents(c)?, q)))
+            .collect::<Result<_, StreamError>>()?,
         no.unwrap_or_default()
             .into_iter()
-            .map(|(c, q)| (no_to_yes_ask(c), q))
-            .collect(),
-    )
+            .map(|(c, q)| Ok((no_to_yes_ask(c)?, q)))
+            .collect::<Result<_, StreamError>>()?,
+    ))
 }
 
 /// Parses a REST orderbook body (no sequence: `0`).
 pub fn parse_rest_orderbook(body: &str, timestamp_ns: i64) -> Result<BookFrame, StreamError> {
     let parsed: RestBody = sonic_rs::from_str(body)
         .map_err(|_| StreamError::protocol(VENUE, "malformed orderbook"))?;
-    let (bids, asks) = yes_book(parsed.orderbook.yes, parsed.orderbook.no);
+    let (bids, asks) = yes_book(parsed.orderbook.yes, parsed.orderbook.no)?;
     Ok(BookFrame {
         timestamp_ns,
         sequence: 0,
@@ -302,12 +312,14 @@ impl VenueAdapter for KalshiAdapter {
             .map(|(t, _)| t.as_str())
             .collect();
         // One orderbook subscription per ticker keeps `seq` per instrument.
+        // Tickers are JSON-encoded (`sonic_rs`), never interpolated raw.
         let mut frames: Vec<String> = live
             .iter()
             .enumerate()
+            .filter_map(|(i, t)| Some((i, sonic_rs::to_string(t).ok()?)))
             .map(|(i, t)| {
                 format!(
-                    r#"{{"id":{},"cmd":"subscribe","params":{{"channels":["orderbook_delta"],"market_ticker":"{t}"}}}}"#,
+                    r#"{{"id":{},"cmd":"subscribe","params":{{"channels":["orderbook_delta"],"market_ticker":{t}}}}}"#,
                     i + 1
                 )
             })
@@ -347,7 +359,7 @@ impl VenueAdapter for KalshiAdapter {
                     .ok_or_else(|| StreamError::protocol(VENUE, "snapshot without seq"))?;
                 let ts = ts_ns(msg.ts).unwrap_or_else(|| now_ns(self.clock.as_ref()));
                 if let Some(idx) = self.idx(&msg) {
-                    let (bids, asks) = yes_book(msg.yes, msg.no);
+                    let (bids, asks) = yes_book(msg.yes, msg.no)?;
                     out.push(VenueEvent::Snapshot {
                         idx,
                         frame: BookFrame {
@@ -371,8 +383,8 @@ impl VenueAdapter for KalshiAdapter {
                     return Err(StreamError::protocol(VENUE, "incomplete delta"));
                 };
                 let (side, price) = match side {
-                    "yes" => (BookSide::Bid, cents(price)),
-                    "no" => (BookSide::Ask, no_to_yes_ask(price)),
+                    "yes" => (BookSide::Bid, cents(price)?),
+                    "no" => (BookSide::Ask, no_to_yes_ask(price)?),
                     _ => return Err(StreamError::protocol(VENUE, "unknown delta side")),
                 };
                 let event_ts = ts_ns(msg.ts);
@@ -401,6 +413,7 @@ impl VenueAdapter for KalshiAdapter {
                 let (Some(price), Some(count)) = (msg.yes_price, msg.count) else {
                     return Err(StreamError::protocol(VENUE, "incomplete trade"));
                 };
+                let price = cents(price)?;
                 let event_ts = ts_ns(msg.ts);
                 if let Some(idx) = self.idx(&msg) {
                     let aggressor = match msg.taker_side {
@@ -413,7 +426,7 @@ impl VenueAdapter for KalshiAdapter {
                         trade: TradeTick {
                             instrument: self.specs[idx].key.clone(),
                             timestamp_ns: event_ts.unwrap_or_else(|| now_ns(self.clock.as_ref())),
-                            price: cents(price),
+                            price,
                             size: count,
                             aggressor,
                             is_liquidation: false,
@@ -697,5 +710,63 @@ mod tests {
         assert!(!text.contains(KEY_ID));
         assert!(!text.contains(pem.lines().nth(1).unwrap()));
         assert!(!text.contains("KALSHI-ACCESS-SIGNATURE"));
+    }
+
+    #[test]
+    fn hostile_cent_prices_are_protocol_errors_not_panics() {
+        let is_protocol = |r: Result<BookFrame, StreamError>| {
+            matches!(
+                r,
+                Err(StreamError::Protocol {
+                    venue: "kalshi",
+                    ..
+                })
+            )
+        };
+        for body in [
+            r#"{"orderbook":{"no":[[-9223372036854775808,1.0]]}}"#,
+            r#"{"orderbook":{"no":[[-1,1.0]]}}"#,
+            r#"{"orderbook":{"no":[[101,1.0]]}}"#,
+            r#"{"orderbook":{"yes":[[101,1.0]]}}"#,
+            r#"{"orderbook":{"yes":[[-5,1.0]]}}"#,
+        ] {
+            assert!(is_protocol(parse_rest_orderbook(body, 1)), "{body}");
+        }
+        // The bounds themselves are valid probabilities.
+        let edge =
+            parse_rest_orderbook(r#"{"orderbook":{"yes":[[0,1.0]],"no":[[100,2.0]]}}"#, 1).unwrap();
+        assert_eq!(edge.bids, [(0.0, 1.0)]);
+        assert_eq!(edge.asks, [(0.0, 2.0)]);
+
+        let mut a = adapter(KalshiKeyAlgorithm::Ed25519, &ScriptedTransport::new());
+        let mut out = Vec::new();
+        for frame in [
+            format!(
+                r#"{{"type":"orderbook_delta","sid":2,"seq":2,"msg":{{"market_ticker":"{TICKER}","price":-9223372036854775808,"delta":1,"side":"no"}}}}"#
+            ),
+            format!(
+                r#"{{"type":"orderbook_delta","sid":2,"seq":2,"msg":{{"market_ticker":"{TICKER}","price":101,"delta":1,"side":"yes"}}}}"#
+            ),
+            format!(
+                r#"{{"type":"orderbook_snapshot","sid":2,"seq":1,"msg":{{"market_ticker":"{TICKER}","yes":[[40,1]],"no":[[-9223372036854775808,1]]}}}}"#
+            ),
+            format!(
+                r#"{{"type":"trade","sid":3,"msg":{{"market_ticker":"{TICKER}","yes_price":101,"count":1}}}}"#
+            ),
+        ] {
+            let r = a.parse(&frame, &mut out);
+            assert!(
+                matches!(
+                    r,
+                    Err(StreamError::Protocol {
+                        venue: "kalshi",
+                        ..
+                    })
+                ),
+                "{frame}: {r:?}"
+            );
+        }
+        // No partial event leaks out of a rejected frame.
+        assert!(out.is_empty());
     }
 }

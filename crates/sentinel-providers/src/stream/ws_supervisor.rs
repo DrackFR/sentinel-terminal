@@ -33,7 +33,7 @@ use std::time::Duration;
 use futures_util::stream::FuturesUnordered;
 use futures_util::{Sink, SinkExt, Stream, StreamExt};
 use sentinel_core::{
-    DataHubPublisher, DataHubTopic, FreshnessBadge, InstrumentKey, MarketTickEnvelope,
+    CoreError, DataHubPublisher, DataHubTopic, FreshnessBadge, InstrumentKey, MarketTickEnvelope,
     MarketTickPayload, OrderBookDelta, OrderBookSnapshot, PerpStatsUpdate, ProviderId, StreamState,
     StreamStatusUpdate, TradeTick,
 };
@@ -60,9 +60,22 @@ pub const KEEPALIVE_EVERY: Duration = Duration::from_secs(10);
 /// Default period of local `BookSnapshot`s.
 pub const PERIODIC_SNAPSHOT_EVERY: Duration = Duration::from_secs(60);
 /// The reconnect `attempt` resets once a session stayed up this long.
+///
+/// Measured as **connected lifetime** (from the completed handshake), not as time spent
+/// `Live`: on a multi-instrument connection `Live` is per instrument, so a session has
+/// no single "stayed Live" instant. A session that keeps receiving data but never
+/// syncs (snapshot fetches retried on the same connection) therefore also resets the
+/// backoff after 60 s; a silent session ends at 30 s and never does.
 pub const ATTEMPT_RESET_AFTER: Duration = Duration::from_secs(60);
+/// Bound of the connect + TLS + WebSocket handshake of one session. A peer that accepts
+/// TCP but stalls the handshake counts as a failed connect (backoff, then retry).
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 /// Granularity of silence, keepalive and periodic-snapshot checks.
 pub const HOUSEKEEPING_TICK: Duration = Duration::from_millis(250);
+/// Minimum spacing between local `BookSnapshot`s re-published because the DataHub
+/// rejected one of the instrument's `BookDelta`s (throttles a closed hub, which rejects
+/// everything).
+pub const REJECTED_DELTA_SNAPSHOT_MIN: Duration = Duration::from_secs(1);
 /// Default bound of the per-instrument resync buffer (frames).
 pub const RESYNC_BUFFER_MAX: usize = 4_096;
 /// Bound of the writer task queue.
@@ -254,6 +267,12 @@ pub enum SeqRule {
     Contiguous,
     /// Binance `U`/`u`/`pu`: drop `u < lastUpdateId`; the first applied event must have
     /// `U <= lastUpdateId + 1` and `u >= lastUpdateId`; then `pu == previous u`.
+    ///
+    /// This is the implemented rule, taken from the Binance USD-M order-book sync docs
+    /// (`U <= lastUpdateId AND u >= lastUpdateId`, widened by one on `U`). SPEC-0007
+    /// §4.4 step 4 reads `U <= lastUpdateId + 1 <= u`, which would resync on an event
+    /// with `u == lastUpdateId`; applying that event instead is harmless because level
+    /// sizes are absolute (re-applying it is idempotent). Spec erratum tracked in #29.
     Binance,
 }
 
@@ -355,7 +374,8 @@ pub enum VenueEvent {
         /// Rule.
         rule: TickRule,
     },
-    /// Venue top of book (published nothing; checked against the local book).
+    /// Venue top of book: a consistency check against the local book that is never
+    /// published (a mismatch only bumps `top_of_book_mismatches`).
     TopOfBook {
         /// Instrument index.
         idx: usize,
@@ -553,6 +573,10 @@ struct InstState {
     generation: u64,
     topics: [Option<TopicState>; 3],
     last_snapshot: Instant,
+    /// The DataHub rejected a `BookDelta` of this instrument (resync required): publish
+    /// a local snapshot at the next housekeeping tick, rate-limited by
+    /// [`REJECTED_DELTA_SNAPSHOT_MIN`]. Cleared by every published snapshot.
+    snapshot_due: bool,
 }
 
 /// Instructions from the core to the I/O loop.
@@ -595,6 +619,8 @@ pub struct StreamCore {
     last_event_ns: Option<i64>,
     session_live: bool,
     out: Vec<MarketTickEnvelope>,
+    /// Instrument index of each envelope in `out` (same length, same order).
+    out_idx: Vec<usize>,
 }
 
 impl fmt::Debug for StreamCore {
@@ -675,6 +701,7 @@ impl StreamCore {
                     })
                 }),
                 last_snapshot: now,
+                snapshot_due: false,
             })
             .collect();
         Self {
@@ -689,12 +716,28 @@ impl StreamCore {
             last_event_ns: None,
             session_live: false,
             out: Vec::new(),
+            out_idx: Vec::new(),
         }
     }
 
     /// Envelopes produced since the last drain, in publication order.
     pub fn drain(&mut self) -> std::vec::Drain<'_, MarketTickEnvelope> {
+        self.out_idx.clear();
         self.out.drain(..)
+    }
+
+    /// Like [`StreamCore::drain`], with each envelope's instrument index.
+    fn drain_indexed(&mut self) -> impl Iterator<Item = (usize, MarketTickEnvelope)> + '_ {
+        self.out_idx.drain(..).zip(self.out.drain(..))
+    }
+
+    /// The DataHub rejected a `BookDelta` of instrument `idx` with a resync-required
+    /// class error: the next housekeeping tick re-publishes the local book (never a
+    /// venue REST resync), at most once per [`REJECTED_DELTA_SNAPSHOT_MIN`].
+    pub fn book_delta_rejected(&mut self, idx: usize) {
+        if let Some(inst) = self.insts.get_mut(idx) {
+            inst.snapshot_due = true;
+        }
     }
 
     /// Whether any instrument is still open.
@@ -747,6 +790,7 @@ impl StreamCore {
             ts.last_snapshot_received = Some(received_at_ns);
         }
         ts.last_received = received_at_ns;
+        self.out_idx.push(idx);
         self.out.push(MarketTickEnvelope {
             topic: ts.topic.clone(),
             sequence,
@@ -966,6 +1010,7 @@ impl StreamCore {
         };
         let (bids, asks) = book.levels(inst.units);
         inst.last_snapshot = now;
+        inst.snapshot_due = false;
         let payload = MarketTickPayload::BookSnapshot(OrderBookSnapshot {
             instrument: inst.key.clone(),
             timestamp_ns,
@@ -1060,11 +1105,11 @@ impl StreamCore {
             SeqRule::Contiguous => {
                 if last_seq != 0 && frame.last_seq <= last_seq {
                     SeqDecision::Drop
-                } else if last_seq != 0 && frame.first_seq == last_seq + 1 {
+                } else if last_seq != 0 && frame.first_seq == last_seq.saturating_add(1) {
                     SeqDecision::Apply
                 } else {
                     SeqDecision::Gap {
-                        expected: last_seq + 1,
+                        expected: last_seq.saturating_add(1),
                         got: frame.first_seq,
                     }
                 }
@@ -1073,11 +1118,13 @@ impl StreamCore {
                 if first {
                     if frame.last_seq < last_seq {
                         SeqDecision::Drop
-                    } else if frame.first_seq <= last_seq + 1 && frame.last_seq >= last_seq {
+                    } else if frame.first_seq <= last_seq.saturating_add(1)
+                        && frame.last_seq >= last_seq
+                    {
                         SeqDecision::Apply
                     } else {
                         SeqDecision::Gap {
-                            expected: last_seq + 1,
+                            expected: last_seq.saturating_add(1),
                             got: frame.first_seq,
                         }
                     }
@@ -1282,10 +1329,10 @@ impl StreamCore {
                 continue;
             }
             let book_synced = matches!(inst.sync, SyncState::Synced { .. });
-            if inst.book.is_some()
-                && book_synced
-                && now.duration_since(inst.last_snapshot) >= self.cfg.periodic_snapshot_every
-            {
+            let since_snapshot = now.duration_since(inst.last_snapshot);
+            let due = since_snapshot >= self.cfg.periodic_snapshot_every
+                || (inst.snapshot_due && since_snapshot >= REJECTED_DELTA_SNAPSHOT_MIN);
+            if inst.book.is_some() && book_synced && due {
                 let ts = self.last_event_ns.unwrap_or(match inst.sync {
                     SyncState::Synced { base_ts, .. } => base_ts,
                     SyncState::Unsynced { .. } => received,
@@ -1301,6 +1348,9 @@ impl StreamCore {
                 let Some(ts) = &inst.topics[slot as usize] else {
                     continue;
                 };
+                // Freshness is per topic: trade and stats topics stay `Live` (and get
+                // keepalives) while the same instrument's book resyncs, because they do
+                // not depend on the book. Only the book topic waits for its snapshot.
                 let synced = slot != Slot::Book || book_synced;
                 if synced && now.duration_since(ts.last_publish) >= self.cfg.keepalive_every {
                     SupervisorStats::bump(&self.stats.keepalives);
@@ -1381,11 +1431,18 @@ impl<A: VenueAdapter, P: DataHubPublisher + Send + Sync> Supervisor<A, P> {
     }
 
     async fn flush_out(&mut self) {
-        let envelopes: Vec<MarketTickEnvelope> = self.core.drain().collect();
-        for envelope in envelopes {
+        let envelopes: Vec<(usize, MarketTickEnvelope)> = self.core.drain_indexed().collect();
+        for (idx, envelope) in envelopes {
+            let is_delta = matches!(envelope.payload, MarketTickPayload::BookDelta(_));
             if let Err(err) = self.publisher.publish(envelope).await {
                 SupervisorStats::bump(&self.stats.publish_errors);
                 tracing::warn!(venue = self.adapter.venue(), error = %err, "publish rejected");
+                // SPEC-0006 broker: `Provider` on a delta means frame subscribers never
+                // got it (ring overflow, book awaiting a snapshot): send a fresh local
+                // snapshot. `InvalidTopic` (out of order) is not fixed by a snapshot.
+                if is_delta && matches!(err, CoreError::Provider(_)) {
+                    self.core.book_delta_rejected(idx);
+                }
             }
         }
     }
@@ -1482,12 +1539,19 @@ impl<A: VenueAdapter, P: DataHubPublisher + Send + Sync> Supervisor<A, P> {
         };
         let host = request.host().to_owned();
         let connected = tokio::select! {
-            r = self.connector.connect(request) => r,
+            r = tokio::time::timeout(CONNECT_TIMEOUT, self.connector.connect(request)) => r,
             () = shutdown.as_mut() => return SessionEnd::Shutdown,
         };
         let ws = match connected {
-            Ok(ws) => ws,
-            Err(err) => {
+            Ok(Ok(ws)) => ws,
+            Err(_elapsed) => {
+                SupervisorStats::bump(&self.stats.connect_failures);
+                tracing::warn!(venue, host = %host, "websocket connect timed out");
+                return SessionEnd::Ended {
+                    lived: Duration::ZERO,
+                };
+            }
+            Ok(Err(err)) => {
                 SupervisorStats::bump(&self.stats.connect_failures);
                 tracing::warn!(venue, host = %host, error = %err, "websocket connect failed");
                 return SessionEnd::Ended {
@@ -1583,8 +1647,15 @@ impl<A: VenueAdapter, P: DataHubPublisher + Send + Sync> Supervisor<A, P> {
                             }
                         }
                         Err(err) => {
-                            SupervisorStats::bump(&self.stats.parse_errors);
-                            tracing::warn!(venue, error = %err, "frame rejected");
+                            // Sampled like the recorder's dropped-event warning: the
+                            // first rejection and every 1,000th warn, the rest log at
+                            // debug (the counter stays exact).
+                            let n = self.stats.parse_errors.fetch_add(1, Ordering::Relaxed) + 1;
+                            if n == 1 || n.is_multiple_of(1_000) {
+                                tracing::warn!(venue, parse_errors = n, error = %err, "frame rejected");
+                            } else {
+                                tracing::debug!(venue, error = %err, "frame rejected");
+                            }
                         }
                     }
                     if !events.is_empty() {
@@ -2369,5 +2440,307 @@ mod tests {
         assert_eq!(s.sequence, 7);
         assert_eq!(s.bids.len(), 1);
         assert_eq!(s.asks.len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn binance_rule_survives_u64_max_sequence() {
+        let mut c = core(SeqRule::Binance);
+        let now = Instant::now();
+        c.begin_session(now);
+        c.on_snapshot(0, 1, SnapshotOutcome::Book(snap(5, u64::MAX)), now);
+        c.drain().for_each(drop);
+        // `lastUpdateId + 1` would overflow here (panic in debug, a wrap and a spurious
+        // gap in release).
+        let mut ev = vec![delta(u64::MAX, u64::MAX, None, 98.0)];
+        let a = c.on_events(&mut ev, 1, now);
+        assert!(a.fetch.is_empty() && !a.reconnect);
+        let kinds: Vec<String> = c.drain().map(|e| kind(&e.payload)).collect();
+        assert_eq!(kinds, [format!("delta@{}", u64::MAX)]);
+        assert_eq!(SupervisorStats::get(&c.stats.sequence_gaps), 0);
+        // Contiguous: a frame at the top of the range is dropped, never an overflow.
+        let mut c = core(SeqRule::Contiguous);
+        c.begin_session(now);
+        c.on_snapshot(0, 1, SnapshotOutcome::Book(snap(5, u64::MAX)), now);
+        c.drain().for_each(drop);
+        let mut ev = vec![delta(u64::MAX, u64::MAX, None, 98.0)];
+        let a = c.on_events(&mut ev, 1, now);
+        assert!(a.fetch.is_empty() && !a.reconnect);
+        assert_eq!(c.drain().count(), 0);
+    }
+
+    /// First `connect` never completes (a peer that accepts TCP and stalls the
+    /// handshake); later calls go through the duplex connector.
+    struct StallingConnector {
+        inner: super::testing::DuplexConnector,
+        calls: AtomicU64,
+    }
+
+    impl WsConnector for StallingConnector {
+        fn connect(&self, request: WsRequest) -> BoxFuture<'_, Result<BoxWs, StreamError>> {
+            if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                return Box::pin(std::future::pending());
+            }
+            self.inner.connect(request)
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn connect_that_never_completes_times_out_and_reconnects() {
+        let snapshots = Arc::new(Mutex::new(VecDeque::from([snap(1_000, 4)])));
+        let venue = TestVenue {
+            provider: ProviderId::new("testvenue").unwrap(),
+            specs: vec![spec("BTC")],
+            snapshots,
+        };
+        let publisher = CapturingPublisher::new();
+        let (duplex, mut servers) = duplex_connector();
+        let connector = Arc::new(StallingConnector {
+            inner: duplex.clone(),
+            calls: AtomicU64::new(0),
+        });
+        let sup = Supervisor::new(
+            venue,
+            publisher.clone(),
+            Arc::clone(&connector) as Arc<dyn WsConnector>,
+            clock(),
+            SupervisorConfig::default(),
+        );
+        let stats = sup.stats();
+        let start = Instant::now();
+        let task = tokio::spawn(sup.run_until(std::future::pending()));
+        let mut s = accept(&mut servers).await;
+        assert_eq!(s.recv_text().await, "sub 1");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        task.abort();
+
+        assert_eq!(SupervisorStats::get(&stats.connect_failures), 1);
+        assert_eq!(SupervisorStats::get(&stats.connects), 1);
+        assert_eq!(connector.calls.load(Ordering::SeqCst), 2);
+        // The second attempt follows the timeout plus the jittered backoff from 50 ms.
+        let times = duplex.connect_times();
+        assert_eq!(times.len(), 1);
+        let waited = times[0] - start;
+        assert!(waited >= CONNECT_TIMEOUT, "{waited:?}");
+        assert!(
+            waited < CONNECT_TIMEOUT + Duration::from_secs(1),
+            "{waited:?}"
+        );
+        assert!(publisher
+            .envelopes()
+            .iter()
+            .any(|e| matches!(e.payload, MarketTickPayload::BookSnapshot(_))));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn rejected_delta_snapshot_is_local_rate_limited_and_needs_a_synced_book() {
+        let book_snaps = |c: &mut StreamCore| {
+            c.drain()
+                .filter(|e| matches!(e.payload, MarketTickPayload::BookSnapshot(_)))
+                .count()
+        };
+        let t0 = Instant::now();
+        let mut c = core(SeqRule::Contiguous);
+        c.begin_session(t0);
+        // Unsynced: nothing to re-publish (and no REST resync is requested).
+        c.book_delta_rejected(0);
+        c.housekeeping(t0 + Duration::from_secs(2), Duration::ZERO);
+        assert_eq!(book_snaps(&mut c), 0);
+        // Synced at t0 + 2 s: the resync snapshot satisfies the request.
+        let t1 = t0 + Duration::from_secs(2);
+        let a = c.on_snapshot(0, 1, SnapshotOutcome::Book(snap(5, 4)), t1);
+        assert!(a.fetch.is_empty());
+        assert_eq!(book_snaps(&mut c), 1);
+        c.housekeeping(t1 + Duration::from_secs(5), Duration::ZERO);
+        assert_eq!(book_snaps(&mut c), 0);
+        // A rejection long after the previous snapshot: published at the next tick, from
+        // the local book (the rejected delta is in it).
+        let t2 = t1 + Duration::from_secs(5);
+        let mut ev = vec![delta(5, 5, None, 98.0)];
+        c.on_events(&mut ev, 1, t2);
+        c.drain().for_each(drop);
+        c.book_delta_rejected(0);
+        c.housekeeping(t2, Duration::ZERO);
+        let snaps: Vec<MarketTickEnvelope> = c
+            .drain()
+            .filter(|e| matches!(e.payload, MarketTickPayload::BookSnapshot(_)))
+            .collect();
+        assert_eq!(snaps.len(), 1, "{snaps:?}");
+        let MarketTickPayload::BookSnapshot(snapshot) = &snaps[0].payload else {
+            unreachable!()
+        };
+        assert_eq!(snaps[0].freshness, FreshnessBadge::Live);
+        assert_eq!(snapshot.sequence, 5);
+        assert!(snapshot.bids.iter().any(|l| l.price == 98.0));
+        // A rejection right after a snapshot waits 1 s, then publishes once.
+        c.book_delta_rejected(0);
+        c.housekeeping(t2 + Duration::from_millis(500), Duration::ZERO);
+        assert_eq!(book_snaps(&mut c), 0);
+        c.housekeeping(t2 + Duration::from_secs(1), Duration::ZERO);
+        assert_eq!(book_snaps(&mut c), 1);
+        // Cleared by the snapshot: nothing more until the 60 s period.
+        c.housekeeping(t2 + Duration::from_secs(4), Duration::ZERO);
+        assert_eq!(book_snaps(&mut c), 0);
+        assert_eq!(SupervisorStats::get(&c.stats.resyncs), 1);
+    }
+
+    /// Records every envelope; rejects `BookDelta`s while `reject` holds an error kind.
+    #[derive(Clone, Default)]
+    struct RejectingPublisher {
+        seen: Arc<Mutex<Vec<MarketTickEnvelope>>>,
+        /// `Some(true)`: `CoreError::Provider`; `Some(false)`: `CoreError::InvalidTopic`.
+        reject: Arc<Mutex<Option<bool>>>,
+    }
+
+    impl RejectingPublisher {
+        fn set(&self, reject: Option<bool>) {
+            *self.reject.lock().unwrap_or_else(PoisonError::into_inner) = reject;
+        }
+
+        /// Sequences of the published book snapshots.
+        fn snapshots(&self) -> Vec<u64> {
+            self.seen
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .iter()
+                .filter_map(|e| match &e.payload {
+                    MarketTickPayload::BookSnapshot(s) => Some(s.sequence),
+                    _ => None,
+                })
+                .collect()
+        }
+    }
+
+    impl DataHubPublisher for RejectingPublisher {
+        fn publish(
+            &self,
+            envelope: MarketTickEnvelope,
+        ) -> impl Future<Output = Result<(), CoreError>> + Send {
+            let delta = matches!(envelope.payload, MarketTickPayload::BookDelta(_));
+            let topic = envelope.topic.to_string();
+            self.seen
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(envelope);
+            let reject = *self.reject.lock().unwrap_or_else(PoisonError::into_inner);
+            async move {
+                match (delta, reject) {
+                    (true, Some(true)) => Err(CoreError::Provider(format!(
+                        "datahub ring dropped the envelope on {topic}: resync required, send a book snapshot"
+                    ))),
+                    (true, Some(false)) => Err(CoreError::InvalidTopic(topic)),
+                    _ => Ok(()),
+                }
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn hub_rejected_delta_triggers_early_local_snapshot() {
+        // One scripted REST snapshot plus a sentinel: the sentinel still queued at the
+        // end proves no REST resync ran.
+        let snapshots = Arc::new(Mutex::new(VecDeque::from([snap(1_000, 4), snap(9, 99)])));
+        let venue = TestVenue {
+            provider: ProviderId::new("testvenue").unwrap(),
+            specs: vec![spec("BTC")],
+            snapshots: Arc::clone(&snapshots),
+        };
+        let publisher = RejectingPublisher::default();
+        let (connector, mut servers) = duplex_connector();
+        let sup = Supervisor::new(
+            venue,
+            publisher.clone(),
+            Arc::new(connector),
+            clock(),
+            SupervisorConfig::default(),
+        );
+        let stats = sup.stats();
+        let task = tokio::spawn(sup.run_until(std::future::pending()));
+        let mut s = accept(&mut servers).await;
+        assert_eq!(s.recv_text().await, "sub 1");
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert_eq!(publisher.snapshots(), [4]); // the resync snapshot
+
+        // A rejected delta: a local snapshot follows at the next housekeeping tick,
+        // long before the 60 s periodic one.
+        publisher.set(Some(true));
+        s.send(r#"{"k":"delta","seq":5,"ts":1100,"b":[[98.0,3.0]]}"#)
+            .await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(publisher.snapshots(), [4, 5]);
+
+        // An always-rejecting hub: at most one forced snapshot per second.
+        for seq in 6..=25_u64 {
+            s.send(&format!(
+                r#"{{"k":"delta","seq":{seq},"ts":{},"b":[[98.0,{seq}.0]]}}"#,
+                1_100 + seq
+            ))
+            .await;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let forced = publisher.snapshots().len() - 2;
+        assert!(
+            (1..=3).contains(&forced),
+            "{forced} forced snapshots in 2 s"
+        );
+
+        // Out-of-order rejections (`InvalidTopic`) are not fixed by a snapshot.
+        publisher.set(Some(false));
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let before = publisher.snapshots().len();
+        s.send(r#"{"k":"delta","seq":26,"ts":1200,"b":[[98.0,1.0]]}"#)
+            .await;
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        assert_eq!(publisher.snapshots().len(), before);
+        task.abort();
+
+        assert_eq!(SupervisorStats::get(&stats.resyncs), 1);
+        assert_eq!(SupervisorStats::get(&stats.publish_errors), 22);
+        assert_eq!(
+            snapshots
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .len(),
+            1
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn malformed_frames_warn_is_sampled() {
+        let (_guard, logs) = crate::stream::test_support::capture_logs();
+        let snapshots = Arc::new(Mutex::new(VecDeque::from([snap(1_000, 4)])));
+        let venue = TestVenue {
+            provider: ProviderId::new("testvenue").unwrap(),
+            specs: vec![spec("BTC")],
+            snapshots,
+        };
+        let (connector, mut servers) = duplex_connector();
+        let sup = Supervisor::new(
+            venue,
+            CapturingPublisher::new(),
+            Arc::new(connector),
+            clock(),
+            SupervisorConfig::default(),
+        );
+        let stats = sup.stats();
+        let task = tokio::spawn(sup.run_until(std::future::pending()));
+        let mut s = accept(&mut servers).await;
+        assert_eq!(s.recv_text().await, "sub 1");
+        for _ in 0..1_001 {
+            s.send(r#"{"k":"bogus"}"#).await;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        task.abort();
+
+        assert_eq!(SupervisorStats::get(&stats.parse_errors), 1_001);
+        let text = crate::stream::test_support::logged(&logs);
+        let rejected = |level: &str| {
+            text.lines()
+                .filter(|l| l.contains(level) && l.contains("frame rejected"))
+                .filter(|l| !l.contains("book frame rejected"))
+                .count()
+        };
+        // n = 1 and n = 1,000 warn; the other 999 log at debug.
+        assert_eq!(rejected(" WARN "), 2);
+        assert_eq!(rejected("DEBUG"), 999);
     }
 }

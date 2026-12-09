@@ -171,19 +171,23 @@ impl VenueAdapter for FinnhubAdapter {
         WsRequest::with_secret_url(&finnhub_ws_url(&self.base, &self.token))
     }
 
+    /// The symbol is JSON-encoded (`sonic_rs`), never interpolated raw: a symbol that
+    /// cannot be encoded is skipped.
     fn subscribe_frames(&self, active: &[bool]) -> Vec<String> {
         self.symbols
             .iter()
             .enumerate()
             .filter(|(i, _)| active.get(*i).copied().unwrap_or(false))
-            .map(|(_, s)| format!(r#"{{"type":"subscribe","symbol":"{s}"}}"#))
+            .filter_map(|(_, s)| sonic_rs::to_string(s).ok())
+            .map(|q| format!(r#"{{"type":"subscribe","symbol":{q}}}"#))
             .collect()
     }
 
     fn unsubscribe_frames(&self, idx: usize) -> Vec<String> {
         self.symbols
             .get(idx)
-            .map(|s| vec![format!(r#"{{"type":"unsubscribe","symbol":"{s}"}}"#)])
+            .and_then(|s| sonic_rs::to_string(s).ok())
+            .map(|q| vec![format!(r#"{{"type":"unsubscribe","symbol":{q}}}"#)])
             .unwrap_or_default()
     }
 
@@ -456,5 +460,25 @@ mod tests {
         let seen = connector.connects.lock().unwrap().clone();
         assert_eq!(seen.len(), 2);
         assert!(seen.iter().all(|(_, r)| !r.contains("zz9")));
+    }
+
+    #[test]
+    fn subscribe_frames_escape_symbols() {
+        let hostile = r#"SYM"X\Y"#;
+        let a = FinnhubAdapter::new(&["AAPL", hostile], WS_BASE, secret(), &Resolver).unwrap();
+        let subs = a.subscribe_frames(&[true, true]);
+        assert_eq!(subs[0], r#"{"type":"subscribe","symbol":"AAPL"}"#);
+        let unsub = a.unsubscribe_frames(1);
+        assert_eq!(unsub.len(), 1);
+        for (frame, kind) in [(&subs[1], "subscribe"), (&unsub[0], "unsubscribe")] {
+            let v: HashMap<String, String> = sonic_rs::from_str(frame).unwrap();
+            assert_eq!(
+                v.get("symbol").map(String::as_str),
+                Some(hostile),
+                "{frame}"
+            );
+            assert_eq!(v.get("type").map(String::as_str), Some(kind), "{frame}");
+            assert_eq!(v.len(), 2, "{frame}");
+        }
     }
 }
