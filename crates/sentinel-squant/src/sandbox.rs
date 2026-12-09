@@ -126,6 +126,7 @@ impl Drop for SandboxInstance {
 }
 
 /// Active-process ceiling of a sandbox tree that may create processes (§4.1 A2-r3).
+#[cfg(windows)]
 pub(crate) const MAX_TREE_PROCESSES: u32 = 16;
 
 /// The single sandbox implementation (§4.1 "reusable spawn primitive"), re-exported as
