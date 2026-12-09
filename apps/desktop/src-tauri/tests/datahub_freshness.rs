@@ -254,7 +254,7 @@ fn no_threshold_literal_is_hard_coded_in_datahub() {
         scanned += 1;
     }
     assert_eq!(
-        scanned, 7,
-        "mod, broker, ring_buffer, watchdog, frame, loopback, clock"
+        scanned, 8,
+        "mod, broker, ring_buffer, watchdog, frame, loopback, clock, base_request_pump"
     );
 }

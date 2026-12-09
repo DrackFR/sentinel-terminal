@@ -108,8 +108,9 @@ pub fn export_bindings(path: &Path) -> Result<(), specta_typescript::Error> {
 /// `tauri::test` tests).
 ///
 /// When the builder does not already manage an [`AppState`], setup creates one, starts the
-/// DataHub cadence loop and opens storage under the app data directory in the background
-/// (commands answer `NotReady` until then). A pre-managed `AppState` (tests) is used as is.
+/// DataHub cadence loop and the base-request pump (SPEC-0006 A6.1, no-op sink until A4), and
+/// opens storage under the app data directory in the background (commands answer
+/// `NotReady` until then). A pre-managed `AppState` (tests) is used as is.
 pub fn build_app<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
     builder
         .invoke_handler(registered_commands!(generate_handler))
@@ -158,6 +159,10 @@ fn setup<R: Runtime>(app: &mut tauri::App<R>) -> Result<(), Box<dyn std::error::
     };
     let broker = state.broker.clone();
     tauri::async_runtime::spawn(broker.clone().run());
+    tauri::async_runtime::spawn(datahub::run_base_request_pump(
+        broker.clone(),
+        std::sync::Arc::new(datahub::NoopBaseRequestSink::new()),
+    ));
     #[cfg(debug_assertions)]
     if std::env::var_os("SENTINEL_LOOPBACK").is_some_and(|v| v == "1") {
         tauri::async_runtime::spawn(dev_loopback(broker));

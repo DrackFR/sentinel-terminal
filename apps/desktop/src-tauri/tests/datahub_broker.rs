@@ -1835,43 +1835,6 @@ async fn run_loop_flushes_on_the_cadence() {
 
 const PAST_WINDOW: std::time::Duration = BASE_REQUEST_MIN_INTERVAL;
 
-fn small_book_rig() -> (Arc<ManualClock>, DataHubBroker) {
-    let clock = Arc::new(ManualClock::from_unix_ns(T0));
-    let broker = DataHubBroker::with_policy_fn(clock.clone(), |topic| TopicPolicy {
-        ring_capacity: 32,
-        ..TopicPolicy::for_topic(topic)
-    });
-    (clock, broker)
-}
-
-/// Flushes a snapshot, then deltas until the replay cache of a 32-entry book ring has
-/// overflowed; returns the last sequence used.
-fn overflow_replay(
-    broker: &DataHubBroker,
-    topic: &DataHubTopic,
-    key: &InstrumentKey,
-    mut seq: u64,
-) -> u64 {
-    seq += 1;
-    broker
-        .accept(env(topic.clone(), seq, T0, snapshot(key.clone(), T0, seq)))
-        .unwrap();
-    broker.flush_tick();
-    for _ in 0..9 {
-        seq += 1;
-        broker
-            .accept(env(
-                topic.clone(),
-                seq,
-                T0,
-                delta(key.clone(), T0, seq, 0.5),
-            ))
-            .unwrap();
-        broker.flush_tick();
-    }
-    seq
-}
-
 /// `true` when the base-request `Notify` holds a wake-up (which this consumes).
 async fn base_woken(broker: &DataHubBroker) -> bool {
     tokio::time::timeout(
