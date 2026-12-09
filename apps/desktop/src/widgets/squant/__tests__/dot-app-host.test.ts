@@ -76,7 +76,7 @@ describe("dot-app host", () => {
     h.unregister();
   });
 
-  it("progress 'n/N completed' with Cancel; a second run cancels the first; unmount cancels in flight", async () => {
+  it("progress 'n/N completed' with Cancel; Cancel stops the run; unmount cancels the run in flight", async () => {
     const box = document.createElement("div");
     document.body.append(box);
     const picked = demoPicked(20);
@@ -139,5 +139,46 @@ describe("dot-app host", () => {
     }
     expect(created).toBeGreaterThan(0);
     expect(disposed).toBe(created);
+  });
+});
+
+describe("select_param re-runs (one run in flight)", () => {
+  it("a second row click cancels the first run and only the second run's outputs render", { timeout: 30_000 }, async () => {
+    const box = document.createElement("div");
+    document.body.append(box);
+    const picked = demoPicked();
+    const started: { id: string; params: Record<string, unknown> }[] = [];
+    const cancels: string[] = [];
+    const fetched: string[] = [];
+    const origControl = picked.client.control.bind(picked.client);
+    picked.client.control = (async <T>(op: string, payload: unknown): Promise<T> => {
+      if (op === "studio.job.cancel") cancels.push((payload as { run_id: string }).run_id);
+      const res = await origControl<T>(op, payload);
+      if (op === "studio.app.run") started.push({ id: (res as unknown as { run_id: string }).run_id, params: (payload as { params: Record<string, unknown> }).params });
+      return res;
+    }) as typeof picked.client.control;
+    const origArrow = picked.client.arrow.bind(picked.client);
+    picked.client.arrow = ((op: string, payload: unknown): Promise<ArrayBuffer> => {
+      if (op === "studio.app.output") fetched.push((payload as { run_id: string }).run_id);
+      return origArrow(op, payload);
+    }) as typeof picked.client.arrow;
+    const m = mountDotApp(box, mountCtx(".FSCORE"), { client: picked });
+    await until(() => box.querySelectorAll('[data-output="final"] .ui-table__row').length > 3 && box.querySelector("[data-busy]") === null);
+    const initialRuns = started.length;
+    fetched.length = 0;
+    const rows = [...box.querySelectorAll<HTMLElement>('[data-output="final"] .ui-table__row')];
+    const [keyA, keyB] = [rows[1]?.dataset["key"] ?? "", rows[2]?.dataset["key"] ?? ""];
+    const row = (k: string): HTMLElement => box.querySelector(`[data-output="final"] .ui-table__row[data-key="${k}"]`) as HTMLElement;
+    // Two clicks in the same task: the first run is still in flight when the second starts.
+    row(keyA).click();
+    row(keyB).click();
+    await until(() => started.length >= initialRuns + 2 && box.querySelector("[data-busy]") === null);
+    await until(() => fetched.length > 0 && box.querySelector("[data-busy]") === null);
+    const first = started[initialRuns] as { id: string };
+    const second = started[initialRuns + 1] as { id: string; params: Record<string, unknown> };
+    expect(cancels).toContain(first.id);
+    expect(second.params["security"]).toBe(keyB);
+    expect(new Set(fetched)).toEqual(new Set([second.id]));
+    m.unmount();
   });
 });

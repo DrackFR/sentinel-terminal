@@ -171,7 +171,8 @@ export function createDemoSquantClient(opts: DemoClientOptions = {}): SquantClie
       case "catalog.fields":
         return demoFields();
       case "catalog.datasets":
-        return demoDatasets();
+        // Nothing on the demo client is real data: every dataset is a seeded fixture (§4.15).
+        return demoDatasets().map((d) => ({ ...d, available: false, state: "demo data only" as const }));
       case "query.compile":
         return compileDemo(str(payload, "text"), demoFunctions(), demoFields());
       default:
