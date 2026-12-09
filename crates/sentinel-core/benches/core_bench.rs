@@ -13,6 +13,9 @@
 //! | `envelope_validate_book_snapshot_2x50`    | estimate < 1.0 us       |
 //! | `instrument_key_parse_display`            | estimate < 250 ns       |
 //! | `freshness_policy_classify`               | estimate < 20 ns / call |
+//! | `b3_is_session` (SPEC-0028 §5)            | <= 200 ns               |
+//! | `du_50y` (SPEC-0028 §5)                   | <= 50 us                |
+//! | `market_status` (SPEC-0028 §5)            | <= 5 us                 |
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -285,5 +288,28 @@ fn contract_benches(c: &mut Criterion) {
     });
 }
 
-criterion_group!(core_benches, benches, contract_benches);
+/// SPEC-0028 §5 calendar budgets.
+fn calendar_benches(c: &mut Criterion) {
+    use sentinel_core::calendar::{status, Anbima, B3Sessions, CalendarId};
+    use sentinel_core::ExchangeMic;
+
+    let day = date(2024, 11, 20);
+    // Warm the lazily built tables outside the timed loop.
+    B3Sessions::is_session(day).unwrap();
+    c.bench_function("b3_is_session", |b| {
+        b.iter(|| B3Sessions::is_session(black_box(day)).unwrap());
+    });
+    let (start, end) = (date(2001, 1, 1), date(2051, 1, 1));
+    c.bench_function("du_50y", |b| {
+        b.iter(|| Anbima::business_days(black_box(start), black_box(end)).unwrap());
+    });
+    let xnys = CalendarId::Mic(ExchangeMic::parse("XNYS").unwrap());
+    let at: Timestamp = "2026-03-09T14:00:00Z".parse().unwrap();
+    status(&xnys, at).unwrap();
+    c.bench_function("market_status", |b| {
+        b.iter(|| status(black_box(&xnys), black_box(at)).unwrap());
+    });
+}
+
+criterion_group!(core_benches, benches, contract_benches, calendar_benches);
 criterion_main!(core_benches);
