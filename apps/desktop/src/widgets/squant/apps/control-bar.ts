@@ -63,7 +63,8 @@ export function createControlBar(o: ControlBarOptions): ControlBar {
         hint.hidden = msg === undefined;
       }
     }
-    run.update({ disabled: running || Object.keys(errs).length > 0 });
+    // Run stays enabled while a run is in flight: a newer run cancels the older one (§4.5).
+    run.update({ disabled: Object.keys(errs).length > 0 });
   };
 
   const set = (p: ParamSpec, v: ParamValue): void => {
@@ -171,7 +172,6 @@ export function createControlBar(o: ControlBarOptions): ControlBar {
       groups.set(g, list);
     }
   }
-  let running = false;
   const run = d.own(Button({ label: o.spec.run_label ?? "Run", variant: "accent", size: "md", onClick: () => o.onRun() }));
   run.el.dataset["sqAction"] = "run";
   const cancel = d.own(Button({ label: "Cancel", variant: "ghost", size: "md", onClick: () => o.onCancel() }));
@@ -210,8 +210,7 @@ export function createControlBar(o: ControlBarOptions): ControlBar {
     },
     errors: () => ({ ...errs }),
     setRunning(r) {
-      running = r;
-      run.update({ disabled: r || Object.keys(errs).length > 0 });
+      run.update({ disabled: Object.keys(errs).length > 0 });
       cancel.el.hidden = !r;
       progress.el.hidden = !r;
       if (r) {

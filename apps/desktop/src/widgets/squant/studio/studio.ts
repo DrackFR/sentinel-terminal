@@ -52,6 +52,7 @@ export function mountStudio(container: HTMLElement, env: SquantTabEnv, opts: Stu
   const snapshots = new Map<string, NotebookSnapshot>();
   const activeListeners = new Set<(p: string | undefined) => void>();
   let loadSeq = 0;
+  let builderSeeded = false;
 
   // ---- toolbar ----
   const toolbar = d.own(
@@ -61,6 +62,7 @@ export function mountStudio(container: HTMLElement, env: SquantTabEnv, opts: Stu
         onSqqEditor: () => openSqqBuilder(),
         onAsOf: (v) => {
           asOf = v;
+          paintStatus();
           consoleLog("info", `as_of set to ${v === "now" ? "now (resolved per run)" : v}; a live kernel restarts after confirmation.`);
         },
         onPresent: (on) => {
@@ -84,7 +86,15 @@ export function mountStudio(container: HTMLElement, env: SquantTabEnv, opts: Stu
   const leftSplit = d.own(createSplitter({ target: left, min: 180, max: 360, initial: 220, side: "left", label: "Resize project library" }));
   const rightSplit = d.own(createSplitter({ target: right, min: 260, max: 520, initial: 460, side: "right", label: "Resize right rail" }));
   body.append(left, leftSplit.el, centre, rightSplit.el, right);
-  root.append(toolbar.el, body);
+  // 20px status line; the panel's "Demo data" badge sits at its right end.
+  const statusLine = el("div", "sq-studio__status");
+  statusLine.setAttribute("role", "status");
+  root.append(toolbar.el, body, statusLine);
+  const paintStatus = (): void => {
+    const parts = [project?.name ?? "No project", activePath ?? "no notebook", `as_of ${asOf === "now" ? "now" : asOf}`, "Python 3 (sandboxed) · preview"];
+    if (env.demo) parts.push("Demo data — deterministic sample values, not market data");
+    statusLine.textContent = parts.join(" · ");
+  };
 
   // ---- library ----
   const library = d.own(
@@ -214,6 +224,13 @@ export function mountStudio(container: HTMLElement, env: SquantTabEnv, opts: Stu
     selectRail("builder");
     const b = railMounts.get("builder") as SqqBuilderMount;
     if (initial !== undefined) b.load(initial.text);
+    else if (!builderSeeded) {
+      // SQQ Editor from the toolbar: start from the active notebook's first `%%sqq` cell, if any.
+      const snap = activePath === undefined ? undefined : snapshots.get(activePath);
+      const cell = snap?.cells.find((c) => c.type === "code" && /^%%sqq\b/.test(c.source));
+      if (cell !== undefined) b.load(cell.source.split("\n").slice(1).join("\n"));
+    }
+    builderSeeded = true;
     b.focus();
   }
 
@@ -311,6 +328,7 @@ export function mountStudio(container: HTMLElement, env: SquantTabEnv, opts: Stu
   }
 
   function paintLibrary(): void {
+    paintStatus();
     if (project === undefined) return;
     const activeItem = centreMode.kind === "commit" ? `c:${centreMode.id}` : activePath !== undefined ? `f:${activePath}` : undefined;
     library.render(projects, project, tree, activeItem);
