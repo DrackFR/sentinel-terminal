@@ -57,15 +57,29 @@ function splitStages(text: string): { stages: Stage[]; error?: QueryError } {
   return { stages: stages.filter((s) => s.keyword !== "" || s.body !== "") };
 }
 
-function nearest(name: string, pool: readonly string[]): string[] {
-  const score = (a: string): number => {
-    const tail = a.split(".").pop() ?? a;
-    const n = name.split(".").pop() ?? name;
-    if (tail === n) return 0;
-    if (tail.startsWith(n) || n.startsWith(tail)) return 1;
-    return 2 + Math.abs(tail.length - n.length);
-  };
-  return [...pool].sort((a, b) => score(a) - score(b) || (a < b ? -1 : 1)).slice(0, 3);
+/** Levenshtein distance (two-row DP), used to rank "did you mean" hints. */
+export function editDistance(a: string, b: string): number {
+  if (a === b) return 0;
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i += 1) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j += 1) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      cur[j] = Math.min((prev[j] ?? 0) + 1, (cur[j - 1] ?? 0) + 1, (prev[j - 1] ?? 0) + cost);
+    }
+    prev = cur;
+  }
+  return prev[b.length] ?? 0;
+}
+
+/** Up to three nearest names by edit distance over the full qualified name (ties: same namespace, then name). */
+export function nearest(name: string, pool: readonly string[]): string[] {
+  const ns = name.includes(".") ? name.slice(0, name.lastIndexOf(".")) : "";
+  const scored = [...new Set(pool)].map((p) => {
+    const pns = p.includes(".") ? p.slice(0, p.lastIndexOf(".")) : "";
+    return { p, d: editDistance(name, p) + (pns === ns ? 0 : 0.5) };
+  });
+  return scored.sort((x, y) => x.d - y.d || (x.p < y.p ? -1 : 1)).slice(0, 3).map((x) => x.p);
 }
 
 /** Masks string literals so name scanning never looks inside them. */

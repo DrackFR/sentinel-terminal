@@ -34,3 +34,13 @@ describe("demo query.compile", () => {
     expect(codes(Q("select a = avg(px.close)"))).toContain("E220");
   });
 });
+
+describe("demo compiler suggestions (N2)", () => {
+  it("suggests by edit distance: xs.zscroe → xs.zscore first", async () => {
+    const { nearest } = await import("../demo/query");
+    expect(nearest("xs.zscroe", ["bucket", "concat", "cumret", "xs.zscore", "xs.rank", "ts.avg"])[0]).toBe("xs.zscore");
+    const r = compileDemo(Q("select a = xs.zscroe(qual.roe)"), fns, fields);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.errors.find((e) => e.code === "E221")?.hint).toMatch(/^Did you mean: xs\.zscore/);
+  });
+});
