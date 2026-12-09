@@ -64,7 +64,8 @@ describe("Featured thumbnail fixture", () => {
       fs.writeFileSync(`${proc?.cwd() ?? "."}/src/widgets/squant/featured/thumb-fixture.json`, text);
       return;
     }
-    expect(fixtureText).toBe(text);
+    // A Windows checkout (core.autocrlf) turns the committed LF into CRLF: compare line content only.
+    expect(fixtureText.replace(/\r\n/g, "\n")).toBe(text.replace(/\r\n/g, "\n"));
   });
 
   it("is small: the fixture stays under the size budget the first paint can afford to parse", () => {
