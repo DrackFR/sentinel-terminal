@@ -16,7 +16,7 @@ def test_macro_requires_as_of_date(parquet_root) -> None:
         sq.macro("FRED:CPIAUCSL")  # type: ignore[call-arg]
     with pytest.raises(ValueError):
         sq.macro("FRED:CPIAUCSL", as_of_date=None)  # type: ignore[arg-type]
-    with pytest.raises(ValueError):
+    with pytest.raises(TypeError):
         sq.macro("FRED:CPIAUCSL", as_of_date=datetime(2024, 3, 1))  # naive
     with pytest.raises(TypeError):
         sq.macro("FRED:CPIAUCSL", as_of_date="2024-03-01")  # type: ignore[arg-type]
@@ -95,3 +95,43 @@ def test_unknown_series_and_missing_root(monkeypatch) -> None:
     monkeypatch.delenv("SENTINEL_PARQUET_ROOT", raising=False)
     assert sq.macro("FRED:NOPE", as_of_date=date(2024, 1, 1)).num_rows == 0
     assert sq.prices(FIGI, as_of_date=date(2024, 1, 1), adjustment="raw").num_rows == 0
+
+
+def ns_scalar(value: int) -> pa.TimestampScalar:
+    return pa.scalar(value, pa.timestamp("ns", tz="UTC"))
+
+
+def test_instant_mapping_prices(parquet_root) -> None:
+    """A2-r1 (D3): filtering is on known_at_ns; 1 ns before excludes, the instant includes."""
+    from conftest import NS_PER_DAY, day_ns
+
+    known_at = day_ns(date(2024, 1, 3)) + NS_PER_DAY  # the 01-03 bar is knowable at 01-04 00:00Z
+    before = sq.prices(FIGI, as_of_date=ns_scalar(known_at - 1), adjustment="raw")
+    at = sq.prices(FIGI, as_of_date=ns_scalar(known_at), adjustment="raw")
+    assert before.num_rows == 1 and at.num_rows == 2
+    # date(d) is exactly d 23:59:59.999999999Z.
+    d = date(2024, 1, 4)
+    end_of_day = ns_scalar(day_ns(d) + NS_PER_DAY - 1)
+    assert sq.prices(FIGI, as_of_date=d, adjustment="raw").equals(
+        sq.prices(FIGI, as_of_date=end_of_day, adjustment="raw")
+    )
+    with pytest.raises(TypeError):
+        sq.prices(FIGI, as_of_date=datetime(2024, 1, 4), adjustment="raw")
+    with pytest.raises(TypeError):
+        sq.prices(FIGI, as_of_date=pa.scalar(known_at, pa.timestamp("ns")), adjustment="raw")
+
+
+def test_instant_mapping_macro(parquet_root) -> None:
+    known_at = ns(utc(2024, 2, 13, 13, 30))
+    before = sq.macro("FRED:CPIAUCSL", as_of_date=ns_scalar(known_at - 1))
+    at = sq.macro("FRED:CPIAUCSL", as_of_date=ns_scalar(known_at))
+    assert date(2024, 1, 1) not in before["observation_date"].to_pylist()
+    assert date(2024, 1, 1) in at["observation_date"].to_pylist()
+    d = date(2024, 3, 12)
+    from conftest import NS_PER_DAY, day_ns
+
+    assert sq.macro("FRED:CPIAUCSL", as_of_date=d).equals(
+        sq.macro("FRED:CPIAUCSL", as_of_date=ns_scalar(day_ns(d) + NS_PER_DAY - 1))
+    )
+    with pytest.raises(TypeError):
+        sq.macro("FRED:CPIAUCSL", as_of_date=datetime(2024, 3, 12, 23, 59))
