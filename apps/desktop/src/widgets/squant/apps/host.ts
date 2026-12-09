@@ -102,6 +102,7 @@ export function mountDotApp(container: HTMLElement, ctx: WidgetMountContext, opt
   let disposed = false;
   let lastMetas: ReadonlyMap<string, string>[] = [];
   let lastRunId: string | undefined;
+  let lastProgress = "";
   let pendingToken: object | undefined;
 
   const setBusy = (b: boolean): void => host?.setBusy(b);
@@ -119,6 +120,7 @@ export function mountDotApp(container: HTMLElement, ctx: WidgetMountContext, opt
     if (e.topic === JOB_TOPICS.progress) {
       const pr = e.payload as JobProgress;
       bar?.setProgress(pr.done, pr.total, pr.message);
+      lastProgress = pr.message;
     } else if (e.topic === JOB_TOPICS.finished) {
       const fin = e.payload as JobFinished;
       currentRun = undefined;
@@ -252,6 +254,7 @@ export function mountDotApp(container: HTMLElement, ctx: WidgetMountContext, opt
     }
   };
   const cancelRun = (): void => {
+    bar?.setStatus("Cancelled");
     const id = currentRun;
     currentRun = undefined;
     pendingToken = undefined;
@@ -275,6 +278,8 @@ export function mountDotApp(container: HTMLElement, ctx: WidgetMountContext, opt
         renderSlot(id, buf, info.rows, info.metadata);
       });
       lastMetas = metas;
+      bar?.setStatus(`Completed${lastProgress !== "" ? ` · ${lastProgress.replace(/ completed$/, "")}` : ""} · ${ids.length} outputs`);
+      lastProgress = "";
       lastRunId = fin.run_id;
       ctx.onFreshnessChange(runFreshness(metas, runAsOf, (opts.now ?? Date.now)()));
       paintFooter(metas);

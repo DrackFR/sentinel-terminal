@@ -12,6 +12,7 @@ import type { HelpSection, QntTab, SquantTabEnv, TabMount } from "../shared/env"
 import { demoFreshness } from "../shared/freshness";
 import { DEMO_AS_OF } from "../demo/universe";
 import { type StudioMount, mountStudio } from "./studio";
+import "./studio.css";
 
 export const QNT_TABS: readonly { readonly id: QntTab; readonly label: string }[] = [
   { id: "studio", label: "Studio" },
@@ -46,6 +47,9 @@ export function mountQnt(container: HTMLElement, ctx: WidgetMountContext, opts: 
     host?.setDemoData(true);
     if (host === undefined) root.append(d.own(DemoBadge()).el);
     ctx.onFreshnessChange(demoFreshness(DEMO_AS_OF));
+    // Re-assert after the opener's own initial freshness stamp (the demo workspace stamps panels).
+    const t = setTimeout(() => ctx.onFreshnessChange(demoFreshness(DEMO_AS_OF)), 0);
+    d.add(() => clearTimeout(t));
   }
   host?.setHelp({
     summary: "SQuant Studio: projects, notebooks, SQQ Builder and Reference, run console, publishing. Help Center and Featured are function tabs.",
