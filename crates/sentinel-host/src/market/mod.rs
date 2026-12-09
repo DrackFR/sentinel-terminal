@@ -20,6 +20,10 @@
 //! announcement time) and a piece captured after the request's `as_of` is withheld.
 
 pub mod catalog;
+pub mod cb;
+pub mod cb_calendar;
+pub mod crypto;
+pub mod news;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -121,11 +125,11 @@ struct Daily {
 
 /// One FRED observation (latest vintages kept, visibility checked per request).
 #[derive(Debug, Clone)]
-struct FredPoint {
-    date: Date,
-    value: f64,
-    known_at: Timestamp,
-    realtime_end: Option<Timestamp>,
+pub(super) struct FredPoint {
+    pub(super) date: Date,
+    pub(super) value: f64,
+    pub(super) known_at: Timestamp,
+    pub(super) realtime_end: Option<Timestamp>,
 }
 
 #[derive(Debug, Default)]
@@ -530,7 +534,7 @@ impl MarketService {
     }
 }
 
-async fn fetch_fred(
+pub(super) async fn fetch_fred(
     client: &FredAlfred,
     fred_id: &'static str,
     start: Date,

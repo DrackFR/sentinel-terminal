@@ -6,11 +6,12 @@
 //! accepted only as binary-secret frames; their JSON form is a protocol error.
 
 use sentinel_core::shp1::{
-    authorize_op, BinarySecretReq, ClientRole, ControlOp, ControlRequest, ControlResponse,
-    DataHubRequestSnapshotDto, DataHubSubscriptionReq, EmptyDto, ErrorPayload, HostEvent,
-    IdentityLookupDto, IndexSnapshotReq, MacroSyncReq, ProviderSetEnabledReq, ProviderStatusDto,
-    QuotaResetProviderReq, TriggerSyncReq, VaultDeleteSecretReq, VaultMetadataDto, FORBIDDEN_ROLE,
-    INVALID_ARGUMENT, INVALID_CREDENTIAL, NOT_AVAILABLE, PROTOCOL_ERROR, STORAGE, VAULT_LOCKED,
+    authorize_op, BinarySecretReq, CbSnapshotReq, ClientRole, ControlOp, ControlRequest,
+    ControlResponse, CryptoSnapshotReq, DataHubRequestSnapshotDto, DataHubSubscriptionReq,
+    EmptyDto, ErrorPayload, HostEvent, IdentityLookupDto, IndexSnapshotReq, MacroSyncReq,
+    NewsBacklogReq, ProviderSetEnabledReq, ProviderStatusDto, QuotaResetProviderReq,
+    TriggerSyncReq, VaultDeleteSecretReq, VaultMetadataDto, FORBIDDEN_ROLE, INVALID_ARGUMENT,
+    INVALID_CREDENTIAL, NOT_AVAILABLE, PROTOCOL_ERROR, STORAGE, VAULT_LOCKED,
 };
 use sentinel_core::ProviderId;
 use sentinel_providers::OptInGrant;
@@ -204,6 +205,27 @@ pub(crate) async fn dispatch_json(host: &HostInner, role: ClientRole, json: &str
         },
         ControlOp::MarketIndexSnapshot => match payload::<IndexSnapshotReq>(json) {
             Ok(req) => match host.market.snapshot(req).await {
+                Ok(resp) => ok(op, &resp),
+                Err((code, message)) => err(code, message),
+            },
+            Err(reply) => reply,
+        },
+        ControlOp::MarketCryptoSnapshot => match payload::<CryptoSnapshotReq>(json) {
+            Ok(req) => match host.crypto.snapshot(req).await {
+                Ok(resp) => ok(op, &resp),
+                Err((code, message)) => err(code, message),
+            },
+            Err(reply) => reply,
+        },
+        ControlOp::NewsBacklog => match payload::<NewsBacklogReq>(json) {
+            Ok(req) => match host.news.backlog(req).await {
+                Ok(resp) => ok(op, &resp),
+                Err((code, message)) => err(code, message),
+            },
+            Err(reply) => reply,
+        },
+        ControlOp::CbSnapshot => match payload::<CbSnapshotReq>(json) {
+            Ok(req) => match host.cb.snapshot(req).await {
                 Ok(resp) => ok(op, &resp),
                 Err((code, message)) => err(code, message),
             },

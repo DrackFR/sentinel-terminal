@@ -1210,11 +1210,17 @@ pub enum ControlOp {
     QuotaResetProvider,
     /// `market.index_snapshot` (SPEC-0021 A2; Desktop only)
     MarketIndexSnapshot,
+    /// `market.crypto_snapshot` (SPEC-0021 A3; Desktop only)
+    MarketCryptoSnapshot,
+    /// `news.backlog` (SPEC-0021 A3; Desktop only)
+    NewsBacklog,
+    /// `cb.snapshot` (SPEC-0021 A3; Desktop only)
+    CbSnapshot,
 }
 
 impl ControlOp {
     /// Every op, in §4.3.4 table order with the M1 ops after their family.
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 26] = [
         Self::HealthPing,
         Self::DataHubSubscribe,
         Self::DataHubUnsubscribe,
@@ -1238,6 +1244,9 @@ impl ControlOp {
         Self::HostShutdown,
         Self::QuotaResetProvider,
         Self::MarketIndexSnapshot,
+        Self::MarketCryptoSnapshot,
+        Self::NewsBacklog,
+        Self::CbSnapshot,
     ];
 
     /// The op string (`"health.ping"`, ...).
@@ -1267,6 +1276,9 @@ impl ControlOp {
             Self::HostShutdown => OP_HOST_SHUTDOWN,
             Self::QuotaResetProvider => OP_QUOTA_RESET_PROVIDER,
             Self::MarketIndexSnapshot => OP_MARKET_INDEX_SNAPSHOT,
+            Self::MarketCryptoSnapshot => OP_MARKET_CRYPTO_SNAPSHOT,
+            Self::NewsBacklog => OP_NEWS_BACKLOG,
+            Self::CbSnapshot => OP_CB_SNAPSHOT,
         }
     }
 
@@ -1283,7 +1295,8 @@ impl ControlOp {
     /// `Squant` may call `health.ping` and the five `llm.*` ops other than
     /// `llm.update_config`; everything else is `Desktop` and `Admin`, except
     /// `provider.set_enabled`, `provider.trigger_macro_sync`, `quota.reset_provider` and
-    /// `market.index_snapshot`, which are `Desktop` only.
+    /// the market-monitor ops (`market.index_snapshot`, `market.crypto_snapshot`,
+    /// `news.backlog`, `cb.snapshot`), which are `Desktop` only.
     #[must_use]
     pub const fn allows(self, role: ClientRole) -> bool {
         match self {
@@ -1296,7 +1309,10 @@ impl ControlOp {
             Self::ProviderSetEnabled
             | Self::ProviderTriggerMacroSync
             | Self::QuotaResetProvider
-            | Self::MarketIndexSnapshot => {
+            | Self::MarketIndexSnapshot
+            | Self::MarketCryptoSnapshot
+            | Self::NewsBacklog
+            | Self::CbSnapshot => {
                 matches!(role, ClientRole::Desktop)
             }
             Self::DataHubSubscribe
@@ -2346,6 +2362,488 @@ impl IndexSnapshotResp {
             {
                 return Err(wire_error("shp1 index_snapshot: non-finite number"));
             }
+        }
+        Ok(())
+    }
+}
+
+// --------------- market monitors, batch B (SPEC-0021 A3: CRYP, TOP/N, CENB) ---------------
+
+/// `market.crypto_snapshot` (SPEC-0021 Amendment A3): the crypto monitor (`CRYP`).
+/// Desktop role only. Answered from the host's in-memory snapshot (free public venue
+/// REST data, never persisted); the desktop serves it as the C1 datasets
+/// `crypto.snapshot`, `crypto.session_ref` and `crypto.bars`.
+pub const OP_MARKET_CRYPTO_SNAPSHOT: &str = "market.crypto_snapshot";
+/// The one universe of `market.crypto_snapshot` in v1.
+pub const UNIVERSE_CRYP_DEFAULT: &str = "CRYP.DEFAULT";
+/// Most rows one crypto snapshot carries.
+pub const MAX_CRYPTO_ROWS: usize = 64;
+/// Most sparkline points one crypto row carries (five UTC days of 15-minute closes).
+pub const MAX_CRYPTO_SPARK_POINTS: usize = 512;
+
+/// `as_of` check shared by the batch-B requests: RFC 3339 with `Z` or an offset.
+fn parse_as_of(as_of: &str, reason: &'static str) -> Result<jiff::Timestamp, CoreError> {
+    if as_of.is_empty() || as_of.len() > 64 {
+        return Err(wire_error(reason));
+    }
+    as_of
+        .parse::<jiff::Timestamp>()
+        .map_err(|_| wire_error(reason))
+}
+
+/// `market.crypto_snapshot` request: `{ universe, as_of }` (Rule D3 cutoff on `known_at`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CryptoSnapshotReq {
+    /// [`UNIVERSE_CRYP_DEFAULT`].
+    pub universe: String,
+    /// Knowledge cutoff, RFC 3339 with `Z` or an offset.
+    pub as_of: String,
+}
+
+impl CryptoSnapshotReq {
+    /// Checks the closed universe and parses `as_of`.
+    ///
+    /// # Errors
+    /// [`CoreError::InvalidPayload`]; the text never echoes the input.
+    pub fn validate(&self) -> Result<jiff::Timestamp, CoreError> {
+        if self.universe != UNIVERSE_CRYP_DEFAULT {
+            return Err(wire_error("shp1 crypto_snapshot: unsupported universe"));
+        }
+        parse_as_of(&self.as_of, "shp1 crypto_snapshot: as_of must be RFC 3339")
+    }
+}
+
+/// Kind of a crypto row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CryptoRowKind {
+    /// A coin: `last` is the venue's spot index (composite of spot exchanges).
+    Coin,
+    /// A perpetual: `last` is the mark price.
+    Perp,
+}
+
+/// One row of [`CryptoSnapshotResp`]. Values are as the venue published them;
+/// `known_at` is the capture time (the venues publish no announcement time).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CryptoRowDto {
+    /// `venue:symbol` (`binance:BTCUSDT`, `hyperliquid:BTC`).
+    pub instrument: String,
+    /// Coin or perpetual.
+    pub kind: CryptoRowKind,
+    /// Row state (`live`, `pending` or `unavailable`).
+    pub state: IndexRowState,
+    /// Why the row has no value; `None` otherwise.
+    pub reason: Option<String>,
+    /// Coin: spot index price; perpetual: mark price.
+    pub last: Option<f64>,
+    /// Venue time of `last`, RFC 3339.
+    pub last_at: Option<String>,
+    /// Spot index price.
+    pub index_price: Option<f64>,
+    /// Mark price.
+    pub mark_price: Option<f64>,
+    /// Raw funding rate of one interval (fraction).
+    pub funding_rate: Option<f64>,
+    /// Funding interval in hours.
+    pub funding_interval_hours: Option<f64>,
+    /// Funding normalised to 8 hours (fraction).
+    pub funding_8h: Option<f64>,
+    /// Funding annualised, simple (fraction).
+    pub funding_apr: Option<f64>,
+    /// Open interest in base-asset units.
+    pub open_interest_base: Option<f64>,
+    /// Open interest in USD (base units × mark).
+    pub open_interest_usd: Option<f64>,
+    /// Open of the current UTC day.
+    pub open_utc: Option<f64>,
+    /// Close of the previous UTC day.
+    pub prev_close: Option<f64>,
+    /// 24-hour high.
+    pub hi_24h: Option<f64>,
+    /// 24-hour low.
+    pub lo_24h: Option<f64>,
+    /// Close 24 hours ago.
+    pub close_24h_ago: Option<f64>,
+    /// Capture time of the values, RFC 3339.
+    pub known_at: Option<String>,
+    /// 15-minute closes of the last five UTC days, oldest first.
+    pub spark: Vec<SparkPointDto>,
+    /// Closes of the closed UTC days (bar open time), oldest first: the inputs of the
+    /// widget's equal-weight index.
+    pub daily: Vec<SparkPointDto>,
+}
+
+/// `market.crypto_snapshot` response.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CryptoSnapshotResp {
+    /// The requested universe.
+    pub universe: String,
+    /// `true` while a background refresh runs.
+    pub refreshing: bool,
+    /// One row per instrument, coins first, in manifest order.
+    pub rows: Vec<CryptoRowDto>,
+}
+
+impl CryptoSnapshotResp {
+    /// Bounds and number checks.
+    ///
+    /// # Errors
+    /// [`CoreError::InvalidPayload`] for too many rows or points, or a non-finite number.
+    pub fn validate(&self) -> Result<(), CoreError> {
+        if self.rows.len() > MAX_CRYPTO_ROWS {
+            return Err(wire_error("shp1 crypto_snapshot: too many rows"));
+        }
+        for row in &self.rows {
+            if row.spark.len() > MAX_CRYPTO_SPARK_POINTS
+                || row.daily.len() > MAX_CRYPTO_SPARK_POINTS
+            {
+                return Err(wire_error("shp1 crypto_snapshot: too many spark points"));
+            }
+            let numbers = [
+                row.last,
+                row.index_price,
+                row.mark_price,
+                row.funding_rate,
+                row.funding_interval_hours,
+                row.funding_8h,
+                row.funding_apr,
+                row.open_interest_base,
+                row.open_interest_usd,
+                row.open_utc,
+                row.prev_close,
+                row.hi_24h,
+                row.lo_24h,
+                row.close_24h_ago,
+            ];
+            if numbers.iter().flatten().any(|v| !v.is_finite())
+                || row
+                    .spark
+                    .iter()
+                    .chain(&row.daily)
+                    .any(|p| !p.close.is_finite())
+            {
+                return Err(wire_error("shp1 crypto_snapshot: non-finite number"));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// `news.backlog` (SPEC-0021 Amendment A3, SPEC-0032 §4.10 `select_backlog`): the
+/// headline backlog of `TOP`/`N`/`CENB`. Desktop role only; served from the host's
+/// in-memory news state, at most 500 items (JSON stays under the S3 1,000-row bound).
+pub const OP_NEWS_BACKLOG: &str = "news.backlog";
+/// Largest `limit` of `news.backlog`.
+pub const MAX_NEWS_BACKLOG_LIMIT: u32 = 500;
+/// Most coverage FIGIs one `news.backlog` request carries.
+pub const MAX_NEWS_COVERAGE: usize = 500;
+/// Most news sources one response lists.
+pub const MAX_NEWS_SOURCES: usize = 32;
+
+/// `news.backlog` request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewsBacklogReq {
+    /// Channel (`general`, `company`, `macro`, `crypto`, `filings`, `cb.fed`, `cb.ecb`,
+    /// `cb.bcb`); `None` = every channel.
+    #[serde(default)]
+    pub channel: Option<String>,
+    /// Category wire name (`central_banks`, ...); `None` = all.
+    #[serde(default)]
+    pub category: Option<String>,
+    /// Region wire name; `None` = all.
+    #[serde(default)]
+    pub region: Option<String>,
+    /// Folded substring over headline and tickers; `None` or empty = no filter.
+    #[serde(default)]
+    pub query: Option<String>,
+    /// Coverage FIGI set; `None` = no coverage filter.
+    #[serde(default)]
+    pub figis: Option<Vec<String>>,
+    /// `1..=500`.
+    pub limit: u32,
+    /// Knowledge cutoff: only versions received at or before it (RFC 3339).
+    pub as_of: String,
+}
+
+impl NewsBacklogReq {
+    /// Bounds checks and the parsed cutoff.
+    ///
+    /// # Errors
+    /// [`CoreError::InvalidPayload`]; the text never echoes the input.
+    pub fn validate(&self) -> Result<jiff::Timestamp, CoreError> {
+        if self.limit == 0 || self.limit > MAX_NEWS_BACKLOG_LIMIT {
+            return Err(wire_error("shp1 news_backlog: limit must be 1..=500"));
+        }
+        let short = |v: &Option<String>| v.as_ref().is_none_or(|s| s.len() <= 128);
+        if !(short(&self.channel)
+            && short(&self.category)
+            && short(&self.region)
+            && short(&self.query))
+        {
+            return Err(wire_error("shp1 news_backlog: filter too long"));
+        }
+        if let Some(figis) = &self.figis {
+            if figis.len() > MAX_NEWS_COVERAGE || figis.iter().any(|f| f.len() > 32) {
+                return Err(wire_error("shp1 news_backlog: coverage too large"));
+            }
+        }
+        parse_as_of(&self.as_of, "shp1 news_backlog: as_of must be RFC 3339")
+    }
+}
+
+/// One news item: the C6 columns (SPEC-0032 §4.3) plus `personal_use`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewsItemDto {
+    /// Stable item id.
+    pub id: String,
+    /// Publication instant, ns since the epoch (UTC).
+    pub published_ns: i64,
+    /// Capture instant of this version, ns (UTC).
+    pub received_ns: i64,
+    /// Display source.
+    pub source: String,
+    /// Source class wire name.
+    pub source_class: String,
+    /// Headline.
+    pub headline: String,
+    /// Provider lead, when the terms allow it.
+    pub summary: Option<String>,
+    /// Link to the source.
+    pub url: Option<String>,
+    /// Comma list of resolved tickers.
+    pub tickers: String,
+    /// Comma list of FIGIs.
+    pub figis: String,
+    /// Category wire name.
+    pub category: String,
+    /// Region wire name.
+    pub region: Option<String>,
+    /// Sector (always `None` in v1).
+    pub sector: Option<String>,
+    /// Language tag.
+    pub lang: String,
+    /// Source severity hint `0..=3`.
+    pub severity_hint: Option<u8>,
+    /// Provider id.
+    pub provider: String,
+    /// Version (1 = first).
+    pub version: u32,
+    /// `source` or `received` (when the feed carries no usable time).
+    pub published_basis: String,
+    /// Export class wire name.
+    pub export_class: String,
+    /// Attribution text, when the source requires one.
+    pub attribution: Option<String>,
+    /// `true` for a personal-use source (labelled in the UI, D5).
+    pub personal_use: bool,
+}
+
+/// Health of one news source.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewsSourceStatusDto {
+    /// Provider id.
+    pub provider: String,
+    /// Channel it publishes.
+    pub channel: String,
+    /// `ok`, `pending`, `failing` or `off`.
+    pub state: String,
+    /// Why it is `failing` or `off` (`PERSONAL_USE_OFF`, `MISSING_CREDENTIAL`, ...).
+    pub reason: Option<String>,
+    /// `true` for a personal-use source.
+    pub personal_use: bool,
+    /// Last successful poll, RFC 3339.
+    pub last_ok_at: Option<String>,
+    /// Items held for it.
+    pub items: u32,
+}
+
+/// `news.backlog` response.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewsBacklogResp {
+    /// `true` while a background poll runs.
+    pub refreshing: bool,
+    /// Every news source the host knows, enabled or not.
+    pub sources: Vec<NewsSourceStatusDto>,
+    /// Matching items, `(published_ns desc, id asc)`.
+    pub items: Vec<NewsItemDto>,
+}
+
+impl NewsBacklogResp {
+    /// Bounds checks.
+    ///
+    /// # Errors
+    /// [`CoreError::InvalidPayload`] for too many items or sources.
+    pub fn validate(&self) -> Result<(), CoreError> {
+        if self.items.len() > MAX_NEWS_BACKLOG_LIMIT as usize
+            || self.sources.len() > MAX_NEWS_SOURCES
+        {
+            return Err(wire_error("shp1 news_backlog: too many rows"));
+        }
+        Ok(())
+    }
+}
+
+/// `cb.snapshot` (SPEC-0021 Amendment A3): the central bank monitor (`CENB`) for one
+/// bank. Desktop role only; served from the host's in-memory snapshot of the official
+/// series plus the curated meeting calendar; the desktop serves it as the C1 datasets
+/// `cb.metrics`, `cb.decisions`, `cb.calendar` and `cb.forecasts`.
+pub const OP_CB_SNAPSHOT: &str = "cb.snapshot";
+/// The banks of `cb.snapshot` in v1.
+pub const CB_BANKS: [&str; 3] = ["BCB", "FED", "ECB"];
+/// Most rows of any `cb.snapshot` list.
+pub const MAX_CB_ROWS: usize = 512;
+
+/// `cb.snapshot` request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CbSnapshotReq {
+    /// One of [`CB_BANKS`].
+    pub bank: String,
+    /// Knowledge cutoff, RFC 3339.
+    pub as_of: String,
+}
+
+impl CbSnapshotReq {
+    /// Checks the closed bank list and parses `as_of`.
+    ///
+    /// # Errors
+    /// [`CoreError::InvalidPayload`]; the text never echoes the input.
+    pub fn validate(&self) -> Result<jiff::Timestamp, CoreError> {
+        if !CB_BANKS.contains(&self.bank.as_str()) {
+            return Err(wire_error("shp1 cb_snapshot: unsupported bank"));
+        }
+        parse_as_of(&self.as_of, "shp1 cb_snapshot: as_of must be RFC 3339")
+    }
+}
+
+/// One headline number of a bank (policy rate, balance sheet, inflation, ...).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CbMetricDto {
+    /// Stable key (`policy_rate`, `cpi_yoy`, ...).
+    pub key: String,
+    /// Display label.
+    pub label: String,
+    /// Value; `None` with `reason` when unavailable.
+    pub value: Option<f64>,
+    /// Unit (`%`, `% y/y`, `USD bn`, ...).
+    pub unit: String,
+    /// Observation date (`YYYY-MM-DD`).
+    pub date: Option<String>,
+    /// Canonical series id that served it (`bcb.sgs.432`, `fred.DFEDTARU`, ...).
+    pub source: Option<String>,
+    /// Why there is no value (`MISSING_CREDENTIAL`, `UPSTREAM`, `NOT_KNOWN_AS_OF`, ...).
+    pub reason: Option<String>,
+    /// Publication (or capture) time of the value, RFC 3339.
+    pub known_at: Option<String>,
+}
+
+/// One policy decision derived from the policy-rate series (`cb.decisions`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CbDecisionDto {
+    /// Effective date of the new rate (`YYYY-MM-DD`).
+    pub decision_date: String,
+    /// Policy rate (midpoint of a range).
+    pub rate: f64,
+    /// Change versus the previous rate, basis points.
+    pub change_bp: f64,
+    /// Range lower bound.
+    pub lower: Option<f64>,
+    /// Range upper bound.
+    pub upper: Option<f64>,
+    /// Deposit rate (ECB DFR, Fed IORB).
+    pub deposit: Option<f64>,
+    /// Lending rate (ECB MLF).
+    pub lending: Option<f64>,
+    /// Vote, when an official source gives it.
+    pub vote: Option<String>,
+}
+
+/// One calendar event (`cb.calendar`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CbEventDto {
+    /// Event instant, RFC 3339 UTC.
+    pub event_ts_utc: String,
+    /// `decision`, `minutes`, `statement`, `testimony`, `report` or `speech`.
+    pub kind: String,
+    /// Title.
+    pub title: String,
+    /// `scheduled` or `done`.
+    pub status: String,
+}
+
+/// One cell of the forecast grid (`cb.forecasts`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CbForecastDto {
+    /// `gdp`, `cpi`, `unemployment` or `policy_rate`.
+    pub row: String,
+    /// Calendar year.
+    pub year: i16,
+    /// Value (% or % y/y).
+    pub value: Option<f64>,
+    /// `true` for a survey or staff projection, `false` for an actual.
+    pub projection: bool,
+    /// Canonical series id that served it.
+    pub source: Option<String>,
+}
+
+/// `cb.snapshot` response.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CbSnapshotResp {
+    /// The requested bank.
+    pub bank: String,
+    /// `true` while a background refresh runs.
+    pub refreshing: bool,
+    /// Policy instrument name ("Selic target", "Fed funds target range", ...).
+    pub instrument: String,
+    /// Headline numbers.
+    pub metrics: Vec<CbMetricDto>,
+    /// Decisions, newest first.
+    pub decisions: Vec<CbDecisionDto>,
+    /// Calendar events, oldest first.
+    pub calendar: Vec<CbEventDto>,
+    /// Forecast grid cells.
+    pub forecasts: Vec<CbForecastDto>,
+}
+
+impl CbSnapshotResp {
+    /// Bounds and number checks.
+    ///
+    /// # Errors
+    /// [`CoreError::InvalidPayload`] for too many rows or a non-finite number.
+    pub fn validate(&self) -> Result<(), CoreError> {
+        if self.metrics.len() > MAX_CB_ROWS
+            || self.decisions.len() > MAX_CB_ROWS
+            || self.calendar.len() > MAX_CB_ROWS
+            || self.forecasts.len() > MAX_CB_ROWS
+        {
+            return Err(wire_error("shp1 cb_snapshot: too many rows"));
+        }
+        let finite = |v: Option<f64>| v.is_none_or(f64::is_finite);
+        let ok = self.metrics.iter().all(|m| finite(m.value))
+            && self.forecasts.iter().all(|f| finite(f.value))
+            && self.decisions.iter().all(|d| {
+                d.rate.is_finite()
+                    && d.change_bp.is_finite()
+                    && finite(d.lower)
+                    && finite(d.upper)
+                    && finite(d.deposit)
+                    && finite(d.lending)
+            });
+        if !ok {
+            return Err(wire_error("shp1 cb_snapshot: non-finite number"));
         }
         Ok(())
     }
@@ -5069,7 +5567,7 @@ mod m1_tests {
             assert_eq!(ControlOp::from_op(op.as_str()), Some(op));
             assert_eq!(op.to_string(), op.as_str());
         }
-        assert_eq!(seen.len(), 23);
+        assert_eq!(seen.len(), 26);
         assert_eq!(
             ControlOp::DataHubRequestSnapshot.as_str(),
             OP_DATAHUB_REQUEST_SNAPSHOT
@@ -5121,7 +5619,10 @@ mod m1_tests {
                 ControlOp::ProviderSetEnabled,
                 ControlOp::ProviderTriggerMacroSync,
                 ControlOp::QuotaResetProvider,
-                ControlOp::MarketIndexSnapshot
+                ControlOp::MarketIndexSnapshot,
+                ControlOp::MarketCryptoSnapshot,
+                ControlOp::NewsBacklog,
+                ControlOp::CbSnapshot
             ]
         );
         for role in ClientRole::ALL {
@@ -6060,6 +6561,9 @@ mod m1_tests {
                 "host.shutdown",
                 "quota.reset_provider",
                 "market.index_snapshot",
+                "market.crypto_snapshot",
+                "news.backlog",
+                "cb.snapshot",
             ]
         );
     }

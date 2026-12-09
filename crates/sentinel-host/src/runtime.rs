@@ -179,6 +179,11 @@ impl HostRuntimeBuilder {
         // but granted network access only when the single host setting is on.
         sentinel_providers::personal::register_personal_providers(&mut registry)
             .map_err(|_| HostError::Internal("personal-use providers"))?;
+        // The CRYP venues (Binance USD-M, Hyperliquid) and the CENB ECB mirror (DBnomics).
+        sentinel_providers::stream::register_stream_providers(&mut registry)
+            .map_err(|_| HostError::Internal("stream providers"))?;
+        sentinel_providers::macro_intl::register_macro_intl_providers(&mut registry)
+            .map_err(|_| HostError::Internal("macro_intl providers"))?;
         if self.config.personal_use_sources_enabled {
             registry.grant_personal_use(clock.now());
             tracing::warn!("personal-use sources enabled (unofficial, personal use only)");
@@ -313,6 +318,57 @@ impl HostRuntimeBuilder {
             Some(macro_gateway(crate::ingest::macro_sync::FRED_ALFRED)?),
             Arc::clone(&vault),
         ));
+        // `CRYP`, `TOP`/`N` and `CENB` (SPEC-0021 A3): display references over the raw
+        // transport, under each provider's registry limiter, breaker and fetch gate.
+        let registry_gateway =
+            |id: &str| -> Result<Arc<sentinel_providers::HttpGateway>, HostError> {
+                let id = ProviderId::new(id).map_err(|_| HostError::Internal("provider id"))?;
+                registry
+                    .gateway(&id, Arc::clone(&transport))
+                    .map(Arc::new)
+                    .map_err(|_| HostError::Internal("provider gateway"))
+            };
+        let crypto = Arc::new(crate::market::crypto::CryptoService::new(
+            Arc::clone(&clock),
+            Some(sentinel_providers::stream::perps::rest::BinanceRest::new(
+                registry_gateway("binance")?,
+                sentinel_providers::stream::perps::rest::BINANCE_FAPI,
+            )),
+            Some(
+                sentinel_providers::stream::perps::rest::HyperliquidRest::new(
+                    registry_gateway("hyperliquid")?,
+                    sentinel_providers::stream::perps::rest::HYPERLIQUID_API,
+                ),
+            ),
+        ));
+        // News feeds have no registry manifest: one polite bucket per source (a poll
+        // every few minutes at most; the pipeline's own `next_due` paces them).
+        let mut news_runners = Vec::new();
+        for source in
+            sentinel_providers::news::host_news_sources(self.config.personal_use_sources_enabled)
+        {
+            let limiter = sentinel_providers::RateLimiter::token_bucket(2, 0.2)
+                .map_err(|_| HostError::Internal("news limiter"))?;
+            news_runners.push(crate::market::news::NewsRunner {
+                source,
+                gateway: Arc::new(sentinel_providers::HttpGateway::with_transport(
+                    Arc::clone(&transport),
+                    limiter,
+                )),
+            });
+        }
+        let news = Arc::new(crate::market::news::NewsService::new(
+            Arc::clone(&clock),
+            news_runners,
+            self.config.personal_use_sources_enabled,
+        ));
+        let cb = Arc::new(crate::market::cb::CbService::new(
+            Arc::clone(&clock),
+            Some(macro_gateway("bcb")?),
+            Some(macro_gateway(crate::ingest::macro_sync::FRED_ALFRED)?),
+            Some((*registry_gateway("dbnomics")?).clone()),
+            Arc::clone(&vault),
+        ));
         // Identity: the test seam, else SPEC-0025 Rosetta when compiled in (M1-R), else
         // the fail-closed passthrough.
         #[cfg(sentinel_has_rosetta)]
@@ -375,6 +431,9 @@ impl HostRuntimeBuilder {
             metrics,
             ingest,
             market,
+            crypto,
+            news,
+            cb,
             shutdown_tx,
             parquet_root: self.storage.parquet_root.clone(),
             #[cfg(sentinel_has_rosetta)]
@@ -440,6 +499,9 @@ pub struct HostInner {
     pub(crate) metrics: Arc<Metrics>,
     pub(crate) ingest: Arc<Ingest>,
     pub(crate) market: Arc<crate::market::MarketService>,
+    pub(crate) crypto: Arc<crate::market::crypto::CryptoService>,
+    pub(crate) news: Arc<crate::market::news::NewsService>,
+    pub(crate) cb: Arc<crate::market::cb::CbService>,
     shutdown_tx: watch::Sender<bool>,
     parquet_root: PathBuf,
     #[cfg(sentinel_has_rosetta)]
