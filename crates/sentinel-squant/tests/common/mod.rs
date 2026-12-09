@@ -1,6 +1,8 @@
 //! Shared integration-test fixture: provisions the real `python/squant` environment ONCE per
-//! test binary into `<CARGO_TARGET_TMPDIR>/squant-home` (idempotent across runs thanks to the
-//! fingerprint marker). When `uv` is not installed every test prints `SKIPPED: …` and returns.
+//! test binary into `<CARGO_TARGET_TMPDIR>/squant-home-<worktree hash>` (one home per checkout,
+//! never shared between worktrees; idempotent across runs thanks to the fingerprint marker).
+//! When `uv` is not installed every test prints `SKIPPED: …` and returns, unless
+//! `SQUANT_REQUIRE_UV=1` is set, in which case a missing `uv` fails the test.
 #![allow(
     dead_code,
     clippy::unwrap_used,
@@ -14,12 +16,56 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use sentinel_squant::uv_env::{find_uv, source_tree_squant_project};
+use sentinel_squant::uv_env::find_uv;
 use sentinel_squant::{
     EnvFingerprint, InstalledEnv, JobEvent, JobExit, JobKind, JobSpec, ProvisionRequest,
-    PythonProject, RuntimeConfig, SQuantRuntime, ShmBatchDescriptor, UvProvisioner,
-    UvProvisionerConfig, VenvProfile, WorkerPool, WorkerPoolConfig, WorkerResourceLimits,
+    PythonProject, RuntimeConfig, SQuantRuntime, ShmBatchDescriptor, UvBinary, UvProvisioner,
+    VenvProfile, WorkerPool, WorkerPoolConfig, WorkerResourceLimits,
 };
+
+/// `<CARGO_TARGET_TMPDIR>/squant-home-<hash of this checkout>`.
+pub fn test_home() -> PathBuf {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    env!("CARGO_MANIFEST_DIR").hash(&mut hasher);
+    PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("squant-home-{:016x}", hasher.finish()))
+}
+
+/// The pinned `uv` (debug test builds also accept the exact pinned version on `PATH`).
+pub fn uv_binary() -> UvBinary {
+    let candidates: Vec<PathBuf> = find_uv().into_iter().collect();
+    UvBinary::locate(&candidates).unwrap()
+}
+
+/// Copies the shared home's downloaded interpreter archive into `home`, so an offline
+/// provisioning run there installs the managed interpreter without network (the archive is
+/// re-verified by `uv` against the checksum compiled into the pinned binary).
+pub fn seed_python_cache(shared: &Shared, home: &Path) {
+    let from = shared.home.join("uv").join("python-cache");
+    let to = home.join("uv").join("python-cache");
+    std::fs::create_dir_all(&to).unwrap();
+    for entry in std::fs::read_dir(&from).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_type().unwrap().is_file() {
+            std::fs::copy(entry.path(), to.join(entry.file_name())).unwrap();
+        }
+    }
+}
+
+/// Runs a host-side helper with the env's interpreter WITHOUT the sandbox bootstrap
+/// (`-S`: no `site`, no `.pth`) and the env's `site-packages` on `sys.path`.
+pub fn host_python(env: &InstalledEnv, code: &str) -> std::process::Output {
+    let site = env.site_packages().unwrap();
+    let prelude = format!(
+        "import sys; sys.path.append({:?})\n",
+        site.to_string_lossy()
+    );
+    std::process::Command::new(&env.venv_python)
+        .args(["-S", "-I", "-B", "-c"])
+        .arg(prelude + code)
+        .output()
+        .unwrap()
+}
 
 /// Host variables that must never reach a worker (set before any worker is spawned).
 pub const PLANTED_SECRETS: [(&str, &str); 2] = [
@@ -38,14 +84,23 @@ pub fn shared() -> Option<&'static Shared> {
     static SHARED: OnceLock<Option<Shared>> = OnceLock::new();
     SHARED
         .get_or_init(|| {
+            install_test_key();
+            let _ = tracing_subscriber::fmt()
+                .with_max_level(tracing_subscriber::filter::LevelFilter::WARN)
+                .with_test_writer()
+                .try_init();
             for (k, v) in PLANTED_SECRETS {
                 // Edition 2021: set before any worker spawn, never read by the host.
                 std::env::set_var(k, v);
             }
             if find_uv().is_err() {
+                assert!(
+                    std::env::var("SQUANT_REQUIRE_UV").as_deref() != Ok("1"),
+                    "SQUANT_REQUIRE_UV=1 but `uv` was not found"
+                );
                 return None;
             }
-            let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("squant-home");
+            let home = test_home();
             let thread_home = home.clone();
             std::thread::spawn(move || {
                 let rt = tokio::runtime::Builder::new_current_thread()
@@ -53,12 +108,7 @@ pub fn shared() -> Option<&'static Shared> {
                     .build()
                     .unwrap();
                 rt.block_on(async move {
-                    let provisioner = UvProvisioner::new(UvProvisionerConfig {
-                        squant_home: thread_home.clone(),
-                        squant_project: source_tree_squant_project(),
-                        uv: None,
-                    })
-                    .unwrap();
+                    let provisioner = UvProvisioner::new(uv_binary(), thread_home.clone());
                     let request = |offline| ProvisionRequest {
                         project: PythonProject::Squant,
                         profile: VenvProfile::Numpy2Default,
@@ -132,6 +182,7 @@ impl Ctx {
                 maxima,
                 idle_shutdown: Duration::from_secs(300),
                 env: self.fingerprint,
+                roots: self.runtime.sandbox_roots(),
             },
             Arc::clone(&self.runtime),
         )
@@ -240,7 +291,15 @@ impl Outcome {
             .iter()
             .find(|(name, _)| name == id)
             .unwrap_or_else(|| panic!("no output `{id}`; logs: {:#?}", self.logs));
-        sentinel_squant::read_batch(desc).unwrap()
+        sentinel_squant::read_batch(desc).unwrap_or_else(|e| {
+            let path = sentinel_squant::shm_bridge::region_path_for(desc).unwrap();
+            panic!(
+                "read_batch({}) failed: {e}; region {} (dir exists: {})",
+                desc.region_id,
+                path.display(),
+                path.parent().is_some_and(std::path::Path::exists)
+            )
+        })
     }
 }
 
@@ -259,7 +318,9 @@ import squant as sq
 from squant._runtime import job, host
 
 def crash():
-    os.kill(os.getpid(), 9)
+    # Not os.kill(os.getpid(), 9): on Windows that opens the own process by PID for
+    # PROCESS_TERMINATE, which the sandbox's restrictive process DACL refuses (SPEC-0009 §4.1).
+    os._exit(9)
 
 def spin():
     while True:
@@ -296,3 +357,24 @@ def progress():
     ctx.progress(50, "half")
     ctx.emit("small", pa.table({"x": [1, 2, 3]}))
 "#;
+
+/// Fixed test key for the signed host state (SPEC-0009 §4.8.1: "M1 tests install a fixed test
+/// key"). Installed once per test binary, before any provisioning or pool.
+pub const TEST_POLICY_KEY: &[u8; 32] = b"sentinel-squant-test-policy-key!";
+
+struct TestKeySource;
+
+impl sentinel_squant::PolicyKeySource for TestKeySource {
+    fn policy_mac_key(
+        &self,
+    ) -> Result<sentinel_squant::PolicyMacKey, sentinel_squant::SQuantError> {
+        Ok(sentinel_squant::PolicyMacKey::from_bytes(*TEST_POLICY_KEY))
+    }
+}
+
+pub fn install_test_key() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        sentinel_squant::install_policy_key_source(std::sync::Arc::new(TestKeySource)).unwrap();
+    });
+}

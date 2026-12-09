@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use common::{limits, noop, p95, run, Ctx, JOBS_PY};
 use sentinel_squant::JobExit;
 
-fn kill_pid(pid: u32) {
+fn kill_status(pid: u32) -> bool {
     let status = if cfg!(windows) {
         std::process::Command::new("taskkill")
             .args(["/F", "/PID", &pid.to_string()])
@@ -19,7 +19,7 @@ fn kill_pid(pid: u32) {
             .args(["-9", &pid.to_string()])
             .output()
     };
-    assert!(status.unwrap().status.success());
+    status.unwrap().status.success()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -51,11 +51,21 @@ async fn warm_dispatch_p95_and_crash_recovery() {
     assert_eq!(crashed.exit, JobExit::WorkerCrashed);
     run(&pool, noop(&ctx)).await.assert_ok();
 
-    // External kill of an idle warm worker is detected before dispatch.
     let pids = pool.idle_worker_pids();
     assert_eq!(pids.len(), 1);
-    kill_pid(pids[0]);
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    run(&pool, noop(&ctx)).await.assert_ok();
+    if cfg!(windows) {
+        // The restrictive process DACL (SPEC-0009 §4.1 A2-r3) refuses PROCESS_TERMINATE to every
+        // other same-user process, so an external same-user kill is no longer possible.
+        assert!(
+            !kill_status(pids[0]),
+            "a same-user process terminated a sandboxed worker"
+        );
+        run(&pool, noop(&ctx)).await.assert_ok();
+    } else {
+        // External kill of an idle warm worker is detected before dispatch.
+        assert!(kill_status(pids[0]));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        run(&pool, noop(&ctx)).await.assert_ok();
+    }
     assert_eq!(pool.live_workers(), 1);
 }

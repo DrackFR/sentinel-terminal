@@ -86,15 +86,22 @@ def update_production():
     sq.readonly_connection().execute("UPDATE quotes SET px = 0")
 
 def write_scratch():
+    import os
+    import duckdb
     con = sq.scratch()
-    con.execute("CREATE OR REPLACE TABLE feat AS SELECT id, px * 2 AS px2 FROM prod.quotes")
+    # §4.10 A2-r4: production is never attached; production data comes only through pit_*.
+    databases = {r[0] for r in con.execute("SELECT database_name FROM duckdb_databases()").fetchall()}
+    assert "prod" not in databases, databases
+    prod = os.environ["SENTINEL_READONLY_DUCKDB"].replace("'", "''")
+    for statement in (f"ATTACH '{prod}' AS p", f"ATTACH '{prod}' AS p (READ_ONLY)"):
+        try:
+            con.execute(statement)
+        except duckdb.PermissionException:
+            pass
+        else:
+            raise AssertionError("the production file must not be attachable: " + statement)
+    con.execute("CREATE OR REPLACE TABLE feat AS SELECT 1 AS id, 21.0 AS px2")
     rows = con.execute("SELECT px2 FROM feat").fetchall()
-    try:
-        con.execute("INSERT INTO prod.quotes VALUES (3, 1.0)")
-    except Exception as exc:
-        assert "read-only" in str(exc), exc
-    else:
-        raise AssertionError("prod must be attached READ_ONLY")
     job.context().emit("rows", pa.table({"px2": [r[0] for r in rows]}))
 
 def fill_scratch():
@@ -171,15 +178,18 @@ async fn as_of_contract_and_no_future_vintage_leak() {
 }
 
 fn create_production_db(ctx: &Ctx, path: &Path) {
-    let status = std::process::Command::new(&ctx.shared.env.venv_python)
-        .args(["-I", "-c"])
-        .arg(format!(
+    let out = common::host_python(
+        &ctx.shared.env,
+        &format!(
             "import duckdb; c = duckdb.connect(r'{}'); c.execute('CREATE TABLE quotes AS SELECT 1 AS id, 10.5 AS px'); c.close()",
             path.display()
-        ))
-        .status()
-        .unwrap();
-    assert!(status.success());
+        ),
+    );
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

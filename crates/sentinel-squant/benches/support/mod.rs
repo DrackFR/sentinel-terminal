@@ -13,10 +13,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use sentinel_squant::uv_env::{find_uv, source_tree_squant_project};
+use sentinel_squant::uv_env::find_uv;
 use sentinel_squant::{
     EnvFingerprint, JobEvent, JobExit, JobKind, JobSpec, ProvisionRequest, PythonProject,
-    RuntimeConfig, SQuantRuntime, UvProvisioner, UvProvisionerConfig, VenvProfile, WorkerPool,
+    RuntimeConfig, SQuantRuntime, UvBinary, UvProvisioner, VenvProfile, WorkerPool,
     WorkerPoolConfig, WorkerResourceLimits,
 };
 
@@ -32,6 +32,7 @@ pub fn setup() -> Option<Bench> {
         println!("SKIPPED: `uv` not found (set SQUANT_UV or add uv to PATH)");
         return None;
     }
+    install_test_key();
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(4)
         .enable_all()
@@ -39,12 +40,8 @@ pub fn setup() -> Option<Bench> {
         .unwrap();
     let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("squant-home");
     let fingerprint = rt.block_on(async {
-        let provisioner = UvProvisioner::new(UvProvisionerConfig {
-            squant_home: home.clone(),
-            squant_project: source_tree_squant_project(),
-            uv: None,
-        })
-        .unwrap();
+        let candidates: Vec<PathBuf> = find_uv().into_iter().collect();
+        let provisioner = UvProvisioner::new(UvBinary::locate(&candidates).unwrap(), home.clone());
         let (tx, mut rx) = tokio::sync::mpsc::channel(64);
         tokio::spawn(async move { while rx.recv().await.is_some() {} });
         provisioner
@@ -83,6 +80,7 @@ impl Bench {
                 },
                 idle_shutdown: Duration::from_secs(600),
                 env: self.fingerprint,
+                roots: self.runtime.sandbox_roots(),
             },
             Arc::clone(&self.runtime),
         )
@@ -133,4 +131,25 @@ pub fn report(metric: &str, samples: Vec<f64>, budget_ms: f64) {
     println!(
         "BENCH {metric}: n={n} p50={p50:.3} ms p95={p95:.3} ms budget<{budget_ms} ms -> {status}"
     );
+}
+
+/// Fixed test key for the signed host state (SPEC-0009 §4.8.1: "M1 tests install a fixed test
+/// key"). Installed once per test binary, before any provisioning or pool.
+pub const TEST_POLICY_KEY: &[u8; 32] = b"sentinel-squant-test-policy-key!";
+
+struct TestKeySource;
+
+impl sentinel_squant::PolicyKeySource for TestKeySource {
+    fn policy_mac_key(
+        &self,
+    ) -> Result<sentinel_squant::PolicyMacKey, sentinel_squant::SQuantError> {
+        Ok(sentinel_squant::PolicyMacKey::from_bytes(*TEST_POLICY_KEY))
+    }
+}
+
+pub fn install_test_key() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        sentinel_squant::install_policy_key_source(std::sync::Arc::new(TestKeySource)).unwrap();
+    });
 }

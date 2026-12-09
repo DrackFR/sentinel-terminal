@@ -152,8 +152,17 @@ async fn worker_environment_is_scrubbed() {
         "SQUANT_PROTECTED_ROOTS",
         "SQUANT_WRITABLE_ROOTS",
         "SQUANT_READABLE_FILES",
+        "SQUANT_READ_DENIED_ROOTS",
+        "SQUANT_READ_ALLOWED_ROOTS",
+        "SQUANT_LIST_DENIED_DIRS",
+        "SQUANT_INTERPRETERS",
         "PYTHONDONTWRITEBYTECODE",
         "SQUANT_SHM_DIR",
+        "SQUANT_SHM_ROOT",
+        "SQUANT_SHM_SCOPE",
+        "SQUANT_SANDBOX_ID",
+        // Set by the host on Unix to pin the locale (prevents PEP 538 coercion from adding it).
+        "LC_CTYPE",
         "SQUANT_SCRATCH_QUOTA_BYTES",
         "SQUANT_LIMIT_RAM_BYTES",
         "SQUANT_LIMIT_CPU_PERCENT",
@@ -249,6 +258,7 @@ async fn dedicated_pool_honours_its_maxima_and_idle_shutdown() {
             maxima: maxima.clone(),
             idle_shutdown: Duration::from_millis(400),
             env: ctx.fingerprint,
+            roots: ctx.runtime.sandbox_roots(),
         },
         Arc::clone(&ctx.runtime),
     )
@@ -413,6 +423,7 @@ async fn global_runtime_backs_worker_pool_new() {
         maxima: WorkerResourceLimits::default(),
         idle_shutdown: Duration::from_secs(60),
         env: ctx.fingerprint,
+        roots: ctx.runtime.sandbox_roots(),
     };
     if SQuantRuntime::global().is_err() {
         assert!(matches!(
