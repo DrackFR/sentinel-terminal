@@ -321,6 +321,21 @@ function watchLost(lease: { readonly lost: Promise<never> }): { settled: boolean
 
 const never = (): Promise<never> => new Promise<never>(() => undefined);
 
+interface Deferred<T> {
+  readonly promise: Promise<T>;
+  resolve(value: T): void;
+  reject(reason: unknown): void;
+}
+function deferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
 describe("worker loss after start (SPEC-0020 A6.4)", () => {
   it.each(["error", "messageerror"])(
     "a %s event with two leases rejects both lost with the same fixed Error; the failure is sticky",
@@ -365,6 +380,23 @@ describe("worker loss after start (SPEC-0020 A6.4)", () => {
     await expect(engine.acquirePerspective()).rejects.toBe(lost.reason);
     expect(h.state.workers).toHaveLength(1);
   });
+
+  it("a loss before a pending acquire is leased rejects that acquire with the sticky Error: a lost client is never leased", async () => {
+    const engine = await loadEngine();
+    const a = await engine.acquirePerspective();
+    const la = watchLost(a);
+    const pending = engine.acquirePerspective(); // its lease would be created in a later microtask
+    worker(0).dispatchEvent(new Event("error")); // synchronously, before that microtask runs
+    const err = await pending.catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(la.reason).toEqual(new Error(STOPPED));
+    expect(err).toBe(la.reason);
+    expect(engine.perspectiveWorkerCount()).toBe(0);
+    expect(vi.getTimerCount()).toBe(0); // no heartbeat interval left running
+    await expect(engine.acquirePerspective()).rejects.toBe(la.reason);
+    expect(h.state.workers).toHaveLength(1);
+    expect(client(0).terminate).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("liveness probe (SPEC-0020 A6.4)", () => {
@@ -401,17 +433,80 @@ describe("liveness probe (SPEC-0020 A6.4)", () => {
     const engine = await loadEngine();
     const lease = await engine.acquirePerspective();
     const probe = client(0).get_hosted_table_names;
-    probe.mockImplementationOnce(never);
+    const t0 = Date.now();
+    const sentAt: number[] = [];
+    probe.mockImplementation(() => {
+      sentAt.push(Date.now() - t0);
+      return sentAt.length === 1 ? never() : Promise.resolve([]);
+    });
     const lost = watchLost(lease);
     await vi.advanceTimersByTimeAsync(39_999);
-    expect(probe).toHaveBeenCalledTimes(1); // the stalled probe
-    await vi.advanceTimersByTimeAsync(1); // t = 40 s: the confirmation probe, which answers
-    expect(probe.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(sentAt).toEqual([10_000]); // the stalled probe
+    await vi.advanceTimersByTimeAsync(1); // t = 40 s
+    // Exactly one confirmation at 40 s. It answers, so the regular 10 s tick due at the same instant (it fires after
+    // the confirmation timer) finds no probe in flight and sends the next regular probe.
+    expect(sentAt).toEqual([10_000, 40_000, 40_000]);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(sentAt).toEqual([10_000, 40_000, 40_000, 50_000]);
     await vi.advanceTimersByTimeAsync(80_000); // t = 120 s
     expect(lost.settled).toBe(false);
     expect(client(0).terminate).not.toHaveBeenCalled();
     expect(engine.perspectiveWorkerCount()).toBe(1);
     expect(probe.mock.calls.length).toBeGreaterThan(2); // probing resumed after the confirmation answered
+  });
+
+  it("a late answer to the stalled first probe, after the confirmation was sent, changes nothing: the loss is at 70 s", async () => {
+    const engine = await loadEngine();
+    const lease = await engine.acquirePerspective();
+    const probe = client(0).get_hosted_table_names;
+    const first = deferred<string[]>();
+    probe.mockImplementationOnce(() => first.promise).mockImplementation(never);
+    const lost = watchLost(lease);
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(probe).toHaveBeenCalledTimes(2); // the first probe at 10 s, the confirmation at 40 s
+    await vi.advanceTimersByTimeAsync(5_000); // t = 45 s
+    first.resolve([]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(lost.settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(24_999); // t = 69.999 s
+    expect(lost.settled).toBe(false);
+    expect(client(0).terminate).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1); // t = 70 s: the confirmation is still unsettled
+    expect(lost.reason).toEqual(new Error(STOPPED));
+    expect(probe).toHaveBeenCalledTimes(2);
+    expect(client(0).terminate).toHaveBeenCalledTimes(1);
+  });
+
+  it("a stalled first probe that rejects after the confirmation was sent is a loss at once", async () => {
+    const engine = await loadEngine();
+    const lease = await engine.acquirePerspective();
+    const probe = client(0).get_hosted_table_names;
+    const first = deferred<string[]>();
+    probe.mockImplementationOnce(() => first.promise).mockImplementation(never);
+    const lost = watchLost(lease);
+    await vi.advanceTimersByTimeAsync(45_000);
+    expect(probe).toHaveBeenCalledTimes(2);
+    expect(lost.settled).toBe(false);
+    first.reject(new Error("Transport error: vendor text"));
+    await vi.advanceTimersByTimeAsync(0); // t = 45 s
+    expect(lost.reason).toEqual(new Error(STOPPED));
+    expect(client(0).terminate).toHaveBeenCalledTimes(1);
+    expect(engine.perspectiveWorkerCount()).toBe(0);
+  });
+
+  it("a confirmation probe that rejects is a loss at once", async () => {
+    const engine = await loadEngine();
+    const lease = await engine.acquirePerspective();
+    const probe = client(0).get_hosted_table_names;
+    probe.mockImplementationOnce(never).mockImplementationOnce(() => Promise.reject(new Error("Transport error: vendor text")));
+    const lost = watchLost(lease);
+    await vi.advanceTimersByTimeAsync(39_999);
+    expect(lost.settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1); // t = 40 s: the confirmation is sent and rejects
+    expect(probe).toHaveBeenCalledTimes(2);
+    expect(lost.reason).toEqual(new Error(STOPPED));
+    expect(client(0).terminate).toHaveBeenCalledTimes(1);
+    expect(engine.perspectiveWorkerCount()).toBe(0);
   });
 
   it.each([
@@ -535,15 +630,17 @@ describe("idle window (SPEC-0020 A6.4)", () => {
     const { recentLogs } = await import("../telemetry/logger");
     (await engine.acquirePerspective()).release();
     await vi.advanceTimersByTimeAsync(5_000);
+    expect(vi.getTimerCount()).toBe(1); // the idle-termination timer
     worker(0).dispatchEvent(new Event("error"));
     await vi.advanceTimersByTimeAsync(0);
     expect(client(0).terminate).toHaveBeenCalledTimes(1);
     expect(engine.perspectiveWorkerCount()).toBe(0);
+    expect(vi.getTimerCount()).toBe(0); // the early termination cleared the idle timer
     const fresh = await engine.acquirePerspective();
     expect(fresh.client).toBe(client(1));
     expect(h.state.workers).toHaveLength(2);
     const lost = watchLost(fresh);
-    await vi.advanceTimersByTimeAsync(60_000); // the old idle timer was cleared with the early termination
+    await vi.advanceTimersByTimeAsync(60_000); // the new worker lives on while its lease is held
     expect(client(1).terminate).not.toHaveBeenCalled();
     expect(lost.settled).toBe(false);
     expect(recentLogs().filter((r) => r.message === "engine lost")).toEqual([]);
@@ -621,6 +718,39 @@ describe("restorePerspectiveViewer (SPEC-0020 A6.1)", () => {
     expect(calls).toEqual(["restore", "flush", "resize"]);
     expect(viewer.load).toHaveBeenCalledTimes(1);
     expect(viewer.restore).toHaveBeenLastCalledWith(update);
+  });
+
+  it("awaits each step: flush only after restore settles, resize only after flush settles, resolves after resize", async () => {
+    const engine = await loadEngine();
+    const lease = await engine.acquirePerspective();
+    const calls: string[] = [];
+    const viewer = makeViewer(calls);
+    const restoreDone = deferred<void>();
+    const flushDone = deferred<void>();
+    const resizeDone = deferred<void>();
+    const step = (name: string, d: Deferred<void>) => (): Promise<void> => {
+      calls.push(name);
+      return d.promise;
+    };
+    viewer.restore.mockImplementation(step("restore", restoreDone));
+    viewer.flush.mockImplementation(step("flush", flushDone));
+    viewer.resize.mockImplementation(step("resize", resizeDone));
+    let resolved = false;
+    const p = restoreViewer(engine, viewer, lease).then(() => {
+      resolved = true;
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toEqual(["load", "restore"]); // flush not called while restore is pending
+    restoreDone.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toEqual(["load", "restore", "flush"]); // resize not called while flush is pending
+    flushDone.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toEqual(["load", "restore", "flush", "resize"]);
+    expect(resolved).toBe(false); // the helper waits for resize
+    resizeDone.resolve();
+    await p;
+    expect(resolved).toBe(true);
   });
 
   it("rejects a disconnected viewer with the fixed Error and calls nothing", async () => {
