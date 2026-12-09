@@ -192,6 +192,17 @@ pub fn spawn_loop(server: DuplexStream, script: Script, passphrase: &'static str
 
 /// A `HostHandle` connected to a fresh fake host through an in-memory duplex.
 pub async fn connected(script: Script, passphrase: &'static str) -> (HostHandle, FakeHost) {
+    let handle = HostHandle::disabled();
+    let fake = attach_fake(&handle, script, passphrase).await;
+    (handle, fake)
+}
+
+/// Connects `handle` to a fresh fake host (a new session, as after a host restart).
+pub async fn attach_fake(
+    handle: &HostHandle,
+    script: Script,
+    passphrase: &'static str,
+) -> FakeHost {
     let (mut client, mut server) = tokio::io::duplex(1 << 16);
     let token = SessionToken::from_bytes(TOKEN);
     let key = token.role_key(ClientRole::Desktop);
@@ -201,13 +212,12 @@ pub async fn connected(script: Script, passphrase: &'static str) -> (HostHandle,
     );
     assert!(ok);
     let ready = ready.unwrap();
-    let handle = HostHandle::disabled();
     let fake = spawn_loop(server, script, passphrase);
     handle.attach(
         Connection::start(Box::new(client), handle.push_sink()),
         &ready,
     );
-    (handle, fake)
+    fake
 }
 
 pub const JOB: &str = "0123456789abcdef0123456789abcdef";

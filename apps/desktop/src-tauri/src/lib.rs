@@ -200,6 +200,16 @@ fn setup<R: Runtime>(app: &mut tauri::App<R>) -> Result<(), Box<dyn std::error::
                     // SPEC-0006 A4.1.2: the host starts only after storage opened (every
                     // migration ran under the exclusive lock), with exactly the profile
                     // and data root the desktop resolved.
+                    // SPEC-0006 A4.2.4: one host identity port, attached exactly once
+                    // after the first successful handshake.
+                    let app = handle.clone();
+                    host::identity::install_on_first_ready(&state.host, move |port| {
+                        if let Some(state) = app.try_state::<AppState>() {
+                            if commands::identity::attach_identity_port(&state, port).is_err() {
+                                tracing::warn!(target: "sentinel::desktop", "identity port already attached");
+                            }
+                        }
+                    });
                     host::Supervisor::new().start(
                         state.host.clone(),
                         host::supervisor::HostLaunch {

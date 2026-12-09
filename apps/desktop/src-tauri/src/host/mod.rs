@@ -11,6 +11,7 @@
 
 pub mod client;
 pub mod endpoint;
+pub mod identity;
 pub mod policy;
 pub mod scrub;
 pub mod supervisor;
@@ -179,6 +180,8 @@ struct Inner {
     jobs: Mutex<Jobs>,
     inflight: Mutex<HashMap<String, watch::Receiver<Option<SyncResult>>>>,
     control: Mutex<Option<mpsc::Sender<SupervisorCmd>>>,
+    /// Runs once, after the first successful handshake (A4.2.4 identity port attach).
+    on_first_ready: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 /// Shared handle on the host bridge. Cheap to clone.
@@ -279,6 +282,7 @@ impl HostHandle {
                 jobs: Mutex::new(Jobs::default()),
                 inflight: Mutex::new(HashMap::new()),
                 control: Mutex::new(None),
+                on_first_ready: Mutex::new(None),
             }),
         }
     }
@@ -333,6 +337,15 @@ impl HostHandle {
             s.last_heartbeat_at = Some(Instant::now());
         }
         *lock(&self.inner.conn) = Some(conn);
+        let hook = lock(&self.inner.on_first_ready).take();
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
+
+    /// Registers `hook` to run once, after the first successful handshake.
+    pub fn set_on_first_ready(&self, hook: Box<dyn FnOnce() + Send>) {
+        *lock(&self.inner.on_first_ready) = Some(hook);
     }
 
     /// Drops the connection: every job waiter fails with `HOST_RESTARTED`, the vault is
