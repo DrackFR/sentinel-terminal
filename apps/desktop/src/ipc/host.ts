@@ -2,9 +2,27 @@
 // rejects with the `IpcError` value ({ kind, detail }); a secret argument is never logged, stored
 // or echoed here (Rule S5): it goes straight into `invoke` and the caller clears its input.
 import { invoke } from "@tauri-apps/api/core";
-import type { FundamentalsSyncArgs, HostStatusDto, OhlcvSyncArgs, OhlcvSyncDto, SecretMetadataDto } from "./bindings";
+import type {
+  FundamentalsSyncArgs,
+  HostStatusDto,
+  OhlcvSyncArgs,
+  OhlcvSyncDto,
+  PersonalBbEntryDto,
+  PersonalBbImportDto,
+  PersonalBbScanDto,
+  SecretMetadataDto,
+} from "./bindings";
 
-export type { FundamentalsSyncArgs, HostStatusDto, OhlcvSyncArgs, OhlcvSyncDto, SecretMetadataDto };
+export type {
+  FundamentalsSyncArgs,
+  HostStatusDto,
+  OhlcvSyncArgs,
+  OhlcvSyncDto,
+  PersonalBbEntryDto,
+  PersonalBbImportDto,
+  PersonalBbScanDto,
+  SecretMetadataDto,
+};
 
 /** The host bridge surface the KEYS panel uses (injectable for tests). */
 export interface HostApi {
@@ -15,6 +33,10 @@ export interface HostApi {
   listKeys(): Promise<SecretMetadataDto[]>;
   putKey(providerId: string, keyName: string, secret: string): Promise<void>;
   deleteKey(providerId: string, keyName: string): Promise<void>;
+  /** "Import from PersonalBB": which of its credentials exist (names only; Windows only). */
+  personalbbScan(): Promise<PersonalBbScanDto>;
+  /** Copies the named PersonalBB credentials into the vault inside Rust; no value crosses here. */
+  personalbbImport(names: string[]): Promise<PersonalBbImportDto>;
 }
 
 type Invoke = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
@@ -29,6 +51,8 @@ export function createHostApi(call: Invoke = invoke): HostApi {
     putKey: (providerId, keyName, secret) =>
       call<null>("byok_put_secret", { args: { providerId, keyName, secret } }).then(() => undefined),
     deleteKey: (providerId, keyName) => call<null>("byok_delete_secret", { providerId, keyName }).then(() => undefined),
+    personalbbScan: () => call<PersonalBbScanDto>("personalbb_scan"),
+    personalbbImport: (names) => call<PersonalBbImportDto>("personalbb_import", { names }),
   };
 }
 

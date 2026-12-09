@@ -47,6 +47,10 @@ pub enum IpcError {
     /// passed through), never vendor text, a path or a secret.
     #[error("host error {code}")]
     Host { code: String },
+    /// The host refused a credential and said why (`INVALID_CREDENTIAL`): an SEC contact that
+    /// is not "<app name> <email>". `reason` is the host's static phrase, never the input.
+    #[error("credential rejected")]
+    CredentialRejected { reason: String },
 }
 
 /// Leading Rust identifier of a `Debug` rendering (`"DuckDb(Error { .. })"` → `"DuckDb"`).
@@ -78,6 +82,18 @@ impl IpcError {
         Self::Internal {
             code: code.to_owned(),
         }
+    }
+
+    /// A credential the host refused. The host's reason is trusted for content but bounded
+    /// here: printable ASCII only, at most 120 characters.
+    #[must_use]
+    pub fn credential_rejected(reason: &str) -> Self {
+        let reason: String = reason
+            .chars()
+            .filter(|c| (' '..='~').contains(c))
+            .take(120)
+            .collect();
+        Self::CredentialRejected { reason }
     }
 
     /// Invalid argument with a fixed reason (never the offending value).

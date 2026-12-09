@@ -31,6 +31,8 @@ export const CONTROL_COMMANDS = [
   "request_fundamentals_sync",
   "request_macro_sync",
   "macro_catalog",
+  "personalbb_scan",
+  "personalbb_import",
 ] as const;
 
 export type ControlCommandName = (typeof CONTROL_COMMANDS)[number];

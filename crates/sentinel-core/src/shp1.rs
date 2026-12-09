@@ -1380,6 +1380,10 @@ pub const PROVIDER_PLAN_UNSUPPORTED: &str = "PROVIDER_PLAN_UNSUPPORTED";
 pub const VAULT_LOCKED: &str = "VAULT_LOCKED";
 /// No credential for the route (§0.5.5). M1.0-local name.
 pub const MISSING_CREDENTIAL: &str = "MISSING_CREDENTIAL";
+/// A credential the host holds, or was just given, is not acceptable (a malformed SEC
+/// contact). Unlike every other code, its `ErrorPayload::message` is a static, input-free
+/// reason that the desktop shows as is. M1.0-local name.
+pub const INVALID_CREDENTIAL: &str = "INVALID_CREDENTIAL";
 /// Provider needs an opt-in (§0.5.5). M1.0-local name.
 pub const OPT_IN_REQUIRED: &str = "OPT_IN_REQUIRED";
 /// Forced sync too soon (§0.5.5). M1.0-local name.
@@ -5843,6 +5847,7 @@ mod m1_tests {
             (PROVIDER_PLAN_UNSUPPORTED, "PROVIDER_PLAN_UNSUPPORTED"),
             (VAULT_LOCKED, "VAULT_LOCKED"),
             (MISSING_CREDENTIAL, "MISSING_CREDENTIAL"),
+            (INVALID_CREDENTIAL, "INVALID_CREDENTIAL"),
             (OPT_IN_REQUIRED, "OPT_IN_REQUIRED"),
             (FORCE_TOO_SOON, "FORCE_TOO_SOON"),
             (IDENTITY_UNVERIFIED, "IDENTITY_UNVERIFIED"),

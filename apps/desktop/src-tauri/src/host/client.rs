@@ -117,6 +117,9 @@ pub enum CallError {
     Timeout,
     /// The host answered with an `Error` frame carrying this code.
     Code(String),
+    /// The host refused a credential (`INVALID_CREDENTIAL`) and said why. The reason is a
+    /// static, input-free phrase from the host; it never carries the credential.
+    Rejected(String),
 }
 
 /// Handshake failure. Never a crash (SPEC-0006 A4.1.3).
@@ -144,6 +147,8 @@ enum Outgoing {
 enum Reply {
     Ok(String),
     Err(String),
+    /// `INVALID_CREDENTIAL` with the host's reason.
+    Rejected(String),
 }
 
 struct ConnInner {
@@ -323,6 +328,7 @@ impl Connection {
         match tokio::time::timeout(timeout, rx).await {
             Ok(Ok(Reply::Ok(json))) => Ok(json),
             Ok(Ok(Reply::Err(code))) => Err(CallError::Code(code)),
+            Ok(Ok(Reply::Rejected(reason))) => Err(CallError::Rejected(reason)),
             Ok(Err(_)) => Err(CallError::Unavailable),
             Err(_) => {
                 self.forget(id);
@@ -427,6 +433,9 @@ async fn reader_task<R: AsyncRead + Unpin>(
             FrameKind::ControlResp | FrameKind::Error => {
                 let reply = if header.frame_kind() == FrameKind::Error {
                     match serde_json::from_str::<ErrorPayload>(&text) {
+                        Ok(err) if err.code == sentinel_core::shp1::INVALID_CREDENTIAL => {
+                            Reply::Rejected(err.message)
+                        }
                         Ok(err) => Reply::Err(err.code),
                         Err(_) => break,
                     }

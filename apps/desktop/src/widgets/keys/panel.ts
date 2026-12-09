@@ -9,10 +9,10 @@
 // bridge, and the input is cleared right after (success or failure). It is never stored in panel
 // state, never logged, never sent to telemetry and never rendered back. Errors show a stable code
 // mapping, never the value.
-import { Button, Chip, Statement, TextInput } from "../../ui";
+import { Button, Checkbox, Chip, Statement, TextInput } from "../../ui";
 import { h } from "../../ui/types";
 import { getLogger } from "../../telemetry/logger";
-import type { HostApi, HostStatusDto, SecretMetadataDto } from "../../ipc/host";
+import type { HostApi, HostStatusDto, PersonalBbEntryDto, SecretMetadataDto } from "../../ipc/host";
 import { ipcErrorCode } from "../../ipc/host";
 import "./keys.css";
 
@@ -67,6 +67,14 @@ export function errorText(code: string): string {
   }
 }
 
+/** The host's reason when it refused a credential (`credential_rejected`), else null. */
+export function rejectedReason(err: unknown): string | null {
+  if (typeof err !== "object" || err === null) return null;
+  const e = err as { kind?: unknown; detail?: { reason?: unknown } };
+  if (e.kind !== "credential_rejected") return null;
+  return typeof e.detail?.reason === "string" && e.detail.reason !== "" ? e.detail.reason : "it is not valid";
+}
+
 function stateTone(s: HostStatusDto["state"]): "accent" | "warn" | "neutral" {
   return s === "ready" ? "accent" : s === "faulted" || s === "disabled" ? "warn" : "neutral";
 }
@@ -85,6 +93,11 @@ export function mountKeysWith(container: HTMLElement, api: HostApi, opts: { poll
   let status: HostStatusDto | null = null;
   let keys: readonly SecretMetadataDto[] = [];
   let busy = false;
+  // "Import from PersonalBB": null until the first scan; false hides the whole section (not Windows).
+  let importSupported: boolean | null = null;
+  let importEntries: readonly PersonalBbEntryDto[] = [];
+  let importOpen = false;
+  const importTicked = new Set<string>();
 
   // ---- host + vault ----
   const hostSec = h("section", "keys__section");
@@ -124,12 +137,59 @@ export function mountKeysWith(container: HTMLElement, api: HostApi, opts: { poll
     return { provider: p, state, field, save, del };
   });
 
+  // ---- import from PersonalBB (names only; values go Credential Manager -> Rust -> vault) ----
+  const impSec = h("section", "keys__section");
+  impSec.hidden = true;
+  const impRow = h("div", "keys__row");
+  const impOpen = Button({ label: "Import from PersonalBB", variant: "outline", size: "sm", onClick: () => void openImport() });
+  impRow.append(h("span", "keys__name", "PersonalBB"), impOpen.el);
+  const impList = h("div", "keys__import");
+  impList.hidden = true;
+  impSec.append(h("div", "keys__label", "Import"), impRow, impList);
+
   const note = h("div", "keys__note");
-  root.append(hostSec, provSec, note);
+  root.append(hostSec, provSec, impSec, note);
 
   const setNote = (text: string, error: boolean): void => {
     note.textContent = text;
     note.classList.toggle("is-error", error);
+  };
+
+  const renderImport = (unlocked: boolean): void => {
+    impSec.hidden = !(unlocked && importSupported === true);
+    impOpen.update({ disabled: busy });
+    impList.hidden = !importOpen;
+    if (!importOpen) {
+      impList.replaceChildren();
+      return;
+    }
+    const rowsEl: HTMLElement[] = [];
+    if (importEntries.length === 0) {
+      rowsEl.push(h("div", "keys__meta", "No PersonalBB keys found."));
+    }
+    for (const e of importEntries) {
+      const line = h("div", "keys__row");
+      line.dataset["import"] = e.name;
+      const cb = Checkbox({
+        checked: importTicked.has(e.name),
+        label: `${e.name} → ${e.label}`,
+        onChange: (on) => {
+          if (on) importTicked.add(e.name);
+          else importTicked.delete(e.name);
+          renderImport(unlocked);
+        },
+      });
+      line.append(cb.el);
+      rowsEl.push(line);
+    }
+    const actions = h("div", "keys__row");
+    if (importEntries.length > 0) {
+      actions.append(
+        Button({ label: "Import selected", variant: "accent", size: "sm", disabled: busy || importTicked.size === 0, onClick: () => void runImport() }).el,
+      );
+    }
+    actions.append(Button({ label: "Close", variant: "ghost", size: "sm", onClick: () => { importOpen = false; render(); } }).el);
+    impList.replaceChildren(...rowsEl, actions);
   };
 
   const render = (): void => {
@@ -154,6 +214,7 @@ export function mountKeysWith(container: HTMLElement, api: HostApi, opts: { poll
       r.del.el.hidden = !set;
       r.field.input.disabled = !unlocked;
     }
+    renderImport(unlocked);
   };
 
   const refresh = async (): Promise<void> => {
@@ -171,6 +232,15 @@ export function mountKeysWith(container: HTMLElement, api: HostApi, opts: { poll
         log.warn("keys metadata unavailable", { code: ipcErrorCode(err) });
       }
     } else keys = [];
+    if (status?.state === "ready" && status.vaultUnlocked && importSupported === null) {
+      try {
+        const scan = await api.personalbbScan();
+        importSupported = scan.supported;
+        importEntries = scan.entries;
+      } catch (err) {
+        log.warn("personalbb scan unavailable", { code: ipcErrorCode(err) });
+      }
+    }
     if (!disposed) render();
   };
 
@@ -187,7 +257,8 @@ export function mountKeysWith(container: HTMLElement, api: HostApi, opts: { poll
     } catch (err) {
       const code = ipcErrorCode(err);
       log.warn("keys action failed", { code });
-      setNote(errorText(code), true);
+      const reason = rejectedReason(err);
+      setNote(reason === null ? errorText(code) : `Contact not saved: ${reason}.`, true);
     } finally {
       busy = false;
     }
@@ -215,6 +286,39 @@ export function mountKeysWith(container: HTMLElement, api: HostApi, opts: { poll
     const value = takeValue(field);
     if (value.trim() === "") return;
     await run(() => api.putKey(provider.id, provider.keyName, value), provider.keyName === KEY_NAME ? "Key saved." : "Contact saved.");
+  }
+
+  /** Rescans PersonalBB (names only) and opens the tick list, everything ticked. */
+  async function openImport(): Promise<void> {
+    if (busy) return;
+    const ok = await run(async () => {
+      const scan = await api.personalbbScan();
+      importSupported = scan.supported;
+      importEntries = scan.entries;
+      importTicked.clear();
+      for (const e of scan.entries) importTicked.add(e.name);
+      importOpen = scan.supported;
+    });
+    if (ok && !disposed) setNote("", false);
+  }
+
+  /** Imports the ticked names inside Rust; the note reports the count and any refusals. */
+  async function runImport(): Promise<void> {
+    if (busy || importTicked.size === 0) return;
+    const names = importEntries.filter((e) => importTicked.has(e.name)).map((e) => e.name);
+    let imported = 0;
+    let failed: { name: string; reason: string }[] = [];
+    const ok = await run(async () => {
+      const res = await api.personalbbImport(names);
+      imported = res.imported;
+      failed = res.failed;
+    });
+    if (!ok || disposed) return;
+    importOpen = false;
+    const label = (name: string): string => importEntries.find((e) => e.name === name)?.label ?? name;
+    const skipped = failed.length === 0 ? "" : ` Not imported: ${failed.map((f) => `${label(f.name)} (${f.reason})`).join(", ")}.`;
+    setNote(`Imported ${imported} ${imported === 1 ? "key" : "keys"}.${skipped}`, failed.length > 0);
+    render();
   }
 
   render();

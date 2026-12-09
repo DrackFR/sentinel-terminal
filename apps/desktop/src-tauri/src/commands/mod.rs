@@ -9,6 +9,7 @@ pub mod datahub;
 pub mod health;
 pub mod host;
 pub mod identity;
+pub mod personalbb;
 pub mod storage;
 pub mod workspace;
 

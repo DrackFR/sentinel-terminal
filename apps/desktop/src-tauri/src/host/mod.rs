@@ -259,6 +259,7 @@ pub fn map_call_error(error: CallError) -> IpcError {
         CallError::Protocol => IpcError::host("HOST_PROTOCOL"),
         CallError::Timeout => IpcError::host("TIMEOUT"),
         CallError::Code(code) => map_host_code(&code),
+        CallError::Rejected(reason) => IpcError::credential_rejected(&reason),
     }
 }
 
@@ -887,7 +888,34 @@ impl PushSink for HostHandle {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
     use super::*;
+
+    #[test]
+    fn a_rejected_credential_carries_only_the_bounded_reason() {
+        assert_eq!(
+            map_call_error(CallError::Rejected("contact email is a placeholder".into())),
+            IpcError::CredentialRejected {
+                reason: "contact email is a placeholder".into()
+            }
+        );
+        let IpcError::CredentialRejected { reason } = map_call_error(CallError::Rejected(format!(
+            "bad\n\u{7f}\u{e9}{}",
+            "x".repeat(500)
+        ))) else {
+            unreachable!("a Rejected call maps to CredentialRejected");
+        };
+        assert_eq!(reason.len(), 120);
+        assert!(reason.chars().all(|c| (' '..='~').contains(&c)));
+        let json = serde_json::to_value(IpcError::credential_rejected(
+            "must include a contact email",
+        ))
+        .unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({ "kind": "credential_rejected", "detail": { "reason": "must include a contact email" } })
+        );
+    }
 
     #[test]
     fn host_codes_map_to_the_closed_set() {
