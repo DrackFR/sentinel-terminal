@@ -159,6 +159,20 @@ export const commands = {
 	 *  `NO_ROUTE` outside the US, `IDENTITY_MISMATCH`); `VaultLocked`.
 	 */
 	requestFundamentalsSync: (args: FundamentalsSyncArgs) => typedError<OhlcvSyncDto, IpcError>(__TAURI_INVOKE("request_fundamentals_sync", { args })),
+	/**
+	 *  Asks the host to sync one closed macro dataset (`macro_series` | `econ_calendar`) for
+	 *  one region (`BR` | `US`), then waits for the job. The rows are read afterwards through
+	 *  `fetch_macro_monitor_arrow`, `fetch_macro_vintages_arrow`, `fetch_macro_pit_arrow` and
+	 *  `fetch_econ_calendar_arrow`; they never cross this call.
+	 * 
+	 *  # Errors
+	 * 
+	 *  `InvalidArgument` outside the closed values; `IpcError::Host` codes (`NO_ROUTE` for
+	 *  `US` until the FRED branch, `UPSTREAM`, `PRODUCER_*`, `STORAGE`).
+	 */
+	requestMacroSync: (args: MacroSyncArgs) => typedError<OhlcvSyncDto, IpcError>(__TAURI_INVOKE("request_macro_sync", { args })),
+	/**  The closed macro catalog of `ECO` / `ECAL` (static; no storage read). */
+	macroCatalog: () => __TAURI_INVOKE<MacroCatalogDto>("macro_catalog"),
 };
 
 /* Types */
@@ -214,6 +228,25 @@ export type DatasetArrowArgs = {
 export type DotResolutionDto = {
 	name: string,
 	args: string[],
+};
+
+/**
+ *  Arguments of `fetch_econ_calendar_arrow`: events scheduled in `[fromUtc, toUtc)` of
+ *  `regions` (empty = all) as known at `asOfUtc`.
+ */
+export type EconCalendarArrowArgs = {
+	fromUtc: string,
+	toUtc: string,
+	regions?: string[],
+	asOfUtc?: string | null,
+};
+
+/**  One Focus annual indicator of the `ECO BR` Expectations matrix. */
+export type FocusIndicatorDto = {
+	/**  The id token: `bcb.focus.anuais.<token>.<YYYY>`. */
+	token: string,
+	label: string,
+	unit: string,
 };
 
 /**  Small control header of a live frame. */
@@ -330,11 +363,71 @@ export type IpcError =
 /**  Layout profile on the wire: `"16:9"` or `"32:9"`. */
 export type LayoutProfileDto = "16:9" | "32:9";
 
+/**  The closed macro catalog (fewer than 50 rows: JSON is fine, Rule S3). */
+export type MacroCatalogDto = {
+	series: MacroSeriesDto[],
+	focusIndicators: FocusIndicatorDto[],
+	/**  Reference years shown per Focus indicator (`Y .. Y + n − 1`). */
+	focusReferenceYears: number,
+};
+
+/**
+ *  Arguments of `fetch_macro_monitor_arrow`: the region's closed catalog (or, with
+ *  `focus`, the BR Focus annual ids) at `asOfUtc`.
+ */
+export type MacroMonitorArrowArgs = {
+	region: string,
+	focus?: boolean,
+	asOfUtc?: string | null,
+};
+
 /**  Arguments of `fetch_macro_pit_arrow` (the A2 `'macro_pit'` query). */
 export type MacroPitArrowArgs = {
 	seriesId: string,
 	asOfUtc: string,
 	includePreliminary: boolean,
+	/**  Optional first observation date (`YYYY-MM-DD`); prunes partitions by year. */
+	startDate?: string | null,
+};
+
+/**  One closed-catalog series (`macro_catalog`). */
+export type MacroSeriesDto = {
+	seriesId: string,
+	/**  `BR` | `US`. */
+	region: string,
+	label: string,
+	unit: string,
+	/**  `daily` | `weekly` | `monthly` | `quarterly` | `annual`. */
+	frequency: string,
+	/**  `bcb_sgs` | `bcb_focus` | `ibge_sidra` | `fred_alfred`. */
+	source: string,
+	/**  `level` | `yoy_percent` | `period_change` | `qoq_annualized_percent`. */
+	transform: string,
+	/**  The IBGE calendar product that releases it, if any. */
+	calendarProduct: string | null,
+};
+
+/**
+ *  `request_macro_sync` arguments (vertical slice 3): a closed dataset
+ *  (`macro_series` | `econ_calendar`) and region (`BR` | `US`). The UI never sends series
+ *  ids: the host syncs the region's whole closed catalog. The answer is an
+ *  [`OhlcvSyncDto`], the job outcome shape shared by every dataset.
+ */
+export type MacroSyncArgs = {
+	dataset: string,
+	region: string,
+	force: boolean,
+};
+
+/**
+ *  Arguments of `fetch_macro_vintages_arrow`: every vintage of one series with an
+ *  observation date in `[obsFrom, obsTo]` (open ends allowed), knowable at `asOfUtc`.
+ */
+export type MacroVintagesArrowArgs = {
+	seriesId: string,
+	obsFrom?: string | null,
+	obsTo?: string | null,
+	asOfUtc?: string | null,
 };
 
 /**  Arguments of `fetch_ohlcv_arrow` (the A2 `'ohlcv'` query; ns bounds as decimal strings). */

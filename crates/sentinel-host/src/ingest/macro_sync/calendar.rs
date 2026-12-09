@@ -6,7 +6,8 @@
 //! - **Content:** region BR, authority `IBGE`, title = the product. A product of
 //!   `IBGE_RELEASE_PRODUCTS` is an `IndicatorRelease` linked to the catalog series whose
 //!   `calendar_link` names it; any other product is an unlinked `Other`. The reference
-//!   period is kept only when the source states its end. A trusted time is the stated
+//!   period is the stated one; a documented monthly product (the IPCA family) without a
+//!   stated end covers its start month; any other row without an end has none. A trusted time is the stated
 //!   UTC instant; an untrusted one (`time_trusted = false`, brief §3 problem 4) is
 //!   date-only on its printed São Paulo date, never the conservative D3 instant.
 //! - **Versioning:** `known_at` = the capture instant (`FirstCapture`). A version is
@@ -58,11 +59,25 @@ fn period_end(year: i16, month: Option<i8>) -> Option<Date> {
     }
 }
 
+/// The reference period: from the stated start to the stated end. A documented monthly
+/// product (an `IBGE_RELEASE_PRODUCTS` row of a monthly aggregate, the IPCA family) that
+/// states no end covers its start month; any other row without an end has no period.
 fn reference_period(release: &IbgeRelease) -> Option<ReferencePeriod> {
-    let (end_year, end_month) = release.ref_end?;
     let (year, month) = release.ref_start;
     let start = Date::new(year, month.unwrap_or(1), 1).ok()?;
-    ReferencePeriod::new(start, period_end(end_year, end_month)?).ok()
+    let end = match release.ref_end {
+        Some((end_year, end_month)) => period_end(end_year, end_month)?,
+        None if month.is_some() && documented_monthly(&release.product) => period_end(year, month)?,
+        None => return None,
+    };
+    ReferencePeriod::new(start, end).ok()
+}
+
+/// Whether `product` releases a monthly SIDRA aggregate of `IBGE_RELEASE_PRODUCTS`.
+fn documented_monthly(product: &str) -> bool {
+    IBGE_RELEASE_PRODUCTS
+        .iter()
+        .any(|(agregado, p)| *p == product && !matches!(agregado, 5932 | 1620 | 1621))
 }
 
 /// The schedule of a release: the stated instant when its time is trusted, else the
@@ -313,6 +328,11 @@ mod tests {
         assert_eq!(*window_start, at("2027-01-13T03:00:00Z"));
         assert_eq!(*window_end, at("2027-01-14T03:00:00Z"));
         assert!(out.iter().all(|v| v.change == ChangeKind::Added));
+        // A documented monthly product without a stated end covers its start month.
+        assert_eq!(
+            out[0].content.reference_period,
+            Some(ReferencePeriod::new(date(2026, 12, 1), date(2026, 12, 31)).unwrap())
+        );
         assert!(out.iter().all(|v| v.known_at == at("2026-12-09T15:00:00Z")));
     }
 

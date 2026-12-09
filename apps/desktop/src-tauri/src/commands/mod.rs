@@ -14,9 +14,12 @@ pub mod workspace;
 
 /// Binary commands: kept out of `collect_commands!`; their argument DTOs are exported with
 /// `specta_builder().typ::<T>()`.
-pub const BINARY_COMMANDS: [&str; 4] = [
+pub const BINARY_COMMANDS: [&str; 7] = [
     "subscribe_topic",
     "fetch_ohlcv_arrow",
     "fetch_macro_pit_arrow",
     "fetch_dataset_arrow",
+    "fetch_macro_vintages_arrow",
+    "fetch_macro_monitor_arrow",
+    "fetch_econ_calendar_arrow",
 ];

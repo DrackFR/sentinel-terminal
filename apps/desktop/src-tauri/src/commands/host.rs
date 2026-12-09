@@ -11,7 +11,9 @@ use specta::Type;
 use tauri::State;
 use zeroize::Zeroizing;
 
-use crate::host::{FundamentalsSyncArgs, HostStatusDto, OhlcvSyncArgs, OhlcvSyncDto};
+use crate::host::{
+    FundamentalsSyncArgs, HostStatusDto, MacroSyncArgs, OhlcvSyncArgs, OhlcvSyncDto,
+};
 use crate::ipc_error::IpcError;
 use crate::state::AppState;
 
@@ -202,6 +204,24 @@ pub async fn request_fundamentals_sync(
     args: FundamentalsSyncArgs,
 ) -> Result<OhlcvSyncDto, IpcError> {
     state.host.request_fundamentals_sync(args).await
+}
+
+/// Asks the host to sync one closed macro dataset (`macro_series` | `econ_calendar`) for
+/// one region (`BR` | `US`), then waits for the job. The rows are read afterwards through
+/// `fetch_macro_monitor_arrow`, `fetch_macro_vintages_arrow`, `fetch_macro_pit_arrow` and
+/// `fetch_econ_calendar_arrow`; they never cross this call.
+///
+/// # Errors
+///
+/// `InvalidArgument` outside the closed values; `IpcError::Host` codes (`NO_ROUTE` for
+/// `US` until the FRED branch, `UPSTREAM`, `PRODUCER_*`, `STORAGE`).
+#[tauri::command]
+#[specta::specta]
+pub async fn request_macro_sync(
+    state: State<'_, AppState>,
+    args: MacroSyncArgs,
+) -> Result<OhlcvSyncDto, IpcError> {
+    state.host.request_macro_sync(args).await
 }
 
 #[cfg(test)]

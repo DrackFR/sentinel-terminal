@@ -1,24 +1,40 @@
 //! Storage health and the binary Arrow analytical commands (SPEC-0006 §4.4; Rules S3, D3,
 //! D4). Results travel as Arrow IPC stream bytes in a `tauri::ipc::Response`, never JSON.
 //! `fetch_dataset_arrow` serves the live C1 datasets of vertical slice 2 (`ref.profile`,
-//! `ref.snapshot`, `fa.statements`) from the host-written fundamentals datasets.
+//! `ref.snapshot`, `fa.statements`) from the host-written fundamentals datasets. Vertical
+//! slice 3 adds the macro reads (`fetch_macro_vintages_arrow`, `fetch_macro_monitor_arrow`,
+//! `fetch_econ_calendar_arrow`, each with a mandatory `asOfUtc`) and `macro_catalog`.
 
 use std::sync::Arc;
 
 use arrow_array::{
-    Array, ArrayRef, BooleanArray, Int32Array, RecordBatch, StringArray, TimestampNanosecondArray,
-    UInt32Array, UInt8Array,
+    Array, ArrayRef, BooleanArray, Date32Array, Float64Array, Int32Array, ListArray, RecordBatch,
+    StringArray, TimestampNanosecondArray, UInt32Array, UInt8Array,
 };
 use arrow_schema::{DataType, Field, Schema};
+use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::ipc::Response;
 use tauri::State;
 
+use sentinel_core::econ_calendar::{
+    display_state, econ_calendar_arrow_schema, CalendarKnownAtBasis, CalendarScope,
+    CancellationEvidence, ChangeKind, DisplayState, KeyStrength, PublicationEvidence,
+    ReferencePeriod, ReleaseEventContent, ReleaseEventKey, ReleaseEventVersion, ReleaseKind,
+    ReleaseObservationLink, ReleaseStatus, ScheduledFor,
+};
 use sentinel_core::fundamentals::{
     build_statement, snapshot_fields, Freq, FundamentalsError, IssuerId, Statement,
 };
-use sentinel_core::{ohlcv_arrow_schema, Figi, PointInTimeQuery, PriceAdjustmentMode, SeriesId};
+use sentinel_core::macro_catalog::{
+    catalog_for, focus_annual_series, CalendarLink, ChartTransform, MacroFrequency, MacroRegion,
+    MacroSource, FOCUS_ANNUAL_INDICATORS, FOCUS_REFERENCE_YEARS, MACRO_CATALOG,
+};
+use sentinel_core::{
+    ohlcv_arrow_schema, Figi, MacroObservation, PointInTimeQuery, PriceAdjustmentMode, ProviderId,
+    SeriesId, VintageId,
+};
 use sentinel_storage::export_batch_to_arrow_ipc;
 
 use crate::arrow_ipc::{encode_stream, schema_only_stream};
@@ -74,6 +90,9 @@ pub struct MacroPitArrowArgs {
     pub series_id: String,
     pub as_of_utc: String,
     pub include_preliminary: bool,
+    /// Optional first observation date (`YYYY-MM-DD`); prunes partitions by year.
+    #[serde(default)]
+    pub start_date: Option<String>,
 }
 
 /// Parses `^-?[0-9]{1,19}$` into an `i64`.
@@ -166,11 +185,12 @@ pub async fn macro_pit_arrow_bytes(
     let series_id = SeriesId::new(args.series_id.as_str())
         .map_err(|_| IpcError::invalid_argument("seriesId", "not a valid series id"))?;
     let as_of_date = parse_as_of("asOfUtc", &args.as_of_utc)?;
+    let start_observation = opt_date("startDate", args.start_date.as_deref())?;
     let storage = storage?;
     let query = PointInTimeQuery {
         series_id,
         as_of_date,
-        start_observation: None,
+        start_observation,
         end_observation: None,
         include_preliminary: args.include_preliminary,
     };
@@ -527,6 +547,560 @@ pub async fn fetch_dataset_arrow(
         .map(Response::new)
 }
 
+// ------------------------------------------------------------- macro (vertical slice 3)
+
+/// Parses a `YYYY-MM-DD` civil date.
+///
+/// # Errors
+///
+/// [`IpcError::InvalidArgument`] for any other shape.
+pub fn parse_date(field: &str, value: &str) -> Result<Date, IpcError> {
+    if value.len() != 10 {
+        return Err(IpcError::invalid_argument(field, "must be YYYY-MM-DD"));
+    }
+    value
+        .parse::<Date>()
+        .map_err(|_| IpcError::invalid_argument(field, "must be YYYY-MM-DD"))
+}
+
+fn opt_date(field: &str, value: Option<&str>) -> Result<Option<Date>, IpcError> {
+    value.map(|v| parse_date(field, v)).transpose()
+}
+
+/// `asOfUtc` is mandatory on every macro read (Rule D3); it is an `Option` in the DTOs only
+/// so a missing value is a typed refusal.
+fn required_as_of(value: Option<&str>) -> Result<jiff::Timestamp, IpcError> {
+    parse_as_of("asOfUtc", value.unwrap_or_default())
+}
+
+fn region_of(value: &str) -> Result<MacroRegion, IpcError> {
+    MacroRegion::from_wire(value)
+        .ok_or_else(|| IpcError::invalid_argument("region", "must be BR or US"))
+}
+
+/// Arguments of `fetch_macro_vintages_arrow`: every vintage of one series with an
+/// observation date in `[obsFrom, obsTo]` (open ends allowed), knowable at `asOfUtc`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MacroVintagesArrowArgs {
+    pub series_id: String,
+    #[serde(default)]
+    pub obs_from: Option<String>,
+    #[serde(default)]
+    pub obs_to: Option<String>,
+    #[serde(default)]
+    pub as_of_utc: Option<String>,
+}
+
+/// Arguments of `fetch_macro_monitor_arrow`: the region's closed catalog (or, with
+/// `focus`, the BR Focus annual ids) at `asOfUtc`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MacroMonitorArrowArgs {
+    pub region: String,
+    #[serde(default)]
+    pub focus: bool,
+    #[serde(default)]
+    pub as_of_utc: Option<String>,
+}
+
+/// Arguments of `fetch_econ_calendar_arrow`: events scheduled in `[fromUtc, toUtc)` of
+/// `regions` (empty = all) as known at `asOfUtc`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct EconCalendarArrowArgs {
+    pub from_utc: String,
+    pub to_utc: String,
+    #[serde(default)]
+    pub regions: Vec<String>,
+    #[serde(default)]
+    pub as_of_utc: Option<String>,
+}
+
+/// Arrow IPC stream of every vintage of a series knowable at `asOfUtc` (the revisions
+/// table; `known_at <= asOfUtc` in SQL, a later `realtime_end` reads as NULL).
+///
+/// # Errors
+///
+/// [`IpcError::InvalidArgument`] for a missing or malformed `asOfUtc`, a malformed series
+/// id or date; [`IpcError::NotReady`] before storage is open; [`IpcError::Storage`].
+pub async fn macro_vintages_arrow_bytes(
+    storage: Result<&StorageHandles, IpcError>,
+    args: &MacroVintagesArrowArgs,
+) -> Result<Vec<u8>, IpcError> {
+    let as_of = required_as_of(args.as_of_utc.as_deref())?;
+    let series_id = SeriesId::new(args.series_id.as_str())
+        .map_err(|_| IpcError::invalid_argument("seriesId", "not a valid series id"))?;
+    let from = opt_date("obsFrom", args.obs_from.as_deref())?;
+    let to = opt_date("obsTo", args.obs_to.as_deref())?;
+    if let (Some(from), Some(to)) = (from, to) {
+        if from > to {
+            return Err(IpcError::invalid_argument(
+                "obsFrom",
+                "must not exceed obsTo",
+            ));
+        }
+    }
+    let storage = storage?;
+    let batch = storage
+        .analytical
+        .query_macro_vintages_arrow(&series_id, from, to, as_of)
+        .await?;
+    Ok(export_batch_to_arrow_ipc(&batch).await?)
+}
+
+/// The series ids of a monitor request: the region's catalog, or (BR, `focus`) the Focus
+/// annual ids for reference years `Y − 1 .. Y + 2` of `asOfUtc`'s UTC year, a superset of
+/// the host's São Paulo `Y .. Y + 2` around New Year.
+fn monitor_series(
+    region: MacroRegion,
+    focus: bool,
+    as_of: jiff::Timestamp,
+) -> Result<Vec<SeriesId>, IpcError> {
+    if !focus {
+        return catalog_for(region)
+            .map(|row| row.id().map_err(|_| IpcError::internal("macro_catalog")))
+            .collect();
+    }
+    if region != MacroRegion::Br {
+        return Err(IpcError::invalid_argument(
+            "focus",
+            "Focus expectations are BR only",
+        ));
+    }
+    let year = jiff::tz::TimeZone::UTC.to_datetime(as_of).year();
+    let mut ids = focus_annual_series(year - 1).map_err(|_| IpcError::internal("macro_catalog"))?;
+    for id in focus_annual_series(year).map_err(|_| IpcError::internal("macro_catalog"))? {
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    Ok(ids)
+}
+
+/// Arrow IPC stream of the `ECO` monitor at `asOfUtc` (`macro_monitor_arrow_schema()`):
+/// per series, its last two observation dates knowable at `asOfUtc`, each with its
+/// point-in-time vintage, first print and revision count.
+///
+/// # Errors
+///
+/// [`IpcError::InvalidArgument`] for a missing or malformed `asOfUtc` or a region outside
+/// `BR` | `US`; [`IpcError::NotReady`] before storage is open; [`IpcError::Storage`].
+pub async fn macro_monitor_arrow_bytes(
+    storage: Result<&StorageHandles, IpcError>,
+    args: &MacroMonitorArrowArgs,
+) -> Result<Vec<u8>, IpcError> {
+    let as_of = required_as_of(args.as_of_utc.as_deref())?;
+    let region = region_of(&args.region)?;
+    let ids = monitor_series(region, args.focus, as_of)?;
+    let storage = storage?;
+    let batch = storage
+        .analytical
+        .query_macro_monitor_arrow(&ids, as_of)
+        .await?;
+    Ok(export_batch_to_arrow_ipc(&batch).await?)
+}
+
+fn column<'a, T: 'static>(batch: &'a RecordBatch, name: &str) -> Result<&'a T, IpcError> {
+    batch
+        .column_by_name(name)
+        .and_then(|c| c.as_any().downcast_ref::<T>())
+        .ok_or_else(|| IpcError::internal("macro_schema"))
+}
+
+fn instant(ns: i64) -> Result<jiff::Timestamp, IpcError> {
+    jiff::Timestamp::from_nanosecond(i128::from(ns)).map_err(|_| IpcError::internal("instant"))
+}
+
+fn civil(days: i32) -> Result<Date, IpcError> {
+    Date::constant(1970, 1, 1)
+        .checked_add(jiff::Span::new().days(i64::from(days)))
+        .map_err(|_| IpcError::internal("date"))
+}
+
+/// The rows of a `macro_pit_arrow_schema()` batch as core observations.
+fn observations(batch: &RecordBatch) -> Result<Vec<MacroObservation>, IpcError> {
+    let series = column::<StringArray>(batch, "series_id")?;
+    let days = column::<Date32Array>(batch, "observation_date")?;
+    let known = column::<TimestampNanosecondArray>(batch, "known_at")?;
+    let ids = column::<StringArray>(batch, "vintage_id")?;
+    let values = column::<Float64Array>(batch, "value")?;
+    let preliminary = column::<BooleanArray>(batch, "is_preliminary")?;
+    let providers = column::<StringArray>(batch, "source_provider")?;
+    let bad = |_| IpcError::internal("macro_row");
+    (0..batch.num_rows())
+        .map(|i| {
+            Ok(MacroObservation {
+                series_id: SeriesId::new(series.value(i)).map_err(bad)?,
+                observation_date: civil(days.value(i))?,
+                known_at: instant(known.value(i))?,
+                realtime_end: None,
+                vintage_id: VintageId::new(ids.value(i)).map_err(bad)?,
+                value: values.value(i),
+                is_preliminary: preliminary.value(i),
+                source_provider: ProviderId::new(providers.value(i)).map_err(bad)?,
+                snapshot_sha256: None,
+            })
+        })
+        .collect()
+}
+
+/// Rebuilds, from one stored calendar row, the fields of a version that
+/// `display_state` reads (key, status, change, links, reference period, schedule start,
+/// `known_at`). The schedule is its sort instant (`scheduled_utc`), which is all §4.5 uses.
+fn calendar_version(batch: &RecordBatch, i: usize) -> Result<ReleaseEventVersion, IpcError> {
+    let text =
+        |name: &str| -> Result<&str, IpcError> { Ok(column::<StringArray>(batch, name)?.value(i)) };
+    let bad = |_| IpcError::internal("calendar_row");
+    let scheduled = instant(column::<TimestampNanosecondArray>(batch, "scheduled_utc")?.value(i))?;
+    let previous = column::<TimestampNanosecondArray>(batch, "previous_scheduled_utc")?;
+    let starts = column::<Date32Array>(batch, "reference_start")?;
+    let ends = column::<Date32Array>(batch, "reference_end")?;
+    let reference_period = if starts.is_null(i) || ends.is_null(i) {
+        None
+    } else {
+        Some(ReferencePeriod::new(civil(starts.value(i))?, civil(ends.value(i))?).map_err(bad)?)
+    };
+    let links = column::<ListArray>(batch, "series_links")?.value(i);
+    let links = links
+        .as_any()
+        .downcast_ref::<StringArray>()
+        .ok_or_else(|| IpcError::internal("calendar_row"))?;
+    let series_links = (0..links.len())
+        .map(|j| SeriesId::new(links.value(j)).map_err(bad))
+        .collect::<Result<Vec<_>, _>>()?;
+    let status = match text("status")? {
+        "tentative" => ReleaseStatus::Tentative,
+        "cancelled" => ReleaseStatus::Cancelled {
+            evidence: CancellationEvidence::CuratedEntry,
+        },
+        _ => ReleaseStatus::Scheduled,
+    };
+    let change = match text("change")? {
+        "changed" => ChangeKind::Changed,
+        "rescheduled" => ChangeKind::Rescheduled {
+            previous: ScheduledFor::UtcInstant {
+                at: if previous.is_null(i) {
+                    scheduled
+                } else {
+                    instant(previous.value(i))?
+                },
+            },
+        },
+        "cancelled" => ChangeKind::Cancelled,
+        "withdrawn" => ChangeKind::Withdrawn,
+        _ => ChangeKind::Added,
+    };
+    Ok(ReleaseEventVersion {
+        key: ReleaseEventKey {
+            source_provider: ProviderId::new(text("source_provider")?).map_err(bad)?,
+            scope: CalendarScope::new(text("scope")?).map_err(bad)?,
+            source_event_id: text("event_id")?.to_owned(),
+            strength: if text("key_strength")? == "source_stable" {
+                KeyStrength::SourceStable
+            } else {
+                KeyStrength::Derived
+            },
+        },
+        content: ReleaseEventContent {
+            region: if text("region")? == "us" {
+                MacroRegion::Us
+            } else {
+                MacroRegion::Br
+            },
+            authority: text("authority")?.to_owned(),
+            kind: ReleaseKind::Other,
+            title: text("title")?.to_owned(),
+            reference_period,
+            scheduled_for: ScheduledFor::UtcInstant { at: scheduled },
+            status,
+            series_links,
+            source_sequence: None,
+        },
+        known_at: instant(column::<TimestampNanosecondArray>(batch, "known_at")?.value(i))?,
+        change,
+        known_at_basis: CalendarKnownAtBasis::FirstCapture,
+        vintage_id: VintageId::new(text("vintage_id")?).map_err(bad)?,
+        snapshot_id: VintageId::new(text("snapshot_id")?).map_err(bad)?,
+    })
+}
+
+/// The `display_state` literal of `ECAL`.
+fn state_literal(state: &DisplayState) -> &'static str {
+    match state {
+        DisplayState::Upcoming => "upcoming",
+        DisplayState::Released(_) => "released",
+        DisplayState::Tentative => "tentative",
+        DisplayState::Rescheduled => "rescheduled",
+        DisplayState::Cancelled => "cancelled",
+        DisplayState::Withdrawn => "withdrawn",
+        _ => "due",
+    }
+}
+
+/// The `fetch_econ_calendar_arrow` schema: the frozen SPEC-0031 §4.6.1 columns, then
+/// `display_state` (`upcoming` | `due` | `released` | `tentative` | `rescheduled` |
+/// `cancelled` | `withdrawn`), `actual` (the first print that evidences the release) and
+/// `actual_known_at`.
+#[must_use]
+pub fn econ_calendar_view_schema() -> Schema {
+    let mut fields = econ_calendar_arrow_schema().fields().to_vec();
+    fields.push(Arc::new(Field::new("display_state", DataType::Utf8, false)));
+    fields.push(Arc::new(Field::new("actual", DataType::Float64, true)));
+    fields.push(Arc::new(Field::new(
+        "actual_known_at",
+        DataType::Timestamp(arrow_schema::TimeUnit::Nanosecond, Some("UTC".into())),
+        true,
+    )));
+    Schema::new(fields)
+}
+
+/// Arrow IPC stream of the release calendar at `asOfUtc` (latest version per event, SQL
+/// `known_at <= asOfUtc` first), with core's §4.5 `display_state` applied: an event is
+/// `released` only when a linked catalog series has a non-preliminary first print for the
+/// event's reference period, visible at `asOfUtc` and not before the schedule (a past date
+/// alone never gives `released`).
+///
+/// # Errors
+///
+/// [`IpcError::InvalidArgument`] for a missing or malformed `asOfUtc` / window / region;
+/// [`IpcError::NotReady`] before storage is open; [`IpcError::Storage`].
+pub async fn econ_calendar_arrow_bytes(
+    storage: Result<&StorageHandles, IpcError>,
+    args: &EconCalendarArrowArgs,
+) -> Result<Vec<u8>, IpcError> {
+    let as_of = required_as_of(args.as_of_utc.as_deref())?;
+    let from = parse_as_of("fromUtc", &args.from_utc)?;
+    let to = parse_as_of("toUtc", &args.to_utc)?;
+    if from >= to {
+        return Err(IpcError::invalid_argument("fromUtc", "must precede toUtc"));
+    }
+    let regions = args
+        .regions
+        .iter()
+        .map(|r| region_of(r))
+        .collect::<Result<Vec<_>, _>>()?;
+    let storage = storage?;
+    let stored = storage
+        .analytical
+        .query_econ_calendar_arrow(from, to, &regions, as_of)
+        .await?;
+    let stored = stored.record_batch();
+    let mut states = Vec::with_capacity(stored.num_rows());
+    let mut actuals: Vec<Option<f64>> = Vec::with_capacity(stored.num_rows());
+    let mut actual_at: Vec<Option<i64>> = Vec::with_capacity(stored.num_rows());
+    let mut cache: std::collections::HashMap<(SeriesId, Date), Vec<MacroObservation>> =
+        std::collections::HashMap::new();
+    for i in 0..stored.num_rows() {
+        let event = calendar_version(stored, i)?;
+        let mut state = display_state(&event, None, &[], as_of);
+        if let Some(period) = event.content.reference_period {
+            for series in &event.content.series_links {
+                let key = (series.clone(), period.start);
+                if !cache.contains_key(&key) {
+                    let batch = storage
+                        .analytical
+                        .query_macro_vintages_arrow(
+                            series,
+                            Some(period.start),
+                            Some(period.start),
+                            as_of,
+                        )
+                        .await?;
+                    cache.insert(key.clone(), observations(batch.record_batch())?);
+                }
+                let link = ReleaseObservationLink {
+                    event: event.key.clone(),
+                    series_id: series.clone(),
+                    observation_date: period.start,
+                    known_at: event.known_at,
+                };
+                let found = display_state(&event, Some(&link), &cache[&key], as_of);
+                if matches!(found, DisplayState::Released(_)) {
+                    state = found;
+                    break;
+                }
+            }
+        }
+        let (value, at) = match &state {
+            DisplayState::Released(PublicationEvidence::FirstObservation {
+                series_id,
+                vintage_id,
+                observed_known_at,
+            }) => {
+                let value = cache
+                    .values()
+                    .flatten()
+                    .find(|o| &o.series_id == series_id && &o.vintage_id == vintage_id)
+                    .map(|o| o.value);
+                let ns = i64::try_from(observed_known_at.as_nanosecond()).ok();
+                (value, ns)
+            }
+            _ => (None, None),
+        };
+        states.push(state_literal(&state));
+        actuals.push(value);
+        actual_at.push(at);
+    }
+    let schema = Arc::new(econ_calendar_view_schema());
+    let mut columns: Vec<ArrayRef> = Vec::with_capacity(schema.fields().len());
+    for field in econ_calendar_arrow_schema().fields() {
+        columns.push(
+            stored
+                .column_by_name(field.name())
+                .cloned()
+                .ok_or_else(|| IpcError::internal("calendar_schema"))?,
+        );
+    }
+    columns.push(Arc::new(StringArray::from(states)));
+    columns.push(Arc::new(Float64Array::from(actuals)));
+    columns.push(Arc::new(
+        TimestampNanosecondArray::from(actual_at).with_timezone("UTC"),
+    ));
+    let batch =
+        RecordBatch::try_new(schema, columns).map_err(|_| IpcError::internal("arrow_encode"))?;
+    encode(batch).await
+}
+
+/// Every macro vintage of a series as Arrow IPC (binary command).
+///
+/// # Errors
+///
+/// See [`macro_vintages_arrow_bytes`].
+#[tauri::command]
+pub async fn fetch_macro_vintages_arrow(
+    state: State<'_, AppState>,
+    args: MacroVintagesArrowArgs,
+) -> Result<Response, IpcError> {
+    macro_vintages_arrow_bytes(state.storage(), &args)
+        .await
+        .map(Response::new)
+}
+
+/// The `ECO` monitor as Arrow IPC (binary command).
+///
+/// # Errors
+///
+/// See [`macro_monitor_arrow_bytes`].
+#[tauri::command]
+pub async fn fetch_macro_monitor_arrow(
+    state: State<'_, AppState>,
+    args: MacroMonitorArrowArgs,
+) -> Result<Response, IpcError> {
+    macro_monitor_arrow_bytes(state.storage(), &args)
+        .await
+        .map(Response::new)
+}
+
+/// The `ECAL` calendar as Arrow IPC (binary command).
+///
+/// # Errors
+///
+/// See [`econ_calendar_arrow_bytes`].
+#[tauri::command]
+pub async fn fetch_econ_calendar_arrow(
+    state: State<'_, AppState>,
+    args: EconCalendarArrowArgs,
+) -> Result<Response, IpcError> {
+    econ_calendar_arrow_bytes(state.storage(), &args)
+        .await
+        .map(Response::new)
+}
+
+/// One closed-catalog series (`macro_catalog`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MacroSeriesDto {
+    pub series_id: String,
+    /// `BR` | `US`.
+    pub region: String,
+    pub label: String,
+    pub unit: String,
+    /// `daily` | `weekly` | `monthly` | `quarterly` | `annual`.
+    pub frequency: String,
+    /// `bcb_sgs` | `bcb_focus` | `ibge_sidra` | `fred_alfred`.
+    pub source: String,
+    /// `level` | `yoy_percent` | `period_change` | `qoq_annualized_percent`.
+    pub transform: String,
+    /// The IBGE calendar product that releases it, if any.
+    pub calendar_product: Option<String>,
+}
+
+/// One Focus annual indicator of the `ECO BR` Expectations matrix.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FocusIndicatorDto {
+    /// The id token: `bcb.focus.anuais.<token>.<YYYY>`.
+    pub token: String,
+    pub label: String,
+    pub unit: String,
+}
+
+/// The closed macro catalog (fewer than 50 rows: JSON is fine, Rule S3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MacroCatalogDto {
+    pub series: Vec<MacroSeriesDto>,
+    pub focus_indicators: Vec<FocusIndicatorDto>,
+    /// Reference years shown per Focus indicator (`Y .. Y + n − 1`).
+    pub focus_reference_years: u8,
+}
+
+/// The closed macro catalog of `ECO` / `ECAL` (static; no storage read).
+#[tauri::command]
+#[specta::specta]
+#[must_use]
+pub fn macro_catalog() -> MacroCatalogDto {
+    let series = MACRO_CATALOG
+        .iter()
+        .map(|row| MacroSeriesDto {
+            series_id: row.series_id.to_owned(),
+            region: row.region.as_str().to_owned(),
+            label: row.label.to_owned(),
+            unit: row.unit.to_owned(),
+            frequency: match row.frequency {
+                MacroFrequency::Daily => "daily",
+                MacroFrequency::Weekly => "weekly",
+                MacroFrequency::Monthly => "monthly",
+                MacroFrequency::Quarterly => "quarterly",
+                _ => "annual",
+            }
+            .to_owned(),
+            source: match row.source {
+                MacroSource::BcbSgs => "bcb_sgs",
+                MacroSource::BcbFocus => "bcb_focus",
+                MacroSource::IbgeSidra => "ibge_sidra",
+                _ => "fred_alfred",
+            }
+            .to_owned(),
+            transform: match row.transform {
+                ChartTransform::Level => "level",
+                ChartTransform::YoyPercent => "yoy_percent",
+                ChartTransform::PeriodChange => "period_change",
+                _ => "qoq_annualized_percent",
+            }
+            .to_owned(),
+            calendar_product: match row.calendar_link {
+                Some(CalendarLink::IbgeProduct(product)) => Some(product.to_owned()),
+                _ => None,
+            },
+        })
+        .collect();
+    let focus_indicators = FOCUS_ANNUAL_INDICATORS
+        .iter()
+        .map(|i| FocusIndicatorDto {
+            token: i.token.to_owned(),
+            label: i.label.to_owned(),
+            unit: i.unit.to_owned(),
+        })
+        .collect();
+    MacroCatalogDto {
+        series,
+        focus_indicators,
+        focus_reference_years: u8::try_from(FOCUS_REFERENCE_YEARS).unwrap_or(3),
+    }
+}
+
 /// Storage readiness, without paths.
 ///
 /// # Errors
@@ -643,6 +1217,144 @@ mod tests {
         // Valid arguments reach storage.
         let r = dataset_arrow_bytes(no_storage(), &dataset_args(DATASET_REF_SNAPSHOT, at)).await;
         assert!(matches!(r, Err(IpcError::NotReady { component }) if component == "storage"));
+    }
+
+    /// Brief PR2 test: every `fetch_macro_*` / `fetch_econ_calendar_arrow` read without
+    /// `asOfUtc` (missing, empty, or a date without a time and offset) is rejected before
+    /// storage is touched (Rule D3); valid arguments reach storage.
+    #[tokio::test]
+    async fn macro_reads_require_as_of() {
+        let no_storage = || {
+            Err(IpcError::NotReady {
+                component: "storage".into(),
+            })
+        };
+        let as_of_field = |r: &Result<Vec<u8>, IpcError>| matches!(r, Err(IpcError::InvalidArgument { field, .. }) if field == "asOfUtc");
+        for as_of in [None, Some(""), Some("2026-12-09")] {
+            let as_of = as_of.map(str::to_owned);
+            let r = macro_vintages_arrow_bytes(
+                no_storage(),
+                &MacroVintagesArrowArgs {
+                    series_id: "bcb.sgs.432".into(),
+                    obs_from: None,
+                    obs_to: None,
+                    as_of_utc: as_of.clone(),
+                },
+            )
+            .await;
+            assert!(as_of_field(&r), "vintages {as_of:?}: {r:?}");
+            let r = macro_monitor_arrow_bytes(
+                no_storage(),
+                &MacroMonitorArrowArgs {
+                    region: "BR".into(),
+                    focus: false,
+                    as_of_utc: as_of.clone(),
+                },
+            )
+            .await;
+            assert!(as_of_field(&r), "monitor {as_of:?}: {r:?}");
+            let r = econ_calendar_arrow_bytes(
+                no_storage(),
+                &EconCalendarArrowArgs {
+                    from_utc: "2026-12-01T00:00:00Z".into(),
+                    to_utc: "2027-01-01T00:00:00Z".into(),
+                    regions: vec![],
+                    as_of_utc: as_of.clone(),
+                },
+            )
+            .await;
+            assert!(as_of_field(&r), "calendar {as_of:?}: {r:?}");
+            let r = macro_pit_arrow_bytes(
+                no_storage(),
+                &MacroPitArrowArgs {
+                    series_id: "bcb.sgs.432".into(),
+                    as_of_utc: as_of.clone().unwrap_or_default(),
+                    include_preliminary: true,
+                    start_date: None,
+                },
+            )
+            .await;
+            assert!(as_of_field(&r), "pit {as_of:?}: {r:?}");
+        }
+        let at = Some("2026-12-09T12:00:00Z".to_owned());
+        let r = macro_monitor_arrow_bytes(
+            no_storage(),
+            &MacroMonitorArrowArgs {
+                region: "EU".into(),
+                focus: false,
+                as_of_utc: at.clone(),
+            },
+        )
+        .await;
+        assert!(matches!(r, Err(IpcError::InvalidArgument { field, .. }) if field == "region"));
+        let r = macro_monitor_arrow_bytes(
+            no_storage(),
+            &MacroMonitorArrowArgs {
+                region: "US".into(),
+                focus: true,
+                as_of_utc: at.clone(),
+            },
+        )
+        .await;
+        assert!(matches!(r, Err(IpcError::InvalidArgument { field, .. }) if field == "focus"));
+        let r = macro_vintages_arrow_bytes(
+            no_storage(),
+            &MacroVintagesArrowArgs {
+                series_id: "bcb.sgs.432".into(),
+                obs_from: Some("2026-12-02".into()),
+                obs_to: Some("2026-12-01".into()),
+                as_of_utc: at.clone(),
+            },
+        )
+        .await;
+        assert!(matches!(r, Err(IpcError::InvalidArgument { field, .. }) if field == "obsFrom"));
+        let r = macro_pit_arrow_bytes(
+            no_storage(),
+            &MacroPitArrowArgs {
+                series_id: "bcb.sgs.432".into(),
+                as_of_utc: "2026-12-09T12:00:00Z".into(),
+                include_preliminary: true,
+                start_date: Some("2026/01/01".into()),
+            },
+        )
+        .await;
+        assert!(matches!(r, Err(IpcError::InvalidArgument { field, .. }) if field == "startDate"));
+        // Valid arguments reach storage.
+        let r = macro_monitor_arrow_bytes(
+            no_storage(),
+            &MacroMonitorArrowArgs {
+                region: "BR".into(),
+                focus: true,
+                as_of_utc: at,
+            },
+        )
+        .await;
+        assert!(matches!(r, Err(IpcError::NotReady { component }) if component == "storage"));
+    }
+
+    #[test]
+    fn macro_catalog_is_closed_and_focus_ids_cover_new_year() {
+        let catalog = macro_catalog();
+        assert_eq!(catalog.series.len(), 18);
+        assert_eq!(catalog.focus_indicators.len(), 5);
+        let ipca = catalog
+            .series
+            .iter()
+            .find(|s| s.series_id == "ibge.sidra.1737.63")
+            .unwrap();
+        assert_eq!(ipca.region, "BR");
+        assert_eq!(ipca.source, "ibge_sidra");
+        assert!(ipca.calendar_product.is_some());
+        let at: jiff::Timestamp = "2027-01-01T01:00:00Z".parse().unwrap();
+        let ids = monitor_series(MacroRegion::Br, true, at).unwrap();
+        // 2026 (the São Paulo year at that instant) .. 2029.
+        for id in ["bcb.focus.anuais.IPCA.2026", "bcb.focus.anuais.IGP_M.2029"] {
+            assert!(ids.iter().any(|s| s.as_str() == id), "{id}");
+        }
+        assert_eq!(
+            monitor_series(MacroRegion::Br, false, at).unwrap().len(),
+            10
+        );
     }
 
     #[test]

@@ -29,6 +29,8 @@ export const CONTROL_COMMANDS = [
   "set_provider_opt_in",
   "request_ohlcv_sync",
   "request_fundamentals_sync",
+  "request_macro_sync",
+  "macro_catalog",
 ] as const;
 
 export type ControlCommandName = (typeof CONTROL_COMMANDS)[number];

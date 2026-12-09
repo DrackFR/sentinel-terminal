@@ -3,6 +3,8 @@
 // (S3/D4); the widget keeps no cache of its own (S4). Never used in demo mode.
 // Vertical slice 2: `syncFundamentals` does the same for issuer fundamentals, re-read through
 // `fetch_dataset_arrow` (`ref.profile`, `ref.snapshot`, `fa.statements`).
+// Vertical slice 3: `syncMacro` syncs one closed macro dataset of a region (`macro_series` |
+// `econ_calendar`, `BR` | `US`), re-read through `fetch_macro_*` / `fetch_econ_calendar_arrow`.
 import type { DataHubClient } from "../../../registry/contracts";
 
 /** `OhlcvSyncDto` (bindings.ts), as far as the widgets read it. */
@@ -61,8 +63,17 @@ function errorOf(err: unknown): { kind: string; code: string; field: string } {
 export const RAW_PRICES_REFUSED_LEAD = "Your brapi plan does not include unadjusted prices,";
 export const RAW_PRICES_REFUSED_REST = "so Brazilian price history cannot be stored. Use a plan with raw prices.";
 
-/** What a sync fetches: daily bars (default) or issuer fundamentals (vertical slice 2). */
-export type SyncKind = "history" | "fundamentals";
+/** What a sync fetches: daily bars (default), issuer fundamentals (vertical slice 2) or macro
+ *  data (vertical slice 3). */
+export type SyncKind = "history" | "fundamentals" | "macro";
+
+/** The macro datasets and regions of `request_macro_sync` (closed). */
+export type MacroDataset = "macro_series" | "econ_calendar";
+export type MacroRegion = "BR" | "US";
+
+/** The US macro source needs the user's FRED key (BYOK, KEYS row `fred_alfred`). */
+export const FRED_KEY_LEAD = "Add your FRED key in KEYS.";
+export const FRED_KEY_REST = "US macro data uses your own FRED API key.";
 
 /** The one mapping from a failed sync to the typed empty state shown by G, DES and QM (white lead,
  *  dimmed continuation): a short plain sentence for every code a user can hit. Never echoes input. */
@@ -70,13 +81,15 @@ export function syncFailure(err: unknown, what: SyncKind = "history"): HostSyncR
   const { kind, code, field } = errorOf(err);
   const fail = (c: string, lead: string, rest: string): HostSyncResult => ({ kind: "error", code: c, lead, rest });
   const fundamentals = what === "fundamentals";
-  const failed = fundamentals ? "Fundamentals sync failed." : "History sync failed.";
-  const storedOnly = fundamentals ? "Showing stored filings only." : "Showing stored bars only.";
+  const macro = what === "macro";
+  const failed = macro ? "Macro sync failed." : fundamentals ? "Fundamentals sync failed." : "History sync failed.";
+  const storedOnly = macro ? "Showing stored data only." : fundamentals ? "Showing stored filings only." : "Showing stored bars only.";
   if (kind === "invalid_argument" && field === "exchange") {
     return fail("EXCHANGE_REQUIRED", "Qualify the symbol.", "Type it with its exchange, for example PETR4 B3.");
   }
   if (kind === "vault_locked") {
-    return fail("VAULT_LOCKED", "Vault locked.", fundamentals ? "Unlock it in KEYS to fetch filings." : "Unlock it in KEYS to fetch history.");
+    const unlock = macro ? "Unlock it in KEYS to fetch US macro data." : fundamentals ? "Unlock it in KEYS to fetch filings." : "Unlock it in KEYS to fetch history.";
+    return fail("VAULT_LOCKED", "Vault locked.", unlock);
   }
   if (kind !== "host") return fail(kind.toUpperCase(), failed, storedOnly);
   switch (code) {
@@ -84,7 +97,9 @@ export function syncFailure(err: unknown, what: SyncKind = "history"): HostSyncR
     case "HOST_RESTARTED":
       return fail(code, "Data host offline.", storedOnly);
     case "MISSING_CREDENTIAL":
-      // The only fundamentals source with a credential is SEC EDGAR (its contact User-Agent).
+      // The only macro source with a credential is FRED (US); the only fundamentals source
+      // with one is SEC EDGAR (its contact User-Agent).
+      if (macro) return fail(code, FRED_KEY_LEAD, FRED_KEY_REST);
       return fundamentals
         ? fail(code, "Add your SEC contact in KEYS.", "SEC filings need a contact name and email.")
         : fail(code, "No API key for this market.", "Add one in KEYS.");
@@ -93,6 +108,7 @@ export function syncFailure(err: unknown, what: SyncKind = "history"): HostSyncR
     case "IDENTITY_MISMATCH":
       return fail(code, "Listing not verified.", "The symbol could not be matched to this instrument.");
     case "NO_ROUTE":
+      if (macro) return fail(code, "No macro source for this region yet.", storedOnly);
       return fail(code, "No source for this exchange.", fundamentals ? "Filings are not available here yet." : "Daily history is not available here yet.");
     case "PRODUCER_BASIS":
     case "PROVIDER_PLAN_UNSUPPORTED":
@@ -144,9 +160,27 @@ export async function syncFundamentals(
   return runSync(hub, "request_fundamentals_sync", args, "fundamentals", alive, opts);
 }
 
+/**
+ * Asks the host to sync one closed macro dataset for a region (the region's whole catalog; the
+ * UI never sends series ids), with the retry, cold-start and failure mapping of `syncDailyBars`.
+ * `force` bypasses only the host's freshness cooldown (6 h series, 24 h calendar). `reload` means
+ * the widget re-reads `fetch_macro_monitor_arrow` / `fetch_macro_vintages_arrow` /
+ * `fetch_econ_calendar_arrow`. US `MISSING_CREDENTIAL` maps to "Add your FRED key in KEYS".
+ */
+export async function syncMacro(
+  hub: DataHubClient,
+  dataset: MacroDataset,
+  region: MacroRegion,
+  force: boolean,
+  alive: () => boolean,
+  opts: SyncOptions = {},
+): Promise<HostSyncResult> {
+  return runSync(hub, "request_macro_sync", { dataset, region, force }, "macro", alive, opts);
+}
+
 async function runSync(
   hub: DataHubClient,
-  command: "request_ohlcv_sync" | "request_fundamentals_sync",
+  command: "request_ohlcv_sync" | "request_fundamentals_sync" | "request_macro_sync",
   args: Readonly<Record<string, unknown>>,
   what: SyncKind,
   alive: () => boolean,
