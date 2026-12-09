@@ -4,6 +4,8 @@ pub mod attribution;
 pub mod capture;
 pub mod fold;
 pub mod ids;
+#[cfg(sentinel_has_macro_intl)]
+pub mod intl_adapter;
 pub mod meta;
 pub mod period;
 pub mod release;

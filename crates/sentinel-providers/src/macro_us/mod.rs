@@ -13,6 +13,8 @@ pub mod eia;
 pub mod fiscal;
 
 pub use common::ids::{format_series_id, parse_series_id, UsSeriesKey};
+#[cfg(sentinel_has_macro_intl)]
+pub use common::intl_adapter::register_us_prefixes;
 
 use sentinel_core::ProviderManifest;
 
