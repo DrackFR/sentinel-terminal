@@ -122,7 +122,7 @@ impl From<&DataHubTopic> for DataHubRequestSnapshotDto {
 ///
 /// # Errors
 /// [`FORBIDDEN_ROLE`] for [`ClientRole::Squant`].
-pub const fn authorize_request_snapshot(role: ClientRole) -> Result<(), &'static str> {
+pub fn authorize_request_snapshot(role: ClientRole) -> Result<(), &'static str> {
     match role {
         ClientRole::Desktop | ClientRole::Admin => Ok(()),
         ClientRole::Squant => Err(FORBIDDEN_ROLE),
@@ -679,6 +679,27 @@ mod tests {
         assert_eq!(gate.next_due(), Some(t0 + 2_000 * MS));
         assert!(gate.take_due(t0 + 1_999 * MS).is_empty());
         assert_eq!(gate.take_due(t0 + 2_000 * MS), vec![book]);
+    }
+
+    #[test]
+    fn gate_merges_a_late_request_with_the_pending_mark_into_one_forward() {
+        let t0 = Instant::now();
+        let mut gate = SnapshotRequestGate::new(SNAPSHOT_REQUEST_MIN_INTERVAL);
+        let book = topic("market:book:BBG000B9XRY4");
+        assert_eq!(gate.request(&book, t0), SnapshotRequestDecision::Forward);
+        assert_eq!(
+            gate.request(&book, t0 + 300 * MS),
+            SnapshotRequestDecision::Pending
+        );
+        // The caller's timer fires late: a request after the window ended arrives before
+        // any take_due. It forwards at once and carries the pending mark with it.
+        assert_eq!(
+            gate.request(&book, t0 + 1_200 * MS),
+            SnapshotRequestDecision::Forward
+        );
+        assert_eq!(gate.next_due(), None);
+        assert!(gate.take_due(t0 + 1_200 * MS).is_empty());
+        assert!(gate.take_due(t0 + 2_200 * MS).is_empty());
     }
 
     #[test]
