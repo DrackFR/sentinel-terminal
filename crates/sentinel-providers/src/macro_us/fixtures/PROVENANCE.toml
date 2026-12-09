@@ -36,3 +36,51 @@ file = "bls/error_not_processed.json"
 kind = "synthetic"
 shape_source = "https://www.bls.gov/developers/api_signature_v2.htm"
 created = "2026-12-08"
+
+[[fixtures]]
+file = "bea/success.json"
+kind = "synthetic"
+shape_source = "https://apps.bea.gov/api/_pdf/bea_web_service_api_user_guide.pdf"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "bea/empty.json"
+kind = "synthetic"
+shape_source = "https://apps.bea.gov/api/_pdf/bea_web_service_api_user_guide.pdf"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "bea/revision_v1.json"
+kind = "synthetic"
+shape_source = "https://apps.bea.gov/api/_pdf/bea_web_service_api_user_guide.pdf"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "bea/revision_v2.json"
+kind = "synthetic"
+shape_source = "https://apps.bea.gov/api/_pdf/bea_web_service_api_user_guide.pdf"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "bea/error_code1.json"
+kind = "synthetic"
+shape_source = "https://apps.bea.gov/api/_pdf/bea_web_service_api_user_guide.pdf"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "bea/error_code7.json"
+kind = "synthetic"
+shape_source = "https://apps.bea.gov/api/_pdf/bea_web_service_api_user_guide.pdf"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "bea/error_results_array.json"
+kind = "synthetic"
+shape_source = "https://apps.bea.gov/api/_pdf/bea_web_service_api_user_guide.pdf"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "bea/duplicates.json"
+kind = "synthetic"
+shape_source = "https://apps.bea.gov/api/_pdf/bea_web_service_api_user_guide.pdf"
+created = "2026-12-08"

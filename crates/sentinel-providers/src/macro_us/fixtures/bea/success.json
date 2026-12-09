@@ -1,0 +1,91 @@
+{
+  "BEAAPI": {
+    "Request": {
+      "RequestParam": [
+        { "ParameterName": "USERID", "ParameterValue": "00000000-1111-2222-3333-444444444444" },
+        { "ParameterName": "METHOD", "ParameterValue": "GETDATA" },
+        { "ParameterName": "DATASETNAME", "ParameterValue": "NIPA" },
+        { "ParameterName": "TABLENAME", "ParameterValue": "T10101" }
+      ]
+    },
+    "Results": {
+      "Data": [
+        {
+          "TableName": "T10101",
+          "SeriesCode": "A191RL",
+          "LineNumber": "1",
+          "LineDescription": "Gross domestic product",
+          "TimePeriod": "2026Q3",
+          "METRIC_NAME": "Fisher Quantity Index",
+          "CL_UNIT": "Percent change",
+          "UNIT_MULT": "6",
+          "DataValue": "23,456.7",
+          "NoteRef": "T10101"
+        },
+        {
+          "TableName": "T10101",
+          "SeriesCode": "A191RL",
+          "LineNumber": "1",
+          "LineDescription": "Gross domestic product",
+          "TimePeriod": "2026Q2",
+          "METRIC_NAME": "Fisher Quantity Index",
+          "CL_UNIT": "Percent change",
+          "UNIT_MULT": "6",
+          "DataValue": "-0.5",
+          "NoteRef": "T10101"
+        },
+        {
+          "TableName": "T10101",
+          "SeriesCode": "A191RL",
+          "LineNumber": "1",
+          "LineDescription": "Gross domestic product",
+          "TimePeriod": "2026Q1",
+          "METRIC_NAME": "Fisher Quantity Index",
+          "CL_UNIT": "Percent change",
+          "UNIT_MULT": "6",
+          "DataValue": "(NA)",
+          "NoteRef": "T10101"
+        },
+        {
+          "TableName": "T10101",
+          "SeriesCode": "A191RL",
+          "LineNumber": "1",
+          "LineDescription": "Gross domestic product",
+          "TimePeriod": "2025Q4",
+          "METRIC_NAME": "Fisher Quantity Index",
+          "CL_UNIT": "Percent change",
+          "UNIT_MULT": "6",
+          "DataValue": "(D)",
+          "NoteRef": "T10101"
+        },
+        {
+          "TableName": "T10101",
+          "SeriesCode": "A191RL",
+          "LineNumber": "1",
+          "LineDescription": "Gross domestic product",
+          "TimePeriod": "2025Q3",
+          "METRIC_NAME": "Fisher Quantity Index",
+          "CL_UNIT": "Percent change",
+          "UNIT_MULT": "6",
+          "DataValue": "---",
+          "NoteRef": "T10101"
+        },
+        {
+          "TableName": "T10101",
+          "SeriesCode": "OTHER1",
+          "LineNumber": "2",
+          "LineDescription": "Other component",
+          "TimePeriod": "2026Q3",
+          "METRIC_NAME": "Fisher Quantity Index",
+          "CL_UNIT": "Percent change",
+          "UNIT_MULT": "0",
+          "DataValue": "1.2",
+          "NoteRef": "T10101"
+        }
+      ],
+      "Notes": [
+        { "NoteRef": "T10101", "NoteText": "Synthetic NIPA note." }
+      ]
+    }
+  }
+}

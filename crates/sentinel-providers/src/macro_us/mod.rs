@@ -5,6 +5,7 @@
 //! `known_at` conservatively under Rule D3 via [`common::release::ReleaseSource`] and
 //! [`common::fold::fold_us_capture`].
 
+pub mod bea;
 pub mod bls;
 pub mod common;
 

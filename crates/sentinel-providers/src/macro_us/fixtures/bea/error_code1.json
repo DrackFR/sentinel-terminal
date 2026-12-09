@@ -1,0 +1,13 @@
+{
+  "BEAAPI": {
+    "Request": {
+      "RequestParam": [
+        { "ParameterName": "USERID", "ParameterValue": "00000000-1111-2222-3333-444444444444" }
+      ]
+    },
+    "Error": {
+      "APIErrorCode": "1",
+      "APIErrorDescription": "Invalid UserID 00000000-1111-2222-3333-444444444444"
+    }
+  }
+}

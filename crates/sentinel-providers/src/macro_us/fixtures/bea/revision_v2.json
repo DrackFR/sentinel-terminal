@@ -1,0 +1,21 @@
+{
+  "BEAAPI": {
+    "Request": {
+      "RequestParam": [
+        { "ParameterName": "USERID", "ParameterValue": "00000000-1111-2222-3333-444444444444" }
+      ]
+    },
+    "Results": {
+      "Data": [
+        {
+          "SeriesCode": "A191RL",
+          "LineDescription": "Gross domestic product",
+          "TimePeriod": "2026Q3",
+          "CL_UNIT": "Percent change",
+          "UNIT_MULT": "0",
+          "DataValue": "2.7"
+        }
+      ]
+    }
+  }
+}
