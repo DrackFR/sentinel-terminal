@@ -125,7 +125,8 @@ async fn eod_raw_bars_are_separated_from_corporate_actions() {
         .find(|e| e.ex_date == date(2026, 11, 23))
         .unwrap();
     assert_eq!(div.cash_amount, Some(0.5));
-    assert_eq!(div.known_at, ts("2026-11-05T00:00:00Z"));
+    // `approvedOn` 2026-11-05: start of 11-06 in America/Sao_Paulo (D3, SPEC-0028 §4.4.7).
+    assert_eq!(div.known_at, ts("2026-11-06T03:00:00Z"));
     assert_eq!(div.record_date, Some(date(2026, 11, 19)));
     assert_eq!(div.pay_date, Some(date(2026, 12, 18)));
     assert_eq!(div.currency.as_str(), "BRL");
@@ -351,7 +352,8 @@ async fn vendor_ex_date_is_kept_without_last_date_prior() {
     let div = &out.corporate_actions[1];
     assert_eq!(div.cash_amount, Some(0.3));
     assert_eq!(div.pay_date, Some(date(2026, 10, 30)));
-    assert_eq!(div.known_at, ts("2026-09-01T00:00:00Z"));
+    // `approvedOn` 2026-09-01: start of 09-02 in America/Sao_Paulo (D3, SPEC-0028 §4.4.7).
+    assert_eq!(div.known_at, ts("2026-09-02T03:00:00Z"));
     let split = &out.corporate_actions[0];
     assert_eq!((split.ratio_numerator, split.ratio_denominator), (3.0, 1.0));
     // Only the action with neither date is dropped, and it is counted explicitly.

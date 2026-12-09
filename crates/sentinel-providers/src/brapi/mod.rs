@@ -40,9 +40,11 @@
 //!     `record_date` = `lastDatePrior` (data com) when present, otherwise `None`. An
 //!     action with **neither** date cannot be placed in time: it is dropped, logged and
 //!     counted in [`BrapiOutput::undated_actions_dropped`].
-//!   * `known_at` = `approvedOn`; when it is missing, the **first-capture instant** of the
-//!     injectable [`Clock`] (Amendment A3), never the caller's `as_of_date`. Events whose
-//!     `known_at` is after the request's `as_of_date` are dropped (no look-ahead).
+//!   * `known_at` = the start of the day after `approvedOn` in `America/Sao_Paulo`
+//!     (date-only field, Rule D3, SPEC-0028 §4.4.7); when it is missing, the
+//!     **first-capture instant** of the injectable [`Clock`] (Amendment A3), never the
+//!     caller's `as_of_date`. Events whose `known_at` is after the request's
+//!     `as_of_date` are dropped (no look-ahead).
 //! * **Freshness (Rule D5):** 5-minute intraday -> [`FreshnessBadge::DelayedShort`]
 //!   (`L`); end-of-day -> [`FreshnessBadge::DelayedEod`] (`*`).
 //! * **Budget:** a configurable monthly request budget (default 500,000 for Brapi Pro)
@@ -72,8 +74,8 @@ use crate::manifest::{parse_manifest, BRAPI_TOML};
 use crate::official::b3_cotahist::calendar::next_trading_session_after;
 use crate::official::clock::{system_clock, Clock};
 use crate::official::common::{
-    date_to_ns, date_to_timestamp, parse_iso_date, provider_id, resolve_figi, timestamp_date,
-    NANOS_PER_DAY,
+    date_known_at, date_to_ns, parse_iso_date, provider_id, resolve_figi, sao_paulo,
+    timestamp_date, NANOS_PER_DAY,
 };
 
 const PROVIDER: &str = "brapi";
@@ -706,9 +708,10 @@ impl Brapi {
                 );
                 return Ok(());
             };
-            // `approvedOn` is vendor data; without it, first-capture instant (A3).
+            // `approvedOn` is a date-only vendor field: start of the next day in
+            // America/Sao_Paulo (D3, SPEC-0028 §4.4.7); without it, first capture (A3).
             let known_at = match approved {
-                Some(a) => date_to_timestamp(parse_iso_date(PROVIDER, a)?)?,
+                Some(a) => date_known_at(parse_iso_date(PROVIDER, a)?, sao_paulo()?)?,
                 None => captured_at,
             };
             if known_at > as_of {

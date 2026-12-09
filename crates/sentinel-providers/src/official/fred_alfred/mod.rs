@@ -39,7 +39,7 @@ use serde::Deserialize;
 use crate::error::ProviderError;
 use crate::http::{Auth, GatewayRequest, HttpGateway, SecretString};
 use crate::manifest::{parse_manifest, FRED_ALFRED_TOML};
-use crate::official::common::{provider_id, timestamp_date};
+use crate::official::common::{date_known_at, provider_id, timestamp_date};
 
 const PROVIDER: &str = "fred_alfred";
 /// Observations endpoint.
@@ -117,28 +117,19 @@ fn chicago() -> Result<&'static jiff::tz::TimeZone, ProviderError> {
         .map_err(|e| ProviderError::Unsupported(format!("{FRED_TZ} timezone unavailable: {e}")))
 }
 
-/// Start of `date + days` in `America/Chicago` (`.later()` on DST ambiguity).
-fn chicago_start_of(date: Date, days: i64) -> Result<Timestamp, ProviderError> {
-    let day = date
-        .checked_add(jiff::Span::new().days(days))
-        .map_err(|e| ProviderError::parse(PROVIDER, e.to_string()))?;
-    chicago()?
-        .to_ambiguous_zoned_datetime(day.at(0, 0, 0, 0))
-        .later()
-        .map(|z| z.timestamp())
-        .map_err(|e| ProviderError::parse(PROVIDER, e.to_string()))
-}
-
 /// `known_at` of an ALFRED `realtime_start` date: the start of the next day in
 /// `America/Chicago` (SPEC-0028 §4.6.5).
 pub fn realtime_start_known_at(realtime_start: Date) -> Result<Timestamp, ProviderError> {
-    chicago_start_of(realtime_start, 1)
+    date_known_at(realtime_start, chicago()?)
 }
 
 /// Exclusive end of an inclusive ALFRED `realtime_end` date E: the start of E + 2
 /// days in `America/Chicago`, i.e. the `known_at` of the vintage starting on E + 1.
 pub fn realtime_end_exclusive(realtime_end: Date) -> Result<Timestamp, ProviderError> {
-    chicago_start_of(realtime_end, 2)
+    let day_after = realtime_end
+        .tomorrow()
+        .map_err(|e| ProviderError::parse(PROVIDER, e.to_string()))?;
+    date_known_at(day_after, chicago()?)
 }
 
 /// Fast `YYYY-MM-DD` parser.
