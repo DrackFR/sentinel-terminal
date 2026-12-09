@@ -1,6 +1,7 @@
 # Bloomberg BQuant — Feature Inventory & SQuant Replication Map
 
 - **Date:** 2026-12-08
+- **Note (2026-12-09):** the Specs (SPEC-0009/0015/0016/0018) and ADR-0002 are authoritative. The query language is named **SQQ** (owner decision); "SSQL" below is the rejected draft name. The notebook engine is embedded Jupyter; Marimo, including any Marimo import path or "keep Marimo optional" option below, is dropped (ADR-0002 §2).
 - **Type:** Research artifact (non-normative). It does not amend any Spec. Every Spec change it suggests must go through the normal Spec/errata process.
 - **Purpose:** Inventory BQuant's public feature surface (platform, query language, libraries, AI assistant, app patterns). Map each capability to an SQuant equivalent built only on permissive OSS, and list what the SSQL draft (`specs/SPEC-0015-squant-sdk-and-query.md` §4.5–§4.8) is missing.
 - **Naming rule:** Bloomberg product and API names appear only where we describe *their* product. Every "our equivalent" uses Sentinel names: **SQuant**, **SSQL** (the SPEC-0015 "SQuant Query"), `import squant as sq`, **Studio** (`QNT`), `.NAME` dot-apps, `WIDGETS`.

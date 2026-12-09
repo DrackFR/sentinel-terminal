@@ -3,6 +3,7 @@
 **Date:** 2026-12-08. **Audience:** Architect (amending SPEC-0009/0015/0016/0018) and the human owner.
 **Input decision (human owner):** Jupyter will be embedded and replace Marimo as the SQuant notebook engine.
 **Status:** research and design only. No code, spec or governance file was changed.
+**Superseded where it differs (note added 2026-12-09):** SPEC-0009 A2, SPEC-0015 A1, SPEC-0016 A1, SPEC-0018 A1 and ADR-0002 are authoritative; the query language is named **SQQ** (`%%sqq`), not SSQL, and paths, budgets and server topology are those of the Specs.
 
 **How the evidence was gathered.**
 - On this machine (Windows 11, CPython 3.12.10), a scratch venv was created on 2026-12-08 at `%LOCALAPPDATA%\Temp\sq-jupyter-research\venv`. It holds the full candidate set: `jupyterlab jupyter_server jupyter_client ipykernel ipywidgets bqplot ipydatagrid plotly anywidget voila jupytext nbconvert jupyter-collaboration jupyterlab-lsp python-lsp-server debugpy`, installed with pip.
@@ -330,7 +331,7 @@ Launch: `{env}\Scripts\python.exe -m squant._runtime.jupyter.server` is a thin w
 | `jupyter-collaboration` 5.0.4 (+`jupyter-server-ydoc`, `pycrdt` MIT, `sqlite-anyio` MIT) | Licence-clean but not in F0 (§3.7) |
 | `marimo` (+`docutils` exception) | Dropped (§7). The `docutils` reviewed exception in SPEC-0015 §4.12 can be removed. |
 
-**Reviewed exceptions to request (S6):** `libzmq` (in pyzmq, MPL-2.0, unmodified; already listed), `certifi` (MPL-2.0, data file only, unmodified), `fqdn` (MPL-2.0, unmodified). The MPL obligation is to make source available for those files if modified; we do not modify them.
+**Reviewed exceptions to request (S6):** `libzmq` (in pyzmq, MPL-2.0, unmodified; already listed), `certifi` (MPL-2.0, data file only, unmodified), `fqdn` (MPL-2.0, unmodified). *(Corrected 2026-12-09.)* MPL-2.0 obligations apply even to unmodified files whenever we distribute them: in Executable Form (libzmq inside `_zmq.pyd`) recipients must be told how to obtain the Source Code Form (§3.2(a)), and licence notices must be kept (§3.3–§3.4). Modification would add the duty to publish our changes; we do not modify these files. See SPEC-0009 §4.12.3 for the distribution model and notice file.
 
 ### 6.2 npm (bundled, prebuilt — read from every `share/jupyter/**/third-party-licenses.json` in the install, 23 files) **[source]**
 

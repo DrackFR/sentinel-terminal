@@ -17,13 +17,14 @@
 > - **Foundation contract additions (A1, precise hooks consumed by SPEC-0013 and SPEC-0015+):** layered environment provisioning API incl. external uv projects (§4.5, SPEC-0013 R1), job API incl. dedicated pools and Rust-side batch reads (§4.6, SPEC-0013 R2/R3), host-service reverse calls (§4.7), per-job network egress policy (§4.8), notebook-engine launch/session contract (§4.9, *replaced by A2*), per-project scratch store with quota (§4.10), frozen `DotWidgetSpec` shape (§4.11). They live inside this Spec's boundary and add acceptance criteria marked *(A1)* in §7. No existing criterion is relaxed.
 >
 > **Amendment A2 (2026-12-08, Architect — human-owner decisions of 2026-12-08: Jupyter embedded, Marimo dropped, language named "SQQ"; owner sign-off on licence exceptions, Studio RAM budget and code font; Tech Lead governance items).** Recorded in `docs/adr/ADR-0002-squant-jupyter-notebook-engine.md`. The body is edited in place; every changed passage is marked *(A2)*.
-> - **Notebook engine (binding, owner: "Jupyter will be embedded").** SQuant's notebook engine is **JupyterLab 4.x** served by **one Rust-supervised loopback `jupyter_server`** (token auth) per role, embedded by SPEC-0016 in a sandboxed cross-origin iframe. **Rust starts every kernel**: a thin Python `KernelProvisioner` (`squant-broker`) forwards spawn/poll/signal/kill to the Rust **`KernelBroker`**, so `ipykernel` runs with exactly this Spec's worker sandbox (`env_clear` allowlist, audit hooks, Job Object, `SQUANT_HOST_CHANNEL` nonce). **Voilà** serves notebook apps. `.ipynb` (nbformat ≥ 4.5) is canonical, paired with jupytext `py:percent`. **Marimo is dropped entirely** — no Marimo dependency, server, file format, conversion path or template remains in any SQuant Spec. §4.4 and §4.9 are replaced; §1, §4.1, §4.5, §4.6, §4.8, §4.11, §5, §6, §7 are amended.
+> - **Notebook engine (binding, owner: "Jupyter will be embedded").** SQuant's notebook engine is **JupyterLab 4.x** served by **one Rust-supervised loopback `jupyter_server`** (token auth) *(A2-r1: per open project / app version, §4.9.1; was "per role")*, embedded by SPEC-0016 in a sandboxed cross-origin iframe. **Rust starts every kernel**: a thin Python `KernelProvisioner` (`squant-broker`) forwards spawn/poll/signal/kill to the Rust **`KernelBroker`**, so `ipykernel` runs with exactly this Spec's worker sandbox (`env_clear` allowlist, audit hooks, Job Object, `SQUANT_HOST_CHANNEL` nonce). **Voilà** serves notebook apps. `.ipynb` (nbformat ≥ 4.5) is canonical, paired with jupytext `py:percent`. **Marimo is dropped entirely** — no Marimo dependency, server, file format, conversion path or template remains in any SQuant Spec. §4.4 and §4.9 are replaced; §1, §4.1, §4.5, §4.6, §4.8, §4.11, §5, §6, §7 are amended.
 > - **Language name (binding, owner).** The SQuant query language is **SQQ** (SQuant Query); files `.sqq`; Python `sq.query(...)`. The `%%sqq` cell magic (§4.9.6) uses this name.
 > - **Owner sign-off received 2026-12-08 (binding, no longer proposals):** (a) reviewed licence exceptions **`certifi` (MPL-2.0), `fqdn` (MPL-2.0), `elkjs` (EPL-2.0, compiled into the JupyterLab core bundle)** — same treatment as the existing libzmq MPL-2.0 exception: exact version pins, written justification, used unmodified; **`dompurify` taken under Apache-2.0**; `python-lsp-server` / `jupyterlab-lsp` stay **excluded** (LGPL `docstring-to-markdown`) (§4.12). (b) A **separate Studio RAM budget of 600 MB** for one open Studio session (server + one kernel + JupyterLab frontend), measured separately from the unchanged 1,500 MB terminal budget (§5). (c) **One self-hosted OFL monospace font, code surfaces only** (notebook cells, SQQ editor, tracebacks/code output, code blocks); everything else stays Inter (consumed by SPEC-0016's theme extension; the `apps/desktop/AGENTS.md` §2 wording is in ADR-0002).
 > - **Milestones (§8, new).** **M1** = runtime core (uv provisioner, pool, jobs incl. `JobKind::Notebook`, shm bridge, host services, egress, scratch, dot-widget runner, `squant` package core) — startable now (`uv` 0.13.13 is installed on the dev machine). **M2** = Jupyter (`JupyterManager`, `KernelBroker`, provisioner package, server config hardening, lab-extension build pipeline, Jupyter-layer licence audit). M2 starts after M1 merges and has a spike checklist (§8.3) that MUST be resolved with recorded evidence before M2 is accepted.
 > - **Contract changes.** `JobKind::NotebookScript` → `JobKind::Notebook { notebook, save_executed }` (§4.6). `MarimoLaunch`/`MarimoSession`/`MarimoManager` → `JupyterLaunch`/`JupyterSession`/`JupyterManager` + `KernelBroker` + `KernelPolicyResolver` (§4.9). `NetworkPolicy::Denied` is the default for every job and every Jupyter kernel (§4.8). New audit-hook profiles deny process creation in the server and (by default) in kernels (§4.8). `DotWidgetSpec` gains additive, defaulted layout fields and four `OutputKind`s (`Bar`, `Line`, `Radar`, `Choropleth`) needed by SPEC-0016's sample apps (§4.11). New `SQuantError` variants: `JupyterUnavailable`, `TooManySessions`, `KernelOutsideProject`, `BrokerAuthFailed`, `PairDesync`.
 > - **Acceptance criteria.** The Marimo criteria are replaced by equivalent or stricter Jupyter criteria (§7, marked *(A2)*); the Marimo clause "(c)" of the resource/security criterion moves to the M2 Jupyter criterion unchanged in substance (loopback bind + token auth). No other criterion is relaxed. Residual risks introduced by Jupyter (Windows interrupt, loopback ZMQ ports guarded only by the connection key, audit-hook bypass by native code) are stated with mitigations in §4.9.8.
 > - **Lockfile hygiene (Tech Lead, binding; replaces the A1 hygiene note).** `Cargo.lock` **is committed in the same PR** as the dependency change, limited to the packages this Spec adds (and their transitive dependencies); the `git diff --stat Cargo.lock` and the list of added packages are pasted in the PR body. `python/squant/uv.lock` and `python/squant/js/package-lock.json` follow the same rule. `docs/progress.*` are still never committed from this branch.
+> - **Fix round 1 (2026-12-09, Architect — PR #66 review; every passage changed in this round is marked *(A2-r1)*).** Findings addressed: **B1** (sandboxed code can no longer write the policy files or the host state; §4.8 protected paths, §4.9.8), **I1** (one Studio server per open project and one Apps server per open app version, each with its own origin, token, in-memory cookie secret, broker pipe and runtime dir; §4.9.1–§4.9.4), **I2** (servers run only from a first-party, overlay-free server env with server-extension and lab-extension allowlists; §4.9.2, §4.9.3), **I3** (the server binds its own port and reports it over a mutually authenticated pipe; Rust checks the listener PID before any token leaves the host; kernel ports are checked before `Spawned`; pipe DACL and flags; §4.9.2–§4.9.4), **I5** (debugger off), **I6** (Apps role is a hardened `ServerApp` with the Voilà server extension, so one table covers both roles; DNS-rebinding, Origin and CSP tests), **I7** (advisory gate, §4.5.1), **I11** (`KernelPolicyResolver` implementation moves to SPEC-0016 M3), **I12/I13** (headless subset runs are defined by SPEC-0016 over unchanged `JobKind::Notebook`), **I18** (ceiling sources referenced from SPEC-0016 §4.1.1), **I19** (licence-exception distribution, notices, EPL-2.0 position, exact pins; §4.12.3), **I20** (`uv` pinned, CI ownership; §6.1), **I21** (Studio RAM measurement method; §5.1), nits (D3 instant mapping for `sq.prices`/`sq.macro`, Kalshi hard deny, exception counts, cookie/token hygiene). No acceptance criterion is relaxed; the new criteria are marked *(A2-r1)*.
 
 ---
 
@@ -43,7 +44,7 @@ The implementing agent is authorized to create or modify **ONLY** the paths list
 - `crates/sentinel-squant/Cargo.toml`
 - `crates/sentinel-squant/src/**` *(except `src/jupyter/**` (M2) and the paths reserved above)*
 - `crates/sentinel-squant/tests/**`, `crates/sentinel-squant/benches/**` *(except `tests/jupyter_*.rs`, `tests/fixtures/jupyter/**`, `benches/jupyter_bench.rs` (M2) and other Specs' files)*
-- `python/squant/**` *(Python package `squant` under `python/squant/src/squant/`, persistent worker daemon `squant._runtime`, headless notebook executor `squant._runtime.notebook_job`, `pyproject.toml`, `uv.lock`, `.python-version`, `.gitignore`, `.CMD` widget runner, `sitecustomize` egress/process guard, license-audit script, `license-allowlist.toml`, pytest suite under `python/squant/tests/`; except `src/squant/_runtime/jupyter/**`, `share/**`, `js/**` (M2) and the paths reserved above)*
+- `python/squant/**` *(Python package `squant` under `python/squant/src/squant/`, persistent worker daemon `squant._runtime`, headless notebook executor `squant._runtime.notebook_job`, `pyproject.toml`, `uv.lock`, `.python-version`, `.gitignore`, `.CMD` widget runner, `sitecustomize` egress/process/protected-path guard, license-audit script, `license-allowlist.toml`, *(A2-r1)* `advisory-waivers.toml` (§4.5.1), pytest suite under `python/squant/tests/`; except `src/squant/_runtime/jupyter/**`, `share/**`, `js/**` (M2) and the paths reserved above)*
 - `Cargo.lock` *(A2: narrow — only the packages added by this milestone; diff shown in the PR body)*
 
 ### Authorized Paths — Milestone M2 (Closed List; separate PR after M1 merges)
@@ -53,10 +54,10 @@ The implementing agent is authorized to create or modify **ONLY** the paths list
 - `crates/sentinel-squant/Cargo.toml` *(narrow: new dependencies of M2 and the `jupyter_bench` `[[bench]]` entry)*
 - `crates/sentinel-squant/tests/jupyter_*.rs`, `crates/sentinel-squant/tests/fixtures/jupyter/**`, `crates/sentinel-squant/benches/jupyter_bench.rs`
 - `python/squant/src/squant/_runtime/jupyter/**` *(new: `__init__.py`, `server.py`, `provisioner.py`, `broker_client.py`, `kernel.py`, `magics.py`)*
-- `python/squant/src/squant/_runtime/sitecustomize.py`, `python/squant/src/squant/_runtime/license_audit.py` *(narrow: `server`/`kernel` hook profiles; npm `third-party-licenses.json` parsing)*
-- `python/squant/share/jupyter/etc/**` *(new: `jupyter_server_config.d/squant.json`, `labconfig/page_config.json`, Voilà config)*
+- `python/squant/src/squant/_runtime/sitecustomize.py`, `python/squant/src/squant/_runtime/license_audit.py` *(narrow: `server`/`kernel` hook profiles; npm `third-party-licenses.json` parsing; *(A2-r1)* `--notices` output, §4.12.3)*
+- `python/squant/share/jupyter/etc/**` *(new: `jupyter_server_config.d/squant.json`, `labconfig/page_config.json`, Voilà config, *(A2-r1)* `squant/server-allowlist.json` — the pinned server-extension and lab-extension allowlist of §4.9.3)*
 - `python/squant/js/package.json`, `python/squant/js/package-lock.json`, `python/squant/js/tsconfig.base.json`, `python/squant/js/scripts/**`, `python/squant/js/fixtures/**` *(new: the lab-extension **build pipeline**, its pre-declared npm dependencies (§4.9.7) and one fixture extension; the extension **sources** under `js/packages/**` belong to SPEC-0016 M3)*
-- `python/squant/pyproject.toml`, `python/squant/uv.lock`, `python/squant/license-allowlist.toml`, `python/squant/.gitignore` *(narrow: the `jupyter` layer, the `jupyter_client.kernel_provisioners` entry point, the wheel shared-data mapping, the four approved reviewed exceptions, ignore of the lab-extension build output. Serialization rule: if a `SPEC-0015` branch that edits the same three files is open, the second branch to merge rebases; the files are never edited concurrently)*
+- `python/squant/pyproject.toml`, `python/squant/uv.lock`, `python/squant/license-allowlist.toml`, `python/squant/.gitignore` *(narrow: the `jupyter` layer, the `jupyter_client.kernel_provisioners` entry point, the wheel shared-data mapping, the four approved reviewed exceptions plus the two recorded elections/attributions of §4.12.3 *(A2-r1 count)*, the jupyter-layer entries of `advisory-waivers.toml`, ignore of the lab-extension build output. Serialization rule: if a `SPEC-0015` branch that edits the same three files is open, the second branch to merge rebases; the files are never edited concurrently)*
 - `python/squant/tests/jupyter/**`
 - `Cargo.lock` *(narrow, as in M1)*
 
@@ -110,7 +111,7 @@ pub struct WorkerResourceLimits {
 - Uses `uv` CLI to manage isolated layered virtual environments without polluting system Python.
 - Maintains warm persistent worker processes communicating over framed binary control IPC; automatically detects worker crashes/segfaults, recycles shared memory segments, and respawns a clean replacement worker without impacting host stability.
 - **Resource & Timeout Enforcement:** Applies OS-level memory/CPU ceilings (Windows Job Objects / Unix `setrlimit` & process-group kill) and hard Tokio watchdog timeout killing runaway jobs within `+250 ms` of deadline.
-- **Credential Hygiene (Rule S5):** Spawns every worker with `Command::env_clear()` plus a minimal explicit allowlist (`PATH`, `VIRTUAL_ENV`, `SENTINEL_READONLY_DUCKDB`, `SENTINEL_PARQUET_ROOT`, `SENTINEL_SCRATCH_DIR`, `SQUANT_EGRESS_POLICY`, and explicitly session-authorized tokens only). Never logs injected credentials or uncontrolled host env vars. BYOK vault secrets are NEVER injected as environment variables; user code reaches credentialed services only through scoped host services (§4.7).
+- **Credential Hygiene (Rule S5):** Spawns every worker with `Command::env_clear()` plus a minimal explicit allowlist (`PATH`, `VIRTUAL_ENV`, `SENTINEL_READONLY_DUCKDB`, `SENTINEL_PARQUET_ROOT`, `SENTINEL_SCRATCH_DIR`, `SQUANT_EGRESS_POLICY`, *(A2-r1)* `SQUANT_PROTECTED_ROOTS`, `SQUANT_WRITABLE_ROOTS`, `SQUANT_READABLE_FILES` (§4.8), `PYTHONDONTWRITEBYTECODE=1` (envs are immutable; no `.pyc` writes), and explicitly session-authorized tokens only). Never logs injected credentials or uncontrolled host env vars. BYOK vault secrets are NEVER injected as environment variables; user code reaches credentialed services only through scoped host services (§4.7).
 - *(A2)* **Reusable spawn primitive.** The env-cleared, hook-bootstrapped, Job-Object-confined spawn used for workers is factored as one crate-internal function (`pool::spawn_sandboxed(SandboxSpawn) -> Result<SandboxChild, SQuantError>`) and reused unchanged by the kernel broker (§4.9.4). There is exactly one sandbox implementation, in Rust.
 
 ### 4.2 Zero-Copy Shared-Memory Apache Arrow IPC Bridge (`src/shm_bridge.rs`, `python/squant/src/squant/_runtime/ipc.py` — Rules S3, D4)
@@ -144,12 +145,13 @@ pub struct WorkerResourceLimits {
   - Calling `sq.macro(...)` without `as_of_date` (or with `None`) MUST raise `TypeError` / `ValueError`.
   - Calling `sq.prices(...)` without explicit `as_of_date` OR without one of `"raw" | "split_adjusted" | "total_return"` MUST raise `TypeError` / `ValueError`.
   - Both accessors filter strictly by `known_at <= as_of_date`, matching `SPEC-0003`'s ALFRED anti-look-ahead guarantee.
+  - *(A2-r1, Rule D3)* **Which column, and which instant.** `sq.prices` filters `raw_ohlcv` on `known_at_ns <= as_of` (the SPEC-0006 A3 bar knowledge time, `sentinel_core::bar_known_at_ns`; never `timestamp_ns`, so a daily bar is invisible before its close is known) and `corporate_actions` on `known_at <= as_of`; `sq.macro` filters `macro_pit_vintages` on `known_at <= as_of`. `as_of_date` is converted to one UTC instant before filtering: a timezone-aware `datetime` → that instant; a `date` `d` → `d` 23:59:59.999999999 UTC (the same instant as SPEC-0015's `eval_ts(d)` with no earlier `as_of`); a naive `datetime` → `TypeError` (never read as local or UTC). The same mapping applies to `sq.query(as_of=…)` (SPEC-0015 §4.8), the `%%sqq` magic and SPEC-0016's `AsOfPicker`.
   - *(A1)* Both accessors additionally reject `as_of_date` later than the running job's `as_of_ceiling` (§4.6) with `ValueError("as_of_date beyond job ceiling")`. *(A2)* The same rule applies inside Jupyter kernels, whose ceiling is `SQUANT_AS_OF_CEILING` set by the broker (§4.9.4).
 
 ### 4.4 Notebook Engine & Declarative `.CMD` Widget Runner (`src/jupyter/**`, `src/dot_widgets.rs`) *(A2: replaces "Local Marimo Integration")*
 
-- **Jupyter loopback supervisor (`QNT`):** `JupyterManager` (§4.9) launches and supervises one `jupyter_server` per role on `127.0.0.1:<ephemeral_port>` with a per-start 256-bit token (never bound to `0.0.0.0`), serving JupyterLab (Studio role) or standalone Voilà (Apps role), with graceful shutdown on `Drop`. Kernels are spawned exclusively by the Rust `KernelBroker` (§4.9.4). Notebooks are `.ipynb` (nbformat ≥ 4.5, stable cell ids) paired with jupytext `py:percent` twins for clean Git diffs and AI review (pairing and commit filters are implemented by SPEC-0016).
-- **Headless notebook execution:** `JobKind::Notebook` (§4.6) executes an `.ipynb` inside a pool worker without any server or kernel (schedules, assistant runs, publish dry runs).
+- **Jupyter loopback supervisor (`QNT`):** `JupyterManager` (§4.9) launches and supervises *(A2-r1)* one `jupyter_server` per open project (Studio role) and one per open app version (Apps role) on `127.0.0.1:<port bound by the server itself>` with a per-start 256-bit token scoped to that one project or app (never bound to `0.0.0.0`), serving JupyterLab (Studio role) or the Voilà server extension without Lab (Apps role), with graceful shutdown on `Drop`. Kernels are spawned exclusively by the Rust `KernelBroker` (§4.9.4). Notebooks are `.ipynb` (nbformat ≥ 4.5, stable cell ids) paired with jupytext `py:percent` twins for clean Git diffs and AI review (pairing and commit filters are implemented by SPEC-0016).
+- **Headless notebook execution:** `JobKind::Notebook` (§4.6) executes an `.ipynb` inside a pool worker without any server or kernel (schedules, publish dry runs, and assistant/extension runs on a notebook that is not open in Studio). *(A2-r1)* It always runs the whole given file; a run of selected cells is executed by SPEC-0016 as a prefix copy of the notebook (SPEC-0016 §4.8.1), so this contract is unchanged.
 - **Declarative `.CMD` Widget Runner (`WIDGETS`):** Discovers and executes registered dot-command scripts (e.g., `.VOLARB`, `.SMFT_KPI`) inside the persistent worker pool, returning an Arrow IPC `RecordBatch` plus declarative parameter schema (`DotWidgetSpec`, frozen in §4.11) ready for FINOS Perspective / Lightweight Charts rendering.
 
 ### 4.5 *(A1)* Layered Environment Provisioning & License Gate (`src/uv_env.rs`, `python/squant/src/squant/_runtime/license_audit.py`)
@@ -208,6 +210,17 @@ impl UvProvisioner {
 - *(A2)* **Bundled-npm audit.** The gate additionally parses every `share/jupyter/**/third-party-licenses.json` (and `package.json` `license` fields of prebuilt lab extensions) in the env against the same allowlist. Only the reviewed npm exceptions of §4.12.2 may appear; any other copyleft identifier (GPL/AGPL/LGPL/EPL/MPL/CDDL/SSPL) fails provisioning with `LicenseViolation`. A dual-licensed package passes only through its recorded election (e.g. `dompurify` → Apache-2.0).
 - *(A2)* **Pre-installed layers owned by this Spec:** `core` (M1) and **`jupyter`** (M2: JupyterLab, jupyter_server, ipykernel, ipywidgets, jupytext, Voilà, nbformat, nbclient, debugpy — exact list and licences in §4.12.1).
 - Downstream Specs add layers ONLY by adding optional-dependency groups to `python/squant/pyproject.toml` in their own wave; the provisioner itself needs no code change.
+- *(A2-r1, I20)* **`uv` is pinned:** `python/squant/pyproject.toml` declares `[tool.uv] required-version = "==0.13.13"` (M1), so a different `uv` on a dev machine or CI fails instead of re-resolving `uv.lock`; the provisioner checks `uv --version` against the same pin before `uv sync` and otherwise fails provisioning through its existing error path, naming both versions (no new error variant). CI installs exactly that version (§6.1). A `uv` bump is a one-line change of both pins in one PR.
+- *(A2-r1, I2)* **Server env.** Jupyter servers run only from the host-owned **server env**: `PythonProject::Squant`, `Numpy2Default`, layers exactly `core` + `jupyter` + `viz`, `overlay_lock = None`. Its fingerprint is `JupyterHostConfig.server_env` (§4.9.2). Project overlays never enter it; they reach kernels only through project envs named by kernelspecs.
+
+#### 4.5.1 *(A2-r1, I7)* Advisory (known-vulnerability) gate — Rule S6
+
+- **Scope.** Python: every package in `python/squant/uv.lock` (all extras and groups). npm: `python/squant/js/package-lock.json` (the lab-extension build workspace, M2) and the npm packages bundled inside the resolved `jupyter` + `viz` env (the `name@version` list read from every `share/jupyter/**/third-party-licenses.json`, written as a CycloneDX SBOM `bundled-npm.cdx.json` by `python/squant/js/scripts/bundled-npm-sbom.mjs`, M2).
+- **Tools (CI only; never shipped, never run on user machines).** `osv-scanner` over `uv.lock` and the bundled-npm SBOM; `npm audit --audit-level=low` in `python/squant/js`. Tool versions are pinned exactly in the CI workflow (§6.1). Installs stay `uv sync --frozen` (hash-checked) and `npm ci`.
+- **Rule.** Any reported advisory fails the gate unless `python/squant/advisory-waivers.toml` holds a matching entry: `id` (OSV/GHSA/CVE), `package`, `version` (exact), `reason` (why it is not reachable in Sentinel's configuration, e.g. "terminals disabled"), `approved_by` (Tech Lead), `expires` (≤ 90 days after approval). An expired or non-matching waiver fails. Waivers are added only in a PR reviewed by the Tech Lead; the gate prints every active waiver.
+- **Where it runs.** On every PR touching `python/squant/**`, and on a weekly scheduled CI run against `main` (advisories appear without code changes). The user-side provisioning gate does not re-query advisories (it is offline): it guarantees that the installed env is exactly the CI-audited `uv.lock` (`--frozen`, hashes, fingerprint).
+- **Out-of-band bump path.** A scheduled-run failure opens an issue labelled `security`. Proposed SLA (owner to confirm): fix or waive within **7 days** for critical advisories or any advisory in the exposed surface (`jupyter_server`, `jupyterlab`, `jupyterlab_server`, `voila`, `ipykernel`, `tornado`, `pyzmq`, `nbconvert`, bundled Lab npm), **30 days** for the rest. The fix is a narrow lock-bump PR (lock files + `license-allowlist.toml` pins only) owned by this Spec's Implementer, re-running the licence gate. A routine quarterly bump keeps the pins current.
+- **Milestones.** M1: Python scan over `uv.lock` + waiver file. M2: the npm workspace audit and the bundled-npm SBOM scan.
 
 ### 4.6 *(A1)* Job API (`src/jobs.rs`)
 
@@ -332,6 +345,8 @@ pub enum HookProfile {
 
 - Enforcement (defense in depth): (1) `env_clear()` removes proxy variables; (2) the env's `sitecustomize` installs a PEP 578 audit hook **before any user code** that rejects `socket.connect`, `socket.connect_ex`, `socket.sendto`, `socket.getaddrinfo` and `socket.bind` on non-loopback addresses unless the target matches the frozen `SQUANT_EGRESS_POLICY`; audit hooks cannot be removed from Python; (3) on Linux, when unprivileged user namespaces are available and the policy is `Denied`, workers start in a fresh network namespace.
 - *(A2)* **Jupyter processes.** The `jupyter_server` (Studio and Apps roles) and every kernel run with `NetworkPolicy::Denied` unless the kernel's project policy says otherwise (the server is always `Denied`). Both may `bind` only `127.0.0.1` (HTTP/WebSocket for the server, ZMQ channels for kernels). The `Server` profile additionally rejects the audit events `subprocess.Popen`, `os.system`, `os.exec`, `os.spawn`, `os.posix_spawn`, `os.startfile` and `os.fork` (the server never needs to create processes: kernels are spawned by Rust, §4.9.4). The `Kernel` profile rejects the same events unless `allow_subprocess = true` (a per-project opt-in owned and badged by SPEC-0016). Every denial raises `PermissionError` in Python and is logged host-side (event name only).
+- *(A2-r1, B1/I1)* **Protected paths (every profile: `Worker`, `Server`, `Kernel`).** The same audit hook rejects, with `PermissionError`, (a) any write-capable access — `open` with a write/append/create/truncate mode or `os.O_WRONLY|O_RDWR|O_CREAT|O_TRUNC|O_APPEND` flags, `os.rename`, `os.replace`, `os.remove`, `os.unlink`, `os.rmdir`, `os.mkdir`, `os.chmod`, `os.truncate`, `os.symlink`, `os.link`, `shutil.*` (which raise these events) — to any path whose final component is `squant.toml` or `squant-app.toml`, or that lies under a root of `SQUANT_PROTECTED_ROOTS` (= `<squant_home>`) and not under a root of `SQUANT_WRITABLE_ROOTS` (the job's/kernel's own scratch dir; for a server additionally its own runtime and lab-state dirs, §4.9.3); (b) any read (`open` in any mode, `os.listdir`, `os.scandir`) under `<squant_home>/{state,keys,jupyter}` except the exact files in `SQUANT_READABLE_FILES` (a kernel's own connection file) and the server's own dirs. Paths are canonicalized (`os.path.realpath` + `os.path.normcase`, long-name form on Windows) before matching; a path that cannot be canonicalized and might fall under a protected root is denied. The lists are set by Rust per spawn and frozen like `SQUANT_EGRESS_POLICY`. Purpose: no pure-Python code (job, kernel, server) and no request through the server's HTTP API can change a project's or app's security policy, the host policy records (`<squant_home>/state/`), the app registry, signing keys, or reach another server's or kernel's runtime files. Native code bypasses this like it bypasses the egress hook (residual of §4.9.8).
+- *(A2-r1, owner decision #45 — Kalshi data is never stored)* **Hard egress deny.** `kalshi.com` and `*.kalshi.com` (any port) are denied for every job and kernel even when an `AllowList` rule matches them; the check runs before rule matching, and `egress::validate_rule(&EgressRule) -> Result<(), SQuantError>` rejects such hosts (with the crate's existing validation error; SPEC-0016 manifest validation calls it and surfaces the rejection). Residual: direct IP addresses and native code are not covered; user code that obtains such data anyway is outside Sentinel's persistence paths (no Sentinel writer accepts it).
 - Residual risk (documented, accepted): native extensions issuing raw syscalls can bypass (2) and the process-creation hook on Windows/macOS — including libzmq, which opens its loopback sockets natively by design; this is why BYOK secrets are never present in workers, kernels or the server (§4.1, §4.7, §4.9.8).
 
 ### 4.9 *(A2)* Jupyter Server Supervisor & Kernel Broker (`src/jupyter/**`, `python/squant/src/squant/_runtime/jupyter/**`) — *replaces the A1 "Marimo Launch & Session Contract"*
@@ -340,16 +355,18 @@ pub enum HookProfile {
 
 ```
 Tauri host (Rust)
- ├─ JupyterManager ──spawns──▶ jupyter_server role=Studio (127.0.0.1:<ephemeral>, root_dir=<projects_root>, JupyterLab + Voilà preview)
- │      env_clear + Job Object (server cap) + HookProfile::Server
- │      ▲ named pipe \\.\pipe\squant-broker-<random> / UDS (provisioner RPC, nonce-authenticated)
- ├─ KernelBroker ──spawns──▶ ipykernel per notebook (pool::spawn_sandboxed, own Job Object,
+ ├─ JupyterManager ──spawns──▶ jupyter_server role=Studio, one per open project (A2-r1)
+ │      (127.0.0.1:<port bound by the server>, root_dir=<projects_root>/<project_id>, JupyterLab + Voilà preview,
+ │       server env only, env_clear + Job Object (server cap) + HookProfile::Server)
+ │      ▲ one named pipe per server \\.\pipe\squant-broker-<random> / UDS (mutually authenticated, §4.9.2)
+ ├─ KernelBroker ──spawns──▶ ipykernel per notebook (pool::spawn_sandboxed, own Job Object, project env,
  │                            SQUANT_HOST_CHANNEL + per-kernel nonce, project NetworkPolicy, HookProfile::Kernel)
- ├─ JupyterManager ──spawns (on demand)──▶ jupyter_server role=Apps (standalone Voilà, root=<squant_home>/registry/apps, no Lab)
- └─ WebView ── SPEC-0016 sandboxed <iframe> pointing at a SecretUrl
+ ├─ JupyterManager ──spawns (on demand)──▶ jupyter_server role=Apps, one per open app version (A2-r1)
+ │      (ServerApp + Voilà server extension, no Lab, read-only contents, root=<squant_home>/registry/apps/<NAME>/<version>)
+ └─ WebView ── SPEC-0016 sandboxed <iframe> pointing at a SecretUrl (one origin per server)
 ```
 
-One server per role per Sentinel instance; kernels are per notebook (JupyterLab default) and shared-capped across roles. The project — and with it the network policy, limits, host-service allowlist, `as_of` ceiling and subprocess opt-in — is resolved **by Rust** from the kernel's canonicalized `cwd` through `KernelPolicyResolver`; the frontend never supplies it.
+*(A2-r1, I1)* **One server per trust scope.** A Studio server serves exactly one project and an Apps server exactly one published app version; each has its own port (hence its own browser origin, `localStorage`/IndexedDB and cookies), its own token, its own in-memory cookie secret, its own broker pipe and key, its own runtime dir and its own lab settings/workspaces dir. So script running in one project's frame (trusted output, widget JS) can neither call another project's server (no token, foreign `Origin` rejected) nor script its frame (sibling frames are cross-origin), and nothing can start a kernel under another project's policy: the broker binds each pipe to its server's scope and refuses a `Spawn` whose `cwd` is outside it (`KernelOutsideProject`). Two `QNT` panels on the same project share that project's server (one trust domain). Caps: `max_studio_servers` (default 2, hard max 4) and `max_app_servers` (default 3, hard max 6); when a cap is reached the least recently used server with no live session is stopped, otherwise the launch fails with `TooManySessions`. Kernels are per notebook (JupyterLab default) and capped globally by `max_kernels` across all servers. The project — and with it the network policy, limits, host-service allowlist, `as_of` ceiling and subprocess opt-in — is resolved **by Rust** from the kernel's canonicalized `cwd` through `KernelPolicyResolver`; the frontend never supplies it.
 
 #### 4.9.2 Rust contract (`src/jupyter/{mod,manager,broker,kernelspec,server_config,secret_url,policy}.rs`)
 
@@ -362,13 +379,14 @@ impl SecretUrl {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum JupyterServerRole { Studio, Apps } // Lab + Voilà-preview rooted at projects_root | standalone Voilà rooted at registry/apps
+pub enum JupyterServerRole { Studio, Apps } // (A2-r1) Lab + Voilà preview rooted at ONE project | Voilà server extension rooted at ONE app snapshot
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JupyterView {
-    Lab { path: Option<std::path::PathBuf> },        // root-relative notebook to open (Studio role)
-    VoilaPreview { notebook: std::path::PathBuf },   // Studio role
-    App { name: String, version: String },           // Apps role, immutable registry snapshot
+    // (A2-r1) `project` = canonical project dir inside projects_root; it selects (or starts) that project's server.
+    Lab { project: std::path::PathBuf, path: Option<std::path::PathBuf> },        // project-relative notebook (Studio role)
+    VoilaPreview { project: std::path::PathBuf, notebook: std::path::PathBuf },   // Studio role
+    App { name: String, version: String },           // Apps role, immutable registry snapshot; selects that version's server
 }
 
 #[derive(Debug, Clone)]
@@ -377,9 +395,12 @@ pub struct JupyterHostConfig {
     pub projects_root: std::path::PathBuf,
     pub app_registry_root: std::path::PathBuf,       // <squant_home>/registry/apps
     pub frame_ancestors: Vec<String>,                // "http://tauri.localhost", "tauri://localhost" (+ "http://localhost:1420" in dev builds only)
-    pub max_kernels: u8,                             // default 4, shared across roles, hard max 8
+    pub max_kernels: u8,                             // default 4, shared across all servers, hard max 8
+    pub max_studio_servers: u8,                      // (A2-r1) default 2, hard max 4 (one per open project)
+    pub max_app_servers: u8,                         // (A2-r1) default 3, hard max 6 (one per open app version)
+    pub server_env: EnvFingerprint,                  // (A2-r1) core+jupyter+viz, no overlay (§4.5); every server runs from it
     pub kernel_idle_cull: std::time::Duration,       // default 30 min
-    pub studio_idle_shutdown: std::time::Duration,   // default 15 min without a live Studio session
+    pub studio_idle_shutdown: std::time::Duration,   // default 15 min without a live session on that server
     pub apps_idle_shutdown: std::time::Duration,     // default 10 min
     pub server_limits: WorkerResourceLimits,         // default max_ram_mb = 300, 1 process (the server spawns nothing)
 }
@@ -388,7 +409,10 @@ pub struct JupyterHostConfig {
 pub struct JupyterLaunch {
     pub role: JupyterServerRole,
     pub view: JupyterView,                           // MUST match the role
-    pub env: EnvFingerprint,                         // MUST contain the `jupyter` layer, else `JupyterUnavailable`
+    /// (A2-r1; was `env`) Env of the kernels this view may start: the project env (Studio) or the app's
+    /// `env_fingerprint` (Apps). MUST contain the `jupyter` layer, else `JupyterUnavailable`. It is exposed to the
+    /// server only as the one allowed kernelspec; the server process itself always runs from `server_env`.
+    pub kernel_env: EnvFingerprint,
 }
 
 /// One view handle (one iframe). Servers are reference-counted by live sessions.
@@ -419,8 +443,9 @@ pub struct KernelInfo {
     pub rss_mb: u64,
 }
 
-/// Resolved by Rust from a canonical kernel cwd. Implemented by SPEC-0016 over `squant.toml` / `squant-app.toml`;
-/// this Spec ships `DenyAllResolver` (default: every spawn denied) and test fixtures.
+/// Resolved by Rust from a canonical kernel cwd. Implemented by SPEC-0016 **M3** (A2-r1, I11) over its host-held
+/// policy records (SPEC-0016 §4.1, never the writable manifest files); this Spec ships `DenyAllResolver`
+/// (default: every spawn denied) and test fixtures, all in M2.
 #[derive(Debug, Clone)]
 pub struct KernelPolicy {
     pub project_id: String,
@@ -437,13 +462,14 @@ pub trait KernelPolicyResolver: Send + Sync + 'static {
 
 impl JupyterManager {
     pub fn new(cfg: JupyterHostConfig, pool: &WorkerPool, policy: std::sync::Arc<dyn KernelPolicyResolver>) -> Result<Self, SQuantError>;
-    /// Starts the role's server if needed (idempotent per role), waits for `/api/status`, returns a fresh view session.
+    /// Starts the view's server (one per project / app version, A2-r1) if needed, waits for its authenticated
+    /// `ready` report and the listener-PID check (§4.9.4), returns a fresh view session.
     pub async fn launch(&self, launch: JupyterLaunch) -> Result<JupyterSession, SQuantError>;
-    /// Releases one view. The server stops after its role's idle shutdown once no session is live.
+    /// Releases one view. A server stops after its role's idle shutdown once none of its sessions is live.
     pub async fn stop(&self, session_id: u64) -> Result<(), SQuantError>;
     pub fn sessions(&self) -> Vec<JupyterSessionInfo>;
-    /// Stops the role's server immediately: kills its kernels, deletes their connection files, frees the port.
-    pub async fn stop_server(&self, role: JupyterServerRole) -> Result<(), SQuantError>;
+    /// Stops one server immediately: kills its kernels, deletes their connection files, frees the port.
+    pub async fn stop_server(&self, server_id: u64) -> Result<(), SQuantError>; // (A2-r1: was by role)
     pub fn kernels(&self) -> Vec<KernelInfo>;
     pub async fn interrupt_kernel(&self, kernel_id: &str) -> Result<(), SQuantError>; // SetEvent on Windows, SIGINT on Unix
     pub async fn kill_kernel(&self, kernel_id: &str) -> Result<(), SQuantError>;
@@ -451,10 +477,22 @@ impl JupyterManager {
     pub async fn sync_kernelspecs(&self, installed: &[(VenvProfile, EnvFingerprint)]) -> Result<Vec<KernelSpecRef>, SQuantError>;
 }
 
-/// Wire protocol on \\.\pipe\squant-broker-<random> (UDS `<squant_home>/jupyter/runtime/broker-<random>.sock`, mode 0600, on Unix):
-/// u32-LE length-prefixed JSON control frames (<= 64 KiB). First client frame = the 256-bit server nonce (hex);
-/// a wrong nonce closes the pipe and logs `BrokerAuthFailed`. Only the server's provisioner speaks it.
+/// Wire protocol on \\.\pipe\squant-broker-<random 128-bit> (UDS `<squant_home>/jupyter/runtime/<server_id>/broker.sock`
+/// in a 0700 dir, socket 0600, peer uid checked with SO_PEERCRED/getpeereid, on Unix): one pipe and one 256-bit key K
+/// per server (A2-r1). u32-LE length-prefixed JSON control frames (<= 64 KiB).
+/// (A2-r1, I3) Pipe creation: Rust creates the pipe BEFORE spawning the server, with FILE_FLAG_FIRST_PIPE_INSTANCE
+/// (creation fails if any process already owns the name -> new random name once, then `JupyterUnavailable`),
+/// PIPE_REJECT_REMOTE_CLIENTS, and a security descriptor whose DACL grants access to the current user SID only.
+/// (A2-r1, I3) Mutual authentication; K itself never crosses the pipe:
+///   client -> {hello, c: 32 random bytes}
+///   broker -> {s: 32 random bytes, proof_b: HMAC-SHA256(K, "squant-broker" || c || s)}
+///   client verifies proof_b (else closes: it is not talking to the broker), then -> {proof_c: HMAC-SHA256(K, "squant-client" || s || c)}
+///   broker verifies proof_c in constant time (else closes and logs `BrokerAuthFailed`) and accepts further frames.
+/// Clients: the server's provisioner and the server wrapper (`ServerReady`). A failed client does not consume the
+/// pipe: the broker keeps listening (new instance) until the server's authenticated client arrives or start-up times out.
 pub enum BrokerRequest {
+    /// (A2-r1, I3) Sent once by the server wrapper after it has bound its own listening socket (port 0 -> OS-assigned).
+    ServerReady { port: u16, pid: u32 },
     Spawn { kernel_id: String, kernel_name: String, cwd: std::path::PathBuf, connection_file: std::path::PathBuf },
     Poll { kernel_id: String },
     Wait { kernel_id: String },
@@ -464,65 +502,76 @@ pub enum BrokerRequest {
 pub enum KernelSignal { Interrupt, Terminate }
 pub enum BrokerReply { Spawned { pid: u32 }, Status { exit_code: Option<i32> }, Ok, Denied { reason: String } }
 
-pub struct KernelBroker { /* owned by JupyterManager; one per Sentinel instance, shared by both roles */ }
+pub struct KernelBroker { /* owned by JupyterManager; one per Sentinel instance; one authenticated pipe per server (A2-r1) */ }
 impl KernelBroker {
-    pub async fn spawn(&self, role: JupyterServerRole, req: BrokerRequest) -> Result<BrokerReply, SQuantError>;
+    /// (A2-r1) `server_id` is the server the request's pipe is bound to; its scope (project dir or app snapshot dir)
+    /// bounds every `cwd` it may spawn in.
+    pub async fn spawn(&self, server_id: u64, req: BrokerRequest) -> Result<BrokerReply, SQuantError>;
 }
 
-// New SQuantError variants (A2): JupyterUnavailable, TooManySessions, KernelOutsideProject, BrokerAuthFailed, PairDesync
-// (`PairDesync` is raised by SPEC-0016's VCS; declared here so the error enum stays single-owner).
+// New SQuantError variants (A2): JupyterUnavailable, TooManySessions, KernelOutsideProject, BrokerAuthFailed, PairDesync,
+// (A2-r1) PolicyDrift { scope: String } (returned by SPEC-0016's resolver when a manifest differs from its host-held record)
+// (`PairDesync` and `PolicyDrift` are raised by SPEC-0016; declared here so the error enum stays single-owner).
 ```
 
-- At most **`max_kernels` = 4** concurrent kernels (configurable, hard max 8) across both roles; the fifth `Spawn` is refused with `TooManySessions` (JupyterLab shows "kernel failed to start"). At most one server per role; at most 8 live view sessions.
+- At most **`max_kernels` = 4** concurrent kernels (configurable, hard max 8) across all servers; the fifth `Spawn` is refused with `TooManySessions` (JupyterLab shows "kernel failed to start"). *(A2-r1)* At most one server per project / app version, `max_studio_servers` Studio and `max_app_servers` Apps servers in total; at most 8 live view sessions.
+- *(A2-r1, I3)* **Readiness without trusting a port number.** The server wrapper binds its listening socket itself (`127.0.0.1`, port 0) before any `ServerApp` code runs and hands it to Tornado, so no other process can hold that port; it then sends `ServerReady { port, pid }` over the authenticated pipe. Rust checks that the TCP listener on `127.0.0.1:port` belongs to the spawned server PID (`GetExtendedTcpTable` on Windows, `/proc/net/tcp` + socket inode → PID on Linux, `proc_pidfdinfo` on macOS) and that `pid` equals the child it spawned. Only then is the server `ready`, a `SecretUrl` minted and the token released to the WebView. There is no HTTP readiness probe from Rust (no HTTP crate, §4.13). The token reaches the server only in its environment (`JUPYTER_TOKEN`) at spawn. Any mismatch kills the server and fails the launch with `JupyterUnavailable`; the token is never sent anywhere.
 - `stop`/`stop_server`/`Drop` terminate kernels before the server, delete connection files and release ports; a crashed server is restarted on the next `launch` (its kernels are killed first, never orphaned: Job Object `KILL_ON_JOB_CLOSE`).
 
 #### 4.9.3 `jupyter_server` hardening (`python/squant/share/jupyter/etc/jupyter/jupyter_server_config.d/squant.json` + per-launch values from Rust)
 
-Static settings ship in the wheel; per-launch values (port, root dir, frame ancestors, allowed kernelspecs, parent origins) are written by Rust to `<squant_home>/jupyter/runtime/server-<id>/launch.json` (user-only ACL, deleted on stop) and passed with `--config`; the token is passed **only** in the server's environment (`JUPYTER_TOKEN`), never on argv or disk.
+Static settings ship in the wheel; per-launch values (root dir, frame ancestors, allowed kernelspec, parent origins, extension allowlist) are written by Rust to `<squant_home>/jupyter/runtime/<server_id>/launch.json` (user-only ACL, deleted on stop) and passed with `--config`; *(A2-r1)* the wrapper re-applies the security-relevant values of this table programmatically after all config files are loaded, so no `config.d` file in any `JUPYTER_PATH`/`sys.prefix` location can override them. The token is passed **only** in the server's environment (`JUPYTER_TOKEN`), never on argv or disk. *(A2-r1)* The table applies to **both roles** (the Apps role is a `ServerApp`, not standalone Voilà); role-specific values are marked.
 
 | Setting | Value | Why |
 |---|---|---|
-| `ServerApp.ip` / `port` / `port_retries` | `127.0.0.1` / chosen by Rust / `0` | Loopback only; Rust probes `/api/status` with the token. |
-| `IdentityProvider.token` (via `JUPYTER_TOKEN`) | 256-bit random, per server start | `ServerApp.token` is deprecated in favour of `IdentityProvider.token`. |
-| `ServerApp.allow_remote_access` / `local_hostnames` | `False` / `["127.0.0.1"]` | Host-header check against DNS rebinding. |
+| `ServerApp.ip` / port / `port_retries` | `127.0.0.1` / *(A2-r1)* a socket the wrapper binds itself on port 0 and hands to Tornado / `0` | Loopback only; no bind race; readiness is the authenticated `ServerReady` + listener-PID check (§4.9.2), not a token-bearing probe. |
+| `IdentityProvider.token` (via `JUPYTER_TOKEN`) | 256-bit random, per server start, *(A2-r1)* one server = one project or app version | `ServerApp.token` is deprecated in favour of `IdentityProvider.token`. |
+| *(A2-r1)* `ServerApp.cookie_secret` / login cookie | 32 random bytes set in memory by the wrapper (never written: no `cookie_secret_file`); login cookie session-only (`IdentityProvider.cookie_options` without `expires_days`/`max_age`) or not set at all if spike S-M3-2 shows `appendToken` suffices | A kernel cannot read a persisted secret to forge a login cookie; nothing survives the server. |
+| `ServerApp.allow_remote_access` / `local_hostnames` | `False` / `["127.0.0.1"]` | Host-header check against DNS rebinding (tested, §7). |
+| *(A2-r1)* `ServerApp.allow_origin` / `allow_origin_pat` / `allow_credentials` | unset / unset / `False` | No CORS: a foreign origin cannot read API responses; WebSocket `check_origin` rejects a foreign `Origin` (tested, §7). |
 | `ServerApp.allow_unauthenticated_access` | `False` | Every endpoint requires auth. |
 | `ServerApp.disable_check_xsrf` | **`False`** (never changed) | Token-authenticated requests already skip XSRF; the common `disable_check_xsrf=True` iframe recipe is forbidden. |
 | `ServerApp.terminals_enabled` | `False`; `jupyter_server_terminals` jpserver extension disabled | No terminals. The real guard is the broker + `HookProfile::Server`. |
-| `ServerApp.jpserver_extensions` | enable only `jupyterlab`, `jupyterlab_jupytext`, `voila` (Studio: preview), `squant_jupyter`; set `jupyter_lsp`, `jupyter_server_terminals`, `notebook_shim`, `jupyter_server_fileid`, `jupyter_server_ydoc` to `False` | Lean server (≈ 92 MB, 2.1 s start measured vs ≈ 100 MB, 5.1 s all-on). |
+| `ServerApp.jpserver_extensions` | Studio: enable only `jupyterlab`, `jupytext`, `voila` (preview), `squant_jupyter`. *(A2-r1)* Apps: enable only `voila`, `squant_jupyter`. Every other installed extension (`jupyter_lsp`, `jupyter_server_terminals`, `notebook_shim`, `jupyter_server_fileid`, `jupyter_server_ydoc`, …) `False` | Lean server (≈ 92 MB, 2.1 s start measured vs ≈ 100 MB, 5.1 s all-on). |
+| *(A2-r1, I2)* Extension allowlist (`share/jupyter/etc/squant/server-allowlist.json`) | Before the server starts listening, the wrapper compares (a) the set of **enabled** server extensions with the role's list above and (b) every federated lab extension found on the labextension path (name, version, SHA-256 of its `package.json` and `static/remoteEntry.*.js`) with the pinned list (JupyterLab core, `@jupyter-widgets/jupyterlab-manager`, `jupyterlab-jupytext`, the bqplot / ipydatagrid / plotly / anywidget extensions of the `viz` layer, `@sentinel/*` of SPEC-0016). Any extra, missing-but-enabled or hash-mismatched entry → the wrapper exits before binding; Rust reports `JupyterUnavailable` | A `config.d` file or prebuilt lab extension can only come from the server env, which is first-party and overlay-free (§4.5); the allowlist proves it at every start. `disabledExtensions` remains a second layer, not the guard. |
+| *(A2-r1)* `ContentsManager` | `squant_jupyter.GuardedContentsManager`: Studio — rejects (HTTP 403) save, rename, delete, upload, copy and new-file of any path whose final component is `squant.toml` or `squant-app.toml`, or any hidden path; Apps — read-only (every write 403) | The server's HTTP API cannot touch policy files (B1); the audit hook of §4.8 is the backstop. |
 | `LabApp.extension_manager` | `"readonly"` | No package installs from the UI (no pip, no PyPI). |
 | `LabApp.news_url` / `LabApp.check_for_updates_class` | `None` / `jupyterlab.handlers.announcements.NeverCheckForUpdate` | No outbound feed or update checks. |
-| `KernelSpecManager.ensure_native_kernel` / `allowed_kernelspecs` | `False` / the set returned by `sync_kernelspecs` | Only broker-backed kernelspecs are visible. |
+| `KernelSpecManager.ensure_native_kernel` / `allowed_kernelspecs` | `False` / *(A2-r1)* exactly the one kernelspec of the launch's `kernel_env` | Only the broker-backed kernelspec of this project/app is visible. |
 | `KernelProvisionerFactory.default_provisioner_name` | `"squant-broker"` | A stray kernelspec without metadata still goes through the broker. |
 | `ContentsManager.allow_hidden` / `FileContentsManager.delete_to_trash` | `False` / `True` | Hides `.git/`, `.squant/`; matches `studio.project.delete_to_trash`. |
 | `MappingKernelManager.cull_idle_timeout` / `cull_interval` / `cull_connected` | `1800` / `60` / `False` | Returns RAM from abandoned kernels. |
-| `ServerApp.tornado_settings.headers["Content-Security-Policy"]` | `frame-ancestors <JupyterHostConfig.frame_ancestors>; default-src 'self'; connect-src 'self' ws://127.0.0.1:<port>; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline' ['unsafe-eval' only if spike S-M2-4 proves it necessary]; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'` | Allows embedding only by Sentinel's own origins; `default-src`/`connect-src 'self'` enforce **no CDN at runtime** (blocks widget-manager unpkg fallbacks and Voilà's cdnjs MathJax default). |
-| `etc/jupyter/labconfig/page_config.json` | `{"appendToken": "true", "disabledExtensions": {…}, "sentinelParentOrigins": [<frame_ancestors>]}` | WebSocket token without relying on cross-site cookies; disabled plugins: extension manager, terminal, announcements, hub, logo, help links, about dialog, theme menu (exact IDs = spike S-M2-11; this file is owned here, SPEC-0016 M3's branding scan verifies it and reports missing IDs as errata). |
-| Voilà (both roles) | `strip_sources=True`, `show_tracebacks=False`, `file_allowlist` = app snapshot files only, local MathJax, `preheat_kernel` = 1 on the Apps role | Code-hidden apps; no CDN. |
-| Server environment | `env_clear()` + `JUPYTER_CONFIG_DIR`, `JUPYTER_DATA_DIR`, `JUPYTER_RUNTIME_DIR`, `JUPYTER_PATH` (all under `<squant_home>/jupyter/`), `JUPYTER_PLATFORM_DIRS=1`, `JUPYTER_TOKEN`, `SQUANT_BROKER_PIPE`, `SQUANT_BROKER_NONCE`, `SQUANT_EGRESS_POLICY=denied`, `SQUANT_HOOK_PROFILE=server` | Isolates from any user-global Jupyter config, kernelspecs and extensions. |
+| *(A2-r1)* Lab state dirs | `LabApp.user_settings_dir` / `workspaces_dir` = `<squant_home>/jupyter/projects/<project_id>/{user-settings,workspaces}`; notary `db_file` and secret in the same per-project dir (Apps: in the server's runtime dir) | No lab setting, workspace or trust signature is shared between projects. |
+| `ServerApp.tornado_settings.headers["Content-Security-Policy"]` (both roles, every HTML and error response) | `frame-ancestors <JupyterHostConfig.frame_ancestors>; default-src 'self'; connect-src 'self' ws://127.0.0.1:<port>; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline' ['unsafe-eval' only if spike S-M2-4 proves it necessary]; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'` | Allows embedding only by Sentinel's own origins; `default-src`/`connect-src 'self'` enforce **no CDN at runtime** (blocks widget-manager unpkg fallbacks and Voilà's cdnjs MathJax default). |
+| `etc/jupyter/labconfig/page_config.json` | `{"appendToken": "true", "disabledExtensions": {…}, "sentinelParentOrigins": [<frame_ancestors>]}` | WebSocket token without relying on cross-site cookies; disabled plugins: extension manager, terminal, announcements, hub, logo, help links, about dialog, theme menu, *(A2-r1)* debugger (exact IDs = spike S-M2-11; this file is owned here, SPEC-0016 M3's branding scan verifies it and reports missing IDs as errata). |
+| `VoilaConfiguration` (both roles; *(A2-r1)* Voilà runs as a server extension of the hardened `ServerApp`) | `strip_sources=True`, `show_tracebacks=False`, `file_allowlist` = app snapshot files only, local MathJax, `preheat_kernel` = 1 on the Apps role (availability in extension mode = spike S-M2-12); Apps `ServerApp.default_url` = `/voila/render/<entry .ipynb>` | Code-hidden apps; no CDN; every `ServerApp` row above (token, Host, Origin/CORS, XSRF, CSP, loopback) applies unchanged. |
+| Server environment | `env_clear()` + `JUPYTER_CONFIG_DIR`, `JUPYTER_DATA_DIR`, `JUPYTER_RUNTIME_DIR`, `JUPYTER_PATH` (*(A2-r1)* per server: `<squant_home>/jupyter/runtime/<server_id>/…`, plus the per-project lab state dir), `JUPYTER_PLATFORM_DIRS=1`, `JUPYTER_TOKEN`, `SQUANT_BROKER_PIPE`, `SQUANT_BROKER_KEY` *(A2-r1; was `SQUANT_BROKER_NONCE`; used only as the HMAC key K, never sent)*, `SQUANT_EGRESS_POLICY=denied`, `SQUANT_HOOK_PROFILE=server`, the §4.8 path lists | Isolates from any user-global Jupyter config, kernelspecs and extensions, and from every other server. The interpreter is the **server env** (§4.5), never a project env. |
 | Server process confinement | own Job Object: `server_limits.max_ram_mb` (300), `ACTIVE_PROCESS` limit 1, `KILL_ON_JOB_CLOSE` | The server cannot create processes even through native code paths that bypass the audit hook. |
 
-Launch: `{env}/python[.exe] -m squant._runtime.jupyter.server --role studio|apps --config <launch.json>` — a thin wrapper that asserts the hook profile is active, sets `WindowsSelectorEventLoopPolicy` on Windows, then calls `LabApp.launch_instance()` (Studio) or `Voila.launch_instance()` (Apps). The base interpreter is spawned directly (not the venv `Scripts\*.exe` shim, which costs ≈ 12 MB per process).
+Launch: `{server_env}/python[.exe] -m squant._runtime.jupyter.server --role studio|apps --config <launch.json>` — a thin wrapper that asserts the hook profile is active, sets `WindowsSelectorEventLoopPolicy` on Windows, *(A2-r1)* authenticates to the broker pipe, re-applies the security values of this table, checks the extension allowlist, binds its own socket, sends `ServerReady`, then runs `LabApp` (Studio) or a `ServerApp` with only the Voilà and `squant_jupyter` extensions (Apps; *(A2-r1)* replaces `Voila.launch_instance()`, whose standalone application does not use the `ServerApp`/`IdentityProvider` settings above). The base interpreter is spawned directly (not the venv `Scripts\*.exe` shim, which costs ≈ 12 MB per process).
 
 #### 4.9.4 Kernel broker (`src/jupyter/broker.rs`, `python/squant/src/squant/_runtime/jupyter/{provisioner,broker_client,kernel}.py`)
 
 - **Provisioner (`SquantBrokerProvisioner(KernelProvisionerBase)`, entry point `jupyter_client.kernel_provisioners: squant-broker`).** `pre_launch` calls `super().pre_launch()` (ports, connection info, HMAC key), forces `ip = "127.0.0.1"`, `transport = "tcp"`, then **drops** the `env` jupyter_client built and sends only `{kernel_id, kernel_name, cwd, connection_file}`. `launch_kernel(cmd)` sends `Spawn`; `poll`/`wait`/`send_signal`/`kill`/`terminate` are broker RPCs; `get_provisioner_info` persists only `kernel_id`. The provisioner holds no process handle and cannot spawn.
 - **Broker steps for `Spawn`:**
-  1. Verify the request arrived on an authenticated pipe of the role's server; canonicalize `cwd`; it MUST lie inside `projects_root` (Studio) or `app_registry_root` (Apps), else `Denied` + `KernelOutsideProject`.
-  2. `KernelPolicyResolver::resolve(role, cwd)`; `None` → `Denied`. Clamp `limits` to the pool maxima.
+  1. Verify the request arrived on the authenticated pipe of server `server_id`; canonicalize `cwd`; *(A2-r1)* it MUST lie inside **that server's scope** — its project dir (Studio) or its app snapshot dir (Apps) — else `Denied` + `KernelOutsideProject`. The connection file MUST lie in that server's `runtime/<server_id>/kernels/` dir.
+  2. `KernelPolicyResolver::resolve(role, cwd)`; `None` or `Err` (incl. `PolicyDrift`) → `Denied` with the reason. Clamp `limits` to the pool maxima.
   3. Enforce `max_kernels` → `TooManySessions`.
-  4. Read the connection file; reject unless `ip == "127.0.0.1"`, `transport == "tcp"`, `signature_scheme == "hmac-sha256"` and the key is ≥ 256 bits. The runtime dir `<squant_home>/jupyter/runtime/` has a user-only ACL (0700 on Unix).
+  4. Read the connection file; reject unless `ip == "127.0.0.1"`, `transport == "tcp"`, `signature_scheme == "hmac-sha256"` and the key is ≥ 256 bits. The runtime dir `<squant_home>/jupyter/runtime/` has a user-only ACL (0700 on Unix); *(A2-r1)* sandboxed Python cannot read other servers' or kernels' files under it (§4.8).
   5. **Ignore `cmd` and the kernelspec argv on disk**; rebuild argv from the kernelspec Rust wrote: `[<env python>, -m, squant._runtime.jupyter.kernel, -f, <connection_file>]` — a tampered `kernel.json` cannot inject a command.
   6. Spawn through `pool::spawn_sandboxed` with the §4.1 env allowlist plus `SQUANT_HOST_CHANNEL` + a fresh 256-bit nonce, `SQUANT_AS_OF_CEILING`, `SQUANT_EGRESS_POLICY` (project policy), `SQUANT_HOOK_PROFILE=kernel` (+ `allow_subprocess`), `JPY_PARENT_PID` (inheritable handle to the broker process) and, on Windows, `JPY_INTERRUPT_EVENT` (inheritable Win32 event created by the broker).
   7. Assign a new Job Object: `KILL_ON_JOB_CLOSE`, `JOB_OBJECT_LIMIT_PROCESS_MEMORY` = `limits.max_ram_mb`, CPU rate = `max_cpu_percent`, `ACTIVE_PROCESS` = 1 unless `allow_subprocess` (then 16).
-  8. Run an RSS watchdog; on breach the kernel is killed (`MemoryExceeded` logged; JupyterLab shows "kernel died", restartable).
+  8. *(A2-r1, I3)* **Port ownership check before `Spawned`.** jupyter_client chose the five ZMQ ports by bind-then-release, so another process could take one first. The broker replies `Spawned` only after the TCP table shows each of the five connection-file ports listened on by the new kernel PID, and no other listening port owned by it (polled, ≤ 1.5 s inside the 2.0 s kernel-ready budget). Otherwise it kills the kernel, deletes the connection file and replies `Denied { reason: "port not owned by kernel" }`. Because the provisioner returns from `launch_kernel` only on `Spawned`, the server never connects to a squatted port.
+  9. Run an RSS watchdog; on breach the kernel is killed (`MemoryExceeded` logged; JupyterLab shows "kernel died", restartable).
 - **Kernel entry (`squant._runtime.jupyter.kernel`)** asserts the `sitecustomize` hooks are active (re-installs them idempotently if `-I` mode skipped `sitecustomize`, spike S-M2-5), installs the magics of §4.9.6, connects `SQUANT_HOST_CHANNEL`, then calls `IPKernelApp.launch_instance()`. `sq.*` APIs (host services, shared-memory Arrow, `as_of` ceiling, scratch) behave identically in kernels and jobs.
 - **Limits.** Interactive kernels obey RAM/CPU limits, idle culling (30 min) and the RSS watchdog; `execution_timeout_ms` does not apply to interactive kernels (a long cell is legitimate) — it still applies unchanged to every job, including `JobKind::Notebook`.
-- **Generated `kernel.json`** (by `sync_kernelspecs`): `{"argv": [...§step 5...], "display_name": "Python 3 (sandboxed)", "language": "python", "interrupt_mode": "signal", "env": {}, "metadata": {"kernel_provisioner": {"provisioner_name": "squant-broker", "config": {"env_fingerprint": "<64 hex>"}}, "debugger": true}}`. When more than one env is installed the display name gains a suffix ` · <profile> · <fp8>`.
+- **Generated `kernel.json`** (by `sync_kernelspecs`): `{"argv": [...§step 5...], "display_name": "Python 3 (sandboxed)", "language": "python", "interrupt_mode": "signal", "env": {}, "metadata": {"kernel_provisioner": {"provisioner_name": "squant-broker", "config": {"env_fingerprint": "<64 hex>"}}, "debugger": false}}` *(A2-r1, I5: was `true`)*. When more than one env is installed the display name gains a suffix ` · <profile> · <fp8>`.
+- *(A2-r1, I5)* **Debugger disabled.** With `"debugger": true` ipykernel opens a debugpy listener on 127.0.0.1 that carries no HMAC and is not one of the five brokered ports. Until a spike (S-M2-13) shows how debugpy binds and authenticates under ipykernel 7.4 and an Architect amendment brokers and accounts for that listener, the kernelspec says `false`, the Lab debugger plugin is in `disabledExtensions`, and a `debug_request` gets an error reply. `debugpy` stays installed (an ipykernel dependency); user code that calls `debugpy.listen` itself gets an ordinary loopback socket like any other user socket, and its adapter subprocess is blocked by `ACTIVE_PROCESS` unless `allow_subprocess`.
 
 #### 4.9.5 Windows specifics
 
 - **Interrupt.** `ipykernel` 7.x does not support message-mode interrupt on Windows, so kernelspecs use `"interrupt_mode": "signal"`; the broker implements `Signal { Interrupt }` as `SetEvent(JPY_INTERRUPT_EVENT)`, which ipykernel's parent poller turns into `KeyboardInterrupt`. `Terminate` → Job Object termination.
-- **ZMQ transport** is TCP on 127.0.0.1 (the ipc transport is unavailable on Windows); the guard against other local processes is the HMAC-SHA256 key in the user-only connection file, deleted on kernel exit.
+- **ZMQ transport** is TCP on 127.0.0.1 (the ipc transport is unavailable on Windows); the guard against other local processes is the HMAC-SHA256 key in the user-only connection file, deleted on kernel exit, *(A2-r1)* plus the port-ownership check of §4.9.4 step 8.
 - **Event loop.** The server wrapper sets `WindowsSelectorEventLoopPolicy` (pyzmq's Proactor warning).
 
 #### 4.9.6 In-kernel guards and magics (`python/squant/src/squant/_runtime/jupyter/magics.py`)
@@ -543,8 +592,11 @@ Launch: `{env}/python[.exe] -m squant._runtime.jupyter.server --role studio|apps
 | SPEC-0009 property | Status under Jupyter | Residual risk & mitigation |
 |---|---|---|
 | Single sandbox implementation (env allowlist, hooks, Job Object, nonce) | **Kept**: kernels spawn only through `pool::spawn_sandboxed`; the server cannot spawn (hook + `ACTIVE_PROCESS` = 1). | — |
-| Loopback-only, token-authenticated notebook server | **Kept**: `127.0.0.1`, 256-bit token, host check, XSRF on, CSP `frame-ancestors` limited to Sentinel origins. | Token reaches the WebView only as a `SecretUrl` fetched immediately before `iframe.src` (SPEC-0016). |
-| Kernel channels | **New surface**: ZMQ TCP ports on 127.0.0.1 are reachable by any local process. | Guarded only by the 256-bit HMAC key in a user-only connection file deleted on exit. A same-user process that reads the file can run code in the kernel — equivalent to that user running Python directly; no secrets are in kernels. Accepted. |
+| Loopback-only, token-authenticated notebook server | **Kept**: `127.0.0.1`, 256-bit token, host check, XSRF on, CSP `frame-ancestors` limited to Sentinel origins; *(A2-r1)* same table for both roles, no CORS, foreign-`Origin` WebSockets rejected. | Token reaches the WebView only as a `SecretUrl` fetched immediately before `iframe.src` (SPEC-0016), and only after the listener-PID check (port squatting fails closed). |
+| *(A2-r1)* Per-project isolation | **Kept by construction**: one server, origin, token, cookie secret, pipe and runtime dir per project / app version; the broker binds each pipe to its scope. | Residual: native code in a kernel can read another kernel's connection file (same OS user) — see the next row. |
+| *(A2-r1)* Policy integrity (B1) | **New guard**: security fields come only from host-held records (SPEC-0016 §4.1); manifests are write-protected against sandboxed Python (§4.8) and the server API (`GuardedContentsManager`); a manifest that differs from its record blocks kernel start (`PolicyDrift`) until the user approves or reverts the diff. | Native code (ctypes, C extensions) running as the same OS user can bypass PEP 578 hooks and write any user file, including the host records. Such code can already open sockets and create processes directly, so policy files add no capability it lacks; the guard closes the pure-Python, HTTP-API and frame-JS paths. Hardening kernels with a restricted token / AppContainer (Windows) is an open owner question, not in this Spec. |
+| Kernel channels | **New surface**: ZMQ TCP ports on 127.0.0.1 are reachable by any local process. | Guarded by the 256-bit HMAC key in a user-only connection file deleted on exit, *(A2-r1)* by the port-ownership check before `Spawned`, and by the §4.8 read-deny for pure-Python code. A same-user process (or native code) that reads the file can run code in the kernel — equivalent to that user running Python directly; no secrets are in kernels. Accepted. |
+| *(A2-r1)* Debugger listener | **Removed**: `"debugger": false`; Lab debugger plugin disabled (§4.9.4). | Re-enabling needs spike S-M2-13 and an amendment that brokers the listener. |
 | Hard interrupt | **Weakened on Windows**: message-mode interrupt unsupported by ipykernel. | Signal mode via the broker's inheritable event (`SetEvent`); test requires `KeyboardInterrupt` within 1 s; fallback is kill + restart from Lab. |
 | Audit-hook egress & process-creation denial | **Kept with the existing residual**: native code (incl. libzmq) bypasses PEP 578 hooks on Windows/macOS. | No secrets in server/kernels/workers; Job Object `ACTIVE_PROCESS` limits block native process creation in the server and (default) kernels; Linux network namespace for `Denied` kernels where available. |
 | No package installs from user code | **Kept**: `extension_manager = readonly`, `%pip`-family magics replaced, non-loopback sockets denied. | — |
@@ -617,9 +669,10 @@ Resolved 2026-12-08 on Windows (CPython 3.12.10) from PyPI; metadata read via `i
 | `argon2-cffi` (+bindings), `cffi`, `pycparser` | 25.1.0, 26.2.0, 2.1.1, 3.12 | jupyter | MIT, MIT, MIT-0, BSD-3 | |
 | `send2trash`, `prometheus_client`, `websocket-client`, `async-lru`, `traitlets`, `platformdirs`, `packaging`, `jinja2`, `markupsafe`, `attrs`, `referencing`, `rpds-py`, `jsonschema-specifications`, `json5`, `typing_extensions` | resolver pins | jupyter | BSD-3, Apache-2.0 AND BSD-2, Apache-2.0, MIT, BSD-3, MIT, Apache-2.0 OR BSD-2, BSD-3, BSD-3, MIT, MIT, MIT, MIT, Apache-2.0, PSF-2.0 | |
 | `pywinpty` | 3.1.2 | jupyter (Windows) | MIT | terminado backend, installed, unused |
-| `bqplot` / `bqscales` | 0.13.1 / 0.3.7 | viz (SPEC-0015/0017 layer) | Apache-2.0 | → `traittypes` BSD; listed here because its lab extension is audited by this gate |
-| `ipydatagrid` | 1.4.0 | viz (SPEC-0015/0017 layer) | BSD-3-Clause | → `py2vega` BSD-3 → `gast` BSD-3 |
-| `plotly` / `anywidget` | 7.2.0 / 0.11.0 | viz (SPEC-0015/0017 layer) | MIT / MIT | → `narwhals` MIT, `psygnal` BSD-3 |
+| `bqplot` / `bqscales` | 0.13.1 / 0.3.7 | viz (*(A2-r1)* declared by SPEC-0015 §4.12) | Apache-2.0 | → `traittypes` BSD; listed here because its lab extension is audited by this gate and runs in the server env |
+| `ipydatagrid` | 1.4.0 | viz (*(A2-r1)* declared by SPEC-0015 §4.12) | BSD-3-Clause | → `py2vega` BSD-3 → `gast` BSD-3 |
+| `plotly` / `anywidget` | 7.2.0 / 0.11.0 | viz (SPEC-0015 §4.12) | MIT / MIT | → `narwhals` MIT, `psygnal` BSD-3 |
+| *(A2-r1)* `perspective-python` | per `uv.lock` | viz (SPEC-0015 §4.12) | Apache-2.0 | **Not in the 2026-12-08 audit.** Its bundled lab extension is audited by this gate like the others; if it carries the MPL-2.0 `leb128`/`buffer-pipe` packages that `@perspective-dev/viewer` pulls (SPEC-0020 A3.1), the M2 gate fails until the owner approves them as reviewed exceptions here or SPEC-0015 drops the package from `viz`. |
 
 **Excluded (MUST NOT be resolvable from `uv.lock`):** `python-lsp-server` 1.15.0 and `jupyterlab-lsp` 5.3.0 (**blocker**: → `docstring-to-markdown` 0.17, LGPL-2.1-or-later; also pulls `black` → `pathspec` MPL-2.0 and `ujson` BSD-3 AND TCL); `jupyter-collaboration` 5.0.4 + `jupyter-server-ydoc` + `pycrdt` + `sqlite-anyio` (licence-clean, out of scope); **`marimo`** and its `docutils` exception (dropped). Completion and inspection come from ipykernel + jedi.
 
@@ -633,7 +686,7 @@ Resolved 2026-12-08 on Windows (CPython 3.12.10) from PyPI; metadata read via `i
 | BSD-2-Clause | 22 | allowed |
 | Apache-2.0 | 16 | allowed |
 | `(MPL-2.0 OR Apache-2.0)` | 2 | `dompurify` 3.4.17 — **Apache-2.0 elected** (owner decision (a)) |
-| `(CC-BY-4.0 AND OFL-1.1 AND MIT)` | 2 | `@fortawesome/fontawesome-free` 5.15.4 — allowlist entry; attribution notice shipped in the app's third-party notices |
+| `(CC-BY-4.0 AND OFL-1.1 AND MIT)` | 2 | `@fortawesome/fontawesome-free` 5.15.4 — allowlist entry; attribution notice shipped in `third-party-notices.txt` (§4.12.3) |
 | **EPL-2.0** | 2 | **`elkjs` 0.9.3** inside the JupyterLab core `static/` bundle — **approved reviewed exception** (owner decision (a)): unmodified, exact pin, source location recorded |
 | Public Domain | 1 | `jsonify` (only in `jupyter-collaboration`, excluded with it) |
 
@@ -641,14 +694,22 @@ Our own lab extensions (SPEC-0016 M3) add only MIT/BSD/ISC/Apache-2.0/OFL-1.1 de
 
 #### 4.12.3 Reviewed exceptions in `license-allowlist.toml` (all owner-approved; each entry carries an exact version pin, the SPDX id, the unmodified-use statement and a one-paragraph justification)
 
-| Entry | Licence | Ecosystem | Justification (summary) |
+*(A2-r1 count)* Four **reviewed exceptions** (libzmq, `certifi`, `fqdn`, `elkjs`) plus two **recorded elections/attributions** (`dompurify`, Font Awesome) — six allowlist entries in total.
+
+| Entry (SPDX) | Exact pin | Ecosystem / where the file sits | Justification (summary) |
 |---|---|---|---|
-| `libzmq` (bundled in `pyzmq` 27.3.0) | MPL-2.0 | Python wheel | File-level copyleft; unmodified; kernel transport (carried over, re-attributed to ipykernel) |
-| `certifi` 2026.x (exact pin) | MPL-2.0 | Python | CA bundle data file; unmodified; unavoidable via `requests`/`httpx` |
-| `fqdn` 1.6.0 | MPL-2.0 | Python | Unmodified; unavoidable via `jsonschema[format-nongpl]` in `jupyter-events` |
-| `elkjs` 0.9.3 | EPL-2.0 | npm (JupyterLab core bundle) | Weak copyleft; unmodified; compiled into Lab core static assets |
-| `dompurify` 3.4.17 | MPL-2.0 OR Apache-2.0 → **Apache-2.0** | npm | Dual licence, election recorded |
-| `@fortawesome/fontawesome-free` 5.15.4 | CC-BY-4.0 AND OFL-1.1 AND MIT | npm | Attribution notice required and shipped |
+| `libzmq` (`MPL-2.0`) | the libzmq bundled in `pyzmq` **27.3.0** (libzmq version recorded from the wheel by S-M2-8) | statically linked into `pyzmq`'s `zmq/backend/cython/_zmq.*.pyd/.so` (Executable Form) | File-level copyleft; unmodified; kernel transport (carried over, re-attributed to ipykernel) |
+| `certifi` (`MPL-2.0`) | **2026.11.20** *(A2-r1; latest on PyPI 2026-12-09; `uv.lock` MUST resolve exactly this, else the allowlist entry is re-reviewed)* | Python package (`cacert.pem` data file) | CA bundle data file; unmodified; unavoidable via `requests`/`httpx` |
+| `fqdn` (`MPL-2.0`) | **1.6.0** | Python package (source form) | Unmodified; unavoidable via `jsonschema[format-nongpl]` in `jupyter-events` |
+| `elkjs` (`EPL-2.0`) | **0.9.3** | minified into JupyterLab 4.6.7 core `share/jupyter/lab/static/` (Object Code form) | Weak copyleft; unmodified; compiled into Lab core static assets |
+| `dompurify` (`MPL-2.0 OR Apache-2.0` → **`Apache-2.0`**) | **3.4.17** | Lab core static bundle | Dual licence, election recorded |
+| `@fortawesome/fontawesome-free` (`CC-BY-4.0 AND OFL-1.1 AND MIT`) | **5.15.4** | Lab core static bundle | Attribution notice required and shipped |
+
+*(A2-r1, I19)* **Distribution and obligations.**
+- **How Sentinel distributes these files.** Default path: Sentinel does **not** redistribute third-party wheels; `uv` fetches them from PyPI on the user's machine at provisioning (§4.5), unmodified. Offline path: a wheelhouse or uv cache that Sentinel ships (installer or export) **is** redistribution of the unmodified wheels, including libzmq in Executable Form and elkjs in Object Code form. Because the offline path is supported, the obligations below are met in **every** build, whichever path a user takes.
+- **Obligations met.** MPL-2.0 §3.2(a) (Executable Form: tell recipients how to obtain the Source Code Form, keep the licence) and §3.3/§3.4 (notices kept); EPL-2.0 §3.2 (Object Code: state where the Source Code is available, keep notices, no added terms). No file is modified, so no source has to be published by Sentinel; the notice points at the upstream source of the exact version.
+- **Notice file.** `python -m squant._runtime.license_audit --notices <out>` (M2) writes `third-party-notices.txt` from the audited env: for every package and bundled npm entry its SPDX id, exact version and licence text, and for each of the six entries above also the upstream source URL at that exact version (libzmq: `https://github.com/zeromq/libzmq` tag; `certifi`/`fqdn`: PyPI sdist URL; `elkjs`: `https://github.com/kieler/elkjs` tag `0.9.3`; Font Awesome attribution text). It is written into every provisioned env at `<env>/share/squant/third-party-notices.txt`, and into the root of any shipped wheelhouse. The gate fails if the file is missing or lacks any of the six entries.
+- **EPL-2.0 position.** Sentinel takes `elkjs` under **EPL-2.0 only**; no Secondary Licence (Exhibit A, GPL-2.0-or-later) is elected or relied on. It is used unmodified, as part of the separately distributed JupyterLab module, never combined into Sentinel's own code. A version bump of any of the six entries invalidates its allowlist entry and needs a new review.
 
 ### 4.13 *(A2)* No Rust dependency for the Jupyter protocol
 
@@ -668,7 +729,7 @@ M2 adds no Jupyter/ZMQ Rust crate: the broker speaks only its own pipe protocol 
 - *(A2, M2)* **Jupyter server cold start** (env provisioned → `/api/status` OK, lean extensions): **< 3.0 s** p95. **Kernel ready** (broker `Spawn` → `kernel_info_reply`): **< 2.0 s** p95. **Broker spawn RPC overhead** (excluding Python start): **< 50 ms** p95. **Interrupt** of `while True: pass` → `KeyboardInterrupt`: **< 1.0 s**. **Offline provisioning** of the `jupyter` layer from a warm uv cache: **< 45 s** on the CI runner.
 - *(A2, M2, owner decision (b))* **Studio RAM budget — 600 MB, measured separately from the unchanged 1,500 MB terminal budget** (`apps/desktop/AGENTS.md` §4 scenario of 12 panels @ 500 tps without `QNT`). One open Studio session = server + one kernel + JupyterLab frontend:
 
-  | Component | Sub-budget (RSS) | Measured basis (2026-12-08, Win11) | Measured by |
+  | Component | Sub-budget (*(A2-r1)* metric of §5.1) | Measured basis (2026-12-08, Win11, RSS) | Measured by |
   |---|---|---|---|
   | `jupyter_server` (Studio role, lean extensions, ≥ 1 kernel attached) | **≤ 130 MB** | 92 MB idle, 96–101 MB with a kernel | SPEC-0009 M2 |
   | First kernel, fixture workload (`import pandas, numpy, ipywidgets, plotly, bqplot, ipydatagrid` + 100k×6 float frame) | **≤ 150 MB** (idle ≤ 80 MB) | 59.5 MB idle, 107 MB loaded | SPEC-0009 M2 |
@@ -676,8 +737,17 @@ M2 adds no Jupyter/ZMQ Rust crate: the broker speaks only its own pipe protocol 
   | Headroom (broker pipes, Voilà preview handler, transient) | 20 MB | — | — |
   | **Studio session total** | **≤ 600 MB** | | SPEC-0016 M3 (end-to-end) |
 
-  **Each additional kernel** (same fixture workload) may cost **≤ 150 MB RSS** and is added on top of the 600 MB, so with the cap of 4 kernels a Studio session never exceeds **1,050 MB**. The per-kernel Job Object cap (`max_ram_mb`, default 512 MB) remains the hard safety limit for user workloads; the 150 MB figure is the budget for the fixture workload. The Apps role (Voilà, no Lab frontend) gets **≤ 110 MB** server + **≤ 150 MB** per app kernel, counted per open notebook-app panel and outside the Studio budget.
+  **Each additional kernel** (same fixture workload) may cost **≤ 150 MB** and is added on top of the 600 MB, so with the cap of 4 kernels a Studio session never exceeds **1,050 MB**. The per-kernel Job Object cap (`max_ram_mb`, default 512 MB) remains the hard safety limit for user workloads; the 150 MB figure is the budget for the fixture workload. The Apps role (Voilà, no Lab frontend) gets **≤ 110 MB** server + **≤ 150 MB** per app kernel, counted per open notebook-app panel and outside the Studio budget. *(A2-r1)* A Studio session is one open project (one server); a second project open at the same time is a second session with its own 600 MB ceiling, measured the same way.
 - **Anti-regression gate:** Benchmark metrics MUST NOT regress by more than **`+10%`**.
+
+### 5.1 *(A2-r1, I21)* How the Studio RAM ceiling is measured
+
+- **Metric.** Windows (the release gate): **private bytes** (`PROCESS_MEMORY_COUNTERS_EX.PrivateUsage`, i.e. psutil `memory_info().private`), which counts each process's committed private memory once and no shared pages. Linux: **PSS** (`/proc/<pid>/smaps_rollup` `Pss`). macOS is informational only. The 2026-12-08 basis numbers were RSS and are kept as history, not as the metric.
+- **Process set and attribution.** *Server* = the server PID (it has no children, `ACTIVE_PROCESS` = 1). *First kernel* = the kernel PID plus any descendants. *Frontend* = the **increase** of the sum over every WebView2 process of the Sentinel app (`msedgewebview2.exe` browser, GPU, utility and renderer processes descending from the app's WebView2 browser process) between a baseline sample (app running, same launchpad, `QNT` not open) and the loaded state; this attributes the cross-site iframe renderer and any growth of shared WebView2 processes to Studio without having to map a renderer to an origin. *Host growth* = the increase of the Sentinel host process between the same two samples (manager, broker, pipes), counted against the 20 MB headroom.
+- **Fixture workload.** `crates/sentinel-squant/tests/fixtures/jupyter/studio_ram_fixture.ipynb` (M2): imports `pandas`, `numpy`, `ipywidgets`, `plotly`, `bqplot`, `ipydatagrid`; builds a 100,000 × 6 float frame; displays one Plotly figure, one bqplot line chart and one ipydatagrid grid of 1,000 rows. Opened in a freshly started Studio session for a fixture project.
+- **Sampling.** Run all cells; wait until the kernel is idle and the three outputs have rendered; sample every 1 s for 60 s. Each component's value is its **maximum** over the window; the session total is the sum of those maxima (conservative). The baseline is the mean of 10 samples taken over 10 s just before opening `QNT`.
+- **Pass rule.** Three consecutive runs on the Windows CI runner (§6.1); **every** run must meet every sub-budget (server ≤ 130, first kernel ≤ 150 and ≤ 80 idle before the fixture runs, frontend ≤ 300, host growth ≤ 20) and the total ≤ 600 MB. Additional kernels: open a second notebook with the same fixture; its kernel ≤ 150 MB under the same rule. All per-component values of all runs are pasted in the handoff and PR body.
+- **Tools and owners.** `benches/jupyter_bench.rs` measures server and kernel with `windows-sys` `GetProcessMemoryInfo` / `smaps_rollup` (no new crate) in SPEC-0009 M2; SPEC-0016 M3 owns the end-to-end harness (built app, WebView2 process tree via psutil) and the session total.
 
 ---
 
@@ -697,6 +767,8 @@ uv sync --project python/squant --frozen
 uv run --project python/squant --frozen python -m pytest python/squant/tests
 uv run --project python/squant --frozen python -m squant._runtime.license_audit --env python/squant/.venv --allowlist python/squant/license-allowlist.toml
 git diff --stat origin/main -- Cargo.lock python/squant/uv.lock python/squant/js/package-lock.json   # pasted in the PR body (A2)
+uv --version                                                                  # (A2-r1) MUST print uv 0.13.13
+osv-scanner scan --lockfile python/squant/uv.lock                              # (A2-r1) advisory gate, §4.5.1 (waivers applied by the CI step)
 # M2 only
 uv sync --project python/squant --frozen --extra jupyter
 uv run --project python/squant --frozen --extra jupyter python -m pytest python/squant/tests/jupyter
@@ -705,10 +777,26 @@ npm --prefix python/squant/js run build
 uv run --project python/squant --frozen --extra jupyter python -m squant._runtime.license_audit --env python/squant/.venv --allowlist python/squant/license-allowlist.toml --npm
 cargo test -p sentinel-squant jupyter
 cargo bench -p sentinel-squant --bench jupyter_bench
+npm --prefix python/squant/js audit --audit-level=low                         # (A2-r1) §4.5.1
+osv-scanner scan --sbom python/squant/js/build/bundled-npm.cdx.json           # (A2-r1) bundled Lab npm, §4.5.1
+uv run --project python/squant --frozen --extra jupyter python -m squant._runtime.license_audit --env python/squant/.venv --allowlist python/squant/license-allowlist.toml --npm --notices python/squant/js/build/third-party-notices.txt   # (A2-r1)
 # always last
 python3 tools/sentinel_progress.py --local
 git checkout -- docs/progress.json docs/history.jsonl docs/progress.html 2>/dev/null || true
 ```
+
+### 6.1 *(A2-r1, I20)* CI jobs this Spec's criteria depend on
+
+`main`'s `.github/workflows/ci.yml` is Ubuntu-only and runs no `uv`, pytest, licence or advisory step, and no Spec's closed list contains `.github/workflows/**`. **This Spec owns the requirement; the Tech Lead implements it as one narrow chore PR (`chore/ci-squant`) that edits only `.github/workflows/ci.yml`**, in two increments. Every job is skipped while its inputs are absent (`if: hashFiles('python/squant/pyproject.toml') != ''`, resp. `python/squant/js/package.json`), so the chore can merge before SPEC-0009 M1.
+
+| Job | Runner | Steps (exact tool pins in the workflow) | Needed by | Lands |
+|---|---|---|---|---|
+| `squant-python` | `ubuntu-latest` | `astral-sh/setup-uv` pinned by commit SHA with `version: "0.13.13"`; `uv sync --project python/squant --frozen` (+ `--all-extras` once SPEC-0015 M2 declares them); `pytest python/squant/tests`; licence gate; `osv-scanner` (pinned release) over `uv.lock` with `advisory-waivers.toml` applied | SPEC-0009 M1 §7 (licence, advisory, uv pin), SPEC-0015 M2, SPEC-0016 M2 | increment 1, before SPEC-0009 M1 merges |
+| `squant-advisory-weekly` | `ubuntu-latest`, `schedule:` weekly on `main` | same advisory steps as `squant-python` (+ npm steps once increment 2 lands); on failure opens a `security` issue | §4.5.1 out-of-band path | increment 1 |
+| `squant-labext` | `ubuntu-latest` | `actions/setup-node` with an exact Node version; `npm ci` + `npm run build` in `python/squant/js`; `npm audit --audit-level=low`; bundled-npm SBOM + `osv-scanner`; `license_audit --npm --notices` | SPEC-0009 M2 (pipeline, npm licence and advisory gates), SPEC-0016 M3 | increment 2, before SPEC-0009 M2 merges |
+| `squant-windows` | `windows-latest` (**required**: Job Objects, `SetEvent` interrupt, WebView2) | setup-uv as above; `cargo test -p sentinel-squant jupyter` (interrupt, sandbox parity, port/pipe tests); `cargo bench -p sentinel-squant --bench jupyter_bench`; from SPEC-0016 M3 on, the Studio RAM harness of §5.1 against a `tauri build` of the app | SPEC-0009 M2 interrupt + RAM criteria, SPEC-0016 M3 RAM criterion | increment 2 (RAM step added when SPEC-0016 M3 opens its PR) |
+
+Scope limit: the chore adds only these jobs and their caches; it changes no existing job, adds no secret, and grants no new `permissions` except `issues: write` for the weekly job.
 
 ---
 
@@ -728,13 +816,23 @@ git checkout -- docs/progress.json docs/history.jsonl docs/progress.html 2>/dev/
 - [ ] *(A1)* Host-service test proves an allowlisted service round-trips payload + a 100,000-row Arrow input via shared memory, a non-allowlisted call raises `PermissionError`, a forged capability nonce is rejected, and duplicate registration fails with `HostServiceAlreadyRegistered`.
 - [ ] *(A1)* Egress test (no real network needed): under `NetworkPolicy::Denied`, `socket.create_connection(("203.0.113.10", 80))` and `socket.getaddrinfo("example.invalid", 443)` raise `PermissionError` before any packet is sent; under `AllowList([127.0.0.1:<mock port>])` a loopback mock server is reachable while any other target is still denied; removing the audit hook from user code is impossible (`sys.addaudithook` cannot unregister).
 - [ ] *(A2)* Hook-profile test: under `HookProfile::Server` and `HookProfile::Kernel { allow_subprocess: false }`, `subprocess.run(["python", "-c", "0"])`, `os.system("echo")` and `os.startfile`/`os.posix_spawn` (where available) raise `PermissionError`; under `Kernel { allow_subprocess: true }` the subprocess runs; under `Worker` behaviour is unchanged from A1.
+- [ ] *(A2-r1, B1)* Protected-path test, for each of `Worker`, `Server`, `Kernel`: writing, appending, renaming onto, deleting or `os.replace`-ing a fixture `<project>/squant.toml` (also via `../squant.toml` and via a different-case path on Windows) raises `PermissionError` and leaves it byte-identical; the same for `squant-app.toml`, a file under `<squant_home>/state/` and `<squant_home>/registry/`; reading a file under `<squant_home>/{state,keys,jupyter}` raises `PermissionError` except the path in `SQUANT_READABLE_FILES`; writing inside the job's scratch dir still succeeds; `PYTHONDONTWRITEBYTECODE=1` is set and importing a module writes nothing under `<squant_home>/envs/`.
+- [ ] *(A2-r1, owner decision #45)* Kalshi deny: under `AllowList([api.elections.kalshi.com:443, *.kalshi.com:443])` a connect/`getaddrinfo` to those hosts raises `PermissionError`, and `egress::validate_rule` rejects both rules.
+- [ ] *(A2-r1, D3)* Instant mapping: on a fixture daily bar whose `known_at_ns` is its close, `sq.prices(..., as_of_date=<1 ns before known_at>)` excludes it and `as_of_date=<known_at>` includes it; `as_of_date=date(d)` equals `as_of_date=d 23:59:59.999999999Z`; a naive `datetime` raises `TypeError`; the same three checks pass for `sq.macro`.
+- [ ] *(A2-r1, I7/I20)* `uv --version` prints `0.13.13`, `pyproject.toml` contains `required-version = "==0.13.13"`, and running `uv sync` with another `uv` version fails; the advisory gate runs in CI over `uv.lock` and passes (or every finding is matched by a non-expired waiver in `advisory-waivers.toml`); a fixture waiver past its `expires` date fails the gate.
 - [ ] *(A1)* Scratch test proves quota enforcement (`ScratchQuotaExceeded` past a 1 MB test quota) and that `ATTACH … (READ_ONLY)` production writes fail via `sq.scratch()`.
 - [ ] *(A1)* `DotWidgetSpec` round-trips Python decorator → JSON → Rust struct losslessly, and invalid names (`.volarb`, `.TOO_LONG_NAME_12345`) or out-of-range parameters are rejected before user code runs. *(A2)* A spec JSON without the A2 fields deserializes with defaults; `select_param` naming an undeclared param and `run_label` > 12 chars are rejected; the four new `OutputKind`s round-trip.
 - [ ] Zero `.unwrap()`, `.expect()`, `println!`, `dbg!`, or locks held across `.await` in production Rust code (`cargo clippy -- -D warnings` exits `0`).
 - [ ] *(A2)* `Cargo.lock` / `uv.lock` diffs contain only packages introduced by this milestone's declared dependencies (and their transitive dependencies); the diff stat and package list are in the PR body.
 
 **M2** *(A2; replaces the A1 Marimo criterion with stricter Jupyter criteria)*
-- [ ] `JupyterManager::launch` starts a Studio-role server and an Apps-role server bound to `127.0.0.1` only (a connect to the machine's non-loopback address on the port fails); every REST/WebSocket endpoint returns 403 without the token; `Debug`/`Display` of `JupyterSession` and `SecretUrl` print `[REDACTED]`; the token never appears in logs, argv (`/proc` / process command line), `launch.json` or any persisted file; `stop` of the last session followed by the idle shutdown (test: 0 s) releases the port.
+- [ ] `JupyterManager::launch` starts a Studio-role server and an Apps-role server bound to `127.0.0.1` only (a connect to the machine's non-loopback address on the port fails); every REST/WebSocket endpoint returns 403 without the token; `Debug`/`Display` of `JupyterSession` and `SecretUrl` print `[REDACTED]`; the token never appears in logs, argv (`/proc` / process command line), `launch.json` or any persisted file; `stop` of the last session followed by the idle shutdown (test: 0 s) releases the port. *(A2-r1)* No `jupyter_cookie_secret` (or any file containing the cookie secret) exists under `<squant_home>` while or after a server runs; the login cookie, if set, has no `Expires`/`Max-Age`.
+- [ ] *(A2-r1, I6)* HTTP hardening, run against **both** a Studio-role and an Apps-role server: a request with `Host: rebind.example:<port>` (valid token) gets 403; a WebSocket upgrade to a kernel channel with `Origin: http://evil.example` (valid token) is rejected; a cross-origin `OPTIONS`/`GET` gets no `Access-Control-Allow-Origin` header; the effective config has `allow_origin` and `allow_origin_pat` unset; every HTML response (`/lab`, `/voila/render/…`, `/login`, a 404 page) carries the §4.9.3 CSP including `frame-ancestors`; every Apps-role contents write (`PUT`/`PATCH`/`DELETE /api/contents/…`) returns 403.
+- [ ] *(A2-r1, I1)* Isolation: two projects A and B open → two servers with different ports and tokens; with A's token, every request to B's server returns 403; a `POST /api/sessions` on A's server with a path in B (or `../B`) fails and the broker logs `KernelOutsideProject`; a kernel in A cannot `open()` B's connection file or anything under `<squant_home>/jupyter/runtime/<B's server_id>/` (`PermissionError`); lab settings written through A's `/lab/api/settings` are absent from B's.
+- [ ] *(A2-r1, B1)* Manifest protection through the server: `PUT /api/contents/squant.toml` (and rename/delete/upload onto it) returns 403 and the file is unchanged; a cell running `open('../squant.toml','w')` raises `PermissionError`; with `DenyAllResolver` replaced by a fixture resolver that reads a host record, a manifest edited out-of-band makes the next `Spawn` return `Denied` with `PolicyDrift`.
+- [ ] *(A2-r1, I2)* Server env and allowlists: `launch` refuses a `server_env` with an overlay (`JupyterUnavailable`); a fixture package in a project **overlay** that ships `etc/jupyter/jupyter_server_config.d/evil.json` (enabling a server extension) and a prebuilt lab extension is installed in the kernel env: the server's enabled extensions and the lab extensions served to the frontend equal the allowlist exactly and the kernel still imports the package; adding an unlisted lab extension to a copy of the server env makes the server exit before listening and `launch` fail with `JupyterUnavailable`.
+- [ ] *(A2-r1, I3)* Squatting and pipe tests: a fixture process that connects to the broker pipe and fails the HMAC handshake is disconnected (`BrokerAuthFailed`) and the real server still authenticates afterwards; a fixture "broker" that does not know K fails the client's `proof_b` check and the wrapper exits without sending `proof_c`; a forged `ServerReady` whose port is listened on by another PID makes `launch` fail with `JupyterUnavailable` and no `SecretUrl` is created (token never sent); creating the pipe when a fixture already owns the name fails `FIRST_PIPE_INSTANCE` and retries under a new name; a kernel whose connection-file port is pre-bound by a fixture process is killed and `Spawn` returns `Denied` before the server connects; a remote-client and a second-user connection to the pipe are refused (Windows: DACL/`PIPE_REJECT_REMOTE_CLIENTS` assertions; Unix: socket mode 0600 and peer-uid check).
+- [ ] *(A2-r1, I5)* Debugger off: generated `kernel.json` has `"debugger": false`; after `kernel_info` and a `debug_request`, the kernel PID owns exactly the five connection-file listening ports and the reply is an error.
 - [ ] Kernel cap: a fifth concurrent kernel (any role mix) is refused with `TooManySessions`; after one kernel is killed a new one starts.
 - [ ] Broker integrity: a kernelspec without `kernel_provisioner` metadata is still launched through `squant-broker`; a kernel whose `cwd` lies outside `projects_root`/`app_registry_root` is refused (`KernelOutsideProject`); a tampered `kernel.json` argv (`["cmd", "/c", "calc"]`) is ignored and the broker's argv is used; a connection file with `ip = "0.0.0.0"` is refused; a provisioner presenting a wrong broker nonce is disconnected and `BrokerAuthFailed` is logged; `DenyAllResolver` refuses every spawn.
 - [ ] Kernel sandbox parity: inside a broker-spawned kernel, `AWS_SECRET_ACCESS_KEY`/`SENTINEL_UNMANAGED_SECRET` set in the host are absent; `socket.create_connection(("203.0.113.10", 80))` raises `PermissionError` under `Denied`; an allowlisted host service succeeds and a non-allowlisted one raises `PermissionError` through `SQUANT_HOST_CHANNEL`; `sq.prices(..., as_of_date=ceiling + 1 day)` raises; `%pip install x` and `!dir` print the Studio-environment guidance and execute nothing.
@@ -744,8 +842,8 @@ git checkout -- docs/progress.json docs/history.jsonl docs/progress.html 2>/dev/
 - [ ] Headless parity: the same fixture notebook produces identical text outputs through `JobKind::Notebook` and through a broker kernel driven by `nbclient` (inside a test job).
 - [ ] `%%sqq` magic: against a mock `query` host service, a cell without `as_of` raises `ValueError` (E301 surfaced), with `as_of` it binds an Arrow-backed table to the named variable.
 - [ ] Lab-extension pipeline: `npm --prefix python/squant/js run build` builds `fixtures/hello-ext`, the provisioned env lists it as enabled, `third-party-licenses.json` is produced, and Node is absent from the provisioned env.
-- [ ] Licence gate on the fully resolved `jupyter` + `viz` env: zero GPL/AGPL/LGPL; the only ⚠ entries are the six reviewed exceptions of §4.12.3, each at its pinned version; `python-lsp-server`, `jupyterlab-lsp`, `docstring-to-markdown`, `jupyter-collaboration` and `marimo` are not resolvable from `uv.lock`; a fixture lab extension declaring `GPL-3.0` fails the npm audit.
-- [ ] §5 M2 budgets met (server cold start, kernel ready, broker RPC, interrupt, server ≤ 130 MB, first kernel ≤ 150 MB fixture / ≤ 80 MB idle, additional kernel ≤ 150 MB); `jupyter_bench` output recorded.
+- [ ] Licence gate on the fully resolved `jupyter` + `viz` env: zero GPL/AGPL/LGPL; the only ⚠ entries are the six allowlist entries of §4.12.3 (four reviewed exceptions + two elections/attributions), each at its exact pinned version (*(A2-r1)* `certifi` 2026.11.20 — any other version fails); *(A2-r1, I19)* `third-party-notices.txt` is produced, exists in the provisioned env at `share/squant/third-party-notices.txt`, and lists each of the six entries with SPDX id, exact version, licence text and upstream source URL, plus the EPL-2.0-only statement for `elkjs`; the npm audit and bundled-npm SBOM advisory scans of §4.5.1 pass in CI; `python-lsp-server`, `jupyterlab-lsp`, `docstring-to-markdown`, `jupyter-collaboration` and `marimo` are not resolvable from `uv.lock`; a fixture lab extension declaring `GPL-3.0` fails the npm audit.
+- [ ] §5 M2 budgets met (server cold start, kernel ready incl. the port check, broker RPC, interrupt, server ≤ 130 MB, first kernel ≤ 150 MB fixture / ≤ 80 MB idle, additional kernel ≤ 150 MB) *(A2-r1)* measured exactly as §5.1 (metric, fixture, 60 s max window, three passing runs on the `squant-windows` CI job); `jupyter_bench` output recorded.
 - [ ] Every M2 spike item of §8.3 is closed with recorded evidence (test name or literal output in the handoff and PR body).
 
 **Both milestones**
@@ -764,7 +862,7 @@ git checkout -- docs/progress.json docs/history.jsonl docs/progress.html 2>/dev/
 | **M1 — runtime core** | §4.1 pool + `spawn_sandboxed`, §4.2 shm bridge, §4.3 SDK core, §4.5 provisioner + Python/npm-capable licence gate, §4.6 jobs incl. `JobKind::Notebook`, §4.7 host services, §4.8 egress + hook profiles, §4.10 scratch, §4.11 dot-widget runner, `squant` package core (`_runtime`, `widgets.py`, `scratch.py`, `macro`/`prices`), `core` layer | SPEC-0001/0002/0003/0011 (merged); `uv` on the dev machine (0.13.13 installed) | **Now** |
 | **M2 — Jupyter** | §4.9 `JupyterManager`, `KernelBroker`, `KernelPolicyResolver` + `DenyAllResolver`, kernelspecs, provisioner package, server/Voilà config hardening, magics, §4.9.7 lab-extension build pipeline, §4.12 Jupyter-layer licence audit, `jupyter` layer | M1 merged; owner licence exceptions (a) — **granted 2026-12-08** | After M1 merges |
 
-Downstream: SPEC-0016 M2 needs M1 (+ SPEC-0015); SPEC-0016 M3 needs M2; SPEC-0018's Rust track needs M1.
+Downstream: SPEC-0016 M2 needs M1 (+ SPEC-0015); SPEC-0016 M3 needs M2 *(A2-r1: M3 is also where SPEC-0016 implements `KernelPolicyResolver`, whose trait ships in M2, so no SPEC-0016 milestone implements a type from a milestone it does not depend on)*; SPEC-0018's Rust track needs M1. *(A2-r1)* **Merge gate (ADR-0002 §9):** M2 relies on the Jupyter engine and therefore merges only after the `/AGENTS.md` + `crates/sentinel-squant/AGENTS.md` text of ADR-0002 §8 is applied on `main`; M1 does not and is not gated. M1 needs CI increment 1 (§6.1) and M2 needs increment 2 on `main` before they merge.
 
 ### 8.2 Acceptance per milestone
 
@@ -784,4 +882,6 @@ M1 is accepted when every "M1" and "Both milestones" criterion of §7 passes; M2
 | S-M2-8 | Upload dates/yanked state of the pinned PyPI and npm releases | `uv.lock`/`package-lock.json` pins recorded with dates |
 | S-M2-9 | Licence of `jupyter-zmq-client` (only relevant to a future option (c)) | Informational note; no dependency added |
 | S-M2-10 | Whether Voilà can render jupytext text notebooks | Recorded result; `.ipynb` stays canonical either way |
-| S-M2-11 | Exact core plugin IDs to disable in `page_config.json` for the pinned JupyterLab (logo, help links, about, announcements, extension manager, terminal, hub, theme menu) | Recorded list; Lab loads with them disabled (consumed by SPEC-0016 M3's branding scan) |
+| S-M2-11 | Exact core plugin IDs to disable in `page_config.json` for the pinned JupyterLab (logo, help links, about, announcements, extension manager, terminal, hub, theme menu, *(A2-r1)* debugger) | Recorded list; Lab loads with them disabled (consumed by SPEC-0016 M3's branding scan) |
+| *(A2-r1)* S-M2-12 | Voilà as a `ServerApp` extension (Apps role): `strip_sources`, `show_tracebacks`, `file_allowlist`, local MathJax and `preheat_kernel` behave as in standalone mode; the wrapper's own-socket hand-off works for `LabApp` and `ServerApp` on Windows and Linux; exact server-extension module names (e.g. jupytext's) for the allowlist | Test per setting; if preheat is unavailable, measured warm latency handed to SPEC-0016 for an amendment of its notebook-app budget |
+| *(A2-r1)* S-M2-13 | How debugpy binds and authenticates under ipykernel 7.4 (in-process adapter or subprocess, access token, single client) | Recorded result; the debugger stays off unless an amendment brokers the listener |
