@@ -2,7 +2,8 @@
 // state, a passphrase field that unlocks (or creates) the vault, and one row per v0.1 provider with
 // "key set / not set" from metadata only, a write-only key field and a delete action. Vertical
 // slice 2 adds the SEC contact row (`sec_edgar` / `user_agent`): the "<app name> <email>" User-Agent
-// SEC requires, stored and handled exactly like an API key (Rule S5).
+// SEC requires, stored and handled exactly like an API key (Rule S5). Vertical slice 3 adds the US
+// macro row (`fred_alfred` / `api_key`).
 //
 // Rule S5: a passphrase or key is read from its input only at submit, passed straight to the host
 // bridge, and the input is cleared right after (success or failure). It is never stored in panel
@@ -37,6 +38,8 @@ export interface KeyProvider {
 export const KEY_PROVIDERS: readonly KeyProvider[] = [
   { id: "brapi", label: "Brazil equities (brapi)", keyName: KEY_NAME, fieldLabel: "Brazil equities (brapi) API key", placeholder: "Enter key", setText: "Key set" },
   { id: "tiingo", label: "US equities (Tiingo)", keyName: KEY_NAME, fieldLabel: "US equities (Tiingo) API key", placeholder: "Enter key", setText: "Key set" },
+  // Vertical slice 3: US macro series and release dates (FRED / ALFRED), the owner's own key.
+  { id: "fred_alfred", label: "US macro (FRED)", keyName: KEY_NAME, fieldLabel: "US macro (FRED) API key", placeholder: "Enter key", setText: "Key set" },
   {
     id: "sec_edgar",
     label: "US filings (SEC) · contact",

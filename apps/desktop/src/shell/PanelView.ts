@@ -31,6 +31,7 @@ import {
   createFreshnessBadge,
   isPlausibleTimestamp,
   msUntilNextThreshold,
+  PENDING_SOURCE,
   pendingFreshness,
   updateFreshnessBadge,
 } from "./FreshnessBadge";
@@ -132,6 +133,8 @@ export class PanelView {
   private lastFreshness = "";
   /** The mounted widget has no data feed (`WidgetRegistration.dataFeed === false`): no badge. */
   private feedless = false;
+  /** The mounted widget is end-of-day / filings (`freshnessMode === "eod"`): no pending badge. */
+  private eod = false;
   private lastGroup: TickerGroup | undefined;
   private lastZ = -1;
   private lastLocked: boolean | undefined;
@@ -872,6 +875,13 @@ export class PanelView {
     const resolver = this.env.registry.resolveIdentity;
     if (resolver !== undefined && !this.env.registry.usingMockDataHub) ctx.resolveIdentity = resolver;
     const widget = this.env.registry.findWidget(state.invokedCode, state.commandCode);
+    const eod = widget?.freshnessMode === "eod";
+    if (eod !== this.eod) {
+      this.eod = eod;
+      this.lastFreshness = "";
+      const cur = this.env.layout.getPanel(this.panelId);
+      if (cur !== undefined && !this.feedless) this.renderFreshness(cur.freshness);
+    }
     this.setFeedless(widget?.dataFeed === false);
     if (widget === undefined) {
       this.mounted = this.env.demo
@@ -907,6 +917,9 @@ export class PanelView {
     if (fKey !== this.lastFreshness) {
       this.lastFreshness = fKey;
       updateFreshnessBadge(this.badge, f);
+      // D5: an end-of-day / filings panel never shows the pending STALE placeholder; its
+      // badge appears once the widget reports one (`*`).
+      this.badge.hidden = this.eod && f.sourceProvider === PENDING_SOURCE;
       this.armFreshnessTimer();
       this.refreshFreshnessPopover();
     } else if (this.freshnessTimer === undefined) {

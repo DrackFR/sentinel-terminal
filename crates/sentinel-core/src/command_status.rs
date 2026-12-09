@@ -11,11 +11,17 @@ use crate::commands::CommandStatus;
 /// the registered name, address, sector, fiscal year end, trailing P/E and the last close, and the
 /// B3 share count and its derived ratios read "—" as not captured), and `FA` shows the issuer's
 /// statements from the same stored filings.
+/// Vertical slice 3 (live Brazilian macro, verified in the built app on a Dev profile, keyless):
+/// `MECO` (`ECO BR`) shows the BCB/IBGE monitor with releases, revisions, the as-of view and the
+/// Focus expectations; `ECAL` (`ECAL BR`) shows the IBGE release calendar with `Released` only on
+/// a stored first print. `ECO US` / `ECAL US` wait for the user's FRED key (PR4).
 pub const PROMOTIONS: &[(&str, CommandStatus)] = &[
     ("DES", CommandStatus::Implemented),
+    ("ECAL", CommandStatus::Implemented),
     ("FA", CommandStatus::Implemented),
     ("G", CommandStatus::Implemented),
     ("KEYS", CommandStatus::Implemented),
+    ("MECO", CommandStatus::Implemented),
 ];
 
 /// Status of a canonical code (`Planned` when absent). Const, allocation-free.
@@ -81,9 +87,11 @@ mod tests {
             PROMOTIONS,
             &[
                 ("DES", CommandStatus::Implemented),
+                ("ECAL", CommandStatus::Implemented),
                 ("FA", CommandStatus::Implemented),
                 ("G", CommandStatus::Implemented),
                 ("KEYS", CommandStatus::Implemented),
+                ("MECO", CommandStatus::Implemented),
             ]
         );
         assert_eq!(status_of("QM"), CommandStatus::Planned);

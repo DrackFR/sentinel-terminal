@@ -91,5 +91,9 @@ export interface WidgetRegistration {
   /** `false` for a panel with no market-data feed (settings, vault): the shell shows no freshness
    *  badge in its header (D5 badges tag data surfaces only). Absent means the panel has a feed. */
   dataFeed?: boolean;
+  /** `"eod"` for a panel fed by end-of-day or filing data, never a live-quote stream (DES, FA,
+   *  MECO, ECAL): the shell shows no badge until the widget reports one, so the pending `STALE`
+   *  placeholder never appears; the widget reports `*` (D5). Absent means `"live"`. */
+  freshnessMode?: "live" | "eod";
   mount(container: HTMLElement, ctx: WidgetMountContext): { unmount(): void; setVisible(visible: boolean): void };
 }
