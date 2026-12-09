@@ -174,6 +174,25 @@ export const commands = {
 	/**  The closed macro catalog of `ECO` / `ECAL` (static; no storage read). */
 	macroCatalog: () => __TAURI_INVOKE<MacroCatalogDto>("macro_catalog"),
 	/**
+	 *  Which PersonalBB credentials exist (names only). Off Windows: `supported: false`.
+	 * 
+	 *  # Errors
+	 * 
+	 *  `VaultLocked` when the vault is locked or no host runs: nothing is read from the
+	 *  credential store then.
+	 */
+	personalbbScan: () => typedError<PersonalBbScanDto, IpcError>(__TAURI_INVOKE("personalbb_scan")),
+	/**
+	 *  Imports the named PersonalBB credentials into the unlocked vault. A row whose Sentinel key
+	 *  is already set is skipped unless its name is also in `overwrite`.
+	 * 
+	 *  # Errors
+	 * 
+	 *  `VaultLocked` when the vault is locked, `InvalidArgument` for an unknown name or an
+	 *  unsupported platform, host-code errors.
+	 */
+	personalbbImport: (names: string[], overwrite: string[]) => typedError<PersonalBbImportDto, IpcError>(__TAURI_INVOKE("personalbb_import", { names, overwrite })),
+	/**
 	 *  Returns the panel state and rect for detached window `id`, or `None` if unknown.
 	 * 
 	 *  # Errors
@@ -460,6 +479,13 @@ export type IpcError =
  */
 { kind: "host"; detail: {
 	code: string,
+} } | 
+/**
+ *  The host refused a credential and said why (`INVALID_CREDENTIAL`): an SEC contact that
+ *  is not "<app name> <email>". `reason` is the host's static phrase, never the input.
+ */
+{ kind: "credential_rejected"; detail: {
+	reason: string,
 } };
 
 /**  Layout profile on the wire: `"16:9"` or `"32:9"`. */
@@ -575,6 +601,37 @@ export type OhlcvSyncDto = {
 
 /**  `request_ohlcv_sync` outcome. */
 export type OhlcvSyncStateDto = "completed" | "fresh" | "running";
+
+/**  One PersonalBB credential that exists, by name only. */
+export type PersonalBbEntryDto = {
+	/**  PersonalBB's name, e.g. `BRAPI_TOKEN`. */
+	name: string,
+	/**  The KEYS row's label it would fill. */
+	label: string,
+	/**  The vault provider id of that row (e.g. `brapi`); names only, never a value. */
+	providerId: string,
+	/**  The vault key name of that row (e.g. `api_key`). */
+	keyName: string,
+};
+
+/**  One credential that was not imported, and why (a short phrase, never a value). */
+export type PersonalBbFailureDto = {
+	name: string,
+	reason: string,
+};
+
+/**  Result of the import. */
+export type PersonalBbImportDto = {
+	imported: number,
+	failed: PersonalBbFailureDto[],
+};
+
+/**  Result of the scan: names only, never values. */
+export type PersonalBbScanDto = {
+	/**  `false` off Windows: the panel hides the button. */
+	supported: boolean,
+	entries: PersonalBbEntryDto[],
+};
 
 /**  Price adjustment mode on the wire (`"Raw"`, `"SplitAdjusted"`, `"TotalReturn"`). */
 export type PriceAdjustmentModeDto = "Raw" | "SplitAdjusted" | "TotalReturn";

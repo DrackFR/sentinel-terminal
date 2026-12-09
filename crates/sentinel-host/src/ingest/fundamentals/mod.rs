@@ -28,7 +28,8 @@ use jiff::Timestamp;
 use sentinel_core::shp1::{
     HostEvent, ProviderHealthState, SyncState, TriggerSyncReq, TriggerSyncResp, BUSY,
     DATASET_FUNDAMENTALS, HOST_SHUTTING_DOWN, IDENTITY_UNAVAILABLE, IDENTITY_UNVERIFIED,
-    MISSING_CREDENTIAL, NO_ROUTE, RATE_LIMITED, STORAGE, UPSTREAM, VAULT_LOCKED,
+    INVALID_CREDENTIAL, MISSING_CREDENTIAL, NO_ROUTE, RATE_LIMITED, STORAGE, UPSTREAM,
+    VAULT_LOCKED,
 };
 use sentinel_core::{Figi, ProviderId};
 use sentinel_storage::state::IngestionJob;
@@ -269,15 +270,13 @@ impl Ingest {
             .await
         {
             Ok(Some(contact)) => {
-                if valid_contact(contact.expose_secret()) {
-                    Ok(())
-                } else {
+                if let Some(reason) = sec_contact_rejection(contact.expose_secret()) {
                     self.events
                         .set_health(SEC_EDGAR, ProviderHealthState::MissingCredential, None);
-                    Err((
-                        MISSING_CREDENTIAL,
-                        "the stored SEC contact is not a valid user agent",
-                    ))
+                    // The reason is a static, input-free phrase the desktop shows as is.
+                    Err((INVALID_CREDENTIAL, reason))
+                } else {
+                    Ok(())
                 }
             }
             Ok(None) => {
@@ -404,18 +403,16 @@ impl Ingest {
     }
 }
 
-/// Whether `contact` passes SEC's fair-access `User-Agent` policy. The validated copy
-/// is zeroized at once.
-fn valid_contact(contact: &str) -> bool {
+/// Why `contact` fails SEC's fair-access `User-Agent` policy (the connector's own rule), or
+/// `None` when it passes. The reason is a static phrase that never echoes the input.
+pub(crate) fn sec_contact_rejection(contact: &str) -> Option<&'static str> {
     #[cfg(sentinel_has_global)]
     {
-        sentinel_providers::global::sec_edgar::validate_sec_user_agent(contact)
-            .map(zeroize::Zeroizing::new)
-            .is_ok()
+        sentinel_providers::global::sec_edgar::sec_user_agent_rejection(contact)
     }
     #[cfg(not(sentinel_has_global))]
     {
         let _ = contact;
-        false
+        Some("SEC filings are not available in this build")
     }
 }

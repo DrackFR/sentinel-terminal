@@ -3,9 +3,10 @@
 use std::sync::Arc;
 
 use sentinel_core::EntityResolver;
-use sentinel_storage::{AnalyticalStore, StateStore, StorageConfig, Vault};
+use sentinel_storage::{AnalyticalStore, StateStore, StorageConfig, StorageProfile, Vault};
 use tokio::sync::{OnceCell, RwLock};
 
+use crate::commands::personalbb::{CredentialSource, SystemCredentialSource};
 use crate::datahub::DataHubBroker;
 use crate::host::HostHandle;
 use crate::ipc_error::IpcError;
@@ -46,6 +47,12 @@ pub struct AppState {
     /// The host bridge (SPEC-0006 A4.1.4); `HostHandle::disabled()` until `setup` starts
     /// the supervisor.
     pub host: HostHandle,
+    /// The storage profile, set once storage opened. Unset reads as dev for "Import from
+    /// PersonalBB" (never the real keys).
+    pub profile: std::sync::OnceLock<StorageProfile>,
+    /// Read-only view of the OS credential store for "Import from PersonalBB" (an injection
+    /// seam: tests never touch the real Credential Manager).
+    pub personalbb: Arc<dyn CredentialSource>,
     /// Detached Launchpad windows registry (SPEC-0020 A8).
     pub windows: DetachedWindowsState,
 }
@@ -69,6 +76,8 @@ impl AppState {
             identity,
             entity_resolver,
             host: HostHandle::disabled(),
+            profile: std::sync::OnceLock::new(),
+            personalbb: Arc::new(SystemCredentialSource),
             windows: DetachedWindowsState::default(),
         }
     }

@@ -53,6 +53,8 @@ macro_rules! with_control_commands {
                 commands::host::request_fundamentals_sync,
                 commands::host::request_macro_sync,
                 commands::storage::macro_catalog,
+                commands::personalbb::personalbb_scan,
+                commands::personalbb::personalbb_import,
                 commands::windows::get_detached_window,
                 commands::windows::list_detached_windows,
                 commands::windows::take_pending_redocks,
@@ -247,6 +249,7 @@ fn setup<R: Runtime>(app: &mut tauri::App<R>) -> Result<(), Box<dyn std::error::
             Ok(handles) => {
                 let state_store = handles.state.clone();
                 if let Some(state) = handle.try_state::<AppState>() {
+                    let _ = state.profile.set(config.profile());
                     let _ = state.storage.set(handles);
                     tracing::info!(target: "sentinel::desktop", "storage ready");
                     // SPEC-0006 A4.1.2: the host starts only after storage opened (every
@@ -339,7 +342,7 @@ mod tests {
             registered_command_names().len(),
             control.len() + binary.len()
         );
-        assert_eq!(control.len(), 31);
+        assert_eq!(control.len(), 33);
     }
 
     #[test]

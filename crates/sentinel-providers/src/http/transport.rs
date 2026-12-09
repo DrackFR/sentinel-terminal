@@ -129,27 +129,28 @@ pub const MAX_USER_AGENT_LEN: usize = 256;
 /// logged as-is, so credentials must never be placed in it. Error messages never echo
 /// the input.
 pub fn validate_user_agent(ua: &str) -> Result<String, ProviderError> {
+    user_agent_fault(ua).map_err(|reason| ProviderError::InvalidConfig(reason.to_owned()))
+}
+
+/// The rule behind [`validate_user_agent`], with a static, input-free reason on refusal.
+/// One source of truth: the SEC contact check reuses it so a UI can show the exact reason.
+pub(crate) fn user_agent_fault(ua: &str) -> Result<String, &'static str> {
     if ua.is_empty() {
-        return Err(ProviderError::InvalidConfig("user agent is empty".into()));
+        return Err("user agent is empty");
     }
     if ua.len() > MAX_USER_AGENT_LEN {
-        return Err(ProviderError::InvalidConfig(format!(
-            "user agent longer than {MAX_USER_AGENT_LEN} bytes"
-        )));
+        return Err("user agent is longer than 256 bytes");
     }
     if let Some(bad) = ua.bytes().find(|b| !(0x20..=0x7e).contains(b)) {
-        let what = if bad.is_ascii() {
-            "a control character"
+        return Err(if bad.is_ascii() {
+            "user agent contains a control character"
         } else {
-            "a non-ASCII byte"
-        };
-        return Err(ProviderError::InvalidConfig(format!(
-            "user agent contains {what}"
-        )));
+            "user agent contains a non-ASCII byte"
+        });
     }
     let trimmed = ua.trim_matches(' ');
     if trimmed.is_empty() {
-        return Err(ProviderError::InvalidConfig("user agent is blank".into()));
+        return Err("user agent is blank");
     }
     Ok(trimmed.to_owned())
 }

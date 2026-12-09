@@ -7,7 +7,7 @@
 //! SEC-specific identity checks. Error messages never echo the input.
 
 use crate::error::ProviderError;
-use crate::http::validate_user_agent;
+use crate::http::user_agent_fault;
 
 /// Application names that are templates or generic clients, never a real declaration.
 const PLACEHOLDER_APPS: [&str; 14] = [
@@ -54,8 +54,18 @@ const PLACEHOLDER_DOMAINS: [&str; 6] = [
 /// Reserved top-level labels that never route mail.
 const RESERVED_TLDS: [&str; 5] = ["example", "invalid", "test", "localhost", "local"];
 
-fn invalid(reason: &str) -> ProviderError {
-    ProviderError::InvalidConfig(format!("SEC EDGAR user agent {reason}"))
+/// A refused SEC contact: a static, input-free reason (safe to show) and whether it comes
+/// from the generic header checks (whose wording already names the "user agent").
+struct Fault {
+    reason: &'static str,
+    generic: bool,
+}
+
+fn invalid(reason: &'static str) -> Fault {
+    Fault {
+        reason,
+        generic: false,
+    }
 }
 
 /// Lower-cased ASCII alphanumerics only (`Sample-Company_Name` -> `samplecompanyname`).
@@ -95,7 +105,7 @@ fn is_valid_domain(domain: &str) -> bool {
     labels.iter().all(label_ok) && tld_ok
 }
 
-fn check_email(email: &str) -> Result<(), ProviderError> {
+fn check_email(email: &str) -> Result<(), Fault> {
     let (local, domain) = email
         .split_once('@')
         .filter(|(_, d)| !d.contains('@'))
@@ -124,7 +134,32 @@ fn check_email(email: &str) -> Result<(), ProviderError> {
 /// `Sample Company Name`, `you@example.com`, ...) and generic client defaults
 /// (`Mozilla/5.0`, `curl/8`, `sentinel-providers/0.1`).
 pub fn validate_sec_user_agent(ua: &str) -> Result<String, ProviderError> {
-    let ua = validate_user_agent(ua)?;
+    check_sec_user_agent(ua).map_err(|f| {
+        ProviderError::InvalidConfig(if f.generic {
+            f.reason.to_owned()
+        } else {
+            format!("SEC EDGAR user agent {}", f.reason)
+        })
+    })
+}
+
+/// Why `ua` is not an acceptable SEC contact, or `None` when it is. The reason is a
+/// static, human-readable phrase that never echoes the input, so a UI can show it as is.
+/// This is the same rule as [`validate_sec_user_agent`] (it is that function's core).
+#[must_use]
+pub fn sec_user_agent_rejection(ua: &str) -> Option<&'static str> {
+    // The accepted, trimmed copy is a credential: zeroize it on drop (Rule S5).
+    check_sec_user_agent(ua)
+        .map(zeroize::Zeroizing::new)
+        .err()
+        .map(|f| f.reason)
+}
+
+fn check_sec_user_agent(ua: &str) -> Result<String, Fault> {
+    let ua = user_agent_fault(ua).map_err(|reason| Fault {
+        reason,
+        generic: true,
+    })?;
     if ua.contains('<') || ua.contains('>') {
         return Err(invalid("contains a template placeholder"));
     }
@@ -211,6 +246,30 @@ mod tests {
                 "{bad:?}"
             );
         }
+    }
+
+    #[test]
+    fn rejection_reason_matches_the_validator() {
+        for (bad, reason) in [
+            ("", "user agent is empty"),
+            ("SentinelTerminal", "must include a contact email"),
+            ("ops@acme.io", "must include an application name"),
+            (
+                "SentinelTerminal ops@example.com",
+                "contact email is a placeholder",
+            ),
+            ("SentinelTerminal ops@", "contact email is malformed"),
+        ] {
+            assert_eq!(sec_user_agent_rejection(bad), Some(reason), "{bad:?}");
+            assert!(validate_sec_user_agent(bad).is_err(), "{bad:?}");
+        }
+        assert_eq!(
+            sec_user_agent_rejection("SentinelTerminal ops@acme.io"),
+            None
+        );
+        let secret = "CanaryApp youremail@gmail.com";
+        let reason = sec_user_agent_rejection(secret).unwrap();
+        assert!(!reason.contains("Canary") && !reason.contains("gmail"));
     }
 
     #[test]

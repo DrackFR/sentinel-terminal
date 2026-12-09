@@ -297,6 +297,18 @@ describe("DES live regions (US, EDGAR)", () => {
     expect(regionLabels()).not.toContain("rail");
   });
 
+  it("a rejected SEC contact names the reason and points to KEYS", async () => {
+    fakeHost(container);
+    const h = liveHub({
+      syncFirst: true,
+      liveQuotes: true,
+      sync: () => Promise.reject({ kind: "credential_rejected", detail: { reason: "must include an application name" } }),
+    });
+    mount(ctxFor(h.hub));
+    await settle();
+    expect(q(".des__sync .ui-statement").textContent).toBe("Your SEC contact was rejected: must include an application name. Fix it in KEYS.");
+  });
+
   it("derived cells say Loading… (not —) while the first sync runs, and fill as soon as it completes", async () => {
     let release: () => void = () => undefined;
     const gate = new Promise<void>((r) => {

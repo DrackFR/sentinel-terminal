@@ -235,6 +235,10 @@ fn sec_double(with_amendment: bool, with_late: bool) -> Arc<SecDouble> {
 }
 
 async fn boot(sec: &Arc<SecDouble>) -> TestHost {
+    boot_setup(sec).boot().await
+}
+
+fn boot_setup(sec: &Arc<SecDouble>) -> Setup {
     let mut setup = Setup::new(NOW).transport(sec.clone());
     setup.identity = Arc::new(
         FixtureIdentity::default()
@@ -243,7 +247,7 @@ async fn boot(sec: &Arc<SecDouble>) -> TestHost {
             .with("ZZZZ", "US", FIGI_PETR4)
             .with("PETR4", "B3", FIGI_PETR4),
     );
-    setup.boot().await
+    setup
 }
 
 async fn put_contact(t: &TestHost, contact: &str) {
@@ -380,20 +384,87 @@ async fn missing_or_invalid_sec_contact_is_refused_before_any_request() {
         t.sync(req.clone()).await.unwrap_err().code,
         "MISSING_CREDENTIAL"
     );
-    put_contact(
-        &t,
-        "Sample Company Name AdminContact@<sample company domain>.com",
-    )
-    .await;
+    assert!(sec.urls().is_empty());
+    assert!(t.parquet_files().is_empty());
+}
+
+/// A template or otherwise invalid contact is refused at `vault.put_secret` with the
+/// connector's own reason (never the input), and nothing is stored.
+#[tokio::test]
+async fn invalid_sec_contact_is_refused_when_saved_with_the_exact_reason() {
+    let sec = sec_double(false, false);
+    let t = boot(&sec).await;
+    t.unlock().await;
+    for (bad, reason) in [
+        (
+            "Sample Company Name AdminContact@<sample company domain>.com",
+            "contains a template placeholder",
+        ),
+        (
+            "SentinelTest someone@example.com",
+            "contact email is a placeholder",
+        ),
+        ("SentinelTest", "must include a contact email"),
+        (
+            "fixtures-ops@sentinel-terminal.dev",
+            "must include an application name",
+        ),
+    ] {
+        let payload = secret_payload(&BinarySecretReq::PutSecret {
+            provider_id: "sec_edgar",
+            key_name: "user_agent",
+            secret: bad.as_bytes(),
+        });
+        let err = t
+            .handle
+            .call_secret(ClientRole::Desktop, &payload)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "INVALID_CREDENTIAL", "{bad}");
+        assert_eq!(err.message, reason, "{bad}");
+    }
+    // Nothing was stored: the sync still sees no contact at all.
+    let req = fundamentals_req(FIGI_SYNF, "SYNF", "US", false);
+    assert_eq!(t.sync(req).await.unwrap_err().code, "MISSING_CREDENTIAL");
+    // A valid contact is accepted.
+    put_contact(&t, CONTACT).await;
+}
+
+/// A contact stored before save-time validation existed (written straight into the vault)
+/// is refused at sync time with `INVALID_CREDENTIAL` and the reason, never the input.
+#[tokio::test]
+async fn stored_invalid_sec_contact_is_refused_at_sync_with_the_reason() {
+    use sentinel_core::ProviderId;
+    use sentinel_storage::{SecretString, StateStore, Vault};
+
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let state = StateStore::open(&storage(dir.path())).await.unwrap();
+        let vault = Vault::open(&state, SecretString::new("CANARY-VAULT-PASS-99"))
+            .await
+            .unwrap();
+        vault
+            .put_secret(
+                &ProviderId::new("sec_edgar").unwrap(),
+                "user_agent",
+                SecretString::new("LegacyApp legacy-owner@example.com"),
+            )
+            .await
+            .unwrap();
+    }
+    let sec = sec_double(false, false);
+    let t = boot_setup(&sec).boot_in(dir).await;
+    t.unlock().await;
+    let req = fundamentals_req(FIGI_SYNF, "SYNF", "US", false);
     let err = t.sync(req).await.unwrap_err();
-    assert_eq!(err.code, "MISSING_CREDENTIAL");
-    assert!(!err.message.contains("Sample"));
+    assert_eq!(err.code, "INVALID_CREDENTIAL");
+    assert_eq!(err.message, "contact email is a placeholder");
+    assert!(!err.message.contains("Legacy") && !err.message.contains("example"));
     assert_eq!(
         t.handle.health().get("sec_edgar").copied(),
         Some(sentinel_core::shp1::ProviderHealthState::MissingCredential)
     );
     assert!(sec.urls().is_empty());
-    assert!(t.parquet_files().is_empty());
 }
 
 /// Brief PR2 test "dataset validation matrix" (host side): a date range is refused, an

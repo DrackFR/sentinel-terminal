@@ -413,6 +413,12 @@ describe("FA empty states", () => {
     ["vault locked", { kind: "vault_locked" }, "Vault locked.", "Unlock it in KEYS to fetch filings."],
     ["SEC contact missing", { kind: "host", detail: { code: "MISSING_CREDENTIAL" } }, "Add your SEC contact in KEYS.", "SEC filings need a contact name and email."],
     ["host offline", { kind: "host", detail: { code: "HOST_RESTARTED" } }, "Data host offline.", "Showing stored filings only."],
+    [
+      "SEC contact rejected",
+      { kind: "credential_rejected", detail: { reason: "contact email is a placeholder" } },
+      "Your SEC contact was rejected: contact email is a placeholder.",
+      "Fix it in KEYS.",
+    ],
   ])("%s, with nothing stored, shows the sync failure", async (_name, err, lead, rest) => {
     const h = liveHub({ read: () => Promise.reject(notSynced), sync: () => Promise.reject(err) });
     mount(makeCtx(h.hub));

@@ -62,3 +62,9 @@
 .keys__note.is-error {
   color: var(--warn);
 }
+
+.keys__import {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}

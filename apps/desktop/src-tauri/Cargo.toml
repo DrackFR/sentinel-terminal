@@ -50,6 +50,11 @@ tokio = { version = "1.54", features = ["rt", "sync", "time", "macros", "net", "
 tracing = "0.1"
 zeroize = "1.9"
 
+# "Import from PersonalBB" (Windows only): reads the owner's previous app's entries from
+# Windows Credential Manager through a safe wrapper (`unsafe_code` is denied workspace-wide).
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3.6", default-features = false, features = ["windows-native"] }
+
 [features]
 # Re-exports `host::Supervisor::with_program` for `tests/host_supervisor.rs` only. Release
 # builds never enable it (SPEC-0006 A4.1.3).

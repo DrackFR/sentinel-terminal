@@ -47,13 +47,14 @@ export function parseListing(symbolDisplay: string): { ticker: string; exchange:
   return { ticker: ticker.toUpperCase(), exchange: second !== undefined && EXCHANGE_TOKEN.test(second) ? second : null };
 }
 
-function errorOf(err: unknown): { kind: string; code: string; field: string } {
-  if (typeof err !== "object" || err === null) return { kind: "unknown", code: "", field: "" };
-  const e = err as { kind?: unknown; detail?: { code?: unknown; field?: unknown } };
+function errorOf(err: unknown): { kind: string; code: string; field: string; reason: string } {
+  if (typeof err !== "object" || err === null) return { kind: "unknown", code: "", field: "", reason: "" };
+  const e = err as { kind?: unknown; detail?: { code?: unknown; field?: unknown; reason?: unknown } };
   return {
     kind: typeof e.kind === "string" ? e.kind : "unknown",
     code: typeof e.detail?.code === "string" ? e.detail.code : "",
     field: typeof e.detail?.field === "string" ? e.detail.field : "",
+    reason: typeof e.detail?.reason === "string" ? e.detail.reason : "",
   };
 }
 
@@ -78,7 +79,7 @@ export const FRED_KEY_REST = "US macro data uses your own FRED API key.";
 /** The one mapping from a failed sync to the typed empty state shown by G, DES and QM (white lead,
  *  dimmed continuation): a short plain sentence for every code a user can hit. Never echoes input. */
 export function syncFailure(err: unknown, what: SyncKind = "history"): HostSyncResult {
-  const { kind, code, field } = errorOf(err);
+  const { kind, code, field, reason } = errorOf(err);
   const fail = (c: string, lead: string, rest: string): HostSyncResult => ({ kind: "error", code: c, lead, rest });
   const fundamentals = what === "fundamentals";
   const macro = what === "macro";
@@ -90,6 +91,10 @@ export function syncFailure(err: unknown, what: SyncKind = "history"): HostSyncR
   if (kind === "vault_locked") {
     const unlock = macro ? "Unlock it in KEYS to fetch US macro data." : fundamentals ? "Unlock it in KEYS to fetch filings." : "Unlock it in KEYS to fetch history.";
     return fail("VAULT_LOCKED", "Vault locked.", unlock);
+  }
+  if (kind === "credential_rejected") {
+    // The host refused the stored SEC contact and said why (a static phrase, never the value).
+    return fail("INVALID_CREDENTIAL", `Your SEC contact was rejected: ${reason === "" ? "it is not valid" : reason}.`, "Fix it in KEYS.");
   }
   if (kind !== "host") return fail(kind.toUpperCase(), failed, storedOnly);
   switch (code) {

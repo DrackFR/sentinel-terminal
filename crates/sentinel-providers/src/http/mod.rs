@@ -21,6 +21,7 @@ pub use gateway::HttpGateway;
 pub use redact::{redact_text, redact_url};
 pub use retry::{RequestOptions, RetryPolicy, DEFAULT_MAX_RETRIES};
 pub use secret::{SecretString, REDACTED};
+pub(crate) use transport::user_agent_fault;
 pub use transport::{
     parse_retry_after, validate_user_agent, Auth, BoxFuture, GatewayRequest, HeadObserver,
     HttpTransport, RawResponse, RecordedRequest, RequestBudget, ReqwestTransport, ResponseHead,

@@ -112,6 +112,17 @@ describe("host sync trigger", () => {
     expect(syncFailure({ kind: "host", detail: { code: "HOST_UNAVAILABLE" } })).toMatchObject({ code: "HOST_UNAVAILABLE" });
   });
 
+  it("a rejected SEC contact names the host's reason and points to KEYS, never a raw code", () => {
+    const r = syncFailure({ kind: "credential_rejected", detail: { reason: "contact email is a placeholder" } }, "fundamentals");
+    expect(r).toEqual({
+      kind: "error",
+      code: "INVALID_CREDENTIAL",
+      lead: "Your SEC contact was rejected: contact email is a placeholder.",
+      rest: "Fix it in KEYS.",
+    });
+    expect(`${r.kind === "error" ? r.lead : ""}`).not.toContain("INVALID_CREDENTIAL");
+  });
+
   it("maps every host code a user can hit to a plain sentence, never the raw code", () => {
     const host = (code: string) => syncFailure({ kind: "host", detail: { code } });
     const cases: [ReturnType<typeof syncFailure>, string, string, string][] = [

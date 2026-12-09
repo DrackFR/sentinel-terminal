@@ -10,7 +10,7 @@ use sentinel_core::shp1::{
     DataHubRequestSnapshotDto, DataHubSubscriptionReq, EmptyDto, ErrorPayload, HostEvent,
     IdentityLookupDto, MacroSyncReq, ProviderSetEnabledReq, ProviderStatusDto,
     QuotaResetProviderReq, TriggerSyncReq, VaultDeleteSecretReq, VaultMetadataDto, FORBIDDEN_ROLE,
-    INVALID_ARGUMENT, NOT_AVAILABLE, PROTOCOL_ERROR, STORAGE, VAULT_LOCKED,
+    INVALID_ARGUMENT, INVALID_CREDENTIAL, NOT_AVAILABLE, PROTOCOL_ERROR, STORAGE, VAULT_LOCKED,
 };
 use sentinel_core::ProviderId;
 use sentinel_providers::OptInGrant;
@@ -20,6 +20,7 @@ use serde::Serialize;
 
 use crate::clock::rfc3339;
 use crate::error::HostError;
+use crate::ingest::fundamentals::{sec_contact_rejection, SEC_EDGAR, SEC_USER_AGENT_KEY};
 use crate::ingest::route::RouteProvider;
 use crate::runtime::HostInner;
 
@@ -313,6 +314,13 @@ pub(crate) async fn dispatch_secret(host: &HostInner, role: ClientRole, payload:
             let Ok(text) = std::str::from_utf8(secret) else {
                 return err(INVALID_ARGUMENT, "secret must be UTF-8");
             };
+            // The SEC contact is refused here, with the connector's own reason, rather than
+            // stored and rejected at the first sync.
+            if provider.as_str() == SEC_EDGAR && key_name == SEC_USER_AGENT_KEY {
+                if let Some(reason) = sec_contact_rejection(text) {
+                    return err(INVALID_CREDENTIAL, reason);
+                }
+            }
             match host
                 .vault
                 .put_secret(&provider, key_name, SecretString::new(text))

@@ -70,7 +70,7 @@ pub use submissions::{
 pub use tickers::{
     parse_company_tickers_exchange, SecCompanyTickers, SecTickerRow, US_LISTING_EXCHANGES,
 };
-pub use user_agent::validate_sec_user_agent;
+pub use user_agent::{sec_user_agent_rejection, validate_sec_user_agent};
 
 use crate::error::ProviderError;
 use crate::http::{GatewayRequest, HttpGateway, HttpTransport, ReqwestTransport};
