@@ -200,8 +200,17 @@ export class FakeTimeScale {
   unsubscribeVisibleLogicalRangeChange(h: Handler): void {
     this.logicalHandlers.delete(h);
   }
-  subscribeSizeChange(): void {}
-  unsubscribeSizeChange(): void {}
+  readonly sizeHandlers = new Set<Handler>();
+  subscribeSizeChange(h: Handler): void {
+    this.sizeHandlers.add(h);
+  }
+  unsubscribeSizeChange(h: Handler): void {
+    this.sizeHandlers.delete(h);
+  }
+  /** Test hook: the chart laid out at a new size (autoSize / ResizeObserver). */
+  emitSize(width: number, height: number): void {
+    for (const h of [...this.sizeHandlers]) h(width, height);
+  }
   logicalToCoordinate(l: number): number | null {
     return Number.isFinite(l) ? l * 10 : null;
   }
@@ -384,6 +393,7 @@ export class FakeChart {
     this.dblClickHandlers.clear();
     this.ts.rangeHandlers.clear();
     this.ts.logicalHandlers.clear();
+    this.ts.sizeHandlers.clear();
     for (const el of [...this.container.querySelectorAll(".fake-lwc")]) el.remove();
   }
   /** Test hook: simulate the pointer over the chart (`time` undefined = pointer left). */

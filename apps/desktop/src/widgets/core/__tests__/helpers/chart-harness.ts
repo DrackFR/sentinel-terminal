@@ -1,5 +1,6 @@
 // Shared harness for the chart widget tests (chart-*.test.ts): token setup, a manual rAF queue, a
 // scriptable fake DataHub, a mount context, a stub drawing layer and a fake Panel Host. Test-only.
+import type { ISeriesApi, SeriesType } from "lightweight-charts";
 import { vi } from "vitest";
 import type { ArrowQueryRequest, DataHubClient, OhlcvArrowQuery, UserStateStore, WidgetMountContext } from "../../../../registry/contracts";
 import type { ExportFormat, ExportResult, PanelHelp, PanelHost } from "../../../../ui";
@@ -246,6 +247,8 @@ export function fakeHost(panelId = "panel-1"): FakeHost {
 
 export interface StubLayer extends DrawingLayer {
   readonly host: DrawingLayerHost;
+  /** The series the layer is bound to (host.series until rebindSeries). */
+  series: ISeriesApi<SeriesType>;
   readonly log: string[];
   /** Keys the stub consumes (handleKey returns true). */
   consume: Set<string>;
@@ -262,6 +265,7 @@ export const stubLayers: StubLayer[] = [];
 export function createStubLayer(host: DrawingLayerHost): StubLayer {
   const layer: StubLayer = {
     host,
+    series: host.series,
     log: [],
     consume: new Set(),
     undoable: false,
@@ -294,6 +298,10 @@ export function createStubLayer(host: DrawingLayerHost): StubLayer {
     },
     setVisible(v) {
       layer.log.push(`visible:${v}`);
+    },
+    rebindSeries(series) {
+      layer.log.push("rebindSeries");
+      layer.series = series;
     },
     items: () => [],
     async flush() {

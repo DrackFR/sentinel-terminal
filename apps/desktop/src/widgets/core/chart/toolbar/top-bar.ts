@@ -8,6 +8,8 @@ import { CHART_TYPES, CLOSE_ONLY_TOOLTIP, isCandleType } from "../core/series";
 import type { ChartInterval, PriceAdjustmentMode } from "../core/types";
 import { chartGlyph } from "./icons";
 
+type MenuOptions = NonNullable<Parameters<typeof openMenu>[2]>;
+
 export type ChartRange = "1D" | "5D" | "1M" | "3M" | "6M" | "YTD" | "1Y" | "5Y" | "MAX";
 export const CHART_RANGES: readonly ChartRange[] = ["1D", "5D", "1M", "3M", "6M", "YTD", "1Y", "5Y", "MAX"];
 
@@ -94,6 +96,30 @@ function vsep(): HTMLElement {
 export function createTopBar(initial: TopBarState, actions: TopBarActions): TopBar {
   let st: TopBarState = { ...initial };
   const detach: (() => void)[] = [];
+  let destroyed = false;
+  // The one menu this bar has open (chart type or Save ▾): opening another closes it, destroy() closes
+  // it, and its items do nothing once the bar is destroyed (the chart behind it may be gone).
+  let menu: { close(): void } | null = null;
+  const closeMenu = (): void => {
+    const m = menu;
+    menu = null;
+    m?.close();
+  };
+  const showMenu = (anchor: HTMLElement, items: readonly MenuItem[], opts: MenuOptions): void => {
+    closeMenu();
+    if (destroyed) return;
+    let h: { close(): void } | null = null;
+    h = openMenu(anchor, items, {
+      ...opts,
+      onClose: () => {
+        if (menu === h) menu = null;
+      },
+    });
+    menu = h;
+  };
+  const guard = (fn: () => void): (() => void) => () => {
+    if (!destroyed) fn();
+  };
 
   const intervalOptions = (): { value: ChartInterval; label: string }[] => st.intervals.map((i) => ({ value: i, label: intervalLabel(i) }));
   const interval = Select<ChartInterval>({
@@ -114,10 +140,10 @@ export function createTopBar(initial: TopBarState, actions: TopBarActions): TopB
         label: c.label,
         checked: c.id === st.chartType,
         ...(disabled ? { disabled: true, disabledReason: CLOSE_ONLY_TOOLTIP } : {}),
-        onSelect: () => actions.onChartType(c.id),
+        onSelect: guard(() => actions.onChartType(c.id)),
       };
     });
-    openMenu(typeBtn.el, items, { focusId: st.chartType });
+    showMenu(typeBtn.el, items, { focusId: st.chartType });
   };
 
   const indBtn = Button({ label: "ƒx Indicators", variant: "ghost", size: "sm", title: "Indicators", onClick: () => actions.onIndicators(indBtn.el) });
@@ -144,12 +170,12 @@ export function createTopBar(initial: TopBarState, actions: TopBarActions): TopB
   save.el.classList.add("chart-topbar__save");
   const openSaveMenu = (): void => {
     const [saveL, saveAsL, loadL, manageL] = SAVE_MENU_LABELS;
-    openMenu(save.el, [
-      { id: "save", label: saveL, onSelect: () => actions.onSaveTemplate(save.el) },
-      { id: "save-as", label: saveAsL, onSelect: () => actions.onSaveTemplateAs(save.el) },
+    showMenu(save.el, [
+      { id: "save", label: saveL, onSelect: guard(() => actions.onSaveTemplate(save.el)) },
+      { id: "save-as", label: saveAsL, onSelect: guard(() => actions.onSaveTemplateAs(save.el)) },
       { separator: true },
-      { id: "load", label: loadL, onSelect: () => actions.onLoadTemplate(save.el) },
-      { id: "manage", label: manageL, onSelect: () => actions.onManageTemplates(save.el) },
+      { id: "load", label: loadL, onSelect: guard(() => actions.onLoadTemplate(save.el)) },
+      { id: "manage", label: manageL, onSelect: guard(() => actions.onManageTemplates(save.el)) },
     ], { align: "end" });
   };
 
@@ -190,6 +216,9 @@ export function createTopBar(initial: TopBarState, actions: TopBarActions): TopB
       if (next.adjustment !== undefined) adjustment.update({ value: st.adjustment });
     },
     destroy() {
+      if (destroyed) return;
+      destroyed = true;
+      closeMenu();
       for (const d of detach.splice(0)) d();
       for (const c of [interval, typeBtn, indBtn, undo, redo, range, adjustment, save, full, snap]) c.destroy();
       bar.destroy();

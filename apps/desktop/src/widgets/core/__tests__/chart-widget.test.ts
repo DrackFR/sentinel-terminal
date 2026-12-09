@@ -246,10 +246,11 @@ describe("G top bar controls (§7 'G top bar')", () => {
     const live = chartOf().series.filter((s) => !s.removed && s.paneIndex === 0);
     expect(live.map((s) => s.type)).toContain("Line");
     expect(live.map((s) => s.type)).not.toContain("Candlestick");
-    expect(stubLayers).toHaveLength(2);
-    expect(stubLayers[0]?.disposed).toBe(true);
-    expect(stubLayers[0]?.log).toContain("flush");
-    expect(stubLayers[1]?.host.series).toBe(mainSeries() as unknown);
+    // The same layer (its stacks, magnet, hide-all and tool kept) is rebound to the new series.
+    expect(stubLayers).toHaveLength(1);
+    expect(stubLayers[0]?.disposed).toBe(false);
+    expect(stubLayers[0]?.log).toContain("rebindSeries");
+    expect(stubLayers[0]?.series).toBe(mainSeries() as unknown);
     expect(topButton("Line").textContent).toBe("Line");
   });
 
@@ -317,7 +318,8 @@ describe("G top bar controls (§7 'G top bar')", () => {
 
   it("the panel's Magnet default setting is applied to the drawing layer", async () => {
     const userState = createMemoryUserState([["chart.settings", "panel-1", JSON.stringify({ magnet: "strong" })]]);
-    mount(demoHub(), { userState });
+    // A real (non-mock) hub: in demo mode user state is the in-memory demo store, never C4 (§4.6).
+    mount(realHub(weekdayBars(60, Date.UTC(2024, 0, 1) / 1000)), { userState });
     await settle();
     expect(stubLayers[0]?.log).toContain("magnet:strong");
   });
@@ -331,7 +333,8 @@ describe("G top bar controls (§7 'G top bar')", () => {
         JSON.stringify({ v: 1, interval: "D", chartType: "Line", adjustment: "SplitAdjusted", indicators: [{ id: "SMA", params: { n: 5000 } }, { id: "FOO", params: {} }] }),
       ],
     ]);
-    mount(demoHub(), { userState });
+    // A real (non-mock) hub: in demo mode user state is the in-memory demo store, never C4 (§4.6).
+    mount(realHub(weekdayBars(60, Date.UTC(2024, 0, 1) / 1000)), { userState });
     await settle();
     topButton("Save").click();
     expect(menuLabels()).toEqual([...SAVE_MENU_LABELS]);
@@ -473,6 +476,18 @@ describe("C2 interval rejection (A3.5)", () => {
     expect(mainSeries().data).toHaveLength(expected.length);
     expect((mainSeries().data[expected.length - 1] as { time: number }).time).toBe(expected.time[expected.length - 1]);
     expect(container.querySelector(".ui-demo-badge")?.textContent).toBe("Demo data");
+  });
+
+  it("GIP's explicit demo history (C2 fallback) is not demo mode for user state: the C4 store is used", async () => {
+    const hub = fakeHub((q) => {
+      if (q.interval !== undefined && q.interval !== "1d") throw rejection;
+      return encodeOhlcvArrow(weekdayBars(10, Date.UTC(2024, 0, 1) / 1000));
+    });
+    const userState = createMemoryUserState([["chart.settings", "panel-1", JSON.stringify({ magnet: "weak" })]]);
+    mount(hub, { code: "GIP", userState });
+    await settle();
+    expect(container.querySelector(".ui-demo-badge")?.textContent).toBe("Demo data");
+    expect(stubLayers[0]?.log).toContain("magnet:weak");
   });
 
   it("GIP5 keeps 5 sessions; a not_ready from another component still falls back to demo bars", async () => {

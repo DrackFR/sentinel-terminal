@@ -1,7 +1,7 @@
 // Drawing layer of the chart (SPEC-0008 §4.4, §4.4.2): the 12-tool left toolbar, the drawing series
 // primitive, pointer interaction, selection, the magnet, per-scope persistence (C4 or its fallback,
 // 500 ms debounce) and drawing undo/redo. Implements the frozen contract of ./layer-types.ts.
-import type { Logical } from "lightweight-charts";
+import type { ISeriesApi, Logical, SeriesType } from "lightweight-charts";
 import { TextInput, openPopover } from "../../../../ui";
 import { getLogger } from "../../../../telemetry/logger";
 import { type ChartInterval, type PriceAdjustmentMode, type ScopeClass, nominalStepSec } from "../core/types";
@@ -85,6 +85,8 @@ export function createDrawingLayer(host: DrawingLayerHost): DrawingLayer {
   let loading: Promise<void> = Promise.resolve();
   const cache = new TextMeasureCache();
   let biCache: { bars: unknown; interval: ChartInterval; bi: BarIndex } | null = null;
+  /** The series the primitive is attached to (host.series until rebindSeries). */
+  let series: ISeriesApi<SeriesType> = host.series;
 
   const saver: DrawingSaver = createDrawingSaver(host.store, {
     onStatement: (text) => {
@@ -113,10 +115,10 @@ export function createDrawingLayer(host: DrawingLayerHost): DrawingLayer {
     if (l === null || !Number.isFinite(l)) return null;
     return host.chart.timeScale().logicalToCoordinate(l as Logical);
   };
-  const toY = (p: number): number | null => host.series.priceToCoordinate(p);
+  const toY = (p: number): number | null => series.priceToCoordinate(p);
   const formatPrice = (p: number): string => {
     if (!Number.isFinite(p)) return "—";
-    const s = host.series as unknown as { priceFormatter?: () => { format(v: number): string } };
+    const s = series as unknown as { priceFormatter?: () => { format(v: number): string } };
     if (typeof s.priceFormatter === "function") {
       try {
         return s.priceFormatter().format(p);
@@ -314,7 +316,9 @@ export function createDrawingLayer(host: DrawingLayerHost): DrawingLayer {
 
   interaction = createInteraction({
     chart: host.chart,
-    series: host.series,
+    get series(): ISeriesApi<SeriesType> {
+      return series;
+    },
     plotEl: host.plotEl,
     ready: () => ctx !== null && loaded && !disposed,
     items: () => items,
@@ -487,7 +491,7 @@ export function createDrawingLayer(host: DrawingLayerHost): DrawingLayer {
 
   toolbar = createToolbarView(host.toolbarEl, { activate, choose });
   updateToolbar();
-  host.series.attachPrimitive(prim.primitive);
+  series.attachPrimitive(prim.primitive);
 
   // -------------------------------------------------------------------------------------------
   // Undo / redo / keys
@@ -596,6 +600,20 @@ export function createDrawingLayer(host: DrawingLayerHost): DrawingLayer {
         redraw();
       }
     },
+    rebindSeries(next: ISeriesApi<SeriesType>): void {
+      if (disposed || next === series) return;
+      const prev = series;
+      series = next;
+      try {
+        prev.detachPrimitive(prim.primitive);
+      } catch {
+        // The previous series may already be removed from the chart.
+        log.warn("drawing primitive detach failed");
+      }
+      next.attachPrimitive(prim.primitive);
+      cache.clear();
+      redraw();
+    },
     items: () => items,
     flush: () => saver.flush(),
     dispose(): void {
@@ -607,7 +625,7 @@ export function createDrawingLayer(host: DrawingLayerHost): DrawingLayer {
       toolbar = null;
       saver.cancel();
       try {
-        host.series.detachPrimitive(prim.primitive);
+        series.detachPrimitive(prim.primitive);
       } catch {
         log.warn("drawing primitive detach failed");
       }

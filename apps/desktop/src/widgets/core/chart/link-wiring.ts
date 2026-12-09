@@ -19,6 +19,9 @@ export interface LinkWiringOptions {
   getGroup(): string;
   /** The per-panel Link toggle. */
   isEnabled(): boolean;
+  /** The widget's setVisible state (§4.2): a hidden chart neither repaints for nor publishes to its
+   *  group; ranges received meanwhile are applied on show. Defaults to always visible. */
+  isVisible?(): boolean;
   /** Defaults to the pack's module-level hub. */
   readonly hub?: LinkHub;
 }
@@ -30,6 +33,16 @@ export interface LinkWiring {
   programmatic(fn: () => void): void;
   /** Re-applies the group's last range (e.g. when the Link toggle is turned back on). */
   applyGroupRange(): void;
+  /** After the widget re-applied its local range outside a load (first layout of the plot): repeats
+   *  the last `afterLoad` decision, so a group range applied on mount ('apply') wins over the local
+   *  default and a range changed in this panel ('publish') reaches the group. */
+  resync(): void;
+  /** Publishes the current visible range as user input (e.g. drawing tool 8 "Reset zoom", run through
+   *  `programmatic`); the chart's own delayed range event for it is not published again. `key`, when
+   *  given, becomes the mount key compared by the next `afterLoad`. */
+  publishCurrent(key?: string): void;
+  /** Mirrors the widget's setVisible: on show, applies the group range received while hidden. */
+  setVisible(visible: boolean): void;
   dispose(): void;
 }
 
@@ -48,6 +61,11 @@ export function wireLink(opts: LinkWiringOptions): LinkWiring {
   let lastRemoteTime: number | null = null;
   let suppressLeave = false;
   let cache: { times: Float64Array; scope: ScopeClass; link: Float64Array } | null = null;
+  let lastAction: "publish" | "apply" | "none" | null = null;
+  /** A range received (or due on mount) while hidden; applied on show. */
+  let pending: LinkRange | null = null;
+  let shownState = true;
+  const isVisible = (): boolean => shownState && (opts.isVisible?.() ?? true);
 
   const linkTimes = (bars: Bars): Float64Array => {
     const scope = opts.getScope();
@@ -94,7 +112,9 @@ export function wireLink(opts: LinkWiringOptions): LinkWiring {
     getGroup: (): string => opts.getGroup(),
     isEnabled: (): boolean => !disposed && opts.isEnabled(),
     onCrosshair(sec: number | null): void {
-      if (disposed) return;
+      // A hidden chart does not repaint for a peer's pointer (§4.2); a stale remote crosshair is
+      // cleared on show.
+      if (disposed || !isVisible()) return;
       const bars = opts.getBars();
       const series = opts.getSeries();
       if (sec === null || bars === null || series === null) {
@@ -114,6 +134,10 @@ export function wireLink(opts: LinkWiringOptions): LinkWiring {
     },
     onRange(range: LinkRange): void {
       if (disposed) return;
+      if (!isVisible()) {
+        pending = { from: range.from, to: range.to };
+        return;
+      }
       applyRange(range);
     },
   };
@@ -130,7 +154,7 @@ export function wireLink(opts: LinkWiringOptions): LinkWiring {
   }
 
   const onCrosshairMove = (param: MouseEventParams): void => {
-    if (disposed) return;
+    if (disposed || !isVisible()) return;
     const t = timeNumber(param.time);
     if (t === null || param.point === undefined) {
       if (suppressLeave) {
@@ -147,7 +171,7 @@ export function wireLink(opts: LinkWiringOptions): LinkWiring {
   };
 
   const onRangeChange = (r: { from: Time; to: Time } | null): void => {
-    if (disposed || depth > 0) return;
+    if (disposed || depth > 0 || !isVisible()) return;
     const lr = toLink(r);
     const bars = opts.getBars();
     if (lr === null || bars === null) return;
@@ -159,27 +183,63 @@ export function wireLink(opts: LinkWiringOptions): LinkWiring {
   chart.subscribeCrosshairMove(onCrosshairMove);
   ts.subscribeVisibleTimeRangeChange(onRangeChange as never);
 
+  const publishCurrentRange = (): void => {
+    if (!isVisible()) return;
+    const cur = currentRange();
+    if (cur === null) return;
+    // The chart's own (possibly delayed) range event for this range is then recognised and dropped.
+    lastProgrammatic = cur;
+    handle.publishRange(cur);
+  };
+
+  const applyGroup = (): void => {
+    if (disposed || !opts.isEnabled()) return;
+    const r = hub.lastRange(opts.getGroup());
+    if (r === undefined) return;
+    if (!isVisible()) {
+      pending = { from: r.from, to: r.to };
+      return;
+    }
+    pending = null;
+    applyRange(r);
+  };
+
   return {
     afterLoad(key) {
       if (disposed) return;
       const group = opts.getGroup();
       const action = mountAction(prevKey, key, hub.lastRange(group));
       prevKey = key;
-      if (action === "publish") {
-        const cur = currentRange();
-        if (cur !== null) handle.publishRange(cur);
-      } else if (action === "apply" && opts.isEnabled()) {
-        const r = hub.lastRange(group);
-        if (r !== undefined) applyRange(r);
-      }
+      lastAction = action;
+      if (action === "publish") publishCurrentRange();
+      else if (action === "apply") applyGroup();
     },
     programmatic(fn) {
       run(fn);
     },
     applyGroupRange() {
-      if (disposed || !opts.isEnabled()) return;
-      const r = hub.lastRange(opts.getGroup());
-      if (r !== undefined) applyRange(r);
+      applyGroup();
+    },
+    resync() {
+      if (disposed) return;
+      if (lastAction === "publish") publishCurrentRange();
+      else applyGroup();
+    },
+    publishCurrent(key) {
+      if (disposed) return;
+      if (key !== undefined) prevKey = key;
+      publishCurrentRange();
+    },
+    setVisible(visible) {
+      if (disposed || visible === shownState) return;
+      shownState = visible;
+      if (!visible) return;
+      if (lastRemoteTime !== null) clearCrosshair();
+      if (pending !== null) {
+        const r = hub.lastRange(opts.getGroup()) ?? pending;
+        pending = null;
+        if (opts.isEnabled()) applyRange(r);
+      }
     },
     dispose() {
       if (disposed) return;

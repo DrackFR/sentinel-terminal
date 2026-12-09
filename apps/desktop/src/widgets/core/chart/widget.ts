@@ -22,7 +22,7 @@ import type { ExportFormat, ExportResult, PanelHost } from "../../../ui";
 import { decodeQuoteRows } from "../data/arrow";
 import type { QuoteRow } from "../data/arrow";
 import type { DemoHub } from "../data/demo-hub";
-import { demoOhlcv, isDemoFrozen, isIntervalRejection, withDemoFallback } from "../data/demo-hub";
+import { demoOhlcv, isDemoFrozen, isDemoStateMode, isIntervalRejection, withDemoFallback } from "../data/demo-hub";
 import { demoSecurityByFigi, demoSecurityBySymbol } from "../data/demo-securities";
 import type { FreshnessMeta } from "../data/types";
 import { DEMO_INSTANT_MS, demoMeta } from "../data/types";
@@ -504,7 +504,9 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
   const popovers = new Set<{ close(): void }>();
   const timers = new Set<ReturnType<typeof setTimeout>>();
 
-  const store = (): UserStateStore => resolveUserState(ctx, hub.demoServed || explicitDemo || frozen);
+  // Demo mode for user state (§4.6): the frozen demo workspace or a mock hub; a real hub that only
+  // rejects (fallback (b)) keeps C4 or the localStorage fallback, so user state persists.
+  const store = (): UserStateStore => resolveUserState(ctx, isDemoStateMode(hub, frozen));
   const templates = createTemplateStore(store);
 
   // ---- DOM -----------------------------------------------------------------------------------
@@ -531,7 +533,9 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
         interval = i;
         void load("interval");
       },
-      onChartType: (t) => setChartType(t),
+      onChartType: (t) => {
+        if (!disposed) setChartType(t);
+      },
       onIndicators: (anchor) => openIndicators(anchor),
       onUndo: () => {
         layer?.undo();
@@ -552,6 +556,7 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
         void load("adjustment");
       },
       onSaveTemplate: (anchor) => {
+        if (disposed) return;
         if (templateName === null) openSaveAs(anchor);
         else void saveTemplate(templateName);
       },
@@ -657,14 +662,18 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
     return Number.NaN;
   };
 
+  /** Replaces the main series (chart type). The drawing layer is rebound to the new series, keeping
+   *  its drawings, undo/redo stacks, magnet, hide-all and active tool (§4.4, §4.4.2). */
   const rebuildSeries = (type: ChartType): void => {
+    const old = series;
     if (lastLine !== null) {
-      series.removePriceLine(lastLine);
+      old.removePriceLine(lastLine);
       lastLine = null;
     }
-    chart.removeSeries(series);
     seriesType = type;
     series = chart.addSeries(seriesDefinition(type), mainSeriesOptions(type, palette, firstClose()) as never, 0) as AnySeries;
+    layer?.rebindSeries(series);
+    chart.removeSeries(old);
   };
 
   const updateLastLine = (): void => {
@@ -727,9 +736,12 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
       statement: (lead, rest) => setStatement("layer", lead, rest, 6_000),
       onHistoryChange: () => syncHistory(),
       zoomReset: () => {
+        if (disposed) return;
         range = defaultRange(mode, interval);
         topBar.update({ range });
         applyRangeSelection();
+        // A user action: the reset range is published to the link group (§4.4.3).
+        link.publishCurrent(mountKey(range, interval));
       },
     };
     try {
@@ -743,30 +755,19 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
       log.warn("chart drawing layer unavailable", { code: mode });
     }
   };
-  /** The layer is bound to the main series; a series rebuild (chart type) recreates it. */
-  const recreateLayer = (): void => {
-    if (layer === null) return;
-    const old = layer;
-    layer = null;
-    void old.flush();
-    old.dispose();
-    toolsEl.replaceChildren();
-    createLayer();
-  };
-
   // Full redraw of the main series and indicators from `bars`.
   const drawAll = (): void => {
     const eff = effectiveChartType(requestedType, bars);
-    if (eff !== seriesType) {
-      rebuildSeries(eff);
-      recreateLayer();
-    } else series.applyOptions(mainSeriesOptions(seriesType, palette, firstClose()) as never);
+    if (eff !== seriesType) rebuildSeries(eff);
+    else series.applyOptions(mainSeriesOptions(seriesType, palette, firstClose()) as never);
     series.setData(toSeriesData(bars, seriesType) as never);
     updateLastLine();
     const stmts = indicators.set(active, bars, indCtx());
     setStatement("indicator", stmts[0] ?? null);
     topBar.update({ chartType: eff, closeOnly: closeOnly(bars) });
     renderLegend();
+    // GIP/GIP5: live quotes can fill a buffer that loaded empty.
+    if (bars.length > 0) setStatement("empty", null);
   };
 
   // ---- link ----------------------------------------------------------------------------------
@@ -777,6 +778,7 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
     getScope: (): ScopeClass => scopeOf(interval),
     getGroup: () => ctx.tickerGroup,
     isEnabled: () => linkOn,
+    isVisible: () => visible,
   });
 
   // ---- range ---------------------------------------------------------------------------------
@@ -787,6 +789,8 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
     if (sized || !(width > 0)) return;
     sized = true;
     applyRangeSelection();
+    // The local default must not override a group range applied on mount (§4.4.3 "On mount").
+    link.resync();
   };
   chart.timeScale().subscribeSizeChange(onSizeChange);
   function applyRangeSelection(): void {
@@ -1066,6 +1070,7 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
 
   // ---- chart type, indicators, templates -----------------------------------------------------
   function setChartType(t: ChartType): void {
+    if (disposed) return;
     requestedType = t;
     const eff = effectiveChartType(t, bars);
     topBar.update({ chartType: eff });
@@ -1073,7 +1078,6 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
     rebuildSeries(eff);
     series.setData(toSeriesData(bars, seriesType) as never);
     if (bars.length > 0) updateLastLine();
-    recreateLayer();
   }
 
   const track = (h: { close(): void }): void => {
@@ -1129,6 +1133,7 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
   });
 
   async function saveTemplate(name: string): Promise<void> {
+    if (disposed) return;
     try {
       await templates.save(name, currentTemplate());
       if (disposed) return;
@@ -1142,16 +1147,19 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
   }
 
   function openSaveAs(anchor: HTMLElement): void {
+    if (disposed) return;
     track(openSaveAsPopover(anchor, { initial: templateName ?? "", onSave: (name) => void saveTemplate(name) }));
   }
 
   async function openLoad(anchor: HTMLElement): Promise<void> {
+    if (disposed) return;
     const names = await templates.names();
     if (disposed) return;
     track(openLoadMenu(anchor, names, templateName, (name) => void loadTemplate(name)));
   }
 
   async function openManage(anchor: HTMLElement): Promise<void> {
+    if (disposed) return;
     const names = await templates.names();
     if (disposed) return;
     track(
@@ -1167,6 +1175,7 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
 
   /** Loads and applies a stored template (§4.4: unknown ids dropped, params clamped, with statements). */
   async function loadTemplate(name: string): Promise<void> {
+    if (disposed) return;
     let res: TemplateValidation | null;
     try {
       res = await templates.load(name);
@@ -1457,9 +1466,9 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
     }
   };
   const start = async (): Promise<void> => {
-    if (ctx.userState === undefined) {
-      // Without C4 the store depends on whether the hub is demo-served (demo state is in memory,
-      // never localStorage), which is known only after the first history load.
+    if (!frozen) {
+      // Outside the frozen demo workspace the store depends on whether the hub is the mock (demo state
+      // is in memory, never C4 or localStorage), which is known only after the first history load.
       await load("mount");
       if (disposed) return;
       await readPanelState();
@@ -1490,6 +1499,7 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
       hub.setVisible(next);
       theme.setVisible(next);
       layer?.setVisible(next);
+      link.setVisible(next);
       if (!next) {
         if (rafId !== null) {
           cancelAnimationFrame(rafId);

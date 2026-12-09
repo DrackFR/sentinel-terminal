@@ -10,7 +10,8 @@ import type { Drawing } from "./types";
 
 export interface DrawingLayerHost {
   readonly chart: IChartApi;
-  /** The main price series; drawings attach to it as series primitives. */
+  /** The main price series at creation; drawings attach to it as series primitives (a rebuilt
+   *  series is handed over with DrawingLayer.rebindSeries). */
   readonly series: ISeriesApi<SeriesType>;
   /** The element over the plot that receives pointer events (the chart container). */
   readonly plotEl: HTMLElement;
@@ -49,6 +50,10 @@ export interface DrawingLayer {
   /** Re-resolves token colours from host.getPalette() and requests a primitive redraw. */
   repaint(): void;
   setVisible(visible: boolean): void;
+  /** The widget rebuilt its main series (chart type change): moves the drawing primitive from the
+   *  previous series to `series` and keeps every other state (items, undo/redo stacks, magnet,
+   *  hide-all, active tool, selection). Stacks are cleared only on a security or scope change. */
+  rebindSeries(series: ISeriesApi<SeriesType>): void;
   items(): readonly Drawing[];
   /** Writes pending changes now (unmount). */
   flush(): Promise<void>;
