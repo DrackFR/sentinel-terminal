@@ -5,6 +5,7 @@
 import type { DataHubClient } from "../../../registry/contracts";
 import { getLogger } from "../../../telemetry/logger";
 import { encodeTable } from "./arrow";
+import { demoDatasetB } from "./batch-b";
 import { DATASET_BARS_SPARSE, DATASET_INDEX_SNAPSHOT } from "./datasets";
 import { gaussian, mulberry32, seedFor } from "./rng";
 import { WEI_CASH, WEI_CASH_INDICES } from "./universes/wei";
@@ -150,8 +151,8 @@ export function demoBarsSparse(): ArrayBuffer {
 }
 
 /** The fixture for a dataset query, or null when the pack has none. */
-export function demoDataset(dataset: string, key: string): ArrayBuffer | null {
-  if (key !== WEI_CASH) return null;
+export function demoDataset(dataset: string, key: string, params: Readonly<Record<string, string>> = {}): ArrayBuffer | null {
+  if (key !== WEI_CASH) return demoDatasetB(dataset, key, params);
   if (dataset === DATASET_INDEX_SNAPSHOT) return demoIndexSnapshot();
   if (dataset === DATASET_BARS_SPARSE) return demoBarsSparse();
   return null;
@@ -160,8 +161,8 @@ export function demoDataset(dataset: string, key: string): ArrayBuffer | null {
 export function withDemoFallback(hub: DataHubClient): MonitorsDemoHub {
   const demoBuffers = new WeakSet<ArrayBuffer>();
   let mock = false;
-  const serve = (dataset: string, key: string): ArrayBuffer | null => {
-    const demo = demoDataset(dataset, key);
+  const serve = (dataset: string, key: string, params: Readonly<Record<string, string>> = {}): ArrayBuffer | null => {
+    const demo = demoDataset(dataset, key, params);
     if (demo !== null) {
       demoBuffers.add(demo);
       log.info("demo data served", { dataset });
@@ -187,13 +188,13 @@ export function withDemoFallback(hub: DataHubClient): MonitorsDemoHub {
         buffer = await hub.queryArrowBatch(request);
       } catch (err) {
         if (request.kind !== "dataset" || !isUnsupportedRejection(err)) throw err;
-        const demo = serve(request.dataset, request.key);
+        const demo = serve(request.dataset, request.key, request.params);
         if (demo === null) throw err;
         return demo;
       }
       if (buffer.byteLength === 0) {
         mock = true;
-        if (request.kind === "dataset") return serve(request.dataset, request.key) ?? buffer;
+        if (request.kind === "dataset") return serve(request.dataset, request.key, request.params) ?? buffer;
       }
       return buffer;
     },
