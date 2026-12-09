@@ -14,4 +14,4 @@
 | ADR | Title | Status |
 | --- | --- | --- |
 | [ADR-0001](ADR-0001-sentinel-host-crate.md) | `crates/sentinel-host`: out-of-process composition host | `ACCEPTED` (owner, 2026-12-09) |
-| [ADR-0002](https://github.com/DrackFR/sentinel/pull/66) | SQuant notebook engine: embedded JupyterLab with Rust-brokered kernels (in PR #66; the link becomes the file path once #66 merges) | `ACCEPTED` (§8 `PROPOSED`) |
+| [ADR-0002](ADR-0002-squant-jupyter-notebook-engine.md) | SQuant notebook engine: embedded JupyterLab with Rust-brokered kernels | `ACCEPTED` (§8 `PROPOSED`) |
