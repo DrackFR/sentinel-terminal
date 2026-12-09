@@ -3,8 +3,9 @@
 //! `sentinel-providers` (Rule S1).
 //!
 //! Module layout is frozen: `broker`, `ring_buffer`, `watchdog`, `frame`, `loopback`,
-//! `clock`.
+//! `clock`, `base_request_pump` (Amendment A6.1).
 
+pub mod base_request_pump;
 pub mod broker;
 pub mod clock;
 pub mod frame;
@@ -12,6 +13,7 @@ pub mod loopback;
 pub mod ring_buffer;
 pub mod watchdog;
 
+pub use base_request_pump::{run_base_request_pump, BaseRequestSink, NoopBaseRequestSink};
 pub use broker::{
     effective_window_ticks, BrokerPublisher, BrokerStats, DataHubBroker, FlushReport, FrameSink,
     BASE_REQUEST_MIN_INTERVAL, CADENCE_120HZ_MS, CADENCE_60HZ_MS, MAX_TOPIC_LEN,
