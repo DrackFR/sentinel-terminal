@@ -110,6 +110,324 @@
 
 ---
 
+## 0. Proposed Amendment PA-2 — Milestone Split: M1 "Real OHLCV on Demand" and M2 (PROPOSED)
+
+> **Status: PROPOSED, pending owner sign-off. Not yet numbered.** At sign-off it takes the next free amendment number of this Spec. A1 is the PA-1 "base wanted" transport on branch `docs/spec-pa1-base-wanted-signoff`, and its owner-approved pre-wire slice A1.1 is a sub-item of A1 that consumes no number. This will therefore be A2 unless another number is taken first; the `docs/ledger.json` R9 rule applies. Until then the body (§1–§7) and the Pre-Flight Gate of §2 stay in force unchanged, and **no implementer may start M1 on the strength of this section.** On sign-off the Architect adds a pointer from the §2 Pre-Flight Gate and from §7 to this section. Everything else lives here, so the body needs no in-place rewrite.
+>
+> **Date and author:** 2026-12-08, Architect. Audited against `main` @ `441e81f`.
+>
+> **Cross-references:** ADR-0001 (`docs/adr/ADR-0001-sentinel-host-crate.md`, PROPOSED); SPEC-0003 Amendment A3 (SA-1, SA-7, SA-9); SPEC-0006 Amendment A4 (desktop host bridge and the brapi stamp fix F-BR); SPEC-0027 Amendments A2 (shared state lock, storage carve-out) and A3 (desktop profile wiring).
+
+### 0.1 Why split
+
+- **Nothing writes OHLCV in production.** `write_raw_ohlcv_parquet` has no production caller. Its only callers are `crates/sentinel-storage/tests/analytical.rs`, `crates/sentinel-storage/benches/storage_bench.rs` and `apps/desktop/src-tauri/tests/common/app.rs`. Gap G1 (this Spec) is meant to be that writer.
+- **The §2 Pre-Flight Gate is one indivisible hard stop.** Several of its items do not exist yet:
+  - `SPEC-0012` is still `drafting` in `docs/ledger.json`, so item 2 cannot pass.
+  - `/AGENTS.md` §2 has no `crates/sentinel-host/` entry, and `crates/sentinel-host/AGENTS.md` does not exist (item 1).
+  - SA-1, SA-7 and SA-9 had no owning text before SPEC-0003 A3 (item 3).
+- **Most of this Spec is not needed for a chart.** A typed ticker becomes a real chart through the host's on-demand OHLCV path alone: §4.2, §4.3, the minimal vault of §4.5.1, §4.4.2 identity, §4.4.3 persistence and §4.6. The LLM service (§4.5.2), live streaming and the recorder do not take part.
+
+### 0.2 Milestones
+
+| Milestone | Delivers | Depends on SPEC-0012? |
+| --- | --- | --- |
+| **M1 — real OHLCV on demand** | The completion of `sentinel_core::shp1` (§4.3.3) in the file A1.1 created, around A1.1's pre-wired items (§0.5.1); host lifecycle (§4.2, §4.6), the `SHP1` server with mutual auth and RBAC (§4.3), demand-driven daily OHLCV ingestion from the merged connectors (brapi, B3 COTAHIST, EODHD, Tiingo) with BYOK keys from the vault, Parquet persistence through the single writer (SA-9), a minimal `VaultHost`, identity through `CanonicalPassthroughResolver` (and through SPEC-0025 when it is compiled in, see M1-R), the `check_deps.py` row and the root member line | **No** |
+| **M1-R — Rosetta wiring** | The `#[cfg(sentinel_has_rosetta)]` path of §4.4.2: all seven SPEC-0025 CS-5 obligations, `RosettaHost`, and rebuild-and-swap re-keying. **If SPEC-0025 is on `main` when M1 branches, M1-R is part of M1**, and M1 runs every §4.4.2 Rosetta test. Otherwise it is a follow-up PR on `feat/spec-0026-m1r-rosetta` that must merge before the end-to-end chart gate (§0.9) | No |
+| **M2 — the rest** | §4.5 LLM (`VaultCredentialSource`, `LlmService`, budgets, audit, SA-10, `SPEC-0018` alignment), live envelope forwarding (§4.4.1 `HostIngestPublisher`, sequence re-stamping, backpressure, `DemandTracker` for live topics), the SPEC-0007 streaming connectors and recorder, wiring Amendment A1's `datahub.request_snapshot` to the live host (its DTO, validation, `ClientRole`/`FORBIDDEN_ROLE` and `SnapshotRequestGate` already exist in `shp1.rs` from A1.1, so M2 only connects them to the orchestrator; the desktop's real `BaseRequestSink` is SPEC-0006 A4.5), `--mode daemon` and `ClientRole::Admin`, macro, filings and corporate-action sync datasets, and every §5 budget that M1 does not measure | **Yes** (unchanged: SPEC-0012 + A1 key naming) |
+
+The SPEC-0012 hard dependency is dropped **for M1 and M1-R only**. M2 keeps the full §2 gate as written.
+
+**M1 lands as two PRs, so the host and the desktop bridge can be built in parallel:**
+- **M1.0 — codec completion.** Only `crates/sentinel-core/src/shp1.rs` and its unit tests and golden fixtures (§0.5.1). It creates no crate, so it needs PA-2 sign-off and A1.1 on `main`, but not ADR-0001.
+- **M1.1 — the host.** Everything else in M1, under the full §0.3 gate.
+
+SPEC-0006 A4.1 (the desktop supervisor and client) branches as soon as M1.0 and SPEC-0027 (with its A2 and A3) are merged.
+
+### 0.3 M1 Pre-Flight Gate (replaces the §2 gate for M1 only; hard stop)
+
+Before writing code, the implementer verifies on `main` that:
+
+1. **Governance (M1.1 only).** ADR-0001 is `ACCEPTED`, `/AGENTS.md` §2 carries its `crates/sentinel-host/` line, and `crates/sentinel-host/AGENTS.md` exists with the ADR-0001 §3.2 text.
+2. **Merged Specs.** `SPEC-0011` and `SPEC-0006` (with A3, F-D3) are merged. Both already are.
+3. **Codec base.** SPEC-0026 A1.1 is merged, so `crates/sentinel-core/src/shp1.rs` and its `pub mod shp1;` line exist. For M1.1, M1.0 is merged as well.
+4. **Storage seams.** SPEC-0003 Amendment A3 milestone **A3.1** is merged: SA-7 `OhlcvProvenance`, SA-9 `ParquetWriter`, the duplicate-label guard and the read-side dedup. A3.2 (SA-1 `AnalyticalReader`) is **not** required for M1.
+
+Two more items are **merge gates** (M1.1 may branch and be reviewed before they land, but it merges only after them; M1.0 is not affected):
+
+5. **SPEC-0027 is merged together with its Amendments A2 and A3.** A2 makes the `state.sqlite3` lock shared, so the host and the desktop can both open `StateStore`; with the original exclusive lock, whichever opens second fails with `StoreBusy`. A3 resolves the same profile and data root in the desktop that the host receives. Without SPEC-0027, a debug host would write real vendor data into the production folder: the PersonalBB incident class.
+6. **SPEC-0006 A4 milestone F-BR (X-06-A3-1) is merged.** Until it lands, brapi stamps daily bars at the vendor epoch (`13:00Z` or `03:00Z`, `crates/sentinel-providers/src/brapi/mod.rs:611`). `bar_known_at_ns` rejects such a daily label, and M1 fails the job with `PRODUCER_STAMP` (§0.5.6), so no brapi daily bar could ever be stored.
+
+`SPEC-0012`, `SPEC-0025` (see M1-R), SA-1, SA-10, `SPEC-0007` and Amendment A1 beyond its A1.1 slice are **not** M1 pre-flight items. **M1.0 also runs the `HOST_TREE_CLEAN_OK` graph query of §6 once against a `sentinel-host` stub manifest, and records the result.** If `aws-lc-rs` or `webpki-roots` reach the host only through the build-only DuckDB download edge (`libduckdb-sys -build-> ureq`), the gate adopts the `BUILD_ONLY_EXEMPT_EDGES` rule of `tools/check_deps.py` for that edge alone. It is never weakened in any other way. If a hard item fails, stop and report `BLOCKED: pre-flight`.
+
+### 0.4 M1 Scope & Ownership Boundary (closed)
+
+M1 uses the §2 Authorized Paths, with these restrictions:
+- `crates/sentinel-host/Cargo.toml` declares exactly the internal crates `sentinel-core`, `sentinel-storage` and `sentinel-providers`. **No `sentinel-llm`** in M1; M2 adds it. The `check_deps.py` row of §4.1 is unchanged, because an allowed edge is a ceiling, not a requirement.
+- `crates/sentinel-host/build.rs` probes only `sentinel_has_global` and `sentinel_has_rosetta`. `sentinel_has_stream` arrives with M2.
+- `crates/sentinel-host/benches/**` holds only the M1 benches of §0.8.
+- `crates/sentinel-core/src/shp1.rs` (already created by A1.1; M1 adds to it and never changes an A1.1 item; the `pub mod shp1;` line already exists), the root `Cargo.toml` member line, `tools/check_deps.py` (row + the four host cases of §4.1, appended after the existing cases: 34–37 on `main` @ `441e81f`) and the `Cargo.lock` sync are as in §2.
+
+Everything else in §2 "Protected" stays protected. In particular, `apps/desktop/**` belongs to SPEC-0006 A4, `crates/sentinel-storage/**` to SPEC-0003 A3 and SPEC-0027, and `crates/sentinel-providers/**` to its owners. M1 builds connectors only through their public constructors and never edits a provider file.
+
+### 0.5 M1 Contracts (deltas against the body; everything not named here is as written in §4)
+
+#### 0.5.1 Wire codec (`sentinel_core::shp1`): frozen once, in M1
+- **A1.1 comes first.** SPEC-0026 A1.1 is the owner-approved pre-wire slice (approved 2026-12-08 and relayed by the TECHLEAD). Its text is being written as a sub-item of A1 on `docs/spec-pa1-base-wanted-signoff`, and **this section depends on that text: it is not defined here.** A1.1 creates `crates/sentinel-core/src/shp1.rs` with:
+  - the `datahub.request_snapshot` DTO and its validation;
+  - `ClientRole` and `FORBIDDEN_ROLE`, with the §4.3 names;
+  - the pure std-only `SnapshotRequestGate`.
+- **M1.0 completes the §4.3.3 codec in that existing file, around those items and without changing them.** The completion is the 20-byte header, all seven `FrameKind`s, the binary-secret framing, the handshake messages and every other DTO.
+- **The M1 golden fixtures cover the A1.1 items too:** one control-frame fixture for `datahub.request_snapshot`, and the exact role strings of `ClientRole`.
+- Later milestones add ops and DTO variants but never change the header, a frame kind or an existing field or name.
+- Two additive DTOs, owned by this Spec:
+  - `HostEvent::JobFailed { job_id: String, provider_id: Option<String>, dataset: String, code: String, observed_at: String }`. `code` is one of the §0.5.6 job codes. It never carries vendor text, a path, a URL or a secret.
+  - The `provider.trigger_sync` payloads of §0.5.5.
+
+#### 0.5.2 Process, CLI and storage profile
+- **Supervised mode only in M1** (all platforms). `--mode daemon` returns exit `2` with `HostError::UnsupportedMode("daemon mode arrives in SPEC-0026 M2")`; on Windows the §4.2 message stays.
+- **New mandatory flag `--profile prod|dev|test`** in `serve`. The host builds `StorageConfig::for_profile(profile, data_root)` (SPEC-0027 §4.1) and calls `verify_isolation()` before it touches the disk: no `create_dir_all`, lock, temp file or connection before it. A refusal exits `2` with the storage message, and no file is created. The supervisor passes exactly the profile and data root the desktop resolved (SPEC-0027 A3; SPEC-0006 A4 §A4.1.2). Passing `--profile` is not a secret and may be logged.
+- **Boot sequence (M1):** §4.6.1 item 1 without `LlmService`, the recorder and the Rosetta maintenance task (the task is added by M1-R), plus `ParquetWriter::from_config(&config).await?` (SA-9; never `ParquetWriter::new`, so the storage-side isolation check also applies). `StateStore::open` takes the **shared** state lock (SPEC-0027 A2).
+- **`HostConfig` (M1 fields):** `shutdown_grace_ms`, `max_concurrent_connections` and the `rosetta_*` fields are as in §4.2. `heartbeat_interval_ms` keeps its default of `5_000`, but its M1 range is `1_000..=5_000`, so the desktop's fixed 15 s silence cutoff (SPEC-0006 A4.1.3) is always at least 3 intervals. New in M1:
+  - `ohlcv_sync_cooldown_ms: u32`, default `900_000` (15 min), range `0..=86_400_000`;
+  - `ohlcv_max_concurrent_jobs: u8`, default `2`, range `1..=8`;
+  - `ohlcv_job_queue_capacity: u16`, default `32`, range `1..=256`;
+  - `ohlcv_default_history_years: u8`, default `5`, range `1..=20`.
+
+  The `llm_*`, `recorder_enabled`, `ingest_queue_capacity`, `unsubscribe_linger_ms`, `sec_edgar_user_agent`, `routing_config_path` and `user_llm_*` fields arrive with M2. `deny_unknown_fields` stays, so an M1 binary refuses an M2 config file (exit `2`), never ignores it.
+
+#### 0.5.3 Operations served in M1 (§4.3.4 subset)
+
+| Op | Roles | M1 behaviour |
+| --- | --- | --- |
+| `health.ping` | Desktop, Squant | As §4.3.4 (`active_llm_streams = 0`, `active_subscriptions = 0`) |
+| `provider.trigger_sync` | Desktop | §0.5.5, dataset `ohlcv_daily` only; any other dataset → `INVALID_ARGUMENT` |
+| `provider.list_status` | Desktop | As §4.3.4 |
+| `provider.set_enabled` **(new)** | Desktop | `{ provider_id, enabled }`. **M1 allow-list: `b3_cotahist` only**, the one `opt_in_download` provider with an M1 route. Every other provider (including `kalshi`, which owner decision #45 forbids storing) → `INVALID_ARGUMENT` and no write. For `b3_cotahist`, `true` writes `StateStore::put_provider_entitlement(id, "fetch_opt_in", true)` and calls `ProviderRegistry::grant_opt_in(OptInGrant { provider, granted_at: now })`; `false` writes `false` and calls `revoke_opt_in`. At boot, the host replays every `fetch_opt_in = true` row into `grant_opt_in` before it accepts connections. A unit test asserts `ProviderRegistry::fetch_mode(b3_cotahist) == OptInDownload` |
+| `identity.resolve` | Desktop | As §4.3.4, through the active resolver (§0.5.4) |
+| `vault.unlock`, `vault.lock`, `vault.put_secret`, `vault.delete_secret`, `vault.list_metadata` | Desktop | As §4.3.4 and §4.5.1, minimal `VaultHost` (§0.5.7) |
+| `host.shutdown` | Desktop | As §4.6.1 |
+| `datahub.subscribe`, `datahub.unsubscribe`, `datahub.request_snapshot` (A1), `llm.*` | as §4.3.4 and A1 | `FrameKind::Error { code: "NOT_AVAILABLE" }` with no side effect, after the role check (so `Squant` still gets `FORBIDDEN_ROLE` on `datahub.*`). M2 serves them |
+
+`ClientRole::Admin` is refused at the handshake in M1 (it is daemon-only).
+
+#### 0.5.4 Identity (Rule D1)
+- **Resolver selection.** With `#[cfg(sentinel_has_rosetta)]` (M1-R), the host uses the §4.4.2 `RosettaHost` and `RosettaResolverHandle`. Without it, it uses `CanonicalPassthroughResolver`, which resolves an already-canonical FIGI, returns `Ok(None)` / `IdentityResolutionDto::NotFound` for every vendor symbol, and never fabricates a FIGI.
+- **Test seam (binding).** The library's `HostRuntimeBuilder`, which already takes `llm_transport(...)` for tests (§4.5.2), gains three `#[doc(hidden)]` methods:
+  - `identity(Arc<dyn HostIdentity>)`, where `HostIdentity` is the host-internal trait behind both resolvers and the listing check;
+  - `http_transport(Arc<dyn Transport>)`, the SPEC-0004 transport for the scripted vendor fixtures;
+  - `ohlcv_source(ProviderId, Arc<dyn OhlcvSource>)`, a test double that returns a fixed `ProviderOutput` with no producer-side guard.
+
+  `src/main.rs` never calls any of them, which the §6 gate `HOST_NO_TEST_SEAM_IN_MAIN_OK` enforces (a grep of `src/main.rs` for `.identity(`, `.http_transport(`, `.ohlcv_source(` and `.llm_transport(`). Every positive §0.7 test runs through this seam with a `tests/common/FixtureIdentity`.
+- **Listing check before any vendor call.** A sync request names a FIGI **and** the listing the user resolved it from: `ticker`, plus the `exchange` token the user typed, which `ResolvedIdentityDto.exchange` echoes. The host runs its `identity.resolve` handler in-process, with no IPC round trip:
+  - with SPEC-0025 compiled in, it builds `sentinel_core::rosetta::IdentityLookup { symbol: ticker, namespace_hint: User { exchange: <token parsed by SPEC-0025 §4.1.4> }, asset_class: None, as_of: requested_at }`;
+  - under passthrough, it uses the `shp1::IdentityLookupDto` mirror, and the result is `NotFound` for every ticker.
+
+  The host proceeds only if the result is `Resolved` **and** its canonical FIGI equals the requested FIGI. Otherwise:
+  - `NotFound` or `Ambiguous` → `IDENTITY_UNVERIFIED`;
+  - `Unavailable` → `IDENTITY_UNAVAILABLE`.
+
+  Either way the host makes zero transport requests. Under passthrough every request ends in `IDENTITY_UNVERIFIED`, so **M1 without M1-R cannot fetch a typed ticker.** This is intended: the end-to-end chart needs SPEC-0025 (§0.9).
+- **A ticker must be a ticker.** If `ticker` parses as a `Figi`, `Isin`, `Cusip` or `Sedol`, the request fails with `INVALID_ARGUMENT` before the lookup. An identifier that resolves to the right FIGI is therefore never sent to a vendor as a symbol.
+- **Second check after the fetch.**
+  - `transform_data(raw, resolver)` must return `ProviderOutput::OhlcvBars { figi, .. }` with `figi` equal to the requested FIGI. A `ProviderError::Unresolved` from `transform_data` (how brapi, Tiingo and EODHD report a mismatch on `main`, e.g. `src/brapi/mod.rs:589-599`), or a different `figi`, fails the job with `IDENTITY_MISMATCH`, and nothing is written.
+  - COTAHIST resolves `CODNEG` per row, so a mismatch shows up there as zero bars for the FIGI (`row_count = 0`).
+
+#### 0.5.5 `provider.trigger_sync` for `ohlcv_daily` (demand-driven ingestion)
+
+```rust
+// sentinel_core::shp1 (serde, JSON control payloads)
+pub struct TriggerSyncReq {
+    pub dataset: String,                 // "ohlcv_daily" in M1
+    pub figi: String,                    // canonical FIGI (Figi::parse)
+    pub ticker: String,                  // ^[A-Za-z0-9_-]{1,32}$ (no '.', which EODHD rejects)
+    pub exchange: String,                // ^[A-Z0-9]{2,8}$: a SPEC-0025 §4.1.4 token (MIC, alias or composite)
+    pub start: Option<String>,           // "YYYY-MM-DD", inclusive
+    pub end: Option<String>,             // "YYYY-MM-DD", inclusive
+    pub force: bool,                     // bypasses the cooldown and the freshness short-cut, never the single-flight
+}
+pub struct TriggerSyncResp {
+    pub job_id: String,                  // 32 lowercase hex chars, random; empty for Fresh
+    pub state: SyncState,
+}
+#[serde(rename_all = "snake_case")]
+pub enum SyncState { Accepted, Joined, Fresh }
+```
+
+- **Clock.** `requested_at` is the host clock read when the request is **received**. It is the identity `as_of`, the base of `L*`, the `ProviderRequest.as_of_date` and the forming-bar bound of §0.5.6. A job that waits in the queue keeps it.
+- **Order (binding).** The handler runs these steps in order, and every failure is a synchronous `FrameKind::Error` reply to the request. These codes are **not** `JobFailed` codes.
+  1. **Validation** (`INVALID_ARGUMENT`):
+     - `figi` must pass `Figi::parse`;
+     - `ticker` and `exchange` must match their patterns (§0.5.4 "ticker must be a ticker");
+     - dates must be valid, with `start ≤ end`.
+
+     An `end` after `L*` is **clamped**, never refused.
+  2. **Route** (`NO_ROUTE`). See the table below.
+  3. **Credentials and opt-in** (`VAULT_LOCKED`, `MISSING_CREDENTIAL`, `OPT_IN_REQUIRED`). This is a local check with no vendor call.
+  4. **Identity** (`IDENTITY_UNVERIFIED`, `IDENTITY_UNAVAILABLE`; §0.5.4). This runs for every request, including one that will join a running job.
+  5. **Freshness short-cut** (`Fresh`).
+  6. **Single-flight and queue** (`Joined`, `Accepted` or `BUSY`):
+     - at most one job per FIGI runs at a time;
+     - at most `ohlcv_job_queue_capacity` jobs are queued, and at most `ohlcv_max_concurrent_jobs` run at once;
+     - the map sits behind a `std::sync::Mutex` that is never held across `.await` (S2).
+- **Route table** (`src/ingest/route.rs`, host-owned constants, unit-tested). Every token below is accepted by SPEC-0025 §4.1.4. Any other token gives `NO_ROUTE`.
+
+  | `exchange` tokens | Providers, in order | `BarClock` | Session calendar | `region` |
+  | --- | --- | --- | --- | --- |
+  | `BVMF`, `B3` (alias), `BZ` (composite) | `brapi` (needs vault `brapi`/`api_key`), then `b3_cotahist` (needs the opt-in of §0.5.3) | `Daily { exchange_tz: Some(America/Sao_Paulo) }` | `sentinel_core::calendar` B3 | `"BR"` |
+  | `XNYS`, `XNAS`, `ARCX`, `US` (composite) | `tiingo` (needs `tiingo`/`api_key`), then `eodhd` (needs `eodhd`/`api_key`) | `Daily { exchange_tz: Some(America/New_York) }` | `sentinel_core::calendar` XNYS (XNAS is its alias) | `"US"` |
+
+  - The host takes the first provider whose key or opt-in is present. If none qualifies, the request fails with the most specific code, in this order of precedence: `VAULT_LOCKED`, `MISSING_CREDENTIAL`, `OPT_IN_REQUIRED`. The host pushes `HostEvent::ProviderHealthChanged` once per state transition and never retries in a loop (§4.4.2).
+  - A vendor or transport error on the chosen provider fails the job (`UPSTREAM` or `RATE_LIMITED`). It never falls through to a second paid provider in the same job.
+- **Freshness short-cut.**
+  - The **latest knowable label** `L*` is the largest `00:00:00Z` label whose `bar_known_at_ns(·, route_clock) <= requested_at`. That is `00:00Z` of (the civil date of `requested_at` in the exchange zone) − 1 day.
+  - The **latest knowable session** `S*` is the last session `≤ L*` in the route's session calendar.
+  - If `force == false` and either the stored coverage (§0.5.6) has `max ≥ S*`, or a job for this FIGI completed less than `ohlcv_sync_cooldown_ms` ago (in memory), the host returns `Fresh`, with no vendor call and no event.
+  - Coverage is read from disk, so the short-cut survives a restart. A calendar error (a year outside the table) disables the short-cut, so the host never assumes freshness.
+- **Vendor symbol.** Built from the verified listing:
+  - brapi and Tiingo use `ticker` as is;
+  - EODHD uses `EodhdSymbol::new(&ticker, "US", CurrencyCode::parse("USD")?)`;
+  - COTAHIST takes no symbol map; it resolves `CODNEG` through the resolver.
+- **Connectors and gateways.**
+  - At boot the host builds one `Arc<HttpGateway>` per provider through `ProviderRegistry::gateway` and reuses it for every job. The rate limiter, breaker, admission and single-flight state are therefore shared across jobs.
+  - Each job builds its connector with the public constructor and a **one-entry** symbol map `{figi → symbol}`. COTAHIST is built with `B3Cotahist::with_config(gateway, CotahistConfig { allow_automated_download: true, ..Default::default() })` only while the opt-in grant is present.
+  - Per-connector in-process quota counters (brapi monthly budget, Tiingo unique-symbol budget) restart with each job, and the vendor's own limits still apply. The cooldown and the freshness short-cut bound the request count. Cross-spec need **X-26-PA2-1** removes this limitation.
+- **Window.**
+  - `end_label = min(end or L*, L*)`.
+  - Without coverage, `start_label` is `start`, or else `end_label` minus `ohlcv_default_history_years`.
+  - With coverage `[min, max]`, the labels to add are `(max, end_label]` (catch-up) and, when `start < min`, `[start, min)` (backfill). Nothing inside `[min, max]` is ever re-fetched for storage.
+  - **Fetch window:** one `ProviderRequest { topic: MarketQuote(figi), as_of_date: requested_at, start: <first label needed>, end: L* }`. The window always ends at `L*`, because brapi's `range` is relative to today and sized from the window length (`range_for`, `src/brapi/mod.rs:442`), so a window ending in the past would return recent bars only. The labels outside the two sets above are dropped by §0.5.6 step 3.
+  - **COTAHIST** rejects cross-year windows (`official/b3_cotahist/mod.rs:278`), so it is fetched as calendar-year chunks:
+    - catch-up chunks in **ascending** year order;
+    - backfill chunks in **descending** year order, ending at `min`;
+    - each chunk is written (§0.5.6) before the next one is fetched.
+
+    A failure therefore leaves the stored coverage contiguous, with no skipped year inside `[min, max]`, and the job fails at that chunk.
+
+#### 0.5.6 Persistence of a job (Rules D3, S2, S3/D4, single writer)
+
+For each provider output (each COTAHIST chunk, otherwise the one window), **in this order**, before any write:
+
+1. **Daily-label convention (CS-35-13).** Every bar must have `timestamp_ns % 86_400_000_000_000 == 0`. Otherwise the whole job fails with `PRODUCER_STAMP`, and nothing more is written. The host never re-stamps a vendor bar: re-stamping belongs to the producer (F-BR for brapi).
+2. **Forming-bar filter (D3).**
+   - `known_at_ns = bar_known_at_ns(bar, route_clock)`. Bars with `known_at_ns > min(requested_at, captured_at)` are dropped and counted in `host_ohlcv_forming_dropped`. `captured_at` is the host clock read when `extract_raw` returned.
+   - The `min` keeps the bound valid even if the wall clock steps backward between the two reads, so every kept bar also passes storage's own `known_at_ns <= captured_at` check (SPEC-0003 A2).
+   - The host never relies on a producer's visibility guard: the EODHD, Tiingo and COTAHIST guards use the end of the UTC day (X-06-A3-2), which is earlier than D3's date-only instant.
+   - With a well-behaved producer that honours `end = L*`, this filter drops nothing. It exists for producers that do not.
+3. **Window and no overlap.** Bars outside the labels to add (§0.5.5 "Window"), or inside the coverage `[min, max]` read just before the write (`ParquetWriter::ohlcv_coverage`, SA-9), are dropped and counted in `host_ohlcv_overlap_dropped`. Duplicate labels inside one provider output fail the job with `PRODUCER_DUPLICATE`.
+4. **Write.** Bars are grouped by the calendar year of the label. Catch-up years are written in ascending order and backfill years in descending order. Each group goes through `ParquetWriter::write_raw_ohlcv(figi, AssetClass::Eq, region, &OhlcvProvenance { source_provider, clock: route_clock, captured_at }, bars)` (SA-7, SA-9), with `region` from the route table.
+   - Raw bars only (D3). Corporate actions in the same vendor response are **not** persisted in M1. `fetch_ohlcv_arrow` already answers `AdjustmentUnavailable` for adjusted modes.
+   - Steps 3 and 4 run under the job's per-FIGI single-flight slot, so no other host job can write the FIGI between the coverage read and the write.
+5. **Bookkeeping.** `StateStore::put_ingestion_job(IngestionJob { job_id, provider_id, status, updated_at })` at each transition (`queued`, `running`, `completed`, `failed`). Then exactly one terminal push:
+   - `HostEvent::DataReady { job_id, provider_id, dataset: "ohlcv_daily", partition_paths, row_count, completed_at }`, with paths relative to `parquet_root`, **or**
+   - `HostEvent::JobFailed { .. }`, with one of these job codes: `UPSTREAM`, `RATE_LIMITED`, `PRODUCER_STAMP`, `PRODUCER_DUPLICATE`, `IDENTITY_MISMATCH`, `STORAGE`, `CANCELLED`, `HOST_SHUTTING_DOWN`.
+
+   A job that keeps zero bars completes with `row_count = 0` and no partition.
+
+All Parquet work goes through `ParquetWriter`, which runs inside `spawn_blocking` (S2). The host never opens `analytical.duckdb` (§4.4.3, SA-9). No frame carries bar rows. Every response or event is a small control payload, so S3/D4 hold with zero analytical JSON.
+
+#### 0.5.7 Minimal `VaultHost` (M1)
+- §4.5.1 as written, except `VaultCredentialSource`, which arrives with M2.
+- The `Vault` is opened through whichever constructor is on `main`: SPEC-0003 `Vault::open` / `open_with_key_material`, or the SPEC-0027 v2 equivalents.
+- `VaultProviderCredentials` reads `(provider_id, "api_key")` for `brapi`, `tiingo` and `eodhd`, per job, through `get_secret_internal`. It copies the value into `sentinel_providers::http::SecretString` and drops the storage copy at once.
+- The vault starts locked at every boot. Unlock arrives only through the binary-secret `vault.unlock` frame (sub-op 1 passphrase, or sub-op 2 key material). The host is the **only** process that holds an unlocked `Vault` for this `state.sqlite3` (SPEC-0027 A2 multi-process rule).
+
+#### 0.5.8 Rule-by-rule guarantees kept in M1
+- **S1:** the M1 host links core, storage and providers only. `check_deps.py` (`N+4` self-test cases, 37 on `main` @ `441e81f`; 10 members), `HOST_CARGO_TOML_CLEAN_OK` and `HOST_TREE_CLEAN_OK` all pass.
+- **S2:** no blocking call on a runtime worker; all storage I/O goes through `sentinel-storage`'s `spawn_blocking` paths; no lock is held across `.await`; there is no `.unwrap()` or `.expect()`.
+- **S3/D4:** control frames only; bars are read by the desktop through Arrow IPC (SPEC-0006 §4.4).
+- **S4/D2:** M1 publishes no DataHub envelope at all, so no second injection path can exist. Live envelopes arrive with M2 through §4.4.1.
+- **S5:** §4.5.1 redaction, binary-secret frames, the canary scan of §0.7, and no key in argv or env.
+- **S6:** no new licence class. The §4.7 table minus `sentinel-llm` and `futures-util`.
+- **D1:** both listing checks of §0.5.4, and no fetch without a verified identity.
+- **D3:** the forming-bar filter, `known_at_ns` per row (SPEC-0003 A2), and raw prices only.
+- **D5:** every `DataReady` carries `provider_id` and `completed_at`. The desktop shows the EOD badge `*` (SPEC-0006 A4). Vendor data persisted locally is the user's own BYOK data and never leaves the machine (`crates/sentinel-providers/AGENTS.md` §4). Exports stay governed by the SPEC-0028 policy registry.
+
+### 0.6 M1 Out of Scope
+Everything listed for M2 in §0.2. Also out of scope: intraday bars in `raw_ohlcv` (there is no interval column; SPEC-0035 CS-35-13), any MIC outside the §0.5.5 table, corporate-action persistence, scheduled or background refreshes (every M1 job starts from a desktop request), and Tauri sidecar bundling (SPEC-0006 A4 §A4.4).
+
+### 0.7 M1 Binary Acceptance Criteria
+- [ ] **S1.**
+  - `python3 tools/check_deps.py --self-test` prints `CHECK_DEPS_SELF_TEST_OK <N+4> cases`, where `N` is the count on `main` at branch time: 33 on `main` @ `441e81f`, so `37 cases`. The four `sentinel-host` cases of §4.1 are appended after the existing ones.
+  - `python3 tools/check_deps.py` prints `CHECK_DEPS_OK 10 workspace members satisfy Rule S1 (direct + transitive)`.
+  - `crates/sentinel-host/Cargo.toml` names no `sentinel-llm`.
+  - `HOST_CARGO_TOML_CLEAN_OK`, `HOST_TREE_CLEAN_OK`, `HOST_SRC_HYGIENE_OK` and `HOST_NO_TEST_SEAM_IN_MAIN_OK` (§6, §0.5.4) pass.
+- [ ] **Codec.** `cargo test -p sentinel-core shp1::` passes:
+  - the §7 golden fixtures, which include the A1.1 items (§0.5.1);
+  - a round-trip of `TriggerSyncReq`, `TriggerSyncResp` and `HostEvent::JobFailed`.
+- [ ] **Transport and auth.**
+  - The §7 handshake, malformed-frame and Windows-mode criteria pass for supervised mode, and `--mode daemon` exits `2`.
+  - A `Squant` client gets `FORBIDDEN_ROLE` on every op except `health.ping` and `llm.*`, and `NOT_AVAILABLE` on `llm.*`.
+  - A `Desktop` client gets `NOT_AVAILABLE` on `datahub.subscribe`, `datahub.unsubscribe` and `datahub.request_snapshot`, with no side effect.
+- [ ] **Profile isolation.** `serve --profile dev --data-root <fake production root>/x` exits `2`, and the fake production root still has zero entries (no lock file, no `-wal`, no Parquet folder).
+- [ ] **D1.**
+  - Under `CanonicalPassthroughResolver`, `provider.trigger_sync` for `PETR4`/`B3` returns `IDENTITY_UNVERIFIED`, and the scripted transport records **zero** requests.
+  - With the `FixtureIdentity` seam (§0.5.4), which maps `(PETR4, B3)` to a fixture FIGI, a request whose FIGI differs returns `IDENTITY_UNVERIFIED` with zero requests.
+  - A `ticker` that is a FIGI or an ISIN returns `INVALID_ARGUMENT`.
+  - A scripted `ProviderError::Unresolved` from `transform_data` fails the job with `IDENTITY_MISMATCH`, and no file is written.
+- [ ] **D3, through the brapi connector after F-BR (V2 vector of SPEC-0006 A3).** Scripted brapi daily bars run up to trade date `2026-03-02` (stamped `00:00Z`), on route `B3`:
+  - with `requested_at = 2026-03-03T02:59:59Z`, `L* = 2026-03-01`, the `ProviderRequest.end` is `2026-03-01` and the `2026-03-02` bar is not persisted;
+  - with `requested_at = 2026-03-03T03:00:00Z`, `L* = 2026-03-02` and the bar is persisted;
+  - `query_raw_ohlcv_arrow(.., as_of = 2026-03-03T02:59:59.999999999Z)` returns no row for that label, and at `2026-03-03T03:00:00Z` it does.
+- [ ] **D3, host filter, through the `OhlcvSource` double** (a producer that ignores `end` and has no guard):
+  - a `2026-03-02` daily bar offered with `requested_at = 2026-03-03T02:59:59Z` is dropped, and `host_ohlcv_forming_dropped = 1`;
+  - with a fake clock that reads `captured_at = requested_at − 1 s` (a backward step), a bar with `known_at = requested_at` is dropped and the write succeeds.
+- [ ] **Producer stamp.** Through the double, a daily bar at `2026-03-02T13:00:00Z` fails the job with `PRODUCER_STAMP`, and the partition file set is unchanged.
+- [ ] **No overlap.** Two syncs with overlapping vendor windows leave each label stored exactly once, so `query_raw_ohlcv_arrow` returns strictly increasing `timestamp_ns`. The second job's `row_count` equals the number of new labels only.
+- [ ] **Year split and contiguity.**
+  - A window `2025-12-29 … 2026-01-05` writes exactly two partition files (years 2025 and 2026), and `DataReady.partition_paths` names both.
+  - A two-year COTAHIST backfill whose older-year chunk fails leaves coverage `min` at the start of the newer year, and the next sync fills the older year.
+- [ ] **Single-flight, cooldown and freshness.**
+  - Eight concurrent `trigger_sync` calls for one FIGI produce one `Accepted` and seven `Joined` with the same `job_id`, and exactly one vendor request set.
+  - A ninth call inside the cooldown returns `Fresh` with zero requests, and `force = true` starts a new job.
+  - With route `B3` and stored coverage `max = 2026-03-06` (a Friday), a non-forced call at `requested_at = 2026-03-09T12:00:00Z` (Monday; `L* = 2026-03-08`, `S* = 2026-03-06`) returns `Fresh` with zero requests. The same holds after a host restart.
+  - With coverage `max = 2026-02-13`, a call at `2026-02-18T12:00:00Z` (`L* = 2026-02-17`, the Carnival Tuesday; `S* = 2026-02-13` per the B3 calendar) returns `Fresh`.
+- [ ] **Routing, credentials and opt-in.**
+  - `B3` with a locked vault and COTAHIST not opted in → `VAULT_LOCKED`, zero requests and one `ProviderHealthChanged`.
+  - Unlocked vault with no `brapi` key and no opt-in → `MISSING_CREDENTIAL`.
+  - After `provider.set_enabled(b3_cotahist, true)`, the job runs on `b3_cotahist`. This still holds after a host restart (the grant is replayed from `provider_entitlements`). After `set_enabled(b3_cotahist, false)`, the next request returns `MISSING_CREDENTIAL` again with zero requests.
+  - `provider.set_enabled(brapi, true)` and `provider.set_enabled(kalshi, true)` each return `INVALID_ARGUMENT` and write nothing.
+  - `XLON` → `NO_ROUTE`.
+- [ ] **Single writer with a concurrent desktop reader.** `tests/two_process.rs` re-executes the test binary as a child.
+  - The child holds `AnalyticalStore::open` (and thus `analytical.duckdb`) and queries in a loop, while the host process runs a sync.
+  - The child sees zero lock errors, and its **next** query returns the new partition with no reopen.
+  - The host process never creates or opens a `*.duckdb` file. This is asserted by a per-process open-file check on Linux, and by an absent-file check on a data root that has no desktop.
+- [ ] **Bookkeeping.** `ingestion_jobs` shows `queued → running → completed|failed` for each job, and exactly one `DataReady` or `JobFailed` is pushed per job. No frame of the whole suite has a JSON payload above 65,536 bytes, and none carries a bar row.
+- [ ] **S5.** The §7 canary run (minus the LLM canaries), with `CANARY-API-KEY-88` stored as the `brapi` key, finds zero occurrences in logs, frames, `ingestion_jobs` and the Parquet files.
+- [ ] **Lifecycle.** The §7 stdin-EOF and `host.shutdown` criteria pass. An in-flight job ends as `JobFailed { code: "HOST_SHUTTING_DOWN" }`, and no partial `.parquet` file exists: there are only complete content-addressed files, or no file.
+- [ ] **Offline.** The whole suite passes under the blackhole proxy of §6, with synthetic vendor fixtures only (SPEC-0028: never a real BYOK response).
+- [ ] **Hygiene.** `git diff --name-only origin/main...HEAD` stays inside §0.4, with zero formatter churn.
+
+### 0.8 M1 Performance & RAM Budget
+- Handshake (`Hello` → `Ready`) **< 5 ms p95**. Cold start to listening **< 50 ms** (§5).
+- One-FIGI five-year daily sync (≈1,260 bars) from a scripted transport to persisted Parquet and `DataReady`: **< 250 ms p95**, excluding vendor latency (`host_ipc_bench.rs`, bench `ohlcv_sync_5y`).
+- Idle RSS (locked vault, no job) **< 35 MB**. RSS during two concurrent five-year syncs **< 64 MB** (`ram_budget` test, §5 procedure).
+- Graceful shutdown **< 5 s**, target **< 500 ms**.
+
+### 0.9 End-to-end chart gate (not an M1 criterion; recorded for the stage-gate)
+A real chart for a typed ticker needs all of the following on `main`:
+1. M1, plus M1-R (or M1 built with SPEC-0025 compiled in).
+2. SPEC-0025, including its desktop hunks (`attach_identity_port`).
+3. SPEC-0006 A4 milestones F-BR, A4.1 and A4.2.
+4. A widget that draws `fetch_ohlcv_arrow` results **and triggers the sync**: on mount or on a symbol change it calls `request_ohlcv_sync`, then re-reads on `completed` or `fresh`. This is the SPEC-0008 `G` widget (cross-spec need X-06-A4-3).
+5. A UI to unlock the vault and enter a key, or to opt in to COTAHIST (SPEC-0006 A4 §A4.3, cross-spec need X-06-A4-1).
+
+The gate is a manual, recorded run on the owner's machine:
+- type `PETR4 B3 G` (or `AAPL US G`);
+- see bars up to the latest knowable session, with the `*` badge;
+- restart the app and see the same bars with no vendor call (the freshness short-cut reads coverage from disk).
+
+### 0.10 Cross-spec needs raised by PA-2
+- **X-26-PA2-1 — Providers owners (brapi line per SPEC-0028 §2; SPEC-0010 follow-up for EODHD and Tiingo).** Add an additive `register_symbol(&self, figi: Figi, symbol: …)` (interior mutability, never held across `.await`) so the host can keep one long-lived connector per provider and its in-process quota counters. *Until it lands:* the per-job construction of §0.5.5.
+- **X-26-PA2-2 — withdrawn.** `ProviderRegistry::fetch_mode` and `grant_opt_in` already exist on `main` (`crates/sentinel-providers/src/registry/mod.rs:152-160`), and §0.5.3 uses them with an explicit allow-list.
+- **X-26-PA2-3 — Owner decision.** Whether a later milestone adds a DataHub topic family for "dataset updated" notifications, so that every panel on a FIGI refreshes after any sync (SPEC-0006 A4 §A4.2.2 item 5). M1 needs none: every M1 job is started by the panel that waits for it.
+
+### 0.11 Open questions for the owner (defaults apply until answered)
+- **PA2-Q1 — Approve the split.** *Recommendation:* approve. M1 is the shortest S1/S5-clean path to a real chart and needs nothing from SPEC-0012.
+- **PA2-Q2 — Default history depth** (`ohlcv_default_history_years = 5`). *Recommendation:* 5 years. It is one brapi `5y` range call, and about 1,260 rows per FIGI.
+- **PA2-Q3 — US route order (Tiingo before EODHD).** *Recommendation:* accept. Either order is safe. The order matters only when the user stores both keys, and the owner may prefer the vendor whose plan they pay for.
+
+---
+
 ## 1. Goal
 
 Deliver **`crates/sentinel-host`** (`sentinel-host`) together with the shared std-only **`sentinel_core::shp1`** wire codec, Sentinel's single out-of-process **Composition Host Runtime** that cleanly bridges local persistence (`sentinel-storage`), external data ingestion (`sentinel-providers`), entity resolution (`SPEC-0025`), and the multi-provider LLM gateway (`sentinel-llm`) **without violating Rule S1 or Rule S5**:
