@@ -451,3 +451,26 @@ describe("Help Center", () => {
     expect(box.childElementCount).toBe(0);
   });
 });
+
+describe("User Guide: Sandbox limits (SPEC-0016 §4.11 A1-r4, R4-7)", () => {
+  // Fixture copy of the SPEC-0009 §4.8 (A2-r4) denial messages, quoted verbatim by the article.
+  const SPEC_0009_MESSAGES = [
+    "process creation is disabled in this SQuant sandbox; a project can allow it in Studio → Project settings ([jupyter] allow_subprocess in squant.toml); app runs, publish dry runs and utility jobs never allow it",
+    "use an absolute path: relative and directory-fd paths are refused in the SQuant sandbox",
+    "changing the working directory is not supported in the SQuant sandbox; use absolute paths",
+  ];
+  it("'Projects & environments' has the Sandbox limits section with five items, the setting and the three messages", async () => {
+    const md = (await import("../help/guide/projects-and-environments.md?raw")).default;
+    const start = md.indexOf("## Sandbox limits");
+    expect(start).toBeGreaterThan(0);
+    const section = md.slice(start, md.indexOf("\n## ", start + 5));
+    expect(section.match(/^\d\. \*\*/gm)?.length).toBe(5);
+    expect(section).toContain("allow_subprocess");
+    for (const m of SPEC_0009_MESSAGES) expect(section).toContain(m);
+    expect(section).toMatch(/%cd/);
+    expect(section).toMatch(/dir_fd/);
+    expect(section).toMatch(/process pools/i);
+    expect(section).toMatch(/not point-in-time guaranteed/);
+    expect(section).toMatch(/PIT-unverified/);
+  });
+});

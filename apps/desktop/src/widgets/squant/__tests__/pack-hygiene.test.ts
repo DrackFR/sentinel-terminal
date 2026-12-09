@@ -69,7 +69,10 @@ export function checkFile(rel: string, text: string): string[] {
     if (/setProperty\(\s*["']font-(size|family)["']\s*,\s*["'](?!var\()/.test(text)) out.push("ts-font-token");
     if (/\.font\s*=\s*`(?![^`]*var\(|[^`]*\$\{)/.test(text)) out.push("ts-font-token");
   }
-  if (BANNED_NAMES.test(text) || BANNED_NAMES.test(rel)) out.push("third-party-name");
+  // The SPEC-0009 §4.8 denial message names the squant.toml table `[jupyter] allow_subprocess`
+  // verbatim (SPEC-0016 A1-r4); that one config key is exempt (naming rule vs table id: open risk).
+  const named = text.split("[jupyter] allow_subprocess").join("");
+  if (BANNED_NAMES.test(named) || BANNED_NAMES.test(rel)) out.push("third-party-name");
   if (rel.endsWith(".md") && BANNED_IN_PROSE.test(text)) out.push("third-party-name");
   return out;
 }
@@ -147,6 +150,7 @@ describe("pack-hygiene checker self-test (every planted sample is caught)", () =
     ["px font size", "a.css", ".x { font-size: 12px; }"],
     ["gradient", "a.css", ".x { background: linear-gradient(red, blue); }"],
     ["third-party name", "a.md", "Rendered with Plotly."],
+    ["product name next to the exempt config key", "a.md", "[jupyter] allow_subprocess runs Jupyter"],
     ["library name in prose", "a.md", "Computed in NumPy."],
     ["js file with HTML, hex and URL", "evil.js", 'el.innerHTML = "<b>"; const c = "#123456"; const u = "https://x";'],
     ["html file", "x.html", "<p>hi</p>"],

@@ -22,6 +22,13 @@ function chip(text: string, tone: "neutral" | "accent" | "warn" | "up" = "neutra
   return Chip({ text, kind, tone }).el;
 }
 
+/** SPEC-0016 §4.5 (A1-r4 proposed badge text): the manifest value stays guaranteed/unverified. */
+function pitChip(pit: AppSummary["pit"]): HTMLElement {
+  const c = chip(pit === "guaranteed" ? "PIT · lint-checked" : "UNVERIFIED", pit === "guaranteed" ? "up" : "warn");
+  c.title = pit === "guaranteed" ? "Uses only point-in-time-guaranteed SQuant APIs, as far as the publish lint can see" : "Uses raw readers or other APIs the publish lint cannot verify as point-in-time";
+  return c;
+}
+
 export function mountWidgetsGallery(container: HTMLElement, ctx: WidgetMountContext, opts: GalleryOptions = {}): { unmount(): void; setVisible(v: boolean): void } {
   const d = new Disposer();
   const host = getPanelHost(container);
@@ -317,7 +324,7 @@ export function mountWidgetsGallery(container: HTMLElement, ctx: WidgetMountCont
         { id: "version", header: "Version", width: "72px", align: "right" as const, value: (a: AppSummary) => a.version },
         { id: "kind", header: "Kind", width: "64px", value: (a: AppSummary) => a.kind },
         { id: "origin", header: "Origin", width: "84px", value: (a: AppSummary) => a.origin, render: (a: AppSummary) => chip(a.origin, a.origin === "builtin" ? "neutral" : "accent") },
-        { id: "pit", header: "PIT", width: "96px", value: (a: AppSummary) => a.pit, render: (a: AppSummary) => chip(a.pit === "guaranteed" ? "PIT" : "UNVERIFIED", a.pit === "guaranteed" ? "up" : "warn") },
+        { id: "pit", header: "PIT", width: "132px", value: (a: AppSummary) => a.pit, render: (a: AppSummary) => pitChip(a.pit) },
         { id: "signature", header: "Signature", width: "104px", value: (a: AppSummary) => a.signature },
         { id: "last", header: "Last run", width: "140px", align: "right" as const, value: (a: AppSummary) => (a.last_run === null ? "—" : a.last_run.replace("T", " ").slice(0, 16)) },
         { id: "schedule", header: "Schedule", width: "minmax(140px, 1fr)", value: (a: AppSummary) => a.schedule ?? "—" },
