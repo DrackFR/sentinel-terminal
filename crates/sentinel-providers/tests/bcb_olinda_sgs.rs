@@ -438,3 +438,32 @@ async fn sgs_404_window_is_empty() {
     assert_eq!(obs.len(), 1);
     assert_eq!(obs[0].observation_date, date(1999, 3, 5));
 }
+
+/// Issue #90: an HTTP 404 whose body does not explicitly say `Value(s) not found` is an
+/// upstream error, never an empty window (a transient 404 must not leave a permanent gap).
+#[tokio::test(start_paused = true)]
+async fn sgs_404_without_not_found_body_is_an_error() {
+    for body in [
+        b"".as_slice(),
+        b"<html><body>404 Not Found</body></html>",
+        br#"{"erro":{"statusCode":404,"detail":"Endpoint not found"}}"#,
+        br#"{"message":"not found"}"#,
+    ] {
+        let t = ScriptedTransport::new();
+        t.push(RawResponse {
+            status: 404,
+            retry_after: None,
+            body: body.to_vec(),
+        });
+        let p = provider(&t);
+        let q = p
+            .transform_query(&request("bcb.sgs.432", date(1999, 3, 1), date(1999, 3, 5)))
+            .unwrap();
+        let err = p.extract_raw(&q).await.unwrap_err();
+        assert!(
+            err.to_string().contains("404"),
+            "unexpected error for body {:?}: {err}",
+            String::from_utf8_lossy(body)
+        );
+    }
+}

@@ -196,6 +196,22 @@ impl HttpGateway {
         self.dispatch(req, opts, true).await
     }
 
+    /// Crate-private GET that also returns HTTP 404 responses (instead of converting
+    /// them to `ProviderError::Status`) so a connector such as BCB SGS can inspect the
+    /// body to distinguish a documented empty window from a transient 404 (issue #90).
+    pub(crate) async fn get_allowing_not_found(
+        &self,
+        req: &GatewayRequest,
+    ) -> Result<RawResponse, ProviderError> {
+        if req.body.is_some() {
+            return Err(ProviderError::InvalidConfig(
+                "request with a body must be sent with HttpGateway::post".into(),
+            ));
+        }
+        self.dispatch_inner(req, RequestOptions::default(), true, true)
+            .await
+    }
+
     /// Performs a rate-limited JSON POST (SPEC-0025 CS-2). Returns the body of the
     /// first `2xx` response.
     ///
@@ -230,6 +246,16 @@ impl HttpGateway {
         opts: RequestOptions,
         idempotent: bool,
     ) -> Result<RawResponse, ProviderError> {
+        self.dispatch_inner(req, opts, idempotent, false).await
+    }
+
+    async fn dispatch_inner(
+        &self,
+        req: &GatewayRequest,
+        opts: RequestOptions,
+        idempotent: bool,
+        accept_404: bool,
+    ) -> Result<RawResponse, ProviderError> {
         if let Some(gate) = &self.fetch_gate {
             gate.check()?;
         }
@@ -247,9 +273,11 @@ impl HttpGateway {
         match (&self.flights, idempotent) {
             (Some(flights), true) => {
                 let key = flight_key(req);
-                flights.run(key, || self.execute(req, opts, true)).await
+                flights
+                    .run(key, || self.execute(req, opts, true, accept_404))
+                    .await
             }
-            _ => self.execute(req, opts, idempotent).await,
+            _ => self.execute(req, opts, idempotent, accept_404).await,
         }
     }
 
@@ -269,13 +297,14 @@ impl HttpGateway {
         req: &GatewayRequest,
         opts: RequestOptions,
         idempotent: bool,
+        accept_404: bool,
     ) -> Result<RawResponse, ProviderError> {
         let max_wait = opts.max_wait.unwrap_or(self.retry.max_wait);
         let started = Instant::now();
         let mut throttled_retries = 0u32;
         let mut transient_retries = 0u32;
         loop {
-            let attempt = self.attempt(req, max_wait).await?;
+            let attempt = self.attempt(req, max_wait, accept_404).await?;
             let elapsed = started.elapsed();
             match attempt {
                 Attempt::Done(resp) => return Ok(resp),
@@ -336,6 +365,7 @@ impl HttpGateway {
         &self,
         req: &GatewayRequest,
         max_wait: Duration,
+        accept_404: bool,
     ) -> Result<Attempt, ProviderError> {
         let ticket = match self.breaker.try_acquire() {
             Ok(ticket) => ticket,
@@ -443,6 +473,9 @@ impl HttpGateway {
         ticket.record(verdict);
         if (200..=299).contains(&resp.status) {
             self.limiter.on_success();
+            return Ok(Attempt::Done(resp));
+        }
+        if accept_404 && resp.status == 404 {
             return Ok(Attempt::Done(resp));
         }
         let err = ProviderError::Status {
