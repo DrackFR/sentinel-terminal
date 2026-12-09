@@ -151,17 +151,17 @@
 >     - No new dependency, because `sentinel_core::bar_known_at_ns` and `BarClock` are already on `main`.
 >   - *Rules.*
 >     - **Day1 stamp:** `timestamp_ns` = `00:00:00Z` of the civil date, in `America/Sao_Paulo`, of the vendor epoch. `bar_day` is taken from that label.
->     - **Day1 epoch guard (fail closed).** `parse_bundle` refuses the payload with a parse error (`ProviderError::Parse`) if any daily vendor epoch either:
->       - has a São Paulo wall-clock time outside the observed set `{00:00, 10:00}` (DST-aware, through `jiff`), or
->       - has a UTC civil date that differs from its São Paulo civil date.
-
->       This rules out the case where a UTC-midnight epoch would map to the previous São Paulo day (a Sunday label with a one-day look-ahead `known_at`). Widening the observed set needs a fixture and an amendment.
+>     - **Day1 epoch guard.**
+>       - **Binding (fail closed):** `parse_bundle` refuses the payload with `ProviderError::Parse` if any daily vendor epoch has a UTC civil date that differs from its São Paulo civil date. This rules out a UTC-midnight epoch mapping to the previous São Paulo day (a Sunday label with a one-day look-ahead `known_at`).
+>       - **Observed wall-clock times (warning only):** a São Paulo wall-clock time outside `{00:00, 10:00}` (DST-aware, through `jiff`) is logged once per payload and counted in `brapi_unusual_daily_epoch`, and the bar is kept. It becomes binding only once a real-payload fixture backs the set, through an amendment.
+>     - **Basis counts kept bars only.** `reconstructed` (and so `BrapiOutput.bar_basis`) is set only by bars that pass the visibility and window checks, so a dropped forming or out-of-window row without `raw*` fields never marks the output `ReconstructedFromAdjusted`. This matches the `BarBasis::VendorRaw` doc ("every kept bar").
 >     - **Day1 visibility:** a bar is returned iff `bar_known_at_ns(bar, &BarClock::Daily { exchange_tz: Some(America/Sao_Paulo) }) <= as_of`.
 >     - **Min5:** the label stays the vendor epoch (the bar start). A bar is returned iff `timestamp_ns + 300 s <= as_of`.
 >     - Everything else in `parse_bundle` is unchanged.
 >   - *Vectors (binding).*
->     - Epochs `2026-03-02T13:00:00Z` and `2026-03-02T03:00:00Z` both give the label `2026-03-02T00:00:00Z`. Epoch `2018-02-10T02:00:00Z` (00:00 BRST) gives `2018-02-10T00:00:00Z`.
->     - Epoch `2026-03-02T00:00:00Z` (21:00 BRT on 2026-03-01) is refused with a parse error. So is epoch `2026-03-02T15:30:00Z` (12:30 BRT, outside the observed set).
+>     - Epochs `2026-03-02T13:00:00Z` and `2026-03-02T03:00:00Z` both give the label `2026-03-02T00:00:00Z`. Epoch `2018-02-09T02:00:00Z` (00:00 BRST on a Friday) gives `2018-02-09T00:00:00Z`.
+>     - Epoch `2026-03-02T00:00:00Z` (21:00 BRT on 2026-03-01) is refused with a parse error. Epoch `2026-03-02T15:30:00Z` (12:30 BRT) is kept with label `2026-03-02T00:00:00Z` and counted once in `brapi_unusual_daily_epoch`.
+>     - A payload whose only row without `raw*` fields is a forming bar (dropped by the visibility check) yields `bar_basis = VendorRaw`.
 >     - The `2026-03-02` daily bar is absent at `as_of = 2026-03-03T02:59:59Z` and present at `2026-03-03T03:00:00Z`.
 >     - A `5m` bar labelled `2026-03-02T20:55:00Z` is absent at `20:59:59.999999999Z` and present at `21:00:00Z`.
 >     - The reconstructed (as-traded) OHLC of the fixture bars is unchanged for both epoch styles.

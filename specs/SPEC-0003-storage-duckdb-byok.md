@@ -143,6 +143,15 @@ The implementing agent is authorized to create or modify **ONLY** the paths list
 >
 >       Storage cannot enforce table ownership. Each consumer Spec enforces it with its own gate.
 >       - **Transactions.** Every multi-statement write to `state.sqlite3` uses `BEGIN IMMEDIATE`, so a writer never upgrades from a read lock into `SQLITE_BUSY`. Every transaction commits within 250 ms or 500 rows, whichever comes first, well under the 5 s `busy_timeout`. A bulk write (for example a SPEC-0025 snapshot load) is split into such batches. This bounds how long one process can make the other wait.
+> - **A3.1 — `StateStore::fail_unfinished_ingestion_jobs` (SPEC-0026 PA-2 boot sweep).**
+>   ```rust
+>   /// Sets `status = new_status` and `updated_at = at` on every `ingestion_jobs` row whose status is
+>   /// `queued` or `running`, in one `BEGIN IMMEDIATE` transaction. Returns the number of rows changed.
+>   /// `new_status` must match `^failed:[A-Z_]{1,32}$`, else `StorageError::InvalidInput`.
+>   pub async fn fail_unfinished_ingestion_jobs(&self, new_status: &str, at: jiff::Timestamp) -> Result<usize, StorageError>;
+>   ```
+>   - Test `fail_unfinished_marks_only_queued_and_running`: rows in `queued`, `running`, `completed` and `failed:UPSTREAM` become `failed:HOST_RESTARTED`, `failed:HOST_RESTARTED`, unchanged and unchanged. A bad status string is refused, and nothing changes.
+>   - No migration is needed, because `status` is already TEXT.
 > - **A3.2 — SA-1: `AnalyticalReader` (SPEC-0014 hard pre-flight; not needed by SPEC-0026 M1).**
 >   ```rust
 >   // src/analytical/reader.rs, re-exported from lib.rs
@@ -222,6 +231,7 @@ The implementing agent is authorized to create or modify **ONLY** the paths list
 >     - new `crates/sentinel-storage/src/analytical/writer.rs` and `crates/sentinel-storage/tests/host_storage.rs`;
 >     - edits in `src/analytical/{mod.rs,partitions.rs}`, `tests/analytical.rs` and the call sites in `benches/storage_bench.rs` (plus the one new bench);
 >     - the single `pub use analytical::{…}` hunk in `src/lib.rs`;
+>     - the `fail_unfinished_ingestion_jobs` hunk in `src/state/mod.rs` (a shared serialization point with SPEC-0025, SPEC-0014 SA-8 and SPEC-0027 under the SPEC-0027 §2 rule) and its test in `tests/state_vault.rs`;
 >     - the call-site hunk in `apps/desktop/src-tauri/tests/common/app.rs` (the `write_raw_ohlcv_parquet` signature only).
 >   - *A3.2, branch `feat/spec-0003-a3-2-analytical-reader`, closed boundary:*
 >     - new `src/analytical/{reader.rs,query.rs}` and `tests/analytical_reader.rs`;
