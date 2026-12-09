@@ -148,7 +148,7 @@ export function buildDemoDrawingsDoc(figi: string, symbol?: string): DrawingsDoc
       id: "demo-text-1",
       kind: "text",
       points: [{ t: bars.time[noteI] ?? 0, p: Math.round((bars.high[noteI] ?? 0) * 1.03 * 100) / 100 }],
-      style: { color: "warn", width: 1, dash: "solid" },
+      style: { color: "series-3", width: 1, dash: "solid" },
       text: "Demo note: synthetic annotation",
       locked: false,
       hidden: false,
@@ -218,7 +218,14 @@ let localAdapter: UserStateStore | undefined;
 /** C4 store when the shell provides one; else the demo memory store in demo mode; else localStorage. */
 export function resolveUserState(ctx: WidgetMountContext, demo: boolean): UserStateStore {
   if (ctx.userState !== undefined) return ctx.userState;
-  if (demo) return demoStore;
+  if (demo) {
+    // Seed with the display symbol, so the fixture drawings sit on the same demo series the chart shows
+    // when the FIGI is a placeholder (the shell's mock path). Idempotent; a touched key is never re-seeded.
+    const figi = ctx.canonicalFigi;
+    const symbol = ctx.symbolDisplay?.trim().split(/\s+/)[0];
+    if (figi !== undefined && figi !== "" && symbol !== undefined && symbol !== "") seedDemoDrawings(figi, symbol);
+    return demoStore;
+  }
   localAdapter ??= createLocalStorageUserState();
   return localAdapter;
 }

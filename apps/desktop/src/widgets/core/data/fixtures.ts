@@ -795,12 +795,17 @@ export function demoSessionRefRow(figi: string, symbol?: string): Record<string,
   };
 }
 
-/** FIGIs of a `mkt.session_ref` key: canonical FIGIs from a `,`-joined list (a universe id yields none). */
+/** Twelve upper-case letters or digits: the shape of the shell's mock-path placeholder FIGIs, which the
+ *  canonical check rejects (they may hold vowels). Demo fixtures only; nothing is validated with it. */
+const DEMO_FIGI_LIKE_RE = /^[A-Z0-9]{12}$/;
+
+/** FIGIs of a `mkt.session_ref` key: FIGIs (canonical, or the shell's mock placeholders) from a `,`-joined
+ *  list; a universe id yields none. */
 export function figisOfKey(key: string): string[] {
   return key
     .split(",")
     .map((s) => s.trim())
-    .filter((s) => FIGI_RE.test(s));
+    .filter((s) => FIGI_RE.test(s) || DEMO_FIGI_LIKE_RE.test(s));
 }
 
 export const CORE_DEMO_DATASETS: readonly CoreDatasetId[] = [DATASET_PROFILE, DATASET_SNAPSHOT, DATASET_EPS, DATASET_RATINGS, DATASET_SESSION_REF];
@@ -828,6 +833,10 @@ export function demoDataset(dataset: string, key: string, params: Readonly<Recor
     case DATASET_RATINGS:
       return encodeRows(schema, demoRatingRows(key, opts));
     case DATASET_SESSION_REF:
-      return encodeRows(schema, figisOfKey(key).map((f) => demoSessionRefRow(f)));
+    {
+      // `params.symbol` names the security of a single-FIGI key (DES, G); lists use the directory.
+      const figis = figisOfKey(key);
+      return encodeRows(schema, figis.map((f) => demoSessionRefRow(f, figis.length === 1 ? symbol : undefined)));
+    }
   }
 }

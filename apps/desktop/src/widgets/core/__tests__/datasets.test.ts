@@ -376,3 +376,15 @@ describe("perf (§5: 100,000-bar Arrow decode < 8.33 ms)", () => {
     expect(median).toBeLessThan(8.33);
   });
 });
+
+describe("mkt.session_ref on the shell's mock path", () => {
+  it("returns a row for a placeholder FIGI, priced from params.symbol, and none for a universe id", () => {
+    const placeholder = "BBGPLACEHOLD";
+    const buf = demoDataset("mkt.session_ref", placeholder, { symbol: "NVDA" });
+    const rows = decodeRows(buf ?? new ArrayBuffer(0));
+    expect(rows).toHaveLength(1);
+    const nvda = demoDaily(placeholder, "NVDA");
+    expect(rows[0]?.["prev_close"]).toBe(nvda.close[nvda.length - 2]);
+    expect(decodeRows(demoDataset("mkt.session_ref", "US.LARGE_CAP", {}) ?? new ArrayBuffer(0))).toHaveLength(0);
+  });
+});

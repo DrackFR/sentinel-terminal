@@ -155,3 +155,32 @@ describe("resolveUserState (C4 / demo / localStorage)", () => {
     expect(await a.get("ns", "k")).toBeUndefined();
   });
 });
+
+describe("demo seeding on the shell's mock path (placeholder FIGI)", () => {
+  it("seeds the fixture drawings on the display symbol's demo series", async () => {
+    const placeholder = "BBGPLACEHOLD";
+    const c: WidgetMountContext = { ...ctx(), canonicalFigi: placeholder, symbolDisplay: "AVGO US" };
+    const store = resolveUserState(c, true);
+    const raw = await store.get(DRAWINGS_NS, drawingsKey(placeholder, "D", "SplitAdjusted"));
+    const doc = JSON.parse(raw ?? "null") as DrawingsDocV1;
+    const avgo = demoDaily(placeholder, "AVGO");
+    let lo = Number.POSITIVE_INFINITY;
+    let hi = Number.NEGATIVE_INFINITY;
+    for (let i = avgo.length - 260; i < avgo.length; i++) {
+      lo = Math.min(lo, avgo.low[i] ?? lo);
+      hi = Math.max(hi, avgo.high[i] ?? hi);
+    }
+    expect(doc.items).toHaveLength(3);
+    for (const item of doc.items) for (const p of item.points) expect(p.p).toBeGreaterThan(lo * 0.9);
+    for (const item of doc.items) for (const p of item.points) expect(p.p).toBeLessThan(hi * 1.1);
+  });
+});
+
+describe("seeded drawing colours", () => {
+  it("every seeded colour is a chart palette token (an unknown token would draw nothing)", async () => {
+    const { CHART_TOKENS } = await import("../chart/theme");
+    const names = new Set(CHART_TOKENS.map((t) => t.replace(/^--/, "")));
+    const doc = seedDemoDrawings(FIGI);
+    for (const item of doc.items) expect(names.has(item.style.color), item.style.color).toBe(true);
+  });
+});
