@@ -610,12 +610,28 @@ impl DataHubBroker {
     }
 
     /// Accounted bytes held by every ring right now.
+    ///
+    /// Book replay caches are not counted; see [`DataHubBroker::replay_bytes`]
+    /// (SPEC-0006 A7).
     #[must_use]
     pub fn ring_bytes(&self) -> usize {
         self.lock().map_or(0, |hub| {
             hub.topics
                 .values()
                 .filter_map(|st| st.ring.as_ref().map(CoalescingRing::bytes))
+                .sum()
+        })
+    }
+
+    /// Accounted bytes held by every book replay cache right now: the `capacity()` of
+    /// each held encoded frame plus `size_of::<EncodedFrame>()` (SPEC-0006 A7). Each
+    /// cache stays within its topic's `ring.max_bytes()`. `0` if the hub lock is poisoned.
+    #[must_use]
+    pub fn replay_bytes(&self) -> usize {
+        self.lock().map_or(0, |hub| {
+            hub.topics
+                .values()
+                .filter_map(|st| st.book_replay.as_ref().map(|replay| replay.bytes))
                 .sum()
         })
     }
