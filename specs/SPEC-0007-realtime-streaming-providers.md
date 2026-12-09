@@ -80,7 +80,7 @@
 > - **Disk byte budget and retention (§4.6.7).** Retention drops sealed partitions by age per dataset. When the store is over budget it trims to 90 % of the budget, dropping the oldest `book_deltas`, then `book_snapshots`, then `perp_stats`. Each drop leaves a `_dropped.json` tombstone. If the store is still over budget, recording pauses and the paused span becomes an `over_budget` gap.
 > - **Provenance and licence.** This design is rewritten from the owner's own PersonalBB code (`tsstore.py`, `docs/tsstore.md`, `test_tsstore.py`). No AGPL/FinceptTerminal source is involved, and no PersonalBB data or Yahoo-sourced test rows are ported. All recorder fixtures and vectors are synthetic. Not ported: csv.gz, SQLite catalogue, capture scheduling, session calendars and the PL-2 mirror (§3).
 > - **Cross-spec needs (not edited here):**
->   - **X1:** SPEC-0011 A2 (the Wave 4 pre-flight follow-up, Architect-routed) adds `StreamDataset::TradeBars` (`stream_trade_bars`) with a frozen schema matching `TradeBar`, so trades can be rolled up before they are dropped.
+>   - **X1:** SPEC-0011 A2 (the Wave 4 pre-flight follow-up, Architect-routed) adds `StreamDataset::TradeBars` (`stream_trade_bars`) with a frozen schema matching `TradeBar`, so trades can be rolled up before they are dropped. *Superseded by SPEC-0011 A2: `TradeBars` is deferred (§4.8.1 and §4.8.8 item 6).*
 >   - **X2:** SPEC-0003 SA-5 reads the recorder only through the §4.6.3 ledger rules. If the manifest structs are needed outside providers, they move to core.
 >   - **X3:** storage never creates `stream_*` or `_stream_recorder` under `parquet_root`.
 >   - **X4:** the G1 composition root calls `watch`/`unwatch`.
