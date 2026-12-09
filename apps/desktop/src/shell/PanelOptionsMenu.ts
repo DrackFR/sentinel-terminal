@@ -3,7 +3,7 @@ import { openMenu } from "../ui/Menu";
 import type { ExportFormat } from "../ui/panel-host";
 import type { TickerGroup } from "./layout";
 
-export const DETACH_DISABLED_REASON = "Detached windows arrive in a later Spec";
+export const DETACH_DISABLED_REASON = "Detached windows require the desktop app";
 
 export interface PanelOptionsContext {
   exportFormats: readonly ExportFormat[];
@@ -11,9 +11,15 @@ export interface PanelOptionsContext {
   group: TickerGroup;
   /** The WS system panel has no link group. */
   linkable: boolean;
+  /** True when the panel is already hosted in its own detached OS window. */
+  detached?: boolean;
   onExport(format: ExportFormat): void;
   onSettings(): void;
   onLinkGroup(): void;
+  onDetach?: () => void;
+  onRedock?: () => void;
+  onShowMain?: () => void;
+  onQuit?: () => void;
   onHelp(): void;
   /** Item to focus on open (demo capture). */
   focusId?: string;
@@ -21,6 +27,37 @@ export interface PanelOptionsContext {
 
 export function openPanelOptionsMenu(anchor: HTMLElement, ctx: PanelOptionsContext): { close(): void; readonly el: HTMLElement } {
   const can = (f: ExportFormat): boolean => ctx.exportFormats.includes(f);
+  const windowItems =
+    ctx.detached === true
+      ? [
+          {
+            id: "redock",
+            label: "Re-dock to main window",
+            icon: "detach" as const,
+            disabled: ctx.onRedock === undefined,
+            onSelect: () => ctx.onRedock?.(),
+          },
+          {
+            id: "show-main",
+            label: "Show main window",
+            icon: "desktop" as const,
+            disabled: ctx.onShowMain === undefined,
+            onSelect: () => ctx.onShowMain?.(),
+          },
+          ...(ctx.onQuit !== undefined
+            ? [{ id: "quit", label: "Quit Sentinel", icon: "close" as const, shortcut: "Ctrl Q", onSelect: () => ctx.onQuit?.() }]
+            : []),
+        ]
+      : [
+          {
+            id: "detach",
+            label: "Detach to new window",
+            icon: "detach" as const,
+            disabled: ctx.onDetach === undefined,
+            ...(ctx.onDetach === undefined ? { disabledReason: DETACH_DISABLED_REASON } : {}),
+            onSelect: () => ctx.onDetach?.(),
+          },
+        ];
   return openMenu(
     anchor,
     [
@@ -37,7 +74,7 @@ export function openPanelOptionsMenu(anchor: HTMLElement, ctx: PanelOptionsConte
         disabled: !ctx.linkable,
         onSelect: () => ctx.onLinkGroup(),
       },
-      { id: "detach", label: "Detach to new window", icon: "detach", disabled: true, disabledReason: DETACH_DISABLED_REASON, onSelect: () => undefined },
+      ...windowItems,
       { separator: true },
       { id: "help", label: "Help", icon: "doc", shortcut: "F1", onSelect: () => ctx.onHelp() },
     ],

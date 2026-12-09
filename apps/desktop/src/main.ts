@@ -4,6 +4,8 @@
 import "./styles/shell.css";
 import "./ui";
 import { bootstrapRegistry } from "./registry/bootstrap";
+import { DetachedShell } from "./shell/DetachedShell";
+import { isDetachedId } from "./shell/detached-geometry";
 import { Shell } from "./shell/Shell";
 import { parseDemoOptions } from "./shell/demo/demo-workspace";
 import { createRecoveryPersistence } from "./shell/persistence";
@@ -13,8 +15,14 @@ function start(): void {
   const host = document.createElement("div");
   host.id = "sentinel-root";
   document.body.append(host);
-  const demo = parseDemoOptions(window.location.search);
   const registry = bootstrapRegistry();
+  const detachedId = new URLSearchParams(window.location.search).get("detached");
+  if (isDetachedId(detachedId)) {
+    new DetachedShell(host, { windowId: detachedId, registry });
+    requestAnimationFrame(() => performance.mark("sentinel:first-paint"));
+    return;
+  }
+  const demo = parseDemoOptions(window.location.search);
   try {
     new Shell(host, { registry, ...(demo !== undefined ? { demo } : {}) });
   } catch (e) {

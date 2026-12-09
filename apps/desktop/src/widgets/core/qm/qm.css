@@ -155,3 +155,9 @@
   border-color: var(--accent-line);
   color: var(--text-strong);
 }
+
+/* The Perspective 5 per-panel tab (table id, row counter, settings toggle) is engine chrome: the pack has its own
+   toolbar and footer ("3 securities · list order"), and the tab showed the internal table name. */
+.qm perspective-viewer > perspective-viewer-tab {
+  display: none;
+}

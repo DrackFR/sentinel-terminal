@@ -182,6 +182,9 @@ pub struct Cell {
     pub period_end: Date,
     pub known_at: Timestamp,
     pub known_at_basis: String,
+    /// The source's publication instant (audit value, never a cutoff); for a derived cell the
+    /// latest of its inputs, `None` when any input lacks one.
+    pub source_known_at: Option<Timestamp>,
     /// The filing form (`10-K`, `ITR`…); `None` for a derived cell.
     pub form: Option<String>,
     /// The stored vintage, or `derived(<v1>|<v2>…)` for a derived cell.
@@ -200,6 +203,7 @@ impl Cell {
             period_end: fact.period_end,
             known_at: fact.known_at,
             known_at_basis: fact.known_at_basis.clone(),
+            source_known_at: fact.source_known_at,
             form: Some(fact.form.clone()),
             vintage_id: fact.vintage_id.clone(),
             formula: None,
@@ -239,12 +243,14 @@ pub fn combine(inputs: &[&Cell], value: f64, period_end: Date, formula: String) 
         .known_at_basis
         .clone();
     let vintages: Vec<&str> = inputs.iter().map(|cell| cell.vintage_id.as_str()).collect();
+    let sources: Option<Vec<Timestamp>> = inputs.iter().map(|cell| cell.source_known_at).collect();
     Some(Cell {
         value,
         unit: inputs.first()?.unit.clone(),
         period_end,
         known_at: latest,
         known_at_basis: basis,
+        source_known_at: sources.and_then(|all| all.into_iter().max()),
         form: None,
         vintage_id: format!("derived({})", vintages.join("|")),
         formula: Some(formula),
@@ -369,6 +375,7 @@ mod tests {
             period_end: end,
             known_at: known_at.parse().unwrap(),
             known_at_basis: "source_instant".into(),
+            source_known_at: None,
             form: Some("10-Q".into()),
             vintage_id: vintage.into(),
             formula: None,

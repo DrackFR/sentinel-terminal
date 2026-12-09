@@ -10,6 +10,7 @@ use crate::commands::personalbb::{CredentialSource, SystemCredentialSource};
 use crate::datahub::DataHubBroker;
 use crate::host::HostHandle;
 use crate::ipc_error::IpcError;
+use crate::windows::DetachedWindowsState;
 
 /// Open storage engines.
 #[derive(Clone)]
@@ -52,6 +53,8 @@ pub struct AppState {
     /// Read-only view of the OS credential store for "Import from PersonalBB" (an injection
     /// seam: tests never touch the real Credential Manager).
     pub personalbb: Arc<dyn CredentialSource>,
+    /// Detached Launchpad windows registry (SPEC-0020 A8).
+    pub windows: DetachedWindowsState,
 }
 
 impl Default for AppState {
@@ -75,6 +78,7 @@ impl AppState {
             host: HostHandle::disabled(),
             profile: std::sync::OnceLock::new(),
             personalbb: Arc::new(SystemCredentialSource),
+            windows: DetachedWindowsState::default(),
         }
     }
 

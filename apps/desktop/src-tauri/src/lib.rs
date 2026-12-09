@@ -12,6 +12,7 @@ pub mod datahub;
 pub mod host;
 pub mod ipc_error;
 pub mod state;
+pub mod windows;
 
 use std::path::Path;
 
@@ -24,44 +25,67 @@ pub use commands::health::{health_snapshot, BootHealth};
 pub use ipc_error::IpcError;
 pub use state::{AppState, StorageHandles};
 
-/// Expands `$m![<every control command> $(, extra handlers)]`: the single list shared by
-/// `collect_commands!` (bindings) and `generate_handler!` (registration).
-macro_rules! control_commands {
-    ($m:ident $(, $($extra:tt)+)?) => {
-        $m![
-            commands::health::boot_health,
-            commands::datahub::unsubscribe_topic,
-            commands::datahub::set_coalesce_interval_ms,
-            commands::identity::resolve_identity,
-            commands::identity::parse_and_resolve_command,
-            commands::storage::get_storage_health,
-            commands::workspace::get_workspace_layout,
-            commands::workspace::save_workspace_layout,
-            commands::byok::list_byok_metadata,
-            commands::host::host_status,
-            commands::host::host_restart,
-            commands::host::vault_unlock,
-            commands::host::vault_lock,
-            commands::host::byok_put_secret,
-            commands::host::byok_delete_secret,
-            commands::host::reset_quota_ledger,
-            commands::host::set_provider_opt_in,
-            commands::host::request_ohlcv_sync,
-            commands::host::request_fundamentals_sync,
-            commands::host::request_macro_sync,
-            commands::storage::macro_catalog,
-            commands::personalbb::personalbb_scan,
-            commands::personalbb::personalbb_import
-            $(, $($extra)+)?
+/// Single list of control commands shared by `collect_commands!` (bindings),
+/// `generate_handler!` (registration) and `control_command_names()`.
+macro_rules! with_control_commands {
+    ($cb:ident $(, $arg:tt)*) => {
+        $cb!(
+            $($arg,)*
+            plain: [
+                commands::health::boot_health,
+                commands::datahub::unsubscribe_topic,
+                commands::datahub::set_coalesce_interval_ms,
+                commands::identity::resolve_identity,
+                commands::identity::parse_and_resolve_command,
+                commands::storage::get_storage_health,
+                commands::workspace::get_workspace_layout,
+                commands::workspace::save_workspace_layout,
+                commands::byok::list_byok_metadata,
+                commands::host::host_status,
+                commands::host::host_restart,
+                commands::host::vault_unlock,
+                commands::host::vault_lock,
+                commands::host::byok_put_secret,
+                commands::host::byok_delete_secret,
+                commands::host::reset_quota_ledger,
+                commands::host::set_provider_opt_in,
+                commands::host::request_ohlcv_sync,
+                commands::host::request_fundamentals_sync,
+                commands::host::request_macro_sync,
+                commands::storage::macro_catalog,
+                commands::personalbb::personalbb_scan,
+                commands::personalbb::personalbb_import,
+                commands::windows::get_detached_window,
+                commands::windows::list_detached_windows,
+                commands::windows::take_pending_redocks,
+            ],
+            runtime: [
+                commands::windows::detach_panel,
+                commands::windows::update_detached_panel,
+                commands::windows::redock_panel,
+                commands::windows::show_main_window,
+                commands::windows::broadcast_link_group,
+                commands::windows::snap_detached_window,
+                commands::windows::quit_app,
+            ]
+        )
+    };
+}
+
+macro_rules! invoke_collect {
+    (($rt:ty), plain: [$($($p:ident)::+),* $(,)?], runtime: [$($($r:ident)::+),* $(,)?]) => {
+        collect_commands![
+            $($($p)::+,)*
+            $($($r)::+::<$rt>,)*
         ]
     };
 }
 
-/// Every registered handler: the control commands plus the binary commands.
-macro_rules! registered_commands {
-    ($m:ident) => {
-        control_commands!(
-            $m,
+macro_rules! invoke_register {
+    (plain: [$($($p:ident)::+),* $(,)?], runtime: [$($($r:ident)::+),* $(,)?]) => {
+        generate_handler![
+            $($($p)::+,)*
+            $($($r)::+,)*
             commands::datahub::subscribe_topic,
             commands::storage::fetch_ohlcv_arrow,
             commands::storage::fetch_macro_pit_arrow,
@@ -69,14 +93,29 @@ macro_rules! registered_commands {
             commands::storage::fetch_macro_vintages_arrow,
             commands::storage::fetch_macro_monitor_arrow,
             commands::storage::fetch_econ_calendar_arrow
-        )
+        ]
     };
 }
 
-/// `["commands :: health :: boot_health", ...]` for a handler path list.
-macro_rules! command_paths {
-    ($($($seg:ident)::+),* $(,)?) => {
-        vec![$(stringify!($($seg)::+)),*]
+macro_rules! invoke_control_paths {
+    (plain: [$($($p:ident)::+),* $(,)?], runtime: [$($($r:ident)::+),* $(,)?]) => {
+        vec![$(stringify!($($p)::+),)* $(stringify!($($r)::+),)*]
+    };
+}
+
+macro_rules! invoke_registered_paths {
+    (plain: [$($($p:ident)::+),* $(,)?], runtime: [$($($r:ident)::+),* $(,)?]) => {
+        vec![
+            $(stringify!($($p)::+),)*
+            $(stringify!($($r)::+),)*
+            stringify!(commands::datahub::subscribe_topic),
+            stringify!(commands::storage::fetch_ohlcv_arrow),
+            stringify!(commands::storage::fetch_macro_pit_arrow),
+            stringify!(commands::storage::fetch_dataset_arrow),
+            stringify!(commands::storage::fetch_macro_vintages_arrow),
+            stringify!(commands::storage::fetch_macro_monitor_arrow),
+            stringify!(commands::storage::fetch_econ_calendar_arrow),
+        ]
     };
 }
 
@@ -87,7 +126,7 @@ fn last_segment(path: &'static str) -> &'static str {
 /// Names of every handler registered in `generate_handler!`.
 #[must_use]
 pub fn registered_command_names() -> Vec<&'static str> {
-    registered_commands!(command_paths)
+    with_control_commands!(invoke_registered_paths)
         .into_iter()
         .map(last_segment)
         .collect()
@@ -96,7 +135,7 @@ pub fn registered_command_names() -> Vec<&'static str> {
 /// Names of the specta-collected control commands (the TS `CONTROL_COMMANDS`).
 #[must_use]
 pub fn control_command_names() -> Vec<&'static str> {
-    control_commands!(command_paths)
+    with_control_commands!(invoke_control_paths)
         .into_iter()
         .map(last_segment)
         .collect()
@@ -106,7 +145,7 @@ pub fn control_command_names() -> Vec<&'static str> {
 #[must_use]
 pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
     tauri_specta::Builder::<tauri::Wry>::new()
-        .commands(control_commands!(collect_commands))
+        .commands(with_control_commands!(invoke_collect, (tauri::Wry)))
         .typ::<commands::datahub::SubscriptionHandleDto>()
         .typ::<commands::storage::OhlcvArrowArgs>()
         .typ::<commands::storage::MacroPitArrowArgs>()
@@ -136,8 +175,9 @@ pub fn export_bindings(path: &Path) -> Result<(), specta_typescript::Error> {
 /// `NotReady` until then). A pre-managed `AppState` (tests) is used as is.
 pub fn build_app<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
     builder
-        .invoke_handler(registered_commands!(generate_handler))
+        .invoke_handler(with_control_commands!(invoke_register))
         .on_page_load(release_page_subscriptions)
+        .on_window_event(windows::handle_window_event)
         .setup(|app| {
             setup(app)?;
             Ok(())
@@ -207,6 +247,7 @@ fn setup<R: Runtime>(app: &mut tauri::App<R>) -> Result<(), Box<dyn std::error::
         };
         match StorageHandles::open(&config).await {
             Ok(handles) => {
+                let state_store = handles.state.clone();
                 if let Some(state) = handle.try_state::<AppState>() {
                     let _ = state.profile.set(config.profile());
                     let _ = state.storage.set(handles);
@@ -232,6 +273,7 @@ fn setup<R: Runtime>(app: &mut tauri::App<R>) -> Result<(), Box<dyn std::error::
                         },
                     );
                 }
+                let _ = windows::restore_detached_windows(&handle, &state_store).await;
             }
             Err(error) => {
                 tracing::error!(target: "sentinel::desktop", %error, "storage failed to open");
@@ -253,8 +295,13 @@ const HOST_EXIT_BOUND: std::time::Duration = std::time::Duration::from_secs(3);
 fn on_run_event<R: Runtime>(app: &tauri::AppHandle<R>, event: &tauri::RunEvent) {
     if let tauri::RunEvent::ExitRequested { .. } = event {
         if let Some(state) = app.try_state::<AppState>() {
+            state.windows.mark_quitting();
             let host = state.host.clone();
-            tauri::async_runtime::block_on(host.shutdown(HOST_EXIT_BOUND));
+            let app_handle = app.clone();
+            tauri::async_runtime::block_on(async move {
+                windows::persist_current(&app_handle).await;
+                host.shutdown(HOST_EXIT_BOUND).await;
+            });
         }
     }
 }
@@ -295,7 +342,7 @@ mod tests {
             registered_command_names().len(),
             control.len() + binary.len()
         );
-        assert_eq!(control.len(), 23);
+        assert_eq!(control.len(), 33);
     }
 
     #[test]

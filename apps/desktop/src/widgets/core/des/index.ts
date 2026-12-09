@@ -49,6 +49,7 @@ import {
   SNAPSHOT_UNAVAILABLE,
   SNAPSHOT_UNAVAILABLE_TIP,
   deriveRows,
+  loadingCell,
   missing,
   priceCell,
   profileCell,
@@ -241,6 +242,13 @@ export function mountDes(container: HTMLElement, ctx: WidgetMountContext): DesHa
   let silent = false;
   let lastClose: LastClose | null = null;
   let snapshotFailed = false;
+  /** True from mount until the issuer's first filings sync settles, for a listing that will be synced:
+   *  derived cells with no snapshot value yet say "Loading…" instead of "—". */
+  let filingsLoading = ((): boolean => {
+    if (frozen) return false;
+    const ex = parseListing(ctx.symbolDisplay ?? "")?.exchange ?? null;
+    return ex !== null && FUNDAMENTALS_EXCHANGES.includes(ex);
+  })();
   let dirty = false;
   let frame: Frame | null = null;
   let silenceTimer: ReturnType<typeof setInterval> | undefined;
@@ -318,8 +326,10 @@ export function mountDes(container: HTMLElement, ctx: WidgetMountContext): DesHa
     if (!force && key === derivedKey) return;
     derivedKey = key;
     const cells = deriveRows(p, snapshot, snapshotFailed ? SNAPSHOT_UNAVAILABLE : NOT_REPORTED, b3Live() ? { shares_out: B3_SHARES_TIP } : {});
-    for (const id of RAIL_DERIVED) rail.set(id, cells[id]);
-    stats.set("Market Cap", b3Live() ? missing(B3_SHARES_TIP) : cells.market_cap);
+    const waiting = filingsLoading && !snapshotFailed && ![...snapshot.values()].some((r) => r.value !== null);
+    const shown = (id: DerivedId): Cell => (waiting && cells[id].missing ? loadingCell() : cells[id]);
+    for (const id of RAIL_DERIVED) rail.set(id, shown(id));
+    stats.set("Market Cap", b3Live() ? missing(B3_SHARES_TIP) : shown("market_cap"));
     stats.set("Price", priceCell(p, priceDigits(p.value)));
   }
 
@@ -679,18 +689,26 @@ export function mountDes(container: HTMLElement, ctx: WidgetMountContext): DesHa
   /** Outside demo mode, a US or B3 equity listing asks the host to sync its filings once per mount
    *  (a symbol change remounts) and re-reads ref.profile / ref.snapshot on `completed` / `fresh`. */
   const syncFilings = async (): Promise<void> => {
-    if (disposed || isDemoStateMode(hub, frozen)) return;
-    const listing = parseListing(ctx.symbolDisplay ?? "");
-    if (listing === null || listing.exchange === null || !FUNDAMENTALS_EXCHANGES.includes(listing.exchange)) return;
-    if (profile !== null && profile.assetClass !== "" && profile.assetClass !== "EQ") return;
-    const res = await syncFundamentals(ctx.dataHub, figi, ctx.symbolDisplay ?? "", () => !disposed);
-    if (disposed) return;
-    if (res.kind === "reload") {
-      setSyncNote(null);
-      await Promise.allSettled([loadProfile(), loadSnapshot()]);
-    } else if (res.kind === "error") {
-      log.info("des fundamentals sync unavailable", { code: res.code });
-      setSyncNote(res);
+    try {
+      if (disposed || isDemoStateMode(hub, frozen)) return;
+      const listing = parseListing(ctx.symbolDisplay ?? "");
+      if (listing === null || listing.exchange === null || !FUNDAMENTALS_EXCHANGES.includes(listing.exchange)) return;
+      if (profile !== null && profile.assetClass !== "" && profile.assetClass !== "EQ") return;
+      const res = await syncFundamentals(ctx.dataHub, figi, ctx.symbolDisplay ?? "", () => !disposed);
+      if (disposed) return;
+      if (res.kind === "reload") {
+        setSyncNote(null);
+        // The snapshot is read as soon as the host stored the filings: no polling in between.
+        await Promise.allSettled([loadProfile(), loadSnapshot()]);
+      } else if (res.kind === "error") {
+        log.info("des fundamentals sync unavailable", { code: res.code });
+        setSyncNote(res);
+      }
+    } finally {
+      if (filingsLoading) {
+        filingsLoading = false;
+        updateDerived(true);
+      }
     }
   };
   const pSync = pProfile.then(() => syncFilings());

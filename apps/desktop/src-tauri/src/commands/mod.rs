@@ -11,6 +11,7 @@ pub mod host;
 pub mod identity;
 pub mod personalbb;
 pub mod storage;
+pub mod windows;
 pub mod workspace;
 
 /// Binary commands: kept out of `collect_commands!`; their argument DTOs are exported with

@@ -19,12 +19,15 @@ import {
   FA_FREQS,
   FA_STATEMENTS,
   type FaFreq,
+  type FaSpan,
   type FaLine,
   type FaStatement,
   type FaTable,
   cellTooltip,
   decodeStatement,
   formatFaValue,
+  spanItems,
+  spanPeriods,
   statementCsv,
   unitCaption,
 } from "./model";
@@ -123,6 +126,7 @@ export function mountFa(container: HTMLElement, ctx: WidgetMountContext): FaHand
   let disposed = false;
   let statement: FaStatement = "income";
   let freq: FaFreq = "annual";
+  let span: FaSpan = "default";
   let table: FaTable | null = null;
   let readErr: unknown = null;
   let syncing = false;
@@ -146,11 +150,23 @@ export function mountFa(container: HTMLElement, ctx: WidgetMountContext): FaHand
     size: "sm",
     onSelect: (id) => {
       freq = id as FaFreq;
+      segSpan.update({ items: spanItems(freq), activeId: span });
       void read();
     },
   });
   segFreq.el.dataset["role"] = "freq";
-  const toolbar = PanelToolbar({ left: [segStatement.el, segFreq.el] });
+  // History window (5Y | 10Y | All, or 8Q | 16Q | All): the data stays one static table.
+  const segSpan = Segmented({
+    items: spanItems(freq),
+    activeId: span,
+    size: "sm",
+    onSelect: (id) => {
+      span = id as FaSpan;
+      void read();
+    },
+  });
+  segSpan.el.dataset["role"] = "span";
+  const toolbar = PanelToolbar({ left: [segStatement.el, segFreq.el, segSpan.el] });
   const caption = h("div", "fa__cap");
   caption.hidden = true;
   const note = h("div", "fa__note");
@@ -263,12 +279,14 @@ export function mountFa(container: HTMLElement, ctx: WidgetMountContext): FaHand
       empty = null;
       releaseTips();
       const cols = columnsFor(t);
+      if (grid !== null) grid.el.style.minWidth = `${150 + t.periods.length * 76}px`;
       if (grid === null) {
         grid = DataTable<FaLine>({ columns: cols, rows: t.lines, rowKey: (l) => l.id });
         // Statements keep the filing's line order: header clicks never sort.
         grid.el.addEventListener("click", (ev) => {
           if ((ev.target as HTMLElement).closest(".ui-table__head") !== null) ev.stopPropagation();
         }, true);
+        grid.el.style.minWidth = `${150 + t.periods.length * 76}px`;
         body.replaceChildren(grid.el);
       } else {
         grid.update({ columns: cols, rows: t.lines });
@@ -314,7 +332,7 @@ export function mountFa(container: HTMLElement, ctx: WidgetMountContext): FaHand
     setBusy(1);
     try {
       const asOfUtc = new Date().toISOString();
-      const buf = await ctx.dataHub.queryArrowBatch(datasetQuery(DATASET_FA_STATEMENTS, figi as string, { statement, freq }, asOfUtc));
+      const buf = await ctx.dataHub.queryArrowBatch(datasetQuery(DATASET_FA_STATEMENTS, figi as string, { statement, freq, periods: spanPeriods(freq, span) }, asOfUtc));
       if (disposed || my !== seq) return;
       table = buf.byteLength === 0 ? null : decodeStatement(buf);
       readErr = null;
@@ -375,6 +393,7 @@ export function mountFa(container: HTMLElement, ctx: WidgetMountContext): FaHand
       noteSt?.destroy();
       segStatement.destroy();
       segFreq.destroy();
+      segSpan.destroy();
       toolbar.destroy();
       root.remove();
       if (host !== undefined) {
