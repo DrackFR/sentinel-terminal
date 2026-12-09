@@ -46,7 +46,7 @@ export function fetchEconCalendarArrow(args: EconCalendarArrowArgs & { readonly 
  * C1 datasets `fetch_dataset_arrow` serves live (vertical slice 2). Every other dataset id is
  * refused with `not_ready` here, without an IPC call, so the demo fallback keeps serving it.
  */
-export const SERVED_DATASETS: ReadonlySet<string> = new Set(["ref.profile", "ref.snapshot", "fa.statements", "mkt.index_snapshot", "mkt.bars_sparse"]);
+export const SERVED_DATASETS: ReadonlySet<string> = new Set(["ref.profile", "ref.snapshot", "fa.statements", "mkt.index_snapshot", "mkt.bars_sparse", "mkt.movers", "mkt.heatmap", "mkt.grid_bars"]);
 
 /**
  * The `ECO` / `ECAL` reads (vertical slice 3) ride the frozen A2 `'analytics'` query kind, so the

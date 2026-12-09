@@ -37,7 +37,7 @@ const TRADINGVIEW: &str = "tradingview";
 /// Refresh cadence of a market or an index (PersonalBB: 60–180 s).
 const REFRESH_EVERY: SignedDuration = SignedDuration::from_secs(60);
 /// How long a cold request waits for the first scan.
-const COLD_WAIT: Duration = Duration::from_secs(8);
+const COLD_WAIT: Duration = Duration::from_secs(6);
 /// Rows of a market scan (sorted by traded value, after the liquidity floor).
 const MARKET_ROWS: usize = 3_000;
 
