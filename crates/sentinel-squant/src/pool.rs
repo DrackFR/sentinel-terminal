@@ -490,7 +490,8 @@ impl PoolInner {
                     inner.runtime.slot_freed.notify_waiters();
                 }
                 if last_sweep.elapsed() > Duration::from_secs(60) {
-                    shm_bridge::sweep(SHM_SWEEP_AGE);
+                    // Directory I/O stays off the async workers (Rule S2).
+                    let _ = tokio::task::spawn_blocking(|| shm_bridge::sweep(SHM_SWEEP_AGE)).await;
                     last_sweep = Instant::now();
                 }
                 PoolInner::try_dispatch(&inner);
@@ -655,7 +656,6 @@ async fn run_dispatched(inner: Arc<PoolInner>, pending: Pending, dispatch: Dispa
         PoolInner::replace(&inner, job.sandbox.clone(), job.key.clone(), permit);
     }
     finish(&events, outcome.exit, wall_ms, outcome.peak_rss_mb);
-    shm_bridge::sweep(SHM_SWEEP_AGE);
 }
 
 fn elapsed_ms(since: Instant) -> u64 {

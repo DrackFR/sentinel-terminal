@@ -13,6 +13,7 @@ import os
 import re
 import secrets
 import sys
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -138,18 +139,28 @@ def _encode_into(sink: Any, schema: pa.Schema, batches: list[pa.RecordBatch]) ->
             writer.write_batch(batch)
 
 
-def write_table(data: Any) -> Descriptor:
-    """Writes a Table/RecordBatch into a new memory-mapped region (one copy).
+class _Spare:
+    """A pre-faulted, never-published region (single use)."""
 
-    The stream size is computed with a mock pass, the file is mapped at that size and the IPC
-    stream is written straight into the mapping. Mapped writes matter on Windows: files grown
-    through ``WriteFile`` are re-scanned by on-access antivirus at their next open (~6 ms for
-    5 MB), and ``ftruncate`` zero-fills; ``mmap`` extends the file without either.
-    """
-    schema, batches = _as_batches(data)
-    mock = pa.MockOutputStream()
-    _encode_into(mock, schema, batches)
-    size = mock.size()
+    __slots__ = ("capacity", "mapped", "path", "region_id")
+
+    def __init__(self, region_id: str, path: Any, mapped: mmap.mmap, capacity: int) -> None:
+        self.region_id = region_id
+        self.path = path
+        self.mapped = mapped
+        self.capacity = capacity
+
+
+_SPARE_GRANULE = 1 << 20
+_SPARE_MAX = 256 << 20
+_spare: _Spare | None = None
+_spare_lock = threading.Lock()
+_refill_wanted: list[int] = []
+_refill_event = threading.Event()
+_refill_thread: threading.Thread | None = None
+
+
+def _map_new(size: int) -> tuple[str, Any, mmap.mmap]:
     region_id = secrets.token_hex(16)
     path = region_path(region_id)
     fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
@@ -162,6 +173,92 @@ def write_table(data: Any) -> Descriptor:
         path.unlink(missing_ok=True)
         raise
     os.close(fd)
+    return region_id, path, mapped
+
+
+def _prefault(mapped: mmap.mmap, size: int) -> None:
+    """Touches every page without holding the GIL (``ctypes.memset`` releases it)."""
+    import ctypes
+
+    view = (ctypes.c_char * size).from_buffer(mapped)
+    try:
+        ctypes.memset(ctypes.addressof(view), 0, size)
+    finally:
+        del view
+
+
+def _refill_loop() -> None:
+    global _spare
+    while True:
+        _refill_event.wait()
+        with _spare_lock:
+            wanted = max(_refill_wanted, default=0)
+            _refill_wanted.clear()
+            _refill_event.clear()
+            current = _spare is not None and _spare.path.parent == shm_dir()
+            have = _spare.capacity if current and _spare is not None else 0
+        if wanted <= have or wanted <= 0:
+            continue
+        capacity = -(-wanted // _SPARE_GRANULE) * _SPARE_GRANULE
+        try:
+            region_id, path, mapped = _map_new(capacity)
+            _prefault(mapped, capacity)
+        except Exception:  # noqa: BLE001 - the hot path falls back to a fresh region
+            continue
+        spare = _Spare(region_id, path, mapped, capacity)
+        with _spare_lock:
+            old, _spare = _spare, spare
+        if old is not None:
+            old.mapped.close()
+            old.path.unlink(missing_ok=True)
+
+
+def _take_spare(size: int) -> _Spare | None:
+    global _spare, _refill_thread
+    if size > _SPARE_MAX:
+        return None
+    with _spare_lock:
+        usable = (
+            _spare is not None
+            and _spare.capacity >= size
+            and _spare.path.parent == shm_dir()
+            and _spare.path.exists()  # the host sweeper may have removed an old idle spare
+        )
+        spare = _spare if usable else None
+        if spare is not None:
+            _spare = None
+        _refill_wanted.append(size + size // 4)
+        _refill_event.set()
+        if _refill_thread is None:
+            _refill_thread = threading.Thread(target=_refill_loop, name="squant-shm-prefault", daemon=True)
+            _refill_thread.start()
+    return spare
+
+
+def _encode_into(sink: Any, schema: pa.Schema, batches: list[pa.RecordBatch]) -> None:
+    with pa.ipc.new_stream(sink, schema) as writer:
+        for batch in batches:
+            writer.write_batch(batch)
+
+
+def write_table(data: Any) -> Descriptor:
+    """Writes a Table/RecordBatch into a memory-mapped region (one copy).
+
+    The stream size is computed with a mock pass, then the IPC stream is written straight into a
+    mapping: a pre-faulted spare region prepared by a background thread when one is large
+    enough (single use, the file may be longer than ``byte_len``), else a fresh mapping of the
+    exact size. Mapped writes matter on Windows: files grown through ``WriteFile`` are re-scanned
+    by on-access antivirus at their next open (~6 ms for 5 MB), and ``ftruncate`` zero-fills.
+    """
+    schema, batches = _as_batches(data)
+    mock = pa.MockOutputStream()
+    _encode_into(mock, schema, batches)
+    size = mock.size()
+    spare = _take_spare(size)
+    if spare is not None:
+        region_id, path, mapped = spare.region_id, spare.path, spare.mapped
+    else:
+        region_id, path, mapped = _map_new(size)
     try:
         buffer = pa.py_buffer(mapped)
         sink = pa.FixedSizeBufferWriter(buffer)
@@ -180,8 +277,8 @@ def read_table(desc: Descriptor) -> pa.Table:
     """Maps a region zero-copy and returns its table (buffers reference the mapping)."""
     path = region_path(desc["region_id"])
     mapped = pa.memory_map(str(path), "r")
-    if mapped.size() != int(desc["byte_len"]):
-        raise ValueError("region length does not match its descriptor")
+    if mapped.size() < int(desc["byte_len"]):
+        raise ValueError("region is shorter than its descriptor")
     reader = pa.ipc.open_stream(mapped)
     if schema_fingerprint(reader.schema) != desc["schema_fingerprint"]:
         raise ValueError("schema fingerprint mismatch")

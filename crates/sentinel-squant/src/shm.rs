@@ -10,7 +10,7 @@
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 
-use memmap2::{Mmap, MmapMut};
+use memmap2::{Mmap, MmapMut, MmapOptions};
 
 use crate::SQuantError;
 
@@ -24,7 +24,8 @@ pub(crate) struct MappedRegion {
 }
 
 impl MappedRegion {
-    /// Maps `path` read-only, checking that the file is exactly `expected_len` bytes long.
+    /// Maps the first `expected_len` bytes of `path` read-only. The file may be longer: a
+    /// pre-faulted spare region is published with its unused tail.
     pub(crate) fn open(
         path: &Path,
         expected_len: u64,
@@ -35,19 +36,23 @@ impl MappedRegion {
             .metadata()
             .map_err(|e| SQuantError::io("stat shm region", e))?
             .len();
-        if len != expected_len {
+        if len < expected_len {
             return Err(SQuantError::Shm(format!(
-                "region length {len} does not match descriptor length {expected_len}"
+                "region length {len} is shorter than descriptor length {expected_len}"
             )));
         }
-        if len == 0 {
+        let map_len = usize::try_from(expected_len)
+            .map_err(|_| SQuantError::Shm("region too large for this platform".into()))?;
+        if map_len == 0 {
             return Err(SQuantError::Shm("empty region".into()));
         }
         // SAFETY: the file is a SQuant region: a randomly named, `create_new` file in the
         // runtime's private shm directory whose producer finished writing it before publishing
-        // its descriptor, and which no SQuant code truncates or rewrites afterwards. Its length
-        // was checked just above, so every access through the mapping stays in bounds.
-        let map = unsafe { Mmap::map(&file) }.map_err(|e| SQuantError::io("map shm region", e))?;
+        // its descriptor, and which no SQuant code truncates or rewrites afterwards. The file is
+        // at least `map_len` bytes long (checked above) and only `map_len` bytes are mapped, so
+        // every access through the mapping stays in bounds.
+        let map = unsafe { MmapOptions::new().len(map_len).map(&file) }
+            .map_err(|e| SQuantError::io("map shm region", e))?;
         Ok(Self {
             map: Some(map),
             file: Some(file),
@@ -110,5 +115,15 @@ impl WritableRegion {
     /// The writable bytes.
     pub(crate) fn bytes_mut(&mut self) -> &mut [u8] {
         &mut self.map
+    }
+
+    /// Capacity in bytes.
+    pub(crate) fn len(&self) -> usize {
+        self.map.len()
+    }
+
+    /// Touches every page so later writes hit resident memory (no first-touch faults).
+    pub(crate) fn prefault(&mut self) {
+        self.map.fill(0);
     }
 }
