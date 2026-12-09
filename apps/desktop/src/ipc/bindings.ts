@@ -35,6 +35,8 @@ export const commands = {
 	exchange: string | null,
 	assetClass: string | null,
 	resolution: IdentityResolutionDto,
+	lei: string | null,
+	openDataId: string | null,
 } | null, IpcError>(__TAURI_INVOKE("resolve_identity", { query })),
 	/**
 	 *  Typed command: see [`parse_and_resolve`].
@@ -223,6 +225,8 @@ export type ResolvedIdentityDto = {
 	exchange: string | null,
 	assetClass: string | null,
 	resolution: IdentityResolutionDto,
+	lei: string | null,
+	openDataId: string | null,
 };
 
 /**  One stored credential, without its value. */
