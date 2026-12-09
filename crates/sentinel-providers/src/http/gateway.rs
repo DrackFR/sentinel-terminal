@@ -814,6 +814,13 @@ mod tests {
             .with_rng_seed(seed)
     }
 
+    // Each CS-2 test owns its `Admission`: the process-wide one is shared with the
+    // other `x.test` tests of this binary, and under `start_paused` a momentary
+    // saturation would auto-advance past `ADMISSION_WAIT` and fail spuriously.
+    fn cs2_default_gateway(t: &ScriptedTransport) -> HttpGateway {
+        cs2_gateway(t, RateLimiter::token_bucket(100, 100.0).unwrap(), 25)
+    }
+
     #[test]
     fn cs2_with_json_body_defaults_to_non_idempotent_unless_set_explicitly() {
         assert!(
@@ -847,7 +854,7 @@ mod tests {
         let t = ScriptedTransport::new();
         t.push(RawResponse::ok("{}"));
         t.push(RawResponse::ok("[]"));
-        let gw = gateway(&t);
+        let gw = cs2_default_gateway(&t);
         let body = br#"[{"idType":"TICKER","idValue":"PETR4","exchCode":"BZ"}]"#;
         assert_eq!(gw.get(&cs2_get()).await.unwrap().body, b"{}");
         let post = cs2_get().with_json_body(body.to_vec());
@@ -865,7 +872,7 @@ mod tests {
     async fn cs2_debug_prints_the_body_length_only() {
         let t = ScriptedTransport::new();
         t.push(RawResponse::ok("{}"));
-        let gw = gateway(&t);
+        let gw = cs2_default_gateway(&t);
         let body = marker_body();
         let req = cs2_post(&body);
         gw.post(&req).await.unwrap();
@@ -895,7 +902,7 @@ mod tests {
     async fn cs2_post_without_body_is_invalid_config() {
         let t = ScriptedTransport::new();
         t.push(RawResponse::ok("{}"));
-        let gw = gateway(&t);
+        let gw = cs2_default_gateway(&t);
         let err = gw.post(&cs2_get()).await.unwrap_err();
         assert!(matches!(err, ProviderError::InvalidConfig(_)), "{err:?}");
         assert!(t.requests().is_empty(), "no transport call");
@@ -988,7 +995,7 @@ mod tests {
         for _ in 0..6 {
             t.push_after(Duration::from_millis(10), RawResponse::ok("{}"));
         }
-        let gw = gateway(&t).with_single_flight();
+        let gw = cs2_default_gateway(&t).with_single_flight();
         let mut handles = Vec::new();
         for (is_post, req) in [(false, get), (true, a.clone()), (true, b), (true, a)] {
             let gw = gw.clone();
@@ -1011,6 +1018,15 @@ mod tests {
         );
         assert_eq!(seen.iter().filter(|r| r.method == "GET").count(), 1);
         assert_eq!(seen.iter().filter(|r| r.method == "POST").count(), 2);
+        for payload in [&br#"{"a":1}"#[..], &br#"{"b":2}"#[..]] {
+            assert_eq!(
+                seen.iter()
+                    .filter(|r| r.body.as_deref() == Some(payload))
+                    .count(),
+                1,
+                "each distinct body is sent exactly once"
+            );
+        }
 
         // Two identical non-idempotent POSTs are never merged.
         let n = cs2_post(r#"{"a":1}"#);
