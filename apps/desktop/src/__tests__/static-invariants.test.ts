@@ -100,7 +100,17 @@ describe("UI 2.0 static style rules (SPEC-0020 §4.1)", () => {
   it("rule 2: every font-family is a var(--font-display|--font-ui|--font-chip); no monospace anywhere", () => {
     const bad = css().filter((f) => declValues(f.text, "font-family").some((v) => !/^var\(--font-(display|ui|chip)\)$/.test(v)));
     expect(bad.map((f) => f.rel)).toEqual([]);
-    const text = (f: { rel: string; text: string }): string => (f.rel === "styles/tokens.css" ? stripComments(f.text) : f.text);
+    // SPEC-0020 A6.3: only the exact mapping of the viewer's --psp-interface-monospace--font-family to var(--font-ui)
+    // in ui/engines/perspective.{css,ts} is removed before matching, exactly as in NO_MONOSPACE_OK (§6).
+    const exempt: Readonly<Record<string, RegExp>> = {
+      "ui/engines/perspective.css": /--psp-interface-monospace--font-family:\s*var\(--font-ui\)/g,
+      "ui/engines/perspective.ts": /"--psp-interface-monospace--font-family":\s*"var\(--font-ui\)"/g,
+    };
+    const text = (f: { rel: string; text: string }): string => {
+      const body = f.rel === "styles/tokens.css" ? stripComments(f.text) : f.text;
+      const ok = exempt[f.rel];
+      return ok === undefined ? body : body.replace(ok, "");
+    };
     expect(prod().filter((f) => /monospace|JetBrains|--font-mono/.test(text(f))).map((f) => f.rel)).toEqual([]);
   });
 

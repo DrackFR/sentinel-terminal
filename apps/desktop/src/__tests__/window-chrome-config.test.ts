@@ -33,9 +33,9 @@ const CSP_A4 =
   `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' ${VIEWER_STYLE_HASHES}; ` +
   "style-src-attr 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; " +
   "worker-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
-// Q3 (approved with A4): the dev-only string is A4 with style-src 'self' 'unsafe-inline' for Vite's injected
-// styles. It carries no hashes: under CSP3 a hash in style-src makes 'unsafe-inline' ignored, which would block
-// Vite's dev <style> elements, and 'unsafe-inline' already admits the viewer's two styles in dev.
+// Q3 (approved with A4): the configured dev-only string is A4 with style-src 'self' 'unsafe-inline' and no hashes
+// (under CSP3 a hash in style-src makes 'unsafe-inline' ignored). This test checks the configured text only: Tauri
+// does not enforce devCsp on the Windows dev page (A6.5), so a dev run proves nothing about CSP.
 const DEV_CSP_Q3 = CSP_A4.replace(`style-src 'self' ${VIEWER_STYLE_HASHES};`, "style-src 'self' 'unsafe-inline';");
 
 const directives = (csp: string): Map<string, string> =>
