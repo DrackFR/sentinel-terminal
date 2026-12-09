@@ -16,6 +16,8 @@
 //!   the next Copom decision. "Current" is evaluated in `America/Sao_Paulo` (jiff bundled
 //!   tzdb) at the capture instant ([`PreliminaryRule`]); with
 //!   [`BcbConfig::drop_preliminary`] those rows are filtered out instead of flagged.
+//! * **Empty windows.** SGS answers HTTP 404 (`Value(s) not found`) for a window without
+//!   any observation; [`Bcb::extract_raw`] reads it as an empty window.
 //! * **Windows.** Daily series are requested in 10-year windows ([`sgs_windows`]);
 //!   incremental refreshes start 100 days before the last stored date
 //!   ([`refresh_start`]). SGS dates are `DD/MM/YYYY`.
@@ -447,7 +449,15 @@ impl DataProvider for Bcb {
                             .with_query("formato", "json")
                             .with_query("dataInicial", dmy(start))
                             .with_query("dataFinal", dmy(end));
-                    bodies.push(self.gateway.get(&request).await?.body);
+                    match self.gateway.get(&request).await {
+                        Ok(resp) => bodies.push(resp.body),
+                        // SGS answers HTTP 404 ("Value(s) not found") for a window without
+                        // any observation (e.g. before a series starts): an empty window.
+                        Err(ProviderError::Status { status: 404, .. }) => {
+                            bodies.push(b"[]".to_vec());
+                        }
+                        Err(e) => return Err(e.into()),
+                    }
                 }
             }
             BcbSeries::Focus(focus) => {

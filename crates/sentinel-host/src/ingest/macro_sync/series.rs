@@ -46,7 +46,8 @@ const IBGE_HISTORY_START: Date = Date::constant(1979, 1, 1);
 /// History start of an SGS code on a first sync (the 10-year windows start here).
 fn sgs_history_start(code: u32) -> Date {
     match code {
-        432 => Date::constant(1986, 3, 1),
+        // The Selic target series starts on 1999-03-05.
+        432 => Date::constant(1999, 3, 1),
         1 => Date::constant(1984, 11, 1),
         _ => Date::constant(1980, 1, 1),
     }
@@ -286,7 +287,7 @@ mod tests {
         let sgs = Plan::Sgs { code: 432 };
         assert_eq!(
             window(&sgs, None, today).unwrap(),
-            (date(1986, 3, 1), today)
+            (date(1999, 3, 1), today)
         );
         assert_eq!(
             window(&sgs, Some(date(2026, 12, 9)), today).unwrap().0,

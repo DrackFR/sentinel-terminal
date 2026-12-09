@@ -414,3 +414,27 @@ fn focus_indicator_alias_map_round_trips() {
     };
     assert_eq!(old.reference_year, None);
 }
+
+/// SGS answers HTTP 404 ("Value(s) not found") for a window without any observation (for
+/// example a window before the series starts): it is an empty window, never a failure.
+#[tokio::test(start_paused = true)]
+async fn sgs_404_window_is_empty() {
+    let t = ScriptedTransport::new();
+    t.push(RawResponse {
+        status: 404,
+        retry_after: None,
+        body: br#"{"erro":{"statusCode":404,"detail":"Value(s) not found"}}"#.to_vec(),
+    });
+    t.push(RawResponse::ok(
+        br#"[{"data":"05/03/1999","valor":"45.00"}]"#.to_vec(),
+    ));
+    let p = provider(&t);
+    let q = p
+        .transform_query(&request("bcb.sgs.432", date(1989, 1, 1), date(1999, 3, 5)))
+        .unwrap();
+    let raw = p.extract_raw(&q).await.unwrap();
+    assert_eq!(raw.bodies.len(), 2);
+    let obs = p.parse_payload(&raw).unwrap();
+    assert_eq!(obs.len(), 1);
+    assert_eq!(obs[0].observation_date, date(1999, 3, 5));
+}
