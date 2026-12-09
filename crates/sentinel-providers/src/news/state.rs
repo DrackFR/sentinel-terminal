@@ -112,43 +112,44 @@ impl NewsState {
     }
 }
 
+/// Wire form. `S` is `&str` when encoding (no copies) and `String` when decoding.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct CursorDto {
-    provider: String,
+struct CursorDto<S> {
+    provider: S,
     endpoint_index: u8,
     last_attempt_ns: Option<i64>,
     last_success_ns: Option<i64>,
     consecutive_failures: u32,
-    last_body_sha256: Option<String>,
+    last_body_sha256: Option<S>,
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct EntryDto {
-    id: String,
-    provider: String,
-    url_key: String,
+struct EntryDto<S> {
+    id: S,
+    provider: S,
+    url_key: S,
     version: u32,
-    content_hash: String,
+    content_hash: S,
     first_received_ns: i64,
     last_seen_ns: i64,
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct SeenDto {
+struct SeenDto<S> {
     capacity: u64,
     window_secs: u64,
-    entries: Vec<EntryDto>,
+    entries: Vec<EntryDto<S>>,
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct StateDto {
+struct StateDto<S> {
     schema: u16,
-    cursors: Vec<CursorDto>,
-    seen: SeenDto,
+    cursors: Vec<CursorDto<S>>,
+    seen: SeenDto<S>,
 }
 
 fn is_body_sha(s: &str) -> bool {
@@ -172,12 +173,12 @@ pub fn encode_state(state: &NewsState) -> Result<Vec<u8>, NewsError> {
         cursors: cursors
             .into_iter()
             .map(|c| CursorDto {
-                provider: c.provider.as_str().to_owned(),
+                provider: c.provider.as_str(),
                 endpoint_index: c.endpoint_index,
                 last_attempt_ns: c.last_attempt_ns,
                 last_success_ns: c.last_success_ns,
                 consecutive_failures: c.consecutive_failures,
-                last_body_sha256: c.last_body_sha256.clone(),
+                last_body_sha256: c.last_body_sha256.as_deref(),
             })
             .collect(),
         seen: SeenDto {
@@ -189,11 +190,11 @@ pub fn encode_state(state: &NewsState) -> Result<Vec<u8>, NewsError> {
                 .seen
                 .entries()
                 .map(|(id, e)| EntryDto {
-                    id: id.as_str().to_owned(),
-                    provider: e.provider.as_str().to_owned(),
-                    url_key: e.url_key.as_str().to_owned(),
+                    id: id.as_str(),
+                    provider: e.provider.as_str(),
+                    url_key: e.url_key.as_str(),
                     version: e.version,
-                    content_hash: e.content_hash.as_str().to_owned(),
+                    content_hash: e.content_hash.as_str(),
                     first_received_ns: e.first_received_ns,
                     last_seen_ns: e.last_seen_ns,
                 })
@@ -214,7 +215,8 @@ pub fn decode_state(bytes: &[u8]) -> Result<NewsState, NewsError> {
     if bytes.len() > MAX_STATE_BYTES {
         return Err(NewsError::State("too_large"));
     }
-    let dto: StateDto = sonic_rs::from_slice(bytes).map_err(|_| NewsError::State("json"))?;
+    let dto: StateDto<String> =
+        sonic_rs::from_slice(bytes).map_err(|_| NewsError::State("json"))?;
     if dto.schema != STATE_SCHEMA {
         return Err(NewsError::State("schema"));
     }

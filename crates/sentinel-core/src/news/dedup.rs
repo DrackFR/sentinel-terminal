@@ -67,14 +67,26 @@ impl Default for SeenIndex {
 
 /// Re-allocates every string at its exact length, so [`SeenIndex::estimated_bytes`]
 /// is an upper bound whatever capacity the caller's strings had.
-fn own(id: &NewsItemId, entry: &SeenEntry) -> (NewsItemId, SeenEntry) {
+fn own(id: NewsItemId, entry: SeenEntry) -> (NewsItemId, SeenEntry) {
+    // A hex id whose capacity already equals its length is kept as is (no copy).
+    fn exact<T: Clone>(value: T, capacity: usize, len: usize) -> T {
+        if capacity == len {
+            value
+        } else {
+            value.clone()
+        }
+    }
+    let id_cap = id.heap_capacity();
+    let url_cap = entry.url_key.heap_capacity();
+    let hash_cap = entry.content_hash.heap_capacity();
     (
-        id.clone(),
+        exact(id, id_cap, NewsItemId::LEN),
         SeenEntry {
+            // `ProviderId` exposes no capacity: always an exact-size copy.
             provider: entry.provider.clone(),
-            url_key: entry.url_key.clone(),
-            content_hash: entry.content_hash.clone(),
-            ..*entry
+            url_key: exact(entry.url_key, url_cap, UrlKey::LEN),
+            content_hash: exact(entry.content_hash, hash_cap, ContentHash::LEN),
+            ..entry
         },
     )
 }
@@ -122,7 +134,7 @@ impl SeenIndex {
             if index.urls.contains_key(&entry.url_key) {
                 return Err(CoreError::InvalidPayload("seen.url_key".into()));
             }
-            let (id, entry) = own(&id, &entry);
+            let (id, entry) = own(id, entry);
             index.urls.insert(entry.url_key.clone(), id.clone());
             index.entries.insert(id, entry);
         }
@@ -320,7 +332,7 @@ impl SeenIndex {
             if self.entries.contains_key(&id) || self.urls.contains_key(&entry.url_key) {
                 continue;
             }
-            let (id, entry) = own(&id, &entry);
+            let (id, entry) = own(id, entry);
             self.urls.insert(entry.url_key.clone(), id.clone());
             self.entries.insert(id, entry);
         }

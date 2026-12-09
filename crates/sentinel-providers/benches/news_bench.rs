@@ -92,7 +92,7 @@ fn rss_500() -> Vec<u8> {
              <guid isPermaLink=\"true\"><![CDATA[https://www.federalreserve.gov/newsevents/pressreleases/synthetic{i}.htm]]></guid>\
              <description>"
         );
-        for _ in 0..19 {
+        for _ in 0..23 {
             doc.push_str(paragraph);
         }
         let _ = writeln!(
