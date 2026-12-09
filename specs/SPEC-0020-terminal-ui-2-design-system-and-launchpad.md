@@ -50,14 +50,10 @@
 >     - The Perspective modules load through a dynamic `import()` inside `acquirePerspective()`, so they form their own chunk outside the §5 shell budget.
 >     - The `viewer` binary is about 2.1 MB and the wasm32 `server` binary about 2.7 MB. The Memory64 binary is not registered.
 >     - The upstream guide asks Vite to build with `target: 'esnext'`. `apps/desktop` has no `vite.config.*`, and no M2 path adds one. If `npm run build` fails on the Perspective modules, the implementer stops with `BLOCKED: vite target`, and the Architect amends the boundary.
->   - **Open license gate (owner and Tech Lead).**
->     - *Finding.* Every 4.x and 5.x release of `@perspective-dev/viewer` depends on `pro_self_extracting_wasm` (Apache-2.0). That package pulls `leb128` 0.0.5 and `buffer-pipe` 0.0.3, both MPL-2.0 (npm registry metadata, read 2026-12-09).
->     - *Policy.* The SPEC-0001 allowlist has no MPL-2.0. `deny.toml` grants MPL-2.0 per crate for unmodified Rust dependencies, but no npm equivalent exists.
->     - *Current pin.* PR #57 pins the deprecated `@finos/*` 3.7.1, the last 3.x release without those two packages.
->     - *Choice.* The owner picks one of two options:
->       - (a) a per-package MPL-2.0 exception for `leb128` and `buffer-pipe` (unmodified, file-level copyleft, recorded like the `deny.toml` exceptions), followed by the `@perspective-dev/*` 5.x set;
->       - (b) the deprecated `@finos/*` 3.7.1 set, with this erratum's names reverted.
->     - *Gate.* M2 does not branch before this choice.
+>   - **License gate: decided, option (a) (Tech Lead, PR #57, 2026-12-09; the owner may overrule).**
+>     - *Finding.* Every 4.x and 5.x release of `@perspective-dev/viewer` depends on `pro_self_extracting_wasm` (Apache-2.0), which pulls `leb128` 0.0.5 and `buffer-pipe` 0.0.3, both MPL-2.0 (npm registry metadata, read 2026-12-09).
+>     - *Decision.* A per-package MPL-2.0 exception for exactly `leb128` and `buffer-pipe`, unmodified, on the same rationale as the `deny.toml` per-crate MPL-2.0 exceptions: weak, file-level copyleft, with no obligation on Sentinel's own source. S6 bans only GPL/AGPL/LGPL. It is recorded in the PR #57 body. The distributed desktop bundle's third-party notice must point to the upstream source of both packages (MPL-2.0 §3.2). Any modification of them, or any other MPL package, needs a new decision.
+>     - *State on `main`.* PR #57 (merged, 4571f26) pins `@perspective-dev/client`, `@perspective-dev/server`, `@perspective-dev/viewer` and `@perspective-dev/viewer-datagrid` at exactly 5.12.0. `@perspective-dev/server` is declared directly, as §4.15 requires. The deprecated `@finos/*` 3.7.1 set is not used.
 > - **A3.2 — One engine, M2 first (§4.15; Tech Lead routing decision, 2026-12-09).**
 >   - *Problem.* SPEC-0008 §2/§4.0 and SPEC-0021 §2/§4.0.1 allowed a pack to branch without M2 and ship its own worker. That contradicted §2 ("M2 … must merge before any Wave 4 widget pack branches") and §4.15.
 >   - *Fix.* Both packs now treat M2 as a hard prerequisite and have no pack-local engine (SPEC-0008 A3.2, SPEC-0021 A1.2). SPEC-0023 `IDEA` uses the same engine (SPEC-0023 A1.1).

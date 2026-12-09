@@ -17,7 +17,7 @@
 >   - *Engine.* "FINOS Perspective in its worker" could be read as a pack-owned worker. `IDEA` uses the single SPEC-0020 M2 engine (`acquirePerspective()`, SPEC-0020 §4.15 and A3.2), like SPEC-0008 and SPEC-0021.
 >   - *Packages.* They are the `@perspective-dev/*` successors of the deprecated `@finos/perspective*`, version 5.x (SPEC-0020 A3.1). `group_by`, expression columns and `table.update` with Arrow buffers keep their meaning in 5.x.
 >   - *No embedded agent.* No RMS code calls the viewer's embedded LLM agent (`agentConfig`, `agentPrompt`). RMS AI goes only through SPEC-0012.
->   - *License gate.* The open license gate of SPEC-0020 A3.1 applies.
+>   - *License gate.* The license gate of SPEC-0020 A3.1 is decided (MPL-2.0 per-package exception; PR #57).
 
 ---
 

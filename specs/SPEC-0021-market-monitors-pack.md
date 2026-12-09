@@ -17,7 +17,7 @@
 >   - *Names.* Upstream deprecated `@finos/perspective`, `@finos/perspective-viewer` and `@finos/perspective-viewer-datagrid`. Their successors are `@perspective-dev/client`, `@perspective-dev/viewer` and `@perspective-dev/viewer-datagrid`, version 5.x (5.12.0 on 2026-12-09). §4.0.1 and Q8 now name them.
 >   - *API.* The 5.x API notes live in SPEC-0020 §4.15 (its Amendment A3.1). Packs never register WebAssembly binaries or start workers. They create a `<perspective-viewer>` only after `acquirePerspective()` resolves. `table.update(arrowBuffer)` and `table.view({ group_by, sort, expressions })` keep their meaning.
 >   - *No embedded agent.* No widget calls the viewer's embedded LLM agent (`agentConfig`, `agentPrompt`).
->   - *License gate.* The open license gate of SPEC-0020 A3.1 applies: the viewer pulls two MPL-2.0 packages, and the owner and Tech Lead must decide before the npm chore merges.
+>   - *License gate.* The license gate of SPEC-0020 A3.1 is decided: the two MPL-2.0 packages pulled by the viewer are accepted per package, and PR #57 pins the 5.12.0 set.
 > - **A1.2 — M2 merges first, and every grid uses the shared engine (header, §2, §3, §4.0.1, §4.1; Tech Lead routing decision, 2026-12-09).**
 >   - *Why.* This is the same correction as SPEC-0008 A3.2. The old pack-local fallback (`engines/**`) contradicted SPEC-0020 §2 and §4.15.
 >   - *Prerequisite.* SPEC-0020 M2 is a hard prerequisite. If `src/ui/engines/perspective.ts` is absent at branch time, the implementer stops with `BLOCKED: pre-flight SPEC-0020 M2`.
@@ -110,7 +110,7 @@ All widgets obey the rules of SPEC-0008 §4 verbatim (S1/S4 data path, S3/D4 Arr
 
 | Package | License | Use |
 |---|---|---|
-| `@perspective-dev/client`, `@perspective-dev/viewer`, `@perspective-dev/viewer-datagrid` `^5` *(A1.1; successors of the deprecated `@finos/perspective*`)* | Apache-2.0 *(the viewer pulls two MPL-2.0 packages: open license gate, A1.1)* | streaming grids (WEI, GLCO, CRYP, MOST list view, TOP/N, BAS) and the ranking/aggregation engine (MOST tiles, HMAP) |
+| `@perspective-dev/client`, `@perspective-dev/viewer`, `@perspective-dev/viewer-datagrid` `^5` *(A1.1; successors of the deprecated `@finos/perspective*`)* | Apache-2.0 *(the viewer pulls two MPL-2.0 packages, accepted per package: SPEC-0020 A3.1)* | streaming grids (WEI, GLCO, CRYP, MOST list view, TOP/N, BAS) and the ranking/aggregation engine (MOST tiles, HMAP) |
 | `lightweight-charts` `^5` | Apache-2.0 | BAS multi-line chart (`attributionLogo: false`, NOTICE in third-party notices) |
 | `apache-arrow` (current major) | Apache-2.0 | decoding Arrow for Canvas/DOM views; building DEMO fixtures |
 
