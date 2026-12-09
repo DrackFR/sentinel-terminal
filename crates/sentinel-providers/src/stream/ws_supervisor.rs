@@ -617,6 +617,10 @@ struct SnapshotRequestState {
 ///   **dropped**, because a resync ends with its own `BookSnapshot`. Starting a resync
 ///   also clears a pending flag.
 ///
+/// Any `BookSnapshot` the supervisor publishes for the instrument (resync base, synced
+/// venue snapshot, periodic or requested) clears its pending flag, because it answers
+/// every request made before it.
+///
 /// A request never calls [`VenueAdapter::fetch_snapshot`], so it never reaches a venue.
 /// A request that names no book instrument of the supervisor (unknown key, or a trade
 /// or stats topic) returns `false` and is counted in
@@ -1137,6 +1141,10 @@ impl StreamCore {
         let (bids, asks) = book.levels(inst.units);
         inst.last_snapshot = now;
         inst.snapshot_due = false;
+        // Any snapshot published after a request answers it (resync base, synced WS
+        // snapshot, periodic or requested): the request flag is cleared before this
+        // envelope reaches the publisher, so a request racing the clear still predates it.
+        self.requests.clear(idx);
         let payload = MarketTickPayload::BookSnapshot(OrderBookSnapshot {
             instrument: inst.key.clone(),
             timestamp_ns,
@@ -3033,6 +3041,45 @@ mod tests {
         c.housekeeping(t3 + Duration::from_secs(6), Duration::ZERO);
         assert_eq!(book_snaps(&mut c), 1);
         assert_eq!(SupervisorStats::get(&c.stats.resyncs), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_snapshot_published_between_ticks_answers_a_pending_request() {
+        let book_snaps = |c: &mut StreamCore| {
+            c.drain()
+                .filter(|e| matches!(e.payload, MarketTickPayload::BookSnapshot(_)))
+                .count()
+        };
+        let btc = InstrumentKey::Venue(key("BTC"));
+        let t0 = Instant::now();
+        let mut c = core(SeqRule::Contiguous);
+        let requests = c.snapshot_requests();
+        // Requested while the resync is in flight, with no tick before the base lands:
+        // the resync snapshot answers it, so no second snapshot follows.
+        c.begin_session(t0);
+        assert!(requests.request_instrument(&btc));
+        let t1 = t0 + Duration::from_millis(100);
+        c.on_snapshot(0, 1, SnapshotOutcome::Book(snap(5, 4)), t1);
+        assert_eq!(book_snaps(&mut c), 1);
+        c.housekeeping(t1 + Duration::from_secs(5), Duration::ZERO);
+        assert_eq!(book_snaps(&mut c), 0);
+        // Synced book: a venue WS snapshot published between ticks answers the request.
+        let t2 = t1 + Duration::from_secs(6);
+        assert!(requests.request_instrument(&btc));
+        let mut ev = vec![VenueEvent::Snapshot {
+            idx: 0,
+            frame: snap(20, 9),
+        }];
+        let received = now_ns(c.clock.as_ref());
+        c.on_events(&mut ev, received, t2);
+        assert_eq!(book_snaps(&mut c), 1);
+        c.housekeeping(t2 + Duration::from_secs(5), Duration::ZERO);
+        assert_eq!(book_snaps(&mut c), 0);
+        // A request after that snapshot is still honoured.
+        assert!(requests.request_instrument(&btc));
+        c.housekeeping(t2 + Duration::from_secs(6), Duration::ZERO);
+        assert_eq!(book_snaps(&mut c), 1);
+        assert_eq!(SupervisorStats::get(&c.stats.snapshot_requests), 3);
     }
 
     #[tokio::test(start_paused = true)]
