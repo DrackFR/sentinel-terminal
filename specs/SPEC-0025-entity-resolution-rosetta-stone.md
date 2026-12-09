@@ -105,6 +105,11 @@
 - **Test effect.** `resolve_identity_accepts_only_trusted_resolver_mappings` needs **no edit**. With `..Default::default()` the new field is built by `AppState::new`; the empty index misses; step 3b returns `figi(30)` for the trusted resolver and falls through to `null` for the untrusted one. The test therefore keeps proving that a fuzzy mapping never crosses IPC and that the seam works. `parse_and_resolve_command_matches_the_core_grammar` asserts only `resolution` and `figi` for a canonical input, so it is also unaffected.
 - **New acceptance tests** are in §7 (Desktop and IPC) and live in the new `identity_rosetta.rs`.
 
+### A1.6 Implementation deviations recorded at merge (PR #98, owner rule)
+
+- **`LookupHint::User { exchange: Option<ExchangeToken> }`.** §4.1.5 freezes `User { exchange: ExchangeToken }`, but `ExchangeToken` (`Mic`, `FigiExch`, `Unknown`) cannot express "no exchange token", and §4.1.5 gives that case its own rules (unscoped identifier lookup → `Ambiguous` across scopes) distinct from `Unknown` (→ `NotFound`, zero vendor calls). `None` is "no token"; `Some(Unknown)` keeps the `Unknown` rule.
+- **GLEIF Level 2 calls run with tracing disabled (`Dispatch::none`).** The gateway logs the request path (§4.3.1), and the L2 endpoints carry the LEI in the path (`/lei-records/{lei}/direct-parent`), which Rule S5 forbids in logs. The L2 futures are therefore polled under `Dispatch::none`. The cost: gateway 429, back-off and transport events are not logged for L2 calls only. Every other Rosetta call keeps the gateway's redacted logs.
+
 ### 0.2 Boundary and verification delta
 
 - **§2 adds one path:** `apps/desktop/src-tauri/tests/commands.rs` *(hunk, A1.5)*. Nothing else is added or widened. `opendata/**` already covered `notice.toml`, and no other path changed.
