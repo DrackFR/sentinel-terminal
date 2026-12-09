@@ -1,0 +1,15 @@
+id = "gleif"
+region = "GLOBAL"
+asset_classes = ["EQ", "BND"]
+protocols = ["rest"]
+pit_vintages = false
+byok_required = false
+# CC0-1.0 public domain dedication (GLEIF LEI Data Terms of Use).
+commercial_redistribution_allowed = true
+contract_tests = ["src/rosetta/gleif/mod.rs"]
+
+[rate_limit]
+kind = "fixed_window"
+requests = 60
+per_seconds = 60
+burst = 1

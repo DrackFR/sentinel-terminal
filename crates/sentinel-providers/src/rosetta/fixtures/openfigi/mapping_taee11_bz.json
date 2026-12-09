@@ -1,0 +1,18 @@
+[
+  {
+    "data": [
+      {
+        "figi": "BBG000PC6GY6",
+        "name": "TRANSMISSORA ALIANCA DE-UNIT",
+        "ticker": "TAEE11",
+        "exchCode": "BZ",
+        "compositeFIGI": "BBG000PC6GY6",
+        "securityType": "Unit",
+        "marketSector": "Equity",
+        "shareClassFIGI": "BBG001SR0JK3",
+        "securityType2": "Unit",
+        "securityDescription": "TAEE11"
+      }
+    ]
+  }
+]

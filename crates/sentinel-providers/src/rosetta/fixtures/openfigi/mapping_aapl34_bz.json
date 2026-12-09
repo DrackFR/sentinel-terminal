@@ -1,0 +1,18 @@
+[
+  {
+    "data": [
+      {
+        "figi": "BBG001721165",
+        "name": "APPLE INC - BDR",
+        "ticker": "AAPL34",
+        "exchCode": "BZ",
+        "compositeFIGI": "BBG001721165",
+        "securityType": "BDR",
+        "marketSector": "Equity",
+        "shareClassFIGI": "BBG001TCP234",
+        "securityType2": "Depositary Receipt",
+        "securityDescription": "AAPL34"
+      }
+    ]
+  }
+]

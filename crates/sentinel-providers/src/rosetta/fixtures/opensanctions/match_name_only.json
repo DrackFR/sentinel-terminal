@@ -1,0 +1,37 @@
+{
+  "_synthetic": "SYNTHETIC TEST DATA - invented ids, datasets and companies; not recorded from any API; no real entity.",
+  "responses": {
+    "q1": {
+      "results": [
+        {
+          "id": "synthetic-co-0003",
+          "schema": "Company",
+          "caption": "Fictitious Birchwood Ventures Corp",
+          "score": 0.85,
+          "match": false,
+          "datasets": ["synthetic_watchlist_names"],
+          "last_seen": "2025-02-20T00:00:00Z",
+          "properties": {
+            "name": ["Fictitious Birchwood Ventures Corp"],
+            "topics": ["sanction"],
+            "jurisdiction": ["zz"]
+          }
+        },
+        {
+          "id": "synthetic-co-0004",
+          "schema": "Company",
+          "caption": "Fictitious Birchwood Logistics LLC",
+          "score": 0.72,
+          "match": false,
+          "datasets": ["synthetic_watchlist_names"],
+          "last_seen": "2025-02-20T00:00:00Z",
+          "properties": {
+            "name": ["Fictitious Birchwood Logistics LLC"],
+            "topics": ["sanction"],
+            "jurisdiction": ["zz"]
+          }
+        }
+      ]
+    }
+  }
+}

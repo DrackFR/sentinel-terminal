@@ -1,0 +1,154 @@
+{
+  "meta": {
+    "goldenCopy": {
+      "publishDate": "2026-12-08T16:00:00Z"
+    },
+    "pagination": {
+      "currentPage": 1,
+      "perPage": 15,
+      "from": 1,
+      "to": 1,
+      "total": 1,
+      "lastPage": 1
+    }
+  },
+  "links": {
+    "first": "https://api.gleif.org/api/v1/lei-records?filter%5Bentity.registeredAs%5D=10.474.433%2F0001-32&filter%5Bentity.jurisdiction%5D=BR&page%5Bnumber%5D=1&page%5Bsize%5D=15",
+    "last": "https://api.gleif.org/api/v1/lei-records?filter%5Bentity.registeredAs%5D=10.474.433%2F0001-32&filter%5Bentity.jurisdiction%5D=BR&page%5Bnumber%5D=1&page%5Bsize%5D=15"
+  },
+  "data": [
+    {
+      "type": "lei-records",
+      "id": "926900C34B1C7A051465",
+      "attributes": {
+        "lei": "926900C34B1C7A051465",
+        "entity": {
+          "legalName": {
+            "name": "SAITRO COMERCIO E SERVICOS EM TELEINFORMATICA LTDA",
+            "language": "pt"
+          },
+          "otherNames": [
+            {
+              "name": "SAITRO",
+              "language": "pt",
+              "type": "TRADING_OR_OPERATING_NAME"
+            }
+          ],
+          "transliteratedOtherNames": [],
+          "legalAddress": {
+            "language": "pt",
+            "addressLines": [
+              "R BENJAMIN CONSTANT",
+              "501, PAVMTO10 SALA 102",
+              "CENTRO"
+            ],
+            "addressNumber": null,
+            "addressNumberWithinBuilding": null,
+            "mailRouting": null,
+            "city": "ITATIBA",
+            "region": "BR-SP",
+            "country": "BR",
+            "postalCode": "13250-340"
+          },
+          "headquartersAddress": {
+            "language": "pt",
+            "addressLines": [
+              "R BENJAMIN CONSTANT",
+              "501, PAVMTO10 SALA 102",
+              "CENTRO"
+            ],
+            "addressNumber": null,
+            "addressNumberWithinBuilding": null,
+            "mailRouting": null,
+            "city": "ITATIBA",
+            "region": "BR-SP",
+            "country": "BR",
+            "postalCode": "13250-340"
+          },
+          "registeredAt": {
+            "id": "RA000681",
+            "other": null
+          },
+          "registeredAs": "10.474.433/0001-32",
+          "jurisdiction": "BR",
+          "category": "GENERAL",
+          "legalForm": {
+            "id": "QHW1",
+            "other": null
+          },
+          "associatedEntity": {
+            "lei": null,
+            "name": null
+          },
+          "status": "ACTIVE",
+          "expiration": {
+            "date": null,
+            "reason": null
+          },
+          "successorEntity": {
+            "lei": null,
+            "name": null
+          },
+          "successorEntities": [],
+          "creationDate": "2008-11-07T00:00:00Z",
+          "subCategory": null,
+          "otherAddresses": [],
+          "eventGroups": []
+        },
+        "registration": {
+          "initialRegistrationDate": "2026-12-08T12:26:49Z",
+          "lastUpdateDate": "2026-12-08T12:48:23Z",
+          "status": "ISSUED",
+          "nextRenewalDate": "2027-12-08T12:26:49Z",
+          "managingLou": "984500ID493BDCR4B368",
+          "corroborationLevel": "FULLY_CORROBORATED",
+          "validatedAt": {
+            "id": "RA000681",
+            "other": null
+          },
+          "validatedAs": "10.474.433/0001-32",
+          "otherValidationAuthorities": []
+        },
+        "bic": null,
+        "mic": null,
+        "ocid": null,
+        "qcc": null,
+        "gem": null,
+        "permid": null,
+        "openSupplyHub": null,
+        "spglobal": null,
+        "conformityFlag": null
+      },
+      "relationships": {
+        "managing-lou": {
+          "links": {
+            "related": "https://api.gleif.org/api/v1/lei-records/926900C34B1C7A051465/managing-lou"
+          }
+        },
+        "lei-issuer": {
+          "links": {
+            "related": "https://api.gleif.org/api/v1/lei-records/926900C34B1C7A051465/lei-issuer"
+          }
+        },
+        "field-modifications": {
+          "links": {
+            "related": "https://api.gleif.org/api/v1/lei-records/926900C34B1C7A051465/field-modifications"
+          }
+        },
+        "direct-parent": {
+          "links": {
+            "reporting-exception": "https://api.gleif.org/api/v1/lei-records/926900C34B1C7A051465/direct-parent-reporting-exception"
+          }
+        },
+        "ultimate-parent": {
+          "links": {
+            "reporting-exception": "https://api.gleif.org/api/v1/lei-records/926900C34B1C7A051465/ultimate-parent-reporting-exception"
+          }
+        }
+      },
+      "links": {
+        "self": "https://api.gleif.org/api/v1/lei-records/926900C34B1C7A051465"
+      }
+    }
+  ]
+}

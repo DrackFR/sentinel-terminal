@@ -1,0 +1,24 @@
+{
+  "_synthetic": "SYNTHETIC TEST DATA - invented ids, datasets and companies; not recorded from any API; no real entity.",
+  "responses": {
+    "q1": {
+      "results": [
+        {
+          "id": "synthetic-co-0001",
+          "schema": "Company",
+          "caption": "Fictitious Ironwood Trading Ltd",
+          "score": 0.99,
+          "match": true,
+          "datasets": ["synthetic_sanctions_list"],
+          "last_seen": "2025-02-15T12:00:00Z",
+          "properties": {
+            "name": ["Fictitious Ironwood Trading Ltd"],
+            "leiCode": ["99990000000000000184"],
+            "topics": ["sanction"],
+            "jurisdiction": ["zz"]
+          }
+        }
+      ]
+    }
+  }
+}

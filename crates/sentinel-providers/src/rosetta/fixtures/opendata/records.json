@@ -1,0 +1,30 @@
+{
+  "_synthetic": "SYNTHETIC TEST DATA - invented ids, datasets and companies; not recorded from any API; no real entity.",
+  "records": [
+    {
+      "id": "synthetic-od-0001",
+      "name": "Fictitious South Atlantic Energy SA",
+      "jurisdiction": "BR",
+      "identifiers": [
+        ["lei", "99990000000000000378"],
+        ["isin", "BRPETRACNPR6"]
+      ]
+    },
+    {
+      "id": "synthetic-od-0002",
+      "name": "Fictitious Orchard Devices Inc",
+      "jurisdiction": "US",
+      "identifiers": [
+        ["lei", "HWUPKR0MPOU8FGXBT394"],
+        ["sec_cik", "0000320193"],
+        ["isin", "US0378331005"]
+      ]
+    },
+    {
+      "id": "synthetic-od-0003",
+      "name": "Fictitious Cedarwood Mining Co",
+      "jurisdiction": "BR",
+      "identifiers": []
+    }
+  ]
+}

@@ -14,11 +14,13 @@ fn main() {
     let _ = writeln!(out, "cargo::rustc-check-cfg=cfg(sentinel_has_macro_intl)");
     let _ = writeln!(out, "cargo::rustc-check-cfg=cfg(sentinel_has_macro_us)");
     let _ = writeln!(out, "cargo::rustc-check-cfg=cfg(sentinel_has_prediction)");
+    let _ = writeln!(out, "cargo::rustc-check-cfg=cfg(sentinel_has_rosetta)");
     let _ = writeln!(out, "cargo::rerun-if-changed=src/stream/mod.rs");
     let _ = writeln!(out, "cargo::rerun-if-changed=src/global/mod.rs");
     let _ = writeln!(out, "cargo::rerun-if-changed=src/macro_intl/mod.rs");
     let _ = writeln!(out, "cargo::rerun-if-changed=src/macro_us/mod.rs");
     let _ = writeln!(out, "cargo::rerun-if-changed=src/prediction/mod.rs");
+    let _ = writeln!(out, "cargo::rerun-if-changed=src/rosetta/mod.rs");
     if Path::new("src/stream/mod.rs").exists() {
         let _ = writeln!(out, "cargo::rustc-cfg=sentinel_has_stream");
     }
@@ -33,5 +35,8 @@ fn main() {
     }
     if Path::new("src/prediction/mod.rs").exists() {
         let _ = writeln!(out, "cargo::rustc-cfg=sentinel_has_prediction");
+    }
+    if Path::new("src/rosetta/mod.rs").exists() {
+        let _ = writeln!(out, "cargo::rustc-cfg=sentinel_has_rosetta");
     }
 }
