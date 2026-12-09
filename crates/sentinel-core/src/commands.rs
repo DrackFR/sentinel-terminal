@@ -549,9 +549,14 @@ mod tests {
                 cmd.code
             );
         }
-        assert!(crate::command_status::PROMOTIONS.is_empty());
+        let promoted = |code: &str| {
+            crate::command_status::PROMOTIONS
+                .iter()
+                .any(|(c, _)| *c == code)
+        };
         assert!(CANONICAL_COMMANDS
             .iter()
+            .filter(|cmd| !promoted(cmd.code))
             .all(|cmd| cmd.status == CommandStatus::Planned));
     }
 

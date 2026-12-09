@@ -983,3 +983,121 @@ async fn shutdown_fails_an_in_flight_job_and_leaves_no_partial_file() {
         .iter()
         .all(|p| p.extension().is_some_and(|e| e == "parquet")));
 }
+
+// ------------------------------------------- v0.1 command integration (G, DES, KEYS)
+//
+// The backend path the `G` chart and the `DES` price card use: the desktop sends
+// `provider.trigger_sync`, the host fetches through the brapi connector and persists, and
+// the widget re-reads with the same `query_raw_ohlcv_arrow` call `fetch_ohlcv_arrow` makes.
+// A restart then answers `fresh` from disk with no vendor request (SPEC-0026 §0.9).
+
+/// Syncs PETR4 through the scripted brapi connector, reads the bars back and restarts the
+/// host on the same data root. Returns the stored bars and the restart's sync state.
+async fn daily_bars_round_trip() -> (Vec<sentinel_core::RawOhlcvBar>, String, usize) {
+    let dates = [d(2026, 3, 4), d(2026, 3, 5), d(2026, 3, 6)];
+    let transport = Arc::new(ScriptedTransport::new());
+    transport.push(brapi_body("PETR4", &dates, true));
+    let dir = tempfile::tempdir().unwrap();
+    let t = Setup::new("2026-03-07T12:00:00Z")
+        .transport(transport.clone())
+        .boot_in(dir)
+        .await;
+    t.unlock_with_key("brapi").await;
+    let mut events = t.handle.events();
+    let resp = t
+        .sync(sync_range(
+            FIGI_PETR4,
+            "PETR4",
+            "B3",
+            Some("2026-03-04"),
+            None,
+            false,
+        ))
+        .await
+        .unwrap();
+    let HostEvent::DataReady { row_count, .. } = wait_job(&mut events, &job_id(&resp)).await else {
+        panic!("the sync did not complete")
+    };
+    assert_eq!(row_count, 3);
+    let bars = stored_bars(&t, FIGI_PETR4, "2026-03-07T12:00:00Z").await;
+    let sent = transport.requests().len();
+    let TestHost { host, dir, .. } = t;
+    host.teardown().await;
+    drop(host);
+    let restarted = Arc::new(ScriptedTransport::new());
+    let t = Setup::new("2026-03-07T13:00:00Z")
+        .transport(restarted.clone())
+        .boot_in(dir)
+        .await;
+    t.unlock().await;
+    let resp = t
+        .sync(sync_range(
+            FIGI_PETR4,
+            "PETR4",
+            "B3",
+            Some("2026-03-04"),
+            None,
+            false,
+        ))
+        .await
+        .unwrap();
+    assert!(sent > 0);
+    (bars, state(&resp), restarted.requests().len())
+}
+
+#[tokio::test]
+async fn cmd_g_daily_bars_sync_read_back_and_stay_fresh_after_restart() {
+    let (bars, after_restart, requests) = daily_bars_round_trip().await;
+    let labels: Vec<i64> = bars.iter().map(|b| b.timestamp_ns).collect();
+    assert_eq!(
+        labels,
+        vec![
+            label_ns(d(2026, 3, 4)),
+            label_ns(d(2026, 3, 5)),
+            label_ns(d(2026, 3, 6))
+        ]
+    );
+    assert_eq!((after_restart.as_str(), requests), ("fresh", 0));
+}
+
+#[tokio::test]
+async fn cmd_des_last_close_comes_from_the_synced_daily_bars() {
+    let (bars, _, _) = daily_bars_round_trip().await;
+    let last = bars.last().unwrap();
+    assert_eq!(last.timestamp_ns, label_ns(d(2026, 3, 6)));
+    assert!((last.close - 30.5).abs() < f64::EPSILON);
+}
+
+#[tokio::test]
+async fn cmd_keys_unlock_and_key_entry_clear_the_credential_refusal() {
+    let t = Setup::new("2026-03-07T12:00:00Z").boot().await;
+    let locked = t
+        .sync(sync_req(FIGI_PETR4, "PETR4", "B3"))
+        .await
+        .unwrap_err();
+    assert_eq!(code(&locked), "VAULT_LOCKED");
+    t.unlock().await;
+    let missing = t
+        .sync(sync_req(FIGI_PETR4, "PETR4", "B3"))
+        .await
+        .unwrap_err();
+    assert_eq!(code(&missing), "MISSING_CREDENTIAL");
+    t.put_key("brapi", CANARY).await;
+    let meta = t
+        .handle
+        .call(ClientRole::Desktop, "vault.list_metadata", json!({}))
+        .await
+        .unwrap()
+        .to_string();
+    assert!(meta.contains("brapi") && meta.contains("api_key"), "{meta}");
+    assert!(!meta.contains(CANARY), "{meta}");
+    // The credential step now passes: the request reaches the vendor (scripted, empty).
+    let next = t.sync(sync_req(FIGI_PETR4, "PETR4", "B3")).await;
+    if let Err(err) = &next {
+        assert!(
+            !matches!(code(err), "VAULT_LOCKED" | "MISSING_CREDENTIAL"),
+            "{}",
+            code(err)
+        );
+    }
+}

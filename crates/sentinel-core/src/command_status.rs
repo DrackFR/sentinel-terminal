@@ -3,8 +3,15 @@
 use crate::commands::CommandStatus;
 
 /// Commands whose status differs from `Planned`, sorted by code, each code at most once.
-/// Empty at SPEC-0011 and after Wave 3 (SPEC-0006/0007 promote nothing).
-pub const PROMOTIONS: &[(&str, CommandStatus)] = &[];
+/// Empty at SPEC-0011 and after Wave 3 (SPEC-0006/0007 promote nothing). v0.1 live wiring
+/// (TECHLEAD-directed, verified in the built app on a Dev profile): `G` draws real daily bars
+/// the host synced and persisted; the `DES` price card shows the same real last close; `KEYS`
+/// unlocks the host vault and stores a provider key.
+pub const PROMOTIONS: &[(&str, CommandStatus)] = &[
+    ("DES", CommandStatus::Implemented),
+    ("G", CommandStatus::Implemented),
+    ("KEYS", CommandStatus::Implemented),
+];
 
 /// Status of a canonical code (`Planned` when absent). Const, allocation-free.
 #[must_use]
@@ -64,8 +71,16 @@ mod tests {
     }
 
     #[test]
-    fn promotions_are_empty_at_spec_0011() {
-        assert!(PROMOTIONS.is_empty());
+    fn promotions_are_the_v01_live_commands() {
+        assert_eq!(
+            PROMOTIONS,
+            &[
+                ("DES", CommandStatus::Implemented),
+                ("G", CommandStatus::Implemented),
+                ("KEYS", CommandStatus::Implemented),
+            ]
+        );
+        assert_eq!(status_of("QM"), CommandStatus::Planned);
     }
 
     #[test]
@@ -89,6 +104,7 @@ mod tests {
         assert_eq!(lookup(TABLE, "des"), CommandStatus::Planned);
         assert_eq!(lookup(TABLE, "GG"), CommandStatus::Planned);
         assert_eq!(lookup(TABLE, ""), CommandStatus::Planned);
-        assert_eq!(status_of("DES"), CommandStatus::Planned);
+        assert_eq!(status_of("DES"), CommandStatus::Implemented);
+        assert_eq!(status_of("GG"), CommandStatus::Planned);
     }
 }

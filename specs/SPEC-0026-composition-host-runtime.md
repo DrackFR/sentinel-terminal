@@ -607,13 +607,22 @@ The gate is a manual, recorded run on the owner's machine:
 
 ### 0.9.1 M1.1 implementation notes (PR #117, errata recorded with the code)
 - **v0.1 owner scope.** Only brapi (B3) and Tiingo (US) are routed. COTAHIST and EODHD have no route arm, so the quota ledger set is `brapi`, `tiingo`. A B3 request that would need COTAHIST gets the brapi refusal (`VAULT_LOCKED`, `MISSING_CREDENTIAL`, or `PROVIDER_PLAN_UNSUPPORTED` after a `plan_lacks_include_raw` mark). `provider.set_enabled(b3_cotahist)` still records the opt-in, but no route uses it yet.
-- **W1 forbid pass (issue #90).** The host crate has a `w1-forbid-pass` feature that compiles the single writer site out, and the constructor then fails closed. The host's forbid pass is `cargo clippy -p sentinel-host --lib --bins --locked --features w1-forbid-pass -- -D warnings -F clippy::disallowed_methods`. The normal `-D warnings` pass and W1 rule 4 prove the one site. Adding this line to `ci.yml` and to `PINNED_CLIPPY` is outside this Spec's boundary and is a follow-up.
+- **W1 forbid pass (issue #90).** The host crate has a `w1-forbid-pass` feature that compiles the single writer site out, and the constructor then fails closed. The host's forbid pass is `cargo clippy -p sentinel-host --lib --bins --locked --features w1-forbid-pass -- -D warnings -F clippy::disallowed_methods`. The normal `-D warnings` pass and W1 rule 4 prove the one site. The v0.1 live-wiring PR added this line to the `rust` job of `ci.yml` and to `PINNED_CLIPPY` in `tools/check_w1_writer.py`.
 - **Forming filter order.** Step 2 runs on every bar of the output, so a forming bar outside the labels to add counts in `host_ohlcv_forming_dropped`, as the §0.7 D3 criterion expects. Steps 1 and 3 are unchanged.
 - **Job resolver (D1).** The resolver passed to a connector is built per job from the listing the identity service verified: `(provider, ticker) → requested FIGI` and nothing else. A different symbol in the vendor answer is therefore `IDENTITY_MISMATCH`.
 - **M1-R.** `build.rs` probes `../sentinel-providers/src/rosetta/mod.rs`. CS-5 obligations 1–4 and 6 are wired, together with rebuild-and-swap. Obligations 5 and 7 have no producer in M1, because M1 publishes no tick and does not route COTAHIST, EDGAR or CVM.
 - **`QUOTA_RESET_REFUSED`** is a host constant. The frozen codec has no slot for it, and the desktop matches the string.
 - **Opt-in replay count.** `StateStore` looks up one provider at a time, so the boot replay probes the allow-list and the known `kalshi` row.
 - **S5 panic seam.** The panic-scrub check is a library unit test (`logging::tests`), so no `test-support` feature or `panic_trigger` builder method exists.
+
+### 0.9.2 End-to-end chart gate: first recorded run (v0.1 live wiring, 2026-12-09)
+Built debug app and host, Dev profile, throwaway vault, driven over WebView2 CDP; no owner key used.
+- `PETR4 B3` resolved to `BBG000BF4R45` (`deterministic_verified`); the host's listing check passed.
+- The brapi route needs a vault key before any vendor call (`MISSING_CREDENTIAL` without one). brapi serves its public test tickers (PETR4) whatever the bearer token, so the run stored a placeholder string, not a key. That request carried `includeRaw` and brapi answered with `raw*` fields, so no `PRODUCER_BASIS`.
+- `request_ohlcv_sync` → `completed`, 1,246 rows, six `raw_ohlcv/asset_class=EQ/region=BR/year=2021..2026` files, one brapi ledger charge, floor `2021-12-10`. `G` drew bars to 2026-12-08 (= `S*`); the `DES` price card showed the same last close.
+- After a restart, the same bars showed and the ledger was unchanged (no vendor call).
+- Fixed on the way (desktop only): the `G` badge read `STALE` because the hub's initial zero-row status frame of a never-fed quote topic set the quote freshness; the chart now ignores zero-row quote frames, as `DES` already did, so the badge is `*`. A stale "Vault locked" statement showed over drawn bars after a restart (the adjustment fallback reload was not awaited). The demo label now follows the data drawn, so a cold-start fallback followed by a real re-read is no longer labelled demo.
+- Still needs the owner: a run with a real brapi key (and a Tiingo key for `AAPL US G`), to confirm the plan's `includeRaw` entitlement.
 
 ### 0.10 Cross-spec needs raised by A2
 - **X-26-PA2-1 — Providers owners (brapi line per SPEC-0028 §2; SPEC-0010 follow-up for EODHD and Tiingo).** Add an additive `register_symbol(&self, figi: Figi, symbol: …)` (interior mutability, never held across `.await`) so the host can keep one long-lived connector per provider and its in-process quota counters. *Until it lands:* the per-job construction of §0.5.5.

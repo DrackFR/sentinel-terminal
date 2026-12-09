@@ -157,6 +157,12 @@ jobs:
       - name: clippy
         run: cargo clippy --workspace --exclude sentinel-desktop --all-targets --locked -- -D warnings
 
+      # SPEC-0026 §0.9.1 (issue #90): the host's W1 forbid pass. The `w1-forbid-pass` feature
+      # compiles its single writer site out (a binary built with it refuses to start), so rustc
+      # proves the host has no other analytical writer site. Production targets only.
+      - name: W1 forbid pass (sentinel-host)
+        run: cargo clippy -p sentinel-host --lib --bins --locked --features w1-forbid-pass -- -D warnings -F clippy::disallowed_methods
+
       - name: Verify linked libduckdb checksum
         run: |
           lib=$(ls -t "$CARGO_TARGET_DIR"/debug/build/libduckdb-sys-*/out/libduckdb.so | head -n1)

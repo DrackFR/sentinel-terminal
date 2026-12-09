@@ -45,7 +45,7 @@ pub struct Help;
 #[sentinel_cmd(code = "SET", domain = "CoreNavigation", status = "Planned")]
 pub struct Set;
 
-#[sentinel_cmd(code = "KEYS", domain = "CoreNavigation", status = "Planned")]
+#[sentinel_cmd(code = "KEYS", domain = "CoreNavigation", status = "Implemented")]
 pub struct Keys;
 
 #[sentinel_cmd(code = "CONNECT", domain = "CoreNavigation", status = "Planned")]
@@ -69,7 +69,7 @@ pub struct Calc;
 #[sentinel_cmd(code = "CHANGE", domain = "CoreNavigation", status = "Planned")]
 pub struct Change;
 
-#[sentinel_cmd(code = "DES", domain = "EquitiesFundamentals", status = "Planned")]
+#[sentinel_cmd(code = "DES", domain = "EquitiesFundamentals", status = "Implemented")]
 pub struct Des;
 
 #[sentinel_cmd(code = "FA", domain = "EquitiesFundamentals", status = "Planned")]
@@ -123,7 +123,7 @@ pub struct Stat;
 #[sentinel_cmd(code = "KPI", domain = "EquitiesFundamentals", status = "Planned")]
 pub struct Kpi;
 
-#[sentinel_cmd(code = "G", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "G", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct G;
 
 #[sentinel_cmd(code = "GIP", domain = "ChartingQuantStats", status = "Planned")]

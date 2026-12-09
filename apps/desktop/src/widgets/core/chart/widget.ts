@@ -622,6 +622,18 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
       main.append(demoBadge.el);
     }
   };
+  /** Removes the label once the data shown is no longer demo (a cold-start fallback re-read from storage). */
+  const hideDemo = (): void => {
+    if (!demoShown || disposed) return;
+    demoShown = false;
+    if (panelHost !== undefined) {
+      root.classList.remove(DEMO_STRIP_CLASS);
+      panelHost.setDemoData(false);
+    } else {
+      demoBadge?.destroy();
+      demoBadge = null;
+    }
+  };
   const offDemo = hub.onDemoChange((served) => {
     if (served) showDemo();
   });
@@ -958,10 +970,16 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
     return want === "D" ? base : { ...base, interval: toOhlcvInterval(want) };
   };
 
-  const fetchBars = async (): Promise<Bars> => {
+  /** Fetches the history; sets `seen.demo` when any buffer it used is a demo fixture. */
+  const fetchBars = async (seen: { demo: boolean }): Promise<Bars> => {
+    const query = async (q: OhlcvArrowQuery): Promise<ArrayBuffer> => {
+      const buf = await hub.queryArrowBatch(q);
+      if (hub.isDemoBuffer(buf)) seen.demo = true;
+      return buf;
+    };
     if (mode !== "G") {
       try {
-        return decodeOhlcvArrow(await hub.queryArrowBatch(request("1m")));
+        return decodeOhlcvArrow(await query(request("1m")));
       } catch (err) {
         if (!isIntervalRejection(err)) throw err;
         // A3.5: GIP keeps its explicit, labelled DEMO history; the forming bar comes from quotes.
@@ -974,7 +992,7 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
     const resample = (want === "W" || want === "M") && c2 === "no";
     if (!resample) {
       try {
-        return decodeOhlcvArrow(await hub.queryArrowBatch(request(want)));
+        return decodeOhlcvArrow(await query(request(want)));
       } catch (err) {
         if (!isIntervalRejection(err) || want === "D") throw err;
         // §4.1 C2 fallback: G offers only D, W and M; W and M are built from daily bars.
@@ -984,7 +1002,7 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
         topBar.update({ intervals, interval });
       }
     }
-    const daily = decodeOhlcvArrow(await hub.queryArrowBatch(request("D")));
+    const daily = decodeOhlcvArrow(await query(request("D")));
     if (interval === "W" || interval === "M") return resampleBars(daily, interval);
     return daily;
   };
@@ -994,15 +1012,17 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
     panelHost?.setBusy(true);
     setStatement("error", null);
     let next: Bars;
+    const seen = { demo: false };
     try {
-      next = await fetchBars();
+      next = await fetchBars(seen);
     } catch (err) {
       if (seq !== loadSeq || disposed) return;
       if (errKind(err) === "adjustment_unavailable" && adjustment !== "Raw") {
         setStatement("adjustment", ADJUSTMENT_UNAVAILABLE_LEAD, ADJUSTMENT_UNAVAILABLE_REST);
         adjustment = "Raw";
         topBar.update({ adjustment });
-        void load(reason);
+        // Awaited, so the caller (the mount, then the host sync) sees the bars this reload draws.
+        await load(reason);
         return;
       }
       log.warn("chart history unavailable", { code: mode, kind: errKind(err) });
@@ -1041,9 +1061,12 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
     topBar.update({ range, interval, intervals, adjustment });
     applyRangeSelection();
     link.afterLoad(mountKey(range, interval));
-    const demo = hub.demoServed || explicitDemo;
-    historyMeta = demo ? demoMeta() : { code: "*", sourceProvider: "datahub", updatedAtUtc: new Date(nowMs()).toISOString() };
+    // The label follows the data drawn now: a demo-served history (a cold-start `not_ready` fallback
+    // included), GIP's explicit demo history or demo quotes. Real bars re-read after a fallback drop it.
+    const demo = seen.demo || explicitDemo || quoteMeta?.sourceProvider === "demo";
+    historyMeta = seen.demo || explicitDemo ? demoMeta() : { code: "*", sourceProvider: "datahub", updatedAtUtc: new Date(nowMs()).toISOString() };
     if (demo) showDemo();
+    else hideDemo();
     report();
     titleSuffix();
     if (layer === null) createLayer();
@@ -1095,6 +1118,10 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
       log.warn("chart quote batch unreadable", { code: mode });
       return;
     }
+    // A frame without a quote (the hub's initial status of a topic that never had data: STALE, epoch
+    // time) carries no price: it must not set the freshness of the drawn history (DES does the same).
+    if (rows.length === 0) return;
+    if (meta.sourceProvider === "demo") showDemo();
     for (const r of rows) pendingRows.push(r);
     // Hidden (no paint) or a large backlog: fold into the bar buffer now, defer only the paint. No
     // quote is ever dropped, so every minute bar and its volume delta survive (§4.2, §4.4).
