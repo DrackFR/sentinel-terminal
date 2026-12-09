@@ -1895,6 +1895,8 @@ async fn a_book_newcomer_without_replay_raises_a_base_request() {
     // The first sink of a fresh book topic has no base either.
     assert!(base_woken(&broker).await);
     assert_eq!(broker.take_base_requests(), vec![topic.clone()]);
+    // Past the window first, so a flag raised by the overflow would be reported.
+    clock.advance(PAST_WINDOW);
     let seq = overflow_replay(&broker, &topic, &key, 0);
     existing.take();
     assert!(
@@ -1903,7 +1905,6 @@ async fn a_book_newcomer_without_replay_raises_a_base_request() {
     );
     assert!(!base_woken(&broker).await);
 
-    clock.advance(PAST_WINDOW);
     let late = Collect::new();
     broker
         .subscribe_topic(&topic.to_string(), late.clone())
@@ -2190,6 +2191,9 @@ fn an_accepted_status_does_not_raise_a_base_request() {
     }
 }
 
+/// Observable contract only: non-book rings never force a resync, so this pins the
+/// absence of requests end to end; the `is_book` guard itself is exercised by the unit
+/// test `only_a_book_topic_with_a_frame_sink_raises_the_base_flag` in `datahub::broker`.
 #[test]
 fn a_non_book_topic_never_raises_a_base_request() {
     let clock = Arc::new(ManualClock::from_unix_ns(T0));
@@ -2224,6 +2228,68 @@ fn a_non_book_topic_never_raises_a_base_request() {
     }
     broker.flush_tick();
     assert!(broker.stats().dropped_overflow > 0);
+    assert!(broker.take_base_requests().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_base_request_skipped_after_a_backward_clock_step_is_woken_again() {
+    let (clock, broker) = small_book_rig();
+    let f = figi(4);
+    let topic = DataHubTopic::MarketBook(f.clone());
+    let key = InstrumentKey::Figi(f);
+    broker
+        .subscribe_topic(&topic.to_string(), Collect::new())
+        .unwrap();
+    assert!(base_woken(&broker).await);
+    assert_eq!(broker.take_base_requests(), vec![topic.clone()]);
+    overflow_replay(&broker, &topic, &key, 0);
+
+    // Raised outside the window: woken at once.
+    clock.advance(PAST_WINDOW);
+    broker
+        .subscribe_topic(&topic.to_string(), Collect::new())
+        .unwrap();
+    assert!(base_woken(&broker).await);
+    // The wall clock steps back into the window before the consumer drains.
+    clock.set_unix_ns(T0 + 500_000_000);
+    assert!(broker.take_base_requests().is_empty(), "inside the window");
+    broker.flush_tick();
+    assert!(!base_woken(&broker).await);
+
+    clock.set_unix_ns(T0 + 1_000_000_000);
+    broker.flush_tick();
+    assert!(
+        base_woken(&broker).await,
+        "the skipped flag is woken again at window end"
+    );
+    assert_eq!(broker.take_base_requests(), vec![topic]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn close_wakes_a_base_request_consumer() {
+    let (_clock, broker) = small_book_rig();
+    let topic = DataHubTopic::MarketBook(figi(4));
+    broker
+        .subscribe_topic(&topic.to_string(), Collect::new())
+        .unwrap();
+    assert!(base_woken(&broker).await);
+    assert_eq!(broker.take_base_requests(), vec![topic]);
+    assert!(!base_woken(&broker).await, "no stored wake-up");
+
+    let waiter = {
+        let broker = broker.clone();
+        tokio::spawn(async move {
+            broker.base_requests_notified().await;
+            broker.is_closed()
+        })
+    };
+    tokio::task::yield_now().await;
+    broker.close();
+    let closed = tokio::time::timeout(std::time::Duration::from_millis(1), waiter)
+        .await
+        .expect("close wakes the consumer")
+        .unwrap();
+    assert!(closed);
     assert!(broker.take_base_requests().is_empty());
 }
 

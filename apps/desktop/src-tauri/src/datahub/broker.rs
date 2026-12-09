@@ -791,9 +791,15 @@ impl DataHubBroker {
         };
         let mut due = Vec::new();
         for (topic, st) in &mut hub.topics {
-            if st.base_wanted && base_window_elapsed(st.base_reported_ns, now_ns) {
+            if !st.base_wanted {
+                continue;
+            }
+            // Either way the flag is no longer covered by a fired wake-up: a reported
+            // flag is consumed, and a flag left out (the wall clock stepped back into the
+            // window after the wake-up) is re-armed so a later flush tick wakes again.
+            st.base_notified = false;
+            if base_window_elapsed(st.base_reported_ns, now_ns) {
                 st.base_wanted = false;
-                st.base_notified = false;
                 st.base_reported_ns = Some(now_ns);
                 due.push(topic.clone());
             }
@@ -802,11 +808,15 @@ impl DataHubBroker {
     }
 
     /// Completes once [`DataHubBroker::take_base_requests`] may have something to report:
-    /// a flag was raised outside its topic's window, a pending flag's window ended (checked
-    /// by every flush tick), or the broker closed. A wake-up that arrives while nobody
-    /// waits is kept for the next call (`tokio::sync::Notify::notify_one`), so a consumer
-    /// loops on `notified().await` then `take_base_requests()` without polling. Spurious
-    /// wake-ups are possible; an empty drain is normal.
+    /// a flag was raised outside its topic's window, or a pending flag's window ended
+    /// (checked by every flush tick). A wake-up that arrives while nobody waits is kept
+    /// for the next call (`tokio::sync::Notify::notify_one`), so a consumer loops on
+    /// `notified().await` then `take_base_requests()` without polling. Spurious wake-ups
+    /// are possible; an empty drain is normal.
+    ///
+    /// [`DataHubBroker::close`] wakes the consumer once (a single stored wake-up, not a
+    /// permanent signal): the consumer must check [`DataHubBroker::is_closed`] after every
+    /// wake-up and stop when it is `true`, or its next `notified().await` never completes.
     pub fn base_requests_notified(&self) -> Notified<'_> {
         self.inner.base_requests.notified()
     }
@@ -1544,6 +1554,46 @@ mod tests {
             base_window_elapsed(Some(10), 9),
             "a backward clock never stalls requests"
         );
+    }
+
+    #[test]
+    fn only_a_book_topic_with_a_frame_sink_raises_the_base_flag() {
+        struct Accept;
+        impl FrameSink for Accept {
+            fn send_frame(&self, _frame: Vec<u8>) -> bool {
+                true
+            }
+        }
+        let broker = DataHubBroker::default();
+        let figi = crate::datahub::loopback::synthetic_figi(1).unwrap();
+        let book = DataHubTopic::MarketBook(figi.clone());
+        let unsubscribed_book =
+            DataHubTopic::MarketBook(crate::datahub::loopback::synthetic_figi(2).unwrap());
+        let trade = DataHubTopic::MarketTrade(figi.clone());
+        let quote = DataHubTopic::MarketQuote(figi);
+        for topic in [&book, &trade, &quote] {
+            broker
+                .subscribe_topic(&topic.to_string(), Arc::new(Accept))
+                .unwrap();
+        }
+        let _ = broker.take_base_requests();
+        let mut hub = broker.lock().unwrap();
+        hub.topics.insert(
+            unsubscribed_book.clone(),
+            TopicState::new(
+                &unsubscribed_book,
+                TopicPolicy::for_topic(&unsubscribed_book),
+            ),
+        );
+        let now_ns = i64::MAX;
+        for topic in [&trade, &quote, &unsubscribed_book] {
+            let st = hub.topics.get_mut(topic).unwrap();
+            broker.raise_base_wanted(st, now_ns);
+            assert!(!st.base_wanted, "{topic}");
+        }
+        let st = hub.topics.get_mut(&book).unwrap();
+        broker.raise_base_wanted(st, now_ns);
+        assert!(st.base_wanted);
     }
 
     #[test]
