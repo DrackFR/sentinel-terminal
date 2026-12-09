@@ -1,0 +1,33 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0">
+  <channel>
+    <title>SYNTHETIC Federal Reserve Board press releases</title>
+    <link>https://www.federalreserve.gov/synthetic/feeds.htm</link>
+    <description>SYNTHETIC channel description for the press feed</description>
+    <language>en-us</language>
+    <item>
+      <title><![CDATA[SYNTHETIC Board announces synthetic action alpha]]></title>
+      <link><![CDATA[https://www.federalreserve.gov/newsevents/pressreleases/synthetic-20261207a.htm]]></link>
+      <guid isPermaLink="true"><![CDATA[https://www.federalreserve.gov/newsevents/pressreleases/synthetic-20261207a.htm]]></guid>
+      <description><![CDATA[SYNTHETIC lead for the <b>Fedwire&reg; Funds Service</b> notice alpha.]]></description>
+      <category><![CDATA[Press Release]]></category>
+      <pubDate><![CDATA[Mon, 07 Dec 2026 15:00:00 GMT   ]]></pubDate>
+    </item>
+    <item>
+      <title><![CDATA[SYNTHETIC Board issues corrected synthetic statement bravo]]></title>
+      <link><![CDATA[https://www.federalreserve.gov/newsevents/pressreleases/synthetic-20261204a.htm]]></link>
+      <guid isPermaLink="true"><![CDATA[https://www.federalreserve.gov/newsevents/pressreleases/synthetic-20261204a.htm]]></guid>
+      <description><![CDATA[SYNTHETIC long lead bravo. This synthetic paragraph is deliberately written to run past the three hundred character lead limit so that the lead cut is exercised by the enabled source. It repeats synthetic filler words such as alpha bravo charlie delta echo foxtrot golf hotel india juliett kilo lima mike november oscar papa quebec romeo sierra tango uniform victor whiskey xray yankee zulu, and then continues with more synthetic filler text that must never be stored.]]></description>
+      <category><![CDATA[Press Release]]></category>
+      <pubDate><![CDATA[Fri, 04 Dec 2026 19:30:00 GMT ]]></pubDate>
+    </item>
+    <item>
+      <title><![CDATA[SYNTHETIC Board releases synthetic report charlie]]></title>
+      <link><![CDATA[https://www.federalreserve.gov/newsevents/pressreleases/synthetic-20261203a.htm?utm_source=synthetic_feed]]></link>
+      <guid isPermaLink="true"><![CDATA[https://www.federalreserve.gov/newsevents/pressreleases/synthetic-20261203a.htm]]></guid>
+      <description><![CDATA[SYNTHETIC lead for report charlie.]]></description>
+      <category><![CDATA[Press Release]]></category>
+      <pubDate><![CDATA[Thu, 03 Dec 2026 14:00:00 GMT]]></pubDate>
+    </item>
+  </channel>
+</rss>

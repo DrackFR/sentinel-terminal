@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0">
+  <channel>
+    <title>SYNTHETIC identity test feed</title>
+    <link>https://www.federalreserve.gov/synthetic/identity.htm</link>
+    <description>SYNTHETIC channel description for identity fixtures</description>
+    <item>
+      <title>SYNTHETIC zone-less item zulu</title>
+      <link>https://www.federalreserve.gov/newsevents/pressreleases/synthetic-capture-z.htm</link>
+      <guid>https://www.federalreserve.gov/newsevents/pressreleases/synthetic-capture-z.htm</guid>
+      <pubDate>Mon, 07 Dec 2026 10:00:00</pubDate>
+    </item>
+    <item>
+      <title>SYNTHETIC zoned item kilo</title>
+      <link>https://www.federalreserve.gov/newsevents/pressreleases/synthetic-capture-k.htm</link>
+      <guid>https://www.federalreserve.gov/newsevents/pressreleases/synthetic-capture-k.htm</guid>
+      <pubDate>Mon, 07 Dec 2026 10:00:00 GMT</pubDate>
+    </item>
+    <item>
+      <title>SYNTHETIC zoned item kilo two</title>
+      <link>https://www.federalreserve.gov/newsevents/pressreleases/synthetic-capture-k2.htm</link>
+      <guid>https://www.federalreserve.gov/newsevents/pressreleases/synthetic-capture-k2.htm</guid>
+      <pubDate>Mon, 07 Dec 2026 11:00:00 GMT</pubDate>
+    </item>
+  </channel>
+</rss>

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xml:lang="pt-BR">
+  <title>SYNTHETIC BCB notas a imprensa</title>
+  <id>sitefeeds_synthetic_notas</id>
+  <updated>2026-12-07T18:00:00-03:00</updated>
+  <entry>
+    <id>sitefeeds_101</id>
+    <title>SYNTHETIC BCB divulga nota sintetica 101</title>
+    <updated>2026-12-07T10:00:00-03:00</updated>
+    <link rel="alternate" href="https://www.bcb.gov.br//detalhenoticia/synthetic-101/nota"/>
+    <content type="html">SYNTHETIC conteudo integral da nota sintetica. &lt;p&gt;Paragrafo sintetico um com texto de preenchimento

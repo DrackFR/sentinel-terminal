@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xml:lang="pt-BR">
+  <title>SYNTHETIC BCB comunicados do Copom</title>
+  <id>sitefeeds_synthetic_copom</id>
+  <updated>2026-12-07T18:00:00-03:00</updated>
+  <entry>
+    <id>sitefeeds_201</id>
+    <title>SYNTHETIC Copom mantem a taxa sintetica</title>
+    <updated>2026-12-02T18:35:00-03:00</updated>
+    <link rel="alternate" href="https://www.bcb.gov.br//detalhenoticia/synthetic-201/nota"/>
+    <content type="html">SYNTHETIC conteudo integral da nota sintetica. &lt;p&gt;Paragr

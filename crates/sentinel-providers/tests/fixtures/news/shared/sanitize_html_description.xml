@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>SYNTHETIC Federal Reserve Board feed</title><link>https://www.federalreserve.gov/synthetic/</link><description>SYNTHETIC feed description</description><language>en-us</language>
+<item><title>SYNTHETIC HTML description item</title><link>https://www.federalreserve.gov/newsevents/pressreleases/synthetic-html.htm</link><guid isPermaLink="false">synthetic-html</guid><pubDate>Mon, 07 Dec 2026 15:00:00 GMT</pubDate><description><![CDATA[SYNTHETIC Board&reg; lead<script type="text/javascript">document.write("synthetic <b>script</b>");</script> with <img src="https://www.federalreserve.gov/synthetic/chart.png" alt="SYNTHETIC chart alt"/>an image &mdash; and <b>bold</b> text&nbsp;.<style>p { color: red; }</style>]]></description></item>
+</channel></rss>

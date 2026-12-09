@@ -36,6 +36,7 @@ pub mod brapi;
 pub mod error;
 pub mod http;
 pub mod manifest;
+pub mod news;
 pub mod official;
 pub mod policy;
 pub mod rate_limit;

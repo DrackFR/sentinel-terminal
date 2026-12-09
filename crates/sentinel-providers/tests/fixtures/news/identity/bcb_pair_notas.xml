@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xml:lang="pt-BR">
+  <title>SYNTHETIC BCB notas a imprensa</title>
+  <id>sitefeeds_synthetic_notas</id>
+  <updated>2026-12-07T18:00:00-03:00</updated>
+  <entry>
+    <id>sitefeeds_301</id>
+    <title>SYNTHETIC Copom decide taxa sintetica 301</title>
+    <updated>2026-12-07T18:30:00-03:00</updated>
+    <link rel="alternate" href="https://www.bcb.gov.br//detalhenoticia/synthetic-301/nota"/>
+    <content type="html">SYNTHETIC conteudo integral da nota sintetica. &lt;p&gt;Paragrafo sintetico um com texto de preenchimento que nunca deve ser lido nem armazenado pelo leitor de feeds.&lt;/p&gt;&lt;p&gt;Paragrafo sintetico dois com mais texto de preenchimento: alfa bravo charlie delta eco foxtrote golfe hotel india juliete quilo lima mike novembro oscar papa quebec romeu sierra tango uniforme victor whiskey xray yankee zulu.&lt;/p&gt;&lt;p&gt;Paragrafo sintetico tres que encerra a nota sintetica.&lt;/p&gt;</content>
+  </entry>
+  <entry>
+    <id>sitefeeds_302</id>
+    <title>SYNTHETIC BCB divulga nota sintetica 302</title>
+    <updated>2026-12-07T09:00:00-03:00</updated>
+    <link rel="alternate" href="https://www.bcb.gov.br//detalhenoticia/synthetic-302/nota"/>
+    <content type="html">SYNTHETIC conteudo integral da nota sintetica. &lt;p&gt;Paragrafo sintetico um com texto de preenchimento que nunca deve ser lido nem armazenado pelo leitor de feeds.&lt;/p&gt;&lt;p&gt;Paragrafo sintetico dois com mais texto de preenchimento: alfa bravo charlie delta eco foxtrote golfe hotel india juliete quilo lima mike novembro oscar papa quebec romeu sierra tango uniforme victor whiskey xray yankee zulu.&lt;/p&gt;&lt;p&gt;Paragrafo sintetico tres que encerra a nota sintetica.&lt;/p&gt;</content>
+  </entry>
+</feed>

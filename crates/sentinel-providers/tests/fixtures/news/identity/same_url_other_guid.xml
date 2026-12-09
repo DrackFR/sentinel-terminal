@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0">
+  <channel>
+    <title>SYNTHETIC identity test feed</title>
+    <link>https://www.federalreserve.gov/synthetic/identity.htm</link>
+    <description>SYNTHETIC channel description for identity fixtures</description>
+    <item>
+      <title>SYNTHETIC same url under the first guid</title>
+      <link>https://www.federalreserve.gov/newsevents/pressreleases/synthetic-sameurl.htm</link>
+      <guid>https://www.federalreserve.gov/newsevents/pressreleases/synthetic-sameurl-a.htm</guid>
+      <pubDate>Mon, 07 Dec 2026 09:00:00 GMT</pubDate>
+    </item>
+    <item>
+      <title>SYNTHETIC same url under another guid with edited text</title>
+      <link>https://www.federalreserve.gov/newsevents/pressreleases/synthetic-sameurl.htm</link>
+      <guid>https://www.federalreserve.gov/newsevents/pressreleases/synthetic-sameurl-b.htm</guid>
+      <pubDate>Mon, 07 Dec 2026 12:00:00 GMT</pubDate>
+    </item>
+  </channel>
+</rss>
