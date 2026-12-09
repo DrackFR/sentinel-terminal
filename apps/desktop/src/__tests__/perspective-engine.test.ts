@@ -44,7 +44,9 @@ vi.mock("@perspective-dev/server/dist/wasm/perspective-server.wasm?url", () => (
 vi.mock("@perspective-dev/client/dist/cdn/perspective-server.worker.js?worker", () => ({
   // What Vite emits for `?worker`: a constructor over a same-origin chunk URL.
   default: function PerspectiveServerWorker(): unknown {
-    return new (globalThis as unknown as { Worker: new (url: string) => unknown }).Worker(WORKER_URL);
+    const w = new (globalThis as unknown as { Worker: new (url: string) => unknown }).Worker(WORKER_URL);
+    (w as { viaWorkerImport?: boolean }).viaWorkerImport = true; // built by the ?worker constructor, not new Worker()
+    return w;
   },
 }));
 // The four Perspective modules are re-mocked before every test (vi.doMock after vi.resetModules), so each
@@ -209,10 +211,14 @@ describe("shared Perspective engine (SPEC-0020 §4.15)", () => {
     expect(workerFn).toHaveBeenCalledTimes(2);
     for (const call of workerFn.mock.calls) expect(call).toHaveLength(1); // no options, never no-arg
     expect(h.state.workerArgs).toEqual([worker(0), worker(1)]);
-    for (const w of h.state.workerArgs) expect(w).toBeInstanceOf(FakeWorker);
+    for (const w of h.state.workerArgs) {
+      expect(w).toBeInstanceOf(FakeWorker);
+      expect((w as { viaWorkerImport?: boolean }).viaWorkerImport).toBe(true);
+    }
     const ctor = globalThis.Worker as unknown as ReturnType<typeof vi.fn>;
-    expect(ctor).toHaveBeenCalledTimes(2);
-    for (const [url] of ctor.mock.calls) expect(String(url)).not.toMatch(/^(blob|data):/);
+    const urls = ctor.mock.calls.map((c) => String(c[0]));
+    expect(urls).toEqual([WORKER_URL, WORKER_URL]); // only the ?worker chunk URL ever reaches the constructor
+    for (const url of urls) expect(url).not.toMatch(/^(blob|data):/);
   });
 
   it("a worker that fires error before answering rejects with the fixed Error and is terminated once", async () => {
@@ -294,19 +300,38 @@ describe("PERSPECTIVE_THEME (SPEC-0020 §4.15)", () => {
       expect(value).toMatch(/^var\(--[a-z0-9-]+\)$/);
     }
     expect(Object.isFrozen(PERSPECTIVE_THEME)).toBe(true);
-    expect(PERSPECTIVE_THEME["--psp-button--font-family"]).toBe("var(--font-ui)");
-    expect(PERSPECTIVE_THEME["--psp-datagrid--row--height"]).toBe("var(--row-h)");
-    expect(PERSPECTIVE_THEME["--psp-datagrid--pos-cell--color"]).toBe("var(--up)");
-    expect(PERSPECTIVE_THEME["--psp-datagrid--neg-cell--color"]).toBe("var(--down)");
+    // The §4.15 mappings that 5.12.0 exposes as custom properties.
+    expect(PERSPECTIVE_THEME).toMatchObject({
+      "--psp-datagrid--row--height": "var(--row-h)", // 20px rows
+      "--psp-inactive--border-color": "var(--line-soft)", // row rules and header rule
+      "--psp-datagrid--border-color": "var(--line-soft)",
+      "--psp-inactive--color": "var(--text-faint)", // labels at 40 %
+      "--psp-active--background": "var(--accent-dim)", // selection fill
+      "--psp-active--color": "var(--accent)",
+      "--psp-datagrid--pos-cell--color": "var(--up)",
+      "--psp-datagrid--neg-cell--color": "var(--down)",
+      "--psp-button--font-family": "var(--font-ui)",
+    });
+    // No zebra: the zebra fill is the grid background.
+    expect(PERSPECTIVE_THEME["--psp-datagrid--zebra--color"]).toBe(PERSPECTIVE_THEME["--psp--background-color"]);
   });
 
   it("perspective.css declares exactly the PERSPECTIVE_THEME map, and every token it names exists", async () => {
     const { PERSPECTIVE_THEME } = await loadEngine();
     const css = (await readText("../ui/engines/perspective.css")).replace(/\/\*[\s\S]*?\*\//g, "");
-    const decls = Object.fromEntries(
-      [...css.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;}]+);/g)].map((m) => [m[1] ?? "", (m[2] ?? "").trim()]),
-    );
-    expect(decls).toEqual({ ...PERSPECTIVE_THEME });
+    const rules = [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)].map((m) => ({
+      selector: (m[1] ?? "").trim(),
+      decls: Object.fromEntries(
+        [...(m[2] ?? "").matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/g)].map((d) => [d[1] ?? "", (d[2] ?? "").trim()]),
+      ),
+    }));
+    expect(rules.map((r) => r.selector)).toEqual(["perspective-viewer", "perspective-viewer-datagrid::part(regular-table)"]);
+    expect(rules[0]?.decls).toEqual({ ...PERSPECTIVE_THEME });
+    // The Datagrid's shadow sheet re-declares these two on regular-table; the part rule re-asserts the same tokens.
+    expect(rules[1]?.decls).toEqual({
+      "--psp-datagrid--hover--border-color": PERSPECTIVE_THEME["--psp-datagrid--hover--border-color"],
+      "--psp-datagrid--zebra--color": PERSPECTIVE_THEME["--psp-datagrid--zebra--color"],
+    });
     const tokens = await readText("../styles/tokens.css");
     for (const value of Object.values(PERSPECTIVE_THEME)) {
       const name = value.slice("var(".length, -1);

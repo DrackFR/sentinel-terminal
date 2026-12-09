@@ -20,3 +20,11 @@ perspective-viewer {
   --psp-warning--color: var(--warn);
   --psp-error--color: var(--down);
 }
+
+/* The Datagrid's own shadow stylesheet re-declares these two on its regular-table, which beats inheritance.
+   A normal declaration from the outer context wins over the shadow tree's own, so they are re-declared on
+   the exposed part with the same token values as above. */
+perspective-viewer-datagrid::part(regular-table) {
+  --psp-datagrid--hover--border-color: var(--line-strong);
+  --psp-datagrid--zebra--color: var(--surface);
+}
