@@ -156,6 +156,6 @@ Inherits `/AGENTS.md`. Authorized by ADR-0001. This crate is Sentinel's out-of-p
 ## 6. Approval checklist (for the owner)
 
 - [x] Approve the decision in §2 and the S1 position in §2.1 (owner, 2026-12-09).
-- [ ] Apply the `/AGENTS.md` §2 line of §3.1, and decide whether to apply the pending SPEC-0011 map update with it.
-- [ ] Create `crates/sentinel-host/AGENTS.md` with the content of §3.2. This can be done by hand, or by the Architect in a governance PR. It is the only file under `crates/sentinel-host/` created before SPEC-0026 starts.
+- [x] Apply the `/AGENTS.md` §2 line of §3.1, and decide whether to apply the pending SPEC-0011 map update with it (Tech Lead, PR #91, 2026-12-09).
+- [x] Create `crates/sentinel-host/AGENTS.md` with the content of §3.2. This can be done by hand, or by the Architect in a governance PR. It is the only file under `crates/sentinel-host/` created before SPEC-0026 starts (Tech Lead, PR #91, 2026-12-09).
 - [ ] Record the decision in `docs/ledger.json` (`decisions`) and set this ADR's status to `ACCEPTED`.
