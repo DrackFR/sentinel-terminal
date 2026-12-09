@@ -77,9 +77,33 @@ fn pending_deletes() -> &'static Mutex<HashSet<PathBuf>> {
     PENDING.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
-/// Deletes a region file; on failure (e.g. still mapped by a worker on Windows) remembers it
-/// for [`sweep`].
+/// Queues a region file for deletion on the background deleter thread (file I/O never runs
+/// on the caller, which may be an async task dropping a batch). Files that cannot be deleted
+/// yet (e.g. still mapped by a worker on Windows) are retried by [`sweep`].
 pub(crate) fn delete_or_defer(path: &Path) {
+    static DELETER: OnceLock<Option<Mutex<std::sync::mpsc::Sender<PathBuf>>>> = OnceLock::new();
+    let sender = DELETER.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<PathBuf>();
+        std::thread::Builder::new()
+            .name("squant-shm-deleter".into())
+            .spawn(move || {
+                while let Ok(path) = rx.recv() {
+                    delete_now(&path);
+                }
+            })
+            .ok()
+            .map(|_| Mutex::new(tx))
+    });
+    let queued = sender
+        .as_ref()
+        .and_then(|tx| tx.lock().ok())
+        .is_some_and(|tx| tx.send(path.to_path_buf()).is_ok());
+    if !queued {
+        delete_now(path);
+    }
+}
+
+fn delete_now(path: &Path) {
     match std::fs::remove_file(path) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -384,6 +408,16 @@ mod tests {
             .collect()
     }
 
+    fn eventually_gone(path: &Path) -> bool {
+        for _ in 0..200 {
+            if !path.exists() {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        false
+    }
+
     #[test]
     fn round_trip_is_bit_exact_and_deletes_region() {
         let batch = AnalyticalBatch::from_ohlcv(&bars(100_000))
@@ -398,7 +432,7 @@ mod tests {
         let path = region_path(&desc.region_id).unwrap();
         assert!(path.exists());
         drop(back);
-        assert!(!path.exists(), "region must be deleted when buffers drop");
+        assert!(eventually_gone(&path), "region must be deleted when buffers drop");
     }
 
     #[test]
@@ -410,7 +444,7 @@ mod tests {
         let path = region_path(&guard.descriptor().region_id).unwrap();
         assert!(path.exists());
         drop(guard);
-        assert!(!path.exists());
+        assert!(eventually_gone(&path));
     }
 
     #[test]

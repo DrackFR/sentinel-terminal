@@ -128,9 +128,10 @@ def run_job(channel: Channel, header: dict[str, Any], blob: bytes) -> None:
         if project_root:
             _purge_project_modules(project_root, modules_before)
         if ctx is not None and ctx._inputs is not None:
-            # Release shared-memory mappings held by reference cycles before the host deletes them.
+            # Drop input mappings now (refcounting frees them); a young-generation pass catches
+            # short-lived cycles. Mappings kept alive elsewhere are deleted later by the host.
             ctx._inputs = None
-            gc.collect()
+            gc.collect(0)
     channel.send(
         {
             "t": "done",

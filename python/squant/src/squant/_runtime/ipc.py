@@ -8,9 +8,11 @@ channel. Mirrors ``sentinel_squant::shm_bridge`` (fingerprint grammar included).
 from __future__ import annotations
 
 import hashlib
+import mmap
 import os
 import re
 import secrets
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -130,25 +132,47 @@ def _as_batches(data: Any) -> tuple[pa.Schema, list[pa.RecordBatch]]:
     )
 
 
-def write_table(data: Any) -> Descriptor:
-    """Writes a Table/RecordBatch into a new region (one copy) and returns its descriptor."""
-    schema, batches = _as_batches(data)
-    sink = pa.MockOutputStream()
+def _encode_into(sink: Any, schema: pa.Schema, batches: list[pa.RecordBatch]) -> None:
     with pa.ipc.new_stream(sink, schema) as writer:
         for batch in batches:
             writer.write_batch(batch)
-    size = sink.size()
+
+
+def write_table(data: Any) -> Descriptor:
+    """Writes a Table/RecordBatch into a new memory-mapped region (one copy).
+
+    The stream size is computed with a mock pass, the file is mapped at that size and the IPC
+    stream is written straight into the mapping. Mapped writes matter on Windows: files grown
+    through ``WriteFile`` are re-scanned by on-access antivirus at their next open (~6 ms for
+    5 MB), and ``ftruncate`` zero-fills; ``mmap`` extends the file without either.
+    """
+    schema, batches = _as_batches(data)
+    mock = pa.MockOutputStream()
+    _encode_into(mock, schema, batches)
+    size = mock.size()
     region_id = secrets.token_hex(16)
     path = region_path(region_id)
     fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
-    os.close(fd)
-    mapped = pa.create_memory_map(str(path), size)
     try:
-        with pa.ipc.new_stream(mapped, schema) as writer:
-            for batch in batches:
-                writer.write_batch(batch)
-    finally:
+        if sys.platform != "win32":
+            os.ftruncate(fd, size)  # sparse extension on POSIX; mmap needs the final size
+        mapped = mmap.mmap(fd, size)
+    except BaseException:
+        os.close(fd)
+        path.unlink(missing_ok=True)
+        raise
+    os.close(fd)
+    try:
+        buffer = pa.py_buffer(mapped)
+        sink = pa.FixedSizeBufferWriter(buffer)
+        _encode_into(sink, schema, batches)
+        sink.close()
+        del sink, buffer  # release buffer exports before unmapping
+    except BaseException:
         mapped.close()
+        path.unlink(missing_ok=True)
+        raise
+    mapped.close()
     return {"region_id": region_id, "byte_len": size, "schema_fingerprint": schema_fingerprint(schema)}
 
 
