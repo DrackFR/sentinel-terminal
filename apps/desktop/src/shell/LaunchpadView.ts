@@ -3,6 +3,7 @@
 import { getLogger } from "../telemetry/logger";
 import { EmptyState } from "../ui/EmptyState";
 import { type CanvasSize, GUTTER_PX, type Rect, anyVisible, isUsableCanvas, usableCanvas } from "./geometry";
+import { dragOutRect, shouldDetachOnDragOut } from "./detached-geometry";
 import { GestureController, type ResizeHandle } from "./interaction";
 import type { ZoomLevel } from "./layout";
 import { type PanelEnv, PanelView } from "./PanelView";
@@ -88,6 +89,15 @@ export class LaunchpadView {
           return { x: (cx - r.left) / this.scale, y: (cy - r.top) / this.scale };
         },
         preview: (rect) => this.preview(rect),
+        shouldDetach: (cx, cy) =>
+          env.detachPanel !== undefined &&
+          shouldDetachOnDragOut(cx, cy, { width: globalThis.innerWidth ?? 0, height: globalThis.innerHeight ?? 0 }),
+        setDetaching: (id, on) => {
+          this.views.get(id)?.element.classList.toggle("panel--detaching", on);
+        },
+        onDetachGesture: (id, rect, sx, sy) => {
+          env.detachPanel?.(id, dragOutRect(rect, sx, sy));
+        },
       },
       env.raf,
     );
@@ -239,7 +249,7 @@ export class LaunchpadView {
   private beginGesture(id: string, kind: "move" | ResizeHandle, ev: MouseEvent): void {
     if (this.layout.locked || this.layout.maximizedId !== undefined) return;
     ev.preventDefault();
-    this.gestures.begin(id, kind, ev.clientX, ev.clientY);
+    this.gestures.begin(id, kind, ev.clientX, ev.clientY, ev.screenX, ev.screenY);
     if (!this.gestures.isActive) return;
     const el = this.views.get(id)?.element;
     const pe = ev as MouseEvent & { pointerId?: number };
@@ -250,7 +260,7 @@ export class LaunchpadView {
         // Mouse-event fallback (jsdom and synthetic events).
       }
     }
-    const move = (e: MouseEvent): void => this.gestures.move(e.clientX, e.clientY);
+    const move = (e: MouseEvent): void => this.gestures.move(e.clientX, e.clientY, e.screenX, e.screenY);
     const up = (): void => {
       cleanup();
       this.gestures.end();

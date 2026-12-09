@@ -11,6 +11,15 @@ import { renderKitGallery } from "../ui/gallery";
 import { closeAllPopovers, openPopover, type PopoverHandle } from "../ui/popover";
 import { openAddComponentPicker, panelSpecFromCatalog } from "./AddComponentPicker";
 import { DEMO_FROZEN_UTC, DEMO_METRICS, DEMO_NOTIFICATIONS, type DemoOptions, buildDemoWorkspace } from "./demo/demo-workspace";
+import {
+  type DetachedPanelData,
+  type DetachedWindowsClient,
+  type LinkGroupBroadcast,
+  createDetachedWindowsClient,
+  detachedDataToPanelSpec,
+  panelStateToDetachedData,
+} from "./detached-client";
+import type { WindowRect } from "./detached-geometry";
 import { HelpSheet } from "./HelpSheet";
 import { LaunchpadToolbar, buildLaunchpadControls } from "./LaunchpadToolbar";
 import { LaunchpadView, ZOOM_STEPS } from "./LaunchpadView";
@@ -47,6 +56,8 @@ export interface ShellOptions {
   persistence?: WorkspacePersistence;
   /** Default: createWindowController(). */
   windowController?: WindowController;
+  /** Detached Launchpad windows client (SPEC-0020 A8). */
+  detachedClient?: DetachedWindowsClient;
   /** `?demo=1` (§4.14). */
   demo?: DemoOptions;
   /** Host size override for the launchpad (tests). */
@@ -116,6 +127,11 @@ export class Shell {
   private activeLayoutRef: LayoutManager | undefined;
   private readonly unsubscribeWs: () => void;
   private readonly unsubscribeRestored: () => void;
+  private readonly detachedClient: DetachedWindowsClient;
+  private readonly unsubscribeRedock: () => void;
+  private readonly unsubscribeLinkGroup: () => void;
+  private readonly lastGroupState = new Map<string, string>();
+  private applyingRemoteGroup = false;
   private lastEscAt = Number.NEGATIVE_INFINITY;
   private tickTimer: ReturnType<typeof setTimeout> | ReturnType<typeof setInterval> | undefined;
   private tickAlign: ReturnType<typeof setTimeout> | undefined;
@@ -191,6 +207,18 @@ export class Shell {
       execute: (line, o) => this.executeInput(line, o),
       recentLines: () => this.tabs.recent,
     });
+    this.detachedClient =
+      opts.detachedClient ?? createDetachedWindowsClient(this.registry.dataHub, this.demo !== undefined || this.registry.usingMockDataHub);
+    this.unsubscribeRedock = this.detachedClient.supported
+      ? this.detachedClient.onRedock((panel) => {
+          this.acceptRedockedPanel(panel);
+        })
+      : () => undefined;
+    this.unsubscribeLinkGroup = this.detachedClient.supported
+      ? this.detachedClient.onLinkGroup((ev) => {
+          this.applyRemoteLinkGroup(ev);
+        })
+      : () => undefined;
     this.unsubscribeWs = this.tabs.subscribe(() => this.sync());
     this.unsubscribeRestored = this.tabs.onPagesRestored((pages) => this.resolvePages(pages));
     try {
@@ -203,6 +231,15 @@ export class Shell {
       } else {
         this.sync();
         this.resolveRestored();
+        if (this.detachedClient.supported) {
+          void this.detachedClient
+            .takePendingRedocks()
+            .then((list) => {
+              if (this.destroyed) return;
+              for (const p of list) this.acceptRedockedPanel(p);
+            })
+            .catch(() => undefined);
+        }
       }
       this.tick();
       if (opts.clock !== false) this.startClock();
@@ -563,6 +600,7 @@ export class Shell {
         clockText: () => clockTime(this.wallClock(), zoneById(this.tabs.marketClockZone).timeZone),
         tabTitle: () => this.tabs.tabOf(page)?.title ?? "",
         openHelp: (panelId) => this.openHelp(panelId),
+        ...(this.detachedClient.supported ? { detachPanel: (panelId, rect) => void this.detachPanel(panelId, rect) } : {}),
         resolveIdentity: (panelId, expectedSymbol, query) => {
           const p = page.layout.getPanel(panelId);
           if (p !== undefined && p.symbol === expectedSymbol) this.resolveIdentityDetached(page.layout, p, query);
@@ -636,7 +674,126 @@ export class Shell {
     if (this.activeLayoutRef === layout) return;
     this.activeLayoutSub?.();
     this.activeLayoutRef = layout;
-    this.activeLayoutSub = layout.subscribe(() => this.syncPage());
+    this.snapshotGroupState(layout);
+    this.activeLayoutSub = layout.subscribe(() => {
+      this.syncPage();
+      this.detectAndBroadcastGroupChanges(layout);
+    });
+  }
+
+  // --- detached windows (SPEC-0020 A8) --------------------------------------
+  /** Detaches `panelId` from the active page into its own peer native OS window. */
+  async detachPanel(panelId: string, rect?: WindowRect): Promise<boolean> {
+    if (!this.detachedClient.supported || this.destroyed) return false;
+    const layout = this.layout;
+    if (layout.locked) return false;
+    const panel = layout.getPanel(panelId);
+    if (panel === undefined) return false;
+    const payload = panelStateToDetachedData(panel);
+    try {
+      await this.detachedClient.detachPanel(payload, rect);
+      if (!this.destroyed) {
+        layout.closePanel(panelId);
+        this.tabs.flush();
+      }
+      return true;
+    } catch {
+      if (!this.destroyed) {
+        log.warn("detach panel failed", { panel: panelId });
+        this.flash("Could not open detached window.");
+      }
+      return false;
+    }
+  }
+
+  /** Accepts a panel re-docked from a detached window into the active Launchpad page. */
+  acceptRedockedPanel(data: DetachedPanelData): PanelState | undefined {
+    if (this.destroyed) return undefined;
+    const live = !this.registry.usingMockDataHub;
+    const spec = detachedDataToPanelSpec(data, { live });
+    let layout = this.layout;
+    let panel = layout.openPanel(spec);
+    if (panel === undefined) {
+      if (this.tabs.addPage() !== undefined || this.tabs.newTab() !== undefined) {
+        layout = this.layout;
+        panel = layout.openPanel(spec);
+      }
+    }
+    if (panel === undefined) {
+      this.flash(PAGE_FULL_MESSAGE);
+      return undefined;
+    }
+    if (data.figiOrigin === "verified" || (!live && data.figiOrigin === "mock")) {
+      layout.markFigiOrigin(panel.id, data.figiOrigin);
+    }
+    if (typeof data.functionTab === "string" && data.functionTab !== "") {
+      layout.setFunctionTab(panel.id, data.functionTab);
+    }
+    if (live && panel.symbol !== undefined && panel.figiOrigin !== "verified") {
+      this.resolveIdentityDetached(layout, panel, {
+        symbol: panel.symbol,
+        ...(panel.exchange !== undefined ? { exchange: panel.exchange } : {}),
+        ...(panel.assetClass !== undefined ? { assetClass: panel.assetClass } : {}),
+      });
+    }
+    this.tabs.flush();
+    return panel;
+  }
+
+  private snapshotGroupState(layout: LayoutManager): void {
+    this.lastGroupState.clear();
+    for (const p of layout.panels) {
+      if (p.group !== "None" && p.symbol !== undefined) {
+        this.lastGroupState.set(p.group, `${p.symbol}|${p.figi ?? ""}`);
+      }
+    }
+  }
+
+  private detectAndBroadcastGroupChanges(layout: LayoutManager): void {
+    if (!this.detachedClient.supported || this.applyingRemoteGroup) {
+      this.snapshotGroupState(layout);
+      return;
+    }
+    for (const p of layout.panels) {
+      if (p.group === "None" || p.symbol === undefined) continue;
+      const sig = `${p.symbol}|${p.figi ?? ""}`;
+      if (this.lastGroupState.get(p.group) !== sig) {
+        this.lastGroupState.set(p.group, sig);
+        void this.detachedClient
+          .broadcastLinkGroup({
+            sourceWindow: "main",
+            group: p.group,
+            symbol: p.symbol,
+            figi: p.figi ?? null,
+            exchange: p.exchange ?? null,
+            assetClass: p.assetClass ?? null,
+            figiOrigin: p.figiOrigin ?? null,
+          })
+          .catch(() => undefined);
+      }
+    }
+  }
+
+  private applyRemoteLinkGroup(ev: LinkGroupBroadcast): void {
+    if (this.destroyed || ev.sourceWindow === "main" || ev.group === "None") return;
+    const layout = this.layout;
+    const match = layout.panels.find((p) => p.group === ev.group);
+    if (match === undefined) return;
+    if (match.symbol === ev.symbol && (match.figi ?? null) === (ev.figi ?? null)) return;
+    this.applyingRemoteGroup = true;
+    try {
+      const target: { symbol: string; figi?: string; exchange?: string; assetClass?: string; figiOrigin?: "mock" | "verified" } = {
+        symbol: ev.symbol,
+      };
+      if (typeof ev.figi === "string" && ev.figi !== "") target.figi = ev.figi;
+      if (typeof ev.exchange === "string" && ev.exchange !== "") target.exchange = ev.exchange;
+      if (typeof ev.assetClass === "string" && ev.assetClass !== "") target.assetClass = ev.assetClass;
+      if (ev.figiOrigin === "mock" || ev.figiOrigin === "verified") target.figiOrigin = ev.figiOrigin;
+      layout.retargetSecurity(match.id, target);
+      this.snapshotGroupState(layout);
+    } finally {
+      this.applyingRemoteGroup = false;
+    }
   }
 
   /** Active-page dependent chrome: New-tab page vs canvas, toolbar, status bar. */
@@ -855,6 +1012,12 @@ export class Shell {
         }
         return;
       }
+      if (!ev.shiftKey && lower === "q" && this.detachedClient.supported) {
+        ev.preventDefault();
+        this.tabs.flush();
+        void this.detachedClient.quitApp();
+        return;
+      }
     }
     const dir = arrowDirection(key);
     if (dir === undefined) return;
@@ -887,6 +1050,8 @@ export class Shell {
     document.removeEventListener("visibilitychange", this.onHidden);
     window.removeEventListener("pagehide", this.onPageHide);
     closeAllPopovers();
+    this.unsubscribeRedock();
+    this.unsubscribeLinkGroup();
     this.unsubscribeWs();
     this.unsubscribeRestored();
     this.activeLayoutSub?.();

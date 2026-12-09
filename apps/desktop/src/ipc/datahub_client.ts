@@ -31,6 +31,16 @@ export const CONTROL_COMMANDS = [
   "request_fundamentals_sync",
   "request_macro_sync",
   "macro_catalog",
+  "get_detached_window",
+  "list_detached_windows",
+  "take_pending_redocks",
+  "detach_panel",
+  "update_detached_panel",
+  "redock_panel",
+  "show_main_window",
+  "broadcast_link_group",
+  "snap_detached_window",
+  "quit_app",
 ] as const;
 
 export type ControlCommandName = (typeof CONTROL_COMMANDS)[number];
