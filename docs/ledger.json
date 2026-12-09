@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "maintainer": "Tech Lead orchestrator (Architect role). Hand-maintained development ledger; see SPEC-0019 §4.2 for the schema.",
-  "updated_at": "2026-12-09T00:30:00Z",
+  "updated_at": "2026-12-09T12:00:00Z",
   "waves": [
     {
       "id": 0,
@@ -558,112 +558,134 @@
     {
       "spec": "SPEC-0002",
       "name": "compute_adjusted_ohlcv",
-      "stat": "p95",
-      "value": 0.9,
+      "stat": "mean",
+      "value": 0.76771,
       "unit": "ms",
       "budget": 5.0,
-      "measured_at": "2026-12-07",
+      "measured_at": "2026-12-09",
       "scope": "main",
-      "proxy": false
+      "proxy": false,
+      "note": "Criterion point estimate, main@41d39ba, 2026-12-09; PASS"
     },
     {
       "spec": "SPEC-0002",
       "name": "ohlcv_record_batch",
-      "stat": "median",
-      "value": 0.6,
+      "stat": "mean",
+      "value": 0.70462,
       "unit": "ms",
       "budget": 2.0,
-      "measured_at": "2026-12-07",
+      "measured_at": "2026-12-09",
       "scope": "main",
-      "proxy": false
+      "proxy": false,
+      "note": "Criterion point estimate, main@41d39ba, 2026-12-09; PASS"
     },
     {
       "spec": "SPEC-0002",
       "name": "command_parse",
-      "stat": "p95",
-      "value": 0.0003,
+      "stat": "mean",
+      "value": 0.00036777,
       "unit": "ms",
       "budget": 0.01,
-      "measured_at": "2026-12-07",
+      "measured_at": "2026-12-09",
       "scope": "main",
-      "proxy": false
+      "proxy": false,
+      "note": "Criterion point estimate, main@41d39ba, 2026-12-09; PASS"
     },
     {
       "spec": "SPEC-0002",
       "name": "select_pit",
-      "stat": "p95",
-      "value": 0.66,
+      "stat": "mean",
+      "value": 0.57599,
       "unit": "ms",
       "budget": 3.0,
-      "measured_at": "2026-12-07",
+      "measured_at": "2026-12-09",
       "scope": "main",
-      "proxy": false
+      "proxy": false,
+      "note": "Criterion point estimate, main@41d39ba, 2026-12-09; PASS"
     },
     {
       "spec": "SPEC-0003",
       "name": "ohlcv_100k_duckdb_to_arrow_ipc",
-      "stat": "p95",
-      "value": 7.4,
+      "stat": "mean",
+      "value": 5.7673,
       "unit": "ms",
       "budget": 8.33,
-      "measured_at": "2026-12-07",
+      "measured_at": "2026-12-09",
       "scope": "main",
-      "proxy": false
+      "proxy": false,
+      "note": "Criterion point estimate, main@41d39ba, 2026-12-09; PASS"
     },
     {
       "spec": "SPEC-0003",
       "name": "macro_pit_join_screen",
-      "stat": "p95",
-      "value": 27.2,
+      "stat": "mean",
+      "value": 15.718,
       "unit": "ms",
       "budget": 50.0,
-      "measured_at": "2026-12-07",
+      "measured_at": "2026-12-09",
       "scope": "main",
-      "proxy": false
+      "proxy": false,
+      "note": "Criterion point estimate, main@41d39ba, 2026-12-09; PASS"
     },
     {
       "spec": "SPEC-0003",
       "name": "vault_roundtrip",
-      "stat": "p95",
-      "value": 0.105,
+      "stat": "mean",
+      "value": 0.083618,
       "unit": "ms",
       "budget": 1.0,
-      "measured_at": "2026-12-07",
+      "measured_at": "2026-12-09",
       "scope": "main",
-      "proxy": false
+      "proxy": false,
+      "note": "Criterion point estimate, main@41d39ba, 2026-12-09; PASS"
     },
     {
       "spec": "SPEC-0004",
       "name": "cotahist_parse_100k",
-      "stat": "median",
-      "value": 10.87,
+      "stat": "mean",
+      "value": 9.929,
       "unit": "ms",
       "budget": 40.0,
-      "measured_at": "2026-12-07",
-      "scope": "branch",
-      "proxy": false
+      "measured_at": "2026-12-09",
+      "scope": "main",
+      "proxy": false,
+      "note": "Criterion point estimate, main@41d39ba, 2026-12-09; PASS"
     },
     {
       "spec": "SPEC-0004",
       "name": "rate_limiter_acquire_uncontended",
-      "stat": "p95",
-      "value": 5e-05,
+      "stat": "mean",
+      "value": 3.9903e-05,
       "unit": "ms",
       "budget": 0.005,
-      "measured_at": "2026-12-07",
-      "scope": "branch",
-      "proxy": false
+      "measured_at": "2026-12-09",
+      "scope": "main",
+      "proxy": false,
+      "note": "Criterion point estimate, main@41d39ba, 2026-12-09; PASS"
+    },
+    {
+      "spec": "SPEC-0004",
+      "name": "rate_limiter_acquire_uncontended_gcra",
+      "stat": "mean",
+      "value": 39.097,
+      "unit": "ns",
+      "budget": 5000.0,
+      "measured_at": "2026-12-09",
+      "scope": "main",
+      "proxy": false,
+      "note": "Criterion point estimate, main@41d39ba, 2026-12-09; PASS"
     },
     {
       "spec": "SPEC-0004",
       "name": "sonic_rs_parse_10k_obs",
-      "stat": "p95",
-      "value": 3.97,
+      "stat": "mean",
+      "value": 4.1285,
       "unit": "ms",
       "budget": 10.0,
-      "measured_at": "2026-12-07",
-      "scope": "branch",
-      "proxy": false
+      "measured_at": "2026-12-09",
+      "scope": "main",
+      "proxy": false,
+      "note": "Criterion point estimate, main@41d39ba, 2026-12-09; PASS"
     },
     {
       "spec": "SPEC-0005",
@@ -701,79 +723,86 @@
     {
       "spec": "SPEC-0011",
       "name": "analytical_batch_from_trades_100k",
-      "stat": "median",
-      "value": 2.1112,
+      "stat": "mean",
+      "value": 1.827,
       "unit": "ms",
       "budget": 5.0,
-      "measured_at": "2026-12-07",
-      "scope": "branch",
-      "proxy": false
+      "measured_at": "2026-12-09",
+      "scope": "main",
+      "proxy": false,
+      "note": "Criterion point estimate, main@41d39ba, 2026-12-09; PASS"
     },
     {
       "spec": "SPEC-0011",
       "name": "analytical_batch_from_book_deltas_100k",
-      "stat": "median",
-      "value": 1.8613,
+      "stat": "mean",
+      "value": 2.5513,
       "unit": "ms",
       "budget": 5.0,
-      "measured_at": "2026-12-07",
-      "scope": "branch",
-      "proxy": false
+      "measured_at": "2026-12-09",
+      "scope": "main",
+      "proxy": false,
+      "note": "Criterion point estimate, main@41d39ba, 2026-12-09; PASS"
     },
     {
       "spec": "SPEC-0011",
       "name": "analytical_batch_to_ohlcv_bars_100k",
-      "stat": "median",
-      "value": 0.81233,
+      "stat": "mean",
+      "value": 1.1258,
       "unit": "ms",
       "budget": 1.5,
-      "measured_at": "2026-12-07",
-      "scope": "branch",
-      "proxy": false
+      "measured_at": "2026-12-09",
+      "scope": "main",
+      "proxy": false,
+      "note": "Criterion point estimate, main@41d39ba, 2026-12-09; PASS"
     },
     {
       "spec": "SPEC-0011",
       "name": "envelope_validate_trade",
-      "stat": "median",
-      "value": 11.343,
+      "stat": "mean",
+      "value": 11.924,
       "unit": "ns",
       "budget": 100.0,
-      "measured_at": "2026-12-07",
-      "scope": "branch",
-      "proxy": false
+      "measured_at": "2026-12-09",
+      "scope": "main",
+      "proxy": false,
+      "note": "Criterion point estimate, main@41d39ba, 2026-12-09; PASS"
     },
     {
       "spec": "SPEC-0011",
       "name": "envelope_validate_book_snapshot_2x50",
-      "stat": "median",
-      "value": 647.19,
+      "stat": "mean",
+      "value": 351.93,
       "unit": "ns",
       "budget": 1000.0,
-      "measured_at": "2026-12-07",
-      "scope": "branch",
-      "proxy": false
+      "measured_at": "2026-12-09",
+      "scope": "main",
+      "proxy": false,
+      "note": "Criterion point estimate, main@41d39ba, 2026-12-09; PASS"
     },
     {
       "spec": "SPEC-0011",
       "name": "instrument_key_parse_display",
-      "stat": "median",
-      "value": 126.45,
+      "stat": "mean",
+      "value": 170.97,
       "unit": "ns",
       "budget": 250.0,
-      "measured_at": "2026-12-07",
-      "scope": "branch",
-      "proxy": false
+      "measured_at": "2026-12-09",
+      "scope": "main",
+      "proxy": false,
+      "note": "Criterion point estimate, main@41d39ba, 2026-12-09; PASS"
     },
     {
       "spec": "SPEC-0011",
       "name": "freshness_policy_classify",
-      "stat": "median",
-      "value": 3.2416,
+      "stat": "mean",
+      "value": 3.3777,
       "unit": "ns",
       "budget": 20.0,
-      "measured_at": "2026-12-07",
-      "scope": "branch",
-      "proxy": false
+      "measured_at": "2026-12-09",
+      "scope": "main",
+      "proxy": false,
+      "note": "Criterion point estimate, main@41d39ba, 2026-12-09; PASS"
     },
     {
       "spec": "SPEC-0006",
@@ -831,6 +860,78 @@
       "measured_at": "2026-12-08",
       "scope": "branch",
       "proxy": false
+    },
+    {
+      "spec": "SPEC-0028",
+      "name": "gateway_overhead",
+      "stat": "mean",
+      "value": 1.1368,
+      "unit": "us",
+      "budget": 20.0,
+      "measured_at": "2026-12-09",
+      "scope": "main",
+      "proxy": false,
+      "note": "Criterion point estimate, main@41d39ba, 2026-12-09; PASS"
+    },
+    {
+      "spec": "SPEC-0028",
+      "name": "redact_4k",
+      "stat": "mean",
+      "value": 69.493,
+      "unit": "us",
+      "budget": 50.0,
+      "measured_at": "2026-12-09",
+      "scope": "main",
+      "proxy": false,
+      "note": "Criterion point estimate, main@41d39ba, 2026-12-09; FAIL: +39.0% over budget (>20%, issue #54 policy)"
+    },
+    {
+      "spec": "SPEC-0028",
+      "name": "fold_10k",
+      "stat": "mean",
+      "value": 2.9157,
+      "unit": "ms",
+      "budget": 10.0,
+      "measured_at": "2026-12-09",
+      "scope": "main",
+      "proxy": false,
+      "note": "Criterion point estimate, main@41d39ba, 2026-12-09; PASS"
+    },
+    {
+      "spec": "SPEC-0028",
+      "name": "b3_is_session",
+      "stat": "mean",
+      "value": 3.8243,
+      "unit": "ns",
+      "budget": 200.0,
+      "measured_at": "2026-12-09",
+      "scope": "main",
+      "proxy": false,
+      "note": "Criterion point estimate, main@41d39ba, 2026-12-09; PASS"
+    },
+    {
+      "spec": "SPEC-0028",
+      "name": "du_50y",
+      "stat": "mean",
+      "value": 983.31,
+      "unit": "ns",
+      "budget": 50000.0,
+      "measured_at": "2026-12-09",
+      "scope": "main",
+      "proxy": false,
+      "note": "Criterion point estimate, main@41d39ba, 2026-12-09; PASS"
+    },
+    {
+      "spec": "SPEC-0028",
+      "name": "market_status",
+      "stat": "mean",
+      "value": 522.7,
+      "unit": "ns",
+      "budget": 5000.0,
+      "measured_at": "2026-12-09",
+      "scope": "main",
+      "proxy": false,
+      "note": "Criterion point estimate, main@41d39ba, 2026-12-09; PASS"
     }
   ],
   "gates": [
