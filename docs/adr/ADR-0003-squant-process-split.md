@@ -1,7 +1,7 @@
 # ADR-0003: SQuant Studio as a Separate, Untrusted Process
 
 - **ADR ID:** `ADR-0003`
-- **Status:** `ACCEPTED` for the decision in §2 item 1 (human owner, 2026-12-09, GitHub issue #104, TECHLEAD thread). **The design in §2 items 2–9 and §3–§11 is `PROPOSED`**, and so is the governance text in §12: none of it is in force until the owner approves it. The §12 text is applied byte for byte in a separate governance PR by the Tech Lead.
+- **Status:** `ACCEPTED` for the decision in §2 item 1 (human owner, 2026-12-09, GitHub issue #104, TECHLEAD thread). §2 items 3 and 4 (the revisions of owner defaults 1 and 5) are **accepted by the Tech Lead, 2026-12-09**, together with the SPEC-0026 milestone name (M3 — SQuant processes), the frozen-codec constraint (§5.5) and the SPEC-0020 A5 tombstone (§8). **The design in §2 items 2–9 and §3–§11 is `PROPOSED`**, and so is the governance text in §12: none of it is in force until the owner approves it. The §12 text is applied byte for byte in a separate governance PR by the Tech Lead.
 - **Convention:** follows `docs/adr/README.md`: status vocabulary, quoted proposed text, one decision per ADR.
 - **Date:** 2026-12-09
 - **Deciders:** human owner (the decision); Architect (design, this record); Tech Lead (SPEC-0026 changes, application of §12; directions of 2026-12-09 on `apps/squant`, `QNT` and PR #88, folded in below)
@@ -42,14 +42,14 @@
    - Its control channel is the child's own stdin/stdout. Each spawn gets a one-time 32-byte pairing key on stdin, used once in the standard `SHP1` handshake with role `squant`.
    - The named host endpoint refuses role `squant`. No argv, environment, file or `K_squant` carries the credential.
    - The app holds no vault session.
-   - (§4.1. Revises default 1 — "launched by the desktop" — for the reason given there.)
+   - (§4.1. Revises default 1 — "launched by the desktop" — for the reason given there. **Accepted by the Tech Lead, 2026-12-09.**)
 4. **Python pools run in a dedicated runtime process, `sentinel-squant-runtime`, spawned and supervised by `sentinel-host`.**
    - The pools are workers, kernels and notebook servers.
    - The runtime is a `[[bin]]` of `crates/sentinel-squant`, so S1 is unchanged.
    - It talks to the host over its own stdio channel with a new role, `squant_runtime`.
    - `squant.record_tag` moves to that role, so the MAC key and the tag oracle never leave the host ↔ runtime pair.
    - Pools never run in the SQuant app, in the desktop, or inside `sentinel-host`'s own process.
-   - (§4.5. Revises default 5 — "pools run in `sentinel-host`" — keeping its intent: out of the desktop and out of the untrusted app, under host supervision.)
+   - (§4.5. Revises default 5 — "pools run in `sentinel-host`" — keeping its intent: out of the desktop and out of the untrusted app, under host supervision. **Accepted by the Tech Lead, 2026-12-09.**)
 5. **The `Squant` role op set** is health and LLM as today (default 2), plus SQuant data and Studio ops tunnelled through two new `SHP1` ops, `squant.call` and `squant.call_arrow`.
    - The host enforces a closed table of inner ops per role (§5).
    - No `vault.*`, `datahub.*`, `provider.*`, `identity.*`, `host.*` or `squant.record_tag`.
@@ -84,7 +84,7 @@ The boundary that matters is the main desktop process: before the split, the SQu
 
 ## 4. Design
 
-### 4.1 Process, launch and pairing (owner default 1, revised)
+### 4.1 Process, launch and pairing (owner default 1, revised; accepted by the Tech Lead, 2026-12-09)
 
 **Who spawns the SQuant app: `sentinel-host`, on request from the desktop.**
 - **Why not the desktop.** If the desktop spawned the app, the app would need either a named-endpoint credential that the desktop passes through (a second copy of a role key inside the desktop, which the split is meant to keep apart) or a desktop-relayed channel (the desktop parses every Squant frame).
@@ -258,7 +258,7 @@ The rule: **any write to a host-held record that can widen what runs, what it ca
   - [T1] says that on Linux an iframe may be able to reach these commands. If so, frame script gets at most Squant-role ops. Spike S-M3-3 is extended to record the result on Windows **and** Linux.
 - **Second-window chrome.** The SQuant window uses `decorations: false` and the SPEC-0020 titlebar, window controller and tokens once SPEC-0020 exports them from the UI kit (request X-16-A2-2 item 2). Until then it uses native decorations; the swap is automatic at the milestone that sees the export.
 
-### 4.5 Where the pools run (owner default 5, revised)
+### 4.5 Where the pools run (owner default 5, revised; accepted by the Tech Lead, 2026-12-09)
 
 **Chosen: a third process, `sentinel-squant-runtime`, spawned by `sentinel-host`.** It is a `[[bin]]` of `crates/sentinel-squant`, and its composition root is `crates/sentinel-squant/src/runtime/**`. Reasons for not loading `sentinel-squant` into `sentinel-host`:
 1. **S1 and ADR-0001.** SPEC-0026 §4.1 forbids `sentinel-host → sentinel-squant`, directly or transitively, and §3 lists "running SQuant Python workers inside `sentinel-host`" as a non-goal. A binary inside `sentinel-squant` changes no edge: the crate still depends only on `sentinel-core`.
@@ -274,8 +274,52 @@ The rule: **any write to a host-held record that can widen what runs, what it ca
    - the key `K` never leaves the host;
    - no client on the named endpoint can obtain a tag.
 
-   So the "compromised desktop can forge tags" residual of SPEC-0009 A2.1 is replaced by "native code that takes over the runtime process or reads the host's memory". The runtime gets the restrictive process DACL (SPEC-0009 §4.1) through `JupyterManager::new`, which now runs in the runtime: spike S-M2-17 is retargeted to a process with **no WebView**, its main uncertainty.
+   So the "compromised desktop can forge tags" residual of SPEC-0009 A2.1 is replaced by "native code that takes over the runtime process or reads the host's memory", with one honest limit for a compromised desktop (§4.5.1). The runtime hardens itself at start (`sys::harden_current_process`, SPEC-0009 A3: the restrictive process DACL on Windows, `PR_SET_DUMPABLE 0` on Linux); spike S-M2-17 is retargeted to this process, which has **no WebView** (its main uncertainty).
 5. **The owner's intent is kept.** Pools run neither in the SQuant process nor in the desktop. They run under the host's supervision, and the host's G1 role (one place that composes data, keys and runtime) holds.
+
+#### 4.5.1 Record-tag threat model (option B in the three-process world)
+
+**Who may call `squant.record_tag`.**
+- Exactly one caller: the SQuant runtime, as role `squant_runtime`, on the private stdio channel that `sentinel-host` created when it spawned that runtime.
+- The host refuses the op on every other channel and for every other role (`FORBIDDEN_ROLE`, before the handler runs): the named endpoint (`desktop`, `admin`) and the SQuant app's channel (`squant`).
+- The handler is unchanged from SPEC-0009 A2.1 as merged. It computes `HMAC-SHA-256(K, M)` from the request fields, with `M` built by `sentinel_core::shp1::record_mac_input()` and checked against the golden vector. It creates the key single-flight, and only when the vault entry is not found. `K` never leaves the host, and nothing is logged but the type and scope.
+
+**Does the Desktop role lose the op? Yes.**
+- **Reason.** After the split, no code in the desktop reads or writes a record:
+  - the composition root that installs a `RecordTagSource` moves to the runtime (SPEC-0015 M3);
+  - the desktop changes a record only through `approval.decide`, which the runtime applies with its own tags.
+- **Desktop has no remaining need.** Keeping the op on Desktop would leave a tag oracle in the process with the widest attack surface: the main WebView and its many panels.
+- **Passages that said "Desktop role only", and how each changes:**
+  - SPEC-0009 A2.1 header **TL-1** ("a new Desktop-role-only SHP1 op") is amendment history; it is superseded by the SPEC-0009 A3 "Tag oracle" bullet.
+  - SPEC-0009 A2.1 header **Tech Lead rule** ("refused for the `Squant` and `Admin` roles") is history; under A3 it is refused for `Desktop`, `Squant` and `Admin`.
+  - SPEC-0009 §4.6 **X-09-A2-3 item (2)** ("role **Desktop only**") is amended in place to "role **`SquantRuntime` only**". So are its SPEC-0026 targets, as merged in #103:
+    - **(a)** the §4.3.4 op-table row (`Desktop` → `SquantRuntime`);
+    - **(b)** the §7 "RBAC Isolation" criterion (`Desktop`, `Squant` and `Admin` all get `FORBIDDEN_ROLE`; the `SquantRuntime` client gets the golden-vector tag);
+    - **(d)** the §4.3.2 note (the desktop-backed `RecordTagSource` is withdrawn, together with `K_squant`);
+    - **(e)** the `ControlOp` roles in `shp1.rs` (`SquantRuntime` only, with the new `ClientRole::SquantRuntime` variant).
+
+    Target (c) (the `_sentinel*` vault rows and single-flight creation), the `record_mac_input()` builder and the golden vector are unchanged.
+  - SPEC-0009 §4.6 **X-09-A2-3 item (3)** (desktop composition root) is amended in place to the runtime's composition root.
+  - SPEC-0009 §4.8.1 **op bullet** ("role `Desktop` only") is amended in place.
+  - SPEC-0009 §4.8.1 **"Who can call it"** is replaced; the A2.1 text is struck through as the record.
+  - SPEC-0009 §4.8.1 **"What this protects"** is re-derived as below.
+  - SPEC-0009 §4.9.8 **"Policy integrity"** and **"Same-user native code"** have their desktop routes replaced by runtime routes.
+  - SPEC-0015 A1.1 **TL-1** and the §8 M3 row: the source moves to the runtime.
+  - SPEC-0016 §4.9 parenthesis "a process that cannot reach its Desktop-role op cannot forge one; the desktop process itself can" is amended in place.
+  - ADR-0002 §3 (e1) and §8.4 (e1) get note (s1) and the substitution of §12.6.
+  - The SPEC-0026 requests: X-09-A2-3 item 2 asked SPEC-0026 for a Desktop-only op. **X-15-A2-1 item 3 replaces that role** before anything is applied. SPEC-0026 on `main` does not contain the op yet, so nothing on `main` changes.
+
+**What the tags protect, and what not, per attacker.** An attacker "can forge" when it can make the runtime accept a record body nobody approved.
+
+| Attacker | Can it obtain a tag? | What it can do to policy state | What stops it / residual |
+|---|---|---|---|
+| **On-disk tampering** (any write to a record file without a tag: DuckDB `COPY … TO`, a pyarrow write, another program, a restored backup) | no | rewrite or delete a record file | detected on the next read: `PolicyTampered`, nothing runs until re-approved. Residuals: **rollback** to an older validly tagged record of the same scope; **denial of service** (a project is blocked until re-approved) |
+| **Sandboxed Python, pure** | no: it holds no channel name, no `K_pair`, no inherited host handle (SPEC-0009 §4.9.4); `/proc/<pid>/fd` of other PIDs is denied (§4.8) | on-disk tampering only, through native library file I/O | as above |
+| **Sandboxed Python, native code** (C extension, `ctypes`) | only by taking over the runtime or the host. On Linux, Yama `ptrace_scope ≥ 1` stops a kernel or worker from attaching to its ancestors (runtime, host, desktop). On Windows, the runtime's restrictive DACL (SPEC-0009 #48, spike S-M2-17) and the host's (X-09-A3-2) stop `OpenProcess` for memory access | on-disk tampering; with an unprotected runtime or host on Windows, read `K` or drive the channel | residual "Same-user native code" (owner-accepted until FU-ISO-1). The protection is complete on Windows only once S-M2-17 is positive and X-09-A3-2 is applied |
+| **Compromised SQuant app** (its document, a frame, or native code in it) | no: role `squant` is refused the op; it cannot reach the runtime's channel. As native code it is a sibling of the runtime (both are host children): Yama stops it on Linux, the DACLs on Windows | create approval requests (rate-limited), which change nothing until the main app approves a runtime-built diff; on-disk tampering | as above; the Windows protection of the host needs X-09-A3-2 |
+| **Compromised desktop** (its WebView document or its Rust) | **not through the protocol**: the Desktop role is refused the op. Native code in the desktop is an **ancestor** of the host and the runtime, so on Linux Yama 1 does **not** stop it from attaching. The runtime therefore makes itself non-dumpable at start (`PR_SET_DUMPABLE 0`, SPEC-0009 A3 `sys::harden_current_process`), and X-09-A3-2 asks the same for the host. On Windows the DACLs apply | approve any pending request, and decide nothing else; on-disk tampering | **Honest limit.** The user types the vault passphrase into the desktop (`vault.unlock` is sent from the desktop). A compromised desktop can capture it, decrypt the vault file from disk and read `K`. **Against a compromised desktop, the tags hold only until the user next unlocks the vault in it.** No design that keeps the passphrase entry in the main app closes this. It is recorded, not mitigated |
+| **Compromised runtime** | **yes**: it holds the channel | tag any body (the oracle) | none: the runtime is a trusted component. It runs no user code and decodes worker output only after copying it (SPEC-0009 §4.2). Its memory is protected by #48 (Windows) and `PR_SET_DUMPABLE 0` (Linux) |
+| **Compromised `sentinel-host`** | holds `K` | everything | none; it is the vault holder (ADR-0001) |
 
 **Consequences, traced.**
 - **SPEC-0015's "host compiles, workers execute".** "Host" now means the runtime, which builds `WorkerPool`, `build_router`, host services `query` and `catalog`, and every Wave 6 `register`.
@@ -293,7 +337,7 @@ The rule: **any write to a host-held record that can widen what runs, what it ca
 - **SPEC-0013 G1.** `SquantParseEngine` cannot run in the SQuant runtime (`sentinel-extract` depends on `sentinel-squant`; the reverse edge would be a cycle) or in the host (transitive edge). Request X-09-A3-1 asks SPEC-0013 to adopt the same pattern: a `[[bin]]` of `crates/sentinel-extract` spawned by the host, with the same `squant_runtime`-style channel for `SandboxRoots` and `RecordTagSource`.
 - **When the runtime starts.** Lazily, on the first `squant.*` op of a session.
   - Schedules therefore run from the first SQuant use in a session. This matches today's lazy pool (SPEC-0015 §4.9), where the scheduler also lived behind the first SQuant command.
-  - Starting the runtime at boot when schedules exist is open question Q3.
+  - Starting the runtime at boot when schedules exist is open question Q3 (awaiting the owner).
 
 ### 4.6 Budget (owner default 6)
 
@@ -332,7 +376,7 @@ Read from `crates/sentinel-core/src/shp1.rs` on `main`:
 - `ClientRole` is `Desktop | Squant | Admin` (serde `lowercase`).
 - `HostEvent` is a `#[serde(tag = "event")]` enum. SPEC-0026 §0.5.1 says "later milestones add ops and DTO variants but never change the header, a frame kind or an existing field or name".
 
-Every proposal below is a new op string, a new enum variant or a new DTO. No header, frame kind, flag or existing name changes. Two items need SPEC-0026's explicit agreement because they extend *transport* rules rather than the codec, and are marked **(transport)**.
+Every proposal below is a new op string, a new enum variant or a new DTO. No header, frame kind, flag, ceiling, `request_id` rule or existing name changes (**Tech Lead constraint, 2026-12-09: the frozen codec does not change**); §5.5 checks every flow against `shp1.rs` frame by frame. The only rules beyond the codec are **host-side policy** (which role a channel accepts, the inner-op table, queue bounds), marked **(policy)**.
 
 ### 5.1 New and changed `ControlOp`s (request X-16-A2-1, X-15-A2-1)
 
@@ -348,9 +392,11 @@ Every proposal below is a new op string, a new enum variant or a new DTO. No hea
 | `squant.runtime.config` | `SquantRuntime` | `{}` → `SquantHostConfigDto` |
 | `squant.watchlist.members` | `SquantRuntime` | `{ name }` → `{ figis }` |
 | `squant.event.publish` | `SquantRuntime` | `{ topic, payload_json }` → `{}`; the host fans it out per the topic table (§5.2) |
+| `squant.work.next` | `SquantRuntime` | `{ max: 1..=8 }` → `{ items: [WorkItemDto] }` (long poll, ≤ 25 s; §5.5) |
+| `squant.work.result` | `SquantRuntime` | `{ work_id, result_json? \| spool? \| error? }` → `{}` (§5.5) |
 | `llm.list_profiles`, `llm.plan`, `llm.stream`, `llm.complete_structured`, `llm.cancel` | **+ `SquantRuntime`** (Squant keeps them, default 2) | unchanged; both roles share the `Squant` daily sub-ledger and the `role:squant` audit tag |
 
-- **New `ClientRole::SquantRuntime`** (`"squant_runtime"`) is a new variant, accepted only on the stdio channel of a runtime the host spawned. `ClientRole::Squant` is accepted only on the stdio channel of a SQuant app the host spawned. **(transport)** The named endpoint refuses both.
+- **New `ClientRole::SquantRuntime`** (`"squant_runtime"`) is a new variant, accepted only on the stdio channel of a runtime the host spawned. `ClientRole::Squant` is accepted only on the stdio channel of a SQuant app the host spawned. **(policy)** The named endpoint refuses both.
 - **New `HostEvent` variants:**
   - `SquantEvent { topic, payload_json }`, routed per §5.2;
   - `SquantAppCommand { command: "focus" | "open", target? }`, to the app only;
@@ -358,7 +404,7 @@ Every proposal below is a new op string, a new enum variant or a new DTO. No hea
   - `TerminalOpenRequested { code, figi?, modifier? }`, to Desktop only.
 
   `HostEvent` today is pushed to Desktop connections only (SPEC-0026 §4.6.1). The request adds the per-variant audience.
-- **(transport) Bidirectional runtime channel.** On the runtime channel, the host also sends `ControlReq` frames: it forwards `squant.call` as inner requests with `{ caller_role, caller_instance, op, payload_json }`. `request_id` parity tells the originators apart: odd from the host, even from the runtime. Frames and kinds are unchanged; only the direction rule of that one channel is new.
+- **Runtime channel: pull, not push** (replaces the first draft's "bidirectional channel", in which the host sent `ControlReq` frames). The runtime is an ordinary client: it fetches forwarded calls with the long poll `squant.work.next` and returns results with `squant.work.result`. The host never sends a `ControlReq`, so no direction rule changes (§5.5).
 
 ### 5.2 Inner-op classification (every control op and topic of SPEC-0015/0016/0018)
 
@@ -443,6 +489,70 @@ UTF-8 JSON with sorted keys, no whitespace, integers only (sizes and limits) and
 
 `content_sha256` = SHA-256 of exactly these bytes. Field ids and effect ids come from closed lists in SPEC-0016 A2 §4.17, so the desktop's label table covers each of them.
 
+### 5.5 Frame-by-frame check against `shp1.rs` (Tech Lead constraint: the codec does not change)
+
+**What the codec validates**, read on `main` (`crates/sentinel-core/src/shp1.rs`):
+- **`Shp1Header::decode`** checks five things:
+  - `magic == "SHP1"`;
+  - `version == 1`;
+  - the kind is one of the seven `FrameKind`s;
+  - `flags` has no bit but `SHP1_FLAG_BINARY_SECRET`, and that bit only on `ControlReq`;
+  - `payload_len` ≤ the per-kind ceiling of `FrameKind::max_payload_len`: 4 MiB, except 256 KiB for `DataHubEnvelope` and 64 KiB for a binary-secret frame.
+- **`request_id` rule** (`FrameKind::request_id_rule`): non-zero for `ControlReq`, `ControlResp` and `LlmStreamEvent`; zero for `DataHubEnvelope`, `Heartbeat` and `HostEvent`; any value for `Error`.
+- **`check_handshake`:** before authentication, only JSON `ControlReq`, `ControlResp` or `Error`, each ≤ 1 KiB.
+- **`decode_payload`:** the length matches, and JSON is UTF-8.
+- **Payload DTOs:**
+  - `ControlRequest { op, payload }` is `deny_unknown_fields`;
+  - `ControlResponse { op, payload }`;
+  - `HostEvent` is a closed `#[serde(tag = "event")]` enum, so a new event is a new variant.
+- **What the codec does not check:** **direction**. That `ControlReq` is the client's frame and `HostEvent` the host's is SPEC-0026 text, enforced by each side's reader. This design keeps those directions exactly: **the host never sends `ControlReq`, and no client ever sends `HostEvent`, `Heartbeat` or `DataHubEnvelope`.**
+
+**Runtime channel: pull model, no host-initiated requests.** This replaces the "bidirectional channel" of the first draft, which needed the host to send `ControlReq`. The runtime is an ordinary client, and work is fetched with a long poll.
+
+| Step | Frame (sender → receiver) | `request_id` | Flags | Payload, limit | Fits because |
+|---|---|---|---|---|---|
+| 0. Pairing key | — (a hex line on stdin before any frame, as the host's own token, SPEC-0026 §4.3.2) | — | — | 65 bytes | not an `SHP1` frame |
+| 1. Handshake | `ControlReq` Hello (runtime → host), `ControlResp` Challenge, `ControlReq` Auth, `ControlResp` Ready | non-zero | 0 | ≤ 1 KiB pre-auth | exactly SPEC-0026 §4.3.2. `client_role: "squant_runtime"` is a new `ClientRole` variant (a DTO addition) |
+| 2. Ask for work | `ControlReq { op: "squant.work.next", payload: { max: 1..=8 } }` (runtime → host) | runtime-chosen, non-zero | 0 | small | client request |
+| 3. Work arrives | `ControlResp { op: "squant.work.next", payload: { items: [ { work_id, kind: "call" \| "call_arrow" \| "cancel", caller_role, caller_instance, op, payload_json } ] } }` (host → runtime); after 25 s with nothing queued, `items: []`. The runtime immediately re-polls | same as step 2 | 0 | ≤ 8 × 256 KiB `payload_json` + envelope < 4 MiB | response to the runtime's own request |
+| 4. Result | `ControlReq { op: "squant.work.result", payload: { work_id, result_json? (≤ 1 MiB) \| spool? (SpoolRefDto) \| error? } }` (runtime → host) → `ControlResp {}` | new non-zero | 0 | < 4 MiB | client request |
+| 5. Tags, config, watchlists, LLM | `ControlReq` `squant.record_tag` / `squant.runtime.config` / `squant.watchlist.members` / `llm.*` → `ControlResp` (and `LlmStreamEvent` for `llm.stream`, `request_id` of the request) | non-zero | 0 | as each op | client requests, as SPEC-0026 already does for `llm.*` |
+| 6. Events out | `ControlReq { op: "squant.event.publish", payload: { topic, payload_json (≤ 64 KiB) } }` → `ControlResp {}` | non-zero | 0 | ≤ 64 KiB | client request |
+| 7. Errors | `Error { code, message }` (host → runtime) for a refused request | that request's id | 0 | small | `Error` allows any id |
+
+- **Flow control.**
+  - The runtime keeps at most **one** `squant.work.next` outstanding, and asks for at most `max` items, where `max` is its free capacity (≤ 8). The host queues the rest per caller.
+  - When a caller has more than 32 queued calls, the host answers that caller's next `squant.call` with `Error { code: "BUSY" }`. The bound on outstanding calls is the caller's, not the codec's.
+  - Cancellation is a `kind: "cancel"` item in the next poll.
+- **Reconnect.** There is none: the channel is the runtime's stdio. On runtime exit, every queued and in-flight `work_id` fails toward its caller with `RUNTIME_UNAVAILABLE`. A new runtime gets a new channel and `K_pair`. `work_id` is 128-bit random and never reused.
+- **Binary-secret flag.** Never used on the runtime channel or the app channel. It stays allowed only on the client's `ControlReq` for `vault.unlock`/`vault.put_secret`, and those ops are Desktop/Admin-only.
+- **Arrow.** No Arrow byte travels in any frame, in either direction. Results go through the spool (§5.3), and the frame carries `SpoolRefDto` (JSON, ~300 bytes).
+
+**App and desktop calls.**
+
+| Flow | Frames | Fits because |
+|---|---|---|
+| `squant.call` | `ControlReq { op: "squant.call", payload: { op, payload_json ≤ 256 KiB } }` (client → host) → `ControlResp { op: "squant.call", payload: { result_json ≤ 1 MiB } }` or `Error` | client request, response with the same non-zero id; < 4 MiB |
+| `squant.call_arrow` | same request → `ControlResp { payload: { spool: SpoolRefDto } }`; then `ControlReq squant.spool_release { spool_id }` → `ControlResp {}` | as above; no binary payload |
+| Result spool hand-off | the file is written by the runtime and read by the caller **outside** `SHP1`; only `SpoolRefDto { spool_id, path, byte_len, sha256, rows, expires_at }` travels, as JSON | no frame carries Arrow, so S3 holds and the codec is untouched |
+| Events to the apps | `HostEvent` (host → app or desktop), `request_id = 0`, new variants `SquantEvent { topic, payload_json ≤ 64 KiB }`, `SquantAppCommand`, `SquantAppState`, `TerminalOpenRequested` | host push of a closed-enum variant; `HostEvent::validate` gains arms for them (code, not codec) |
+| `squant.app.launch`, `squant.app.status`, `squant.terminal.open` | `ControlReq` → `ControlResp` | client requests |
+
+**Verdict: everything fits the frozen codec.** No header, frame kind, flag, ceiling or `request_id` rule changes. The additions are:
+- new op strings;
+- the `ClientRole::SquantRuntime` variant;
+- four `HostEvent` variants;
+- new payload DTOs.
+
+SPEC-0026 §0.5.1 allows all of these ("later milestones add ops and DTO variants but never change the header, a frame kind or an existing field or name").
+
+The rest is **host-side policy, not codec**:
+- a role is accepted only on its own kind of channel;
+- the inner-op table;
+- the queue bounds.
+
+**No codec version 2 is needed.**
+
 ## 6. Code location and build
 
 ### 6.1 `apps/squant` (Tech Lead direction)
@@ -493,16 +603,16 @@ UTF-8 JSON with sorted keys, no whitespace, integers only (sizes and limits) and
 |---|---|---|---|
 | SPEC-0015 | **M1** (#82) | **Unchanged.** Pure compiler, catalog, registry. | — |
 | SPEC-0015 | **M2** | Unchanged in substance: Python SDK, worker execution, `control` router, Wave 6 hooks. The router now runs inside the runtime (M3). | SPEC-0009 M1 |
-| SPEC-0015 | **M3** | **Rewritten: "SQuant runtime & proxies".** `sentinel-squant-runtime` binary and `src/runtime/**` (composition root: pool, router, `RecordTagSource` / `WatchlistSource` / config over the channel, result spool, approval store); desktop `src-tauri/src/squant/**` becomes an `SHP1` proxy (no `WorkerPool`); `check_deps.py` drops `sentinel-desktop → sentinel-squant`; `uv` sidecar next to the runtime. | M2; **SPEC-0026 M-SQ** (X-15-A2-1, X-16-A2-1); SPEC-0006 A4.1 (desktop host client) |
+| SPEC-0015 | **M3** | **Rewritten: "SQuant runtime & proxies".** `sentinel-squant-runtime` binary and `src/runtime/**` (composition root: pool, router, `RecordTagSource` / `WatchlistSource` / config over the channel, result spool, approval store); desktop `src-tauri/src/squant/**` becomes an `SHP1` proxy (no `WorkerPool`); `check_deps.py` drops `sentinel-desktop → sentinel-squant`; `uv` sidecar next to the runtime. | M2; **SPEC-0026 M3 (SQuant processes)** (X-15-A2-1, X-16-A2-1); SPEC-0006 A4.1 (desktop host client) |
 | SPEC-0009 | **M1** (#83) | **Unchanged.** The crate code is process-agnostic; the M1 test tag source is unchanged. | — |
 | SPEC-0009 | **M2** | Unchanged code; `JupyterManager::new` now runs in the runtime, so its DACL (#48) protects the runtime; S-M2-17 is retargeted; `frame_ancestors` names the SQuant app; the result spool sits under the already read-denied `<squant_home>/state/`. | M1; SPEC-0015 M2 |
 | SPEC-0016 | **M1** (#88) | **Unchanged deliverables** plus the import-boundary test and `shared/host.ts` (§6.3). Its `QNT` panel is the **interim** in-launchpad demo panel (Studio / Help / Featured tabs) until M1.1. | SPEC-0020 M1 |
 | SPEC-0016 | **M1.1** *(new)* | Creates `apps/squant` (§6), moves `studio/`, `help/`, `featured/`, `sqq/` (and SPEC-0018's `assistant/` if present), SQuant window CSP without `frame-src`, capabilities, demo-only unpaired mode; desktop `QNT` becomes the **launcher panel**, which in this milestone starts the app **unpaired (demo-only)** itself — a process with no channel and no role — and shows "Demo only"; `check_deps.py` row; captures move to `apps/squant`. | M1; SPEC-0020 M2 (merged); **ADR-0003 §12 governance text applied** (new top-level directory) |
-| SPEC-0016 | **M2** | Studio core in the runtime (all of today's M2), the approval protocol (runtime side) and the desktop approval inbox, the paired launch (`squant.app.launch` replaces M1.1's unpaired spawn, which is deleted), live wiring of both apps through `squant.call`. | SPEC-0009 M1; SPEC-0015 M2 + M3; SPEC-0020 M2; **SPEC-0026 M-SQ**; M1.1 |
+| SPEC-0016 | **M2** | Studio core in the runtime (all of today's M2), the approval protocol (runtime side) and the desktop approval inbox, the paired launch (`squant.app.launch` replaces M1.1's unpaired spawn, which is deleted), live wiring of both apps through `squant.call`. | SPEC-0009 M1; SPEC-0015 M2 + M3; SPEC-0020 M2; **SPEC-0026 M3 (SQuant processes)**; M1.1 |
 | SPEC-0016 | **M3** | Notebook engine in the SQuant app: frames, bridge, frame guard, Voilà App views, SQuant window `frame-src`. **No SPEC-0020 CSP edit is needed** (D-CSP-1 withdrawn). | SPEC-0009 M2; M2; ADR-0002 §8 text applied |
 | SPEC-0018 | **M1-UI** | Path moves to `apps/squant/src/assistant/**`; it starts after SPEC-0016 M1.1. (If it merged earlier at the old path, M1.1 moves it.) | SPEC-0016 M1.1 |
 | SPEC-0018 | **M1-core** | Unchanged (crate code, runs in the runtime). | SPEC-0009 M1, SPEC-0015 M2 |
-| SPEC-0018 | **M2** | `GatewayIpcClient` becomes an `LlmPort` over the runtime's host channel (`llm.*` as `squant_runtime`); no named endpoint, no `K_squant`. | SPEC-0026 M-SQ + M2 (LLM); SPEC-0016 M3 |
+| SPEC-0018 | **M2** | `GatewayIpcClient` becomes an `LlmPort` over the runtime's host channel (`llm.*` as `squant_runtime`); no named endpoint, no `K_squant`. | SPEC-0026 M3 (SQuant processes) + M2 (LLM); SPEC-0016 M3 |
 
 **What changes for the in-flight PRs:**
 - **#82:** nothing.
@@ -517,33 +627,35 @@ Every mechanism specified above. Each criterion lives in the owner Spec's §7; "
 
 | # | Mechanism | Owner (milestone) | Needs | Binary criterion |
 |---|---|---|---|---|
-| 1 | Host spawns the SQuant app, stdio channel, `K_pair` handshake, single instance | SPEC-0026 M-SQ (X-16-A2-1) | SPEC-0026 M1 (server, handshake) | X-16-A2-1 item 7 plus: a second `squant.app.launch` yields one process; a bad MAC or second `Hello` kills the child; the named endpoint refuses `squant` |
-| 2 | EOF lifetime of the app and the runtime (no Job Object in the host) | SPEC-0026 M-SQ; SPEC-0016 §4.18 (app side); SPEC-0015 M3 (runtime side) | — | spike S-SQ-2; SPEC-0015 M3 "exits within 5 s of stdin EOF" |
+| 1 | Host spawns the SQuant app, stdio channel, `K_pair` handshake, single instance | SPEC-0026 M3 (SQuant processes) (X-16-A2-1) | SPEC-0026 M1 (server, handshake) | X-16-A2-1 item 7 plus: a second `squant.app.launch` yields one process; a bad MAC or second `Hello` kills the child; the named endpoint refuses `squant` |
+| 2 | EOF lifetime of the app and the runtime (no Job Object in the host) | SPEC-0026 M3 (SQuant processes); SPEC-0016 §4.18 (app side); SPEC-0015 M3 (runtime side) | — | spike S-SQ-2; SPEC-0015 M3 "exits within 5 s of stdin EOF" |
 | 3 | Unpaired = demo-only | SPEC-0016 M1.1 | — | SPEC-0016 §7 M1.1 "Unpaired means demo-only" |
-| 4 | Runtime process, `squant_runtime` role, bidirectional channel | SPEC-0026 M-SQ (X-15-A2-1); SPEC-0015 M3 | SPEC-0009 M1, SPEC-0015 M2 | SPEC-0015 §7 M3 "Runtime" |
-| 5 | `squant.record_tag` for `SquantRuntime` only | SPEC-0026 M-SQ (X-15-A2-1 item 3) | SPEC-0027 reserved entry (X-09-A2-3 item 1) | Desktop/Squant/Admin get `FORBIDDEN_ROLE`; SPEC-0015 §7 M3 "Runtime" (tag via channel) |
-| 6 | `squant.call*`, inner-op table, caller-role stamping | SPEC-0026 M-SQ (table in `shp1.rs`); SPEC-0015 M3 (runtime dispatch) | #4 | X-16-A2-1 item 7; SPEC-0016 §7 M2 "Approvals" (role-dependent behaviour) |
+| 4 | Runtime process, `squant_runtime` role, pull-model channel (§5.5) | SPEC-0026 M3 (SQuant processes) (X-15-A2-1); SPEC-0015 M3 | SPEC-0009 M1, SPEC-0015 M2 | SPEC-0015 §7 M3 "Runtime" |
+| 5 | `squant.record_tag` for `SquantRuntime` only | SPEC-0026 M3 (SQuant processes) (X-15-A2-1 item 3) | SPEC-0027 reserved entry (X-09-A2-3 item 1) | Desktop/Squant/Admin get `FORBIDDEN_ROLE`; SPEC-0015 §7 M3 "Runtime" (tag via channel) |
+| 6 | `squant.call*`, inner-op table, caller-role stamping | SPEC-0026 M3 (SQuant processes) (table in `shp1.rs`); SPEC-0015 M3 (runtime dispatch) | #4 | X-16-A2-1 item 7; SPEC-0016 §7 M2 "Approvals" (role-dependent behaviour) |
 | 7 | Result spool (S3/D4) | SPEC-0015 M3 (writer); SPEC-0016 §4.18 and SPEC-0015 §4.9 (readers) | #6 | SPEC-0015 §7 M3 "Runtime" (100,000 rows, no JSON, `BUSY`, deletion) |
 | 8 | Approval protocol and main-app inbox | SPEC-0016 M2 (runtime store and desktop inbox) | #6; SPEC-0009 §4.8.1 `read_record`/`write_record` | SPEC-0016 §7 M2 "Approvals", "Inbox renders only runtime data" |
-| 9 | `HostEvent` audiences, `SquantEvent` fan-out | SPEC-0026 M-SQ (X-16-A2-1 item 4) | #1, #4 | `approval.pending` never reaches a Squant channel (X-16-A2-1 criterion) |
-| 10 | Deep links both ways, `terminal.open` limits | SPEC-0026 M-SQ (host side); SPEC-0016 M2 (both apps) | #1 | rate limit 1/s burst 3; an invalid code or FIGI is refused without reaching the desktop |
+| 9 | `HostEvent` audiences, `SquantEvent` fan-out | SPEC-0026 M3 (SQuant processes) (X-16-A2-1 item 4) | #1, #4 | `approval.pending` never reaches a Squant channel (X-16-A2-1 criterion) |
+| 10 | Deep links both ways, `terminal.open` limits | SPEC-0026 M3 (SQuant processes) (host side); SPEC-0016 M2 (both apps) | #1 | rate limit 1/s burst 3; an invalid code or FIGI is refused without reaching the desktop |
 | 11 | `QNT` launcher (M1.1 unpaired, M2 paired) | SPEC-0016 M1.1 / M2 | #1 for M2 | SPEC-0016 §7 M1.1 "Launcher", M2 "Paired launch" |
 | 12 | SQuant window CSP and capabilities; main CSP unchanged | SPEC-0016 M1.1 (M3 adds `frame-src`) | — | SPEC-0016 §7 M1.1 (exact-match, built binary), M3 (CSP strings) |
 | 13 | `apps/squant` aliases, no-fork and version-parity tests | SPEC-0016 M1.1 | SPEC-0020 (owner of `ui`/`styles`, unchanged) | SPEC-0016 §7 M1.1 "No fork" |
 | 14 | Import-boundary test, `shared/host.ts` | SPEC-0016 M1 (#88) | — | SPEC-0016 §7 M1 (two new items) |
 | 15 | S1 rows: `sentinel-squant-app`; desktop loses `sentinel-squant` | SPEC-0016 M1.1; SPEC-0015 M3 | — | `check_deps.py --self-test` cases |
-| 16 | Restrictive DACL on the runtime (#48) | SPEC-0009 M2 (code); runs in the runtime | spike S-M2-17 (retargeted) | SPEC-0009 S-M2-17 |
+| 16 | Runtime self-hardening: restrictive DACL on Windows (#48), `PR_SET_DUMPABLE 0` on Linux (`sys::harden_current_process`) | SPEC-0009 M2 (function); SPEC-0015 M3 (called first in the runtime's `main`) | spike S-M2-17 (retargeted) | SPEC-0009 S-M2-17; SPEC-0015 §7 M3 "Runtime" (Linux: `/proc/<runtime>/environ` unreadable to a same-user process) |
 | 17 | DACL on host and desktop | SPEC-0026 (X-09-A3-2) | X-09-A2-4 crate choice | owner Spec's criterion |
 | 18 | Spool unreadable by sandboxed Python | SPEC-0015 M3 (places it under `<squant_home>/state/spool`) | SPEC-0009 M1's existing `state` read-deny (no change) | SPEC-0015 §7 M3 "Runtime": a worker `open()` of a spool file raises `PermissionError` |
 | 19 | RAM split and measurement | SPEC-0016 M1.1 (base recorded), M3 (session); SPEC-0015 M3 (runtime); SPEC-0009 M2 (server, kernel) | — | SPEC-0016 §7 M3 RAM item (A2 values) |
 | 20 | SPEC-0013 G1 extract runtime | SPEC-0013 (X-09-A3-1) | #4 pattern | owner Spec's criterion |
 
-**SPEC-0026 milestone.** "M-SQ" is a placeholder. The Tech Lead names it, and it may be part of SPEC-0026 M2. It needs SPEC-0026 M1 (host, server, handshake, RBAC) and delivers:
-- the spawn and stdio channels;
-- the two roles' channel scoping;
-- the ops of §5.1;
+**SPEC-0026 milestone: M3 — SQuant processes** (named by the Tech Lead, 2026-12-09; after M2, DataHub/LLM serving). It needs SPEC-0026 M1 (host, server, handshake, RBAC) and delivers:
+- the spawn and stdio channels of both processes;
+- the role-to-channel policy;
+- the ops of §5.1 with the pull model of §5.5;
 - the routing table of §5.2;
 - the event audiences.
+
+The `llm.*` part for `SquantRuntime` follows SPEC-0026 M2 (LLM serving), which comes first.
 
 It does not need SPEC-0012 (only the `llm.*` part does, as today).
 
@@ -562,17 +674,17 @@ It does not need SPEC-0012 (only the `llm.*` part does, as today).
   10. Update the `shp1.rs` doc comment of `ClientRole::Squant` to "the SQuant Studio app process".
 - **X-15-A2-1 → SPEC-0026 (Tech Lead): SQuant runtime process.**
   1. The host spawns `sentinel-squant-runtime` lazily on the first `squant.*` op, with the same stdio and `K_pair` scheme and role `squant_runtime`; it restarts it on the next op after a crash; the runtime's absence is `RUNTIME_UNAVAILABLE`.
-  2. New `ClientRole::SquantRuntime` (`"squant_runtime"`) and the **bidirectional** channel profile of §5.1 (transport).
-  3. Ops `squant.record_tag` (moved from Desktop to `SquantRuntime` only; supersedes the role in X-09-A2-3 item 2), `squant.runtime.config`, `squant.watchlist.members`, `squant.event.publish`; `llm.*` allowed for `SquantRuntime` on the Squant sub-ledger.
+  2. New `ClientRole::SquantRuntime` (`"squant_runtime"`), accepted only on a runtime channel (host-side policy). Forwarded calls use the pull ops `squant.work.next` / `squant.work.result` (§5.5): no direction or codec change.
+  3. Ops `squant.record_tag` (moved from Desktop to `SquantRuntime` only — the **Desktop role loses it**, §4.5.1; supersedes the role in X-09-A2-3 item 2 and in its SPEC-0026 targets (a), (b), (d) and (e); target (c), `record_mac_input()` and the golden vector are unchanged), `squant.runtime.config`, `squant.watchlist.members`, `squant.event.publish`, `squant.work.next`, `squant.work.result`; `llm.*` allowed for `SquantRuntime` on the Squant sub-ledger.
   4. `host.toml` gains a `[squant]` table: `projects_root`, `squant_home` (default `<data_root>/squant`), `max_studio_servers`, `max_app_servers`, `max_kernels`.
   5. X-09-A2-3 items 1 (reserved vault entry, SPEC-0027) and 4 stand; item 3 (desktop `RecordTagSource`) is replaced by SPEC-0015 M3's runtime implementation.
 - **X-09-A3-1 → SPEC-0013 (G1).** Resolve G1 by building `SquantParseEngine` in a `[[bin]]` of `crates/sentinel-extract` (S1 allows `sentinel-extract → sentinel-squant`). The host spawns it like the SQuant runtime, and it receives `SandboxRoots` and a `RecordTagSource` over its own channel (role `squant_runtime`, or a sibling role named by SPEC-0026). This replaces X-09-A2-1 items (4)–(5)'s "name the process". Until it lands, SPEC-0013's pools are not built in a release build (unchanged).
-- **X-09-A3-2 → SPEC-0026: process DACLs.**
+- **X-09-A3-2 → SPEC-0026: process hardening of `sentinel-host` and the desktop.**
   - With the split, a native-code compromise of the SQuant app is same-user native code. On Windows it can read the memory of any process with a default DACL, which includes the desktop (`K_desktop`) and the host (`K`, vault).
-  - Request: apply the restrictive DACL of SPEC-0009 §4.1 to `sentinel-host` and to the desktop, in the crate SPEC-0026 picks under X-09-A2-4. The desktop half is gated by a spike equivalent to S-M2-17, because WebView2 runs there.
-  - On Linux, Yama `ptrace_scope ≥ 1` already stops the SQuant app (a grandchild of the desktop, not an ancestor) from attaching to the desktop or the host.
+  - Request: apply the restrictive DACL of SPEC-0009 §4.1 to `sentinel-host` and to the desktop, in the crate SPEC-0026 picks under X-09-A2-4. The desktop half is gated by a spike equivalent to S-M2-17, because WebView2 runs there. On Linux, make `sentinel-host` non-dumpable at start (`PR_SET_DUMPABLE 0`): the desktop is its parent, and Yama 1 lets an ancestor attach (§4.5.1).
+  - On Linux, Yama `ptrace_scope ≥ 1` already stops the SQuant app (a child of the host, a grandchild of the desktop) from attaching to the desktop or the host, which are its ancestors.
 - **X-16-A2-2 → SPEC-0020: chrome and CSP.**
-  1. **Withdraw D-CSP-1 / A5 for the main window.** The main `csp`/`devCsp` stay the A4.1 strings. The follow-up PR `fix/spec-0020-a5-studio-frame-src` is not opened (it was approved but never applied), and the A5 number is released or reused by SPEC-0020.
+  1. **Withdraw D-CSP-1 for the main window; A5 becomes a tombstone** (Tech Lead decision, 2026-12-09: the number is not reused). SPEC-0020 records exactly one line: "A5 — withdrawn by ADR-0003: the main window gets no `frame-src`". The main `csp`/`devCsp` stay the A4.1 strings. The follow-up PR `fix/spec-0020-a5-studio-frame-src` is not opened (it was approved but never applied). The SQuant window's own CSP is in `apps/squant/src-tauri/tauri.conf.json`, owned by **SPEC-0016**: M1.1 sets it without `frame-src`, M3 inserts `frame-src http://127.0.0.1:*` (the exact string is in §4.4 and SPEC-0016 §4.18). SPEC-0020 owns no part of it.
   2. Export the titlebar, drag region and `WindowController` from the UI kit (`src/ui/chrome/**`), so `apps/squant` reuses them through `@sentinel/ui`.
   3. Declare `apps/squant` a read-only consumer of `src/ui/**` and `src/styles/**` (no API change).
   4. Optional: a titlebar notification slot for the approval inbox count.
@@ -596,8 +708,8 @@ It does not need SPEC-0012 (only the `llm.*` part does, as today).
 
 | Id | Item | Gates |
 |---|---|---|
-| S-SQ-1 | A GUI-subsystem Tauri executable on Windows reads its inherited stdin/stdout pipes, and no `msedgewebview2.exe` of the app holds those pipe handles (handle enumeration in a test harness). If one does, the app clears `HANDLE_FLAG_INHERIT` on its std handles through a reviewed `sys` wrapper (SPEC-0009 §4.14 rule) before creating the WebView. | SPEC-0026 M-SQ, SPEC-0016 M2 |
-| S-SQ-2 | Host killed hard (`TerminateProcess` / `SIGKILL`): app and runtime exit within 5 s on Windows and Linux (EOF watchdog); runtime kernels die with the runtime. | SPEC-0026 M-SQ |
+| S-SQ-1 | A GUI-subsystem Tauri executable on Windows reads its inherited stdin/stdout pipes, and no `msedgewebview2.exe` of the app holds those pipe handles (handle enumeration in a test harness). If one does, the app clears `HANDLE_FLAG_INHERIT` on its std handles through a reviewed `sys` wrapper (SPEC-0009 §4.14 rule) before creating the WebView. | SPEC-0026 M3 (SQuant processes), SPEC-0016 M2 |
+| S-SQ-2 | Host killed hard (`TerminateProcess` / `SIGKILL`): app and runtime exit within 5 s on Windows and Linux (EOF watchdog); runtime kernels die with the runtime. | SPEC-0026 M3 (SQuant processes) |
 | S-SQ-3 | Focus of the existing SQuant window on `QNT` (Windows foreground lock; `AllowSetForegroundWindow` from the desktop). | SPEC-0016 M2 |
 | S-M1.1-1 | SQuant app base RAM (§4.6) on the built binary. | SPEC-0016 M1.1 (recorded), M3 (budget) |
 | S-M3-3 (extended) | Tauri IPC unreachable from the notebook iframe in the SQuant window, on Windows **and Linux** ([T1]). On Linux, if reachable, the result is recorded and bounded to Squant-role ops. | SPEC-0016 M3 |
@@ -659,6 +771,8 @@ It does not need SPEC-0012 (only the `llm.*` part does, as today).
 
 ## 12. Proposed AGENTS.md text (`PROPOSED`; applied by the Tech Lead after owner approval)
 
+This section stays proposed text. This PR edits no `AGENTS.md`. The Tech Lead applies the text byte for byte in a separate governance PR **after #111 merges** and after the owner approves the wording.
+
 ### 12.1 `/AGENTS.md` §2 — new workspace-map line (after `apps/desktop/`)
 
 > - `apps/squant/` — SQuant Studio app (ADR-0003): a separate Tauri 2 executable and window, treated as untrusted, spawned and paired by `sentinel-host`, speaking `SHP1` only as `ClientRole::Squant`. It hosts the Studio, Help Center, Featured, SQQ Builder/Reference and the notebook frames; it reuses `apps/desktop/src/ui/**` and `src/styles/**` read-only and links no workspace crate other than `sentinel-core`.
@@ -701,19 +815,24 @@ Append to the `crates/sentinel-host/` bullet:
 ### 12.6 Superseded proposed text of ADR-0002 §8
 
 - §8.3 (S1 clarification): every "desktop CSP" and "main document" in it reads "SQuant app CSP" and "SQuant app document". The final sentence becomes: "The main desktop window loads no loopback frame and its CSP has no `frame-src`; `apps/desktop` and `apps/squant` import no HTTP or WebSocket client."
-- §8.4 first bullet: "embedded by the desktop only in a sandboxed cross-origin iframe" → "embedded only by the SQuant app (ADR-0003) in a sandboxed cross-origin iframe". "Policy … is held by the Rust host" → "… held by the SQuant runtime and tagged by `sentinel-host`".
+- §8.4 first bullet:
+  - "embedded by the desktop only in a sandboxed cross-origin iframe" → "embedded only by the SQuant app (ADR-0003) in a sandboxed cross-origin iframe";
+  - "Policy … is held by the Rust host" → "… held by the SQuant runtime and tagged by `sentinel-host`";
+  - "*(e1: or takes over the desktop's host credentials to have records tagged)*" → "or takes over the SQuant runtime, the only process that can have records tagged (ADR-0003 §4.5.1)".
 - The ADR-0002 note (s1) records this.
 
 ## 13. Merge gate
 
 - `apps/squant` is a new top-level directory outside the closed map. SPEC-0016 **M1.1** merges only after the §12.1 line (and §12.3) is applied on `main`.
-- SPEC-0015 M3 and SPEC-0016 M2 merge only after §12.2/§12.4 are applied **and** SPEC-0026 M-SQ is on `main`.
+- SPEC-0015 M3 and SPEC-0016 M2 merge only after §12.2/§12.4 are applied **and** SPEC-0026 M3 (SQuant processes) is on `main`.
 - #82, #83 and #88 are not gated by this ADR.
 
 ## 14. Open questions
 
-- **Q1 (owner).** Accept the re-split sub-budgets of §4.6 (total unchanged; stricter components, decided by measurement)?
-- **Q2 (owner).** A main-terminal SQQ panel (a new command reusing the moved `sqq/` module) in a later milestone?
-- **Q3 (owner).** Start the runtime at host boot when any approved schedule exists (≈ 30 MB idle, counted in the terminal budget), instead of on first SQuant use?
-- **Q4 (Tech Lead).** Name and place SPEC-0026 "M-SQ" (inside M2, or its own milestone after M1).
-- **Q5 (Tech Lead).** The SPEC-0020 A5 number: release it, or reuse it for the chrome export of X-16-A2-2 item 2.
+*Status (2026-12-09):* the Tech Lead has put Q1–Q3 to the owner with recommendations (Q1 accept; Q2 yes, later; Q3 yes, only when at least one schedule is enabled). **They are awaiting the owner.** Q4 and Q5 are decided.
+
+- **Q1 (owner — awaiting).** Accept the re-split sub-budgets of §4.6 (total unchanged; stricter components, decided by measurement)?
+- **Q2 (owner — awaiting).** A main-terminal SQQ panel (a new command reusing the moved `sqq/` module) in a later milestone?
+- **Q3 (owner — awaiting).** Start the runtime at host boot when any approved schedule exists (≈ 30 MB idle, counted in the terminal budget), instead of on first SQuant use?
+- **Q4 (Tech Lead) — decided 2026-12-09:** SPEC-0026 **M3 — SQuant processes**, after M2.
+- **Q5 (Tech Lead) — decided 2026-12-09:** A5 is not reused. It becomes the one-line tombstone of X-16-A2-2 item 1.
