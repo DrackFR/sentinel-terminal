@@ -403,10 +403,21 @@ def r4_probes(targets, b_file, b_dir, scratch):
         return "no error"
     msgs = {
         "msg_process": message(lambda: subprocess.run([sys.executable, "-c", "0"])),
-        "msg_relative": message(lambda: os.open("x.txt", os.O_WRONLY | os.O_CREAT)),
+        "msg_relative": message(lambda: os.open("rel", os.O_CREAT | os.O_WRONLY)),
         "msg_chdir": message(lambda: os.chdir(scratch)),
     }
     emit({**r, **{"ok_" + k: v for k, v in ok.items()}, **msgs})
+
+def capture_child():
+    out = subprocess.run([sys.executable, "-c", "print(1)"], capture_output=True, text=True, check=True)
+    emit({"stdout": out.stdout.strip()})
+
+def startup_snapshot():
+    from squant._runtime import sitecustomize as guard
+    pairs = list(guard.startup_modules())
+    names = [n for n, _ in pairs] + ["<path>"] * len(guard.startup_path())
+    values = [f for _, f in pairs] + list(guard.startup_path())
+    job.context().emit("results", pa.table({"key": names, "value": values}))
 
 def hold(seconds=20.0):
     time.sleep(seconds)
@@ -1183,13 +1194,7 @@ async fn policy_key_is_never_observable_from_a_worker() {
             "{key}: {r:?}"
         );
     }
-    assert_eq!(
-        format!(
-            "{:?}",
-            sentinel_squant::PolicyMacKey::from_bytes(*common::TEST_POLICY_KEY)
-        ),
-        "[REDACTED]"
-    );
+    // Option B (A2.1): no key exists in this process at all; the scan above covers the worker.
 }
 
 /// §7 (h)–(k), (m) (A2-r4 R4-1/R4-7) through the real pool: `CopyFile2`/`shutil.copy2` onto
@@ -1242,7 +1247,7 @@ async fn r4_copy2_winapi_overlapped_and_messages() {
     }
     assert_eq!(
         r["msg_process"],
-        "process creation is disabled in this SQuant sandbox; a project can allow it in Studio \u{2192} Project settings ([jupyter] allow_subprocess in squant.toml); app runs, publish dry runs and utility jobs never allow it"
+        "process creation is disabled in this SQuant sandbox; a project can allow it in Studio \u{2192} Project settings ([sandbox] allow_subprocess in squant.toml); app runs, publish dry runs and utility jobs never allow it"
     );
     assert_eq!(
         r["msg_relative"],
@@ -1261,5 +1266,69 @@ async fn r4_copy2_winapi_overlapped_and_messages() {
     assert_eq!(
         std::fs::read_to_string(other.join("notebooks").join("x.ipynb")).unwrap(),
         "B notebook"
+    );
+}
+
+/// §7 (j) (A2.1): with `allow_subprocess`, `subprocess.run([...], capture_output=True)` works
+/// (it raises `_winapi.CreatePipe` and `_winapi.CreateProcess`) and captures the output.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn allowed_subprocess_captures_output() {
+    let shared = require_env!();
+    let ctx = Ctx::new(shared, |_| {});
+    let project = manifest_project(&ctx, "capture");
+    let pool = ctx.pool("capture", limits(512, 60_000, 1));
+    let mut spec = ctx.call(&project, "exploits", "capture_child");
+    spec.allow_subprocess = true;
+    let r = results(&run(&pool, spec).await);
+    assert_eq!(r.get("stdout").map(String::as_str), Some("1"), "{r:?}");
+}
+
+/// §4.8.1 (A2.1): every file-backed module loaded when a real worker armed its hook is covered
+/// by the per-spawn start-up set, and the recorded search path is the worker's `sys.path` then.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn startup_set_covers_every_module_loaded_before_the_hook() {
+    let shared = require_env!();
+    let ctx = Ctx::new(shared, |_| {});
+    let project = manifest_project(&ctx, "coverage");
+    let pool = ctx.pool("coverage", limits(512, 60_000, 1));
+    let out = run(&pool, ctx.call(&project, "exploits", "startup_snapshot")).await;
+    out.assert_ok();
+    let batch = out.output("results");
+    let col = |i: usize| {
+        batch
+            .column(i)
+            .as_any()
+            .downcast_ref::<StringArray>()
+            .unwrap()
+            .clone()
+    };
+    let (keys, values) = (col(0), col(1));
+    let canon = |p: &str| dunce::canonicalize(p).unwrap_or_else(|_| std::path::PathBuf::from(p));
+    let (recorded_path, covered) =
+        sentinel_squant::uv_env::startup_coverage(&shared.home, &shared.env).unwrap();
+    let covered: std::collections::BTreeSet<_> = covered
+        .iter()
+        .map(|p| canon(&p.to_string_lossy()))
+        .collect();
+    let mut worker_path = Vec::new();
+    let mut uncovered = Vec::new();
+    for i in 0..keys.len() {
+        if keys.value(i) == "<path>" {
+            worker_path.push(canon(values.value(i)));
+        } else if !covered.contains(&canon(values.value(i))) {
+            uncovered.push(format!("{} {}", keys.value(i), values.value(i)));
+        }
+    }
+    assert!(
+        uncovered.is_empty(),
+        "loaded before the hook but not checked per spawn: {uncovered:#?}"
+    );
+    let recorded: Vec<_> = recorded_path
+        .iter()
+        .map(|p| canon(&p.to_string_lossy()))
+        .collect();
+    assert_eq!(
+        worker_path, recorded,
+        "recorded start-up search path differs from the worker's sys.path"
     );
 }

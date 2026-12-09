@@ -133,23 +133,48 @@ pub fn report(metric: &str, samples: Vec<f64>, budget_ms: f64) {
     );
 }
 
-/// Fixed test key for the signed host state (SPEC-0009 §4.8.1: "M1 tests install a fixed test
-/// key"). Installed once per test binary, before any provisioning or pool.
+/// Fixed test key of the M1 test `RecordTagSource` (SPEC-0009 §4.8.1 A2.1: "M1 tests install a
+/// test tag source that computes the HMAC itself with a fixed test key", standing in for
+/// `sentinel-host`).
 pub const TEST_POLICY_KEY: &[u8; 32] = b"sentinel-squant-test-policy-key!";
 
-struct TestKeySource;
+/// While set, the test source refuses every request (a locked vault).
+pub static TEST_SOURCE_LOCKED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
-impl sentinel_squant::PolicyKeySource for TestKeySource {
-    fn policy_mac_key(
+struct TestTagSource;
+
+impl sentinel_squant::RecordTagSource for TestTagSource {
+    fn record_tag(
         &self,
-    ) -> Result<sentinel_squant::PolicyMacKey, sentinel_squant::SQuantError> {
-        Ok(sentinel_squant::PolicyMacKey::from_bytes(*TEST_POLICY_KEY))
+        req: &sentinel_squant::RecordTagRequest,
+    ) -> Result<sentinel_squant::RecordTag, sentinel_squant::SQuantError> {
+        use hmac::{KeyInit, Mac};
+        if TEST_SOURCE_LOCKED.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(sentinel_squant::SQuantError::PolicyKeyUnavailable);
+        }
+        let mut mac = <hmac::Hmac<sha2::Sha256> as KeyInit>::new_from_slice(TEST_POLICY_KEY)
+            .map_err(|_| sentinel_squant::SQuantError::PolicyKeyUnavailable)?;
+        mac.update(b"sentinel-squant-record");
+        mac.update(&[0]);
+        mac.update(&(req.rtype as u16).to_be_bytes());
+        mac.update(&1u16.to_be_bytes());
+        mac.update(
+            &u32::try_from(req.scope.len())
+                .unwrap_or(u32::MAX)
+                .to_be_bytes(),
+        );
+        mac.update(req.scope.as_bytes());
+        mac.update(&req.body_sha256);
+        Ok(sentinel_squant::RecordTag::from_bytes(
+            mac.finalize().into_bytes().into(),
+        ))
     }
 }
 
 pub fn install_test_key() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
-        sentinel_squant::install_policy_key_source(std::sync::Arc::new(TestKeySource)).unwrap();
+        sentinel_squant::install_record_tag_source(std::sync::Arc::new(TestTagSource)).unwrap();
     });
 }

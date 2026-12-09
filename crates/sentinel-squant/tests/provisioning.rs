@@ -382,7 +382,10 @@ fn assert_not_editable(env: &InstalledEnv) {
     for entry in std::fs::read_dir(&site).unwrap() {
         let path = entry.unwrap().path();
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
-        assert!(!name.ends_with(".pth"), "unexpected .pth in env: {name}");
+        assert!(
+            !name.ends_with(".pth") || name == sentinel_squant::uv_env::SANDBOX_PTH,
+            "unexpected .pth in env: {name}"
+        );
         let direct = path.join("direct_url.json");
         if name.ends_with(".dist-info") && direct.is_file() {
             let text = std::fs::read_to_string(&direct).unwrap();
@@ -460,8 +463,9 @@ async fn uv_binary_is_pinned_by_hash_and_rechecked_every_run() {
 }
 
 /// I4 / MF-3h: package `.pth` files never run on the host — the licence audit runs the base
-/// interpreter with `-I -S` — and an env whose packages (locked or overlay) ship an executable
-/// `.pth` is refused, because `site` would run it before the guard.
+/// interpreter with `-I -S -B`. A `.pth` that sorts after `00-squant-sandbox.pth` provisions
+/// (it runs under the armed hook); one that sorts before it (`!early.pth`) is refused at
+/// provisioning, naming the file (§4.8 A2.1 review fix, B1).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn package_pth_files_never_run_on_the_host() {
     let shared = require_env!();
@@ -477,7 +481,7 @@ async fn package_pth_files_never_run_on_the_host() {
         &dir.join("wheels"),
         "pthpkg",
         "MIT",
-        &serde_json::json!({ "zz_pthpkg.pth": pth }),
+        &serde_json::json!({ "zz_pthpkg.pth": pth.clone() }),
     );
     std::fs::write(
         dir.join("pyproject.toml"),
@@ -500,23 +504,20 @@ async fn package_pth_files_never_run_on_the_host() {
         &[],
         None,
     );
-    let fp = provisioner.fingerprint(&req).unwrap();
-    let err = provision(&provisioner, req)
-        .await
-        .0
-        .unwrap_err()
-        .to_string();
-    assert!(
-        err.contains("executable .pth") && err.contains("zz_pthpkg.pth"),
-        "{err}"
-    );
+    provision(&provisioner, req).await.0.unwrap();
     assert!(!marker.exists(), "a package .pth ran during provisioning");
-    assert!(!provisioner
-        .env_dir(VenvProfile::Numpy2Default, &fp)
-        .exists());
 
-    // The same package as a user overlay: audited (it is MIT), never executed, refused.
-    let wheel = dir.join("wheels").join("pthpkg-1.0-py3-none-any.whl");
+    // An overlay package whose .pth sorts before the guard's is refused, naming the file, and
+    // leaves no env; nothing of it ran.
+    let wheels = dir.join("early-wheels");
+    make_wheel(
+        shared,
+        &wheels,
+        "earlypkg",
+        "MIT",
+        &serde_json::json!({ "!early.pth": pth }),
+    );
+    let wheel = wheels.join("earlypkg-1.0-py3-none-any.whl");
     let sha = {
         use sha2::Digest;
         hex(&sha2::Sha256::digest(std::fs::read(&wheel).unwrap()))
@@ -525,29 +526,31 @@ async fn package_pth_files_never_run_on_the_host() {
     std::fs::write(
         &overlay,
         format!(
-            "pthpkg @ {} \\\n    --hash=sha256:{sha}\n",
+            "earlypkg @ {} \\\n    --hash=sha256:{sha}\n",
             file_url(&wheel)
         ),
     )
     .unwrap();
     let zero = zero_dep_fixture(shared, tmp.path());
-    let err = provision(
-        &provisioner,
-        request(
-            PythonProject::External {
-                id: "fixzero".into(),
-                dir: zero.dir.clone(),
-                allowlist: zero.allowlist.clone(),
-            },
-            &[],
-            Some(overlay),
-        ),
-    )
-    .await
-    .0
-    .unwrap_err()
-    .to_string();
-    assert!(err.contains("executable .pth"), "{err}");
+    let req = request(
+        PythonProject::External {
+            id: "fixzero".into(),
+            dir: zero.dir.clone(),
+            allowlist: zero.allowlist.clone(),
+        },
+        &[],
+        Some(overlay),
+    );
+    let fp = provisioner.fingerprint(&req).unwrap();
+    let err = provision(&provisioner, req)
+        .await
+        .0
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("!early.pth"), "{err}");
+    assert!(!provisioner
+        .env_dir(VenvProfile::Numpy2Default, &fp)
+        .exists());
     assert!(!marker.exists());
 }
 

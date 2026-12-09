@@ -15,15 +15,18 @@ use sentinel_squant::{
 
 struct Broken;
 
-impl sentinel_squant::PolicyKeySource for Broken {
-    fn policy_mac_key(&self) -> Result<sentinel_squant::PolicyMacKey, SQuantError> {
+impl sentinel_squant::RecordTagSource for Broken {
+    fn record_tag(
+        &self,
+        _req: &sentinel_squant::RecordTagRequest,
+    ) -> Result<sentinel_squant::RecordTag, SQuantError> {
         Err(SQuantError::Unsupported("vault locked".into()))
     }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_failing_key_source_fails_closed() {
-    sentinel_squant::install_policy_key_source(std::sync::Arc::new(Broken)).unwrap();
+    sentinel_squant::install_record_tag_source(std::sync::Arc::new(Broken)).unwrap();
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("state").join("policy").join("a.toml");
     assert!(matches!(

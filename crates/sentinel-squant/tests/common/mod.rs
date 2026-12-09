@@ -85,10 +85,7 @@ pub fn shared() -> Option<&'static Shared> {
     SHARED
         .get_or_init(|| {
             install_test_key();
-            let _ = tracing_subscriber::fmt()
-                .with_max_level(tracing_subscriber::filter::LevelFilter::WARN)
-                .with_test_writer()
-                .try_init();
+            capture_logs();
             for (k, v) in PLANTED_SECRETS {
                 // Edition 2021: set before any worker spawn, never read by the host.
                 std::env::set_var(k, v);
@@ -358,23 +355,125 @@ def progress():
     ctx.emit("small", pa.table({"x": [1, 2, 3]}))
 "#;
 
-/// Fixed test key for the signed host state (SPEC-0009 §4.8.1: "M1 tests install a fixed test
-/// key"). Installed once per test binary, before any provisioning or pool.
+/// Fixed test key of the M1 test `RecordTagSource` (SPEC-0009 §4.8.1 A2.1: "M1 tests install a
+/// test tag source that computes the HMAC itself with a fixed test key", standing in for
+/// `sentinel-host`).
 pub const TEST_POLICY_KEY: &[u8; 32] = b"sentinel-squant-test-policy-key!";
 
-struct TestKeySource;
+/// While set, the test source refuses every request (a locked vault).
+pub static TEST_SOURCE_LOCKED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
-impl sentinel_squant::PolicyKeySource for TestKeySource {
-    fn policy_mac_key(
+struct TestTagSource;
+
+impl sentinel_squant::RecordTagSource for TestTagSource {
+    fn record_tag(
         &self,
-    ) -> Result<sentinel_squant::PolicyMacKey, sentinel_squant::SQuantError> {
-        Ok(sentinel_squant::PolicyMacKey::from_bytes(*TEST_POLICY_KEY))
+        req: &sentinel_squant::RecordTagRequest,
+    ) -> Result<sentinel_squant::RecordTag, sentinel_squant::SQuantError> {
+        use hmac::{KeyInit, Mac};
+        if TEST_SOURCE_LOCKED.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(sentinel_squant::SQuantError::PolicyKeyUnavailable);
+        }
+        let mut mac = <hmac::Hmac<sha2::Sha256> as KeyInit>::new_from_slice(TEST_POLICY_KEY)
+            .map_err(|_| sentinel_squant::SQuantError::PolicyKeyUnavailable)?;
+        mac.update(b"sentinel-squant-record");
+        mac.update(&[0]);
+        mac.update(&(req.rtype as u16).to_be_bytes());
+        mac.update(&1u16.to_be_bytes());
+        mac.update(
+            &u32::try_from(req.scope.len())
+                .unwrap_or(u32::MAX)
+                .to_be_bytes(),
+        );
+        mac.update(req.scope.as_bytes());
+        mac.update(&req.body_sha256);
+        Ok(sentinel_squant::RecordTag::from_bytes(
+            mac.finalize().into_bytes().into(),
+        ))
     }
 }
 
 pub fn install_test_key() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
-        sentinel_squant::install_policy_key_source(std::sync::Arc::new(TestKeySource)).unwrap();
+        sentinel_squant::install_record_tag_source(std::sync::Arc::new(TestTagSource)).unwrap();
     });
+}
+
+/// Everything `tracing` emitted in this test process at TRACE (log canary, §7 A2.1 TL-1).
+pub static CAPTURED_LOGS: std::sync::Mutex<Vec<u8>> = std::sync::Mutex::new(Vec::new());
+
+struct CaptureWriter;
+
+impl std::io::Write for CaptureWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if let Ok(mut logs) = CAPTURED_LOGS.lock() {
+            logs.extend_from_slice(buf);
+        }
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Installs the capturing TRACE subscriber (once per test binary).
+pub fn capture_logs() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let _ = tracing_subscriber::fmt()
+            .with_max_level(tracing_subscriber::filter::LevelFilter::TRACE)
+            .with_writer(|| CaptureWriter)
+            .with_ansi(false)
+            .try_init();
+    });
+}
+
+fn base64(bytes: &[u8], alphabet: &[u8; 64]) -> String {
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let n = (u32::from(chunk[0]) << 16)
+            | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*chunk.get(2).unwrap_or(&0));
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(alphabet[((n >> (18 - 6 * i)) & 63) as usize] as char);
+            }
+        }
+    }
+    out
+}
+
+/// Log canary: the captured output contains neither the test key (raw bytes, lowercase and
+/// uppercase hex, standard and URL-safe base64) nor any of `bodies`.
+pub fn assert_log_canary(bodies: &[&[u8]]) {
+    let logs = CAPTURED_LOGS.lock().unwrap().clone();
+    let hex: String = TEST_POLICY_KEY.iter().map(|b| format!("{b:02x}")).collect();
+    let std64 = base64(
+        TEST_POLICY_KEY,
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/",
+    );
+    let url64 = base64(
+        TEST_POLICY_KEY,
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_",
+    );
+    let needles: Vec<Vec<u8>> = vec![
+        TEST_POLICY_KEY.to_vec(),
+        hex.clone().into_bytes(),
+        hex.to_uppercase().into_bytes(),
+        std64.into_bytes(),
+        url64.into_bytes(),
+    ];
+    for needle in needles
+        .iter()
+        .map(Vec::as_slice)
+        .chain(bodies.iter().copied())
+    {
+        assert!(
+            !needle.is_empty() && !logs.windows(needle.len()).any(|w| w == needle),
+            "log canary: a key encoding or a record body appeared in the tracing output"
+        );
+    }
+    assert!(!logs.is_empty(), "the capturing subscriber saw nothing");
 }
