@@ -120,6 +120,47 @@
 >   - *Timing.* A request is honoured at the next 250 ms housekeeping tick (`HOUSEKEEPING_TICK`), not immediately.
 > - **Optional backstop (option 3a): not taken up at sign-off.** The default `PERIODIC_SNAPSHOT_EVERY` stays 60 s, and the venue builders gain no `SupervisorConfig` parameter. A host-set backstop of about 30 s stays possible as a later amendment; no default changes.
 > - **Tests (§7 Supervisor criterion, new "Snapshot-now handle" item).** PA-1 asked for one supervisor test (one local-book snapshot within one housekeeping tick after the rate-limit window, no `fetch_snapshot` call, a second request inside the window coalesced, nothing for an unsynced instrument). The code covers that in `snapshot_request_publishes_one_local_snapshot_per_window_without_rest`, and adds `snapshot_request_on_an_unsynced_book_is_dropped_not_deferred` and `a_snapshot_published_between_ticks_answers_a_pending_request` for the clearing rules above.
+>
+> **Amendment A6 (2026-12-09, Architect — the recorder refuses venue `kalshi`; owner decision on issue #45 (2026-12-09), "never store Kalshi data; load it on demand only"; cross-reference to SPEC-0036 Amendment A1, rules R1–R5; audited against `main` @ `77ae12d`):** the body is corrected in place (§4.6.1, §4.6.2, §4.6.4, §7); this block lists every change and why. The boundary of the code PR is the closed list in A6.6. It is narrower than §2.
+> - **Numbering.** A1–A5 are taken; A5 is the signed-off PA-1 snapshot-now handle. No Spec, no `docs/ledger.json` entry and no open branch names a SPEC-0007 A6, so this is A6.
+> - **A6.1 — Why.** The §4.6 recorder is venue-generic. It records every `PERP`/`PM` topic, so a host that tees a Kalshi supervisor through `RecordingPublisher`, or calls `watch` on a Kalshi topic, would write `venue=kalshi` segments, ledgers and manifests under `parquet_root`. The `tick_rule_of` table even names Kalshi (`"kalshi" => "fixed:0.01"`, `recorder/writer.rs:291`). The owner decided on issue #45 that Kalshi data is never stored. The basis is the Kalshi Developer Agreement v1.1 §3 and §3.1, which forbid "collecting, caching, aggregating, or storing" the data. SPEC-0036 A1 makes the data on demand and memory only (R1). R2 forbids every storage sink, a recorder segment included, and forbids any log or telemetry field carrying a Kalshi value. SPEC-0036 A1 names this refusal a SPEC-0007 follow-up. A6 is that follow-up. The Kalshi connector itself (§4.3) is unchanged: it still streams live data to the DataHub for on-demand display (SPEC-0036 A1 R4).
+> - **A6.2 — The rule.** The recorder refuses venue `kalshi` unconditionally, at every entry point that could create a segment, a file or a ledger entry. It never writes a Kalshi segment (`.tmp` or `.parquet`), partition directory, `_open.json`, manifest, tombstone, journal entry, `state.json` watch span, coverage entry or gap. It keeps no Kalshi row in its in-memory buffers or instrument state. No configuration, flag or host option turns this off. An envelope is a Kalshi envelope when its topic's `VenueInstrumentKey::venue` **or** its `source_provider` is `kalshi`. Both count, because `MarketTickEnvelope::validate` does not tie the two together and the partition path uses `source_provider` (§4.6.2). The venue string is `crate::stream::kalshi::VENUE`, which is read-only here, so the recorder's write paths carry no `"kalshi"` literal.
+> - **A6.3 — The typed error.** `StreamError` is not extended. §4.7 lists its variants and its `ProviderError` mapping, and a refusal is a recorder failure. The refusal is the existing `StreamError::Recorder` variant. Its message is a new public constant, `pub const KALSHI_NEVER_RECORDED: &str = "venue kalshi is never recorded (owner decision #45)"`, in `stream::recorder`. A caller matches it with `StreamError::Recorder(m) if m.starts_with(KALSHI_NEVER_RECORDED)`, and it maps to `ProviderError::Transport` like every `Recorder` error. Every refusal's message equals the constant, except the recovery refusal of a pending journal, which appends `": pending journal <journal path relative to parquet_root>"` (item 6). Neither the error nor any log line carries a Kalshi instrument key, symbol, price or size (SPEC-0036 A1 R2); a journal path carries none. A refusal logs at most one `debug` line, with no field derived from the envelope. The venue match ignores ASCII case, because venues read back from disk (partition paths, `state.json`, journals) are not validated as `ProviderId`s.
+> - **A6.4 — Entry points (refuse as early as possible, then again defensively).**
+>   1. **Enable: `RecorderHandle::watch` and `RecorderHandle::unwatch`.** A Kalshi topic returns `Err(StreamError::Recorder(KALSHI_NEVER_RECORDED))` before any command is queued. `unwatch` refuses too, so a Kalshi topic gets the same answer from every handle method.
+>   2. **Record: `RecordingPublisher::publish` (the tee).** A Kalshi envelope is never copied. It is still forwarded to `inner` unchanged, and `inner`'s result is returned, so live display is unaffected. `publish` returns the inner `CoreError`, so it cannot return the refusal, and failing the publish would break on-demand display. The refusal is not a loss: `dropped_events` does not move, and no `recorder_dropped` mark is written.
+>   3. **`RecorderHandle::record` (crate-internal).** Defensive: a Kalshi envelope is discarded before `try_send`, with the same no-loss rule as item 2.
+>   4. **Writer: `Writer::watch` and `Writer::ingest`.** Defensive: a Kalshi key or envelope returns before any state change. That means no instrument entry, no watch span, no evidence, no mark, no `last_recv` and no `note_drops`. `ingest` returns `Ok(())`, not an error, because an error there stops the writer for every other venue (`run_batch`).
+>   5. **Segment open: `PartKey::dir`.** Every partition file the writer creates is placed through `PartKey::dir`: the segment `.tmp` and `.parquet` (`commit`, before `create_dir_all`), `_open.json` (journal apply, downtime marks), manifests (seal and late versions) and `_dropped.json`. It returns the A6.3 error for venue `kalshi`, so a Kalshi row that somehow reaches a commit fails closed before any directory or file exists.
+>   6. **Recovery (`RecorderHandle::spawn`).** A watch span is a Kalshi span when its `venue` **or** the venue of its `instrument_key` is `kalshi`.
+>      - **`state.json`.** Kalshi spans restored from `state.json` are dropped first, before journal replay. If any was dropped, `state.json` is rewritten atomically at once, so it no longer holds them.
+>      - **Journals.** Before a journal is applied, Kalshi spans are dropped from its `state`, so the `state.json` that the apply writes never holds one. A journal that names a `kalshi` partition, in a segment or a ledger delta, makes `spawn` fail with the A6.3 error plus the journal's relative path. That happens before any file is touched: no rename, no apply, no `*.tmp` removal.
+>      - **Leftover partitions.** The partition scan skips `venue=kalshi` directories, so they are never sealed, versioned, counted in `bytes_on_disk` or written. Like every `*.tmp` under `stream_*`, their `*.tmp` files are deleted by recovery step 2. Deleting leftover temporary data fits decision #45. Their other files are not touched.
+>      - **One warning.** When the scan skipped any, `spawn` emits exactly one `tracing::warn!`. It carries only the count, as the field `partitions`, and the fixed remediation message `"<n> partitions of a never-recorded venue under parquet_root; delete them (#45)"`. There is no venue, key or path in it.
+>      - **No purge.** Leftover partitions are never deleted automatically. Deleting them is an owner action. In practice no root holds Kalshi data: no composition root has run the recorder yet (gap G1), and the tests use temporary roots.
+> - **A6.5 — Tick rule and tests.**
+>   - The `"kalshi" => "fixed:0.01"` arm of `tick_rule_of` is removed. The A4.7 list of example descriptors is historical. A venue the table does not name falls to `venue_native`, and Kalshi never reaches the table.
+>   - Existing tests that record Kalshi switch to Polymarket. Only `a_buffered_ws_snapshot_after_the_rest_base_replays_to_the_ws_book` (`recorder/tests.rs`) records Kalshi. It drives `StreamCore` with a `kalshi` key and `CoreVenue { venue: "kalshi", .. }`, and it moves to a `polymarket` key and venue. Polymarket also resyncs from REST (`rest_resync: true`, §4.2), so the REST-base-then-buffered-WS-snapshot ordering it proves is unchanged. The test helper that classifies `kalshi` keys as `PM` may stay, because the refusal tests need Kalshi `Prediction*` topics, and a helper records nothing.
+>   - New tests (in `recorder/tests.rs`) prove the refusal at each A6.4 entry point, and prove that zero bytes reach disk (§7 A6 criterion). Each guard is observable on its own: a test fails when only that guard is removed.
+> - **Review round 1 (2026-12-09, clean-context review of the code PR).** These items are corrected in place above (A6.3, A6.4 item 6) and in §4.6.1, §4.6.4 and §7.
+>   - F1: journal replay could write a Kalshi span back into `state.json`, and a dropped span stayed in `state.json` until the next commit.
+>   - F2: leftover partitions were skipped silently; they now get one count-only warning.
+>   - F3: the `record` guard gets its own test, on a closed channel.
+>   - N1: the venue match ignores case.
+>   - N2: the `*.tmp` wording is corrected.
+>   - N3: the §4.6.1 order is fixed.
+>   - N4: spans are also matched by `instrument_key`.
+>   - N5: the journal refusal names the journal.
+>
+>   Kalshi values reaching logs through the DataHub broker, `CoreError::InvalidTopic` or `ws_supervisor.rs` are outside this amendment. They are tracked on issue #45 as a SPEC-0006/SPEC-0007 follow-up (F4).
+> - **A6.6 — Closed boundary of the code PR** (`fix/spec-0007-recorder-refuses-kalshi`, stacked on this docs PR). Only these files may change:
+>   - `crates/sentinel-providers/src/stream/recorder/mod.rs`: `KALSHI_NEVER_RECORDED` and its re-export, the venue predicate use in `watch`, `unwatch`, the tee and `record` (A6.4 items 1–3).
+>   - `crates/sentinel-providers/src/stream/recorder/writer.rs`: the venue predicate, the `Writer::watch`/`ingest` guards, and the recovery rules of item 6: the span filters with the `state.json` rewrite, the journal check, the partition-scan skip and the count-only warning. It also removes the tick-rule arm (A6.5).
+>   - `crates/sentinel-providers/src/stream/recorder/ledger.rs`: the `PartKey::dir` guard (item 5).
+>   - `crates/sentinel-providers/src/stream/recorder/tests.rs`: the switched test and the new tests (A6.5).
+>
+>   `ws_supervisor.rs` is **not** in the boundary. The supervisor never enables recording: the recorder's only entry points are `RecorderHandle` and `RecordingPublisher`, and no code outside `recorder/**` calls them. `error.rs` is not in the boundary either (A6.3), nor are `kalshi/**` (read only, for `VENUE`), `segment.rs` and `rollup.rs`. `Cargo.toml` and `Cargo.lock` are unchanged.
+> - **Cross-spec notes (not edited here).** SPEC-0026 (the host) may tee every supervisor, Kalshi included, through `RecordingPublisher`. The recorder refuses Kalshi itself, so the host needs no filter for correctness. A host that calls `watch` on a Kalshi topic gets the A6.3 error and should not treat it as fatal. SPEC-0036 A1 needs no change, because it already names this follow-up.
 
 ---
 
@@ -482,8 +523,8 @@ pub struct RecorderHandle { /* bounded mpsc sender + join handle + shared atomic
 impl RecorderHandle {
     /// A3: async. Takes the root lock and runs recovery (§4.6.4) before the first event is accepted.
     pub async fn spawn(cfg: RecorderConfig) -> Result<Self, StreamError>;
-    pub async fn watch(&self, topic: &DataHubTopic) -> Result<(), StreamError>;   // A3: Perp*/Prediction* only
-    pub async fn unwatch(&self, topic: &DataHubTopic) -> Result<(), StreamError>; // A3
+    pub async fn watch(&self, topic: &DataHubTopic) -> Result<(), StreamError>;   // A3: Perp*/Prediction* only; A6: never kalshi
+    pub async fn unwatch(&self, topic: &DataHubTopic) -> Result<(), StreamError>; // A3; A6: never kalshi
     pub async fn flush(&self) -> Result<(), StreamError>;   // A3: runs one flush tick now (§4.6.4)
     pub fn stats(&self) -> RecorderStats;                   // A3: lock-free read of atomics
     pub async fn shutdown(self) -> Result<RecorderStats, StreamError>; // final flush tick; does not seal early
@@ -497,6 +538,8 @@ pub struct RecorderStats {
 }
 pub struct RecoveryReport { pub journals_replayed: u64, pub segments_completed: u64, pub segments_abandoned: u64,
     pub tmp_removed: u64, pub open_ledgers_removed: u64, pub dropped_files_removed: u64, pub unreferenced_ignored: u64 }
+/// A6: the `StreamError::Recorder` message (prefix) of every refusal of venue `kalshi`.
+pub const KALSHI_NEVER_RECORDED: &str = "venue kalshi is never recorded (owner decision #45)";
 /// Tee: forwards to `inner` and records recordable payloads (one envelope clone per recorded event).
 pub struct RecordingPublisher<P> { /* inner: P, recorder: RecorderHandle */ }
 impl<P: DataHubPublisher + Sync> DataHubPublisher for RecordingPublisher<P> { /* … */ }
@@ -519,7 +562,7 @@ pub fn trade_bars_from_segments(segments: &[PathBuf], instrument: &InstrumentKey
   | `Trade` | `Trades` |
   | `PerpStats` | `PerpStats` |
 
-  `Status` and `Quote` produce no rows. `Status` still drives the ledger (§4.6.6). Finnhub (EQ, non-commercial) is **never** recorded. The partition is `sentinel_core::stream_partition_path(root, dataset, asset_class, &envelope.source_provider, utc_date(received_at_ns))`, where `utc_date` uses `jiff`.
+  `Status` and `Quote` produce no rows. `Status` still drives the ledger (§4.6.6). Finnhub (EQ, non-commercial) is **never** recorded. **Kalshi (PM) is never recorded either (A6; owner decision #45, SPEC-0036 A1).** The recorder refuses an envelope whose topic venue or `source_provider` is `kalshi` at every entry point (A6.4). `watch` and `unwatch` return `StreamError::Recorder(KALSHI_NEVER_RECORDED)`. The tee forwards the envelope to `inner` but never records it, and this is not a loss (no `dropped_events`, no mark). `PartKey::dir` refuses `venue=kalshi`, so no Kalshi file or directory is ever created, and no Kalshi value is ever logged. The partition is `sentinel_core::stream_partition_path(root, dataset, asset_class, &envelope.source_provider, utc_date(received_at_ns))`, where `utc_date` uses `jiff`.
 - **`snapshot_id`:**
   - A snapshot row's `snapshot_id` is its envelope's `received_at_ns` as `u64`. It is unique per instrument and increasing across recorder restarts.
   - Every delta row carries the `snapshot_id` of the latest recorded snapshot of its instrument.
@@ -591,6 +634,13 @@ pub fn trade_bars_from_segments(segments: &[PathBuf], instrument: &InstrumentKey
   6. **Byte count:** rebuild `bytes_on_disk`. A `seg-*.parquet` listed in no ledger is counted, never read and never deleted, and is logged once (`unreferenced_ignored`).
 
   Then seal due partitions and run one retention pass.
+
+  **A6:** recovery never writes for venue `kalshi` (A6.4 item 6; a span matches by its `venue` or its `instrument_key` venue, ignoring case).
+  - Kalshi spans restored from `state.json` are dropped before step 1, and `state.json` is rewritten atomically at once when any was dropped.
+  - Step 1 drops Kalshi spans from each journal's `state` before applying it. A journal naming a `kalshi` partition fails `spawn` with `StreamError::Recorder("<KALSHI_NEVER_RECORDED>: pending journal <path>")` before any file is touched.
+  - Step 2 deletes `*.tmp` files inside `venue=kalshi` partitions too.
+  - The scan (steps 3, 4 and 6) skips `venue=kalshi` partitions, so they are never sealed, versioned, counted, written or purged.
+  - When it skipped any, one `tracing::warn!` reports the count only: `partitions = <n>`, `"<n> partitions of a never-recorded venue under parquet_root; delete them (#45)"`.
 
 #### 4.6.5 Sealing, SHA-256 and versions
 
@@ -871,6 +921,22 @@ git diff -w --name-only origin/main...HEAD
   - `rollup_bars(bars_from_trades(v, 60)?, 300)? == bars_from_trades(v, 300)?`.
   - The liquidation row and the duplicate `trade_id "4"` are excluded.
   - An `interval_secs` of 0 or 90 returns `StreamError::Recorder`.
+- [ ] **A6 — Kalshi is never recorded** (§4.6.2, A6.4). Tests in `recorder/tests.rs` prove that:
+  - `watch` and `unwatch` on a Kalshi book and trade topic return `StreamError::Recorder(m)` with `m == KALSHI_NEVER_RECORDED`, and the message holds no Kalshi key;
+  - Kalshi snapshots, deltas, trades and `Status` envelopes published through `RecordingPublisher` all reach `inner`, and the recorder records none of them. `dropped_events` stays 0. An envelope with a Polymarket topic and `source_provider = kalshi` is refused too;
+  - a recorder fed the same Polymarket script twice, once with the Kalshi traffic above interleaved (watch, publish, flush, seal and shutdown), leaves two byte-identical trees under `parquet_root` (the same relative paths with the same bytes). No path contains `venue=kalshi`, and no file contains the Kalshi instrument key. Zero Kalshi bytes reach disk;
+  - the defensive guards hold on their own:
+    - `Writer::watch` and `Writer::ingest` with a Kalshi key or envelope change nothing;
+    - `PartKey::dir` for `venue=kalshi` returns the A6.3 error and creates no directory;
+    - `never_recorded` ignores ASCII case;
+    - `RecorderHandle::record`, on a writer stopped by a crash point (so `try_send` fails), leaves `dropped_events == 0` for Kalshi envelopes, while a Polymarket envelope on the same closed channel counts one drop;
+  - recovery handles restored Kalshi spans and leftover partitions:
+    - Kalshi spans restored from `state.json` are dropped, matched by venue, by `instrument_key` venue, and in upper case. `state.json` holds none right after `spawn`, before any flush;
+    - nothing is written under a pre-existing `venue=kalshi` partition. Its `*.tmp` files are removed, and its other files stay byte-identical;
+  - a Polymarket journal whose `state` holds Kalshi spans is replayed, and `state.json` holds no Kalshi key, both after `spawn` and after shutdown;
+  - a pending journal naming a `kalshi` partition makes `spawn` return `StreamError::Recorder(m)`, with `m` equal to `KALSHI_NEVER_RECORDED` + `": pending journal "` + the journal's relative path, and leaves every file untouched;
+  - leftover `venue=kalshi` partitions (one of them upper case) give exactly one `WARN` line, with the count and the fixed remediation message and no venue or key. Their bytes are not counted in `bytes_on_disk`, and they are not purged;
+  - `recorder/writer.rs` and every recorder write path contain no `"kalshi"` literal, and `tick_rule_of` has no Kalshi arm.
 - [ ] `stream::perf::frame_parse_p95_under_20us` passes in release mode. Production code has zero `.unwrap()`, `.expect()`, `println!` or `dbg!`, and holds no lock across `.await`.
 - [ ] Every command in Section 6 exits with code `0`, and the literal outputs are recorded in `.sentinel/handoff.json`.
 - [ ] `git diff --name-only origin/main...HEAD` lists **ONLY** files under `crates/sentinel-providers/src/stream/**`, and `Cargo.lock` is unchanged.
