@@ -242,14 +242,13 @@ impl HostRuntimeBuilder {
         // The macro gateways (BR: BCB + IBGE keyless; US: FRED/ALFRED BYOK): the raw
         // transport (no quota) under each provider's registry limiter, breaker and fetch
         // gate.
-        let macro_gateway =
-            |id: &str| -> Result<Arc<sentinel_providers::HttpGateway>, HostError> {
-                let id = ProviderId::new(id).map_err(|_| HostError::Internal("provider id"))?;
-                registry
-                    .gateway(&id, Arc::clone(&transport))
-                    .map(Arc::new)
-                    .map_err(|_| HostError::Internal("macro gateway"))
-            };
+        let macro_gateway = |id: &str| -> Result<Arc<sentinel_providers::HttpGateway>, HostError> {
+            let id = ProviderId::new(id).map_err(|_| HostError::Internal("provider id"))?;
+            registry
+                .gateway(&id, Arc::clone(&transport))
+                .map(Arc::new)
+                .map_err(|_| HostError::Internal("macro gateway"))
+        };
         let macro_br = Some(crate::ingest::macro_sync::BrGateways {
             bcb: macro_gateway("bcb")?,
             ibge: macro_gateway("ibge")?,

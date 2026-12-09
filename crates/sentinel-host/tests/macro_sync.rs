@@ -560,10 +560,10 @@ impl FredDouble {
     }
 
     fn set_release_dates(&self, release_id: u32, dates: &[&str]) {
-        self.release_dates.lock().unwrap().insert(
-            release_id,
-            dates.iter().map(|s| (*s).to_owned()).collect(),
-        );
+        self.release_dates
+            .lock()
+            .unwrap()
+            .insert(release_id, dates.iter().map(|s| (*s).to_owned()).collect());
     }
 
     fn requests(&self) -> usize {
@@ -582,10 +582,10 @@ impl HttpTransport for FredDouble {
             if let Some(k) = query.get("api_key") {
                 self.seen_keys.lock().unwrap().push(k.clone());
             }
-            self.seen_paths.lock().unwrap().push((
-                url.path().to_owned(),
-                query.get("realtime_start").cloned(),
-            ));
+            self.seen_paths
+                .lock()
+                .unwrap()
+                .push((url.path().to_owned(), query.get("realtime_start").cloned()));
             if let Some(status) = *self.fail_status.lock().unwrap() {
                 return Ok(RawResponse {
                     status,
@@ -596,7 +596,10 @@ impl HttpTransport for FredDouble {
             let body = match url.path() {
                 "/fred/series/vintagedates" => {
                     let sid = query.get("series_id").map(String::as_str).unwrap_or("");
-                    let rt_start = query.get("realtime_start").map(String::as_str).unwrap_or("");
+                    let rt_start = query
+                        .get("realtime_start")
+                        .map(String::as_str)
+                        .unwrap_or("");
                     let rt_end = query.get("realtime_end").map(String::as_str).unwrap_or("");
                     let list: Vec<String> = self
                         .vintages
@@ -617,7 +620,10 @@ impl HttpTransport for FredDouble {
                 }
                 "/fred/series/observations" => {
                     let sid = query.get("series_id").map(String::as_str).unwrap_or("");
-                    let rt_start = query.get("realtime_start").map(String::as_str).unwrap_or("");
+                    let rt_start = query
+                        .get("realtime_start")
+                        .map(String::as_str)
+                        .unwrap_or("");
                     let rt_end = query.get("realtime_end").map(String::as_str).unwrap_or("");
                     // Simulate ALFRED clipping each run to [rt_start, rt_end].
                     let obs: Vec<Value> = self
@@ -1010,7 +1016,11 @@ async fn us_fred_key_never_leaks_to_logs_events_or_disk() {
         }
     }
     let mut hits = Vec::new();
-    scan(&t.dir.path().join("data"), FRED_CANARY.as_bytes(), &mut hits);
+    scan(
+        &t.dir.path().join("data"),
+        FRED_CANARY.as_bytes(),
+        &mut hits,
+    );
     assert!(hits.is_empty(), "key leaked on disk: {hits:?}");
 }
 
@@ -1111,15 +1121,11 @@ async fn live_us_fred_sync_pit_and_calendar() {
 
     let now = Timestamp::now();
     let store = AnalyticalStore::open(&storage(dir.path())).await.unwrap();
-    let us_ids: Vec<SeriesId> = sentinel_core::macro_catalog::catalog_for(
-        sentinel_core::macro_catalog::MacroRegion::Us,
-    )
-    .map(|r| r.id().unwrap())
-    .collect();
-    let mon = store
-        .query_macro_monitor_arrow(&us_ids, now)
-        .await
-        .unwrap();
+    let us_ids: Vec<SeriesId> =
+        sentinel_core::macro_catalog::catalog_for(sentinel_core::macro_catalog::MacroRegion::Us)
+            .map(|r| r.id().unwrap())
+            .collect();
+    let mon = store.query_macro_monitor_arrow(&us_ids, now).await.unwrap();
     let mb = mon.record_batch();
     let sids = mb
         .column_by_name("series_id")

@@ -294,7 +294,8 @@ pub(crate) fn us_versions(
     captured_at: Timestamp,
 ) -> Result<Vec<ReleaseEventVersion>, &'static str> {
     let provider = ProviderId::new(FRED_ALFRED).map_err(|_| STORAGE)?;
-    let scope = CalendarScope::new(format!("release:{}", release.release_id)).map_err(|_| STORAGE)?;
+    let scope =
+        CalendarScope::new(format!("release:{}", release.release_id)).map_err(|_| STORAGE)?;
     let tz = TimeZone::get(NEW_YORK).map_err(|_| STORAGE)?;
     let stamp = captured_at.strftime("%Y%m%dT%H%M%SZ").to_string();
     let snapshot_id =

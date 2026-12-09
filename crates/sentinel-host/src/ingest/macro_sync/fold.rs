@@ -23,7 +23,9 @@ use jiff::Timestamp;
 use sentinel_core::shp1::{PRODUCER_PARSE, PRODUCER_STAMP};
 use sentinel_core::{MacroObservation, ProviderId, SeriesId, VintageId};
 use sentinel_providers::official::clock::capture_vintage_string;
-use sentinel_providers::vintage::{fold_capture, values_equal, Capture, KnownAtBasis, SegmentDelta};
+use sentinel_providers::vintage::{
+    fold_capture, values_equal, Capture, KnownAtBasis, SegmentDelta,
+};
 use sentinel_providers::VintageSegment;
 use sentinel_storage::MacroHead;
 

@@ -261,6 +261,12 @@ async fn fetch_release_dates_filters_and_redacts_key() {
     assert_eq!(params["realtime_start"], "2026-12-01");
     assert_eq!(params["realtime_end"], "2027-01-31");
     assert_eq!(params["sort_order"], "asc");
-    assert!(matches!(&seen.auth, Auth::Query { name: "api_key", .. }));
+    assert!(matches!(
+        &seen.auth,
+        Auth::Query {
+            name: "api_key",
+            ..
+        }
+    ));
     assert!(!format!("{seen:?}").contains(KEY));
 }

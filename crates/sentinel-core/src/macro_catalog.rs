@@ -592,7 +592,10 @@ mod tests {
         }
         for row in catalog_for(MacroRegion::Us) {
             let Some(CalendarLink::FredRelease(id)) = row.calendar_link else {
-                panic!("US row {} must carry a verified FRED release link", row.series_id);
+                panic!(
+                    "US row {} must carry a verified FRED release link",
+                    row.series_id
+                );
             };
             assert!(
                 release_ids.contains(&id),

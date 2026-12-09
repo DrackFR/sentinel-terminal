@@ -280,10 +280,7 @@ fn us_plans() -> Result<Vec<UsPlanned>, &'static str> {
     let mut out = Vec::new();
     for row in catalog_for(MacroRegion::Us) {
         let id = row.id().map_err(|_| PRODUCER_PARSE)?;
-        let fred_id = row
-            .series_id
-            .strip_prefix("fred.")
-            .ok_or(PRODUCER_PARSE)?;
+        let fred_id = row.series_id.strip_prefix("fred.").ok_or(PRODUCER_PARSE)?;
         out.push(UsPlanned {
             id,
             fred_id,
@@ -423,8 +420,12 @@ mod tests {
     fn us_plan_covers_eight_fred_series_and_since_inverts_chicago_next_day() {
         let plans = us_plans().unwrap();
         assert_eq!(plans.len(), 8);
-        assert!(plans.iter().any(|p| p.fred_id == "CPIAUCSL" && p.prefix == "fred-CPIAUCSL"));
-        assert!(plans.iter().any(|p| p.fred_id == "DGS10" && p.prefix == "fred-DGS10"));
+        assert!(plans
+            .iter()
+            .any(|p| p.fred_id == "CPIAUCSL" && p.prefix == "fred-CPIAUCSL"));
+        assert!(plans
+            .iter()
+            .any(|p| p.fred_id == "DGS10" && p.prefix == "fred-DGS10"));
         assert_eq!(alfred_since(&[]).unwrap(), None);
         // 2026-10-15 CDT -> known_at 2026-10-16T05:00:00Z -> since 2026-10-15.
         let h_cdt = MacroHead {
