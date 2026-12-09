@@ -201,7 +201,7 @@ export const FSCORE_APP: DemoAppDef = {
       {
         ...subtitled(meta, "0–100 · month end, last 12 months"),
         key: "month",
-        render: { size: "xs", columns: { month: { label: "Month", format: "date", width: "80px" }, ...SCORE_COLS }, chart: { x: "month", series: SCORE_SERIES, format: "num0", yMin: 0, yMax: 100 } },
+        render: { size: "xs", columns: { month: { label: "Month", format: "date", width: "88px" }, ...SCORE_COLS }, chart: { x: "month", series: SCORE_SERIES, format: "num0", yMin: 0, yMax: 100 } },
       },
     );
     const peerIdx = order.filter((i) => eq[i]?.sector === me?.sector && i !== si).slice(0, 5);

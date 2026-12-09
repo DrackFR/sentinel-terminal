@@ -36,6 +36,40 @@ These settings are owned by Sentinel, not by the file:
 
 Changing one shows an approval card with a before/after diff. If the file is edited outside Studio, runs are refused until you **Approve** the change or **Revert** the file.
 
+## Sandbox limits
+
+Notebook kernels and jobs run inside the SQuant sandbox. A few everyday Python habits behave differently there. Each limit below quotes the exact error you will see and names the setting that changes it, if any.
+
+1. **No process creation by default.** `subprocess`, `os.system`, `!cmd` and the `%%bash`-family magics fail, and so do process pools (`multiprocessing`, `concurrent.futures.ProcessPoolExecutor` and the libraries built on them). The error is:
+
+   ```
+   process creation is disabled in this SQuant sandbox; a project can allow it in Studio → Project settings ([jupyter] allow_subprocess in squant.toml); app runs, publish dry runs and utility jobs never allow it
+   ```
+
+   Setting: **Allow subprocesses** (`allow_subprocess`, Studio → Project settings; an amber badge shows while it is on). With it on, Python children of the project's environment are still sandboxed, but non-Python programs are not. On Windows, process pools still fail even with it on, because a sandboxed process cannot be opened by its child: use threads instead. App runs, publish dry runs and utility jobs never allow it.
+
+2. **Absolute paths only for `os.open` and directory-fd calls.** A relative path given to `os.open`, or any `dir_fd` argument, is refused — so `pathlib.Path("x").touch()` and `tempfile.mkstemp(dir="rel")` fail. Builtin `open` and data libraries that open files with relative paths keep working. The error is:
+
+   ```
+   use an absolute path: relative and directory-fd paths are refused in the SQuant sandbox
+   ```
+
+   There is no setting for this; build paths from `sq.scratch()` or the project folder.
+
+3. **No `%cd` or `os.chdir`.** Changing the working directory is not supported. The error is:
+
+   ```
+   changing the working directory is not supported in the SQuant sandbox; use absolute paths
+   ```
+
+   There is no setting for this.
+
+4. **asyncio uses the selector event loop (Windows).** `asyncio.create_subprocess_*` and the Proactor loop are unavailable; ordinary sockets, tasks and timers work. There is no setting for this.
+
+5. **`sq.scratch()` does not see Python variables by name.** Register a DataFrame first with `con.register("name", df)`. Production data is in the `pit_*` relations, filtered to the run's `as_of` ceiling, with raw (unadjusted) prices.
+
+> **Raw file readers are not point-in-time guaranteed.** Reading Parquet or database files directly, or any path outside the `sq.*` APIs, bypasses the `as_of` cut-off. Apps that use raw readers publish as **PIT-unverified** (amber `UNVERIFIED` badge); apps that use only `sq.query`, `sq.prices` and `sq.scratch()` publish as "PIT · lint-checked".
+
 ## History
 
 The **History** section of the library lists the last 50 commits. Publishing an app tags the commit as `app/<NAME>/v<version>`.

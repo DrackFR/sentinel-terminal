@@ -213,6 +213,11 @@ export function mountFeatured(container: HTMLElement, env: SquantTabEnv): Featur
     resolveThumbs = resolve;
   });
   d.add(() => resolveThumbs());
+  // Busy (for capture tooling and the panel) until every miniature has painted.
+  root.dataset["busy"] = "true";
+  void thumbnails.then(() => {
+    delete root.dataset["busy"];
+  });
 
   const render = (examples: readonly ExampleDef[], catalog: readonly DatasetInfo[]): void => {
     pending = [];
