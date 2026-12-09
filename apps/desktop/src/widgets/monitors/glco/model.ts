@@ -115,7 +115,7 @@ export function glcoColumns(mode: GlcoMode): GlcoColumn[] {
     case "performance":
       return [
         ...base,
-        { id: "net", header: "Net", align: "right", width: "minmax(62px, 1fr)", value: (r) => r.net, text: (r) => (r.net === null ? fmtNumber(null) : fmtSigned(r.net, Math.abs(r.net) < 10 ? 3 : 2)), tone: (r) => toneOfPct(r.net) },
+        { id: "net", header: "Net", align: "right", width: "minmax(62px, 1fr)", value: (r) => r.net, text: (r) => (r.net === null ? fmtNumber(null) : fmtSigned(r.net, r.last !== null && Math.abs(r.last) < 10 ? 3 : 2)), tone: (r) => toneOfPct(r.net) },
         pctCol("chg", "%Chg", (r) => r.chgPct),
         pctCol("wk", "5D %", (r) => r.wkPct),
         pctCol("mo", "1M %", (r) => r.moPct),

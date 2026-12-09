@@ -26,6 +26,12 @@ export function hostCode(err: unknown): string {
   return "unknown";
 }
 
+/**
+ * The host withheld a value captured after the request's `asOfUtc` (Rule D3). For a "now" query this means
+ * the first fetch finished during the request: the widget re-asks at the refresh cadence with a fresh cutoff.
+ */
+export const NOT_KNOWN_AS_OF = "NOT_KNOWN_AS_OF";
+
 /** The host's "no source is on" reasons: these monitors' only sources are personal use, off by default. */
 export function needsPersonalUse(reason: string | null): boolean {
   return reason === "NO_SOURCE" || reason === "OPT_IN_REQUIRED";
@@ -149,9 +155,13 @@ export interface Poller {
   stop(): void;
 }
 
+/** Retry delay after a failed poll (e.g. the host still starting): short, never longer than the cadence. */
+export const POLL_ERROR_RETRY_MS = 5_000;
+
 /**
  * Visibility-aware polling: `run` returns true while the host reports a refresh in progress, which
- * shortens the next delay. Never overlaps two runs; a `now()` during a run re-polls after it.
+ * shortens the next delay; a failed run retries after {@link POLL_ERROR_RETRY_MS}. Never overlaps two
+ * runs; a `now()` during a run re-polls after it.
  */
 export function createPoller(run: () => Promise<boolean>, opts: { everyMs: number; refreshMs: number; name: string }): Poller {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -180,9 +190,11 @@ export function createPoller(run: () => Promise<boolean>, opts: { everyMs: numbe
     busy = true;
     clear();
     let refreshing = false;
+    let failed = false;
     try {
       refreshing = await run();
     } catch (err) {
+      failed = true;
       log.warn("monitor poll failed", { panel: opts.name, code: hostCode(err) });
     } finally {
       busy = false;
@@ -192,7 +204,7 @@ export function createPoller(run: () => Promise<boolean>, opts: { everyMs: numbe
       void tick();
       return;
     }
-    schedule(refreshing ? opts.refreshMs : opts.everyMs);
+    schedule(failed ? Math.min(opts.everyMs, POLL_ERROR_RETRY_MS) : refreshing ? opts.refreshMs : opts.everyMs);
   }
   return {
     now() {

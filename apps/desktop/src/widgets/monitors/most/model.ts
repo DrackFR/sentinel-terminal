@@ -1,7 +1,8 @@
 // MOST model (SPEC-0021 §4.6, A3): pure selection of the ranked rows and the honest state of each asset
 // class. The host ranks (it alone sees the universe); the UI only filters by class and direction.
 import type { MoverDirection, MoverRow, Movers, MoversClass } from "../data/datasets";
-import { needsPersonalUse, reasonText } from "../shared/panel";
+import { glcoContractById } from "../data/universes/glco";
+import { needsPersonalUse, NOT_KNOWN_AS_OF, reasonText } from "../shared/panel";
 
 export type MostClass = "equity" | "commodity" | "fx" | "bond" | "crypto";
 export type MostDirection = MoverDirection | "both";
@@ -27,6 +28,16 @@ export const MOST_DIRECTIONS: readonly { readonly id: MostDirection; readonly la
   { id: "both", label: "Both" },
   { id: "active", label: "Active" },
 ];
+/** True when the host should be asked again soon (a refresh runs, or a fresh capture was withheld). */
+export function moversUnsettled(m: Movers): boolean {
+  return m.refreshing || m.classes.some((c) => c.state === "pending" || c.reason === NOT_KNOWN_AS_OF);
+}
+
+/** Display name: the GLCO contract name for a commodity (the host sends the root), else the listing name. */
+export function moverName(r: MoverRow): string {
+  return r.assetClass === "commodity" ? (glcoContractById(r.instrument)?.name ?? r.name) : r.name;
+}
+
 /** Rows per direction asked of the host. */
 export const MOST_N = 20;
 
@@ -50,7 +61,7 @@ export function classState(m: Movers, cls: MostClass, direction: MostDirection, 
   const label = MOST_CLASSES.find((c) => c.id === cls)?.label ?? cls;
   const c: MoversClass | undefined = m.classes.find((x) => x.assetClass === cls);
   if (c === undefined) return { lead: `No source for ${label} movers yet.`, rest: "Equities and commodities are served; this class needs a provider Sentinel does not have." };
-  if (c.state === "pending") return { lead: `Loading ${label.toLowerCase()} movers…`, rest: "The first scan is running; the panel asks again on its own." };
+  if (c.state === "pending" || c.reason === NOT_KNOWN_AS_OF) return { lead: `Loading ${label.toLowerCase()} movers…`, rest: "The first scan is running; the panel asks again on its own." };
   if (c.state === "unavailable") {
     if (needsPersonalUse(c.reason))
       return { lead: `${label} movers need personal-use sources.`, rest: "Turn on personal-use sources in Settings (unofficial, delayed, never redistributed)." };

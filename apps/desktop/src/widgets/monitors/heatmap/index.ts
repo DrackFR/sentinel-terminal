@@ -9,7 +9,7 @@ import { readToken } from "../../../ui/tokens";
 import { h } from "../../../ui/types";
 import { DATASET_HEATMAP, decodeHeatmap, queryUniverseDataset, type Heatmap, type HeatmapRow } from "../data/datasets";
 import { withDemoFallback } from "../data/demo";
-import { createMonitorFrame, createPoller, hostCode, HOST_DOWN_REST, needsPersonalUse, PERSONAL_USE_LABEL, reasonText } from "../shared/panel";
+import { createMonitorFrame, createPoller, hostCode, HOST_DOWN_REST, needsPersonalUse, NOT_KNOWN_AS_OF, PERSONAL_USE_LABEL, reasonText } from "../shared/panel";
 import { heatIndex, hitTest, treemap, type Treemap } from "./layout";
 
 export const IMAP_INDICES: readonly { readonly key: string; readonly label: string }[] = [
@@ -207,7 +207,7 @@ export function mountHeatmap(container: HTMLElement, ctx: WidgetMountContext): {
     if (data === null) return hostError !== null ? { lead: IMAP_HOST_LEAD, rest: HOST_DOWN_REST } : null;
     if (data.rows.length > 0) return null;
     const s = data.source;
-    if (s.state === "pending") return { lead: "Loading the heatmap…", rest: "The first scan is running; the panel asks again on its own." };
+    if (s.state === "pending" || s.reason === NOT_KNOWN_AS_OF) return { lead: "Loading the heatmap…", rest: "The first scan is running; the panel asks again on its own." };
     if (needsPersonalUse(s.reason)) return { lead: IMAP_OFF_LEAD, rest: IMAP_OFF_REST };
     return { lead: IMAP_HOST_LEAD, rest: `The source did not answer (${reasonText(s.reason)}).` };
   };
@@ -248,7 +248,7 @@ export function mountHeatmap(container: HTMLElement, ctx: WidgetMountContext): {
       } finally {
         if (mine === seq) render();
       }
-      return data.refreshing;
+      return data.refreshing || data.source.state === "pending" || data.source.reason === NOT_KNOWN_AS_OF;
     },
     { everyMs: IMAP_POLL_MS, refreshMs: IMAP_REFRESH_POLL_MS, name: "IMAP" },
   );

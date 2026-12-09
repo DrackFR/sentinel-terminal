@@ -9,7 +9,7 @@ import { GRID_UNIVERSES } from "../data/universes/grid";
 import { glcoColumns, glcoRows, glcoSourceText } from "../glco/model";
 import { cellLayout, cellSummary } from "../grid/model";
 import { heatIndex, hitTest, squarify, treemap } from "../heatmap/layout";
-import { classState, moverRows } from "../most/model";
+import { classState, moverName, moverRows, moversUnsettled } from "../most/model";
 
 describe("squarify", () => {
   const rect = { x: 0, y: 0, w: 300, h: 200 };
@@ -144,6 +144,8 @@ describe("movers decode and model", () => {
     expect(both.map((r) => r.direction).filter((d, i, a) => a.indexOf(d) === i)).toEqual(["gainers", "losers"]);
     expect(classState(m, "equity", "gainers", gainers)).toBeNull();
     expect(classState(m, "fx", "gainers", [])?.lead).toBe("No source for FX movers yet.");
+    const gold = { ...(gainers[0] as NonNullable<(typeof gainers)[0]>), assetClass: "commodity", instrument: "cmd:GC", name: "GC" };
+    expect(moverName(gold)).toBe("Gold");
   });
 
   it("says personal use is needed when the host has no source", () => {
@@ -153,6 +155,16 @@ describe("movers decode and model", () => {
     const m = decodeMovers(buf);
     expect(m.rows).toEqual([]);
     expect(classState(m, "equity", "gainers", [])?.lead).toBe("Equities movers need personal-use sources.");
+    expect(moversUnsettled(m)).toBe(false);
+  });
+
+  it("treats a capture withheld by the as-of cutoff as loading and asks again soon", () => {
+    const buf = encodeTable([{ name: "instrument", type: "utf8", values: [] }], {
+      [STATUS_KEY]: JSON.stringify({ market: "BR", window: "1D", refreshing: false, classes: [{ asset_class: "equity", state: "unavailable", reason: "NOT_KNOWN_AS_OF", source: null, personal_use: false, known_at: null, delay_minutes: null, universe_size: 0 }] }),
+    });
+    const m = decodeMovers(buf);
+    expect(moversUnsettled(m)).toBe(true);
+    expect(classState(m, "equity", "gainers", [])?.lead).toBe("Loading equities movers…");
   });
 });
 

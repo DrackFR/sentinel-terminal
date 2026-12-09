@@ -10,7 +10,7 @@ import { h } from "../../../ui/types";
 import { DATASET_INDEX_SNAPSHOT, decodeIndexSnapshot, queryUniverseDataset, type IndexSnapshotRow } from "../data/datasets";
 import { withDemoFallback } from "../data/demo";
 import { GLCO_DEFAULT } from "../data/universes/glco";
-import { createMonitorFrame, createPoller, hostCode, HOST_DOWN_REST, PERSONAL_USE_LABEL, reasonText } from "../shared/panel";
+import { createMonitorFrame, createPoller, hostCode, HOST_DOWN_REST, NOT_KNOWN_AS_OF, PERSONAL_USE_LABEL, reasonText } from "../shared/panel";
 import { GLCO_MODES, fmtPrice, glcoColumns, glcoRows, glcoSourceText, type GlcoMode, type GlcoRow } from "./model";
 
 export const GLCO_HOST_LEAD = "Commodity prices are unavailable.";
@@ -86,7 +86,7 @@ export function mountGlco(container: HTMLElement, ctx: WidgetMountContext): { un
       bits.push(fmtPrice(row.last));
       if (s?.sessionDate) bits.push(`session ${s.sessionDate}`);
       bits.push(demo ? "Demo data" : s?.personalUse === true ? `${PERSONAL_USE_LABEL}, front month, delayed` : "FRED spot, end of day");
-    } else bits.push(s?.state === "pending" ? "loading" : `no price (${reasonText(s?.reason ?? null)})`);
+    } else bits.push(s?.state === "pending" || s?.reason === NOT_KNOWN_AS_OF ? "loading" : `no price (${reasonText(s?.reason ?? null)})`);
     frame.setDetail(bits.join(" · "));
   };
 
@@ -133,7 +133,7 @@ export function mountGlco(container: HTMLElement, ctx: WidgetMountContext): { un
       } finally {
         render();
       }
-      return refreshing;
+      return refreshing || [...byId.values()].some((r) => r.state === "pending" || r.reason === NOT_KNOWN_AS_OF);
     },
     { everyMs: GLCO_POLL_MS, refreshMs: GLCO_REFRESH_POLL_MS, name: "GLCO" },
   );

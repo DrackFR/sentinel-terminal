@@ -12,7 +12,7 @@ import { h } from "../../../ui/types";
 import { DATASET_GRID_BARS, decodeGridBars, queryUniverseDataset, type GridBars } from "../data/datasets";
 import { withDemoFallback } from "../data/demo";
 import { GRID_UNIVERSES, gridUniverse } from "../data/universes/grid";
-import { createMonitorFrame, createPoller, hostCode, HOST_DOWN_REST, needsPersonalUse, PERSONAL_USE_LABEL } from "../shared/panel";
+import { createMonitorFrame, createPoller, hostCode, HOST_DOWN_REST, needsPersonalUse, NOT_KNOWN_AS_OF, PERSONAL_USE_LABEL } from "../shared/panel";
 import { cellLayout, cellSummary, GRID_RANGES, type CellSummary } from "./model";
 
 export const GRID_HOST_LEAD = "Charts are unavailable.";
@@ -162,7 +162,7 @@ export function mountGrid(container: HTMLElement, ctx: WidgetMountContext): { un
       } finally {
         if (mine === seq) render();
       }
-      return bars.refreshing;
+      return bars.refreshing || [...bars.series.values()].some((s) => s.state === "pending" || s.reason === NOT_KNOWN_AS_OF);
     },
     { everyMs: GRID_POLL_MS, refreshMs: GRID_REFRESH_POLL_MS, name: "GRID" },
   );

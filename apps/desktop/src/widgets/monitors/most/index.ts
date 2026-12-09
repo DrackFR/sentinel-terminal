@@ -10,7 +10,7 @@ import { h } from "../../../ui/types";
 import { DATASET_MOVERS, decodeMovers, queryUniverseDataset, type MoverRow, type Movers } from "../data/datasets";
 import { withDemoFallback } from "../data/demo";
 import { createMonitorFrame, createPoller, hostCode, HOST_DOWN_REST, PERSONAL_USE_LABEL } from "../shared/panel";
-import { classState, moverRows, MOST_CLASSES, MOST_DIRECTIONS, MOST_MARKETS, MOST_N, MOST_WINDOWS, type MostClass, type MostDirection } from "./model";
+import { classState, moverName, moverRows, moversUnsettled, MOST_CLASSES, MOST_DIRECTIONS, MOST_MARKETS, MOST_N, MOST_WINDOWS, type MostClass, type MostDirection } from "./model";
 
 export const MOST_KEY = "MOST.DEFAULT";
 export const MOST_HOST_LEAD = "Movers are unavailable.";
@@ -80,7 +80,7 @@ export function mountMost(container: HTMLElement, ctx: WidgetMountContext): { un
     const cols: Column<MoverRow>[] = [
       { id: "rank", header: "#", align: "right", width: "30px", value: (r) => r.rank },
       { id: "symbol", header: "Symbol", align: "left", width: "minmax(64px, 0.8fr)", value: (r) => r.symbol },
-      { id: "name", header: "Name", align: "left", width: "minmax(110px, 2fr)", value: (r) => r.name },
+      { id: "name", header: "Name", align: "left", width: "minmax(110px, 2fr)", value: (r) => moverName(r) },
       { id: "last", header: "Last", align: "right", width: "minmax(64px, 1fr)", value: (r) => r.last, render: text((r) => price(r.last)) },
       { id: "net", header: "Net", align: "right", width: "minmax(58px, 1fr)", value: (r) => r.net, render: text((r) => (r.net === null ? fmtNumber(null) : fmtSigned(r.net, 2))), tone: (r) => tone(r.net) },
       { id: "chg", header: `${window} %`, align: "right", width: "minmax(58px, 1fr)", value: (r) => r.chgPct, render: text((r) => `${fmtSigned(r.chgPct, 2)}%`), tone: (r) => tone(r.chgPct) },
@@ -106,7 +106,7 @@ export function mountMost(container: HTMLElement, ctx: WidgetMountContext): { un
     size: "xs",
     onSelect: (key) => {
       const r = moverRows(movers, cls, direction).find((x) => `${x.direction}:${x.instrument}` === key);
-      frame.setDetail(r === undefined ? "" : [r.name, r.symbol, r.currency ?? "", r.sector ?? ""].filter((b) => b !== "").join(" · "));
+      frame.setDetail(r === undefined ? "" : [moverName(r), r.symbol, r.currency ?? "", r.sector ?? ""].filter((b) => b !== "").join(" · "));
     },
   });
   tableHost.append(table.el);
@@ -149,7 +149,7 @@ export function mountMost(container: HTMLElement, ctx: WidgetMountContext): { un
       } finally {
         if (mine === seq) render();
       }
-      return movers.refreshing;
+      return moversUnsettled(movers);
     },
     { everyMs: MOST_POLL_MS, refreshMs: MOST_REFRESH_POLL_MS, name: "MOST" },
   );

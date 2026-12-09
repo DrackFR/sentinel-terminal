@@ -361,8 +361,15 @@ fn movers_request(market: &'static str) -> ScanRequest {
             ),
             _ => ("global", None, 1e10, 2e7),
         };
+    // B3 lists hundreds of BDRs (foreign depositary receipts, `…34`): they are not Brazilian
+    // movers, so B3 keeps ordinary stocks and units only. Elsewhere ADRs/DRs stay in.
+    let types: &[&str] = if market == "BR" {
+        &["stock"]
+    } else {
+        &["stock", "dr"]
+    };
     let mut filters = vec![
-        ScanFilter::one_of("type", &["stock", "dr"]),
+        ScanFilter::one_of("type", types),
         ScanFilter::at_least("market_cap_basic", mcap),
         ScanFilter::at_least("Value.Traded", traded),
     ];

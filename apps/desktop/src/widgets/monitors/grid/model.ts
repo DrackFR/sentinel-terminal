@@ -2,7 +2,7 @@
 // against the host's base (previous close for 1D, first bar's open otherwise); missing values stay null.
 import type { BarSeries } from "../data/datasets";
 import type { GridItem } from "../data/universes/grid";
-import { needsPersonalUse, reasonText } from "../shared/panel";
+import { needsPersonalUse, NOT_KNOWN_AS_OF, reasonText } from "../shared/panel";
 
 export const GRID_RANGES: readonly string[] = ["1D", "5D", "1M", "3M", "6M", "YTD", "1Y", "5Y"];
 export const GRID_MIN_CELL_W = 168;
@@ -44,7 +44,7 @@ export function cellSummary(item: GridItem, s: BarSeries | undefined): CellSumma
   const chgPct = last !== null && base !== null && base !== 0 ? (last / base - 1) * 100 : null;
   let status: string | null = null;
   if (closes.length < 2) {
-    if (s === undefined || s.state === "pending") status = "loading…";
+    if (s === undefined || s.state === "pending" || s.reason === NOT_KNOWN_AS_OF) status = "loading…";
     else if (s.state === "unavailable") status = needsPersonalUse(s.reason) ? "needs personal use" : `no data (${reasonText(s.reason)})`;
     else status = "no bars in range";
   }
