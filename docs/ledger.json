@@ -1266,6 +1266,11 @@
       "date": "2026-12-09",
       "by": "architect",
       "text": "ADR-0001 governance text applied (Tech Lead, PR #91, 2026-12-09). /AGENTS.md section 2 gains the crates/sentinel-host bullet (ADR-0001 section 3.1, verbatim) and the SPEC-0011 map update: crates/sentinel-bquant renamed to crates/sentinel-squant (description unchanged), bullets added for crates/sentinel-llm, crates/sentinel-extract and crates/sentinel-mcp (wording from each crate's Cargo.toml description and lib.rs doc, since SPEC-0011 gives none and those crates have no AGENTS.md). crates/sentinel-host/AGENTS.md created with the content of ADR-0001 section 3.2. Untouched: the BQuant runtime line, the python/ line (ADR-0002, PR #66) and the 82-command registry wording (SPEC-0011 A2-b)."
+    },
+    {
+      "date": "2026-12-09",
+      "by": "architect",
+      "text": "SPEC-0025 Amendment A1, pre-flight corrections (Architect, 2026-12-09; the first SPEC-0025 amendment). (1) OpenFIGI ETP moves from the securityType2 column to securityType as new row 3 of the asset-class table (ETF), above every other Equity row; the revalidation test is column-aware. (2) RECEITA_FEDERAL_RA_CODE RA000024 (Belarus) becomes RA000681 (Cadastro Nacional da Pessoa Juridica, BR). (3) The OpenData notice file is src/rosetta/opendata/notice.toml, not provider.toml (the policy test walker parses every provider.toml as a ProviderManifest). (4) The openfigi manifest sets commercial_redistribution_allowed = false to match export_class = personal_use (policy gate Rule 3); FIGI identifiers are public domain per the 2018 terms page, but API-output terms are unverified, so SPEC-0028 may flip the row later. (5) SPEC-0025 section 2 gains one hunk in apps/desktop/src-tauri/tests/commands.rs (the expected JSON of resolve_identity_never_invents_a_figi_and_mutates_nothing: assetClass null, lei null, openDataId null), and the identity chain keeps honouring an injected AppState.entity_resolver (section 4.5.2 step 3b). Live checks 2026-12-09 recorded in SPEC-0025 section 0.1."
     }
   ],
   "open_risks": [
