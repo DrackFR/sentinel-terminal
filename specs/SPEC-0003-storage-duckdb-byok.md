@@ -28,6 +28,7 @@ The implementing agent is authorized to create or modify **ONLY** the paths list
 - `crates/sentinel-storage/migrations/**`
 - `crates/sentinel-storage/tests/**`
 - `crates/sentinel-storage/benches/**`
+- *Amendment A3 extensions (each only inside its milestone's closed boundary in the A3 block):* `apps/desktop/src-tauri/tests/common/app.rs` (call-site hunk), the workspace-root `clippy.toml`, `tools/check_w1_writer.py` and the one `W1_GATE_OK` step in the `guards` job of `.github/workflows/ci.yml`.
 
 ### Protected / Read-Only Paths
 - `/AGENTS.md`, `/CLAUDE.md`, `crates/sentinel-storage/AGENTS.md`, `crates/*/AGENTS.md`, `apps/desktop/AGENTS.md`
@@ -140,12 +141,17 @@ The implementing agent is authorized to create or modify **ONLY** the paths list
 >         ]
 >         ```
 >         - Clippy resolves paths, so an alias import (`use … ParquetWriter as W`) cannot get past it, and `cargo clippy --workspace --all-targets --locked -- -D warnings`, which CI already runs, makes it an error.
->         - Allowed call sites must carry `#[allow(clippy::disallowed_methods)]` with a `// SPEC-0003 A3 W1` comment: storage's own delegates in `src/analytical/**`, the single `ParquetWriter::from_config` call in `crates/sentinel-host/src/**`, and the test and bench crate roots (`tests/**`, `benches/**`, including the desktop's `tests/common/app.rs`).
->         - The gate `W1_ALLOW_SITES_OK` (A3.1 §6, rerun by SPEC-0026 M1.1) proves nobody else opted out:
->         ```bash
->         python3 -c "import pathlib; ok=('crates/sentinel-storage/src/analytical/','crates/sentinel-host/src/'); bad=[str(p) for p in pathlib.Path('.').rglob('*.rs') if 'target' not in p.parts and not ({'tests','benches'} & set(p.parts)) and 'disallowed_methods' in p.read_text(encoding='utf-8') and not str(p.as_posix()).startswith(ok)]; assert not bad, bad; h=sum(p.read_text(encoding='utf-8').count('ParquetWriter::from_config') for p in pathlib.Path('crates/sentinel-host/src').rglob('*.rs')) if pathlib.Path('crates/sentinel-host/src').exists() else 1; assert h==1, h; print('W1_ALLOW_SITES_OK')"
->         ```
->         Before the host crate exists, the host-count part is skipped.
+>         - **Allowed call sites (exact).** Each carries `#[allow(clippy::disallowed_methods)]` with a `// SPEC-0003 A3 W1` comment, and there are no others:
+>           - storage's own delegates in `crates/sentinel-storage/src/analytical/**`;
+>           - in the host, **only** `crates/sentinel-host/src/ingest/storage_writer.rs` (the SPEC-0026 §4.4 module that owns the writer), with exactly one such attribute and exactly one `ParquetWriter::from_config` call;
+>           - test and bench code (`tests/**`, `benches/**`, including the desktop's `tests/common/app.rs`).
+>         - **Gate `W1_GATE_OK`: a new script `tools/check_w1_writer.py`, owned by A3.1.** It uses the Python 3 standard library only, and has a `--self-test` over synthetic trees, as `tools/check_deps.py` does. It fails on any of these:
+>           1. A `clippy.toml` or `.clippy.toml` anywhere but the repo root, or a root `clippy.toml` missing any of the seven paths above. A member file would replace the root one.
+>           2. Any `Cargo.toml` (root `[workspace.lints]` included) that mentions `disallowed_methods` / `disallowed-methods`, or that sets the `clippy` groups `all`, `style` or `restriction` to `allow`. `disallowed_methods` is in the `style` group, so such a setting would silence it.
+>           3. Outside `tests/` and `benches/` folders, any `allow(` or `expect(` of `clippy::all`, `clippy::style`, `clippy::restriction` or `clippy::disallowed_methods`, except the exact sites listed above. Both `#[…]` and `#![…]` forms are checked.
+>           4. Under `crates/sentinel-host/src`, any occurrence of `ParquetWriter::new`, `AnalyticalStore`, or the five `write_*_parquet` / `write_immutable_snapshot` delegate names. Also any count of `ParquetWriter::from_config` or of `disallowed_methods` other than exactly one, both in `ingest/storage_writer.rs`. This rule is skipped while the host crate does not exist.
+
+>           It prints `W1_GATE_OK`. It is in A3.1's §6 commands below, and A3.1 adds it to the `guards` job of `.github/workflows/ci.yml` (one step, under the existing `ci-ok` needs), so every PR runs it.
 >       - The desktop grep gate `DESKTOP_NO_ANALYTICAL_WRITER_OK` (SPEC-0006 A4) also bans the `AnalyticalStore::write_*` delegates from desktop production code.
 >     - **W2 — DuckDB file ownership.** Only the desktop process opens `analytical.duckdb`, through `AnalyticalStore`, until it moves to the SA-1 reader. The host never opens it. `sentinel-mcp` and other readers use the SA-1 `AnalyticalReader`, which never opens it.
 >     - **W3 — Visibility without refresh.** No query relies on a persistent DuckDB catalog, view or `ATTACH`. Each query lists its files from disk when it runs (`partitions::paths`) and passes that explicit list to `read_parquet`. A new file appears atomically, through `persist_noclobber` from a temp file in the same folder, and a temp file never matches the `*.parquet` filter.
@@ -157,7 +163,7 @@ The implementing agent is authorized to create or modify **ONLY** the paths list
 >       - **host:** `byok_vault` and the SPEC-0027 vault tables, `ingestion_jobs`, `provider_entitlements`, the SPEC-0025 `rosetta_*` tables, and `llm_audit` (SA-10);
 >       - **desktop:** `watchlists`, `watchlist_items`, `workspace_layouts`;
 >       - **`sentinel-mcp`:** `mcp_audit` (SA-8);
->       - **`storage_meta` and migrations:** the process that holds the exclusive migration lock (SPEC-0027 A2).
+>       - **`storage_meta`:** its `vault.*` rows (for example `vault.kdf_floor`) are written by the **vault owner**, the host, during a rekey under the shared lock (SPEC-0027 §4.7). Its `profile` and identity rows, and every migration, belong to the process that holds the exclusive migration lock (SPEC-0027 A2).
 >
 >       Storage cannot enforce table ownership. Each consumer Spec enforces it with its own gate.
 >       - **Transactions.** Every multi-statement write to `state.sqlite3` uses `BEGIN IMMEDIATE`, so a writer never upgrades from a read lock into `SQLITE_BUSY`. **Routine** writes (host bookkeeping: `ingestion_jobs`, entitlements; desktop: watchlists, layouts) commit within 250 ms or 500 rows, whichever comes first, well under the 5 s `busy_timeout`. A bulk routine write is split into such batches.
@@ -258,6 +264,7 @@ The implementing agent is authorized to create or modify **ONLY** the paths list
 >     - the single `pub use analytical::{…}` hunk in `src/lib.rs`;
 >     - the `fail_unfinished_ingestion_jobs` hunk in `src/state/mod.rs` (a shared serialization point with SPEC-0025, SPEC-0014 SA-8 and SPEC-0027 under the SPEC-0027 §2 rule) and its test in `tests/state_vault.rs`;
 >     - the call-site hunk in `apps/desktop/src-tauri/tests/common/app.rs` (the `write_raw_ohlcv_parquet` signature, plus its `#[allow(clippy::disallowed_methods)]` line);
+>     - the new `tools/check_w1_writer.py` and its one step in the `guards` job of `.github/workflows/ci.yml`;
 >     - the new workspace-root `clippy.toml` (the W1 `disallowed-methods` list only), and the `#[allow(clippy::disallowed_methods)]` lines at storage's delegates and at the crate roots of `crates/sentinel-storage/{tests,benches}/**`.
 >   - *A3.2, branch `feat/spec-0003-a3-2-analytical-reader`, closed boundary:*
 >     - new `src/analytical/{reader.rs,query.rs}` and `tests/analytical_reader.rs`;
@@ -369,6 +376,8 @@ cargo test -p sentinel-storage --test lookahead_bias
 cargo bench -p sentinel-storage --no-run
 cargo deny check
 python3 tools/check_deps.py
+python3 tools/check_w1_writer.py --self-test   # Amendment A3.1
+python3 tools/check_w1_writer.py               # Amendment A3.1: prints W1_GATE_OK
 python3 tools/sentinel_progress.py --local
 git checkout -- docs/progress.json docs/history.jsonl docs/progress.html Cargo.lock 2>/dev/null || true
 ```
@@ -387,5 +396,5 @@ git checkout -- docs/progress.json docs/history.jsonl docs/progress.html Cargo.l
 - [ ] Vault test proves AES-256-GCM round-trip, AAD tamper detection (swapping ciphertext between provider rows fails decryption), zero plaintext leakage in raw SQLite file bytes on disk, and `"[REDACTED]"` output in `Debug` / `tracing` logs.
 - [ ] All blocking DuckDB/SQLite operations run via `tokio::task::spawn_blocking` with zero `.unwrap()`, `.expect()`, `println!`, `dbg!`, or locks held across `.await` (`cargo clippy -- -D warnings` exits `0`).
 - [ ] All commands in Section 6 exit with code `0` and literal outputs are recorded in `.sentinel/handoff.json`.
-- [ ] `git diff --name-only` contains zero files outside Section 2 (`Scope & Ownership Boundary`).
+- [ ] `git diff --name-only` contains zero files outside Section 2 (`Scope & Ownership Boundary`), including its Amendment A3 extensions for the milestone being implemented.
 - [ ] Zero unrelated auto-formatter churn outside lines changed for this Spec.
