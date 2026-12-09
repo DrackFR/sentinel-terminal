@@ -20,7 +20,11 @@ No agent may create top-level crates or directories outside this map unless expl
 - `crates/sentinel-core/` — Canonical bitemporal schemas, corporate actions model, entity graph IDs, DataHub contracts, and 82-command registry (`#[sentinel_cmd]`).
 - `crates/sentinel-storage/` — DuckDB + Parquet analytical persistence, SQLite transactional state, AES-256-GCM BYOK vault, and look-ahead bias guards.
 - `crates/sentinel-providers/` — External data connectors (TET trait), GCRA/Token Bucket rate limiter, WebSocket manager (`sonic-rs`), and per-provider `provider.toml` manifests.
-- `crates/sentinel-bquant/` — Rust-supervised `uv` Python worker pool, Arrow IPC / shared-memory bridge, read-only storage access, and `as_of_date` enforcement.
+- `crates/sentinel-squant/` — Rust-supervised `uv` Python worker pool, Arrow IPC / shared-memory bridge, read-only storage access, and `as_of_date` enforcement.
+- `crates/sentinel-host/` — Out-of-process composition host (ADR-0001, SPEC-0026): the only process that links providers and storage together; sole holder of the unlocked BYOK vault; ingests on demand, persists through the storage single-writer seam and reports to the desktop over authenticated local IPC (`SHP1`, Named Pipes / Unix sockets, never TCP). No crate depends on it.
+- `crates/sentinel-llm/` — Multi-provider LLM gateway (BYOK).
+- `crates/sentinel-extract/` — Auditable document KPI extraction (Docling + PaddleOCR-VL) with provenance trail.
+- `crates/sentinel-mcp/` — Native MCP server (stdio transport).
 - `apps/desktop/` — Tauri 2 shell, WebView UI, Obsidian & Brushed Silver theme tokens, command bar, and Perspective/Lightweight Charts views.
 - `tools/` — Deterministic repository tooling, including `tools/sentinel_progress.py` (`docs/progress.json`, `docs/history.jsonl`, `docs/progress.html`).
 
