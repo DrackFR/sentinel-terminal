@@ -159,6 +159,8 @@ describe("G on the DEMO adapter (§4.4, §4.6)", () => {
     expect(host.help?.sections?.map((s) => s.title)).toEqual(["Drawing tools", "Keys"]);
     const create = lwc.calls.find((c) => c.method === "createChart");
     expect((create?.args[0] as { layout: { attributionLogo: boolean } }).layout.attributionLogo).toBe(false);
+    // autoSize grows the plot after the first layout: the selected range must survive that resize.
+    expect((create?.args[0] as { timeScale: { lockVisibleTimeRangeOnResize: boolean } }).timeScale.lockVisibleTimeRangeOnResize).toBe(true);
     expect(hub.queries).toHaveLength(1);
     expect(hub.queries[0]?.interval).toBeUndefined();
     expect(hub.queries[0]?.mode).toBe("SplitAdjusted");

@@ -641,6 +641,7 @@ describe("DES price chart card (Lightweight Charts, §4.4.5)", () => {
     const chart = lwc.liveCharts()[0];
     if (chart === undefined) throw new Error("no chart");
     expect((chart.opts["layout"] as Record<string, unknown>)["attributionLogo"]).toBe(false);
+    expect((chart.opts["timeScale"] as Record<string, unknown>)["lockVisibleTimeRangeOnResize"]).toBe(true);
     const [candles, volume] = chart.series;
     expect(candles?.type).toBe("Candlestick");
     expect(candles?.paneIndex).toBe(0);

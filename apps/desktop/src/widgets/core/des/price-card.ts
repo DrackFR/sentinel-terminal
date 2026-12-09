@@ -170,6 +170,7 @@ export function createPriceCard(o: PriceCardOptions): PriceCard {
       grid: { vertLines: { ...line }, horzLines: { ...line } },
       rightPriceScale: { ...border, scaleMargins: { top: 0.08, bottom: 0.04 } },
       timeScale: {
+        lockVisibleTimeRangeOnResize: true,
         ...border,
         timeVisible: intraday(),
         secondsVisible: false,

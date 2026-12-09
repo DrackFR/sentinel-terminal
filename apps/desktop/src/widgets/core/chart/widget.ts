@@ -631,6 +631,7 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
       },
       rightPriceScale: { ...opt("borderColor", p.line), scaleMargins: { top: 0.08, bottom: 0.08 } },
       timeScale: {
+        lockVisibleTimeRangeOnResize: true,
         ...opt("borderColor", p.line),
         timeVisible: isIntraday(),
         secondsVisible: false,
