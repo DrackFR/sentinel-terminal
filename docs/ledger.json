@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "maintainer": "Tech Lead orchestrator (Architect role). Hand-maintained development ledger; see SPEC-0019 §4.2 for the schema.",
-  "updated_at": "2026-12-09T01:55:09Z",
+  "updated_at": "2026-12-09T02:17:53Z",
   "waves": [
     {
       "id": 0,
@@ -448,7 +448,7 @@
           "note": "M1 Tech Lead extension after 2 rounds: 3 residual blockers confirmed and fixed (f230746 Enter opens keyword/title matches again; f4d97c1 8px keyboard steps never shrink or jump an off-canvas panel; 27df664 reopened tabs and loaded screens re-resolve their FIGIs), verified APPROVE; rounds 0-2 not itemized here"
         }
       ],
-      "note": "Partially delivered (ledger has no milestone field): M1 merged via PR #19 (85379d7, 2026-12-08); TL visual check vs prototypes 01/03 passed for the chrome, panel bodies are placeholders by design in M1; follow-ups: issue #30. M2 (live widgets on the DataHub) still planned, NOT done: its PR #28 prerequisite merged (16d2d0b, 2026-12-08); remaining prerequisite issue #32 (DataHub liveness bound for late book subscribers)"
+      "note": "Partially delivered (ledger has no milestone field): M1 merged via PR #19 (85379d7, 2026-12-08); TL visual check vs prototypes 01/03 passed for the chrome, panel bodies are placeholders by design in M1; follow-ups: issue #30. M2 not started (no branch, no PR): M2 is the Tauri window-chrome config (tauri.conf.json window keys + capabilities/window-chrome.json) plus the shared Perspective engine src/ui/engines/perspective.ts (SPEC-0020 §2, §4.2, §4.15); it needs SPEC-0006 (merged) and the pre-Wave-4 npm chore (PR #57, open), and must merge before any Wave 4 widget pack branches. Its CSP change is SPEC-0020 A4, PROPOSED (owner + TL sign-off pending). Issue #32 (DataHub late book subscribers) is a SPEC-0006 follow-up for live book panels, not an M2 prerequisite"
     },
     {
       "id": "SPEC-0021",
@@ -497,8 +497,8 @@
     {
       "id": "SPEC-0028",
       "wave": 4,
-      "status": "planned",
-      "note": "providers hardening; M1 may run late Wave 3 after PR #4; M2/M3 Wave 4; spec approved via PR #17; A1 news carve-out (PR #20), A2 SGS forward-fill preliminary (PR #22), A3 carve-out for 0029/0030/0031 (PR #24); A4 joint carve-out for macro_intl, macro_us and prediction (SPEC-0033/0034/0036 requests) merged via PR #33 (9dcc606, 2026-12-08T19:03:29Z)"
+      "status": "in_progress",
+      "note": "providers hardening; M1 may run late Wave 3 after PR #4; M2/M3 Wave 4; spec approved via PR #17; A1 news carve-out (PR #20), A2 SGS forward-fill preliminary (PR #22), A3 carve-out for 0029/0030/0031 (PR #24); A4 joint carve-out for macro_intl, macro_us and prediction (SPEC-0033/0034/0036 requests) merged via PR #33 (9dcc606, 2026-12-08T19:03:29Z). M1 merged via PR #44 (db2c6c2, 2026-12-09T00:38:54Z); M2 merged via PR #51 (41d39ba, 2026-12-09T01:20:04Z); M3 open (no PR yet)"
     },
     {
       "id": "SPEC-0031",
