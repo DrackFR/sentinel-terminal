@@ -18,7 +18,7 @@ use sentinel_core::{
 use sentinel_desktop_lib::datahub::ring_buffer::ring_budget_bytes;
 use sentinel_desktop_lib::datahub::{
     DataHubBroker, FrameKindDto, FrameSink, FreshnessCodeDto, LoopbackProducer, ManualClock,
-    WallClock,
+    WallClock, BASE_REQUEST_MIN_INTERVAL,
 };
 use sentinel_desktop_lib::IpcError;
 
@@ -1829,4 +1829,429 @@ async fn run_loop_flushes_on_the_cadence() {
     broker.set_cadence_ms(8).unwrap();
     broker.close();
     task.await.unwrap();
+}
+
+// SPEC-0006 PA-1: the "base wanted" signal.
+
+const PAST_WINDOW: std::time::Duration = BASE_REQUEST_MIN_INTERVAL;
+
+fn small_book_rig() -> (Arc<ManualClock>, DataHubBroker) {
+    let clock = Arc::new(ManualClock::from_unix_ns(T0));
+    let broker = DataHubBroker::with_policy_fn(clock.clone(), |topic| TopicPolicy {
+        ring_capacity: 32,
+        ..TopicPolicy::for_topic(topic)
+    });
+    (clock, broker)
+}
+
+/// Flushes a snapshot, then deltas until the replay cache of a 32-entry book ring has
+/// overflowed; returns the last sequence used.
+fn overflow_replay(
+    broker: &DataHubBroker,
+    topic: &DataHubTopic,
+    key: &InstrumentKey,
+    mut seq: u64,
+) -> u64 {
+    seq += 1;
+    broker
+        .accept(env(topic.clone(), seq, T0, snapshot(key.clone(), T0, seq)))
+        .unwrap();
+    broker.flush_tick();
+    for _ in 0..9 {
+        seq += 1;
+        broker
+            .accept(env(
+                topic.clone(),
+                seq,
+                T0,
+                delta(key.clone(), T0, seq, 0.5),
+            ))
+            .unwrap();
+        broker.flush_tick();
+    }
+    seq
+}
+
+/// `true` when the base-request `Notify` holds a wake-up (which this consumes).
+async fn base_woken(broker: &DataHubBroker) -> bool {
+    tokio::time::timeout(
+        std::time::Duration::from_millis(1),
+        broker.base_requests_notified(),
+    )
+    .await
+    .is_ok()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_book_newcomer_without_replay_raises_a_base_request() {
+    let (clock, broker) = small_book_rig();
+    let f = figi(4);
+    let topic = DataHubTopic::MarketBook(f.clone());
+    let key = InstrumentKey::Figi(f);
+    let existing = Collect::new();
+    broker
+        .subscribe_topic(&topic.to_string(), existing.clone())
+        .unwrap();
+    // The first sink of a fresh book topic has no base either.
+    assert!(base_woken(&broker).await);
+    assert_eq!(broker.take_base_requests(), vec![topic.clone()]);
+    let seq = overflow_replay(&broker, &topic, &key, 0);
+    existing.take();
+    assert!(
+        broker.take_base_requests().is_empty(),
+        "a replay overflow alone"
+    );
+    assert!(!base_woken(&broker).await);
+
+    clock.advance(PAST_WINDOW);
+    let late = Collect::new();
+    broker
+        .subscribe_topic(&topic.to_string(), late.clone())
+        .unwrap();
+    assert_eq!(kinds(&late.take()), vec![FrameKindDto::Freshness]);
+    assert!(
+        base_woken(&broker).await,
+        "woken without waiting for a tick"
+    );
+    assert_eq!(broker.take_base_requests(), vec![topic.clone()]);
+    assert!(broker.take_base_requests().is_empty(), "reported once");
+
+    broker
+        .accept(env(
+            topic.clone(),
+            seq + 1,
+            T0,
+            delta(key, T0, seq + 1, 0.5),
+        ))
+        .unwrap();
+    broker.flush_tick();
+    assert_eq!(kinds(&existing.take()), vec![FrameKindDto::BookDelta]);
+    assert!(
+        late.take().is_empty(),
+        "the newcomer still waits for a base"
+    );
+}
+
+#[test]
+fn several_book_newcomers_yield_one_base_request_per_topic() {
+    let (clock, broker) = small_book_rig();
+    let topics: Vec<_> = [figi(4), figi(5)]
+        .into_iter()
+        .map(|f| {
+            let topic = DataHubTopic::MarketBook(f.clone());
+            broker
+                .subscribe_topic(&topic.to_string(), Collect::new())
+                .unwrap();
+            overflow_replay(&broker, &topic, &InstrumentKey::Figi(f), 0);
+            topic
+        })
+        .collect();
+    assert!(
+        broker.take_base_requests().is_empty(),
+        "cleared by the snapshots"
+    );
+    clock.advance(PAST_WINDOW);
+    for topic in &topics {
+        for _ in 0..3 {
+            broker
+                .subscribe_topic(&topic.to_string(), Collect::new())
+                .unwrap();
+        }
+    }
+    let mut reported = broker.take_base_requests();
+    reported.sort_by_key(ToString::to_string);
+    let mut expected = topics;
+    expected.sort_by_key(ToString::to_string);
+    assert_eq!(reported, expected);
+    assert!(broker.take_base_requests().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_base_request_inside_the_window_is_reported_when_it_ends() {
+    let (clock, broker) = small_book_rig();
+    let f = figi(4);
+    let topic = DataHubTopic::MarketBook(f.clone());
+    let key = InstrumentKey::Figi(f);
+    broker
+        .subscribe_topic(&topic.to_string(), Collect::new())
+        .unwrap();
+    overflow_replay(&broker, &topic, &key, 0);
+    clock.advance(PAST_WINDOW);
+    broker
+        .subscribe_topic(&topic.to_string(), Collect::new())
+        .unwrap();
+    assert!(base_woken(&broker).await);
+    assert_eq!(broker.take_base_requests(), vec![topic.clone()]);
+
+    // The producer answers, then the replay cache overflows again.
+    overflow_replay(&broker, &topic, &key, 10);
+    clock.advance(std::time::Duration::from_millis(500));
+    broker
+        .subscribe_topic(&topic.to_string(), Collect::new())
+        .unwrap();
+    assert!(broker.take_base_requests().is_empty(), "inside the window");
+    broker.flush_tick();
+    assert!(!base_woken(&broker).await, "no wake-up inside the window");
+
+    clock.advance(std::time::Duration::from_millis(499));
+    broker.flush_tick();
+    assert!(!base_woken(&broker).await);
+    assert!(broker.take_base_requests().is_empty(), "still pending");
+
+    clock.advance(std::time::Duration::from_millis(1));
+    broker.flush_tick();
+    assert!(
+        base_woken(&broker).await,
+        "the flush tick wakes at window end"
+    );
+    broker.flush_tick();
+    assert!(!base_woken(&broker).await, "one wake-up per pending flag");
+    assert_eq!(broker.take_base_requests(), vec![topic]);
+    assert!(broker.take_base_requests().is_empty(), "exactly once");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_flushed_snapshot_clears_a_pending_base_request() {
+    let (clock, broker) = small_book_rig();
+    let f = figi(4);
+    let topic = DataHubTopic::MarketBook(f.clone());
+    let key = InstrumentKey::Figi(f);
+    broker
+        .subscribe_topic(&topic.to_string(), Collect::new())
+        .unwrap();
+    assert!(base_woken(&broker).await);
+    assert_eq!(broker.take_base_requests(), vec![topic.clone()]);
+    let seq = overflow_replay(&broker, &topic, &key, 0);
+    clock.advance(std::time::Duration::from_millis(500));
+    let late = Collect::new();
+    broker
+        .subscribe_topic(&topic.to_string(), late.clone())
+        .unwrap();
+    late.take();
+    broker
+        .accept(env(topic.clone(), seq + 1, T0, snapshot(key, T0, seq + 1)))
+        .unwrap();
+    broker.flush_tick();
+    assert_eq!(kinds(&late.take()), vec![FrameKindDto::BookSnapshot]);
+
+    clock.advance(PAST_WINDOW);
+    broker.flush_tick();
+    assert!(!base_woken(&broker).await);
+    assert!(
+        broker.take_base_requests().is_empty(),
+        "nothing is reported"
+    );
+}
+
+#[test]
+fn a_forced_resync_raises_a_base_request() {
+    struct ArmedClock {
+        inner: ManualClock,
+        armed: AtomicBool,
+    }
+
+    impl WallClock for ArmedClock {
+        fn now(&self) -> jiff::Timestamp {
+            assert!(
+                !self.armed.swap(false, Ordering::Relaxed),
+                "clock panicked during flush"
+            );
+            self.inner.now()
+        }
+    }
+
+    // Ring overflow.
+    let (clock, broker) = rig();
+    let f = figi(5);
+    let topic = DataHubTopic::MarketBook(f.clone());
+    let key = InstrumentKey::Figi(f);
+    broker
+        .subscribe_topic(&topic.to_string(), Collect::new())
+        .unwrap();
+    assert_eq!(broker.take_base_requests(), vec![topic.clone()]);
+    broker
+        .accept(env(topic.clone(), 1, T0, snapshot(key.clone(), T0, 1)))
+        .unwrap();
+    broker.flush_tick();
+    clock.advance(PAST_WINDOW);
+    let capacity = TopicPolicy::for_topic(&topic).ring_capacity;
+    let mut seq = 1;
+    for _ in 0..capacity {
+        seq += 1;
+        broker
+            .accept(env(
+                topic.clone(),
+                seq,
+                T0,
+                delta(key.clone(), T0, seq, 0.5),
+            ))
+            .unwrap();
+    }
+    assert!(broker.take_base_requests().is_empty());
+    seq += 1;
+    assert!(broker
+        .accept(env(topic.clone(), seq, T0, delta(key, T0, seq, 0.5)))
+        .is_err());
+    assert_eq!(broker.take_base_requests(), vec![topic]);
+
+    // A book frame that cannot be encoded (`restore_book_resync`).
+    let clock = Arc::new(ManualClock::from_unix_ns(T0));
+    let broker = DataHubBroker::with_policy_fn(clock.clone(), |topic| TopicPolicy {
+        ring_capacity: 8_192,
+        ..TopicPolicy::for_topic(topic)
+    });
+    let f = figi(4);
+    let topic = DataHubTopic::MarketBook(f.clone());
+    let key = InstrumentKey::Figi(f);
+    broker
+        .subscribe_topic(&topic.to_string(), Collect::new())
+        .unwrap();
+    assert_eq!(broker.take_base_requests(), vec![topic.clone()]);
+    clock.advance(PAST_WINDOW);
+    let MarketTickPayload::BookSnapshot(mut oversized) = snapshot(key, T0, 1) else {
+        unreachable!();
+    };
+    oversized.bids = (1..=65_536)
+        .rev()
+        .map(|price| BookLevel {
+            price: f64::from(price),
+            size: 1.0,
+        })
+        .collect();
+    oversized.asks.clear();
+    broker
+        .accept(env(
+            topic.clone(),
+            1,
+            T0,
+            MarketTickPayload::BookSnapshot(oversized),
+        ))
+        .unwrap();
+    assert!(broker.take_base_requests().is_empty());
+    broker.flush_tick();
+    assert_eq!(broker.stats().encode_failures, 1);
+    assert_eq!(broker.take_base_requests(), vec![topic]);
+
+    // Recovery from a flush interrupted by a panic.
+    let clock = Arc::new(ArmedClock {
+        inner: ManualClock::from_unix_ns(T0),
+        armed: AtomicBool::new(false),
+    });
+    let broker = DataHubBroker::new(clock.clone());
+    let f = figi(6);
+    let topic = DataHubTopic::MarketBook(f.clone());
+    let key = InstrumentKey::Figi(f);
+    broker
+        .subscribe_topic(&topic.to_string(), Collect::new())
+        .unwrap();
+    assert_eq!(broker.take_base_requests(), vec![topic.clone()]);
+    broker
+        .accept(env(topic.clone(), 1, T0, snapshot(key, T0, 1)))
+        .unwrap();
+    broker.flush_tick();
+    clock.inner.advance(PAST_WINDOW);
+    clock.armed.store(true, Ordering::Relaxed);
+    let flush = std::panic::AssertUnwindSafe(|| broker.flush_tick());
+    assert!(std::panic::catch_unwind(flush).is_err());
+    assert!(broker.take_base_requests().is_empty());
+    broker.flush_tick();
+    assert_eq!(broker.take_base_requests(), vec![topic.clone()]);
+    assert_eq!(broker.topic_badge(&topic), Some(FreshnessBadge::Stale));
+}
+
+#[test]
+fn an_accepted_status_does_not_raise_a_base_request() {
+    let (clock, broker) = rig();
+    let key = InstrumentKey::Venue(venue("venue-a:MKT-1"));
+    let topic = DataHubTopic::PredictionBook(venue("venue-a:MKT-1"));
+    broker
+        .subscribe_topic(&topic.to_string(), Collect::new())
+        .unwrap();
+    assert_eq!(broker.take_base_requests(), vec![topic.clone()]);
+    clock.advance(PAST_WINDOW);
+    let mut seq = 0;
+    for state in [
+        StreamState::Stale,
+        StreamState::Resyncing,
+        StreamState::Closed,
+    ] {
+        seq += 1;
+        broker
+            .accept(env(topic.clone(), seq, T0, snapshot(key.clone(), T0, seq)))
+            .unwrap();
+        broker.flush_tick();
+        seq += 1;
+        broker
+            .accept(env(topic.clone(), seq, T0, status(key.clone(), state)))
+            .unwrap();
+        broker.flush_tick();
+        assert_eq!(broker.topic_badge(&topic), Some(FreshnessBadge::Stale));
+        assert!(broker.take_base_requests().is_empty(), "{state:?}");
+    }
+}
+
+#[test]
+fn a_non_book_topic_never_raises_a_base_request() {
+    let clock = Arc::new(ManualClock::from_unix_ns(T0));
+    let broker = DataHubBroker::with_policy_fn(clock, keep_oldest_trades);
+    let f = figi(8);
+    let quotes = DataHubTopic::MarketQuote(f.clone());
+    let trades = DataHubTopic::MarketTrade(f.clone());
+    let key = InstrumentKey::Figi(f.clone());
+    for topic in [&quotes, &trades] {
+        broker
+            .subscribe_topic(&topic.to_string(), Collect::new())
+            .unwrap();
+    }
+    for seq in 1..=3 {
+        let _ = broker.accept(env(
+            trades.clone(),
+            seq * 2,
+            T0,
+            trade(key.clone(), T0, 1.0),
+        ));
+        broker
+            .accept(env(
+                trades.clone(),
+                seq * 2 + 1,
+                T0,
+                status(key.clone(), StreamState::Resyncing),
+            ))
+            .unwrap();
+        broker
+            .accept(env(quotes.clone(), seq, T0, quote(&f, T0, 1.0)))
+            .unwrap();
+    }
+    broker.flush_tick();
+    assert!(broker.stats().dropped_overflow > 0);
+    assert!(broker.take_base_requests().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_last_book_sink_leaving_drops_a_pending_base_request() {
+    let (clock, broker) = small_book_rig();
+    let f = figi(4);
+    let topic = DataHubTopic::MarketBook(f.clone());
+    let key = InstrumentKey::Figi(f);
+    let first = broker
+        .subscribe_topic(&topic.to_string(), Collect::new())
+        .unwrap();
+    assert!(base_woken(&broker).await);
+    assert_eq!(broker.take_base_requests(), vec![topic.clone()]);
+    overflow_replay(&broker, &topic, &key, 0);
+    clock.advance(std::time::Duration::from_millis(500));
+    broker
+        .subscribe_topic_for("main", &topic.to_string(), Collect::new())
+        .unwrap();
+    assert!(broker.take_base_requests().is_empty(), "pending");
+    broker.unsubscribe_topic(first).unwrap();
+    assert_eq!(broker.unsubscribe_owner("main"), 1);
+    assert_eq!(broker.frame_subscriber_count(&topic), 0);
+    clock.advance(PAST_WINDOW);
+    broker.flush_tick();
+    assert!(!base_woken(&broker).await);
+    assert!(
+        broker.take_base_requests().is_empty(),
+        "dropped at teardown"
+    );
 }
