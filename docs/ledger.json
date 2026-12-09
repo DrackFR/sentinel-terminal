@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "maintainer": "Tech Lead orchestrator (Architect role). Hand-maintained development ledger; see SPEC-0019 §4.2 for the schema.",
-  "updated_at": "2026-12-09T04:17:49Z",
+  "updated_at": "2026-12-09T04:36:35Z",
   "waves": [
     {
       "id": 0,
@@ -1333,13 +1333,13 @@
       "id": "R11",
       "severity": "medium",
       "owner": "architect",
-      "text": "SPEC-0020 OI-1: in the built Tauri page (WebView2) the Perspective viewer does not auto-draw the Datagrid after load(client) + restore({table, plugin}); a manual plugin.draw(view) works, and Edge with the same CSP auto-draws (PR #73 M2 implementer). Packs (SPEC-0008, SPEC-0021, SPEC-0023, SPEC-0024) must know this before they branch, so no pack may assume restore() draws in Tauri. The cause and the owner of the fix (shared engine or pack) are not decided. Owner: Architect (SPEC-0020 Open items)."
+      "text": "SPEC-0020 OI-1: in the built Tauri page (WebView2) the Perspective viewer does not auto-draw the Datagrid after load(client) + restore({table, plugin}); a manual plugin.draw(view) works, and Edge with the same CSP auto-draws (PR #73 M2 implementer). Packs (SPEC-0008, SPEC-0021, SPEC-0023, SPEC-0024) must know this before they branch, so no pack may assume restore() draws in Tauri. The cause and the owner of the fix (shared engine or pack) are not decided. Owner: Architect (SPEC-0020 Open items). — DECIDED by SPEC-0020 A6.1 (issue #89, 2026-12-09): the cause is the viewer layout gate (offsetParent null; the PR #73 fixture put position: fixed on the viewer), reproduced in Edge and WebView2 alike; the fix is the engine helper restorePerspectiveViewer (load, restore, flush, resize) in SPEC-0020 M2.1. Grid packs may branch but must not merge before M2.1. Open until M2.1 merges."
     },
     {
       "id": "R12",
       "severity": "medium",
       "owner": "architect",
-      "text": "SPEC-0020 OI-2: parts of the section 4.15 theme contract cannot be reached through @perspective-dev/viewer 5.12.0 custom properties: the --surface-2 header, the 11px uppercase header at 40%, the hover fill and the 1px accent selection rule. Needs an owner decision: amend the contract to what custom properties and ::part allow, or sanction a token-only stylesheet adopted into the plugin shadow root. Not decided. Owner: Architect (SPEC-0020 Open items)."
+      "text": "SPEC-0020 OI-2: parts of the section 4.15 theme contract cannot be reached through @perspective-dev/viewer 5.12.0 custom properties: the --surface-2 header, the 11px uppercase header at 40%, the hover fill and the 1px accent selection rule. Needs an owner decision: amend the contract to what custom properties and ::part allow, or sanction a token-only stylesheet adopted into the plugin shadow root. Not decided. Owner: Architect (SPEC-0020 Open items). — DECIDED by SPEC-0020 A6.2 (issue #89, 2026-12-09): option (b), one token-only constructable sheet (perspective-grid.css) adopted by the engine into each Datagrid shadow root; measured in WebView2 with 0 CSP violations; the header sits on --surface as in docs/design/ui-2.0/base.css; OI-3 decided by A6.3 (intl.css and icons.css from the engine, monospace property mapped to --font-ui, no CSP change). Open until SPEC-0020 M2.1 merges."
     }
   ]
 }

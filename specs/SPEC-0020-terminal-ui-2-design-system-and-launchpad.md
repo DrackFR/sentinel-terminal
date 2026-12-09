@@ -2,7 +2,7 @@
 
 - **Spec ID:** `SPEC-0020`
 - **Status:** `Draft`
-- **Execution Wave:** `Wave 3 — Milestone M1 (Parallel — SPEC-0006 ∥ SPEC-0007 ∥ SPEC-0020 M1, after the sequential SPEC-0011 kickoff)`; `Milestone M2 (narrow follow-up PR on this Spec, after SPEC-0006 merges and before Wave 4: Tauri window-chrome config + shared Perspective engine, §2, §4.15)`
+- **Execution Wave:** `Wave 3 — Milestone M1 (Parallel — SPEC-0006 ∥ SPEC-0007 ∥ SPEC-0020 M1, after the sequential SPEC-0011 kickoff)`; `Milestone M2 (narrow follow-up PR on this Spec, after SPEC-0006 merges and before Wave 4: Tauri window-chrome config + shared Perspective engine, §2, §4.15)`; `Milestone M2.1 (narrow engine follow-up PR on this Spec after M2, A6: viewer helper, grid sheet, viewer stylesheets, worker-loss detection; it merges before any Wave 4 grid pack merges, §2, §4.15)`
 - **Model Routing (Implementer):** `Claude Opus 5.5 (high effort)` *(alternate: Antigravity Gemini 4 Neon)*
 - **Model Routing (Reviewer):** `Claude Opus 5.5 (high)`, independent clean context (never the implementing session)
 - **Depends On:** `SPEC-0005` *(merged shell; its frozen contracts stay frozen)*, `SPEC-0011` *(merged first: catalog domain rename, the `widgets/*/index.ts` pack discovery in `bootstrap.ts`, the identity-resolution hook `Registry.resolveIdentity?` and the no-undo `LayoutManager` resolution method)*, **Architect precondition P1** *(the shell prototypes `docs/design/ui-2.0/screens/00-components.html`, `01-launchpad.html`, `02-launchpad-ultrawide.html` (3440×1440), `03-new-tab.html`, their captures `docs/design/ui-2.0/png/00..03-*.png`, `README.md`, `base.css` and the prototype fonts are committed on `main` before the branch is cut; **satisfied**: prototypes 00–22 are on `main`)*, **Architect precondition P1b** *(`02-launchpad-ultrawide.html` draws 13 panels on one page, which breaks the 12-panel cap of `apps/desktop/AGENTS.md` §5; the Architect redraws it with 12 panels, the `ALRT` form becoming a popover, before the branch is cut; Q7; **satisfied** by PR #10)*. **M2 only:** `SPEC-0006` merged, and the pre-Wave-4 npm chore (`@perspective-dev/client`, `@perspective-dev/viewer`, `@perspective-dev/viewer-datagrid`, `@perspective-dev/server`, `apache-arrow`; A3.1) on `main`
@@ -168,7 +168,7 @@
 >   - Q3: `devCsp` carries no hashes (`style-src 'self' 'unsafe-inline'`, dev only).
 >   - A3.4: the M2 gate now needs the revised string.
 
-> **Open items — M2 shared-engine follow-ups (owned by the Architect; recorded 2026-12-09 from the PR #73 M2 implementer's report).** These are findings, not decisions. None changes M2's closed boundary, and this note solves none of them. Each is tracked in `docs/ledger.json` where it is marked below.
+> **Open items — M2 shared-engine follow-ups (owned by the Architect; recorded 2026-12-09 from the PR #73 M2 implementer's report).** These are findings, not decisions. None changes M2's closed boundary, and this note solves none of them. Each is tracked in `docs/ledger.json` where it is marked below. **Decided by Amendment A6 (2026-12-09):** OI-1 by A6.1, OI-2 by A6.2 and OI-3 by A6.3. The text below stays as the record.
 > - **OI-1 — The Datagrid does not auto-draw in the built Tauri page** *(ledger risk; packs must read this before they branch).*
 >   - *Observed.* In the built Tauri page (WebView2), after `load(client)` and `restore({ table, plugin })`, the viewer does not draw the Datagrid. A manual `plugin.draw(view)` does draw it. Edge, with the same CSP, auto-draws.
 >   - *Who is affected.* Every pack that renders a grid: SPEC-0008 (`QM`), SPEC-0021, SPEC-0023 (`IDEA`) and SPEC-0024 (`PORT`). A pack tested only in Edge or `vite preview` can pass and still show an empty grid inside Tauri.
@@ -178,6 +178,199 @@
 >   - *Decision needed (owner).* Either (a) amend the §4.15 contract to what custom properties and `::part` allow, or (b) sanction a token-only stylesheet adopted into the plugin's shadow root. A constructable stylesheet is not blocked by `style-src` (A4 point 5), and (b) would still have to obey static rules 1–8 of §4.1 (tokens only).
 >   - *Not decided.* Until it is, the §4.15 sentence on the theme is the target, not a checked result.
 > - **OI-3 — `--psp-interface-monospace--font-family` is left unmapped.** The §4.1 no-monospace rule forbids mapping it to any monospace stack, so `PERSPECTIVE_THEME` omits it. Recorded so that the OI-2 decision covers it. Not decided.
+
+> **Amendment A6 — M2 shared-engine follow-ups and Milestone M2.1 (2026-12-09, Architect — issue #89; audited against `main` @ `155b22b`, `@perspective-dev/*` 5.12.0).** A6 decides OI-1, OI-2 and OI-3, specifies how a worker lost after start is detected, records that `devCsp` is not enforced under `tauri dev` on Windows, and settles the PR #73 review nits. It adds **Milestone M2.1**, one small engine PR whose closed list is in §2. The body is corrected in place (header, Open items note, §2 M2.1 list, §4.1 rule 2, §4.15, §6 `NO_MONOSPACE_OK` and the M2.1 commands, §7 M2 built-binary item and M2.1 items, Q3). This block lists every change and why.
+> - *Numbering.* A5 is reserved for the Studio `frame-src` amendment (D-CSP-1, named in ADR-0002 and SPEC-0015 A1 in open PR #66), so this block is A6.
+> - *Authority.* OI-2 was marked as an owner decision. The owner assigned OI-1 to OI-3 to the Architect in issue #89, which they opened, so A6 decides them. The owner may overrule any part through a later amendment.
+> - *CSP.* **A6 changes no CSP.** `csp` stays exactly the A4.1 string and `devCsp` stays the Q3 string, so no owner CSP sign-off is needed (A6.3 has the evidence and a stop rule).
+> - **Evidence (how A6 was measured).** All runs were local and nothing was committed.
+>   - *Pages.* One scratch probe ran the same viewer code on three pages:
+>     - Edge 158 against `vite` dev on port 1420;
+>     - the `sentinel-desktop` debug binary loading `devUrl`, which is what `tauri dev` runs (WebView2 158.0.4370.61);
+>     - a `VITE_M2_CHECK=1 npx tauri build --debug --no-bundle` binary from build slot 1, with the production `csp` and embedded assets.
+>   - *Temporary fixture.* The build used a fixture that was never staged: it exposed the engine import on `window` in `src/main.ts`, and it added the A6.3 imports and the A6.3 monospace mapping to the engine files. The files were restored right after the build, and `git status` was clean.
+>   - *Driving.* The pages were driven over CDP, with WebView2 remote debugging and a scratch user-data folder. The `%APPDATA%` and `%LOCALAPPDATA%` `dev.sentinel.terminal` folders that the run created were removed afterwards.
+>   - *Each probe.* It acquired the engine, created a 3-row table, mounted a `<perspective-viewer>`, called `load(client)` and then `restore({ table, plugin: "Datagrid" })`, and counted the grid cells 2 s later.
+>   - *Page state.* `document.visibilityState` was `"visible"` and `document.hasFocus()` was true in every run.
+>   - *Static reads.* A read-only pass over the 5.12.0 packages (the `viewer`, `viewer-datagrid` and `client` dist folders, plus the inner viewer module extracted with the A4.1 stage-0 technique) supplied the code-level facts cited below.
+> - **A6.1 — OI-1 decided: the cause is the viewer's layout gate, not WebView2.**
+>   - *Root cause.*
+>     - 5.12.0 skips a render while the `<perspective-viewer>` element's own `offsetParent` is `null`, and only marks that render as deferred. The deferred render runs on the next resize or visibility signal.
+>     - The Datagrid's `draw()` and `resize()` check the plugin element's own `offsetParent` (`!this.isConnected||this.offsetParent==null||!this.model` → return, in `perspective-viewer-datagrid.js`). Under a fixed viewer, the plugin's `offsetParent` is the viewer, which is not null. So only the viewer's gate blocks the draw, and that is why PR #73's manual `plugin.draw(view)` worked.
+>     - An element with `position: fixed` always has `offsetParent === null` (CSSOM View).
+>     - The PR #73 check fixture set `position: fixed; inset: 40px` on the viewer element itself. Its geometry never changed after mount, so the first draw never ran.
+>     - While the viewer's `offsetParent` is `null`, `flush()` resolves without drawing, and `resize()` draws. (For a viewer that is only off-screen, `flush()` did draw.)
+>   - *Measured.* Cells 2 s after `restore` → after `flush()` → after `resize()`; "—" means not run on that page.
+>
+>     | Mount | Edge 158 (dev) | WebView2 (dev) | Built binary |
+>     |---|---|---|---|
+>     | viewer in flow (`display: block`, 100 %) inside a sized container | 8 | 8 | 8 |
+>     | `position: fixed; inset: 40px` on the viewer, in `<body>` (PR #73 fixture) | 0 → 0 → 8 | 0 → 0 → 8 | 0 → 0 → 8 |
+>     | `position: fixed` on the viewer, inside a sized container | — | 0 → 0 → 8 | 0 → 0 → 8 |
+>     | viewer `position: absolute` in `<body>` | — | 8 | — |
+>     | container `display: none` at `restore`, shown 300 ms later | — | 8, no call | 8, no call |
+>     | container 0×0 at `restore`, grown 300 ms later | — | 8, no call | — |
+>     | container off-screen at `restore`, moved in 300 ms later | — | 8, no call | — |
+>
+>   - *What the table rules out.*
+>     - It refutes the PR #73 observation that "Edge with the same CSP auto-draws": with the PR #73 mount, Edge draws nothing either.
+>     - The CSP, WebView2, the hide-until-ready `<style>`, fonts and page visibility play no part.
+>     - 5.12.0 has no `notifyResize`; the viewer's public method is `resize()`.
+>     - Auto-pause stayed on throughout.
+>   - *Decision: an engine helper owns load, restore and the first draw* (§4.15 `restorePerspectiveViewer`), so packs cannot get it wrong.
+>     - It adopts the A6.2 grid sheet first. Then it awaits `load(lease.client)` once per viewer, `restore(config)`, `flush()` and `resize()`.
+>     - `resize()` costs one redraw per restore. It draws a viewer whose first draw the layout gate deferred.
+>     - It resolves without drawing when the viewer is hidden or 0-size. Measured: `resize()` and `flush()` on a `display: none` viewer both resolve, and the viewer then draws by itself once shown.
+>     - Packs mount the viewer in flow and never put `position: fixed` on it.
+>     - `setAutoPause(false)` is not used: page visibility was ruled out, and it would keep a live View open for every hidden panel.
+>   - *Manual draws stay forbidden.* No pack or engine code calls a plugin's `draw()`, because that bypasses the viewer's View ownership.
+> - **A6.2 — OI-2 decided: one token-only constructable sheet, adopted by the engine (option (b), kept narrow).**
+>   - *Why not option (a).* Amending the contract to what custom properties and `::part` reach would drop all four items, including the selection treatment that DESIGN.md §6 and `apps/desktop/AGENTS.md` §2 require.
+>     - The Datagrid styles its `<regular-table>` in its own shadow root, through constructable sheets (`attachShadow(...).adoptedStyleSheets.push(...)`).
+>     - Its only part is `regular-table`, and `::part()` takes no descendant selector. So header cells, hovered rows and selected cells cannot be reached from outside.
+>   - *What is sanctioned.* Exactly one sheet, `PERSPECTIVE_GRID_SHEET`:
+>     - its text lives in `src/ui/engines/perspective-grid.css`, so the §4.1 static rules 1–8 scan it;
+>     - the engine imports it with `?inline` and turns it into a `CSSStyleSheet` with `replaceSync`, once per page;
+>     - only the engine adopts it, appended by spread to the `adoptedStyleSheets` of each `perspective-viewer-datagrid` shadow root (§4.15);
+>     - constructable sheets are not governed by `style-src` (A4 point 5), and the Datagrid's own sheets use the same mechanism.
+>   - *Measured in WebView2 (dev page and built binary)* with the sheet below:
+>     - **Header:** 11px, weight 500, uppercase, 0.66px tracking, `rgba(237, 237, 238, 0.4)`. Before the sheet it was 9px, weight 400, not transformed, in `--text`.
+>     - **Hover:** a real mouse hover filled the row with `rgb(17, 17, 19)` (`--surface-2`).
+>     - **Selection:** a click in `SELECT_ROW` mode filled the row with `rgba(120, 170, 255, 0.14)` (`--accent-dim`), with white text and `--line-soft` borders. The first cell carried a 1px `rgb(120, 170, 255)` rule.
+>     - **CSP:** 0 `securitypolicyviolation` events.
+>     - **Persistence:** after a later `restore({ sort })`, the sheet was still adopted, on the same shadow root.
+>     - The probe used a flat table with the `td` forms of the hover and first-cell rules. The rules below differ only in their selectors: the hover rule also fills row headers (`:is(td, th)`), and the first-cell rule uses `:first-of-type` on `td`. Grouped grids were not measured. A row header carries no `psp-select-region` in row selection (read from the minified code, not measured), and a `::before` on a tree header would erase its +/− glyph. That is why the accent rule targets the first selected `td`.
+>   - *The sheet.* These are the exact declarations.
+>     - M2.1 may change whitespace and the file's header comment.
+>     - It may also change selectors, but only if the M2.1 grouped-grid check (§7) fails, and it records the change in its PR. Declarations never change.
+>     ```css
+>     regular-table table thead th {
+>       font-size: var(--fs-label); font-weight: 500; text-transform: uppercase;
+>       letter-spacing: var(--track-eyebrow); color: var(--text-faint);
+>     }
+>     regular-table table tbody tr:hover :is(td, th) { background-color: var(--surface-2); }
+>     regular-table table tbody :is(td, th).psp-select-region {
+>       --psp--color: var(--accent-dim); --psp--background-color: var(--line-soft);
+>       -webkit-text-fill-color: var(--text-strong);
+>     }
+>     regular-table table tbody tr > td.psp-select-region:first-of-type { position: relative; }
+>     regular-table table tbody tr > td.psp-select-region:first-of-type::before {
+>       content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 1px; background-color: var(--accent);
+>     }
+>     ```
+>   - *Header background: corrected to `--surface`.* §4.15 asked for a `--surface-2` header.
+>     - The rendered reference, `docs/design/ui-2.0/base.css` §9 (`.tbl th { background: var(--surface) }`), draws the table header on the panel surface, and DESIGN.md §6 names no header fill.
+>     - The contract follows the reference. The header is transparent over `--psp--background-color: var(--surface)`, and the sheet sets no header background.
+>     - The merged kit `DataTable` already draws its header on `--surface` (`src/ui/ui.css`, `.ui-table__head`).
+>     - The `tokens.css` comment that lists "table header" for `--surface-2` disagrees, and so do the same words in `apps/desktop/AGENTS.md` §2. Fixing them is a design-doc follow-up for the Tech Lead, outside this boundary.
+>   - *Selection text through `-webkit-text-fill-color`.*
+>     - The Datagrid's selection rule paints `background-color: var(--psp--color)` and `color`/`border-color: var(--psp--background-color)`, all `!important`.
+>     - The sheet redefines those two variables on the selected cell, and its selector beats the Datagrid's. The fill becomes `--accent-dim` and the borders `--line-soft`. It sets the text through `-webkit-text-fill-color: var(--text-strong)`, as the reference's `tr.sel td { color: var(--text-strong) }` does.
+>     - So up/down colors are white in a selected row, as in the reference.
+>     - Selection appears only when a pack enables a `SELECT_*` edit mode. The Datagrid default is `READ_ONLY`.
+>   - *Accent rule without a shadow.* The reference draws the 1px rule with an inset `box-shadow`, which §4.1 rule 5 forbids in app code. The sheet uses a 1px `::before` on the first selected cell instead.
+>   - *Map cleanup (custom properties).*
+>     - Four `PERSPECTIVE_THEME` keys have no reader anywhere in 5.12.0: `--psp-active--background`, `--psp-select--background-color`, `--psp-button--font-size` and `--psp-datagrid--border-color`. This was checked with a grep over the three dist folders and the inner viewer module. M2.1 removes them.
+>     - `--psp-datagrid--hover--border-color` becomes `var(--line-soft)`, in both places. The reference hover is a fill with no frame, and `--line-strong` drew a frame under the hovered row.
+> - **A6.3 — OI-3 decided: the engine loads `intl.css` and `icons.css`, and the monospace property maps to `--font-ui`.**
+>   - *What the files contain.*
+>     - `@perspective-dev/viewer/dist/css/intl.css` (10,958 bytes) is one `perspective-viewer{…}` rule of label strings held in custom properties.
+>     - `icons.css` (80,579 bytes) is one `perspective-viewer,perspective-viewer-tab{…}` rule. Every `url()` in it is `data:` (69 SVG, 2 GIF, 1 PNG).
+>     - Neither has an `@import`, an `@font-face`, a remote or relative URL, or the word "monospace".
+>     - Without them, the viewer renders `__MISSING__` labels (from `--psp-missing`) and solid squares where icons belong (measured on the WebView2 dev page).
+>   - *Where they load: the engine module.* It imports both statically, before `./perspective.css` (§4.15 import list).
+>     - Every other file under `@perspective-dev/viewer/dist/css/` is forbidden, including `pro.css`, `pro-dark.css` and `themes.css`. Those theme bundles set `font-family: "ui-monospace", …` on `perspective-viewer`.
+>   - *CSP (measured on the built binary).*
+>     - Vite emits the three files as one same-origin CSS asset, `assets/perspective-*.css` (92.52 kB), and loads it with a `<link rel="stylesheet">` (200, `text/css`).
+>     - The page had **0** `<style>` elements in `<head>` and 0 `securitypolicyviolation` events.
+>     - Every label resolved: 0 of 53 pseudo-element labels read `__MISSING__`. 26 `data:` icon masks were applied.
+>     - The effective policy was the A4.1 string plus only Tauri's 9 `script-src` hashes.
+>     - Vite 7.3.8 injects a `<style>` element only in dev (covered by Q3) and in non-ES library builds. A production ES build links CSS instead.
+>     - **So loading them adds no inline `<style>`, changes no CSP or hash, and needs no owner CSP sign-off.**
+>   - *Stop rule.* If M2.1's built-binary check shows any `<style>` element or `style-src-elem` violation caused by these files, M2.1 stops.
+>     - A hash change outside a viewer upgrade is an A4 revision, signed off by the owner and the Tech Lead (A3.4 item 1).
+>     - The Architect raises it; the implementer never edits `csp`.
+>   - *Monospace: which elements read the property.* `--psp-interface-monospace--font-family` is read only by viewer chrome, at 5 places in the inner viewer module. The Datagrid never reads it.
+>     - The expression editor's `#line_numbers`, `pre#content` and `#textarea_editable` use `var(…, monospace)`.
+>     - A dropdown's `code` and `input` use `var(…), monospace`.
+>   - *Monospace: measured* with `getComputedStyle` on the WebView2 dev page, with the expression editor open (`toggleColumnSettings` on an expression column).
+>     - Unmapped, all three editor elements compute to `monospace`, which breaks the no-monospace rule.
+>     - Mapped to `var(--font-ui)`, they compute to `Inter, system-ui, …`, on the dev page and on the built binary.
+>     - Datagrid cells were Inter in both cases.
+>   - *Decision.* `PERSPECTIVE_THEME` and `perspective.css` map `--psp-interface-monospace--font-family` to exactly `var(--font-ui)`.
+>   - *Static checks.* The property name contains "monospace", so `NO_MONOSPACE_OK` (§6) and rule 2 of `static-invariants.test.ts` remove two exact strings before matching:
+>     - the declaration `--psp-interface-monospace--font-family: var(--font-ui)` in `ui/engines/perspective.css`;
+>     - the entry `"--psp-interface-monospace--font-family": "var(--font-ui)"` in `ui/engines/perspective.ts`.
+>     - Nothing else is exempt. Splitting the name to get past a check is forbidden.
+>   - *Later change.* If PR #66's `--font-code` token lands and the owner classes the expression editor as a code surface, a later amendment may change the value.
+>   - *Residual.* The viewer-tab close button sits inside the shadow root of `perspective-viewer-tab` and computes to the UA button font (Arial). It is not monospace and cannot be reached from outside. It is recorded here, and no action is taken.
+> - **A6.4 — A worker lost after a successful start: detection specified.**
+>   - *Measured on the WebView2 dev page, with the real engine and client.*
+>     - **Uncaught exception (a `setTimeout` throw) in the worker.** It fires `error` on the `Worker`. Perspective's own `onerror`, attached after the handshake, then calls `handle_error`. `client.on_error` callbacks fire, and every later request (`table.size()`, `client.table()`) rejects with vendor text ("Transport error: Unknown error: Uncaught Error: …"). The client never recovers.
+>     - **Unhandled promise rejection in the worker.** It fires nothing on the parent, and the client keeps working.
+>     - **Worker stopped from outside.** `terminate()`, standing in for a worker that vanished, fires no event at all. Every later request stays pending; they were still pending after 5 s.
+>     - So event listeners catch only the loud case. A silent loss needs a bounded liveness probe.
+>   - *Engine rule (§4.15, built in M2.1).*
+>     - **Events.** After the handshake, the engine keeps its own `error` and `messageerror` listeners on the worker for the life of that worker.
+>     - **Liveness probe, while at least one lease is held.**
+>       - Every `ENGINE_HEARTBEAT_MS = 10_000`, if no probe is in flight, the engine sends `client.get_hosted_table_names()`, the cheapest round trip, which creates no server object.
+>       - A probe that rejects or throws is a loss.
+>       - If a probe has not settled `ENGINE_HEARTBEAT_TIMEOUT_MS = 30_000` after it was sent, the engine sends one confirmation probe. Worker replies arrive in order. It is a loss only if the confirmation probe also has not settled `ENGINE_HEARTBEAT_TIMEOUT_MS` later. One stall, such as a machine waking from sleep with a reply still queued, is therefore not a loss.
+>       - 30 s equals the start timeout and the DataHub silence threshold. A worker that answers nothing for twice that long is lost for the user anyway, even if it is only busy.
+>       - No probe runs while no lease is held.
+>       - A probe's result counts only if it was sent on the engine's current `client` and has not been cancelled. The last release, idle termination and any loss cancel the in-flight probe and its timers. So a late rejection from a terminated client never touches a newer worker.
+>     - **On a loss while leases are held:**
+>       - the engine removes its listeners, stops the probe, sets `client` and `starting` to `null`, and terminates the client (errors swallowed);
+>       - it sets the sticky `failure` to `Error("perspective engine stopped")`, a fixed text that never carries the event message or vendor text, and logs `warn("engine lost", { stage: "running" })`;
+>       - every held lease's `lost` promise rejects with that instance (a released lease's `lost` never settles);
+>       - every later `acquirePerspective()` rejects with the same instance until reload, which is the §4.15 start-failure rule;
+>       - `perspectiveWorkerCount()` returns 0.
+>     - **On a loss while no lease is held** (inside the 30 s idle window), the loss is treated as an early idle termination. No lease is affected and no sticky failure is set, so the next acquire starts a new worker.
+>     - **After idle termination,** the terminated worker's listeners are gone, so its later events do nothing.
+>     - **No restart in v1.** Rebuilding a pack's tables in a new worker is a later amendment.
+>   - *Pack rule.*
+>     - A pack handles `lease.lost`. When it rejects, the pack removes the `<perspective-viewer>` from the DOM without awaiting any viewer or client call, because calls on a lost client can hang. It then releases the lease and renders its "Grid engine unavailable" state (A3.4).
+>     - Packs never subscribe to `client.on_error`. It carries vendor text, and 5.12.0 has no API to remove a subscription.
+>     - Packs never render the text of a Perspective error.
+>   - *Out of scope.* A renderer-process crash takes the whole page down. The host's WebView2 process-failure path owns that case, not the engine.
+> - **A6.5 — `devCsp` is not enforced under `tauri dev` on Windows (Q3, A4.1).**
+>   - *Measured twice,* by PR #73 and again for A6. The debug binary loading `http://localhost:1420/` showed:
+>     - no CSP response header and no CSP `<meta>` on the document;
+>     - `eval("1+1")` runs, although `devCsp` has no `'unsafe-eval'`;
+>     - an injected `<style>` applies;
+>     - 0 violations.
+>   - *Inference.* Tauri 2 applies its CSP to the documents it serves through its own protocol. In dev, the WebView loads Vite's server directly.
+>   - *What stays.* `devCsp` stays in `tauri.conf.json` exactly as Q3 decided, as declared intent for a platform or Tauri version that does enforce it.
+>   - *What it means.* A dev run proves nothing about CSP. Only the release `csp` is proven, by the §7 built-binary check.
+>   - *Test comment.* M2.1 softens the comment at `window-chrome-config.test.ts:36-38`, which reads as if `devCsp` were applied in dev, to: the test checks the configured text only, and Tauri does not enforce `devCsp` on the Windows dev page (A6.5).
+> - **A6.6 — Test nits and the upgrade guard (PR #73 review).**
+>   - *Worker URL check.*
+>     - The test at `perspective-engine.test.ts:44-51` and `:218-221` checks that no `blob:`/`data:` URL reaches the `Worker` constructor. It passes by construction, because the mocked `?worker` constructor always uses `WORKER_URL`.
+>     - M2.1 comments it as a stub-shape check.
+>     - M2.1 makes the source-shape test (`:342-349`) the real guard: the static import declarations of `perspective.ts`, type-only ones included, must equal the §4.15 list exactly (§4.15 defines how they are collected).
+>     - The test's A3.1 ban on `?inline` (`:345`) narrows to allow exactly one specifier, `./perspective-grid.css?inline`. `?worker&inline`, every other `?inline`, `blob:`, `data:`, `createObjectURL` and `get_worker_url` stay forbidden.
+>   - *Listener order.* The source-shape test also asserts that the first `addEventListener("error"` in `perspective.ts` comes before the first `.worker(`, so the start-time listener is always attached before the worker is handed over.
+>   - *Upgrade guard.*
+>     - The hash test cannot detect a *new* inline style added by a viewer upgrade.
+>     - Any `@perspective-dev/*` version bump therefore runs the runtime recapture procedure recorded in the PR #73 body:
+>       1. render a Datagrid against `vite preview`;
+>       2. wrap `Node.prototype.appendChild`/`insertBefore` and observe every inserted `HTMLStyleElement` with a `MutationObserver`;
+>       3. hash every text state with SHA-256;
+>       4. replace the hashes in `csp` and in `window-chrome-config.test.ts`, with the Tech Lead's sign-off under A4.1. The Architect amends the A4.1 string and the §6 `WINDOW_CHROME_CONFIG_OK` command in a docs PR;
+>       5. re-run the §7 built-binary check.
+>     - The bump also re-runs the M2.1 built-binary items (§7). The grid sheet depends on Datagrid internals (`regular-table` structure, `psp-select-region`), and the helper depends on the viewer's layout gate. A failing item stops the upgrade, and the Architect re-amends §4.15.
+>   - *Deprecated `load(table)`.* Packs never call `load` at all. The only `load` call is the helper's `load(lease.client)`, and §4.15 forbids a `Table` argument.
+> - **A6.7 — Milestone M2.1 and the packs.**
+>   - *Scope.* M2.1 is one narrow PR on this Spec, branch `fix/spec-0020-m2-1-engine-followups`. Its closed list is in §2 and its criteria are in §7.
+>   - *No changes outside the engine.* It changes no `tauri.conf.json`, no `package.json`, no Vite config and no shell or kit file.
+>   - *Pack dependency.* SPEC-0008 (`QM`), SPEC-0021, SPEC-0023 (`IDEA`) and SPEC-0024 (`PORT`) **may branch now but must not merge before M2.1 is on `main`**. They consume `restorePerspectiveViewer` and `lease.lost`.
+>   - *Errata for the pack specs.* These get Architect errata, outside this PR's boundary. Until those errata land, §4.15 binds the packs directly.
+>     - The "Grid engine unavailable" texts (SPEC-0008 A3.4, SPEC-0021 A1.4, SPEC-0023 A1.2, SPEC-0024 A2) gain the `lease.lost` trigger and the §4.15 pack rules.
+>     - SPEC-0008 §4 says "`viewer.load(table)` and `table.update(arrowBuffer)` keep their 3.x meaning". `viewer.load(table)` becomes `restorePerspectiveViewer`; `table.update` is unchanged.
+>     - SPEC-0021 §4 themes its grid through `monitors.css` custom properties: header `--surface-2`, hover, selection, group-header rows and a change flash.
+>       - The header, hover and selection come from `PERSPECTIVE_THEME` and the A6.2 sheet.
+>       - The group-row and change-flash styling has no route under A6, because packs may not style the Datagrid shadow root. It needs a SPEC-0020 amendment that extends the grid sheet before SPEC-0021 implements it.
+>   - *Ledger.* R11 (OI-1) and R12 (OI-2) are marked decided. They close when M2.1 merges.
 
 > **Relationship to SPEC-0005.** This Spec **replaces the SPEC-0005 visual layer and shell UX**: SPEC-0005 §4.1 (Obsidian tokens), the grid-tiling and top-bar parts of §4.2, the badge colors of §4.3 and the matching §7 items (Obsidian hex values, `--font-mono`, pinned pills, preset buttons). It **keeps, unchanged**:
 > - the frozen contracts in `apps/desktop/src/registry/contracts.ts` (SPEC-0005 §4.5 + A2, plus the SPEC-0011 identity shapes);
@@ -243,6 +436,15 @@ The implementing agent is authorized to create or modify **ONLY** the paths belo
 - `apps/desktop/src/ui/engines/**` *(new: the shared Perspective engine, §4.15)*
 - `apps/desktop/src/__tests__/window-chrome-config.test.ts`, `apps/desktop/src/__tests__/perspective-engine.test.ts` *(new)*
 - `apps/desktop/src/__tests__/static-invariants.test.ts` *(A3.1, fix round: ONLY the "no direct networking" test. For `ui/engines/perspective.ts` alone, the two calls `fetch(VIEWER_WASM_URL)` and `fetch(SERVER_WASM_URL)` are removed from the text before matching, exactly as in `DOM_HYGIENE_OK` (§6). Every other test in the file, including the SPEC-0011 bootstrap-glob assertions, stays byte-identical)*
+
+### Authorized Paths — Milestone M2.1 (Closed List; one narrow PR after M2, Amendment A6)
+- `apps/desktop/src/ui/engines/perspective.ts` *(A6.1 `restorePerspectiveViewer`; A6.2 sheet adoption and map cleanup; A6.3 stylesheet imports and the monospace mapping; A6.4 `lease.lost`, worker listeners and the liveness probe)*
+- `apps/desktop/src/ui/engines/perspective.css` *(A6.2 map cleanup, including the `::part(regular-table)` hover value; A6.3 monospace mapping)*
+- `apps/desktop/src/ui/engines/perspective-grid.css` *(new: the A6.2 sheet text, exactly)*
+- `apps/desktop/src/__tests__/perspective-engine.test.ts`
+- `apps/desktop/src/__tests__/static-invariants.test.ts` *(ONLY the rule-2 test: the two exact A6.3 strings are removed from `ui/engines/perspective.{css,ts}` before matching. Every other test in the file stays byte-identical)*
+- `apps/desktop/src/__tests__/window-chrome-config.test.ts` *(ONLY the comment at lines 36-38, A6.5; no assertion changes)*
+- Nothing else. `tauri.conf.json` (so `csp` and `devCsp`), the capabilities, `package.json`, the lockfile, the shell, the kit and `widgets/**` stay unchanged. The temporary built-binary fixture (§7) is never committed.
 
 **Test-adaptation rule (binding).** Two kinds of existing test assertions are behavioral contracts that must survive: the command-bar items in `correction-round-2/3.test.ts` and `command-bar-ui.test.ts`, and the D5 / identity items in `freshness.test.ts`, `correction-round-2/3.test.ts` and `registry-widget.test.ts`.
 - They may be edited **only** for renamed selectors, renamed shell APIs, or the grid→launchpad geometry change. The same rule covers the SPEC-0011 identity-resolution assertions of `identity-hook.test.ts` (one undo entry per opened panel, no undo entry for the resolution, closed or re-symboled panels untouched, rejecting resolvers change nothing and log no symbol).
@@ -344,7 +546,7 @@ export function registerFonts(doc?: Document): Promise<void>;
 
 **Static style rules** (enforced in `static-invariants.test.ts` over `src/**` excluding `__tests__`, `ipc/`, `widgets/`; CSS is checked with comments stripped; `styles/tokens.css` is exempt from rules 1–3 because the parity test guards it):
 1. No `#hex`, `rgb(a)(` or `hsl(a)(` outside `styles/tokens.css`.
-2. Every `font-family:` value is a `var(--font-display|--font-ui|--font-chip)`. No `monospace`, `JetBrains` or `--font-mono` anywhere.
+2. Every `font-family:` value is a `var(--font-display|--font-ui|--font-chip)`. No `monospace`, `JetBrains` or `--font-mono` anywhere. *Sole exception (A6.3):* the exact mapping of `--psp-interface-monospace--font-family` to `var(--font-ui)` in `ui/engines/perspective.{css,ts}`. That property name is the viewer's, and the mapping removes monospace from the viewer.
 3. Every `font-size:` is a `var(--fs-*)` (or `inherit`).
 4. `border-radius:` is one of `var(--radius)`, `var(--radius-md)`, `0` or `50%` (dots only).
 5. `box-shadow:` is only `var(--glow)` or `none`.
@@ -1209,20 +1411,38 @@ Before the capture, the harness awaits `document.fonts.ready` and the panel sett
 
 Every widget pack (SPEC-0008 `QM`, SPEC-0021 grids, SPEC-0023 `IDEA`, SPEC-0024 `PORT`) uses **one** Perspective worker per app, so RAM stays inside the 1,500 MB ceiling. Packs never start their own Perspective worker. M2 merges before any of them branches (A3.2).
 ```ts
-export interface PerspectiveLease { readonly client: import("@perspective-dev/client").Client; release(): void } // idempotent release
+export interface PerspectiveLease {
+  readonly client: import("@perspective-dev/client").Client;
+  /** A6.4: never settles while the worker lives; rejects once with the sticky Error("perspective engine stopped") if the
+   *  worker is lost while this lease is held. release() and idle termination never settle it. */
+  readonly lost: Promise<never>;
+  release(): void;                                    // idempotent
+}
 /** Lazily starts the single Perspective worker on the first acquire; ref-counted; terminates it (client.terminate()) 30 s after the last release.
  *  Never rejects silently: a start failure rejects every pending acquire with an Error whose message has no user data. */
 export function acquirePerspective(): Promise<PerspectiveLease>;
-/** perspective-viewer CSS custom properties mapped to UI 2.0 tokens (header --surface-2, 11px uppercase at 40 %, 20px rows,
- *  --line-soft row rules, no zebra, hover --surface-2, selection --accent-dim + 1px accent rule, --up/--down text). */
+/** A6.1: the only way a pack loads and restores a <perspective-viewer> (steps in "Viewer lifecycle" below).
+ *  HTMLPerspectiveViewerElement and ViewerConfigUpdate come from `import type { … } from "@perspective-dev/viewer"`. */
+export function restorePerspectiveViewer(
+  viewer: HTMLPerspectiveViewerElement,
+  lease: PerspectiveLease,
+  config: ViewerConfigUpdate,
+): Promise<void>;
+// PERSPECTIVE_GRID_SHEET (A6.2) is module-private: never exported.
+/** perspective-viewer CSS custom properties mapped to UI 2.0 tokens (A6.2: panel --surface under a transparent header,
+ *  20px rows, --line-soft row rules and hover rule, no zebra, --up/--down text; A6.3: interface font --font-ui).
+ *  The header type, the hover fill and the selection are drawn by the A6.2 grid sheet, not by properties. */
 export const PERSPECTIVE_THEME: Readonly<Record<`--${string}`, `var(--${string})`>>;
 export function perspectiveWorkerCount(): number;   // test/telemetry hook (0 or 1)
 ```
 - The theme map lives in `src/ui/engines/perspective.css`, token variables only (static rules 1–8 apply).
+  - *A6.2/A6.3:* it holds no key without a 5.12.0 reader (`--psp-active--background`, `--psp-select--background-color`, `--psp-button--font-size` and `--psp-datagrid--border-color` are removed).
+  - `--psp-datagrid--hover--border-color` is `var(--line-soft)`, in both places.
+  - `--psp-interface-monospace--font-family` is exactly `var(--font-ui)`.
 - The module is imported only by widget packs; the shell itself never acquires it.
 - **Startup (A3.1 and its fix round, Perspective 5.12.0).** The exact sequence:
   ```ts
-  // static imports of perspective.ts: two same-origin asset URLs and the worker constructor only
+  // asset and worker static imports of perspective.ts (the full static import list is "Static imports (A6.6)" below)
   import VIEWER_WASM_URL from "@perspective-dev/viewer/dist/wasm/perspective-viewer.wasm?url";
   import SERVER_WASM_URL from "@perspective-dev/server/dist/wasm/perspective-server.wasm?url";
   import PerspectiveServerWorker from "@perspective-dev/client/dist/cdn/perspective-server.worker.js?worker";
@@ -1268,11 +1488,55 @@ export function perspectiveWorkerCount(): number;   // test/telemetry hook (0 or
   - The asset URLs are same-origin, never a CDN.
   - `init_client` and `init_server` run exactly once per page. The registry keeps both registrations across worker restarts.
   - The engine never calls `worker()` without an argument, never omits the glue argument, and never uses `?worker&inline`. So no `blob:` script, no `blob:` worker and no `Function()` fallback exist.
+- **Static imports (A6.6; exact list, asserted by the source-shape test).** `perspective.ts` has exactly these top-level import declarations, and no other:
+  - *How the test collects them.* It strips comments and matches `/^import\s+(?:type\s+)?(?:[^"';]+\s+from\s+)?"([^"]+)";/gm`. Inline `import("…")` types and dynamic `import()` calls do not count. The three CSS side-effect imports must keep their relative order.
+  - type-only imports from `@perspective-dev/client` (`Client`) and `@perspective-dev/viewer` (`HTMLPerspectiveViewerElement`, `ViewerConfigUpdate`);
+  - `../../telemetry/logger`;
+  - `@perspective-dev/viewer/dist/css/intl.css`, then `@perspective-dev/viewer/dist/css/icons.css`, then `./perspective.css` (in this order);
+  - `./perspective-grid.css?inline`;
+  - the three asset and worker imports of the startup sequence above.
+- **Viewer lifecycle (A6.1).** `restorePerspectiveViewer(viewer, lease, config)` runs these steps in order:
+  1. If `viewer.isConnected` is false, it rejects with the fixed `Error("perspective viewer is not mounted")` and calls nothing.
+  2. If a `WeakMap<viewer, { client, loaded: Promise<void> }>` already records a different client for this viewer, it rejects with the fixed `Error("perspective viewer belongs to another lease")` and calls nothing. A pack never reuses a viewer across leases: it removes its viewer before it releases its lease.
+  3. On the first call for this viewer, it installs the grid-sheet observer and adopts the sheet into the existing Datagrid children (below), before anything draws.
+  4. On the first call for this viewer and client, it records `viewer.load(lease.client)` in the map and awaits it. Concurrent calls await the same promise. A rejected `load` removes the entry, so the next call loads again. It never passes a `Table`.
+  5. It awaits `viewer.restore(config)`, then `viewer.flush()`, then `viewer.resize()`. `resize()` draws a viewer whose first draw the 5.12.0 layout gate deferred (the viewer's own `offsetParent === null`). On a hidden or 0-size viewer it resolves without drawing, and the viewer draws by itself once shown.
+  - Errors from steps 4–5 propagate. Their messages may carry vendor text, so the pack never renders them.
+  - The engine never calls `setAutoPause`, `setAutoSize` or a plugin's `draw()`.
+- **Grid sheet (A6.2).** `PERSPECTIVE_GRID_SHEET` is the text of `src/ui/engines/perspective-grid.css` (exactly the A6.2 rules), imported with `?inline`. The engine builds it into one `CSSStyleSheet` per page with `replaceSync`.
+  - *First helper call for a viewer (step 3 above).* The engine appends the sheet by spread to the `adoptedStyleSheets` of every `perspective-viewer-datagrid` child's shadow root. It also installs one `MutationObserver({ childList: true })` on the viewer, which does the same for every Datagrid child added later.
+  - *Adoption rules.* Adoption is idempotent per shadow root, and the plugin's own sheets stay first.
+  - *Never.* The engine never removes or replaces a plugin's own sheets, and writes no other style into any viewer or plugin shadow root.
+  - *Feature detection.* Where `CSSStyleSheet.prototype.replaceSync` or `adoptedStyleSheets` is missing, adoption does nothing. jsdom 31 has both. Under vitest, a `?inline` CSS import is `""`, so unit tests assert sheet identity and order, and read the rules from disk.
+  - *Theme contract, as met in 5.12.0.*
+    - Through custom properties: 20px rows, `--line-soft` row rules, no zebra (the Datagrid default) and `--up`/`--down` text.
+    - Through the sheet: the header in 11px uppercase at 40 % with `--track-eyebrow`, the hover fill `--surface-2`, and the selection fill `--accent-dim` with `--text-strong` text and a 1px `--accent` rule on the first cell.
+    - The header has no fill of its own: it sits on the panel `--surface`, as `docs/design/ui-2.0/base.css` §9 draws it.
+- **Viewer stylesheets (A6.3).** `intl.css` (labels) and `icons.css` (`data:` icons only) load only through the engine's static imports. A production build delivers them as a same-origin `<link rel="stylesheet">`, never as a `<style>` element. No other file under `@perspective-dev/viewer/dist/css/` is imported anywhere, because the theme bundles set a monospace `font-family`.
+- **Worker loss (A6.4).** The startup sequence above is unchanged up to its `finally` block, which still clears the start timer and removes the start-time `onFail` listeners.
+  - *Listeners.* Before `startWorker` returns the client, the engine attaches its loss listeners (`error`, `messageerror`) to the same worker. It keeps them until that worker is idle-terminated or lost.
+  - *Liveness probe.* While at least one lease is held, every `ENGINE_HEARTBEAT_MS = 10_000` the engine sends one `client.get_hosted_table_names()` if none is in flight.
+    - A probe that rejects or throws is a loss.
+    - A probe still unsettled after `ENGINE_HEARTBEAT_TIMEOUT_MS = 30_000` triggers one confirmation probe. It is a loss only if the confirmation probe is also unsettled `ENGINE_HEARTBEAT_TIMEOUT_MS` later.
+    - A result counts only if it was sent on the current `client` and was not cancelled. The last release, idle termination and any loss cancel the in-flight probe and its timers.
+  - *On a loss with leases held:*
+    - the engine detaches its listeners, stops the probe and clears the idle timer;
+    - it sets `client` and `starting` to `null` and calls `client.terminate()`, with errors swallowed;
+    - it sets the sticky `failure` to `Error("perspective engine stopped")` and logs `warn("engine lost", { stage: "running" })`, never with the event's text;
+    - every held lease's `lost` rejects with that instance (a released lease's `lost` never settles);
+    - every later acquire rejects with the same instance until reload;
+    - `perspectiveWorkerCount()` returns 0.
+  - *On a loss with no lease held* (the idle window), it counts as an early idle termination, with no sticky failure.
+  - *Unobserved `lost`.* Each `lost` promise has an engine-side no-op `catch`, so an unobserved `lost` raises no `unhandledrejection`.
 - **Pack rules (A3.1).**
   - Packs never call `init`, `init_client`, `init_server`, `worker` or `get_worker_url`, and never depend on import order. The engine has already loaded `@perspective-dev/viewer` and `@perspective-dev/viewer-datagrid`.
   - Packs create a `<perspective-viewer>` only after `acquirePerspective()` resolves.
   - No code calls the viewer's `agentConfig` or `agentPrompt`.
-  - **Open items.** OI-1 (the Datagrid does not auto-draw in the built Tauri page) and OI-2 (part of the theme contract above is unreachable through 5.12.0 custom properties) are open in the Open items note after A4.1. Packs read them before they branch.
+  - **Mounting (A6.1).** The `<perspective-viewer>` sits in flow inside the panel body: `display: block`, 100 % of a sized container. A pack never sets `position: fixed` on the viewer element.
+  - **Loading (A6.1).** Packs load and restore a viewer only through `restorePerspectiveViewer`, for the first restore and for every later one. They never call `viewer.load`, `viewer.restore`, `setAutoPause`, `setAutoSize` or a plugin's `draw()`, and never pass a `Table` to anything.
+  - **Styling (A6.2/A6.3).** Packs import no Perspective CSS. They adopt, insert or write no style into a viewer or plugin shadow root. Beyond `perspective.css`, they may apply only `PERSPECTIVE_THEME`, through `style.setProperty`.
+  - **Loss (A6.4).** Packs handle `lease.lost`. When it rejects, a pack removes its `<perspective-viewer>` from the DOM without awaiting any viewer or client call, releases the lease, and renders "Grid engine unavailable" (A3.4). Packs never subscribe to `client.on_error` and never render the text of a Perspective error.
+  - **Open items.** OI-1, OI-2 and OI-3 are decided by A6 (A6.1–A6.3). The rules above bind every grid pack, and SPEC-0008, SPEC-0021, SPEC-0023 and SPEC-0024 must not merge before M2.1 is on `main` (A6.7).
 
 ---
 
@@ -1316,11 +1580,15 @@ npm --prefix apps/desktop run typecheck
 npm --prefix apps/desktop run test
 npm --prefix apps/desktop run build
 python3 -c "import pathlib, re; root=pathlib.Path('apps/desktop/src'); skip=lambda p: '__tests__' in p.parts or p.parts[3] in ('ipc','widgets'); bad=[str(p) for p in root.rglob('*') if p.is_file() and p.suffix in {'.ts','.css'} and not skip(p) and p.name!='tokens.css' and re.search(r'#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(', p.read_text(encoding='utf-8'))]; assert not bad, f'COLOR_LITERAL:{bad}'; print('TOKENS_ONLY_OK')"
-python3 -c "import pathlib, re; root=pathlib.Path('apps/desktop'); files=[p for p in list((root/'src').rglob('*'))+[root/'index.html'] if p.is_file() and p.suffix in {'.ts','.css','.html'} and '__tests__' not in p.parts and p.name!='tokens.css']; bad=[str(p) for p in files if re.search(r'monospace|JetBrains|--font-mono|\bmono\b', p.read_text(encoding='utf-8'))]; assert not bad, f'MONOSPACE:{bad}'; t=re.sub(r'/\*.*?\*/', '', (root/'src/styles/tokens.css').read_text(encoding='utf-8'), flags=re.S); assert not re.search(r'monospace|JetBrains|--font-mono|@font-face', t), 'TOKENS_MONO_OR_FONTFACE'; print('NO_MONOSPACE_OK')"
+python3 -c "import pathlib, re; root=pathlib.Path('apps/desktop'); ok={'src/ui/engines/perspective.css': r'--psp-interface-monospace--font-family:\s*var\(--font-ui\)', 'src/ui/engines/perspective.ts': r'\x22--psp-interface-monospace--font-family\x22:\s*\x22var\(--font-ui\)\x22'}; files=[p for p in list((root/'src').rglob('*'))+[root/'index.html'] if p.is_file() and p.suffix in {'.ts','.css','.html'} and '__tests__' not in p.parts and p.name!='tokens.css']; text=lambda p: re.sub(ok.get(p.relative_to(root).as_posix(), r'(?!)'), '', p.read_text(encoding='utf-8')); bad=[str(p) for p in files if re.search(r'monospace|JetBrains|--font-mono|\bmono\b', text(p))]; assert not bad, f'MONOSPACE:{bad}'; t=re.sub(r'/\*.*?\*/', '', (root/'src/styles/tokens.css').read_text(encoding='utf-8'), flags=re.S); assert not re.search(r'monospace|JetBrains|--font-mono|@font-face', t), 'TOKENS_MONO_OR_FONTFACE'; print('NO_MONOSPACE_OK')"   # A6.3: only the exact --psp-interface-monospace--font-family -> var(--font-ui) mapping in ui/engines/perspective.{css,ts} is exempt
 python3 -c "import pathlib, re; root=pathlib.Path('apps/desktop/src'); bad=[str(p) for d in ('shell','ui','styles') for p in (root/d).rglob('*.ts') if re.search(r'\.innerHTML\s*=|insertAdjacentHTML|outerHTML\s*=|setAttribute\(\s*[\"\x27]style|\.style\.cssText|\bconsole\.(log|debug|info)\s*\(|\bfetch\s*\(|\bWebSocket\b', (re.sub(r'\bfetch\((?:VIEWER|SERVER)_WASM_URL\)', '', p.read_text(encoding='utf-8')) if p.as_posix().endswith('ui/engines/perspective.ts') else p.read_text(encoding='utf-8')))]; assert not bad, f'DOM_HYGIENE:{bad}'; print('DOM_HYGIENE_OK')"   # A3.1: only the two wasm fetches in ui/engines/perspective.ts are exempt
 # --- M2 only (window-chrome config + shared engine) ---
 python3 -c "import json; c=json.load(open('apps/desktop/src-tauri/tauri.conf.json')); w=c['app']['windows'][0]; assert w['decorations'] is False and w['label']=='main', w; csp=c['app']['security']['csp']; assert csp==\"default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=' 'sha256-rjC4ta+DkxJjU72hK9nIKZxg1UN00ALy4b/FYtZ7KHc='; style-src-attr 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; worker-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'\", csp; assert 'capabilities' not in c['app']['security']; cap=json.load(open('apps/desktop/src-tauri/capabilities/window-chrome.json')); assert sorted(cap['permissions'])==sorted(['core:window:allow-start-dragging','core:window:allow-minimize','core:window:allow-toggle-maximize','core:window:allow-close','core:window:allow-is-maximized']), cap; print('WINDOW_CHROME_CONFIG_OK')"
 cargo check -p sentinel-desktop --all-targets
+# --- M2.1 only (A6; WINDOW_CHROME_CONFIG_OK above re-runs unchanged) ---
+git diff --exit-code origin/main...HEAD -- apps/desktop/src-tauri
+npm --prefix apps/desktop exec -- vitest run src/__tests__/perspective-engine.test.ts src/__tests__/static-invariants.test.ts src/__tests__/window-chrome-config.test.ts --reporter=verbose
+python3 -c "import pathlib, re; root=pathlib.Path('apps/desktop/src'); bad=[str(p) for p in root.rglob('*') if p.is_file() and p.suffix in {'.ts','.css'} and '__tests__' not in p.parts and re.search(r'@perspective-dev/viewer/(dist/css|themes)/', p.read_text(encoding='utf-8')) and not (p.relative_to(root).as_posix()=='ui/engines/perspective.ts' and sorted(re.findall(r'@perspective-dev/viewer/(?:dist/css|themes)/[\w./-]+', p.read_text(encoding='utf-8')))==['@perspective-dev/viewer/dist/css/icons.css','@perspective-dev/viewer/dist/css/intl.css'])]; assert not bad, f'PERSPECTIVE_CSS:{bad}'; print('PERSPECTIVE_CSS_OK')"   # A6.3: only intl.css and icons.css, only from the engine (widgets/ included)
 # --- M1 and M2 ---
 npm --prefix apps/desktop run e2e:shots   # local only (Windows + installed Edge, channel "msedge"); not run in CI; includes e2e/smoke-commands.e2e.ts (A1)
 # --- A1 checks (M1) ---
@@ -1356,7 +1624,20 @@ No new image-diff dependency is added. `docs/design/ui-2.0/png/**` is never writ
 
 **Window chrome**
 - [ ] **(M2)** `WINDOW_CHROME_CONFIG_OK` prints, and `cargo check -p sentinel-desktop --all-targets` exits 0, which proves that `tauri-build` accepts the capability. The M2 PR diff lists only the M2 paths of §2.
-- [ ] **(M2)** The A4 built-binary check, recorded and local (non-CI), on a `tauri build` binary on Windows, never `tauri dev`. A fixture acquires the engine through `acquirePerspective()` and loads one table into a `<perspective-viewer>` with the Datagrid plugin. The PR records the effective CSP of the built page, the `securitypolicyviolation` count (with the count per `effectiveDirective`) and the `Content-Type` of both `.wasm` responses. It passes when the violation count is zero, the `style-src-elem` count is zero (A4.1), `acquirePerspective()` resolves, `perspectiveWorkerCount() == 1`, both `.wasm` responses are `application/wasm`, and the effective policy equals the A4.1 string plus only Tauri's own hashes and nonces in `script-src`/`style-src`. Any violation or difference stops the PR; the fix is an A4 revision with a new sign-off, never a wider directive added in code. The same check re-runs on every `@perspective-dev/viewer` upgrade (A4.1).
+- [ ] **(M2)** The A4 built-binary check, recorded and local (non-CI), on a `tauri build` binary on Windows, never `tauri dev`. A fixture acquires the engine through `acquirePerspective()` and loads one table into a `<perspective-viewer>` with the Datagrid plugin. The PR records the effective CSP of the built page, the `securitypolicyviolation` count (with the count per `effectiveDirective`) and the `Content-Type` of both `.wasm` responses. It passes when the violation count is zero, the `style-src-elem` count is zero (A4.1), `acquirePerspective()` resolves, `perspectiveWorkerCount() == 1`, both `.wasm` responses are `application/wasm`, and the effective policy equals the A4.1 string plus only Tauri's own hashes and nonces in `script-src`/`style-src`. Any violation or difference stops the PR; the fix is an A4 revision with a new sign-off, never a wider directive added in code. The same check re-runs on every `@perspective-dev/viewer` upgrade (A4.1), with the A6.6 recapture procedure and the M2.1 items below.
+- [ ] **(M2.1)** The M2.1 PR diff lists only the M2.1 paths of §2. `git diff --exit-code origin/main...HEAD -- apps/desktop/src-tauri` exits 0, and `WINDOW_CHROME_CONFIG_OK` still prints.
+- [ ] **(M2.1)** The A6 built-binary check is recorded, local and non-CI. It runs on a `tauri build --debug --no-bundle` binary on Windows. A temporary fixture, never committed, exposes the engine on `window`, and the tree is clean after the build. All of the following hold.
+  - **A4.1 conditions.** Every A4.1 pass condition above holds, including 0 violations, 0 `style-src-elem` violations and the effective policy.
+  - **CSS delivery (A6.3).** The document `<head>` has no `<style>` element. The engine CSS (`perspective.css` + `intl.css` + `icons.css`) arrives as a same-origin `<link rel="stylesheet">` with `text/css`.
+  - **Auto-draw (A6.1).** A viewer mounted in flow in a sized container through `restorePerspectiveViewer` shows more than 0 grid cells within 2 s, with no manual draw. With `position: fixed` on the viewer element itself, the helper also gives more than 0 cells within 2 s of resolving. A viewer restored inside a `display: none` container draws within 2 s of being shown.
+  - **Computed styles (A6.2/A6.3).** `getComputedStyle` gives:
+    - a header `th` of `11px`, `uppercase`, in the `--text-faint` color;
+    - a hovered row cell (real mouse move) of `--surface-2`;
+    - in `SELECT_ROW` mode after a click, a selected cell of `--accent-dim` with a 1px `::before` in `--accent`;
+    - with the expression editor open, `#line_numbers`, `pre#content` and `#textarea_editable` computing to a family that starts with `Inter` (none is `monospace`);
+    - 0 pseudo-element labels reading `__MISSING__`;
+    - the same header, hover and selection checks on a `group_by` grid in `SELECT_ROW` mode. If the first-cell rule does not draw there, M2.1 may change selectors only (A6.2).
+  - **Worker loss (A6.4).** An init script captures the engine's `Worker` and the fixture terminates it. Within 85 s (10 s + 30 s + 30 s, plus margin) `lease.lost` rejects with `Error("perspective engine stopped")`, and the next `acquirePerspective()` rejects with the same instance.
 - [ ] **(M1)** `git diff --name-only origin/main...HEAD` on the M1 branch lists no path under `apps/desktop/src-tauri/**`.
 - [ ] `window-chrome.test.ts` with a stub `WindowController`:
   - `mousedown` (primary, `detail 1`) on free titlebar space calls `startDragging` exactly once;
@@ -1437,6 +1718,49 @@ No new image-diff dependency is added. `docs/design/ui-2.0/png/**` is never writ
 - [ ] **(M2)** `perspective-engine.test.ts` (worker stubbed): two concurrent `acquirePerspective()` calls start exactly one worker; releasing both terminates it after 30 s (fake timers); a start failure rejects every pending acquire; `PERSPECTIVE_THEME` values are all `var(--…)` tokens; *(A3.1)* the four Perspective modules are imported before `init_client`, and `init_client` is called exactly once, with `{ viewer }` and the viewer glue module as its second argument. `init_server` is called exactly once. `worker` is always called with a `PerspectiveServerWorker` instance. The spied `Worker` constructor never receives a `blob:` or `data:` URL. After a start failure, every later acquire rejects with the same error. *(Round 2)* The bounded start is proven twice:
   - with a stubbed `Worker` that fires `error` before answering, `acquirePerspective()` rejects with `Error("perspective engine failed to start")`, and `terminate()` is called once;
   - with a stubbed `Worker` that never answers, advancing fake timers by 30 s rejects every pending acquire with the same `Error` and calls `terminate()` once, and a handshake delivered after the timeout terminates that client without leasing it. The `static-invariants.test.ts` "no direct networking" test passes with the two-call exemption only.
+- [ ] **(M2.1)** `perspective-engine.test.ts` (worker and viewer stubbed, fake timers) covers the following.
+  - **Loss events (A6.4).**
+    - After the handshake, with two leases, an `error` event and (separately) a `messageerror` event on the worker each make both `lost` reject with the same `Error("perspective engine stopped")`.
+    - `client.terminate` is called once, and `perspectiveWorkerCount()` is 0.
+    - The next acquire rejects with that same instance, and no new worker is created.
+    - An `ErrorEvent` that carries a message still gives exactly the fixed text, and the logger payload carries no event text.
+    - A second event after the loss changes nothing.
+  - **Liveness probe (A6.4).**
+    - The client stub gains `get_hosted_table_names`, which resolves by default. The existing M2 assertions are kept unchanged.
+    - When `get_hosted_table_names` never settles, every held `lost` rejects after 10 s + 30 s + 30 s (the confirmation probe), and not before.
+    - When the first probe stalls but the confirmation probe answers, there is no loss.
+    - When the probe rejects or throws, the loss happens at that probe.
+    - A probe in flight at idle termination that rejects after a new acquire has started a new worker changes nothing.
+    - A loss with a lease whose `lost` is never observed raises no unhandled rejection.
+    - A released lease's `lost` stays unsettled after a loss.
+    - When the client answers, `lost` is unsettled after 120 s.
+    - No probe is sent while no lease is held.
+  - **Idle window (A6.4).**
+    - A loss inside the idle window sets no sticky failure, and the next acquire starts a new worker.
+    - An event on a worker that was already idle-terminated does nothing.
+  - **Viewer helper (A6.1).**
+    - `restorePerspectiveViewer` calls `load(lease.client)`, `restore(config)`, `flush()` and `resize()` in that order.
+    - On a second call for the same viewer it skips `load`.
+    - For a disconnected viewer it rejects with `Error("perspective viewer is not mounted")` and calls nothing.
+    - Two concurrent calls on a new viewer call `load` once. After a rejected `load`, the next call loads again.
+    - A viewer used with one lease and then passed with a lease on another client (after idle termination) rejects with `Error("perspective viewer belongs to another lease")` and calls nothing.
+    - The sheet is adopted before `load` is called.
+  - **Grid sheet (A6.2).**
+    - The sheet is appended once per Datagrid shadow root, after the existing sheets, even across repeated calls.
+    - A Datagrid child added after the first call also receives it.
+    - `perspective-grid.css`, read from disk, holds exactly the A6.2 selectors and declarations.
+  - **Theme map (A6.2/A6.3).**
+    - `PERSPECTIVE_THEME` and `perspective.css` drop the four dead keys.
+    - Both map the hover border to `var(--line-soft)` and `--psp-interface-monospace--font-family` to `var(--font-ui)`.
+    - The parity test still holds.
+  - **Source-shape test (A6.6).**
+    - The static import specifiers of `perspective.ts` equal the §4.15 list exactly.
+    - The first `addEventListener("error"` comes before the first `.worker(`.
+    - The engine source has no `.draw(`, `setAutoPause`, `setAutoSize` or `on_error`.
+    - The blob:/data: constructor check is commented as a stub-shape check.
+    - The `?inline` ban narrows to exactly `./perspective-grid.css?inline` (A6.6).
+  - **Static checks.** The `static-invariants.test.ts` rule-2 test and `NO_MONOSPACE_OK` (§6) pass with the A6.3 exemption only, and fail if any other `monospace` text is added under `src`. `PERSPECTIVE_CSS_OK` (§6) prints.
+  - **Comment-only change.** The `window-chrome-config.test.ts` diff changes only the comment at lines 36–38 (A6.5).
 - [ ] `demo-workspace.test.ts`:
   - `?demo=1` builds the 3-tab (Credit PM, Macro, Brazil) 01-launchpad page with the encoded rects;
   - `screen=00/02/03` and `overlay=palette|picker` produce their states; `screen=02` holds at most 12 panels;
@@ -1674,7 +1998,7 @@ No new image-diff dependency is added. `docs/design/ui-2.0/png/**` is never writ
 
 - **Q1 — Tauri window chrome timing.** SPEC-0006 owns all of `src-tauri/**` in Wave 3. *Recommendation:* keep the M1/M2 split (M2 after SPEC-0006 merges) instead of amending SPEC-0006 mid-flight; the cost is a short period with native decorations plus the custom titlebar. **Decided (owner, 2026-12-09):** as recommended; window chrome stays M2.
 - **Q2 — `"shadow": true` on a frameless window.** *Recommendation:* keep it; it restores the Windows 11 resize hit-area and the 1px OS border, and it is an OS effect, not a CSS shadow. **Decided (owner, 2026-12-09):** as recommended; keep `"shadow": true`.
-- **Q3 — `devCsp`.** Vite dev injects inline styles. *Recommendation:* set `app.security.devCsp` with `style-src 'self' 'unsafe-inline'` for dev only, never in `csp`. **Decided (owner, 2026-12-09):** `devCsp` is dev-only and never in `csp`. It is the A4 string with `style-src` extended by `'unsafe-inline'` (`style-src 'self' 'unsafe-inline'`), for Vite dev only; it carries the A4 additions. **A4.1 note (Tech Lead, 2026-12-09):** `devCsp` does **not** take the A4.1 hashes. A hash in `style-src` would make CSP3 ignore `'unsafe-inline'` and break Vite dev styles, so `devCsp` keeps `style-src 'self' 'unsafe-inline'`.
+- **Q3 — `devCsp`.** Vite dev injects inline styles. *Recommendation:* set `app.security.devCsp` with `style-src 'self' 'unsafe-inline'` for dev only, never in `csp`. **Decided (owner, 2026-12-09):** `devCsp` is dev-only and never in `csp`. It is the A4 string with `style-src` extended by `'unsafe-inline'` (`style-src 'self' 'unsafe-inline'`), for Vite dev only; it carries the A4 additions. **A4.1 note (Tech Lead, 2026-12-09):** `devCsp` does **not** take the A4.1 hashes. A hash in `style-src` would make CSP3 ignore `'unsafe-inline'` and break Vite dev styles, so `devCsp` keeps `style-src 'self' 'unsafe-inline'`. **A6.5 note (Architect, 2026-12-09):** Tauri does not enforce `devCsp` on the Windows dev page. Measured by PR #73 and again for A6: the `http://localhost:1420/` document has no CSP header or meta, `eval` runs, and an injected `<style>` applies. `devCsp` stays as decided, as declared intent. A dev run proves nothing about CSP; only the release `csp` is proven, by the §7 built-binary check.
 - **Q4 — Detached windows.** *Recommendation:* ship "Detach to new window" disabled in v1 and schedule multi-window in a later Spec.
 - **Q5 — Export destination.** *Recommendation:* browser-style Blob download in v1; a native save dialog (`tauri-plugin-dialog`, shared with SPEC-0023 Q7) later.
 - **Q6 — Layout persistence store.** *Recommendation:* `localStorage` in v1; mirror into SQLite through SPEC-0006's `get/save_workspace_layout` in a follow-up once SPEC-0006 has merged.
