@@ -44,6 +44,9 @@
 > - **Owners outside A2.** C6's schema moves to SPEC-0032, and C7 was delivered by SPEC-0020 M1.
 > - **Conflicts.** Conflicts between the citing Specs and the choice made for each are listed in §4.8.8.
 > - **AI classes.** Decided (owner, 2026-12-09): Never. `N`, `TOP`, `TREND`, `GN`, `POLY`, `KALSHI`, `BAS` and `CENB` stay `Never` (§4.8.6, §4.8.8 item 3).
+>
+> **Amendment A3 (2026-12-09, SPEC-0021 A2 — WEI slice):** one dataset id is appended to the §4.8.4 registry; nothing else changes.
+> - **`mkt.index_snapshot`** (key `WEI.CASH`) is the batched index snapshot SPEC-0021 A2.3 needs, because index rows carry `idx:<CODE>` keys instead of FIGIs and cannot use `market:quote:<FIGI>` + `mkt.session_ref`. Producer: `sentinel-host` `MarketService` (control op `market.index_snapshot`), routed by `fetch_dataset_arrow` in `src-tauri` (`commands/market.rs`). `mkt.bars_sparse` for `WEI.CASH` is served by the same producer with exactly its frozen columns.
 
 ---
 
@@ -826,6 +829,7 @@ export interface QuoteListDocV1 {                                    // §4.8.5
 | `mkt.session_ref` | universe id or FIGI list | the SPEC-0021 §4.2 columns, then the appended `close_5d f64?` and `close_1m f64?` (the closes 5 and 21 sessions before `session_date`) | SPEC-0008 `QM`, SPEC-0021 | SPEC-0006 follow-up (derived) | DEMO |
 | `universe.members`, `mkt.movers`, `mkt.heatmap`, `mkt.bars_sparse`, `mkt.breadth`, `mkt.realized_vol`, `mkt.curve_front_next`, `crypto.bars`, `crypto.session_ref`, `b3.broker_activity`, `b3.broker_activity_ts`, `cb.calendar`, `cb.decisions` | as SPEC-0021 §4.2 | exactly the SPEC-0021 §4.2 columns, frozen here by reference | SPEC-0021 | the "Feeding Spec" column of SPEC-0021 §4.2 | as SPEC-0021 §4.2 states |
 | `news.backlog` | channel; params as SPEC-0021 §4.2 | C6 (§4.8.3) | SPEC-0021 `TOP`/`N` | endpoint: SPEC-0006 follow-up (SPEC-0032 X-06), with SPEC-0032 §4.10 `select_backlog` semantics | DEMO |
+| `mkt.index_snapshot` *(A3)* | universe id (`WEI.CASH`); no params | `instrument utf8` (`idx:<CODE>`), `source utf8?` (`yahoo`, `fred_alfred`), `use_class utf8` (`personal_use` \| `official`), `state utf8` (`live` \| `eod` \| `pending` \| `unavailable`), `reason utf8?`, `last f64?`, `last_ns timestamp[ns, UTC]?`, `session_date utf8?`, `prev_close f64?`, `open f64?`, `day_high f64?`, `day_low f64?`, `ytd_base f64?`, `close_5d f64?`, `close_1m f64?`, `close_3m f64?`, `close_1y f64?`, `vol_30d f64?` (annualised), `delay_min u32?`, `known_at_ns timestamp[ns, UTC]?`, `spark_interval utf8?`, `refreshing bool`. Schema metadata `sentinel.use_class = personal_use` when any row is personal use. | SPEC-0021 `WEI`/`WEIF` (A2) | `sentinel-host` `MarketService` via `src-tauri` `commands/market.rs` | served (personal-use source; FRED EOD fallback for 3 rows) |
 
 `DES` computes the price-mixed rows (Market Cap, EV, P/Sales, P/Book, EV/R, EV/EBITDA, Trl P/E, Fwd P/E, Trl Yld, Fwd Yld) from the `ref.snapshot` amounts and the live price, applying the minor-unit rule of SPEC-0008 §4.3. EV is market cap plus `net_debt`. Every other row is shown as served, and `formula` carries the derivation of server-derived fields such as `beta`.
 

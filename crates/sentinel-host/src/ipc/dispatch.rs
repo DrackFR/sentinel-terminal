@@ -8,7 +8,7 @@
 use sentinel_core::shp1::{
     authorize_op, BinarySecretReq, ClientRole, ControlOp, ControlRequest, ControlResponse,
     DataHubRequestSnapshotDto, DataHubSubscriptionReq, EmptyDto, ErrorPayload, HostEvent,
-    IdentityLookupDto, MacroSyncReq, ProviderSetEnabledReq, ProviderStatusDto,
+    IdentityLookupDto, IndexSnapshotReq, MacroSyncReq, ProviderSetEnabledReq, ProviderStatusDto,
     QuotaResetProviderReq, TriggerSyncReq, VaultDeleteSecretReq, VaultMetadataDto, FORBIDDEN_ROLE,
     INVALID_ARGUMENT, INVALID_CREDENTIAL, NOT_AVAILABLE, PROTOCOL_ERROR, STORAGE, VAULT_LOCKED,
 };
@@ -200,6 +200,13 @@ pub(crate) async fn dispatch_json(host: &HostInner, role: ClientRole, json: &str
                 host.request_shutdown();
                 ok(op, &EmptyDto {})
             }
+            Err(reply) => reply,
+        },
+        ControlOp::MarketIndexSnapshot => match payload::<IndexSnapshotReq>(json) {
+            Ok(req) => match host.market.snapshot(req).await {
+                Ok(resp) => ok(op, &resp),
+                Err((code, message)) => err(code, message),
+            },
             Err(reply) => reply,
         },
         ControlOp::QuotaResetProvider => match payload::<QuotaResetProviderReq>(json) {
