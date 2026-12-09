@@ -6,7 +6,10 @@
 //!   deliberately ignored for raw bars per Rule D3). Pre-split OHLC and dividend amounts are
 //!   reconstructed back to as-traded raw prices using `events.splits` (`raw = adj * factor`,
 //!   `raw_vol = vol / factor`) where `factor` is the product of all split ratios strictly after
-//!   the bar's trade date.
+//!   the bar's trade date. Storage keeps the first bar captured per date, so the parser refuses
+//!   rather than guesses: a split whose prices show history not yet re-scaled (or a recent one
+//!   it cannot verify), a null OHLCV field inside the requested range, an absent volume
+//!   column, or a range reaching the capture-day session all fail the parse.
 //! - `parse_intraday`: intraday bars (`1m`..`90m`, `60m`) with UTC `timestamp_ns`, dropping
 //!   null-close gaps and flagging all-null drift.
 //! - `parse_quote`: latest quote derived from chart `meta` and recent bars, stamped with
@@ -46,7 +49,8 @@ pub struct DriftReport {
     pub total_rows: usize,
     /// Rows dropped because `close` was null (holidays, empty auctions, or drift).
     pub null_close_rows: usize,
-    /// Kept rows where `open`, `high`, or `low` was null and filled from `close`.
+    /// Kept rows where `open`, `high`, or `low` was null. [`parse_chart_daily`] refuses such a
+    /// row inside the requested range; only [`parse_quote`] reads past it.
     pub partial_null_ohlc_rows: usize,
     /// Whether `indicators.adjclose` was absent.
     pub missing_adjclose: bool,
@@ -379,6 +383,9 @@ struct SplitAdjBar {
     low: Option<f64>,
     close: f64,
     volume: Option<f64>,
+    /// Synthesized from `meta` for a live session whose row Yahoo lists with null OHLC.
+    /// Never stored: [`parse_chart_daily`] skips it.
+    from_meta: bool,
 }
 
 /// Intermediate parsed daily chart (still in Yahoo's split-adjusted scale, before FIGI binding).
@@ -449,6 +456,7 @@ fn parse_daily_raw(body: &[u8], symbol: &str) -> Result<ParsedDaily, ProviderErr
                 low,
                 close,
                 volume,
+                from_meta: false,
             },
         );
     }
@@ -467,6 +475,7 @@ fn parse_daily_raw(body: &[u8], symbol: &str) -> Result<ParsedDaily, ProviderErr
                         low: meta.day_low,
                         close: price,
                         volume: meta.volume,
+                        from_meta: true,
                     },
                 );
             }
@@ -532,13 +541,137 @@ fn cumulative_split_factor(day: Date, splits: &[(Date, f64, f64)]) -> f64 {
     f
 }
 
+/// Calendar days before the capture day within which a split whose continuity check is
+/// inconclusive blocks storage (about five sessions plus a holiday). Yahoo re-scales history
+/// around an ex-date with some lag, so a fresh split is trusted only when the prices prove it.
+const RECENT_SPLIT_DAYS: i64 = 8;
+
+/// The exchange-local date of `captured_at`, from Yahoo's `meta.gmtoffset` (no DST nudge: the
+/// offset is today's, which is exactly the day being computed).
+fn capture_local_date(captured_at: Timestamp, gmtoffset_secs: i64) -> Result<Date, ProviderError> {
+    let secs = captured_at
+        .as_second()
+        .checked_add(gmtoffset_secs)
+        .ok_or_else(|| ProviderError::parse(PROVIDER, "capture timestamp overflow"))?;
+    Ok(Timestamp::from_second(secs)
+        .map_err(|_| ProviderError::parse(PROVIDER, "invalid capture timestamp"))?
+        .to_zoned_datetime(TimeZone::UTC)
+        .date())
+}
+
+/// Whether Yahoo's prices around a split ex-date are already on the post-split scale.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SplitScale {
+    /// The last close before the ex-date runs on into the ex-date prices: history adjusted.
+    Adjusted,
+    /// The jump across the ex-date matches the split ratio: history still on the old scale.
+    Unadjusted,
+    /// No bar on one side, or a jump too far from both 1 and the ratio to tell.
+    Inconclusive,
+}
+
+/// Compares, on Yahoo's scale, the last close before `ex_date` with the open and close of the
+/// first session on or after it. Unadjusted history shows a jump of about `ratio`
+/// (`num / den`); adjusted history shows about 1. A price counts toward one side only when its
+/// log-distance to that side is within a quarter of `|ln ratio|` and smaller than to the other.
+fn split_scale(bars: &BTreeMap<Date, SplitAdjBar>, ex_date: Date, ratio: f64) -> SplitScale {
+    let ln_ratio = ratio.ln();
+    if !ln_ratio.is_finite() {
+        return SplitScale::Inconclusive;
+    }
+    if ln_ratio.abs() < 1e-9 {
+        // A 1:1 split scales nothing.
+        return SplitScale::Adjusted;
+    }
+    let (Some((_, before)), Some((_, on))) = (
+        bars.range(..ex_date).next_back(),
+        bars.range(ex_date..).next(),
+    ) else {
+        return SplitScale::Inconclusive;
+    };
+    if !(before.close.is_finite() && before.close > 0.0) {
+        return SplitScale::Inconclusive;
+    }
+    let margin = ln_ratio.abs() / 4.0;
+    let mut seen = false;
+    let mut all_adjusted = true;
+    for price in [on.open, Some(on.close)].into_iter().flatten() {
+        if !(price.is_finite() && price > 0.0) {
+            continue;
+        }
+        seen = true;
+        let jump = (before.close / price).ln();
+        let to_one = jump.abs();
+        let to_ratio = (jump - ln_ratio).abs();
+        if to_ratio <= margin && to_ratio < to_one {
+            return SplitScale::Unadjusted;
+        }
+        if !(to_one <= margin && to_one < to_ratio) {
+            all_adjusted = false;
+        }
+    }
+    if seen && all_adjusted {
+        SplitScale::Adjusted
+    } else {
+        SplitScale::Inconclusive
+    }
+}
+
+/// Refuses a response whose history is not yet on the scale its `events.splits` implies.
+///
+/// Unadjustment multiplies every bar before an ex-date by the split ratio, which is right only
+/// when Yahoo already re-scaled that history. Around an ex-date Yahoo can list the split before
+/// re-scaling (or the reverse), and storage keeps the first bar captured per date, so a wrong
+/// scale would stick. Each split is therefore checked for price continuity: a jump matching the
+/// ratio fails the parse, and an inconclusive check fails it while the ex-date is within
+/// [`RECENT_SPLIT_DAYS`] of the capture day. A later sync retries.
+///
+/// Not detectable in-band: a response that silently omits the `events` block (or one split in
+/// it) while history is already re-scaled. Its pre-split bars then look like ordinary prices.
+fn check_split_scale(parsed: &ParsedDaily, capture_day: Date) -> Result<(), ProviderError> {
+    let recent_floor = capture_day
+        .checked_sub(jiff::Span::new().days(RECENT_SPLIT_DAYS))
+        .unwrap_or(capture_day);
+    for &(ex_date, num, den) in &parsed.splits {
+        match split_scale(&parsed.bars, ex_date, num / den) {
+            SplitScale::Adjusted => {}
+            SplitScale::Unadjusted => {
+                return Err(ProviderError::parse(
+                    PROVIDER,
+                    format!(
+                        "yahoo split {num}:{den} on {ex_date} is listed but history is not \
+                         re-scaled yet; nothing stored"
+                    ),
+                ));
+            }
+            SplitScale::Inconclusive if ex_date >= recent_floor => {
+                return Err(ProviderError::parse(
+                    PROVIDER,
+                    format!(
+                        "yahoo split {num}:{den} on {ex_date} is too recent to verify the \
+                         price scale; nothing stored"
+                    ),
+                ));
+            }
+            SplitScale::Inconclusive => {}
+        }
+    }
+    Ok(())
+}
+
 /// Parses a Yahoo daily chart payload into raw (split-unadjusted) [`RawOhlcvBar`]s and
 /// separate [`CorporateActionEvent`]s (Rule D3).
 ///
 /// - Bars are unadjusted using all splits in the payload strictly after each bar's trade date
-///   (`raw_price = yahoo_price * factor`, `raw_volume = yahoo_volume / factor`).
+///   (`raw_price = yahoo_price * factor`, `raw_volume = yahoo_volume / factor`), after
+///   [`check_split_scale`] confirmed Yahoo's history is on the post-split scale.
 /// - Window filtering (`[start, end]`) runs **after** unadjustment so historical backfills
 ///   still incorporate later splits when the request fetched through today.
+/// - Only completed sessions are returned: `end` must be before the exchange-local capture
+///   day, bars on or after it are dropped, and the live-session row synthesized from `meta`
+///   is never returned.
+/// - Nothing is filled: a returned bar with a null open, high, low or volume fails the parse
+///   (as does a volume column that is absent or all null), so no guessed value is stored.
 /// - Every [`CorporateActionEvent`] receives `known_at = captured_at` (never earlier) and
 ///   is excluded when `known_at > as_of`.
 #[allow(clippy::too_many_arguments)]
@@ -553,37 +686,60 @@ pub fn parse_chart_daily(
     provider_id: ProviderId,
 ) -> Result<YahooChartOutput, ProviderError> {
     let parsed = parse_daily_raw(body, symbol)?;
-    let mut raw_bars = Vec::with_capacity(parsed.bars.len());
+    let capture_day = capture_local_date(captured_at, parsed.meta.gmtoffset_secs)?;
+    if let Some(e) = end {
+        if e >= capture_day {
+            return Err(ProviderError::parse(
+                PROVIDER,
+                format!(
+                    "requested range ends {e}, not before the capture-day session \
+                     {capture_day}; a forming bar is never stored"
+                ),
+            ));
+        }
+    }
+    check_split_scale(&parsed, capture_day)?;
+
+    // The bars to return: completed sessions inside `[start, end]`, never the meta row.
+    let kept: Vec<(Date, SplitAdjBar)> = parsed
+        .bars
+        .iter()
+        .filter(|(day, bar)| {
+            !bar.from_meta
+                && **day < capture_day
+                && start.is_none_or(|s| **day >= s)
+                && end.is_none_or(|e| **day <= e)
+        })
+        .map(|(day, bar)| (*day, *bar))
+        .collect();
+    if !kept.is_empty() && kept.iter().all(|(_, bar)| bar.volume.is_none()) {
+        return Err(ProviderError::parse(
+            PROVIDER,
+            "yahoo schema drift: volume column absent or all null",
+        ));
+    }
+
+    let mut raw_bars = Vec::with_capacity(kept.len());
     let mut reconstructed = false;
 
-    for (day, bar) in &parsed.bars {
-        if let Some(s) = start {
-            if *day < s {
-                continue;
-            }
-        }
-        if let Some(e) = end {
-            if *day > e {
-                continue;
-            }
-        }
+    for (day, bar) in &kept {
+        let (Some(open), Some(high), Some(low), Some(volume)) =
+            (bar.open, bar.high, bar.low, bar.volume)
+        else {
+            return Err(ProviderError::parse(
+                PROVIDER,
+                format!("yahoo schema drift: null open/high/low/volume on {day}; nothing stored"),
+            ));
+        };
         let factor = cumulative_split_factor(*day, &parsed.splits);
         if (factor - 1.0).abs() > f64::EPSILON {
             reconstructed = true;
         }
         let close = bar.close * factor;
-        let open = bar.open.map_or(close, |v| v * factor);
-        let high = bar
-            .high
-            .map_or(close.max(open), |v| v * factor)
-            .max(open)
-            .max(close);
-        let low = bar
-            .low
-            .map_or(close.min(open), |v| v * factor)
-            .min(open)
-            .min(close);
-        let volume = bar.volume.map_or(0.0, |v| (v / factor).max(0.0));
+        let open = open * factor;
+        let high = (high * factor).max(open).max(close);
+        let low = (low * factor).min(open).min(close);
+        let volume = (volume / factor).max(0.0);
         if !(open.is_finite()
             && high.is_finite()
             && low.is_finite()
@@ -860,5 +1016,312 @@ mod tests {
             local_date(1_750_032_000, 32_400).unwrap(),
             Date::new(2025, 6, 16).unwrap()
         );
+    }
+
+    // ---------------------------------------------------------- parse_chart_daily refusals
+
+    #[derive(Clone, Copy)]
+    struct Row {
+        day: Date,
+        open: Option<f64>,
+        high: Option<f64>,
+        low: Option<f64>,
+        close: Option<f64>,
+        volume: Option<f64>,
+    }
+
+    /// A complete row on Yahoo's scale: open = close - 0.1, high/low = close +/- 0.5.
+    fn row(day: Date, close: f64) -> Row {
+        Row {
+            day,
+            open: Some(close - 0.1),
+            high: Some(close + 0.5),
+            low: Some(close - 0.5),
+            close: Some(close),
+            volume: Some(1_000.0),
+        }
+    }
+
+    fn day(m: i8, d: i8) -> Date {
+        Date::new(2025, m, d).unwrap()
+    }
+
+    fn num(v: Option<f64>) -> String {
+        v.map_or_else(|| "null".to_owned(), |x| x.to_string())
+    }
+
+    fn col(rows: &[Row], f: impl Fn(&Row) -> Option<f64>) -> String {
+        rows.iter().map(|r| num(f(r))).collect::<Vec<_>>().join(",")
+    }
+
+    /// A synthetic chart at gmtoffset 0, rows stamped 14:00Z. `meta_extra` is spliced into
+    /// `meta` (leading comma included); `volume_col = false` omits the volume column.
+    fn chart(
+        rows: &[Row],
+        splits: &[(Date, f64, f64)],
+        meta_extra: &str,
+        volume_col: bool,
+    ) -> String {
+        let at = |d: Date| {
+            d.to_zoned_datetime(TimeZone::UTC)
+                .unwrap()
+                .timestamp()
+                .as_second()
+                + 14 * 3_600
+        };
+        let timestamps = rows
+            .iter()
+            .map(|r| at(r.day).to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        let splits = splits
+            .iter()
+            .map(|(d, n, den)| {
+                let t = at(*d);
+                format!(r#""{t}": {{ "date": {t}, "numerator": {n}, "denominator": {den} }}"#)
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        let volume = if volume_col {
+            format!(r#", "volume": [{}]"#, col(rows, |r| r.volume))
+        } else {
+            String::new()
+        };
+        format!(
+            r#"{{ "chart": {{ "result": [{{
+                "meta": {{ "currency": "USD", "symbol": "SYN", "gmtoffset": 0 {meta_extra} }},
+                "timestamp": [{timestamps}],
+                "indicators": {{ "quote": [{{
+                    "open": [{}], "high": [{}], "low": [{}], "close": [{}] {volume}
+                }}] }},
+                "events": {{ "splits": {{ {splits} }} }}
+            }}], "error": null }} }}"#,
+            col(rows, |r| r.open),
+            col(rows, |r| r.high),
+            col(rows, |r| r.low),
+            col(rows, |r| r.close),
+        )
+    }
+
+    fn run(
+        body: &str,
+        start: Option<Date>,
+        end: Option<Date>,
+        captured: &str,
+    ) -> Result<YahooChartOutput, ProviderError> {
+        let captured_at: Timestamp = captured.parse().unwrap();
+        parse_chart_daily(
+            body.as_bytes(),
+            "SYN",
+            Figi::parse("BBG000B9XRY4").unwrap(),
+            start,
+            end,
+            captured_at,
+            captured_at,
+            ProviderId::new("yahoo").unwrap(),
+        )
+    }
+
+    fn assert_refused(res: Result<YahooChartOutput, ProviderError>, needle: &str) {
+        match res {
+            Err(ProviderError::Parse { reason, .. }) => {
+                assert!(reason.contains(needle), "{reason:?} lacks {needle:?}");
+            }
+            other => panic!("expected a parse refusal containing {needle:?}, got {other:?}"),
+        }
+    }
+
+    const CAPTURE: &str = "2025-03-20T18:00:00Z";
+
+    #[test]
+    fn split_listed_before_history_is_rescaled_is_refused() {
+        // 4:1 on 03-17, but Yahoo still shows the pre-split bars at the old scale (~100).
+        let rows = [
+            row(day(3, 13), 99.0),
+            row(day(3, 14), 100.0),
+            row(day(3, 17), 25.0),
+            row(day(3, 18), 25.5),
+        ];
+        let body = chart(&rows, &[(day(3, 17), 4.0, 1.0)], "", true);
+        assert_refused(
+            run(&body, Some(day(3, 13)), Some(day(3, 19)), CAPTURE),
+            "not re-scaled",
+        );
+        // Same verdict for an old split: the jump proves the scale wrong at any age.
+        assert_refused(
+            run(
+                &body,
+                Some(day(3, 13)),
+                Some(day(5, 30)),
+                "2025-06-02T18:00:00Z",
+            ),
+            "not re-scaled",
+        );
+    }
+
+    #[test]
+    fn rescaled_split_yields_as_traded_prices() {
+        let rows = [
+            row(day(3, 13), 24.75),
+            row(day(3, 14), 25.0),
+            row(day(3, 17), 25.2),
+            row(day(3, 18), 25.5),
+        ];
+        let body = chart(&rows, &[(day(3, 17), 4.0, 1.0)], "", true);
+        let out = run(&body, Some(day(3, 13)), Some(day(3, 19)), CAPTURE).unwrap();
+        assert_eq!(out.price_basis, PriceBasis::ReconstructedFromSplits);
+        let closes: Vec<f64> = out.bars.iter().map(|b| b.close).collect();
+        assert_eq!(closes, vec![99.0, 100.0, 25.2, 25.5]);
+        assert!((out.bars[1].open - 99.6).abs() < 1e-9);
+        assert!((out.bars[1].volume - 250.0).abs() < 1e-9);
+        assert!((out.bars[2].volume - 1_000.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn reverse_split_is_checked_both_ways() {
+        // 1:10 reverse split on 03-17. Re-scaled: pre-split bars near 15 on Yahoo's scale.
+        let adjusted = [
+            row(day(3, 13), 14.0),
+            row(day(3, 14), 14.5),
+            row(day(3, 17), 15.0),
+        ];
+        let body = chart(&adjusted, &[(day(3, 17), 1.0, 10.0)], "", true);
+        let out = run(&body, Some(day(3, 13)), Some(day(3, 19)), CAPTURE).unwrap();
+        assert!((out.bars[1].close - 1.45).abs() < 1e-9);
+        assert!((out.bars[1].volume - 10_000.0).abs() < 1e-6);
+        assert!((out.bars[2].close - 15.0).abs() < 1e-9);
+        // Not re-scaled: pre-split bars still near 1.45.
+        let unadjusted = [
+            row(day(3, 13), 1.4),
+            row(day(3, 14), 1.45),
+            row(day(3, 17), 15.0),
+        ];
+        let body = chart(&unadjusted, &[(day(3, 17), 1.0, 10.0)], "", true);
+        assert_refused(
+            run(&body, Some(day(3, 13)), Some(day(3, 19)), CAPTURE),
+            "not re-scaled",
+        );
+    }
+
+    #[test]
+    fn split_on_the_first_bar_cannot_be_verified_while_recent() {
+        // No session before the ex-date in the response: the continuity check is inconclusive.
+        let rows = [row(day(3, 17), 25.2), row(day(3, 18), 25.5)];
+        let body = chart(&rows, &[(day(3, 17), 4.0, 1.0)], "", true);
+        assert_refused(
+            run(&body, Some(day(3, 17)), Some(day(3, 19)), CAPTURE),
+            "too recent",
+        );
+        // Long after the ex-date the split is trusted (no bar before it is scaled anyway).
+        let out = run(
+            &body,
+            Some(day(3, 17)),
+            Some(day(5, 30)),
+            "2025-06-02T18:00:00Z",
+        )
+        .unwrap();
+        let closes: Vec<f64> = out.bars.iter().map(|b| b.close).collect();
+        assert_eq!(closes, vec![25.2, 25.5]);
+    }
+
+    #[test]
+    fn split_listed_ahead_of_its_ex_session_is_refused() {
+        // Yahoo lists tomorrow's split while today's history is on the old scale.
+        let rows = [row(day(3, 18), 100.0), row(day(3, 19), 101.0)];
+        let body = chart(&rows, &[(day(3, 21), 4.0, 1.0)], "", true);
+        assert_refused(
+            run(&body, Some(day(3, 18)), Some(day(3, 19)), CAPTURE),
+            "too recent",
+        );
+    }
+
+    #[test]
+    fn missing_or_all_null_volume_column_is_drift() {
+        let rows = [row(day(3, 17), 25.0), row(day(3, 18), 25.5)];
+        let body = chart(&rows, &[], "", false);
+        assert_refused(
+            run(&body, Some(day(3, 17)), Some(day(3, 19)), CAPTURE),
+            "volume column",
+        );
+        let mut nulls = rows;
+        for r in &mut nulls {
+            r.volume = None;
+        }
+        let body = chart(&nulls, &[], "", true);
+        assert_refused(
+            run(&body, Some(day(3, 17)), Some(day(3, 19)), CAPTURE),
+            "volume column",
+        );
+    }
+
+    #[test]
+    fn one_null_field_inside_the_range_is_refused_not_filled() {
+        let mut rows = [row(day(3, 17), 25.0), row(day(3, 18), 25.5)];
+        rows[1].open = None;
+        let body = chart(&rows, &[], "", true);
+        assert_refused(
+            run(&body, Some(day(3, 17)), Some(day(3, 19)), CAPTURE),
+            "null open/high/low/volume on 2025-03-18",
+        );
+        let mut rows = [row(day(3, 17), 25.0), row(day(3, 18), 25.5)];
+        rows[0].volume = None;
+        let body = chart(&rows, &[], "", true);
+        assert_refused(
+            run(&body, Some(day(3, 17)), Some(day(3, 19)), CAPTURE),
+            "null open/high/low/volume on 2025-03-17",
+        );
+        // Outside the requested range the gap is never stored, so it does not block.
+        let out = run(&body, Some(day(3, 18)), Some(day(3, 19)), CAPTURE).unwrap();
+        assert_eq!(out.bars.len(), 1);
+    }
+
+    #[test]
+    fn live_session_row_from_meta_is_read_but_never_returned() {
+        // Today's (03-20) live row has null OHLC; meta carries the live price.
+        let mut live = row(day(3, 20), 0.0);
+        live.open = Some(25.6);
+        live.high = None;
+        live.low = None;
+        live.close = None;
+        live.volume = None;
+        let rows = [row(day(3, 18), 25.0), row(day(3, 19), 25.5), live];
+        let at = day(3, 20)
+            .to_zoned_datetime(TimeZone::UTC)
+            .unwrap()
+            .timestamp()
+            .as_second()
+            + 16 * 3_600;
+        let meta = format!(
+            r#", "regularMarketTime": {at}, "regularMarketPrice": 26.0,
+                "regularMarketDayHigh": 26.2, "regularMarketDayLow": 25.4"#
+        );
+        let body = chart(&rows, &[], &meta, true);
+        // The quote path still fills the live row from meta.
+        let quote = parse_quote(body.as_bytes(), "SYN", CAPTURE.parse().unwrap()).unwrap();
+        assert!((quote.price - 26.0).abs() < 1e-9);
+        assert_eq!(quote.date, Some(day(3, 20)));
+        // The stored path returns completed sessions only, with no end and with end = yesterday.
+        for end in [None, Some(day(3, 19))] {
+            let out = run(&body, Some(day(3, 18)), end, CAPTURE).unwrap();
+            let days: Vec<i64> = out.bars.iter().map(|b| b.timestamp_ns).collect();
+            assert_eq!(
+                days,
+                vec![
+                    date_to_ns(day(3, 18)).unwrap(),
+                    date_to_ns(day(3, 19)).unwrap()
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn a_range_reaching_the_capture_day_is_refused() {
+        let rows = [row(day(3, 18), 25.0), row(day(3, 19), 25.5)];
+        let body = chart(&rows, &[], "", true);
+        assert_refused(
+            run(&body, Some(day(3, 18)), Some(day(3, 20)), CAPTURE),
+            "forming bar",
+        );
+        assert!(run(&body, Some(day(3, 18)), Some(day(3, 19)), CAPTURE).is_ok());
     }
 }
