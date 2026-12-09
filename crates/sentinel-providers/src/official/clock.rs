@@ -64,11 +64,19 @@ pub fn capture_vintage(
     captured_at: Timestamp,
     canonical: &str,
 ) -> Result<VintageId, ProviderError> {
-    let compact: String = captured_at.strftime("%Y%m%dT%H%M%SZ").to_string();
-    Ok(VintageId::new(format!(
-        "{prefix}-{compact}-{}",
-        sha256_hex(canonical)
+    Ok(VintageId::new(capture_vintage_string(
+        prefix,
+        captured_at,
+        canonical,
     ))?)
+}
+
+/// The unvalidated string form of [`capture_vintage`] (same format), used where the
+/// caller stores a plain `String` (SPEC-0028 §4.6 vintage segments).
+#[must_use]
+pub fn capture_vintage_string(prefix: &str, captured_at: Timestamp, canonical: &str) -> String {
+    let compact: String = captured_at.strftime("%Y%m%dT%H%M%SZ").to_string();
+    format!("{prefix}-{compact}-{}", sha256_hex(canonical))
 }
 
 #[cfg(test)]

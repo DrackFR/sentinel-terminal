@@ -1,0 +1,57 @@
+# SPEC-0028 §4.7.3: cases not imported (vendor-derived inputs or expectations).
+# P-01 re-sources them from B3 only.
+
+[[case]]
+id = "CA-03"
+reason = "vendor-entangled"
+owner = "P-01 (PR #8 follow-up)"
+
+[[case]]
+id = "CA-06"
+reason = "vendor-entangled"
+owner = "P-01 (PR #8 follow-up)"
+
+[[case]]
+id = "OFF-B3-FACTOR-MGLU3"
+reason = "vendor-entangled"
+owner = "P-01 (PR #8 follow-up)"
+
+[[case]]
+id = "OFF-B3-FACTORS-ITUB-PETR-VALE"
+reason = "vendor-entangled"
+owner = "P-01 (PR #8 follow-up)"
+
+[[case]]
+id = "OFF-B3-REAL-CLOSES"
+reason = "vendor-entangled"
+owner = "P-01 (PR #8 follow-up)"
+
+[[case]]
+id = "OFF-B3-ITUB4-2011"
+reason = "vendor-entangled"
+owner = "P-01 (PR #8 follow-up)"
+
+[[case]]
+id = "OFF-B3-REAL-CLOSES-2"
+reason = "vendor-entangled"
+owner = "P-01 (PR #8 follow-up)"
+
+[[case]]
+id = "OFF-B3-VALE-1997"
+reason = "vendor-entangled"
+owner = "P-01 (PR #8 follow-up)"
+
+[[case]]
+id = "OFF-B3-VALE-1996"
+reason = "vendor-entangled"
+owner = "P-01 (PR #8 follow-up)"
+
+[[case]]
+id = "OFF-B3-ITUB4-EVENT-DATES"
+reason = "vendor-entangled"
+owner = "P-01 (PR #8 follow-up)"
+
+[[case]]
+id = "PIT-TR-LATER-SPLIT"
+reason = "vendor-entangled"
+owner = "P-01 (PR #8 follow-up)"

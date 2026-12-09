@@ -1,0 +1,229 @@
+{
+  "publisher": "B3 S.A., Empresas listadas, Eventos corporativos (the JSON behind the listed-company page), issuers ITUB, PETR and VALE",
+  "retrieved": "2026-11-10",
+  "note": "Per ticker: 'b3' = stockDividends of the issuer exactly as B3 returned it (every share class; the path parameter is base64 of {\"issuingCompany\":\"<code>\",\"language\":\"pt-br\"}). B3's convention as in fixture b3_eventos_mglu. B3's ITUB answer does not list the 10% bonus of March 2025; B3's own quote file shows it (fixture b3_cotahist_fechamentos).",
+  "tickers": {
+    "ITUB4": {
+      "b3": {
+        "url": "https://sistemaswebb3-listados.b3.com.br/listedCompaniesProxy/CompanyCall/GetListedSupplementCompany/eyJpc3N1aW5nQ29tcGFueSI6IklUVUIiLCJsYW5ndWFnZSI6InB0LWJyIn0=",
+        "issuer": "ITUB",
+        "stockDividends": [
+          {
+            "assetIssued": "BRITUBACNOR4",
+            "factor": "3,00000000000",
+            "approvedOn": "18/12/2025",
+            "isinCode": "BRITUBACNOR4",
+            "label": "BONIFICACAO",
+            "lastDatePrior": "23/12/2025",
+            "remarks": ""
+          },
+          {
+            "assetIssued": "BRITUBACNPR1",
+            "factor": "3,00000000000",
+            "approvedOn": "18/12/2025",
+            "isinCode": "BRITUBACNPR1",
+            "label": "BONIFICACAO",
+            "lastDatePrior": "23/12/2025",
+            "remarks": ""
+          },
+          {
+            "assetIssued": "BRXPARACNOR9",
+            "factor": "100,00000000000",
+            "approvedOn": "31/01/2021",
+            "isinCode": "BRITUBACNOR4",
+            "label": "CIS RED CAP",
+            "lastDatePrior": "01/10/2021",
+            "remarks": ""
+          },
+          {
+            "assetIssued": "BRITUBACNOR4",
+            "factor": "100,00000000000",
+            "approvedOn": "31/01/2021",
+            "isinCode": "BRITUBACNOR4",
+            "label": "CIS RED CAP",
+            "lastDatePrior": "01/10/2021",
+            "remarks": ""
+          },
+          {
+            "assetIssued": "BRXPARACNPR6",
+            "factor": "100,00000000000",
+            "approvedOn": "31/01/2021",
+            "isinCode": "BRITUBACNPR1",
+            "label": "CIS RED CAP",
+            "lastDatePrior": "01/10/2021",
+            "remarks": ""
+          },
+          {
+            "assetIssued": "BRITUBACNPR1",
+            "factor": "100,00000000000",
+            "approvedOn": "31/01/2021",
+            "isinCode": "BRITUBACNPR1",
+            "label": "CIS RED CAP",
+            "lastDatePrior": "01/10/2021",
+            "remarks": ""
+          },
+          {
+            "assetIssued": "BRITUBACNOR4",
+            "factor": "50,00000000000",
+            "approvedOn": "27/07/2018",
+            "isinCode": "BRITUBACNOR4",
+            "label": "DESDOBRAMENTO",
+            "lastDatePrior": "19/11/2018",
+            "remarks": ""
+          },
+          {
+            "assetIssued": "BRITUBACNPR1",
+            "factor": "50,00000000000",
+            "approvedOn": "27/07/2018",
+            "isinCode": "BRITUBACNPR1",
+            "label": "DESDOBRAMENTO",
+            "lastDatePrior": "19/11/2018",
+            "remarks": ""
+          },
+          {
+            "assetIssued": "BRITUBACNOR4",
+            "factor": "0,01000000000",
+            "approvedOn": "25/04/2011",
+            "isinCode": "BRITUBACNOR4",
+            "label": "GRUPAMENTO",
+            "lastDatePrior": "31/10/2011",
+            "remarks": ""
+          },
+          {
+            "assetIssued": "BRITUBACNPR1",
+            "factor": "0,01000000000",
+            "approvedOn": "25/04/2011",
+            "isinCode": "BRITUBACNPR1",
+            "label": "GRUPAMENTO",
+            "lastDatePrior": "31/10/2011",
+            "remarks": ""
+          }
+        ]
+      }
+    },
+    "PETR4": {
+      "b3": {
+        "url": "https://sistemaswebb3-listados.b3.com.br/listedCompaniesProxy/CompanyCall/GetListedSupplementCompany/eyJpc3N1aW5nQ29tcGFueSI6IlBFVFIiLCJsYW5ndWFnZSI6InB0LWJyIn0=",
+        "issuer": "PETR",
+        "stockDividends": [
+          {
+            "assetIssued": "BRPETRACNOR9",
+            "factor": "100,00000000000",
+            "approvedOn": "25/04/2008",
+            "isinCode": "BRPETRACNOR9",
+            "label": "DESDOBRAMENTO",
+            "lastDatePrior": "25/04/2008",
+            "remarks": ""
+          },
+          {
+            "assetIssued": "BRPETRACNPR6",
+            "factor": "100,00000000000",
+            "approvedOn": "25/04/2008",
+            "isinCode": "BRPETRACNPR6",
+            "label": "DESDOBRAMENTO",
+            "lastDatePrior": "25/04/2008",
+            "remarks": ""
+          },
+          {
+            "assetIssued": "BRPETRACNOR9",
+            "factor": "0,01000000000",
+            "approvedOn": "23/05/2000",
+            "isinCode": "BRPETRACNOR9",
+            "label": "GRUPAMENTO",
+            "lastDatePrior": "21/06/2000",
+            "remarks": ""
+          },
+          {
+            "assetIssued": "BRPETRACNPR6",
+            "factor": "0,01000000000",
+            "approvedOn": "23/05/2000",
+            "isinCode": "BRPETRACNPR6",
+            "label": "GRUPAMENTO",
+            "lastDatePrior": "21/06/2000",
+            "remarks": ""
+          },
+          {
+            "assetIssued": "BRPETRACNOR9",
+            "factor": "33,33333333300",
+            "approvedOn": "25/03/1994",
+            "isinCode": "BRPETRACNOR9",
+            "label": "BONIFICACAO",
+            "lastDatePrior": "25/03/1994",
+            "remarks": ""
+          },
+          {
+            "assetIssued": "BRPETRACNPR6",
+            "factor": "33,33333333300",
+            "approvedOn": "25/03/1994",
+            "isinCode": "BRPETRACNPR6",
+            "label": "BONIFICACAO",
+            "lastDatePrior": "25/03/1994",
+            "remarks": ""
+          }
+        ]
+      }
+    },
+    "VALE3": {
+      "b3": {
+        "url": "https://sistemaswebb3-listados.b3.com.br/listedCompaniesProxy/CompanyCall/GetListedSupplementCompany/eyJpc3N1aW5nQ29tcGFueSI6IlZBTEUiLCJsYW5ndWFnZSI6InB0LWJyIn0=",
+        "issuer": "VALE",
+        "stockDividends": [
+          {
+            "assetIssued": "BRVALEACNOR0",
+            "factor": "100,00000000000",
+            "approvedOn": "31/08/2007",
+            "isinCode": "BRVALEACNOR0",
+            "label": "DESDOBRAMENTO",
+            "lastDatePrior": "31/08/2007",
+            "remarks": ""
+          },
+          {
+            "assetIssued": "BRVALEACNPA3",
+            "factor": "100,00000000000",
+            "approvedOn": "31/08/2007",
+            "isinCode": "BRVALEACNPA3",
+            "label": "DESDOBRAMENTO",
+            "lastDatePrior": "31/08/2007",
+            "remarks": ""
+          },
+          {
+            "assetIssued": "BRVALEACNPB1",
+            "factor": "100,00000000000",
+            "approvedOn": "18/04/1997",
+            "isinCode": "BRVALEACNOR0",
+            "label": "BONIFICACAO",
+            "lastDatePrior": "18/04/1997",
+            "remarks": ""
+          },
+          {
+            "assetIssued": "BRVALEACNPB1",
+            "factor": "100,00000000000",
+            "approvedOn": "18/04/1997",
+            "isinCode": "BRVALEACNPR7",
+            "label": "BONIFICACAO",
+            "lastDatePrior": "18/04/1997",
+            "remarks": ""
+          },
+          {
+            "assetIssued": "BRVALEACNOR0",
+            "factor": "0,10000000000",
+            "approvedOn": "10/04/1996",
+            "isinCode": "BRVALEACNOR0",
+            "label": "GRUPAMENTO",
+            "lastDatePrior": "10/04/1996",
+            "remarks": ""
+          },
+          {
+            "assetIssued": "BRVALEACNPR7",
+            "factor": "0,10000000000",
+            "approvedOn": "10/04/1996",
+            "isinCode": "BRVALEACNPR7",
+            "label": "GRUPAMENTO",
+            "lastDatePrior": "10/04/1996",
+            "remarks": ""
+          }
+        ]
+      }
+    }
+  }
+}

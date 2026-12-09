@@ -1,0 +1,1630 @@
+{
+  "corpus": "official",
+  "version": 1,
+  "description": "Cases validated against values fetched live from the official publishers on 2026-11-10 (C10 open half). The fetched answers are stored, with publisher, exact URL and retrieval date, in corpus/fixtures/*.json; the tests read those files offline and never fetch. 'product' records what the product computed from the same official inputs on that day. Nothing here was recalled from memory.",
+  "cases": [
+    {
+      "id": "OFF-CDI-POINTS",
+      "class": "official",
+      "source": "Banco Central do Brasil, SGS series 12 (CDI, % a.d.) and 4389 (CDI annualised, base 252, % a.a.): https://api.bcb.gov.br/dados/serie/bcdata.sgs.12/dados?formato=json&dataInicial=01/12/2023&dataFinal=31/01/2025 and the same URL with sgs.4389",
+      "source_date": "live official source, retrieved 2026-11-10",
+      "retrieved": "2026-11-10",
+      "fixtures": [
+        "bcb_sgs_cdi"
+      ],
+      "inputs": {
+        "since": "2023-12-01",
+        "dates": [
+          "2023-12-13",
+          "2023-12-14",
+          "2024-02-09",
+          "2024-02-14",
+          "2024-12-24",
+          "2024-12-31",
+          "2025-01-29",
+          "2025-01-30"
+        ],
+        "no_rate": [
+          "2024-02-10",
+          "2024-02-12",
+          "2024-02-13",
+          "2024-11-15",
+          "2024-11-20",
+          "2024-12-25",
+          "2025-01-01"
+        ]
+      },
+      "expected": {
+        "rate_pct_ad": [
+          0.045513,
+          0.043739,
+          0.041957,
+          0.041957,
+          0.045513,
+          0.045513,
+          0.045513,
+          0.049037
+        ],
+        "annualised_pct_aa": [
+          12.15,
+          11.65,
+          11.15,
+          11.15,
+          12.15,
+          12.15,
+          12.15,
+          13.15
+        ],
+        "observations": 295
+      },
+      "derivation": "Published values, copied from the BCB answer in the fixture (the test also reads them from the fixture and asserts the two agree). 13/14 Dec 2023 and 29/30 Jan 2025 straddle a Copom decision; 9 and 14 Feb 2024 are the business days around Carnaval; 24 and 31 Dec 2024 have a CDI rate although B3 holds no session. The dates in no_rate (a Saturday, Carnaval, 15 and 20 Nov, Christmas, New Year) have no observation. Annualisation: (1 + r/100)^252 - 1, e.g. 1.00045513^252 - 1 = 12.14995% -> published 12.15.",
+      "tolerance": {
+        "per_metric": true
+      },
+      "tolerances": {
+        "rate": 1e-12,
+        "annualised": 0.005
+      },
+      "tolerance_reason": "rate: the product must hand back the published decimal / 100 (one float division; 1e-12 on the % a.d. figure only absorbs that division). annualised: BCB publishes 2 decimals, half a unit of the last digit.",
+      "sentinel_target": "sentinel_providers::official::bcb::Bcb::parse_payload"
+    },
+    {
+      "id": "OFF-CDI-ACCUM-B3",
+      "class": "official",
+      "source": "B3 S.A., Calculadora de Renda Fixa ('CALC Powered by B3'), accumulated DI factor at 100% of the DI rate: https://calculadorarendafixa.com.br/calculadora/di/calculo?dataInicio=<start>&dataFim=<end>&percentual=100.00&valor=1000.00 (the six exact URLs are in the fixture). Daily rates: BCB SGS 12 (fixture bcb_sgs_cdi).",
+      "source_date": "live official source, retrieved 2026-11-10",
+      "retrieved": "2026-11-10",
+      "fixtures": [
+        "b3_di_accumulated",
+        "bcb_sgs_cdi"
+      ],
+      "inputs": {
+        "intervals": [
+          [
+            "2024-01-02",
+            "2025-01-02"
+          ],
+          [
+            "2024-02-09",
+            "2024-02-14"
+          ],
+          [
+            "2024-02-09",
+            "2024-02-15"
+          ],
+          [
+            "2024-11-14",
+            "2024-11-21"
+          ],
+          [
+            "2024-03-01",
+            "2024-04-01"
+          ],
+          [
+            "2024-12-23",
+            "2025-01-02"
+          ]
+        ]
+      },
+      "expected": {
+        "factor": [
+          1.10875983,
+          1.00041957,
+          1.00083932,
+          1.00125924,
+          1.00831674,
+          1.00273389
+        ],
+        "du": [
+          253,
+          1,
+          2,
+          3,
+          20,
+          6
+        ]
+      },
+      "derivation": "B3's factor between two dates is the product of (1 + CDI of day s) over the business days start <= s < end. Full year 2024: 253 rates, 10.875983%. 9 -> 14 Feb 2024: only the rate of Fri 9 Feb (12-13 Feb Carnaval), 1.00041957; 9 -> 15 Feb: two rates, 1.00041957^2 = 1.00083932. 14 -> 21 Nov 2024: 14, 18 and 19 Nov (15 and 20 Nov are holidays), 1.00041957^3 = 1.00125924. March 2024: 20 rates (0.83%, as SGS 4391). 23 Dec 2024 -> 2 Jan 2025: six rates (23, 24, 26, 27, 30, 31 Dec), 1.00045513^6 = 1.00273389, so 24 and 31 Dec accrue CDI (business days) although B3 has no session. du = number of SGS 12 observations in [start, end), counted in the test from the BCB answer.",
+      "tolerance": {
+        "abs": 5e-09
+      },
+      "tolerance_reason": "B3 publishes the factor rounded to 8 decimals (1.000839316 is shown as 1.00083932): half a unit of the last published digit. The largest difference observed is 3.96e-9.",
+      "sentinel_target": "deferred"
+    },
+    {
+      "id": "OFF-CDI-MONTH-BCB",
+      "class": "official",
+      "source": "Banco Central do Brasil, SGS series 4391 (CDI accumulated in the month, % a.m.): https://api.bcb.gov.br/dados/serie/bcdata.sgs.4391/dados?formato=json&dataInicial=01/12/2023&dataFinal=31/01/2025. Daily rates: SGS 12 (same fixture).",
+      "source_date": "live official source, retrieved 2026-11-10",
+      "retrieved": "2026-11-10",
+      "fixtures": [
+        "bcb_sgs_cdi"
+      ],
+      "inputs": {
+        "months": [
+          "2023-12",
+          "2024-01",
+          "2024-02",
+          "2024-03",
+          "2024-04",
+          "2024-05",
+          "2024-06",
+          "2024-07",
+          "2024-08",
+          "2024-09",
+          "2024-10",
+          "2024-11",
+          "2024-12",
+          "2025-01"
+        ]
+      },
+      "expected": {
+        "pct_am": [
+          0.89,
+          0.97,
+          0.8,
+          0.83,
+          0.89,
+          0.83,
+          0.79,
+          0.91,
+          0.87,
+          0.84,
+          0.93,
+          0.79,
+          0.93,
+          1.01
+        ]
+      },
+      "derivation": "Published monthly figures (2 decimals). Each is the product of the month's daily factors minus 1: e.g. February 2024, 19 business days at 0.041957% a.d.: 1.00041957^19 - 1 = 0.8002% -> 0.80; September 2024 (13 days at 0.039270%, 8 at 0.040168%): 1.00039270^13 x 1.00040168^8 - 1 = 0.835157% -> 0.84.",
+      "tolerance": {
+        "abs": 0.005
+      },
+      "tolerance_reason": "Half a unit of the last published digit (2 decimals of a percentage). The closest call is September 2024: 0.835157 against 0.84 (0.0048).",
+      "sentinel_target": "deferred"
+    },
+    {
+      "id": "OFF-PTAX",
+      "class": "official",
+      "source": "Banco Central do Brasil, Olinda PTAX service: https://olinda.bcb.gov.br/olinda/servico/PTAX/versao/v1/odata/CotacaoMoedaPeriodo(moeda=@moeda,dataInicial=@dataInicial,dataFinalCotacao=@dataFinalCotacao)?@moeda='USD'&@dataInicial='02-08-2024'&@dataFinalCotacao='02-15-2024'&$format=json (USD, every bulletin) and the same call with @moeda='EUR' and $filter=tipoBoletim eq 'Fechamento'",
+      "source_date": "live official source, retrieved 2026-11-10",
+      "retrieved": "2026-11-10",
+      "fixtures": [
+        "bcb_ptax"
+      ],
+      "inputs": {
+        "start": "2024-02-08",
+        "end": "2024-02-15",
+        "usd_series": {
+          "dates": [
+            "2024-02-09",
+            "2024-02-12",
+            "2024-02-13",
+            "2024-02-14"
+          ],
+          "close": [
+            100.0,
+            101.0,
+            102.0,
+            103.0
+          ]
+        }
+      },
+      "expected": {
+        "fixing_dates": [
+          "2024-02-08",
+          "2024-02-09",
+          "2024-02-14",
+          "2024-02-15"
+        ],
+        "usd_close_ask": [
+          4.9804,
+          4.9717,
+          4.9723,
+          4.971
+        ],
+        "usd_close_bid": [
+          4.9798,
+          4.9711,
+          4.9717,
+          4.9704
+        ],
+        "eur_close_ask": [
+          5.3604,
+          5.3635,
+          5.3343,
+          5.3498
+        ],
+        "eur_parity_ask": [
+          1.0763,
+          1.0788,
+          1.0728,
+          1.0762
+        ],
+        "ash_wednesday_open": "14:41",
+        "carried": {
+          "2024-02-10": 4.9717,
+          "2024-02-12": 4.9717,
+          "2024-02-13": 4.9717,
+          "2024-02-14": 4.9723
+        },
+        "matrix_date_on_carnaval_tuesday": [
+          "2024-02-09",
+          "2024-02-08"
+        ],
+        "brl_close": [
+          497.17,
+          502.1417,
+          507.1134,
+          512.1469
+        ]
+      },
+      "derivation": "Published closing bulletins (Fechamento), venda = ask. No bulletin on Sat/Sun 10-11 Feb nor on Carnaval Mon/Tue 12-13 Feb 2024; Ash Wednesday 14 Feb has its own fixing (4.9723), with the opening bulletin only at 14:41. So a USD value dated 12 or 13 Feb converts at Friday's 4.9717 and one dated 14 Feb at 4.9723: 100 x 4.9717 = 497.17; 101 x 4.9717 = 502.1417; 102 x 4.9717 = 507.1134; 103 x 4.9723 = 512.1469. Cross: BCB publishes the EUR parity (USD per EUR, venda) next to the EUR rate in BRL; the product's cross EUR/USD = EUR ask / USD ask must reproduce it: 5.3635 / 4.9717 = 1.07881, published 1.0788; 5.3498 / 4.9710 = 1.07620, published 1.0762.",
+      "tolerance": {
+        "per_metric": true
+      },
+      "tolerances": {
+        "fixing": 1e-12,
+        "parity": 7.5e-05,
+        "brl": 1e-09
+      },
+      "tolerance_reason": "fixing: the parser must return the published number. parity: half a unit of the 4th published decimal (5e-5) plus the rounding of the two 4-decimal BRL rates it is rebuilt from (at most 0.00005/4.97 x 1.08 x 2 = 2.2e-5). brl: one multiplication of 4-decimal numbers.",
+      "sentinel_target": "sentinel_providers::official::bcb::parse_ptax"
+    },
+    {
+      "id": "OFF-ANBIMA-DU",
+      "class": "official",
+      "source": "ANBIMA, Feriados nacionais, one page per year: https://www.anbima.com.br/feriados/fer_nacionais/<year>.asp for 2001 to 2050 (the list ANBIMA also publishes as feriados_nacionais.xls)",
+      "source_date": "live official source, retrieved 2026-11-10",
+      "retrieved": "2026-11-10",
+      "fixtures": [
+        "anbima_feriados_nacionais"
+      ],
+      "inputs": {
+        "years": [
+          2001,
+          2050
+        ]
+      },
+      "expected": {
+        "du_per_year": {
+          "2001": 250,
+          "2002": 253,
+          "2003": 253,
+          "2004": 252,
+          "2005": 251,
+          "2006": 249,
+          "2007": 250,
+          "2008": 254,
+          "2009": 250,
+          "2010": 251,
+          "2011": 251,
+          "2012": 251,
+          "2013": 253,
+          "2014": 253,
+          "2015": 250,
+          "2016": 251,
+          "2017": 249,
+          "2018": 250,
+          "2019": 253,
+          "2020": 251,
+          "2021": 251,
+          "2022": 251,
+          "2023": 249,
+          "2024": 253,
+          "2025": 252,
+          "2026": 249,
+          "2027": 251,
+          "2028": 248,
+          "2029": 249,
+          "2030": 252,
+          "2031": 252,
+          "2032": 252,
+          "2033": 251,
+          "2034": 248,
+          "2035": 249,
+          "2036": 253,
+          "2037": 249,
+          "2038": 251,
+          "2039": 251,
+          "2040": 250,
+          "2041": 252,
+          "2042": 252,
+          "2043": 249,
+          "2044": 251,
+          "2045": 248,
+          "2046": 249,
+          "2047": 252,
+          "2048": 250,
+          "2049": 251,
+          "2050": 251
+        }
+      },
+      "derivation": "ANBIMA publishes the holiday list, not the totals: DU of a year = its weekdays minus the listed holidays that fall on a weekday, counted in the test by a weekday loop over the fetched list (never with calendar_br). E.g. 2023: 260 weekdays - 11 = 249; 2024: 262 - 9 = 253; 2025: 261 - 9 = 252. ANBIMA lists 12 holidays a year up to 2023 and 13 from 2024 (20 Nov, Dia Nacional de Zumbi e da Consciência Negra).",
+      "tolerance": {
+        "exact": true
+      },
+      "tolerance_reason": "Integer day counts and date sets.",
+      "sentinel_target": "sentinel_core::calendar::Anbima::business_days"
+    },
+    {
+      "id": "OFF-CDI-DAYS-BCB",
+      "class": "official",
+      "source": "Banco Central do Brasil, SGS series 12 (CDI), every daily observation from 2001-01-02 to 2026-11-09: https://api.bcb.gov.br/dados/serie/bcdata.sgs.12/dados?formato=json&dataInicial=01/01/2001&dataFinal=31/12/2010 (and 2011-2020, 2021-2026; URLs in the fixture)",
+      "source_date": "live official source, retrieved 2026-11-10",
+      "retrieved": "2026-11-10",
+      "fixtures": [
+        "bcb_sgs_cdi",
+        "anbima_feriados_nacionais"
+      ],
+      "inputs": {
+        "years": [
+          2001,
+          2025
+        ]
+      },
+      "expected": {
+        "note": "per year, the number of days with a CDI rate and the weekdays without one (fixture bcb_sgs_cdi, sgs12_days_per_year); 6281 observations in the 25 complete years"
+      },
+      "derivation": "A second official source for the DU count, independent of ANBIMA's list: the days on which the central bank published a CDI rate. In each complete year 2001-2025 they are exactly the weekdays that are not ANBIMA holidays (the test asserts that the two official sources agree), so the yearly number of CDI days equals OFF-ANBIMA-DU's total.",
+      "tolerance": {
+        "exact": true
+      },
+      "tolerance_reason": "Integer day counts and date sets.",
+      "sentinel_target": "sentinel_core::calendar::Anbima::is_business_day"
+    },
+    {
+      "id": "OFF-B3-SESSIONS",
+      "class": "official",
+      "source": "B3 S.A., Calendário de negociação: https://www.b3.com.br/pt_br/solucoes/plataformas/puma-trading-system/para-participantes-e-traders/calendario-de-negociacao/feriados/ (calendars of 2021-2026 on the live page); 2019 and 2020 from the Internet Archive copies of the same page, http://web.archive.org/web/20190228211747/http://www.b3.com.br:80/pt_br/solucoes/plataformas/puma-trading-system/para-participantes-e-traders/calendario-de-negociacao/feriados/ and http://web.archive.org/web/20200627114556/http://www.b3.com.br:80/pt_br/solucoes/plataformas/puma-trading-system/para-participantes-e-traders/calendario-de-negociacao/feriados/",
+      "source_date": "live official source, retrieved 2026-11-10 (2019 and 2020: archived copies of 2019-02-28 and 2020-06-27, retrieved the same day)",
+      "retrieved": "2026-11-10",
+      "fixtures": [
+        "b3_calendario"
+      ],
+      "inputs": {
+        "years": [
+          2019,
+          2020,
+          2021,
+          2022,
+          2023,
+          2024,
+          2025,
+          2026
+        ],
+        "left_to_OFF-B3-SP-CLOSURES": [
+          "2019-01-25",
+          "2019-07-09",
+          "2019-11-20",
+          "2021-01-25",
+          "2021-07-09"
+        ]
+      },
+      "expected": {
+        "sessions_per_year": {
+          "2019": 248,
+          "2020": 249,
+          "2021": 247,
+          "2022": 250,
+          "2023": 248,
+          "2024": 251,
+          "2025": 250,
+          "2026": 247
+        },
+        "trading_on_sao_paulo_holidays": [
+          "2020-07-09",
+          "2020-11-20",
+          "2022-01-25",
+          "2023-01-25",
+          "2023-11-20",
+          "2024-01-25",
+          "2024-07-09"
+        ],
+        "late_open_is_a_session": [
+          "2019-03-06",
+          "2020-02-26",
+          "2021-02-17",
+          "2022-03-02",
+          "2023-02-22",
+          "2024-02-14",
+          "2025-03-05",
+          "2026-02-18"
+        ],
+        "weekdays_compared": 2083
+      },
+      "derivation": "A weekday is a session unless B3's calendar says 'Não haverá negociação nos mercados de renda variável [...] e de derivativos listados' for it. The calendar confirms: no session on 24 Dec (2019, 2020, 2021, 2024, 2025, 2026) nor on the year's last business day ('Expediente interno nas instituições bancárias (sem sessão...)': 31 Dec 2019, 31 Dec 2020, 31 Dec 2021, 30 Dec 2022, 29 Dec 2023, 31 Dec 2024, 31 Dec 2025, 31 Dec 2026); from 2022 B3 trades on São Paulo's local holidays (25 Jan 2022/2023/2024, 20 Nov 2023, 9 Jul 2024: 'Haverá negociação'); in 2020 it also traded on 9 Jul and 20 Nov ('a B3 determinou que as atividades de negociação [...] funcionarão normalmente', after São Paulo moved its holidays; the archived copy is of 27 Jun 2020, before both dates; 25 Jan 2020 was a Saturday); 20 Nov is closed again from 2024 as a national holiday; Ash Wednesday opens at 13h and is a session. sessions_per_year = weekdays minus the calendar's no-trading weekdays (counted in the test). weekdays_compared = 2088 weekdays of the eight years minus the five São Paulo closures of 2019 and 2021, which are compared in OFF-B3-SP-CLOSURES, where the product disagrees.",
+      "tolerance": {
+        "exact": true
+      },
+      "tolerance_reason": "Booleans and integer counts.",
+      "sentinel_target": "sentinel_core::calendar::B3Sessions"
+    },
+    {
+      "id": "OFF-B3-SP-CLOSURES",
+      "class": "official",
+      "source": "B3 S.A., Calendário de negociação, same pages as OFF-B3-SESSIONS: 2021 on the live page, https://www.b3.com.br/pt_br/solucoes/plataformas/puma-trading-system/para-participantes-e-traders/calendario-de-negociacao/feriados/; 2019 from the Internet Archive copy of 2019-02-28, http://web.archive.org/web/20190228211747/http://www.b3.com.br:80/pt_br/solucoes/plataformas/puma-trading-system/para-participantes-e-traders/calendario-de-negociacao/feriados/",
+      "source_date": "live official source, retrieved 2026-11-10 (2019: archived copy of 2019-02-28, retrieved the same day)",
+      "retrieved": "2026-11-10",
+      "fixtures": [
+        "b3_calendario"
+      ],
+      "inputs": {
+        "dates": [
+          "2019-01-25",
+          "2019-07-09",
+          "2019-11-20",
+          "2021-01-25",
+          "2021-07-09"
+        ]
+      },
+      "expected": {
+        "session": [
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "events": [
+          "Aniversário de São Paulo (feriado municipal)",
+          "Revolução Constitucionalista",
+          "Consciência Negra (feriado municipal)",
+          "Aniversário de São Paulo",
+          "Revolução Constitucionalista"
+        ]
+      },
+      "derivation": "Before 2022 B3 did not trade on São Paulo's local holidays: its 2019 and 2021 calendars say 'Não haverá negociação nos mercados de renda variável [...] e de derivativos listados' for 25 Jan (city anniversary), 9 Jul (state holiday) and, in 2019, 20 Nov (city holiday; a Saturday in 2021). 2020 is the exception (OFF-B3-SESSIONS): 25 Jan was a Saturday and B3 traded on 9 Jul and 20 Nov. The five dates are national business days (ANBIMA, and CDI accrued), so DU is not affected.",
+      "tolerance": {
+        "exact": true
+      },
+      "tolerance_reason": "Booleans.",
+      "sentinel_target": "sentinel_core::calendar::B3Sessions::is_session"
+    },
+    {
+      "id": "OFF-NYSE-HOLIDAYS",
+      "class": "official",
+      "source": "NYSE, Holidays & Trading Hours: https://www.nyse.com/markets/hours-calendars (table 'All NYSE markets observe U.S. holidays as listed below for 2026, 2027, and 2028')",
+      "source_date": "live official source, retrieved 2026-11-10",
+      "retrieved": "2026-11-10",
+      "fixtures": [
+        "nyse_cboe"
+      ],
+      "inputs": {
+        "years": [
+          2026,
+          2027,
+          2028
+        ]
+      },
+      "expected": {
+        "2026": [
+          "2026-01-01",
+          "2026-01-19",
+          "2026-02-16",
+          "2026-04-03",
+          "2026-05-25",
+          "2026-06-19",
+          "2026-07-03",
+          "2026-09-07",
+          "2026-11-26",
+          "2026-12-25"
+        ],
+        "2027": [
+          "2027-01-01",
+          "2027-01-18",
+          "2027-02-15",
+          "2027-03-26",
+          "2027-05-31",
+          "2027-06-18",
+          "2027-07-05",
+          "2027-09-06",
+          "2027-11-25",
+          "2027-12-24"
+        ],
+        "2028": [
+          "2028-01-17",
+          "2028-02-21",
+          "2028-04-14",
+          "2028-05-29",
+          "2028-06-19",
+          "2028-07-04",
+          "2028-09-04",
+          "2028-11-23",
+          "2028-12-25"
+        ]
+      },
+      "derivation": "Transcribed from the published table (the fixture holds the same transcription). Observed dates as NYSE prints them: Independence Day on Fri 3 Jul 2026 and Mon 5 Jul 2027, Juneteenth on Fri 18 Jun 2027, Christmas on Fri 24 Dec 2027; 2028 has no New Year's Day holiday because 1 Jan 2028 is a Saturday (page footnote), so the year has nine holidays.",
+      "tolerance": {
+        "exact": true
+      },
+      "tolerance_reason": "Set equality.",
+      "sentinel_target": "sentinel_core::calendar::holidays"
+    },
+    {
+      "id": "OFF-VX-EXPIRY",
+      "class": "official",
+      "source": "Cboe Futures Exchange, VX futures delayed quotes, expiration of every listed contract: https://www.cboe.com/us/futures/api/get_quotes_combined/?symbol=VX&rootsymbol=null",
+      "source_date": "live official source, retrieved 2026-11-10",
+      "retrieved": "2026-11-10",
+      "fixtures": [
+        "nyse_cboe"
+      ],
+      "inputs": {
+        "contracts": [
+          [
+            2026,
+            11
+          ],
+          [
+            2026,
+            12
+          ],
+          [
+            2027,
+            1
+          ],
+          [
+            2027,
+            2
+          ],
+          [
+            2027,
+            3
+          ],
+          [
+            2027,
+            4
+          ],
+          [
+            2027,
+            5
+          ],
+          [
+            2027,
+            6
+          ],
+          [
+            2027,
+            7
+          ]
+        ]
+      },
+      "expected": {
+        "expiry": [
+          "2026-11-18",
+          "2026-12-16",
+          "2027-01-20",
+          "2027-02-17",
+          "2027-03-17",
+          "2027-04-21",
+          "2027-05-18",
+          "2027-06-16",
+          "2027-07-21"
+        ]
+      },
+      "derivation": "The nine monthly contracts listed on the retrieval day (VX/X6 ... VX/N7; the weekly contracts VX45, VX47 ... are left out). Eight settle on the Wednesday 30 days before the third Friday of the following month; May 2027 (VX/K7) settles on Tuesday 18 May 2027 because the third Friday of June 2027 is the observed Juneteenth holiday (18 Jun 2027, OFF-NYSE-HOLIDAYS), the holiday branch of the contract rule.",
+      "tolerance": {
+        "exact": true
+      },
+      "tolerance_reason": "Dates.",
+      "sentinel_target": "deferred"
+    },
+    {
+      "id": "OFF-B3-SESSIONS-2010-2018",
+      "class": "official",
+      "source": "B3 S.A. (BM&FBOVESPA), Séries históricas COTAHIST, https://bvmf.bmfbovespa.com.br/InstDados/SerHist/COTAHIST_<file>.ZIP: yearly files A2010-A2013 (every quote record read) and the existence of each weekday's daily file D<ddmmyyyy> for 2014-2021 (HTTP HEAD). Cross-check: the exchange's own 'Calendário do Mercado' pages of 2011-2018, Internet Archive copies (URLs in fixture b3_calendario_2011_2018).",
+      "source_date": "live official source, retrieved 2026-11-10 (COTAHIST: B3's live server; the calendar pages: archive copies captured 2011-2018, retrieved the same day)",
+      "retrieved": "2026-11-10",
+      "fixtures": [
+        "b3_sessoes_cotahist",
+        "b3_calendario_2011_2018",
+        "b3_calendario",
+        "anbima_feriados_nacionais"
+      ],
+      "inputs": {
+        "years": [
+          2010,
+          2018
+        ],
+        "method_check_years": [
+          2019,
+          2021
+        ]
+      },
+      "expected": {
+        "sessions_per_year": {
+          "2010": 247,
+          "2011": 249,
+          "2012": 246,
+          "2013": 248,
+          "2014": 248,
+          "2015": 246,
+          "2016": 249,
+          "2017": 246,
+          "2018": 245
+        },
+        "weekdays_compared": 2347,
+        "closed_national_business_days": {
+          "2010": [
+            "2010-01-25",
+            "2010-07-09",
+            "2010-12-24",
+            "2010-12-31"
+          ],
+          "2011": [
+            "2011-01-25",
+            "2011-12-30"
+          ],
+          "2012": [
+            "2012-01-25",
+            "2012-07-09",
+            "2012-11-20",
+            "2012-12-24",
+            "2012-12-31"
+          ],
+          "2013": [
+            "2013-01-25",
+            "2013-07-09",
+            "2013-11-20",
+            "2013-12-24",
+            "2013-12-31"
+          ],
+          "2014": [
+            "2014-06-12",
+            "2014-07-09",
+            "2014-11-20",
+            "2014-12-24",
+            "2014-12-31"
+          ],
+          "2015": [
+            "2015-07-09",
+            "2015-11-20",
+            "2015-12-24",
+            "2015-12-31"
+          ],
+          "2016": [
+            "2016-01-25",
+            "2016-12-30"
+          ],
+          "2017": [
+            "2017-01-25",
+            "2017-11-20",
+            "2017-12-29"
+          ],
+          "2018": [
+            "2018-01-25",
+            "2018-07-09",
+            "2018-11-20",
+            "2018-12-24",
+            "2018-12-31"
+          ]
+        },
+        "shortened_sessions_2014_world_cup": [
+          "2014-07-04",
+          "2014-07-08"
+        ]
+      },
+      "derivation": "A session is a date for which B3 published quotes: a date with records in the yearly COTAHIST file (2010-2013) or a weekday whose daily COTAHIST file exists (2014-2018). The no-session weekdays so obtained are, in every year, the ANBIMA holidays that fall on a weekday plus the dates in closed_national_business_days: 24 Dec, the year's last business day, São Paulo's local holidays (25 Jan, 9 Jul, 20 Nov when they are weekdays) and 12 Jun 2014 (opening of the World Cup, a municipal holiday). No other national business day was closed. The exchange's own lists 'Dias em que não haverá negociação na Bolsa em <ano>' of 2011-2016 (archive copies) are identical to the COTAHIST result, weekday by weekday; the 2017 and 2018 calendars have an entry for every no-session day. The daily-file method is checked on 2019-2021 against B3's calendars of those years (fixture b3_calendario): identical, including the sessions of 9 Jul and 20 Nov 2020. 4 and 8 Jul 2014 (World Cup matches) had special hours and are sessions (their files exist).",
+      "tolerance": {
+        "exact": true
+      },
+      "tolerance_reason": "Booleans, date sets and integer counts.",
+      "sentinel_target": "sentinel_core::calendar::B3Sessions"
+    },
+    {
+      "id": "OFF-B3-SP-CLOSURES-2010-2018",
+      "class": "official",
+      "source": "Same as OFF-B3-SESSIONS-2010-2018: B3 COTAHIST (https://bvmf.bmfbovespa.com.br/InstDados/SerHist/COTAHIST_<file>.ZIP) and the archived 'Calendário do Mercado' pages of 2011-2018.",
+      "source_date": "live official source, retrieved 2026-11-10 (COTAHIST: B3's live server; the calendar pages: archive copies, retrieved the same day)",
+      "retrieved": "2026-11-10",
+      "fixtures": [
+        "b3_sessoes_cotahist",
+        "b3_calendario_2011_2018",
+        "anbima_feriados_nacionais"
+      ],
+      "inputs": {
+        "dates": [
+          "2010-01-25",
+          "2010-07-09",
+          "2011-01-25",
+          "2012-01-25",
+          "2012-07-09",
+          "2012-11-20",
+          "2013-01-25",
+          "2013-07-09",
+          "2013-11-20",
+          "2014-06-12",
+          "2014-07-09",
+          "2014-11-20",
+          "2015-07-09",
+          "2015-11-20",
+          "2016-01-25",
+          "2017-01-25",
+          "2017-11-20",
+          "2018-01-25",
+          "2018-07-09",
+          "2018-11-20"
+        ]
+      },
+      "expected": {
+        "session": false,
+        "all_local_closures_2010_2021": 25
+      },
+      "derivation": "The national business days of 2010-2018 without a B3 session, other than 24 Dec and the year's last business day (OFF-B3-SESSIONS-2010-2018): 25 Jan in 2010, 2011, 2012, 2013, 2016, 2017, 2018 (a weekend in 2014 and 2015); 9 Jul in 2010, 2012, 2013, 2014, 2015, 2018 (a weekend in 2011, 2016, 2017); 20 Nov in 2012, 2013, 2014, 2015, 2017, 2018 (a weekend in 2010, 2011, 2016); and 12 Jun 2014. Each date has no COTAHIST quotes; all but the two of 2010 (no archived calendar) are also in the exchange's calendar of the year, by name. With the five dates of 2019 and 2021 (OFF-B3-SP-CLOSURES) that is 25 local closures in 2010-2021; the test requires futures.SP_CLOSURES to be exactly those 25 dates, so a date cannot be added to the product without a stored official row.",
+      "tolerance": {
+        "exact": true
+      },
+      "tolerance_reason": "Booleans and a date set.",
+      "sentinel_target": "sentinel_core::calendar::B3Sessions::is_session"
+    },
+    {
+      "id": "OFF-CDI-ACCUM-B3-2015-2020",
+      "class": "official",
+      "source": "B3 S.A., Calculadora de Renda Fixa ('CALC Powered by B3'): https://calculadorarendafixa.com.br/calculadora/di/calculo?dataInicio=<start>&dataFim=<end>&percentual=100.00&valor=1000.00 (the seven exact URLs are in the fixture). Daily rates: BCB SGS 12, https://api.bcb.gov.br/dados/serie/bcdata.sgs.12/dados?formato=json&dataInicial=01/12/2014&dataFinal=31/01/2017 and ...dataInicial=01/12/2019&dataFinal=31/01/2021.",
+      "source_date": "live official source, retrieved 2026-11-10",
+      "retrieved": "2026-11-10",
+      "fixtures": [
+        "b3_di_accumulated_2015_2020",
+        "bcb_sgs_cdi_2015_2020"
+      ],
+      "inputs": {
+        "intervals": [
+          [
+            "2015-01-02",
+            "2016-01-04"
+          ],
+          [
+            "2016-01-04",
+            "2017-01-02"
+          ],
+          [
+            "2015-01-02",
+            "2017-01-02"
+          ],
+          [
+            "2020-01-02",
+            "2021-01-04"
+          ],
+          [
+            "2020-08-06",
+            "2020-08-13"
+          ],
+          [
+            "2015-12-30",
+            "2016-01-05"
+          ],
+          [
+            "2020-12-23",
+            "2021-01-04"
+          ]
+        ]
+      },
+      "expected": {
+        "factor": [
+          1.13239158,
+          1.13999103,
+          1.29091624,
+          1.02757816,
+          1.00037351,
+          1.00157571,
+          1.00044822
+        ],
+        "du": [
+          250,
+          251,
+          501,
+          251,
+          5,
+          3,
+          6
+        ]
+      },
+      "derivation": "As OFF-CDI-ACCUM-B3, on the high-rate years 2015 (13.24%) and 2016 (14.00%; the two together 29.09%: 1.13239158 x 1.13999103 = 1.29091624) and the low-rate year 2020 (2.76%). 6 -> 13 Aug 2020: five rates. 30 Dec 2015 -> 5 Jan 2016: 30 and 31 Dec and 4 Jan (1 Jan a holiday), three rates. 23 Dec 2020 -> 4 Jan 2021: six rates (23, 24, 28, 29, 30, 31 Dec), again showing that 24 and 31 Dec accrue. du = number of SGS 12 observations in [start, end), counted in the test from the BCB answer. The BCB 'Calculadora do cidadão' was not used (it answers only to a form submission); the BCB check of these periods is OFF-CDI-MONTH-BCB-2015-2020.",
+      "tolerance": {
+        "abs": 5e-09
+      },
+      "tolerance_reason": "B3 publishes the factor rounded to 8 decimals: half a unit of the last published digit.",
+      "sentinel_target": "deferred"
+    },
+    {
+      "id": "OFF-CDI-MONTH-BCB-2015-2020",
+      "class": "official",
+      "source": "Banco Central do Brasil, SGS series 4391 (CDI accumulated in the month, % a.m.): https://api.bcb.gov.br/dados/serie/bcdata.sgs.4391/dados?formato=json&dataInicial=01/12/2014&dataFinal=31/01/2017 and ...dataInicial=01/12/2019&dataFinal=31/01/2021. Daily rates: SGS 12, same windows.",
+      "source_date": "live official source, retrieved 2026-11-10",
+      "retrieved": "2026-11-10",
+      "fixtures": [
+        "bcb_sgs_cdi_2015_2020"
+      ],
+      "inputs": {
+        "windows": [
+          [
+            "2014-12",
+            "2017-01"
+          ],
+          [
+            "2019-12",
+            "2021-01"
+          ]
+        ]
+      },
+      "expected": {
+        "months": 40,
+        "sample": {
+          "2015-08": 1.11,
+          "2016-01": 1.05,
+          "2020-07": 0.19,
+          "2020-11": 0.15
+        }
+      },
+      "derivation": "Published monthly figures (2 decimals), read in the test from the stored BCB answer: 26 months from December 2014 and 14 from December 2019. Each is the product of the month's daily factors minus 1, in the years with the highest and the lowest CDI of the period covered.",
+      "tolerance": {
+        "abs": 0.005
+      },
+      "tolerance_reason": "Half a unit of the last published digit.",
+      "sentinel_target": "deferred"
+    },
+    {
+      "id": "OFF-PTAX-YEAR-END",
+      "class": "official",
+      "source": "Banco Central do Brasil, Olinda PTAX service: https://olinda.bcb.gov.br/olinda/servico/PTAX/versao/v1/odata/CotacaoMoedaPeriodo(moeda=@moeda,dataInicial=@dataInicial,dataFinalCotacao=@dataFinalCotacao)?@moeda='USD'&@dataInicial='12-26-2024'&@dataFinalCotacao='01-03-2025'&$format=json (USD and JPY: every bulletin; EUR, GBP, CHF, CAD, AUD: closings) and .../odata/Moedas?$format=json (currency types)",
+      "source_date": "live official source, retrieved 2026-11-10",
+      "retrieved": "2026-11-10",
+      "fixtures": [
+        "bcb_ptax_2024_year_end"
+      ],
+      "inputs": {
+        "ccys": [
+          "BRL",
+          "USD",
+          "EUR",
+          "JPY",
+          "GBP",
+          "CHF",
+          "CAD",
+          "AUD"
+        ],
+        "date": "2024-12-30",
+        "year_end": "2024-12-31"
+      },
+      "expected": {
+        "fixing_dates": [
+          "2024-12-26",
+          "2024-12-27",
+          "2024-12-30",
+          "2024-12-31",
+          "2025-01-02",
+          "2025-01-03"
+        ],
+        "usd_close_ask": [
+          6.1656,
+          6.1991,
+          6.1923,
+          6.1923,
+          6.2086,
+          6.1563
+        ],
+        "usd_bulletins_30_dec": [
+          [
+            "OPEN",
+            "10:08",
+            6.1955
+          ],
+          [
+            "MID",
+            "11:06",
+            6.1689
+          ],
+          [
+            "MID",
+            "12:05",
+            6.1756
+          ],
+          [
+            "MID",
+            "13:06",
+            6.2293
+          ],
+          [
+            "CLOSE",
+            "13:06",
+            6.1923
+          ]
+        ],
+        "usd_bulletins_31_dec": [
+          [
+            "OPEN",
+            "10:04",
+            6.1923
+          ],
+          [
+            "CLOSE",
+            "10:04",
+            6.1923
+          ]
+        ],
+        "close_ask_30_dec": {
+          "USD": 6.1923,
+          "EUR": 6.4282,
+          "JPY": 0.0394,
+          "GBP": 7.7484,
+          "CHF": 6.8325,
+          "CAD": 4.3044,
+          "AUD": 3.8504
+        },
+        "type": {
+          "USD": "A",
+          "JPY": "A",
+          "CHF": "A",
+          "CAD": "A",
+          "EUR": "B",
+          "GBP": "B",
+          "AUD": "B"
+        },
+        "parity_30_dec": {
+          "EUR": 1.0381,
+          "GBP": 1.2513,
+          "AUD": 0.6218,
+          "JPY": 157.17,
+          "CHF": 0.9063,
+          "CAD": 1.4386
+        },
+        "jpy_close_ask_31_dec": 0.03947
+      },
+      "derivation": "Published bulletins. On 30 Dec 2024 the closing (Fechamento, 6.1923) is published with the same timestamp as the last intermediate bulletin (6.2293) and differs from it by 3.7 centavos, so 'the last bulletin of the day' is not the fixing. On 31 Dec 2024 there are only an opening and a closing bulletin, at 10:04, repeating the dollar of 30 Dec (the yen moves: 0.03947). Parities: for a type B currency (EUR, GBP, AUD: US dollars per unit) the published selling parity is its BRL selling rate over the dollar's, 6.4282 / 6.1923 = 1.03810 (published 1.0381); for a type A currency (JPY, CHF, CAD: units per US dollar) the BRL selling rate is the dollar's selling rate over the buying parity, so the dollar's cross in that currency is the published buying parity: 6.1923 / 0.03940 = 157.165 (published 157.17), 6.1923 / 6.8325 = 0.90630 (0.9063), 6.1923 / 4.3044 = 1.43860 (1.4386).",
+      "tolerance": {
+        "per_metric": true
+      },
+      "tolerances": {
+        "fixing": 1e-12,
+        "parity": 0.0001,
+        "parity_jpy": 0.03
+      },
+      "tolerance_reason": "fixing: the parser must return the published number. parity: half a unit of the 4th published decimal (5e-5) plus the rounding of the two 4-decimal BRL rates it is rebuilt from (at most 2.8e-5, for CAD). parity_jpy: the yen parity has 2 decimals (0.005) and the yen's BRL rate only 5 decimals, i.e. 4 significant digits: 157.17 x 0.000005 / 0.0394 = 0.020, plus the dollar's rounding 0.001.",
+      "sentinel_target": "sentinel_providers::official::bcb::parse_ptax"
+    },
+    {
+      "id": "OFF-NYSE-HOLIDAYS-ARCHIVE",
+      "class": "official",
+      "source": "NYSE, Holidays & Trading Hours, Internet Archive copies of https://www.nyse.com/markets/hours-calendars captured on 2020-06-21, 2021-12-13, 2022-11-12 and 2024-06-14 (http://web.archive.org/web/20200621115115/https://www.nyse.com/markets/hours-calendars and the three others, in the fixture)",
+      "source_date": "retrieved 2026-11-10 from the Internet Archive (copies of NYSE's own page; the live page lists 2026-2028 only)",
+      "retrieved": "2026-11-10",
+      "fixtures": [
+        "nyse_archive"
+      ],
+      "inputs": {
+        "years": {
+          "2020": "2020-06-21",
+          "2021": "2021-12-13",
+          "2022": "2022-11-12",
+          "2023": "2022-11-12",
+          "2024": "2024-06-14",
+          "2025": "2024-06-14"
+        }
+      },
+      "expected": {
+        "2020": [
+          "2020-01-01",
+          "2020-01-20",
+          "2020-02-17",
+          "2020-04-10",
+          "2020-05-25",
+          "2020-07-03",
+          "2020-09-07",
+          "2020-11-26",
+          "2020-12-25"
+        ],
+        "2021": [
+          "2021-01-01",
+          "2021-01-18",
+          "2021-02-15",
+          "2021-04-02",
+          "2021-05-31",
+          "2021-07-05",
+          "2021-09-06",
+          "2021-11-25",
+          "2021-12-24"
+        ],
+        "2022": [
+          "2022-01-17",
+          "2022-02-21",
+          "2022-04-15",
+          "2022-05-30",
+          "2022-06-20",
+          "2022-07-04",
+          "2022-09-05",
+          "2022-11-24",
+          "2022-12-26"
+        ],
+        "2023": [
+          "2023-01-02",
+          "2023-01-16",
+          "2023-02-20",
+          "2023-04-07",
+          "2023-05-29",
+          "2023-06-19",
+          "2023-07-04",
+          "2023-09-04",
+          "2023-11-23",
+          "2023-12-25"
+        ],
+        "2024": [
+          "2024-01-01",
+          "2024-01-15",
+          "2024-02-19",
+          "2024-03-29",
+          "2024-05-27",
+          "2024-06-19",
+          "2024-07-04",
+          "2024-09-02",
+          "2024-11-28",
+          "2024-12-25"
+        ],
+        "2025": [
+          "2025-01-01",
+          "2025-01-20",
+          "2025-02-17",
+          "2025-04-18",
+          "2025-05-26",
+          "2025-06-19",
+          "2025-07-04",
+          "2025-09-01",
+          "2025-11-27",
+          "2025-12-25"
+        ]
+      },
+      "derivation": "The holiday table of each archived copy, parsed in the test ('Monday, January 20' in the column of the year). 2020 has no Juneteenth row and 2021 a dash in it (the copy of December 2021 shows a dash for 2021 and 'Monday, June 20 (Juneteenth holiday observed)' for 2022); 2022 has no New Year's Day holiday (1 Jan 2022 a Saturday: 'No holiday observed, pursuant to NYSE Rule 7.2'); 2023 has it on Monday 2 Jan. 2023 and 2025 are the schedules published in advance (copies of 2022 and 2024): scheduled holidays only. Unscheduled closures (national days of mourning) are in none of these tables and are not modelled by the product.",
+      "tolerance": {
+        "exact": true
+      },
+      "tolerance_reason": "Set equality.",
+      "sentinel_target": "sentinel_core::calendar::holidays"
+    },
+    {
+      "id": "OFF-VX-EXPIRY-HISTORY",
+      "class": "official",
+      "source": "Cboe Futures Exchange, VX historical data, one file per contract named by its final settlement date: https://cdn.cboe.com/data/us/futures/market_statistics/historical_data/VX/VX_<yyyy-mm-dd>.csv for 2020-05-20, 2021-05-19, 2022-03-15, 2024-01-17, 2025-03-18 and 2026-05-19",
+      "source_date": "live official source, retrieved 2026-11-10",
+      "retrieved": "2026-11-10",
+      "fixtures": [
+        "cboe_vx_history"
+      ],
+      "inputs": {
+        "contracts": [
+          [
+            2020,
+            5
+          ],
+          [
+            2021,
+            5
+          ],
+          [
+            2022,
+            3
+          ],
+          [
+            2024,
+            1
+          ],
+          [
+            2025,
+            3
+          ],
+          [
+            2026,
+            5
+          ]
+        ]
+      },
+      "expected": {
+        "expiry": [
+          "2020-05-20",
+          "2021-05-19",
+          "2022-03-15",
+          "2024-01-17",
+          "2025-03-18",
+          "2026-05-19"
+        ],
+        "label": [
+          "K (May 2020)",
+          "K (May 2021)",
+          "H (Mar 2022)",
+          "F (Jan 2024)",
+          "H (Mar 2025)",
+          "K (May 2026)"
+        ]
+      },
+      "derivation": "Each file exists under the expected date and its last row is that trade date, labelled with the contract month: the six expired contracts of CAL-VX-EXPIRY settled on these days. May 2020 and May 2021 on a Wednesday (the third Friday of June was a normal session: no Juneteenth holiday before 2022); March 2022, March 2025 and May 2026 on a Tuesday (Good Friday or Juneteenth on the third Friday of the next month).",
+      "tolerance": {
+        "exact": true
+      },
+      "tolerance_reason": "Dates.",
+      "sentinel_target": "deferred"
+    },
+    {
+      "id": "OFF-NORMAL-QUANTILES",
+      "class": "official",
+      "source": "NIST/SEMATECH e-Handbook of Statistical Methods, 1.3.6.7.2 Critical Values of the Student's t Distribution, last row (normal values): https://www.itl.nist.gov/div898/handbook/eda/section3/eda3672.htm",
+      "source_date": "live official source, retrieved 2026-11-10",
+      "retrieved": "2026-11-10",
+      "fixtures": [
+        "nist_normal"
+      ],
+      "inputs": {
+        "conf": [
+          0.9,
+          0.95,
+          0.975,
+          0.99,
+          0.995,
+          0.999
+        ]
+      },
+      "expected": {
+        "z": [
+          1.282,
+          1.645,
+          1.96,
+          2.326,
+          2.576,
+          3.09
+        ]
+      },
+      "derivation": "Published to 3 decimals. VAR-PARAM uses the same quantiles with 10 digits (1.644853627, 2.326347874), recalled offline and recomputed by integration during the review; they round to the published 1.645 and 2.326.",
+      "tolerance": {
+        "abs": 0.0005
+      },
+      "tolerance_reason": "Half a unit of the last published digit.",
+      "sentinel_target": "deferred"
+    },
+    {
+      "id": "OFF-B3-SESSIONS-1998-2009",
+      "class": "official",
+      "source": "B3 S.A. (BM&FBOVESPA; Bovespa before the 2008 merger), Séries históricas COTAHIST, yearly files A1998 to A2009: https://bvmf.bmfbovespa.com.br/InstDados/SerHist/COTAHIST_<file>.ZIP (5.0 to 10.5 MB each, 92.7 MB in all; every quote record read). National holidays: ANBIMA's list from 2001 (fixture anbima_feriados_nacionais, retrieved 2026-11-10).",
+      "source_date": "live official source, retrieved 2026-11-11",
+      "retrieved": "2026-11-11",
+      "fixtures": [
+        "b3_sessoes_cotahist_1998_2009"
+      ],
+      "inputs": {
+        "years": [
+          1998,
+          2009
+        ]
+      },
+      "expected": {
+        "sessions_per_year": {
+          "1998": 246,
+          "1999": 246,
+          "2000": 248,
+          "2001": 246,
+          "2002": 249,
+          "2003": 250,
+          "2004": 249,
+          "2005": 249,
+          "2006": 246,
+          "2007": 245,
+          "2008": 249,
+          "2009": 246
+        },
+        "weekdays_compared": 3131,
+        "closed_national_business_days": {
+          "1998": [
+            "1998-04-09",
+            "1998-07-09",
+            "1998-12-24",
+            "1998-12-31"
+          ],
+          "1999": [
+            "1999-01-25",
+            "1999-04-01",
+            "1999-07-09",
+            "1999-12-24",
+            "1999-12-31"
+          ],
+          "2000": [
+            "2000-01-25",
+            "2000-12-29"
+          ],
+          "2001": [
+            "2001-01-25",
+            "2001-07-09",
+            "2001-12-24",
+            "2001-12-31"
+          ],
+          "2002": [
+            "2002-01-25",
+            "2002-07-09",
+            "2002-12-24",
+            "2002-12-31"
+          ],
+          "2003": [
+            "2003-07-09",
+            "2003-12-24",
+            "2003-12-31"
+          ],
+          "2004": [
+            "2004-07-09",
+            "2004-12-24",
+            "2004-12-31"
+          ],
+          "2005": [
+            "2005-01-25",
+            "2005-12-30"
+          ],
+          "2006": [
+            "2006-01-25",
+            "2006-11-20",
+            "2006-12-29"
+          ],
+          "2007": [
+            "2007-01-25",
+            "2007-07-09",
+            "2007-11-20",
+            "2007-12-24",
+            "2007-12-31"
+          ],
+          "2008": [
+            "2008-01-25",
+            "2008-07-09",
+            "2008-11-20",
+            "2008-12-24",
+            "2008-12-31"
+          ],
+          "2009": [
+            "2009-07-09",
+            "2009-11-20",
+            "2009-12-24",
+            "2009-12-31"
+          ]
+        },
+        "sessions_on_20_nov_before_the_city_holiday": [
+          "2000-11-20",
+          "2001-11-20",
+          "2002-11-20",
+          "2003-11-20"
+        ],
+        "session_on": [
+          "2001-09-11"
+        ]
+      },
+      "derivation": "A session is a date with quote records in the exchange's yearly file. In each year the weekdays without a session are the national holidays that fall on a weekday (ANBIMA's list from 2001; for 1998-2000, before that list starts, the same holidays computed in the test from the laws with an Easter algorithm of its own, checked against ANBIMA's Good Fridays of 2001-2050) plus the dates in closed_national_business_days: 24 Dec, the year's last business day, São Paulo's local holidays (25 Jan and 9 Jul when weekdays; 20 Nov from 2006: it was a session in 2000-2003, a weekend in 2004-2005) and, in 1998 and 1999, Holy Thursday. The exchange never traded on a national holiday. 24 Dec and the year's last business day were closed in every year, as the product assumes. 11 Sep 2001 was a session. Before the 2008 merger these are Bovespa's (cash equity) sessions; BM&F's own calendar is not in these files. Earlier years follow other rules and are compared in OFF-B3-SESSIONS-BEFORE-1998, which fixes 1998 as the first valid year.",
+      "tolerance": {
+        "exact": true
+      },
+      "tolerance_reason": "Booleans, date sets and integer counts.",
+      "sentinel_target": "sentinel_core::calendar::B3Sessions"
+    },
+    {
+      "id": "OFF-B3-CLOSURES-1998-2009",
+      "class": "official",
+      "source": "Same as OFF-B3-SESSIONS-1998-2009: the exchange's yearly COTAHIST files A1998 to A2009 (https://bvmf.bmfbovespa.com.br/InstDados/SerHist/COTAHIST_<file>.ZIP).",
+      "source_date": "live official source, retrieved 2026-11-11",
+      "retrieved": "2026-11-11",
+      "fixtures": [
+        "b3_sessoes_cotahist_1998_2009"
+      ],
+      "inputs": {
+        "dates": [
+          "1998-04-09",
+          "1998-07-09",
+          "1999-01-25",
+          "1999-04-01",
+          "1999-07-09",
+          "2000-01-25",
+          "2001-01-25",
+          "2001-07-09",
+          "2002-01-25",
+          "2002-07-09",
+          "2003-07-09",
+          "2004-07-09",
+          "2005-01-25",
+          "2006-01-25",
+          "2006-11-20",
+          "2007-01-25",
+          "2007-07-09",
+          "2007-11-20",
+          "2008-01-25",
+          "2008-07-09",
+          "2008-11-20",
+          "2009-07-09",
+          "2009-11-20"
+        ],
+        "holy_thursday": [
+          "1998-04-09",
+          "1999-04-01"
+        ]
+      },
+      "expected": {
+        "session": false,
+        "all_closures_1998_2021": 48
+      },
+      "derivation": "The national business days of 1998-2009 without a session, other than 24 Dec and the year's last business day (OFF-B3-SESSIONS-1998-2009): 25 Jan in 1999, 2000, 2001, 2002, 2005, 2006, 2007, 2008; 9 Jul in 1998, 1999, 2001, 2002, 2003, 2004, 2007, 2008, 2009; 20 Nov in 2006, 2007, 2008, 2009; and Holy Thursday in 1998 and 1999 (three days before Easter: 12 Apr 1998, 4 Apr 1999). No archived exchange calendar was retrieved for these years: each date is backed by the absence of quotes in the exchange's own file only. With the 25 dates of 2010-2021 that is 48; the test requires futures.SP_CLOSURES to be exactly those 48 dates.",
+      "tolerance": {
+        "exact": true
+      },
+      "tolerance_reason": "Booleans and a date set.",
+      "sentinel_target": "sentinel_core::calendar::B3Sessions::is_session"
+    },
+    {
+      "id": "OFF-B3-SESSIONS-BEFORE-1998",
+      "class": "official",
+      "source": "B3 S.A. (then Bovespa), Séries históricas COTAHIST, yearly files A1986 to A1997: https://bvmf.bmfbovespa.com.br/InstDados/SerHist/COTAHIST_<file>.ZIP (5.2 to 8.7 MB each, 75.6 MB in all; every quote record read). There is no file before 1986.",
+      "source_date": "live official source, retrieved 2026-11-11",
+      "retrieved": "2026-11-11",
+      "fixtures": [
+        "b3_sessoes_cotahist_1986_1997"
+      ],
+      "inputs": {
+        "years": [
+          1986,
+          1997
+        ]
+      },
+      "expected": {
+        "valid_from": "1998-01-01",
+        "years": {
+          "1986": {
+            "sessions": 248,
+            "closed_but_rule_says_session": [
+              "1986-02-12",
+              "1986-02-28",
+              "1986-03-03",
+              "1986-03-27",
+              "1986-05-26"
+            ],
+            "session_but_rule_says_closed": [
+              "1986-05-29"
+            ]
+          },
+          "1987": {
+            "sessions": 240,
+            "closed_but_rule_says_session": [
+              "1987-03-04",
+              "1987-03-25",
+              "1987-03-26",
+              "1987-03-27",
+              "1987-03-30",
+              "1987-03-31",
+              "1987-04-01",
+              "1987-04-16",
+              "1987-04-20",
+              "1987-06-15"
+            ],
+            "session_but_rule_says_closed": [
+              "1987-04-21",
+              "1987-06-18"
+            ]
+          },
+          "1988": {
+            "sessions": 246,
+            "closed_but_rule_says_session": [
+              "1988-01-25",
+              "1988-02-17",
+              "1988-03-31",
+              "1988-04-18",
+              "1988-05-13",
+              "1988-05-30",
+              "1988-10-10",
+              "1988-10-31"
+            ],
+            "session_but_rule_says_closed": [
+              "1988-04-21",
+              "1988-06-02",
+              "1988-10-12",
+              "1988-11-02"
+            ]
+          },
+          "1989": {
+            "sessions": 242,
+            "closed_but_rule_says_session": [
+              "1989-01-16",
+              "1989-01-17",
+              "1989-01-23",
+              "1989-02-08",
+              "1989-03-23",
+              "1989-04-17",
+              "1989-06-12",
+              "1989-10-09"
+            ],
+            "session_but_rule_says_closed": [
+              "1989-04-21",
+              "1989-10-12"
+            ]
+          },
+          "1990": {
+            "sessions": 241,
+            "closed_but_rule_says_session": [
+              "1990-01-25",
+              "1990-02-28",
+              "1990-03-14",
+              "1990-03-15",
+              "1990-03-16",
+              "1990-04-12",
+              "1990-10-03",
+              "1990-10-08"
+            ],
+            "session_but_rule_says_closed": [
+              "1990-10-12"
+            ]
+          },
+          "1991": {
+            "sessions": 247,
+            "closed_but_rule_says_session": [
+              "1991-01-25",
+              "1991-02-01",
+              "1991-02-13",
+              "1991-03-28"
+            ],
+            "session_but_rule_says_closed": []
+          },
+          "1992": {
+            "sessions": 247,
+            "closed_but_rule_says_session": [
+              "1992-03-04",
+              "1992-04-16"
+            ],
+            "session_but_rule_says_closed": []
+          },
+          "1993": {
+            "sessions": 246,
+            "closed_but_rule_says_session": [
+              "1993-01-25",
+              "1993-02-24",
+              "1993-04-08"
+            ],
+            "session_but_rule_says_closed": []
+          },
+          "1994": {
+            "sessions": 245,
+            "closed_but_rule_says_session": [
+              "1994-01-25",
+              "1994-02-16",
+              "1994-03-31",
+              "1994-07-01",
+              "1994-10-03"
+            ],
+            "session_but_rule_says_closed": []
+          },
+          "1995": {
+            "sessions": 245,
+            "closed_but_rule_says_session": [
+              "1995-01-25",
+              "1995-03-01",
+              "1995-04-13"
+            ],
+            "session_but_rule_says_closed": []
+          },
+          "1996": {
+            "sessions": 248,
+            "closed_but_rule_says_session": [
+              "1996-01-25",
+              "1996-02-21",
+              "1996-04-04",
+              "1996-10-03"
+            ],
+            "session_but_rule_says_closed": []
+          },
+          "1997": {
+            "sessions": 249,
+            "closed_but_rule_says_session": [
+              "1997-03-27",
+              "1997-07-09"
+            ],
+            "session_but_rule_says_closed": []
+          }
+        },
+        "weekend_sessions": [
+          "1986-04-26"
+        ]
+      },
+      "derivation": "Before 1998 the exchange's closures follow other rules than the ones futures.is_trading_day knows (national holidays as the calendar has them today, 24 Dec, the year's last business day, and explicit dates from 1998 on). The files show, for every year 1986-1997, days on which the two disagree. 1991-1997: the exchange was also closed on Ash Wednesday (1991-1996; a session in 1997), on Holy Thursday (every year), on 25 Jan when a weekday, on 9 Jul 1997, on the election days 3 Oct 1994 and 3 Oct 1996, and on the bank holidays of 1 Feb 1991 and 1 Jul 1994. 1986-1990: the same kinds of closure (Ash Wednesday, Holy Thursday, 25 Jan, the election day of 3 Oct 1990) and, in addition, national holidays were observed on other days than their dates (sessions on 21 Apr 1987, 1988, 1989; on 12 Oct 1988, 1989, 1990; on 2 Nov 1988; on Corpus Christi 1986, 1987, 1988, with the Monday closed instead), there were closures of several days (28 Feb and 3 Mar 1986; 25 Mar to 1 Apr 1987; 16, 17 and 23 Jan 1989; 14 to 16 Mar 1990) and one Saturday session (26 Apr 1986). The lists in 'years' are, per year, the weekdays without quotes that the rule treats as sessions and the weekdays with quotes that it treats as closed; they are derived here from the files with the same holiday rule written independently, and the test requires the product to disagree with the files on exactly those days. Every year before 1998 has at least two such days and 1998-2021 have none (the other session cases), so 1998-01-01 is the first day from which the function can be trusted. 24 Dec and the year's last business day were closed in every one of the twelve years.",
+      "tolerance": {
+        "exact": true
+      },
+      "tolerance_reason": "Dates, date sets and integer counts.",
+      "sentinel_target": "sentinel_core::calendar::B3Sessions::VALID_FROM"
+    },
+    {
+      "id": "OFF-CDI-ACCUM-BCB",
+      "class": "official",
+      "source": "Banco Central do Brasil, Calculadora do cidadão, 'Correção de valor pelo CDI': form at https://www3.bcb.gov.br/CALCIDADAO/publico/exibirFormCorrecaoValores.do?method=exibirFormCorrecaoValores&aba=5, submitted (HTTP POST) to https://www3.bcb.gov.br/CALCIDADAO/publico/corrigirPeloCDI.do?method=corrigirPeloCDI with dataInicial, dataFinal, valorCorrecao=1000,00 and percentualCorrecao=100,00. Daily rates: BCB SGS 12 (fixtures bcb_sgs_cdi and bcb_sgs_cdi_2015_2020, retrieved 2026-11-10).",
+      "source_date": "live official source, retrieved 2026-11-11 (the calculator; the SGS 12 rates on 2026-11-10)",
+      "retrieved": "2026-11-11",
+      "fixtures": [
+        "bcb_calculadora_cdi"
+      ],
+      "inputs": {
+        "intervals": [
+          [
+            "2024-01-02",
+            "2025-01-02"
+          ],
+          [
+            "2024-02-09",
+            "2024-02-14"
+          ],
+          [
+            "2024-02-09",
+            "2024-02-15"
+          ],
+          [
+            "2024-11-14",
+            "2024-11-21"
+          ],
+          [
+            "2024-03-01",
+            "2024-04-01"
+          ],
+          [
+            "2024-12-23",
+            "2025-01-02"
+          ],
+          [
+            "2015-01-02",
+            "2016-01-04"
+          ],
+          [
+            "2016-01-04",
+            "2017-01-02"
+          ],
+          [
+            "2015-01-02",
+            "2017-01-02"
+          ],
+          [
+            "2020-01-02",
+            "2021-01-04"
+          ],
+          [
+            "2020-08-06",
+            "2020-08-13"
+          ],
+          [
+            "2015-12-30",
+            "2016-01-05"
+          ],
+          [
+            "2020-12-23",
+            "2021-01-04"
+          ],
+          [
+            "2023-12-13",
+            "2023-12-14"
+          ]
+        ],
+        "same_day_window": [
+          "2023-12-13",
+          "2023-12-14"
+        ]
+      },
+      "expected": {
+        "indice": [
+          1.10875983,
+          1.00041957,
+          1.00083932,
+          1.00125924,
+          1.00831674,
+          1.00273389,
+          1.13239158,
+          1.13999103,
+          1.29091624,
+          1.02757816,
+          1.00037351,
+          1.00157571,
+          1.00044822,
+          1.00045513
+        ],
+        "rate_of_13_dec_2023_pct": 0.045513,
+        "rate_of_14_dec_2023_pct": 0.043739
+      },
+      "derivation": "BCB's 'Índice de correção no período' for the thirteen windows already compared with B3's calculator (2024, 2015, 2016, 2015-2016, 2020 and the short windows around Carnival, the November holidays and the year ends) and for one more that settles the date convention: 13 Dec 2023 -> 14 Dec 2023, the two days around a Copom decision, gives 1,00045513, the rate of the 13th (0.045513%) and not that of the 14th (0.043739%). So BCB's calculator, like B3's, includes the start date's rate and excludes the end date's: the same two dates describe the same window in the three (BCB, B3, the product's index between two dates), and no shift of one day is needed. The thirteen indices are equal to B3's factors digit for digit.",
+      "tolerance": {
+        "abs": 5e-09
+      },
+      "tolerance_reason": "BCB shows the index with 8 decimals: half a unit of the last digit.",
+      "sentinel_target": "deferred"
+    }
+  ]
+}

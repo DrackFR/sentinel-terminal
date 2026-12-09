@@ -13,7 +13,12 @@
 //!   injectable [`Clock`] (never the request's `as_of_date`) and
 //!   `vintage_id = ibge-<agregado>-<variavel>-<capture ts>-<sha256(date|value)>`, which
 //!   keeps same-day revisions distinct. Historical point-in-time queries before the first
-//!   capture return nothing; the IBGE release calendar (backfill) is deferred.
+//!   capture return nothing. The release calendar ([`Ibge::fetch_release_calendar`],
+//!   SPEC-0028 §4.5.3) gives the official release instant the vintage fold
+//!   (`crate::vintage`) uses for the `Official` basis.
+//! * SIDRA missing markers ([`MISSING_MARKERS`]) omit the observation and are counted in
+//!   [`ParseStats::missing`]; any other unparseable or non-finite value is a `Parse`
+//!   error (SPEC-0028 §4.5.3).
 //! * Query path: `transform_data` (the `DataProvider` / TET entrypoint) keeps only rows
 //!   visible at the request's mandatory as-of cutoff
 //!   ([`MacroObservation::is_visible_as_of`], core's PIT semantics); a cutoff before
@@ -39,7 +44,23 @@ use crate::manifest::{parse_manifest, IBGE_TOML};
 use crate::official::clock::{capture_vintage, system_clock, Clock};
 use crate::official::common::{provider_id, timestamp_date};
 
+pub mod calendar;
+
+pub use calendar::{
+    parse_calendar_page, parse_divulgacao, release_known_at, IbgeRelease, CALENDAR_MAX_PAGES,
+    CALENDAR_PAGE_SIZE, CALENDAR_URL, IBGE_RELEASE_PRODUCTS,
+};
+
 const PROVIDER: &str = "ibge";
+/// SIDRA markers of a missing / suppressed value (not an error).
+pub const MISSING_MARKERS: [&str; 7] = ["-", "--", "...", "..", "x", "X", ""];
+
+/// Counters of one parse.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ParseStats {
+    /// Values omitted because they were a [`MISSING_MARKERS`] entry.
+    pub missing: usize,
+}
 /// Agregados v3 root.
 pub const DEFAULT_BASE_URL: &str = "https://servicodados.ibge.gov.br/api/v3/agregados";
 /// IBGE cap: a single call must return strictly fewer values than this.
@@ -92,6 +113,7 @@ pub struct Ibge {
     gateway: Arc<HttpGateway>,
     clock: Arc<dyn Clock>,
     base_url: String,
+    calendar_url: String,
 }
 
 #[derive(Deserialize)]
@@ -212,7 +234,43 @@ impl Ibge {
             gateway,
             clock: system_clock(),
             base_url: base.trim_end_matches('/').to_owned(),
+            calendar_url: CALENDAR_URL.to_owned(),
         })
+    }
+
+    /// Replaces the release-calendar endpoint (tests / mirrors).
+    #[must_use]
+    pub fn with_calendar_url(mut self, url: &str) -> Self {
+        url.clone_into(&mut self.calendar_url);
+        self
+    }
+
+    /// Release calendar between `from` and `to`: pages from 1 until a page is empty, at
+    /// most [`CALENDAR_MAX_PAGES`] pages (an 11th page is never requested).
+    pub async fn fetch_release_calendar(
+        &self,
+        from: Date,
+        to: Date,
+    ) -> Result<Vec<IbgeRelease>, ProviderError> {
+        if from > to {
+            return Err(ProviderError::Unsupported("start after end".into()));
+        }
+        let mdy = |d: Date| format!("{:02}-{:02}-{:04}", d.month(), d.day(), d.year());
+        let mut out = Vec::new();
+        for page in 1..=CALENDAR_MAX_PAGES {
+            let request = GatewayRequest::new(PROVIDER, &self.calendar_url)?
+                .with_query("qtd", CALENDAR_PAGE_SIZE.to_string())
+                .with_query("page", page.to_string())
+                .with_query("de", mdy(from))
+                .with_query("ate", mdy(to));
+            let body = self.gateway.get(&request).await?.body;
+            let (rows, items) = parse_calendar_page(&body)?;
+            if items == 0 {
+                break;
+            }
+            out.extend(rows);
+        }
+        Ok(out)
     }
 
     /// Replaces the clock used for first-capture stamping (tests use a fixed clock).
@@ -224,6 +282,15 @@ impl Ibge {
 
     /// Parses every chunk body into canonical observations (pure, offline).
     pub fn parse_payload(&self, raw: &IbgePayload) -> Result<Vec<MacroObservation>, ProviderError> {
+        self.parse_payload_with_stats(raw).map(|(obs, _)| obs)
+    }
+
+    /// [`Ibge::parse_payload`] plus the count of omitted missing-marker values.
+    pub fn parse_payload_with_stats(
+        &self,
+        raw: &IbgePayload,
+    ) -> Result<(Vec<MacroObservation>, ParseStats), ProviderError> {
+        let mut stats = ParseStats::default();
         let q = &raw.query;
         let captured = raw.captured_at;
         let prefix = format!("ibge-{}-{}", q.agregado, q.variavel);
@@ -235,10 +302,21 @@ impl Ibge {
                 for res in var.resultados {
                     for serie in res.series {
                         for (code, value) in serie.serie {
-                            // "-", "..", "...", "X" mark missing / suppressed values.
-                            let Ok(value) = value.trim().parse::<f64>() else {
+                            let text = value.trim();
+                            if MISSING_MARKERS.contains(&text) {
+                                stats.missing += 1;
                                 continue;
-                            };
+                            }
+                            let value = text
+                                .parse::<f64>()
+                                .ok()
+                                .filter(|v| v.is_finite())
+                                .ok_or_else(|| {
+                                    ProviderError::parse(
+                                        PROVIDER,
+                                        format!("bad SIDRA value `{text}` for period {code}"),
+                                    )
+                                })?;
                             let observation_date = parse_period(&code, q.periodicity)?;
                             out.push(MacroObservation {
                                 series_id: q.series_id.clone(),
@@ -261,7 +339,7 @@ impl Ibge {
             }
         }
         out.sort_by_key(|o| o.observation_date);
-        Ok(out)
+        Ok((out, stats))
     }
 }
 

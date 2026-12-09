@@ -26,6 +26,7 @@ pub mod official;
 pub mod policy;
 pub mod rate_limit;
 pub mod registry;
+pub mod vintage;
 
 #[cfg(sentinel_has_global)]
 pub mod global;
@@ -37,6 +38,7 @@ pub use http::{HttpGateway, SecretString};
 pub use policy::{FetchMode, OptInGrant};
 pub use rate_limit::RateLimiter;
 pub use registry::ProviderRegistry;
+pub use vintage::{fold_capture, KnownAtBasis, SegmentDelta, VintageSegment};
 
 /// Stable identifier of this layer.
 pub const CRATE_ID: &str = "sentinel-providers";

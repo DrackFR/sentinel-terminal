@@ -1,15 +1,26 @@
 //! BCB SGS (`api.bcb.gov.br`) and Olinda Focus (`olinda.bcb.gov.br`) connector.
 //!
-//! Canonical series ids: `bcb.sgs.<code>` (e.g. `bcb.sgs.432` Selic target,
-//! `bcb.sgs.24363` IBC-Br, `bcb.sgs.1` PTAX USD sell) and `bcb.focus.<INDICATOR>`.
+//! Canonical series ids: `bcb.sgs.<code>` for the 35 curated codes of
+//! [`SGS_CATALOG`] (e.g. `bcb.sgs.432` Selic target, `bcb.sgs.24363` IBC-Br, `bcb.sgs.1`
+//! PTAX USD sell) and `bcb.focus.<INDICATOR>` / `bcb.focus.anuais.<INDICATOR>` /
+//! `bcb.focus.selic.<YYYY>r<N>`, optionally suffixed `:b1` (see [`FocusSeries::parse`]).
 //!
-//! # Vendor quirk guard (preliminary months)
+//! # Vendor quirks (SPEC-0028 §4.5)
 //!
-//! SGS publishes the **current, unfinished calendar month** of monthly series with
-//! partial data. "Current" is evaluated in `America/Sao_Paulo` (jiff bundled tzdb) at
-//! the capture instant: every monthly observation whose month is `>=` that month is
-//! flagged `is_preliminary = true`; with [`BcbConfig::drop_preliminary`] they are
-//! filtered out instead.
+//! * **Preliminary rows.** SGS publishes the **current, unfinished period** of monthly
+//!   (quarterly, annual) series with partial data, and forward-fills 432 and 4389 up to
+//!   the next Copom decision. "Current" is evaluated in `America/Sao_Paulo` (jiff bundled
+//!   tzdb) at the capture instant ([`PreliminaryRule`]); with
+//!   [`BcbConfig::drop_preliminary`] those rows are filtered out instead of flagged.
+//! * **Windows.** Daily series are requested in 10-year windows ([`sgs_windows`]);
+//!   incremental refreshes start 100 days before the last stored date
+//!   ([`refresh_start`]). SGS dates are `DD/MM/YYYY`.
+//! * **Focus** requests always carry `baseCalculo eq 0` (or `1` with the `:b1` suffix);
+//!   a row whose `baseCalculo` differs is a `Parse` error. Its `known_at` basis is
+//!   `Fetch`: the Monday release time is not published as data.
+//! * **PTAX** ([`Bcb::fetch_ptax`], [`parse_ptax`]) stamps each bulletin with its own
+//!   Brasília instant (`known_at` basis `Official`); **Selic auctions**
+//!   ([`Bcb::fetch_selic_auctions`]) bind all 8 OData aliases.
 //!
 //! # Bitemporality (Amendment A3, Rule D3)
 //!
@@ -44,21 +55,25 @@ use crate::manifest::{parse_manifest, BCB_TOML};
 use crate::official::clock::{capture_vintage, system_clock, Clock};
 use crate::official::common::{provider_id, timestamp_date};
 
+pub mod olinda;
+pub mod sgs;
+
+pub use olinda::{
+    parse_ptax, parse_selic_auctions, ptax_url, selic_auction_url, Currency, FocusEntity,
+    FocusSeries, OfferKind, PtaxBulletin, PtaxQuote, PublicBond, SelicAuctionRow, OLINDA_BASE_URL,
+    SELIC_AUCTION_ALIASES,
+};
+pub use sgs::{
+    is_preliminary, refresh_start, sgs_entry, sgs_windows, Frequency, PreliminaryRule, SgsEntry,
+    SGS_CATALOG,
+};
+
 const PROVIDER: &str = "bcb";
 /// SGS REST root.
 pub const SGS_BASE_URL: &str = "https://api.bcb.gov.br/dados/serie/bcdata.sgs";
 /// Olinda Focus (monthly market expectations) endpoint.
 pub const FOCUS_URL: &str =
     "https://olinda.bcb.gov.br/olinda/servico/Expectativas/versao/v1/odata/ExpectativaMercadoMensais";
-
-/// Publication frequency of an SGS series.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Frequency {
-    /// One observation per business day.
-    Daily,
-    /// One observation per calendar month (current month is preliminary).
-    Monthly,
-}
 
 /// What to fetch.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,21 +85,9 @@ pub enum BcbSeries {
         /// Frequency (drives the preliminary guard).
         frequency: Frequency,
     },
-    /// Olinda Focus median expectation of an indicator (e.g. `IPCA`).
-    Focus {
-        /// Indicator name.
-        indicator: String,
-    },
+    /// Olinda Focus median expectation.
+    Focus(FocusSeries),
 }
-
-/// Series catalog: `(code, frequency)` of the SGS series we support out of the box.
-const SGS_CATALOG: [(u32, Frequency); 5] = [
-    (432, Frequency::Daily),     // Selic target
-    (11, Frequency::Daily),      // Selic daily
-    (1, Frequency::Daily),       // PTAX USD (sell)
-    (24363, Frequency::Monthly), // IBC-Br
-    (433, Frequency::Monthly),   // IPCA monthly variation
-];
 
 impl BcbSeries {
     /// Parses a canonical series id (`bcb.sgs.<code>` / `bcb.focus.<INDICATOR>`).
@@ -93,19 +96,13 @@ impl BcbSeries {
             let code: u32 = code
                 .parse()
                 .map_err(|_| ProviderError::Unsupported(format!("bad SGS code in `{id}`")))?;
-            let frequency = SGS_CATALOG
-                .iter()
-                .find(|(c, _)| *c == code)
-                .map(|(_, f)| *f)
+            let frequency = sgs_entry(code)
+                .map(|e| e.frequency)
                 .ok_or_else(|| ProviderError::Unsupported(format!("SGS {code} not in catalog")))?;
             return Ok(Self::Sgs { code, frequency });
         }
-        if let Some(ind) = id.strip_prefix("bcb.focus.") {
-            if !ind.is_empty() && ind.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
-                return Ok(Self::Focus {
-                    indicator: ind.to_owned(),
-                });
-            }
+        if let Some(rest) = id.strip_prefix("bcb.focus.") {
+            return FocusSeries::parse(rest).map(Self::Focus);
         }
         Err(ProviderError::Unsupported(format!(
             "unknown BCB series `{id}`"
@@ -131,8 +128,8 @@ pub struct BcbQuery {
 /// Raw payload.
 #[derive(Debug, Clone)]
 pub struct BcbPayload {
-    /// Response body.
-    pub body: Vec<u8>,
+    /// Response bodies (one per SGS window; one for Focus).
+    pub bodies: Vec<Vec<u8>>,
     /// Originating query.
     pub query: BcbQuery,
     /// First-capture instant (injectable clock, taken when the body was received).
@@ -156,6 +153,7 @@ pub struct Bcb {
     clock: Arc<dyn Clock>,
     sgs_base: String,
     focus_url: String,
+    olinda_base: String,
 }
 
 #[derive(Deserialize)]
@@ -173,8 +171,11 @@ struct FocusEnvelope {
 #[serde(rename_all = "PascalCase")]
 struct FocusRow {
     data: String,
-    data_referencia: String,
+    data_referencia: Option<String>,
+    reuniao: Option<String>,
     mediana: Option<f64>,
+    #[serde(rename = "baseCalculo")]
+    base_calculo: Option<i64>,
 }
 
 impl Bcb {
@@ -198,7 +199,53 @@ impl Bcb {
             clock: system_clock(),
             sgs_base: sgs_base.to_owned(),
             focus_url: focus_url.to_owned(),
+            olinda_base: OLINDA_BASE_URL.to_owned(),
         })
+    }
+
+    /// Replaces the Olinda root used by PTAX, Selic auctions and the annual / Selic Focus
+    /// entities (tests / mirrors). The monthly Focus entity keeps `focus_url`.
+    #[must_use]
+    pub fn with_olinda_base(mut self, base: &str) -> Self {
+        base.trim_end_matches('/').clone_into(&mut self.olinda_base);
+        self
+    }
+
+    /// PTAX bulletins of `currency` over `[start, end]` (every bulletin, or closing ones
+    /// only). Each quote's `quoted_at` is its official Brasília instant.
+    pub async fn fetch_ptax(
+        &self,
+        currency: Currency,
+        start: Date,
+        end: Date,
+        closing_only: bool,
+    ) -> Result<Vec<PtaxQuote>, ProviderError> {
+        if start > end {
+            return Err(ProviderError::Unsupported("start after end".into()));
+        }
+        let url = ptax_url(&self.olinda_base, currency, start, end, closing_only);
+        let resp = self
+            .gateway
+            .get(&GatewayRequest::new(PROVIDER, &url)?)
+            .await?;
+        parse_ptax(currency, &resp.body)
+    }
+
+    /// Treasury auctions settled in Selic with a movement date in `[start, end]`.
+    pub async fn fetch_selic_auctions(
+        &self,
+        start: Date,
+        end: Date,
+    ) -> Result<Vec<SelicAuctionRow>, ProviderError> {
+        if start > end {
+            return Err(ProviderError::Unsupported("start after end".into()));
+        }
+        let url = selic_auction_url(&self.olinda_base, start, end);
+        let resp = self
+            .gateway
+            .get(&GatewayRequest::new(PROVIDER, &url)?)
+            .await?;
+        parse_selic_auctions(&resp.body)
     }
 
     /// Replaces the clock used for first-capture stamping (tests use a fixed clock).
@@ -232,66 +279,91 @@ impl Bcb {
             .date();
         let mut out = Vec::new();
         match &q.series {
-            BcbSeries::Sgs { code, frequency } => {
-                let rows: Vec<SgsRow> = sonic_rs::from_slice(&raw.body)
-                    .map_err(|e| ProviderError::parse(PROVIDER, format!("SGS json: {e}")))?;
+            BcbSeries::Sgs { code, .. } => {
+                let entry = sgs_entry(*code).ok_or_else(|| {
+                    ProviderError::Unsupported(format!("SGS {code} not in catalog"))
+                })?;
                 let prefix = format!("bcb-sgs-{code}");
-                out.reserve(rows.len());
-                for row in rows {
-                    let Some(valor) = row.valor.as_deref().filter(|v| !v.trim().is_empty()) else {
-                        continue;
-                    };
-                    let value: f64 = valor.trim().parse().map_err(|_| {
-                        ProviderError::parse(PROVIDER, format!("bad SGS valor `{valor}`"))
-                    })?;
-                    let observation_date = Self::sgs_date(&row.data)?;
-                    let preliminary = *frequency == Frequency::Monthly
-                        && (observation_date.year(), observation_date.month())
-                            >= (sp_today.year(), sp_today.month());
-                    if preliminary && self.config.drop_preliminary {
-                        continue;
+                for body in &raw.bodies {
+                    let rows: Vec<SgsRow> = sonic_rs::from_slice(body)
+                        .map_err(|e| ProviderError::parse(PROVIDER, format!("SGS json: {e}")))?;
+                    out.reserve(rows.len());
+                    for row in rows {
+                        let Some(valor) = row.valor.as_deref().filter(|v| !v.trim().is_empty())
+                        else {
+                            continue;
+                        };
+                        let value: f64 = valor.trim().parse().map_err(|_| {
+                            ProviderError::parse(PROVIDER, format!("bad SGS valor `{valor}`"))
+                        })?;
+                        let observation_date = Self::sgs_date(&row.data)?;
+                        let preliminary = is_preliminary(entry, observation_date, sp_today);
+                        if preliminary && self.config.drop_preliminary {
+                            continue;
+                        }
+                        out.push(MacroObservation {
+                            series_id: q.series_id.clone(),
+                            observation_date,
+                            known_at: captured,
+                            realtime_end: None,
+                            vintage_id: capture_vintage(
+                                &prefix,
+                                captured,
+                                &format!("{observation_date}|{value}"),
+                            )?,
+                            value,
+                            is_preliminary: preliminary,
+                            source_provider: self.id.clone(),
+                            snapshot_sha256: None,
+                        });
                     }
-                    out.push(MacroObservation {
-                        series_id: q.series_id.clone(),
-                        observation_date,
-                        known_at: captured,
-                        realtime_end: None,
-                        vintage_id: capture_vintage(
-                            &prefix,
-                            captured,
-                            &format!("{observation_date}|{value}"),
-                        )?,
-                        value,
-                        is_preliminary: preliminary,
-                        source_provider: self.id.clone(),
-                        snapshot_sha256: None,
-                    });
                 }
             }
-            BcbSeries::Focus { indicator } => {
-                let env: FocusEnvelope = sonic_rs::from_slice(&raw.body)
-                    .map_err(|e| ProviderError::parse(PROVIDER, format!("Focus json: {e}")))?;
-                for row in env.value {
-                    let Some(value) = row.mediana else { continue };
-                    let survey: Date = row.data.parse().map_err(|_| {
-                        ProviderError::parse(PROVIDER, format!("bad Focus Data `{}`", row.data))
-                    })?;
-                    let observation_date = focus_reference(&row.data_referencia)?;
-                    out.push(MacroObservation {
-                        series_id: q.series_id.clone(),
-                        observation_date,
-                        known_at: captured,
-                        realtime_end: None,
-                        vintage_id: capture_vintage(
-                            &format!("bcb-focus-{indicator}"),
-                            captured,
-                            &format!("{survey}|{observation_date}|{value}"),
-                        )?,
-                        value,
-                        is_preliminary: false,
-                        source_provider: self.id.clone(),
-                        snapshot_sha256: None,
-                    });
+            BcbSeries::Focus(focus) => {
+                let tag = match &focus.entity {
+                    FocusEntity::Monthly => focus.indicator.clone(),
+                    FocusEntity::Annual => format!("anuais-{}", focus.indicator),
+                    FocusEntity::Selic { meeting } => {
+                        format!("selic-{}", meeting.replace('/', "-"))
+                    }
+                };
+                let tag = if focus.base_calculo == 1 {
+                    format!("{tag}-b1")
+                } else {
+                    tag
+                };
+                for body in &raw.bodies {
+                    let env: FocusEnvelope = sonic_rs::from_slice(body)
+                        .map_err(|e| ProviderError::parse(PROVIDER, format!("Focus json: {e}")))?;
+                    for row in env.value {
+                        olinda::check_base_calculo(focus.base_calculo, row.base_calculo)?;
+                        let Some(value) = row.mediana else { continue };
+                        let survey: Date = row.data.parse().map_err(|_| {
+                            ProviderError::parse(PROVIDER, format!("bad Focus Data `{}`", row.data))
+                        })?;
+                        // A Copom meeting has no reference month: the survey date is the
+                        // observation date of a fixed-meeting Selic series.
+                        let observation_date = match &focus.entity {
+                            FocusEntity::Selic { .. } => survey,
+                            _ => focus_reference(row.data_referencia.as_deref().unwrap_or(""))?,
+                        };
+                        let meeting = row.reuniao.as_deref().unwrap_or("");
+                        out.push(MacroObservation {
+                            series_id: q.series_id.clone(),
+                            observation_date,
+                            known_at: captured,
+                            realtime_end: None,
+                            vintage_id: capture_vintage(
+                                &format!("bcb-focus-{tag}"),
+                                captured,
+                                &format!("{survey}|{observation_date}|{meeting}|{value}"),
+                            )?,
+                            value,
+                            is_preliminary: false,
+                            source_provider: self.id.clone(),
+                            snapshot_sha256: None,
+                        });
+                    }
                 }
             }
         }
@@ -353,27 +425,37 @@ impl DataProvider for Bcb {
     }
 
     async fn extract_raw(&self, query: &Self::VendorQuery) -> Result<Self::RawPayload, CoreError> {
-        let request = match &query.series {
-            BcbSeries::Sgs { code, .. } => {
-                GatewayRequest::new(PROVIDER, &format!("{}.{code}/dados", self.sgs_base))?
-                    .with_query("formato", "json")
-                    .with_query("dataInicial", dmy(query.start))
-                    .with_query("dataFinal", dmy(query.end))
+        let mut bodies = Vec::new();
+        match &query.series {
+            BcbSeries::Sgs { code, frequency } => {
+                let windows = if *frequency == Frequency::Daily {
+                    sgs_windows(query.start, query.end)?
+                } else {
+                    vec![(query.start, query.end)]
+                };
+                for (start, end) in windows {
+                    let request =
+                        GatewayRequest::new(PROVIDER, &format!("{}.{code}/dados", self.sgs_base))?
+                            .with_query("formato", "json")
+                            .with_query("dataInicial", dmy(start))
+                            .with_query("dataFinal", dmy(end));
+                    bodies.push(self.gateway.get(&request).await?.body);
+                }
             }
-            BcbSeries::Focus { indicator } => GatewayRequest::new(PROVIDER, &self.focus_url)?
-                .with_query(
-                    "$filter",
-                    format!(
-                        "Indicador eq '{indicator}' and Data ge '{}' and Data le '{}'",
-                        query.start, query.end
-                    ),
-                )
-                .with_query("$format", "json")
-                .with_query("$select", "Indicador,Data,DataReferencia,Mediana"),
-        };
-        let resp = self.gateway.get(&request).await?;
+            BcbSeries::Focus(focus) => {
+                let url = match focus.entity {
+                    FocusEntity::Monthly => self.focus_url.clone(),
+                    _ => focus.url(&self.olinda_base),
+                };
+                let request = GatewayRequest::new(PROVIDER, &url)?
+                    .with_query("$filter", focus.filter(query.start, query.end))
+                    .with_query("$format", "json")
+                    .with_query("$select", focus.select());
+                bodies.push(self.gateway.get(&request).await?.body);
+            }
+        }
         Ok(BcbPayload {
-            body: resp.body,
+            bodies,
             query: query.clone(),
             captured_at: self.clock.now(),
         })

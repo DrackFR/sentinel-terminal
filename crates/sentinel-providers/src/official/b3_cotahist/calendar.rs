@@ -1,98 +1,127 @@
-//! Deterministic B3 trading calendar (no tables: Easter is computed).
+//! B3 trading calendar for COTAHIST, delegating to [`sentinel_core::calendar`]
+//! (SPEC-0028 §4.4.6).
 //!
-//! Closures modelled:
+//! From 1998-01-01 ([`B3Sessions::VALID_FROM`]) every answer comes from
+//! [`B3Sessions`] / [`sentinel_core::calendar::easter`]: national holidays (ANBIMA),
+//! 12-24, the year's **last business day** (computed, never hard-coded 12-31: Dec 30 2022,
+//! Dec 29 2023) and the 48 São Paulo closures of 1998–2021.
 //!
-//! * fixed national: Jan 1, Apr 21, May 1, Sep 7, Oct 12, Nov 2, Nov 15, Dec 25;
-//! * Nov 20 (Consciencia Negra) from 2024, when it became a national holiday;
-//! * B3 year-end closures: Dec 24 and the year's **last business day** (Dec 31, or
-//!   the Friday before it when Dec 31 falls on a weekend: Dec 30 2022, Dec 29 2023).
-//!   B3 holds no session that day even though it is a national business day;
-//! * Easter-derived: Carnival Monday/Tuesday (Easter - 48/47 days), Good Friday
-//!   (Easter - 2) and Corpus Christi (Easter + 60);
-//! * weekends.
-//!
-//! Not modelled: ad-hoc exchange closures and municipal (Sao Paulo) holidays such as
-//! Jan 25 / Jul 9 that applied in earlier years.
+//! Before 1998, outside the core coverage, the functions keep their own rule-based
+//! computation (fixed national days, Nov 20 from 2024, Dec 24, the year-end closure and the
+//! Easter-derived Carnival / Good Friday / Corpus Christi), because their return types have
+//! no `OutsideCoverage` case.
 
 use jiff::civil::{Date, Weekday};
 use jiff::Span;
+use sentinel_core::calendar::{self as core_cal, B3Sessions, CalendarError};
 
 use crate::error::ProviderError;
 
-/// Gregorian Easter Sunday (Meeus/Jones/Butcher algorithm).
+/// Gregorian Easter Sunday ([`sentinel_core::calendar::easter`] for 1583..=9999).
 #[must_use]
 pub fn easter(year: i16) -> Date {
-    let y = i32::from(year);
-    let a = y % 19;
-    let b = y / 100;
-    let c = y % 100;
-    let d = b / 4;
-    let e = b % 4;
-    let f = (b + 8) / 25;
-    let g = (b - f + 1) / 3;
-    let h = (19 * a + b - d - g + 15) % 30;
-    let i = c / 4;
-    let k = c % 4;
-    let l = (32 + 2 * e + 2 * i - h - k) % 7;
-    let m = (a + 11 * h + 22 * l) / 451;
-    let month = (h + l - 7 * m + 114) / 31;
-    let day = (h + l - 7 * m + 114) % 31 + 1;
-    Date::constant(year, month as i8, day as i8)
+    core_cal::easter(year).unwrap_or_else(|_| fallback::easter(year))
 }
 
 fn plus_days(d: Date, n: i32) -> Date {
     d.checked_add(Span::new().days(n)).unwrap_or(d)
 }
 
-/// The year's last national business day, on which B3 holds no session: Dec 31
-/// stepped back over the weekend (Dec 25 can never be reached from Dec 31 this way).
+/// The year's last national business day, on which B3 holds no session
+/// ([`B3Sessions::year_end_closure`] when covered).
 #[must_use]
 pub fn year_end_closure(year: i16) -> Date {
-    let mut d = Date::constant(year, 12, 31);
-    while matches!(d.weekday(), Weekday::Saturday | Weekday::Sunday) {
-        d = plus_days(d, -1);
-    }
-    d
+    B3Sessions::year_end_closure(year).unwrap_or_else(|_| fallback::year_end_closure(year))
 }
 
 /// Whether `date` is a B3 holiday / closure (weekends excluded; see [`is_trading_day`]).
 #[must_use]
 pub fn is_holiday(date: Date) -> bool {
-    let (y, m, d) = (date.year(), date.month(), date.day());
-    let fixed = matches!(
-        (m, d),
-        (1, 1) | (4, 21) | (5, 1) | (9, 7) | (10, 12) | (11, 2) | (11, 15) | (12, 24 | 25)
-    ) || (m == 11 && d == 20 && y >= 2024)
-        || (m == 12 && date == year_end_closure(y));
-    if fixed {
-        return true;
-    }
-    let easter = easter(y);
-    [-48, -47, -2, 60]
-        .into_iter()
-        .any(|off| plus_days(easter, off) == date)
+    B3Sessions::is_closure(date).unwrap_or_else(|_| fallback::is_holiday(date))
 }
 
 /// Whether B3 holds a trading session on `date`.
 #[must_use]
 pub fn is_trading_day(date: Date) -> bool {
-    !matches!(date.weekday(), Weekday::Saturday | Weekday::Sunday) && !is_holiday(date)
+    B3Sessions::is_session(date).unwrap_or_else(|_| {
+        !matches!(date.weekday(), Weekday::Saturday | Weekday::Sunday)
+            && !fallback::is_holiday(date)
+    })
 }
 
 /// First B3 trading session strictly after `date`.
 pub fn next_trading_session_after(date: Date) -> Result<Date, ProviderError> {
-    let mut next = date;
-    for _ in 0..30 {
-        next = next
-            .checked_add(Span::new().days(1))
-            .map_err(|e| ProviderError::Unsupported(e.to_string()))?;
-        if is_trading_day(next) {
-            return Ok(next);
+    match B3Sessions::next_session_after(date) {
+        Ok(next) => Ok(next),
+        Err(CalendarError::OutsideCoverage { .. }) => {
+            let mut next = date;
+            for _ in 0..30 {
+                next = next
+                    .checked_add(Span::new().days(1))
+                    .map_err(|e| ProviderError::Unsupported(e.to_string()))?;
+                if is_trading_day(next) {
+                    return Ok(next);
+                }
+            }
+            Err(ProviderError::Unsupported(format!(
+                "no B3 session within 30 days after {date}"
+            )))
         }
+        Err(e) => Err(ProviderError::Unsupported(e.to_string())),
     }
-    Err(ProviderError::Unsupported(format!(
-        "no B3 session within 30 days after {date}"
-    )))
+}
+
+/// Rule-based computation for dates outside the core coverage (before 1998).
+mod fallback {
+    use jiff::civil::{Date, Weekday};
+
+    use super::plus_days;
+
+    /// Gregorian Easter Sunday (Meeus/Jones/Butcher), for years the core rejects.
+    pub(super) fn easter(year: i16) -> Date {
+        let y = i32::from(year);
+        let a = y % 19;
+        let b = y / 100;
+        let c = y % 100;
+        let d = b / 4;
+        let e = b % 4;
+        let f = (b + 8) / 25;
+        let g = (b - f + 1) / 3;
+        let h = (19 * a + b - d - g + 15) % 30;
+        let i = c / 4;
+        let k = c % 4;
+        let l = (32 + 2 * e + 2 * i - h - k) % 7;
+        let m = (a + 11 * h + 22 * l) / 451;
+        let month = (h + l - 7 * m + 114) / 31;
+        let day = (h + l - 7 * m + 114) % 31 + 1;
+        Date::new(year, month as i8, day as i8).unwrap_or(Date::MIN)
+    }
+
+    pub(super) fn year_end_closure(year: i16) -> Date {
+        let Ok(mut d) = Date::new(year, 12, 31) else {
+            return Date::MAX;
+        };
+        while matches!(d.weekday(), Weekday::Saturday | Weekday::Sunday) {
+            d = plus_days(d, -1);
+        }
+        d
+    }
+
+    pub(super) fn is_holiday(date: Date) -> bool {
+        let (y, m, d) = (date.year(), date.month(), date.day());
+        let fixed = matches!(
+            (m, d),
+            (1, 1) | (4, 21) | (5, 1) | (9, 7) | (10, 12) | (11, 2) | (11, 15) | (12, 24 | 25)
+        ) || (m == 11 && d == 20 && y >= 2024)
+            || (m == 12 && date == year_end_closure(y));
+        if fixed {
+            return true;
+        }
+        let easter = super::easter(y);
+        [-48, -47, -2, 60]
+            .into_iter()
+            .any(|off| plus_days(easter, off) == date)
+    }
 }
 
 #[cfg(test)]
@@ -232,5 +261,32 @@ mod tests {
             next_trading_session_after(d(2026, 4, 2)).unwrap(),
             d(2026, 4, 6)
         );
+    }
+
+    // SPEC-0028 §4.4.6 regression vectors (delegation to sentinel_core::calendar).
+    #[test]
+    fn cotahist_calendar_last_business_day_2023() {
+        assert!(!is_trading_day(d(2023, 12, 29)));
+    }
+
+    #[test]
+    fn cotahist_calendar_last_business_day_2022() {
+        assert!(!is_trading_day(d(2022, 12, 30)));
+    }
+
+    #[test]
+    fn cotahist_calendar_delegates_sao_paulo_closures_and_keeps_pre_1998_rules() {
+        // 2019-01-25 (São Paulo anniversary) is a closure only the core models.
+        assert!(!is_trading_day(d(2019, 1, 25)));
+        assert!(is_holiday(d(2019, 1, 25)));
+        assert!(is_trading_day(d(2023, 1, 25)));
+        // 1997: outside the core coverage, the rule-based fallback answers.
+        assert!(!is_trading_day(d(1997, 12, 31)));
+        assert!(is_trading_day(d(1997, 12, 30)));
+        assert_eq!(
+            next_trading_session_after(d(1997, 12, 30)).unwrap(),
+            d(1998, 1, 2)
+        );
+        assert_eq!(easter(1500), fallback::easter(1500));
     }
 }

@@ -1,0 +1,90 @@
+{
+  "publisher": "B3 S.A., Calculadora de Renda Fixa (calculadorarendafixa.com.br, page title 'CALC Powered by B3'): accumulated DI (CDI) factor between two dates at 100% of the DI rate",
+  "retrieved": "2026-11-10",
+  "intervals": [
+    {
+      "start": "2024-01-02",
+      "end": "2025-01-02",
+      "url": "https://calculadorarendafixa.com.br/calculadora/di/calculo?dataInicio=2024-01-02&dataFim=2025-01-02&percentual=100.00&valor=1000.00",
+      "answer": {
+        "dataInicial": "02/01/2024",
+        "dataFinal": "02/01/2025",
+        "percentual": "100.00",
+        "fator": "1.10875983",
+        "taxa": "10.88",
+        "valorBase": "1000.00",
+        "valorCalculado": "1108.75"
+      }
+    },
+    {
+      "start": "2024-02-09",
+      "end": "2024-02-14",
+      "url": "https://calculadorarendafixa.com.br/calculadora/di/calculo?dataInicio=2024-02-09&dataFim=2024-02-14&percentual=100.00&valor=1000.00",
+      "answer": {
+        "dataInicial": "09/02/2024",
+        "dataFinal": "14/02/2024",
+        "percentual": "100.00",
+        "fator": "1.00041957",
+        "taxa": "0.04",
+        "valorBase": "1000.00",
+        "valorCalculado": "1000.41"
+      }
+    },
+    {
+      "start": "2024-02-09",
+      "end": "2024-02-15",
+      "url": "https://calculadorarendafixa.com.br/calculadora/di/calculo?dataInicio=2024-02-09&dataFim=2024-02-15&percentual=100.00&valor=1000.00",
+      "answer": {
+        "dataInicial": "09/02/2024",
+        "dataFinal": "15/02/2024",
+        "percentual": "100.00",
+        "fator": "1.00083932",
+        "taxa": "0.08",
+        "valorBase": "1000.00",
+        "valorCalculado": "1000.83"
+      }
+    },
+    {
+      "start": "2024-11-14",
+      "end": "2024-11-21",
+      "url": "https://calculadorarendafixa.com.br/calculadora/di/calculo?dataInicio=2024-11-14&dataFim=2024-11-21&percentual=100.00&valor=1000.00",
+      "answer": {
+        "dataInicial": "14/11/2024",
+        "dataFinal": "21/11/2024",
+        "percentual": "100.00",
+        "fator": "1.00125924",
+        "taxa": "0.13",
+        "valorBase": "1000.00",
+        "valorCalculado": "1001.25"
+      }
+    },
+    {
+      "start": "2024-03-01",
+      "end": "2024-04-01",
+      "url": "https://calculadorarendafixa.com.br/calculadora/di/calculo?dataInicio=2024-03-01&dataFim=2024-04-01&percentual=100.00&valor=1000.00",
+      "answer": {
+        "dataInicial": "01/03/2024",
+        "dataFinal": "01/04/2024",
+        "percentual": "100.00",
+        "fator": "1.00831674",
+        "taxa": "0.83",
+        "valorBase": "1000.00",
+        "valorCalculado": "1008.31"
+      }
+    },
+    {
+      "start": "2024-12-23",
+      "end": "2025-01-02",
+      "url": "https://calculadorarendafixa.com.br/calculadora/di/calculo?dataInicio=2024-12-23&dataFim=2025-01-02&percentual=100.00&valor=1000.00",
+      "answer": {
+        "dataInicial": "23/12/2024",
+        "dataFinal": "02/01/2025",
+        "percentual": "100.00",
+        "fator": "1.00273389",
+        "taxa": "0.27",
+        "valorBase": "1000.00",
+        "valorCalculado": "1002.73"
+      }
+    }
+  ]
+}

@@ -1,6 +1,9 @@
 //! Helpers shared by the connectors (crate-private).
 
+use std::sync::OnceLock;
+
 use jiff::civil::Date;
+use jiff::tz::TimeZone;
 use jiff::Timestamp;
 use sentinel_core::{EntityResolver, Figi, ProviderId};
 
@@ -12,7 +15,9 @@ pub(crate) fn provider_id(id: &'static str) -> Result<ProviderId, ProviderError>
     Ok(ProviderId::new(id)?)
 }
 
-/// Midnight UTC of a civil date.
+/// Midnight UTC of a civil date: for observation dates and display only, **never** for
+/// `known_at` (SPEC-0028 §4.4.7; use [`date_known_at`]).
+#[allow(dead_code)] // kept by SPEC-0028 §4.4.7; no caller after the D3 migration
 pub(crate) fn date_to_timestamp(date: Date) -> Result<Timestamp, ProviderError> {
     let days = days_from_civil(
         i32::from(date.year()),
@@ -20,6 +25,29 @@ pub(crate) fn date_to_timestamp(date: Date) -> Result<Timestamp, ProviderError> 
         date.day() as u32,
     );
     Timestamp::from_second(days * 86_400)
+        .map_err(|e| ProviderError::Unsupported(format!("date out of range: {e}")))
+}
+
+/// IANA zone of BCB, IBGE, CVM and B3 publications.
+pub(crate) const SAO_PAULO: &str = "America/Sao_Paulo";
+
+/// `America/Sao_Paulo` from the bundled tzdb, resolved once.
+pub(crate) fn sao_paulo() -> Result<&'static TimeZone, ProviderError> {
+    static TZ: OnceLock<Result<TimeZone, String>> = OnceLock::new();
+    TZ.get_or_init(|| TimeZone::get(SAO_PAULO).map_err(|e| e.to_string()))
+        .as_ref()
+        .map_err(|e| ProviderError::InvalidConfig(format!("{SAO_PAULO} timezone unavailable: {e}")))
+}
+
+/// `known_at` of a **date-only** publication field (Rule D3, SPEC-0028 §4.4.7): the start
+/// of `date + 1 day` in the source zone `tz` (DST-aware; `.later()` on a gap or an
+/// ambiguity, so a midnight that does not exist maps to the first instant of that day).
+pub(crate) fn date_known_at(date: Date, tz: &TimeZone) -> Result<Timestamp, ProviderError> {
+    let next = date
+        .tomorrow()
+        .map_err(|e| ProviderError::Unsupported(format!("date out of range: {e}")))?;
+    tz.to_ambiguous_timestamp(next.at(0, 0, 0, 0))
+        .later()
         .map_err(|e| ProviderError::Unsupported(format!("date out of range: {e}")))
 }
 
@@ -85,7 +113,47 @@ pub(crate) fn parse_iso_date(provider: &'static str, s: &str) -> Result<Date, Pr
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
+
+    fn ts(s: &str) -> Timestamp {
+        s.parse().unwrap()
+    }
+
+    #[test]
+    fn date_known_at_vectors() {
+        let sp = sao_paulo().unwrap();
+        // SPEC-0028 §4.4.7 vectors.
+        assert_eq!(
+            date_known_at(Date::constant(2024, 3, 28), sp).unwrap(),
+            ts("2024-03-29T03:00:00Z")
+        );
+        assert_eq!(
+            date_known_at(Date::constant(2018, 2, 10), sp).unwrap(),
+            ts("2018-02-11T02:00:00Z"),
+            "BRST (UTC-2)"
+        );
+        // brapi `approvedOn` "2026-03-10" (the brapi mapping parses the ISO date first).
+        let approved = parse_iso_date("brapi", "2026-03-10").unwrap();
+        assert_eq!(
+            date_known_at(approved, sp).unwrap(),
+            ts("2026-03-11T03:00:00Z")
+        );
+    }
+
+    #[test]
+    fn date_known_at_skips_a_missing_midnight() {
+        // 2018-11-04 00:00 did not exist in São Paulo (DST began): the day starts at 01:00 BRST.
+        assert_eq!(
+            date_known_at(Date::constant(2018, 11, 3), sao_paulo().unwrap()).unwrap(),
+            ts("2018-11-04T03:00:00Z")
+        );
+        assert_ne!(
+            date_known_at(Date::constant(2024, 3, 28), sao_paulo().unwrap()).unwrap(),
+            date_to_timestamp(Date::constant(2024, 3, 29)).unwrap(),
+            "never midnight UTC"
+        );
+    }
 
     #[test]
     fn days_from_civil_matches_known_epochs() {

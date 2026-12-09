@@ -1,0 +1,540 @@
+{
+  "publisher": "BM&FBOVESPA / B3, Calendário do Mercado (Internet Archive copies of the exchange's own pages; none is live any more)",
+  "retrieved": "2026-11-10",
+  "note": "2011-2016: the page's own list 'Dias em que não haverá negociação na Bolsa em <ano>' (dates and names). 2017 and 2018: the dated entries of 'Calendário do mercado <ano>'; says = 'no_trading' when the entry reads 'Não haverá negociação e liquidação nos mercados da BM&FBOVESPA/B3'; 'local_holiday' for São Paulo's holidays, whose entries only list what does operate (Tesouro Direto windows, public bonds, spot FX, clearing) and do not mention the equity session; 'christmas_eve' likewise; 'late_open' = Ash Wednesday. For 2017-2018 the closure itself is shown by fixture b3_sessoes_cotahist (no daily file). 2010 has no archived page.",
+  "years": {
+    "2011": {
+      "url": "http://web.archive.org/web/20111121042035/http://www.bmfbovespa.com.br:80/pt-br/regulacao/calendario-do-mercado/calendario-do-mercado.aspx?idioma=pt-br",
+      "captured": "2011-11-21",
+      "heading": "Dias em que não haverá negociação na Bolsa em 2011; each row: 'Não haverá negociação nos segmentos de renda variável (Mega Bolsa), de renda fixa privada (Bovespa Fix e Soma Fix) e de derivativos (GTS)'",
+      "rows": [
+        {
+          "date": "2011-01-25",
+          "event": "Aniversário de São Paulo na BM&FBOVESPA( feriado municipal )"
+        },
+        {
+          "date": "2011-03-07",
+          "event": "Carnaval"
+        },
+        {
+          "date": "2011-03-08",
+          "event": "Carnaval"
+        },
+        {
+          "date": "2011-04-21",
+          "event": "Tiradentes"
+        },
+        {
+          "date": "2011-04-22",
+          "event": "Paixão de Cristo"
+        },
+        {
+          "date": "2011-06-23",
+          "event": "Corpus Christi"
+        },
+        {
+          "date": "2011-09-07",
+          "event": "Independência do Brasil"
+        },
+        {
+          "date": "2011-10-12",
+          "event": "Nossa Senhora Aparecida"
+        },
+        {
+          "date": "2011-11-02",
+          "event": "Finados"
+        },
+        {
+          "date": "2011-11-15",
+          "event": "Proclamação da República"
+        },
+        {
+          "date": "2011-12-30",
+          "event": "Último dia útil do ano"
+        }
+      ]
+    },
+    "2012": {
+      "url": "http://web.archive.org/web/20120712204041/http://www.bmfbovespa.com.br:80/pt-br/regulacao/calendario-do-mercado/calendario-do-mercado.aspx?idioma=pt-br",
+      "captured": "2012-07-12",
+      "heading": "Dias em que não haverá negociação na Bolsa em 2012",
+      "rows": [
+        {
+          "date": "2012-01-25",
+          "event": "Aniversário de São Paulo (feriado municipal)"
+        },
+        {
+          "date": "2012-02-20",
+          "event": "Carnaval"
+        },
+        {
+          "date": "2012-02-21",
+          "event": "Carnaval"
+        },
+        {
+          "date": "2012-04-06",
+          "event": "Paixão de Cristo"
+        },
+        {
+          "date": "2012-05-01",
+          "event": "Dia do Trabalho"
+        },
+        {
+          "date": "2012-06-07",
+          "event": "Corpus Christi"
+        },
+        {
+          "date": "2012-07-09",
+          "event": "Revolução Constitucionalista (feriado estadual)"
+        },
+        {
+          "date": "2012-09-07",
+          "event": "Independência do Brasil"
+        },
+        {
+          "date": "2012-10-12",
+          "event": "Nossa Senhora Aparecida"
+        },
+        {
+          "date": "2012-11-02",
+          "event": "Finados"
+        },
+        {
+          "date": "2012-11-15",
+          "event": "Proclamação da República"
+        },
+        {
+          "date": "2012-11-20",
+          "event": "Consciência Negra"
+        },
+        {
+          "date": "2012-12-24",
+          "event": "Véspera de Natal"
+        },
+        {
+          "date": "2012-12-25",
+          "event": "Natal"
+        },
+        {
+          "date": "2012-12-31",
+          "event": "Véspera de Ano Novo"
+        }
+      ]
+    },
+    "2013": {
+      "url": "http://web.archive.org/web/20130722133231/http://www.bmfbovespa.com.br:80/pt-br/regulacao/calendario-do-mercado/calendario-do-mercado.aspx?idioma=pt-br",
+      "captured": "2013-07-22",
+      "heading": "Dias em que não haverá negociação na Bolsa em 2013",
+      "rows": [
+        {
+          "date": "2013-01-01",
+          "event": "Confraternização Universal"
+        },
+        {
+          "date": "2013-01-25",
+          "event": "Aniversário de São Paulo (feriado municipal)"
+        },
+        {
+          "date": "2013-02-11",
+          "event": "Carnaval"
+        },
+        {
+          "date": "2013-02-12",
+          "event": "Carnaval"
+        },
+        {
+          "date": "2013-03-29",
+          "event": "Paixão de Cristo"
+        },
+        {
+          "date": "2013-05-01",
+          "event": "Dia do Trabalho"
+        },
+        {
+          "date": "2013-05-30",
+          "event": "Corpus Christi"
+        },
+        {
+          "date": "2013-07-09",
+          "event": "Revolução Constitucionalista (feriado estadual)"
+        },
+        {
+          "date": "2013-11-15",
+          "event": "Proclamação da República"
+        },
+        {
+          "date": "2013-11-20",
+          "event": "Consciência Negra"
+        },
+        {
+          "date": "2013-12-24",
+          "event": "Véspera de Natal"
+        },
+        {
+          "date": "2013-12-25",
+          "event": "Natal"
+        },
+        {
+          "date": "2013-12-31",
+          "event": "Véspera de Ano Novo"
+        }
+      ]
+    },
+    "2014": {
+      "url": "http://web.archive.org/web/20140713211008/http://www.bmfbovespa.com.br:80/pt-br/regulacao/calendario-do-mercado/calendario-do-mercado.aspx?idioma=pt-br",
+      "captured": "2014-07-13",
+      "heading": "Dias em que não haverá negociação na Bolsa em 2014",
+      "rows": [
+        {
+          "date": "2014-01-01",
+          "event": "Confraternização Universal"
+        },
+        {
+          "date": "2014-03-03",
+          "event": "Carnaval"
+        },
+        {
+          "date": "2014-03-04",
+          "event": "Carnaval"
+        },
+        {
+          "date": "2014-04-18",
+          "event": "Paixão de Cristo"
+        },
+        {
+          "date": "2014-04-21",
+          "event": "Tiradentes"
+        },
+        {
+          "date": "2014-05-01",
+          "event": "Dia do Trabalho"
+        },
+        {
+          "date": "2014-06-12",
+          "event": "Abertura da Copa do Mundo (feriado municipal)"
+        },
+        {
+          "date": "2014-06-19",
+          "event": "Corpus Christ"
+        },
+        {
+          "date": "2014-07-09",
+          "event": "Revolução Constitucionalista (feriado estadual)"
+        },
+        {
+          "date": "2014-11-20",
+          "event": "Consciência Negra"
+        },
+        {
+          "date": "2014-12-24",
+          "event": "Véspera de Natal"
+        },
+        {
+          "date": "2014-12-25",
+          "event": "Natal"
+        },
+        {
+          "date": "2014-12-31",
+          "event": "Véspera de Ano Novo"
+        }
+      ],
+      "notes": "12 Jun 2014 (Abertura da Copa do Mundo, feriado municipal): 'Não haverá negociação nos mercados do segmento BOVESPA e de derivativos do segmento BM&F'. 4 and 8 Jul 2014: 'Nesta data vigorarão os horários especiais de negociação descritos no Ofício Circular 037/2014-DP' (World Cup matches: shortened sessions, not closures)."
+    },
+    "2015": {
+      "url": "http://web.archive.org/web/20150701101904/http://www.bmfbovespa.com.br:80/pt-br/regulacao/calendario-do-mercado/calendario-do-mercado.aspx?idioma=pt-br",
+      "captured": "2015-07-01",
+      "heading": "Dias em que não haverá negociação na Bolsa em 2015",
+      "rows": [
+        {
+          "date": "2015-01-01",
+          "event": "Confraternização Universal"
+        },
+        {
+          "date": "2015-02-16",
+          "event": "Carnaval"
+        },
+        {
+          "date": "2015-02-17",
+          "event": "Carnaval"
+        },
+        {
+          "date": "2015-04-03",
+          "event": "Paixão de Cristo"
+        },
+        {
+          "date": "2015-04-21",
+          "event": "Tiradentes"
+        },
+        {
+          "date": "2015-05-01",
+          "event": "Dia do Trabalho"
+        },
+        {
+          "date": "2015-06-04",
+          "event": "Corpus Christi"
+        },
+        {
+          "date": "2015-07-09",
+          "event": "Revolução Constitucionalista (feriado estadual)"
+        },
+        {
+          "date": "2015-09-07",
+          "event": "Independência do Brasil"
+        },
+        {
+          "date": "2015-10-12",
+          "event": "Nossa Senhora Aparecida"
+        },
+        {
+          "date": "2015-11-02",
+          "event": "Finados"
+        },
+        {
+          "date": "2015-11-20",
+          "event": "Consciência Negra (feriado municipal)"
+        },
+        {
+          "date": "2015-12-24",
+          "event": "Véspera de Natal"
+        },
+        {
+          "date": "2015-12-25",
+          "event": "Natal"
+        },
+        {
+          "date": "2015-12-31",
+          "event": "Véspera de Ano Novo"
+        }
+      ]
+    },
+    "2016": {
+      "url": "http://web.archive.org/web/20160304101026/http://www.bmfbovespa.com.br:80/pt-br/regulacao/calendario-do-mercado/calendario-do-mercado.aspx?idioma=pt-br",
+      "captured": "2016-03-04",
+      "heading": "Dias em que não haverá negociação na Bolsa em 2016",
+      "rows": [
+        {
+          "date": "2016-01-01",
+          "event": "Confraternização Universal"
+        },
+        {
+          "date": "2016-01-25",
+          "event": "Aniversário de São Paulo (feriado municipal)"
+        },
+        {
+          "date": "2016-02-08",
+          "event": "Carnaval"
+        },
+        {
+          "date": "2016-02-09",
+          "event": "Carnaval"
+        },
+        {
+          "date": "2016-03-25",
+          "event": "Paixão de Cristo"
+        },
+        {
+          "date": "2016-04-21",
+          "event": "Tiradentes"
+        },
+        {
+          "date": "2016-05-26",
+          "event": "Corpus Christi"
+        },
+        {
+          "date": "2016-09-07",
+          "event": "Independência do Brasil"
+        },
+        {
+          "date": "2016-10-12",
+          "event": "Nossa Senhora Aparecida"
+        },
+        {
+          "date": "2016-11-02",
+          "event": "Finados"
+        },
+        {
+          "date": "2016-11-15",
+          "event": "Proclamação da República"
+        },
+        {
+          "date": "2016-12-30",
+          "event": "Último dia útil do ano"
+        }
+      ]
+    },
+    "2017": {
+      "url": "http://web.archive.org/web/20171116144337/http://www.bmfbovespa.com.br:80/pt_br/servicos/negociacao/puma-trading-system-bm-fbovespa/para-participantes-e-traders/calendario-de-negociacao/feriados/",
+      "captured": "2017-11-16",
+      "heading": "Calendário do mercado 2017",
+      "rows": [
+        {
+          "date": "2017-01-25",
+          "event": "Aniversário de São Paulo (feriado municipal)",
+          "says": "local_holiday"
+        },
+        {
+          "date": "2017-02-27",
+          "event": "Carnaval",
+          "says": "no_trading"
+        },
+        {
+          "date": "2017-02-28",
+          "event": "Carnaval",
+          "says": "no_trading"
+        },
+        {
+          "date": "2017-03-01",
+          "event": "Quarta-feira de Cinzas - Horário especial de negociação",
+          "says": "late_open"
+        },
+        {
+          "date": "2017-04-14",
+          "event": "Paixão de Cristo",
+          "says": "no_trading"
+        },
+        {
+          "date": "2017-04-21",
+          "event": "Tiradentes",
+          "says": "no_trading"
+        },
+        {
+          "date": "2017-05-01",
+          "event": "Dia do Trabalho",
+          "says": "no_trading"
+        },
+        {
+          "date": "2017-06-15",
+          "event": "Corpus Christi",
+          "says": "no_trading"
+        },
+        {
+          "date": "2017-09-07",
+          "event": "Independência do Brasil",
+          "says": "no_trading"
+        },
+        {
+          "date": "2017-10-12",
+          "event": "Nossa Senhora Aparecida",
+          "says": "no_trading"
+        },
+        {
+          "date": "2017-11-02",
+          "event": "Finados",
+          "says": "no_trading"
+        },
+        {
+          "date": "2017-11-15",
+          "event": "Proclamação da República",
+          "says": "no_trading"
+        },
+        {
+          "date": "2017-11-20",
+          "event": "Consciência Negra (feriado municipal)",
+          "says": "local_holiday"
+        },
+        {
+          "date": "2017-12-25",
+          "event": "Natal",
+          "says": "no_trading"
+        },
+        {
+          "date": "2017-12-29",
+          "event": "Último dia útil do ano (expediente interno nas instituições bancárias)",
+          "says": "no_trading"
+        }
+      ]
+    },
+    "2018": {
+      "url": "http://web.archive.org/web/20180705001249/http://www.bmfbovespa.com.br:80/pt_br/servicos/negociacao/puma-trading-system-bm-fbovespa/para-participantes-e-traders/calendario-de-negociacao/feriados/",
+      "captured": "2018-07-05",
+      "heading": "Calendário do mercado 2018",
+      "rows": [
+        {
+          "date": "2018-01-01",
+          "event": "Confraternização Universal / New Year's Day",
+          "says": "no_trading"
+        },
+        {
+          "date": "2018-01-25",
+          "event": "Aniversário de São Paulo (feriado municipal)",
+          "says": "local_holiday"
+        },
+        {
+          "date": "2018-02-12",
+          "event": "Carnaval",
+          "says": "no_trading"
+        },
+        {
+          "date": "2018-02-13",
+          "event": "Carnaval",
+          "says": "no_trading"
+        },
+        {
+          "date": "2018-02-14",
+          "event": "Quarta-feira de Cinzas - Horário especial de negociação",
+          "says": "late_open"
+        },
+        {
+          "date": "2018-03-30",
+          "event": "Paixão de Cristo",
+          "says": "no_trading"
+        },
+        {
+          "date": "2018-05-01",
+          "event": "Dia do Trabalho",
+          "says": "no_trading"
+        },
+        {
+          "date": "2018-05-31",
+          "event": "Corpus Christi",
+          "says": "no_trading"
+        },
+        {
+          "date": "2018-07-09",
+          "event": "Revolução Constitucionalista",
+          "says": "local_holiday"
+        },
+        {
+          "date": "2018-09-07",
+          "event": "Independência do Brasil",
+          "says": "no_trading"
+        },
+        {
+          "date": "2018-10-12",
+          "event": "Nossa Senhora Aparecida",
+          "says": "no_trading"
+        },
+        {
+          "date": "2018-11-02",
+          "event": "Finados",
+          "says": "no_trading"
+        },
+        {
+          "date": "2018-11-15",
+          "event": "Proclamação da República",
+          "says": "no_trading"
+        },
+        {
+          "date": "2018-11-20",
+          "event": "Consciência Negra (feriado municipal)",
+          "says": "local_holiday"
+        },
+        {
+          "date": "2018-12-24",
+          "event": "Véspera de Natal",
+          "says": "christmas_eve"
+        },
+        {
+          "date": "2018-12-25",
+          "event": "Natal / Christmas day",
+          "says": "no_trading"
+        },
+        {
+          "date": "2018-12-31",
+          "event": "Expediente interno nas instituições bancárias (sem sessão de negociação na BM&FBOVESPA)",
+          "says": "no_trading"
+        }
+      ]
+    }
+  }
+}

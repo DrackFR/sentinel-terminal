@@ -43,6 +43,7 @@
 //! ```
 
 pub mod bitemporal;
+pub mod calendar;
 pub mod command_status;
 pub mod commands;
 pub mod corporate_actions;

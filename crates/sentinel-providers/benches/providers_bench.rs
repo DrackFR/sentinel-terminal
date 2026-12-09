@@ -10,6 +10,8 @@
 //!   transport excluded; the scripted push is inside the timed loop, so this is an
 //!   upper bound).
 //! * `redact_4k`: `redact_text` on a 4 KiB error string (SPEC-0028 §5: <= 50 us).
+//! * `fold_10k`: `fold_capture` of 10,000 rows against 10,000 open segments
+//!   (SPEC-0028 §5: <= 10 ms).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::future::Future;
@@ -175,10 +177,58 @@ fn bench_redact(c: &mut Criterion) {
     });
 }
 
+fn bench_fold(c: &mut Criterion) {
+    use jiff::civil::Date;
+    use sentinel_providers::vintage::{
+        apply_deltas, fold_capture, open_segments, Capture, VintageSegment,
+    };
+
+    let first: Date = "1990-01-01".parse().unwrap();
+    let rows: Vec<(Date, Option<f64>, bool)> = (0..10_000)
+        .map(|i| {
+            let d = first.checked_add(jiff::Span::new().days(i)).unwrap();
+            (d, Some(i as f64 * 0.5), false)
+        })
+        .collect();
+    let none = |_: Date| -> Option<Timestamp> { None };
+    let capture = |at: &str, rows: &[(Date, Option<f64>, bool)]| -> Vec<VintageSegment> {
+        let mut segments = Vec::new();
+        let cap = Capture {
+            series_id: "bench.series",
+            vintage_prefix: "bench",
+            captured_at: at.parse().unwrap(),
+            rows,
+            official_known_at: &none,
+        };
+        apply_deltas(&mut segments, &fold_capture(&[], &cap));
+        segments
+    };
+    let open = open_segments(&capture("2026-01-01T00:00:00Z", &rows));
+    // Every tenth value revised: a mix of Extend and Close + New.
+    let recapture: Vec<(Date, Option<f64>, bool)> = rows
+        .iter()
+        .enumerate()
+        .map(|(i, (d, v, p))| (*d, v.map(|x| if i % 10 == 0 { x + 1.0 } else { x }), *p))
+        .collect();
+    let at: Timestamp = "2026-02-01T00:00:00Z".parse().unwrap();
+    c.bench_function("fold_10k", |b| {
+        b.iter(|| {
+            let cap = Capture {
+                series_id: "bench.series",
+                vintage_prefix: "bench",
+                captured_at: at,
+                rows: &recapture,
+                official_known_at: &none,
+            };
+            black_box(fold_capture(black_box(&open), &cap)).len()
+        });
+    });
+}
+
 criterion_group! {
     name = benches;
     config = Criterion::default().sample_size(100);
     targets = bench_cotahist, bench_rate_limiter, bench_sonic, bench_gateway_overhead,
-        bench_redact
+        bench_redact, bench_fold
 }
 criterion_main!(benches);

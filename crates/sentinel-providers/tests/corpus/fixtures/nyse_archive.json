@@ -1,0 +1,289 @@
+{
+  "publisher": "NYSE, Holidays & Trading Hours (Internet Archive copies of nyse.com/markets/hours-calendars; the live page lists 2026-2028 only)",
+  "retrieved": "2026-11-10",
+  "note": "The holiday table of each copy, cell by cell ('—' = no holiday observed). A year is taken from the copy captured in that year (2020, 2021, 2022, 2024); 2023 and 2025 are the schedules published in advance in the 2022 and 2024 copies. Unscheduled closures (days of mourning) are not in these tables.",
+  "copies": [
+    {
+      "url": "http://web.archive.org/web/20200621115115/https://www.nyse.com/markets/hours-calendars",
+      "captured": "2020-06-21",
+      "table": [
+        [
+          "Holiday",
+          "2020",
+          "2021",
+          "2022"
+        ],
+        [
+          "New Years Day",
+          "Wednesday, January 1",
+          "Friday, January 1",
+          "—"
+        ],
+        [
+          "Martin Luther King, Jr. Day",
+          "Monday, January 20",
+          "Monday, January 18",
+          "Monday, January 17"
+        ],
+        [
+          "Washington's Birthday",
+          "Monday, February 17",
+          "Monday, February 15",
+          "Monday, February 21"
+        ],
+        [
+          "Good Friday",
+          "Friday, April 10",
+          "Friday, April 2",
+          "Friday, April 15"
+        ],
+        [
+          "Memorial Day",
+          "Monday, May 25",
+          "Monday, May 31",
+          "Monday, May 30"
+        ],
+        [
+          "Independence Day",
+          "Friday, July 3 (July 4 holiday observed)",
+          "Monday, July 5 (July 4 holiday observed)",
+          "Monday, July 4"
+        ],
+        [
+          "Labor Day",
+          "Monday, September 7",
+          "Monday, September 6",
+          "Monday, September 5"
+        ],
+        [
+          "Thanksgiving Day",
+          "Thursday, November 26*",
+          "Thursday, November 25*",
+          "Thursday, November 24*"
+        ],
+        [
+          "Christmas Day",
+          "Friday, December 25**",
+          "Friday, December 24 (Christmas holiday observed)",
+          "Monday, December 26 (Christmas holiday observed)"
+        ]
+      ]
+    },
+    {
+      "url": "http://web.archive.org/web/20211213112436/https://www.nyse.com/markets/hours-calendars",
+      "captured": "2021-12-13",
+      "table": [
+        [
+          "Holiday",
+          "2021",
+          "2022",
+          "2023"
+        ],
+        [
+          "New Years Day",
+          "Friday, January 1",
+          "—*",
+          "Monday, January 2 (New Year's holiday observed)"
+        ],
+        [
+          "Martin Luther King, Jr. Day",
+          "Monday, January 18",
+          "Monday, January 17",
+          "Monday, January 16"
+        ],
+        [
+          "Washington's Birthday",
+          "Monday, February 15",
+          "Monday, February 21",
+          "Monday, February 20"
+        ],
+        [
+          "Good Friday",
+          "Friday, April 2",
+          "Friday, April 15",
+          "Friday, April 7"
+        ],
+        [
+          "Memorial Day",
+          "Monday, May 31",
+          "Monday, May 30",
+          "Monday, May 29"
+        ],
+        [
+          "Juneteenth National Independence Day",
+          "—",
+          "Monday, June 20 (Juneteenth holiday observed)",
+          "Monday, June 19"
+        ],
+        [
+          "Independence Day",
+          "Monday, July 5 (July 4 holiday observed)",
+          "Monday, July 4",
+          "Tuesday, July 4**"
+        ],
+        [
+          "Labor Day",
+          "Monday, September 6",
+          "Monday, September 5",
+          "Monday, September 4"
+        ],
+        [
+          "Thanksgiving Day",
+          "Thursday, November 25***",
+          "Thursday, November 24***",
+          "Thursday, November 23***"
+        ],
+        [
+          "Christmas Day",
+          "Friday, December 24 (Christmas holiday observed)",
+          "Monday, December 26 (Christmas holiday observed)",
+          "Monday, December 25"
+        ]
+      ]
+    },
+    {
+      "url": "http://web.archive.org/web/20221112014933/https://www.nyse.com/markets/hours-calendars",
+      "captured": "2022-11-12",
+      "table": [
+        [
+          "Holiday",
+          "2022",
+          "2023",
+          "2024"
+        ],
+        [
+          "New Years Day",
+          "—*",
+          "Monday, January 2 (New Year's holiday observed)",
+          "Monday, January 1"
+        ],
+        [
+          "Martin Luther King, Jr. Day",
+          "Monday, January 17",
+          "Monday, January 16",
+          "Monday, January 15"
+        ],
+        [
+          "Washington's Birthday",
+          "Monday, February 21",
+          "Monday, February 20",
+          "Monday, February 19"
+        ],
+        [
+          "Good Friday",
+          "Friday, April 15",
+          "Friday, April 7",
+          "Friday, March 29"
+        ],
+        [
+          "Memorial Day",
+          "Monday, May 30",
+          "Monday, May 29",
+          "Monday, May 27"
+        ],
+        [
+          "Juneteenth National Independence Day",
+          "Monday, June 20 (Juneteenth holiday observed)",
+          "Monday, June 19",
+          "Wednesday, June 19"
+        ],
+        [
+          "Independence Day",
+          "Monday, July 4",
+          "Tuesday, July 4**",
+          "Thursday, July 4**"
+        ],
+        [
+          "Labor Day",
+          "Monday, September 5",
+          "Monday, September 4",
+          "Monday, September 2"
+        ],
+        [
+          "Thanksgiving Day",
+          "Thursday, November 24***",
+          "Thursday, November 23***",
+          "Thursday, November 28***"
+        ],
+        [
+          "Christmas Day",
+          "Monday, December 26 (Christmas holiday observed)",
+          "Monday, December 25",
+          "Wednesday, December 25****"
+        ]
+      ]
+    },
+    {
+      "url": "http://web.archive.org/web/20240614000300/https://www.nyse.com/markets/hours-calendars",
+      "captured": "2024-06-14",
+      "table": [
+        [
+          "Holiday",
+          "2024",
+          "2025",
+          "2026"
+        ],
+        [
+          "New Year’s Day",
+          "Monday, January 1",
+          "Wednesday, January 1",
+          "Thursday, January 1"
+        ],
+        [
+          "Martin Luther King, Jr. Day",
+          "Monday, January 15",
+          "Monday, January 20",
+          "Monday, January 19"
+        ],
+        [
+          "Washington's Birthday",
+          "Monday, February 19",
+          "Monday, February 17",
+          "Monday, February 16"
+        ],
+        [
+          "Good Friday",
+          "Friday, March 29",
+          "Friday, April 18",
+          "Friday, April 3"
+        ],
+        [
+          "Memorial Day",
+          "Monday, May 27",
+          "Monday, May 26",
+          "Monday, May 25"
+        ],
+        [
+          "Juneteenth National Independence Day",
+          "Wednesday, June 19",
+          "Thursday, June 19",
+          "Friday, June 19"
+        ],
+        [
+          "Independence Day",
+          "Thursday, July 4*",
+          "Friday, July 4*",
+          "Friday, July 3 (Independence Day observed)"
+        ],
+        [
+          "Labor Day",
+          "Monday, September 2",
+          "Monday, September 1",
+          "Monday, September 7"
+        ],
+        [
+          "Thanksgiving Day",
+          "Thursday, November 28**",
+          "Thursday, November 27**",
+          "Thursday, November 26**"
+        ],
+        [
+          "Christmas Day",
+          "Wednesday, December 25***",
+          "Thursday, December 25***",
+          "Friday, December 25***"
+        ]
+      ]
+    }
+  ]
+}

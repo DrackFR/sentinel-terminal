@@ -1,0 +1,411 @@
+{
+  "corpus": "calendars",
+  "version": 1,
+  "description": "Brazilian business days (ANBIMA/Tesouro DU convention), B3 sessions, NYSE holidays, Cboe VX expiries and the 24/7 crypto calendar. Holiday lists below were derived by hand from the legal rules (not from the product's calendar code) and checked against the Easter table.",
+  "cases": [
+    {
+      "id": "CAL-EASTER",
+      "class": "published_reference",
+      "source": "Gregorian Easter dates as tabulated by astronomical almanacs (e.g. US Naval Observatory 'Date of Easter' table); 2285-03-22 is the earliest possible date, 1943-04-25 / 2038-04-25 the latest.",
+      "source_date": "tables valid for the Gregorian calendar (since 1583)",
+      "inputs": {
+        "years": [
+          1943,
+          2000,
+          2008,
+          2011,
+          2019,
+          2023,
+          2024,
+          2025,
+          2026,
+          2038,
+          2285
+        ]
+      },
+      "expected": {
+        "easter": [
+          "1943-04-25",
+          "2000-04-23",
+          "2008-03-23",
+          "2011-04-24",
+          "2019-04-21",
+          "2023-04-09",
+          "2024-03-31",
+          "2025-04-20",
+          "2026-04-05",
+          "2038-04-25",
+          "2285-03-22"
+        ]
+      },
+      "derivation": "Published table (offline recall, cross-checked: each date is a Sunday, between 22 March and 25 April). The eight years inside 2001-2050 (2008, 2011, 2019, 2023, 2024, 2025, 2026, 2038) are also checked in the test against ANBIMA's live list (fixture anbima_feriados_nacionais, retrieved 2026-11-10): Easter = ANBIMA's Paixão de Cristo + 2 days. 1943, 2000 and 2285 stay recalled.",
+      "tolerance": {
+        "exact": true
+      },
+      "tolerance_reason": "Dates: exact match.",
+      "sentinel_target": "sentinel_core::calendar::easter"
+    },
+    {
+      "id": "CAL-BR-HOLIDAYS",
+      "class": "official",
+      "source": "Lei 662/1949 (Jan 1, Apr 21, May 1, Sep 7, Nov 15, Dec 25) as amended by Lei 10.607/2002; Lei 6.802/1980 (Oct 12); Lei 14.759/2023 (Nov 20, national from 2024); Nov 2 (Finados, Lei 10.607/2002); Carnaval Mon/Tue (Easter - 48/-47), Good Friday (Easter - 2) and Corpus Christi (Easter + 60) as non-business days in the ANBIMA national calendar (https://www.anbima.com.br/feriados/fer_nacionais/<year>.asp).",
+      "source_date": "live official source, retrieved 2026-11-10: the four yearly lists are identical to ANBIMA's national holiday list (https://www.anbima.com.br/feriados/fer_nacionais/<year>.asp, fixture anbima_feriados_nacionais; the test asserts it). Laws as in force on that day; mobile dates computed from CAL-EASTER by hand",
+      "retrieved": "2026-11-10",
+      "fixtures": [
+        "anbima_feriados_nacionais"
+      ],
+      "inputs": {
+        "years": [
+          2023,
+          2024,
+          2025,
+          2026
+        ]
+      },
+      "expected": {
+        "2023": [
+          "2023-01-01",
+          "2023-02-20",
+          "2023-02-21",
+          "2023-04-07",
+          "2023-04-21",
+          "2023-05-01",
+          "2023-06-08",
+          "2023-09-07",
+          "2023-10-12",
+          "2023-11-02",
+          "2023-11-15",
+          "2023-12-25"
+        ],
+        "2024": [
+          "2024-01-01",
+          "2024-02-12",
+          "2024-02-13",
+          "2024-03-29",
+          "2024-04-21",
+          "2024-05-01",
+          "2024-05-30",
+          "2024-09-07",
+          "2024-10-12",
+          "2024-11-02",
+          "2024-11-15",
+          "2024-11-20",
+          "2024-12-25"
+        ],
+        "2025": [
+          "2025-01-01",
+          "2025-03-03",
+          "2025-03-04",
+          "2025-04-18",
+          "2025-04-21",
+          "2025-05-01",
+          "2025-06-19",
+          "2025-09-07",
+          "2025-10-12",
+          "2025-11-02",
+          "2025-11-15",
+          "2025-11-20",
+          "2025-12-25"
+        ],
+        "2026": [
+          "2026-01-01",
+          "2026-02-16",
+          "2026-02-17",
+          "2026-04-03",
+          "2026-04-21",
+          "2026-05-01",
+          "2026-06-04",
+          "2026-09-07",
+          "2026-10-12",
+          "2026-11-02",
+          "2026-11-15",
+          "2026-11-20",
+          "2026-12-25"
+        ]
+      },
+      "derivation": "Fixed dates from the laws; 2023 has no Nov 20 (the national holiday starts in 2024). Mobile: 2024 Easter 31 Mar -> Carnaval 12-13 Feb, Good Friday 29 Mar, Corpus Christi 30 May; 2025 Easter 20 Apr -> 3-4 Mar, 18 Apr, 19 Jun; 2026 Easter 5 Apr -> 16-17 Feb, 3 Apr, 4 Jun; 2023 Easter 9 Apr -> 20-21 Feb, 7 Apr, 8 Jun.",
+      "tolerance": {
+        "exact": true
+      },
+      "tolerance_reason": "Set equality.",
+      "sentinel_target": "sentinel_core::calendar::Anbima::holidays"
+    },
+    {
+      "id": "CAL-BR-DU",
+      "class": "synthetic",
+      "inputs": {
+        "intervals": [
+          [
+            "2024-12-02",
+            "2025-01-02"
+          ],
+          [
+            "2025-01-01",
+            "2026-01-01"
+          ],
+          [
+            "2024-01-01",
+            "2025-01-01"
+          ],
+          [
+            "2024-02-09",
+            "2024-02-16"
+          ],
+          [
+            "2024-02-16",
+            "2024-02-09"
+          ]
+        ],
+        "add": [
+          [
+            "2024-02-09",
+            1
+          ],
+          [
+            "2024-11-19",
+            1
+          ],
+          [
+            "2025-12-24",
+            2
+          ]
+        ]
+      },
+      "expected": {
+        "du": [
+          21,
+          252,
+          253,
+          3,
+          0
+        ],
+        "add": [
+          "2024-02-14",
+          "2024-11-21",
+          "2025-12-29"
+        ]
+      },
+      "derivation": "DU = business days in [start, end). Dec 2024: 22 weekdays from 2 to 31 Dec + Wed 1 Jan 2025 = 23 weekdays, minus 25 Dec and 1 Jan = 21. 2025: 261 weekdays minus 9 weekday holidays (1 Jan, 3-4 Mar, 18 and 21 Apr, 1 May, 19 Jun, 20 Nov, 25 Dec; 7 Sep, 12 Oct and 2 Nov are Sundays, 15 Nov a Saturday) = 252. 2024: 262 weekdays minus 9 (1 Jan, 12-13 Feb, 29 Mar, 1 May, 30 May, 15 Nov, 20 Nov, 25 Dec) = 253. 9-16 Feb 2024: Fri 9, Wed 14, Thu 15 = 3. Reversed interval = 0. add: Fri 9 Feb 2024 + 1 DU skips the weekend and Carnaval -> Wed 14 Feb; Tue 19 Nov 2024 + 1 skips Wed 20 Nov -> Thu 21; Wed 24 Dec 2025 + 2 skips Thu 25 -> Fri 26, Mon 29. The yearly totals 253 (2024) and 252 (2025) are also the totals of ANBIMA's live list and of BCB's CDI publication days (OFF-ANBIMA-DU, OFF-CDI-DAYS-BCB); the interval convention [start, end) is the one B3's accumulated DI factor uses (OFF-CDI-ACCUM-B3).",
+      "tolerance": {
+        "exact": true
+      },
+      "tolerance_reason": "Integer day counts and dates.",
+      "sentinel_target": "sentinel_core::calendar::Anbima::business_days"
+    },
+    {
+      "id": "CAL-B3-SESSIONS",
+      "class": "official",
+      "source": "B3 S.A., Calendário de negociação 2024 and 2025: https://www.b3.com.br/pt_br/solucoes/plataformas/puma-trading-system/para-participantes-e-traders/calendario-de-negociacao/feriados/ (fixture b3_calendario). Business days: ANBIMA national holiday list (fixture anbima_feriados_nacionais).",
+      "source_date": "live official source, retrieved 2026-11-10",
+      "retrieved": "2026-11-10",
+      "fixtures": [
+        "b3_calendario",
+        "anbima_feriados_nacionais"
+      ],
+      "inputs": {
+        "dates": [
+          "2024-12-23",
+          "2024-12-24",
+          "2024-12-27",
+          "2024-12-30",
+          "2024-12-31",
+          "2025-01-02",
+          "2024-11-20"
+        ]
+      },
+      "expected": {
+        "session": [
+          true,
+          false,
+          true,
+          true,
+          false,
+          true,
+          false
+        ],
+        "business_day": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          false
+        ]
+      },
+      "derivation": "B3's calendar says 'Não haverá negociação nos mercados de renda variável [...] e de derivativos listados' for 24 Dec 2024 and 31 Dec 2024 ('Expediente interno nas instituições bancárias') and for 20 Nov 2024 (national holiday from 2024); 23, 27 and 30 Dec 2024 and 2 Jan 2025 have no entry, so they are sessions. 24 and 31 Dec are not ANBIMA holidays: they stay business days (DU), and BCB publishes a CDI rate for both (OFF-CDI-POINTS). Until 2026-11-10 this case only restated the rule documented in futures.is_trading_day; the expected values now come from the two fetched calendars (the test asserts they agree with the fixtures). Every weekday of 2019 and 2021-2026 is compared in OFF-B3-SESSIONS.",
+      "tolerance": {
+        "exact": true
+      },
+      "tolerance_reason": "Booleans.",
+      "sentinel_target": "sentinel_core::calendar::B3Sessions::is_session"
+    },
+    {
+      "id": "CAL-NYSE-HOLIDAYS",
+      "class": "official",
+      "source": "NYSE holiday schedule (nyse.com/markets/hours-calendars) and NYSE rule 7.2; Juneteenth first observed by NYSE on 2022-06-20 (NYSE announcement, 2021); New Year's Day on a Saturday is not observed (NYSE rule 7.2 note).",
+      "source_date": "schedules published for 2021-2026; recalled offline. 2026 and 2027 were confirmed on NYSE's live page on 2026-11-10 (OFF-NYSE-HOLIDAYS, which also adds 2028); 2020, 2021, 2022 and 2024, typed here from memory, were then found identical to the Internet Archive copies of NYSE's page captured in those years (OFF-NYSE-HOLIDAYS-ARCHIVE; the live page lists 2026-2028 only)",
+      "inputs": {
+        "years": [
+          2020,
+          2021,
+          2022,
+          2024,
+          2026,
+          2027
+        ]
+      },
+      "expected": {
+        "2021": [
+          "2021-01-01",
+          "2021-01-18",
+          "2021-02-15",
+          "2021-04-02",
+          "2021-05-31",
+          "2021-07-05",
+          "2021-09-06",
+          "2021-11-25",
+          "2021-12-24"
+        ],
+        "2022": [
+          "2022-01-17",
+          "2022-02-21",
+          "2022-04-15",
+          "2022-05-30",
+          "2022-06-20",
+          "2022-07-04",
+          "2022-09-05",
+          "2022-11-24",
+          "2022-12-26"
+        ],
+        "2024": [
+          "2024-01-01",
+          "2024-01-15",
+          "2024-02-19",
+          "2024-03-29",
+          "2024-05-27",
+          "2024-06-19",
+          "2024-07-04",
+          "2024-09-02",
+          "2024-11-28",
+          "2024-12-25"
+        ],
+        "2026": [
+          "2026-01-01",
+          "2026-01-19",
+          "2026-02-16",
+          "2026-04-03",
+          "2026-05-25",
+          "2026-06-19",
+          "2026-07-03",
+          "2026-09-07",
+          "2026-11-26",
+          "2026-12-25"
+        ],
+        "2020": [
+          "2020-01-01",
+          "2020-01-20",
+          "2020-02-17",
+          "2020-04-10",
+          "2020-05-25",
+          "2020-07-03",
+          "2020-09-07",
+          "2020-11-26",
+          "2020-12-25"
+        ],
+        "2027": [
+          "2027-01-01",
+          "2027-01-18",
+          "2027-02-15",
+          "2027-03-26",
+          "2027-05-31",
+          "2027-06-18",
+          "2027-07-05",
+          "2027-09-06",
+          "2027-11-25",
+          "2027-12-24"
+        ]
+      },
+      "derivation": "MLK = 3rd Monday Jan; Presidents = 3rd Monday Feb; Good Friday = Easter - 2; Memorial = last Monday May; Juneteenth (from 2022, Sunday 19 Jun 2022 observed Mon 20); Independence (Sun 4 Jul 2021 -> Mon 5; Sat 4 Jul 2026 -> Fri 3); Labor = 1st Monday Sep; Thanksgiving = 4th Thursday Nov; Christmas (Sat 25 Dec 2021 -> Fri 24; Sun 25 Dec 2022 -> Mon 26). Sat 1 Jan 2022 not observed. 2021 has NO Juneteenth: NYSE was open on Fri 18 Jun 2021. 2020: Easter 12 Apr -> Good Friday 10 Apr; Sat 4 Jul -> Fri 3 Jul; no Juneteenth. 2027: Easter 28 Mar -> Good Friday 26 Mar; Sat 19 Jun -> Fri 18 Jun; Sun 4 Jul -> Mon 5; Sat 25 Dec -> Fri 24 Dec; Sat 1 Jan 2028 is not observed on Fri 31 Dec 2027.",
+      "tolerance": {
+        "exact": true
+      },
+      "tolerance_reason": "Set equality.",
+      "sentinel_target": "sentinel_core::calendar::holidays"
+    },
+    {
+      "id": "CAL-VX-EXPIRY",
+      "class": "official",
+      "source": "Cboe VX futures contract specifications (final settlement date: the Wednesday 30 days prior to the third Friday of the following month; if that Friday is an exchange holiday, 30 days prior to the business day preceding it) and the Cboe VX expiration calendar.",
+      "source_date": "published contract specs; dates recalled offline and re-derived from the rule above with the NYSE calendar of CAL-NYSE-HOLIDAYS. All seven were then confirmed on Cboe's live site on 2026-11-10: May 2027 in the list of listed contracts (OFF-VX-EXPIRY), the six expired contracts by their historical data files (OFF-VX-EXPIRY-HISTORY)",
+      "inputs": {
+        "contracts": [
+          [
+            2024,
+            1
+          ],
+          [
+            2021,
+            5
+          ],
+          [
+            2020,
+            5
+          ],
+          [
+            2022,
+            3
+          ],
+          [
+            2025,
+            3
+          ],
+          [
+            2026,
+            5
+          ],
+          [
+            2027,
+            5
+          ]
+        ]
+      },
+      "expected": {
+        "expiry": [
+          "2024-01-17",
+          "2021-05-19",
+          "2020-05-20",
+          "2022-03-15",
+          "2025-03-18",
+          "2026-05-19",
+          "2027-05-18"
+        ]
+      },
+      "derivation": "Jan 2024: third Friday of Feb 2024 = 16 Feb, minus 30 days = Wed 17 Jan. May 2021: third Friday of Jun 2021 = 18 Jun (a normal NYSE session) -> Wed 19 May. May 2020: third Friday of Jun 2020 = 19 Jun (normal session) -> Wed 20 May. Holiday branch (the third Friday is an NYSE holiday, so count 30 days back from the Thursday before it): Mar 2022 -> Good Friday 15 Apr 2022 -> Thu 14 Apr - 30 = Tue 15 Mar; Mar 2025 -> Good Friday 18 Apr 2025 -> Tue 18 Mar; May 2026 -> Juneteenth Fri 19 Jun 2026 -> Tue 19 May; May 2027 -> Juneteenth observed Fri 18 Jun 2027 -> Tue 18 May. Holiday-branch dates re-derived from the rule by the C10 adversarial reviewer (2026-11-10).",
+      "tolerance": {
+        "exact": true
+      },
+      "tolerance_reason": "Dates.",
+      "sentinel_target": "deferred"
+    },
+    {
+      "id": "CAL-CRYPTO-ANNUALISATION",
+      "class": "synthetic",
+      "inputs": {
+        "start": "2024-01-01",
+        "days": 11,
+        "up": 1.02,
+        "down_close_ratio": 0.98
+      },
+      "expected": {
+        "note": "vol = sample std of daily returns x sqrt(365) for crypto, x sqrt(252) for a B3 stock with the same closes; computed in the test from the textbook formula"
+      },
+      "derivation": "Calendar-day series (weekends included) alternating x1.02 / x0.98; the sample standard deviation (n-1) of the returns times sqrt(periods per year).",
+      "tolerance": {
+        "rel": 1e-12
+      },
+      "tolerance_reason": "Same sum of squares in both implementations up to summation order.",
+      "sentinel_target": "deferred"
+    }
+  ]
+}

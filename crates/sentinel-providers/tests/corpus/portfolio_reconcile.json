@@ -1,0 +1,183 @@
+{
+  "corpus": "portfolio_reconcile",
+  "version": 1,
+  "cases": [
+    {
+      "id": "REC-MULTI-ACCOUNT",
+      "class": "synthetic",
+      "inputs": {
+        "days": [
+          "2024-03-01",
+          "2024-03-04",
+          "2024-03-05",
+          "2024-03-06"
+        ],
+        "fx": {
+          "2024-03-01": 5.0,
+          "2024-03-05": 5.2
+        },
+        "closes": {
+          "BR3": {
+            "2024-03-01": 10,
+            "2024-03-04": 11,
+            "2024-03-05": 12,
+            "2024-03-06": 12
+          },
+          "US": {
+            "2024-03-01": 10,
+            "2024-03-04": 11,
+            "2024-03-05": 12,
+            "2024-03-06": 12
+          }
+        },
+        "entries": [
+          {
+            "id": 1,
+            "trade_date": "2024-03-01",
+            "kind": "DEPOSIT",
+            "ticker": null,
+            "qty": 0,
+            "price": 0,
+            "amount": 1000,
+            "currency": "BRL"
+          },
+          {
+            "id": 2,
+            "trade_date": "2024-03-01",
+            "kind": "BUY",
+            "ticker": "BR3",
+            "qty": 10,
+            "price": 20,
+            "amount": -200,
+            "currency": "BRL"
+          },
+          {
+            "id": 3,
+            "trade_date": "2024-03-01",
+            "kind": "DEPOSIT",
+            "ticker": null,
+            "qty": 0,
+            "price": 0,
+            "amount": 100,
+            "currency": "USD"
+          },
+          {
+            "id": 4,
+            "trade_date": "2024-03-01",
+            "kind": "BUY",
+            "ticker": "US",
+            "qty": 5,
+            "price": 10,
+            "amount": -50,
+            "currency": "USD"
+          },
+          {
+            "id": 5,
+            "trade_date": "2024-03-02",
+            "kind": "DIVIDEND",
+            "ticker": "US",
+            "qty": 0,
+            "price": 0,
+            "amount": 5,
+            "currency": "USD"
+          },
+          {
+            "id": 6,
+            "trade_date": "2024-03-04",
+            "kind": "WITHDRAW",
+            "ticker": null,
+            "qty": 0,
+            "price": 0,
+            "amount": -10,
+            "currency": "USD"
+          },
+          {
+            "id": 7,
+            "trade_date": "2024-03-04",
+            "kind": "BUY",
+            "ticker": "MISSING",
+            "qty": 2,
+            "price": 5,
+            "amount": -10,
+            "currency": "BRL"
+          },
+          {
+            "id": 8,
+            "trade_date": "2024-03-05",
+            "kind": "SPLIT",
+            "ticker": "BR3",
+            "qty": 0,
+            "price": 2,
+            "amount": 0,
+            "currency": "BRL"
+          },
+          {
+            "id": 9,
+            "trade_date": "2024-03-05",
+            "kind": "SELL",
+            "ticker": "US",
+            "qty": 2,
+            "price": 12,
+            "amount": 24,
+            "currency": "USD"
+          },
+          {
+            "id": 10,
+            "trade_date": "2024-03-06",
+            "kind": "WITHDRAW",
+            "ticker": null,
+            "qty": 0,
+            "price": 0,
+            "amount": -100,
+            "currency": "BRL"
+          }
+        ]
+      },
+      "expected": {
+        "values": [
+          1500,
+          1520,
+          1586,
+          1486
+        ],
+        "flows": [
+          1500,
+          -50,
+          0,
+          -100
+        ],
+        "index": [
+          1,
+          1.0482758620689656,
+          1.093793103448276,
+          1.093793103448276
+        ],
+        "carried": 4
+      },
+      "derivation": "Friday: BRL cash 800 + 20 current shares x 10 = 1000; USD cash 50 + 5 x 10 = 100 USD at 5 = 500. Monday: dividend +5, withdrawal -10 leave USD cash 45; 5 x 11 + 45 = 100 at Friday PTAX 5, and BRL 790 + 20 x 11 + 2 x fallback 5 = 1020. Tuesday: BRL 790 + 20 x 12 + 10 = 1040; USD 69 cash + 3 x 12 = 105 at 5.2 = 546. Wednesday BRL withdrawal 100 leaves 940, USD 546 at carried PTAX. Flows 1500, -50, 0, -100. Chain is 1, 1520/(1500-50), then x 1586/1520, then x 1486/(1586-100). Two USD position/cash-days on Monday and Wednesday each give four carries.",
+      "tolerance": {
+        "abs": 1e-10
+      },
+      "tolerance_reason": "Four daily arithmetic operations and floating point chaining.",
+      "sentinel_target": "deferred"
+    },
+    {
+      "id": "REC-MISSING-FX",
+      "class": "synthetic",
+      "inputs": {
+        "missing_currency": "USD",
+        "available_currency": "BRL"
+      },
+      "expected": {
+        "brl_value": 100,
+        "excluded_count": 2
+      },
+      "derivation": "A BRL deposit of 100 remains in the book. A USD deposit and USD stock are both excluded when no USD fixing exists; no assumed exchange rate is used.",
+      "tolerance": {
+        "abs": 1e-12
+      },
+      "tolerance_reason": "Integer values, exactly representable.",
+      "sentinel_target": "deferred"
+    }
+  ]
+}

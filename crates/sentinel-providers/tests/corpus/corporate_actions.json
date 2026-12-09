@@ -1,0 +1,286 @@
+{
+  "corpus": "corporate_actions",
+  "version": 1,
+  "description": "Splits (desdobramento), reverse splits (grupamento), bonus issues (bonificação), cash proceeds (dividendos, JCP) and how the price/total-return engines restate them. Convention: factor = new shares per old share; event date = last cum date, the event goes ex on the next session.",
+  "cases": [
+    {
+      "id": "CA-01",
+      "class": "synthetic",
+      "inputs": {
+        "dates": [
+          "2024-03-01",
+          "2024-03-04",
+          "2024-03-05",
+          "2024-03-06"
+        ],
+        "closes": [
+          40.0,
+          41.0,
+          20.6,
+          21.0
+        ],
+        "raw": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "events": [
+          {
+            "date": "2024-03-04",
+            "factor": 2,
+            "label": "DESDOBRAMENTO"
+          }
+        ]
+      },
+      "expected": {
+        "closes": [
+          20.0,
+          20.5,
+          20.6,
+          21.0
+        ]
+      },
+      "derivation": "Bars dated <= 2024-03-04 (last cum date) are pre-split: price / 2. Bars after are already in new shares. 40/2 = 20, 41/2 = 20.5.",
+      "tolerance": {
+        "abs": 1e-12
+      },
+      "tolerance_reason": "Division by 2 is exact in binary floating point; 1e-12 only guards formatting.",
+      "sentinel_target": "deferred"
+    },
+    {
+      "id": "CA-02",
+      "class": "synthetic",
+      "inputs": {
+        "dates": [
+          "2023-01-02",
+          "2023-06-01",
+          "2023-06-02",
+          "2023-09-01",
+          "2023-09-04"
+        ],
+        "closes": [
+          1.5,
+          1.6,
+          16.0,
+          17.6,
+          16.0
+        ],
+        "raw": [
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "events": [
+          {
+            "date": "2023-06-01",
+            "factor": 0.1,
+            "label": "GRUPAMENTO"
+          },
+          {
+            "date": "2023-09-01",
+            "factor": 1.1,
+            "label": "BONIFICAÇÃO"
+          },
+          {
+            "date": "2023-08-01",
+            "factor": 0.5,
+            "label": "DIVIDENDO"
+          }
+        ]
+      },
+      "expected": {
+        "closes": [
+          13.636363636363637,
+          14.545454545454545,
+          14.545454545454545,
+          16.0,
+          16.0
+        ]
+      },
+      "derivation": "Bar 2023-01-02: both events later -> 1.5 / (0.1 x 1.1) = 13.6364. 2023-06-01 (cum date of the grupamento): 1.6 / 0.11 = 14.5455. 2023-06-02: only the bonus is later: 16 / 1.1. 2023-09-01 (cum date of the bonus): 17.6 / 1.1 = 16. 2023-09-04: no later event. The DIVIDENDO row is not a share event and must be ignored (factor 0.5 would halve prices).",
+      "tolerance": {
+        "rel": 1e-12
+      },
+      "tolerance_reason": "Two float divisions; relative 1e-12 is ~5000 ulp, far below any economic difference (R$ 1e-11).",
+      "sentinel_target": "deferred"
+    },
+    {
+      "id": "CA-04",
+      "class": "synthetic",
+      "inputs": {
+        "closes": [
+          100.0,
+          100.0,
+          98.0,
+          99.0
+        ],
+        "divs": {
+          "2": 2.0
+        },
+        "splits": {}
+      },
+      "expected": {
+        "pr": [
+          1.0,
+          1.0,
+          0.98,
+          0.99
+        ],
+        "tr": [
+          1.0,
+          1.0,
+          1.0,
+          1.010204081632653
+        ]
+      },
+      "derivation": "CRSP convention r_t = (P_t + D_t)/P_{t-1} - 1. Ex day: (98 + 2)/100 = 1.0. Next: 99/98 = 1.010204... PR ignores D: 98/100, 99/100.",
+      "tolerance": {
+        "abs": 1e-12
+      },
+      "tolerance_reason": "Three multiplications/divisions; error < 1e-15.",
+      "sentinel_target": "deferred"
+    },
+    {
+      "id": "CA-05",
+      "class": "synthetic",
+      "inputs": {
+        "closes": [
+          100.0,
+          102.0,
+          51.5,
+          52.0
+        ],
+        "divs": {},
+        "splits": {
+          "2": 2.0
+        }
+      },
+      "expected": {
+        "pr": [
+          1.0,
+          1.02,
+          1.03,
+          1.04
+        ],
+        "tr": [
+          1.0,
+          1.02,
+          1.03,
+          1.04
+        ]
+      },
+      "derivation": "Split day return = 2 x 51.5 / 102 - 1 = 0.0098039 (index 1.02 x 103/102 = 1.03); then 1.03 x 52/51.5 = 1.04.",
+      "tolerance": {
+        "abs": 1e-12
+      },
+      "tolerance_reason": "Few float operations.",
+      "sentinel_target": "deferred"
+    },
+    {
+      "id": "CA-07",
+      "class": "synthetic",
+      "inputs": {
+        "dates": [
+          "2024-01-02",
+          "2024-03-01",
+          "2024-06-03",
+          "2024-09-02",
+          "2024-11-01"
+        ],
+        "closes": [
+          100.0,
+          100.0,
+          50.0,
+          50.0,
+          50.0
+        ],
+        "divs": {
+          "1": 2.0,
+          "3": 0.5
+        },
+        "splits": {
+          "2": 2.0
+        },
+        "today": "2024-11-08"
+      },
+      "expected": {
+        "dy_12m": 0.03
+      },
+      "derivation": "Proceeds inside (today-365, today]: 2.0 at 2024-03-01 (before the 2:1 split -> 1.0 per current share) and 0.5 at 2024-09-02 (after the split, unchanged). (1.0 + 0.5) / last close 50 = 0.03. Without the restatement it would be 2.5/50 = 0.05.",
+      "tolerance": {
+        "abs": 1e-12
+      },
+      "tolerance_reason": "Exact arithmetic.",
+      "sentinel_target": "deferred"
+    },
+    {
+      "id": "CA-08",
+      "class": "synthetic",
+      "inputs": {
+        "entries": [
+          {
+            "trade_date": "2024-01-10",
+            "kind": "BUY",
+            "ticker": "TEST3",
+            "qty": 100,
+            "price": 30.0
+          },
+          {
+            "trade_date": "2024-02-10",
+            "kind": "SPLIT",
+            "ticker": "TEST3",
+            "price": 3
+          },
+          {
+            "trade_date": "2024-03-10",
+            "kind": "SELL",
+            "ticker": "TEST3",
+            "qty": 100,
+            "price": 12.0
+          },
+          {
+            "trade_date": "2024-04-10",
+            "kind": "BUY",
+            "ticker": "TEST3",
+            "qty": 100,
+            "price": 14.0
+          },
+          {
+            "trade_date": "2024-05-10",
+            "kind": "JCP",
+            "ticker": "TEST3",
+            "amount": 100.0
+          },
+          {
+            "trade_date": "2024-05-11",
+            "kind": "DIVIDEND",
+            "ticker": "TEST3",
+            "amount": 50.0
+          },
+          {
+            "trade_date": "2024-06-10",
+            "kind": "SPLIT",
+            "ticker": "TEST3",
+            "price": 0.1
+          }
+        ]
+      },
+      "expected": {
+        "qty": 30.0,
+        "avg": 113.33333333333333,
+        "realized": 200.0,
+        "income": 150.0,
+        "cost": 3400.0
+      },
+      "derivation": "100 @ 30 (cost 3000). Split 3: 300 @ 10. Sell 100 @ 12: realized 100 x (12 - 10) = 200; 200 @ 10. Buy 100 @ 14: (2000 + 1400)/300 = 11.3333. Grupamento 0.1: 30 shares @ 113.333 (cost 3400 unchanged). JCP typed as 100 enters income as 100: the ledger stores the amount the user types and applies no IRRF (it does not know whether it is gross or net).",
+      "tolerance": {
+        "abs": 1e-09
+      },
+      "tolerance_reason": "Average cost goes through a repeating decimal (/300 then /0.1); 1e-9 R$ is far below a cent.",
+      "sentinel_target": "deferred"
+    }
+  ]
+}

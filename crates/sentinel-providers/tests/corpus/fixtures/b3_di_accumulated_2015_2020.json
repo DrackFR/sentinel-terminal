@@ -1,0 +1,105 @@
+{
+  "publisher": "B3 S.A., Calculadora de Renda Fixa (calculadorarendafixa.com.br, page title 'CALC Powered by B3'): accumulated DI (CDI) factor between two dates at 100% of the DI rate",
+  "retrieved": "2026-11-10",
+  "note": "The BCB 'Calculadora do cidadão' (correção pelo CDI) was not used: it answers only to a form submission, which was not made. The official BCB check of these periods is SGS 4391 (fixture bcb_sgs_cdi_2015_2020).",
+  "intervals": [
+    {
+      "start": "2015-01-02",
+      "end": "2016-01-04",
+      "url": "https://calculadorarendafixa.com.br/calculadora/di/calculo?dataInicio=2015-01-02&dataFim=2016-01-04&percentual=100.00&valor=1000.00",
+      "answer": {
+        "dataInicial": "02/01/2015",
+        "dataFinal": "04/01/2016",
+        "percentual": "100.00",
+        "fator": "1.13239158",
+        "taxa": "13.24",
+        "valorBase": "1000.00",
+        "valorCalculado": "1132.39"
+      }
+    },
+    {
+      "start": "2016-01-04",
+      "end": "2017-01-02",
+      "url": "https://calculadorarendafixa.com.br/calculadora/di/calculo?dataInicio=2016-01-04&dataFim=2017-01-02&percentual=100.00&valor=1000.00",
+      "answer": {
+        "dataInicial": "04/01/2016",
+        "dataFinal": "02/01/2017",
+        "percentual": "100.00",
+        "fator": "1.13999103",
+        "taxa": "14.00",
+        "valorBase": "1000.00",
+        "valorCalculado": "1139.99"
+      }
+    },
+    {
+      "start": "2015-01-02",
+      "end": "2017-01-02",
+      "url": "https://calculadorarendafixa.com.br/calculadora/di/calculo?dataInicio=2015-01-02&dataFim=2017-01-02&percentual=100.00&valor=1000.00",
+      "answer": {
+        "dataInicial": "02/01/2015",
+        "dataFinal": "02/01/2017",
+        "percentual": "100.00",
+        "fator": "1.29091624",
+        "taxa": "29.09",
+        "valorBase": "1000.00",
+        "valorCalculado": "1290.91"
+      }
+    },
+    {
+      "start": "2020-01-02",
+      "end": "2021-01-04",
+      "url": "https://calculadorarendafixa.com.br/calculadora/di/calculo?dataInicio=2020-01-02&dataFim=2021-01-04&percentual=100.00&valor=1000.00",
+      "answer": {
+        "dataInicial": "02/01/2020",
+        "dataFinal": "04/01/2021",
+        "percentual": "100.00",
+        "fator": "1.02757816",
+        "taxa": "2.76",
+        "valorBase": "1000.00",
+        "valorCalculado": "1027.57"
+      }
+    },
+    {
+      "start": "2020-08-06",
+      "end": "2020-08-13",
+      "url": "https://calculadorarendafixa.com.br/calculadora/di/calculo?dataInicio=2020-08-06&dataFim=2020-08-13&percentual=100.00&valor=1000.00",
+      "answer": {
+        "dataInicial": "06/08/2020",
+        "dataFinal": "13/08/2020",
+        "percentual": "100.00",
+        "fator": "1.00037351",
+        "taxa": "0.04",
+        "valorBase": "1000.00",
+        "valorCalculado": "1000.37"
+      }
+    },
+    {
+      "start": "2015-12-30",
+      "end": "2016-01-05",
+      "url": "https://calculadorarendafixa.com.br/calculadora/di/calculo?dataInicio=2015-12-30&dataFim=2016-01-05&percentual=100.00&valor=1000.00",
+      "answer": {
+        "dataInicial": "30/12/2015",
+        "dataFinal": "05/01/2016",
+        "percentual": "100.00",
+        "fator": "1.00157571",
+        "taxa": "0.16",
+        "valorBase": "1000.00",
+        "valorCalculado": "1001.57"
+      }
+    },
+    {
+      "start": "2020-12-23",
+      "end": "2021-01-04",
+      "url": "https://calculadorarendafixa.com.br/calculadora/di/calculo?dataInicio=2020-12-23&dataFim=2021-01-04&percentual=100.00&valor=1000.00",
+      "answer": {
+        "dataInicial": "23/12/2020",
+        "dataFinal": "04/01/2021",
+        "percentual": "100.00",
+        "fator": "1.00044822",
+        "taxa": "0.04",
+        "valorBase": "1000.00",
+        "valorCalculado": "1000.44"
+      }
+    }
+  ]
+}
