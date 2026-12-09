@@ -35,7 +35,7 @@ use arrow_schema::{DataType, Field, Schema, TimeUnit};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::shm::WritableRegion;
+use crate::sys::mmap::WritableRegion;
 use crate::SQuantError;
 
 /// File extension of region files.
@@ -446,20 +446,8 @@ pub fn write_batch(batch: &RecordBatch) -> Result<ShmBatch, SQuantError> {
             (region_id, path, region)
         }
     };
-    {
-        let dst = region.bytes_mut();
-        let mut offset = 0;
-        for buffer in &buffers {
-            let end = offset + buffer.len();
-            let Some(slot) = dst.get_mut(offset..end) else {
-                return Err(SQuantError::Shm(
-                    "encoded stream overflowed its region".into(),
-                ));
-            };
-            slot.copy_from_slice(buffer.as_slice());
-            offset = end;
-        }
-    }
+    let chunks: Vec<&[u8]> = buffers.iter().map(Buffer::as_slice).collect();
+    region.write_chunks(&chunks)?;
     drop(region);
     Ok(ShmBatch {
         descriptor: ShmBatchDescriptor {

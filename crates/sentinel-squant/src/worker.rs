@@ -18,7 +18,7 @@ use crate::SQuantError;
 /// Python module run by every pool worker.
 pub(crate) const WORKER_MODULE: &str = "squant._runtime.worker";
 /// Maximum time between spawn and the `ready` frame.
-pub(crate) const STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
+pub(crate) const STARTUP_TIMEOUT: Duration = Duration::from_secs(5);
 const STDERR_BUFFER_LINES: usize = 2_048;
 
 /// Everything that must match for a warm worker to be reused by a job.
@@ -143,7 +143,7 @@ impl Worker {
         };
         // MF-2: no secret (the job nonce) goes to a worker that is still dumpable or traced.
         #[cfg(target_os = "linux")]
-        if let Err(e) = crate::unix_proc::verify_non_dumpable(pid) {
+        if let Err(e) = crate::sys::unix::verify_non_dumpable(pid) {
             instance.terminate_tree();
             kill_tree(&mut child);
             return Err(e);

@@ -93,7 +93,7 @@ pub(crate) struct SandboxInstance {
     pub(crate) shm_scope: String,
     pub(crate) shm_dir: PathBuf,
     #[cfg(windows)]
-    job: Option<crate::win_job::JobObject>,
+    job: Option<crate::sys::windows::JobObject>,
     /// Session (= process group) id of the sandbox: its leader's PID (Unix).
     #[cfg(unix)]
     leader: i32,
@@ -109,7 +109,7 @@ impl SandboxInstance {
             job.terminate();
         }
         #[cfg(target_os = "linux")]
-        crate::unix_proc::sweep_session(self.leader);
+        crate::sys::unix::sweep_session(self.leader);
         #[cfg(all(unix, not(target_os = "linux")))]
         if let Some(pid) = rustix::process::Pid::from_raw(self.leader) {
             let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
@@ -124,6 +124,10 @@ impl Drop for SandboxInstance {
         crate::shm_bridge::release_scope(&self.shm_scope, &self.shm_dir);
     }
 }
+
+/// Interpreter flags of every sandboxed process: `-I`, `-B` (no bytecode written; `-I` makes
+/// CPython ignore PYTHONDONTWRITEBYTECODE, §4.1 A2.1 review fix B2), unbuffered, UTF-8 mode.
+pub(crate) const WORKER_PYTHON_FLAGS: [&str; 5] = ["-I", "-B", "-u", "-X", "utf8"];
 
 /// Active-process ceiling of a sandbox tree that may create processes (§4.1 A2-r3).
 #[cfg(windows)]
@@ -168,7 +172,7 @@ pub(crate) fn spawn_sandboxed(spawn: SandboxSpawn) -> Result<SandboxChild, SQuan
     let mut child = child;
     #[cfg(windows)]
     {
-        let job = crate::win_job::JobObject::new(
+        let job = crate::sys::windows::JobObject::new(
             spawn.limits.max_ram_mb.saturating_mul(1024 * 1024),
             spawn.limits.max_cpu_percent,
             if spawn.allow_subprocess {
@@ -177,14 +181,17 @@ pub(crate) fn spawn_sandboxed(spawn: SandboxSpawn) -> Result<SandboxChild, SQuan
                 1
             },
         )
-        .and_then(|job| match child.raw_handle() {
-            Some(handle) => crate::win_job::protect_process(handle)
-                .and_then(|()| job.assign(handle))
-                .and_then(|()| crate::win_job::resume_process(pid))
-                .map(|()| job),
-            None => Err(SQuantError::Spawn(
-                "worker exited before job assignment".into(),
-            )),
+        .and_then(|job| {
+            crate::sys::windows::protect_process(&child)
+                .and_then(|()| job.assign(&child))
+                // Still suspended: it must already be in its job before its first instruction.
+                .and_then(|()| match crate::sys::windows::is_in_job(&child) {
+                    Ok(true) => Ok(()),
+                    Ok(false) => Err(SQuantError::Spawn("worker is not in its Job Object".into())),
+                    Err(e) => Err(e),
+                })
+                .and_then(|()| crate::sys::windows::resume_process(pid))
+                .map(|()| job)
         });
         match job {
             Ok(job) => instance.job = Some(job),
@@ -280,7 +287,8 @@ impl SandboxedCommand {
         read_allowed.push(instance.shm_dir.clone());
         let mut command = tokio::process::Command::new(&env.interpreter);
         command
-            .args(["-I", "-B", "-u", "-X", "utf8", "-m", &spec.module])
+            .args(WORKER_PYTHON_FLAGS)
+            .args(["-m", &spec.module])
             .args(&spec.args)
             .env_clear()
             .stdin(Stdio::piped())
@@ -426,7 +434,7 @@ const MAX_BLAS_THREADS: usize = 4;
 fn platform_setup(command: &mut tokio::process::Command) {
     // Own session and process group (§4.1 A2-r3): `kill_tree` signals the group and the
     // session sweep finds every descendant that did not leave the session.
-    crate::unix_proc::new_session(command);
+    crate::sys::unix::new_session(command);
 }
 
 #[cfg(windows)]

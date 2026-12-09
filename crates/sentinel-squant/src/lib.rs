@@ -30,14 +30,10 @@ pub mod redact;
 pub mod runtime;
 mod sandbox;
 pub mod scratch;
-mod shm;
 pub mod shm_bridge;
-#[cfg(unix)]
-#[doc(hidden)]
-pub mod unix_proc;
+mod startup;
+mod sys;
 pub mod uv_env;
-#[cfg(windows)]
-mod win_job;
 mod worker;
 
 pub use dot_widgets::{
@@ -47,7 +43,8 @@ pub use egress::{EgressRule, NetworkPolicy};
 pub use error::SQuantError;
 pub use host_services::{HostCallContext, HostCallReply, HostFuture, HostService};
 pub use integrity::{
-    install_policy_key_source, read_record, write_record, PolicyKeySource, PolicyMacKey, RecordType,
+    install_record_tag_source, read_record, write_record, RecordTag, RecordTagRequest,
+    RecordTagSource, RecordType,
 };
 pub use jobs::{JobEvent, JobExit, JobHandle, JobId, JobKind, JobPriority, JobSpec, LogLevel};
 pub use limits::WorkerResourceLimits;

@@ -177,7 +177,7 @@ impl WorkerPool {
         config.maxima.validate()?;
         // Re-parented sandbox descendants come back to the host (§4.1 A2-r3, MF-3e).
         #[cfg(target_os = "linux")]
-        crate::unix_proc::become_subreaper();
+        crate::sys::unix::become_subreaper();
         let roots = config.roots.validated()?;
         if roots != runtime.sandbox_roots().validated()? {
             return Err(SQuantError::InvalidJobSpec(
@@ -425,7 +425,7 @@ fn prepare(
     spec: JobSpec,
 ) -> Result<PreparedJob, SQuantError> {
     // §4.8.1: without the policy key nothing runs (fail closed).
-    crate::integrity::require_key()?;
+    crate::integrity::require_tags()?;
     let project_root = spec
         .project_root
         .as_deref()
@@ -673,7 +673,7 @@ impl PoolInner {
                     let _ = tokio::task::spawn_blocking(|| {
                         shm_bridge::sweep(SHM_SWEEP_AGE);
                         #[cfg(target_os = "linux")]
-                        crate::unix_proc::reap_orphans();
+                        crate::sys::unix::reap_orphans();
                     })
                     .await;
                     last_sweep = Instant::now();
@@ -1212,4 +1212,12 @@ mod tests {
         assert!(!valid_dotted("a..b"));
         assert!(!valid_dotted("1abc"));
     }
+}
+
+/// Linux: whether this host process is a child subreaper (`PR_GET_CHILD_SUBREAPER`, §4.1).
+#[cfg(target_os = "linux")]
+#[doc(hidden)]
+#[must_use]
+pub fn host_is_child_subreaper() -> bool {
+    crate::sys::unix::host_is_child_subreaper()
 }

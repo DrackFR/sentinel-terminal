@@ -1,7 +1,7 @@
 //! Per-project scratch store with quota (§4.10).
 //!
 //! Layout: `<squant_scratch>/<project_id | _session>/scratch.duckdb` + `artifacts/` (+ `tmp/`,
-//! the worker's temporary directory). The Python side (`squant.scratch`) opens the scratch
+//! the worker's temporary directory). The Python side (`squant._scratch`, exported as `sq.scratch`) opens the scratch
 //! DuckDB read-write with production attached `READ_ONLY` and refuses writes past the quota
 //! with `ScratchQuotaExceeded` (an `OSError`); the host refuses to dispatch jobs of a project
 //! whose scratch is already over quota.

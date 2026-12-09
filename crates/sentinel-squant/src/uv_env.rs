@@ -29,13 +29,22 @@ const MARKER: &str = "squant-env.json";
 const UV_RUNTIME: &str = include_str!("../../../python/squant/uv-runtime.toml");
 /// Version of the env bootstrap model (top-level `sitecustomize` from the `squant` wheel,
 /// managed base interpreter); part of every fingerprint.
-const BOOTSTRAP_VERSION: &str = "squant-sitecustomize-v3";
+const BOOTSTRAP_VERSION: &str = "squant-sitecustomize-v5";
 /// Host proxy variables passed to `uv` for online provisioning only (§4.5 A2-r3 MF-4).
 const UV_PROXY_VARS: [&str; 4] = ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY"];
 /// Contents of the host-owned `<squant_home>/uv/uv.toml` (used in place of every user- and
 /// system-level uv configuration file).
 const HOST_UV_TOML: &str =
     "# Written by Sentinel. Used in place of every user/system uv.toml (SPEC-0009 §4.5).\n";
+/// Flags of every interpreter the host itself runs (licence audit, `sys.path` probe,
+/// `compileall`): `-I` (no `PYTHON*` variables, no script dir on `sys.path`), `-S` (no `site`,
+/// so no env code runs) and `-B` (no bytecode written: `-I` makes CPython ignore
+/// `PYTHONDONTWRITEBYTECODE`; §4.5 A2.1 review fix, B2).
+pub const HOST_PYTHON_FLAGS: [&str; 3] = ["-I", "-S", "-B"];
+
+/// The first-sorting `.pth` the `squant` wheel installs: it imports the guard before any other
+/// `.pth` line runs (§4.8 A2.1 TL-3).
+pub const SANDBOX_PTH: &str = crate::startup::SANDBOX_PTH;
 /// Name of the base (no extra) layer.
 pub const CORE_LAYER: &str = "core";
 
@@ -730,7 +739,7 @@ impl UvProvisioner {
                 "the numpy1 legacy profile needs its own lock (later spec)".into(),
             ));
         }
-        crate::integrity::require_key()?;
+        crate::integrity::require_tags()?;
         let fingerprint = self.fingerprint_of(&project, &req)?;
         let dir = self.env_dir(req.profile, &fingerprint);
         let _serial = self.serial.lock().await;
@@ -771,20 +780,23 @@ impl UvProvisioner {
         // guard package is byte-compiled first, so an interpreter started without `-B` (a child
         // run with `-I` ignores PYTHONDONTWRITEBYTECODE) finds valid bytecode and writes none.
         precompile_guard(&dir).await?;
-        let startup = startup_listing(&dir)?;
-        let name = dir
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        crate::integrity::write_record(
-            &crate::integrity::env_startup_path(&self.home, &dir),
-            RecordType::EnvStartup,
-            &name,
-            startup.as_bytes(),
-        )?;
+        // The marker lives in the env root, a watched directory: it is written first so the
+        // record lists it; without a valid record the env is never used (spawn refuses it).
         tokio::fs::write(dir.join(MARKER), text)
             .await
             .map_err(|e| SQuantError::io("write env marker", e))?;
+        let recorded = env_startup_body(&dir).and_then(|startup| {
+            crate::integrity::write_record(
+                &crate::integrity::env_startup_path(&self.home, &dir),
+                RecordType::EnvStartup,
+                &env_scope(&dir),
+                startup.as_bytes(),
+            )
+        });
+        if let Err(e) = recorded {
+            let _ = tokio::fs::remove_file(dir.join(MARKER)).await;
+            return Err(e);
+        }
         let _ = progress.send(ProvisionEvent::Ready(fingerprint)).await;
         Ok(fingerprint)
     }
@@ -854,6 +866,8 @@ impl UvProvisioner {
             run_uv(pip, progress).await?;
         }
 
+        // pyvenv.cfg selects the interpreter every later step runs: check it first (rule item 1).
+        self.check_pyvenv_cfg(dir, project)?;
         let violations = self.audit(dir, &project.allowlist).await?;
         let mut fatal = None;
         for v in violations {
@@ -882,13 +896,18 @@ impl UvProvisioner {
         } else {
             "environment package"
         };
-        check_startup_code(&site, what)?;
+        check_startup_code(dir, &site, what)?;
         self.check_guard(&site)
     }
 
     /// The env's top-level `sitecustomize` package must be exactly the shipped one, and no
-    /// other start-up module may exist (§4.8 A2-r3 MF-3c).
+    /// other start-up module may exist (§4.8 A2-r3 MF-3c); its files are listed with these
+    /// hashes in the `squant` wheel's RECORD and in no other distribution's; no bytecode
+    /// exists for them yet (§4.8 rule item 4, A2.1 review fix).
     fn check_guard(&self, site: &Path) -> Result<(), SQuantError> {
+        if site.join("squant").exists() || site.join("sitecustomize").exists() {
+            self.check_start_up_records(site)?;
+        }
         for rel in [
             ["sitecustomize", "__init__.py"].as_slice(),
             ["sitecustomize", "_guard.py"].as_slice(),
@@ -929,6 +948,86 @@ impl UvProvisioner {
         Ok(())
     }
 
+    /// Rule item 1 (A2.1 review fix, nit 2): `pyvenv.cfg` is byte-for-byte what the pinned uv
+    /// writes for this env, with `home` pinned to the managed install; the recorded search path
+    /// before the site directories lies under that install.
+    fn check_pyvenv_cfg(
+        &self,
+        env_dir: &Path,
+        project: &ResolvedProject,
+    ) -> Result<(), SQuantError> {
+        let actual = std::fs::read_to_string(env_dir.join("pyvenv.cfg")).unwrap_or_default();
+        let installs = self.uv_home().join("python");
+        let install = managed_install_dir(&installs, &self.python_version()?)
+            .ok_or_else(|| SQuantError::Provision("managed interpreter missing".into()))?;
+        let prompt = project_name(&project.dir).unwrap_or_else(|| project.id.clone());
+        let expected = crate::startup::expected_pyvenv_cfg(
+            &actual,
+            &install,
+            &self.uv.version,
+            &self.python_version()?,
+            &prompt,
+        );
+        if expected.as_deref() != Some(actual.as_str()) {
+            return Err(SQuantError::Provision(format!(
+                "{} is not the file uv wrote for this environment",
+                env_dir.join("pyvenv.cfg").display()
+            )));
+        }
+        Ok(())
+    }
+
+    fn check_start_up_records(&self, site: &Path) -> Result<(), SQuantError> {
+        let mut owners: Vec<(String, String, String)> = Vec::new(); // (dist, path, sha256-b64)
+        for entry in std::fs::read_dir(site)
+            .map_err(|e| SQuantError::io("read site-packages", e))?
+            .flatten()
+        {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !name.ends_with(".dist-info") {
+                continue;
+            }
+            let record = std::fs::read_to_string(entry.path().join("RECORD")).unwrap_or_default();
+            for line in record.lines() {
+                let mut fields = line.split(',');
+                let (Some(path), Some(hash)) = (fields.next(), fields.next()) else {
+                    continue;
+                };
+                owners.push((name.clone(), path.replace('\\', "/"), hash.to_owned()));
+            }
+        }
+        for rel in STARTUP_MODULE_FILES {
+            let rel_path = rel.join("/");
+            let shipped = rel
+                .iter()
+                .fold(self.squant_project.join("src"), |p, c| p.join(c));
+            let expected = sha256_file(&shipped)
+                .map(|d| format!("sha256={}", urlsafe_b64(&d)))
+                .ok_or_else(|| SQuantError::Provision(format!("cannot hash shipped {rel_path}")))?;
+            let listed: Vec<&(String, String, String)> =
+                owners.iter().filter(|(_, p, _)| *p == rel_path).collect();
+            let ok =
+                listed.len() == 1 && listed[0].0.starts_with("squant-") && listed[0].2 == expected;
+            if !ok {
+                return Err(SQuantError::Provision(format!(
+                    "{rel_path} is not owned by the squant wheel alone with the shipped bytes"
+                )));
+            }
+            let dir = rel[..rel.len() - 1]
+                .iter()
+                .fold(site.to_path_buf(), |p, c| p.join(c));
+            let stem = rel[rel.len() - 1].trim_end_matches(".py");
+            let cached =
+                dir.join("__pycache__").is_dir() || dir.join(format!("{stem}.pyc")).exists();
+            if cached {
+                return Err(SQuantError::Provision(format!(
+                    "{rel_path}: bytecode present before provisioning compiled it"
+                )));
+            }
+        }
+        Ok(())
+    }
+
     /// `<squant_home>/uv`.
     fn uv_home(&self) -> PathBuf {
         self.home.join("uv")
@@ -964,7 +1063,12 @@ impl UvProvisioner {
             let mut cmd = self.uv_command(offline)?;
             cmd.args(["python", "install", "--color", "never"]);
             if reinstall {
-                // An installation without a manifest is not trusted: replace it.
+                // An installation without a manifest is not trusted: replace it from scratch
+                // (a reinstall over it could keep planted files, which the new manifest would
+                // then record as legitimate).
+                if let Some(old) = &existing {
+                    let _ = tokio::fs::remove_dir_all(old).await;
+                }
                 cmd.arg("--reinstall");
             }
             cmd.arg(&version);
@@ -983,10 +1087,29 @@ impl UvProvisioner {
         }
         let dir = managed_install_dir(&installs, &version)
             .ok_or_else(|| SQuantError::Provision(format!("Python {version} is not installed")))?;
-        let home = self.home.clone();
-        tokio::task::spawn_blocking(move || verify_manifest(&home, &dir))
+        let (home, check_dir) = (self.home.clone(), dir.clone());
+        let verified = tokio::task::spawn_blocking(move || verify_full_manifest(&home, &check_dir))
             .await
-            .map_err(|e| SQuantError::Provision(format!("manifest task failed: {e}")))?
+            .map_err(|e| SQuantError::Provision(format!("manifest task failed: {e}")))?;
+        match verified {
+            Ok(_) => Ok(()),
+            Err(SQuantError::PolicyTampered { .. }) => {
+                // One rule (§4.5 A2.1 TL-2): reinstall the interpreter from the host uv cache,
+                // write a new manifest, discard every env built on it; then continue.
+                let _ = discard_interpreter(&self.home, &dir);
+                let _ = tokio::fs::remove_dir_all(&dir).await;
+                let mut cmd = self.uv_command(offline)?;
+                cmd.args(["python", "install", "--color", "never", "--reinstall"])
+                    .arg(&version);
+                run_uv(cmd, progress).await?;
+                precompile_stdlib(&dir).await?;
+                let home = self.home.clone();
+                tokio::task::spawn_blocking(move || write_manifest(&home, &dir))
+                    .await
+                    .map_err(|e| SQuantError::Provision(format!("manifest task failed: {e}")))?
+            }
+            Err(e) => Err(e),
+        }
     }
 
     /// A host `uv` process isolated from every user-writable uv location (§4.5 A2-r3 MF-4):
@@ -1016,31 +1139,7 @@ impl UvProvisioner {
         }
         let mut cmd = tokio::process::Command::new(self.uv.path());
         cmd.env_clear();
-        if let Some(root) = std::env::var_os("SYSTEMROOT") {
-            cmd.env("SYSTEMROOT", root);
-        }
-        let tmp = uv.join("tmp");
-        cmd.env("TEMP", &tmp)
-            .env("TMP", &tmp)
-            .env("TMPDIR", &tmp)
-            .env("UV_CONFIG_FILE", &config)
-            .env("UV_CACHE_DIR", uv.join("cache"))
-            .env("UV_PYTHON_INSTALL_DIR", uv.join("python"))
-            .env("UV_PYTHON_CACHE_DIR", uv.join("python-cache"))
-            .env("UV_PYTHON_BIN_DIR", uv.join("python-bin"))
-            .env("UV_TOOL_DIR", uv.join("tools"))
-            .env("UV_TOOL_BIN_DIR", uv.join("tools-bin"))
-            .env("UV_CREDENTIALS_DIR", uv.join("credentials"))
-            .env("UV_PYTHON_PREFERENCE", "only-managed")
-            .env("UV_PYTHON_DOWNLOADS", "manual")
-            .env("UV_LINK_MODE", "copy")
-            .env("UV_NO_EDITABLE", "1")
-            .env("UV_NO_PROGRESS", "1");
-        if cfg!(unix) {
-            cmd.env("HOME", uv.join("home"));
-        } else {
-            cmd.env("USERPROFILE", uv.join("home"));
-        }
+        cmd.envs(uv_isolated_env(&self.home));
         if offline {
             cmd.arg("--offline");
         } else {
@@ -1078,7 +1177,8 @@ impl UvProvisioner {
             audit.env("SYSTEMROOT", root);
         }
         let output = audit
-            .args(["-I", "-S", "-B", "-X", "utf8"])
+            .args(HOST_PYTHON_FLAGS)
+            .args(["-X", "utf8"])
             .arg(&script)
             .arg("--env")
             .arg(env)
@@ -1104,6 +1204,24 @@ impl UvProvisioner {
         Ok(report.violations)
     }
 
+    /// Test hook (§7 A2.1 review fix, B2): runs the licence audit and the `sys.path` probe
+    /// exactly as provisioning runs them, against an installed env.
+    #[doc(hidden)]
+    pub async fn run_host_interpreters_for_tests(
+        &self,
+        env: &InstalledEnv,
+    ) -> Result<(), SQuantError> {
+        let allowlist = self.squant_project.join("license-allowlist.toml");
+        self.audit(&env.dir, &allowlist).await?;
+        let site = site_packages(&env.dir)
+            .ok_or_else(|| SQuantError::Provision("environment has no site-packages".into()))?;
+        let (python, dir) = (venv_python(&env.dir), env.dir.clone());
+        tokio::task::spawn_blocking(move || crate::startup::probe_search_path(&python, &dir, &site))
+            .await
+            .map_err(|e| SQuantError::Provision(format!("probe task failed: {e}")))?
+            .map(|_| ())
+    }
+
     /// Ready environments under `<squant_home>/envs`.
     pub fn installed(&self) -> Result<Vec<(VenvProfile, EnvFingerprint)>, SQuantError> {
         let envs = self.home.join("envs");
@@ -1119,19 +1237,6 @@ impl UvProvisioner {
         out.sort_by_key(|(p, f)| (*p, f.0));
         Ok(out)
     }
-}
-
-/// Names of `.pth` files in a `site-packages` directory.
-fn pth_files(site: &Path) -> std::collections::BTreeSet<String> {
-    std::fs::read_dir(site)
-        .map(|entries| {
-            entries
-                .flatten()
-                .filter_map(|e| e.file_name().into_string().ok())
-                .filter(|n| n.ends_with(".pth") && !n.starts_with('.'))
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 /// `(registry, local)` package names of a `uv.lock`: registry packages are installed
@@ -1233,21 +1338,12 @@ fn source_digest(project: &Path, trees: &[PathBuf]) -> Result<[u8; 32], SQuantEr
     Ok(h.finalize().into())
 }
 
-/// Every `.pth` file of an env must be free of executable lines: `site` runs them before
-/// `sitecustomize` installs the guard (§4.8 A2-r3 MF-3c, review finding I4).
-fn check_startup_code(site: &Path, what: &str) -> Result<(), SQuantError> {
-    for name in pth_files(site) {
-        let text = std::fs::read_to_string(site.join(&name)).unwrap_or_default();
-        if text
-            .lines()
-            .any(|l| l.starts_with("import ") || l.starts_with("import\t"))
-        {
-            return Err(SQuantError::Provision(format!(
-                "{what} ships an executable .pth file ({name})"
-            )));
-        }
+/// The §4.8 start-up rule (A2.1 review fix, B1): a violation fails provisioning naming the file.
+fn check_startup_code(env_dir: &Path, site: &Path, what: &str) -> Result<(), SQuantError> {
+    match crate::startup::rule_violation(env_dir, site) {
+        Some(violation) => Err(SQuantError::Provision(format!("{what}: {violation}"))),
+        None => Ok(()),
     }
-    Ok(())
 }
 
 /// The managed CPython installation for `version` under `installs`, if any.
@@ -1278,31 +1374,164 @@ fn install_python(install: &Path) -> PathBuf {
 /// extracted `.py` files, so any interpreter run without `-B` would rewrite them (and break the
 /// manifest); after this, no import rewrites a `.pyc`.
 async fn precompile_stdlib(install: &Path) -> Result<(), SQuantError> {
+    let stdlib = if cfg!(windows) {
+        install.join("Lib")
+    } else {
+        install.join("lib").join("python3.12")
+    };
+    run_compileall(
+        &install_python(install),
+        &[stdlib],
+        "the managed interpreter",
+    )
+    .await?;
+    // lib2to3's grammar pickles are written on first import: create them before the manifest.
     let mut cmd = tokio::process::Command::new(install_python(install));
     cmd.env_clear();
     if let Some(root) = std::env::var_os("SYSTEMROOT") {
         cmd.env("SYSTEMROOT", root);
     }
     let output = cmd
-        .args(["-I", "-S", "-c"])
-        .arg(
-            "import compileall, sys, sysconfig\n\
-             compileall.compile_dir(sysconfig.get_paths()['stdlib'], quiet=2, workers=0)\n",
-        )
+        .args(HOST_PYTHON_FLAGS)
+        .args(["-c", "import lib2to3.pygram"])
         .stdin(Stdio::null())
         .kill_on_drop(true)
         .output()
         .await
-        .map_err(|e| SQuantError::io("precompile the managed interpreter", e))?;
+        .map_err(|e| SQuantError::io("prepare lib2to3 grammar", e))?;
     if output.status.success() {
         Ok(())
     } else {
         Err(SQuantError::Provision(format!(
-            "precompiling the managed interpreter failed: {}",
+            "preparing the lib2to3 grammar failed: {}",
             String::from_utf8_lossy(&output.stderr).trim()
         )))
     }
 }
+
+/// `<python> -I -S -B -m compileall -q -f -j 1 --invalidation-mode checked-hash <dir>` with a
+/// cleared environment (§4.5 A2.1 review fix, B2): every `.pyc` hash-checked, written once,
+/// deterministically (single job), before the record that lists it.
+async fn run_compileall(python: &Path, targets: &[PathBuf], what: &str) -> Result<(), SQuantError> {
+    let mut cmd = tokio::process::Command::new(python);
+    cmd.env_clear();
+    if let Some(root) = std::env::var_os("SYSTEMROOT") {
+        cmd.env("SYSTEMROOT", root);
+    }
+    let output = cmd
+        .args(HOST_PYTHON_FLAGS)
+        .args(COMPILEALL_ARGS)
+        .args(targets)
+        .stdin(Stdio::null())
+        .kill_on_drop(true)
+        .output()
+        .await
+        .map_err(|e| SQuantError::io("byte-compile", e))?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(SQuantError::Provision(format!(
+            "byte-compiling {what} failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        )))
+    }
+}
+
+/// The variables of every host `uv` process (§4.5 A2-r3 MF-4, A2.1 review fix B2): host-owned
+/// config, cache, interpreter, tool and credential dirs under `<squant_home>/uv`, managed
+/// interpreters only, copy link mode, no editable installs, no bytecode written by any Python
+/// `uv` starts, and the OS minimum. `UV_COMPILE_BYTECODE` is never set.
+fn uv_isolated_env(home: &Path) -> Vec<(String, std::ffi::OsString)> {
+    let uv = home.join("uv");
+    let tmp = uv.join("tmp").into_os_string();
+    let mut vars: Vec<(String, std::ffi::OsString)> = vec![
+        ("TEMP".into(), tmp.clone()),
+        ("TMP".into(), tmp.clone()),
+        ("TMPDIR".into(), tmp),
+        ("UV_CONFIG_FILE".into(), uv.join("uv.toml").into_os_string()),
+        ("UV_CACHE_DIR".into(), uv.join("cache").into_os_string()),
+        (
+            "UV_PYTHON_INSTALL_DIR".into(),
+            uv.join("python").into_os_string(),
+        ),
+        (
+            "UV_PYTHON_CACHE_DIR".into(),
+            uv.join("python-cache").into_os_string(),
+        ),
+        (
+            "UV_PYTHON_BIN_DIR".into(),
+            uv.join("python-bin").into_os_string(),
+        ),
+        ("UV_TOOL_DIR".into(), uv.join("tools").into_os_string()),
+        (
+            "UV_TOOL_BIN_DIR".into(),
+            uv.join("tools-bin").into_os_string(),
+        ),
+        (
+            "UV_CREDENTIALS_DIR".into(),
+            uv.join("credentials").into_os_string(),
+        ),
+        ("UV_PYTHON_PREFERENCE".into(), "only-managed".into()),
+        ("UV_PYTHON_DOWNLOADS".into(), "manual".into()),
+        ("UV_LINK_MODE".into(), "copy".into()),
+        ("UV_NO_EDITABLE".into(), "1".into()),
+        ("UV_NO_PROGRESS".into(), "1".into()),
+        ("PYTHONDONTWRITEBYTECODE".into(), "1".into()),
+    ];
+    if let Some(root) = std::env::var_os("SYSTEMROOT") {
+        vars.push(("SYSTEMROOT".into(), root));
+    }
+    if cfg!(unix) {
+        vars.push(("HOME".into(), uv.join("home").into_os_string()));
+    } else {
+        vars.push(("USERPROFILE".into(), uv.join("home").into_os_string()));
+    }
+    vars
+}
+
+/// `[project].name` of a `pyproject.toml` (uv's venv prompt).
+fn project_name(dir: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(dir.join("pyproject.toml")).ok()?;
+    let table: toml::Table = text.parse().ok()?;
+    table
+        .get("project")?
+        .get("name")?
+        .as_str()
+        .map(str::to_owned)
+}
+
+/// URL-safe base64 without padding (the wheel RECORD hash encoding).
+fn urlsafe_b64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let n = (u32::from(chunk[0]) << 16)
+            | (u32::from(chunk.get(1).copied().unwrap_or(0)) << 8)
+            | u32::from(chunk.get(2).copied().unwrap_or(0));
+        for i in 0..=chunk.len() {
+            out.push(char::from(ALPHABET[((n >> (18 - 6 * i)) & 63) as usize]));
+        }
+    }
+    out
+}
+
+/// `compileall` arguments after [`HOST_PYTHON_FLAGS`].
+const COMPILEALL_ARGS: [&str; 14] = [
+    "-m",
+    "compileall",
+    "-q",
+    "-f",
+    "-j",
+    "1",
+    "-o",
+    "0",
+    "-o",
+    "1",
+    "-o",
+    "2",
+    "--invalidation-mode",
+    "checked-hash",
+];
 
 /// Byte-compiles the env's `sitecustomize` package with the base interpreter (`-I -S`, cleared
 /// environment; nothing of the env runs).
@@ -1312,32 +1541,25 @@ async fn precompile_guard(env_dir: &Path) -> Result<(), SQuantError> {
             "environment has no base interpreter".into(),
         ));
     };
-    let guard = site.join("sitecustomize");
-    if !guard.is_dir() {
+    // Exactly the env's start-up source files (§4.5 rule part 3), after the start-up rule
+    // passed and before the `EnvStartup` record is written.
+    let files: Vec<PathBuf> = STARTUP_MODULE_FILES
+        .iter()
+        .map(|rel| rel.iter().fold(site.clone(), |p, c| p.join(c)))
+        .filter(|p| p.is_file())
+        .collect();
+    if files.is_empty() {
         return Ok(());
     }
-    let mut cmd = tokio::process::Command::new(python);
-    cmd.env_clear();
-    if let Some(root) = std::env::var_os("SYSTEMROOT") {
-        cmd.env("SYSTEMROOT", root);
-    }
-    let output = cmd
-        .args(["-I", "-S", "-c", "import compileall, sys; sys.exit(0 if compileall.compile_dir(sys.argv[1], quiet=2) else 1)"])
-        .arg(&guard)
-        .stdin(Stdio::null())
-        .kill_on_drop(true)
-        .output()
-        .await
-        .map_err(|e| SQuantError::io("precompile the sandbox guard", e))?;
-    if output.status.success() {
-        Ok(())
-    } else {
-        Err(SQuantError::Provision(format!(
-            "precompiling the sandbox guard failed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        )))
-    }
+    run_compileall(&python, &files, "the sandbox guard").await
 }
+
+/// The env's start-up modules (relative to `site-packages`): what `sitecustomize` runs before
+/// the hook is armed.
+const STARTUP_MODULE_FILES: [&[&str]; 2] = [
+    &["sitecustomize", "__init__.py"],
+    &["sitecustomize", "_guard.py"],
+];
 
 /// `<squant_home>/state/python/<install dir name>.sha256`.
 fn manifest_path(home: &Path, install: &Path) -> PathBuf {
@@ -1350,80 +1572,55 @@ fn manifest_path(home: &Path, install: &Path) -> PathBuf {
         .join(format!("{name}.sha256"))
 }
 
-/// Sorted `"<sha256>  <relative path>"` lines over every file of an installation.
-fn install_listing(install: &Path) -> Result<String, SQuantError> {
-    let mut files = Vec::new();
-    let mut stack = vec![install.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let entries =
-            std::fs::read_dir(&dir).map_err(|e| SQuantError::io("read interpreter files", e))?;
-        for entry in entries.flatten() {
-            let Ok(kind) = entry.file_type() else {
-                continue;
-            };
-            if kind.is_dir() {
-                stack.push(entry.path());
-            } else {
-                files.push(entry.path());
-            }
-        }
-    }
-    let mut lines: Vec<String> = files
-        .iter()
-        .map(|file| {
-            let rel = file
-                .strip_prefix(install)
-                .unwrap_or(file)
-                .to_string_lossy()
-                .replace('\\', "/");
-            let digest = sha256_file(file)
-                .map(|d| hex(&d))
-                .unwrap_or_else(|| "unreadable".into());
-            format!("{digest}  {rel}")
-        })
-        .collect();
-    lines.sort();
-    let mut out = lines.join("\n");
-    out.push('\n');
-    Ok(out)
-}
-
-fn write_manifest(home: &Path, install: &Path) -> Result<(), SQuantError> {
-    let scope = install_scope(install);
-    crate::integrity::write_record(
-        &manifest_path(home, install),
-        RecordType::InterpreterManifest,
-        &scope,
-        install_listing(install)?.as_bytes(),
-    )
+/// SHA-256 of a file as lowercase hex (start-up check and manifests).
+pub(crate) fn sha256_file_hex(path: &Path) -> Option<String> {
+    sha256_file(path).map(|d| hex(&d))
 }
 
 fn install_scope(install: &Path) -> String {
-    install
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default()
+    format!(
+        "python:{}",
+        install
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    )
 }
 
-/// `Ok(true)` when the installation matches its tagged manifest; a record that fails
-/// verification is `PolicyTampered` (§4.8.1).
-fn manifest_matches(home: &Path, install: &Path) -> Result<bool, SQuantError> {
-    let expected = crate::integrity::read_record(
+fn env_scope(env_dir: &Path) -> String {
+    format!(
+        "env:{}",
+        env_dir
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    )
+}
+
+/// Writes the full, tagged `InterpreterManifest` (every file with its hash, every directory).
+fn write_manifest(home: &Path, install: &Path) -> Result<(), SQuantError> {
+    crate::integrity::write_record(
         &manifest_path(home, install),
         RecordType::InterpreterManifest,
         &install_scope(install),
-    )?;
-    Ok(install_listing(install)?.as_bytes() == expected.as_slice())
+        crate::startup::full_manifest(install)?.as_bytes(),
+    )
 }
 
-fn verify_manifest(home: &Path, install: &Path) -> Result<(), SQuantError> {
-    if manifest_matches(home, install)? {
-        Ok(())
+/// Full manifest check: `Ok(())` or `PolicyTampered { scope: "python:<install>" }` (also for a
+/// record whose tag fails); `PolicyKeyUnavailable` passes through.
+fn verify_full_manifest(home: &Path, install: &Path) -> Result<Vec<u8>, SQuantError> {
+    let scope = install_scope(install);
+    let recorded = crate::integrity::read_record(
+        &manifest_path(home, install),
+        RecordType::InterpreterManifest,
+        &scope,
+    )?;
+    if crate::startup::full_manifest(install)?.into_bytes() == recorded {
+        Ok(recorded)
     } else {
-        Err(SQuantError::Provision(format!(
-            "managed interpreter {} does not match its manifest",
-            install.display()
-        )))
+        tracing::warn!(scope = %scope, "SQuant managed interpreter does not match its manifest");
+        Err(SQuantError::PolicyTampered { scope })
     }
 }
 
@@ -1435,142 +1632,207 @@ fn env_install(home: &Path, env: &InstalledEnv) -> Option<PathBuf> {
     Some(installs.join(first))
 }
 
-/// Sorted `"<sha256>  <relative path>"` listing of everything Python executes before the env's
-/// `sitecustomize` has armed the hook (§4.8.1): `pyvenv.cfg`; every `.pth` file of the env and
-/// every module an `import` line of one imports; the `sitecustomize` package and any other
-/// `sitecustomize*`/`usercustomize*` entry; the top-level `__pycache__` (a planted `.pyc` there
-/// or in the package would run instead of the checked source).
-pub(crate) fn startup_listing(env_dir: &Path) -> Result<String, SQuantError> {
-    let site = site_packages(env_dir)
-        .ok_or_else(|| SQuantError::Provision("environment has no site-packages".into()))?;
-    let mut files: Vec<PathBuf> = vec![env_dir.join("pyvenv.cfg")];
-    let mut missing: Vec<String> = Vec::new();
-    let add_tree = |root: PathBuf, files: &mut Vec<PathBuf>| {
-        let mut stack = vec![root];
-        while let Some(path) = stack.pop() {
-            if path.is_dir() {
-                if let Ok(entries) = std::fs::read_dir(&path) {
-                    stack.extend(entries.flatten().map(|e| e.path()));
-                }
-            } else {
-                files.push(path);
-            }
-        }
+/// Envs of `home` built on `install` (their dirs), for the interpreter recovery rule.
+fn envs_on_install(home: &Path, install: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(home.join("envs")) else {
+        return Vec::new();
     };
-    let entries: Vec<String> = std::fs::read_dir(&site)
-        .map_err(|e| SQuantError::io("read site-packages", e))?
+    entries
         .flatten()
-        .filter_map(|e| e.file_name().into_string().ok())
-        .collect();
-    for name in &entries {
-        let lower = name.to_ascii_lowercase();
-        if lower.ends_with(".pth") {
-            let path = site.join(name);
-            for line in std::fs::read_to_string(&path).unwrap_or_default().lines() {
-                let Some(rest) = line
-                    .strip_prefix("import ")
-                    .or_else(|| line.strip_prefix("import\t"))
-                else {
-                    continue;
-                };
-                let statement = rest.split(';').next().unwrap_or_default();
-                for module in statement.split(',') {
-                    let top = module.trim().split([' ', '.']).next().unwrap_or_default();
-                    if top.is_empty() {
-                        continue;
-                    }
-                    let file = site.join(format!("{top}.py"));
-                    let package = site.join(top);
-                    if file.is_file() {
-                        files.push(file);
-                    } else if package.is_dir() {
-                        add_tree(package, &mut files);
-                    } else {
-                        missing.push(format!("unresolved-import  {top}"));
-                    }
-                }
-            }
-            files.push(path);
-        } else if lower.starts_with("sitecustomize")
-            || lower.starts_with("usercustomize")
-            || lower == "__pycache__"
-        {
-            add_tree(site.join(name), &mut files);
-        }
-    }
-    files.sort();
-    files.dedup();
-    let mut lines: Vec<String> = files
-        .iter()
-        .map(|file| {
-            let rel = file
-                .strip_prefix(env_dir)
-                .unwrap_or(file)
-                .to_string_lossy()
-                .replace('\\', "/");
-            let digest = sha256_file(file)
-                .map(|d| hex(&d))
-                .unwrap_or_else(|| "unreadable".into());
-            format!("{digest}  {rel}")
-        })
-        .chain(missing)
-        .collect();
-    lines.sort();
-    let mut out = lines.join("\n");
-    out.push('\n');
-    Ok(out)
+        .filter_map(|e| InstalledEnv::load(&e.path()).ok().flatten())
+        .filter(|env| env_install(home, env).as_deref() == Some(install))
+        .map(|env| env.dir)
+        .collect()
 }
 
-/// Before every spawn (§4.8.1): the env's tagged `EnvStartup` record matches its start-up files
-/// and the managed interpreter matches its tagged manifest. Any difference refuses the spawn
-/// with `PolicyTampered { scope: "env:<dir>" }`, marks the env not `Ready` and deletes it (the
-/// caller re-provisions it from its request, offline-capable from the uv cache).
-pub(crate) fn verify_env_startup(home: &Path, env: &InstalledEnv) -> Result<(), SQuantError> {
-    let name = env
-        .dir
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let scope = format!("env:{name}");
-    let tampered = || SQuantError::PolicyTampered {
-        scope: scope.clone(),
-    };
+fn discard_env(env_dir: &Path) {
+    let _ = std::fs::remove_file(env_dir.join(MARKER));
+    let _ = std::fs::remove_dir_all(env_dir);
+}
+
+/// One rule for an interpreter mismatch (§4.5 A2.1 TL-2): nothing is spawned; the manifest is
+/// dropped (the next provisioning run reinstalls the interpreter) and every env built on it is
+/// discarded (rebuilt by the next provisioning of its request).
+fn discard_interpreter(home: &Path, install: &Path) -> SQuantError {
+    let scope = install_scope(install);
+    tracing::warn!(scope = %scope, "SQuant managed interpreter changed; it is reinstalled and its envs rebuilt");
+    crate::startup::forget_fully_verified(install);
+    let _ = std::fs::remove_file(manifest_path(home, install));
+    for env in envs_on_install(home, install) {
+        discard_env(&env);
+    }
+    SQuantError::PolicyTampered { scope }
+}
+
+/// The recorded search path (`path NNN <entry>` lines) of an `EnvStartup` body.
+fn recorded_search_path(body: &[u8]) -> Vec<PathBuf> {
+    let text = String::from_utf8_lossy(body);
+    let mut entries: Vec<(String, PathBuf)> = text
+        .lines()
+        .filter_map(|l| l.strip_prefix("path "))
+        .filter_map(|rest| {
+            rest.split_once(' ')
+                .map(|(i, p)| (i.to_owned(), PathBuf::from(p)))
+        })
+        .collect();
+    entries.sort();
+    entries.into_iter().map(|(_, p)| p).collect()
+}
+
+/// Computes the `EnvStartup` body of a freshly provisioned env.
+fn env_startup_body(env_dir: &Path) -> Result<String, SQuantError> {
+    let env_dir = &crate::startup::canonical(env_dir);
+    let site = site_packages(env_dir)
+        .ok_or_else(|| SQuantError::Provision("environment has no site-packages".into()))?;
+    let python = venv_python(env_dir);
+    let executable = base_interpreter(env_dir).unwrap_or_else(|| python.clone());
+    let search_path = crate::startup::probe_search_path(&python, env_dir, &site)?;
+    Ok(crate::startup::env_snapshot(
+        env_dir,
+        &site,
+        &search_path,
+        &executable,
+    ))
+}
+
+/// Test hook (§7 A2.1 review fix, B2): the complete listing (every file with its SHA-256,
+/// every directory) of the managed interpreter `env` was built on.
+#[doc(hidden)]
+pub fn interpreter_tree(home: &Path, env: &InstalledEnv) -> Result<String, SQuantError> {
+    let install = env_install(home, env).ok_or_else(|| {
+        SQuantError::Provision("environment is not built on the managed interpreter".into())
+    })?;
+    crate::startup::full_manifest(&install)
+}
+
+/// Test hook (§7 A2.1 review fix, B2): the paths of the `InterpreterManifest` record of the
+/// managed interpreter `env` was built on, and of its install directory.
+#[doc(hidden)]
+pub fn interpreter_paths(home: &Path, env: &InstalledEnv) -> Option<(PathBuf, PathBuf)> {
+    let install = env_install(home, env)?;
+    Some((manifest_path(home, &install), install))
+}
+
+/// Test hook (§7 A2.1): the start-up search path recorded for `env` and every file the
+/// per-spawn check hashes (env and interpreter start-up sets).
+#[doc(hidden)]
+pub fn startup_coverage(
+    home: &Path,
+    env: &InstalledEnv,
+) -> Result<(Vec<PathBuf>, BTreeSet<PathBuf>), SQuantError> {
     let recorded = crate::integrity::read_record(
         &crate::integrity::env_startup_path(home, &env.dir),
         RecordType::EnvStartup,
-        &name,
-    );
-    let (ok, changed) = match recorded {
-        Ok(body) => {
-            let current = startup_listing(&env.dir)?;
-            let recorded = String::from_utf8_lossy(&body).into_owned();
-            // Paths whose (hash, path) line differs, for the log (paths only, never content).
-            let old: std::collections::BTreeSet<&str> = recorded.lines().collect();
-            let new: std::collections::BTreeSet<&str> = current.lines().collect();
-            let changed: Vec<String> = old
-                .symmetric_difference(&new)
-                .map(|l| l.split_once("  ").map_or(*l, |(_, p)| p).to_owned())
-                .collect();
-            let interpreter_ok = env_install(home, env)
-                .map(|install| manifest_matches(home, &install))
-                .transpose()?
-                .unwrap_or(false);
-            let mut changed = changed;
-            if !interpreter_ok {
-                changed.push("<managed interpreter>".into());
-            }
-            (changed.is_empty(), changed)
-        }
-        Err(SQuantError::PolicyKeyUnavailable) => return Err(SQuantError::PolicyKeyUnavailable),
-        Err(_) => (false, vec!["<record>".to_owned()]),
-    };
-    if ok {
-        return Ok(());
+        &env_scope(&env.dir),
+    )?;
+    let search_path = recorded_search_path(&recorded);
+    let mut files: BTreeSet<PathBuf> = String::from_utf8_lossy(&recorded)
+        .lines()
+        .filter_map(|l| l.strip_prefix("hash "))
+        .filter_map(|rest| rest.rsplit_once(' ').map(|(rel, _)| env.dir.join(rel)))
+        .collect();
+    if let Some(install) = env_install(home, env) {
+        files.extend(
+            crate::startup::interpreter_startup_set(&install, &search_path, &env.interpreter).1,
+        );
     }
-    tracing::warn!(scope = %scope, changed = ?changed, "SQuant env start-up files or interpreter changed; env discarded");
-    let _ = std::fs::remove_file(env.dir.join(MARKER));
-    let _ = std::fs::remove_dir_all(&env.dir);
-    Err(tampered())
+    Ok((search_path, files))
+}
+
+/// Test hook (§7 A2.1 criterion (i)): re-records `env`'s `EnvStartup` from its current files,
+/// so a fixture planted in the env is part of the provisioned record.
+#[doc(hidden)]
+pub fn rerecord_env_startup(home: &Path, env: &InstalledEnv) -> Result<(), SQuantError> {
+    let body = env_startup_body(&env.dir)?;
+    crate::integrity::write_record(
+        &crate::integrity::env_startup_path(home, &env.dir),
+        RecordType::EnvStartup,
+        &env_scope(&env.dir),
+        body.as_bytes(),
+    )
+}
+
+/// Before every spawn (§4.8.1 A2.1): the env's start-up listings and files equal its tagged
+/// `EnvStartup` record, and the managed interpreter's start-up subset (its full manifest at the
+/// first spawn after start) equals its tagged manifest. An env difference refuses the spawn
+/// with `PolicyTampered { scope: "env:<dir>" }` and discards the env; an interpreter difference
+/// with `PolicyTampered { scope: "python:<install>" }` and the one recovery rule.
+pub(crate) fn verify_env_startup(home: &Path, env: &InstalledEnv) -> Result<(), SQuantError> {
+    let scope = env_scope(&env.dir);
+    let recorded = match crate::integrity::read_record(
+        &crate::integrity::env_startup_path(home, &env.dir),
+        RecordType::EnvStartup,
+        &scope,
+    ) {
+        Ok(body) => body,
+        Err(SQuantError::PolicyKeyUnavailable) => return Err(SQuantError::PolicyKeyUnavailable),
+        Err(_) => {
+            discard_env(&env.dir);
+            return Err(SQuantError::PolicyTampered { scope });
+        }
+    };
+    let search_path = recorded_search_path(&recorded);
+    let Some(site) = site_packages(&env.dir) else {
+        discard_env(&env.dir);
+        return Err(SQuantError::PolicyTampered { scope });
+    };
+    let site_rel = site
+        .strip_prefix(&env.dir)
+        .unwrap_or(&site)
+        .to_string_lossy()
+        .replace('\\', "/");
+    if let Some(violation) =
+        crate::startup::recorded_rule_violation(&String::from_utf8_lossy(&recorded), &site_rel)
+            .or_else(|| crate::startup::rule_violation(&env.dir, &site))
+    {
+        tracing::warn!(scope = %scope, "SQuant env start-up rule violated; env discarded");
+        let _ = violation;
+        discard_env(&env.dir);
+        return Err(SQuantError::PolicyTampered { scope });
+    }
+    let live = crate::startup::env_snapshot(&env.dir, &site, &search_path, &env.interpreter);
+    if live.as_bytes() != recorded.as_slice() {
+        tracing::warn!(scope = %scope, "SQuant env start-up files changed; env discarded");
+        discard_env(&env.dir);
+        return Err(SQuantError::PolicyTampered { scope });
+    }
+    let Some(install) = env_install(home, env) else {
+        discard_env(&env.dir);
+        return Err(SQuantError::PolicyTampered { scope });
+    };
+    let manifest = if crate::startup::needs_full_check(&install) {
+        match verify_full_manifest(home, &install) {
+            Ok(body) => {
+                crate::startup::mark_fully_verified(&install);
+                body
+            }
+            Err(SQuantError::PolicyKeyUnavailable) => {
+                return Err(SQuantError::PolicyKeyUnavailable)
+            }
+            Err(_) => return Err(discard_interpreter(home, &install)),
+        }
+    } else {
+        match crate::integrity::read_record(
+            &manifest_path(home, &install),
+            RecordType::InterpreterManifest,
+            &install_scope(&install),
+        ) {
+            Ok(body) => body,
+            Err(SQuantError::PolicyKeyUnavailable) => {
+                return Err(SQuantError::PolicyKeyUnavailable)
+            }
+            Err(_) => return Err(discard_interpreter(home, &install)),
+        }
+    };
+    if !crate::startup::interpreter_subset_matches(
+        &install,
+        &manifest,
+        &search_path,
+        &env.interpreter,
+    ) {
+        return Err(discard_interpreter(home, &install));
+    }
+    Ok(())
 }
 
 #[derive(Debug, Deserialize)]
@@ -1682,7 +1944,7 @@ mod tests {
     #[test]
     fn layers_validate_against_embedded_groups() {
         let groups = squant_layers().unwrap();
-        for g in ["data", "viz", "analytics", "studio", "jupyter", "ai"] {
+        for g in ["data", "viz", "analytics", "studio", "notebook", "ai"] {
             assert!(groups.contains(g), "{g}");
             EnvLayer::squant(g).unwrap();
         }
@@ -1705,6 +1967,26 @@ mod tests {
             .to_string();
         assert!(err.contains("0.13.12") && err.contains("0.13.13"), "{err}");
         assert!(check_uv_version("", "0.13.13").is_err());
+    }
+
+    /// §4.5 A2.1 review fix, B2: every interpreter the host runs carries `-B`; every host `uv`
+    /// gets PYTHONDONTWRITEBYTECODE=1 and never UV_COMPILE_BYTECODE; compileall is
+    /// single-job and checked-hash.
+    #[test]
+    fn host_interpreters_and_uv_write_no_bytecode() {
+        assert!(HOST_PYTHON_FLAGS.contains(&"-B") && HOST_PYTHON_FLAGS.contains(&"-I"));
+        assert!(crate::sandbox::WORKER_PYTHON_FLAGS.contains(&"-B"));
+        let vars = uv_isolated_env(Path::new("/home"));
+        assert!(vars
+            .iter()
+            .any(|(k, v)| k == "PYTHONDONTWRITEBYTECODE" && v == "1"));
+        assert!(!vars
+            .iter()
+            .any(|(k, _)| k.starts_with("UV_COMPILE_BYTECODE")));
+        assert!(COMPILEALL_ARGS.windows(2).any(|w| w == ["-j", "1"]));
+        assert!(COMPILEALL_ARGS
+            .windows(2)
+            .any(|w| w == ["--invalidation-mode", "checked-hash"]));
     }
 
     #[test]
