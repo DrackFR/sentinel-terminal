@@ -168,6 +168,17 @@
 >   - Q3: `devCsp` mirrors the hashes.
 >   - A3.4: the M2 gate now needs the revised string.
 
+> **Open items — M2 shared-engine follow-ups (owned by the Architect; recorded 2026-12-09 from the PR #73 M2 implementer's report).** These are findings, not decisions. None changes M2's closed boundary, and this note solves none of them. Each is tracked in `docs/ledger.json` where it is marked below.
+> - **OI-1 — The Datagrid does not auto-draw in the built Tauri page** *(ledger risk; packs must read this before they branch).*
+>   - *Observed.* In the built Tauri page (WebView2), after `load(client)` and `restore({ table, plugin })`, the viewer does not draw the Datagrid. A manual `plugin.draw(view)` does draw it. Edge, with the same CSP, auto-draws.
+>   - *Who is affected.* Every pack that renders a grid: SPEC-0008 (`QM`), SPEC-0021, SPEC-0023 (`IDEA`) and SPEC-0024 (`PORT`). A pack tested only in Edge or `vite preview` can pass and still show an empty grid inside Tauri.
+>   - *Not decided.* The cause, and whether the fix belongs in the shared engine (§4.15) or in each pack, are open. Until the Architect decides, no pack may assume that `restore()` draws in Tauri, and no pack adds its own `plugin.draw` workaround.
+> - **OI-2 — Part of the §4.15 theme contract is unreachable through 5.12.0 custom properties** *(ledger risk).*
+>   - *Observed.* The `PERSPECTIVE_THEME` contract in §4.15 asks for four things that the viewer's custom properties and `::part` hooks do not reach in 5.12.0: the `--surface-2` header, the 11px uppercase header at 40 %, the hover fill, and the 1px accent selection rule.
+>   - *Decision needed (owner).* Either (a) amend the §4.15 contract to what custom properties and `::part` allow, or (b) sanction a token-only stylesheet adopted into the plugin's shadow root. A constructable stylesheet is not blocked by `style-src` (A4 point 5), and (b) would still have to obey static rules 1–8 of §4.1 (tokens only).
+>   - *Not decided.* Until it is, the §4.15 sentence on the theme is the target, not a checked result.
+> - **OI-3 — `--psp-interface-monospace--font-family` is left unmapped.** The §4.1 no-monospace rule forbids mapping it to any monospace stack, so `PERSPECTIVE_THEME` omits it. Recorded so that the OI-2 decision covers it. Not decided.
+
 > **Relationship to SPEC-0005.** This Spec **replaces the SPEC-0005 visual layer and shell UX**: SPEC-0005 §4.1 (Obsidian tokens), the grid-tiling and top-bar parts of §4.2, the badge colors of §4.3 and the matching §7 items (Obsidian hex values, `--font-mono`, pinned pills, preset buttons). It **keeps, unchanged**:
 > - the frozen contracts in `apps/desktop/src/registry/contracts.ts` (SPEC-0005 §4.5 + A2, plus the SPEC-0011 identity shapes);
 > - the command grammar, parser and dispatcher (`command-bar/{catalog,parser,dispatcher,symbols}.ts`, which this Spec never edits). `command-bar/search.ts` is edited **only** by Amendment A1 (ranking, §4.10): its public signatures and every assertion of the protected `search.test.ts` are kept;
@@ -1261,6 +1272,7 @@ export function perspectiveWorkerCount(): number;   // test/telemetry hook (0 or
   - Packs never call `init`, `init_client`, `init_server`, `worker` or `get_worker_url`, and never depend on import order. The engine has already loaded `@perspective-dev/viewer` and `@perspective-dev/viewer-datagrid`.
   - Packs create a `<perspective-viewer>` only after `acquirePerspective()` resolves.
   - No code calls the viewer's `agentConfig` or `agentPrompt`.
+  - **Open items.** OI-1 (the Datagrid does not auto-draw in the built Tauri page) and OI-2 (part of the theme contract above is unreachable through 5.12.0 custom properties) are open in the Open items note after A4.1. Packs read them before they branch.
 
 ---
 
