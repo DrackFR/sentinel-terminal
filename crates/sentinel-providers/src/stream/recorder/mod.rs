@@ -47,8 +47,9 @@ use writer::{recordable, refuse_venue, refused_envelope, Shared, Writer};
 
 /// The [`StreamError::Recorder`] message of every refusal of venue `kalshi` (SPEC-0007
 /// A6; owner decision #45, SPEC-0036 A1). Match it with
-/// `StreamError::Recorder(m) if m == KALSHI_NEVER_RECORDED`. It carries no Kalshi
-/// value.
+/// `StreamError::Recorder(m) if m.starts_with(KALSHI_NEVER_RECORDED)`: a refusal in
+/// recovery appends `": pending journal <path relative to parquet_root>"`. It carries
+/// no Kalshi value.
 pub const KALSHI_NEVER_RECORDED: &str = "venue kalshi is never recorded (owner decision #45)";
 
 /// Keep-days per dataset; `None` = never age-dropped.
