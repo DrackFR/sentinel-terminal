@@ -8,7 +8,9 @@ use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use arrow::array::{Array, Int64Array, StringArray, UInt64Array};
+use arrow::array::{
+    Array, Float64Array, Int64Array, StringArray, UInt16Array, UInt64Array, UInt8Array,
+};
 use jiff::Timestamp;
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 use parquet::basic::Compression;
@@ -992,6 +994,8 @@ async fn one_timeline_yields_every_gap_reason_with_its_detail() {
     let s1 = r1.shutdown_at(t(400)).await;
     assert_eq!(s1.budget_discarded, 1);
     assert_eq!(s1.dropped_events, 3);
+    // A7.1: the drop broke `a`'s running chain; `n` never had one.
+    assert_eq!(s1.chain_breaks, 1);
 
     // Down from 400 s to 500 s.
     clock.set(t(500));
@@ -1050,6 +1054,15 @@ async fn one_timeline_yields_every_gap_reason_with_its_detail() {
                 a_key.clone(),
                 t(0),
                 t(20),
+                GapReason::NoBaseSnapshot,
+                String::from("no base snapshot"),
+            ));
+            // A7.1: the drop at 120 s broke the chain until the next snapshot (500 s);
+            // higher-priority marks label the rest of that span.
+            expected.insert((
+                a_key.clone(),
+                t(150),
+                t(300),
                 GapReason::NoBaseSnapshot,
                 String::from("no base snapshot"),
             ));
@@ -1690,7 +1703,7 @@ async fn a_snapshot_with_a_repeated_stamp_replaces_the_previous_book_on_replay()
     rig.shutdown_at(at + 20 * NS).await;
 }
 
-/// An empty snapshot (a resync to an empty book) writes no snapshot rows, yet it is
+/// An empty snapshot (a resync to an empty book) writes one marker row (A7.3) and is
 /// the base of later deltas: replay starts from an empty book, not from the older one.
 #[tokio::test]
 async fn an_empty_snapshot_is_the_replay_base_of_its_deltas() {
@@ -1733,6 +1746,13 @@ async fn an_empty_snapshot_is_the_replay_base_of_its_deltas() {
         })
         .collect();
     assert_eq!(sids, BTreeSet::from([u64::try_from(at + NS).unwrap()]));
+    // A7.3: the empty snapshot is one marker row; the snapshot with levels has none.
+    let markers: Vec<SnapRow> = both
+        .iter()
+        .flat_map(|p| snap_rows(p))
+        .filter(|r| r.6 == u16::MAX)
+        .collect();
+    assert_eq!(markers, [marker_row(&k, at + NS, 100)]);
     both.extend(deltas);
     let key = InstrumentKey::Venue(k.clone());
     let book = reconstruct_book_from_segments(&both, &key, at + 10 * NS).unwrap();
@@ -1769,7 +1789,9 @@ async fn deltas_on_a_first_empty_snapshot_replay_from_an_empty_book() {
 
     let mut both =
         partition_segments(&part_dir(root, StreamDataset::BookSnapshots, &k, at)).unwrap();
-    assert!(both.iter().map(|p| rows_of(p)).sum::<i64>() == 0);
+    // A7.3: the empty snapshot is exactly one marker row.
+    let marker: Vec<SnapRow> = both.iter().flat_map(|p| snap_rows(p)).collect();
+    assert_eq!(marker, [marker_row(&k, at, 100)]);
     both.extend(partition_segments(&part_dir(root, StreamDataset::BookDeltas, &k, at)).unwrap());
     let key = InstrumentKey::Venue(k.clone());
     let book = reconstruct_book_from_segments(&both, &key, at + 10 * NS).unwrap();
@@ -2571,4 +2593,444 @@ fn recorder_sources_carry_no_kalshi_literal() {
         assert!(!src.contains("\"kalshi\""), "{name}");
         assert!(!src.contains("fixed:0.01"), "{name}");
     }
+}
+
+// ---------------------------------------------------------------------------------
+// A7: book-chain breaks on recorder loss, and the empty-book marker row (synthetic
+// polymarket and binance keys only).
+
+/// `(instrument_key, timestamp_ns, received_at_ns, snapshot_id, sequence, side, level,
+/// price, size)` of a `stream_book_snapshots` row.
+type SnapRow = (String, i64, i64, u64, u64, u8, u16, f64, f64);
+
+fn batches(path: &Path) -> Vec<arrow::array::RecordBatch> {
+    ParquetRecordBatchReaderBuilder::try_new(fs::File::open(path).unwrap())
+        .unwrap()
+        .build()
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+fn column<'a, T: 'static>(b: &'a arrow::array::RecordBatch, name: &str) -> &'a T {
+    b.column_by_name(name)
+        .unwrap()
+        .as_any()
+        .downcast_ref::<T>()
+        .unwrap()
+}
+
+/// Every row of a `stream_book_snapshots` segment, every column.
+fn snap_rows(path: &Path) -> Vec<SnapRow> {
+    let mut out = Vec::new();
+    for b in batches(path) {
+        let key: &StringArray = column(&b, "instrument_key");
+        let ts: &Int64Array = column(&b, "timestamp_ns");
+        let recv: &Int64Array = column(&b, "received_at_ns");
+        let sid: &UInt64Array = column(&b, "snapshot_id");
+        let seq: &UInt64Array = column(&b, "sequence");
+        let side: &UInt8Array = column(&b, "side");
+        let level: &UInt16Array = column(&b, "level");
+        let price: &Float64Array = column(&b, "price");
+        let size: &Float64Array = column(&b, "size");
+        for i in 0..b.num_rows() {
+            out.push((
+                key.value(i).to_owned(),
+                ts.value(i),
+                recv.value(i),
+                sid.value(i),
+                seq.value(i),
+                side.value(i),
+                level.value(i),
+                price.value(i),
+                size.value(i),
+            ));
+        }
+    }
+    out
+}
+
+/// `(instrument_key, received_at_ns, snapshot_id)` of every row of the delta segments
+/// of a partition, in segment then row order.
+fn delta_rows(dir: &Path) -> Vec<(String, i64, u64)> {
+    let mut out = Vec::new();
+    for seg in partition_segments(dir).unwrap() {
+        for b in batches(&seg) {
+            let key: &StringArray = column(&b, "instrument_key");
+            let recv: &Int64Array = column(&b, "received_at_ns");
+            let sid: &UInt64Array = column(&b, "snapshot_id");
+            for i in 0..b.num_rows() {
+                out.push((key.value(i).to_owned(), recv.value(i), sid.value(i)));
+            }
+        }
+    }
+    out
+}
+
+/// The A7.3 marker row of an empty [`snap`] received at `recv`.
+fn marker_row(k: &VenueInstrumentKey, recv: i64, seq: u64) -> SnapRow {
+    (
+        k.to_string(),
+        recv - 1_000_000,
+        recv,
+        u64::try_from(recv).unwrap(),
+        seq,
+        0,
+        u16::MAX,
+        0.0,
+        0.0,
+    )
+}
+
+fn id(ns: i64) -> u64 {
+    u64::try_from(ns).unwrap()
+}
+
+/// `(instrument_key, start_ns, end_ns)` of the `no_base_snapshot` marks of a ledger.
+fn no_base_marks(ledger: &OpenLedger) -> Vec<(Option<String>, i64, i64)> {
+    ledger
+        .marks
+        .iter()
+        .filter(|m| m.reason == GapReason::NoBaseSnapshot)
+        .map(|m| (m.instrument_key.clone(), m.start_ns, m.end_ns))
+        .collect()
+}
+
+fn coverage_of(ledger: &OpenLedger) -> Vec<(String, i64, i64)> {
+    ledger
+        .coverage
+        .iter()
+        .map(|c| (c.instrument_key.clone(), c.start_ns, c.end_ns))
+        .collect()
+}
+
+/// A7.1 (i), A7.5: a full channel between a recorded snapshot and later deltas breaks
+/// every running chain at the start of the `recorder_dropped` mark. Later deltas are
+/// skipped until the next snapshot, the sealed ledger shows `recorder_dropped` then
+/// `no_base_snapshot`, and replay inside the span returns the pre-drop book.
+#[tokio::test]
+async fn a_full_channel_breaks_every_running_chain_until_the_next_snapshot() {
+    let tmp = TempRoot::new("a7-drop");
+    let root = tmp.0.as_path();
+    let t = |s: i64| T0 + 3_600 * NS + s * NS;
+    let clock = StepClock::at(t(0));
+    let rig = Rig::spawn(root, &clock, |_| {}).await.unwrap();
+    let btc = vk("binance:BTCUSDT");
+    let pm = vk("polymarket:12345");
+    let both = [&btc, &pm];
+    for k in both {
+        rig.h().watch(&book_topic(k)).await.unwrap();
+    }
+    for k in both {
+        rig.send(snap(k, t(0), &[(0.40, 1.0)], &[(0.45, 1.0)]))
+            .await;
+        rig.send(delta(k, t(1), 101, BookSide::Bid, 0.40, 2.0))
+            .await;
+        rig.send(live(k, t(10))).await;
+    }
+    rig.barrier(&btc).await;
+    rig.h().simulate_drops(2);
+    for k in both {
+        rig.send(delta(k, t(20), 102, BookSide::Bid, 0.39, 5.0))
+            .await;
+        rig.send(live(k, t(20))).await;
+        rig.send(live(k, t(30))).await;
+    }
+    rig.send(snap(&btc, t(40), &[(0.41, 1.0)], &[(0.46, 1.0)]))
+        .await;
+    rig.send(delta(&btc, t(41), 103, BookSide::Bid, 0.41, 3.0))
+        .await;
+    rig.send(snap(&pm, t(45), &[(0.41, 1.0)], &[(0.46, 1.0)]))
+        .await;
+    rig.send(delta(&pm, t(46), 103, BookSide::Bid, 0.41, 3.0))
+        .await;
+    for s in (50..=90).step_by(10) {
+        for k in both {
+            rig.send(live(k, t(s))).await;
+        }
+    }
+    for k in both {
+        rig.send(status(k, t(95), StreamState::Closed, 0)).await;
+    }
+    // The flush is the ordering point here: a `watch` barrier would reopen the spans.
+    rig.flush_at(T0 + DAY + GRACE).await.unwrap();
+    let s = rig.h().stats();
+    assert_eq!((s.dropped_events, s.chain_breaks), (2, 2));
+
+    for (k, restart) in [(&btc, t(40)), (&pm, t(45))] {
+        let key = k.to_string();
+        let deltas = part_dir(root, StreamDataset::BookDeltas, k, T0);
+        // No recorded delta after the drop carries the pre-drop snapshot_id.
+        assert_eq!(
+            delta_rows(&deltas),
+            [
+                (key.clone(), t(1), id(t(0))),
+                (key.clone(), restart + NS, id(restart)),
+            ]
+        );
+        let (m, _) = manifest(&deltas, 1);
+        assert_eq!(
+            gap_set(&m),
+            BTreeSet::from([
+                (
+                    key.clone(),
+                    t(10),
+                    t(20),
+                    GapReason::RecorderDropped,
+                    String::from("2 events dropped"),
+                ),
+                (
+                    key.clone(),
+                    t(20),
+                    restart,
+                    GapReason::NoBaseSnapshot,
+                    String::from("no base snapshot"),
+                ),
+            ])
+        );
+        let mut segs =
+            partition_segments(&part_dir(root, StreamDataset::BookSnapshots, k, T0)).unwrap();
+        segs.extend(partition_segments(&deltas).unwrap());
+        let ik = InstrumentKey::Venue(k.clone());
+        // Inside the span: the pre-drop book, stale but never mis-chained.
+        let stale = reconstruct_book_from_segments(&segs, &ik, t(30)).unwrap();
+        assert_eq!(stale.bids, levels(&[(0.40, 2.0)]));
+        assert_eq!(stale.asks, levels(&[(0.45, 1.0)]));
+        // After the next snapshot: the new book.
+        let fresh = reconstruct_book_from_segments(&segs, &ik, t(90)).unwrap();
+        assert_eq!(fresh.bids, levels(&[(0.41, 3.0)]));
+        assert_eq!(fresh.asks, levels(&[(0.46, 1.0)]));
+    }
+    rig.shutdown_at(T0 + DAY + GRACE + NS).await;
+}
+
+/// A7.1 (ii), A7.5: a delta discarded over budget breaks its own instrument's chain
+/// only; the other instrument's chain and delta coverage are unchanged.
+#[tokio::test]
+async fn a_delta_discarded_over_budget_breaks_only_its_own_chain() {
+    let tmp = TempRoot::new("a7-budget");
+    let root = tmp.0.as_path();
+    let s0 = T0 + DAY - 400 * NS;
+    let d1 = T0 + DAY;
+    let u = |s: i64| d1 + GRACE + s * NS;
+    let clock = StepClock::at(s0);
+    let rig = Rig::spawn(root, &clock, |c| c.disk_budget_bytes = 1)
+        .await
+        .unwrap();
+    let btc = vk("binance:BTCUSDT");
+    let eth = vk("binance:ETHUSDT");
+    for k in [&btc, &eth] {
+        rig.h().watch(&book_topic(k)).await.unwrap();
+    }
+    for k in [&btc, &eth] {
+        rig.send(snap(k, s0 + NS, &[(100.0, 1.0)], &[(100.1, 1.0)]))
+            .await;
+        rig.send(delta(k, s0 + 2 * NS, 101, BookSide::Bid, 100.0, 2.0))
+            .await;
+    }
+    // The retention pass 300 s after spawn finds the open partitions over budget.
+    rig.flush_at(s0 + 300 * NS).await.unwrap();
+    assert!(rig.h().stats().over_budget);
+    rig.send(delta(&btc, s0 + 310 * NS, 102, BookSide::Ask, 100.1, 0.0))
+        .await;
+    rig.barrier(&btc).await;
+    let s = rig.h().stats();
+    assert_eq!((s.budget_discarded, s.chain_breaks), (1, 1));
+    // Date D seals at D+1 00:10; dropping its partitions resumes recording.
+    rig.flush_at(d1 + GRACE).await.unwrap();
+    assert!(!rig.h().stats().over_budget);
+    rig.send(delta(&eth, u(1), 102, BookSide::Bid, 99.9, 1.0))
+        .await;
+    rig.send(delta(&btc, u(2), 103, BookSide::Bid, 99.9, 1.0))
+        .await;
+    rig.send(snap(&btc, u(3), &[(101.0, 1.0)], &[(101.1, 1.0)]))
+        .await;
+    rig.send(delta(&btc, u(4), 104, BookSide::Bid, 101.0, 2.0))
+        .await;
+    rig.flush_at(u(10)).await.unwrap();
+    let s = rig.h().stats();
+    assert_eq!((s.budget_discarded, s.chain_breaks), (1, 1));
+
+    let (b, e) = (btc.to_string(), eth.to_string());
+    let deltas = part_dir(root, StreamDataset::BookDeltas, &btc, d1);
+    // `eth` still chains to its pre-pause snapshot; `btc` restarts at its next one.
+    assert_eq!(
+        delta_rows(&deltas),
+        [(e.clone(), u(1), id(s0 + NS)), (b.clone(), u(4), id(u(3)))]
+    );
+    let ledger = open_ledger(&deltas);
+    assert_eq!(no_base_marks(&ledger), [(Some(b.clone()), d1, u(3))]);
+    assert_eq!(coverage_of(&ledger), [(b, u(3), u(10)), (e, u(1), u(10))]);
+    rig.shutdown_at(u(20)).await;
+}
+
+/// A7.1 (iii), A7.5: a late snapshot discarded for a dropped partition breaks its own
+/// instrument's chain only.
+#[tokio::test]
+async fn a_snapshot_discarded_for_a_dropped_partition_breaks_only_its_own_chain() {
+    let tmp = TempRoot::new("a7-dropped");
+    let root = tmp.0.as_path();
+    let s0 = T0 + DAY - 120 * NS;
+    let d1 = T0 + DAY;
+    let u = |s: i64| d1 + GRACE + s * NS;
+    let clock = StepClock::at(s0);
+    let rig = Rig::spawn(root, &clock, |c| c.retention.book_snapshots = Some(0))
+        .await
+        .unwrap();
+    let btc = vk("binance:BTCUSDT");
+    let eth = vk("binance:ETHUSDT");
+    for k in [&btc, &eth] {
+        rig.h().watch(&book_topic(k)).await.unwrap();
+    }
+    for k in [&btc, &eth] {
+        rig.send(snap(k, s0 + NS, &[(100.0, 1.0)], &[(100.1, 1.0)]))
+            .await;
+        rig.send(delta(k, s0 + 2 * NS, 101, BookSide::Bid, 100.0, 2.0))
+            .await;
+    }
+    // Date D seals at D+1 00:10, and the age pass drops its snapshots (keep 0 days).
+    rig.flush_at(d1 + GRACE).await.unwrap();
+    assert!(part_dir(root, StreamDataset::BookSnapshots, &btc, T0)
+        .join("_dropped.json")
+        .is_file());
+    // A late `btc` snapshot, stamped in D after its last one, is discarded.
+    rig.clock.set(u(0));
+    rig.tee
+        .publish(snap(&btc, s0 + 10 * NS, &[(100.5, 1.0)], &[(100.6, 1.0)]))
+        .await
+        .unwrap();
+    rig.barrier(&btc).await;
+    let s = rig.h().stats();
+    assert_eq!((s.late_discarded, s.chain_breaks), (2, 1));
+    rig.send(delta(&eth, u(1), 102, BookSide::Bid, 99.9, 1.0))
+        .await;
+    rig.send(delta(&btc, u(2), 102, BookSide::Bid, 99.9, 1.0))
+        .await;
+    rig.send(snap(&btc, u(3), &[(101.0, 1.0)], &[(101.1, 1.0)]))
+        .await;
+    rig.send(delta(&btc, u(4), 103, BookSide::Bid, 101.0, 2.0))
+        .await;
+    rig.flush_at(u(10)).await.unwrap();
+    assert_eq!(rig.h().stats().chain_breaks, 1);
+
+    let (b, e) = (btc.to_string(), eth.to_string());
+    let deltas = part_dir(root, StreamDataset::BookDeltas, &btc, d1);
+    assert_eq!(
+        delta_rows(&deltas),
+        [(e.clone(), u(1), id(s0 + NS)), (b.clone(), u(4), id(u(3)))]
+    );
+    let ledger = open_ledger(&deltas);
+    assert_eq!(no_base_marks(&ledger), [(Some(b.clone()), d1, u(3))]);
+    assert_eq!(coverage_of(&ledger), [(b, u(3), u(10)), (e, u(1), u(10))]);
+    rig.shutdown_at(u(20)).await;
+}
+
+/// A7.1, A7.5: a lost trade breaks nothing, and a channel drop counts only the
+/// instruments whose chain is running.
+#[tokio::test]
+async fn a_lost_trade_breaks_nothing_and_a_chainless_instrument_is_not_counted() {
+    let tmp = TempRoot::new("a7-trade");
+    let root = tmp.0.as_path();
+    let s0 = T0 + DAY - 120 * NS;
+    let d1 = T0 + DAY;
+    let u = |s: i64| d1 + GRACE + s * NS;
+    let clock = StepClock::at(s0);
+    let rig = Rig::spawn(root, &clock, |c| c.retention.trades = Some(0))
+        .await
+        .unwrap();
+    let btc = vk("binance:BTCUSDT");
+    let sol = vk("binance:SOLUSDT");
+    rig.h().watch(&book_topic(&btc)).await.unwrap();
+    rig.h().watch(&trade_topic(&sol)).await.unwrap();
+    rig.send(snap(&btc, s0 + NS, &[(100.0, 1.0)], &[(100.1, 1.0)]))
+        .await;
+    rig.send(delta(&btc, s0 + 2 * NS, 101, BookSide::Bid, 100.0, 2.0))
+        .await;
+    rig.send(trade(&btc, s0 + 3 * NS, 100.0, 1.0, "b1")).await;
+    rig.send(trade(&sol, s0 + 4 * NS, 20.0, 1.0, "s1")).await;
+    // Date D seals at D+1 00:10, and the age pass drops its trades (keep 0 days).
+    rig.flush_at(d1 + GRACE).await.unwrap();
+    assert!(part_dir(root, StreamDataset::Trades, &btc, T0)
+        .join("_dropped.json")
+        .is_file());
+    // A late `btc` trade for the dropped partition is lost: the chain still runs.
+    rig.clock.set(u(0));
+    rig.tee
+        .publish(trade(&btc, s0 + 10 * NS, 100.0, 1.0, "late"))
+        .await
+        .unwrap();
+    rig.send(delta(&btc, u(1), 102, BookSide::Bid, 99.9, 1.0))
+        .await;
+    rig.barrier(&btc).await;
+    let s = rig.h().stats();
+    assert_eq!((s.late_discarded, s.chain_breaks), (1, 0));
+    // A channel drop breaks `btc`'s running chain; `sol` has none and is not counted.
+    rig.h().simulate_drops(1);
+    rig.send(delta(&btc, u(2), 103, BookSide::Bid, 99.8, 1.0))
+        .await;
+    rig.barrier(&btc).await;
+    assert_eq!(rig.h().stats().chain_breaks, 1);
+    // A second drop finds no running chain at all.
+    rig.h().simulate_drops(1);
+    rig.send(trade(&sol, u(3), 20.0, 1.0, "s2")).await;
+    rig.barrier(&btc).await;
+    let s = rig.h().stats();
+    assert_eq!((s.dropped_events, s.chain_breaks), (2, 1));
+    rig.flush_at(u(10)).await.unwrap();
+    assert_eq!(
+        delta_rows(&part_dir(root, StreamDataset::BookDeltas, &btc, d1)),
+        [(btc.to_string(), u(1), id(s0 + NS))]
+    );
+    rig.shutdown_at(u(20)).await;
+}
+
+/// A7.3, A7.5: an empty snapshot with no later delta writes exactly one marker row and
+/// replays to an empty book; a snapshot with levels writes no marker.
+#[tokio::test]
+async fn an_empty_snapshot_writes_one_marker_row_and_replays_to_an_empty_book() {
+    let tmp = TempRoot::new("a7-marker");
+    let root = tmp.0.as_path();
+    let at = T0 + 9 * 3_600 * NS;
+    let clock = StepClock::at(at);
+    let rig = Rig::spawn(root, &clock, |_| {}).await.unwrap();
+    let k = vk("polymarket:12345");
+    rig.send(snap(&k, at, &[(0.40, 1.0)], &[(0.45, 3.0)])).await;
+    rig.send(snap(&k, at + NS, &[], &[])).await;
+    rig.flush_at(at + 10 * NS).await.unwrap();
+
+    let segs = partition_segments(&part_dir(root, StreamDataset::BookSnapshots, &k, at)).unwrap();
+    let rows: Vec<SnapRow> = segs.iter().flat_map(|p| snap_rows(p)).collect();
+    let key = k.to_string();
+    assert_eq!(
+        rows,
+        [
+            (
+                key.clone(),
+                at - 1_000_000,
+                at,
+                id(at),
+                100,
+                0,
+                0,
+                0.40,
+                1.0
+            ),
+            (key, at - 1_000_000, at, id(at), 100, 1, 0, 0.45, 3.0),
+            marker_row(&k, at + NS, 100),
+        ]
+    );
+    // The marker counts as one row.
+    assert_eq!(rig.h().stats().rows_written, 3);
+    let ik = InstrumentKey::Venue(k.clone());
+    let empty = reconstruct_book_from_segments(&segs, &ik, at + 10 * NS).unwrap();
+    assert!(empty.bids.is_empty() && empty.asks.is_empty(), "{empty:?}");
+    assert_eq!(
+        (empty.timestamp_ns, empty.sequence),
+        (at + NS - 1_000_000, 100)
+    );
+    // Before the empty snapshot the replay still sees the first book.
+    let before = reconstruct_book_from_segments(&segs, &ik, at + NS / 2).unwrap();
+    assert_eq!(before.bids, levels(&[(0.40, 1.0)]));
+    assert_eq!(before.asks, levels(&[(0.45, 3.0)]));
+    rig.shutdown_at(at + 20 * NS).await;
 }

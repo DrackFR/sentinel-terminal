@@ -184,6 +184,12 @@ pub struct RecorderStats {
     pub over_budget: bool,
     /// Recovery run by `spawn`.
     pub recovery: RecoveryReport,
+    /// Book chains broken by a recorder loss (A7.1): one per instrument with a running
+    /// chain when the recorder loses one of its book rows (a channel drop breaks every
+    /// such instrument; a book row discarded over budget or for a dropped partition
+    /// breaks its own). The instrument's deltas are then skipped until its next
+    /// recorded snapshot.
+    pub chain_breaks: u64,
 }
 
 enum Cmd {
@@ -275,6 +281,7 @@ impl RecorderHandle {
             bytes_on_disk: get(&s.bytes_on_disk),
             over_budget: s.over_budget.load(Ordering::Relaxed),
             recovery: self.recovery,
+            chain_breaks: get(&s.chain_breaks),
         }
     }
 

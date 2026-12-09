@@ -26,6 +26,18 @@ use super::ledger::{file_sha256, from_bytes, hex, OpenLedger, PartitionManifest,
 use super::rollup::{bars_from_trades, TradeBar};
 use crate::stream::error::StreamError;
 
+/// `level` of the empty-book marker row (A7.3): an empty snapshot is one
+/// `stream_book_snapshots` row with `side = 0`, this level, `price = 0.0` and
+/// `size = 0.0`.
+pub const EMPTY_BOOK_LEVEL: u16 = u16::MAX;
+
+/// Whether a `stream_book_snapshots` row is the empty-book marker (A7.3). Core
+/// validation rejects a level with `size <= 0.0`, so no real level matches.
+#[must_use]
+pub fn is_empty_book_marker(level: u16, size: f64) -> bool {
+    level == EMPTY_BOOK_LEVEL && size == 0.0
+}
+
 /// One buffered row (instrument keys are shared per instrument).
 #[derive(Debug, Clone)]
 pub enum Row {
@@ -43,7 +55,7 @@ pub enum Row {
         seq: u64,
         /// 0 bid, 1 ask.
         side: u8,
-        /// 0 = best.
+        /// 0 = best; [`EMPTY_BOOK_LEVEL`] on the empty-book marker.
         level: u16,
         /// Price.
         price: f64,
@@ -587,20 +599,22 @@ fn sorted_by_name(segments: &[PathBuf]) -> Vec<&PathBuf> {
 /// Rebuilds the L2 book of `instrument` at `at_ns` from snapshot and delta segments:
 /// the latest snapshot with `received_at_ns <= at_ns`, plus its deltas up to `at_ns`.
 ///
-/// An empty snapshot (no bids and no asks, e.g. a resync to an empty book) writes no
-/// snapshot rows, yet its `snapshot_id` is the base of every later delta. The base is
-/// therefore the newest `snapshot_id` seen in either the snapshot rows or the delta rows
-/// at or before `at_ns`; when that id has no snapshot rows the replay starts from an
-/// empty book. Callers must pass every snapshot and delta segment of the window.
+/// An empty snapshot (no bids and no asks, e.g. a resync to an empty book or a
+/// Polymarket book near resolution) is one empty-book marker row (A7.3: `level ==
+/// u16::MAX && size == 0.0`). The marker makes its `snapshot_id` a snapshot with zero
+/// levels: a replay base like any other, even when no later delta references it, and
+/// never a level itself. This rule binds SA-5 readers too. The base is the newest
+/// `snapshot_id` seen in either the snapshot rows or the delta rows at or before
+/// `at_ns`; when that id has no snapshot rows (segments written before A7) the replay
+/// starts from an empty book. Callers must pass every snapshot and delta segment of the
+/// window.
 ///
-/// Known limitation (#29, open Architect note for SPEC-0011 / SA-5): an empty snapshot
-/// that **no later delta references** leaves no trace in the frozen segment schema, so
-/// the base falls back to the previous non-empty snapshot and this returns that stale
-/// book instead of an empty one.
-///
-/// Snapshots and deltas lost to the recorder are not visible here either: deltas after
-/// a loss still chain to the pre-loss `snapshot_id`. Callers must consult the ledger
-/// gaps (`recorder_dropped`, `over_budget`) before trusting the result across a loss.
+/// A recorder loss breaks the book chain (A7.1): the writer skips the instrument's
+/// later deltas until its next recorded snapshot, so post-loss deltas never chain to
+/// the pre-loss `snapshot_id`. Inside a `recorder_dropped`, `over_budget` or
+/// `no_base_snapshot` gap of `stream_book_deltas` this therefore returns the last book
+/// recorded before the gap: stale, never mis-chained. Readers decide from the ledger
+/// whether to trust it (A7.2).
 pub fn reconstruct_book_from_segments(
     segments: &[PathBuf],
     instrument: &InstrumentKey,
@@ -630,11 +644,20 @@ pub fn reconstruct_book_from_segments(
                     continue;
                 }
                 match level {
-                    Some(level) => snaps
-                        .entry(sid.value(i))
-                        .or_insert_with(|| (ts.value(i), seq.value(i), Vec::new()))
-                        .2
-                        .push((side.value(i), level.value(i), price.value(i), size.value(i))),
+                    Some(level) => {
+                        let snap = snaps
+                            .entry(sid.value(i))
+                            .or_insert_with(|| (ts.value(i), seq.value(i), Vec::new()));
+                        // A7.3: the marker registers the snapshot, never a level.
+                        if !is_empty_book_marker(level.value(i), size.value(i)) {
+                            snap.2.push((
+                                side.value(i),
+                                level.value(i),
+                                price.value(i),
+                                size.value(i),
+                            ));
+                        }
+                    }
                     None => deltas.push((
                         sid.value(i),
                         ts.value(i),

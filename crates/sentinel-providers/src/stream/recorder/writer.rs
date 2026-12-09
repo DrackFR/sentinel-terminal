@@ -20,15 +20,15 @@ use sentinel_core::{
 
 use super::ledger::{
     add_marks, bounded_detail, clip, covers, dates_in, day_range, day_start, expected_spans,
-    from_bytes, merge, merge_coverage, rel_path, rename_retry, sha256_hex, spans_of, sync_dir,
-    to_bytes, utc_date, write_atomic, CoverageEntry, DroppedTombstone, GapReason, Journal,
-    JournalSegment, LedgerDelta, OpenLedger, PartKey, PartitionManifest, ReasonMark, RecorderState,
-    SegmentEntry, Supersedes, WatchSpan, DROPPED_FORMAT, EVIDENCE_NS, JOURNAL_FORMAT,
-    MANIFEST_FORMAT, STATE_FORMAT,
+    from_bytes, merge, merge_coverage, rel_path, rename_retry, sha256_hex, spans_of, subtract,
+    sync_dir, to_bytes, utc_date, write_atomic, CoverageEntry, DroppedTombstone, GapReason,
+    Journal, JournalSegment, LedgerDelta, OpenLedger, PartKey, PartitionManifest, ReasonMark,
+    RecorderState, SegmentEntry, Supersedes, WatchSpan, DROPPED_FORMAT, EVIDENCE_NS,
+    JOURNAL_FORMAT, MANIFEST_FORMAT, STATE_FORMAT,
 };
 use super::segment::{
     aggressor_code, listed_segments, read_highest_manifest, write_segment, writer_properties, Row,
-    SegBuffer,
+    SegBuffer, EMPTY_BOOK_LEVEL,
 };
 use super::{RecorderConfig, RecoveryReport, RetentionPolicy, KALSHI_NEVER_RECORDED};
 use crate::official::clock::Clock;
@@ -62,10 +62,20 @@ pub(crate) struct Shared {
     pub over_budget: AtomicBool,
     /// Peak of the row-buffer byte accounting (test evidence for the RAM ceiling).
     pub peak_buffered: AtomicU64,
+    /// Book chains broken by a recorder loss (A7.1).
+    pub chain_breaks: AtomicU64,
 }
 
 fn add(counter: &AtomicU64, n: u64) {
     counter.fetch_add(n, Ordering::Relaxed);
+}
+
+/// Counts `n` chain breaks (A7.1) with one `debug` line that carries no envelope field.
+fn note_breaks(shared: &Shared, n: u64) {
+    if n > 0 {
+        add(&shared.chain_breaks, n);
+        tracing::debug!(chains = n, "recorder loss broke the book chain");
+    }
 }
 
 /// Test-only crash points (SPEC-0007 §7 A3 crash safety). Outside tests the checks are
@@ -111,13 +121,22 @@ struct Inst {
     runs: Vec<(i64, i64)>,
     first_snapshot: Option<i64>,
     /// `snapshot_id` stamped on later delta rows (§4.6.2): the newest **recorded**
-    /// snapshot. A snapshot or delta lost to the recorder (channel full, over budget, a
-    /// discarded late partition) does not reset it, so deltas after the loss still chain
-    /// to the pre-loss base. Readers must consult the ledger gaps (`recorder_dropped`,
-    /// `over_budget`) before trusting a book rebuilt across such a span (#29, open
-    /// Architect decision).
+    /// snapshot while the chain runs. A recorder loss of one of the instrument's book rows
+    /// (a channel drop, or its snapshot or delta discarded over budget or for a dropped
+    /// partition) clears it (A7.1), so later deltas are skipped until the next recorded
+    /// snapshot and never chain to the pre-loss base. A book rebuilt inside a
+    /// `recorder_dropped`, `over_budget` or `no_base_snapshot` gap of
+    /// `stream_book_deltas` is therefore the pre-gap book: stale, never mis-chained.
+    /// Readers decide from the ledger whether to trust it (A7.2).
     snapshot_id: Option<u64>,
+    /// Newest recorded snapshot id of the session. A chain break does not clear it, so
+    /// the stamp rule in `Writer::ingest` still orders every snapshot after it.
+    last_snapshot_id: Option<u64>,
+    /// Start of the current no-base span (deltas skipped, `no_base_snapshot` mark).
     no_base_from: Option<i64>,
+    /// Ended no-base spans, excluded from delta coverage (A7.1); pruned like the watch
+    /// spans.
+    no_base: Vec<(i64, i64)>,
     source_err: Option<(i64, String)>,
 }
 
@@ -132,7 +151,9 @@ impl Inst {
             runs: Vec::new(),
             first_snapshot: None,
             snapshot_id: None,
+            last_snapshot_id: None,
             no_base_from: None,
+            no_base: Vec::new(),
             source_err: None,
         }
     }
@@ -164,9 +185,42 @@ impl Inst {
             end_ns: None,
         });
         spans.sort();
-        if self.first_snapshot.is_none() && self.no_base_from.is_none() {
+        // No running chain (none yet, or broken by a loss, A7.1): deltas lack a base.
+        if self.snapshot_id.is_none() && self.no_base_from.is_none() {
             self.no_base_from = Some(t);
         }
+    }
+
+    /// Ends the current no-base span at `t` and queues its `no_base_snapshot` mark.
+    fn end_no_base(&mut self, t: i64, pending: &mut Vec<(ReasonMark, Scope)>) {
+        if let Some(s) = self.no_base_from.take() {
+            self.no_base.push((s, t));
+            pending.push((
+                self.mark(s, t, GapReason::NoBaseSnapshot, DETAIL_NO_BASE),
+                self.scope(),
+            ));
+        }
+    }
+
+    /// A recorder loss at `t` (A7.1): a running chain is broken, so later deltas are
+    /// skipped until the next recorded snapshot, and a no-base span starts at `t` while
+    /// the watch span is open (a closed span starts one when it reopens). Returns whether
+    /// a chain was running.
+    fn break_chain(&mut self, t: i64) -> bool {
+        if self.snapshot_id.take().is_none() {
+            return false;
+        }
+        if self.span_open && self.no_base_from.is_none() {
+            self.no_base_from = Some(t);
+        }
+        true
+    }
+
+    /// No-base spans of the instrument (ended and current), merged.
+    fn no_base_spans(&self) -> Vec<(i64, i64)> {
+        let mut spans = self.no_base.clone();
+        spans.extend(self.no_base_from.map(|s| (s, i64::MAX)));
+        merge(spans)
     }
 
     fn close(&mut self, t: i64, spans: &mut [WatchSpan], pending: &mut Vec<(ReasonMark, Scope)>) {
@@ -181,12 +235,7 @@ impl Inst {
         }
         self.cut(t);
         self.end_source_err(t, pending);
-        if let Some(s) = self.no_base_from.take() {
-            pending.push((
-                self.mark(s, t, GapReason::NoBaseSnapshot, DETAIL_NO_BASE),
-                self.scope(),
-            ));
-        }
+        self.end_no_base(t, pending);
     }
 
     fn end_source_err(&mut self, t: i64, pending: &mut Vec<(ReasonMark, Scope)>) {
@@ -803,6 +852,14 @@ impl Writer {
             let k = dropped - self.seen_dropped;
             self.seen_dropped = dropped;
             let from = self.last_recv.unwrap_or(self.window_lo);
+            // A7.1 (i): the mark covers every instrument, so every running chain breaks
+            // at its start.
+            let broken = self
+                .insts
+                .values_mut()
+                .map(|inst| u64::from(inst.break_chain(from)))
+                .sum();
+            note_breaks(&self.shared, broken);
             if until > from {
                 self.pending.push((
                     ReasonMark {
@@ -845,7 +902,7 @@ impl Writer {
         // would merge into it. It is recorded one nanosecond after its predecessor, so it
         // replaces that book on replay instead of merging with it.
         if matches!(env.payload, MarketTickPayload::BookSnapshot(_)) {
-            if let Some(prev) = inst.snapshot_id.and_then(|id| i64::try_from(id).ok()) {
+            if let Some(prev) = inst.last_snapshot_id.and_then(|id| i64::try_from(id).ok()) {
                 if recv <= prev {
                     tracing::debug!(
                         received_at_ns = recv,
@@ -902,12 +959,21 @@ impl Writer {
             );
             return Ok(());
         }
+        // An empty snapshot is one marker row (A7.3).
         let n_rows = match &env.payload {
-            MarketTickPayload::BookSnapshot(s) => (s.bids.len() + s.asks.len()) as u64,
+            MarketTickPayload::BookSnapshot(s) => (s.bids.len() + s.asks.len()).max(1) as u64,
             _ => 1,
         };
+        // A7.1 (ii) and (iii): a discarded book row breaks its own instrument's chain.
+        let book = matches!(
+            dataset,
+            StreamDataset::BookSnapshots | StreamDataset::BookDeltas
+        );
         if self.shared.over_budget.load(Ordering::Relaxed) {
             add(&self.shared.budget_discarded, n_rows);
+            if book && inst.break_chain(recv) {
+                note_breaks(&self.shared, 1);
+            }
             return Ok(());
         }
         let date = utc_date(recv)?;
@@ -920,6 +986,9 @@ impl Writer {
         match self.parts.get(&pk) {
             Some(PState::Dropped) => {
                 add(&self.shared.late_discarded, n_rows);
+                if book && inst.break_chain(recv) {
+                    note_breaks(&self.shared, 1);
+                }
                 return Ok(());
             }
             Some(PState::Sealed) => add(&self.shared.late_rows, n_rows),
@@ -930,15 +999,12 @@ impl Writer {
             MarketTickPayload::BookSnapshot(s) => {
                 let id = u64::try_from(recv).unwrap_or(0);
                 inst.snapshot_id = Some(id);
+                inst.last_snapshot_id = Some(id);
                 if inst.first_snapshot.is_none() {
                     inst.first_snapshot = Some(recv);
-                    if let Some(from) = inst.no_base_from.take() {
-                        self.pending.push((
-                            inst.mark(from, recv, GapReason::NoBaseSnapshot, DETAIL_NO_BASE),
-                            inst.scope(),
-                        ));
-                    }
                 }
+                // Starts the chain, or restarts it after a break: the no-base span ends.
+                inst.end_no_base(recv, &mut self.pending);
                 let side = |side: u8, levels: &[sentinel_core::BookLevel]| {
                     levels
                         .iter()
@@ -958,6 +1024,21 @@ impl Writer {
                 };
                 let mut rows = side(0, &s.bids);
                 rows.extend(side(1, &s.asks));
+                if rows.is_empty() {
+                    // A7.3: an empty book is one marker row, so replay sees this snapshot
+                    // even when no later delta references it.
+                    rows.push(Row::Snap {
+                        key: Arc::clone(&k),
+                        ts: s.timestamp_ns,
+                        recv,
+                        snapshot_id: id,
+                        seq: s.sequence,
+                        side: 0,
+                        level: EMPTY_BOOK_LEVEL,
+                        price: 0.0,
+                        size: 0.0,
+                    });
+                }
                 rows
             }
             MarketTickPayload::BookDelta(d) => vec![Row::Delta {
@@ -1194,8 +1275,10 @@ impl Writer {
             }
             for ds in expected_datasets(inst.ac) {
                 let ds_spans = if ds == StreamDataset::BookDeltas {
+                    // Every no-base span is excluded: before the first recorded snapshot,
+                    // and from each chain break until the next one (A7.1).
                     match inst.first_snapshot {
-                        Some(f) => clip(&spans, f, i64::MAX),
+                        Some(f) => subtract(&clip(&spans, f, i64::MAX), &inst.no_base_spans()),
                         None => continue,
                     }
                 } else {
@@ -1523,6 +1606,10 @@ impl Writer {
         self.state
             .spans
             .retain(|s| s.end_ns.is_none_or(|e| min_open.is_some_and(|m| e >= m)));
+        for inst in self.insts.values_mut() {
+            inst.no_base
+                .retain(|&(_, e)| min_open.is_some_and(|m| e >= m));
+        }
         Ok(())
     }
 
