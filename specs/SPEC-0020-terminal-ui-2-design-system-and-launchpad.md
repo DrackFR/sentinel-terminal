@@ -32,7 +32,7 @@
 > - **A2.7 — "Open in this tab" (§4.11 recent screens; issue #30 item v13).** `NewTabPage.ts:526` tags the first recent row "Open in this tab", and every row opens into the current tab, as §4.11 says. The prototype's "Open in tab 1" means "already open in tab 1", which needs a tab-to-screen link that `workspace.ts` does not track. Kept as is; §4.11 now names the tag, and the §7 list records it (item 14).
 > - **A2.8 — Sanctioned deviations from the prototypes (new list under §7 "Stage-gate process checks"; issue #30 items v21, v9, v11, v14-v20, vc1, vc2, v3, v5, v6, v8, v13).** The 18-item list lives in §7, so the reviewer records these as known, not as merge-blocking deviations. Each item names the rule that mandates it and the owner that may change it.
 
-> **Amendment A3 (2026-12-09, Architect — Wave 4 screens unblock; audited against `main` @ `441e81f`):** the body is corrected in place (header "M2 only", §4.15, §6 `DOM_HYGIENE_OK`, §7 M2 engine item). This block lists every change and why. The closed boundary is unchanged.
+> **Amendment A3 (2026-12-09, Architect — Wave 4 screens unblock; audited against `main` @ `441e81f`):** the body is corrected in place (header "M2 only", §2 M2 hygiene, §4.15, §6 `DOM_HYGIENE_OK`, §7 M2 engine item). This block lists every change and why. The closed boundary changes in one place: the fix round adds one test of `src/__tests__/static-invariants.test.ts` to the M2 list (A3.1).
 > - **A3.1 — Erratum: Perspective 5.x packages and API (header, §4.15, §6, §7).**
 >   - *Names.*
 >     - Upstream deprecated `@finos/perspective`, `@finos/perspective-viewer` and `@finos/perspective-viewer-datagrid`: "This package is no longer maintained. Please upgrade to @perspective-dev/client".
@@ -40,8 +40,20 @@
 >     - The engine binary ships in `@perspective-dev/server`, a dependency of the client. §4.15 imports its `.wasm` file, so the npm chore declares it directly too, at the same version.
 >     - Every Perspective package on a page must be the same `major.minor`, because `init()` throws otherwise.
 >   - *API changes the §4.15 sketch relies on.* Checked against the 5.12.0 package types and the upstream bundling guide (`perspective-dev.github.io/guide/how_to/javascript/importing.html`).
->     - **Explicit registration.** WebAssembly is no longer loaded implicitly. One call to `init({ viewer, server })` registers the binaries for the whole page before the first `worker()`, and the `viewer` binary also backs every `Client`. The binaries are fetched from same-origin Vite `?url` assets. `DOM_HYGIENE_OK` (§6) therefore exempts exactly the two calls `fetch(VIEWER_WASM_URL)` and `fetch(SERVER_WASM_URL)` in `src/ui/engines/perspective.ts`; every other `fetch(` stays forbidden.
->     - **Own same-origin worker.** `worker()` with no argument starts the engine in a `blob:` URL worker built from inlined source. If that fails, it falls back to running the source on the main thread through `Function()`. Both are outside the production CSP. The engine therefore passes its own same-origin worker, `worker(Promise.resolve(new Worker(…)))`, built by Vite from `@perspective-dev/client/dist/cdn/perspective-server.worker.js` (self-contained: no imports, no fetch).
+>     - **Explicit registration.** WebAssembly is no longer loaded implicitly. The binaries must be registered for the whole page before the first `worker()`, and the `viewer` binary also backs every `Client`. §4.15 registers the `viewer` binary through the viewer's `init_client` and the wasm32 engine binary through the client's `init_server`, both fetched from same-origin Vite `?url` assets.
+>     - **No `fetch(` in the static checks except two calls.** The fetches above are the only exception, in two checks:
+>       - `DOM_HYGIENE_OK` (§6) exempts exactly `fetch(VIEWER_WASM_URL)` and `fetch(SERVER_WASM_URL)` in `src/ui/engines/perspective.ts`.
+>       - The "no direct networking" test in `src/__tests__/static-invariants.test.ts` (line 58 on `main`) also covers that file. Its exemption is identical: those two calls, that one file. *Fix round 2026-12-09:* that one test is added to M2's closed list (§2). The other option, a registration form without a literal `fetch(`, was rejected, because it would hide the network call from both checks instead of naming it.
+>       - Every other `fetch(` stays forbidden.
+>     - **Viewer glue passed explicitly (fix round 2026-12-09).**
+>       - *The problem.* `@perspective-dev/viewer` 5.12.0 installs its runtime provider at module load (`provide_viewer_runtime`, `dist/esm/perspective-viewer.js`). That provider wraps the inlined wasm-bindgen glue in a `Blob` and runs `import(blobUrl)` unless the glue module was passed as the second argument of the viewer's `init_client(wasm, wasm_module?)` (typed in `dist/esm/bootstrap.d.ts`). Registering a `viewer` binary makes the registry's `init()` await that runtime, so without the glue argument `acquirePerspective()` would reject in Tauri under any CSP without `blob:` in `script-src`.
+>       - *The fix.* §4.15 imports `@perspective-dev/viewer/dist/wasm/perspective-viewer.js` (exported through the package's `"./dist/*"` entry; its default export is the wasm-bindgen `__wbg_init`) and passes it as that second argument.
+>       - *Residual object URL.* The viewer still creates an object URL for its inlined glue and stores it for `get_worker_url()`, but nothing imports or runs it: the 5.12.0 glue has no `Worker` constructor import. No Sentinel code calls `get_worker_url()`.
+>     - **Load order (fix round 2026-12-09).** `init_client({ viewer })` throws "viewer wasm was registered, but @perspective-dev/viewer is not loaded" unless the viewer module ran first. The engine therefore dynamically imports `@perspective-dev/viewer` and `@perspective-dev/viewer-datagrid` (plugin registration) itself, registers the binaries after both, and awaits the registration before `worker(...)`. Packs never depend on import order.
+>     - **Own same-origin worker.** `worker()` with no argument starts the engine in a `blob:` URL worker built from inlined source. If that fails, it falls back to running the source on the main thread through `Function()`. Both are outside the production CSP. The engine therefore passes its own same-origin worker, `worker(Promise.resolve(new PerspectiveServerWorker()))`.
+>       - `PerspectiveServerWorker` is the default export of the Vite import `@perspective-dev/client/dist/cdn/perspective-server.worker.js?worker`: a separate same-origin chunk, built from a self-contained script with no imports and no fetch.
+>       - The query-suffix form is used because Vite resolves a bare package path only through its module resolver. `new Worker(new URL("@perspective-dev/…", import.meta.url))` would be read as a path relative to the importing file.
+>       - `?worker&inline` is forbidden: it inlines the worker as base64 and starts it from a `blob:`/`data:` URL. So is any other inline or `blob:` worker.
 >     - **Lease type and shutdown.** The lease type is `Client` from `@perspective-dev/client`, and `client.terminate()` stops the worker.
 >     - **`viewer.load()` and `table.update()`.** `viewer.load()` accepts a `Table`, as in 3.x, or a `Client` followed by `viewer.restore({ table })`. `table.update()` still takes an Arrow `ArrayBuffer`. The client copies each request before it posts it to the worker, so the caller's buffer is not detached (SPEC-0008 §4.5 and §7 are corrected to match, SPEC-0008 A3.2).
 >     - **Embedded LLM agent.** `<perspective-viewer>` 5.x embeds an LLM agent (`agentConfig`, `agentPrompt`, with presets for remote chat-completions APIs). No Sentinel code calls it, and the CSP lists no remote origin, so it cannot reach one.
@@ -159,6 +171,7 @@ The implementing agent is authorized to create or modify **ONLY** the paths belo
 - `apps/desktop/src-tauri/capabilities/window-chrome.json` *(new)*
 - `apps/desktop/src/ui/engines/**` *(new: the shared Perspective engine, §4.15)*
 - `apps/desktop/src/__tests__/window-chrome-config.test.ts`, `apps/desktop/src/__tests__/perspective-engine.test.ts` *(new)*
+- `apps/desktop/src/__tests__/static-invariants.test.ts` *(A3.1, fix round: ONLY the "no direct networking" test. For `ui/engines/perspective.ts` alone, the two calls `fetch(VIEWER_WASM_URL)` and `fetch(SERVER_WASM_URL)` are removed from the text before matching, exactly as in `DOM_HYGIENE_OK` (§6). Every other test in the file, including the SPEC-0011 bootstrap-glob assertions, stays byte-identical)*
 
 **Test-adaptation rule (binding).** Two kinds of existing test assertions are behavioral contracts that must survive: the command-bar items in `correction-round-2/3.test.ts` and `command-bar-ui.test.ts`, and the D5 / identity items in `freshness.test.ts`, `correction-round-2/3.test.ts` and `registry-widget.test.ts`.
 - They may be edited **only** for renamed selectors, renamed shell APIs, or the grid→launchpad geometry change. The same rule covers the SPEC-0011 identity-resolution assertions of `identity-hook.test.ts` (one undo entry per opened panel, no undo entry for the resolution, closed or re-symboled panels untouched, rejecting resolvers change nothing and log no symbol).
@@ -1136,14 +1149,29 @@ export function perspectiveWorkerCount(): number;   // test/telemetry hook (0 or
 ```
 - The theme map lives in `src/ui/engines/perspective.css`, token variables only (static rules 1–8 apply).
 - The module is imported only by widget packs; the shell itself never acquires it.
-- **Startup (A3.1, Perspective 5.x).**
-  - The module loads `@perspective-dev/client` through a dynamic `import()`.
-  - On the first acquire it calls `init({ viewer: fetch(VIEWER_WASM_URL), server: fetch(SERVER_WASM_URL) })` exactly once. The two URLs are Vite `?url` imports of `@perspective-dev/viewer/dist/wasm/perspective-viewer.wasm` and `@perspective-dev/server/dist/wasm/perspective-server.wasm` (same origin, never a CDN).
-  - It then calls `worker(Promise.resolve(w))`, where `w` is a same-origin worker that Vite builds from `@perspective-dev/client/dist/cdn/perspective-server.worker.js`.
-  - It never calls `worker()` without an argument, so no `blob:` worker and no `Function()` fallback exist.
+- **Startup (A3.1 and its fix round, Perspective 5.12.0).** The exact sequence:
+  ```ts
+  // static imports of perspective.ts: two same-origin asset URLs and the worker constructor only
+  import VIEWER_WASM_URL from "@perspective-dev/viewer/dist/wasm/perspective-viewer.wasm?url";
+  import SERVER_WASM_URL from "@perspective-dev/server/dist/wasm/perspective-server.wasm?url";
+  import PerspectiveServerWorker from "@perspective-dev/client/dist/cdn/perspective-server.worker.js?worker";
+
+  // once per page (memoized; a failure rejects every pending acquire, and later acquires reject with the same error until reload)
+  const [psp, viewer] = await Promise.all([import("@perspective-dev/client"), import("@perspective-dev/viewer")]);
+  await import("@perspective-dev/viewer-datagrid");                         // registers the Datagrid plugin
+  const viewerGlue = await import("@perspective-dev/viewer/dist/wasm/perspective-viewer.js");
+  await viewer.init_client({ viewer: fetch(VIEWER_WASM_URL) }, viewerGlue);  // glue passed: no blob: import()
+  psp.init_server(fetch(SERVER_WASM_URL));                                  // wasm32 only; Memory64 not registered
+
+  // on every worker start (the first acquire, and the first acquire after a 30 s idle termination)
+  const client = await psp.worker(Promise.resolve(new PerspectiveServerWorker()));
+  ```
+  - The asset URLs are same-origin, never a CDN.
+  - `init_client` and `init_server` run exactly once per page. The registry keeps both registrations across worker restarts.
+  - The engine never calls `worker()` without an argument, never omits the glue argument, and never uses `?worker&inline`. So no `blob:` script, no `blob:` worker and no `Function()` fallback exist.
 - **Pack rules (A3.1).**
-  - Packs never call `init`, `init_client`, `init_server` or `worker`.
-  - They import `@perspective-dev/viewer` and `@perspective-dev/viewer-datagrid` for the custom elements, and create a `<perspective-viewer>` only after `acquirePerspective()` resolves.
+  - Packs never call `init`, `init_client`, `init_server`, `worker` or `get_worker_url`, and never depend on import order. The engine has already loaded `@perspective-dev/viewer` and `@perspective-dev/viewer-datagrid`.
+  - Packs create a `<perspective-viewer>` only after `acquirePerspective()` resolves.
   - No code calls the viewer's `agentConfig` or `agentPrompt`.
 
 ---
@@ -1299,7 +1327,7 @@ No new image-diff dependency is added. `docs/design/ui-2.0/png/**` is never writ
   - `format.ts` uses U+2212 and returns "—" for NaN.
 
 **Demo and visual acceptance**
-- [ ] **(M2)** `perspective-engine.test.ts` (worker stubbed): two concurrent `acquirePerspective()` calls start exactly one worker; releasing both terminates it after 30 s (fake timers); a start failure rejects every pending acquire; `PERSPECTIVE_THEME` values are all `var(--…)` tokens; *(A3.1)* `init` is called exactly once, and `worker` is always called with a `Worker` argument.
+- [ ] **(M2)** `perspective-engine.test.ts` (worker stubbed): two concurrent `acquirePerspective()` calls start exactly one worker; releasing both terminates it after 30 s (fake timers); a start failure rejects every pending acquire; `PERSPECTIVE_THEME` values are all `var(--…)` tokens; *(A3.1)* the four Perspective modules are imported before `init_client`, and `init_client` is called exactly once, with `{ viewer }` and the viewer glue module as its second argument. `init_server` is called exactly once. `worker` is always called with a `PerspectiveServerWorker` instance. The spied `Worker` constructor never receives a `blob:` or `data:` URL. After a start failure, every later acquire rejects with the same error. The `static-invariants.test.ts` "no direct networking" test passes with the two-call exemption only.
 - [ ] `demo-workspace.test.ts`:
   - `?demo=1` builds the 3-tab (Credit PM, Macro, Brazil) 01-launchpad page with the encoded rects;
   - `screen=00/02/03` and `overlay=palette|picker` produce their states; `screen=02` holds at most 12 panels;
