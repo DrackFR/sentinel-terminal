@@ -44,7 +44,8 @@ fn contains(haystack: &[u8], needle: &str) -> bool {
 
 #[test]
 fn module_cfg_is_set() {
-    assert!(cfg!(sentinel_has_macro_intl));
+    // Evaluated at compile time: the module only builds with the PF-1 cfg set.
+    const { assert!(cfg!(sentinel_has_macro_intl)) };
 }
 
 #[derive(Debug, Deserialize)]
