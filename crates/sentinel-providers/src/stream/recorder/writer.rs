@@ -30,9 +30,10 @@ use super::segment::{
     aggressor_code, listed_segments, read_highest_manifest, write_segment, writer_properties, Row,
     SegBuffer,
 };
-use super::{RecorderConfig, RecoveryReport, RetentionPolicy};
+use super::{RecorderConfig, RecoveryReport, RetentionPolicy, KALSHI_NEVER_RECORDED};
 use crate::official::clock::Clock;
 use crate::stream::error::StreamError;
+use crate::stream::kalshi::VENUE as KALSHI;
 use crate::stream::perps::normalize::LotMultiplier;
 
 /// Control directory below `parquet_root`.
@@ -252,6 +253,44 @@ fn venue_key(topic: &DataHubTopic) -> Option<&VenueInstrumentKey> {
     }
 }
 
+/// Whether `venue` is never recorded (SPEC-0007 A6; owner decision #45): Kalshi data is
+/// loaded on demand only and never stored (SPEC-0036 A1). ASCII case is ignored, because
+/// venues parsed from disk (partition paths, `state.json`, journals) are not validated.
+pub(crate) fn never_recorded(venue: &str) -> bool {
+    venue.eq_ignore_ascii_case(KALSHI)
+}
+
+/// Whether a watch span belongs to a never-recorded venue (A6), by its `venue` field or
+/// by the venue of its `instrument_key` (`<venue>:<symbol>`).
+fn span_never_recorded(span: &WatchSpan) -> bool {
+    never_recorded(&span.venue)
+        || span
+            .instrument_key
+            .split_once(':')
+            .is_some_and(|(venue, _)| never_recorded(venue))
+}
+
+/// Whether a partition path relative to the root names a never-recorded venue (A6).
+fn partition_never_recorded(rel: &str) -> bool {
+    PartKey::parse_rel(rel).is_some_and(|pk| never_recorded(&pk.venue))
+}
+
+/// `Err(StreamError::Recorder(KALSHI_NEVER_RECORDED))` for a venue that is never
+/// recorded (A6). The error carries no Kalshi value.
+pub(crate) fn refuse_venue(venue: &str) -> Result<(), StreamError> {
+    if never_recorded(venue) {
+        return Err(StreamError::recorder(KALSHI_NEVER_RECORDED));
+    }
+    Ok(())
+}
+
+/// Whether an envelope is refused (A6): its topic venue **or** its `source_provider` is
+/// never recorded. Both count, because the partition path uses `source_provider`.
+pub(crate) fn refused_envelope(env: &MarketTickEnvelope) -> bool {
+    never_recorded(env.source_provider.as_str())
+        || venue_key(&env.topic).is_some_and(|k| never_recorded(k.venue.as_str()))
+}
+
 /// Venue key and asset class of a recordable topic.
 pub(crate) fn recordable(topic: &DataHubTopic) -> Option<(&VenueInstrumentKey, AssetClass)> {
     Some((venue_key(topic)?, topic.asset_class()?))
@@ -283,12 +322,12 @@ fn duration_ns(d: Duration) -> i64 {
 /// This is a **per-venue rule descriptor**, not an instrument's actual tick size or
 /// `szDecimals`: the recorder has no per-instrument tick input, replay works on `f64`
 /// prices, and a Polymarket tick can change inside one segment (spec erratum, #29).
+/// Kalshi has no arm: it is never recorded (A6).
 fn tick_rule_of(venue: &str) -> &'static str {
     match venue {
         "binance" => "fixed:exchangeInfo.PRICE_FILTER.tickSize",
         "hyperliquid" => "hyperliquid_sig_figs:5:sz_decimals=meta",
         "polymarket" => "fixed:tick_size_change",
-        "kalshi" => "fixed:0.01",
         _ => "venue_native",
     }
 }
@@ -350,21 +389,28 @@ fn remove_tmp(dir: &Path, removed: &mut u64) -> Result<(), StreamError> {
     Ok(())
 }
 
-/// Every partition directory below `root`.
-fn partition_dirs(root: &Path) -> Result<Vec<(PartKey, PathBuf)>, StreamError> {
+/// Every partition directory below `root`, plus the number of partitions of a venue that
+/// is never recorded (A6). Those are skipped: they are never sealed, versioned, counted
+/// in `bytes_on_disk`, written or purged.
+fn partition_dirs(root: &Path) -> Result<(Vec<(PartKey, PathBuf)>, u64), StreamError> {
     let mut out = Vec::new();
+    let mut refused = 0_u64;
     for ds in StreamDataset::ALL {
         for ac in subdirs(&root.join(ds.dir_name()))? {
             for venue in subdirs(&ac)? {
                 for date in subdirs(&venue)? {
                     if let Some(pk) = PartKey::parse_rel(&rel_path(root, &date)) {
+                        if never_recorded(&pk.venue) {
+                            refused += 1;
+                            continue;
+                        }
                         out.push((pk, date));
                     }
                 }
             }
         }
     }
-    Ok(out)
+    Ok((out, refused))
 }
 
 fn manifest_name(version: u32) -> String {
@@ -499,6 +545,15 @@ impl Writer {
             crash: None,
         };
         let mut report = RecoveryReport::default();
+        // A6: a watch span of a never-recorded venue restored from `state.json` is
+        // dropped before anything else, and `state.json` is rewritten at once so it no
+        // longer holds the span. Journal states are filtered in `replay_journals`, so no
+        // such span reaches a ledger or a later `state.json`.
+        let restored = w.state.spans.len();
+        w.state.spans.retain(|s| !span_never_recorded(s));
+        if w.state.spans.len() != restored {
+            write_atomic(&w.root, &state_path, &to_bytes(&w.state)?, false)?;
+        }
         let replayed = w.replay_journals(&mut report)?;
         let had_state = prior.is_some() || replayed;
         remove_tmp(&w.control(), &mut report.tmp_removed)?;
@@ -539,7 +594,23 @@ impl Writer {
                 continue;
             }
             let bytes = fs::read(&path)?;
-            let mut j: Journal = from_bytes(&bytes, &rel_path(&self.root, &path))?;
+            let journal_rel = rel_path(&self.root, &path);
+            let mut j: Journal = from_bytes(&bytes, &journal_rel)?;
+            // A6: a journal naming a never-recorded partition fails recovery before any
+            // file is touched. The error names the journal, which carries no Kalshi value.
+            if j.segments
+                .iter()
+                .map(|s| s.partition.as_str())
+                .chain(j.deltas.iter().map(|d| d.partition.as_str()))
+                .any(partition_never_recorded)
+            {
+                return Err(StreamError::recorder(format!(
+                    "{KALSHI_NEVER_RECORDED}: pending journal {journal_rel}"
+                )));
+            }
+            // A6: a never-recorded watch span in the journal state never reaches the
+            // `state.json` that `apply` writes.
+            j.state.spans.retain(|s| !span_never_recorded(s));
             let mut abandoned: BTreeSet<String> = BTreeSet::new();
             let mut kept = Vec::new();
             for s in j.segments.drain(..) {
@@ -592,7 +663,15 @@ impl Writer {
     /// Recovery steps 3, 4 and 6: partition states and the byte count.
     fn scan(&mut self, report: &mut RecoveryReport) -> Result<(), StreamError> {
         let mut bytes = 0_u64;
-        for (pk, dir) in partition_dirs(&self.root)? {
+        let (dirs, refused) = partition_dirs(&self.root)?;
+        if refused > 0 {
+            // A6: once per spawn, with the count only (no venue, key or path).
+            tracing::warn!(
+                partitions = refused,
+                "{refused} partitions of a never-recorded venue under parquet_root; delete them (#45)"
+            );
+        }
+        for (pk, dir) in dirs {
             let names = files(&dir)?;
             let segs = names
                 .iter()
@@ -696,8 +775,12 @@ impl Writer {
     // -----------------------------------------------------------------------------
     // Events (§4.6.2, §4.6.6).
 
-    /// Opens a watch span (A3).
+    /// Opens a watch span (A3). A never-recorded venue changes nothing (A6 defensive
+    /// guard; `RecorderHandle::watch` already refused it).
     pub(crate) fn watch(&mut self, key: &VenueInstrumentKey, ac: AssetClass) {
+        if never_recorded(key.venue.as_str()) {
+            return;
+        }
         let now = self.now();
         let inst = self
             .insts
@@ -736,7 +819,15 @@ impl Writer {
     }
 
     /// Records one envelope of a `PERP`/`PM` topic.
+    ///
+    /// A Kalshi envelope returns before any state change (A6 defensive guard): no
+    /// instrument, span, evidence, mark or row. It returns `Ok`, because an error here
+    /// stops the writer for every other venue.
     pub(crate) fn ingest(&mut self, env: MarketTickEnvelope) -> Result<(), StreamError> {
+        if refused_envelope(&env) {
+            tracing::debug!("recorder refused an envelope of a never-recorded venue");
+            return Ok(());
+        }
         let Some((key, ac)) = recordable(&env.topic) else {
             return Ok(());
         };
