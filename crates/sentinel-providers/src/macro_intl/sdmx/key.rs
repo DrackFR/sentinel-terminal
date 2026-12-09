@@ -77,6 +77,12 @@ impl SeriesKey {
 
     /// The parts, in order.
     #[must_use]
+    pub fn into_parts(self) -> Vec<String> {
+        self.0
+    }
+
+    /// Key parts.
+    #[must_use]
     pub fn parts(&self) -> &[String] {
         &self.0
     }

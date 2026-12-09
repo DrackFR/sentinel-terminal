@@ -134,16 +134,7 @@ impl<T: NamespacedPrefix> PrefixHandler for T {
     }
 
     fn canonical(&self, code: &str) -> Result<SeriesId, AddressError> {
-        let normalized = self.normalize(code)?;
-        let id = format!("{}:{normalized}", self.namespace());
-        if id.len() > MAX_ID_LEN {
-            return Err(AddressError::TooLong { len: id.len() });
-        }
-        SeriesId::new(id).map_err(|_| AddressError::Syntax {
-            template: "<PREFIX>:<CODE>",
-            detail: "normalized code is not a valid series id",
-            hint: None,
-        })
+        namespaced_id(self.namespace(), &self.normalize(code)?)
     }
 
     fn owns(&self, id: &SeriesId) -> bool {
@@ -163,6 +154,19 @@ impl<T: NamespacedPrefix> PrefixHandler for T {
     fn namespace_hint(&self) -> Option<&'static str> {
         Some(self.namespace())
     }
+}
+
+/// `"<ns>:<normalized>"` as a `SeriesId` (at most [`MAX_ID_LEN`] bytes).
+fn namespaced_id(namespace: &str, normalized: &str) -> Result<SeriesId, AddressError> {
+    let id = format!("{namespace}:{normalized}");
+    if id.len() > MAX_ID_LEN {
+        return Err(AddressError::TooLong { len: id.len() });
+    }
+    SeriesId::new(id).map_err(|_| AddressError::Syntax {
+        template: "<PREFIX>:<CODE>",
+        detail: "normalized code is not a valid series id",
+        hint: None,
+    })
 }
 
 /// World Bank area table built from `/v2/country` (§4.2.4).
@@ -464,7 +468,7 @@ fn parse_builtin(
                 target: AddressTarget::Sdmx {
                     agency: "ESTAT".into(),
                     flow: dataset,
-                    key: key.parts().to_vec(),
+                    key: key.into_parts(),
                 },
             })
         }
@@ -493,7 +497,7 @@ fn parse_builtin(
                 target: AddressTarget::Sdmx {
                     agency: agency.to_owned(),
                     flow: flow.to_owned(),
-                    key: key.parts().to_vec(),
+                    key: key.into_parts(),
                 },
             })
         }
@@ -527,7 +531,7 @@ fn parse_builtin(
                 target: AddressTarget::Sdmx {
                     agency: "BIS".into(),
                     flow: flow.to_owned(),
-                    key: key.parts().to_vec(),
+                    key: key.into_parts(),
                 },
             })
         }
@@ -688,9 +692,9 @@ impl GlobalSeriesResolver {
         let handler = &entry.handler;
         match entry.builtin {
             Some(kind) => {
-                let wb_areas = self.wb_areas();
-                let parsed = parse_builtin(kind, code, wb_areas)?;
-                let series_id = handler.canonical(code)?;
+                // Same id as `handler.canonical(code)`, without parsing twice.
+                let parsed = parse_builtin(kind, code, self.wb_areas())?;
+                let series_id = namespaced_id(kind.namespace(), &parsed.normalized)?;
                 Ok(GlobalAddress {
                     series_id,
                     prefix: kind.prefix(),

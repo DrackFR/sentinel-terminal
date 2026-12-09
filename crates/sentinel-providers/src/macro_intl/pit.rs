@@ -5,6 +5,7 @@
 //! [`crate::official::common::date_known_at`]; this file never re-implements the
 //! next-day rule and never stamps midnight UTC of a date.
 
+use std::fmt::Write as _;
 use std::sync::OnceLock;
 
 use jiff::civil::{Date, DateTime};
@@ -16,8 +17,8 @@ use super::error::MacroIntlError;
 use super::model::{
     CaptureDiagnostics, IntlObservation, KnownAtBasis, ObsFlags, ObsWindow, SourceStamp,
 };
-use super::period::{period_end_exclusive, utc_midnight, Frequency};
-use crate::official::clock::{capture_vintage, sha256_hex};
+use super::period::{next_period_start, period_end_exclusive, utc_midnight, Frequency};
+use crate::official::clock::sha256_hex;
 use crate::official::common::date_known_at;
 use crate::vintage::values_equal;
 
@@ -216,11 +217,60 @@ pub fn vintage_canonical(
     stamp_raw: Option<&str>,
     release: Option<&str>,
 ) -> String {
-    format!(
+    let mut out = String::new();
+    write_canonical(
+        &mut out,
+        series_id,
+        period_label,
+        value,
+        flags_raw,
+        stamp_raw,
+        release,
+    );
+    out
+}
+
+/// Appends the [`vintage_canonical`] string to `out`.
+fn write_canonical(
+    out: &mut String,
+    series_id: &SeriesId,
+    period_label: &str,
+    value: f64,
+    flags_raw: &str,
+    stamp_raw: Option<&str>,
+    release: Option<&str>,
+) {
+    let _ = write!(
+        out,
         "{series_id}|{period_label}|{value}|{flags_raw}|{}|{}",
         stamp_raw.unwrap_or(""),
         release.unwrap_or("")
-    )
+    );
+}
+
+/// Appends lower-case hex SHA-256 of `canonical` (the digest of
+/// `official::clock::sha256_hex`).
+fn push_sha256_hex(out: &mut String, canonical: &str) {
+    use sha2::{Digest, Sha256};
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    for b in Sha256::digest(canonical.as_bytes()) {
+        out.push(char::from(HEX[usize::from(b >> 4)]));
+        out.push(char::from(HEX[usize::from(b & 0x0f)]));
+    }
+}
+
+/// The period rule on dates: `known_at < 00:00Z of bound` ⇔ the UTC date of `known_at`
+/// is before `bound` (same result as [`projection_by_period`]).
+fn ends_after_known(
+    frequency: Frequency,
+    observation_date: Date,
+    known_utc_date: Date,
+) -> Result<bool, MacroIntlError> {
+    let bound = match frequency {
+        Frequency::D | Frequency::B => observation_date,
+        f => next_period_start(f, observation_date)?,
+    };
+    Ok(known_utc_date < bound)
 }
 
 /// Prior guard (§4.4.3). `true` when the stamp may be used for this row.
@@ -334,6 +384,11 @@ pub(crate) fn assemble(
         other => other,
     };
     let stamp_raw = ctx.stamp.map(|s| s.raw.as_str());
+    // Per `(known_at, basis)` (at most two per capture): the vintage prefix
+    // `<tag>-<YYYYMMDDTHHMMSSZ>-` of `official::clock::capture_vintage` and the UTC date
+    // of `known_at`.
+    let mut prefixes: Vec<(Timestamp, KnownAtBasis, String, Date)> = Vec::with_capacity(2);
+    let mut canonical = String::new();
     let mut out = Vec::with_capacity(rows.len());
     for mut row in rows {
         if !ctx.window.contains(row.date) {
@@ -341,13 +396,28 @@ pub(crate) fn assemble(
             continue;
         }
         let (known_at, basis) = resolve_known_at(ctx, usable, &row, diag);
-        if projection_by_period(known_at, row.frequency, row.date)? {
+        let slot = match prefixes
+            .iter()
+            .position(|p| p.0 == known_at && p.1 == basis)
+        {
+            Some(i) => i,
+            None => {
+                let tag = vintage_tag(ctx.provider, basis, ctx.release);
+                let compact = known_at.strftime("%Y%m%dT%H%M%SZ");
+                let utc_date = Offset::UTC.to_datetime(known_at).date();
+                prefixes.push((known_at, basis, format!("{tag}-{compact}-"), utc_date));
+                prefixes.len() - 1
+            }
+        };
+        let (_, _, prefix, known_utc_date) = &prefixes[slot];
+        if ends_after_known(row.frequency, row.date, *known_utc_date)? {
             row.flags.projection = true;
             row.flags.projection_by_period = true;
             diag.projection_by_period += 1;
         }
-        let tag = vintage_tag(ctx.provider, basis, ctx.release);
-        let canonical = vintage_canonical(
+        canonical.clear();
+        write_canonical(
+            &mut canonical,
             ctx.series_id,
             &row.label,
             row.value,
@@ -355,7 +425,10 @@ pub(crate) fn assemble(
             stamp_raw,
             ctx.release,
         );
-        let vintage_id: VintageId = capture_vintage(&tag, known_at, &canonical)
+        let mut id = String::with_capacity(prefix.len() + 64);
+        id.push_str(prefix);
+        push_sha256_hex(&mut id, &canonical);
+        let vintage_id = VintageId::new(id)
             .map_err(|_| MacroIntlError::parse(ctx.provider, "invalid vintage id"))?;
         let is_preliminary = row.flags.preliminary || row.flags.projection;
         out.push(IntlObservation {
@@ -384,6 +457,7 @@ pub(crate) fn assemble(
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
+    use crate::official::clock::capture_vintage;
 
     fn ts(s: &str) -> Timestamp {
         s.parse().unwrap()
@@ -391,6 +465,80 @@ mod tests {
 
     fn d(s: &str) -> Date {
         s.parse().unwrap()
+    }
+
+    #[test]
+    fn vintage_equals_capture_vintage_and_period_rule_on_dates() {
+        for (provider, raw, release, kind) in [
+            (
+                "eurostat",
+                Some("2026-12-01T11:00:00+0100"),
+                None,
+                KnownAtBasis::SourceStampInstant,
+            ),
+            (
+                "dbnomics",
+                Some("2025-05-15T11:13:27.379Z"),
+                Some("2025-04"),
+                KnownAtBasis::DatasetIndexed,
+            ),
+            ("oecd", None, None, KnownAtBasis::Capture),
+        ] {
+            let stamp = raw.and_then(|r| match provider {
+                "eurostat" => eurostat_stamp(r),
+                _ => dbnomics_stamp(r),
+            });
+            let pid = ProviderId::new(provider).unwrap();
+            let id = sid();
+            let ctx = AssembleCtx {
+                provider,
+                provider_id: &pid,
+                series_id: &id,
+                stamp: stamp.as_ref(),
+                captured_at: ts("2026-12-07T23:31:16Z"),
+                prior: &[],
+                release,
+                window: ObsWindow::ALL,
+                parse_stamp: |_| None,
+            };
+            let rows: Vec<DraftRow> = [
+                "2026-10-01",
+                "2026-11-01",
+                "2026-12-01",
+                "2026-12-07",
+                "2026-12-08",
+            ]
+            .iter()
+            .enumerate()
+            .map(|(i, day)| DraftRow {
+                label: (*day).to_owned(),
+                frequency: if i % 2 == 0 {
+                    Frequency::M
+                } else {
+                    Frequency::D
+                },
+                date: d(day),
+                value: 1.5 + f64::from(u8::try_from(i).unwrap()),
+                flags: ObsFlags::default(),
+            })
+            .collect();
+            let mut diag = CaptureDiagnostics::default();
+            let out = assemble(&ctx, rows.clone(), &mut diag).unwrap();
+            for (o, r) in out.iter().zip(&rows) {
+                assert_eq!(o.basis, kind);
+                let expected = capture_vintage(
+                    &vintage_tag(provider, o.basis, release),
+                    o.obs.known_at,
+                    &vintage_canonical(&id, &r.label, r.value, &r.flags.raw, raw, release),
+                )
+                .unwrap();
+                assert_eq!(o.obs.vintage_id, expected);
+                assert_eq!(
+                    o.flags.projection_by_period,
+                    projection_by_period(o.obs.known_at, r.frequency, r.date).unwrap()
+                );
+            }
+        }
     }
 
     fn sid() -> SeriesId {
