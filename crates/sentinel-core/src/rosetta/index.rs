@@ -488,8 +488,10 @@ impl RosettaIndex {
         let lo = self
             .entities_without_lei
             .partition_point(|p| od_key(p) < key);
-        let len = self.entities_without_lei[lo..].partition_point(|p| od_key(p) == key);
-        self.entities_without_lei[lo..lo + len]
+        let rows = self.entities_without_lei.get(lo..).unwrap_or(&[]);
+        let len = rows.partition_point(|p| od_key(p) == key);
+        rows.get(..len)
+            .unwrap_or(&[])
             .iter()
             .rev()
             .find(|p| p.superseded_known_at.is_none())
@@ -497,6 +499,29 @@ impl RosettaIndex {
                 self.entities.iter().find(|p| {
                     p.superseded_known_at.is_none() && p.open_data_id.as_ref() == Some(od)
                 })
+            })
+    }
+
+    /// The CURRENT (not superseded) stored version of the entity `profile` describes: by LEI
+    /// first, else by OpenDataId. This is the version [`RosettaIndex::plan_upsert`] compares
+    /// an `Entity` observation against, so callers that need the same comparison (for example
+    /// whether freshly fetched parent links differ) read exactly the same row.
+    #[must_use]
+    pub fn current_entity_for(&self, profile: &EntityProfile) -> Option<&EntityProfile> {
+        profile
+            .lei
+            .as_ref()
+            .and_then(|lei| {
+                self.entity_versions(lei)
+                    .iter()
+                    .rev()
+                    .find(|v| v.superseded_known_at.is_none())
+            })
+            .or_else(|| {
+                profile
+                    .open_data_id
+                    .as_ref()
+                    .and_then(|od| self.current_entity_by_open_data(od))
             })
     }
 
@@ -882,22 +907,9 @@ impl RosettaIndex {
                 profile.known_at = now;
                 profile.superseded_known_at = None;
                 if profile.validate().is_ok() {
-                    let current = profile
-                        .lei
-                        .as_ref()
-                        .and_then(|lei| {
-                            self.entity_versions(lei)
-                                .iter()
-                                .rev()
-                                .find(|v| v.superseded_known_at.is_none())
-                        })
-                        .or_else(|| {
-                            profile
-                                .open_data_id
-                                .as_ref()
-                                .and_then(|od| self.current_entity_by_open_data(od))
-                        });
-                    if let Some(cur) = current {
+                    if let Some(cur) = self.current_entity_for(&profile) {
+                        // `same_payload` includes the parents (ignoring link `known_at`), so
+                        // a parents-only change is a new version, never a touch.
                         if cur.same_payload(&profile) {
                             ops.push(RosettaWriteOp::TouchValidated {
                                 subject: RevalidationSubject::Entity(cur.entity_key),
@@ -913,7 +925,14 @@ impl RosettaIndex {
                 }
             }
             ResolutionObservation::ParentLinks { lei, links } => {
-                ops.push(RosettaWriteOp::AppendParentLinks { lei, links });
+                // Dropped (never emitted) when invalid, or when a link claims to be known
+                // after `now` (look-ahead, Rule D3).
+                if links.validate().is_ok()
+                    && links.direct.known_at <= now
+                    && links.ultimate.known_at <= now
+                {
+                    ops.push(RosettaWriteOp::AppendParentLinks { lei, links });
+                }
             }
             ResolutionObservation::Screening(rec) => {
                 if rec.validate().is_ok() {
@@ -2629,6 +2648,135 @@ mod tests {
         }
     }
 
+    fn l1_profile(child: &Lei, at: Timestamp) -> EntityProfile {
+        EntityProfile {
+            entity_key: EntityKey::from_canonical_id("lei", child.as_str()),
+            open_data_id: None,
+            lei: Some(child.clone()),
+            cnpj: None,
+            cvm_code: None,
+            sec_cik: None,
+            legal_name: "Alpha SA".into(),
+            jurisdiction: Some("BR".into()),
+            registration_status: Some(GleifRegistrationStatus::Issued),
+            parents: GleifParentLinks::default(),
+            sanctions: None,
+            state: ResolutionState::DeterministicVerified,
+            known_at: at,
+            superseded_known_at: None,
+        }
+    }
+
+    fn known_parent_links(parent: &Lei, at: Timestamp) -> GleifParentLinks {
+        let link = |relationship_type| GleifParentLink {
+            relationship: crate::entity::ParentRelationship::KnownParent {
+                parent_lei: parent.clone(),
+                relationship_type,
+            },
+            reporting_exception: None,
+            known_at: at,
+        };
+        GleifParentLinks {
+            direct: link(crate::entity::ParentRelationType::DirectConsolidation),
+            ultimate: link(crate::entity::ParentRelationType::UltimateConsolidation),
+        }
+    }
+
+    /// Item: a parents-only change of an otherwise identical Level 1 profile is a payload
+    /// change (new version at `now`); the links' own `known_at` is not payload.
+    #[test]
+    fn plan_upsert_parents_only_change_emits_a_new_entity_version() {
+        let child = Lei::parse("HWUPKR0MPOU8FGXBT394").unwrap();
+        let parent = Lei::parse("5493001KJTIIGC8Y1R12").unwrap();
+        let (t1, t2) = (ts("2025-01-01T00:00:00Z"), ts("2025-02-01T00:00:00Z"));
+        let store = crate::rosetta::MemoryRosettaStore::new();
+        apply(
+            &store,
+            RosettaWriteBatch(vec![RosettaWriteOp::PutEntityVersion {
+                at: t1,
+                profile: l1_profile(&child, t1),
+            }]),
+        );
+        let idx = rebuild(&store);
+
+        // Same L1 profile and same (default) parents learned at a later instant: touch only.
+        let mut same = l1_profile(&child, t2);
+        same.parents.direct.known_at = t2;
+        same.parents.ultimate.known_at = t2;
+        let batch = idx.plan_upsert(ResolutionObservation::Entity(same), t2);
+        assert!(
+            matches!(
+                batch.0.as_slice(),
+                [RosettaWriteOp::TouchValidated {
+                    subject: RevalidationSubject::Entity(_),
+                    ..
+                }]
+            ),
+            "{batch:?}"
+        );
+
+        // Same L1 profile with only new parents: a new version at `now`.
+        let mut next = l1_profile(&child, t2);
+        next.parents = known_parent_links(&parent, t2);
+        let batch = idx.plan_upsert(ResolutionObservation::Entity(next.clone()), t2);
+        match batch.0.as_slice() {
+            [RosettaWriteOp::PutEntityVersion { at, profile }] => {
+                assert_eq!(*at, t2);
+                assert_eq!(profile.known_at, t2);
+                assert_eq!(profile.parents, next.parents);
+                assert_eq!(profile.entity_key, l1_profile(&child, t1).entity_key);
+            }
+            other => panic!("expected one PutEntityVersion, got {other:?}"),
+        }
+        // A parents-only change not after the current version emits nothing.
+        assert!(idx
+            .plan_upsert(ResolutionObservation::Entity(next), t1)
+            .is_empty());
+    }
+
+    /// Item: `ParentLinks` observations are dropped when invalid or known after `now`.
+    #[test]
+    fn plan_upsert_drops_invalid_or_future_parent_links() {
+        let child = Lei::parse("HWUPKR0MPOU8FGXBT394").unwrap();
+        let parent = Lei::parse("5493001KJTIIGC8Y1R12").unwrap();
+        let (t1, t2) = (ts("2025-01-01T00:00:00Z"), ts("2025-02-01T00:00:00Z"));
+        let idx = RosettaIndex::empty();
+        let plan = |links: GleifParentLinks| {
+            idx.plan_upsert(
+                ResolutionObservation::ParentLinks {
+                    lei: child.clone(),
+                    links,
+                },
+                t1,
+            )
+        };
+
+        let ok = known_parent_links(&parent, t1);
+        assert!(matches!(
+            plan(ok.clone()).0.as_slice(),
+            [RosettaWriteOp::AppendParentLinks { .. }]
+        ));
+        let mut earlier = ok.clone();
+        earlier.direct.known_at = Timestamp::UNIX_EPOCH;
+        assert_eq!(plan(earlier).0.len(), 1, "a link known before now is kept");
+
+        let mut future_direct = ok.clone();
+        future_direct.direct.known_at = t2;
+        assert!(plan(future_direct).is_empty());
+        let mut future_ultimate = ok.clone();
+        future_ultimate.ultimate.known_at = t2;
+        assert!(plan(future_ultimate).is_empty());
+
+        let mut both = ok.clone();
+        both.ultimate.reporting_exception = Some(ParentReportingException::NaturalPersons);
+        assert!(plan(both).is_empty());
+        let swapped = GleifParentLinks {
+            direct: ok.ultimate.clone(),
+            ultimate: ok.direct.clone(),
+        };
+        assert!(plan(swapped).is_empty());
+    }
+
     /// Cheap deterministic generator for the property test.
     struct Rng(u64);
     impl Rng {
@@ -2852,6 +3000,8 @@ mod tests {
         let mut revise_total = 0usize;
         let mut version_total = 0usize;
         let mut append_total = 0usize;
+        let mut parent_link_total = 0usize;
+        let mut links_only_batches = 0usize;
         for seed in 0..32u64 {
             let mut rng =
                 Rng(0x5EED_CAFE_1234_5678 ^ (seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1));
@@ -2898,8 +3048,13 @@ mod tests {
                             assert_eq!(profile.known_at, *at);
                             assert!(profile.superseded_known_at.is_none());
                         }
-                        RosettaWriteOp::AppendParentLinks { .. }
-                        | RosettaWriteOp::AppendScreening(_) => append_total += 1,
+                        RosettaWriteOp::AppendParentLinks { links, .. } => {
+                            parent_link_total += 1;
+                            assert!(links.validate().is_ok());
+                            assert!(links.direct.known_at <= now);
+                            assert!(links.ultimate.known_at <= now);
+                        }
+                        RosettaWriteOp::AppendScreening(_) => append_total += 1,
                         RosettaWriteOp::PutNegative { .. }
                         | RosettaWriteOp::TouchValidated { .. } => {}
                     }
@@ -2934,11 +3089,37 @@ mod tests {
                         rebuilt.entity_profile_at(lei, now)
                     );
                 }
+                // A links-only batch reaches the incremental index too: the parents it
+                // derives agree with a full rebuild at an `as_of` after the link stamp.
+                let links_only = !batch.is_empty()
+                    && batch
+                        .0
+                        .iter()
+                        .all(|op| matches!(op, RosettaWriteOp::AppendParentLinks { .. }));
+                if links_only {
+                    links_only_batches += 1;
+                    let later = now
+                        .checked_add(jiff::SignedDuration::from_mins(30))
+                        .unwrap();
+                    for lei in &leis {
+                        assert_eq!(
+                            incremental
+                                .entity_profile_at(lei, later)
+                                .map(|p| p.parents.clone()),
+                            rebuilt
+                                .entity_profile_at(lei, later)
+                                .map(|p| p.parents.clone()),
+                            "seed {seed} step {step}: parents drift after a links-only batch"
+                        );
+                    }
+                }
             }
         }
         assert!(revise_total > 0, "no ReviseAlias exercised");
         assert!(version_total > 0, "no Put*Version exercised");
-        assert!(append_total > 0, "no Append* exercised");
+        assert!(append_total > 0, "no AppendScreening exercised");
+        assert!(parent_link_total > 0, "no AppendParentLinks exercised");
+        assert!(links_only_batches > 0, "no links-only batch exercised");
     }
 
     fn poison_err() -> CoreError {

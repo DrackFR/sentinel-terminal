@@ -4,7 +4,8 @@
 
 use jiff::Timestamp;
 
-use crate::entity::ParentRelationship;
+use crate::entity::{ParentRelationType, ParentRelationship};
+use crate::error::CoreError;
 
 /// GLEIF Level 1 registration status (`registration.status`).
 /// A `Lapsed` LEI remains a valid identifier and is never deleted.
@@ -141,6 +142,35 @@ impl Default for GleifParentLink {
 }
 
 impl GleifParentLink {
+    /// Whether `self` and `other` carry the same relationship and reporting exception,
+    /// ignoring `known_at` (when the link was learned is not part of its payload).
+    #[must_use]
+    pub fn same_link(&self, other: &Self) -> bool {
+        self.relationship == other.relationship
+            && self.reporting_exception == other.reporting_exception
+    }
+
+    /// Validates one level: a known parent and a reporting exception are mutually exclusive,
+    /// and a known parent carries the relationship type of its `level`.
+    fn validate_level(&self, level: ParentRelationType) -> Result<(), CoreError> {
+        if let ParentRelationship::KnownParent {
+            relationship_type, ..
+        } = &self.relationship
+        {
+            if self.reporting_exception.is_some() {
+                return Err(CoreError::InvalidAdjustment(
+                    "parent link cannot have both a known parent and a reporting exception".into(),
+                ));
+            }
+            if *relationship_type != level {
+                return Err(CoreError::InvalidAdjustment(
+                    "parent link relationship type does not match its level".into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn approx_heap_bytes(&self) -> usize {
         let rel = match &self.relationship {
             ParentRelationship::KnownParent { parent_lei, .. } => parent_lei.as_str().len(),
@@ -173,6 +203,25 @@ impl GleifParentLinks {
     #[must_use]
     pub const fn independence(&self) -> IndependenceKnowledge {
         IndependenceKnowledge::Unknown
+    }
+
+    /// Validates both levels (SPEC-0025 §4.1.7, §4.4.2):
+    /// - a `KnownParent` and a `reporting_exception` are mutually exclusive;
+    /// - a direct `KnownParent` is `DirectConsolidation`, an ultimate one
+    ///   `UltimateConsolidation` (storage keys the type by level, so any other pairing
+    ///   could not round-trip).
+    pub fn validate(&self) -> Result<(), CoreError> {
+        self.direct
+            .validate_level(ParentRelationType::DirectConsolidation)?;
+        self.ultimate
+            .validate_level(ParentRelationType::UltimateConsolidation)
+    }
+
+    /// Whether both levels carry the same relationship and reporting exception, ignoring
+    /// every `known_at`.
+    #[must_use]
+    pub fn same_links(&self, other: &Self) -> bool {
+        self.direct.same_link(&other.direct) && self.ultimate.same_link(&other.ultimate)
     }
 
     pub(crate) fn approx_heap_bytes(&self) -> usize {
@@ -219,5 +268,49 @@ mod tests {
             },
         };
         assert_eq!(with_exc.independence(), IndependenceKnowledge::Unknown);
+        assert!(with_exc.validate().is_ok());
+    }
+
+    fn known(rel: ParentRelationType) -> GleifParentLink {
+        GleifParentLink {
+            relationship: ParentRelationship::KnownParent {
+                parent_lei: Lei::parse("5493001KJTIIGC8Y1R12").unwrap(),
+                relationship_type: rel,
+            },
+            reporting_exception: None,
+            known_at: Timestamp::UNIX_EPOCH,
+        }
+    }
+
+    #[test]
+    fn validate_rejects_parent_plus_exception_and_level_mismatch() {
+        let ok = GleifParentLinks {
+            direct: known(ParentRelationType::DirectConsolidation),
+            ultimate: known(ParentRelationType::UltimateConsolidation),
+        };
+        assert!(ok.validate().is_ok());
+        assert!(GleifParentLinks::default().validate().is_ok());
+
+        let mut both = ok.clone();
+        both.direct.reporting_exception = Some(ParentReportingException::NonPublic);
+        assert!(both.validate().is_err());
+
+        let swapped_direct = GleifParentLinks {
+            direct: known(ParentRelationType::UltimateConsolidation),
+            ..ok.clone()
+        };
+        assert!(swapped_direct.validate().is_err());
+        let swapped_ultimate = GleifParentLinks {
+            ultimate: known(ParentRelationType::DirectConsolidation),
+            ..ok.clone()
+        };
+        assert!(swapped_ultimate.validate().is_err());
+
+        // `same_links` ignores `known_at` only.
+        let mut later = ok.clone();
+        later.direct.known_at = Timestamp::from_second(1_000).unwrap();
+        later.ultimate.known_at = Timestamp::from_second(1_000).unwrap();
+        assert!(ok.same_links(&later));
+        assert!(!ok.same_links(&GleifParentLinks::default()));
     }
 }

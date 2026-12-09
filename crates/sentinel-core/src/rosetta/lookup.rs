@@ -401,9 +401,14 @@ impl EntityProfile {
     }
 
     /// Compares domain payload ignoring bitemporal version bounds and operational fields.
+    ///
+    /// The GLEIF Level 2 `parents` are payload: a change of the direct or ultimate
+    /// relationship or reporting exception is a payload change. The links' own `known_at`
+    /// is ignored (it records when a link was learned, not what it says).
     #[must_use]
     pub fn same_payload(&self, other: &Self) -> bool {
-        self.entity_key == other.entity_key
+        self.parents.same_links(&other.parents)
+            && self.entity_key == other.entity_key
             && self.open_data_id == other.open_data_id
             && self.lei == other.lei
             && self.cnpj == other.cnpj
