@@ -12,7 +12,7 @@ use arrow_array::{
     StringArray, TimestampNanosecondArray, UInt32Array, UInt8Array,
 };
 use arrow_schema::{DataType, Field, Schema};
-use jiff::civil::Date;
+use jiff::civil::{Date, DateTime};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::ipc::Response;
@@ -22,7 +22,7 @@ use sentinel_core::econ_calendar::{
     display_state, econ_calendar_arrow_schema, CalendarKnownAtBasis, CalendarScope,
     CancellationEvidence, ChangeKind, DisplayState, KeyStrength, PublicationEvidence,
     ReferencePeriod, ReleaseEventContent, ReleaseEventKey, ReleaseEventVersion, ReleaseKind,
-    ReleaseObservationLink, ReleaseStatus, ScheduledFor,
+    ReleaseObservationLink, ReleaseStatus, SchedulePrecision, ScheduledFor, TzName,
 };
 use sentinel_core::fundamentals::{
     build_statement, snapshot_fields, Freq, FundamentalsError, IssuerId, Statement,
@@ -746,13 +746,21 @@ fn observations(batch: &RecordBatch) -> Result<Vec<MacroObservation>, IpcError> 
 }
 
 /// Rebuilds, from one stored calendar row, the fields of a version that
-/// `display_state` reads (key, status, change, links, reference period, schedule start,
-/// `known_at`). The schedule is its sort instant (`scheduled_utc`), which is all §4.5 uses.
+/// `display_state` reads (key, kind, status, change, links, reference period, schedule,
+/// `known_at`).
 fn calendar_version(batch: &RecordBatch, i: usize) -> Result<ReleaseEventVersion, IpcError> {
     let text =
         |name: &str| -> Result<&str, IpcError> { Ok(column::<StringArray>(batch, name)?.value(i)) };
-    let bad = |_| IpcError::internal("calendar_row");
+    let opt_text = |name: &str| -> Result<Option<&str>, IpcError> {
+        let col = column::<StringArray>(batch, name)?;
+        Ok((!col.is_null(i)).then(|| col.value(i)))
+    };
+    fn bad<E>(_: E) -> IpcError {
+        IpcError::internal("calendar_row")
+    }
     let scheduled = instant(column::<TimestampNanosecondArray>(batch, "scheduled_utc")?.value(i))?;
+    let window_ends = column::<TimestampNanosecondArray>(batch, "window_end_utc")?;
+    let offsets = column::<Int32Array>(batch, "utc_offset_seconds")?;
     let previous = column::<TimestampNanosecondArray>(batch, "previous_scheduled_utc")?;
     let starts = column::<Date32Array>(batch, "reference_start")?;
     let ends = column::<Date32Array>(batch, "reference_end")?;
@@ -760,6 +768,33 @@ fn calendar_version(batch: &RecordBatch, i: usize) -> Result<ReleaseEventVersion
         None
     } else {
         Some(ReferencePeriod::new(civil(starts.value(i))?, civil(ends.value(i))?).map_err(bad)?)
+    };
+    let precision = text("precision")?;
+    let scheduled_for = match (
+        precision,
+        opt_text("local_wall")?,
+        opt_text("tz")?,
+        (!window_ends.is_null(i)).then(|| window_ends.value(i)),
+        (!offsets.is_null(i)).then(|| offsets.value(i)),
+    ) {
+        ("day", Some(wall), Some(tz), Some(end_ns), _) => ScheduledFor::DateOnly {
+            date: wall.parse::<Date>().map_err(bad)?,
+            tz: TzName::new(tz).map_err(bad)?,
+            window_start: scheduled,
+            window_end: instant(end_ns)?,
+        },
+        (p, Some(wall), Some(tz), _, Some(offset)) if p != "day" => ScheduledFor::ZonedWallTime {
+            local: wall.parse::<DateTime>().map_err(bad)?,
+            tz: TzName::new(tz).map_err(bad)?,
+            at: scheduled,
+            utc_offset_seconds: offset,
+            precision: if p == "minute" {
+                SchedulePrecision::Minute
+            } else {
+                SchedulePrecision::Instant
+            },
+        },
+        _ => ScheduledFor::UtcInstant { at: scheduled },
     };
     let links = column::<ListArray>(batch, "series_links")?.value(i);
     let links = links
@@ -769,6 +804,12 @@ fn calendar_version(batch: &RecordBatch, i: usize) -> Result<ReleaseEventVersion
     let series_links = (0..links.len())
         .map(|j| SeriesId::new(links.value(j)).map_err(bad))
         .collect::<Result<Vec<_>, _>>()?;
+    let kind = match text("kind")? {
+        "indicator_release" => ReleaseKind::IndicatorRelease,
+        "policy_decision" => ReleaseKind::PolicyDecision,
+        "policy_minutes" => ReleaseKind::PolicyMinutes,
+        _ => ReleaseKind::Other,
+    };
     let status = match text("status")? {
         "tentative" => ReleaseStatus::Tentative,
         "cancelled" => ReleaseStatus::Cancelled {
@@ -809,10 +850,10 @@ fn calendar_version(batch: &RecordBatch, i: usize) -> Result<ReleaseEventVersion
                 MacroRegion::Br
             },
             authority: text("authority")?.to_owned(),
-            kind: ReleaseKind::Other,
+            kind,
             title: text("title")?.to_owned(),
             reference_period,
-            scheduled_for: ScheduledFor::UtcInstant { at: scheduled },
+            scheduled_for,
             status,
             series_links,
             source_sequence: None,
@@ -823,6 +864,24 @@ fn calendar_version(batch: &RecordBatch, i: usize) -> Result<ReleaseEventVersion
         vintage_id: VintageId::new(text("vintage_id")?).map_err(bad)?,
         snapshot_id: VintageId::new(text("snapshot_id")?).map_err(bad)?,
     })
+}
+
+/// Orders an event's stored `series_links` (which SPEC-0031 §4.3 keeps sorted by id) in
+/// `MACRO_CATALOG` display order first (e.g. IPCA m/m before IPCA 12m), followed by any
+/// linked series outside the catalog.
+fn catalog_ordered_links(links: &[SeriesId]) -> Vec<SeriesId> {
+    let mut ordered = Vec::with_capacity(links.len());
+    for entry in MACRO_CATALOG {
+        if let Some(found) = links.iter().find(|s| s.as_str() == entry.series_id) {
+            ordered.push(found.clone());
+        }
+    }
+    for link in links {
+        if !ordered.contains(link) {
+            ordered.push(link.clone());
+        }
+    }
+    ordered
 }
 
 /// The `display_state` literal of `ECAL`.
@@ -840,8 +899,8 @@ fn state_literal(state: &DisplayState) -> &'static str {
 
 /// The `fetch_econ_calendar_arrow` schema: the frozen SPEC-0031 §4.6.1 columns, then
 /// `display_state` (`upcoming` | `due` | `released` | `tentative` | `rescheduled` |
-/// `cancelled` | `withdrawn`), `actual` (the first print that evidences the release) and
-/// `actual_known_at`.
+/// `cancelled` | `withdrawn`), `actual` (the first print that evidences the release),
+/// `actual_known_at` and `actual_series_id` (the exact linked series that produced `actual`).
 #[must_use]
 pub fn econ_calendar_view_schema() -> Schema {
     let mut fields = econ_calendar_arrow_schema().fields().to_vec();
@@ -850,6 +909,11 @@ pub fn econ_calendar_view_schema() -> Schema {
     fields.push(Arc::new(Field::new(
         "actual_known_at",
         DataType::Timestamp(arrow_schema::TimeUnit::Nanosecond, Some("UTC".into())),
+        true,
+    )));
+    fields.push(Arc::new(Field::new(
+        "actual_series_id",
+        DataType::Utf8,
         true,
     )));
     Schema::new(fields)
@@ -889,19 +953,20 @@ pub async fn econ_calendar_arrow_bytes(
     let mut states = Vec::with_capacity(stored.num_rows());
     let mut actuals: Vec<Option<f64>> = Vec::with_capacity(stored.num_rows());
     let mut actual_at: Vec<Option<i64>> = Vec::with_capacity(stored.num_rows());
+    let mut actual_series: Vec<Option<String>> = Vec::with_capacity(stored.num_rows());
     let mut cache: std::collections::HashMap<(SeriesId, Date), Vec<MacroObservation>> =
         std::collections::HashMap::new();
     for i in 0..stored.num_rows() {
         let event = calendar_version(stored, i)?;
         let mut state = display_state(&event, None, &[], as_of);
         if let Some(period) = event.content.reference_period {
-            for series in &event.content.series_links {
+            for series in catalog_ordered_links(&event.content.series_links) {
                 let key = (series.clone(), period.start);
                 if !cache.contains_key(&key) {
                     let batch = storage
                         .analytical
                         .query_macro_vintages_arrow(
-                            series,
+                            &series,
                             Some(period.start),
                             Some(period.start),
                             as_of,
@@ -911,7 +976,7 @@ pub async fn econ_calendar_arrow_bytes(
                 }
                 let link = ReleaseObservationLink {
                     event: event.key.clone(),
-                    series_id: series.clone(),
+                    series_id: series,
                     observation_date: period.start,
                     known_at: event.known_at,
                 };
@@ -922,25 +987,31 @@ pub async fn econ_calendar_arrow_bytes(
                 }
             }
         }
-        let (value, at) = match &state {
-            DisplayState::Released(PublicationEvidence::FirstObservation {
-                series_id,
-                vintage_id,
-                observed_known_at,
-            }) => {
+        let (value, at, series_id) = match (&state, event.content.reference_period) {
+            (
+                DisplayState::Released(PublicationEvidence::FirstObservation {
+                    series_id,
+                    vintage_id,
+                    observed_known_at,
+                }),
+                Some(period),
+            ) => {
                 let value = cache
-                    .values()
-                    .flatten()
-                    .find(|o| &o.series_id == series_id && &o.vintage_id == vintage_id)
+                    .get(&(series_id.clone(), period.start))
+                    .and_then(|obs| {
+                        obs.iter()
+                            .find(|o| &o.series_id == series_id && &o.vintage_id == vintage_id)
+                    })
                     .map(|o| o.value);
                 let ns = i64::try_from(observed_known_at.as_nanosecond()).ok();
-                (value, ns)
+                (value, ns, Some(series_id.as_str().to_owned()))
             }
-            _ => (None, None),
+            _ => (None, None, None),
         };
         states.push(state_literal(&state));
         actuals.push(value);
         actual_at.push(at);
+        actual_series.push(series_id);
     }
     let schema = Arc::new(econ_calendar_view_schema());
     let mut columns: Vec<ArrayRef> = Vec::with_capacity(schema.fields().len());
@@ -957,6 +1028,7 @@ pub async fn econ_calendar_arrow_bytes(
     columns.push(Arc::new(
         TimestampNanosecondArray::from(actual_at).with_timezone("UTC"),
     ));
+    columns.push(Arc::new(StringArray::from(actual_series)));
     let batch =
         RecordBatch::try_new(schema, columns).map_err(|_| IpcError::internal("arrow_encode"))?;
     encode(batch).await

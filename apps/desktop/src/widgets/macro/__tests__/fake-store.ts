@@ -30,6 +30,7 @@ export interface StoredEvent {
   readonly displayState: string;
   readonly actual: number | null;
   readonly actualKnownAt: string | null;
+  readonly actualSeriesId?: string | null;
 }
 
 export const CATALOG: MacroCatalog = {
@@ -138,6 +139,7 @@ export function encodeCalendar(rows: readonly StoredEvent[]): ArrayBuffer {
     display_state: utf8(rows.map((r) => r.displayState)),
     actual: f64(rows.map((r) => r.actual)),
     actual_known_at: ts(rows.map((r) => r.actualKnownAt)),
+    actual_series_id: utf8(rows.map((r) => r.actualSeriesId ?? null)),
   });
 }
 

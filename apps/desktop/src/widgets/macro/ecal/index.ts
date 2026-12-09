@@ -119,12 +119,16 @@ export function ecalLines(rows: readonly CalendarRow[], catalog: MacroCatalog | 
     // Schedule order; a date-only row leads its instant (SPEC-0031 §4.2).
     .sort((a, b) => a.scheduledUtc - b.scheduledUtc || (a.precision === "day" ? 0 : 1) - (b.precision === "day" ? 0 : 1) || a.title.localeCompare(b.title))
     .map((row) => {
-      // The first linked series in catalog order (IPCA: m/m before 12m), else the first link.
-      const link = (catalog?.series ?? []).find((s) => row.seriesLinks.includes(s.seriesId))?.seriesId ?? row.seriesLinks[0];
+      const released = row.displayState === "released";
+      // Actual, Prior and unit MUST come from the same series: use `actualSeriesId` when
+      // released, otherwise the first linked series in catalog order (IPCA: m/m before 12m).
+      const link =
+        (released && row.actualSeriesId !== null ? row.actualSeriesId : undefined) ??
+        (catalog?.series ?? []).find((s) => row.seriesLinks.includes(s.seriesId))?.seriesId ??
+        row.seriesLinks[0];
       const spec = link === undefined ? undefined : series.get(link);
       const unit = spec?.unit ?? "";
       const { day, time } = scheduleCells(row);
-      const released = row.displayState === "released";
       let prior: number | null = null;
       if (link !== undefined && row.referenceStart !== null) {
         const mine = monitor.filter((m) => m.seriesId === link).sort((a, b) => b.date - a.date);

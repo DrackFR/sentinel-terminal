@@ -26,6 +26,7 @@ const ev = (o: Partial<StoredEvent> & Pick<StoredEvent, "eventId" | "title" | "s
   knownAt: "2026-12-01T10:00:00Z",
   actual: null,
   actualKnownAt: null,
+  actualSeriesId: null,
   ...o,
 });
 
@@ -52,6 +53,7 @@ const EVENTS: StoredEvent[] = [
     displayState: "released",
     actual: 0.14,
     actualKnownAt: "2026-11-12T12:00:00Z",
+    actualSeriesId: "ibge.sidra.1737.63",
   }),
   // Past date, no linked first print yet: Due, never Released. Date only: TBA.
   ev({
@@ -101,7 +103,7 @@ afterEach(() => {
 
 describe("ECAL status and schedule", () => {
   it("Released ✓ needs the host's evidence: a past date alone shows Due", () => {
-    const base = { eventId: "x", region: "BR", authority: "IBGE", title: "t", precision: "minute", scheduledUtc: Date.parse("2026-12-01T12:00:00Z"), localWall: null, tz: null, referenceStart: null, referenceEnd: null, seriesLinks: [], actual: null, actualKnownAt: null, knownAt: 0 } satisfies Omit<CalendarRow, "displayState">;
+    const base = { eventId: "x", region: "BR", authority: "IBGE", title: "t", precision: "minute", scheduledUtc: Date.parse("2026-12-01T12:00:00Z"), localWall: null, tz: null, referenceStart: null, referenceEnd: null, seriesLinks: [], actual: null, actualKnownAt: null, actualSeriesId: null, knownAt: 0 } satisfies Omit<CalendarRow, "displayState">;
     expect(statusText({ ...base, displayState: "due" })).toBe("Due");
     expect(statusText({ ...base, displayState: "released" })).toBe("Released ✓");
     expect(statusText({ ...base, displayState: "upcoming" })).toBe("Upcoming");
@@ -112,22 +114,70 @@ describe("ECAL status and schedule", () => {
     expect(scheduleCells({ ...base, displayState: "due", localWall: "2026-12-11T09:00:00", tz: "America/Sao_Paulo" })).toEqual({ day: "2026-12-11", time: "09:00 Sao Paulo" });
   });
 
-  it("drops IBGE page anchors from titles and takes actual/prior from the first link in catalog order", () => {
+  it("drops IBGE page anchors from titles and keeps actual, prior and unit on the same series with both IPCA links", () => {
     expect(eventTitle("PIM-PF Brasil#pimpf1")).toBe("PIM-PF Brasil");
     expect(eventTitle("IPCA")).toBe("IPCA");
     const catalog = {
       series: [
         { seriesId: "ibge.sidra.1737.63", region: "BR", label: "IPCA m/m", unit: "% m/m", frequency: "monthly", source: "ibge_sidra", transform: "level", calendarProduct: "IPCA" },
         { seriesId: "ibge.sidra.1737.2265", region: "BR", label: "IPCA 12m", unit: "%", frequency: "monthly", source: "ibge_sidra", transform: "level", calendarProduct: "IPCA" },
+        { seriesId: "bcb.sgs.1", region: "BR", label: "FX", unit: "BRL/USD", frequency: "monthly", source: "bcb_sgs", transform: "level", calendarProduct: null },
       ],
       focusIndicators: [],
       focusReferenceYears: 3,
     };
     const m = (seriesId: string, date: string, value: number): MonitorRow => ({ seriesId, rank: 1, date: Date.parse(`${date}T00:00:00Z`), value, preliminary: false, knownAt: 0, vintageId: "v", firstKnownAt: 0, firstVintageId: "v", revisions: 0 });
-    const row: CalendarRow = { eventId: "e", region: "BR", authority: "IBGE", title: "Índice Nacional de Preços ao Consumidor Amplo#ipca", precision: "minute", scheduledUtc: Date.parse("2026-12-11T12:00:00Z"), localWall: "2026-12-11T09:00:00", tz: "America/Sao_Paulo", referenceStart: Date.parse("2026-11-01T00:00:00Z"), referenceEnd: Date.parse("2026-11-30T00:00:00Z"), seriesLinks: ["ibge.sidra.1737.2265", "ibge.sidra.1737.63"], displayState: "upcoming", actual: null, actualKnownAt: null, knownAt: 0 };
-    const [line] = ecalLines([row], catalog, [m("ibge.sidra.1737.2265", "2026-10-01", 4.63), m("ibge.sidra.1737.63", "2026-10-01", 0.14)]);
-    expect(line?.event).toBe("Índice Nacional de Preços ao Consumidor Amplo");
-    expect(line?.prior).toBe("0.14");
+    const monitor = [m("ibge.sidra.1737.2265", "2026-10-01", 4.63), m("ibge.sidra.1737.63", "2026-10-01", 0.14), m("bcb.sgs.1", "2026-10-01", 5.1234)];
+    const baseIpca: CalendarRow = {
+      eventId: "e",
+      region: "BR",
+      authority: "IBGE",
+      title: "Índice Nacional de Preços ao Consumidor Amplo#ipca",
+      precision: "minute",
+      scheduledUtc: Date.parse("2026-12-11T12:00:00Z"),
+      localWall: "2026-12-11T09:00:00",
+      tz: "America/Sao_Paulo",
+      referenceStart: Date.parse("2026-11-01T00:00:00Z"),
+      referenceEnd: Date.parse("2026-11-30T00:00:00Z"),
+      seriesLinks: ["ibge.sidra.1737.2265", "ibge.sidra.1737.63"],
+      displayState: "upcoming",
+      actual: null,
+      actualKnownAt: null,
+      actualSeriesId: null,
+      knownAt: 0,
+    };
+    // Upcoming: picks first linked series in catalog order (m/m).
+    const [upcoming] = ecalLines([baseIpca], catalog, monitor);
+    expect(upcoming?.event).toBe("Índice Nacional de Preços ao Consumidor Amplo");
+    expect(upcoming?.actual).toBe("—");
+    expect(upcoming?.prior).toBe("0.14");
+
+    // Released with m/m actualSeriesId: both Actual and Prior are m/m.
+    const [releasedMm] = ecalLines(
+      [{ ...baseIpca, displayState: "released", actual: 0.18, actualKnownAt: Date.parse("2026-12-11T12:00:00Z"), actualSeriesId: "ibge.sidra.1737.63" }],
+      catalog,
+      monitor,
+    );
+    expect(releasedMm?.actual).toBe("0.18");
+    expect(releasedMm?.prior).toBe("0.14");
+
+    // Released with 12m actualSeriesId (e.g. only 12m had a print): Prior switches to 12m so Actual and Prior still match.
+    const [released12m] = ecalLines(
+      [{ ...baseIpca, displayState: "released", actual: 4.46, actualKnownAt: Date.parse("2026-12-11T12:00:00Z"), actualSeriesId: "ibge.sidra.1737.2265" }],
+      catalog,
+      monitor,
+    );
+    expect(released12m?.actual).toBe("4.46");
+    expect(released12m?.prior).toBe("4.63");
+
+    // Unit follows actualSeriesId (BRL/USD formats with 4 decimal places).
+    const [releasedFx] = ecalLines(
+      [{ ...baseIpca, seriesLinks: ["bcb.sgs.1", "ibge.sidra.1737.63"], displayState: "released", actual: 5.4321, actualKnownAt: Date.parse("2026-12-11T12:00:00Z"), actualSeriesId: "bcb.sgs.1" }],
+      catalog,
+      monitor,
+    );
+    expect(releasedFx?.actual).toBe("5.4321");
+    expect(releasedFx?.prior).toBe("5.1234");
   });
 
   it("renders the window grouped by day: Released with actual, Due for a past date without evidence, TBA, prior", async () => {

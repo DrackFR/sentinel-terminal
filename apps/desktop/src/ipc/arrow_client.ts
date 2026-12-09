@@ -37,7 +37,7 @@ export function fetchMacroMonitorArrow(args: MacroMonitorArrowArgs & { readonly 
   return invoke<ArrayBuffer>("fetch_macro_monitor_arrow", { args });
 }
 
-/** The `ECAL` calendar at `asOfUtc`, with `display_state`, `actual` and `actual_known_at`. */
+/** The `ECAL` calendar at `asOfUtc`, with `display_state`, `actual`, `actual_known_at` and `actual_series_id`. */
 export function fetchEconCalendarArrow(args: EconCalendarArrowArgs & { readonly asOfUtc: string }): Promise<ArrayBuffer> {
   return invoke<ArrayBuffer>("fetch_econ_calendar_arrow", { args });
 }

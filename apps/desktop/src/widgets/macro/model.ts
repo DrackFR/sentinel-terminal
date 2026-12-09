@@ -187,7 +187,7 @@ export function decodeSeries(buffer: ArrayBuffer): SeriesPoints {
   return out;
 }
 
-/** One `fetch_econ_calendar_arrow` row (SPEC-0031 §4.6.1 columns + `display_state`, `actual`). */
+/** One `fetch_econ_calendar_arrow` row (SPEC-0031 §4.6.1 columns + `display_state`, `actual`, `actual_series_id`). */
 export interface CalendarRow {
   readonly eventId: string;
   readonly region: string;
@@ -204,6 +204,8 @@ export interface CalendarRow {
   readonly displayState: string;
   readonly actual: number | null;
   readonly actualKnownAt: number | null;
+  /** The exact linked series that produced `actual` when `displayState === "released"`. */
+  readonly actualSeriesId: string | null;
   /** When Sentinel first captured this version of the event. */
   readonly knownAt: number;
 }
@@ -232,6 +234,7 @@ export function decodeCalendar(buffer: ArrayBuffer): CalendarRow[] {
       displayState: r.str("display_state", i) ?? "due",
       actual: r.num("actual", i),
       actualKnownAt: r.num("actual_known_at", i),
+      actualSeriesId: r.str("actual_series_id", i),
       knownAt: r.num("known_at", i) ?? scheduledUtc,
     });
   }
