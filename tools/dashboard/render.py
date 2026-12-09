@@ -763,7 +763,7 @@ def _live_panels(p: dict[str, Any]) -> tuple[str, str]:
     live = p.get("github") or {}
     if not live.get("available"):
         reason = live.get("reason") or "unavailable"
-        text = f"Unavailable in this build: {reason}. pages.yml publishes live GitHub data every 15 minutes."
+        text = f"Unavailable in this build: {reason}. pages.yml publishes live GitHub data after every merge and on a local schedule."
         return (
             panel("Pull requests", f'<p class="cap sm">{esc(text)}</p>{_queue_line(p["open_prs"])}', aside="live"),
             panel("Active branches", f'<p class="cap sm">{esc(text)}</p>', aside="feat/ · fix/ · perf/"),

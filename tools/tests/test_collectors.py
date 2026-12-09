@@ -172,22 +172,22 @@ class WorkflowContractTest(unittest.TestCase):
         self.ci = (support.REPO / ".github/workflows/ci.yml").read_text(encoding="utf-8")
 
     def test_pages_triggers_and_gating(self) -> None:
+        # Owner decision 2026-12-09: GitHub-hosted runners are unavailable, so pages.yml runs
+        # only on demand (workflow_dispatch) on the owner's self-hosted WSL runner, dispatched
+        # by the Tech Lead after merges and by a local scheduled task.
         for snippet in (
-            'cron: "*/15 * * * *"',
             "workflow_dispatch:",
-            "pull_request:",
-            "types: [opened, synchronize, reopened, closed]",
-            'branches: ["**"]',
+            "runs-on: [self-hosted, sentinel-wsl]",
             "fetch-depth: 0",
             "vars.SENTINEL_PAGES_ENABLED == 'true'",
             "github.ref == 'refs/heads/main'",
-            "github.ref != 'refs/heads/main'",
-            "gh workflow run pages.yml --ref main",
             "group: pages\n",
             "cancel-in-progress: true",
             "screenshots",
         ):
             self.assertIn(snippet, self.pages)
+        for absent in ("ubuntu-latest", "schedule:", "pull_request:", "push:"):
+            self.assertNotIn(absent, self.pages)
 
     def test_pages_permissions_are_minimal(self) -> None:
         allowed = {
@@ -195,7 +195,6 @@ class WorkflowContractTest(unittest.TestCase):
             "pages: write",
             "id-token: write",
             "actions: read",
-            "actions: write",  # trigger job only: dispatch pages.yml on main
             "pull-requests: read",
             "checks: read",
             "statuses: read",
@@ -208,7 +207,7 @@ class WorkflowContractTest(unittest.TestCase):
                     if not perm.strip() or len(perm) - len(perm.lstrip()) <= indent:
                         break
                     self.assertIn(perm.strip(), allowed)
-        self.assertEqual(sum(1 for line in lines if line.strip() == "actions: write"), 1)
+        self.assertNotIn("actions: write", self.pages)
 
     def test_ci_progress_step_runs_unit_tests_and_keeps_assertions(self) -> None:
         self.assertIn("python3 -m unittest discover -s tools/tests", self.ci)
