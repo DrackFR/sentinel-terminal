@@ -21,11 +21,17 @@ interface TauriConf {
 const conf = readJson("tauri.conf.json") as unknown as TauriConf;
 const win = conf.app.windows[0] ?? {};
 
-// §4.2 result while Amendment A4 is PROPOSED: the main CSP plus `font-src 'self'` only. On A4 sign-off,
-// §6 turns this into one exact match against the A4 string.
-const CSP_SECTION_4_2 =
-  "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; " +
-  "connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
+// Amendment A4 (owner approval 2026-12-09): the production CSP is exactly this string. An exact match
+// means 'unsafe-eval', blob: or a remote origin cannot slip in.
+const CSP_A4 =
+  "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; style-src-attr 'unsafe-inline'; " +
+  "font-src 'self'; img-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; worker-src 'self'; " +
+  "object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
+// Q3 (approved with A4): the dev-only string carries the A4 additions plus style-src 'self' 'unsafe-inline'.
+const DEV_CSP_Q3 = CSP_A4.replace("style-src 'self';", "style-src 'self' 'unsafe-inline';");
+
+const directives = (csp: string): Map<string, string> =>
+  new Map(csp.split(";").map((d) => d.trim().split(/\s+/)).map(([name = "", ...src]) => [name, src.join(" ")]));
 
 describe("tauri.conf.json window chrome (SPEC-0020 §4.2, M2)", () => {
   it("the main window is frameless, keeps its OS shadow, is centered and paints black before first paint", () => {
@@ -45,15 +51,30 @@ describe("tauri.conf.json window chrome (SPEC-0020 §4.2, M2)", () => {
     expect(conf.app.windows).toHaveLength(1);
   });
 
-  it("csp gains only font-src 'self': no 'unsafe-inline', 'unsafe-eval', blob: or remote origin", () => {
+  it("csp is exactly the A4 string: 'unsafe-inline' only in style-src-attr, no 'unsafe-eval', blob: or remote origin", () => {
     const csp = conf.app.security.csp;
-    expect(csp).toBe(CSP_SECTION_4_2);
-    expect(csp).not.toMatch(/unsafe-inline|unsafe-eval|blob:|https:/);
+    expect(csp).toBe(CSP_A4);
+    const d = directives(csp);
+    expect(d.get("script-src")).toBe("'self' 'wasm-unsafe-eval'");
+    expect(d.get("style-src")).toBe("'self'");
+    expect(d.get("style-src-attr")).toBe("'unsafe-inline'");
+    expect(d.get("worker-src")).toBe("'self'");
+    expect([...d].filter(([, src]) => src.includes("'unsafe-inline'")).map(([name]) => name)).toEqual(["style-src-attr"]);
+    expect(csp).not.toMatch(/'unsafe-eval'|blob:|https:|wss?:/);
+  });
+
+  it("devCsp (Q3) differs from csp only by style-src 'unsafe-inline', and csp never carries it", () => {
+    const dev = conf.app.security["devCsp"];
+    expect(dev).toBe(DEV_CSP_Q3);
+    const prod = directives(conf.app.security.csp);
+    const devD = directives(String(dev));
+    expect([...devD.keys()]).toEqual([...prod.keys()]);
+    expect([...devD].filter(([name, src]) => prod.get(name) !== src)).toEqual([["style-src", "'self' 'unsafe-inline'"]]);
   });
 
   it("security.capabilities is not set, so Tauri auto-discovers capabilities/window-chrome.json", () => {
     expect(conf.app.security).not.toHaveProperty("capabilities");
-    expect(Object.keys(conf.app.security)).toEqual(["csp"]);
+    expect(Object.keys(conf.app.security)).toEqual(["csp", "devCsp"]);
   });
 });
 
