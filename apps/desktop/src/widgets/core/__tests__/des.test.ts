@@ -844,7 +844,7 @@ describe("DES live quote strip", () => {
     h.unmount();
   });
 
-  it("marks the strip silent and reports S when no quote arrives for QUOTE_SILENCE_MS", async () => {
+  it("marks the strip silent when no quote arrives for QUOTE_SILENCE_MS, yet reports * (EOD), never S/STALE", async () => {
     freeze(false);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
     vi.setSystemTime(new Date("2026-12-07T15:45:01Z"));
@@ -863,6 +863,37 @@ describe("DES live quote strip", () => {
     expect(q(".des-strip").classList.contains("is-silent")).toBe(false);
     await vi.advanceTimersByTimeAsync(QUOTE_SILENCE_MS + 5_000);
     expect(q(".des-strip").classList.contains("is-silent")).toBe(true);
+    // Owner polish (slice 3): without a live quote DES is an end-of-day / filings panel, so its
+    // badge is `*` from the last close, never S or STALE.
+    const codes = onFreshnessChange.mock.calls.map((c) => (c[0] as { code: string }).code);
+    expect(codes).not.toContain("S");
+    expect(codes).not.toContain("STALE");
+    expect(codes.at(-1)).toBe("*");
+  });
+
+  it("a live quote that goes silent still reports S (a stale live quote is not end-of-day)", async () => {
+    freeze(false);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+    vi.setSystemTime(new Date("2026-12-07T15:45:01Z"));
+    const onFreshnessChange = vi.fn();
+    let send: ((b: ArrayBuffer, m: { code: "A"; sourceProvider: string; updatedAtUtc: string }) => void) | null = null;
+    const liveHub: DataHubClient = {
+      subscribeTopic: async (_t, cb) => {
+        send = cb;
+        return async () => undefined;
+      },
+      queryArrowBatch: async () => new ArrayBuffer(0),
+      executeControlCommand: async <T>(): Promise<T> => {
+        throw new Error("no");
+      },
+    };
+    const h = mount(makeCtx(liveHub, { onFreshnessChange }));
+    await vi.advanceTimersByTimeAsync(0);
+    await h.ready;
+    const { encodeQuotes } = await import("../data/arrow");
+    send!(encodeQuotes([{ figi: NVDA.figi, tsNs: Date.now() * 1e6, bid: 1, ask: 1.1, last: 1.05, bidSize: 1, askSize: 1, volume: 10 }]), { code: "A", sourceProvider: "live", updatedAtUtc: new Date().toISOString() });
+    runFrames();
+    await vi.advanceTimersByTimeAsync(QUOTE_SILENCE_MS + 5_000);
     const codes = onFreshnessChange.mock.calls.map((c) => (c[0] as { code: string }).code);
     expect(codes).toContain("S");
   });

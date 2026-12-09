@@ -37,7 +37,7 @@ export function fetchMacroMonitorArrow(args: MacroMonitorArrowArgs & { readonly 
   return invoke<ArrayBuffer>("fetch_macro_monitor_arrow", { args });
 }
 
-/** The `ECAL` calendar at `asOfUtc`, with `display_state`, `actual` and `actual_known_at`. */
+/** The `ECAL` calendar at `asOfUtc`, with `display_state`, `actual`, `actual_known_at` and `actual_series_id`. */
 export function fetchEconCalendarArrow(args: EconCalendarArrowArgs & { readonly asOfUtc: string }): Promise<ArrayBuffer> {
   return invoke<ArrayBuffer>("fetch_econ_calendar_arrow", { args });
 }
@@ -47,6 +47,36 @@ export function fetchEconCalendarArrow(args: EconCalendarArrowArgs & { readonly 
  * refused with `not_ready` here, without an IPC call, so the demo fallback keeps serving it.
  */
 export const SERVED_DATASETS: ReadonlySet<string> = new Set(["ref.profile", "ref.snapshot", "fa.statements"]);
+
+/**
+ * The `ECO` / `ECAL` reads (vertical slice 3) ride the frozen A2 `'analytics'` query kind, so the
+ * widgets keep reading through their DataHub client (S4). Closed op list; arguments are checked
+ * for their type only (the commands validate values and refuse a missing `asOfUtc`, D3).
+ */
+export const MACRO_ANALYTICS_OPS = ["macro.monitor", "macro.vintages", "macro.pit", "econ.calendar"] as const;
+
+function optStr(v: unknown): string | null {
+  return typeof v === "string" && v !== "" ? v : null;
+}
+
+function macroAnalytics(op: string, args: Readonly<Record<string, unknown>>, asOfUtc: string): Promise<ArrayBuffer> | null {
+  switch (op) {
+    case "macro.monitor":
+      return fetchMacroMonitorArrow({ region: String(args["region"] ?? ""), focus: args["focus"] === true, asOfUtc });
+    case "macro.vintages":
+      return fetchMacroVintagesArrow({ seriesId: String(args["seriesId"] ?? ""), obsFrom: optStr(args["obsFrom"]), obsTo: optStr(args["obsTo"]), asOfUtc });
+    case "macro.pit": {
+      const pit: MacroPitArrowArgs = { seriesId: String(args["seriesId"] ?? ""), asOfUtc, includePreliminary: true, startDate: optStr(args["startDate"]) };
+      return invoke<ArrayBuffer>("fetch_macro_pit_arrow", { args: pit });
+    }
+    case "econ.calendar": {
+      const regions = Array.isArray(args["regions"]) ? args["regions"].filter((r): r is string => typeof r === "string") : [];
+      return fetchEconCalendarArrow({ fromUtc: String(args["fromUtc"] ?? ""), toUtc: String(args["toUtc"] ?? ""), regions, asOfUtc });
+    }
+    default:
+      return null;
+  }
+}
 
 function notReady(component: string): Promise<never> {
   const err: IpcError = { kind: "not_ready", detail: { component } };
@@ -87,7 +117,7 @@ export function queryArrowBatch(request: ArrowQueryRequest): Promise<ArrayBuffer
       return invoke<ArrayBuffer>("fetch_dataset_arrow", { args });
     }
     case "analytics": {
-      return notReady("fetch_analytics_arrow");
+      return macroAnalytics(request.op, request.args, request.asOfUtc) ?? notReady("fetch_analytics_arrow");
     }
     case "squant_op": {
       return notReady("squant_arrow");

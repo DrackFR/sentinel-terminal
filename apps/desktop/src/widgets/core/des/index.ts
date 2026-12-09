@@ -274,6 +274,7 @@ export function mountDes(container: HTMLElement, ctx: WidgetMountContext): DesHa
     onLastClose: (last) => {
       lastClose = last;
       updateDerived();
+      reportFreshness();
     },
     syncFromHost: async () => {
       // Real demo mode only: a cold-start `not_ready` fallback must not cancel the sync.
@@ -322,10 +323,27 @@ export function mountDes(container: HTMLElement, ctx: WidgetMountContext): DesHa
     stats.set("Price", priceCell(p, priceDigits(p.value)));
   }
 
+  /**
+   * D5 for a security with no live quote: DES then shows end-of-day bars and filings, so its badge
+   * is `*` (delayed / EOD) dated by the last close (else the profile's known_at), never STALE.
+   */
+  function eodFreshness(): FreshnessMeta | null {
+    if (lastClose !== null) {
+      const source = regionDemo.get("price") === true ? "demo" : "OHLCV history";
+      return { code: "*", sourceProvider: source, updatedAtUtc: lastClose.timeUtc };
+    }
+    if (profile !== null && liveProfile) return { code: "*", sourceProvider: profile.source, updatedAtUtc: profile.knownAtUtc };
+    return null;
+  }
+
   function reportFreshness(): void {
     const metas: FreshnessMeta[] = [];
+    // `S` belongs to a live quote that went silent; without one, DES is an end-of-day panel.
     if (quoteMeta !== null) metas.push(silent ? { ...quoteMeta, code: "S" } : quoteMeta);
-    else if (silent) metas.push({ code: "S", sourceProvider: "quote", updatedAtUtc: new Date(lastFrameAt).toISOString() });
+    else {
+      const eod = eodFreshness();
+      if (eod !== null) metas.push(eod);
+    }
     if (demo) metas.push(demoMeta());
     const w = worstFreshness(metas);
     if (w === null) return;
@@ -568,6 +586,7 @@ export function mountDes(container: HTMLElement, ctx: WidgetMountContext): DesHa
     }
     applySharesOut();
     updateDerived(true);
+    reportFreshness();
   };
 
   const loadProfile = (): Promise<void> =>

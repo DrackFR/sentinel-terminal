@@ -12,10 +12,11 @@ export const PRICED: readonly string[] = ["EQ", "ETF", "IDX", "CUR", "CMD", "FUT
 export const ANY: readonly string[] = ["EQ", "ETF", "IDX", "CUR", "CMD", "FUT", "BND", "CC", "PERP", "OPT", "PM", "MAC"];
 
 export const WIDGET_REGISTRATIONS: readonly WidgetRegistration[] = [
-  { codes: ["DES"], title: "Security description", supportedAssetClasses: PRICED, mount: mountDes },
+  // DES and FA show end-of-day bars and filings (live quotes only when a feed exists): `*`, never STALE.
+  { codes: ["DES"], title: "Security description", supportedAssetClasses: PRICED, freshnessMode: "eod", mount: mountDes },
   // The mode comes from ctx.invokedCode (G, GIP or GIP5).
   { codes: ["G", "GIP", "GIP5"], title: "Chart", supportedAssetClasses: ANY, mount: mountChart },
   { codes: ["QM"], title: "Quote monitor", supportedAssetClasses: PRICED, mount: mountQm },
   // Vertical slice 2: issuer statements (EDGAR / CVM filings), equities only.
-  { codes: ["FA"], title: "Financial statements", supportedAssetClasses: ["EQ"], mount: mountFa },
+  { codes: ["FA"], title: "Financial statements", supportedAssetClasses: ["EQ"], freshnessMode: "eod", mount: mountFa },
 ];

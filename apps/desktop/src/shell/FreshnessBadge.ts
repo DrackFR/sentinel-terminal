@@ -50,9 +50,12 @@ const PLAUSIBLE_AFTER_MS = Date.UTC(2000, 0, 1);
 /** Clock-skew tolerance: anything further in the future is invalid (never fresh). */
 export const FUTURE_SKEW_MS = 5_000;
 
+/** `sourceProvider` of the placeholder below. */
+export const PENDING_SOURCE = "pending";
+
 /** Placeholder freshness for data that has not arrived yet: never `A`. */
 export function pendingFreshness(): FreshnessMeta {
-  return { code: "STALE", sourceProvider: "pending", updatedAtUtc: EPOCH_UTC };
+  return { code: "STALE", sourceProvider: PENDING_SOURCE, updatedAtUtc: EPOCH_UTC };
 }
 
 /** Epoch-dated, unparsable, pre-2000 or future timestamps are implausible. */
