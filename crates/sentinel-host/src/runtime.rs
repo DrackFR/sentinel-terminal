@@ -1,0 +1,492 @@
+//! Host boot and the runtime handle (SPEC-0026 §4.6.1 item 1, §0.5.2).
+//!
+//! Boot order (M1): `verify_isolation` → `<data_root>/host/host.lock` (exclusive, no
+//! wait; exit `3` when held) → `StateStore::open` (shared lock) → the single writer →
+//! the `HOST_RESTARTED` sweep → quota ledgers → history floors → registry, metered
+//! gateways and opt-in replay. Nothing touches the disk before `verify_isolation`.
+
+use std::collections::{BTreeMap, HashMap};
+use std::fs::File;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use sentinel_core::shp1::{
+    ClientRole, ControlOp, ErrorPayload, HeartbeatPayload, HostEvent, ProviderHealthState,
+    ProviderStatusDto, ReadyMsg, NOT_AVAILABLE, SHP1_PROTOCOL_VERSION,
+};
+use sentinel_core::ProviderId;
+use sentinel_providers::http::{HttpTransport, ReqwestTransport};
+use sentinel_providers::{OptInGrant, ProviderRegistry};
+use sentinel_storage::{StateStore, StorageConfig};
+use tokio::sync::{broadcast, watch};
+
+use crate::clock::{rfc3339, HostClock, SystemClock};
+use crate::config::HostConfig;
+use crate::error::HostError;
+use crate::events::{Events, Metrics, MetricsSnapshot};
+use crate::identity::{CanonicalPassthroughResolver, HostIdentity};
+use crate::ingest::floor::FloorStore;
+use crate::ingest::jobs::{Ingest, IngestParts};
+use crate::ingest::metered::MeteredTransport;
+use crate::ingest::quota::QuotaBook;
+use crate::ingest::route::RouteProvider;
+use crate::ingest::source::{JobSource, OhlcvSource, RealSource};
+use crate::ingest::storage_writer::open_writer;
+use crate::ipc::auth::Key32;
+use crate::ipc::dispatch::{
+    dispatch_json, dispatch_secret, status_row, FETCH_OPT_IN, OPT_IN_ALLOW_LIST,
+};
+use crate::vault::VaultHost;
+
+/// Vendor HTTP timeout of the production transport.
+const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Builds a host. The `#[doc(hidden)]` methods are test seams (§0.5.4); `src/main.rs`
+/// never calls them (`HOST_NO_TEST_SEAM_IN_MAIN_OK`).
+pub struct HostRuntimeBuilder {
+    storage: StorageConfig,
+    config: HostConfig,
+    clock: Option<Arc<dyn HostClock>>,
+    identity: Option<Arc<dyn HostIdentity>>,
+    transport: Option<Arc<dyn HttpTransport>>,
+    sources: HashMap<String, Arc<dyn OhlcvSource>>,
+}
+
+impl HostRuntimeBuilder {
+    /// A builder for `storage` (from `StorageConfig::for_profile`) and `config`.
+    #[must_use]
+    pub fn new(storage: StorageConfig, config: HostConfig) -> Self {
+        Self {
+            storage,
+            config,
+            clock: None,
+            identity: None,
+            transport: None,
+            sources: HashMap::new(),
+        }
+    }
+
+    /// Test seam: the identity service.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn identity(mut self, identity: Arc<dyn HostIdentity>) -> Self {
+        self.identity = Some(identity);
+        self
+    }
+
+    /// Test seam: the SPEC-0004 transport under every metered gateway.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn http_transport(mut self, transport: Arc<dyn HttpTransport>) -> Self {
+        self.transport = Some(transport);
+        self
+    }
+
+    /// Test seam: a provider double with no producer-side guard.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn ohlcv_source(mut self, provider: ProviderId, source: Arc<dyn OhlcvSource>) -> Self {
+        self.sources.insert(provider.as_str().to_owned(), source);
+        self
+    }
+
+    /// Test seam: the host clock.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn clock(mut self, clock: Arc<dyn HostClock>) -> Self {
+        self.clock = Some(clock);
+        self
+    }
+
+    /// Boots the host (no listener yet).
+    ///
+    /// # Errors
+    /// [`HostError::ProfileRefused`] (exit 2) with nothing created,
+    /// [`HostError::AlreadyRunning`] (exit 3), or a storage / I/O error.
+    pub async fn build(self) -> Result<Host, HostError> {
+        let clock: Arc<dyn HostClock> = self.clock.unwrap_or_else(|| Arc::new(SystemClock));
+        let storage = self.storage.clone();
+        tokio::task::spawn_blocking(move || storage.verify_isolation())
+            .await
+            .map_err(|_| HostError::Internal("isolation check task failed"))?
+            .map_err(|e| HostError::ProfileRefused(e.to_string()))?;
+        let host_dir = self.storage.data_root.join("host");
+        let lock = {
+            let dir = host_dir.clone();
+            tokio::task::spawn_blocking(move || take_host_lock(&dir))
+                .await
+                .map_err(|_| HostError::Internal("host lock task failed"))??
+        };
+        let state = StateStore::open(&self.storage).await?;
+        let writer = open_writer(&self.storage).await?;
+        let swept = state
+            .fail_unfinished_ingestion_jobs("failed:HOST_RESTARTED", clock.now())
+            .await?;
+        if swept > 0 {
+            tracing::info!(
+                swept,
+                "unfinished ingestion jobs marked failed:HOST_RESTARTED"
+            );
+        }
+        let events = Arc::new(Events::new(Arc::clone(&clock)));
+        let (quota, boot) = {
+            let (dir, now) = (host_dir.join("quota"), clock.now());
+            tokio::task::spawn_blocking(move || QuotaBook::open_blocking(&dir, now))
+                .await
+                .map_err(|_| HostError::Internal("quota boot task failed"))??
+        };
+        for provider in boot.fail_closed {
+            tracing::warn!(provider_id = provider.id(), "quota ledger fail-closed");
+            events.force_health(
+                provider.id(),
+                ProviderHealthState::Degraded,
+                Some("quota_ledger_failclosed"),
+            );
+        }
+        let quota = Arc::new(quota);
+        let floors = {
+            let dir = host_dir.clone();
+            Arc::new(
+                tokio::task::spawn_blocking(move || FloorStore::open_blocking(dir))
+                    .await
+                    .map_err(|_| HostError::Internal("floor boot task failed"))?,
+            )
+        };
+        let mut registry =
+            ProviderRegistry::bundled().map_err(|_| HostError::Internal("provider registry"))?;
+        #[cfg(sentinel_has_global)]
+        sentinel_providers::global::register_global_providers(&mut registry)
+            .map_err(|_| HostError::Internal("global providers"))?;
+        let metrics = Arc::new(Metrics::default());
+        replay_opt_ins(&state, &registry, &metrics, clock.now()).await?;
+        let transport: Arc<dyn HttpTransport> = match self.transport {
+            Some(transport) => transport,
+            None => Arc::new(
+                ReqwestTransport::new(HTTP_TIMEOUT)
+                    .map_err(|_| HostError::Internal("http transport"))?,
+            ),
+        };
+        let mut sources = HashMap::new();
+        for provider in RouteProvider::ALL {
+            if let Some(double) = self.sources.get(provider.id()) {
+                sources.insert(provider, JobSource::Double(Arc::clone(double)));
+                continue;
+            }
+            let id = provider
+                .provider_id()
+                .map_err(|_| HostError::Internal("provider id"))?;
+            if registry.manifest(&id).is_none() {
+                continue; // not compiled in (Tiingo without sentinel_has_global)
+            }
+            let metered = Arc::new(MeteredTransport::new(
+                Arc::clone(&transport),
+                provider,
+                Arc::clone(&quota),
+                Arc::clone(&clock),
+            ));
+            let gateway = Arc::new(
+                registry
+                    .gateway(&id, metered)
+                    .map_err(|_| HostError::Internal("provider gateway"))?,
+            );
+            let real = match provider {
+                RouteProvider::Brapi => Some(RealSource::Brapi(gateway)),
+                #[cfg(sentinel_has_global)]
+                RouteProvider::Tiingo => Some(RealSource::Tiingo(gateway)),
+                #[cfg(not(sentinel_has_global))]
+                RouteProvider::Tiingo => None,
+            };
+            if let Some(real) = real {
+                sources.insert(provider, JobSource::Real(real));
+            }
+        }
+        let vault = Arc::new(VaultHost::new(state.clone()));
+        let identity: Arc<dyn HostIdentity> = self
+            .identity
+            .unwrap_or_else(|| Arc::new(CanonicalPassthroughResolver));
+        let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let ingest = Arc::new(Ingest::new(IngestParts {
+            clock: Arc::clone(&clock),
+            config: self.config.clone(),
+            writer,
+            parquet_root: self.storage.parquet_root.clone(),
+            state: state.clone(),
+            vault: Arc::clone(&vault),
+            identity: Arc::clone(&identity),
+            events: Arc::clone(&events),
+            quota,
+            floors,
+            sources,
+            metrics: Arc::clone(&metrics),
+            shutdown: shutdown_rx,
+        }));
+        let inner = Arc::new(HostInner {
+            config: self.config,
+            clock,
+            started: Instant::now(),
+            state,
+            vault,
+            identity,
+            registry,
+            events,
+            metrics,
+            ingest,
+            shutdown_tx,
+            parquet_root: self.storage.parquet_root.clone(),
+        });
+        Ok(Host { inner, _lock: lock })
+    }
+}
+
+fn take_host_lock(dir: &std::path::Path) -> Result<File, HostError> {
+    crate::ingest::statefile::ensure_dir(dir)?;
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join("host.lock"))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => Err(HostError::AlreadyRunning),
+        Err(std::fs::TryLockError::Error(e)) => Err(HostError::Io(e)),
+    }
+}
+
+/// Replays the opt-in grants of the allow-list before connections are accepted
+/// (§0.5.3). Rows of other providers are ignored and counted (the storage API looks up
+/// one provider at a time, so the known non-allow-listed `kalshi` row is the one probed).
+async fn replay_opt_ins(
+    state: &StateStore,
+    registry: &ProviderRegistry,
+    metrics: &Metrics,
+    now: jiff::Timestamp,
+) -> Result<(), HostError> {
+    for id in OPT_IN_ALLOW_LIST {
+        let provider = ProviderId::new(id).map_err(|_| HostError::Internal("provider id"))?;
+        if state.provider_entitlement(&provider, FETCH_OPT_IN).await? == Some(true) {
+            registry.grant_opt_in(OptInGrant {
+                provider,
+                granted_at: now,
+            });
+        }
+    }
+    let kalshi = ProviderId::new("kalshi").map_err(|_| HostError::Internal("provider id"))?;
+    if state.provider_entitlement(&kalshi, FETCH_OPT_IN).await? == Some(true) {
+        Metrics::add(&metrics.opt_in_rows_ignored, 1);
+        tracing::warn!(
+            provider_id = "kalshi",
+            "opt-in row ignored: provider not on the allow-list"
+        );
+    }
+    Ok(())
+}
+
+/// Shared host state.
+pub struct HostInner {
+    pub(crate) config: HostConfig,
+    pub(crate) clock: Arc<dyn HostClock>,
+    started: Instant,
+    pub(crate) state: StateStore,
+    pub(crate) vault: Arc<VaultHost>,
+    pub(crate) identity: Arc<dyn HostIdentity>,
+    pub(crate) registry: ProviderRegistry,
+    pub(crate) events: Arc<Events>,
+    pub(crate) metrics: Arc<Metrics>,
+    pub(crate) ingest: Arc<Ingest>,
+    shutdown_tx: watch::Sender<bool>,
+    parquet_root: PathBuf,
+}
+
+impl HostInner {
+    pub(crate) fn is_shutting_down(&self) -> bool {
+        *self.shutdown_tx.borrow()
+    }
+
+    pub(crate) fn request_shutdown(&self) {
+        self.shutdown_tx.send_replace(true);
+    }
+
+    pub(crate) fn shutdown_rx(&self) -> watch::Receiver<bool> {
+        self.shutdown_tx.subscribe()
+    }
+
+    pub(crate) fn push_vault_state(&self) {
+        self.events.push(HostEvent::VaultStateChanged {
+            unlocked: self.vault.is_unlocked(),
+            observed_at: rfc3339(self.clock.now()),
+        });
+    }
+
+    fn provider_states(&self) -> BTreeMap<String, ProviderHealthState> {
+        let mut states: BTreeMap<String, ProviderHealthState> = RouteProvider::ALL
+            .iter()
+            .map(|p| (p.id().to_owned(), ProviderHealthState::Healthy))
+            .collect();
+        states.extend(self.events.health_map());
+        states
+    }
+
+    pub(crate) fn heartbeat(&self) -> HeartbeatPayload {
+        let rss_mb =
+            memory_stats::memory_stats().map_or(0.0, |m| m.physical_mem as f64 / (1024.0 * 1024.0));
+        HeartbeatPayload {
+            uptime_ms: u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            rss_mb,
+            vault_unlocked: self.vault.is_unlocked(),
+            active_subscriptions: 0,
+            active_llm_streams: 0,
+            provider_states: self.provider_states(),
+            sent_at: rfc3339(self.clock.now()),
+        }
+    }
+
+    pub(crate) fn list_status(&self) -> Vec<ProviderStatusDto> {
+        self.registry
+            .manifests()
+            .map(|m| status_row(m, self.events.health(m.id.as_str())))
+            .collect()
+    }
+
+    pub(crate) fn ready(&self, role: ClientRole) -> ReadyMsg {
+        let served = |op: &ControlOp| {
+            !matches!(
+                op,
+                ControlOp::DataHubSubscribe
+                    | ControlOp::DataHubUnsubscribe
+                    | ControlOp::DataHubRequestSnapshot
+                    | ControlOp::LlmListProfiles
+                    | ControlOp::LlmPlan
+                    | ControlOp::LlmStream
+                    | ControlOp::LlmCompleteStructured
+                    | ControlOp::LlmCancel
+                    | ControlOp::LlmUpdateConfig
+            )
+        };
+        ReadyMsg {
+            host_version: env!("CARGO_PKG_VERSION").to_owned(),
+            protocol_version: SHP1_PROTOCOL_VERSION,
+            capabilities: ControlOp::ALL
+                .iter()
+                .filter(|op| op.allows(role) && served(op))
+                .map(|op| op.as_str().to_owned())
+                .collect(),
+            vault_unlocked: self.vault.is_unlocked(),
+            active_providers: RouteProvider::ALL
+                .iter()
+                .map(|p| p.id().to_owned())
+                .collect(),
+        }
+    }
+}
+
+/// A booted host. Holds `<data_root>/host/host.lock` for its whole life.
+pub struct Host {
+    inner: Arc<HostInner>,
+    _lock: File,
+}
+
+impl Host {
+    /// An in-process handle (tests, and the binary's shutdown wiring).
+    #[must_use]
+    pub fn handle(&self) -> HostHandle {
+        HostHandle {
+            inner: Arc::clone(&self.inner),
+        }
+    }
+
+    /// Serves `SHP1` on `endpoint` until shutdown, then tears down: running jobs end
+    /// with `HOST_SHUTTING_DOWN`, and the vault is locked (master key zeroized).
+    ///
+    /// # Errors
+    /// I/O errors creating the endpoint.
+    pub async fn serve(self, endpoint: &str, token: Key32) -> Result<(), HostError> {
+        let token = Arc::new(token);
+        let result = crate::ipc::server::listen(Arc::clone(&self.inner), endpoint, token).await;
+        self.inner.request_shutdown();
+        self.teardown().await;
+        result.map_err(HostError::Io)
+    }
+
+    /// Ordered teardown (§4.6.1 item 4, M1 subset).
+    pub async fn teardown(&self) {
+        self.inner.request_shutdown();
+        self.inner.ingest.join_jobs().await;
+        self.inner.vault.lock().await;
+    }
+}
+
+/// An in-process handle on a running host.
+#[derive(Clone)]
+pub struct HostHandle {
+    inner: Arc<HostInner>,
+}
+
+impl HostHandle {
+    /// Runs a JSON op as `role` (`{"op", "payload"}` envelope), as the server would.
+    ///
+    /// # Errors
+    /// The error payload the client would receive.
+    pub async fn call(
+        &self,
+        role: ClientRole,
+        op: &str,
+        payload: serde_json::Value,
+    ) -> Result<serde_json::Value, ErrorPayload> {
+        let json = serde_json::json!({ "op": op, "payload": payload }).to_string();
+        let reply = dispatch_json(&self.inner, role, &json).await;
+        let text = reply.result?;
+        let value: serde_json::Value = serde_json::from_str(&text)
+            .map_err(|_| ErrorPayload::new(NOT_AVAILABLE, "bad response"))?;
+        Ok(value
+            .get("payload")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null))
+    }
+
+    /// Runs a binary-secret op (the payload after the 20-byte header).
+    ///
+    /// # Errors
+    /// The error payload the client would receive.
+    pub async fn call_secret(&self, role: ClientRole, payload: &[u8]) -> Result<(), ErrorPayload> {
+        dispatch_secret(&self.inner, role, payload)
+            .await
+            .result
+            .map(|_| ())
+    }
+
+    /// Subscribes to host events.
+    #[must_use]
+    pub fn events(&self) -> broadcast::Receiver<HostEvent> {
+        self.inner.events.subscribe()
+    }
+
+    /// Counters.
+    #[must_use]
+    pub fn metrics(&self) -> MetricsSnapshot {
+        self.inner.metrics.snapshot()
+    }
+
+    /// Provider health map.
+    #[must_use]
+    pub fn health(&self) -> BTreeMap<String, ProviderHealthState> {
+        self.inner.events.health_map()
+    }
+
+    /// Asks the host to stop.
+    pub fn request_shutdown(&self) {
+        self.inner.request_shutdown();
+    }
+
+    /// Resolves when shutdown was requested.
+    pub async fn shutdown_requested(&self) {
+        let mut rx = self.inner.shutdown_rx();
+        let _ = rx.wait_for(|stop| *stop).await;
+    }
+
+    /// The Parquet root.
+    #[must_use]
+    pub fn parquet_root(&self) -> PathBuf {
+        self.inner.parquet_root.clone()
+    }
+}

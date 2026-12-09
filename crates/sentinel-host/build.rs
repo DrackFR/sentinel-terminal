@@ -16,8 +16,14 @@ fn main() {
     let _ = writeln!(out, "cargo::rerun-if-changed=../sentinel-providers/src");
     let _ = writeln!(out, "cargo::rerun-if-changed=../sentinel-core/src");
     let probes = [
-        ("sentinel_has_global", "../sentinel-providers/src/global/mod.rs"),
-        ("sentinel_has_rosetta", "../sentinel-core/src/rosetta/mod.rs"),
+        (
+            "sentinel_has_global",
+            "../sentinel-providers/src/global/mod.rs",
+        ),
+        (
+            "sentinel_has_rosetta",
+            "../sentinel-core/src/rosetta/mod.rs",
+        ),
     ];
     for (cfg, file) in probes {
         let _ = writeln!(out, "cargo::rustc-check-cfg=cfg({cfg})");

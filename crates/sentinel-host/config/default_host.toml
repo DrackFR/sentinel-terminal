@@ -1,0 +1,16 @@
+# sentinel-host defaults (SPEC-0026 §4.2, M1 fields of §0.5.2). Copy any key into
+# <data_root>/host/host.toml to override it. Unknown keys are refused (exit 2).
+heartbeat_interval_ms = 5000            # 1_000..=5_000 in M1
+shutdown_grace_ms = 5000                # 1_000..=15_000
+max_concurrent_connections = 16         # 2..=64
+rosetta_maintenance_interval_ms = 10000 # >= 10_000 (M1-R)
+rosetta_maintenance_budget_jobs = 250   # 1..=1_000 (M1-R)
+rosetta_sanctions_enabled = false
+ohlcv_sync_cooldown_ms = 900000         # 0..=86_400_000
+ohlcv_max_concurrent_jobs = 2           # 1..=8
+ohlcv_job_queue_capacity = 32           # 1..=256
+ohlcv_default_history_years = 5         # 1..=20
+ohlcv_force_min_interval_ms = 60000     # 10_000..=3_600_000
+ohlcv_forced_jobs_per_hour = 20         # 1..=200
+ohlcv_upstream_cooldown_ms = 60000      # 10_000..=3_600_000
+ohlcv_history_floor_ttl_ms = 604800000  # 3_600_000..=2_592_000_000
