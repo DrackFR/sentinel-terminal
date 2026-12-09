@@ -725,19 +725,21 @@ impl Ingest {
     ) {
         let now = self.clock.now();
         let dataset = sentinel_core::shp1::DATASET_OHLCV_DAILY.to_owned();
-        match &outcome {
+        // Bookkeeping first; the terminal event is pushed only after the job table is
+        // updated, so a request sent on `DataReady` / `JobFailed` never joins this job.
+        let event = match &outcome {
             Ok(done) => {
                 self.record_job(&spec.job_id, spec.provider, "completed")
                     .await;
                 self.record_floor(spec, done, now).await;
-                self.events.push(HostEvent::DataReady {
+                HostEvent::DataReady {
                     job_id: spec.job_id.clone(),
                     provider_id: spec.provider.id().to_owned(),
                     dataset,
                     partition_paths: done.partition_paths.clone(),
                     row_count: done.row_count,
                     completed_at: rfc3339(now),
-                });
+                }
             }
             Err(code) => {
                 self.record_job(&spec.job_id, spec.provider, &format!("failed:{code}"))
@@ -747,15 +749,15 @@ impl Ingest {
                     provider = spec.provider.id(),
                     "ohlcv job failed"
                 );
-                self.events.push(HostEvent::JobFailed {
+                HostEvent::JobFailed {
                     job_id: spec.job_id.clone(),
                     provider_id: Some(spec.provider.id().to_owned()),
                     dataset,
                     code: (*code).to_owned(),
                     observed_at: rfc3339(now),
-                });
+                }
             }
-        }
+        };
         self.quota.release(spec.provider, &spec.job_id).await;
         let next = {
             let mut table = self.table();
@@ -802,6 +804,7 @@ impl Ingest {
             }
             followup
         };
+        self.events.push(event);
         if let Some(next) = next {
             if *self.shutdown.borrow() {
                 self.finish_unstarted(next).await;

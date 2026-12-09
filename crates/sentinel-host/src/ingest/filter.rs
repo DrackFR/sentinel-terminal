@@ -68,16 +68,19 @@ pub(crate) fn filter_bars(
         out.overlap_dropped = bars.len() as u64;
         return Ok(out);
     };
-    let mut in_span = Vec::with_capacity(bars.len());
+    // (label date, bar, inside the span of the labels to add)
+    let mut labelled = Vec::with_capacity(bars.len());
     for bar in bars {
-        match label_date(bar.timestamp_ns) {
-            Some(date) if date >= first && date <= last => in_span.push((date, *bar)),
-            _ => out.overlap_dropped += 1,
-        }
+        let date = label_date(bar.timestamp_ns);
+        let in_span = date.is_some_and(|date| date >= first && date <= last);
+        labelled.push((date, *bar, in_span));
     }
     // Step 1, over every bar of the span, before anything is kept.
-    let mut seen = HashSet::with_capacity(in_span.len());
-    for (date, bar) in &in_span {
+    let mut seen = HashSet::with_capacity(labelled.len());
+    for (date, bar, in_span) in &labelled {
+        let (Some(date), true) = (date, *in_span) else {
+            continue;
+        };
         if bar.timestamp_ns.rem_euclid(NANOS_PER_DAY) != 0 {
             return Err(PRODUCER_STAMP);
         }
@@ -91,20 +94,30 @@ pub(crate) fn filter_bars(
         }
         out.earliest_returned = Some(out.earliest_returned.map_or(*date, |e| e.min(*date)));
     }
-    for (date, bar) in in_span {
-        // Step 2 (D3).
-        let known_at = bar_known_at_ns(&bar, clock).map_err(|_| PRODUCER_STAMP)?;
-        if known_at > bound_ns {
-            out.forming_dropped += 1;
-            continue;
+    for (date, bar, in_span) in labelled {
+        // Step 2 (D3), on every bar: a forming bar is never kept, wherever it falls.
+        // A bar outside the span with no valid knowable instant is a step 3 drop.
+        if let Ok(known_at) = bar_known_at_ns(&bar, clock) {
+            if known_at > bound_ns {
+                out.forming_dropped += 1;
+                continue;
+            }
+        } else if in_span {
+            return Err(PRODUCER_STAMP);
         }
         // Step 3.
-        let covered = coverage.is_some_and(|(min, max)| date >= min && date <= max);
-        if covered || !need.contains(&date) {
+        let keep = match (date, in_span) {
+            (Some(date), true) => {
+                let covered = coverage.is_some_and(|(min, max)| date >= min && date <= max);
+                !covered && need.contains(&date)
+            }
+            _ => false,
+        };
+        if keep {
+            out.keep.push(bar);
+        } else {
             out.overlap_dropped += 1;
-            continue;
         }
-        out.keep.push(bar);
     }
     out.keep.sort_by_key(|b| b.timestamp_ns);
     Ok(out)
