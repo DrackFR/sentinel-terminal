@@ -392,6 +392,7 @@
 >   - The §5 gates are unchanged.
 > - **Open questions for the owner.**
 >   - **A4-Q1 — Where the KEYS/SOURCES UI lives (X-06-A4-1).** **Decided (Tech Lead, 2026-12-09; the owner may overrule): a SPEC-0020 follow-up milestone.** The `G` sync trigger (X-06-A4-3) goes to a SPEC-0008 amendment.
+>     - *KEYS provider labels (owner ruling, 2026-12-09):* each BYOK key row names its market and the vendor whose key it takes (`Brazil equities (brapi)`, `US equities (Tiingo)`), because the no-brand-name rule (`apps/desktop/AGENTS.md` §2) is about third-party terminal trade dress, not key settings; this exemption covers the KEYS provider list only.
 >   - **A4-Q2 — OS keyring crate for the default unlock.** **Decided (owner, 2026-12-09): deferred.** Passphrase unlock ships first (SPEC-0006 A4.1). The keyring comes later, with its `deny.toml` review, in SPEC-0006 A4.3.
 >
 > **Amendment A5 (2026-12-08, Architect — issue #27 items 6, 7 and 8; owner decisions of the issue #27/#29/#30 triage; audited against `main` @ `0db16d7`):** §4.2.1 rule 2, §4.2.1 "Read-only subscriptions", the §4.3 `subscribe_topic` line and the §4.3 `IpcError::Storage` row are corrected in place; this block lists every change and why. The code side (the `MAX_TOPICS` doc comment and the page-load hook) ships in the issue #27 follow-up code PR, inside the §2 boundary; that PR also carries fixes that need no spec text (sink-panic containment, item c3, and the `dropped` reset on last-sink teardown, item c6).

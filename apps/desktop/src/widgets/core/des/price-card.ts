@@ -20,6 +20,7 @@ import type {
 } from "lightweight-charts";
 import type { DataHubClient, OhlcvArrowQuery, OhlcvInterval, PriceAdjustmentMode, WidgetMountContext } from "../../../registry/contracts";
 import { DemoBadge, Segmented, Statement } from "../../../ui";
+import type { HostSyncResult } from "../data/host-sync";
 import { h } from "../../../ui/types";
 import { getLogger } from "../../../telemetry/logger";
 import { decodeOhlcvArrow } from "../chart/arrow_ohlcv_adapter";
@@ -83,8 +84,9 @@ export interface PriceCardOptions {
   /** The last daily close of the 1-year history (the derived rows' fallback price); null when none. */
   readonly onLastClose: (last: LastClose | null) => void;
   /** SPEC-0006 A4.2 (X-06-A4-3): asks the host to sync daily bars once per mount after the first
-   *  1-year render; `true` means storage changed and the card re-reads it. Absent in demo mode. */
-  readonly syncFromHost?: () => Promise<boolean>;
+   *  1-year render; `reload` means storage changed and the card re-reads it; an `error` with no bar
+   *  drawn shows its plain sentence (host-sync `syncFailure`). Absent in demo mode. */
+  readonly syncFromHost?: () => Promise<HostSyncResult>;
 }
 
 export interface PriceCard {
@@ -403,8 +405,10 @@ export function createPriceCard(o: PriceCardOptions): PriceCard {
       if (r === "1y" && !res.demo && !synced && o.syncFromHost !== undefined) {
         synced = true;
         const sync = o.syncFromHost;
-        void sync().then((changed) => {
-          if (changed && !disposed && range === "1y") void load("1y");
+        void sync().then((res) => {
+          if (disposed || range !== "1y") return;
+          if (res.kind === "reload") void load("1y");
+          else if (res.kind === "error" && lastPricedIndex(bars) < 0) showStatement(res.lead, res.rest);
         });
       }
     } catch {

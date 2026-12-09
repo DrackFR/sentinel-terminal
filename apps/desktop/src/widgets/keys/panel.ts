@@ -15,10 +15,12 @@ import "./keys.css";
 
 const log = getLogger("widgets.keys");
 
-/** v0.1 providers: wire id (host vault namespace) and a neutral label (SPEC-0020: no brand names). */
+/** v0.1 providers: wire id (host vault namespace) and a label naming the market and the vendor whose
+ *  key goes there. BYOK key settings are exempt from the no-brand-name rule, which is about
+ *  third-party terminal trade dress (owner ruling, SPEC-0006 A4-Q1). */
 export const KEY_PROVIDERS: readonly { readonly id: string; readonly label: string }[] = [
-  { id: "brapi", label: "Brazil equities" },
-  { id: "tiingo", label: "US equities" },
+  { id: "brapi", label: "Brazil equities (brapi)" },
+  { id: "tiingo", label: "US equities (Tiingo)" },
 ];
 export const KEY_NAME = "api_key";
 const POLL_MS = 2_000;

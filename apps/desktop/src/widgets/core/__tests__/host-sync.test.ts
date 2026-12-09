@@ -1,7 +1,7 @@
 // SPEC-0006 A4.2 / X-06-A4-3: the daily-history sync trigger shared by G and the DES price card.
 import { describe, expect, it } from "vitest";
 import type { DataHubClient } from "../../../registry/contracts";
-import { MAX_RUNNING_RETRIES, READY_RETRY_MS, READY_WAIT_MS, parseListing, syncDailyBars, syncFailure } from "../data/host-sync";
+import { MAX_RUNNING_RETRIES, RAW_PRICES_REFUSED_LEAD, RAW_PRICES_REFUSED_REST, READY_RETRY_MS, READY_WAIT_MS, parseListing, syncDailyBars, syncFailure } from "../data/host-sync";
 
 function hub(answers: unknown[]): { hub: DataHubClient; calls: { name: string; payload: unknown }[] } {
   const calls: { name: string; payload: unknown }[] = [];
@@ -58,6 +58,25 @@ describe("host sync trigger", () => {
     expect(syncFailure({ kind: "vault_locked" })).toMatchObject({ code: "VAULT_LOCKED" });
     expect(syncFailure({ kind: "host", detail: { code: "MISSING_CREDENTIAL" } })).toMatchObject({ lead: "No API key for this market." });
     expect(syncFailure({ kind: "host", detail: { code: "HOST_UNAVAILABLE" } })).toMatchObject({ code: "HOST_UNAVAILABLE" });
+  });
+
+  it("maps every host code a user can hit to a plain sentence, never the raw code", () => {
+    const host = (code: string) => syncFailure({ kind: "host", detail: { code } });
+    const cases: [ReturnType<typeof syncFailure>, string, string, string][] = [
+      [host("PRODUCER_BASIS"), "PRODUCER_BASIS", RAW_PRICES_REFUSED_LEAD, RAW_PRICES_REFUSED_REST],
+      [host("PROVIDER_PLAN_UNSUPPORTED"), "PROVIDER_PLAN_UNSUPPORTED", RAW_PRICES_REFUSED_LEAD, RAW_PRICES_REFUSED_REST],
+      [host("MISSING_CREDENTIAL"), "MISSING_CREDENTIAL", "No API key for this market.", "Add one in KEYS."],
+      [syncFailure({ kind: "vault_locked" }), "VAULT_LOCKED", "Vault locked.", "Unlock it in KEYS to fetch history."],
+      [host("HOST_UNAVAILABLE"), "HOST_UNAVAILABLE", "Data host offline.", "Showing stored bars only."],
+      [host("IDENTITY_UNVERIFIED"), "IDENTITY_UNVERIFIED", "Listing not verified.", "The symbol could not be matched to this instrument."],
+    ];
+    for (const [r, code, lead, rest] of cases) {
+      expect(r).toEqual({ kind: "error", code, lead, rest });
+      expect(`${lead} ${rest}`).not.toContain(code);
+    }
+    expect(`${RAW_PRICES_REFUSED_LEAD} ${RAW_PRICES_REFUSED_REST}`).toBe(
+      "Your brapi plan does not include unadjusted prices, so Brazilian price history cannot be stored. Use a plan with raw prices.",
+    );
   });
 
   it("stops when the widget is gone", async () => {

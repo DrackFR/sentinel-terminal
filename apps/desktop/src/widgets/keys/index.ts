@@ -10,5 +10,6 @@ export function mountKeys(container: HTMLElement, _ctx: WidgetMountContext): { u
 }
 
 export const WIDGET_REGISTRATIONS: readonly WidgetRegistration[] = [
-  { codes: ["KEYS"], title: "API keys", supportedAssetClasses: [], mount: mountKeys },
+  // A settings/vault panel: no market-data feed, so no freshness badge in its header.
+  { codes: ["KEYS"], title: "API keys", supportedAssetClasses: [], dataFeed: false, mount: mountKeys },
 ];

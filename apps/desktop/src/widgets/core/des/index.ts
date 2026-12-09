@@ -250,10 +250,10 @@ export function mountDes(container: HTMLElement, ctx: WidgetMountContext): DesHa
     },
     syncFromHost: async () => {
       // Real demo mode only: a cold-start `not_ready` fallback must not cancel the sync.
-      if (disposed || isDemoStateMode(hub, frozen)) return false;
+      if (disposed || isDemoStateMode(hub, frozen)) return { kind: "none" };
       const res = await syncDailyBars(ctx.dataHub, figi, ctx.symbolDisplay ?? "", () => !disposed);
       if (res.kind === "error") log.info("des host sync unavailable", { code: res.code });
-      return res.kind === "reload";
+      return res;
     },
   });
 

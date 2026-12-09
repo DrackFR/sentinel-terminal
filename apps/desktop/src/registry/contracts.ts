@@ -88,5 +88,8 @@ export interface WidgetRegistration {
   codes: readonly string[]; // e.g., ['G', 'GIP', 'GIP5']
   title: string;
   supportedAssetClasses: readonly string[];
+  /** `false` for a panel with no market-data feed (settings, vault): the shell shows no freshness
+   *  badge in its header (D5 badges tag data surfaces only). Absent means the panel has a feed. */
+  dataFeed?: boolean;
   mount(container: HTMLElement, ctx: WidgetMountContext): { unmount(): void; setVisible(visible: boolean): void };
 }

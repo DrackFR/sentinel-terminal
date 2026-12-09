@@ -24,7 +24,7 @@ import type { QuoteRow } from "../data/arrow";
 import type { DemoHub } from "../data/demo-hub";
 import { demoOhlcv, isDemoFrozen, isDemoStateMode, isIntervalRejection, withDemoFallback } from "../data/demo-hub";
 import { syncDailyBars } from "../data/host-sync";
-import { DATASET_PROFILE, decodeProfile, queryDataset } from "../data/datasets";
+import { DATASET_PROFILE, decodeProfile, isNotReady, queryDataset } from "../data/datasets";
 import { demoSecurityByFigi } from "../data/demo-securities";
 import type { FreshnessMeta } from "../data/types";
 import { DEMO_INSTANT_MS, demoMeta } from "../data/types";
@@ -949,7 +949,11 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
       if (p === null) return;
       mic = p.exchangeMic;
     } catch (err) {
-      if (!disposed) log.warn("chart profile unavailable", { code: mode, kind: errKind(err) });
+      if (disposed) return;
+      // No profile source yet (v0.1 has no C1 dataset backend) is expected, not a warning; the zone
+      // stays the exchange default. Any other rejection is a real failure.
+      if (isNotReady(err)) log.debug("chart profile not available yet", { code: mode });
+      else log.warn("chart profile unavailable", { code: mode, kind: errKind(err) });
       return;
     }
     if (disposed || isDemoStateMode(hub, frozen) !== demo) return;

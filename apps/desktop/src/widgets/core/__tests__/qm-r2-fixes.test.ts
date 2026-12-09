@@ -43,6 +43,8 @@ function realHub(): FakeHub {
     if (r.kind === "dataset" && r.dataset === DATASET_SESSION_REF && r.key !== undefined) {
       return demoDataset(DATASET_SESSION_REF, r.key) ?? new ArrayBuffer(0);
     }
+    // v0.1 live EOD: QM reads stored daily bars; this hub has none stored.
+    if (r.kind === "ohlcv") return new ArrayBuffer(0);
     throw { kind: "invalid_request" };
   });
 }
@@ -51,6 +53,7 @@ function realHub(): FakeHub {
 function sessionHub(state: { date: string; prev: number; hang?: boolean }): FakeHub {
   return createFakeHub(async (req) => {
     const r = req as { kind: string; dataset?: string; key?: string };
+    if (r.kind === "ohlcv") return new ArrayBuffer(0); // v0.1 live EOD: no stored bars
     if (r.kind !== "dataset" || r.dataset !== DATASET_SESSION_REF || r.key === undefined) throw { kind: "invalid_request" };
     if (state.hang === true) return new Promise<ArrayBuffer>(() => undefined);
     const rows = r.key.split(",").map((figi) => ({ instrument: figi, session_date: state.date, prev_close: state.prev, ytd_base: state.prev }));

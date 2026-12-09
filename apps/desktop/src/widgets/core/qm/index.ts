@@ -11,7 +11,10 @@ import { getLogger } from "../../../telemetry/logger";
 import type { PerspectiveLease } from "../../../ui/engines/perspective";
 import { loadPerspectiveEngine } from "./engine";
 import { DemoBadge, EmptyState, getPanelHost, type UiComponent } from "../../../ui";
-import { datasetQuery, decodeSessionRef, DATASET_SESSION_REF, figiListKey, queryDataset } from "../data/datasets";
+import { datasetQuery, decodeSessionRef, DATASET_SESSION_REF, figiListKey, isNotReady, queryDataset } from "../data/datasets";
+import { rowCount } from "../data/arrow";
+import { parseListing, syncDailyBars, type HostSyncResult } from "../data/host-sync";
+import { createPool, eodMeta, eodQuoteBuffer, MAX_SYNC_CONCURRENCY, readEod, type EodRow } from "./eod";
 import { withDemoFallback, isDemoFrozen, isDemoStateMode } from "../data/demo-hub";
 import { DEMO_QM_LIST, demoSecurityByFigi } from "../data/demo-securities";
 import { DEMO_ENTITLEMENT_NOTE, DEMO_INSTANT_ISO, DEMO_INSTANT_MS, type FreshnessMeta } from "../data/types";
@@ -139,6 +142,14 @@ export function mountQm(container: HTMLElement, ctx: WidgetMountContext): { unmo
   const arrivals = new Map<string, number>();
   const pending = new Map<string, ArrayBuffer>();
   const identities = new Map<string, { assetClass?: string; exchange?: string }>();
+  /** v0.1 live EOD: the `*` freshness of rows drawn from stored daily bars (no live quote yet). */
+  const eod = new Map<string, FreshnessMeta>();
+  /** Rows whose host sync was asked on this mount (once per row, like G's once per mount). */
+  const syncAsked = new Set<string>();
+  /** The last failed sync of a row; shown in the note only while the row has no stored bars. */
+  const syncFailures = new Map<string, Extract<HostSyncResult, { kind: "error" }>>();
+  const syncPool = createPool(MAX_SYNC_CONCURRENCY);
+  let failureNote: string | null = null;
   /** F5: FIGIs whose identity is being re-resolved after a load (one resolver call each at a time). */
   const resolving = new Set<string>();
   /** F3: day number of each row's `mkt.session_ref` session date. */
@@ -170,10 +181,14 @@ export function mountQm(container: HTMLElement, ctx: WidgetMountContext): { unmo
   };
 
   // ---- statements -------------------------------------------------------------------------
+  /** The last paste/list statement; the live-EOD sync failures (failureNote) are appended to it. */
+  let statement: string | null = null;
   const say = (text: string | null): void => {
-    const shown = text ?? (listsDown ? `${QM_LISTS_LEAD} ${QM_LISTS_REST}` : null);
-    note.textContent = shown ?? "";
-    note.hidden = shown === null || shown === "";
+    statement = text;
+    const base = text ?? (listsDown ? `${QM_LISTS_LEAD} ${QM_LISTS_REST}` : null);
+    const shown = [base, failureNote].filter((t): t is string => t !== null && t !== "").join(" ");
+    note.textContent = shown;
+    note.hidden = shown === "";
   };
   const showOverlay = (lead: string | null, rest = ""): void => {
     overlayPart?.destroy();
@@ -237,7 +252,8 @@ export function mountQm(container: HTMLElement, ctx: WidgetMountContext): { unmo
   // ---- freshness (D5: panel = worst of its live inputs) -----------------------------------
   const rowFreshness = (figi: string): RowFreshness | null => {
     const m = metas.get(figi);
-    if (m === undefined) return null;
+    // An EOD row from stored bars stays `*` (end of day): it is not a silent live quote.
+    if (m === undefined) return eod.get(figi)?.code ?? null;
     const at = arrivals.get(figi) ?? 0;
     const frozenDemo = m.sourceProvider === "demo" && frozen;
     if (!frozenDemo && Date.now() - at > QUOTE_SILENCE_MS && RANK[m.code] < RANK.S) return "S";
@@ -246,7 +262,7 @@ export function mountQm(container: HTMLElement, ctx: WidgetMountContext): { unmo
   const reportFreshness = (): void => {
     let worst: FreshnessMeta | undefined;
     for (const figi of rows) {
-      const m = metas.get(figi);
+      const m = metas.get(figi) ?? eod.get(figi);
       if (m === undefined) continue;
       const code = rowFreshness(figi) ?? m.code;
       const cand: FreshnessMeta = code === m.code ? m : { ...m, code };
@@ -316,6 +332,9 @@ export function mountQm(container: HTMLElement, ctx: WidgetMountContext): { unmo
   // ---- subscriptions ----------------------------------------------------------------------
   const onQuote = (figi: string, buffer: ArrayBuffer, meta: FreshnessMeta): void => {
     if (unmounted || subs.get(figi)?.closed !== false) return;
+    // A frame without a quote (the hub's initial status of a never-fed topic: STALE, epoch time)
+    // carries no price; it must not turn an EOD row STALE (G and DES do the same).
+    if (!demo && rowCount(buffer) === 0) return;
     arrivals.set(figi, Date.now());
     metas.set(figi, meta);
     if (visible && grid !== undefined) {
@@ -331,12 +350,16 @@ export function mountQm(container: HTMLElement, ctx: WidgetMountContext): { unmo
     if (unmounted || engineDown || subs.has(figi)) return;
     const entry: { closed: boolean; unsub: (() => Promise<void>) | undefined } = { closed: false, unsub: undefined };
     subs.set(figi, entry);
-    hub.subscribeTopic(quoteTopic(figi), (buf, meta) => onQuote(figi, buf, meta)).then(
+    // Outside demo mode the real hub only: no demo quote may stand in for a live row.
+    (demo ? hub : ctx.dataHub).subscribeTopic(quoteTopic(figi), (buf, meta) => onQuote(figi, buf, meta)).then(
       (u) => {
         if (entry.closed || unmounted) void u().catch(() => undefined);
         else entry.unsub = u;
       },
-      () => log.warn("qm quote subscription failed"),
+      (err: unknown) => {
+        if (isNotReady(err) || (err as { kind?: unknown } | null)?.kind === "invalid_topic") log.debug("qm quote feed not available yet");
+        else log.warn("qm quote subscription failed");
+      },
     );
   };
   const unsubscribe = (figi: string): void => {
@@ -352,6 +375,9 @@ export function mountQm(container: HTMLElement, ctx: WidgetMountContext): { unmo
     localDay.delete(figi);
     refSessionDay.delete(figi);
     refTried.delete(figi);
+    eod.delete(figi);
+    syncAsked.delete(figi);
+    syncFailures.delete(figi);
     if (entry.unsub !== undefined) void entry.unsub().catch(() => undefined);
   };
 
@@ -378,9 +404,12 @@ export function mountQm(container: HTMLElement, ctx: WidgetMountContext): { unmo
       buffer = primed.buffer;
     } else {
       try {
-        buffer = await queryDataset(hub, DATASET_SESSION_REF, key, paramsFor(figis), asOf());
-      } catch {
-        log.warn("qm session reference unavailable");
+        // Outside demo mode the real hub only: no demo reference (prev close, 52W) for a live row.
+        buffer = await queryDataset(demo ? hub : ctx.dataHub, DATASET_SESSION_REF, key, paramsFor(figis), asOf());
+      } catch (err) {
+        // v0.1 has no C1 dataset backend yet: expected, not a warning; EOD rows carry their own prev close.
+        if (isNotReady(err)) log.debug("qm session reference not available yet");
+        else log.warn("qm session reference unavailable");
         return;
       }
     }
@@ -437,6 +466,81 @@ export function mountQm(container: HTMLElement, ctx: WidgetMountContext): { unmo
         refRefreshing = false;
       }
     });
+  };
+
+  // ---- live end-of-day rows (v0.1, outside demo mode) ---------------------------------------
+  /** The listing the host syncs for a row: its label when it names the exchange (`PETR4 B3`), else
+   *  the label's ticker with the row's exchange MIC (`PETR4 BVMF`); null when neither is known. */
+  const listingOf = (figi: string): string | null => {
+    const label = doc.items.find((i) => i.figi === figi)?.symbol ?? "";
+    const parsed = parseListing(label);
+    if (parsed === null || label === figi) return null;
+    if (parsed.exchange !== null) return label;
+    const mic = micOf(figi);
+    return mic === null ? null : `${parsed.ticker} ${mic}`;
+  };
+  /** One sentence per failure kind, naming its rows, for rows that still show no stored bar. */
+  const sayFailures = (): void => {
+    const byText = new Map<string, string[]>();
+    for (const [figi, f] of syncFailures) {
+      if (!rows.has(figi) || eod.has(figi)) continue;
+      const text = `${f.lead} ${f.rest}`;
+      const list = byText.get(text) ?? [];
+      list.push(symbolOf(figi));
+      byText.set(text, list);
+    }
+    const next = byText.size === 0 ? null : [...byText].map(([text, syms]) => `${syms.join(", ")}: ${text}`).join(" ");
+    if (next === failureNote) return;
+    failureNote = next;
+    say(statement);
+  };
+  /** Re-reads a row's stored daily bars (as_of = now, D3) and writes last, change, volume and `*`. */
+  const refreshEod = async (figi: string, g: QmGrid): Promise<void> => {
+    let row: EodRow | null;
+    try {
+      row = await readEod(ctx.dataHub, figi, Date.now());
+    } catch (err) {
+      if (!unmounted && !isNotReady(err)) log.warn("qm stored bars unavailable");
+      return;
+    }
+    if (row === null) return; // nothing stored: the row keeps its typed missing cells
+    const r = row;
+    await serial(async () => {
+      if (unmounted || engineDown || grid !== g || !rows.has(figi) || metas.has(figi)) return;
+      await g.updateQuotes(eodQuoteBuffer([r]));
+      await g.upsert({ figi: [figi], prev_close: [r.prevClose] });
+      eod.set(figi, eodMeta(r));
+      writeFreshness([figi]);
+      reportFreshness();
+      sayFailures();
+    });
+  };
+  /** Reads the stored bars of `figis`, then asks the host to sync each once (bounded pool) and re-reads
+   *  on `completed`/`fresh`. Never in demo mode: demo rows keep their fixtures. */
+  const liveEod = (figis: readonly string[], g: QmGrid): void => {
+    if (demo || frozen || unmounted) return;
+    for (const figi of figis) {
+      void refreshEod(figi, g);
+      const listing = listingOf(figi);
+      if (listing === null || syncAsked.has(figi)) continue;
+      syncAsked.add(figi);
+      const alive = (): boolean => !unmounted && grid === g && rows.has(figi);
+      void syncPool
+        .run(() => (alive() ? syncDailyBars(ctx.dataHub, figi, listing, alive) : Promise.resolve<HostSyncResult>({ kind: "none" })))
+        .then((res) => {
+          if (!alive()) return;
+          if (res.kind === "reload") {
+            syncFailures.delete(figi);
+            void refreshEod(figi, g);
+          } else if (res.kind === "error") {
+            log.info("qm host sync unavailable", { code: res.code });
+            // Not an IPC error (no host bridge at all, e.g. outside the desktop): nothing to tell the user.
+            if (res.code === "UNKNOWN") return;
+            syncFailures.set(figi, res);
+            sayFailures();
+          }
+        });
+    }
   };
 
   // ---- list document ----------------------------------------------------------------------
@@ -528,6 +632,8 @@ export function mountQm(container: HTMLElement, ctx: WidgetMountContext): { unmo
     footText();
     host?.setTitleSuffix(doc.name);
     await loadReference(added);
+    // Not awaited: each read and sync queues its own grid write behind this job.
+    liveEod(added, g);
   };
 
   const save = async (): Promise<void> => {

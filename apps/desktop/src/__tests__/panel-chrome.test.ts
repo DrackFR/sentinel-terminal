@@ -310,6 +310,23 @@ describe("mount hardening", () => {
 });
 
 describe("freshness badge and popover (A1, P-27)", () => {
+  it("a widget without a data feed shows no badge and never turns STALE; a feed widget keeps it", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(DEMO_INSTANT);
+    const probe = newProbe();
+    const feedless: WidgetRegistration = { ...widget([GLOBAL_CODE], probe), dataFeed: false };
+    h = withWidgets([feedless, widget(["DES"], probe)]);
+    h.open(GLOBAL_CODE);
+    const badge = panelEl(h).querySelector<HTMLElement>(".freshness-badge")!;
+    expect(badge.hidden).toBe(true);
+    vi.advanceTimersByTime(10 * 60_000);
+    expect(badge.hidden).toBe(true);
+    h.open("AAPL DES");
+    const desBadge = panelEl(h, 1).querySelector<HTMLElement>(".freshness-badge")!;
+    expect(desBadge.hidden).toBe(false);
+    expect(desBadge.dataset["code"]).toBeDefined();
+  });
+
   it("FRESHNESS_COLOR_TOKEN equals §4.7", () => {
     expect(FRESHNESS_COLOR_TOKEN).toEqual({ A: "--accent", L: "--text-muted", S: "--warn", STALE: "--warn", "*": "--warn" });
   });

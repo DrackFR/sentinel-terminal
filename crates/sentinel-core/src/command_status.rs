@@ -5,10 +5,11 @@ use crate::commands::CommandStatus;
 /// Commands whose status differs from `Planned`, sorted by code, each code at most once.
 /// Empty at SPEC-0011 and after Wave 3 (SPEC-0006/0007 promote nothing). v0.1 live wiring
 /// (TECHLEAD-directed, verified in the built app on a Dev profile): `G` draws real daily bars
-/// the host synced and persisted; the `DES` price card shows the same real last close; `KEYS`
-/// unlocks the host vault and stores a provider key.
+/// the host synced and persisted; `KEYS` unlocks the host vault and stores a provider key.
+/// `DES` is `Stub` (partly live): its price card shows the real last close, but its profile,
+/// stats, EPS estimates and analyst ratings are still demo fixtures.
 pub const PROMOTIONS: &[(&str, CommandStatus)] = &[
-    ("DES", CommandStatus::Implemented),
+    ("DES", CommandStatus::Stub),
     ("G", CommandStatus::Implemented),
     ("KEYS", CommandStatus::Implemented),
 ];
@@ -75,7 +76,7 @@ mod tests {
         assert_eq!(
             PROMOTIONS,
             &[
-                ("DES", CommandStatus::Implemented),
+                ("DES", CommandStatus::Stub),
                 ("G", CommandStatus::Implemented),
                 ("KEYS", CommandStatus::Implemented),
             ]
@@ -104,7 +105,7 @@ mod tests {
         assert_eq!(lookup(TABLE, "des"), CommandStatus::Planned);
         assert_eq!(lookup(TABLE, "GG"), CommandStatus::Planned);
         assert_eq!(lookup(TABLE, ""), CommandStatus::Planned);
-        assert_eq!(status_of("DES"), CommandStatus::Implemented);
+        assert_eq!(status_of("DES"), CommandStatus::Stub);
         assert_eq!(status_of("GG"), CommandStatus::Planned);
     }
 }
