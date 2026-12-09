@@ -1,0 +1,116 @@
+{
+  "datasets": [
+    "raw_ohlcv",
+    "fundamentals_pit",
+    "entity_map"
+  ],
+  "inputs": [
+    {
+      "columns": [
+        "cal:Int32",
+        "idx:Int32",
+        "date:Date32",
+        "eval_ts_ns:Int64",
+        "out:Boolean"
+      ],
+      "name": "sq_calendar",
+      "source": {
+        "inline_rows": 1
+      }
+    }
+  ],
+  "output": [
+    "date:Date32",
+    "figi:Utf8",
+    "name:Utf8",
+    "cap:Float64",
+    "_quality:Utf8"
+  ],
+  "params": [
+    {
+      "index": 1,
+      "role": "as_of_ns",
+      "type": "BIGINT",
+      "value": 1796418000000000000
+    },
+    {
+      "index": 2,
+      "role": "attribute",
+      "type": "VARCHAR",
+      "value": "equity"
+    },
+    {
+      "index": 3,
+      "role": "attribute",
+      "type": "VARCHAR",
+      "value": "BR"
+    },
+    {
+      "index": 4,
+      "role": "attribute",
+      "type": "VARCHAR",
+      "value": "US"
+    },
+    {
+      "index": 5,
+      "role": "year_from",
+      "type": "BIGINT",
+      "value": 2025
+    },
+    {
+      "index": 6,
+      "role": "year_to",
+      "type": "BIGINT",
+      "value": 2026
+    },
+    {
+      "index": 7,
+      "role": "currency",
+      "type": "VARCHAR",
+      "value": "USD"
+    },
+    {
+      "index": 8,
+      "role": "metric",
+      "type": "VARCHAR",
+      "value": "shares_outstanding"
+    },
+    {
+      "index": 9,
+      "role": "offset",
+      "type": "BIGINT",
+      "value": 0
+    },
+    {
+      "index": 10,
+      "role": "literal",
+      "type": "DOUBLE",
+      "value": 2000000000.0
+    },
+    {
+      "index": 11,
+      "role": "literal",
+      "type": "DOUBLE",
+      "value": 10000000000.0
+    },
+    {
+      "index": 12,
+      "role": "literal",
+      "type": "VARCHAR",
+      "value": "BRL"
+    },
+    {
+      "index": 13,
+      "role": "literal",
+      "type": "VARCHAR",
+      "value": "energia"
+    },
+    {
+      "index": 14,
+      "role": "literal",
+      "type": "DOUBLE",
+      "value": 1000000.0
+    }
+  ],
+  "query_hash": "ea7f938d2e707969985fd25bad3a7507749563218391dc1162667f7e91a646f3"
+}

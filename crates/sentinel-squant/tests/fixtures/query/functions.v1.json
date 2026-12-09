@@ -1,0 +1,4452 @@
+{
+  "version": "squant.functions.v1",
+  "catalog_version": "squant.fields.v1",
+  "entries": [
+    {
+      "name": ".currency",
+      "namespace": "meta",
+      "axis": "meta",
+      "params": [],
+      "returns": "utf8",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "metadata of the row that supplied the value at d, so known_at <= cut-off by construction",
+      "doc": "Currency of the supplying row.",
+      "examples": [
+        {
+          "sqq": "fa.revenue.currency",
+          "doc": "accessor on a field reference"
+        }
+      ]
+    },
+    {
+      "name": ".date",
+      "namespace": "meta",
+      "axis": "meta",
+      "params": [],
+      "returns": "date",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "metadata of the row that supplied the value at d, so known_at <= cut-off by construction",
+      "doc": "Observation date of the supplying row.",
+      "examples": [
+        {
+          "sqq": "px.close.date",
+          "doc": "accessor on a field reference"
+        }
+      ]
+    },
+    {
+      "name": ".known_at",
+      "namespace": "meta",
+      "axis": "meta",
+      "params": [],
+      "returns": "timestamp",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "metadata of the row that supplied the value at d, so known_at <= cut-off by construction",
+      "doc": "known_at of the supplying row (Timestamp ns UTC).",
+      "examples": [
+        {
+          "sqq": "px.close.known_at",
+          "doc": "accessor on a field reference"
+        }
+      ]
+    },
+    {
+      "name": ".period_end",
+      "namespace": "meta",
+      "axis": "meta",
+      "params": [],
+      "returns": "date",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "metadata of the row that supplied the value at d, so known_at <= cut-off by construction",
+      "doc": "Fiscal period end of the supplying row.",
+      "examples": [
+        {
+          "sqq": "fa.revenue.period_end",
+          "doc": "accessor on a field reference"
+        }
+      ]
+    },
+    {
+      "name": ".vintage_id",
+      "namespace": "meta",
+      "axis": "meta",
+      "params": [],
+      "returns": "utf8",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "metadata of the row that supplied the value at d, so known_at <= cut-off by construction",
+      "doc": "Vintage id of the supplying row.",
+      "examples": [
+        {
+          "sqq": "fa.eps_diluted(period = FY).vintage_id",
+          "doc": "accessor on a field reference"
+        }
+      ]
+    },
+    {
+      "name": "abs",
+      "namespace": "scalar",
+      "axis": "scalar",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "element-wise; no point-in-time effect beyond its arguments",
+      "doc": "Absolute value.",
+      "examples": [
+        {
+          "sqq": "abs(px.return)",
+          "doc": "magnitude"
+        }
+      ]
+    },
+    {
+      "name": "all",
+      "namespace": "universe",
+      "axis": "universe",
+      "params": [
+        {
+          "name": "asset_class",
+          "type": "string",
+          "required": false,
+          "default": null,
+          "doc": "value or (values)"
+        },
+        {
+          "name": "country",
+          "type": "string",
+          "required": false,
+          "default": null,
+          "doc": "value or (values)"
+        },
+        {
+          "name": "mic",
+          "type": "string",
+          "required": false,
+          "default": null,
+          "doc": "value or (values)"
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "required": false,
+          "default": null,
+          "doc": "value or (values)"
+        },
+        {
+          "name": "sector",
+          "type": "string",
+          "required": false,
+          "default": null,
+          "doc": "value or (values)"
+        }
+      ],
+      "returns": "universe",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [
+        "entity_map"
+      ],
+      "pit": "entity_map rows valid at d, known by the cut-off",
+      "doc": "Every instrument valid at d whose attributes match all kwargs.",
+      "examples": [
+        {
+          "sqq": "universe all(country = \"BR\", asset_class = \"equity\") | select c = px.close | as_of 2026-12-04T21:00:00Z adjust raw",
+          "doc": "complete query"
+        }
+      ]
+    },
+    {
+      "name": "as_of",
+      "namespace": "stage",
+      "axis": "stage",
+      "params": [
+        {
+          "name": "body",
+          "type": "syntax",
+          "required": true,
+          "default": null,
+          "doc": "stage body (see grammar)"
+        }
+      ],
+      "returns": "stage",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "evaluated per date d with the cut-off of d; never reads a row known after the cut-off",
+      "doc": "Mandatory knowledge instant, PIT mode, adjustment and output currency.",
+      "examples": [
+        {
+          "sqq": "universe members(\"IDX:IBOV\") | select c = px.close | as_of 2026-12-04T21:00:00Z pit fixed adjust split_adjusted",
+          "doc": "complete query"
+        }
+      ]
+    },
+    {
+      "name": "bucket",
+      "namespace": "xs",
+      "axis": "cross_section",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "n",
+          "type": "int",
+          "required": true,
+          "default": null,
+          "doc": "number of buckets (>= 2)"
+        },
+        {
+          "name": "by",
+          "type": "by",
+          "required": false,
+          "default": null,
+          "doc": "group key or tuple of keys; the cross-section is taken within each group"
+        }
+      ],
+      "returns": "i64",
+      "alias_of": "xs.bucket",
+      "aliases": [],
+      "datasets": [],
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "doc": "Permanent alias of `xs.bucket` (canonicalised in the AST).",
+      "examples": [
+        {
+          "sqq": "bucket(mkt.market_cap, 5)",
+          "doc": "alias spelling; identical query_hash to the namespaced form"
+        }
+      ]
+    },
+    {
+      "name": "ceil",
+      "namespace": "scalar",
+      "axis": "scalar",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "element-wise; no point-in-time effect beyond its arguments",
+      "doc": "Smallest integer value not below x.",
+      "examples": [
+        {
+          "sqq": "ceil(px.close)",
+          "doc": "rounded up"
+        }
+      ]
+    },
+    {
+      "name": "clip",
+      "namespace": "scalar",
+      "axis": "scalar",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "lo",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "lower bound"
+        },
+        {
+          "name": "hi",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "upper bound"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "element-wise; no point-in-time effect beyond its arguments",
+      "doc": "Clamp x to [lo, hi].",
+      "examples": [
+        {
+          "sqq": "clip(val.pe, 0, 100)",
+          "doc": "bounded P/E"
+        }
+      ]
+    },
+    {
+      "name": "coalesce",
+      "namespace": "scalar",
+      "axis": "scalar",
+      "params": [
+        {
+          "name": "a",
+          "type": "any",
+          "required": true,
+          "default": null,
+          "doc": "first value"
+        },
+        {
+          "name": "b",
+          "type": "any",
+          "required": true,
+          "default": null,
+          "doc": "second value"
+        },
+        {
+          "name": "rest...",
+          "type": "any",
+          "required": false,
+          "default": null,
+          "doc": "more values"
+        }
+      ],
+      "returns": "same_as_arg(0)",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "element-wise; no point-in-time effect beyond its arguments",
+      "doc": "First non-null argument.",
+      "examples": [
+        {
+          "sqq": "coalesce(val.pe, 0)",
+          "doc": "default value"
+        }
+      ]
+    },
+    {
+      "name": "concat",
+      "namespace": "string",
+      "axis": "scalar",
+      "params": [
+        {
+          "name": "a",
+          "type": "utf8",
+          "required": true,
+          "default": null,
+          "doc": "first text"
+        },
+        {
+          "name": "b",
+          "type": "utf8",
+          "required": true,
+          "default": null,
+          "doc": "second text"
+        },
+        {
+          "name": "rest...",
+          "type": "utf8",
+          "required": false,
+          "default": null,
+          "doc": "more text"
+        }
+      ],
+      "returns": "utf8",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "element-wise; no point-in-time effect beyond its arguments",
+      "doc": "Concatenation of texts.",
+      "examples": [
+        {
+          "sqq": "concat(ref.country, ref.sector)",
+          "doc": "combined key"
+        }
+      ]
+    },
+    {
+      "name": "contains",
+      "namespace": "string",
+      "axis": "scalar",
+      "params": [
+        {
+          "name": "s",
+          "type": "utf8",
+          "required": true,
+          "default": null,
+          "doc": "text"
+        },
+        {
+          "name": "sub",
+          "type": "utf8",
+          "required": true,
+          "default": null,
+          "doc": "searched text"
+        }
+      ],
+      "returns": "bool",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "element-wise; no point-in-time effect beyond its arguments",
+      "doc": "Substring test (no regular expressions).",
+      "examples": [
+        {
+          "sqq": "contains(lower(ref.name), \"energia\")",
+          "doc": "name filter"
+        }
+      ]
+    },
+    {
+      "name": "cumret",
+      "namespace": "ts",
+      "axis": "time",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": false,
+          "default": "px.return",
+          "doc": "return series"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": "ts.cumret",
+      "aliases": [],
+      "datasets": [],
+      "pit": "each evaluation step uses values as known at that step's own cut-off; returns apply the adjustment event by event (pit fixed: as known at as_of)",
+      "doc": "Permanent alias of `ts.cumret` (canonicalised in the AST).",
+      "examples": [
+        {
+          "sqq": "cumret()",
+          "doc": "alias spelling; identical query_hash to the namespaced form"
+        }
+      ]
+    },
+    {
+      "name": "dates",
+      "namespace": "stage",
+      "axis": "stage",
+      "params": [
+        {
+          "name": "body",
+          "type": "syntax",
+          "required": true,
+          "default": null,
+          "doc": "stage body (see grammar)"
+        }
+      ],
+      "returns": "stage",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "evaluated per date d with the cut-off of d; never reads a row known after the cut-off",
+      "doc": "Evaluation calendar (weekday based) with optional freq and fill.",
+      "examples": [
+        {
+          "sqq": "universe members(\"IDX:IBOV\") | select c = px.close | dates -1Y..0D freq M | as_of 2026-12-04T21:00:00Z adjust raw",
+          "doc": "complete query"
+        }
+      ]
+    },
+    {
+      "name": "day",
+      "namespace": "date",
+      "axis": "scalar",
+      "params": [
+        {
+          "name": "d",
+          "type": "date",
+          "required": true,
+          "default": null,
+          "doc": "date"
+        }
+      ],
+      "returns": "i64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "element-wise; no point-in-time effect beyond its arguments",
+      "doc": "Day of month.",
+      "examples": [
+        {
+          "sqq": "day(eval_date())",
+          "doc": "day of month"
+        }
+      ]
+    },
+    {
+      "name": "days_between",
+      "namespace": "date",
+      "axis": "scalar",
+      "params": [
+        {
+          "name": "a",
+          "type": "date",
+          "required": true,
+          "default": null,
+          "doc": "start date"
+        },
+        {
+          "name": "b",
+          "type": "date",
+          "required": true,
+          "default": null,
+          "doc": "end date"
+        }
+      ],
+      "returns": "i64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "element-wise; no point-in-time effect beyond its arguments",
+      "doc": "b - a in days.",
+      "examples": [
+        {
+          "sqq": "days_between(fa.revenue.period_end, eval_date())",
+          "doc": "age of the latest period"
+        }
+      ]
+    },
+    {
+      "name": "demean",
+      "namespace": "xs",
+      "axis": "cross_section",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "by",
+          "type": "by",
+          "required": false,
+          "default": null,
+          "doc": "group key or tuple of keys; the cross-section is taken within each group"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": "xs.demean",
+      "aliases": [],
+      "datasets": [],
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "doc": "Permanent alias of `xs.demean` (canonicalised in the AST).",
+      "examples": [
+        {
+          "sqq": "demean(px.return)",
+          "doc": "alias spelling; identical query_hash to the namespaced form"
+        }
+      ]
+    },
+    {
+      "name": "diff",
+      "namespace": "ts",
+      "axis": "time",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "n",
+          "type": "int",
+          "required": false,
+          "default": "1",
+          "doc": "evaluation steps back"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": "ts.diff",
+      "aliases": [],
+      "datasets": [],
+      "pit": "each evaluation step uses values as known at that step's own cut-off; returns apply the adjustment event by event (pit fixed: as known at as_of)",
+      "doc": "Permanent alias of `ts.diff` (canonicalised in the AST).",
+      "examples": [
+        {
+          "sqq": "diff(px.close, 1)",
+          "doc": "alias spelling; identical query_hash to the namespaced form"
+        }
+      ]
+    },
+    {
+      "name": "ends_with",
+      "namespace": "string",
+      "axis": "scalar",
+      "params": [
+        {
+          "name": "s",
+          "type": "utf8",
+          "required": true,
+          "default": null,
+          "doc": "text"
+        },
+        {
+          "name": "sub",
+          "type": "utf8",
+          "required": true,
+          "default": null,
+          "doc": "searched text"
+        }
+      ],
+      "returns": "bool",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "element-wise; no point-in-time effect beyond its arguments",
+      "doc": "Suffix test.",
+      "examples": [
+        {
+          "sqq": "ends_with(ref.name, \"SA\")",
+          "doc": "name suffix"
+        }
+      ]
+    },
+    {
+      "name": "eval_date",
+      "namespace": "date",
+      "axis": "scalar",
+      "params": [],
+      "returns": "date",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "returns d; reads no data",
+      "doc": "The evaluation date d.",
+      "examples": [
+        {
+          "sqq": "eval_date()",
+          "doc": "evaluation date"
+        }
+      ]
+    },
+    {
+      "name": "ewm",
+      "namespace": "ts",
+      "axis": "time",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "halflife",
+          "type": "int",
+          "required": true,
+          "default": null,
+          "doc": "half-life in evaluation steps"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": "ts.ewm",
+      "aliases": [],
+      "datasets": [],
+      "pit": "each evaluation step uses values as known at that step's own cut-off; returns apply the adjustment event by event (pit fixed: as known at as_of)",
+      "doc": "Permanent alias of `ts.ewm` (canonicalised in the AST).",
+      "examples": [
+        {
+          "sqq": "ewm(px.return, 10)",
+          "doc": "alias spelling; identical query_hash to the namespaced form"
+        }
+      ]
+    },
+    {
+      "name": "exp",
+      "namespace": "scalar",
+      "axis": "scalar",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "element-wise; no point-in-time effect beyond its arguments",
+      "doc": "Exponential.",
+      "examples": [
+        {
+          "sqq": "exp(ts.sum(log(1 + px.return), 1Y))",
+          "doc": "compounded growth"
+        }
+      ]
+    },
+    {
+      "name": "floor",
+      "namespace": "scalar",
+      "axis": "scalar",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "element-wise; no point-in-time effect beyond its arguments",
+      "doc": "Largest integer value not above x.",
+      "examples": [
+        {
+          "sqq": "floor(px.close)",
+          "doc": "rounded down"
+        }
+      ]
+    },
+    {
+      "name": "greatest",
+      "namespace": "scalar",
+      "axis": "scalar",
+      "params": [
+        {
+          "name": "a",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "first value"
+        },
+        {
+          "name": "b",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "second value"
+        },
+        {
+          "name": "rest...",
+          "type": "num",
+          "required": false,
+          "default": null,
+          "doc": "more values"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "element-wise; no point-in-time effect beyond its arguments",
+      "doc": "Largest non-null argument.",
+      "examples": [
+        {
+          "sqq": "greatest(px.open, px.close)",
+          "doc": "higher of open and close"
+        }
+      ]
+    },
+    {
+      "name": "group by",
+      "namespace": "stage",
+      "axis": "stage",
+      "params": [
+        {
+          "name": "body",
+          "type": "syntax",
+          "required": true,
+          "default": null,
+          "doc": "stage body (see grammar)"
+        }
+      ],
+      "returns": "stage",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "evaluated per date d with the cut-off of d; never reads a row known after the cut-off",
+      "doc": "One row per distinct key tuple per date; items must be xs.* aggregates, constants or keys.",
+      "examples": [
+        {
+          "sqq": "universe members(\"IDX:IBOV\") | group by ref.sector | select n = xs.count(px.close) | as_of 2026-12-04T21:00:00Z adjust raw",
+          "doc": "complete query"
+        }
+      ]
+    },
+    {
+      "name": "holdings",
+      "namespace": "universe",
+      "axis": "universe",
+      "params": [
+        {
+          "name": "holder",
+          "type": "string",
+          "required": true,
+          "default": null,
+          "doc": "`ODI:<holder>` or `PORT:<portfolio>`"
+        },
+        {
+          "name": "at",
+          "type": "dbound",
+          "required": false,
+          "default": null,
+          "doc": "disclosure/position date (default: each evaluation date)"
+        }
+      ],
+      "returns": "universe",
+      "alias_of": null,
+      "aliases": [
+        "portfolio"
+      ],
+      "datasets": [
+        "holdings_pit",
+        "portfolios"
+      ],
+      "pit": "ODI: disclosure with max report_date <= (at ?? d) among rows known by the cut-off; PORT: positions with effective_date <= (at ?? d), unversioned",
+      "doc": "Positions of a fund/entity disclosure (`ODI:`, holdings_pit) or of a project portfolio (`PORT:`, portfolios); carries member.weight, member.quantity, member.market_value.",
+      "examples": [
+        {
+          "sqq": "universe holdings(\"ODI:fund-sq-0001\") | select w = member.weight | as_of 2026-12-04T21:00:00Z",
+          "doc": "complete query"
+        }
+      ]
+    },
+    {
+      "name": "ids",
+      "namespace": "universe",
+      "axis": "universe",
+      "params": [
+        {
+          "name": "ids...",
+          "type": "string",
+          "required": true,
+          "default": null,
+          "doc": "`FIGI:`, `LEI:` or `ODI:` literals"
+        }
+      ],
+      "returns": "universe",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "explicit list; LEI/ODI expansion uses entity_map valid at d and known by the cut-off",
+      "doc": "Explicit instruments; LEI/ODI literals expand to the entity's instruments valid at d (needs entity_map).",
+      "examples": [
+        {
+          "sqq": "universe ids(\"FIGI:BBG00SQA0A04\", \"FIGI:BBG00SQA0B02\") | select c = px.close | as_of 2026-12-04T21:00:00Z adjust raw",
+          "doc": "complete query"
+        }
+      ]
+    },
+    {
+      "name": "if_else",
+      "namespace": "scalar",
+      "axis": "scalar",
+      "params": [
+        {
+          "name": "cond",
+          "type": "bool",
+          "required": true,
+          "default": null,
+          "doc": "condition"
+        },
+        {
+          "name": "a",
+          "type": "any",
+          "required": true,
+          "default": null,
+          "doc": "value when true (may be null)"
+        },
+        {
+          "name": "b",
+          "type": "any",
+          "required": true,
+          "default": null,
+          "doc": "value when false or null (may be null)"
+        }
+      ],
+      "returns": "same_as_arg(1)",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "element-wise; no point-in-time effect beyond its arguments",
+      "doc": "a when cond is true, else b.",
+      "examples": [
+        {
+          "sqq": "if_else(val.pe > 0, val.pe, null)",
+          "doc": "masking idiom"
+        }
+      ]
+    },
+    {
+      "name": "is_null",
+      "namespace": "scalar",
+      "axis": "scalar",
+      "params": [
+        {
+          "name": "x",
+          "type": "any",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        }
+      ],
+      "returns": "bool",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "element-wise; no point-in-time effect beyond its arguments",
+      "doc": "True when x is null.",
+      "examples": [
+        {
+          "sqq": "is_null(val.pe)",
+          "doc": "missing P/E"
+        }
+      ]
+    },
+    {
+      "name": "lag",
+      "namespace": "ts",
+      "axis": "time",
+      "params": [
+        {
+          "name": "x",
+          "type": "any",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "n",
+          "type": "int",
+          "required": true,
+          "default": null,
+          "doc": "evaluation steps back"
+        }
+      ],
+      "returns": "same_as_arg(0)",
+      "alias_of": "ts.lag",
+      "aliases": [],
+      "datasets": [],
+      "pit": "each evaluation step uses values as known at that step's own cut-off; returns apply the adjustment event by event (pit fixed: as known at as_of)",
+      "doc": "Permanent alias of `ts.lag` (canonicalised in the AST).",
+      "examples": [
+        {
+          "sqq": "lag(px.close, 1)",
+          "doc": "alias spelling; identical query_hash to the namespaced form"
+        }
+      ]
+    },
+    {
+      "name": "least",
+      "namespace": "scalar",
+      "axis": "scalar",
+      "params": [
+        {
+          "name": "a",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "first value"
+        },
+        {
+          "name": "b",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "second value"
+        },
+        {
+          "name": "rest...",
+          "type": "num",
+          "required": false,
+          "default": null,
+          "doc": "more values"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "element-wise; no point-in-time effect beyond its arguments",
+      "doc": "Smallest non-null argument.",
+      "examples": [
+        {
+          "sqq": "least(px.open, px.close)",
+          "doc": "lower of open and close"
+        }
+      ]
+    },
+    {
+      "name": "len",
+      "namespace": "string",
+      "axis": "scalar",
+      "params": [
+        {
+          "name": "s",
+          "type": "utf8",
+          "required": true,
+          "default": null,
+          "doc": "text"
+        }
+      ],
+      "returns": "i64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "element-wise; no point-in-time effect beyond its arguments",
+      "doc": "Length in characters.",
+      "examples": [
+        {
+          "sqq": "len(ref.name)",
+          "doc": "name length"
+        }
+      ]
+    },
+    {
+      "name": "let",
+      "namespace": "stage",
+      "axis": "stage",
+      "params": [
+        {
+          "name": "body",
+          "type": "syntax",
+          "required": true,
+          "default": null,
+          "doc": "stage body (see grammar)"
+        }
+      ],
+      "returns": "stage",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "evaluated per date d with the cut-off of d; never reads a row known after the cut-off",
+      "doc": "Inlined (macro) binding usable in screen, where, select, group by, order and other lets.",
+      "examples": [
+        {
+          "sqq": "universe members(\"IDX:IBOV\") | let z = xs.zscore(qual.roe) | select z | as_of 2026-12-04T21:00:00Z",
+          "doc": "complete query"
+        }
+      ]
+    },
+    {
+      "name": "limit",
+      "namespace": "stage",
+      "axis": "stage",
+      "params": [
+        {
+          "name": "body",
+          "type": "syntax",
+          "required": true,
+          "default": null,
+          "doc": "stage body (see grammar)"
+        }
+      ],
+      "returns": "stage",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "evaluated per date d with the cut-off of d; never reads a row known after the cut-off",
+      "doc": "Row limit per evaluation date.",
+      "examples": [
+        {
+          "sqq": "universe members(\"IDX:IBOV\") | select pe = val.pe | order pe | limit 10 | as_of 2026-12-04T21:00:00Z adjust raw",
+          "doc": "complete query"
+        }
+      ]
+    },
+    {
+      "name": "listing",
+      "namespace": "universe",
+      "axis": "universe",
+      "params": [
+        {
+          "name": "u",
+          "type": "universe",
+          "required": true,
+          "default": null,
+          "doc": "universe"
+        },
+        {
+          "name": "mic",
+          "type": "string",
+          "required": true,
+          "default": null,
+          "doc": "listing MIC"
+        }
+      ],
+      "returns": "universe",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [
+        "entity_map"
+      ],
+      "pit": "entity_map rows valid at d, known by the cut-off",
+      "doc": "Instruments of the same issuer listed on a MIC.",
+      "examples": [
+        {
+          "sqq": "universe listing(members(\"IDX:IBOV\"), mic = \"BVMF\") | select c = px.close | as_of 2026-12-04T21:00:00Z adjust raw",
+          "doc": "complete query"
+        }
+      ]
+    },
+    {
+      "name": "log",
+      "namespace": "scalar",
+      "axis": "scalar",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "element-wise; no point-in-time effect beyond its arguments",
+      "doc": "Natural logarithm.",
+      "examples": [
+        {
+          "sqq": "log(mkt.market_cap)",
+          "doc": "log size"
+        }
+      ]
+    },
+    {
+      "name": "log10",
+      "namespace": "scalar",
+      "axis": "scalar",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "element-wise; no point-in-time effect beyond its arguments",
+      "doc": "Base-10 logarithm.",
+      "examples": [
+        {
+          "sqq": "log10(px.turnover)",
+          "doc": "turnover order of magnitude"
+        }
+      ]
+    },
+    {
+      "name": "lower",
+      "namespace": "string",
+      "axis": "scalar",
+      "params": [
+        {
+          "name": "s",
+          "type": "utf8",
+          "required": true,
+          "default": null,
+          "doc": "text"
+        }
+      ],
+      "returns": "utf8",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "element-wise; no point-in-time effect beyond its arguments",
+      "doc": "Lower-case text.",
+      "examples": [
+        {
+          "sqq": "lower(ref.name)",
+          "doc": "normalised name"
+        }
+      ]
+    },
+    {
+      "name": "members",
+      "namespace": "universe",
+      "axis": "universe",
+      "params": [
+        {
+          "name": "index",
+          "type": "string",
+          "required": true,
+          "default": null,
+          "doc": "`IDX:<index_id>` literal"
+        }
+      ],
+      "returns": "universe",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [
+        "index_membership_pit"
+      ],
+      "pit": "membership rows valid at d and known by the cut-off; latest knowledge per interval",
+      "doc": "Index members valid at d (survivorship-bias-free).",
+      "examples": [
+        {
+          "sqq": "universe members(\"IDX:IBOV\") | select c = px.close | as_of 2026-12-04T21:00:00Z adjust raw",
+          "doc": "complete query"
+        }
+      ]
+    },
+    {
+      "name": "mod",
+      "namespace": "scalar",
+      "axis": "scalar",
+      "params": [
+        {
+          "name": "a",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "first operand"
+        },
+        {
+          "name": "b",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "second operand"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "element-wise; no point-in-time effect beyond its arguments",
+      "doc": "Remainder with the sign of the dividend.",
+      "examples": [
+        {
+          "sqq": "mod(px.volume, 100)",
+          "doc": "odd lot"
+        }
+      ]
+    },
+    {
+      "name": "month",
+      "namespace": "date",
+      "axis": "scalar",
+      "params": [
+        {
+          "name": "d",
+          "type": "date",
+          "required": true,
+          "default": null,
+          "doc": "date"
+        }
+      ],
+      "returns": "i64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "element-wise; no point-in-time effect beyond its arguments",
+      "doc": "Month 1..12.",
+      "examples": [
+        {
+          "sqq": "month(eval_date())",
+          "doc": "evaluation month"
+        }
+      ]
+    },
+    {
+      "name": "neutralize",
+      "namespace": "xs",
+      "axis": "cross_section",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "by",
+          "type": "by",
+          "required": true,
+          "default": null,
+          "doc": "group key or tuple of keys"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": "xs.neutralize",
+      "aliases": [],
+      "datasets": [],
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "doc": "Permanent alias of `xs.neutralize` (canonicalised in the AST).",
+      "examples": [
+        {
+          "sqq": "neutralize(px.return, by = ref.sector)",
+          "doc": "alias spelling; identical query_hash to the namespaced form"
+        }
+      ]
+    },
+    {
+      "name": "of",
+      "namespace": "lookup",
+      "axis": "lookup",
+      "params": [
+        {
+          "name": "id",
+          "type": "string",
+          "required": true,
+          "default": null,
+          "doc": "`\"FIGI:...\"` literal of the looked-up instrument"
+        },
+        {
+          "name": "x",
+          "type": "any",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        }
+      ],
+      "returns": "same_as_arg(1)",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "x's own point-in-time rule, evaluated for the looked-up instrument at d",
+      "doc": "Evaluates x for one instrument and broadcasts it to every row of the date.",
+      "examples": [
+        {
+          "sqq": "of(\"FIGI:BBG00SQBNCH5\", px.return)",
+          "doc": "benchmark return"
+        }
+      ]
+    },
+    {
+      "name": "options",
+      "namespace": "stage",
+      "axis": "stage",
+      "params": [
+        {
+          "name": "body",
+          "type": "syntax",
+          "required": true,
+          "default": null,
+          "doc": "stage body (see grammar)"
+        }
+      ],
+      "returns": "stage",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "evaluated per date d with the cut-off of d; never reads a row known after the cut-off",
+      "doc": "Presentation options.",
+      "examples": [
+        {
+          "sqq": "universe members(\"IDX:IBOV\") | select c = px.close | options nulls = drop_any | as_of 2026-12-04T21:00:00Z adjust raw",
+          "doc": "complete query"
+        }
+      ]
+    },
+    {
+      "name": "options.addcols",
+      "namespace": "option",
+      "axis": "output_option",
+      "params": [
+        {
+          "name": "value",
+          "type": "word",
+          "required": true,
+          "default": null,
+          "doc": "option value"
+        }
+      ],
+      "returns": "stage",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "presentation only; no point-in-time effect",
+      "doc": "none | meta: adds every legal accessor of each bare field item.",
+      "examples": [
+        {
+          "sqq": "universe members(\"IDX:IBOV\") | select c = px.close | options addcols = meta | as_of 2026-12-04T21:00:00Z adjust raw",
+          "doc": "complete query"
+        }
+      ]
+    },
+    {
+      "name": "options.date_format",
+      "namespace": "option",
+      "axis": "output_option",
+      "params": [
+        {
+          "name": "value",
+          "type": "word",
+          "required": true,
+          "default": null,
+          "doc": "option value"
+        }
+      ],
+      "returns": "stage",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "presentation only; no point-in-time effect",
+      "doc": "date | timestamp (eval_ts(d)).",
+      "examples": [
+        {
+          "sqq": "universe members(\"IDX:IBOV\") | select c = px.close | options date_format = timestamp | as_of 2026-12-04T21:00:00Z adjust raw",
+          "doc": "complete query"
+        }
+      ]
+    },
+    {
+      "name": "options.nulls",
+      "namespace": "option",
+      "axis": "output_option",
+      "params": [
+        {
+          "name": "value",
+          "type": "word",
+          "required": true,
+          "default": null,
+          "doc": "option value"
+        }
+      ],
+      "returns": "stage",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "presentation only; no point-in-time effect",
+      "doc": "keep | drop_empty_rows | drop_any.",
+      "examples": [
+        {
+          "sqq": "universe members(\"IDX:IBOV\") | select c = px.close | options nulls = drop_empty_rows | as_of 2026-12-04T21:00:00Z adjust raw",
+          "doc": "complete query"
+        }
+      ]
+    },
+    {
+      "name": "options.scale",
+      "namespace": "option",
+      "axis": "output_option",
+      "params": [
+        {
+          "name": "value",
+          "type": "word",
+          "required": true,
+          "default": null,
+          "doc": "option value"
+        }
+      ],
+      "returns": "stage",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "presentation only; no point-in-time effect",
+      "doc": "none | k | m | bn | tn for bare currency/shares fields.",
+      "examples": [
+        {
+          "sqq": "universe members(\"IDX:IBOV\") | select cap = mkt.market_cap | options scale = bn | as_of 2026-12-04T21:00:00Z adjust raw",
+          "doc": "complete query"
+        }
+      ]
+    },
+    {
+      "name": "options.sort",
+      "namespace": "option",
+      "axis": "output_option",
+      "params": [
+        {
+          "name": "value",
+          "type": "word",
+          "required": true,
+          "default": null,
+          "doc": "option value"
+        }
+      ],
+      "returns": "stage",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "presentation only; no point-in-time effect",
+      "doc": "date_id | id_date (id_date conflicts with an order stage).",
+      "examples": [
+        {
+          "sqq": "universe members(\"IDX:IBOV\") | select c = px.close | options sort = id_date | as_of 2026-12-04T21:00:00Z adjust raw",
+          "doc": "complete query"
+        }
+      ]
+    },
+    {
+      "name": "order",
+      "namespace": "stage",
+      "axis": "stage",
+      "params": [
+        {
+          "name": "body",
+          "type": "syntax",
+          "required": true,
+          "default": null,
+          "doc": "stage body (see grammar)"
+        }
+      ],
+      "returns": "stage",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "evaluated per date d with the cut-off of d; never reads a row known after the cut-off",
+      "doc": "Ordering per evaluation date.",
+      "examples": [
+        {
+          "sqq": "universe members(\"IDX:IBOV\") | select pe = val.pe | order pe desc | as_of 2026-12-04T21:00:00Z adjust raw",
+          "doc": "complete query"
+        }
+      ]
+    },
+    {
+      "name": "pct_change",
+      "namespace": "ts",
+      "axis": "time",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "n",
+          "type": "int",
+          "required": false,
+          "default": "1",
+          "doc": "evaluation steps back"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": "ts.pct_change",
+      "aliases": [],
+      "datasets": [],
+      "pit": "each evaluation step uses values as known at that step's own cut-off; returns apply the adjustment event by event (pit fixed: as known at as_of)",
+      "doc": "Permanent alias of `ts.pct_change` (canonicalised in the AST).",
+      "examples": [
+        {
+          "sqq": "pct_change(px.close, 5)",
+          "doc": "alias spelling; identical query_hash to the namespaced form"
+        }
+      ]
+    },
+    {
+      "name": "pct_rank",
+      "namespace": "xs",
+      "axis": "cross_section",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "by",
+          "type": "by",
+          "required": false,
+          "default": null,
+          "doc": "group key or tuple of keys; the cross-section is taken within each group"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": "xs.pct_rank",
+      "aliases": [],
+      "datasets": [],
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "doc": "Permanent alias of `xs.pct_rank` (canonicalised in the AST).",
+      "examples": [
+        {
+          "sqq": "pct_rank(val.pe)",
+          "doc": "alias spelling; identical query_hash to the namespaced form"
+        }
+      ]
+    },
+    {
+      "name": "peers",
+      "namespace": "universe",
+      "axis": "universe",
+      "params": [
+        {
+          "name": "anchor",
+          "type": "string",
+          "required": true,
+          "default": null,
+          "doc": "`FIGI:` literal of the anchor"
+        },
+        {
+          "name": "scheme",
+          "type": "string",
+          "required": false,
+          "default": "\"sector\"",
+          "doc": "`\"sector\"` or `\"curated:<id>\"`"
+        }
+      ],
+      "returns": "universe",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [
+        "entity_map",
+        "peers"
+      ],
+      "pit": "anchor attributes and candidate rows valid at d, known by the cut-off",
+      "doc": "Peers of an anchor: same sector and asset class (`sector`, entity_map) or a curated list (`curated:<id>`, peers; carries member.rank).",
+      "examples": [
+        {
+          "sqq": "universe peers(\"FIGI:BBG00SQA0A04\") | select c = px.close | as_of 2026-12-04T21:00:00Z adjust raw",
+          "doc": "complete query"
+        }
+      ]
+    },
+    {
+      "name": "portfolio",
+      "namespace": "universe",
+      "axis": "universe",
+      "params": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "default": null,
+          "doc": "name"
+        }
+      ],
+      "returns": "universe",
+      "alias_of": "holdings",
+      "aliases": [],
+      "datasets": [
+        "portfolios"
+      ],
+      "pit": "positions with effective_date <= d; rows flagged unversioned_user_data",
+      "doc": "Positions of a project portfolio; canonicalised to holdings(\"PORT:<name>\").",
+      "examples": [
+        {
+          "sqq": "universe portfolio(\"core_br\") | select q = member.quantity | as_of 2026-12-04T21:00:00Z",
+          "doc": "complete query"
+        }
+      ]
+    },
+    {
+      "name": "pow",
+      "namespace": "scalar",
+      "axis": "scalar",
+      "params": [
+        {
+          "name": "a",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "first operand"
+        },
+        {
+          "name": "b",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "second operand"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "element-wise; no point-in-time effect beyond its arguments",
+      "doc": "a raised to b (same as `^`).",
+      "examples": [
+        {
+          "sqq": "pow(1 + px.return, 252)",
+          "doc": "annualised growth"
+        }
+      ]
+    },
+    {
+      "name": "primary",
+      "namespace": "universe",
+      "axis": "universe",
+      "params": [
+        {
+          "name": "u",
+          "type": "universe",
+          "required": true,
+          "default": null,
+          "doc": "universe"
+        }
+      ],
+      "returns": "universe",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [
+        "entity_map",
+        "raw_ohlcv"
+      ],
+      "pit": "entity_map valid at d known by the cut-off; turnover from bars known by the cut-off",
+      "doc": "Per issuer, the member with the highest median turnover over the 63 weekdays ending d (ties: FIGI ascending).",
+      "examples": [
+        {
+          "sqq": "universe primary(members(\"IDX:IBOV\")) | select c = px.close | as_of 2026-12-04T21:00:00Z adjust raw",
+          "doc": "complete query"
+        }
+      ]
+    },
+    {
+      "name": "quarter",
+      "namespace": "date",
+      "axis": "scalar",
+      "params": [
+        {
+          "name": "d",
+          "type": "date",
+          "required": true,
+          "default": null,
+          "doc": "date"
+        }
+      ],
+      "returns": "i64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "element-wise; no point-in-time effect beyond its arguments",
+      "doc": "Calendar quarter 1..4.",
+      "examples": [
+        {
+          "sqq": "quarter(px.close.date)",
+          "doc": "quarter of the bar"
+        }
+      ]
+    },
+    {
+      "name": "rank",
+      "namespace": "xs",
+      "axis": "cross_section",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "by",
+          "type": "by",
+          "required": false,
+          "default": null,
+          "doc": "group key or tuple of keys; the cross-section is taken within each group"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": "xs.rank",
+      "aliases": [],
+      "datasets": [],
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "doc": "Permanent alias of `xs.rank` (canonicalised in the AST).",
+      "examples": [
+        {
+          "sqq": "rank(val.pe)",
+          "doc": "alias spelling; identical query_hash to the namespaced form"
+        }
+      ]
+    },
+    {
+      "name": "ret",
+      "namespace": "ts",
+      "axis": "time",
+      "params": [
+        {
+          "name": "n",
+          "type": "int",
+          "required": true,
+          "default": null,
+          "doc": "evaluation steps"
+        },
+        {
+          "name": "x",
+          "type": "num",
+          "required": false,
+          "default": "px.close",
+          "doc": "price series"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": "ts.ret",
+      "aliases": [],
+      "datasets": [],
+      "pit": "each evaluation step uses values as known at that step's own cut-off; returns apply the adjustment event by event (pit fixed: as known at as_of)",
+      "doc": "Permanent alias of `ts.ret` (canonicalised in the AST).",
+      "examples": [
+        {
+          "sqq": "ret(21)",
+          "doc": "alias spelling; identical query_hash to the namespaced form"
+        }
+      ]
+    },
+    {
+      "name": "rolling",
+      "namespace": "ts",
+      "axis": "time",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "w",
+          "type": "window",
+          "required": true,
+          "default": null,
+          "doc": "trailing window: a duration (`20B`, `3M`, `1Y`) or `all`"
+        },
+        {
+          "name": "R",
+          "type": "reducer",
+          "required": true,
+          "default": null,
+          "doc": "avg, sum, min, max, median, std, var, skew, kurt, first, last, count, product, cagr"
+        },
+        {
+          "name": "min_obs",
+          "type": "int",
+          "required": false,
+          "default": null,
+          "doc": "minimum observations (reducer default)"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "each observation t in (d - w, d] is taken as known at the cut-off of d; adjustment-sensitive levels are back-adjusted relative to d with events known by then (pit fixed: as known at as_of)",
+      "doc": "Generic window reducer; canonicalised to ts.R(x, w).",
+      "examples": [
+        {
+          "sqq": "rolling(px.return, 63B, std)",
+          "doc": "same as ts.std(px.return, 63B)"
+        }
+      ]
+    },
+    {
+      "name": "rolling_max",
+      "namespace": "ts",
+      "axis": "time",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "n",
+          "type": "int",
+          "required": true,
+          "default": null,
+          "doc": "window in weekdays"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": "ts.max",
+      "aliases": [],
+      "datasets": [],
+      "pit": "each observation t in (d - w, d] is taken as known at the cut-off of d; adjustment-sensitive levels are back-adjusted relative to d with events known by then (pit fixed: as known at as_of)",
+      "doc": "Permanent alias of `ts.max` (canonicalised in the AST).",
+      "examples": [
+        {
+          "sqq": "rolling_max(px.high, 20)",
+          "doc": "alias spelling; identical query_hash to the namespaced form"
+        }
+      ]
+    },
+    {
+      "name": "rolling_mean",
+      "namespace": "ts",
+      "axis": "time",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "n",
+          "type": "int",
+          "required": true,
+          "default": null,
+          "doc": "window in weekdays"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": "ts.avg",
+      "aliases": [],
+      "datasets": [],
+      "pit": "each observation t in (d - w, d] is taken as known at the cut-off of d; adjustment-sensitive levels are back-adjusted relative to d with events known by then (pit fixed: as known at as_of)",
+      "doc": "Permanent alias of `ts.avg` (canonicalised in the AST).",
+      "examples": [
+        {
+          "sqq": "rolling_mean(px.close, 20)",
+          "doc": "alias spelling; identical query_hash to the namespaced form"
+        }
+      ]
+    },
+    {
+      "name": "rolling_min",
+      "namespace": "ts",
+      "axis": "time",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "n",
+          "type": "int",
+          "required": true,
+          "default": null,
+          "doc": "window in weekdays"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": "ts.min",
+      "aliases": [],
+      "datasets": [],
+      "pit": "each observation t in (d - w, d] is taken as known at the cut-off of d; adjustment-sensitive levels are back-adjusted relative to d with events known by then (pit fixed: as known at as_of)",
+      "doc": "Permanent alias of `ts.min` (canonicalised in the AST).",
+      "examples": [
+        {
+          "sqq": "rolling_min(px.low, 20)",
+          "doc": "alias spelling; identical query_hash to the namespaced form"
+        }
+      ]
+    },
+    {
+      "name": "rolling_std",
+      "namespace": "ts",
+      "axis": "time",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "n",
+          "type": "int",
+          "required": true,
+          "default": null,
+          "doc": "window in weekdays"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": "ts.std",
+      "aliases": [],
+      "datasets": [],
+      "pit": "each observation t in (d - w, d] is taken as known at the cut-off of d; adjustment-sensitive levels are back-adjusted relative to d with events known by then (pit fixed: as known at as_of)",
+      "doc": "Permanent alias of `ts.std` (canonicalised in the AST).",
+      "examples": [
+        {
+          "sqq": "rolling_std(px.return, 63)",
+          "doc": "alias spelling; identical query_hash to the namespaced form"
+        }
+      ]
+    },
+    {
+      "name": "rolling_sum",
+      "namespace": "ts",
+      "axis": "time",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "n",
+          "type": "int",
+          "required": true,
+          "default": null,
+          "doc": "window in weekdays"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": "ts.sum",
+      "aliases": [],
+      "datasets": [],
+      "pit": "each observation t in (d - w, d] is taken as known at the cut-off of d; adjustment-sensitive levels are back-adjusted relative to d with events known by then (pit fixed: as known at as_of)",
+      "doc": "Permanent alias of `ts.sum` (canonicalised in the AST).",
+      "examples": [
+        {
+          "sqq": "rolling_sum(px.volume, 5)",
+          "doc": "alias spelling; identical query_hash to the namespaced form"
+        }
+      ]
+    },
+    {
+      "name": "round",
+      "namespace": "scalar",
+      "axis": "scalar",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "digits",
+          "type": "int",
+          "required": false,
+          "default": "0",
+          "doc": "decimal digits (half away from zero)"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "element-wise; no point-in-time effect beyond its arguments",
+      "doc": "Round half away from zero.",
+      "examples": [
+        {
+          "sqq": "round(val.pe, 1)",
+          "doc": "one decimal"
+        }
+      ]
+    },
+    {
+      "name": "saved",
+      "namespace": "universe",
+      "axis": "universe",
+      "params": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "default": null,
+          "doc": "name"
+        }
+      ],
+      "returns": "universe",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "the saved universe expression is evaluated with this query's cut-offs",
+      "doc": "A saved universe (`universes/<name>.sqq` of the active project).",
+      "examples": [
+        {
+          "sqq": "universe saved(\"br_large\") | select c = px.close | as_of 2026-12-04T21:00:00Z adjust raw",
+          "doc": "complete query"
+        }
+      ]
+    },
+    {
+      "name": "screen",
+      "namespace": "universe",
+      "axis": "universe",
+      "params": [
+        {
+          "name": "base",
+          "type": "universe",
+          "required": true,
+          "default": null,
+          "doc": "base universe"
+        },
+        {
+          "name": "pred",
+          "type": "predicate",
+          "required": true,
+          "default": null,
+          "doc": "predicate; xs.* range over base"
+        }
+      ],
+      "returns": "universe",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "pred evaluated at d with the cut-off of d over base's members at d",
+      "doc": "Members of base for which pred is true at d; xs.* in pred range over base.",
+      "examples": [
+        {
+          "sqq": "universe screen(members(\"IDX:IBOV\"), mkt.market_cap > 1bn) | select c = px.close | as_of 2026-12-04T21:00:00Z adjust raw",
+          "doc": "complete query"
+        }
+      ]
+    },
+    {
+      "name": "select",
+      "namespace": "stage",
+      "axis": "stage",
+      "params": [
+        {
+          "name": "body",
+          "type": "syntax",
+          "required": true,
+          "default": null,
+          "doc": "stage body (see grammar)"
+        }
+      ],
+      "returns": "stage",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "evaluated per date d with the cut-off of d; never reads a row known after the cut-off",
+      "doc": "Output items (repeatable; concatenated).",
+      "examples": [
+        {
+          "sqq": "universe members(\"IDX:IBOV\") | select c = px.close, v = px.volume | as_of 2026-12-04T21:00:00Z adjust raw",
+          "doc": "complete query"
+        }
+      ]
+    },
+    {
+      "name": "shape",
+      "namespace": "stage",
+      "axis": "stage",
+      "params": [
+        {
+          "name": "body",
+          "type": "syntax",
+          "required": true,
+          "default": null,
+          "doc": "stage body (see grammar)"
+        }
+      ],
+      "returns": "stage",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "evaluated per date d with the cut-off of d; never reads a row known after the cut-off",
+      "doc": "Long (default) or wide output.",
+      "examples": [
+        {
+          "sqq": "universe members(\"IDX:IBOV\") | select c = px.close | shape wide | as_of 2026-12-04T21:00:00Z adjust raw",
+          "doc": "complete query"
+        }
+      ]
+    },
+    {
+      "name": "sign",
+      "namespace": "scalar",
+      "axis": "scalar",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "element-wise; no point-in-time effect beyond its arguments",
+      "doc": "Sign (-1, 0, 1).",
+      "examples": [
+        {
+          "sqq": "sign(px.return)",
+          "doc": "direction"
+        }
+      ]
+    },
+    {
+      "name": "sqrt",
+      "namespace": "scalar",
+      "axis": "scalar",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "element-wise; no point-in-time effect beyond its arguments",
+      "doc": "Square root.",
+      "examples": [
+        {
+          "sqq": "sqrt(ts.var(px.return, 1Y))",
+          "doc": "volatility"
+        }
+      ]
+    },
+    {
+      "name": "starts_with",
+      "namespace": "string",
+      "axis": "scalar",
+      "params": [
+        {
+          "name": "s",
+          "type": "utf8",
+          "required": true,
+          "default": null,
+          "doc": "text"
+        },
+        {
+          "name": "sub",
+          "type": "utf8",
+          "required": true,
+          "default": null,
+          "doc": "searched text"
+        }
+      ],
+      "returns": "bool",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "element-wise; no point-in-time effect beyond its arguments",
+      "doc": "Prefix test.",
+      "examples": [
+        {
+          "sqq": "starts_with(ref.mic, \"BV\")",
+          "doc": "MIC prefix"
+        }
+      ]
+    },
+    {
+      "name": "ts.alpha",
+      "namespace": "ts",
+      "axis": "time",
+      "params": [
+        {
+          "name": "y",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "dependent series"
+        },
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "explanatory series"
+        },
+        {
+          "name": "w",
+          "type": "window",
+          "required": true,
+          "default": null,
+          "doc": "trailing window: a duration (`20B`, `3M`, `1Y`) or `all`"
+        },
+        {
+          "name": "min_obs",
+          "type": "int",
+          "required": false,
+          "default": "2",
+          "doc": "fewer non-null observations in the window yield null"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "each observation t in (d - w, d] is taken as known at the cut-off of d; adjustment-sensitive levels are back-adjusted relative to d with events known by then (pit fixed: as known at as_of)",
+      "doc": "OLS intercept of y on x (per observation period).",
+      "examples": [
+        {
+          "sqq": "ts.alpha(px.return, of(\"FIGI:BBG00SQBNCH5\", px.return), 252B)",
+          "doc": "daily alpha"
+        }
+      ]
+    },
+    {
+      "name": "ts.avg",
+      "namespace": "ts",
+      "axis": "time",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "w",
+          "type": "window",
+          "required": true,
+          "default": null,
+          "doc": "trailing window: a duration (`20B`, `3M`, `1Y`) or `all`"
+        },
+        {
+          "name": "min_obs",
+          "type": "int",
+          "required": false,
+          "default": "1",
+          "doc": "fewer non-null observations in the window yield null"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [
+        "rolling_mean"
+      ],
+      "datasets": [],
+      "pit": "each observation t in (d - w, d] is taken as known at the cut-off of d; adjustment-sensitive levels are back-adjusted relative to d with events known by then (pit fixed: as known at as_of)",
+      "doc": "Mean of non-null observations in the trailing window.",
+      "examples": [
+        {
+          "sqq": "ts.avg(px.close, 20B)",
+          "doc": "20-weekday moving average"
+        }
+      ]
+    },
+    {
+      "name": "ts.beta",
+      "namespace": "ts",
+      "axis": "time",
+      "params": [
+        {
+          "name": "y",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "dependent series"
+        },
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "explanatory series"
+        },
+        {
+          "name": "w",
+          "type": "window",
+          "required": true,
+          "default": null,
+          "doc": "trailing window: a duration (`20B`, `3M`, `1Y`) or `all`"
+        },
+        {
+          "name": "min_obs",
+          "type": "int",
+          "required": false,
+          "default": "2",
+          "doc": "fewer non-null observations in the window yield null"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "each observation t in (d - w, d] is taken as known at the cut-off of d; adjustment-sensitive levels are back-adjusted relative to d with events known by then (pit fixed: as known at as_of)",
+      "doc": "OLS slope of y on x.",
+      "examples": [
+        {
+          "sqq": "ts.beta(px.return, of(\"FIGI:BBG00SQBNCH5\", px.return), 252B)",
+          "doc": "one-year beta to a benchmark"
+        }
+      ]
+    },
+    {
+      "name": "ts.cagr",
+      "namespace": "ts",
+      "axis": "time",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "w",
+          "type": "window",
+          "required": true,
+          "default": null,
+          "doc": "trailing window: a duration (`20B`, `3M`, `1Y`) or `all`"
+        },
+        {
+          "name": "min_obs",
+          "type": "int",
+          "required": false,
+          "default": "1",
+          "doc": "fewer non-null observations in the window yield null"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "each observation t in (d - w, d] is taken as known at the cut-off of d; adjustment-sensitive levels are back-adjusted relative to d with events known by then (pit fixed: as known at as_of)",
+      "doc": "(last/first)^(365.25/days) - 1 between the first and last non-null observations; null if first <= 0 or days = 0.",
+      "examples": [
+        {
+          "sqq": "ts.cagr(px.close, 3Y)",
+          "doc": "three-year compound growth of the close"
+        }
+      ]
+    },
+    {
+      "name": "ts.corr",
+      "namespace": "ts",
+      "axis": "time",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "y",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "second input expression"
+        },
+        {
+          "name": "w",
+          "type": "window",
+          "required": true,
+          "default": null,
+          "doc": "trailing window: a duration (`20B`, `3M`, `1Y`) or `all`"
+        },
+        {
+          "name": "min_obs",
+          "type": "int",
+          "required": false,
+          "default": "2",
+          "doc": "fewer non-null observations in the window yield null"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "each observation t in (d - w, d] is taken as known at the cut-off of d; adjustment-sensitive levels are back-adjusted relative to d with events known by then (pit fixed: as known at as_of)",
+      "doc": "Pearson correlation on pairwise-complete observations.",
+      "examples": [
+        {
+          "sqq": "ts.corr(px.return, of(\"FIGI:BBG00SQBNCH5\", px.return), 126B)",
+          "doc": "correlation with a benchmark"
+        }
+      ]
+    },
+    {
+      "name": "ts.count",
+      "namespace": "ts",
+      "axis": "time",
+      "params": [
+        {
+          "name": "x",
+          "type": "any",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "w",
+          "type": "window",
+          "required": true,
+          "default": null,
+          "doc": "trailing window: a duration (`20B`, `3M`, `1Y`) or `all`"
+        }
+      ],
+      "returns": "i64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "each observation t in (d - w, d] is taken as known at the cut-off of d; adjustment-sensitive levels are back-adjusted relative to d with events known by then (pit fixed: as known at as_of)",
+      "doc": "Count of non-null observations in the window.",
+      "examples": [
+        {
+          "sqq": "ts.count(px.close, 1M)",
+          "doc": "bars in the last month"
+        }
+      ]
+    },
+    {
+      "name": "ts.cov",
+      "namespace": "ts",
+      "axis": "time",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "y",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "second input expression"
+        },
+        {
+          "name": "w",
+          "type": "window",
+          "required": true,
+          "default": null,
+          "doc": "trailing window: a duration (`20B`, `3M`, `1Y`) or `all`"
+        },
+        {
+          "name": "min_obs",
+          "type": "int",
+          "required": false,
+          "default": "2",
+          "doc": "fewer non-null observations in the window yield null"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "each observation t in (d - w, d] is taken as known at the cut-off of d; adjustment-sensitive levels are back-adjusted relative to d with events known by then (pit fixed: as known at as_of)",
+      "doc": "Sample covariance on pairwise-complete observations.",
+      "examples": [
+        {
+          "sqq": "ts.cov(px.return, of(\"FIGI:BBG00SQBNCH5\", px.return), 126B)",
+          "doc": "covariance with a benchmark"
+        }
+      ]
+    },
+    {
+      "name": "ts.cummax",
+      "namespace": "ts",
+      "axis": "time",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "each evaluation step uses values as known at that step's own cut-off; returns apply the adjustment event by event (pit fixed: as known at as_of)",
+      "doc": "Running maximum from the item's first evaluation date.",
+      "examples": [
+        {
+          "sqq": "ts.cummax(px.close)",
+          "doc": "running peak"
+        }
+      ]
+    },
+    {
+      "name": "ts.cummin",
+      "namespace": "ts",
+      "axis": "time",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "each evaluation step uses values as known at that step's own cut-off; returns apply the adjustment event by event (pit fixed: as known at as_of)",
+      "doc": "Running minimum from the item's first evaluation date.",
+      "examples": [
+        {
+          "sqq": "ts.cummin(px.close)",
+          "doc": "running trough"
+        }
+      ]
+    },
+    {
+      "name": "ts.cumprod",
+      "namespace": "ts",
+      "axis": "time",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "each evaluation step uses values as known at that step's own cut-off; returns apply the adjustment event by event (pit fixed: as known at as_of)",
+      "doc": "Cumulative product from the item's first evaluation date.",
+      "examples": [
+        {
+          "sqq": "ts.cumprod(1 + px.return)",
+          "doc": "growth of one unit"
+        }
+      ]
+    },
+    {
+      "name": "ts.cumret",
+      "namespace": "ts",
+      "axis": "time",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": false,
+          "default": "px.return",
+          "doc": "return series"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [
+        "cumret"
+      ],
+      "datasets": [],
+      "pit": "each evaluation step uses values as known at that step's own cut-off; returns apply the adjustment event by event (pit fixed: as known at as_of)",
+      "doc": "Product of (1 + x) minus 1 from the first evaluation date.",
+      "examples": [
+        {
+          "sqq": "ts.cumret()",
+          "doc": "cumulative return since the first date"
+        }
+      ]
+    },
+    {
+      "name": "ts.cumsum",
+      "namespace": "ts",
+      "axis": "time",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "each evaluation step uses values as known at that step's own cut-off; returns apply the adjustment event by event (pit fixed: as known at as_of)",
+      "doc": "Cumulative sum from the item's first evaluation date.",
+      "examples": [
+        {
+          "sqq": "ts.cumsum(px.return)",
+          "doc": "running sum of returns"
+        }
+      ]
+    },
+    {
+      "name": "ts.diff",
+      "namespace": "ts",
+      "axis": "time",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "n",
+          "type": "int",
+          "required": false,
+          "default": "1",
+          "doc": "evaluation steps back"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [
+        "diff"
+      ],
+      "datasets": [],
+      "pit": "each evaluation step uses values as known at that step's own cut-off; returns apply the adjustment event by event (pit fixed: as known at as_of)",
+      "doc": "x - lag(x, n).",
+      "examples": [
+        {
+          "sqq": "ts.diff(px.close, 1)",
+          "doc": "change since the previous step"
+        }
+      ]
+    },
+    {
+      "name": "ts.ewm",
+      "namespace": "ts",
+      "axis": "time",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "halflife",
+          "type": "int",
+          "required": true,
+          "default": null,
+          "doc": "half-life in evaluation steps"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [
+        "ewm"
+      ],
+      "datasets": [],
+      "pit": "each evaluation step uses values as known at that step's own cut-off; returns apply the adjustment event by event (pit fixed: as known at as_of)",
+      "doc": "Exponentially weighted mean over evaluation steps (adjust = true).",
+      "examples": [
+        {
+          "sqq": "ts.ewm(px.return, 10)",
+          "doc": "EWMA with a 10-step half-life"
+        }
+      ]
+    },
+    {
+      "name": "ts.first",
+      "namespace": "ts",
+      "axis": "time",
+      "params": [
+        {
+          "name": "x",
+          "type": "any",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "w",
+          "type": "window",
+          "required": true,
+          "default": null,
+          "doc": "trailing window: a duration (`20B`, `3M`, `1Y`) or `all`"
+        }
+      ],
+      "returns": "same_as_arg(0)",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "each observation t in (d - w, d] is taken as known at the cut-off of d; adjustment-sensitive levels are back-adjusted relative to d with events known by then (pit fixed: as known at as_of)",
+      "doc": "First non-null observation in the window.",
+      "examples": [
+        {
+          "sqq": "ts.first(px.close, 5B)",
+          "doc": "close five weekdays ago or the first available since"
+        }
+      ]
+    },
+    {
+      "name": "ts.kurt",
+      "namespace": "ts",
+      "axis": "time",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "w",
+          "type": "window",
+          "required": true,
+          "default": null,
+          "doc": "trailing window: a duration (`20B`, `3M`, `1Y`) or `all`"
+        },
+        {
+          "name": "min_obs",
+          "type": "int",
+          "required": false,
+          "default": "4",
+          "doc": "fewer non-null observations in the window yield null"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "each observation t in (d - w, d] is taken as known at the cut-off of d; adjustment-sensitive levels are back-adjusted relative to d with events known by then (pit fixed: as known at as_of)",
+      "doc": "Excess kurtosis (bias-corrected).",
+      "examples": [
+        {
+          "sqq": "ts.kurt(px.return, 1Y)",
+          "doc": "one-year excess kurtosis"
+        }
+      ]
+    },
+    {
+      "name": "ts.lag",
+      "namespace": "ts",
+      "axis": "time",
+      "params": [
+        {
+          "name": "x",
+          "type": "any",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "n",
+          "type": "int",
+          "required": true,
+          "default": null,
+          "doc": "evaluation steps back"
+        }
+      ],
+      "returns": "same_as_arg(0)",
+      "alias_of": null,
+      "aliases": [
+        "lag"
+      ],
+      "datasets": [],
+      "pit": "each evaluation step uses values as known at that step's own cut-off; returns apply the adjustment event by event (pit fixed: as known at as_of)",
+      "doc": "Value n evaluation steps earlier.",
+      "examples": [
+        {
+          "sqq": "ts.lag(px.close, 1)",
+          "doc": "previous step's close"
+        }
+      ]
+    },
+    {
+      "name": "ts.last",
+      "namespace": "ts",
+      "axis": "time",
+      "params": [
+        {
+          "name": "x",
+          "type": "any",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "w",
+          "type": "window",
+          "required": true,
+          "default": null,
+          "doc": "trailing window: a duration (`20B`, `3M`, `1Y`) or `all`"
+        }
+      ],
+      "returns": "same_as_arg(0)",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "each observation t in (d - w, d] is taken as known at the cut-off of d; adjustment-sensitive levels are back-adjusted relative to d with events known by then (pit fixed: as known at as_of)",
+      "doc": "Last non-null observation in the window.",
+      "examples": [
+        {
+          "sqq": "ts.last(px.close, 5B)",
+          "doc": "latest close within a week"
+        }
+      ]
+    },
+    {
+      "name": "ts.max",
+      "namespace": "ts",
+      "axis": "time",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "w",
+          "type": "window",
+          "required": true,
+          "default": null,
+          "doc": "trailing window: a duration (`20B`, `3M`, `1Y`) or `all`"
+        },
+        {
+          "name": "min_obs",
+          "type": "int",
+          "required": false,
+          "default": "1",
+          "doc": "fewer non-null observations in the window yield null"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [
+        "rolling_max"
+      ],
+      "datasets": [],
+      "pit": "each observation t in (d - w, d] is taken as known at the cut-off of d; adjustment-sensitive levels are back-adjusted relative to d with events known by then (pit fixed: as known at as_of)",
+      "doc": "Maximum in the trailing window.",
+      "examples": [
+        {
+          "sqq": "ts.max(px.high, all)",
+          "doc": "expanding maximum"
+        }
+      ]
+    },
+    {
+      "name": "ts.median",
+      "namespace": "ts",
+      "axis": "time",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "w",
+          "type": "window",
+          "required": true,
+          "default": null,
+          "doc": "trailing window: a duration (`20B`, `3M`, `1Y`) or `all`"
+        },
+        {
+          "name": "min_obs",
+          "type": "int",
+          "required": false,
+          "default": "1",
+          "doc": "fewer non-null observations in the window yield null"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "each observation t in (d - w, d] is taken as known at the cut-off of d; adjustment-sensitive levels are back-adjusted relative to d with events known by then (pit fixed: as known at as_of)",
+      "doc": "Median (midpoint of the two middles) in the trailing window.",
+      "examples": [
+        {
+          "sqq": "ts.median(px.turnover, 63B)",
+          "doc": "median turnover over 63 weekdays"
+        }
+      ]
+    },
+    {
+      "name": "ts.min",
+      "namespace": "ts",
+      "axis": "time",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "w",
+          "type": "window",
+          "required": true,
+          "default": null,
+          "doc": "trailing window: a duration (`20B`, `3M`, `1Y`) or `all`"
+        },
+        {
+          "name": "min_obs",
+          "type": "int",
+          "required": false,
+          "default": "1",
+          "doc": "fewer non-null observations in the window yield null"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [
+        "rolling_min"
+      ],
+      "datasets": [],
+      "pit": "each observation t in (d - w, d] is taken as known at the cut-off of d; adjustment-sensitive levels are back-adjusted relative to d with events known by then (pit fixed: as known at as_of)",
+      "doc": "Minimum in the trailing window.",
+      "examples": [
+        {
+          "sqq": "ts.min(px.low, 52W)",
+          "doc": "52-week low"
+        }
+      ]
+    },
+    {
+      "name": "ts.pct_change",
+      "namespace": "ts",
+      "axis": "time",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "n",
+          "type": "int",
+          "required": false,
+          "default": "1",
+          "doc": "evaluation steps back"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [
+        "pct_change"
+      ],
+      "datasets": [],
+      "pit": "each evaluation step uses values as known at that step's own cut-off; returns apply the adjustment event by event (pit fixed: as known at as_of)",
+      "doc": "x / lag(x, n) - 1.",
+      "examples": [
+        {
+          "sqq": "ts.pct_change(est.eps(offset = 1), 3)",
+          "doc": "three-step EPS revision"
+        }
+      ]
+    },
+    {
+      "name": "ts.product",
+      "namespace": "ts",
+      "axis": "time",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "w",
+          "type": "window",
+          "required": true,
+          "default": null,
+          "doc": "trailing window: a duration (`20B`, `3M`, `1Y`) or `all`"
+        },
+        {
+          "name": "min_obs",
+          "type": "int",
+          "required": false,
+          "default": "1",
+          "doc": "fewer non-null observations in the window yield null"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "each observation t in (d - w, d] is taken as known at the cut-off of d; adjustment-sensitive levels are back-adjusted relative to d with events known by then (pit fixed: as known at as_of)",
+      "doc": "Product of observations in the window.",
+      "examples": [
+        {
+          "sqq": "ts.product(1 + px.return, 1Y) - 1",
+          "doc": "one-year compounded return"
+        }
+      ]
+    },
+    {
+      "name": "ts.quantile",
+      "namespace": "ts",
+      "axis": "time",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "q",
+          "type": "f64",
+          "required": true,
+          "default": null,
+          "doc": "quantile in [0, 1]"
+        },
+        {
+          "name": "w",
+          "type": "window",
+          "required": true,
+          "default": null,
+          "doc": "trailing window: a duration (`20B`, `3M`, `1Y`) or `all`"
+        },
+        {
+          "name": "min_obs",
+          "type": "int",
+          "required": false,
+          "default": "1",
+          "doc": "fewer non-null observations in the window yield null"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "each observation t in (d - w, d] is taken as known at the cut-off of d; adjustment-sensitive levels are back-adjusted relative to d with events known by then (pit fixed: as known at as_of)",
+      "doc": "Quantile with linear interpolation.",
+      "examples": [
+        {
+          "sqq": "ts.quantile(px.return, 0.05, 1Y)",
+          "doc": "historical 5% return quantile"
+        }
+      ]
+    },
+    {
+      "name": "ts.ret",
+      "namespace": "ts",
+      "axis": "time",
+      "params": [
+        {
+          "name": "n",
+          "type": "int",
+          "required": true,
+          "default": null,
+          "doc": "evaluation steps"
+        },
+        {
+          "name": "x",
+          "type": "num",
+          "required": false,
+          "default": "px.close",
+          "doc": "price series"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [
+        "ret"
+      ],
+      "datasets": [],
+      "pit": "each evaluation step uses values as known at that step's own cut-off; returns apply the adjustment event by event (pit fixed: as known at as_of)",
+      "doc": "Price return over n steps under the query adjustment (adjustment-sensitive).",
+      "examples": [
+        {
+          "sqq": "ts.ret(21)",
+          "doc": "21-step return of the close"
+        }
+      ]
+    },
+    {
+      "name": "ts.rsq",
+      "namespace": "ts",
+      "axis": "time",
+      "params": [
+        {
+          "name": "y",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "dependent series"
+        },
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "explanatory series"
+        },
+        {
+          "name": "w",
+          "type": "window",
+          "required": true,
+          "default": null,
+          "doc": "trailing window: a duration (`20B`, `3M`, `1Y`) or `all`"
+        },
+        {
+          "name": "min_obs",
+          "type": "int",
+          "required": false,
+          "default": "2",
+          "doc": "fewer non-null observations in the window yield null"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "each observation t in (d - w, d] is taken as known at the cut-off of d; adjustment-sensitive levels are back-adjusted relative to d with events known by then (pit fixed: as known at as_of)",
+      "doc": "R-squared of the OLS fit of y on x.",
+      "examples": [
+        {
+          "sqq": "ts.rsq(px.return, of(\"FIGI:BBG00SQBNCH5\", px.return), 252B)",
+          "doc": "explained variance"
+        }
+      ]
+    },
+    {
+      "name": "ts.skew",
+      "namespace": "ts",
+      "axis": "time",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "w",
+          "type": "window",
+          "required": true,
+          "default": null,
+          "doc": "trailing window: a duration (`20B`, `3M`, `1Y`) or `all`"
+        },
+        {
+          "name": "min_obs",
+          "type": "int",
+          "required": false,
+          "default": "3",
+          "doc": "fewer non-null observations in the window yield null"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "each observation t in (d - w, d] is taken as known at the cut-off of d; adjustment-sensitive levels are back-adjusted relative to d with events known by then (pit fixed: as known at as_of)",
+      "doc": "Adjusted Fisher-Pearson skewness.",
+      "examples": [
+        {
+          "sqq": "ts.skew(px.return, 1Y)",
+          "doc": "one-year return skewness"
+        }
+      ]
+    },
+    {
+      "name": "ts.std",
+      "namespace": "ts",
+      "axis": "time",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "w",
+          "type": "window",
+          "required": true,
+          "default": null,
+          "doc": "trailing window: a duration (`20B`, `3M`, `1Y`) or `all`"
+        },
+        {
+          "name": "min_obs",
+          "type": "int",
+          "required": false,
+          "default": "2",
+          "doc": "fewer non-null observations in the window yield null"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [
+        "rolling_std"
+      ],
+      "datasets": [],
+      "pit": "each observation t in (d - w, d] is taken as known at the cut-off of d; adjustment-sensitive levels are back-adjusted relative to d with events known by then (pit fixed: as known at as_of)",
+      "doc": "Sample standard deviation (ddof = 1).",
+      "examples": [
+        {
+          "sqq": "ts.std(px.return, 63B)",
+          "doc": "quarterly realised volatility (not annualised)"
+        }
+      ]
+    },
+    {
+      "name": "ts.sum",
+      "namespace": "ts",
+      "axis": "time",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "w",
+          "type": "window",
+          "required": true,
+          "default": null,
+          "doc": "trailing window: a duration (`20B`, `3M`, `1Y`) or `all`"
+        },
+        {
+          "name": "min_obs",
+          "type": "int",
+          "required": false,
+          "default": "1",
+          "doc": "fewer non-null observations in the window yield null"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [
+        "rolling_sum"
+      ],
+      "datasets": [],
+      "pit": "each observation t in (d - w, d] is taken as known at the cut-off of d; adjustment-sensitive levels are back-adjusted relative to d with events known by then (pit fixed: as known at as_of)",
+      "doc": "Sum of non-null observations in the trailing window.",
+      "examples": [
+        {
+          "sqq": "ts.sum(px.volume, 1M)",
+          "doc": "one-month traded volume"
+        }
+      ]
+    },
+    {
+      "name": "ts.var",
+      "namespace": "ts",
+      "axis": "time",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "w",
+          "type": "window",
+          "required": true,
+          "default": null,
+          "doc": "trailing window: a duration (`20B`, `3M`, `1Y`) or `all`"
+        },
+        {
+          "name": "min_obs",
+          "type": "int",
+          "required": false,
+          "default": "2",
+          "doc": "fewer non-null observations in the window yield null"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "each observation t in (d - w, d] is taken as known at the cut-off of d; adjustment-sensitive levels are back-adjusted relative to d with events known by then (pit fixed: as known at as_of)",
+      "doc": "Sample variance (ddof = 1).",
+      "examples": [
+        {
+          "sqq": "ts.var(px.return, 63B)",
+          "doc": "return variance"
+        }
+      ]
+    },
+    {
+      "name": "universe",
+      "namespace": "stage",
+      "axis": "stage",
+      "params": [
+        {
+          "name": "body",
+          "type": "syntax",
+          "required": true,
+          "default": null,
+          "doc": "stage body (see grammar)"
+        }
+      ],
+      "returns": "stage",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "evaluated per date d with the cut-off of d; never reads a row known after the cut-off",
+      "doc": "Universe expression evaluated per evaluation date.",
+      "examples": [
+        {
+          "sqq": "universe members(\"IDX:IBOV\") | select c = px.close | as_of 2026-12-04T21:00:00Z adjust raw",
+          "doc": "complete query"
+        }
+      ]
+    },
+    {
+      "name": "upper",
+      "namespace": "string",
+      "axis": "scalar",
+      "params": [
+        {
+          "name": "s",
+          "type": "utf8",
+          "required": true,
+          "default": null,
+          "doc": "text"
+        }
+      ],
+      "returns": "utf8",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "element-wise; no point-in-time effect beyond its arguments",
+      "doc": "Upper-case text.",
+      "examples": [
+        {
+          "sqq": "upper(ref.name)",
+          "doc": "upper-case name"
+        }
+      ]
+    },
+    {
+      "name": "watchlist",
+      "namespace": "universe",
+      "axis": "universe",
+      "params": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "default": null,
+          "doc": "name"
+        }
+      ],
+      "returns": "universe",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "user list materialised by the host; carries no revision history",
+      "doc": "Members of a desktop watchlist (host-provided input table).",
+      "examples": [
+        {
+          "sqq": "universe watchlist(\"core\") | select c = px.close | as_of 2026-12-04T21:00:00Z adjust raw",
+          "doc": "complete query"
+        }
+      ]
+    },
+    {
+      "name": "weekday",
+      "namespace": "date",
+      "axis": "scalar",
+      "params": [
+        {
+          "name": "d",
+          "type": "date",
+          "required": true,
+          "default": null,
+          "doc": "date"
+        }
+      ],
+      "returns": "i64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "element-wise; no point-in-time effect beyond its arguments",
+      "doc": "ISO weekday (1 = Monday ... 7 = Sunday).",
+      "examples": [
+        {
+          "sqq": "weekday(eval_date())",
+          "doc": "weekday number"
+        }
+      ]
+    },
+    {
+      "name": "where",
+      "namespace": "stage",
+      "axis": "stage",
+      "params": [
+        {
+          "name": "body",
+          "type": "syntax",
+          "required": true,
+          "default": null,
+          "doc": "stage body (see grammar)"
+        }
+      ],
+      "returns": "stage",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "evaluated per date d with the cut-off of d; never reads a row known after the cut-off",
+      "doc": "Row filter after the universe (repeatable; AND-combined).",
+      "examples": [
+        {
+          "sqq": "universe members(\"IDX:IBOV\") | where val.pe between 0 and 30 | select pe = val.pe | as_of 2026-12-04T21:00:00Z adjust raw",
+          "doc": "complete query"
+        }
+      ]
+    },
+    {
+      "name": "winsorize",
+      "namespace": "xs",
+      "axis": "cross_section",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "p",
+          "type": "f64",
+          "required": true,
+          "default": null,
+          "doc": "tail fraction in (0, 0.5)"
+        },
+        {
+          "name": "by",
+          "type": "by",
+          "required": false,
+          "default": null,
+          "doc": "group key or tuple of keys; the cross-section is taken within each group"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": "xs.winsorize",
+      "aliases": [],
+      "datasets": [],
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "doc": "Permanent alias of `xs.winsorize` (canonicalised in the AST).",
+      "examples": [
+        {
+          "sqq": "winsorize(val.pe, 0.05)",
+          "doc": "alias spelling; identical query_hash to the namespaced form"
+        }
+      ]
+    },
+    {
+      "name": "xs.avg",
+      "namespace": "xs",
+      "axis": "cross_section",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "by",
+          "type": "by",
+          "required": false,
+          "default": null,
+          "doc": "group key or tuple of keys; the cross-section is taken within each group"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "doc": "Mean across the universe (broadcast, or one row per group).",
+      "examples": [
+        {
+          "sqq": "xs.avg(px.return)",
+          "doc": "universe mean return"
+        }
+      ]
+    },
+    {
+      "name": "xs.bottom",
+      "namespace": "xs",
+      "axis": "cross_section",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "n",
+          "type": "int",
+          "required": true,
+          "default": null,
+          "doc": "number of instruments"
+        },
+        {
+          "name": "by",
+          "type": "by",
+          "required": false,
+          "default": null,
+          "doc": "group key or tuple of keys; the cross-section is taken within each group"
+        }
+      ],
+      "returns": "bool",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "doc": "True for the n smallest (ties: FIGI ascending).",
+      "examples": [
+        {
+          "sqq": "xs.bottom(val.pe, 10)",
+          "doc": "ten cheapest names"
+        }
+      ]
+    },
+    {
+      "name": "xs.bucket",
+      "namespace": "xs",
+      "axis": "cross_section",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "n",
+          "type": "int",
+          "required": true,
+          "default": null,
+          "doc": "number of buckets (>= 2)"
+        },
+        {
+          "name": "by",
+          "type": "by",
+          "required": false,
+          "default": null,
+          "doc": "group key or tuple of keys; the cross-section is taken within each group"
+        }
+      ],
+      "returns": "i64",
+      "alias_of": null,
+      "aliases": [
+        "bucket"
+      ],
+      "datasets": [],
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "doc": "Equal-count buckets 1..n.",
+      "examples": [
+        {
+          "sqq": "xs.bucket(mkt.market_cap, 5)",
+          "doc": "size quintile"
+        }
+      ]
+    },
+    {
+      "name": "xs.corr",
+      "namespace": "xs",
+      "axis": "cross_section",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "y",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "second input expression"
+        },
+        {
+          "name": "by",
+          "type": "by",
+          "required": false,
+          "default": null,
+          "doc": "group key or tuple of keys; the cross-section is taken within each group"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "doc": "Correlation across instruments at the date.",
+      "examples": [
+        {
+          "sqq": "xs.corr(val.pe, qual.roe)",
+          "doc": "P/E vs ROE correlation"
+        }
+      ]
+    },
+    {
+      "name": "xs.count",
+      "namespace": "xs",
+      "axis": "cross_section",
+      "params": [
+        {
+          "name": "x",
+          "type": "any",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "by",
+          "type": "by",
+          "required": false,
+          "default": null,
+          "doc": "group key or tuple of keys; the cross-section is taken within each group"
+        }
+      ],
+      "returns": "i64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "doc": "Non-null count across the universe.",
+      "examples": [
+        {
+          "sqq": "xs.count(val.pe)",
+          "doc": "names with a P/E"
+        }
+      ]
+    },
+    {
+      "name": "xs.cov",
+      "namespace": "xs",
+      "axis": "cross_section",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "y",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "second input expression"
+        },
+        {
+          "name": "by",
+          "type": "by",
+          "required": false,
+          "default": null,
+          "doc": "group key or tuple of keys; the cross-section is taken within each group"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "doc": "Covariance across instruments at the date.",
+      "examples": [
+        {
+          "sqq": "xs.cov(val.pe, qual.roe)",
+          "doc": "P/E vs ROE covariance"
+        }
+      ]
+    },
+    {
+      "name": "xs.demean",
+      "namespace": "xs",
+      "axis": "cross_section",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "by",
+          "type": "by",
+          "required": false,
+          "default": null,
+          "doc": "group key or tuple of keys; the cross-section is taken within each group"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [
+        "demean"
+      ],
+      "datasets": [],
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "doc": "x - mean.",
+      "examples": [
+        {
+          "sqq": "xs.demean(px.return)",
+          "doc": "excess over the universe mean"
+        }
+      ]
+    },
+    {
+      "name": "xs.kurt",
+      "namespace": "xs",
+      "axis": "cross_section",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "by",
+          "type": "by",
+          "required": false,
+          "default": null,
+          "doc": "group key or tuple of keys; the cross-section is taken within each group"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "doc": "Excess kurtosis across the universe.",
+      "examples": [
+        {
+          "sqq": "xs.kurt(px.return)",
+          "doc": "cross-sectional kurtosis"
+        }
+      ]
+    },
+    {
+      "name": "xs.max",
+      "namespace": "xs",
+      "axis": "cross_section",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "by",
+          "type": "by",
+          "required": false,
+          "default": null,
+          "doc": "group key or tuple of keys; the cross-section is taken within each group"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "doc": "Maximum across the universe.",
+      "examples": [
+        {
+          "sqq": "xs.max(px.return)",
+          "doc": "best return"
+        }
+      ]
+    },
+    {
+      "name": "xs.median",
+      "namespace": "xs",
+      "axis": "cross_section",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "by",
+          "type": "by",
+          "required": false,
+          "default": null,
+          "doc": "group key or tuple of keys; the cross-section is taken within each group"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "doc": "Median across the universe.",
+      "examples": [
+        {
+          "sqq": "xs.median(val.pe)",
+          "doc": "universe median P/E"
+        }
+      ]
+    },
+    {
+      "name": "xs.min",
+      "namespace": "xs",
+      "axis": "cross_section",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "by",
+          "type": "by",
+          "required": false,
+          "default": null,
+          "doc": "group key or tuple of keys; the cross-section is taken within each group"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "doc": "Minimum across the universe.",
+      "examples": [
+        {
+          "sqq": "xs.min(px.return)",
+          "doc": "worst return"
+        }
+      ]
+    },
+    {
+      "name": "xs.neutralize",
+      "namespace": "xs",
+      "axis": "cross_section",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "by",
+          "type": "by",
+          "required": true,
+          "default": null,
+          "doc": "group key or tuple of keys"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [
+        "neutralize"
+      ],
+      "datasets": [],
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "doc": "Residual of x on group dummies (x - group mean).",
+      "examples": [
+        {
+          "sqq": "xs.neutralize(px.return, by = ref.sector)",
+          "doc": "sector-neutral return"
+        }
+      ]
+    },
+    {
+      "name": "xs.pct_rank",
+      "namespace": "xs",
+      "axis": "cross_section",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "by",
+          "type": "by",
+          "required": false,
+          "default": null,
+          "doc": "group key or tuple of keys; the cross-section is taken within each group"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [
+        "pct_rank"
+      ],
+      "datasets": [],
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "doc": "Rank divided by the non-null count.",
+      "examples": [
+        {
+          "sqq": "xs.pct_rank(qual.roe, by = ref.sector)",
+          "doc": "percentile within sector"
+        }
+      ]
+    },
+    {
+      "name": "xs.quantile",
+      "namespace": "xs",
+      "axis": "cross_section",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "q",
+          "type": "f64",
+          "required": true,
+          "default": null,
+          "doc": "quantile in [0, 1]"
+        },
+        {
+          "name": "by",
+          "type": "by",
+          "required": false,
+          "default": null,
+          "doc": "group key or tuple of keys; the cross-section is taken within each group"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "doc": "Quantile across the universe (linear).",
+      "examples": [
+        {
+          "sqq": "xs.quantile(val.pe, 0.9)",
+          "doc": "90th percentile P/E"
+        }
+      ]
+    },
+    {
+      "name": "xs.rank",
+      "namespace": "xs",
+      "axis": "cross_section",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "by",
+          "type": "by",
+          "required": false,
+          "default": null,
+          "doc": "group key or tuple of keys; the cross-section is taken within each group"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [
+        "rank"
+      ],
+      "datasets": [],
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "doc": "Ascending rank, ties averaged, 1-based.",
+      "examples": [
+        {
+          "sqq": "xs.rank(val.pe)",
+          "doc": "rank by P/E"
+        }
+      ]
+    },
+    {
+      "name": "xs.skew",
+      "namespace": "xs",
+      "axis": "cross_section",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "by",
+          "type": "by",
+          "required": false,
+          "default": null,
+          "doc": "group key or tuple of keys; the cross-section is taken within each group"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "doc": "Skewness across the universe.",
+      "examples": [
+        {
+          "sqq": "xs.skew(px.return)",
+          "doc": "cross-sectional skew"
+        }
+      ]
+    },
+    {
+      "name": "xs.std",
+      "namespace": "xs",
+      "axis": "cross_section",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "by",
+          "type": "by",
+          "required": false,
+          "default": null,
+          "doc": "group key or tuple of keys; the cross-section is taken within each group"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "doc": "Sample standard deviation across the universe.",
+      "examples": [
+        {
+          "sqq": "xs.std(px.return)",
+          "doc": "return dispersion"
+        }
+      ]
+    },
+    {
+      "name": "xs.sum",
+      "namespace": "xs",
+      "axis": "cross_section",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "by",
+          "type": "by",
+          "required": false,
+          "default": null,
+          "doc": "group key or tuple of keys; the cross-section is taken within each group"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "doc": "Sum across the universe.",
+      "examples": [
+        {
+          "sqq": "xs.sum(mkt.market_cap, by = ref.sector)",
+          "doc": "sector capitalisation"
+        }
+      ]
+    },
+    {
+      "name": "xs.top",
+      "namespace": "xs",
+      "axis": "cross_section",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "n",
+          "type": "int",
+          "required": true,
+          "default": null,
+          "doc": "number of instruments"
+        },
+        {
+          "name": "by",
+          "type": "by",
+          "required": false,
+          "default": null,
+          "doc": "group key or tuple of keys; the cross-section is taken within each group"
+        }
+      ],
+      "returns": "bool",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "doc": "True for the n largest (ties: FIGI ascending).",
+      "examples": [
+        {
+          "sqq": "xs.top(mkt.market_cap, 10)",
+          "doc": "ten largest names"
+        }
+      ]
+    },
+    {
+      "name": "xs.var",
+      "namespace": "xs",
+      "axis": "cross_section",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "by",
+          "type": "by",
+          "required": false,
+          "default": null,
+          "doc": "group key or tuple of keys; the cross-section is taken within each group"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "doc": "Sample variance across the universe.",
+      "examples": [
+        {
+          "sqq": "xs.var(px.return)",
+          "doc": "return variance"
+        }
+      ]
+    },
+    {
+      "name": "xs.wavg",
+      "namespace": "xs",
+      "axis": "cross_section",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "w",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "weights"
+        },
+        {
+          "name": "by",
+          "type": "by",
+          "required": false,
+          "default": null,
+          "doc": "group key or tuple of keys; the cross-section is taken within each group"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "doc": "Weighted mean over rows where both are non-null.",
+      "examples": [
+        {
+          "sqq": "xs.wavg(px.return, mkt.market_cap)",
+          "doc": "cap-weighted return"
+        }
+      ]
+    },
+    {
+      "name": "xs.winsorize",
+      "namespace": "xs",
+      "axis": "cross_section",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "p",
+          "type": "f64",
+          "required": true,
+          "default": null,
+          "doc": "tail fraction in (0, 0.5)"
+        },
+        {
+          "name": "by",
+          "type": "by",
+          "required": false,
+          "default": null,
+          "doc": "group key or tuple of keys; the cross-section is taken within each group"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [
+        "winsorize"
+      ],
+      "datasets": [],
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "doc": "Clip at the p and 1 - p quantiles (linear).",
+      "examples": [
+        {
+          "sqq": "xs.winsorize(val.pe, 0.05)",
+          "doc": "5% winsorised P/E"
+        }
+      ]
+    },
+    {
+      "name": "xs.zscore",
+      "namespace": "xs",
+      "axis": "cross_section",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "by",
+          "type": "by",
+          "required": false,
+          "default": null,
+          "doc": "group key or tuple of keys; the cross-section is taken within each group"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": null,
+      "aliases": [
+        "zscore"
+      ],
+      "datasets": [],
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "doc": "(x - mean) / std (ddof = 1).",
+      "examples": [
+        {
+          "sqq": "xs.zscore(qual.roe, by = ref.sector)",
+          "doc": "sector-relative z-score"
+        }
+      ]
+    },
+    {
+      "name": "year",
+      "namespace": "date",
+      "axis": "scalar",
+      "params": [
+        {
+          "name": "d",
+          "type": "date",
+          "required": true,
+          "default": null,
+          "doc": "date"
+        }
+      ],
+      "returns": "i64",
+      "alias_of": null,
+      "aliases": [],
+      "datasets": [],
+      "pit": "element-wise; no point-in-time effect beyond its arguments",
+      "doc": "Calendar year.",
+      "examples": [
+        {
+          "sqq": "year(eval_date())",
+          "doc": "evaluation year"
+        }
+      ]
+    },
+    {
+      "name": "zscore",
+      "namespace": "xs",
+      "axis": "cross_section",
+      "params": [
+        {
+          "name": "x",
+          "type": "num",
+          "required": true,
+          "default": null,
+          "doc": "input expression"
+        },
+        {
+          "name": "by",
+          "type": "by",
+          "required": false,
+          "default": null,
+          "doc": "group key or tuple of keys; the cross-section is taken within each group"
+        }
+      ],
+      "returns": "f64",
+      "alias_of": "xs.zscore",
+      "aliases": [],
+      "datasets": [],
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "doc": "Permanent alias of `xs.zscore` (canonicalised in the AST).",
+      "examples": [
+        {
+          "sqq": "zscore(qual.roe, by = ref.sector)",
+          "doc": "alias spelling; identical query_hash to the namespaced form"
+        }
+      ]
+    }
+  ]
+}

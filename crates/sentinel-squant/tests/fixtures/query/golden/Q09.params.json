@@ -1,0 +1,78 @@
+{
+  "datasets": [
+    "raw_ohlcv",
+    "index_membership_pit"
+  ],
+  "inputs": [
+    {
+      "columns": [
+        "cal:Int32",
+        "idx:Int32",
+        "date:Date32",
+        "eval_ts_ns:Int64",
+        "out:Boolean"
+      ],
+      "name": "sq_calendar",
+      "source": {
+        "inline_rows": 1
+      }
+    },
+    {
+      "columns": [
+        "name:Utf8",
+        "figi:Utf8"
+      ],
+      "name": "sq_watchlist",
+      "source": {
+        "watchlists": [
+          "core"
+        ]
+      }
+    }
+  ],
+  "output": [
+    "date:Date32",
+    "figi:Utf8",
+    "c:Float64",
+    "_quality:Utf8"
+  ],
+  "params": [
+    {
+      "index": 1,
+      "role": "as_of_ns",
+      "type": "BIGINT",
+      "value": 1796418000000000000
+    },
+    {
+      "index": 2,
+      "role": "index_id",
+      "type": "VARCHAR",
+      "value": "IBOV"
+    },
+    {
+      "index": 3,
+      "role": "watchlist",
+      "type": "VARCHAR",
+      "value": "core"
+    },
+    {
+      "index": 4,
+      "role": "figi",
+      "type": "VARCHAR",
+      "value": "BBG00SQA0C00"
+    },
+    {
+      "index": 5,
+      "role": "year_from",
+      "type": "BIGINT",
+      "value": 2025
+    },
+    {
+      "index": 6,
+      "role": "year_to",
+      "type": "BIGINT",
+      "value": 2026
+    }
+  ],
+  "query_hash": "f6ccbc226dfbb671737bf622ae443da6ec45558704c02af72718a2d352e07549"
+}

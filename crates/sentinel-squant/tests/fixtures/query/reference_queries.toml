@@ -1,0 +1,113 @@
+# The 24 SQQ reference queries (SPEC-0015 §4.6.11). Q01–Q12 cover the pre-A1 surface (the
+# pre-A1 Spec never enumerated them, so they are defined here); Q13–Q24 are the A1 parity
+# queries verbatim. Placeholders `<A>`, `<B>`, `<C>`, `<BENCH>`, `<FUND>`, `<LEI>` and `T` are
+# substituted from `ids.toml`. Every query compiles against the all-datasets-present probe
+# plus the saved universe `excluded` = `ids("FIGI:<C>")`.
+
+[[query]]
+id = "Q01"
+about = "single-instrument daily time series, total return"
+sqq = 'universe ids("FIGI:<A>") | select close = px.close | dates 2024-01-01..2024-12-31 | as_of 2024-12-31T21:00:00Z adjust total_return'
+
+[[query]]
+id = "Q02"
+about = "index cross-section at one date: levels, volume and returns"
+sqq = 'universe members("IDX:IBOV") | select c = px.close, v = px.volume, r = px.return | as_of T adjust split_adjusted'
+
+[[query]]
+id = "Q03"
+about = "pre-A1 spec example: screen and sector z-score on a monthly panel"
+sqq = 'universe screen(members("IDX:IBOV"), mkt.market_cap > 1e9) | select close = px.close, roe_z = zscore(qual.roe, by = ref.sector) | dates 2020-01-01..2024-12-31 freq M | as_of 2024-12-31T21:00:00Z adjust total_return'
+
+[[query]]
+id = "Q04"
+about = "valuation screen with where, order and limit"
+sqq = 'universe members("IDX:IBOV") | where val.pe > 0 | select pe = val.pe, pb = val.pb, ev = val.ev_ebitda | order pe asc | limit 20 | as_of T adjust raw'
+
+[[query]]
+id = "Q05"
+about = "macro vintages, preliminary releases, pit fixed"
+sqq = 'universe ids("FIGI:<A>") | select cpi = macro("BR_IPCA"), cpi_p = macro("BR_IPCA", include_preliminary = true) | dates -2Y..0D freq M | as_of T pit fixed'
+
+[[query]]
+id = "Q06"
+about = "fundamentals: LTM default, FY offset, quarterly"
+sqq = 'universe ids("FIGI:<A>", "FIGI:<B>") | select rev = fa.revenue, rev_fy = fa.revenue(period = FY, offset = -1), ni = fa.net_income(period = FQ) | as_of T'
+
+[[query]]
+id = "Q07"
+about = "pre-A1 time-series aliases"
+sqq = 'universe ids("FIGI:<A>") | select r21 = ret(21), m20 = rolling_mean(px.close, 20), sd = rolling_std(px.return, 63), cr = cumret(), lg = lag(px.close, 1), d = diff(px.close, 5), e = ewm(px.return, 10) | dates -1Y..0D | as_of T adjust total_return'
+
+[[query]]
+id = "Q08"
+about = "pre-A1 cross-sectional aliases"
+sqq = 'universe members("IDX:IBOV") | select rk = rank(val.pe), pr = pct_rank(val.pe), dm = demean(px.return), w = winsorize(val.pe, 0.05), b = bucket(mkt.market_cap, 5), n = neutralize(px.return, by = ref.sector) | as_of T adjust raw'
+
+[[query]]
+id = "Q09"
+about = "set algebra over index, watchlist and saved universe"
+sqq = 'universe (members("IDX:IBOV") + watchlist("core")) - saved("excluded") | select c = px.close | as_of T adjust raw'
+
+[[query]]
+id = "Q10"
+about = "KPI (explicit any review), LEI expansion and corporate-action fields"
+sqq = 'universe ids("FIGI:<A>", "LEI:<LEI>") | select k = kpi("net_debt", review = "any"), dv = ca.dividend_cash, sp = ca.split_ratio | dates -1Y..0D | as_of T'
+
+[[query]]
+id = "Q11"
+about = "weekly panel with fill, wide shape, pit fixed"
+sqq = 'universe ids("FIGI:<A>", "FIGI:<B>") | select c = px.close | dates -3M..0D freq W fill prev(5) | shape wide | as_of T pit fixed adjust split_adjusted'
+
+[[query]]
+id = "Q12"
+about = "reference attributes, FX close and an output currency"
+sqq = 'universe ids("FIGI:<A>") | select name = ref.name, cur = ref.currency, usdbrl = fx.close("USDBRL"), c = px.close | as_of T adjust raw currency "USD"'
+
+[[query]]
+id = "Q13"
+sqq = 'universe screen(members("IDX:IBOV"), z > 2) | let z = xs.zscore(ts.last(px.close, 5B), by = ref.sector) | select z, pe = val.pe | as_of T adjust split_adjusted'
+
+[[query]]
+id = "Q14"
+sqq = 'universe members("IDX:IBOV") | select eps = fa.eps_diluted(period = FQ, offset = -8..0) | as_of T | shape long'
+
+[[query]]
+id = "Q15"
+sqq = 'universe ids("FIGI:<A>") | select rev = fa.revenue(period = FY, fiscal = FY2019..FY2023, year_end = "12-31"), filed = fa.revenue(period = FY, fiscal = FY2019..FY2023, year_end = "12-31").known_at | as_of T'
+
+[[query]]
+id = "Q16"
+sqq = 'universe members("IDX:IBOV") | select eps_ntm = est.eps(period = NTM, stat = median), rev3 = ts.pct_change(est.eps(period = FY, offset = 1), 3) | dates -12M..0D freq M | as_of T'
+
+[[query]]
+id = "Q17"
+sqq = 'universe holdings("ODI:<FUND>") | group by ref.sector | select w = xs.sum(member.weight), n = xs.count(member.weight) | dates -1Y..0D freq Q | as_of T'
+
+[[query]]
+id = "Q18"
+sqq = 'universe portfolio("core_br") | select q = member.quantity, close_usd = px.close(currency = "USD", fill = prev) | as_of T adjust raw'
+
+[[query]]
+id = "Q19"
+sqq = 'universe peers("FIGI:<A>", scheme = "sector") & all(country = "BR", asset_class = "equity") | select mcap = mkt.market_cap(currency = "USD", scale = bn) | order mcap desc | limit 10 | as_of T adjust raw'
+
+[[query]]
+id = "Q20"
+sqq = 'universe primary(members("IDX:IBOV")) | select b = ts.beta(px.return, of("FIGI:<BENCH>", px.return), 252B), r2 = ts.rsq(px.return, of("FIGI:<BENCH>", px.return), 252B) | dates -3Y..0D freq M | as_of T adjust total_return'
+
+[[query]]
+id = "Q21"
+sqq = 'universe members("IDX:IBOV") | select vol = rolling(px.return, 63B, std), c = ts.corr(px.return, of("FIGI:<BENCH>", px.return), 126B), sk = ts.skew(px.return, 1Y), q05 = ts.quantile(px.return, 0.05, 1Y) | dates -2Y..0D freq M | as_of T adjust total_return'
+
+[[query]]
+id = "Q22"
+sqq = 'universe screen(all(asset_class = "equity", country = ("BR", "US")), mkt.market_cap(currency = "USD") between 2bn and 10bn and ref.currency in ("BRL", "USD") and contains(lower(ref.name), "energia")) | select name = ref.name, cap = mkt.market_cap(currency = "USD") | options nulls = drop_any, scale = m | as_of T adjust raw'
+
+[[query]]
+id = "Q23"
+sqq = 'universe members("IDX:IBOV") | group by s = ref.sector, b = xs.bucket(mkt.market_cap, 5) | select pe_med = xs.median(val.pe), pe_q90 = xs.quantile(val.pe, 0.9), n = xs.count(val.pe) | dates -1Y..0D freq Q | as_of T adjust raw'
+
+[[query]]
+id = "Q24"
+sqq = 'universe members("IDX:IBOV") | select c = px.close(dates = -1M..0D, fill = prev), c_known = px.close.known_at, eps_v = fa.eps_diluted(period = FY).vintage_id, y = year(eval_date()), up = ts.last(px.close, 5B) / ts.first(px.close, 5B) - 1 | options addcols = meta, date_format = timestamp | as_of T adjust split_adjusted'

@@ -1,0 +1,43 @@
+{
+  "datasets": [
+    "entity_map",
+    "holdings_pit"
+  ],
+  "inputs": [
+    {
+      "columns": [
+        "cal:Int32",
+        "idx:Int32",
+        "date:Date32",
+        "eval_ts_ns:Int64",
+        "out:Boolean"
+      ],
+      "name": "sq_calendar",
+      "source": {
+        "inline_rows": 5
+      }
+    }
+  ],
+  "output": [
+    "date:Date32",
+    "ref.sector:Utf8",
+    "w:Float64",
+    "n:Int64",
+    "_quality:Utf8"
+  ],
+  "params": [
+    {
+      "index": 1,
+      "role": "as_of_ns",
+      "type": "BIGINT",
+      "value": 1796418000000000000
+    },
+    {
+      "index": 2,
+      "role": "holder_id",
+      "type": "VARCHAR",
+      "value": "fund-sq-0001"
+    }
+  ],
+  "query_hash": "2418b44173765d7d4a5de91a604ac3b0cf7811b8968a2b7c3776f4da6a3bd0d4"
+}

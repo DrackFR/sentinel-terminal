@@ -1,0 +1,48 @@
+{
+  "datasets": [
+    "macro_pit_vintages"
+  ],
+  "inputs": [
+    {
+      "columns": [
+        "cal:Int32",
+        "idx:Int32",
+        "date:Date32",
+        "eval_ts_ns:Int64",
+        "out:Boolean"
+      ],
+      "name": "sq_calendar",
+      "source": {
+        "inline_rows": 25
+      }
+    }
+  ],
+  "output": [
+    "date:Date32",
+    "figi:Utf8",
+    "cpi:Float64",
+    "cpi_p:Float64",
+    "_quality:Utf8"
+  ],
+  "params": [
+    {
+      "index": 1,
+      "role": "as_of_ns",
+      "type": "BIGINT",
+      "value": 1796418000000000000
+    },
+    {
+      "index": 2,
+      "role": "figi",
+      "type": "VARCHAR",
+      "value": "BBG00SQA0A04"
+    },
+    {
+      "index": 3,
+      "role": "series_id",
+      "type": "VARCHAR",
+      "value": "BR_IPCA"
+    }
+  ],
+  "query_hash": "6b97ba9f4fcdaebe5ee2e5762f7ebf1f12bd0046ef772b4e60d237303ae102c4"
+}

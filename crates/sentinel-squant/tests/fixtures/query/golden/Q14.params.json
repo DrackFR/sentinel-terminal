@@ -1,0 +1,64 @@
+{
+  "datasets": [
+    "fundamentals_pit",
+    "entity_map",
+    "index_membership_pit"
+  ],
+  "inputs": [
+    {
+      "columns": [
+        "cal:Int32",
+        "idx:Int32",
+        "date:Date32",
+        "eval_ts_ns:Int64",
+        "out:Boolean"
+      ],
+      "name": "sq_calendar",
+      "source": {
+        "inline_rows": 1
+      }
+    }
+  ],
+  "output": [
+    "date:Date32",
+    "figi:Utf8",
+    "fiscal_year:Int64",
+    "fiscal_period:Utf8",
+    "period_end:Date32",
+    "eps:Float64",
+    "_quality:Utf8"
+  ],
+  "params": [
+    {
+      "index": 1,
+      "role": "as_of_ns",
+      "type": "BIGINT",
+      "value": 1796418000000000000
+    },
+    {
+      "index": 2,
+      "role": "index_id",
+      "type": "VARCHAR",
+      "value": "IBOV"
+    },
+    {
+      "index": 3,
+      "role": "period_count",
+      "type": "BIGINT",
+      "value": 9
+    },
+    {
+      "index": 4,
+      "role": "metric",
+      "type": "VARCHAR",
+      "value": "eps_diluted"
+    },
+    {
+      "index": 5,
+      "role": "offset",
+      "type": "BIGINT",
+      "value": -8
+    }
+  ],
+  "query_hash": "c7f280ee55245cac731f7f61b1dd1c75a573cc02c47d7a8da9f32ff3b26b88ad"
+}

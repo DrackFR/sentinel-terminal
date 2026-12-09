@@ -1,0 +1,63 @@
+{
+  "datasets": [
+    "corporate_actions",
+    "extracted_kpis",
+    "entity_map"
+  ],
+  "inputs": [
+    {
+      "columns": [
+        "cal:Int32",
+        "idx:Int32",
+        "date:Date32",
+        "eval_ts_ns:Int64",
+        "out:Boolean"
+      ],
+      "name": "sq_calendar",
+      "source": {
+        "inline_rows": 262
+      }
+    }
+  ],
+  "output": [
+    "date:Date32",
+    "figi:Utf8",
+    "k:Float64",
+    "dv:Float64",
+    "sp:Float64",
+    "_quality:Utf8"
+  ],
+  "params": [
+    {
+      "index": 1,
+      "role": "as_of_ns",
+      "type": "BIGINT",
+      "value": 1796418000000000000
+    },
+    {
+      "index": 2,
+      "role": "figi",
+      "type": "VARCHAR",
+      "value": "BBG00SQA0A04"
+    },
+    {
+      "index": 3,
+      "role": "lei",
+      "type": "VARCHAR",
+      "value": "5299000SQTEST0000147"
+    },
+    {
+      "index": 4,
+      "role": "kpi_metric",
+      "type": "VARCHAR",
+      "value": "net_debt"
+    },
+    {
+      "index": 5,
+      "role": "year_from",
+      "type": "BIGINT",
+      "value": 2025
+    }
+  ],
+  "query_hash": "a87929d65db56595ec91b60531182cb08c35360be535631ef743e12873e461fa"
+}

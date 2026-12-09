@@ -1,0 +1,76 @@
+{
+  "datasets": [
+    "fundamentals_pit",
+    "entity_map"
+  ],
+  "inputs": [
+    {
+      "columns": [
+        "cal:Int32",
+        "idx:Int32",
+        "date:Date32",
+        "eval_ts_ns:Int64",
+        "out:Boolean"
+      ],
+      "name": "sq_calendar",
+      "source": {
+        "inline_rows": 1
+      }
+    }
+  ],
+  "output": [
+    "date:Date32",
+    "figi:Utf8",
+    "fiscal_year:Int64",
+    "fiscal_period:Utf8",
+    "period_end:Date32",
+    "rev:Float64",
+    "filed:Timestamp(ns, \"UTC\")",
+    "_quality:Utf8"
+  ],
+  "params": [
+    {
+      "index": 1,
+      "role": "as_of_ns",
+      "type": "BIGINT",
+      "value": 1796418000000000000
+    },
+    {
+      "index": 2,
+      "role": "figi",
+      "type": "VARCHAR",
+      "value": "BBG00SQA0A04"
+    },
+    {
+      "index": 3,
+      "role": "period_count",
+      "type": "BIGINT",
+      "value": 5
+    },
+    {
+      "index": 4,
+      "role": "metric",
+      "type": "VARCHAR",
+      "value": "revenue"
+    },
+    {
+      "index": 5,
+      "role": "year_end_month",
+      "type": "BIGINT",
+      "value": 12
+    },
+    {
+      "index": 6,
+      "role": "year_end_day",
+      "type": "BIGINT",
+      "value": 31
+    },
+    {
+      "index": 7,
+      "role": "fiscal_year",
+      "type": "BIGINT",
+      "value": 2019
+    }
+  ],
+  "query_hash": "9eeb9c909a50dba3fa6d8c8688086f92bcf796b013877b254b724bc66c20d35d"
+}

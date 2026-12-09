@@ -1,0 +1,114 @@
+{
+  "datasets": [
+    "raw_ohlcv",
+    "corporate_actions"
+  ],
+  "inputs": [
+    {
+      "columns": [
+        "cal:Int32",
+        "idx:Int32",
+        "date:Date32",
+        "eval_ts_ns:Int64",
+        "out:Boolean"
+      ],
+      "name": "sq_calendar",
+      "source": {
+        "inline_rows": 637
+      }
+    }
+  ],
+  "output": [
+    "date:Date32",
+    "figi:Utf8",
+    "r21:Float64",
+    "m20:Float64",
+    "sd:Float64",
+    "cr:Float64",
+    "lg:Float64",
+    "d:Float64",
+    "e:Float64",
+    "_quality:Utf8"
+  ],
+  "params": [
+    {
+      "index": 1,
+      "role": "as_of_ns",
+      "type": "BIGINT",
+      "value": 1796418000000000000
+    },
+    {
+      "index": 2,
+      "role": "figi",
+      "type": "VARCHAR",
+      "value": "BBG00SQA0A04"
+    },
+    {
+      "index": 3,
+      "role": "year_from",
+      "type": "BIGINT",
+      "value": 2024
+    },
+    {
+      "index": 4,
+      "role": "year_to",
+      "type": "BIGINT",
+      "value": 2026
+    },
+    {
+      "index": 5,
+      "role": "year_from",
+      "type": "BIGINT",
+      "value": 2025
+    },
+    {
+      "index": 6,
+      "role": "steps",
+      "type": "BIGINT",
+      "value": 21
+    },
+    {
+      "index": 7,
+      "role": "literal",
+      "type": "DOUBLE",
+      "value": 1.0
+    },
+    {
+      "index": 8,
+      "role": "weekdays",
+      "type": "BIGINT",
+      "value": 20
+    },
+    {
+      "index": 9,
+      "role": "min_obs",
+      "type": "BIGINT",
+      "value": 1
+    },
+    {
+      "index": 10,
+      "role": "weekdays",
+      "type": "BIGINT",
+      "value": 63
+    },
+    {
+      "index": 11,
+      "role": "min_obs",
+      "type": "BIGINT",
+      "value": 2
+    },
+    {
+      "index": 12,
+      "role": "steps",
+      "type": "BIGINT",
+      "value": 5
+    },
+    {
+      "index": 13,
+      "role": "ewm_decay",
+      "type": "DOUBLE",
+      "value": 0.9330329915368074
+    }
+  ],
+  "query_hash": "3f885614611e00d4ae166185bc80bb0accb610b0d43998183eed718033679583"
+}

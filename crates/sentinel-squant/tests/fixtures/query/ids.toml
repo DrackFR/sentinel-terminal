@@ -1,0 +1,9 @@
+# Synthetic identifiers bound to the reference-query placeholders (SPEC-0015 §4.6.11).
+# FIGIs carry valid OpenFIGI check digits; none identifies a real instrument.
+A = "BBG00SQA0A04"
+B = "BBG00SQA0B02"
+C = "BBG00SQA0C00"
+BENCH = "BBG00SQBNCH5"
+FUND = "fund-sq-0001"
+LEI = "5299000SQTEST0000147"
+T = "2026-12-04T21:00:00Z"
