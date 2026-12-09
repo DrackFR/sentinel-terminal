@@ -1831,7 +1831,7 @@ async fn run_loop_flushes_on_the_cadence() {
     task.await.unwrap();
 }
 
-// SPEC-0006 PA-1: the "base wanted" signal.
+// SPEC-0006 A6: the "base wanted" signal.
 
 const PAST_WINDOW: std::time::Duration = BASE_REQUEST_MIN_INTERVAL;
 

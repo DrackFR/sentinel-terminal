@@ -10,7 +10,7 @@
 //!   frames through a [`FrameSink`]: one bounded coalescing ring per active topic, flushed
 //!   by [`DataHubBroker::flush_tick`] on the global 16 ms / 8 ms cadence
 //!   ([`DataHubBroker::run`]).
-//! - Book topics carry a "base wanted" flag (SPEC-0006 PA-1): a book sink that joins
+//! - Book topics carry a "base wanted" flag (SPEC-0006 A6): a book sink that joins
 //!   without a usable replay, or a resync the broker forces itself, asks the producer for
 //!   a `BookSnapshot` through [`DataHubBroker::take_base_requests`] and
 //!   [`DataHubBroker::base_requests_notified`], at most once per topic per
@@ -61,7 +61,7 @@ pub const CADENCE_120HZ_MS: u16 = 8;
 /// `sourceProvider` of a frame for a topic that never accepted an envelope.
 pub const NO_PROVIDER: &str = "datahub";
 const MAX_SUBSCRIBE_CATCH_UP_PASSES: usize = 8;
-/// Shortest time between two base requests of one book topic (SPEC-0006 PA-1, OQ-3),
+/// Shortest time between two base requests of one book topic (SPEC-0006 A6, OQ-3),
 /// measured from the topic's last report by [`DataHubBroker::take_base_requests`].
 pub const BASE_REQUEST_MIN_INTERVAL: Duration = Duration::from_millis(1_000);
 /// [`BASE_REQUEST_MIN_INTERVAL`] in nanoseconds (the wall-clock unit of the hub).
@@ -316,7 +316,7 @@ struct TopicState {
     last_emitted: Option<FreshnessBadge>,
     frame_subs: Vec<FrameSub>,
     core_subs: Vec<(u64, Arc<CoreSub>)>,
-    /// Book topics only: a producer `BookSnapshot` is wanted (SPEC-0006 PA-1).
+    /// Book topics only: a producer `BookSnapshot` is wanted (SPEC-0006 A6).
     base_wanted: bool,
     /// The base-request `Notify` already fired for the pending flag.
     base_notified: bool,
@@ -693,7 +693,7 @@ impl DataHubBroker {
         for (_, sub) in &st.core_subs {
             queue_drops += sub.push(envelope.clone());
         }
-        // A breaking `Status` is a resync the producer already owns (PA-1, OQ-2).
+        // A breaking `Status` is a resync the producer already owns (SPEC-0006 A6, OQ-2).
         let producer_resync = matches!(
             &envelope.payload,
             MarketTickPayload::Status(s)
@@ -774,7 +774,7 @@ impl DataHubBroker {
     }
 
     /// Drains the book topics whose producer should publish a `BookSnapshot` now
-    /// (SPEC-0006 PA-1), one entry per topic. The flag is raised when a book sink joins
+    /// (SPEC-0006 A6), one entry per topic. The flag is raised when a book sink joins
     /// without a usable replay and on every resync the broker forces itself (ring
     /// overflow, a book frame that could not be encoded, recovery from an interrupted
     /// flush); an accepted `Status` never raises it. It clears when an accepted
@@ -1128,7 +1128,7 @@ impl DataHubBroker {
             }
         }
         if wake_base_consumer {
-            // A pending base request's window ended (SPEC-0006 PA-1).
+            // A pending base request's window ended (SPEC-0006 A6).
             self.inner.base_requests.notify_one();
         }
         let mut report = FlushReport::default();
