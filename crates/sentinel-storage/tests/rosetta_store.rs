@@ -2018,3 +2018,264 @@ async fn perf_p5_snapshot_and_p6_delta_since() {
     assert!(p5_ms < 600.0 * 1.2, "P5 exceeded budget+20%: {p5_ms:.2} ms");
     assert!(p6_ms < 15.0 * 1.2, "P6 exceeded budget+20%: {p6_ms:.2} ms");
 }
+
+fn known_links(parent: &Lei, at: Timestamp) -> GleifParentLinks {
+    let link = |relationship_type| GleifParentLink {
+        relationship: ParentRelationship::KnownParent {
+            parent_lei: parent.clone(),
+            relationship_type,
+        },
+        reporting_exception: None,
+        known_at: at,
+    };
+    GleifParentLinks {
+        direct: link(ParentRelationType::DirectConsolidation),
+        ultimate: link(ParentRelationType::UltimateConsolidation),
+    }
+}
+
+fn links_op(child: &Lei, links: GleifParentLinks) -> RosettaWriteOp {
+    RosettaWriteOp::AppendParentLinks {
+        lei: child.clone(),
+        links,
+    }
+}
+
+fn count_parent_links(path: &std::path::Path) -> i64 {
+    rusqlite::Connection::open(path)
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM rosetta_parent_links", [], |r| {
+            r.get(0)
+        })
+        .unwrap()
+}
+
+/// Parent-link rule (a): a known parent whose relationship type does not match its level is
+/// rejected (`InvalidInput`) and rolls back the whole batch; the matching pairing round-trips
+/// relationship types exactly.
+#[tokio::test]
+async fn parent_link_relationship_type_must_match_its_level() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = StorageConfig::new(dir.path());
+    let store = StateStore::open(&cfg).await.unwrap();
+    let t1 = ts("2025-01-01T00:00:00Z");
+    let child = Lei::parse("HWUPKR0MPOU8FGXBT394").unwrap();
+    let good = known_links(&synth_lei(7), t1);
+
+    for bad in [
+        GleifParentLinks {
+            direct: good.ultimate.clone(),
+            ..good.clone()
+        },
+        GleifParentLinks {
+            ultimate: good.direct.clone(),
+            ..good.clone()
+        },
+    ] {
+        let err = store
+            .apply(RosettaWriteBatch(vec![
+                RosettaWriteOp::PutEntityVersion {
+                    at: t1,
+                    profile: entity_at(42, &child, t1),
+                },
+                links_op(&child, bad),
+            ]))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, StorageError::InvalidInput(_)), "{err:?}");
+        assert_eq!(store.rosetta_generation().await.unwrap(), Generation(0));
+        assert!(store.snapshot().await.unwrap().entities.is_empty());
+        assert_eq!(count_parent_links(&cfg.sqlite_path), 0);
+    }
+
+    store
+        .apply(RosettaWriteBatch(vec![
+            RosettaWriteOp::PutEntityVersion {
+                at: t1,
+                profile: entity_at(42, &child, t1),
+            },
+            links_op(&child, good.clone()),
+        ]))
+        .await
+        .unwrap();
+    let snap = store.snapshot().await.unwrap();
+    assert_eq!(snap.entities.len(), 1);
+    assert_eq!(
+        snap.entities[0].parents, good,
+        "relationship types round-trip exactly"
+    );
+}
+
+/// Parent-link rule (b): the same `(child_lei, level, known_at)` with a different parent or
+/// reporting exception is rejected (`InvalidData`) and rolls back the whole batch; an
+/// identical duplicate stays a silent no-op.
+#[tokio::test]
+async fn conflicting_duplicate_parent_link_rolls_back_and_identical_is_a_no_op() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = StorageConfig::new(dir.path());
+    let store = StateStore::open(&cfg).await.unwrap();
+    let t1 = ts("2025-01-01T00:00:00Z");
+    let t2 = ts("2025-02-01T00:00:00Z");
+    let child = Lei::parse("HWUPKR0MPOU8FGXBT394").unwrap();
+    let parent = synth_lei(7);
+    let ns = AliasNamespace::Vendor(prov("brapi"));
+
+    let g1 = store
+        .apply(RosettaWriteBatch(vec![
+            RosettaWriteOp::PutEntityVersion {
+                at: t1,
+                profile: entity_at(42, &child, t1),
+            },
+            links_op(&child, known_links(&parent, t1)),
+        ]))
+        .await
+        .unwrap();
+    assert_eq!(count_parent_links(&cfg.sqlite_path), 2);
+
+    // Identical duplicate: accepted, nothing stored, nothing re-sent.
+    let g2 = store
+        .apply(RosettaWriteBatch(vec![links_op(
+            &child,
+            known_links(&parent, t1),
+        )]))
+        .await
+        .unwrap();
+    assert!(g2 > g1);
+    assert_eq!(count_parent_links(&cfg.sqlite_path), 2);
+    assert!(store.delta_since(g1).await.unwrap().entities.is_empty());
+
+    let mut other_parent = known_links(&parent, t1);
+    other_parent.direct.relationship = ParentRelationship::KnownParent {
+        parent_lei: synth_lei(8),
+        relationship_type: ParentRelationType::DirectConsolidation,
+    };
+    let mut exception_instead = known_links(&parent, t1);
+    exception_instead.ultimate = GleifParentLink {
+        relationship: ParentRelationship::NoReportedParent,
+        reporting_exception: Some(ParentReportingException::NaturalPersons),
+        known_at: t1,
+    };
+    for bad in [other_parent, exception_instead] {
+        let err = store
+            .apply(RosettaWriteBatch(vec![
+                negative_op(&ns, "SIBLING", t2),
+                RosettaWriteOp::PutEntityVersion {
+                    at: t2,
+                    profile: entity_at(42, &child, t2),
+                },
+                links_op(&child, bad),
+            ]))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, StorageError::InvalidData(_)), "{err:?}");
+        assert_eq!(store.rosetta_generation().await.unwrap(), g2);
+        assert!(store.negative(&ns, "SIBLING", t1).await.unwrap().is_none());
+        let snap = store.snapshot().await.unwrap();
+        assert_eq!(snap.entities.len(), 1);
+        assert_eq!(snap.entities[0].parents, known_links(&parent, t1));
+        assert_eq!(count_parent_links(&cfg.sqlite_path), 2);
+    }
+}
+
+/// Parent-link rule (c): a link earlier than the latest stored link of its level, or earlier
+/// than the child's current entity version, is rejected (`InvalidInput`) and rolls back the
+/// whole batch; an equal instant is accepted (the service writes links at the same instant
+/// as `PutEntityVersion`).
+#[tokio::test]
+async fn back_dated_parent_link_rolls_back_the_whole_batch() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = StorageConfig::new(dir.path());
+    let store = StateStore::open(&cfg).await.unwrap();
+    let t1 = ts("2025-01-01T00:00:00Z");
+    let t2 = ts("2025-02-01T00:00:00Z");
+    let t3 = ts("2025-03-01T00:00:00Z");
+    let child = Lei::parse("HWUPKR0MPOU8FGXBT394").unwrap();
+    let other = synth_lei(9);
+    let parent = synth_lei(7);
+
+    // Equal instants, links before and after the version op: accepted.
+    let g1 = store
+        .apply(RosettaWriteBatch(vec![
+            links_op(&child, known_links(&parent, t2)),
+            RosettaWriteOp::PutEntityVersion {
+                at: t2,
+                profile: entity_at(42, &child, t2),
+            },
+            RosettaWriteOp::PutEntityVersion {
+                at: t2,
+                profile: entity_at(43, &other, t2),
+            },
+            links_op(&other, known_links(&parent, t2)),
+        ]))
+        .await
+        .unwrap();
+    assert_eq!(count_parent_links(&cfg.sqlite_path), 4);
+
+    let third = synth_lei(10);
+    store
+        .apply(RosettaWriteBatch(vec![RosettaWriteOp::PutEntityVersion {
+            at: t3,
+            profile: entity_at(44, &third, t3),
+        }]))
+        .await
+        .unwrap();
+    let g_before = store.rosetta_generation().await.unwrap();
+    assert!(g_before > g1);
+
+    let rejected = [
+        // Earlier than the current entity version (no stored link for this child yet).
+        vec![links_op(&third, known_links(&parent, t2))],
+        // Earlier than the latest stored link of the level.
+        vec![links_op(&child, known_links(&parent, t1))],
+        // Only the ultimate level back-dated, behind a valid version op: whole batch.
+        vec![
+            RosettaWriteOp::PutEntityVersion {
+                at: t3,
+                profile: entity_at(43, &other, t3),
+            },
+            links_op(&child, {
+                let mut mixed = known_links(&parent, t3);
+                mixed.ultimate.known_at = t1;
+                mixed
+            }),
+        ],
+        // A new version at t3 earlier in the same batch, then links after the latest stored
+        // link (t2) but before that new current version: back-dated.
+        vec![
+            RosettaWriteOp::PutEntityVersion {
+                at: t3,
+                profile: entity_at(43, &other, t3),
+            },
+            links_op(
+                &other,
+                known_links(&synth_lei(8), ts("2025-02-15T00:00:00Z")),
+            ),
+        ],
+    ];
+    for ops in rejected {
+        let err = store.apply(RosettaWriteBatch(ops)).await.unwrap_err();
+        assert!(matches!(err, StorageError::InvalidInput(_)), "{err:?}");
+        assert_eq!(store.rosetta_generation().await.unwrap(), g_before);
+        assert_eq!(store.snapshot().await.unwrap().entities.len(), 3);
+        assert_eq!(count_parent_links(&cfg.sqlite_path), 4);
+    }
+
+    // A later link at the same instant as a new version is accepted and derived.
+    store
+        .apply(RosettaWriteBatch(vec![
+            RosettaWriteOp::PutEntityVersion {
+                at: t3,
+                profile: entity_at(42, &child, t3),
+            },
+            links_op(&child, known_links(&synth_lei(8), t3)),
+        ]))
+        .await
+        .unwrap();
+    let snap = store.snapshot().await.unwrap();
+    let v3 = snap
+        .entities
+        .iter()
+        .find(|e| e.lei.as_ref() == Some(&child) && e.known_at == t3)
+        .unwrap();
+    assert_eq!(v3.parents, known_links(&synth_lei(8), t3));
+}

@@ -432,30 +432,7 @@ fn apply_batch_sync(
                 insert_entity_row(&tx, &profile, new_gen)?;
             }
             RosettaWriteOp::AppendParentLinks { lei, links } => {
-                // Append-only history; no entity version is touched. Only an exact duplicate
-                // key is skipped: a CHECK violation (parent and exception together) still
-                // aborts and rolls back the whole batch (`INSERT OR IGNORE` would skip it).
-                let mut ins = tx.prepare_cached(
-                    "INSERT INTO rosetta_parent_links
-                     (child_lei, level, parent_lei, reporting_exception, known_at, generation)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-                     ON CONFLICT (child_lei, level, known_at) DO NOTHING",
-                )?;
-                for (level, link) in [("direct", &links.direct), ("ultimate", &links.ultimate)] {
-                    let parent_lei = link.relationship.parent_lei().map(Lei::as_str);
-                    let exc = link
-                        .reporting_exception
-                        .as_ref()
-                        .map(ParentReportingException::as_str);
-                    ins.execute(params![
-                        lei.as_str(),
-                        level,
-                        parent_lei,
-                        exc,
-                        ts_sql(link.known_at),
-                        new_gen
-                    ])?;
-                }
+                append_parent_links(&tx, &lei, &links, new_gen)?;
             }
             RosettaWriteOp::AppendScreening(rec) => {
                 rec.validate()?;
@@ -546,6 +523,120 @@ fn apply_batch_sync(
 
     tx.commit()?;
     Ok(Generation(i64_to_u64(new_gen)?))
+}
+
+/// Appends one `AppendParentLinks` op to the append-only `rosetta_parent_links` history,
+/// fail-closed with the same rules as core `MemoryRosettaStore` (any error rolls back the
+/// whole batch). No entity version is touched (Rule D3). Per level:
+/// - a known parent must carry the relationship type of its level (`StorageError::InvalidInput`;
+///   the type is not stored, it is derived from `level` on read, so any other pairing could
+///   not round-trip);
+/// - a row with the same `(child_lei, level, known_at)` and a DIFFERENT parent or reporting
+///   exception is a conflict (`StorageError::InvalidData`); an identical one is a silent no-op
+///   (idempotent replay, checked before the back-date rule because it stores nothing);
+/// - a link earlier than the latest stored link of that `(child_lei, level)`, or earlier than
+///   the `known_at` of the child's current entity version, is back-dated
+///   (`StorageError::InvalidInput`); an equal instant is allowed.
+///
+/// A parent LEI together with a reporting exception is left to the table `CHECK`
+/// (`StorageError::Sqlite`), never skipped.
+fn append_parent_links(
+    tx: &rusqlite::Transaction<'_>,
+    lei: &Lei,
+    links: &GleifParentLinks,
+    new_gen: i64,
+) -> Result<(), StorageError> {
+    let levels = [
+        (
+            "direct",
+            &links.direct,
+            ParentRelationType::DirectConsolidation,
+        ),
+        (
+            "ultimate",
+            &links.ultimate,
+            ParentRelationType::UltimateConsolidation,
+        ),
+    ];
+    for (_, link, expected) in &levels {
+        if let ParentRelationship::KnownParent {
+            relationship_type, ..
+        } = &link.relationship
+        {
+            if relationship_type != expected {
+                return Err(StorageError::InvalidInput(
+                    "parent link relationship type does not match its level",
+                ));
+            }
+        }
+    }
+    let current_version_at: Option<Timestamp> = tx
+        .prepare_cached(
+            "SELECT MAX(known_at) FROM rosetta_entity_versions
+             WHERE lei = ?1 AND superseded_known_at IS NULL",
+        )?
+        .query_row([lei.as_str()], |r| r.get::<_, Option<String>>(0))?
+        .map(|s| s.parse())
+        .transpose()?;
+    for (level, link, _) in levels {
+        let parent_lei = link.relationship.parent_lei().map(Lei::as_str);
+        let exc = link
+            .reporting_exception
+            .as_ref()
+            .map(ParentReportingException::as_str);
+        let known_at = ts_sql(link.known_at);
+        let stored: Option<(Option<String>, Option<String>)> = tx
+            .prepare_cached(
+                "SELECT parent_lei, reporting_exception FROM rosetta_parent_links
+                 WHERE child_lei = ?1 AND level = ?2 AND known_at = ?3",
+            )?
+            .query_row(params![lei.as_str(), level, known_at], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .optional()?;
+        if let Some((stored_parent, stored_exc)) = stored {
+            if stored_parent.as_deref() == parent_lei && stored_exc.as_deref() == exc {
+                continue;
+            }
+            return Err(StorageError::InvalidData(
+                "conflicting parent link for the same child, level and known_at",
+            ));
+        }
+        let latest: Option<Timestamp> = tx
+            .prepare_cached(
+                "SELECT MAX(known_at) FROM rosetta_parent_links
+                 WHERE child_lei = ?1 AND level = ?2",
+            )?
+            .query_row(params![lei.as_str(), level], |r| {
+                r.get::<_, Option<String>>(0)
+            })?
+            .map(|s| s.parse())
+            .transpose()?;
+        if latest.is_some_and(|l| link.known_at < l) {
+            return Err(StorageError::InvalidInput(
+                "parent link is back-dated before the latest stored link of its level",
+            ));
+        }
+        if current_version_at.is_some_and(|v| link.known_at < v) {
+            return Err(StorageError::InvalidInput(
+                "parent link is back-dated before the current entity version",
+            ));
+        }
+        tx.prepare_cached(
+            "INSERT INTO rosetta_parent_links
+             (child_lei, level, parent_lei, reporting_exception, known_at, generation)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        )?
+        .execute(params![
+            lei.as_str(),
+            level,
+            parent_lei,
+            exc,
+            known_at,
+            new_gen
+        ])?;
+    }
+    Ok(())
 }
 
 fn insert_alias_row(
