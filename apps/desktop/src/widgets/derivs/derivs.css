@@ -1,0 +1,104 @@
+/* SPEC-0021 A5 derivatives / FX pack: layout only, inside the monitors' shared frame. */
+.drv-strike {
+  color: var(--text);
+}
+
+.drv-diag {
+  color: var(--text-faint);
+}
+
+.drv-venue,
+.drv-ovme__sym {
+  color: var(--text-muted);
+  font-size: 11px;
+  padding: 0 6px;
+}
+
+.drv-ovd .mon-content {
+  overflow: auto;
+}
+
+.drv-ovd__table {
+  flex: 1 1 60%;
+}
+
+.drv-smile {
+  flex: 0 0 auto;
+  padding: 6px 8px;
+  border-top: 1px solid var(--line-soft);
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.drv-smile__svg {
+  display: block;
+  width: 100%;
+  max-width: 640px;
+  height: 120px;
+  margin: 4px 0;
+  overflow: visible;
+}
+
+.drv-smile__call,
+.drv-smile__put {
+  fill: none;
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+
+.drv-smile__call {
+  stroke: var(--accent);
+}
+
+.drv-smile__put {
+  stroke: var(--text-muted);
+  stroke-dasharray: 3 2;
+}
+
+.drv-ovme .mon-content {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 12px;
+  padding: 8px;
+  overflow: auto;
+}
+
+.drv-ovme__form {
+  display: grid;
+  grid-template-columns: auto minmax(90px, 140px);
+  gap: 4px 8px;
+  align-items: center;
+}
+
+.drv-ovme__field {
+  display: contents;
+}
+
+.drv-ovme__label {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.drv-hype .mon-content {
+  overflow: auto;
+}
+
+.drv-hype__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 8px;
+  padding: 6px;
+}
+
+.drv-section {
+  min-height: 0;
+  max-height: 340px;
+  overflow: auto;
+}
+
+.drv-section__title {
+  font-size: 11px;
+  color: var(--text-muted);
+  padding: 2px 0 4px;
+}
