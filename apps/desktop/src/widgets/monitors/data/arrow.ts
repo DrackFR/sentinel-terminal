@@ -68,8 +68,8 @@ function columnData(c: ColumnSpec): { field: Field; data: Data } {
   }
 }
 
-/** One Arrow IPC stream from equal-length columns. */
-export function encodeTable(columns: readonly ColumnSpec[]): ArrayBuffer {
+/** One Arrow IPC stream from equal-length columns, with optional schema metadata. */
+export function encodeTable(columns: readonly ColumnSpec[], metadata: Readonly<Record<string, string>> = {}): ArrayBuffer {
   const length = columns[0]?.values.length ?? 0;
   for (const c of columns) {
     if (c.values.length !== length) throw new RangeError(`arrow: column ${c.name} has ${c.values.length} values, expected ${length}`);
@@ -77,7 +77,8 @@ export function encodeTable(columns: readonly ColumnSpec[]): ArrayBuffer {
   const parts = columns.map(columnData);
   const fields = parts.map((p) => p.field);
   const struct = makeData({ type: new Struct(fields), length, nullCount: 0, children: parts.map((p) => p.data) });
-  const table = new Table([new RecordBatch(new Schema(fields), struct)]);
+  const schema = new Schema(fields, new Map(Object.entries(metadata)));
+  const table = new Table([new RecordBatch(schema, struct)]);
   const bytes = tableToIPC(table, "stream");
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
 }

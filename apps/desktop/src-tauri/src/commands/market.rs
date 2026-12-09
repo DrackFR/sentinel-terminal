@@ -202,8 +202,7 @@ pub async fn market_dataset_bytes(
         }
         _ => {
             let req = snapshot_request(args)?;
-            let resp: IndexSnapshotResp =
-                host.call(ControlOp::MarketIndexSnapshot, &req).await?;
+            let resp: IndexSnapshotResp = host.call(ControlOp::MarketIndexSnapshot, &req).await?;
             resp.validate().map_err(protocol)?;
             if args.dataset == DATASET_BARS_SPARSE {
                 bars_sparse_batch(&resp)?
@@ -504,10 +503,19 @@ pub fn movers_batch(resp: &MoversResp) -> Result<RecordBatch, IpcError> {
     .to_string();
     let personal = resp.classes.iter().any(|c| c.source.personal_use);
     let columns = vec![
-        utf8("instrument", rows.iter().map(|r| Some(r.instrument.as_str())).collect()),
-        utf8("symbol", rows.iter().map(|r| Some(r.symbol.as_str())).collect()),
+        utf8(
+            "instrument",
+            rows.iter().map(|r| Some(r.instrument.as_str())).collect(),
+        ),
+        utf8(
+            "symbol",
+            rows.iter().map(|r| Some(r.symbol.as_str())).collect(),
+        ),
         utf8("name", rows.iter().map(|r| Some(r.name.as_str())).collect()),
-        utf8("asset_class", rows.iter().map(|r| Some(r.asset_class.as_str())).collect()),
+        utf8(
+            "asset_class",
+            rows.iter().map(|r| Some(r.asset_class.as_str())).collect(),
+        ),
         f64s("last", rows.iter().map(|r| r.last).collect()),
         f64s("chg_pct", rows.iter().map(|r| Some(r.chg_pct)).collect()),
         f64s("chg_bp", rows.iter().map(|_| None).collect()),
@@ -519,12 +527,21 @@ pub fn movers_batch(resp: &MoversResp) -> Result<RecordBatch, IpcError> {
                     .collect::<arrow_array::Int32Array>(),
             ),
         ),
-        utf8("direction", rows.iter().map(|r| Some(r.direction.as_str())).collect()),
+        utf8(
+            "direction",
+            rows.iter().map(|r| Some(r.direction.as_str())).collect(),
+        ),
         f64s("net", rows.iter().map(|r| r.net).collect()),
         f64s("volume", rows.iter().map(|r| r.volume).collect()),
-        f64s("traded_value", rows.iter().map(|r| r.traded_value).collect()),
+        f64s(
+            "traded_value",
+            rows.iter().map(|r| r.traded_value).collect(),
+        ),
         f64s("mcap_usd", rows.iter().map(|r| r.mcap_usd).collect()),
-        utf8("currency", rows.iter().map(|r| r.currency.as_deref()).collect()),
+        utf8(
+            "currency",
+            rows.iter().map(|r| r.currency.as_deref()).collect(),
+        ),
         utf8("sector", rows.iter().map(|r| r.sector.as_deref()).collect()),
     ];
     batch_with_metadata(columns, status, personal)
@@ -547,19 +564,37 @@ pub fn heatmap_batch(resp: &HeatmapResp) -> Result<RecordBatch, IpcError> {
         }),
     );
     let columns = vec![
-        utf8("instrument", rows.iter().map(|r| Some(r.instrument.as_str())).collect()),
-        utf8("symbol", rows.iter().map(|r| Some(r.symbol.as_str())).collect()),
+        utf8(
+            "instrument",
+            rows.iter().map(|r| Some(r.instrument.as_str())).collect(),
+        ),
+        utf8(
+            "symbol",
+            rows.iter().map(|r| Some(r.symbol.as_str())).collect(),
+        ),
         utf8("name", rows.iter().map(|r| Some(r.name.as_str())).collect()),
-        utf8("sector", rows.iter().map(|r| Some(r.sector.as_str())).collect()),
-        utf8("industry", rows.iter().map(|r| Some(r.industry.as_str())).collect()),
+        utf8(
+            "sector",
+            rows.iter().map(|r| Some(r.sector.as_str())).collect(),
+        ),
+        utf8(
+            "industry",
+            rows.iter().map(|r| Some(r.industry.as_str())).collect(),
+        ),
         f64s("last", rows.iter().map(|r| r.last).collect()),
         f64s("chg_pct", rows.iter().map(|r| r.chg_pct).collect()),
-        f64s("chg_vs_index_pct", rows.iter().map(|r| r.chg_vs_index_pct).collect()),
+        f64s(
+            "chg_vs_index_pct",
+            rows.iter().map(|r| r.chg_vs_index_pct).collect(),
+        ),
         f64s("ytd_pct", rows.iter().map(|r| r.ytd_pct).collect()),
         f64s("volume", rows.iter().map(|r| r.volume).collect()),
         f64s("rel_volume", rows.iter().map(|r| r.rel_volume).collect()),
         f64s("mcap", rows.iter().map(|r| r.mcap).collect()),
-        utf8("currency", rows.iter().map(|r| r.currency.as_deref()).collect()),
+        utf8(
+            "currency",
+            rows.iter().map(|r| r.currency.as_deref()).collect(),
+        ),
     ];
     batch_with_metadata(columns, status, resp.source.personal_use)
 }
@@ -600,8 +635,14 @@ pub fn grid_bars_batch(resp: &BarsResp) -> Result<RecordBatch, IpcError> {
         .series
         .iter()
         .flat_map(|s| s.bars.iter().map(move |b| (s.instrument.as_str(), b)));
-    let (mut id, mut ts, mut o, mut h, mut l, mut c) =
-        (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut id, mut ts, mut o, mut h, mut l, mut c) = (
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+    );
     for (instrument, b) in bars {
         id.push(instrument);
         ts.push(b.at.saturating_mul(1_000_000_000));
@@ -725,7 +766,10 @@ mod tests {
         m.params.insert("window".into(), "YTD".into());
         m.params.insert("n".into(), "10".into());
         let req = movers_request(&m).unwrap();
-        assert_eq!((req.market.as_str(), req.window.as_str(), req.n), ("BR", "YTD", 10));
+        assert_eq!(
+            (req.market.as_str(), req.window.as_str(), req.n),
+            ("BR", "YTD", 10)
+        );
         m.params.insert("window".into(), "2W".into());
         assert!(movers_request(&m).is_err());
         assert!(movers_request(&args(DATASET_MOVERS, "WEI.CASH", at)).is_err());

@@ -38,6 +38,8 @@ function row(id: string, over: Partial<IndexSnapshotRow> = {}): IndexSnapshotRow
     close3m: 5_700,
     close1y: 4_800,
     vol30d: 0.1534,
+    ma50: null,
+    ma200: null,
     delayMin: 0,
     knownAtMs: NOW,
     sparkInterval: "15m",
