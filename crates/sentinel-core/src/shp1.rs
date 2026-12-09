@@ -7,6 +7,22 @@
 //! host: its payload DTO and validation, the role check, and [`SnapshotRequestGate`], the
 //! per-topic rate limit as a pure type. Everything here is `std` plus `serde`: no IO, no
 //! clock read, no task, and nothing is persisted.
+//!
+//! SPEC-0026 M1.0 adds the rest of the frozen codec after [`SnapshotRequestGate`]: the
+//! 20-byte header, frames, binary-secret framing, the op set, the handshake messages and
+//! the DTOs. Error mapping for a reader:
+//! - a header, frame or binary-secret **structure** error ([`Shp1Header::decode`],
+//!   [`Shp1Header::check_handshake`], [`decode_frame`], [`decode_payload`],
+//!   [`decode_binary_secret_req`], a payload that is not the expected JSON shape, or a
+//!   binary-only op sent as JSON) is a protocol error: reply [`PROTOCOL_ERROR`] where a
+//!   reply is possible, close the connection and count `ipc_protocol_errors` (§4.3.3
+//!   item 1);
+//! - a well-formed payload whose **values** fail a DTO `validate` (including
+//!   `CoreError::InvalidTopic`) is answered with [`INVALID_ARGUMENT`] and the connection
+//!   stays open;
+//! - a role refusal is [`FORBIDDEN_ROLE`] (§4.3.4).
+//!
+//! No codec error text echoes caller bytes.
 
 use std::collections::HashMap;
 use std::str::FromStr;
@@ -328,6 +344,13 @@ pub const SHP1_MAX_DATAHUB_ENVELOPE_PAYLOAD_LEN: u32 = 262_144;
 /// Payload ceiling of a [`SHP1_FLAG_BINARY_SECRET`] frame (§4.3.3). M1.0-local name.
 pub const SHP1_MAX_BINARY_SECRET_PAYLOAD_LEN: u32 = 65_536;
 
+/// Payload ceiling of a frame read before the peer is authenticated (`Hello`,
+/// `Challenge`, `Auth`, or an `Error` in their place), checked by
+/// [`Shp1Header::check_handshake`]. M1.0-local name and value: it bounds what an
+/// unauthenticated peer can make the other side buffer (the largest such message is about
+/// 230 bytes of JSON).
+pub const SHP1_MAX_HANDSHAKE_PAYLOAD_LEN: u32 = 1_024;
+
 /// Kind of an `SHP1` frame: the header byte at offset 5 (SPEC-0026 §4.3.3).
 ///
 /// The kind names how the payload is read: [`ControlRequest`] (or a handshake message, or a
@@ -340,7 +363,8 @@ pub enum FrameKind {
     ControlReq,
     /// `2`: the response to a `ControlReq` (same `request_id`).
     ControlResp,
-    /// `3`: one DataHub envelope ([`DataHubEnvelopeDto`], ≤ 256 KiB).
+    /// `3`: one DataHub envelope ([`DataHubEnvelopeDto`], ≤ 256 KiB); an unsolicited push
+    /// (`request_id = 0`).
     DataHubEnvelope,
     /// `4`: one event of an `llm.stream` (`request_id` of the stream request).
     LlmStreamEvent,
@@ -421,8 +445,8 @@ impl FrameKind {
     const fn request_id_rule(self) -> RequestIdRule {
         match self {
             Self::ControlReq | Self::ControlResp | Self::LlmStreamEvent => RequestIdRule::NonZero,
-            Self::Heartbeat | Self::HostEvent => RequestIdRule::Zero,
-            Self::DataHubEnvelope | Self::Error => RequestIdRule::Any,
+            Self::DataHubEnvelope | Self::Heartbeat | Self::HostEvent => RequestIdRule::Zero,
+            Self::Error => RequestIdRule::Any,
         }
     }
 }
@@ -448,9 +472,9 @@ impl FrameKind {
 /// - `payload_len` is within the kind's ceiling ([`FrameKind::max_payload_len`], or
 ///   [`SHP1_MAX_BINARY_SECRET_PAYLOAD_LEN`] for a binary-secret frame);
 /// - `request_id` is non-zero on `ControlReq`, `ControlResp` and `LlmStreamEvent`, and zero
-///   on `Heartbeat` and `HostEvent` (§4.3.3 item 4); `DataHubEnvelope` and `Error` take
-///   any value. This is M1.0's reading of §4.3.3 "non-zero for request/response/stream;
-///   0 for unsolicited pushes".
+///   on the unsolicited pushes `DataHubEnvelope`, `Heartbeat` and `HostEvent` (§4.3.3:
+///   "non-zero for request/response/stream; 0 for unsolicited pushes"; item 4). `Error`
+///   takes any value: the failed request's id, or `0` for a connection-level error.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Shp1Header {
     frame_kind: FrameKind,
@@ -592,13 +616,44 @@ impl Shp1Header {
     pub const fn payload_len(&self) -> u32 {
         self.payload_len
     }
+
+    /// Extra check for every frame read **before the peer is authenticated** (pre-auth
+    /// DoS bound). M1.0-local name.
+    ///
+    /// Both sides call it on `Hello`, `Challenge` and `Auth` (§4.3.2), before reading the
+    /// payload: the frame must be a JSON (`flags == 0`) `ControlReq`, `ControlResp` or
+    /// `Error`, with `payload_len <= SHP1_MAX_HANDSHAKE_PAYLOAD_LEN`. The reader then also
+    /// checks the kind it expects at that step. `Ready` comes after both MACs are
+    /// verified, so it uses the normal ceiling.
+    ///
+    /// # Errors
+    /// [`CoreError::InvalidPayload`] for another kind, a binary-secret frame, or a payload
+    /// above [`SHP1_MAX_HANDSHAKE_PAYLOAD_LEN`].
+    pub fn check_handshake(&self) -> Result<(), CoreError> {
+        if !matches!(
+            self.frame_kind,
+            FrameKind::ControlReq | FrameKind::ControlResp | FrameKind::Error
+        ) {
+            return Err(wire_error("shp1 handshake: unexpected frame kind"));
+        }
+        if self.is_binary_secret() {
+            return Err(wire_error("shp1 handshake: binary-secret frame"));
+        }
+        if self.payload_len > SHP1_MAX_HANDSHAKE_PAYLOAD_LEN {
+            return Err(wire_error(
+                "shp1 handshake: payload_len above the handshake ceiling",
+            ));
+        }
+        Ok(())
+    }
 }
 
 // ----------------------------------- frames -------------------------------------------
 
 /// Payload of a decoded frame. M1.0-local name.
 ///
-/// `Debug` never prints the bytes of a binary-secret payload (Rule S5).
+/// `Debug` never prints payload content, only its length (Rule S5): a plain-JSON
+/// `vault.put_secret` that the reader rejects could still carry a key.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Shp1Payload<'a> {
     /// UTF-8 JSON text (`flags == 0`). The codec checks UTF-8 only; the reader parses JSON.
@@ -611,7 +666,7 @@ pub enum Shp1Payload<'a> {
 impl fmt::Debug for Shp1Payload<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Json(text) => f.debug_tuple("Json").field(text).finish(),
+            Self::Json(text) => write!(f, "Json(<{} bytes>)", text.len()),
             Self::BinarySecret(_) => f.write_str("BinarySecret([REDACTED])"),
         }
     }
@@ -942,11 +997,12 @@ pub fn decode_binary_secret_req(payload: &[u8]) -> Result<BinarySecretReq<'_>, C
     Ok(req)
 }
 
-/// Overwrites `buf` with zeros so the stores are not elided.
+/// Overwrites `buf` with zeros, best effort.
 ///
-/// `sentinel-core` takes no new dependency and denies `unsafe`, so this is the std-only
-/// form of `zeroize`: the zeroing stores, then [`std::hint::black_box`] on the buffer and a
-/// compiler fence, so the optimizer must assume the zeros are observed. Host and desktop
+/// `sentinel-core` takes no new dependency and denies `unsafe`, so this is not
+/// `zeroize`: it is `fill(0)` followed by [`std::hint::black_box`] on the buffer, which is
+/// effective on the LLVM backend today, but std does not guarantee it (`black_box` is
+/// documented as best-effort). The compiler fence is belt-and-braces. Host and desktop
 /// keep their own frame buffers in `Zeroizing` (§4.3.3).
 fn wipe(buf: &mut [u8]) {
     buf.fill(0);
@@ -957,8 +1013,13 @@ fn wipe(buf: &mut [u8]) {
 /// An encoded binary-secret frame that wipes its bytes on drop. M1.0-local name.
 ///
 /// It owns one allocation sized exactly before the first secret byte is written, so no
-/// reallocation leaves an unwiped copy behind. It is not `Clone`, and `Debug` prints no
-/// byte (Rule S5).
+/// reallocation leaves an unwiped copy behind, and it is wiped on drop even when encoding
+/// fails half-way. It is not `Clone`, and `Debug` prints no byte (Rule S5). The wipe is
+/// best-effort (see the note on the private `wipe` helper).
+///
+/// Callers must write [`Self::as_bytes`] straight to the pipe or socket in one write
+/// loop, never through a `BufWriter` or any other intermediate buffer, which would keep an
+/// unwiped copy of the secret.
 pub struct Shp1SecretBuf {
     bytes: Vec<u8>,
 }
@@ -998,7 +1059,8 @@ impl fmt::Debug for Shp1SecretBuf {
 /// Encodes `req` as a complete binary-secret `ControlReq` frame (flags
 /// [`SHP1_FLAG_BINARY_SECRET`]). M1.0-local name.
 ///
-/// Every field is checked before any byte is written, so an error leaves no partial copy.
+/// Every field is checked before any byte is written, and the output buffer wipes on drop,
+/// so an error leaves no partial copy.
 ///
 /// # Errors
 /// [`CoreError::InvalidPayload`] or [`CoreError::InvalidIdentifier`] when a field breaks a
@@ -1034,16 +1096,20 @@ pub fn encode_binary_secret_frame(
         request_id,
         payload_len_u32,
     )?;
-    let mut bytes = Vec::with_capacity(Shp1Header::HEADER_LEN + payload_len);
-    bytes.extend_from_slice(&header.encode());
-    bytes.push(req.sub_op().code());
+    // The wiping buffer exists before the first secret byte is written, so any early
+    // return below wipes what was written.
+    let mut frame = Shp1SecretBuf {
+        bytes: Vec::with_capacity(Shp1Header::HEADER_LEN + payload_len),
+    };
+    frame.bytes.extend_from_slice(&header.encode());
+    frame.bytes.push(req.sub_op().code());
     for field in &used {
         let len = u16::try_from(field.len())
             .map_err(|_| wire_error("shp1 binary secret: field longer than 65535 bytes"))?;
-        bytes.extend_from_slice(&len.to_le_bytes());
-        bytes.extend_from_slice(field);
+        frame.bytes.extend_from_slice(&len.to_le_bytes());
+        frame.bytes.extend_from_slice(field);
     }
-    Ok(Shp1SecretBuf { bytes })
+    Ok(frame)
 }
 
 // --------------------------------- ops and roles --------------------------------------
@@ -1563,7 +1629,7 @@ impl HelloMsg {
 }
 
 /// Handshake message 2, host → client, in a `ControlResp` frame (§4.3.2).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChallengeMsg {
     /// Host process id.
@@ -1572,6 +1638,17 @@ pub struct ChallengeMsg {
     pub host_nonce_hex: String,
     /// `HMAC-SHA256(K_role, server_mac_message(..))` as 64 lowercase hex chars.
     pub host_mac_hex: String,
+}
+
+/// `Debug` redacts `host_mac_hex` (Rule S5: MACs are never logged, §4.3.2).
+impl fmt::Debug for ChallengeMsg {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ChallengeMsg")
+            .field("host_pid", &self.host_pid)
+            .field("host_nonce_hex", &self.host_nonce_hex)
+            .field("host_mac_hex", &Redacted)
+            .finish()
+    }
 }
 
 impl ChallengeMsg {
@@ -1589,11 +1666,20 @@ impl ChallengeMsg {
 }
 
 /// Handshake message 3, client → host, in a `ControlReq` frame (§4.3.2).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AuthMsg {
     /// `HMAC-SHA256(K_role, client_mac_message(..))` as 64 lowercase hex chars.
     pub client_mac_hex: String,
+}
+
+/// `Debug` redacts `client_mac_hex` (Rule S5: MACs are never logged, §4.3.2).
+impl fmt::Debug for AuthMsg {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AuthMsg")
+            .field("client_mac_hex", &Redacted)
+            .finish()
+    }
 }
 
 impl AuthMsg {
@@ -2078,8 +2164,10 @@ pub struct IdentityLookupDto {
 
 /// Mirror of SPEC-0025 `LookupHint` (`User { exchange }` | `Vendor(ProviderId)`).
 /// JSON: `{"kind": "user", "exchange": ...}` or `{"kind": "vendor", "provider_id": ...}`.
+///
+/// M1.0-local name.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum LookupHintDto {
     /// The exchange token the user typed (raw), if any.
     User {
@@ -2131,13 +2219,13 @@ impl IdentityLookupDto {
 }
 
 /// `identity.resolve` result: mirror of SPEC-0025 §4.1.5 `IdentityResolution`.
-/// JSON: `{"status": "resolved", ...ResolvedIdentityDto}`, `{"status": "ambiguous",
+/// JSON: `{"status": "resolved", ...ResolvedIdentityMirrorDto}`, `{"status": "ambiguous",
 /// "candidates": n}`, `{"status": "not_found"}`, `{"status": "unavailable", "reason": ..}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum IdentityResolutionDto {
     /// Deterministic identity only.
-    Resolved(Box<ResolvedIdentityDto>),
+    Resolved(Box<ResolvedIdentityMirrorDto>),
     /// Pending candidates exist; never an identity.
     Ambiguous {
         /// Number of distinct canonical FIGIs.
@@ -2153,6 +2241,8 @@ pub enum IdentityResolutionDto {
 }
 
 /// Mirror of SPEC-0025 `UnavailableReason`.
+///
+/// M1.0-local name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UnavailableReasonDto {
@@ -2167,8 +2257,12 @@ pub enum UnavailableReasonDto {
 }
 
 /// Mirror of SPEC-0025 `ResolvedIdentity`; identifiers travel as their canonical strings.
+///
+/// M1.0-local name. It is not SPEC-0006's specta `ResolvedIdentityDto` (desktop command
+/// bar): here `exchange` is the listing MIC SPEC-0025 resolved, not the token the user
+/// typed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ResolvedIdentityDto {
+pub struct ResolvedIdentityMirrorDto {
     /// FIGI family; `family.canonical` is the topic key.
     pub family: FigiFamilyDto,
     /// e.g. `"PETR4 BZ"`.
@@ -2188,6 +2282,8 @@ pub struct ResolvedIdentityDto {
 }
 
 /// Mirror of SPEC-0025 `FigiFamily`.
+///
+/// M1.0-local name.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FigiFamilyDto {
     /// Canonical FIGI (composite, else exchange level).
@@ -2202,6 +2298,8 @@ pub struct FigiFamilyDto {
 
 /// Mirror of SPEC-0025 `ResolutionEvidence`. JSON: `{"kind": "<snake_case>", ...}`;
 /// identifier kinds travel as their SPEC-0025 `id_type` strings (`"isin"`, ...).
+///
+/// M1.0-local name.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ResolutionEvidenceDto {
@@ -2304,6 +2402,8 @@ pub enum LlmStreamEventDto {
 }
 
 /// Mirror of SPEC-0012 `Usage`.
+///
+/// M1.0-local name.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LlmUsageDto {
     /// Uncached input tokens.
@@ -2321,6 +2421,8 @@ pub struct LlmUsageDto {
 }
 
 /// Mirror of SPEC-0012 `FinishReason`.
+///
+/// M1.0-local name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LlmFinishReasonDto {
@@ -2339,6 +2441,8 @@ pub enum LlmFinishReasonDto {
 }
 
 /// Mirror of SPEC-0012 `LlmErrorClass`.
+///
+/// M1.0-local name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LlmErrorClassDto {
@@ -2390,7 +2494,9 @@ pub const SHP1_MAX_BOOK_SNAPSHOT_LEVELS_PER_SIDE: usize = 500;
 pub const SHP1_MAX_BOOK_SNAPSHOT_ROWS: usize = 1_000;
 
 /// `serde` helper: a `u64` as a JSON decimal string (§4.3.3 item 3, JS safety). Strict on
-/// read: 1 to 20 ASCII digits, no sign, no leading zero, within `u64`.
+/// read: 1 to 20 ASCII digits, no sign, no leading zero, within `u64`. Used for every `u64`
+/// sequence of the DataHub mirror (the envelope's and the venue's), so a JS reader never
+/// meets a `u64` above 2^53 as a JSON number.
 mod u64_decimal {
     use serde::{Deserialize, Deserializer, Serializer};
 
@@ -2443,6 +2549,8 @@ pub struct DataHubEnvelopeDto {
 
 /// Mirror of `FreshnessBadge`: `"live"` (`A`), `"delayed_short"` (`L`), `"stale"` (`S`),
 /// `"delayed_eod"` (`*`).
+///
+/// M1.0-local name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FreshnessBadgeDto {
@@ -2475,6 +2583,8 @@ pub enum MarketTickPayloadDto {
 }
 
 /// Mirror of `QuoteSnapshot`.
+///
+/// M1.0-local name.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct QuoteDto {
@@ -2497,6 +2607,8 @@ pub struct QuoteDto {
 }
 
 /// Mirror of `BookSide`: `"bid"`, `"ask"`.
+///
+/// M1.0-local name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BookSideDto {
@@ -2507,6 +2619,8 @@ pub enum BookSideDto {
 }
 
 /// Mirror of `OrderBookDelta`.
+///
+/// M1.0-local name.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BookDeltaDto {
@@ -2514,7 +2628,8 @@ pub struct BookDeltaDto {
     pub instrument: String,
     /// Venue event time, UTC ns.
     pub timestamp_ns: i64,
-    /// Venue sequence.
+    /// Venue sequence (decimal string on the wire, as the envelope `sequence`).
+    #[serde(with = "u64_decimal")]
     pub sequence: u64,
     /// Side.
     pub side: BookSideDto,
@@ -2525,6 +2640,8 @@ pub struct BookDeltaDto {
 }
 
 /// Mirror of `BookLevel`.
+///
+/// M1.0-local name.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BookLevelDto {
@@ -2535,6 +2652,8 @@ pub struct BookLevelDto {
 }
 
 /// Mirror of `OrderBookSnapshot` (S3 cap: ≤ 500 levels per side, ≤ 1,000 rows).
+///
+/// M1.0-local name.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BookSnapshotDto {
@@ -2542,7 +2661,8 @@ pub struct BookSnapshotDto {
     pub instrument: String,
     /// Venue event time, UTC ns.
     pub timestamp_ns: i64,
-    /// Venue sequence.
+    /// Venue sequence (decimal string on the wire, as the envelope `sequence`).
+    #[serde(with = "u64_decimal")]
     pub sequence: u64,
     /// Best first.
     pub bids: Vec<BookLevelDto>,
@@ -2557,6 +2677,8 @@ pub struct BookSnapshotDto {
 }
 
 /// Mirror of `TradeSide`: `"buy"`, `"sell"`, `"unknown"`.
+///
+/// M1.0-local name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TradeSideDto {
@@ -2569,6 +2691,8 @@ pub enum TradeSideDto {
 }
 
 /// Mirror of `TradeTick`.
+///
+/// M1.0-local name.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TradeDto {
@@ -2589,6 +2713,8 @@ pub struct TradeDto {
 }
 
 /// Mirror of `FundingRate` (every field, so the conversion is lossless).
+///
+/// M1.0-local name.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FundingRateDto {
@@ -2605,6 +2731,8 @@ pub struct FundingRateDto {
 }
 
 /// Mirror of `PerpStatsUpdate`.
+///
+/// M1.0-local name.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PerpStatsDto {
@@ -2623,6 +2751,8 @@ pub struct PerpStatsDto {
 }
 
 /// Mirror of `StreamState`: `"live"`, `"stale"`, `"resyncing"`, `"closed"`.
+///
+/// M1.0-local name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StreamStateDto {
@@ -2637,6 +2767,8 @@ pub enum StreamStateDto {
 }
 
 /// Mirror of `StreamStatusUpdate`.
+///
+/// M1.0-local name.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StreamStatusDto {
@@ -2923,6 +3055,12 @@ impl TryFrom<&DataHubEnvelopeDto> for MarketTickEnvelope {
 /// The unit tests of this module check each one against the codec; `sentinel-host`, the
 /// desktop and `sentinel-squant` may check theirs against the same bytes. Changing any of
 /// them is a wire break. The secrets in them are synthetic test values.
+///
+/// The JSON goldens are pinned here through a test-only serializer (fields in declaration
+/// order, no whitespace, `f64` in Rust's shortest round-trip form), because
+/// `sentinel-core` has no JSON dependency. SPEC-0026 M1.1's `serde_json` fixtures in
+/// `crates/sentinel-host/tests/fixtures/shp1/` are the cross-check against a real JSON
+/// library.
 pub mod golden {
     /// `ControlReq`, `request_id = 0x0102030405060708`, `payload_len = 27`.
     pub const HEADER_CONTROL_REQ: [u8; 20] = [
@@ -3006,6 +3144,10 @@ pub mod golden {
 
     /// `HostEvent::JobFailed` JSON (§0.5.1).
     pub const JOB_FAILED_JSON: &str = r#"{"event":"job_failed","job_id":"0123456789abcdef0123456789abcdef","provider_id":"brapi","dataset":"ohlcv_daily","code":"PRODUCER_STAMP","observed_at":"2026-03-03T03:00:00Z"}"#;
+
+    /// `DataHubEnvelopeDto` of a truncated `book_snapshot` (§4.3.3 item 3: both `u64`
+    /// sequences as decimal strings, `"truncated":true`).
+    pub const DATAHUB_BOOK_SNAPSHOT_TRUNCATED_JSON: &str = r#"{"topic":"perp:book:binance:BTCUSDT","sequence":"42","received_at_ns":1772506800000000000,"freshness":"live","source_provider":"binance","payload":{"kind":"book_snapshot","instrument":"binance:BTCUSDT","timestamp_ns":1772506799000000000,"sequence":"7","bids":[{"price":64000.5,"size":0.25}],"asks":[{"price":64001.0,"size":1.5}],"truncated":true}}"#;
 
     /// `FORBIDDEN_ROLE` error payload JSON (§4.3.4).
     pub const FORBIDDEN_ROLE_ERROR_JSON: &str =
@@ -4232,17 +4374,21 @@ mod m1_tests {
             bytes[7] = hi;
             assert!(Shp1Header::decode(&bytes).is_err(), "flags {flags:#06x}");
         }
+        let rid = |kind: FrameKind| {
+            u64::from(matches!(
+                kind,
+                FrameKind::ControlReq | FrameKind::ControlResp | FrameKind::LlmStreamEvent
+            ))
+        };
         // The binary-secret flag on every kind other than ControlReq.
         for kind in FrameKind::ALL {
-            let request_id =
-                u64::from(kind != FrameKind::Heartbeat && kind != FrameKind::HostEvent);
+            let request_id = rid(kind);
             let result = Shp1Header::new(kind, SHP1_FLAG_BINARY_SECRET, request_id, 1);
             assert_eq!(result.is_ok(), kind == FrameKind::ControlReq, "{kind:?}");
         }
         // Per-kind ceilings, inclusive.
         for kind in FrameKind::ALL {
-            let request_id =
-                u64::from(kind != FrameKind::Heartbeat && kind != FrameKind::HostEvent);
+            let request_id = rid(kind);
             let max = kind.max_payload_len();
             assert!(Shp1Header::new(kind, 0, request_id, max).is_ok());
             assert!(Shp1Header::new(kind, 0, request_id, max + 1).is_err());
@@ -4259,14 +4405,18 @@ mod m1_tests {
             assert!(Shp1Header::new(kind, 0, 0, 0).is_err(), "{kind:?}");
             assert!(Shp1Header::new(kind, 0, u64::MAX, 0).is_ok());
         }
-        for kind in [FrameKind::Heartbeat, FrameKind::HostEvent] {
+        // Unsolicited pushes carry request_id 0 (§4.3.3).
+        for kind in [
+            FrameKind::DataHubEnvelope,
+            FrameKind::Heartbeat,
+            FrameKind::HostEvent,
+        ] {
             assert!(Shp1Header::new(kind, 0, 1, 0).is_err(), "{kind:?}");
+            assert!(Shp1Header::new(kind, 0, u64::MAX, 0).is_err(), "{kind:?}");
             assert!(Shp1Header::new(kind, 0, 0, 0).is_ok());
         }
-        for kind in [FrameKind::DataHubEnvelope, FrameKind::Error] {
-            assert!(Shp1Header::new(kind, 0, 0, 0).is_ok());
-            assert!(Shp1Header::new(kind, 0, 5, 0).is_ok());
-        }
+        assert!(Shp1Header::new(FrameKind::Error, 0, 0, 0).is_ok());
+        assert!(Shp1Header::new(FrameKind::Error, 0, 5, 0).is_ok());
         // Errors are static text.
         let err = Shp1Header::decode(&mutate(0, b'X')).unwrap_err();
         assert!(matches!(err, CoreError::InvalidPayload(_)));
@@ -4299,6 +4449,96 @@ mod m1_tests {
         assert!(encode_frame(FrameKind::Heartbeat, 1, "{}").is_err());
         let too_big = "x".repeat(262_145);
         assert!(encode_frame(FrameKind::DataHubEnvelope, 0, &too_big).is_err());
+        assert!(encode_frame(FrameKind::DataHubEnvelope, 1, "{}").is_err());
+    }
+
+    #[test]
+    fn handshake_frames_are_bounded_before_authentication() {
+        assert_eq!(SHP1_MAX_HANDSHAKE_PAYLOAD_LEN, 1_024);
+        for kind in [
+            FrameKind::ControlReq,
+            FrameKind::ControlResp,
+            FrameKind::Error,
+        ] {
+            assert!(
+                header(kind, 0, 1, 1_024).check_handshake().is_ok(),
+                "{kind:?}"
+            );
+            assert!(
+                header(kind, 0, 1, 1_025).check_handshake().is_err(),
+                "{kind:?}"
+            );
+            assert!(header(kind, 0, 1, 4_194_304).check_handshake().is_err());
+        }
+        assert!(header(FrameKind::ControlReq, SHP1_FLAG_BINARY_SECRET, 1, 8)
+            .check_handshake()
+            .is_err());
+        for kind in [
+            FrameKind::DataHubEnvelope,
+            FrameKind::Heartbeat,
+            FrameKind::HostEvent,
+        ] {
+            assert!(header(kind, 0, 0, 2).check_handshake().is_err(), "{kind:?}");
+        }
+        assert!(header(FrameKind::LlmStreamEvent, 0, 1, 2)
+            .check_handshake()
+            .is_err());
+        // The pre-auth messages fit well inside the bound, at their largest.
+        let hex = "f".repeat(64);
+        let hello = HelloMsg {
+            protocol_version: SHP1_PROTOCOL_VERSION,
+            client_role: ClientRole::Desktop,
+            client_nonce_hex: hex.clone(),
+        };
+        let challenge = ChallengeMsg {
+            host_pid: u32::MAX,
+            host_nonce_hex: hex.clone(),
+            host_mac_hex: hex.clone(),
+        };
+        let auth = AuthMsg {
+            client_mac_hex: hex,
+        };
+        for text in [
+            json::to_string(&hello).unwrap(),
+            json::to_string(&challenge).unwrap(),
+            json::to_string(&auth).unwrap(),
+        ] {
+            let frame = encode_frame(FrameKind::ControlReq, 1, &text).unwrap();
+            let (head, _) = decode_frame(&frame).unwrap();
+            assert!(head.check_handshake().is_ok());
+            assert!(text.len() <= 240, "{}", text.len());
+        }
+    }
+
+    #[test]
+    fn json_payload_debug_never_prints_the_text() {
+        let body = r#"{"op":"vault.put_secret","payload":{"provider_id":"brapi","key_name":"api_key","secret":"CANARY-API-KEY-88"}}"#;
+        let frame = encode_frame(FrameKind::ControlReq, 4, body).unwrap();
+        let (head, payload) = decode_frame(&frame).unwrap();
+        // A reader that logs the rejected frame with `?payload` leaks nothing.
+        assert!(ControlOp::VaultPutSecret.requires_binary_secret());
+        assert!(!head.is_binary_secret());
+        let text = format!("{payload:?} {head:?} {:#?}", (head, payload));
+        assert!(!text.contains("CANARY"), "{text}");
+        assert!(!text.contains("vault.put_secret"), "{text}");
+        assert_eq!(
+            format!("{payload:?}"),
+            format!("Json(<{} bytes>)", body.len())
+        );
+        // Handshake MACs are redacted too.
+        let challenge = ChallengeMsg {
+            host_pid: 1,
+            host_nonce_hex: "1".repeat(64),
+            host_mac_hex: "CANARY-MAC".to_owned(),
+        };
+        let auth = AuthMsg {
+            client_mac_hex: "CANARY-MAC".to_owned(),
+        };
+        for text in [format!("{challenge:?}"), format!("{auth:#?}")] {
+            assert!(!text.contains("CANARY"), "{text}");
+            assert!(text.contains("[REDACTED]"), "{text}");
+        }
+        assert!(format!("{challenge:?}").contains(&"1".repeat(64)));
     }
 
     // --------------------------------- A1.1 fixtures ---------------------------------
@@ -5042,6 +5282,15 @@ mod m1_tests {
         let text = json::to_string(&vendor).unwrap();
         assert!(text.contains(r#"{"kind":"vendor","provider_id":"brapi"}"#));
         assert_eq!(json::from_str::<IdentityLookupDto>(&text).unwrap(), vendor);
+        // Unknown fields inside the hint are refused.
+        assert!(json::from_str::<LookupHintDto>(r#"{"kind":"user","exchange":"B3"}"#).is_ok());
+        assert!(
+            json::from_str::<LookupHintDto>(r#"{"kind":"user","exchange":"B3","x":1}"#).is_err()
+        );
+        assert!(json::from_str::<LookupHintDto>(
+            r#"{"kind":"vendor","provider_id":"brapi","exchange":"B3"}"#
+        )
+        .is_err());
         for bad in [
             IdentityLookupDto {
                 symbol: String::new(),
@@ -5071,7 +5320,7 @@ mod m1_tests {
             assert!(bad.validate().is_err(), "{bad:?}");
         }
 
-        let resolved = IdentityResolutionDto::Resolved(Box::new(ResolvedIdentityDto {
+        let resolved = IdentityResolutionDto::Resolved(Box::new(ResolvedIdentityMirrorDto {
             family: FigiFamilyDto {
                 canonical: FIGI.to_owned(),
                 exchange_level: None,
@@ -5346,6 +5595,47 @@ mod m1_tests {
                 "{bids}+{asks}"
             );
         }
+    }
+
+    #[test]
+    fn golden_truncated_book_snapshot_envelope() {
+        let key = venue("binance:BTCUSDT");
+        let env = MarketTickEnvelope {
+            topic: "perp:book:binance:BTCUSDT".parse().unwrap(),
+            sequence: 42,
+            received_at_ns: 1_772_506_800_000_000_000,
+            freshness: FreshnessBadge::Live,
+            source_provider: ProviderId::new("binance").unwrap(),
+            payload: MarketTickPayload::BookSnapshot(OrderBookSnapshot {
+                instrument: InstrumentKey::Venue(key),
+                timestamp_ns: 1_772_506_799_000_000_000,
+                sequence: 7,
+                bids: vec![BookLevel {
+                    price: 64_000.5,
+                    size: 0.25,
+                }],
+                asks: vec![BookLevel {
+                    price: 64_001.0,
+                    size: 1.5,
+                }],
+            }),
+        };
+        let mut dto = DataHubEnvelopeDto::try_from(&env).unwrap();
+        if let MarketTickPayloadDto::BookSnapshot(s) = &mut dto.payload {
+            s.truncated = true;
+        }
+        assert_eq!(
+            json::to_string(&dto).unwrap(),
+            golden::DATAHUB_BOOK_SNAPSHOT_TRUNCATED_JSON
+        );
+        let parsed: DataHubEnvelopeDto =
+            json::from_str(golden::DATAHUB_BOOK_SNAPSHOT_TRUNCATED_JSON).unwrap();
+        assert_eq!(parsed, dto);
+        assert_eq!(MarketTickEnvelope::try_from(&parsed).unwrap(), env);
+        // The venue sequence is a strict decimal string, like the envelope's.
+        let numeric = golden::DATAHUB_BOOK_SNAPSHOT_TRUNCATED_JSON
+            .replace(r#""sequence":"7""#, r#""sequence":7"#);
+        assert!(json::from_str::<DataHubEnvelopeDto>(&numeric).is_err());
     }
 
     #[test]
