@@ -1,0 +1,172 @@
+"""Zero-copy shared-memory Arrow IPC regions (Rules S3, D4).
+
+A region is one Arrow IPC stream in a memory-mapped file ``<SQUANT_SHM_DIR>/<region_id>.arrow``.
+Only the descriptor ``{"region_id", "byte_len", "schema_fingerprint"}`` crosses the control
+channel. Mirrors ``sentinel_squant::shm_bridge`` (fingerprint grammar included).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import secrets
+from pathlib import Path
+from typing import Any
+
+import pyarrow as pa
+
+ARROW_ONLY_ROW_THRESHOLD = 1_000
+_REGION_ID = re.compile(r"^[0-9a-f]{32}$")
+
+Descriptor = dict[str, Any]
+
+
+class JsonAnalyticalPayloadForbidden(TypeError):
+    """Analytical rows offered as JSON/Python objects instead of Arrow (Rules S3, D4)."""
+
+
+def shm_dir() -> Path:
+    value = os.environ.get("SQUANT_SHM_DIR")
+    if not value:
+        raise RuntimeError("SQUANT_SHM_DIR is not set (not inside a SQuant worker)")
+    return Path(value)
+
+
+def region_path(region_id: str) -> Path:
+    if not isinstance(region_id, str) or not _REGION_ID.match(region_id):
+        raise ValueError("malformed region id")
+    return shm_dir() / f"{region_id}.arrow"
+
+
+_UNITS = {"s": "s", "ms": "ms", "us": "us", "ns": "ns"}
+
+
+def _canonical_type(t: pa.DataType) -> str:
+    types = pa.types
+    simple = [
+        (types.is_null, "null"),
+        (types.is_boolean, "bool"),
+        (types.is_int8, "i8"),
+        (types.is_int16, "i16"),
+        (types.is_int32, "i32"),
+        (types.is_int64, "i64"),
+        (types.is_uint8, "u8"),
+        (types.is_uint16, "u16"),
+        (types.is_uint32, "u32"),
+        (types.is_uint64, "u64"),
+        (types.is_float16, "f16"),
+        (types.is_float32, "f32"),
+        (types.is_float64, "f64"),
+        (types.is_large_string, "large_utf8"),
+        (types.is_string_view, "utf8_view"),
+        (types.is_string, "utf8"),
+        (types.is_large_binary, "large_binary"),
+        (types.is_binary_view, "binary_view"),
+        (types.is_fixed_size_binary, None),
+        (types.is_binary, "binary"),
+        (types.is_date32, "date32"),
+        (types.is_date64, "date64"),
+    ]
+    for predicate, code in simple:
+        if predicate(t):
+            if code is None:
+                break
+            return code
+    if types.is_fixed_size_binary(t) and not types.is_decimal(t):
+        return f"fsb[{t.byte_width}]"
+    if types.is_timestamp(t):
+        return f"ts[{_UNITS[t.unit]},{t.tz or ''}]"
+    if types.is_time32(t):
+        return f"time32[{_UNITS[t.unit]}]"
+    if types.is_time64(t):
+        return f"time64[{_UNITS[t.unit]}]"
+    if types.is_duration(t):
+        return f"dur[{_UNITS[t.unit]}]"
+    if types.is_decimal128(t):
+        return f"dec128[{t.precision},{t.scale}]"
+    if types.is_decimal256(t):
+        return f"dec256[{t.precision},{t.scale}]"
+    if types.is_large_list(t):
+        return "large_list<" + _canonical_field(t.value_field) + ">"
+    if types.is_fixed_size_list(t):
+        return f"fsl[{t.list_size}]<" + _canonical_field(t.value_field) + ">"
+    if types.is_map(t):
+        entries = pa.field(
+            "entries",
+            pa.struct([t.key_field, t.item_field]),
+            nullable=False,
+        )
+        return f"map[{'s' if t.keys_sorted else 'u'}]<" + _canonical_field(entries) + ">"
+    if types.is_list(t):
+        return "list<" + _canonical_field(t.value_field) + ">"
+    if types.is_struct(t):
+        return "struct<" + "".join(_canonical_field(t.field(i)) + "," for i in range(t.num_fields)) + ">"
+    if types.is_dictionary(t):
+        return f"dict<{_canonical_type(t.index_type)},{_canonical_type(t.value_type)}>"
+    return f"other:{t}"
+
+
+def _canonical_field(f: pa.Field) -> str:
+    name = f.name
+    return f"{len(name.encode('utf-8'))}:{name}:{_canonical_type(f.type)}:{'n' if f.nullable else 'r'}"
+
+
+def schema_fingerprint(schema: pa.Schema) -> str:
+    """SHA-256 of the canonical schema text shared with the Rust host."""
+    text = "squant-schema-v1\n" + "".join(_canonical_field(f) + ";" for f in schema)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _as_batches(data: Any) -> tuple[pa.Schema, list[pa.RecordBatch]]:
+    if isinstance(data, pa.RecordBatch):
+        return data.schema, [data]
+    if isinstance(data, pa.Table):
+        table = data.combine_chunks()
+        return table.schema, table.to_batches()
+    raise JsonAnalyticalPayloadForbidden(
+        "analytical payloads must be pyarrow Tables/RecordBatches sent through shared memory; "
+        f"got {type(data).__name__} (JSON analytical payloads are forbidden)"
+    )
+
+
+def write_table(data: Any) -> Descriptor:
+    """Writes a Table/RecordBatch into a new region (one copy) and returns its descriptor."""
+    schema, batches = _as_batches(data)
+    sink = pa.MockOutputStream()
+    with pa.ipc.new_stream(sink, schema) as writer:
+        for batch in batches:
+            writer.write_batch(batch)
+    size = sink.size()
+    region_id = secrets.token_hex(16)
+    path = region_path(region_id)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+    os.close(fd)
+    mapped = pa.create_memory_map(str(path), size)
+    try:
+        with pa.ipc.new_stream(mapped, schema) as writer:
+            for batch in batches:
+                writer.write_batch(batch)
+    finally:
+        mapped.close()
+    return {"region_id": region_id, "byte_len": size, "schema_fingerprint": schema_fingerprint(schema)}
+
+
+def read_table(desc: Descriptor) -> pa.Table:
+    """Maps a region zero-copy and returns its table (buffers reference the mapping)."""
+    path = region_path(desc["region_id"])
+    mapped = pa.memory_map(str(path), "r")
+    if mapped.size() != int(desc["byte_len"]):
+        raise ValueError("region length does not match its descriptor")
+    reader = pa.ipc.open_stream(mapped)
+    if schema_fingerprint(reader.schema) != desc["schema_fingerprint"]:
+        raise ValueError("schema fingerprint mismatch")
+    return reader.read_all()
+
+
+def delete_region(desc: Descriptor) -> None:
+    """Deletes a region this process created and never published (best effort)."""
+    try:
+        region_path(desc["region_id"]).unlink()
+    except OSError:
+        pass
