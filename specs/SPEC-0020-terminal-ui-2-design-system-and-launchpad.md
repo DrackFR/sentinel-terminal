@@ -59,6 +59,38 @@
 >       - (b) the deprecated `@finos/*` 3.7.1 set, with this erratum's names reverted.
 >     - *Gate.* M2 does not branch before this choice.
 
+> **Amendment A4 — PROPOSED, NOT APPROVED (2026-12-09, Architect; needs owner and Tech Lead sign-off, and MUST NOT be implemented before both sign it off):** the production CSP that the M2 shared Perspective engine (§4.15) needs inside the Tauri window. It stays inside M2's closed boundary (`tauri.conf.json` is already an M2 path). Until sign-off the body does not change: §2, §4.2, §6 and §7 keep their current text, and this block holds the exact text to apply.
+> - **Why the current CSP blocks the engine.** The production `app.security.csp` on `main` @ `441e81f` is `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`. §4.2 adds only `font-src 'self'`. With the A3.1 design, three things fail:
+>   1. *WebAssembly compilation.* The client runtime compiles `perspective-viewer.wasm` on the main thread, and the worker compiles the engine binary. Chromium (WebView2) blocks `WebAssembly.compile`/`instantiate` when `script-src` lacks `'wasm-unsafe-eval'`. The Tauri 2 CSP guide (`v2.tauri.app/security/csp`) also says a WebAssembly frontend must "include `'wasm-unsafe-eval'` as a `script-src`".
+>   2. *Fetching the binaries.* `init()` receives `fetch(VIEWER_WASM_URL)` and `fetch(SERVER_WASM_URL)`, which are same-origin bundle assets. `connect-src` is set explicitly, so it does not fall back to `default-src 'self'`, and today it admits only the IPC endpoints.
+>   3. *Worker.* The engine's worker is a same-origin bundle file (A3.1). `worker-src` falls back to `child-src` and then to `script-src 'self'`, so the worker is already allowed. An explicit `worker-src 'self'` pins that, so a later `script-src` change cannot widen workers, and it states that `blob:` workers are excluded.
+> - **Proposed exact CSP** (production `app.security.csp`, replacing the §4.2 result):
+>   `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; worker-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`
+>   Compared with `main`, it adds `'wasm-unsafe-eval'` to `script-src`, `font-src 'self'` (already in §4.2), `'self'` to `connect-src`, and `worker-src 'self'`. Nothing else changes.
+> - **Alternatives considered and not proposed.**
+>   - `'unsafe-eval'` also enables `eval`, `Function` and string timers. `'wasm-unsafe-eval'` is enough, because the engine needs only WebAssembly compilation.
+>   - `worker-src blob:` is needed only by the no-argument `worker()`, which A3.1 forbids. A `blob:` source would let any script that can build a Blob start a worker.
+>   - No remote origin is proposed: no CDN, no font or wasm host, and none of the LLM endpoints of the viewer's embedded agent.
+>   - `'unsafe-inline'` in `style-src` stays excluded (§4.2 rule).
+>   - Inlining the binaries as base64 to avoid `connect-src 'self'` would add about 6.4 MB of JavaScript, parsed on every start.
+> - **Security rationale.**
+>   - `'wasm-unsafe-eval'` permits only WebAssembly compilation and instantiation. `script-src` still admits only bundled same-origin scripts.
+>   - `eval` and `Function` stay blocked. Perspective's single-threaded `Function()` fallback therefore fails closed, and `acquirePerspective()` rejects (§4.15).
+>   - `connect-src 'self'` adds only the app's own read-only asset origin (`http://tauri.localhost` on Windows, `tauri://localhost` elsewhere), which is not an exfiltration target. No remote origin is listed, so no remote binary can be fetched.
+>   - The residual risk is that code already running in the page could compile WebAssembly from bytes it holds. Such code can already run arbitrary script, so the added surface is small.
+>   - Tauri still appends its own hashes and nonces at build time, and A4 changes none of that.
+> - **Text to apply on sign-off (not before).**
+>   - §2, M2 list, `tauri.conf.json` item: "the `font-src` / `style-src` directives of `app.security.csp`" becomes "the `script-src`, `font-src`, `style-src`, `connect-src` and `worker-src` directives of `app.security.csp`, set to exactly the A4 string".
+>   - §4.2: "`app.security.csp` gains `font-src 'self'`" becomes "`app.security.csp` is exactly the A4 string". The no-`'unsafe-inline'` sentence stays.
+>   - §6 `WINDOW_CHROME_CONFIG_OK`: the two CSP assertions become one exact match, `assert csp == "<A4 string>", csp`. An exact match means `'unsafe-eval'`, `blob:` or a remote origin cannot slip in.
+>   - §7 (M2) gains a recorded, local, non-CI check. In `tauri dev` (or a `tauri build` binary) on Windows, a fixture acquires the engine through `acquirePerspective()` and loads one table into a `<perspective-viewer>`. The check passes when a document-level listener records zero `securitypolicyviolation` events and `perspectiveWorkerCount() == 1`. Any violation stops the PR. The fix is then an A4 revision with a new sign-off, never a wider directive added in code.
+>   - `devCsp` stays governed by Q3. If Q3 is approved, the dev string carries the same additions plus Q3's `style-src 'self' 'unsafe-inline'`.
+> - **While A4 is pending.**
+>   - M2 may implement §4.2 and §4.15 as written. Inside the Tauri window, `acquirePerspective()` then rejects, because WebAssembly compilation is blocked.
+>   - The jsdom tests still pass, and so do Edge runs against `vite preview`, which serves no CSP.
+>   - Whether M2 may merge in that state is part of the sign-off decision.
+> - **Platforms.** This reasoning covers WebView2 (Chromium), the v1 target. WebKit-based webviews (macOS, Linux) must pass the same §7 check before those targets ship.
+
 > **Relationship to SPEC-0005.** This Spec **replaces the SPEC-0005 visual layer and shell UX**: SPEC-0005 §4.1 (Obsidian tokens), the grid-tiling and top-bar parts of §4.2, the badge colors of §4.3 and the matching §7 items (Obsidian hex values, `--font-mono`, pinned pills, preset buttons). It **keeps, unchanged**:
 > - the frozen contracts in `apps/desktop/src/registry/contracts.ts` (SPEC-0005 §4.5 + A2, plus the SPEC-0011 identity shapes);
 > - the command grammar, parser and dispatcher (`command-bar/{catalog,parser,dispatcher,symbols}.ts`, which this Spec never edits). `command-bar/search.ts` is edited **only** by Amendment A1 (ranking, §4.10): its public signatures and every assertion of the protected `search.test.ts` are kept;
