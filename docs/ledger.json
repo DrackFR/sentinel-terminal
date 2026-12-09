@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "maintainer": "Tech Lead orchestrator (Architect role). Hand-maintained development ledger; see SPEC-0019 §4.2 for the schema.",
-  "updated_at": "2026-12-09T02:17:53Z",
+  "updated_at": "2026-12-09T02:43:51Z",
   "waves": [
     {
       "id": 0,
@@ -448,7 +448,7 @@
           "note": "M1 Tech Lead extension after 2 rounds: 3 residual blockers confirmed and fixed (f230746 Enter opens keyword/title matches again; f4d97c1 8px keyboard steps never shrink or jump an off-canvas panel; 27df664 reopened tabs and loaded screens re-resolve their FIGIs), verified APPROVE; rounds 0-2 not itemized here"
         }
       ],
-      "note": "Partially delivered (ledger has no milestone field): M1 merged via PR #19 (85379d7, 2026-12-08); TL visual check vs prototypes 01/03 passed for the chrome, panel bodies are placeholders by design in M1; follow-ups: issue #30. M2 not started (no branch, no PR): M2 is the Tauri window-chrome config (tauri.conf.json window keys + capabilities/window-chrome.json) plus the shared Perspective engine src/ui/engines/perspective.ts (SPEC-0020 §2, §4.2, §4.15); it needs SPEC-0006 (merged) and the pre-Wave-4 npm chore (PR #57, open), and must merge before any Wave 4 widget pack branches. Its CSP change is SPEC-0020 A4, PROPOSED (owner + TL sign-off pending). Issue #32 (DataHub late book subscribers) is a SPEC-0006 follow-up for live book panels, not an M2 prerequisite"
+      "note": "Partially delivered (ledger has no milestone field): M1 merged via PR #19 (85379d7, 2026-12-08); TL visual check vs prototypes 01/03 passed for the chrome, panel bodies are placeholders by design in M1; follow-ups: issue #30. M2 not started (no branch, no PR): M2 is the Tauri window-chrome config (tauri.conf.json window keys + capabilities/window-chrome.json) plus the shared Perspective engine src/ui/engines/perspective.ts (SPEC-0020 §2, §4.2, §4.15); it needs SPEC-0006 (merged) and the pre-Wave-4 npm chore (PR #57, merged 4571f26: @perspective-dev/* 5.12.0), and must merge before any Wave 4 widget pack branches. Its CSP change is SPEC-0020 A4, PROPOSED (owner + TL sign-off pending); M2 merges only after A4 is signed off and its built-binary CSP check passes (SPEC-0020 A3.4). Issue #32 (DataHub late book subscribers) is a SPEC-0006 follow-up for live book panels, not an M2 prerequisite"
     },
     {
       "id": "SPEC-0021",
