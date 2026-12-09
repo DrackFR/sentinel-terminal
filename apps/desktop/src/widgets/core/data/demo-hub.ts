@@ -24,6 +24,12 @@ export interface DemoHub extends DataHubClient {
   /** Called with `true` the first time an input is demo-served. Returns an unsubscribe. */
   onDemoChange(cb: (served: boolean) => void): () => void;
   /**
+   * True when `buffer` is a fixture this adapter returned from `queryArrowBatch`, false for a buffer
+   * the wrapped hub returned. Lets a widget label the data it actually shows: `demoServed` never flips
+   * back, so after a cold-start fallback it says nothing about a later real re-read.
+   */
+  isDemoBuffer(buffer: ArrayBuffer): boolean;
+  /**
    * True once the wrapped hub showed it is the mock (§4.6 condition (a): a `subscribeTopic` frame
    * with `sourceProvider === 'mock'`, or a zero-length `queryArrowBatch` result). Never set by a
    * rejection (condition (b)). Never flips back.
@@ -148,6 +154,7 @@ export function withDemoFallback(hub: DataHubClient, opts: DemoFallbackOptions =
   const listeners = new Set<(served: boolean) => void>();
   const mockListeners = new Set<() => void>();
   const demoSubs = new Set<Sub>();
+  const demoBuffers = new WeakSet<ArrayBuffer>();
   let served = false;
   let mock = false;
   let visible = true;
@@ -235,6 +242,10 @@ export function withDemoFallback(hub: DataHubClient, opts: DemoFallbackOptions =
       };
     },
 
+    isDemoBuffer(buffer) {
+      return demoBuffers.has(buffer);
+    },
+
     get mockDetected(): boolean {
       return mock;
     },
@@ -309,6 +320,7 @@ export function withDemoFallback(hub: DataHubClient, opts: DemoFallbackOptions =
         const demo = demoForQuery(request, symbolOf);
         if (demo === null) throw err;
         markServed(request.kind);
+        demoBuffers.add(demo);
         return demo;
       }
       if (buffer.byteLength === 0) {
@@ -316,6 +328,7 @@ export function withDemoFallback(hub: DataHubClient, opts: DemoFallbackOptions =
         const demo = demoForQuery(request, symbolOf);
         if (demo !== null) {
           markServed(request.kind);
+          demoBuffers.add(demo);
           return demo;
         }
       }

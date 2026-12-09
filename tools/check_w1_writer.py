@@ -60,8 +60,8 @@ This script guards what rustc cannot see, the configuration and the process arou
    ``AnalyticalStore`` or ``write_*_parquet`` delegate name, and any count of
    ``ParquetWriter::from_config`` or of ``disallowed_methods`` other than exactly one,
    both in ``ingest/storage_writer.rs``. Skipped while the host crate does not exist.
-   When it exists it needs its own forbid pass, which its one allow site would fail;
-   that is SPEC-0026's to settle.
+   The host's own forbid pass (pinned in the ``rust`` job) builds it with the
+   ``w1-forbid-pass`` feature, which compiles that one allow site out (SPEC-0026 §0.9.1).
 5. (Issue #90.) A tracked (``git ls-files``) ``.cargo/config.toml`` or ``.cargo/config``
    at any depth whose parsed keys (escapes decoded) include ``CLIPPY_*``,
    ``RUSTC_WRAPPER``, ``RUSTC_WORKSPACE_WRAPPER``, ``CARGO_ENCODED_RUSTFLAGS`` or
@@ -153,7 +153,10 @@ HOST_FORBIDDEN = (
 FROM_CONFIG = re.compile(r"ParquetWriter\s*::\s*from_config\b")
 # The only clippy invocations CI may run, by job, matched as whole `run:` lines.
 PINNED_CLIPPY = {
-    "rust": ("cargo clippy --workspace --exclude sentinel-desktop --all-targets --locked -- -D warnings",),
+    "rust": (
+        "cargo clippy --workspace --exclude sentinel-desktop --all-targets --locked -- -D warnings",
+        "cargo clippy -p sentinel-host --lib --bins --locked --features w1-forbid-pass -- -D warnings -F clippy::disallowed_methods",
+    ),
     "rust-desktop": (
         "cargo clippy -p sentinel-desktop --all-targets --locked -- -D warnings",
         "cargo clippy -p sentinel-desktop --lib --bins --locked -- -D warnings -F clippy::disallowed_methods",
@@ -807,6 +810,8 @@ jobs:
       # A comment never counts: cargo clippy --workspace -- -A clippy::all
       - name: clippy
         run: cargo clippy --workspace --exclude sentinel-desktop --all-targets --locked -- -D warnings
+      - name: W1 forbid pass (sentinel-host)
+        run: cargo clippy -p sentinel-host --lib --bins --locked --features w1-forbid-pass -- -D warnings -F clippy::disallowed_methods
       - name: test
         run: cargo test --workspace --exclude sentinel-desktop --locked
   rust-desktop:

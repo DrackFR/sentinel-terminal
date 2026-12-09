@@ -416,3 +416,35 @@ describe("dataset queries without params.symbol (review round 2)", () => {
     hub.dispose();
   });
 });
+
+describe("isDemoBuffer (v0.1 live wiring: the label follows the data shown)", () => {
+  it("is true only for fixtures the adapter served, never for a real buffer after a fallback", async () => {
+    let open = false;
+    const real = encodeRows(DATASET_SCHEMAS["ref.profile"], []);
+    const inner = fakeRealHub(real);
+    const hub = withDemoFallback(
+      {
+        ...inner,
+        queryArrowBatch: (r) => (open ? inner.queryArrowBatch(r) : Promise.reject({ kind: "not_ready", detail: { component: "storage" } })),
+      },
+      { frozen: true },
+    );
+    const demo = await hub.queryArrowBatch(ohlcv());
+    expect(hub.isDemoBuffer(demo)).toBe(true);
+    open = true;
+    const after = await hub.queryArrowBatch(ohlcv());
+    expect(after).toBe(real);
+    expect(hub.isDemoBuffer(after)).toBe(false);
+    // demoServed keeps its contract (never flips back); isDemoBuffer is per buffer.
+    expect(hub.demoServed).toBe(true);
+    hub.dispose();
+  });
+
+  it("marks the fixture a mock hub's zero-length answer is replaced with", async () => {
+    const hub = withDemoFallback(mockHub(), { frozen: true });
+    const buf = await hub.queryArrowBatch(ohlcv());
+    expect(buf.byteLength).toBeGreaterThan(0);
+    expect(hub.isDemoBuffer(buf)).toBe(true);
+    hub.dispose();
+  });
+});
