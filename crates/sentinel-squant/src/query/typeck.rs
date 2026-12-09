@@ -17,9 +17,9 @@ use super::ast::{
 use super::dates::{self, approx_days, check_duration, resolve_bound, Anchor, BoundKind};
 use super::error::{ErrorCode, QResult, QueryError, Span};
 use super::ir::{
-    fiscal_ordinal, CalSpec, Carrier, CumOp, EstPeriod, FaPeriod, FieldNode, LeafSpec, Lit,
-    MultiSpec, Node, PeriodSel, ROptions, ScalarFn, Scale, TExpr, TItem, TQuery, TUniverse, TsOp,
-    Ty, Window, XsOp,
+    fiscal_ordinal, CalSpec, Carrier, CumOp, DeltaKind, EstPeriod, FaPeriod, FieldNode, LeafSpec,
+    Lit, MultiSpec, Node, PeriodSel, ROptions, ScalarFn, Scale, TExpr, TItem, TQuery, TUniverse,
+    TsOp, Ty, Window, XsOp,
 };
 use super::lexer::DUnit;
 use super::parser::{self, AMBIGUOUS_AGGREGATES};
@@ -40,6 +40,8 @@ pub const MAX_FIELD_PARAMS: usize = 12;
 pub const MAX_LOOKUPS: usize = 16;
 /// Max `let`-expanded nodes.
 pub const MAX_NODES: usize = 20_000;
+/// Running budget of typed nodes built per query (3 × [`MAX_NODES`]; `E400`).
+pub const MAX_TYPED_NODES: usize = 60_000;
 /// Max expression depth.
 pub const MAX_DEPTH: u32 = 64;
 /// Max estimated output cells.
@@ -191,8 +193,9 @@ pub fn check(ast: &QueryAst, probe: &DatasetProbe, kw: &QueryKwargs) -> QResult<
         ));
     }
     let ast = apply_kwargs(ast, kw)?;
-    // §4.6.12 (A1-r3): bound `let` expansion before anything is expanded.
-    super::bounds::check_let_expansion(&ast)?;
+    // The single validation pass (caps, lexical rules, `let`-expansion bound with one
+    // running total) runs before anything else touches the AST, whatever its origin.
+    super::validate::validate_ast(&ast)?;
     let Some(as_of) = &ast.as_of else {
         return Err(QueryError::new(
             ErrorCode::MissingAsOf,
@@ -271,6 +274,10 @@ struct Checker<'a> {
     item_multi: bool,
     lookups: BTreeSet<String>,
     lookback_days: i64,
+    /// Span of the construct that set the largest look-back (`E127` on the scan start).
+    lookback_span: Span,
+    /// Typed nodes built so far (running budget, `E400`).
+    typed_nodes: usize,
     notes: Vec<String>,
     select_aliases: Vec<String>,
     key_aliases: Vec<String>,
@@ -601,6 +608,8 @@ impl<'a> Checker<'a> {
             item_multi: false,
             lookups: BTreeSet::new(),
             lookback_days: 0,
+            lookback_span: Span::default(),
+            typed_nodes: 0,
             notes: Vec::new(),
             select_aliases: Vec::new(),
             key_aliases: Vec::new(),
@@ -685,7 +694,7 @@ impl<'a> Checker<'a> {
             ));
         }
         // Where.
-        let mut where_pred: Option<TExpr> = None;
+        let mut preds: Vec<TExpr> = Vec::with_capacity(ast.wheres.len());
         for w in &ast.wheres {
             let t = self.expr(w, &Cx::default())?;
             if !matches!(t.ty, Ty::Bool | Ty::Null) {
@@ -695,13 +704,11 @@ impl<'a> Checker<'a> {
                     "`where` needs a boolean expression",
                 ));
             }
-            where_pred = Some(match where_pred {
-                None => t,
-                Some(prev) => {
-                    TExpr::new(Ty::Bool, Node::Bin(BinOp::And, Box::new(prev), Box::new(t)))
-                }
-            });
+            preds.push(t);
         }
+        // AND-combined as a balanced tree, so thousands of `where` stages (possible through
+        // AST JSON) never make a deep typed tree: depth grows with log2 of their number.
+        let where_pred = and_balanced(preds);
         // Group keys.
         let grouped = ast.group_by.is_some();
         let mut keys: Vec<TItem> = Vec::new();
@@ -755,11 +762,18 @@ impl<'a> Checker<'a> {
         };
         let mut calendars = vec![main, main];
         let mut cal_prefix = vec![0usize, 0usize];
+        // Span that produced each calendar (`E127` spans, review N8).
+        let main_span = ast
+            .dates
+            .as_ref()
+            .map(|d| d.span)
+            .or_else(|| ast.as_of.as_ref().map(|a| a.span))
+            .unwrap_or_default();
+        let mut cal_spans = vec![main_span, main_span];
         let opts = self.options(ast)?;
         let query_fill = ast.dates.as_ref().map_or(Fill::None, |d| d.fill);
         // Items.
         let mut items: Vec<TItem> = Vec::new();
-        let mut total_nodes = 0usize;
         for (idx, it) in ast.select.iter().enumerate() {
             self.item = ItemState::default();
             self.item_multi = false;
@@ -788,6 +802,7 @@ impl<'a> Checker<'a> {
                 } else {
                     calendars.push(spec);
                     cal_prefix.push(0);
+                    cal_spans.push(it.expr.span);
                     calendars.len() - 1
                 }
             } else {
@@ -808,18 +823,11 @@ impl<'a> Checker<'a> {
                     self.item.prefix = self.item.prefix.max(n as usize);
                     let days =
                         span_days(i64::from(n), self.step_unit(self.main_freq), it.expr.span)?;
-                    self.lookback_days = self.lookback_days.max(days);
+                    self.note_lookback(days, it.expr.span);
                 }
             }
             if let Some(p) = cal_prefix.get_mut(cal) {
                 *p = (*p).max(self.item.prefix);
-            }
-            total_nodes += t.size();
-            if total_nodes > MAX_NODES {
-                return Err(QueryError::too_large(
-                    "more than 20,000 expression nodes after `let` expansion",
-                    it.expr.span,
-                ));
             }
             let bare = bare_field(&it.expr);
             let unit = bare.map(|f| f.unit.as_str());
@@ -994,8 +1002,19 @@ impl<'a> Checker<'a> {
             datasets: self.datasets.clone(),
             lookups: self.lookups.clone(),
             lookback_days: self.lookback_days,
+            lookback_span: self.lookback_span,
+            cal_spans,
+            typed_nodes: self.typed_nodes,
             notes: self.notes.clone(),
         })
+    }
+
+    /// Records a look-back (days) and the span of the construct that needs it.
+    fn note_lookback(&mut self, days: i64, span: Span) {
+        if days > self.lookback_days {
+            self.lookback_days = days;
+            self.lookback_span = span;
+        }
     }
 
     fn step_unit(&self, f: Freq) -> DUnit {
@@ -1393,7 +1412,7 @@ impl<'a> Checker<'a> {
                 let base = self.universe(base, depth + 1)?;
                 self.need(DatasetId::EntityMap, u.span)?;
                 self.need(DatasetId::RawOhlcv, u.span)?;
-                self.lookback_days = self.lookback_days.max(span_days(63, DUnit::B, u.span)?);
+                self.note_lookback(span_days(63, DUnit::B, u.span)?, u.span);
                 TUniverse::Primary {
                     base: Box::new(base),
                 }
@@ -1411,6 +1430,15 @@ impl<'a> Checker<'a> {
     // -----------------------------------------------------------------------------------
 
     fn expr(&mut self, e: &Expr, cx: &Cx) -> QResult<TExpr> {
+        // Running budget (review N2/N3): typing is linear in the validated, `let`-expanded
+        // AST; this cap fails fast if any rewrite ever multiplies work.
+        self.typed_nodes += 1;
+        if self.typed_nodes > MAX_TYPED_NODES {
+            return Err(QueryError::too_large(
+                "more than 60,000 typed nodes",
+                e.span,
+            ));
+        }
         if cx.depth > MAX_DEPTH {
             return Err(QueryError::too_large(
                 "expression nested deeper than 64",
@@ -1879,31 +1907,20 @@ impl<'a> Checker<'a> {
                 let n = opt_int_arg(&bound, 1, span, 1, MAX_STEPS)?.unwrap_or(1);
                 let cxl = self.lag_cx(&arg_cx, n, span)?;
                 let x = self.num_arg(&bound, 0, &cxl, span)?;
-                let lag = TExpr::new(
-                    x.ty,
-                    Node::Lag {
-                        arg: Box::new(x.clone()),
+                // `x` is held once (A1-r2 review N2): no subtree is cloned per use.
+                Ok(TExpr::new(
+                    Ty::F64,
+                    Node::Delta {
+                        kind: if b == Builtin::TsDiff {
+                            DeltaKind::Diff
+                        } else {
+                            DeltaKind::Ratio
+                        },
+                        arg: Box::new(x),
                         n,
                         own_cut: true,
                     },
-                );
-                if b == Builtin::TsDiff {
-                    Ok(TExpr::new(
-                        Ty::F64,
-                        Node::Bin(BinOp::Sub, Box::new(x), Box::new(lag)),
-                    ))
-                } else {
-                    let ratio =
-                        TExpr::new(Ty::F64, Node::Bin(BinOp::Div, Box::new(x), Box::new(lag)));
-                    Ok(TExpr::new(
-                        Ty::F64,
-                        Node::Bin(
-                            BinOp::Sub,
-                            Box::new(ratio),
-                            Box::new(TExpr::new(Ty::F64, Node::Lit(Lit::F64(1.0)))),
-                        ),
-                    ))
-                }
+                ))
             }
             Builtin::TsRet => {
                 let n = int_arg(&bound, 0, span, 1, MAX_STEPS)?;
@@ -1912,22 +1929,14 @@ impl<'a> Checker<'a> {
                     Some(_) => self.num_arg(&bound, 1, &cxl, span)?,
                     None => self.default_field("px.close", span, &cxl)?,
                 };
-                let lag = TExpr::new(
-                    x.ty,
-                    Node::Lag {
-                        arg: Box::new(x.clone()),
+                Ok(TExpr::new(
+                    Ty::F64,
+                    Node::Delta {
+                        kind: DeltaKind::Ratio,
+                        arg: Box::new(x),
                         n,
                         own_cut: false,
                     },
-                );
-                let ratio = TExpr::new(Ty::F64, Node::Bin(BinOp::Div, Box::new(x), Box::new(lag)));
-                Ok(TExpr::new(
-                    Ty::F64,
-                    Node::Bin(
-                        BinOp::Sub,
-                        Box::new(ratio),
-                        Box::new(TExpr::new(Ty::F64, Node::Lit(Lit::F64(1.0)))),
-                    ),
                 ))
             }
             Builtin::Xs(n) => self.xs(n, &bound, span, cx, &arg_cx),
@@ -2006,7 +2015,7 @@ impl<'a> Checker<'a> {
             self.step_unit(self.main_freq)
         };
         c.lookback = add_days_checked(c.lookback, span_days(n, unit, span)?, span)?;
-        self.lookback_days = self.lookback_days.max(c.lookback);
+        self.note_lookback(c.lookback, span);
         if !cx.in_window {
             self.item.prefix = self.item.prefix.max(c.lag_steps);
         }
@@ -2144,7 +2153,7 @@ impl<'a> Checker<'a> {
         let mut wcx = cx.clone();
         wcx.in_window = true;
         wcx.lookback = add_days_checked(wcx.lookback, days, span)?;
-        self.lookback_days = self.lookback_days.max(wcx.lookback);
+        self.note_lookback(wcx.lookback, span);
         let op = match name {
             "ts.avg" => TsOp::Avg,
             "ts.sum" => TsOp::Sum,
@@ -2685,9 +2694,8 @@ impl<'a> Checker<'a> {
                     self.step_unit(self.item.freq.map_or(self.main_freq, |x| x.0))
                 };
                 let days = span_days(i64::from(*n), unit, *psp)?;
-                self.lookback_days =
-                    self.lookback_days
-                        .max(add_days_checked(cx.lookback, days, *psp)?);
+                let lb = add_days_checked(cx.lookback, days, *psp)?;
+                self.note_lookback(lb, *psp);
                 if !cx.in_window {
                     self.item.prefix = self.item.prefix.max(cx.lag_steps + *n as usize);
                 }
@@ -3477,6 +3485,24 @@ impl<'a> Checker<'a> {
             period,
             sel,
         })
+    }
+}
+
+/// `p0 AND p1 AND …` as a balanced tree (left part first; for up to three predicates this
+/// is the left-deep chain `(p0 AND p1) AND p2`).
+fn and_balanced(mut preds: Vec<TExpr>) -> Option<TExpr> {
+    match preds.len() {
+        0 => None,
+        1 => preds.pop(),
+        n => {
+            let right = preds.split_off(n - n / 2);
+            let l = and_balanced(preds)?;
+            let r = and_balanced(right)?;
+            Some(TExpr::new(
+                Ty::Bool,
+                Node::Bin(BinOp::And, Box::new(l), Box::new(r)),
+            ))
+        }
     }
 }
 

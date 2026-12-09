@@ -124,6 +124,18 @@ impl Params {
         self.bind(role, SqlValue::Bool(v))
     }
 
+    /// Number of distinct bound parameters so far.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.list.len()
+    }
+
+    /// No parameter bound yet.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.list.is_empty()
+    }
+
     /// Final list in `$n` order.
     #[must_use]
     pub fn into_vec(self) -> Vec<SqlParam> {
@@ -143,9 +155,28 @@ enum Part {
 }
 
 /// SQL text under construction (see the module docs for the safety argument).
+///
+/// It tracks an upper bound of its rendered length as it grows, so the planner can enforce
+/// its SQL byte budget in O(1) without rendering ([`Sql::len_bound`]).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Sql {
     parts: Vec<Part>,
+    len: usize,
+}
+
+/// Length sum clamped at `usize::MAX` (a size bound, never a cut-off).
+fn add_len(a: usize, b: usize) -> usize {
+    usize::try_from(a as u128 + b as u128).unwrap_or(usize::MAX)
+}
+
+/// Rendered length bound of a part (integers ≤ 20 bytes, `$n::VARCHAR` ≤ 30 bytes).
+fn part_len(p: &Part) -> usize {
+    match p {
+        Part::Static(s) => s.len(),
+        Part::Int(_) | Part::Count(_) => 20,
+        Part::Param(_) => 30,
+        Part::Path(p) => 2 + 2 * p.len(),
+    }
 }
 
 impl Sql {
@@ -163,33 +194,45 @@ impl Sql {
         x
     }
 
+    fn push(&mut self, p: Part) {
+        self.len = add_len(self.len, part_len(&p));
+        self.parts.push(p);
+    }
+
+    /// Upper bound of the rendered length in bytes (maintained incrementally).
+    #[must_use]
+    pub fn len_bound(&self) -> usize {
+        self.len
+    }
+
     /// Appends static text.
     pub fn s(&mut self, t: &'static str) -> &mut Self {
-        self.parts.push(Part::Static(t));
+        self.push(Part::Static(t));
         self
     }
 
     /// Appends a compiler-generated integer.
     pub fn n(&mut self, v: i64) -> &mut Self {
-        self.parts.push(Part::Int(v));
+        self.push(Part::Int(v));
         self
     }
 
     /// Appends a compiler-generated count.
     pub fn u(&mut self, v: usize) -> &mut Self {
-        self.parts.push(Part::Count(v));
+        self.push(Part::Count(v));
         self
     }
 
     /// Appends a bound parameter.
     pub fn p(&mut self, r: ParamRef) -> &mut Self {
-        self.parts.push(Part::Param(r));
+        self.push(Part::Param(r));
         self
     }
 
     /// Appends another fragment.
     pub fn a(&mut self, other: &Sql) -> &mut Self {
         self.parts.extend(other.parts.iter().cloned());
+        self.len = add_len(self.len, other.len);
         self
     }
 
@@ -207,7 +250,7 @@ impl Sql {
         p.push('/');
         p.push_str(d.name());
         p.push_str("/**/*.parquet");
-        self.parts.push(Part::Path(p));
+        self.push(Part::Path(p));
         self
     }
 

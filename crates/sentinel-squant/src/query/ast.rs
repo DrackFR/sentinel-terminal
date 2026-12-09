@@ -661,28 +661,31 @@ impl QueryAst {
     }
 
     /// Reads canonical AST JSON with the bounds of §4.6.12 (A1-r3 MF-7), on the compiler
-    /// thread, in this order and before any recursive work:
-    /// 1. byte length ≤ [`AST_JSON_MAX_BYTES`] (`E421`);
+    /// worker, in this order and before any recursive work:
+    /// 1. byte length ≤ [`AST_JSON_MAX_BYTES`] (`E421`), checked before the text is copied;
     /// 2. an iterative pre-scan (no recursion, string contents skipped) of nesting depth ≤
     ///    [`AST_JSON_MAX_DEPTH`] and ≤ [`AST_JSON_MAX_VALUES`] values (`E421`, byte offset span);
     /// 3. `serde_json` deserialisation with its recursion limit disabled — the pre-scan already
-    ///    bounds the depth — on the compiler thread ([`super::COMPILER_STACK_BYTES`]); a schema
+    ///    bounds the depth — on the compiler worker ([`super::COMPILER_STACK_BYTES`]); a schema
     ///    mismatch fails `E405`;
-    /// 4. the parser's own caps on the result: depth ≤ 64 and ≤ 20,000 expression nodes
-    ///    (`E400`). The `let`-expansion bound is checked by every compilation.
+    /// 4. [`super::validate::validate_ast`], the same pass as for parsed text: depth ≤ 64,
+    ///    ≤ 20,000 nodes, the stage, list, argument and string caps, lexical rules, duplicate
+    ///    `let` names, canonical timestamps, and the `let`-expansion bound;
+    /// 5. canonical form: printing the AST as SQQ and parsing it back must give the same AST
+    ///    (`E405` otherwise), so anything accepted here is something the text grammar
+    ///    produces, and one query has one `query_hash`.
     pub fn from_json(json: &str) -> QResult<Self> {
-        super::on_compiler_stack(&|| Self::from_json_on_current_thread(json))
+        if json.len() > AST_JSON_MAX_BYTES {
+            return Err(json_too_large(json.len()));
+        }
+        let json = json.to_owned();
+        super::run_on_compiler(move || Self::from_json_on_current_thread(&json))
     }
 
-    /// [`QueryAst::from_json`] without the dedicated thread (stack-margin test).
-    #[doc(hidden)]
-    pub fn from_json_on_current_thread(json: &str) -> QResult<Self> {
+    /// [`QueryAst::from_json`] on the calling thread (crate-internal).
+    pub(crate) fn from_json_on_current_thread(json: &str) -> QResult<Self> {
         if json.len() > AST_JSON_MAX_BYTES {
-            return Err(QueryError::new(
-                ErrorCode::AstInputTooLarge,
-                Span::new(AST_JSON_MAX_BYTES, json.len()),
-                "AST JSON larger than 256 KiB",
-            ));
+            return Err(json_too_large(json.len()));
         }
         prescan_json(json.as_bytes())?;
         let mut de = serde_json::Deserializer::from_str(json);
@@ -700,14 +703,24 @@ impl QueryAst {
         };
         let ast = Self::deserialize(&mut de).map_err(invalid)?;
         de.end().map_err(invalid)?;
-        if ast.version != AST_VERSION {
+        super::validate::validate_ast(&ast)?;
+        // Canonical form: the AST must be a fixed point of print → parse.
+        let printed = query_to_sqq(&ast);
+        let reparsed = super::parser::parse_canonical(&printed).map_err(|e| {
+            QueryError::new(
+                e.code,
+                Span::default(),
+                format!("AST JSON is not canonical SQQ: {}", e.message),
+            )
+        })?;
+        if reparsed.to_canonical_json()? != ast.to_canonical_json()? {
             return Err(QueryError::new(
                 ErrorCode::InvalidAst,
                 Span::default(),
-                "unsupported AST version",
-            ));
+                "AST JSON is not in canonical form (printing and re-parsing it gives a different AST)",
+            )
+            .with_hint("build the AST with the SQQ parser or the SDK builder"));
         }
-        super::bounds::check_ast_shape(&ast)?;
         Ok(ast)
     }
 
@@ -727,6 +740,14 @@ impl QueryAst {
 
 /// Maximum canonical AST JSON size (§4.6.12, `E421`).
 pub const AST_JSON_MAX_BYTES: usize = 256 * 1024;
+
+fn json_too_large(len: usize) -> QueryError {
+    QueryError::new(
+        ErrorCode::AstInputTooLarge,
+        Span::new(AST_JSON_MAX_BYTES, len),
+        "AST JSON larger than 256 KiB",
+    )
+}
 /// Maximum JSON values in canonical AST JSON (§4.6.12, `E421`).
 pub const AST_JSON_MAX_VALUES: usize = 200_000;
 /// `D_max`: the JSON nesting depth of the deepest canonical AST of depth 64 (§4.6.12, frozen

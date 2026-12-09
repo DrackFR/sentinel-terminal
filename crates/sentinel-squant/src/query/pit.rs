@@ -22,19 +22,19 @@ pub fn validate(q: &TQuery) -> QResult<()> {
     let as_of_ns = q.anchor.as_of_ns();
     let a = q.anchor.date;
     for (i, c) in q.calendars.iter().enumerate().skip(1) {
-        check_date(c.lo, Span::default(), "calendar start")?;
-        check_date(c.hi, Span::default(), "calendar end")?;
-        let lo_ts = eval_ts_ns(c.lo, as_of_ns)
-            .ok_or_else(|| out_of_range(Span::default(), "calendar start"))?;
-        let hi_ts = eval_ts_ns(c.hi, as_of_ns)
-            .ok_or_else(|| out_of_range(Span::default(), "calendar end"))?;
+        let span = q.cal_spans.get(i).copied().unwrap_or_default();
+        check_date(c.lo, span, "calendar start")?;
+        check_date(c.hi, span, "calendar end")?;
+        let lo_ts =
+            eval_ts_ns(c.lo, as_of_ns).ok_or_else(|| out_of_range(span, "calendar start"))?;
+        let hi_ts = eval_ts_ns(c.hi, as_of_ns).ok_or_else(|| out_of_range(span, "calendar end"))?;
         if lo_ts > as_of_ns || hi_ts > as_of_ns {
             return Err(bug("calendar cut-off after as_of"));
         }
         if i >= 2 && c.hi > a {
             return Err(QueryError::new(
                 ErrorCode::DateAfterAsOf,
-                Span::default(),
+                span,
                 "a per-field calendar ends after the `as_of` date",
             ));
         }

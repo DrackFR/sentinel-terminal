@@ -164,6 +164,12 @@ pub fn lex(src: &str) -> QResult<Vec<Token>> {
             "SQQ text is larger than 16 KiB",
         ));
     }
+    lex_unbounded(src)
+}
+
+/// [`lex`] without the 16 KiB text cap: only for re-parsing the canonical print of an AST
+/// that arrived as JSON (already bounded by the 256 KiB JSON cap and [`super::validate`]).
+pub(crate) fn lex_unbounded(src: &str) -> QResult<Vec<Token>> {
     let mut lx = Lexer {
         src,
         b: src.as_bytes(),

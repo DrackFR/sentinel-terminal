@@ -110,6 +110,20 @@ pub fn parse(src: &str) -> QResult<QueryAst> {
     Ok(ast)
 }
 
+/// Re-parses the canonical print of an AST that arrived as JSON (no 16 KiB text cap; the
+/// JSON reader's byte cap and [`super::validate`] bound it). Used by the canonical
+/// fixed-point check of [`super::ast::QueryAst::from_json`].
+pub(crate) fn parse_canonical(src: &str) -> QResult<QueryAst> {
+    let toks = super::lexer::lex_unbounded(src)?;
+    let mut p = Parser {
+        toks,
+        pos: 0,
+        depth: 0,
+        pending: None,
+    };
+    p.query()
+}
+
 /// Parses a standalone universe expression (used for `saved(...)` bodies).
 pub fn parse_uexpr(src: &str) -> QResult<UExpr> {
     let toks = lex(src)?;

@@ -7,6 +7,7 @@
 use std::collections::BTreeSet;
 
 use jiff::civil::Date;
+use sha2::{Digest, Sha256};
 
 use super::ast::{Adjust, BinOp, Freq, MetaKind, Pit, SetOp, Shape};
 use super::dates::Anchor;
@@ -333,12 +334,28 @@ pub enum ScalarFn {
 }
 
 /// Typed expression.
+///
+/// `h` is a structural identity (128 bits of SHA-256 over the type, the node's own data
+/// and the children's identities), computed once in [`TExpr::new`]. The planner keys its
+/// caches and its per-frame evaluation memo on it, so equal subtrees are planned once and
+/// no key is ever proportional to a subtree's size.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TExpr {
     /// Value type.
     pub ty: Ty,
     /// Node.
     pub node: Node,
+    /// Structural identity (see the type docs).
+    pub h: u128,
+}
+
+/// `ts.diff` (`x - lag(x, n)`) or `ts.pct_change` / `ts.ret` (`x / lag(x, n) - 1`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DeltaKind {
+    /// Difference.
+    Diff,
+    /// Relative change.
+    Ratio,
 }
 
 /// IR nodes.
@@ -372,6 +389,14 @@ pub enum Node {
         n: i64,
         own_cut: bool,
     },
+    /// `x` combined with its own lag; `x` is held once (never cloned per use), so nested
+    /// `ts.diff`/`ts.pct_change`/`ts.ret` stay linear in size.
+    Delta {
+        kind: DeltaKind,
+        arg: Box<TExpr>,
+        n: i64,
+        own_cut: bool,
+    },
     Xs {
         op: XsOp,
         args: Vec<TExpr>,
@@ -394,10 +419,17 @@ pub enum Node {
 }
 
 impl TExpr {
-    /// Builds a node.
+    /// Builds a node (computing its structural identity from its children's).
     #[must_use]
     pub fn new(ty: Ty, node: Node) -> Self {
-        Self { ty, node }
+        let h = structural_hash(ty, &node);
+        Self { ty, node, h }
+    }
+
+    /// Direct children, in evaluation order.
+    #[must_use]
+    pub fn children(&self) -> Vec<&TExpr> {
+        node_children(&self.node)
     }
 
     /// Visits every sub-expression (pre-order).
@@ -427,12 +459,14 @@ impl TExpr {
             }
             Node::Cum { arg, .. }
             | Node::Lag { arg, .. }
+            | Node::Delta { arg, .. }
             | Node::Of { arg, .. }
             | Node::Fill { arg, .. } => arg.walk(f),
         }
     }
 
-    /// Visits every sub-expression mutably (pre-order).
+    /// Visits every sub-expression mutably (pre-order). Test-only use: the structural
+    /// identity `h` is not recomputed, so a mutated tree must not be planned.
     pub fn walk_mut(&mut self, f: &mut dyn FnMut(&mut TExpr)) {
         f(self);
         match &mut self.node {
@@ -461,6 +495,7 @@ impl TExpr {
             }
             Node::Cum { arg, .. }
             | Node::Lag { arg, .. }
+            | Node::Delta { arg, .. }
             | Node::Of { arg, .. }
             | Node::Fill { arg, .. } => {
                 arg.walk_mut(f);
@@ -740,6 +775,12 @@ pub struct TQuery {
     pub lookups: BTreeSet<String>,
     /// Largest window / lookback in calendar days (scan extension).
     pub lookback_days: i64,
+    /// Span of the construct with the largest look-back.
+    pub lookback_span: super::error::Span,
+    /// Span of the stage or item that produced each calendar (parallel to `calendars`).
+    pub cal_spans: Vec<super::error::Span>,
+    /// Typed nodes built by the type checker.
+    pub typed_nodes: usize,
     /// Explain notes (resolved dates, let expansion, alias canonicalisation).
     pub notes: Vec<String>,
 }
@@ -754,4 +795,70 @@ pub fn meta_col(m: MetaKind) -> &'static str {
         MetaKind::VintageId => "vi",
         MetaKind::Currency => "cu",
     }
+}
+
+/// Direct children of a node, in evaluation order.
+fn node_children(node: &Node) -> Vec<&TExpr> {
+    match node {
+        Node::Lit(_)
+        | Node::Field(_)
+        | Node::Member(_)
+        | Node::EvalDate
+        | Node::ItemRef(_)
+        | Node::KeyRef(_) => Vec::new(),
+        Node::Neg(e) | Node::Not(e) | Node::DateShift(e, ..) | Node::In(e, ..) => vec![e],
+        Node::Bin(_, a, b) => vec![a, b],
+        Node::Between(a, b, c, _) => vec![a, b, c],
+        Node::Call(_, args) | Node::TsWin { args, .. } => args.iter().collect(),
+        Node::Xs { args, by, .. } => args.iter().chain(by.iter()).collect(),
+        Node::Cum { arg, .. }
+        | Node::Lag { arg, .. }
+        | Node::Delta { arg, .. }
+        | Node::Of { arg, .. }
+        | Node::Fill { arg, .. } => vec![arg],
+    }
+}
+
+/// Structural identity of a node (see [`TExpr`]).
+fn structural_hash(ty: Ty, node: &Node) -> u128 {
+    let mut d = Sha256::new();
+    let own = match node {
+        Node::Lit(l) => format!("lit|{l:?}"),
+        Node::Field(f) => format!("field|{}|{:?}|{:?}", f.leaf_key(), f.meta, f.fill),
+        Node::Member(c) => format!("member|{c}"),
+        Node::Neg(_) => "neg".to_owned(),
+        Node::Not(_) => "not".to_owned(),
+        Node::Bin(op, ..) => format!("bin|{op:?}"),
+        Node::DateShift(_, n, u) => format!("shift|{n}|{u:?}"),
+        Node::In(_, lits, neg) => format!("in|{neg}|{lits:?}"),
+        Node::Between(.., neg) => format!("between|{neg}"),
+        Node::Call(f, args) => format!("call|{f:?}|{}", args.len()),
+        Node::TsWin {
+            op,
+            args,
+            win,
+            min_obs,
+        } => format!("tswin|{op:?}|{win:?}|{min_obs}|{}", args.len()),
+        Node::Cum { op, .. } => format!("cum|{op:?}"),
+        Node::Lag { n, own_cut, .. } => format!("lag|{n}|{own_cut}"),
+        Node::Delta {
+            kind, n, own_cut, ..
+        } => format!("delta|{kind:?}|{n}|{own_cut}"),
+        Node::Xs { op, args, by } => format!("xs|{op:?}|{}|{}", args.len(), by.len()),
+        Node::Of { figi, .. } => format!("of|{figi}"),
+        Node::EvalDate => "evaldate".to_owned(),
+        Node::Fill { steps, .. } => format!("fill|{steps}"),
+        Node::ItemRef(i) => format!("itemref|{i}"),
+        Node::KeyRef(i) => format!("keyref|{i}"),
+    };
+    d.update(format!("{ty:?}|{own}").as_bytes());
+    let children = node_children(node);
+    for c in children {
+        d.update(b"|");
+        d.update(c.h.to_le_bytes());
+    }
+    let out = d.finalize();
+    let mut b = [0u8; 16];
+    b.copy_from_slice(&out[..16]);
+    u128::from_le_bytes(b)
 }
