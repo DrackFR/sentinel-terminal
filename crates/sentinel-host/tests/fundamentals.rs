@@ -619,3 +619,80 @@ async fn the_sec_contact_never_leaves_the_vault_except_as_the_user_agent() {
         .iter()
         .all(|(_, ua)| ua.as_deref() == Some(CANARY_CONTACT)));
 }
+
+/// FA (`fa.statements`) end to end: the host syncs EDGAR facts into the store, the same
+/// read the desktop performs (`latest_per_key` at `as_of`) feeds `build_statement`, and
+/// the annual income statement is "as restated" yet never shows a publication that was
+/// not yet public at `as_of` (D3: no look-ahead).
+#[tokio::test]
+async fn cmd_fa_statements_come_from_synced_facts_as_restated_without_look_ahead() {
+    use sentinel_core::fundamentals::{build_statement, Freq, Statement};
+
+    let sec = sec_double(false, false);
+    let t = ready(&sec).await;
+    data_ready(run(&t, fundamentals_req(FIGI_SYNF, "SYNF", "US", false)).await);
+    sec.set(FACTS_PATH, &company_facts(true, false));
+    t.clock.advance(SignedDuration::from_mins(2));
+    data_ready(run(&t, fundamentals_req(FIGI_SYNF, "SYNF", "US", true)).await);
+
+    let store = AnalyticalStore::open(&storage(t.dir.path())).await.unwrap();
+    // The annual revenue cells `(period_label, value)` of the statement at `as_of`.
+    let annual_revenue = |as_of: &str| {
+        let store = &store;
+        let as_of = ts(as_of);
+        async move {
+            let facts = store
+                .query_fundamental_facts_arrow(&issuer(), &[], as_of, true)
+                .await
+                .unwrap();
+            let out = build_statement(
+                &issuer(),
+                facts.record_batch(),
+                Statement::Income,
+                Freq::Annual,
+                5,
+                None,
+                as_of,
+            );
+            out.map(|out| {
+                let text = |n: &str| {
+                    out.column_by_name(n)
+                        .unwrap()
+                        .as_any()
+                        .downcast_ref::<StringArray>()
+                        .unwrap()
+                        .clone()
+                };
+                let (ids, labels) = (text("line_id"), text("period_label"));
+                let values = out
+                    .column_by_name("value")
+                    .unwrap()
+                    .as_any()
+                    .downcast_ref::<Float64Array>()
+                    .unwrap()
+                    .clone();
+                (0..out.num_rows())
+                    .filter(|&i| ids.value(i) == "revenue" && !values.is_null(i))
+                    .map(|i| (labels.value(i).to_owned(), values.value(i)))
+                    .collect::<Vec<_>>()
+            })
+        }
+    };
+
+    // After the 10-K/A (known 2025-01-15 22:00Z) FY2024 is restated; FY2023 is the
+    // 10-K's comparative.
+    let restated = annual_revenue("2100-01-01T00:00:00Z").await.unwrap();
+    assert_eq!(
+        restated,
+        vec![("FY2023".to_owned(), 383.0e9), ("FY2024".to_owned(), 391.5e9)]
+    );
+    // One second before the amendment became public the original 10-K still stands.
+    let original = annual_revenue("2025-01-15T21:59:59Z").await.unwrap();
+    assert_eq!(
+        original,
+        vec![("FY2023".to_owned(), 383.0e9), ("FY2024".to_owned(), 391.0e9)]
+    );
+    // Before the 10-K itself (known 2024-11-01 10:01:36Z) there is no annual column.
+    let before_10k = annual_revenue("2024-11-01T10:01:35Z").await.unwrap();
+    assert!(before_10k.is_empty(), "{before_10k:?}");
+}
