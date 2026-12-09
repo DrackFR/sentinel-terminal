@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>SYNTHETIC European Central Bank press releases</title>
+    <link>https://www.ecb.europa.eu/synthetic/press.html</link>
+    <description>SYNTHETIC channel description for the ECB press feed</description>
+    <language>en</language>
+    <item>
+      <title>SYNTHETIC ECB announces amended synthetic monetary policy decision</title>
+      <link>https://www.ecb.europa.eu//press/pr/date/2026/html/ecb.synthetic261207~a1.en.html</link>
+      <guid>https://www.ecb.europa.eu//press/pr/date/2026/html/ecb.synthetic261207~a1.en.html</guid>
+      <pubDate>Mon, 07 Dec 2026 14:15:00 +0100</pubDate>
+    </item>
+    <item>
+      <title>SYNTHETIC ECB publishes synthetic annual report</title>
+      <link>https://www.ecb.europa.eu//pub/pdf/annrep/ecb.synthetic_ar2026~b2.en.pdf</link>
+      <guid>https://www.ecb.europa.eu//pub/pdf/annrep/ecb.synthetic_ar2026~b2.en.pdf</guid>
+      <pubDate>Fri, 04 Dec 2026 10:00:00 +0100</pubDate>
+    </item>
+  </channel>
+</rss>

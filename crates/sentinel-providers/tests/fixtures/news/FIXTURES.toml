@@ -1,0 +1,425 @@
+# SPEC-0032 §4.12.3: provenance inventory of tests/fixtures/news (delegated by
+# SPEC-0028 Amendment A1). Every payload is synthetic, hand-written or generated for
+# these tests; no real headline, lead, body or vendor response is committed.
+# `status` is the HTTP status the fixture stands for. `test_mirror` is a test-only
+# provider id used to exercise cross-provider de-duplication.
+
+[[fixture]]
+path = "bcb_press/copom_empty.xml"
+provider = "bcb_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "bcb_press/copom_error.xml"
+provider = "bcb_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "bcb_press/copom_revision.xml"
+provider = "bcb_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "bcb_press/copom_success.xml"
+provider = "bcb_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "bcb_press/notas_empty.xml"
+provider = "bcb_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "bcb_press/notas_error.xml"
+provider = "bcb_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "bcb_press/notas_revision.xml"
+provider = "bcb_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "bcb_press/notas_success.xml"
+provider = "bcb_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "ecb_press/empty.xml"
+provider = "ecb_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "ecb_press/error.xml"
+provider = "ecb_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "ecb_press/revision.xml"
+provider = "ecb_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "ecb_press/success.xml"
+provider = "ecb_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "fed_press/empty.xml"
+provider = "fed_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "fed_press/error.xml"
+provider = "fed_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "fed_press/revision.xml"
+provider = "fed_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "fed_press/success.xml"
+provider = "fed_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "ibge_news/empty.json"
+provider = "ibge_news"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "ibge_news/error.json"
+provider = "ibge_news"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "ibge_news/revision.json"
+provider = "ibge_news"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "ibge_news/success.json"
+provider = "ibge_news"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "identity/bcb_pair_copom.xml"
+provider = "bcb_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "identity/bcb_pair_notas.xml"
+provider = "bcb_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "identity/bcb_pair_notas_changed.xml"
+provider = "bcb_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "identity/capture_a.xml"
+provider = "fed_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "identity/capture_b.xml"
+provider = "fed_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "identity/capture_c.xml"
+provider = "fed_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "identity/cross_provider_fed.xml"
+provider = "fed_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "identity/cross_provider_mirror.xml"
+provider = "test_mirror"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "identity/duplicate_guid.xml"
+provider = "fed_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "identity/new_guid_same_url.xml"
+provider = "fed_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "identity/same_url_other_guid.xml"
+provider = "fed_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "sec_press/empty.xml"
+provider = "sec_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "sec_press/error.xml"
+provider = "sec_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "sec_press/revision.xml"
+provider = "sec_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "sec_press/success.xml"
+provider = "sec_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "shared/link_data.xml"
+provider = "fed_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "shared/link_foreign_host.xml"
+provider = "fed_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "shared/link_http.xml"
+provider = "fed_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "shared/link_https_listed.xml"
+provider = "fed_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "shared/link_ipv4_literal.xml"
+provider = "fed_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "shared/link_ipv6_literal.xml"
+provider = "fed_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "shared/link_javascript.xml"
+provider = "fed_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "shared/link_port_8443.xml"
+provider = "fed_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "shared/link_userinfo.xml"
+provider = "fed_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "shared/sanitize_html_description.xml"
+provider = "fed_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "shared/text_bidi_zero_width.xml"
+provider = "fed_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "shared/time_cdata_pubdate.xml"
+provider = "fed_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "shared/time_date_only_pubdate.xml"
+provider = "fed_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "shared/time_future_pubdate.xml"
+provider = "fed_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "shared/time_stale_item.xml"
+provider = "fed_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "shared/time_zoneless_pubdate.xml"
+provider = "fed_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "shared/xml_attribute_8192.xml"
+provider = "fed_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "shared/xml_attribute_8193.xml"
+provider = "fed_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "shared/xml_charref_above_max.xml"
+provider = "fed_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "shared/xml_charref_surrogate.xml"
+provider = "fed_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "shared/xml_charref_zero.xml"
+provider = "fed_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "shared/xml_depth_32.xml"
+provider = "fed_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "shared/xml_depth_33.xml"
+provider = "fed_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "shared/xml_doctype_billion_laughs.xml"
+provider = "fed_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "shared/xml_doctype_internal_subset.xml"
+provider = "fed_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "shared/xml_doctype_xxe.xml"
+provider = "fed_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "shared/xml_encoding_shift_jis.xml"
+provider = "fed_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "shared/xml_encoding_windows_1252.xml"
+provider = "fed_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "shared/xml_invalid_utf8_undeclared.xml"
+provider = "fed_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "shared/xml_pi_after_root.xml"
+provider = "fed_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "shared/xml_root_html.xml"
+provider = "fed_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "shared/xml_root_rss_091.xml"
+provider = "fed_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "shared/xml_text_node_65537.xml"
+provider = "fed_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "shared/xml_unknown_entity.xml"
+provider = "fed_press"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "volume/rss_600.xml"
+provider = "fed_press"
+origin = "synthetic"
+status = 200

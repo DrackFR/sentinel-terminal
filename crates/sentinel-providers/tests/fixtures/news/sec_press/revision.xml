@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <channel>
+    <title>SYNTHETIC SEC press releases</title>
+    <link>https://www.sec.gov/synthetic/newsroom</link>
+    <description>SYNTHETIC channel description for the SEC press feed</description>
+    <language>en</language>
+    <item>
+      <title>SYNTHETIC SEC charges synthetic issuer one</title>
+      <link>https://www.sec.gov/newsroom/press-releases/synthetic-2026-101</link>
+      <description>SYNTHETIC SEC lead one that is never kept because leads are not allowed.</description>
+      <pubDate>Mon, 07 Dec 2026 10:00:00 -0500</pubDate>
+      <dc:creator>SYNTHETIC CREATOR NAME</dc:creator>
+      <guid isPermaLink="false">5f0c1a2e-0000-4000-8000-000000000101</guid>
+    </item>
+    <item>
+      <title>SYNTHETIC SEC adopts amended synthetic rule two</title>
+      <link>https://www.sec.gov/newsroom/press-releases/synthetic-2026-102</link>
+      <description>SYNTHETIC SEC lead two that is never kept because leads are not allowed.</description>
+      <pubDate>Thu, 03 Dec 2026 16:45:00 -0500</pubDate>
+      <dc:creator>SYNTHETIC CREATOR NAME</dc:creator>
+      <guid isPermaLink="false">5f0c1a2e-0000-4000-8000-000000000102</guid>
+    </item>
+  </channel>
+</rss>

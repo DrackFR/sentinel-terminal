@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0">
+  <channel>
+    <title>SYNTHETIC identity test feed</title>
+    <link>https://www.federalreserve.gov/synthetic/identity.htm</link>
+    <description>SYNTHETIC channel description for identity fixtures</description>
+    <item>
+      <title>SYNTHETIC Board announces edited synthetic action alpha under a new guid</title>
+      <link>https://www.federalreserve.gov/newsevents/pressreleases/synthetic-20261207a.htm</link>
+      <guid>https://www.federalreserve.gov/newsevents/pressreleases/synthetic-20261207a-alt.htm</guid>
+      <pubDate>Mon, 07 Dec 2026 15:05:00 GMT</pubDate>
+    </item>
+  </channel>
+</rss>

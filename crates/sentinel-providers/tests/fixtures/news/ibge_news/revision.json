@@ -1,0 +1,70 @@
+{
+  "count": 4,
+  "page": 1,
+  "totalPages": 1,
+  "nextPage": 2,
+  "previousPage": 0,
+  "showingFrom": 1,
+  "showingTo": 4,
+  "items": [
+    {
+      "id": 1001,
+      "tipo": "Release",
+      "titulo": "SYNTHETIC IBGE release sintetico 1001 revisado",
+      "introducao": "SYNTHETIC introducao do release sintetico 1001.",
+      "data_publicacao": "07/12/2026 10:00:00",
+      "produto_id": 0,
+      "produtos": "",
+      "editorias": "economicas",
+      "imagens": "{\"image_intro\":\"images/agenciadenoticias/synthetic/synthetic-1001.jpg\"}",
+      "produtos_relacionados": "",
+      "destaque": false,
+      "link": "https://agenciadenoticias.ibge.gov.br/agencia-sala-de-imprensa/2013-agencia-de-noticias/releases/synthetic-1001-release.html"
+    }
+    ,
+    {
+      "id": 1002,
+      "tipo": "Noticia",
+      "titulo": "SYNTHETIC IBGE noticia sintetica economica 1002",
+      "introducao": "SYNTHETIC introducao da noticia sintetica 1002.",
+      "data_publicacao": "04/12/2026 09:00:00",
+      "produto_id": 0,
+      "produtos": "",
+      "editorias": "economicas",
+      "imagens": "{\"image_intro\":\"images/agenciadenoticias/synthetic/synthetic-1002.jpg\"}",
+      "produtos_relacionados": "",
+      "destaque": false,
+      "link": "https://agenciadenoticias.ibge.gov.br/agencia-noticias/2012-agencia-de-noticias/noticias/synthetic-1002-noticia.html"
+    }
+    ,
+    {
+      "id": 1003,
+      "tipo": "Noticia",
+      "titulo": "SYNTHETIC IBGE noticia sintetica social 1003",
+      "introducao": "SYNTHETIC introducao da noticia sintetica 1003.",
+      "data_publicacao": "03/12/2026 11:00:00",
+      "produto_id": 0,
+      "produtos": "",
+      "editorias": "sociais",
+      "imagens": "{\"image_intro\":\"images/agenciadenoticias/synthetic/synthetic-1003.jpg\"}",
+      "produtos_relacionados": "",
+      "destaque": false,
+      "link": "https://agenciadenoticias.ibge.gov.br/agencia-noticias/2012-agencia-de-noticias/noticias/synthetic-1003-noticia.html"
+    }
+    ,
+    {
+      "id": 1004,
+      "tipo": "Release",
+      "titulo": "SYNTHETIC IBGE release sintetico inseguro 1004",
+      "introducao": "SYNTHETIC introducao do release sintetico 1004.",
+      "data_publicacao": "02/12/2026 10:00:00",
+      "produto_id": 0,
+      "produtos": "",
+      "editorias": "economicas",
+      "imagens": "{\"image_intro\":\"images/agenciadenoticias/synthetic/synthetic-1004.jpg\"}",
+      "produtos_relacionados": "",
+      "destaque": false,
+      "link": "http://agenciadenoticias.ibge.gov.br/agencia-sala-de-imprensa/2013-agencia-de-noticias/releases/synthetic-1004-release.html"
+    }
+  ]
+}

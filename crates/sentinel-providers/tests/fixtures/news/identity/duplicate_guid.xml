@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0">
+  <channel>
+    <title>SYNTHETIC identity test feed</title>
+    <link>https://www.federalreserve.gov/synthetic/identity.htm</link>
+    <description>SYNTHETIC channel description for identity fixtures</description>
+    <item>
+      <title>SYNTHETIC duplicate guid version one</title>
+      <link>https://www.federalreserve.gov/newsevents/pressreleases/synthetic-dup-1.htm</link>
+      <guid>https://www.federalreserve.gov/newsevents/pressreleases/synthetic-dup-1.htm</guid>
+      <description>SYNTHETIC lead one for the duplicate guid</description>
+      <pubDate>Mon, 07 Dec 2026 11:00:00 GMT</pubDate>
+    </item>
+    <item>
+      <title>SYNTHETIC duplicate guid version two</title>
+      <link>https://www.federalreserve.gov/newsevents/pressreleases/synthetic-dup-1.htm</link>
+      <guid>https://www.federalreserve.gov/newsevents/pressreleases/synthetic-dup-1.htm</guid>
+      <description>SYNTHETIC lead two for the duplicate guid</description>
+      <pubDate>Mon, 07 Dec 2026 11:00:00 GMT</pubDate>
+    </item>
+  </channel>
+</rss>

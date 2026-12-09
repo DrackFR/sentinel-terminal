@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE rss [
+  <!ENTITY l0 "SYNTHETIC">
+  <!ENTITY l1 "&l0;&l0;&l0;&l0;&l0;&l0;&l0;&l0;&l0;&l0;">
+  <!ENTITY l2 "&l1;&l1;&l1;&l1;&l1;&l1;&l1;&l1;&l1;&l1;">
+  <!ENTITY l3 "&l2;&l2;&l2;&l2;&l2;&l2;&l2;&l2;&l2;&l2;">
+  <!ENTITY l4 "&l3;&l3;&l3;&l3;&l3;&l3;&l3;&l3;&l3;&l3;">
+]>
+<rss version="2.0"><channel><title>SYNTHETIC Federal Reserve Board feed</title><link>https://www.federalreserve.gov/synthetic/</link><description>SYNTHETIC feed description</description><item><title>SYNTHETIC nested entities &l4;</title><link>https://www.federalreserve.gov/newsevents/pressreleases/synthetic-doctype-c.htm</link><guid isPermaLink="false">synthetic-doctype-c</guid><pubDate>Mon, 07 Dec 2026 15:00:00 GMT</pubDate></item></channel></rss>
