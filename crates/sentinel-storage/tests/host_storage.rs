@@ -515,12 +515,13 @@ async fn overlapping_files_keep_the_earliest_capture() {
         bars(&store, label, label, ALL_KNOWN).await,
         [bar(label, 30.0)]
     );
-    // A tie on capture goes to the lower provider id ...
+    // A tie on capture goes to the lower provider id, even though `y`'s file is listed
+    // (and scanned) first: `region=BR` sorts before `region=US`.
     let tie = "2026-03-02T14:10:00Z";
     write(
         &writer,
         &figi(),
-        "US",
+        "BR",
         &provenance("y", ONE_MINUTE_BARS, tie),
         &[bar(label, 50.0)],
     )
@@ -528,7 +529,7 @@ async fn overlapping_files_keep_the_earliest_capture() {
     write(
         &writer,
         &figi(),
-        "BR",
+        "US",
         &provenance("x", ONE_MINUTE_BARS, tie),
         &[bar(label, 40.0)],
     )
@@ -537,7 +538,10 @@ async fn overlapping_files_keep_the_earliest_capture() {
         bars(&store, label, label, ALL_KNOWN).await,
         [bar(label, 40.0)]
     );
-    // ... and a tie on both to the lower file name.
+    // ... and a tie on both to the lower file name. `filename` is the full path and the
+    // store always lists files sorted, so here the lower name is also scanned first; the
+    // unit test `dedup_tie_breaks_hold_for_any_file_order` in `src/analytical/mod.rs`
+    // runs the same SQL over reversed lists, where only the ORDER BY keys can decide.
     let earliest = "2026-03-02T14:05:00Z";
     let left = write(
         &writer,

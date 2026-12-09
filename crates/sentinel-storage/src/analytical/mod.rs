@@ -410,3 +410,86 @@ pub async fn export_batch_to_arrow_ipc(batch: &AnalyticalBatch) -> Result<Vec<u8
     })
     .await?
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use duckdb::{params, types::Value};
+    use sentinel_core::{AssetClass, BarClock, Figi, ProviderId, RawOhlcvBar};
+
+    use super::{partitions, OhlcvProvenance, RAW_BARS_MANY_FILES};
+
+    const LABEL: i64 = 1_772_460_000_000_000_000; // 2026-03-02T14:00:00Z
+    const CLOCK: BarClock = BarClock::Intraday { interval_secs: 60 };
+
+    /// Writes one single-bar file and returns its path.
+    fn file(root: &std::path::Path, provider: &str, captured_s: i64, close: f64) -> String {
+        let provenance = OhlcvProvenance {
+            source_provider: ProviderId::new(provider).unwrap(),
+            clock: CLOCK,
+            captured_at: jiff::Timestamp::from_second(captured_s).unwrap(),
+        };
+        let bar = RawOhlcvBar {
+            timestamp_ns: LABEL,
+            open: close,
+            high: close,
+            low: close,
+            close,
+            volume: 1.0,
+        };
+        let figi = Figi::parse("BBG000B9XRY4").unwrap();
+        partitions::write_ohlcv(root, &figi, AssetClass::Eq, "US", &provenance, vec![bar])
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    /// The close the multi-file dedup keeps for `LABEL`, scanning `files` in this order.
+    fn winner(files: &[&String]) -> f64 {
+        let db = duckdb::Connection::open_in_memory().unwrap();
+        // One thread: the scan follows the list order, so only the ORDER BY keys decide.
+        db.execute_batch("SET threads = 1;").unwrap();
+        let list = Value::List(files.iter().map(|f| Value::Text((*f).clone())).collect());
+        let closes = db
+            .prepare(&format!("{RAW_BARS_MANY_FILES} ORDER BY timestamp_ns"))
+            .unwrap()
+            .query_map(params![list, LABEL, LABEL, i64::MAX], |row| row.get(4))
+            .unwrap()
+            .collect::<Result<Vec<f64>, _>>()
+            .unwrap();
+        assert_eq!(closes.len(), 1, "one row per label");
+        closes[0]
+    }
+
+    /// Each tie-break key of SA-7 decides on its own, whatever the file order: the store
+    /// always lists files sorted, so the integration tests cannot reverse the scan order.
+    #[test]
+    fn dedup_tie_breaks_hold_for_any_file_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        // After the bar's knowable instant (LABEL + 60 s).
+        let capture = 1_772_470_000;
+
+        // 1. The earliest capture wins.
+        let early = file(root, "z", capture, 1.0);
+        let late = file(root, "a", capture + 60, 2.0);
+        assert_eq!(winner(&[&late, &early]), 1.0);
+        assert_eq!(winner(&[&early, &late]), 1.0);
+        // 2. On a capture tie, the lower provider id wins.
+        let x = file(root, "x", capture - 60, 3.0);
+        let y = file(root, "y", capture - 60, 4.0);
+        assert_eq!(winner(&[&y, &x]), 3.0);
+        assert_eq!(winner(&[&x, &y]), 3.0);
+        // 3. On a tie of both, the lower file name wins.
+        let one = file(root, "w", capture - 120, 5.0);
+        let two = file(root, "w", capture - 120, 6.0);
+        let (lower, higher, lower_close) = if one < two {
+            (&one, &two, 5.0)
+        } else {
+            (&two, &one, 6.0)
+        };
+        assert_eq!(winner(&[higher, lower]), lower_close);
+        assert_eq!(winner(&[lower, higher]), lower_close);
+    }
+}

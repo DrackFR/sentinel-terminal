@@ -19,9 +19,19 @@ list or hide a call from it:
 3. Outside crate-root ``tests/`` and ``benches/`` folders, any ``allow(`` or
    ``expect(`` of ``clippy::all``, ``clippy::style``, ``clippy::restriction``,
    ``clippy::disallowed_methods`` or ``warnings``, in ``#[...]`` or ``#![...]`` form,
-   in a list or inside ``cfg_attr``; any other mention of ``disallowed_method(s)`` in
-   code; and any ``#[path]`` / ``include!`` into ``tests/`` or ``benches/``. The only
-   exceptions are the exact sites below, each carrying a ``// SPEC-0003 A3 W1`` comment.
+   in a list or inside ``cfg_attr``, inside an attribute or anywhere else in code (a
+   macro may turn ``allow(...)`` tokens into an attribute); any other mention of
+   ``disallowed_method(s)`` in code. The only exceptions are the exact sites below,
+   each carrying a ``// SPEC-0003 A3 W1`` comment. Also (review of PR #96):
+   - macro fragments that could assemble a lint level: an attribute whose content
+     starts with ``$`` (except ``#[$m]`` when the same file binds ``#[$m:meta]``, so the
+     caller must write a literal ``#[...]`` that this rule scans), any ``$`` inside
+     ``allow(``/``expect(``/``cfg_attr(``, and ``clippy::$``;
+   - code loads: a ``#[path]`` or ``include!`` whose argument is not one plain or raw
+     string literal, a ``path =`` inside ``cfg_attr``, a target in a ``tests/`` or
+     ``benches/`` folder (which this rule skips), or a target that is not ``.rs``
+     (this rule reads only ``*.rs``). ``include_str!``/``include_bytes!`` load data,
+     not code, and are not checked.
 4. Under ``crates/sentinel-host/src``: any ``ParquetWriter::new``, ``AnalyticalStore``
    (so ``AnalyticalStore::write_immutable_snapshot`` too) or ``write_*_parquet``
    delegate name; and any count of ``ParquetWriter::from_config`` or of
@@ -37,6 +47,10 @@ list or hide a call from it:
    spec, such a file must not set ``build.rustc-workspace-wrapper`` or alias ``clippy``.
 
 Comments are stripped before rules 3 and 4 look at code, so a comment never counts.
+Rule 2 also requires every ``cargo clippy`` step of ``.github/workflows/ci.yml`` to keep
+``--all-targets`` and ``-D warnings``, and no workflow clippy step may downgrade a rule 3
+lint. Files come from ``git ls-files -co --exclude-standard`` (tracked plus untracked,
+not ignored); without git, a walk that skips build output only at its real paths.
 
 Usage::
 
@@ -48,6 +62,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import posixpath
 import re
 import subprocess
 import sys
@@ -79,7 +94,17 @@ HOST_SITE = "crates/sentinel-host/src/ingest/storage_writer.rs"
 SITE_ATTRIBUTE = "#[allow(clippy::disallowed_methods)]"
 SITE_COMMENT = "SPEC-0003 A3 W1"
 
-SKIP_DIRS = frozenset({".git", "target", "node_modules", "dist", "__pycache__"})
+# Build output, skipped only at these exact repo-relative paths (never by name at any depth).
+BUILD_OUTPUT = frozenset(
+    {
+        ".git",
+        "target",
+        "node_modules",
+        "apps/desktop/dist",
+        "apps/desktop/node_modules",
+        "apps/desktop/src-tauri/target",
+    }
+)
 CLIPPY_GROUPS = frozenset({"all", "style", "restriction"})
 FORBIDDEN_LINTS = frozenset(
     {
@@ -102,9 +127,22 @@ HOST_FORBIDDEN = (
     re.compile(r"\bwrite_extracted_kpis_parquet\b"),
 )
 FROM_CONFIG = re.compile(r"ParquetWriter\s*::\s*from_config\b")
-LOADS = re.compile(r"#\s*\[\s*path\s*=\s*\"([^\"]*)\"|include(?:_str|_bytes)?!\s*\(\s*\"([^\"]*)\"")
+# One plain or raw string literal: group 1 (plain) or group 3 (raw, hashes in group 2).
+STRING_LITERAL = r'(?:"((?:[^"\\]|\\.)*)"|r(#*)"(.*?)"\2)'
+PATH_ATTRIBUTE = re.compile(r"#\s*!?\s*\[\s*path\s*=\s*" + STRING_LITERAL + r"\s*\]", re.S)
+# `any()` is always false, so this `path` never applies: the rustfmt placeholder that
+# `crates/sentinel-providers/src/lib.rs` uses for its cfg-gated modules.
+NEVER_PATH = re.compile(
+    r"#\s*\[\s*cfg_attr\s*\(\s*any\s*\(\s*\)\s*,\s*path\s*=\s*" + STRING_LITERAL + r"\s*\)\s*\]", re.S
+)
+ONE_LITERAL = re.compile(r"\s*" + STRING_LITERAL + r"\s*,?\s*", re.S)
+INCLUDE = re.compile(r"(?<![A-Za-z0-9_])include\s*!\s*([(\[{])")
+LEVEL_CALL = re.compile(r"(?<![A-Za-z0-9_.])(allow|expect|cfg_attr)\s*\(")
+FORWARDED_META = re.compile(r"#\s*\[\s*\$(\w+)\s*:\s*meta\s*\]")
+CLIPPY_FRAGMENT = re.compile(r"clippy\s*::\s*\$")
+CLOSERS = {"(": ")", "[": "]", "{": "}"}
 CHAR_LITERAL = re.compile(r"'(?:\\u\{[0-9a-fA-F]{1,6}\}|\\x[0-9a-fA-F]{2}|\\.|[^\\'\n])'")
-RAW_STRING = re.compile(r'(b?r)(#*)"')
+RAW_STRING = re.compile(r'([bc]?r)(#*)"')
 
 
 # --------------------------------------------------------------------------- lexing
@@ -182,27 +220,25 @@ def balanced(text: str, start: int, open_ch: str, close_ch: str) -> int:
 
 
 def attributes(bare: str):
-    """Yield ``(line, attribute without whitespace)`` for every ``#[..]`` and ``#![..]``."""
+    """Yield ``(start, end, attribute without whitespace)`` for every ``#[..]``/``#![..]``."""
     for m in re.finditer(r"#\s*!?\s*\[", bare):
         end = balanced(bare, m.end() - 1, "[", "]")
-        yield bare.count("\n", 0, m.start()) + 1, re.sub(r"\s+", "", bare[m.start() : end])
+        yield m.start(), end, re.sub(r"\s+", "", bare[m.start() : end])
 
 
-def level_lints(attribute: str) -> list[str]:
-    """Lint names under every ``allow(``/``expect(`` of an attribute, ``cfg_attr`` included."""
+def lint_list(inner: str) -> list[str]:
+    """Lint names of an ``allow(...)``/``expect(...)`` argument list (``reason`` dropped)."""
     names: list[str] = []
-    for m in re.finditer(r"(?<![A-Za-z0-9_])(allow|expect)\(", attribute):
-        end = balanced(attribute, m.end() - 1, "(", ")")
-        depth, item = 0, ""
-        for ch in attribute[m.end() : end - 1] + ",":
-            if ch == "," and depth == 0:
-                if item and "=" not in item:
-                    names.append(item.replace("r#", ""))
-                item = ""
-                continue
-            depth += ch == "("
-            depth -= ch == ")"
-            item += ch
+    depth, item = 0, ""
+    for ch in re.sub(r"\s+", "", inner) + ",":
+        if ch == "," and depth == 0:
+            if item and "=" not in item:
+                names.append(item.replace("r#", ""))
+            item = ""
+            continue
+        depth += ch == "("
+        depth -= ch == ")"
+        item += ch
     return names
 
 
@@ -210,10 +246,36 @@ def level_lints(attribute: str) -> list[str]:
 
 
 def walk(root: Path):
+    """Every file under ``root``, skipping build output only at its real paths."""
     for directory, dirs, files in os.walk(root):
-        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
+        here = Path(directory)
+        dirs[:] = sorted(d for d in dirs if rel(root, here / d) not in BUILD_OUTPUT)
         for name in sorted(files):
-            yield Path(directory) / name
+            yield here / name
+
+
+def git_files(root: Path, *options: str) -> list[str] | None:
+    """``git ls-files -z <options>`` paths, or ``None`` when ``root`` is not a git work
+    tree (the synthetic self-test trees)."""
+    if not (root / ".git").exists():
+        return None
+    try:
+        listed = subprocess.run(
+            ["git", "-C", str(root), "ls-files", "-z", *options],
+            check=True,
+            capture_output=True,
+        ).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return sorted({name for name in listed.decode("utf-8").split("\0") if name})
+
+
+def list_files(root: Path) -> list[Path]:
+    """Tracked plus untracked, non-ignored files; the pruned walk without git."""
+    listed = git_files(root, "--cached", "--others", "--exclude-standard")
+    if listed is None:
+        return list(walk(root))
+    return [root / name for name in listed if (root / name).is_file()]
 
 
 def rel(root: Path, path: Path) -> str:
@@ -283,19 +345,9 @@ def rustflags_tables(data, path: str = ""):
 
 
 def tracked_files(root: Path) -> set[str] | None:
-    """Repo-relative tracked paths, or ``None`` when ``root`` is not a git work tree
-    (the synthetic self-test trees), in which case every file counts as tracked."""
-    if not (root / ".git").exists():
-        return None
-    try:
-        listed = subprocess.run(
-            ["git", "-C", str(root), "ls-files", "-z"],
-            check=True,
-            capture_output=True,
-        ).stdout
-    except (OSError, subprocess.CalledProcessError):
-        return None
-    return {name for name in listed.decode("utf-8").split("\0") if name}
+    """Repo-relative tracked paths, or ``None`` without git (then every file counts)."""
+    listed = git_files(root)
+    return None if listed is None else set(listed)
 
 
 # ---------------------------------------------------------------------------- rules
@@ -338,8 +390,8 @@ def check_manifest(path: Path, where: str, errors: list[str]) -> None:
         if level_of(table.get("rust", {}).get("warnings")) == "allow":
             errors.append(f"rule 2: {where}: warnings is set to allow")
     for target in [data.get("lib", {}), *data.get("bin", [])]:
-        target_path = str(target.get("path", "")).replace("\\", "/")
-        if re.match(r"(\./)?(tests|benches)/", target_path):
+        target_path = posixpath.normpath(str(target.get("path", "")).replace("\\", "/"))
+        if re.search(r"(^|/)(tests|benches)/", target_path):
             errors.append(f"rule 2: {where}: a lib/bin target lives in {target_path}")
     for key, value in rustflags_tables(data.get("profile", {}), "profile"):
         if offenders := silencing(value):
@@ -359,13 +411,41 @@ def check_cargo_config(path: Path, where: str, errors: list[str]) -> None:
         errors.append(f"rule 5: {where}: aliases the clippy command")
 
 
+def logical_lines(text: str):
+    """``(first line number, line)`` with shell ``\\`` continuations joined."""
+    pending, start = "", 0
+    for number, line in enumerate(text.splitlines(), 1):
+        if not pending:
+            start = number
+        if line.rstrip().endswith("\\"):
+            pending += line.rstrip()[:-1] + " "
+            continue
+        yield start, pending + line
+        pending = ""
+    if pending:
+        yield start, pending
+
+
 def check_workflow(path: Path, where: str, errors: list[str]) -> None:
-    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+    clippy_steps = 0
+    for number, line in logical_lines(path.read_text(encoding="utf-8")):
         if "CLIPPY_CONF_DIR" in line:
             errors.append(f"rule 2: {where}:{number}: sets CLIPPY_CONF_DIR")
         flags = line.replace('"', " ").replace("'", " ")
         if "RUSTFLAGS" in line and (offenders := silencing(flags)):
             errors.append(f"rule 2: {where}:{number}: RUSTFLAGS silence lints: {offenders}")
+        if not re.search(r"\bcargo\s+clippy\b", line):
+            continue
+        clippy_steps += 1
+        if offenders := silencing(flags):
+            errors.append(f"rule 2: {where}:{number}: cargo clippy downgrades lints: {offenders}")
+        if path.name == "ci.yml":
+            if "--all-targets" not in line.split():
+                errors.append(f"rule 2: {where}:{number}: cargo clippy lacks --all-targets")
+            if not re.search(r"(^|\s)(-D\s*warnings|--deny[=\s]warnings)(\s|$)", line):
+                errors.append(f"rule 2: {where}:{number}: cargo clippy lacks -D warnings")
+    if path.name == "ci.yml" and clippy_steps == 0:
+        errors.append(f"rule 2: {where}: no cargo clippy step left to enforce W1")
 
 
 def rule2_manifests_and_config(root: Path, files: list[Path]) -> list[str]:
@@ -391,40 +471,91 @@ def has_site_comment(lines: list[str], number: int) -> bool:
     return False
 
 
+def literal_target(match: re.Match) -> str:
+    """The string of a ``STRING_LITERAL`` match, ``/``-separated."""
+    text = match.group(1) if match.group(1) is not None else match.group(3)
+    return (text or "").replace("\\\\", "/").replace("\\", "/")
+
+
+def check_load(where: str, line: int, kind: str, target: str, errors: list[str]) -> None:
+    if re.search(r"(^|/)(tests|benches)/", target):
+        errors.append(f"rule 3: {where}:{line}: production code loads {target} ({kind})")
+    if not target.endswith(".rs"):
+        errors.append(f"rule 3: {where}:{line}: {kind} loads non-.rs code {target}")
+
+
+def rule3_file(where: str, source: str, allowed: int, errors: list[str]) -> None:
+    code, bare = strip_rust(source)
+    lines = source.splitlines()
+
+    def line_of(index: int) -> int:
+        return bare.count("\n", 0, index) + 1
+
+    spans = list(attributes(bare))
+    forwarded = set(FORWARDED_META.findall(bare))
+    site_spans: set[int] = set()
+    for start, end, attribute in spans:
+        inner = re.sub(r"^#!?\[|\]$", "", attribute)
+        if inner.startswith("$"):
+            name = re.fullmatch(r"\$(\w+)(:meta)?", inner)
+            if not (name and (name.group(2) or name.group(1) in forwarded)):
+                errors.append(f"rule 3: {where}:{line_of(start)}: macro fragment attribute {attribute}")
+        if inner.startswith("path="):
+            if m := PATH_ATTRIBUTE.fullmatch(code[start:end]):
+                check_load(where, line_of(start), "#[path]", literal_target(m), errors)
+            else:
+                errors.append(f"rule 3: {where}:{line_of(start)}: #[path] is not one string literal")
+        elif inner.startswith("cfg_attr(") and "path=" in inner:
+            if m := NEVER_PATH.fullmatch(code[start:end]):
+                check_load(where, line_of(start), "#[cfg_attr(any(), path)]", literal_target(m), errors)
+            else:
+                errors.append(f"rule 3: {where}:{line_of(start)}: path = inside cfg_attr: {attribute}")
+    for m in LEVEL_CALL.finditer(bare):
+        end = balanced(bare, m.end() - 1, "(", ")")
+        inner = bare[m.end() : end - 1]
+        if "$" in inner:
+            errors.append(f"rule 3: {where}:{line_of(m.start())}: macro fragment inside {m.group(1)}(...)")
+        if m.group(1) == "cfg_attr":
+            continue
+        enclosing = next((span for span in spans if span[0] <= m.start() < span[1]), None)
+        for lint in lint_list(inner):
+            if lint not in FORBIDDEN_LINTS:
+                continue
+            if enclosing and allowed and enclosing[2] == SITE_ATTRIBUTE:
+                if enclosing[0] not in site_spans:
+                    site_spans.add(enclosing[0])
+                    if not has_site_comment(lines, line_of(enclosing[0])):
+                        errors.append(f"rule 3: {where}:{line_of(enclosing[0])}: W1 site lacks `// {SITE_COMMENT}`")
+                continue
+            shown = enclosing[2] if enclosing else f"{m.group(1)}(...) outside an attribute"
+            errors.append(f"rule 3: {where}:{line_of(m.start())}: {shown} silences {lint}")
+    for m in CLIPPY_FRAGMENT.finditer(bare):
+        errors.append(f"rule 3: {where}:{line_of(m.start())}: macro fragment in a clippy lint path")
+    sites = len(site_spans)
+    mentions = len(DISALLOWED_TOKEN.findall(code))
+    if mentions != sites:
+        errors.append(
+            f"rule 3: {where}: {mentions} mention(s) of disallowed_methods in code, "
+            f"{sites} allowed W1 site(s)"
+        )
+    if allowed and sites != allowed:
+        errors.append(f"rule 3: {where}: expected exactly {allowed} W1 site(s), found {sites}")
+    for m in INCLUDE.finditer(bare):
+        end = balanced(bare, m.end() - 1, m.group(1), CLOSERS[m.group(1)])
+        if literal := ONE_LITERAL.fullmatch(code[m.end() : end - 1]):
+            check_load(where, line_of(m.start()), "include!", literal_target(literal), errors)
+        else:
+            errors.append(f"rule 3: {where}:{line_of(m.start())}: include! is not one string literal")
+
+
 def rule3_lint_levels(root: Path, files: list[Path]) -> list[str]:
     errors: list[str] = []
     for path in files:
         if path.suffix != ".rs" or is_test_or_bench(root, path):
             continue
         where = rel(root, path)
-        source = path.read_text(encoding="utf-8")
-        code, bare = strip_rust(source)
-        lines = source.splitlines()
         allowed = STORAGE_SITES.get(where, 1 if where == HOST_SITE else 0)
-        sites = 0
-        for number, attribute in attributes(bare):
-            for lint in level_lints(attribute):
-                if lint not in FORBIDDEN_LINTS:
-                    continue
-                if allowed and attribute == SITE_ATTRIBUTE:
-                    sites += 1
-                    if not has_site_comment(lines, number):
-                        errors.append(f"rule 3: {where}:{number}: W1 site lacks `// {SITE_COMMENT}`")
-                    continue
-                errors.append(f"rule 3: {where}:{number}: {attribute} silences {lint}")
-        mentions = len(DISALLOWED_TOKEN.findall(code))
-        if mentions != sites:
-            errors.append(
-                f"rule 3: {where}: {mentions} mention(s) of disallowed_methods in code, "
-                f"{sites} allowed W1 site(s)"
-            )
-        if allowed and sites != allowed:
-            errors.append(f"rule 3: {where}: expected exactly {allowed} W1 site(s), found {sites}")
-        for m in LOADS.finditer(code):
-            target = (m.group(1) or m.group(2) or "").replace("\\", "/")
-            if re.search(r"(^|/)(tests|benches)/", target):
-                line = code.count("\n", 0, m.start()) + 1
-                errors.append(f"rule 3: {where}:{line}: production code loads {target}")
+        rule3_file(where, path.read_text(encoding="utf-8"), allowed, errors)
     return errors
 
 
@@ -471,7 +602,7 @@ def rule5_cargo_config(root: Path, files: list[Path]) -> list[str]:
 
 
 def check(root: Path) -> list[str]:
-    files = list(walk(root))
+    files = list_files(root)
     return (
         rule1_clippy_config(root, files)
         + rule2_manifests_and_config(root, files)
@@ -527,7 +658,22 @@ CLEAN_TREE = {
     "target/debug/build/x.rs": "#![allow(warnings)]\n",
     "apps/desktop/node_modules/pkg/clippy.toml": "",
     ".cargo/config.toml": '[build]\njobs = 4\nrustflags = ["-C", "target-cpu=native"]\n',
-    ".github/workflows/ci.yml": "jobs:\n  guards:\n    steps:\n      - run: python3 tools/check_w1_writer.py\n",
+    "apps/desktop/dist/assets/x.rs": "#![allow(warnings)]\n",
+    ".gitignore": "/target/\nnode_modules/\napps/desktop/dist/\ndist/\n",
+    "crates/sentinel-core/Cargo.toml": '[package]\nname = "sentinel-core"\n',
+    "crates/sentinel-core/src/entity.rs": (
+        "macro_rules! id { ($(#[$meta:meta])* $name:ident) => { $(#[$meta])* pub struct $name; }; }\n"
+        'id!(#[doc = "x"] Figi);\n'
+        '#[path = "redact_tests.rs"]\nmod tests;\n'
+        'const DATA: &str = include_str!("data.txt");\n'
+        "fn f(p: &Policy) { p.allow(warnings); }\n"
+    ),
+    ".github/workflows/ci.yml": (
+        "jobs:\n  guards:\n    steps:\n      - run: python3 tools/check_w1_writer.py\n"
+        "  rust:\n    steps:\n"
+        "      - run: cargo clippy --workspace --all-targets --locked -- -D warnings\n"
+        "      - run: |\n          cargo clippy -p sentinel-desktop \\\n            --all-targets --locked -- -D warnings\n"
+    ),
 }
 
 HOST_TREE = {
@@ -545,6 +691,8 @@ MOD = "crates/sentinel-storage/src/analytical/mod.rs"
 CORE = "crates/sentinel-storage/Cargo.toml"
 CONFIG = ".cargo/config.toml"
 HOST_MAIN = "crates/sentinel-host/src/main.rs"
+CI = ".github/workflows/ci.yml"
+CLIPPY_LINE = "cargo clippy --workspace --all-targets --locked -- -D warnings"
 
 
 def put(tree: dict[str, str], path: str, text: str | None) -> dict[str, str]:
@@ -721,6 +869,144 @@ def self_test_cases() -> dict[str, tuple[dict[str, str], str]]:
                 'const S: &str = "#![allow(clippy::all)]";\n'),
             "",
         ),
+        # W1-1: build-output names are skipped only at their real paths.
+        "src/dist is production code": (
+            put(CLEAN_TREE, "crates/sentinel-storage/src/dist/mod.rs", "#![allow(clippy::disallowed_methods)]\n"),
+            "src/dist/mod.rs:1",
+        ),
+        "src/target is production code": (
+            put(CLEAN_TREE, "crates/sentinel-storage/src/target/mod.rs", "#![allow(warnings)]\n"),
+            "src/target/mod.rs:1",
+        ),
+        "a crates/dist member with its own clippy.toml": (
+            put(put(CLEAN_TREE, "crates/dist/Cargo.toml", '[package]\nname = "dist"\n'), "crates/dist/clippy.toml", ""),
+            "crates/dist/clippy.toml: only the repo-root",
+        ),
+        "a crates/node_modules member": (
+            put(CLEAN_TREE, "crates/node_modules/src/lib.rs", "#![allow(clippy::style)]\n"),
+            "crates/node_modules/src/lib.rs:1",
+        ),
+        # W1-2: lint levels through macro fragments.
+        "#[$m] without a #[$m:meta] matcher": (
+            add(CLEAN_TREE, SRC, "macro_rules! q { ($m:meta) => { #[$m] fn f() {} }; }\nq!(dead_code);\n"),
+            "macro fragment attribute #[$m]",
+        ),
+        "allow(...) tokens passed to a macro": (
+            add(CLEAN_TREE, SRC, "with_meta!(allow(clippy::style); fn f() {});\n"),
+            "allow(...) outside an attribute silences clippy::style",
+        ),
+        "allow(clippy::$l)": (
+            add(CLEAN_TREE, SRC, "macro_rules! q { ($l:ident) => { #[allow(clippy::$l)] fn f() {} }; }\n"),
+            "macro fragment inside allow(...)",
+        ),
+        "allow($l)": (
+            add(CLEAN_TREE, SRC, "macro_rules! q { ($l:path) => { #[allow($l)] fn f() {} }; }\n"),
+            "macro fragment inside allow(...)",
+        ),
+        "expect($l)": (
+            add(CLEAN_TREE, SRC, "macro_rules! q { ($l:path) => { #[expect($l)] fn f() {} }; }\n"),
+            "macro fragment inside expect(...)",
+        ),
+        "cfg_attr($c, ...)": (
+            add(CLEAN_TREE, SRC, "macro_rules! q { ($c:meta) => { #[cfg_attr($c, inline)] fn f() {} }; }\n"),
+            "macro fragment inside cfg_attr(...)",
+        ),
+        "#[$a($b)]": (
+            add(CLEAN_TREE, SRC, "macro_rules! q { ($a:ident, $b:path) => { #[$a($b)] fn f() {} }; }\n"),
+            "macro fragment attribute",
+        ),
+        "clippy::$l outside an attribute": (
+            add(CLEAN_TREE, SRC, "macro_rules! q { ($l:ident) => { r!(allow, clippy::$l); }; }\n"),
+            "macro fragment in a clippy lint path",
+        ),
+        # W1-3 / W1-4: code loads.
+        "#[path] raw string into tests/": (
+            add(CLEAN_TREE, SRC, '#[path = r"../tests/x.rs"]\nmod sneaky;\n'),
+            "production code loads ../tests/x.rs",
+        ),
+        "#[path] hashed raw string into tests/": (
+            add(CLEAN_TREE, SRC, '#[path = r#"../tests/x.rs"#]\nmod sneaky;\n'),
+            "production code loads ../tests/x.rs",
+        ),
+        "#[path] inside cfg_attr": (
+            add(CLEAN_TREE, SRC, '#[cfg_attr(all(), path = "../tests/x.rs")]\nmod sneaky;\n'),
+            "path = inside cfg_attr",
+        ),
+        "#[path] inside cfg_attr(test, ...)": (
+            add(CLEAN_TREE, SRC, '#[cfg_attr(test, path = "other.rs")]\nmod sneaky;\n'),
+            "path = inside cfg_attr",
+        ),
+        "never-applied cfg_attr(any(), path) placeholder passes": (
+            add(CLEAN_TREE, SRC, '#[cfg(has_x)]\n#[cfg_attr(any(), path = "fmt_placeholder.rs")]\npub mod x;\n'),
+            "",
+        ),
+        "cfg_attr(any(), path) placeholder into tests/": (
+            add(CLEAN_TREE, SRC, '#[cfg_attr(any(), path = "../tests/x.rs")]\npub mod x;\n'),
+            "production code loads ../tests/x.rs",
+        ),
+        "cfg_attr(any(), path) with a second attribute": (
+            add(CLEAN_TREE, SRC, '#[cfg_attr(any(), path = "a.rs", path = "../tests/x.rs")]\npub mod x;\n'),
+            "path = inside cfg_attr",
+        ),
+        "#[path] not a literal": (
+            add(CLEAN_TREE, SRC, "macro_rules! q { ($p:literal) => { #[path = $p] mod m; }; }\n"),
+            "#[path] is not one string literal",
+        ),
+        "include!(concat!(...)) into tests/": (
+            add(CLEAN_TREE, SRC, 'include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/x.rs"));\n'),
+            "include! is not one string literal",
+        ),
+        "include! with brackets": (
+            add(CLEAN_TREE, SRC, 'include!["../benches/bench.rs"];\n'),
+            "production code loads ../benches/bench.rs",
+        ),
+        "#[path] to a non-.rs file": (
+            add(CLEAN_TREE, SRC, '#[path = "gen.txt"]\nmod gen;\n'),
+            "#[path] loads non-.rs code gen.txt",
+        ),
+        "include! of a non-.rs file": (
+            add(CLEAN_TREE, SRC, 'include!("quiet.in");\n'),
+            "include! loads non-.rs code quiet.in",
+        ),
+        # W1-5: C raw strings.
+        "C raw string does not hide the next attribute": (
+            add(CLEAN_TREE, SRC, 'const C: &core::ffi::CStr = cr"\\";\n#[allow(clippy::style)]\nfn f() {}\n'),
+            "silences clippy::style",
+        ),
+        "hashed C raw string": (
+            add(CLEAN_TREE, SRC, 'const C: &core::ffi::CStr = cr#"\\" "#;\n#[allow(clippy::style)]\nfn f() {}\n'),
+            "silences clippy::style",
+        ),
+        # W1-6.
+        "lib path escaping into tests/": (
+            add(CLEAN_TREE, CORE, '\n[lib]\npath = "src/../tests/lib.rs"\n'),
+            "target lives in tests/lib.rs",
+        ),
+        # W1-7: the CI clippy steps W1 relies on.
+        "ci clippy without -D warnings": (
+            put(CLEAN_TREE, CI, CLEAN_TREE[CI].replace(CLIPPY_LINE, "cargo clippy --workspace --all-targets --locked")),
+            "cargo clippy lacks -D warnings",
+        ),
+        "ci clippy without --all-targets": (
+            put(CLEAN_TREE, CI, CLEAN_TREE[CI].replace(CLIPPY_LINE, "cargo clippy --workspace --locked -- -D warnings")),
+            "cargo clippy lacks --all-targets",
+        ),
+        "ci clippy with -W clippy::style": (
+            put(CLEAN_TREE, CI, CLEAN_TREE[CI].replace(CLIPPY_LINE, CLIPPY_LINE + " -W clippy::style")),
+            "cargo clippy downgrades lints",
+        ),
+        "ci clippy with -A disallowed-methods": (
+            put(CLEAN_TREE, CI, CLEAN_TREE[CI].replace(CLIPPY_LINE, CLIPPY_LINE + " -A clippy::disallowed-methods")),
+            "cargo clippy downgrades lints",
+        ),
+        "continued ci clippy line without -D warnings": (
+            put(CLEAN_TREE, CI, CLEAN_TREE[CI].replace("            --all-targets --locked -- -D warnings\n", "            --all-targets --locked\n")),
+            "cargo clippy lacks -D warnings",
+        ),
+        "ci without any clippy step": (
+            put(CLEAN_TREE, CI, "jobs:\n  guards:\n    steps:\n      - run: python3 tools/check_w1_writer.py\n"),
+            "no cargo clippy step left",
+        ),
         # Rule 4.
         "host ParquetWriter::new": (
             add(HOST_TREE, HOST_MAIN, "fn w() { let _ = ParquetWriter::new(root); }\n"),
@@ -776,35 +1062,62 @@ def self_test() -> int:
     lexer_ok = code.count("\n") == 3 and "x" not in code and "s" in code and "s" not in bare
     print(f"  [{'ok' if lexer_ok else 'FAIL'}] lexer keeps line numbers, blanks comments and strings")
     failures += not lexer_ok
-    git_ok = git_rule5_self_test()
-    print(f"  [{'ok' if git_ok else 'FAIL'}] rule 5 checks tracked cargo configs only")
-    failures += not git_ok
+    git_checks = git_self_test()
+    for label, ok in git_checks.items():
+        print(f"  [{'ok' if ok else 'FAIL'}] {label}")
+        failures += not ok
     if failures:
         print(f"W1_SELF_TEST_FAILED {failures}")
         return 1
-    print(f"W1_SELF_TEST_OK {len(cases) + 2}")
+    print(f"W1_SELF_TEST_OK {len(cases) + 1 + len(git_checks)}")
     return 0
 
 
-def git_rule5_self_test() -> bool:
-    """In a real git tree, an untracked silencing config is ignored and a tracked one fails."""
-    bad = '[env]\nCLIPPY_CONF_DIR = "elsewhere"\n'
+def git_self_test() -> dict[str, bool]:
+    """Checks that need a real git tree (file listing and rule 5)."""
+    labels = (
+        "git: clean tree passes",
+        "git: rule 5 ignores an untracked silencing cargo config",
+        "git: rule 5 fails a tracked silencing cargo config",
+        "git: an untracked, non-ignored production file is checked",
+        "git: a tracked file under an ignored dist/ name is checked",
+    )
+    results = dict.fromkeys(labels, False)
+    bad_config = '[env]\nCLIPPY_CONF_DIR = "elsewhere"\n'
+    dist = "crates/sentinel-storage/src/dist/mod.rs"
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        for path, text in {**CLEAN_TREE, CONFIG: bad}.items():
+
+        def write(path: str, text: str) -> None:
             target = root / path
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(text, encoding="utf-8")
+
+        def git(*args: str) -> None:
+            subprocess.run(["git", "-C", tmp, *args], check=True, capture_output=True)
+
         try:
-            subprocess.run(["git", "-C", tmp, "init", "-q"], check=True, capture_output=True)
-            subprocess.run(["git", "-C", tmp, "add", "clippy.toml"], check=True, capture_output=True)
-            untracked_ok = not check(root)
-            subprocess.run(["git", "-C", tmp, "add", CONFIG], check=True, capture_output=True)
+            for path, text in CLEAN_TREE.items():
+                write(path, text)
+            git("init", "-q")
+            git("add", "-A")
+            results[labels[0]] = not check(root)
+            git("rm", "-q", "--cached", CONFIG)
+            write(CONFIG, bad_config)
+            results[labels[1]] = not check(root)
+            git("add", CONFIG)
+            results[labels[2]] = any("rule 5" in e and "CLIPPY_CONF_DIR" in e for e in check(root))
+            git("rm", "-q", "--cached", CONFIG)
+            (root / CONFIG).unlink()
+            write("crates/sentinel-storage/src/new.rs", "#![allow(warnings)]\n")
+            results[labels[3]] = any("src/new.rs:1" in e for e in check(root))
+            (root / "crates/sentinel-storage/src/new.rs").unlink()
+            write(dist, "#![allow(clippy::disallowed_methods)]\n")
+            git("add", "-f", dist)
+            results[labels[4]] = any("src/dist/mod.rs:1" in e for e in check(root))
         except (OSError, subprocess.CalledProcessError) as exc:
-            print(f"  git unavailable for the rule 5 self-test: {exc}")
-            return False
-        tracked_errors = check(root)
-        return untracked_ok and any("rule 5" in error and "CLIPPY_CONF_DIR" in error for error in tracked_errors)
+            print(f"  git unavailable for the git self-test: {exc}")
+    return results
 
 
 def main() -> int:
