@@ -61,7 +61,12 @@ export interface QmGridOptions {
   readonly onRowClick: (figi: string) => void;
   readonly onRowDoubleClick: () => void;
   readonly onHeaderSort: (gesture: SortGesture) => void;
+  /** The grid host's width changed (debounced): the owner re-runs `configure` so the columns refill it. */
+  readonly onWidthChange?: () => void;
 }
+
+/** Trailing debounce of host resizes before the columns are re-fitted (one restore per drag pause). */
+export const RESIZE_DEBOUNCE_MS = 120;
 
 type SortTerm = readonly [string, string];
 
@@ -77,19 +82,30 @@ function sortTerms(raw: unknown): SortTerm[] | null {
 
 const HIDDEN_SORT_COLUMNS: ReadonlySet<string> = new Set([LIST_INDEX_COLUMN, UPDATED_UTC_COLUMN]);
 
+const isHiddenSortTerm = (name: string): boolean => name.startsWith("__missing_") || HIDDEN_SORT_COLUMNS.has(name);
+
 /**
  * Reads a sort the Datagrid applied by itself after a header click. Its rotation (another header →
  * desc, desc → asc, asc → none) is the §4.5.1 rotation, so the clicked header is all the pack needs:
  * a sortable column → that column; an empty sort → the active column rotated to list order; the
  * freshness column or anything else → the pack's own sort is restored unchanged.
+ *
+ * QM-GRID-1: a Ctrl/Meta/Alt+click makes the Datagrid keep the existing terms and append (or rotate
+ * in place) the clicked column's term, so the first visible term is still the active column. The
+ * clicked column is therefore the first visible term that is not in `applied` (the sort the pack
+ * last restored) with the same direction; a visible applied term that disappeared is the active
+ * column rotated past ascending (→ list order).
  */
-export function sortGesture(terms: readonly SortTerm[]): SortGesture {
+export function sortGesture(terms: readonly SortTerm[], applied: readonly SortTerm[] = []): SortGesture {
   if (terms.length === 0) return { kind: "clear" };
-  for (const [name] of terms) {
-    if (name.startsWith("__missing_") || HIDDEN_SORT_COLUMNS.has(name)) continue;
+  const before = new Set(applied.map(([n, d]) => `${n} ${d}`));
+  for (const [name, dir] of terms) {
+    if (isHiddenSortTerm(name) || before.has(`${name} ${dir}`)) continue;
     const col = sortableColumnByName(name);
     return col === undefined ? { kind: "revert" } : { kind: "column", key: col.key };
   }
+  const now = new Set(terms.map(([n]) => n));
+  if (applied.some(([n]) => !isHiddenSortTerm(n) && !now.has(n) && sortableColumnByName(n) !== undefined)) return { kind: "clear" };
   return { kind: "revert" };
 }
 
@@ -139,7 +155,12 @@ export async function createQmGrid(opts: QmGridOptions, initial: Omit<ViewConfig
 
   let config: Omit<ViewConfigInput, "table"> = initial;
   let appliedSort = "";
+  let appliedTerms: SortTerm[] = [];
+  let appliedWidth = 0;
   let disposed = false;
+  let resizeTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The host's laid-out width (0 before layout, and under jsdom). */
+  const hostWidth = (): number => Math.max(0, Math.floor(opts.host.clientWidth));
   const figiByLabel = new Map<string, string>();
   const labelByFigi = new Map<string, string>();
 
@@ -165,20 +186,39 @@ export async function createQmGrid(opts: QmGridOptions, initial: Omit<ViewConfig
     }
     const terms = sortTerms((cfg as { sort?: unknown } | null | undefined)?.sort);
     if (terms === null || JSON.stringify(terms) === appliedSort) return;
-    opts.onHeaderSort(sortGesture(terms));
+    opts.onHeaderSort(sortGesture(terms, appliedTerms));
   };
   viewer.addEventListener("perspective-click", onClick);
   viewer.addEventListener("dblclick", onDblClick);
   viewer.addEventListener("perspective-config-update", onConfigUpdate);
+  // Owner capture note: the columns fill the host, so a host resize re-fits them (debounced, through the owner).
+  const resizeObserver =
+    typeof ResizeObserver === "function" && opts.onWidthChange !== undefined
+      ? new ResizeObserver(() => {
+          if (disposed || hostWidth() === appliedWidth) return;
+          if (resizeTimer !== undefined) clearTimeout(resizeTimer);
+          resizeTimer = setTimeout(() => {
+            resizeTimer = undefined;
+            if (!disposed && hostWidth() !== appliedWidth) opts.onWidthChange?.();
+          }, RESIZE_DEBOUNCE_MS);
+        })
+      : undefined;
+  resizeObserver?.observe(opts.host);
   const detach = (): void => {
     viewer.removeEventListener("perspective-click", onClick);
     viewer.removeEventListener("dblclick", onDblClick);
     viewer.removeEventListener("perspective-config-update", onConfigUpdate);
+    resizeObserver?.disconnect();
+    if (resizeTimer !== undefined) clearTimeout(resizeTimer);
+    resizeTimer = undefined;
   };
 
   const apply = async (): Promise<void> => {
-    const cfg = buildViewConfig({ ...config, table: opts.tableName });
+    const width = hostWidth();
+    const cfg = buildViewConfig({ ...config, table: opts.tableName, ...(width > 0 ? { width } : {}) });
     appliedSort = JSON.stringify(cfg.sort);
+    appliedTerms = cfg.sort.map(([n, d]): SortTerm => [n, d]);
+    appliedWidth = width;
     await restoreViewer(viewer, opts.lease, cfg);
   };
 

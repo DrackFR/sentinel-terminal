@@ -151,6 +151,48 @@ export interface ViewConfigInput {
   readonly cols: readonly string[] | null;
   readonly sort: SortState;
   readonly filter: string;
+  /** Width of the grid host in CSS px; when > 0 the columns share it (`columnWidths`). */
+  readonly width?: number;
+}
+
+/** Fixed width of the blank-headed freshness column (one short code). */
+export const FRESH_COLUMN_WIDTH_PX = 28;
+/** Kept free for the Datagrid's vertical scrollbar, so the columns never force a horizontal one. */
+export const SCROLLBAR_ALLOWANCE_PX = 16;
+/** No column is sized below this; a narrower panel scrolls horizontally instead. */
+export const MIN_COLUMN_WIDTH_PX = 44;
+
+const WIDTH_WEIGHT: Readonly<Record<CellKind, number>> = {
+  symbol: 1.4,
+  class: 0.7,
+  price: 1,
+  change: 1,
+  pct: 0.9,
+  volume: 1,
+  time: 1,
+  fresh: 0,
+  range: 1.4,
+};
+
+/**
+ * Column widths that fill `width` px (owner capture note: the grid used only its content width). The
+ * Datagrid has no fit-to-width option in 5.12.0, so each column gets the Datagrid's own per-column
+ * `column_size_override` (px): the freshness column a fixed width, the others a weighted share of
+ * the rest, floored, never below MIN_COLUMN_WIDTH_PX. Empty for a width <= 0 (not laid out yet).
+ */
+export function columnWidths(cols: readonly GridColumn[], width: number): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!Number.isFinite(width) || width <= 0 || cols.length === 0) return out;
+  let free = Math.floor(width) - SCROLLBAR_ALLOWANCE_PX;
+  let weight = 0;
+  for (const c of cols) {
+    if (c.kind === "fresh") free -= FRESH_COLUMN_WIDTH_PX;
+    else weight += WIDTH_WEIGHT[c.kind];
+  }
+  for (const c of cols) {
+    out[c.name] = c.kind === "fresh" ? FRESH_COLUMN_WIDTH_PX : Math.max(MIN_COLUMN_WIDTH_PX, Math.floor((free * WIDTH_WEIGHT[c.kind]) / weight));
+  }
+  return out;
 }
 
 const PRICE_FORMAT = { minimumFractionDigits: 2, maximumFractionDigits: 2 };
@@ -196,7 +238,8 @@ export function sortConfig(state: SortState): { expressions: Record<string, stri
   return { expressions: { [flag]: missingFlagFor(col) }, sort };
 }
 
-/** The `restore()` config of the QM viewer (§4.5): exact column set, sort, filter and expressions. */
+/** The `restore()` config of the QM viewer (§4.5): exact column set, sort, filter, expressions and, once the
+ *  host is laid out, the column widths that fill it (`columnWidths`). */
 export function buildViewConfig(input: ViewConfigInput): QmViewConfig {
   const keys = viewKeys(input.mode, input.cols);
   const cols = keys.map((k) => gridColumnByKey(k)).filter((c): c is GridColumn => c !== undefined);
@@ -206,9 +249,12 @@ export function buildViewConfig(input: ViewConfigInput): QmViewConfig {
   const s = sortConfig(input.sort);
   Object.assign(expressions, s.expressions);
   const columns_config: Record<string, Record<string, unknown>> = {};
+  const widths = columnWidths(cols, input.width ?? 0);
   for (const c of cols) {
     const cc = columnConfig(c);
-    if (cc !== undefined) columns_config[c.name] = cc;
+    const w = widths[c.name];
+    if (w !== undefined) columns_config[c.name] = { ...cc, column_size_override: w };
+    else if (cc !== undefined) columns_config[c.name] = cc;
   }
   const text = input.filter.trim().toUpperCase();
   return {

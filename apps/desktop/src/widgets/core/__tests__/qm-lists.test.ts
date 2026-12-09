@@ -469,7 +469,8 @@ describe("perf (§5: parsing an import or paste of 500 tokens < 5 ms, excluding 
     new Date("2026-12-07T15:45:01Z"),
   );
 
-  it("tokenize + resolvePaste partition of a 500-token paste", async () => {
+  // Wall-clock budgets: asserted on medians, retried once (owner #77).
+  it("tokenize + resolvePaste partition of a 500-token paste", { retry: 1 }, async () => {
     const ms = timeIt(() => {
       const t = tokenize(paste);
       if (t.length !== 500) throw new Error("bad");
@@ -486,7 +487,7 @@ describe("perf (§5: parsing an import or paste of 500 tokens < 5 ms, excluding 
     expect(withPartition).toBeLessThan(5);
   });
 
-  it("parseImport of 500 tokens in each form", () => {
+  it("parseImport of 500 tokens in each form", { retry: 1 }, () => {
     const tLoose = timeIt(() => void parseImport(loose, new Set()));
     const tText = timeIt(() => void parseImport(qmText, new Set()));
     const tJson = timeIt(() => void parseImport(json, new Set()));

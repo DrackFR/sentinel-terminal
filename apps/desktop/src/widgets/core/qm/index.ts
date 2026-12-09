@@ -45,6 +45,19 @@ export const QM_PERFORMANCE_HEADERS: readonly string[] = PERFORMANCE_COLUMNS.map
 /** A quote topic silent this long reports "S" (D5). */
 export const QUOTE_SILENCE_MS = 30_000;
 const SILENCE_POLL_MS = 5_000;
+/**
+ * F3: a row whose `mkt.session_ref` session date is older than its market-local day is reloaded at
+ * once when that day starts, then at most this often until the provider rolls (weekends, holidays).
+ */
+export const SESSION_REF_RETRY_MS = 5 * 60_000;
+const DAY_MS = 86_400_000;
+/** F5: identity re-resolution on load runs this many resolver calls at a time. */
+const RESOLVE_BATCH = 16;
+/** Day number (days since 1970-01-01) of a `YYYY-MM-DD` session date; undefined when unreadable. */
+const sessionDay = (iso: string): number | undefined => {
+  const ms = /^\d{4}-\d{2}-\d{2}/.test(iso) ? Date.parse(`${iso.slice(0, 10)}T00:00:00Z`) : Number.NaN;
+  return Number.isFinite(ms) ? Math.floor(ms / DAY_MS) : undefined;
+};
 export type RowFreshness = FreshnessMeta["code"];
 const quoteTopic = (figi: string): string => `market:quote:${figi}`;
 
@@ -126,12 +139,33 @@ export function mountQm(container: HTMLElement, ctx: WidgetMountContext): { unmo
   const arrivals = new Map<string, number>();
   const pending = new Map<string, ArrayBuffer>();
   const identities = new Map<string, { assetClass?: string; exchange?: string }>();
+  /** F5: FIGIs whose identity is being re-resolved after a load (one resolver call each at a time). */
+  const resolving = new Set<string>();
+  /** F3: day number of each row's `mkt.session_ref` session date. */
+  const refSessionDay = new Map<string, number>();
+  /** F3: the market-local day and the time of each row's last reference load attempt. */
+  const refTried = new Map<string, { readonly day: number; readonly at: number }>();
+  /** F3: the market-local day each row's clock was last computed for. */
+  const localDay = new Map<string, number>();
+  /** F3: a reference refresh is queued or running (no overlapping loads). */
+  let refRefreshing = false;
+
+  // QM-ENGINE-1: resolved once the engine is lost. A serial job that was running at that moment can be
+  // awaiting a call on the lost client that never settles; it is raced against this gate so the queue
+  // moves on and the settings list actions complete. Jobs started after the loss run plainly (the grid
+  // is gone, so they make no client call).
+  let signalLost: () => void = () => undefined;
+  const lostGate = new Promise<void>((resolve) => {
+    signalLost = resolve;
+  });
 
   /** Serialises list/grid mutations so restores and upserts never interleave. */
   const serial = (fn: () => Promise<void>): Promise<void> => {
-    queue = queue.then(fn).catch(() => {
-      log.warn("qm update failed");
-    });
+    queue = queue
+      .then(() => (engineDown ? fn() : Promise.race([fn(), lostGate])))
+      .catch(() => {
+        log.warn("qm update failed");
+      });
     return queue;
   };
 
@@ -255,6 +289,7 @@ export function mountQm(container: HTMLElement, ctx: WidgetMountContext): { unmo
     for (const figi of figis) {
       if (!rows.has(figi)) continue;
       const c = exchangeClock(micOf(figi), now);
+      localDay.set(figi, c.day);
       const sig = `${c.offsetMs}|${c.day}`;
       if (clockWritten.get(figi) === sig) continue;
       clockWritten.set(figi, sig);
@@ -270,6 +305,7 @@ export function mountQm(container: HTMLElement, ctx: WidgetMountContext): { unmo
       reportFreshness();
       writeFreshness(rows);
       writeClock(rows);
+      refreshReferences();
     }, SILENCE_POLL_MS);
   };
   const stopSilencePoll = (): void => {
@@ -313,6 +349,9 @@ export function mountQm(container: HTMLElement, ctx: WidgetMountContext): { unmo
     arrivals.delete(figi);
     freshWritten.delete(figi);
     clockWritten.delete(figi);
+    localDay.delete(figi);
+    refSessionDay.delete(figi);
+    refTried.delete(figi);
     if (entry.unsub !== undefined) void entry.unsub().catch(() => undefined);
   };
 
@@ -329,6 +368,8 @@ export function mountQm(container: HTMLElement, ctx: WidgetMountContext): { unmo
   };
   const loadReference = async (figis: readonly string[]): Promise<void> => {
     if (figis.length === 0 || grid === undefined) return;
+    const triedAt = Date.now();
+    for (const f of figis) refTried.set(f, { day: dayOf(f, triedAt), at: triedAt });
     const key = figiListKey(figis);
     const primed = primedRef;
     primedRef = undefined;
@@ -346,6 +387,11 @@ export function mountQm(container: HTMLElement, ctx: WidgetMountContext): { unmo
     if (unmounted || grid === undefined) return;
     if (hub.demoServed) refDemo = true;
     const refs = decodeSessionRef(buffer).filter((r) => rows.has(r.instrument));
+    for (const r of refs) {
+      const d = sessionDay(r.sessionDate);
+      if (d === undefined) refSessionDay.delete(r.instrument);
+      else refSessionDay.set(r.instrument, d);
+    }
     if (refs.length > 0) {
       const cols: Record<string, unknown[]> = { figi: refs.map((r) => r.instrument) };
       for (const r of refs) {
@@ -356,9 +402,97 @@ export function mountQm(container: HTMLElement, ctx: WidgetMountContext): { unmo
     reportFreshness();
   };
 
+  /** The market-local day number of `figi` at `nowMs` (the clock's own value when already computed). */
+  const dayOf = (figi: string, nowMs: number): number => exchangeClock(micOf(figi), nowMs).day;
+  /**
+   * F3: rows whose reference is older than their market-local day: the session date is missing or
+   * before that day, and the row was not already tried on that day within SESSION_REF_RETRY_MS.
+   */
+  const staleReferences = (): string[] => {
+    const now = Date.now();
+    const out: string[] = [];
+    for (const figi of rows) {
+      const day = localDay.get(figi) ?? dayOf(figi, now);
+      const s = refSessionDay.get(figi);
+      if (s !== undefined && s >= day) continue;
+      const t = refTried.get(figi);
+      if (t !== undefined && t.day === day && now - t.at < SESSION_REF_RETRY_MS) continue;
+      out.push(figi);
+    }
+    return out;
+  };
+  /**
+   * F3: reloads `mkt.session_ref` for the rows whose session rolled over (prev close and the 5D/1M/YTD
+   * bases change with the session), `asOf()` re-evaluated. Runs on the visible poll tick and on
+   * setVisible(true); never in demo mode (a pinned instant) and never twice at once.
+   */
+  const refreshReferences = (): void => {
+    if (refRefreshing || demo || frozen || unmounted || engineDown || !visible || grid === undefined) return;
+    refRefreshing = true;
+    void serial(async () => {
+      try {
+        const figis = staleReferences();
+        if (figis.length > 0) await loadReference(figis);
+      } finally {
+        refRefreshing = false;
+      }
+    });
+  };
+
   // ---- list document ----------------------------------------------------------------------
-  const classOf = (figi: string): string | null => identities.get(figi)?.assetClass ?? demoSecurityByFigi(figi)?.assetClass ?? null;
-  const micOf = (figi: string): string | null => identities.get(figi)?.exchange ?? demoSecurityByFigi(figi)?.exchangeMic ?? null;
+  // F5: in demo mode the demo directory (by FIGI) is the source; otherwise the resolved identity (from
+  // a paste, or re-resolved on load), with the synthetic demo directory as the fallback.
+  const classOf = (figi: string): string | null => {
+    const d = demoSecurityByFigi(figi)?.assetClass;
+    return (demo ? (d ?? identities.get(figi)?.assetClass) : (identities.get(figi)?.assetClass ?? d)) ?? null;
+  };
+  const micOf = (figi: string): string | null => {
+    const d = demoSecurityByFigi(figi)?.exchangeMic;
+    return (demo ? (d ?? identities.get(figi)?.exchange) : (identities.get(figi)?.exchange ?? d)) ?? null;
+  };
+
+  /**
+   * F5: the exchange and asset class of a row are not part of the list document, so after a reload they
+   * are resolved again (canonical-input path, `{ symbol: figi }`) for the rows that have none. The
+   * result fills `Class` and re-writes the row's exchange clock (`Time` in the exchange zone), only
+   * while the mount and the grid live and the row is still listed.
+   */
+  const resolveIdentities = async (figis: readonly string[], g: QmGrid): Promise<void> => {
+    const resolver = ctx.resolveIdentity;
+    if (resolver === undefined || demo) return;
+    const todo = figis.filter((f) => !identities.has(f) && !resolving.has(f));
+    if (todo.length === 0) return;
+    for (const f of todo) resolving.add(f);
+    const changed: string[] = [];
+    try {
+      // A few resolver calls at a time, so a 500-row list does not flood the identity service on load.
+      for (let i = 0; i < todo.length && !unmounted; i += RESOLVE_BATCH) {
+        const batch = todo.slice(i, i + RESOLVE_BATCH);
+        const results = await Promise.allSettled(batch.map((f) => resolver({ symbol: f })));
+        results.forEach((r, j) => {
+          const figi = batch[j];
+          if (figi === undefined || r.status !== "fulfilled" || r.value === undefined || r.value.figi !== figi) return;
+          const info: { assetClass?: string; exchange?: string } = {};
+          if (r.value.assetClass !== undefined) info.assetClass = r.value.assetClass;
+          if (r.value.exchange !== undefined) info.exchange = r.value.exchange;
+          identities.set(figi, info);
+          changed.push(figi);
+        });
+      }
+    } finally {
+      for (const f of todo) resolving.delete(f);
+    }
+    if (changed.length === 0) return;
+    await serial(async () => {
+      if (unmounted || engineDown || grid !== g) return;
+      const live = changed.filter((f) => rows.has(f));
+      if (live.length === 0) return;
+      await g.upsert({ figi: live, class: live.map((f) => classOf(f)) });
+      if (unmounted || engineDown || grid !== g) return;
+      for (const f of live) clockWritten.delete(f);
+      writeClock(live);
+    });
+  };
 
   const applyDoc = async (): Promise<void> => {
     const g = grid;
@@ -388,6 +522,8 @@ export function mountQm(container: HTMLElement, ctx: WidgetMountContext): { unmo
     }
     writeClock(added);
     for (const f of added) subscribe(f);
+    // Not awaited: it queues its own grid write behind this job (awaiting it here would deadlock the queue).
+    void resolveIdentities(added, g).catch(() => log.warn("qm identity resolution failed"));
     showOverlay(doc.items.length === 0 ? QM_EMPTY_LEAD : null, QM_EMPTY_REST);
     footText();
     host?.setTitleSuffix(doc.name);
@@ -473,11 +609,17 @@ export function mountQm(container: HTMLElement, ctx: WidgetMountContext): { unmo
 
   const restoreState = async (s: ListState): Promise<void> => {
     if (store === undefined) return;
+    // QM-LISTS-2: the store may pick another free name (e.g. MAIN_2 when MAIN was taken meanwhile); the
+    // list keeps that name, so save() writes only the key the rename created, never another list's.
+    let name = doc.name;
     if (s.name !== doc.name) {
       const r = await store.rename(doc.name, s.name);
       if (!r.ok) return;
+      name = r.name;
     }
-    doc = { v: 1, name: s.name, items: s.items.map((i) => ({ ...i })), cols: s.cols === null ? null : [...s.cols] };
+    doc = { v: 1, name, items: s.items.map((i) => ({ ...i })), cols: s.cols === null ? null : [...s.cols] };
+    // The history's current state names the list as stored, so a later undo/redo never starts from a stale name.
+    if (name !== s.name) history.track(stateOf(doc));
     await save();
     listNames = await store.names();
     toolbar.setLists(listNames, doc.name);
@@ -591,9 +733,16 @@ export function mountQm(container: HTMLElement, ctx: WidgetMountContext): { unmo
           return null;
         },
         deleteList: async () => {
-          if (store === undefined) return null;
-          await store.delete(doc.name);
-          await serial(refreshNames);
+          const s = store;
+          if (s === undefined) return null;
+          // QM-LISTS-1: always reload after the delete, inside the queue. Deleting the only list re-seeds an
+          // empty MAIN under the same name, so a name check would keep the deleted rows on screen and the
+          // next edit would save them back.
+          await serial(async () => {
+            await s.delete(doc.name);
+            listNames = await s.names();
+            await loadList(listNames[0] ?? DEFAULT_LIST_NAME);
+          });
           return null;
         },
         exportJson: async () => {
@@ -644,6 +793,7 @@ export function mountQm(container: HTMLElement, ctx: WidgetMountContext): { unmo
   const onLost = (): void => {
     if (unmounted || engineDown) return;
     stopSilencePoll();
+    signalLost(); // QM-ENGINE-1: a job hung on the lost client no longer blocks the queue
     const g = grid;
     grid = undefined;
     g?.abandon();
@@ -756,6 +906,7 @@ export function mountQm(container: HTMLElement, ctx: WidgetMountContext): { unmo
             if (selected !== null) ctx.openFunction?.("DES", { figi: selected, symbolDisplay: symbolOf(selected) });
           },
           onHeaderSort,
+          onWidthChange: () => void serial(configure),
         },
         { mode, cols: doc.cols, sort, filter: filterText },
       );
@@ -805,6 +956,7 @@ export function mountQm(container: HTMLElement, ctx: WidgetMountContext): { unmo
       reportFreshness();
       writeFreshness(rows);
       writeClock(rows);
+      refreshReferences();
       startSilencePoll();
     },
     unmount(): void {

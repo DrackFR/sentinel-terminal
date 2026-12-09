@@ -694,19 +694,22 @@ describe("lifecycle (§4.2)", () => {
 });
 
 describe("perf (§5)", () => {
-  it("main-thread work for one 16 ms batch (8 quote frames) < 8.33 ms", async () => {
+  // §5 "single focused QM target < 8.33 ms": asserted on the median; the p95 is asserted only over >= 100
+  // samples (owner #77: wall-clock tests retry once; no budget is loosened).
+  it("main-thread work for one 16 ms batch (8 quote frames) < 8.33 ms (median and p95 of 120 batches)", { retry: 1 }, async () => {
     const items = DEMO_QM_LIST.map((i) => ({ figi: i.figi, symbol: i.symbol }));
     const hub = realHub();
     const w = mountQm(container, makeCtx(hub, { userState: storeWith(items) }));
     await settle();
     const buffers = items.slice(0, 8).map((it) => quote(it.figi, 100));
     const samples: number[] = [];
-    for (let run = 0; run < 60; run++) {
+    for (let run = 0; run < 140; run++) {
       const t0 = performance.now();
       buffers.forEach((b, i) => hub.emit(`market:quote:${items[i]?.figi ?? ""}`, b));
       samples.push(performance.now() - t0);
     }
     const sorted = samples.slice(20).sort((a, b) => a - b);
+    expect(sorted.length).toBeGreaterThanOrEqual(100);
     const median = sorted[Math.floor(sorted.length / 2)] ?? Number.NaN;
     const p95 = sorted[Math.floor(sorted.length * 0.95)] ?? Number.NaN;
     (globalThis as unknown as { process?: { stdout?: { write(s: string): void } } }).process?.stdout?.write(
