@@ -40,13 +40,15 @@ class FakeApi implements HostApi {
   }
   scan: PersonalBbScanDto = { supported: false, entries: [] };
   imported: string[][] = [];
+  overwrites: string[][] = [];
   importResult: PersonalBbImportDto = { imported: 0, failed: [] };
   rejectPut: string | null = null;
   async personalbbScan() {
     return { ...this.scan };
   }
-  async personalbbImport(names: string[]) {
+  async personalbbImport(names: string[], overwrite: string[]) {
     this.imported.push(names);
+    this.overwrites.push(overwrite);
     return this.importResult;
   }
 }
@@ -204,8 +206,8 @@ describe("KEYS panel", () => {
 
   describe("Import from PersonalBB", () => {
     const entries = [
-      { name: "BRAPI_TOKEN", label: "Brazil equities (brapi)" },
-      { name: "FRED_API_KEY", label: "US macro (FRED)" },
+      { name: "BRAPI_TOKEN", label: "Brazil equities (brapi)", providerId: "brapi", keyName: "api_key" },
+      { name: "FRED_API_KEY", label: "US macro (FRED)", providerId: "fred_alfred", keyName: "api_key" },
     ];
     const importButton = (): HTMLButtonElement | undefined =>
       [...container.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Import from PersonalBB");
@@ -254,7 +256,7 @@ describe("KEYS panel", () => {
     it("names what was refused and why, and counts the rest", async () => {
       const api = new FakeApi();
       api.state = { ...api.state, vaultUnlocked: true };
-      api.scan = { supported: true, entries: [...entries, { name: "SEC_USER_AGENT", label: "US filings (SEC) · contact" }] };
+      api.scan = { supported: true, entries: [...entries, { name: "SEC_USER_AGENT", label: "US filings (SEC) · contact", providerId: "sec_edgar", keyName: "user_agent" }] };
       api.importResult = { imported: 2, failed: [{ name: "SEC_USER_AGENT", reason: "contact email is a placeholder" }] };
       const panel = mountKeysWith(container, api, { pollMs: 60_000 });
       await panel.refresh();
@@ -266,6 +268,36 @@ describe("KEYS panel", () => {
       const note = container.querySelector(".keys__note")!;
       expect(note.textContent).toBe("Imported 2 keys. Not imported: US filings (SEC) · contact (contact email is a placeholder).");
       expect(note.classList.contains("is-error")).toBe(true);
+      panel.unmount();
+    });
+
+    it("leaves an already-set row unticked, labels it, and only overwrites when the owner ticks it", async () => {
+      const api = new FakeApi();
+      api.state = { ...api.state, vaultUnlocked: true };
+      api.keys = [{ providerId: "brapi", keyName: "api_key", updatedAtUtc: "2026-12-09T00:00:00Z" }];
+      api.scan = { supported: true, entries };
+      api.importResult = { imported: 1, failed: [] };
+      const panel = mountKeysWith(container, api, { pollMs: 60_000 });
+      await panel.refresh();
+      importButton()!.click();
+      await flush();
+      const lines = [...container.querySelectorAll<HTMLElement>("[data-import]")];
+      expect(lines[0]!.textContent).toBe("BRAPI_TOKEN → Brazil equities (brapi) (replaces saved key)");
+      expect(lines[0]!.querySelector('[role="checkbox"]')!.getAttribute("aria-checked")).toBe("false");
+      expect(lines[1]!.querySelector('[role="checkbox"]')!.getAttribute("aria-checked")).toBe("true");
+      button("Import selected").click();
+      await flush();
+      expect(api.imported[0]).toEqual(["FRED_API_KEY"]);
+      expect(api.overwrites[0]).toEqual([]);
+
+      // Explicitly ticking the saved row sends it in the overwrite list too.
+      importButton()!.click();
+      await flush();
+      container.querySelectorAll<HTMLElement>("[data-import]")[0]!.querySelector<HTMLElement>('[role="checkbox"]')!.click();
+      button("Import selected").click();
+      await flush();
+      expect(api.imported[1]).toEqual(["BRAPI_TOKEN", "FRED_API_KEY"]);
+      expect(api.overwrites[1]).toEqual(["BRAPI_TOKEN"]);
       panel.unmount();
     });
 

@@ -250,8 +250,8 @@
 >     - `list_byok_metadata` now reads the host's `vault.list_metadata`. The DTO, the A1 `json_guard` and the S5 rule are unchanged. A locked vault gives `IpcError::VaultLocked`, and no host gives `IpcError::Host { code: "HOST_UNAVAILABLE" }`. `StorageHealthDto.vaultUnlocked` comes from the last `Heartbeat`.
 >     - *S5, user-typed secrets.* A passphrase or an API key typed into the WebView enters the desktop once, inbound only. This is the write-only exception of SPEC-0026 §4.1. Tauri's IPC deserialization buffer is not zeroized; this residual is accepted and documented. No decrypted key ever flows the other way, because the host never sends one.
 >     - `IpcError` gains exactly one variant: `Host { code: String }`.
->       - `code` is one of `HOST_UNAVAILABLE`, `HOST_RESTARTED`, `HOST_PROTOCOL`, `TIMEOUT`, or a host code passed through unchanged: `IDENTITY_UNVERIFIED`, `IDENTITY_UNAVAILABLE`, `NO_ROUTE`, `MISSING_CREDENTIAL`, `OPT_IN_REQUIRED`, `BUSY`, `UPSTREAM`, `RATE_LIMITED`, `PRODUCER_STAMP`, `PRODUCER_DUPLICATE`, `PRODUCER_BASIS`, `PRODUCER_PARSE`, `PROVIDER_PLAN_UNSUPPORTED`, `IDENTITY_MISMATCH`, `STORAGE`, `CANCELLED`, `HOST_SHUTTING_DOWN`, `HOST_RESTARTED`, `QUOTA_EXHAUSTED`, `QUOTA_RESET_REFUSED`, `FORCE_TOO_SOON`, `FORBIDDEN_ROLE`, `NOT_AVAILABLE`.
->       - The host's `VAULT_LOCKED` maps to the existing `IpcError::VaultLocked`, and `INVALID_ARGUMENT` maps to `IpcError::InvalidArgument`. Any other code becomes `HOST_PROTOCOL`.
+>       - `code` is one of `HOST_UNAVAILABLE`, `HOST_RESTARTED`, `HOST_PROTOCOL`, `TIMEOUT`, or a host code passed through unchanged: `IDENTITY_UNVERIFIED`, `IDENTITY_UNAVAILABLE`, `NO_ROUTE`, `MISSING_CREDENTIAL`, `OPT_IN_REQUIRED`, `BUSY`, `UPSTREAM`, `RATE_LIMITED`, `PRODUCER_STAMP`, `PRODUCER_DUPLICATE`, `PRODUCER_BASIS`, `PRODUCER_PARSE`, `PROVIDER_PLAN_UNSUPPORTED`, `INVALID_CREDENTIAL` *(Amendment A8: through `IpcError::CredentialRejected`, not `Host`)*, `IDENTITY_MISMATCH`, `STORAGE`, `CANCELLED`, `HOST_SHUTTING_DOWN`, `HOST_RESTARTED`, `QUOTA_EXHAUSTED`, `QUOTA_RESET_REFUSED`, `FORCE_TOO_SOON`, `FORBIDDEN_ROLE`, `NOT_AVAILABLE`.
+>       - The host's `VAULT_LOCKED` maps to the existing `IpcError::VaultLocked`, and `INVALID_ARGUMENT` maps to `IpcError::InvalidArgument`. Any other code becomes `HOST_PROTOCOL`, except `INVALID_CREDENTIAL`, which maps to `IpcError::CredentialRejected` (Amendment A8).
 >       - `ipc_error.rs` is a serialization point with SPEC-0015's one variant (the second branch to merge rebases).
 >   - **SPEC-0006 A4.1.5 Dependencies (closes the A1 list again).**
 >     - `tokio` gains the features `net`, `process` and `io-util`.
@@ -481,6 +481,12 @@
 >   - `coalesces_500_tps_over_12_topics_at_16_and_8_ms_with_bounded_ram` also asserts `broker.replay_bytes() <= 8 * 1024 * 1024` and `broker.ring_bytes() + broker.replay_bytes() <= 16 * 1024 * 1024` after every tick.
 >   - A new test, `replay_ram_is_bounded_per_book_topic_and_in_total`, subscribes a frame sink to 12 book topics, flushes a snapshot and then enough deltas on each that every replay cache reaches its bound at least once, and asserts after every flush that `replay_bytes()` never exceeds 12 × the book `ring_budget_bytes`. It also asserts that `replay_bytes()` is `0` once every sink has left (teardown releases the cache, A5/A6) and that `replay_bytes()` is `0` on a broker with no book sinks.
 > - **A7.4 — Boundary of the code PR** (inside §2): `apps/desktop/src-tauri/src/datahub/broker.rs` (the accessor and the `ring_bytes()` doc) and `apps/desktop/src-tauri/tests/datahub_broker.rs`. Nothing else; no dependency or lockfile change.
+>
+> **Amendment A8 (2026-12-09, Tech Lead relaying owner direction — `IpcError::CredentialRejected`; PR #135 fix round 1):** the owner wants a practical app, so the better behaviour of PR #135 is kept and recorded here. Numbering: A1–A7 are taken, so this is A8.
+> - **A8.1 — Error table.** Amendment A4.1.4 said `IpcError` gains exactly one variant, `Host { code }`, and that every unlisted host code becomes `HOST_PROTOCOL`. It now gains a second, `CredentialRejected { reason: String }` (§4.3 `IpcError` table, in place).
+> - **A8.2 — Message pass-through, limited to `INVALID_CREDENTIAL`.** The host's `INVALID_CREDENTIAL` error (SPEC-0026 Amendment A3) carries a short static reason, for example "contact email is a placeholder", so KEYS and DES can tell the owner what to fix. The desktop passes that one message through unchanged in meaning, after a filter: printable ASCII only (`' '..='~'`), at most 120 characters. This is the only host code whose message crosses to the WebView; every other code keeps the closed-code rule (never vendor text, a path or a secret). The reason never echoes the stored value (S5).
+> - **A8.3 — Used by.** `byok_put_secret` (an invalid SEC contact is refused on save), `request_fundamentals_sync` (sync-time check) and the "Import from PersonalBB" command (a refused row is reported by name, the others still import).
+> - **A8.4 — Test.** `missing_or_invalid_sec_contact_is_refused_before_any_request` (`crates/sentinel-host/tests/fundamentals.rs`) was updated accordingly (absent → `MISSING_CREDENTIAL`, present but invalid → `INVALID_CREDENTIAL`, no request in both cases), and the desktop tests cover the filter.
 
 ---
 
@@ -756,6 +762,7 @@ Commands that take `AppHandle`, `Window` or `Channel` are generic over `R: tauri
 | `Storage` | `{ code: String }` *(stable variant name of `StorageError` only; details go to `tracing`, never to the WebView, because DuckDB messages may contain paths. Local filesystem paths in these `tracing` warnings are accepted (A5). Whichever Spec first installs a `tracing` subscriber or file sink in the desktop must decide path and user-name redaction for `sentinel::ipc` warnings)* |
 | `Internal` | `{ code: String }` |
 | `Host` | `{ code: String }` *(Amendment A4.1.4: one closed code set for the SPEC-0026 host bridge; never vendor text, a path or a secret)* |
+| `CredentialRejected` | `{ reason: String }` *(Amendment A8: the host refused a credential with `INVALID_CREDENTIAL`; `reason` is the host's short static phrase, printable ASCII, at most 120 characters)* |
 
 Never echo user-typed command text or secret material in an error or a log (S5).
 

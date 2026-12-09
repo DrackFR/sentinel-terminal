@@ -13,7 +13,9 @@
 //! Credential Manager. Reading is Windows-only; elsewhere the scan reports `supported: false`
 //! and the panel hides the button.
 
+use std::collections::HashSet;
 use std::future::Future;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -22,6 +24,7 @@ use zeroize::Zeroizing;
 
 use sentinel_storage::StorageProfile;
 
+use crate::commands::byok::byok_metadata;
 use crate::ipc_error::IpcError;
 use crate::state::AppState;
 
@@ -84,6 +87,12 @@ pub trait CredentialSource: Send + Sync {
     fn supported(&self) -> bool;
     /// The raw bytes stored under exactly `target`, or `None` when absent or unreadable.
     fn read(&self, target: &str) -> Option<Zeroizing<Vec<u8>>>;
+    /// Whether a non-blank credential exists under `target`. The keyring API has no
+    /// existence-only call, so the default reads the value and drops it (zeroized) at once.
+    fn exists(&self, target: &str) -> bool {
+        self.read(target)
+            .is_some_and(|bytes| text_of(&bytes).is_some())
+    }
 }
 
 /// Windows Credential Manager through the `keyring` crate; unsupported elsewhere.
@@ -129,6 +138,10 @@ pub struct PersonalBbEntryDto {
     pub name: String,
     /// The KEYS row's label it would fill.
     pub label: String,
+    /// The vault provider id of that row (e.g. `brapi`); names only, never a value.
+    pub provider_id: String,
+    /// The vault key name of that row (e.g. `api_key`).
+    pub key_name: String,
 }
 
 /// Result of the scan: names only, never values.
@@ -167,14 +180,12 @@ pub fn scan<S: CredentialSource + ?Sized>(source: &S, prefix: &str) -> PersonalB
     }
     let entries = MAPPINGS
         .iter()
-        .filter(|m| {
-            source
-                .read(&format!("{prefix}{}", m.pbb_name))
-                .is_some_and(|bytes| text_of(&bytes).is_some())
-        })
+        .filter(|m| source.exists(&format!("{prefix}{}", m.pbb_name)))
         .map(|m| PersonalBbEntryDto {
             name: m.pbb_name.to_owned(),
             label: m.label.to_owned(),
+            provider_id: m.provider_id.to_owned(),
+            key_name: m.key_name.to_owned(),
         })
         .collect();
     PersonalBbScanDto {
@@ -183,10 +194,34 @@ pub fn scan<S: CredentialSource + ?Sized>(source: &S, prefix: &str) -> PersonalB
     }
 }
 
+/// [`scan`] behind the vault gate, off the async runtime (rule S2).
+///
+/// A locked vault (or no host) answers `VaultLocked` and never touches the credential store:
+/// the scan reads every mapped secret to test that it exists.
+///
+/// # Errors
+///
+/// `VaultLocked`, or `Internal` when the blocking task fails.
+pub async fn scan_gated(
+    vault_unlocked: bool,
+    source: Arc<dyn CredentialSource>,
+    prefix: &'static str,
+) -> Result<PersonalBbScanDto, IpcError> {
+    if !vault_unlocked {
+        return Err(IpcError::VaultLocked);
+    }
+    tokio::task::spawn_blocking(move || scan(source.as_ref(), prefix))
+        .await
+        .map_err(|_| IpcError::internal("personalbb_scan_task"))
+}
+
 /// Writes the ticked credentials through `put` (the normal vault write path).
 ///
-/// A rejected value (for example an invalid SEC contact) is reported per name and does not
-/// stop the others; a locked vault or an unavailable host aborts the whole import.
+/// A row whose Sentinel key is already set (`existing`, as provider id + key name) is skipped
+/// and reported as "already set" unless its name is in `overwrite`: an import never replaces
+/// a saved key unless the owner explicitly ticked the replacement. A rejected value (for
+/// example an invalid SEC contact) is reported per name and does not stop the others; a
+/// locked vault or an unavailable host aborts the whole import.
 ///
 /// # Errors
 ///
@@ -196,6 +231,8 @@ pub async fn import_selected<S, F, Fut>(
     source: &S,
     prefix: &str,
     selected: &[String],
+    overwrite: &[String],
+    existing: &HashSet<(String, String)>,
     put: F,
 ) -> Result<PersonalBbImportDto, IpcError>
 where
@@ -225,6 +262,12 @@ where
             name: mapping.pbb_name.to_owned(),
             reason: reason.to_owned(),
         };
+        let already_set =
+            existing.contains(&(mapping.provider_id.to_owned(), mapping.key_name.to_owned()));
+        if already_set && !overwrite.iter().any(|n| n == mapping.pbb_name) {
+            out.failed.push(fail("already set"));
+            continue;
+        }
         let value = source
             .read(&format!("{prefix}{}", mapping.pbb_name))
             .and_then(|bytes| text_of(&bytes));
@@ -251,14 +294,22 @@ where
 /// Which PersonalBB credentials exist (names only). Off Windows: `supported: false`.
 #[tauri::command]
 #[specta::specta]
-pub fn personalbb_scan(state: State<'_, AppState>) -> PersonalBbScanDto {
-    scan(
-        state.personalbb.as_ref(),
+///
+/// # Errors
+///
+/// `VaultLocked` when the vault is locked or no host runs: nothing is read from the
+/// credential store then.
+pub async fn personalbb_scan(state: State<'_, AppState>) -> Result<PersonalBbScanDto, IpcError> {
+    scan_gated(
+        state.host.status().vault_unlocked,
+        Arc::clone(&state.personalbb),
         target_prefix(state.profile.get().copied()),
     )
+    .await
 }
 
-/// Imports the named PersonalBB credentials into the unlocked vault.
+/// Imports the named PersonalBB credentials into the unlocked vault. A row whose Sentinel key
+/// is already set is skipped unless its name is also in `overwrite`.
 ///
 /// # Errors
 ///
@@ -269,16 +320,24 @@ pub fn personalbb_scan(state: State<'_, AppState>) -> PersonalBbScanDto {
 pub async fn personalbb_import(
     state: State<'_, AppState>,
     names: Vec<String>,
+    overwrite: Vec<String>,
 ) -> Result<PersonalBbImportDto, IpcError> {
     if !state.host.status().vault_unlocked {
         return Err(IpcError::VaultLocked);
     }
     let prefix = target_prefix(state.profile.get().copied());
+    let existing: HashSet<(String, String)> = byok_metadata(&state)
+        .await?
+        .into_iter()
+        .map(|m| (m.provider_id, m.key_name))
+        .collect();
     let host = state.host.clone();
     import_selected(
         state.personalbb.as_ref(),
         prefix,
         &names,
+        &overwrite,
+        &existing,
         |provider, key, secret| {
             let host = host.clone();
             async move { host.put_secret(provider, key, secret).await }
@@ -362,7 +421,9 @@ mod tests {
             scan.entries,
             vec![PersonalBbEntryDto {
                 name: "BRAPI_TOKEN".into(),
-                label: "Brazil equities (brapi)".into()
+                label: "Brazil equities (brapi)".into(),
+                provider_id: "brapi".into(),
+                key_name: "api_key".into(),
             }]
         );
         assert!(!serde_json::to_string(&scan).unwrap().contains("CANARY"));
@@ -431,6 +492,8 @@ mod tests {
             &fake,
             PROD_PREFIX,
             &["BRAPI_TOKEN".to_owned(), "FRED_API_KEY".to_owned()],
+            &[],
+            &HashSet::new(),
             recorder(&puts, None),
         )
         .await
@@ -460,6 +523,8 @@ mod tests {
             &fake,
             PROD_PREFIX,
             &["SEC_USER_AGENT".to_owned(), "BRAPI_TOKEN".to_owned()],
+            &[],
+            &HashSet::new(),
             recorder(&puts, Some("sec_edgar")),
         )
         .await
@@ -481,6 +546,8 @@ mod tests {
             &fake,
             PROD_PREFIX,
             &["BRAPI_TOKEN".to_owned()],
+            &[],
+            &HashSet::new(),
             |_, _, _| std::future::ready(Err(IpcError::VaultLocked)),
         )
         .await;
@@ -490,6 +557,8 @@ mod tests {
             &fake,
             PROD_PREFIX,
             &["POLYGON_API_KEY".to_owned()],
+            &[],
+            &HashSet::new(),
             recorder(&puts, None),
         )
         .await;
@@ -505,6 +574,8 @@ mod tests {
             &fake,
             target_prefix(Some(StorageProfile::Test)),
             &["BRAPI_TOKEN".to_owned()],
+            &[],
+            &HashSet::new(),
             recorder(&puts, None),
         )
         .await
@@ -518,5 +589,65 @@ mod tests {
             .unwrap()
             .iter()
             .all(|t| t.starts_with("PersonalBB-Dev/")));
+    }
+
+    #[tokio::test]
+    async fn a_locked_vault_scan_reads_nothing_from_the_credential_store() {
+        let fake = Arc::new(Fake::new(&[("PersonalBB/BRAPI_TOKEN", CANARY)]));
+        let source: Arc<dyn CredentialSource> = fake.clone();
+        let locked = scan_gated(false, source.clone(), PROD_PREFIX).await;
+        assert_eq!(locked.unwrap_err(), IpcError::VaultLocked);
+        assert!(fake.asked.lock().unwrap().is_empty());
+        let unlocked = scan_gated(true, source, PROD_PREFIX).await.unwrap();
+        assert_eq!(unlocked.entries.len(), 1);
+        assert!(!fake.asked.lock().unwrap().is_empty());
+    }
+
+    fn set_rows(rows: &[(&str, &str)]) -> HashSet<(String, String)> {
+        rows.iter()
+            .map(|(p, k)| ((*p).to_owned(), (*k).to_owned()))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn an_already_set_row_is_skipped_unless_explicitly_overwritten() {
+        let fake = Fake::new(&[
+            ("PersonalBB/BRAPI_TOKEN", "new-brapi"),
+            ("PersonalBB/FRED_API_KEY", "new-fred"),
+            ("PersonalBB/TIINGO_API_KEY", "new-tiingo"),
+        ]);
+        let existing = set_rows(&[("brapi", "api_key"), ("fred_alfred", "api_key")]);
+        let puts = Puts::default();
+        let names = [
+            "BRAPI_TOKEN".to_owned(),
+            "FRED_API_KEY".to_owned(),
+            "TIINGO_API_KEY".to_owned(),
+        ];
+        let out = import_selected(
+            &fake,
+            PROD_PREFIX,
+            &names,
+            &["FRED_API_KEY".to_owned()],
+            &existing,
+            recorder(&puts, None),
+        )
+        .await
+        .unwrap();
+        assert_eq!(out.imported, 2);
+        assert_eq!(
+            out.failed,
+            vec![PersonalBbFailureDto {
+                name: "BRAPI_TOKEN".into(),
+                reason: "already set".into()
+            }]
+        );
+        let written: Vec<String> = puts.lock().unwrap().iter().map(|p| p.0.clone()).collect();
+        assert_eq!(written, vec!["fred_alfred", "tiingo"]);
+        // The skipped row's value was never even read.
+        assert!(!fake
+            .asked
+            .lock()
+            .unwrap()
+            .contains(&"PersonalBB/BRAPI_TOKEN".to_owned()));
     }
 }

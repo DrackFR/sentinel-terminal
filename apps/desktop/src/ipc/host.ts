@@ -35,8 +35,9 @@ export interface HostApi {
   deleteKey(providerId: string, keyName: string): Promise<void>;
   /** "Import from PersonalBB": which of its credentials exist (names only; Windows only). */
   personalbbScan(): Promise<PersonalBbScanDto>;
-  /** Copies the named PersonalBB credentials into the vault inside Rust; no value crosses here. */
-  personalbbImport(names: string[]): Promise<PersonalBbImportDto>;
+  /** Copies the named PersonalBB credentials into the vault inside Rust; no value crosses here.
+   *  A row whose Sentinel key is already set is skipped unless its name is also in `overwrite`. */
+  personalbbImport(names: string[], overwrite: string[]): Promise<PersonalBbImportDto>;
 }
 
 type Invoke = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
@@ -52,7 +53,7 @@ export function createHostApi(call: Invoke = invoke): HostApi {
       call<null>("byok_put_secret", { args: { providerId, keyName, secret } }).then(() => undefined),
     deleteKey: (providerId, keyName) => call<null>("byok_delete_secret", { providerId, keyName }).then(() => undefined),
     personalbbScan: () => call<PersonalBbScanDto>("personalbb_scan"),
-    personalbbImport: (names) => call<PersonalBbImportDto>("personalbb_import", { names }),
+    personalbbImport: (names, overwrite) => call<PersonalBbImportDto>("personalbb_import", { names, overwrite }),
   };
 }
 

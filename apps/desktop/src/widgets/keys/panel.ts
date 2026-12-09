@@ -99,6 +99,9 @@ export function mountKeysWith(container: HTMLElement, api: HostApi, opts: { poll
   let importOpen = false;
   const importTicked = new Set<string>();
 
+  /** Whether KEYS already holds a key for the Sentinel row this PersonalBB entry would fill. */
+  const isSetKey = (e: PersonalBbEntryDto): boolean => keys.some((k) => k.providerId === e.providerId && k.keyName === e.keyName);
+
   // ---- host + vault ----
   const hostSec = h("section", "keys__section");
   const hostRow = h("div", "keys__row");
@@ -172,7 +175,7 @@ export function mountKeysWith(container: HTMLElement, api: HostApi, opts: { poll
       line.dataset["import"] = e.name;
       const cb = Checkbox({
         checked: importTicked.has(e.name),
-        label: `${e.name} → ${e.label}`,
+        label: isSetKey(e) ? `${e.name} → ${e.label} (replaces saved key)` : `${e.name} → ${e.label}`,
         onChange: (on) => {
           if (on) importTicked.add(e.name);
           else importTicked.delete(e.name);
@@ -296,7 +299,9 @@ export function mountKeysWith(container: HTMLElement, api: HostApi, opts: { poll
       importSupported = scan.supported;
       importEntries = scan.entries;
       importTicked.clear();
-      for (const e of scan.entries) importTicked.add(e.name);
+      // A row whose Sentinel key is already set starts unticked: ticking it is an explicit
+      // replacement, never a silent one.
+      for (const e of scan.entries) if (!isSetKey(e)) importTicked.add(e.name);
       importOpen = scan.supported;
     });
     if (ok && !disposed) setNote("", false);
@@ -306,10 +311,11 @@ export function mountKeysWith(container: HTMLElement, api: HostApi, opts: { poll
   async function runImport(): Promise<void> {
     if (busy || importTicked.size === 0) return;
     const names = importEntries.filter((e) => importTicked.has(e.name)).map((e) => e.name);
+    const overwrite = importEntries.filter((e) => importTicked.has(e.name) && isSetKey(e)).map((e) => e.name);
     let imported = 0;
     let failed: { name: string; reason: string }[] = [];
     const ok = await run(async () => {
-      const res = await api.personalbbImport(names);
+      const res = await api.personalbbImport(names, overwrite);
       imported = res.imported;
       failed = res.failed;
     });

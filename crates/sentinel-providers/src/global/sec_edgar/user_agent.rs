@@ -148,7 +148,11 @@ pub fn validate_sec_user_agent(ua: &str) -> Result<String, ProviderError> {
 /// This is the same rule as [`validate_sec_user_agent`] (it is that function's core).
 #[must_use]
 pub fn sec_user_agent_rejection(ua: &str) -> Option<&'static str> {
-    check_sec_user_agent(ua).err().map(|f| f.reason)
+    // The accepted, trimmed copy is a credential: zeroize it on drop (Rule S5).
+    check_sec_user_agent(ua)
+        .map(zeroize::Zeroizing::new)
+        .err()
+        .map(|f| f.reason)
 }
 
 fn check_sec_user_agent(ua: &str) -> Result<String, Fault> {
