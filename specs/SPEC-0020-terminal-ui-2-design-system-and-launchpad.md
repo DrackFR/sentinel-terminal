@@ -114,8 +114,8 @@
 >     - *Why it matters here.* Under CSP3, a nonce or hash in a directive makes `'unsafe-inline'` in that same directive ignored. A4 therefore keeps the attribute rule in its own directive, `style-src-attr`, and relies on Tauri adding nothing to it.
 >     - *How it is proved.* The §7 check below records the effective policy of the built page to prove that. If `style-src-attr` carries a nonce or hash there, the check fails, and A4 is revised with a new sign-off.
 > - **Text to apply on sign-off (not before).**
->   - §2, M2 list, `tauri.conf.json` item: "the `font-src` / `style-src` directives of `app.security.csp`" becomes "the `script-src`, `font-src`, `style-src`, `connect-src` and `worker-src` directives of `app.security.csp`, set to exactly the A4 string".
->   - §4.2: "`app.security.csp` gains `font-src 'self'`" becomes "`app.security.csp` is exactly the A4 string". The no-`'unsafe-inline'` sentence stays.
+>   - §2, M2 list, `tauri.conf.json` item: "the `font-src` / `style-src` directives of `app.security.csp`" becomes "the `script-src`, `style-src`, `style-src-attr`, `font-src`, `connect-src` and `worker-src` directives of `app.security.csp`, set to exactly the A4 string".
+>   - §4.2: "`app.security.csp` gains `font-src 'self'`" becomes "`app.security.csp` is exactly the A4 string". The §4.2 sentence "`style-src 'self'` is unchanged, and **no `'unsafe-inline'`** is added to `csp`" becomes "`style-src 'self'` is unchanged, and no `'unsafe-inline'` appears in `script-src` or `style-src`. The only `'unsafe-inline'` in `csp` is the A4 `style-src-attr` source". This replaces the earlier wording, which contradicted the A4 string (round 2).
 >   - §6 `WINDOW_CHROME_CONFIG_OK`: the two CSP assertions become one exact match, `assert csp == "<A4 string>", csp`. An exact match means `'unsafe-eval'`, `blob:` or a remote origin cannot slip in.
 >   - §7 (M2) gains a recorded, local, non-CI check that runs on a **`tauri build` binary only, on Windows**.
 >     - *Never `tauri dev`.* Dev differs in both directions: Vite injects `<style>` elements there, and the dev page runs under `devCsp`/Q3 rather than `csp`.
