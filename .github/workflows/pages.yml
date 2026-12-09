@@ -4,53 +4,27 @@ name: pages
 # (SPEC-0001 Amendment A2, SPEC-0019). It needs only Python, git and gh, so the
 # dashboard is published in about a minute regardless of how long the Rust build takes.
 #
-# GitHub Pages is the primary target and must stay fresh:
-# - push to main builds and deploys;
-# - every 15 minutes the cron rebuilds (covers [skip ci] pushes, which fire no push
-#   workflow, and keeps the live PR / branch / CI-run telemetry current);
-# - pushes to any other branch and pull_request activity only dispatch a rebuild of
-#   main (the github-pages environment deploys from main only), using GITHUB_TOKEN,
-#   which is allowed to trigger workflow_dispatch.
+# Owner decision 2026-12-09: GitHub-hosted runners are unavailable (billing), so the
+# dashboard is published on the owner's self-hosted WSL runner, on demand only:
+# - the Tech Lead publishes after every merge to main;
+# - a local scheduled task publishes periodically (live PR / CI telemetry).
+# Both call ~/.t3/ci/ci-run.sh main pages, which starts the runner,
+# dispatches this workflow on main, waits, and stops the runner again.
 
 on:
-  push:
-    branches: ["**"]
-  pull_request:
-    types: [opened, synchronize, reopened, closed]
-  schedule:
-    - cron: "*/15 * * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  trigger:
-    name: trigger (rebuild the dashboard from main)
-    if: ${{ vars.SENTINEL_PAGES_ENABLED == 'true' && github.ref != 'refs/heads/main' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    permissions:
-      actions: write
-      contents: read
-    concurrency:
-      group: pages-trigger-${{ github.ref }}
-      cancel-in-progress: true
-    steps:
-      - name: Dispatch pages.yml on main
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh workflow run pages.yml --ref main --repo "$GITHUB_REPOSITORY" \
-            || echo "::warning::could not dispatch pages.yml on main (fork PR or missing actions: write); the 15-minute cron will publish instead"
-
   pages:
     name: pages (publish progress dashboard)
     # Opt-in: GitHub Pages must be enabled (Source = "GitHub Actions") and the
     # repository variable SENTINEL_PAGES_ENABLED=true must be set.
     if: ${{ vars.SENTINEL_PAGES_ENABLED == 'true' && github.ref == 'refs/heads/main' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+    runs-on: [self-hosted, sentinel-wsl]
+    timeout-minutes: 10
     permissions:
       contents: read
       pages: write
@@ -71,10 +45,7 @@ jobs:
         with:
           fetch-depth: 0 # full history for the git activity, churn and attribution widgets
 
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
+      # No setup-python: the WSL runner has python3 (3.14), and the generator is stdlib-only.
 
       - name: Configure Pages
         id: pages
