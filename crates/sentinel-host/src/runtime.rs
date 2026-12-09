@@ -157,6 +157,16 @@ impl HostRuntimeBuilder {
                     .map_err(|_| HostError::Internal("floor boot task failed"))?,
             )
         };
+        let macro_watermarks = {
+            let dir = host_dir.clone();
+            Arc::new(
+                tokio::task::spawn_blocking(move || {
+                    crate::ingest::macro_sync::MacroWatermarks::open_blocking(dir)
+                })
+                .await
+                .map_err(|_| HostError::Internal("macro watermarks boot task failed"))?,
+            )
+        };
         let mut registry =
             ProviderRegistry::bundled().map_err(|_| HostError::Internal("provider registry"))?;
         #[cfg(sentinel_has_global)]
@@ -239,21 +249,21 @@ impl HostRuntimeBuilder {
         };
         #[cfg(not(sentinel_has_global))]
         let cvm = None;
-        // The keyless BR macro gateways (BCB, IBGE): the raw transport (no quota) under
-        // each provider's registry limiter, breaker and fetch gate.
-        let macro_br = {
-            let gateway = |id: &str| -> Result<Arc<sentinel_providers::HttpGateway>, HostError> {
-                let id = ProviderId::new(id).map_err(|_| HostError::Internal("provider id"))?;
-                registry
-                    .gateway(&id, Arc::clone(&transport))
-                    .map(Arc::new)
-                    .map_err(|_| HostError::Internal("macro gateway"))
-            };
-            Some(crate::ingest::macro_sync::BrGateways {
-                bcb: gateway("bcb")?,
-                ibge: gateway("ibge")?,
-            })
+        // The macro gateways (BR: BCB + IBGE keyless; US: FRED/ALFRED BYOK): the raw
+        // transport (no quota) under each provider's registry limiter, breaker and fetch
+        // gate.
+        let macro_gateway = |id: &str| -> Result<Arc<sentinel_providers::HttpGateway>, HostError> {
+            let id = ProviderId::new(id).map_err(|_| HostError::Internal("provider id"))?;
+            registry
+                .gateway(&id, Arc::clone(&transport))
+                .map(Arc::new)
+                .map_err(|_| HostError::Internal("macro gateway"))
         };
+        let macro_br = Some(crate::ingest::macro_sync::BrGateways {
+            bcb: macro_gateway("bcb")?,
+            ibge: macro_gateway("ibge")?,
+        });
+        let macro_us = Some(macro_gateway(crate::ingest::macro_sync::FRED_ALFRED)?);
         let vault = Arc::new(VaultHost::new(state.clone()));
         // Identity: the test seam, else SPEC-0025 Rosetta when compiled in (M1-R), else
         // the fail-closed passthrough.
@@ -302,6 +312,8 @@ impl HostRuntimeBuilder {
             edgar,
             cvm,
             macro_br,
+            macro_us,
+            macro_watermarks,
         }));
         let inner = Arc::new(HostInner {
             config: self.config,

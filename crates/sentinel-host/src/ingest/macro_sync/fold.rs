@@ -16,14 +16,16 @@
 //! `<prefix>-cap-<known_at>-<sha256>` when it is the capture instant (basis `Fetch`), so
 //! the UI can show the basis without a schema change (brief §7.5).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use jiff::civil::Date;
 use jiff::Timestamp;
 use sentinel_core::shp1::{PRODUCER_PARSE, PRODUCER_STAMP};
 use sentinel_core::{MacroObservation, ProviderId, SeriesId, VintageId};
 use sentinel_providers::official::clock::capture_vintage_string;
-use sentinel_providers::vintage::{fold_capture, Capture, KnownAtBasis, SegmentDelta};
+use sentinel_providers::vintage::{
+    fold_capture, values_equal, Capture, KnownAtBasis, SegmentDelta,
+};
 use sentinel_providers::VintageSegment;
 use sentinel_storage::MacroHead;
 
@@ -138,6 +140,86 @@ pub(crate) fn new_rows(
         });
     }
     check_stamps(&out, capture.captured_at)?;
+    Ok(out)
+}
+
+/// Folds ALFRED vintage observations (official `known_at` from `realtime_start`, possibly
+/// multiple historical vintages per `observation_date`) against the stored heads of one
+/// series.
+///
+/// - Every emitted row carries `realtime_end = None` (append-only; closure is implicit in
+///   the readers' `QUALIFY`) and a `-off-` vintage id (`KnownAtBasis::Official`).
+/// - An incremental ALFRED window clips unchanged observations to the request's
+///   `realtime_start` (brief §3 problem 3): equal value and `is_preliminary` against the
+///   current head is dropped (0 rows written).
+/// - A real revision appends a new row with its own ALFRED `known_at`, never overwriting
+///   earlier vintages.
+///
+/// # Errors
+/// `PRODUCER_STAMP` when any row has `known_at > captured_at` (Rule D3), or
+/// `PRODUCER_PARSE` for an invalid vintage id.
+pub(crate) fn new_alfred_rows(
+    heads: &[&MacroHead],
+    incoming: &[MacroObservation],
+    prefix: &str,
+    captured_at: Timestamp,
+) -> Result<Vec<MacroObservation>, &'static str> {
+    let mut current: HashMap<Date, (Timestamp, f64, bool)> = HashMap::with_capacity(heads.len());
+    for head in heads {
+        current
+            .entry(head.observation_date)
+            .and_modify(|cur| {
+                if head.known_at > cur.0 {
+                    *cur = (head.known_at, head.value, head.is_preliminary);
+                }
+            })
+            .or_insert((head.known_at, head.value, head.is_preliminary));
+    }
+    let mut ordered: Vec<&MacroObservation> = incoming.iter().collect();
+    ordered.sort_by(|a, b| {
+        (a.observation_date, a.known_at, a.vintage_id.as_str()).cmp(&(
+            b.observation_date,
+            b.known_at,
+            b.vintage_id.as_str(),
+        ))
+    });
+    let mut out = Vec::new();
+    for row in ordered {
+        if row.known_at > captured_at {
+            return Err(PRODUCER_STAMP);
+        }
+        if let Some(&(cur_known, cur_val, cur_prelim)) = current.get(&row.observation_date) {
+            if row.known_at < cur_known {
+                continue;
+            }
+            if values_equal(cur_val, row.value) && cur_prelim == row.is_preliminary {
+                continue;
+            }
+        }
+        out.push(MacroObservation {
+            series_id: row.series_id.clone(),
+            observation_date: row.observation_date,
+            known_at: row.known_at,
+            realtime_end: None,
+            vintage_id: vintage_id(
+                prefix,
+                KnownAtBasis::Official,
+                row.known_at,
+                row.observation_date,
+                row.value,
+                row.is_preliminary,
+            )?,
+            value: row.value,
+            is_preliminary: row.is_preliminary,
+            source_provider: row.source_provider.clone(),
+            snapshot_sha256: None,
+        });
+        current.insert(
+            row.observation_date,
+            (row.known_at, row.value, row.is_preliminary),
+        );
+    }
+    check_stamps(&out, captured_at)?;
     Ok(out)
 }
 
@@ -273,5 +355,100 @@ mod tests {
         let groups = by_year(rows);
         assert_eq!(groups.keys().copied().collect::<Vec<_>>(), [2025, 2026]);
         assert_eq!(groups[&2026].len(), 2);
+    }
+
+    fn alfred_obs(day: Date, value: f64, known: &str, vid: &str) -> MacroObservation {
+        MacroObservation {
+            series_id: SeriesId::new("fred.CPIAUCSL").unwrap(),
+            observation_date: day,
+            known_at: at(known),
+            realtime_end: None,
+            vintage_id: VintageId::new(vid).unwrap(),
+            value,
+            is_preliminary: false,
+            source_provider: ProviderId::new("fred_alfred").unwrap(),
+            snapshot_sha256: None,
+        }
+    }
+
+    /// Brief PR4 tests: historical revisions all persist with `-off-`; an incremental
+    /// clipped vintage with the same value writes 0 rows; a real revision writes 1 row;
+    /// a row known after capture is refused (`PRODUCER_STAMP`).
+    #[test]
+    fn alfred_fold_drops_clipped_duplicates_and_keeps_revisions() {
+        let initial = [
+            alfred_obs(
+                date(2026, 9, 1),
+                320.0,
+                "2026-10-16T05:00:00Z",
+                "alfred-CPIAUCSL-20261015",
+            ),
+            alfred_obs(
+                date(2026, 9, 1),
+                320.5,
+                "2026-11-14T06:00:00Z",
+                "alfred-CPIAUCSL-20261113",
+            ),
+        ];
+        let first =
+            new_alfred_rows(&[], &initial, "fred-CPIAUCSL", at("2026-12-09T12:00:00Z")).unwrap();
+        assert_eq!(first.len(), 2);
+        assert!(first
+            .iter()
+            .all(|r| r.realtime_end.is_none() && r.vintage_id.as_str().contains("-off-")));
+
+        let stored = MacroHead {
+            series_id: first[1].series_id.clone(),
+            observation_date: first[1].observation_date,
+            value: first[1].value,
+            is_preliminary: false,
+            known_at: first[1].known_at,
+            vintage_id: first[1].vintage_id.clone(),
+        };
+        // Incremental ALFRED window clipped realtime_start to a later date, same value -> 0 rows.
+        let clipped = [alfred_obs(
+            date(2026, 9, 1),
+            320.5,
+            "2026-12-02T06:00:00Z",
+            "alfred-CPIAUCSL-20261201",
+        )];
+        assert!(new_alfred_rows(
+            &[&stored],
+            &clipped,
+            "fred-CPIAUCSL",
+            at("2026-12-09T12:00:00Z"),
+        )
+        .unwrap()
+        .is_empty());
+
+        // Real revision -> 1 row.
+        let revised = [alfred_obs(
+            date(2026, 9, 1),
+            320.8,
+            "2026-12-11T06:00:00Z",
+            "alfred-CPIAUCSL-20261210",
+        )];
+        let rows = new_alfred_rows(
+            &[&stored],
+            &revised,
+            "fred-CPIAUCSL",
+            at("2026-12-11T12:00:00Z"),
+        )
+        .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].value, 320.8);
+        assert_eq!(rows[0].known_at, at("2026-12-11T06:00:00Z"));
+        assert!(rows[0].vintage_id.as_str().contains("-off-"));
+
+        // Known after capture -> PRODUCER_STAMP.
+        assert_eq!(
+            new_alfred_rows(
+                &[&stored],
+                &revised,
+                "fred-CPIAUCSL",
+                at("2026-12-10T12:00:00Z"),
+            ),
+            Err(PRODUCER_STAMP)
+        );
     }
 }

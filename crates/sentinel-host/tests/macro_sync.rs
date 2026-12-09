@@ -28,7 +28,10 @@ use sentinel_core::econ_calendar::{
 };
 use sentinel_core::macro_catalog::{MacroRegion, MACRO_CATALOG};
 use sentinel_core::shp1::{ClientRole, HostEvent};
-use sentinel_core::{MacroObservation, PointInTimeQuery, ProviderId, SeriesId, VintageId};
+use sentinel_core::{
+    parquet_partition_path, AssetClass, MacroObservation, PointInTimeQuery, ProviderId, SeriesId,
+    VintageId,
+};
 use sentinel_providers::http::{GatewayRequest, HttpTransport, RawResponse};
 use sentinel_providers::ProviderError;
 use sentinel_storage::AnalyticalStore;
@@ -482,11 +485,16 @@ async fn cooldown_single_flight_and_force() {
     assert_eq!(state(&calendar), "accepted");
     assert_ne!(job_id(&calendar), job_id(&first));
 
-    // Refusals.
-    let us = macro_sync(&t, "macro_series", "US", false)
+    // Refusals: US needs an unlocked vault and a stored FRED key (zero transport calls).
+    let us_locked = macro_sync(&t, "macro_series", "US", false)
         .await
         .unwrap_err();
-    assert_eq!(us.code, "NO_ROUTE");
+    assert_eq!(us_locked.code, "VAULT_LOCKED");
+    t.unlock().await;
+    let us_missing = macro_sync(&t, "macro_series", "US", false)
+        .await
+        .unwrap_err();
+    assert_eq!(us_missing.code, "MISSING_CREDENTIAL");
     for bad in [
         json!({"dataset": "ohlcv_daily", "region": "BR", "force": false}),
         json!({"dataset": "macro_series", "region": "br", "force": false}),
@@ -541,6 +549,973 @@ async fn cooldown_single_flight_and_force() {
     let forced = macro_sync(&t, "econ_calendar", "BR", true).await.unwrap();
     assert_eq!(state(&forced), "accepted");
     wait_job(&mut events, &job_id(&forced)).await;
+}
+
+// --------------------------------------------------------------------- US FRED/ALFRED
+
+/// Routes FRED/ALFRED requests (`series/vintagedates`, `series/observations`,
+/// `release/dates`) to synthetic payloads and records every query (without printing keys).
+#[derive(Default)]
+struct FredDouble {
+    vintages: Mutex<HashMap<String, Vec<String>>>,
+    observations: Mutex<HashMap<String, Vec<Value>>>,
+    release_dates: Mutex<HashMap<u32, Vec<String>>>,
+    fail_status: Mutex<Option<u16>>,
+    seen_paths: Mutex<Vec<(String, Option<String>)>>,
+    seen_vintage_queries: Mutex<Vec<(String, Option<String>)>>,
+    seen_keys: Mutex<Vec<String>>,
+}
+
+impl FredDouble {
+    fn set_series(&self, fred_id: &str, vds: &[&str], obs: Vec<Value>) {
+        self.vintages.lock().unwrap().insert(
+            fred_id.to_owned(),
+            vds.iter().map(|s| (*s).to_owned()).collect(),
+        );
+        self.observations
+            .lock()
+            .unwrap()
+            .insert(fred_id.to_owned(), obs);
+    }
+
+    fn set_release_dates(&self, release_id: u32, dates: &[&str]) {
+        self.release_dates
+            .lock()
+            .unwrap()
+            .insert(release_id, dates.iter().map(|s| (*s).to_owned()).collect());
+    }
+
+    fn requests(&self) -> usize {
+        self.seen_paths.lock().unwrap().len()
+    }
+}
+
+impl HttpTransport for FredDouble {
+    fn execute<'a>(&'a self, req: &'a GatewayRequest) -> Fut<'a> {
+        Box::pin(async move {
+            let url = req.resolved_url();
+            let query: HashMap<String, String> = url
+                .query_pairs()
+                .map(|(k, v)| (k.into_owned(), v.into_owned()))
+                .collect();
+            if let Some(k) = query.get("api_key") {
+                self.seen_keys.lock().unwrap().push(k.clone());
+            }
+            self.seen_paths
+                .lock()
+                .unwrap()
+                .push((url.path().to_owned(), query.get("realtime_start").cloned()));
+            if url.path() == "/fred/series/vintagedates" {
+                self.seen_vintage_queries.lock().unwrap().push((
+                    query.get("series_id").cloned().unwrap_or_default(),
+                    query.get("realtime_start").cloned(),
+                ));
+            }
+            if let Some(status) = *self.fail_status.lock().unwrap() {
+                return Ok(RawResponse {
+                    status,
+                    retry_after: None,
+                    body: br#"{"error_code":400,"error_message":"bad request"}"#.to_vec(),
+                });
+            }
+            let body = match url.path() {
+                "/fred/series/vintagedates" => {
+                    let sid = query.get("series_id").map(String::as_str).unwrap_or("");
+                    let rt_start = query
+                        .get("realtime_start")
+                        .map(String::as_str)
+                        .unwrap_or("");
+                    let rt_end = query.get("realtime_end").map(String::as_str).unwrap_or("");
+                    let list: Vec<String> = self
+                        .vintages
+                        .lock()
+                        .unwrap()
+                        .get(sid)
+                        .cloned()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter(|d| d.as_str() >= rt_start && d.as_str() <= rt_end)
+                        .collect();
+                    json!({
+                        "count": list.len(),
+                        "offset": 0,
+                        "limit": 10000,
+                        "vintage_dates": list,
+                    })
+                }
+                "/fred/series/observations" => {
+                    let sid = query.get("series_id").map(String::as_str).unwrap_or("");
+                    let rt_start = query
+                        .get("realtime_start")
+                        .map(String::as_str)
+                        .unwrap_or("");
+                    let rt_end = query.get("realtime_end").map(String::as_str).unwrap_or("");
+                    // Simulate ALFRED clipping each run to [rt_start, rt_end].
+                    let obs: Vec<Value> = self
+                        .observations
+                        .lock()
+                        .unwrap()
+                        .get(sid)
+                        .cloned()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter_map(|mut row| {
+                            let s = row["realtime_start"].as_str()?.to_owned();
+                            let e = row["realtime_end"].as_str()?.to_owned();
+                            if e.as_str() < rt_start || s.as_str() > rt_end {
+                                return None;
+                            }
+                            let clipped_s = if s.as_str() < rt_start { rt_start } else { &s };
+                            let clipped_e = if e.as_str() > rt_end { rt_end } else { &e };
+                            row["realtime_start"] = json!(clipped_s);
+                            row["realtime_end"] = json!(clipped_e);
+                            Some(row)
+                        })
+                        .collect();
+                    json!({
+                        "count": obs.len(),
+                        "offset": 0,
+                        "limit": 100000,
+                        "observations": obs,
+                    })
+                }
+                "/fred/release/dates" => {
+                    let rid: u32 = query
+                        .get("release_id")
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(0);
+                    let list: Vec<Value> = self
+                        .release_dates
+                        .lock()
+                        .unwrap()
+                        .get(&rid)
+                        .cloned()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|d| json!({"release_id": rid, "date": d}))
+                        .collect();
+                    json!({
+                        "count": list.len(),
+                        "offset": 0,
+                        "limit": 10000,
+                        "release_dates": list,
+                    })
+                }
+                _ => json!({}),
+            };
+            Ok(RawResponse::ok(serde_json::to_vec(&body).unwrap()))
+        })
+    }
+}
+
+fn fred_obs(obs_date: &str, value: &str, rt_start: &str, rt_end: &str) -> Value {
+    json!({
+        "date": obs_date,
+        "value": value,
+        "realtime_start": rt_start,
+        "realtime_end": rt_end,
+    })
+}
+
+async fn run_us(t: &TestHost, dataset: &str, force: bool) -> (u64, Vec<String>) {
+    let mut events = t.handle.events();
+    let resp = macro_sync(t, dataset, "US", force).await.unwrap();
+    assert_eq!(state(&resp), "accepted", "{resp}");
+    match wait_job(&mut events, &job_id(&resp)).await {
+        HostEvent::DataReady {
+            row_count,
+            partition_paths,
+            dataset: ds,
+            provider_id,
+            ..
+        } => {
+            assert_eq!(ds, dataset);
+            assert_eq!(provider_id, "fred_alfred");
+            (row_count, partition_paths)
+        }
+        other => panic!("US macro job failed: {other:?}"),
+    }
+}
+
+/// Brief PR4 test: missing key gives `MISSING_CREDENTIAL` and locked vault gives
+/// `VAULT_LOCKED`, both with zero transport calls.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn us_missing_key_and_locked_vault_make_zero_transport_calls() {
+    let double = Arc::new(FredDouble::default());
+    let t = Setup::new(NOW)
+        .transport(Arc::clone(&double) as Arc<dyn HttpTransport>)
+        .boot()
+        .await;
+
+    for dataset in ["macro_series", "econ_calendar"] {
+        let err = macro_sync(&t, dataset, "US", false).await.unwrap_err();
+        assert_eq!(err.code, "VAULT_LOCKED");
+    }
+    assert_eq!(double.requests(), 0);
+
+    t.unlock().await;
+    for dataset in ["macro_series", "econ_calendar"] {
+        let err = macro_sync(&t, dataset, "US", false).await.unwrap_err();
+        assert_eq!(err.code, "MISSING_CREDENTIAL");
+    }
+    assert_eq!(double.requests(), 0);
+
+    // A whitespace-only key is also refused as MISSING_CREDENTIAL.
+    t.put_key("fred_alfred", "   ").await;
+    let err = macro_sync(&t, "macro_series", "US", false)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "MISSING_CREDENTIAL");
+    assert_eq!(double.requests(), 0);
+}
+
+/// Brief PR4 tests:
+/// - ALFRED vintages persist with Chicago next-day `known_at` and `-off-` basis;
+/// - a run stamped with today's Chicago date is dropped (no look-ahead);
+/// - an as-of query before a revision returns the first print and never reveals the
+///   revision's existence (`realtime_end` is NULL, vintages returns 1 row);
+/// - a repeat incremental sync with clipped `realtime_start` and same value writes 0 rows;
+/// - a real revision writes exactly 1 row, and earlier as-of still returns the first print.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn us_macro_series_vintages_pit_no_lookahead_and_incremental_fold() {
+    let double = Arc::new(FredDouble::default());
+    // NOW = 2026-12-11T12:05:00Z (06:05 CST in Chicago on 2026-12-11).
+    // 2026-09-01 CPI has first print on 2026-10-15 (320.0) and revision on 2026-11-13 (320.5).
+    // 2026-11-01 CPI has a run stamped today (2026-12-11) -> known_at 2026-12-12T06:00Z > NOW -> dropped!
+    double.set_series(
+        "CPIAUCSL",
+        &["2026-10-15", "2026-11-13", "2026-12-11"],
+        vec![
+            fred_obs("2026-09-01", "320.0", "2026-10-15", "2026-11-12"),
+            fred_obs("2026-09-01", "320.5", "2026-11-13", "9999-12-31"),
+            fred_obs("2026-11-01", "322.0", "2026-12-11", "9999-12-31"),
+        ],
+    );
+    double.set_series(
+        "UNRATE",
+        &["2026-11-06"],
+        vec![fred_obs("2025-12-01", "4.1", "2026-11-06", "9999-12-31")],
+    );
+
+    let t = Setup::new(NOW)
+        .transport(Arc::clone(&double) as Arc<dyn HttpTransport>)
+        .boot()
+        .await;
+    t.unlock_with_key("fred_alfred").await;
+
+    // 1. First sync: 2 CPI vintages (2026) + 1 UNRATE (2025) = 3 rows across 2 year files.
+    let (rows, paths) = run_us(&t, "macro_series", false).await;
+    assert_eq!(rows, 3);
+    assert_eq!(paths.len(), 2, "{paths:?}");
+
+    let cpi_all = vintages(&t, "fred.CPIAUCSL").await;
+    assert_eq!(cpi_all.len(), 2, "today's run must be dropped: {cpi_all:?}");
+    assert_eq!(cpi_all[0].0, "2026-09-01");
+    assert_eq!(cpi_all[0].1, 320.0);
+    assert_eq!(cpi_all[0].2, ts("2026-10-16T05:00:00Z"));
+    assert!(cpi_all[0].3.starts_with("fred-CPIAUCSL-off-"));
+    assert_eq!(cpi_all[1].1, 320.5);
+    assert_eq!(cpi_all[1].2, ts("2026-11-14T06:00:00Z"));
+    assert!(cpi_all[1].3.starts_with("fred-CPIAUCSL-off-"));
+
+    // No look-ahead: as-of before the 2026-11-13 revision (known 2026-11-14T06:00Z)
+    // returns ONLY the first print (320.0) with NULL realtime_end and 1 vintage row.
+    {
+        let store = AnalyticalStore::open(&storage(t.dir.path())).await.unwrap();
+        let pit_before = store
+            .query_macro_pit_arrow(&sentinel_core::PointInTimeQuery {
+                series_id: SeriesId::new("fred.CPIAUCSL").unwrap(),
+                as_of_date: ts("2026-11-14T05:59:59Z"),
+                start_observation: None,
+                end_observation: None,
+                include_preliminary: true,
+            })
+            .await
+            .unwrap();
+        let pb = pit_before.record_batch();
+        assert_eq!(pb.num_rows(), 1);
+        assert_eq!(
+            pb.column_by_name("value")
+                .unwrap()
+                .as_any()
+                .downcast_ref::<Float64Array>()
+                .unwrap()
+                .value(0),
+            320.0
+        );
+        assert!(
+            pb.column_by_name("realtime_end").unwrap().is_null(0),
+            "realtime_end must not reveal that a later revision exists"
+        );
+        let vint_before = store
+            .query_macro_vintages_arrow(
+                &SeriesId::new("fred.CPIAUCSL").unwrap(),
+                None,
+                None,
+                ts("2026-11-14T05:59:59Z"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(vint_before.record_batch().num_rows(), 1);
+    }
+
+    // 2. Repeat sync on unchanged data (even with ALFRED clipping realtime_start to the
+    //    last stored vintage date): writes 0 rows and 0 new files.
+    t.clock.set(ts("2026-12-11T13:00:00Z"));
+    let files_before = macro_files(&t);
+    let (rows, paths) = run_us(&t, "macro_series", true).await;
+    assert_eq!((rows, paths.len()), (0, 0));
+    assert_eq!(macro_files(&t), files_before);
+
+    // 3. Next day (2026-12-12T12:00Z): a real revision on 2026-12-11 (320.5 -> 320.8)
+    //    becomes knowable (2026-12-12T06:00Z <= 2026-12-12T12:00Z).
+    double.set_series(
+        "CPIAUCSL",
+        &["2026-10-15", "2026-11-13", "2026-12-11"],
+        vec![
+            fred_obs("2026-09-01", "320.0", "2026-10-15", "2026-11-12"),
+            fred_obs("2026-09-01", "320.5", "2026-11-13", "2026-12-10"),
+            fred_obs("2026-09-01", "320.8", "2026-12-11", "9999-12-31"),
+        ],
+    );
+    t.clock.set(ts("2026-12-12T12:00:00Z"));
+    let (rows, paths) = run_us(&t, "macro_series", true).await;
+    assert_eq!((rows, paths.len()), (1, 1));
+    let cpi_after = vintages(&t, "fred.CPIAUCSL").await;
+    assert_eq!(cpi_after.len(), 3);
+    assert_eq!(cpi_after[2].1, 320.8);
+    assert_eq!(cpi_after[2].2, ts("2026-12-12T06:00:00Z"));
+
+    // Earlier as-of still returns the first print (320.0) and second print (320.5).
+    let store = AnalyticalStore::open(&storage(t.dir.path())).await.unwrap();
+    for (as_of, want) in [
+        ("2026-11-01T00:00:00Z", 320.0),
+        ("2026-12-12T05:59:59Z", 320.5),
+        ("2026-12-12T06:00:00Z", 320.8),
+    ] {
+        let batch = store
+            .query_macro_pit_arrow(&sentinel_core::PointInTimeQuery {
+                series_id: SeriesId::new("fred.CPIAUCSL").unwrap(),
+                as_of_date: ts(as_of),
+                start_observation: None,
+                end_observation: None,
+                include_preliminary: true,
+            })
+            .await
+            .unwrap();
+        let val = batch
+            .record_batch()
+            .column_by_name("value")
+            .unwrap()
+            .as_any()
+            .downcast_ref::<Float64Array>()
+            .unwrap()
+            .value(0);
+        assert_eq!(val, want, "as_of {as_of}");
+    }
+}
+
+/// Review Finding 2 (Rule D3): a mid-write failure after writing an older year file
+/// (carrying a recent comprehensive-revision `known_at`) must NOT advance the incremental
+/// `since` watermark. Rerun recovers every vintage of the unwritten year partitions with
+/// their true ALFRED `known_at`, both on a first sync and on a later incremental sync.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn us_macro_series_partial_write_failure_recovers_all_vintages() {
+    let double = Arc::new(FredDouble::default());
+    // Year 2020 has a comprehensive revision on 2026-09-25; year 2025 has four vintages
+    // (advance, second, third, and the same 2026-09-25 annual revision).
+    double.set_series(
+        "GDPC1",
+        &[
+            "2020-04-29",
+            "2025-04-30",
+            "2025-05-29",
+            "2025-06-26",
+            "2026-09-25",
+        ],
+        vec![
+            fred_obs("2020-01-01", "21000.0", "2020-04-29", "2026-09-24"),
+            fred_obs("2020-01-01", "21150.0", "2026-09-25", "9999-12-31"),
+            fred_obs("2025-01-01", "23500.0", "2025-04-30", "2025-05-28"),
+            fred_obs("2025-01-01", "23520.0", "2025-05-29", "2025-06-25"),
+            fred_obs("2025-01-01", "23540.0", "2025-06-26", "2026-09-24"),
+            fred_obs("2025-01-01", "23600.0", "2026-09-25", "9999-12-31"),
+        ],
+    );
+
+    let t = Setup::new(NOW)
+        .transport(Arc::clone(&double) as Arc<dyn HttpTransport>)
+        .boot()
+        .await;
+    t.unlock_with_key("fred_alfred").await;
+
+    // Block creation of the `year=2025` partition directory with a regular file so year 2020
+    // writes cleanly and year 2025 fails mid-way with `STORAGE`.
+    let macro_root = t.handle.parquet_root().join("macro_pit_vintages");
+    let blocker_2025 = parquet_partition_path(&macro_root, AssetClass::Mac, "UNKNOWN", 2025);
+    std::fs::create_dir_all(blocker_2025.parent().unwrap()).unwrap();
+    std::fs::write(&blocker_2025, b"block-year-2025").unwrap();
+
+    // 1. First sync writes year 2020 (carrying known_at 2026-09-26T05:00Z), then fails on 2025.
+    {
+        let mut events = t.handle.events();
+        let resp = macro_sync(&t, "macro_series", "US", false).await.unwrap();
+        assert_eq!(state(&resp), "accepted", "{resp}");
+        match wait_job(&mut events, &job_id(&resp)).await {
+            HostEvent::JobFailed { code, .. } => assert_eq!(code, "STORAGE"),
+            other => panic!("expected JobFailed(STORAGE), got {other:?}"),
+        }
+    }
+    let partial = vintages(&t, "fred.GDPC1").await;
+    assert_eq!(partial.len(), 2, "only year 2020 should exist: {partial:?}");
+    assert!(partial.iter().all(|r| r.0 == "2020-01-01"));
+
+    // Remove the blocker and clear recorded queries before rerunning.
+    std::fs::remove_file(&blocker_2025).unwrap();
+    double.seen_vintage_queries.lock().unwrap().clear();
+
+    // 2. Rerun must NOT jump `since` to 2026-09-25: it refetches full history (1776-07-04),
+    //    writes all 4 vintages of 2025-01-01 (0 duplicates for 2020-01-01), and persists
+    //    the completed watermark only after all writes finish.
+    let (rows, paths) = run_us(&t, "macro_series", false).await;
+    assert_eq!((rows, paths.len()), (4, 1));
+    let gdpc1_starts: Vec<Option<String>> = double
+        .seen_vintage_queries
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(sid, _)| sid == "GDPC1")
+        .map(|(_, s)| s.clone())
+        .collect();
+    assert_eq!(
+        gdpc1_starts,
+        vec![Some("1776-07-04".to_owned())],
+        "rerun after partial first sync must refetch full history"
+    );
+
+    let recovered = vintages(&t, "fred.GDPC1").await;
+    let y2020: Vec<_> = recovered.iter().filter(|r| r.0 == "2020-01-01").collect();
+    let y2025: Vec<_> = recovered.iter().filter(|r| r.0 == "2025-01-01").collect();
+    assert_eq!(y2020.len(), 2, "2020 must not be duplicated: {y2020:?}");
+    assert_eq!(
+        y2025.len(),
+        4,
+        "all 4 vintages of 2025 must exist: {y2025:?}"
+    );
+    assert_eq!(
+        y2025
+            .iter()
+            .map(|r| (r.1, r.2))
+            .collect::<Vec<(f64, Timestamp)>>(),
+        vec![
+            (23500.0, ts("2025-05-01T05:00:00Z")),
+            (23520.0, ts("2025-05-30T05:00:00Z")),
+            (23540.0, ts("2025-06-27T05:00:00Z")),
+            (23600.0, ts("2026-09-26T05:00:00Z")),
+        ]
+    );
+
+    // PIT as-of queries before each revision return the exact earlier vintage.
+    let pit_value = |obs_date: Date, as_of: &'static str| {
+        let dir = t.dir.path().to_path_buf();
+        async move {
+            let store = AnalyticalStore::open(&storage(&dir)).await.unwrap();
+            let batch = store
+                .query_macro_pit_arrow(&sentinel_core::PointInTimeQuery {
+                    series_id: SeriesId::new("fred.GDPC1").unwrap(),
+                    as_of_date: ts(as_of),
+                    start_observation: Some(obs_date),
+                    end_observation: Some(obs_date),
+                    include_preliminary: true,
+                })
+                .await
+                .unwrap();
+            let pb = batch.record_batch();
+            assert_eq!(pb.num_rows(), 1, "expected 1 PIT row at {as_of}");
+            pb.column_by_name("value")
+                .unwrap()
+                .as_any()
+                .downcast_ref::<Float64Array>()
+                .unwrap()
+                .value(0)
+        }
+    };
+    let d2025 = Date::constant(2025, 1, 1);
+    assert_eq!(pit_value(d2025, "2025-05-15T00:00:00Z").await, 23500.0);
+    assert_eq!(pit_value(d2025, "2025-06-15T00:00:00Z").await, 23520.0);
+    assert_eq!(pit_value(d2025, "2026-09-01T00:00:00Z").await, 23540.0);
+    assert_eq!(pit_value(d2025, "2026-10-01T00:00:00Z").await, 23600.0);
+
+    // 3. Incremental-sync mid-way failure: now that the completed watermark is 2026-09-25,
+    //    add a 2026-10-29 advance print for 2026-07-01 and a 2026-11-25 revision touching
+    //    both 2020-01-01 and 2026-07-01. Block year=2026 so year=2020 writes (carrying
+    //    known_at 2026-11-26T06:00Z) and year=2026 fails.
+    double.set_series(
+        "GDPC1",
+        &[
+            "2020-04-29",
+            "2025-04-30",
+            "2025-05-29",
+            "2025-06-26",
+            "2026-09-25",
+            "2026-10-29",
+            "2026-11-25",
+        ],
+        vec![
+            fred_obs("2020-01-01", "21000.0", "2020-04-29", "2026-09-24"),
+            fred_obs("2020-01-01", "21150.0", "2026-09-25", "2026-11-24"),
+            fred_obs("2020-01-01", "21160.0", "2026-11-25", "9999-12-31"),
+            fred_obs("2025-01-01", "23500.0", "2025-04-30", "2025-05-28"),
+            fred_obs("2025-01-01", "23520.0", "2025-05-29", "2025-06-25"),
+            fred_obs("2025-01-01", "23540.0", "2025-06-26", "2026-09-24"),
+            fred_obs("2025-01-01", "23600.0", "2026-09-25", "9999-12-31"),
+            fred_obs("2026-07-01", "24100.0", "2026-10-29", "2026-11-24"),
+            fred_obs("2026-07-01", "24150.0", "2026-11-25", "9999-12-31"),
+        ],
+    );
+    let blocker_2026 = parquet_partition_path(&macro_root, AssetClass::Mac, "UNKNOWN", 2026);
+    std::fs::write(&blocker_2026, b"block-year-2026").unwrap();
+    double.seen_vintage_queries.lock().unwrap().clear();
+
+    {
+        let mut events = t.handle.events();
+        let resp = macro_sync(&t, "macro_series", "US", true).await.unwrap();
+        assert_eq!(state(&resp), "accepted", "{resp}");
+        match wait_job(&mut events, &job_id(&resp)).await {
+            HostEvent::JobFailed { code, .. } => assert_eq!(code, "STORAGE"),
+            other => panic!("expected JobFailed(STORAGE), got {other:?}"),
+        }
+    }
+
+    // Remove the 2026 blocker and rerun: `since` must still be 2026-09-25 (not 2026-11-25),
+    // recovering both 2026-10-29 and 2026-11-25 vintages for 2026-07-01.
+    std::fs::remove_file(&blocker_2026).unwrap();
+    double.seen_vintage_queries.lock().unwrap().clear();
+
+    let (rows, paths) = run_us(&t, "macro_series", true).await;
+    assert_eq!((rows, paths.len()), (2, 1));
+    let gdpc1_inc_starts: Vec<Option<String>> = double
+        .seen_vintage_queries
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(sid, _)| sid == "GDPC1")
+        .map(|(_, s)| s.clone())
+        .collect();
+    assert_eq!(
+        gdpc1_inc_starts,
+        vec![Some("2026-09-25".to_owned())],
+        "rerun after partial incremental sync must keep the last completed watermark"
+    );
+
+    let d2026 = Date::constant(2026, 7, 1);
+    assert_eq!(pit_value(d2026, "2026-11-15T00:00:00Z").await, 24100.0);
+    assert_eq!(pit_value(d2026, "2026-12-01T00:00:00Z").await, 24150.0);
+}
+
+/// Brief PR4 test: US economic calendar maps FRED `release/dates` to `DateOnly` in
+/// `America/New_York` and writes nothing on an unchanged repeat sync.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn us_econ_calendar_maps_new_york_date_only_and_dedups_repeat_sync() {
+    let double = Arc::new(FredDouble::default());
+    double.set_release_dates(10, &["2027-01-13"]);
+    double.set_release_dates(50, &["2027-01-08"]);
+    let t = Setup::new(NOW)
+        .transport(Arc::clone(&double) as Arc<dyn HttpTransport>)
+        .boot()
+        .await;
+    t.unlock_with_key("fred_alfred").await;
+
+    let (rows, paths) = run_us(&t, "econ_calendar", false).await;
+    assert_eq!((rows, paths.len()), (2, 1));
+    assert!(paths[0].starts_with("econ_calendar/provider=fred_alfred/"));
+
+    // Repeat sync on unchanged dates writes 0 rows and 0 files.
+    let files = t.parquet_files();
+    t.clock.set(ts("2026-12-12T12:00:00Z"));
+    let (rows, paths) = run_us(&t, "econ_calendar", true).await;
+    assert_eq!((rows, paths.len()), (0, 0));
+    assert_eq!(t.parquet_files(), files);
+
+    let store = AnalyticalStore::open(&storage(t.dir.path())).await.unwrap();
+    let batch = store
+        .query_econ_calendar_arrow(
+            ts("2027-01-01T00:00:00Z"),
+            ts("2027-02-01T00:00:00Z"),
+            &[CalendarRegion::Us],
+            ts("2026-12-12T12:00:00Z"),
+        )
+        .await
+        .unwrap();
+    let b = batch.record_batch();
+    assert_eq!(b.num_rows(), 2);
+    let precision = b
+        .column_by_name("precision")
+        .unwrap()
+        .as_any()
+        .downcast_ref::<StringArray>()
+        .unwrap();
+    let tz = b
+        .column_by_name("tz")
+        .unwrap()
+        .as_any()
+        .downcast_ref::<StringArray>()
+        .unwrap();
+    for i in 0..b.num_rows() {
+        assert_eq!(precision.value(i), "day");
+        assert_eq!(tz.value(i), "America/New_York");
+    }
+}
+
+/// Brief PR4 test (Rule S5): the FRED API key from the vault reaches the wire, and never
+/// appears in logs, host events, error replies or persisted files on disk.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn us_fred_key_never_leaks_to_logs_events_or_disk() {
+    const FRED_CANARY: &str = "FRED-SECRET-CANARY-904218";
+    let logs = Arc::new(Mutex::new(Vec::new()));
+    let _guard = tracing::subscriber::set_default(sentinel_host::logging::subscriber(
+        sentinel_host::logging::LogSink::Buffer(Arc::clone(&logs)),
+        sentinel_host::logging::LogLevel::Debug,
+    ));
+
+    let double = Arc::new(FredDouble::default());
+    double.set_release_dates(10, &["2027-01-13"]);
+    let t = Setup::new(NOW)
+        .transport(Arc::clone(&double) as Arc<dyn HttpTransport>)
+        .boot()
+        .await;
+    t.unlock().await;
+    t.put_key("fred_alfred", FRED_CANARY).await;
+
+    let mut events = t.handle.events();
+    let mut frames = Vec::new();
+
+    // 1. Success path.
+    let resp = macro_sync(&t, "econ_calendar", "US", false).await.unwrap();
+    frames.push(resp.to_string());
+    let id = job_id(&resp);
+    let ev = wait_job(&mut events, &id).await;
+    frames.push(serde_json::to_string(&ev).unwrap());
+    assert!(matches!(ev, HostEvent::DataReady { .. }));
+
+    // 2. Upstream error path (HTTP 400).
+    *double.fail_status.lock().unwrap() = Some(400);
+    let resp = macro_sync(&t, "macro_series", "US", true).await.unwrap();
+    frames.push(resp.to_string());
+    let id = job_id(&resp);
+    let ev = wait_job(&mut events, &id).await;
+    frames.push(serde_json::to_string(&ev).unwrap());
+    assert!(matches!(ev, HostEvent::JobFailed { .. }));
+
+    // Key reached the transport, never logs or events or disk files.
+    assert!(double
+        .seen_keys
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|k| k == FRED_CANARY));
+    for frame in &frames {
+        assert!(!frame.contains(FRED_CANARY), "key leaked in frame: {frame}");
+    }
+    let log_text = String::from_utf8(logs.lock().unwrap().clone()).unwrap();
+    assert!(
+        !log_text.contains(FRED_CANARY),
+        "key leaked in logs: {log_text}"
+    );
+    assert!(
+        !log_text.contains("api_key="),
+        "query param leaked in logs: {log_text}"
+    );
+    fn scan(dir: &std::path::Path, needle: &[u8], hits: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                scan(&p, needle, hits);
+            } else if let Ok(bytes) = std::fs::read(&p) {
+                if bytes.windows(needle.len()).any(|w| w == needle) {
+                    hits.push(p.display().to_string());
+                }
+            }
+        }
+    }
+    let mut hits = Vec::new();
+    scan(
+        &t.dir.path().join("data"),
+        FRED_CANARY.as_bytes(),
+        &mut hits,
+    );
+    assert!(hits.is_empty(), "key leaked on disk: {hits:?}");
+}
+
+/// Live end-to-end verification against `api.stlouisfed.org` over the real host, real
+/// vault and real `ReqwestTransport` inside an ephemeral `TempDir` (deleted on exit).
+/// Ignored by default; run only when `SENTINEL_LIVE_FRED_KEY_FILE` points to a local
+/// BYOK key file. Never prints or logs the key.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "live FRED/ALFRED check; set SENTINEL_LIVE_FRED_KEY_FILE"]
+async fn live_us_fred_sync_pit_and_calendar() {
+    let key_path = std::env::var("SENTINEL_LIVE_FRED_KEY_FILE")
+        .expect("SENTINEL_LIVE_FRED_KEY_FILE must be set");
+    let raw_key = std::fs::read_to_string(&key_path).expect("failed to read FRED key file");
+    let trimmed = raw_key.trim().to_owned();
+    assert!(!trimmed.is_empty(), "FRED key file is empty");
+
+    let dir = tempfile::tempdir().unwrap();
+    let host = sentinel_host::HostRuntimeBuilder::new(
+        storage(dir.path()),
+        sentinel_host::config::HostConfig::default(),
+    )
+    .build()
+    .await
+    .unwrap();
+    let handle = host.handle();
+
+    // Unlock ephemeral vault and store key (never printed or logged).
+    let unlock = secret_payload(&sentinel_core::shp1::BinarySecretReq::UnlockPassphrase {
+        passphrase: "ephemeral-live-check-pass",
+    });
+    handle
+        .call_secret(ClientRole::Desktop, &unlock)
+        .await
+        .unwrap();
+    let put = secret_payload(&sentinel_core::shp1::BinarySecretReq::PutSecret {
+        provider_id: "fred_alfred",
+        key_name: "api_key",
+        secret: trimmed.as_bytes(),
+    });
+    handle.call_secret(ClientRole::Desktop, &put).await.unwrap();
+    drop(trimmed);
+    drop(raw_key);
+
+    let trigger = |dataset: &'static str, force: bool| {
+        let handle = handle.clone();
+        async move {
+            let mut events = handle.events();
+            let resp = handle
+                .call(
+                    ClientRole::Desktop,
+                    "provider.trigger_macro_sync",
+                    json!({"dataset": dataset, "region": "US", "force": force}),
+                )
+                .await
+                .unwrap();
+            assert_eq!(state(&resp), "accepted", "{resp}");
+            let id = job_id(&resp);
+            loop {
+                match events.recv().await.unwrap() {
+                    HostEvent::DataReady {
+                        job_id,
+                        row_count,
+                        partition_paths,
+                        ..
+                    } if job_id == id => return (row_count, partition_paths),
+                    HostEvent::JobFailed { job_id, code, .. } if job_id == id => {
+                        panic!("live {dataset} job failed: {code}");
+                    }
+                    _ => {}
+                }
+            }
+        }
+    };
+
+    let t0 = std::time::Instant::now();
+    let (series_rows, series_files) = trigger("macro_series", false).await;
+    let series_ms = t0.elapsed().as_millis();
+    assert!(
+        series_rows > 1_000,
+        "expected full US history, got {series_rows} rows across {} files in {series_ms}ms",
+        series_files.len()
+    );
+    assert!(!series_files.is_empty());
+
+    // Repeat sync on unchanged data must write 0 rows and 0 files.
+    let (repeat_rows, repeat_files) = trigger("macro_series", true).await;
+    assert_eq!((repeat_rows, repeat_files.len()), (0, 0));
+
+    let t1 = std::time::Instant::now();
+    let (cal_rows, cal_files) = trigger("econ_calendar", false).await;
+    let cal_ms = t1.elapsed().as_millis();
+    assert!(
+        cal_rows > 0 && !cal_files.is_empty(),
+        "expected US calendar rows (got {cal_rows} in {cal_ms}ms)"
+    );
+    let (cal_repeat, _) = trigger("econ_calendar", true).await;
+    assert_eq!(cal_repeat, 0);
+
+    let now = Timestamp::now();
+    let store = AnalyticalStore::open(&storage(dir.path())).await.unwrap();
+    let us_ids: Vec<SeriesId> =
+        sentinel_core::macro_catalog::catalog_for(sentinel_core::macro_catalog::MacroRegion::Us)
+            .map(|r| r.id().unwrap())
+            .collect();
+    let mon = store.query_macro_monitor_arrow(&us_ids, now).await.unwrap();
+    let mb = mon.record_batch();
+    let sids = mb
+        .column_by_name("series_id")
+        .unwrap()
+        .as_any()
+        .downcast_ref::<StringArray>()
+        .unwrap();
+    let ranks = mb
+        .column_by_name("rank")
+        .unwrap()
+        .as_any()
+        .downcast_ref::<arrow_array::Int32Array>()
+        .unwrap();
+    let dates = mb
+        .column_by_name("observation_date")
+        .unwrap()
+        .as_any()
+        .downcast_ref::<Date32Array>()
+        .unwrap();
+    let vals = mb
+        .column_by_name("value")
+        .unwrap()
+        .as_any()
+        .downcast_ref::<Float64Array>()
+        .unwrap();
+    let known = mb
+        .column_by_name("known_at")
+        .unwrap()
+        .as_any()
+        .downcast_ref::<TimestampNanosecondArray>()
+        .unwrap();
+    let revs = mb
+        .column_by_name("revisions")
+        .unwrap()
+        .as_any()
+        .downcast_ref::<arrow_array::Int32Array>()
+        .unwrap();
+    let vids = mb
+        .column_by_name("vintage_id")
+        .unwrap()
+        .as_any()
+        .downcast_ref::<StringArray>()
+        .unwrap();
+    let mut monitor_seen = 0usize;
+    for i in 0..mb.num_rows() {
+        if ranks.value(i) != 1 {
+            continue;
+        }
+        let obs_date = Date::constant(1970, 1, 1)
+            .checked_add(i64::from(dates.value(i)).days())
+            .unwrap();
+        let known_ts = Timestamp::from_nanosecond(i128::from(known.value(i))).unwrap();
+        assert!(known_ts <= now, "{} known_at in future", sids.value(i));
+        assert!(
+            vids.value(i).contains("-off-"),
+            "{} missing -off- basis: {}",
+            sids.value(i),
+            vids.value(i)
+        );
+        assert!(vals.value(i).is_finite() && obs_date.year() >= 2020 && revs.value(i) >= 0);
+        monitor_seen += 1;
+    }
+    assert_eq!(monitor_seen, 8, "every US catalog series must be present");
+
+    // Prove PIT as-of before a real revision returns the earlier vintage value.
+    let mut proved_pit = false;
+    for target in ["fred.GDPC1", "fred.CPIAUCSL", "fred.PAYEMS", "fred.UNRATE"] {
+        let sid = SeriesId::new(target).unwrap();
+        let vb = store
+            .query_macro_vintages_arrow(&sid, Some(Date::constant(2024, 1, 1)), None, now)
+            .await
+            .unwrap();
+        let b = vb.record_batch();
+        let d_col = b
+            .column_by_name("observation_date")
+            .unwrap()
+            .as_any()
+            .downcast_ref::<Date32Array>()
+            .unwrap();
+        let v_col = b
+            .column_by_name("value")
+            .unwrap()
+            .as_any()
+            .downcast_ref::<Float64Array>()
+            .unwrap();
+        let k_col = b
+            .column_by_name("known_at")
+            .unwrap()
+            .as_any()
+            .downcast_ref::<TimestampNanosecondArray>()
+            .unwrap();
+        let mut by_obs: std::collections::BTreeMap<Date, Vec<(Timestamp, f64)>> =
+            std::collections::BTreeMap::new();
+        for i in 0..b.num_rows() {
+            let day = Date::constant(1970, 1, 1)
+                .checked_add(i64::from(d_col.value(i)).days())
+                .unwrap();
+            let kt = Timestamp::from_nanosecond(i128::from(k_col.value(i))).unwrap();
+            by_obs.entry(day).or_default().push((kt, v_col.value(i)));
+        }
+        if let Some((&obs_day, list)) = by_obs.iter().rev().find(|(_, l)| l.len() >= 2) {
+            let mut list = list.clone();
+            list.sort_by_key(|(k, _)| *k);
+            let prev = list[list.len() - 2];
+            let latest = list[list.len() - 1];
+            let before_rev = latest.0.checked_sub(1.second()).unwrap();
+            let pit_before = store
+                .query_macro_pit_arrow(&sentinel_core::PointInTimeQuery {
+                    series_id: sid.clone(),
+                    as_of_date: before_rev,
+                    start_observation: Some(obs_day),
+                    end_observation: Some(obs_day),
+                    include_preliminary: true,
+                })
+                .await
+                .unwrap();
+            let pb = pit_before.record_batch();
+            assert_eq!(pb.num_rows(), 1);
+            let got_before = pb
+                .column_by_name("value")
+                .unwrap()
+                .as_any()
+                .downcast_ref::<Float64Array>()
+                .unwrap()
+                .value(0);
+            assert_eq!(got_before, prev.1);
+            assert!(pb.column_by_name("realtime_end").unwrap().is_null(0));
+
+            let pit_after = store
+                .query_macro_pit_arrow(&sentinel_core::PointInTimeQuery {
+                    series_id: sid.clone(),
+                    as_of_date: latest.0,
+                    start_observation: Some(obs_day),
+                    end_observation: Some(obs_day),
+                    include_preliminary: true,
+                })
+                .await
+                .unwrap();
+            let got_after = pit_after
+                .record_batch()
+                .column_by_name("value")
+                .unwrap()
+                .as_any()
+                .downcast_ref::<Float64Array>()
+                .unwrap()
+                .value(0);
+            assert_eq!(got_after, latest.1);
+            assert_ne!(got_before, got_after);
+            proved_pit = true;
+        }
+    }
+    assert!(proved_pit, "expected at least one revised US observation");
+
+    // Verify US calendar window has rows.
+    let from = now
+        .checked_sub(jiff::SignedDuration::from_hours(14 * 24))
+        .unwrap();
+    let to = now
+        .checked_add(jiff::SignedDuration::from_hours(30 * 24))
+        .unwrap();
+    let cal = store
+        .query_econ_calendar_arrow(from, to, &[CalendarRegion::Us], now)
+        .await
+        .unwrap();
+    assert!(cal.record_batch().num_rows() > 0);
+
+    host.teardown().await;
 }
 
 /// Integration test for `MECO` (`ECO BR`): host syncs BR series, then monitor, vintages

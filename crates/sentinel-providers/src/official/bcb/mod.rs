@@ -399,6 +399,27 @@ fn dmy(d: Date) -> String {
     format!("{:02}/{:02}/{:04}", d.day(), d.month(), d.year())
 }
 
+#[derive(Deserialize)]
+struct SgsErrorBody<'a> {
+    #[serde(borrow)]
+    erro: Option<SgsErrorDetail<'a>>,
+}
+
+#[derive(Deserialize)]
+struct SgsErrorDetail<'a> {
+    #[serde(borrow)]
+    detail: Option<&'a str>,
+}
+
+/// Whether an SGS HTTP 404 body explicitly reports an empty window (`Value(s) not found`).
+fn is_sgs_not_found(body: &[u8]) -> bool {
+    sonic_rs::from_slice::<SgsErrorBody<'_>>(body)
+        .ok()
+        .and_then(|b| b.erro)
+        .and_then(|e| e.detail)
+        .is_some_and(|d| d.trim_end().ends_with("Value(s) not found"))
+}
+
 impl DataProvider for Bcb {
     type VendorQuery = BcbQuery;
     type RawPayload = BcbPayload;
@@ -449,14 +470,23 @@ impl DataProvider for Bcb {
                             .with_query("formato", "json")
                             .with_query("dataInicial", dmy(start))
                             .with_query("dataFinal", dmy(end));
-                    match self.gateway.get(&request).await {
-                        Ok(resp) => bodies.push(resp.body),
-                        // SGS answers HTTP 404 ("Value(s) not found") for a window without
-                        // any observation (e.g. before a series starts): an empty window.
-                        Err(ProviderError::Status { status: 404, .. }) => {
+                    let resp = self.gateway.get_allowing_not_found(&request).await?;
+                    if resp.status == 404 {
+                        // SGS answers HTTP 404 with `Value(s) not found` for a window
+                        // without any observation (e.g. before a series starts). Any
+                        // other 404 body is a real upstream error so a transient 404
+                        // cannot leave a permanent gap (issue #90).
+                        if is_sgs_not_found(&resp.body) {
                             bodies.push(b"[]".to_vec());
+                        } else {
+                            return Err(ProviderError::Status {
+                                status: 404,
+                                host: request.host(),
+                            }
+                            .into());
                         }
-                        Err(e) => return Err(e.into()),
+                    } else {
+                        bodies.push(resp.body);
                     }
                 }
             }

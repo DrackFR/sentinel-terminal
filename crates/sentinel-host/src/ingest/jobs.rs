@@ -28,7 +28,7 @@ use tokio::sync::{watch, Semaphore};
 use super::filter::{filter_bars, label_date};
 use super::floor::FloorStore;
 use super::fundamentals::{CvmGateway, EdgarGateway, FundamentalsState};
-use super::macro_sync::{BrGateways, MacroState};
+use super::macro_sync::{BrGateways, MacroState, MacroWatermarks};
 use super::metered::{JobContext, JobWire, CURRENT_JOB};
 use super::need::{compute, Need, NeedInput};
 use super::quota::QuotaBook;
@@ -133,8 +133,12 @@ pub(crate) struct IngestParts {
     pub(crate) edgar: Option<EdgarGateway>,
     /// The CVM Dados Abertos gateway of B3 issuers (same condition).
     pub(crate) cvm: Option<CvmGateway>,
-    /// The BCB and IBGE gateways of the macro jobs (`None` when not registered).
+    /// The BCB and IBGE gateways of the BR macro jobs (`None` when not registered).
     pub(crate) macro_br: Option<BrGateways>,
+    /// The FRED/ALFRED gateway of the US macro jobs (`None` when not registered).
+    pub(crate) macro_us: Option<Arc<sentinel_providers::HttpGateway>>,
+    /// Durable per-series completed watermarks for incremental US macro syncs.
+    pub(crate) macro_watermarks: Arc<MacroWatermarks>,
 }
 
 pub(crate) fn random_job_id() -> Result<String, Refusal> {
@@ -192,7 +196,7 @@ impl Ingest {
             shutdown: parts.shutdown,
             tasks: Mutex::new(Vec::new()),
             fundamentals: FundamentalsState::new(parts.edgar, parts.cvm),
-            macros: MacroState::new(parts.macro_br),
+            macros: MacroState::new(parts.macro_br, parts.macro_us, parts.macro_watermarks),
         }
     }
 
