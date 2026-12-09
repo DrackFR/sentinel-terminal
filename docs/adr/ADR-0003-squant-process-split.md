@@ -174,7 +174,12 @@ The boundary that matters is the main desktop process: before the split, the SQu
   - `dot` apps run through `squant.call` / `squant.call_arrow` (`studio.app.describe/run/output`) and render natively, as today.
   - A `.NAME` of a `notebook`-kind app shows a Statement, "This app opens in SQuant Studio", plus an **Open** action that deep-links `{ kind: "app", name }`. No iframe is mounted in the main WebView.
 - **Help Center, Featured, SQQ Builder and SQQ Reference** move to the SQuant app (Tech Lead direction: `studio/`, `help/`, `featured/`, `sqq/` move).
-  - *Recommendation, open question Q2.* A main-terminal SQQ panel would be useful, and it is safe in the main WebView: it is first-party code, renders untrusted text with `textContent`, and calls only `catalog.*` and `query.*`, which the Desktop role may call. It would need a new registry command and a later SPEC-0016 milestone that imports the moved `sqq/` module read-only from `apps/squant` (§6.2). It is not part of this ADR.
+  - **Main-terminal SQQ panel — owner decision Q2 (2026-12-09): yes, in a later milestone, SPEC-0016 M4.** The milestone is reserved in SPEC-0016 §8.1. Its registry command code is assigned when M4 is specified.
+    - It reuses the moved `sqq/` module: M4 moves it from `apps/squant/src/sqq/` to `apps/desktop/src/widgets/squant/shared/sqq/`, the folder both apps already import (§6.2). Nothing is copied.
+    - Queries run in the runtime through `squant.call` / `squant.call_arrow` with the **Desktop** role: `query.compile/explain/run` and `catalog.*` are served to Desktop (§5.2), and the clamps are those of SPEC-0016 §4.1.1 "Interactive query".
+    - Results are drawn natively in the main app with the `dot`-app renderers (`Table` on the shared engine), Arrow through the spool.
+    - No notebook, frame or bridge code enters the main app. `sqq/` imports only `ui/**`, `shared/**` and the typed client, which the import-boundary test allows for `shared/` once M4 extends its allow-list to the client.
+    - Nothing in these amendments forbids it.
 - Featured's **Example** link (open a built-in `.CODE`) becomes a `squant.terminal.open` deep link to the main app.
 
 ### 4.3 Approvals (owner default 3)
@@ -335,9 +340,14 @@ The rule: **any write to a host-held record that can widen what runs, what it ca
   - The host treats every `squant.call` payload and result as opaque: it logs op name, role, size and outcome only (request X-16-A2-1 item 8).
   - The token never reaches the main desktop.
 - **SPEC-0013 G1.** `SquantParseEngine` cannot run in the SQuant runtime (`sentinel-extract` depends on `sentinel-squant`; the reverse edge would be a cycle) or in the host (transitive edge). Request X-09-A3-1 asks SPEC-0013 to adopt the same pattern: a `[[bin]]` of `crates/sentinel-extract` spawned by the host, with the same `squant_runtime`-style channel for `SandboxRoots` and `RecordTagSource`.
-- **When the runtime starts.** Lazily, on the first `squant.*` op of a session.
-  - Schedules therefore run from the first SQuant use in a session. This matches today's lazy pool (SPEC-0015 §4.9), where the scheduler also lived behind the first SQuant command.
-  - Starting the runtime at boot when schedules exist is open question Q3 (awaiting the owner).
+- **When the runtime starts.** **Start rule (owner decision Q3, 2026-12-09).** `sentinel-host` starts the runtime **at host boot only when at least one approved schedule is enabled**, and otherwise on the first `squant.*` op of a session.
+  - **Approved** means the schedule is in a project's `ProjectPolicy` record and that record passes `read_record` (tag verified). Only an approval writes it (SPEC-0016 §4.1, §4.17).
+  - **Enabled** means that schedule's `enabled` field in the record is `true`. The field is new, with default `true`. Setting it either way is a `studio.schedule.set` change, so a trust-boundary approval when it comes from the SQuant app.
+  - **How the host knows at boot.** The host never reads record bodies. The runtime keeps a boot hint in the host's own state with `squant.runtime.boot_hint { start_at_boot: bool }` (role `SquantRuntime`; X-15-A2-1 item 6), and the host reads it at boot.
+    - The runtime recomputes the hint whenever it starts, and after every applied schedule change, project deletion or record re-approval. The hint is `true` iff at least one schedule is approved and enabled. A record that fails verification counts as no schedule.
+    - The hint is **not trusted for safety**. A stale `true` only starts an idle runtime. A stale `false` only delays schedules to the first SQuant use, as before. Every dispatch still verifies the records (SPEC-0016 §4.6).
+  - **Last enabled schedule disabled while the runtime runs.** The runtime sets the hint to `false`, so the next boot starts it lazily again. The running runtime keeps running until the host exits: there is no idle shutdown, so no in-flight call or kernel is cut. The scheduler simply has nothing to dispatch.
+  - **Budget.** A runtime started at boot with no SQuant window open is idle (≈ 30 MB). Its RSS counts toward the terminal's 1,500 MB budget, not the Studio 600 MB budget (§4.6).
 
 ### 4.6 Budget (owner default 6)
 
@@ -354,7 +364,7 @@ The 600 MB ceiling of one Studio session now covers every process the session ad
 | **Studio session total** | **≤ 600 MB** (unchanged) | | SPEC-0016 M3 |
 
 - **Each additional kernel ≤ 150 MB**, unchanged (≤ 1,050 MB at the 4-kernel cap).
-- **Stricter sub-budgets, unchanged total.** If S-M1.1-1 or S-M3-1 measures a component above its line, the Architect returns to the owner with the numbers. No sub-budget or total is raised silently.
+- **Stricter sub-budgets, unchanged total — owner decision Q1 (2026-12-09): accepted.** The split above stands and the total stays 600 MB. The final numbers are set by measurement: if S-M1.1-1 or S-M3-1 measures a component above its line, the Architect returns to the owner with the numbers. No sub-budget or total is raised silently.
 - **Measurement.** SPEC-0009 §5.1, unchanged except the process set:
   - *SQuant app base* is the sum over `sentinel-squant-app` and every `msedgewebview2.exe` descending from it, sampled 60 s after Studio opens with the fixture project and no notebook. There is no baseline subtraction: these processes do not exist before `QNT`.
   - *Notebook frame* is the increase of that same sum when the fixture notebook opens.
@@ -364,7 +374,7 @@ The 600 MB ceiling of one Studio session now covers every process the session ad
 - **Main app, 1,500 MB:** unchanged, measured without SQuant as before.
   - The main WebView no longer hosts Studio (its < 40 MB heap growth moves out).
   - The launcher panel must add < 5 MB of WebView heap (SPEC-0016 A2 criterion).
-  - When the runtime runs only for main-app `dot` apps (no SQuant window), its RSS and its workers count toward the terminal like the former in-process pool did (SPEC-0009 §5 worker line).
+  - When the runtime runs only for main-app `dot` apps or for schedules (no SQuant window, including a runtime started at boot under the Q3 rule of §4.5), its RSS and its workers count toward the terminal like the former in-process pool did (SPEC-0009 §5 worker line).
 
 ## 5. `SHP1` surface (what the frozen codec allows)
 
@@ -673,11 +683,12 @@ It does not need SPEC-0012 (only the `llm.*` part does, as today).
   9. Amend §3's non-goal "running SQuant Python workers inside `sentinel-host`" to add "the host supervises the SQuant runtime and app processes; it links neither".
   10. Update the `shp1.rs` doc comment of `ClientRole::Squant` to "the SQuant Studio app process".
 - **X-15-A2-1 → SPEC-0026 (Tech Lead): SQuant runtime process.**
-  1. The host spawns `sentinel-squant-runtime` lazily on the first `squant.*` op, with the same stdio and `K_pair` scheme and role `squant_runtime`; it restarts it on the next op after a crash; the runtime's absence is `RUNTIME_UNAVAILABLE`.
+  1. The host spawns `sentinel-squant-runtime` at boot when its stored boot hint is `true`, and otherwise lazily on the first `squant.*` op (owner decision Q3, §4.5), with the same stdio and `K_pair` scheme and role `squant_runtime`; it restarts it on the next op after a crash (and at the next boot if the hint is `true`); the runtime's absence is `RUNTIME_UNAVAILABLE`.
   2. New `ClientRole::SquantRuntime` (`"squant_runtime"`), accepted only on a runtime channel (host-side policy). Forwarded calls use the pull ops `squant.work.next` / `squant.work.result` (§5.5): no direction or codec change.
   3. Ops `squant.record_tag` (moved from Desktop to `SquantRuntime` only — the **Desktop role loses it**, §4.5.1; supersedes the role in X-09-A2-3 item 2 and in its SPEC-0026 targets (a), (b), (d) and (e); target (c), `record_mac_input()` and the golden vector are unchanged), `squant.runtime.config`, `squant.watchlist.members`, `squant.event.publish`, `squant.work.next`, `squant.work.result`; `llm.*` allowed for `SquantRuntime` on the Squant sub-ledger.
   4. `host.toml` gains a `[squant]` table: `projects_root`, `squant_home` (default `<data_root>/squant`), `max_studio_servers`, `max_app_servers`, `max_kernels`.
   5. X-09-A2-3 items 1 (reserved vault entry, SPEC-0027) and 4 stand; item 3 (desktop `RecordTagSource`) is replaced by SPEC-0015 M3's runtime implementation.
+  6. Op `squant.runtime.boot_hint { start_at_boot: bool }` (`SquantRuntime` only; the host persists the flag in its own state and reads it at boot; Q3 rule of §4.5).
 - **X-09-A3-1 → SPEC-0013 (G1).** Resolve G1 by building `SquantParseEngine` in a `[[bin]]` of `crates/sentinel-extract` (S1 allows `sentinel-extract → sentinel-squant`). The host spawns it like the SQuant runtime, and it receives `SandboxRoots` and a `RecordTagSource` over its own channel (role `squant_runtime`, or a sibling role named by SPEC-0026). This replaces X-09-A2-1 items (4)–(5)'s "name the process". Until it lands, SPEC-0013's pools are not built in a release build (unchanged).
 - **X-09-A3-2 → SPEC-0026: process hardening of `sentinel-host` and the desktop.**
   - With the split, a native-code compromise of the SQuant app is same-user native code. On Windows it can read the memory of any process with a default DACL, which includes the desktop (`K_desktop`) and the host (`K`, vault).
@@ -829,10 +840,10 @@ Append to the `crates/sentinel-host/` bullet:
 
 ## 14. Open questions
 
-*Status (2026-12-09):* the Tech Lead has put Q1–Q3 to the owner with recommendations (Q1 accept; Q2 yes, later; Q3 yes, only when at least one schedule is enabled). **They are awaiting the owner.** Q4 and Q5 are decided.
+*Status (2026-12-09):* **all five are decided.** The owner answered Q1–Q3 on 2026-12-09, in the Tech Lead's thread, each with the recommendation. The Tech Lead decided Q4 and Q5.
 
-- **Q1 (owner — awaiting).** Accept the re-split sub-budgets of §4.6 (total unchanged; stricter components, decided by measurement)?
-- **Q2 (owner — awaiting).** A main-terminal SQQ panel (a new command reusing the moved `sqq/` module) in a later milestone?
-- **Q3 (owner — awaiting).** Start the runtime at host boot when any approved schedule exists (≈ 30 MB idle, counted in the terminal budget), instead of on first SQuant use?
+- **Q1 (owner) — decided 2026-12-09: accepted.** The re-split sub-budgets of §4.6 stand and the total stays 600 MB. Final numbers come from measurement, and any line exceeded on measurement goes back to the owner.
+- **Q2 (owner) — decided 2026-12-09: yes, in a later milestone, SPEC-0016 M4** (§4.2). It reuses `sqq/` (moved to `shared/sqq/`), runs queries in the runtime with the Desktop role, and draws results natively, with no notebook code in the main app.
+- **Q3 (owner) — decided 2026-12-09: yes.** The runtime starts at host boot only when at least one approved schedule is enabled; otherwise on first SQuant use. A runtime started at boot is ≈ 30 MB idle and counts in the terminal's 1,500 MB budget (§4.5 start rule, §4.6).
 - **Q4 (Tech Lead) — decided 2026-12-09:** SPEC-0026 **M3 — SQuant processes**, after M2.
 - **Q5 (Tech Lead) — decided 2026-12-09:** A5 is not reused. It becomes the one-line tombstone of X-16-A2-2 item 1.
