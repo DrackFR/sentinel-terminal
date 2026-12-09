@@ -130,7 +130,7 @@ fn date(v: Option<&Value>) -> Option<String> {
         .map(|t| t.to_zoned_datetime(TimeZone::UTC).date().to_string())
 }
 
-fn array<'a>(v: Option<&'a Value>) -> impl Iterator<Item = &'a Value> {
+fn array(v: Option<&Value>) -> impl Iterator<Item = &Value> {
     v.and_then(|v| v.as_array())
         .into_iter()
         .flat_map(|a| a.iter())
@@ -210,7 +210,7 @@ impl YahooSummary {
                     ))
                 })
                 .collect();
-        actions.sort_by(|a, b| b.0.cmp(&a.0));
+        actions.sort_by_key(|a| std::cmp::Reverse(a.0));
         actions.truncate(MAX_ACTIONS);
         AnalystDto {
             price: self.price(),

@@ -247,6 +247,19 @@ fn dividends_chart(symbol: &str) -> Vec<u8> {
 
 // ------------------------------------------------------------------ screener fixture
 
+/// (symbol, name, sector, close, change %, volume, mcap US$, P/E, div yield %)
+type ScanRow = (
+    &'static str,
+    &'static str,
+    &'static str,
+    f64,
+    f64,
+    f64,
+    f64,
+    Option<f64>,
+    Option<f64>,
+);
+
 /// A market universe answered in the requested column order.
 fn scan(path: &str, body: &Value) -> Vec<u8> {
     let columns: Vec<String> = body["columns"]
@@ -256,17 +269,7 @@ fn scan(path: &str, body: &Value) -> Vec<u8> {
         .map(|c| c.as_str().unwrap().to_owned())
         .collect();
     // (symbol, name, sector, close, change %, volume, mcap US$, P/E, div yield %)
-    let universe: Vec<(
-        &str,
-        &str,
-        &str,
-        f64,
-        f64,
-        f64,
-        f64,
-        Option<f64>,
-        Option<f64>,
-    )> = if path.contains("/brazil/") {
+    let universe: Vec<ScanRow> = if path.contains("/brazil/") {
         vec![
             (
                 "BMFBOVESPA:SYNB3",
