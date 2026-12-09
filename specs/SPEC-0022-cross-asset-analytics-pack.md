@@ -208,7 +208,7 @@ pub(crate) async fn dispatch(ctx: &AnalyticsHostContext, op: &str, args_json: &s
 
 **Live-vs-demo rule (deterministic, tested):** a widget switches to its demo adapter **only** in one of two cases:
 
-- `queryArrowBatch` rejects with `kind ∈ { unknown_op, dataset_unavailable, engine_unavailable, not_ready }`;
+- `queryArrowBatch` rejects with `kind ∈ { unknown_op, dataset_unavailable, engine_unavailable, not_ready }` *(superseded by SPEC-0011 A2: A2-a rejects with `not_ready`; `unknown_op` is not emitted)*;
 - `queryArrowBatch` resolves a 0-byte buffer (today's mock DataHub).
 
 Any other rejection renders an error statement, and demo data is never mixed with live data in one view. Specific errors render as follows:
