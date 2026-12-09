@@ -31,6 +31,9 @@
 > - **A1.4 — Grid engine unavailable and the shared-engine criterion (§4.1, §7; Tech Lead fix round, 2026-12-09).**
 >   - *Unavailable state.* This is the same defence in depth as SPEC-0008 A3.4: a deterministic statement when `acquirePerspective()` rejects. It backs the SPEC-0020 A3.4 merge gate.
 >   - *Binary §7 criteria.* §7 gains two of them: one for the shared-engine rule of A1.2, one for this state.
+> - **A1.5 — C2 interval rejection (§4.2; round 2).**
+>   - *The SPEC-0008 exception.* SPEC-0008 A3.5 makes its DEMO adapter re-throw the SPEC-0011 A2-a interval rejection (`not_ready`, `component: 'fetch_ohlcv_arrow.interval'`) so that `G` can fall back to `D`/`W`/`M`.
+>   - *Not here.* That exception is for SPEC-0008's charts only. This pack's 15 m sparkline queries (`GRID`, `WEI`, `GLCO`, `CRYP` until `mkt.bars_sparse` exists) have no daily-only fallback, so rule (b) keeps serving their demo closes, badged "Demo data", until C2 is served.
 
 ---
 

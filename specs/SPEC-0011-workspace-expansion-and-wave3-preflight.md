@@ -744,7 +744,7 @@ Routing for every unit follows this Spec's header. Each PR follows the GitHub pr
 | Id | Frozen shape | Type lands in | Runtime provider (implements the behaviour) | While absent |
 |---|---|---|---|---|
 | C1 | `DatasetArrowQuery` (below); ids and schemas in §4.8.4 | A2-a | `fetch_dataset_arrow` and its `src/ipc` routing: the SPEC-0006 follow-up "reference & derived datasets serving Spec" (not yet commissioned). Data comes from the producers named in §4.8.4. | A2-a rejects `kind: 'dataset'` with `IpcError` `not_ready`, and packs fall back to their DEMO adapters (SPEC-0008 §4.6, condition (b)) |
-| C2 | `OhlcvArrowQuery.interval?` (default `'1d'`) | A2-a | interval support in `fetch_ohlcv_arrow`: the same SPEC-0006 follow-up | A2-a rejects an `interval` other than absent or `'1d'` with `IpcError` `not_ready`; then the SPEC-0008 §4.1 C2 fallback applies |
+| C2 | `OhlcvArrowQuery.interval?` (default `'1d'`) | A2-a | interval support in `fetch_ohlcv_arrow`: the same SPEC-0006 follow-up | A2-a rejects an `interval` other than absent or `'1d'` with `IpcError` `not_ready` (`component: 'fetch_ohlcv_arrow.interval'`). The SPEC-0008 DEMO adapter re-throws that one rejection (SPEC-0008 §4.6, A3.5), so `G` applies the SPEC-0008 §4.1 C2 fallback (`D`/`W`/`M` only) and `GIP` keeps its explicit DEMO history. SPEC-0021's 15 m sparkline queries keep demo service (SPEC-0021 A1.5). |
 | C3 | `WidgetMountContext.openFunction?` | A2-a | shell wiring: a SPEC-0020 follow-up amendment (the shell belongs to SPEC-0020; not part of M2) | member absent; SPEC-0008 §4.1 C3 fallback |
 | C4 | `WidgetMountContext.userState?` | A2-a | SQLite `StateStore` control commands: SPEC-0006 follow-up; shell wiring: SPEC-0020 follow-up | `localStorage` adapter (SPEC-0008 §4.1 C4) |
 | C5 | `resolveIdentity?` (hands on `Registry.resolveIdentity`, §4.5), `openExternalUrl?` (https only), `requestMaximize?` | A2-a | shell wiring: SPEC-0020 follow-up. `openExternalUrl` also needs a host opener capability (SPEC-0006 follow-up). | SPEC-0008 §4.1 C5 fallbacks |
@@ -796,7 +796,7 @@ export interface QuoteListDocV1 {                                    // §4.8.5
     - SPEC-0024's demo rule recognises neither form. So SPEC-0024 now requires the SPEC-0006 `squant_arrow` routing at pre-flight, not only the type (SPEC-0024 A2), and never sees this rejection.
   - The values carry no user data. The SPEC-0006 follow-ups replace these cases, and SPEC-0024 XS-1's `squant_arrow` mapping belongs to them too.
 - **Mock DataHub.** `registry/mock-datahub.ts` is unchanged: it resolves a 0-byte buffer for every kind (SPEC-0022 XS-2).
-- **Feature detection.** Packs detect C3–C5 by presence (`ctx.openFunction?.(…)`). They detect C1, C2, XS-1 and XS-2 by the rejections above.
+- **Feature detection.** Packs detect C3–C5 by presence (`ctx.openFunction?.(…)`). They detect C1, C2, XS-1 and XS-2 by the rejections above. For C2 in SPEC-0008's charts, detection works because the DEMO adapter re-throws the interval rejection instead of serving demo bars (round 2).
 - **C1 and `analytics` stay separate kinds.** This is SPEC-0022's default; its Q12 stays with the owner.
 
 #### 4.8.3 C6 — news item schema and carriage

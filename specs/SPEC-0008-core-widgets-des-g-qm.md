@@ -98,6 +98,9 @@
 >   - *Gate.* SPEC-0020 A3.4 lets M2 merge only once its engine starts inside a built Tauri app.
 >   - *Defence in depth.* If `acquirePerspective()` rejects anyway, `QM` shows a deterministic "Grid engine unavailable" statement. It never falls back to a DOM grid and never retries in a loop. A §7 test stubs the rejection.
 >   - *§4.0 table.* The table says the `QM` grid runs on the shared engine, no longer "a dedicated Web Worker".
+> - **A3.5 — C2 interval rejection is not swallowed (§4.6, §7; Tech Lead round 2, option 1).**
+>   - *The problem.* SPEC-0011 A2-a rejects an unserved OHLCV interval with `IpcError` `not_ready`, and rule (b) of the DEMO adapter would turn that into demo intraday bars. The §4.1 C2 fallback (`D`/`W`/`M` only) could then never run.
+>   - *The fix.* The adapter re-throws exactly that rejection, so `G` applies the C2 fallback. `GIP` keeps its explicit, labelled DEMO history. A §7 test covers both.
 
 ---
 
@@ -701,6 +704,11 @@ Every input below is requested through `ctx.dataHub`. The dataset ids are the ca
 
 **DEMO adapter (`data/demo-hub.ts`):** `withDemoFallback(hub: DataHubClient, opts): DataHubClient`.
 - It forwards every call to the real hub first. It serves a deterministic fixture **only** when (a) the hub is the mock (a `subscribeTopic` frame with `sourceProvider === 'mock'`, or `queryArrowBatch` resolving to a zero-length buffer) or (b) the real hub rejects the request as unknown or unsupported (`InvalidTopic`, unsupported query kind, `NotReady`).
+- **Exception: the C2 interval rejection is re-thrown (A3.5).**
+  - *Which rejection.* An `ohlcv` query carrying an `interval` other than `'1d'` that the hub rejects with `{ kind: 'not_ready', detail: { component: 'fetch_ohlcv_arrow.interval' } }` (SPEC-0011 §4.8.2).
+  - *What happens.* The adapter never serves demo bars for it. It re-throws that rejection unchanged to the chart, which applies the §4.1 C2 fallback: `G` offers only `D`/`W`/`M`, with `W` and `M` aggregated client-side from daily bars.
+  - *`GIP`.* `GIP` keeps its explicit DEMO history. It asks the adapter for it directly (`demoOhlcv(figi, '1m')` in `data/demo-hub.ts`), labelled "Demo data", and builds the live bar from quotes.
+  - *Everything else.* Every other `NotReady` still falls back as in (b).
 - Fixtures are Arrow IPC buffers built with `apache-arrow` from a seeded PRNG (`mulberry32`, seed = FNV-1a of `dataset|key`), anchored on the SPEC-0020 demo instant `2026-12-07T15:45:01Z` (NY 10:45:01). Two runs with the same seed produce byte-identical buffers.
 - Demo live ticks: a seeded random walk at 2 Hz per subscribed topic, stopped by `setVisible(false)` and frozen when the URL carries `demo=1` (SPEC-0020 demo workspace) or the test flag `freeze=1`. In demo mode C4 state (drawings, templates, lists) is in-memory, seeded with the fixture's 3 `G` drawings (one trend line, one Fib retracement, one text note) under the scope key `<FIGI>|D|SplitAdjusted` (§4.4), and never persisted.
 - Every demo-served input reports `{ code: '*', sourceProvider: 'demo', entitlementNote: 'Demo data: deterministic fixture, not market data' }`, and the widget calls `PanelHost.setDemoData(true)` (or renders the ui kit `DemoBadge` when there is no host) while any input is demo-served.
@@ -771,6 +779,11 @@ shot "${A}AVGO%20GIP" 04-gip
 - [ ] G top bar: interval, chart type, Indicators (7 indicators), undo/redo, Save template / Load template, fullscreen and Snapshot PNG work in tests (screenshot → non-empty PNG `Blob`); the last-price tag is enabled with the token-derived up/down color.
 - [ ] QM runs Perspective on the shared SPEC-0020 M2 engine (A3.2): exactly one `acquirePerspective()` lease per mounted QM, released on `unmount()`, and zero `new Worker` calls in pack code. QM passes each Arrow `ArrayBuffer` to `table.update` unchanged (spy), creates zero `<table>` elements in pack code, shows the exact §4.5 column sets, and row click calls `onNavigateSymbol`.
 - [ ] DEMO adapter: serves fixtures only under the §4.6 conditions (tested with a fake real hub that serves one dataset and rejects another); same seed ⇒ byte-identical Arrow buffers; demo inputs report `sourceProvider: 'demo'` and call `PanelHost.setDemoData(true)` (or render `DemoBadge` without a host); `demo=1` or `freeze=1` stops ticks; demo-mode drawings never touch `localStorage`.
+- [ ] **C2 interval rejection (A3.5):** a fake real hub rejects an `ohlcv` query with `interval: '5m'` with `{ kind: 'not_ready', detail: { component: 'fetch_ohlcv_arrow.interval' } }`. The test proves that:
+  - `withDemoFallback` re-throws it unchanged and serves no demo bars for it;
+  - `G` then offers exactly the intervals `D`, `W` and `M`, with no intraday option;
+  - `GIP` shows its explicit `demoOhlcv` history with the "Demo data" label;
+  - a `not_ready` with any other `component` still falls back to demo.
 - [ ] `setVisible(false)` stops rAF loops, DEMO ticks and redraws (fake timers + rAF spy); 20 mount/unmount cycles per widget leave zero listener, DOM-node, chart or worker-view growth and every topic unsubscribed.
 - [ ] `perf/frame_budget.test.ts` (12 panels: QM, G, GIP, DES; 500 ticks/s in 16 ms batches; initial 100,000-bar load) passes with main-thread p95 **< 16.67 ms** and emits `webview_frame_p95_ms` and `arrow_ipc_100k_ms` for the handoff.
 - [ ] **Grid engine unavailable (A3.4):** with `acquirePerspective()` stubbed to reject, QM:
