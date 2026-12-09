@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildRegistry } from "../registry/bootstrap";
 import { DEMO_FROZEN_UTC, SCREEN_01, SCREEN_01_WS, SCREEN_02, parseDemoOptions } from "../shell/demo/demo-workspace";
 import { Shell } from "../shell/Shell";
+import { visibleTooltip } from "../ui/Tooltip";
 
 let shell: Shell | undefined;
 let root: HTMLElement | undefined;
@@ -57,6 +58,56 @@ describe("demo workspace", () => {
     expect(root!.querySelector(".gallery")).not.toBeNull();
   });
 
+  it("screen=00: anatomy callouts 1-11 and the prototype legend wording", () => {
+    boot("?demo=1&screen=00");
+    const g = root!.querySelector<HTMLElement>(".gallery")!;
+    const marks = [...g.querySelectorAll(".gallery__callout")].map((c) => c.textContent);
+    expect(marks).toEqual(Array.from({ length: 11 }, (_, i) => String(i + 1)));
+    const legend = g.querySelector(".gallery__legend")?.textContent ?? "";
+    expect(legend).toContain("Code chip");
+    expect(legend).toContain("Function title");
+  });
+
+  it("screen=00: compact xs table, inputs row, tool rows, tooltips, slider and tree", () => {
+    vi.useFakeTimers();
+    try {
+      boot("?demo=1&screen=00");
+      const g = root!.querySelector<HTMLElement>(".gallery")!;
+      // 30.v2 compact table
+      const xs = g.querySelectorAll<HTMLElement>(".ui-table--xs");
+      expect(xs).toHaveLength(1);
+      const firstCells = [...xs[0]!.querySelectorAll(".ui-table__row")].map((r) => r.querySelector("[role='cell']")?.textContent);
+      expect(firstCells).toEqual(["PETR4", "VALE3", "ITUB4"]);
+      // 30.v4 inputs row
+      const inputs = g.querySelector<HTMLElement>(".gallery__inputs")!;
+      expect(inputs.textContent).toContain("10D");
+      expect(inputs.textContent).toContain("Window");
+      expect(inputs.textContent).toContain("USD");
+      expect(inputs.querySelectorAll(".ui-select--sm")).toHaveLength(1);
+      expect(inputs.querySelectorAll(".ui-select--bare")).toHaveLength(1);
+      // 30.v5 tool rows built with PanelToolbar
+      const toolbars = [...g.querySelectorAll<HTMLElement>("[role=toolbar].ui-toolrow")];
+      expect(toolbars.length).toBeGreaterThanOrEqual(2);
+      expect(toolbars.some((t) => (t.textContent ?? "").includes("Period") && (t.textContent ?? "").includes("Set"))).toBe(true);
+      // 30.v3 static plain-text tooltip samples
+      const labels = [...g.querySelectorAll(".gallery__label")].map((l) => l.textContent);
+      expect(labels).toContain("Menu · tooltip");
+      expect(labels).toContain("Function tab row 22px · tool row 24px");
+      expect(g.querySelectorAll(".ui-tooltip.is-static")).toHaveLength(2);
+      const cell = g.querySelector<HTMLElement>('.gallery__icon[data-icon="search"]')!;
+      cell.dispatchEvent(new Event("mouseenter"));
+      vi.advanceTimersByTime(400);
+      expect(visibleTooltip()).toBe("search");
+      cell.dispatchEvent(new Event("mouseleave"));
+      expect(visibleTooltip()).toBeUndefined();
+      // 30.v8 slider and tree
+      expect(g.querySelector("[role=slider]")).not.toBeNull();
+      expect(g.querySelector("[role=tree]")).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("screen=02 holds the ultrawide page, at most 12 panels", () => {
     const s = boot("?demo=1&screen=02");
     expect(s.tabs.activeTab.title).toBe("Launchpad: Cross-asset");
@@ -101,6 +152,10 @@ describe("demo workspace", () => {
     const s = boot("?demo=1&screen=03");
     expect(s.tabs.tabs.map((t) => t.title)).toEqual(["Launchpad: Credit PM", "Macro", "Brazil", "New tab"]);
     expect(s.isNewTabShown).toBe(true);
+    // Every recent-screen thumbnail carries exactly one accent cell (the saved focus).
+    const recs = [...root!.querySelectorAll(".nt-recent .rec")];
+    expect(recs).toHaveLength(5);
+    for (const r of recs) expect(r.querySelectorAll(".thumb__r.is-on")).toHaveLength(1);
   });
 
   it("overlay=palette opens the palette with 'AAPL D'; overlay=picker opens the Add-component picker", () => {

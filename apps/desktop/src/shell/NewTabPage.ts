@@ -160,7 +160,8 @@ export function savedLabel(savedAtUtc: string, nowMs: number, zone: string | und
 
 const SVG_NS = ["http:", "", "www.w3.org", "2000", "svg"].join("/");
 
-function thumb(s: ScreenSnapshot, highlight: boolean): SVGElement {
+/** Miniature of a saved page; the accent cell is the panel that was focused when it was saved. */
+function thumb(s: ScreenSnapshot): SVGElement {
   const svg = document.createElementNS(SVG_NS, "svg") as SVGElement;
   svg.setAttribute("width", "88");
   svg.setAttribute("height", "50");
@@ -173,7 +174,7 @@ function thumb(s: ScreenSnapshot, highlight: boolean): SVGElement {
     W = Math.max(W, p.rect.x + p.rect.w);
     H = Math.max(H, p.rect.y + p.rect.h);
   }
-  panels.forEach((p, i) => {
+  panels.forEach((p) => {
     const r = document.createElementNS(SVG_NS, "rect");
     const x = (p.rect.x / W) * 88;
     const y = (p.rect.y / H) * 50;
@@ -182,7 +183,7 @@ function thumb(s: ScreenSnapshot, highlight: boolean): SVGElement {
     r.setAttribute("width", String(Math.max(1, Math.round((p.rect.w / W) * 88) - 1)));
     r.setAttribute("height", String(Math.max(1, Math.round((p.rect.h / H) * 50) - 1)));
     r.setAttribute("rx", "1");
-    r.setAttribute("class", highlight && i === 0 ? "thumb__r is-on" : "thumb__r");
+    r.setAttribute("class", p.id === s.page.focusedId ? "thumb__r is-on" : "thumb__r");
     svg.append(r);
   });
   return svg;
@@ -522,7 +523,7 @@ export class NewTabPage {
             const col = el("div", "rec__text");
             const n = s.page.panels.length;
             col.append(el("b", "", s.name), el("span", "faint", `${n} ${n === 1 ? "panel" : "panels"} \u00b7 ${savedLabel(s.savedAtUtc, now, zone)}`));
-            r.append(thumb(s, i === 0), col);
+            r.append(thumb(s), col);
             if (i === 0) r.append(el("span", "ui-chip ui-chip--tag ui-chip--accent", "Open in this tab"));
             r.addEventListener("click", () => {
               ws.loadScreen(s.name, "current-page");
