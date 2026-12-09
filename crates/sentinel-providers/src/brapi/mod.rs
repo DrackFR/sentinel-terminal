@@ -62,9 +62,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use jiff::civil::Date;
 use jiff::Timestamp;
 use sentinel_core::{
-    CoreError, CorporateActionEvent, CorporateActionKind, CurrencyCode, DataHubTopic, DataProvider,
-    EntityResolver, Figi, FreshnessBadge, ProviderId, ProviderManifest, ProviderOutput,
-    ProviderRequest, RawOhlcvBar,
+    bar_known_at_ns, BarClock, CoreError, CorporateActionEvent, CorporateActionKind, CurrencyCode,
+    DataHubTopic, DataProvider, EntityResolver, Figi, FreshnessBadge, ProviderId, ProviderManifest,
+    ProviderOutput, ProviderRequest, RawOhlcvBar,
 };
 use serde::Deserialize;
 
@@ -398,6 +398,31 @@ fn cumulative_factor(steps: &[ShareStep], keep: impl Fn(i64) -> bool) -> f64 {
         .product()
 }
 
+/// Day1 label of a vendor epoch (nanoseconds): `00:00:00Z` of its `America/Sao_Paulo` civil
+/// date, and whether its São Paulo wall-clock time is outside `{00:00, 10:00}`.
+///
+/// Fails closed with [`ProviderError::Parse`] when the UTC civil date differs from the São
+/// Paulo one (an epoch in 21:00-23:59 BRT would label the previous day, so the bar would
+/// look knowable a day early; Rule D3).
+fn daily_label(vendor_ns: i64) -> Result<(i64, bool), ProviderError> {
+    let bad = |what: &str| ProviderError::parse(PROVIDER, format!("daily bar epoch {what}"));
+    let instant =
+        Timestamp::from_nanosecond(i128::from(vendor_ns)).map_err(|_| bad("out of range"))?;
+    let local = instant.to_zoned_datetime(sao_paulo()?.clone());
+    let sp_date = local.date();
+    if instant.to_zoned_datetime(jiff::tz::TimeZone::UTC).date() != sp_date {
+        return Err(bad(
+            "falls on a different civil day in UTC and America/Sao_Paulo",
+        ));
+    }
+    let time = local.time();
+    let on_grid = matches!(time.hour(), 0 | 10)
+        && time.minute() == 0
+        && time.second() == 0
+        && time.subsec_nanosecond() == 0;
+    Ok((date_to_ns(sp_date)?, !on_grid))
+}
+
 fn epoch_day(date: Date) -> Result<i64, ProviderError> {
     Ok(date_to_ns(date)?.div_euclid(NANOS_PER_DAY))
 }
@@ -608,10 +633,37 @@ impl Brapi {
         let steps = share_steps(row.dividends.as_ref())?;
         let mut bars = Vec::with_capacity(row.historical.len());
         let mut reconstructed = false;
+        let daily_clock = BarClock::Daily {
+            exchange_tz: Some(sao_paulo()?.clone()),
+        };
+        let mut unusual_daily_epochs: u64 = 0;
+        let mut daily_labels = std::collections::HashSet::<i64>::new();
         for b in &row.historical {
-            let ts_ns = b.date.saturating_mul(1_000_000_000);
-            let (open, high, low, close) = if let Some(raw_ohlc) = b.raw_ohlc() {
-                raw_ohlc
+            let vendor_ns = b
+                .date
+                .checked_mul(1_000_000_000)
+                .ok_or_else(|| ProviderError::parse(PROVIDER, "bar epoch out of range"))?;
+            // Day1: the label is `00:00Z` of the São Paulo trade date of the vendor epoch
+            // (SPEC-0006 A4 F-BR; D3). Min5 keeps the vendor epoch (the bar start).
+            let ts_ns = match q.interval {
+                BrapiInterval::Min5 => vendor_ns,
+                BrapiInterval::Day1 => {
+                    let (label_ns, unusual) = daily_label(vendor_ns)?;
+                    // Two vendor epochs of one trade date (03:00Z and 13:00Z styles mixed)
+                    // would store two bars under one label: fail closed, no values logged.
+                    if !daily_labels.insert(label_ns) {
+                        return Err(ProviderError::parse(
+                            PROVIDER,
+                            "daily bar label repeated within one payload",
+                        ));
+                    }
+                    unusual_daily_epochs += u64::from(unusual);
+                    label_ns
+                }
+            };
+            let (open, high, low, close, adjusted_scale) = if let Some((o, h, l, c)) = b.raw_ohlc()
+            {
+                (o, h, l, c, false)
             } else {
                 let (Some(open), Some(high), Some(low), Some(close)) =
                     (b.open, b.high, b.low, b.close)
@@ -621,16 +673,27 @@ impl Brapi {
                 // Adjusted scale -> as traded: undo every share event after this day.
                 let bar_day = ts_ns.div_euclid(NANOS_PER_DAY);
                 let f = cumulative_factor(&steps, |ex| ex > bar_day);
-                reconstructed = true;
-                (open * f, high * f, low * f, close * f)
+                (open * f, high * f, low * f, close * f, true)
+            };
+            let bar = RawOhlcvBar {
+                timestamp_ns: ts_ns,
+                open,
+                high,
+                low,
+                close,
+                volume: b.volume.unwrap_or(0.0),
             };
             let visible_ns = match q.interval {
-                BrapiInterval::Min5 => i128::from(ts_ns),
-                // An EOD bar is only knowable once its UTC day has ended.
-                BrapiInterval::Day1 => {
-                    i128::from(ts_ns.div_euclid(NANOS_PER_DAY)) * i128::from(NANOS_PER_DAY)
-                        + i128::from(NANOS_PER_DAY)
-                }
+                // An intraday bar is knowable at its end, not its open.
+                BrapiInterval::Min5 => i128::from(
+                    bar_known_at_ns(&bar, &BarClock::Intraday { interval_secs: 300 })
+                        .map_err(|e| ProviderError::parse(PROVIDER, e.to_string()))?,
+                ),
+                // An EOD bar is knowable at the next São Paulo midnight (D3).
+                BrapiInterval::Day1 => i128::from(
+                    bar_known_at_ns(&bar, &daily_clock)
+                        .map_err(|e| ProviderError::parse(PROVIDER, e.to_string()))?,
+                ),
             };
             if visible_ns > as_of_ns
                 || start_ns.is_some_and(|s| ts_ns < s)
@@ -638,14 +701,17 @@ impl Brapi {
             {
                 continue;
             }
-            bars.push(RawOhlcvBar {
-                timestamp_ns: ts_ns,
-                open,
-                high,
-                low,
-                close,
-                volume: b.volume.unwrap_or(0.0),
-            });
+            // The basis counts kept bars only (`BarBasis::VendorRaw` = every kept bar).
+            reconstructed |= adjusted_scale;
+            bars.push(bar);
+        }
+        if unusual_daily_epochs > 0 {
+            // Warning only until a real-payload fixture backs the wall-clock set (F-BR).
+            tracing::warn!(
+                provider = PROVIDER,
+                brapi_unusual_daily_epoch = unusual_daily_epochs,
+                "daily bar epochs outside the expected São Paulo wall-clock times"
+            );
         }
         bars.sort_by_key(|b| b.timestamp_ns);
 
