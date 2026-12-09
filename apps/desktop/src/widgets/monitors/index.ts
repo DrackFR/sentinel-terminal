@@ -1,11 +1,20 @@
 // Market monitors pack (SPEC-0021, UI 2.0). Discovered by registry/bootstrap.ts through the
 // `widgets/*/index.ts` glob (SPEC-0011 A1); no shared index is edited. Vertical slice 4 ships WEI/WEIF on
-// host-served data (SPEC-0021 A2); the other monitors of §4.0.3 land in later slices.
+// host-served data (SPEC-0021 A2); batch A ships GLCO, MOST, IMAP and GRID (A3).
 import type { WidgetRegistration } from "../../registry/contracts";
 import "./monitors.css";
+import { mountGlco } from "./glco/index";
+import { mountGrid } from "./grid/index";
+import { mountHeatmap } from "./heatmap/index";
+import { mountMost } from "./most/index";
 import { mountWei } from "./wei/index";
 
 export const WIDGET_REGISTRATIONS: readonly WidgetRegistration[] = [
   // WEIF opens in Futures mode. Index levels are delayed or end-of-day, so the badge is `*`, never STALE.
   { codes: ["WEI", "WEIF"], title: "World equity indices", supportedAssetClasses: [], freshnessMode: "eod", mount: mountWei },
+  // Batch A: delayed (personal use) or end-of-day values, so the badge is `*` as for WEI.
+  { codes: ["GLCO", "CO"], title: "Global commodities", supportedAssetClasses: [], freshnessMode: "eod", mount: mountGlco },
+  { codes: ["MOST", "MOV"], title: "Market movers", supportedAssetClasses: [], freshnessMode: "eod", mount: mountMost },
+  { codes: ["IMAP", "HMAP"], title: "Index heatmap", supportedAssetClasses: [], freshnessMode: "eod", mount: mountHeatmap },
+  { codes: ["GRID"], title: "Chart grid", supportedAssetClasses: [], freshnessMode: "eod", mount: mountGrid },
 ];

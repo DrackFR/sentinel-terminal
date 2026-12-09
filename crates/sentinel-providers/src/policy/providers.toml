@@ -734,3 +734,27 @@ max = 3
 per_s = 1
 burst = 1
 unit = "request"
+
+[providers.tradingview]
+tos_class = "personal_use"
+export_class = "personal_use"
+licence = "LicenseRef-TradingView-Personal-Use"
+ai_exposure = "never"
+notice = "Unofficial TradingView stock-screener endpoint — personal use only, off by default, never in distributed builds."
+terms_url = "https://www.tradingview.com/policies/"
+verified_at = 2026-12-09
+unverified = ["licence"]
+fetch_mode = "opt_in_download"
+default_enabled = false
+delay = { kind = "delayed", minutes = 15, basis = "fetch" }
+revision = "silent_revisions"
+canary_gap = "personal-use unofficial source; offline synthetic fixtures only"
+fixtures_gap = "synthetic inline fixtures in tests/tradingview_contract.rs (never real TradingView captures)"
+implemented = true
+
+[[providers.tradingview.limits]]
+credential = "none"
+max = 1
+per_s = 1
+burst = 1
+unit = "request"

@@ -56,7 +56,7 @@ const reflowP95 = percentile(reflowSamples, 0.95);
 
 describe("performance budgets (jsdom proxy)", () => {
   it(`fuzzy search over ${COMMANDS.length} commands + ${MOCK_SYMBOLS.length} symbols: p95=${fmt(searchP95)} ms max=${fmt(searchMax)} ms over ${searchSamples.length} keystrokes (budget p95 < 8 ms)`, () => {
-    expect(COMMANDS).toHaveLength(82);
+    expect(COMMANDS).toHaveLength(83);
     expect(MOCK_SYMBOLS).toHaveLength(1000);
     expect(searchP95).toBeLessThan(8);
   });

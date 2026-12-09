@@ -334,6 +334,12 @@ impl GatewayRequest {
         self.url.host_str().unwrap_or("?").to_owned()
     }
 
+    /// The JSON body of a POST (never a secret; fake transports route on it).
+    #[must_use]
+    pub fn json_body(&self) -> Option<&[u8]> {
+        self.body.as_deref()
+    }
+
     /// Final URL including the query (and a query credential). **Contains secrets
     /// when `auth` is [`Auth::Query`]: transport use only, never log it.**
     #[must_use]

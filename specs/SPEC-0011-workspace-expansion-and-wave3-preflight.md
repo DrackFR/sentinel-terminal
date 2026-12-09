@@ -48,6 +48,11 @@
 > **Amendment A3 (2026-12-09, SPEC-0021 A2 — WEI slice):** one dataset id is appended to the §4.8.4 registry; nothing else changes.
 > - **`mkt.index_snapshot`** (key `WEI.CASH`) is the batched index snapshot SPEC-0021 A2.3 needs, because index rows carry `idx:<CODE>` keys instead of FIGIs and cannot use `market:quote:<FIGI>` + `mkt.session_ref`. Producer: `sentinel-host` `MarketService` (control op `market.index_snapshot`), routed by `fetch_dataset_arrow` in `src-tauri` (`commands/market.rs`). `mkt.bars_sparse` for `WEI.CASH` is served by the same producer with exactly its frozen columns.
 
+
+> **Amendment A4 (2026-12-09, SPEC-0021 A3 — monitors batch A):** three dataset ids are appended to the §4.8.4 registry, and `mkt.index_snapshot` gains a key and two columns; nothing else changes.
+> - **`mkt.movers`** (key `MOST.<universe>`), **`mkt.heatmap`** (key `IDX.<INDEX>`) and **`mkt.grid_bars`** (key `GRID.<universe>`): producer `sentinel-host` `ScreenerService` / `BarsService` (control ops `market.movers`, `market.heatmap`, `market.bars`), routed by `src-tauri` `commands/market.rs`. Their columns and the `sentinel.status` schema metadata are listed in SPEC-0021 A3.2.
+> - **`mkt.index_snapshot`** also serves key `GLCO.DEFAULT` (commodity front months, `cmd:<ROOT>`) and appends nullable `ma_50 f64?` and `ma_200 f64?`.
+
 ---
 
 ## 1. Goal

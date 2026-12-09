@@ -19,13 +19,24 @@ use crate::commands::CommandStatus;
 /// the 22 cash world equity indices from the host (`market.index_snapshot`, SPEC-0021 A2):
 /// delayed personal-use Yahoo levels when that setting is on, else the keyed FRED EOD close of
 /// the S&P 500, Dow and Nasdaq-100, every other row an honest empty state. `WEIF` stays planned.
+/// Market monitors batch A (SPEC-0021 A3, verified in the built app on a Dev profile): `GLCO`
+/// shows 26 front-month commodity futures (personal-use Yahoo; keyed FRED spot EOD for WTI,
+/// Brent and Henry Hub when that setting is off); `MOST` ranks gainers, losers and most active
+/// of a market from the personal-use TradingView screener plus the GLCO commodities; `IMAP`
+/// draws the S&P 500, Nasdaq-100, Dow and Ibovespa treemaps from the same screener; `GRID`
+/// draws a page of mini charts from personal-use Yahoo bars. With personal use off each shows
+/// an honest empty state.
 pub const PROMOTIONS: &[(&str, CommandStatus)] = &[
     ("DES", CommandStatus::Implemented),
     ("ECAL", CommandStatus::Implemented),
     ("FA", CommandStatus::Implemented),
     ("G", CommandStatus::Implemented),
+    ("GLCO", CommandStatus::Implemented),
+    ("GRID", CommandStatus::Implemented),
+    ("IMAP", CommandStatus::Implemented),
     ("KEYS", CommandStatus::Implemented),
     ("MECO", CommandStatus::Implemented),
+    ("MOST", CommandStatus::Implemented),
     ("WEI", CommandStatus::Implemented),
 ];
 
@@ -95,8 +106,12 @@ mod tests {
                 ("ECAL", CommandStatus::Implemented),
                 ("FA", CommandStatus::Implemented),
                 ("G", CommandStatus::Implemented),
+                ("GLCO", CommandStatus::Implemented),
+                ("GRID", CommandStatus::Implemented),
+                ("IMAP", CommandStatus::Implemented),
                 ("KEYS", CommandStatus::Implemented),
                 ("MECO", CommandStatus::Implemented),
+                ("MOST", CommandStatus::Implemented),
                 ("WEI", CommandStatus::Implemented),
             ]
         );
@@ -105,7 +120,7 @@ mod tests {
 
     #[test]
     fn registry_attributes_agree_with_the_table() {
-        assert_eq!(REGISTERED.len(), 82);
+        assert_eq!(REGISTERED.len(), 83);
         for reg in &REGISTERED {
             assert_eq!(reg.status, status_of(reg.code).as_str(), "{}", reg.code);
         }
