@@ -69,6 +69,8 @@ const FRED_CREDENTIAL_RETRY: SignedDuration = SignedDuration::from_secs(15);
 const FRED_WINDOW_DAYS: i64 = 420;
 /// How long a cold request waits for the first batch.
 const COLD_WAIT: Duration = Duration::from_secs(6);
+/// Daily log returns of the `Vol 30D` column.
+const VOL_RETURNS: usize = 30;
 /// Daily closes of a `1d` sparkline.
 const DAILY_SPARK_POINTS: usize = 22;
 
@@ -626,6 +628,7 @@ struct Bases {
     close_1m: Option<f64>,
     close_3m: Option<f64>,
     close_1y: Option<f64>,
+    vol_30d: Option<f64>,
 }
 
 fn bases(closes: &[(Date, f64)], session: Date) -> Bases {
@@ -648,7 +651,25 @@ fn bases(closes: &[(Date, f64)], session: Date) -> Bases {
         close_1m: on_or_before(session.checked_sub(1.month()).ok()),
         close_3m: on_or_before(session.checked_sub(3.months()).ok()),
         close_1y: on_or_before(session.checked_sub(1.year()).ok()),
+        vol_30d: realized_vol(&prior, VOL_RETURNS),
     }
+}
+
+/// Annualized (`√252`) sample standard deviation of the last `n` daily log returns.
+fn realized_vol(closes: &[&(Date, f64)], n: usize) -> Option<f64> {
+    let window = closes.get(closes.len().checked_sub(n + 1)?..)?;
+    let returns: Vec<f64> = window
+        .windows(2)
+        .filter(|w| w[0].1 > 0.0 && w[1].1 > 0.0)
+        .map(|w| (w[1].1 / w[0].1).ln())
+        .collect();
+    if returns.len() != n || n < 2 {
+        return None;
+    }
+    let len = returns.len() as f64;
+    let mean = returns.iter().sum::<f64>() / len;
+    let var = returns.iter().map(|r| (r - mean).powi(2)).sum::<f64>() / (len - 1.0);
+    Some((var * 252.0).sqrt()).filter(|v| v.is_finite())
 }
 
 fn base_row(spec: &IndexSpec, state: IndexRowState) -> IndexSnapshotRowDto {
@@ -670,6 +691,7 @@ fn base_row(spec: &IndexSpec, state: IndexRowState) -> IndexSnapshotRowDto {
         close_1m: None,
         close_3m: None,
         close_1y: None,
+        vol_30d: None,
         delay_minutes: None,
         known_at: None,
         spark_interval: None,
@@ -724,6 +746,7 @@ fn yahoo_row(
     row.close_1m = b.close_1m;
     row.close_3m = b.close_3m;
     row.close_1y = b.close_1y;
+    row.vol_30d = b.vol_30d;
     row.delay_minutes = quote.delay;
     row.known_at = Some(rfc3339(quote.known_at));
     if let Some(p) = intraday.filter(|p| !p.bars.is_empty()) {
@@ -779,6 +802,7 @@ fn fred_row(spec: &IndexSpec, cache: &IndexCache, as_of: Timestamp) -> Option<In
     row.close_1m = b.close_1m;
     row.close_3m = b.close_3m;
     row.close_1y = b.close_1y;
+    row.vol_30d = b.vol_30d;
     row.known_at = Some(rfc3339(last.known_at));
     row.spark = daily_spark(closes.iter());
     row.spark_interval = Some("1d".to_owned());
@@ -831,6 +855,27 @@ mod tests {
         assert_eq!(b.close_1m, Some(125.0));
         assert_eq!(b.close_3m, Some(120.0));
         assert_eq!(b.close_1y, Some(100.0));
+        assert_eq!(b.vol_30d, None, "fewer than 31 prior closes");
         assert_eq!(bases(&[], d(2026, 12, 8)), Bases::default());
+    }
+
+    #[test]
+    fn realized_vol_annualizes_thirty_log_returns() {
+        // Alternating ±1% moves: every log return has the same magnitude.
+        let mut closes = Vec::new();
+        let mut px = 100.0;
+        let mut day = d(2026, 1, 1);
+        for i in 0..31 {
+            closes.push((day, px));
+            px *= if i % 2 == 0 { 1.01 } else { 1.0 / 1.01 };
+            day = day.tomorrow().unwrap();
+        }
+        let refs: Vec<&(Date, f64)> = closes.iter().collect();
+        let vol = realized_vol(&refs, 30).unwrap();
+        let r = 1.01f64.ln();
+        // Mean 0 over an even count; sample variance = 30 r² / 29.
+        let expected = (30.0 * r * r / 29.0 * 252.0).sqrt();
+        assert!((vol - expected).abs() < 1e-12, "{vol} vs {expected}");
+        assert_eq!(realized_vol(&refs[1..], 30), None);
     }
 }

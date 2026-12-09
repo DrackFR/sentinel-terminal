@@ -2290,6 +2290,9 @@ pub struct IndexSnapshotRowDto {
     pub close_3m: Option<f64>,
     /// Last close on or before `session_date` minus one year.
     pub close_1y: Option<f64>,
+    /// Realized volatility of the 30 daily log returns before `session_date`, annualized
+    /// (`√252`), as a fraction.
+    pub vol_30d: Option<f64>,
     /// Vendor delay of the level in minutes (`None` when unknown).
     pub delay_minutes: Option<u32>,
     /// Capture time of the level, RFC 3339.
@@ -2336,6 +2339,7 @@ impl IndexSnapshotResp {
                 row.close_1m,
                 row.close_3m,
                 row.close_1y,
+                row.vol_30d,
             ];
             if numbers.iter().flatten().any(|v| !v.is_finite())
                 || row.spark.iter().any(|p| !p.close.is_finite())
@@ -6473,6 +6477,7 @@ mod m1_tests {
             close_1m: None,
             close_3m: None,
             close_1y: None,
+            vol_30d: None,
             delay_minutes: Some(0),
             known_at: Some("2026-12-09T15:00:05Z".to_owned()),
             spark_interval: Some("15m".to_owned()),

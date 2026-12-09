@@ -591,6 +591,12 @@ pub async fn fetch_dataset_arrow(
     state: State<'_, AppState>,
     args: DatasetArrowArgs,
 ) -> Result<Response, IpcError> {
+    // SPEC-0021 A2: the market-monitor datasets come from the host, not the store.
+    if crate::commands::market::is_market_dataset(&args.dataset) {
+        return crate::commands::market::market_dataset_bytes(&state.host, &args)
+            .await
+            .map(Response::new);
+    }
     dataset_arrow_bytes(state.storage(), &args)
         .await
         .map(Response::new)
