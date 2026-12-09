@@ -55,7 +55,11 @@ pub(crate) fn expand(prk: &[u8], info: &[u8], out: &mut [u8]) -> Result<(), Stor
     let mut have_previous = false;
     for (index, chunk) in out.chunks_mut(HASH).enumerate() {
         let counter = [u8::try_from(index + 1).map_err(|_| StorageError::KeyDerivation)?];
-        let t_prev: &[u8] = if have_previous { previous.as_slice() } else { &[] };
+        let t_prev: &[u8] = if have_previous {
+            previous.as_slice()
+        } else {
+            &[]
+        };
         let block = hmac(prk, &[t_prev, info, &counter]);
         chunk.copy_from_slice(&block[..chunk.len()]);
         *previous = *block;

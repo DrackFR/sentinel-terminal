@@ -113,7 +113,11 @@ fn local_data_dirs_from(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Vec
     if cfg!(windows) {
         let profile = path("USERPROFILE");
         candidates.push(path("LOCALAPPDATA"));
-        candidates.push(profile.as_ref().map(|home| home.join("AppData").join("Local")));
+        candidates.push(
+            profile
+                .as_ref()
+                .map(|home| home.join("AppData").join("Local")),
+        );
         candidates.push(path("APPDATA"));
         candidates.push(profile.map(|home| home.join("AppData").join("Roaming")));
     } else if cfg!(target_os = "macos") {

@@ -60,9 +60,9 @@ pub(crate) fn pre_migration_copy(
 /// `VACUUM INTO` with the path bound as a parameter, or as a quoted literal if binding is
 /// refused.
 pub(crate) fn vacuum_into(db: &rusqlite::Connection, target: &Path) -> Result<(), StorageError> {
-    let text = target
-        .to_str()
-        .ok_or(StorageError::InvalidInput("storage paths must be valid UTF-8"))?;
+    let text = target.to_str().ok_or(StorageError::InvalidInput(
+        "storage paths must be valid UTF-8",
+    ))?;
     match db.execute("VACUUM INTO ?1", [text]) {
         Ok(_) => Ok(()),
         Err(_) if !target.exists() => {
@@ -148,7 +148,9 @@ pub(crate) fn read_facts(db: &rusqlite::Connection) -> Result<DbFacts, rusqlite:
     for table in tables {
         let quoted = table.replace('"', "\"\"");
         let count: i64 =
-            db.query_row(&format!("SELECT count(*) FROM \"{quoted}\""), [], |row| row.get(0))?;
+            db.query_row(&format!("SELECT count(*) FROM \"{quoted}\""), [], |row| {
+                row.get(0)
+            })?;
         row_counts.insert(table, count);
     }
     Ok(DbFacts {
@@ -159,7 +161,10 @@ pub(crate) fn read_facts(db: &rusqlite::Connection) -> Result<DbFacts, rusqlite:
 }
 
 /// The daily backup of SPEC-0027 §4.10 for `store`, as the set `backups/<day>`.
-pub(crate) async fn backup_now(store: &StateStore, day: Date) -> Result<BackupReport, StorageError> {
+pub(crate) async fn backup_now(
+    store: &StateStore,
+    day: Date,
+) -> Result<BackupReport, StorageError> {
     let root = backup_root(&store.sqlite_path);
     let work = root.join(format!(
         ".tmp-{day}-{}-{}",
@@ -298,10 +303,13 @@ pub(crate) fn folders(root: &Path) -> Result<Vec<(String, PathBuf)>, StorageErro
 pub(crate) fn daily_name(name: &str) -> Option<Date> {
     let bytes = name.as_bytes();
     let shape = bytes.len() == 10
-        && bytes
-            .iter()
-            .enumerate()
-            .all(|(i, b)| if i == 4 || i == 7 { *b == b'-' } else { b.is_ascii_digit() });
+        && bytes.iter().enumerate().all(|(i, b)| {
+            if i == 4 || i == 7 {
+                *b == b'-'
+            } else {
+                b.is_ascii_digit()
+            }
+        });
     if !shape {
         return None;
     }
@@ -387,7 +395,13 @@ mod tests {
     #[test]
     fn daily_names() {
         assert_eq!(daily_name("2026-12-07"), Some(date(2026, 12, 7)));
-        for bad in ["2026-12-7", "2026-13-01", "x026-12-07", "2026-12-07x", "pre-migration-x"] {
+        for bad in [
+            "2026-12-7",
+            "2026-13-01",
+            "x026-12-07",
+            "2026-12-07x",
+            "pre-migration-x",
+        ] {
             assert_eq!(daily_name(bad), None, "{bad}");
         }
     }

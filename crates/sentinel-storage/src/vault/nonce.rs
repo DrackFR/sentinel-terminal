@@ -101,7 +101,7 @@ impl Sealer<'_> {
         let mut ciphertext = Zeroizing::new(Vec::with_capacity(plaintext.len() + 16));
         ciphertext.extend_from_slice(plaintext);
         let tag = cipher
-            .encrypt_in_place_detached(&nonce.into(), aad, &mut *ciphertext)
+            .encrypt_in_place_detached(&nonce.into(), aad, &mut ciphertext)
             .map_err(|_| StorageError::VaultEncryption)?;
         ciphertext.extend_from_slice(&tag);
         Ok(Sealed {
@@ -142,7 +142,8 @@ pub(crate) mod tests {
 
     fn migrated() -> rusqlite::Connection {
         let db = rusqlite::Connection::open_in_memory().unwrap();
-        db.execute_batch(include_str!("../../migrations/0001_init.sql")).unwrap();
+        db.execute_batch(include_str!("../../migrations/0001_init.sql"))
+            .unwrap();
         db.execute_batch(include_str!("../../migrations/0002_vault_v2_and_meta.sql"))
             .unwrap();
         db.execute(
@@ -154,7 +155,11 @@ pub(crate) mod tests {
         db
     }
 
-    fn put(db: &mut rusqlite::Connection, sealer: &Sealer<'_>, name: &str) -> Result<(), StorageError> {
+    fn put(
+        db: &mut rusqlite::Connection,
+        sealer: &Sealer<'_>,
+        name: &str,
+    ) -> Result<(), StorageError> {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let sealed = sealer.seal(&tx, name.as_bytes(), b"synthetic-secret")?;
         tx.execute(
@@ -201,7 +206,8 @@ pub(crate) mod tests {
     #[test]
     fn seal_budget_is_enforced_before_sealing() {
         let mut db = migrated();
-        db.execute("UPDATE byok_vault_key SET seals = 4294967295", []).unwrap();
+        db.execute("UPDATE byok_vault_key SET seals = 4294967295", [])
+            .unwrap();
         let key = [1u8; 32];
         let sealer = Sealer {
             key: &key,
@@ -219,6 +225,9 @@ pub(crate) mod tests {
             key_id: 9,
             ..sealer
         };
-        assert!(matches!(put(&mut db, &stale, "c"), Err(StorageError::VaultStale)));
+        assert!(matches!(
+            put(&mut db, &stale, "c"),
+            Err(StorageError::VaultStale)
+        ));
     }
 }

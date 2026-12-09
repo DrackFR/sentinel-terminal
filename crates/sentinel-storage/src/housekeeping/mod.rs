@@ -3,7 +3,9 @@
 //! conservative garbage collector.
 
 mod backup;
+mod gc;
 mod plan;
+mod restore;
 
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read};
@@ -11,7 +13,9 @@ use std::path::{Path, PathBuf};
 
 pub use backup::retained;
 pub(crate) use backup::{backup_now, pre_migration_copy};
+pub use gc::{collect_garbage, GcReport};
 pub(crate) use plan::unfinished_restore;
+pub use restore::{reconcile_restore, restore_state_backup, RestoreOutcome, RestoreReport};
 
 use crate::StorageError;
 
@@ -96,12 +100,12 @@ pub fn damaged_reason(path: &Path, kind: DbKind) -> Result<Option<String>, Stora
     let read = read_prefix(path, &mut head)?;
     let head = &head[..read];
     match kind {
-        DbKind::Sqlite if head.get(..16) != Some(SQLITE_MAGIC.as_slice()) => Ok(Some(format!(
-            "{name} is not a SQLite database: not opened"
-        ))),
-        DbKind::DuckDb if head.get(8..12) != Some(b"DUCK".as_slice()) => Ok(Some(format!(
-            "{name} is not a DuckDB database: not opened"
-        ))),
+        DbKind::Sqlite if head.get(..16) != Some(SQLITE_MAGIC.as_slice()) => {
+            Ok(Some(format!("{name} is not a SQLite database: not opened")))
+        }
+        DbKind::DuckDb if head.get(8..12) != Some(b"DUCK".as_slice()) => {
+            Ok(Some(format!("{name} is not a DuckDB database: not opened")))
+        }
         _ => Ok(None),
     }
 }
@@ -187,7 +191,9 @@ pub(crate) fn sqlite_uri(path: &Path, query: &str) -> Result<String, StorageErro
     use std::fmt::Write as _;
     let text = path
         .to_str()
-        .ok_or(StorageError::InvalidInput("storage paths must be valid UTF-8"))?
+        .ok_or(StorageError::InvalidInput(
+            "storage paths must be valid UTF-8",
+        ))?
         .replace('\\', "/");
     let mut uri = String::from("file:");
     if text.starts_with("//") {

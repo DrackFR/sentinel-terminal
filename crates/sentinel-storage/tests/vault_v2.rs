@@ -44,7 +44,9 @@ fn exec(path: &Path, sql: &str) {
 }
 
 fn query_i64(path: &Path, sql: &str) -> i64 {
-    read_only(path).query_row(sql, [], |row| row.get(0)).unwrap()
+    read_only(path)
+        .query_row(sql, [], |row| row.get(0))
+        .unwrap()
 }
 
 fn record(path: &Path) -> (i64, i64, Vec<u8>, Vec<u8>, i64) {
@@ -52,7 +54,15 @@ fn record(path: &Path) -> (i64, i64, Vec<u8>, Vec<u8>, i64) {
         .query_row(
             "SELECT key_id, kdf_id, salt, check_tag, seals FROM byok_vault_key",
             [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
         )
         .unwrap()
 }
@@ -81,7 +91,7 @@ fn gcm_open(key: &[u8; 32], nonce: &[u8], ciphertext: &[u8], aad: &[u8]) -> Opti
     let mut plaintext = body.to_vec();
     Aes256Gcm::new(key.into())
         .decrypt_in_place_detached(
-            nonce.try_into().unwrap(),
+            aes_gcm::Nonce::from_slice(nonce),
             aad,
             &mut plaintext,
             Tag::from_slice(tag),
@@ -135,7 +145,10 @@ async fn independent_construction_decrypts_the_raw_row() {
         ("provider", aad(2, 1, b"brapX", b"token", (5, 5))),
         ("name", aad(2, 1, b"brapi", b"tokeX", (5, 5))),
     ] {
-        assert!(gcm_open(&aes, &nonce, &ciphertext, &bad).is_none(), "{label}");
+        assert!(
+            gcm_open(&aes, &nonce, &ciphertext, &bad).is_none(),
+            "{label}"
+        );
     }
 }
 
@@ -184,7 +197,9 @@ async fn round_trips_on_material_and_test_passphrase_vaults() {
 async fn wrong_key_is_refused_and_writes_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let (config, state) = store(dir.path(), StorageProfile::Test).await;
-    let vault = Vault::open_with_key_material(&state, material(1)).await.unwrap();
+    let vault = Vault::open_with_key_material(&state, material(1))
+        .await
+        .unwrap();
     vault
         .put_secret(&provider("brapi"), "token", SecretString::new(SECRETS[0]))
         .await
@@ -213,7 +228,9 @@ async fn wrong_key_is_refused_and_writes_nothing() {
 async fn one_damaged_entry_is_isolated_then_quarantined_by_a_put() {
     let dir = tempfile::tempdir().unwrap();
     let (config, state) = store(dir.path(), StorageProfile::Test).await;
-    let vault = Vault::open_with_key_material(&state, material(3)).await.unwrap();
+    let vault = Vault::open_with_key_material(&state, material(3))
+        .await
+        .unwrap();
     vault
         .put_secret(&provider("brapi"), "token", SecretString::new(SECRETS[0]))
         .await
@@ -263,7 +280,9 @@ async fn one_damaged_entry_is_isolated_then_quarantined_by_a_put() {
     assert_eq!(audit.unreadable.len(), 1);
     assert_eq!(audit.unreadable[0].key_name, "api_key");
     // Opening still succeeds with one damaged entry.
-    Vault::open_with_key_material(&state, material(3)).await.unwrap();
+    Vault::open_with_key_material(&state, material(3))
+        .await
+        .unwrap();
     vault
         .put_secret(&provider("fred"), "api_key", SecretString::new(SECRETS[2]))
         .await
@@ -275,7 +294,16 @@ async fn one_damaged_entry_is_isolated_then_quarantined_by_a_put() {
             "SELECT nonce, ciphertext, original_updated_at, reason, format, key_id
              FROM byok_vault_quarantine WHERE provider_id = 'fred'",
             [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                ))
+            },
         )
         .unwrap();
     assert_eq!((moved.0, moved.1, moved.2), damaged_row, "byte-identical");
@@ -296,7 +324,9 @@ async fn one_damaged_entry_is_isolated_then_quarantined_by_a_put() {
 async fn registry_and_downgrade_refusals_write_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let (config, state) = store(dir.path(), StorageProfile::Dev).await;
-    let vault = Vault::open_with_key_material(&state, material(5)).await.unwrap();
+    let vault = Vault::open_with_key_material(&state, material(5))
+        .await
+        .unwrap();
     vault
         .put_secret(&provider("brapi"), "token", SecretString::new(SECRETS[0]))
         .await
@@ -328,27 +358,36 @@ async fn registry_and_downgrade_refusals_write_nothing() {
         assert_eq!(format!("{error:?}"), expected, "{tamper}");
         assert_eq!(vault_hash(path), before, "{tamper}");
         assert_eq!(query_i64(path, "SELECT count(*) FROM byok_vault"), rows);
-        assert_eq!(query_i64(path, "SELECT count(*) FROM byok_vault_quarantine"), 0);
+        assert_eq!(
+            query_i64(path, "SELECT count(*) FROM byok_vault_quarantine"),
+            0
+        );
         exec(
             path,
             "UPDATE byok_vault_key SET kdf_id = 3; UPDATE storage_meta SET value = '3' WHERE key = 'vault.kdf_floor'",
         );
     }
-    Vault::open_with_key_material(&state, material(5)).await.unwrap();
+    Vault::open_with_key_material(&state, material(5))
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
 async fn unlock_method_must_match_the_record() {
     let dir = tempfile::tempdir().unwrap();
     let (_, state) = store(dir.path(), StorageProfile::Test).await;
-    Vault::open_with_key_material(&state, material(6)).await.unwrap();
+    Vault::open_with_key_material(&state, material(6))
+        .await
+        .unwrap();
     assert!(matches!(
         Vault::open(&state, SecretString::new(SECRETS[3])).await,
         Err(StorageError::VaultModeMismatch)
     ));
     let dir = tempfile::tempdir().unwrap();
     let (_, state) = store(dir.path(), StorageProfile::Test).await;
-    Vault::open(&state, SecretString::new(SECRETS[3])).await.unwrap();
+    Vault::open(&state, SecretString::new(SECRETS[3]))
+        .await
+        .unwrap();
     assert!(matches!(
         Vault::open_with_key_material(&state, material(6)).await,
         Err(StorageError::VaultModeMismatch)
@@ -362,7 +401,9 @@ async fn kdf2_full_parameters_on_a_dev_passphrase_vault() {
     let start = Instant::now();
     let dir = tempfile::tempdir().unwrap();
     let (config, state) = store(dir.path(), StorageProfile::Dev).await;
-    let vault = Vault::open(&state, SecretString::new(SECRETS[3])).await.unwrap();
+    let vault = Vault::open(&state, SecretString::new(SECRETS[3]))
+        .await
+        .unwrap();
     vault
         .put_secret(&provider("brapi"), "token", SecretString::new(SECRETS[0]))
         .await
@@ -381,7 +422,9 @@ async fn kdf2_full_parameters_on_a_dev_passphrase_vault() {
     info.extend_from_slice(&1u32.to_be_bytes());
     info.extend_from_slice(&salt);
     assert_eq!(hkdf_expand32(&root, &info).to_vec(), check_tag);
-    let vault = Vault::open(&state, SecretString::new(SECRETS[3])).await.unwrap();
+    let vault = Vault::open(&state, SecretString::new(SECRETS[3]))
+        .await
+        .unwrap();
     assert_eq!(
         vault
             .get_secret(&provider("brapi"), "token")
@@ -418,7 +461,9 @@ async fn change_passphrase_and_rotate_key_material() {
         let old = record(&config.sqlite_path);
         let stale = vault.clone();
         let rotated = if passphrase {
-            vault.change_passphrase(SecretString::new("synthetic-new")).await
+            vault
+                .change_passphrase(SecretString::new("synthetic-new"))
+                .await
         } else {
             vault.rotate_key_material(material(2)).await
         }
@@ -453,7 +498,10 @@ async fn change_passphrase_and_rotate_key_material() {
         assert_eq!(
             query_i64(
                 &config.sqlite_path,
-                &format!("SELECT count(*) FROM byok_vault_nonce WHERE key_id <> {}", new.0)
+                &format!(
+                    "SELECT count(*) FROM byok_vault_nonce WHERE key_id <> {}",
+                    new.0
+                )
             ),
             0
         );
@@ -470,11 +518,17 @@ async fn change_passphrase_and_rotate_key_material() {
 async fn ledger_and_seal_budget() {
     let dir = tempfile::tempdir().unwrap();
     let (config, state) = store(dir.path(), StorageProfile::Test).await;
-    let vault = Vault::open_with_key_material(&state, material(8)).await.unwrap();
+    let vault = Vault::open_with_key_material(&state, material(8))
+        .await
+        .unwrap();
     let seals_before = record(&config.sqlite_path).4;
     for i in 0..2_048 {
         vault
-            .put_secret(&provider("fixture"), &format!("k{}", i % 16), SecretString::new(SECRETS[0]))
+            .put_secret(
+                &provider("fixture"),
+                &format!("k{}", i % 16),
+                SecretString::new(SECRETS[0]),
+            )
             .await
             .unwrap();
     }
@@ -487,7 +541,10 @@ async fn ledger_and_seal_budget() {
     );
     assert_eq!(record(&config.sqlite_path).4 - seals_before, 2_048);
 
-    exec(&config.sqlite_path, "UPDATE byok_vault_key SET seals = 4294967295");
+    exec(
+        &config.sqlite_path,
+        "UPDATE byok_vault_key SET seals = 4294967295",
+    );
     vault
         .put_secret(&provider("fixture"), "last", SecretString::new(SECRETS[0]))
         .await
@@ -512,7 +569,9 @@ async fn ledger_and_seal_budget() {
 async fn no_secret_in_any_error_or_report() {
     let dir = tempfile::tempdir().unwrap();
     let (config, state) = store(dir.path(), StorageProfile::Test).await;
-    let vault = Vault::open(&state, SecretString::new(SECRETS[3])).await.unwrap();
+    let vault = Vault::open(&state, SecretString::new(SECRETS[3]))
+        .await
+        .unwrap();
     vault
         .put_secret(&provider("brapi"), "token", SecretString::new(SECRETS[0]))
         .await
@@ -535,9 +594,15 @@ async fn no_secret_in_any_error_or_report() {
     errors.push(expect_err(
         Vault::open(&state, SecretString::new(SECRETS[1])).await,
     ));
-    exec(&config.sqlite_path, "UPDATE byok_vault_key SET kdf_id = 65520");
+    exec(
+        &config.sqlite_path,
+        "UPDATE byok_vault_key SET kdf_id = 65520",
+    );
     errors.extend([
-        StorageError::VaultKdfDowngrade { record: 1, floor: 3 },
+        StorageError::VaultKdfDowngrade {
+            record: 1,
+            floor: 3,
+        },
         StorageError::VaultNonceReuse,
         StorageError::VaultKeyExhausted,
         StorageError::VaultAuthentication,

@@ -16,7 +16,11 @@ pub(crate) const MAX_KEY_NAME: usize = 255;
 /// # Errors
 ///
 /// [`StorageError::InvalidInput`] when a name does not fit its 16-bit length prefix.
-pub(crate) fn aad_v2(key_id: u32, provider_id: &str, key_name: &str) -> Result<Vec<u8>, StorageError> {
+pub(crate) fn aad_v2(
+    key_id: u32,
+    provider_id: &str,
+    key_name: &str,
+) -> Result<Vec<u8>, StorageError> {
     let mut aad = Vec::with_capacity(DOMAIN.len() + 9 + provider_id.len() + key_name.len());
     aad.extend_from_slice(DOMAIN);
     aad.push(FORMAT_V2);

@@ -117,7 +117,9 @@ pub fn vault_hash(sqlite_path: &Path) -> String {
             continue;
         }
         hash.update(table.as_bytes());
-        let mut stmt = db.prepare(&format!("SELECT * FROM {table} ORDER BY 1, 2")).unwrap();
+        let mut stmt = db
+            .prepare(&format!("SELECT * FROM {table} ORDER BY 1, 2"))
+            .unwrap();
         let columns = stmt.column_count();
         let mut rows = stmt.query([]).unwrap();
         while let Some(row) = rows.next().unwrap() {
@@ -193,7 +195,9 @@ pub fn snapshot(path: &Path) -> Snapshot {
     let app: i32 = db
         .query_row("PRAGMA application_id", [], |r| r.get(0))
         .unwrap();
-    let version: u32 = db.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+    let version: u32 = db
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
     let tables: Vec<String> = db
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
         .unwrap()
@@ -204,7 +208,9 @@ pub fn snapshot(path: &Path) -> Snapshot {
     let mut counts = BTreeMap::new();
     for table in &tables {
         let n: i64 = db
-            .query_row(&format!("SELECT count(*) FROM \"{table}\""), [], |r| r.get(0))
+            .query_row(&format!("SELECT count(*) FROM \"{table}\""), [], |r| {
+                r.get(0)
+            })
             .unwrap();
         counts.insert(table.clone(), n);
     }

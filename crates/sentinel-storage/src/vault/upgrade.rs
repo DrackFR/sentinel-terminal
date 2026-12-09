@@ -29,7 +29,14 @@ impl OldScheme {
     fn open(&self, row: &Row) -> Option<Zeroizing<Vec<u8>>> {
         match self {
             Self::Legacy(root) => (row.format == i64::from(FORMAT_V1))
-                .then(|| decrypt(root, &row.nonce, &row.ciphertext, &aad_v1(&row.provider_id, &row.key_name)))
+                .then(|| {
+                    decrypt(
+                        root,
+                        &row.nonce,
+                        &row.ciphertext,
+                        &aad_v1(&row.provider_id, &row.key_name),
+                    )
+                })
                 .flatten(),
             Self::V2(keys) => {
                 if row.format != i64::from(FORMAT_V2) || row.key_id != i64::from(keys.key_id) {
@@ -169,10 +176,11 @@ pub(crate) async fn rekey(
         .run(move |db| {
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             // Step 1.
-            let current: i64 =
-                tx.query_row("SELECT key_id FROM byok_vault_key WHERE id = 1", [], |row| {
-                    row.get(0)
-                })?;
+            let current: i64 = tx.query_row(
+                "SELECT key_id FROM byok_vault_key WHERE id = 1",
+                [],
+                |row| row.get(0),
+            )?;
             if current != i64::from(old_key_id) {
                 return Ok(TxOutcome::Changed);
             }
@@ -219,7 +227,8 @@ pub(crate) async fn rekey(
                     target,
                     salt.as_slice(),
                     check_tag.as_slice(),
-                    i64::try_from(resealed).map_err(|_| StorageError::InvalidData("too many vault rows"))?,
+                    i64::try_from(resealed)
+                        .map_err(|_| StorageError::InvalidData("too many vault rows"))?,
                     Timestamp::now().to_string()
                 ],
             )?;

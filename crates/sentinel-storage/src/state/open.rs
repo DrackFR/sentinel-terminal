@@ -208,7 +208,9 @@ fn probe(path: &Path, running: StorageProfile, latest: u32) -> Result<Probe, Sto
     let application_id: i32 = db.query_row("PRAGMA application_id", [], |row| row.get(0))?;
     let user_version: u32 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     let tables: Vec<String> = db
-        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")?
+        .prepare(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+        )?
         .query_map([], |row| row.get(0))?
         .collect::<Result<_, _>>()?;
     let has = |name: &str| tables.iter().any(|table| table == name);
@@ -316,7 +318,9 @@ mod tests {
     async fn open_needing_a_migration_is_busy_while_the_store_is_shared() {
         let dir = tempfile::tempdir().unwrap();
         let config = StorageConfig::for_test(dir.path());
-        let first = StateStore::open_with(&config, &MIGRATIONS[..1]).await.unwrap();
+        let first = StateStore::open_with(&config, &MIGRATIONS[..1])
+            .await
+            .unwrap();
         let start = Instant::now();
         let result = StateStore::open(&config).await;
         let elapsed = start.elapsed();
@@ -330,7 +334,9 @@ mod tests {
             OpenFlags::SQLITE_OPEN_READ_ONLY,
         )
         .unwrap();
-        let version: u32 = db.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
+        let version: u32 = db
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
         assert_eq!(version, 1, "nothing migrated");
         assert!(!dir.path().join("backups").exists(), "nothing copied");
         drop(first);

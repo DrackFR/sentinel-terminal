@@ -207,7 +207,12 @@ mod tests {
         for files in [
             &[][..],
             &["state.sqlite3"][..],
-            &["state.sqlite3-journal", "state.sqlite3-wal", "state.sqlite3-shm", "state.sqlite3"][..],
+            &[
+                "state.sqlite3-journal",
+                "state.sqlite3-wal",
+                "state.sqlite3-shm",
+                "state.sqlite3",
+            ][..],
         ] {
             let plan = plan(files);
             assert_eq!(Plan::parse(&plan.render(), main), Some(plan));
@@ -220,6 +225,9 @@ mod tests {
             assert_eq!(Plan::parse(&bad.render(), main), None);
         }
         assert_eq!(Plan::parse("version=2\n", main), None);
-        assert_eq!(Plan::parse(&plan(&[]).render().replace("set_aside", "x"), main), None);
+        assert_eq!(
+            Plan::parse(&plan(&[]).render().replace("set_aside", "x"), main),
+            None
+        );
     }
 }

@@ -20,7 +20,10 @@ pub use analytical::{
 };
 pub use config::{dev_slot_for_checkout, ReadOnlyStoragePaths, StorageConfig};
 pub use error::StorageError;
-pub use housekeeping::{damaged_reason, retained, BackupReport, BackupSet, DbKind};
+pub use housekeeping::{
+    collect_garbage, damaged_reason, reconcile_restore, restore_state_backup, retained,
+    BackupReport, BackupSet, DbKind, GcReport, RestoreOutcome, RestoreReport,
+};
 pub use path_guard::{locate, Location};
 pub use profile::{KeyringEntry, StorageProfile, DEV_DIR_NAME, PROD_DIR_NAME};
 pub use state::StateStore;

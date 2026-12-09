@@ -220,7 +220,13 @@ impl Vault {
                 .await?
                 {
                     Outcome::Done(done) => {
-                        return Ok(Self::from_rekey(state, method, done, Some(KDF_LEGACY), nonces))
+                        return Ok(Self::from_rekey(
+                            state,
+                            method,
+                            done,
+                            Some(KDF_LEGACY),
+                            nonces,
+                        ))
                     }
                     Outcome::RecordChanged => continue,
                 }
@@ -470,11 +476,13 @@ impl Vault {
                     return Ok(None);
                 };
                 drop(tx);
-                let mut plaintext = open_v2(&keys, &row).ok_or(StorageError::VaultAuthentication)?;
-                let string = String::from_utf8(std::mem::take(&mut *plaintext)).map_err(|error| {
-                    error.into_bytes().zeroize();
-                    StorageError::VaultAuthentication
-                })?;
+                let mut plaintext =
+                    open_v2(&keys, &row).ok_or(StorageError::VaultAuthentication)?;
+                let string =
+                    String::from_utf8(std::mem::take(&mut *plaintext)).map_err(|error| {
+                        error.into_bytes().zeroize();
+                        StorageError::VaultAuthentication
+                    })?;
                 Ok(Some(SecretString::new(string)))
             })
             .await
@@ -539,9 +547,11 @@ impl Vault {
                     if readable {
                         audit.readable += 1;
                     } else {
-                        audit
-                            .unreadable
-                            .push(metadata(&row.provider_id, &row.key_name, &row.updated_at)?);
+                        audit.unreadable.push(metadata(
+                            &row.provider_id,
+                            &row.key_name,
+                            &row.updated_at,
+                        )?);
                     }
                 }
                 let mut stmt = tx.prepare(
@@ -607,9 +617,11 @@ fn entry(provider_id: &ProviderId, key_name: &str) -> Result<(String, String), S
 /// `VaultStale` unless the record still has this handle's key id.
 fn ensure_current(db: &rusqlite::Connection, keys: &Keys) -> Result<(), StorageError> {
     let current: Option<i64> = db
-        .query_row("SELECT key_id FROM byok_vault_key WHERE id = 1", [], |row| {
-            row.get(0)
-        })
+        .query_row(
+            "SELECT key_id FROM byok_vault_key WHERE id = 1",
+            [],
+            |row| row.get(0),
+        )
         .optional()?;
     if current != Some(i64::from(keys.key_id)) {
         return Err(StorageError::VaultStale);
@@ -663,7 +675,7 @@ pub(crate) fn decrypt(
     let tag: [u8; 16] = ciphertext[tag_offset..].try_into().ok()?;
     let mut plaintext = Zeroizing::new(ciphertext[..tag_offset].to_vec());
     Aes256Gcm::new(key.into())
-        .decrypt_in_place_detached(&nonce.into(), aad, &mut *plaintext, &Tag::from(tag))
+        .decrypt_in_place_detached(&nonce.into(), aad, &mut plaintext, &Tag::from(tag))
         .ok()?;
     Some(plaintext)
 }
@@ -782,7 +794,11 @@ mod tests {
         let provider = ProviderId::new("brapi").unwrap();
         for name in ["a", "b", "c"] {
             vault
-                .put_secret(&provider, name, SecretString::new(format!("synthetic-{name}")))
+                .put_secret(
+                    &provider,
+                    name,
+                    SecretString::new(format!("synthetic-{name}")),
+                )
                 .await
                 .unwrap();
         }
@@ -816,7 +832,11 @@ mod tests {
             .rotate_key_material(SecretBytes::new(vec![5; 32]))
             .await;
         assert!(matches!(result, Err(StorageError::VaultNonceReuse)));
-        assert_eq!(stuck.draws(), 1 + nonce::MAX_DRAWS, "first row sealed, second refused");
+        assert_eq!(
+            stuck.draws(),
+            1 + nonce::MAX_DRAWS,
+            "first row sealed, second refused"
+        );
         assert_eq!(record(&state).await, before);
         for name in ["a", "b", "c"] {
             let value = vault.get_secret(&provider, name).await.unwrap().unwrap();

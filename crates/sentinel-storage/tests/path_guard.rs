@@ -90,7 +90,9 @@ mod windows {
             .map(str::trim)
             .find(|line| line.starts_with(r"\\?\Volume{"))
             .unwrap_or_else(|| panic!("mountvol gave no volume GUID: {out}"));
-        line.trim_end_matches('\\').trim_start_matches(r"\\?\").to_owned()
+        line.trim_end_matches('\\')
+            .trim_start_matches(r"\\?\")
+            .to_owned()
     }
 
     /// Every spelling of `path` from §7 (drive letter, loopback shares, device forms).
@@ -135,7 +137,11 @@ mod windows {
         }
         // The textual forms map back to the drive path, so they are proven inside.
         for alias in &textual {
-            assert_eq!(locate(Path::new(alias), &fake.real), Location::Inside, "{alias}");
+            assert_eq!(
+                locate(Path::new(alias), &fake.real),
+                Location::Inside,
+                "{alias}"
+            );
         }
     }
 
@@ -146,7 +152,11 @@ mod windows {
         fs::create_dir_all(&target).unwrap();
         let (textual, device) = aliases(&target);
         for alias in &textual {
-            assert_eq!(locate(Path::new(alias), &fake.real), Location::Outside, "{alias}");
+            assert_eq!(
+                locate(Path::new(alias), &fake.real),
+                Location::Outside,
+                "{alias}"
+            );
         }
         for alias in &device {
             let location = locate(Path::new(alias), &fake.real);
@@ -170,8 +180,14 @@ mod windows {
     fn windows_trailing_dots_spaces_and_streams() {
         let fake = Fake::new();
         let r = text(&fake.real);
-        assert_eq!(locate(Path::new(&format!("{r}.")), &fake.real), Location::Inside);
-        assert_eq!(locate(Path::new(&format!("{r} ")), &fake.real), Location::Inside);
+        assert_eq!(
+            locate(Path::new(&format!("{r}.")), &fake.real),
+            Location::Inside
+        );
+        assert_eq!(
+            locate(Path::new(&format!("{r} ")), &fake.real),
+            Location::Inside
+        );
         let stream = format!(r"{r}::$INDEX_ALLOCATION\state");
         let location = locate(Path::new(&stream), &fake.real);
         assert!(refused(&location), "{stream} -> {location:?}");
@@ -199,7 +215,10 @@ mod windows {
             .output()
             .unwrap();
         assert!(status.status.success(), "{status:?}");
-        assert_eq!(locate(&junction.join("state"), &fake.real), Location::Inside);
+        assert_eq!(
+            locate(&junction.join("state"), &fake.real),
+            Location::Inside
+        );
         fs::remove_dir(&junction).unwrap();
     }
 

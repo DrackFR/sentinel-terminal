@@ -17,8 +17,16 @@ pub(crate) use open::{lock_path, try_lock, LockMode, StateDb, APPLICATION_ID};
 
 const MIGRATIONS: &[(u32, &str)] = &[
     (1, include_str!("../../migrations/0001_init.sql")),
-    (2, include_str!("../../migrations/0002_vault_v2_and_meta.sql")),
+    (
+        2,
+        include_str!("../../migrations/0002_vault_v2_and_meta.sql"),
+    ),
 ];
+
+/// The version of the last migration this binary knows.
+pub(crate) fn latest_version() -> u32 {
+    MIGRATIONS.last().map_or(0, |&(version, _)| version)
+}
 
 #[derive(Clone)]
 pub struct StateStore {

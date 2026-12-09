@@ -12,8 +12,9 @@ use std::path::{Path, PathBuf};
 use common::{latest_migration, snapshot, spec_0003_db, wait_duckdb_closed, Fake};
 use sentinel_storage::state::WatchlistItem;
 use sentinel_storage::{
-    dev_slot_for_checkout, AnalyticalStore, ParquetWriter, StateStore, StorageConfig,
-    StorageError, StorageProfile, DEV_DIR_NAME, PROD_DIR_NAME,
+    collect_garbage, dev_slot_for_checkout, reconcile_restore, restore_state_backup,
+    AnalyticalStore, BackupSet, ParquetWriter, StateStore, StorageConfig, StorageError,
+    StorageProfile, DEV_DIR_NAME, PROD_DIR_NAME,
 };
 
 fn refused<T>(result: Result<T, StorageError>) -> String {
@@ -87,8 +88,8 @@ fn keyring_namespace_and_identifier_drift() {
     assert_eq!(PROD_DIR_NAME, "dev.sentinel.terminal");
     assert_eq!(DEV_DIR_NAME, "dev.sentinel.devprofile");
     // Drift test: Tauri's identifier and the production folder name are the same folder.
-    let conf = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../apps/desktop/src-tauri/tauri.conf.json");
+    let conf =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/desktop/src-tauri/tauri.conf.json");
     let text: String = std::fs::read_to_string(conf)
         .unwrap()
         .chars()
@@ -142,9 +143,25 @@ async fn dev_root_inside_production_is_refused_before_any_file() {
     let fake = Fake::new();
     let config = fake.config(StorageProfile::Dev, fake.real.join("state").join("sub"));
     let message = refused(StateStore::open(&config).await);
-    assert!(message.starts_with("dev profile refused: data_root="), "{message}");
-    assert!(message.contains("is inside the production data folder"), "{message}");
+    assert!(
+        message.starts_with("dev profile refused: data_root="),
+        "{message}"
+    );
+    assert!(
+        message.contains("is inside the production data folder"),
+        "{message}"
+    );
     refused(AnalyticalStore::open(&config).await);
+    refused(
+        restore_state_backup(
+            &config,
+            BackupSet::Daily(jiff::civil::date(2026, 12, 7)),
+            "0123456789abcdef",
+        )
+        .await,
+    );
+    refused(reconcile_restore(&config).await);
+    refused(collect_garbage(&config, jiff::Timestamp::now(), false).await);
     assert_eq!(fake.real_entries(), 0, "no file, no folder, no lock");
 }
 
@@ -226,7 +243,10 @@ fn dev_slot_vectors() {
         let slot = dev_slot_for_checkout(Path::new(path));
         let bytes = slot.as_bytes();
         assert!((1..=64).contains(&bytes.len()), "{slot}");
-        assert!(bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit(), "{slot}");
+        assert!(
+            bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit(),
+            "{slot}"
+        );
         assert!(
             bytes
                 .iter()
@@ -242,8 +262,8 @@ fn for_desktop_profiles() {
     let fake = Fake::new();
     let local = vec![fake.local()];
     let checkout = Path::new("/home/dev/sentinel");
-    let prod =
-        StorageConfig::for_desktop_with(StorageProfile::Prod, None, Some(checkout), &local).unwrap();
+    let prod = StorageConfig::for_desktop_with(StorageProfile::Prod, None, Some(checkout), &local)
+        .unwrap();
     assert_eq!(prod.profile(), StorageProfile::Prod);
     assert_eq!(prod.data_root, fake.real);
     let devprofile = fake.local().join(DEV_DIR_NAME);
@@ -296,7 +316,9 @@ async fn profile_marker_refuses_another_profile_and_writes_nothing() {
     state.create_watchlist("marker").await.unwrap();
     drop(state);
     let before = snapshot(&test.sqlite_path);
-    assert!(before.3.contains(&("profile".to_owned(), "test".to_owned())));
+    assert!(before
+        .3
+        .contains(&("profile".to_owned(), "test".to_owned())));
     let dev = StorageConfig::for_profile(StorageProfile::Dev, dir.path());
     match StateStore::open(&dev).await {
         Err(StorageError::ProfileMismatch { stored, running }) => {
@@ -324,7 +346,8 @@ async fn foreign_databases_are_refused_unchanged() {
     let db = rusqlite::Connection::open(&config.sqlite_path).unwrap();
     db.execute_batch("CREATE TABLE foo (x); INSERT INTO foo VALUES (1), (2);")
         .unwrap();
-    db.pragma_update(None, "application_id", 0x1234_5678).unwrap();
+    db.pragma_update(None, "application_id", 0x1234_5678)
+        .unwrap();
     drop(db);
     let before = snapshot(&config.sqlite_path);
     assert!(matches!(
@@ -411,6 +434,17 @@ async fn two_openers_needing_a_migration() {
         })
         .count();
     assert_eq!(copies, 1, "exactly one opener migrated");
+    // Both returned handles hold the shared lock: a restore is refused at once.
+    assert!(matches!(
+        restore_state_backup(
+            &config,
+            BackupSet::Daily(jiff::civil::date(2026, 12, 7)),
+            "0123456789abcdef",
+        )
+        .await,
+        Err(StorageError::StoreBusy)
+    ));
+    drop((a, b));
 }
 
 #[tokio::test(flavor = "multi_thread")]

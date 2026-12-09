@@ -347,7 +347,10 @@ fn damaged_reason_after_close(path: &std::path::Path) -> Result<Option<String>, 
         match damaged_reason(path, DbKind::DuckDb) {
             Err(StorageError::Io(error))
                 if cfg!(windows)
-                    && matches!(error.raw_os_error(), Some(SHARING_VIOLATION | LOCK_VIOLATION))
+                    && matches!(
+                        error.raw_os_error(),
+                        Some(SHARING_VIOLATION | LOCK_VIOLATION)
+                    )
                     && start.elapsed() < std::time::Duration::from_secs(5) =>
             {
                 std::thread::sleep(std::time::Duration::from_millis(25));

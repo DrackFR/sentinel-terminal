@@ -203,8 +203,14 @@ mod tests {
             err(check_record(2, 3, Dev, Method::Material)),
             "VaultKdfDowngrade { record: 2, floor: 3 }"
         );
-        assert_eq!(err(check_record(3, 3, Dev, Method::Passphrase)), "VaultModeMismatch");
-        assert_eq!(err(check_record(KDF_TEST, 0, Test, Method::Material)), "VaultModeMismatch");
+        assert_eq!(
+            err(check_record(3, 3, Dev, Method::Passphrase)),
+            "VaultModeMismatch"
+        );
+        assert_eq!(
+            err(check_record(KDF_TEST, 0, Test, Method::Material)),
+            "VaultModeMismatch"
+        );
         check_record(KDF_TEST, 0, Test, Method::Passphrase).unwrap();
         check_record(1, 0, Dev, Method::Material).unwrap();
         check_record(2, 2, Prod, Method::Passphrase).unwrap();
@@ -215,9 +221,18 @@ mod tests {
         assert_eq!(raised_floor(0, KDF_TEST), 0);
         assert_eq!(raised_floor(2, KDF_MATERIAL), 3);
         assert_eq!(raised_floor(3, KDF_PASSPHRASE), 3);
-        assert_eq!(needs_upgrade(KDF_PASSPHRASE, Method::Passphrase, StorageProfile::Dev), None);
-        assert_eq!(needs_upgrade(KDF_PASSPHRASE, Method::Passphrase, StorageProfile::Test), None);
-        assert_eq!(needs_upgrade(KDF_MATERIAL, Method::Material, StorageProfile::Prod), None);
+        assert_eq!(
+            needs_upgrade(KDF_PASSPHRASE, Method::Passphrase, StorageProfile::Dev),
+            None
+        );
+        assert_eq!(
+            needs_upgrade(KDF_PASSPHRASE, Method::Passphrase, StorageProfile::Test),
+            None
+        );
+        assert_eq!(
+            needs_upgrade(KDF_MATERIAL, Method::Material, StorageProfile::Prod),
+            None
+        );
     }
 
     #[test]
