@@ -1,1 +1,135 @@
-[]
+[
+  {
+    "module": "squant",
+    "doc": "Top-level entry points, imported as `import squant as sq`. Every data read takes an explicit knowledge cut-off (`as_of` / `as_of_date`, Rule D3) and never exceeds the running job's or kernel's ceiling.",
+    "functions": [
+      {
+        "name": "sq.query",
+        "signature": "sq.query(q: str | Q, *, as_of: datetime | date | str | None = None, adjustment: Literal[\"raw\", \"split_adjusted\", \"total_return\"] | None = None, pit: Literal[\"rolling\", \"fixed\"] = \"rolling\", shape: Literal[\"long\", \"wide\"] = \"long\") -> pyarrow.Table",
+        "doc": "Compiles an SQQ text or a `Q` builder and runs it read-only in the worker.\n\n`as_of` is mandatory: give it either as an `as_of` stage in the text or as this keyword (both must agree, else `E302`). `adjustment` is required whenever an adjustment-sensitive field such as `px.close` is selected (`E303`).\n\nThe result is an Arrow table whose schema metadata carries `squant.query_hash`, `squant.as_of`, `squant.pit`, `squant.adjustment` and `squant.data_fingerprint`."
+      },
+      {
+        "name": "sq.explain",
+        "signature": "sq.explain(q: str | Q, **kwargs) -> str",
+        "doc": "Returns the compiled plan without running it: generated SQL, point-in-time predicates, datasets read, resolved relative dates, `let` expansion and alias canonicalisation. Takes the same keywords as `sq.query`."
+      },
+      {
+        "name": "sq.macro",
+        "signature": "sq.macro(series_id: str, *, as_of_date: date | datetime, include_preliminary: bool = False) -> pyarrow.Table",
+        "doc": "Reads one macro series from point-in-time vintages: each observation is the value as known at `as_of_date`.\n\nCalling it without `as_of_date` raises `TypeError`; a naive `datetime` raises as well. A `date` means the end of that UTC day."
+      },
+      {
+        "name": "sq.prices",
+        "signature": "sq.prices(figi: str, *, as_of_date: date | datetime, adjustment: Literal[\"raw\", \"split_adjusted\", \"total_return\"], start_date: date | None = None, end_date: date | None = None) -> pyarrow.Table",
+        "doc": "Daily OHLCV bars of one canonical `FIGI:` identifier, adjusted with the corporate actions known at `as_of_date`.\n\nBoth `as_of_date` and `adjustment` are required; omitting either raises."
+      },
+      {
+        "name": "sq.screen",
+        "signature": "sq.screen(universe: U, where: Expr, *, as_of: datetime | str, select: Sequence[Expr] | Mapping[str, Expr] = (), order: Expr | None = None, limit: int | None = None) -> pyarrow.Table",
+        "doc": "Thin wrapper over `Q`: `universe screen(<universe>, <where>) | select … | order … | limit …` evaluated at `as_of`."
+      },
+      {
+        "name": "sq.timeseries",
+        "signature": "sq.timeseries(ids: Sequence[str], fields: Sequence[Expr] | Mapping[str, Expr], start: date | str, end: date | str, *, as_of: datetime | str, adjustment: Literal[\"raw\", \"split_adjusted\", \"total_return\"], freq: Literal[\"D\", \"W\", \"M\", \"Q\", \"Y\"] = \"D\") -> pyarrow.Table",
+        "doc": "Thin wrapper over `Q` for explicit identifiers on a date range: `universe ids(…) | select … | dates start..end freq … | as_of … adjust …`."
+      },
+      {
+        "name": "sq.scratch",
+        "signature": "sq.scratch() -> Connection",
+        "doc": "Read-write SQL connection to the project's scratch database, with the production store attached read-only as `prod`. Writes against `prod` fail; the scratch store has a per-project quota."
+      }
+    ]
+  },
+  {
+    "module": "squant.query",
+    "doc": "The fluent `Q` builder. It produces the same canonical AST as SQQ text, so `sq.query(Q(...))` and the equivalent text have the same `query_hash`.",
+    "functions": [
+      { "name": "Q", "signature": "Q(universe: U)", "doc": "Starts a query on a universe built with `sq.U`." },
+      { "name": "Q.where", "signature": "Q.where(e: Expr) -> Q", "doc": "Adds a `where` filter; several calls are AND-combined." },
+      { "name": "Q.select", "signature": "Q.select(*items: Expr, **named: Expr) -> Q", "doc": "Adds output columns; keyword names become aliases (`close=sq.f.px.close`)." },
+      { "name": "Q.let", "signature": "Q.let(**bindings: Expr) -> Q", "doc": "Declares `let` bindings. A binding is inlined wherever it is used (macro semantics), including inside `screen` predicates." },
+      { "name": "Q.dates", "signature": "Q.dates(start, end=None, *, freq: str = \"D\", fill: str = \"none\") -> Q", "doc": "Sets the evaluation calendar. Bounds may be dates, timestamps or relative durations such as `\"-1Y\"` and `\"0D\"`, resolved against the date of `as_of`." },
+      { "name": "Q.order", "signature": "Q.order(e: Expr, desc: bool = False) -> Q", "doc": "Orders rows within each evaluation date." },
+      { "name": "Q.limit", "signature": "Q.limit(n: int) -> Q", "doc": "Keeps the first `n` rows per evaluation date." },
+      { "name": "Q.group_by", "signature": "Q.group_by(*keys: Expr, **named: Expr) -> Q", "doc": "Collapses each date's universe to one row per key tuple; every selected item must then be an `xs.*` aggregate, a constant or a key." },
+      { "name": "Q.options", "signature": "Q.options(**opts: str) -> Q", "doc": "Presentation options: `nulls`, `sort`, `date_format`, `scale`, `addcols`. They never change values or point-in-time behaviour." }
+    ]
+  },
+  {
+    "module": "squant.universe",
+    "doc": "Universe constructors, exposed as `sq.U`. Membership is evaluated on every evaluation date with the knowledge cut-off of that date.",
+    "functions": [
+      { "name": "sq.U.ids", "signature": "sq.U.ids(*figis: str) -> U", "doc": "An explicit list of canonical `FIGI:` identifiers (Rule D1: tickers are never accepted)." },
+      { "name": "sq.U.members", "signature": "sq.U.members(index_id: str) -> U", "doc": "Point-in-time index membership, e.g. `sq.U.members(\"IDX:DEMO50\")`. Removed members are present before their removal (no survivorship bias)." },
+      { "name": "sq.U.watchlist", "signature": "sq.U.watchlist(name: str) -> U", "doc": "The securities of a terminal watchlist." },
+      { "name": "sq.U.saved", "signature": "sq.U.saved(name: str) -> U", "doc": "A universe saved in the project as `universes/<name>.sqq`." },
+      { "name": "sq.U.screen", "signature": "sq.U.screen(base: U, predicate: Expr) -> U", "doc": "Members of `base` for which `predicate` holds; `xs.*` functions in the predicate range over `base`." },
+      { "name": "sq.U.holdings", "signature": "sq.U.holdings(holder: str, *, at: str | None = None) -> U", "doc": "Positions of a disclosed holder (`ODI:…`) or a portfolio (`PORT:…`) at `at` or each evaluation date; carries `member.weight`." },
+      { "name": "sq.U.portfolio", "signature": "sq.U.portfolio(name: str) -> U", "doc": "Shorthand for `sq.U.holdings(\"PORT:<name>\")`." },
+      { "name": "sq.U.peers", "signature": "sq.U.peers(anchor: str, *, scheme: str = \"sector\") -> U", "doc": "Peers of one security by sector or by a curated scheme; the anchor is excluded." },
+      { "name": "sq.U.all", "signature": "sq.U.all(*, asset_class=None, country=None, mic=None, currency=None, sector=None) -> U", "doc": "Every instrument whose reference attributes match all given keywords (at least one)." },
+      { "name": "sq.universe.save", "signature": "sq.universe.save(name: str, universe: U) -> str", "doc": "Writes `universes/<name>.sqq` in the active project and returns its path, so queries can use `saved(\"<name>\")`." }
+    ]
+  },
+  {
+    "module": "squant.fields",
+    "doc": "The typed field catalog (`squant.fields.v1`). Fields are reached as `sq.f.<namespace>.<field>` and may take per-field parameters.",
+    "functions": [
+      { "name": "sq.f", "signature": "sq.f.<namespace>.<field>(**params) -> Expr", "doc": "A field reference such as `sq.f.px.close` or `sq.f.fa.revenue(period=\"FQ\", offset=-4)`. Per-field `dates`, `freq`, `fill`, `currency` and `scale` override the query-level stage for that item only." },
+      { "name": "sq.fields.search", "signature": "sq.fields.search(text: str) -> list[FieldDef]", "doc": "Finds fields by id, namespace or documentation text." },
+      { "name": "sq.fields.describe", "signature": "sq.fields.describe(field_id: str) -> FieldDef", "doc": "Full definition of one field: dataset, value type, unit, point-in-time semantics, adjustment sensitivity, parameters and metadata accessors." },
+      { "name": "Expr.known_at", "signature": "Expr.known_at -> Expr", "doc": "Metadata accessor: the `known_at` of the row that supplied the value. Also `.date`, `.period_end`, `.vintage_id` and `.currency` where the field lists them." }
+    ]
+  },
+  {
+    "module": "squant.fn",
+    "doc": "Functions of the registry (`squant.functions.v1`), with an explicit reduction axis: `ts.*` along time, `xs.*` across the universe.",
+    "functions": [
+      { "name": "sq.fn.registry", "signature": "sq.fn.registry() -> dict", "doc": "The function registry document, identical to what the SQQ Reference and the catalog op show." },
+      { "name": "sq.fn.ts", "signature": "sq.fn.ts.<reducer>(x: Expr, window: str, *, min_obs: int | None = None) -> Expr", "doc": "Time-axis reducers (`avg`, `std`, `first`, `last`, `beta`, …) over a trailing window such as `\"252B\"` or `\"1Y\"`." },
+      { "name": "sq.fn.xs", "signature": "sq.fn.xs.<function>(x: Expr, *, by: Expr | Sequence[Expr] | None = None) -> Expr", "doc": "Cross-section transforms and aggregates (`zscore`, `rank`, `winsorize`, `median`, …) at each evaluation date, optionally within groups." },
+      { "name": "sq.fn.rolling", "signature": "sq.fn.rolling(x: Expr, window: str, reducer: str, *, min_obs: int | None = None) -> Expr", "doc": "Generic spelling of a time-axis reducer; canonicalised to `ts.<reducer>(x, window)`." },
+      { "name": "sq.fn.of", "signature": "sq.fn.of(figi: str, x: Expr) -> Expr", "doc": "Evaluates `x` for one instrument (e.g. a benchmark) and broadcasts it to every row of the date." },
+      { "name": "sq.lit.dur", "signature": "sq.lit.dur(text: str) -> Literal", "doc": "A duration literal such as `\"3M\"` (months) or `\"20B\"` (weekdays). Durations are upper-case; magnitudes such as `5m` (five million) are lower-case." },
+      { "name": "sq.lit.fiscal", "signature": "sq.lit.fiscal(text: str) -> Literal", "doc": "A fiscal period literal such as `\"FY2022\"` or `\"2023Q3\"`." }
+    ]
+  },
+  {
+    "module": "squant.widgets",
+    "doc": "Declaring dot-apps. A dot-app is a Python function with typed parameters and outputs; Sentinel renders its control bar and outputs natively, so the app ships no HTML or script.",
+    "functions": [
+      { "name": "sq.widget", "signature": "@sq.widget(*, name: str, title: str, params: Sequence[Param], outputs: Sequence[Output], refresh: str = \"Manual\", run_label: str | None = None)", "doc": "Declares a dot-app invoked as `.NAME` (`^[A-Z][A-Z0-9_]{1,15}$`). Parameters are validated against their kinds before your function runs; the function returns a mapping of output id to Arrow table." },
+      { "name": "sq.Param", "signature": "sq.Param(id: str, label: str, kind: ParamKind, *, default: object = None, required: bool = False, group: str | None = None)", "doc": "One control-bar parameter. Kinds: `Text`, `Number`, `Integer`, `Bool`, `Date`, `Timestamp`, `Enum`, `Figi`, `Universe`, `AsOf`. Parameters with a `group` appear in an accordion section." },
+      { "name": "sq.Output", "signature": "sq.Output(id: str, kind: OutputKind, *, title: str | None = None, tab: str | None = None, select_param: str | None = None)", "doc": "One output. Kinds include `Table`, `TimeSeries`, `Kpi`, `Text`, `Bar`, `Line`, `Radar` and `Choropleth`. Outputs sharing a `tab` render together; `select_param` makes rows clickable and re-runs the app with the clicked key." }
+    ]
+  },
+  {
+    "module": "squant.app",
+    "doc": "Publishing and running dot-apps from a notebook.",
+    "functions": [
+      { "name": "sq.app.publish", "signature": "sq.app.publish(source: str, *, name: str, kind: Literal[\"dot\", \"notebook\"], version: str, title: str | None = None, notes: str = \"\", allow_unverified: bool = False) -> AppRef", "doc": "Lints the source (no network, subprocess or raw database access), dry-runs it in a fresh worker with default parameters, snapshots it into the registry with a SHA-256 manifest, tags the project commit `app/<NAME>/v<version>` and registers it. Re-publishing an existing version with different content fails." },
+      { "name": "sq.app.run", "signature": "sq.app.run(name: str, **params) -> AppRun", "doc": "Runs the active version of a published app with the given parameters and returns its outputs (`run.outputs`)." },
+      { "name": "sq.app.list", "signature": "sq.app.list() -> list[AppRef]", "doc": "Installed apps with their active version, origin (`local`, `imported`, `builtin`) and point-in-time state." },
+      { "name": "sq.app.describe", "signature": "sq.app.describe(name: str) -> AppDescription", "doc": "The app's widget spec, versions, commit and environment fingerprint." }
+    ]
+  },
+  {
+    "module": "squant.ui",
+    "doc": "Interactive notebook widgets used by the sample notebooks in App view. Requires the notebook layer; imported lazily as `sq.ui`. Styling follows the terminal theme.",
+    "functions": [
+      { "name": "SecurityPicker", "signature": "SecurityPicker(*, description: str = \"Security\", value: str | None = None, asset_classes: Sequence[str] = (), max_results: int = 8, as_of: datetime | None = None)", "doc": "Autocomplete over the entity catalog; its value is always a canonical `FIGI:` identifier (Rule D1)." },
+      { "name": "UniversePicker", "signature": "UniversePicker(*, description: str = \"Universe\", value: str | None = None)", "doc": "Members, watchlist, saved universe or explicit ids; its value is SQQ universe text, compiled before it is accepted." },
+      { "name": "DatePicker", "signature": "DatePicker(*, description: str = \"Date\", value: date | None = None)", "doc": "A single calendar date." },
+      { "name": "AsOfPicker", "signature": "AsOfPicker(*, description: str = \"As of\", value: datetime | None = None)", "doc": "A UTC instant; defaults to the project `as_of` and never accepts an instant later than the kernel ceiling." },
+      { "name": "DateRange", "signature": "DateRange(*, description: str = \"Dates\", start: date | None = None, end: date | None = None)", "doc": "A start/end pair for `dates` stages." },
+      { "name": "GoButton", "signature": "GoButton(*, description: str = \"GO\")", "doc": "Run button, disabled while its callback runs. Register the callback with `.on_run(cb)`." },
+      { "name": "Progress", "signature": "Progress()", "doc": "Progress bar; `.update(done, total)` shows `done/total completed`." },
+      { "name": "Accordion", "signature": "Accordion(sections: Mapping[str, Widget])", "doc": "Collapsible settings sections, e.g. `Accordion({\"Factor settings\": box})`." },
+      { "name": "Tabs", "signature": "Tabs(pages: Mapping[str, Widget])", "doc": "Tabbed outputs, e.g. `Tabs({\"Final score\": grid, \"Quantitative score\": grid2})`." },
+      { "name": "Grid", "signature": "Grid(data: pyarrow.Table, *, heat: Sequence[str] = ())", "doc": "Data grid with optional heat colouring on the named columns. `.on_select(cb)` receives the clicked row key." },
+      { "name": "StatusBar", "signature": "StatusBar(text: str = \"\")", "doc": "Single-line status text, always escaped (never interpreted as markup)." },
+      { "name": "demo_badge", "signature": "demo_badge() -> Widget", "doc": "The \"Demo data\" badge shown whenever an output comes from the seeded demo generator." },
+      { "name": "AppLayout", "signature": "AppLayout(*, controls: Sequence[Widget], settings: Mapping[str, Widget] | None, tabs: Mapping[str, Widget], status: StatusBar | None = None)", "doc": "Standard app frame: a header row of pickers and the GO button, a settings accordion on the left, output tabs in the centre and a status line at the bottom." }
+    ]
+  }
+]

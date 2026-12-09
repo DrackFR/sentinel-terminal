@@ -1,1 +1,305 @@
-[]
+[
+  {
+    "id": "factor-scoring",
+    "title": "Factor Scoring Dashboard",
+    "asset_class": "Equity",
+    "workflow": "Scoring",
+    "kind": "sample",
+    "description": "Ranks every member of an index on value, quality, momentum and growth, then blends them into one sector-neutral score.\n\nThe app pulls four raw factors with one SQQ query evaluated **as of** a fixed instant, converts each to a z-score inside its sector, winsorizes the tails and combines them with the weights you choose. Scores are rescaled to `0–100` so a 70 reads the same in every sector.\n\n**Inputs**\n\n- `universe` — an SQQ universe, `members(\"IDX:DEMO50\")` by default.\n- `as_of` — the knowledge cut-off; nothing published after it is visible (Rule D3).\n- *Factor settings* — the four weights (0–1, step 0.05), the momentum window (3M / 6M / 12M), sector neutrality and winsorizing.\n\n**Outputs**\n\n- **Final score** — rank, security, sector, final score and the four sub-scores, heat-coloured.\n- **Quantitative score** — raw factor values next to their z-scores.\n- **Security detail** — score summary, 12 monthly scores, five sector peers, a radar against the peer median and the score distribution with the security's bin highlighted.\n\n**Interactive features**\n\nClick a row in either table to load that security into *Security detail*; change a weight and press **Refresh** to re-rank.\n\n```sqq\nuniverse members(\"IDX:DEMO50\")\n| select value = xs.zscore(-val.pe, by = ref.sector),\n         quality = xs.zscore(qual.roe, by = ref.sector),\n         sector = ref.sector\n| as_of 2026-12-07T21:00:00Z adjust total_return\n```",
+    "datasets": [
+      { "id": "raw_ohlcv", "available": true },
+      { "id": "corporate_actions", "available": true },
+      { "id": "fundamentals_pit", "available": true },
+      { "id": "entity_map", "available": true },
+      { "id": "index_membership_pit", "available": true }
+    ],
+    "guide": "sample-factor-scoring",
+    "app": ".FSCORE",
+    "notebook": "factor_scoring.ipynb"
+  },
+  {
+    "id": "oscillator-backtest",
+    "title": "Oscillator Backtest",
+    "asset_class": "Equity",
+    "workflow": "Backtesting",
+    "kind": "sample",
+    "description": "Backtests a Williams %R entry/exit rule with a trailing stop across a whole index and compares the outcome with a benchmark.\n\nFor each security the app computes %R over your period, enters when it falls below the entry level, exits when it rises above the exit level or the trailing stop is hit, and books the trade at the next close. The distribution of results across securities is shown as kernel density curves.\n\n**Inputs**\n\n- `benchmark` (FIGI) and `target` (one security or an index universe).\n- `start`, `end` and the periodicity (daily or weekly).\n- *Rule* — %R period (5–60), entry level (default −80), exit level (default −20) and trailing stop in percent.\n\n**Outputs**\n\n- Density of total, maximum and minimum return across securities, and mean return by sector against the benchmark.\n- **Stock analysis** — per-security metrics (initial and ending value, extremes, annual mean and volatility, Sharpe, trades, total return) and the equity curve with entry and exit markers.\n- **Sector analysis** — the same metrics aggregated by sector.\n\n**Interactive features**\n\nPress **GO** to run; a progress bar reports `n/N completed`. Click a row of *Stock metrics* to chart that security's equity curve.",
+    "datasets": [
+      { "id": "raw_ohlcv", "available": true },
+      { "id": "corporate_actions", "available": true },
+      { "id": "entity_map", "available": true },
+      { "id": "index_membership_pit", "available": true }
+    ],
+    "guide": "sample-oscillator-backtest",
+    "app": ".OSCBT",
+    "notebook": "oscillator_backtest.ipynb"
+  },
+  {
+    "id": "bond-relative-value",
+    "title": "Bond Relative Value",
+    "asset_class": "Fixed Income",
+    "workflow": "Relative value",
+    "kind": "sample",
+    "description": "Finds rich and cheap bond pairs from the z-score of their spread differential over a rolling lookback.\n\nFor every pair of bonds in the basket the app takes the difference of their spreads, measures how far today's difference sits from its lookback mean in standard deviations, and lays the result out as a bonds × bonds matrix.\n\n**Inputs**\n\n- `bonds` — a saved universe of bonds (12 demo bonds).\n- `metric` — Z-spread, G-spread, OAS or I-spread.\n- `lookback_days` — 20 to 750 days.\n\n**Outputs**\n\n- **Z-score matrix** — heat-coloured; values beyond ±2 flag a stretched pair.\n- **Pair spreads** — both spreads over the lookback.\n- **Rolling z-score** — the differential's z-score with ±2 guide lines.\n\n**Interactive features**\n\nClick a cell of the matrix to chart that pair.\n\n> No bond-spread field exists in the catalog yet, so this example always runs on deterministic demo data.",
+    "datasets": [
+      { "id": "bond_spreads", "available": false }
+    ],
+    "guide": "sample-bond-relative-value",
+    "app": ".BONDRV",
+    "notebook": "bond_relative_value.ipynb"
+  },
+  {
+    "id": "equity-relative-value",
+    "title": "Equity Relative Value",
+    "asset_class": "Equity",
+    "workflow": "Relative value",
+    "kind": "sample",
+    "description": "Shows where each index member's valuation sits against its own history and against its sector.\n\nThe app reads a valuation multiple monthly over the chosen history and reports two z-scores per security: one against its own mean and volatility, one against the sector cross-section today. A stock that is cheap on both is a candidate for a closer look.\n\n**Inputs**\n\n- `index` — an SQQ universe, `members(\"IDX:DEMO50\")` by default.\n- `metric` — P/E, P/B or EV/EBITDA.\n- `history_years` — 1 to 10 years.\n\n**Outputs**\n\n- **Index members** — security, sector, current multiple, own mean, z against own history, sector median and z against sector, with heat on the z columns.\n- **Metric history** — the multiple against its own mean ±1σ and the sector median.\n\n**Interactive features**\n\nClick a member to chart its history.\n\n```sqq\nuniverse members(\"IDX:DEMO50\")\n| select m = val.pe,\n         z_own = (val.pe - ts.avg(val.pe, 5Y)) / ts.std(val.pe, 5Y),\n         z_sector = xs.zscore(val.pe, by = ref.sector)\n| dates -5Y..0D freq M\n| as_of 2026-12-07T21:00:00Z adjust raw\n```",
+    "datasets": [
+      { "id": "raw_ohlcv", "available": true },
+      { "id": "corporate_actions", "available": true },
+      { "id": "fundamentals_pit", "available": true },
+      { "id": "entity_map", "available": true },
+      { "id": "index_membership_pit", "available": true }
+    ],
+    "guide": "sample-equity-relative-value",
+    "app": ".EQRV",
+    "notebook": "equity_relative_value.ipynb"
+  },
+  {
+    "id": "economics-dashboard",
+    "title": "Economics Dashboard",
+    "asset_class": "Macro",
+    "workflow": "Monitoring",
+    "kind": "sample",
+    "description": "Maps the latest GDP growth, inflation, policy rate or unemployment print for 40 countries, exactly as it was known at the cut-off.\n\nEach value comes from a point-in-time vintage: a figure revised after `as_of` shows its earlier value, and a release published after `as_of` is not shown at all. The country-to-series mapping lives in an editable `countries.toml` in the project.\n\n**Inputs**\n\n- `indicator` — GDP growth, CPI inflation, policy rate or unemployment.\n- `as_of` — the knowledge cut-off.\n\n**Outputs**\n\n- **World map** — latest value per country.\n- **Country history** — ten years of the selected country's series.\n- **Latest releases** — country, latest, previous, change and `known_at`.\n\n**Interactive features**\n\nClick a country on the map to chart its history.\n\n```python\ncpi = sq.macro(\"CPI:BRA\", as_of_date=\"2026-12-07T21:00:00Z\")\n```",
+    "datasets": [
+      { "id": "macro_pit_vintages", "available": true }
+    ],
+    "guide": "sample-economics-dashboard",
+    "app": ".ECODASH",
+    "notebook": "economics_dashboard.ipynb"
+  },
+  {
+    "id": "technical-analysis",
+    "title": "Technical Analysis",
+    "asset_class": "Multi-asset",
+    "workflow": "Charting",
+    "kind": "sample",
+    "description": "Charts one security with moving averages, Bollinger bands, RSI and MACD, and lists the signals they produced.\n\nPrices are split-adjusted as of the cut-off, so a split announced later never bends the chart. Indicators are computed in Python from the daily bars.\n\n**Inputs**\n\n- `security` (FIGI), `start` and `end`.\n- *Indicators* — fast and slow moving-average windows, Bollinger bands on or off, the RSI period and MACD on or off.\n\n**Outputs**\n\n- **Price and indicators** — candles with overlays, RSI and MACD in lower panes.\n- **Signals** — date, signal and value for every crossover and threshold breach.\n\n```sqq\nuniverse ids(\"FIGI:DMG00TECH011\")\n| select o = px.open, h = px.high, l = px.low, c = px.close, v = px.volume\n| dates 2023-12-07..2026-12-07\n| as_of 2026-12-07T21:00:00Z adjust split_adjusted\n```",
+    "datasets": [
+      { "id": "raw_ohlcv", "available": true },
+      { "id": "corporate_actions", "available": true }
+    ],
+    "guide": "sample-technical-analysis",
+    "app": ".TECHA",
+    "notebook": "technical_analysis.ipynb"
+  },
+  {
+    "id": "earnings-monitor",
+    "title": "Earnings Season Factor Monitor",
+    "asset_class": "Equity",
+    "workflow": "Event monitoring",
+    "kind": "sample",
+    "description": "Tracks an earnings season: EPS surprise against the post-report price reaction for every reporter, sized by market cap.\n\nThe surprise is the reported EPS against the consensus known just before the report; the reaction is the return from the close before the report to two sessions after. Factor scores from the scoring model show which styles were rewarded.\n\n**Inputs**\n\n- `universe`, `season` (a fiscal quarter) and `as_of`.\n\n**Outputs**\n\n- **Surprise vs reaction** — one bubble per reporter, coloured by sector.\n- **Reporters** — security, report date, surprise, reaction and factor scores.\n- **Median reaction by sector**.\n\n**Interactive features**\n\nClick a bubble or a row to select that reporter.\n\n> Consensus estimates and report dates need datasets that have no writer yet, so this example runs on deterministic demo data only. Its bubble chart waits for the scatter renderer of the analytics library.",
+    "datasets": [
+      { "id": "estimates_pit", "available": false },
+      { "id": "earnings_events", "available": false },
+      { "id": "raw_ohlcv", "available": true },
+      { "id": "entity_map", "available": true },
+      { "id": "index_membership_pit", "available": true }
+    ],
+    "guide": "sample-earnings-monitor",
+    "app": ".EARNMON",
+    "notebook": "earnings_monitor.ipynb"
+  },
+  {
+    "id": "value-screen-pit",
+    "title": "Value Screen with Point-in-Time Fundamentals",
+    "asset_class": "Equity",
+    "workflow": "Screening",
+    "kind": "sample",
+    "description": "Screens an index for cheap, profitable companies using only the fundamentals that had been filed at each date.\n\nThe screen keeps members with a P/E below 12 and a return on equity above 15%, then ranks them by P/E. Because the query runs with `pit rolling`, a restatement filed later never changes an earlier result.\n\n```sqq\nuniverse screen(members(\"IDX:DEMO50\"), val.pe < 12 and qual.roe > 0.15)\n| select pe = val.pe, roe = qual.roe, sector = ref.sector\n| order pe asc\n| as_of 2026-12-07T21:00:00Z adjust raw\n```\n\nThe notebook saves the universe as `universes/value.sqq` so other queries can reuse it with `saved(\"value\")`.",
+    "datasets": [
+      { "id": "fundamentals_pit", "available": true },
+      { "id": "raw_ohlcv", "available": true },
+      { "id": "entity_map", "available": true },
+      { "id": "index_membership_pit", "available": true }
+    ],
+    "guide": "point-in-time",
+    "app": null,
+    "notebook": "value_screen.ipynb"
+  },
+  {
+    "id": "sector-momentum-rotation",
+    "title": "Sector Momentum Rotation",
+    "asset_class": "Equity",
+    "workflow": "Backtesting",
+    "kind": "sample",
+    "description": "Rotates monthly into the three sectors with the strongest six-month momentum and compares the result with an equal-weight index.\n\nSector momentum is the median of member returns, evaluated with `group by` on a monthly calendar. Membership is point in time, so stocks that later left the index still count while they were members (no survivorship bias).\n\n```sqq\nuniverse members(\"IDX:DEMO50\")\n| group by s = ref.sector\n| select mom = xs.median(ts.ret(126))\n| dates -5Y..0D freq M\n| as_of 2026-12-07T21:00:00Z adjust total_return\n```",
+    "datasets": [
+      { "id": "raw_ohlcv", "available": true },
+      { "id": "corporate_actions", "available": true },
+      { "id": "entity_map", "available": true },
+      { "id": "index_membership_pit", "available": true }
+    ],
+    "guide": "sqq-basics",
+    "app": null,
+    "notebook": "sector_rotation.ipynb"
+  },
+  {
+    "id": "rolling-beta",
+    "title": "Rolling Beta to a Benchmark",
+    "asset_class": "Equity",
+    "workflow": "Risk",
+    "kind": "sample",
+    "description": "Measures each member's one-year rolling beta and R² against a benchmark that does not need to be in the universe.\n\nThe benchmark is looked up with `of(...)` and broadcast to every row; beta and R² are ordinary least squares over 252 weekdays of total returns.\n\n```sqq\nuniverse members(\"IDX:DEMO50\")\n| select b = ts.beta(px.return, of(\"FIGI:DMG00DIDX500\", px.return), 252B),\n         r2 = ts.rsq(px.return, of(\"FIGI:DMG00DIDX500\", px.return), 252B)\n| dates -3Y..0D freq M\n| as_of 2026-12-07T21:00:00Z adjust total_return\n```",
+    "datasets": [
+      { "id": "raw_ohlcv", "available": true },
+      { "id": "corporate_actions", "available": true },
+      { "id": "index_membership_pit", "available": true }
+    ],
+    "guide": "sqq-basics",
+    "app": null,
+    "notebook": "rolling_beta.ipynb"
+  },
+  {
+    "id": "dividends-total-return",
+    "title": "Dividends and Total Return",
+    "asset_class": "Equity",
+    "workflow": "Corporate actions",
+    "kind": "sample",
+    "description": "Puts a security's dividend history next to its price and total-return series and shows how much of the return came from income.\n\nThe same bars are read three ways — `raw`, `split_adjusted` and `total_return` — so the difference between the curves is exactly the cash paid out. Dividends announced after the cut-off are invisible.\n\n```python\nraw = sq.prices(\"FIGI:DMG00DEMO011\", as_of_date=\"2026-12-07T21:00:00Z\", adjustment=\"raw\")\ntr = sq.prices(\"FIGI:DMG00DEMO011\", as_of_date=\"2026-12-07T21:00:00Z\", adjustment=\"total_return\")\n```",
+    "datasets": [
+      { "id": "raw_ohlcv", "available": true },
+      { "id": "corporate_actions", "available": true }
+    ],
+    "guide": "point-in-time",
+    "app": null,
+    "notebook": "dividends_total_return.ipynb"
+  },
+  {
+    "id": "index-membership-changes",
+    "title": "Index Membership Changes",
+    "asset_class": "Equity",
+    "workflow": "Universe",
+    "kind": "sample",
+    "description": "Lists the securities that entered and left an index each quarter, as the changes were known at the time.\n\nThe notebook compares quarter-end memberships with set difference (`-`) on universes, so additions and deletions come straight out of SQQ without any Python loop.\n\n```sqq\nuniverse members(\"IDX:DEMO50\")\n| select name = ref.name, sector = ref.sector\n| dates -2Y..0D freq Q\n| as_of 2026-12-07T21:00:00Z\n```",
+    "datasets": [
+      { "id": "index_membership_pit", "available": true },
+      { "id": "entity_map", "available": true }
+    ],
+    "guide": "sqq-basics",
+    "app": null,
+    "notebook": "membership_changes.ipynb"
+  },
+  {
+    "id": "inflation-vintages",
+    "title": "Inflation Vintage Monitor",
+    "asset_class": "Macro",
+    "workflow": "Monitoring",
+    "kind": "sample",
+    "description": "Compares the first print of each monthly inflation figure with its latest revision, using point-in-time vintages.\n\nCalling `sq.macro` twice with two cut-offs returns the series as it was known on each date; the notebook charts the revision gap and flags months revised by more than 0.1 point.\n\n```python\nfirst = sq.macro(\"CPI:BRA\", as_of_date=\"2025-12-31T23:59:59Z\")\nlatest = sq.macro(\"CPI:BRA\", as_of_date=\"2026-12-07T21:00:00Z\")\n```",
+    "datasets": [
+      { "id": "macro_pit_vintages", "available": true }
+    ],
+    "guide": "point-in-time",
+    "app": null,
+    "notebook": "inflation_vintages.ipynb"
+  },
+  {
+    "id": "cross-asset-correlation",
+    "title": "Cross-Asset Correlation Matrix",
+    "asset_class": "Multi-asset",
+    "workflow": "Risk",
+    "kind": "sample",
+    "description": "Builds a rolling correlation matrix across equities, currencies and an index to show how diversification changes over time.\n\nPairwise correlations of daily returns over 126 weekdays are computed in Python from one SQQ query and shown as a heat map for any chosen date.\n\n```sqq\nuniverse ids(\"FIGI:DMG00DIDX500\", \"FIGI:DMG00DEMO011\", \"FIGI:DMG00DEMO022\")\n| select r = px.return\n| dates -2Y..0D\n| as_of 2026-12-07T21:00:00Z adjust total_return\n```",
+    "datasets": [
+      { "id": "raw_ohlcv", "available": true },
+      { "id": "corporate_actions", "available": true }
+    ],
+    "guide": "sqq-basics",
+    "app": null,
+    "notebook": "correlation_matrix.ipynb"
+  },
+  {
+    "id": "tutorial-first-sqq-query",
+    "title": "First SQQ query",
+    "asset_class": "Equity",
+    "workflow": "Querying",
+    "kind": "tutorial",
+    "minutes": 10,
+    "description": "Write, validate and run your first SQQ query, then read the result as a table in a notebook.\n\nYou will pick a universe, select two fields, set the mandatory `as_of` and run the query with `sq.query`. The tutorial then shows `sq.explain`, which prints the compiled plan, the datasets it reads and the knowledge cut-off.\n\n```sqq\nuniverse members(\"IDX:DEMO50\")\n| select close = px.close, sector = ref.sector\n| as_of 2026-12-07T21:00:00Z adjust split_adjusted\n```",
+    "datasets": [
+      { "id": "raw_ohlcv", "available": true },
+      { "id": "entity_map", "available": true },
+      { "id": "index_membership_pit", "available": true }
+    ],
+    "guide": "sqq-basics",
+    "app": null,
+    "notebook": "01_first_sqq_query.ipynb"
+  },
+  {
+    "id": "tutorial-pit-screens",
+    "title": "Point-in-time screens",
+    "asset_class": "Equity",
+    "workflow": "Screening",
+    "kind": "tutorial",
+    "minutes": 15,
+    "description": "Build a screen that sees only what was known on each date, and prove it by moving `as_of` back in time.\n\nThe tutorial screens on valuation and quality, runs the same text at two cut-offs, and walks through why a restated figure or a late index change cannot leak into the earlier result.",
+    "datasets": [
+      { "id": "fundamentals_pit", "available": true },
+      { "id": "raw_ohlcv", "available": true },
+      { "id": "index_membership_pit", "available": true }
+    ],
+    "guide": "point-in-time",
+    "app": null,
+    "notebook": "02_pit_screens.ipynb"
+  },
+  {
+    "id": "tutorial-time-series",
+    "title": "Time series & adjustments",
+    "asset_class": "Equity",
+    "workflow": "Time series",
+    "kind": "tutorial",
+    "minutes": 15,
+    "description": "Pull daily and monthly series with `dates` and `freq`, use `ts.*` window functions and choose the right price adjustment.\n\nYou will compare `raw`, `split_adjusted` and `total_return` on a security with a split and dividends, then compute a 63-day rolling volatility and a 12-month return.",
+    "datasets": [
+      { "id": "raw_ohlcv", "available": true },
+      { "id": "corporate_actions", "available": true }
+    ],
+    "guide": "sqq-basics",
+    "app": null,
+    "notebook": "03_time_series.ipynb"
+  },
+  {
+    "id": "tutorial-build-dot-app",
+    "title": "Build a dot-app",
+    "asset_class": "Multi-asset",
+    "workflow": "App building",
+    "kind": "tutorial",
+    "minutes": 20,
+    "description": "Turn a notebook cell into a dot-app with typed parameters and outputs, and run it as `.MYAPP` from the command line.\n\nThe tutorial declares the app with the `@sq.widget` decorator, returns a table and a time series, groups advanced parameters in an accordion section and makes table rows clickable with `select_param`.",
+    "datasets": [
+      { "id": "raw_ohlcv", "available": true }
+    ],
+    "guide": "building-apps",
+    "app": null,
+    "notebook": "04_build_dot_app.ipynb"
+  },
+  {
+    "id": "tutorial-publish-schedule",
+    "title": "Publish and schedule",
+    "asset_class": "Multi-asset",
+    "workflow": "Publishing",
+    "kind": "tutorial",
+    "minutes": 15,
+    "description": "Publish the app from the previous tutorial as a versioned snapshot, schedule an end-of-day run and export it as a bundle.\n\nYou will see the lint and dry-run steps of publishing, pin and roll back a version, add a `[[schedule]]` entry with a time zone, and export a signed `.sqapp` bundle for a colleague.",
+    "datasets": [
+      { "id": "raw_ohlcv", "available": true }
+    ],
+    "guide": "publishing-and-sharing",
+    "app": null,
+    "notebook": "05_publish_and_schedule.ipynb"
+  }
+]
