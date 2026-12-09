@@ -56,35 +56,47 @@ fn str_of(v: Option<&Value>) -> Option<String> {
 }
 
 /// Codes of a dimension ordered by position (`category.index` as object or array).
+///
+/// `size` comes from the untrusted `size` array: the index length is checked against
+/// it **before** anything is allocated, so memory stays bounded by the parsed body.
 fn ordered_codes(dim: &Value, size: usize) -> Result<Vec<String>, MacroIntlError> {
     let index = dim
         .get("category")
         .and_then(|c| c.get("index"))
         .ok_or_else(|| bad("dimension without category.index"))?;
-    let mut codes = vec![String::new(); size];
     if let Some(arr) = index.as_array() {
         if arr.len() != size {
             return Err(bad("category.index length differs from size"));
         }
-        for (i, c) in arr.iter().enumerate() {
-            codes[i] = c.as_str().ok_or_else(|| bad("non-string code"))?.to_owned();
-        }
+        arr.iter()
+            .map(|c| {
+                c.as_str()
+                    .map(str::to_owned)
+                    .ok_or_else(|| bad("non-string code"))
+            })
+            .collect()
     } else if let Some(obj) = index.as_object() {
         if obj.len() != size {
             return Err(bad("category.index length differs from size"));
         }
+        let mut codes: Vec<Option<String>> = vec![None; size];
         for (code, pos) in obj.iter() {
-            let pos = pos
+            let slot = pos
                 .as_u64()
                 .and_then(|p| usize::try_from(p).ok())
-                .filter(|p| *p < size)
+                .and_then(|p| codes.get_mut(p))
                 .ok_or_else(|| bad("bad category position"))?;
-            code.clone_into(&mut codes[pos]);
+            if slot.replace(code.to_owned()).is_some() {
+                return Err(bad("duplicate category position"));
+            }
         }
+        codes
+            .into_iter()
+            .map(|c| c.ok_or_else(|| bad("bad category position")))
+            .collect()
     } else {
-        return Err(bad("category.index is neither array nor object"));
+        Err(bad("category.index is neither array nor object"))
     }
-    Ok(codes)
 }
 
 fn number(v: &Value) -> Result<Option<f64>, MacroIntlError> {
@@ -121,6 +133,12 @@ pub fn decode_jsonstat(
         .collect::<Result<_, _>>()?;
     if ids.len() != sizes.len() {
         return Err(bad("id and size lengths differ"));
+    }
+    // Every position of a dimension needs at least one `category.index` entry in the
+    // body, so no honest `size` exceeds the body length. Bounding it here keeps every
+    // allocation sized from `size` (codes, values, statuses) within the body cap.
+    if sizes.iter().any(|s| *s > body.len()) {
+        return Err(bad("size exceeds body length"));
     }
     let dims = doc
         .get("dimension")
@@ -306,5 +324,50 @@ mod tests {
             decode_jsonstat(DOC.as_bytes(), "X", &k),
             Err(MacroIntlError::DimensionCount { .. })
         ));
+    }
+
+    fn parse_reason(body: &str) -> String {
+        let k = vec!["M".to_owned(), "EA".to_owned()];
+        match decode_jsonstat(body.as_bytes(), "X", &k) {
+            Err(MacroIntlError::Parse { reason, .. }) => reason,
+            other => panic!("expected Parse, got {other:?}"),
+        }
+    }
+
+    /// A ~200-byte body declaring a huge time `size` is a parse error: nothing is
+    /// allocated from the untrusted `size` before it is checked.
+    #[test]
+    fn huge_time_size_is_a_parse_error_without_allocation() {
+        for size in ["10000000000", "4611686018427387904", "18446744073709551615"] {
+            for index in [r#"["2025-01"]"#, r#"{"2025-01":0}"#] {
+                let body = format!(
+                    r#"{{"id":["freq","geo","time"],"size":[1,1,{size}],
+                      "dimension":{{"freq":{{"category":{{"index":["M"]}}}},
+                                   "geo":{{"category":{{"index":["EA"]}}}},
+                                   "time":{{"category":{{"index":{index}}}}}}},
+                      "value":[]}}"#
+                );
+                parse_reason(&body);
+            }
+        }
+        // Within the body bound but still larger than the index: rejected before
+        // allocating, by the length check of `ordered_codes`.
+        let body = r#"{"id":["freq","geo","time"],"size":[1,1,50],
+          "dimension":{"freq":{"category":{"index":["M"]}},"geo":{"category":{"index":["EA"]}},
+                       "time":{"category":{"index":{"2025-01":0}}}},"value":[]}"#;
+        assert_eq!(
+            parse_reason(body),
+            "category.index length differs from size"
+        );
+    }
+
+    #[test]
+    fn object_index_positions_must_cover_every_slot_once() {
+        let body = r#"{"id":["freq","geo","time"],"size":[1,1,2],
+          "dimension":{"freq":{"category":{"index":["M"]}},"geo":{"category":{"index":["EA"]}},
+                       "time":{"category":{"index":{"2025-01":0,"2025-02":0}}}},"value":[]}"#;
+        assert_eq!(parse_reason(body), "duplicate category position");
+        let body = body.replace(r#""2025-02":0"#, r#""2025-02":2"#);
+        assert_eq!(parse_reason(&body), "bad category position");
     }
 }
