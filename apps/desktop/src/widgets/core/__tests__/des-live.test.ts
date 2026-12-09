@@ -313,6 +313,21 @@ describe("DES live regions (US, EDGAR)", () => {
     expect(demoCalls(host)).not.toContain(true);
   });
 
+  it("a failed re-read after the sync keeps the demo profile labelled (D5)", async () => {
+    const h = liveHub({ syncFirst: true, liveQuotes: true, sync: () => Promise.resolve({ state: "completed" }) });
+    const query = h.hub.queryArrowBatch.bind(h.hub);
+    let profileReads = 0;
+    h.hub.queryArrowBatch = async (r) => {
+      if (r.kind === "dataset" && r.dataset === DATASET_PROFILE && ++profileReads === 2) throw { kind: "storage", detail: { code: "Io" } };
+      return query(r);
+    };
+    mount(ctxFor(h.hub));
+    await settle();
+    expect(profileReads).toBe(2);
+    expect(railValue("exchange").classList.contains("is-missing")).toBe(false);
+    expect(regionLabels()).toContain("profile");
+  });
+
   it("no fundamentals sync for a listing outside US and B3", async () => {
     const h = liveHub();
     mount(ctxFor(h.hub, AAPL, "VOD LN"));

@@ -575,6 +575,8 @@ export function mountDes(container: HTMLElement, ctx: WidgetMountContext): DesHa
       .then((buf) => {
         if (disposed) return;
         const p = decodeProfile(buf);
+        // A re-read (after the sync) that returns nothing keeps the profile shown, with its label.
+        if (p === null && profile !== null) return;
         profileDemo = p !== null && hub.isDemoBuffer(buf);
         liveProfile = p !== null && !profileDemo;
         if (p === null) profileFailed();
@@ -584,7 +586,8 @@ export function mountDes(container: HTMLElement, ctx: WidgetMountContext): DesHa
       })
       .catch(() => {
         failed(DATASET_PROFILE);
-        if (disposed) return;
+        // A failed re-read keeps the profile already shown (and its demo label, D5).
+        if (disposed || profile !== null) return;
         profileDemo = false;
         profileFailed();
         setRegion("profile", false);
