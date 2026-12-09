@@ -173,6 +173,82 @@ export const commands = {
 	requestMacroSync: (args: MacroSyncArgs) => typedError<OhlcvSyncDto, IpcError>(__TAURI_INVOKE("request_macro_sync", { args })),
 	/**  The closed macro catalog of `ECO` / `ECAL` (static; no storage read). */
 	macroCatalog: () => __TAURI_INVOKE<MacroCatalogDto>("macro_catalog"),
+	/**
+	 *  Returns the panel state and rect for detached window `id`, or `None` if unknown.
+	 * 
+	 *  # Errors
+	 * 
+	 *  [`IpcError::InvalidArgument`] for a malformed window id.
+	 */
+	getDetachedWindow: (id: string) => typedError<{
+	id: string,
+	panel: DetachedPanelDto,
+	rect: WindowRectDto,
+} | null, IpcError>(__TAURI_INVOKE("get_detached_window", { id })),
+	/**  Lists all currently tracked detached Launchpad windows. */
+	listDetachedWindows: () => __TAURI_INVOKE<DetachedWindowDto[]>("list_detached_windows"),
+	/**  Drains panels queued for re-dock while the main window was reopening. */
+	takePendingRedocks: () => __TAURI_INVOKE<DetachedPanelDto[]>("take_pending_redocks"),
+	/**
+	 *  Detaches a panel into its own frameless peer OS window and persists the detached layout.
+	 * 
+	 *  # Errors
+	 * 
+	 *  [`IpcError::InvalidArgument`] or [`IpcError::Internal`].
+	 */
+	detachPanel: (panel: DetachedPanelDto, rect: {
+	x: number,
+	y: number,
+	w: number,
+	h: number,
+} | null) => typedError<DetachedWindowDto, IpcError>(__TAURI_INVOKE("detach_panel", { panel, rect })),
+	/**
+	 *  Updates the persisted panel payload and OS window title for detached window `id`.
+	 * 
+	 *  # Errors
+	 * 
+	 *  [`IpcError::InvalidArgument`] if `id` is unknown or `panel` is invalid.
+	 */
+	updateDetachedPanel: (id: string, panel: DetachedPanelDto) => typedError<null, IpcError>(__TAURI_INVOKE("update_detached_panel", { id, panel })),
+	/**
+	 *  Re-docks detached window `id` back into the main Launchpad, reopening `main` if closed.
+	 * 
+	 *  # Errors
+	 * 
+	 *  [`IpcError::InvalidArgument`] or [`IpcError::Internal`].
+	 */
+	redockPanel: (id: string) => typedError<DetachedPanelDto, IpcError>(__TAURI_INVOKE("redock_panel", { id })),
+	/**
+	 *  Shows and focuses the main Launchpad window, recreating it if previously closed.
+	 * 
+	 *  # Errors
+	 * 
+	 *  [`IpcError::Internal`] if creating the main window fails.
+	 */
+	showMainWindow: () => typedError<null, IpcError>(__TAURI_INVOKE("show_main_window")),
+	/**
+	 *  Broadcasts a link-group security change from Rust to every open peer window (Rule S4).
+	 * 
+	 *  # Errors
+	 * 
+	 *  [`IpcError::InvalidArgument`] if the event fields fail validation.
+	 */
+	broadcastLinkGroup: (event: LinkGroupEventDto) => typedError<null, IpcError>(__TAURI_INVOKE("broadcast_link_group", { event })),
+	/**
+	 *  Magnetically snaps detached window `id` to its monitor edges and peer detached windows.
+	 * 
+	 *  # Errors
+	 * 
+	 *  [`IpcError::InvalidArgument`] for an invalid window id.
+	 */
+	snapDetachedWindow: (id: string) => typedError<{
+	x: number,
+	y: number,
+	w: number,
+	h: number,
+} | null, IpcError>(__TAURI_INVOKE("snap_detached_window", { id })),
+	/**  Cleanly exits Sentinel while preserving all currently open detached windows for next launch. */
+	quitApp: () => typedError<null, IpcError>(__TAURI_INVOKE("quit_app")),
 };
 
 /* Types */
@@ -222,6 +298,31 @@ export type DatasetArrowArgs = {
 	key: string,
 	params?: { [key in string]: string },
 	asOfUtc?: string | null,
+};
+
+/**
+ *  Serializable panel identity + function state hosted inside a detached window.
+ *  Freshness is never persisted (Rule D5); every restored panel starts pending/STALE.
+ */
+export type DetachedPanelDto = {
+	commandCode: string,
+	invokedCode: string,
+	title: string,
+	symbol?: string | null,
+	figi?: string | null,
+	figiOrigin?: string | null,
+	exchange?: string | null,
+	assetClass?: string | null,
+	modifier?: string | null,
+	group: string,
+	functionTab?: string | null,
+};
+
+/**  One detached Launchpad peer window. */
+export type DetachedWindowDto = {
+	id: string,
+	panel: DetachedPanelDto,
+	rect: WindowRectDto,
 };
 
 /**  `.CMD` SQuant widget command. */
@@ -362,6 +463,17 @@ export type IpcError =
 
 /**  Layout profile on the wire: `"16:9"` or `"32:9"`. */
 export type LayoutProfileDto = "16:9" | "32:9";
+
+/**  Cross-window link-group propagation event owned by Rust (Rule S4). */
+export type LinkGroupEventDto = {
+	sourceWindow: string,
+	group: string,
+	symbol: string,
+	figi?: string | null,
+	exchange?: string | null,
+	assetClass?: string | null,
+	figiOrigin?: string | null,
+};
 
 /**  The closed macro catalog (fewer than 50 rows: JSON is fine, Rule S3). */
 export type MacroCatalogDto = {
@@ -516,6 +628,17 @@ export type StorageHealthDto = {
 export type SubscriptionHandleDto = {
 	handleId: number,
 	topic: string,
+};
+
+/**
+ *  Logical CSS-pixel window rectangle on the virtual desktop (negative coords allowed for
+ *  secondary monitors to the left/above the primary monitor).
+ */
+export type WindowRectDto = {
+	x: number,
+	y: number,
+	w: number,
+	h: number,
 };
 
 /* Tauri Specta runtime */

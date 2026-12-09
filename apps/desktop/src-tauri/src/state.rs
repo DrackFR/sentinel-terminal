@@ -9,6 +9,7 @@ use tokio::sync::{OnceCell, RwLock};
 use crate::datahub::DataHubBroker;
 use crate::host::HostHandle;
 use crate::ipc_error::IpcError;
+use crate::windows::DetachedWindowsState;
 
 /// Open storage engines.
 #[derive(Clone)]
@@ -45,6 +46,8 @@ pub struct AppState {
     /// The host bridge (SPEC-0006 A4.1.4); `HostHandle::disabled()` until `setup` starts
     /// the supervisor.
     pub host: HostHandle,
+    /// Detached Launchpad windows registry (SPEC-0020 A8).
+    pub windows: DetachedWindowsState,
 }
 
 impl Default for AppState {
@@ -66,6 +69,7 @@ impl AppState {
             identity,
             entity_resolver,
             host: HostHandle::disabled(),
+            windows: DetachedWindowsState::default(),
         }
     }
 

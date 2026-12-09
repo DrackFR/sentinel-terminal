@@ -67,6 +67,16 @@ export interface PanelEnv {
   resolveIdentity(panelId: string, expectedSymbol: string, query: IdentityQuery): void;
   /** Starts a pointer gesture (header move or a resize handle). */
   beginGesture(panelId: string, kind: "move" | ResizeHandle, ev: MouseEvent): void;
+  /** True when hosted inside a detached OS window (SPEC-0020 A8). */
+  readonly detached?: boolean;
+  /** Detaches this panel into its own native OS window (main Launchpad only). */
+  detachPanel?(panelId: string, rect?: { x: number; y: number; w: number; h: number }): void;
+  /** Re-docks this detached window's panel back into the main Launchpad. */
+  redockPanel?(): void;
+  /** Brings up or reopens the main Launchpad window. */
+  showMainWindow?(): void;
+  /** Quits Sentinel cleanly while keeping detached windows persisted. */
+  quitApp?(): void;
   /** Shell-owned body of the WS launchpad control panel. */
   buildWsBody(): { readonly el: HTMLElement; refresh(): void; destroy(): void };
 }
@@ -169,7 +179,7 @@ export class PanelView {
     const state = env.layout.getPanel(panelId);
     this.isSystem = state?.commandCode === WS_CODE;
     const el = document.createElement("section");
-    el.className = `panel${this.isSystem ? " panel--system" : ""}`;
+    el.className = `panel${this.isSystem ? " panel--system" : ""}${env.detached === true ? " panel--detached" : ""}`;
     el.dataset["panelId"] = panelId;
     el.setAttribute("role", "group");
 
@@ -260,18 +270,25 @@ export class PanelView {
     this.ftabs.hidden = true;
     this.body = document.createElement("div");
     this.body.className = "panel__body";
+    if (env.detached === true) {
+      drag.hidden = true;
+      this.maxBtn.hidden = true;
+      this.closeBtn.hidden = true;
+    }
     el.append(header, this.busyEl, this.ftabs, this.body);
-    for (const hdl of RESIZE_HANDLES) {
-      const rz = document.createElement("div");
-      rz.className = `panel__rz panel__rz--${hdl}`;
-      rz.dataset["handle"] = hdl;
-      rz.addEventListener("mousedown", (ev) => {
-        if (ev.button !== 0) return;
-        ev.stopPropagation();
-        env.layout.focus(panelId);
-        env.beginGesture(panelId, hdl, ev);
-      });
-      el.append(rz);
+    if (env.detached !== true) {
+      for (const hdl of RESIZE_HANDLES) {
+        const rz = document.createElement("div");
+        rz.className = `panel__rz panel__rz--${hdl}`;
+        rz.dataset["handle"] = hdl;
+        rz.addEventListener("mousedown", (ev) => {
+          if (ev.button !== 0) return;
+          ev.stopPropagation();
+          env.layout.focus(panelId);
+          env.beginGesture(panelId, hdl, ev);
+        });
+        el.append(rz);
+      }
     }
     el.addEventListener("mousedown", () => env.layout.focus(panelId));
     this.header = header;
@@ -540,11 +557,19 @@ export class PanelView {
   openOptions(focusId?: string): { close(): void; readonly el: HTMLElement } {
     this.optBtn.classList.add("is-open");
     const state = this.env.layout.getPanel(this.panelId);
+    const detachFn = this.env.detachPanel;
     const handle = openPanelOptionsMenu(this.header, {
       exportFormats: this.exportHandler === undefined ? [] : this.exportFormats,
       hasSettings: this.settingsRenderer !== undefined,
       group: state?.group ?? "None",
       linkable: !this.isSystem,
+      ...(this.env.detached === true ? { detached: true } : {}),
+      ...(this.env.detached !== true && detachFn !== undefined && !this.env.layout.locked
+        ? { onDetach: () => detachFn(this.panelId) }
+        : {}),
+      ...(this.env.redockPanel !== undefined ? { onRedock: () => this.env.redockPanel?.() } : {}),
+      ...(this.env.showMainWindow !== undefined ? { onShowMain: () => this.env.showMainWindow?.() } : {}),
+      ...(this.env.quitApp !== undefined ? { onQuit: () => this.env.quitApp?.() } : {}),
       onExport: (f) => this.runExport(f),
       onSettings: () => this.openSettings(),
       onLinkGroup: () => {
