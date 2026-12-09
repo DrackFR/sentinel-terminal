@@ -174,7 +174,8 @@ impl HttpGateway {
     }
 
     /// Performs a rate-limited, idempotent GET. Returns the body of the first `2xx`
-    /// response.
+    /// response. A request carrying a body ([`GatewayRequest::with_json_body`]) is
+    /// [`ProviderError::InvalidConfig`]: send it with [`HttpGateway::post`].
     pub async fn get(&self, req: &GatewayRequest) -> Result<RawResponse, ProviderError> {
         self.get_with(req, RequestOptions::default()).await
     }
@@ -186,11 +187,43 @@ impl HttpGateway {
         req: &GatewayRequest,
         opts: RequestOptions,
     ) -> Result<RawResponse, ProviderError> {
+        if req.body.is_some() {
+            // A body makes the transport send a POST: only `post` may carry one.
+            return Err(ProviderError::InvalidConfig(
+                "request with a body must be sent with HttpGateway::post".into(),
+            ));
+        }
         self.dispatch(req, opts, true).await
     }
 
+    /// Performs a rate-limited JSON POST (SPEC-0025 CS-2). Returns the body of the
+    /// first `2xx` response.
+    ///
+    /// Same loop as [`HttpGateway::get`]: opt-in gate, a limiter permit before every
+    /// dispatch, the budget charged on every attempt, a 429 (or 503 with
+    /// `Retry-After`) registered from the response head, jittered retries, and logs
+    /// carrying provider, host, path, status and latency only (never the body).
+    ///
+    /// The request is retried and de-duplicated only when `req.idempotent` is `true`,
+    /// which for a body-carrying request means the caller set
+    /// [`GatewayRequest::with_idempotent`]`(true)` (SPEC-0028 §4.2.1 rule 2). Identical
+    /// concurrent idempotent POSTs share one flight; the flight key covers the method
+    /// and the body, so a POST never merges with a GET or with a POST of another body.
+    ///
+    /// A request without a body ([`GatewayRequest::with_json_body`]) is
+    /// [`ProviderError::InvalidConfig`] and reaches no transport.
+    pub async fn post(&self, req: &GatewayRequest) -> Result<RawResponse, ProviderError> {
+        if req.body.is_none() {
+            return Err(ProviderError::InvalidConfig(
+                "POST request has no body".into(),
+            ));
+        }
+        self.dispatch(req, RequestOptions::default(), req.idempotent)
+            .await
+    }
+
     /// Shared entry point. `idempotent` decides retries and single-flight; `get`
-    /// always passes `true` (the SPEC-0025 CS-2 `post` passes `req.idempotent`).
+    /// always passes `true` and `post` passes `req.idempotent` (SPEC-0025 CS-2).
     pub(crate) async fn dispatch(
         &self,
         req: &GatewayRequest,
@@ -213,7 +246,7 @@ impl HttpGateway {
         };
         match (&self.flights, idempotent) {
             (Some(flights), true) => {
-                let key = FlightKey::of("GET", req, &[]);
+                let key = flight_key(req);
                 flights.run(key, || self.execute(req, opts, true)).await
             }
             _ => self.execute(req, opts, idempotent).await,
@@ -451,6 +484,13 @@ impl HttpGateway {
     }
 }
 
+/// Single-flight key of a request. The method and the body are part of it, so a GET
+/// and a POST, or two POSTs with different bodies, never share a flight (SPEC-0028
+/// §4.2.3). A GET hashes `"GET"` and an empty body, exactly as before SPEC-0025 CS-2.
+fn flight_key(req: &GatewayRequest) -> FlightKey {
+    FlightKey::of(req.method(), req, req.body.as_deref().unwrap_or_default())
+}
+
 /// Whether a response head blocks the shared limiter: any 429, and a 503 that
 /// carries `Retry-After` (SPEC-0028 §4.2.1 rule 7).
 fn registers_block(status: u16, retry_after: Option<Duration>) -> bool {
@@ -460,6 +500,7 @@ fn registers_block(status: u16, retry_after: Option<Duration>) -> bool {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::Arc;
 
     use super::*;
@@ -747,5 +788,368 @@ mod tests {
         gw.get(&req).await.unwrap();
         let dbg = format!("{t:?} {:?}", t.requests());
         assert!(!dbg.contains(KEY) && dbg.contains("[REDACTED]"), "{dbg}");
+    }
+
+    // ------------------------------------------------- SPEC-0025 CS-2: POST surface
+
+    const CS2_URL: &str = "https://x.test/v3/mapping";
+    /// Distinctive text that must never leave the body (Debug output, logs).
+    const BODY_MARKER: &str = "BODY-MARKER-cs2-7741";
+
+    fn cs2_get() -> GatewayRequest {
+        GatewayRequest::new("cs2_demo", CS2_URL).unwrap()
+    }
+
+    fn cs2_post(body: &str) -> GatewayRequest {
+        cs2_get().with_json_body(body.as_bytes().to_vec())
+    }
+
+    fn marker_body() -> String {
+        format!(r#"[{{"idType":"TICKER","idValue":"{BODY_MARKER}"}}]"#)
+    }
+
+    fn cs2_gateway(t: &ScriptedTransport, limiter: RateLimiter, seed: u64) -> HttpGateway {
+        HttpGateway::with_transport(Arc::new(t.clone()), limiter)
+            .with_admission(Arc::new(Admission::new()))
+            .with_rng_seed(seed)
+    }
+
+    // Each CS-2 test owns its `Admission`: the process-wide one is shared with the
+    // other `x.test` tests of this binary, and under `start_paused` a momentary
+    // saturation would auto-advance past `ADMISSION_WAIT` and fail spuriously.
+    fn cs2_default_gateway(t: &ScriptedTransport) -> HttpGateway {
+        cs2_gateway(t, RateLimiter::token_bucket(100, 100.0).unwrap(), 25)
+    }
+
+    #[test]
+    fn cs2_with_json_body_defaults_to_non_idempotent_unless_set_explicitly() {
+        assert!(
+            cs2_get().idempotent,
+            "a GET request still defaults to idempotent"
+        );
+        assert!(
+            !cs2_post("{}").idempotent,
+            "a POST defaults to non-idempotent"
+        );
+        assert!(cs2_post("{}").with_idempotent(true).idempotent);
+        assert!(
+            cs2_get()
+                .with_idempotent(true)
+                .with_json_body(b"{}".to_vec())
+                .idempotent,
+            "an explicit choice made before the body is kept"
+        );
+        assert!(
+            !cs2_get()
+                .with_idempotent(false)
+                .with_json_body(b"{}".to_vec())
+                .idempotent
+        );
+        assert_eq!(cs2_get().method(), "GET");
+        assert_eq!(cs2_post("{}").method(), "POST");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cs2_get_and_post_record_method_and_body() {
+        let t = ScriptedTransport::new();
+        t.push(RawResponse::ok("{}"));
+        t.push(RawResponse::ok("[]"));
+        let gw = cs2_default_gateway(&t);
+        let body = br#"[{"idType":"TICKER","idValue":"PETR4","exchCode":"BZ"}]"#;
+        assert_eq!(gw.get(&cs2_get()).await.unwrap().body, b"{}");
+        let post = cs2_get().with_json_body(body.to_vec());
+        assert_eq!(gw.post(&post).await.unwrap().body, b"[]");
+        let seen = t.requests();
+        assert_eq!(seen.len(), 2);
+        assert_eq!(seen[0].method, "GET");
+        assert!(seen[0].body.is_none());
+        assert_eq!(seen[1].method, "POST");
+        assert_eq!(seen[1].body.as_deref(), Some(&body[..]), "the exact bytes");
+        assert_eq!(seen[1].url.as_str(), CS2_URL);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cs2_debug_prints_the_body_length_only() {
+        let t = ScriptedTransport::new();
+        t.push(RawResponse::ok("{}"));
+        let gw = cs2_default_gateway(&t);
+        let body = marker_body();
+        let req = cs2_post(&body);
+        gw.post(&req).await.unwrap();
+        let recorded = t.requests().remove(0);
+        assert_eq!(recorded.body.as_deref(), Some(body.as_bytes()));
+        // Neither the text nor the raw byte list of the body may appear.
+        let bytes_list = format!("{:?}", &body.as_bytes()[..4]);
+        let bytes_list = bytes_list.trim_end_matches(']');
+        let req_dbg = format!("{req:?}");
+        let rec_dbg = format!("{recorded:?}");
+        for text in [&req_dbg, &rec_dbg, &format!("{t:?}"), &format!("{gw:?}")] {
+            assert!(!text.contains(BODY_MARKER), "body leaked: {text}");
+            assert!(!text.contains(bytes_list), "body bytes leaked: {text}");
+        }
+        let len = body.len();
+        assert!(req_dbg.contains(&format!("body_len: {len}")), "{req_dbg}");
+        assert!(
+            rec_dbg.contains(&format!("body_len: Some({len})")),
+            "{rec_dbg}"
+        );
+        assert!(rec_dbg.contains("\"POST\""), "{rec_dbg}");
+        // A GET request's Debug has no body field at all.
+        assert!(!format!("{:?}", cs2_get()).contains("body"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cs2_post_without_body_is_invalid_config() {
+        let t = ScriptedTransport::new();
+        t.push(RawResponse::ok("{}"));
+        let gw = cs2_default_gateway(&t);
+        let err = gw.post(&cs2_get()).await.unwrap_err();
+        assert!(matches!(err, ProviderError::InvalidConfig(_)), "{err:?}");
+        assert!(t.requests().is_empty(), "no transport call");
+        // The converse guard: a body-carrying request is never sent by `get`, which
+        // would otherwise reach the transport as a POST.
+        let err = gw.get(&cs2_post("{}")).await.unwrap_err();
+        assert!(matches!(err, ProviderError::InvalidConfig(_)), "{err:?}");
+        assert!(t.requests().is_empty(), "no transport call");
+    }
+
+    // The crate's single global TRACE subscriber routes events to this thread's sink,
+    // so callsite interest caching can never hide an event from the capture (a scoped
+    // `set_default` subscriber is racy in the shared unit-test binary).
+    #[cfg(sentinel_has_stream)]
+    #[tokio::test(start_paused = true)]
+    async fn cs2_post_logs_never_contain_the_body() {
+        use crate::stream::test_support::{capture_logs, logged};
+        let (_guard, buf) = capture_logs();
+
+        let t = ScriptedTransport::new();
+        // Every log path of the loop: a 429, a 503 with Retry-After, a transient 502,
+        // a transport failure, then the 2xx response line.
+        t.push(RawResponse {
+            status: 429,
+            retry_after: None,
+            body: vec![],
+        });
+        t.push(RawResponse {
+            status: 503,
+            retry_after: Some(Duration::from_secs(1)),
+            body: vec![],
+        });
+        t.push(RawResponse {
+            status: 502,
+            retry_after: None,
+            body: vec![],
+        });
+        t.push_transport_error(TransportKind::Connect);
+        t.push(RawResponse::ok("{}"));
+        let gw = cs2_gateway(&t, RateLimiter::token_bucket(100, 100.0).unwrap(), 25)
+            .with_retry_policy(crate::http::RetryPolicy {
+                max_retries_transient: 4,
+                ..crate::http::RetryPolicy::default()
+            });
+        let req = cs2_post(&marker_body()).with_idempotent(true);
+        gw.post(&req).await.unwrap();
+        assert_eq!(t.requests().len(), 5);
+
+        let logs = logged(&buf);
+        for expected in [
+            "cs2_demo",
+            "x.test/v3/mapping",
+            "http 429",
+            "http 503",
+            "transient failure",
+            "transport failure",
+            "http response",
+        ] {
+            assert!(logs.contains(expected), "missing {expected:?}: {logs}");
+        }
+        assert!(!logs.contains(BODY_MARKER), "body leaked: {logs}");
+        assert!(!logs.contains("idValue"), "body leaked: {logs}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cs2_flight_key_differs_by_method_and_body() {
+        let get = cs2_get();
+        let a = cs2_post(r#"{"a":1}"#).with_idempotent(true);
+        let b = cs2_post(r#"{"b":2}"#).with_idempotent(true);
+        assert_eq!(
+            flight_key(&get),
+            FlightKey::of("GET", &get, &[]),
+            "the GET key is unchanged"
+        );
+        assert_ne!(
+            flight_key(&get),
+            flight_key(&a),
+            "method is part of the key"
+        );
+        assert_ne!(flight_key(&a), flight_key(&b), "body is part of the key");
+        assert_eq!(flight_key(&a), flight_key(&a.clone()));
+        // An empty body still differs from a GET (the method differs).
+        assert_ne!(
+            flight_key(&get),
+            flight_key(&cs2_get().with_json_body(Vec::new()))
+        );
+
+        // Behaviour: GET, POST a, POST b and a second POST a, concurrently.
+        let t = ScriptedTransport::new();
+        for _ in 0..6 {
+            t.push_after(Duration::from_millis(10), RawResponse::ok("{}"));
+        }
+        let gw = cs2_default_gateway(&t).with_single_flight();
+        let mut handles = Vec::new();
+        for (is_post, req) in [(false, get), (true, a.clone()), (true, b), (true, a)] {
+            let gw = gw.clone();
+            handles.push(tokio::spawn(async move {
+                if is_post {
+                    gw.post(&req).await
+                } else {
+                    gw.get(&req).await
+                }
+            }));
+        }
+        for h in handles {
+            h.await.unwrap().unwrap();
+        }
+        let seen = t.requests();
+        assert_eq!(
+            seen.len(),
+            3,
+            "GET, POST a and POST b are separate flights; the two POST a share one"
+        );
+        assert_eq!(seen.iter().filter(|r| r.method == "GET").count(), 1);
+        assert_eq!(seen.iter().filter(|r| r.method == "POST").count(), 2);
+        for payload in [&br#"{"a":1}"#[..], &br#"{"b":2}"#[..]] {
+            assert_eq!(
+                seen.iter()
+                    .filter(|r| r.body.as_deref() == Some(payload))
+                    .count(),
+                1,
+                "each distinct body is sent exactly once"
+            );
+        }
+
+        // Two identical non-idempotent POSTs are never merged.
+        let n = cs2_post(r#"{"a":1}"#);
+        assert!(!n.idempotent);
+        let (x, y) = (gw.clone(), gw.clone());
+        let (n1, n2) = (n.clone(), n);
+        let h1 = tokio::spawn(async move { x.post(&n1).await });
+        let h2 = tokio::spawn(async move { y.post(&n2).await });
+        h1.await.unwrap().unwrap();
+        h2.await.unwrap().unwrap();
+        assert_eq!(t.requests().len(), 5);
+    }
+
+    /// Charges and refunds of a [`crate::http::RequestBudget`].
+    #[derive(Default)]
+    struct TallyBudget {
+        charged: AtomicU32,
+        refunded: AtomicU32,
+    }
+
+    impl crate::http::RequestBudget for TallyBudget {
+        fn charge(&self) -> Result<(), ProviderError> {
+            self.charged.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+        fn refund(&self) {
+            self.refunded.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    enum Step {
+        Status(u16, Option<u64>),
+        Fail(TransportKind),
+    }
+
+    /// What one logical call did: outcome, dispatch offsets, budget and limiter state.
+    #[derive(Debug, PartialEq)]
+    struct Trace {
+        outcome: Result<Vec<u8>, String>,
+        offsets: Vec<Duration>,
+        charged: u32,
+        refunded: u32,
+        block_after: Duration,
+        consecutive_unhealthy: u32,
+    }
+
+    async fn run_script(script: &[Step], post: bool, idempotent: bool) -> Trace {
+        let t = ScriptedTransport::new();
+        for step in script {
+            match step {
+                Step::Status(status, ra) => t.push(RawResponse {
+                    status: *status,
+                    retry_after: ra.map(Duration::from_secs),
+                    body: if *status == 200 {
+                        b"ok".to_vec()
+                    } else {
+                        vec![]
+                    },
+                }),
+                Step::Fail(kind) => t.push_transport_error(*kind),
+            }
+        }
+        let limiter = RateLimiter::gcra_fixed_window(1, Duration::from_millis(110), 1).unwrap();
+        let gw = cs2_gateway(&t, limiter.clone(), 25);
+        let budget = Arc::new(TallyBudget::default());
+        let req = cs2_get().with_budget(Arc::clone(&budget) as Arc<dyn crate::http::RequestBudget>);
+        let req = if post {
+            req.with_json_body(b"{\"q\":1}".to_vec())
+                .with_idempotent(idempotent)
+        } else {
+            req
+        };
+        let t0 = Instant::now();
+        let result = if post {
+            gw.post(&req).await
+        } else {
+            gw.get(&req).await
+        };
+        let trace = Trace {
+            outcome: result.map(|r| r.body).map_err(|e| format!("{e:?}")),
+            offsets: t.requests().iter().map(|r| r.at - t0).collect(),
+            charged: budget.charged.load(Ordering::SeqCst),
+            refunded: budget.refunded.load(Ordering::SeqCst),
+            block_after: limiter.block_remaining(),
+            consecutive_unhealthy: gw.health().consecutive_unhealthy,
+        };
+        assert!(t
+            .requests()
+            .iter()
+            .all(|r| r.method == if post { "POST" } else { "GET" }));
+        trace
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cs2_post_429_retry_and_budget_match_get() {
+        use Step::{Fail, Status};
+        let scripts: [&[Step]; 7] = [
+            &[Status(429, None), Status(200, None)],
+            &[
+                Status(429, Some(1)),
+                Status(429, Some(2)),
+                Status(200, None),
+            ],
+            &[Status(503, Some(1)), Status(200, None)],
+            &[Status(502, None), Status(504, None), Status(200, None)],
+            &[Fail(TransportKind::Connect), Status(200, None)],
+            &[Status(429, Some(30)), Status(200, None)],
+            &[Status(500, None), Status(200, None)],
+        ];
+        for (i, script) in scripts.iter().enumerate() {
+            let get = run_script(script, false, true).await;
+            let post = run_script(script, true, true).await;
+            assert_eq!(post, get, "script {i}: an idempotent POST behaves as a GET");
+
+            // A non-idempotent POST makes one attempt but still charges the budget
+            // and registers a 429 (or 503 with Retry-After) from the head.
+            let once = run_script(script, true, false).await;
+            assert_eq!(once.offsets, vec![Duration::ZERO], "script {i}");
+            assert_eq!(once.charged, 1, "script {i}");
+            if let Status(429 | 503, Some(_)) | Status(429, None) = script[0] {
+                assert!(once.block_after > Duration::ZERO, "script {i}: {once:?}");
+                assert!(once.outcome.is_err(), "script {i}");
+            }
+        }
     }
 }

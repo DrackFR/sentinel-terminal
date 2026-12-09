@@ -579,6 +579,63 @@ async fn gw_retry_budget_stops() {
     assert_eq!(t.requests().len(), 1);
 }
 
+#[tokio::test(start_paused = true)]
+async fn gw_post_retried_only_when_idempotent() {
+    // #24 (SPEC-0025 CS-2): a POST is retried only when the caller set
+    // `with_idempotent(true)`, before or after the body; by default it is not.
+    let body = br#"{"seriesid":["CUUR0000SA0"],"startyear":"2024"}"#.to_vec();
+    let post = || req("timeseries").with_json_body(body.clone());
+    let cases = [
+        ("default", post(), false),
+        ("explicit false", post().with_idempotent(false), false),
+        ("true after body", post().with_idempotent(true), true),
+        (
+            "true before body",
+            req("timeseries")
+                .with_idempotent(true)
+                .with_json_body(body.clone()),
+            true,
+        ),
+    ];
+    for first in [
+        Ok(429_u16),
+        Ok(502),
+        Ok(503),
+        Ok(504),
+        Err(TransportKind::Connect),
+        Err(TransportKind::BodyRead),
+    ] {
+        for (label, post_req, retried) in &cases {
+            assert_eq!(post_req.idempotent, *retried, "{label}");
+            let t = ScriptedTransport::new();
+            match first {
+                Ok(code) => t.push(status(code)),
+                Err(kind) => t.push_transport_error(kind),
+            }
+            t.push(RawResponse::ok("{}"));
+            let gw = gw_with(&t, free_limiter());
+            let result = gw.post(post_req).await;
+            let seen = t.requests();
+            assert!(
+                seen.iter()
+                    .all(|r| r.method == "POST" && r.body.as_deref() == Some(body.as_slice())),
+                "{first:?} {label}: every attempt is the same POST"
+            );
+            if *retried {
+                assert_eq!(result.unwrap().body, b"{}", "{first:?} {label}");
+                assert_eq!(seen.len(), 2, "{first:?} {label}: retried once");
+            } else {
+                let err = result.unwrap_err();
+                assert!(
+                    !matches!(err, ProviderError::CircuitOpen { .. }),
+                    "{first:?} {label}: {err:?}"
+                );
+                assert_eq!(seen.len(), 1, "{first:?} {label}: exactly one attempt");
+            }
+        }
+    }
+}
+
 /// One-shot loopback server: answers each of `responses` on its own connection.
 async fn serve(responses: Vec<String>) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
