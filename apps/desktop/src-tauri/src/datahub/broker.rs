@@ -10,6 +10,11 @@
 //!   frames through a [`FrameSink`]: one bounded coalescing ring per active topic, flushed
 //!   by [`DataHubBroker::flush_tick`] on the global 16 ms / 8 ms cadence
 //!   ([`DataHubBroker::run`]).
+//! - Book topics carry a "base wanted" flag (SPEC-0006 A6): a book sink that joins
+//!   without a usable replay, or a resync the broker forces itself, asks the producer for
+//!   a `BookSnapshot` through [`DataHubBroker::take_base_requests`] and
+//!   [`DataHubBroker::base_requests_notified`], at most once per topic per
+//!   [`BASE_REQUEST_MIN_INTERVAL`].
 //!
 //! The hub state sits behind one `std::sync::Mutex`; critical sections are short, never
 //! span an `.await`, and Arrow encoding plus channel sends happen after the lock is
@@ -25,8 +30,10 @@ use std::time::Duration;
 
 use sentinel_core::{
     AnalyticalBatch, CoreError, DataHubPublisher, DataHubSink, DataHubSubscriber, DataHubTopic,
-    FreshnessBadge, MarketTickEnvelope, MarketTickPayload, ProviderId, SubscriptionId, TopicPolicy,
+    FreshnessBadge, MarketTickEnvelope, MarketTickPayload, ProviderId, StreamState, SubscriptionId,
+    TopicPolicy,
 };
+use tokio::sync::futures::Notified;
 use tokio::sync::Notify;
 use tokio::time::MissedTickBehavior;
 
@@ -54,6 +61,11 @@ pub const CADENCE_120HZ_MS: u16 = 8;
 /// `sourceProvider` of a frame for a topic that never accepted an envelope.
 pub const NO_PROVIDER: &str = "datahub";
 const MAX_SUBSCRIBE_CATCH_UP_PASSES: usize = 8;
+/// Shortest time between two base requests of one book topic (SPEC-0006 A6, OQ-3),
+/// measured from the topic's last report by [`DataHubBroker::take_base_requests`].
+pub const BASE_REQUEST_MIN_INTERVAL: Duration = Duration::from_millis(1_000);
+/// [`BASE_REQUEST_MIN_INTERVAL`] in nanoseconds (the wall-clock unit of the hub).
+const BASE_REQUEST_MIN_INTERVAL_NS: i64 = 1_000_000_000;
 
 /// Receiver of encoded `SNF1` frames (a Tauri `Channel` in the app, a collector in tests).
 pub trait FrameSink: Send + Sync {
@@ -117,6 +129,14 @@ const fn is_book_topic(topic: &DataHubTopic) -> bool {
         topic,
         DataHubTopic::MarketBook(_) | DataHubTopic::PredictionBook(_) | DataHubTopic::PerpBook(_)
     )
+}
+
+/// `true` once `BASE_REQUEST_MIN_INTERVAL` has passed since `last_report_ns` (or there was
+/// no report yet, or the wall clock went backwards).
+fn base_window_elapsed(last_report_ns: Option<i64>, now_ns: i64) -> bool {
+    last_report_ns.is_none_or(|last| {
+        !(0..BASE_REQUEST_MIN_INTERVAL_NS).contains(&now_ns.saturating_sub(last))
+    })
 }
 
 /// Venue event time of a data payload (`Status` carries none).
@@ -296,6 +316,12 @@ struct TopicState {
     last_emitted: Option<FreshnessBadge>,
     frame_subs: Vec<FrameSub>,
     core_subs: Vec<(u64, Arc<CoreSub>)>,
+    /// Book topics only: a producer `BookSnapshot` is wanted (SPEC-0006 A6).
+    base_wanted: bool,
+    /// The base-request `Notify` already fired for the pending flag.
+    base_notified: bool,
+    /// Wall time of the topic's last base request report.
+    base_reported_ns: Option<i64>,
 }
 
 impl TopicState {
@@ -319,6 +345,9 @@ impl TopicState {
             last_emitted: None,
             frame_subs: Vec::new(),
             core_subs: Vec::new(),
+            base_wanted: false,
+            base_notified: false,
+            base_reported_ns: None,
         }
     }
 
@@ -333,6 +362,8 @@ impl TopicState {
         self.resync_required = self.is_book;
         self.dropped_since_frame = 0;
         self.last_emitted = None;
+        self.base_wanted = false;
+        self.base_notified = false;
     }
 
     fn restore_discarded_flush(&mut self, dropped: u32) {
@@ -434,6 +465,7 @@ struct Inner {
     ticks: AtomicU64,
     cadence_ms: AtomicU16,
     wake: Notify,
+    base_requests: Notify,
     closed: AtomicBool,
     counters: Counters,
 }
@@ -495,6 +527,7 @@ impl DataHubBroker {
                 ticks: AtomicU64::new(0),
                 cadence_ms: AtomicU16::new(CADENCE_60HZ_MS),
                 wake: Notify::new(),
+                base_requests: Notify::new(),
                 closed: AtomicBool::new(false),
                 counters: Counters::default(),
             }),
@@ -546,8 +579,8 @@ impl DataHubBroker {
         self.inner.closed.load(Ordering::Acquire)
     }
 
-    /// Closes the hub: publishing fails, every in-process subscription ends and
-    /// [`DataHubBroker::run`] returns.
+    /// Closes the hub: publishing fails, every in-process subscription ends,
+    /// [`DataHubBroker::run`] returns and a base-request consumer is woken.
     pub fn close(&self) {
         self.inner.closed.store(true, Ordering::Release);
         if let Ok(mut hub) = self.lock() {
@@ -556,6 +589,7 @@ impl DataHubBroker {
             }
         }
         self.inner.wake.notify_one();
+        self.inner.base_requests.notify_one();
     }
 
     /// Snapshot of the broker counters.
@@ -659,11 +693,20 @@ impl DataHubBroker {
         for (_, sub) in &st.core_subs {
             queue_drops += sub.push(envelope.clone());
         }
+        // A breaking `Status` is a resync the producer already owns (SPEC-0006 A6, OQ-2).
+        let producer_resync = matches!(
+            &envelope.payload,
+            MarketTickPayload::Status(s)
+                if matches!(s.state, StreamState::Stale | StreamState::Resyncing | StreamState::Closed)
+        );
         let mut rejected = false;
         if let Some(ring) = st.ring.as_mut() {
             let outcome = ring.push(envelope.payload);
             rejected = outcome.rejected;
             self.record_ring_outcome(st, outcome);
+            if outcome.resync && !producer_resync {
+                self.raise_base_wanted(st, now_ns);
+            }
         }
         if queue_drops > 0 {
             let total = bump(&self.inner.counters.dropped_overflow, queue_drops);
@@ -716,6 +759,68 @@ impl DataHubBroker {
         }
     }
 
+    /// Raises the "base wanted" flag of a book topic with frame subscribers (never blocks;
+    /// called under the hub lock). Wakes a base-request consumer at once when the topic's
+    /// window is closed; otherwise the flush tick wakes it when the window ends.
+    fn raise_base_wanted(&self, st: &mut TopicState, now_ns: i64) {
+        if !st.is_book || st.frame_subs.is_empty() {
+            return;
+        }
+        st.base_wanted = true;
+        if !st.base_notified && base_window_elapsed(st.base_reported_ns, now_ns) {
+            st.base_notified = true;
+            self.inner.base_requests.notify_one();
+        }
+    }
+
+    /// Drains the book topics whose producer should publish a `BookSnapshot` now
+    /// (SPEC-0006 A6), one entry per topic. The flag is raised when a book sink joins
+    /// without a usable replay and on every resync the broker forces itself (ring
+    /// overflow, a book frame that could not be encoded, recovery from an interrupted
+    /// flush); an accepted `Status` never raises it. It clears when an accepted
+    /// `BookSnapshot` is flushed and when the topic's last frame subscriber leaves.
+    ///
+    /// A topic is reported at most once per [`BASE_REQUEST_MIN_INTERVAL`], measured from
+    /// its last report. A flag raised inside that window stays pending and is left out
+    /// until the window ends; reporting consumes it. Order is unspecified.
+    #[must_use]
+    pub fn take_base_requests(&self) -> Vec<DataHubTopic> {
+        let now_ns = self.now_ns();
+        let Ok(mut hub) = self.lock() else {
+            return Vec::new();
+        };
+        let mut due = Vec::new();
+        for (topic, st) in &mut hub.topics {
+            if !st.base_wanted {
+                continue;
+            }
+            // Either way the flag is no longer covered by a fired wake-up: a reported
+            // flag is consumed, and a flag left out (the wall clock stepped back into the
+            // window after the wake-up) is re-armed so a later flush tick wakes again.
+            st.base_notified = false;
+            if base_window_elapsed(st.base_reported_ns, now_ns) {
+                st.base_wanted = false;
+                st.base_reported_ns = Some(now_ns);
+                due.push(topic.clone());
+            }
+        }
+        due
+    }
+
+    /// Completes once [`DataHubBroker::take_base_requests`] may have something to report:
+    /// a flag was raised outside its topic's window, or a pending flag's window ended
+    /// (checked by every flush tick). A wake-up that arrives while nobody waits is kept
+    /// for the next call (`tokio::sync::Notify::notify_one`), so a consumer loops on
+    /// `notified().await` then `take_base_requests()` without polling. Spurious wake-ups
+    /// are possible; an empty drain is normal.
+    ///
+    /// [`DataHubBroker::close`] wakes the consumer once (a single stored wake-up, not a
+    /// permanent signal): the consumer must check [`DataHubBroker::is_closed`] after every
+    /// wake-up and stop when it is `true`, or its next `notified().await` never completes.
+    pub fn base_requests_notified(&self) -> Notified<'_> {
+        self.inner.base_requests.notified()
+    }
+
     fn next_handle(&self, hub: &Hub) -> u32 {
         loop {
             let id = self.inner.next_handle.fetch_add(1, Ordering::Relaxed);
@@ -728,7 +833,8 @@ impl DataHubBroker {
     /// Subscribes the WebView `sink` to a canonical topic string. The sink immediately
     /// receives a cached book base and deltas when available, then a freshness-only
     /// frame. A book sink without a replay or unable to catch up within the retry limit
-    /// waits for the next broadcast snapshot.
+    /// waits for the next broadcast snapshot and raises a base request
+    /// ([`DataHubBroker::take_base_requests`]).
     ///
     /// # Errors
     ///
@@ -837,6 +943,9 @@ impl DataHubBroker {
                         awaiting_base,
                         owner,
                     });
+                    if awaiting_base {
+                        self.raise_base_wanted(st, now_ns);
+                    }
                     hub.handles.insert(id, parsed);
                     return Ok(id);
                 }
@@ -951,6 +1060,7 @@ impl DataHubBroker {
             .fetch_add(1, Ordering::Relaxed)
             .wrapping_add(1);
         let mut work = Vec::new();
+        let mut wake_base_consumer = false;
         {
             let Ok(mut hub) = self.lock() else {
                 tracing::error!(target: "sentinel::datahub", "flush skipped: datahub lock poisoned");
@@ -969,7 +1079,15 @@ impl DataHubBroker {
                             CoalescingRing::require_snapshot,
                         );
                         self.record_ring_outcome(st, outcome);
+                        self.raise_base_wanted(st, now_ns);
                     }
+                }
+                if st.base_wanted
+                    && !st.base_notified
+                    && base_window_elapsed(st.base_reported_ns, now_ns)
+                {
+                    st.base_notified = true;
+                    wake_base_consumer = true;
                 }
                 if st.frame_subs.is_empty() {
                     continue;
@@ -1008,6 +1126,10 @@ impl DataHubBroker {
                     });
                 }
             }
+        }
+        if wake_base_consumer {
+            // A pending base request's window ended (SPEC-0006 A6).
+            self.inner.base_requests.notify_one();
         }
         let mut report = FlushReport::default();
         let mut dead: Vec<u32> = Vec::new();
@@ -1135,6 +1257,8 @@ impl DataHubBroker {
         }
         if book.has_snapshot {
             st.resync_required = false;
+            st.base_wanted = false;
+            st.base_notified = false;
             for sub in &mut st.frame_subs {
                 sub.awaiting_base = false;
             }
@@ -1143,6 +1267,7 @@ impl DataHubBroker {
     }
 
     fn restore_book_resync(&self, book: &BookFlush, previous_drops: u32, dropped: u32) {
+        let now_ns = self.now_ns();
         let Ok(mut hub) = self.lock() else {
             return;
         };
@@ -1168,6 +1293,7 @@ impl DataHubBroker {
                 .saturating_add(ring.require_snapshot().dropped);
         }
         self.record_ring_outcome(st, outcome);
+        self.raise_base_wanted(st, now_ns);
     }
 
     /// Encodes one drained ring with the SPEC-0011 builders, one frame per payload kind.
@@ -1406,6 +1532,68 @@ mod tests {
         assert_eq!(effective_window_ticks(8, 0), 1);
         assert_eq!(effective_window_ticks(16, 17), 2);
         assert_eq!(effective_window_ticks(8, 5), 1);
+    }
+
+    #[test]
+    fn base_request_window_is_one_second_and_survives_a_backward_clock() {
+        assert_eq!(
+            Duration::from_nanos(BASE_REQUEST_MIN_INTERVAL_NS.unsigned_abs()),
+            BASE_REQUEST_MIN_INTERVAL
+        );
+        assert!(base_window_elapsed(None, 0));
+        assert!(!base_window_elapsed(Some(10), 10));
+        assert!(!base_window_elapsed(
+            Some(10),
+            10 + BASE_REQUEST_MIN_INTERVAL_NS - 1
+        ));
+        assert!(base_window_elapsed(
+            Some(10),
+            10 + BASE_REQUEST_MIN_INTERVAL_NS
+        ));
+        assert!(
+            base_window_elapsed(Some(10), 9),
+            "a backward clock never stalls requests"
+        );
+    }
+
+    #[test]
+    fn only_a_book_topic_with_a_frame_sink_raises_the_base_flag() {
+        struct Accept;
+        impl FrameSink for Accept {
+            fn send_frame(&self, _frame: Vec<u8>) -> bool {
+                true
+            }
+        }
+        let broker = DataHubBroker::default();
+        let figi = crate::datahub::loopback::synthetic_figi(1).unwrap();
+        let book = DataHubTopic::MarketBook(figi.clone());
+        let unsubscribed_book =
+            DataHubTopic::MarketBook(crate::datahub::loopback::synthetic_figi(2).unwrap());
+        let trade = DataHubTopic::MarketTrade(figi.clone());
+        let quote = DataHubTopic::MarketQuote(figi);
+        for topic in [&book, &trade, &quote] {
+            broker
+                .subscribe_topic(&topic.to_string(), Arc::new(Accept))
+                .unwrap();
+        }
+        let _ = broker.take_base_requests();
+        let mut hub = broker.lock().unwrap();
+        hub.topics.insert(
+            unsubscribed_book.clone(),
+            TopicState::new(
+                &unsubscribed_book,
+                TopicPolicy::for_topic(&unsubscribed_book),
+            ),
+        );
+        let now_ns = i64::MAX;
+        for topic in [&trade, &quote, &unsubscribed_book] {
+            let st = hub.topics.get_mut(topic).unwrap();
+            broker.raise_base_wanted(st, now_ns);
+            assert!(!st.base_wanted, "{topic}");
+        }
+        let st = hub.topics.get_mut(&book).unwrap();
+        broker.raise_base_wanted(st, now_ns);
+        assert!(st.base_wanted);
     }
 
     #[test]

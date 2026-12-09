@@ -14,7 +14,7 @@ pub mod watchdog;
 
 pub use broker::{
     effective_window_ticks, BrokerPublisher, BrokerStats, DataHubBroker, FlushReport, FrameSink,
-    CADENCE_120HZ_MS, CADENCE_60HZ_MS, MAX_TOPIC_LEN,
+    BASE_REQUEST_MIN_INTERVAL, CADENCE_120HZ_MS, CADENCE_60HZ_MS, MAX_TOPIC_LEN,
 };
 pub use clock::{ManualClock, SystemClock, WallClock};
 pub use frame::{decode_frame, encode_frame, FrameHeaderDto, FrameKindDto, FreshnessCodeDto};
