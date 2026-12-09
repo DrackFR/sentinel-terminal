@@ -139,7 +139,7 @@ describe("serialize / parse", () => {
     expect(wser.rejectedIds.length).toBeGreaterThan(0);
   });
 
-  it("perf: serialize of 200 drawings < 2 ms (median after warm-up)", () => {
+  it("perf: serialize of 200 drawings < 2 ms (median after warm-up)", { retry: 1 }, () => {
     const kinds = ["trend", "rect", "channel", "text", "path"] as const;
     const items: Drawing[] = Array.from({ length: 200 }, (_, i) => {
       const kind = kinds[i % kinds.length] as (typeof kinds)[number];

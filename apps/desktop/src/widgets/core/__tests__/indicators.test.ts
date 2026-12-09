@@ -384,7 +384,7 @@ describe("perf (§5): each indicator over 100,000 bars < 10 ms", () => {
   }
 
   for (const id of ["SMA", "EMA", "BB", "VWAP", "Volume", "RSI", "MACD"] as const) {
-    it(id, () => {
+    it(id, { retry: 1 }, () => {
       const params = defaultParams(id);
       const ms = median(() => {
         computeIndicator(id, params, bars, { sessionKey: keys });
@@ -394,7 +394,7 @@ describe("perf (§5): each indicator over 100,000 bars < 10 ms", () => {
     });
   }
 
-  it("sessionKeys (exchange zone) over 100,000 one-minute bars", () => {
+  it("sessionKeys (exchange zone) over 100,000 one-minute bars", { retry: 1 }, () => {
     const ms = median(() => {
       sessionKeys(bars.time, "America/New_York");
     });

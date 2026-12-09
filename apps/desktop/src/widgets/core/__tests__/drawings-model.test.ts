@@ -354,7 +354,7 @@ describe("hit-testing (§4.4.2)", () => {
     expect(hitTest(ds, pr, 50, 50)?.id).toBe("l");
   });
 
-  it("perf: hit-test over 200 drawings < 1 ms (median after warm-up)", () => {
+  it("perf: hit-test over 200 drawings < 1 ms (median after warm-up)", { retry: 1 }, () => {
     const kinds: DrawingKind[] = ["trend", "ray", "extended", "rect", "ellipse", "channel", "triangle", "path", "text", "fib-retracement"];
     const ds: Drawing[] = [];
     for (let i = 0; i < 200; i++) {

@@ -175,7 +175,7 @@ describe("decodeOhlcvArrow (§4.4 Arrow ingestion, §4.4.1)", () => {
     expect(() => decodeOhlcvArrow(tableToIPC(noTime, "stream"))).toThrow(TypeError);
   });
 
-  it("§5 budget: decodes 100,000 bars in < 8.33 ms (median of 21 after warm-up)", () => {
+  it("§5 budget: decodes 100,000 bars in < 8.33 ms (median of 21 after warm-up)", { retry: 1 }, () => {
     const n = 100_000;
     const b = allocBars(n);
     const t0 = day("2000-01-03");

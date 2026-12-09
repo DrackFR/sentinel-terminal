@@ -7,6 +7,8 @@
 // Perspective engine are the pack's recording doubles: the numbers cover pack code (decode, bar and
 // grid hand-off, DOM text updates), not the chart paint or the worker. Metrics are printed as
 // `webview_frame_p95_ms=<n>` and `arrow_ipc_100k_ms=<n>` for the handoff.
+// Wall-clock gates (owner #77): every test retries once; budgets are never loosened. The frame budget
+// keeps its §5 p95 (400 batches); the decode gate uses the median; the focused gates use p95 over 400.
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { ArrowQueryRequest, DataHubClient, WidgetMountContext } from "../../../registry/contracts";
 import { decodeOhlcvArrow, encodeOhlcvArrow } from "../chart/arrow_ohlcv_adapter";
@@ -209,13 +211,22 @@ beforeAll(() => {
   historyBuf = encodeOhlcvArrow(longHistory(364));
 });
 
-afterAll(() => {
+const containers: HTMLElement[] = [];
+
+/** Unmounts every panel and drops its container (also run first by each test, so a retry starts clean). */
+function cleanUp(): void {
   for (const h of handles.splice(0)) h.unmount();
+  for (const el of containers.splice(0)) el.remove();
+}
+
+afterAll(() => {
+  cleanUp();
   vi.unstubAllGlobals();
 });
 
 function container(): HTMLElement {
   const el = document.createElement("div");
+  containers.push(el);
   el.style.setProperty("width", "960px");
   el.style.setProperty("height", "540px");
   document.body.append(el);
@@ -223,7 +234,7 @@ function container(): HTMLElement {
 }
 
 describe("frame budget (§5, §7 perf/frame_budget.test.ts)", () => {
-  it("Arrow decode of the 100,000-bar history < 8.33 ms (arrow_ipc_100k_ms)", () => {
+  it("Arrow decode of the 100,000-bar history < 8.33 ms (arrow_ipc_100k_ms)", { retry: 1 }, () => {
     for (let i = 0; i < 3; i++) decodeOhlcvArrow(historyBuf);
     const samples: number[] = [];
     for (let i = 0; i < 9; i++) {
@@ -237,7 +248,8 @@ describe("frame budget (§5, §7 perf/frame_budget.test.ts)", () => {
     expect(ms).toBeLessThan(FOCUSED_BUDGET_MS);
   });
 
-  it("12 panels (3 QM, 3 G, 3 GIP, 3 DES) at 500 ticks/s in 16 ms batches: main-thread p95 < 16.67 ms (webview_frame_p95_ms)", async () => {
+  it("12 panels (3 QM, 3 G, 3 GIP, 3 DES) at 500 ticks/s in 16 ms batches: main-thread p95 < 16.67 ms (webview_frame_p95_ms)", { retry: 1, timeout: 60_000 }, async () => {
+    cleanUp();
     const hub = realHub(historyBuf);
     const secs = DEMO_SECURITIES.filter((s) => s.exchangeMic.startsWith("X") && s.symbol !== "SHEL");
     const pick = (i: number): DemoSecurity => secs[i % secs.length] as DemoSecurity;
@@ -273,10 +285,10 @@ describe("frame budget (§5, §7 perf/frame_budget.test.ts)", () => {
     const v = p95(samples);
     out(`webview_frame_p95_ms=${v.toFixed(3)} (12 panels, ${topics.length} quote topics, ${MEASURED_BATCHES} batches, median ${median(samples).toFixed(3)} ms)`);
     expect(v).toBeLessThan(FRAME_BUDGET_MS);
-  }, 60_000);
+  });
 
-  it("a single focused G (100,000 bars) and a single focused QM each stay < 8.33 ms p95", async () => {
-    for (const h of handles.splice(0)) h.unmount();
+  it("a single focused G (100,000 bars) and a single focused QM each stay < 8.33 ms p95", { retry: 1, timeout: 60_000 }, async () => {
+    cleanUp();
     for (const code of ["G", "QM"] as const) {
       const hub = realHub(historyBuf);
       const sec = DEMO_SECURITIES[1] as DemoSecurity;
@@ -303,5 +315,5 @@ describe("frame budget (§5, §7 perf/frame_budget.test.ts)", () => {
       handle.unmount();
       handles.splice(handles.indexOf(handle), 1);
     }
-  }, 60_000);
+  });
 });

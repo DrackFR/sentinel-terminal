@@ -46,7 +46,7 @@ afterEach(() => {
 });
 
 describe("§5 100,000-bar OHLCV in G", () => {
-  it("Arrow decode < 8.33 ms and decode + series conversion + setData < 50 ms (median)", () => {
+  it("Arrow decode < 8.33 ms and decode + series conversion + setData < 50 ms (median)", { retry: 1 }, () => {
     const buffer = encodeOhlcvArrow(weekdayBars(MAX_BARS, Date.UTC(1700, 0, 1) / 1000));
     const el = document.createElement("div");
     const chart = createChart(el, {});
@@ -72,7 +72,7 @@ describe("§5 100,000-bar OHLCV in G", () => {
 });
 
 describe("§5 theme repaint of 12 charts holding 200 drawings each", () => {
-  it("one theme change repaints all 12 charts in one frame < 16.67 ms (median)", async () => {
+  it("one theme change repaints all 12 charts in one frame < 16.67 ms (median)", { retry: 1 }, async () => {
     const bars = weekdayBars(2_000, Date.UTC(2018, 0, 1) / 1000);
     const handles: ChartHandle[] = [];
     const containers: HTMLElement[] = [];

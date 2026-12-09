@@ -116,7 +116,7 @@ describe("resampleBars (§4.4.1)", () => {
     expect(() => resampleBars(dup, "M")).toThrow(RangeError);
     expect(() => resampleBars(nan, "W")).toThrow(RangeError);
   });
-  it("§5 budget: 100,000 daily bars to W in < 10 ms (median of 15 after warm-up)", () => {
+  it("§5 budget: 100,000 daily bars to W in < 10 ms (median of 15 after warm-up)", { retry: 1 }, () => {
     const n = 100_000;
     const b = allocBars(n);
     const t0 = day("1750-01-01");

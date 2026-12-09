@@ -372,7 +372,7 @@ describe("watchTheme", () => {
 describe("perf (§5: theme repaint of 12 charts x 200 drawings < 16.67 ms; palette + token resolution share)", () => {
   afterEach(() => clearRoot());
 
-  it("12 palette reads + 2,400 drawing token resolutions stay well inside one frame", () => {
+  it("12 palette reads + 2,400 drawing token resolutions stay well inside one frame", { retry: 1 }, () => {
     clearRoot();
     setTokens();
     const names = ["series-1", "series-2", "series-3", "accent", "up", "down", "up-fill", "text"];

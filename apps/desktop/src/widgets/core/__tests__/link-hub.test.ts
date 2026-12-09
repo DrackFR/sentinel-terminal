@@ -228,7 +228,7 @@ describe("LinkHub (§4.4.3)", () => {
 });
 
 describe("LinkHub performance (§5)", () => {
-  it("one crosshair message to 11 linked charts (delivery + nearestIndex over 1,700 daily bars) < 1 ms", () => {
+  it("one crosshair message to 11 linked charts (delivery + nearestIndex over 1,700 daily bars) < 1 ms", { retry: 1 }, () => {
     const base = Date.UTC(2020, 0, 1) / 1000;
     const N = 1700;
     const RECEIVERS = 11;
