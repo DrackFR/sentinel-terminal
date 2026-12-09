@@ -95,7 +95,22 @@ export function niceTicks(lo: number, hi: number, count = 5): number[] {
   return out;
 }
 
-export type ValueFormat = "pct" | "pct1" | "num" | "num0" | "num1" | "num2" | "int";
+/**
+ * Value formats: `pct`/`pct1` (fraction × 100), `spct` (signed %), `bp` (basis points), `x`
+ * (multiple, "1.4×"), `compact` (1.2K / 3.4M), `signed` (+1.20), `date` (epoch ms → "Mar 26"),
+ * `num`/`num0..2`/`int`.
+ */
+export type ValueFormat = "pct" | "pct1" | "spct" | "num" | "num0" | "num1" | "num2" | "int" | "bp" | "x" | "compact" | "signed" | "date";
+const FORMATS: ReadonlySet<string> = new Set(["pct", "pct1", "spct", "num", "num0", "num1", "num2", "int", "bp", "x", "compact", "signed", "date"]);
+
+/** A `format`-style option value, or undefined. */
+export function fmtOpt(v: unknown): ValueFormat | undefined {
+  return typeof v === "string" && FORMATS.has(v) ? (v as ValueFormat) : undefined;
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const stepDp = (step: number | undefined, max: number): number | undefined =>
+  step !== undefined ? Math.max(0, Math.min(max, -Math.floor(Math.log10(Math.abs(step) || 1)))) : undefined;
 
 /** Axis/tooltip number text (U+2212 minus, grouped, `pct` = fraction × 100). */
 export function fmtValue(v: number, fmt: ValueFormat | undefined, step?: number): string {
@@ -103,8 +118,24 @@ export function fmtValue(v: number, fmt: ValueFormat | undefined, step?: number)
   switch (fmt) {
     case "pct":
     case "pct1": {
-      const dp = fmt === "pct1" ? 1 : step !== undefined ? Math.max(0, Math.min(2, -Math.floor(Math.log10(Math.abs(step * 100) || 1)))) : 1;
+      const dp = fmt === "pct1" ? 1 : (stepDp(step !== undefined ? step * 100 : undefined, 2) ?? 1);
       return `${fmtNumber(v * 100, { dp })}%`;
+    }
+    case "spct": {
+      const dp = stepDp(step !== undefined ? step * 100 : undefined, 2) ?? 1;
+      return `${v > 0 ? "+" : ""}${fmtNumber(v * 100, { dp })}%`;
+    }
+    case "bp":
+      return `${fmtNumber(v, { dp: stepDp(step, 1) ?? 0 })} bp`;
+    case "x":
+      return `${fmtNumber(v, { dp: stepDp(step, 2) ?? 1 })}×`;
+    case "compact":
+      return fmtNumber(v, { compact: true });
+    case "signed":
+      return `${v > 0 ? "+" : ""}${fmtNumber(v, { dp: stepDp(step, 3) ?? 2 })}`;
+    case "date": {
+      const d = new Date(v);
+      return `${MONTHS[d.getUTCMonth()] ?? ""} ${String(d.getUTCFullYear()).slice(2)}`;
     }
     case "num0":
     case "int":
@@ -114,10 +145,32 @@ export function fmtValue(v: number, fmt: ValueFormat | undefined, step?: number)
     case "num2":
       return fmtNumber(v, { dp: 2 });
     default: {
-      if (step !== undefined) return fmtNumber(v, { dp: Math.max(0, Math.min(4, -Math.floor(Math.log10(Math.abs(step) || 1)))) });
+      if (step !== undefined) return fmtNumber(v, { dp: stepDp(step, 4) ?? 2 });
       return fmtNumber(v, { dp: Math.abs(v) >= 100 ? 0 : 2 });
     }
   }
+}
+
+/** Ticks for an epoch-ms axis: month starts (every 1, 2, 3, 6 or 12 months) inside [lo, hi]. */
+export function dateTicks(lo: number, hi: number, maxCount: number): number[] {
+  if (!Number.isFinite(lo) || !Number.isFinite(hi) || hi <= lo) return [];
+  const months = (hi - lo) / (30.44 * 86_400_000);
+  const every = [1, 2, 3, 6, 12, 24].find((k) => months / k <= Math.max(1, maxCount)) ?? 24;
+  const d = new Date(lo);
+  let y = d.getUTCFullYear();
+  let m = d.getUTCMonth() + 1;
+  const out: number[] = [];
+  for (let guard = 0; guard < 400; guard += 1) {
+    if (m > 11) {
+      y += Math.floor(m / 12);
+      m %= 12;
+    }
+    const t = Date.UTC(y, m, 1);
+    if (t > hi) break;
+    if (m % every === 0 && t >= lo) out.push(t);
+    m += 1;
+  }
+  return out;
 }
 
 // ---- options ----
@@ -126,12 +179,28 @@ export function obj(v: unknown): Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
 }
 
+/** Line pattern: solid, dashed or dotted (distinguishes series without relying on colour). */
+export type Dash = "solid" | "dashed" | "dotted";
+
 export interface SeriesOpt {
   readonly column: string;
   readonly label: string;
   readonly color?: string;
   readonly fill?: boolean;
   readonly dashed?: boolean;
+  /** `dash: "dashed" | "dotted"` (the older `dashed: true` still works). */
+  readonly dash?: Dash;
+  /** Legend text shown when nothing is hovered (e.g. "median +4.1%"). */
+  readonly note?: string;
+}
+
+export function dashOf(o: { readonly dashed?: boolean; readonly dash?: Dash }): Dash {
+  return o.dash ?? (o.dashed === true ? "dashed" : "solid");
+}
+
+/** Canvas `setLineDash` pattern for a dash style. */
+export function dashPattern(d: Dash): number[] {
+  return d === "dashed" ? [5, 4] : d === "dotted" ? [1.5, 3] : [];
 }
 
 /** `series` option entries (invalid entries skipped). */
@@ -141,12 +210,15 @@ export function seriesOpts(v: unknown): SeriesOpt[] {
   for (const raw of v) {
     const o = obj(raw);
     if (typeof o["column"] !== "string") continue;
+    const dash = o["dash"] === "dashed" || o["dash"] === "dotted" || o["dash"] === "solid" ? o["dash"] : undefined;
     out.push({
       column: o["column"],
       label: typeof o["label"] === "string" ? o["label"] : o["column"],
       ...(typeof o["color"] === "string" ? { color: o["color"] } : {}),
       ...(o["fill"] === true ? { fill: true } : {}),
       ...(o["dashed"] === true ? { dashed: true } : {}),
+      ...(dash !== undefined ? { dash } : {}),
+      ...(typeof o["note"] === "string" ? { note: o["note"] } : {}),
     });
   }
   return out;
@@ -158,20 +230,112 @@ export interface LegendItem {
   readonly label: string;
   readonly token: `--${string}`;
   readonly dashed?: boolean;
+  readonly dash?: Dash;
   /** Swatch shape: line (default for lines) or a filled block (bars, areas). */
   readonly shape?: "line" | "block";
+  /** Value shown after the label (last / hovered value, or a note). */
+  readonly value?: string;
 }
 
+/** Legend row; each item carries a value span (`.sq-chart__legend-value`, empty → hidden). */
 export function legendEl(items: readonly LegendItem[]): HTMLElement {
   const row = el("div", "sq-chart__legend");
   for (const it of items) {
     const item = el("span", "sq-chart__legend-item");
-    const sw = el("span", `sq-chart__swatch sq-chart__swatch--${it.shape ?? "line"}${it.dashed === true ? " is-dashed" : ""}`);
+    const dash = dashOf(it);
+    const sw = el("span", `sq-chart__swatch sq-chart__swatch--${it.shape ?? "line"}${dash === "dashed" ? " is-dashed" : dash === "dotted" ? " is-dotted" : ""}`);
     sw.style.setProperty("--sq-swatch", `var(${it.token})`);
-    item.append(sw, el("span", "sq-chart__legend-label", it.label));
+    item.append(sw, el("span", "sq-chart__legend-label", it.label), el("span", "sq-chart__legend-value", it.value ?? ""));
     row.append(item);
   }
   return row;
+}
+
+// ---- motion ----
+
+/** True when the user asked for reduced motion (no transitions then). */
+export function motionReduced(): boolean {
+  try {
+    return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A 240 ms fade (token `--dur`, easing `--ease`) on a freshly painted surface: the only data-update
+ * transition the design system allows (nothing moves). Skipped under reduced motion or without the
+ * Web Animations API. Returns a cancel function.
+ */
+export function fadeIn(target: HTMLElement): () => void {
+  if (motionReduced() || typeof target.animate !== "function") return () => undefined;
+  const ms = Number.parseFloat(readToken("--dur")) || 240;
+  const anim = target.animate([{ opacity: 0.25 }, { opacity: 1 }], { duration: ms, easing: readToken("--ease") || "ease-out" });
+  return () => anim.cancel();
+}
+
+// ---- canvas labels ----
+
+/**
+ * A small value tag (filled `--radius` box, 10px tabular text), e.g. a last-value tag on the y axis
+ * or the label of the selected bar. `align` positions the box relative to (x, y).
+ */
+export function valueTag(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  o: { readonly bg: `--${string}`; readonly fg: `--${string}`; readonly align?: "left" | "right" | "center"; readonly border?: `--${string}` },
+): { x: number; y: number; w: number; h: number } {
+  ctx.save();
+  ctx.font = font("--fs-micro", 500);
+  const w = Math.ceil(ctx.measureText(text).width) + 8;
+  const h = 14;
+  const bx = Math.round(o.align === "right" ? x - w : o.align === "center" ? x - w / 2 : x);
+  const by = Math.round(y - h / 2);
+  const r = Number.parseFloat(readToken("--radius")) || 2;
+  ctx.beginPath();
+  if (typeof ctx.roundRect === "function") ctx.roundRect(bx, by, w, h, r);
+  else ctx.rect(bx, by, w, h);
+  ctx.fillStyle = readToken(o.bg);
+  ctx.fill();
+  if (o.border !== undefined) {
+    ctx.strokeStyle = readToken(o.border);
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+  ctx.fillStyle = readToken(o.fg);
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, bx + w / 2, by + h / 2 + 0.5);
+  ctx.restore();
+  return { x: bx, y: by, w, h };
+}
+
+/** Spreads label centres (sorted ascending) so neighbours are at least `gap` apart, within [lo, hi]. */
+export function spread(ys: readonly number[], gap: number, lo: number, hi: number): number[] {
+  const order = ys.map((y, i) => ({ y, i })).sort((a, b) => a.y - b.y);
+  const out = order.map((o) => Math.max(lo, Math.min(hi, o.y)));
+  for (let k = 1; k < out.length; k += 1) out[k] = Math.max(out[k] ?? 0, (out[k - 1] ?? 0) + gap);
+  for (let k = out.length - 1; k >= 0; k -= 1) {
+    if ((out[k] ?? 0) > hi - (out.length - 1 - k) * gap) out[k] = hi - (out.length - 1 - k) * gap;
+    if (k < out.length - 1) out[k] = Math.min(out[k] ?? 0, (out[k + 1] ?? 0) - gap);
+  }
+  const res = new Array<number>(ys.length);
+  order.forEach((o, k) => (res[o.i] = out[k] ?? o.y));
+  return res;
+}
+
+/** Axis title (11px uppercase, faint), e.g. the unit of a value axis. */
+export function axisTitle(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, align: CanvasTextAlign = "left", baseline: CanvasTextBaseline = "top"): void {
+  if (text === "") return;
+  ctx.save();
+  ctx.font = font("--fs-micro", 500);
+  ctx.fillStyle = readToken("--text-faint");
+  ctx.textAlign = align;
+  ctx.textBaseline = baseline;
+  ctx.fillText(text.toUpperCase(), x, y);
+  ctx.restore();
 }
 
 // ---- the canvas chart surface ----
@@ -199,6 +363,11 @@ export interface PlotModel {
   tip(i: number): string;
   /** Tooltip anchor point of item i (CSS px in the plot). */
   anchor(i: number): { x: number; y: number };
+  /**
+   * Legend values while item `active` is hovered/focused (-1 = resting state, e.g. last values or
+   * notes); one entry per legend item. Absent = the legend shows no values.
+   */
+  legend?(active: number): readonly string[];
 }
 
 export interface CanvasChart {
@@ -295,11 +464,24 @@ export function mountCanvasChart(
     tipAnchor.dispatchEvent(new Event("mouseenter"));
   };
 
+  // Legend values follow the hovered / focused item (resting values otherwise).
+  let legendValues: HTMLElement[] = [];
+  const syncLegend = (): void => {
+    if (legendValues.length === 0 || current.legend === undefined) return;
+    const active = hover >= 0 ? hover : focused ? focus : -1;
+    const vals = current.legend(active);
+    legendValues.forEach((node, k) => {
+      const t = vals[k] ?? "";
+      if (node.textContent !== t) node.textContent = t;
+    });
+  };
+
   const setHover = (i: number): void => {
     if (i === hover) return;
     hover = i;
     canvas.classList.toggle("is-pointing", selectable && i >= 0 && current.key(i) !== undefined);
     showTip(i);
+    syncLegend();
     request();
   };
 
@@ -325,11 +507,15 @@ export function mountCanvasChart(
   d.on(canvas, "focus", () => {
     focused = true;
     if (focus < 0 && current.count() > 0) focus = 0;
+    // Keyboard users get the same tooltip as pointer users for the focused item.
+    if (hover < 0) showTip(focus);
+    syncLegend();
     request();
   });
   d.on(canvas, "blur", () => {
     focused = false;
     showTip(-1);
+    syncLegend();
     request();
   });
   d.on<KeyboardEvent>(canvas, "keydown", (ev) => {
@@ -354,6 +540,7 @@ export function mountCanvasChart(
     ev.preventDefault();
     focus = next;
     showTip(focus);
+    syncLegend();
     request();
   });
 
@@ -373,10 +560,18 @@ export function mountCanvasChart(
 
   const setLegend = (items: readonly LegendItem[]): void => {
     legendHost.replaceChildren();
-    if (items.length >= 2) legendHost.append(legendEl(items));
+    legendValues = [];
+    if (items.length >= 2 || (items.length === 1 && current.legend !== undefined)) {
+      const row = legendEl(items);
+      legendValues = [...row.querySelectorAll<HTMLElement>(".sq-chart__legend-value")];
+      legendHost.append(row);
+      syncLegend();
+    }
   };
   setLegend(legend);
   paint();
+  let cancelFade = fadeIn(canvas);
+  d.add(() => cancelFade());
 
   return {
     root,
@@ -388,6 +583,8 @@ export function mountCanvasChart(
       if (visible) {
         cancelFrame();
         paint();
+        cancelFade();
+        cancelFade = fadeIn(canvas);
       }
     },
     setVisible(v) {

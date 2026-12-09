@@ -2,10 +2,13 @@
 // on synthetic GBM paths (one common market factor). Williams %R rule: enter when %R crosses up
 // through `entry_level`, exit when it crosses down through `exit_level` or the trailing stop hits.
 // Metrics per security and per sector; KDE (Gaussian, Scott bandwidth) of total / max / min return.
+// The backtest window ends at `as_of` at the latest (Rule D3).
 import { buildArrow, date, f64, utf8, weekdays } from "../arrow";
 import { mulberry32, normal, round, uniform } from "../prng";
 import { DEMO_INDEX, SECTORS, demoEquities } from "../universe";
-import { fridays, gbmPath, kde, linspace, mean, quantile, seedOf, std } from "./series";
+import { clampWindow } from "./calendar";
+import { runMeta, sub } from "./meta";
+import { fridays, gbmPath, kde, linspace, mean, median, quantile, seedOf, std } from "./series";
 import { OSCBT_SPEC } from "./specs";
 import { type DemoAppDef, type DemoOutput, param, shortHash } from "./types";
 
@@ -40,14 +43,21 @@ const METRIC_RENDER = {
   ending_value: { label: "Ending", format: "num2" },
   max_value: { label: "Max value", format: "num2" },
   min_value: { label: "Min value", format: "num2" },
-  max_return: { label: "Max return", format: "pct" },
-  min_return: { label: "Min return", format: "pct" },
-  annual_mean: { label: "Ann. mean", format: "pct" },
+  max_return: { label: "Max return", format: "spct", tone: "signed" },
+  min_return: { label: "Min return", format: "spct", tone: "signed" },
+  annual_mean: { label: "Ann. mean", format: "spct", tone: "signed" },
   annual_vol: { label: "Ann. vol", format: "pct" },
-  sharpe: { label: "Sharpe", format: "num2" },
+  sharpe: { label: "Sharpe", format: "signed", tone: "signed" },
   trades: { label: "Trades", format: "num0" },
-  total_return: { label: "Total return", format: "pct" },
+  total_return: { label: "Total return", format: "spct", tone: "signed", bar: { diverging: true, max: 1 }, width: "minmax(0, 1.6fr)" },
 } as const;
+/** One colour and line pattern per return measure, shared by the KDE and the sector bars. */
+const MEASURES = [
+  { column: "total", label: "Total return", color: "series-1" },
+  { column: "max", label: "Max return", color: "series-2" },
+  { column: "min", label: "Min return", color: "series-3" },
+] as const;
+const pctText = (v: number): string => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v * 100).toFixed(1)}%`;
 
 const INITIAL = 1000;
 
@@ -135,8 +145,7 @@ export const OSCBT_APP: DemoAppDef = {
   templateId: "oscillator-backtest",
   generate(params, ctx) {
     const eq = demoEquities(40, 6);
-    const start = param(params, "start", "2021-12-07");
-    const end = param(params, "end", "2026-12-07");
+    const { start, end } = clampWindow(param(params, "start", "2021-12-07"), param(params, "end", "2026-12-07"), ctx.asOf);
     const weekly = param(params, "periodicity", "weekly") === "weekly";
     const period = Math.max(2, Math.round(param(params, "period", 14)));
     const entry = param(params, "entry_level", -80);
@@ -167,7 +176,11 @@ export const OSCBT_APP: DemoAppDef = {
     });
 
     const qh = shortHash(`OSCBT|${start}|${end}|${weekly}|${period}|${entry}|${exit}|${stop}`);
-    const meta = { asOf: ctx.asOf, queryHash: qh };
+    const wanted = param(params, "security_detail", "");
+    const found = eq.findIndex((e) => e.figi === wanted);
+    const di = Math.max(0, found);
+    const meta = runMeta(ctx.asOf, qh, found >= 0 ? undefined : { security_detail: eq[di]?.figi ?? "" });
+    const span = `${start} → ${end} · ${weekly ? "weekly" : "daily"}`;
     const metricCols = (rows: readonly BacktestMetrics[]) => Object.fromEntries(METRIC_COLUMNS.map((c) => [c, f64(rows.map((m) => m[c]))]));
 
     // ---- main: KDE + sector bars ----
@@ -175,23 +188,34 @@ export const OSCBT_APP: DemoAppDef = {
     const maxR = runs.map((r) => r.metrics.max_return);
     const minR = runs.map((r) => r.metrics.min_return);
     const all = [...total, ...maxR, ...minR];
-    // Grid over the central 98% (a few runaway winners would flatten the curves).
-    const lo = quantile(all, 0.01);
-    const hi = quantile(all, 0.99);
-    const pad = (hi - lo) * 0.12 || 0.1;
-    const grid = linspace(lo - pad, hi + pad, 161);
+    // KDE on a grid over the full sample (so every curve integrates correctly); the view is clipped
+    // to the central mass (2.5th–97.5th percentile of the pooled returns) with overflow notes.
+    const lo = Math.min(...all);
+    const hi = Math.max(...all);
+    const pad = (hi - lo) * 0.04 || 0.1;
+    const grid = linspace(lo - pad, hi + pad, 241);
+    const cLo = quantile(all, 0.025);
+    const cHi = quantile(all, 0.975);
+    const cPad = (cHi - cLo) * 0.08;
+    const view: [number, number] = [round(cLo - cPad, 4), round(cHi + cPad, 4)];
+    const below = all.filter((v) => v < view[0]).length;
+    const above = all.filter((v) => v > view[1]).length;
     const kdeArrow = buildArrow(
       { x: f64(grid.map((g) => round(g, 5))), total: f64(kde(total, grid).map((v) => round(v, 5))), max: f64(kde(maxR, grid).map((v) => round(v, 5))), min: f64(kde(minR, grid).map((v) => round(v, 5))) },
       {
-        ...meta,
+        ...sub(meta, `density of ${eq.length} backtests · ${span}`),
         render: {
           xFormat: "pct",
           xLabel: "Return",
+          yLabel: "Density",
           format: "num1",
+          xRange: view,
+          edges: { left: below > 0 ? `${below} below ${pctText(view[0])}` : "", right: above > 0 ? `${above} above ${pctText(view[1])}` : "" },
+          xGuides: [{ value: round(benchReturn, 4), label: `${DEMO_INDEX.name} buy & hold ${pctText(benchReturn)}`, tone: "accent" }],
           series: [
-            { column: "total", label: "Total return", fill: true },
-            { column: "max", label: "Max return", fill: true },
-            { column: "min", label: "Min return", fill: true, dashed: true },
+            { ...MEASURES[0], fill: true, note: `median ${pctText(median(total))}` },
+            { ...MEASURES[1], dash: "dashed", note: `median ${pctText(median(maxR))}` },
+            { ...MEASURES[2], dash: "dotted", note: `median ${pctText(median(minR))}` },
           ],
         },
       },
@@ -206,15 +230,11 @@ export const OSCBT_APP: DemoAppDef = {
         min: f64(bySector.map((rs) => round(mean(rs.map((r) => r.metrics.min_return)), 4))),
       },
       {
-        ...meta,
+        ...sub(meta, `mean per sector · % return · ${span}`),
         render: {
           mode: "grouped",
-          format: "pct",
-          series: [
-            { column: "total", label: "Total return" },
-            { column: "max", label: "Max return" },
-            { column: "min", label: "Min return" },
-          ],
+          format: "spct",
+          series: MEASURES,
           guides: [{ value: round(benchReturn, 4), label: `${DEMO_INDEX.name} buy & hold` }],
         },
       },
@@ -228,10 +248,8 @@ export const OSCBT_APP: DemoAppDef = {
         sector: utf8(eq.map((e) => e.sector)),
         ...metricCols(runs.map((r) => r.metrics)),
       },
-      { ...meta, key: "figi", render: { size: "xs", columns: { figi: { hidden: true }, ...METRIC_RENDER }, heat: { columns: ["total_return"], scale: "diverging" } } },
+      { ...sub(meta, `${eq.length} securities · %R(${period}) rule · ${span}`), key: "figi", render: { size: "xs", selected: eq[di]?.figi ?? "", columns: { figi: { hidden: true }, ...METRIC_RENDER } } },
     );
-    const wanted = param(params, "security_detail", "");
-    const di = Math.max(0, eq.findIndex((e) => e.figi === wanted));
     const detail = runs[di];
     const curve = buildArrow(
       {
@@ -242,11 +260,11 @@ export const OSCBT_APP: DemoAppDef = {
         signal: utf8(detail?.signals ?? []),
       },
       {
-        ...meta,
+        ...sub(meta, `${eq[di]?.name ?? ""} · equity from ${INITIAL.toLocaleString("en-US")} · ${span}`),
         render: {
           series: [
             { column: "equity", label: `${eq[di]?.name ?? ""} strategy`, type: "line" },
-            { column: "benchmark", label: DEMO_INDEX.name, type: "line", dashed: true },
+            { column: "benchmark", label: DEMO_INDEX.name, type: "line", color: "series-2", dashed: true },
             { column: "wr", label: `%R (${period})`, type: "line", pane: 1, color: "series-4", format: "num0" },
           ],
           markers: { column: "signal" },
@@ -277,7 +295,7 @@ export const OSCBT_APP: DemoAppDef = {
     });
     const sector = buildArrow(
       { sector: utf8([...sectors]), securities: f64(bySector.map((rs) => rs.length)), ...metricCols(sectorRows) },
-      { ...meta, key: "sector", render: { columns: { securities: { label: "Names", format: "num0" }, ...METRIC_RENDER }, heat: { columns: ["total_return"], scale: "diverging" } } },
+      { ...sub(meta, `mean per sector · ${span}`), key: "sector", render: { columns: { securities: { label: "Names", format: "num0" }, ...METRIC_RENDER } } },
     );
 
     const outputs: DemoOutput[] = [

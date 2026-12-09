@@ -15,10 +15,12 @@ export interface ViewLayout {
 export const APP_LAYOUTS: Readonly<Record<string, ViewLayout>> = {
   "FSCORE|Final score": { columns: "1fr", rows: "minmax(0, 1fr)", areas: { final: "1 / 1 / 2 / 2" } },
   "FSCORE|Quantitative score": { columns: "1fr", rows: "minmax(0, 1fr)", areas: { quant: "1 / 1 / 2 / 2" } },
+  // Hero KPI tiles on top; the score history (chart + table) runs down the left, peers and the
+  // distribution share the middle, the radar takes the full height on the right.
   "FSCORE|Security detail": {
-    columns: "minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 0.9fr)",
-    rows: "auto minmax(150px, 1fr) minmax(170px, 1fr)",
-    areas: { kpi: "1 / 1 / 2 / 4", evolution: "2 / 1 / 3 / 2", peers: "2 / 2 / 3 / 3", radar: "2 / 3 / 3 / 4", dist: "3 / 1 / 4 / 4" },
+    columns: "minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 0.8fr)",
+    rows: "auto auto minmax(220px, 1fr)",
+    areas: { kpi: "1 / 1 / 2 / 4", evolution: "2 / 1 / 4 / 2", peers: "2 / 2 / 3 / 3", dist: "3 / 2 / 4 / 3", radar: "2 / 3 / 4 / 4" },
   },
   "OSCBT|": { columns: "1fr", rows: "minmax(180px, 1fr) minmax(180px, 1fr)", areas: { kde: "1 / 1 / 2 / 2", sector_vs_bench: "2 / 1 / 3 / 2" } },
   "OSCBT|Stock analysis": { columns: "1fr", rows: "minmax(160px, 1fr) minmax(180px, 1fr)", areas: { stock_metrics: "1 / 1 / 2 / 2", equity_curve: "2 / 1 / 3 / 2" } },
@@ -34,7 +36,7 @@ export const APP_LAYOUTS: Readonly<Record<string, ViewLayout>> = {
     rows: "minmax(0, 1.2fr) minmax(0, 1fr)",
     areas: { map: "1 / 1 / 2 / 2", series: "2 / 1 / 3 / 2", table: "1 / 2 / 3 / 3" },
   },
-  "TECHA|": { columns: "minmax(0, 3fr) minmax(0, 1fr)", rows: "minmax(0, 1fr)", areas: { chart: "1 / 1 / 2 / 2", signals: "1 / 2 / 2 / 3" } },
+  "TECHA|": { columns: "minmax(0, 3fr) minmax(340px, 1fr)", rows: "minmax(0, 1fr)", areas: { chart: "1 / 1 / 2 / 2", signals: "1 / 2 / 2 / 3" } },
   "EARNMON|": {
     columns: "minmax(0, 1.2fr) minmax(0, 1fr)",
     rows: "minmax(0, 1fr) minmax(0, 1fr)",

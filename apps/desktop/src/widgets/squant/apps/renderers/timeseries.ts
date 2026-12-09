@@ -1,9 +1,12 @@
 // `TimeSeries` renderer (SPEC-0016 §4.5) on the 2D chart engine. Arrow shape: `time` (date) +
 // numeric columns. Options: `series: [{ column, label, type: "line" | "area" | "candle" |
-// "histogram" | "band", pane?: 0|1|2, color?, dashed?, lower? (band), signed? (histogram),
+// "histogram" | "band", pane?: 0|1|2, color?, dashed? / dash?, lower? (band), signed? (histogram),
 // format? }]` (default: every numeric column as a line in pane 0), `candle: { open, high, low,
-// close }`, `markers: { column }` (Utf8 "entry" / "exit" / ""), `guides: [{ value, label, pane? }]`,
-// `format` (value format for every series without its own). The legend shows the crosshair values.
+// close }`, `markers: { column }` (Utf8 "entry" / "exit" / ""), `guides: [{ value, label, pane?,
+// tone?: "accent" | "muted" }]` (labelled dashed price lines), `format` (value format for every
+// series without its own), `sync: "<group>"` (crosshair and visible range follow the other charts
+// of the same app with the same group). Each pane carries a legend box (top-left) with the last
+// values, which follow the crosshair; every line ends in a last-value tag on the price axis.
 import {
   AreaSeries,
   CandlestickSeries,
@@ -14,6 +17,7 @@ import {
   type ISeriesApi,
   LineSeries,
   LineStyle,
+  type LogicalRange,
   type MouseEventParams,
   type SeriesMarker,
   type SeriesType,
@@ -26,7 +30,8 @@ import { Statement, readToken } from "../../../../ui";
 import { type DecodedTable, decodeArrow, numbers, renderOptions, strings } from "../../shared/arrow";
 import { Disposer, el } from "../../shared/dom";
 import type { OutputRenderer } from "../contracts";
-import { type ValueFormat, fmtValue, legendEl, obj, seriesToken, tokenAlpha } from "./canvas";
+import { type Dash, type ValueFormat, dashOf, fadeIn, fmtOpt, fmtValue, obj, seriesToken, tokenAlpha } from "./canvas";
+import { type SyncLink, joinSync } from "./sync";
 
 type TsType = "line" | "area" | "candle" | "histogram" | "band";
 interface TsSeries {
@@ -35,21 +40,18 @@ interface TsSeries {
   readonly type: TsType;
   readonly pane: number;
   readonly token: `--${string}`;
-  readonly dashed: boolean;
+  readonly dash: Dash;
   readonly lower: string | undefined;
   readonly signed: boolean;
   readonly format: ValueFormat | undefined;
 }
-
-const FORMATS = new Set(["pct", "pct1", "num", "num0", "num1", "num2", "int"]);
-const fmtOf = (v: unknown): ValueFormat | undefined => (typeof v === "string" && FORMATS.has(v) ? (v as ValueFormat) : undefined);
 
 function seriesSpecs(t: DecodedTable, o: Readonly<Record<string, unknown>>): TsSeries[] {
   const has = (c: unknown): c is string => typeof c === "string" && t.columns.some((x) => x.name === c && x.numeric);
   const out: TsSeries[] = [];
   const raw = Array.isArray(o["series"]) ? (o["series"] as unknown[]).map(obj) : [];
   const candle = obj(o["candle"]);
-  const global = fmtOf(o["format"]);
+  const global = fmtOpt(o["format"]);
   if (raw.length === 0) {
     if (has(candle["close"])) raw.push({ column: candle["close"], type: "candle", label: "Price" });
     const used = new Set(Object.values(candle).filter((v): v is string => typeof v === "string"));
@@ -62,16 +64,17 @@ function seriesSpecs(t: DecodedTable, o: Readonly<Record<string, unknown>>): TsS
     if (type !== "candle" && !has(column)) continue;
     if (type === "candle" && !(has(candle["open"]) && has(candle["high"]) && has(candle["low"]) && has(candle["close"]))) continue;
     const pane = typeof s["pane"] === "number" && s["pane"] >= 0 && s["pane"] <= 2 ? Math.floor(s["pane"]) : 0;
+    const dash = s["dash"] === "dashed" || s["dash"] === "dotted" ? s["dash"] : undefined;
     out.push({
       column,
       label: typeof s["label"] === "string" ? s["label"] : column,
       type,
       pane,
       token: type === "candle" ? "--text" : seriesToken(colorIdx, s["color"]),
-      dashed: s["dashed"] === true,
+      dash: dashOf({ dashed: s["dashed"] === true, ...(dash !== undefined ? { dash } : {}) }),
       lower: has(s["lower"]) ? s["lower"] : undefined,
       signed: s["signed"] === true,
-      format: fmtOf(s["format"]) ?? global,
+      format: fmtOpt(s["format"]) ?? global,
     });
     if (type !== "candle" && typeof s["color"] !== "string") colorIdx += 1;
   }
@@ -82,6 +85,8 @@ function autoFormat(v: number, fmt: ValueFormat | undefined): string {
   if (fmt !== undefined) return fmtValue(v, fmt);
   return fmtValue(v, Math.abs(v) >= 1000 ? "num0" : "num2");
 }
+
+const lineStyle = (d: Dash): LineStyle => (d === "dashed" ? LineStyle.Dashed : d === "dotted" ? LineStyle.Dotted : LineStyle.Solid);
 
 /** Canvas 2D availability (once): without it the engine cannot paint and a statement is shown. */
 let canvasOk: boolean | undefined;
@@ -98,7 +103,34 @@ function canvasAvailable(): boolean {
 
 interface Built {
   chart: IChartApi;
+  /** Re-places the per-pane legend boxes (after a resize). */
+  layout(): void;
   dispose(): void;
+}
+
+interface LegendEntry {
+  /** Value per bar time (epoch seconds), for synced crosshairs. */
+  readonly at: ReadonlyMap<number, number>;
+  readonly label: string;
+  readonly token: `--${string}`;
+  readonly dash: Dash;
+  readonly block: boolean;
+  readonly pane: number;
+  readonly series: ISeriesApi<SeriesType>;
+  readonly value: HTMLElement;
+  readonly fmt: ValueFormat | undefined;
+}
+
+function legendBox(entries: readonly LegendEntry[]): HTMLElement {
+  const box = el("div", "sq-chart__legend-box");
+  for (const it of entries) {
+    const row = el("div", "sq-chart__legend-row");
+    const sw = el("span", `sq-chart__swatch sq-chart__swatch--${it.block ? "block" : "line"}${it.dash === "dashed" ? " is-dashed" : it.dash === "dotted" ? " is-dotted" : ""}`);
+    sw.style.setProperty("--sq-swatch", `var(${it.token})`);
+    row.append(sw, el("span", "sq-chart__legend-label", it.label), it.value);
+    box.append(row);
+  }
+  return box;
 }
 
 function build(plot: HTMLElement, legendHost: HTMLElement, t: DecodedTable, o: Readonly<Record<string, unknown>>): Built {
@@ -117,7 +149,7 @@ function build(plot: HTMLElement, legendHost: HTMLElement, t: DecodedTable, o: R
       panes: { separatorColor: readToken("--line"), separatorHoverColor: readToken("--line-strong"), enableResize: false },
     },
     grid: { vertLines: { color: readToken("--line-soft") }, horzLines: { color: readToken("--line-soft") } },
-    rightPriceScale: { borderColor: readToken("--line"), scaleMargins: { top: 0.08, bottom: 0.06 } },
+    rightPriceScale: { borderColor: readToken("--line"), scaleMargins: { top: 0.1, bottom: 0.06 } },
     timeScale: { borderColor: readToken("--line"), rightOffset: 2, fixLeftEdge: true, fixRightEdge: true },
     crosshair: {
       mode: CrosshairMode.Normal,
@@ -128,17 +160,19 @@ function build(plot: HTMLElement, legendHost: HTMLElement, t: DecodedTable, o: R
     handleScale: { axisPressedMouseMove: { time: true, price: false } },
   });
   const col = (name: string | undefined): number[] => (name === undefined ? [] : numbers(t, name));
-  const lineData = (vals: readonly number[]): { time: UTCTimestamp; value: number }[] => {
-    const out: { time: UTCTimestamp; value: number }[] = [];
-    vals.forEach((v, i) => {
-      const time = times[i];
-      if (time !== undefined && Number.isFinite(v)) out.push({ time, value: v });
+  // Missing values stay on the time axis as whitespace, so charts of one app share their bars.
+  const lineData = (vals: readonly number[]): ({ time: UTCTimestamp; value: number } | { time: UTCTimestamp })[] => {
+    const out: ({ time: UTCTimestamp; value: number } | { time: UTCTimestamp })[] = [];
+    times.forEach((time, i) => {
+      const v = vals[i];
+      out.push(v !== undefined && Number.isFinite(v) ? { time, value: v } : { time });
     });
     return out;
   };
-  const legendItems: { label: string; token: `--${string}`; dashed: boolean; series: ISeriesApi<SeriesType>; value: HTMLElement; fmt: ValueFormat | undefined }[] = [];
+  const entries: LegendEntry[] = [];
   const firstInPane = new Map<number, ISeriesApi<SeriesType>>();
   let primary: ISeriesApi<SeriesType> | undefined;
+  let primaryValues: readonly number[] = [];
   // Requested panes are compacted in order (pane 0, then each lower pane actually used).
   const sorted = [...new Set(specs.map((s) => s.pane))].sort((a, b) => a - b);
   const paneIndex = (p: number): number => Math.max(0, sorted.indexOf(p));
@@ -153,6 +187,7 @@ function build(plot: HTMLElement, legendHost: HTMLElement, t: DecodedTable, o: R
     };
     const color = readToken(s.token);
     let api: ISeriesApi<SeriesType>;
+    let values: readonly number[] = [];
     if (s.type === "candle") {
       const c = obj(o["candle"]);
       const op = col(c["open"] as string);
@@ -171,29 +206,57 @@ function build(plot: HTMLElement, legendHost: HTMLElement, t: DecodedTable, o: R
       });
       series.setData(data);
       api = series;
+      values = cl;
     } else if (s.type === "area") {
-      const series = chart.addSeries(AreaSeries, { ...common, lineColor: color, lineWidth: 2, topColor: tokenAlpha(s.token, 0.22), bottomColor: tokenAlpha(s.token, 0), lineStyle: s.dashed ? LineStyle.Dashed : LineStyle.Solid }, pi);
-      series.setData(lineData(col(s.column)));
+      values = col(s.column);
+      const series = chart.addSeries(AreaSeries, { ...common, lineColor: color, lineWidth: 2, topColor: tokenAlpha(s.token, 0.22), bottomColor: tokenAlpha(s.token, 0), lineStyle: lineStyle(s.dash) }, pi);
+      series.setData(lineData(values));
       api = series;
     } else if (s.type === "histogram") {
+      values = col(s.column);
       const series = chart.addSeries(HistogramSeries, { ...common, color: tokenAlpha(s.token, 0.7) }, pi);
       const up = tokenAlpha("--up", 0.6);
       const down = tokenAlpha("--down", 0.6);
-      series.setData(lineData(col(s.column)).map((p) => (s.signed ? { ...p, color: p.value < 0 ? down : up } : p)));
+      series.setData(lineData(values).map((p) => (s.signed && "value" in p ? { ...p, color: p.value < 0 ? down : up } : p)));
       api = series;
     } else {
+      values = col(s.column);
       const band = s.type === "band";
-      const series = chart.addSeries(LineSeries, { ...common, color: band ? tokenAlpha(s.token, 0.7) : color, lineWidth: band ? 1 : 2, lineStyle: s.dashed ? LineStyle.Dashed : LineStyle.Solid, crosshairMarkerVisible: !band }, pi);
-      series.setData(lineData(col(s.column)));
+      // Band edges are dotted unless a pattern is given (they read as an envelope, not a series).
+      const style = lineStyle(band && s.dash === "solid" ? "dotted" : s.dash);
+      const series = chart.addSeries(
+        LineSeries,
+        { ...common, color: band ? tokenAlpha(s.token, 0.7) : color, lineWidth: band ? 1 : 2, lineStyle: style, crosshairMarkerVisible: !band, crosshairMarkerRadius: 3, crosshairMarkerBorderColor: readToken("--bg") },
+        pi,
+      );
+      series.setData(lineData(values));
       api = series;
       if (band && s.lower !== undefined) {
-        const lower = chart.addSeries(LineSeries, { ...common, color: tokenAlpha(s.token, 0.7), lineWidth: 1, lineStyle: s.dashed ? LineStyle.Dashed : LineStyle.Solid, crosshairMarkerVisible: false }, pi);
+        const lower = chart.addSeries(LineSeries, { ...common, color: tokenAlpha(s.token, 0.7), lineWidth: 1, lineStyle: style, crosshairMarkerVisible: false }, pi);
         lower.setData(lineData(col(s.lower)));
       }
     }
     if (!firstInPane.has(s.pane)) firstInPane.set(s.pane, api);
-    if (primary === undefined && s.pane === 0) primary = api;
-    legendItems.push({ label: s.label, token: s.token, dashed: s.dashed || s.type === "band", series: api, value: el("span", "sq-chart__legend-value"), fmt });
+    if (primary === undefined && s.pane === 0) {
+      primary = api;
+      primaryValues = values;
+    }
+    const at = new Map<number, number>();
+    times.forEach((tm, i) => {
+      const v = values[i];
+      if (v !== undefined && Number.isFinite(v)) at.set(tm, v);
+    });
+    entries.push({
+      at,
+      label: s.label,
+      token: s.token,
+      dash: s.type === "band" && s.dash === "solid" ? "dotted" : s.dash,
+      block: s.type === "candle" || s.type === "histogram",
+      pane: pi,
+      series: api,
+      value: el("span", "sq-chart__legend-value"),
+      fmt,
+    });
   }
   if (sorted.length > 1) {
     const ps = chart.panes();
@@ -212,52 +275,141 @@ function build(plot: HTMLElement, legendHost: HTMLElement, t: DecodedTable, o: R
     });
     createSeriesMarkers(primary, markers);
   }
-  // Horizontal guides (e.g. ±2 on a z-score pane).
+  // Horizontal guides (e.g. ±2σ on a z-score pane), labelled on the price axis.
   if (Array.isArray(o["guides"])) {
     for (const g of (o["guides"] as unknown[]).map(obj)) {
       if (typeof g["value"] !== "number") continue;
       const target = firstInPane.get(typeof g["pane"] === "number" ? g["pane"] : 0);
-      target?.createPriceLine({ price: g["value"], color: readToken("--text-faint"), lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: typeof g["label"] === "string" ? g["label"] : "" });
+      const accent = g["tone"] === "accent";
+      target?.createPriceLine({
+        price: g["value"],
+        color: readToken(accent ? "--accent-line" : "--text-faint"),
+        lineWidth: 1,
+        lineStyle: LineStyle.Dashed,
+        axisLabelVisible: true,
+        title: typeof g["label"] === "string" ? g["label"] : "",
+        axisLabelColor: readToken("--surface-3"),
+        axisLabelTextColor: readToken(accent ? "--accent" : "--text-muted"),
+      });
     }
   }
   chart.timeScale().fitContent();
 
-  // Legend with crosshair values (≥ 2 series).
+  // Legend boxes, one per pane, with the last values (the crosshair values while hovering).
   legendHost.replaceChildren();
-  const showLegend = legendItems.length >= 2;
+  const boxes: HTMLElement[] = [];
+  for (let p = 0; p < sorted.length; p += 1) {
+    const inPane = entries.filter((e) => e.pane === p);
+    if (inPane.length === 0) continue;
+    const box = legendBox(inPane);
+    box.dataset["pane"] = String(p);
+    boxes.push(box);
+    legendHost.append(box);
+  }
   const lastValues = (): void => {
-    for (const it of legendItems) {
+    for (const it of entries) {
       const data = it.series.data();
-      const last = data[data.length - 1] as { value?: number; close?: number } | undefined;
-      const v = last?.value ?? last?.close;
+      let v: number | undefined;
+      for (let i = data.length - 1; i >= 0 && v === undefined; i -= 1) {
+        const d = data[i] as { value?: number; close?: number };
+        v = d.value ?? d.close;
+      }
       it.value.textContent = v === undefined ? "" : autoFormat(v, it.fmt);
     }
   };
-  const onMove = (p: MouseEventParams<Time>): void => {
-    if (p.time === undefined) {
-      lastValues();
-      return;
-    }
-    for (const it of legendItems) {
+  const showAt = (p: MouseEventParams<Time>): void => {
+    for (const it of entries) {
       const d = p.seriesData.get(it.series) as { value?: number; close?: number } | undefined;
       const v = d?.value ?? d?.close;
       it.value.textContent = v === undefined ? "" : autoFormat(v, it.fmt);
     }
   };
-  if (showLegend) {
-    const row = legendEl(legendItems.map((it) => ({ label: it.label, token: it.token, dashed: it.dashed })));
-    [...row.children].forEach((child, i) => {
-      const v = legendItems[i]?.value;
-      if (v !== undefined) child.append(v);
+  const layout = (): void => {
+    const panes = chart.panes();
+    let top = 0;
+    const tops: number[] = [];
+    panes.forEach((pane) => {
+      tops.push(top);
+      top += pane.getHeight() + 1;
     });
-    legendHost.append(row);
-    lastValues();
-    chart.subscribeCrosshairMove(onMove);
-  }
+    for (const box of boxes) box.style.setProperty("top", `${(tops[Number(box.dataset["pane"] ?? 0)] ?? 0) + 6}px`);
+  };
+  lastValues();
+  layout();
+
+  // Sync (crosshair + visible logical range) with the app's other charts in the same group.
+  const valueAt = new Map<number, number>();
+  times.forEach((tm, i) => {
+    const v = primaryValues[i];
+    if (v !== undefined && Number.isFinite(v)) valueAt.set(tm, v);
+  });
+  let ownActive = false;
+  let remoteTime: number | undefined;
+  let remoteRange: LogicalRange | undefined;
+  const group = typeof o["sync"] === "string" ? o["sync"] : "";
+  const link: SyncLink | undefined =
+    group !== ""
+      ? joinSync(plot, group, {
+          crosshair(time) {
+            if (time === undefined) {
+              remoteTime = undefined;
+              if (!ownActive) {
+                chart.clearCrosshairPosition();
+                lastValues();
+              }
+              return;
+            }
+            const v = valueAt.get(time);
+            if (primary === undefined || v === undefined) {
+              chart.clearCrosshairPosition();
+              return;
+            }
+            remoteTime = time;
+            ownActive = false;
+            chart.setCrosshairPosition(v, time as UTCTimestamp, primary);
+            for (const it of entries) {
+              const x = it.at.get(time);
+              it.value.textContent = x === undefined ? "" : autoFormat(x, it.fmt);
+            }
+          },
+          range(from, to, bars) {
+            if (bars !== times.length) return;
+            remoteRange = { from, to } as LogicalRange;
+            chart.timeScale().setVisibleLogicalRange(remoteRange);
+          },
+        })
+      : undefined;
+  const onMove = (p: MouseEventParams<Time>): void => {
+    if (p.time === undefined) {
+      lastValues();
+      if (ownActive) {
+        ownActive = false;
+        link?.crosshair(undefined);
+      }
+      return;
+    }
+    showAt(p);
+    const tm = p.time as number;
+    if (remoteTime !== undefined && tm === remoteTime) return;
+    ownActive = true;
+    remoteTime = undefined;
+    link?.crosshair(tm);
+  };
+  chart.subscribeCrosshairMove(onMove);
+  const onRange = (r: LogicalRange | null): void => {
+    if (r === null || link === undefined) return;
+    if (remoteRange !== undefined && Math.abs(r.from - remoteRange.from) < 1e-6 && Math.abs(r.to - remoteRange.to) < 1e-6) return;
+    remoteRange = undefined;
+    link.range(r.from, r.to, times.length);
+  };
+  if (link !== undefined) chart.timeScale().subscribeVisibleLogicalRangeChange(onRange);
   return {
     chart,
+    layout,
     dispose() {
-      if (showLegend) chart.unsubscribeCrosshairMove(onMove);
+      link?.leave();
+      if (link !== undefined) chart.timeScale().unsubscribeVisibleLogicalRangeChange(onRange);
+      chart.unsubscribeCrosshairMove(onMove);
       chart.remove();
       legendHost.replaceChildren();
     },
@@ -269,14 +421,16 @@ export const TIMESERIES_RENDERER: OutputRenderer = {
   render(container, arrow, options) {
     const d = new Disposer();
     const root = el("div", "sq-chart sq-chart--timeseries");
-    const legendHost = el("div", "sq-chart__legend-host");
     const plot = el("div", "sq-chart__plot");
-    root.append(legendHost, plot);
+    const legendHost = el("div", "sq-chart__legend-host");
+    root.append(plot, legendHost);
     container.append(root);
     let built: Built | undefined;
     let fallback: { readonly el: HTMLElement; destroy(): void } | undefined;
     let visible = true;
     let pending: ArrayBuffer | undefined;
+    let cancelFade = (): void => undefined;
+    d.add(() => cancelFade());
 
     const show = (buf: ArrayBuffer): void => {
       built?.dispose();
@@ -288,6 +442,8 @@ export const TIMESERIES_RENDERER: OutputRenderer = {
       if (canvasAvailable()) {
         try {
           built = build(plot, legendHost, t, o);
+          cancelFade();
+          cancelFade = fadeIn(plot);
           return;
         } catch {
           built = undefined;
@@ -303,7 +459,10 @@ export const TIMESERIES_RENDERER: OutputRenderer = {
       if (!visible || built === undefined) return;
       const w = plot.clientWidth;
       const h = plot.clientHeight;
-      if (w > 0 && h > 0) built.chart.resize(w, h);
+      if (w > 0 && h > 0) {
+        built.chart.resize(w, h);
+        built.layout();
+      }
     };
     const ro = typeof ResizeObserver === "function" ? new ResizeObserver(resize) : undefined;
     ro?.observe(plot);
