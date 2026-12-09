@@ -823,7 +823,7 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
     if (disposed) return;
     const metas: FreshnessMeta[] = [];
     if (historyMeta !== null) metas.push(historyMeta);
-    if (mode !== "G" && quoteMeta !== null) metas.push(silent ? { ...quoteMeta, code: "S" } : quoteMeta);
+    if (quoteMeta !== null) metas.push(silent ? { ...quoteMeta, code: "S" } : quoteMeta);
     const w = worstFreshness(metas);
     if (w !== null) ctx.onFreshnessChange(w);
   };
@@ -924,10 +924,11 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
     if (layer === null) createLayer();
     else void layer.setContext(drawingContext()).then(() => syncHistory());
     panelHost?.setBusy(false);
-    if (mode !== "G") void subscribeQuotes();
+    // G listens too: its freshness and the quote-silence dimming of the last-price tag (§4.4 States, D5).
+    void subscribeQuotes();
   }
 
-  // ---- GIP live quotes -----------------------------------------------------------------------
+  // ---- live quotes (GIP/GIP5 forming bar; G freshness) ----------------------------------------------------------------
   const clearSilence = (): void => {
     if (silenceTimer === undefined) return;
     clearTimeout(silenceTimer);
@@ -1001,7 +1002,13 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
     if (disposed || !visible || !dirty) return;
     dirty = false;
     const buf = buffer;
-    if (buf === null) return;
+    if (buf === null) {
+      // G: daily history is not rebuilt from quotes; a quote only refreshes freshness and the tag.
+      pendingRows = [];
+      if (bars.length > 0) updateLastLine();
+      report();
+      return;
+    }
     const rows = pendingRows;
     pendingRows = [];
     const before = buf.n;

@@ -599,6 +599,28 @@ describe("GIP forming bar and quote silence (§4.4, §4.4.4)", () => {
   });
 });
 
+describe("G live quotes (§4.4 States, D5)", () => {
+  it("G subscribes to its quote topic for freshness and the silence dimming, without rebuilding daily bars", async () => {
+    const hub = demoHub();
+    const { ctx } = mount(hub);
+    await settle();
+    expect(hub.topics).toEqual([`market:quote:${FIGI}`]);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const s = mainSeries();
+    const n0 = s.data.length;
+    const lastT = (s.data[n0 - 1] as { time: number }).time;
+    hub.emit(`market:quote:${FIGI}`, encodeQuotes([quoteRow(lastT * 1000 + 5_000, 600)]), { code: "A", sourceProvider: "test-feed", updatedAtUtc: "2026-12-07T15:45:30Z" });
+    raf.flush();
+    expect(s.data.length).toBe(n0);
+    expect(s.updates).toHaveLength(0);
+    const before = s.priceLines[0]?.opts["axisLabelColor"] as string;
+    expect(before).toMatch(/^#/);
+    vi.advanceTimersByTime(QUOTE_SILENCE_MS + 1);
+    expect(ctx.freshness[ctx.freshness.length - 1]?.code).toBe("S");
+    expect((s.priceLines[0]?.opts["axisLabelColor"] as string).startsWith("rgba(")).toBe(true);
+  });
+});
+
 describe("setVisible (§4.2)", () => {
   it("setVisible(false) stops rAF, demo ticks and redraws; setVisible(true) resumes", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
