@@ -1,7 +1,7 @@
 # SPEC-0026: Composition Host Runtime — Out-of-Process Provider/DataHub Bridge, BYOK Vault Injection & Authenticated Local LLM Gateway IPC
 
 - **Spec ID:** `SPEC-0026`
-- **Status:** `Draft` *(Fix Round 1 — PR #6 review findings & Tech Lead binding decisions applied; Amendment A1 — owner-approved "base wanted" transport, 2026-12-08, applied in place)*
+- **Status:** `Draft` *(Fix Round 1 — PR #6 review findings & Tech Lead binding decisions applied; Amendment A1 — owner-approved "base wanted" transport, 2026-12-08, applied in place; A1.1 — owner-approved pre-wire slice of A1, 2026-12-08/09, the only part of this Spec exempt from the §2 Pre-Flight Gate)*
 - **Execution Wave:** `Wave 5b (Pre-Flight for Live Feeds, NASK/MATRIX & Live SPEC-0018 — strictly AFTER SPEC-0011, SPEC-0006, and SPEC-0012 merge; disjoint from Wave 6 SQuant/Extract worktrees)`
 - **Model Routing (Implementer):** `Claude Opus 5.5 (high effort)` *(alternate: `Antigravity Gemini 4 Neon`)*
 - **Model Routing (Reviewer):** `Antigravity Gemini 4 Neon (clean context)` *(alternate: `Claude Opus 5.5 (high effort)`, clean context, never the implementing session)*
@@ -29,6 +29,81 @@
 >   - End to end, once host and bridge exist: with the desktop replay cache overflowed and no snapshot of that book in the previous 1 s, a second panel on a live, synced book topic receives a `BookSnapshot` within one rate-limit window (1 s; the connector answers at its next 250 ms housekeeping tick).
 > - **Unchanged.** Sequence re-stamping (§4.4.1 item 2), backpressure for quote topics, and `publish -> Result`.
 > - **OQ-1, settled in SPEC-0006 A6 (issue #27 item c1).** The owner chose no broker heartbeat frame and no client silence timer; SPEC-0006 §4.2.2 documents the limit. The host `Heartbeat` frame (§4.3.3) reports host liveness only and does not stand in for one.
+> - **A1.1 — Pre-wire slice of the A1 transport (owner approval 2026-12-08/09, relayed by the TECHLEAD: the owner chose to bring a pre-wire slice of A1 forward; Architect text 2026-12-09).** The SPEC-0006 A6 broker half and the SPEC-0007 A5 producer half exist as code, but the transport between them needs the host, which the §2 Pre-Flight Gate blocks. A1.1 lands the parts of the transport that need no host now: the op's payload, its validation, the role check and the per-topic rate limiter, as pure `sentinel-core` code. Its desktop half is SPEC-0006 A6.1, a task that drains the broker into a replaceable sink. The host and the desktop host bridge wire these items in later, without renaming anything.
+>   - *Numbering.* A1.1 is a sub-item of A1 and takes no amendment number. A2 is reserved for the TECHLEAD's Proposed Amendment PA-2 (milestone split, branch `docs/wave5-real-data-unblock`), whose text already refers to this slice as "A1.1". The desktop half is a sub-item of SPEC-0006 A6 (A6.1); SPEC-0006 A4 stays reserved for the desktop host bridge.
+>   - *Pre-Flight Gate waiver (exactly these items).* The §2 Pre-Flight Gate is waived for the items in the names table below, written in `crates/sentinel-core/src/shp1.rs`, and for the single `pub mod shp1;` line in `crates/sentinel-core/src/lib.rs`. It is waived for nothing else; the §2 gate text and the Status line point to this exception, in place. The slice needs none of the gate items: it creates no crate and changes no `Cargo.toml`, `Cargo.lock`, `tools/check_deps.py`, `/AGENTS.md` or `crates/*/AGENTS.md`. **The rest of this Spec stays BLOCKED**, including the rest of `shp1.rs`: the header, `FrameKind`, binary-secret framing, handshake messages, `ControlRequest`, `ControlResponse`, `ErrorPayload`, the other DTOs and the golden fixtures.
+>   - *Authorized paths (closed list).*
+>     - `crates/sentinel-core/src/shp1.rs` (NEW): only the items in the names table, their private helpers and their `#[cfg(test)]` unit tests.
+>     - `crates/sentinel-core/src/lib.rs`: only the line `pub mod shp1;`, after `pub mod registry;` (alphabetical order). The module list in the crate doc comment is not edited (§2 single-line rule).
+>     - Branch `feat/spec-0026-a1-1-shp1-prewire`, from `main`. Routing as in the header. The desktop half (SPEC-0006 A6.1) is on its own branch inside SPEC-0006 §2. The two branches share no file and either can merge first.
+>   - *Verbatim-names rule.* Every name that §4.3, §4.3.2, §4.3.3 or §4.3.4 defines is copied exactly: identifiers, variants, serde strings, op names and error codes. Where the slice needs a name the Spec does not define, it uses the slice-local name from the table below and says so in the item's doc comment ("slice-local name, SPEC-0026 A1.1"). It invents nothing else. **SPEC-0026 M1 (or the body, if PA-2 is not signed off) completes the `SHP1` codec in this same file around these items. It does not rename, re-shape or remove any of them.** The module doc comment of `shp1.rs` says: "Items here are owned by the SPEC-0026 A1.1 pre-wire slice; SPEC-0026 M1 completes the SHP1 codec in this file around them, unchanged."
+>   - *Crate rules.* std plus the crate's existing `serde` and `thiserror` only (§4.3.3, `crates/sentinel-core/AGENTS.md`). No `tokio`, no IO, and no clock read (`Instant::now`, `SystemTime`) outside `#[cfg(test)]`. No new dependency. S2: no `.unwrap()`, `.expect()` or panic on any input. `Instant + Duration` is computed with `checked_add`.
+>   - *Names (the implementer follows this table exactly).*
+>
+>     | Name | Kind | Source |
+>     |---|---|---|
+>     | `sentinel_core::shp1` | module | §4.3 and §4.3.3 ("re-exported via `pub mod shp1;`") |
+>     | `ClientRole` with variants `Desktop`, `Squant`, `Admin` | `pub enum`; derives `Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize` | §4.3.4 heading and matrix (`ClientRole::Desktop`, `ClientRole::Squant` in §4.1, §4.5.2) |
+>     | `"desktop"`, `"squant"`, `"admin"` | serde strings of `ClientRole` (`#[serde(rename_all = "lowercase")]`) | §4.3.2 message 1 (`client_role: "desktop" \| "squant" \| "admin"`) |
+>     | `FORBIDDEN_ROLE` | `pub const FORBIDDEN_ROLE: &str = "FORBIDDEN_ROLE";` | §4.3.4 (`FrameKind::Error { code: "FORBIDDEN_ROLE", ... }`) |
+>     | `"datahub.request_snapshot"` | op string | §4.3.4 row (A1) |
+>     | `{ "topic": <string> }` | JSON payload of the op: one field, `topic` | §4.3.4 row (`ControlReq` (JSON) `{ topic }`) |
+>     | `DataHubTopic::from_str`; `MarketBook`, `PredictionBook`, `PerpBook`; ≤ 256 bytes | validation rule | §4.3.4 row (A1) |
+>     | `CoreError::InvalidTopic` | validation error | §4.3.3 item 1 (`shp1` errors are `CoreError`); existing `crate::error::CoreError` |
+>     | `OP_DATAHUB_REQUEST_SNAPSHOT` | `pub const OP_DATAHUB_REQUEST_SNAPSHOT: &str = "datahub.request_snapshot";` | slice-local name (the Spec names no op constant and no op-set type) |
+>     | `SHP1_MAX_TOPIC_BYTES` | `pub const SHP1_MAX_TOPIC_BYTES: usize = 256;` | slice-local name, `SHP1_` prefix as in `SHP1_MAX_BOOK_SNAPSHOT_LEVELS_PER_SIDE` (§4.3.3 item 3); value from §4.3.4 |
+>     | `DataHubRequestSnapshotDto { pub topic: String }` | payload DTO; derives `Debug, Clone, PartialEq, Eq, Serialize, Deserialize`; no serde attributes | slice-local name, `*Dto` suffix as in §4.3.3 item 5; shape from §4.3.4 |
+>     | `DataHubRequestSnapshotDto::validate(&self) -> Result<DataHubTopic, CoreError>` | validation (rule below) | slice-local name; rule from §4.3.4 |
+>     | `impl From<&DataHubTopic> for DataHubRequestSnapshotDto` | payload from a topic (`topic.to_string()`) | slice-local |
+>     | `authorize_request_snapshot(role: ClientRole) -> Result<(), &'static str>` | role check; `Err(FORBIDDEN_ROLE)` for `Squant` | slice-local name; roles from §4.3.4 |
+>     | `SNAPSHOT_REQUEST_MIN_INTERVAL` | `pub const SNAPSHOT_REQUEST_MIN_INTERVAL: Duration = Duration::from_millis(1_000);` | slice-local name; value from §4.3.4 and SPEC-0006 A6 OQ-3. It equals the desktop's `BASE_REQUEST_MIN_INTERVAL`, which `sentinel-core` cannot import (S1) |
+>     | `SnapshotRequestGate` | per-topic rate limiter (semantics below) | slice-local name (PA-2 and the SPEC-0006 A4.5 draft already use it) |
+>     | `SnapshotRequestDecision` with variants `Forward`, `Pending` | return type of `SnapshotRequestGate::request`; derives `Debug, Clone, Copy, PartialEq, Eq` | slice-local |
+>
+>   - *Validation (normative).* `DataHubRequestSnapshotDto::validate` checks in this order:
+>     1. `topic.len() > SHP1_MAX_TOPIC_BYTES` returns `CoreError::InvalidTopic("<topic longer than 256 bytes>".to_owned())`, so the error never echoes more than 256 bytes of caller input.
+>     2. A `DataHubTopic::from_str(&topic)` failure returns that `CoreError::InvalidTopic`.
+>     3. A parsed topic that is not `MarketBook`, `PredictionBook` or `PerpBook` returns `CoreError::InvalidTopic(topic.clone())`.
+>     4. Otherwise it returns the parsed `DataHubTopic`.
+>
+>     `authorize_request_snapshot` returns `Ok(())` for `Desktop` and `Admin` and `Err(FORBIDDEN_ROLE)` for `Squant`. The host (M2 wiring) calls it before `validate`, so a `Squant` caller gets `FORBIDDEN_ROLE` without the handler running (§4.3.4).
+>   - *`SnapshotRequestGate` (normative; the A1 rate-limit rule as a pure type).* One gate holds per-topic state keyed by `DataHubTopic` (`HashMap`). The caller passes the current `std::time::Instant` to every call that needs time. The gate reads no clock, spawns nothing and never blocks.
+>     - `SnapshotRequestGate::new(min_interval: Duration) -> Self`. Production uses `SNAPSHOT_REQUEST_MIN_INTERVAL` (1 s, OQ-3).
+>     - `request(&mut self, topic: &DataHubTopic, now: Instant) -> SnapshotRequestDecision`. A topic's window is measured from the last request **forwarded** for that topic. If the topic has no forwarded request, or `now >= last_forwarded + min_interval`, the request is forwarded: the call returns `Forward`, records `now` as the topic's last forward and clears its pending mark. Otherwise the request is **never dropped**: it marks the topic pending and returns `Pending`. More requests in the same window also return `Pending` and change nothing.
+>     - `take_due(&mut self, now: Instant) -> Vec<DataHubTopic>`. Returns every pending topic whose window has ended (`now >= last_forwarded + min_interval`), once each: all requests that marked a topic in one window become **one** forwarded request. Each returned topic counts as forwarded at `now` and is no longer pending. Order is unspecified.
+>     - `next_due(&self) -> Option<Instant>`. The earliest instant at which `take_due` returns a topic, or `None` when nothing is pending. The caller waits until that instant and calls `take_due`, so a pending request is forwarded when its window ends, **without waiting for another call**.
+>     - `forget(&mut self, topic: &DataHubTopic) -> bool`. Removes the topic's state, including a pending mark, and returns whether it had any. The host calls it when the topic's demand ends (`DemandTracker` `1 → 0`): a request for a topic without demand is ignored (A1).
+>     - `len(&self) -> usize` and `is_empty(&self) -> bool`. Number of topics with state, for tests and diagnostics.
+>     - *Bounded memory.* `take_due` also removes every topic that is not pending and whose window has ended. That state cannot change a later decision, because a new request on such a topic is forwarded at once. After `take_due(now)` the gate therefore holds only pending topics and topics forwarded less than `min_interval` before `now`. `forget` removes any of them.
+>     - *Unrepresentable window.* If `last_forwarded + min_interval` overflows (`checked_add` returns `None`), that topic's window never ends: `request` returns `Pending`, `take_due` never returns it and `next_due` ignores it. Only `forget` clears it. No call panics.
+>     - *Users.* The host (M2 wiring, §4.4.1 item 3 and §4.4.2) puts every `datahub.request_snapshot` and every host-internal request for a topic through one gate, after the role check, validation and the active-demand check. It sends each `Forward` and each `take_due` topic to the owning connector. The desktop pump (SPEC-0006 A6.1) does not use the gate, because the broker's `BASE_REQUEST_MIN_INTERVAL` already limits what it drains.
+>   - *Desktop half (SPEC-0006 A6.1, inside SPEC-0006 §2).* A task awaits `DataHubBroker::base_requests_notified()`, returns once `is_closed()` is true, drains `take_base_requests()` and hands each topic to a `BaseRequestSink`. Until SPEC-0006 A4 exists, the sink is a no-op that counts topics. SPEC-0006 A4.5 replaces it with a sink that sends each topic as `datahub.request_snapshot` over `SHP1`, built with `DataHubRequestSnapshotDto` from this slice. SPEC-0006 A6.1 owns that contract.
+>   - *Not in the slice.* Each of these is left to M1/M2 and gets no name here:
+>     - the `SHP1` header and `FrameKind`;
+>     - `ControlRequest`, `ControlResponse` and the op-set type (the Spec names them but defines no fields);
+>     - `ErrorPayload` and the body of the acknowledging `ControlResp`;
+>     - the wire error code for an invalid or non-book topic (the Spec defines none; the host maps `CoreError::InvalidTopic` to the code M1 chooses);
+>     - the counter for requests on topics without demand;
+>     - `ClientRole` helpers such as the `role_str` of the handshake MAC (§4.3.2). M1 may add helpers but never changes the serde strings;
+>     - any IO, and any storage or recorder path. The slice persists nothing (owner decision on issue #45: no code path may persist Kalshi data).
+>   - *Acceptance tests (unit tests in `shp1.rs`; gate tests take one `Instant` base and add offsets).*
+>     1. `client_role_serde_strings_match_the_handshake`: `Desktop`, `Squant` and `Admin` serialize to `"desktop"`, `"squant"` and `"admin"` and round-trip. `"Desktop"` and `"root"` fail to deserialize.
+>     2. `request_snapshot_constants_match_the_spec`: `OP_DATAHUB_REQUEST_SNAPSHOT == "datahub.request_snapshot"`, `FORBIDDEN_ROLE == "FORBIDDEN_ROLE"`, `SHP1_MAX_TOPIC_BYTES == 256` and `SNAPSHOT_REQUEST_MIN_INTERVAL == Duration::from_millis(1_000)`.
+>     3. `request_snapshot_dto_json_is_topic_only`: a `market:book:<FIGI>` payload serializes to exactly `{"topic":"market:book:<FIGI>"}` and deserializes back. `From<&DataHubTopic>` followed by `validate` returns the same topic.
+>     4. `request_snapshot_accepts_the_three_book_families`: valid `market:book:`, `prediction:book:` and `perp:book:` topics.
+>     5. `request_snapshot_rejects_every_non_book_family`: one valid topic of every other `DataHubTopic` variant returns `CoreError::InvalidTopic`.
+>     6. `request_snapshot_rejects_malformed_and_raw_vendor_topics`: `""`, `market:book`, `market:book:AAPL` and `foo:bar:baz` return `CoreError::InvalidTopic`.
+>     7. `request_snapshot_rejects_a_topic_over_256_bytes`: a 257-byte topic returns `CoreError::InvalidTopic` whose text does not contain the input.
+>     8. `only_desktop_and_admin_may_request_snapshots`: `Desktop` and `Admin` return `Ok(())`, and `Squant` returns `Err(FORBIDDEN_ROLE)`.
+>     9. `gate_forwards_the_first_request_at_once`.
+>     10. `gate_merges_requests_in_one_window_into_one`: `Forward` at t0, then five requests in (t0, t0 + 1 s) return `Pending`. `take_due(t0 + 999 ms)` is empty, `take_due(t0 + 1 s)` returns the topic once, and `take_due(t0 + 2 s)` is empty.
+>     11. `gate_forwards_a_pending_topic_when_the_window_ends_without_another_request`: after `Forward` at t0 and `Pending` at t0 + 300 ms, `next_due()` is `Some(t0 + 1 s)` and `take_due` at that instant returns the topic. A request at t0 + 1.5 s is then `Pending` (the window runs from the forward at t0 + 1 s) and is due at t0 + 2 s.
+>     12. `gate_measures_the_window_from_the_last_forward`: `Forward` at t0, `Forward` at t0 + 1 s (inclusive bound), `Pending` at t0 + 1.999 s.
+>     13. `gate_keeps_topics_independent`: a `Pending` topic does not delay another topic's `Forward`, and `take_due` returns only due topics.
+>     14. `gate_forget_drops_pending_state`: after `forget` on a pending topic, `take_due` is empty and `next_due()` is `None`. `forget` returns `true`, then `false`.
+>     15. `gate_take_due_prunes_idle_topics`: after `Forward` on 100 topics at t0, `take_due(t0 + 1 s)` is empty and `len() == 0`.
+>     16. `gate_with_an_unrepresentable_window_never_panics`: with `new(Duration::MAX)`, the first request returns `Forward`, the second `Pending`, `take_due` is empty and `next_due()` is `None`.
+>   - *Verification (literal outputs in the handoff).* `cargo test -p sentinel-core --locked --lib shp1`, `cargo clippy -p sentinel-core --locked --all-targets -- -D warnings`, `cargo fmt --all -- --check`, `python3 tools/check_deps.py`, and `git diff --name-only origin/main...HEAD`. The last must list exactly `crates/sentinel-core/src/lib.rs` (one added line) and `crates/sentinel-core/src/shp1.rs`.
 
 ---
 
@@ -88,6 +163,8 @@ When complete, `sentinel-host` boots in **supervised** mode (Windows, Linux, mac
 > 3. Storage Amendments `SA-1` (`AnalyticalReader`), `SA-7` (`OhlcvProvenance`), and `SA-9` (`ParquetWriter`) are merged (`SA-10` is soft with JSONL fallback).
 >
 > If any hard pre-flight item is missing, stop and report `BLOCKED: pre-flight` instead of editing protected paths.
+>
+> **Only exception: Amendment A1.1 (the pre-wire slice).** The items A1.1 lists (part of `crates/sentinel-core/src/shp1.rs` and the `pub mod shp1;` line) may be implemented before this gate is satisfied. Everything else in this Spec stays blocked by the gate.
 
 ---
 
