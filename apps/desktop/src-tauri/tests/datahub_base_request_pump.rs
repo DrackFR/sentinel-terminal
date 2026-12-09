@@ -8,9 +8,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use common::*;
-use sentinel_core::{DataHubTopic, InstrumentKey, TopicPolicy};
+use sentinel_core::{DataHubTopic, InstrumentKey};
 use sentinel_desktop_lib::datahub::{
-    run_base_request_pump, BaseRequestSink, DataHubBroker, ManualClock, NoopBaseRequestSink,
+    run_base_request_pump, BaseRequestSink, DataHubBroker, NoopBaseRequestSink,
     BASE_REQUEST_MIN_INTERVAL,
 };
 
@@ -28,43 +28,6 @@ impl BaseRequestSink for Recording {
     fn forward(&self, topic: DataHubTopic) {
         self.0.lock().unwrap().push(topic);
     }
-}
-
-fn small_book_rig() -> (Arc<ManualClock>, DataHubBroker) {
-    let clock = Arc::new(ManualClock::from_unix_ns(T0));
-    let broker = DataHubBroker::with_policy_fn(clock.clone(), |topic| TopicPolicy {
-        ring_capacity: 32,
-        ..TopicPolicy::for_topic(topic)
-    });
-    (clock, broker)
-}
-
-/// Flushes a snapshot, then deltas until the replay cache of a 32-entry book ring has
-/// overflowed; returns the last sequence used.
-fn overflow_replay(
-    broker: &DataHubBroker,
-    topic: &DataHubTopic,
-    key: &InstrumentKey,
-    mut seq: u64,
-) -> u64 {
-    seq += 1;
-    broker
-        .accept(env(topic.clone(), seq, T0, snapshot(key.clone(), T0, seq)))
-        .unwrap();
-    broker.flush_tick();
-    for _ in 0..9 {
-        seq += 1;
-        broker
-            .accept(env(
-                topic.clone(),
-                seq,
-                T0,
-                delta(key.clone(), T0, seq, 0.5),
-            ))
-            .unwrap();
-        broker.flush_tick();
-    }
-    seq
 }
 
 /// Lets the spawned pump run until it waits again (paused time advances only when idle).

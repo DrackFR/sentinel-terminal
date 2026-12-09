@@ -1,4 +1,4 @@
-//! Base-request pump (SPEC-0006 Amendment A6.1; slice-local names, SPEC-0006 A6.1).
+//! Base-request pump (SPEC-0006 Amendment A6.1; slice-local names).
 //!
 //! Drains the broker's "base wanted" reports ([`DataHubBroker::take_base_requests`]) into a
 //! [`BaseRequestSink`]. Until the SPEC-0006 A4 desktop host bridge exists, `setup` installs

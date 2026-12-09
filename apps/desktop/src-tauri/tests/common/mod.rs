@@ -10,13 +10,13 @@ use arrow_array::RecordBatch;
 use sentinel_core::{
     BookLevel, BookSide, DataHubTopic, Figi, FreshnessBadge, FundingRate, InstrumentKey,
     MarketTickEnvelope, MarketTickPayload, OrderBookDelta, OrderBookSnapshot, PerpStatsUpdate,
-    ProviderId, QuoteSnapshot, StreamState, StreamStatusUpdate, TradeSide, TradeTick,
+    ProviderId, QuoteSnapshot, StreamState, StreamStatusUpdate, TopicPolicy, TradeSide, TradeTick,
     VenueInstrumentKey,
 };
 use sentinel_desktop_lib::arrow_ipc::decode_stream;
 use sentinel_desktop_lib::datahub::frame::decode_frame;
 use sentinel_desktop_lib::datahub::loopback::synthetic_figi;
-use sentinel_desktop_lib::datahub::{FrameHeaderDto, FrameSink};
+use sentinel_desktop_lib::datahub::{DataHubBroker, FrameHeaderDto, FrameSink, ManualClock};
 
 /// 2026-01-01T00:00:00Z in Unix ns.
 pub const T0: i64 = 1_767_225_600_000_000_000;
@@ -168,4 +168,46 @@ impl FrameSink for Collect {
         self.frames.lock().unwrap().push(frame);
         true
     }
+}
+
+// SPEC-0006 A6 / A6.1: shared by tests/datahub_broker.rs and
+// tests/datahub_base_request_pump.rs, so both overflow the replay cache the same way.
+
+/// A broker whose book topics use a 32-entry ring, so a short burst overflows the replay
+/// cache.
+pub fn small_book_rig() -> (Arc<ManualClock>, DataHubBroker) {
+    let clock = Arc::new(ManualClock::from_unix_ns(T0));
+    let broker = DataHubBroker::with_policy_fn(clock.clone(), |topic| TopicPolicy {
+        ring_capacity: 32,
+        ..TopicPolicy::for_topic(topic)
+    });
+    (clock, broker)
+}
+
+/// Flushes a snapshot, then deltas until the replay cache of a 32-entry book ring has
+/// overflowed; returns the last sequence used.
+pub fn overflow_replay(
+    broker: &DataHubBroker,
+    topic: &DataHubTopic,
+    key: &InstrumentKey,
+    mut seq: u64,
+) -> u64 {
+    seq += 1;
+    broker
+        .accept(env(topic.clone(), seq, T0, snapshot(key.clone(), T0, seq)))
+        .unwrap();
+    broker.flush_tick();
+    for _ in 0..9 {
+        seq += 1;
+        broker
+            .accept(env(
+                topic.clone(),
+                seq,
+                T0,
+                delta(key.clone(), T0, seq, 0.5),
+            ))
+            .unwrap();
+        broker.flush_tick();
+    }
+    seq
 }
