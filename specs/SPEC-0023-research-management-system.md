@@ -465,7 +465,8 @@ hub/  ideas/  search/  notes/  tearsheet/  journal/  reports/  controls/  ingest
 - **Grid engine unavailable (A1.2):** if `acquirePerspective()` rejects:
   - the `IDEA` grid area shows "**Grid engine unavailable.** Other panels keep working; restart Sentinel to retry.";
   - `IDEA` subscribes no quote topic, uses no DOM-table fallback for the live grid, and never retries in a loop;
-  - it writes one `log.warn` without the error text and leaves no unhandled rejection.
+  - it writes exactly one `log.warn("perspective engine unavailable", { panel })`, without the error text, and leaves no unhandled rejection;
+  - `unmount()` still succeeds (round 2: aligned with SPEC-0008 A3.4).
 - **UI kit only (exact SPEC-0020 §4.12 export names):** `Button`, `TextInput` (incl. `kind: "date"` for as-of fields), `Tabs`, `Segmented`, `Select`, `Checkbox`, `Switch`, `TreeNav` (Notebook folders), `openMenu`, `attachTooltip`, `openPopover`, `KeyValue`, `StatFigure`, `Statement`, `Chip`, `InlineBar`, `Sparkline`, `EmptyState`, `PanelToolbar`, `DataTable`, `DemoBadge`, `icon` from `apps/desktop/src/ui/**`; the pack registers only through `widgets/rms/index.ts`; no re-implemented chrome, no hex literals, no inline colors, Inter/Inter Tight only, 12px data, 20px rows.
 - **Freshness:** `IDEA`/`TEAR` report the worst freshness of their visible price cells; `DOCS`, `NOTE`, `JRNL`, `RMS` report `A` with `sourceProvider: "rms.local"` and `updatedAtUtc` = last RMS write.
 - **Editor:** CodeMirror 6 (`@codemirror/state`, `@codemirror/view`, `@codemirror/commands`, `@codemirror/language`, `@codemirror/lang-markdown`, `@lezer/highlight`; all MIT) themed from tokens; toolbar (H1–H3, bold, italic, list, table, link, security tag, template, attach, AI assist); split preview with sanitized HTML from `NoteRender`.
@@ -581,7 +582,8 @@ Record literal outputs in `.sentinel/handoff.json` (schema `.sentinel/handoff-te
 - [ ] **Grid engine unavailable (A1.2):** with `acquirePerspective()` stubbed to reject, `IDEA`:
   - mounts and shows exactly the §4.15 statement;
   - subscribes no `market:quote:*` topic and creates no `<table>`;
-  - logs one warning without the error text and raises no unhandled rejection.
+  - logs one warning without the error text and raises no unhandled rejection;
+  - unmounts cleanly.
 - [ ] `IDEA` subscribes exactly the visible rows' `market:quote:<FIGI>` topics (≤ 200), unsubscribes on scroll-out/`unmount()`, pauses on `setVisible(false)`, and uses Perspective (no DOM table).
 - [ ] Every panel reports freshness per §4.15 and no file contains hex/rgb/hsl colors, monospace fonts or DOM tables (hygiene command).
 
