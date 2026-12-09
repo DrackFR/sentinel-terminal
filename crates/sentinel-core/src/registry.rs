@@ -168,7 +168,11 @@ pub struct Most;
 #[sentinel_cmd(code = "IMAP", domain = "MarketSurveillanceMacro", status = "Planned")]
 pub struct Imap;
 
-#[sentinel_cmd(code = "WEI", domain = "MarketSurveillanceMacro", status = "Planned")]
+#[sentinel_cmd(
+    code = "WEI",
+    domain = "MarketSurveillanceMacro",
+    status = "Implemented"
+)]
 pub struct Wei;
 
 #[sentinel_cmd(code = "WEIF", domain = "MarketSurveillanceMacro", status = "Planned")]

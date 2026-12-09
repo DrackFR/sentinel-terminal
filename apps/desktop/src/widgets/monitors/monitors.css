@@ -1,0 +1,131 @@
+/* Market monitors pack (SPEC-0021 §4.1). Pack layout only, tokens only. The grid itself is themed by the
+   shared engine (PERSPECTIVE_THEME and the A6.2 grid sheet): no Perspective property is set here. */
+.mon {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--fs-data);
+  font-variant-numeric: var(--numeric);
+  outline: none;
+}
+
+.mon:focus-visible {
+  outline: 1px solid var(--accent-line);
+  outline-offset: -1px;
+}
+
+.mon-filter {
+  flex: none;
+  display: flex;
+  align-items: center;
+  padding: var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.mon-filter[hidden] {
+  display: none;
+}
+
+.mon-body {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.mon-grid {
+  position: absolute;
+  inset: 0;
+}
+
+.mon-grid[hidden] {
+  display: none;
+}
+
+/* SPEC-0020 A6.1: the viewer sits in flow, 100 % of the sized grid host, never in a fixed position. */
+.mon-grid__viewer {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* One canvas over the grid paints the sparkline column and the selection (§4.1); it never takes input. */
+.mon-spark-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.mon-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-start;
+  padding: var(--space-5);
+  background: var(--surface);
+}
+
+.mon-empty[hidden] {
+  display: none;
+}
+
+.mon-note {
+  flex: none;
+  padding: var(--space-2) var(--space-4);
+  border-top: 1px solid var(--line-soft);
+}
+
+.mon-note[hidden] {
+  display: none;
+}
+
+.mon-footer {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  height: 22px;
+  padding: 0 var(--space-4);
+  border-top: 1px solid var(--line-soft);
+  font-size: var(--fs-label);
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.mon-footer__detail {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mon-footer__tags {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.mon-tag {
+  color: var(--warn);
+}
+
+.mon-tag--personal {
+  color: var(--warn);
+}
+
+.mon-tag--muted {
+  color: var(--text-faint);
+}
+
+/* The Perspective 5 per-panel tab (table id, row counter, settings toggle) is engine chrome: the pack has its own
+   toolbar and footer, and the tab showed the internal table name (same rule as the core QM grid). */
+.mon perspective-viewer > perspective-viewer-tab {
+  display: none;
+}

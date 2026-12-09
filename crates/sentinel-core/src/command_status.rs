@@ -15,6 +15,10 @@ use crate::commands::CommandStatus;
 /// `MECO` (`ECO BR`) shows the BCB/IBGE monitor with releases, revisions, the as-of view and the
 /// Focus expectations; `ECAL` (`ECAL BR`) shows the IBGE release calendar with `Released` only on
 /// a stored first print. `ECO US` / `ECAL US` wait for the user's FRED key (PR4).
+/// Vertical slice 4 (market monitors, verified in the built app on a Dev profile): `WEI` shows
+/// the 22 cash world equity indices from the host (`market.index_snapshot`, SPEC-0021 A2):
+/// delayed personal-use Yahoo levels when that setting is on, else the keyed FRED EOD close of
+/// the S&P 500, Dow and Nasdaq-100, every other row an honest empty state. `WEIF` stays planned.
 pub const PROMOTIONS: &[(&str, CommandStatus)] = &[
     ("DES", CommandStatus::Implemented),
     ("ECAL", CommandStatus::Implemented),
@@ -22,6 +26,7 @@ pub const PROMOTIONS: &[(&str, CommandStatus)] = &[
     ("G", CommandStatus::Implemented),
     ("KEYS", CommandStatus::Implemented),
     ("MECO", CommandStatus::Implemented),
+    ("WEI", CommandStatus::Implemented),
 ];
 
 /// Status of a canonical code (`Planned` when absent). Const, allocation-free.
@@ -92,6 +97,7 @@ mod tests {
                 ("G", CommandStatus::Implemented),
                 ("KEYS", CommandStatus::Implemented),
                 ("MECO", CommandStatus::Implemented),
+                ("WEI", CommandStatus::Implemented),
             ]
         );
         assert_eq!(status_of("QM"), CommandStatus::Planned);
