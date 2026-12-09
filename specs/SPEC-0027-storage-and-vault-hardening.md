@@ -42,6 +42,75 @@
 >   - The `.sentinel-tmp-` temp prefix of §4.10 lives in the shared `partitions.rs` temp helper, which A3's `ParquetWriter` calls and never re-implements, so `TMP_PREFIX_OK` keeps holding.
 >   - The §6 `ISOLATION_SCAN_OK` command also skips `tests/host_storage.rs` and `tests/analytical_reader.rs`. Once this Spec is on `main`, those files construct configs with `StorageConfig::for_test`; that switch is SPEC-0003 A3's job (XS-27-10, §4.14).
 > - **A2.3 — Order (Q8).** Q8 said this Spec "must merge before the Wave 5 pre-flight storage amendments (SPEC-0003 A2 SA-5/7/8/9)". That reference is stale (`docs/ledger.json` R9): A2 is F-D3, SA-7 and SA-9 are SPEC-0003 A3, and SA-5 and SA-8 stay with SPEC-0014. Under A2.2, SPEC-0003 A3.1 may merge before or after this Spec. This Spec must merge **before the SPEC-0026 host merges** (SPEC-0026 PA-2 §0.3 item 5) and together with its Amendment A3 (the desktop profile wiring), so that a debug `tauri dev` keeps working.
+>
+> **Amendment A3 (2026-12-08, Architect — XS-27-1a: the desktop profile wiring lands with this Spec; resolves Q9; audited against `main` @ `441e81f`):** §2, §4.1, §4.11, §4.14 (XS-27-1, XS-27-7), §6, §7 and Q9 are corrected in place; this block lists every change and why.
+> - **Finding.** `apps/desktop/src-tauri/src/lib.rs:165-168` builds storage with `StorageConfig::new(app.path().app_data_dir()?)`.
+>   - In a debug build, the compatibility constructor resolves `Dev` (§4.1).
+>   - `app_data_dir()` is `%APPDATA%\dev.sentinel.terminal` on Windows, which is a protected production root (§4.1, Roaming pair). On macOS and Linux it is the single production candidate.
+>   - Once this Spec merges, every `cargo tauri dev` run is therefore refused with `ProfileRefused`, and every storage-backed panel shows "not ready" (Q9).
+>
+>   XS-27-1 had no owner, so nothing would have fixed this.
+> - **Decision.** XS-27-1 splits in two:
+>   - **XS-27-1a, the profile wiring**, becomes part of this Spec and lands in the same PR, so `main` never has a broken `tauri dev`.
+>   - **XS-27-1b**, the rest (keyring unlock, refusal messages, backup and GC scheduling, the audit view), goes to SPEC-0006 Amendment A4.3. The vault now lives in the SPEC-0026 host, so the desktop forwards the keyring material through `vault.unlock`.
+> - **Storage API** (`src/config.rs`, inside this Spec's boundary):
+>   ```rust
+>   impl StorageConfig {
+>       /// The desktop composition root's config. Profile = `StorageProfile::from_env()?`.
+>       /// Prod -> `production()`. Dev -> `dev(slot)` with slot = `SENTINEL_DEV_SLOT` when set
+>       /// (it must match the §4.1 slot pattern, else `InvalidInput`), else
+>       /// `dev_slot_for_checkout(c)` when `checkout = Some(c)`, else `"default"`.
+>       /// Test -> `ProfileRefused("the desktop never runs the test profile")`.
+>       /// Reads the environment only; touches no file (opening the stores runs `verify_isolation`).
+>       pub fn for_desktop(checkout: Option<&Path>) -> Result<Self, StorageError>;
+>   }
+>   /// `<name>-<hex8>`. `name` is the last component of `checkout`, lowercased (`str::to_lowercase`
+>   /// of `to_string_lossy`), with every char outside `[a-z0-9-]` replaced by `-`, leading `-`
+>   /// removed, cut to 40 chars, and `"checkout"` if empty. `hex8` is the first 8 lowercase hex
+>   /// chars of SHA-256 over the UTF-8 of `checkout.to_string_lossy().to_lowercase()` (the path as
+>   /// passed; no canonicalization). The result always matches `^[a-z0-9][a-z0-9-]{0,63}$`.
+>   pub fn dev_slot_for_checkout(checkout: &Path) -> String;
+>   ```
+>   A private pure helper `for_desktop_with(profile, slot_env, checkout, local_dirs)` carries the logic so the tests need no process environment.
+> - **Desktop hunk** (`apps/desktop/src-tauri/src/lib.rs`, the `setup` function only). This is the only desktop line this Spec touches, and it is a shared serialization point with SPEC-0006 under the §2 rule:
+>   ```rust
+>   // removed: let data_root = app.path().app_data_dir()?;
+>   // removed: let config = sentinel_storage::StorageConfig::new(data_root);
+>   #[cfg(debug_assertions)]
+>   let checkout = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(3); // repo root
+>   #[cfg(not(debug_assertions))]
+>   let checkout: Option<&'static std::path::Path> = None;
+>   // inside the existing spawned task, before StorageHandles::open:
+>   let config = match sentinel_storage::StorageConfig::for_desktop(checkout) {
+>       Ok(config) => config,
+>       Err(error) => { tracing::error!(target: "sentinel::desktop", %error, "storage profile refused"); return; }
+>   };
+>   ```
+>   - A release build never embeds the checkout path.
+>   - A failure keeps today's behaviour: storage stays `NotReady` and the error goes to `tracing`. Messages for the user belong to XS-27-1b.
+>   - SPEC-0006 A4.1.2 later passes this `config.profile()` and `config.data_root` to the SPEC-0026 host.
+> - **Data location.**
+>   - On Windows, `production()` is under `%LOCALAPPDATA%`, while `app_data_dir()` was `%APPDATA%` (XS-27-7).
+>   - No real user data exists: no production writer exists before SPEC-0026 M1 (SPEC-0026 PA-2 §0.1). So nothing is migrated.
+>   - An existing Roaming folder from earlier dev runs is ignored and never deleted.
+>   - A debug run lands in `<first local_data_dir>/dev.sentinel.devprofile/<slot>`, one folder per checkout.
+> - **Tests (binding, `tests/isolation.rs`):**
+>   - `dev_slot_vectors`, with SHA-256 over the lowercased path:
+>     - `/home/dev/sentinel` → `sentinel-58f2d56c`;
+>     - `C:\Users\Dev\Sentinel` → `sentinel-82b7220b` (`#[cfg(windows)]` only: on Unix `\` is not a separator, so the last component is the whole string);
+>     - `/srv/My Repo!` → `my-repo--fbf004a7`.
+>
+>     A 70-character folder name is cut to 40 characters before the hash suffix. Every result matches the slot pattern.
+>   - `for_desktop_profiles` (through `for_desktop_with`):
+>     - `Prod` gives the first production root;
+>     - `Dev` with no slot variable and a checkout gives `<local>/dev.sentinel.devprofile/<dev_slot_for_checkout>`;
+>     - `Dev` with `SENTINEL_DEV_SLOT=feature-x` gives `<local>/dev.sentinel.devprofile/feature-x`;
+>     - `SENTINEL_DEV_SLOT="Bad Slot"` gives `InvalidInput`;
+>     - `Dev` with no slot and no checkout gives `…/default`;
+>     - `Test` gives `ProfileRefused`;
+>     - every `Dev` result passes `verify_isolation` against the fake production root, and that root stays empty.
+>   - `DESKTOP_PROFILE_WIRING_OK` (§6) passes, and `cargo test -p sentinel-desktop --locked` passes unchanged.
+>   - **Recorded local check (Windows, debug):** `cargo tauri dev` reaches "storage ready" with its data root under `%LOCALAPPDATA%\dev.sentinel.devprofile\<slot>`, and `%LOCALAPPDATA%\dev.sentinel.terminal` and `%APPDATA%\dev.sentinel.terminal` gain no entry.
 
 ---
 
@@ -86,6 +155,7 @@ The implementing agent may create or modify **ONLY** the paths below, inside an 
 - `crates/sentinel-storage/migrations/NNNN_vault_v2_and_meta.sql` *(new; `NNNN` follows the SPEC-0025 §4.4.1 rule: the highest version in `state::MIGRATIONS` on `main` at rebase time, plus one. It is `0002` if neither SPEC-0014 SA-8 (`0002_mcp_audit.sql`) nor SPEC-0025 (`NNNN_rosetta_entity_master.sql`) has merged first. `0001_init.sql` and every other merged migration stay byte-identical.)* In this Spec, "migration V" means this file and `V` its version.
 - `crates/sentinel-storage/tests/**` *(new: `isolation.rs`, `path_guard.rs`, `vault_v2.rs`, `vault_migration.rs`, `housekeeping.rs`, `common/mod.rs`. The existing `state_vault.rs`, `analytical.rs` and `lookahead_bias.rs` are updated only to call the new config constructors.)*, **except** `tests/rosetta_store.rs` (SPEC-0025), `tests/fundamentals_pit.rs` (SPEC-0029, Amendment A1), `tests/rates_*.rs` (SPEC-0030, Amendment A1), and `tests/host_storage.rs` and `tests/analytical_reader.rs` (SPEC-0003 A3, Amendment A2), which are read-only here.
 - `crates/sentinel-storage/benches/storage_bench.rs`
+- `apps/desktop/src-tauri/src/lib.rs` *(Amendment A3: the `setup` hunk of XS-27-1a only; every other line stays byte-identical; shared serialization point with SPEC-0006 under the rule below)*
 
 **Shared serialization point.** `src/state/mod.rs` also receives a hunk from SPEC-0025 (one `MIGRATIONS` entry, `mod rosetta;`, one `pub use`) and from SPEC-0014 SA-8 (one `MIGRATIONS` entry). This Spec adds its own `MIGRATIONS` entry and edits the open path (§4.3). The SPEC-0025 §2 rule applies: whichever branch merges second rebases onto `main`, re-applies only its own hunk, renames its migration file to the next free number (a merged migration is never renumbered or edited) and never hand-merges another Spec's lines. `src/lib.rs` is a second shared serialization point under the same rule: SPEC-0029 PF-3 adds `pub mod fundamentals;` and SPEC-0030 PF-5 adds `pub mod rates;` (Amendment A1).
 
@@ -93,7 +163,7 @@ The implementing agent may create or modify **ONLY** the paths below, inside an 
 - `crates/sentinel-storage/Cargo.toml` **(read-only: this Spec adds no dependency of any kind, see §4.13)**
 - `/AGENTS.md`, `/CLAUDE.md`, `crates/*/AGENTS.md`, `apps/*/AGENTS.md`
 - `Cargo.toml`, `Cargo.lock`, `deny.toml`, `rust-toolchain.toml`, `.github/**`
-- `crates/sentinel-core/**`, `crates/sentinel-providers/**`, `crates/sentinel-squant/**`, `apps/desktop/**` *(the storage test in §4.1 reads `apps/desktop/src-tauri/tauri.conf.json` but never writes it)*, `tools/**`
+- `crates/sentinel-core/**`, `crates/sentinel-providers/**`, `crates/sentinel-squant/**`, `apps/desktop/**` *(except the Amendment A3 hunk in `src-tauri/src/lib.rs`; the storage test in §4.1 reads `apps/desktop/src-tauri/tauri.conf.json` but never writes it)*, `tools/**`
 - `docs/**`, `specs/**`, `.sentinel/**`
 
 > **Process.** Open a draft PR from the first push and push after every §6.1 increment. Never use `[skip ci]`. Never commit `Cargo.lock` or `docs/progress.*`, and never run repo-wide formatters. Merge only through the PR, after the human stage-gate.
@@ -102,7 +172,7 @@ The implementing agent may create or modify **ONLY** the paths below, inside an 
 
 ## 3. Out of Scope
 
-- The OS credential-store adapter (Windows Credential Manager, macOS Keychain, Secret Service). This crate defines only the **names** (§4.1). The adapter, the profile wiring in the composition root, the scheduling of backups and GC, and every UI message belong to `apps/desktop` (cross-spec need XS-27-1, §4.14).
+- The OS credential-store adapter (Windows Credential Manager, macOS Keychain, Secret Service). This crate defines only the **names** (§4.1). The adapter, the scheduling of backups and GC, and every UI message belong to `apps/desktop` (cross-spec need XS-27-1b, §4.14, owned by SPEC-0006 A4.3). The profile wiring in the composition root is in scope since Amendment A3 (XS-27-1a).
 - Any "reset vault" or "destroy vault" operation. None is added, deliberately.
 - Backup or export of Parquet partitions and DuckDB files (open question Q5). Raw provider download caches (`sentinel-providers`; see XS-27-4).
 - Rollback and replay protection against restoring an older state file (§4.12 R2).
@@ -174,7 +244,7 @@ Adapters MUST read and write exact `(service, account)` pairs and never enumerat
 
 **Production roots** are `local_data_dirs()` each joined with `PROD_DIR_NAME`. They are always protected. Tests can add roots but never remove these. `production()` and `dev()` use the **first** candidate.
 
-**`StorageConfig`.** The existing public fields stay. New fields are private, with getters. **`StorageConfig::new(data_root)` keeps its signature** as a compatibility constructor, because the SPEC-0006 desktop host (Wave 3, merged before this Spec) calls it and this Spec may not edit `apps/desktop/**`. It is not `#[deprecated]` (that would fail the workspace `-D warnings` build) but is documented as legacy and resolves its profile fail-closed:
+**`StorageConfig`.** The existing public fields stay. New fields are private, with getters. **`StorageConfig::new(data_root)` keeps its signature** as a compatibility constructor, because other callers (tests, benches and transitional code) still use it. The desktop no longer does: Amendment A3 moves it to `for_desktop` in this Spec's own PR, through the one `setup` hunk this Spec may make in `apps/desktop/**`. It is not `#[deprecated]` (that would fail the workspace `-D warnings` build) but is documented as legacy and resolves its profile fail-closed:
 
 ```rust
 /// Legacy: = for_profile(StorageProfile::from_env().unwrap_or(StorageProfile::Test), data_root).
@@ -183,7 +253,7 @@ Adapters MUST read and write exact `(service, account)` pairs and never enumerat
 pub fn new(data_root: impl Into<PathBuf>) -> Self;
 ```
 
-No code under `crates/sentinel-storage/**` calls it (ISOLATION_SCAN, §6). XS-27-1 moves the desktop to `production()` / `dev(slot)`, after which a one-line follow-up may delete it.
+No code under `crates/sentinel-storage/**` calls it (ISOLATION_SCAN, §6). Amendment A3 moves the desktop to `for_desktop` (which uses `production()` / `dev(slot)`) in this Spec's own PR, after which a one-line follow-up may delete it.
 
 ```rust
 impl StorageConfig {
@@ -611,7 +681,7 @@ The collector never touches `*.parquet`, immutable snapshots, `pre-migration-*`,
 - `path_guard::{locate, Location}`
 - `housekeeping::{damaged_reason, DbKind, retained, restore_state_backup, collect_garbage, BackupSet, BackupReport, RestoreReport, GcReport}`
 - `VaultOpenReport`, `VaultAudit`
-- `StorageConfig::{for_profile, production, dev, for_test, with_extra_protected_root, profile, protected_roots, verify_isolation}`
+- `StorageConfig::{for_profile, production, dev, for_test, for_desktop, with_extra_protected_root, profile, protected_roots, verify_isolation}` and `dev_slot_for_checkout` (Amendment A3)
 - `StateStore::backup_now`
 - the `Vault` additions of §4.7
 
@@ -651,14 +721,16 @@ The collector never touches `*.parquet`, immutable snapshots, `pre-migration-*`,
 
 ### 4.14 Cross-Spec Needs (for the Architect, not implemented here)
 
-- **XS-27-1 — `apps/desktop` (composition-root follow-up of SPEC-0020 M2 or a new desktop Spec):**
-  - Resolve the profile with `StorageProfile::from_env()`.
-  - Build the config with `StorageConfig::production()` / `dev(slot)`, and never from Tauri's `app_local_data_dir()` directly.
-  - Implement the OS credential-store adapter with exact `vault_keyring_entry(profile)` names and no wildcard enumeration. The default unlock is 32 random bytes of material in the keyring (kdf 3).
-  - Map the refusals of §4.9 to non-destructive messages, with no reset offer.
-  - Schedule `backup_now` once a day (local date) and `collect_garbage` once a day.
-  - Show `audit()` unreadable and quarantined entries.
-  - The dev runner passes `SENTINEL_PROFILE=dev` and a per-checkout slot.
+- **XS-27-1 — `apps/desktop` (split by Amendment A3).**
+  - **XS-27-1a: delivered by this Spec (Amendment A3).**
+    - Resolve the profile with `StorageProfile::from_env()`.
+    - Build the config with `StorageConfig::production()` / `dev(slot)` through `for_desktop`, and never from Tauri's `app_local_data_dir()` directly.
+    - The dev runner passes `SENTINEL_PROFILE=dev` and, optionally, `SENTINEL_DEV_SLOT`. Without the variable, `for_desktop` derives the per-checkout slot itself.
+  - **XS-27-1b: owned by SPEC-0006 Amendment A4.3.**
+    - Implement the OS credential-store adapter with exact `vault_keyring_entry(profile)` names and no wildcard enumeration. The default unlock is 32 random bytes of material in the keyring (kdf 3).
+    - Map the refusals of §4.9 to non-destructive messages, with no reset offer.
+    - Schedule `backup_now` once a day (local date) and `collect_garbage` once a day.
+    - Show `audit()` unreadable and quarantined entries.
 - **XS-27-2 — SPEC-0001 follow-up:**
   - A `windows-latest` job running `cargo test -p sentinel-storage --locked` (audit §7: Rust tests on every OS that ships; §4.2 is mostly Windows-specific).
   - Optionally, `[profile.dev.package.argon2] opt-level = 3` in the root `Cargo.toml` if the kdf-2 test exceeds 20 s in debug (§7).
@@ -666,7 +738,7 @@ The collector never touches `*.parquet`, immutable snapshots, `pre-migration-*`,
 - **XS-27-4 — SPEC-0004 / P-06 HTTP gateway:** any raw download cache, and its GC, stays in `sentinel-providers`. Reuse the `.sentinel-tmp-` prefix and the never-follow-links rule.
 - **XS-27-5 — SPEC-0003:** the Architect adds a one-line pointer saying that §4.4 (AAD, KDF) is superseded by SPEC-0027 §4.4–§4.8, and registers SPEC-0027 in `docs/progress.json` and the ledger.
 - **XS-27-6 — `/AGENTS.md`:** the real-data isolation rule for agents (proposed in the handoff summary; applied by the Architect).
-- **XS-27-7 — SPEC-0006 (desktop host, already in Wave 3):** replace `StorageConfig::new(app.path().app_data_dir()?)` with `StorageConfig::production()` in release and `StorageConfig::dev(slot)` in debug, through the XS-27-1 follow-up. Until then the compatibility constructor of §4.1 keeps the release build working and refuses a debug build pointed at the production folder. Do it before any real user data exists, because `production()` uses the Local folder while `app_data_dir()` is the Roaming one on Windows.
+- **XS-27-7 — SPEC-0006 (desktop host, already in Wave 3):** *(delivered by Amendment A3, XS-27-1a.)* Replace `StorageConfig::new(app.path().app_data_dir()?)` with `StorageConfig::production()` in release and `StorageConfig::dev(slot)` in debug, through the XS-27-1 follow-up. Until then the compatibility constructor of §4.1 keeps the release build working and refuses a debug build pointed at the production folder. Do it before any real user data exists, because `production()` uses the Local folder while `app_data_dir()` is the Roaming one on Windows.
 - **XS-27-8 — SPEC-0025 and SPEC-0014 SA-8:** apply the §2 migration-numbering rule. SPEC-0025's `tests/rosetta_store.rs` should construct its store with `StorageConfig::for_test(tempdir)` once this Spec is on `main` (it may keep `StorageConfig::new` before that).
 - **XS-27-9 — SPEC-0029 and SPEC-0030 (Amendment A1):** `tests/fundamentals_pit.rs`, `tests/rates_*.rs`, `src/fundamentals/**` and `src/rates/**` should construct their stores with `StorageConfig::for_test(tempdir)` in tests, and never call `StorageConfig::new`, once this Spec is on `main`. If either Spec merges first, it may keep `StorageConfig::new`; the §6 scan skips those paths, so this Spec's gate does not depend on them.
 - **XS-27-10 — SPEC-0003 A3 (Amendment A2):** `tests/host_storage.rs` and `tests/analytical_reader.rs` construct their stores with `StorageConfig::for_test(tempdir)` once this Spec is on `main`. If A3 merges first it may keep `StorageConfig::new`, which the §6 scan skips. `ParquetWriter::from_config` carries the one `verify_isolation` line that this Spec owns (A2.2).
@@ -706,6 +778,8 @@ cargo bench -p sentinel-storage --bench storage_bench                     # rele
 git worktree add ../sentinel-0027-baseline origin/main && cargo bench --manifest-path ../sentinel-0027-baseline/Cargo.toml -p sentinel-storage --bench storage_bench && git worktree remove ../sentinel-0027-baseline   # origin/main baseline, same session
 cargo deny check
 python3 tools/check_deps.py
+cargo test -p sentinel-desktop --locked                                   # Amendment A3: the desktop still passes with the setup hunk
+python3 -c "import pathlib; t=pathlib.Path('apps/desktop/src-tauri/src/lib.rs').read_text(encoding='utf-8'); assert 'StorageConfig::for_desktop(' in t and 'StorageConfig::new(' not in t and 'app_data_dir()' not in t; print('DESKTOP_PROFILE_WIRING_OK')"
 python3 -c "import pathlib,re; src=[p for p in pathlib.Path('crates/sentinel-storage').rglob('*.rs') if 'target' not in p.parts and 'rosetta' not in p.name and tuple(p.parts[2:4]) not in (('src','rates'),('src','fundamentals')) and not (p.parts[2]=='tests' and re.match(r'(rates_.*|fundamentals_pit|host_storage|analytical_reader)\.rs$', p.name))]; bad=[str(p) for p in src if re.search(r'StorageConfig::new\s*\(', p.read_text(encoding='utf-8'))]; assert not bad, bad; bad=[str(p) for p in src if p.parts[2] in ('tests','benches') and re.search(r'StorageConfig::production\s*\(', p.read_text(encoding='utf-8'))]; assert not bad, bad; bad=[str(p) for p in src if p.parts[2] in ('tests','benches') and p.name!='isolation.rs' and 'StorageProfile::Prod' in p.read_text(encoding='utf-8')]; assert not bad, bad; print('ISOLATION_SCAN_OK')"
 python3 -c "import pathlib,re; bad=[str(p) for p in pathlib.Path('crates/sentinel-storage/src/vault').rglob('*.rs') if re.search(r'fn\s+seal\w*\s*(<[^>]*>)?\s*\([^)]*\bnonce\b', p.read_text(encoding='utf-8'), re.S)]; assert not bad, bad; print('NONCE_API_OK')"
 python3 -c "import pathlib; t=pathlib.Path('crates/sentinel-storage/src/analytical/partitions.rs').read_text(encoding='utf-8'); assert '\".sentinel-tmp-\"' in t and '.prefix(' in t and 'NamedTempFile::new_in' not in t; print('TMP_PREFIX_OK')"
@@ -882,7 +956,7 @@ All tests are offline. They create files only inside `tempfile` directories, and
   - `TMP_PREFIX_OK` is printed.
 
 **Hygiene & process**
-- [ ] `ISOLATION_SCAN_OK`, `MIGRATIONS_IMMUTABLE_OK` and `PROVENANCE_OK` are printed. `git diff --exit-code` on `crates/sentinel-storage/Cargo.toml`, `Cargo.lock` and `migrations/0001_init.sql` is empty. `python3 tools/check_deps.py` exits `0`. `cargo deny check` passes.
+- [ ] `ISOLATION_SCAN_OK`, `MIGRATIONS_IMMUTABLE_OK`, `PROVENANCE_OK` and `DESKTOP_PROFILE_WIRING_OK` (Amendment A3) are printed. `git diff --exit-code` on `crates/sentinel-storage/Cargo.toml`, `Cargo.lock` and `migrations/0001_init.sql` is empty. `python3 tools/check_deps.py` exits `0`. `cargo deny check` passes.
 - [ ] Zero `.unwrap()`, `.expect()`, `println!`, `dbg!` or locks across `.await` in `crates/sentinel-storage/src/**` outside `#[cfg(test)]`, excluding the Amendment A1 carve-outs (`src/fundamentals/**`, `src/rates/**`). `cargo clippy … -D warnings` exits `0`.
 - [ ] No error `Display` or `Debug` contains a secret. A test formats every new `StorageError` variant produced in the suites above, plus `VaultOpenReport` and `VaultAudit`, and asserts that none of the synthetic secret strings appears.
 - [ ] The existing SPEC-0003 tests (`state_vault.rs`, `analytical.rs`, `lookahead_bias.rs`) pass, changed only in their config construction. The anti-look-ahead assertions are byte-identical.
@@ -905,4 +979,4 @@ All tests are offline. They create files only inside `tempfile` directories, and
 - **Q6 — Folder and service names.** Default: production `dev.sentinel.terminal` (equal to the Tauri identifier, enforced by the drift test), dev `dev.sentinel.devprofile/<slot>`, test = tempdirs. *Recommendation:* accept. Renaming later needs a data move.
 - **Q7 — Quarantine purge.** Default: user action only, never automatic. *Recommendation:* accept. The desktop shows the quarantine with a "delete permanently" action.
 - **Q8 — Wave.** *Recommendation:* Wave 4, parallel with SPEC-0008, SPEC-0009, SPEC-0021 and SPEC-0028 M2/M3. The boundaries are disjoint except the `state/mod.rs` `MIGRATIONS` hunk shared with the SPEC-0025 side lane, which follows the §2 rebase rule, and there is no lockfile change. *(Corrected by Amendment A2.3.)* It may merge before or after SPEC-0003 A3.1 (SA-7, SA-9), which it shares serialization points with. It must merge before the SPEC-0026 host merges, and together with its Amendment A3 (the desktop profile wiring, XS-27-1a).
-- **Q9 — Debug desktop builds after this Spec.** With the compatibility constructor, a debug `cargo tauri dev` whose storage root is Tauri's production folder is refused (`ProfileRefused`) until XS-27-1 lands, so storage-backed panels show "not ready" in dev. *Recommendation:* accept: this is the PersonalBB incident guard working as intended. Schedule XS-27-1 (profile wiring in the desktop host) in the same wave; release builds are unaffected.
+- **Q9 — Debug desktop builds after this Spec.** With the compatibility constructor, a debug `cargo tauri dev` whose storage root is Tauri's production folder is refused (`ProfileRefused`) until XS-27-1 lands, so storage-backed panels show "not ready" in dev. *Recommendation:* accept: this is the PersonalBB incident guard working as intended. Schedule XS-27-1 (profile wiring in the desktop host) in the same wave; release builds are unaffected. **Resolved by Amendment A3.** XS-27-1a lands in this Spec's own PR, so a debug `cargo tauri dev` resolves `Dev` with a per-checkout slot outside the production folder and is never refused.
