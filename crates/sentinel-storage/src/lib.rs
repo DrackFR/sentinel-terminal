@@ -16,7 +16,8 @@ pub mod state;
 pub mod vault;
 
 pub use analytical::{
-    export_batch_to_arrow_ipc, AnalyticalStore, OhlcvCoverage, OhlcvProvenance, ParquetWriter,
+    export_batch_to_arrow_ipc, AnalyticalStore, ContentVersion, OhlcvCoverage, OhlcvProvenance,
+    ParquetWriter, StoredIssuerLink,
 };
 pub use config::{dev_slot_for_checkout, ReadOnlyStoragePaths, StorageConfig};
 pub use error::StorageError;

@@ -1,5 +1,6 @@
 //! DuckDB queries over immutable Parquet partitions, with Arrow IPC output.
 
+mod fundamentals;
 mod partitions;
 mod writer;
 
@@ -13,6 +14,8 @@ use arrow_ipc::writer::StreamWriter;
 use arrow_schema::{DataType, Field, Schema, SchemaRef};
 use arrow_select::concat::concat_batches;
 use duckdb::{params, params_from_iter, types::Value};
+use jiff::Timestamp;
+use sentinel_core::fundamentals::IssuerId;
 use sentinel_core::{
     macro_pit_arrow_schema, ohlcv_arrow_schema, AnalyticalBatch, AssetClass, CorporateActionEvent,
     ExtractedKpi, Figi, MacroObservation, PointInTimeQuery, RawOhlcvBar,
@@ -23,6 +26,7 @@ use crate::config::ensure_parent;
 use crate::housekeeping::{damaged_reason, DbKind};
 use crate::{pit_guard, ReadOnlyStoragePaths, StorageConfig, StorageError, StorageProfile};
 
+pub use fundamentals::{ContentVersion, StoredIssuerLink};
 pub use writer::{OhlcvCoverage, OhlcvProvenance, ParquetWriter};
 
 /// Bars of **one** file whose label is in `[start, end]` and that were knowable at
@@ -334,6 +338,149 @@ impl AnalyticalStore {
             collect_arrow(schema, stmt.stream_arrow(params_from_iter(values))?)
         }).await
     }
+
+    /// `fundamentals_facts` rows of `issuer` knowable at `as_of` (Rule D3): `known_at <=
+    /// as_of` is applied in SQL **before** the latest-row selection, so a row known later
+    /// never wins and never hides an earlier one. `concepts` restricts the concepts
+    /// (empty = all). With `latest_per_key`, one row per `(taxonomy, concept, unit,
+    /// consolidation, period_start, period_end)`: the latest known (`known_at DESC,
+    /// vintage_id DESC`, then `row_sha256 ASC`), i.e. the value "as restated" at `as_of`.
+    /// Returns the stored schema (`fundamental_facts_schema()` + `ingested_at`,
+    /// `row_sha256`); files are listed on every call (rule W3).
+    pub async fn query_fundamental_facts_arrow(
+        &self,
+        issuer: &IssuerId,
+        concepts: &[String],
+        as_of: Timestamp,
+        latest_per_key: bool,
+    ) -> Result<AnalyticalBatch, StorageError> {
+        let root = self.paths.parquet_root.clone();
+        let issuer = issuer.clone();
+        let concepts: Vec<Value> = concepts.iter().cloned().map(Value::Text).collect();
+        self.connection
+            .run(move |db| {
+                let dataset = fundamentals::Dataset::Facts;
+                let files = fundamentals::files(&root, dataset, fundamentals::Partition::Issuer(&issuer))?;
+                let mut filter = String::from("issuer_scheme = ? AND issuer_id = ?");
+                let mut values = vec![
+                    Value::List(listed(files)),
+                    Value::HugeInt(as_of.as_nanosecond()),
+                    Value::Text(issuer.scheme().to_owned()),
+                    Value::Text(issuer.value().to_owned()),
+                ];
+                if !concepts.is_empty() {
+                    filter.push_str(" AND list_contains(?, concept)");
+                    values.push(Value::List(concepts));
+                }
+                let latest = latest_per_key.then_some(
+                    "PARTITION BY taxonomy, concept, unit, consolidation, period_start, period_end                      ORDER BY known_at DESC, vintage_id DESC, row_sha256 ASC",
+                );
+                fundamentals_query(
+                    db,
+                    dataset,
+                    &filter,
+                    latest,
+                    "taxonomy, concept, unit, consolidation NULLS FIRST, period_end,                      period_start NULLS FIRST, known_at, vintage_id, row_sha256",
+                    values,
+                )
+            })
+            .await
+    }
+
+    /// The `issuer_links` row of `figi` knowable at `as_of` (at most one row: the latest
+    /// known, `known_at <= as_of` applied before the selection).
+    pub async fn query_issuer_link_arrow(
+        &self,
+        figi: &Figi,
+        as_of: Timestamp,
+    ) -> Result<AnalyticalBatch, StorageError> {
+        let root = self.paths.parquet_root.clone();
+        let figi = figi.clone();
+        self.connection
+            .run(move |db| {
+                let dataset = fundamentals::Dataset::IssuerLinks;
+                let files = fundamentals::files(&root, dataset, fundamentals::Partition::Figi(&figi))?;
+                let values = vec![
+                    Value::List(listed(files)),
+                    Value::HugeInt(as_of.as_nanosecond()),
+                    Value::Text(figi.as_str().to_owned()),
+                ];
+                fundamentals_query(
+                    db,
+                    dataset,
+                    "figi = ?",
+                    Some("PARTITION BY figi ORDER BY known_at DESC, ingested_at DESC, row_sha256 ASC"),
+                    "figi",
+                    values,
+                )
+            })
+            .await
+    }
+
+    /// The `company_profiles` row of `issuer` knowable at `as_of` (at most one row: the
+    /// latest known, `known_at <= as_of` applied before the selection).
+    pub async fn query_company_profile_arrow(
+        &self,
+        issuer: &IssuerId,
+        as_of: Timestamp,
+    ) -> Result<AnalyticalBatch, StorageError> {
+        let root = self.paths.parquet_root.clone();
+        let issuer = issuer.clone();
+        self.connection
+            .run(move |db| {
+                let dataset = fundamentals::Dataset::CompanyProfiles;
+                let files = fundamentals::files(&root, dataset, fundamentals::Partition::Issuer(&issuer))?;
+                let values = vec![
+                    Value::List(listed(files)),
+                    Value::HugeInt(as_of.as_nanosecond()),
+                    Value::Text(issuer.scheme().to_owned()),
+                    Value::Text(issuer.value().to_owned()),
+                ];
+                fundamentals_query(
+                    db,
+                    dataset,
+                    "issuer_scheme = ? AND issuer_id = ?",
+                    Some(
+                        "PARTITION BY issuer_scheme, issuer_id                          ORDER BY known_at DESC, ingested_at DESC, row_sha256 ASC",
+                    ),
+                    "issuer_id",
+                    values,
+                )
+            })
+            .await
+    }
+}
+
+/// One point-in-time read of a fundamentals dataset. Every fragment is a constant of
+/// this module; values are bound. The first two bound values are the file list and
+/// `as_of`; `WHERE known_at <= as_of` runs before `QUALIFY` (Rule D3). No file: an empty
+/// batch, without a scan.
+fn fundamentals_query(
+    db: &duckdb::Connection,
+    dataset: fundamentals::Dataset,
+    filter: &str,
+    latest: Option<&str>,
+    order_by: &str,
+    values: Vec<Value>,
+) -> Result<AnalyticalBatch, StorageError> {
+    let schema = Arc::new(dataset.stored_schema());
+    if matches!(values.first(), Some(Value::List(files)) if files.is_empty()) {
+        return empty(schema);
+    }
+    let columns: Vec<&str> = schema.fields().iter().map(|f| f.name().as_str()).collect();
+    let qualify = latest.map_or(String::new(), |window| {
+        format!("QUALIFY row_number() OVER ({window}) = 1")
+    });
+    let sql = format!(
+        "SELECT {} FROM read_parquet(?, hive_partitioning = false)          WHERE known_at <= ? AND {filter} {qualify} ORDER BY {order_by}",
+        columns.join(", ")
+    );
+    let mut stmt = db.prepare_cached(&sql)?;
+    let mut batches = Vec::new();
+    for batch in stmt.stream_arrow(params_from_iter(values))? {
+        batches.push(fundamentals::restore(&batch?, &schema)?);
+    }
+    collect_arrow(schema, batches.into_iter().map(Ok))
 }
 
 /// [`damaged_reason`] for the DuckDB file, retried for up to 5 s while Windows reports a

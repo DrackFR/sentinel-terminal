@@ -1079,6 +1079,16 @@ The real-world restatement and share-unit cases named in the PersonalBB audit (P
 - **To branch:** SPEC-0010 is merged on `main` (PR #4 with its review fixes, the PIT-gap module doc, and the A1 implementation of CS-1). The SPEC-0025 implementation is merged (core `rosetta` types available). SPEC-0003 is merged. PF-1..PF-5 are done. This Spec is `Approved`.
 - **To merge:** every §7 criterion PASSes with literal outputs in the handoff; the diff is limited to §2.1; the human stage-gate signs off. SPEC-0015, SPEC-0028 and the SPEC-0026 amendment are **not** merge preconditions (soft consumers). Sibling packages (rates, calendars, news) are not preconditions; they share no file with this diff.
 
+### 4.15 Note: vertical slice 2 reuse (live fundamentals PR1, 2026-12-09)
+
+Vertical slice 2 (live EDGAR and CVM fundamentals in `DES` and `FA`, brief approved by the Tech Lead on 2026-12-09) ships a lean subset ahead of this Spec's own implementation. It reuses the contracts below as written and changes nothing else here.
+
+- **§4.1, extended with `issuer_scheme = 'sec_cik'`.** `sentinel_core::fundamentals::IssuerId` has `SecCik` (10 zero-padded digits) beside `Cnpj`. Issuer rows are keyed by `(issuer_scheme, issuer_id)`, never by a ticker; `IssuerId::parse` accepts canonical values only.
+- **§4.2 literals.** `FundamentalsKnownAtBasis` (`sentinel_core::fundamentals::version`) carries the frozen literals and SPEC-0028 projections unchanged. EDGAR rows use `source_instant`; CVM rows use `source_precision_unspecified`, `capture_time` or `capture_floor`.
+- **§4.3.3 cases 1-3** (`classify`). Case 1: EDGAR `known_at` = the connector's acceptance-based instant; CVM rule (a), `max(source_known_at, captured_at, floor + 1 ns)`, with the frozen basis order. Case 2: nothing is written. Case 3: `vintage_id = "{id}+{12 hex}"` (`.r{k}`, smallest `k >= 2`), `known_at = max(captured_at, floor + 1 ns)`, a 48-bit prefix collision fails closed. The floor scope is every version of one CVM `(dataset, DT_REFER)`, or the accession for EDGAR. Filing keys: the accession, or `<dfp|itr|fca>:<DT_REFER>:v<VERSAO>`.
+- **Not reused:** case 4, `cvm_capture_log` and the commit join, `FirstReported`, coverage labels, and every §4.8 dataset. The slice stores three generic datasets instead (`fundamentals_facts`, `issuer_links`, `company_profiles`, in `sentinel_storage::analytical`), append-only, with `ingested_at` and the §4.9 `row_sha256` encoding. Their timestamps are stored as Int64 epoch nanoseconds and read back as `Timestamp(ns, "UTC")`, and every reader filters `known_at <= as_of` in SQL before any `QUALIFY`.
+- When this Spec is implemented, its datasets supersede the slice datasets. The slice files stay readable (append-only); any migration belongs to that implementation.
+
 ---
 
 ## 5. Performance & RAM Budget
