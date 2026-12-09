@@ -59,3 +59,32 @@ describe("WIDGETS gallery with the shell's openFunction (SPEC-0011 C3)", () => {
     m.unmount();
   });
 });
+
+describe("WIDGETS preview (review round 3: explicit as_of, nit 10 busy until painted, nit 12 PIT chip)", () => {
+  it("stays busy until the preview has painted and states the run's as_of", async () => {
+    const box = document.createElement("div");
+    document.body.append(box);
+    const m = mountWidgetsGallery(box, adaptShell(box, mountCtx("WIDGETS")), { client: demoPicked() });
+    const root = box.querySelector<HTMLElement>(".sq-gallery");
+    expect(root?.dataset["busy"]).toBe("true");
+    await until(() => box.querySelectorAll(".sq-gallery__table .ui-table__row").length === 8);
+    (box.querySelector('.ui-table__row[data-key="FSCORE"]') as HTMLElement).click();
+    expect(root?.dataset["busy"]).toBe("true");
+    await until(() => root?.dataset["busy"] === undefined);
+    expect(box.querySelectorAll(".sq-gallery__preview-body").length).toBeGreaterThan(0);
+    expect(box.querySelectorAll(".sq-gallery__preview .sq-skel").length).toBe(0);
+    expect(box.querySelector(".sq-gallery__preview-sub")?.textContent).toBe("default parameters · as of 2026-12-07 21:00 UTC · Demo data");
+    m.unmount();
+  });
+
+  it("the PIT chip uses a neutral tone, never a market colour", async () => {
+    const box = document.createElement("div");
+    document.body.append(box);
+    const m = mountWidgetsGallery(box, adaptShell(box, mountCtx("WIDGETS")), { client: demoPicked() });
+    await until(() => box.querySelectorAll(".sq-gallery__table .ui-table__row").length === 8);
+    const chips = [...box.querySelectorAll<HTMLElement>(".sq-gallery__table .ui-chip")].filter((c) => c.textContent === "PIT · lint-checked");
+    expect(chips.length).toBeGreaterThan(0);
+    for (const c of chips) expect(c.className).not.toMatch(/\b(up|down)\b|--up|--down|tone-up|tone-down/);
+    m.unmount();
+  });
+});

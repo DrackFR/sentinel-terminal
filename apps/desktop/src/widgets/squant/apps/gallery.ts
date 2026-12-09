@@ -11,7 +11,7 @@ import { demoFreshness } from "../shared/freshness";
 import { arrowInfo, renderOptions } from "../shared/arrow";
 import type { SquantEvent } from "../shared/squant-client";
 import type { AppDescription, AppRunStarted, AppSummary, OutputRendererHandle, OutputSpec, ParamSpec } from "./contracts";
-import { JOB_TOPICS } from "../shared/wire";
+import { JOB_TOPICS, META, metaValue } from "../shared/wire";
 import { mountDotApp } from "./host";
 import { defaultValue, initialValues, kindName } from "../shared/params";
 import { findRenderer } from "./renderers";
@@ -89,7 +89,24 @@ export function mountWidgetsGallery(container: HTMLElement, shell: SquantShell, 
     detailParts.push(st);
     previewBox.append(st.el);
   };
+  // Busy while the registry loads or a preview runs: the panel header shows it and capture tooling
+  // waits on the root's `data-busy` until the preview has painted (review nit 10).
+  let busyCount = 0;
+  const busy = (on: boolean): void => {
+    busyCount = Math.max(0, busyCount + (on ? 1 : -1));
+    host?.setBusy(busyCount > 0);
+    if (busyCount > 0) root.dataset["busy"] = "true";
+    else delete root.dataset["busy"];
+  };
   const paintPreview = async (desc: AppDescription): Promise<void> => {
+    busy(true);
+    try {
+      await paintPreviewRun(desc);
+    } finally {
+      busy(false);
+    }
+  };
+  const paintPreviewRun = async (desc: AppDescription): Promise<void> => {
     const seq = (previewSeq += 1);
     if (previewRun !== undefined) void client.control("studio.job.cancel", { run_id: previewRun }).catch(() => undefined);
     previewRun = undefined;
@@ -99,7 +116,8 @@ export function mountWidgetsGallery(container: HTMLElement, shell: SquantShell, 
     }
     clearPreview();
     const head = el("header", "sq-gallery__preview-head");
-    head.append(el("span", "sq-label", `Preview · .${desc.name}`), el("span", "sq-gallery__preview-sub", "default parameters · latest demo run"));
+    const sub = el("span", "sq-gallery__preview-sub", "default parameters · running…");
+    head.append(el("span", "sq-label", `Preview · .${desc.name}`), sub);
     const grid = el("div", "sq-gallery__preview-grid");
     previewBox.append(head, grid);
     const main = desc.spec.outputs.filter((o) => (o.tab ?? "") === "");
@@ -134,7 +152,14 @@ export function mountWidgetsGallery(container: HTMLElement, shell: SquantShell, 
         if (r === undefined || frame === undefined) continue;
         const body = el("div", "sq-gallery__preview-body");
         frame.replaceChildren(frame.firstChild ?? el("div"), body);
-        previewHandles.push(r.render(body, buf, renderOptions(arrowInfo(buf).metadata)));
+        const meta = arrowInfo(buf).metadata;
+        if (i === 0) {
+          // The run's explicit as_of (Rule D3; the demo client resolves "now" under the midnight rule).
+          const asOf = metaValue(meta, META.asOf);
+          sub.textContent = `default parameters · as of ${asOf !== undefined ? asOf.replace("T", " ").replace(/:00(\.0+)?Z$/, " UTC").replace(/Z$/, " UTC") : "now"}${metaValue(meta, META.demo) === "true" ? " · Demo data" : ""}`;
+          sub.title = sub.textContent;
+        }
+        previewHandles.push(r.render(body, buf, renderOptions(meta)));
       }
     } catch {
       if (seq === previewSeq) previewEmpty("Preview unavailable.", "The app did not run.");
@@ -163,13 +188,19 @@ export function mountWidgetsGallery(container: HTMLElement, shell: SquantShell, 
       return;
     }
     let desc: AppDescription;
+    // Busy from the selection on: the describe call is part of painting the preview.
+    busy(true);
     try {
       desc = await client.control<AppDescription>("studio.app.describe", { name });
     } catch {
+      busy(false);
       return;
     }
-    if (seq !== detailSeq || d.disposed) return;
-    void paintPreview(desc);
+    if (seq !== detailSeq || d.disposed) {
+      busy(false);
+      return;
+    }
+    void paintPreview(desc).finally(() => busy(false));
     const kv = KeyValue({
       dense: true,
       groups: [
@@ -336,7 +367,7 @@ export function mountWidgetsGallery(container: HTMLElement, shell: SquantShell, 
   };
 
   const load = async (): Promise<void> => {
-    host?.setBusy(true);
+    busy(true);
     try {
       apps = await client.control<AppSummary[]>("studio.app.list", {});
       if (d.disposed) return;
@@ -346,7 +377,7 @@ export function mountWidgetsGallery(container: HTMLElement, shell: SquantShell, 
     } catch {
       tableHost.replaceChildren(d.own(Statement({ lead: "App registry unavailable.", rest: "The SQuant runtime did not answer.", size: "sm" })).el);
     } finally {
-      host?.setBusy(false);
+      busy(false);
     }
   };
   void load();
