@@ -205,6 +205,6 @@ describe("heatmap and grid decode", () => {
   });
 
   it("matches the host's GRID universe sizes (≤ 40 ids per request)", () => {
-    expect(GRID_UNIVERSES.map((u) => u.items.length)).toEqual([22, 26, 30, 20]);
+    expect(GRID_UNIVERSES.map((u) => u.items.length)).toEqual([21, 26, 30, 20]);
   });
 });

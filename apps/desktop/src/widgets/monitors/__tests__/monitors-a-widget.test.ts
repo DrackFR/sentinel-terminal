@@ -197,7 +197,7 @@ describe("GRID", () => {
     await settle();
     const q = hub.queries[0];
     expect(q).toMatchObject({ dataset: "mkt.grid_bars", key: "GRID.WEI", params: { range: "1D" } });
-    expect(q?.params["ids"]?.split(",")).toHaveLength(22);
+    expect(q?.params["ids"]?.split(",")).toHaveLength(21);
     expect(painted).toContain("SPX");
     expect(painted).toContain("NKY");
     expect(text()).toContain("Demo data");

@@ -29,8 +29,15 @@ export const IBOV_TOP_TICKERS: readonly string[] = [
   "PETR3", "SBSP3", "ELET3", "SUZB3", "RENT3", "EQTL3", "RDOR3", "PRIO3", "GGBR4", "RADL3",
 ];
 
+/** WEI indices the personal-use bar source does not carry (WEI A2: TOPIX); GRID leaves them out. */
+export const GRID_NOT_CARRIED: ReadonlySet<string> = new Set(["idx:TOPIX"]);
+
 export const GRID_UNIVERSES: readonly GridUniverse[] = [
-  { key: "GRID.WEI", label: "World indices", items: WEI_CASH_INDICES.map((i) => ({ id: i.id, label: i.tkr, name: i.name })) },
+  {
+    key: "GRID.WEI",
+    label: "World indices",
+    items: WEI_CASH_INDICES.filter((i) => !GRID_NOT_CARRIED.has(i.id)).map((i) => ({ id: i.id, label: i.tkr, name: i.name })),
+  },
   { key: "GRID.GLCO", label: "Commodities", items: GLCO_CONTRACTS.map((c) => ({ id: c.id, label: c.root, name: c.name })) },
   { key: "GRID.USMEGA", label: "US mega caps", items: eq("us", US_MEGA_TICKERS) },
   { key: "GRID.IBOV", label: "Ibovespa top 20", items: eq("br", IBOV_TOP_TICKERS) },

@@ -245,13 +245,18 @@ async fn cmd_wei_world_indices_snapshot_sources_bases_and_as_of_cutoff() {
         .collect();
     assert_eq!(&order[..3], &["idx:DJI", "idx:SPX", "idx:NDX"]);
     assert_eq!(order[21], "idx:TAIEX");
+    // TOPIX is not carried by the personal-use source: it is never requested and says so.
+    let topix = row(&resp, "idx:TOPIX");
+    assert_eq!(topix["state"], "unavailable");
+    assert_eq!(topix["reason"], "NO_SOURCE");
     assert!(rows
         .iter()
+        .filter(|r| r["index_id"] != "idx:TOPIX")
         .all(|r| r["state"] == "live" && r["personal_use"] == true));
-    // One quote request carries all 22 symbols; one intraday and one daily chart each.
+    // One quote request carries the 21 symbols; one intraday and one daily chart each.
     assert_eq!(router.count("/v7/finance/quote"), 1);
-    assert_eq!(router.count("interval=15m"), 22);
-    assert_eq!(router.count("interval=1d"), 22);
+    assert_eq!(router.count("interval=15m"), 21);
+    assert_eq!(router.count("interval=1d"), 21);
     assert_eq!(
         router.count("stlouisfed"),
         0,

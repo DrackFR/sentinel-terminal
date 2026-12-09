@@ -72,6 +72,12 @@ describe("WEI columns (SPEC-0021 §4.3)", () => {
     expect(cc["%Chg"]?.["fg_mode"]).toBe("color");
     expect(cc["Value"]?.["fg_mode"]).toBeUndefined();
     expect(cc["Index"]?.["column_size_override"]).toBeGreaterThanOrEqual(120);
+    // A wide panel caps the name column; a narrow one keeps the figures inside the host.
+    const wide = viewConfig("t", columnsFor("standard", DEFAULT_TOGGLES), 1900)["columns_config"] as Record<string, Record<string, unknown>>;
+    expect(wide["Index"]?.["column_size_override"]).toBe(260);
+    const narrow = viewConfig("t", columnsFor("standard", DEFAULT_TOGGLES), 730)["columns_config"] as Record<string, Record<string, unknown>>;
+    const total = Object.values(narrow).reduce((n, c) => n + Number(c["column_size_override"] ?? 0), 0);
+    expect(total).toBeLessThanOrEqual(730 - 32);
   });
 });
 
@@ -129,6 +135,9 @@ describe("WEI rows", () => {
     expect(off?.rest).toContain("personal-use sources");
     expect(off?.rest).toContain("FRED key");
     expect(sourceStatement([row("idx:SPX", { state: "pending", last: null })])?.lead).toBe("Loading index levels.");
+    // Personal use on: NO_SOURCE names the index that source does not carry.
+    const on = sourceStatement([row("idx:SPX"), row("idx:TOPIX", { state: "unavailable", reason: "NO_SOURCE", last: null, personalUse: false, source: null })]);
+    expect(on).toEqual({ lead: "1 index has no level.", rest: "The personal-use source does not carry TOPIX." });
   });
 
   it("exchange time is HH:MM today in the exchange zone, else MM/DD", () => {

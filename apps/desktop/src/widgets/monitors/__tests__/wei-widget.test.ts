@@ -241,6 +241,8 @@ describe("WEI on host data", () => {
     await settle();
     expect(host.textContent).toContain(WEI_HOST_LEAD);
     expect(state.acquired).toBe(0);
+    // A host still starting is routine: no warning reaches the shell's status line.
+    expect(recentLogs().filter((l) => l.level === "warn" || l.level === "error")).toHaveLength(0);
     w.unmount();
   });
 
