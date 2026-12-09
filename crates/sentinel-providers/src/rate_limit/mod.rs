@@ -37,6 +37,16 @@
 //!
 //! Time uses `tokio::time::Instant`, so tests are deterministic under
 //! `tokio::time::pause`.
+//!
+//! # Multi-window limits (SPEC-0028 §4.2.6)
+//!
+//! [`CompositeLimiter`] holds one GCRA cell per [`Window`] (`cell = per / max`,
+//! `tolerance = burst * cell`, integer nanoseconds). A reservation takes the latest of
+//! every window's earliest slot and commits every window at that slot, so a window is
+//! never charged at a slot it did not grant. [`RateLimiter::from_profile_with_windows`]
+//! adds such windows to a `provider.toml` limiter (the union of §4.2.7); the 429
+//! re-pacing of the module docs moves only the primary strategy's slots (later), so
+//! the extra windows stay charged at the slots they granted.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -195,9 +205,152 @@ struct Pending {
     tat_before: Option<Instant>,
 }
 
+/// Unit counted by a [`Window`] (SPEC-0028 §4.2.6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LimitUnit {
+    /// One unit per request, whatever its cost.
+    Request,
+    /// Venue weight (Hyperliquid): the request cost.
+    Weight,
+    /// Distinct symbols (Tiingo): the request cost.
+    Symbol,
+    /// Mapping jobs (OpenFIGI): the request cost.
+    Job,
+}
+
+/// One rate window: `max` units per `per`, allowing `burst` units back to back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Window {
+    /// Units per window.
+    pub max: u32,
+    /// Window length.
+    pub per: Duration,
+    /// Units allowed back to back.
+    pub burst: u32,
+    /// What one unit counts.
+    pub unit: LimitUnit,
+}
+
+/// GCRA state of one window.
+#[derive(Debug, Clone)]
+struct WindowCell {
+    cell: Duration,
+    tolerance: Duration,
+    unit: LimitUnit,
+    tat: Option<Instant>,
+}
+
+impl WindowCell {
+    fn new(w: &Window) -> Result<Self, ProviderError> {
+        if w.max == 0 || w.per.is_zero() || w.burst == 0 {
+            return Err(invalid("window max, per and burst must be positive"));
+        }
+        let cell = w.per / w.max;
+        Ok(Self {
+            cell,
+            tolerance: cell.saturating_mul(w.burst),
+            unit: w.unit,
+            tat: None,
+        })
+    }
+
+    /// Units charged for a reservation of `cost`.
+    fn units(&self, cost: u32) -> u32 {
+        match self.unit {
+            LimitUnit::Request => 1,
+            LimitUnit::Weight | LimitUnit::Symbol | LimitUnit::Job => cost,
+        }
+    }
+
+    /// Earliest slot `>= arrival` this window grants.
+    fn earliest(&self, arrival: Instant, cost: u32) -> Instant {
+        let base = self.tat.map_or(arrival, |t| t.max(arrival));
+        let new_tat = after(base, self.cell.saturating_mul(self.units(cost)));
+        new_tat
+            .checked_sub(self.tolerance)
+            .map_or(arrival, |earliest| earliest.max(arrival))
+    }
+
+    /// Charges the window with `slot` as the arrival.
+    fn commit(&mut self, slot: Instant, cost: u32) {
+        let base = self.tat.map_or(slot, |t| t.max(slot));
+        self.tat = Some(after(base, self.cell.saturating_mul(self.units(cost))));
+    }
+}
+
+/// Earliest slot `>= arrival` granted by every window, after which all are charged.
+fn reserve_windows(windows: &mut [WindowCell], arrival: Instant, cost: u32) -> Instant {
+    let slot = windows
+        .iter()
+        .map(|w| w.earliest(arrival, cost))
+        .max()
+        .unwrap_or(arrival);
+    for w in windows.iter_mut() {
+        w.commit(slot, cost);
+    }
+    slot
+}
+
+/// Multi-window limiter (SPEC-0028 §4.2.6). Cheaply cloneable; clones share state.
+#[derive(Debug, Clone)]
+pub struct CompositeLimiter {
+    windows: Arc<Mutex<Vec<WindowCell>>>,
+    spec: Arc<[Window]>,
+}
+
+impl CompositeLimiter {
+    /// Limiter enforcing every window at once. At least one window is required.
+    pub fn new(windows: &[Window]) -> Result<Self, ProviderError> {
+        if windows.is_empty() {
+            return Err(invalid("a composite limiter needs at least one window"));
+        }
+        let cells = windows
+            .iter()
+            .map(WindowCell::new)
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Self {
+            windows: Arc::new(Mutex::new(cells)),
+            spec: windows.into(),
+        })
+    }
+
+    /// The configured windows.
+    #[must_use]
+    pub fn windows(&self) -> &[Window] {
+        &self.spec
+    }
+
+    /// Reserves `cost` units now and returns how long to wait before proceeding.
+    pub fn reserve(&self, cost: u32) -> Result<Duration, ProviderError> {
+        if cost == 0 {
+            return Err(invalid("cost must be at least 1"));
+        }
+        let now = Instant::now();
+        let slot = {
+            let mut cells = self.windows.lock().unwrap_or_else(PoisonError::into_inner);
+            reserve_windows(&mut cells, now, cost)
+        };
+        Ok(slot.saturating_duration_since(now))
+    }
+
+    /// Reserves `cost` units and sleeps (without holding any lock) until the slot.
+    /// Returns the time waited.
+    pub async fn acquire(&self, cost: u32) -> Result<Duration, ProviderError> {
+        let wait = self.reserve(cost)?;
+        if !wait.is_zero() {
+            tokio::time::sleep(wait).await;
+        }
+        Ok(wait)
+    }
+}
+
 #[derive(Debug)]
 struct State {
     strategy: Strategy,
+    /// Extra policy windows charged together with the strategy (SPEC-0028 §4.2.7).
+    extra: Vec<WindowCell>,
+    /// Configured extra windows (read-only copy for inspection).
+    extra_spec: Vec<Window>,
     /// Theoretical arrival time after the last reservation (`None` = fresh).
     tat: Option<Instant>,
     blocked_until: Option<Instant>,
@@ -225,7 +378,25 @@ impl State {
         }
         let arrival = self.blocked_until.map_or(now, |b| b.max(now));
         let tat_before = self.tat;
-        let (slot, tat) = self.strategy.step(tat_before, arrival, cost);
+        let (mut slot, mut tat) = self.strategy.step(tat_before, arrival, cost);
+        if !self.extra.is_empty() {
+            let windows_slot = self
+                .extra
+                .iter()
+                .map(|w| w.earliest(arrival, cost))
+                .max()
+                .unwrap_or(arrival);
+            if windows_slot > slot {
+                // Re-step the strategy at the later arrival so it is charged at the
+                // slot it actually grants.
+                let (s, t) = self.strategy.step(tat_before, windows_slot, cost);
+                slot = s.max(windows_slot);
+                tat = t;
+            }
+            for w in &mut self.extra {
+                w.commit(slot, cost);
+            }
+        }
         self.tat = Some(tat);
         Ok((arrival, slot, tat_before))
     }
@@ -299,6 +470,8 @@ impl RateLimiter {
             inner: Arc::new(Inner {
                 state: Mutex::new(State {
                     strategy,
+                    extra: Vec::new(),
+                    extra_spec: Vec::new(),
                     tat: None,
                     blocked_until: None,
                     consecutive_429: 0,
@@ -337,7 +510,9 @@ impl RateLimiter {
             return Err(invalid("capacity and refill rate must be positive"));
         }
         let cell = Cell::PerToken(refill_per_sec);
-        let tolerance = cell.of(capacity);
+        // SPEC-0028 §4.2.5: the tolerance is `capacity` whole (rounded) cells, so the
+        // bucket's own grants never overshoot it by a rounding nanosecond.
+        let tolerance = cell.of(1).saturating_mul(capacity);
         if tolerance > FAR_FUTURE {
             return Err(invalid("capacity / refill rate is out of range"));
         }
@@ -407,6 +582,37 @@ impl RateLimiter {
                 Self::latency_adaptive(interval, Duration::from_secs(2))
             }
         }
+    }
+
+    /// A `provider.toml` limiter plus extra policy windows (the union of SPEC-0028
+    /// §4.2.7): a reservation is released only when every window grants it.
+    pub fn from_profile_with_windows(
+        profile: &RateLimit,
+        windows: &[Window],
+    ) -> Result<Self, ProviderError> {
+        let limiter = Self::from_profile(profile)?;
+        let cells = windows
+            .iter()
+            .map(WindowCell::new)
+            .collect::<Result<Vec<_>, _>>()?;
+        {
+            let mut st = limiter.lock();
+            st.extra = cells;
+            st.extra_spec = windows.to_vec();
+        }
+        Ok(limiter)
+    }
+
+    /// Extra policy windows of this limiter (empty for a plain profile limiter).
+    #[must_use]
+    pub fn extra_windows(&self) -> Vec<Window> {
+        self.lock().extra_spec.clone()
+    }
+
+    /// Whether two handles share the same limiter state.
+    #[must_use]
+    pub fn same_as(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.inner, &other.inner)
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {

@@ -1,41 +1,74 @@
-//! [`HttpGateway`]: every outbound call acquires a rate-limiter permit first,
-//! reports latency to the limiter and retries HTTP 429 with jittered exponential
-//! backoff. Logs carry provider, host, path, status and latency only (Rule S5).
+//! [`HttpGateway`]: the single path of every outbound HTTP call (SPEC-0004 §4.2,
+//! SPEC-0028 §4.2).
+//!
+//! One logical request flows through, in order:
+//!
+//! 1. the opt-in gate of the provider's fetch mode (SPEC-0028 §4.3.5);
+//! 2. single-flight de-duplication of identical idempotent requests (§4.2.3);
+//! 3. per attempt: the circuit breaker (§4.2.2), the limiter max-wait guard (§4.2.1
+//!    rule 5), a rate-limiter permit, download admission (§4.2.4), the request budget
+//!    charge, then the transport;
+//! 4. bounded, jittered retries of idempotent requests (§4.2.1).
 //!
 //! The gateway is the **only** retry path: the production client has its internal
 //! retries disabled, so every attempt on the wire holds a limiter permit and is charged
-//! to the request budget. A 429 is registered with the limiter from the response head,
-//! before the body is read and before the permit is released.
+//! to the request budget. A 429, or a 503 with `Retry-After`, is registered with the
+//! limiter from the response head, before the body is read and before the permit is
+//! released. Logs carry provider, host, path, status and latency only (Rule S5).
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
+use rand::rngs::SmallRng;
+use rand::SeedableRng;
+use sentinel_core::ProviderId;
 use tokio::time::Instant;
 
+use super::admission::Admission;
+use super::breaker::{BreakerSnapshot, CircuitBreaker, Verdict};
+use super::retry::{RequestOptions, RetryPolicy};
+use super::single_flight::{FlightKey, SingleFlight};
 use super::transport::{
     GatewayRequest, HttpTransport, RawResponse, ReqwestTransport, ResponseHead, UserAgent,
 };
 use crate::error::ProviderError;
+use crate::policy::FetchGate;
 use crate::rate_limit::RateLimiter;
 
-/// Default number of retries after an HTTP 429.
-pub const DEFAULT_MAX_RETRIES: u32 = 4;
-
-/// Cheaply cloneable gateway (shared transport and limiter).
+/// Cheaply cloneable gateway (shared transport, limiter, breaker and in-flight table).
 #[derive(Clone)]
 pub struct HttpGateway {
     transport: Arc<dyn HttpTransport>,
     limiter: RateLimiter,
-    max_retries: u32,
+    retry: RetryPolicy,
     user_agent: Option<UserAgent>,
+    breaker: Arc<CircuitBreaker>,
+    /// `Some` when single-flight de-duplication is on (see [`HttpGateway::with_single_flight`]).
+    flights: Option<Arc<SingleFlight>>,
+    admission: Arc<Admission>,
+    fetch_gate: Option<FetchGate>,
+    rng: Arc<Mutex<SmallRng>>,
 }
 
 impl std::fmt::Debug for HttpGateway {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("HttpGateway")
-            .field("max_retries", &self.max_retries)
+            .field("retry", &self.retry)
+            .field("flights", &self.flights)
             .finish_non_exhaustive()
     }
+}
+
+/// What one attempt produced, after the breaker verdict was recorded.
+enum Attempt {
+    /// 2xx: done.
+    Done(RawResponse),
+    /// 429 or 503 with `Retry-After`: the limiter is blocked for `wait`.
+    Throttled { wait: Duration, status: u16 },
+    /// Transient (502/503/504 or a retryable transport kind): back off and retry.
+    Transient(ProviderError),
+    /// Anything else: return as is.
+    Fatal(ProviderError),
 }
 
 impl HttpGateway {
@@ -45,14 +78,22 @@ impl HttpGateway {
         Ok(Self::with_transport(Arc::new(transport), limiter))
     }
 
-    /// Gateway over any transport (tests inject a scripted one).
+    /// Gateway over any transport (tests inject a scripted one). It gets its own
+    /// breaker and the process-wide [`Admission`] caps. Single-flight is off until
+    /// [`HttpGateway::with_single_flight`]; gateways built by
+    /// `ProviderRegistry::gateway` have it on.
     #[must_use]
     pub fn with_transport(transport: Arc<dyn HttpTransport>, limiter: RateLimiter) -> Self {
         Self {
             transport,
             limiter,
-            max_retries: DEFAULT_MAX_RETRIES,
+            retry: RetryPolicy::default(),
             user_agent: None,
+            breaker: Arc::new(CircuitBreaker::new()),
+            flights: None,
+            admission: Admission::shared(),
+            fetch_gate: None,
+            rng: Arc::new(Mutex::new(SmallRng::from_rng(&mut rand::rng()))),
         }
     }
 
@@ -64,10 +105,53 @@ impl HttpGateway {
         Ok(self)
     }
 
-    /// Overrides the 429 retry budget.
+    /// Overrides the 429 retry budget ([`RetryPolicy::max_retries_throttled`]).
     #[must_use]
     pub fn with_max_retries(mut self, max_retries: u32) -> Self {
-        self.max_retries = max_retries;
+        self.retry.max_retries_throttled = max_retries;
+        self
+    }
+
+    /// Replaces the whole retry policy.
+    #[must_use]
+    pub fn with_retry_policy(mut self, retry: RetryPolicy) -> Self {
+        self.retry = retry;
+        self
+    }
+
+    /// Turns on single-flight de-duplication of identical concurrent idempotent
+    /// requests (SPEC-0028 §4.2.3). Clones made afterwards share the in-flight table.
+    #[must_use]
+    pub fn with_single_flight(mut self) -> Self {
+        self.flights = Some(Arc::new(SingleFlight::default()));
+        self
+    }
+
+    /// Shares a provider's circuit breaker (the registry holds one per provider id).
+    #[must_use]
+    pub fn with_breaker(mut self, breaker: Arc<CircuitBreaker>) -> Self {
+        self.breaker = breaker;
+        self
+    }
+
+    /// Replaces the admission controller (tests; the default is process-wide).
+    #[must_use]
+    pub fn with_admission(mut self, admission: Arc<Admission>) -> Self {
+        self.admission = admission;
+        self
+    }
+
+    /// Installs the provider's opt-in gate (SPEC-0028 §4.3.5).
+    #[must_use]
+    pub fn with_fetch_gate(mut self, gate: FetchGate) -> Self {
+        self.fetch_gate = Some(gate);
+        self
+    }
+
+    /// Seeds the jitter RNG (deterministic tests).
+    #[must_use]
+    pub fn with_rng_seed(mut self, seed: u64) -> Self {
+        self.rng = Arc::new(Mutex::new(SmallRng::seed_from_u64(seed)));
         self
     }
 
@@ -77,8 +161,45 @@ impl HttpGateway {
         &self.limiter
     }
 
-    /// Performs a rate-limited GET. Returns the body of the first `2xx` response.
+    /// The retry policy.
+    #[must_use]
+    pub fn retry_policy(&self) -> &RetryPolicy {
+        &self.retry
+    }
+
+    /// Health of this gateway's breaker.
+    #[must_use]
+    pub fn health(&self) -> BreakerSnapshot {
+        self.breaker.snapshot()
+    }
+
+    /// Performs a rate-limited, idempotent GET. Returns the body of the first `2xx`
+    /// response.
     pub async fn get(&self, req: &GatewayRequest) -> Result<RawResponse, ProviderError> {
+        self.get_with(req, RequestOptions::default()).await
+    }
+
+    /// [`HttpGateway::get`] with per-call options (e.g. a background job's longer
+    /// `max_wait`, Owner Question Q6).
+    pub async fn get_with(
+        &self,
+        req: &GatewayRequest,
+        opts: RequestOptions,
+    ) -> Result<RawResponse, ProviderError> {
+        self.dispatch(req, opts, true).await
+    }
+
+    /// Shared entry point. `idempotent` decides retries and single-flight; `get`
+    /// always passes `true` (the SPEC-0025 CS-2 `post` passes `req.idempotent`).
+    pub(crate) async fn dispatch(
+        &self,
+        req: &GatewayRequest,
+        opts: RequestOptions,
+        idempotent: bool,
+    ) -> Result<RawResponse, ProviderError> {
+        if let Some(gate) = &self.fetch_gate {
+            gate.check()?;
+        }
         let with_ua;
         let req = match (&self.user_agent, &req.user_agent) {
             (Some(ua), None) => {
@@ -90,84 +211,250 @@ impl HttpGateway {
             }
             _ => req,
         };
-        let mut attempt = 0u32;
-        loop {
-            let permit = self.limiter.acquire(req.cost).await?;
-            if let Some(budget) = &req.budget {
-                // Every attempt is billable, so charge before dispatch (not per call).
-                budget.charge()?;
+        match (&self.flights, idempotent) {
+            (Some(flights), true) => {
+                let key = FlightKey::of("GET", req, &[]);
+                flights.run(key, || self.execute(req, opts, true)).await
             }
-            // A 429 is registered as soon as its head arrives, *before* the body is read
-            // (a failed body can never skip the block) and *before* the permit is
-            // released (the next sequential request must already see the block).
-            let throttle = OnceLock::<Duration>::new();
-            let limiter = &self.limiter;
-            let on_head = |head: &ResponseHead| {
-                if head.status == 429 {
-                    throttle.get_or_init(|| limiter.on_throttled(head.retry_after));
-                }
-            };
-            let started = Instant::now();
-            let result = self.transport.execute_observed(req, &on_head).await;
-            let latency = started.elapsed();
-            self.limiter.record_latency(latency);
-            let throttled = match (throttle.get(), &result) {
-                (Some(wait), _) => Some(*wait),
-                // Defensive: a transport that never reported its head.
-                (None, Ok(r)) if r.status == 429 => Some(self.limiter.on_throttled(r.retry_after)),
-                _ => None,
-            };
-            drop(permit);
+            _ => self.execute(req, opts, idempotent).await,
+        }
+    }
 
-            if let Some(wait) = throttled {
-                // The 429 body is irrelevant: a body error does not change the outcome.
+    fn provider_id(req: &GatewayRequest) -> Result<ProviderId, ProviderError> {
+        ProviderId::new(req.provider)
+            .map_err(|_| ProviderError::InvalidConfig("invalid provider id on request".into()))
+    }
+
+    fn draw_backoff(&self, attempt: u32) -> Duration {
+        let mut rng = self.rng.lock().unwrap_or_else(PoisonError::into_inner);
+        self.retry.draw_backoff(attempt, &mut *rng)
+    }
+
+    /// The retry loop of one logical request (leader only).
+    async fn execute(
+        &self,
+        req: &GatewayRequest,
+        opts: RequestOptions,
+        idempotent: bool,
+    ) -> Result<RawResponse, ProviderError> {
+        let max_wait = opts.max_wait.unwrap_or(self.retry.max_wait);
+        let started = Instant::now();
+        let mut throttled_retries = 0u32;
+        let mut transient_retries = 0u32;
+        loop {
+            let attempt = self.attempt(req, max_wait).await?;
+            let elapsed = started.elapsed();
+            match attempt {
+                Attempt::Done(resp) => return Ok(resp),
+                Attempt::Fatal(err) => return Err(err),
+                Attempt::Throttled { wait, status } => {
+                    let throttled = ProviderError::Throttled {
+                        host: req.host(),
+                        retry_after: wait,
+                    };
+                    let (used, cap) = if status == 429 {
+                        (&mut throttled_retries, self.retry.max_retries_throttled)
+                    } else {
+                        (&mut transient_retries, self.retry.max_retries_transient)
+                    };
+                    if !idempotent || *used >= cap {
+                        return Err(if status == 429 {
+                            throttled
+                        } else {
+                            ProviderError::Status {
+                                status,
+                                host: req.host(),
+                            }
+                        });
+                    }
+                    // Rule 5: a wait beyond the per-call maximum is never slept through.
+                    if wait > max_wait || elapsed.saturating_add(wait) > self.retry.budget {
+                        return Err(throttled);
+                    }
+                    *used += 1;
+                    // No sleep here: the limiter block releases the next permit.
+                }
+                Attempt::Transient(err) => {
+                    if !idempotent || transient_retries >= self.retry.max_retries_transient {
+                        return Err(err);
+                    }
+                    let wait = self.draw_backoff(transient_retries);
+                    if wait > max_wait || elapsed.saturating_add(wait) > self.retry.budget {
+                        return Err(err);
+                    }
+                    transient_retries += 1;
+                    tracing::debug!(
+                        provider = req.provider,
+                        endpoint = %req.loggable_url(),
+                        backoff_ms = wait.as_millis() as u64,
+                        attempt = transient_retries,
+                        "transient failure; backing off"
+                    );
+                    // The retry re-acquires a limiter slot after the backoff, so a
+                    // backoff shorter than the spacing is padded to the next slot.
+                    tokio::time::sleep(wait).await;
+                }
+            }
+        }
+    }
+
+    /// One attempt: breaker, limiter guard and permit, admission, budget, transport.
+    async fn attempt(
+        &self,
+        req: &GatewayRequest,
+        max_wait: Duration,
+    ) -> Result<Attempt, ProviderError> {
+        let ticket = match self.breaker.try_acquire() {
+            Ok(ticket) => ticket,
+            Err(retry_after) => {
+                return Err(ProviderError::CircuitOpen {
+                    provider: Self::provider_id(req)?,
+                    retry_after,
+                })
+            }
+        };
+        if self.limiter.block_remaining() > max_wait {
+            // Rule 5: a limiter block longer than the per-call maximum fails fast.
+            return Err(ProviderError::Saturated {
+                host: req.host(),
+                waited: Duration::ZERO,
+            });
+        }
+        let permit = self.limiter.acquire(req.cost).await?;
+        let admitted = self.admission.admit(&req.host()).await?;
+        if let Some(budget) = &req.budget {
+            // Every attempt that reaches the wire is billable: charge before dispatch.
+            budget.charge()?;
+        }
+        // A 429 (or 503 with Retry-After) is registered as soon as its head arrives,
+        // *before* the body is read (a failed body can never skip the block) and
+        // *before* the permit is released (the next sequential request must already
+        // see the block).
+        let head_seen = OnceLock::<ResponseHead>::new();
+        let throttle = OnceLock::<Duration>::new();
+        let limiter = &self.limiter;
+        let on_head = |head: &ResponseHead| {
+            let _ = head_seen.set(*head);
+            if registers_block(head.status, head.retry_after) {
+                throttle.get_or_init(|| limiter.on_throttled(head.retry_after));
+            }
+        };
+        let sent = Instant::now();
+        let result = self.transport.execute_observed(req, &on_head).await;
+        let latency = sent.elapsed();
+        self.limiter.record_latency(latency);
+        if let Ok(resp) = &result {
+            // Defensive: a transport that never reported its head.
+            if head_seen.get().is_none() {
+                on_head(&ResponseHead {
+                    status: resp.status,
+                    retry_after: resp.retry_after,
+                });
+            }
+        }
+        drop(admitted);
+        drop(permit);
+
+        let Some(head) = head_seen.get().copied() else {
+            // No HTTP response at all: refund the budget, classify the failure.
+            if let Some(budget) = &req.budget {
+                budget.refund();
+            }
+            let err = match result {
+                Err(err) => err,
+                Ok(_) => ProviderError::Transport("transport returned no response".into()),
+            };
+            return Ok(self.transport_failure(req, err, latency, ticket));
+        };
+
+        if let Some(wait) = throttle.get().copied() {
+            ticket.record(Verdict::Unhealthy);
+            // The throttled body is irrelevant: a body error does not change the outcome.
+            if head.status == 429 {
                 tracing::warn!(
                     provider = req.provider,
                     endpoint = %req.loggable_url(),
                     backoff_ms = wait.as_millis() as u64,
                     body_ok = result.is_ok(),
-                    attempt,
                     "http 429; backing off"
                 );
-                if attempt >= self.max_retries {
-                    return Err(ProviderError::Throttled {
-                        host: req.host(),
-                        retry_after: wait,
-                    });
-                }
-                attempt += 1;
-                continue;
+            } else {
+                tracing::warn!(
+                    provider = req.provider,
+                    endpoint = %req.loggable_url(),
+                    status = head.status,
+                    backoff_ms = wait.as_millis() as u64,
+                    body_ok = result.is_ok(),
+                    "http 503 with retry-after; backing off"
+                );
             }
-
-            let resp = match result {
-                Ok(resp) => resp,
-                Err(err) => {
-                    tracing::warn!(
-                        provider = req.provider,
-                        endpoint = %req.loggable_url(),
-                        latency_ms = latency.as_millis() as u64,
-                        "transport failure"
-                    );
-                    return Err(err);
-                }
-            };
-            tracing::debug!(
-                provider = req.provider,
-                endpoint = %req.loggable_url(),
-                status = resp.status,
-                latency_ms = latency.as_millis() as u64,
-                "http response"
-            );
-            if (200..=299).contains(&resp.status) {
-                self.limiter.on_success();
-                return Ok(resp);
-            }
-            return Err(ProviderError::Status {
-                status: resp.status,
-                host: req.host(),
+            return Ok(Attempt::Throttled {
+                wait,
+                status: head.status,
             });
         }
+
+        let resp = match result {
+            Ok(resp) => resp,
+            // The head arrived but the body failed (or another failure after the head).
+            Err(err) => return Ok(self.transport_failure(req, err, latency, ticket)),
+        };
+        tracing::debug!(
+            provider = req.provider,
+            endpoint = %req.loggable_url(),
+            status = resp.status,
+            latency_ms = latency.as_millis() as u64,
+            "http response"
+        );
+        let verdict = Verdict::of_status(resp.status);
+        ticket.record(verdict);
+        if (200..=299).contains(&resp.status) {
+            self.limiter.on_success();
+            return Ok(Attempt::Done(resp));
+        }
+        let err = ProviderError::Status {
+            status: resp.status,
+            host: req.host(),
+        };
+        if matches!(resp.status, 502..=504) {
+            Ok(Attempt::Transient(err))
+        } else {
+            Ok(Attempt::Fatal(err))
+        }
     }
+
+    fn transport_failure(
+        &self,
+        req: &GatewayRequest,
+        err: ProviderError,
+        latency: Duration,
+        ticket: super::breaker::BreakerTicket,
+    ) -> Attempt {
+        tracing::warn!(
+            provider = req.provider,
+            endpoint = %req.loggable_url(),
+            latency_ms = latency.as_millis() as u64,
+            kind = ?err.transport_kind(),
+            "transport failure"
+        );
+        match err.transport_kind() {
+            Some(kind) if kind.retried() => {
+                ticket.record(Verdict::Unhealthy);
+                Attempt::Transient(err)
+            }
+            // TLS, invalid URL and unclassified failures: not retried, not counted.
+            _ => {
+                drop(ticket);
+                Attempt::Fatal(err)
+            }
+        }
+    }
+}
+
+/// Whether a response head blocks the shared limiter: any 429, and a 503 that
+/// carries `Retry-After` (SPEC-0028 §4.2.1 rule 7).
+fn registers_block(status: u16, retry_after: Option<Duration>) -> bool {
+    status == 429 || (status == 503 && retry_after.is_some())
 }
 
 #[cfg(test)]
@@ -176,11 +463,66 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
+    use crate::error::TransportKind;
     use crate::http::{Auth, ScriptedTransport, SecretString};
 
     fn gateway(t: &ScriptedTransport) -> HttpGateway {
         let rl = RateLimiter::token_bucket(100, 100.0).unwrap();
         HttpGateway::with_transport(Arc::new(t.clone()), rl)
+    }
+
+    // SPEC-0028 §4.2.10 row 24 (the public `post` lands with SPEC-0025 CS-2): the
+    // shared entry point already honours `idempotent = false`.
+    #[tokio::test(start_paused = true)]
+    async fn sf_post_not_deduplicated() {
+        let t = ScriptedTransport::new();
+        for _ in 0..3 {
+            t.push_after(Duration::from_millis(10), RawResponse::ok("{}"));
+        }
+        let gw = gateway(&t).with_single_flight();
+        let req = GatewayRequest::new("demo", "https://x.test/submit")
+            .unwrap()
+            .with_idempotent(false);
+        let (a, b, c) = tokio::join!(
+            gw.dispatch(&req, RequestOptions::default(), false),
+            gw.dispatch(&req, RequestOptions::default(), false),
+            gw.dispatch(&req, RequestOptions::default(), false),
+        );
+        a.unwrap();
+        b.unwrap();
+        c.unwrap();
+        assert_eq!(
+            t.requests().len(),
+            3,
+            "non-idempotent calls are never merged"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn gw_non_idempotent_request_not_retried() {
+        for first in [Err(TransportKind::Connect), Ok(503_u16), Ok(429), Ok(502)] {
+            let t = ScriptedTransport::new();
+            match first {
+                Err(kind) => t.push_transport_error(kind),
+                Ok(status) => t.push(RawResponse {
+                    status,
+                    retry_after: None,
+                    body: vec![],
+                }),
+            }
+            t.push(RawResponse::ok("never reached"));
+            let gw = gateway(&t);
+            let req = GatewayRequest::new("demo", "https://x.test/submit")
+                .unwrap()
+                .with_idempotent(false);
+            assert!(!req.idempotent);
+            let err = gw
+                .dispatch(&req, RequestOptions::default(), false)
+                .await
+                .unwrap_err();
+            assert!(!matches!(err, ProviderError::CircuitOpen { .. }), "{err:?}");
+            assert_eq!(t.requests().len(), 1, "{first:?}: exactly one attempt");
+        }
     }
 
     #[tokio::test(start_paused = true)]
@@ -327,10 +669,12 @@ mod tests {
         let gw = HttpGateway::with_transport(Arc::new(t.clone()), rl);
         let t0 = Instant::now();
         let mut handles = Vec::new();
-        for _ in 0..2 {
+        for i in 0..2 {
             let gw = gw.clone();
             handles.push(tokio::spawn(async move {
-                let req = GatewayRequest::new("uspto", "https://example.invalid/x").unwrap();
+                // Distinct URLs: identical concurrent GETs would share one flight.
+                let url = format!("https://example.invalid/x{i}");
+                let req = GatewayRequest::new("uspto", &url).unwrap();
                 gw.get(&req).await.unwrap();
             }));
             tokio::task::yield_now().await;

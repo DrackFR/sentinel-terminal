@@ -13,7 +13,7 @@ use reqwest::header::HeaderValue;
 use reqwest::Url;
 
 use super::secret::{SecretString, REDACTED};
-use crate::error::ProviderError;
+use crate::error::{ProviderError, TransportKind};
 use crate::official::clock::{system_clock, Clock};
 use crate::rate_limit::MAX_RETRY_AFTER;
 
@@ -54,10 +54,18 @@ impl fmt::Debug for Auth {
 }
 
 /// Per-request quota hook (e.g. Brapi's monthly allowance). The gateway calls
-/// [`RequestBudget::charge`] before **every** transport dispatch, retries included.
+/// [`RequestBudget::charge`] before **every** transport dispatch, retries included,
+/// and [`RequestBudget::refund`] when that attempt got no HTTP response (transport
+/// failure before a response head), so a budget that implements `refund` counts
+/// exactly one unit per response received (SPEC-0028 §4.2.8). An attempt refused by
+/// the circuit breaker, the limiter guard or admission is never charged.
 pub trait RequestBudget: Send + Sync {
     /// Charges one outbound attempt; `Err` blocks the dispatch.
     fn charge(&self) -> Result<(), ProviderError>;
+
+    /// Returns the charge of an attempt that received no HTTP response. The default
+    /// keeps the charge (budgets that bill every attempt on the wire).
+    fn refund(&self) {}
 }
 
 /// One outbound GET. `url` and `query` must contain no secrets; credentials go in `auth`.
@@ -79,6 +87,11 @@ pub struct GatewayRequest {
     pub(crate) user_agent: Option<UserAgent>,
     /// Optional quota charged on every attempt.
     pub budget: Option<Arc<dyn RequestBudget>>,
+    /// Whether the request may be retried and de-duplicated (SPEC-0028 §4.2.1 rule 2).
+    /// Defaults to `true`. `HttpGateway::get` always treats a request as idempotent; a
+    /// POST (SPEC-0025 CS-2) is non-idempotent unless the caller sets
+    /// [`GatewayRequest::with_idempotent`]`(true)`.
+    pub idempotent: bool,
 }
 
 /// Maximum accepted `User-Agent` length.
@@ -157,10 +170,12 @@ fn loggable(url: &Url) -> String {
 }
 
 impl GatewayRequest {
-    /// New request with cost 1 and no credential.
+    /// New request with cost 1, no credential and `idempotent = true`.
+    ///
+    /// An unparsable URL yields the fixed [`ProviderError::invalid_url`] error, which
+    /// never chains the parser error (it may echo the URL, SPEC-0028 §4.1).
     pub fn new(provider: &'static str, url: &str) -> Result<Self, ProviderError> {
-        let url =
-            Url::parse(url).map_err(|e| ProviderError::Unsupported(format!("invalid url: {e}")))?;
+        let url = Url::parse(url).map_err(|_| ProviderError::invalid_url())?;
         Ok(Self {
             provider,
             url,
@@ -169,7 +184,15 @@ impl GatewayRequest {
             cost: 1,
             user_agent: None,
             budget: None,
+            idempotent: true,
         })
+    }
+
+    /// Marks the request as idempotent (retried, de-duplicated) or not.
+    #[must_use]
+    pub fn with_idempotent(mut self, idempotent: bool) -> Self {
+        self.idempotent = idempotent;
+        self
     }
 
     /// Adds a non-secret query parameter.
@@ -258,6 +281,7 @@ impl fmt::Debug for GatewayRequest {
             .field("url", &self.loggable_url())
             .field("auth", &self.auth)
             .field("cost", &self.cost)
+            .field("idempotent", &self.idempotent)
             .finish_non_exhaustive()
     }
 }
@@ -414,7 +438,7 @@ impl ReqwestTransport {
     fn from_builder(builder: reqwest::ClientBuilder) -> Result<Self, ProviderError> {
         let client = builder
             .build()
-            .map_err(|e| ProviderError::Transport(e.without_url().to_string()))?;
+            .map_err(|e| ProviderError::InvalidConfig(e.without_url().to_string()))?;
         Ok(Self {
             client,
             clock: system_clock(),
@@ -465,7 +489,7 @@ impl HttpTransport for ReqwestTransport {
             }
             let resp = NoDiagnostics(Box::pin(builder.send()))
                 .await
-                .map_err(|e| ProviderError::Transport(e.without_url().to_string()))?;
+                .map_err(classify_send_error)?;
             let head = ResponseHead {
                 status: resp.status().as_u16(),
                 retry_after: resp
@@ -479,7 +503,14 @@ impl HttpTransport for ReqwestTransport {
             on_head(&head);
             let body = NoDiagnostics(Box::pin(resp.bytes()))
                 .await
-                .map_err(|e| ProviderError::Transport(e.without_url().to_string()))?
+                .map_err(|e| {
+                    let kind = if e.is_timeout() {
+                        TransportKind::Timeout
+                    } else {
+                        TransportKind::BodyRead
+                    };
+                    ProviderError::transport(kind, e.without_url())
+                })?
                 .to_vec();
             Ok(RawResponse {
                 status: head.status,
@@ -488,6 +519,47 @@ impl HttpTransport for ReqwestTransport {
             })
         })
     }
+}
+
+/// Whether a TLS (rustls) error appears anywhere in the source chain, including inside
+/// `std::io::Error` wrappers (whose `source()` skips the wrapped error).
+fn is_tls_error(err: &(dyn std::error::Error + 'static)) -> bool {
+    let mut cur = Some(err);
+    while let Some(e) = cur {
+        if e.downcast_ref::<rustls::Error>().is_some() {
+            return true;
+        }
+        if let Some(inner) = e
+            .downcast_ref::<std::io::Error>()
+            .and_then(std::io::Error::get_ref)
+        {
+            if is_tls_error(inner) {
+                return true;
+            }
+        }
+        cur = e.source();
+    }
+    false
+}
+
+/// Maps a `send()` failure to a classified, URL-free [`ProviderError`] (SPEC-0028 §4.1).
+fn classify_send_error(e: reqwest::Error) -> ProviderError {
+    if e.is_builder() {
+        // Unsupported scheme or malformed URL: fixed text, never chained.
+        return ProviderError::invalid_url();
+    }
+    let kind = if is_tls_error(&e) {
+        TransportKind::Tls
+    } else if e.is_timeout() {
+        TransportKind::Timeout
+    } else if e.is_connect() {
+        TransportKind::Connect
+    } else if e.is_body() || e.is_decode() {
+        TransportKind::BodyRead
+    } else {
+        TransportKind::Reset
+    };
+    ProviderError::transport(kind, e.without_url())
 }
 
 /// Polls the wrapped future with `tracing` disabled, so client-side transport
@@ -536,11 +608,14 @@ impl fmt::Debug for RecordedRequest {
     }
 }
 
+/// One scripted step: an optional virtual delay, then the outcome.
+type Step = (Duration, Result<RawResponse, ProviderError>);
+
 /// Deterministic in-memory transport: pops scripted responses in order and records
 /// every request. Used by the offline contract tests (zero network).
 #[derive(Default, Clone)]
 pub struct ScriptedTransport {
-    script: Arc<Mutex<VecDeque<Result<RawResponse, String>>>>,
+    script: Arc<Mutex<VecDeque<Step>>>,
     seen: Arc<Mutex<Vec<RecordedRequest>>>,
 }
 
@@ -551,20 +626,46 @@ impl ScriptedTransport {
         Self::default()
     }
 
-    /// Queues a response.
-    pub fn push(&self, resp: RawResponse) {
+    fn push_step(&self, delay: Duration, outcome: Result<RawResponse, ProviderError>) {
         self.script
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .push_back(Ok(resp));
+            .push_back((delay, outcome));
     }
 
-    /// Queues a transport failure.
+    /// Queues a response.
+    pub fn push(&self, resp: RawResponse) {
+        self.push_step(Duration::ZERO, Ok(resp));
+    }
+
+    /// Queues a response delivered after `delay` (virtual time under a paused clock).
+    pub fn push_after(&self, delay: Duration, resp: RawResponse) {
+        self.push_step(delay, Ok(resp));
+    }
+
+    /// Queues an **unclassified** transport failure (never retried, never counted by
+    /// the breaker).
     pub fn push_error(&self, message: &str) {
-        self.script
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push_back(Err(message.to_owned()));
+        self.push_step(
+            Duration::ZERO,
+            Err(ProviderError::Transport(message.to_owned())),
+        );
+    }
+
+    /// Queues a classified transport failure (SPEC-0028 §4.1).
+    pub fn push_transport_error(&self, kind: TransportKind) {
+        self.push_step(
+            Duration::ZERO,
+            Err(ProviderError::transport(kind, "scripted failure")),
+        );
+    }
+
+    /// Queues a classified transport failure raised after `delay`.
+    pub fn push_transport_error_after(&self, delay: Duration, kind: TransportKind) {
+        self.push_step(
+            delay,
+            Err(ProviderError::transport(kind, "scripted failure")),
+        );
     }
 
     /// Requests received so far.
@@ -609,8 +710,12 @@ impl HttpTransport for ScriptedTransport {
         };
         Box::pin(async move {
             match next {
-                Some(Ok(resp)) => Ok(resp),
-                Some(Err(msg)) => Err(ProviderError::Transport(msg)),
+                Some((delay, outcome)) => {
+                    if !delay.is_zero() {
+                        tokio::time::sleep(delay).await;
+                    }
+                    outcome
+                }
                 None => Err(ProviderError::Transport(
                     "scripted transport exhausted".into(),
                 )),
@@ -819,7 +924,11 @@ mod tests {
             Arc::new(transport),
             RateLimiter::token_bucket(10, 10.0).unwrap(),
         )
-        .with_max_retries(0);
+        .with_retry_policy(crate::http::RetryPolicy {
+            max_retries_throttled: 0,
+            max_retries_transient: 0,
+            ..crate::http::RetryPolicy::default()
+        });
         let req = GatewayRequest::new("loopback", &url)
             .unwrap()
             .with_budget(Arc::clone(&budget) as Arc<dyn RequestBudget>);
@@ -827,6 +936,7 @@ mod tests {
         // One gateway call, one budget charge, exactly one wire request.
         let err = gw.get(&req).await.unwrap_err();
         assert!(matches!(err, ProviderError::Transport(_)), "{err:?}");
+        assert_eq!(err.transport_kind(), Some(TransportKind::Reset), "{err:?}");
         assert_eq!(budget.0.load(Ordering::SeqCst), 1);
         assert_eq!(streams.load(Ordering::SeqCst), 1, "no hidden client retry");
 

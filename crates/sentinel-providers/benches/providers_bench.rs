@@ -5,17 +5,27 @@
 //!   parser itself never accumulates records.
 //! * `rate_limiter_acquire_uncontended`: permit acquisition hot path (budget: p95 < 5 us).
 //! * `sonic_rs_parse_10k_obs`: 10,000 ALFRED observations (budget: < 10 ms).
+//! * `gateway_overhead`: one GET through breaker, single-flight, admission and a
+//!   never-waiting limiter over an instant scripted transport (SPEC-0028 §5: p50 <= 20 us,
+//!   transport excluded; the scripted push is inside the timed loop, so this is an
+//!   upper bound).
+//! * `redact_4k`: `redact_text` on a 4 KiB error string (SPEC-0028 §5: <= 50 us).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::future::Future;
 use std::hint::black_box;
 use std::pin::pin;
+use std::sync::Arc;
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
 use criterion::{criterion_group, criterion_main, Criterion};
 use jiff::Timestamp;
 use sentinel_core::{ProviderId, SeriesId};
+use sentinel_providers::http::{
+    redact_text, Admission, GatewayRequest, HttpGateway, RawResponse, ScriptedTransport,
+    SecretString,
+};
 use sentinel_providers::official::b3_cotahist::parser::{for_each_quote, format_quote_line};
 use sentinel_providers::official::fred_alfred::{parse_observations, FredQuery, REALTIME_EPOCH};
 use sentinel_providers::RateLimiter;
@@ -121,9 +131,54 @@ fn bench_sonic(c: &mut Criterion) {
     });
 }
 
+fn bench_gateway_overhead(c: &mut Criterion) {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    let t = ScriptedTransport::new();
+    let gw = HttpGateway::with_transport(
+        Arc::new(t.clone()),
+        RateLimiter::token_bucket(u32::MAX, 1.0e12).unwrap(),
+    )
+    .with_admission(Arc::new(Admission::new()))
+    .with_single_flight();
+    let req = GatewayRequest::new("bench", "https://x.test/v1/data?series=GDP").unwrap();
+    c.bench_function("gateway_overhead", |b| {
+        b.iter(|| {
+            t.push(RawResponse::ok(Vec::new()));
+            let resp = rt.block_on(gw.get(black_box(&req))).unwrap();
+            black_box(resp.status)
+        });
+    });
+}
+
+fn error_text_4k() -> String {
+    let mut s = String::with_capacity(4096);
+    let mut i = 0;
+    while s.len() < 4096 - 160 {
+        s.push_str(&format!(
+            "attempt {i}: GET https://x.test/v1/data?series=GDP&api_key=S3cr3tT0kenValue              failed: connection reset; Authorization: Bearer abc{i}
+"
+        ));
+        i += 1;
+    }
+    s.truncate(4096);
+    s
+}
+
+fn bench_redact(c: &mut Criterion) {
+    let text = error_text_4k();
+    let secret = SecretString::new("S3cr3tT0kenValue");
+    c.bench_function("redact_4k", |b| {
+        b.iter(|| black_box(redact_text(black_box(&text), &[&secret])).len());
+    });
+}
+
 criterion_group! {
     name = benches;
     config = Criterion::default().sample_size(100);
-    targets = bench_cotahist, bench_rate_limiter, bench_sonic
+    targets = bench_cotahist, bench_rate_limiter, bench_sonic, bench_gateway_overhead,
+        bench_redact
 }
 criterion_main!(benches);
