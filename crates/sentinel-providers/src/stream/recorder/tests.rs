@@ -2337,11 +2337,16 @@ async fn recovery_drops_kalshi_spans_and_never_writes_kalshi_partitions() {
     )
     .unwrap();
     let before = tree(&kx_dir);
+    // Leftover temporary data is removed by recovery step 2, like every `*.tmp`.
+    let kx_tmp = kx_dir.join("seg-00000000000000000002-000002.parquet.tmp");
+    fs::write(&kx_tmp, b"earlier temporary bytes").unwrap();
 
     // Restart after the day ended: downtime marks, seal and retention all run.
     let restart = T0 + DAY + GRACE + 3_600 * NS;
     clock.set(restart);
     let r2 = Rig::spawn(&root, &clock, |_| {}).await.unwrap();
+    assert!(!kx_tmp.exists());
+    assert_eq!(r2.h().stats().recovery.tmp_removed, 1);
     // `spawn` rewrote `state.json` at once, before any flush.
     let state_bytes = fs::read(&state_path).unwrap();
     assert!(!contains(&state_bytes, b"KXBTCD"));
@@ -2359,7 +2364,7 @@ async fn recovery_drops_kalshi_spans_and_never_writes_kalshi_partitions() {
     r2.flush_at(restart + NS).await.unwrap();
     r2.shutdown_at(restart + 2 * NS).await;
 
-    // The Polymarket day was sealed; the Kalshi partition is byte-identical.
+    // The Polymarket day was sealed; the Kalshi partition's other files are untouched.
     assert!(pm_dir.join("_v0001.manifest.json").exists());
     assert_eq!(tree(&kx_dir), before);
     let state: RecorderState = from_bytes(&fs::read(&state_path).unwrap(), "test").unwrap();
