@@ -6,17 +6,16 @@ sq_rd AS (
   GROUP BY c.date, c.eval_ts_ns
 ),
 u1 AS (
-  SELECT r.d, x.figi FROM sq_rd r CROSS JOIN (SELECT unnest([$2::VARCHAR]) AS figi) x
+  SELECT r.d, r.cut, x.figi FROM sq_rd r CROSS JOIN (SELECT unnest([$2::VARCHAR]) AS figi) x
 ),
 f2 AS (
   SELECT row_number() OVER (ORDER BY u.d, u.figi) AS fk, 0 AS pk, u.d, u.figi, 0 AS ps, u.d AS t, r.tts, r.cut, 0 AS k, r.m1
-  FROM u1 u JOIN sq_rd r ON r.d = u.d
+  FROM u1 u JOIN sq_rd r ON r.d = u.d AND r.cut = u.cut
 ),
 ds_bars AS (
   SELECT x.figi, CAST(DATE '1970-01-01' + CAST(x.timestamp_ns // 86400000000000 AS INTEGER) AS DATE) AS day, x.timestamp_ns, x.open, x.high, x.low, x.close, x.volume, x.known_at_ns
   FROM read_parquet('/sentinel/data/parquet/raw_ohlcv/**/*.parquet', hive_partitioning = true, union_by_name = true) x
   WHERE x.known_at_ns <= $1::BIGINT AND x.year BETWEEN $3::BIGINT AND $4::BIGINT AND x.figi IN ($2::VARCHAR)
-  QUALIFY row_number() OVER (PARTITION BY x.figi, x.timestamp_ns ORDER BY x.known_at_ns) = 1
 ),
 ds_ca AS (
   SELECT e.figi, e.kind, e.ex_date, e.known_at, e.ratio_numerator AS rn, e.ratio_denominator AS rd, e.cash_amount, e.currency, CAST(date_diff('day', DATE '1970-01-01', e.ex_date) AS BIGINT) * 86400000000000 AS ex_ns
@@ -24,16 +23,15 @@ ds_ca AS (
   WHERE e.known_at <= $1::BIGINT AND e.year >= $5::BIGINT AND e.figi IN ($2::VARCHAR)
 ),
 sq_caf AS (
-  SELECT e.figi, e.kind, e.ex_date, e.known_at, e.ex_ns, pb.known_at_ns AS prev_ka,
-    CASE WHEN e.kind IN ('split', 'bonus') THEN CASE WHEN e.rn > 0 AND e.rd > 0 AND isfinite(e.rn) AND isfinite(e.rd) AND e.rn / e.rd > 1 THEN e.rd / e.rn END WHEN e.kind = 'reverse_split' THEN CASE WHEN e.rn > 0 AND e.rd > 0 AND isfinite(e.rn) AND isfinite(e.rd) AND e.rn / e.rd < 1 THEN e.rd / e.rn END ELSE 1.0 END AS sf,
-    CASE WHEN e.kind IN ('split', 'bonus') THEN CASE WHEN e.rn > 0 AND e.rd > 0 AND isfinite(e.rn) AND isfinite(e.rd) AND e.rn / e.rd > 1 THEN e.rd / e.rn END WHEN e.kind = 'reverse_split' THEN CASE WHEN e.rn > 0 AND e.rd > 0 AND isfinite(e.rn) AND isfinite(e.rd) AND e.rn / e.rd < 1 THEN e.rd / e.rn END WHEN e.kind IN ('dividend', 'jcp') THEN CASE WHEN pb.close IS NULL THEN 1.0 WHEN e.cash_amount > 0 AND isfinite(e.cash_amount) AND pb.close > 0 AND e.cash_amount < pb.close THEN 1.0 - e.cash_amount / pb.close END ELSE 1.0 END AS tf
+  SELECT e.figi, e.kind, e.ex_date, e.known_at, e.ex_ns, e.cash_amount, pb.pts, pb.pka,
+    CASE WHEN e.kind IN ('split', 'bonus') THEN CASE WHEN e.rn > 0 AND e.rd > 0 AND isfinite(e.rn) AND isfinite(e.rd) AND e.rn / e.rd > 1 THEN e.rd / e.rn END WHEN e.kind = 'reverse_split' THEN CASE WHEN e.rn > 0 AND e.rd > 0 AND isfinite(e.rn) AND isfinite(e.rd) AND e.rn / e.rd < 1 THEN e.rd / e.rn END ELSE 1.0 END AS sf
   FROM ds_ca e
-  LEFT JOIN LATERAL (SELECT b.close, b.known_at_ns FROM ds_bars b WHERE b.figi = e.figi AND b.timestamp_ns < e.ex_ns ORDER BY b.timestamp_ns DESC LIMIT 1) pb ON TRUE
+  LEFT JOIN LATERAL (SELECT b.timestamp_ns AS pts, min(b.known_at_ns) AS pka FROM ds_bars b WHERE b.figi = e.figi AND b.timestamp_ns < e.ex_ns GROUP BY b.timestamp_ns ORDER BY b.timestamp_ns DESC LIMIT 1) pb ON TRUE
 ),
 n3 AS (
   SELECT f.fk, s.v, s.dt, s.ka, s.pe, s.vi, s.cu, s.fy, s.fp, s.q
   FROM f2 f
-  LEFT JOIN LATERAL (SELECT b.close * (SELECT CASE WHEN count(*) = 0 THEN 1.0 WHEN bool_or(e.tf IS NULL) THEN NULL ELSE product(e.tf) END FROM sq_caf e WHERE e.figi = f.figi AND e.ex_date > f.t AND e.known_at <= f.cut AND e.ex_ns <= f.cut AND (e.kind NOT IN ('dividend', 'jcp') OR e.prev_ka IS NULL OR e.prev_ka <= f.cut)) AS v, b.day AS dt, b.known_at_ns AS ka, CAST(NULL AS DATE) AS pe, CAST(NULL AS VARCHAR) AS vi, CAST(NULL AS VARCHAR) AS cu, CAST(NULL AS BIGINT) AS fy, CAST(NULL AS VARCHAR) AS fp, CAST(NULL AS VARCHAR[]) AS q FROM ds_bars b WHERE b.figi = f.figi AND b.day = f.t AND b.known_at_ns <= f.cut ORDER BY b.timestamp_ns DESC LIMIT 1) s ON TRUE
+  LEFT JOIN LATERAL (SELECT b.close * (SELECT CASE WHEN count(*) = 0 THEN 1.0 WHEN bool_or(z.x IS NULL) THEN NULL ELSE product(z.x) END FROM (SELECT CASE WHEN e.kind IN ('dividend', 'jcp') THEN CASE WHEN e.pts IS NULL THEN 1.0 WHEN e.cash_amount > 0 AND isfinite(e.cash_amount) AND pc.close > 0 AND e.cash_amount < pc.close THEN 1.0 - e.cash_amount / pc.close END ELSE e.sf END AS x FROM sq_caf e LEFT JOIN LATERAL (SELECT b.close FROM ds_bars b WHERE b.figi = e.figi AND b.timestamp_ns = e.pts AND b.known_at_ns <= f.cut ORDER BY b.known_at_ns DESC LIMIT 1) pc ON TRUE WHERE e.figi = f.figi AND e.ex_date > f.t AND e.known_at <= f.cut AND e.ex_ns <= f.cut AND (e.kind NOT IN ('dividend', 'jcp') OR e.pts IS NULL OR e.pka <= f.cut)) z) AS v, b.day AS dt, b.known_at_ns AS ka, CAST(NULL AS DATE) AS pe, CAST(NULL AS VARCHAR) AS vi, CAST(NULL AS VARCHAR) AS cu, CAST(NULL AS BIGINT) AS fy, CAST(NULL AS VARCHAR) AS fp, CAST(NULL AS VARCHAR[]) AS q FROM ds_bars b WHERE b.figi = f.figi AND b.day = f.t AND b.known_at_ns <= f.cut ORDER BY b.timestamp_ns DESC, b.known_at_ns DESC LIMIT 1) s ON TRUE
 ),
 res AS (
   SELECT f.d AS c0, f.figi AS c1, n3.v AS c2, nullif(array_to_string(list_sort(list_distinct(flatten([coalesce(n3.q, [])]))), ','), '') AS c3, f.d AS h_d, f.figi AS h_id, f.ps AS h_ps

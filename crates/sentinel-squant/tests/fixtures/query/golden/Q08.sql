@@ -11,25 +11,24 @@ ds_idx AS (
   WHERE x.known_at <= $1::BIGINT AND x.index_id = $2::VARCHAR
 ),
 u1 AS (
-  SELECT y.d, y.figi FROM (SELECT r.d, x.figi, x.valid_to, row_number() OVER (PARTITION BY r.d, x.figi, x.valid_from ORDER BY x.known_at DESC) AS rn
+  SELECT y.d, y.cut, y.figi FROM (SELECT r.d, r.cut, x.figi, x.valid_from, x.valid_to, row_number() OVER (PARTITION BY r.d, r.cut, x.figi, x.valid_from ORDER BY x.known_at DESC) AS rn
     FROM sq_rd r JOIN ds_idx x ON x.index_id = $2::VARCHAR AND x.known_at <= r.cut AND x.valid_from <= r.d) y
   WHERE y.rn = 1 AND (y.valid_to IS NULL OR y.valid_to > y.d)
-  GROUP BY y.d, y.figi
+  GROUP BY y.d, y.cut, y.figi
 ),
 f2 AS (
   SELECT row_number() OVER (ORDER BY u.d, u.figi) AS fk, 0 AS pk, u.d, u.figi, 0 AS ps, u.d AS t, r.tts, r.cut, 0 AS k, r.m1
-  FROM u1 u JOIN sq_rd r ON r.d = u.d
+  FROM u1 u JOIN sq_rd r ON r.d = u.d AND r.cut = u.cut
 ),
 ds_bars AS (
   SELECT x.figi, CAST(DATE '1970-01-01' + CAST(x.timestamp_ns // 86400000000000 AS INTEGER) AS DATE) AS day, x.timestamp_ns, x.open, x.high, x.low, x.close, x.volume, x.known_at_ns
   FROM read_parquet('/sentinel/data/parquet/raw_ohlcv/**/*.parquet', hive_partitioning = true, union_by_name = true) x
   WHERE x.known_at_ns <= $1::BIGINT AND x.year BETWEEN $3::BIGINT AND $4::BIGINT
-  QUALIFY row_number() OVER (PARTITION BY x.figi, x.timestamp_ns ORDER BY x.known_at_ns) = 1
 ),
 n3 AS (
   SELECT f.fk, s.v, s.dt, s.ka, s.pe, s.vi, s.cu, s.fy, s.fp, s.q
   FROM f2 f
-  LEFT JOIN LATERAL (SELECT b.close AS v, b.day AS dt, b.known_at_ns AS ka, CAST(NULL AS DATE) AS pe, CAST(NULL AS VARCHAR) AS vi, CAST(NULL AS VARCHAR) AS cu, CAST(NULL AS BIGINT) AS fy, CAST(NULL AS VARCHAR) AS fp, CAST(NULL AS VARCHAR[]) AS q FROM ds_bars b WHERE b.figi = f.figi AND b.day = f.t AND b.known_at_ns <= f.cut ORDER BY b.timestamp_ns DESC LIMIT 1) s ON TRUE
+  LEFT JOIN LATERAL (SELECT b.close AS v, b.day AS dt, b.known_at_ns AS ka, CAST(NULL AS DATE) AS pe, CAST(NULL AS VARCHAR) AS vi, CAST(NULL AS VARCHAR) AS cu, CAST(NULL AS BIGINT) AS fy, CAST(NULL AS VARCHAR) AS fp, CAST(NULL AS VARCHAR[]) AS q FROM ds_bars b WHERE b.figi = f.figi AND b.day = f.t AND b.known_at_ns <= f.cut ORDER BY b.timestamp_ns DESC, b.known_at_ns DESC LIMIT 1) s ON TRUE
 ),
 ds_em AS (
   SELECT x.figi, x.open_data_id, x.lei, x.mic, x.asset_class, x.country, x.currency, x.sector, x.name, x.valid_from, x.valid_to, x.known_at
@@ -61,30 +60,25 @@ n7 AS (
   FROM f2 f LEFT JOIN n5 a ON a.fk = f.fk LEFT JOIN n6 b ON b.fk = f.fk
 ),
 n8 AS (
-  SELECT a.fk, CASE WHEN a.x0 IS NULL THEN NULL ELSE rank() OVER (PARTITION BY a.d, a.t, a.ps ORDER BY a.x0) + (count(*) OVER (PARTITION BY a.d, a.t, a.ps, a.x0) - 1) / 2.0 END AS v
-  FROM (SELECT f.fk, f.d, f.t, f.ps, f.figi, (n3.v / n7.v) AS x0 FROM f2 f LEFT JOIN n3 ON n3.fk = f.fk LEFT JOIN n7 ON n7.fk = f.fk) a
+  SELECT a.fk, CASE WHEN a.x0 IS NULL THEN NULL ELSE rank() OVER (PARTITION BY a.d, a.t, a.ps, a.cut ORDER BY a.x0) + (count(*) OVER (PARTITION BY a.d, a.t, a.ps, a.cut, a.x0) - 1) / 2.0 END AS v
+  FROM (SELECT f.fk, f.d, f.t, f.ps, f.cut, f.figi, (n3.v / n7.v) AS x0 FROM f2 f LEFT JOIN n3 ON n3.fk = f.fk LEFT JOIN n7 ON n7.fk = f.fk) a
 ),
 n9 AS (
-  SELECT a.fk, CASE WHEN a.x0 IS NULL THEN NULL ELSE (rank() OVER (PARTITION BY a.d, a.t, a.ps ORDER BY a.x0) + (count(*) OVER (PARTITION BY a.d, a.t, a.ps, a.x0) - 1) / 2.0) / count(a.x0) OVER (PARTITION BY a.d, a.t, a.ps) END AS v
-  FROM (SELECT f.fk, f.d, f.t, f.ps, f.figi, (n3.v / n7.v) AS x0 FROM f2 f LEFT JOIN n3 ON n3.fk = f.fk LEFT JOIN n7 ON n7.fk = f.fk) a
-),
-sq_ret AS (
-  SELECT b.figi, b.day, b.timestamp_ns, b.close, b.known_at_ns, lag(b.close) OVER w AS prev_close, lag(b.day) OVER w AS prev_day, lag(b.known_at_ns) OVER w AS prev_ka
-  FROM ds_bars b
-  WINDOW w AS (PARTITION BY b.figi ORDER BY b.timestamp_ns)
+  SELECT a.fk, CASE WHEN a.x0 IS NULL THEN NULL ELSE (rank() OVER (PARTITION BY a.d, a.t, a.ps, a.cut ORDER BY a.x0) + (count(*) OVER (PARTITION BY a.d, a.t, a.ps, a.cut, a.x0) - 1) / 2.0) / count(a.x0) OVER (PARTITION BY a.d, a.t, a.ps, a.cut) END AS v
+  FROM (SELECT f.fk, f.d, f.t, f.ps, f.cut, f.figi, (n3.v / n7.v) AS x0 FROM f2 f LEFT JOIN n3 ON n3.fk = f.fk LEFT JOIN n7 ON n7.fk = f.fk) a
 ),
 n10 AS (
   SELECT f.fk, s.v, s.dt, s.ka, s.pe, s.vi, s.cu, s.fy, s.fp, s.q
   FROM f2 f
-  LEFT JOIN LATERAL (SELECT b.close / b.prev_close - 1 AS v, b.day AS dt, b.known_at_ns AS ka, CAST(NULL AS DATE) AS pe, CAST(NULL AS VARCHAR) AS vi, CAST(NULL AS VARCHAR) AS cu, CAST(NULL AS BIGINT) AS fy, CAST(NULL AS VARCHAR) AS fp, CAST(NULL AS VARCHAR[]) AS q FROM sq_ret b WHERE b.figi = f.figi AND b.day = f.t AND b.known_at_ns <= f.cut AND b.prev_ka <= f.cut ORDER BY b.timestamp_ns DESC LIMIT 1) s ON TRUE
+  LEFT JOIN LATERAL (SELECT c.close / p.close - 1 AS v, c.day AS dt, c.known_at_ns AS ka, CAST(NULL AS DATE) AS pe, CAST(NULL AS VARCHAR) AS vi, CAST(NULL AS VARCHAR) AS cu, CAST(NULL AS BIGINT) AS fy, CAST(NULL AS VARCHAR) AS fp, CAST(NULL AS VARCHAR[]) AS q FROM (SELECT b.timestamp_ns, b.day, b.close, b.known_at_ns FROM ds_bars b WHERE b.figi = f.figi AND b.day = f.t AND b.known_at_ns <= f.cut ORDER BY b.timestamp_ns DESC, b.known_at_ns DESC LIMIT 1) c JOIN LATERAL (SELECT b.day, b.close FROM ds_bars b WHERE b.figi = f.figi AND b.timestamp_ns < c.timestamp_ns AND b.known_at_ns <= f.cut ORDER BY b.timestamp_ns DESC, b.known_at_ns DESC LIMIT 1) p ON TRUE) s ON TRUE
 ),
 n11 AS (
-  SELECT a.fk, a.x0 - avg(a.x0) OVER (PARTITION BY a.d, a.t, a.ps) AS v
-  FROM (SELECT f.fk, f.d, f.t, f.ps, f.figi, n10.v AS x0 FROM f2 f LEFT JOIN n10 ON n10.fk = f.fk) a
+  SELECT a.fk, a.x0 - avg(a.x0) OVER (PARTITION BY a.d, a.t, a.ps, a.cut) AS v
+  FROM (SELECT f.fk, f.d, f.t, f.ps, f.cut, f.figi, n10.v AS x0 FROM f2 f LEFT JOIN n10 ON n10.fk = f.fk) a
 ),
 n12 AS (
-  SELECT a.fk, least(greatest(a.x0, quantile_cont(a.x0, $8::DOUBLE) OVER (PARTITION BY a.d, a.t, a.ps)), quantile_cont(a.x0, $9::DOUBLE) OVER (PARTITION BY a.d, a.t, a.ps)) AS v
-  FROM (SELECT f.fk, f.d, f.t, f.ps, f.figi, (n3.v / n7.v) AS x0 FROM f2 f LEFT JOIN n3 ON n3.fk = f.fk LEFT JOIN n7 ON n7.fk = f.fk) a
+  SELECT a.fk, least(greatest(a.x0, quantile_cont(a.x0, $8::DOUBLE) OVER (PARTITION BY a.d, a.t, a.ps, a.cut)), quantile_cont(a.x0, $9::DOUBLE) OVER (PARTITION BY a.d, a.t, a.ps, a.cut)) AS v
+  FROM (SELECT f.fk, f.d, f.t, f.ps, f.cut, f.figi, (n3.v / n7.v) AS x0 FROM f2 f LEFT JOIN n3 ON n3.fk = f.fk LEFT JOIN n7 ON n7.fk = f.fk) a
 ),
 n13 AS (
   SELECT f.fk, s.v, s.dt, s.ka, s.pe, s.vi, s.cu, s.fy, s.fp, s.q
@@ -92,8 +86,8 @@ n13 AS (
   LEFT JOIN LATERAL (SELECT z.value AS v, z.period_end AS dt, z.known_at AS ka, z.period_end AS pe, z.vintage_id AS vi, z.currency AS cu, z.fiscal_year AS fy, z.fiscal_period AS fp, CAST(NULL AS VARCHAR[]) AS q FROM (SELECT p.*, row_number() OVER (ORDER BY p.period_end DESC, p.fiscal_year DESC, p.fiscal_period DESC) AS rk FROM (SELECT y.* FROM (SELECT x.value, x.period_end, x.known_at, x.vintage_id, x.currency, x.fiscal_year, x.fiscal_period, row_number() OVER (PARTITION BY x.fiscal_year, x.fiscal_period ORDER BY x.known_at DESC, x.vintage_id DESC) AS rn, min(x.known_at) OVER (PARTITION BY x.fiscal_year, x.fiscal_period) AS fka FROM ds_fund x WHERE x.metric = $6::VARCHAR AND (x.open_data_id = n4.v OR (x.open_data_id IS NULL AND x.figi = f.figi)) AND x.known_at <= f.cut AND x.fiscal_period IN ('Q1', 'Q2', 'Q3', 'Q4')) y WHERE y.rn = 1 AND y.fka <= f.tts) p) z WHERE z.rk = 1 - $7::BIGINT) s ON TRUE
 ),
 n14 AS (
-  SELECT a.fk, CASE WHEN a.x0 IS NULL THEN NULL ELSE 1 + CASE WHEN a.x0 > quantile_cont(a.x0, $10::DOUBLE) OVER (PARTITION BY a.d, a.t, a.ps) THEN 1 ELSE 0 END + CASE WHEN a.x0 > quantile_cont(a.x0, $11::DOUBLE) OVER (PARTITION BY a.d, a.t, a.ps) THEN 1 ELSE 0 END + CASE WHEN a.x0 > quantile_cont(a.x0, $12::DOUBLE) OVER (PARTITION BY a.d, a.t, a.ps) THEN 1 ELSE 0 END + CASE WHEN a.x0 > quantile_cont(a.x0, $13::DOUBLE) OVER (PARTITION BY a.d, a.t, a.ps) THEN 1 ELSE 0 END END AS v
-  FROM (SELECT f.fk, f.d, f.t, f.ps, f.figi, (n3.v * n13.v) AS x0 FROM f2 f LEFT JOIN n3 ON n3.fk = f.fk LEFT JOIN n13 ON n13.fk = f.fk) a
+  SELECT a.fk, CASE WHEN a.x0 IS NULL THEN NULL ELSE 1 + CASE WHEN a.x0 > quantile_cont(a.x0, $10::DOUBLE) OVER (PARTITION BY a.d, a.t, a.ps, a.cut) THEN 1 ELSE 0 END + CASE WHEN a.x0 > quantile_cont(a.x0, $11::DOUBLE) OVER (PARTITION BY a.d, a.t, a.ps, a.cut) THEN 1 ELSE 0 END + CASE WHEN a.x0 > quantile_cont(a.x0, $12::DOUBLE) OVER (PARTITION BY a.d, a.t, a.ps, a.cut) THEN 1 ELSE 0 END + CASE WHEN a.x0 > quantile_cont(a.x0, $13::DOUBLE) OVER (PARTITION BY a.d, a.t, a.ps, a.cut) THEN 1 ELSE 0 END END AS v
+  FROM (SELECT f.fk, f.d, f.t, f.ps, f.cut, f.figi, (n3.v * n13.v) AS x0 FROM f2 f LEFT JOIN n3 ON n3.fk = f.fk LEFT JOIN n13 ON n13.fk = f.fk) a
 ),
 n15 AS (
   SELECT f.fk, s.v, s.dt, s.ka, s.pe, s.vi, s.cu, s.fy, s.fp, s.q
@@ -101,8 +95,8 @@ n15 AS (
   LEFT JOIN LATERAL (SELECT y.sector AS v, CAST(NULL AS DATE) AS dt, y.known_at AS ka, CAST(NULL AS DATE) AS pe, CAST(NULL AS VARCHAR) AS vi, CAST(NULL AS VARCHAR) AS cu, CAST(NULL AS BIGINT) AS fy, CAST(NULL AS VARCHAR) AS fp, CAST(NULL AS VARCHAR[]) AS q FROM (SELECT m.sector, m.known_at, m.valid_from, m.valid_to, row_number() OVER (PARTITION BY m.valid_from ORDER BY m.known_at DESC) AS rn FROM ds_em m WHERE m.figi = f.figi AND m.known_at <= f.cut AND m.valid_from <= f.t) y WHERE y.rn = 1 AND (y.valid_to IS NULL OR y.valid_to > f.t) ORDER BY y.valid_from DESC LIMIT 1) s ON TRUE
 ),
 n16 AS (
-  SELECT a.fk, a.x0 - avg(a.x0) OVER (PARTITION BY a.d, a.t, a.ps, a.b0) AS v
-  FROM (SELECT f.fk, f.d, f.t, f.ps, f.figi, n10.v AS x0, n15.v AS b0 FROM f2 f LEFT JOIN n10 ON n10.fk = f.fk LEFT JOIN n15 ON n15.fk = f.fk) a
+  SELECT a.fk, a.x0 - avg(a.x0) OVER (PARTITION BY a.d, a.t, a.ps, a.cut, a.b0) AS v
+  FROM (SELECT f.fk, f.d, f.t, f.ps, f.cut, f.figi, n10.v AS x0, n15.v AS b0 FROM f2 f LEFT JOIN n10 ON n10.fk = f.fk LEFT JOIN n15 ON n15.fk = f.fk) a
 ),
 res AS (
   SELECT f.d AS c0, f.figi AS c1, n8.v AS c2, n9.v AS c3, n11.v AS c4, n12.v AS c5, n14.v AS c6, n16.v AS c7, CAST(NULL AS VARCHAR) AS c8, f.d AS h_d, f.figi AS h_id, f.ps AS h_ps

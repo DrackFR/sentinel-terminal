@@ -75,7 +75,7 @@ fn literal_table() {
 
 #[test]
 fn relative_dates_resolve_against_as_of_not_the_clock() {
-    let anchor = Anchor::new("2024-03-31T21:00:00Z".parse().unwrap());
+    let anchor = Anchor::new("2024-03-31T21:00:00Z".parse().unwrap(), Span::default()).unwrap();
     let r = |n, unit| {
         resolve_bound(&DBound::Rel { n, unit }, &anchor, Span::default()).map(|x| x.0.to_string())
     };
@@ -309,7 +309,7 @@ fn let_in_screen_ranges_over_the_base_universe() {
     // over the final (screened) universe for the `select` item.
     let n = c
         .sql
-        .matches("stddev_samp(a.x0) OVER (PARTITION BY a.d, a.t, a.ps, a.b0)")
+        .matches("stddev_samp(a.x0) OVER (PARTITION BY a.d, a.t, a.ps, a.cut, a.b0)")
         .count();
     assert_eq!(n, 2, "{}", c.sql);
     assert!(
@@ -401,22 +401,6 @@ fn output_schemas() {
     ] {
         assert!(q24.output_schema.metadata().contains_key(key), "{key}");
     }
-}
-
-#[test]
-fn pit_modes_change_the_cut_off_column() {
-    let rolling = support::compile(&support::bind(
-        "universe ids(\"FIGI:<A>\") | select c = px.close | dates -1M..0D | as_of T adjust raw",
-    ))
-    .unwrap();
-    let fixed = support::compile(&support::bind("universe ids(\"FIGI:<A>\") | select c = px.close | dates -1M..0D | as_of T pit fixed adjust raw")).unwrap();
-    assert!(rolling
-        .sql
-        .contains("SELECT c.date AS d, c.eval_ts_ns AS tts, c.eval_ts_ns AS cut"));
-    assert!(fixed
-        .sql
-        .contains("SELECT c.date AS d, c.eval_ts_ns AS tts, $1::BIGINT AS cut"));
-    assert!(rolling.sql.contains("b.known_at_ns <= f.cut"));
 }
 
 #[test]

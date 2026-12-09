@@ -48,15 +48,15 @@
     },
     {
       "index": 4,
-      "role": "year_from",
-      "type": "BIGINT",
-      "value": 2025
-    },
-    {
-      "index": 5,
       "role": "year_to",
       "type": "BIGINT",
       "value": 2026
+    },
+    {
+      "index": 5,
+      "role": "year_from",
+      "type": "BIGINT",
+      "value": 2025
     },
     {
       "index": 6,

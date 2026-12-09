@@ -98,11 +98,15 @@ fn no_user_string_reaches_sql_text() {
                     bound,
                     "user string not found among parameters: {s:?}\n{text}"
                 );
-                // Parameter placeholders are the only `$` in the SQL text.
-                assert_eq!(
-                    c.sql.matches('$').count(),
-                    c.sql.matches("::").count().min(c.sql.matches('$').count())
-                );
+                assert_placeholders_match_params(&c);
+                // No 8-byte window of the random input appears anywhere in the SQL.
+                let bytes = s.as_bytes();
+                for w in bytes.windows(8) {
+                    assert!(
+                        !c.sql.as_bytes().windows(8).any(|x| x == w),
+                        "a byte sequence of {s:?} reached the SQL text"
+                    );
+                }
             }
             Err(e) => {
                 // Only identifier validation may reject a random body (no SQL produced at all).
@@ -117,6 +121,59 @@ fn no_user_string_reaches_sql_text() {
         compiled >= 8_000,
         "only {compiled} of 10,000 random literals compiled"
     );
+}
+
+/// Every `$` in the SQL is a `$n::TYPE` placeholder; the distinct indices are exactly
+/// `1..=params.len()`, each cast to its parameter's declared type.
+fn assert_placeholders_match_params(c: &sentinel_squant::query::CompiledQuery) {
+    let sql = c.sql.as_bytes();
+    let mut used = std::collections::BTreeSet::new();
+    let mut i = 0;
+    while i < sql.len() {
+        if sql[i] == b'$' {
+            let mut j = i + 1;
+            while j < sql.len() && sql[j].is_ascii_digit() {
+                j += 1;
+            }
+            assert!(j > i + 1, "bare `$` in SQL at byte {i}");
+            let n: usize = c.sql[i + 1..j].parse().unwrap();
+            assert_eq!(&c.sql[j..j + 2], "::", "placeholder ${n} without a cast");
+            let cast: String = c.sql[j + 2..]
+                .chars()
+                .take_while(char::is_ascii_uppercase)
+                .collect();
+            let p = &c.params[n - 1];
+            let want = match p.value {
+                SqlValue::Int64(_) => "BIGINT",
+                SqlValue::Float64(_) => "DOUBLE",
+                SqlValue::Utf8(_) => "VARCHAR",
+                SqlValue::Bool(_) => "BOOLEAN",
+                SqlValue::Date(_) => "DATE",
+            };
+            assert_eq!(cast, want, "${n} cast");
+            assert_eq!(p.index, n);
+            used.insert(n);
+            i = j;
+        } else {
+            i += 1;
+        }
+    }
+    assert_eq!(
+        used.len(),
+        c.params.len(),
+        "every bound parameter is used exactly by index"
+    );
+    assert_eq!(
+        used.iter().copied().collect::<Vec<_>>(),
+        (1..=c.params.len()).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn reference_queries_bind_exactly_their_parameters() {
+    for (_, text) in support::reference_queries() {
+        assert_placeholders_match_params(&support::compile(&text).unwrap());
+    }
 }
 
 #[test]

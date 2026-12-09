@@ -11,20 +11,20 @@ ds_em AS (
   WHERE x.known_at <= $1::BIGINT
 ),
 sq_emd AS (
-  SELECT y.d, y.figi, y.open_data_id, y.lei, y.mic, y.asset_class, y.country, y.currency, y.sector, y.name
-  FROM (SELECT r.d, m.figi, m.open_data_id, m.lei, m.mic, m.asset_class, m.country, m.currency, m.sector, m.name, m.valid_from, m.valid_to, row_number() OVER (PARTITION BY r.d, m.figi, m.valid_from ORDER BY m.known_at DESC) AS rn
+  SELECT y.d, y.cut, y.figi, y.open_data_id, y.lei, y.mic, y.asset_class, y.country, y.currency, y.sector, y.name
+  FROM (SELECT r.d, r.cut, m.figi, m.open_data_id, m.lei, m.mic, m.asset_class, m.country, m.currency, m.sector, m.name, m.valid_from, m.valid_to, row_number() OVER (PARTITION BY r.d, r.cut, m.figi, m.valid_from ORDER BY m.known_at DESC) AS rn
         FROM sq_rd r JOIN ds_em m ON m.known_at <= r.cut AND m.valid_from <= r.d) y
   WHERE y.rn = 1 AND (y.valid_to IS NULL OR y.valid_to > y.d)
-  QUALIFY row_number() OVER (PARTITION BY y.d, y.figi ORDER BY y.valid_from DESC) = 1
+  QUALIFY row_number() OVER (PARTITION BY y.d, y.cut, y.figi ORDER BY y.valid_from DESC) = 1
 ),
 u1 AS (
-  SELECT r.d, x.figi FROM sq_rd r CROSS JOIN (SELECT unnest([$2::VARCHAR]) AS figi) x
+  SELECT r.d, r.cut, x.figi FROM sq_rd r CROSS JOIN (SELECT unnest([$2::VARCHAR]) AS figi) x
   UNION
-  SELECT e.d, e.figi FROM sq_emd e WHERE e.lei IN ($3::VARCHAR)
+  SELECT e.d, e.cut, e.figi FROM sq_emd e WHERE e.lei IN ($3::VARCHAR)
 ),
 f2 AS (
   SELECT row_number() OVER (ORDER BY u.d, u.figi) AS fk, 0 AS pk, u.d, u.figi, 0 AS ps, u.d AS t, r.tts, r.cut, 0 AS k, r.m1
-  FROM u1 u JOIN sq_rd r ON r.d = u.d
+  FROM u1 u JOIN sq_rd r ON r.d = u.d AND r.cut = u.cut
 ),
 ds_kpi AS (
   SELECT x.entity, x.metric, x.value, x.review_status, x.known_at

@@ -6,11 +6,11 @@ sq_rd AS (
   GROUP BY c.date, c.eval_ts_ns
 ),
 u1 AS (
-  SELECT r.d, x.figi FROM sq_rd r CROSS JOIN (SELECT unnest([$2::VARCHAR]) AS figi) x
+  SELECT r.d, r.cut, x.figi FROM sq_rd r CROSS JOIN (SELECT unnest([$2::VARCHAR]) AS figi) x
 ),
 f2 AS (
   SELECT row_number() OVER (ORDER BY u.d, u.figi, s.ps) AS fk, 0 AS pk, u.d, u.figi, s.ps AS ps, u.d AS t, r.tts, r.cut, 0 AS k, r.m1
-  FROM u1 u JOIN sq_rd r ON r.d = u.d CROSS JOIN range(0, $3::BIGINT) AS s(ps)
+  FROM u1 u JOIN sq_rd r ON r.d = u.d AND r.cut = u.cut CROSS JOIN range(0, $3::BIGINT) AS s(ps)
 ),
 ds_em AS (
   SELECT x.figi, x.open_data_id, x.lei, x.mic, x.asset_class, x.country, x.currency, x.sector, x.name, x.valid_from, x.valid_to, x.known_at

@@ -42,6 +42,8 @@ const CASES: &[(&str, &str, &str)] = &[
     ("E125", "<U> | let a = px.close | let a = px.open | select a | as_of T adjust raw", "a"),
     ("E126", "<U> | select c = px.close | options nulls = maybe | as_of T adjust raw", "maybe"),
     ("E126", "<U> | select c = px.close | options colour = red | as_of T adjust raw", "colour"),
+    ("E127", "<U> | select c = px.close | as_of 3000-01-01T00:00:00Z adjust raw", "3000-01-01"),
+    ("E127", "<U> | select c = px.close | dates 1500-01-01..2024-01-01 | as_of T adjust raw", "1500-01-01"),
     // types
     ("E200", "<U> | select c = px.close + ref.name | as_of T adjust raw", "px.close + ref.name"),
     ("E200", "<U> | select c = eval_date() - eval_date() | as_of T", "eval_date() - eval_date()"),

@@ -231,7 +231,7 @@
       "alias_of": "xs.bucket",
       "aliases": [],
       "datasets": [],
-      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of); inside ts.* windows and step functions: membership valid at each observation t, as known at the cut-off of d",
       "doc": "Permanent alias of `xs.bucket` (canonicalised in the AST).",
       "examples": [
         {
@@ -554,7 +554,7 @@
       "alias_of": "xs.demean",
       "aliases": [],
       "datasets": [],
-      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of); inside ts.* windows and step functions: membership valid at each observation t, as known at the cut-off of d",
       "doc": "Permanent alias of `xs.demean` (canonicalised in the AST).",
       "examples": [
         {
@@ -1303,7 +1303,7 @@
       "alias_of": "xs.neutralize",
       "aliases": [],
       "datasets": [],
-      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of); inside ts.* windows and step functions: membership valid at each observation t, as known at the cut-off of d",
       "doc": "Permanent alias of `xs.neutralize` (canonicalised in the AST).",
       "examples": [
         {
@@ -1584,7 +1584,7 @@
       "alias_of": "xs.pct_rank",
       "aliases": [],
       "datasets": [],
-      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of); inside ts.* windows and step functions: membership valid at each observation t, as known at the cut-off of d",
       "doc": "Permanent alias of `xs.pct_rank` (canonicalised in the AST).",
       "examples": [
         {
@@ -1769,7 +1769,7 @@
       "alias_of": "xs.rank",
       "aliases": [],
       "datasets": [],
-      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of); inside ts.* windows and step functions: membership valid at each observation t, as known at the cut-off of d",
       "doc": "Permanent alias of `xs.rank` (canonicalised in the AST).",
       "examples": [
         {
@@ -3551,7 +3551,7 @@
       "alias_of": "xs.winsorize",
       "aliases": [],
       "datasets": [],
-      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of); inside ts.* windows and step functions: membership valid at each observation t, as known at the cut-off of d",
       "doc": "Permanent alias of `xs.winsorize` (canonicalised in the AST).",
       "examples": [
         {
@@ -3584,7 +3584,7 @@
       "alias_of": null,
       "aliases": [],
       "datasets": [],
-      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of); inside ts.* windows and step functions: membership valid at each observation t, as known at the cut-off of d",
       "doc": "Mean across the universe (broadcast, or one row per group).",
       "examples": [
         {
@@ -3624,7 +3624,7 @@
       "alias_of": null,
       "aliases": [],
       "datasets": [],
-      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of); inside ts.* windows and step functions: membership valid at each observation t, as known at the cut-off of d",
       "doc": "True for the n smallest (ties: FIGI ascending).",
       "examples": [
         {
@@ -3666,7 +3666,7 @@
         "bucket"
       ],
       "datasets": [],
-      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of); inside ts.* windows and step functions: membership valid at each observation t, as known at the cut-off of d",
       "doc": "Equal-count buckets 1..n.",
       "examples": [
         {
@@ -3706,7 +3706,7 @@
       "alias_of": null,
       "aliases": [],
       "datasets": [],
-      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of); inside ts.* windows and step functions: membership valid at each observation t, as known at the cut-off of d",
       "doc": "Correlation across instruments at the date.",
       "examples": [
         {
@@ -3739,7 +3739,7 @@
       "alias_of": null,
       "aliases": [],
       "datasets": [],
-      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of); inside ts.* windows and step functions: membership valid at each observation t, as known at the cut-off of d",
       "doc": "Non-null count across the universe.",
       "examples": [
         {
@@ -3779,7 +3779,7 @@
       "alias_of": null,
       "aliases": [],
       "datasets": [],
-      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of); inside ts.* windows and step functions: membership valid at each observation t, as known at the cut-off of d",
       "doc": "Covariance across instruments at the date.",
       "examples": [
         {
@@ -3814,7 +3814,7 @@
         "demean"
       ],
       "datasets": [],
-      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of); inside ts.* windows and step functions: membership valid at each observation t, as known at the cut-off of d",
       "doc": "x - mean.",
       "examples": [
         {
@@ -3847,7 +3847,7 @@
       "alias_of": null,
       "aliases": [],
       "datasets": [],
-      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of); inside ts.* windows and step functions: membership valid at each observation t, as known at the cut-off of d",
       "doc": "Excess kurtosis across the universe.",
       "examples": [
         {
@@ -3880,7 +3880,7 @@
       "alias_of": null,
       "aliases": [],
       "datasets": [],
-      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of); inside ts.* windows and step functions: membership valid at each observation t, as known at the cut-off of d",
       "doc": "Maximum across the universe.",
       "examples": [
         {
@@ -3913,7 +3913,7 @@
       "alias_of": null,
       "aliases": [],
       "datasets": [],
-      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of); inside ts.* windows and step functions: membership valid at each observation t, as known at the cut-off of d",
       "doc": "Median across the universe.",
       "examples": [
         {
@@ -3946,7 +3946,7 @@
       "alias_of": null,
       "aliases": [],
       "datasets": [],
-      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of); inside ts.* windows and step functions: membership valid at each observation t, as known at the cut-off of d",
       "doc": "Minimum across the universe.",
       "examples": [
         {
@@ -3981,7 +3981,7 @@
         "neutralize"
       ],
       "datasets": [],
-      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of); inside ts.* windows and step functions: membership valid at each observation t, as known at the cut-off of d",
       "doc": "Residual of x on group dummies (x - group mean).",
       "examples": [
         {
@@ -4016,7 +4016,7 @@
         "pct_rank"
       ],
       "datasets": [],
-      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of); inside ts.* windows and step functions: membership valid at each observation t, as known at the cut-off of d",
       "doc": "Rank divided by the non-null count.",
       "examples": [
         {
@@ -4056,7 +4056,7 @@
       "alias_of": null,
       "aliases": [],
       "datasets": [],
-      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of); inside ts.* windows and step functions: membership valid at each observation t, as known at the cut-off of d",
       "doc": "Quantile across the universe (linear).",
       "examples": [
         {
@@ -4091,7 +4091,7 @@
         "rank"
       ],
       "datasets": [],
-      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of); inside ts.* windows and step functions: membership valid at each observation t, as known at the cut-off of d",
       "doc": "Ascending rank, ties averaged, 1-based.",
       "examples": [
         {
@@ -4124,7 +4124,7 @@
       "alias_of": null,
       "aliases": [],
       "datasets": [],
-      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of); inside ts.* windows and step functions: membership valid at each observation t, as known at the cut-off of d",
       "doc": "Skewness across the universe.",
       "examples": [
         {
@@ -4157,7 +4157,7 @@
       "alias_of": null,
       "aliases": [],
       "datasets": [],
-      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of); inside ts.* windows and step functions: membership valid at each observation t, as known at the cut-off of d",
       "doc": "Sample standard deviation across the universe.",
       "examples": [
         {
@@ -4190,7 +4190,7 @@
       "alias_of": null,
       "aliases": [],
       "datasets": [],
-      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of); inside ts.* windows and step functions: membership valid at each observation t, as known at the cut-off of d",
       "doc": "Sum across the universe.",
       "examples": [
         {
@@ -4230,7 +4230,7 @@
       "alias_of": null,
       "aliases": [],
       "datasets": [],
-      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of); inside ts.* windows and step functions: membership valid at each observation t, as known at the cut-off of d",
       "doc": "True for the n largest (ties: FIGI ascending).",
       "examples": [
         {
@@ -4263,7 +4263,7 @@
       "alias_of": null,
       "aliases": [],
       "datasets": [],
-      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of); inside ts.* windows and step functions: membership valid at each observation t, as known at the cut-off of d",
       "doc": "Sample variance across the universe.",
       "examples": [
         {
@@ -4303,7 +4303,7 @@
       "alias_of": null,
       "aliases": [],
       "datasets": [],
-      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of); inside ts.* windows and step functions: membership valid at each observation t, as known at the cut-off of d",
       "doc": "Weighted mean over rows where both are non-null.",
       "examples": [
         {
@@ -4345,7 +4345,7 @@
         "winsorize"
       ],
       "datasets": [],
-      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of); inside ts.* windows and step functions: membership valid at each observation t, as known at the cut-off of d",
       "doc": "Clip at the p and 1 - p quantiles (linear).",
       "examples": [
         {
@@ -4380,7 +4380,7 @@
         "zscore"
       ],
       "datasets": [],
-      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of); inside ts.* windows and step functions: membership valid at each observation t, as known at the cut-off of d",
       "doc": "(x - mean) / std (ddof = 1).",
       "examples": [
         {
@@ -4439,7 +4439,7 @@
       "alias_of": "xs.zscore",
       "aliases": [],
       "datasets": [],
-      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of)",
+      "pit": "membership and inputs at d with the cut-off of d (pit fixed: as_of); inside ts.* windows and step functions: membership valid at each observation t, as known at the cut-off of d",
       "doc": "Permanent alias of `xs.zscore` (canonicalised in the AST).",
       "examples": [
         {

@@ -11,15 +11,17 @@ ds_hold AS (
   WHERE x.known_at <= $1::BIGINT AND x.holder_id = $2::VARCHAR
 ),
 u1 AS (
-  SELECT y.d, y.figi, coalesce(y.weight, y.market_value / sum(y.market_value) OVER (PARTITION BY y.d)) AS weight, y.quantity, y.market_value,
-    CASE WHEN coalesce(y.weight, y.market_value / sum(y.market_value) OVER (PARTITION BY y.d)) IS NULL THEN ['weight_unavailable'] END AS q
-  FROM (SELECT r.d, x.figi, x.weight, x.quantity, x.market_value, dense_rank() OVER (PARTITION BY r.d ORDER BY x.report_date DESC, x.known_at DESC, x.vintage_id DESC) AS rk
-        FROM sq_rd r JOIN ds_hold x ON x.holder_id = $2::VARCHAR AND x.known_at <= r.cut AND x.report_date <= r.d) y
-  WHERE y.rk = 1
+  SELECT z.d, z.cut, z.figi, coalesce(z.weight, z.market_value / sum(z.market_value) OVER (PARTITION BY z.d, z.cut)) AS weight, z.quantity, z.market_value,
+    CASE WHEN coalesce(z.weight, z.market_value / sum(z.market_value) OVER (PARTITION BY z.d, z.cut)) IS NULL THEN ['weight_unavailable'] END AS q
+  FROM (SELECT y.*, dense_rank() OVER (PARTITION BY y.d, y.cut ORDER BY y.vka DESC, y.vintage_id DESC) AS vr
+        FROM (SELECT r.d, r.cut, x.figi, x.weight, x.quantity, x.market_value, x.report_date, x.vintage_id, max(x.report_date) OVER (PARTITION BY r.d, r.cut) AS mrd, max(x.known_at) OVER (PARTITION BY r.d, r.cut, x.report_date, x.vintage_id) AS vka
+              FROM sq_rd r JOIN ds_hold x ON x.holder_id = $2::VARCHAR AND x.known_at <= r.cut AND x.report_date <= r.d) y
+        WHERE y.report_date = y.mrd) z
+  WHERE z.vr = 1
 ),
 f2 AS (
   SELECT row_number() OVER (ORDER BY u.d, u.figi) AS fk, 0 AS pk, u.d, u.figi, 0 AS ps, u.d AS t, r.tts, r.cut, 0 AS k, r.m1
-  FROM u1 u JOIN sq_rd r ON r.d = u.d
+  FROM u1 u JOIN sq_rd r ON r.d = u.d AND r.cut = u.cut
 ),
 ds_em AS (
   SELECT x.figi, x.open_data_id, x.lei, x.mic, x.asset_class, x.country, x.currency, x.sector, x.name, x.valid_from, x.valid_to, x.known_at
@@ -32,7 +34,7 @@ n3 AS (
   LEFT JOIN LATERAL (SELECT y.sector AS v, CAST(NULL AS DATE) AS dt, y.known_at AS ka, CAST(NULL AS DATE) AS pe, CAST(NULL AS VARCHAR) AS vi, CAST(NULL AS VARCHAR) AS cu, CAST(NULL AS BIGINT) AS fy, CAST(NULL AS VARCHAR) AS fp, CAST(NULL AS VARCHAR[]) AS q FROM (SELECT m.sector, m.known_at, m.valid_from, m.valid_to, row_number() OVER (PARTITION BY m.valid_from ORDER BY m.known_at DESC) AS rn FROM ds_em m WHERE m.figi = f.figi AND m.known_at <= f.cut AND m.valid_from <= f.t) y WHERE y.rn = 1 AND (y.valid_to IS NULL OR y.valid_to > f.t) ORDER BY y.valid_from DESC LIMIT 1) s ON TRUE
 ),
 n4 AS (
-  SELECT f.fk, u.weight AS v, u.q AS q FROM f2 f LEFT JOIN u1 u ON u.d = f.d AND u.figi = f.figi
+  SELECT f.fk, u.weight AS v, u.q AS q FROM f2 f LEFT JOIN u1 u ON u.d = f.t AND u.cut = f.cut AND u.figi = f.figi
 ),
 grp AS (
   SELECT f.d, f.tts, n3.v AS k0, n4.v AS a0, n4.v AS a1, nullif(array_to_string(list_sort(list_distinct(flatten([coalesce(n3.q, []), coalesce(n4.q, []), coalesce(n4.q, [])]))), ','), '') AS q

@@ -160,6 +160,19 @@ fn reference_queries_match_golden_sql() {
             ("2024-09-30T23:59:59.999999999Z", "2024-09-30"),
             ("2024-12-31T21:00:00Z", "2024-12-31"),
         ];
+        // Look-ahead probes: the reviewer's portfolio `at=` fixture and FY1 under three
+        // query compositions (values compared out-of-band).
+        let probes = [
+            ("L_port_at", "universe holdings(\"PORT:core_br\", at = 2024-06-30) | select q = member.quantity | dates 2024-04-01..2024-06-28 freq M | as_of 2024-12-31T21:00:00Z"),
+            ("L_bar_version", "universe ids(\"FIGI:BBG00SQA0A04\") | select c = px.close, m = ts.max(px.close, 5B) | dates 2026-11-30..2026-12-04 | as_of 2026-12-04T21:00:00Z adjust raw"),
+            ("L_fy1_a", "universe ids(\"FIGI:BBG00SQA0A04\") | select e = est.eps(offset = 1) | as_of 2026-12-04T21:00:00Z"),
+            ("L_fy1_b", "universe ids(\"FIGI:BBG00SQA0A04\") | select e = est.eps(offset = 1), r = fa.revenue | as_of 2026-12-04T21:00:00Z"),
+            ("L_fy1_c", "universe ids(\"FIGI:BBG00SQA0A04\") | select e = est.eps(offset = 1), q = fa.eps_diluted(period = FQ), c = px.close | as_of 2026-12-04T21:00:00Z adjust raw"),
+        ];
+        for (name, t) in probes {
+            let c = support::compile(t).unwrap();
+            dump(std::path::Path::new(d), name, &c);
+        }
         for (cut, date) in cuts {
             for mode in ["split_adjusted", "total_return"] {
                 let t = format!(

@@ -11,49 +11,48 @@ ds_em AS (
   WHERE x.known_at <= $1::BIGINT
 ),
 sq_emd AS (
-  SELECT y.d, y.figi, y.open_data_id, y.lei, y.mic, y.asset_class, y.country, y.currency, y.sector, y.name
-  FROM (SELECT r.d, m.figi, m.open_data_id, m.lei, m.mic, m.asset_class, m.country, m.currency, m.sector, m.name, m.valid_from, m.valid_to, row_number() OVER (PARTITION BY r.d, m.figi, m.valid_from ORDER BY m.known_at DESC) AS rn
+  SELECT y.d, y.cut, y.figi, y.open_data_id, y.lei, y.mic, y.asset_class, y.country, y.currency, y.sector, y.name
+  FROM (SELECT r.d, r.cut, m.figi, m.open_data_id, m.lei, m.mic, m.asset_class, m.country, m.currency, m.sector, m.name, m.valid_from, m.valid_to, row_number() OVER (PARTITION BY r.d, r.cut, m.figi, m.valid_from ORDER BY m.known_at DESC) AS rn
         FROM sq_rd r JOIN ds_em m ON m.known_at <= r.cut AND m.valid_from <= r.d) y
   WHERE y.rn = 1 AND (y.valid_to IS NULL OR y.valid_to > y.d)
-  QUALIFY row_number() OVER (PARTITION BY y.d, y.figi ORDER BY y.valid_from DESC) = 1
-),
-u2 AS (
-  SELECT e.d, e.figi FROM sq_emd e JOIN sq_emd a ON a.d = e.d AND a.figi = $2::VARCHAR
-  WHERE e.sector = a.sector AND e.asset_class = a.asset_class AND e.figi <> $2::VARCHAR
-),
-u3 AS (
-  SELECT e.d, e.figi FROM sq_emd e WHERE e.asset_class IN ($3::VARCHAR) AND e.country IN ($4::VARCHAR)
+  QUALIFY row_number() OVER (PARTITION BY y.d, y.cut, y.figi ORDER BY y.valid_from DESC) = 1
 ),
 u1 AS (
-  SELECT d, figi FROM u2
+  SELECT e.d, e.cut, e.figi FROM sq_emd e JOIN sq_emd a ON a.d = e.d AND a.cut = e.cut AND a.figi = $2::VARCHAR
+  WHERE e.sector = a.sector AND e.asset_class = a.asset_class AND e.figi <> $2::VARCHAR
+),
+u2 AS (
+  SELECT e.d, e.cut, e.figi FROM sq_emd e WHERE e.asset_class IN ($3::VARCHAR) AND e.country IN ($4::VARCHAR)
+),
+u3 AS (
+  SELECT d, cut, figi FROM u1
   INTERSECT
-  SELECT d, figi FROM u3
+  SELECT d, cut, figi FROM u2
 ),
 f4 AS (
   SELECT row_number() OVER (ORDER BY u.d, u.figi) AS fk, 0 AS pk, u.d, u.figi, 0 AS ps, u.d AS t, r.tts, r.cut, 0 AS k, r.m1
-  FROM u1 u JOIN sq_rd r ON r.d = u.d
+  FROM u3 u JOIN sq_rd r ON r.d = u.d AND r.cut = u.cut
 ),
 ds_bars AS (
   SELECT x.figi, CAST(DATE '1970-01-01' + CAST(x.timestamp_ns // 86400000000000 AS INTEGER) AS DATE) AS day, x.timestamp_ns, x.open, x.high, x.low, x.close, x.volume, x.known_at_ns
   FROM read_parquet('/sentinel/data/parquet/raw_ohlcv/**/*.parquet', hive_partitioning = true, union_by_name = true) x
   WHERE x.known_at_ns <= $1::BIGINT AND x.year BETWEEN $5::BIGINT AND $6::BIGINT
-  QUALIFY row_number() OVER (PARTITION BY x.figi, x.timestamp_ns ORDER BY x.known_at_ns) = 1
 ),
 n5 AS (
   SELECT f.fk, s.v, s.dt, s.ka, s.pe, s.vi, s.cu, s.fy, s.fp, s.q
   FROM f4 f
-  LEFT JOIN LATERAL (SELECT b.close AS v, b.day AS dt, b.known_at_ns AS ka, CAST(NULL AS DATE) AS pe, CAST(NULL AS VARCHAR) AS vi, (SELECT y.currency FROM (SELECT m.currency, m.valid_from, m.valid_to, row_number() OVER (PARTITION BY m.valid_from ORDER BY m.known_at DESC) AS rn FROM ds_em m WHERE m.figi = f.figi AND m.known_at <= f.cut AND m.valid_from <= f.t) y WHERE y.rn = 1 AND (y.valid_to IS NULL OR y.valid_to > f.t) ORDER BY y.valid_from DESC LIMIT 1) AS cu, CAST(NULL AS BIGINT) AS fy, CAST(NULL AS VARCHAR) AS fp, CAST(NULL AS VARCHAR[]) AS q FROM ds_bars b WHERE b.figi = f.figi AND b.day = f.t AND b.known_at_ns <= f.cut ORDER BY b.timestamp_ns DESC LIMIT 1) s ON TRUE
+  LEFT JOIN LATERAL (SELECT b.close AS v, b.day AS dt, b.known_at_ns AS ka, CAST(NULL AS DATE) AS pe, CAST(NULL AS VARCHAR) AS vi, (SELECT y.currency FROM (SELECT m.currency, m.valid_from, m.valid_to, row_number() OVER (PARTITION BY m.valid_from ORDER BY m.known_at DESC) AS rn FROM ds_em m WHERE m.figi = f.figi AND m.known_at <= f.cut AND m.valid_from <= f.t) y WHERE y.rn = 1 AND (y.valid_to IS NULL OR y.valid_to > f.t) ORDER BY y.valid_from DESC LIMIT 1) AS cu, CAST(NULL AS BIGINT) AS fy, CAST(NULL AS VARCHAR) AS fp, CAST(NULL AS VARCHAR[]) AS q FROM ds_bars b WHERE b.figi = f.figi AND b.day = f.t AND b.known_at_ns <= f.cut ORDER BY b.timestamp_ns DESC, b.known_at_ns DESC LIMIT 1) s ON TRUE
 ),
 sq_fx AS (
-  SELECT m.name AS pair, b.day, b.close, b.known_at_ns, m.known_at AS map_ka, m.valid_from, m.valid_to
-  FROM (SELECT x.figi, CAST(DATE '1970-01-01' + CAST(x.timestamp_ns // 86400000000000 AS INTEGER) AS DATE) AS day, x.close, x.known_at_ns FROM read_parquet('/sentinel/data/parquet/raw_ohlcv/**/*.parquet', hive_partitioning = true, union_by_name = true) x WHERE x.known_at_ns <= $1::BIGINT AND x.asset_class = 'CUR') b
-  JOIN ds_em m ON m.figi = b.figi AND m.asset_class = 'CUR'
+  SELECT x.figi, CAST(DATE '1970-01-01' + CAST(x.timestamp_ns // 86400000000000 AS INTEGER) AS DATE) AS day, x.timestamp_ns, x.close, x.known_at_ns
+  FROM read_parquet('/sentinel/data/parquet/raw_ohlcv/**/*.parquet', hive_partitioning = true, union_by_name = true) x
+  WHERE x.known_at_ns <= $1::BIGINT AND x.asset_class = 'CUR' AND x.year <= $6::BIGINT
 ),
 n6 AS (
   SELECT f.fk, CASE WHEN l.v IS NULL THEN NULL WHEN l.cu = $7::VARCHAR THEN l.v ELSE l.v * coalesce(d.r, 1.0 / i.r) END AS v, l.dt, l.ka, l.pe, l.vi, $7::VARCHAR AS cu, l.fy, l.fp, l.q
   FROM f4 f LEFT JOIN n5 l ON l.fk = f.fk
-  LEFT JOIN LATERAL (SELECT b.close AS r FROM sq_fx b WHERE b.pair = l.cu || $7::VARCHAR AND b.map_ka <= f.cut AND b.known_at_ns <= f.cut AND b.day <= coalesce(l.dt, f.t) AND b.valid_from <= b.day AND (b.valid_to IS NULL OR b.valid_to > b.day) ORDER BY b.day DESC, b.known_at_ns DESC LIMIT 1) d ON TRUE
-  LEFT JOIN LATERAL (SELECT b.close AS r FROM sq_fx b WHERE b.pair = $7::VARCHAR || l.cu AND b.map_ka <= f.cut AND b.known_at_ns <= f.cut AND b.day <= coalesce(l.dt, f.t) AND b.valid_from <= b.day AND (b.valid_to IS NULL OR b.valid_to > b.day) ORDER BY b.day DESC, b.known_at_ns DESC LIMIT 1) i ON TRUE
+  LEFT JOIN LATERAL (SELECT b.close AS r, b.day AS dt, greatest(b.known_at_ns, m.known_at) AS ka FROM (SELECT y.figi, y.known_at, y.valid_from, y.valid_to FROM (SELECT m.figi, m.name, m.known_at, m.valid_from, m.valid_to, row_number() OVER (PARTITION BY m.figi, m.valid_from ORDER BY m.known_at DESC) AS rn FROM ds_em m WHERE m.asset_class = 'CUR' AND m.known_at <= f.cut) y WHERE y.rn = 1 AND y.name = l.cu || $7::VARCHAR) m JOIN sq_fx b ON b.figi = m.figi WHERE b.day <= coalesce(l.dt, f.t) AND b.known_at_ns <= f.cut AND m.valid_from <= b.day AND (m.valid_to IS NULL OR m.valid_to > b.day) ORDER BY b.day DESC, b.timestamp_ns DESC, b.known_at_ns DESC LIMIT 1) d ON TRUE
+  LEFT JOIN LATERAL (SELECT b.close AS r, b.day AS dt, greatest(b.known_at_ns, m.known_at) AS ka FROM (SELECT y.figi, y.known_at, y.valid_from, y.valid_to FROM (SELECT m.figi, m.name, m.known_at, m.valid_from, m.valid_to, row_number() OVER (PARTITION BY m.figi, m.valid_from ORDER BY m.known_at DESC) AS rn FROM ds_em m WHERE m.asset_class = 'CUR' AND m.known_at <= f.cut) y WHERE y.rn = 1 AND y.name = $7::VARCHAR || l.cu) m JOIN sq_fx b ON b.figi = m.figi WHERE b.day <= coalesce(l.dt, f.t) AND b.known_at_ns <= f.cut AND m.valid_from <= b.day AND (m.valid_to IS NULL OR m.valid_to > b.day) ORDER BY b.day DESC, b.timestamp_ns DESC, b.known_at_ns DESC LIMIT 1) i ON TRUE
 ),
 n7 AS (
   SELECT f.fk, s.v, s.dt, s.ka, s.pe, s.vi, s.cu, s.fy, s.fp, s.q
