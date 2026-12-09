@@ -1,0 +1,38 @@
+# Synthetic fixture provenance registry (SPEC-0034 §4.12).
+# Every file under src/macro_us/fixtures/ must be listed here with kind = "synthetic".
+
+[[fixtures]]
+file = "bls/success_object.json"
+kind = "synthetic"
+shape_source = "https://www.bls.gov/developers/api_signature_v2.htm"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "bls/success_array.json"
+kind = "synthetic"
+shape_source = "https://www.bls.gov/developers/api_signature_v2.htm"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "bls/empty.json"
+kind = "synthetic"
+shape_source = "https://www.bls.gov/developers/api_signature_v2.htm"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "bls/revision_v1.json"
+kind = "synthetic"
+shape_source = "https://www.bls.gov/developers/api_signature_v2.htm"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "bls/revision_v2.json"
+kind = "synthetic"
+shape_source = "https://www.bls.gov/developers/api_signature_v2.htm"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "bls/error_not_processed.json"
+kind = "synthetic"
+shape_source = "https://www.bls.gov/developers/api_signature_v2.htm"
+created = "2026-12-08"

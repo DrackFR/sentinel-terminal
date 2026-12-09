@@ -1,0 +1,40 @@
+{
+  "status": "REQUEST_SUCCEEDED",
+  "responseTime": 18,
+  "message": [],
+  "Results": [
+    {
+      "series": [
+        {
+          "seriesID": "CUUR0000SA0",
+          "data": [
+            {
+              "year": "2026",
+              "period": "Q03",
+              "value": "101.5",
+              "footnotes": [{}]
+            },
+            {
+              "year": "2025",
+              "period": "S02",
+              "value": "100.2",
+              "footnotes": [{}]
+            },
+            {
+              "year": "2025",
+              "period": "A01",
+              "value": "99.8",
+              "footnotes": [{}]
+            },
+            {
+              "year": "2025",
+              "period": "M13",
+              "value": "99.9",
+              "footnotes": [{}]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
