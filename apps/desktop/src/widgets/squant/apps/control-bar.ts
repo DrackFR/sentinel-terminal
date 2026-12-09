@@ -26,6 +26,8 @@ export interface ControlBar {
   values(): ParamValues;
   /** Programmatic set (selection) without re-rendering the whole bar. */
   setValue(id: string, v: ParamValue): void;
+  /** Shows the value a run used for an empty selection param (display only). */
+  showEffective(id: string, v: string | undefined): void;
   /** Validation errors by param id. */
   errors(): Readonly<Record<string, string>>;
   setRunning(running: boolean): void;
@@ -147,13 +149,24 @@ export function createControlBar(o: ControlBarOptions): ControlBar {
     return f;
   };
 
+  /** Values the last run chose for empty selection params (display only; never sent back). */
+  const effective = new Map<string, string>();
   const paintChip = (p: ParamSpec): void => {
     const holder = chips.get(p.id);
     if (holder === undefined) return;
     const v = values[p.id] ?? null;
     holder.replaceChildren();
+    holder.removeAttribute("title");
     if (v === null || v === "") {
-      holder.append(el("span", "sq-cbar__none", "Select a row"));
+      const auto = effective.get(p.id);
+      if (auto === undefined) {
+        holder.append(el("span", "sq-cbar__none", "Select a row"));
+        return;
+      }
+      const chip = d.own(Chip({ text: auto, kind: "tag", tone: "neutral" }));
+      chip.el.classList.add("sq-cbar__auto");
+      holder.append(chip.el, el("span", "sq-cbar__auto-note", "default"));
+      holder.title = "Chosen by the app for this run · click a row to change";
       return;
     }
     const chip = d.own(Chip({ text: String(v), kind: "tag", tone: "accent", ...(p.required ? {} : { onRemove: () => set(p, null) }) }));
@@ -206,6 +219,13 @@ export function createControlBar(o: ControlBarOptions): ControlBar {
       const p = o.spec.params.find((x) => x.id === id);
       if (p === undefined) return;
       values[id] = v;
+      paintChip(p);
+    },
+    showEffective(id, v) {
+      const p = o.spec.params.find((x) => x.id === id);
+      if (p === undefined) return;
+      if (v === undefined) effective.delete(id);
+      else effective.set(id, v);
       paintChip(p);
     },
     errors: () => ({ ...errs }),

@@ -55,8 +55,18 @@ interface Slot {
   readonly spec: OutputSpec;
   readonly body: HTMLElement;
   readonly meta: HTMLElement;
+  readonly sub: HTMLElement;
   handle: OutputRendererHandle | undefined;
   unavailable: { destroy(): void } | undefined;
+}
+
+/** Static loading placeholder shaped like the output kind (no motion). */
+function skeleton(kind: OutputKind): HTMLElement {
+  const box = el("div", `sq-skel sq-skel--${kind.toLowerCase()}`);
+  box.setAttribute("aria-hidden", "true");
+  const n = kind === "Kpi" ? 4 : kind === "Table" ? 8 : kind === "Text" ? 2 : 1;
+  for (let i = 0; i < n; i += 1) box.append(el("span", "sq-skel__bar"));
+  return box;
 }
 
 function appNameOf(ctx: WidgetMountContext): string {
@@ -172,14 +182,18 @@ export function mountDotApp(container: HTMLElement, ctx: WidgetMountContext, opt
         const area = layout?.areas[o.id];
         if (area !== undefined) frame.style.setProperty("grid-area", area);
         const head = el("header", "sq-out__head");
-        head.append(el("span", "sq-out__title", o.title ?? o.id));
+        const title = el("span", "sq-out__title", o.title ?? o.id);
+        title.title = o.title ?? o.id;
+        const sub = el("span", "sq-out__sub");
+        head.append(title, sub);
         const meta = el("span", "sq-out__meta");
         head.append(meta);
         if (o.select_param !== undefined && o.select_param !== null) head.append(el("span", "sq-out__hint", "Click to select"));
         const body = el("div", "sq-out__body");
+        body.append(skeleton(o.kind));
         frame.append(head, body);
         v.el.append(frame);
-        slots.set(o.id, { spec: o, body, meta, handle: undefined, unavailable: undefined });
+        slots.set(o.id, { spec: o, body, meta, sub, handle: undefined, unavailable: undefined });
       }
       viewsHost.append(v.el);
     }
@@ -284,6 +298,7 @@ export function mountDotApp(container: HTMLElement, ctx: WidgetMountContext, opt
         renderSlot(id, buf, info.rows, info.metadata);
       });
       lastMetas = metas;
+      showEffective(metas);
       bar?.setStatus(`Completed${lastProgress !== "" ? ` · ${lastProgress.replace(/ completed$/, "")}` : ""} · ${ids.length} outputs`);
       lastProgress = "";
       lastRunId = fin.run_id;
@@ -318,6 +333,7 @@ export function mountDotApp(container: HTMLElement, ctx: WidgetMountContext, opt
     slot.unavailable = undefined;
     slot.body.replaceChildren();
     slot.meta.textContent = `${rows.toLocaleString("en-US")} rows`;
+    slot.sub.textContent = meta.get(META.subtitle) ?? "";
     const r = rendererFor(slot.spec.kind);
     if (r === undefined) {
       const st = Statement({ lead: "renderer unavailable", rest: `· ${rows.toLocaleString("en-US")} rows`, size: "sm" });
@@ -350,14 +366,49 @@ export function mountDotApp(container: HTMLElement, ctx: WidgetMountContext, opt
     void startRun();
   };
 
+  /** Effective selection params of the run (META.effective), shown in the bar's selection chips. */
+  const showEffective = (metas: readonly ReadonlyMap<string, string>[]): void => {
+    if (desc === undefined || bar === undefined) return;
+    const raw = metas.find((m) => m.has(META.effective))?.get(META.effective);
+    let eff: Record<string, unknown> = {};
+    try {
+      const v: unknown = raw === undefined ? {} : JSON.parse(raw);
+      if (typeof v === "object" && v !== null && !Array.isArray(v)) eff = v as Record<string, unknown>;
+    } catch {
+      eff = {};
+    }
+    for (const id of selectionParams(desc.spec)) {
+      const v = eff[id];
+      bar.showEffective(id, typeof v === "string" && v !== "" ? v : undefined);
+    }
+  };
+
   const paintFooter = (metas: readonly ReadonlyMap<string, string>[]): void => {
     if (desc === undefined) return;
     const hashes = [...new Set(metas.map((m) => m.get(META.queryHash)).filter((x): x is string => x !== undefined))].map((h) => h.slice(0, 8));
     const demo = metas.length > 0 && metas.every((m) => m.get(META.demo) === "true");
     const asOf = metas.find((m) => m.has(META.asOf))?.get(META.asOf) ?? runAsOf;
-    const parts = [`${desc.name}@${desc.version}`, `commit ${desc.commit.slice(0, 7)}`, `env ${desc.env_fingerprint.slice(0, 8)}`, `query ${hashes.join(", ") || "—"}`, `as_of ${asOf}`];
-    if (demo) parts.push("Demo data");
-    footer.textContent = parts.join(" · ");
+    // Readable provenance: dim labels, bright values, hairline separators (text stays one line).
+    const seg = (label: string | undefined, value: string, cls = ""): HTMLElement => {
+      const s = el("span", `sq-prov__seg${cls}`);
+      if (label !== undefined) s.append(el("span", "sq-prov__k", label), " ");
+      s.append(el("span", "sq-prov__v", value));
+      return s;
+    };
+    const parts: HTMLElement[] = [
+      seg(undefined, `${desc.name}@${desc.version}`, " sq-prov__seg--app"),
+      seg("commit", desc.commit.slice(0, 7)),
+      seg("env", desc.env_fingerprint.slice(0, 8)),
+      seg("query", hashes.join(", ") || "—"),
+      seg("as_of", asOf),
+    ];
+    if (demo) parts.push(seg(undefined, "Demo data", " sq-prov__seg--demo"));
+    footer.replaceChildren();
+    parts.forEach((p, i) => {
+      if (i > 0) footer.append(el("span", "sq-prov__sep", " · "));
+      footer.append(p);
+    });
+    footer.title = "Provenance · click for the explain view";
     footer.hidden = false;
   };
 
