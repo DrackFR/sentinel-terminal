@@ -97,15 +97,15 @@ fn listing_mic(token: &str, sec_label: Option<&str>) -> Option<&'static str> {
     }
 }
 
-fn ns(at: Timestamp) -> Result<i64, &'static str> {
+pub(super) fn ns(at: Timestamp) -> Result<i64, &'static str> {
     i64::try_from(at.as_nanosecond()).map_err(|_| STORAGE)
 }
 
-fn utc_ts() -> TimestampNanosecondBuilder {
+pub(super) fn utc_ts() -> TimestampNanosecondBuilder {
     TimestampNanosecondBuilder::new().with_timezone("UTC")
 }
 
-fn relative(ingest: &Ingest, path: &std::path::Path) -> String {
+pub(super) fn relative(ingest: &Ingest, path: &std::path::Path) -> String {
     path.strip_prefix(&ingest.parquet_root)
         .map(|p| p.to_string_lossy().replace('\\', "/"))
         .unwrap_or_default()
@@ -465,19 +465,19 @@ impl FactRows {
     }
 }
 
-fn one_text(value: &str) -> ArrayRef {
+pub(super) fn one_text(value: &str) -> ArrayRef {
     let mut b = StringBuilder::new();
     b.append_value(value);
     Arc::new(b.finish())
 }
 
-fn one_opt_text(value: Option<&str>) -> ArrayRef {
+pub(super) fn one_opt_text(value: Option<&str>) -> ArrayRef {
     let mut b = StringBuilder::new();
     b.append_option(value);
     Arc::new(b.finish())
 }
 
-fn one_ts(at: Timestamp) -> Result<ArrayRef, &'static str> {
+pub(super) fn one_ts(at: Timestamp) -> Result<ArrayRef, &'static str> {
     let mut b = utc_ts();
     b.append_value(ns(at)?);
     Ok(Arc::new(b.finish()))

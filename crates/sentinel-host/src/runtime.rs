@@ -41,6 +41,10 @@ use crate::vault::VaultHost;
 
 /// Vendor HTTP timeout of the production transport.
 const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
+/// Whole-request timeout of the CVM Dados Abertos transport: its yearly ZIP archives are
+/// tens of MB (ITR about 30 MB), too large for [`HTTP_TIMEOUT`] on a slow link.
+#[cfg(sentinel_has_global)]
+const CVM_HTTP_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// Builds a host. The `#[doc(hidden)]` methods are test seams (§0.5.4); `src/main.rs`
 /// never calls them (`HOST_NO_TEST_SEAM_IN_MAIN_OK`).
@@ -164,6 +168,8 @@ impl HostRuntimeBuilder {
         let registry = Arc::new(registry);
         let metrics = Arc::new(Metrics::default());
         replay_opt_ins(&state, &registry, &metrics, clock.now()).await?;
+        #[cfg(sentinel_has_global)]
+        let transport_override = self.transport.clone();
         let transport: Arc<dyn HttpTransport> = match self.transport {
             Some(transport) => transport,
             None => Arc::new(
@@ -214,6 +220,25 @@ impl HostRuntimeBuilder {
         );
         #[cfg(not(sentinel_has_global))]
         let edgar = None;
+        // The CVM Dados Abertos gateway of the B3 `fundamentals` jobs: keyless and
+        // unmetered, with the manifest's limiter and breaker, over its own transport with a
+        // longer timeout (the test seam replaces it like the shared one).
+        #[cfg(sentinel_has_global)]
+        let cvm = {
+            let cvm_transport: Arc<dyn HttpTransport> = match transport_override {
+                Some(transport) => transport,
+                None => Arc::new(
+                    ReqwestTransport::new(CVM_HTTP_TIMEOUT)
+                        .map_err(|_| HostError::Internal("http transport"))?,
+                ),
+            };
+            Some(
+                crate::ingest::fundamentals::CvmGateway::new(&registry, cvm_transport)
+                    .map_err(|_| HostError::Internal("cvm gateway"))?,
+            )
+        };
+        #[cfg(not(sentinel_has_global))]
+        let cvm = None;
         let vault = Arc::new(VaultHost::new(state.clone()));
         // Identity: the test seam, else SPEC-0025 Rosetta when compiled in (M1-R), else
         // the fail-closed passthrough.
@@ -260,6 +285,7 @@ impl HostRuntimeBuilder {
             metrics: Arc::clone(&metrics),
             shutdown: shutdown_rx,
             edgar,
+            cvm,
         }));
         let inner = Arc::new(HostInner {
             config: self.config,

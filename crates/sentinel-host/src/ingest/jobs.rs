@@ -27,7 +27,7 @@ use tokio::sync::{watch, Semaphore};
 
 use super::filter::{filter_bars, label_date};
 use super::floor::FloorStore;
-use super::fundamentals::{EdgarGateway, FundamentalsState};
+use super::fundamentals::{CvmGateway, EdgarGateway, FundamentalsState};
 use super::metered::{JobContext, JobWire, CURRENT_JOB};
 use super::need::{compute, Need, NeedInput};
 use super::quota::QuotaBook;
@@ -128,6 +128,8 @@ pub(crate) struct IngestParts {
     pub(crate) shutdown: watch::Receiver<bool>,
     /// The EDGAR gateway (`None` when the SPEC-0010 connectors are not compiled in).
     pub(crate) edgar: Option<EdgarGateway>,
+    /// The CVM Dados Abertos gateway of B3 issuers (same condition).
+    pub(crate) cvm: Option<CvmGateway>,
 }
 
 pub(crate) fn random_job_id() -> Result<String, Refusal> {
@@ -184,7 +186,7 @@ impl Ingest {
             slots,
             shutdown: parts.shutdown,
             tasks: Mutex::new(Vec::new()),
-            fundamentals: FundamentalsState::new(parts.edgar),
+            fundamentals: FundamentalsState::new(parts.edgar, parts.cvm),
         }
     }
 

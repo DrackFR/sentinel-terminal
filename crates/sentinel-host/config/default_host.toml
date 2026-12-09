@@ -15,3 +15,6 @@ ohlcv_forced_jobs_per_hour = 20         # 1..=200
 ohlcv_upstream_cooldown_ms = 60000      # 10_000..=3_600_000
 ohlcv_history_floor_ttl_ms = 604800000  # 3_600_000..=2_592_000_000
 fundamentals_sync_cooldown_ms = 21600000 # 0..=604_800_000 (6 h)
+fundamentals_br_sync_cooldown_ms = 86400000 # 0..=604_800_000 (24 h, B3 / CVM)
+fundamentals_br_dfp_years = 5           # 1..=10 (DFP archives Y-5..=Y-1)
+fundamentals_br_itr_years = 2           # 1..=5 (ITR archives Y-1..=Y)

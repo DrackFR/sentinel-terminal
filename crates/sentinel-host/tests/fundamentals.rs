@@ -396,8 +396,8 @@ async fn missing_or_invalid_sec_contact_is_refused_before_any_request() {
     assert!(t.parquet_files().is_empty());
 }
 
-/// Brief PR2 test "dataset validation matrix" (host side): a date range is refused, B3
-/// has no fundamentals route in this build.
+/// Brief PR2 test "dataset validation matrix" (host side): a date range is refused, an
+/// exchange with no fundamentals source has no route (B3 routes to CVM since PR4).
 #[tokio::test]
 async fn fundamentals_requests_are_validated_and_routed() {
     let sec = sec_double(false, false);
@@ -405,8 +405,8 @@ async fn fundamentals_requests_are_validated_and_routed() {
     let mut ranged = fundamentals_req(FIGI_SYNF, "SYNF", "US", false);
     ranged["start"] = json!("2024-01-02");
     assert_eq!(t.sync(ranged).await.unwrap_err().code, "INVALID_ARGUMENT");
-    let b3 = fundamentals_req(FIGI_PETR4, "PETR4", "B3", false);
-    assert_eq!(t.sync(b3).await.unwrap_err().code, "NO_ROUTE");
+    let unrouted = fundamentals_req(FIGI_PETR4, "PETR4", "XLON", false);
+    assert_eq!(t.sync(unrouted).await.unwrap_err().code, "NO_ROUTE");
     let mut other = fundamentals_req(FIGI_SYNF, "SYNF", "US", false);
     other["dataset"] = json!("fundamentals_v2");
     assert_eq!(t.sync(other).await.unwrap_err().code, "INVALID_ARGUMENT");
