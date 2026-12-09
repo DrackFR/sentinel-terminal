@@ -55,6 +55,7 @@ pub mod kpi;
 pub mod ohlcv;
 pub mod provider;
 pub mod registry;
+pub mod shp1;
 
 pub use sentinel_cmd_macro::sentinel_cmd;
 
