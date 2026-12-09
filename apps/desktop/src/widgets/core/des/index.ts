@@ -147,6 +147,22 @@ function requestFrame(cb: () => void): Frame {
   return { kind: "timeout", id: setTimeout(cb, 16) };
 }
 
+const dayFormats = new Map<string, Intl.DateTimeFormat>();
+
+/** The calendar day ("YYYY-MM-DD") of `ms` in the IANA zone `tz` (UTC when the zone is unknown). */
+export function exchangeDay(ms: number, tz: string): string {
+  let f = dayFormats.get(tz);
+  if (f === undefined) {
+    try {
+      f = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" });
+    } catch {
+      return new Date(ms).toISOString().slice(0, 10);
+    }
+    dayFormats.set(tz, f);
+  }
+  return f.format(ms);
+}
+
 function cancelFrame(f: Frame): void {
   if (f.kind === "raf") {
     if (typeof globalThis.cancelAnimationFrame === "function") globalThis.cancelAnimationFrame(f.id);
@@ -179,8 +195,9 @@ export function mountDes(container: HTMLElement, ctx: WidgetMountContext): DesHa
 
   const symbol = ctx.symbolDisplay?.trim().split(/\s+/)[0] || undefined;
   const frozen = isDemoFrozen();
-  const nowMs = frozen ? DEMO_INSTANT_MS : Date.now();
-  const asOfUtc = new Date(nowMs).toISOString();
+  /** "Now" (the demo instant when frozen); read per request by the price card and `mkt.session_ref`. */
+  const clock = (): number => (frozen ? DEMO_INSTANT_MS : Date.now());
+  const asOfUtc = new Date(clock()).toISOString();
   const hub = withDemoFallback(ctx.dataHub, {
     frozen,
     symbolOf: (f) => (f === figi ? symbol : undefined),
@@ -204,6 +221,9 @@ export function mountDes(container: HTMLElement, ctx: WidgetMountContext): DesHa
   let frame: Frame | null = null;
   let silenceTimer: ReturnType<typeof setInterval> | undefined;
   let derivedKey = "";
+  /** The clock reading of the last `mkt.session_ref` request, and the request in flight. */
+  let sessionAt: number | null = null;
+  let sessionLoad: Promise<void> | null = null;
   let reportedKey = "";
 
   const tips = new Tips();
@@ -219,8 +239,7 @@ export function mountDes(container: HTMLElement, ctx: WidgetMountContext): DesHa
     hub,
     figi,
     symbol,
-    nowMs,
-    asOfUtc,
+    now: clock,
     timeZone: () => tz,
     onDemo: () => setDemo(),
     onBusy: (b) => host?.setBusy(b),
@@ -347,6 +366,7 @@ export function mountDes(container: HTMLElement, ctx: WidgetMountContext): DesHa
   );
 
   const checkSilence = (): void => {
+    checkSessionDay();
     if (disposed || silent) return;
     if (frozen && quoteMeta?.sourceProvider === "demo") return; // a frozen demo quote is deliberately still
     if (Date.now() - lastFrameAt <= QUOTE_SILENCE_MS) return;
@@ -464,13 +484,31 @@ export function mountDes(container: HTMLElement, ctx: WidgetMountContext): DesHa
       if (!disposed) ratings.card.statement("Analyst ratings unavailable.", "The data source did not return rating actions.");
     });
 
-  const pSession = fetchDs(DATASET_SESSION_REF, figiListKey([figi]))
-    .then((buf) => {
-      if (disposed) return;
-      const ref = decodeSessionRef(buf).find((r) => r.instrument === figi);
-      strip.setPrevClose(ref?.prevClose ?? null);
-    })
-    .catch(() => failed(DATASET_SESSION_REF));
+  // mkt.session_ref (the strip's prev close) is asked again, as of the clock, whenever the
+  // exchange-local day has changed since the last request (silence-check tick and setVisible(true)).
+  const loadSessionRef = (): Promise<void> => {
+    if (sessionLoad !== null) return sessionLoad;
+    const at = clock();
+    sessionAt = at;
+    const p = queryDataset(hub, DATASET_SESSION_REF, figiListKey([figi]), params, new Date(at).toISOString())
+      .then((buf) => {
+        if (disposed) return;
+        const ref = decodeSessionRef(buf).find((r) => r.instrument === figi);
+        strip.setPrevClose(ref?.prevClose ?? null);
+      })
+      .catch(() => failed(DATASET_SESSION_REF))
+      .finally(() => {
+        if (sessionLoad === p) sessionLoad = null;
+      });
+    sessionLoad = p;
+    return p;
+  };
+  /** Reloads `mkt.session_ref` when the exchange-local day changed since the last request. */
+  const checkSessionDay = (): void => {
+    if (disposed || frozen || sessionLoad !== null || sessionAt === null) return;
+    if (exchangeDay(clock(), tz) !== exchangeDay(sessionAt, tz)) void loadSessionRef();
+  };
+  const pSession = loadSessionRef();
 
   const ready = Promise.allSettled([pProfile, pSnapshot, pEps, pRatings, pSession, price.ready]).then(() => undefined);
 
@@ -480,7 +518,7 @@ export function mountDes(container: HTMLElement, ctx: WidgetMountContext): DesHa
   host?.setExportHandler(async (format: ExportFormat): Promise<ExportResult> => {
     if (format === "csv") return { filename: fileName("csv"), mime: "text/csv", data: railCsv(rail.rows()) };
     const blob = await price.screenshot();
-    if (blob === null) throw new Error("price chart unavailable");
+    if (blob === null || blob.size === 0) throw new Error("price chart capture failed");
     return { filename: fileName("png"), mime: "image/png", data: blob };
   }, ["csv", "png"]);
 
@@ -538,6 +576,7 @@ export function mountDes(container: HTMLElement, ctx: WidgetMountContext): DesHa
         stopSilence();
       } else {
         startSilence();
+        checkSessionDay();
         if (dirty) schedule();
       }
     },

@@ -72,9 +72,9 @@ export interface PriceCardOptions {
   readonly figi: string;
   /** Symbol for the demo directory (the shell's mock FIGI is not a directory FIGI). */
   readonly symbol: string | undefined;
-  /** "Now" for the request window (the demo instant when frozen). */
-  readonly nowMs: number;
-  readonly asOfUtc: string;
+  /** The clock ("now" in ms; the demo instant when frozen). Read once per load: the request window's
+   *  end, its as_of and its start all come from that one reading. */
+  readonly now: () => number;
   /** Exchange IANA time zone for intraday labels (read on every format). */
   readonly timeZone: () => string;
   /** Explicit demo history was shown (C2 interval rejection). */
@@ -93,7 +93,7 @@ export interface PriceCard {
   readonly mode: PriceAdjustmentMode;
   setRange(range: PriceRange): Promise<void>;
   setVisible(visible: boolean): void;
-  /** PNG of the chart (Options -> Export PNG); null when no chart exists. */
+  /** PNG of the chart (Options -> Export PNG); null when no chart exists or the capture failed or was empty. */
   screenshot(): Promise<Blob | null>;
   destroy(): void;
 }
@@ -332,13 +332,13 @@ export function createPriceCard(o: PriceCardOptions): PriceCard {
     }
   };
 
-  const query = (interval: OhlcvInterval, startMs: number): OhlcvArrowQuery => ({
+  const query = (interval: OhlcvInterval, startMs: number, endMs: number): OhlcvArrowQuery => ({
     kind: "ohlcv",
     figi: o.figi,
     startNs: ns(startMs),
-    endNs: ns(o.nowMs),
+    endNs: ns(endMs),
     mode,
-    asOfUtc: o.asOfUtc,
+    asOfUtc: new Date(endMs).toISOString(),
     interval,
   });
 
@@ -354,9 +354,9 @@ export function createPriceCard(o: PriceCardOptions): PriceCard {
     adjNote.hidden = false;
   };
 
-  /** One OHLCV request; an adjustment rejection is asked again for Raw bars. */
-  async function ask(interval: OhlcvInterval, startMs: number): Promise<ArrayBuffer> {
-    const first = query(interval, startMs);
+  /** One OHLCV request; an adjustment rejection is asked again for Raw bars over the same window. */
+  async function ask(interval: OhlcvInterval, startMs: number, endMs: number): Promise<ArrayBuffer> {
+    const first = query(interval, startMs, endMs);
     try {
       return await o.hub.queryArrowBatch(first);
     } catch (err) {
@@ -365,17 +365,18 @@ export function createPriceCard(o: PriceCardOptions): PriceCard {
         log.info("des price adjustment unavailable; showing raw prices", { mode: first.mode });
         fallBackToRaw();
       }
-      return o.hub.queryArrowBatch(query(interval, startMs));
+      return o.hub.queryArrowBatch(query(interval, startMs, endMs));
     }
   }
 
   async function fetchRange(r: PriceRange): Promise<{ bars: Bars; demo: boolean }> {
+    const endMs = o.now();
     if (r === "1y") {
-      const buf = await ask("1d", o.nowMs - 366 * DAY_MS);
+      const buf = await ask("1d", endMs - 366 * DAY_MS, endMs);
       return { bars: decodeOhlcvArrow(buf), demo: false };
     }
     try {
-      const buf = await ask("1m", o.nowMs - 7 * DAY_MS);
+      const buf = await ask("1m", endMs - 7 * DAY_MS, endMs);
       return { bars: lastSession(decodeOhlcvArrow(buf)), demo: false };
     } catch (err) {
       if (!isIntervalRejection(err)) throw err;
@@ -426,10 +427,16 @@ export function createPriceCard(o: PriceCardOptions): PriceCard {
     },
     screenshot() {
       if (disposed) return Promise.resolve(null);
-      const canvas = chart.takeScreenshot();
+      let canvas: HTMLCanvasElement;
+      try {
+        canvas = chart.takeScreenshot();
+      } catch {
+        return Promise.resolve(null);
+      }
       return new Promise<Blob | null>((resolve) => {
         try {
-          canvas.toBlob((b) => resolve(b), "image/png");
+          // An empty blob is a failed capture, never a 0-byte PNG.
+          canvas.toBlob((b) => resolve(b !== null && b.size > 0 ? b : null), "image/png");
         } catch {
           resolve(null);
         }

@@ -56,10 +56,11 @@ const QUOTE_AT = "2026-12-07T15:45:01Z";
 const GBP_PRICE: PriceInput = { value: 2345, ccy: "GBp", source: "demo", label: "live quote", knownAtUtc: QUOTE_AT };
 
 describe("DES derived rows (§4.3 minor units, SPEC-0011 §4.8.4)", () => {
-  it("Market Cap is 23,450,000 GBP for 2,345 GBp x 1,000,000 shares, with the conversion in its tooltip", () => {
+  it("Market Cap is 23,450,000 GBP for 2,345 GBp x 1,000,000 shares (shown 23.45M GBP), with the exact value and the conversion in its tooltip", () => {
     const rows = deriveRows(GBP_PRICE, gbSnapshot());
-    expect(rows.market_cap.text).toBe("23,450,000 GBP");
+    expect(rows.market_cap.text).toBe("23.45M GBP");
     expect(rows.market_cap.value).toBe(23_450_000);
+    expect(rows.market_cap.tooltip).toContain("Market Cap 23,450,000 GBP");
     expect(rows.market_cap.tooltip).toContain("Price 2,345 GBp = 23.45 GBP");
     expect(rows.market_cap.tooltip).toContain("Market Cap = Price × Shares Out");
     expect(rows.market_cap.tooltip).toContain(`known at ${KNOWN}`);
@@ -105,7 +106,8 @@ describe("DES derived rows (§4.3 minor units, SPEC-0011 §4.8.4)", () => {
 
   it("a major-unit quote needs no conversion (k = 1)", () => {
     const rows = deriveRows({ value: 208, ccy: "USD", source: "demo", label: "live quote", knownAtUtc: QUOTE_AT }, snapshotByField([snap("shares_out", 24_400_000_000, "shares")]));
-    expect(rows.market_cap.text).toBe("5,075,200,000,000 USD");
+    expect(rows.market_cap.text).toBe("5.08T USD");
+    expect(rows.market_cap.tooltip).toContain("Market Cap 5,075,200,000,000 USD");
     expect(rows.market_cap.tooltip).toContain("Price 208 USD");
     expect(rows.market_cap.tooltip).not.toMatch(/Price 208 USD = /);
   });

@@ -3,7 +3,7 @@
 // Trl Yld, Fwd Yld) are computed from the `ref.snapshot` amounts (major unit) and the live price
 // (quote unit), after converting the price with `minorUnit(ccy).k`. EV = market cap + net_debt.
 // Every cell carries its D5 provenance tooltip: formula, inputs, sourceProvider and known_at.
-import { fmtCompact, fmtNumber, fmtPct } from "../../../ui/format";
+import { MINUS, fmtCompact, fmtNumber, fmtPct } from "../../../ui/format";
 import type { ProfileRow, SnapshotRow } from "../data/datasets";
 import { minorUnit, toMajorPrice } from "../data/units";
 
@@ -81,6 +81,31 @@ export function fmtPlain(v: number): string {
 
 const isNum = (v: number | null | undefined): v is number => typeof v === "number" && Number.isFinite(v);
 
+const amountFmt = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const exactFmt = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+const AMOUNT_UNITS: readonly (readonly [number, string])[] = [
+  [1e12, "T"],
+  [1e9, "B"],
+  [1e6, "M"],
+  [1e3, "K"],
+];
+const sign = (v: number): string => (v < 0 ? MINUS : "");
+
+/** A derived currency amount, compact with two decimals: 5,075,200,000,000 -> "5.08T", 23,450,000 -> "23.45M". */
+export function fmtAmount(v: number): string {
+  const a = Math.abs(v);
+  for (const [n, u] of AMOUNT_UNITS) {
+    // The unit whose rounded mantissa is at least 1 (999,996 -> "1.00M", never "1,000.00K").
+    if (Number((a / n).toFixed(2)) >= 1) return `${sign(v)}${amountFmt.format(a / n)}${u}`;
+  }
+  return fmtNumber(v, { dp: 0 });
+}
+
+/** The exact derived amount for the tooltip: 23,450,000 -> "23,450,000" (at most 2 decimals). */
+export function fmtExactAmount(v: number): string {
+  return `${sign(v)}${exactFmt.format(Math.abs(v))}`;
+}
+
 /** "Price 2,345 GBp = 23.45 GBP" (minor unit) or "Price 208 USD" (major unit); null when unknown. */
 export function priceConversionText(price: number | null, ccy: string | null): string | null {
   if (!isNum(price)) return null;
@@ -141,7 +166,15 @@ export function deriveRows(price: PriceInput, snapshot: ReadonlyMap<string, Snap
     if (r === undefined || r.unit === null || r.unit === "shares" || inputs.major === null) return null;
     return r.unit === inputs.major.ccy ? null : `${FIELD_LABEL[field] ?? field} is in ${r.unit}, the price in ${inputs.major.ccy}`;
   };
-  const build = (id: DerivedId, fields: readonly string[], usesPrice: boolean, compute: () => number | null, fmt: (v: number) => string, nm?: () => string | null): Cell => {
+  const build = (
+    id: DerivedId,
+    fields: readonly string[],
+    usesPrice: boolean,
+    compute: () => number | null,
+    fmt: (v: number) => string,
+    nm?: () => string | null,
+    exact?: (v: number) => string,
+  ): Cell => {
     const parts = [DERIVED_FORMULA[id]];
     if (usesPrice) parts.push(inputs.priceLine);
     for (const f of fields) parts.push(amountText(f, snapshot.get(f), absent));
@@ -156,7 +189,7 @@ export function deriveRows(price: PriceInput, snapshot: ReadonlyMap<string, Snap
     if (why !== null) return missing(`${tooltip} · ${why}`);
     const v = compute();
     if (!isNum(v)) return missing(tooltip);
-    return { value: v, text: fmt(v), tooltip, missing: false };
+    return { value: v, text: fmt(v), tooltip: exact === undefined ? tooltip : `${tooltip} · ${exact(v)}`, missing: false };
   };
   const ccy = inputs.major?.ccy ?? "";
   const px = (): number => inputs.major?.value ?? Number.NaN;
@@ -177,8 +210,10 @@ export function deriveRows(price: PriceInput, snapshot: ReadonlyMap<string, Snap
   const times = (v: number): string => `${fmtNumber(v, { dp: 2 })}x`;
   const pct = (v: number): string => fmtPct(v, 2);
 
-  out.market_cap = build("market_cap", ["shares_out"], true, mcap, (v) => `${fmtNumber(v, { dp: 0 })} ${ccy}`);
-  out.ev = build("ev", ["shares_out", "net_debt"], true, ev, (v) => `${fmtCompact(v)} ${ccy}`);
+  // Amounts show compact ("23.45M GBP"); the exact value is in the tooltip ("Market Cap 23,450,000 GBP").
+  const exactLine = (label: string) => (v: number): string => `${label} ${fmtExactAmount(v)} ${ccy}`;
+  out.market_cap = build("market_cap", ["shares_out"], true, mcap, (v) => `${fmtAmount(v)} ${ccy}`, undefined, exactLine("Market Cap"));
+  out.ev = build("ev", ["shares_out", "net_debt"], true, ev, (v) => `${fmtAmount(v)} ${ccy}`, undefined, exactLine("EV"));
   out.p_sales = build("p_sales", ["shares_out", "revenue_ttm"], true, () => div(mcap(), amount("revenue_ttm")), ratio, positive("revenue_ttm", "Revenue TTM"));
   out.p_book = build("p_book", ["shares_out", "book_value"], true, () => div(mcap(), amount("book_value")), ratio, positive("book_value", "Book Value"));
   out.ev_ebitda = build("ev_ebitda", ["shares_out", "net_debt", "ebitda_ttm"], true, () => div(ev(), amount("ebitda_ttm")), ratio, positive("ebitda_ttm", "EBITDA TTM"));

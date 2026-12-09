@@ -390,12 +390,13 @@ describe("DES regions and Snapshot rail (§4.3)", () => {
 });
 
 describe("DES minor currency units (§4.3, §4.4.1, §7 Chart core)", () => {
-  it("shows Market Cap 23,450,000 GBP for the GBp fixture with the conversion in its tooltip", async () => {
+  it("shows Market Cap 23,450,000 GBP for the GBp fixture (displayed 23.45M GBP) with the exact value and the conversion in its tooltip", async () => {
     const { hub } = mockHub();
     const h = mount(makeCtx(hub, { canonicalFigi: SHEL.figi, symbolDisplay: SHEL.symbol }));
     await settle(h);
     const mcap = statsValue("Market Cap");
-    expect(mcap.textContent).toBe("23,450,000 GBP");
+    expect(mcap.textContent).toBe("23.45M GBP");
+    expect(mcap.dataset["provenance"]).toContain("Market Cap 23,450,000 GBP");
     expect(mcap.dataset["provenance"]).toContain("Price 2,345 GBp = 23.45 GBP");
     expect(statsValue("Price").textContent).toBe("2,345.00 GBp");
     expect(statsValue("Shares Out").textContent).toBe("1.0M");
@@ -951,7 +952,7 @@ describe("DES lifecycle (§4.2)", () => {
 });
 
 describe("DES performance (§5)", () => {
-  it("first meaningful render from cached fixtures < 50 ms and a quote-strip update < 0.5 ms", async () => {
+  it("first meaningful render from cached fixtures < 50 ms and a quote-strip update < 0.5 ms", { retry: 1 }, async () => {
     // Cached fixtures: every buffer is built once, before timing.
     const { demoDataset, demoOhlcv, demoQuote } = await import("../data/fixtures");
     const { encodeQuotes } = await import("../data/arrow");

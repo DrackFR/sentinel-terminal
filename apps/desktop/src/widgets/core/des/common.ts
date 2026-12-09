@@ -9,6 +9,7 @@ export const LINKED_FUNCTIONS_TOOLTIP = "Available when the shell supports linke
 /**
  * Provenance tooltips whose text can change (live derived rows). One kit tooltip per element,
  * reading the current text; the text is mirrored in `data-provenance` for tests and assistive tech.
+ * The element joins the tab order (D5 for keyboard users): the kit tooltip opens on focus as on hover.
  */
 export class Tips {
   private readonly items = new Map<HTMLElement, { text: string; off: () => void }>();
@@ -18,6 +19,7 @@ export class Tips {
     if (cur === undefined) {
       const rec = { text, off: (): void => undefined };
       rec.off = attachTooltip(el, () => rec.text);
+      if (el.tabIndex < 0) el.tabIndex = 0;
       this.items.set(el, rec);
     } else {
       if (cur.text === text) return;
