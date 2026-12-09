@@ -2421,7 +2421,8 @@ mod u64_decimal {
 /// JSON integer. Both conversions run `MarketTickEnvelope::validate` and the S3 cap, so a
 /// DTO never carries a `ProviderHealth`, `MacroPit` or `NewsStream` topic (no payload is
 /// valid on them) nor a book of more than 500 levels per side or 1,000 rows. A producer
-/// with a deeper book truncates it or ships it through Arrow IPC.
+/// with a deeper book truncates it to the top 500 levels per side and sets
+/// [`BookSnapshotDto::truncated`], or ships it through Arrow IPC.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DataHubEnvelopeDto {
@@ -2547,6 +2548,12 @@ pub struct BookSnapshotDto {
     pub bids: Vec<BookLevelDto>,
     /// Best first.
     pub asks: Vec<BookLevelDto>,
+    /// `true` when the producer cut a deeper book to the top 500 levels per side
+    /// (§4.3.3 item 3, §4.4.1 item 3). Always present on the wire. The core
+    /// `OrderBookSnapshot` has no such flag: `From<&MarketTickPayload>` writes `false`, the
+    /// truncating producer sets `true` on the DTO, and the conversion back to
+    /// `MarketTickPayload` drops it after the S3 cap check.
+    pub truncated: bool,
 }
 
 /// Mirror of `TradeSide`: `"buy"`, `"sell"`, `"unknown"`.
@@ -2771,6 +2778,7 @@ impl From<&MarketTickPayload> for MarketTickPayloadDto {
                 sequence: s.sequence,
                 bids: levels_dto(&s.bids),
                 asks: levels_dto(&s.asks),
+                truncated: false,
             }),
             MarketTickPayload::Trade(t) => Self::Trade(TradeDto {
                 instrument: t.instrument.to_string(),
@@ -5338,6 +5346,96 @@ mod m1_tests {
                 "{bids}+{asks}"
             );
         }
+    }
+
+    #[test]
+    fn book_snapshot_carries_the_truncated_flag() {
+        let topic = format!("market:book:{FIGI}");
+        let env = envelope(&topic, MarketTickPayload::BookSnapshot(book(500, 500)));
+        let mut dto = DataHubEnvelopeDto::try_from(&env).unwrap();
+        let MarketTickPayloadDto::BookSnapshot(snapshot) = &mut dto.payload else {
+            panic!("book snapshot expected");
+        };
+        assert!(!snapshot.truncated);
+        snapshot.truncated = true;
+        let text = json::to_string(&dto).unwrap();
+        assert!(
+            text.ends_with(r#""truncated":true}}"#),
+            "{}",
+            &text[text.len() - 40..]
+        );
+        let parsed: DataHubEnvelopeDto = json::from_str(&text).unwrap();
+        assert_eq!(parsed, dto);
+        // The core type has no flag: the truncated book converts to the same envelope.
+        assert_eq!(MarketTickEnvelope::try_from(&parsed).unwrap(), env);
+        // The flag is required on the wire.
+        let missing = text.replace(r#","truncated":true"#, "");
+        assert!(json::from_str::<DataHubEnvelopeDto>(&missing).is_err());
+    }
+
+    #[test]
+    fn job_and_error_code_strings_are_frozen() {
+        assert_eq!(
+            JOB_FAILED_CODES,
+            [
+                "UPSTREAM",
+                "RATE_LIMITED",
+                "QUOTA_EXHAUSTED",
+                "PRODUCER_STAMP",
+                "PRODUCER_DUPLICATE",
+                "PRODUCER_BASIS",
+                "PRODUCER_PARSE",
+                "IDENTITY_MISMATCH",
+                "STORAGE",
+                "CANCELLED",
+                "HOST_SHUTTING_DOWN",
+                "HOST_RESTARTED",
+            ]
+        );
+        for (code, s) in [
+            (PROTOCOL_ERROR, "PROTOCOL_ERROR"),
+            (NOT_AVAILABLE, "NOT_AVAILABLE"),
+            (INVALID_ARGUMENT, "INVALID_ARGUMENT"),
+            (AUDIT_BACKPRESSURE, "AUDIT_BACKPRESSURE"),
+            (NO_ROUTE, "NO_ROUTE"),
+            (PROVIDER_PLAN_UNSUPPORTED, "PROVIDER_PLAN_UNSUPPORTED"),
+            (VAULT_LOCKED, "VAULT_LOCKED"),
+            (MISSING_CREDENTIAL, "MISSING_CREDENTIAL"),
+            (OPT_IN_REQUIRED, "OPT_IN_REQUIRED"),
+            (FORCE_TOO_SOON, "FORCE_TOO_SOON"),
+            (IDENTITY_UNVERIFIED, "IDENTITY_UNVERIFIED"),
+            (IDENTITY_UNAVAILABLE, "IDENTITY_UNAVAILABLE"),
+            (BUSY, "BUSY"),
+        ] {
+            assert_eq!(code, s);
+        }
+        let ops: Vec<_> = ControlOp::ALL.into_iter().map(ControlOp::as_str).collect();
+        assert_eq!(
+            ops,
+            [
+                "health.ping",
+                "datahub.subscribe",
+                "datahub.unsubscribe",
+                "datahub.request_snapshot",
+                "provider.trigger_sync",
+                "provider.list_status",
+                "provider.set_enabled",
+                "identity.resolve",
+                "vault.unlock",
+                "vault.lock",
+                "vault.put_secret",
+                "vault.delete_secret",
+                "vault.list_metadata",
+                "llm.list_profiles",
+                "llm.plan",
+                "llm.stream",
+                "llm.complete_structured",
+                "llm.cancel",
+                "llm.update_config",
+                "host.shutdown",
+                "quota.reset_provider",
+            ]
+        );
     }
 
     #[test]
