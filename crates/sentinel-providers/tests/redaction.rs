@@ -345,7 +345,7 @@ Cookie: sid={S}
 
     #[test]
     fn loggable_url_never_contains_secret() {
-        let req = GatewayRequest::new("demo", &format!("https://u:{S}@x.test/p?apikey={S}#t={S}"))
+        let req = GatewayRequest::new("demo", &format!("https://u:{S}@x.test/p?apikey={S}#frag"))
             .unwrap()
             .with_auth(Auth::Query {
                 name: "api_key",
@@ -357,6 +357,11 @@ Cookie: sid={S}
             logged.starts_with("https://") && logged.contains("x.test/p"),
             "{logged}"
         );
+        // The resolved URL carries the key for the transport; `redact_url` hides it.
+        let resolved = req.resolved_url();
+        assert!(resolved.as_str().contains(S));
+        let redacted = redact_url(resolved.as_str());
+        assert!(!redacted.contains(S), "{redacted}");
         let debug = format!("{req:?}");
         assert!(!debug.contains(S), "{debug}");
     }

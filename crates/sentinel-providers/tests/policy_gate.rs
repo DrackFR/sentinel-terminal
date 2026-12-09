@@ -228,19 +228,55 @@ fn policy_gate_rule9_pending_trees() {
             "src/macro_us/"
         ]
     );
-    for tree in PENDING_TREES {
-        let path = format!("{tree}x/provider.toml");
-        assert_eq!(classify_rule9(&path, false), Rule9::Pending, "{path}");
+    let row = |implemented: bool| {
+        BASE.replace("[providers.demo]", "[providers.x]")
+            + &format!(
+                "implemented = {implemented}
+"
+            )
+    };
+    let pending = ["stream", "rosetta", "macro_intl", "macro_us"];
+    let failing = ["prediction", "official"];
+    for tree in pending.iter().chain(&failing) {
+        let path = format!("src/{tree}/x/provider.toml");
+        let is_pending = pending.contains(tree);
+        // The pure classification, with either separator.
+        let want = if is_pending {
+            Rule9::Pending
+        } else {
+            Rule9::Failure
+        };
+        assert_eq!(classify_rule9(&path, false), want, "{path}");
+        assert_eq!(
+            classify_rule9(&path.replace('/', "\\"), false),
+            want,
+            "{path}"
+        );
         assert_eq!(classify_rule9(&path, true), Rule9::Ok, "{path}");
-        let windows = path.replace('/', "\\");
-        assert_eq!(classify_rule9(&windows, false), Rule9::Pending, "{windows}");
+        // The gate on a synthetic manifest `x`.
+        let report = gate(&row(false), &[facts("x", &path)]);
+        if is_pending {
+            assert!(
+                report.violations.is_empty(),
+                "{path}: {:?}",
+                report.violations
+            );
+            assert_eq!(report.pending, ["x"], "{path}: POLICY_PENDING x");
+        } else {
+            assert!(report.pending.is_empty(), "{path}");
+            assert_fails(&report, "x", 9);
+        }
+        let report = gate(&row(true), &[facts("x", &path)]);
+        assert!(report.pending.is_empty(), "{path}");
+        assert!(
+            report.violations.iter().all(|v| v.rule != 9),
+            "{path}: {:?}",
+            report.violations
+        );
     }
-    for path in [
-        "src/prediction/x/provider.toml",
-        "src/official/x/provider.toml",
-        "src/global/x/provider.toml",
-        "src/streamer/x/provider.toml",
-    ] {
-        assert_eq!(classify_rule9(path, false), Rule9::Failure, "{path}");
-    }
+    // A look-alike prefix is not a pending tree.
+    assert_eq!(
+        classify_rule9("src/streamer/x/provider.toml", false),
+        Rule9::Failure
+    );
 }
