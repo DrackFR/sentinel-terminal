@@ -105,9 +105,10 @@ describe("KEYS panel", () => {
     api.state = { ...api.state, vaultUnlocked: true };
     const panel = mountKeysWith(container, api, { pollMs: 60_000 });
     await panel.refresh();
-    expect(KEY_PROVIDERS.map((p) => p.id)).toEqual(["brapi", "tiingo", "sec_edgar"]);
+    expect(KEY_PROVIDERS.map((p) => p.id)).toEqual(["brapi", "tiingo", "fred_alfred", "sec_edgar"]);
     // The label names the vendor, so the user knows which key to paste.
-    expect(KEY_PROVIDERS.map((p) => p.label)).toEqual(["Brazil equities (brapi)", "US equities (Tiingo)", "US filings (SEC) · contact"]);
+    expect(KEY_PROVIDERS.map((p) => p.label)).toEqual(["Brazil equities (brapi)", "US equities (Tiingo)", "US macro (FRED)", "US filings (SEC) · contact"]);
+    expect(KEY_PROVIDERS.find((p) => p.id === "fred_alfred")?.keyName).toBe("api_key");
     const row = container.querySelector<HTMLElement>('[data-provider="brapi"]')!;
     expect(row.textContent).toContain("Not set");
     const field = row.querySelector<HTMLInputElement>("input")!;
