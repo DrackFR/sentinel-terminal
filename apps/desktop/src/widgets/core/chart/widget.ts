@@ -1013,6 +1013,7 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
 
   async function load(reason: "mount" | "interval" | "adjustment" | "template" | "sync"): Promise<void> {
     const seq = ++loadSeq;
+    const intervalAtStart = interval;
     panelHost?.setBusy(true);
     setStatement("error", null);
     let next: Bars;
@@ -1061,7 +1062,11 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
     chart.applyOptions({ timeScale: { timeVisible: isIntraday() } } as never);
     drawAll();
     setStatement("empty", bars.length === 0 && !statements.has("error") ? NO_BARS_LEAD : null, NO_BARS_REST);
-    if (reason !== "mount" && reason !== "adjustment" && reason !== "sync") range = defaultRange(mode, interval);
+    // An intraday interval the source cannot serve fell back to daily (§4.1 C2): the range default
+    // follows the interval actually drawn, so EOD data never opens on a 1D/5D slice of two bars.
+    if ((reason !== "mount" && reason !== "adjustment" && reason !== "sync") || interval !== intervalAtStart) {
+      range = defaultRange(mode, interval);
+    }
     topBar.update({ range, interval, intervals, adjustment });
     applyRangeSelection();
     link.afterLoad(mountKey(range, interval));

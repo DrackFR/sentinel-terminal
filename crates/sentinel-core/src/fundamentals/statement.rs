@@ -231,8 +231,8 @@ fn derived_series(
 /// Builds the `fa.statements` table of one statement.
 ///
 /// `facts` are `fundamentals_facts` rows of `issuer` read at `as_of` (either
-/// `latest_per_key` mode). `periods` caps the columns (5 fiscal years or 8 quarters in
-/// the brief); the newest are kept, oldest first. `share_class` (`ON`, `PN`, …) selects
+/// `latest_per_key` mode). `periods` caps the columns (`usize::MAX`: every stored period);
+/// the newest are kept, oldest first. `share_class` (`ON`, `PN`, …) selects
 /// the CVM EPS sub-account; it is ignored for US issuers.
 ///
 /// # Errors
@@ -291,6 +291,7 @@ pub fn build_statement(
     let mut known_at = StringBuilder::new();
     let mut known_at_basis = StringBuilder::new();
     let mut formula = StringBuilder::new();
+    let mut source_known_at = StringBuilder::new();
     let mut derived = BooleanBuilder::with_capacity(rows);
     for (line_index, (def, series)) in lines.iter().enumerate() {
         for (column_index, (key, end)) in columns.iter().enumerate() {
@@ -313,6 +314,8 @@ pub fn build_statement(
             known_at_basis.append_option(cell.map(|c| c.known_at_basis.as_str()));
             formula.append_option(cell.and_then(|c| c.formula.as_deref()));
             derived.append_value(cell.is_some_and(Cell::derived));
+            source_known_at
+                .append_option(cell.and_then(|c| c.source_known_at).map(|t| t.to_string()));
         }
     }
     let arrays: Vec<ArrayRef> = vec![
@@ -332,6 +335,7 @@ pub fn build_statement(
         Arc::new(known_at_basis.finish()),
         Arc::new(formula.finish()),
         Arc::new(derived.finish()),
+        Arc::new(source_known_at.finish()),
     ];
     batch(fa_statement_schema(), arrays)
 }
@@ -575,6 +579,68 @@ pub(crate) mod tests {
         )
         .unwrap();
         assert_eq!(values(&two, "revenue")[0].0, "FY2017");
+    }
+
+    /// `usize::MAX` keeps every stored period, and each cell carries the source's publication
+    /// instant (the test rows store it equal to `known_at`).
+    #[test]
+    fn all_periods_and_the_source_publication_instant_are_served() {
+        let rows = [
+            Row {
+                taxonomy: "us-gaap",
+                concept: "Revenues",
+                label: None,
+                consolidation: None,
+                unit: "USD",
+                start: Some(date(2016, 10, 1)),
+                end: date(2017, 9, 30),
+                value: 229.5,
+                form: "10-K",
+                vintage: "0000320193-17-000070",
+                known_at: "2017-11-03T00:00:00Z",
+            },
+            Row {
+                taxonomy: "us-gaap",
+                concept: "Revenues",
+                label: None,
+                consolidation: None,
+                unit: "USD",
+                start: Some(date(2017, 10, 1)),
+                end: date(2018, 9, 29),
+                value: 265.0,
+                form: "10-K",
+                vintage: "0000320193-18-000145",
+                known_at: "2018-11-05T00:00:00Z",
+            },
+        ];
+        let batch = rows_batch(&apple(), &rows);
+        let all = build_statement(
+            &apple(),
+            &batch,
+            Statement::Income,
+            Freq::Annual,
+            usize::MAX,
+            None,
+            AS_OF.parse().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(values(&all, "revenue").len(), 2);
+        let source = all
+            .column_by_name("source_known_at_utc")
+            .unwrap()
+            .as_any()
+            .downcast_ref::<StringArray>()
+            .unwrap();
+        let line = all
+            .column_by_name("line_id")
+            .unwrap()
+            .as_any()
+            .downcast_ref::<StringArray>()
+            .unwrap();
+        let row = (0..all.num_rows())
+            .find(|i| line.value(*i) == "revenue")
+            .unwrap();
+        assert_eq!(source.value(row), "2017-11-03T00:00:00Z");
     }
 
     /// Brief PR1 test: the CVM code **and** description guard rejects a bank plan.

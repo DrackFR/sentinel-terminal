@@ -160,6 +160,8 @@ pub fn fa_statement_schema() -> Schema {
         utf8("known_at_basis", true),
         utf8("formula", true),
         Field::new("derived", DataType::Boolean, false),
+        // Appended last: the connector's publication instant (audit value; never a cutoff).
+        utf8("source_known_at_utc", true),
     ])
 }
 
@@ -197,6 +199,8 @@ pub struct Fact {
     pub vintage_id: String,
     pub known_at: Timestamp,
     pub known_at_basis: String,
+    /// The connector's publication instant (audit value), when stored.
+    pub source_known_at: Option<Timestamp>,
 }
 
 fn column<'a, T: 'static>(
@@ -244,6 +248,7 @@ pub fn facts_from_batch(batch: &RecordBatch) -> Result<Vec<Fact>, FundamentalsEr
     let end = column::<Date32Array>(batch, "period_end")?;
     let value = column::<Float64Array>(batch, "value")?;
     let known_at = column::<TimestampNanosecondArray>(batch, "known_at")?;
+    let source_known_at = column::<TimestampNanosecondArray>(batch, "source_known_at").ok();
     let mut facts = Vec::with_capacity(batch.num_rows());
     for row in 0..batch.num_rows() {
         if end.is_null(row) || value.is_null(row) || known_at.is_null(row) {
@@ -271,6 +276,9 @@ pub fn facts_from_batch(batch: &RecordBatch) -> Result<Vec<Fact>, FundamentalsEr
             known_at: Timestamp::from_nanosecond(i128::from(known_at.value(row)))
                 .map_err(|_| FundamentalsError::InvalidInput("known_at out of range"))?,
             known_at_basis: required(basis, row)?,
+            source_known_at: source_known_at
+                .filter(|a| !a.is_null(row))
+                .and_then(|a| Timestamp::from_nanosecond(i128::from(a.value(row))).ok()),
         });
     }
     Ok(facts)

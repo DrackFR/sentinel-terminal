@@ -297,6 +297,21 @@ describe("DES live regions (US, EDGAR)", () => {
     expect(regionLabels()).not.toContain("rail");
   });
 
+  it("derived cells say Loading… (not —) while the first sync runs, and fill as soon as it completes", async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const empty = ["shares_out", "revenue_ttm", "book_value", "net_debt", "eps_ttm"].map((f) => snapRow(AAPL, f, null, null, "sec_edgar"));
+    const h = liveHub({ snapshot: empty, sync: () => gate.then(() => ({ state: "completed" })) });
+    mount(ctxFor(h.hub));
+    for (let i = 0; i < 40; i++) await new Promise((r) => setTimeout(r, 0));
+    expect(railValue("trl_pe").textContent).toBe("Loading…");
+    release();
+    await settle();
+    expect(railValue("trl_pe").textContent).toBe("—");
+  });
+
   it("a missing SEC contact is named; the demo profile stays labelled per region", async () => {
     const host = fakeHost(container);
     const h = liveHub({ syncFirst: true, liveQuotes: true, sync: () => Promise.reject({ kind: "host", detail: { code: "MISSING_CREDENTIAL" } }) });

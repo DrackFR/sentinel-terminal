@@ -180,6 +180,27 @@ describe("tabs", () => {
     h.open("AAPL DES");
     expect(active(h)).toBe("DES Security description");
   });
+
+  it("the automatic title follows the current first panel and returns to New tab when none is left", () => {
+    h = makeShell();
+    h.key({ key: "t", ctrlKey: true });
+    h.open("AAPL DES");
+    const layout = h.shell.tabs.activeTab.pages[0]?.layout;
+    const first = layout?.panels[0];
+    expect(first).toBeDefined();
+    layout?.closePanel(first?.id ?? "");
+    expect(active(h)).toBe("New tab");
+    h.open("AAPL FA");
+    expect(active(h)).toBe("FA Financial analysis");
+  });
+
+  it("a renamed tab keeps its custom title when panels change", () => {
+    h = makeShell();
+    h.key({ key: "t", ctrlKey: true });
+    h.shell.tabs.renameTab(h.shell.tabs.activeTab.id, "Mine");
+    h.open("AAPL DES");
+    expect(active(h)).toBe("Mine");
+  });
 });
 
 describe("restored pages are re-resolved on a live hub (D1/S4)", () => {

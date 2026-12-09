@@ -242,9 +242,11 @@ pub const SERVED_DATASETS: [&str; 3] = [
     DATASET_REF_SNAPSHOT,
     DATASET_FA_STATEMENTS,
 ];
-/// Columns of `fa.statements` per frequency (brief §1: 5 fiscal years or 8 quarters).
+/// Default columns of `fa.statements` per frequency (brief §1: 5 fiscal years or 8 quarters).
 const ANNUAL_PERIODS: usize = 5;
 const QUARTERLY_PERIODS: usize = 8;
+/// Largest explicit `periods` request; `all` is unbounded (a statement holds ≤ ~40 lines).
+const MAX_PERIODS: usize = 200;
 
 /// Arguments of `fetch_dataset_arrow` (the A2 `'dataset'` query). `asOfUtc` is
 /// mandatory (Rule D3); it is an `Option` only so a missing value is a typed refusal.
@@ -398,9 +400,28 @@ fn profile_batch(figi: &Figi, link: &Link, profile: &RecordBatch) -> Result<Reco
     RecordBatch::try_new(Arc::new(schema), columns).map_err(|_| IpcError::internal("arrow_encode"))
 }
 
+/// `params.periods`: absent = the frequency's default, `all` = every stored period, or a count.
+fn periods_param(
+    params: &std::collections::BTreeMap<String, String>,
+    freq: Freq,
+) -> Result<usize, IpcError> {
+    match params.get("periods").map(String::as_str) {
+        None => Ok(match freq {
+            Freq::Annual => ANNUAL_PERIODS,
+            Freq::Quarterly => QUARTERLY_PERIODS,
+        }),
+        Some("all") => Ok(usize::MAX),
+        Some(n) => n
+            .parse::<usize>()
+            .ok()
+            .filter(|n| (1..=MAX_PERIODS).contains(n))
+            .ok_or_else(|| IpcError::invalid_argument("periods", "must be all or a count")),
+    }
+}
+
 fn statement_params(
     params: &std::collections::BTreeMap<String, String>,
-) -> Result<(Statement, Freq), IpcError> {
+) -> Result<(Statement, Freq, usize), IpcError> {
     let statement = match params.get("statement").map(String::as_str) {
         Some("income") => Statement::Income,
         Some("balance") => Statement::Balance,
@@ -422,7 +443,8 @@ fn statement_params(
             ))
         }
     };
-    Ok((statement, freq))
+    let periods = periods_param(params, freq)?;
+    Ok((statement, freq, periods))
 }
 
 fn fundamentals_error(error: &FundamentalsError) -> IpcError {
@@ -449,8 +471,8 @@ async fn encode(batch: RecordBatch) -> Result<Vec<u8>, IpcError> {
 /// - `ref.snapshot`: `sentinel_core::fundamentals::snapshot_fields` over every stored
 ///   fact version (`latest_per_key = false`, the multi-class share check needs them);
 /// - `fa.statements`: `build_statement` for `params.statement` (`income` | `balance` |
-///   `cash_flow`) and `params.freq` (`annual`: 5 columns | `quarterly`: 8), values "as
-///   restated" at `asOfUtc`.
+///   `cash_flow`) and `params.freq` (`annual`: 5 columns | `quarterly`: 8 by default;
+///   optional `params.periods` = a count or `all`), values "as restated" at `asOfUtc`.
 ///
 /// # Errors
 ///
@@ -507,15 +529,11 @@ pub async fn dataset_arrow_bytes(
             )
             .map_err(|e| fundamentals_error(&e))?
         }
-        (_, Some((statement, freq))) => {
+        (_, Some((statement, freq, periods))) => {
             let facts = storage
                 .analytical
                 .query_fundamental_facts_arrow(&link.issuer, &[], as_of, true)
                 .await?;
-            let periods = match freq {
-                Freq::Annual => ANNUAL_PERIODS,
-                Freq::Quarterly => QUARTERLY_PERIODS,
-            };
             build_statement(
                 &link.issuer,
                 facts.record_batch(),
@@ -1206,6 +1224,30 @@ pub async fn get_storage_health(state: State<'_, AppState>) -> Result<StorageHea
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
+
+    #[test]
+    fn periods_param_defaults_counts_and_all() {
+        let with = |v: Option<&str>| {
+            let mut m = std::collections::BTreeMap::new();
+            if let Some(v) = v {
+                m.insert("periods".to_owned(), v.to_owned());
+            }
+            m
+        };
+        assert_eq!(periods_param(&with(None), Freq::Annual), Ok(5));
+        assert_eq!(periods_param(&with(None), Freq::Quarterly), Ok(8));
+        assert_eq!(periods_param(&with(Some("10")), Freq::Annual), Ok(10));
+        assert_eq!(
+            periods_param(&with(Some("all")), Freq::Annual),
+            Ok(usize::MAX)
+        );
+        for bad in ["0", "-1", "201", "x", ""] {
+            assert!(
+                periods_param(&with(Some(bad)), Freq::Annual).is_err(),
+                "{bad}"
+            );
+        }
+    }
 
     #[test]
     fn ns_bounds_follow_the_decimal_grammar() {

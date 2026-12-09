@@ -18,6 +18,27 @@ export const FA_FREQS: readonly { readonly id: FaFreq; readonly label: string }[
   { id: "quarterly", label: "Quarterly" },
 ];
 
+/** How much history the panel asks for: the default window, a longer one, or every stored period. */
+export type FaSpan = "default" | "more" | "all";
+export const FA_SPANS: readonly FaSpan[] = ["default", "more", "all"];
+
+/** The `periods` request param of a span: `5`/`10` fiscal years, `8`/`16` quarters, or `all`. */
+export function spanPeriods(freq: FaFreq, span: FaSpan): string {
+  if (span === "all") return "all";
+  if (freq === "annual") return span === "default" ? "5" : "10";
+  return span === "default" ? "8" : "16";
+}
+
+/** Segmented labels of the spans for a frequency: `5Y | 10Y | All`, `8Q | 16Q | All`. */
+export function spanItems(freq: FaFreq): { id: FaSpan; label: string }[] {
+  const unit = freq === "annual" ? "Y" : "Q";
+  return [
+    { id: "default", label: `${spanPeriods(freq, "default")}${unit}` },
+    { id: "more", label: `${spanPeriods(freq, "more")}${unit}` },
+    { id: "all", label: "All" },
+  ];
+}
+
 const c = (name: string, type: ColumnDef["type"], nullable = false): ColumnDef => ({ name, type, nullable });
 
 /** The `fa.statements` columns (sentinel-core `fundamentals::arrow::fa_statement_schema`). */
@@ -38,6 +59,7 @@ export const FA_STATEMENT_COLUMNS: readonly ColumnDef[] = [
   c("known_at_basis", "utf8", true),
   c("formula", "utf8", true),
   c("derived", "bool"),
+  c("source_known_at_utc", "utf8", true),
 ];
 
 export interface FaCell {
@@ -47,6 +69,8 @@ export interface FaCell {
   readonly vintageId: string | null;
   readonly knownAtUtc: string | null;
   readonly knownAtBasis: string | null;
+  /** The source's own publication instant (audit value), when stored; never later than `knownAtUtc`. */
+  readonly sourcePublishedUtc: string | null;
   readonly formula: string | null;
   readonly derived: boolean;
 }
@@ -109,6 +133,7 @@ export function decodeStatement(buffer: ArrayBuffer): FaTable {
         vintageId: str(r.vintage_id),
         knownAtUtc: str(r.known_at_utc),
         knownAtBasis: str(r.known_at_basis),
+        sourcePublishedUtc: str(r.source_known_at_utc),
         formula: str(r.formula),
         derived: r.derived === true,
       });
@@ -180,11 +205,33 @@ export function cellTooltip(line: FaLine, period: FaPeriod, cell: FaCell): strin
     const form = cell.form ?? "Filing";
     parts.push(cell.vintageId === null ? form : `${form} · vintage ${cell.vintageId}`);
   }
-  if (cell.knownAtUtc !== null) {
-    const basis = cell.knownAtBasis === null ? "" : ` (${BASIS[cell.knownAtBasis] ?? cell.knownAtBasis})`;
-    parts.push(`Known at ${cell.knownAtUtc}${basis}`);
-  }
+  parts.push(...knownAtLines(cell));
   return parts.join("\n");
+}
+
+/** The cell's source name for the tooltip, from its form (`DFP`/`ITR` are CVM filings). */
+function publisherOf(cell: FaCell): string | null {
+  if (cell.form === null || cell.derived) return null;
+  return /^(DFP|ITR)/i.test(cell.form) ? "CVM" : "SEC";
+}
+
+/** `known_at` is never earlier than Sentinel's capture for capture-bounded sources (D3), so the
+ *  source's own publication time and Sentinel's first capture are shown on separate lines. A time
+ *  earlier than `known_at` is only ever labelled as the source's publication, never as "known at". */
+function knownAtLines(cell: FaCell): string[] {
+  const known = cell.knownAtUtc;
+  if (known === null) return [];
+  const captured = cell.knownAtBasis === "capture_time" || cell.knownAtBasis === "capture_floor";
+  const pub = cell.sourcePublishedUtc;
+  const earlier = pub !== null && Date.parse(pub) < Date.parse(known);
+  if (captured || earlier) {
+    const lines: string[] = [];
+    if (earlier) lines.push(`Published by ${publisherOf(cell) ?? "the source"}: ${pub}`);
+    lines.push(`In Sentinel since: ${known}`);
+    return lines;
+  }
+  const basis = cell.knownAtBasis === null ? "" : ` (${BASIS[cell.knownAtBasis] ?? cell.knownAtBasis})`;
+  return [`Known at ${known}${basis}`];
 }
 
 /** Unit caption under the toolbar: "USD millions · per-share values in USD · as restated". */

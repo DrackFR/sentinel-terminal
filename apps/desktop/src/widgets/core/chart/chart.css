@@ -189,17 +189,18 @@
 }
 
 /* ---- statements, demo badge ---- */
+/* Bottom-left, above the time axis: the OHLC legend owns the top-left (and grows with indicators), so a
+   banner up there overlapped it on narrow panels. The right side stays free for the demo badge. */
 .chart-statements {
   position: absolute;
-  left: 50%;
-  top: 8px;
+  left: 8px;
+  bottom: 30px;
   z-index: 5;
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: flex-start;
   gap: 4px;
-  max-width: 70%;
-  transform: translateX(-50%);
+  max-width: calc(100% - 168px);
   pointer-events: none;
 }
 
