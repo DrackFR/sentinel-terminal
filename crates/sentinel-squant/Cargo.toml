@@ -7,9 +7,46 @@ rust-version.workspace = true
 publish.workspace = true
 
 # Rule S1: depends ONLY on `sentinel-core`; never on providers, storage, llm, extract, mcp,
-# tauri, HTTP clients or DB drivers.
+# tauri, HTTP clients or DB drivers. Python runs out of process (no pyo3 in the host).
 [dependencies]
 sentinel-core.workspace = true
+arrow-array = "60.2.0"
+arrow-buffer = "60.2.0"
+arrow-ipc = "60.2.0"
+arrow-schema = "60.2.0"
+arrow-select = "60.2.0"
+bytes = "1.12"
+dunce = "1.0.5"
+getrandom = "0.4.3"
+jiff = { version = "1.1", default-features = false, features = ["std"] }
+# Memory-mapped Arrow regions; the only `unsafe` code lives in `src/shm.rs`.
+memmap2 = "0.9.12"
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11.3"
+thiserror = "2.0.21"
+tokio = { version = "1.54", features = ["rt", "macros", "process", "io-util", "sync", "time", "fs"] }
+toml = "1.2.3"
+tracing = "0.1.44"
+
+[target.'cfg(unix)'.dependencies]
+# Process-group kill of a worker and its descendants (safe wrapper over kill(2)).
+rustix = { version = "1.1.6", features = ["process"] }
+
+[dev-dependencies]
+criterion = "0.8.2"
+parquet = { version = "60.2.0", default-features = false, features = ["arrow"] }
+tempfile = "3.27.0"
+tokio = { version = "1.54", features = ["rt", "rt-multi-thread", "macros", "process", "io-util", "sync", "time", "net"] }
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "std"] }
+
+[[bench]]
+name = "arrow_shm_bench"
+harness = false
+
+[[bench]]
+name = "pool_bench"
+harness = false
 
 [lints]
 workspace = true
