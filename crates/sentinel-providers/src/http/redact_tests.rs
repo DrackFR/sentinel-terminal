@@ -8,7 +8,8 @@ fn assert_equivalent(input: &str, known: &[&SecretString]) {
     assert_eq!(
         redact_text(input, known),
         reference_impl::redact_text(input, known),
-        "redact_text input {input:?}"
+        "redact_text input {input:?} known {:?}",
+        known.iter().map(|k| k.expose()).collect::<Vec<_>>()
     );
     assert_eq!(
         redact_url(input),
@@ -82,6 +83,22 @@ fn matches_reference_on_existing_vectors() {
     assert_equivalent(request.resolved_url().as_str(), &[]);
     let once = reference_impl::redact_text("https://x.test/?token=abc&n=1 Bearer tok", &[]);
     assert_equivalent(&once, &[]);
+
+    // The exact shape `providers_bench::redact_4k` measures (many ':' that are not
+    // header names, the hot path of the colon scan), cut at several odd lengths.
+    let mut bench = String::new();
+    for i in 0..40 {
+        bench.push_str(&format!(
+            "attempt {i}: GET https://x.test/v1/data?series=GDP&api_key={S}              failed: connection reset; Authorization: Bearer abc{i}
+"
+        ));
+    }
+    let secret = SecretString::new(S);
+    for len in [4096, 4095, 2049, 777, 151, 1] {
+        let cut = bench.get(..len).unwrap_or(&bench);
+        assert_equivalent(cut, &[&secret]);
+        assert_equivalent(cut, &[]);
+    }
 }
 
 #[test]
@@ -165,6 +182,18 @@ fn matches_reference_on_generated_inputs() {
             .map(|_| &secrets[choose(secrets.len())])
             .collect();
         assert_equivalent(&input, &known);
+        // The two rewritten passes, compared directly on the raw input: inside
+        // `redact_text` earlier passes rewrite much of what they would see.
+        assert_eq!(
+            super::mask_header_lines(&input),
+            reference_impl::mask_header_lines(&input),
+            "mask_header_lines input {input:?}"
+        );
+        assert_eq!(
+            super::mask_json_values(&input),
+            reference_impl::mask_json_values(&input),
+            "mask_json_values input {input:?}"
+        );
     }
 }
 
@@ -180,7 +209,12 @@ fn utf8_text_is_never_split() {
     assert_eq!(redact_url(s), "São Paulo ?token=[REDACTED]&x=1 café");
 }
 
-// Pre-optimization implementation, kept as an independent differential oracle.
+// Pre-optimization implementation (origin/main before PR #61), kept permanently as
+// an independent differential oracle for the S5-critical redaction passes. It is
+// frozen: a perf-only change to redact.rs must keep matching it byte for byte. An
+// intentional change to redaction behaviour (a SPEC-0028 amendment) must update
+// this copy in the same PR, in the same way, and say so in the PR body. Never
+// edit only this copy to make a failing comparison pass.
 mod reference_impl {
     use super::{SecretString, REDACTED};
 
@@ -377,7 +411,7 @@ mod reference_impl {
         i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'-' || b[i - 1] == b'_')
     }
 
-    fn mask_header_lines(s: &str) -> String {
+    pub(super) fn mask_header_lines(s: &str) -> String {
         let b = s.as_bytes();
         let mut ranges: Vec<(usize, usize)> = Vec::new();
         for name in HEADER_NAMES {
@@ -440,7 +474,7 @@ mod reference_impl {
         splice(s, &ranges)
     }
 
-    fn mask_json_values(s: &str) -> String {
+    pub(super) fn mask_json_values(s: &str) -> String {
         let b = s.as_bytes();
         let mut ranges: Vec<(usize, usize)> = Vec::new();
         for key in JSON_KEYS {
