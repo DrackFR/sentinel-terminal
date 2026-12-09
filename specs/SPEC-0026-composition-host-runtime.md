@@ -343,15 +343,33 @@ pub enum SyncState { Accepted, Joined, Fresh }
   - Each job builds its connector with the public constructor and a **one-entry** symbol map `{figi → symbol}`. COTAHIST is built with `B3Cotahist::with_config(gateway, CotahistConfig { allow_automated_download: true, ..Default::default() })` only while the opt-in grant is present.
   - Per-connector in-process quota counters (brapi `MonthlyBudget`, EODHD `DailyCallQuota`, the Tiingo caps) restart with each job, so on their own they bound nothing across jobs. The **quota ledger** below is the binding bound. Cross-spec need **X-26-PA2-1** (long-lived connectors) would make the connectors' own counters effective again; the ledger stays either way.
 - **Quota ledger (host-owned, binding).**
-  - **Key.** One ledger per `(provider_id, credential)`. A credential is identified by the vault metadata `updated_at` of its `(provider_id, "api_key")` entry, never by key bytes or a hash of them. A new key starts a new ledger.
+  - **Key.** One ledger per **`provider_id`**, whatever key is stored.
+    - Re-saving the same key, or replacing it, never resets a count. Replacing a key on a bigger plan is under-used until the period ends, which is conservative.
+    - Keying by the vault `updated_at` was rejected: `put_secret` rewrites it even for an unchanged key (`vault/mod.rs:147-151`).
+    - Each profile has its own data root, so profiles never share a ledger.
   - **Limits.** Host constants mirror the vendor plans and the connector defaults on `main`:
     - **brapi:** `BrapiConfig::default().monthly_budget` requests per UTC calendar month;
     - **Tiingo:** 50 requests per UTC hour, 1,000 per UTC day and 500 distinct symbols per UTC calendar month (`global/tiingo/provider.toml`);
     - **EODHD:** `DEFAULT_DAILY_CALL_BUDGET` (100,000) calls per UTC day.
 
     COTAHIST is a public opt-in download with no vendor quota, and it is counted for the log only.
-  - **Reservation.** A job reserves the requests it may make before it starts: one per fetch window for brapi, Tiingo and EODHD bars, and one per year chunk for COTAHIST. For Tiingo it also reserves its symbol in the month's symbol set; a symbol already in the set costs nothing. The reservation is refused (`QUOTA_EXHAUSTED`) if any period would go over its limit, or for Tiingo if the 501st distinct symbol of the month is requested. Unused reservations are released when the job ends. A job with an empty need reserves nothing and makes no vendor request.
-  - **Persistence.** The ledger is written after every change to `<data_root>/host/quota/<provider_id>.json` (mode `0600`, temp file in the same folder, then rename) and reloaded at boot, so a restart never resets a count. On Windows, a sharing violation on the rename is retried at most 5 times over 250 ms. If it still fails, that provider refuses new work with `STORAGE` until a write succeeds. The ledger fails closed, never open. It is host state, not analytical data, so SPEC-0003 A3 rule W4 does not apply to it.
+  - **Every wire attempt is charged.** The host builds each provider's gateway through `ProviderRegistry::gateway(id, transport)` with its own **`MeteredTransport`**, a host-owned wrapper of the production `Arc<dyn HttpTransport>`. Before **each** wire attempt, including every gateway retry, `MeteredTransport` charges one unit to the provider's ledger, and that charge is on disk (write-ahead, below) **before** the request is sent.
+    - If the charge would cross any limit, it returns an error without sending, and the job fails with `RATE_LIMITED`.
+    - The ledger therefore counts what the vendor counts: retries (the gateway allows up to 4 after a 429 and 2 after a transient error, `http/retry.rs:10-12`), the brapi `includeRaw` second call (`brapi/mod.rs:845-866`) and EODHD's per-window calls.
+  - **Admission reservation (worst case).** Before a job is queued, it reserves its worst case:
+    - `logical calls per window × (1 + 4 + 2)` retries;
+    - logical calls: **brapi 2** (`includeRaw` and the refusal retry), **Tiingo 1**, **EODHD 1**. The host builds EODHD with `EodhdConfig { include_corporate_actions: false, .. }`, because M1 stores no corporate actions; the default is `true`, which makes 3 calls (`global/eodhd/mod.rs:92`, `:640-645`);
+    - per year chunk for COTAHIST, counted for the log only;
+    - for Tiingo, its symbol in the month's symbol set (a symbol already in the set costs nothing).
+
+    A reservation that would cross a limit, including a 501st distinct Tiingo symbol in a month, is refused with `QUOTA_EXHAUSTED` and no vendor call. When the job ends, the reservation is **settled** to the attempts `MeteredTransport` actually charged, and the rest is released. A job with an empty need reserves nothing and makes no vendor request.
+  - **Persistence (write-ahead, fail closed).**
+    - **Write.** Every change is written to `<data_root>/host/quota/<provider_id>.json`, mode `0600`: write a temp file in the same folder, `sync_all` it, rename it over the target, then `sync_all` the folder on Unix (on Windows, `MoveFileEx` with write-through through `std::fs::rename` plus `sync_all` of the new file). A charge counts only once this has returned, and only then is the wire request sent.
+    - **Write failure.** A sharing violation on the Windows rename is retried at most 5 times over 250 ms. If it still fails, that provider refuses new work with `STORAGE` until a write succeeds.
+    - **First use.** When the host first sees a provider, it creates `<data_root>/host/quota/` and an `initialized` marker in it, both `sync_all`ed.
+    - **Missing or corrupt file at boot.** If the marker exists but a provider's file is missing, unparsable, or has a period in the future, the host **initialises that ledger as exhausted for every current period**. That provider's paid work resumes only when the next hour, day or month window starts, depending on the limit. A deleted or truncated ledger can therefore never read as "fresh".
+    - Without the marker (a first boot on this data root) the ledger starts at zero. Same-user tampering with the whole folder is outside the trust boundary (ADR-0001 §4.1, SPEC-0027 R5).
+    - It is host state, not analytical data, so SPEC-0003 A3 rule W4 does not apply to it.
 - **Window.**
   - `end_label = min(end or L*, L*)`.
   - Without coverage, `start_label` is `start`, or else `end_label` minus `ohlcv_default_history_years`.
@@ -489,7 +507,10 @@ Everything listed for M2 in §0.2. Also out of scope: intraday bars in `raw_ohlc
 - [ ] **Bookkeeping.** `ingestion_jobs` shows `queued → running → completed|failed` for each job, and exactly one `DataReady` or `JobFailed` is pushed per job. No frame of the whole suite has a JSON payload above 65,536 bytes, and none carries a bar row.
 - [ ] **S5.** The §7 canary run (minus the LLM canaries), with `CANARY-API-KEY-88` stored as the `brapi` key, finds zero occurrences in logs, frames, `ingestion_jobs`, the quota ledger files and the Parquet files. This includes a forced host panic, through a test-only panic op, whose message contains the canary in a URL query.
 - [ ] **Quota and force.**
-  - With a scripted Tiingo transport and `ohlcv_force_min_interval_ms = 0`, 1,200 forced and unforced sync requests for distinct new labels make at most 50 Tiingo requests per scripted hour and at most 1,000 per day. Every refused one returns `QUOTA_EXHAUSTED` with no request.
+  - With a scripted Tiingo transport, a fake clock that advances by `ohlcv_force_min_interval_ms` (its minimum, `10_000`) between forced requests, and 1,200 forced and unforced sync requests for distinct new labels, Tiingo sees at most 50 wire requests per scripted hour and at most 1,000 per day. Every refused request returns `QUOTA_EXHAUSTED` or `RATE_LIMITED`, with no wire request.
+  - **Retries are charged.** A scripted transport that answers `503` and then `200` leaves exactly 2 attempts in the Tiingo ledger for that job. One that answers `429` five times records 5, and the job ends `RATE_LIMITED`; a repeat request within `ohlcv_upstream_cooldown_ms` is refused with zero requests.
+  - **EODHD** is built without corporate actions and makes 1 call per window. **brapi** with `includeRaw` refused records 2 attempts.
+  - **Fail closed at boot.** With the `initialized` marker present, deleting `tiingo.json` (and, separately, truncating it) makes the next boot refuse Tiingo work with `QUOTA_EXHAUSTED` until the scripted clock enters the next day. Re-saving the same Tiingo key does not reset the counts.
   - The 501st distinct Tiingo symbol of a month returns `QUOTA_EXHAUSTED`.
   - Counts survive a host restart.
   - A second forced request for one FIGI inside 60 s returns `FORCE_TOO_SOON`, and the 21st forced job of an hour returns `QUOTA_EXHAUSTED`.
