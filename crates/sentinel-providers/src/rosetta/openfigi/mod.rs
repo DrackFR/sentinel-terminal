@@ -250,6 +250,20 @@ impl OpenFigiJob {
             include_unlisted_equities: false,
         })
     }
+
+    /// Builds an identifier job (`ID_ISIN`, `ID_CUSIP`, `ID_SEDOL`, `ID_BB_GLOBAL`). It never
+    /// carries an exchange filter, so every composite comes back (§4.3.2).
+    #[must_use]
+    pub fn for_identifier(id_type: &'static str, value: &str) -> Self {
+        Self {
+            id_type,
+            id_value: value.to_owned(),
+            exch_code: None,
+            mic_code: None,
+            market_sec_des: None,
+            include_unlisted_equities: false,
+        }
+    }
 }
 
 /// One validated row parsed from an OpenFIGI `data` array.
@@ -758,6 +772,64 @@ mod tests {
             .unwrap(),
             vec![OpenFigiJobOutcome::UpstreamError]
         );
+    }
+
+    /// Reservation waits of `n` back-to-back reservations (paused clock, nothing released).
+    fn waits(limiter: &RateLimiter, n: usize) -> Vec<Duration> {
+        (0..n).map(|_| limiter.reserve(1).unwrap()).collect()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn keyed_and_keyless_limiter_profiles_are_frozen_and_keyless_matches_manifest() {
+        // Keyed: 25 per 6 s, burst 1, 100 jobs/request (250 req/min x 100 = 25,000/min).
+        assert_eq!(OPENFIGI_KEYED_REQUESTS, 25);
+        assert_eq!(OPENFIGI_KEYED_PERIOD, Duration::from_secs(6));
+        assert_eq!(OPENFIGI_KEYED_BURST, 1);
+        assert_eq!(OPENFIGI_KEYED_MAX_JOBS, 100);
+        // Keyless: 25 per 60 s, burst 1, 10 jobs/request.
+        assert_eq!(OPENFIGI_KEYLESS_REQUESTS, 25);
+        assert_eq!(OPENFIGI_KEYLESS_PERIOD, Duration::from_secs(60));
+        assert_eq!(OPENFIGI_KEYLESS_BURST, 1);
+        assert_eq!(OPENFIGI_KEYLESS_MAX_JOBS, 10);
+
+        // The keyless constants are exactly openfigi/provider.toml [rate_limit].
+        let manifest =
+            sentinel_core::ProviderManifest::from_toml_str(OPENFIGI_MANIFEST_TOML).unwrap();
+        let rl = manifest.rate_limit;
+        assert_eq!(rl.kind, sentinel_core::RateLimitKind::FixedWindow);
+        assert_eq!(rl.requests, OPENFIGI_KEYLESS_REQUESTS);
+        assert_eq!(u64::from(rl.per_seconds), OPENFIGI_KEYLESS_PERIOD.as_secs());
+        assert_eq!(rl.burst, Some(OPENFIGI_KEYLESS_BURST));
+
+        // Config selects the profile.
+        let keyed = OpenFigiConfig {
+            api_key: Some(SecretString::new("TEST-KEY-DO-NOT-LOG")),
+        };
+        let keyless = OpenFigiConfig::default();
+        assert_eq!(keyed.max_jobs_per_request(), 100);
+        assert_eq!(keyless.max_jobs_per_request(), 10);
+
+        // Burst 1: the k-th back-to-back reservation waits k x (period / requests).
+        let ms = |d: Duration| d.as_millis();
+        let k = waits(&keyed.rate_limiter().unwrap(), 26);
+        assert_eq!(ms(k[0]), 0);
+        assert_eq!(ms(k[1]), 240);
+        assert_eq!(
+            ms(k[25]),
+            6_000,
+            "26th keyed call one full 6 s window later"
+        );
+        let u = waits(&keyless.rate_limiter().unwrap(), 26);
+        assert_eq!(ms(u[0]), 0);
+        assert_eq!(ms(u[1]), 2_400);
+        assert_eq!(
+            ms(u[25]),
+            60_000,
+            "26th keyless call one full 60 s window later"
+        );
+        // The manifest limiter paces identically to the keyless constant limiter.
+        let m = waits(&RateLimiter::from_profile(&rl).unwrap(), 26);
+        assert_eq!(m, u);
     }
 
     #[tokio::test(start_paused = true)]

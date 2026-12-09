@@ -11,13 +11,13 @@ use std::time::{Duration, Instant as StdInstant};
 
 use jiff::Timestamp;
 use sentinel_core::rosetta::MemoryRosettaStore;
-use sentinel_core::{Lei, ProviderId};
+use sentinel_core::{Lei, ProviderId, ProviderManifest};
 use tokio::time::Instant as TokioInstant;
 
 use crate::http::{HttpGateway, RawResponse, ScriptedTransport, SecretString};
 use crate::official::clock::FixedClock;
 use crate::rate_limit::RateLimiter;
-use crate::rosetta::gleif::GleifClient;
+use crate::rosetta::gleif::{GleifClient, GLEIF_MANIFEST_TOML};
 use crate::rosetta::openfigi::{
     keyed_rate_limiter, keyless_rate_limiter, parse_mapping_response, OpenFigiJobOutcome,
 };
@@ -93,6 +93,29 @@ fn p7_openfigi_parse_100_job_response_under_2ms() {
     assert!(p95_ms < 2.0 * 1.2, "P7 exceeded budget+20%: {p95_ms:.3} ms");
 }
 
+/// Every consecutive pair of dispatch instants is at least `min` apart.
+fn assert_min_spacing(at: &[TokioInstant], min: Duration) {
+    for pair in at.windows(2) {
+        let gap = pair[1] - pair[0];
+        assert!(gap >= min, "dispatch gap {gap:?} < {min:?}");
+    }
+}
+
+/// At most `max` dispatches fall in any half-open window `[t, t + window)`; returns the
+/// largest count seen.
+fn assert_window(at: &[TokioInstant], window: Duration, max: usize) -> usize {
+    let mut worst = 0;
+    for (i, start) in at.iter().enumerate() {
+        let n = at[i..].iter().take_while(|t| **t - *start < window).count();
+        worst = worst.max(n);
+    }
+    assert!(
+        worst <= max,
+        "{worst} dispatches in one {window:?} window (max {max})"
+    );
+    worst
+}
+
 #[tokio::test(start_paused = true)]
 #[ignore = "SPEC-0025 §5 P10 release-mode throughput gate"]
 async fn p10_vendor_batch_1000_lookups_keyed_and_keyless() {
@@ -137,6 +160,15 @@ async fn p10_vendor_batch_1000_lookups_keyed_and_keyless() {
     assert_eq!(res_k.len(), 1_000);
     assert_eq!(t_keyed.requests().len(), 10);
     assert!(t_keyed.requests().iter().all(|r| r.method == "POST"));
+    // Keyed windows: 25 per 6 s, burst 1 -> consecutive POSTs at least 240 ms apart, at most
+    // 25 POSTs in any 6 s window, and the 10 POSTs need at least 9 x 240 ms.
+    let keyed_at: Vec<TokioInstant> = t_keyed.requests().iter().map(|r| r.at).collect();
+    assert_min_spacing(&keyed_at, Duration::from_millis(240));
+    assert_window(&keyed_at, Duration::from_secs(6), 25);
+    assert!(
+        elapsed_k >= Duration::from_millis(9 * 240),
+        "keyed pacing violated: {elapsed_k:?}"
+    );
 
     // 2. Keyless: 1,000 lookups -> exactly 100 POSTs at <= 25/min
     let t_keyless = ScriptedTransport::new();
@@ -176,8 +208,12 @@ async fn p10_vendor_batch_1000_lookups_keyed_and_keyless() {
         elapsed_u >= Duration::from_secs(237),
         "keyless pacing violated: {elapsed_u:?}"
     );
+    // At most 25 POSTs in ANY 60 s window (sliding, from RecordedRequest.at).
+    let keyless_at: Vec<TokioInstant> = t_keyless.requests().iter().map(|r| r.at).collect();
+    assert_min_spacing(&keyless_at, Duration::from_millis(2_400));
+    let max_in_60s = assert_window(&keyless_at, Duration::from_secs(60), 25);
     println!(
-        "PERF_PROVIDERS P10_keyed_posts={} (virtual={:.2}s) | P10_keyless_posts={} (virtual={:.2}s)",
+        "PERF_PROVIDERS P10_keyed_posts={} (virtual={:.2}s) | P10_keyless_posts={} (virtual={:.2}s, max_in_any_60s={max_in_60s})",
         t_keyed.requests().len(),
         elapsed_k.as_secs_f64(),
         t_keyless.requests().len(),
@@ -193,7 +229,11 @@ async fn p11_gleif_61_sequential_calls_respect_60s_window() {
     for _ in 0..61 {
         transport.push(RawResponse::ok(body));
     }
-    let rl = RateLimiter::gcra_fixed_window(60, Duration::from_secs(60), 1).unwrap();
+    // The limiter comes from the gleif/provider.toml manifest, not a hand-built profile.
+    let manifest = ProviderManifest::from_toml_str(GLEIF_MANIFEST_TOML).unwrap();
+    assert_eq!(manifest.rate_limit.requests, 60);
+    assert_eq!(manifest.rate_limit.per_seconds, 60);
+    let rl = RateLimiter::from_profile(&manifest.rate_limit).unwrap();
     let gw = HttpGateway::with_transport(Arc::new(transport.clone()), rl);
     let client = GleifClient::new(gw);
     let lei = Lei::parse("HWUPKR0MPOU8FGXBT394").unwrap();

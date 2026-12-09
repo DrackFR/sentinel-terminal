@@ -59,6 +59,110 @@ pub fn register_rosetta_providers(registry: &mut ProviderRegistry) -> Result<(),
     Ok(())
 }
 
+/// Offline test helpers shared by the Rosetta test modules (synthetic identifiers only).
+#[cfg(test)]
+pub(crate) mod test_support {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use std::sync::{Arc, Mutex};
+
+    use jiff::Timestamp;
+    use sentinel_core::{Cnpj, Lei};
+
+    use crate::http::{HttpGateway, RawResponse, ScriptedTransport};
+    use crate::rate_limit::RateLimiter;
+
+    pub(crate) fn ts(s: &str) -> Timestamp {
+        s.parse().unwrap()
+    }
+
+    /// Gateway with a generous limiter (pacing is not under test).
+    pub(crate) fn fast_gw(t: &ScriptedTransport) -> HttpGateway {
+        HttpGateway::with_transport(
+            Arc::new(t.clone()),
+            RateLimiter::token_bucket(500, 500.0).unwrap(),
+        )
+    }
+
+    pub(crate) fn http_404() -> RawResponse {
+        RawResponse {
+            status: 404,
+            retry_after: None,
+            body: Vec::new(),
+        }
+    }
+
+    /// Checksum-valid synthetic LEI with the reserved `9999` prefix (ISO 17442 mod 97-10).
+    pub(crate) fn synth_lei(n: u64) -> Lei {
+        let base = format!("9999{n:014}");
+        let mut rem: u64 = 0;
+        for b in base.bytes() {
+            rem = (rem * 10 + u64::from(b - b'0')) % 97;
+        }
+        let check = 98 - (rem * 100) % 97;
+        Lei::parse(&format!("{base}{check:02}")).unwrap()
+    }
+
+    /// Checksum-valid synthetic CNPJ from a 12-digit base (mod 11, legacy weights).
+    pub(crate) fn synth_cnpj(base: &str) -> Cnpj {
+        fn dv(digits: &[u32], weights: &[u32]) -> u32 {
+            let sum: u32 = digits.iter().zip(weights).map(|(d, w)| d * w).sum();
+            let r = sum % 11;
+            if r < 2 {
+                0
+            } else {
+                11 - r
+            }
+        }
+        let mut digits: Vec<u32> = base.bytes().map(|b| u32::from(b - b'0')).collect();
+        let d1 = dv(&digits, &[5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]);
+        digits.push(d1);
+        let d2 = dv(&digits, &[6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]);
+        Cnpj::parse(&format!("{base}{d1}{d2}")).unwrap()
+    }
+
+    /// Minimal synthetic GLEIF `/lei-records` list document (JSON:API shape of the recorded
+    /// fixtures): `(lei, legal name, jurisdiction, registration status)`.
+    pub(crate) fn gleif_l1_json(records: &[(&Lei, &str, &str, &str)]) -> String {
+        let rows: Vec<String> = records
+            .iter()
+            .map(|(lei, name, jur, status)| {
+                format!(
+                    r#"{{"type":"lei-records","id":"{l}","attributes":{{"lei":"{l}","entity":{{"legalName":{{"name":"{name}"}},"jurisdiction":"{jur}","registeredAs":null,"registeredAt":null}},"registration":{{"status":"{status}"}}}}}}"#,
+                    l = lei.as_str()
+                )
+            })
+            .collect();
+        format!(r#"{{"data":[{}]}}"#, rows.join(","))
+    }
+
+    /// Manually stepped clock.
+    #[derive(Debug)]
+    pub(crate) struct StepClock(pub(crate) Mutex<Timestamp>);
+
+    impl StepClock {
+        pub(crate) fn new(at: Timestamp) -> Arc<Self> {
+            Arc::new(Self(Mutex::new(at)))
+        }
+
+        pub(crate) fn set(&self, at: Timestamp) {
+            *self.0.lock().unwrap() = at;
+        }
+    }
+
+    impl crate::official::clock::Clock for StepClock {
+        fn now(&self) -> Timestamp {
+            *self.0.lock().unwrap()
+        }
+    }
+
+    #[test]
+    fn synthetic_identifier_helpers_produce_valid_ids() {
+        assert_eq!(synth_lei(1).as_str(), "99990000000000000184");
+        assert_eq!(synth_lei(3).as_str(), "99990000000000000378");
+        assert_eq!(synth_cnpj("999900000001").as_str().len(), 14);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -503,30 +607,19 @@ mod tests {
         );
     }
 
-    #[derive(Clone, Default)]
-    struct TracingBuf(Arc<Mutex<Vec<u8>>>);
-
-    impl std::io::Write for TracingBuf {
-        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(buf);
-            Ok(buf.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
+    /// S5 (§7): drives every Rosetta path once with sensitive inputs and asserts none of
+    /// them reaches any captured `tracing` event. Uses the crate's single global TRACE
+    /// subscriber (`capture_logs`), so callsite interest caching cannot hide an event.
+    #[cfg(sentinel_has_stream)]
     #[tokio::test(start_paused = true)]
     async fn s5_tracing_capture_never_logs_secrets_symbols_identifiers_or_names() {
-        let buf = TracingBuf::default();
-        let writer = buf.clone();
-        let subscriber = tracing_subscriber::fmt()
-            .with_max_level(tracing::Level::TRACE)
-            .without_time()
-            .with_ansi(false)
-            .with_writer(move || writer.clone())
-            .finish();
-        let _guard = tracing::subscriber::set_default(subscriber);
+        use crate::error::TransportKind;
+        use crate::rosetta::test_support::{gleif_l1_json, http_404, synth_lei};
+        use crate::stream::test_support::{capture_logs, logged};
+        use sentinel_core::rosetta::{RosettaStore, ScreeningOutcome, ScreeningSubject};
+        use sentinel_core::SanctionsStatus;
+
+        let (_guard, buf) = capture_logs();
 
         let now = ts("2025-03-01T00:00:00Z");
         let secret_key = "TEST-KEY-DO-NOT-LOG";
@@ -534,29 +627,28 @@ mod tests {
         let t_gl = ScriptedTransport::new();
         let t_os = ScriptedTransport::new();
 
-        t_of.push(RawResponse::ok(include_str!(
-            "fixtures/openfigi/mapping_petr4_bz.json"
-        )));
-        t_of.push(RawResponse::ok(include_str!(
-            "fixtures/openfigi/mapping_taee11_bz.json"
-        )));
-        t_of.push(RawResponse::ok(include_str!(
-            "fixtures/openfigi/mapping_aapl_us.json"
-        )));
-        t_of.push(RawResponse::ok(include_str!(
-            "fixtures/openfigi/mapping_isin_us0378331005.json"
-        )));
-        t_of.push(RawResponse::ok(include_str!(
-            "fixtures/openfigi/mapping_not_found.json"
-        )));
-        t_of.push(RawResponse::ok(include_str!(
-            "fixtures/openfigi/mapping_error_element.json"
-        )));
-        t_of.push(RawResponse::ok(include_str!(
-            "fixtures/openfigi/mapping_length_mismatch.json"
-        )));
+        // Synthetic screening subjects (the LEIs of the synthetic OpenSanctions fixtures).
+        let ironwood = synth_lei(1);
+        let birchwood = synth_lei(3);
+        assert_eq!(ironwood.as_str(), "99990000000000000184");
+        assert_eq!(birchwood.as_str(), "99990000000000000378");
 
-        // GLEIF CNPJ + ISIN + L2
+        // OpenFIGI, in call order. The timeout comes last: its retries drain the script.
+        for body in [
+            include_str!("fixtures/openfigi/mapping_petr4_bz.json"),
+            include_str!("fixtures/openfigi/mapping_taee11_bz.json"),
+            include_str!("fixtures/openfigi/mapping_aapl_us.json"),
+            include_str!("fixtures/openfigi/mapping_isin_us0378331005.json"),
+            include_str!("fixtures/openfigi/mapping_not_found.json"),
+            include_str!("fixtures/openfigi/mapping_error_element.json"),
+            include_str!("fixtures/openfigi/mapping_length_mismatch.json"),
+        ] {
+            t_of.push(RawResponse::ok(body));
+        }
+        t_of.push_transport_error(TransportKind::Timeout);
+
+        // GLEIF, in call order: CNPJ link, then enrichment (ISIN->LEI + L2, then the two
+        // synthetic entities: L1 + L2 each).
         t_gl.push(RawResponse::ok(include_str!(
             "fixtures/gleif/registered_as_br.json"
         )));
@@ -564,23 +656,33 @@ mod tests {
             "fixtures/gleif/filter_isin_aapl.json"
         )));
         for _ in 0..4 {
-            t_gl.push(RawResponse {
-                status: 404,
-                retry_after: None,
-                body: Vec::new(),
-            });
+            t_gl.push(http_404());
+        }
+        for (lei, name) in [
+            (&ironwood, "Fictitious Ironwood Trading Ltd"),
+            (&birchwood, "Fictitious Birchwood Ventures Corp"),
+        ] {
+            t_gl.push(RawResponse::ok(gleif_l1_json(&[(
+                lei, name, "ZZ", "ISSUED",
+            )])));
+            for _ in 0..4 {
+                t_gl.push(http_404());
+            }
         }
 
-        // OpenSanctions hit + name-only
-        t_os.push(RawResponse::ok(include_str!(
-            "fixtures/opensanctions/match_sanctioned_lei.json"
-        )));
-        t_os.push(RawResponse::ok(include_str!(
-            "fixtures/opensanctions/match_name_only.json"
-        )));
+        // OpenSanctions, in call order: the ISIN issuer (empty), the LEI-exact sanction hit,
+        // the name-only match.
+        for body in [
+            include_str!("fixtures/opensanctions/match_empty.json"),
+            include_str!("fixtures/opensanctions/match_sanctioned_lei.json"),
+            include_str!("fixtures/opensanctions/match_name_only.json"),
+        ] {
+            t_os.push(RawResponse::ok(body));
+        }
 
+        let store = Arc::new(MemoryRosettaStore::new());
         let svc = RosettaService::open(
-            MemoryRosettaStore::new(),
+            SharedStore(Arc::clone(&store)),
             RosettaGateways {
                 openfigi: fast_gw(&t_of),
                 gleif: fast_gw(&t_gl),
@@ -597,107 +699,100 @@ mod tests {
         )
         .await
         .unwrap();
+        let hint = |code: &str| LookupHint::User {
+            exchange: Some(ExchangeToken::FigiExch(FigiExchCode::parse(code).unwrap())),
+        };
+        let q = |sym: &str, code: &str| IdentityLookup::new(sym, hint(code), None, now).unwrap();
+        let brapi = ProviderId::new("brapi").unwrap();
 
-        // Drive resolve, vendor batch, negative cache, error, enrichment, screening
-        let _ = svc
-            .resolve(
-                &IdentityLookup::new(
-                    "PETR4",
-                    LookupHint::User {
-                        exchange: Some(ExchangeToken::FigiExch(FigiExchCode::parse("BZ").unwrap())),
-                    },
-                    None,
-                    now,
-                )
-                .unwrap(),
-            )
+        // Resolve, vendor batch, identifier, NotFound + negative-cache repeat, per-job error.
+        assert!(matches!(
+            svc.resolve(&q("PETR4", "BZ")).await,
+            IdentityResolution::Resolved(_)
+        ));
+        assert!(matches!(
+            svc.resolve_vendor_batch(&brapi, &["TAEE11".into()]).await[0],
+            IdentityResolution::Resolved(_)
+        ));
+        assert!(matches!(
+            svc.resolve(&q("AAPL", "US")).await,
+            IdentityResolution::Resolved(_)
+        ));
+        assert!(matches!(
+            svc.resolve(&q("US0378331005", "US")).await,
+            IdentityResolution::Resolved(_)
+        ));
+        for _ in 0..2 {
+            assert_eq!(
+                svc.resolve(&q("NOTFOUNDX", "US")).await,
+                IdentityResolution::NotFound
+            );
+        }
+        assert!(matches!(
+            svc.resolve(&q("ERRSYM", "US")).await,
+            IdentityResolution::Unavailable { .. }
+        ));
+        // Length mismatch (two jobs, one element) and a transport timeout.
+        let mismatch = svc
+            .resolve_vendor_batch(&brapi, &["VALE3".into(), "ITUB4".into()])
             .await;
-        let _ = svc
-            .resolve_vendor_batch(&ProviderId::new("brapi").unwrap(), &["TAEE11".into()])
-            .await;
-        let _ = svc
-            .resolve(
-                &IdentityLookup::new(
-                    "AAPL",
-                    LookupHint::User {
-                        exchange: Some(ExchangeToken::FigiExch(FigiExchCode::parse("US").unwrap())),
-                    },
-                    None,
-                    now,
-                )
-                .unwrap(),
-            )
-            .await;
-        let _ = svc
-            .resolve(
-                &IdentityLookup::new(
-                    "US0378331005",
-                    LookupHint::User {
-                        exchange: Some(ExchangeToken::FigiExch(FigiExchCode::parse("US").unwrap())),
-                    },
-                    None,
-                    now,
-                )
-                .unwrap(),
-            )
-            .await;
-        let _ = svc
-            .resolve(
-                &IdentityLookup::new(
-                    "NOTFOUNDX",
-                    LookupHint::User {
-                        exchange: Some(ExchangeToken::FigiExch(FigiExchCode::parse("US").unwrap())),
-                    },
-                    None,
-                    now,
-                )
-                .unwrap(),
-            )
-            .await;
-        // Negative cache hit
-        let _ = svc
-            .resolve(
-                &IdentityLookup::new(
-                    "NOTFOUNDX",
-                    LookupHint::User {
-                        exchange: Some(ExchangeToken::FigiExch(FigiExchCode::parse("US").unwrap())),
-                    },
-                    None,
-                    now,
-                )
-                .unwrap(),
-            )
-            .await;
-        // Error element
-        let _ = svc
-            .resolve(
-                &IdentityLookup::new(
-                    "ERRSYM",
-                    LookupHint::User {
-                        exchange: Some(ExchangeToken::FigiExch(FigiExchCode::parse("US").unwrap())),
-                    },
-                    None,
-                    now,
-                )
-                .unwrap(),
-            )
-            .await;
-        // CNPJ link
+        assert!(mismatch
+            .iter()
+            .all(|r| matches!(r, IdentityResolution::Unavailable { .. })));
+        assert!(matches!(
+            svc.resolve(&q("TIMEOUTX", "US")).await,
+            IdentityResolution::Unavailable { .. }
+        ));
+        assert!(t_of.requests().len() >= 8, "every OpenFIGI step was driven");
+
+        // CNPJ link (GLEIF registeredAs).
         let cnpj = Cnpj::parse("10.474.433/0001-32").unwrap();
-        let _ = svc
-            .link_entity_identifiers(EntityIdentifiers {
-                cnpj: Some(cnpj.clone()),
-                ..EntityIdentifiers::default()
-            })
-            .await;
-        // Enrichment + OpenSanctions screening
-        let _ = svc.maintenance_tick(10).await;
+        svc.link_entity_identifiers(EntityIdentifiers {
+            cnpj: Some(cnpj),
+            ..EntityIdentifiers::default()
+        })
+        .await
+        .unwrap();
 
-        let captured = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
+        // Enrichment + screening: deterministic LEI hit and name-only match.
+        for lei in [&ironwood, &birchwood] {
+            svc.enqueue_enrichment_for_test(
+                Figi::parse("BBG000BF4R45").unwrap(),
+                None,
+                Some(lei.clone()),
+            );
+        }
+        let report = svc.maintenance_tick(50).await.unwrap();
+        assert_eq!(report.screened, 3);
+        let idx = svc.index().load();
+        assert_eq!(
+            idx.sanctions_flag_at(&ScreeningSubject::Lei(ironwood.clone()), now)
+                .map(|f| f.status),
+            Some(SanctionsStatus::Sanctioned),
+            "the deterministic screening hit was driven"
+        );
+        assert!(idx
+            .sanctions_flag_at(&ScreeningSubject::Lei(birchwood.clone()), now)
+            .is_none());
+        drop(idx);
+        let snap = store.snapshot().await.unwrap();
+        assert!(snap.screenings.iter().any(|s| s.outcome
+            == ScreeningOutcome::NoDeterministicHit {
+                fuzzy_candidates: 2
+            }));
+        assert_eq!(t_os.requests().len(), 3);
+
+        let captured = logged(&buf);
         assert!(
             !captured.trim().is_empty(),
             "S5 tracing capture must not be empty"
         );
+        for expected in ["openfigi", "gleif", "opensanctions", "rosetta"] {
+            assert!(
+                captured.contains(expected),
+                "capture misses the `{expected}` path:\n{captured}"
+            );
+        }
         let lower = captured.to_ascii_lowercase();
         for forbidden in [
             "test-key-do-not-log",
@@ -705,15 +800,69 @@ mod tests {
             "taee11",
             "aapl",
             "us0378331005",
+            "notfoundx",
+            "errsym",
+            "vale3",
+            "itub4",
+            "timeoutx",
             "10474433000132",
+            "10.474.433",
+            "926900c34b1c7a051465",
+            "saitro",
             "hwupkr0mpou8fgxbt394",
+            "apple",
             "99990000000000000184",
+            "99990000000000000378",
             "fictitious",
+            "ironwood",
+            "birchwood",
         ] {
             assert!(
                 !lower.contains(forbidden),
                 "S5 violation: `{forbidden}` leaked into tracing output:\n{captured}"
             );
+        }
+    }
+
+    /// Store handle shared between the service and the test (inspection only).
+    struct SharedStore(Arc<MemoryRosettaStore>);
+
+    impl sentinel_core::rosetta::RosettaStore for SharedStore {
+        type Error = sentinel_core::CoreError;
+
+        async fn apply(
+            &self,
+            batch: sentinel_core::rosetta::RosettaWriteBatch,
+        ) -> Result<sentinel_core::rosetta::Generation, Self::Error> {
+            self.0.apply(batch).await
+        }
+
+        async fn snapshot(&self) -> Result<sentinel_core::rosetta::RosettaSnapshot, Self::Error> {
+            self.0.snapshot().await
+        }
+
+        async fn delta_since(
+            &self,
+            g: sentinel_core::rosetta::Generation,
+        ) -> Result<sentinel_core::rosetta::RosettaDelta, Self::Error> {
+            self.0.delta_since(g).await
+        }
+
+        async fn negative(
+            &self,
+            ns: &sentinel_core::rosetta::AliasNamespace,
+            symbol: &str,
+            not_before: Timestamp,
+        ) -> Result<Option<sentinel_core::rosetta::NegativeReason>, Self::Error> {
+            self.0.negative(ns, symbol, not_before).await
+        }
+
+        async fn stale(
+            &self,
+            older_than: Timestamp,
+            limit: u32,
+        ) -> Result<Vec<sentinel_core::rosetta::StaleItem>, Self::Error> {
+            self.0.stale(older_than, limit).await
         }
     }
 }

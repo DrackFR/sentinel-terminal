@@ -24,6 +24,15 @@ pub const OPENSANCTIONS_ATTRIBUTION: &str = CORE_ATTRIBUTION;
 /// Mandatory BYOK onboarding notice displayed before storing an OpenSanctions key (§4.3.4).
 pub const OPENSANCTIONS_BYOK_NOTICE: &str = "OpenSanctions data is licensed CC BY-NC 4.0, and commercial use requires a paid OpenSanctions licence governed by your own plan. Enabling screening transmits entity names and LEIs to a third party (api.opensanctions.org). Screening is off by default (sanctions_enabled = false).";
 
+/// The OpenSanctions collection every screening queries (`/match/<scope>`).
+///
+/// The `/match` response carries no dataset version. This constant is therefore the value
+/// of `ScreeningRecord::dataset_version` for a screening with no deterministic hit, and the
+/// dataset of a deterministic hit whose result lists no dataset: in both cases the only
+/// fact known is that the answer came from this collection. It is never invented: it is
+/// the scope named in the request path.
+pub const OPENSANCTIONS_MATCH_SCOPE: &str = "default";
+
 const OPENSANCTIONS_MATCH_URL: &str = "https://api.opensanctions.org/match/default";
 
 /// Result of a single screening call.
@@ -255,34 +264,36 @@ pub fn parse_match_response(
                     .any(|rn| SecCik::parse(rn).is_ok_and(|parsed_cik| parsed_cik == *cik))
         });
 
-        let exact_id = exact_lei || exact_cnpj || exact_cik;
-        if exact_id {
-            let status = if ent.properties.topics.iter().any(|t| t == "sanction") {
-                Some(SanctionsStatus::Sanctioned)
-            } else if ent.properties.topics.iter().any(|t| t == "role.pep") {
-                Some(SanctionsStatus::PoliticallyExposed)
-            } else {
-                None
-            };
-            if let Some(st) = status {
-                let dataset = ent
-                    .datasets
-                    .first()
-                    .cloned()
-                    .unwrap_or_else(|| "opensanctions".to_owned());
-                let src_ts = ent
-                    .last_seen
-                    .as_deref()
-                    .and_then(|s| s.parse::<Timestamp>().ok())
-                    .unwrap_or(now);
-                // Prefer Sanctioned over PoliticallyExposed if multiple exact hits exist.
-                if hit.is_none() || st == SanctionsStatus::Sanctioned {
-                    hit = Some((st, dataset, src_ts));
-                }
-                continue;
-            }
+        if !(exact_lei || exact_cnpj || exact_cik) {
+            // Name-only (or other non-identifier) match: a Pending fuzzy candidate.
+            fuzzy_candidates = fuzzy_candidates.saturating_add(1);
+            continue;
         }
-        fuzzy_candidates = fuzzy_candidates.saturating_add(1);
+        // Identifier-exact match. Only `sanction` / `role.pep` topics flag the subject; an
+        // exact match with neither topic is the subject itself without a listed risk, so it
+        // is neither a flag nor a fuzzy candidate.
+        let status = if ent.properties.topics.iter().any(|t| t == "sanction") {
+            SanctionsStatus::Sanctioned
+        } else if ent.properties.topics.iter().any(|t| t == "role.pep") {
+            SanctionsStatus::PoliticallyExposed
+        } else {
+            continue;
+        };
+        let dataset = ent
+            .datasets
+            .iter()
+            .find(|d| !d.trim().is_empty())
+            .cloned()
+            .unwrap_or_else(|| OPENSANCTIONS_MATCH_SCOPE.to_owned());
+        let src_ts = ent
+            .last_seen
+            .as_deref()
+            .and_then(|s| s.parse::<Timestamp>().ok())
+            .unwrap_or(now);
+        // Prefer Sanctioned over PoliticallyExposed if multiple exact hits exist.
+        if hit.is_none() || status == SanctionsStatus::Sanctioned {
+            hit = Some((status, dataset, src_ts));
+        }
     }
 
     let (outcome, dataset_version) = match hit {
@@ -295,7 +306,7 @@ pub fn parse_match_response(
         }
         None => (
             ScreeningOutcome::NoDeterministicHit { fuzzy_candidates },
-            "opensanctions_default".to_owned(),
+            OPENSANCTIONS_MATCH_SCOPE.to_owned(),
         ),
     };
 
@@ -318,6 +329,7 @@ mod tests {
     use super::*;
     use crate::http::{RawResponse, ScriptedTransport};
     use crate::rate_limit::RateLimiter;
+    use crate::rosetta::test_support::synth_lei;
 
     fn ts(s: &str) -> Timestamp {
         s.parse().unwrap()
@@ -340,6 +352,164 @@ mod tests {
             known_at: ts("2025-01-01T00:00:00Z"),
             superseded_known_at: None,
         }
+    }
+
+    const SYNTHETIC: &str = "SYNTHETIC TEST DATA - invented ids, datasets and companies; not recorded from any API; no real entity.";
+
+    /// One synthetic `/match` result (`q1`) with the given identifier properties and topics.
+    fn match_json(props: &str, topics: &str, datasets: &str) -> String {
+        format!(
+            r#"{{"_synthetic":"{SYNTHETIC}","responses":{{"q1":{{"results":[{{"id":"synthetic-co-0201","schema":"Company","caption":"Fictitious Quartz Holdings SA","datasets":[{datasets}],"last_seen":"2025-02-15T12:00:00Z","properties":{{"name":["Fictitious Quartz Holdings SA"],{props},"topics":[{topics}]}}}}]}}}}}}"#
+        )
+    }
+
+    fn classify(profile: &EntityProfile, body: &str) -> ScreeningRecord {
+        let subject = ScreeningSubject::Lei(profile.lei.clone().unwrap());
+        parse_match_response(
+            body.as_bytes(),
+            subject,
+            profile,
+            ts("2025-03-10T00:00:00Z"),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn registration_number_exact_routes_and_near_misses() {
+        let cnpj = crate::rosetta::test_support::synth_cnpj("999900000001");
+        let cik = SecCik::parse("9990001").unwrap();
+        let lei = synth_lei(4);
+        let other = synth_lei(5);
+        let mut p = synth_profile(lei.as_str(), "Fictitious Quartz Holdings SA");
+        p.cnpj = Some(cnpj.clone());
+        p.sec_cik = Some(cik.clone());
+        let ds = r#""synthetic_sanctions_list""#;
+        let sanction = r#""sanction""#;
+
+        // CNPJ + `br`: deterministic hit.
+        let br = classify(
+            &p,
+            &match_json(
+                &format!(
+                    r#""registrationNumber":["{}"],"jurisdiction":["br"]"#,
+                    cnpj.as_str()
+                ),
+                sanction,
+                ds,
+            ),
+        );
+        assert_eq!(
+            br.effective_flag().map(|f| f.status),
+            Some(SanctionsStatus::Sanctioned)
+        );
+        // CIK + `us`: deterministic hit (zero-padded or not).
+        let us = classify(
+            &p,
+            &match_json(
+                r#""registrationNumber":["9990001"],"jurisdiction":["us"]"#,
+                r#""role.pep""#,
+                ds,
+            ),
+        );
+        assert_eq!(
+            us.effective_flag().map(|f| f.status),
+            Some(SanctionsStatus::PoliticallyExposed)
+        );
+
+        // Near misses: no flag, counted as one fuzzy candidate each.
+        for props in [
+            // a different LEI
+            format!(r#""leiCode":["{}"],"jurisdiction":["zz"]"#, other.as_str()),
+            // the right CNPJ with the wrong jurisdiction
+            format!(
+                r#""registrationNumber":["{}"],"jurisdiction":["us"]"#,
+                cnpj.as_str()
+            ),
+            // the right CIK with the wrong jurisdiction
+            r#""registrationNumber":["9990001"],"jurisdiction":["br"]"#.to_owned(),
+        ] {
+            let rec = classify(&p, &match_json(&props, sanction, ds));
+            assert!(rec.effective_flag().is_none(), "{props}");
+            assert_eq!(
+                rec.outcome,
+                ScreeningOutcome::NoDeterministicHit {
+                    fuzzy_candidates: 1
+                },
+                "{props}"
+            );
+        }
+
+        // A registration number is only trusted when the profile already stores it.
+        let mut bare = p.clone();
+        bare.cnpj = None;
+        let rec = classify(
+            &bare,
+            &match_json(
+                &format!(
+                    r#""registrationNumber":["{}"],"jurisdiction":["br"]"#,
+                    cnpj.as_str()
+                ),
+                sanction,
+                ds,
+            ),
+        );
+        assert!(rec.effective_flag().is_none());
+    }
+
+    #[test]
+    fn exact_match_without_risk_topic_is_neither_flag_nor_fuzzy_and_labels_are_real() {
+        let lei = synth_lei(4);
+        let p = synth_profile(lei.as_str(), "Fictitious Quartz Holdings SA");
+        let lei_prop = format!(r#""leiCode":["{}"]"#, lei.as_str());
+        let rec = classify(
+            &p,
+            &match_json(
+                &lei_prop,
+                r#""corp.disqualified""#,
+                r#""synthetic_registry""#,
+            ),
+        );
+        assert!(rec.effective_flag().is_none());
+        assert_eq!(
+            rec.outcome,
+            ScreeningOutcome::NoDeterministicHit {
+                fuzzy_candidates: 0
+            }
+        );
+        assert_eq!(rec.dataset_version, OPENSANCTIONS_MATCH_SCOPE);
+
+        // A hit takes its dataset from the response; with none listed, the queried scope.
+        let hit = classify(&p, &match_json(&lei_prop, r#""sanction""#, ""));
+        let flag = hit.effective_flag().unwrap();
+        assert_eq!(flag.source, OPENSANCTIONS_MATCH_SCOPE);
+        assert_eq!(OPENSANCTIONS_MATCH_SCOPE, "default");
+        assert!(OPENSANCTIONS_MATCH_URL.ends_with(OPENSANCTIONS_MATCH_SCOPE));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn golden_match_request_body() {
+        let transport = ScriptedTransport::new();
+        transport.push(RawResponse::ok(include_str!(
+            "../fixtures/opensanctions/match_sanctioned_lei.json"
+        )));
+        let gw = HttpGateway::with_transport(
+            Arc::new(transport.clone()),
+            RateLimiter::token_bucket(60, 60.0).unwrap(),
+        );
+        let client = OpenSanctionsClient::new(gw, Some(SecretString::new("TEST-KEY-DO-NOT-LOG")));
+        let p = synth_profile("99990000000000000184", "Fictitious Ironwood Trading Ltd");
+        client
+            .screen_entity(&p, ts("2025-03-10T00:00:00Z"))
+            .await
+            .unwrap();
+        let reqs = transport.requests();
+        assert_eq!(reqs.len(), 1);
+        assert_eq!(reqs[0].method, "POST");
+        assert_eq!(reqs[0].url.as_str(), OPENSANCTIONS_MATCH_URL);
+        assert_eq!(
+            std::str::from_utf8(reqs[0].body.as_deref().unwrap()).unwrap(),
+            r#"{"queries":{"q1":{"schema":"Company","properties":{"name":["Fictitious Ironwood Trading Ltd"],"leiCode":["99990000000000000184"],"jurisdiction":["ZZ"]}}}}"#
+        );
     }
 
     #[test]

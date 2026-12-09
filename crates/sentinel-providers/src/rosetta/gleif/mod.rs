@@ -340,6 +340,17 @@ impl GleifClient {
 
 /// Polls a future with `tracing` silenced so path-embedded identifiers (GLEIF L2 LEIs)
 /// never reach gateway debug logs (Rule S5).
+///
+/// Why it exists: GLEIF Level 2 puts the LEI in the URL *path*
+/// (`/lei-records/{lei}/direct-parent`), and `HttpGateway` logs the request path on its
+/// response, retry and 429 lines (it redacts query strings and bodies, not path segments).
+/// The protected gateway cannot be changed here, so the L2 call alone runs with a no-op
+/// dispatcher, and this module emits its own event with the endpoint *template* instead
+/// (`endpoint = "direct-parent"`, never the LEI).
+///
+/// Cost (a known deviation): every gateway event of those calls, including retry and
+/// throttle warnings, is dropped. Only the L2 calls are wrapped; Level 1 sends the LEI in
+/// the query string, which the gateway already redacts.
 struct WithoutTracing<F>(Pin<Box<F>>);
 
 impl<F: Future> Future for WithoutTracing<F> {
@@ -398,6 +409,47 @@ mod tests {
             parsed.data.attributes.local_name.as_deref(),
             Some("Cadastro Nacional da Pessoa Jurídica")
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn l1_batch_of_201_leis_is_two_requests_of_200_and_1() {
+        let transport = ScriptedTransport::new();
+        let gw = HttpGateway::with_transport(
+            Arc::new(transport.clone()),
+            RateLimiter::token_bucket(200, 200.0).unwrap(),
+        );
+        let client = GleifClient::new(gw);
+        let leis: Vec<Lei> = (100..301)
+            .map(crate::rosetta::test_support::synth_lei)
+            .collect();
+        assert_eq!(leis.len(), 201);
+        for _ in 0..2 {
+            transport.push(RawResponse::ok(r#"{"data":[]}"#));
+        }
+        client.fetch_l1_batch(&leis).await.unwrap();
+
+        let reqs = transport.requests();
+        assert_eq!(reqs.len(), 2);
+        let lists: Vec<Vec<String>> = reqs
+            .iter()
+            .map(|r| {
+                let (_, v) = r
+                    .url
+                    .query_pairs()
+                    .find(|(k, _)| k == "filter[lei]")
+                    .unwrap();
+                v.split(',').map(str::to_owned).collect()
+            })
+            .collect();
+        assert_eq!(lists[0].len(), 200);
+        assert_eq!(lists[1].len(), 1);
+        let sent: Vec<&str> = lists.iter().flatten().map(String::as_str).collect();
+        let expected: Vec<&str> = leis.iter().map(Lei::as_str).collect();
+        assert_eq!(sent, expected, "every LEI sent once, in order");
+        assert!(reqs.iter().all(|r| r
+            .url
+            .query_pairs()
+            .any(|(k, v)| k == "page[size]" && v == "200")));
     }
 
     #[tokio::test(start_paused = true)]
