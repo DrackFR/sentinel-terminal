@@ -2,8 +2,8 @@
 //!
 //! Drains the broker's "base wanted" reports ([`DataHubBroker::take_base_requests`]) into a
 //! [`BaseRequestSink`]. Until the SPEC-0006 A4 desktop host bridge exists, `setup` installs
-//! the [`NoopBaseRequestSink`]; A4.5 passes its own sink to the same task. The pump adds
-//! no storage or recorder path (owner decision on issue #45).
+//! the [`NoopBaseRequestSink`]; the A4 bridge passes its own sink to the same task. The
+//! pump adds no storage or recorder path (owner decision on issue #45).
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -14,7 +14,7 @@ use super::broker::DataHubBroker;
 
 /// Receives every book topic whose producer should publish a `BookSnapshot` now.
 ///
-/// The real sink is the SPEC-0006 A4 desktop host bridge (milestone A4.5), which forwards
+/// The real sink is the SPEC-0006 A4 desktop host bridge, which forwards
 /// each topic as `datahub.request_snapshot` over `SHP1` (SPEC-0026 A1; payload
 /// `sentinel_core::shp1::DataHubRequestSnapshotDto` from A1.1).
 ///
