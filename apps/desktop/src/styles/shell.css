@@ -1496,6 +1496,11 @@
 .statusbar .err {
   color: var(--text-muted);
   font-size: var(--fs-label);
+  /* SPEC-0020 A7.1: a long warn/error message shrinks first, so the chart credit stays visible. */
+  min-width: 0;
+  flex-shrink: 4;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .statusbar .err.has-issue {
@@ -1507,10 +1512,11 @@
   width: 96px;
 }
 
-/* Third-party chart attribution (SPEC-0020 A7): small, faint, never truncates the metrics. */
+/* Third-party chart attribution (SPEC-0020 A7): small, faint, never truncates the metrics;
+   the warn/error item shrinks before it, and it keeps at least the vendor name visible. */
 .statusbar__credit {
   flex: 0 1 auto;
-  min-width: 0;
+  min-width: 18em;
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--text-faint);

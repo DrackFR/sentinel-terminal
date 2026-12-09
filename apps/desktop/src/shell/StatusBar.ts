@@ -16,13 +16,15 @@ export interface StatusBarState {
 
 /**
  * Third-party chart attribution (owner decision 2026-12-09, SPEC-0020 A7): the price charts use
- * TradingView Lightweight Charts (Apache-2.0). Its NOTICE asks for an attribution and a link to
- * tradingview.com where users can see it; the on-chart logo stays off (`attributionLogo: false`),
- * so this small, permanent status-bar credit carries it instead. The site is written without a
- * scheme: production sources carry no http(s) URL (SPEC-0020 §4.1 rule 5).
+ * TradingView Lightweight Charts (Apache-2.0). Its README asks for the NOTICE text and a link to
+ * tradingview.com where users can see them; the on-chart logo stays off (`attributionLogo: false`),
+ * so this small, permanent status-bar credit carries both: the short visible credit, and the full
+ * NOTICE text (v5.3.0) as its tooltip. Written without a URL scheme: production sources carry no
+ * http(s) URL (SPEC-0020 §4.1 static rule 8).
  */
-export const CHART_CREDIT_TEXT = "Charts by TradingView Lightweight Charts™ · tradingview.com";
-export const CHART_CREDIT_SITE = "www.tradingview.com";
+export const CHART_CREDIT_TEXT = "Charts by TradingView Lightweight Charts™ · © 2025 TradingView, Inc. · tradingview.com";
+export const CHART_CREDIT_NOTICE =
+  "TradingView Lightweight Charts™ · Copyright (c) 2025 TradingView, Inc. · www.tradingview.com";
 
 interface PerformanceWithMemory {
   memory?: { usedJSHeapSize?: unknown };
@@ -75,7 +77,7 @@ export class StatusBar {
     const credit = document.createElement("span");
     credit.className = "statusbar__credit";
     credit.textContent = CHART_CREDIT_TEXT;
-    credit.title = CHART_CREDIT_SITE;
+    credit.title = CHART_CREDIT_NOTICE;
     this.issue = document.createElement("button");
     this.issue.type = "button";
     this.issue.className = "seg-i err";

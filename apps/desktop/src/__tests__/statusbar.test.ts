@@ -5,7 +5,7 @@ import { buildRegistry } from "../registry/bootstrap";
 import type { DataHubClient } from "../registry/contracts";
 import type { FreshnessMeta } from "../shell/FreshnessBadge";
 import { DEMO_METRICS } from "../shell/demo/demo-workspace";
-import { CHART_CREDIT_SITE, CHART_CREDIT_TEXT, readHeapMb } from "../shell/StatusBar";
+import { CHART_CREDIT_NOTICE, CHART_CREDIT_TEXT, readHeapMb } from "../shell/StatusBar";
 import { countingDataHub } from "../shell/throughput";
 import { clearLogs, getLogger } from "../telemetry/logger";
 import { type Harness, makeShell } from "./ui-helpers";
@@ -137,8 +137,10 @@ describe("status bar", () => {
     const credit = bar?.querySelector(".statusbar__credit");
     expect(credit?.textContent).toBe(CHART_CREDIT_TEXT);
     expect(credit?.textContent).toContain("TradingView Lightweight Charts");
+    expect(credit?.textContent).toContain("2025 TradingView, Inc.");
     expect(credit?.textContent).toContain("tradingview.com");
-    expect(credit?.getAttribute("title")).toBe(CHART_CREDIT_SITE);
+    expect(credit?.getAttribute("title")).toBe(CHART_CREDIT_NOTICE);
+    expect(credit?.getAttribute("title")).toContain("Copyright (c) 2025 TradingView, Inc.");
     // Exactly one credit, after the spacer and before the issue button, and not counted as a metric segment.
     expect(bar?.querySelectorAll(".statusbar__credit")).toHaveLength(1);
     expect(credit?.previousElementSibling?.classList.contains("sp")).toBe(true);
