@@ -1,14 +1,23 @@
-//! Zero-copy shared-memory Apache Arrow IPC bridge (Rules S3, D4).
+//! Shared-memory Apache Arrow IPC bridge (Rules S3, D4).
 //!
-//! A region is one Arrow IPC *stream* written into a memory-mapped file inside the host's
-//! private shared-memory directory ([`shm_dir`]: `/dev/shm/sentinel-squant-<pid>` on Linux when
-//! available, otherwise `<temp>/sentinel-squant/shm-<pid>`). Only the compact
-//! [`ShmBatchDescriptor`] travels over the control channel; the Python worker maps the same
-//! file with `pyarrow.memory_map` and Rust decodes it in place with [`read_batch`].
+//! A region is one Arrow IPC *stream* in a file under the host's shared-memory root
+//! ([`shm_dir`]: `<squant_home>/shm` once [`configure_root`] ran — `SQuantRuntime::new` does —
+//! otherwise `<temp>/sentinel-squant/shm-<pid>` for standalone use; Unix mode 0700). Region ids
+//! are `<scope>.<32 hex>`:
+//! * scope `h` — `<root>/host/`, written only by the host ([`write_batch`]: job and host-call
+//!   inputs). Workers may read a region there by its unguessable name, but can neither list,
+//!   write, rename nor delete anything in it (audit hook).
+//! * scope `w<16 hex>` — one worker's private directory, the only place that worker writes;
+//!   no other worker can read or list it.
 //!
-//! Ownership: Rust-created regions ([`write_batch`]) are deleted when their [`ShmBatch`] guard
-//! drops; worker-created regions (job outputs, host-call inputs) are owned by Rust once their
-//! descriptor arrives and are deleted when the buffers returned by [`read_batch`] drop.
+//! Only the compact [`ShmBatchDescriptor`] travels over the control channel. The worker maps
+//! host regions zero-copy with `pyarrow.memory_map`. The host **never decodes memory a worker
+//! can still write**: [`read_batch`] copies the region (`byte_len` checked against the real
+//! file size and [`MAX_REGION_BYTES`]) into a host-owned aligned buffer, deletes the file and
+//! decodes the copy with batch and row caps (review finding B4). There is no read mapping.
+//!
+//! Ownership: host regions are deleted when their [`ShmBatch`] guard drops; worker regions
+//! are deleted as soon as [`read_batch`] copied them, or swept when unread.
 
 use std::collections::HashSet;
 use std::fmt::Write as _;
@@ -16,26 +25,37 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
 
+use std::io::Read as _;
+
 use arrow_array::RecordBatch;
-use arrow_buffer::Buffer;
+use arrow_buffer::{Buffer, MutableBuffer};
 use arrow_ipc::reader::StreamDecoder;
 use arrow_ipc::writer::StreamEncoder;
 use arrow_schema::{DataType, Field, Schema, TimeUnit};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::shm::{MappedRegion, WritableRegion};
+use crate::shm::WritableRegion;
 use crate::SQuantError;
 
 /// File extension of region files.
 const REGION_EXT: &str = "arrow";
+/// Directory of host-written regions under the root.
+const HOST_SCOPE_DIR: &str = "host";
+/// Largest region the host accepts (2 GiB; a job's cap is also ≤ its `max_ram_mb`, see
+/// [`max_region_bytes`]; §4.2 A2-r3 MF-3d).
+pub const MAX_REGION_BYTES: u64 = 2 << 30;
+/// Most record batches one region may hold (§4.2 A2-r3 MF-3d).
+pub const MAX_REGION_BATCHES: usize = 4_096;
+/// Most rows one region may hold.
+pub const MAX_REGION_ROWS: usize = 1 << 30;
 
 /// Compact descriptor of one Arrow IPC stream region (control-plane only, never rows).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ShmBatchDescriptor {
-    /// 32 lowercase hex characters naming the region inside [`shm_dir`].
+    /// `<scope>.<32 hex>` (scope `h` or `w<16 hex>`), naming the region inside [`shm_dir`].
     pub region_id: String,
-    /// Exact length of the region in bytes.
+    /// Length of the IPC stream in bytes (the file may be longer: a spare region).
     pub byte_len: u64,
     /// [`schema_fingerprint`] of the stream's schema (64 lowercase hex characters).
     pub schema_fingerprint: String,
@@ -136,13 +156,21 @@ pub fn sweep(max_age: Duration) -> usize {
     let Ok(dir) = shm_dir() else {
         return removed;
     };
-    let Ok(entries) = std::fs::read_dir(dir) else {
+    let Ok(scopes) = std::fs::read_dir(dir) else {
         return removed;
     };
     let now = SystemTime::now();
     let own_spare = spare_pool()
         .and_then(|pool| pool.slot.lock().ok())
         .and_then(|slot| slot.as_ref().map(|s| s.path.clone()));
+    let scope_dirs: Vec<std::fs::DirEntry> = scopes
+        .flatten()
+        .filter(|scope| scope.file_type().is_ok_and(|t| t.is_dir()))
+        .collect();
+    let entries = scope_dirs
+        .iter()
+        .filter_map(|scope| std::fs::read_dir(scope.path()).ok())
+        .flatten();
     for entry in entries.flatten() {
         let path = entry.path();
         if path.extension().and_then(|e| e.to_str()) != Some(REGION_EXT)
@@ -160,23 +188,88 @@ pub fn sweep(max_age: Duration) -> usize {
             removed += 1;
         }
     }
+    // Directories of ended sandboxes go once their unread regions are gone.
+    for scope in scope_dirs {
+        let name = scope.file_name();
+        let name = name.to_string_lossy();
+        if valid_worker_scope(&name) && !scope_is_live(&name) {
+            let _ = std::fs::remove_dir(scope.path());
+        }
+    }
     removed
+}
+
+/// Per-job region cap: `min(MAX_REGION_BYTES, max_ram_mb MiB)`.
+#[must_use]
+pub fn max_region_bytes(max_ram_mb: u64) -> u64 {
+    MAX_REGION_BYTES.min(max_ram_mb.saturating_mul(1024 * 1024))
+}
+
+static CONFIGURED_ROOT: OnceLock<PathBuf> = OnceLock::new();
+
+/// Worker scopes whose sandbox is alive (their directories are never removed by the sweep).
+static LIVE_SCOPES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Marks a worker scope live (its sandbox was spawned).
+pub(crate) fn register_scope(scope: &str) {
+    if let Ok(mut live) = LIVE_SCOPES.lock() {
+        live.push(scope.to_owned());
+    }
+}
+
+/// Marks a worker scope dead. Its unread regions stay readable until [`sweep`] removes them by
+/// age; the directory is removed once empty.
+pub(crate) fn release_scope(scope: &str, dir: &Path) {
+    if let Ok(mut live) = LIVE_SCOPES.lock() {
+        live.retain(|s| s != scope);
+    }
+    let _ = std::fs::remove_dir(dir);
+}
+
+fn scope_is_live(scope: &str) -> bool {
+    LIVE_SCOPES
+        .lock()
+        .is_ok_and(|live| live.iter().any(|s| s == scope))
+}
+
+/// Places the shared-memory root at `<squant_home>/shm` (§4.2 A2-r3). Must run before the
+/// first region is created; the first configuration wins (one runtime per process).
+pub fn configure_root(squant_home: &Path) -> Result<(), SQuantError> {
+    let wanted = squant_home.join("shm");
+    let root = CONFIGURED_ROOT.get_or_init(|| wanted.clone());
+    if *root != wanted {
+        tracing::warn!(root = %root.display(), "SQuant shm root already configured; keeping it");
+    }
+    match shm_dir() {
+        Ok(dir) if dir == root.as_path() => Ok(()),
+        Ok(dir) => {
+            tracing::warn!(root = %dir.display(), "SQuant shm root was used before configuration");
+            Ok(())
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// Creates `dir` (and parents) with Unix mode 0700 on the leaf directories.
+pub(crate) fn create_private_dir(dir: &Path) -> std::io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(dir)
 }
 
 /// The host's private shared-memory directory (created on first use).
 pub fn shm_dir() -> Result<&'static Path, SQuantError> {
     static DIR: OnceLock<Result<PathBuf, String>> = OnceLock::new();
     let dir = DIR.get_or_init(|| {
-        let pid = std::process::id();
-        let dev_shm = Path::new("/dev/shm");
-        let dir = if cfg!(target_os = "linux") && dev_shm.is_dir() {
-            dev_shm.join(format!("sentinel-squant-{pid}"))
-        } else {
+        let dir = CONFIGURED_ROOT.get().cloned().unwrap_or_else(|| {
             std::env::temp_dir()
                 .join("sentinel-squant")
-                .join(format!("shm-{pid}"))
-        };
-        std::fs::create_dir_all(&dir)
+                .join(format!("shm-{}", std::process::id()))
+        });
+        create_private_dir(&dir.join(HOST_SCOPE_DIR))
+            .and_then(|()| create_private_dir(&dir))
             .map(|()| dir)
             .map_err(|e| e.to_string())
     });
@@ -188,16 +281,40 @@ pub fn shm_dir() -> Result<&'static Path, SQuantError> {
     }
 }
 
+/// Directory of the host-written regions (`<root>/host`).
+pub fn host_region_dir() -> Result<PathBuf, SQuantError> {
+    Ok(shm_dir()?.join(HOST_SCOPE_DIR))
+}
+
+/// File path of a region descriptor.
+pub fn region_path_for(desc: &ShmBatchDescriptor) -> Result<PathBuf, SQuantError> {
+    region_path(&desc.region_id)
+}
+
+fn is_hex(s: &str, len: usize) -> bool {
+    s.len() == len
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// Valid worker scope: `w` + 16 lowercase hex.
+pub(crate) fn valid_worker_scope(scope: &str) -> bool {
+    scope.strip_prefix('w').is_some_and(|h| is_hex(h, 16))
+}
+
+/// Scope of a valid region id (`h` or `w<16 hex>`).
+pub(crate) fn region_scope(region_id: &str) -> Option<&str> {
+    let (scope, name) = region_id.split_once('.')?;
+    ((scope == "h" || valid_worker_scope(scope)) && is_hex(name, 32)).then_some(scope)
+}
+
 /// Validates a region id and returns its file path.
 pub(crate) fn region_path(region_id: &str) -> Result<PathBuf, SQuantError> {
-    let valid = region_id.len() == 32
-        && region_id
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
-    if !valid {
-        return Err(SQuantError::Shm("malformed region id".into()));
-    }
-    Ok(shm_dir()?.join(format!("{region_id}.{REGION_EXT}")))
+    let scope =
+        region_scope(region_id).ok_or_else(|| SQuantError::Shm("malformed region id".into()))?;
+    let name = region_id.split_once('.').map_or("", |(_, n)| n);
+    let dir = if scope == "h" { HOST_SCOPE_DIR } else { scope };
+    Ok(shm_dir()?.join(dir).join(format!("{name}.{REGION_EXT}")))
 }
 
 pub(crate) fn random_hex<const N: usize>() -> Result<String, SQuantError> {
@@ -279,7 +396,7 @@ fn spare_pool() -> Option<&'static SparePool> {
 
 fn make_spare(wanted: usize) -> Result<Spare, SQuantError> {
     let capacity = wanted.div_ceil(SPARE_GRANULE).max(1) * SPARE_GRANULE;
-    let region_id = random_hex::<16>()?;
+    let region_id = format!("h.{}", random_hex::<16>()?);
     let path = region_path(&region_id)?;
     let mut region = WritableRegion::create(&path, capacity as u64)?;
     region.prefault();
@@ -323,7 +440,7 @@ pub fn write_batch(batch: &RecordBatch) -> Result<ShmBatch, SQuantError> {
     let (region_id, path, mut region) = match take_spare(len) {
         Some(spare) => (spare.region_id, spare.path, spare.region),
         None => {
-            let region_id = random_hex::<16>()?;
+            let region_id = format!("h.{}", random_hex::<16>()?);
             let path = region_path(&region_id)?;
             let region = WritableRegion::create(&path, len as u64)?;
             (region_id, path, region)
@@ -355,20 +472,60 @@ pub fn write_batch(batch: &RecordBatch) -> Result<ShmBatch, SQuantError> {
     })
 }
 
-/// Decodes a region zero-copy (SPEC-0013 R3).
+/// Copies a region into host memory and decodes it (SPEC-0013 R3, review finding B4).
 ///
-/// The region file is owned by the returned batch: it is unmapped and deleted when the last
-/// buffer of the batch drops. Multi-batch streams are concatenated (one copy).
+/// The descriptor's `byte_len` must be positive, at most [`MAX_REGION_BYTES`] and not larger
+/// than the file. Exactly `byte_len` bytes are copied into a 64-byte-aligned host buffer (one
+/// copy, about 1 ms for 100,000 OHLCV bars); the file is deleted right after the copy, so
+/// later writes by its producer cannot affect the decoded batch. Decoding enforces
+/// [`MAX_REGION_BATCHES`] and [`MAX_REGION_ROWS`]; multi-batch streams are concatenated.
 pub fn read_batch(desc: &ShmBatchDescriptor) -> Result<RecordBatch, SQuantError> {
     let path = region_path(&desc.region_id)?;
-    let region = MappedRegion::open(&path, desc.byte_len, true)?;
-    let mut buffer = Buffer::from(bytes::Bytes::from_owner(region));
-    let mut decoder = StreamDecoder::new();
+    let buffer = copy_region(&path, desc.byte_len)?;
+    delete_or_defer(&path);
+    decode(buffer, &desc.schema_fingerprint)
+}
+
+fn copy_region(path: &Path, byte_len: u64) -> Result<Buffer, SQuantError> {
+    if byte_len == 0 || byte_len > MAX_REGION_BYTES {
+        return Err(SQuantError::Shm(format!(
+            "region length {byte_len} out of range"
+        )));
+    }
+    let mut file = std::fs::File::open(path).map_err(|e| SQuantError::io("open shm region", e))?;
+    let actual = file
+        .metadata()
+        .map_err(|e| SQuantError::io("stat shm region", e))?
+        .len();
+    if actual < byte_len {
+        return Err(SQuantError::Shm(format!(
+            "region holds {actual} bytes, descriptor says {byte_len}"
+        )));
+    }
+    let len = usize::try_from(byte_len)
+        .map_err(|_| SQuantError::Shm("region too large for this platform".into()))?;
+    let mut owned = MutableBuffer::from_len_zeroed(len);
+    file.read_exact(owned.as_slice_mut())
+        .map_err(|e| SQuantError::io("copy shm region", e))?;
+    Ok(owned.into())
+}
+
+fn decode(mut buffer: Buffer, fingerprint: &str) -> Result<RecordBatch, SQuantError> {
+    let mut decoder = StreamDecoder::new().with_require_alignment(false);
     let mut batches = Vec::new();
+    let mut rows = 0usize;
     while !buffer.is_empty() {
         let before = buffer.len();
         match decoder.decode(&mut buffer)? {
-            Some(batch) => batches.push(batch),
+            Some(batch) => {
+                rows = rows.saturating_add(batch.num_rows());
+                batches.push(batch);
+                if batches.len() > MAX_REGION_BATCHES || rows > MAX_REGION_ROWS {
+                    return Err(SQuantError::Shm(
+                        "region exceeds batch or row limits".into(),
+                    ));
+                }
+            }
             None if buffer.len() == before => {
                 return Err(SQuantError::Shm("trailing bytes after IPC stream".into()));
             }
@@ -379,7 +536,7 @@ pub fn read_batch(desc: &ShmBatchDescriptor) -> Result<RecordBatch, SQuantError>
     let schema = decoder
         .schema()
         .ok_or_else(|| SQuantError::Shm("region holds no Arrow schema".into()))?;
-    if schema_fingerprint(schema.as_ref()) != desc.schema_fingerprint {
+    if schema_fingerprint(schema.as_ref()) != fingerprint {
         return Err(SQuantError::SchemaFingerprintMismatch);
     }
     match batches.len() {
@@ -540,15 +697,13 @@ mod tests {
         let desc = guard.descriptor().clone();
         // Hand the region over (as a worker-created region would be).
         std::mem::forget(guard);
-        let back = read_batch(&desc).unwrap();
-        assert_eq!(back, batch);
         let path = region_path(&desc.region_id).unwrap();
         assert!(path.exists());
+        let back = read_batch(&desc).unwrap();
+        assert_eq!(back, batch);
+        // Copy-on-read (MF-3d): the region is released as soon as the copy is made.
+        assert!(eventually_gone(&path), "region must be deleted once copied");
         drop(back);
-        assert!(
-            eventually_gone(&path),
-            "region must be deleted when buffers drop"
-        );
     }
 
     #[test]
@@ -565,6 +720,14 @@ mod tests {
 
     #[test]
     fn rejects_malformed_ids_and_fingerprints() {
+        for bad in [
+            "../../etc/passwd",
+            "h/../x",
+            "w1.00",
+            "x.0123456789abcdef0123456789abcdef",
+        ] {
+            assert!(region_path(bad).is_err(), "{bad}");
+        }
         let desc = ShmBatchDescriptor {
             region_id: "../../etc/passwd".into(),
             byte_len: 10,

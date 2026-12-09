@@ -12,6 +12,16 @@ pub enum SQuantError {
     /// The `uv` executable could not be located.
     #[error("uv executable not found (set SQUANT_UV or put uv on PATH)")]
     UvNotFound,
+    /// A host-held record (policy, scheduler, registry, interpreter manifest, env start-up
+    /// files) failed verification or is missing (SPEC-0009 §4.8.1): nothing runs.
+    #[error("SQuant host state failed verification ({scope})")]
+    PolicyTampered {
+        /// Scope of the record (project id, `scheduler`, `registry`, install or `env:<dir>`).
+        scope: String,
+    },
+    /// The policy MAC key is not available (no source installed, vault locked, host down).
+    #[error("SQuant policy key unavailable (unlock the vault)")]
+    PolicyKeyUnavailable,
     /// `uv` or an environment operation failed.
     #[error("environment provisioning failed: {0}")]
     Provision(String),

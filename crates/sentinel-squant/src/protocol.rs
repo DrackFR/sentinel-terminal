@@ -98,6 +98,8 @@ pub(crate) enum WorkerMsg {
         message: Option<String>,
         #[serde(default)]
         peak_rss_mb: u64,
+        #[serde(default)]
+        threads_leaked: bool,
     },
 }
 

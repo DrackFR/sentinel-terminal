@@ -1,90 +1,20 @@
-//! Memory-mapped region primitives: the ONLY module of this crate allowed to use `unsafe`.
+//! Memory-mapped writes of host regions: with `win_job.rs`, one of the only two modules of this
+//! crate allowed to use `unsafe`.
 //!
-//! Mapping a file is `unsafe` because another process could truncate or modify the file while
-//! it is mapped. SQuant regions are private, randomly named files inside the per-host shared
-//! memory directory (see `shm_bridge`), created with `create_new`, sized once, written once by
-//! their producer and only read afterwards. The invariants each call relies on are stated in
-//! its `// SAFETY:` comment.
+//! The host writes job and host-call inputs straight into a mapping of a fresh file in its own
+//! `<shm root>/host/` directory (one copy, no first-touch faults when a pre-faulted spare is
+//! used). Nothing is ever *read* through a mapping: regions produced by workers are copied with
+//! ordinary reads before decoding (`shm_bridge::read_batch`).
 #![allow(unsafe_code)]
 
 use std::fs::{File, OpenOptions};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use memmap2::{Mmap, MmapMut, MmapOptions};
+use memmap2::MmapMut;
 
 use crate::SQuantError;
 
-/// Read-only mapping of a complete region file. Deletes the file when dropped if
-/// `delete_on_drop` is set (after unmapping, which Windows requires).
-pub(crate) struct MappedRegion {
-    map: Option<Mmap>,
-    file: Option<File>,
-    path: PathBuf,
-    delete_on_drop: bool,
-}
-
-impl MappedRegion {
-    /// Maps the first `expected_len` bytes of `path` read-only. The file may be longer: a
-    /// pre-faulted spare region is published with its unused tail.
-    pub(crate) fn open(
-        path: &Path,
-        expected_len: u64,
-        delete_on_drop: bool,
-    ) -> Result<Self, SQuantError> {
-        let file = File::open(path).map_err(|e| SQuantError::io("open shm region", e))?;
-        let len = file
-            .metadata()
-            .map_err(|e| SQuantError::io("stat shm region", e))?
-            .len();
-        if len < expected_len {
-            return Err(SQuantError::Shm(format!(
-                "region length {len} is shorter than descriptor length {expected_len}"
-            )));
-        }
-        let map_len = usize::try_from(expected_len)
-            .map_err(|_| SQuantError::Shm("region too large for this platform".into()))?;
-        if map_len == 0 {
-            return Err(SQuantError::Shm("empty region".into()));
-        }
-        // SAFETY: the file is a SQuant region: a randomly named, `create_new` file in the
-        // runtime's private shm directory whose producer finished writing it before publishing
-        // its descriptor, and which no SQuant code truncates or rewrites afterwards. The file is
-        // at least `map_len` bytes long (checked above) and only `map_len` bytes are mapped, so
-        // every access through the mapping stays in bounds.
-        let map = unsafe { MmapOptions::new().len(map_len).map(&file) }
-            .map_err(|e| SQuantError::io("map shm region", e))?;
-        Ok(Self {
-            map: Some(map),
-            file: Some(file),
-            path: path.to_path_buf(),
-            delete_on_drop,
-        })
-    }
-
-    /// The mapped bytes.
-    pub(crate) fn bytes(&self) -> &[u8] {
-        self.map.as_deref().unwrap_or(&[])
-    }
-}
-
-impl AsRef<[u8]> for MappedRegion {
-    fn as_ref(&self) -> &[u8] {
-        self.bytes()
-    }
-}
-
-impl Drop for MappedRegion {
-    fn drop(&mut self) {
-        // Unmap and close before deleting: Windows refuses to delete a mapped file.
-        drop(self.map.take());
-        drop(self.file.take());
-        if self.delete_on_drop {
-            crate::shm_bridge::delete_or_defer(&self.path);
-        }
-    }
-}
-
-/// Creates a new region file of exactly `len` bytes and maps it writable.
+/// A new region file of exactly `len` bytes, mapped writable.
 pub(crate) struct WritableRegion {
     map: MmapMut,
     _file: File,
@@ -104,9 +34,16 @@ impl WritableRegion {
             .map_err(|e| SQuantError::io("create shm region", e))?;
         file.set_len(len)
             .map_err(|e| SQuantError::io("size shm region", e))?;
-        // SAFETY: the file was just created with `create_new` (no other handle can exist yet
-        // except a hostile process guessing a 128-bit random name inside the private shm
-        // directory) and sized to `len`; the mapping is dropped before the region is published.
+        // SAFETY: the mapping is only sound if no other process truncates or rewrites the file
+        // while it is mapped. The file was just created with `create_new` under a 128-bit random
+        // name in `<shm root>/host/`, a directory sandboxed processes can neither list nor write:
+        // the audit hook denies every write-capable access to it, and on Windows (Low
+        // integrity) and Linux (Landlock) the OS denies native writes as well. The host maps
+        // it only for the duration of one write and never rewrites a published region. The
+        // remaining exposure is same-user native code outside any SQuant sandbox (e.g. another
+        // program of the user, or a sandboxed native extension on macOS), which could truncate
+        // the file during this write; that is the canonical same-user residual of SPEC-0009
+        // §4.9.8 and is recorded in the handoff.
         let map = unsafe { MmapMut::map_mut(&file) }
             .map_err(|e| SQuantError::io("map shm region for writing", e))?;
         Ok(Self { map, _file: file })

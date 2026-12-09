@@ -4449,6 +4449,7 @@ dependencies = [
  "criterion",
  "dunce",
  "getrandom 0.4.4",
+ "hmac",
  "jiff 1.1.0",
  "memmap2",
  "parquet",
@@ -4463,6 +4464,8 @@ dependencies = [
  "toml",
  "tracing",
  "tracing-subscriber",
+ "windows-sys 0.61.2",
+ "zeroize",
 ]
 
 [[package]]

@@ -3,14 +3,15 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::process::{Child, ChildStdin};
+use tokio::io::{AsyncReadExt, BufReader};
+use tokio::process::{Child, ChildStderr, ChildStdin};
 use tokio::sync::{mpsc, OwnedSemaphorePermit};
 
 use crate::egress::NetworkPolicy;
 use crate::pool::spawn_sandboxed;
 use crate::protocol::{read_frame, write_frame, HostMsg, WorkerMsg};
-use crate::sandbox::{kill_tree, SandboxChild, SandboxSpawn};
+use crate::redact::MAX_LOG_LINE_BYTES;
+use crate::sandbox::{kill_tree, SandboxChild, SandboxInstance, SandboxSpawn};
 use crate::uv_env::EnvFingerprint;
 use crate::SQuantError;
 
@@ -28,6 +29,7 @@ pub(crate) struct WorkerKey {
     pub(crate) max_ram_mb: u64,
     pub(crate) max_cpu_percent: u8,
     pub(crate) project_root: Option<PathBuf>,
+    pub(crate) allow_subprocess: bool,
 }
 
 pub(crate) type Frame = Result<(WorkerMsg, Vec<u8>), SQuantError>;
@@ -43,6 +45,8 @@ pub(crate) struct Worker {
     pub(crate) last_used: Instant,
     pub(crate) permit: Option<OwnedSemaphorePermit>,
     ping_seq: u64,
+    /// Policy file, private shm scope and (Windows) the Job Object of this process tree.
+    instance: SandboxInstance,
 }
 
 impl std::fmt::Debug for Worker {
@@ -59,7 +63,14 @@ impl Worker {
         permit: Option<OwnedSemaphorePermit>,
     ) -> Result<Self, SQuantError> {
         let started = Instant::now();
-        let SandboxChild { mut child, pid } = spawn_sandboxed(spec.clone())?;
+        let spawn = spec.clone();
+        let SandboxChild {
+            mut child,
+            pid,
+            instance,
+        } = tokio::task::spawn_blocking(move || spawn_sandboxed(spawn))
+            .await
+            .map_err(|e| SQuantError::Spawn(format!("spawn task failed: {e}")))??;
         let (Some(stdin), Some(stdout), Some(stderr)) =
             (child.stdin.take(), child.stdout.take(), child.stderr.take())
         else {
@@ -85,15 +96,7 @@ impl Worker {
             }
         });
         let (line_tx, mut stderr_rx) = mpsc::channel::<String>(STDERR_BUFFER_LINES);
-        tokio::spawn(async move {
-            let mut lines = BufReader::new(stderr).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                // Never block the child on a slow consumer: drop lines when full.
-                if line_tx.try_send(line).is_err() && line_tx.is_closed() {
-                    break;
-                }
-            }
-        });
+        tokio::spawn(read_bounded_lines(stderr, line_tx));
 
         let ready = tokio::time::timeout(STARTUP_TIMEOUT, async {
             loop {
@@ -118,6 +121,7 @@ impl Worker {
         let (reported_pid, python, limits) = match ready {
             Ok(Ok(v)) => v,
             Ok(Err(e)) => {
+                instance.terminate_tree();
                 kill_tree(&mut child);
                 let mut tail = Vec::new();
                 while let Ok(line) = stderr_rx.try_recv() {
@@ -132,10 +136,18 @@ impl Worker {
                 });
             }
             Err(_) => {
+                instance.terminate_tree();
                 kill_tree(&mut child);
                 return Err(SQuantError::Spawn("worker start-up timed out".into()));
             }
         };
+        // MF-2: no secret (the job nonce) goes to a worker that is still dumpable or traced.
+        #[cfg(target_os = "linux")]
+        if let Err(e) = crate::unix_proc::verify_non_dumpable(pid) {
+            instance.terminate_tree();
+            kill_tree(&mut child);
+            return Err(e);
+        }
         if reported_pid != pid {
             tracing::warn!(
                 pid,
@@ -160,6 +172,7 @@ impl Worker {
             last_used: Instant::now(),
             permit,
             ping_seq: 0,
+            instance,
         })
     }
 
@@ -191,8 +204,14 @@ impl Worker {
         }
     }
 
-    /// Kills the process tree and reaps it.
+    /// This worker's private shared-memory scope (`w<16 hex>`).
+    pub(crate) fn shm_scope(&self) -> &str {
+        &self.instance.shm_scope
+    }
+
+    /// Kills the whole process tree (job object / process sweep) and reaps the worker.
     pub(crate) async fn kill(mut self) {
+        self.instance.terminate_tree();
         kill_tree(&mut self.child);
         let _ = tokio::time::timeout(Duration::from_secs(5), self.child.wait()).await;
     }
@@ -225,6 +244,41 @@ impl Worker {
 
 impl Drop for Worker {
     fn drop(&mut self) {
+        // `instance` drops next: terminates the tree and deletes the policy and shm scope.
         kill_tree(&mut self.child);
+    }
+}
+
+/// Forwards stderr lines with a hard per-line bound (review finding I2): bytes past
+/// [`MAX_LOG_LINE_BYTES`] are discarded until the next newline, and lines are dropped when the
+/// consumer lags, so a worker can never grow host memory through stderr.
+async fn read_bounded_lines(mut stderr: ChildStderr, tx: mpsc::Sender<String>) {
+    let mut chunk = vec![0u8; 16 * 1024];
+    let mut line: Vec<u8> = Vec::with_capacity(256);
+    let emit = |line: &mut Vec<u8>| {
+        if line.last() == Some(&b'\r') {
+            line.pop();
+        }
+        let text = String::from_utf8_lossy(line).into_owned();
+        line.clear();
+        tx.try_send(text).is_err() && tx.is_closed()
+    };
+    loop {
+        let n = match stderr.read(&mut chunk).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => n,
+        };
+        for &byte in chunk.get(..n).unwrap_or(&[]) {
+            if byte == b'\n' {
+                if emit(&mut line) {
+                    return;
+                }
+            } else if line.len() < MAX_LOG_LINE_BYTES {
+                line.push(byte);
+            }
+        }
+    }
+    if !line.is_empty() {
+        let _ = emit(&mut line);
     }
 }

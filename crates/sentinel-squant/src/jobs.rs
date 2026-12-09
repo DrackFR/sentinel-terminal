@@ -84,6 +84,9 @@ pub struct JobSpec {
     pub priority: JobPriority,
     /// Seeds `random` and `numpy.random` for reproducible runs.
     pub seed: Option<u64>,
+    /// Lets the job start child processes (only the env's own interpreter, guarded; §4.8
+    /// A2-r3 MF-3c). `false` (default): every process creation is denied.
+    pub allow_subprocess: bool,
 }
 
 impl JobSpec {
@@ -103,6 +106,7 @@ impl JobSpec {
             host_services: BTreeSet::new(),
             priority: JobPriority::Interactive,
             seed: None,
+            allow_subprocess: false,
         }
     }
 }
@@ -215,7 +219,7 @@ impl JobControl {
 #[derive(Debug)]
 pub struct JobHandle {
     pub(crate) id: JobId,
-    pub(crate) events: mpsc::UnboundedReceiver<JobEvent>,
+    pub(crate) events: mpsc::Receiver<JobEvent>,
     pub(crate) control: Arc<JobControl>,
     pub(crate) pool: Weak<PoolInner>,
 }

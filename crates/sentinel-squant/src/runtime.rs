@@ -52,6 +52,47 @@ impl RuntimeConfig {
     }
 }
 
+/// The two roots every sandbox's path lists are computed from (SPEC-0009 §4.8 A2-r2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SandboxRoots {
+    /// `<squant_home>`.
+    pub squant_home: PathBuf,
+    /// The SQuant projects root.
+    pub projects_root: PathBuf,
+}
+
+impl SandboxRoots {
+    /// Canonical form; fails when either root is missing or one lies inside the other.
+    pub fn validated(&self) -> Result<Self, SQuantError> {
+        let canon = |p: &Path, what: &str| {
+            if !p.is_absolute() {
+                return Err(SQuantError::InvalidJobSpec(format!(
+                    "{what} must be absolute"
+                )));
+            }
+            let canonical = dunce::canonicalize(p)
+                .map_err(|e| SQuantError::InvalidJobSpec(format!("{what} is not usable: {e}")))?;
+            if !canonical.is_dir() {
+                return Err(SQuantError::InvalidJobSpec(format!(
+                    "{what} is not a directory"
+                )));
+            }
+            Ok(canonical)
+        };
+        let home = canon(&self.squant_home, "squant_home")?;
+        let projects = canon(&self.projects_root, "projects_root")?;
+        if home.starts_with(&projects) || projects.starts_with(&home) {
+            return Err(SQuantError::InvalidJobSpec(
+                "projects_root and squant_home must not contain each other".into(),
+            ));
+        }
+        Ok(Self {
+            squant_home: home,
+            projects_root: projects,
+        })
+    }
+}
+
 /// Shared runtime state.
 #[derive(Debug)]
 pub struct SQuantRuntime {
@@ -82,6 +123,19 @@ impl SQuantRuntime {
         }
         let projects_root = dunce::canonicalize(&config.projects_root)
             .map_err(|e| SQuantError::io("canonicalize projects root", e))?;
+        let home = dunce::canonicalize(&config.squant_home)
+            .map_err(|e| SQuantError::io("canonicalize squant_home", e))?;
+        crate::shm_bridge::configure_root(&home)?;
+        // Interrupted tagged-record writes leave temp files; they are removed at start (§4.8.1).
+        for dir in [
+            home.join("state").join("python"),
+            home.join("state").join("envs"),
+            home.join("state").join("policy"),
+            home.join("scheduler"),
+            home.join("registry"),
+        ] {
+            crate::integrity::sweep_temp_files(&dir);
+        }
         let scratch = ScratchStore::new(
             config.scratch_root.clone(),
             config.scratch_quota_mb.saturating_mul(1024 * 1024),
@@ -126,6 +180,15 @@ impl SQuantRuntime {
     #[must_use]
     pub fn scratch(&self) -> &ScratchStore {
         &self.scratch
+    }
+
+    /// The sandbox roots of this runtime (for `WorkerPoolConfig::roots`).
+    #[must_use]
+    pub fn sandbox_roots(&self) -> SandboxRoots {
+        SandboxRoots {
+            squant_home: self.config.squant_home.clone(),
+            projects_root: self.projects_root.clone(),
+        }
     }
 
     /// Canonicalizes `root` and checks it lies inside the projects root.

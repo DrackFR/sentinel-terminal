@@ -18,6 +18,8 @@ arrow-select = "60.2.0"
 bytes = "1.12"
 dunce = "1.0.5"
 getrandom = "0.4.3"
+# HMAC-SHA-256 tags of host-held records (src/integrity.rs, §4.8.1); RustCrypto, MIT OR Apache-2.0.
+hmac = "0.13.0"
 jiff = { version = "1.1", default-features = false, features = ["std"] }
 # Memory-mapped Arrow regions; the only `unsafe` code lives in `src/shm.rs`.
 memmap2 = "0.9.12"
@@ -28,6 +30,12 @@ thiserror = "2.0.21"
 tokio = { version = "1.54", features = ["rt", "macros", "process", "io-util", "sync", "time", "fs"] }
 toml = "1.2.3"
 tracing = "0.1.44"
+# Wipes the policy MAC key on drop (§4.8.1); MIT OR Apache-2.0.
+zeroize = "1.9.2"
+
+[target.'cfg(windows)'.dependencies]
+# Host-owned Job Objects of sandboxed process trees (src/win_job.rs, the only Windows FFI).
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Threading"] }
 
 [target.'cfg(unix)'.dependencies]
 # Process-group kill of a worker and its descendants (safe wrapper over kill(2)).

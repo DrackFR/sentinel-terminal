@@ -10,7 +10,13 @@
 //!   pointing into scratch, BLAS thread caps, and on Windows `SYSTEMROOT` (required by CPython)
 //!   and `__PYVENV_LAUNCHER__`;
 //! * gets its whole policy from the Rust caller ([`SandboxSpawn`]): nothing is read from the
-//!   project tree and nothing assumes a single shared server;
+//!   project tree and nothing assumes a single shared server. The env's top-level
+//!   `sitecustomize` installs the audit hook from these variables in this process and in every
+//!   Python child it may start (review finding B3, §4.8 MF-3c);
+//! * gets a private shared-memory scope directory (`<squant_home>/shm/w<16 hex>`, finding B4);
+//! * on Windows runs in a host-owned Job Object (memory, CPU, `ACTIVE_PROCESS` = 1 unless the
+//!   job may create processes, kill-on-close; finding I1). OS-level write confinement (restricted
+//!   token / Landlock) is deferred by owner decision (SPEC-0009 §4.9.8, FU-ISO-1);
 //! * runs the environment's interpreter in isolated mode (`-I -B -u -X utf8`) so neither the
 //!   working directory nor `PYTHON*` variables influence imports;
 //! * is told its OS ceilings through `SQUANT_LIMIT_*`; the bootstrap
@@ -28,7 +34,7 @@ use std::process::Stdio;
 use crate::egress::{HookProfile, NetworkPolicy, EGRESS_ENV, HOOK_PROFILE_ENV};
 use crate::limits::WorkerResourceLimits;
 use crate::redact::SecretString;
-use crate::shm_bridge::shm_dir;
+use crate::shm_bridge::{random_hex, shm_dir};
 use crate::uv_env::InstalledEnv;
 use crate::SQuantError;
 
@@ -43,6 +49,10 @@ pub(crate) struct SandboxSpawn {
     pub(crate) limits: WorkerResourceLimits,
     pub(crate) network: NetworkPolicy,
     pub(crate) hook_profile: HookProfile,
+    /// Process creation allowed (JobSpec.allow_subprocess, §4.8 A2-r3 MF-3c).
+    pub(crate) allow_subprocess: bool,
+    /// `<squant_home>` (signed start-up and interpreter records, §4.8.1).
+    pub(crate) squant_home: PathBuf,
     pub(crate) scratch_dir: PathBuf,
     pub(crate) scratch_quota_bytes: u64,
     pub(crate) project_root: Option<PathBuf>,
@@ -53,8 +63,14 @@ pub(crate) struct SandboxSpawn {
     pub(crate) protected_roots: Vec<PathBuf>,
     /// Exceptions to `protected_roots` (the process's own scratch dir), §4.8.
     pub(crate) writable_roots: Vec<PathBuf>,
-    /// Exact files readable under `<squant_home>/{state,keys,jupyter}`, §4.8.
+    /// Exact files readable under the read-denied roots, §4.8.
     pub(crate) readable_files: Vec<PathBuf>,
+    /// Roots no read may enter (unless allowed below), §4.8 A2-r2.
+    pub(crate) read_denied_roots: Vec<PathBuf>,
+    /// Exceptions to `read_denied_roots` (own project, own scratch, host region dir).
+    pub(crate) read_allowed_roots: Vec<PathBuf>,
+    /// Directories whose listing is denied even though named files inside are readable.
+    pub(crate) list_denied_dirs: Vec<PathBuf>,
     /// `(SQUANT_TOKEN_<NAME>, value)` pairs explicitly authorized for this session.
     pub(crate) authorized_tokens: Vec<(String, SecretString)>,
     /// Extra `SQUANT_*` / `JUPYTER_*` / `JPY_*` variables set by the caller (e.g. the M2
@@ -66,22 +82,161 @@ pub(crate) struct SandboxSpawn {
 pub(crate) struct SandboxChild {
     pub(crate) child: tokio::process::Child,
     pub(crate) pid: u32,
+    pub(crate) instance: SandboxInstance,
 }
+
+/// Per-spawn resources: private shm scope and (Windows) the Job Object. Dropping it
+/// terminates the process tree and deletes the scope directory.
+#[derive(Debug)]
+pub(crate) struct SandboxInstance {
+    pub(crate) id: String,
+    pub(crate) shm_scope: String,
+    pub(crate) shm_dir: PathBuf,
+    #[cfg(windows)]
+    job: Option<crate::win_job::JobObject>,
+    /// Session (= process group) id of the sandbox: its leader's PID (Unix).
+    #[cfg(unix)]
+    leader: i32,
+}
+
+impl SandboxInstance {
+    /// Terminates every process of the tree (Windows: the Job Object; Linux: the process group
+    /// and every process of the sandbox's session, re-parented ones included; other Unix: the
+    /// process group).
+    pub(crate) fn terminate_tree(&self) {
+        #[cfg(windows)]
+        if let Some(job) = &self.job {
+            job.terminate();
+        }
+        #[cfg(target_os = "linux")]
+        crate::unix_proc::sweep_session(self.leader);
+        #[cfg(all(unix, not(target_os = "linux")))]
+        if let Some(pid) = rustix::process::Pid::from_raw(self.leader) {
+            let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+        }
+    }
+}
+
+impl Drop for SandboxInstance {
+    fn drop(&mut self) {
+        self.terminate_tree();
+        // Unread Output regions stay readable for their consumer until the sweep's age limit.
+        crate::shm_bridge::release_scope(&self.shm_scope, &self.shm_dir);
+    }
+}
+
+/// Active-process ceiling of a sandbox tree that may create processes (§4.1 A2-r3).
+pub(crate) const MAX_TREE_PROCESSES: u32 = 16;
 
 /// The single sandbox implementation (§4.1 "reusable spawn primitive"), re-exported as
-/// `pool::spawn_sandboxed` for the pool and the M2 kernel broker.
+/// `pool::spawn_sandboxed` for the pool and the M2 kernel broker. Blocking (file and process
+/// I/O): call it from `spawn_blocking`.
 pub(crate) fn spawn_sandboxed(spawn: SandboxSpawn) -> Result<SandboxChild, SQuantError> {
-    let child = SandboxedCommand::new(&spawn)?.spawn()?;
+    // §4.8.1: every spawn re-verifies the env's pre-hook start-up files and the managed
+    // interpreter against their tagged records (no key: PolicyKeyUnavailable). Nothing starts
+    // otherwise.
+    let checked = std::time::Instant::now();
+    crate::uv_env::verify_env_startup(&spawn.squant_home, &spawn.env)?;
+    tracing::debug!(
+        check_ms = checked.elapsed().as_millis() as u64,
+        "SQuant start-up files verified"
+    );
+    let id = random_hex::<16>()?;
+    let shm_scope = format!("w{}", random_hex::<8>()?);
+    let shm_dir_path = shm_dir()?.join(&shm_scope);
+    crate::shm_bridge::create_private_dir(&shm_dir_path)
+        .map_err(|e| SQuantError::io("create shm scope", e))?;
+    crate::shm_bridge::register_scope(&shm_scope);
+    #[cfg_attr(not(any(windows, unix)), allow(unused_mut))]
+    let mut instance = SandboxInstance {
+        id,
+        shm_scope,
+        shm_dir: shm_dir_path,
+        #[cfg(windows)]
+        job: None,
+        #[cfg(unix)]
+        leader: 0,
+    };
+    let child = SandboxedCommand::new(&spawn, &instance)?.spawn()?;
     let pid = child.id().unwrap_or_default();
-    Ok(SandboxChild { child, pid })
+    #[cfg(unix)]
+    {
+        instance.leader = i32::try_from(pid).unwrap_or(0);
+    }
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut child = child;
+    #[cfg(windows)]
+    {
+        let job = crate::win_job::JobObject::new(
+            spawn.limits.max_ram_mb.saturating_mul(1024 * 1024),
+            spawn.limits.max_cpu_percent,
+            if spawn.allow_subprocess {
+                MAX_TREE_PROCESSES
+            } else {
+                1
+            },
+        )
+        .and_then(|job| match child.raw_handle() {
+            Some(handle) => crate::win_job::protect_process(handle)
+                .and_then(|()| job.assign(handle))
+                .and_then(|()| crate::win_job::resume_process(pid))
+                .map(|()| job),
+            None => Err(SQuantError::Spawn(
+                "worker exited before job assignment".into(),
+            )),
+        });
+        match job {
+            Ok(job) => instance.job = Some(job),
+            Err(e) => {
+                let _ = child.start_kill();
+                return Err(e);
+            }
+        }
+    }
+    Ok(SandboxChild {
+        child,
+        pid,
+        instance,
+    })
 }
 
-fn json_paths(paths: &[PathBuf]) -> Result<String, SQuantError> {
-    let list: Vec<String> = paths
-        .iter()
+fn paths(list: &[PathBuf]) -> Vec<String> {
+    list.iter()
         .map(|p| p.to_string_lossy().into_owned())
-        .collect();
-    serde_json::to_string(&list).map_err(|e| SQuantError::Spawn(e.to_string()))
+        .collect()
+}
+
+/// The interpreters a sandboxed process may start (the environment's own entry points).
+fn interpreters(env: &InstalledEnv) -> Vec<PathBuf> {
+    let bin = env.venv_python.parent().unwrap_or(&env.dir).to_path_buf();
+    let mut out = vec![env.venv_python.clone()];
+    if let Ok(entries) = std::fs::read_dir(&bin) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_lowercase();
+            let python = if cfg!(windows) {
+                name == "python.exe" || name == "pythonw.exe"
+            } else {
+                name.starts_with("python")
+                    && name[6..].bytes().all(|b| b.is_ascii_digit() || b == b'.')
+            };
+            if python && !out.contains(&entry.path()) {
+                out.push(entry.path());
+            }
+        }
+    }
+    out
+}
+
+fn json_list(list: &[PathBuf]) -> Result<String, SQuantError> {
+    serde_json::to_string(&paths(list)).map_err(|e| SQuantError::Spawn(e.to_string()))
+}
+
+/// `SQUANT_HOOK_PROFILE` of a spawn (`worker+subprocess` only with the job's opt-in).
+fn hook_profile_value(spec: &SandboxSpawn) -> &'static str {
+    match spec.hook_profile {
+        HookProfile::Worker if spec.allow_subprocess => "worker+subprocess",
+        other => other.env_value(),
+    }
 }
 
 fn valid_extra_name(name: &str) -> bool {
@@ -113,8 +268,15 @@ fn valid_token_name(name: &str) -> bool {
 
 impl SandboxedCommand {
     /// Builds `python -I -B -u -X utf8 -m <module> <args…>` for `spec`.
-    pub(crate) fn new(spec: &SandboxSpawn) -> Result<Self, SQuantError> {
+    pub(crate) fn new(
+        spec: &SandboxSpawn,
+        instance: &SandboxInstance,
+    ) -> Result<Self, SQuantError> {
         let env = &spec.env;
+        let mut writable = spec.writable_roots.clone();
+        writable.push(instance.shm_dir.clone());
+        let mut read_allowed = spec.read_allowed_roots.clone();
+        read_allowed.push(instance.shm_dir.clone());
         let mut command = tokio::process::Command::new(&env.interpreter);
         command
             .args(["-I", "-B", "-u", "-X", "utf8", "-m", &spec.module])
@@ -154,12 +316,25 @@ impl SandboxedCommand {
         command
             .env("SENTINEL_SCRATCH_DIR", &spec.scratch_dir)
             .env(EGRESS_ENV, spec.network.to_env_value()?)
-            .env(HOOK_PROFILE_ENV, spec.hook_profile.env_value())
-            .env("SQUANT_PROTECTED_ROOTS", json_paths(&spec.protected_roots)?)
-            .env("SQUANT_WRITABLE_ROOTS", json_paths(&spec.writable_roots)?)
-            .env("SQUANT_READABLE_FILES", json_paths(&spec.readable_files)?)
+            .env(HOOK_PROFILE_ENV, hook_profile_value(spec))
+            .env("SQUANT_PROTECTED_ROOTS", json_list(&spec.protected_roots)?)
+            .env("SQUANT_WRITABLE_ROOTS", json_list(&writable)?)
+            .env("SQUANT_READABLE_FILES", json_list(&spec.readable_files)?)
+            .env(
+                "SQUANT_READ_DENIED_ROOTS",
+                json_list(&spec.read_denied_roots)?,
+            )
+            .env("SQUANT_READ_ALLOWED_ROOTS", json_list(&read_allowed)?)
+            .env(
+                "SQUANT_LIST_DENIED_DIRS",
+                json_list(&spec.list_denied_dirs)?,
+            )
+            .env("SQUANT_INTERPRETERS", json_list(&interpreters(&spec.env))?)
             .env("PYTHONDONTWRITEBYTECODE", "1")
-            .env("SQUANT_SHM_DIR", shm_dir()?)
+            .env("SQUANT_SANDBOX_ID", &instance.id)
+            .env("SQUANT_SHM_ROOT", shm_dir()?)
+            .env("SQUANT_SHM_DIR", &instance.shm_dir)
+            .env("SQUANT_SHM_SCOPE", &instance.shm_scope)
             .env(
                 "SQUANT_SCRATCH_QUOTA_BYTES",
                 spec.scratch_quota_bytes.to_string(),
@@ -200,6 +375,17 @@ impl SandboxedCommand {
         }
         if !cfg!(windows) {
             command.env("HOME", &spec.scratch_dir);
+            // Pin the locale: with an empty environment CPython's PEP 538 coercion would set
+            // LC_CTYPE itself (seen on Linux CI); an explicit UTF-8 LC_CTYPE keeps the worker
+            // environment exactly the host-built allowlist.
+            command.env(
+                "LC_CTYPE",
+                if cfg!(target_os = "macos") {
+                    "UTF-8"
+                } else {
+                    "C.UTF-8"
+                },
+            );
         }
         let threads = blas_threads(spec.limits.max_cpu_percent, spec.limits.max_ram_mb).to_string();
         for var in [
@@ -237,14 +423,18 @@ const MAX_BLAS_THREADS: usize = 4;
 
 #[cfg(unix)]
 fn platform_setup(command: &mut tokio::process::Command) {
-    // Own process group: `kill_tree` signals the whole group.
-    command.process_group(0);
+    // Own session and process group (§4.1 A2-r3): `kill_tree` signals the group and the
+    // session sweep finds every descendant that did not leave the session.
+    crate::unix_proc::new_session(command);
 }
 
 #[cfg(windows)]
 fn platform_setup(command: &mut tokio::process::Command) {
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    command.creation_flags(CREATE_NO_WINDOW);
+    // Suspended until the host has set the process DACL and assigned the Job Object, so no
+    // instruction of the child runs outside them (§4.1 A2-r3, fallback of the job list).
+    const CREATE_SUSPENDED: u32 = 0x0000_0004;
+    command.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
 }
 
 #[cfg(not(any(unix, windows)))]

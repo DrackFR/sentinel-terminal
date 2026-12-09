@@ -20,6 +20,7 @@ pub mod dot_widgets;
 pub mod egress;
 mod error;
 pub mod host_services;
+pub mod integrity;
 pub mod jobs;
 pub mod json_guard;
 pub mod limits;
@@ -31,7 +32,12 @@ mod sandbox;
 pub mod scratch;
 mod shm;
 pub mod shm_bridge;
+#[cfg(unix)]
+#[doc(hidden)]
+pub mod unix_proc;
 pub mod uv_env;
+#[cfg(windows)]
+mod win_job;
 mod worker;
 
 pub use dot_widgets::{
@@ -40,16 +46,19 @@ pub use dot_widgets::{
 pub use egress::{EgressRule, NetworkPolicy};
 pub use error::SQuantError;
 pub use host_services::{HostCallContext, HostCallReply, HostFuture, HostService};
+pub use integrity::{
+    install_policy_key_source, read_record, write_record, PolicyKeySource, PolicyMacKey, RecordType,
+};
 pub use jobs::{JobEvent, JobExit, JobHandle, JobId, JobKind, JobPriority, JobSpec, LogLevel};
 pub use limits::WorkerResourceLimits;
 pub use pool::{WorkerPool, WorkerPoolConfig};
 pub use redact::SecretString;
-pub use runtime::{RuntimeConfig, SQuantRuntime};
+pub use runtime::{RuntimeConfig, SQuantRuntime, SandboxRoots};
 pub use scratch::ScratchStore;
 pub use shm_bridge::{read_batch, write_batch, ShmBatch, ShmBatchDescriptor};
 pub use uv_env::{
     EnvFingerprint, EnvLayer, InstalledEnv, ProvisionEvent, ProvisionRequest, PythonProject,
-    UvProvisioner, UvProvisionerConfig, VenvProfile,
+    UvBinary, UvProvisioner, VenvProfile,
 };
 
 /// Stable identifier of this layer, surfaced by the desktop boot health stub.
