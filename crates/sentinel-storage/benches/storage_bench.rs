@@ -207,6 +207,70 @@ fn benches(criterion: &mut Criterion) {
         });
     });
 
+    // Vertical slice 3 (`ECO` monitor): the 18-series closed catalog with monthly history
+    // 1990-01..2026-12 and two vintages per date (first print + revision), written as
+    // the host writes (one file per observation year across series, 37 files, 15,984
+    // rows). Budget: median <= 50 ms (brief tolerance +20%).
+    let monitor_dir = tempfile::tempdir().unwrap();
+    let monitor_config = StorageConfig::for_test(monitor_dir.path());
+    let monitor_series: Vec<SeriesId> = sentinel_core::macro_catalog::MACRO_CATALOG
+        .iter()
+        .map(|row| row.id().unwrap())
+        .collect();
+    let monitor_as_of = Timestamp::from_second(1_798_761_600).unwrap(); // 2027-01-01
+    let monitor_store = runtime.block_on(async {
+        let writer = ParquetWriter::new(monitor_config.parquet_root.clone());
+        let mut rows = 0;
+        for year in 1990..=2026_i16 {
+            let mut batch = Vec::new();
+            for (s, series) in monitor_series.iter().enumerate() {
+                for month in 1..=12_i8 {
+                    let day = date(year, month, 1);
+                    let first = jiff::tz::Offset::UTC
+                        .to_timestamp(
+                            day.checked_add(Span::new().days(40))
+                                .unwrap()
+                                .at(12, 0, 0, 0),
+                        )
+                        .unwrap();
+                    for (v, offset_days) in [(0_i64, 0_i64), (1, 30)] {
+                        batch.push(MacroObservation {
+                            series_id: series.clone(),
+                            observation_date: day,
+                            known_at: first
+                                .checked_add(jiff::SignedDuration::from_hours(24 * offset_days))
+                                .unwrap(),
+                            realtime_end: None,
+                            vintage_id: VintageId::new(format!("b-{s}-{year}-{month}-{v}"))
+                                .unwrap(),
+                            value: f64::from(month) + v as f64 * 0.1,
+                            is_preliminary: false,
+                            source_provider: provider.clone(),
+                            snapshot_sha256: None,
+                        });
+                    }
+                }
+            }
+            rows += batch.len();
+            writer.write_macro_vintages(&batch).await.unwrap();
+        }
+        assert_eq!(rows, 18 * 37 * 12 * 2);
+        AnalyticalStore::open(&monitor_config).await.unwrap()
+    });
+
+    criterion.bench_function("macro_monitor", |b| {
+        b.iter(|| {
+            runtime.block_on(async {
+                let batch = monitor_store
+                    .query_macro_monitor_arrow(black_box(&monitor_series), monitor_as_of)
+                    .await
+                    .unwrap();
+                assert_eq!(batch.num_rows(), 36);
+                black_box(export_batch_to_arrow_ipc(&batch).await.unwrap())
+            })
+        });
+    });
+
     criterion.bench_function("vault_aes_gcm_roundtrip", |b| {
         b.iter(|| {
             runtime.block_on(async {

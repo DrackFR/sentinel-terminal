@@ -16,6 +16,9 @@
 //!   provenance, and DataHub contracts (topics, payloads, envelope validation, Arrow
 //!   schemas and builders, recorder partitioning, the object-safe sink) (Rules S3, S4,
 //!   D1, D2, D4, D5).
+//! - [`macro_catalog`] and [`econ_calendar`]: the closed `ECO`/`ECAL` macro catalog and
+//!   the lean SPEC-0031 calendar subset (schedule, rows, Arrow contract, IBGE keys,
+//!   `display_state`, `revision_marker`) of vertical slice 3.
 //! - [`provider`]: TET `DataProvider` trait and `provider.toml` manifest schema.
 //! - [`commands`], [`registry`] and [`command_status`]: the 82-command catalog, grammar
 //!   parser, the compile-time validated [`sentinel_cmd`] registry and the Architect-owned
@@ -49,11 +52,13 @@ pub mod command_status;
 pub mod commands;
 pub mod corporate_actions;
 pub mod datahub;
+pub mod econ_calendar;
 pub mod entity;
 pub mod error;
 pub mod freshness;
 pub mod fundamentals;
 pub mod kpi;
+pub mod macro_catalog;
 pub mod news;
 pub mod ohlcv;
 pub mod provider;
