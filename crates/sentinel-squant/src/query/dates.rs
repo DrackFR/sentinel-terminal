@@ -1,9 +1,15 @@
 //! Civil-date arithmetic, relative bounds and evaluation calendars (SPEC-0015 §4.6.2, §4.7).
 //!
 //! No clock: the only anchor is `date(as_of)` (UTC calendar date of the `as_of` instant).
+//!
+//! Range rule (§4.6.12, A1-r2): every instant and every date the compiler produces must be
+//! representable as `i64` nanoseconds since the epoch, together with its `eval_ts`. Dates are
+//! therefore limited to [`min_date`]`..=`[`max_date`]; anything else fails `E127`. All
+//! arithmetic is checked: an error path never saturates, defaults or clamps a knowledge
+//! cut-off.
 
 use jiff::civil::{Date, Weekday};
-use jiff::{Span as JSpan, Timestamp, ToSpan};
+use jiff::{Span as JSpan, Timestamp};
 
 use super::ast::{DBound, Freq};
 use super::error::{ErrorCode, QResult, QueryError, Span};
@@ -13,10 +19,59 @@ use super::lexer::DUnit;
 pub const NANOS_PER_DAY: i64 = 86_400_000_000_000;
 /// Maximum window / duration in calendar days (`30Y`).
 pub const MAX_WINDOW_DAYS: i64 = 30 * 366;
+/// Largest window accepted per unit (`E121` above it): `30Y`, and in smaller units the
+/// largest count that never exceeds 30 years — `10957D` (30 × 365 + 7 leap days, the
+/// shortest 30-year span, so `30Y+1D` = `10958D` fails), `1565W`, `360M`, `120Q`, `7830B`.
+#[must_use]
+pub const fn max_window(unit: DUnit) -> i64 {
+    match unit {
+        DUnit::B => MAX_WINDOW_WEEKDAYS,
+        DUnit::D => 30 * 365 + 7,
+        DUnit::W => (30 * 365 + 7) / 7,
+        DUnit::M => 30 * 12,
+        DUnit::Q => 30 * 4,
+        DUnit::Y => 30,
+    }
+}
 /// Maximum window in weekdays (`7830B`).
 pub const MAX_WINDOW_WEEKDAYS: i64 = 7_830;
 /// Maximum evaluation calendar length (rows) — guards compile-time memory.
 pub const MAX_CALENDAR_ROWS: usize = 40_000;
+
+/// First date whose whole day is representable in `i64` nanoseconds (1677-09-22).
+#[must_use]
+pub fn min_date() -> Date {
+    jiff::civil::date(1677, 9, 22)
+}
+
+/// Last date whose `eval_ts` (end of day) is representable in `i64` nanoseconds (2262-04-10).
+#[must_use]
+pub fn max_date() -> Date {
+    jiff::civil::date(2262, 4, 10)
+}
+
+/// `E127 DateOutOfRange` with the given span.
+#[must_use]
+pub fn out_of_range(span: Span, what: &str) -> QueryError {
+    QueryError::new(
+        ErrorCode::DateOutOfRange,
+        span,
+        format!(
+            "{what} is outside the representable range 1677-09-22..2262-04-10 (i64 nanoseconds)"
+        ),
+    )
+    .with_hint(
+        "SQQ instants are i64 nanoseconds since 1970; use dates between 1677-09-22 and 2262-04-10",
+    )
+}
+
+/// Checks the representable date range (`E127`).
+pub fn check_date(d: Date, span: Span, what: &str) -> QResult<Date> {
+    if d < min_date() || d > max_date() {
+        return Err(out_of_range(span, what));
+    }
+    Ok(d)
+}
 
 /// Days since 1970-01-01 (Hinnant), matching `sentinel_core`'s UTC convention.
 #[must_use]
@@ -45,15 +100,26 @@ fn is_weekday(d: Date) -> bool {
     !matches!(d.weekday(), Weekday::Saturday | Weekday::Sunday)
 }
 
-fn add_days(d: Date, n: i64) -> Option<Date> {
-    d.checked_add(n.days()).ok()
+/// `d + n days`, `None` on any overflow (never panics).
+#[must_use]
+pub fn add_days(d: Date, n: i64) -> Option<Date> {
+    let span = JSpan::new().try_days(n).ok()?;
+    d.checked_add(span).ok()
+}
+
+fn add_months(d: Date, n: i64) -> Option<Date> {
+    let span = JSpan::new().try_months(n).ok()?;
+    d.checked_add(span).ok()
 }
 
 /// Steps `n` weekdays (negative = backwards) from `0B`: `0B` is `d` when `d` is a weekday,
-/// else the previous weekday; `±nB` then steps `n` weekdays from `0B`. This matches the
-/// binding §7 table (`as_of` Sunday 2024-03-31: `-3B` = 2024-03-26).
+/// else the previous weekday; `±nB` then steps `n` weekdays from `0B` (§4.6.2: from Sunday
+/// 2024-03-31, `-3B` = 2024-03-26).
 #[must_use]
 pub fn add_weekdays(d: Date, n: i64) -> Option<Date> {
+    if n.checked_abs()? > MAX_WINDOW_WEEKDAYS {
+        return None;
+    }
     let mut cur = d;
     while !is_weekday(cur) {
         cur = add_days(cur, -1)?;
@@ -72,30 +138,31 @@ pub fn add_weekdays(d: Date, n: i64) -> Option<Date> {
     Some(cur)
 }
 
-/// `d + n unit` with calendar rules (month-end clamping; `B` steps weekdays).
+/// `d + n unit` with calendar rules (month-end clamping; `B` steps weekdays); `None` on any
+/// overflow.
 #[must_use]
 pub fn shift(d: Date, n: i64, unit: DUnit) -> Option<Date> {
-    let span: JSpan = match unit {
-        DUnit::B => return add_weekdays(d, n),
-        DUnit::D => n.days(),
-        DUnit::W => (n.checked_mul(7)?).days(),
-        DUnit::M => n.months(),
-        DUnit::Q => (n.checked_mul(3)?).months(),
-        DUnit::Y => (n.checked_mul(12)?).months(),
-    };
-    d.checked_add(span).ok()
+    match unit {
+        DUnit::B => add_weekdays(d, n),
+        DUnit::D => add_days(d, n),
+        DUnit::W => add_days(d, n.checked_mul(7)?),
+        DUnit::M => add_months(d, n),
+        DUnit::Q => add_months(d, n.checked_mul(3)?),
+        DUnit::Y => add_months(d, n.checked_mul(12)?),
+    }
 }
 
-/// Approximate calendar days spanned by `n` units (upper bound, for scan extension).
+/// Upper bound of the calendar days spanned by `n` units (for scan extension); `None` on
+/// overflow.
 #[must_use]
-pub fn approx_days(n: i64, unit: DUnit) -> i64 {
+pub fn approx_days(n: i64, unit: DUnit) -> Option<i64> {
     match unit {
-        DUnit::B => n.saturating_mul(7) / 5 + 4,
-        DUnit::D => n,
-        DUnit::W => n.saturating_mul(7),
-        DUnit::M => n.saturating_mul(31),
-        DUnit::Q => n.saturating_mul(92),
-        DUnit::Y => n.saturating_mul(366),
+        DUnit::B => n.checked_mul(7)?.checked_div(5)?.checked_add(4),
+        DUnit::D => Some(n),
+        DUnit::W => n.checked_mul(7),
+        DUnit::M => n.checked_mul(31),
+        DUnit::Q => n.checked_mul(92),
+        DUnit::Y => n.checked_mul(366),
     }
 }
 
@@ -108,10 +175,7 @@ pub fn check_duration(n: i64, unit: DUnit, span: Span) -> QResult<()> {
             "a window must not be zero",
         ));
     }
-    let too_big = match unit {
-        DUnit::B => n > MAX_WINDOW_WEEKDAYS,
-        _ => approx_days(n, unit) > MAX_WINDOW_DAYS,
-    };
+    let too_big = n.checked_abs().is_none_or(|a| a > max_window(unit));
     if too_big {
         return Err(QueryError::new(
             ErrorCode::InvalidDuration,
@@ -123,29 +187,35 @@ pub fn check_duration(n: i64, unit: DUnit, span: Span) -> QResult<()> {
     Ok(())
 }
 
-/// Resolution context: `date(as_of)` and the `as_of` instant.
+/// Resolution context: the `as_of` instant, its UTC date and its exact `i64` nanoseconds.
+///
+/// Only [`Anchor::new`] builds it, and it rejects instants outside the representable range,
+/// so [`Anchor::as_of_ns`] is exact by construction (it can never fall back to a bound).
 #[derive(Debug, Clone, Copy)]
 pub struct Anchor {
     /// `as_of` instant.
     pub as_of: Timestamp,
     /// `date(as_of)` (UTC).
     pub date: Date,
+    as_of_ns: i64,
 }
 
 impl Anchor {
-    /// Builds from the `as_of` instant.
-    #[must_use]
-    pub fn new(as_of: Timestamp) -> Self {
-        Self {
+    /// Validates and builds the anchor (`E127` outside the representable range).
+    pub fn new(as_of: Timestamp, span: Span) -> QResult<Self> {
+        let ns = i64::try_from(as_of.as_nanosecond()).map_err(|_| out_of_range(span, "`as_of`"))?;
+        let date = check_date(utc_date(as_of), span, "`as_of`")?;
+        Ok(Self {
             as_of,
-            date: utc_date(as_of),
-        }
+            date,
+            as_of_ns: ns,
+        })
     }
 
-    /// `as_of` in ns.
+    /// `as_of` in ns (exact; validated by [`Anchor::new`]).
     #[must_use]
     pub fn as_of_ns(&self) -> i64 {
-        i64::try_from(self.as_of.as_nanosecond()).unwrap_or(i64::MAX)
+        self.as_of_ns
     }
 }
 
@@ -159,20 +229,25 @@ pub enum BoundKind {
 }
 
 /// Resolves a date bound against the anchor. Relative bounds after `date(as_of)` fail
-/// `E320`; absolute bounds are returned as-is (callers apply `E323` where required).
+/// `E320`; absolute bounds are returned as-is (callers apply `E323` where required). Every
+/// result is within the representable range (`E127`).
 pub fn resolve_bound(b: &DBound, anchor: &Anchor, span: Span) -> QResult<(Date, BoundKind)> {
     match b {
         DBound::Date(s) => {
             let d: Date = s.parse().map_err(|_| {
                 QueryError::new(ErrorCode::InvalidDate, span, "impossible calendar date")
             })?;
-            Ok((d, BoundKind::Absolute))
+            Ok((check_date(d, span, "date bound")?, BoundKind::Absolute))
         }
         DBound::Ts(s) => {
             let ts: Timestamp = s.parse().map_err(|_| {
                 QueryError::new(ErrorCode::InvalidTimestamp, span, "malformed timestamp")
             })?;
-            Ok((utc_date(ts), BoundKind::Absolute))
+            i64::try_from(ts.as_nanosecond()).map_err(|_| out_of_range(span, "timestamp bound"))?;
+            Ok((
+                check_date(utc_date(ts), span, "timestamp bound")?,
+                BoundKind::Absolute,
+            ))
         }
         DBound::Rel { n, unit } => {
             if *n > 0 {
@@ -184,11 +259,14 @@ pub fn resolve_bound(b: &DBound, anchor: &Anchor, span: Span) -> QResult<(Date, 
                 .with_hint("relative bounds count back from `as_of`: use `-n` or `0D`"));
             }
             if *n != 0 {
-                check_duration(n.abs(), *unit, span)?;
+                let abs = n.checked_abs().ok_or_else(|| {
+                    QueryError::new(ErrorCode::InvalidDuration, span, "duration out of range")
+                })?;
+                check_duration(abs, *unit, span)?;
             }
-            let d = shift(anchor.date, *n, *unit).ok_or_else(|| {
-                QueryError::new(ErrorCode::InvalidDuration, span, "duration out of range")
-            })?;
+            let d = shift(anchor.date, *n, *unit)
+                .ok_or_else(|| out_of_range(span, "relative bound"))?;
+            let d = check_date(d, span, "relative bound")?;
             if d > anchor.date {
                 return Err(QueryError::new(
                     ErrorCode::RelativeDateAfterAsOf,
@@ -201,11 +279,15 @@ pub fn resolve_bound(b: &DBound, anchor: &Anchor, span: Span) -> QResult<(Date, 
     }
 }
 
-/// `eval_ts(d) = min(as_of, d + 1 day 00:00:00Z - 1 ns)` in ns.
+/// `eval_ts(d) = min(as_of, d + 1 day 00:00:00Z - 1 ns)` in ns; `None` when not
+/// representable (callers fail `E127`; nothing is clamped).
 #[must_use]
-pub fn eval_ts_ns(d: Date, as_of_ns: i64) -> i64 {
-    let end = (epoch_day(d) + 1).saturating_mul(NANOS_PER_DAY) - 1;
-    end.min(as_of_ns)
+pub fn eval_ts_ns(d: Date, as_of_ns: i64) -> Option<i64> {
+    let end = epoch_day(d)
+        .checked_add(1)?
+        .checked_mul(NANOS_PER_DAY)?
+        .checked_sub(1)?;
+    Some(end.min(as_of_ns))
 }
 
 fn period_key(d: Date, freq: Freq) -> (i16, i16) {
@@ -228,6 +310,8 @@ pub fn calendar(lo: Date, hi: Date, freq: Freq, span: Span) -> QResult<Vec<Date>
     if lo > hi {
         return Ok(out);
     }
+    check_date(lo, span, "calendar date")?;
+    check_date(hi, span, "calendar date")?;
     let mut cur = lo;
     let mut last_in_period: Option<Date> = None;
     let mut cur_key = period_key(cur, freq);
@@ -255,8 +339,7 @@ pub fn calendar(lo: Date, hi: Date, freq: Freq, span: Span) -> QResult<Vec<Date>
         if cur >= hi {
             break;
         }
-        cur = add_days(cur, 1)
-            .ok_or_else(|| QueryError::new(ErrorCode::InvalidDate, span, "date out of range"))?;
+        cur = add_days(cur, 1).ok_or_else(|| out_of_range(span, "calendar date"))?;
     }
     if let Some(d) = last_in_period {
         out.push(d);
@@ -270,18 +353,18 @@ pub fn calendar_prefix(first: Date, n: usize, freq: Freq, span: Span) -> QResult
     if n == 0 {
         return Ok(Vec::new());
     }
-    let n_i64 = i64::try_from(n).unwrap_or(i64::MAX);
+    let n_i64 = i64::try_from(n).map_err(|_| out_of_range(span, "calendar prefix"))?;
     let back = match freq {
         Freq::D => approx_days(n_i64, DUnit::B),
         Freq::W => approx_days(n_i64 + 1, DUnit::W),
         Freq::M => approx_days(n_i64 + 1, DUnit::M),
         Freq::Q => approx_days(n_i64 + 1, DUnit::Q),
         Freq::Y => approx_days(n_i64 + 1, DUnit::Y),
-    };
-    let lo = add_days(first, -back)
-        .ok_or_else(|| QueryError::new(ErrorCode::InvalidDate, span, "date out of range"))?;
-    let hi = add_days(first, -1)
-        .ok_or_else(|| QueryError::new(ErrorCode::InvalidDate, span, "date out of range"))?;
+    }
+    .and_then(i64::checked_neg)
+    .ok_or_else(|| out_of_range(span, "calendar prefix"))?;
+    let lo = add_days(first, back).ok_or_else(|| out_of_range(span, "calendar prefix"))?;
+    let hi = add_days(first, -1).ok_or_else(|| out_of_range(span, "calendar prefix"))?;
     let all = calendar(lo, hi, freq, span)?;
     // Drop a trailing partial period that shares `first`'s period.
     let fk = period_key(first, freq);
@@ -289,7 +372,7 @@ pub fn calendar_prefix(first: Date, n: usize, freq: Freq, span: Span) -> QResult
         .into_iter()
         .filter(|d| freq == Freq::D || period_key(*d, freq) != fk)
         .collect();
-    let skip = all.len().saturating_sub(n);
+    let skip = all.len().max(n) - n;
     Ok(all.into_iter().skip(skip).collect())
 }
 
@@ -304,7 +387,7 @@ mod tests {
 
     #[test]
     fn relative_resolution_matches_spec_table() {
-        let anchor = Anchor::new("2024-03-31T21:00:00Z".parse().unwrap());
+        let anchor = Anchor::new("2024-03-31T21:00:00Z".parse().unwrap(), Span::default()).unwrap();
         let r = |n, u| {
             resolve_bound(&DBound::Rel { n, unit: u }, &anchor, Span::default())
                 .unwrap()

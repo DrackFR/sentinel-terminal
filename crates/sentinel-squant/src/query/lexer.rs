@@ -572,13 +572,17 @@ impl Lexer<'_> {
             ));
         }
         if is_int {
-            match num_text.parse::<i64>() {
-                Ok(v) => self.push(Tok::Int(v), start),
-                Err(_) => {
-                    value = num_text.parse().unwrap_or(f64::MAX);
-                    self.push(Tok::Num(value), start);
-                }
-            }
+            // A digits-only literal above i64::MAX is an error, never a float (§4.6.12).
+            let v: i64 = num_text.parse().map_err(|_| {
+                self.err(
+                    ErrorCode::InvalidNumericLiteral,
+                    start,
+                    num_end,
+                    "integer literal larger than 9223372036854775807",
+                )
+                .with_hint("write a decimal such as `1e23` for a floating-point value")
+            })?;
+            self.push(Tok::Int(v), start);
         } else {
             self.push(Tok::Num(value), start);
         }
@@ -642,7 +646,11 @@ impl Lexer<'_> {
         }
         let text = &self.src[start..self.i];
         let has_offset = text.ends_with('Z') || {
-            let tail = &text[text.len().saturating_sub(6)..];
+            let tail = if text.len() >= 6 {
+                &text[text.len() - 6..]
+            } else {
+                text
+            };
             tail.len() == 6
                 && (tail.starts_with('+') || tail.starts_with('-'))
                 && tail.as_bytes()[3] == b':'
@@ -658,6 +666,11 @@ impl Lexer<'_> {
                 .with_hint("write e.g. `2024-12-31T21:00:00Z`"));
         }
         let ts: Timestamp = text.parse().map_err(|_| {
+            // A valid date outside the instant range (e.g. `9999-12-31T…`, beyond what any
+            // instant type represents) is a range error, not a syntax error.
+            if date < super::dates::min_date() || date > super::dates::max_date() {
+                return super::dates::out_of_range(Span::new(start, self.i), "timestamp");
+            }
             self.err(
                 ErrorCode::InvalidTimestamp,
                 start,

@@ -91,7 +91,7 @@ error_codes! {
     InvalidDate = "E106", "malformed or impossible calendar date";
     MissingUniverse = "E107", "the query has no `universe` stage";
     MissingSelect = "E108", "the query has no `select` item";
-    InvalidInteger = "E109", "an integer that is negative, fractional or out of range where a count is required";
+    InvalidInteger = "E109", "an integer that is negative, fractional or out of range where a count is required (incl. the bounds of §4.6.12)";
     // E120–E139: syntax (A1 range).
     DuplicateStage = "E120", "a single-occurrence stage repeated";
     InvalidDuration = "E121", "zero/oversized duration, or a unit not allowed here";
@@ -100,6 +100,7 @@ error_codes! {
     InvalidRange = "E124", "mixed range bound kinds, a range kind not allowed here, or lo > hi";
     DuplicateParameter = "E125", "the same parameter, option or name given twice";
     InvalidOption = "E126", "unknown `options` key or value";
+    DateOutOfRange = "E127", "a date, timestamp, resolved bound, calendar date or eval_ts not representable as i64 nanoseconds since the epoch";
     // E200–E219: type (pre-A1 range).
     TypeMismatch = "E200", "operand or argument of the wrong type";
     NonCanonicalIdentifier = "E201", "identifier literal without a canonical prefix (bare ticker)";
@@ -145,7 +146,7 @@ error_codes! {
     ForwardOffsetOnActuals = "E322", "`offset > 0` on an actuals field";
     DateAfterAsOf = "E323", "absolute per-field `dates` bound or `holdings(at=)` after the `as_of` date";
     // E400–E419: dataset / resource (pre-A1 range).
-    QueryTooLarge = "E400", "a compile-time size limit is exceeded";
+    QueryTooLarge = "E400", "a compile-time size limit is exceeded (incl. parser depth)";
     DatasetUnavailable = "E401", "a needed optional dataset is absent from the store";
     CurrencyConversionUnavailable = "E402", "currency conversion needs `entity_map` FX instruments";
     SavedUniverseUnavailable = "E403", "`saved(...)` names a universe the host did not provide";
@@ -153,6 +154,7 @@ error_codes! {
     InvalidAst = "E405", "canonical AST JSON that does not match `squant.query.ast.v1`";
     // E420–E439: dataset / resource (A1 range).
     UniverseTooLarge = "E420", "more than 20,000 members at an evaluation date (run time)";
+    AstInputTooLarge = "E421", "canonical AST JSON larger than 256 KiB, nested deeper than D_max (262), or with more than 200,000 JSON values";
 }
 
 /// A compile error with stable code, byte span, message and optional hint.

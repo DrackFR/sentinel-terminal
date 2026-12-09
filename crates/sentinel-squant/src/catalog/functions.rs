@@ -214,7 +214,7 @@ const fn min_obs(default: &'static str) -> FnParamDef {
 
 const PIT_WIN: &str = "each observation t in (d - w, d] is taken as known at the cut-off of d; adjustment-sensitive levels are back-adjusted relative to d with events known by then (pit fixed: as known at as_of)";
 const PIT_SERIES: &str = "each evaluation step uses values as known at that step's own cut-off; returns apply the adjustment event by event (pit fixed: as known at as_of)";
-const PIT_XS: &str = "membership and inputs at d with the cut-off of d (pit fixed: as_of)";
+const PIT_XS: &str = "membership and inputs at d with the cut-off of d (pit fixed: as_of); inside ts.* windows and step functions: membership valid at each observation t, as known at the cut-off of d";
 const PIT_SCALAR: &str = "element-wise; no point-in-time effect beyond its arguments";
 const PIT_OF: &str = "x's own point-in-time rule, evaluated for the looked-up instrument at d";
 const PIT_STAGE: &str =

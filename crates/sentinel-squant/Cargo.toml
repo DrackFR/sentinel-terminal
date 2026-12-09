@@ -12,7 +12,8 @@ publish.workspace = true
 sentinel-core.workspace = true
 # SPEC-0015 M1: pure SQQ compiler, field catalog and function registry (no I/O, no clock).
 serde.workspace = true
-serde_json.workspace = true
+# `unbounded_depth`: the AST-JSON reader bounds depth itself (iterative pre-scan, §4.6.12).
+serde_json = { workspace = true, features = ["unbounded_depth"] }
 toml = "1.2.3"
 sha2 = "0.11"
 hex = "0.4.3"

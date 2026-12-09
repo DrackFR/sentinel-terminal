@@ -85,6 +85,13 @@ pub const AMBIGUOUS_AGGREGATES: &[&str] = &["avg", "sum", "median", "count", "mi
 pub const MAX_CALL_ARGS: usize = 16;
 /// Maximum literals per `in` list.
 pub const MAX_IN_LIST: usize = 1_000;
+/// Maximum nesting depth enforced by the parser itself (§4.6.12): the 65th level fails
+/// `E400` before the parser recurses further, so no text can exhaust the stack.
+pub const MAX_PARSE_DEPTH: u32 = 64;
+/// Bounds of `limit n` and `fill prev(n)` (§4.6.12, `E109`).
+pub const MAX_LIMIT: u64 = 20_000;
+/// Upper bound of step counts (`prev(n)`, `ts.lag` …), equal to the `7830B` window limit.
+pub const MAX_STEPS: u64 = 7_830;
 
 fn is_keyword(s: &str) -> bool {
     KEYWORDS.contains(&s)
@@ -93,7 +100,12 @@ fn is_keyword(s: &str) -> bool {
 /// Parses SQQ text into the canonical AST.
 pub fn parse(src: &str) -> QResult<QueryAst> {
     let toks = lex(src)?;
-    let mut p = Parser { toks, pos: 0 };
+    let mut p = Parser {
+        toks,
+        pos: 0,
+        depth: 0,
+        pending: None,
+    };
     let ast = p.query()?;
     Ok(ast)
 }
@@ -101,7 +113,12 @@ pub fn parse(src: &str) -> QResult<QueryAst> {
 /// Parses a standalone universe expression (used for `saved(...)` bodies).
 pub fn parse_uexpr(src: &str) -> QResult<UExpr> {
     let toks = lex(src)?;
-    let mut p = Parser { toks, pos: 0 };
+    let mut p = Parser {
+        toks,
+        pos: 0,
+        depth: 0,
+        pending: None,
+    };
     let u = p.uexpr()?;
     p.expect_eof()?;
     Ok(u)
@@ -110,7 +127,12 @@ pub fn parse_uexpr(src: &str) -> QResult<UExpr> {
 /// Parses a standalone expression (used for catalog derivations and registry examples).
 pub fn parse_expr(src: &str) -> QResult<Expr> {
     let toks = lex(src)?;
-    let mut p = Parser { toks, pos: 0 };
+    let mut p = Parser {
+        toks,
+        pos: 0,
+        depth: 0,
+        pending: None,
+    };
     let e = p.expr()?;
     p.expect_eof()?;
     Ok(e)
@@ -119,6 +141,12 @@ pub fn parse_expr(src: &str) -> QResult<Expr> {
 struct Parser {
     toks: Vec<Token>,
     pos: usize,
+    /// Current nesting depth (parentheses, prefix operators, operator chains, call arguments,
+    /// universe terms). Bounded by [`MAX_PARSE_DEPTH`] before any further recursion.
+    depth: u32,
+    /// A parenthesised expression already parsed by [`Parser::pvalue`] (tuple detection),
+    /// consumed by the next [`Parser::primary`] so nothing is parsed twice.
+    pending: Option<Expr>,
 }
 
 impl Parser {
@@ -220,6 +248,20 @@ impl Parser {
         } else {
             Err(self.unexpected("end of query"))
         }
+    }
+
+    /// Enters `n` nesting levels, failing `E400` beyond [`MAX_PARSE_DEPTH`].
+    fn enter(&mut self, n: u32) -> QResult<()> {
+        self.depth += n;
+        if self.depth > MAX_PARSE_DEPTH {
+            return Err(QueryError::too_large("expression or universe nested deeper than 64 levels", self.span())
+                .with_hint("split the expression with `let` bindings or remove redundant parentheses and operators"));
+        }
+        Ok(())
+    }
+
+    fn leave(&mut self, n: u32) {
+        self.depth = self.depth.max(n) - n;
     }
 
     fn string(&mut self) -> QResult<(String, Span)> {
@@ -365,7 +407,14 @@ impl Parser {
             "limit" => {
                 Self::once(seen, "limit", kw_span)?;
                 self.pos += 1;
-                let (n, _) = self.uint()?;
+                let (n, nsp) = self.uint()?;
+                if !(1..=MAX_LIMIT).contains(&n) {
+                    return Err(QueryError::new(
+                        ErrorCode::InvalidInteger,
+                        nsp,
+                        "`limit n` needs 1 <= n <= 20000",
+                    ));
+                }
                 q.limit = Some(n);
             }
             "shape" => {
@@ -495,9 +544,16 @@ impl Parser {
             if self.eat(&Tok::LParen) {
                 let (n, nsp) = self.uint()?;
                 self.expect(&Tok::RParen)?;
-                let n = u32::try_from(n).ok().filter(|n| *n > 0).ok_or_else(|| {
-                    QueryError::new(ErrorCode::InvalidInteger, nsp, "`prev(n)` needs 1 <= n")
-                })?;
+                let n = u32::try_from(n)
+                    .ok()
+                    .filter(|n| (1..=MAX_STEPS).contains(&u64::from(*n)))
+                    .ok_or_else(|| {
+                        QueryError::new(
+                            ErrorCode::InvalidInteger,
+                            nsp,
+                            "`prev(n)` needs 1 <= n <= 7830",
+                        )
+                    })?;
                 return Ok((Fill::Prev(n), sp.join(self.prev_span())));
             }
             return Ok((Fill::Prev(DEFAULT_PREV_STEPS), sp));
@@ -604,6 +660,7 @@ impl Parser {
 
     fn uexpr(&mut self) -> QResult<UExpr> {
         let mut l = self.uterm()?;
+        let mut chain = 0u32;
         loop {
             let op = match self.peek() {
                 Tok::Plus => SetOp::Union,
@@ -612,6 +669,9 @@ impl Parser {
                 _ => break,
             };
             self.pos += 1;
+            // Each set operation deepens the (left-deep) universe tree.
+            self.enter(1)?;
+            chain += 1;
             let r = self.uterm()?;
             let span = l.span.join(r.span);
             l = UExpr {
@@ -623,16 +683,27 @@ impl Parser {
                 span,
             };
         }
+        self.leave(chain);
         Ok(l)
     }
 
     fn uterm(&mut self) -> QResult<UExpr> {
         let start = self.span();
         if self.eat(&Tok::LParen) {
+            self.enter(1)?;
             let u = self.uexpr()?;
             self.expect(&Tok::RParen)?;
+            self.leave(1);
             return Ok(u);
         }
+        // Constructor arguments are one level deeper (`screen(screen(...))`).
+        self.enter(1)?;
+        let r = self.uterm_call(start);
+        self.leave(1);
+        r
+    }
+
+    fn uterm_call(&mut self, start: Span) -> QResult<UExpr> {
         let Tok::Ident(word) = self.peek().clone() else {
             return Err(self.unexpected("a universe constructor"));
         };
@@ -760,37 +831,58 @@ impl Parser {
     // Expressions
     // -----------------------------------------------------------------------------------
 
+    /// `expr := orexpr`. Operator chains are parsed with loops, and every nesting level
+    /// (parenthesis, prefix operator, chain link, call argument, universe term) is counted by
+    /// [`Parser::enter`] before the parser descends further.
     fn expr(&mut self) -> QResult<Expr> {
         self.or_expr()
     }
 
     fn or_expr(&mut self) -> QResult<Expr> {
         let mut l = self.and_expr()?;
+        let mut chain = 0u32;
         while self.eat_word("or") {
+            self.enter(1)?;
+            chain += 1;
             let r = self.and_expr()?;
             l = bin(BinOp::Or, l, r);
         }
+        self.leave(chain);
         Ok(l)
     }
 
     fn and_expr(&mut self) -> QResult<Expr> {
         let mut l = self.not_expr()?;
+        let mut chain = 0u32;
         while self.eat_word("and") {
+            self.enter(1)?;
+            chain += 1;
             let r = self.not_expr()?;
             l = bin(BinOp::And, l, r);
         }
+        self.leave(chain);
         Ok(l)
     }
 
+    /// `notexpr := "not" notexpr | cmpexpr`, parsed iteratively.
     fn not_expr(&mut self) -> QResult<Expr> {
-        let sp = self.span();
-        if self.is_word("not") && !(self.is_word_at(1, "in") || self.is_word_at(1, "between")) {
+        let mut spans: Vec<Span> = Vec::new();
+        while self.pending.is_none()
+            && self.is_word("not")
+            && !(self.is_word_at(1, "in") || self.is_word_at(1, "between"))
+        {
+            spans.push(self.span());
             self.pos += 1;
-            let e = self.not_expr()?;
-            let span = sp.join(e.span);
-            return Ok(Expr::new(ExprKind::Not { e: Box::new(e) }, span));
+            self.enter(1)?;
         }
-        self.cmp_expr()
+        let mut e = self.cmp_expr()?;
+        let n = u32::try_from(spans.len()).unwrap_or(MAX_PARSE_DEPTH);
+        while let Some(sp) = spans.pop() {
+            let span = sp.join(e.span);
+            e = Expr::new(ExprKind::Not { e: Box::new(e) }, span);
+        }
+        self.leave(n);
+        Ok(e)
     }
 
     fn cmp_expr(&mut self) -> QResult<Expr> {
@@ -806,7 +898,9 @@ impl Parser {
         };
         if let Some(op) = op {
             self.pos += 1;
+            self.enter(1)?;
             let r = self.add_expr()?;
+            self.leave(1);
             return Ok(bin(op, l, r));
         }
         let neg =
@@ -840,9 +934,11 @@ impl Parser {
             ));
         }
         if self.eat_word("between") {
+            self.enter(1)?;
             let lo = self.add_expr()?;
             self.expect_word("and")?;
             let hi = self.add_expr()?;
+            self.leave(1);
             let span = l.span.join(hi.span);
             return Ok(Expr::new(
                 ExprKind::Between {
@@ -862,6 +958,7 @@ impl Parser {
 
     fn add_expr(&mut self) -> QResult<Expr> {
         let mut l = self.mul_expr()?;
+        let mut chain = 0u32;
         loop {
             let op = match self.peek() {
                 Tok::Plus => BinOp::Add,
@@ -869,14 +966,18 @@ impl Parser {
                 _ => break,
             };
             self.pos += 1;
+            self.enter(1)?;
+            chain += 1;
             let r = self.mul_expr()?;
             l = bin(op, l, r);
         }
+        self.leave(chain);
         Ok(l)
     }
 
     fn mul_expr(&mut self) -> QResult<Expr> {
         let mut l = self.pow_expr()?;
+        let mut chain = 0u32;
         loop {
             let op = match self.peek() {
                 Tok::Star => BinOp::Mul,
@@ -884,28 +985,49 @@ impl Parser {
                 _ => break,
             };
             self.pos += 1;
+            self.enter(1)?;
+            chain += 1;
             let r = self.pow_expr()?;
             l = bin(op, l, r);
         }
+        self.leave(chain);
         Ok(l)
     }
 
+    /// `powexpr := unary ["^" powexpr]` (right-associative), parsed as a loop and folded
+    /// from the right.
     fn pow_expr(&mut self) -> QResult<Expr> {
-        let l = self.unary()?;
-        if self.eat(&Tok::Caret) {
-            let r = self.pow_expr()?;
-            return Ok(bin(BinOp::Pow, l, r));
+        let mut operands = vec![self.unary()?];
+        let mut chain = 0u32;
+        while self.eat(&Tok::Caret) {
+            self.enter(1)?;
+            chain += 1;
+            operands.push(self.unary()?);
         }
-        Ok(l)
+        let mut acc = match operands.pop() {
+            Some(e) => e,
+            None => return Err(self.unexpected("an expression")),
+        };
+        while let Some(l) = operands.pop() {
+            acc = bin(BinOp::Pow, l, acc);
+        }
+        self.leave(chain);
+        Ok(acc)
     }
 
+    /// `unary := "-" unary | postfix`, parsed iteratively; negative numeric literals fold.
     fn unary(&mut self) -> QResult<Expr> {
-        let sp = self.span();
-        if self.eat(&Tok::Minus) {
-            let e = self.unary()?;
+        let mut spans: Vec<Span> = Vec::new();
+        while self.pending.is_none() && *self.peek() == Tok::Minus {
+            spans.push(self.span());
+            self.pos += 1;
+            self.enter(1)?;
+        }
+        let mut e = self.postfix()?;
+        let n = u32::try_from(spans.len()).unwrap_or(MAX_PARSE_DEPTH);
+        while let Some(sp) = spans.pop() {
             let span = sp.join(e.span);
-            // Fold negative numeric literals (canonical form).
-            return Ok(match e.kind {
+            e = match e.kind {
                 ExprKind::Int { v } if v > i64::MIN => Expr::new(ExprKind::Int { v: -v }, span),
                 ExprKind::Num { v } => Expr::new(ExprKind::Num { v: -v }, span),
                 kind => Expr::new(
@@ -914,9 +1036,10 @@ impl Parser {
                     },
                     span,
                 ),
-            });
+            };
         }
-        self.postfix()
+        self.leave(n);
+        Ok(e)
     }
 
     fn postfix(&mut self) -> QResult<Expr> {
@@ -975,6 +1098,9 @@ impl Parser {
     }
 
     fn primary(&mut self) -> QResult<Expr> {
+        if let Some(e) = self.pending.take() {
+            return Ok(e);
+        }
         let sp = self.span();
         match self.peek().clone() {
             Tok::Int(_)
@@ -990,8 +1116,10 @@ impl Parser {
             }
             Tok::LParen => {
                 self.pos += 1;
+                self.enter(1)?;
                 let e = self.expr()?;
                 self.expect(&Tok::RParen)?;
+                self.leave(1);
                 Ok(Expr::new(e.kind, sp.join(self.prev_span())))
             }
             Tok::Ident(w) => {
@@ -1052,6 +1180,7 @@ impl Parser {
         let name_span = start.join(self.prev_span());
         if *self.peek() == Tok::LParen {
             self.pos += 1;
+            self.enter(1)?;
             let mut args = Vec::new();
             if *self.peek() != Tok::RParen {
                 loop {
@@ -1068,6 +1197,7 @@ impl Parser {
                 }
             }
             self.expect(&Tok::RParen)?;
+            self.leave(1);
             let span = start.join(self.prev_span());
             return canonical_call(name, args, name_span, span);
         }
@@ -1143,27 +1273,31 @@ impl Parser {
             let (f, span) = self.fill()?;
             return Ok(PValue::Fill { f, span });
         }
-        // 3. tuples (only meaningful for `by =`).
+        // 3. tuples (only meaningful for `by =`). The parenthesised prefix is parsed exactly
+        //    once: a comma makes it a tuple; otherwise it becomes the first primary of the
+        //    expression that follows (`(a + b) * c`). No backtracking, so nested parentheses
+        //    stay linear.
         if *self.peek() == Tok::LParen {
-            let save = self.pos;
             self.pos += 1;
-            let first = self.expr();
-            if let Ok(first) = first {
-                if self.eat(&Tok::Comma) {
-                    let mut items = vec![first];
-                    loop {
-                        items.push(self.expr()?);
-                        if !self.eat(&Tok::Comma) {
-                            break;
-                        }
+            self.enter(1)?;
+            let first = self.expr()?;
+            if self.eat(&Tok::Comma) {
+                let mut items = vec![first];
+                loop {
+                    items.push(self.expr()?);
+                    if !self.eat(&Tok::Comma) {
+                        break;
                     }
-                    self.expect(&Tok::RParen)?;
-                    return Ok(PValue::Expr {
-                        e: Expr::new(ExprKind::Tuple { items }, sp.join(self.prev_span())),
-                    });
                 }
+                self.expect(&Tok::RParen)?;
+                self.leave(1);
+                return Ok(PValue::Expr {
+                    e: Expr::new(ExprKind::Tuple { items }, sp.join(self.prev_span())),
+                });
             }
-            self.pos = save;
+            self.expect(&Tok::RParen)?;
+            self.leave(1);
+            self.pending = Some(Expr::new(first.kind, sp.join(self.prev_span())));
         }
         Ok(PValue::Expr { e: self.expr()? })
     }

@@ -21,7 +21,7 @@ use jiff::civil::Date;
 
 use super::ast::{Adjust, BinOp, Freq, MetaKind, Pit, SetOp};
 use super::dates::{self, eval_ts_ns, Anchor};
-use super::error::{QResult, Span};
+use super::error::{ErrorCode, QResult, QueryError, Span};
 use super::ir::{
     fiscal_ordinal, meta_col, CumOp, EstPeriod, FaPeriod, FieldNode, LeafSpec, Lit, Node,
     PeriodSel, ScalarFn, TExpr, TItem, TQuery, TUniverse, TsOp, Ty, Window, XsOp,
@@ -79,6 +79,21 @@ pub struct Plan {
     pub output_schema: Schema,
     /// PIT predicate summary for `explain`.
     pub pit_notes: Vec<String>,
+    /// Planner nodes that read a time-gated dataset, each with its cut-off predicate.
+    pub reads: Vec<PlanRead>,
+}
+
+/// A planner scan or lookup node that reads a dataset with a knowledge column.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlanRead {
+    /// Planner node (scan CTE, lookup, factor, universe, ...).
+    pub node: String,
+    /// Dataset CTE read.
+    pub dataset: String,
+    /// `scan` (outer bound `<= as_of`) or `lookup` (per-row cut-off).
+    pub kind: &'static str,
+    /// Knowledge cut-off predicates carried by the node (exactly one expected).
+    pub predicates: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -88,6 +103,9 @@ struct Frame {
     sc: usize,
     /// Universe CTE carrying `member.*` columns.
     carrier: Option<usize>,
+    /// Whether the observation date `t` can differ from the evaluation date `d` (window,
+    /// step and fill frames); `xs.*` and `member.*` then use membership valid at `t`.
+    anchored: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -132,6 +150,7 @@ struct Planner<'a> {
     multi_node: Option<usize>,
     needs_base: bool,
     pit_notes: Vec<String>,
+    reads: Vec<PlanRead>,
 }
 
 /// Plans a typed query.
@@ -164,6 +183,7 @@ pub fn plan(q: &TQuery, probe: &DatasetProbe, root: &Path) -> QResult<Plan> {
         multi_node: None,
         needs_base: false,
         pit_notes: Vec::new(),
+        reads: Vec::new(),
     };
     let body = p.build()?;
     let mut sql = Sql::new();
@@ -214,6 +234,7 @@ pub fn plan(q: &TQuery, probe: &DatasetProbe, root: &Path) -> QResult<Plan> {
         inputs,
         output_schema,
         pit_notes,
+        reads: p.reads,
     })
 }
 
@@ -256,16 +277,16 @@ fn walk_universe<'u>(u: &'u TUniverse, f: &mut dyn FnMut(&'u TUniverse)) {
 // ---------------------------------------------------------------------------------------
 
 struct Calendars {
-    /// (cal id, idx, date, eval_ts_ns, out)
-    rows: Vec<(i32, i32, Date, i64, bool)>,
-    base: Vec<(i32, i32, Date, i64, bool)>,
+    /// (cal id, idx, date as epoch day, eval_ts_ns, out)
+    rows: Vec<(i32, i32, i32, i64, bool)>,
+    base: Vec<(i32, i32, i32, i64, bool)>,
     scan_start: Date,
     max_date: Date,
 }
 
 impl Calendars {
     fn table(&self, with_base: bool) -> InputTable {
-        let all: Vec<&(i32, i32, Date, i64, bool)> = if with_base {
+        let all: Vec<&(i32, i32, i32, i64, bool)> = if with_base {
             self.base.iter().chain(self.rows.iter()).collect()
         } else {
             self.rows.iter().collect()
@@ -282,16 +303,31 @@ impl Calendars {
             source: InputSource::Inline(vec![
                 InputColumn::Int32(all.iter().map(|r| r.0).collect()),
                 InputColumn::Int32(all.iter().map(|r| r.1).collect()),
-                InputColumn::Date32(
-                    all.iter()
-                        .map(|r| i32::try_from(dates::epoch_day(r.2)).unwrap_or(i32::MAX))
-                        .collect(),
-                ),
+                InputColumn::Date32(all.iter().map(|r| r.2).collect()),
                 InputColumn::Int64(all.iter().map(|r| r.3).collect()),
                 InputColumn::Bool(all.iter().map(|r| r.4).collect()),
             ]),
         }
     }
+}
+
+/// One calendar row with every conversion checked (`E127`; nothing clamped).
+fn cal_row(
+    cal: usize,
+    idx: usize,
+    d: Date,
+    as_of_ns: i64,
+    out: bool,
+) -> QResult<(i32, i32, i32, i64, bool)> {
+    let span = Span::default();
+    let d = dates::check_date(d, span, "calendar date")?;
+    let cal = i32::try_from(cal).map_err(|_| dates::out_of_range(span, "calendar id"))?;
+    let idx = i32::try_from(idx).map_err(|_| dates::out_of_range(span, "calendar index"))?;
+    let day = i32::try_from(dates::epoch_day(d))
+        .map_err(|_| dates::out_of_range(span, "calendar date"))?;
+    let ts = eval_ts_ns(d, as_of_ns)
+        .ok_or_else(|| dates::out_of_range(span, "eval_ts of a calendar date"))?;
+    Ok((cal, idx, day, ts, out))
 }
 
 fn build_calendars(q: &TQuery) -> QResult<Calendars> {
@@ -310,15 +346,14 @@ fn build_calendars(q: &TQuery) -> QResult<Calendars> {
         let first = main.first().copied().unwrap_or(spec.lo);
         let prefix_n = q.cal_prefix.get(ci).copied().unwrap_or(0);
         let prefix = dates::calendar_prefix(first, prefix_n, spec.freq, Span::default())?;
-        let cal = i32::try_from(ci).unwrap_or(i32::MAX);
-        let mut idx = 0i32;
+        let mut idx = 0usize;
         for d in prefix {
-            rows.push((cal, idx, d, eval_ts_ns(d, as_of_ns), false));
+            rows.push(cal_row(ci, idx, d, as_of_ns, false)?);
             min_date = Some(min_date.map_or(d, |m: Date| m.min(d)));
             idx += 1;
         }
         for d in main {
-            rows.push((cal, idx, d, eval_ts_ns(d, as_of_ns), true));
+            rows.push(cal_row(ci, idx, d, as_of_ns, true)?);
             min_date = Some(min_date.map_or(d, |m: Date| m.min(d)));
             max_date = max_date.max(d);
             idx += 1;
@@ -331,22 +366,23 @@ fn build_calendars(q: &TQuery) -> QResult<Calendars> {
         }
     }
     let first = min_date.unwrap_or(q.anchor.date);
-    let back = q.lookback_days + 7;
-    let scan_start = first.checked_sub(jiff::ToSpan::days(back)).unwrap_or(first);
+    let back = q
+        .lookback_days
+        .checked_add(7)
+        .and_then(i64::checked_neg)
+        .ok_or_else(|| dates::out_of_range(Span::default(), "scan start"))?;
+    let scan_start = dates::add_days(first, back)
+        .ok_or_else(|| dates::out_of_range(Span::default(), "scan start"))?;
+    let scan_start = dates::check_date(
+        scan_start,
+        Span::default(),
+        "the first scanned date (as_of minus the look-back)",
+    )?;
     let base_dates = dates::calendar(scan_start, max_date, Freq::D, Span::default())?;
-    let base = base_dates
-        .iter()
-        .enumerate()
-        .map(|(i, d)| {
-            (
-                0,
-                i32::try_from(i).unwrap_or(i32::MAX),
-                *d,
-                eval_ts_ns(*d, as_of_ns),
-                true,
-            )
-        })
-        .collect();
+    let mut base = Vec::with_capacity(base_dates.len());
+    for (i, d) in base_dates.iter().enumerate() {
+        base.push(cal_row(0, i, *d, as_of_ns, true)?);
+    }
     Ok(Calendars {
         rows,
         base,
@@ -358,6 +394,10 @@ fn build_calendars(q: &TQuery) -> QResult<Calendars> {
 // ---------------------------------------------------------------------------------------
 // Planner
 // ---------------------------------------------------------------------------------------
+
+/// The fragment that decides FY1/FQ1 for `est.*` (§4.6.7, A1-r2). It is a constant: the same
+/// text in every query, independent of the other items (invariance criterion, §7).
+pub const FY1_RULE: &str = "CASE WHEN w.odi IS NULL THEN w.period_end >= f.t ELSE NOT EXISTS (SELECT 1 FROM ds_fact a WHERE a.open_data_id = w.odi AND a.fiscal_year = w.fiscal_year AND a.fiscal_period = w.fiscal_period AND a.known_at <= f.cut) END";
 
 fn cast_lit(p: &mut Params, l: &Lit) -> Sql {
     match l {
@@ -426,29 +466,18 @@ impl<'a> Planner<'a> {
             p0,
             " AND ",
             p1,
-            ff,
-            "\n  QUALIFY row_number() OVER (PARTITION BY x.figi, x.timestamp_ns ORDER BY x.known_at_ns) = 1"
+            ff
         ));
         self.push_cte(Sql::of("ds_bars"), body);
+        self.record("ds_bars", "raw_ohlcv", "scan", "x.known_at_ns <= $as_of");
         self.pit_notes.push(format!(
-            "raw_ohlcv: known_at_ns <= as_of, partitions year {y0}..{y1}{}",
+            "raw_ohlcv: known_at_ns <= as_of, partitions year {y0}..{y1}{}; every version is kept and each lookup takes the latest version known by its cut-off",
             if self.figis.is_some() {
                 ", figi IN (explicit ids)"
             } else {
                 ""
             }
         ));
-    }
-
-    fn sq_ret(&mut self) {
-        self.ds_bars();
-        if !self.ensure("sq_ret") {
-            return;
-        }
-        self.push_cte(
-            Sql::of("sq_ret"),
-            Sql::of("SELECT b.figi, b.day, b.timestamp_ns, b.close, b.known_at_ns, lag(b.close) OVER w AS prev_close, lag(b.day) OVER w AS prev_day, lag(b.known_at_ns) OVER w AS prev_ka\n  FROM ds_bars b\n  WINDOW w AS (PARTITION BY b.figi ORDER BY b.timestamp_ns)"),
-        );
     }
 
     fn ds_ca(&mut self) {
@@ -469,51 +498,68 @@ impl<'a> Planner<'a> {
             ff
         ));
         self.push_cte(Sql::of("ds_ca"), body);
+        self.record("ds_ca", "corporate_actions", "scan", "e.known_at <= $as_of");
         self.pit_notes.push("corporate_actions: known_at <= as_of; an event adjusts a row only if known_at <= f.cut and ex_date 00:00Z <= f.cut".to_owned());
     }
 
+    /// Corporate actions with their split factor and the previous bar of the ex-date
+    /// (timestamp and first-known instant). The cash factor needs the previous close as
+    /// known by each lookup's cut-off, so it is computed in [`Planner::factor`].
     fn sq_caf(&mut self) {
         self.ds_ca();
         self.ds_bars();
         if !self.ensure("sq_caf") {
             return;
         }
-        const RATIO: &str = "CASE WHEN e.kind IN ('split', 'bonus') THEN CASE WHEN e.rn > 0 AND e.rd > 0 AND isfinite(e.rn) AND isfinite(e.rd) AND e.rn / e.rd > 1 THEN e.rd / e.rn END WHEN e.kind = 'reverse_split' THEN CASE WHEN e.rn > 0 AND e.rd > 0 AND isfinite(e.rn) AND isfinite(e.rd) AND e.rn / e.rd < 1 THEN e.rd / e.rn END";
+        const RATIO: &str = "CASE WHEN e.kind IN ('split', 'bonus') THEN CASE WHEN e.rn > 0 AND e.rd > 0 AND isfinite(e.rn) AND isfinite(e.rd) AND e.rn / e.rd > 1 THEN e.rd / e.rn END WHEN e.kind = 'reverse_split' THEN CASE WHEN e.rn > 0 AND e.rd > 0 AND isfinite(e.rn) AND isfinite(e.rd) AND e.rn / e.rd < 1 THEN e.rd / e.rn END ELSE 1.0 END";
         let body = sqlf!(
-            "SELECT e.figi, e.kind, e.ex_date, e.known_at, e.ex_ns, pb.known_at_ns AS prev_ka,\n    ",
+            "SELECT e.figi, e.kind, e.ex_date, e.known_at, e.ex_ns, e.cash_amount, pb.pts, pb.pka,\n    ",
             RATIO,
-            " ELSE 1.0 END AS sf,\n    ",
-            RATIO,
-            " WHEN e.kind IN ('dividend', 'jcp') THEN CASE WHEN pb.close IS NULL THEN 1.0 WHEN e.cash_amount > 0 AND isfinite(e.cash_amount) AND pb.close > 0 AND e.cash_amount < pb.close THEN 1.0 - e.cash_amount / pb.close END ELSE 1.0 END AS tf\n  FROM ds_ca e\n  LEFT JOIN LATERAL (SELECT b.close, b.known_at_ns FROM ds_bars b WHERE b.figi = e.figi AND b.timestamp_ns < e.ex_ns ORDER BY b.timestamp_ns DESC LIMIT 1) pb ON TRUE"
+            " AS sf\n  FROM ds_ca e\n  LEFT JOIN LATERAL (SELECT b.timestamp_ns AS pts, min(b.known_at_ns) AS pka FROM ds_bars b WHERE b.figi = e.figi AND b.timestamp_ns < e.ex_ns GROUP BY b.timestamp_ns ORDER BY b.timestamp_ns DESC LIMIT 1) pb ON TRUE"
         );
         self.push_cte(Sql::of("sq_caf"), body);
     }
 
-    /// Product of visible adjustment factors for events with `ex_date` in `(lo, hi]` (or `> lo`).
+    /// Product of visible adjustment factors for events with `ex_date` in `(lo, hi]` (or
+    /// `> lo`). A cash event is visible once its previous-close bar is known by the cut-off
+    /// (PIT-stricter than `sentinel_core`, §4.7); its factor uses the latest version of that
+    /// bar known by the cut-off. An event `sentinel_core` would reject yields NULL.
     fn factor(&mut self, lo: &'static str, hi: Option<&'static str>) -> Option<Sql> {
         let mode = self.q.adjust?;
         if mode == Adjust::Raw {
             return None;
         }
         self.sq_caf();
-        let (col, kinds) = match mode {
-            Adjust::SplitAdjusted => ("sf", " AND e.kind NOT IN ('dividend', 'jcp')"),
-            _ => ("tf", ""),
+        let hi_sql = match hi {
+            Some(h) => sqlf!(" AND e.ex_date <= ", h),
+            None => Sql::new(),
         };
-        let mut s = sqlf!(
-            "(SELECT CASE WHEN count(*) = 0 THEN 1.0 WHEN bool_or(e.",
-            col,
-            " IS NULL) THEN NULL ELSE product(e.",
-            col,
-            ") END FROM sq_caf e WHERE e.figi = f.figi AND e.ex_date > ",
-            lo
-        );
-        if let Some(h) = hi {
-            s.s(" AND e.ex_date <= ").s(h);
-        }
-        s.s(" AND e.known_at <= f.cut AND e.ex_ns <= f.cut AND (e.kind NOT IN ('dividend', 'jcp') OR e.prev_ka IS NULL OR e.prev_ka <= f.cut)")
-            .s(kinds)
-            .s(")");
+        let s = match mode {
+            Adjust::SplitAdjusted => {
+                self.record("factor", "sq_caf", "lookup", "e.known_at <= f.cut");
+                sqlf!(
+                    "(SELECT CASE WHEN count(*) = 0 THEN 1.0 WHEN bool_or(e.sf IS NULL) THEN NULL ELSE product(e.sf) END FROM sq_caf e WHERE e.figi = f.figi AND e.ex_date > ",
+                    lo,
+                    hi_sql,
+                    " AND e.known_at <= f.cut AND e.ex_ns <= f.cut AND e.kind NOT IN ('dividend', 'jcp'))"
+                )
+            }
+            _ => {
+                self.record("factor", "sq_caf", "lookup", "e.known_at <= f.cut");
+                self.record(
+                    "factor previous close",
+                    "ds_bars",
+                    "lookup",
+                    "b.known_at_ns <= f.cut",
+                );
+                sqlf!(
+                    "(SELECT CASE WHEN count(*) = 0 THEN 1.0 WHEN bool_or(z.x IS NULL) THEN NULL ELSE product(z.x) END FROM (SELECT CASE WHEN e.kind IN ('dividend', 'jcp') THEN CASE WHEN e.pts IS NULL THEN 1.0 WHEN e.cash_amount > 0 AND isfinite(e.cash_amount) AND pc.close > 0 AND e.cash_amount < pc.close THEN 1.0 - e.cash_amount / pc.close END ELSE e.sf END AS x FROM sq_caf e LEFT JOIN LATERAL (SELECT b.close FROM ds_bars b WHERE b.figi = e.figi AND b.timestamp_ns = e.pts AND b.known_at_ns <= f.cut ORDER BY b.known_at_ns DESC LIMIT 1) pc ON TRUE WHERE e.figi = f.figi AND e.ex_date > ",
+                    lo,
+                    hi_sql,
+                    " AND e.known_at <= f.cut AND e.ex_ns <= f.cut AND (e.kind NOT IN ('dividend', 'jcp') OR e.pts IS NULL OR e.pka <= f.cut)) z)"
+                )
+            }
+        };
         Some(s)
     }
 
@@ -523,6 +569,7 @@ impl<'a> Planner<'a> {
             return None;
         }
         self.sq_caf();
+        self.record("split factor", "sq_caf", "lookup", "e.known_at <= f.cut");
         Some(Sql::of("(SELECT CASE WHEN count(*) = 0 THEN 1.0 WHEN bool_or(e.sf IS NULL) THEN NULL ELSE product(e.sf) END FROM sq_caf e WHERE e.figi = f.figi AND e.ex_date > f.t AND e.known_at <= f.cut AND e.ex_ns <= f.cut AND e.kind NOT IN ('dividend', 'jcp'))"))
     }
 
@@ -547,6 +594,12 @@ impl<'a> Planner<'a> {
             extra
         ));
         self.push_cte(Sql::of(name), body);
+        self.reads.push(PlanRead {
+            node: name.to_owned(),
+            dataset: d.name().to_owned(),
+            kind: "scan",
+            predicates: vec![format!("x.{pit} <= $as_of")],
+        });
         self.pit_notes.push(format!("{}: {pit} <= as_of", d.name()));
     }
 
@@ -560,31 +613,85 @@ impl<'a> Planner<'a> {
         );
     }
 
-    fn sq_emd(&mut self) {
-        self.ds_em();
-        if !self.ensure("sq_emd") {
-            return;
+    /// Root-date source (`0` = `sq_rd`, else an anchor CTE `a<n>` with `(d, tts, cut)`).
+    fn rd(src: usize) -> Sql {
+        if src == 0 {
+            Sql::of("sq_rd")
+        } else {
+            sqlf!("a", src)
         }
-        self.push_cte(
-            Sql::of("sq_emd"),
-            Sql::of("SELECT y.d, y.figi, y.open_data_id, y.lei, y.mic, y.asset_class, y.country, y.currency, y.sector, y.name\n  FROM (SELECT r.d, m.figi, m.open_data_id, m.lei, m.mic, m.asset_class, m.country, m.currency, m.sector, m.name, m.valid_from, m.valid_to, row_number() OVER (PARTITION BY r.d, m.figi, m.valid_from ORDER BY m.known_at DESC) AS rn\n        FROM sq_rd r JOIN ds_em m ON m.known_at <= r.cut AND m.valid_from <= r.d) y\n  WHERE y.rn = 1 AND (y.valid_to IS NULL OR y.valid_to > y.d)\n  QUALIFY row_number() OVER (PARTITION BY y.d, y.figi ORDER BY y.valid_from DESC) = 1"),
-        );
     }
 
+    /// Entity map rows valid at each source date, known by its cut-off (latest version per
+    /// (figi, valid_from), greatest valid_from wins).
+    fn emd(&mut self, src: usize) -> Sql {
+        self.ds_em();
+        let name = if src == 0 {
+            Sql::of("sq_emd")
+        } else {
+            sqlf!("m", src)
+        };
+        let key = format!("emd|{src}");
+        if self.cache.contains_key(&key) {
+            return name;
+        }
+        self.cache.insert(key, src);
+        self.record(
+            "entity map per date",
+            "ds_em",
+            "lookup",
+            "m.known_at <= r.cut",
+        );
+        self.push_cte(
+            name.clone(),
+            sqlf!(
+                "SELECT y.d, y.cut, y.figi, y.open_data_id, y.lei, y.mic, y.asset_class, y.country, y.currency, y.sector, y.name\n  FROM (SELECT r.d, r.cut, m.figi, m.open_data_id, m.lei, m.mic, m.asset_class, m.country, m.currency, m.sector, m.name, m.valid_from, m.valid_to, row_number() OVER (PARTITION BY r.d, r.cut, m.figi, m.valid_from ORDER BY m.known_at DESC) AS rn\n        FROM ",
+                Self::rd(src),
+                " r JOIN ds_em m ON m.known_at <= r.cut AND m.valid_from <= r.d) y\n  WHERE y.rn = 1 AND (y.valid_to IS NULL OR y.valid_to > y.d)\n  QUALIFY row_number() OVER (PARTITION BY y.d, y.cut, y.figi ORDER BY y.valid_from DESC) = 1"
+            ),
+        );
+        name
+    }
+
+    /// Bars of CUR instruments (`asset_class=CUR` partitions, years up to the last
+    /// evaluation date). Pairs are resolved per lookup from `entity_map` (§4.3 provisional
+    /// FX contract).
     fn sq_fx(&mut self) {
         self.ds_em();
         if !self.ensure("sq_fx") {
             return;
         }
-        let mut body = Sql::of("SELECT m.name AS pair, b.day, b.close, b.known_at_ns, m.known_at AS map_ka, m.valid_from, m.valid_to\n  FROM (SELECT x.figi, CAST(DATE '1970-01-01' + CAST(x.timestamp_ns // 86400000000000 AS INTEGER) AS DATE) AS day, x.close, x.known_at_ns FROM read_parquet(");
+        let y1 = self.params.int("year_to", self.bars_years.1);
+        let mut body = Sql::of("SELECT x.figi, CAST(DATE '1970-01-01' + CAST(x.timestamp_ns // 86400000000000 AS INTEGER) AS DATE) AS day, x.timestamp_ns, x.close, x.known_at_ns\n  FROM read_parquet(");
         body.parquet_glob(self.root, DatasetId::RawOhlcv);
         body.a(&sqlf!(
-            ", hive_partitioning = true, union_by_name = true) x WHERE x.known_at_ns <= ",
+            ", hive_partitioning = true, union_by_name = true) x\n  WHERE x.known_at_ns <= ",
             self.asof,
-            " AND x.asset_class = 'CUR') b\n  JOIN ds_em m ON m.figi = b.figi AND m.asset_class = 'CUR'"
+            " AND x.asset_class = 'CUR' AND x.year <= ",
+            y1
         ));
         self.push_cte(Sql::of("sq_fx"), body);
-        self.pit_notes.push("FX: CUR bars (asset_class=CUR partitions) known_at_ns <= f.cut; pair mapping known_at <= f.cut".to_owned());
+        self.record(
+            "sq_fx",
+            "raw_ohlcv (CUR)",
+            "scan",
+            "x.known_at_ns <= $as_of",
+        );
+        self.pit_notes.push("FX: entity_map rows with asset_class 'CUR' and name '<BASE><QUOTE>' (latest version known by the cut-off), bars of asset_class=CUR partitions known by the cut-off; direct pair, then inverse".to_owned());
+    }
+
+    /// Latest FX close for `pair` dated on or before `day`, as known by `f.cut`.
+    fn fx_lookup(&mut self, pair: Sql, day: &'static str) -> Sql {
+        self.sq_fx();
+        self.record("fx mapping", "ds_em", "lookup", "m.known_at <= f.cut");
+        self.record("fx bar", "sq_fx", "lookup", "b.known_at_ns <= f.cut");
+        sqlf!(
+            "(SELECT b.close AS r, b.day AS dt, greatest(b.known_at_ns, m.known_at) AS ka FROM (SELECT y.figi, y.known_at, y.valid_from, y.valid_to FROM (SELECT m.figi, m.name, m.known_at, m.valid_from, m.valid_to, row_number() OVER (PARTITION BY m.figi, m.valid_from ORDER BY m.known_at DESC) AS rn FROM ds_em m WHERE m.asset_class = 'CUR' AND m.known_at <= f.cut) y WHERE y.rn = 1 AND y.name = ",
+            pair,
+            ") m JOIN sq_fx b ON b.figi = m.figi WHERE b.day <= ",
+            day,
+            " AND b.known_at_ns <= f.cut AND m.valid_from <= b.day AND (m.valid_to IS NULL OR m.valid_to > b.day) ORDER BY b.day DESC, b.timestamp_ns DESC, b.known_at_ns DESC LIMIT 1)"
+        )
     }
 
     fn metric_filter(&mut self, metrics: &[&'static str], col: &'static str) -> Sql {
@@ -665,6 +772,19 @@ impl<'a> Planner<'a> {
         }
     }
 
+    /// Every reported (entity, period) of `fundamentals_pit`, of any metric (§4.6.7 FY1
+    /// rule). It reads the whole dataset with only the `as_of` bound, so the FY1 choice never
+    /// depends on the other items of the query.
+    fn ds_fact(&mut self) {
+        self.simple_ds(
+            "ds_fact",
+            DatasetId::FundamentalsPit,
+            "x.open_data_id, CAST(x.fiscal_year AS BIGINT) AS fiscal_year, x.fiscal_period, x.known_at",
+            "known_at",
+            Sql::new(),
+        );
+    }
+
     fn ds_est(&mut self) {
         if self.names.contains("ds_est") {
             return;
@@ -715,8 +835,19 @@ impl<'a> Planner<'a> {
     }
 
     fn universe(&mut self, u: &TUniverse) -> QResult<usize> {
+        self.universe_in(u, 0)
+    }
+
+    /// Builds universe `u` evaluated at the dates of source `src` (`0` = output dates, else
+    /// the anchor CTE `a<src>`), each with its own cut-off. Output columns: `d`, `cut`,
+    /// `figi` and, for carrying universes, `weight`/`quantity`/`market_value`/`rank` and `q`.
+    fn universe_in(&mut self, u: &TUniverse, src: usize) -> QResult<usize> {
         self.root_dates();
-        let id = self.id();
+        let key = format!("uinst|{src}|{u:?}");
+        if let Some(id) = self.cache.get(&key) {
+            return Ok(*id);
+        }
+        let rd = Self::rd(src);
         let body: Sql = match u {
             TUniverse::Ids { figis, leis, odis } => {
                 let mut parts: Vec<Sql> = Vec::new();
@@ -726,13 +857,15 @@ impl<'a> Planner<'a> {
                         .map(|f| sqlf!(self.params.text("figi", f)))
                         .collect();
                     parts.push(sqlf!(
-                        "SELECT r.d, x.figi FROM sq_rd r CROSS JOIN (SELECT unnest([",
+                        "SELECT r.d, r.cut, x.figi FROM ",
+                        rd.clone(),
+                        " r CROSS JOIN (SELECT unnest([",
                         Sql::join(&items, ", "),
                         "]) AS figi) x"
                     ));
                 }
                 if !leis.is_empty() || !odis.is_empty() {
-                    self.sq_emd();
+                    let emd = self.emd(src);
                     let l: Vec<Sql> = leis
                         .iter()
                         .map(|v| sqlf!(self.params.text("lei", v)))
@@ -749,7 +882,9 @@ impl<'a> Planner<'a> {
                         cond.push(sqlf!("e.open_data_id IN (", Sql::join(&o, ", "), ")"));
                     }
                     parts.push(sqlf!(
-                        "SELECT e.d, e.figi FROM sq_emd e WHERE ",
+                        "SELECT e.d, e.cut, e.figi FROM ",
+                        emd,
+                        " e WHERE ",
                         Sql::join(&cond, " OR ")
                     ));
                 }
@@ -757,40 +892,56 @@ impl<'a> Planner<'a> {
             }
             TUniverse::Members { index } => {
                 let i = self.params.text("index_id", index);
-                let ix = self.params.text("index_id", index);
                 self.simple_ds(
                     "ds_idx",
                     DatasetId::IndexMembershipPit,
                     "x.index_id, x.figi, x.valid_from, x.valid_to, x.known_at",
                     "known_at",
-                    sqlf!(" AND x.index_id = ", ix),
+                    sqlf!(" AND x.index_id = ", i),
+                );
+                self.record(
+                    "index membership",
+                    "ds_idx",
+                    "lookup",
+                    "x.known_at <= r.cut",
                 );
                 sqlf!(
-                    "SELECT y.d, y.figi FROM (SELECT r.d, x.figi, x.valid_to, row_number() OVER (PARTITION BY r.d, x.figi, x.valid_from ORDER BY x.known_at DESC) AS rn\n    FROM sq_rd r JOIN ds_idx x ON x.index_id = ",
+                    "SELECT y.d, y.cut, y.figi FROM (SELECT r.d, r.cut, x.figi, x.valid_from, x.valid_to, row_number() OVER (PARTITION BY r.d, r.cut, x.figi, x.valid_from ORDER BY x.known_at DESC) AS rn\n    FROM ",
+                    rd,
+                    " r JOIN ds_idx x ON x.index_id = ",
                     i,
-                    " AND x.known_at <= r.cut AND x.valid_from <= r.d) y\n  WHERE y.rn = 1 AND (y.valid_to IS NULL OR y.valid_to > y.d)\n  GROUP BY y.d, y.figi"
+                    " AND x.known_at <= r.cut AND x.valid_from <= r.d) y\n  WHERE y.rn = 1 AND (y.valid_to IS NULL OR y.valid_to > y.d)\n  GROUP BY y.d, y.cut, y.figi"
                 )
             }
             TUniverse::Watchlist { name } => {
                 let n = self.params.text("watchlist", name);
                 sqlf!(
-                    "SELECT r.d, w.figi FROM sq_rd r JOIN sq_watchlist w ON w.name = ",
+                    "SELECT r.d, r.cut, w.figi FROM ",
+                    rd,
+                    " r JOIN sq_watchlist w ON w.name = ",
                     n,
-                    "\n  GROUP BY r.d, w.figi"
+                    "\n  GROUP BY r.d, r.cut, w.figi"
                 )
             }
             TUniverse::Screen { base, pred } => {
-                let b = self.universe(base)?;
+                let b = self.universe_in(base, src)?;
                 let carrier = base.carrier().map(|_| b);
                 let fid = self.id();
                 let frame = Frame {
                     id: fid,
                     sc: 1,
                     carrier,
+                    anchored: false,
                 };
                 self.push_cte(
                     sqlf!("f", fid),
-                    sqlf!("SELECT row_number() OVER (ORDER BY u.d, u.figi) AS fk, 0 AS pk, u.d, u.figi, 0 AS ps, u.d AS t, r.tts, r.cut, 0 AS k\n  FROM u", b, " u JOIN sq_rd r ON r.d = u.d"),
+                    sqlf!(
+                        "SELECT row_number() OVER (ORDER BY u.d, u.cut, u.figi) AS fk, 0 AS pk, u.d, u.figi, 0 AS ps, u.d AS t, r.tts, r.cut, 0 AS k\n  FROM u",
+                        b,
+                        " u JOIN ",
+                        rd,
+                        " r ON r.d = u.d AND r.cut = u.cut"
+                    ),
                 );
                 let v = self.eval(&frame, pred)?;
                 let joins = self.joins(&v.deps);
@@ -801,39 +952,47 @@ impl<'a> Planner<'a> {
                     joins,
                     "\n  JOIN u",
                     b,
-                    " b ON b.d = f.d AND b.figi = f.figi\n  WHERE coalesce(",
+                    " b ON b.d = f.d AND b.cut = f.cut AND b.figi = f.figi\n  WHERE coalesce(",
                     v.sql,
                     ", false)"
                 )
             }
             TUniverse::HoldingsOdi { holder, at } => {
                 let h = self.params.text("holder_id", holder);
-                let hx = self.params.text("holder_id", holder);
                 self.simple_ds(
                     "ds_hold",
                     DatasetId::HoldingsPit,
                     "x.holder_id, x.figi, x.report_date, x.quantity, x.weight, x.market_value, x.vintage_id, x.known_at",
                     "known_at",
-                    sqlf!(" AND x.holder_id = ", hx),
+                    sqlf!(" AND x.holder_id = ", h),
                 );
+                self.record("holdings", "ds_hold", "lookup", "x.known_at <= r.cut");
                 let at_sql = match at {
                     Some(d) => sqlf!(self.params.date("holdings_at", *d)),
                     None => Sql::of("r.d"),
                 };
+                // Latest report_date among rows known by the cut-off; within it, the vintage
+                // with the latest knowledge (all of its rows known by the cut-off).
                 sqlf!(
-                    "SELECT y.d, y.figi, coalesce(y.weight, y.market_value / sum(y.market_value) OVER (PARTITION BY y.d)) AS weight, y.quantity, y.market_value,\n    CASE WHEN coalesce(y.weight, y.market_value / sum(y.market_value) OVER (PARTITION BY y.d)) IS NULL THEN ['weight_unavailable'] END AS q\n  FROM (SELECT r.d, x.figi, x.weight, x.quantity, x.market_value, dense_rank() OVER (PARTITION BY r.d ORDER BY x.report_date DESC, x.known_at DESC, x.vintage_id DESC) AS rk\n        FROM sq_rd r JOIN ds_hold x ON x.holder_id = ",
+                    "SELECT z.d, z.cut, z.figi, coalesce(z.weight, z.market_value / sum(z.market_value) OVER (PARTITION BY z.d, z.cut)) AS weight, z.quantity, z.market_value,\n    CASE WHEN coalesce(z.weight, z.market_value / sum(z.market_value) OVER (PARTITION BY z.d, z.cut)) IS NULL THEN ['weight_unavailable'] END AS q\n  FROM (SELECT y.*, dense_rank() OVER (PARTITION BY y.d, y.cut ORDER BY y.vka DESC, y.vintage_id DESC) AS vr\n        FROM (SELECT r.d, r.cut, x.figi, x.weight, x.quantity, x.market_value, x.report_date, x.vintage_id, max(x.report_date) OVER (PARTITION BY r.d, r.cut) AS mrd, max(x.known_at) OVER (PARTITION BY r.d, r.cut, x.report_date, x.vintage_id) AS vka\n              FROM ",
+                    rd,
+                    " r JOIN ds_hold x ON x.holder_id = ",
                     h,
                     " AND x.known_at <= r.cut AND x.report_date <= ",
                     at_sql,
-                    ") y\n  WHERE y.rk = 1"
+                    ") y\n        WHERE y.report_date = y.mrd) z\n  WHERE z.vr = 1"
                 )
             }
             TUniverse::Portfolio { name, at } => {
                 self.ds_bars();
                 let n = self.params.text("portfolio", name);
-                let at_sql = match at {
-                    Some(d) => sqlf!(self.params.date("holdings_at", *d)),
-                    None => Sql::of("r.d"),
+                // §4.7.1 (A1-r2): rolling = least(at ?? d, d); fixed = (at ?? d) <= date(as_of).
+                let bound = match (self.q.pit, at) {
+                    (Pit::Rolling, Some(d)) => {
+                        sqlf!("least(", self.params.date("holdings_at", *d), ", r.d)")
+                    }
+                    (Pit::Rolling, None) | (Pit::Fixed, None) => Sql::of("r.d"),
+                    (Pit::Fixed, Some(d)) => sqlf!(self.params.date("holdings_at", *d)),
                 };
                 let fixed = match self.q.pit {
                     Pit::Fixed => sqlf!(
@@ -842,25 +1001,39 @@ impl<'a> Planner<'a> {
                     ),
                     Pit::Rolling => Sql::new(),
                 };
+                self.record(
+                    "portfolio close",
+                    "ds_bars",
+                    "lookup",
+                    "b.known_at_ns <= p.cut",
+                );
                 sqlf!(
-                    "SELECT p.d, p.figi, coalesce(p.weight, p.quantity * px.close / sum(p.quantity * px.close) OVER (PARTITION BY p.d)) AS weight, p.quantity, CAST(NULL AS DOUBLE) AS market_value, ['unversioned_user_data'] AS q\n  FROM (SELECT z.d, z.cut, z.figi, z.weight, z.quantity FROM (SELECT r.d, r.cut, x.figi, x.weight, x.quantity, dense_rank() OVER (PARTITION BY r.d ORDER BY x.effective_date DESC) AS rk\n          FROM sq_rd r JOIN sq_portfolio x ON x.portfolio = ",
+                    "SELECT p.d, p.cut, p.figi, coalesce(p.weight, p.quantity * px.close / sum(p.quantity * px.close) OVER (PARTITION BY p.d, p.cut)) AS weight, p.quantity, CAST(NULL AS DOUBLE) AS market_value,\n    list_concat(['unversioned_user_data'], list_concat(CASE WHEN coalesce(p.weight, p.quantity * px.close) IS NULL THEN ['weight_unavailable'] ELSE [] END, CASE WHEN bool_or(p.weight IS NULL AND px.close IS NULL) OVER (PARTITION BY p.d, p.cut) THEN ['weights_partial'] ELSE [] END)) AS q\n  FROM (SELECT z.d, z.cut, z.figi, z.weight, z.quantity FROM (SELECT r.d, r.cut, x.figi, x.weight, x.quantity, dense_rank() OVER (PARTITION BY r.d, r.cut ORDER BY x.effective_date DESC) AS rk\n          FROM ",
+                    rd.clone(),
+                    " r JOIN sq_portfolio x ON x.portfolio = ",
                     n,
                     " AND x.weight IS NOT NULL AND x.effective_date <= ",
-                    at_sql.clone(),
+                    bound.clone(),
                     fixed.clone(),
-                    ") z WHERE z.rk = 1\n        UNION ALL\n        SELECT r.d, r.cut, x.figi, CAST(NULL AS DOUBLE) AS weight, sum(x.quantity) AS quantity\n          FROM sq_rd r JOIN sq_portfolio x ON x.portfolio = ",
+                    ") z WHERE z.rk = 1\n        UNION ALL\n        SELECT r.d, r.cut, x.figi, CAST(NULL AS DOUBLE) AS weight, sum(x.quantity) AS quantity\n          FROM ",
+                    rd,
+                    " r JOIN sq_portfolio x ON x.portfolio = ",
                     n,
                     " AND x.weight IS NULL AND x.effective_date <= ",
-                    at_sql,
+                    bound,
                     fixed,
-                    "\n          GROUP BY r.d, r.cut, x.figi HAVING sum(x.quantity) <> 0) p\n  LEFT JOIN LATERAL (SELECT b.close FROM ds_bars b WHERE b.figi = p.figi AND b.day <= p.d AND b.known_at_ns <= p.cut ORDER BY b.timestamp_ns DESC LIMIT 1) px ON TRUE"
+                    "\n          GROUP BY r.d, r.cut, x.figi HAVING sum(x.quantity) <> 0) p\n  LEFT JOIN LATERAL (SELECT b.close FROM ds_bars b WHERE b.figi = p.figi AND b.day <= p.d AND b.known_at_ns <= p.cut ORDER BY b.timestamp_ns DESC, b.known_at_ns DESC LIMIT 1) px ON TRUE"
                 )
             }
             TUniverse::PeersSector { anchor } => {
-                self.sq_emd();
+                let emd = self.emd(src);
                 let a = self.params.text("figi", anchor);
                 sqlf!(
-                    "SELECT e.d, e.figi FROM sq_emd e JOIN sq_emd a ON a.d = e.d AND a.figi = ",
+                    "SELECT e.d, e.cut, e.figi FROM ",
+                    emd.clone(),
+                    " e JOIN ",
+                    emd,
+                    " a ON a.d = e.d AND a.cut = e.cut AND a.figi = ",
                     a,
                     "\n  WHERE e.sector = a.sector AND e.asset_class = a.asset_class AND e.figi <> ",
                     a
@@ -876,16 +1049,19 @@ impl<'a> Planner<'a> {
                     "known_at",
                     Sql::new(),
                 );
+                self.record("curated peers", "ds_peers", "lookup", "x.known_at <= r.cut");
                 sqlf!(
-                    "SELECT y.d, y.peer_figi AS figi, CAST(y.rank AS BIGINT) AS rank FROM (SELECT r.d, x.peer_figi, x.rank, x.valid_from, x.valid_to, row_number() OVER (PARTITION BY r.d, x.peer_figi, x.valid_from ORDER BY x.known_at DESC) AS rn\n    FROM sq_rd r JOIN ds_peers x ON x.figi = ",
+                    "SELECT y.d, y.cut, y.peer_figi AS figi, CAST(y.rank AS BIGINT) AS rank FROM (SELECT r.d, r.cut, x.peer_figi, x.rank, x.valid_from, x.valid_to, row_number() OVER (PARTITION BY r.d, r.cut, x.peer_figi, x.valid_from ORDER BY x.known_at DESC) AS rn\n    FROM ",
+                    rd,
+                    " r JOIN ds_peers x ON x.figi = ",
                     a,
                     " AND x.scheme = ",
                     s,
-                    " AND x.known_at <= r.cut AND x.valid_from <= r.d) y\n  WHERE y.rn = 1 AND (y.valid_to IS NULL OR y.valid_to > y.d)\n  QUALIFY row_number() OVER (PARTITION BY y.d, y.peer_figi ORDER BY y.valid_from DESC) = 1"
+                    " AND x.known_at <= r.cut AND x.valid_from <= r.d) y\n  WHERE y.rn = 1 AND (y.valid_to IS NULL OR y.valid_to > y.d)\n  QUALIFY row_number() OVER (PARTITION BY y.d, y.cut, y.peer_figi ORDER BY y.valid_from DESC) = 1"
                 )
             }
             TUniverse::All { kwargs } => {
-                self.sq_emd();
+                let emd = self.emd(src);
                 let mut conds: Vec<Sql> = Vec::new();
                 for (col, vals) in kwargs {
                     let items: Vec<Sql> = vals
@@ -895,71 +1071,119 @@ impl<'a> Planner<'a> {
                     conds.push(sqlf!("e.", *col, " IN (", Sql::join(&items, ", "), ")"));
                 }
                 sqlf!(
-                    "SELECT e.d, e.figi FROM sq_emd e WHERE ",
+                    "SELECT e.d, e.cut, e.figi FROM ",
+                    emd,
+                    " e WHERE ",
                     Sql::join(&conds, " AND ")
                 )
             }
             TUniverse::Listing { base, mic } => {
-                let b = self.universe(base)?;
-                self.sq_emd();
+                let b = self.universe_in(base, src)?;
+                let emd = self.emd(src);
                 let m = self.params.text("mic", mic);
                 sqlf!(
-                    "SELECT b.d, s.figi FROM u",
+                    "SELECT b.d, b.cut, s.figi FROM u",
                     b,
-                    " b JOIN sq_emd e ON e.d = b.d AND e.figi = b.figi JOIN sq_emd s ON s.d = b.d AND s.open_data_id = e.open_data_id AND s.mic = ",
+                    " b JOIN ",
+                    emd.clone(),
+                    " e ON e.d = b.d AND e.cut = b.cut AND e.figi = b.figi JOIN ",
+                    emd.clone(),
+                    " s ON s.d = b.d AND s.cut = b.cut AND s.open_data_id = e.open_data_id AND s.mic = ",
                     m,
-                    "\n  UNION\n  SELECT b.d, b.figi FROM u",
+                    "\n  UNION\n  SELECT b.d, b.cut, b.figi FROM u",
                     b,
-                    " b JOIN sq_emd e ON e.d = b.d AND e.figi = b.figi WHERE e.open_data_id IS NULL AND e.mic = ",
+                    " b JOIN ",
+                    emd,
+                    " e ON e.d = b.d AND e.cut = b.cut AND e.figi = b.figi WHERE e.open_data_id IS NULL AND e.mic = ",
                     m
                 )
             }
             TUniverse::Primary { base } => {
-                let b = self.universe(base)?;
-                self.sq_emd();
+                let b = self.universe_in(base, src)?;
+                let emd = self.emd(src);
                 self.ds_bars();
                 self.needs_base = true;
                 let n63 = self.params.int("weekdays", 63);
+                self.record(
+                    "primary turnover",
+                    "ds_bars",
+                    "lookup",
+                    "x.known_at_ns <= r.cut",
+                );
                 sqlf!(
-                    "SELECT y.d, y.figi FROM (SELECT b.d, b.figi, row_number() OVER (PARTITION BY b.d, coalesce(e.open_data_id, 'FIGI:' || b.figi) ORDER BY tv.med DESC NULLS LAST, b.figi) AS rn\n    FROM u",
+                    "SELECT y.d, y.cut, y.figi FROM (SELECT b.d, b.cut, b.figi, row_number() OVER (PARTITION BY b.d, b.cut, coalesce(e.open_data_id, 'FIGI:' || b.figi) ORDER BY tv.med DESC NULLS LAST, b.figi) AS rn\n    FROM u",
                     b,
-                    " b JOIN sq_rd r ON r.d = b.d\n    LEFT JOIN sq_emd e ON e.d = b.d AND e.figi = b.figi\n    LEFT JOIN LATERAL (SELECT median(x.close * x.volume) AS med FROM ds_bars x JOIN sq_calendar a ON a.cal = 0 AND a.date = b.d JOIN sq_calendar s ON s.cal = 0 AND s.date = x.day AND s.idx > a.idx - ",
+                    " b JOIN ",
+                    rd,
+                    " r ON r.d = b.d AND r.cut = b.cut\n    LEFT JOIN ",
+                    emd,
+                    " e ON e.d = b.d AND e.cut = b.cut AND e.figi = b.figi\n    LEFT JOIN LATERAL (SELECT median(v.close * v.volume) AS med FROM (SELECT x.close, x.volume FROM ds_bars x JOIN sq_calendar a ON a.cal = 0 AND a.date = b.d JOIN sq_calendar s ON s.cal = 0 AND s.date = x.day AND s.idx > a.idx - ",
                     n63,
-                    " AND s.idx <= a.idx WHERE x.figi = b.figi AND x.known_at_ns <= r.cut) tv ON TRUE) y\n  WHERE y.rn = 1"
+                    " AND s.idx <= a.idx WHERE x.figi = b.figi AND x.known_at_ns <= r.cut QUALIFY row_number() OVER (PARTITION BY x.timestamp_ns ORDER BY x.known_at_ns DESC) = 1) v) tv ON TRUE) y\n  WHERE y.rn = 1"
                 )
             }
             TUniverse::Set { op, l, r } => {
-                let a = self.universe(l)?;
-                let b = self.universe(r)?;
+                let a = self.universe_in(l, src)?;
+                let b = self.universe_in(r, src)?;
                 let kw = match op {
                     SetOp::Union => "UNION",
                     SetOp::Intersect => "INTERSECT",
                     SetOp::Difference => "EXCEPT",
                 };
                 sqlf!(
-                    "SELECT d, figi FROM u",
+                    "SELECT d, cut, figi FROM u",
                     a,
                     "\n  ",
                     kw,
-                    "\n  SELECT d, figi FROM u",
+                    "\n  SELECT d, cut, figi FROM u",
                     b
                 )
             }
         };
+        let id = self.id();
         self.push_cte(sqlf!("u", id), body);
+        self.cache.insert(key, id);
         Ok(id)
+    }
+
+    /// Anchor CTE `a<n>(d, tts, cut)` of an anchored frame: the distinct observation dates
+    /// with their own `eval_ts` and the frame's cut-off.
+    fn anchors(&mut self, fr: &Frame) -> usize {
+        let key = format!("anchors|{}", fr.id);
+        if let Some(id) = self.cache.get(&key) {
+            return *id;
+        }
+        let id = self.id();
+        self.push_cte(
+            sqlf!("a", id),
+            sqlf!("SELECT DISTINCT f.t AS d, f.tts, f.cut FROM f", fr.id, " f"),
+        );
+        self.cache.insert(key, id);
+        id
     }
 
     // ---- frames ------------------------------------------------------------------------
 
-    fn child(&mut self, parent: &Frame, sc: usize, body: Sql) -> Frame {
+    fn child(&mut self, parent: &Frame, sc: usize, anchored: bool, body: Sql) -> Frame {
         let id = self.id();
         self.push_cte(sqlf!("f", id), body);
         Frame {
             id,
             sc,
             carrier: parent.carrier,
+            anchored,
         }
+    }
+
+    /// Records one planner node that reads a time-gated dataset, with its single
+    /// knowledge cut-off predicate (surfaced as [`CompiledQuery::reads`]).
+    fn record(&mut self, node: &str, dataset: &str, kind: &'static str, predicate: &'static str) {
+        self.reads.push(PlanRead {
+            node: node.to_owned(),
+            dataset: dataset.to_owned(),
+            kind,
+            predicates: vec![predicate.to_owned()],
+        });
     }
 
     fn joins(&self, deps: &[usize]) -> Sql {
@@ -992,7 +1216,14 @@ impl<'a> Planner<'a> {
             Node::Lit(l) => Val::of(cast_lit(&mut self.params, l)),
             Node::Field(f) => self.field(fr, f)?,
             Node::Member(col) => {
-                let Some(u) = fr.carrier else {
+                let u = if fr.anchored {
+                    let a = self.anchors(fr);
+                    let q = self.q;
+                    Some(self.universe_in(&q.universe, a)?)
+                } else {
+                    fr.carrier
+                };
+                let Some(u) = u else {
                     return Ok(Val::of(Sql::of("NULL")));
                 };
                 let has_q = !matches!(*col, "rank");
@@ -1011,7 +1242,7 @@ impl<'a> Planner<'a> {
                         fr.id,
                         " f LEFT JOIN u",
                         u,
-                        " u ON u.d = f.d AND u.figi = f.figi"
+                        " u ON u.d = f.t AND u.cut = f.cut AND u.figi = f.figi"
                     ))
                 })?;
                 Val {
@@ -1178,6 +1409,7 @@ impl<'a> Planner<'a> {
                 let child = self.child(
                     fr,
                     fr.sc,
+                    fr.anchored,
                     sqlf!(
                         "SELECT row_number() OVER (ORDER BY p.fk) AS fk, p.fk AS pk, p.d, ",
                         fp,
@@ -1318,6 +1550,7 @@ impl<'a> Planner<'a> {
                 id: *id,
                 sc: 0,
                 carrier: fr.carrier,
+                anchored: true,
             };
         }
         let head = "SELECT row_number() OVER (ORDER BY p.fk, s.idx) AS fk, p.fk AS pk, p.d, p.figi, p.ps, s.date AS t, s.eval_ts_ns AS tts, p.cut, ";
@@ -1358,7 +1591,7 @@ impl<'a> Planner<'a> {
                 " p JOIN sq_calendar s ON s.cal = 0 AND s.date <= p.t"
             ),
         };
-        let child = self.child(fr, 0, body);
+        let child = self.child(fr, 0, true, body);
         self.cache.insert(key, child.id);
         child
     }
@@ -1488,6 +1721,7 @@ impl<'a> Planner<'a> {
                 id: *id,
                 sc: fr.sc,
                 carrier: fr.carrier,
+                anchored: true,
             };
         }
         let cut = if own_cut {
@@ -1524,7 +1758,7 @@ impl<'a> Planner<'a> {
         if sc == 0 {
             self.needs_base = true;
         }
-        let child = self.child(fr, sc, body);
+        let child = self.child(fr, sc, true, body);
         self.cache.insert(key, child.id);
         child
     }
@@ -1612,7 +1846,74 @@ impl<'a> Planner<'a> {
         })
     }
 
+    /// Cross-sectional operator. In a frame whose observation date `t` can differ from the
+    /// evaluation date `d` (windows, lags, fills), the cross-section is the query universe's
+    /// membership valid at each `t`, as known by the frame's cut-off (§4.6.4, A1-r2): the
+    /// universe is re-evaluated at the frame's distinct `(t, cut)` anchors, the operator runs
+    /// over that membership, and the result is mapped back to the frame's rows.
     fn xs(&mut self, fr: &Frame, op: XsOp, args: &[TExpr], by: &[TExpr]) -> QResult<Val> {
+        if !fr.anchored {
+            return self.xs_flat(fr, op, args, by);
+        }
+        let key = format!("xsmap|{}.{}|{op:?}|{args:?}|{by:?}", fr.id, fr.sc);
+        if let Some(id) = self.cache.get(&key) {
+            return Ok(Val {
+                sql: sqlf!("n", *id, ".v"),
+                deps: vec![*id],
+                q: Vec::new(),
+            });
+        }
+        let a = self.anchors(fr);
+        let q = self.q;
+        let u = self.universe_in(&q.universe, a)?;
+        let carrier = q.universe.carrier().map(|_| u);
+        let xkey = format!("xsframe|{a}");
+        let xid = match self.cache.get(&xkey) {
+            Some(id) => *id,
+            None => {
+                let id = self.id();
+                self.push_cte(
+                    sqlf!("f", id),
+                    sqlf!(
+                        "SELECT row_number() OVER (ORDER BY u.d, u.cut, u.figi) AS fk, 0 AS pk, u.d, u.figi, 0 AS ps, u.d AS t, r.tts, r.cut, 0 AS k\n  FROM u",
+                        u,
+                        " u JOIN a",
+                        a,
+                        " r ON r.d = u.d AND r.cut = u.cut"
+                    ),
+                );
+                self.cache.insert(xkey, id);
+                id
+            }
+        };
+        let xframe = Frame {
+            id: xid,
+            sc: fr.sc,
+            carrier,
+            anchored: false,
+        };
+        let inner = self.xs_flat(&xframe, op, args, by)?;
+        let Some(nid) = inner.deps.first().copied() else {
+            return Ok(inner);
+        };
+        let body = sqlf!(
+            "SELECT f.fk, x.v FROM f",
+            fr.id,
+            " f LEFT JOIN (SELECT g.t, g.cut, g.figi, n.v FROM f",
+            xid,
+            " g JOIN n",
+            nid,
+            " n ON n.fk = g.fk) x ON x.t = f.t AND x.cut = f.cut AND x.figi = f.figi"
+        );
+        let id = self.node(key, &mut |_, _| Ok(body.clone()))?;
+        Ok(Val {
+            sql: sqlf!("n", id, ".v"),
+            deps: vec![id],
+            q: Vec::new(),
+        })
+    }
+
+    fn xs_flat(&mut self, fr: &Frame, op: XsOp, args: &[TExpr], by: &[TExpr]) -> QResult<Val> {
         let mut deps_v = Val::default();
         let mut cols: Vec<Sql> = Vec::new();
         for (i, a) in args.iter().enumerate() {
@@ -1620,7 +1921,7 @@ impl<'a> Planner<'a> {
             cols.push(sqlf!(v.sql.clone(), " AS x", i));
             deps_v.merge(&v);
         }
-        let mut part = Sql::of("PARTITION BY a.d, a.t, a.ps");
+        let mut part = Sql::of("PARTITION BY a.d, a.t, a.ps, a.cut");
         for (i, b) in by.iter().enumerate() {
             let v = self.eval(fr, b)?;
             cols.push(sqlf!(v.sql.clone(), " AS b", i));
@@ -1725,7 +2026,7 @@ impl<'a> Planner<'a> {
         let body = sqlf!(
             "SELECT a.fk, ",
             expr,
-            " AS v\n  FROM (SELECT f.fk, f.d, f.t, f.ps, f.figi, ",
+            " AS v\n  FROM (SELECT f.fk, f.d, f.t, f.ps, f.cut, f.figi, ",
             Sql::join(&cols, ", "),
             " FROM f",
             fr.id,
@@ -1831,16 +2132,9 @@ impl<'a> Planner<'a> {
                 ..f.clone()
             };
             let x = self.leaf(fr, &inner)?;
-            self.sq_fx();
             let tp = self.params.text("currency", to);
-            let look = |pair: Sql| -> Sql {
-                sqlf!(
-                    "(SELECT b.close AS r FROM sq_fx b WHERE b.pair = ", pair,
-                    " AND b.map_ka <= f.cut AND b.known_at_ns <= f.cut AND b.day <= coalesce(l.dt, f.t) AND b.valid_from <= b.day AND (b.valid_to IS NULL OR b.valid_to > b.day) ORDER BY b.day DESC, b.known_at_ns DESC LIMIT 1)"
-                )
-            };
-            let direct = look(sqlf!("l.cu || ", tp));
-            let inverse = look(sqlf!(tp, " || l.cu"));
+            let direct = self.fx_lookup(sqlf!("l.cu || ", tp), "coalesce(l.dt, f.t)");
+            let inverse = self.fx_lookup(sqlf!(tp, " || l.cu"), "coalesce(l.dt, f.t)");
             let body = sqlf!(
                 "SELECT f.fk, CASE WHEN l.v IS NULL THEN NULL WHEN l.cu = ",
                 tp,
@@ -1905,6 +2199,12 @@ impl<'a> Planner<'a> {
             return Sql::of("CAST(NULL AS VARCHAR)");
         }
         self.ds_em();
+        self.record(
+            "instrument currency",
+            "ds_em",
+            "lookup",
+            "m.known_at <= f.cut",
+        );
         Sql::of("(SELECT y.currency FROM (SELECT m.currency, m.valid_from, m.valid_to, row_number() OVER (PARTITION BY m.valid_from ORDER BY m.known_at DESC) AS rn FROM ds_em m WHERE m.figi = f.figi AND m.known_at <= f.cut AND m.valid_from <= f.t) y WHERE y.rn = 1 AND (y.valid_to IS NULL OR y.valid_to > f.t) ORDER BY y.valid_from DESC LIMIT 1)")
     }
 
@@ -1945,6 +2245,7 @@ impl<'a> Planner<'a> {
         let (sub, cols): (Sql, Sql) = match &f.spec {
             LeafSpec::Px { col } => {
                 self.ds_bars();
+                self.record("px leaf", "ds_bars", "lookup", "b.known_at_ns <= f.cut");
                 let cu = if self.needs_currency(f) {
                     self.em_currency()
                 } else {
@@ -1964,13 +2265,19 @@ impl<'a> Planner<'a> {
                 (
                     sqlf!(
                         "SELECT ", val, " AS v, b.day AS dt, b.known_at_ns AS ka, ", NULLS, cu,
-                        " AS cu, CAST(NULL AS BIGINT) AS fy, CAST(NULL AS VARCHAR) AS fp, CAST(NULL AS VARCHAR[]) AS q FROM ds_bars b WHERE b.figi = f.figi AND b.day = f.t AND b.known_at_ns <= f.cut ORDER BY b.timestamp_ns DESC LIMIT 1"
+                        " AS cu, CAST(NULL AS BIGINT) AS fy, CAST(NULL AS VARCHAR) AS fp, CAST(NULL AS VARCHAR[]) AS q FROM ds_bars b WHERE b.figi = f.figi AND b.day = f.t AND b.known_at_ns <= f.cut ORDER BY b.timestamp_ns DESC, b.known_at_ns DESC LIMIT 1"
                     ),
                     Sql::of("s.v, s.dt, s.ka, s.pe, s.vi, s.cu, s.fy, s.fp, s.q"),
                 )
             }
             LeafSpec::Turnover => {
                 self.ds_bars();
+                self.record(
+                    "turnover leaf",
+                    "ds_bars",
+                    "lookup",
+                    "b.known_at_ns <= f.cut",
+                );
                 let cu = if self.needs_currency(f) {
                     self.em_currency()
                 } else {
@@ -1979,27 +2286,45 @@ impl<'a> Planner<'a> {
                 (
                     sqlf!(
                         "SELECT b.close * b.volume AS v, b.day AS dt, b.known_at_ns AS ka, ", NULLS, cu,
-                        " AS cu, CAST(NULL AS BIGINT) AS fy, CAST(NULL AS VARCHAR) AS fp, CAST(NULL AS VARCHAR[]) AS q FROM ds_bars b WHERE b.figi = f.figi AND b.day = f.t AND b.known_at_ns <= f.cut ORDER BY b.timestamp_ns DESC LIMIT 1"
+                        " AS cu, CAST(NULL AS BIGINT) AS fy, CAST(NULL AS VARCHAR) AS fp, CAST(NULL AS VARCHAR[]) AS q FROM ds_bars b WHERE b.figi = f.figi AND b.day = f.t AND b.known_at_ns <= f.cut ORDER BY b.timestamp_ns DESC, b.known_at_ns DESC LIMIT 1"
                     ),
                     Sql::of("s.v, s.dt, s.ka, s.pe, s.vi, s.cu, s.fy, s.fp, s.q"),
                 )
             }
             LeafSpec::PxReturn => {
-                self.sq_ret();
-                let ratio = match self.factor("b.prev_day", Some("f.t")) {
-                    Some(fac) => sqlf!("b.close / (b.prev_close * ", fac, ") - 1"),
-                    None => Sql::of("b.close / b.prev_close - 1"),
+                self.ds_bars();
+                self.record(
+                    "return leaf (bar)",
+                    "ds_bars",
+                    "lookup",
+                    "b.known_at_ns <= f.cut",
+                );
+                self.record(
+                    "return leaf (previous bar)",
+                    "ds_bars",
+                    "lookup",
+                    "b.known_at_ns <= f.cut",
+                );
+                let ratio = match self.factor("p.day", Some("f.t")) {
+                    Some(fac) => sqlf!("c.close / (p.close * ", fac, ") - 1"),
+                    None => Sql::of("c.close / p.close - 1"),
                 };
                 (
                     sqlf!(
-                        "SELECT ", ratio, " AS v, b.day AS dt, b.known_at_ns AS ka, ", NULLS,
-                        "CAST(NULL AS VARCHAR) AS cu, CAST(NULL AS BIGINT) AS fy, CAST(NULL AS VARCHAR) AS fp, CAST(NULL AS VARCHAR[]) AS q FROM sq_ret b WHERE b.figi = f.figi AND b.day = f.t AND b.known_at_ns <= f.cut AND b.prev_ka <= f.cut ORDER BY b.timestamp_ns DESC LIMIT 1"
+                        "SELECT ", ratio, " AS v, c.day AS dt, c.known_at_ns AS ka, ", NULLS,
+                        "CAST(NULL AS VARCHAR) AS cu, CAST(NULL AS BIGINT) AS fy, CAST(NULL AS VARCHAR) AS fp, CAST(NULL AS VARCHAR[]) AS q FROM (SELECT b.timestamp_ns, b.day, b.close, b.known_at_ns FROM ds_bars b WHERE b.figi = f.figi AND b.day = f.t AND b.known_at_ns <= f.cut ORDER BY b.timestamp_ns DESC, b.known_at_ns DESC LIMIT 1) c JOIN LATERAL (SELECT b.day, b.close FROM ds_bars b WHERE b.figi = f.figi AND b.timestamp_ns < c.timestamp_ns AND b.known_at_ns <= f.cut ORDER BY b.timestamp_ns DESC, b.known_at_ns DESC LIMIT 1) p ON TRUE"
                     ),
                     Sql::of("s.v, s.dt, s.ka, s.pe, s.vi, s.cu, s.fy, s.fp, s.q"),
                 )
             }
             LeafSpec::CaCash | LeafSpec::CaSplit => {
                 self.ds_ca();
+                self.record(
+                    "corporate-action leaf",
+                    "ds_ca",
+                    "lookup",
+                    "e.known_at <= f.cut",
+                );
                 let (v, kinds, cu) = if matches!(f.spec, LeafSpec::CaCash) {
                     (
                         "sum(e.cash_amount)",
@@ -2031,6 +2356,7 @@ impl<'a> Planner<'a> {
                     "known_at",
                     Sql::new(),
                 );
+                self.record("macro leaf", "ds_macro", "lookup", "m.known_at <= f.cut");
                 let pre_f = if *prelim {
                     ""
                 } else {
@@ -2047,6 +2373,7 @@ impl<'a> Planner<'a> {
             }
             LeafSpec::Ref { col } => {
                 self.ds_em();
+                self.record("reference leaf", "ds_em", "lookup", "m.known_at <= f.cut");
                 (
                     sqlf!(
                         "SELECT y.", *col, " AS v, CAST(NULL AS DATE) AS dt, y.known_at AS ka, ", NULLS,
@@ -2058,14 +2385,12 @@ impl<'a> Planner<'a> {
                 )
             }
             LeafSpec::Fx { pair } => {
-                self.sq_fx();
                 let pp = self.params.text("fx_pair", pair);
+                let look = self.fx_lookup(sqlf!(pp), "f.t");
                 (
                     sqlf!(
-                        "SELECT b.close AS v, b.day AS dt, greatest(b.known_at_ns, b.map_ka) AS ka, ", NULLS,
-                        "CAST(NULL AS VARCHAR) AS cu, CAST(NULL AS BIGINT) AS fy, CAST(NULL AS VARCHAR) AS fp, CAST(NULL AS VARCHAR[]) AS q FROM sq_fx b WHERE b.pair = ",
-                        pp,
-                        " AND b.map_ka <= f.cut AND b.known_at_ns <= f.cut AND b.day <= f.t AND b.valid_from <= b.day AND (b.valid_to IS NULL OR b.valid_to > b.day) ORDER BY b.day DESC, b.known_at_ns DESC LIMIT 1"
+                        "SELECT x.r AS v, x.dt, x.ka, ", NULLS,
+                        "CAST(NULL AS VARCHAR) AS cu, CAST(NULL AS BIGINT) AS fy, CAST(NULL AS VARCHAR) AS fp, CAST(NULL AS VARCHAR[]) AS q FROM ", look, " x"
                     ),
                     Sql::of("s.v, s.dt, s.ka, s.pe, s.vi, s.cu, s.fy, s.fp, s.q"),
                 )
@@ -2088,6 +2413,7 @@ impl<'a> Planner<'a> {
                     Some(o) => sqlf!("(k.entity = f.figi OR k.entity = n", o, ".v)"),
                     None => Sql::of("k.entity = f.figi"),
                 };
+                self.record("kpi leaf", "ds_kpi", "lookup", "k.known_at <= f.cut");
                 let review = if *any_review {
                     ""
                 } else {
@@ -2128,6 +2454,12 @@ impl<'a> Planner<'a> {
                 }
                 let ent = self.entity("x", odi, true);
                 let mp = self.params.text("metric", metric);
+                self.record(
+                    "estimate (horizon) leaf",
+                    "ds_est",
+                    "lookup",
+                    "x.known_at <= f.cut",
+                );
                 (
                     sqlf!(
                         "SELECT CAST(x.", *stat, " AS DOUBLE) AS v, CAST(make_timestamp_ns(x.known_at) AS DATE) AS dt, x.known_at AS ka, CAST(NULL AS DATE) AS pe, x.vintage_id AS vi, x.currency AS cu, CAST(NULL AS BIGINT) AS fy, x.fiscal_period AS fp, CAST(NULL AS VARCHAR[]) AS q FROM ds_est x WHERE x.metric = ",
@@ -2163,6 +2495,12 @@ impl<'a> Planner<'a> {
         let has_figi = self.probe.has_column(DatasetId::FundamentalsPit, "figi");
         let ent = self.entity("x", odi, has_figi);
         let mp = self.params.text("metric", metric);
+        self.record(
+            "fundamental periods",
+            "ds_fund",
+            "lookup",
+            "x.known_at <= f.cut",
+        );
         sqlf!(
             "SELECT y.* FROM (SELECT x.value, x.period_end, x.known_at, x.vintage_id, x.currency, x.fiscal_year, x.fiscal_period, row_number() OVER (PARTITION BY x.fiscal_year, x.fiscal_period ORDER BY x.known_at DESC, x.vintage_id DESC) AS rn, min(x.known_at) OVER (PARTITION BY x.fiscal_year, x.fiscal_period) AS fka FROM ds_fund x WHERE x.metric = ",
             mp, " AND ", ent, " AND x.known_at <= f.cut AND x.fiscal_period ", kind,
@@ -2491,8 +2829,20 @@ impl<'a> Planner<'a> {
         } else {
             "'consensus'"
         };
+        // The entity's OpenDataId travels with each snapshot so the FY1 test below is a fixed
+        // fragment that references no planner node, parameter or metric (§4.6.7, A1-r2).
+        let odi_col = match odi {
+            Some(o) => sqlf!("n", o, ".v"),
+            None => Sql::of("CAST(NULL AS VARCHAR)"),
+        };
+        self.record(
+            "estimate snapshots",
+            "ds_est",
+            "lookup",
+            "x.known_at <= f.cut",
+        );
         let snaps = sqlf!(
-            "SELECT y.* FROM (SELECT x.*, row_number() OVER (PARTITION BY x.fiscal_year, x.fiscal_period ORDER BY x.known_at DESC, x.vintage_id DESC) AS rn FROM ds_est x WHERE x.metric = ",
+            "SELECT y.* FROM (SELECT x.*, ", odi_col, " AS odi, row_number() OVER (PARTITION BY x.fiscal_year, x.fiscal_period ORDER BY x.known_at DESC, x.vintage_id DESC) AS rn FROM ds_est x WHERE x.metric = ",
             mp, " AND x.source = ", src, " AND ", ent, " AND x.known_at <= f.cut AND x.fiscal_period ", kind, ") y WHERE y.rn = 1"
         );
         let (sub, label) = match self.fiscal_label(sel) {
@@ -2504,16 +2854,15 @@ impl<'a> Planner<'a> {
                 Some((y, fp)),
             ),
             None => {
-                let (rule, flag) = if self.probe.has(DatasetId::FundamentalsPit) && (odi.is_some() || self.probe.has_column(DatasetId::FundamentalsPit, "figi")) {
-                    self.ds_fund();
-                    let has_figi = self.probe.has_column(DatasetId::FundamentalsPit, "figi");
-                    let aent = self.entity("a", odi, has_figi);
+                let (rule, flag) = if self.probe.has(DatasetId::FundamentalsPit) && odi.is_some() {
+                    // FY1/FQ1: an actual "exists" when fundamentals_pit holds a row of ANY metric
+                    // for the entity's OpenDataId and that period, known by the cut-off. Without
+                    // an OpenDataId the period-end rule applies (flagged).
+                    self.ds_fact();
+                    self.record("FY1 actual-exists test", "ds_fact", "lookup", "a.known_at <= f.cut");
                     (
-                        sqlf!(
-                            "NOT EXISTS (SELECT 1 FROM ds_fund a WHERE ", aent,
-                            " AND a.fiscal_year = w.fiscal_year AND a.fiscal_period = w.fiscal_period AND a.known_at <= f.tts)"
-                        ),
-                        Sql::of("CAST(NULL AS VARCHAR[])"),
+                        Sql::of(FY1_RULE),
+                        Sql::of("CASE WHEN z.odi IS NULL THEN ['fy1_period_end_rule'] END"),
                     )
                 } else {
                     (Sql::of("w.period_end >= f.t"), Sql::of("['fy1_period_end_rule']"))
@@ -2549,7 +2898,7 @@ impl<'a> Planner<'a> {
             sub,
             ") s ON TRUE"
         );
-        self.pit_notes.push(format!("{}: latest snapshot per period with known_at <= f.cut; FY1 excludes periods with actuals filed by eval_ts(t)", f.def.id));
+        self.pit_notes.push(format!("{}: latest snapshot per period with known_at <= f.cut; FY1 excludes periods for which fundamentals_pit holds an actual of any metric known by the cut-off", f.def.id));
         self.node(key, &mut |_, _| Ok(body.clone()))
     }
 
@@ -2590,7 +2939,7 @@ impl<'a> Planner<'a> {
                 mcols,
                 "\n  FROM u",
                 top,
-                " u JOIN sq_rd r ON r.d = u.d",
+                " u JOIN sq_rd r ON r.d = u.d AND r.cut = u.cut",
                 ps_join
             ),
         );
@@ -2598,6 +2947,7 @@ impl<'a> Planner<'a> {
             id: rid,
             sc: 1,
             carrier,
+            anchored: false,
         };
         // `where` → filtered frame.
         let frame = match &self.q.where_pred {
@@ -2622,6 +2972,7 @@ impl<'a> Planner<'a> {
                     id: fid,
                     sc: 1,
                     carrier,
+                    anchored: false,
                 }
             }
         };
@@ -2686,7 +3037,7 @@ impl<'a> Planner<'a> {
                 cols.push(sqlf!(
                     "(SELECT w.weight FROM u",
                     u,
-                    " w WHERE w.d = f.d AND w.figi = f.figi LIMIT 1)"
+                    " w WHERE w.d = f.d AND w.cut = f.cut AND w.figi = f.figi LIMIT 1)"
                 ));
             }
         }
@@ -2744,9 +3095,7 @@ impl<'a> Planner<'a> {
         }
         res.a(&sqlf!("\n  FROM f", fr.id, " f", joins));
         if let Some(l) = self.q.limit {
-            let lp = self
-                .params
-                .int("limit", i64::try_from(l).unwrap_or(i64::MAX));
+            let lp = self.params.int("limit", limit_param(l)?);
             let ord = match &order {
                 Some((o, desc)) => sqlf!(
                     o.clone(),
@@ -2970,9 +3319,7 @@ impl<'a> Planner<'a> {
             res.a(&sqlf!(", g.k", i));
         }
         if let Some(l) = self.q.limit {
-            let lp = self
-                .params
-                .int("limit", i64::try_from(l).unwrap_or(i64::MAX));
+            let lp = self.params.int("limit", limit_param(l)?);
             let mut ord = match &order {
                 Some((o, desc)) => sqlf!(
                     o.clone(),
@@ -3101,4 +3448,15 @@ pub fn anchor_summary(a: &Anchor) -> String {
         a.date,
         a.as_of_ns()
     )
+}
+
+/// `limit n` as a bound integer; the type checker already holds it to 1..=20000 (`E109`).
+fn limit_param(l: u64) -> QResult<i64> {
+    i64::try_from(l).map_err(|_| {
+        QueryError::new(
+            ErrorCode::InvalidInteger,
+            Span::default(),
+            "`limit n` needs 1 <= n <= 20000",
+        )
+    })
 }

@@ -660,9 +660,34 @@ impl QueryAst {
         })
     }
 
-    /// Parses canonical JSON (spans are zero).
+    /// Reads canonical AST JSON with the bounds of §4.6.12 (A1-r3 MF-7), on the compiler
+    /// thread, in this order and before any recursive work:
+    /// 1. byte length ≤ [`AST_JSON_MAX_BYTES`] (`E421`);
+    /// 2. an iterative pre-scan (no recursion, string contents skipped) of nesting depth ≤
+    ///    [`AST_JSON_MAX_DEPTH`] and ≤ [`AST_JSON_MAX_VALUES`] values (`E421`, byte offset span);
+    /// 3. `serde_json` deserialisation with its recursion limit disabled — the pre-scan already
+    ///    bounds the depth — on the compiler thread ([`super::COMPILER_STACK_BYTES`]); a schema
+    ///    mismatch fails `E405`;
+    /// 4. the parser's own caps on the result: depth ≤ 64 and ≤ 20,000 expression nodes
+    ///    (`E400`). The `let`-expansion bound is checked by every compilation.
     pub fn from_json(json: &str) -> QResult<Self> {
-        let ast: Self = serde_json::from_str(json).map_err(|e| {
+        super::on_compiler_stack(&|| Self::from_json_on_current_thread(json))
+    }
+
+    /// [`QueryAst::from_json`] without the dedicated thread (stack-margin test).
+    #[doc(hidden)]
+    pub fn from_json_on_current_thread(json: &str) -> QResult<Self> {
+        if json.len() > AST_JSON_MAX_BYTES {
+            return Err(QueryError::new(
+                ErrorCode::AstInputTooLarge,
+                Span::new(AST_JSON_MAX_BYTES, json.len()),
+                "AST JSON larger than 256 KiB",
+            ));
+        }
+        prescan_json(json.as_bytes())?;
+        let mut de = serde_json::Deserializer::from_str(json);
+        de.disable_recursion_limit();
+        let invalid = |e: serde_json::Error| {
             QueryError::new(
                 ErrorCode::InvalidAst,
                 Span::default(),
@@ -672,7 +697,9 @@ impl QueryAst {
                     e.column()
                 ),
             )
-        })?;
+        };
+        let ast = Self::deserialize(&mut de).map_err(invalid)?;
+        de.end().map_err(invalid)?;
         if ast.version != AST_VERSION {
             return Err(QueryError::new(
                 ErrorCode::InvalidAst,
@@ -680,6 +707,7 @@ impl QueryAst {
                 "unsupported AST version",
             ));
         }
+        super::bounds::check_ast_shape(&ast)?;
         Ok(ast)
     }
 
@@ -695,6 +723,116 @@ impl QueryAst {
         arr.copy_from_slice(&out);
         Ok(arr)
     }
+}
+
+/// Maximum canonical AST JSON size (§4.6.12, `E421`).
+pub const AST_JSON_MAX_BYTES: usize = 256 * 1024;
+/// Maximum JSON values in canonical AST JSON (§4.6.12, `E421`).
+pub const AST_JSON_MAX_VALUES: usize = 200_000;
+/// `D_max`: the JSON nesting depth of the deepest canonical AST of depth 64 (§4.6.12, frozen
+/// by the M1 implementer).
+///
+/// Derivation from the schema: the root expression object of a stage sits at JSON depth 4
+/// (`QueryAst` object → `select`/`lets`/`wheres` array → item object → expression object);
+/// the costliest step from an expression to a child expression is a named call argument —
+/// `args` array, `Arg` object, `PValue` object, child expression object — i.e. 4 levels, so an
+/// expression at AST depth 64 sits at most at 4 + 4 × 63 = 256; the deepest leaf payload below
+/// an expression is a named range argument (`args`, `Arg`, `PValue`, `RBound`, `DBound`,
+/// `rel` object) = 6 more. Universe terms cost 1 level each and share the depth budget.
+/// Hence `D_max = 262`; `tests/query_ast_json.rs` builds that shape and checks it.
+pub const AST_JSON_MAX_DEPTH: usize = 262;
+
+fn too_large(at: usize, what: &str) -> QueryError {
+    QueryError::new(
+        ErrorCode::AstInputTooLarge,
+        Span::new(at, at + 1),
+        what.to_owned(),
+    )
+    .with_hint("canonical AST JSON is limited to 256 KiB, nesting depth 262 and 200,000 values")
+}
+
+/// Iterative pre-scan: JSON nesting depth and value count, string contents skipped. Malformed
+/// JSON is left to the deserialiser (`E405`); this pass only enforces the bounds.
+fn prescan_json(b: &[u8]) -> QResult<()> {
+    let mut stack: Vec<u8> = Vec::new();
+    let mut expect_key = false;
+    let mut values = 0usize;
+    let mut i = 0usize;
+    while i < b.len() {
+        let c = b[i];
+        match c {
+            b'"' => {
+                let start = i;
+                i += 1;
+                while i < b.len() {
+                    match b[i] {
+                        b'\\' => i += 2,
+                        b'"' => {
+                            i += 1;
+                            break;
+                        }
+                        _ => i += 1,
+                    }
+                }
+                if expect_key && stack.last() == Some(&b'{') {
+                    expect_key = false;
+                } else {
+                    values += 1;
+                    if values > AST_JSON_MAX_VALUES {
+                        return Err(too_large(start, "AST JSON with more than 200,000 values"));
+                    }
+                }
+                continue;
+            }
+            b'{' | b'[' => {
+                values += 1;
+                if values > AST_JSON_MAX_VALUES {
+                    return Err(too_large(i, "AST JSON with more than 200,000 values"));
+                }
+                if stack.len() >= AST_JSON_MAX_DEPTH {
+                    return Err(too_large(i, "AST JSON nested deeper than 262 levels"));
+                }
+                stack.push(c);
+                expect_key = c == b'{';
+            }
+            b'}' | b']' => {
+                stack.pop();
+                expect_key = false;
+            }
+            b',' => expect_key = stack.last() == Some(&b'{'),
+            b':' | b' ' | b'\t' | b'\n' | b'\r' => {}
+            _ => {
+                let start = i;
+                while i < b.len()
+                    && !matches!(
+                        b[i],
+                        b',' | b'}'
+                            | b']'
+                            | b':'
+                            | b' '
+                            | b'\t'
+                            | b'\n'
+                            | b'\r'
+                            | b'"'
+                            | b'{'
+                            | b'['
+                    )
+                {
+                    i += 1;
+                }
+                values += 1;
+                if values > AST_JSON_MAX_VALUES {
+                    return Err(too_large(start, "AST JSON with more than 200,000 values"));
+                }
+                if i == start {
+                    i += 1;
+                }
+                continue;
+            }
+        }
+        i += 1;
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1122,4 +1260,30 @@ fn items_to_sqq(items: &[Item]) -> String {
         })
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prescan_counts_values_and_fails_e421_above_the_cap() {
+        let at_cap = format!("[{}]", vec!["1"; AST_JSON_MAX_VALUES - 1].join(","));
+        prescan_json(at_cap.as_bytes()).unwrap();
+        let over = format!("[{}]", vec!["1"; AST_JSON_MAX_VALUES].join(","));
+        let e = prescan_json(over.as_bytes()).unwrap_err();
+        assert_eq!(e.code, ErrorCode::AstInputTooLarge, "{e}");
+        assert!(e.message.contains("200,000"), "{e}");
+        // Object keys are not values; string contents are skipped.
+        let keys = format!(
+            "{{{}}}",
+            (0..AST_JSON_MAX_VALUES - 1)
+                .map(|i| format!("\"k{i}\":1"))
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+        prescan_json(keys.as_bytes()).unwrap();
+        prescan_json(br#"["[[[[{{{{", "\"]]]]"]"#).unwrap();
+    }
 }

@@ -432,6 +432,42 @@ impl TExpr {
         }
     }
 
+    /// Visits every sub-expression mutably (pre-order).
+    pub fn walk_mut(&mut self, f: &mut dyn FnMut(&mut TExpr)) {
+        f(self);
+        match &mut self.node {
+            Node::Lit(_)
+            | Node::Field(_)
+            | Node::Member(_)
+            | Node::EvalDate
+            | Node::ItemRef(_)
+            | Node::KeyRef(_) => {}
+            Node::Neg(e) | Node::Not(e) | Node::DateShift(e, ..) | Node::In(e, ..) => e.walk_mut(f),
+            Node::Bin(_, a, b) => {
+                a.walk_mut(f);
+                b.walk_mut(f);
+            }
+            Node::Between(a, b, c, _) => {
+                a.walk_mut(f);
+                b.walk_mut(f);
+                c.walk_mut(f);
+            }
+            Node::Call(_, args) | Node::TsWin { args, .. } => {
+                args.iter_mut().for_each(|a| a.walk_mut(f))
+            }
+            Node::Xs { args, by, .. } => {
+                args.iter_mut().for_each(|a| a.walk_mut(f));
+                by.iter_mut().for_each(|a| a.walk_mut(f));
+            }
+            Node::Cum { arg, .. }
+            | Node::Lag { arg, .. }
+            | Node::Of { arg, .. }
+            | Node::Fill { arg, .. } => {
+                arg.walk_mut(f);
+            }
+        }
+    }
+
     /// Whether the expression contains a node matching `pred`.
     pub fn any(&self, pred: &dyn Fn(&TExpr) -> bool) -> bool {
         let mut found = false;
@@ -577,9 +613,13 @@ impl TUniverse {
             TUniverse::PeersSector { .. } | TUniverse::PeersCurated { .. } => 200,
             TUniverse::All { .. } => 20_000,
             TUniverse::Screen { base, .. } | TUniverse::Primary { base } => base.estimate(),
-            TUniverse::Listing { base, .. } => base.estimate().saturating_mul(2),
+            // Upper bounds: computed in u128, clamped to u64::MAX.
+            TUniverse::Listing { base, .. } => {
+                u64::try_from(u128::from(base.estimate()) * 2).unwrap_or(u64::MAX)
+            }
             TUniverse::Set { op, l, r } => match op {
-                SetOp::Union => l.estimate().saturating_add(r.estimate()),
+                SetOp::Union => u64::try_from(u128::from(l.estimate()) + u128::from(r.estimate()))
+                    .unwrap_or(u64::MAX),
                 SetOp::Intersect => l.estimate().min(r.estimate()),
                 SetOp::Difference => l.estimate(),
             },

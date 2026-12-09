@@ -47,7 +47,38 @@ pub const MAX_CELLS: u64 = 50_000_000;
 /// Max periods per range.
 pub const MAX_PERIODS: i64 = 40;
 /// Max buckets for `xs.bucket`.
-pub const MAX_BUCKETS: i64 = 100;
+pub const MAX_BUCKETS: i64 = 1_000;
+/// Upper bound of step counts (`ts.lag`/`diff`/`pct_change`/`ret` `n`, `ts.ewm` halflife,
+/// `fill prev(n)`), equal to the `7830B` window limit (§4.6.12, `E109`).
+pub const MAX_STEPS: i64 = 7_830;
+/// Upper bound of `xs.top`/`xs.bottom` `n` (§4.6.12, `E109`).
+pub const MAX_TOP: i64 = 20_000;
+/// Upper bound of `|offset|` (§4.6.12, `E109`).
+pub const MAX_OFFSET: i64 = 400;
+
+/// Calendar days spanned by `n` units, `E121` on overflow.
+fn span_days(n: i64, unit: DUnit, span: Span) -> QResult<i64> {
+    approx_days(n, unit)
+        .ok_or_else(|| err(ErrorCode::InvalidDuration, span, "duration out of range"))
+}
+
+/// Checked addition of look-back days (`E127` on overflow; never clamped).
+fn add_days_checked(a: i64, b: i64, span: Span) -> QResult<i64> {
+    a.checked_add(b)
+        .ok_or_else(|| dates::out_of_range(span, "look-back window"))
+}
+
+/// `fill prev(n)` bound (`E109`).
+fn check_prev(n: u32, span: Span) -> QResult<()> {
+    if n == 0 || i64::from(n) > MAX_STEPS {
+        return Err(err(
+            ErrorCode::InvalidInteger,
+            span,
+            "`prev(n)` needs 1 <= n <= 7830",
+        ));
+    }
+    Ok(())
+}
 
 /// Python-side keyword arguments merged into the AST (`sq.query(q, as_of=..., ...)`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -160,6 +191,8 @@ pub fn check(ast: &QueryAst, probe: &DatasetProbe, kw: &QueryKwargs) -> QResult<
         ));
     }
     let ast = apply_kwargs(ast, kw)?;
+    // §4.6.12 (A1-r3): bound `let` expansion before anything is expanded.
+    super::bounds::check_let_expansion(&ast)?;
     let Some(as_of) = &ast.as_of else {
         return Err(QueryError::new(
             ErrorCode::MissingAsOf,
@@ -174,7 +207,7 @@ pub fn check(ast: &QueryAst, probe: &DatasetProbe, kw: &QueryKwargs) -> QResult<
             "malformed `as_of` instant",
         )
     })?;
-    let anchor = Anchor::new(ts);
+    let anchor = Anchor::new(ts, as_of.span)?;
     if let Some(ceiling) = kw.as_of_ceiling_ns {
         if anchor.as_of_ns() > ceiling {
             return Err(QueryError::new(
@@ -762,6 +795,7 @@ impl<'a> Checker<'a> {
             };
             // Query-level fill.
             if let Fill::Prev(n) = query_fill {
+                check_prev(n, ast.dates.as_ref().map_or(Span::default(), |d| d.span))?;
                 if !grouped && !self.item.has_fill && t.ty != Ty::Null {
                     let ty = t.ty;
                     t = TExpr::new(
@@ -772,9 +806,9 @@ impl<'a> Checker<'a> {
                         },
                     );
                     self.item.prefix = self.item.prefix.max(n as usize);
-                    self.lookback_days = self
-                        .lookback_days
-                        .max(approx_days(i64::from(n), self.step_unit(self.main_freq)));
+                    let days =
+                        span_days(i64::from(n), self.step_unit(self.main_freq), it.expr.span)?;
+                    self.lookback_days = self.lookback_days.max(days);
                 }
             }
             if let Some(p) = cal_prefix.get_mut(cal) {
@@ -911,10 +945,10 @@ impl<'a> Checker<'a> {
         }
         let periods = self.multi.as_ref().map_or(1, |(s, _, _)| s.count().max(1)) as u64;
         let cells = n_dates
-            .saturating_mul(universe.estimate())
-            .saturating_mul((items.len() + keys.len() + 2) as u64)
-            .saturating_mul(periods);
-        if cells > MAX_CELLS {
+            .checked_mul(universe.estimate())
+            .and_then(|x| x.checked_mul((items.len() + keys.len() + 2) as u64))
+            .and_then(|x| x.checked_mul(periods));
+        if cells.is_none_or(|c| c > MAX_CELLS) {
             return Err(QueryError::too_large(
                 "estimated output larger than 50,000,000 cells",
                 Span::default(),
@@ -932,6 +966,16 @@ impl<'a> Checker<'a> {
             sel: *sel,
             item: items.iter().position(|i| i.multi).unwrap_or(0),
         });
+        // The parser enforces this for text; an AST that arrived as JSON is checked here.
+        if let Some(l) = ast.limit {
+            if !(1..=super::parser::MAX_LIMIT).contains(&l) {
+                return Err(QueryError::new(
+                    ErrorCode::InvalidInteger,
+                    Span::default(),
+                    "`limit n` needs 1 <= n <= 20000",
+                ));
+            }
+        }
         Ok(TQuery {
             anchor: self.anchor,
             pit: self.pit,
@@ -1349,7 +1393,7 @@ impl<'a> Checker<'a> {
                 let base = self.universe(base, depth + 1)?;
                 self.need(DatasetId::EntityMap, u.span)?;
                 self.need(DatasetId::RawOhlcv, u.span)?;
-                self.lookback_days = self.lookback_days.max(approx_days(63, DUnit::B));
+                self.lookback_days = self.lookback_days.max(span_days(63, DUnit::B, u.span)?);
                 TUniverse::Primary {
                     base: Box::new(base),
                 }
@@ -1396,13 +1440,16 @@ impl<'a> Checker<'a> {
                 let d: Date = v
                     .parse()
                     .map_err(|_| err(ErrorCode::InvalidDate, e.span, "impossible calendar date"))?;
+                let d = dates::check_date(d, e.span, "date literal")?;
                 TExpr::new(Ty::Date, Node::Lit(Lit::Date(d)))
             }
             ExprKind::Ts { v } => {
                 let ts: Timestamp = v
                     .parse()
                     .map_err(|_| err(ErrorCode::InvalidTimestamp, e.span, "malformed timestamp"))?;
-                let ns = i64::try_from(ts.as_nanosecond()).unwrap_or(i64::MAX);
+                let ns = i64::try_from(ts.as_nanosecond())
+                    .map_err(|_| dates::out_of_range(e.span, "timestamp literal"))?;
+                dates::check_date(dates::utc_date(ts), e.span, "timestamp literal")?;
                 TExpr::new(Ty::Ts, Node::Lit(Lit::Ts(ns)))
             }
             ExprKind::Fiscal { .. } => {
@@ -1805,7 +1852,7 @@ impl<'a> Checker<'a> {
             }
             Builtin::TsEwm => {
                 let x = self.num_arg(&bound, 0, &arg_cx, span)?;
-                let hl = int_arg(&bound, 1, span, 1, 100_000)?;
+                let hl = int_arg(&bound, 1, span, 1, MAX_STEPS)?;
                 let decay = 0.5f64.powf(1.0 / hl as f64);
                 Ok(TExpr::new(
                     Ty::F64,
@@ -1816,8 +1863,8 @@ impl<'a> Checker<'a> {
                 ))
             }
             Builtin::TsLag => {
-                let n = int_arg(&bound, 1, span, 1, 7_830)?;
-                let cxl = self.lag_cx(&arg_cx, n);
+                let n = int_arg(&bound, 1, span, 1, MAX_STEPS)?;
+                let cxl = self.lag_cx(&arg_cx, n, span)?;
                 let x = self.any_arg(&bound, 0, &cxl, span)?;
                 Ok(TExpr::new(
                     x.ty,
@@ -1829,8 +1876,8 @@ impl<'a> Checker<'a> {
                 ))
             }
             Builtin::TsDiff | Builtin::TsPctChange => {
-                let n = opt_int_arg(&bound, 1, span, 1, 7_830)?.unwrap_or(1);
-                let cxl = self.lag_cx(&arg_cx, n);
+                let n = opt_int_arg(&bound, 1, span, 1, MAX_STEPS)?.unwrap_or(1);
+                let cxl = self.lag_cx(&arg_cx, n, span)?;
                 let x = self.num_arg(&bound, 0, &cxl, span)?;
                 let lag = TExpr::new(
                     x.ty,
@@ -1859,8 +1906,8 @@ impl<'a> Checker<'a> {
                 }
             }
             Builtin::TsRet => {
-                let n = int_arg(&bound, 0, span, 1, 7_830)?;
-                let cxl = self.lag_cx(&arg_cx, n);
+                let n = int_arg(&bound, 0, span, 1, MAX_STEPS)?;
+                let cxl = self.lag_cx(&arg_cx, n, span)?;
                 let x = match bound.get(1).and_then(Option::as_ref) {
                     Some(_) => self.num_arg(&bound, 1, &cxl, span)?,
                     None => self.default_field("px.close", span, &cxl)?,
@@ -1945,20 +1992,25 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn lag_cx(&mut self, cx: &Cx, n: i64) -> Cx {
+    fn lag_cx(&mut self, cx: &Cx, n: i64, span: Span) -> QResult<Cx> {
         let mut c = cx.clone();
-        c.lag_steps += usize::try_from(n).unwrap_or(0);
+        let steps = usize::try_from(n)
+            .map_err(|_| err(ErrorCode::InvalidInteger, span, "step count out of range"))?;
+        c.lag_steps = c
+            .lag_steps
+            .checked_add(steps)
+            .ok_or_else(|| err(ErrorCode::InvalidInteger, span, "step count out of range"))?;
         let unit = if cx.in_window {
             DUnit::B
         } else {
             self.step_unit(self.main_freq)
         };
-        c.lookback += approx_days(n, unit);
+        c.lookback = add_days_checked(c.lookback, span_days(n, unit, span)?, span)?;
         self.lookback_days = self.lookback_days.max(c.lookback);
         if !cx.in_window {
             self.item.prefix = self.item.prefix.max(c.lag_steps);
         }
-        c
+        Ok(c)
     }
 
     fn default_field(&mut self, id: &str, span: Span, cx: &Cx) -> QResult<TExpr> {
@@ -2063,7 +2115,7 @@ impl<'a> Checker<'a> {
             }
         };
         check_duration(n, unit, sp)?;
-        let days = approx_days(n, unit);
+        let days = span_days(n, unit, sp)?;
         Ok((
             if unit == DUnit::B {
                 Window::Weekdays(n)
@@ -2091,7 +2143,7 @@ impl<'a> Checker<'a> {
         let (win, days) = self.window(b, w_idx, span)?;
         let mut wcx = cx.clone();
         wcx.in_window = true;
-        wcx.lookback += days;
+        wcx.lookback = add_days_checked(wcx.lookback, days, span)?;
         self.lookback_days = self.lookback_days.max(wcx.lookback);
         let op = match name {
             "ts.avg" => TsOp::Avg,
@@ -2167,6 +2219,12 @@ impl<'a> Checker<'a> {
         cx: &Cx,
         arg_cx: &Cx,
     ) -> QResult<TExpr> {
+        if cx.in_window || cx.lag_steps > 0 {
+            let note = "xs.* inside a ts.* window or step function ranges over the universe membership valid at each observation date t, as known at the cut-off of d".to_owned();
+            if !self.notes.contains(&note) {
+                self.notes.push(note);
+            }
+        }
         if cx.in_of {
             return Err(err(
                 ErrorCode::CrossSectionInsideLookup,
@@ -2193,11 +2251,11 @@ impl<'a> Checker<'a> {
             "xs.neutralize" => XsOp::Neutralize,
             "xs.top" => {
                 idx_by = 2;
-                XsOp::Top(int_arg(b, 1, span, 1, 20_000)?)
+                XsOp::Top(int_arg(b, 1, span, 1, MAX_TOP)?)
             }
             "xs.bottom" => {
                 idx_by = 2;
-                XsOp::Bottom(int_arg(b, 1, span, 1, 20_000)?)
+                XsOp::Bottom(int_arg(b, 1, span, 1, MAX_TOP)?)
             }
             "xs.avg" => XsOp::Avg,
             "xs.sum" => XsOp::Sum,
@@ -2611,6 +2669,7 @@ impl<'a> Checker<'a> {
                 ));
             };
             if let Fill::Prev(n) = f {
+                check_prev(*n, *psp)?;
                 if cx.in_screen || cx.grouped {
                     return Err(err(
                         ErrorCode::UnknownParameter,
@@ -2625,9 +2684,10 @@ impl<'a> Checker<'a> {
                 } else {
                     self.step_unit(self.item.freq.map_or(self.main_freq, |x| x.0))
                 };
-                self.lookback_days = self
-                    .lookback_days
-                    .max(cx.lookback + approx_days(i64::from(*n), unit));
+                let days = span_days(i64::from(*n), unit, *psp)?;
+                self.lookback_days =
+                    self.lookback_days
+                        .max(add_days_checked(cx.lookback, days, *psp)?);
                 if !cx.in_window {
                     self.item.prefix = self.item.prefix.max(cx.lag_steps + *n as usize);
                 }
@@ -3073,6 +3133,13 @@ impl<'a> Checker<'a> {
         }
         let max_fwd = if period_q == Some(true) { 8 } else { 5 };
         let check_off = |v: i64, sp: Span| -> QResult<()> {
+            if v.checked_abs().is_none_or(|a| a > MAX_OFFSET) {
+                return Err(err(
+                    ErrorCode::InvalidInteger,
+                    sp,
+                    "`offset` is limited to -400..400",
+                ));
+            }
             if forward {
                 if v <= 0 {
                     return Err(err(
@@ -3095,11 +3162,6 @@ impl<'a> Checker<'a> {
                     "actuals cannot look forward: `offset` must be <= 0",
                 )
                 .with_hint("use `est.*` fields for forward periods"));
-            } else if v < -(MAX_PERIODS * 4) {
-                return Err(QueryError::too_large(
-                    "offset further back than the catalog keeps",
-                    sp,
-                ));
             }
             Ok(())
         };
@@ -3129,9 +3191,10 @@ impl<'a> Checker<'a> {
                     check_off(*a, *sp)?;
                     check_off(*b, *sp)?;
                     if b - a + 1 > MAX_PERIODS {
-                        return Err(QueryError::too_large(
-                            "period ranges are limited to 40 periods",
+                        return Err(err(
+                            ErrorCode::InvalidInteger,
                             *sp,
+                            "`offset` ranges are limited to 40 periods",
                         ));
                     }
                     PeriodSel::OffsetRange(*a, *b)
@@ -3582,7 +3645,7 @@ fn opt_int_arg(
     })?;
     if v < lo || v > hi {
         return Err(err(
-            ErrorCode::ParameterTypeMismatch,
+            ErrorCode::InvalidInteger,
             bv.span(),
             format!("integer out of range {lo}..{hi}"),
         ));

@@ -135,6 +135,8 @@ impl Params {
 enum Part {
     Static(&'static str),
     Int(i64),
+    /// A compiler-generated count (CTE index, column index, window size).
+    Count(usize),
     Param(ParamRef),
     /// Host-provided glob literal (already validated, rendered quoted).
     Path(String),
@@ -175,7 +177,8 @@ impl Sql {
 
     /// Appends a compiler-generated count.
     pub fn u(&mut self, v: usize) -> &mut Self {
-        self.n(i64::try_from(v).unwrap_or(i64::MAX))
+        self.parts.push(Part::Count(v));
+        self
     }
 
     /// Appends a bound parameter.
@@ -235,6 +238,9 @@ impl Sql {
             match p {
                 Part::Static(s) => out.push_str(s),
                 Part::Int(v) => {
+                    let _ = write!(out, "{v}");
+                }
+                Part::Count(v) => {
                     let _ = write!(out, "{v}");
                 }
                 Part::Param(ParamRef(i, cast)) => {
