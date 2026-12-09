@@ -20,10 +20,13 @@ const HALT = /\b(trading halt|halts? trading|trading (is )?(halted|suspended)|ci
 const RATE_SUBJECT = /\b(policy rate|interest rates?|rates?|selic|copom|fomc|fed funds|deposit (facility )?rate|refinancing rate|taxa b[aá]sica|juros)\b/i;
 const RATE_ACTION =
   /\b(cuts?|hikes?|raises?|lowers?|holds?|keeps?|leaves?|maintains?|unchanged|decision|decides?|reduz|reduces?|eleva|mant[eé]m|corta)\b/i;
+/** Titles a bank uses only for its rate decision (the Fed's "FOMC statement", the ECB's "Monetary policy decisions"). */
+const DECISION_TITLE = /\b(FOMC statement|monetary policy decisions?|Copom statement|comunicado do Copom)\b/i;
 const MATERIAL_FACT = /\b(material fact|fato relevante)\b/i;
 const EIGHT_K_ITEM = /\b8-K\b.*\bitems?\s*(1\.0[1-5]|2\.0[1-6]|5\.02)\b/i;
 const EARNINGS = /\b(earnings|quarterly results|(first|second|third|fourth)[- ]quarter results|Q[1-4] results|results above|results below|resultados? (do|trimestr))/i;
-const GUIDANCE = /\b(guidance|outlook (raised|cut|lowered)|raises (its )?(forecast|outlook)|cuts (its )?(forecast|outlook)|profit warning)\b/i;
+const GUIDANCE =
+  /\b((raises?|cuts?|lowers?|reaffirms?|withdraws?|issues?|boosts?|trims?)( its)?( full[- ]year| annual| quarterly)? (guidance|outlook|forecast)|guidance (raised|cut|lowered|withdrawn)|profit warning)\b/i;
 const RATING = /\b(downgrades?d?|upgrades?d?|rating (action|cut|raised|affirmed|outlook)|credit rating|outlook to (negative|positive|stable))\b/i;
 const MACRO_RELEASE =
   /\b(CPI|consumer prices?|inflation|IPCA|GDP|PIB|payrolls?|unemployment|jobless|PMI|retail sales|industrial production|trade balance|producer prices|PPI)\b/i;
@@ -42,7 +45,7 @@ export function severityOf(item: SeverityInput, coverage: ReadonlySet<string> = 
   if (
     item.category === "Breaking" ||
     HALT.test(h) ||
-    (cb && RATE_SUBJECT.test(h) && RATE_ACTION.test(h)) ||
+    (cb && ((RATE_SUBJECT.test(h) && RATE_ACTION.test(h)) || DECISION_TITLE.test(h))) ||
     ((item.category === "Filings" || item.sourceClass === "Filing") && MATERIAL_FACT.test(h)) ||
     EIGHT_K_ITEM.test(h)
   ) {

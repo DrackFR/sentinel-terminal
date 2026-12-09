@@ -204,7 +204,7 @@ describe("CENB", () => {
     const w = mount(ctx, host);
     await settle();
     expect(host.textContent).toContain("Fed funds target range");
-    expect(host.textContent).toContain("Last decision");
+    expect(host.textContent).toContain("Last rate change");
     expect(host.textContent).toContain("Next decision");
     expect(host.textContent).toContain("Demo data");
     expect(host.textContent).toContain("Related functions");

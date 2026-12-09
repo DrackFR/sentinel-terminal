@@ -265,7 +265,7 @@ export function mountNews(container: HTMLElement, ctx: WidgetMountContext): { un
       tickers.append(chip.el);
     });
     const parts2: HTMLElement[] = [head, title, tickers];
-    if (it.summary !== null && it.summary !== "") parts2.push(h("p", "mon-news__story-summary", it.summary));
+    if (it.summary !== null && it.summary !== "" && it.summary.trim() !== it.headline.trim()) parts2.push(h("p", "mon-news__story-summary", it.summary));
     if (it.url !== null) {
       if (it.url.startsWith("https://") && ctx.openExternalUrl !== undefined) {
         const open = h("button", "mon-link", "Open source");

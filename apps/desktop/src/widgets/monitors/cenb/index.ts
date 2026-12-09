@@ -4,6 +4,7 @@
 // `cb.<bank>`, through the pack's DEMO adapter. A missing series shows "—" with its provenance; nothing is
 // invented. Kalshi (market-implied path), members, speeches and publications are not in v1 (A3).
 import type { WidgetMountContext } from "../../../registry/contracts";
+import { getLogger } from "../../../telemetry/logger";
 import { DataTable, type Column } from "../../../ui/DataTable";
 import { DemoBadge } from "../../../ui/DemoBadge";
 import { EmptyState } from "../../../ui/EmptyState";
@@ -54,7 +55,11 @@ import {
   type ForecastRowId,
 } from "./model";
 
+const log = getLogger("widgets.monitors");
+
 export const CENB_POLL_MS = 300_000;
+/** Re-ask cadence after a failed answer (the host may still be starting). */
+export const CENB_ERROR_POLL_MS = 10_000;
 export const CENB_REFRESH_POLL_MS = 3_000;
 export const CENB_HOST_LEAD = "Central bank data is unavailable.";
 export const CENB_HOST_REST = "The Sentinel host did not answer; CENB asks again on its own.";
@@ -100,6 +105,16 @@ const RELATED: readonly [string, string, string?][] = [
   ["N", "Central-bank news", "CB"],
 ];
 
+function hostCode(err: unknown): string {
+  if (typeof err === "object" && err !== null) {
+    const e = err as { kind?: unknown; detail?: { code?: unknown }; message?: unknown };
+    if (e.kind === "host" && typeof e.detail?.code === "string") return e.detail.code;
+    if (typeof e.kind === "string") return e.kind;
+    if (typeof e.message === "string") return e.message.slice(0, 80);
+  }
+  return "unknown";
+}
+
 const fmtPct = (v: number | null, dp = 2): string => (v === null ? DASH : `${fmtNumber(v, { dp })}%`);
 const fmtBp = (v: number | null): string => (v === null ? DASH : v === 0 ? "0" : `${v > 0 ? "+" : ""}${fmtNumber(v, { dp: 0 })}`);
 
@@ -111,7 +126,7 @@ export function mountCenb(container: HTMLElement, ctx: WidgetMountContext): { un
   const data = new Map<CbBank, BankData>();
   let news: NewsRow[] = [];
   let demo = false;
-  let hostError = false;
+  let hostError: string | null = null;
   let visible = true;
   let unmounted = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -217,6 +232,8 @@ export function mountCenb(container: HTMLElement, ctx: WidgetMountContext): { un
     }
     const unit = m.unit.startsWith("%") ? m.unit.replace(/^%/, "%") : ` ${m.unit}`;
     const el = h("span", "", m.unit.startsWith("%") ? `${fmtNumber(m.value, { dp })}${unit}` : `${fmtNumber(m.value, { dp })}${unit}`);
+    // A value older than 90 days says so next to it (for example a source that stopped updating).
+    if (m.date !== null && nowMs() - Date.parse(m.date) > 90 * 86_400_000) el.append(h("span", "mon-muted", ` (${m.date.slice(0, 7)})`));
     el.title = [m.label, m.date !== null ? `as of ${m.date}` : "", m.source ?? ""].filter((x) => x !== "").join(" · ");
     return el;
   };
@@ -268,10 +285,17 @@ export function mountCenb(container: HTMLElement, ctx: WidgetMountContext): { un
       { key: "Market-implied", value: DASH },
     ];
     const split = h("div", "mon-cenb__split");
-    split.append(kv("Last decision", lastRows), kv("Next decision", nextRows));
+    // `cb.decisions` is derived from the policy-rate series, so it lists rate changes; holds are not visible.
+    split.append(kv("Last rate change", lastRows), kv("Next decision", nextRows));
     const split2 = h("div", "mon-cenb__split");
     split2.append(operationsBlock(), expectationsBlock());
-    return [split, split2, forecastBlock()];
+    const blocks: HTMLElement[] = [split, split2, forecastBlock()];
+    const metrics = d?.metrics ?? [];
+    if (metrics.length > 0 && metrics.every((m) => m.value === null)) {
+      const reasons = [...new Set(metrics.map((m) => missingReason(m.reason, bank)))];
+      blocks.unshift(temp(Statement({ lead: `No ${BANK_LABEL[bank]} data yet.`, rest: reasons.join("; "), size: "sm" })).el);
+    }
+    return blocks;
   };
 
   const operationsBlock = (): HTMLElement =>
@@ -435,7 +459,7 @@ export function mountCenb(container: HTMLElement, ctx: WidgetMountContext): { un
     for (const c of transient.splice(0)) c.destroy();
     renderHeader();
     const view = NAV.find((n) => n.id === navId)?.view ?? "overview";
-    if (hostError && cur() === undefined) main.replaceChildren(temp(EmptyState({ lead: CENB_HOST_LEAD, rest: CENB_HOST_REST })).el);
+    if (hostError !== null && cur() === undefined) main.replaceChildren(temp(EmptyState({ lead: CENB_HOST_LEAD, rest: `${CENB_HOST_REST} (${hostError})` })).el);
     else if (view === "overview") main.replaceChildren(...overview());
     else if (view === "decisions") main.replaceChildren(decisionsTable());
     else if (view === "calendar") main.replaceChildren(eventsTable());
@@ -482,16 +506,18 @@ export function mountCenb(container: HTMLElement, ctx: WidgetMountContext): { un
       const d = await fetchBank(b, now);
       if (mine !== seq || unmounted) return;
       data.set(b, d);
-      hostError = false;
+      hostError = null;
       try {
         news = decodeNewsBacklog(await queryUniverseDataset(hub, DS_NEWS_BACKLOG, `cb.${b.toLowerCase()}`, now, { limit: "200" })).sort((x, y) => y.publishedMs - x.publishedMs);
       } catch {
         news = [];
       }
       if (tab === "all") await loadAll();
-    } catch {
+    } catch (err) {
       if (mine !== seq) return;
-      hostError = true;
+      const code = hostCode(err);
+      if (code !== hostError) log.info("cenb snapshot unavailable", { code, bank: b });
+      hostError = code;
     }
     render();
   };
@@ -514,7 +540,8 @@ export function mountCenb(container: HTMLElement, ctx: WidgetMountContext): { un
     if (timer !== undefined) clearTimeout(timer);
     timer = undefined;
     if (unmounted || !visible || demo) return;
-    timer = setTimeout(() => void load().then(schedule), cur()?.refreshing === true ? CENB_REFRESH_POLL_MS : CENB_POLL_MS);
+    const delay = hostError !== null ? CENB_ERROR_POLL_MS : cur()?.refreshing === true ? CENB_REFRESH_POLL_MS : CENB_POLL_MS;
+    timer = setTimeout(() => void load().then(schedule), delay);
   };
 
   function setBank(b: CbBank): void {
