@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "maintainer": "Tech Lead orchestrator (Architect role). Hand-maintained development ledger; see SPEC-0019 §4.2 for the schema.",
-  "updated_at": "2026-12-08T23:45:00Z",
+  "updated_at": "2026-12-09T00:30:00Z",
   "waves": [
     {
       "id": 0,
@@ -1105,6 +1105,11 @@
       "date": "2026-12-08",
       "by": "human",
       "text": "Machine resource budget: one shared cargo target, one compiling agent at a time, read-only reviewers that do not build, no scratch clones, cleanup after each merge; prebuilt DuckDB for dev."
+    },
+    {
+      "date": "2026-12-08",
+      "by": "architect",
+      "text": "Issue #27 item 8 accepted risk (SPEC-0006 Erratum E1.3, proposed, pending owner sign-off): IpcError::from_storage keeps logging the full StorageError at warn on target sentinel::ipc, and that message may contain local filesystem paths (and the user name in them). The WebView still gets only the stable variant name (SPEC-0006 §4.3). The desktop installs no tracing subscriber today, so the event goes nowhere. Whichever Spec first installs a tracing subscriber or file sink in the desktop must decide path and user-name redaction for sentinel::ipc warnings."
     }
   ],
   "open_risks": [
