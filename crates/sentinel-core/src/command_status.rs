@@ -32,19 +32,34 @@ use crate::commands::CommandStatus;
 /// feeds (Fed always; ECB / BCB / IBGE with personal-use sources on); `CENB` shows the BCB, Fed
 /// (FRED key) and ECB (DBnomics) figures, decisions, calendar and forecasts. `N` stays planned
 /// (no ticker-resolved news source yet).
+/// Derivatives / FX batch E (SPEC-0021 A5, verified in the built app on a Dev profile): `OMON`
+/// shows a US option chain by expiry and `OVD` its volume, open interest and IV smiles
+/// (personal-use Yahoo; B3 options are not covered); `OVME` prices an option with
+/// Black-Scholes-Merton and solves its implied volatility from the chain's inputs; `FX` shows
+/// majors and BRL crosses (personal-use Yahoo, keyless BCB PTAX for USD/EUR) with a cross
+/// matrix; `HYPE`, `DOM` and `TAS` show a Hyperliquid perpetual's context and funding, book and
+/// trades; `ALLQ` shows a coin across Binance and Hyperliquid and a share across its listings.
 pub const PROMOTIONS: &[(&str, CommandStatus)] = &[
+    ("ALLQ", CommandStatus::Implemented),
     ("CENB", CommandStatus::Implemented),
     ("CRYP", CommandStatus::Implemented),
     ("DES", CommandStatus::Implemented),
+    ("DOM", CommandStatus::Implemented),
     ("ECAL", CommandStatus::Implemented),
     ("FA", CommandStatus::Implemented),
+    ("FX", CommandStatus::Implemented),
     ("G", CommandStatus::Implemented),
     ("GLCO", CommandStatus::Implemented),
     ("GRID", CommandStatus::Implemented),
+    ("HYPE", CommandStatus::Implemented),
     ("IMAP", CommandStatus::Implemented),
     ("KEYS", CommandStatus::Implemented),
     ("MECO", CommandStatus::Implemented),
     ("MOST", CommandStatus::Implemented),
+    ("OMON", CommandStatus::Implemented),
+    ("OVD", CommandStatus::Implemented),
+    ("OVME", CommandStatus::Implemented),
+    ("TAS", CommandStatus::Implemented),
     ("TOP", CommandStatus::Implemented),
     ("WEI", CommandStatus::Implemented),
 ];
@@ -111,18 +126,26 @@ mod tests {
         assert_eq!(
             PROMOTIONS,
             &[
+                ("ALLQ", CommandStatus::Implemented),
                 ("CENB", CommandStatus::Implemented),
                 ("CRYP", CommandStatus::Implemented),
                 ("DES", CommandStatus::Implemented),
+                ("DOM", CommandStatus::Implemented),
                 ("ECAL", CommandStatus::Implemented),
                 ("FA", CommandStatus::Implemented),
+                ("FX", CommandStatus::Implemented),
                 ("G", CommandStatus::Implemented),
                 ("GLCO", CommandStatus::Implemented),
                 ("GRID", CommandStatus::Implemented),
+                ("HYPE", CommandStatus::Implemented),
                 ("IMAP", CommandStatus::Implemented),
                 ("KEYS", CommandStatus::Implemented),
                 ("MECO", CommandStatus::Implemented),
                 ("MOST", CommandStatus::Implemented),
+                ("OMON", CommandStatus::Implemented),
+                ("OVD", CommandStatus::Implemented),
+                ("OVME", CommandStatus::Implemented),
+                ("TAS", CommandStatus::Implemented),
                 ("TOP", CommandStatus::Implemented),
                 ("WEI", CommandStatus::Implemented),
             ]
