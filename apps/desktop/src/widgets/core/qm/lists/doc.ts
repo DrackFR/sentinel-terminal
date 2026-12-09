@@ -52,8 +52,14 @@ export interface ListsStoreOptions {
 export type RenameResult = { readonly ok: true; readonly name: string } | { readonly ok: false; readonly statement: string };
 
 export interface ListsStore {
-  /** List names in display order; seeds `MAIN` (or the seed list) when `__order` is absent or empty. */
+  /**
+   * List names in display order. When `__order` is absent, unreadable or empty it is rebuilt from
+   * the lists that exist (`MAIN`, the seed list's name); only when none exists is `MAIN` (or the seed
+   * list) written. An existing readable list is never overwritten.
+   */
   names(): Promise<string[]>;
+  /** The first list in display order, read without writing anything (null when none exists). */
+  peek(): Promise<QuoteListDocV1 | null>;
   /** The stored list, or null when absent or unreadable. */
   load(name: string): Promise<QuoteListDocV1 | null>;
   /** Writes `doc` under `doc.name` and appends the name to `__order` when new. */
@@ -62,7 +68,7 @@ export interface ListsStore {
   create(raw: string): Promise<{ readonly ok: true; readonly doc: QuoteListDocV1 } | { readonly ok: false; readonly statement: string }>;
   /** Renames `from` to the first free name for `raw`, keeping its place in the order. */
   rename(from: string, raw: string): Promise<RenameResult>;
-  /** Deletes the list; the last list deleted re-seeds an empty `MAIN`. */
+  /** Deletes the list; the last list deleted re-seeds an empty `MAIN` (unless a readable `MAIN` exists). */
   delete(name: string): Promise<void>;
   /** Persists a display order (unknown names dropped, missing names appended). */
   reorder(names: readonly string[]): Promise<string[]>;
@@ -86,6 +92,23 @@ export function createListsStore(store: UserStateStore, options: ListsStoreOptio
   };
   const writeOrder = (names: readonly string[]): Promise<void> => store.put(LISTS_NS, ORDER_KEY, JSON.stringify(names));
 
+  const exists = async (name: string): Promise<boolean> => parseListDoc(await store.get(LISTS_NS, name), name) !== null;
+
+  /**
+   * The display order: `__order` when readable and non-empty (`stored`), else the lists that exist
+   * among the names this store can know without a key listing (`MAIN`, the seed list's name).
+   */
+  const current = async (): Promise<{ names: string[]; stored: boolean }> => {
+    const order = await readOrder();
+    if (order !== null && order.length > 0) return { names: order, stored: true };
+    const found: string[] = [];
+    for (const n of new Set([DEFAULT_LIST_NAME, ...(options.seed !== undefined ? [options.seed.name] : [])])) {
+      if (await exists(n)) found.push(n);
+    }
+    if (found.length > 0) log.warn("qm.lists order rebuilt", { key: ORDER_KEY });
+    return { names: found, stored: false };
+  };
+
   const seed = async (): Promise<string[]> => {
     const doc = options.seed ?? emptyList(DEFAULT_LIST_NAME);
     await store.put(LISTS_NS, doc.name, serializeListDoc(doc));
@@ -94,14 +117,17 @@ export function createListsStore(store: UserStateStore, options: ListsStoreOptio
   };
 
   const names = async (): Promise<string[]> => {
-    const order = await readOrder();
-    return order === null || order.length === 0 ? seed() : order;
+    const c = await current();
+    if (c.stored) return c.names;
+    if (c.names.length === 0) return seed();
+    await writeOrder(c.names);
+    return c.names;
   };
 
   const save = async (doc: QuoteListDocV1): Promise<void> => {
     await store.put(LISTS_NS, doc.name, serializeListDoc(doc));
-    const order = (await readOrder()) ?? [];
-    if (!order.includes(doc.name)) await writeOrder([...order, doc.name]);
+    const c = await current();
+    if (!c.stored || !c.names.includes(doc.name)) await writeOrder(c.names.includes(doc.name) ? c.names : [...c.names, doc.name]);
   };
 
   const pickName = async (raw: string, except?: string): Promise<NameResult | { ok: false; statement: string }> => {
@@ -115,6 +141,10 @@ export function createListsStore(store: UserStateStore, options: ListsStoreOptio
 
   return {
     names,
+    async peek() {
+      const first = (await current()).names[0];
+      return first === undefined ? null : parseListDoc(await store.get(LISTS_NS, first), first);
+    },
     async load(name) {
       return parseListDoc(await store.get(LISTS_NS, name), name);
     },
@@ -138,12 +168,12 @@ export function createListsStore(store: UserStateStore, options: ListsStoreOptio
       return { ok: true, name: picked.name };
     },
     async delete(name) {
+      const before = (await current()).names;
       await store.delete(LISTS_NS, name);
-      const order = ((await readOrder()) ?? []).filter((n) => n !== name);
+      const order = before.filter((n) => n !== name);
       if (order.length === 0) {
-        const doc = emptyList(DEFAULT_LIST_NAME);
-        await store.put(LISTS_NS, doc.name, serializeListDoc(doc));
-        await writeOrder([doc.name]);
+        if (!(await exists(DEFAULT_LIST_NAME))) await store.put(LISTS_NS, DEFAULT_LIST_NAME, serializeListDoc(emptyList(DEFAULT_LIST_NAME)));
+        await writeOrder([DEFAULT_LIST_NAME]);
       } else {
         await writeOrder(order);
       }

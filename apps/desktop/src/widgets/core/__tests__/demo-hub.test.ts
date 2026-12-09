@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ArrowQueryRequest, DataHubClient, OhlcvArrowQuery } from "../../../registry/contracts";
 import { decodeLatestQuote, decodeOhlcv, decodeQuoteRows, encodeRows } from "../data/arrow";
 import { DATASET_SCHEMAS, decodeEps, decodeProfile, queryDataset } from "../data/datasets";
-import { DEMO_TICK_MS, demoOhlcv, isDemoFrozen, isIntervalRejection, withDemoFallback } from "../data/demo-hub";
+import { DEMO_TICK_MS, demoOhlcv, isDemoFrozen, isDemoStateMode, isIntervalRejection, withDemoFallback } from "../data/demo-hub";
 import { DEMO_QM_LIST, demoSecurityBySymbol } from "../data/demo-securities";
 import { demoDataset } from "../data/fixtures";
 import type { FreshnessMeta } from "../data/types";
@@ -242,6 +242,44 @@ describe("withDemoFallback: determinism and demo frames", () => {
     const err = { kind: "invalid_topic", detail: { topic: "news:stream:x" } };
     const hub = withDemoFallback({ ...mockHub(), subscribeTopic: () => Promise.reject(err) }, { frozen: true });
     await expect(hub.subscribeTopic("news:stream:x", () => undefined)).rejects.toBe(err);
+  });
+});
+
+describe("mockDetected / isDemoStateMode (demo mode for user state = frozen or condition (a) only)", () => {
+  it("a mock frame or a zero-length query sets mockDetected once and notifies; isDemoStateMode follows", async () => {
+    for (const via of ["frame", "query"] as const) {
+      const hub = withDemoFallback(mockHub(), { frozen: false });
+      const seen: number[] = [];
+      hub.onMockDetected(() => seen.push(1));
+      expect(hub.mockDetected).toBe(false);
+      expect(isDemoStateMode(hub, false)).toBe(false);
+      if (via === "frame") {
+        const unsub = await hub.subscribeTopic("news:stream:x", () => undefined); // no fixture: still the mock
+        await flush();
+        await unsub();
+      } else {
+        await queryDataset(hub, "macro.unknown", "x", {}, AS_OF); // no fixture: still the mock
+      }
+      expect(hub.mockDetected).toBe(true);
+      await queryDataset(hub, "ref.profile", FIGI, {}, AS_OF);
+      expect(seen).toEqual([1]);
+      expect(isDemoStateMode(hub, false)).toBe(true);
+      hub.dispose();
+    }
+  });
+
+  it("a real hub rejecting with not_ready / invalid_topic (condition (b)) is demo-served but NOT demo mode for user state", async () => {
+    const real: DataHubClient = { ...fakeRealHub(realProfile), subscribeTopic: () => Promise.reject({ kind: "not_ready", detail: { component: "datahub" } }) };
+    const hub = withDemoFallback(real, { frozen: false });
+    await queryDataset(hub, "est.eps", FIGI, {}, AS_OF);
+    const unsub = await hub.subscribeTopic(`market:quote:${FIGI}`, () => undefined);
+    await flush();
+    expect(hub.demoServed).toBe(true);
+    expect(hub.mockDetected).toBe(false);
+    expect(isDemoStateMode(hub, false)).toBe(false);
+    expect(isDemoStateMode(hub, true)).toBe(true); // the frozen demo workspace always is
+    await unsub();
+    hub.dispose();
   });
 });
 

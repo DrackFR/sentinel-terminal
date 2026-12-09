@@ -55,10 +55,19 @@ afterEach(() => {
 });
 
 describe("resolveUserState (C4 / demo / localStorage)", () => {
-  it("prefers the C4 store when present (demo or not)", () => {
+  it("uses the C4 store when present outside demo mode; in demo mode the memory store, never C4 (§4.6)", async () => {
     const c4 = createMemoryUserState();
-    expect(resolveUserState(ctx(c4), true)).toBe(c4);
+    const put = vi.spyOn(c4, "put");
+    const del = vi.spyOn(c4, "delete");
     expect(resolveUserState(ctx(c4), false)).toBe(c4);
+    const demo = resolveUserState(ctx(c4), true);
+    expect(demo).not.toBe(c4);
+    expect(demo).toBe(resolveUserState(ctx(), true)); // the module-level demo store
+    await demo.put("qm.lists", "MAIN", '{"v":1}');
+    await demo.delete(DRAWINGS_NS, SEEDED_KEY);
+    expect(put).not.toHaveBeenCalled();
+    expect(del).not.toHaveBeenCalled();
+    expect(await c4.get("qm.lists", "MAIN")).toBeUndefined();
   });
 
   it("demo store never touches localStorage", async () => {

@@ -1,6 +1,6 @@
-// C4 user state (SPEC-0008 §4.1 C4, §4.6): the shell's SQLite store when present; in demo mode a
-// module-level in-memory store seeded with the fixture's 3 G drawings (never persisted); otherwise
-// a localStorage adapter under `sentinel.v1.<ns>.<key>`, behind the same interface.
+// C4 user state (SPEC-0008 §4.1 C4, §4.6): in demo mode a module-level in-memory store seeded with
+// the fixture's 3 G drawings (never persisted, even when C4 exists); else the shell's SQLite store
+// when present; otherwise a localStorage adapter under `sentinel.v1.<ns>.<key>`, behind the same interface.
 import type { UserStateStore, WidgetMountContext } from "../../../registry/contracts";
 import { getLogger } from "../../../telemetry/logger";
 import type { Drawing, DrawingsDocV1 } from "../chart/drawings/types";
@@ -215,9 +215,12 @@ export function resetDemoUserState(): void {
 
 let localAdapter: UserStateStore | undefined;
 
-/** C4 store when the shell provides one; else the demo memory store in demo mode; else localStorage. */
+/**
+ * The demo memory store in demo mode (§4.6: in-memory, seeded, never persisted — even when the shell
+ * provides C4); else the C4 store when the shell provides one; else localStorage. Decide `demo`
+ * with `isDemoStateMode` (data/demo-hub.ts): the frozen demo workspace or a mock DataHub only.
+ */
 export function resolveUserState(ctx: WidgetMountContext, demo: boolean): UserStateStore {
-  if (ctx.userState !== undefined) return ctx.userState;
   if (demo) {
     // Seed with the display symbol, so the fixture drawings sit on the same demo series the chart shows
     // when the FIGI is a placeholder (the shell's mock path). Idempotent; a touched key is never re-seeded.
@@ -226,6 +229,7 @@ export function resolveUserState(ctx: WidgetMountContext, demo: boolean): UserSt
     if (figi !== undefined && figi !== "" && symbol !== undefined && symbol !== "") seedDemoDrawings(figi, symbol);
     return demoStore;
   }
+  if (ctx.userState !== undefined) return ctx.userState;
   localAdapter ??= createLocalStorageUserState();
   return localAdapter;
 }

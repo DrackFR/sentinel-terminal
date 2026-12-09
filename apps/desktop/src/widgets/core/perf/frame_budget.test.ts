@@ -21,6 +21,7 @@ import { mountDes } from "../des/index";
 import { LISTS_NS, ORDER_KEY, serializeListDoc } from "../qm/lists/doc";
 import { mountQm } from "../qm/index";
 import { defineFakeViewer } from "../__tests__/helpers/qm-fakes";
+import { lwc, type FakeChart } from "../__tests__/helpers/fake-lwc";
 
 vi.mock("lightweight-charts", async () => (await import("../__tests__/helpers/fake-lwc")).fakeLightweightCharts());
 vi.mock("../../../ui/engines/perspective", async () => (await import("../__tests__/helpers/qm-fakes")).fakePerspectiveModule());
@@ -249,12 +250,21 @@ describe("frame budget (§5, §7 perf/frame_budget.test.ts)", () => {
       ]);
       handles.push(mountQm(container(), ctxFor(hub, `qm-${i}`, "QM", undefined, { userState: store })));
     }
-    for (let i = 0; i < 3; i++) handles.push(mountChart(container(), ctxFor(hub, `g-${i}`, "G", pick(i), { userState: createMemoryUserState() })));
+    const gPanels: HTMLElement[] = [];
+    for (let i = 0; i < 3; i++) {
+      const el = container();
+      gPanels.push(el);
+      handles.push(mountChart(el, ctxFor(hub, `g-${i}`, "G", pick(i), { userState: createMemoryUserState() })));
+    }
     for (let i = 0; i < 3; i++) handles.push(mountChart(container(), ctxFor(hub, `gip-${i}`, "GIP", pick(i + 3), { userState: createMemoryUserState() })));
     for (let i = 0; i < 3; i++) handles.push(mountDes(container(), ctxFor(hub, `des-${i}`, "DES", pick(i + 6), { userState: createMemoryUserState() })));
     await settle();
     raf.flush();
     expect(handles).toHaveLength(12);
+    // The three G panels really hold the 100,000-bar history: each chart's main (first pane-0) series.
+    const chartIn = (el: HTMLElement): FakeChart | undefined => lwc.liveCharts().find((c) => el.contains(c.container));
+    const gLengths = gPanels.map((el) => chartIn(el)?.series.find((s) => !s.removed && s.paneIndex === 0)?.data.length);
+    expect(gLengths).toEqual([HISTORY_BARS, HISTORY_BARS, HISTORY_BARS]);
     const topics = hub.topics().filter((t) => t.startsWith("market:quote:"));
     expect(topics.length).toBeGreaterThanOrEqual(9);
 

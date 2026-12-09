@@ -23,6 +23,14 @@ export interface DemoHub extends DataHubClient {
   readonly demoServed: boolean;
   /** Called with `true` the first time an input is demo-served. Returns an unsubscribe. */
   onDemoChange(cb: (served: boolean) => void): () => void;
+  /**
+   * True once the wrapped hub showed it is the mock (§4.6 condition (a): a `subscribeTopic` frame
+   * with `sourceProvider === 'mock'`, or a zero-length `queryArrowBatch` result). Never set by a
+   * rejection (condition (b)). Never flips back.
+   */
+  readonly mockDetected: boolean;
+  /** Called once when `mockDetected` becomes true. Returns an unsubscribe. */
+  onMockDetected(cb: () => void): () => void;
   /** Hidden: demo tick timers stop. Visible again: they resume. */
   setVisible(visible: boolean): void;
   /** Stops every demo timer; later frames are dropped. */
@@ -50,6 +58,16 @@ export function isDemoFrozen(search?: string): boolean {
   }
   const p = new URLSearchParams(s);
   return p.get("demo") === "1" || p.get("freeze") === "1";
+}
+
+/**
+ * Demo mode for user state (§4.6: C4 state in memory, seeded, never persisted): the frozen demo
+ * workspace (`demo=1` / `freeze=1`) or a mock DataHub (condition (a)). A real hub that rejects
+ * with not_ready / invalid_topic (condition (b)) is NOT demo mode for user state: user lists,
+ * drawings and templates still persist through C4 or the localStorage fallback (§4.1 C4).
+ */
+export function isDemoStateMode(hub: { readonly mockDetected: boolean }, frozen: boolean = isDemoFrozen()): boolean {
+  return frozen || hub.mockDetected;
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -123,8 +141,10 @@ export function withDemoFallback(hub: DataHubClient, opts: DemoFallbackOptions =
     return symbol !== undefined ? { symbol } : {};
   };
   const listeners = new Set<(served: boolean) => void>();
+  const mockListeners = new Set<() => void>();
   const demoSubs = new Set<Sub>();
   let served = false;
+  let mock = false;
   let visible = true;
   let disposed = false;
 
@@ -135,6 +155,18 @@ export function withDemoFallback(hub: DataHubClient, opts: DemoFallbackOptions =
     for (const cb of [...listeners]) {
       try {
         cb(true);
+      } catch {
+        log.warn("demo change listener failed");
+      }
+    }
+  }
+
+  function markMock(): void {
+    if (mock) return;
+    mock = true;
+    for (const cb of [...mockListeners]) {
+      try {
+        cb();
       } catch {
         log.warn("demo change listener failed");
       }
@@ -198,6 +230,17 @@ export function withDemoFallback(hub: DataHubClient, opts: DemoFallbackOptions =
       };
     },
 
+    get mockDetected(): boolean {
+      return mock;
+    },
+
+    onMockDetected(cb) {
+      mockListeners.add(cb);
+      return () => {
+        mockListeners.delete(cb);
+      };
+    },
+
     setVisible(next) {
       visible = next;
       for (const sub of demoSubs) {
@@ -211,6 +254,7 @@ export function withDemoFallback(hub: DataHubClient, opts: DemoFallbackOptions =
       for (const sub of demoSubs) stopTimer(sub);
       demoSubs.clear();
       listeners.clear();
+      mockListeners.clear();
     },
 
     async subscribeTopic(topic, onArrowBatch) {
@@ -228,6 +272,7 @@ export function withDemoFallback(hub: DataHubClient, opts: DemoFallbackOptions =
       };
       const wrapped = (buffer: ArrayBuffer, meta: FreshnessMeta): void => {
         if (sub.closed || disposed || sub.demo) return;
+        if (meta.sourceProvider === "mock") markMock();
         if (meta.sourceProvider === "mock" && figi !== null) {
           startDemo(sub);
           return;
@@ -262,6 +307,7 @@ export function withDemoFallback(hub: DataHubClient, opts: DemoFallbackOptions =
         return demo;
       }
       if (buffer.byteLength === 0) {
+        markMock();
         const demo = demoForQuery(request, symbolOf);
         if (demo !== null) {
           markServed(request.kind);

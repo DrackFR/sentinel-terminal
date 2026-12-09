@@ -64,6 +64,21 @@ interface RawList {
   readonly cols: string[] | null;
 }
 
+/** Longest display label kept for a FIGI item on JSON import. */
+export const MAX_LABEL_LENGTH = 64;
+// C0/C1 control characters (and DEL): a label carrying one is replaced by the FIGI.
+const CONTROL_RE = /[\u0000-\u001f\u007f-\u009f]/;
+
+/**
+ * The display label of a JSON-imported FIGI item: any non-empty label of at most 64 characters
+ * without control characters (e.g. "BRK B", "BTC/USD"), so an export re-imports unchanged
+ * (§4.5.1 round trip); otherwise the FIGI. Labels are display text only, never resolved.
+ */
+export function importLabel(raw: string, figi: string): string {
+  const label = raw.trim();
+  return label !== "" && label.length <= MAX_LABEL_LENGTH && !CONTROL_RE.test(label) ? label : figi;
+}
+
 /** Splits raw JSON list items into canonical items and paste tokens (paste rules; ≤ 500 together). */
 function cleanRawItems(raw: unknown): { items: QuoteListItem[]; tokens: string[] } {
   const items: QuoteListItem[] = [];
@@ -80,7 +95,7 @@ function cleanRawItems(raw: unknown): { items: QuoteListItem[]; tokens: string[]
         if (FIGI_RE.test(figi)) {
           if (!figis.has(figi) && items.length < MAX_LIST_ITEMS) {
             figis.add(figi);
-            items.push({ figi, symbol: sym !== "" && TOKEN_RE.test(sym.toUpperCase()) ? sym : figi });
+            items.push({ figi, symbol: importLabel(sym, figi) });
           }
         } else if (sym !== "") {
           loose.push(sym);

@@ -11,11 +11,11 @@ import { getLogger } from "../../../telemetry/logger";
 import type { PerspectiveLease } from "../../../ui/engines/perspective";
 import { loadPerspectiveEngine } from "./engine";
 import { DemoBadge, EmptyState, getPanelHost, type UiComponent } from "../../../ui";
-import { decodeSessionRef, DATASET_SESSION_REF, figiListKey, queryDataset } from "../data/datasets";
-import { withDemoFallback, isDemoFrozen } from "../data/demo-hub";
+import { datasetQuery, decodeSessionRef, DATASET_SESSION_REF, figiListKey, queryDataset } from "../data/datasets";
+import { withDemoFallback, isDemoFrozen, isDemoStateMode } from "../data/demo-hub";
 import { DEMO_QM_LIST, demoSecurityByFigi } from "../data/demo-securities";
 import { DEMO_ENTITLEMENT_NOTE, DEMO_INSTANT_ISO, DEMO_INSTANT_MS, type FreshnessMeta } from "../data/types";
-import { resolveUserState } from "../data/user-state";
+import { createMemoryUserState, resolveUserState } from "../data/user-state";
 import { createListsStore, DEFAULT_LIST_NAME, type ListsStore } from "./lists/doc";
 import { addItems, emptyList, removeItem, type QuoteListItem } from "./lists/items";
 import { exportJson, exportText, parseImport } from "./lists/io";
@@ -38,6 +38,8 @@ export const QM_EMPTY_LEAD = "This list is empty.";
 export const QM_EMPTY_REST = "Add a security with the field above.";
 export const QM_ENGINE_LEAD = "Grid engine unavailable.";
 export const QM_ENGINE_REST = "Other panels keep working; restart Sentinel to retry.";
+export const QM_LISTS_LEAD = "Lists could not be loaded.";
+export const QM_LISTS_REST = "Changes to this list are kept for this session only.";
 /** Exact §4.5 header sets (the freshness dot has an empty header). */
 export const QM_QUOTE_HEADERS: readonly string[] = QUOTE_COLUMNS.map((c) => c.header);
 export const QM_PERFORMANCE_HEADERS: readonly string[] = PERFORMANCE_COLUMNS.map((c) => c.header);
@@ -103,7 +105,12 @@ export function mountQm(container: HTMLElement, ctx: WidgetMountContext): { unmo
   let mode: QmViewMode = "quote";
   let sort: SortState = null;
   let filterText = "";
-  let demo = frozen;
+  /** §4.6 demo mode for user state: the frozen demo workspace or a mock hub (never a not_ready fallback). */
+  let demo = isDemoStateMode(hub, frozen);
+  /** The lists store failed to load: an in-memory MAIN is used and the statement stays shown. */
+  let listsDown = false;
+  /** A real session_ref buffer fetched while deciding the store, reused by the first reference load. */
+  let primedRef: { readonly key: string; readonly buffer: ArrayBuffer } | undefined;
   let history: ListHistory<ListState> = createListHistory<ListState>();
   let overlayPart: UiComponent<never> | undefined;
   let demoBadge: UiComponent<Record<string, never>> | undefined;
@@ -131,8 +138,9 @@ export function mountQm(container: HTMLElement, ctx: WidgetMountContext): { unmo
 
   // ---- statements -------------------------------------------------------------------------
   const say = (text: string | null): void => {
-    note.textContent = text ?? "";
-    note.hidden = text === null || text === "";
+    const shown = text ?? (listsDown ? `${QM_LISTS_LEAD} ${QM_LISTS_REST}` : null);
+    note.textContent = shown ?? "";
+    note.hidden = shown === null || shown === "";
   };
   const showOverlay = (lead: string | null, rest = ""): void => {
     overlayPart?.destroy();
@@ -172,6 +180,8 @@ export function mountQm(container: HTMLElement, ctx: WidgetMountContext): { unmo
       void serial(configure);
     },
   });
+  // Disabled until the grid exists (a security added earlier would be lost); the A3.4 path keeps it so.
+  toolbar.setDisabled(true);
   root.append(toolbar.el, note, body, foot);
   container.append(root);
 
@@ -238,7 +248,8 @@ export function mountQm(container: HTMLElement, ctx: WidgetMountContext): { unmo
   const writeClock = (figis: Iterable<string>): void => {
     const g = grid;
     if (g === undefined || !visible || engineDown) return;
-    const now = demo ? DEMO_INSTANT_MS : Date.now();
+    // Only frozen ticks are stamped at the demo instant; live demo ticks carry the real now.
+    const now = frozen ? DEMO_INSTANT_MS : Date.now();
     const f: string[] = [];
     const offsets: number[] = [];
     const days: number[] = [];
@@ -282,12 +293,12 @@ export function mountQm(container: HTMLElement, ctx: WidgetMountContext): { unmo
     reportFreshness();
   };
   const subscribe = (figi: string): void => {
-    if (subs.has(figi)) return;
+    if (unmounted || engineDown || subs.has(figi)) return;
     const entry: { closed: boolean; unsub: (() => Promise<void>) | undefined } = { closed: false, unsub: undefined };
     subs.set(figi, entry);
     hub.subscribeTopic(quoteTopic(figi), (buf, meta) => onQuote(figi, buf, meta)).then(
       (u) => {
-        if (entry.closed) void u().catch(() => undefined);
+        if (entry.closed || unmounted) void u().catch(() => undefined);
         else entry.unsub = u;
       },
       () => log.warn("qm quote subscription failed"),
@@ -308,15 +319,30 @@ export function mountQm(container: HTMLElement, ctx: WidgetMountContext): { unmo
 
   // ---- reference data (mkt.session_ref, C1) -----------------------------------------------
   const asOf = (): string => (demo ? DEMO_INSTANT_ISO : new Date().toISOString());
-  const params = (): Record<string, string> => (ctx.symbolDisplay !== undefined ? { symbol: ctx.symbolDisplay } : {});
+  /**
+   * `params.symbol` names the security of a single-FIGI key only (§4.6), so it is that row's own list
+   * label, never the panel's symbol; a list key carries no params.
+   */
+  const paramsFor = (figis: readonly string[], items: readonly QuoteListItem[] = doc.items): Record<string, string> => {
+    if (figis.length !== 1) return {};
+    const item = items.find((i) => i.figi === figis[0]);
+    return item !== undefined && item.symbol !== item.figi ? { symbol: item.symbol } : {};
+  };
   const loadReference = async (figis: readonly string[]): Promise<void> => {
     if (figis.length === 0 || grid === undefined) return;
+    const key = figiListKey(figis);
+    const primed = primedRef;
+    primedRef = undefined;
     let buffer: ArrayBuffer;
-    try {
-      buffer = await queryDataset(hub, DATASET_SESSION_REF, figiListKey(figis), params(), asOf());
-    } catch {
-      log.warn("qm session reference unavailable");
-      return;
+    if (primed !== undefined && primed.key === key) {
+      buffer = primed.buffer;
+    } else {
+      try {
+        buffer = await queryDataset(hub, DATASET_SESSION_REF, key, paramsFor(figis), asOf());
+      } catch {
+        log.warn("qm session reference unavailable");
+        return;
+      }
     }
     if (unmounted || grid === undefined) return;
     if (hub.demoServed) refDemo = true;
@@ -338,6 +364,8 @@ export function mountQm(container: HTMLElement, ctx: WidgetMountContext): { unmo
   const applyDoc = async (): Promise<void> => {
     const g = grid;
     if (g === undefined) return;
+    // Each await can outlive the mount (or the grid, A6.4): nothing is subscribed or shown after it.
+    const live = (): boolean => !unmounted && !engineDown && grid === g;
     const next = doc.items.map((i) => i.figi);
     const nextSet = new Set(next);
     const removed = [...rows].filter((f) => !nextSet.has(f));
@@ -348,6 +376,7 @@ export function mountQm(container: HTMLElement, ctx: WidgetMountContext): { unmo
     }
     if (selected !== null && !nextSet.has(selected)) selected = null;
     await g.remove(removed);
+    if (!live()) return;
     for (const f of added) rows.add(f);
     if (doc.items.length > 0) {
       await g.upsert({
@@ -356,6 +385,7 @@ export function mountQm(container: HTMLElement, ctx: WidgetMountContext): { unmo
         class: doc.items.map((i) => classOf(i.figi)),
         list_index: doc.items.map((_, i) => i),
       });
+      if (!live()) return;
     }
     writeClock(added);
     for (const f of added) subscribe(f);
@@ -528,9 +558,11 @@ export function mountQm(container: HTMLElement, ctx: WidgetMountContext): { unmo
       renderQmSettings(c, {
         getCols: () => doc.cols,
         setCols: (cols) => {
+          // The settings list redraws from getCols() at once, so the document changes now; only the
+          // save and the grid configure are queued.
+          doc = { ...doc, cols };
+          history.track(stateOf(doc));
           void serial(async () => {
-            doc = { ...doc, cols };
-            history.track(stateOf(doc));
             await save();
             await configure();
           });
@@ -555,7 +587,7 @@ export function mountQm(container: HTMLElement, ctx: WidgetMountContext): { unmo
             doc = { ...doc, name: r.name };
             history.track(stateOf(doc));
             await refreshNames();
-            host.setTitleSuffix(doc.name);
+            if (!unmounted) host.setTitleSuffix(doc.name);
           });
           return null;
         },
@@ -635,6 +667,61 @@ export function mountQm(container: HTMLElement, ctx: WidgetMountContext): { unmo
     void serial(configure);
   };
 
+  /**
+   * Is the hub the mock (§4.6 (a))? Asked once, of the hub itself (not through the DEMO fallback, so
+   * nothing is marked demo-served), with the reference query of the stored first list, keyed by its
+   * own FIGIs (an empty key when there is none). A zero-length answer is the mock; a real answer is
+   * kept for the first reference load; a rejection (not_ready today) leaves the hub real.
+   */
+  const probeMock = async (first: QuoteListDocV1 | null): Promise<boolean> => {
+    const items = first?.items ?? [];
+    const figis = items.map((i) => i.figi);
+    const key = figiListKey(figis);
+    let buffer: ArrayBuffer;
+    try {
+      buffer = await ctx.dataHub.queryArrowBatch(datasetQuery(DATASET_SESSION_REF, key, paramsFor(figis, items), asOf()));
+    } catch {
+      return false;
+    }
+    if (buffer.byteLength === 0) return true;
+    if (figis.length > 0) primedRef = { key, buffer };
+    return false;
+  };
+
+  /**
+   * Picks the lists store (§4.6 demo mode: the in-memory demo list; else C4 or localStorage, §4.1)
+   * and loads the first list. A store failure is not an engine failure: the grid keeps running on an
+   * in-memory MAIN and the statement stays shown.
+   */
+  const openLists = async (): Promise<void> => {
+    try {
+      if (!demo) {
+        const real = createListsStore(resolveUserState(ctx, false));
+        const mock = await probeMock(await real.peek());
+        demo = mock || isDemoStateMode(hub, frozen);
+        if (!demo) store = real;
+      }
+      if (unmounted || engineDown) return;
+      if (demo) {
+        primedRef = undefined;
+        const seed: QuoteListDocV1 = { v: 1, name: DEFAULT_LIST_NAME, items: DEMO_QM_LIST.map((i) => ({ ...i })), cols: null };
+        store = createListsStore(resolveUserState(ctx, true), { seed });
+      }
+      if (store === undefined) return;
+      listNames = await store.names();
+      const first = listNames[0] ?? DEFAULT_LIST_NAME;
+      doc = (await store.load(first)) ?? emptyList(first);
+    } catch {
+      log.warn("qm lists unavailable");
+      listsDown = true;
+      primedRef = undefined;
+      store = createListsStore(createMemoryUserState());
+      listNames = [DEFAULT_LIST_NAME];
+      doc = emptyList(DEFAULT_LIST_NAME);
+    }
+    history = createListHistory<ListState>(stateOf(doc));
+  };
+
   const start = async (): Promise<void> => {
     let leased: PerspectiveLease;
     try {
@@ -653,19 +740,7 @@ export function mountQm(container: HTMLElement, ctx: WidgetMountContext): { unmo
     leaseLost(leased)?.then(undefined, onLost);
     host?.setBusy(true);
     try {
-      if (!demo) {
-        // Demo mode = the demo workspace (demo=1 / freeze=1) or a hub the DEMO adapter has to serve.
-        const probe = figiListKey(DEMO_QM_LIST.map((i) => i.figi));
-        await queryDataset(hub, DATASET_SESSION_REF, probe, params(), asOf()).catch(() => undefined);
-        demo = hub.demoServed;
-      }
-      if (unmounted || engineDown) return;
-      const seed: QuoteListDocV1 | undefined = demo ? { v: 1, name: DEFAULT_LIST_NAME, items: DEMO_QM_LIST.map((i) => ({ ...i })), cols: null } : undefined;
-      store = createListsStore(resolveUserState(ctx, demo), seed !== undefined ? { seed } : {});
-      listNames = await store.names();
-      const first = listNames[0] ?? DEFAULT_LIST_NAME;
-      doc = (await store.load(first)) ?? emptyList(first);
-      history = createListHistory<ListState>(stateOf(doc));
+      await openLists();
       if (unmounted || engineDown) return;
       toolbar.setLists(listNames, doc.name);
       const created = await createQmGrid(
@@ -694,6 +769,8 @@ export function mountQm(container: HTMLElement, ctx: WidgetMountContext): { unmo
         return;
       }
       grid = created;
+      toolbar.setDisabled(false);
+      say(null);
       wireHost();
       await serial(applyDoc);
       startSilencePoll();
