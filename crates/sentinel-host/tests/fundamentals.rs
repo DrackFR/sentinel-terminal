@@ -684,13 +684,19 @@ async fn cmd_fa_statements_come_from_synced_facts_as_restated_without_look_ahead
     let restated = annual_revenue("2100-01-01T00:00:00Z").await.unwrap();
     assert_eq!(
         restated,
-        vec![("FY2023".to_owned(), 383.0e9), ("FY2024".to_owned(), 391.5e9)]
+        vec![
+            ("FY2023".to_owned(), 383.0e9),
+            ("FY2024".to_owned(), 391.5e9)
+        ]
     );
     // One second before the amendment became public the original 10-K still stands.
     let original = annual_revenue("2025-01-15T21:59:59Z").await.unwrap();
     assert_eq!(
         original,
-        vec![("FY2023".to_owned(), 383.0e9), ("FY2024".to_owned(), 391.0e9)]
+        vec![
+            ("FY2023".to_owned(), 383.0e9),
+            ("FY2024".to_owned(), 391.0e9)
+        ]
     );
     // Before the 10-K itself (known 2024-11-01 10:01:36Z) there is no annual column.
     let before_10k = annual_revenue("2024-11-01T10:01:35Z").await.unwrap();
