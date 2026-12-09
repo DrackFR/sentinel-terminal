@@ -26,6 +26,11 @@ Every screen uses the full app chrome: the 32px titlebar with workspace tabs, th
 | `24-rms-journal.html` | 1920×1080 | `NVDA JRNL` (SPEC-0023): chronological feed of idea events, notes and verified extractions, with day separators and kind chips. |
 | `25-rms-hub.html` | 1920×1080 | `RMS` hub (SPEC-0023 §4.12), tab row `Ideas \| Notebook \| Search \| Tearsheet \| Journal \| Reports \| Controls`. It opens on Reports (`png/25-rms-hub.png`). The `#controls` fragment opens Controls with the roles matrix, audit verification, retention/legal hold and bundles (`png/25-rms-hub-controls.png`). |
 | `26-port-holdings.html` | 1920×1080 | `PRTU` holdings (SPEC-0024 §4.3/§4.10): portfolio header, Holdings tab, holdings grid with intraday P&L, Import CSV and the column-mapping preview. |
+| `27-port-performance.html` | 1920×1080 | `PORT PERF` (SPEC-0024 Amendment item 4, PT-1): realized return and risk-adjusted performance versus the benchmark, from the shared return series, with the period table. |
+| `28-port-var.html` | 1920×1080 | `PORT VAR` (item 5, PT-2): Value at Risk and expected shortfall by method and horizon, contributors, and the VaR backtest. |
+| `29-port-statistical-summary.html` | 1920×1080 | `PORT STAT` (item 6, PT-3): the statistical summary of portfolio and benchmark returns. |
+| `30-port-trend.html` | 1920×1080 | `PORT TREND` (item 7, PT-4): how the portfolio's exposures and characteristics evolved over the stored snapshots. |
+| `31-port-intraday.html` | 1920×1080 | `PORT INTRA` (item 8, PT-5): intraday P&L and contributions at the frozen instant, with the coverage line. |
 
 ## Re-rendering
 
