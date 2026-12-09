@@ -26,17 +26,28 @@ export function createHelpData(client: SquantClient): HelpData {
   };
 }
 
-export type DatasetState = "available" | "demo data only" | "unavailable";
+export type DatasetState = "available" | "demo data only" | "unavailable" | "unknown dataset";
 
-/** State of one required dataset: the dataset catalogue's live state wins, else the example's flag. */
-export function datasetState(ds: ExampleDataset, catalog: readonly DatasetInfo[]): { state: DatasetState; title: string | undefined } {
+/**
+ * State of one required dataset, from the dataset catalogue only (the example's own flag is never
+ * used). On the demo client every catalogued dataset is a deterministic fixture, so it reads
+ * `demo data only`; on a real client the catalogue's live state is shown. An id the catalogue does
+ * not know reads `unknown dataset`.
+ */
+export function datasetState(ds: ExampleDataset, catalog: readonly DatasetInfo[], demo: boolean): { state: DatasetState; title: string | undefined } {
   const info = catalog.find((c) => c.id === ds.id);
-  if (info !== undefined) return { state: info.state, title: info.title };
-  return { state: ds.available ? "available" : "demo data only", title: undefined };
+  if (info === undefined) return { state: "unknown dataset", title: undefined };
+  return { state: demo ? "demo data only" : info.state, title: info.title };
 }
 
 /** Optional reading-time estimate carried by tutorial fixtures (`minutes`), if present. */
 export function tutorialMinutes(ex: ExampleDef): number | undefined {
   const v = (ex as unknown as Record<string, unknown>)["minutes"];
   return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : undefined;
+}
+
+/** Optional level carried by tutorial fixtures (`level`: Beginner / Intermediate / Advanced), if present. */
+export function tutorialLevel(ex: ExampleDef): string | undefined {
+  const v = (ex as unknown as Record<string, unknown>)["level"];
+  return typeof v === "string" && v !== "" ? v : undefined;
 }

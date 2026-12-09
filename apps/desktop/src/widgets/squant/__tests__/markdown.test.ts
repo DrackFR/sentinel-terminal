@@ -2,7 +2,7 @@
 // SPEC-0016 §4.11 shared safe markdown renderer: whitelist rendering with DOM APIs and textContent
 // only; raw HTML renders as literal text and the innerHTML setter is never used.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { firstParagraph, markdownElement, markdownTitle, plainInline, renderInlineMarkdown, renderMarkdown } from "../shared/markdown";
+import { MARKDOWN_MAX_BLOCK_CHARS, MARKDOWN_MAX_CHARS, firstParagraph, markdownElement, markdownTitle, plainInline, renderInlineMarkdown, renderMarkdown } from "../shared/markdown";
 
 const XSS_FIXTURE = [
   "# Fixture <b>title</b>",
@@ -107,4 +107,57 @@ describe("safe markdown renderer", () => {
     expect(plainInline("a `b` **c**")).toBe("a b c");
     expect(renderMarkdown("").childNodes).toHaveLength(0);
   });
+
+  it("pairs nested and mixed emphasis like before (strong in em, leftover markers literal)", () => {
+    const el = host("*a **b** c* and ***both*** and **x*");
+    expect(el.querySelector("em > strong")?.textContent).toBe("b");
+    expect(el.querySelector("em")?.textContent).toBe("a b c");
+    expect([...el.querySelectorAll("strong")].map((s) => s.textContent)).toContain("both");
+    expect(el.textContent).toBe("a b c and both and *x");
+    expect(plainInline("intra*word*emphasis")).toBe("intrawordemphasis");
+    expect(plainInline("`a`` b ``c`")).toBe("a`` b ``c");
+  });
 });
+
+// I9: the renderer is linear on hostile input and caps long sources with a visible marker. Each case
+// must render in < 100 ms and produce no script / anchor / image nodes.
+describe("safe markdown renderer — hostile input", () => {
+  const nested = Array.from({ length: 4000 }, (_, i) => `${"  ".repeat(i % 400)}- item ${i} *x*`).join("\n");
+  const cases: [string, string][] = [
+    ["'**a '×20000", "**a ".repeat(20000)],
+    ["'*'×100000", "*".repeat(100000)],
+    ["'`'×50000", "`".repeat(50000)],
+    ["'`a'×30000", "`a".repeat(30000)],
+    ["'*a '×30000", "*a ".repeat(30000)],
+    ["'[x'×30000", "[x".repeat(30000)],
+    ["'[a](b'×20000", "[a](b".repeat(20000)],
+    ["'# ' + spaces + 'x #'", `# ${" ".repeat(60000)}x #`],
+    ["'```' + spaces + 'x y'", `\`\`\`${" ".repeat(60000)}x y`],
+    ["deeply nested lists", nested],
+    ["'> '×20000 lines", "> *q* `c`\n".repeat(20000)],
+  ];
+  for (const [name, md] of cases) {
+    it(`renders ${name} (${md.length.toLocaleString("en-US")} chars) in < 100 ms`, () => {
+      const t0 = performance.now();
+      const el = markdownElement(md);
+      const inline = renderInlineMarkdown(md);
+      const ms = performance.now() - t0;
+      expect(ms).toBeLessThan(100);
+      expect(el.querySelectorAll("script, a, img, iframe")).toHaveLength(0);
+      const span = document.createElement("span");
+      span.append(inline);
+      expect(span.querySelectorAll("script, a, img, iframe")).toHaveLength(0);
+    });
+  }
+
+  it("caps the source and long blocks with a visible '… (truncated)' marker", () => {
+    const long = `${"word ".repeat(MARKDOWN_MAX_BLOCK_CHARS / 5 + 10)}`;
+    const el = host(long);
+    expect(el.querySelector("p .sq-md__truncated")?.textContent).toBe("… (truncated)");
+    expect((el.querySelector("p")?.textContent ?? "").length).toBeLessThan(MARKDOWN_MAX_BLOCK_CHARS + 20);
+    const huge = host("para\n\n".repeat(MARKDOWN_MAX_CHARS / 6 + 100));
+    expect(huge.lastElementChild?.classList.contains("sq-md__truncated")).toBe(true);
+    expect(host("short").querySelector(".sq-md__truncated")).toBeNull();
+  });
+});
+

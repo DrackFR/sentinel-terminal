@@ -55,7 +55,7 @@ export function mountReference(env: SquantTabEnv, data: HelpData): ReferenceSect
       onSelect: (id) => select(id as ReferencePart),
     }),
   );
-  bar.append(seg.el, el("span", "sq-hr__hint", "Functions, fields and the sq Python API."));
+  bar.append(seg.el, el("span", "sq-hr__hint", "SQQ functions and fields with their point-in-time rules, and the sq Python API."));
 
   const sqqEnv: SqqEnv = {
     client: env.client,
@@ -101,8 +101,10 @@ export function mountReference(env: SquantTabEnv, data: HelpData): ReferenceSect
     }),
   );
   filter.el.classList.add("sq-hr__filter");
+  const resultCount = el("div", "sq-hr__count");
+  resultCount.setAttribute("aria-live", "polite");
   const treeBox = el("div", "sq-hr__tree");
-  pyNav.append(filter.el, treeBox);
+  pyNav.append(filter.el, resultCount, treeBox);
 
   const fnId = (module: string, name: string): string => `${module}::${name}`;
 
@@ -126,19 +128,29 @@ export function mountReference(env: SquantTabEnv, data: HelpData): ReferenceSect
     });
     treeBox.replaceChildren(tree.el);
     const blocks: HTMLElement[] = [];
+    const total = shown.reduce((n, m) => n + m.functions.length, 0);
+    const all = modules.reduce((n, m) => n + m.functions.length, 0);
+    resultCount.textContent = query === "" ? `${all} functions` : `${total} of ${all}`;
     for (const m of shown) {
       const mod = el("section", "sq-api__module");
       mod.dataset["module"] = m.module;
+      const mh = el("header", "sq-api__mhead");
+      const eyebrow = el("div", "sq-api__eyebrow");
+      eyebrow.append(el("span", "", "Module"), el("span", "sq-api__mcount", `${m.functions.length} ${m.functions.length === 1 ? "function" : "functions"}`));
       const h = el("h2", "sq-api__mname", m.module);
       const doc = el("p", "sq-api__mdoc");
       doc.append(renderInlineMarkdown(m.doc));
-      mod.append(h, doc);
+      mh.append(eyebrow, h, doc);
+      mod.append(mh);
       for (const f of m.functions) {
-        const fn = el("div", "sq-api__fn");
+        const fn = el("article", "sq-api__fn");
         fn.dataset["fnId"] = fnId(m.module, f.name);
         fn.dataset["fn"] = f.name;
         const sig = el("pre", "sq-code sq-api__sig");
-        sig.textContent = f.signature;
+        // The callable's name stands out; parameters and return type follow in the same code face.
+        const open = f.signature.indexOf("(");
+        if (open > 0) sig.append(el("span", "sq-api__sig-name", f.signature.slice(0, open)), el("span", "sq-api__sig-rest", f.signature.slice(open)));
+        else sig.textContent = f.signature;
         fn.append(sig, markdownElement(f.doc, "sq-api__doc"));
         mod.append(fn);
       }

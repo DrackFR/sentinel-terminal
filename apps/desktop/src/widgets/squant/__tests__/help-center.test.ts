@@ -5,7 +5,8 @@
 // opens Studio on the copied notebook; the User Guide renders every bundled article through the
 // safe renderer; Reference and Learn render from the fixtures; `open("guide", id)` selects it.
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { demoExamples, demoSqApi } from "../demo/fixtures";
+import { demoDatasets, demoExamples, demoSqApi } from "../demo/fixtures";
+import { datasetState } from "../help/data";
 import { guideArticles } from "../help/guide";
 import { type HelpCenterMount, mountHelpCenter } from "../help/help-center";
 import type { HelpSection, SquantTabEnv } from "../shared/env";
@@ -111,7 +112,12 @@ describe("Help Center", () => {
     expect(rows(box)).toHaveLength(demoExamples().length);
     for (const t of [...SAMPLES, ...TUTORIALS]) expect(titles(box)).toContain(t);
     const fscore = box.querySelector('.ui-table__row[data-key="factor-scoring"]') as HTMLElement;
-    expect([...fscore.querySelectorAll("[role=cell]")].map((c) => c.textContent)).toEqual(["Factor Scoring Dashboard", "Equity", "Scoring"]);
+    const cells = [...fscore.querySelectorAll<HTMLElement>("[role=cell]")];
+    expect(cells[0]?.querySelector(".sq-hx__title-text")?.textContent).toBe("Factor Scoring Dashboard");
+    expect(cells[0]?.querySelector(".sq-hx__app")?.textContent).toBe(".FSCORE");
+    // Asset class is a code chip per row; workflow is plain text.
+    expect(cells[1]?.querySelector(".ui-chip--code")?.textContent).toBe("Equity");
+    expect(cells[2]?.textContent).toBe("Scoring");
     expect(box.querySelector('.ui-table__row[data-key="tutorial-first-sqq-query"] .sq-hx__kind')?.textContent).toBe("Tutorial");
     expect(rec.ops.some((o) => o.op === "studio.examples.list")).toBe(true);
     // Sortable: clicking the Title header sorts ascending.
@@ -144,6 +150,42 @@ describe("Help Center", () => {
     m.unmount();
   });
 
+  it("filter chips carry counts, search has a clear button and an empty result shows a Statement with a reset", async () => {
+    const { box, m } = setup();
+    await ready(box);
+    const all = rows(box).length;
+    const equity = box.querySelector<HTMLElement>('[data-asset-class="Equity"]') as HTMLElement;
+    const n = demoExamples().filter((e) => e.asset_class === "Equity").length;
+    expect(equity.querySelector(".sq-hx__chip-n")?.textContent).toBe(String(n));
+    expect(equity.getAttribute("aria-pressed")).toBe("false");
+    click(equity);
+    expect(equity.getAttribute("aria-pressed")).toBe("true");
+    // The count survives the chip's re-render.
+    expect(equity.querySelector(".sq-hx__chip-n")?.textContent).toBe(String(n));
+    expect(rows(box)).toHaveLength(n);
+    const clear = box.querySelector<HTMLButtonElement>(".sq-hx__clear") as HTMLButtonElement;
+    expect(clear.hidden).toBe(true);
+    const input = box.querySelector<HTMLInputElement>(".sq-hx__search input") as HTMLInputElement;
+    input.value = "zzz-nothing";
+    input.dispatchEvent(new Event("input"));
+    expect(clear.hidden).toBe(false);
+    expect(rows(box)).toHaveLength(0);
+    const none = box.querySelector<HTMLElement>(".sq-hx__none") as HTMLElement;
+    expect(none.hidden).toBe(false);
+    expect(none.querySelector(".ui-statement__lead")?.textContent).toBe("No examples match.");
+    click(none.querySelector(".ui-empty__actions button"));
+    expect(rows(box)).toHaveLength(all);
+    expect(input.value).toBe("");
+    expect(equity.getAttribute("aria-pressed")).toBe("false");
+    expect(none.hidden).toBe(true);
+    input.value = "bond";
+    input.dispatchEvent(new Event("input"));
+    click(clear);
+    expect(input.value).toBe("");
+    expect(rows(box)).toHaveLength(all);
+    m.unmount();
+  });
+
   it("empty selection shows the demo Statement; selecting a row fills the detail pane", async () => {
     const { box, m, rec } = setup();
     await ready(box);
@@ -160,18 +202,50 @@ describe("Help Center", () => {
     expect(detail.querySelector(".ui-kv")?.textContent).toContain("Equity");
     expect(detail.querySelector(".ui-kv")?.textContent).toContain("Scoring");
     expect(detail.querySelectorAll(".sq-hx__ds")).toHaveLength(5);
+    expect(detail.querySelector(".sq-hx__eyebrow")?.textContent).toBe("Sample app · .FSCORE");
     expect(detail.querySelector("canvas.sq-thumb")).not.toBeNull();
     expect(detail.querySelector(".sq-md")?.textContent).toContain("sector-neutral");
     expect(detail.querySelector(".sq-md pre.sq-code")).not.toBeNull();
-    // Datasets show their availability state.
+    // Datasets show their state with the catalogue title; on the demo client every one is a fixture.
+    const fund = detail.querySelector('.sq-hx__ds[data-dataset="fundamentals_pit"]') as HTMLElement;
+    expect(fund.dataset["state"]).toBe("demo data only");
+    expect(fund.querySelector(".sq-hx__ds-title")?.textContent).toBe("Fundamentals (point-in-time)");
+    expect([...detail.querySelectorAll<HTMLElement>(".sq-hx__ds")].every((x) => x.dataset["state"] === "demo data only")).toBe(true);
+    expect([...detail.querySelectorAll(".sq-hx__ds .ui-chip")].map((c) => c.textContent)).not.toContain("available");
+    // BONDRV's data has no dataset yet: it lists none and says so.
     click(box.querySelector('.ui-table__row[data-key="bond-relative-value"]'));
-    const ds = detail.querySelector('.sq-hx__ds[data-dataset="bond_spreads"]') as HTMLElement;
-    expect(ds.dataset["state"]).toBe("demo data only");
-    expect(ds.textContent).toContain("demo data only");
+    expect(detail.querySelectorAll(".sq-hx__ds")).toHaveLength(0);
+    expect(detail.querySelector(".sq-hx__ds-none")?.textContent).toContain("demo data only");
     // Open app opens the built-in dot-app.
     click(detail.querySelector('[data-sq-action="open-app"]'));
     expect(rec.command).toEqual([".BONDRV"]);
     await until(() => rec.ops.some((o) => o.op === "studio.examples.get"));
+    m.unmount();
+  });
+
+  it("B2: dataset ids are canonical and the demo client never reports a dataset as available", async () => {
+    const CANONICAL = ["raw_ohlcv", "corporate_actions", "macro_pit_vintages", "extracted_kpis", "fundamentals_pit", "entity_map", "index_membership_pit", "estimates_pit", "holdings_pit", "peers", "portfolios"];
+    const catalog = demoDatasets();
+    expect(catalog.map((d) => d.id).sort()).toEqual([...CANONICAL].sort());
+    for (const d of catalog) expect(d.title.length).toBeGreaterThan(3);
+    for (const ex of demoExamples()) for (const ds of ex.datasets) expect(CANONICAL, `${ex.id}: ${ds.id}`).toContain(ds.id);
+    // UI rule: demo client -> "demo data only"; real client -> catalogue state; unknown id -> "unknown
+    // dataset"; the example's own flag is never consulted.
+    const live = [{ id: "raw_ohlcv", title: "Daily prices", available: true, state: "available" as const }];
+    expect(datasetState({ id: "raw_ohlcv", available: true }, live, true)).toEqual({ state: "demo data only", title: "Daily prices" });
+    expect(datasetState({ id: "raw_ohlcv", available: false }, live, false)).toEqual({ state: "available", title: "Daily prices" });
+    expect(datasetState({ id: "bond_spreads", available: true }, live, false)).toEqual({ state: "unknown dataset", title: undefined });
+    expect(datasetState({ id: "bond_spreads", available: true }, live, true).state).toBe("unknown dataset");
+    // Rendered: every example's datasets on the demo client read "demo data only", with a title.
+    const { box, m } = setup();
+    await ready(box);
+    const detail = box.querySelector("[data-sq-help-detail]") as HTMLElement;
+    for (const ex of demoExamples()) {
+      click(box.querySelector(`.ui-table__row[data-key="${ex.id}"]`));
+      const states = [...detail.querySelectorAll<HTMLElement>(".sq-hx__ds")].map((x) => x.dataset["state"]);
+      expect(states, ex.id).toEqual(ex.datasets.map(() => "demo data only"));
+      for (const t of detail.querySelectorAll(".sq-hx__ds-title")) expect(t.textContent, ex.id).not.toBe("");
+    }
     m.unmount();
   });
 
@@ -232,6 +306,34 @@ describe("Help Center", () => {
     m.unmount();
   });
 
+  it("the dialog keeps Tab inside, Enter confirms and the busy state disables the form", async () => {
+    const { box, m, rec } = setup();
+    await ready(box);
+    click(box.querySelector('.ui-table__row[data-key="technical-analysis"]'));
+    click(box.querySelector('[data-sq-action="add-to-projects"]'));
+    const dlg = document.querySelector<HTMLElement>(".sq-add") as HTMLElement;
+    expect(dlg.getAttribute("aria-labelledby")).toBe(dlg.querySelector(".sq-add__title")?.id);
+    const confirmBtn = dlg.querySelector<HTMLButtonElement>('[data-sq-action="add-confirm"]') as HTMLButtonElement;
+    // Tab from the last control wraps to the first; Shift+Tab from the first wraps to the last.
+    confirmBtn.focus();
+    confirmBtn.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
+    expect(dlg.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).not.toBe(confirmBtn);
+    const first = document.activeElement as HTMLElement;
+    first.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(confirmBtn);
+    // Enter on the radio group confirms.
+    const radio = dlg.querySelector<HTMLElement>('[role=radio][aria-checked="true"]') as HTMLElement;
+    radio.focus();
+    radio.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    expect(dlg.dataset["state"]).toBe("busy");
+    expect(confirmBtn.textContent).toBe("Adding…");
+    expect(confirmBtn.disabled).toBe(true);
+    await until(() => rec.studio.length > 0);
+    expect(rec.ops.filter((o) => o.op === "studio.project.create_from_example")).toHaveLength(1);
+    m.unmount();
+  });
+
   it("User Guide renders every bundled article through the safe renderer, without innerHTML", async () => {
     const setter = vi.spyOn(Element.prototype, "innerHTML", "set");
     const { box, m } = setup();
@@ -247,6 +349,7 @@ describe("Help Center", () => {
       expect(art.querySelector(".sq-md h1")?.textContent).toBe(a.title);
       expect(art.querySelectorAll(".sq-md p, .sq-md li").length).toBeGreaterThan(2);
       expect(art.querySelectorAll("script, img, iframe, a, table")).toHaveLength(0);
+      expect(art.querySelector(".sq-hg__meta-time")?.textContent).toMatch(/^\d+ min read$/);
     }
     expect(articles.map((a) => a.id)).toEqual(expect.arrayContaining(["getting-started", "sqq-basics", "point-in-time", "assistant", ...new Set(demoExamples().map((e) => e.guide))]));
     expect(setter).not.toHaveBeenCalled();
@@ -265,6 +368,26 @@ describe("Help Center", () => {
     expect(box.querySelector(".sq-hg__article h1")?.textContent).toBe("Scheduling");
     m.open("guide", "sample-economics-dashboard");
     expect(box.querySelector(".ui-tree__item.is-active")?.getAttribute("data-id")).toBe("sample-economics-dashboard");
+    m.unmount();
+  });
+
+  it("the guide shows an 'On this page' outline with the active section and previous / next links", () => {
+    const { box, m } = setup();
+    m.open("guide", "getting-started");
+    const toc = [...box.querySelectorAll<HTMLElement>(".sq-hg__toc-item")];
+    expect(toc.length).toBeGreaterThan(1);
+    expect(toc[0]?.classList.contains("is-active")).toBe(true);
+    expect(box.querySelectorAll(".sq-hg__toc-item.is-active")).toHaveLength(1);
+    const pager = box.querySelector(".sq-hg__pager") as HTMLElement;
+    expect(pager.querySelector(".sq-hg__pager-link--prev")).toBeNull();
+    const next = pager.querySelector<HTMLElement>(".sq-hg__pager-link--next") as HTMLElement;
+    const articles = guideArticles();
+    expect(next.dataset["article"]).toBe(articles[1]?.id);
+    click(next);
+    expect(box.querySelector(".sq-hg__article")?.getAttribute("data-article")).toBe(articles[1]?.id);
+    expect(box.querySelector(".ui-tree__item.is-active")?.getAttribute("data-id")).toBe(articles[1]?.id);
+    click(box.querySelector(".sq-hg__pager-link--prev"));
+    expect(box.querySelector(".sq-hg__article")?.getAttribute("data-article")).toBe("getting-started");
     m.unmount();
   });
 
@@ -291,6 +414,8 @@ describe("Help Center", () => {
     expect([...ref.querySelectorAll<HTMLElement>(".sq-api__fn")].map((f) => f.dataset["fn"])).toContain("sq.app.publish");
     expect(ref.querySelectorAll(".sq-api__fn").length).toBeLessThan(10);
     expect(rec.ops.some((o) => o.op === "studio.docs.sq_api")).toBe(true);
+    expect(ref.querySelector(".sq-hr__count")?.textContent).toMatch(/^\d+ of \d+$/);
+    expect(q.querySelector(".sq-api__sig-name")?.textContent).toBe("sq.query");
     m.unmount();
   });
 
@@ -302,6 +427,8 @@ describe("Help Center", () => {
     expect(rowsEl.map((r) => r.querySelector(".sq-hl__title")?.textContent)).toEqual(TUTORIALS);
     expect(rowsEl.map((r) => r.querySelector(".sq-hl__num")?.textContent)).toEqual(["01", "02", "03", "04", "05"]);
     expect(rowsEl[0]?.querySelector(".sq-hl__time")?.textContent).toMatch(/min$/);
+    expect(rowsEl.map((r) => r.querySelector(".sq-hl__level")?.textContent)).toEqual(["Beginner", "Beginner", "Intermediate", "Intermediate", "Advanced"]);
+    expect(box.querySelector(".sq-hl__summary")?.textContent).toContain("5tutorials");
     click(rowsEl[3]?.querySelector('[data-sq-action="add-to-projects"]') ?? null);
     const dlg = document.querySelector<HTMLElement>(".sq-add") as HTMLElement;
     expect(dlg.dataset["exampleId"]).toBe("tutorial-build-dot-app");

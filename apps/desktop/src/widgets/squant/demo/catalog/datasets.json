@@ -3,61 +3,43 @@
   "id": "raw_ohlcv",
   "title": "Daily prices (OHLCV)",
   "available": true,
-  "state": "available"
+  "state": "demo data only"
  },
  {
   "id": "corporate_actions",
-  "title": "Corporate actions",
+  "title": "Corporate actions (splits, dividends)",
   "available": true,
-  "state": "available"
+  "state": "demo data only"
+ },
+ {
+  "id": "macro_pit_vintages",
+  "title": "Macro series (point-in-time vintages)",
+  "available": true,
+  "state": "demo data only"
+ },
+ {
+  "id": "extracted_kpis",
+  "title": "Extracted KPIs (audited documents)",
+  "available": true,
+  "state": "demo data only"
  },
  {
   "id": "fundamentals_pit",
   "title": "Fundamentals (point-in-time)",
   "available": true,
-  "state": "available"
- },
- {
-  "id": "macro_pit",
-  "title": "Macro series (point-in-time vintages)",
-  "available": true,
-  "state": "available"
- },
- {
-  "id": "reference",
-  "title": "Reference data",
-  "available": true,
-  "state": "available"
+  "state": "demo data only"
  },
  {
   "id": "entity_map",
   "title": "Entity map and listings",
   "available": true,
-  "state": "available"
+  "state": "demo data only"
  },
  {
-  "id": "index_membership",
-  "title": "Index membership",
+  "id": "index_membership_pit",
+  "title": "Index membership (point-in-time)",
   "available": true,
-  "state": "available"
- },
- {
-  "id": "fx",
-  "title": "FX rates",
-  "available": true,
-  "state": "available"
- },
- {
-  "id": "kpi_extract",
-  "title": "Extracted KPIs (audited)",
-  "available": true,
-  "state": "available"
- },
- {
-  "id": "portfolios",
-  "title": "Local portfolios",
-  "available": true,
-  "state": "available"
+  "state": "demo data only"
  },
  {
   "id": "estimates_pit",
@@ -78,15 +60,9 @@
   "state": "demo data only"
  },
  {
-  "id": "bond_spreads",
-  "title": "Bond spreads",
+  "id": "portfolios",
+  "title": "Local portfolios",
   "available": true,
   "state": "demo data only"
- },
- {
-  "id": "events",
-  "title": "Corporate events calendar",
-  "available": false,
-  "state": "unavailable"
  }
 ]
