@@ -637,6 +637,7 @@ impl Brapi {
             exchange_tz: Some(sao_paulo()?.clone()),
         };
         let mut unusual_daily_epochs: u64 = 0;
+        let mut daily_labels = std::collections::HashSet::<i64>::new();
         for b in &row.historical {
             let vendor_ns = b
                 .date
@@ -648,6 +649,14 @@ impl Brapi {
                 BrapiInterval::Min5 => vendor_ns,
                 BrapiInterval::Day1 => {
                     let (label_ns, unusual) = daily_label(vendor_ns)?;
+                    // Two vendor epochs of one trade date (03:00Z and 13:00Z styles mixed)
+                    // would store two bars under one label: fail closed, no values logged.
+                    if !daily_labels.insert(label_ns) {
+                        return Err(ProviderError::parse(
+                            PROVIDER,
+                            "daily bar label repeated within one payload",
+                        ));
+                    }
                     unusual_daily_epochs += u64::from(unusual);
                     label_ns
                 }

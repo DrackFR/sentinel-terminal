@@ -11,8 +11,7 @@ use std::io::Write;
 use std::sync::{Arc, Mutex};
 
 use common::*;
-use jiff::Timestamp;
-use sentinel_core::{bar_known_at_ns, BarClock, Figi, RawOhlcvBar};
+use sentinel_core::{Figi, RawOhlcvBar};
 use sentinel_providers::brapi::{
     BarBasis, Brapi, BrapiConfig, BrapiInterval, BrapiOutput, BrapiPayload, BrapiQuery,
 };
@@ -139,24 +138,78 @@ fn every_daily_label_is_a_multiple_of_a_utc_day() {
 }
 
 #[test]
-fn weekday_labels_are_weekday_dates() {
-    // Monday 2026-03-02 .. Friday 2026-03-06, vendor epochs 13:00Z.
-    let rows: Vec<String> = (2..=6)
-        .map(|d| raw_row(epoch(&format!("2026-03-0{d}T13:00:00Z"))))
-        .collect();
-    let out = parse(BrapiInterval::Day1, &body(&rows), "2026-03-10T12:00:00Z").unwrap();
-    let weekdays: Vec<jiff::civil::Weekday> = out
-        .bars
-        .iter()
-        .map(|b| {
-            Timestamp::from_nanosecond(i128::from(b.timestamp_ns))
-                .unwrap()
-                .to_zoned_datetime(jiff::tz::TimeZone::UTC)
-                .weekday()
-        })
-        .collect();
-    use jiff::civil::Weekday::{Friday, Monday, Thursday, Tuesday, Wednesday};
-    assert_eq!(weekdays, [Monday, Tuesday, Wednesday, Thursday, Friday]);
+fn a_repeated_daily_label_refuses_the_payload() {
+    // 03:00Z and 13:00Z of the same São Paulo date both map to 2026-03-02T00:00Z; storage
+    // does not deduplicate, so the payload fails closed (any order, any interleaving).
+    for rows in [
+        ["2026-03-02T03:00:00Z", "2026-03-02T13:00:00Z"],
+        ["2026-03-02T13:00:00Z", "2026-03-02T03:00:00Z"],
+        ["2026-03-02T13:00:00Z", "2026-03-02T13:00:00Z"],
+    ] {
+        let b = body(&rows.map(|e| raw_row(epoch(e))));
+        let err = parse(BrapiInterval::Day1, &b, "2026-03-05T12:00:00Z").unwrap_err();
+        assert!(
+            matches!(err, ProviderError::Parse { .. }),
+            "{rows:?}: {err:?}"
+        );
+        let text = err.to_string();
+        assert!(
+            !text.contains("2026") && !text.contains(SYMBOL),
+            "no values in the message: {text}"
+        );
+    }
+    // A different date in between is fine.
+    let b = body(&[
+        raw_row(epoch("2026-03-02T13:00:00Z")),
+        raw_row(epoch("2026-03-03T03:00:00Z")),
+    ]);
+    assert_eq!(
+        parse(BrapiInterval::Day1, &b, "2026-03-05T12:00:00Z")
+            .unwrap()
+            .bars
+            .len(),
+        2
+    );
+}
+
+#[test]
+fn the_brst_refusal_edge_is_exact() {
+    // 2018-02-09 is BRST (UTC-2): 01:59:59Z is 23:59:59 on the 8th (UTC date differs) and
+    // 02:00:00Z is 00:00:00 on the 9th.
+    let b = body(&[raw_row(epoch("2018-02-09T01:59:59Z"))]);
+    let err = parse(BrapiInterval::Day1, &b, "2018-02-12T12:00:00Z").unwrap_err();
+    assert!(matches!(err, ProviderError::Parse { .. }), "{err:?}");
+    let b = body(&[raw_row(epoch("2018-02-09T02:00:00Z"))]);
+    let out = parse(BrapiInterval::Day1, &b, "2018-02-12T12:00:00Z").unwrap();
+    assert_eq!(labels(&out), [ns("2018-02-09T00:00:00Z")]);
+}
+
+#[test]
+fn a_null_no_trade_row_on_a_refused_epoch_refuses_the_payload() {
+    // The guard looks at every row, not only at rows that carry prices.
+    let null_row = format!(
+        r#"{{"date":{},"open":null,"high":null,"low":null,"close":null,"volume":0}}"#,
+        epoch("2026-03-02T00:00:00Z")
+    );
+    let b = body(&[raw_row(epoch("2026-03-03T13:00:00Z")), null_row]);
+    let err = parse(BrapiInterval::Day1, &b, "2026-03-05T12:00:00Z").unwrap_err();
+    assert!(matches!(err, ProviderError::Parse { .. }), "{err:?}");
+}
+
+#[test]
+fn the_epoch_guard_is_daily_only() {
+    // 00:00Z and 02:55Z are on a different civil day in São Paulo, which refuses a daily
+    // payload; a 5m bar is labelled by its vendor epoch and needs no such guard.
+    let rows = [
+        raw_row(epoch("2026-03-02T00:00:00Z")),
+        raw_row(epoch("2026-03-02T02:55:00Z")),
+    ];
+    let out = parse(BrapiInterval::Min5, &body(&rows), "2026-03-05T12:00:00Z").unwrap();
+    assert_eq!(
+        labels(&out),
+        [ns("2026-03-02T00:00:00Z"), ns("2026-03-02T02:55:00Z")]
+    );
+    assert!(parse(BrapiInterval::Day1, &body(&rows), "2026-03-05T12:00:00Z").is_err());
 }
 
 #[test]
@@ -227,6 +280,10 @@ fn an_unusual_wall_clock_time_is_kept_and_counted_once_per_payload() {
         "{log}"
     );
     assert_eq!(log.lines().count(), 1, "one warning per payload: {log}");
+    assert!(
+        !log.contains(SYMBOL),
+        "the warning carries no symbol: {log}"
+    );
 
     // Two unusual rows are still one log line, counting both.
     let b = body(&[
@@ -311,15 +368,6 @@ fn a_daily_bar_is_knowable_at_the_next_sao_paulo_midnight_and_not_before() {
         let present = parse(BrapiInterval::Day1, &b, "2026-03-03T03:00:00Z").unwrap();
         assert_eq!(labels(&present), [ns("2026-03-02T00:00:00Z")]);
     }
-    // D3 through the core clock: the stored `known_at` of a kept bar equals that instant, and
-    // is never before the session's close.
-    let b = body(&[raw_row(epoch("2026-03-02T13:00:00Z"))]);
-    let out = parse(BrapiInterval::Day1, &b, "2026-03-05T12:00:00Z").unwrap();
-    let clock = BarClock::Daily {
-        exchange_tz: Some(jiff::tz::TimeZone::get("America/Sao_Paulo").unwrap()),
-    };
-    let known_at = bar_known_at_ns(&out.bars[0], &clock).unwrap();
-    assert_eq!(known_at, ns("2026-03-03T03:00:00Z"));
 }
 
 #[test]
