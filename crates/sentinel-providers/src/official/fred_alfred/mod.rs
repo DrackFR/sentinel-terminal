@@ -28,6 +28,8 @@
 
 use std::sync::Arc;
 
+pub mod chunking;
+
 use jiff::civil::Date;
 use jiff::Timestamp;
 use sentinel_core::{
@@ -246,6 +248,85 @@ impl FredAlfred {
             req = req.with_query("observation_end", e.to_string());
         }
         Ok(req)
+    }
+}
+
+impl FredAlfred {
+    fn vintage_dates_url(&self) -> Result<String, ProviderError> {
+        self.url
+            .strip_suffix("/observations")
+            .map(|root| format!("{root}/vintagedates"))
+            .ok_or_else(|| {
+                ProviderError::InvalidConfig("FRED url must end with /observations".into())
+            })
+    }
+
+    fn keyed(&self, url: &str, fred_id: &str) -> Result<GatewayRequest, ProviderError> {
+        Ok(GatewayRequest::new(PROVIDER, url)?
+            .with_query("series_id", fred_id)
+            .with_query("file_type", "json")
+            .with_auth(Auth::Query {
+                name: "api_key",
+                value: self.api_key.clone(),
+            }))
+    }
+
+    /// Every vintage run of `fred_id` known on or before `cutoff`, fetched in real-time
+    /// windows of at most `max_vintages` vintage dates (SPEC-0028 §4.6.4; pass
+    /// [`chunking::MAX_VINTAGES`]) and merged across window boundaries.
+    ///
+    /// Calls: `series/vintagedates` (paged by [`chunking::VD_LIMIT`]), then
+    /// `series/observations` with `output_type=1` per window (paged by
+    /// [`chunking::OBS_LIMIT`]).
+    pub async fn fetch_vintage_runs(
+        &self,
+        fred_id: &str,
+        cutoff: Date,
+        max_vintages: usize,
+    ) -> Result<Vec<chunking::AlfredRun>, ProviderError> {
+        let vd_url = self.vintage_dates_url()?;
+        let mut dates = Vec::new();
+        let mut offset = 0u64;
+        loop {
+            let req = self
+                .keyed(&vd_url, fred_id)?
+                .with_query("realtime_start", REALTIME_EPOCH.to_string())
+                .with_query("realtime_end", cutoff.to_string())
+                .with_query("limit", chunking::VD_LIMIT.to_string())
+                .with_query("offset", offset.to_string());
+            let body = self.gateway.get(&req).await?.body;
+            let (count, page) = chunking::parse_vintage_dates(&body)?;
+            let got = page.len() as u64;
+            dates.extend(page);
+            offset += got;
+            if got == 0 || offset >= count {
+                break;
+            }
+        }
+        let mut runs = Vec::new();
+        for (start, end) in chunking::alfred_windows(&dates, max_vintages)? {
+            let end = end.min(cutoff);
+            let mut offset = 0u64;
+            loop {
+                let req = self
+                    .keyed(&self.url, fred_id)?
+                    .with_query("realtime_start", start.to_string())
+                    .with_query("realtime_end", end.to_string())
+                    .with_query("output_type", "1")
+                    .with_query("limit", chunking::OBS_LIMIT.to_string())
+                    .with_query("offset", offset.to_string());
+                let body = self.gateway.get(&req).await?.body;
+                let meta: PageMeta = sonic_rs::from_slice(&body)
+                    .map_err(|e| ProviderError::parse(PROVIDER, format!("page meta: {e}")))?;
+                runs.extend(chunking::parse_runs(&body)?);
+                let next = meta.offset + chunking::OBS_LIMIT;
+                if next >= meta.count {
+                    break;
+                }
+                offset = next;
+            }
+        }
+        Ok(chunking::merge_runs(runs))
     }
 }
 
