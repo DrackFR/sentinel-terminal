@@ -17,7 +17,7 @@ pub mod item;
 pub use arrow::{news_item_arrow_schema, news_items_to_batch};
 pub use backlog::{select_backlog, BacklogQuery, BACKLOG_MAX_LIMIT};
 pub use dedup::{Observation, SeenEntry, SeenIndex};
-pub use fold::fold_for_search;
+pub use fold::{fold_for_search, fold_into};
 pub use frame::{frame_order, NewsFrame};
 pub use freshness::{classify_source_health, frame_badge, NewsSourceHealth};
 pub use item::{

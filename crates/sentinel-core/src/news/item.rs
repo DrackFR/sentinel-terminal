@@ -364,6 +364,15 @@ fn invalid(field: &'static str) -> CoreError {
 }
 
 fn check_text(field: &'static str, text: &str, max_chars: usize) -> Result<(), CoreError> {
+    if text.is_ascii() {
+        // ASCII fast path: the only forbidden ASCII characters are C0 controls and DEL,
+        // and one byte is one character.
+        let bad = text.bytes().any(|b| b < 0x20 || b == 0x7f);
+        if bad || text.is_empty() || text.len() > max_chars {
+            return Err(invalid(field));
+        }
+        return Ok(());
+    }
     let mut count = 0usize;
     for c in text.chars() {
         if is_forbidden_text_char(c) {
@@ -389,11 +398,14 @@ impl NewsItem {
         if !self.url.starts_with("https://") || self.url.len() > URL_MAX_BYTES {
             return Err(invalid("url"));
         }
-        if self
-            .url
-            .chars()
-            .any(|c| c.is_whitespace() || c.is_control())
-        {
+        let url_bad = if self.url.is_ascii() {
+            self.url.bytes().any(|b| b <= 0x20 || b == 0x7f)
+        } else {
+            self.url
+                .chars()
+                .any(|c| c.is_whitespace() || c.is_control())
+        };
+        if url_bad {
             return Err(invalid("url"));
         }
         if self.published_ns <= 0 {

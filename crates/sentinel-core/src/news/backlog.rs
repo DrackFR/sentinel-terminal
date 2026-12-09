@@ -10,7 +10,7 @@ use crate::entity::Figi;
 use crate::error::CoreError;
 use crate::provider::ProviderId;
 
-use super::fold::fold_for_search;
+use super::fold::{fold_for_search, fold_into};
 use super::frame::frame_order;
 use super::item::{NewsCategory, NewsItem, NewsRegion};
 
@@ -69,6 +69,7 @@ pub fn select_backlog<'a>(
         .as_deref()
         .map(fold_for_search)
         .filter(|n| !n.is_empty());
+    let mut scratch = String::new();
     let mut out: Vec<&'a NewsItem> = latest
         .into_values()
         .filter(|item| {
@@ -87,11 +88,17 @@ pub fn select_backlog<'a>(
                 }
             }
             if let Some(needle) = &needle {
-                let hit = fold_for_search(&item.headline).contains(needle.as_str())
-                    || item
-                        .tickers
-                        .iter()
-                        .any(|t| fold_for_search(t).contains(needle.as_str()));
+                let mut hit = {
+                    fold_into(&item.headline, &mut scratch);
+                    scratch.contains(needle.as_str())
+                };
+                for ticker in &item.tickers {
+                    if hit {
+                        break;
+                    }
+                    fold_into(ticker, &mut scratch);
+                    hit = scratch.contains(needle.as_str());
+                }
                 if !hit {
                     return false;
                 }

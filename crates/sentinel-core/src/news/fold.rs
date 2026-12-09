@@ -37,6 +37,18 @@ const FOLD: [&str; 192] = [
 #[must_use]
 pub fn fold_for_search(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
+    fold_into(text, &mut out);
+    out
+}
+
+/// [`fold_for_search`] into a caller-owned buffer (cleared first), so a scan over many
+/// rows reuses one allocation.
+pub fn fold_into(text: &str, out: &mut String) {
+    out.clear();
+    if text.is_ascii() {
+        out.extend(text.bytes().map(|b| char::from(b.to_ascii_lowercase())));
+        return;
+    }
     for c in text.chars() {
         let u = u32::from(c);
         if (0xc0..=0x17f).contains(&u) {
@@ -58,5 +70,4 @@ pub fn fold_for_search(text: &str) -> String {
             }
         }
     }
-    out
 }
