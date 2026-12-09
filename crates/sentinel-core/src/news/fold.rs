@@ -46,7 +46,16 @@ pub fn fold_for_search(text: &str) -> String {
         } else if c.is_ascii() {
             out.push(c.to_ascii_lowercase());
         } else {
-            out.extend(c.to_lowercase());
+            // Lowercase first, then fold whatever lands in the table range (U+1E9E `ẞ`
+            // lowercases to `ß`, U+212B `Å` to `å`), so folding is idempotent.
+            for lower in c.to_lowercase() {
+                let l = u32::from(lower);
+                if (0xc0..=0x17f).contains(&l) {
+                    out.push_str(FOLD[(l - 0xc0) as usize]);
+                } else {
+                    out.push(lower);
+                }
+            }
         }
     }
     out

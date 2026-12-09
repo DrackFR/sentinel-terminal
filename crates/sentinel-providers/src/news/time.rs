@@ -162,7 +162,32 @@ fn weekday_matches(value: &str, d: Date) -> bool {
 }
 
 /// RFC 3339 instant, zone-less ISO wall clock, or `YYYY-MM-DD`.
+/// RFC 3339 numeric offsets allow hours 00-23 and minutes 00-59 only (jiff is more
+/// lenient, up to +-25:59).
+fn rfc3339_offset_ok(value: &str) -> bool {
+    let b = value.as_bytes();
+    if b.len() < 6 {
+        return true;
+    }
+    let tail = &b[b.len() - 6..];
+    let numeric = matches!(tail[0], b'+' | b'-')
+        && tail[1].is_ascii_digit()
+        && tail[2].is_ascii_digit()
+        && tail[3] == b':'
+        && tail[4].is_ascii_digit()
+        && tail[5].is_ascii_digit();
+    if !numeric {
+        return true;
+    }
+    let hours = (tail[1] - b'0') * 10 + (tail[2] - b'0');
+    let minutes = (tail[4] - b'0') * 10 + (tail[5] - b'0');
+    hours <= 23 && minutes <= 59
+}
+
 fn parse_iso(value: &str) -> Parsed {
+    if !rfc3339_offset_ok(value) {
+        return Parsed::Invalid;
+    }
     if let Ok(t) = value.parse::<Timestamp>() {
         return Parsed::Instant(t);
     }
