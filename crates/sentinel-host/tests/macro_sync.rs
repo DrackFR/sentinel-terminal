@@ -13,15 +13,21 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use arrow_array::{
-    Array, Date32Array, Float64Array, RecordBatch, StringArray, TimestampNanosecondArray,
+    Array, BooleanArray, Date32Array, Float64Array, Int32Array, ListArray, RecordBatch,
+    StringArray, TimestampNanosecondArray,
 };
 use common::*;
 use jiff::civil::Date;
 use jiff::Timestamp;
 use jiff::ToSpan;
-use sentinel_core::econ_calendar::CalendarRegion;
+use sentinel_core::econ_calendar::{
+    display_state, CalendarKnownAtBasis, CalendarRegion, CalendarScope, ChangeKind, DisplayState,
+    KeyStrength, PublicationEvidence, ReferencePeriod, ReleaseEventContent, ReleaseEventKey,
+    ReleaseEventVersion, ReleaseKind, ReleaseObservationLink, ReleaseStatus, ScheduledFor,
+};
+use sentinel_core::macro_catalog::MacroRegion;
 use sentinel_core::shp1::{ClientRole, HostEvent};
-use sentinel_core::SeriesId;
+use sentinel_core::{MacroObservation, PointInTimeQuery, ProviderId, SeriesId, VintageId};
 use sentinel_providers::http::{GatewayRequest, HttpTransport, RawResponse};
 use sentinel_providers::ProviderError;
 use sentinel_storage::AnalyticalStore;
@@ -526,4 +532,391 @@ async fn cooldown_single_flight_and_force() {
     let forced = macro_sync(&t, "econ_calendar", "BR", true).await.unwrap();
     assert_eq!(state(&forced), "accepted");
     wait_job(&mut events, &job_id(&forced)).await;
+}
+
+/// Integration test for `MECO` (`ECO BR`): host syncs BR series, then monitor, vintages
+/// and Focus trajectory reads obey `known_at <= as_of` across revisions with no look-ahead.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cmd_meco_br_monitor_as_of_revisions_and_focus_round_trip() {
+    let double = Arc::new(BrDouble::default());
+    base_payloads(&double);
+    let t = boot(NOW, &double).await;
+    let (rows, _) = run(&t, "macro_series", false).await;
+    assert_eq!(rows, 10);
+
+    // Revise November IGP-M two hours later (0.27 -> 0.28).
+    double.set(
+        "sgs:189",
+        sgs(&[
+            ("01/10/2026", "0.20"),
+            ("01/11/2026", "0.28"),
+            ("01/12/2026", "0.30"),
+        ]),
+    );
+    t.clock.set(ts("2026-12-11T14:00:00Z"));
+    let (rev_rows, _) = run(&t, "macro_series", true).await;
+    assert_eq!(rev_rows, 1);
+
+    let store = AnalyticalStore::open(&storage(t.dir.path())).await.unwrap();
+    let series: Vec<SeriesId> = [IPCA_MM, IGPM, SELIC]
+        .into_iter()
+        .map(|id| SeriesId::new(id).unwrap())
+        .collect();
+    let find = |b: &RecordBatch, id: &str, rank: i32| -> (f64, i32, Timestamp, Timestamp) {
+        let sids = b
+            .column_by_name("series_id")
+            .unwrap()
+            .as_any()
+            .downcast_ref::<StringArray>()
+            .unwrap();
+        let ranks = b
+            .column_by_name("rank")
+            .unwrap()
+            .as_any()
+            .downcast_ref::<Int32Array>()
+            .unwrap();
+        let vals = b
+            .column_by_name("value")
+            .unwrap()
+            .as_any()
+            .downcast_ref::<Float64Array>()
+            .unwrap();
+        let revs = b
+            .column_by_name("revisions")
+            .unwrap()
+            .as_any()
+            .downcast_ref::<Int32Array>()
+            .unwrap();
+        let known = b
+            .column_by_name("known_at")
+            .unwrap()
+            .as_any()
+            .downcast_ref::<TimestampNanosecondArray>()
+            .unwrap();
+        let first_known = b
+            .column_by_name("first_known_at")
+            .unwrap()
+            .as_any()
+            .downcast_ref::<TimestampNanosecondArray>()
+            .unwrap();
+        for i in 0..b.num_rows() {
+            if sids.value(i) == id && ranks.value(i) == rank {
+                return (
+                    vals.value(i),
+                    revs.value(i),
+                    Timestamp::from_nanosecond(i128::from(known.value(i))).unwrap(),
+                    Timestamp::from_nanosecond(i128::from(first_known.value(i))).unwrap(),
+                );
+            }
+        }
+        panic!("missing ({id}, rank {rank}) in monitor batch");
+    };
+
+    // After the revision (14:05Z): IGP-M Nov (rank 2) shows 0.28, revisions = 1, first_known_at preserved.
+    let after = store
+        .query_macro_monitor_arrow(&series, ts("2026-12-11T14:05:00Z"))
+        .await
+        .unwrap();
+    let (ipca_val, ipca_rev, _, ipca_first) = find(after.record_batch(), IPCA_MM, 1);
+    assert_eq!(ipca_val, 0.18);
+    assert_eq!(ipca_rev, 0);
+    assert_eq!(ipca_first, ts("2026-12-11T12:00:00Z"));
+    let (igpm_nov, igpm_rev, igpm_known, igpm_first) = find(after.record_batch(), IGPM, 2);
+    assert_eq!(igpm_nov, 0.28);
+    assert_eq!(igpm_rev, 1);
+    assert_eq!(igpm_known, ts("2026-12-11T14:00:00Z"));
+    assert_eq!(igpm_first, ts(NOW));
+
+    // Before the revision (13:00Z): IGP-M Nov is still 0.27 with 0 revisions (D3 no look-ahead).
+    let before_rev = store
+        .query_macro_monitor_arrow(&series, ts("2026-12-11T13:00:00Z"))
+        .await
+        .unwrap();
+    let (igpm_old, igpm_old_rev, igpm_old_known, _) = find(before_rev.record_batch(), IGPM, 2);
+    assert_eq!(igpm_old, 0.27);
+    assert_eq!(igpm_old_rev, 0);
+    assert_eq!(igpm_old_known, ts(NOW));
+
+    let igpm_id = SeriesId::new(IGPM).unwrap();
+    let nov = Date::constant(2026, 11, 1);
+    assert_eq!(
+        store
+            .query_macro_vintages_arrow(&igpm_id, Some(nov), Some(nov), ts("2026-12-11T13:00:00Z"))
+            .await
+            .unwrap()
+            .record_batch()
+            .num_rows(),
+        1
+    );
+    assert_eq!(
+        store
+            .query_macro_vintages_arrow(&igpm_id, Some(nov), Some(nov), ts("2026-12-11T14:05:00Z"))
+            .await
+            .unwrap()
+            .record_batch()
+            .num_rows(),
+        2
+    );
+
+    // At 12:00Z (official IPCA release, 5 min before capture): only IPCA Nov is known.
+    let official_only = store
+        .query_macro_monitor_arrow(&series, ts("2026-12-11T12:00:00Z"))
+        .await
+        .unwrap();
+    assert_eq!(official_only.record_batch().num_rows(), 1);
+    assert_eq!(find(official_only.record_batch(), IPCA_MM, 1).0, 0.18);
+
+    // Before the earliest known_at: nothing is visible.
+    let empty = store
+        .query_macro_monitor_arrow(&series, ts("2026-12-11T11:59:59Z"))
+        .await
+        .unwrap();
+    assert_eq!(empty.record_batch().num_rows(), 0);
+
+    // Focus trajectory (Expectations tab): both survey dates visible at 12:05Z, none before capture.
+    let focus_id = SeriesId::new(FOCUS_IPCA_2027).unwrap();
+    let focus_now = store
+        .query_macro_pit_arrow(&PointInTimeQuery {
+            series_id: focus_id.clone(),
+            as_of_date: ts(NOW),
+            start_observation: None,
+            end_observation: None,
+            include_preliminary: true,
+        })
+        .await
+        .unwrap();
+    assert_eq!(focus_now.record_batch().num_rows(), 2);
+    let focus_before = store
+        .query_macro_pit_arrow(&PointInTimeQuery {
+            series_id: focus_id,
+            as_of_date: ts("2026-12-11T12:04:59Z"),
+            start_observation: None,
+            end_observation: None,
+            include_preliminary: true,
+        })
+        .await
+        .unwrap();
+    assert_eq!(focus_before.record_batch().num_rows(), 0);
+}
+
+/// Integration test for `ECAL` (`ECAL BR`): host syncs the IBGE calendar and BR series;
+/// upcoming releases preserve Brasília times, untrusted times stay date-only, and `Released`
+/// requires a linked first print visible at `as_of` (a past date alone stays `Due`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cmd_ecal_br_calendar_schedule_and_release_evidence_round_trip() {
+    let double = Arc::new(BrDouble::default());
+    base_payloads(&double);
+    let t = boot(NOW, &double).await;
+    run(&t, "econ_calendar", false).await;
+    run(&t, "macro_series", false).await;
+
+    let store = AnalyticalStore::open(&storage(t.dir.path())).await.unwrap();
+    let as_of = ts(NOW);
+    let cal = store
+        .query_econ_calendar_arrow(
+            ts("2026-12-01T00:00:00Z"),
+            ts("2027-02-01T00:00:00Z"),
+            &[CalendarRegion::Br],
+            as_of,
+        )
+        .await
+        .unwrap();
+    let b = cal.record_batch();
+    assert_eq!(b.num_rows(), 3);
+
+    let event_ids = b
+        .column_by_name("event_id")
+        .unwrap()
+        .as_any()
+        .downcast_ref::<StringArray>()
+        .unwrap();
+    let titles = b
+        .column_by_name("title")
+        .unwrap()
+        .as_any()
+        .downcast_ref::<StringArray>()
+        .unwrap();
+    let precisions = b
+        .column_by_name("precision")
+        .unwrap()
+        .as_any()
+        .downcast_ref::<StringArray>()
+        .unwrap();
+    let scheduled = b
+        .column_by_name("scheduled_utc")
+        .unwrap()
+        .as_any()
+        .downcast_ref::<TimestampNanosecondArray>()
+        .unwrap();
+    let known = b
+        .column_by_name("known_at")
+        .unwrap()
+        .as_any()
+        .downcast_ref::<TimestampNanosecondArray>()
+        .unwrap();
+    let ref_starts = b
+        .column_by_name("reference_start")
+        .unwrap()
+        .as_any()
+        .downcast_ref::<Date32Array>()
+        .unwrap();
+    let ref_ends = b
+        .column_by_name("reference_end")
+        .unwrap()
+        .as_any()
+        .downcast_ref::<Date32Array>()
+        .unwrap();
+    let links_col = b
+        .column_by_name("series_links")
+        .unwrap()
+        .as_any()
+        .downcast_ref::<ListArray>()
+        .unwrap();
+
+    // Load stored November IPCA observations to evaluate §4.5 display_state.
+    let ipca_id = SeriesId::new(IPCA_MM).unwrap();
+    let nov = Date::constant(2026, 11, 1);
+    let vin_batch = store
+        .query_macro_vintages_arrow(&ipca_id, Some(nov), Some(nov), as_of)
+        .await
+        .unwrap();
+    let vb = vin_batch.record_batch();
+    let v_dates = vb
+        .column_by_name("observation_date")
+        .unwrap()
+        .as_any()
+        .downcast_ref::<Date32Array>()
+        .unwrap();
+    let v_known = vb
+        .column_by_name("known_at")
+        .unwrap()
+        .as_any()
+        .downcast_ref::<TimestampNanosecondArray>()
+        .unwrap();
+    let v_ids = vb
+        .column_by_name("vintage_id")
+        .unwrap()
+        .as_any()
+        .downcast_ref::<StringArray>()
+        .unwrap();
+    let v_vals = vb
+        .column_by_name("value")
+        .unwrap()
+        .as_any()
+        .downcast_ref::<Float64Array>()
+        .unwrap();
+    let v_prelim = vb
+        .column_by_name("is_preliminary")
+        .unwrap()
+        .as_any()
+        .downcast_ref::<BooleanArray>()
+        .unwrap();
+    let obs: Vec<MacroObservation> = (0..vb.num_rows())
+        .map(|i| MacroObservation {
+            series_id: ipca_id.clone(),
+            observation_date: Date::constant(1970, 1, 1)
+                .checked_add(i64::from(v_dates.value(i)).days())
+                .unwrap(),
+            known_at: Timestamp::from_nanosecond(i128::from(v_known.value(i))).unwrap(),
+            realtime_end: None,
+            vintage_id: VintageId::new(v_ids.value(i)).unwrap(),
+            value: v_vals.value(i),
+            is_preliminary: v_prelim.value(i),
+            source_provider: ProviderId::new("ibge").unwrap(),
+            snapshot_sha256: None,
+        })
+        .collect();
+    assert_eq!(obs.len(), 1);
+
+    let mut checked_released = false;
+    let mut checked_upcoming = false;
+    let mut checked_tba = false;
+    for i in 0..b.num_rows() {
+        let sched_ts = Timestamp::from_nanosecond(i128::from(scheduled.value(i))).unwrap();
+        let known_ts = Timestamp::from_nanosecond(i128::from(known.value(i))).unwrap();
+        let ref_period = if ref_starts.is_null(i) || ref_ends.is_null(i) {
+            None
+        } else {
+            Some(
+                ReferencePeriod::new(
+                    Date::constant(1970, 1, 1)
+                        .checked_add(i64::from(ref_starts.value(i)).days())
+                        .unwrap(),
+                    Date::constant(1970, 1, 1)
+                        .checked_add(i64::from(ref_ends.value(i)).days())
+                        .unwrap(),
+                )
+                .unwrap(),
+            )
+        };
+        let row_links = links_col.value(i);
+        let row_links = row_links.as_any().downcast_ref::<StringArray>().unwrap();
+        let series_links: Vec<SeriesId> = (0..row_links.len())
+            .map(|j| SeriesId::new(row_links.value(j)).unwrap())
+            .collect();
+        let ev = ReleaseEventVersion {
+            key: ReleaseEventKey {
+                source_provider: ProviderId::new("ibge").unwrap(),
+                scope: CalendarScope::new("br").unwrap(),
+                source_event_id: event_ids.value(i).to_owned(),
+                strength: KeyStrength::Derived,
+            },
+            content: ReleaseEventContent {
+                region: MacroRegion::Br,
+                authority: "IBGE".to_owned(),
+                kind: ReleaseKind::Other,
+                title: titles.value(i).to_owned(),
+                reference_period: ref_period,
+                scheduled_for: ScheduledFor::UtcInstant { at: sched_ts },
+                status: ReleaseStatus::Scheduled,
+                series_links,
+                source_sequence: None,
+            },
+            known_at: known_ts,
+            change: ChangeKind::Added,
+            known_at_basis: CalendarKnownAtBasis::FirstCapture,
+            vintage_id: VintageId::new("ibge-cal-test").unwrap(),
+            snapshot_id: VintageId::new("ibge-cal-snap").unwrap(),
+        };
+
+        if sched_ts == ts("2026-12-11T12:00:00Z") {
+            // Past release: without evidence it stays Due; with the linked first print it is Released.
+            assert_eq!(precisions.value(i), "instant");
+            assert_eq!(
+                display_state(&ev, None, &obs, as_of),
+                DisplayState::DueUnconfirmed
+            );
+            let link = ReleaseObservationLink {
+                event: ev.key.clone(),
+                series_id: ipca_id.clone(),
+                observation_date: nov,
+                known_at: known_ts,
+            };
+            assert!(matches!(
+                display_state(&ev, Some(&link), &obs, as_of),
+                DisplayState::Released(PublicationEvidence::FirstObservation {
+                    observed_known_at,
+                    ..
+                }) if observed_known_at == ts("2026-12-11T12:00:00Z")
+            ));
+            // Before the scheduled instant, it is Upcoming even with the link.
+            assert_eq!(
+                display_state(&ev, Some(&link), &obs, ts("2026-12-11T11:59:59Z")),
+                DisplayState::Upcoming
+            );
+            checked_released = true;
+        } else if sched_ts == ts("2027-01-12T12:00:00Z") {
+            assert_eq!(precisions.value(i), "instant");
+            assert_eq!(
+                display_state(&ev, None, &obs, as_of),
+                DisplayState::Upcoming
+            );
+            checked_upcoming = true;
+        } else {
+            // Untrusted 00:00 time stays date-only (TBA).
+            assert_eq!(precisions.value(i), "day");
+            checked_tba = true;
+        }
+    }
+    assert!(checked_released && checked_upcoming && checked_tba);
 }

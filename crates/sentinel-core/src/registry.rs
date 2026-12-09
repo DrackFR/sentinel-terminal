@@ -186,7 +186,11 @@ pub struct Wirp;
 #[sentinel_cmd(code = "GTM", domain = "MarketSurveillanceMacro", status = "Planned")]
 pub struct Gtm;
 
-#[sentinel_cmd(code = "MECO", domain = "MarketSurveillanceMacro", status = "Planned")]
+#[sentinel_cmd(
+    code = "MECO",
+    domain = "MarketSurveillanceMacro",
+    status = "Implemented"
+)]
 pub struct Meco;
 
 #[sentinel_cmd(code = "COT", domain = "MarketSurveillanceMacro", status = "Planned")]
@@ -234,7 +238,11 @@ pub struct Top;
 #[sentinel_cmd(code = "TREND", domain = "NewsEventsPredictions", status = "Planned")]
 pub struct Trend;
 
-#[sentinel_cmd(code = "ECAL", domain = "NewsEventsPredictions", status = "Planned")]
+#[sentinel_cmd(
+    code = "ECAL",
+    domain = "NewsEventsPredictions",
+    status = "Implemented"
+)]
 pub struct Ecal;
 
 #[sentinel_cmd(code = "TRAN", domain = "NewsEventsPredictions", status = "Planned")]
