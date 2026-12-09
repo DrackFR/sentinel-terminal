@@ -16,29 +16,13 @@ from collections.abc import Iterator
 
 import pytest
 
-PRELUDE = textwrap.dedent(
-    """
-    import json, socket, sys, time
-    from squant._runtime import sitecustomize
-    def outcome(fn):
-        try:
-            fn()
-            return "ok"
-        except PermissionError as e:
-            return "denied"
-        except OSError as e:
-            return f"oserror:{type(e).__name__}"
-    """
-)
+from guardkit import policy as make_policy
+from guardkit import run as guard_run
 
 
-def run(policy: dict, body: str) -> dict:
-    code = PRELUDE + f"sitecustomize.install({json.dumps(json.dumps(policy))})\n" + textwrap.dedent(body)
-    proc = subprocess.run(
-        [sys.executable, "-I", "-c", code], capture_output=True, text=True, timeout=60, check=False
-    )
-    assert proc.returncode == 0, proc.stderr
-    return json.loads(proc.stdout.strip().splitlines()[-1])
+def run(egress: dict, body: str) -> dict:
+    prelude = "import time" + chr(10)
+    return guard_run(make_policy("worker", egress), prelude + textwrap.dedent(body))
 
 
 @pytest.fixture
@@ -104,19 +88,20 @@ def test_wildcard_rules_resolve_only_matching_hosts() -> None:
     result = run(
         {"mode": "allowlist", "rules": [{"host": "*.example.test", "port": 443}]},
         """
-        from squant._runtime.sitecustomize import EgressPolicy
-        p = EgressPolicy.parse('{"mode":"allowlist","rules":[{"host":"*.example.test","port":443}]}')
         r = {
-            "sub": p.host_allowed("api.example.test", 443),
-            "apex": p.host_allowed("example.test", 443),
-            "port": p.host_allowed("api.example.test", 80),
-            "evil": p.host_allowed("api.example.test.evil.org", 443),
-            "resolve_other": outcome(lambda: socket.getaddrinfo("example.invalid", 443)),
+            "apex": outcome(lambda: socket.getaddrinfo("example.test", 443)),
+            "port": outcome(lambda: socket.getaddrinfo("api.example.test", 80)),
+            "evil": outcome(lambda: socket.getaddrinfo("api.example.test.evil.org", 443)),
+            "other": outcome(lambda: socket.getaddrinfo("example.invalid", 443)),
+            "sub": outcome(lambda: socket.getaddrinfo("api.example.test", 443)),
         }
         print(json.dumps(r))
         """,
     )
-    assert result == {"sub": True, "apex": False, "port": False, "evil": False, "resolve_other": "denied"}
+    assert {k: v for k, v in result.items() if k != "sub"} == {
+        "apex": "denied", "port": "denied", "evil": "denied", "other": "denied"
+    }
+    assert result["sub"] != "denied"  # allowed by policy (the .test name itself does not resolve)
 
 
 def test_hook_cannot_be_removed(mock_server: int) -> None:
@@ -129,7 +114,7 @@ def test_hook_cannot_be_removed(mock_server: int) -> None:
             "still_denied": outcome(lambda: socket.create_connection(("203.0.113.10", 80), timeout=0.5)),
         }
         try:
-            sitecustomize.install('{"mode":"denied"}')
+            sitecustomize.install({"version": 1, "profile": "worker", "egress": {"mode": "allowlist", "rules": [{"host": "203.0.113.10", "port": 80}]}})
             r["second_install"] = "allowed"
         except RuntimeError:
             r["second_install"] = "refused"

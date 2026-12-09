@@ -111,9 +111,14 @@ def parquet_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 @pytest.fixture
 def shm_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    path = tmp_path / "shm"
-    path.mkdir()
+    root = tmp_path / "shm"
+    scope = "w0123456789abcdef"
+    path = root / scope
+    path.mkdir(parents=True)
+    (root / "host").mkdir()
+    monkeypatch.setenv("SQUANT_SHM_ROOT", str(root))
     monkeypatch.setenv("SQUANT_SHM_DIR", str(path))
+    monkeypatch.setenv("SQUANT_SHM_SCOPE", scope)
     return path
 
 
@@ -138,3 +143,14 @@ def job_ceiling() -> Iterator[callable]:
 
     yield install
     _job._set(None)
+
+
+@pytest.fixture(autouse=True)
+def _fresh_sdk_connection():
+    """The SDK query connection is cached per process (a worker's environment is fixed); tests
+    change SENTINEL_* between cases, so each starts with a fresh one."""
+    from squant import data
+
+    data._reset_query_connection()
+    yield
+    data._reset_query_connection()

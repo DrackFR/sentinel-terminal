@@ -9,6 +9,7 @@ import os
 import random
 import runpy
 import sys
+import threading
 import traceback
 from pathlib import Path
 from typing import Any
@@ -68,8 +69,8 @@ def run_job(channel: Channel, header: dict[str, Any], blob: bytes) -> None:
     project_root = header.get("project_root")
     status, error_kind, message = "ok", None, None
     saved_path = list(sys.path)
-    saved_cwd = os.getcwd()
     modules_before = set(sys.modules)
+    threads_before = {t.ident for t in threading.enumerate()}
     ctx: _job.JobContext | None = None
     try:
         ctx = _job.JobContext(
@@ -86,7 +87,8 @@ def run_job(channel: Channel, header: dict[str, Any], blob: bytes) -> None:
         )
         _job._set(ctx)
         if project_root:
-            os.chdir(project_root)
+            # The host starts each worker in its project root (workers are keyed by project) and
+            # the sandbox denies chdir (§4.8 A2-r3), so no job ever changes the directory.
             sys.path.insert(0, project_root)
         _seed(ctx.seed)
         kind = header["kind"]
@@ -121,10 +123,6 @@ def run_job(channel: Channel, header: dict[str, Any], blob: bytes) -> None:
         _flush_stdio()
         _job._set(None)
         sys.path[:] = saved_path
-        try:
-            os.chdir(saved_cwd)
-        except OSError:
-            pass
         if project_root:
             _purge_project_modules(project_root, modules_before)
         if ctx is not None and ctx._inputs is not None:
@@ -132,6 +130,15 @@ def run_job(channel: Channel, header: dict[str, Any], blob: bytes) -> None:
             # short-lived cycles. Mappings kept alive elsewhere are deleted later by the host.
             ctx._inputs = None
             gc.collect(0)
+    # Threads the job started and left running make the worker unsafe to reuse.
+    from squant._runtime import ipc
+
+    # The shm prefault thread is started lazily by the first emit and lives as long as the
+    # worker: it is the runtime's own, not a thread the job left running.
+    runtime = ipc.runtime_threads()
+    leaked = any(
+        t.ident not in threads_before and t.ident not in runtime and t.is_alive() for t in threading.enumerate()
+    )
     channel.send(
         {
             "t": "done",
@@ -140,5 +147,6 @@ def run_job(channel: Channel, header: dict[str, Any], blob: bytes) -> None:
             "error_kind": error_kind,
             "message": message,
             "peak_rss_mb": limits.peak_rss_mb(),
+            "threads_leaked": leaked,
         }
     )

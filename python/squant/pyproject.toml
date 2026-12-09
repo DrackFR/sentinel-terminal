@@ -31,6 +31,11 @@ dev = [
 requires = ["uv_build>=0.9,<0.14"]
 build-backend = "uv_build"
 
+[tool.uv.build-backend]
+# `sitecustomize` is a top-level package so `site` imports the SQuant guard in every
+# interpreter of a host-provisioned environment (SPEC-0009 §4.8 MF-3c).
+module-name = ["squant", "sitecustomize"]
+
 [tool.uv]
 # A2-r1 (I20): uv is pinned; the Rust provisioner checks `uv --version` against this pin too.
 required-version = "==0.13.13"

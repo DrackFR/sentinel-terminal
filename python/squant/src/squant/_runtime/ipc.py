@@ -1,8 +1,12 @@
 """Zero-copy shared-memory Arrow IPC regions (Rules S3, D4).
 
-A region is one Arrow IPC stream in a memory-mapped file ``<SQUANT_SHM_DIR>/<region_id>.arrow``.
-Only the descriptor ``{"region_id", "byte_len", "schema_fingerprint"}`` crosses the control
-channel. Mirrors ``sentinel_squant::shm_bridge`` (fingerprint grammar included).
+A region is one Arrow IPC stream in a file under the host's shared-memory root
+(``SQUANT_SHM_ROOT``). Region ids are ``<scope>.<32 hex>``: scope ``h`` is the host-written
+directory ``<root>/host`` (job and host-call inputs; read-only for workers, not listable), scope
+``w<16 hex>`` is one worker's private directory ``<root>/w<16 hex>`` (``SQUANT_SHM_DIR``; the
+only place this worker writes). Only the descriptor ``{"region_id", "byte_len",
+"schema_fingerprint"}`` crosses the control channel; the host copies worker-written regions
+before decoding them. Mirrors ``sentinel_squant::shm_bridge`` (fingerprint grammar included).
 """
 
 from __future__ import annotations
@@ -20,7 +24,7 @@ from typing import Any
 import pyarrow as pa
 
 ARROW_ONLY_ROW_THRESHOLD = 1_000
-_REGION_ID = re.compile(r"^[0-9a-f]{32}$")
+_REGION_ID = re.compile(r"^(h|w[0-9a-f]{16})\.([0-9a-f]{32})$")
 
 Descriptor = dict[str, Any]
 
@@ -29,17 +33,36 @@ class JsonAnalyticalPayloadForbidden(TypeError):
     """Analytical rows offered as JSON/Python objects instead of Arrow (Rules S3, D4)."""
 
 
-def shm_dir() -> Path:
-    value = os.environ.get("SQUANT_SHM_DIR")
+def _env_path(name: str) -> Path:
+    value = os.environ.get(name)
     if not value:
-        raise RuntimeError("SQUANT_SHM_DIR is not set (not inside a SQuant worker)")
+        raise RuntimeError(f"{name} is not set (not inside a SQuant worker)")
     return Path(value)
 
 
+def shm_root() -> Path:
+    """The host's shared-memory root."""
+    return _env_path("SQUANT_SHM_ROOT")
+
+
+def shm_dir() -> Path:
+    """This worker's private region directory (the only one it may write)."""
+    return _env_path("SQUANT_SHM_DIR")
+
+
+def shm_scope() -> str:
+    scope = os.environ.get("SQUANT_SHM_SCOPE", "")
+    if not re.fullmatch(r"w[0-9a-f]{16}", scope):
+        raise RuntimeError("SQUANT_SHM_SCOPE is not set (not inside a SQuant worker)")
+    return scope
+
+
 def region_path(region_id: str) -> Path:
-    if not isinstance(region_id, str) or not _REGION_ID.match(region_id):
+    match = _REGION_ID.match(region_id) if isinstance(region_id, str) else None
+    if match is None:
         raise ValueError("malformed region id")
-    return shm_dir() / f"{region_id}.arrow"
+    scope, name = match.group(1), match.group(2)
+    return shm_root() / ("host" if scope == "h" else scope) / f"{name}.arrow"
 
 
 _UNITS = {"s": "s", "ms": "ms", "us": "us", "ns": "ns"}
@@ -161,7 +184,7 @@ _refill_thread: threading.Thread | None = None
 
 
 def _map_new(size: int) -> tuple[str, Any, mmap.mmap]:
-    region_id = secrets.token_hex(16)
+    region_id = f"{shm_scope()}.{secrets.token_hex(16)}"
     path = region_path(region_id)
     fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
     try:
@@ -211,6 +234,12 @@ def _refill_loop() -> None:
         if old is not None:
             old.mapped.close()
             old.path.unlink(missing_ok=True)
+
+
+def runtime_threads() -> frozenset[int]:
+    """Idents of the worker-lifetime threads this module started (never a job's leak)."""
+    thread = _refill_thread
+    return frozenset({thread.ident}) if thread is not None and thread.ident is not None else frozenset()
 
 
 def _take_spare(size: int) -> _Spare | None:
