@@ -1,0 +1,12 @@
+# SPEC-0003 Amendment A3, rule W1: one analytical writer per data root.
+# The only clippy configuration of the workspace (a member clippy.toml would replace it).
+# `tools/check_w1_writer.py` (W1_GATE_OK) fails if any path below goes missing.
+disallowed-methods = [
+  { path = "sentinel_storage::ParquetWriter::new", reason = "SPEC-0003 A3 W1: tests, benches and storage internals only" },
+  { path = "sentinel_storage::ParquetWriter::from_config", reason = "SPEC-0003 A3 W1: the SPEC-0026 host only" },
+  { path = "sentinel_storage::AnalyticalStore::write_raw_ohlcv_parquet", reason = "SPEC-0003 A3 W1" },
+  { path = "sentinel_storage::AnalyticalStore::write_corporate_actions_parquet", reason = "SPEC-0003 A3 W1" },
+  { path = "sentinel_storage::AnalyticalStore::write_macro_vintages_parquet", reason = "SPEC-0003 A3 W1" },
+  { path = "sentinel_storage::AnalyticalStore::write_extracted_kpis_parquet", reason = "SPEC-0003 A3 W1" },
+  { path = "sentinel_storage::AnalyticalStore::write_immutable_snapshot", reason = "SPEC-0003 A3 W1" },
+]

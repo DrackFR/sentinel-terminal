@@ -203,6 +203,57 @@ impl StateStore {
             .await
     }
 
+    /// Boot sweep of the SPEC-0026 host (SPEC-0003 A3.1): sets `status = new_status` and
+    /// `updated_at = at` on every `ingestion_jobs` row whose status is `queued` or
+    /// `running`, and returns the number of rows changed.
+    ///
+    /// Each transaction is `BEGIN IMMEDIATE` and changes at most 500 rows (rule W5: a
+    /// routine write), so a normal sweep is one transaction and a larger one is split.
+    /// A sweep cut short leaves only rows that the next sweep picks up again.
+    ///
+    /// # Errors
+    ///
+    /// [`StorageError::InvalidInput`], with nothing changed, unless `new_status` matches
+    /// `^failed:[A-Z_]{1,32}$`.
+    pub async fn fail_unfinished_ingestion_jobs(
+        &self,
+        new_status: &str,
+        at: Timestamp,
+    ) -> Result<usize, StorageError> {
+        const ROUTINE_BATCH_ROWS: u16 = 500;
+        let code = new_status.strip_prefix("failed:").unwrap_or_default();
+        if code.is_empty()
+            || code.len() > 32
+            || !code
+                .bytes()
+                .all(|byte| byte.is_ascii_uppercase() || byte == b'_')
+        {
+            return Err(StorageError::InvalidInput(
+                "ingestion job status must match failed:<CODE>",
+            ));
+        }
+        let (status, at) = (new_status.to_owned(), at.to_string());
+        self.connection
+            .run(move |db| {
+                let mut changed = 0;
+                loop {
+                    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                    let rows = tx.execute(
+                        "UPDATE ingestion_jobs SET status = ?1, updated_at = ?2
+                         WHERE job_id IN (SELECT job_id FROM ingestion_jobs
+                                          WHERE status IN ('queued', 'running') LIMIT ?3)",
+                        params![status, at, ROUTINE_BATCH_ROWS],
+                    )?;
+                    tx.commit()?;
+                    changed += rows;
+                    if rows < usize::from(ROUTINE_BATCH_ROWS) {
+                        return Ok(changed);
+                    }
+                }
+            })
+            .await
+    }
+
     pub async fn put_provider_entitlement(
         &self,
         provider: &ProviderId,

@@ -1,4 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+// SPEC-0003 A3 W1: bench code may write through the store's delegates.
+#![allow(clippy::disallowed_methods)]
 
 use std::hint::black_box;
 
@@ -10,8 +12,8 @@ use sentinel_core::{
     SeriesId, VintageId,
 };
 use sentinel_storage::{
-    export_batch_to_arrow_ipc, AnalyticalStore, SecretBytes, SecretString, StateStore,
-    StorageConfig, Vault,
+    export_batch_to_arrow_ipc, AnalyticalStore, OhlcvProvenance, ParquetWriter, SecretBytes,
+    SecretString, StateStore, StorageConfig, Vault,
 };
 
 const FIRST_NS: i64 = 1_735_689_600_000_000_000;
@@ -91,8 +93,11 @@ fn benches(criterion: &mut Criterion) {
                 &figi,
                 AssetClass::Eq,
                 "US",
-                &BAR_CLOCK,
-                Timestamp::from_nanosecond(i128::from(ALL_BARS_KNOWN_NS)).unwrap(),
+                &OhlcvProvenance {
+                    source_provider: provider.clone(),
+                    clock: BAR_CLOCK,
+                    captured_at: Timestamp::from_nanosecond(i128::from(ALL_BARS_KNOWN_NS)).unwrap(),
+                },
                 &bars,
             )
             .await
@@ -159,6 +164,45 @@ fn benches(criterion: &mut Criterion) {
                     .count();
                 assert!(selected > 0);
                 black_box(selected)
+            })
+        });
+    });
+
+    // SPEC-0003 A3 (SA-7): two 50k-row files with the same labels from two providers, so
+    // the multi-file scan keeps the earlier capture of every label. Recorded, not gated.
+    let dedup_dir = tempfile::tempdir().unwrap();
+    let dedup_config = StorageConfig::new(dedup_dir.path());
+    let half = &bars[..50_000];
+    let dedup_end_ns = half.last().unwrap().timestamp_ns;
+    let dedup_as_of_ns = ALL_BARS_KNOWN_NS + DAY_NS;
+    let dedup_store = runtime.block_on(async {
+        let writer = ParquetWriter::new(dedup_config.parquet_root.clone());
+        for (provider, captured_ns) in [
+            ("fixture_b", dedup_as_of_ns),
+            ("fixture_a", ALL_BARS_KNOWN_NS),
+        ] {
+            let provenance = OhlcvProvenance {
+                source_provider: ProviderId::new(provider).unwrap(),
+                clock: BAR_CLOCK,
+                captured_at: Timestamp::from_nanosecond(i128::from(captured_ns)).unwrap(),
+            };
+            writer
+                .write_raw_ohlcv(&figi, AssetClass::Eq, "US", &provenance, half)
+                .await
+                .unwrap();
+        }
+        AnalyticalStore::open(&dedup_config).await.unwrap()
+    });
+
+    criterion.bench_function("ohlcv_dedup_2x50k", |b| {
+        b.iter(|| {
+            runtime.block_on(async {
+                let batch = dedup_store
+                    .query_raw_ohlcv_arrow(black_box(&figi), FIRST_NS, dedup_end_ns, dedup_as_of_ns)
+                    .await
+                    .unwrap();
+                assert_eq!(batch.num_rows(), 50_000);
+                black_box(export_batch_to_arrow_ipc(&batch).await.unwrap())
             })
         });
     });

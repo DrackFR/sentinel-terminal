@@ -9,22 +9,25 @@ use arrow_array::{
     UInt32Array,
 };
 use arrow_schema::{DataType, Field, Schema};
-use duckdb::types::Value;
 use jiff::{tz::TimeZone, Timestamp};
 use parquet::{arrow::ArrowWriter, file::properties::WriterProperties};
 use sentinel_core::{
     bar_known_at_ns, macro_pit_arrow_schema, parquet_partition_path, AnalyticalBatch, AssetClass,
-    BarClock, CorporateActionEvent, CorporateActionKind, ExtractedKpi, Figi, KpiReviewStatus,
+    CorporateActionEvent, CorporateActionKind, ExtractedKpi, Figi, KpiReviewStatus,
     MacroObservation, RawOhlcvBar,
 };
 use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
 
+use super::OhlcvProvenance;
 use crate::{pit_guard::epoch_day, StorageError};
 
 pub(super) const OHLCV: &str = "raw_ohlcv";
 /// Storage-only column of `raw_ohlcv`: the bar's knowable instant (Rule D3, SPEC-0003 A2).
 pub(super) const KNOWN_AT_NS: &str = "known_at_ns";
+/// Storage-only columns of `raw_ohlcv`: who delivered the bars and when (SPEC-0003 A3, SA-7).
+pub(super) const SOURCE_PROVIDER: &str = "source_provider";
+pub(super) const CAPTURED_AT_NS: &str = "captured_at_ns";
 pub(super) const MACRO: &str = "macro_pit_vintages";
 const ACTIONS: &str = "corporate_actions";
 const KPIS: &str = "extracted_kpis";
@@ -112,17 +115,17 @@ fn write_partition(dir: &Path, prefix: &str, batch: &RecordBatch) -> Result<Path
     Ok(path)
 }
 
-/// Writes one `raw_ohlcv` partition with each bar's knowable instant.
+/// Writes one `raw_ohlcv` partition with each bar's knowable instant and its provenance.
 ///
 /// Every check runs before any file is created: a bar without a valid knowable
-/// instant, or a forming bar (`known_at_ns > captured_at`), writes nothing.
+/// instant, a forming bar (`known_at_ns > captured_at`) or two bars with the same
+/// label write nothing.
 pub(super) fn write_ohlcv(
     root: &Path,
     figi: &Figi,
     asset_class: AssetClass,
     region: &str,
-    clock: &BarClock,
-    captured_at: Timestamp,
+    provenance: &OhlcvProvenance,
     mut bars: Vec<RawOhlcvBar>,
 ) -> Result<PathBuf, StorageError> {
     bars.sort_by_key(|bar| bar.timestamp_ns);
@@ -133,10 +136,17 @@ pub(super) fn write_ohlcv(
         ohlcv_year(first.timestamp_ns)?,
         ohlcv_year(last.timestamp_ns)?,
     ])?;
-    let captured_at_ns = archived_timestamp(captured_at)?;
+    // Labels are unique inside a file, so a single-file query needs no dedup (SA-7).
+    if bars
+        .windows(2)
+        .any(|pair| pair[0].timestamp_ns == pair[1].timestamp_ns)
+    {
+        return Err(StorageError::InvalidInput("duplicate bar label"));
+    }
+    let captured_at_ns = archived_timestamp(provenance.captured_at)?;
     let mut known_at = Vec::with_capacity(bars.len());
     for bar in &bars {
-        let instant = bar_known_at_ns(bar, clock).map_err(|_| {
+        let instant = bar_known_at_ns(bar, &provenance.clock).map_err(|_| {
             StorageError::InvalidInput("bar has no valid knowable instant for its clock")
         })?;
         if instant > captured_at_ns {
@@ -151,11 +161,17 @@ pub(super) fn write_ohlcv(
     let mut fields = batch.record_batch().schema().fields().to_vec();
     fields.push(Arc::new(Field::new("figi", DataType::Utf8, false)));
     fields.push(Arc::new(Field::new(KNOWN_AT_NS, DataType::Int64, false)));
+    fields.push(Arc::new(Field::new(SOURCE_PROVIDER, DataType::Utf8, false)));
+    fields.push(Arc::new(Field::new(CAPTURED_AT_NS, DataType::Int64, false)));
     let mut columns = batch.record_batch().columns().to_vec();
     columns.push(Arc::new(StringArray::from_iter_values(
         std::iter::repeat_n(figi.as_str(), bars.len()),
     )));
     columns.push(Arc::new(Int64Array::from(known_at)));
+    columns.push(Arc::new(StringArray::from_iter_values(
+        std::iter::repeat_n(provenance.source_provider.as_str(), bars.len()),
+    )));
+    columns.push(Arc::new(Int64Array::from(vec![captured_at_ns; bars.len()])));
     let batch = RecordBatch::try_new(Arc::new(Schema::new(fields)), columns)?;
     write_partition(&dir, &format!("{figi}-"), &batch)
 }
@@ -370,7 +386,7 @@ pub(super) fn paths(
     first_year: i16,
     last_year: i16,
     prefix: &str,
-) -> Result<Vec<Value>, StorageError> {
+) -> Result<Vec<String>, StorageError> {
     let root = root.join(dataset);
     let assets = match fs::read_dir(root) {
         Ok(entries) => entries,
@@ -408,7 +424,7 @@ pub(super) fn paths(
         }
     }
     paths.sort_unstable();
-    Ok(paths.into_iter().map(Value::Text).collect())
+    Ok(paths)
 }
 
 fn directories(

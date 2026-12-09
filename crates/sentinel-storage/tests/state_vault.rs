@@ -78,6 +78,130 @@ async fn sqlite_migration_and_transactional_state_survive_reopen() {
     );
 }
 
+/// SPEC-0003 A3.1: the SPEC-0026 host's boot sweep.
+#[tokio::test]
+async fn fail_unfinished_marks_only_queued_and_running() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = StateStore::open(&StorageConfig::new(dir.path()))
+        .await
+        .unwrap();
+    let provider = ProviderId::new("test").unwrap();
+    let before: jiff::Timestamp = "2026-12-08T10:00:00Z".parse().unwrap();
+    let job = |id: &str, status: &str, updated_at| IngestionJob {
+        job_id: id.into(),
+        provider_id: provider.clone(),
+        status: status.into(),
+        updated_at,
+    };
+    let jobs = [
+        job("queued", "queued", before),
+        job("running", "running", before),
+        job("completed", "completed", before),
+        job("upstream", "failed:UPSTREAM", before),
+    ];
+    for job in &jobs {
+        state.put_ingestion_job(job.clone()).await.unwrap();
+    }
+    let snapshot = || async {
+        let mut rows = Vec::new();
+        for job in &jobs {
+            rows.push(state.ingestion_job(&job.job_id).await.unwrap().unwrap());
+        }
+        rows
+    };
+    let at: jiff::Timestamp = "2026-12-09T08:00:00.000000001Z".parse().unwrap();
+    let long = format!("failed:{}", "A".repeat(33));
+    for refused in [
+        "HOST_RESTARTED",
+        "failed:",
+        "failed:host_restarted",
+        "failed:HOST-RESTARTED",
+        "failed:HOST RESTARTED",
+        "failed:HOST_RESTARTED\n",
+        "FAILED:HOST_RESTARTED",
+        " failed:HOST_RESTARTED",
+        "failed:É",
+        long.as_str(),
+    ] {
+        let error = state
+            .fail_unfinished_ingestion_jobs(refused, at)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, StorageError::InvalidInput(_)),
+            "{refused:?}: {error:?}"
+        );
+        assert_eq!(snapshot().await, jobs, "{refused:?}");
+    }
+    let longest = format!("failed:{}", "_".repeat(32));
+    assert_eq!(
+        state
+            .fail_unfinished_ingestion_jobs("failed:HOST_RESTARTED", at)
+            .await
+            .unwrap(),
+        2
+    );
+    assert_eq!(
+        snapshot().await,
+        [
+            job("queued", "failed:HOST_RESTARTED", at),
+            job("running", "failed:HOST_RESTARTED", at),
+            jobs[2].clone(),
+            jobs[3].clone(),
+        ]
+    );
+    // A second sweep finds nothing left, and the longest valid code is accepted.
+    assert_eq!(
+        state
+            .fail_unfinished_ingestion_jobs(&longest, at)
+            .await
+            .unwrap(),
+        0
+    );
+}
+
+/// Rule W5: a sweep larger than one routine batch (500 rows) still changes every row.
+#[tokio::test]
+async fn fail_unfinished_sweeps_more_than_one_routine_batch() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = StateStore::open(&StorageConfig::new(dir.path()))
+        .await
+        .unwrap();
+    let provider = ProviderId::new("test").unwrap();
+    let before: jiff::Timestamp = "2026-12-08T10:00:00Z".parse().unwrap();
+    for index in 0..1_201 {
+        let status = if index % 2 == 0 { "queued" } else { "running" };
+        state
+            .put_ingestion_job(IngestionJob {
+                job_id: format!("job-{index:04}"),
+                provider_id: provider.clone(),
+                status: status.into(),
+                updated_at: before,
+            })
+            .await
+            .unwrap();
+    }
+    let at: jiff::Timestamp = "2026-12-09T08:00:00Z".parse().unwrap();
+    assert_eq!(
+        state
+            .fail_unfinished_ingestion_jobs("failed:HOST_RESTARTED", at)
+            .await
+            .unwrap(),
+        1_201
+    );
+    for index in [0, 499, 500, 1_000, 1_200] {
+        let job = state
+            .ingestion_job(&format!("job-{index:04}"))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (job.status.as_str(), job.updated_at),
+            ("failed:HOST_RESTARTED", at)
+        );
+    }
+}
+
 #[tokio::test]
 async fn vault_reopens_and_rotates_nonce_without_plaintext_on_disk() {
     let dir = tempfile::tempdir().unwrap();
