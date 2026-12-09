@@ -625,11 +625,24 @@ async fn eia_bulk_skip_and_filter() {
         retry_after: None,
         body: zip_bytes.clone(),
     });
-    // Second fetch returns the same manifest -> 0 zip requests.
+    // Second fetch of the SAME series returns the same manifest -> 0 zip requests,
+    // and still serves the real cached observations (even under a different date filter).
     transport.push(RawResponse {
         status: 200,
         retry_after: None,
         body: FIXTURE_MANIFEST.to_vec(),
+    });
+    // Third fetch requests a DIFFERENT series on the same dataset PET while manifest
+    // last_updated is unchanged -> cache misses and re-downloads the zip.
+    transport.push(RawResponse {
+        status: 200,
+        retry_after: None,
+        body: FIXTURE_MANIFEST.to_vec(),
+    });
+    transport.push(RawResponse {
+        status: 200,
+        retry_after: None,
+        body: zip_bytes.clone(),
     });
 
     let eia = Eia::new(
@@ -662,17 +675,40 @@ async fn eia_bulk_skip_and_filter() {
         "Source: U.S. Energy Information Administration (Dec 2026)."
     );
 
-    let _out2 = eia
+    let out2 = eia
         .fetch_many(
             &[sid("eia:PET.WCESTUS1.W")],
+            Some(date(2026, 11, 20)),
+            None,
+            ts("2026-12-08T22:00:00Z"),
+        )
+        .await
+        .unwrap();
+    // Only 1 more request (manifest), 0 zip requests, AND real observation served from cache!
+    assert_eq!(transport.requests().len(), 3);
+    assert_eq!(out2.observations.len(), 1);
+    assert_eq!(out2.observations[0].observation_date, date(2026, 11, 23));
+    assert_eq!(out2.observations[0].value, 425_100.0);
+    assert_eq!(out2.meta[0].label, "Crude Stocks");
+
+    // Different series on the same dataset re-reads the zip instead of returning empty!
+    let out3 = eia
+        .fetch_many(
+            &[sid("eia:PET.THIRD.D")],
             None,
             None,
             ts("2026-12-08T22:00:00Z"),
         )
         .await
         .unwrap();
-    // Only 1 more request (manifest), 0 zip requests!
-    assert_eq!(transport.requests().len(), 3);
+    assert_eq!(transport.requests().len(), 5);
+    assert_eq!(out3.observations.len(), 1);
+    assert_eq!(out3.observations[0].observation_date, date(2026, 12, 1));
+    assert_eq!(out3.observations[0].value, 71.5);
+    assert_eq!(
+        out3.meta[0].redistribution,
+        RedistributionClass::ThirdPartyRestricted
+    );
 
     // 2. Requested .4 id -> Unsupported with 0 extra requests.
     let err_4 = eia
@@ -685,7 +721,7 @@ async fn eia_bulk_skip_and_filter() {
         .await
         .unwrap_err();
     assert!(matches!(err_4, ProviderError::Unsupported(_)));
-    assert_eq!(transport.requests().len(), 3);
+    assert_eq!(transport.requests().len(), 5);
 
     // 3. Direct bulk zip unit checks: copyright -> ThirdPartyRestricted, D/M/A periods,
     //    dashed API form rejected, Q rejected, f mismatch rejected, line > BULK_MAX_LINE rejected.
@@ -983,4 +1019,97 @@ async fn eia_wngsr_has_no_program() {
     )
     .unwrap();
     assert_eq!(evidence_of(&deltas[0]), Some(KnownAtEvidence::Capture));
+}
+
+#[test]
+fn eia_bulk_hardening_guards() {
+    let key = EiaKey {
+        series_id: "PET.WCESTUS1.W".into(),
+        frequency: UsFrequency::W,
+    };
+
+    // 1. Duplicate series line in archive -> Parse error.
+    let dup_lines = concat!(
+        r#"{"series_id":"PET.WCESTUS1.W","f":"W","data":[["20261127",100]]}"#,
+        "\n",
+        r#"{"series_id":"PET.WCESTUS1.W","f":"W","data":[["20261120",200]]}"#,
+        "\n",
+    );
+    let dup_zip = make_zip(dup_lines.as_bytes());
+    let err_dup = parse_bulk_zip(
+        &dup_zip,
+        std::slice::from_ref(&key),
+        None,
+        &mut UsDiagnostics::default(),
+    )
+    .unwrap_err();
+    assert!(matches!(
+        err_dup,
+        ProviderError::Parse {
+            provider: "eia",
+            ..
+        }
+    ));
+
+    // 2. Multi-entry archive -> Parse error.
+    let mut cursor = Cursor::new(Vec::new());
+    {
+        let mut writer = zip::ZipWriter::new(&mut cursor);
+        let opts = zip::write::SimpleFileOptions::default();
+        writer.start_file("a.txt", opts).unwrap();
+        writer.write_all(b"{}\n").unwrap();
+        writer.start_file("b.txt", opts).unwrap();
+        writer.write_all(b"{}\n").unwrap();
+        writer.finish().unwrap();
+    }
+    let multi_zip = cursor.into_inner();
+    let err_multi = parse_bulk_zip(
+        &multi_zip,
+        std::slice::from_ref(&key),
+        None,
+        &mut UsDiagnostics::default(),
+    )
+    .unwrap_err();
+    assert!(matches!(
+        err_multi,
+        ProviderError::Parse {
+            provider: "eia",
+            ..
+        }
+    ));
+
+    // 3. Decompressed-byte ceiling enforced (zip-bomb guard).
+    let padded = make_zip(&vec![b' '; 2048]);
+    let err_limit =
+        bulk::parse_bulk_zip_with_limit(&padded, &[key], None, 512, &mut UsDiagnostics::default())
+            .unwrap_err();
+    assert!(matches!(
+        err_limit,
+        ProviderError::Parse {
+            provider: "eia",
+            ..
+        }
+    ));
+    assert!(err_limit.to_string().contains("maximum decompressed size"));
+}
+
+#[test]
+fn eia_invalid_command_is_dropped() {
+    let key = EiaKey {
+        series_id: "PET.WCESTUS1.W".into(),
+        frequency: UsFrequency::W,
+    };
+    let bad_commands = [
+        format!("/v2/seriesid/PET.WCESTUS1.W?api_key={TEST_EIA_KEY}"),
+        "https://evil.invalid/v2/seriesid/PET.WCESTUS1.W".to_owned(),
+        format!("/v2/{}", "a".repeat(300)),
+        "/v2/seriesid/PET.WCESTUS1.W&extra=1".to_owned(),
+    ];
+    for cmd in bad_commands {
+        let body = format!(
+            r#"{{"request":{{"command":"{cmd}","route":"petroleum/sum/sndw"}},"response":{{"total":1,"frequency":"weekly","data":[{{"period":"2026-11-27","value":"1.0"}}]}}}}"#
+        );
+        let page = parse_page(body.as_bytes(), &key, &mut UsDiagnostics::default()).unwrap();
+        assert!(page.command.is_none(), "bad command was not dropped: {cmd}");
+    }
 }

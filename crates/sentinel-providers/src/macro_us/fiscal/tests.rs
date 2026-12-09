@@ -361,3 +361,79 @@ async fn fiscal_air_slug() {
     assert!(err.to_string().contains("marketable"));
     assert!(err.to_string().contains("treasury_bills"));
 }
+
+#[tokio::test]
+async fn fiscal_mts_range_limited_capture_does_not_close_newer_segment() {
+    use crate::macro_us::common::attribution::{EvidenceCtx, RevisionClass};
+    use crate::macro_us::common::fold::fold_us_capture;
+    use crate::macro_us::common::release::FISCAL_MTS;
+    use crate::vintage::{KnownAtBasis, SegmentDelta, VintageSegment};
+
+    // Host already holds an open segment from the newer October report (Aug = 99.0).
+    let open = vec![VintageSegment {
+        series_id: "fiscal:mts1/deficit".into(),
+        observation_date: date(2026, 8, 1),
+        value: 99.0,
+        is_preliminary: false,
+        known_at: ts("2026-11-12T19:00:00Z"),
+        known_at_basis: KnownAtBasis::Fetch,
+        first_seen: ts("2026-11-12T19:00:00Z"),
+        last_seen: ts("2026-11-12T19:00:00Z"),
+        realtime_end: None,
+        vintage_id: "fiscal_data.c-20261112T190000Z-aaaa".into(),
+    }];
+
+    // A historical range-limited fetch (`end = 2026-09-30 < today = 2026-12-08`) only sees the
+    // older September report (Aug = 100.0).
+    let sep_only = br#"{
+      "data":[
+        {"record_date":"2026-09-30","parent_id":"null","classification_id":"100","classification_desc":"FY 2026","record_type_cd":"SL","current_month_gross_rcpt_amt":"null","current_month_gross_outly_amt":"null","current_month_dfct_sur_amt":"null"},
+        {"record_date":"2026-09-30","parent_id":"100","classification_id":"101","classification_desc":"August","record_type_cd":"MTH","current_month_gross_rcpt_amt":"300","current_month_gross_outly_amt":"400","current_month_dfct_sur_amt":"100"}
+      ],
+      "meta":{"count":2,"total-count":2,"total-pages":1}
+    }"#;
+    let transport = Arc::new(ScriptedTransport::new());
+    transport.push(RawResponse {
+        status: 200,
+        retry_after: None,
+        body: sep_only.to_vec(),
+    });
+    let cap_time = ts("2026-12-08T12:00:00Z");
+    let fiscal = FiscalData::new(
+        fast_gateway(transport),
+        Arc::new(NoReleases),
+        Arc::new(FixedClock(cap_time)),
+    )
+    .unwrap();
+    let out = fiscal
+        .fetch_many(
+            &[sid("fiscal:mts1/deficit")],
+            Some(date(2026, 9, 1)),
+            Some(date(2026, 9, 30)),
+            cap_time,
+        )
+        .await
+        .unwrap();
+
+    // Direct query observations still return the September-report August value.
+    assert_eq!(out.observations.len(), 1);
+    assert_eq!(out.observations[0].value, 100.0);
+
+    // Folding `out.capture` against the newer open segment under `NoReleases` must emit no Close.
+    let ctx = EvidenceCtx {
+        provider_id: "fiscal_data",
+        class: RevisionClass::FrozenPerPublication,
+        programs: &[FISCAL_MTS],
+        releases: &[],
+        pending: &[],
+        max_gap: jiff::SignedDuration::from_hours(72),
+    };
+    let deltas = fold_us_capture(&open, &out.capture, &ctx, &mut UsDiagnostics::default()).unwrap();
+    assert!(
+        !deltas
+            .iter()
+            .any(|d| matches!(d, SegmentDelta::Close { .. })),
+        "range-limited MTS capture must not close a newer-report segment: {deltas:?}"
+    );
+    assert!(deltas.is_empty());
+}

@@ -32,8 +32,8 @@ mod bench_impl {
     use sentinel_providers::macro_us::common::capture::{UsCapture, UsRow};
     use sentinel_providers::macro_us::common::fold::fold_us_capture;
     use sentinel_providers::macro_us::common::ids::{
-        BeaDataset, BeaFrequency, BeaKey, BlsKey, CftcCategory, CftcKey, CftcMeasure, CftcReport,
-        CftcSide, CftcVariant, EiaKey, FiscalEndpoint,
+        BeaDataset, BeaFrequency, BeaKey, BlsKey, CftcCategory, CftcCode, CftcKey, CftcMeasure,
+        CftcReport, CftcSide, CftcVariant, EiaKey, FiscalEndpoint,
     };
     use sentinel_providers::macro_us::common::meta::UsDiagnostics;
     use sentinel_providers::macro_us::common::period::UsFrequency;
@@ -292,7 +292,7 @@ mod bench_impl {
         let key = CftcKey {
             report: CftcReport::Legacy,
             variant: CftcVariant::Fo,
-            code: "102741".into(),
+            code: CftcCode::new("102741").unwrap(),
             measure: CftcMeasure::Category {
                 category: CftcCategory::Noncomm,
                 side: CftcSide::Net,

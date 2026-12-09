@@ -623,6 +623,11 @@ impl FiscalData {
     }
 
     /// Fetches one or more FiscalData series, coalescing calls that share an endpoint (§4.1, §4.9).
+    ///
+    /// For `FrozenPerPublication` series (MTS Table 1), a caller-supplied `end < today` truncates
+    /// `record_date:lte:<end>` before the latest report. `observations` still reflects the
+    /// requested range, but `capture.rows` is withheld (empty) so an incremental host fold under
+    /// `NoReleases` cannot close an already-open segment from a newer report.
     pub async fn fetch_many(
         &self,
         ids: &[SeriesId],
@@ -665,6 +670,8 @@ impl FiscalData {
         }
 
         let captured_at = self.clock.now();
+        let today = timestamp_date(captured_at)?;
+        let range_limited_end = end.is_some_and(|e| e < today);
         let mut all_observations = Vec::new();
         let mut all_meta = Vec::with_capacity(keys.len());
         let mut primary_capture: Option<UsCapture> = None;
@@ -726,7 +733,17 @@ impl FiscalData {
             });
 
             if primary_capture.is_none() {
-                primary_capture = Some(cap);
+                let exposed_capture =
+                    if class == RevisionClass::FrozenPerPublication && range_limited_end {
+                        UsCapture {
+                            series_id: cap.series_id,
+                            captured_at: cap.captured_at,
+                            rows: Vec::new(),
+                        }
+                    } else {
+                        cap
+                    };
+                primary_capture = Some(exposed_capture);
             }
         }
 

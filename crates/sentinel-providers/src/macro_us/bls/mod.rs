@@ -61,15 +61,6 @@ struct BlsEnvelope<'a> {
 }
 
 #[derive(Deserialize)]
-#[serde(untagged)]
-enum BlsResults<'a> {
-    #[serde(borrow)]
-    Object(BlsResultsObj<'a>),
-    #[serde(borrow)]
-    Array(Vec<BlsResultsObj<'a>>),
-}
-
-#[derive(Deserialize)]
 struct BlsResultsObj<'a> {
     #[serde(borrow)]
     series: Vec<BlsSeriesEntry<'a>>,
@@ -189,11 +180,18 @@ pub fn parse_response(
     let results_raw = env
         .results
         .ok_or_else(|| ProviderError::parse(PROVIDER, "missing BLS Results field"))?;
-    let results: BlsResults<'_> = sonic_rs::from_str(results_raw.as_raw_str())
-        .map_err(|_| ProviderError::parse(PROVIDER, "invalid BLS Results shape"))?;
-    let blocks: Vec<BlsResultsObj<'_>> = match results {
-        BlsResults::Object(obj) => vec![obj],
-        BlsResults::Array(arr) => arr,
+    let raw_str = results_raw.as_raw_str().trim_start();
+    let blocks: Vec<BlsResultsObj<'_>> = match raw_str.as_bytes().first() {
+        Some(b'{') => {
+            let obj: BlsResultsObj<'_> = sonic_rs::from_str(raw_str)
+                .map_err(|_| ProviderError::parse(PROVIDER, "invalid BLS Results shape"))?;
+            vec![obj]
+        }
+        Some(b'[') => sonic_rs::from_str(raw_str)
+            .map_err(|_| ProviderError::parse(PROVIDER, "invalid BLS Results shape"))?,
+        _ => {
+            return Err(ProviderError::parse(PROVIDER, "invalid BLS Results shape"));
+        }
     };
 
     let req_map: HashMap<&str, &BlsKey> = requested

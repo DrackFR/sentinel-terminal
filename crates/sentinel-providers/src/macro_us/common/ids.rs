@@ -444,15 +444,66 @@ impl CftcMeasure {
     }
 }
 
+/// Validated 6-byte ASCII CFTC contract market code (`^[0-9A-Z]{5}[0-9A-Z+]$`, §4.2.5).
+///
+/// Stored inline as `[u8; 6]` so [`CftcKey`] is `Copy` and emits zero heap allocations
+/// per row during parsing and measure derivation.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct CftcCode([u8; 6]);
+
+impl CftcCode {
+    /// Validates and wraps a 6-byte CFTC contract market code (`^[0-9A-Z]{5}[0-9A-Z+]$`).
+    pub fn new(raw: &str) -> Result<Self, ProviderError> {
+        let cb = raw.as_bytes();
+        if cb.len() != 6
+            || !cb[..5]
+                .iter()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+            || !(cb[5].is_ascii_uppercase() || cb[5].is_ascii_digit() || cb[5] == b'+')
+        {
+            return Err(ProviderError::Unsupported(
+                "CFTC contract code must match ^[0-9A-Z]{5}[0-9A-Z+]$".into(),
+            ));
+        }
+        let mut bytes = [0u8; 6];
+        bytes.copy_from_slice(cb);
+        Ok(Self(bytes))
+    }
+
+    /// Borrowed ASCII string slice.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.0).unwrap_or("")
+    }
+}
+
+impl std::fmt::Debug for CftcCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("CftcCode").field(&self.as_str()).finish()
+    }
+}
+
+impl std::fmt::Display for CftcCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl PartialEq<&str> for CftcCode {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
+
 /// Parsed CFTC series key (§4.2.5).
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct CftcKey {
     /// Report family (`legacy`, `disagg`, `tff`).
     pub report: CftcReport,
     /// Variant (`fo`, `fc`).
     pub variant: CftcVariant,
     /// Official 6-byte CFTC contract market code (`^[0-9A-Z]{5}[0-9A-Z+]$`).
-    pub code: String,
+    pub code: CftcCode,
     /// Requested measure.
     pub measure: CftcMeasure,
 }
@@ -795,22 +846,12 @@ fn parse_cftc_code(code: &str) -> Result<CftcKey, ProviderError> {
         _ => return Err(ProviderError::Unsupported("unknown CFTC variant".into())),
     };
     // SoQL-injection guard: ^[0-9A-Z]{5}[0-9A-Z+]$ (§4.2.5).
-    let cb = contract.as_bytes();
-    if cb.len() != 6
-        || !cb[..5]
-            .iter()
-            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
-        || !(cb[5].is_ascii_uppercase() || cb[5].is_ascii_digit() || cb[5] == b'+')
-    {
-        return Err(ProviderError::Unsupported(
-            "CFTC contract code must match ^[0-9A-Z]{5}[0-9A-Z+]$".into(),
-        ));
-    }
+    let code_val = CftcCode::new(contract)?;
     let measure = parse_cftc_measure(report, measure_s)?;
     let key = CftcKey {
         report,
         variant,
-        code: contract.to_owned(),
+        code: code_val,
         measure,
     };
     check_canonical_len("cftc", &format_cftc_code(&key))?;

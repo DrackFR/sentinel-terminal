@@ -496,7 +496,7 @@ impl Bea {
         Ok((start_year, end_year))
     }
 
-    fn build_request(
+    pub(crate) fn build_request(
         &self,
         dataset: BeaDataset,
         table_name: &str,

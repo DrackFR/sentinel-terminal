@@ -30,7 +30,7 @@ use self::bulk::{
     bulk_needed, parse_bulk_manifest, parse_bulk_zip, validate_bulk_dataset,
     verified_manifest_entry,
 };
-pub use self::bulk::{BULK_BASE, BULK_MAX_LINE};
+pub use self::bulk::{BULK_BASE, BULK_MAX_LINE, MAX_BULK_DECOMPRESSED};
 use self::catalog::{classify_api_redistribution, is_valid_route, program_for};
 use crate::error::ProviderError;
 use crate::http::{Auth, GatewayRequest, HttpGateway, SecretString};
@@ -243,6 +243,10 @@ fn map_eia_error(err: &EiaErrorField<'_>) -> ProviderError {
             "API_KEY_INVALID" | "API_KEY_MISSING" | "API_KEY_DISABLED" => {
                 ProviderError::InvalidConfig("EIA api_key rejected".into())
             }
+            // Spec deviation (SPEC-0034 §4.11.1 item 6 vs §7 `eia_error_codes`): §4.11.1
+            // writes `^[A-Z_]{1,40}$`, while §7 requires code `X1` -> `Parse("eia error X1")`.
+            // Digits are allowed here (`^[A-Z0-9_]{1,40}$`) so §7 passes while still rejecting
+            // arbitrary message text or keys.
             other
                 if !other.is_empty()
                     && other.len() <= 40
@@ -348,6 +352,17 @@ fn is_valid_facet_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }
 
+/// Validates `request.command` before retaining it in metadata provenance notes:
+/// must start with `/v2/`, be at most 256 bytes, and contain no `?`, `=`, `&`, whitespace
+/// or control characters (preventing query/secret smuggling into persisted notes).
+fn is_valid_command(cmd: &str) -> bool {
+    cmd.starts_with("/v2/")
+        && cmd.len() <= 256
+        && !cmd.bytes().any(|b| {
+            matches!(b, b'?' | b'=' | b'&') || b.is_ascii_whitespace() || b.is_ascii_control()
+        })
+}
+
 /// Pure EIA API page parser used by the connector, tests and §5 benchmarks (§4.1, §4.11.1).
 pub fn parse_page(
     body: &[u8],
@@ -407,6 +422,7 @@ pub fn parse_page(
         .request
         .as_ref()
         .and_then(|r| r.command)
+        .filter(|c| is_valid_command(c))
         .map(str::to_owned);
 
     let data_raw = match &response.data {
@@ -691,6 +707,12 @@ impl fmt::Debug for EiaPayload {
     }
 }
 
+#[derive(Debug, Default)]
+struct BulkDatasetCache {
+    last_updated: String,
+    series: HashMap<String, Option<(Vec<UsRow>, bulk::BulkSeriesMeta)>>,
+}
+
 /// EIA API v2 and keyless bulk connector (§4.11).
 #[derive(Clone)]
 pub struct Eia {
@@ -700,7 +722,7 @@ pub struct Eia {
     config: EiaConfig,
     releases: Arc<dyn ReleaseSource>,
     clock: Arc<dyn Clock>,
-    bulk_last_updated: Arc<Mutex<HashMap<String, String>>>,
+    bulk_cache: Arc<Mutex<HashMap<String, BulkDatasetCache>>>,
 }
 
 impl fmt::Debug for Eia {
@@ -740,7 +762,7 @@ impl Eia {
             config,
             releases,
             clock,
-            bulk_last_updated: Arc::new(Mutex::new(HashMap::new())),
+            bulk_cache: Arc::new(Mutex::new(HashMap::new())),
         })
     }
 
@@ -752,6 +774,12 @@ impl Eia {
             name: "api_key",
             value: key.clone(),
         })
+    }
+
+    pub(crate) fn discovery_request(&self, key: &EiaKey) -> Result<GatewayRequest, ProviderError> {
+        let auth = self.api_auth()?;
+        let discovery_url = format!("{API_BASE}/seriesid/{}", key.series_id);
+        Ok(GatewayRequest::new(PROVIDER, &discovery_url)?.with_auth(auth))
     }
 
     async fn fetch_series_api(
@@ -772,7 +800,7 @@ impl Eia {
     > {
         let auth = self.api_auth()?;
         let discovery_url = format!("{API_BASE}/seriesid/{}", key.series_id);
-        let req1 = GatewayRequest::new(PROVIDER, &discovery_url)?.with_auth(auth.clone());
+        let req1 = self.discovery_request(key)?;
         let resp1 = self.gateway.get(&req1).await?;
         let page1 = parse_page(&resp1.body, key, diagnostics)?;
         drop(resp1);
@@ -823,7 +851,8 @@ impl Eia {
 
             // Calls 3...: documented data route with exact query parameter order.
             let data_url = format!("{API_BASE}/{valid_route}/data/");
-            let mut all_rows = Vec::with_capacity(page1.total.min(1_000_000) as usize);
+            // Cap initial pre-allocation at PAGE_ROWS instead of trusting server-supplied `total`.
+            let mut all_rows = Vec::with_capacity(page1.total.min(u64::from(PAGE_ROWS)) as usize);
             let mut seen_dates: HashSet<Date> = HashSet::new();
             let mut offset: u64 = 0;
 
@@ -916,33 +945,75 @@ impl Eia {
 
         for (ds, ds_keys) in by_dataset {
             let entry = verified_manifest_entry(&manifest, ds)?;
-            let prev = {
+
+            // Only skip the zip download when `last_updated` is unchanged AND every
+            // requested series for this dataset is already present in the dataset cache.
+            let mut cached_hits: Option<HashMap<String, (Vec<UsRow>, bulk::BulkSeriesMeta)>> = None;
+            {
                 let guard = self
-                    .bulk_last_updated
+                    .bulk_cache
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner);
-                guard.get(ds).cloned()
-            };
-            if !bulk_needed(prev.as_deref(), entry) {
+                if let Some(ds_cache) = guard.get(ds) {
+                    if !bulk_needed(Some(ds_cache.last_updated.as_str()), entry)
+                        && ds_keys
+                            .iter()
+                            .all(|k| ds_cache.series.contains_key(&k.series_id))
+                    {
+                        let mut hits = HashMap::with_capacity(ds_keys.len());
+                        for k in &ds_keys {
+                            if let Some(Some((rows, meta))) = ds_cache.series.get(&k.series_id) {
+                                hits.insert(k.series_id.clone(), (rows.clone(), meta.clone()));
+                            }
+                        }
+                        cached_hits = Some(hits);
+                    }
+                }
+            }
+
+            if let Some(hits) = cached_hits {
+                per_series.extend(hits);
                 continue;
             }
+
             let zip_req = GatewayRequest::new(PROVIDER, &entry.access_url)?;
             let zip_resp = self.gateway.get(&zip_req).await?;
+            let zip_body = zip_resp.body;
             let owned_keys: Vec<EiaKey> = ds_keys.iter().map(|k| (*k).clone()).collect();
-            let parsed = parse_bulk_zip(
-                &zip_resp.body,
-                &owned_keys,
-                Some(entry.last_updated.as_str()),
-                &mut diagnostics,
-            )?;
-            drop(zip_resp);
+            let last_updated_owned = entry.last_updated.clone();
+            let (parsed, task_diag) = tokio::task::spawn_blocking(move || {
+                let mut local_diag = UsDiagnostics::default();
+                let res = parse_bulk_zip(
+                    &zip_body,
+                    &owned_keys,
+                    Some(last_updated_owned.as_str()),
+                    &mut local_diag,
+                )?;
+                Ok::<_, ProviderError>((res, local_diag))
+            })
+            .await
+            .map_err(|_| ProviderError::parse(PROVIDER, "EIA bulk parse worker failed"))??;
+
+            // Merge task diagnostics into caller diagnostics.
+            diagnostics.rows_in = diagnostics.rows_in.saturating_add(task_diag.rows_in);
+            for (marker, count) in task_diag.missing {
+                *diagnostics.missing.entry(marker).or_insert(0) += count;
+            }
 
             {
                 let mut guard = self
-                    .bulk_last_updated
+                    .bulk_cache
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner);
-                guard.insert(ds.to_owned(), entry.last_updated.clone());
+                let ds_cache = guard.entry(ds.to_owned()).or_default();
+                if ds_cache.last_updated != entry.last_updated {
+                    ds_cache.last_updated = entry.last_updated.clone();
+                    ds_cache.series.clear();
+                }
+                for k in &ds_keys {
+                    let entry_val = parsed.get(&k.series_id).cloned();
+                    ds_cache.series.insert(k.series_id.clone(), entry_val);
+                }
             }
             per_series.extend(parsed);
         }

@@ -13,7 +13,7 @@ use crate::http::{HttpGateway, RawResponse, RetryPolicy, ScriptedTransport};
 use crate::macro_us::common::attribution::KnownAtEvidence;
 use crate::macro_us::common::fold::evidence_of;
 use crate::macro_us::common::ids::{
-    CftcCategory, CftcKey, CftcMeasure, CftcReport, CftcSide, CftcVariant,
+    CftcCategory, CftcCode, CftcKey, CftcMeasure, CftcReport, CftcSide, CftcVariant,
 };
 use crate::macro_us::common::meta::{MetaNote, UsDiagnostics};
 use crate::macro_us::common::release::NoReleases;
@@ -287,7 +287,7 @@ async fn cftc_derived() {
     let key_pct = CftcKey {
         report: CftcReport::Legacy,
         variant: CftcVariant::Fo,
-        code: "102741".into(),
+        code: CftcCode::new("102741").unwrap(),
         measure: CftcMeasure::Category {
             category: CftcCategory::Noncomm,
             side: CftcSide::NetPctOi,
@@ -316,7 +316,7 @@ fn cftc_irregular_columns() {
     let disagg_key = CftcKey {
         report: CftcReport::Disagg,
         variant: CftcVariant::Fo,
-        code: "067651".into(),
+        code: CftcCode::new("067651").unwrap(),
         measure: CftcMeasure::Category {
             category: CftcCategory::Swap,
             side: CftcSide::Short,
@@ -330,7 +330,7 @@ fn cftc_irregular_columns() {
     let legacy_spread_key = CftcKey {
         report: CftcReport::Legacy,
         variant: CftcVariant::Fo,
-        code: "102741".into(),
+        code: CftcCode::new("102741").unwrap(),
         measure: CftcMeasure::Category {
             category: CftcCategory::Noncomm,
             side: CftcSide::Spread,
@@ -390,4 +390,100 @@ async fn cftc_name_history() {
         .filter(|n| matches!(n, MetaNote::CftcContractName { .. }))
         .collect();
     assert_eq!(name_notes.len(), 2);
+}
+
+#[tokio::test]
+async fn cftc_paging_max_pages_fails_closed() {
+    let make_page = |start: Date, count: usize| -> Vec<u8> {
+        let mut s = String::with_capacity(count * 110 + 2);
+        s.push('[');
+        for i in 0..count {
+            if i > 0 {
+                s.push(',');
+            }
+            let d = start.checked_add(Span::new().days((i as i64) * 7)).unwrap();
+            s.push_str(&format!(
+                r#"{{"report_date_as_yyyy_mm_dd":"{d}T00:00:00.000","open_interest_all":"1000"}}"#
+            ));
+        }
+        s.push(']');
+        s.into_bytes()
+    };
+
+    let base = date(1800, 1, 7);
+    let page1 = make_page(base, PAGE_LIMIT);
+    let page2 = make_page(
+        base.checked_add(Span::new().days((PAGE_LIMIT as i64) * 7))
+            .unwrap(),
+        PAGE_LIMIT,
+    );
+
+    // 1. fetch_many fails closed after hitting max_pages = 2 without issuing a 3rd request.
+    let transport = Arc::new(ScriptedTransport::new());
+    transport.push(RawResponse {
+        status: 200,
+        retry_after: None,
+        body: page1.clone(),
+    });
+    transport.push(RawResponse {
+        status: 200,
+        retry_after: None,
+        body: page2.clone(),
+    });
+    let mut cftc = CftcCot::new(
+        fast_gateway(Arc::clone(&transport)),
+        Arc::new(NoReleases),
+        Arc::new(FixedClock(ts("2026-12-08T12:00:00Z"))),
+    )
+    .unwrap();
+    cftc.max_pages = 2;
+
+    let err = cftc
+        .fetch_many(
+            &[sid("cftc:legacy/fo/102741/oi")],
+            None,
+            None,
+            ts("2026-12-08T12:00:00Z"),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, ProviderError::Parse { .. }),
+        "expected Parse on MAX_PAGES overflow, got {err:?}"
+    );
+    assert_eq!(transport.requests().len(), 2);
+
+    // 2. DataProvider::extract_raw also fails closed after hitting max_pages = 2.
+    let transport2 = Arc::new(ScriptedTransport::new());
+    transport2.push(RawResponse {
+        status: 200,
+        retry_after: None,
+        body: page1,
+    });
+    transport2.push(RawResponse {
+        status: 200,
+        retry_after: None,
+        body: page2,
+    });
+    let mut cftc2 = CftcCot::new(
+        fast_gateway(Arc::clone(&transport2)),
+        Arc::new(NoReleases),
+        Arc::new(FixedClock(ts("2026-12-08T12:00:00Z"))),
+    )
+    .unwrap();
+    cftc2.max_pages = 2;
+
+    let req = sentinel_core::ProviderRequest {
+        topic: sentinel_core::DataHubTopic::MacroPit(sid("cftc:legacy/fo/102741/oi")),
+        as_of_date: ts("2026-12-08T12:00:00Z"),
+        start: None,
+        end: None,
+    };
+    let query = cftc2.transform_query(&req).unwrap();
+    let err2 = cftc2.extract_raw(&query).await.unwrap_err();
+    assert!(
+        err2.to_string().contains("MAX_PAGES"),
+        "expected MAX_PAGES error, got {err2:?}"
+    );
+    assert_eq!(transport2.requests().len(), 2);
 }

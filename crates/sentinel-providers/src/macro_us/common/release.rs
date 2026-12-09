@@ -300,11 +300,14 @@ pub fn select_release_events(
             .confirmed_at
             .iter()
             .any(|&c| instant <= c && c <= as_of);
-        // R6: Apply inclusive window `[from, to]`.
-        if instant < from || instant > to {
+        if from > to {
             continue;
         }
         if confirmed {
+            // R6: Apply inclusive window `[from, to]` on the confirmed upper-bound instant.
+            if instant < from || instant > to {
+                continue;
+            }
             keyed_events.push((
                 event_key,
                 ReleaseEvent {
@@ -314,7 +317,20 @@ pub fn select_release_events(
                     label: cand.label.clone(),
                 },
             ));
-        } else {
+        } else if let ScheduleInstant::DateOnly { date, tz } = &cand.schedule {
+            // D3 guard for Rule L: an unconfirmed DateOnly release may already have been
+            // published on `date` even though its R3 upper bound is `date + 1 00:00` in `tz`.
+            // If `date` has started by `to` and its upper bound is at or after `from`, emit
+            // a pending instant clamped into `[from, to]` so Rule L never dates a same-day
+            // value back to an earlier confirmed release.
+            let Ok(day_start) = local_release(*date, Time::MIN, tz) else {
+                row_errors = row_errors.saturating_add(1);
+                continue;
+            };
+            if day_start <= to && instant >= from {
+                pending.push(instant.min(to));
+            }
+        } else if instant >= from && instant <= to {
             pending.push(instant);
         }
     }

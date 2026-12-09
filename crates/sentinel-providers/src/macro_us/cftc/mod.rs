@@ -28,8 +28,8 @@ use crate::macro_us::common::attribution::{EvidenceCtx, RevisionClass};
 use crate::macro_us::common::capture::{UsCapture, UsFetchOutput, UsRow};
 use crate::macro_us::common::fold::{fold_us_capture, observations_from_deltas};
 use crate::macro_us::common::ids::{
-    format_series_id, parse_cftc_id, CftcCategory, CftcKey, CftcMeasure, CftcReport, CftcSide,
-    CftcVariant, UsSeriesKey,
+    format_series_id, parse_cftc_id, CftcCategory, CftcCode, CftcKey, CftcMeasure, CftcReport,
+    CftcSide, CftcVariant, UsSeriesKey,
 };
 use crate::macro_us::common::meta::{
     cftc_attribution, MetaNote, RedistributionClass, Seasonal, UsDiagnostics, UsSeriesMeta,
@@ -47,6 +47,8 @@ const PROVIDER: &str = "cftc_cot";
 pub const RESOURCE_BASE: &str = "https://publicreporting.cftc.gov/resource";
 /// Page size for `$limit` / `$offset` paging (§4.10.3).
 pub const PAGE_LIMIT: usize = 5000;
+/// Defensive upper bound on Socrata `$offset` pages per contract fetch.
+pub const MAX_PAGES: usize = 1000;
 
 /// Embedded `cftc/provider.toml` manifest source.
 pub const PROVIDER_TOML: &str = include_str!("provider.toml");
@@ -222,11 +224,11 @@ struct ParsedCftcPage {
     meta: ContractMetaAcc,
 }
 
-fn parse_page_internal(
+fn parse_page_internal<const COLLECT_META: bool>(
     body: &[u8],
     report: CftcReport,
     variant: CftcVariant,
-    code: &str,
+    code: CftcCode,
     focus_measure: Option<CftcMeasure>,
     d: &mut UsDiagnostics,
 ) -> Result<ParsedCftcPage, ProviderError> {
@@ -234,10 +236,16 @@ fn parse_page_internal(
         .map_err(|_| ProviderError::parse(PROVIDER, "invalid CFTC Socrata JSON payload"))?;
     let row_count = raw_rows.len();
     let cats = categories_for(report);
-    let mut out: Vec<(CftcKey, UsRow)> = Vec::with_capacity(row_count * (1 + cats.len() * 4));
+    let max_per_row: usize = 1 + cats
+        .iter()
+        .map(|c| if c.spread.is_some() { 5 } else { 4 })
+        .sum::<usize>();
+    let mut out: Vec<(CftcKey, UsRow)> = Vec::with_capacity(row_count.saturating_mul(max_per_row));
     let mut prev_week: Option<Date> = None;
     let mut seen_weeks_fallback: Option<HashSet<Date>> = None;
     let mut meta_acc = ContractMetaAcc::default();
+    let mut latest_label: Option<&str> = None;
+    let mut latest_unit: Option<&str> = None;
 
     let focus_cat = match focus_measure {
         Some(CftcMeasure::Category { category, .. }) => Some(category),
@@ -281,24 +289,24 @@ fn parse_page_internal(
         prev_week = Some(obs_date);
         if as_of.weekday() != Weekday::Tuesday {
             d.non_fatal_messages = d.non_fatal_messages.saturating_add(1);
-            meta_acc.non_tuesday_dates.push(as_of);
-        }
-        if let Some(name) = row
-            .market_and_exchange_names
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            let changed = meta_acc
-                .name_history
-                .last()
-                .is_none_or(|(_, prev)| prev != name);
-            if changed {
-                meta_acc.name_history.push((as_of, name.to_owned()));
+            if COLLECT_META {
+                meta_acc.non_tuesday_dates.push(as_of);
             }
-            meta_acc.label = Some(name.to_owned());
         }
-        if let Some(unit) = row.contract_units.map(str::trim).filter(|s| !s.is_empty()) {
-            meta_acc.unit = Some(unit.to_owned());
+        if COLLECT_META {
+            if let Some(name) = row
+                .market_and_exchange_names
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                if latest_label != Some(name) {
+                    meta_acc.name_history.push((as_of, name.to_owned()));
+                    latest_label = Some(name);
+                }
+            }
+            if let Some(unit) = row.contract_units.map(str::trim).filter(|s| !s.is_empty()) {
+                latest_unit = Some(unit);
+            }
         }
 
         let period_label = row.report_date_as_yyyy_mm_dd;
@@ -307,7 +315,7 @@ fn parse_page_internal(
             CftcKey {
                 report,
                 variant,
-                code: code.to_owned(),
+                code,
                 measure: CftcMeasure::Oi,
             },
             UsRow {
@@ -335,7 +343,7 @@ fn parse_page_internal(
                     CftcKey {
                         report,
                         variant,
-                        code: code.to_owned(),
+                        code,
                         measure: CftcMeasure::Category {
                             category: cat_spec.category,
                             side,
@@ -390,6 +398,11 @@ fn parse_page_internal(
         }
     }
 
+    if COLLECT_META {
+        meta_acc.label = latest_label.map(str::to_owned);
+        meta_acc.unit = latest_unit.map(str::to_owned);
+    }
+
     Ok(ParsedCftcPage {
         rows: out,
         row_count,
@@ -404,11 +417,11 @@ pub fn parse_and_derive(
     key: &CftcKey,
     d: &mut UsDiagnostics,
 ) -> Result<Vec<(CftcKey, UsRow)>, ProviderError> {
-    let parsed = parse_page_internal(
+    let parsed = parse_page_internal::<false>(
         body,
         key.report,
         key.variant,
-        &key.code,
+        key.code,
         Some(key.measure),
         d,
     )?;
@@ -497,12 +510,13 @@ pub struct CftcCot {
     gateway: Arc<HttpGateway>,
     releases: Arc<dyn ReleaseSource>,
     clock: Arc<dyn Clock>,
+    pub(crate) max_pages: usize,
 }
 
 struct ContractRequest<'a> {
     report: CftcReport,
     variant: CftcVariant,
-    code: &'a str,
+    code: CftcCode,
     measures: &'a [CftcMeasure],
     start: Option<Date>,
     end: Option<Date>,
@@ -521,6 +535,7 @@ impl CftcCot {
             gateway,
             releases,
             clock,
+            max_pages: MAX_PAGES,
         })
     }
 
@@ -531,7 +546,7 @@ impl CftcCot {
         let ds_id = dataset_id(spec.report, spec.variant);
         let url = format!("{RESOURCE_BASE}/{ds_id}.json");
         let select = build_select(spec.report, spec.measures);
-        let where_clause = build_where(spec.code, spec.start, spec.end);
+        let where_clause = build_where(spec.code.as_str(), spec.start, spec.end);
         // Pass parameters unencoded; GatewayRequest::resolved_url encodes '+' as '%2B' (§4.10.3).
         Ok(GatewayRequest::new(PROVIDER, &url)?
             .with_query("$select", select)
@@ -551,6 +566,7 @@ impl CftcCot {
         let mut combined_meta = ContractMetaAcc::default();
         let mut seen_weeks: HashSet<Date> = HashSet::new();
         let mut offset: usize = 0;
+        let mut pages_fetched: usize = 0;
 
         let focus = if spec.measures.len() == 1 {
             Some(spec.measures[0])
@@ -559,9 +575,16 @@ impl CftcCot {
         };
 
         loop {
+            if pages_fetched >= self.max_pages {
+                return Err(ProviderError::parse(
+                    PROVIDER,
+                    format!("CFTC paging exceeded MAX_PAGES ({})", self.max_pages),
+                ));
+            }
             let req = Self::page_request(spec, offset)?;
             let resp = self.gateway.get(&req).await?;
-            let parsed = parse_page_internal(
+            pages_fetched = pages_fetched.saturating_add(1);
+            let parsed = parse_page_internal::<true>(
                 &resp.body,
                 spec.report,
                 spec.variant,
@@ -636,7 +659,7 @@ impl CftcCot {
         }
 
         // Group requested series by (report, variant, code) so sibling measures share one paged fetch.
-        let mut groups: BTreeMap<(u8, u8, String), Vec<usize>> = BTreeMap::new();
+        let mut groups: BTreeMap<(u8, u8, CftcCode), Vec<usize>> = BTreeMap::new();
         for (idx, k) in keys.iter().enumerate() {
             let r_ord = match k.report {
                 CftcReport::Legacy => 0,
@@ -647,10 +670,7 @@ impl CftcCot {
                 CftcVariant::Fo => 0,
                 CftcVariant::Fc => 1,
             };
-            groups
-                .entry((r_ord, v_ord, k.code.clone()))
-                .or_default()
-                .push(idx);
+            groups.entry((r_ord, v_ord, k.code)).or_default().push(idx);
         }
 
         let mut diagnostics = UsDiagnostics::default();
@@ -665,7 +685,7 @@ impl CftcCot {
             let spec = ContractRequest {
                 report: first.report,
                 variant: first.variant,
-                code: &first.code,
+                code: first.code,
                 measures: &measures,
                 start,
                 end,
@@ -690,7 +710,7 @@ impl CftcCot {
         let mut primary_capture: Option<UsCapture> = None;
 
         for (idx, key) in keys.iter().enumerate() {
-            let canonical_id = format_series_id(&UsSeriesKey::Cftc(key.clone()))?;
+            let canonical_id = format_series_id(&UsSeriesKey::Cftc(*key))?;
             let rows = std::mem::take(&mut per_idx_rows[idx]);
             let earliest_pub_key = rows.iter().filter_map(|r| r.pub_key).min();
             let collected = collect_releases(
@@ -736,7 +756,9 @@ impl CftcCot {
             all_meta.push(UsSeriesMeta {
                 series_id: canonical_id,
                 provider: self.id.clone(),
-                label: meta_acc.label.unwrap_or_else(|| key.code.clone()),
+                label: meta_acc
+                    .label
+                    .unwrap_or_else(|| key.code.as_str().to_owned()),
                 unit: meta_acc.unit,
                 unit_mult: None,
                 frequency: UsFrequency::W,
@@ -806,18 +828,27 @@ impl DataProvider for CftcCot {
         let measures = [query.key.measure];
         let mut pages = Vec::new();
         let mut offset: usize = 0;
+        let mut pages_fetched: usize = 0;
 
         let spec = ContractRequest {
             report: query.key.report,
             variant: query.key.variant,
-            code: &query.key.code,
+            code: query.key.code,
             measures: &measures,
             start: query.start,
             end: query.end,
         };
         loop {
+            if pages_fetched >= self.max_pages {
+                return Err(ProviderError::parse(
+                    PROVIDER,
+                    format!("CFTC paging exceeded MAX_PAGES ({})", self.max_pages),
+                )
+                .into());
+            }
             let req = Self::page_request(&spec, offset)?;
             let resp = self.gateway.get(&req).await?;
+            pages_fetched = pages_fetched.saturating_add(1);
             let raw_rows: Vec<SocrataRow<'_>> = sonic_rs::from_slice(&resp.body)
                 .map_err(|_| ProviderError::parse(PROVIDER, "invalid CFTC Socrata JSON payload"))?;
             let count = raw_rows.len();

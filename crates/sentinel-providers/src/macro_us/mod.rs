@@ -45,7 +45,9 @@ mod tests {
 
     use jiff::civil::date;
     use jiff::Timestamp;
-    use sentinel_core::{AssetClass, Protocol, RateLimitKind, SeriesId};
+    use sentinel_core::{
+        AssetClass, DataHubTopic, DataProvider, Protocol, ProviderRequest, RateLimitKind, SeriesId,
+    };
     use serde::Deserialize;
     use sonic_rs::JsonContainerTrait;
     use tracing_subscriber::fmt::MakeWriter;
@@ -320,8 +322,13 @@ mod tests {
 
         let now: Timestamp = "2026-12-08T12:00:00Z".parse().unwrap();
 
-        // 1. BEA fetch + error fixtures under TRACE subscriber.
+        // 1. BEA fetch + TET query/payload + loggable_url under TRACE subscriber.
         let t_bea = Arc::new(ScriptedTransport::new());
+        t_bea.push(RawResponse {
+            status: 200,
+            retry_after: None,
+            body: include_bytes!("fixtures/bea/success.json").to_vec(),
+        });
         t_bea.push(RawResponse {
             status: 200,
             retry_after: None,
@@ -334,6 +341,23 @@ mod tests {
             Arc::new(FixedClock(now)),
         )
         .unwrap();
+        let bea_gw_req = bea
+            .build_request(
+                common::ids::BeaDataset::Nipa,
+                "T10101",
+                common::ids::BeaFrequency::Q,
+                "2025,2026",
+            )
+            .unwrap();
+        let bea_loggable = bea_gw_req.loggable_url();
+        assert!(
+            !bea_loggable.contains(bea_key),
+            "BEA key leaked in loggable_url: {bea_loggable}"
+        );
+        assert!(
+            !format!("{bea_gw_req:?}").contains(bea_key),
+            "BEA key leaked in GatewayRequest Debug"
+        );
         let bea_out = with_dispatch(
             &dispatch,
             bea.fetch_many(
@@ -345,24 +369,52 @@ mod tests {
         )
         .await
         .unwrap();
+        let bea_prov_req = ProviderRequest {
+            topic: DataHubTopic::MacroPit(SeriesId::new("bea:NIPA/T10101/A191RL/Q").unwrap()),
+            as_of_date: now,
+            start: Some(date(2025, 1, 1)),
+            end: Some(date(2026, 12, 31)),
+        };
+        let bea_query = bea.transform_query(&bea_prov_req).unwrap();
+        let bea_payload = with_dispatch(&dispatch, bea.extract_raw(&bea_query))
+            .await
+            .unwrap();
 
-        // 2. EIA fetch + error fixtures under TRACE subscriber.
+        // 2. EIA fetch + TET query/payload + loggable_url under TRACE subscriber.
         let t_eia = Arc::new(ScriptedTransport::new());
         t_eia.push(RawResponse {
             status: 200,
             retry_after: None,
             body: include_bytes!("fixtures/eia/success.json").to_vec(),
         });
+        t_eia.push(RawResponse {
+            status: 200,
+            retry_after: None,
+            body: include_bytes!("fixtures/eia/success.json").to_vec(),
+        });
+        let eia_cfg = EiaConfig {
+            api_key: Some(SecretString::new(eia_key)),
+            allow_bulk: false,
+        };
         let eia = Eia::new(
             fast_gateway(Arc::clone(&t_eia)),
-            EiaConfig {
-                api_key: Some(SecretString::new(eia_key)),
-                allow_bulk: false,
-            },
+            eia_cfg.clone(),
             Arc::new(NoReleases),
             Arc::new(FixedClock(now)),
         )
         .unwrap();
+        let eia_key_parsed_for_req =
+            common::ids::parse_eia_id(&SeriesId::new("eia:PET.WCESTUS1.W").unwrap()).unwrap();
+        let eia_gw_req = eia.discovery_request(&eia_key_parsed_for_req).unwrap();
+        let eia_loggable = eia_gw_req.loggable_url();
+        assert!(
+            !eia_loggable.contains(eia_key),
+            "EIA key leaked in loggable_url: {eia_loggable}"
+        );
+        assert!(
+            !format!("{eia_gw_req:?}").contains(eia_key),
+            "EIA key leaked in GatewayRequest Debug"
+        );
         let eia_out = with_dispatch(
             &dispatch,
             eia.fetch_many(
@@ -374,6 +426,16 @@ mod tests {
         )
         .await
         .unwrap();
+        let eia_prov_req = ProviderRequest {
+            topic: DataHubTopic::MacroPit(SeriesId::new("eia:PET.WCESTUS1.W").unwrap()),
+            as_of_date: now,
+            start: None,
+            end: None,
+        };
+        let eia_query = eia.transform_query(&eia_prov_req).unwrap();
+        let eia_payload = with_dispatch(&dispatch, eia.extract_raw(&eia_query))
+            .await
+            .unwrap();
 
         // 3. BLS request has no query, Auth::None, and no registrationkey member.
         let t_bls = Arc::new(ScriptedTransport::new());
@@ -424,11 +486,16 @@ mod tests {
         for dbg in [
             format!("{bea:?}"),
             format!("{bea_out:?}"),
+            format!("{bea_query:?}"),
+            format!("{bea_payload:?}"),
+            format!("{eia_cfg:?}"),
             format!("{eia:?}"),
             format!("{eia_out:?}"),
+            format!("{eia_query:?}"),
+            format!("{eia_payload:?}"),
         ] {
-            assert!(!dbg.contains(bea_key));
-            assert!(!dbg.contains(eia_key));
+            assert!(!dbg.contains(bea_key), "BEA key leaked in Debug: {dbg}");
+            assert!(!dbg.contains(eia_key), "EIA key leaked in Debug: {dbg}");
         }
 
         // Error fixtures Display must never leak either key.
@@ -456,6 +523,10 @@ mod tests {
         assert!(!eia_text.contains(eia_key));
 
         let logs = String::from_utf8(log_buf.0.lock().unwrap().clone()).unwrap();
+        assert!(
+            !logs.is_empty(),
+            "TRACE subscriber must capture gateway log output"
+        );
         assert!(!logs.contains(bea_key), "BEA key leaked in TRACE logs");
         assert!(!logs.contains(eia_key), "EIA key leaked in TRACE logs");
     }

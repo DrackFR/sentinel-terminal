@@ -29,6 +29,8 @@ const PROVIDER: &str = "eia";
 pub const BULK_BASE: &str = "https://www.eia.gov/opendata/bulk";
 /// Maximum allowed length of one newline-delimited JSON line in a bulk archive (§4.11).
 pub const BULK_MAX_LINE: usize = 16 * 1024 * 1024;
+/// Maximum total decompressed bytes accepted from a single bulk archive entry (zip-bomb guard).
+pub const MAX_BULK_DECOMPRESSED: u64 = 4 * 1024 * 1024 * 1024;
 /// The only two bulk datasets supported by SPEC-0034 (§4.11.3).
 pub const ALLOWED_BULK_DATASETS: [&str; 2] = ["PET", "NG"];
 
@@ -184,10 +186,51 @@ pub(crate) fn parse_last_updated_month(raw: Option<&str>) -> Option<String> {
     Some(format_ny_month_year(ts))
 }
 
+struct BoundedDecompressReader<R> {
+    inner: R,
+    remaining: u64,
+    exceeded: bool,
+}
+
+impl<R: Read> BoundedDecompressReader<R> {
+    fn new(inner: R, max_bytes: u64) -> Self {
+        Self {
+            inner,
+            remaining: max_bytes,
+            exceeded: false,
+        }
+    }
+}
+
+impl<R: Read> Read for BoundedDecompressReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        if self.remaining == 0 {
+            // Probe 1 byte to detect whether the stream actually has more data beyond the cap.
+            let mut probe = [0u8; 1];
+            let n = self.inner.read(&mut probe)?;
+            if n > 0 {
+                self.exceeded = true;
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "decompressed size limit exceeded",
+                ));
+            }
+            return Ok(0);
+        }
+        let max_chunk = (buf.len() as u64).min(self.remaining) as usize;
+        let n = self.inner.read(&mut buf[..max_chunk])?;
+        self.remaining = self.remaining.saturating_sub(n as u64);
+        Ok(n)
+    }
+}
+
 /// Streams a bounded line from `reader`, rejecting any line longer than `max_len` bytes
 /// before unbounded allocation (§4.11.3).
-fn read_bounded_line<R: BufRead>(
-    reader: &mut R,
+fn read_bounded_line<R: Read>(
+    reader: &mut BufReader<BoundedDecompressReader<R>>,
     buf: &mut Vec<u8>,
     max_len: usize,
 ) -> Result<usize, ProviderError> {
@@ -197,7 +240,16 @@ fn read_bounded_line<R: BufRead>(
         .by_ref()
         .take(limit)
         .read_until(b'\n', buf)
-        .map_err(|_| ProviderError::parse(PROVIDER, "failed reading EIA bulk archive stream"))?;
+        .map_err(|_| {
+            if reader.get_ref().exceeded {
+                ProviderError::parse(
+                    PROVIDER,
+                    "EIA bulk archive exceeds maximum decompressed size",
+                )
+            } else {
+                ProviderError::parse(PROVIDER, "failed reading EIA bulk archive stream")
+            }
+        })?;
     if n == 0 {
         return Ok(0);
     }
@@ -223,15 +275,35 @@ pub fn parse_bulk_zip(
     manifest_last_updated: Option<&str>,
     d: &mut UsDiagnostics,
 ) -> Result<HashMap<String, (Vec<UsRow>, BulkSeriesMeta)>, ProviderError> {
+    parse_bulk_zip_with_limit(
+        zip_bytes,
+        requested,
+        manifest_last_updated,
+        MAX_BULK_DECOMPRESSED,
+        d,
+    )
+}
+
+/// [`parse_bulk_zip`] with an explicit decompressed-byte ceiling (used by zip-bomb tests).
+pub(crate) fn parse_bulk_zip_with_limit(
+    zip_bytes: &[u8],
+    requested: &[EiaKey],
+    manifest_last_updated: Option<&str>,
+    max_decompressed: u64,
+    d: &mut UsDiagnostics,
+) -> Result<HashMap<String, (Vec<UsRow>, BulkSeriesMeta)>, ProviderError> {
     let mut archive = zip::ZipArchive::new(Cursor::new(zip_bytes))
         .map_err(|_| ProviderError::parse(PROVIDER, "invalid EIA bulk zip archive"))?;
-    if archive.is_empty() {
-        return Err(ProviderError::parse(PROVIDER, "empty EIA bulk zip archive"));
+    if archive.len() != 1 {
+        return Err(ProviderError::parse(
+            PROVIDER,
+            "EIA bulk zip archive must contain exactly one entry",
+        ));
     }
     let entry = archive
         .by_index(0)
         .map_err(|_| ProviderError::parse(PROVIDER, "cannot open EIA bulk zip entry"))?;
-    let mut reader = BufReader::new(entry);
+    let mut reader = BufReader::new(BoundedDecompressReader::new(entry, max_decompressed));
 
     let req_map: HashMap<&str, &EiaKey> = requested
         .iter()
@@ -322,6 +394,12 @@ pub fn parse_bulk_zip(
             redistribution: classify_bulk_redistribution(&key.series_id, line.copyright),
             attribution_month,
         };
+        if out.contains_key(&key.series_id) {
+            return Err(ProviderError::parse(
+                PROVIDER,
+                "duplicate series line in EIA bulk archive",
+            ));
+        }
         out.insert(key.series_id.clone(), (rows, meta));
     }
 

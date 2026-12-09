@@ -13,11 +13,17 @@ pub mod value;
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+    use std::sync::Arc;
+    use std::time::Duration;
+
     use jiff::civil::{date, time};
     use jiff::{SignedDuration, Timestamp};
     use rand::rngs::SmallRng;
     use rand::{RngExt, SeedableRng};
-    use sentinel_core::{ProviderId, SeriesId};
+    use sentinel_core::{
+        CoreError, DataHubTopic, DataProvider, EntityNode, EntityResolver, Figi, InstrumentNode,
+        Lei, ProviderId, ProviderOutput, ProviderRequest, SeriesId, VendorTickerMapping,
+    };
 
     use super::attribution::{is_late, EvidenceCtx, KnownAtEvidence, RevisionClass};
     use super::capture::{UsCapture, UsRow};
@@ -32,7 +38,46 @@ mod tests {
         EIA_WPSR, FISCAL_MTS,
     };
     use crate::error::ProviderError;
+    use crate::http::{HttpGateway, RawResponse, RetryPolicy, ScriptedTransport, SecretString};
+    use crate::macro_us::bea::Bea;
+    use crate::macro_us::bls::Bls;
+    use crate::macro_us::cftc::CftcCot;
+    use crate::macro_us::eia::{Eia, EiaConfig};
+    use crate::macro_us::fiscal::FiscalData;
+    use crate::official::clock::FixedClock;
+    use crate::rate_limit::RateLimiter;
     use crate::vintage::{apply_deltas, open_segments, KnownAtBasis, SegmentDelta, VintageSegment};
+
+    struct NoopResolver;
+
+    impl EntityResolver for NoopResolver {
+        fn resolve_vendor_ticker(
+            &self,
+            _provider: &ProviderId,
+            _vendor_symbol: &str,
+        ) -> Result<Option<VendorTickerMapping>, CoreError> {
+            Ok(None)
+        }
+
+        fn instrument(&self, _figi: &Figi) -> Result<Option<InstrumentNode>, CoreError> {
+            Ok(None)
+        }
+
+        fn entity_by_lei(&self, _lei: &Lei) -> Result<Option<EntityNode>, CoreError> {
+            Ok(None)
+        }
+    }
+
+    fn test_gateway(transport: Arc<ScriptedTransport>) -> Arc<HttpGateway> {
+        let limiter = RateLimiter::token_bucket(10_000, 10_000.0).unwrap();
+        let retry = RetryPolicy {
+            max_retries_throttled: 0,
+            max_retries_transient: 0,
+            backoff_base: Duration::from_millis(1),
+            ..RetryPolicy::default()
+        };
+        Arc::new(HttpGateway::with_transport(transport, limiter).with_retry_policy(retry))
+    }
 
     fn ts(s: &str) -> Timestamp {
         s.parse().unwrap()
@@ -88,25 +133,78 @@ mod tests {
         }
     }
 
-    #[test]
-    fn ids_rejected_without_transport() {
-        let invalid = [
-            "bls:cuur0000sa0",
-            "bls.CUUR0000SA0",
-            "bea:NIPA/T10101/A191RL/X",
-            "eia:EBA.CISO-ALL.D.H",
-            "fiscal:dtp/unknown",
-            "cftc:legacy/fo/10274'/oi",
-            "cftc:legacy/fo/1387+4/oi",
-            "cftc:legacy/fo/13874++/oi",
-            "cftc:legacy/fo/102741/comm_spread",
+    #[tokio::test]
+    async fn ids_rejected_without_transport() {
+        let now = ts("2026-12-08T12:00:00Z");
+        let invalid: &[(&str, &str)] = &[
+            ("bls", "bls:cuur0000sa0"),
+            ("bls", "bls.CUUR0000SA0"),
+            ("bea", "bea:NIPA/T10101/A191RL/X"),
+            ("eia", "eia:EBA.CISO-ALL.D.H"),
+            ("fiscal", "fiscal:dtp/unknown"),
+            ("cftc", "cftc:legacy/fo/10274'/oi"),
+            ("cftc", "cftc:legacy/fo/1387+4/oi"),
+            ("cftc", "cftc:legacy/fo/13874++/oi"),
+            ("cftc", "cftc:legacy/fo/102741/comm_spread"),
         ];
-        for raw in invalid {
+        for &(owner, raw) in invalid {
             let id = sid(raw);
             let err = parse_series_id(&id).unwrap_err();
             assert!(
                 matches!(err, ProviderError::Unsupported(_)),
-                "{raw} expected Unsupported, got {err:?}"
+                "{raw} expected Unsupported from parse_series_id, got {err:?}"
+            );
+
+            // Also call the owning connector's fetch_many on a fresh ScriptedTransport
+            // and verify 0 HTTP requests are issued.
+            let transport = Arc::new(ScriptedTransport::new());
+            let gw = test_gateway(Arc::clone(&transport));
+            let rel: Arc<dyn ReleaseSource> = Arc::new(NoReleases);
+            let clk = Arc::new(FixedClock(now));
+            let fetch_err = match owner {
+                "bls" => Bls::new(gw, rel, clk)
+                    .unwrap()
+                    .fetch_many(&[id], None, None, now)
+                    .await
+                    .unwrap_err(),
+                "bea" => Bea::new(gw, SecretString::new("0000-TEST-KEY"), rel, clk)
+                    .unwrap()
+                    .fetch_many(&[id], None, None, now)
+                    .await
+                    .unwrap_err(),
+                "eia" => Eia::new(
+                    gw,
+                    EiaConfig {
+                        api_key: Some(SecretString::new("EIATESTKEY")),
+                        allow_bulk: true,
+                    },
+                    rel,
+                    clk,
+                )
+                .unwrap()
+                .fetch_many(&[id], None, None, now)
+                .await
+                .unwrap_err(),
+                "fiscal" => FiscalData::new(gw, rel, clk)
+                    .unwrap()
+                    .fetch_many(&[id], None, None, now)
+                    .await
+                    .unwrap_err(),
+                "cftc" => CftcCot::new(gw, rel, clk)
+                    .unwrap()
+                    .fetch_many(&[id], None, None, now)
+                    .await
+                    .unwrap_err(),
+                other => panic!("unexpected owner {other}"),
+            };
+            assert!(
+                matches!(fetch_err, ProviderError::Unsupported(_)),
+                "{raw} expected Unsupported from {owner}::fetch_many, got {fetch_err:?}"
+            );
+            assert_eq!(
+                transport.requests().len(),
+                0,
+                "{raw} must not hit transport"
             );
         }
         let long_code = "A".repeat(129);
@@ -1383,7 +1481,125 @@ mod tests {
     }
 
     #[test]
-    fn mts_transform_single_visible() {
+    fn rule_l_date_only_same_day_forces_capture() {
+        // D3 vector: E1 confirmed at 2026-12-03T13:30:00Z, E2 unconfirmed DateOnly on
+        // 2026-12-04 America/New_York (whose R3 upper bound is 2026-12-05T05:00:00Z),
+        // capture at C = 2026-12-04T14:00:00Z. Because E2's local day already started
+        // before C, E2 may have published the value -> Rule L must NOT attribute to E1.
+        let e1 = CalendarCandidate {
+            program: BEA_ANY,
+            event_key: "e1".into(),
+            version_known_at: ts("2026-12-01T00:00:00Z"),
+            schedule: ScheduleInstant::Utc(ts("2026-12-03T13:30:00Z")),
+            terminal: false,
+            confirmed_at: vec![ts("2026-12-03T13:35:00Z")],
+            reference: None,
+            label: None,
+        };
+        let e2_same_day = CalendarCandidate {
+            program: BEA_ANY,
+            event_key: "e2".into(),
+            version_known_at: ts("2026-12-01T00:00:00Z"),
+            schedule: ScheduleInstant::DateOnly {
+                date: date(2026, 12, 4),
+                tz: "America/New_York".into(),
+            },
+            terminal: false,
+            confirmed_at: vec![],
+            reference: None,
+            label: None,
+        };
+        let c = ts("2026-12-04T14:00:00Z");
+        let src = CandidateReleases(vec![e1.clone(), e2_same_day]);
+        let mut diag = UsDiagnostics::default();
+        let collected = collect_releases(
+            &src,
+            "bea",
+            RevisionClass::Revisable,
+            &[BEA_ANY],
+            c,
+            None,
+            &mut diag,
+        );
+        assert_eq!(collected.events.len(), 1);
+        assert!(
+            !collected.pending.is_empty(),
+            "same-day unconfirmed DateOnly candidate must populate pending"
+        );
+        assert!(collected.pending.iter().all(|&p| p <= c));
+
+        let ctx = EvidenceCtx {
+            provider_id: "bea",
+            class: RevisionClass::Revisable,
+            programs: &[BEA_ANY],
+            releases: &collected.events,
+            pending: &collected.pending,
+            max_gap: collected.max_gap,
+        };
+        let cap = UsCapture {
+            series_id: sid("bea:NIPA/T10101/A191RL/Q"),
+            captured_at: c,
+            rows: vec![UsRow {
+                observation_date: date(2026, 7, 1),
+                period_label: "2026Q3".into(),
+                value: Some(2.8),
+                is_preliminary: false,
+                pub_key: None,
+            }],
+        };
+        let deltas = fold_us_capture(&[], &cap, &ctx, &mut diag).unwrap();
+        assert_eq!(deltas.len(), 1);
+        assert_eq!(evidence_of(&deltas[0]), Some(KnownAtEvidence::Capture));
+        let SegmentDelta::New(seg) = &deltas[0] else {
+            panic!("expected New");
+        };
+        assert_eq!(seg.known_at, c);
+        assert!(seg.vintage_id.starts_with("bea.c-20261204T140000Z-"));
+
+        // Negative control: an unconfirmed DateOnly candidate for TOMORROW (2026-12-05 ET,
+        // starting at 2026-12-05T05:00:00Z > C) has not started by C and must NOT block E1.
+        let e3_future = CalendarCandidate {
+            program: BEA_ANY,
+            event_key: "e3".into(),
+            version_known_at: ts("2026-12-01T00:00:00Z"),
+            schedule: ScheduleInstant::DateOnly {
+                date: date(2026, 12, 5),
+                tz: "America/New_York".into(),
+            },
+            terminal: false,
+            confirmed_at: vec![],
+            reference: None,
+            label: None,
+        };
+        let src_future = CandidateReleases(vec![e1, e3_future]);
+        let mut diag2 = UsDiagnostics::default();
+        let col_future = collect_releases(
+            &src_future,
+            "bea",
+            RevisionClass::Revisable,
+            &[BEA_ANY],
+            c,
+            None,
+            &mut diag2,
+        );
+        assert!(col_future.pending.is_empty());
+        let ctx_future = EvidenceCtx {
+            provider_id: "bea",
+            class: RevisionClass::Revisable,
+            programs: &[BEA_ANY],
+            releases: &col_future.events,
+            pending: &col_future.pending,
+            max_gap: col_future.max_gap,
+        };
+        let deltas_future = fold_us_capture(&[], &cap, &ctx_future, &mut diag2).unwrap();
+        assert_eq!(
+            evidence_of(&deltas_future[0]),
+            Some(KnownAtEvidence::CalendarLatest)
+        );
+    }
+
+    #[tokio::test]
+    async fn mts_transform_single_visible() {
         let (cap, events, r_sep, r_oct) = mts_two_report_fixture();
         let ctx = EvidenceCtx {
             provider_id: "fiscal_data",
@@ -1409,23 +1625,52 @@ mod tests {
             .checked_add(SignedDuration::from_hours(24 * 30))
             .unwrap();
 
-        let vis_before: Vec<_> = obs
-            .iter()
-            .filter(|o| o.is_visible_as_of(before_oct))
-            .collect();
-        assert_eq!(vis_before.len(), 1);
-        assert_eq!(vis_before[0].value, 100.0);
+        // Exercise FiscalData's full TET path (transform_query -> extract_raw -> transform_data)
+        // at each of the three as_of_date instants.
+        let mts_two_reports = br#"{
+          "data":[
+            {"record_date":"2026-09-30","parent_id":"null","classification_id":"100","classification_desc":"FY 2026","record_type_cd":"SL","current_month_gross_rcpt_amt":"null","current_month_gross_outly_amt":"null","current_month_dfct_sur_amt":"null"},
+            {"record_date":"2026-09-30","parent_id":"100","classification_id":"101","classification_desc":"August","record_type_cd":"MTH","current_month_gross_rcpt_amt":"300","current_month_gross_outly_amt":"400","current_month_dfct_sur_amt":"100"},
+            {"record_date":"2026-10-31","parent_id":"null","classification_id":"200","classification_desc":"FY 2026","record_type_cd":"SL","current_month_gross_rcpt_amt":"null","current_month_gross_outly_amt":"null","current_month_dfct_sur_amt":"null"},
+            {"record_date":"2026-10-31","parent_id":"200","classification_id":"201","classification_desc":"August","record_type_cd":"MTH","current_month_gross_rcpt_amt":"300","current_month_gross_outly_amt":"399","current_month_dfct_sur_amt":"99"}
+          ],
+          "meta":{"count":4,"total-count":4,"total-pages":1}
+        }"#;
+        let resolver = NoopResolver;
 
-        let vis_at: Vec<_> = obs.iter().filter(|o| o.is_visible_as_of(r_oct)).collect();
-        assert_eq!(vis_at.len(), 1);
-        assert_eq!(vis_at[0].value, 99.0);
-
-        let vis_after: Vec<_> = obs
-            .iter()
-            .filter(|o| o.is_visible_as_of(after_oct))
-            .collect();
-        assert_eq!(vis_after.len(), 1);
-        assert_eq!(vis_after[0].value, 99.0);
+        for (probe, want_val) in [(before_oct, 100.0), (r_oct, 99.0), (after_oct, 99.0)] {
+            let transport = Arc::new(ScriptedTransport::new());
+            transport.push(RawResponse {
+                status: 200,
+                retry_after: None,
+                body: mts_two_reports.to_vec(),
+            });
+            let fiscal = FiscalData::new(
+                test_gateway(transport),
+                Arc::new(StaticReleases(events.clone())),
+                Arc::new(FixedClock(cap.captured_at)),
+            )
+            .unwrap();
+            let req = ProviderRequest {
+                topic: DataHubTopic::MacroPit(sid("fiscal:mts1/deficit")),
+                as_of_date: probe,
+                start: Some(date(2026, 9, 1)),
+                end: Some(date(2026, 11, 30)),
+            };
+            let query = fiscal.transform_query(&req).unwrap();
+            let raw = fiscal.extract_raw(&query).await.unwrap();
+            let ProviderOutput::MacroObservations(out_obs) =
+                fiscal.transform_data(raw, &resolver).unwrap()
+            else {
+                panic!("expected MacroObservations");
+            };
+            let aug: Vec<_> = out_obs
+                .iter()
+                .filter(|o| o.observation_date == date(2026, 8, 1))
+                .collect();
+            assert_eq!(aug.len(), 1, "at probe {probe}: {aug:?}");
+            assert_eq!(aug[0].value, want_val, "at probe {probe}");
+        }
     }
 
     #[test]
@@ -1498,34 +1743,46 @@ mod tests {
         assert!(!seen_ids.is_empty());
     }
 
-    #[test]
-    fn transform_data_respects_as_of() {
+    #[tokio::test]
+    async fn transform_data_respects_as_of() {
         let c = ts("2026-05-10T12:00:00Z");
-        let ctx = EvidenceCtx {
-            provider_id: "bls",
-            class: RevisionClass::Revisable,
-            programs: &[],
-            releases: &[],
-            pending: &[],
-            max_gap: SignedDuration::ZERO,
-        };
-        let cap = UsCapture {
-            series_id: sid("bls:CUUR0000SA0"),
-            captured_at: c,
-            rows: vec![UsRow {
-                observation_date: date(2026, 4, 1),
-                period_label: "2026|M04".into(),
-                value: Some(315.0),
-                is_preliminary: false,
-                pub_key: None,
-            }],
-        };
-        let mut diag = UsDiagnostics::default();
-        let deltas = fold_us_capture(&[], &cap, &ctx, &mut diag).unwrap();
-        let mut obs = observations_from_deltas(&deltas, &pid("bls")).unwrap();
         let cutoff = ts("2026-05-09T12:00:00Z");
-        obs.retain(|o| o.is_visible_as_of(cutoff));
-        assert!(obs.is_empty());
+        let body = br#"{
+          "status":"REQUEST_SUCCEEDED",
+          "message":[],
+          "Results":{"series":[{"seriesID":"CUUR0000SA0","data":[
+            {"year":"2026","period":"M04","value":"315.0","footnotes":[{}]}
+          ]}]}
+        }"#;
+        let transport = Arc::new(ScriptedTransport::new());
+        transport.push(RawResponse {
+            status: 200,
+            retry_after: None,
+            body: body.to_vec(),
+        });
+        let bls = Bls::new(
+            test_gateway(transport),
+            Arc::new(NoReleases),
+            Arc::new(FixedClock(c)),
+        )
+        .unwrap();
+        let req = ProviderRequest {
+            topic: DataHubTopic::MacroPit(sid("bls:CUUR0000SA0")),
+            as_of_date: cutoff,
+            start: Some(date(2026, 1, 1)),
+            end: Some(date(2026, 5, 1)),
+        };
+        let query = bls.transform_query(&req).unwrap();
+        let raw = bls.extract_raw(&query).await.unwrap();
+        let ProviderOutput::MacroObservations(obs) =
+            bls.transform_data(raw, &NoopResolver).unwrap()
+        else {
+            panic!("expected MacroObservations");
+        };
+        assert!(
+            obs.is_empty(),
+            "known_at ({c}) > as_of_date ({cutoff}) must be filtered out: {obs:?}"
+        );
     }
 
     #[test]
