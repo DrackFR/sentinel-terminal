@@ -1718,6 +1718,41 @@ fn initial_freshness_does_not_consume_drops_pending_for_existing_sinks() {
 }
 
 #[test]
+fn a_sink_panicking_on_its_initial_frame_is_rejected_and_counted() {
+    struct PanicOnSend;
+
+    impl FrameSink for PanicOnSend {
+        fn send_frame(&self, _: Vec<u8>) -> bool {
+            panic!("sink panicked on the initial frame");
+        }
+    }
+
+    let (_, broker) = rig();
+    let f = figi(7);
+    let topic = DataHubTopic::MarketQuote(f.clone());
+    let failures = broker.stats().channel_failures;
+    assert_eq!(
+        broker.subscribe_topic(&topic.to_string(), Arc::new(PanicOnSend)),
+        Err(IpcError::internal("channel_closed"))
+    );
+    assert_eq!(broker.frame_subscriber_count(&topic), 0);
+    assert_eq!(broker.stats().channel_failures, failures + 1);
+    // The broker stays usable: a healthy sink subscribes and receives the next quote.
+    let healthy = Collect::new();
+    broker
+        .subscribe_topic(&topic.to_string(), healthy.clone())
+        .unwrap();
+    broker
+        .accept(env(topic.clone(), 1, T0, quote(&f, T0, 1.0)))
+        .unwrap();
+    broker.flush_tick();
+    assert_eq!(
+        kinds(&healthy.take()),
+        vec![FrameKindDto::Freshness, FrameKindDto::Quote]
+    );
+}
+
+#[test]
 fn failed_channel_send_auto_unsubscribes_and_counts() {
     let (_, broker) = rig();
     let f = figi(7);
