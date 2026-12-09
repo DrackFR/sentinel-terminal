@@ -7,8 +7,9 @@
 //! need (`Fresh`) → quota reservation → single-flight and queue.
 //!
 //! Provider choice inside a route: the BYOK provider (brapi, Tiingo) whenever its
-//! credential is usable; otherwise, only while `personal_use_sources_enabled` is on, the
-//! personal-use Yahoo source; otherwise the BYOK provider's refusal code. The job maps sit
+//! credential is usable; otherwise, only while `personal_use_sources_enabled` is on and the
+//! BYOK refusal is `MISSING_CREDENTIAL` or `PROVIDER_PLAN_UNSUPPORTED` (never `VAULT_LOCKED`),
+//! the personal-use Yahoo source; otherwise the BYOK provider's refusal code. The job maps sit
 //! behind a `std::sync::Mutex` that is never held across `.await` (S2).
 
 use std::collections::{BTreeSet, HashMap};
@@ -257,6 +258,12 @@ impl Ingest {
     /// Picks the provider of `route` (module docs): the first BYOK provider whose
     /// credential is usable, else the personal-use source when the setting is on, else
     /// the first BYOK refusal.
+    ///
+    /// Only a refusal that proves the BYOK provider cannot serve (no key stored, or a
+    /// plan without raw prices) lets selection fall through to the personal-use source.
+    /// Any other refusal ends selection: a locked vault does not say whether a key exists,
+    /// and storage keeps the first bar captured per date, so a personal-use backfill taken
+    /// while the vault is locked would shadow the BYOK provider for good.
     async fn select_provider(
         &self,
         route: &Route,
@@ -275,9 +282,10 @@ impl Ingest {
             }
             match self.check_credentials(provider, now).await {
                 Ok(()) => return Ok(provider),
-                Err(r) => {
+                Err(r) if matches!(r.0, MISSING_CREDENTIAL | PROVIDER_PLAN_UNSUPPORTED) => {
                     refusal.get_or_insert(r);
                 }
+                Err(r) => return Err(r),
             }
         }
         Err(refusal.unwrap_or((NO_ROUTE, "the provider of this route is not compiled in")))

@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use common::*;
 use jiff::civil::Date;
-use sentinel_core::shp1::HostEvent;
+use sentinel_core::shp1::{ClientRole, HostEvent};
 use sentinel_providers::http::{RawResponse, ScriptedTransport};
 use sentinel_storage::AnalyticalStore;
 use serde_json::json;
@@ -129,7 +129,9 @@ async fn personal_use_on_routes_b3_to_yahoo_without_a_key_and_stores_raw_prices(
     let mut setup = Setup::new("2026-03-04T12:00:00Z").transport(transport.clone());
     setup.config.personal_use_sources_enabled = true;
     let t = setup.boot().await;
-    // The vault stays locked: Yahoo needs no key.
+    // The vault is unlocked and holds no brapi key: Yahoo needs none. (A locked vault
+    // never falls through: see `locked_vault_with_a_stored_key_never_falls_back_to_yahoo`.)
+    t.unlock().await;
     let mut events = t.handle.events();
     let resp = t.sync(sync_req(FIGI_PETR4, "PETR4", "B3")).await.unwrap();
     let event = wait_job(&mut events, &job_id(&resp)).await;
@@ -170,6 +172,7 @@ async fn personal_use_on_maps_a_us_ticker_to_its_yahoo_symbol() {
     let mut setup = Setup::new("2026-03-04T12:00:00Z").transport(transport.clone());
     setup.config.personal_use_sources_enabled = true;
     let t = setup.boot().await;
+    t.unlock().await;
     let mut events = t.handle.events();
     let resp = t.sync(sync_req(FIGI_OTHER, "AAPL", "US")).await.unwrap();
     let event = wait_job(&mut events, &job_id(&resp)).await;
@@ -198,4 +201,34 @@ async fn byok_keeps_priority_when_personal_use_is_on() {
         .requests()
         .iter()
         .all(|r| !r.url.as_str().contains("yahoo")));
+}
+
+#[tokio::test]
+async fn locked_vault_with_a_stored_key_never_falls_back_to_yahoo() {
+    let transport = Arc::new(ScriptedTransport::new());
+    let mut setup = Setup::new("2026-03-04T12:00:00Z").transport(transport.clone());
+    setup.config.personal_use_sources_enabled = true;
+    let t = setup.boot().await;
+    // A brapi key is stored, then the vault is locked again (as at a fresh start).
+    t.unlock_with_key("brapi").await;
+    t.handle
+        .call(ClientRole::Desktop, "vault.lock", json!({}))
+        .await
+        .unwrap();
+    // Whether a key exists is unknown while locked: refuse rather than let a Yahoo
+    // backfill shadow brapi for good (storage keeps the first bar captured per date).
+    let err = t
+        .sync(sync_req(FIGI_PETR4, "PETR4", "B3"))
+        .await
+        .unwrap_err();
+    assert_eq!(code(&err), "VAULT_LOCKED");
+    assert!(
+        transport.requests().is_empty(),
+        "zero Yahoo calls while the vault is locked: {:?}",
+        transport
+            .requests()
+            .iter()
+            .map(|r| r.url.as_str().to_owned())
+            .collect::<Vec<_>>()
+    );
 }
