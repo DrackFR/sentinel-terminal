@@ -40,6 +40,8 @@ export interface DrawingLayer {
    *  Ctrl+Y when the relevant stack is non-empty). The caller then calls preventDefault and
    *  stopPropagation. */
   handleKey(ev: KeyboardEvent): boolean;
+  /** Sets the magnet mode (tool 9); the widget applies the panel's "Magnet default" setting with it. */
+  setMagnet(mode: "off" | "weak" | "strong"): void;
   undo(): boolean;
   redo(): boolean;
   canUndo(): boolean;

@@ -1,0 +1,129 @@
+/* Left drawing toolbar and text prompt (SPEC-0008 §4.4). Token variables only. */
+
+.dl-toolbar {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  box-sizing: border-box;
+  width: 32px;
+  height: 100%;
+  padding: 4px 0;
+  overflow: hidden;
+  background: var(--surface);
+  border-right: 1px solid var(--line);
+}
+
+.dl-tool {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: var(--fs-ui);
+  line-height: 1;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+
+.dl-tool:hover {
+  background: var(--glass-hover);
+  color: var(--text-strong);
+}
+
+.dl-tool:focus-visible {
+  outline: 1px solid var(--accent-line);
+  outline-offset: -1px;
+}
+
+.dl-tool.is-active {
+  background: var(--accent-dim);
+  color: var(--text-strong);
+}
+
+/* Accent left rule of the active tool, on the toolbar's left edge. */
+.dl-tool.is-active::before {
+  content: "";
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: -2px;
+  width: 1px;
+  background: var(--accent);
+}
+
+.dl-tool.is-on {
+  color: var(--accent);
+}
+
+.dl-tool__glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  pointer-events: none;
+}
+
+.dl-tool__glyph .ui-icon {
+  width: 16px;
+  height: 16px;
+}
+
+/* Flyout mark: a 4 px corner triangle that opens the sub-tool Menu. */
+.dl-tool__more {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 8px;
+  height: 8px;
+}
+
+.dl-tool__more::after {
+  content: "";
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  width: 4px;
+  height: 4px;
+  background: var(--text-ghost);
+  clip-path: polygon(100% 0, 100% 100%, 0 100%);
+}
+
+.dl-tool:hover .dl-tool__more::after {
+  background: var(--text-muted);
+}
+
+.dl-sep {
+  flex: none;
+  width: 20px;
+  height: 1px;
+  margin: 4px 0;
+  background: var(--line);
+}
+
+.dl-spacer {
+  flex: 1;
+}
+
+/* Invisible anchor for the text prompt popover, placed at the click point. */
+.dl-anchor {
+  position: fixed;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
+}
+
+.dl-prompt {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
