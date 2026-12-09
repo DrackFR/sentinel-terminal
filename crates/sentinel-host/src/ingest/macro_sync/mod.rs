@@ -5,16 +5,24 @@
 //!
 //! Request order (every refusal is a synchronous `Error` reply, never a `JobFailed`):
 //! role (dispatch) → validation (`INVALID_ARGUMENT`) → route (BR: BCB + IBGE, keyless;
-//! US: `NO_ROUTE` until the FRED branch, brief PR4) → single flight per (dataset, region)
-//! (`Joined`) → freshness cooldown per (dataset, region) after a completed job
-//! (`macro_series_cooldown_ms`, 6 h; `macro_calendar_cooldown_ms`, 24 h; `Fresh` with an
-//! empty job id; `force` bypasses only this cooldown). Jobs run one at a time host-wide.
+//! US: FRED/ALFRED, BYOK) → credentials (US only: vault unlocked and `fred_alfred /
+//! api_key` present, else `VAULT_LOCKED` / `MISSING_CREDENTIAL`) → single flight per
+//! (dataset, region) (`Joined`) → freshness cooldown per (dataset, region) after a
+//! completed job (`macro_series_cooldown_ms`, 6 h; `macro_calendar_cooldown_ms`, 24 h;
+//! `Fresh` with an empty job id; `force` bypasses only this cooldown). Jobs run one at a
+//! time host-wide.
+//!
+//! Rule S5: the FRED API key is read from the vault per job into zeroize-on-drop buffers,
+//! passed via `SecretString` query auth and never logged, echoed or cached in plaintext.
 //!
 //! Rule D3 and the fold: [`fold`]; the jobs: [`series`] and [`calendar`].
 
 pub(crate) mod calendar;
 pub(crate) mod fold;
 pub(crate) mod series;
+pub(crate) mod watermarks;
+
+pub(crate) use watermarks::MacroWatermarks;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -23,23 +31,29 @@ use jiff::civil::Date;
 use jiff::Timestamp;
 use sentinel_core::macro_catalog::MacroRegion;
 use sentinel_core::shp1::{
-    HostEvent, MacroSyncDataset, MacroSyncReq, SyncState, TriggerSyncResp, HOST_SHUTTING_DOWN,
-    INVALID_ARGUMENT, NO_ROUTE, STORAGE,
+    HostEvent, MacroSyncDataset, MacroSyncReq, ProviderHealthState, SyncState, TriggerSyncResp,
+    HOST_SHUTTING_DOWN, INVALID_ARGUMENT, MISSING_CREDENTIAL, NO_ROUTE, STORAGE, VAULT_LOCKED,
 };
 use sentinel_core::ProviderId;
-use sentinel_providers::HttpGateway;
+use sentinel_providers::official::fred_alfred::{FredAlfred, FRED_TZ};
+use sentinel_providers::{HttpGateway, SecretString};
 use sentinel_storage::state::IngestionJob;
 use tokio::sync::Semaphore;
 
-use super::jobs::{ms, random_job_id, Ingest, Refusal};
+use super::jobs::{ms, random_job_id, Ingest, Refusal, API_KEY};
 use super::metered::{JobContext, JobWire, CURRENT_JOB};
+use super::source::provider_error_code;
 use crate::clock::rfc3339;
 
 /// IANA zone of BCB and IBGE publications.
 pub(crate) const SAO_PAULO: &str = "America/Sao_Paulo";
+/// IANA zone of US federal release calendar dates (SPEC-0031 §4.7.4 convention).
+pub(crate) const NEW_YORK: &str = "America/New_York";
 
 /// The `provider_id` of a BR series job's events (it reads BCB and IBGE).
 pub const BR_SERIES_PROVIDERS: &str = "bcb+ibge";
+/// Provider id of the FRED/ALFRED connector (vault namespace, health row and events).
+pub const FRED_ALFRED: &str = "fred_alfred";
 
 /// The keyless BR gateways (BCB SGS/Olinda, IBGE SIDRA/calendar), built at boot on the
 /// host transport with each provider's registry limiter, breaker and fetch gate.
@@ -69,15 +83,23 @@ struct Table {
 /// The macro gateways and job table, owned by [`Ingest`].
 pub(crate) struct MacroState {
     br: Option<BrGateways>,
+    us: Option<Arc<HttpGateway>>,
+    pub(crate) watermarks: Arc<MacroWatermarks>,
     table: Mutex<Table>,
     /// One macro job host-wide.
     run: Arc<Semaphore>,
 }
 
 impl MacroState {
-    pub(crate) fn new(br: Option<BrGateways>) -> Self {
+    pub(crate) fn new(
+        br: Option<BrGateways>,
+        us: Option<Arc<HttpGateway>>,
+        watermarks: Arc<MacroWatermarks>,
+    ) -> Self {
         Self {
             br,
+            us,
+            watermarks,
             table: Mutex::new(Table::default()),
             run: Arc::new(Semaphore::new(1)),
         }
@@ -99,17 +121,19 @@ struct MacroJob {
 impl MacroJob {
     /// The provider id of the job's events and bookkeeping row.
     fn provider(&self) -> &'static str {
-        match self.dataset {
-            MacroSyncDataset::MacroSeries => BR_SERIES_PROVIDERS,
-            MacroSyncDataset::EconCalendar => "ibge",
+        match (self.region, self.dataset) {
+            (MacroRegion::Br, MacroSyncDataset::MacroSeries) => BR_SERIES_PROVIDERS,
+            (MacroRegion::Br, MacroSyncDataset::EconCalendar) => "ibge",
+            _ => FRED_ALFRED,
         }
     }
 
     /// The `ingestion_jobs` provider (a valid `ProviderId`).
     fn bookkeeping_provider(&self) -> &'static str {
-        match self.dataset {
-            MacroSyncDataset::MacroSeries => "bcb",
-            MacroSyncDataset::EconCalendar => "ibge",
+        match (self.region, self.dataset) {
+            (MacroRegion::Br, MacroSyncDataset::MacroSeries) => "bcb",
+            (MacroRegion::Br, MacroSyncDataset::EconCalendar) => "ibge",
+            _ => FRED_ALFRED,
         }
     }
 }
@@ -117,6 +141,37 @@ impl MacroJob {
 /// The civil date of `now` in São Paulo.
 pub(crate) fn sao_paulo_today(now: Timestamp) -> Result<Date, &'static str> {
     now.in_tz(SAO_PAULO).map(|z| z.date()).map_err(|_| STORAGE)
+}
+
+/// The civil date of `now` in Chicago (ALFRED's real-time zone).
+pub(crate) fn chicago_today(now: Timestamp) -> Result<Date, &'static str> {
+    now.in_tz(FRED_TZ).map(|z| z.date()).map_err(|_| STORAGE)
+}
+
+/// The civil date of `now` in New York (US agency calendar zone).
+pub(crate) fn new_york_today(now: Timestamp) -> Result<Date, &'static str> {
+    now.in_tz(NEW_YORK).map(|z| z.date()).map_err(|_| STORAGE)
+}
+
+/// Builds a per-job [`FredAlfred`] connector with the BYOK key read from the vault.
+/// Rule S5: the storage secret is dropped (zeroized) as soon as the connector is built.
+pub(crate) async fn fred_client(
+    ingest: &Ingest,
+    gateway: &Arc<HttpGateway>,
+) -> Result<FredAlfred, &'static str> {
+    let pid = ProviderId::new(FRED_ALFRED).map_err(|_| STORAGE)?;
+    let key = match ingest.vault.get_secret_internal(&pid, API_KEY).await {
+        Ok(Some(key)) => key,
+        Ok(None) => return Err(MISSING_CREDENTIAL),
+        Err(crate::error::HostError::VaultLocked) => return Err(VAULT_LOCKED),
+        Err(_) => return Err(STORAGE),
+    };
+    let trimmed = key.expose_secret().trim();
+    if trimmed.is_empty() {
+        return Err(MISSING_CREDENTIAL);
+    }
+    FredAlfred::new(Arc::clone(gateway), SecretString::new(trimmed))
+        .map_err(|e| provider_error_code(&e))
 }
 
 /// A written file's path relative to the Parquet root, with `/` separators.
@@ -142,11 +197,20 @@ impl Ingest {
         let (dataset, region) = req
             .validate()
             .map_err(|_| (INVALID_ARGUMENT, "invalid trigger_macro_sync request"))?;
-        if region != MacroRegion::Br {
-            return Err((NO_ROUTE, "no macro source for this region in this build"));
-        }
-        if self.macros.br.is_none() {
-            return Err((NO_ROUTE, "the BR macro sources are not available"));
+        match region {
+            MacroRegion::Br if self.macros.br.is_some() => {}
+            MacroRegion::Us if self.macros.us.is_some() => {
+                self.check_fred_key().await?;
+            }
+            MacroRegion::Br => {
+                return Err((NO_ROUTE, "the BR macro sources are not available"));
+            }
+            MacroRegion::Us => {
+                return Err((NO_ROUTE, "the US macro source is not available"));
+            }
+            _ => {
+                return Err((NO_ROUTE, "no macro source for this region in this build"));
+            }
         }
         let cooldown = match dataset {
             MacroSyncDataset::MacroSeries => self.config.macro_series_cooldown_ms,
@@ -200,6 +264,31 @@ impl Ingest {
         }
     }
 
+    /// Checks that the vault is unlocked and holds a non-blank `fred_alfred / api_key`.
+    /// The secret is dropped (zeroized) immediately; never cached or logged (Rule S5).
+    async fn check_fred_key(&self) -> Result<(), Refusal> {
+        if !self.vault.is_unlocked() {
+            self.events
+                .set_health(FRED_ALFRED, ProviderHealthState::VaultLocked, None);
+            return Err((VAULT_LOCKED, "the vault is locked"));
+        }
+        let pid = ProviderId::new(FRED_ALFRED).map_err(|_| (STORAGE, "provider id"))?;
+        match self.vault.get_secret_internal(&pid, API_KEY).await {
+            Ok(Some(key)) if !key.expose_secret().trim().is_empty() => Ok(()),
+            Ok(Some(_)) | Ok(None) => {
+                self.events
+                    .set_health(FRED_ALFRED, ProviderHealthState::MissingCredential, None);
+                Err((MISSING_CREDENTIAL, "no FRED API key stored"))
+            }
+            Err(crate::error::HostError::VaultLocked) => {
+                self.events
+                    .set_health(FRED_ALFRED, ProviderHealthState::VaultLocked, None);
+                Err((VAULT_LOCKED, "the vault is locked"))
+            }
+            Err(_) => Err((STORAGE, "vault read failed")),
+        }
+    }
+
     async fn record_macro_job(&self, job: &MacroJob, status: &str) {
         let Ok(provider_id) = ProviderId::new(job.bookkeeping_provider()) else {
             return;
@@ -233,13 +322,22 @@ impl Ingest {
         let run = Arc::clone(&self.macros.run);
         let _one = run.acquire_owned().await.map_err(|_| HOST_SHUTTING_DOWN)?;
         self.record_macro_job(job, "running").await;
-        let gateways = self.macros.br.as_ref().ok_or(NO_ROUTE)?;
         match (job.dataset, job.region) {
             (MacroSyncDataset::MacroSeries, MacroRegion::Br) => {
+                let gateways = self.macros.br.as_ref().ok_or(NO_ROUTE)?;
                 series::run_br(self, gateways).await
             }
             (MacroSyncDataset::EconCalendar, MacroRegion::Br) => {
+                let gateways = self.macros.br.as_ref().ok_or(NO_ROUTE)?;
                 calendar::run_br(self, gateways).await
+            }
+            (MacroSyncDataset::MacroSeries, MacroRegion::Us) => {
+                let gateway = self.macros.us.as_ref().ok_or(NO_ROUTE)?;
+                series::run_us(self, gateway).await
+            }
+            (MacroSyncDataset::EconCalendar, MacroRegion::Us) => {
+                let gateway = self.macros.us.as_ref().ok_or(NO_ROUTE)?;
+                calendar::run_us(self, gateway).await
             }
             _ => Err(NO_ROUTE),
         }

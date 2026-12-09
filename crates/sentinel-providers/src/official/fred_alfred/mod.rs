@@ -48,6 +48,10 @@ const PROVIDER: &str = "fred_alfred";
 pub const DEFAULT_URL: &str = "https://api.stlouisfed.org/fred/series/observations";
 /// Maximum observations per call.
 pub const PAGE_LIMIT: u64 = 100_000;
+/// Maximum release dates per `fred/release/dates` call (SPEC-0031 §4.7.4).
+pub const RELEASE_DATES_LIMIT: u64 = 10_000;
+/// Upper bound on `fred/release/dates` pages per call.
+const MAX_RELEASE_DATE_PAGES: usize = 16;
 /// ALFRED's "beginning of time" for `realtime_start`.
 pub const REALTIME_EPOCH: Date = Date::constant(1776, 7, 4);
 
@@ -107,6 +111,31 @@ struct Obs<'a> {
     realtime_end: &'a str,
     date: &'a str,
     value: &'a str,
+}
+
+/// One scheduled release date returned by `fred/release/dates` (SPEC-0031 §4.7.4).
+///
+/// Per FRED API docs: *"release dates are published by data sources and do not
+/// necessarily represent when data will be available on the FRED or ALFRED websites."*
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct FredReleaseDate {
+    /// FRED numeric `release_id`.
+    pub release_id: u32,
+    /// Scheduled release date (date-only; US agencies use `America/New_York`).
+    pub date: Date,
+}
+
+#[derive(Deserialize)]
+struct ReleaseDatesPage<'a> {
+    count: u64,
+    #[serde(borrow)]
+    release_dates: Vec<RawReleaseDate<'a>>,
+}
+
+#[derive(Deserialize)]
+struct RawReleaseDate<'a> {
+    release_id: u32,
+    date: &'a str,
 }
 
 /// FRED's source time zone (IANA).
@@ -207,6 +236,81 @@ pub fn parse_observations(
     Ok(out)
 }
 
+/// Validates a raw FRED series id (`[A-Za-z0-9_]+`).
+fn valid_fred_id(fred_id: &str) -> Result<(), ProviderError> {
+    if !fred_id.is_empty()
+        && fred_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    {
+        Ok(())
+    } else {
+        Err(ProviderError::Unsupported(format!(
+            "invalid FRED series id `{fred_id}`"
+        )))
+    }
+}
+
+/// Converts merged [`chunking::AlfredRun`]s into canonical bitemporal observations
+/// (pure, offline).
+///
+/// Maps `known_at`, exclusive `realtime_end` and `alfred-<SERIES>-<YYYYMMDD>` vintage
+/// ids identically to [`parse_observations`] (SPEC-0028 §4.6.5). Runs whose `known_at`
+/// is after `captured_at` — including any run stamped with today's Chicago date, whose
+/// visibility starts tomorrow — are dropped defensively (Rule D3).
+pub fn runs_to_observations(
+    runs: &[chunking::AlfredRun],
+    fred_id: &str,
+    captured_at: Timestamp,
+) -> Result<Vec<MacroObservation>, ProviderError> {
+    valid_fred_id(fred_id)?;
+    let series_id = SeriesId::new(format!("fred.{fred_id}"))?;
+    let source = provider_id(PROVIDER)?;
+    let mut out = Vec::with_capacity(runs.len());
+    for run in runs {
+        let known_at = realtime_start_known_at(run.realtime_start)?;
+        if known_at > captured_at {
+            continue;
+        }
+        let realtime_end = if run.realtime_end >= chunking::OPEN_END {
+            None
+        } else {
+            Some(realtime_end_exclusive(run.realtime_end)?)
+        };
+        out.push(MacroObservation {
+            series_id: series_id.clone(),
+            observation_date: run.observation_date,
+            known_at,
+            realtime_end,
+            vintage_id: VintageId::new(format!(
+                "alfred-{fred_id}-{:04}{:02}{:02}",
+                run.realtime_start.year(),
+                run.realtime_start.month(),
+                run.realtime_start.day()
+            ))?,
+            value: run.value,
+            is_preliminary: false,
+            source_provider: source.clone(),
+            snapshot_sha256: None,
+        });
+    }
+    Ok(out)
+}
+
+/// Parses one `fred/release/dates` JSON page into `(count, rows)` (pure, offline).
+pub fn parse_release_dates(body: &[u8]) -> Result<(u64, Vec<FredReleaseDate>), ProviderError> {
+    let page: ReleaseDatesPage<'_> = sonic_rs::from_slice(body)
+        .map_err(|e| ProviderError::parse(PROVIDER, format!("release_dates json: {e}")))?;
+    let mut out = Vec::with_capacity(page.release_dates.len());
+    for row in page.release_dates {
+        out.push(FredReleaseDate {
+            release_id: row.release_id,
+            date: ymd(row.date)?,
+        });
+    }
+    Ok((page.count, out))
+}
+
 impl FredAlfred {
     /// Connector with the bundled manifest, public endpoint and a BYOK key.
     pub fn new(gateway: Arc<HttpGateway>, api_key: SecretString) -> Result<Self, ProviderError> {
@@ -261,6 +365,15 @@ impl FredAlfred {
             })
     }
 
+    fn release_dates_url(&self) -> Result<String, ProviderError> {
+        self.url
+            .strip_suffix("/series/observations")
+            .map(|root| format!("{root}/release/dates"))
+            .ok_or_else(|| {
+                ProviderError::InvalidConfig("FRED url must end with /series/observations".into())
+            })
+    }
+
     fn keyed(&self, url: &str, fred_id: &str) -> Result<GatewayRequest, ProviderError> {
         Ok(GatewayRequest::new(PROVIDER, url)?
             .with_query("series_id", fred_id)
@@ -271,26 +384,31 @@ impl FredAlfred {
             }))
     }
 
-    /// Every vintage run of `fred_id` known on or before `cutoff`, fetched in real-time
-    /// windows of at most `max_vintages` vintage dates (SPEC-0028 §4.6.4; pass
-    /// [`chunking::MAX_VINTAGES`]) and merged across window boundaries.
+    /// Every vintage run of `fred_id` in `[since.unwrap_or(REALTIME_EPOCH), cutoff]`,
+    /// fetched in real-time windows of at most `max_vintages` vintage dates (SPEC-0028
+    /// §4.6.4; pass [`chunking::MAX_VINTAGES`]) and merged across window boundaries.
     ///
     /// Calls: `series/vintagedates` (paged by [`chunking::VD_LIMIT`]), then
     /// `series/observations` with `output_type=1` per window (paged by
-    /// [`chunking::OBS_LIMIT`]).
+    /// [`chunking::OBS_LIMIT`]). Returns empty without network I/O when `since > cutoff`.
     pub async fn fetch_vintage_runs(
         &self,
         fred_id: &str,
+        since: Option<Date>,
         cutoff: Date,
         max_vintages: usize,
     ) -> Result<Vec<chunking::AlfredRun>, ProviderError> {
+        let rt_start = since.unwrap_or(REALTIME_EPOCH);
+        if rt_start > cutoff {
+            return Ok(Vec::new());
+        }
         let vd_url = self.vintage_dates_url()?;
         let mut dates = Vec::new();
         let mut offset = 0u64;
         loop {
             let req = self
                 .keyed(&vd_url, fred_id)?
-                .with_query("realtime_start", REALTIME_EPOCH.to_string())
+                .with_query("realtime_start", rt_start.to_string())
                 .with_query("realtime_end", cutoff.to_string())
                 .with_query("limit", chunking::VD_LIMIT.to_string())
                 .with_query("offset", offset.to_string());
@@ -298,7 +416,7 @@ impl FredAlfred {
             let (count, page) = chunking::parse_vintage_dates(&body)?;
             let got = page.len() as u64;
             dates.extend(page);
-            offset += got;
+            offset = offset.saturating_add(got);
             if got == 0 || offset >= count {
                 break;
             }
@@ -319,7 +437,7 @@ impl FredAlfred {
                 let meta: PageMeta = sonic_rs::from_slice(&body)
                     .map_err(|e| ProviderError::parse(PROVIDER, format!("page meta: {e}")))?;
                 runs.extend(chunking::parse_runs(&body)?);
-                let next = meta.offset + chunking::OBS_LIMIT;
+                let next = offset.saturating_add(chunking::OBS_LIMIT);
                 if next >= meta.count {
                     break;
                 }
@@ -327,6 +445,59 @@ impl FredAlfred {
             }
         }
         Ok(chunking::merge_runs(runs))
+    }
+
+    /// Scheduled release dates for one FRED `release_id` within `[from, to]` inclusive
+    /// (SPEC-0031 §4.7.4 lean surface).
+    ///
+    /// Per FRED API docs: *"release dates are published by data sources and do not
+    /// necessarily represent when data will be available on the FRED or ALFRED websites."*
+    ///
+    /// Uses `include_release_dates_with_no_data=true` so upcoming dates are returned,
+    /// windows the request by `[from, to]` and filters defensively on the client side.
+    /// Returns empty without network I/O when `from > to`.
+    pub async fn fetch_release_dates(
+        &self,
+        release_id: u32,
+        from: Date,
+        to: Date,
+    ) -> Result<Vec<Date>, ProviderError> {
+        if from > to {
+            return Ok(Vec::new());
+        }
+        let url = self.release_dates_url()?;
+        let mut out = Vec::new();
+        let mut offset = 0u64;
+        for _ in 0..MAX_RELEASE_DATE_PAGES {
+            let req = GatewayRequest::new(PROVIDER, &url)?
+                .with_query("release_id", release_id.to_string())
+                .with_query("file_type", "json")
+                .with_query("realtime_start", from.to_string())
+                .with_query("realtime_end", to.to_string())
+                .with_query("include_release_dates_with_no_data", "true")
+                .with_query("sort_order", "asc")
+                .with_query("limit", RELEASE_DATES_LIMIT.to_string())
+                .with_query("offset", offset.to_string())
+                .with_auth(Auth::Query {
+                    name: "api_key",
+                    value: self.api_key.clone(),
+                });
+            let body = self.gateway.get(&req).await?.body;
+            let (count, page) = parse_release_dates(&body)?;
+            let got = page.len() as u64;
+            out.extend(
+                page.into_iter()
+                    .filter(|r| r.release_id == release_id && r.date >= from && r.date <= to)
+                    .map(|r| r.date),
+            );
+            offset = offset.saturating_add(got);
+            if got == 0 || offset >= count {
+                break;
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        Ok(out)
     }
 }
 

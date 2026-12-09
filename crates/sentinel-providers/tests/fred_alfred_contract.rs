@@ -11,7 +11,10 @@ use sentinel_core::{
     ProviderRequest, SeriesId,
 };
 use sentinel_providers::http::{Auth, RawResponse, ScriptedTransport, SecretString};
-use sentinel_providers::official::fred_alfred::{parse_observations, FredAlfred};
+use sentinel_providers::official::fred_alfred::chunking::{parse_runs, AlfredRun, OPEN_END};
+use sentinel_providers::official::fred_alfred::{
+    parse_observations, parse_release_dates, runs_to_observations, FredAlfred, FredReleaseDate,
+};
 
 const KEY: &str = "FRED-KEY-0123456789abcdef";
 
@@ -185,4 +188,85 @@ async fn pit_selection_is_correct_on_both_sides_of_the_vintage_boundary() {
     assert_eq!(value_at("2026-11-14T12:00:00Z").unwrap().0, 320.5);
     // Before the first vintage was published (2026-10-16T05:00Z) nothing is visible.
     assert!(value_at("2026-10-16T04:59:59Z").is_none());
+}
+
+/// Brief PR4 tests: `runs_to_observations` maps `known_at` and exclusive `realtime_end`
+/// identically to `parse_observations`, and drops runs from today (whose visibility begins
+/// tomorrow in Chicago).
+#[test]
+fn runs_to_observations_matches_parse_observations_and_drops_today() {
+    let body = fixture("fred_cpiaucsl_alfred.json");
+    let t = ScriptedTransport::new();
+    let p = provider(&t);
+    let q = p.transform_query(&request()).unwrap();
+    let from_page = parse_observations(&body, &q, &p.manifest().id).unwrap();
+    let mut runs = parse_runs(&body).unwrap();
+    // Append a run stamped with today's Chicago date (2026-12-07 at 12:00Z = 06:00 CST):
+    // its known_at is 2026-12-08T06:00:00Z > captured_at, so it MUST be dropped.
+    runs.push(AlfredRun {
+        observation_date: date(2026, 11, 1),
+        value: 322.0,
+        realtime_start: date(2026, 12, 7),
+        realtime_end: OPEN_END,
+    });
+    let from_runs = runs_to_observations(&runs, "CPIAUCSL", q.as_of).unwrap();
+    assert_eq!(from_runs, from_page);
+    assert!(from_runs.iter().all(|o| o.known_at <= q.as_of));
+}
+
+/// Brief PR4 test: `fetch_release_dates` sends `include_release_dates_with_no_data=true`,
+/// filters defensively to `[from, to]` and `release_id`, and keeps the key redacted.
+#[tokio::test(start_paused = true)]
+async fn fetch_release_dates_filters_and_redacts_key() {
+    let body = br#"{
+        "count": 4,
+        "offset": 0,
+        "limit": 10000,
+        "release_dates": [
+            {"release_id": 10, "date": "2026-11-10"},
+            {"release_id": 10, "date": "2026-12-10"},
+            {"release_id": 10, "date": "2027-01-13"},
+            {"release_id": 50, "date": "2026-12-04"}
+        ]
+    }"#;
+    let (count, parsed) = parse_release_dates(body).unwrap();
+    assert_eq!(count, 4);
+    assert_eq!(
+        parsed[1],
+        FredReleaseDate {
+            release_id: 10,
+            date: date(2026, 12, 10)
+        }
+    );
+
+    let t = ScriptedTransport::new();
+    t.push(RawResponse::ok(body.to_vec()));
+    let p = provider(&t);
+    let dates = p
+        .fetch_release_dates(10, date(2026, 12, 1), date(2027, 1, 31))
+        .await
+        .unwrap();
+    assert_eq!(dates, [date(2026, 12, 10), date(2027, 1, 13)]);
+
+    let seen = &t.requests()[0];
+    assert_eq!(seen.url.path(), "/fred/release/dates");
+    let params: HashMap<String, String> = seen
+        .url
+        .query_pairs()
+        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        .collect();
+    assert_eq!(params["release_id"], "10");
+    assert_eq!(params["file_type"], "json");
+    assert_eq!(params["include_release_dates_with_no_data"], "true");
+    assert_eq!(params["realtime_start"], "2026-12-01");
+    assert_eq!(params["realtime_end"], "2027-01-31");
+    assert_eq!(params["sort_order"], "asc");
+    assert!(matches!(
+        &seen.auth,
+        Auth::Query {
+            name: "api_key",
+            ..
+        }
+    ));
+    assert!(!format!("{seen:?}").contains(KEY));
 }
