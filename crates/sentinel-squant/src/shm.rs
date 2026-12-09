@@ -74,9 +74,7 @@ impl Drop for MappedRegion {
         drop(self.map.take());
         drop(self.file.take());
         if self.delete_on_drop {
-            if let Err(error) = std::fs::remove_file(&self.path) {
-                tracing::debug!(%error, "shm region not deleted on drop; left for the sweeper");
-            }
+            crate::shm_bridge::delete_or_defer(&self.path);
         }
     }
 }
