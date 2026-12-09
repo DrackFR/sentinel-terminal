@@ -3,14 +3,45 @@
 import type { FreshnessMeta } from "../shell/FreshnessBadge";
 
 export type PriceAdjustmentMode = 'Raw' | 'SplitAdjusted' | 'TotalReturn';
-export interface OhlcvArrowQuery { readonly kind: 'ohlcv'; readonly figi: string; readonly startNs: bigint; readonly endNs: bigint; readonly mode: PriceAdjustmentMode; readonly asOfUtc: string; }
+export type OhlcvInterval = '1m' | '5m' | '15m' | '30m' | '1h' | '4h' | '1d' | '1w' | '1mo';
+export interface OhlcvArrowQuery { readonly kind: 'ohlcv'; readonly figi: string; readonly startNs: bigint; readonly endNs: bigint; readonly mode: PriceAdjustmentMode; readonly asOfUtc: string; readonly interval?: OhlcvInterval; }
 export interface MacroPitArrowQuery { readonly kind: 'macro_pit'; readonly seriesId: string; readonly asOfUtc: string; readonly includePreliminary: boolean; }
-export type ArrowQueryRequest = OhlcvArrowQuery | MacroPitArrowQuery;
+export interface DatasetArrowQuery {
+  readonly kind: 'dataset';
+  readonly dataset: string;
+  readonly key: string;
+  readonly params: Readonly<Record<string, string>>;
+  readonly asOfUtc: string;
+}
+export interface AnalyticsArrowQuery {
+  readonly kind: 'analytics';
+  readonly op: string;
+  readonly args: Readonly<Record<string, unknown>>;
+  readonly asOfUtc: string;
+}
+export interface SquantOpArrowQuery {
+  readonly kind: 'squant_op';
+  readonly op: string;
+  readonly payloadJson: string;
+}
+export type ArrowQueryRequest = OhlcvArrowQuery | MacroPitArrowQuery | DatasetArrowQuery | AnalyticsArrowQuery | SquantOpArrowQuery;
 
 export interface DataHubClient {
   subscribeTopic(topic: string, onArrowBatch: (buffer: ArrayBuffer, meta: FreshnessMeta) => void): Promise<() => Promise<void>>;
   queryArrowBatch(request: ArrowQueryRequest): Promise<ArrayBuffer>;
   executeControlCommand<TRes>(name: string, payload: unknown): Promise<TRes>;
+}
+
+// Wave 4 pre-flight additive contracts (SPEC-0011 §4.8.2 C3-C5, §4.8.5).
+export interface OpenFunctionTarget {
+  readonly figi?: string;
+  readonly symbolDisplay?: string;
+  readonly modifier?: string;
+}
+export interface UserStateStore {
+  get(ns: string, key: string): Promise<string | undefined>;
+  put(ns: string, key: string, json: string): Promise<void>;
+  delete(ns: string, key: string): Promise<void>;
 }
 
 export interface WidgetMountContext {
@@ -24,6 +55,11 @@ export interface WidgetMountContext {
   dataHub: DataHubClient;
   onFreshnessChange: (meta: FreshnessMeta) => void;
   onNavigateSymbol: (figi: string, symbolDisplay: string) => void;
+  openFunction?(code: string, target?: OpenFunctionTarget): void; // C3
+  userState?: UserStateStore; // C4 (SQLite StateStore)
+  resolveIdentity?: ResolveIdentityFn; // C5
+  openExternalUrl?(url: string): void; // C5, https only
+  requestMaximize?(): void; // C5
 }
 
 // Live identity resolution (SPEC-0011 §4.5, Rule D1). Additive: the SPEC-0006 ipc module may
@@ -38,6 +74,13 @@ export interface CanonicalIdentity {
   readonly resolution: 'canonical_input' | 'deterministic_verified';
 }
 export type ResolveIdentityFn = (query: IdentityQuery) => Promise<CanonicalIdentity | undefined>;
+
+export interface QuoteListDocV1 {
+  readonly v: 1;
+  readonly name: string;
+  readonly items: readonly { readonly figi: string; readonly symbol: string }[];
+  readonly cols: readonly string[] | null;
+}
 
 export interface WidgetRegistration {
   codes: readonly string[]; // e.g., ['G', 'GIP', 'GIP5']
