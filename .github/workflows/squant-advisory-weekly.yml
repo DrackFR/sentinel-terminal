@@ -1,0 +1,93 @@
+name: squant-advisory-weekly
+
+# SPEC-0009 §4.5.1/§6.1 (chore/ci-squant increment 1): advisories appear without code changes, so
+# the advisory gate of ci.yml's `squant-python` job also runs weekly against main. A failure on
+# main opens a `security` issue, or comments on the open one instead of duplicating it. This is a
+# separate workflow so that ci.yml gains no `schedule` trigger; it is not part of `ci-ok`.
+
+on:
+  schedule:
+    - cron: "17 6 * * 1" # Mondays 06:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: squant-advisory-weekly-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  squant-advisory-weekly:
+    name: squant-advisory-weekly (osv-scanner over uv.lock)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    env:
+      OSV_SCANNER_VERSION: "2.7.1"
+      OSV_SCANNER_SHA256: "fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8" # osv-scanner_linux_amd64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Input gate (python/squant/pyproject.toml)
+        id: inputs
+        shell: bash
+        run: |
+          if [ -f python/squant/pyproject.toml ]; then present=true; else present=false; fi
+          echo "present=$present" >> "$GITHUB_OUTPUT"
+          echo "present=$present"
+
+      - name: Install uv 0.13.13
+        if: steps.inputs.outputs.present == 'true'
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.13"
+          checksum: "f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9" # uv-x86_64-unknown-linux-gnu.tar.gz
+          enable-cache: false
+
+      - name: Install osv-scanner (pinned, SHA-256 checked)
+        if: steps.inputs.outputs.present == 'true'
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/osv-scanner" "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"
+          echo "$OSV_SCANNER_SHA256  $RUNNER_TEMP/osv-scanner" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/osv-scanner"
+          "$RUNNER_TEMP/osv-scanner" --version
+
+      - name: advisory gate (osv-scanner + advisory-waivers.toml)
+        if: steps.inputs.outputs.present == 'true'
+        run: |
+          set -o pipefail
+          # osv-scanner exit codes: 0 no findings, 1 findings (judged by the gate), anything else
+          # (127 general error, 128 no packages) fails.
+          rc=0
+          "$RUNNER_TEMP/osv-scanner" scan source --format json -L python/squant/uv.lock > "$RUNNER_TEMP/osv.json" || rc=$?
+          echo "osv-scanner exit $rc" | tee "$RUNNER_TEMP/gate.txt"
+          if [ "$rc" -ne 0 ] && [ "$rc" -ne 1 ]; then echo "osv-scanner failed (exit $rc)" | tee -a "$RUNNER_TEMP/gate.txt"; exit 1; fi
+          uv run --project python/squant --frozen python -m squant._runtime.advisory_gate --osv-json "$RUNNER_TEMP/osv.json" --waivers python/squant/advisory-waivers.toml 2>&1 | tee -a "$RUNNER_TEMP/gate.txt"
+
+      - name: Open or update the security issue
+        if: failure() && steps.inputs.outputs.present == 'true' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="SQuant weekly advisory scan failed (python/squant/uv.lock)"
+          {
+            echo "The weekly SQuant advisory gate (SPEC-0009 §4.5.1) failed on \`main\` at ${GITHUB_SHA}."
+            echo "Run: $RUN_URL"
+            echo
+            echo '```'
+            tail -n 100 "$RUNNER_TEMP/gate.txt" 2>/dev/null || echo "(no gate output: an earlier step failed, see the run)"
+            echo '```'
+          } > "$RUNNER_TEMP/issue.md"
+          gh label list --repo "$GITHUB_REPOSITORY" --search security --json name -q '.[].name' | grep -qx security \
+            || gh label create security --repo "$GITHUB_REPOSITORY" --color B60205 --description "Security advisory or hardening"
+          num=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --label security --search "\"$title\" in:title" \
+            --json number,title -q "map(select(.title == \"$title\")) | .[0].number // empty")
+          if [ -n "$num" ]; then
+            gh issue comment "$num" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/issue.md"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --label security --body-file "$RUNNER_TEMP/issue.md"
+          fi
