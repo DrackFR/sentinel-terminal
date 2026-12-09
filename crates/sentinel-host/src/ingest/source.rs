@@ -78,7 +78,7 @@ fn wire_code() -> Option<&'static str> {
 }
 
 /// Maps an `extract_raw` error (a `CoreError` that lost its variant) to a job code.
-fn extract_error_code(err: &CoreError) -> &'static str {
+pub(crate) fn extract_error_code(err: &CoreError) -> &'static str {
     if let Some(code) = wire_code() {
         return code;
     }

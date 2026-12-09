@@ -53,6 +53,12 @@ pub struct HostConfig {
     pub fundamentals_br_dfp_years: u8,
     /// ITR (quarterly) archives fetched per B3 job: years `Y-n+1..=Y`; range `1..=5`.
     pub fundamentals_br_itr_years: u8,
+    /// Freshness cooldown of `provider.trigger_macro_sync` `macro_series` per region after
+    /// a completed job (`force` bypasses it); range `0..=604_800_000`.
+    pub macro_series_cooldown_ms: u32,
+    /// Freshness cooldown of `provider.trigger_macro_sync` `econ_calendar` per region
+    /// after a completed job (`force` bypasses it); range `0..=604_800_000`.
+    pub macro_calendar_cooldown_ms: u32,
 }
 
 impl Default for HostConfig {
@@ -76,6 +82,8 @@ impl Default for HostConfig {
             fundamentals_br_sync_cooldown_ms: 86_400_000,
             fundamentals_br_dfp_years: 5,
             fundamentals_br_itr_years: 2,
+            macro_series_cooldown_ms: 21_600_000,
+            macro_calendar_cooldown_ms: 86_400_000,
         }
     }
 }
@@ -200,6 +208,18 @@ impl HostConfig {
             1,
             5,
         )?;
+        check(
+            "macro_series_cooldown_ms",
+            self.macro_series_cooldown_ms,
+            0,
+            604_800_000,
+        )?;
+        check(
+            "macro_calendar_cooldown_ms",
+            self.macro_calendar_cooldown_ms,
+            0,
+            604_800_000,
+        )?;
         Ok(())
     }
 }
@@ -231,6 +251,11 @@ mod tests {
         assert!(HostConfig::from_toml("ohlcv_force_min_interval_ms = 9999\n").is_err());
         assert!(HostConfig::from_toml("ohlcv_force_min_interval_ms = 10000\n").is_ok());
         assert!(HostConfig::from_toml("fundamentals_sync_cooldown_ms = 604800001\n").is_err());
+        assert!(HostConfig::from_toml("macro_series_cooldown_ms = 604800001\n").is_err());
+        assert!(HostConfig::from_toml("macro_calendar_cooldown_ms = 604800001\n").is_err());
+        let defaults = HostConfig::default();
+        assert_eq!(defaults.macro_series_cooldown_ms, 6 * 3_600_000);
+        assert_eq!(defaults.macro_calendar_cooldown_ms, 24 * 3_600_000);
         assert_eq!(
             HostConfig::from_toml("fundamentals_sync_cooldown_ms = 0\n")
                 .unwrap()
