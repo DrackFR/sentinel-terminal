@@ -4,7 +4,7 @@
 //! Contains zero domain decisions: executes core-planned close-and-open [`RosettaWriteOp`]s
 //! verbatim inside `BEGIN IMMEDIATE` transactions and enforces bitemporal visibility in SQL.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
@@ -82,28 +82,64 @@ impl RosettaReader {
         Ok(Self { connection })
     }
 
-    /// Full point-in-time snapshot of all Entity Master versions.
+    /// Full point-in-time snapshot of all Entity Master versions (one read transaction).
     pub async fn snapshot(&self) -> Result<RosettaSnapshot, StorageError> {
-        self.connection.run(|db| load_snapshot(db, None)).await
+        self.connection.run(|db| read_snapshot(db, None)).await
     }
 
-    /// Incremental delta of every version inserted or superseded after `g`.
+    /// Incremental delta of every version inserted or superseded after `g` (one read
+    /// transaction).
     pub async fn delta_since(&self, g: Generation) -> Result<RosettaDelta, StorageError> {
         self.connection
-            .run(move |db| load_snapshot(db, Some(g)))
+            .run(move |db| read_snapshot(db, Some(g)))
             .await
     }
 
-    /// Point-in-time identifier lookup applying both knowledge and valid axes in SQL (§4.4.4).
+    /// Point-in-time identifier lookup applying both knowledge and valid axes in SQL (§4.4.4),
+    /// inside one read transaction.
     pub async fn lookup_identifier(
         &self,
         q: &IdentifierQuery,
     ) -> Result<Vec<IdentifierCandidate>, StorageError> {
         let q = q.clone();
         self.connection
-            .run(move |db| lookup_identifier_sync(db, &q))
+            .run(move |db| read_lookup_identifier(db, &q))
             .await
     }
+}
+
+/// Fixed-width SQL text of a [`Timestamp`]: RFC 3339 UTC with exactly nine fractional digits
+/// and a trailing `Z` (e.g. `2025-01-01T00:00:00.500000000Z`).
+///
+/// Every bound written to or compared against a Rosetta timestamp column goes through this
+/// helper, so lexical `TEXT` comparison in point-in-time predicates and schema `CHECK`s orders
+/// exactly like the instants themselves (a variable-precision `…00.5Z` would sort before
+/// `…00Z` and leak a later version). `Timestamp::from_str` parses it back losslessly.
+fn ts_sql(t: Timestamp) -> String {
+    format!("{t:.9}")
+}
+
+/// Runs [`load_snapshot`] inside one deferred read transaction so a concurrent writer can never
+/// produce a torn snapshot or delta.
+fn read_snapshot(
+    db: &mut rusqlite::Connection,
+    since: Option<Generation>,
+) -> Result<RosettaSnapshot, StorageError> {
+    let tx = db.transaction_with_behavior(TransactionBehavior::Deferred)?;
+    let out = load_snapshot(&tx, since)?;
+    tx.commit()?;
+    Ok(out)
+}
+
+/// Runs [`lookup_identifier_sync`] inside one deferred read transaction.
+fn read_lookup_identifier(
+    db: &mut rusqlite::Connection,
+    q: &IdentifierQuery,
+) -> Result<Vec<IdentifierCandidate>, StorageError> {
+    let tx = db.transaction_with_behavior(TransactionBehavior::Deferred)?;
+    let out = lookup_identifier_sync(&tx, q)?;
+    tx.commit()?;
+    Ok(out)
 }
 
 impl StateStore {
@@ -137,12 +173,12 @@ impl RosettaStore for StateStore {
     }
 
     async fn snapshot(&self) -> Result<RosettaSnapshot, Self::Error> {
-        self.connection.run(|db| load_snapshot(db, None)).await
+        self.connection.run(|db| read_snapshot(db, None)).await
     }
 
     async fn delta_since(&self, g: Generation) -> Result<RosettaDelta, Self::Error> {
         self.connection
-            .run(move |db| load_snapshot(db, Some(g)))
+            .run(move |db| read_snapshot(db, Some(g)))
             .await
     }
 
@@ -155,7 +191,7 @@ impl RosettaStore for StateStore {
         ns.validate()?;
         let ns_wire = ns.to_wire_str();
         let sym = normalize_alias_symbol(symbol)?;
-        let nb = not_before.to_string();
+        let nb = ts_sql(not_before);
         self.connection
             .run(move |db| {
                 let row: Option<String> = db
@@ -177,7 +213,7 @@ impl RosettaStore for StateStore {
         older_than: Timestamp,
         limit: u32,
     ) -> Result<Vec<StaleItem>, Self::Error> {
-        let cutoff = older_than.to_string();
+        let cutoff = ts_sql(older_than);
         self.connection
             .run(move |db| {
                 let mut stmt = db.prepare_cached(
@@ -272,7 +308,7 @@ fn apply_batch_sync(
                         "OpenAlias must have superseded_known_at == None",
                     ));
                 }
-                let known_str = alias.known_at.to_string();
+                let known_str = ts_sql(alias.known_at);
                 let mut ins_key = tx.prepare_cached(
                     "INSERT OR IGNORE INTO rosetta_instrument_keys (canonical_figi, first_known_at, generation)
                      VALUES (?1, ?2, ?3)",
@@ -291,7 +327,26 @@ fn apply_batch_sync(
                         "ReviseAlias next must have known_at == at and superseded_known_at == None",
                     ));
                 }
-                let at_str = at.to_string();
+                // The prior version must belong to the same lineage as `next` (close-and-open
+                // never moves a version into another lineage).
+                let prior_lineage: Option<i64> = tx
+                    .prepare_cached("SELECT lineage FROM rosetta_aliases WHERE version_id = ?1")?
+                    .query_row([prior_version_id], |r| r.get(0))
+                    .optional()?;
+                match prior_lineage {
+                    None => {
+                        return Err(StorageError::InvalidData(
+                            "ReviseAlias prior version missing or already superseded",
+                        ));
+                    }
+                    Some(lineage) if lineage != u64_to_i64(next.lineage.0)? => {
+                        return Err(StorageError::InvalidData(
+                            "ReviseAlias next lineage differs from the prior version lineage",
+                        ));
+                    }
+                    Some(_) => {}
+                }
+                let at_str = ts_sql(at);
                 let mut sup = tx.prepare_cached(
                     "UPDATE rosetta_aliases SET superseded_known_at = ?1, superseded_generation = ?2
                      WHERE version_id = ?3 AND superseded_known_at IS NULL",
@@ -311,7 +366,7 @@ fn apply_batch_sync(
                         "PutInstrumentVersion must have known_at == at and superseded_known_at == None",
                     ));
                 }
-                let at_str = at.to_string();
+                let at_str = ts_sql(at);
                 let mut ins_key = tx.prepare_cached(
                     "INSERT OR IGNORE INTO rosetta_instrument_keys (canonical_figi, first_known_at, generation)
                      VALUES (?1, ?2, ?3)",
@@ -347,7 +402,7 @@ fn apply_batch_sync(
                         "PutEntityVersion must have known_at == at and superseded_known_at == None",
                     ));
                 }
-                let at_str = at.to_string();
+                let at_str = ts_sql(at);
                 tx.prepare_cached(
                     "INSERT OR IGNORE INTO rosetta_entity_keys (entity_key, first_known_at, generation)
                      VALUES (?1, ?2, ?3)",
@@ -377,10 +432,14 @@ fn apply_batch_sync(
                 insert_entity_row(&tx, &profile, new_gen)?;
             }
             RosettaWriteOp::AppendParentLinks { lei, links } => {
+                // Append-only history; no entity version is touched. Only an exact duplicate
+                // key is skipped: a CHECK violation (parent and exception together) still
+                // aborts and rolls back the whole batch (`INSERT OR IGNORE` would skip it).
                 let mut ins = tx.prepare_cached(
-                    "INSERT OR IGNORE INTO rosetta_parent_links
+                    "INSERT INTO rosetta_parent_links
                      (child_lei, level, parent_lei, reporting_exception, known_at, generation)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                     ON CONFLICT (child_lei, level, known_at) DO NOTHING",
                 )?;
                 for (level, link) in [("direct", &links.direct), ("ultimate", &links.ultimate)] {
                     let parent_lei = link.relationship.parent_lei().map(Lei::as_str);
@@ -393,7 +452,7 @@ fn apply_batch_sync(
                         level,
                         parent_lei,
                         exc,
-                        link.known_at.to_string(),
+                        ts_sql(link.known_at),
                         new_gen
                     ])?;
                 }
@@ -422,7 +481,7 @@ fn apply_batch_sync(
                         (
                             out,
                             Some(dataset.as_str()),
-                            Some(source_timestamp.to_string()),
+                            Some(ts_sql(*source_timestamp)),
                             0i64,
                         )
                     }
@@ -446,7 +505,7 @@ fn apply_batch_sync(
                     source_ts,
                     rec.dataset_version,
                     fuzzy,
-                    rec.known_at.to_string(),
+                    ts_sql(rec.known_at),
                     new_gen
                 ])?;
             }
@@ -468,7 +527,7 @@ fn apply_batch_sync(
                 .execute(params![
                     namespace.to_wire_str(),
                     sym,
-                    checked_at.to_string(),
+                    ts_sql(checked_at),
                     reason.as_str()
                 ])?;
             }
@@ -480,7 +539,7 @@ fn apply_batch_sync(
                      ON CONFLICT (subject_kind, subject_key) DO UPDATE SET
                        last_validated_at = excluded.last_validated_at",
                 )?
-                .execute(params![kind, key, at.to_string()])?;
+                .execute(params![kind, key, ts_sql(at)])?;
             }
         }
     }
@@ -502,9 +561,9 @@ fn insert_alias_row(
     )?;
     let lineage = u64_to_i64(alias.lineage.0)?;
     let ns = alias.namespace.to_wire_str();
-    let vf = alias.valid_from.to_string();
-    let vt = alias.valid_to.map(|t| t.to_string());
-    let ka = alias.known_at.to_string();
+    let vf = ts_sql(alias.valid_from);
+    let vt = alias.valid_to.map(ts_sql);
+    let ka = ts_sql(alias.known_at);
     let ev = alias.evidence.to_wire_str();
     let conf = alias.confidence.map(f64::from);
     stmt.execute(params![
@@ -554,7 +613,7 @@ fn insert_instrument_row(
         rec.issuer_open_data_id.as_ref().map(OpenDataId::as_str),
         state_to_sql(rec.state),
         rec.source.as_str(),
-        rec.known_at.to_string(),
+        ts_sql(rec.known_at),
         new_gen
     ])?;
     Ok(())
@@ -584,14 +643,63 @@ fn insert_entity_row(
             .as_ref()
             .map(GleifRegistrationStatus::as_str),
         state_to_sql(p.state),
-        p.known_at.to_string(),
+        ts_sql(p.known_at),
         new_gen
     ])?;
     Ok(())
 }
 
+/// Entity-version projection with its parents derived per VERSION (shared parent-link rule):
+/// for each level, the latest `rosetta_parent_links` row of that child LEI with
+/// `link.known_at <= version.known_at`; none leaves the `d.*` / `u.*` columns NULL, which maps
+/// to the `GleifParentLink` default. A superseded version therefore keeps the parents that were
+/// known when it was written (no look-ahead). `(child_lei, level, known_at)` is the primary key,
+/// so each join matches at most one row.
+const ENTITY_SELECT: &str =
+    "SELECT e.entity_key, e.open_data_id, e.lei, e.cnpj, e.cvm_code, e.sec_cik,
+        e.legal_name, e.jurisdiction, e.registration_status, e.state, e.known_at,
+        e.superseded_known_at,
+        d.parent_lei, d.reporting_exception, d.known_at,
+        u.parent_lei, u.reporting_exception, u.known_at
+ FROM rosetta_entity_versions e
+ LEFT JOIN rosetta_parent_links d
+   ON d.child_lei = e.lei AND d.level = 'direct'
+  AND d.known_at = (SELECT MAX(p.known_at) FROM rosetta_parent_links p
+                    WHERE p.child_lei = e.lei AND p.level = 'direct'
+                      AND p.known_at <= e.known_at)
+ LEFT JOIN rosetta_parent_links u
+   ON u.child_lei = e.lei AND u.level = 'ultimate'
+  AND u.known_at = (SELECT MAX(p.known_at) FROM rosetta_parent_links p
+                    WHERE p.child_lei = e.lei AND p.level = 'ultimate'
+                      AND p.known_at <= e.known_at)";
+
+/// Builds one derived parent link from the `parent_lei, reporting_exception, known_at` columns
+/// of a joined `rosetta_parent_links` row (all NULL → default `NoReportedParent`).
+fn derived_parent_link(
+    rel_type: ParentRelationType,
+    parent_lei: Option<String>,
+    exception: Option<String>,
+    known_at: Option<String>,
+) -> Result<GleifParentLink, StorageError> {
+    let Some(known_at) = known_at else {
+        return Ok(GleifParentLink::default());
+    };
+    let relationship = match parent_lei {
+        Some(p) => ParentRelationship::KnownParent {
+            parent_lei: Lei::parse(&p)?,
+            relationship_type: rel_type,
+        },
+        None => ParentRelationship::NoReportedParent,
+    };
+    Ok(GleifParentLink {
+        relationship,
+        reporting_exception: exception.map(|e| ParentReportingException::parse(&e)),
+        known_at: known_at.parse()?,
+    })
+}
+
 fn load_snapshot(
-    db: &mut rusqlite::Connection,
+    db: &rusqlite::Connection,
     since: Option<Generation>,
 ) -> Result<RosettaSnapshot, StorageError> {
     let generation: i64 = db.query_row(
@@ -748,64 +856,22 @@ fn load_snapshot(
         out
     };
 
-    // 3. Parent links (latest per child_lei + level, attached to entity profiles)
-    let mut parent_map: HashMap<String, GleifParentLinks> = HashMap::new();
-    {
-        let mut stmt = db.prepare_cached(
-            "SELECT child_lei, level, parent_lei, reporting_exception, known_at
-             FROM rosetta_parent_links
-             ORDER BY known_at ASC",
-        )?;
-        let mut rows = stmt.query([])?;
-        while let Some(r) = rows.next()? {
-            let child_lei: String = r.get(0)?;
-            let level: String = r.get(1)?;
-            let parent_lei: Option<String> = r.get(2)?;
-            let exc: Option<String> = r.get(3)?;
-            let known_at: Timestamp = r.get::<_, String>(4)?.parse()?;
-            let rel_type = match level.as_str() {
-                "direct" => ParentRelationType::DirectConsolidation,
-                "ultimate" => ParentRelationType::UltimateConsolidation,
-                _ => {
-                    return Err(StorageError::InvalidData(
-                        "unknown rosetta parent_links level",
-                    ));
-                }
-            };
-            let relationship = match parent_lei {
-                Some(p) => ParentRelationship::KnownParent {
-                    parent_lei: Lei::parse(&p)?,
-                    relationship_type: rel_type,
-                },
-                None => ParentRelationship::NoReportedParent,
-            };
-            let link = GleifParentLink {
-                relationship,
-                reporting_exception: exc.map(|e| ParentReportingException::parse(&e)),
-                known_at,
-            };
-            let entry = parent_map.entry(child_lei).or_default();
-            if level == "direct" {
-                entry.direct = link;
-            } else {
-                entry.ultimate = link;
-            }
-        }
-    }
-
-    // 4. Entities
+    // 3. Entities, each version with its parents derived from the parent-link history known
+    // at that version's `known_at`. A delta also re-sends the current version of every child
+    // LEI whose parent links were appended after `g`, so an `AppendParentLinks`-only batch
+    // still reaches a remote index.
     let entities = {
         let sql = if since_i64.is_some() {
-            "SELECT entity_key, open_data_id, lei, cnpj, cvm_code, sec_cik, legal_name, jurisdiction,
-                    registration_status, state, known_at, superseded_known_at
-             FROM rosetta_entity_versions
-             WHERE generation > ?1 OR superseded_generation > ?1"
+            format!(
+                "{ENTITY_SELECT}
+                 WHERE e.generation > ?1 OR e.superseded_generation > ?1
+                    OR (e.superseded_known_at IS NULL AND e.lei IN
+                          (SELECT child_lei FROM rosetta_parent_links WHERE generation > ?1))"
+            )
         } else {
-            "SELECT entity_key, open_data_id, lei, cnpj, cvm_code, sec_cik, legal_name, jurisdiction,
-                    registration_status, state, known_at, superseded_known_at
-             FROM rosetta_entity_versions"
+            ENTITY_SELECT.to_owned()
         };
-        let mut stmt = db.prepare_cached(sql)?;
+        let mut stmt = db.prepare_cached(&sql)?;
         let mut rows = if let Some(g) = since_i64 {
             stmt.query([g])?
         } else {
@@ -822,10 +888,20 @@ fn load_snapshot(
                 .get::<_, Option<String>>(2)?
                 .map(|s| Lei::parse(&s))
                 .transpose()?;
-            let parents = lei
-                .as_ref()
-                .and_then(|l| parent_map.get(l.as_str()).cloned())
-                .unwrap_or_default();
+            let parents = GleifParentLinks {
+                direct: derived_parent_link(
+                    ParentRelationType::DirectConsolidation,
+                    r.get(12)?,
+                    r.get(13)?,
+                    r.get(14)?,
+                )?,
+                ultimate: derived_parent_link(
+                    ParentRelationType::UltimateConsolidation,
+                    r.get(15)?,
+                    r.get(16)?,
+                    r.get(17)?,
+                )?,
+            };
             out.push(EntityProfile {
                 entity_key,
                 open_data_id,
@@ -860,7 +936,7 @@ fn load_snapshot(
         out
     };
 
-    // 5. Screenings
+    // 4. Screenings
     let screenings = {
         let sql = if since_i64.is_some() {
             "SELECT subject_kind, subject_id, outcome, dataset, source_timestamp, dataset_version,
@@ -998,345 +1074,73 @@ fn infer_kind(raw: &str) -> IdentifierKind {
     }
 }
 
+/// One alias hit: `(canonical_figi, state, valid_from, valid_to)`. `valid_from` is `None` for a
+/// direct canonical-FIGI match without a `FigiAlias` row: no valid-time interval is known, and
+/// the query instant is never reported as one.
+type AliasHit = (
+    String,
+    ResolutionState,
+    Option<Timestamp>,
+    Option<Timestamp>,
+);
+
+/// Collects the `canonical_figi, state, valid_from, valid_to` rows of an alias query.
+fn collect_alias_hits(
+    mut rows: rusqlite::Rows<'_>,
+    out: &mut Vec<AliasHit>,
+) -> Result<(), StorageError> {
+    while let Some(r) = rows.next()? {
+        out.push((
+            r.get(0)?,
+            state_from_sql(&r.get::<_, String>(1)?)?,
+            Some(r.get::<_, String>(2)?.parse()?),
+            r.get::<_, Option<String>>(3)?
+                .map(|s| s.parse())
+                .transpose()?,
+        ));
+    }
+    Ok(())
+}
+
+/// Entity column and normalized value of an entity-identifier lookup; `None` for every
+/// instrument-identifier kind.
+fn entity_lookup_key(
+    kind: IdentifierKind,
+    raw: &str,
+) -> Result<Option<(&'static str, String)>, StorageError> {
+    let v = raw.trim();
+    Ok(match kind {
+        IdentifierKind::Lei => Some(("lei", Lei::parse(v)?.as_str().to_owned())),
+        IdentifierKind::Cnpj => Some(("cnpj", Cnpj::parse(v)?.as_str().to_owned())),
+        IdentifierKind::CvmCode => Some(("cvm_code", CvmCode::parse(v)?.as_str().to_owned())),
+        IdentifierKind::SecCik => Some(("sec_cik", SecCik::parse(v)?.as_str().to_owned())),
+        IdentifierKind::OpenDataId => {
+            Some(("open_data_id", OpenDataId::parse(v)?.as_str().to_owned()))
+        }
+        _ => None,
+    })
+}
+
 fn lookup_identifier_sync(
-    db: &mut rusqlite::Connection,
+    db: &rusqlite::Connection,
     q: &IdentifierQuery,
 ) -> Result<Vec<IdentifierCandidate>, StorageError> {
     let limit = usize::from(q.limit.clamp(1, 25));
-    let as_of_str = q.as_of.to_string();
+    let as_of_str = ts_sql(q.as_of);
     let kind = q.id_type.unwrap_or_else(|| infer_kind(&q.value));
 
     let mut candidates: Vec<IdentifierCandidate> = Vec::new();
-
-    match kind {
-        IdentifierKind::Lei
-        | IdentifierKind::Cnpj
-        | IdentifierKind::CvmCode
-        | IdentifierKind::SecCik
-        | IdentifierKind::OpenDataId => {
-            let (col, val) = match kind {
-                IdentifierKind::Lei => ("lei", Lei::parse(q.value.trim())?.as_str().to_owned()),
-                IdentifierKind::Cnpj => ("cnpj", Cnpj::parse(q.value.trim())?.as_str().to_owned()),
-                IdentifierKind::CvmCode => (
-                    "cvm_code",
-                    CvmCode::parse(q.value.trim())?.as_str().to_owned(),
-                ),
-                IdentifierKind::SecCik => (
-                    "sec_cik",
-                    SecCik::parse(q.value.trim())?.as_str().to_owned(),
-                ),
-                IdentifierKind::OpenDataId => (
-                    "open_data_id",
-                    OpenDataId::parse(q.value.trim())?.as_str().to_owned(),
-                ),
-                _ => unreachable!(),
-            };
-            let sql = format!(
-                "SELECT open_data_id, lei, cnpj, legal_name, state
-                 FROM rosetta_entity_versions
-                 WHERE {col} = ?1
-                   AND known_at <= ?2
-                   AND (superseded_known_at IS NULL OR superseded_known_at > ?2)
-                   AND state <> 'rejected'"
-            );
-            let mut stmt = db.prepare(&sql)?;
-            let mut rows = stmt.query(params![val, as_of_str])?;
-            while let Some(r) = rows.next()? {
-                let open_data_id = r
-                    .get::<_, Option<String>>(0)?
-                    .map(|s| OpenDataId::parse(&s))
-                    .transpose()?;
-                let lei = r
-                    .get::<_, Option<String>>(1)?
-                    .map(|s| Lei::parse(&s))
-                    .transpose()?;
-                let cnpj = r
-                    .get::<_, Option<String>>(2)?
-                    .map(|s| Cnpj::parse(&s))
-                    .transpose()?;
-                let legal_name: String = r.get(3)?;
-                let state = state_from_sql(&r.get::<_, String>(4)?)?;
-                let screened =
-                    has_screening_as_of(db, lei.as_ref(), open_data_id.as_ref(), &as_of_str)?;
-                candidates.push(IdentifierCandidate {
-                    canonical_figi: None,
-                    lei,
-                    open_data_id,
-                    isin: None,
-                    cnpj,
-                    name: Some(legal_name),
-                    exchange_mic: None,
-                    asset_class: None,
-                    state,
-                    fuzzy: state != ResolutionState::DeterministicVerified,
-                    valid_from: None,
-                    valid_to: None,
-                    redistributable: !screened,
-                    attribution: screened.then_some(OPENSANCTIONS_ATTRIBUTION),
-                });
-            }
-        }
+    if let Some((col, val)) = entity_lookup_key(kind, &q.value)? {
+        entity_candidates(db, col, &val, &as_of_str, &mut candidates)?;
+    } else if matches!(
+        kind,
         IdentifierKind::Figi
-        | IdentifierKind::Isin
-        | IdentifierKind::Cusip
-        | IdentifierKind::Sedol
-        | IdentifierKind::Ticker => {
-            let sym = normalize_alias_symbol(&q.value)?;
-            let mut alias_rows: Vec<(String, ResolutionState, Timestamp, Option<Timestamp>)> =
-                Vec::new();
-
-            if kind == IdentifierKind::Figi {
-                let figi = Figi::parse(&sym)?;
-                // Resolve FigiAlias first in SQL with two-axis PIT predicate
-                let mut stmt = db.prepare_cached(
-                    "SELECT canonical_figi, state, valid_from, valid_to
-                     FROM rosetta_aliases
-                     WHERE namespace = 'figi' AND symbol = ?1
-                       AND known_at <= ?2 AND (superseded_known_at IS NULL OR superseded_known_at > ?2)
-                       AND valid_from <= ?2 AND (valid_to IS NULL OR valid_to > ?2)
-                       AND state <> 'rejected'",
-                )?;
-                let mut rows = stmt.query(params![figi.as_str(), as_of_str])?;
-                while let Some(r) = rows.next()? {
-                    alias_rows.push((
-                        r.get(0)?,
-                        state_from_sql(&r.get::<_, String>(1)?)?,
-                        r.get::<_, String>(2)?.parse()?,
-                        r.get::<_, Option<String>>(3)?
-                            .map(|s| s.parse())
-                            .transpose()?,
-                    ));
-                }
-                if alias_rows.is_empty() {
-                    // Direct canonical instrument check
-                    let direct: Option<(String, String)> = db
-                        .prepare_cached(
-                            "SELECT canonical_figi, state FROM rosetta_instrument_versions
-                             WHERE canonical_figi = ?1
-                               AND known_at <= ?2 AND (superseded_known_at IS NULL OR superseded_known_at > ?2)
-                               AND state <> 'rejected'",
-                        )?
-                        .query_row(params![figi.as_str(), as_of_str], |r| {
-                            Ok((r.get(0)?, r.get(1)?))
-                        })
-                        .optional()?;
-                    if let Some((cf, st)) = direct {
-                        alias_rows.push((cf, state_from_sql(&st)?, q.as_of, None));
-                    }
-                }
-            } else if matches!(
-                kind,
-                IdentifierKind::Isin | IdentifierKind::Cusip | IdentifierKind::Sedol
-            ) {
-                let prefix = match kind {
-                    IdentifierKind::Isin => "isin",
-                    IdentifierKind::Cusip => "cusip",
-                    IdentifierKind::Sedol => "sedol",
-                    _ => unreachable!(),
-                };
-                if let Some(ref mic) = q.mic {
-                    if let Some(comp) = composite_for_mic(mic) {
-                        let ns = format!("{prefix}:{}", comp.as_str());
-                        let mut stmt = db.prepare_cached(
-                            "SELECT canonical_figi, state, valid_from, valid_to
-                             FROM rosetta_aliases
-                             WHERE namespace = ?1 AND symbol = ?2
-                               AND known_at <= ?3 AND (superseded_known_at IS NULL OR superseded_known_at > ?3)
-                               AND valid_from <= ?3 AND (valid_to IS NULL OR valid_to > ?3)
-                               AND state <> 'rejected'",
-                        )?;
-                        let mut rows = stmt.query(params![ns, sym, as_of_str])?;
-                        while let Some(r) = rows.next()? {
-                            alias_rows.push((
-                                r.get(0)?,
-                                state_from_sql(&r.get::<_, String>(1)?)?,
-                                r.get::<_, String>(2)?.parse()?,
-                                r.get::<_, Option<String>>(3)?
-                                    .map(|s| s.parse())
-                                    .transpose()?,
-                            ));
-                        }
-                    }
-                } else {
-                    let pattern = format!("{prefix}:*");
-                    let mut stmt = db.prepare_cached(
-                        "SELECT canonical_figi, state, valid_from, valid_to
-                         FROM rosetta_aliases
-                         WHERE symbol = ?1 AND namespace GLOB ?2
-                           AND known_at <= ?3 AND (superseded_known_at IS NULL OR superseded_known_at > ?3)
-                           AND valid_from <= ?3 AND (valid_to IS NULL OR valid_to > ?3)
-                           AND state <> 'rejected'",
-                    )?;
-                    let mut rows = stmt.query(params![sym, pattern, as_of_str])?;
-                    while let Some(r) = rows.next()? {
-                        alias_rows.push((
-                            r.get(0)?,
-                            state_from_sql(&r.get::<_, String>(1)?)?,
-                            r.get::<_, String>(2)?.parse()?,
-                            r.get::<_, Option<String>>(3)?
-                                .map(|s| s.parse())
-                                .transpose()?,
-                        ));
-                    }
-                }
-            } else {
-                // Ticker lookup (scoped by MIC if provided, else all ticker namespaces)
-                if let Some(ref mic) = q.mic {
-                    let mic_ns = format!("mic:{}", mic.as_str());
-                    let comp_ns = composite_for_mic(mic).map(|c| format!("exch:{}", c.as_str()));
-                    let mut stmt = db.prepare_cached(
-                        "SELECT canonical_figi, state, valid_from, valid_to
-                         FROM rosetta_aliases
-                         WHERE symbol = ?1 AND (namespace = ?2 OR (?3 IS NOT NULL AND namespace = ?3))
-                           AND known_at <= ?4 AND (superseded_known_at IS NULL OR superseded_known_at > ?4)
-                           AND valid_from <= ?4 AND (valid_to IS NULL OR valid_to > ?4)
-                           AND state <> 'rejected'",
-                    )?;
-                    let mut rows = stmt.query(params![sym, mic_ns, comp_ns, as_of_str])?;
-                    while let Some(r) = rows.next()? {
-                        alias_rows.push((
-                            r.get(0)?,
-                            state_from_sql(&r.get::<_, String>(1)?)?,
-                            r.get::<_, String>(2)?.parse()?,
-                            r.get::<_, Option<String>>(3)?
-                                .map(|s| s.parse())
-                                .transpose()?,
-                        ));
-                    }
-                } else {
-                    let mut stmt = db.prepare_cached(
-                        "SELECT canonical_figi, state, valid_from, valid_to
-                         FROM rosetta_aliases
-                         WHERE symbol = ?1
-                           AND (namespace GLOB 'mic:*' OR namespace GLOB 'exch:*' OR namespace GLOB 'vendor:*')
-                           AND known_at <= ?2 AND (superseded_known_at IS NULL OR superseded_known_at > ?2)
-                           AND valid_from <= ?2 AND (valid_to IS NULL OR valid_to > ?2)
-                           AND state <> 'rejected'",
-                    )?;
-                    let mut rows = stmt.query(params![sym, as_of_str])?;
-                    while let Some(r) = rows.next()? {
-                        alias_rows.push((
-                            r.get(0)?,
-                            state_from_sql(&r.get::<_, String>(1)?)?,
-                            r.get::<_, String>(2)?.parse()?,
-                            r.get::<_, Option<String>>(3)?
-                                .map(|s| s.parse())
-                                .transpose()?,
-                        ));
-                    }
-                }
-            }
-
-            // Deduplicate per canonical_figi, preferring DeterministicVerified over Pending.
-            let mut by_figi: BTreeMap<String, (ResolutionState, Timestamp, Option<Timestamp>)> =
-                BTreeMap::new();
-            for (cf, st, vf, vt) in alias_rows {
-                match by_figi.get(&cf) {
-                    Some((prev_st, _, _))
-                        if *prev_st == ResolutionState::DeterministicVerified
-                            && st != ResolutionState::DeterministicVerified => {}
-                    _ => {
-                        by_figi.insert(cf, (st, vf, vt));
-                    }
-                }
-            }
-
-            for (cf, (st, vf, vt)) in by_figi {
-                let figi = Figi::parse(&cf)?;
-                // Enrich with PIT instrument version if present
-                struct InstMetaRow {
-                    name: Option<String>,
-                    isin: Option<String>,
-                    exchange_mic: Option<String>,
-                    asset_class: Option<String>,
-                    issuer_lei: Option<String>,
-                    issuer_open_data_id: Option<String>,
-                }
-                let inst_row: Option<InstMetaRow> = db
-                    .prepare_cached(
-                        "SELECT name, isin, exchange_mic, asset_class, issuer_lei, issuer_open_data_id
-                         FROM rosetta_instrument_versions
-                         WHERE canonical_figi = ?1
-                           AND known_at <= ?2 AND (superseded_known_at IS NULL OR superseded_known_at > ?2)
-                         LIMIT 1",
-                    )?
-                    .query_row(params![cf, as_of_str], |r| {
-                        Ok(InstMetaRow {
-                            name: r.get(0)?,
-                            isin: r.get(1)?,
-                            exchange_mic: r.get(2)?,
-                            asset_class: r.get(3)?,
-                            issuer_lei: r.get(4)?,
-                            issuer_open_data_id: r.get(5)?,
-                        })
-                    })
-                    .optional()?;
-
-                let (name, isin, exchange_mic, asset_class, issuer_lei, mut issuer_open_data_id) =
-                    if let Some(m) = inst_row {
-                        (
-                            m.name,
-                            m.isin.map(|s| Isin::parse(&s)).transpose()?,
-                            m.exchange_mic.map(|s| ExchangeMic::parse(&s)).transpose()?,
-                            m.asset_class
-                                .map(|s| asset_class_from_sql(&s))
-                                .transpose()?,
-                            m.issuer_lei.map(|s| Lei::parse(&s)).transpose()?,
-                            m.issuer_open_data_id
-                                .map(|s| OpenDataId::parse(&s))
-                                .transpose()?,
-                        )
-                    } else {
-                        (None, None, None, None, None, None)
-                    };
-
-                // Look up PIT entity CNPJ / OpenDataId if issuer_lei is known
-                let mut cnpj = None;
-                if let Some(ref l) = issuer_lei {
-                    let ent: Option<(Option<String>, Option<String>)> = db
-                        .prepare_cached(
-                            "SELECT open_data_id, cnpj FROM rosetta_entity_versions
-                             WHERE lei = ?1
-                               AND known_at <= ?2 AND (superseded_known_at IS NULL OR superseded_known_at > ?2)
-                             LIMIT 1",
-                        )?
-                        .query_row(params![l.as_str(), as_of_str], |r| {
-                            Ok((r.get(0)?, r.get(1)?))
-                        })
-                        .optional()?;
-                    if let Some((od, c)) = ent {
-                        if issuer_open_data_id.is_none() {
-                            issuer_open_data_id = od.map(|s| OpenDataId::parse(&s)).transpose()?;
-                        }
-                        cnpj = c.map(|s| Cnpj::parse(&s)).transpose()?;
-                    }
-                }
-
-                let screened = has_screening_as_of(
-                    db,
-                    issuer_lei.as_ref(),
-                    issuer_open_data_id.as_ref(),
-                    &as_of_str,
-                )?;
-                candidates.push(IdentifierCandidate {
-                    canonical_figi: Some(figi),
-                    lei: issuer_lei,
-                    open_data_id: issuer_open_data_id,
-                    isin,
-                    cnpj,
-                    name,
-                    exchange_mic,
-                    asset_class,
-                    state: st,
-                    fuzzy: st != ResolutionState::DeterministicVerified,
-                    valid_from: Some(vf),
-                    valid_to: vt,
-                    redistributable: !screened,
-                    attribution: screened.then_some(OPENSANCTIONS_ATTRIBUTION),
-                });
-            }
-        }
-        _ => {}
+            | IdentifierKind::Isin
+            | IdentifierKind::Cusip
+            | IdentifierKind::Sedol
+            | IdentifierKind::Ticker
+    ) {
+        instrument_candidates(db, kind, q, &as_of_str, &mut candidates)?;
     }
 
     // Verified first, then Pending (fuzzy), ordered by (state_rank, canonical_figi)
@@ -1352,4 +1156,296 @@ fn lookup_identifier_sync(
     });
     candidates.truncate(limit);
     Ok(candidates)
+}
+
+/// Entity-identifier path (LEI, CNPJ, CVM code, SEC CIK, OpenDataId): PIT entity versions on
+/// the knowledge axis, flagged non-redistributable when screening data is visible at `as_of`.
+fn entity_candidates(
+    db: &rusqlite::Connection,
+    col: &'static str,
+    val: &str,
+    as_of_str: &str,
+    out: &mut Vec<IdentifierCandidate>,
+) -> Result<(), StorageError> {
+    let sql = format!(
+        "SELECT open_data_id, lei, cnpj, legal_name, state
+         FROM rosetta_entity_versions
+         WHERE {col} = ?1
+           AND known_at <= ?2
+           AND (superseded_known_at IS NULL OR superseded_known_at > ?2)
+           AND state <> 'rejected'"
+    );
+    let mut stmt = db.prepare_cached(&sql)?;
+    let mut rows = stmt.query(params![val, as_of_str])?;
+    while let Some(r) = rows.next()? {
+        let open_data_id = r
+            .get::<_, Option<String>>(0)?
+            .map(|s| OpenDataId::parse(&s))
+            .transpose()?;
+        let lei = r
+            .get::<_, Option<String>>(1)?
+            .map(|s| Lei::parse(&s))
+            .transpose()?;
+        let cnpj = r
+            .get::<_, Option<String>>(2)?
+            .map(|s| Cnpj::parse(&s))
+            .transpose()?;
+        let legal_name: String = r.get(3)?;
+        let state = state_from_sql(&r.get::<_, String>(4)?)?;
+        let screened = has_screening_as_of(db, lei.as_ref(), open_data_id.as_ref(), as_of_str)?;
+        out.push(IdentifierCandidate {
+            canonical_figi: None,
+            lei,
+            open_data_id,
+            isin: None,
+            cnpj,
+            name: Some(legal_name),
+            exchange_mic: None,
+            asset_class: None,
+            state,
+            fuzzy: state != ResolutionState::DeterministicVerified,
+            valid_from: None,
+            valid_to: None,
+            redistributable: !screened,
+            attribution: screened.then_some(OPENSANCTIONS_ATTRIBUTION),
+        });
+    }
+    Ok(())
+}
+
+/// Instrument-identifier path (FIGI, ISIN/CUSIP/SEDOL with the §4.1.5 scope rule, ticker):
+/// alias versions filtered on both axes in SQL, one candidate per distinct canonical FIGI.
+fn instrument_candidates(
+    db: &rusqlite::Connection,
+    kind: IdentifierKind,
+    q: &IdentifierQuery,
+    as_of_str: &str,
+    out: &mut Vec<IdentifierCandidate>,
+) -> Result<(), StorageError> {
+    let sym = normalize_alias_symbol(&q.value)?;
+    let mut alias_rows: Vec<AliasHit> = Vec::new();
+
+    match kind {
+        IdentifierKind::Figi => {
+            let figi = Figi::parse(&sym)?;
+            // Resolve FigiAlias first in SQL with two-axis PIT predicate
+            let mut stmt = db.prepare_cached(
+                "SELECT canonical_figi, state, valid_from, valid_to
+                 FROM rosetta_aliases
+                 WHERE namespace = 'figi' AND symbol = ?1
+                   AND known_at <= ?2 AND (superseded_known_at IS NULL OR superseded_known_at > ?2)
+                   AND valid_from <= ?2 AND (valid_to IS NULL OR valid_to > ?2)
+                   AND state <> 'rejected'",
+            )?;
+            collect_alias_hits(
+                stmt.query(params![figi.as_str(), as_of_str])?,
+                &mut alias_rows,
+            )?;
+            if alias_rows.is_empty() {
+                // Direct canonical instrument check: no alias row, so no valid-time interval.
+                let direct: Option<(String, String)> = db
+                    .prepare_cached(
+                        "SELECT canonical_figi, state FROM rosetta_instrument_versions
+                         WHERE canonical_figi = ?1
+                           AND known_at <= ?2 AND (superseded_known_at IS NULL OR superseded_known_at > ?2)
+                           AND state <> 'rejected'",
+                    )?
+                    .query_row(params![figi.as_str(), as_of_str], |r| {
+                        Ok((r.get(0)?, r.get(1)?))
+                    })
+                    .optional()?;
+                if let Some((cf, st)) = direct {
+                    alias_rows.push((cf, state_from_sql(&st)?, None, None));
+                }
+            }
+        }
+        IdentifierKind::Isin | IdentifierKind::Cusip | IdentifierKind::Sedol => {
+            let prefix = match kind {
+                IdentifierKind::Isin => "isin",
+                IdentifierKind::Cusip => "cusip",
+                _ => "sedol",
+            };
+            if let Some(ref mic) = q.mic {
+                // Only the composite scope of that MIC; an unknown MIC searches nothing.
+                if let Some(comp) = composite_for_mic(mic) {
+                    let ns = format!("{prefix}:{}", comp.as_str());
+                    let mut stmt = db.prepare_cached(
+                        "SELECT canonical_figi, state, valid_from, valid_to
+                         FROM rosetta_aliases
+                         WHERE namespace = ?1 AND symbol = ?2
+                           AND known_at <= ?3 AND (superseded_known_at IS NULL OR superseded_known_at > ?3)
+                           AND valid_from <= ?3 AND (valid_to IS NULL OR valid_to > ?3)
+                           AND state <> 'rejected'",
+                    )?;
+                    collect_alias_hits(stmt.query(params![ns, sym, as_of_str])?, &mut alias_rows)?;
+                }
+            } else {
+                let pattern = format!("{prefix}:*");
+                let mut stmt = db.prepare_cached(
+                    "SELECT canonical_figi, state, valid_from, valid_to
+                     FROM rosetta_aliases
+                     WHERE symbol = ?1 AND namespace GLOB ?2
+                       AND known_at <= ?3 AND (superseded_known_at IS NULL OR superseded_known_at > ?3)
+                       AND valid_from <= ?3 AND (valid_to IS NULL OR valid_to > ?3)
+                       AND state <> 'rejected'",
+                )?;
+                collect_alias_hits(
+                    stmt.query(params![sym, pattern, as_of_str])?,
+                    &mut alias_rows,
+                )?;
+            }
+        }
+        _ => {
+            // Ticker lookup (scoped by MIC if provided, else all ticker namespaces)
+            if let Some(ref mic) = q.mic {
+                let mic_ns = format!("mic:{}", mic.as_str());
+                let comp_ns = composite_for_mic(mic).map(|c| format!("exch:{}", c.as_str()));
+                let mut stmt = db.prepare_cached(
+                    "SELECT canonical_figi, state, valid_from, valid_to
+                     FROM rosetta_aliases
+                     WHERE symbol = ?1 AND (namespace = ?2 OR (?3 IS NOT NULL AND namespace = ?3))
+                       AND known_at <= ?4 AND (superseded_known_at IS NULL OR superseded_known_at > ?4)
+                       AND valid_from <= ?4 AND (valid_to IS NULL OR valid_to > ?4)
+                       AND state <> 'rejected'",
+                )?;
+                collect_alias_hits(
+                    stmt.query(params![sym, mic_ns, comp_ns, as_of_str])?,
+                    &mut alias_rows,
+                )?;
+            } else {
+                let mut stmt = db.prepare_cached(
+                    "SELECT canonical_figi, state, valid_from, valid_to
+                     FROM rosetta_aliases
+                     WHERE symbol = ?1
+                       AND (namespace GLOB 'mic:*' OR namespace GLOB 'exch:*' OR namespace GLOB 'vendor:*')
+                       AND known_at <= ?2 AND (superseded_known_at IS NULL OR superseded_known_at > ?2)
+                       AND valid_from <= ?2 AND (valid_to IS NULL OR valid_to > ?2)
+                       AND state <> 'rejected'",
+                )?;
+                collect_alias_hits(stmt.query(params![sym, as_of_str])?, &mut alias_rows)?;
+            }
+        }
+    }
+
+    // Deduplicate per canonical_figi, preferring DeterministicVerified over Pending.
+    let mut by_figi: BTreeMap<String, (ResolutionState, Option<Timestamp>, Option<Timestamp>)> =
+        BTreeMap::new();
+    for (cf, st, vf, vt) in alias_rows {
+        match by_figi.get(&cf) {
+            Some((prev_st, _, _))
+                if *prev_st == ResolutionState::DeterministicVerified
+                    && st != ResolutionState::DeterministicVerified => {}
+            _ => {
+                by_figi.insert(cf, (st, vf, vt));
+            }
+        }
+    }
+
+    for (cf, (st, vf, vt)) in by_figi {
+        out.push(instrument_candidate(db, &cf, st, vf, vt, as_of_str)?);
+    }
+    Ok(())
+}
+
+/// Enriches one canonical-FIGI hit with its PIT instrument version, issuer entity and
+/// screening visibility at `as_of`.
+fn instrument_candidate(
+    db: &rusqlite::Connection,
+    cf: &str,
+    st: ResolutionState,
+    vf: Option<Timestamp>,
+    vt: Option<Timestamp>,
+    as_of_str: &str,
+) -> Result<IdentifierCandidate, StorageError> {
+    struct InstMetaRow {
+        name: Option<String>,
+        isin: Option<String>,
+        exchange_mic: Option<String>,
+        asset_class: Option<String>,
+        issuer_lei: Option<String>,
+        issuer_open_data_id: Option<String>,
+    }
+    let figi = Figi::parse(cf)?;
+    let inst_row: Option<InstMetaRow> = db
+        .prepare_cached(
+            "SELECT name, isin, exchange_mic, asset_class, issuer_lei, issuer_open_data_id
+             FROM rosetta_instrument_versions
+             WHERE canonical_figi = ?1
+               AND known_at <= ?2 AND (superseded_known_at IS NULL OR superseded_known_at > ?2)
+             LIMIT 1",
+        )?
+        .query_row(params![cf, as_of_str], |r| {
+            Ok(InstMetaRow {
+                name: r.get(0)?,
+                isin: r.get(1)?,
+                exchange_mic: r.get(2)?,
+                asset_class: r.get(3)?,
+                issuer_lei: r.get(4)?,
+                issuer_open_data_id: r.get(5)?,
+            })
+        })
+        .optional()?;
+
+    let (name, isin, exchange_mic, asset_class, issuer_lei, mut issuer_open_data_id) =
+        if let Some(m) = inst_row {
+            (
+                m.name,
+                m.isin.map(|s| Isin::parse(&s)).transpose()?,
+                m.exchange_mic.map(|s| ExchangeMic::parse(&s)).transpose()?,
+                m.asset_class
+                    .map(|s| asset_class_from_sql(&s))
+                    .transpose()?,
+                m.issuer_lei.map(|s| Lei::parse(&s)).transpose()?,
+                m.issuer_open_data_id
+                    .map(|s| OpenDataId::parse(&s))
+                    .transpose()?,
+            )
+        } else {
+            (None, None, None, None, None, None)
+        };
+
+    // Look up PIT entity CNPJ / OpenDataId if issuer_lei is known
+    let mut cnpj = None;
+    if let Some(ref l) = issuer_lei {
+        let ent: Option<(Option<String>, Option<String>)> = db
+            .prepare_cached(
+                "SELECT open_data_id, cnpj FROM rosetta_entity_versions
+                 WHERE lei = ?1
+                   AND known_at <= ?2 AND (superseded_known_at IS NULL OR superseded_known_at > ?2)
+                 LIMIT 1",
+            )?
+            .query_row(params![l.as_str(), as_of_str], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .optional()?;
+        if let Some((od, c)) = ent {
+            if issuer_open_data_id.is_none() {
+                issuer_open_data_id = od.map(|s| OpenDataId::parse(&s)).transpose()?;
+            }
+            cnpj = c.map(|s| Cnpj::parse(&s)).transpose()?;
+        }
+    }
+
+    let screened = has_screening_as_of(
+        db,
+        issuer_lei.as_ref(),
+        issuer_open_data_id.as_ref(),
+        as_of_str,
+    )?;
+    Ok(IdentifierCandidate {
+        canonical_figi: Some(figi),
+        lei: issuer_lei,
+        open_data_id: issuer_open_data_id,
+        isin,
+        cnpj,
+        name,
+        exchange_mic,
+        asset_class,
+        state: st,
+        fuzzy: st != ResolutionState::DeterministicVerified,
+        valid_from: vf,
+        valid_to: vt,
+        redistributable: !screened,
+        attribution: screened.then_some(OPENSANCTIONS_ATTRIBUTION),
+    })
 }

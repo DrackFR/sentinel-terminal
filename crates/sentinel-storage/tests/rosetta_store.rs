@@ -6,14 +6,16 @@ use std::time::Instant;
 use jiff::Timestamp;
 use rusqlite::params;
 use sentinel_core::rosetta::{
-    AliasLineage, AliasNamespace, EntityKey, EntityProfile, FigiFamily, Generation,
-    GleifParentLinks, GleifRegistrationStatus, IdentifierKind, IdentityLookup, IdentityResolution,
-    InstrumentRecord, LookupHint, NegativeReason, ResolutionEvidence, RevalidationSubject,
-    RosettaIndex, RosettaStore, RosettaWriteBatch, RosettaWriteOp, ScreeningOutcome,
-    ScreeningRecord, ScreeningSubject, TickerAlias, MAX_APPLY_BATCH_OPS, OPENSANCTIONS_ATTRIBUTION,
+    AliasLineage, AliasNamespace, EntityKey, EntityProfile, FigiExchCode, FigiFamily, Generation,
+    GleifParentLink, GleifParentLinks, GleifRegistrationStatus, IdentifierKind, IdentityLookup,
+    IdentityResolution, InstrumentRecord, LookupHint, NegativeReason, ParentReportingException,
+    ResolutionEvidence, RevalidationSubject, RosettaIndex, RosettaStore, RosettaWriteBatch,
+    RosettaWriteOp, ScreeningOutcome, ScreeningRecord, ScreeningSubject, TickerAlias,
+    MAX_APPLY_BATCH_OPS, OPENSANCTIONS_ATTRIBUTION,
 };
 use sentinel_core::{
-    AssetClass, ExchangeMic, Figi, Isin, Lei, ProviderId, ResolutionState, SanctionsStatus,
+    AssetClass, ExchangeMic, Figi, Isin, Lei, ParentRelationType, ParentRelationship, ProviderId,
+    ResolutionState, SanctionsStatus,
 };
 use sentinel_storage::state::{IdentifierQuery, RosettaReader};
 use sentinel_storage::{StateStore, StorageConfig, StorageError};
@@ -639,6 +641,1069 @@ async fn apply_enforces_5000_op_cap_and_stale_revalidation() {
     assert_eq!(stale.len(), 1);
     assert_eq!(stale[0].subject, subj);
     assert!(store.stale(t1, 10).await.unwrap().is_empty());
+}
+
+// ---------------------------------------------------------------------------------------------
+// Shared fixtures for the D3 / parent-link / SA-4 regression tests below.
+
+fn alias_at(
+    ns: &AliasNamespace,
+    sym: &str,
+    f: &Figi,
+    valid_from: Timestamp,
+    known_at: Timestamp,
+    state: ResolutionState,
+) -> TickerAlias {
+    let (evidence, confidence) = if state == ResolutionState::DeterministicVerified {
+        let ev = match ns {
+            AliasNamespace::Isin(_) => ResolutionEvidence::ExactIdentifier {
+                id_type: IdentifierKind::Isin,
+            },
+            _ => ResolutionEvidence::TickerExchangeUnique,
+        };
+        (ev, None)
+    } else {
+        (ResolutionEvidence::AmbiguousCandidates { n: 2 }, Some(0.5))
+    };
+    TickerAlias {
+        lineage: AliasLineage::compute(ns, sym, f, valid_from),
+        namespace: ns.clone(),
+        symbol: sym.into(),
+        canonical_figi: f.clone(),
+        valid_from,
+        valid_to: None,
+        known_at,
+        superseded_known_at: None,
+        state,
+        evidence,
+        confidence,
+        source: prov("openfigi"),
+    }
+}
+
+fn instrument_at(f: &Figi, known_at: Timestamp, issuer_lei: Option<Lei>) -> InstrumentRecord {
+    InstrumentRecord {
+        family: FigiFamily::canonical_only(f.clone()),
+        name: None,
+        security_type: None,
+        security_type2: None,
+        isin: None,
+        cusip: None,
+        sedol: None,
+        exchange: None,
+        currency: None,
+        asset_class: Some(AssetClass::Eq),
+        issuer_lei,
+        issuer_open_data_id: None,
+        state: ResolutionState::DeterministicVerified,
+        source: prov("openfigi"),
+        known_at,
+        superseded_known_at: None,
+    }
+}
+
+fn entity_at(key: i64, lei: &Lei, known_at: Timestamp) -> EntityProfile {
+    EntityProfile {
+        entity_key: EntityKey(key),
+        open_data_id: None,
+        lei: Some(lei.clone()),
+        cnpj: None,
+        cvm_code: None,
+        sec_cik: None,
+        legal_name: "Fictitious Holding SA".into(),
+        jurisdiction: Some("BR".into()),
+        registration_status: Some(GleifRegistrationStatus::Issued),
+        parents: GleifParentLinks::default(),
+        sanctions: None,
+        state: ResolutionState::DeterministicVerified,
+        known_at,
+        superseded_known_at: None,
+    }
+}
+
+fn sanction_at(lei: &Lei, known_at: Timestamp) -> ScreeningRecord {
+    ScreeningRecord {
+        subject: ScreeningSubject::Lei(lei.clone()),
+        outcome: ScreeningOutcome::deterministic_hit(
+            SanctionsStatus::Sanctioned,
+            "synthetic_list",
+            known_at,
+        )
+        .unwrap(),
+        dataset_version: "synthetic_2025".into(),
+        known_at,
+    }
+}
+
+fn negative_op(ns: &AliasNamespace, sym: &str, at: Timestamp) -> RosettaWriteOp {
+    RosettaWriteOp::PutNegative {
+        namespace: ns.clone(),
+        symbol: sym.into(),
+        checked_at: at,
+        reason: NegativeReason::NotFound,
+    }
+}
+
+fn query(
+    value: &str,
+    id_type: IdentifierKind,
+    mic: Option<&str>,
+    as_of: Timestamp,
+) -> IdentifierQuery {
+    IdentifierQuery {
+        value: value.into(),
+        id_type: Some(id_type),
+        mic: mic.map(|m| ExchangeMic::parse(m).unwrap()),
+        as_of,
+        limit: 25,
+    }
+}
+
+fn version_id_of(snap: &sentinel_core::rosetta::RosettaSnapshot, symbol: &str) -> i64 {
+    snap.aliases
+        .iter()
+        .find(|a| a.alias.symbol == symbol && a.alias.superseded_known_at.is_none())
+        .unwrap()
+        .version_id
+}
+
+fn assert_check_violation(err: &StorageError) {
+    assert!(matches!(err, StorageError::Sqlite(_)), "{err:?}");
+    let msg = err.to_string();
+    assert!(
+        msg.contains("CHECK"),
+        "expected a CHECK violation, got: {msg}"
+    );
+}
+
+/// Item 1: every Rosetta instant is written fixed-width (9 fractional digits + `Z`), so lexical
+/// TEXT comparison in PIT predicates, CHECKs, the negative cache and revalidation orders like
+/// the instants themselves. With variable precision `…00.5Z` sorted before `…00Z`.
+#[tokio::test]
+async fn sub_second_instants_are_fixed_width_and_never_leak_through_sql() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = StorageConfig::new(dir.path());
+    let store = StateStore::open(&cfg).await.unwrap();
+
+    let t = ts("2025-01-01T00:00:00Z");
+    let t_half = ts("2025-01-01T00:00:00.5Z");
+    let t_06 = ts("2025-01-01T00:00:00.6Z");
+    let f = figi("BBG000BF4R45");
+    let lei = Lei::parse("HWUPKR0MPOU8FGXBT394").unwrap();
+    let ns = AliasNamespace::Vendor(prov("brapi"));
+    let pending = alias_at(&ns, "SUBS", &f, t, t, ResolutionState::Pending);
+
+    store
+        .apply(RosettaWriteBatch(vec![
+            RosettaWriteOp::PutInstrumentVersion {
+                at: t,
+                record: instrument_at(&f, t, None),
+            },
+            RosettaWriteOp::OpenAlias(pending.clone()),
+            negative_op(&ns, "MISSING", t_half),
+            RosettaWriteOp::TouchValidated {
+                subject: RevalidationSubject::Instrument(f.clone()),
+                at: t_half,
+            },
+        ]))
+        .await
+        .unwrap();
+    let prior_id = version_id_of(&store.snapshot().await.unwrap(), "SUBS");
+
+    // A supersede at prior.known_at + 0.5 s passes CHECK (superseded_known_at > known_at).
+    let mut promoted = pending;
+    promoted.state = ResolutionState::DeterministicVerified;
+    promoted.evidence = ResolutionEvidence::TickerExchangeUnique;
+    promoted.confidence = None;
+    promoted.known_at = t_half;
+    store
+        .apply(RosettaWriteBatch(vec![
+            RosettaWriteOp::ReviseAlias {
+                prior_version_id: prior_id,
+                at: t_half,
+                next: promoted,
+            },
+            RosettaWriteOp::PutInstrumentVersion {
+                at: t_half,
+                record: instrument_at(&f, t_half, Some(lei.clone())),
+            },
+        ]))
+        .await
+        .unwrap();
+
+    // Stored text is fixed-width.
+    {
+        let db = rusqlite::Connection::open(&cfg.sqlite_path).unwrap();
+        let (known, sup, vf): (String, Option<String>, String) = db
+            .query_row(
+                "SELECT known_at, superseded_known_at, valid_from FROM rosetta_aliases
+                 WHERE version_id = ?1",
+                [prior_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(known, "2025-01-01T00:00:00.000000000Z");
+        assert_eq!(vf, "2025-01-01T00:00:00.000000000Z");
+        assert_eq!(sup.as_deref(), Some("2025-01-01T00:00:00.500000000Z"));
+    }
+
+    // snapshot -> RosettaIndex: the t+0.5 s version is invisible at t, visible at t+0.6 s.
+    let idx = RosettaIndex::from_snapshot(store.snapshot().await.unwrap()).unwrap();
+    let lookup = |at: Timestamp| {
+        IdentityLookup::new("SUBS", LookupHint::Vendor(prov("brapi")), None, at).unwrap()
+    };
+    assert_eq!(
+        idx.resolve(&lookup(t)),
+        IdentityResolution::Ambiguous { candidates: 1 }
+    );
+    match idx.resolve(&lookup(t_06)) {
+        IdentityResolution::Resolved(r) => {
+            assert_eq!(r.family.canonical, f);
+            assert_eq!(r.issuer_lei, Some(lei.clone()));
+        }
+        other => panic!("expected resolved at t+0.6 s: {other:?}"),
+    }
+
+    // RosettaReader::lookup_identifier: same answer from the SQL predicates.
+    let reader = RosettaReader::open_read_only(&cfg.sqlite_path)
+        .await
+        .unwrap();
+    let at_t = reader
+        .lookup_identifier(&query("SUBS", IdentifierKind::Ticker, None, t))
+        .await
+        .unwrap();
+    assert_eq!(at_t.len(), 1);
+    assert_eq!(at_t[0].state, ResolutionState::Pending);
+    assert!(at_t[0].fuzzy);
+    assert_eq!(at_t[0].lei, None);
+    assert_eq!(at_t[0].valid_from, Some(t));
+    let at_06 = reader
+        .lookup_identifier(&query("SUBS", IdentifierKind::Ticker, None, t_06))
+        .await
+        .unwrap();
+    assert_eq!(at_06.len(), 1);
+    assert_eq!(at_06[0].state, ResolutionState::DeterministicVerified);
+    assert_eq!(at_06[0].lei, Some(lei));
+
+    // Negative cache (`checked_at >= not_before`) and revalidation (`last_validated_at < cutoff`).
+    assert_eq!(
+        store.negative(&ns, "MISSING", t).await.unwrap(),
+        Some(NegativeReason::NotFound)
+    );
+    assert_eq!(store.negative(&ns, "MISSING", t_06).await.unwrap(), None);
+    assert_eq!(store.stale(t_06, 10).await.unwrap().len(), 1);
+    assert!(store.stale(t, 10).await.unwrap().is_empty());
+}
+
+/// Item 2: parents are derived per entity VERSION from the append-only link history
+/// (`link.known_at <= version.known_at`), and an `AppendParentLinks`-only batch reaches
+/// `delta_since` through the child LEI's current entity version.
+#[tokio::test]
+async fn parent_links_are_derived_per_version_and_link_only_batches_reach_delta() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = StorageConfig::new(dir.path());
+    let store = StateStore::open(&cfg).await.unwrap();
+
+    let t1 = ts("2025-01-01T00:00:00Z");
+    let t2 = ts("2025-02-01T00:00:00Z");
+    let t3 = ts("2025-03-01T00:00:00Z");
+    let t4 = ts("2025-04-01T00:00:00Z");
+    let t5 = ts("2025-05-01T00:00:00Z");
+    let lei = Lei::parse("HWUPKR0MPOU8FGXBT394").unwrap();
+    let parent_a = synth_lei(7);
+    let parent_b = synth_lei(8);
+
+    store
+        .apply(RosettaWriteBatch(vec![RosettaWriteOp::PutEntityVersion {
+            at: t1,
+            profile: entity_at(42, &lei, t1),
+        }]))
+        .await
+        .unwrap();
+
+    let links_t3 = GleifParentLinks {
+        direct: GleifParentLink {
+            relationship: ParentRelationship::KnownParent {
+                parent_lei: parent_a.clone(),
+                relationship_type: ParentRelationType::DirectConsolidation,
+            },
+            reporting_exception: None,
+            known_at: t3,
+        },
+        ultimate: GleifParentLink {
+            relationship: ParentRelationship::NoReportedParent,
+            reporting_exception: Some(ParentReportingException::NaturalPersons),
+            known_at: t3,
+        },
+    };
+    // The providers service writes the links and a new entity version at the same instant.
+    let g2 = store
+        .apply(RosettaWriteBatch(vec![
+            RosettaWriteOp::AppendParentLinks {
+                lei: lei.clone(),
+                links: links_t3.clone(),
+            },
+            RosettaWriteOp::PutEntityVersion {
+                at: t3,
+                profile: entity_at(42, &lei, t3),
+            },
+        ]))
+        .await
+        .unwrap();
+
+    let snap = store.snapshot().await.unwrap();
+    assert_eq!(snap.entities.len(), 2);
+    let v1 = snap.entities.iter().find(|e| e.known_at == t1).unwrap();
+    assert_eq!(v1.superseded_known_at, Some(t3));
+    assert_eq!(v1.parents, GleifParentLinks::default(), "no look-ahead");
+    let v2 = snap.entities.iter().find(|e| e.known_at == t3).unwrap();
+    assert_eq!(v2.parents, links_t3);
+
+    let mut idx = RosettaIndex::from_snapshot(snap).unwrap();
+    assert_eq!(
+        idx.entity_profile_at(&lei, t2).unwrap().parents,
+        GleifParentLinks::default(),
+        "a link learned at t3 must be invisible at t2"
+    );
+    assert_eq!(idx.entity_profile_at(&lei, t4).unwrap().parents, links_t3);
+
+    // AppendParentLinks-only batch: no entity version is written or touched.
+    let links_t4 = GleifParentLinks {
+        direct: GleifParentLink {
+            relationship: ParentRelationship::KnownParent {
+                parent_lei: parent_b.clone(),
+                relationship_type: ParentRelationType::DirectConsolidation,
+            },
+            reporting_exception: None,
+            known_at: t4,
+        },
+        ultimate: GleifParentLink {
+            relationship: ParentRelationship::KnownParent {
+                parent_lei: parent_b,
+                relationship_type: ParentRelationType::UltimateConsolidation,
+            },
+            reporting_exception: None,
+            known_at: t4,
+        },
+    };
+    let g3 = store
+        .apply(RosettaWriteBatch(vec![RosettaWriteOp::AppendParentLinks {
+            lei: lei.clone(),
+            links: links_t4.clone(),
+        }]))
+        .await
+        .unwrap();
+    let delta = store.delta_since(g2).await.unwrap();
+    assert_eq!(delta.generation, g3);
+    assert!(delta.instruments.is_empty());
+    assert!(delta.aliases.is_empty());
+    assert!(delta.screenings.is_empty());
+    assert_eq!(
+        delta.entities.len(),
+        1,
+        "current version of the relinked LEI"
+    );
+    let current = &delta.entities[0];
+    assert_eq!(current.known_at, t3);
+    assert_eq!(current.superseded_known_at, None);
+    // The version keeps the parents known when it was written (t4 > t3: no look-ahead).
+    assert_eq!(current.parents, links_t3);
+    idx.apply_delta(delta).unwrap();
+    assert_eq!(idx.generation(), g3);
+    assert_eq!(idx.entity_profile_at(&lei, t5).unwrap().parents, links_t3);
+    {
+        let db = rusqlite::Connection::open(&cfg.sqlite_path).unwrap();
+        let versions: i64 = db
+            .query_row("SELECT COUNT(*) FROM rosetta_entity_versions", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(
+            versions, 2,
+            "AppendParentLinks never writes an entity version"
+        );
+    }
+
+    // The next entity version picks the t4 links up; the superseded one keeps the t3 links.
+    let g4 = store
+        .apply(RosettaWriteBatch(vec![RosettaWriteOp::PutEntityVersion {
+            at: t4,
+            profile: entity_at(42, &lei, t4),
+        }]))
+        .await
+        .unwrap();
+    let delta = store.delta_since(g3).await.unwrap();
+    assert_eq!(delta.generation, g4);
+    assert_eq!(delta.entities.len(), 2);
+    let old = delta.entities.iter().find(|e| e.known_at == t3).unwrap();
+    assert_eq!(old.superseded_known_at, Some(t4));
+    assert_eq!(old.parents, links_t3);
+    let new = delta.entities.iter().find(|e| e.known_at == t4).unwrap();
+    assert_eq!(new.parents, links_t4);
+    idx.apply_delta(delta).unwrap();
+    assert_eq!(idx.entity_profile_at(&lei, t3).unwrap().parents, links_t3);
+    assert_eq!(idx.entity_profile_at(&lei, t5).unwrap().parents, links_t4);
+}
+
+/// Item 3: a parent link carrying both a parent LEI and a reporting exception violates the
+/// table CHECK and rolls back the whole batch (no `INSERT OR IGNORE` swallowing); an exact
+/// duplicate key is still skipped.
+#[tokio::test]
+async fn parent_link_check_violation_rolls_back_the_whole_batch() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = StorageConfig::new(dir.path());
+    let store = StateStore::open(&cfg).await.unwrap();
+    let t1 = ts("2025-01-01T00:00:00Z");
+    let lei = Lei::parse("HWUPKR0MPOU8FGXBT394").unwrap();
+    let ns = AliasNamespace::Vendor(prov("brapi"));
+
+    let bad = GleifParentLinks {
+        direct: GleifParentLink {
+            relationship: ParentRelationship::KnownParent {
+                parent_lei: synth_lei(7),
+                relationship_type: ParentRelationType::DirectConsolidation,
+            },
+            reporting_exception: Some(ParentReportingException::NonPublic),
+            known_at: t1,
+        },
+        ultimate: GleifParentLink {
+            known_at: t1,
+            ..GleifParentLink::default()
+        },
+    };
+    let err = store
+        .apply(RosettaWriteBatch(vec![
+            negative_op(&ns, "SIBLING", t1),
+            RosettaWriteOp::AppendParentLinks {
+                lei: lei.clone(),
+                links: bad,
+            },
+        ]))
+        .await
+        .unwrap_err();
+    assert_check_violation(&err);
+    assert_eq!(store.rosetta_generation().await.unwrap(), Generation(0));
+    assert!(store.negative(&ns, "SIBLING", t1).await.unwrap().is_none());
+    let count_links = || {
+        rusqlite::Connection::open(&cfg.sqlite_path)
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM rosetta_parent_links", [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .unwrap()
+    };
+    assert_eq!(count_links(), 0);
+
+    // An exact duplicate (child_lei, level, known_at) is skipped, not an error.
+    let good = GleifParentLinks {
+        direct: GleifParentLink {
+            known_at: t1,
+            ..GleifParentLink::default()
+        },
+        ultimate: GleifParentLink {
+            known_at: t1,
+            ..GleifParentLink::default()
+        },
+    };
+    for _ in 0..2 {
+        store
+            .apply(RosettaWriteBatch(vec![RosettaWriteOp::AppendParentLinks {
+                lei: lei.clone(),
+                links: good.clone(),
+            }]))
+            .await
+            .unwrap();
+    }
+    assert_eq!(count_links(), 2);
+    assert_eq!(store.rosetta_generation().await.unwrap(), Generation(2));
+}
+
+/// Item 4: `ReviseAlias` must stay inside the prior version's lineage.
+#[tokio::test]
+async fn revise_alias_rejects_a_prior_version_of_another_lineage() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = StorageConfig::new(dir.path());
+    let store = StateStore::open(&cfg).await.unwrap();
+    let t1 = ts("2025-01-01T00:00:00Z");
+    let t2 = ts("2025-02-01T00:00:00Z");
+    let ns = AliasNamespace::Vendor(prov("brapi"));
+    let f1 = figi("BBG000B9XRY4");
+    let f2 = figi("BBG000BLNNH6");
+    let a = alias_at(
+        &ns,
+        "AAA",
+        &f1,
+        t1,
+        t1,
+        ResolutionState::DeterministicVerified,
+    );
+    let b = alias_at(
+        &ns,
+        "BBB",
+        &f2,
+        t1,
+        t1,
+        ResolutionState::DeterministicVerified,
+    );
+    assert_ne!(a.lineage, b.lineage);
+    let g1 = store
+        .apply(RosettaWriteBatch(vec![
+            RosettaWriteOp::OpenAlias(a),
+            RosettaWriteOp::OpenAlias(b.clone()),
+        ]))
+        .await
+        .unwrap();
+    let a_id = version_id_of(&store.snapshot().await.unwrap(), "AAA");
+
+    let mut next = b;
+    next.valid_to = Some(t2);
+    next.known_at = t2;
+    let err = store
+        .apply(RosettaWriteBatch(vec![
+            negative_op(&ns, "SIBLING", t2),
+            RosettaWriteOp::ReviseAlias {
+                prior_version_id: a_id,
+                at: t2,
+                next,
+            },
+        ]))
+        .await
+        .unwrap_err();
+    assert!(matches!(err, StorageError::InvalidData(_)), "{err:?}");
+    assert_eq!(store.rosetta_generation().await.unwrap(), g1);
+    assert!(store.negative(&ns, "SIBLING", t1).await.unwrap().is_none());
+    let snap = store.snapshot().await.unwrap();
+    assert_eq!(snap.aliases.len(), 2);
+    assert!(snap
+        .aliases
+        .iter()
+        .all(|s| s.alias.superseded_known_at.is_none()));
+}
+
+/// Item 5: a direct canonical-FIGI match without a `FigiAlias` row has no valid-time interval.
+#[tokio::test]
+async fn direct_canonical_figi_match_reports_no_valid_from() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = StorageConfig::new(dir.path());
+    let store = StateStore::open(&cfg).await.unwrap();
+    let t1 = ts("2025-01-01T00:00:00Z");
+    let t2 = ts("2025-02-01T00:00:00Z");
+    let f = figi("BBG000B9XRY4");
+    store
+        .apply(RosettaWriteBatch(vec![
+            RosettaWriteOp::PutInstrumentVersion {
+                at: t1,
+                record: instrument_at(&f, t1, None),
+            },
+        ]))
+        .await
+        .unwrap();
+    let reader = RosettaReader::open_read_only(&cfg.sqlite_path)
+        .await
+        .unwrap();
+    let hit = reader
+        .lookup_identifier(&query(f.as_str(), IdentifierKind::Figi, None, t2))
+        .await
+        .unwrap();
+    assert_eq!(hit.len(), 1);
+    assert_eq!(hit[0].canonical_figi, Some(f.clone()));
+    assert_eq!(hit[0].state, ResolutionState::DeterministicVerified);
+    assert_eq!(hit[0].valid_from, None, "never the query instant");
+    assert_eq!(hit[0].valid_to, None);
+    let before = reader
+        .lookup_identifier(&query(
+            f.as_str(),
+            IdentifierKind::Figi,
+            None,
+            ts("2024-12-31T00:00:00Z"),
+        ))
+        .await
+        .unwrap();
+    assert!(before.is_empty());
+}
+
+/// Item 7a: a schema CHECK violation reached THROUGH `apply` (a supersede at or before the
+/// prior version's `known_at`) rolls back a sibling op and leaves the generation unchanged.
+#[tokio::test]
+async fn check_violation_through_apply_rolls_back_sibling_ops() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = StorageConfig::new(dir.path());
+    let store = StateStore::open(&cfg).await.unwrap();
+    let t1 = ts("2025-01-01T00:00:00Z");
+    let t2 = ts("2025-02-01T00:00:00Z");
+    let t3 = ts("2025-03-01T00:00:00Z");
+    let ns = AliasNamespace::FigiExchCode(FigiExchCode::parse("US").unwrap());
+    let f = figi("BBG000B9XRY4");
+    let alias = alias_at(
+        &ns,
+        "CHK",
+        &f,
+        t1,
+        t2,
+        ResolutionState::DeterministicVerified,
+    );
+    let g1 = store
+        .apply(RosettaWriteBatch(vec![
+            RosettaWriteOp::PutInstrumentVersion {
+                at: t2,
+                record: instrument_at(&f, t2, None),
+            },
+            RosettaWriteOp::OpenAlias(alias.clone()),
+        ]))
+        .await
+        .unwrap();
+    let prior_id = version_id_of(&store.snapshot().await.unwrap(), "CHK");
+
+    // ReviseAlias before (t1) and at (t2) the prior known_at.
+    for at in [t1, t2] {
+        let mut next = alias.clone();
+        next.valid_to = Some(t3);
+        next.known_at = at;
+        let err = store
+            .apply(RosettaWriteBatch(vec![
+                negative_op(&ns, "SIBLING", at),
+                RosettaWriteOp::ReviseAlias {
+                    prior_version_id: prior_id,
+                    at,
+                    next,
+                },
+            ]))
+            .await
+            .unwrap_err();
+        assert_check_violation(&err);
+        assert_eq!(store.rosetta_generation().await.unwrap(), g1);
+        assert!(store.negative(&ns, "SIBLING", t1).await.unwrap().is_none());
+    }
+
+    // PutInstrumentVersion whose `at` precedes the current version's known_at.
+    let err = store
+        .apply(RosettaWriteBatch(vec![
+            negative_op(&ns, "SIBLING", t1),
+            RosettaWriteOp::PutInstrumentVersion {
+                at: t1,
+                record: instrument_at(&f, t1, None),
+            },
+        ]))
+        .await
+        .unwrap_err();
+    assert_check_violation(&err);
+    assert_eq!(store.rosetta_generation().await.unwrap(), g1);
+    assert!(store.negative(&ns, "SIBLING", t1).await.unwrap().is_none());
+
+    let snap = store.snapshot().await.unwrap();
+    assert_eq!(snap.aliases.len(), 1);
+    assert_eq!(snap.aliases[0].alias.superseded_known_at, None);
+    assert_eq!(snap.instruments.len(), 1);
+    assert_eq!(snap.instruments[0].superseded_known_at, None);
+}
+
+/// Item 7b: exactly an instrument version with `composite_figi IS NULL AND exchange_figi IS
+/// NULL` is rejected by `CHECK (COALESCE(composite_figi, exchange_figi) IS NOT NULL)`.
+#[tokio::test]
+async fn instrument_version_without_composite_or_exchange_figi_is_rejected_by_check() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = StorageConfig::new(dir.path());
+    drop(StateStore::open(&cfg).await.unwrap());
+    let f = figi("BBG000B9XRY4");
+    let at = "2025-01-01T00:00:00.000000000Z";
+    let db = rusqlite::Connection::open(&cfg.sqlite_path).unwrap();
+    db.pragma_update(None, "foreign_keys", true).unwrap();
+    db.execute(
+        "INSERT INTO rosetta_instrument_keys (canonical_figi, first_known_at, generation)
+         VALUES (?1, ?2, 1)",
+        params![f.as_str(), at],
+    )
+    .unwrap();
+    let err = db
+        .execute(
+            "INSERT INTO rosetta_instrument_versions
+             (canonical_figi, exchange_figi, composite_figi, state, source_provider, known_at, generation)
+             VALUES (?1, NULL, NULL, 'verified', 'openfigi', ?2, 1)",
+            params![f.as_str(), at],
+        )
+        .map_err(StorageError::from)
+        .unwrap_err();
+    assert_check_violation(&err);
+    let rows: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM rosetta_instrument_versions",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(rows, 0);
+}
+
+/// Item 7c: `delta_since(g)` excludes rows untouched since `g` and includes screenings
+/// appended after `g`.
+#[tokio::test]
+async fn delta_since_excludes_untouched_rows_and_includes_later_screenings() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = StorageConfig::new(dir.path());
+    let store = StateStore::open(&cfg).await.unwrap();
+    let t1 = ts("2025-01-01T00:00:00Z");
+    let t2 = ts("2025-02-01T00:00:00Z");
+    let ns = AliasNamespace::Vendor(prov("brapi"));
+    let fa = figi("BBG000B9XRY4");
+    let fb = figi("BBG000BLNNH6");
+    let lei = Lei::parse("HWUPKR0MPOU8FGXBT394").unwrap();
+    let a = alias_at(
+        &ns,
+        "AAA",
+        &fa,
+        t1,
+        t1,
+        ResolutionState::DeterministicVerified,
+    );
+    let g1 = store
+        .apply(RosettaWriteBatch(vec![
+            RosettaWriteOp::PutInstrumentVersion {
+                at: t1,
+                record: instrument_at(&fa, t1, None),
+            },
+            RosettaWriteOp::PutInstrumentVersion {
+                at: t1,
+                record: instrument_at(&fb, t1, None),
+            },
+            RosettaWriteOp::OpenAlias(a.clone()),
+            // Extra lineage seeded at g1 and never touched again.
+            RosettaWriteOp::OpenAlias(alias_at(
+                &ns,
+                "BBB",
+                &fb,
+                t1,
+                t1,
+                ResolutionState::DeterministicVerified,
+            )),
+            RosettaWriteOp::PutEntityVersion {
+                at: t1,
+                profile: entity_at(42, &lei, t1),
+            },
+            RosettaWriteOp::AppendScreening(sanction_at(&lei, t1)),
+        ]))
+        .await
+        .unwrap();
+    let a_id = version_id_of(&store.snapshot().await.unwrap(), "AAA");
+    let mut closed = a;
+    closed.valid_to = Some(t2);
+    closed.known_at = t2;
+    let g2 = store
+        .apply(RosettaWriteBatch(vec![
+            RosettaWriteOp::ReviseAlias {
+                prior_version_id: a_id,
+                at: t2,
+                next: closed,
+            },
+            RosettaWriteOp::AppendScreening(sanction_at(&lei, t2)),
+        ]))
+        .await
+        .unwrap();
+
+    let delta = store.delta_since(g1).await.unwrap();
+    assert_eq!(delta.generation, g2);
+    assert_eq!(delta.aliases.len(), 2);
+    assert!(delta.aliases.iter().all(|s| s.alias.symbol == "AAA"));
+    assert!(!delta.aliases.iter().any(|s| s.alias.symbol == "BBB"));
+    assert!(delta.instruments.is_empty());
+    assert!(delta.entities.is_empty());
+    assert_eq!(delta.screenings.len(), 1);
+    assert_eq!(delta.screenings[0].known_at, t2);
+
+    let empty = store.delta_since(g2).await.unwrap();
+    assert_eq!(empty.generation, g2);
+    assert!(empty.instruments.is_empty());
+    assert!(empty.aliases.is_empty());
+    assert!(empty.entities.is_empty());
+    assert!(empty.screenings.is_empty());
+}
+
+/// Item 7d: a late-learned close (`valid_to = t_v`, `known_at = t_k > t_v`) through the
+/// reader: an `as_of` in `[t_v, t_k)` still returns the prior open version; from `t_k` on the
+/// symbol resolves to nothing.
+#[tokio::test]
+async fn reader_late_learned_close_is_invisible_before_it_is_known() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = StorageConfig::new(dir.path());
+    let store = StateStore::open(&cfg).await.unwrap();
+    let t1 = ts("2025-01-01T00:00:00Z");
+    let t_v = ts("2025-02-01T00:00:00Z");
+    let t_mid = ts("2025-03-01T00:00:00Z");
+    let t_k = ts("2025-04-01T00:00:00Z");
+    let t_after = ts("2025-05-01T00:00:00Z");
+    let ns = AliasNamespace::FigiExchCode(FigiExchCode::parse("US").unwrap());
+    let f = figi("BBG000B9XRY4");
+    let open = alias_at(
+        &ns,
+        "LATE",
+        &f,
+        t1,
+        t1,
+        ResolutionState::DeterministicVerified,
+    );
+    store
+        .apply(RosettaWriteBatch(vec![
+            RosettaWriteOp::PutInstrumentVersion {
+                at: t1,
+                record: instrument_at(&f, t1, None),
+            },
+            RosettaWriteOp::OpenAlias(open.clone()),
+        ]))
+        .await
+        .unwrap();
+    let prior_id = version_id_of(&store.snapshot().await.unwrap(), "LATE");
+    let mut closing = open;
+    closing.valid_to = Some(t_v);
+    closing.known_at = t_k;
+    store
+        .apply(RosettaWriteBatch(vec![RosettaWriteOp::ReviseAlias {
+            prior_version_id: prior_id,
+            at: t_k,
+            next: closing,
+        }]))
+        .await
+        .unwrap();
+
+    let reader = RosettaReader::open_read_only(&cfg.sqlite_path)
+        .await
+        .unwrap();
+    for as_of in [t_v, t_mid] {
+        let hit = reader
+            .lookup_identifier(&query("LATE", IdentifierKind::Ticker, None, as_of))
+            .await
+            .unwrap();
+        assert_eq!(hit.len(), 1, "prior open version at {as_of}");
+        assert_eq!(hit[0].canonical_figi, Some(f.clone()));
+        assert_eq!(hit[0].valid_from, Some(t1));
+        assert_eq!(hit[0].valid_to, None, "the close is not known yet");
+        assert_eq!(hit[0].state, ResolutionState::DeterministicVerified);
+    }
+    for as_of in [t_k, t_after] {
+        let hit = reader
+            .lookup_identifier(&query("LATE", IdentifierKind::Ticker, None, as_of))
+            .await
+            .unwrap();
+        assert!(
+            hit.is_empty(),
+            "closed at t_v once known: {as_of} -> {hit:?}"
+        );
+    }
+}
+
+fn schema_fingerprint(path: &std::path::Path) -> (u32, Vec<(String, String, Option<String>)>) {
+    let db =
+        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+    let uv: u32 = db
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .unwrap();
+    let mut stmt = db
+        .prepare("SELECT type, name, sql FROM sqlite_master ORDER BY type, name")
+        .unwrap();
+    let rows = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    (uv, rows)
+}
+
+/// Item 7e: `open_read_only` on an existing database never creates or migrates anything:
+/// `user_version` and `sqlite_master` are unchanged afterwards. The reader exposes no write
+/// method; the SQLITE_READONLY refusal of its open flags is asserted in
+/// `reader_is_strictly_read_only_and_enforces_scoping_and_limit`.
+#[tokio::test]
+async fn open_read_only_never_migrates_an_existing_database() {
+    let dir = tempfile::tempdir().unwrap();
+
+    // 1. An existing, non-Rosetta database (user_version 7, one table).
+    let plain = dir.path().join("plain.sqlite3");
+    {
+        let db = rusqlite::Connection::open(&plain).unwrap();
+        db.execute_batch(
+            "CREATE TABLE user_notes (id INTEGER PRIMARY KEY, body TEXT);
+             INSERT INTO user_notes (body) VALUES ('x');",
+        )
+        .unwrap();
+        db.pragma_update(None, "user_version", 7u32).unwrap();
+    }
+    let before = schema_fingerprint(&plain);
+    let reader = RosettaReader::open_read_only(&plain).await.unwrap();
+    assert!(
+        reader.snapshot().await.is_err(),
+        "no Rosetta tables are created"
+    );
+    assert!(reader
+        .lookup_identifier(&query(
+            "AAPL",
+            IdentifierKind::Ticker,
+            None,
+            ts("2025-01-01T00:00:00Z")
+        ))
+        .await
+        .is_err());
+    drop(reader);
+    assert_eq!(schema_fingerprint(&plain), before);
+    assert_eq!(before.0, 7);
+
+    // 2. A migrated Entity Master.
+    let cfg = StorageConfig::new(dir.path());
+    let store = StateStore::open(&cfg).await.unwrap();
+    let t1 = ts("2025-01-01T00:00:00Z");
+    let f = figi("BBG000B9XRY4");
+    store
+        .apply(RosettaWriteBatch(vec![
+            RosettaWriteOp::PutInstrumentVersion {
+                at: t1,
+                record: instrument_at(&f, t1, None),
+            },
+        ]))
+        .await
+        .unwrap();
+    drop(store);
+    let before = schema_fingerprint(&cfg.sqlite_path);
+    let reader = RosettaReader::open_read_only(&cfg.sqlite_path)
+        .await
+        .unwrap();
+    assert_eq!(reader.snapshot().await.unwrap().instruments.len(), 1);
+    assert_eq!(
+        reader
+            .lookup_identifier(&query(f.as_str(), IdentifierKind::Figi, None, t1))
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    drop(reader);
+    assert_eq!(schema_fingerprint(&cfg.sqlite_path), before);
+    assert_eq!(before.0, 2);
+}
+
+/// Item 7f (SA-4): exact multi-composite candidates, Verified before Pending, unknown MIC →
+/// empty, and the entity path's redistribution/attribution flags follow screening visibility.
+#[tokio::test]
+async fn sa4_candidates_scoping_ordering_and_entity_attribution() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = StorageConfig::new(dir.path());
+    let store = StateStore::open(&cfg).await.unwrap();
+    let t1 = ts("2025-01-01T00:00:00Z");
+    let t2 = ts("2025-02-01T00:00:00Z");
+    let t3 = ts("2025-03-01T00:00:00Z");
+    let t4 = ts("2025-04-01T00:00:00Z");
+    let isin = "US0378331005";
+    let ns_us = AliasNamespace::Isin(FigiExchCode::parse("US").unwrap());
+    let ns_gr = AliasNamespace::Isin(FigiExchCode::parse("GR").unwrap());
+    let ns_ln = AliasNamespace::Isin(FigiExchCode::parse("LN").unwrap());
+    let f_us = figi("BBG000B9XRY4");
+    let f_gr = figi("BBG000DGZJ27");
+    let f_ln = synth_figi(1);
+    assert!(
+        f_ln < f_us && f_ln < f_gr,
+        "the Pending FIGI sorts first lexically"
+    );
+    let lei = Lei::parse("HWUPKR0MPOU8FGXBT394").unwrap();
+
+    store
+        .apply(RosettaWriteBatch(vec![
+            RosettaWriteOp::OpenAlias(alias_at(
+                &ns_us,
+                isin,
+                &f_us,
+                t1,
+                t1,
+                ResolutionState::DeterministicVerified,
+            )),
+            RosettaWriteOp::OpenAlias(alias_at(
+                &ns_gr,
+                isin,
+                &f_gr,
+                t1,
+                t1,
+                ResolutionState::DeterministicVerified,
+            )),
+            RosettaWriteOp::PutEntityVersion {
+                at: t1,
+                profile: entity_at(42, &lei, t1),
+            },
+        ]))
+        .await
+        .unwrap();
+    let reader = RosettaReader::open_read_only(&cfg.sqlite_path)
+        .await
+        .unwrap();
+
+    // mic: None → exactly the distinct canonicals {US, GR}, one candidate each.
+    let all = reader
+        .lookup_identifier(&query(isin, IdentifierKind::Isin, None, t1))
+        .await
+        .unwrap();
+    let mut got: Vec<Figi> = all
+        .iter()
+        .map(|c| c.canonical_figi.clone().unwrap())
+        .collect();
+    got.sort();
+    let mut want = vec![f_us.clone(), f_gr.clone()];
+    want.sort();
+    assert_eq!(got, want);
+    assert!(all
+        .iter()
+        .all(|c| c.state == ResolutionState::DeterministicVerified && !c.fuzzy));
+
+    // A Pending candidate sorts after every Verified one even though its FIGI sorts first.
+    store
+        .apply(RosettaWriteBatch(vec![RosettaWriteOp::OpenAlias(
+            alias_at(&ns_ln, isin, &f_ln, t1, t2, ResolutionState::Pending),
+        )]))
+        .await
+        .unwrap();
+    let ordered = reader
+        .lookup_identifier(&query(isin, IdentifierKind::Isin, None, t2))
+        .await
+        .unwrap();
+    assert_eq!(ordered.len(), 3);
+    let figis: Vec<Figi> = ordered
+        .iter()
+        .map(|c| c.canonical_figi.clone().unwrap())
+        .collect();
+    assert_eq!(figis, vec![want[0].clone(), want[1].clone(), f_ln.clone()]);
+    assert_eq!(ordered[0].state, ResolutionState::DeterministicVerified);
+    assert_eq!(ordered[1].state, ResolutionState::DeterministicVerified);
+    assert_eq!(ordered[2].state, ResolutionState::Pending);
+    assert!(ordered[2].fuzzy);
+
+    // An unknown MIC searches no scope.
+    assert!(reader
+        .lookup_identifier(&query(isin, IdentifierKind::Isin, Some("ZZZZ"), t2))
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(reader
+        .lookup_identifier(&query("AAPL", IdentifierKind::Ticker, Some("ZZZZ"), t2))
+        .await
+        .unwrap()
+        .is_empty());
+
+    // Entity path: redistributable/attribution follow screening visibility at as_of.
+    store
+        .apply(RosettaWriteBatch(vec![RosettaWriteOp::AppendScreening(
+            sanction_at(&lei, t3),
+        )]))
+        .await
+        .unwrap();
+    let before = reader
+        .lookup_identifier(&query(lei.as_str(), IdentifierKind::Lei, None, t2))
+        .await
+        .unwrap();
+    assert_eq!(before.len(), 1);
+    assert_eq!(before[0].lei, Some(lei.clone()));
+    assert!(before[0].redistributable);
+    assert_eq!(before[0].attribution, None);
+    let after = reader
+        .lookup_identifier(&query(lei.as_str(), IdentifierKind::Lei, None, t4))
+        .await
+        .unwrap();
+    assert_eq!(after.len(), 1);
+    assert!(!after[0].redistributable);
+    assert_eq!(after[0].attribution, Some(OPENSANCTIONS_ATTRIBUTION));
 }
 
 #[tokio::test]
