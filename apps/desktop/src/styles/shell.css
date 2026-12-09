@@ -1507,6 +1507,16 @@
   width: 96px;
 }
 
+/* Third-party chart attribution (SPEC-0020 A7): small, faint, never truncates the metrics. */
+.statusbar__credit {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-faint);
+  font-size: var(--fs-label);
+}
+
 /* ============ New-tab page (screens/03-new-tab.html) ============ */
 .nt {
   position: absolute;

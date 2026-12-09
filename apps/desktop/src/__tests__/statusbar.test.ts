@@ -5,7 +5,7 @@ import { buildRegistry } from "../registry/bootstrap";
 import type { DataHubClient } from "../registry/contracts";
 import type { FreshnessMeta } from "../shell/FreshnessBadge";
 import { DEMO_METRICS } from "../shell/demo/demo-workspace";
-import { readHeapMb } from "../shell/StatusBar";
+import { CHART_CREDIT_SITE, CHART_CREDIT_TEXT, readHeapMb } from "../shell/StatusBar";
 import { countingDataHub } from "../shell/throughput";
 import { clearLogs, getLogger } from "../telemetry/logger";
 import { type Harness, makeShell } from "./ui-helpers";
@@ -128,6 +128,22 @@ describe("status bar", () => {
     getLogger("probe").warn("synthetic warning");
     h.shell.tick();
     expect(h.root.querySelector(".statusbar .err")?.textContent).toBe("synthetic warning");
+  });
+
+  it("carries the TradingView chart credit between the spacer and the issue slot (SPEC-0020 A7)", () => {
+    h = makeShell("16:9", { demo: { screen: "01", frozenWallClockUtc: "2026-12-07T15:45:01Z" } });
+    h.shell.tick();
+    const bar = h.root.querySelector(".statusbar");
+    const credit = bar?.querySelector(".statusbar__credit");
+    expect(credit?.textContent).toBe(CHART_CREDIT_TEXT);
+    expect(credit?.textContent).toContain("TradingView Lightweight Charts");
+    expect(credit?.textContent).toContain("tradingview.com");
+    expect(credit?.getAttribute("title")).toBe(CHART_CREDIT_SITE);
+    // Exactly one credit, after the spacer and before the issue button, and not counted as a metric segment.
+    expect(bar?.querySelectorAll(".statusbar__credit")).toHaveLength(1);
+    expect(credit?.previousElementSibling?.classList.contains("sp")).toBe(true);
+    expect(credit?.nextElementSibling?.classList.contains("err")).toBe(true);
+    expect(credit?.classList.contains("seg-i")).toBe(false);
   });
 
   it("Mem reads performance.memory through a typed guard", () => {

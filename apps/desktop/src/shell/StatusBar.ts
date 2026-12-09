@@ -1,5 +1,5 @@
 // Status bar (20px, SPEC-0020 §4.13), in the order of screens/01-launchpad.html:
-//   <n> panels · Layout <preset> · ● DataHub <n> upd/s · Mem <n> MB ··· last warn/error | No errors · [96px slot]
+//   <n> panels · Layout <preset> · ● DataHub <n> upd/s · Mem <n> MB ··· chart credit · last warn/error | No errors · [96px slot]
 import { fmtNumber } from "../ui/format";
 
 export interface StatusBarState {
@@ -13,6 +13,16 @@ export interface StatusBarState {
   /** Last warn/error telemetry message, if any. */
   lastIssue: string | undefined;
 }
+
+/**
+ * Third-party chart attribution (owner decision 2026-12-09, SPEC-0020 A7): the price charts use
+ * TradingView Lightweight Charts (Apache-2.0). Its NOTICE asks for an attribution and a link to
+ * tradingview.com where users can see it; the on-chart logo stays off (`attributionLogo: false`),
+ * so this small, permanent status-bar credit carries it instead. The site is written without a
+ * scheme: production sources carry no http(s) URL (SPEC-0020 §4.1 rule 5).
+ */
+export const CHART_CREDIT_TEXT = "Charts by TradingView Lightweight Charts™ · tradingview.com";
+export const CHART_CREDIT_SITE = "www.tradingview.com";
 
 interface PerformanceWithMemory {
   memory?: { usedJSHeapSize?: unknown };
@@ -62,13 +72,17 @@ export class StatusBar {
     m.append(document.createTextNode("Mem "), this.memB);
     const sp = document.createElement("span");
     sp.className = "sp";
+    const credit = document.createElement("span");
+    credit.className = "statusbar__credit";
+    credit.textContent = CHART_CREDIT_TEXT;
+    credit.title = CHART_CREDIT_SITE;
     this.issue = document.createElement("button");
     this.issue.type = "button";
     this.issue.className = "seg-i err";
     this.issue.addEventListener("click", () => opts.onNotifications(this.issue));
     const slot = document.createElement("span");
     slot.className = "statusbar__slot";
-    el.append(p, l, d, m, sp, this.issue, slot);
+    el.append(p, l, d, m, sp, credit, this.issue, slot);
     this.el = el;
   }
 
