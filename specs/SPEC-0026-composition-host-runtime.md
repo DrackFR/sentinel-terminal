@@ -186,7 +186,7 @@ Everything else in §2 "Protected" stays protected. In particular, `apps/desktop
 #### 0.5.2 Process, CLI and storage profile
 - **Supervised mode only in M1** (all platforms). `--mode daemon` returns exit `2` with `HostError::UnsupportedMode("daemon mode arrives in SPEC-0026 M2")`; on Windows the §4.2 message stays.
 - **New mandatory flag `--profile prod|dev|test`** in `serve`. The host builds `StorageConfig::for_profile(profile, data_root)` (SPEC-0027 §4.1) and calls `verify_isolation()` before it touches the disk: no `create_dir_all`, lock, temp file or connection before it. A refusal exits `2` with the storage message, and no file is created. The supervisor passes exactly the profile and data root the desktop resolved (SPEC-0027 A3; SPEC-0006 A4 §A4.1.2). Passing `--profile` is not a secret and may be logged.
-- **Boot sequence (M1):** §4.6.1 item 1 without `LlmService`, the recorder and the Rosetta maintenance task (the task is added by M1-R), plus `ParquetWriter::from_config(&config).await?` (SA-9; never `ParquetWriter::new`, so the storage-side isolation check also applies). `StateStore::open` takes the **shared** state lock (SPEC-0027 A2).
+- **Boot sequence (M1):** §4.6.1 item 1 without `LlmService`, the recorder, the Rosetta maintenance task (added by M1-R) and the `boot_epoch_ms` step. `boot_epoch_ms` serves only live envelope sequencing, so it arrives with M2, and M1 never renames a file over an existing one. M1 adds `ParquetWriter::from_config(&config).await?` (SA-9; never `ParquetWriter::new`, so the storage-side isolation check also applies). `StateStore::open` takes the **shared** state lock (SPEC-0027 A2).
 - **`HostConfig` (M1 fields):** `shutdown_grace_ms`, `max_concurrent_connections` and the `rosetta_*` fields are as in §4.2. `heartbeat_interval_ms` keeps its default of `5_000`, but its M1 range is `1_000..=5_000`, so the desktop's fixed 15 s silence cutoff (SPEC-0006 A4.1.3) is always at least 3 intervals. New in M1:
   - `ohlcv_sync_cooldown_ms: u32`, default `900_000` (15 min), range `0..=86_400_000`;
   - `ohlcv_max_concurrent_jobs: u8`, default `2`, range `1..=8`;
@@ -231,6 +231,11 @@ Everything else in §2 "Protected" stays protected. In particular, `apps/desktop
 - **Second check after the fetch.**
   - `transform_data(raw, resolver)` must return `ProviderOutput::OhlcvBars { figi, .. }` with `figi` equal to the requested FIGI. A `ProviderError::Unresolved` from `transform_data` (how brapi, Tiingo and EODHD report a mismatch on `main`, e.g. `src/brapi/mod.rs:589-599`), or a different `figi`, fails the job with `IDENTITY_MISMATCH`, and nothing is written.
   - COTAHIST resolves `CODNEG` per row, so a mismatch shows up there as zero bars for the FIGI (`row_count = 0`).
+- **Which FIGI is stored.** The vendor EOD series of the M1 routes are exchange or consolidated daily series. The host stores them only under the requested FIGI, and that FIGI must be the listing family's **canonical** FIGI (SPEC-0025 `FigiFamily.canonical`, the topic key). The listing check compares canonical FIGIs, so an exchange-level or share-class alias is canonicalized by SPEC-0025 before the comparison and never becomes a second storage key.
+- **Price basis (D3, binding).** M1 persists only bars whose prices the producer read from the vendor's **as-traded** fields.
+  - **brapi.** The host runs the TET steps itself: `transform_query`, `extract_raw`, then the public `Brapi::parse_bundle(&raw, resolver)`. It reads `BrapiOutput.bar_basis`. If the basis is `BarBasis::ReconstructedFromAdjusted` (brapi refused `includeRaw`, or a row had no `raw*` fields), the job fails with **`PRODUCER_BASIS`** and writes nothing. The reason: the reconstruction multiplies adjusted prices by share steps taken "whatever its known_at" (`src/brapi/mod.rs:405-420`), so a split announced for a future ex-date would be built into stored "raw" history. Such a bar could never be corrected later (§0.5.6 step 3, SA-7 earliest-capture dedup). The generic `DataProvider::transform_data` (`:875-885`) drops `bar_basis`, so M1 never calls it for brapi.
+  - **Tiingo and EODHD** read only the unadjusted `open/high/low/close/volume` and never the `adj*` or `adjusted_close` fields (`global/tiingo/mod.rs:6-9`, `global/eodhd/mod.rs:15-17`). **COTAHIST** is the exchange's own as-traded file.
+  - The M1.1 handoff re-checks these four facts against `main` at branch time and records them. A connector whose basis cannot be shown to be as-traded is not routed.
 
 #### 0.5.5 `provider.trigger_sync` for `ohlcv_daily` (demand-driven ingestion)
 
@@ -264,11 +269,13 @@ pub enum SyncState { Accepted, Joined, Fresh }
   2. **Route** (`NO_ROUTE`). See the table below.
   3. **Credentials and opt-in** (`VAULT_LOCKED`, `MISSING_CREDENTIAL`, `OPT_IN_REQUIRED`). This is a local check with no vendor call.
   4. **Identity** (`IDENTITY_UNVERIFIED`, `IDENTITY_UNAVAILABLE`; §0.5.4). This runs for every request, including one that will join a running job.
-  5. **Freshness short-cut** (`Fresh`).
+  5. **Need and freshness** (`Fresh`). The host computes the request's **need**, the labels it would add ("Window" below). An empty need returns `Fresh`, with no vendor call and no event, whether or not `force` is set.
   6. **Single-flight and queue** (`Joined`, `Accepted` or `BUSY`):
-     - at most one job per FIGI runs at a time;
-     - at most `ohlcv_job_queue_capacity` jobs are queued, and at most `ohlcv_max_concurrent_jobs` run at once;
-     - the map sits behind a `std::sync::Mutex` that is never held across `.await` (S2).
+     - At most one job per FIGI runs at a time.
+     - A request whose need lies inside the fetch window of the running job for that FIGI returns `Joined` with that job's `job_id`.
+     - Otherwise the request is merged into the FIGI's single **pending follow-up job**, whose need is the union of every merged need. It returns `Accepted` with the follow-up's `job_id`, and the follow-up starts when the running job ends. It is never dropped because a narrower job happens to be running.
+     - At most `ohlcv_job_queue_capacity` jobs are queued, and at most `ohlcv_max_concurrent_jobs` run at once.
+     - The maps sit behind a `std::sync::Mutex` that is never held across `.await` (S2).
 - **Route table** (`src/ingest/route.rs`, host-owned constants, unit-tested). Every token below is accepted by SPEC-0025 §4.1.4. Any other token gives `NO_ROUTE`.
 
   | `exchange` tokens | Providers, in order | `BarClock` | Session calendar | `region` |
@@ -281,8 +288,15 @@ pub enum SyncState { Accepted, Joined, Fresh }
 - **Freshness short-cut.**
   - The **latest knowable label** `L*` is the largest `00:00:00Z` label whose `bar_known_at_ns(·, route_clock) <= requested_at`. That is `00:00Z` of (the civil date of `requested_at` in the exchange zone) − 1 day.
   - The **latest knowable session** `S*` is the last session `≤ L*` in the route's session calendar.
-  - If `force == false` and either the stored coverage (§0.5.6) has `max ≥ S*`, or a job for this FIGI completed less than `ohlcv_sync_cooldown_ms` ago (in memory), the host returns `Fresh`, with no vendor call and no event.
-  - Coverage is read from disk, so the short-cut survives a restart. A calendar error (a year outside the table) disables the short-cut, so the host never assumes freshness.
+  - The need has two sides, computed against the stored coverage `[min, max]` read from disk:
+    - **catch-up**: the labels in `(max, min(end_label, S*)]`;
+    - **backfill**: the labels in `[start_label, min)`. It is empty when `start` is absent and coverage exists, or when `start ≥ min`.
+
+    Without coverage the need is the whole window.
+  - **The catch-up side is empty** when coverage has `max ≥ S*`, or, unless `force` is set, when a job for this FIGI completed less than `ohlcv_sync_cooldown_ms` ago (kept in memory). **The cooldown never empties the backfill side**: an older `start` is always fetched.
+  - `Fresh` therefore means "the stored bars already cover what this request asks for", never "something was fetched recently".
+  - Coverage is read from disk, so the result survives a restart. A calendar error (a year outside the table) makes `S*` unknown. The catch-up side then uses `end_label`, so the host never assumes freshness.
+  - **Failure cooldown.** After a job fails with `PRODUCER_STAMP`, `PRODUCER_DUPLICATE`, `PRODUCER_BASIS` or `IDENTITY_MISMATCH`, any request for the same `(FIGI, provider)` within `ohlcv_sync_cooldown_ms` is refused with that code and makes no vendor call, `force` included. This stops a broken producer from being retried in a loop.
 - **Vendor symbol.** Built from the verified listing:
   - brapi and Tiingo use `ticker` as is;
   - EODHD uses `EodhdSymbol::new(&ticker, "US", CurrencyCode::parse("USD")?)`;
@@ -294,7 +308,7 @@ pub enum SyncState { Accepted, Joined, Fresh }
 - **Window.**
   - `end_label = min(end or L*, L*)`.
   - Without coverage, `start_label` is `start`, or else `end_label` minus `ohlcv_default_history_years`.
-  - With coverage `[min, max]`, the labels to add are `(max, end_label]` (catch-up) and, when `start < min`, `[start, min)` (backfill). Nothing inside `[min, max]` is ever re-fetched for storage.
+  - With coverage `[min, max]`, the **labels to add** are exactly the need: catch-up and backfill, as defined under "Freshness short-cut". Nothing inside `[min, max]` is ever re-fetched for storage.
   - **Fetch window:** one `ProviderRequest { topic: MarketQuote(figi), as_of_date: requested_at, start: <first label needed>, end: L* }`. The window always ends at `L*`, because brapi's `range` is relative to today and sized from the window length (`range_for`, `src/brapi/mod.rs:442`), so a window ending in the past would return recent bars only. The labels outside the two sets above are dropped by §0.5.6 step 3.
   - **COTAHIST** rejects cross-year windows (`official/b3_cotahist/mod.rs:278`), so it is fetched as calendar-year chunks:
     - catch-up chunks in **ascending** year order;
@@ -307,7 +321,12 @@ pub enum SyncState { Accepted, Joined, Fresh }
 
 For each provider output (each COTAHIST chunk, otherwise the one window), **in this order**, before any write:
 
-1. **Daily-label convention (CS-35-13).** Every bar must have `timestamp_ns % 86_400_000_000_000 == 0`. Otherwise the whole job fails with `PRODUCER_STAMP`, and nothing more is written. The host never re-stamps a vendor bar: re-stamping belongs to the producer (F-BR for brapi).
+1. **Daily-label convention (CS-35-13) and session check.** These apply to every bar inside the labels to add. Bars outside them are dropped first and counted under step 3, so they can never fail a job.
+   - The label must satisfy `timestamp_ns % 86_400_000_000_000 == 0`.
+   - Its UTC date must be a **session** in the route's calendar: `sentinel_core::calendar::B3Sessions::is_session` for the B3 route, and the XNYS market calendar for the US route.
+   - A label that fails either check fails the whole job with `PRODUCER_STAMP`, and nothing more is written. A weekend or holiday label is a mis-stamped bar: a Sunday label would carry a `known_at` before the real session even opened, which is a one-day look-ahead.
+   - A calendar error for that year (outside the calendar's table, e.g. B3 before 1998) skips the session check for that label only, counted in `host_ohlcv_calendar_unchecked`.
+   - The host never re-stamps a vendor bar: re-stamping belongs to the producer (F-BR for brapi).
 2. **Forming-bar filter (D3).**
    - `known_at_ns = bar_known_at_ns(bar, route_clock)`. Bars with `known_at_ns > min(requested_at, captured_at)` are dropped and counted in `host_ohlcv_forming_dropped`. `captured_at` is the host clock read when `extract_raw` returned.
    - The `min` keeps the bound valid even if the wall clock steps backward between the two reads, so every kept bar also passes storage's own `known_at_ns <= captured_at` check (SPEC-0003 A2).
@@ -319,9 +338,12 @@ For each provider output (each COTAHIST chunk, otherwise the one window), **in t
    - Steps 3 and 4 run under the job's per-FIGI single-flight slot, so no other host job can write the FIGI between the coverage read and the write.
 5. **Bookkeeping.** `StateStore::put_ingestion_job(IngestionJob { job_id, provider_id, status, updated_at })` at each transition (`queued`, `running`, `completed`, `failed`). Then exactly one terminal push:
    - `HostEvent::DataReady { job_id, provider_id, dataset: "ohlcv_daily", partition_paths, row_count, completed_at }`, with paths relative to `parquet_root`, **or**
-   - `HostEvent::JobFailed { .. }`, with one of these job codes: `UPSTREAM`, `RATE_LIMITED`, `PRODUCER_STAMP`, `PRODUCER_DUPLICATE`, `IDENTITY_MISMATCH`, `STORAGE`, `CANCELLED`, `HOST_SHUTTING_DOWN`.
+   - `HostEvent::JobFailed { .. }`, with one of these job codes: `UPSTREAM`, `RATE_LIMITED`, `PRODUCER_STAMP`, `PRODUCER_DUPLICATE`, `PRODUCER_BASIS`, `IDENTITY_MISMATCH`, `STORAGE`, `CANCELLED`, `HOST_SHUTTING_DOWN`, `HOST_RESTARTED`.
 
    A job that keeps zero bars completes with `row_count = 0` and no partition.
+   - Coverage on disk is the source of truth. If the bookkeeping write fails after a partition was committed, the host still pushes `DataReady` and logs the bookkeeping failure, redacted.
+   - At boot, the host marks every `queued` or `running` row left by an earlier run as `failed` with code `HOST_RESTARTED`, before it accepts connections.
+   - A job whose need is empty makes **zero** vendor requests.
 
 All Parquet work goes through `ParquetWriter`, which runs inside `spawn_blocking` (S2). The host never opens `analytical.duckdb` (§4.4.3, SA-9). No frame carries bar rows. Every response or event is a small control payload, so S3/D4 hold with zero analytical JSON.
 
@@ -371,7 +393,13 @@ Everything listed for M2 in §0.2. Also out of scope: intraday bars in `raw_ohlc
 - [ ] **D3, host filter, through the `OhlcvSource` double** (a producer that ignores `end` and has no guard):
   - a `2026-03-02` daily bar offered with `requested_at = 2026-03-03T02:59:59Z` is dropped, and `host_ohlcv_forming_dropped = 1`;
   - with a fake clock that reads `captured_at = requested_at − 1 s` (a backward step), a bar with `known_at = requested_at` is dropped and the write succeeds.
-- [ ] **Producer stamp.** Through the double, a daily bar at `2026-03-02T13:00:00Z` fails the job with `PRODUCER_STAMP`, and the partition file set is unchanged.
+- [ ] **Producer stamp and session check.** Through the double:
+  - a daily bar at `2026-03-02T13:00:00Z` fails the job with `PRODUCER_STAMP`;
+  - a bar labelled `2026-03-01T00:00:00Z` (a Sunday) on route `B3` fails with `PRODUCER_STAMP`;
+  - a bar labelled `2026-02-17T00:00:00Z` (Carnival Tuesday, no B3 session) fails with `PRODUCER_STAMP`.
+
+  In each case the partition file set is unchanged. A bad label outside the labels to add is dropped and does not fail the job. A repeat request within the cooldown returns `PRODUCER_STAMP` with zero vendor requests.
+- [ ] **Price basis.** A scripted brapi response without `raw*` fields (`bar_basis = ReconstructedFromAdjusted`) fails the job with `PRODUCER_BASIS`, and no file is written. A response with `raw*` fields (`VendorRaw`) is persisted.
 - [ ] **No overlap.** Two syncs with overlapping vendor windows leave each label stored exactly once, so `query_raw_ohlcv_arrow` returns strictly increasing `timestamp_ns`. The second job's `row_count` equals the number of new labels only.
 - [ ] **Year split and contiguity.**
   - A window `2025-12-29 … 2026-01-05` writes exactly two partition files (years 2025 and 2026), and `DataReady.partition_paths` names both.
@@ -381,6 +409,10 @@ Everything listed for M2 in §0.2. Also out of scope: intraday bars in `raw_ohlc
   - A ninth call inside the cooldown returns `Fresh` with zero requests, and `force = true` starts a new job.
   - With route `B3` and stored coverage `max = 2026-03-06` (a Friday), a non-forced call at `requested_at = 2026-03-09T12:00:00Z` (Monday; `L* = 2026-03-08`, `S* = 2026-03-06`) returns `Fresh` with zero requests. The same holds after a host restart.
   - With coverage `max = 2026-02-13`, a call at `2026-02-18T12:00:00Z` (`L* = 2026-02-17`, the Carnival Tuesday; `S* = 2026-02-13` per the B3 calendar) returns `Fresh`.
+  - **Backfill is never short-circuited.** With coverage `[2021-03-08, 2026-03-06]`, a request with `start = 2015-01-01` at `2026-03-09T12:00:00Z` returns `Accepted`, inside the cooldown too, and stores labels before `2021-03-08` only.
+  - **Join only when covered.** While a catch-up-only job runs, a request with an earlier `start` returns `Accepted` with a different `job_id` (the follow-up), not `Joined`. When both have ended, coverage reaches the earlier `start`.
+  - A `force = true` request whose need is empty returns `Fresh` with zero vendor requests.
+  - After a host restart with a `running` row in `ingestion_jobs`, that row reads `failed` / `HOST_RESTARTED`.
 - [ ] **Routing, credentials and opt-in.**
   - `B3` with a locked vault and COTAHIST not opted in → `VAULT_LOCKED`, zero requests and one `ProviderHealthChanged`.
   - Unlocked vault with no `brapi` key and no opt-in → `MISSING_CREDENTIAL`.
