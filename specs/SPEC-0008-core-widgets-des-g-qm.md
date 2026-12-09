@@ -80,7 +80,7 @@
 > **Amendment A3 (2026-12-09, Architect — Wave 4 screens unblock; audited against `main` @ `441e81f`):** the body is corrected in place. This block lists every change and why.
 > - **A3.1 — Erratum: Perspective package names (§4.0, Q4).**
 >   - *Names.* Upstream deprecated `@finos/perspective`, `@finos/perspective-viewer` and `@finos/perspective-viewer-datagrid`: "This package is no longer maintained. Please upgrade to @perspective-dev/client" (npm deprecation notice). Their successors are `@perspective-dev/client`, `@perspective-dev/viewer` and `@perspective-dev/viewer-datagrid`, version 5.x (5.12.0 on 2026-12-09). §4.0 and Q4 now name them. Earlier amendment blocks keep the old names as history.
->   - *API.* The 5.x API notes that `QM` relies on live in SPEC-0020 §4.15 (its Amendment A3.1). Only the shared engine registers the WebAssembly binaries and starts the worker. The engine, not the pack, loads `@perspective-dev/viewer` and `@perspective-dev/viewer-datagrid` (custom element and Datagrid plugin), so the pack never depends on import order. The pack creates a `<perspective-viewer>` only after `acquirePerspective()` resolves. `viewer.load(table)` and `table.update(arrowBuffer)` keep their 3.x meaning.
+>   - *API.* The 5.x API notes that `QM` relies on live in SPEC-0020 §4.15 (its Amendment A3.1). Only the shared engine registers the WebAssembly binaries and starts the worker. The engine, not the pack, loads `@perspective-dev/viewer` and `@perspective-dev/viewer-datagrid` (custom element and Datagrid plugin), so the pack never depends on import order. The pack creates a `<perspective-viewer>` only after `acquirePerspective()` resolves. The pack loads and restores its viewer only through the engine's `restorePerspectiveViewer(viewer, lease, config)` (SPEC-0020 A6.1; the former `viewer.load(table)` wording is superseded), and `table.update(arrowBuffer)` keeps its 3.x meaning.
 >   - *No embedded agent.* The pack never calls the viewer's embedded LLM agent (`agentConfig`, `agentPrompt`). AI reaches data only through SPEC-0012.
 >   - *License gate.* Decided: the two MPL-2.0 packages pulled by `@perspective-dev/viewer` are accepted per package (SPEC-0020 A3.1, Tech Lead, PR #57). `main` pins the 5.12.0 set. The §4.0 rule "STOP if a package is absent at branch time" applies unchanged.
 > - **A3.2 — M2 merges first, and `QM` uses the shared engine (header, §2, §3, §4.0, §4.2, §4.5, §7; Tech Lead routing decision, 2026-12-09).**
@@ -797,7 +797,7 @@ shot "${A}AVGO%20GIP" 04-gip
   - every `periodKey` vector passes, and a non-ascending input throws `RangeError`;
   - `joinAsOf` and `joinFlow` reproduce their vectors;
   - no module outside `chart/core/**` and `__tests__/**` imports `core/join.ts` (asserted by a test that scans the imports);
-  - `minorUnit` matches its table, and DES shows `Market Cap` 23,450,000 GBP for the `GBp` fixture with the conversion in its tooltip.
+  - `minorUnit` matches its table, and DES shows `Market Cap` in compact form (`23.45M GBP`) for the `GBp` fixture, with the exact value 23,450,000 GBP and the conversion in its tooltip.
 - [ ] **Drawing model (A2, §4.4.2):**
   - the `logicalOf`/`timeOf` vectors (13/3, 126/11, 11/7) hold to 1e-12, and round trips hold to 1e-6 s;
   - the bar-index move vector lands on Mon 2026-11-09;

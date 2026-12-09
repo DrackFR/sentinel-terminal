@@ -1,7 +1,8 @@
 /* Shared Perspective engine theme (SPEC-0020 §4.15): perspective-viewer custom properties mapped to
    UI 2.0 tokens. Token variables only (static rules 1-8). Mirrors PERSPECTIVE_THEME in perspective.ts.
    A6.2/A6.3: every key has a 5.12.0 reader; the viewer's interface font property maps to the UI font.
-   The header type, the hover fill and the selection are drawn by the grid sheet (perspective-grid.css). */
+   The header type, the hover fill and the selection are drawn by the grid sheet (perspective-grid.css).
+   The one non-token value hides the viewer's own status bar (`#status_bar`). */
 perspective-viewer {
   --psp--background-color: var(--surface);
   --psp--color: var(--text);
@@ -18,6 +19,7 @@ perspective-viewer {
   --psp-column-selector--font-size: var(--fs-label);
   --psp-warning--color: var(--warn);
   --psp-error--color: var(--down);
+  --psp-status-bar--display: none;
 }
 
 /* The Datagrid's own shadow stylesheet re-declares these two on its regular-table, which beats inheritance.

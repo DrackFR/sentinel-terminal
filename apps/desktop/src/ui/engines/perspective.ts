@@ -34,8 +34,9 @@ export interface PerspectiveLease {
 /** perspective-viewer CSS custom properties mapped to UI 2.0 tokens (A6.2: panel --surface under a transparent header,
  *  20px rows, --line-soft row rules and hover rule, no zebra, --up/--down text; A6.3: interface font --font-ui).
  *  The header type, the hover fill and the selection are drawn by the A6.2 grid sheet, not by properties.
- *  Mirrors `perspective.css` (parity-tested); packs may also apply it through CSSOM `style.setProperty`. */
-export const PERSPECTIVE_THEME: Readonly<Record<`--${string}`, `var(--${string})`>> = Object.freeze({
+ *  Mirrors `perspective.css` (parity-tested); packs may also apply it through CSSOM `style.setProperty`.
+ *  The one non-token value hides the viewer's own status bar (`#status_bar`). */
+export const PERSPECTIVE_THEME: Readonly<Record<`--${string}`, `var(--${string})` | "none">> = Object.freeze({
   "--psp--background-color": "var(--surface)",
   "--psp--color": "var(--text)",
   "--psp-inactive--color": "var(--text-faint)",
@@ -51,6 +52,7 @@ export const PERSPECTIVE_THEME: Readonly<Record<`--${string}`, `var(--${string})
   "--psp-column-selector--font-size": "var(--fs-label)",
   "--psp-warning--color": "var(--warn)",
   "--psp-error--color": "var(--down)",
+  "--psp-status-bar--display": "none",
 });
 
 /** Bounded worker start (round 2): a worker that never answers is a failure, not a slow machine. */
