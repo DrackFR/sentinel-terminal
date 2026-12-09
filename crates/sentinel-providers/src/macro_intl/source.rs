@@ -16,10 +16,9 @@ use sentinel_core::{
 use super::address::{GlobalAddress, GlobalSeriesResolver};
 use super::error::{map_gateway_error, MacroIntlError};
 use super::model::{
-    CaptureDiagnostics, FreshnessHint, IntlObservation, ObsWindow, SeriesCapture, SeriesMeta,
-    SourceStamp,
+    CaptureDiagnostics, FreshnessHint, ObsWindow, SeriesCapture, SeriesMeta, SourceStamp,
 };
-use super::pit::PriorRow;
+use super::pit::{Assembled, PriorRow};
 use crate::error::ProviderError;
 use crate::http::{GatewayRequest, HttpGateway};
 
@@ -174,20 +173,22 @@ pub(crate) fn wrong_target(provider: &'static str) -> MacroIntlError {
 }
 
 /// Builds the capture and its freshness hint (§4.3.3).
+///
+/// The hint uses the latest emittable observation **before** the window filter, so a
+/// capture with a historical window of a current series is not reported as lagging.
 pub(crate) fn finish_capture(
     address: &GlobalAddress,
     meta: SeriesMeta,
-    observations: Vec<IntlObservation>,
+    assembled: Assembled,
     captured_at: Timestamp,
     stamp: Option<SourceStamp>,
     diagnostics: CaptureDiagnostics,
 ) -> SeriesCapture {
-    let latest = observations.last().map(|o| o.obs.observation_date);
-    let freshness = FreshnessHint::compute(meta.frequency, latest, captured_at);
+    let freshness = FreshnessHint::compute(meta.frequency, assembled.latest_emittable, captured_at);
     SeriesCapture {
         address: address.clone(),
         meta,
-        observations,
+        observations: assembled.observations,
         captured_at,
         stamp,
         diagnostics,

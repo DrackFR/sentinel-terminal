@@ -412,16 +412,27 @@ fn resolve_known_at(
     }
 }
 
+/// Output of [`assemble`].
+#[derive(Debug)]
+pub(crate) struct Assembled {
+    /// Stamped rows inside the window, sorted by date.
+    pub observations: Vec<IntlObservation>,
+    /// Latest `observation_date` of every emittable decoded row, taken **before** the
+    /// window filter, so the freshness hint does not depend on the window (§4.3.3).
+    pub latest_emittable: Option<Date>,
+}
+
 /// Sorts, de-duplicates, windows and stamps the decoded rows (§4.3.2, §4.4).
 pub(crate) fn assemble(
     ctx: &AssembleCtx<'_>,
     mut rows: Vec<DraftRow>,
     diag: &mut CaptureDiagnostics,
-) -> Result<Vec<IntlObservation>, MacroIntlError> {
+) -> Result<Assembled, MacroIntlError> {
     rows.sort_by_key(|r| r.date);
     if rows.windows(2).any(|w| w[0].date == w[1].date) {
         return Err(MacroIntlError::parse(ctx.provider, "duplicate period"));
     }
+    let latest_emittable = rows.last().map(|r| r.date);
     let usable = match ctx.stamp {
         Some(s) if s.upper_bound > ctx.captured_at => {
             diag.stamp_after_capture = 1;
@@ -496,7 +507,10 @@ pub(crate) fn assemble(
         });
     }
     diag.emitted = u32::try_from(out.len()).unwrap_or(u32::MAX);
-    Ok(out)
+    Ok(Assembled {
+        observations: out,
+        latest_emittable,
+    })
 }
 
 #[cfg(test)]
@@ -569,7 +583,9 @@ mod tests {
             })
             .collect();
             let mut diag = CaptureDiagnostics::default();
-            let out = assemble(&ctx, rows.clone(), &mut diag).unwrap();
+            let out = assemble(&ctx, rows.clone(), &mut diag)
+                .unwrap()
+                .observations;
             for (o, r) in out.iter().zip(&rows) {
                 assert_eq!(o.basis, kind);
                 let expected = capture_vintage(
@@ -625,7 +641,9 @@ mod tests {
             parse_stamp: parse,
         };
         let mut diag = CaptureDiagnostics::default();
-        let mut out = assemble(&ctx, vec![row(value)], &mut diag).unwrap();
+        let mut out = assemble(&ctx, vec![row(value)], &mut diag)
+            .unwrap()
+            .observations;
         (out.remove(0), diag)
     }
 
@@ -1047,7 +1065,9 @@ mod tests {
             parse_stamp: |_| None,
         };
         let mut diag = CaptureDiagnostics::default();
-        let out = assemble(&ctx, vec![row(1.0)], &mut diag).unwrap();
+        let out = assemble(&ctx, vec![row(1.0)], &mut diag)
+            .unwrap()
+            .observations;
         assert!(out[0].flags.projection && out[0].flags.projection_by_period);
         assert!(out[0].obs.is_preliminary);
         assert_eq!(out[0].flags.raw, "");

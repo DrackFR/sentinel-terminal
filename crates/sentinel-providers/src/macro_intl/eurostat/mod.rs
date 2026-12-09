@@ -124,7 +124,7 @@ impl EurostatProvider {
             window,
             parse_stamp: eurostat_stamp,
         };
-        let observations = assemble(&ctx, drafts, &mut diag)?;
+        let assembled = assemble(&ctx, drafts, &mut diag)?;
 
         let mut dimensions = series.dimensions;
         if let Some((_, note)) = DISCONTINUED.iter().find(|(d, _)| d == flow) {
@@ -154,7 +154,7 @@ impl EurostatProvider {
         Ok(finish_capture(
             addr,
             meta,
-            observations,
+            assembled,
             captured_at,
             stamp,
             diag,

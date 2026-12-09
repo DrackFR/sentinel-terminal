@@ -131,7 +131,8 @@ pub struct CaptureDiagnostics {
 /// D5 freshness hint (§4.3.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FreshnessHint {
-    /// Latest `observation_date` captured.
+    /// Latest emittable `observation_date` the source served, taken before the window
+    /// filter (independent of the request window).
     pub latest_observation: Option<Date>,
     /// The series lags its frequency's maximum release lag (or is empty).
     pub lagging: bool,

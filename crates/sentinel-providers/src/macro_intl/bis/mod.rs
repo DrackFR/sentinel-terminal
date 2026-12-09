@@ -101,7 +101,7 @@ impl BisProvider {
             window,
             parse_stamp: |_| None,
         };
-        let observations = assemble(&ctx, drafts, &mut diag)?;
+        let assembled = assemble(&ctx, drafts, &mut diag)?;
 
         let attrs = &series.attrs;
         let mut dimensions = series.dimensions.clone();
@@ -137,7 +137,7 @@ impl BisProvider {
         Ok(finish_capture(
             addr,
             meta,
-            observations,
+            assembled,
             captured_at,
             None,
             diag,

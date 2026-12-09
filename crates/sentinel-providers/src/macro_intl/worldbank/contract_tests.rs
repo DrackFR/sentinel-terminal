@@ -281,6 +281,54 @@ async fn vintage_is_independent_of_the_window() {
     assert_eq!(t.requests().len(), 5);
 }
 
+/// §4.3.3: freshness is computed from the latest emittable observation before the
+/// window filter, so a historical window of a current series is not `Stale`.
+#[tokio::test]
+async fn narrow_window_keeps_freshness_of_the_series() {
+    let (t, g) = scripted();
+    push_pages(&t, "wb_series_page2.json");
+    t.push(ok_fixture("wb_meta_ccby.json"));
+    push_pages(&t, "wb_series_page2.json");
+    let p = provider(g);
+    let all = capture(&t, &p, GDP_BRA, ObsWindow::ALL).await.unwrap();
+    assert!(!all.freshness.lagging);
+    assert_eq!(all.freshness.latest_observation, Some(date(2025, 1, 1)));
+
+    let narrow = capture(
+        &t,
+        &p,
+        GDP_BRA,
+        ObsWindow {
+            start: None,
+            end: Some(date(2023, 12, 31)),
+        },
+    )
+    .await
+    .unwrap();
+    assert_capture_invariants(&narrow);
+    let dates: Vec<_> = narrow
+        .observations
+        .iter()
+        .map(|o| o.obs.observation_date)
+        .collect();
+    assert_eq!(dates, vec![date(2023, 1, 1)]);
+    // 2023 alone would be lagging (A: more than 730 days after 2024-01-01).
+    assert!(
+        crate::macro_intl::model::FreshnessHint::compute(
+            narrow.meta.frequency,
+            Some(date(2023, 1, 1)),
+            narrow.captured_at
+        )
+        .lagging
+    );
+    assert_eq!(narrow.freshness, all.freshness);
+    assert!(!narrow.freshness.lagging);
+    assert_eq!(
+        narrow.freshness.badge(),
+        sentinel_core::FreshnessBadge::DelayedEod
+    );
+}
+
 #[tokio::test]
 async fn gateway_errors_map_per_spec() {
     for (resp, want) in [

@@ -360,7 +360,7 @@ impl DbnomicsProvider {
             window,
             parse_stamp: dbnomics_stamp,
         };
-        let observations = assemble(&ctx, drafts, &mut diag)?;
+        let assembled = assemble(&ctx, drafts, &mut diag)?;
         let mut notes = Vec::new();
         if is_mixed_projection_source(PROVIDER, provider, dataset) {
             notes.push(MIXED_HISTORY_PROJECTION);
@@ -384,7 +384,7 @@ impl DbnomicsProvider {
         Ok(finish_capture(
             addr,
             meta,
-            observations,
+            assembled,
             captured_at,
             stamp,
             diag,

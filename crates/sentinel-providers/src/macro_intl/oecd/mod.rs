@@ -103,7 +103,7 @@ impl OecdProvider {
             window,
             parse_stamp: |_| None,
         };
-        let observations = assemble(&ctx, drafts, &mut diag)?;
+        let assembled = assemble(&ctx, drafts, &mut diag)?;
         let mut notes = Vec::new();
         if is_mixed_projection_source(PROVIDER, "", flow) {
             notes.push(MIXED_HISTORY_PROJECTION);
@@ -127,7 +127,7 @@ impl OecdProvider {
         Ok(finish_capture(
             addr,
             meta,
-            observations,
+            assembled,
             captured_at,
             None,
             diag,

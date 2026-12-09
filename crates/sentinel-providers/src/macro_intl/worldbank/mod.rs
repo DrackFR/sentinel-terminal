@@ -458,7 +458,7 @@ impl WorldBankProvider {
             window,
             parse_stamp: worldbank_stamp,
         };
-        let observations = assemble(&ctx, drafts, &mut diag)?;
+        let assembled = assemble(&ctx, drafts, &mut diag)?;
 
         let meta_ref = meta.as_ref();
         let mut dimensions = vec![
@@ -495,7 +495,7 @@ impl WorldBankProvider {
         Ok(finish_capture(
             addr,
             series_meta,
-            observations,
+            assembled,
             captured_at,
             stamp,
             diag,
