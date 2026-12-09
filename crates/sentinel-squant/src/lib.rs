@@ -12,6 +12,9 @@ pub const CRATE_ID: &str = "sentinel-squant";
 /// Name of the upstream layer this crate builds on (compile-time proof of the S1 edge).
 pub const UPSTREAM: &str = sentinel_core::CRATE_ID;
 
+pub mod catalog;
+pub mod query;
+
 #[cfg(test)]
 mod tests {
     #[test]
