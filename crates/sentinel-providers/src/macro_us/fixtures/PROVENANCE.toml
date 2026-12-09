@@ -126,3 +126,69 @@ file = "eia/bulk_manifest.json"
 kind = "synthetic"
 shape_source = "https://www.eia.gov/opendata/bulkfiles.php"
 created = "2026-12-08"
+
+[[fixtures]]
+file = "fiscal/dtp_success.json"
+kind = "synthetic"
+shape_source = "https://fiscaldata.treasury.gov/api-documentation/"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "fiscal/dts_labels.json"
+kind = "synthetic"
+shape_source = "https://fiscaldata.treasury.gov/datasets/daily-treasury-statement/"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "fiscal/air_success.json"
+kind = "synthetic"
+shape_source = "https://fiscaldata.treasury.gov/datasets/average-interest-rates-treasury-securities/"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "fiscal/mts_success.json"
+kind = "synthetic"
+shape_source = "https://fiscaldata.treasury.gov/datasets/monthly-treasury-statement/summary-of-receipts-outlays-and-the-deficit-surplus-of-the-u-s-government"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "fiscal/empty.json"
+kind = "synthetic"
+shape_source = "https://fiscaldata.treasury.gov/api-documentation/"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "fiscal/error.json"
+kind = "synthetic"
+shape_source = "https://fiscaldata.treasury.gov/api-documentation/"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "cftc/legacy_success.json"
+kind = "synthetic"
+shape_source = "https://publicreporting.cftc.gov/stories/s/r4w3-av2u"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "cftc/disagg_irregular.json"
+kind = "synthetic"
+shape_source = "https://publicreporting.cftc.gov/stories/s/r4w3-av2u"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "cftc/tff_plus.json"
+kind = "synthetic"
+shape_source = "https://publicreporting.cftc.gov/stories/s/r4w3-av2u"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "cftc/name_history.json"
+kind = "synthetic"
+shape_source = "https://publicreporting.cftc.gov/stories/s/r4w3-av2u"
+created = "2026-12-08"
+
+[[fixtures]]
+file = "cftc/empty.json"
+kind = "synthetic"
+shape_source = "https://publicreporting.cftc.gov/stories/s/r4w3-av2u"
+created = "2026-12-08"

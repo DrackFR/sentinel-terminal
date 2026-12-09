@@ -1,0 +1,23 @@
+{
+  "data": [
+    {
+      "record_date": "2026-10-31",
+      "security_type_desc": "Marketable",
+      "security_desc": "Treasury Bills",
+      "avg_interest_rate_amt": "4.650",
+      "src_line_nbr": "1"
+    },
+    {
+      "record_date": "2026-10-31",
+      "security_type_desc": "Marketable",
+      "security_desc": "Total Marketable",
+      "avg_interest_rate_amt": "3.420",
+      "src_line_nbr": "2"
+    }
+  ],
+  "meta": {
+    "count": 2,
+    "total-count": 2,
+    "total-pages": 1
+  }
+}
