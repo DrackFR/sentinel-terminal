@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "maintainer": "Tech Lead orchestrator (Architect role). Hand-maintained development ledger; see SPEC-0019 §4.2 for the schema.",
-  "updated_at": "2026-12-09T03:27:08Z",
+  "updated_at": "2026-12-09T04:00:25Z",
   "waves": [
     {
       "id": 0,
@@ -1246,6 +1246,21 @@
       "date": "2026-12-09",
       "by": "human",
       "text": "AI exposure classes: fail-closed Never decided (owner, 2026-12-09; TECHLEAD thread). N, TOP, TREND, GN, POLY, KALSHI, BAS and CENB stay Never. Recorded in SPEC-0011 A2 (header, §4.8.6, §4.8.8 item 3); SPEC-0012 Q11 now points there and covers only KPI_EXT, FOCUS/WS, MATRIX and WIDGETS. Loosening any of them still takes a reviewed golden diff."
+    },
+    {
+      "date": "2026-12-09",
+      "by": "human",
+      "text": "SPEC-0020 A4.1 revision: style-src hashes APPROVED (owner, 2026-12-09; TECHLEAD thread). Finding: the A4 section 7 built-binary check on PR #73 (debug tauri build, WebView2) found 2 style-src-elem violations; @perspective-dev/viewer 5.12.0's wasm inserts <style> elements into the viewer's shadow root, which A4 point 5 had not foreseen. Decision: style-src becomes 'self' 'sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=' 'sha256-rjC4ta+DkxJjU72hK9nIKZxg1UN00ALy4b/FYtZ7KHc='; every other directive stays exactly A4's string; a diagnostic build gave zero violations. Rules: the hashes are tied to the pinned viewer 5.12.0 and must be recomputed and re-signed (Tech Lead) on any viewer upgrade; still no 'unsafe-inline' in script-src or style-src, and the only 'unsafe-inline' is A4's style-src-attr; devCsp (Q3) mirrors the hashes. The exact hash list is as verified in PR #73's built-binary record; the first hash is the SHA-256 of the empty string and the PR #73 implementer is confirming that the viewer really inserts an empty <style>. SPEC-0020 section 7 now also asserts zero style-src-elem violations, and the A3.4 M2 gate needs the revised string."
+    },
+    {
+      "date": "2026-12-09",
+      "by": "human",
+      "text": "SPEC-0020 shell-perf timing proxies: retry once (owner, 2026-12-09; issue #77). The jsdom timing proxies in shell-perf.test.ts keep their budgets. A timing assertion that fails is re-run once and must pass on the second run; a real regression still fails. Recorded in SPEC-0020 section 5 and section 7. The test-file change is a narrow SPEC-0020 follow-up, implemented in its own PR and touching only apps/desktop/src/__tests__/shell-perf.test.ts."
+    },
+    {
+      "date": "2026-12-09",
+      "by": "human",
+      "text": "Main-branch protection (owner request, 2026-12-09): changes reach main only through a pull request; the required status check is ci-ok (from PR #81); enforce_admins is on; force-pushes and branch deletion are disallowed. Verified with the GitHub branch-protection API on 2026-12-09: no approving review is required (required_approving_review_count 0). Docs-only PRs run a fast ci-ok."
     }
   ],
   "open_risks": [
@@ -1303,6 +1318,18 @@
       "severity": "low",
       "owner": "architect",
       "text": "No spec writes estimates_pit, holdings_pit or peers; SQQ (SPEC-0015 A1, PR #66) gates them with DatasetUnavailable. Owner: Architect backlog."
+    },
+    {
+      "id": "R11",
+      "severity": "medium",
+      "owner": "architect",
+      "text": "SPEC-0020 OI-1: in the built Tauri page (WebView2) the Perspective viewer does not auto-draw the Datagrid after load(client) + restore({table, plugin}); a manual plugin.draw(view) works, and Edge with the same CSP auto-draws (PR #73 M2 implementer). Packs (SPEC-0008, SPEC-0021, SPEC-0023, SPEC-0024) must know this before they branch, so no pack may assume restore() draws in Tauri. The cause and the owner of the fix (shared engine or pack) are not decided. Owner: Architect (SPEC-0020 Open items)."
+    },
+    {
+      "id": "R12",
+      "severity": "medium",
+      "owner": "architect",
+      "text": "SPEC-0020 OI-2: parts of the section 4.15 theme contract cannot be reached through @perspective-dev/viewer 5.12.0 custom properties: the --surface-2 header, the 11px uppercase header at 40%, the hover fill and the 1px accent selection rule. Needs an owner decision: amend the contract to what custom properties and ::part allow, or sanction a token-only stylesheet adopted into the plugin shadow root. Not decided. Owner: Architect (SPEC-0020 Open items)."
     }
   ]
 }
