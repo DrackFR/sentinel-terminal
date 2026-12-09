@@ -192,9 +192,20 @@ impl Inst {
     }
 
     /// Ends the current no-base span at `t` and queues its `no_base_snapshot` mark.
+    ///
+    /// A span touching or overlapping the previous one extends it in place: under a
+    /// sustained channel overflow every snapshot restarts the chain and the next drop
+    /// breaks it again at that snapshot, so the list stays bounded by the separate
+    /// spans rather than growing by one entry per cycle. An empty span is not kept.
     fn end_no_base(&mut self, t: i64, pending: &mut Vec<(ReasonMark, Scope)>) {
         if let Some(s) = self.no_base_from.take() {
-            self.no_base.push((s, t));
+            match self.no_base.last_mut() {
+                Some(last) if s <= last.1 && t >= last.0 => {
+                    *last = (last.0.min(s), last.1.max(t));
+                }
+                _ if t > s => self.no_base.push((s, t)),
+                _ => {}
+            }
             pending.push((
                 self.mark(s, t, GapReason::NoBaseSnapshot, DETAIL_NO_BASE),
                 self.scope(),
@@ -836,6 +847,12 @@ impl Writer {
             .entry(key.clone())
             .or_insert_with(|| Inst::new(key, ac));
         inst.ensure_span(now, &mut self.state.spans);
+    }
+
+    /// Number of ended no-base spans kept for `key` (test evidence that they stay merged).
+    #[cfg(test)]
+    pub(crate) fn no_base_len(&self, key: &VenueInstrumentKey) -> usize {
+        self.insts.get(key).map_or(0, |inst| inst.no_base.len())
     }
 
     /// Closes a watch span (A3).

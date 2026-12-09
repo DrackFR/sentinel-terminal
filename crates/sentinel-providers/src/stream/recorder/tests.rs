@@ -2833,6 +2833,10 @@ async fn a_delta_discarded_over_budget_breaks_only_its_own_chain() {
     assert!(rig.h().stats().over_budget);
     rig.send(delta(&btc, s0 + 310 * NS, 102, BookSide::Ask, 100.1, 0.0))
         .await;
+    // Once broken, a later paused delta is skipped by the no-base rule before the
+    // budget check: it is not a recordable row, so `budget_discarded` stays 1.
+    rig.send(delta(&btc, s0 + 320 * NS, 103, BookSide::Ask, 100.1, 1.0))
+        .await;
     rig.barrier(&btc).await;
     let s = rig.h().stats();
     assert_eq!((s.budget_discarded, s.chain_breaks), (1, 1));
@@ -3033,4 +3037,45 @@ async fn an_empty_snapshot_writes_one_marker_row_and_replays_to_an_empty_book() 
     assert_eq!(before.bids, levels(&[(0.40, 1.0)]));
     assert_eq!(before.asks, levels(&[(0.45, 3.0)]));
     rig.shutdown_at(at + 20 * NS).await;
+}
+
+/// A7.1 under sustained overflow: every snapshot restarts the chain and the next drop
+/// breaks it again at that snapshot (Hyperliquid sends only snapshots). The touching
+/// no-base spans stay one entry and one mark instead of growing per cycle.
+#[tokio::test]
+async fn back_to_back_breaks_keep_one_merged_no_base_span() {
+    let tmp = TempRoot::new("a7-merge");
+    let root = tmp.0.as_path();
+    let at = T0 + 3_600 * NS;
+    let ms = 1_000_000;
+    let r = |i: i64| at + i * ms;
+    let clock = StepClock::at(at);
+    let shared = Arc::new(Shared::default());
+    let (mut w, _) = Writer::open(&config(root, &clock), Arc::clone(&shared)).unwrap();
+    let hl = vk("hyperliquid:BTC");
+    let btc = vk("binance:BTCUSDT");
+    w.watch(&hl, AssetClass::Perp);
+    let cycles: i64 = 1_000;
+    for i in 0..cycles {
+        shared.dropped_events.fetch_add(1, Ordering::Relaxed);
+        w.ingest(snap(&hl, r(i), &[(100.0, 1.0)], &[(100.1, 1.0)]))
+            .unwrap();
+        shared.dropped_events.fetch_add(1, Ordering::Relaxed);
+        w.ingest(trade(&btc, r(i) + ms / 2, 100.0, 1.0, "t"))
+            .unwrap();
+    }
+    assert_eq!(
+        shared.chain_breaks.load(Ordering::Relaxed),
+        u64::try_from(cycles).unwrap()
+    );
+    assert_eq!(w.no_base_len(&hl), 1);
+    clock.set(at + 10 * NS);
+    w.flush_tick().unwrap();
+    let ledger = open_ledger(&part_dir(root, StreamDataset::BookDeltas, &hl, at));
+    let marks = no_base_marks(&ledger);
+    assert_eq!(marks.len(), 1, "{marks:?}");
+    assert_eq!(
+        (marks[0].0.as_deref(), marks[0].1),
+        (Some(hl.to_string().as_str()), r(0))
+    );
 }
