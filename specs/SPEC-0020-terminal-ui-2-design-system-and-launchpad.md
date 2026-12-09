@@ -58,6 +58,11 @@
 >       - (a) a per-package MPL-2.0 exception for `leb128` and `buffer-pipe` (unmodified, file-level copyleft, recorded like the `deny.toml` exceptions), followed by the `@perspective-dev/*` 5.x set;
 >       - (b) the deprecated `@finos/*` 3.7.1 set, with this erratum's names reverted.
 >     - *Gate.* M2 does not branch before this choice.
+> - **A3.2 — One engine, M2 first (§4.15; Tech Lead routing decision, 2026-12-09).**
+>   - *Problem.* SPEC-0008 §2/§4.0 and SPEC-0021 §2/§4.0.1 allowed a pack to branch without M2 and ship its own worker. That contradicted §2 ("M2 … must merge before any Wave 4 widget pack branches") and §4.15.
+>   - *Fix.* Both packs now treat M2 as a hard prerequisite and have no pack-local engine (SPEC-0008 A3.2, SPEC-0021 A1.2). SPEC-0023 `IDEA` uses the same engine (SPEC-0023 A1.1).
+>   - *Body change.* §4.15 drops its "when this module exists" escape.
+>   - *Owner question.* Q8 stays open for the owner. These edits follow its recommendation.
 
 > **Amendment A4 — PROPOSED, NOT APPROVED (2026-12-09, Architect; needs owner and Tech Lead sign-off, and MUST NOT be implemented before both sign it off):** the production CSP that the M2 shared Perspective engine (§4.15) needs inside the Tauri window. It stays inside M2's closed boundary (`tauri.conf.json` is already an M2 path). Until sign-off the body does not change: §2, §4.2, §6 and §7 keep their current text, and this block holds the exact text to apply.
 > - **Why the current CSP blocks the engine.** The production `app.security.csp` on `main` @ `441e81f` is `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`. §4.2 adds only `font-src 'self'`. With the A3.1 design, three things fail:
@@ -1117,7 +1122,7 @@ Before the capture, the harness awaits `document.fonts.ready` and the panel sett
 
 ### 4.15 Shared Perspective engine (M2, `src/ui/engines/perspective.ts`)
 
-Every widget pack (SPEC-0008 `QM`, SPEC-0021 grids, SPEC-0023 `IDEA`, SPEC-0024 `PORT`) uses **one** Perspective worker per app, so RAM stays inside the 1,500 MB ceiling. Packs never start their own worker when this module exists.
+Every widget pack (SPEC-0008 `QM`, SPEC-0021 grids, SPEC-0023 `IDEA`, SPEC-0024 `PORT`) uses **one** Perspective worker per app, so RAM stays inside the 1,500 MB ceiling. Packs never start their own Perspective worker. M2 merges before any of them branches (A3.2).
 ```ts
 export interface PerspectiveLease { readonly client: import("@perspective-dev/client").Client; release(): void } // idempotent release
 /** Lazily starts the single Perspective worker on the first acquire; ref-counted; terminates it (client.terminate()) 30 s after the last release.
