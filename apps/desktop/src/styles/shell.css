@@ -1497,6 +1497,7 @@
   color: var(--text-muted);
   font-size: var(--fs-label);
   /* SPEC-0020 A7.1: a long warn/error message shrinks first, so the chart credit stays visible. */
+  display: block; /* not inline-flex: text-overflow needs a block container */
   min-width: 0;
   flex-shrink: 4;
   overflow: hidden;
