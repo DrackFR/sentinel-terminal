@@ -1,0 +1,10 @@
+{ "version": "squant.functions.v1", "catalog_version": "squant.fields.v1",
+  "entries": [
+    { "name": "ts.avg", "namespace": "ts", "axis": "time",
+      "params": [ {"name": "x", "type": "num", "required": true, "default": null, "doc": "Input series."},
+                  {"name": "w", "type": "window", "required": true, "default": null, "doc": "Trailing window."},
+                  {"name": "min_obs", "type": "int", "required": false, "default": "1", "doc": "Minimum observations."} ],
+      "returns": "f64", "alias_of": null, "aliases": ["rolling_mean"], "datasets": [],
+      "pit": "Window values are those known at each evaluation date.", "doc": "Trailing mean over a window.",
+      "examples": [ {"sqq": "ts.avg(px.close, 20B)", "doc": "20-weekday moving average of the close."} ] }
+  ] }

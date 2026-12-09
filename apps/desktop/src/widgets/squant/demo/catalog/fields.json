@@ -1,0 +1,3 @@
+{ "version": "squant.fields.v1", "fields": [
+  { "id": "px.close", "dataset": "raw_ohlcv", "value_type": "f64", "unit": "price", "pit": "market_event", "adjustment_sensitive": true,
+    "params": [], "meta": ["date", "known_at", "currency"], "period_model": "none", "derivation": null, "doc": "Closing price." } ] }
