@@ -55,5 +55,10 @@ harness = false
 name = "macro_us_bench"
 harness = false
 
+# SPEC-0032 N1: news benchmarks (§5).
+[[bench]]
+name = "news_bench"
+harness = false
+
 [lints]
 workspace = true
