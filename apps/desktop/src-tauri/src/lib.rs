@@ -167,10 +167,21 @@ fn setup<R: Runtime>(app: &mut tauri::App<R>) -> Result<(), Box<dyn std::error::
     if std::env::var_os("SENTINEL_LOOPBACK").is_some_and(|v| v == "1") {
         tauri::async_runtime::spawn(dev_loopback(broker));
     }
-    let data_root = app.path().app_data_dir()?;
+    #[cfg(debug_assertions)]
+    let checkout = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(3); // repo root
+    #[cfg(not(debug_assertions))]
+    let checkout: Option<&'static std::path::Path> = None;
     let handle = app.handle().clone();
     tauri::async_runtime::spawn(async move {
-        let config = sentinel_storage::StorageConfig::new(data_root);
+        let config = match sentinel_storage::StorageConfig::for_desktop(checkout) {
+            Ok(config) => config,
+            Err(error) => {
+                tracing::error!(target: "sentinel::desktop", %error, "storage profile refused");
+                return;
+            }
+        };
         match StorageHandles::open(&config).await {
             Ok(handles) => {
                 if let Some(state) = handle.try_state::<AppState>() {

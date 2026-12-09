@@ -57,9 +57,15 @@ fn archived_timestamp(timestamp: Timestamp) -> Result<i64, StorageError> {
         .map_err(|_| StorageError::InvalidInput("timestamp outside the Arrow nanosecond range"))
 }
 
+/// Every temp file starts with this prefix, so the SPEC-0027 garbage collector can find
+/// leftovers without ever matching a `*.parquet` file.
+const TMP_PREFIX: &str = ".sentinel-tmp-";
+
 fn temp_in(dir: &Path) -> Result<NamedTempFile, StorageError> {
     fs::create_dir_all(dir)?;
-    Ok(NamedTempFile::new_in(dir)?)
+    Ok(tempfile::Builder::new()
+        .prefix(TMP_PREFIX)
+        .tempfile_in(dir)?)
 }
 
 fn file_hash(file: &mut File) -> Result<[u8; 32], StorageError> {

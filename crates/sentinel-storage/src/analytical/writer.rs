@@ -72,7 +72,7 @@ impl ParquetWriter {
     pub async fn from_config(config: &StorageConfig) -> Result<Self, StorageError> {
         let config = config.clone();
         tokio::task::spawn_blocking(move || {
-            // SPEC-0027 A2.2 owns the isolation check that belongs at the top of this closure.
+            config.verify_isolation()?;
             Ok(Self {
                 parquet_root: config.parquet_root,
             })

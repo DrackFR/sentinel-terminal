@@ -5,15 +5,15 @@
 use std::hint::black_box;
 
 use arrow_array::{Array, Float64Array};
-use criterion::{criterion_group, criterion_main, Criterion};
+use criterion::{criterion_group, criterion_main, BatchSize, Criterion};
 use jiff::{civil::date, Span, Timestamp};
 use sentinel_core::{
     AssetClass, BarClock, Figi, MacroObservation, PointInTimeQuery, ProviderId, RawOhlcvBar,
     SeriesId, VintageId,
 };
 use sentinel_storage::{
-    export_batch_to_arrow_ipc, AnalyticalStore, OhlcvProvenance, ParquetWriter, SecretBytes,
-    SecretString, StateStore, StorageConfig, Vault,
+    export_batch_to_arrow_ipc, locate, AnalyticalStore, OhlcvProvenance, ParquetWriter,
+    SecretBytes, SecretString, StateStore, StorageConfig, StorageProfile, Vault,
 };
 
 const FIRST_NS: i64 = 1_735_689_600_000_000_000;
@@ -54,7 +54,7 @@ fn benches(criterion: &mut Criterion) {
         .build()
         .unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let mut config = StorageConfig::new(dir.path());
+    let mut config = StorageConfig::for_test(dir.path());
     config.duckdb_threads = Some(4);
     let figi = Figi::parse("BBG000B9XRY4").unwrap();
     let provider = ProviderId::new("fixture").unwrap();
@@ -171,7 +171,7 @@ fn benches(criterion: &mut Criterion) {
     // SPEC-0003 A3 (SA-7): two 50k-row files with the same labels from two providers, so
     // the multi-file scan keeps the earlier capture of every label. Recorded, not gated.
     let dedup_dir = tempfile::tempdir().unwrap();
-    let dedup_config = StorageConfig::new(dedup_dir.path());
+    let dedup_config = StorageConfig::for_test(dedup_dir.path());
     let half = &bars[..50_000];
     let dedup_end_ns = half.last().unwrap().timestamp_ns;
     let dedup_as_of_ns = ALL_BARS_KNOWN_NS + DAY_NS;
@@ -221,6 +221,143 @@ fn benches(criterion: &mut Criterion) {
             })
         });
     });
+
+    // SPEC-0027 §5.
+    criterion.bench_function("vault_get", |b| {
+        b.iter(|| {
+            runtime.block_on(async {
+                let recovered = vault
+                    .get_secret(black_box(&provider), "api")
+                    .await
+                    .unwrap()
+                    .unwrap();
+                black_box(recovered)
+            })
+        });
+    });
+
+    let state = runtime.block_on(StateStore::open(&config)).unwrap();
+    criterion.bench_function("vault_unlock_kdf3", |b| {
+        b.iter(|| {
+            runtime.block_on(async {
+                black_box(
+                    Vault::open_with_key_material(&state, SecretBytes::new(vec![9; 32]))
+                        .await
+                        .unwrap(),
+                )
+            })
+        });
+    });
+
+    // Six existing levels plus a two-level missing tail, against a production-like root.
+    let guard_dir = tempfile::tempdir().unwrap();
+    let mut existing = guard_dir.path().to_path_buf();
+    for level in ["a", "b", "c", "d", "e", "f"] {
+        existing.push(level);
+    }
+    std::fs::create_dir_all(&existing).unwrap();
+    let candidate = existing.join("missing").join("state.sqlite3");
+    let root = guard_dir.path().join("Local").join("dev.sentinel.terminal");
+    std::fs::create_dir_all(&root).unwrap();
+    criterion.bench_function("path_guard_locate", |b| {
+        b.iter(|| black_box(locate(black_box(&candidate), black_box(&root))));
+    });
+
+    criterion.bench_function("state_open_existing", |b| {
+        b.iter(|| {
+            runtime.block_on(async { drop(black_box(StateStore::open(&config).await.unwrap())) })
+        });
+    });
+
+    let mut slow = criterion.benchmark_group("vault_slow");
+    slow.sample_size(10);
+    // kdf 2 is the passphrase default of the Dev profile (a Test store would use 65520).
+    let dev_dir = tempfile::tempdir().unwrap();
+    let dev_config = StorageConfig::for_profile(StorageProfile::Dev, dev_dir.path());
+    let dev_state = runtime.block_on(StateStore::open(&dev_config)).unwrap();
+    runtime
+        .block_on(Vault::open(
+            &dev_state,
+            SecretString::new("bench-passphrase"),
+        ))
+        .unwrap();
+    slow.bench_function("vault_unlock_kdf2", |b| {
+        b.iter(|| {
+            runtime.block_on(async {
+                black_box(
+                    Vault::open(&dev_state, SecretString::new("bench-passphrase"))
+                        .await
+                        .unwrap(),
+                )
+            })
+        });
+    });
+    slow.bench_function("vault_legacy_upgrade_64", |b| {
+        b.iter_batched(
+            || {
+                let dir = tempfile::tempdir().unwrap();
+                let config = StorageConfig::for_test(dir.path());
+                legacy_fixture(&config.sqlite_path, 64);
+                let state = runtime.block_on(StateStore::open(&config)).unwrap();
+                (dir, state)
+            },
+            |(dir, state)| {
+                runtime.block_on(async {
+                    let vault =
+                        Vault::open_with_key_material(&state, SecretBytes::new(vec![0x42; 32]))
+                            .await
+                            .unwrap();
+                    assert_eq!(vault.open_report().resealed, 64);
+                    black_box(vault);
+                });
+                (dir, state)
+            },
+            BatchSize::PerIteration,
+        );
+    });
+    slow.finish();
+}
+
+/// A SPEC-0003 (v1) vault with `entries` rows under the key material `0x42`×32, built
+/// with `argon2` and `aes_gcm` directly.
+fn legacy_fixture(path: &std::path::Path, entries: usize) {
+    use aes_gcm::{aead::AeadInPlace, Aes256Gcm, KeyInit};
+    let db = rusqlite::Connection::open(path).unwrap();
+    db.execute_batch(include_str!("../migrations/0001_init.sql"))
+        .unwrap();
+    db.pragma_update(None, "user_version", 1).unwrap();
+    let salt = [0x11u8; 16];
+    db.execute(
+        "INSERT INTO byok_vault_kdf (id, salt) VALUES (1, ?1)",
+        [salt.as_slice()],
+    )
+    .unwrap();
+    let params = argon2::Params::new(19_456, 2, 1, Some(32)).unwrap();
+    let mut key = [0u8; 32];
+    argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params)
+        .hash_password_into(&[0x42; 32], &salt, &mut key)
+        .unwrap();
+    let cipher = Aes256Gcm::new((&key).into());
+    for i in 0..entries {
+        let name = format!("key{i}");
+        let mut nonce = [0u8; 12];
+        nonce[..8].copy_from_slice(&(i as u64).to_be_bytes());
+        let mut ciphertext = b"synthetic-bench-token".to_vec();
+        let tag = cipher
+            .encrypt_in_place_detached(
+                (&nonce).into(),
+                format!("fixture:{name}").as_bytes(),
+                &mut ciphertext,
+            )
+            .unwrap();
+        ciphertext.extend_from_slice(&tag);
+        db.execute(
+            "INSERT INTO byok_vault (provider_id, key_name, nonce, ciphertext, updated_at)
+             VALUES ('fixture', ?1, ?2, ?3, '2026-01-02T03:04:05Z')",
+            rusqlite::params![name, nonce.as_slice(), ciphertext],
+        )
+        .unwrap();
+    }
 }
 
 criterion_group!(storage, benches);

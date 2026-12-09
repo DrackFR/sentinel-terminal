@@ -38,7 +38,7 @@ fn cutoff(series: &str, when: &str) -> PointInTimeQuery {
 #[tokio::test]
 async fn january_cpi_is_invisible_before_february_release() {
     let dir = tempfile::tempdir().unwrap();
-    let store = AnalyticalStore::open(&StorageConfig::new(dir.path()))
+    let store = AnalyticalStore::open(&StorageConfig::for_test(dir.path()))
         .await
         .unwrap();
     let series = "FRED:CPIAUCSL";
@@ -63,7 +63,7 @@ async fn january_cpi_is_invisible_before_february_release() {
 #[tokio::test]
 async fn payems_cutoff_between_releases_returns_only_initial_vintage() {
     let dir = tempfile::tempdir().unwrap();
-    let store = AnalyticalStore::open(&StorageConfig::new(dir.path()))
+    let store = AnalyticalStore::open(&StorageConfig::for_test(dir.path()))
         .await
         .unwrap();
     let series = "FRED:PAYEMS";
