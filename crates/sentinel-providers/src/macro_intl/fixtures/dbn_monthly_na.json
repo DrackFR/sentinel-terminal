@@ -1,0 +1,45 @@
+{
+ "_meta": {
+  "version": "22.1.0"
+ },
+ "provider": {
+  "code": "ECB",
+  "name": "European Central Bank",
+  "terms_of_use": "https://example.org/upstream-terms"
+ },
+ "series": {
+  "num_found": 1,
+  "limit": 1000,
+  "offset": 0,
+  "docs": [
+   {
+    "provider_code": "ECB",
+    "dataset_code": "EXR",
+    "dataset_name": "EXR (synthetic)",
+    "series_code": "M.USD.EUR.SP00.A",
+    "series_name": "USD/EUR monthly (synthetic)",
+    "@frequency": "monthly",
+    "indexed_at": "2026-11-30T08:00:00Z",
+    "dimensions": {
+     "part": "M"
+    },
+    "period": [
+     "2026-08",
+     "2026-09",
+     "2026-10"
+    ],
+    "period_start_day": [
+     "2026-08-01",
+     "2026-09-01",
+     "2026-10-01"
+    ],
+    "value": [
+     1.0812,
+     "NA",
+     1.0934
+    ]
+   }
+  ]
+ },
+ "errors": null
+}

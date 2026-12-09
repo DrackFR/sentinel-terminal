@@ -1,0 +1,243 @@
+# SPEC-0033 §4.13: every fixture is hand-authored and synthetic. Shapes and
+# identifiers follow the official formats observed on 2026-12-07; every numeric
+# value and stamp is invented. No real response body is committed.
+
+[[fixture]]
+file = "bis_action_bad.csv"
+origin = "synthetic"
+provider = "bis"
+status = "parse_error"
+
+[[fixture]]
+file = "bis_cbpol.csv"
+origin = "synthetic"
+provider = "bis"
+status = "ok"
+
+[[fixture]]
+file = "bis_daily_gaps.csv"
+origin = "synthetic"
+provider = "bis"
+status = "ok"
+
+[[fixture]]
+file = "bis_dpp.csv"
+origin = "synthetic"
+provider = "bis"
+status = "ok"
+
+[[fixture]]
+file = "bis_obs_conf_c.csv"
+origin = "synthetic"
+provider = "bis"
+status = "confidential"
+
+[[fixture]]
+file = "bis_spp.csv"
+origin = "synthetic"
+provider = "bis"
+status = "ok"
+
+[[fixture]]
+file = "dbn_errors.json"
+origin = "synthetic"
+provider = "dbnomics"
+status = "error"
+
+[[fixture]]
+file = "dbn_monthly_na.json"
+origin = "synthetic"
+provider = "dbnomics"
+status = "ok"
+
+[[fixture]]
+file = "dbn_period_mismatch.json"
+origin = "synthetic"
+provider = "dbnomics"
+status = "parse_error"
+
+[[fixture]]
+file = "dbn_release.json"
+origin = "synthetic"
+provider = "dbnomics"
+status = "ok"
+
+[[fixture]]
+file = "dbn_series_code_mismatch.json"
+origin = "synthetic"
+provider = "dbnomics"
+status = "identity_mismatch"
+
+[[fixture]]
+file = "dbn_two_docs.json"
+origin = "synthetic"
+provider = "dbnomics"
+status = "not_single_series"
+
+[[fixture]]
+file = "dbn_unknown_freq.json"
+origin = "synthetic"
+provider = "dbnomics"
+status = "unsupported_frequency"
+
+[[fixture]]
+file = "estat_date_only.json"
+origin = "synthetic"
+provider = "eurostat"
+status = "ok"
+
+[[fixture]]
+file = "estat_dst_fold.json"
+origin = "synthetic"
+provider = "eurostat"
+status = "ok"
+
+[[fixture]]
+file = "estat_flags_combined.json"
+origin = "synthetic"
+provider = "eurostat"
+status = "ok"
+
+[[fixture]]
+file = "estat_geo_us.json"
+origin = "synthetic"
+provider = "eurostat"
+status = "ok"
+
+[[fixture]]
+file = "estat_hicp.json"
+origin = "synthetic"
+provider = "eurostat"
+status = "ok"
+
+[[fixture]]
+file = "estat_key_case.json"
+origin = "synthetic"
+provider = "eurostat"
+status = "key_mismatch"
+
+[[fixture]]
+file = "estat_multi.json"
+origin = "synthetic"
+provider = "eurostat"
+status = "not_single_series"
+
+[[fixture]]
+file = "estat_no_offset_summer.json"
+origin = "synthetic"
+provider = "eurostat"
+status = "ok"
+
+[[fixture]]
+file = "estat_sparse_fx.json"
+origin = "synthetic"
+provider = "eurostat"
+status = "ok"
+
+[[fixture]]
+file = "oecd_cli.csv"
+origin = "synthetic"
+provider = "oecd"
+status = "ok"
+
+[[fixture]]
+file = "oecd_conf_c.csv"
+origin = "synthetic"
+provider = "oecd"
+status = "conf_restricted"
+
+[[fixture]]
+file = "oecd_dim_count.csv"
+origin = "synthetic"
+provider = "oecd"
+status = "dimension_count"
+
+[[fixture]]
+file = "oecd_dup_period.csv"
+origin = "synthetic"
+provider = "oecd"
+status = "parse_error"
+
+[[fixture]]
+file = "oecd_eo_mixed.csv"
+origin = "synthetic"
+provider = "oecd"
+status = "ok"
+
+[[fixture]]
+file = "oecd_flow_case.csv"
+origin = "synthetic"
+provider = "oecd"
+status = "identity_mismatch"
+
+[[fixture]]
+file = "oecd_two_series.csv"
+origin = "synthetic"
+provider = "oecd"
+status = "not_single_series"
+
+[[fixture]]
+file = "wb_area_alias.json"
+origin = "synthetic"
+provider = "worldbank"
+status = "identity_mismatch"
+
+[[fixture]]
+file = "wb_country.json"
+origin = "synthetic"
+provider = "worldbank"
+status = "ok"
+
+[[fixture]]
+file = "wb_empty.json"
+origin = "synthetic"
+provider = "worldbank"
+status = "empty"
+
+[[fixture]]
+file = "wb_error_120.json"
+origin = "synthetic"
+provider = "worldbank"
+status = "error"
+
+[[fixture]]
+file = "wb_meta_ccby.json"
+origin = "synthetic"
+provider = "worldbank"
+status = "ok"
+
+[[fixture]]
+file = "wb_meta_other.json"
+origin = "synthetic"
+provider = "worldbank"
+status = "ok"
+
+[[fixture]]
+file = "wb_series_forecast.json"
+origin = "synthetic"
+provider = "worldbank"
+status = "ok"
+
+[[fixture]]
+file = "wb_series_page1.json"
+origin = "synthetic"
+provider = "worldbank"
+status = "ok"
+
+[[fixture]]
+file = "wb_series_page2.json"
+origin = "synthetic"
+provider = "worldbank"
+status = "ok"
+
+[[fixture]]
+file = "wb_series_page2_stamp_mismatch.json"
+origin = "synthetic"
+provider = "worldbank"
+status = "stamp_mismatch"
+
+[[fixture]]
+file = "wb_source_57.json"
+origin = "synthetic"
+provider = "worldbank"
+status = "unsupported_source"

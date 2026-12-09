@@ -1,0 +1,10 @@
+provider     = "bis"
+licence      = "LicenseRef-BIS-terms-of-permitted-use"
+export_class = "attribution_required"
+share_alike  = false
+attribution  = "Source: BIS ({FLOW})."
+restrictions = ["bis.no_additional_charge", "bis.translation_not_official", "bis.no_endorsement", "bis.pp_national_source_required"]
+terms_url    = "https://data.bis.org/help/legal"
+docs         = ["https://stats.bis.org/api-doc/v2/bis-stats-api-latest.yaml",
+                "https://www.bis.org/pages/statistics/pp-sources.pdf"]
+accessed     = 2026-12-07

@@ -1,0 +1,107 @@
+{
+ "version": "2.0",
+ "class": "dataset",
+ "label": "Synthetic HICP monthly rate of change",
+ "source": "ESTAT",
+ "updated": "2026-07-15T11:00:00",
+ "value": {
+  "0": 2.0,
+  "1": 1.9
+ },
+ "status": {},
+ "id": [
+  "freq",
+  "unit",
+  "coicop",
+  "geo",
+  "time"
+ ],
+ "size": [
+  1,
+  1,
+  1,
+  1,
+  2
+ ],
+ "dimension": {
+  "freq": {
+   "label": "freq",
+   "category": {
+    "index": {
+     "M": 0
+    },
+    "label": {
+     "M": "M (synthetic label)"
+    }
+   }
+  },
+  "unit": {
+   "label": "unit",
+   "category": {
+    "index": {
+     "RCH_A": 0
+    },
+    "label": {
+     "RCH_A": "RCH_A (synthetic label)"
+    }
+   }
+  },
+  "coicop": {
+   "label": "coicop",
+   "category": {
+    "index": {
+     "TOTAL": 0
+    },
+    "label": {
+     "TOTAL": "TOTAL (synthetic label)"
+    }
+   }
+  },
+  "geo": {
+   "label": "geo",
+   "category": {
+    "index": {
+     "EA": 0
+    },
+    "label": {
+     "EA": "EA (synthetic label)"
+    }
+   }
+  },
+  "time": {
+   "label": "Time",
+   "category": {
+    "index": {
+     "2026-04": 0,
+     "2026-05": 1
+    },
+    "label": {
+     "2026-04": "2026-04",
+     "2026-05": "2026-05"
+    }
+   }
+  }
+ },
+ "extension": {
+  "version": "1.0",
+  "datastructure": {
+   "id": "PRC_HICP_MINR",
+   "agencyId": "ESTAT",
+   "version": "1.0"
+  },
+  "annotation": [
+   {
+    "type": "UPDATE_DATA",
+    "date": "2026-12-01T11:00:00+0100"
+   },
+   {
+    "type": "OBS_PERIOD_OVERALL_LATEST",
+    "title": "2026-05"
+   },
+   {
+    "type": "DISSEMINATION_DOI_XML",
+    "title": "<doi>10.2908/PRC_HICP_MINR</doi>"
+   }
+  ]
+ }
+}

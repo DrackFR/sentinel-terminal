@@ -1,0 +1,10 @@
+provider     = "eurostat"
+licence      = "CC-BY-4.0"
+export_class = "attribution_required"
+share_alike  = false
+attribution  = "Source: Eurostat, DOI 10.2908/{DATASET}, accessed {DATE}. Sentinel may have transformed or translated these data; Eurostat is not responsible for this use."
+restrictions = ["estat.non_eu_geo_noncommercial", "estat.third_party_ecb"]
+terms_url    = "https://ec.europa.eu/eurostat/help/copyright-notice"
+docs         = ["https://ec.europa.eu/eurostat/web/user-guides/data-browser/api-data-access/api-detailed-guidelines/sdmx2-1/data-query",
+                "https://ec.europa.eu/eurostat/web/main/data/database"]
+accessed     = 2026-12-07

@@ -1,0 +1,14 @@
+id = "worldbank"
+region = "Global"
+asset_classes = ["MAC"]
+protocols = ["rest"]
+pit_vintages = true
+byok_required = false
+commercial_redistribution_allowed = true
+contract_tests = ["src/macro_intl/worldbank/contract_tests.rs"]
+
+[rate_limit]
+kind = "token_bucket"
+requests = 60
+per_seconds = 60
+burst = 4

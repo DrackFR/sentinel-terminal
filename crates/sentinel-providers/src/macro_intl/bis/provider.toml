@@ -1,0 +1,14 @@
+id = "bis"
+region = "Global"
+asset_classes = ["MAC"]
+protocols = ["rest", "sdmx"]
+pit_vintages = true
+byok_required = false
+commercial_redistribution_allowed = false
+contract_tests = ["src/macro_intl/bis/contract_tests.rs"]
+
+[rate_limit]
+kind = "token_bucket"
+requests = 30
+per_seconds = 60
+burst = 2

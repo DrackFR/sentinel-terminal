@@ -1,0 +1,51 @@
+{
+ "_meta": {
+  "version": "22.1.0"
+ },
+ "provider": {
+  "code": "IMF",
+  "name": "International Monetary Fund",
+  "terms_of_use": "https://example.org/upstream-terms"
+ },
+ "series": {
+  "num_found": 1,
+  "limit": 1000,
+  "offset": 0,
+  "docs": [
+   {
+    "provider_code": "IMF",
+    "dataset_code": "WEO:2025-04",
+    "dataset_name": "WEO:2025-04 (synthetic)",
+    "series_code": "BRA.NGDP_RPCH.pcent_change",
+    "series_name": "Brazil - GDP, constant prices - percent change (synthetic)",
+    "@frequency": "annual",
+    "indexed_at": "2025-05-15T11:13:27.379Z",
+    "dimensions": {
+     "part": "BRA"
+    },
+    "period": [
+     "2023",
+     "2024",
+     "2025",
+     "2026",
+     "2027"
+    ],
+    "period_start_day": [
+     "2023-01-01",
+     "2024-01-01",
+     "2025-01-01",
+     "2026-01-01",
+     "2027-01-01"
+    ],
+    "value": [
+     2.9,
+     3.4,
+     2.0,
+     2.2,
+     2.5
+    ]
+   }
+  ]
+ },
+ "errors": null
+}

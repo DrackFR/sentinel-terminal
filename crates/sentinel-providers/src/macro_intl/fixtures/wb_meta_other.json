@@ -1,0 +1,44 @@
+{
+ "page": 1,
+ "pages": 1,
+ "per_page": "50",
+ "total": 1,
+ "source": [
+  {
+   "id": "2",
+   "name": "World Development Indicators",
+   "concept": [
+    {
+     "id": "Series",
+     "variable": [
+      {
+       "id": "NY.GDP.MKTP.KD.ZG",
+       "metatype": [
+        {
+         "id": "IndicatorName",
+         "value": "GDP growth (annual %), synthetic"
+        },
+        {
+         "id": "Unitofmeasure",
+         "value": "Percent, synthetic"
+        },
+        {
+         "id": "License_Type",
+         "value": "Custom"
+        },
+        {
+         "id": "License_URL",
+         "value": "https://example.org/licence"
+        },
+        {
+         "id": "Source",
+         "value": "Synthetic national accounts office"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

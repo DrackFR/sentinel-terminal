@@ -1,0 +1,11 @@
+provider     = "oecd"
+licence      = "LicenseRef-OECD-TC-Data"
+export_class = "attribution_required"
+share_alike  = false
+attribution  = "Source: OECD ({FLOW}), {DATE}."
+restrictions = ["oecd.conf_status_restricted"]
+terms_url    = "https://www.oecd.org/en/about/terms-conditions.html"
+docs         = ["https://www.oecd.org/en/data/insights/data-explainers/2024/09/api.html",
+                "https://www.oecd.org/en/data/insights/data-explainers/2024/11/Api-best-practices-and-recommendations.html",
+                "https://www.oecd.org/en/data/insights/data-explainers/2025/02/OECD-Data-Explorer-News.html"]
+accessed     = 2026-12-07

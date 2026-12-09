@@ -1,0 +1,4 @@
+STRUCTURE,STRUCTURE_ID,ACTION,FREQ,REF_AREA,TIME_PERIOD,OBS_VALUE,UNIT_MEASURE,UNIT_MULT,TIME_FORMAT,COMPILATION,DECIMALS,SOURCE_REF,SUPP_INFO_BREAKS,TITLE,OBS_STATUS,OBS_CONF,OBS_PRE_BREAK
+dataflow,BIS:WS_CBPOL(1.0),I,M,US,2026-08,4.3300,368,0,P1M,Invented compilation note,4,"Synthetic Reserve Board, invented policy rate table",,"Policy rate, invented",A,F,
+dataflow,BIS:WS_CBPOL(1.0),I,M,US,2026-09,4.0800,368,0,P1M,Invented compilation note,4,"Synthetic Reserve Board, invented policy rate table",,"Policy rate, invented",A,F,
+dataflow,BIS:WS_CBPOL(1.0),I,M,US,2026-10,3.8300,368,0,P1M,Invented compilation note,4,"Synthetic Reserve Board, invented policy rate table",,"Policy rate, invented",A,F,
