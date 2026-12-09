@@ -1602,10 +1602,13 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
     }
   };
   /** SPEC-0006 A4.2 (X-06-A4-3): outside demo mode, G asks the host to sync this listing's daily
-   *  bars once per mount (a symbol change remounts) and re-reads storage on `completed`/`fresh`. A
-   *  failure becomes a typed empty state only when no stored bar is drawn. */
+   *  bars once per mount (a symbol change remounts) and re-reads storage on `completed`/`fresh`,
+   *  asking again while storage or the host is still starting. A failure becomes a typed empty state
+   *  only when no stored bar is drawn. */
   const syncFromHost = async (): Promise<void> => {
-    if (mode !== "G" || disposed || typeof figi !== "string" || isDemoStateMode(hub, frozen) || hub.demoServed || explicitDemo) return;
+    // Gate on the real demo mode only: a panel restored at launch can be demo-served while storage is
+    // still opening (`not_ready`), and that must not cancel the sync (the re-read then shows stored bars).
+    if (mode !== "G" || disposed || typeof figi !== "string" || isDemoStateMode(hub, frozen) || explicitDemo) return;
     const res = await syncDailyBars(ctx.dataHub, figi, symbol, () => !disposed);
     if (disposed) return;
     if (res.kind === "reload") await load("sync");

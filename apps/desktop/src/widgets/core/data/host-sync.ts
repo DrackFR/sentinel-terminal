@@ -15,6 +15,21 @@ export type HostSyncResult =
 
 /** How many `running` answers (each a 60 s host-side wait) are asked again before giving up. */
 export const MAX_RUNNING_RETRIES = 4;
+/** Cold start: while storage or the host is still starting, the sync is asked again this often… */
+export const READY_RETRY_MS = 2_000;
+/** …for at most this long (a panel restored at launch mounts before storage and the host are up). */
+export const READY_WAIT_MS = 60_000;
+
+export interface SyncOptions {
+  /** Test seam: the wait between cold-start retries. */
+  readonly sleep?: (ms: number) => Promise<void>;
+}
+
+/** Storage not open yet, or no host session yet: worth asking again shortly. */
+export function isStarting(err: unknown): boolean {
+  const { kind, code } = errorOf(err);
+  return kind === "not_ready" || (kind === "host" && code === "HOST_UNAVAILABLE");
+}
 
 const EXCHANGE_TOKEN = /^[A-Z0-9]{2,8}$/;
 const TICKER = /^[A-Za-z0-9_-]{1,32}$/;
@@ -81,18 +96,25 @@ export async function syncDailyBars(
   figi: string,
   symbolDisplay: string,
   alive: () => boolean,
+  opts: SyncOptions = {},
 ): Promise<HostSyncResult> {
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const listing = parseListing(symbolDisplay);
   if (listing === null) return { kind: "none" };
   const args = { figi, ticker: listing.ticker, exchange: listing.exchange, startDate: null, endDate: null, force: false };
-  for (let attempt = 0; attempt <= MAX_RUNNING_RETRIES; attempt++) {
+  let waitedMs = 0;
+  for (let attempt = 0; attempt <= MAX_RUNNING_RETRIES; ) {
     if (!alive()) return { kind: "none" };
     let dto: OhlcvSyncDto;
     try {
       dto = await hub.executeControlCommand<OhlcvSyncDto>("request_ohlcv_sync", { args });
     } catch (err) {
-      return syncFailure(err);
+      if (!isStarting(err) || waitedMs >= READY_WAIT_MS) return syncFailure(err);
+      await sleep(READY_RETRY_MS);
+      waitedMs += READY_RETRY_MS;
+      continue;
     }
+    attempt++;
     if (dto.state === "completed" || dto.state === "fresh") return { kind: "reload" };
   }
   return { kind: "none" };

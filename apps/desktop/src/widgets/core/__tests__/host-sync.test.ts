@@ -1,7 +1,7 @@
 // SPEC-0006 A4.2 / X-06-A4-3: the daily-history sync trigger shared by G and the DES price card.
 import { describe, expect, it } from "vitest";
 import type { DataHubClient } from "../../../registry/contracts";
-import { MAX_RUNNING_RETRIES, parseListing, syncDailyBars, syncFailure } from "../data/host-sync";
+import { MAX_RUNNING_RETRIES, READY_RETRY_MS, READY_WAIT_MS, parseListing, syncDailyBars, syncFailure } from "../data/host-sync";
 
 function hub(answers: unknown[]): { hub: DataHubClient; calls: { name: string; payload: unknown }[] } {
   const calls: { name: string; payload: unknown }[] = [];
@@ -64,5 +64,27 @@ describe("host sync trigger", () => {
     const h = hub([{ state: "completed" }]);
     expect(await syncDailyBars(h.hub, "F", "X B3", () => false)).toEqual({ kind: "none" });
     expect(h.calls.length).toBe(0);
+  });
+});
+
+describe("host sync trigger at cold start", () => {
+  it("asks again while storage or the host is starting, then reloads", async () => {
+    const h = hub([
+      { kind: "not_ready", detail: { component: "storage" } },
+      { kind: "host", detail: { code: "HOST_UNAVAILABLE" } },
+      { state: "completed" },
+    ]);
+    const waits: number[] = [];
+    const r = await syncDailyBars(h.hub, "F", "X B3", () => true, { sleep: async (ms) => void waits.push(ms) });
+    expect(r).toEqual({ kind: "reload" });
+    expect(h.calls.length).toBe(3);
+    expect(waits).toEqual([READY_RETRY_MS, READY_RETRY_MS]);
+  });
+
+  it("gives up after the bounded wait with the typed state", async () => {
+    const h = hub(Array.from({ length: 100 }, () => ({ kind: "host", detail: { code: "HOST_UNAVAILABLE" } })));
+    const r = await syncDailyBars(h.hub, "F", "X B3", () => true, { sleep: async () => undefined });
+    expect(r).toMatchObject({ kind: "error", code: "HOST_UNAVAILABLE" });
+    expect(h.calls.length).toBe(READY_WAIT_MS / READY_RETRY_MS + 1);
   });
 });

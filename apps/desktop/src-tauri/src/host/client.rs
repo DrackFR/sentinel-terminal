@@ -59,9 +59,12 @@ impl SessionToken {
     /// The stdin line: 64 lowercase hex characters and `\n`.
     #[must_use]
     pub fn stdin_line(&self) -> Zeroizing<Vec<u8>> {
-        let mut line = Zeroizing::new(Vec::with_capacity(65));
-        line.extend_from_slice(hex::encode(self.0.as_ref()).as_bytes());
-        line.push(b'\n');
+        // Hex is written straight into the zeroizing buffer: no intermediate `String` copy.
+        let mut line = Zeroizing::new(vec![0_u8; 65]);
+        let (hex_part, newline) = line.split_at_mut(64);
+        // 32 bytes always fit 64 hex chars, so this never fails.
+        let _ = hex::encode_to_slice(self.0.as_ref(), hex_part);
+        newline.fill(b'\n');
         line
     }
 
@@ -481,6 +484,7 @@ mod tests {
         let line = token.stdin_line();
         assert_eq!(line.len(), 65);
         assert_eq!(line.last(), Some(&b'\n'));
+        assert_eq!(&line[..64], hex::encode([7_u8; 32]).as_bytes());
         assert!(line[..64]
             .iter()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(b)));
