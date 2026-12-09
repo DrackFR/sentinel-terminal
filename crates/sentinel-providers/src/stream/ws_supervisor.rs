@@ -599,7 +599,7 @@ struct SnapshotRequestState {
     stats: Arc<SupervisorStats>,
 }
 
-/// "Snapshot now" request handle of one supervisor (SPEC-0007 PA-1, issue #32 option
+/// "Snapshot now" request handle of one supervisor (SPEC-0007 A5, issue #32 option
 /// 1(a)), from [`Supervisor::snapshot_requests`] or [`StreamCore::snapshot_requests`].
 ///
 /// A request names a book instrument, by key or by book topic, and sets that
@@ -618,7 +618,7 @@ struct SnapshotRequestState {
 ///   also clears a pending flag.
 ///
 /// Any `BookSnapshot` the supervisor publishes for the instrument (resync base, synced
-/// venue snapshot, periodic or requested) clears its pending flag, because it answers
+/// venue snapshot, periodic, rejected-delta or requested) clears its pending flag, because it answers
 /// every request made before it.
 ///
 /// A request never calls [`VenueAdapter::fetch_snapshot`], so it never reaches a venue.
@@ -1572,7 +1572,7 @@ impl<A: VenueAdapter, P: DataHubPublisher + Send + Sync> Supervisor<A, P> {
         Arc::clone(&self.stats)
     }
 
-    /// "Snapshot now" request handle (SPEC-0007 PA-1): cheap to clone, `Send + Sync`,
+    /// "Snapshot now" request handle (SPEC-0007 A5): cheap to clone, `Send + Sync`,
     /// never blocks. Take it before [`Supervisor::run_until`] consumes the supervisor.
     #[must_use]
     pub fn snapshot_requests(&self) -> SnapshotRequests {
