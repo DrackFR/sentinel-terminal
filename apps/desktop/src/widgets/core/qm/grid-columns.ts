@@ -161,7 +161,7 @@ function columnConfig(col: GridColumn): Record<string, unknown> | undefined {
     case "price":
       return { fg_mode: "disabled", number_format: PRICE_FORMAT };
     case "volume":
-      return { fg_mode: "disabled", number_format: { notation: "compact", maximumFractionDigits: 1 } };
+      return { fg_mode: "disabled", number_format: { notation: "compact", minimumFractionDigits: 0, maximumFractionDigits: 1 } };
     case "change":
     case "pct":
       // Sign colours come from the theme's pos/neg cell variables (mapped to --up / --down).

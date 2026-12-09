@@ -74,7 +74,8 @@ describe("QM view config", () => {
     expect(cc["Last"]).toEqual({ fg_mode: "disabled", number_format: { minimumFractionDigits: 2, maximumFractionDigits: 2 } });
     expect(cc["Net"]).toEqual({ fg_mode: "color", number_format: { minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: "exceptZero" } });
     expect(cc["%"]?.["fg_mode"]).toBe("color");
-    expect(cc["Volume"]).toEqual({ fg_mode: "disabled", number_format: { notation: "compact", maximumFractionDigits: 1 } });
+    // minimumFractionDigits 0: the viewer otherwise merges its default 2 and the renderer throws (found in the browser).
+    expect(cc["Volume"]).toEqual({ fg_mode: "disabled", number_format: { notation: "compact", minimumFractionDigits: 0, maximumFractionDigits: 1 } });
     expect(buildViewConfig({ ...base, mode: "performance" }).columns_config["52W range"]).toEqual({ fg_mode: "bar", fg_gradient: 1 });
     // No colour value is ever passed: sign colours come from the engine theme.
     expect(JSON.stringify(cc)).not.toMatch(/fg_color|bg_color|bg_mode|#|rgb|hsl/);
