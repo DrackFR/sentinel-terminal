@@ -78,20 +78,21 @@
 >   - *C7.* C7 `paintSparkline` was delivered by M1.
 > - **A3.4 — M2 merge gate (§2 hygiene; Tech Lead decision, fix round 2026-12-09).**
 >   - *Gate.* M2 merges only when both of these hold:
->     - (1) Amendment A4, or a revision of it, is signed off by the owner and the Tech Lead and applied in the M2 diff. *Satisfied for A4 as written:* the owner approved A4 on 2026-12-09 (TECHLEAD thread) and its text is applied in the body; the M2 diff must set `csp` to exactly the A4 string. A revision of A4 needs a new sign-off;
->     - (2) A4's §7 check passes on a `tauri build` binary, with zero `securitypolicyviolation` events and the effective CSP recorded in the PR. *Still required.*
+>     - (1) Amendment A4, or a revision of it, is signed off by the owner and the Tech Lead and applied in the M2 diff. *Satisfied for A4 as written:* the owner approved A4 on 2026-12-09 (TECHLEAD thread) and its text is applied in the body; the M2 diff must set `csp` to exactly the A4.1 string (A4 as revised by the owner on 2026-12-09; the unrevised A4 string no longer satisfies this item). A revision of A4 needs a new sign-off;
+>     - (2) A4's §7 check, as revised by A4.1, passes on a `tauri build` binary, with zero `securitypolicyviolation` events (including zero `style-src-elem`) and the effective CSP recorded in the PR. *Still required.*
+>   - *A4.1 (owner, 2026-12-09).* The M2 gate now needs the revised string: `csp` set to exactly the A4.1 string, and the §7 check run against it. The PR #73 built-binary run that found the `style-src-elem` violations used the unrevised A4 string, so it does not satisfy item (2). The A4.1 hashes are the ones PR #73's built-binary record verified.
 >   - *Why.* The packs would otherwise branch on an engine that cannot start in Tauri.
 >   - *Not affected.* The gate binds this Spec's merge. It does not change A4's status, which is APPROVED (owner, 2026-12-09).
 >   - *Defence in depth.* The packs render a deterministic "Grid engine unavailable" state if `acquirePerspective()` rejects anyway (SPEC-0008 A3.4, SPEC-0021 A1.4, SPEC-0023 A1.2, SPEC-0024 A2).
 
-> **Amendment A4 — APPROVED (owner, 2026-12-09; given to the Tech Lead in the TECHLEAD thread):** the production CSP that the M2 shared Perspective engine (§4.15) needs inside the Tauri window. It stays inside M2's closed boundary (`tauri.conf.json` is already an M2 path). On approval, the "Text to apply on sign-off" block below was applied to the §2 directive list, §4.2, the §6 CSP assertion and §7. The §2 merge gate of A3.4 is a separate Tech Lead decision, and its built-binary check is still required.
+> **Amendment A4 — APPROVED (owner, 2026-12-09; given to the Tech Lead in the TECHLEAD thread; `style-src` revised by A4.1 below):** the production CSP that the M2 shared Perspective engine (§4.15) needs inside the Tauri window. It stays inside M2's closed boundary (`tauri.conf.json` is already an M2 path). On approval, the "Text to apply on sign-off" block below was applied to the §2 directive list, §4.2, the §6 CSP assertion and §7. The §2 merge gate of A3.4 is a separate Tech Lead decision, and its built-binary check is still required.
 > - **Why the current CSP blocks the engine.** The production `app.security.csp` on `main` @ `441e81f` is `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`. §4.2 adds only `font-src 'self'`. With the A3.1 design, these things fail:
 >   1. *WebAssembly compilation.* Both binaries pass through stage 0 on the main thread: the registry runs their self-extracting wrapper with `WebAssembly.instantiateStreaming` (`registry.js`, 5.12.0). The viewer runtime then compiles `perspective-viewer.wasm` on the main thread, and the server bytes are transferred to the worker, which compiles the engine. Chromium (WebView2) blocks `WebAssembly.compile`/`instantiate` when `script-src` lacks `'wasm-unsafe-eval'`. The Tauri 2 CSP guide (`v2.tauri.app/security/csp`) also says a WebAssembly frontend must "include `'wasm-unsafe-eval'` as a `script-src`".
 >   2. *Fetching the binaries.* `init()` receives `fetch(VIEWER_WASM_URL)` and `fetch(SERVER_WASM_URL)`, which are same-origin bundle assets. `connect-src` is set explicitly, so it does not fall back to `default-src 'self'`, and today it admits only the IPC endpoints.
 >   3. *Content type (round 2).* `instantiateStreaming` requires the `.wasm` responses to be served as `application/wasm`. Tauri's asset protocol has no `.wasm` extension mapping (`tauri-utils` `MimeType`). It reaches `application/wasm` only by sniffing the bytes, and the fallback for unknown content is `text/html`. If stage 0 fails, the 5.12.0 registry logs "Stage 0 wasm loading failed, skipping" and the engine does not start. The §7 check therefore records the `Content-Type` of both `.wasm` responses.
 >   4. *Worker.* The engine's worker is a same-origin bundle file (A3.1). `worker-src` falls back to `child-src` and then to `script-src 'self'`, so the worker is already allowed. An explicit `worker-src 'self'` pins that, so a later `script-src` change cannot widen workers, and it states that `blob:` workers are excluded.
 >   5. *Inline style attributes (fix round 2026-12-09).* The viewer's Yew components render inline `style` attributes. The clean-context review of the upstream v5.12.0 sources found, for example, `<regular-layout style={title_style}>` in `components/main_panel/render.rs`. `style-src 'self'` blocks those attributes. Its constructable stylesheets (`adoptedStyleSheets`/`replaceSync`) and CSSOM writes (`style.setProperty`, `style.cssText`) are not affected.
-> - **Proposed exact CSP** (production `app.security.csp`, replacing the §4.2 result):
+> - **Proposed exact CSP** (production `app.security.csp`, replacing the §4.2 result; *historical string: A4.1 below replaces its `style-src` directive, and the A4.1 string is the one that applies*):
 >   `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; style-src-attr 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; worker-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`
 >   Compared with `main`, it adds `'wasm-unsafe-eval'` to `script-src`, `style-src-attr 'unsafe-inline'` (fix round), `font-src 'self'` (already in §4.2), `'self'` to `connect-src`, and `worker-src 'self'`. Nothing else changes; in particular `style-src` stays `'self'`.
 > - **Alternatives considered and not proposed.**
@@ -127,14 +128,56 @@
 >       - the count of `securitypolicyviolation` events from a document-level listener;
 >       - the `Content-Type` of both `.wasm` responses, which must be `application/wasm`.
 >     - *Worker-side violations.* A CSP violation inside the worker is not reported to the document's listener. The check therefore also requires `acquirePerspective()` to resolve: a worker-side violation surfaces as the bounded-start rejection of §4.15.
->     - *Pass condition.* The check passes when the violation count is zero, `acquirePerspective()` resolves, `perspectiveWorkerCount() == 1`, both `.wasm` responses are `application/wasm`, and the effective policy equals the A4 string plus only Tauri's own hashes and nonces in `script-src`/`style-src`.
+>     - *Pass condition.* The check passes when the violation count is zero, `acquirePerspective()` resolves, `perspectiveWorkerCount() == 1`, both `.wasm` responses are `application/wasm`, and the effective policy equals the A4.1 string plus only Tauri's own hashes and nonces in `script-src`/`style-src`. A4.1 adds that the `style-src-elem` violation count is zero.
 >     - *On failure.* Any violation or difference stops the PR. The fix is then an A4 revision with a new sign-off, never a wider directive added in code.
->   - `devCsp` is governed by Q3 (decided, owner, 2026-12-09): the dev string is the A4 string with `style-src` extended by `'unsafe-inline'`, for dev only.
+>   - `devCsp` is governed by Q3 (decided, owner, 2026-12-09): the dev string is the A4.1 string with `style-src` extended by `'unsafe-inline'`, for dev only, and it carries **no** hashes (see the A4.1 `devCsp` note).
 > - **While A4 was pending (historical; A4 is now approved, and the A3.4 gate item (2) still applies).**
 >   - M2 may implement §4.2 and §4.15 as written. Inside the Tauri window, `acquirePerspective()` then rejects, because WebAssembly compilation is blocked.
 >   - The jsdom tests still pass, and so do Edge runs against `vite preview`, which serves no CSP. Neither proves the Tauri case.
 >   - M2 does **not** merge in that state. Per the Tech Lead's merge gate (A3.4), M2 merges only after A4 is signed off and applied, and only after the built-binary check above passes.
 > - **Platforms.** This reasoning covers WebView2 (Chromium), the v1 target. WebKit-based webviews (macOS, Linux) must pass the same §7 check before those targets ship.
+
+> **Amendment A4.1 — `style-src` hashes (revision of A4; APPROVED by the owner, 2026-12-09; given to the Tech Lead in the TECHLEAD thread):** one directive of A4's CSP changes. It stays inside M2's closed boundary (`tauri.conf.json` is already an M2 path). Every other directive stays exactly A4's approved string. A4's text above stays as the record. Where it disagrees with this block on `style-src`, this block wins, and the body (§2, §4.2, §6, §7, Q3) and A3.4 are corrected in place.
+> - **Finding.** The A4 §7 built-binary check, run on PR #73 (a debug `tauri build` binary over WebView2), found 2 `style-src-elem` violations. `@perspective-dev/viewer` 5.12.0 inserts `<style>` elements into the viewer's shadow root from its wasm. A4 point 5 foresaw only inline `style` attributes, constructable stylesheets and CSSOM writes, not inserted `<style>` elements.
+> - **Decision (owner).** `style-src` becomes `'self'` plus two SHA-256 hashes. In a diagnostic build this gave zero violations.
+> - **A4.1 exact CSP** (production `app.security.csp`; replaces the A4 string everywhere):
+>   `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=' 'sha256-rjC4ta+DkxJjU72hK9nIKZxg1UN00ALy4b/FYtZ7KHc='; style-src-attr 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; worker-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`
+> - **Hash list: as verified in PR #73's built-binary record.** The M2 diff carries the hash list that PR #73's built-binary record verified. The owner-approved values are:
+>   - `'sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU='`, the SHA-256 of the empty string (the Architect recomputed this with `openssl` on 2026-12-09);
+>   - `'sha256-rjC4ta+DkxJjU72hK9nIKZxg1UN00ALy4b/FYtZ7KHc='`.
+>   - *Open confirmation.* The PR #73 implementer is confirming whether the viewer really inserts an empty `<style>` element. If the record shows a different list, or a different content for either hash, the Architect corrects this block, with a new sign-off if the policy changes. The implementer never edits the list on their own.
+> - **Rules.**
+>   1. The hashes are tied to the exact pinned viewer version, `@perspective-dev/viewer` 5.12.0. They are valid for no other version.
+>   2. No `'unsafe-inline'` in `script-src` or `style-src`. The only `'unsafe-inline'` in `csp` is A4's `style-src-attr`.
+>   3. `style-src` carries no nonce, no `'unsafe-hashes'` and no source besides `'self'` and the two hashes above. Tauri may still append its own hashes and nonces at build time, as A4 says, and the §7 check records them.
+>   4. `devCsp` (Q3) does **not** carry the hashes: its `style-src` is exactly `'self' 'unsafe-inline'` (dev only). Every other directive equals the A4.1 string.
+> - **On viewer upgrade.**
+>   1. Any change to the pinned `@perspective-dev/viewer` version (and so to the pinned Perspective set, A3.1) recomputes the hashes from the new version's inserted `<style>` text.
+>   2. The upgrade PR re-runs the §7 built-binary check against the new list, with zero violations.
+>   3. The Tech Lead signs off the new hash list before the upgrade merges. The old hashes are not kept.
+> - **Security rationale.**
+>   - A hash source admits an inline `<style>` element only if its text matches the hash. An injected `<style>` element with other text stays blocked, which keeps the reason A4 excluded `'unsafe-inline'` from `style-src`.
+>   - The empty-string hash admits only an empty `<style>` element, which carries no rules.
+>   - `style-src-elem` stays closed to every other inline text and to every remote origin.
+> - **`devCsp` note (resolved, Tech Lead, 2026-12-09).** Under CSP3, a hash or nonce in a directive makes `'unsafe-inline'` in that same directive ignored. A `devCsp` `style-src` with both the hashes and `'unsafe-inline'` would therefore block Vite's injected `<style>` elements under `tauri dev`. So `devCsp` keeps the owner's Q3 form, `style-src 'self' 'unsafe-inline'`, with **no** hashes. That already admits the viewer's inline `<style>` elements in dev. The hashes apply only to the release `csp`, which is what the §7 built-binary check verifies. The M2 implementer records one `tauri dev` run showing that Vite styles and the engine load.
+> - **Text applied by this revision.**
+>   - §2 M2 list: "set to exactly the A4.1 string".
+>   - §4.2: the `csp` sentence names the A4.1 string and the hash rules.
+>   - §6 `WINDOW_CHROME_CONFIG_OK`: the exact-match string is the A4.1 string.
+>   - §7 (M2) built-binary check: the effective policy is compared with the A4.1 string, and the `style-src-elem` count must also be zero. The check re-runs on every viewer upgrade.
+>   - Q3: `devCsp` carries no hashes (`style-src 'self' 'unsafe-inline'`, dev only).
+>   - A3.4: the M2 gate now needs the revised string.
+
+> **Open items — M2 shared-engine follow-ups (owned by the Architect; recorded 2026-12-09 from the PR #73 M2 implementer's report).** These are findings, not decisions. None changes M2's closed boundary, and this note solves none of them. Each is tracked in `docs/ledger.json` where it is marked below.
+> - **OI-1 — The Datagrid does not auto-draw in the built Tauri page** *(ledger risk; packs must read this before they branch).*
+>   - *Observed.* In the built Tauri page (WebView2), after `load(client)` and `restore({ table, plugin })`, the viewer does not draw the Datagrid. A manual `plugin.draw(view)` does draw it. Edge, with the same CSP, auto-draws.
+>   - *Who is affected.* Every pack that renders a grid: SPEC-0008 (`QM`), SPEC-0021, SPEC-0023 (`IDEA`) and SPEC-0024 (`PORT`). A pack tested only in Edge or `vite preview` can pass and still show an empty grid inside Tauri.
+>   - *Not decided.* The cause, and whether the fix belongs in the shared engine (§4.15) or in each pack, are open. Until the Architect decides, no pack may assume that `restore()` draws in Tauri, and no pack adds its own `plugin.draw` workaround.
+> - **OI-2 — Part of the §4.15 theme contract is unreachable through 5.12.0 custom properties** *(ledger risk).*
+>   - *Observed.* The `PERSPECTIVE_THEME` contract in §4.15 asks for four things that the viewer's custom properties and `::part` hooks do not reach in 5.12.0: the `--surface-2` header, the 11px uppercase header at 40 %, the hover fill, and the 1px accent selection rule.
+>   - *Decision needed (owner).* Either (a) amend the §4.15 contract to what custom properties and `::part` allow, or (b) sanction a token-only stylesheet adopted into the plugin's shadow root. A constructable stylesheet is not blocked by `style-src` (A4 point 5), and (b) would still have to obey static rules 1–8 of §4.1 (tokens only).
+>   - *Not decided.* Until it is, the §4.15 sentence on the theme is the target, not a checked result.
+> - **OI-3 — `--psp-interface-monospace--font-family` is left unmapped.** The §4.1 no-monospace rule forbids mapping it to any monospace stack, so `PERSPECTIVE_THEME` omits it. Recorded so that the OI-2 decision covers it. Not decided.
 
 > **Relationship to SPEC-0005.** This Spec **replaces the SPEC-0005 visual layer and shell UX**: SPEC-0005 §4.1 (Obsidian tokens), the grid-tiling and top-bar parts of §4.2, the badge colors of §4.3 and the matching §7 items (Obsidian hex values, `--font-mono`, pinned pills, preset buttons). It **keeps, unchanged**:
 > - the frozen contracts in `apps/desktop/src/registry/contracts.ts` (SPEC-0005 §4.5 + A2, plus the SPEC-0011 identity shapes);
@@ -194,7 +237,7 @@ The implementing agent is authorized to create or modify **ONLY** the paths belo
 ### Authorized Paths — Milestone M2 (Closed List; separate PR after SPEC-0006 is on `main`)
 - `apps/desktop/src-tauri/tauri.conf.json`: ONLY
   - the keys of `app.windows[0]` listed in §4.2;
-  - the `script-src`, `style-src`, `style-src-attr`, `font-src`, `connect-src` and `worker-src` directives of `app.security.csp`, set to exactly the A4 string;
+  - the `script-src`, `style-src`, `style-src-attr`, `font-src`, `connect-src` and `worker-src` directives of `app.security.csp`, set to exactly the A4.1 string;
   - `app.security.devCsp` (Q3, decided).
 - `apps/desktop/src-tauri/capabilities/window-chrome.json` *(new)*
 - `apps/desktop/src/ui/engines/**` *(new: the shared Perspective engine, §4.15)*
@@ -223,7 +266,7 @@ The implementing agent is authorized to create or modify **ONLY** the paths belo
 > - Create worktree `../sentinel-spec-0020` on `feat/spec-0020-terminal-ui-2` from an up-to-date `main` that already contains SPEC-0011 and precondition P1.
 > - Push the branch and open a **draft PR** at the start, before the first substantive commit.
 > - Commit **and push** after every coherent increment, in this order: tokens+fonts → window chrome (WebView side) → geometry (A1) → layout model → launchpad view → panel chrome + freshness popover → tabs+persistence → ranking (A1) → palette/new-tab/status bar → UI kit → demo + e2e → smoke gate (A1). CI runs on the PR.
-> - **M2** is a second branch `feat/spec-0020-m2-window-chrome-engines` (worktree `../sentinel-spec-0020-m2`), cut from `main` after SPEC-0006 merges and after the pre-Wave-4 npm chore; it carries only the M2 paths, has its own draft PR, and must merge before any Wave 4 widget pack branches. It merges only after the A3.4 gate is met: A4 signed off and applied, and the built-binary CSP check passed.
+> - **M2** is a second branch `feat/spec-0020-m2-window-chrome-engines` (worktree `../sentinel-spec-0020-m2`), cut from `main` after SPEC-0006 merges and after the pre-Wave-4 npm chore; it carries only the M2 paths, has its own draft PR, and must merge before any Wave 4 widget pack branches. It merges only after the A3.4 gate is met: A4 (as revised by A4.1) signed off and applied, and the built-binary CSP check passed against the A4.1 string.
 > - Attach the four captures and the perf output to the PR description.
 > - Review happens on the PR diff. Merge goes through the PR after the human stage-gate.
 > - Never commit `Cargo.lock` or `docs/progress.*`. Never run repo-wide formatters.
@@ -323,7 +366,7 @@ export function registerFonts(doc?: Document): Promise<void>;
 - `"center": true`
 - `"backgroundColor": "#000000"` *(no white flash before first paint)*
 
-`app.security.csp` is exactly the A4 string. `style-src 'self'` is unchanged, and no `'unsafe-inline'` appears in `script-src` or `style-src`. The only `'unsafe-inline'` in `csp` is the A4 `style-src-attr` source. Nothing else in the file changes. In particular, `app.security.capabilities` is **not** set, so Tauri keeps auto-discovering every file in `capabilities/`. SPEC-0006 must not set it either without listing `window-chrome`.
+`app.security.csp` is exactly the A4.1 string. Its `style-src` is `'self'` plus the two A4.1 hashes and nothing else, and no `'unsafe-inline'` appears in `script-src` or `style-src`. The only `'unsafe-inline'` in `csp` is the A4 `style-src-attr` source. The hashes are tied to the pinned `@perspective-dev/viewer` 5.12.0 and follow the A4.1 viewer-upgrade rule. Nothing else in the file changes. In particular, `app.security.capabilities` is **not** set, so Tauri keeps auto-discovering every file in `capabilities/`. SPEC-0006 must not set it either without listing `window-chrome`.
 
 **`src-tauri/capabilities/window-chrome.json` (new, exact):**
 ```json
@@ -1229,6 +1272,7 @@ export function perspectiveWorkerCount(): number;   // test/telemetry hook (0 or
   - Packs never call `init`, `init_client`, `init_server`, `worker` or `get_worker_url`, and never depend on import order. The engine has already loaded `@perspective-dev/viewer` and `@perspective-dev/viewer-datagrid`.
   - Packs create a `<perspective-viewer>` only after `acquirePerspective()` resolves.
   - No code calls the viewer's `agentConfig` or `agentPrompt`.
+  - **Open items.** OI-1 (the Datagrid does not auto-draw in the built Tauri page) and OI-2 (part of the theme contract above is unreachable through 5.12.0 custom properties) are open in the Open items note after A4.1. Packs read them before they branch.
 
 ---
 
@@ -1254,6 +1298,12 @@ The budgets below are measured in jsdom by `shell-perf.test.ts` unless stated ot
 
 None of these may regress by more than +10% in later Specs.
 
+**Decided (owner, 2026-12-09; issue #77): retry once.**
+- *Budgets.* The jsdom timing proxies in `shell-perf.test.ts` keep every budget in the table above. No ceiling, fixture size or sample count changes.
+- *Rule.* A timing assertion that fails is re-run once, and it must pass on the second run. A real regression fails on both runs, so it still fails the test.
+- *Scope.* The rule covers only the timing assertions of `shell-perf.test.ts`. Non-timing assertions are never re-run. `perf.test.ts` (palette search), the smoke gate's wall-clock ceiling and the Edge and heap measurements are not covered.
+- *Implementation.* The test-file change is a narrow SPEC-0020 follow-up, implemented in its own PR. It touches only `apps/desktop/src/__tests__/shell-perf.test.ts`, which already belongs to the M1 closed list (§2). It is not part of M2.
+
 ---
 
 ## 6. Deterministic Verification Commands
@@ -1269,7 +1319,7 @@ python3 -c "import pathlib, re; root=pathlib.Path('apps/desktop/src'); skip=lamb
 python3 -c "import pathlib, re; root=pathlib.Path('apps/desktop'); files=[p for p in list((root/'src').rglob('*'))+[root/'index.html'] if p.is_file() and p.suffix in {'.ts','.css','.html'} and '__tests__' not in p.parts and p.name!='tokens.css']; bad=[str(p) for p in files if re.search(r'monospace|JetBrains|--font-mono|\bmono\b', p.read_text(encoding='utf-8'))]; assert not bad, f'MONOSPACE:{bad}'; t=re.sub(r'/\*.*?\*/', '', (root/'src/styles/tokens.css').read_text(encoding='utf-8'), flags=re.S); assert not re.search(r'monospace|JetBrains|--font-mono|@font-face', t), 'TOKENS_MONO_OR_FONTFACE'; print('NO_MONOSPACE_OK')"
 python3 -c "import pathlib, re; root=pathlib.Path('apps/desktop/src'); bad=[str(p) for d in ('shell','ui','styles') for p in (root/d).rglob('*.ts') if re.search(r'\.innerHTML\s*=|insertAdjacentHTML|outerHTML\s*=|setAttribute\(\s*[\"\x27]style|\.style\.cssText|\bconsole\.(log|debug|info)\s*\(|\bfetch\s*\(|\bWebSocket\b', (re.sub(r'\bfetch\((?:VIEWER|SERVER)_WASM_URL\)', '', p.read_text(encoding='utf-8')) if p.as_posix().endswith('ui/engines/perspective.ts') else p.read_text(encoding='utf-8')))]; assert not bad, f'DOM_HYGIENE:{bad}'; print('DOM_HYGIENE_OK')"   # A3.1: only the two wasm fetches in ui/engines/perspective.ts are exempt
 # --- M2 only (window-chrome config + shared engine) ---
-python3 -c "import json; c=json.load(open('apps/desktop/src-tauri/tauri.conf.json')); w=c['app']['windows'][0]; assert w['decorations'] is False and w['label']=='main', w; csp=c['app']['security']['csp']; assert csp==\"default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; style-src-attr 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; worker-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'\", csp; assert 'capabilities' not in c['app']['security']; cap=json.load(open('apps/desktop/src-tauri/capabilities/window-chrome.json')); assert sorted(cap['permissions'])==sorted(['core:window:allow-start-dragging','core:window:allow-minimize','core:window:allow-toggle-maximize','core:window:allow-close','core:window:allow-is-maximized']), cap; print('WINDOW_CHROME_CONFIG_OK')"
+python3 -c "import json; c=json.load(open('apps/desktop/src-tauri/tauri.conf.json')); w=c['app']['windows'][0]; assert w['decorations'] is False and w['label']=='main', w; csp=c['app']['security']['csp']; assert csp==\"default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=' 'sha256-rjC4ta+DkxJjU72hK9nIKZxg1UN00ALy4b/FYtZ7KHc='; style-src-attr 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; worker-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'\", csp; assert 'capabilities' not in c['app']['security']; cap=json.load(open('apps/desktop/src-tauri/capabilities/window-chrome.json')); assert sorted(cap['permissions'])==sorted(['core:window:allow-start-dragging','core:window:allow-minimize','core:window:allow-toggle-maximize','core:window:allow-close','core:window:allow-is-maximized']), cap; print('WINDOW_CHROME_CONFIG_OK')"
 cargo check -p sentinel-desktop --all-targets
 # --- M1 and M2 ---
 npm --prefix apps/desktop run e2e:shots   # local only (Windows + installed Edge, channel "msedge"); not run in CI; includes e2e/smoke-commands.e2e.ts (A1)
@@ -1306,7 +1356,7 @@ No new image-diff dependency is added. `docs/design/ui-2.0/png/**` is never writ
 
 **Window chrome**
 - [ ] **(M2)** `WINDOW_CHROME_CONFIG_OK` prints, and `cargo check -p sentinel-desktop --all-targets` exits 0, which proves that `tauri-build` accepts the capability. The M2 PR diff lists only the M2 paths of §2.
-- [ ] **(M2)** The A4 built-binary check, recorded and local (non-CI), on a `tauri build` binary on Windows, never `tauri dev`. A fixture acquires the engine through `acquirePerspective()` and loads one table into a `<perspective-viewer>` with the Datagrid plugin. The PR records the effective CSP of the built page, the `securitypolicyviolation` count and the `Content-Type` of both `.wasm` responses. It passes when the violation count is zero, `acquirePerspective()` resolves, `perspectiveWorkerCount() == 1`, both `.wasm` responses are `application/wasm`, and the effective policy equals the A4 string plus only Tauri's own hashes and nonces in `script-src`/`style-src`. Any violation or difference stops the PR; the fix is an A4 revision with a new sign-off, never a wider directive added in code.
+- [ ] **(M2)** The A4 built-binary check, recorded and local (non-CI), on a `tauri build` binary on Windows, never `tauri dev`. A fixture acquires the engine through `acquirePerspective()` and loads one table into a `<perspective-viewer>` with the Datagrid plugin. The PR records the effective CSP of the built page, the `securitypolicyviolation` count (with the count per `effectiveDirective`) and the `Content-Type` of both `.wasm` responses. It passes when the violation count is zero, the `style-src-elem` count is zero (A4.1), `acquirePerspective()` resolves, `perspectiveWorkerCount() == 1`, both `.wasm` responses are `application/wasm`, and the effective policy equals the A4.1 string plus only Tauri's own hashes and nonces in `script-src`/`style-src`. Any violation or difference stops the PR; the fix is an A4 revision with a new sign-off, never a wider directive added in code. The same check re-runs on every `@perspective-dev/viewer` upgrade (A4.1).
 - [ ] **(M1)** `git diff --name-only origin/main...HEAD` on the M1 branch lists no path under `apps/desktop/src-tauri/**`.
 - [ ] `window-chrome.test.ts` with a stub `WindowController`:
   - `mousedown` (primary, `detail 1`) on free titlebar space calls `startDragging` exactly once;
@@ -1588,7 +1638,7 @@ No new image-diff dependency is added. `docs/design/ui-2.0/png/**` is never writ
   - `TRADE_DRESS_OK` (§6) is printed: no file under `apps/desktop/src/{shell,ui,command-bar,styles}/**` contains `BZ Equity`, `BLOOMBERG` or `FIXTURE`.
 
 **Budgets and gates**
-- [ ] `shell-perf.test.ts` passes every gated row of §5 (drag p95 < 16.67 ms, tab switch p95 < 50 ms, persist p95 < 5 ms, focus and reflow < 8.33 ms, restore < 20 ms), and `perf.test.ts` keeps the palette p95 < 8 ms. The manual Edge trace and heap readings are recorded in the handoff `perf_notes`.
+- [ ] `shell-perf.test.ts` passes every gated row of §5 (drag p95 < 16.67 ms, tab switch p95 < 50 ms, persist p95 < 5 ms, focus and reflow < 8.33 ms, restore < 20 ms), and `perf.test.ts` keeps the palette p95 < 8 ms. A timing assertion of `shell-perf.test.ts` that fails is re-run once and must pass on the second run (§5, decided by the owner on 2026-12-09, issue #77). The manual Edge trace and heap readings are recorded in the handoff `perf_notes`.
 - [ ] Test-adaptation rule (§2): every edited pre-existing test is listed in the handoff with an `old → new` mapping, and no command-bar, D5 or identity assertion lost coverage. `catalog-parity`, `dispatcher`, `parser`, `search`, `logger` and `registry` tests are byte-identical to `main` and pass.
 - [ ] All commands in Section 6 exit with code `0` and literal outputs are recorded in the handoff artifact (`.sentinel/handoff-template.json` schema).
 - [ ] `git diff --name-only` contains zero files outside Section 2 for the milestone's own list: in particular none under `src/registry/**`, `src/ipc/**`, `src/widgets/**`, `src/telemetry/**`, `command-bar/{catalog,parser,dispatcher,symbols}.ts` (`search.ts` is in the M1 list since A1), `crates/**`, `tools/**`, `docs/design/**` or `Cargo.lock`. The M2 `tauri.conf.json` diff touches only the keys of §4.2.
@@ -1624,7 +1674,7 @@ No new image-diff dependency is added. `docs/design/ui-2.0/png/**` is never writ
 
 - **Q1 — Tauri window chrome timing.** SPEC-0006 owns all of `src-tauri/**` in Wave 3. *Recommendation:* keep the M1/M2 split (M2 after SPEC-0006 merges) instead of amending SPEC-0006 mid-flight; the cost is a short period with native decorations plus the custom titlebar. **Decided (owner, 2026-12-09):** as recommended; window chrome stays M2.
 - **Q2 — `"shadow": true` on a frameless window.** *Recommendation:* keep it; it restores the Windows 11 resize hit-area and the 1px OS border, and it is an OS effect, not a CSS shadow. **Decided (owner, 2026-12-09):** as recommended; keep `"shadow": true`.
-- **Q3 — `devCsp`.** Vite dev injects inline styles. *Recommendation:* set `app.security.devCsp` with `style-src 'self' 'unsafe-inline'` for dev only, never in `csp`. **Decided (owner, 2026-12-09):** `devCsp` is dev-only and never in `csp`. It is the A4 string with `style-src` extended by `'unsafe-inline'` (`style-src 'self' 'unsafe-inline'`), for Vite dev only; it carries the A4 additions.
+- **Q3 — `devCsp`.** Vite dev injects inline styles. *Recommendation:* set `app.security.devCsp` with `style-src 'self' 'unsafe-inline'` for dev only, never in `csp`. **Decided (owner, 2026-12-09):** `devCsp` is dev-only and never in `csp`. It is the A4 string with `style-src` extended by `'unsafe-inline'` (`style-src 'self' 'unsafe-inline'`), for Vite dev only; it carries the A4 additions. **A4.1 note (Tech Lead, 2026-12-09):** `devCsp` does **not** take the A4.1 hashes. A hash in `style-src` would make CSP3 ignore `'unsafe-inline'` and break Vite dev styles, so `devCsp` keeps `style-src 'self' 'unsafe-inline'`.
 - **Q4 — Detached windows.** *Recommendation:* ship "Detach to new window" disabled in v1 and schedule multi-window in a later Spec.
 - **Q5 — Export destination.** *Recommendation:* browser-style Blob download in v1; a native save dialog (`tauri-plugin-dialog`, shared with SPEC-0023 Q7) later.
 - **Q6 — Layout persistence store.** *Recommendation:* `localStorage` in v1; mirror into SQLite through SPEC-0006's `get/save_workspace_layout` in a follow-up once SPEC-0006 has merged.
