@@ -4,15 +4,22 @@ SQuant reads Sentinel's own local store — never a remote service from inside a
 
 ## Datasets
 
+SQuant knows eleven datasets. The catalogue reports each one as **available** (your installation has written it) or **demo data only** (nothing has written it yet, so only the demo generator can stand in):
+
 - `raw_ohlcv` — daily bars, with the instant each bar became known.
 - `corporate_actions` — splits and dividends, used for adjustment modes.
 - `macro_pit_vintages` — macro series with every published vintage.
+- `extracted_kpis` — KPIs extracted from audited documents.
 - `fundamentals_pit` — filed financial statements, with restatements as new vintages.
 - `entity_map` — reference data: name, sector, country, currency, listing.
 - `index_membership_pit` — index constituents with entry and exit dates.
-- `estimates_pit`, `holdings_pit`, `peers` — optional; queries that need them fail with `DatasetUnavailable` until a writer fills them.
+- `estimates_pit`, `holdings_pit`, `peers` and `portfolios` — consensus estimates, disclosed holdings, curated peer lists and your local portfolios.
 
-The SQQ Reference shows, for each function and field, which datasets it needs and whether they are present.
+Queries that need a dataset your installation has not written fail with `DatasetUnavailable`; they never return made-up rows. The SQQ Reference shows, for each function and field, which datasets it needs, and every example in the Help Center lists its datasets with their state.
+
+> **On the demo workspace every dataset reads demo data only.** The demo client has no market data at all: each dataset is a deterministic fixture.
+
+Some samples need data that has no dataset yet — bond spreads for *Bond Relative Value*, report dates for *Earnings Season Factor Monitor*. Their descriptions say so, and they always run on demo data.
 
 ## Demo data
 

@@ -1,7 +1,8 @@
 // "Add to my projects" dialog (SPEC-0016 §4.11): a kit popover anchored to the button with
 // "New project" / "Existing project" (+ project Select from `studio.project.list`). Confirm calls
 // `studio.project.create_from_example` and opens Studio on the first copied notebook. Keyboard:
-// focus starts on the radio group, Tab reaches Select / Cancel / Add, Esc closes (kit popover).
+// focus starts on the radio group, Tab / Shift+Tab cycle inside the dialog (focus never leaks to the
+// page behind), Enter confirms from anywhere but a button, Esc closes (kit popover).
 import { Button, Radio, Select, openPopover } from "../../../ui";
 import { el } from "../shared/dom";
 import type { CreateFromExampleRequest, CreateFromExampleResult, ExampleDef, ProjectSummary } from "../shared/dto";
@@ -24,8 +25,19 @@ export function openAddDialog(anchor: HTMLElement, env: SquantTabEnv, data: Help
   box.setAttribute("role", "dialog");
   box.setAttribute("aria-label", `Add ${example.title} to my projects`);
   box.dataset["exampleId"] = example.id;
+  const titleId = `sq-add-title-${example.id}`;
+  const head = el("div", "sq-add__head");
   const title = el("div", "sq-add__title", "Add to my projects");
-  const sub = el("div", "sq-add__sub", example.title);
+  title.id = titleId;
+  box.setAttribute("aria-labelledby", titleId);
+  box.removeAttribute("aria-label");
+  const closeBtn = Button({ icon: "close", iconOnly: true, label: "Close", variant: "ghost", size: "sm", onClick: () => handle.close() });
+  closeBtn.el.classList.add("sq-add__close");
+  closeBtn.el.tabIndex = -1;
+  head.append(title, closeBtn.el);
+  const sub = el("div", "sq-add__sub");
+  sub.append(el("span", "sq-add__sub-label", "Example"), el("span", "sq-add__sub-title", example.title));
+  const targetLabel = el("div", "sq-label sq-add__label", "Add to");
   let target: Target = "new";
   let projects: readonly ProjectSummary[] = [];
   let projectId = "";
@@ -53,19 +65,47 @@ export function openAddDialog(anchor: HTMLElement, env: SquantTabEnv, data: Help
   err.setAttribute("role", "alert");
   err.hidden = true;
   const actions = el("div", "sq-add__actions");
-  const cancel = Button({ label: "Cancel", variant: "ghost", size: "sm", onClick: () => handle.close() });
-  const add = Button({ label: "Add", variant: "accent", size: "sm", onClick: () => confirm() });
+  const cancel = Button({ label: "Cancel", variant: "ghost", size: "md", onClick: () => handle.close() });
+  const add = Button({ label: "Add", variant: "accent", size: "md", onClick: () => confirm() });
   add.el.dataset["sqAction"] = "add-confirm";
   actions.append(cancel.el, add.el);
-  box.append(title, sub, radio.el, field, note, err, actions);
+  box.append(head, sub, targetLabel, radio.el, field, note, err, actions);
+
+  // Keyboard: Enter confirms (buttons, the radio group and the project Select keep their own
+  // Enter); Tab / Shift+Tab wrap inside the dialog.
+  const focusables = (): HTMLElement[] =>
+    [...box.querySelectorAll<HTMLElement>('button:not([disabled]), input, [tabindex]:not([tabindex="-1"])')].filter((n) => !n.closest("[hidden]") && n.tabIndex >= 0);
+  const onKey = (ev: KeyboardEvent): void => {
+    const t = ev.target as HTMLElement;
+    if (ev.key === "Enter" && !ev.shiftKey && !ev.ctrlKey && !ev.altKey) {
+      if (t.closest("button, .ui-select, [role=listbox]") !== null) return;
+      ev.preventDefault();
+      confirm();
+      return;
+    }
+    if (ev.key !== "Tab") return;
+    const list = focusables();
+    const first = list[0];
+    const last = list[list.length - 1];
+    if (first === undefined || last === undefined) return;
+    const active = document.activeElement;
+    if (ev.shiftKey && (active === first || !box.contains(active))) {
+      ev.preventDefault();
+      last.focus();
+    } else if (!ev.shiftKey && (active === last || !box.contains(active))) {
+      ev.preventDefault();
+      first.focus();
+    }
+  };
+  box.addEventListener("keydown", onKey);
 
   function sync(): void {
     field.hidden = target !== "existing";
     const proj = projects.find((p) => p.id === projectId);
     note.textContent =
       target === "new"
-        ? `Creates the project “${example.title}” with notebooks/${example.notebook} and opens it in Studio.`
-        : `Copies the example into examples/${example.id}/ of “${proj?.name ?? "the project"}” and opens it in Studio.`;
+        ? `Creates the project “${example.title}” with notebooks/${example.notebook}, then opens it in Studio.`
+        : `Copies the example into examples/${example.id}/ of “${proj?.name ?? "the project"}”, then opens it in Studio.`;
     add.update({ disabled: busy || (target === "existing" && projectId === "") });
   }
 
@@ -74,6 +114,8 @@ export function openAddDialog(anchor: HTMLElement, env: SquantTabEnv, data: Help
     if (target === "existing" && projectId === "") return;
     busy = true;
     err.hidden = true;
+    box.dataset["state"] = "busy";
+    box.setAttribute("aria-busy", "true");
     add.update({ label: "Adding…" });
     sync();
     const req: CreateFromExampleRequest = { example_id: example.id, target: target === "new" ? "new" : { project_id: projectId } };
@@ -86,7 +128,9 @@ export function openAddDialog(anchor: HTMLElement, env: SquantTabEnv, data: Help
       (e: unknown) => {
         if (closed) return;
         busy = false;
-        add.update({ label: "Add" });
+        box.dataset["state"] = "error";
+        box.removeAttribute("aria-busy");
+        add.update({ label: "Try again" });
         err.textContent = `Could not add the example: ${e instanceof Error ? e.message : String(e)}`;
         err.hidden = false;
         sync();
@@ -97,11 +141,13 @@ export function openAddDialog(anchor: HTMLElement, env: SquantTabEnv, data: Help
   sync();
   const pop = openPopover(anchor, box, {
     placement: "below",
-    width: 320,
+    width: 340,
     align: "end",
     className: "sq-add-pop",
     onClose: () => {
       closed = true;
+      box.removeEventListener("keydown", onKey);
+      closeBtn.destroy();
       select?.destroy();
       radio.destroy();
       cancel.destroy();

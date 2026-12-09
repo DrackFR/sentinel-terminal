@@ -18,7 +18,7 @@ universe members("IDX:DEMO50")
 | as_of 2026-12-07T21:00:00Z adjust split_adjusted
 ```
 
-The rule, the trailing stop and the statistics run in NumPy. The return distributions are Gaussian kernel density estimates with Scott's bandwidth. The run reports progress per security (`37/50 completed`).
+The rule, the trailing stop and the statistics run in Python. The return distributions are Gaussian kernel density estimates with Scott's bandwidth. The run reports progress per security (`37/50 completed`).
 
 ## Reading the outputs
 

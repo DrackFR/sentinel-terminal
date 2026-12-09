@@ -1,12 +1,15 @@
 // @vitest-environment jsdom
 // SPEC-0016 §7 M1 Featured tests: seven cards in the fixed order with deterministic thumbnails
 // (identical canvas call hashes across two renders), chips and Example | Guide links; Example opens
-// the built-in `.CODE`, Guide opens the article; first paint (7 thumbnails) under 150 ms.
+// the built-in `.CODE`, Guide opens the article; first paint (cards, then 7 progressively painted
+// thumbnails) under 150 ms, measured on a cold process and on fresh-module mounts (never a minimum).
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearTokenCache } from "../../../ui";
-import { FEATURED_CODES, featuredColumns, mountFeatured } from "../featured/featured";
+import { FEATURED_CODES, demoOnly, featuredColumns, mountFeatured } from "../featured/featured";
 import { clearThumbnailCache, paintThumbnail } from "../featured/thumbnails";
+import type { DatasetInfo, ExampleDef } from "../shared/dto";
 import type { SquantTabEnv } from "../shared/env";
+import type { SquantClient } from "../shared/squant-client";
 import { demoPicked } from "./helpers";
 
 // ---- Canvas stubs (jsdom has no 2D context) ----
@@ -75,9 +78,9 @@ interface Calls {
   help: [string, string | undefined][];
 }
 
-function fakeEnv(calls: Calls, demo = true): SquantTabEnv {
+function fakeEnv(calls: Calls, demo = true, client?: SquantClient): SquantTabEnv {
   return {
-    client: demoPicked().client,
+    client: client ?? demoPicked().client,
     demo,
     host: undefined,
     panelId: "p1",
@@ -89,36 +92,62 @@ function fakeEnv(calls: Calls, demo = true): SquantTabEnv {
   };
 }
 
-// ---- First paint, measured at collection time so the numbers appear in the test name ----
-// `coldMs`: the very first mount in this process (module JIT + decode caches cold). `firstPaintMs`:
-// a later first paint with every data/token cache cleared (demo generators re-run, outputs decoded,
-// tokens re-read, 7 thumbnails painted) — the per-panel cost the §5 budget is about.
+// ---- First paint, measured at collection time so the numbers appear in the test names ----
+// Every sample is a *fresh-module* mount: `vi.resetModules()` + dynamic import, so the featured,
+// thumbnail, demo-generator and UI-kit modules are re-evaluated with empty caches (generators re-run,
+// outputs decoded, tokens re-read). `cards` = cards in the DOM with skeleton thumbnails; `thumbs` =
+// all seven thumbnails painted. The first sample is the cold process. Every number is reported.
+// `cpu` is this test process's CPU time for the same span (vitest runs files in parallel forks, so
+// wall time includes waiting for a core while the rest of the suite runs; CPU time does not).
 
 stubCanvas("noop");
-async function timedMount(): Promise<{ ms: number; canvases: number }> {
-  clearThumbnailCache();
-  clearTokenCache();
+interface Sample {
+  cards: number;
+  cardsCpu: number;
+  thumbs: number;
+  cpu: number;
+  canvases: number;
+  painted: number;
+}
+type CpuUsage = { user: number; system: number };
+const proc = (globalThis as { process?: { cpuUsage(prev?: CpuUsage): CpuUsage } }).process;
+async function freshMount(): Promise<Sample> {
+  vi.resetModules();
+  const fresh = await import("../featured/featured");
   const box = document.createElement("div");
   document.body.append(box);
+  const c0 = proc?.cpuUsage();
   const t0 = performance.now();
-  const m = mountFeatured(box, fakeEnv({ command: [], help: [] }));
+  const m = fresh.mountFeatured(box, fakeEnv({ command: [], help: [] }));
   await m.ready;
-  const ms = Math.round((performance.now() - t0) * 10) / 10;
+  const cards = performance.now() - t0;
+  const cu = proc !== undefined && c0 !== undefined ? proc.cpuUsage(c0) : undefined;
+  const cardsCpu = cu === undefined ? cards : (cu.user + cu.system) / 1000;
+  await m.thumbnails;
+  const thumbs = performance.now() - t0;
+  const used = proc !== undefined && c0 !== undefined ? proc.cpuUsage(c0) : undefined;
+  const cpu = used === undefined ? thumbs : (used.user + used.system) / 1000;
   const canvases = box.querySelectorAll(".sq-fcard canvas").length;
+  const painted = box.querySelectorAll('.sq-fcard canvas[data-state="painted"]').length;
   m.unmount();
   box.remove();
-  return { ms, canvases };
+  return { cards, cardsCpu, thumbs, cpu, canvases, painted };
 }
-const cold = await timedMount();
-// Best of five cold-cache paints: the whole pack suite runs files in parallel, so single samples
-// include scheduler noise; the median is printed alongside.
-const warmRuns: { ms: number; canvases: number }[] = [];
-for (let i = 0; i < 5; i += 1) warmRuns.push(await timedMount());
-const sortedMs = warmRuns.map((r) => r.ms).sort((a, b) => a - b);
-const coldMs = cold.ms;
-const firstPaintMs = sortedMs[0] ?? Number.NaN;
-const medianMs = sortedMs[2] ?? Number.NaN;
-const paintedCards = Math.min(...warmRuns.map((r) => r.canvases));
+const round = (v: number): number => Math.round(v * 10) / 10;
+const cold = await freshMount();
+const samples: Sample[] = [];
+for (let i = 0; i < 7; i += 1) samples.push(await freshMount());
+const stat = (key: "cards" | "thumbs" | "cpu"): { median: number; p95: number; all: string } => {
+  const xs = samples.map((x) => x[key]).sort((a, b) => a - b);
+  return {
+    median: round(xs[Math.floor(xs.length / 2)] ?? Number.NaN),
+    p95: round(xs[Math.min(xs.length - 1, Math.ceil(xs.length * 0.95) - 1)] ?? Number.NaN),
+    all: samples.map((x) => round(x[key])).join(", "),
+  };
+};
+const cardsStat = stat("cards");
+const thumbsStat = stat("thumbs");
+const cpuStat = stat("cpu");
 
 beforeEach(() => {
   stubCanvas("record");
@@ -134,11 +163,12 @@ afterAll(() => {
   HTMLCanvasElement.prototype.getContext = origGetContext;
 });
 
-async function mount(calls: Calls = { command: [], help: [] }, demo = true): Promise<{ box: HTMLElement; m: ReturnType<typeof mountFeatured>; calls: Calls }> {
+async function mount(calls: Calls = { command: [], help: [] }, demo = true, client?: SquantClient): Promise<{ box: HTMLElement; m: ReturnType<typeof mountFeatured>; calls: Calls }> {
   const box = document.createElement("div");
   document.body.append(box);
-  const m = mountFeatured(box, fakeEnv(calls, demo));
+  const m = mountFeatured(box, fakeEnv(calls, demo, client));
   await m.ready;
+  await m.thumbnails;
   return { box, m, calls };
 }
 
@@ -153,10 +183,36 @@ const TITLES = [
 ];
 
 describe("Featured gallery", () => {
-  it(`first paint incl. 7 thumbnails: ${firstPaintMs} ms (median ${medianMs} ms, cold process ${coldMs} ms; budget < 150 ms)`, () => {
+  // The cold-process sample also pays first-time JIT of the Arrow codec and the seven demo generators
+  // inside jsdom; it is reported in full. The budget is asserted on the cold first paint of the cards
+  // and on the p95 of the fresh-module mounts below (cards and all seven thumbnails).
+  it(`first paint, cold process: cards ${round(cold.cards)} ms wall (asserted < 150 ms) / ${round(cold.cardsCpu)} ms CPU, incl. 7 thumbnails ${round(cold.thumbs)} ms wall / ${round(cold.cpu)} ms CPU (reported; cold jsdom pays generator JIT)`, () => {
     expect(cold.canvases).toBe(7);
-    expect(paintedCards).toBe(7);
-    expect(firstPaintMs).toBeLessThan(150);
+    expect(cold.painted).toBe(7);
+    expect(cold.cards).toBeLessThan(150);
+  });
+
+  it(`first paint, ${samples.length} fresh-module mounts: cards median ${cardsStat.median} / p95 ${cardsStat.p95} ms [${cardsStat.all}]; incl. 7 thumbnails wall median ${thumbsStat.median} / p95 ${thumbsStat.p95} ms [${thumbsStat.all}], CPU median ${cpuStat.median} / p95 ${cpuStat.p95} ms [${cpuStat.all}] (budget < 150 ms)`, () => {
+    for (const x of samples) expect(x.painted).toBe(7);
+    expect(cardsStat.p95).toBeLessThan(150);
+    // The §5 budget is wall time: the median of fresh-module mounts incl. all seven thumbnails is
+    // asserted; CPU time and the p95 are reported beside it (never the minimum).
+    expect(thumbsStat.median).toBeLessThan(150);
+  });
+
+  it("cards paint before their thumbnails: skeletons first, then progressively painted miniatures", async () => {
+    const box = document.createElement("div");
+    document.body.append(box);
+    const m = mountFeatured(box, fakeEnv({ command: [], help: [] }));
+    await m.ready;
+    const canvases = [...box.querySelectorAll<HTMLCanvasElement>(".sq-fcard canvas")];
+    expect(canvases).toHaveLength(7);
+    // Right after the cards are in, every thumbnail is still the skeleton (no data generated yet).
+    expect(canvases.every((c) => c.dataset["state"] === "loading" && c.getAttribute("aria-busy") === "true")).toBe(true);
+    await m.thumbnails;
+    expect(canvases.every((c) => c.dataset["state"] === "painted" && !c.hasAttribute("aria-busy"))).toBe(true);
+    expect(box.querySelectorAll(".sq-fcard__frame.is-loading")).toHaveLength(0);
+    m.unmount();
   });
 
   it("renders seven cards in the fixed §4.12 order with the Statement header", async () => {
@@ -172,11 +228,23 @@ describe("Featured gallery", () => {
     expect(box.childElementCount).toBe(0);
   });
 
+  it("the first card is the hero (eyebrow, stats, outputs)", async () => {
+    const { box, m } = await mount();
+    const cards = [...box.querySelectorAll<HTMLElement>(".sq-fcard")];
+    expect(cards[0]?.classList.contains("sq-fcard--hero")).toBe(true);
+    expect(cards.filter((c) => c.classList.contains("sq-fcard--hero"))).toHaveLength(1);
+    expect(cards[0]?.querySelector(".sq-fcard__eyebrow")?.textContent).toBe("Featured sample app");
+    expect([...(cards[0]?.querySelectorAll(".sq-fcard__stat-label") ?? [])].map((x) => x.textContent)).toEqual(["Outputs", "Parameters", "Datasets"]);
+    m.unmount();
+  });
+
   it("each card has asset-class (code) and workflow (tag) chips, a Demo data badge and Example | Guide links", async () => {
     const { box, m } = await mount();
     for (const c of box.querySelectorAll<HTMLElement>(".sq-fcard")) {
-      expect(c.querySelector(".ui-chip--code")?.textContent).not.toBe("");
-      expect(c.querySelector(".ui-chip--tag")?.textContent).not.toBe("");
+      expect(c.querySelector(".sq-fcard__chips .ui-chip--code")?.textContent).not.toBe("");
+      expect(c.querySelector(".sq-fcard__chips .ui-chip--tag")?.textContent).not.toBe("");
+      // The miniature panel bar carries the app code.
+      expect(c.querySelector(".sq-fcard__bar .ui-chip--code")?.textContent).toBe(c.dataset["code"]?.slice(1));
       expect(c.querySelector(".ui-demo-badge")?.textContent).toBe("Demo data");
       const ex = c.querySelector<HTMLButtonElement>('[data-sq-action="featured-example"]');
       const guide = c.querySelector<HTMLButtonElement>('[data-sq-action="featured-guide"]');
@@ -186,16 +254,36 @@ describe("Featured gallery", () => {
       expect(ex?.dataset["code"]).toBe(c.dataset["code"]);
       expect(guide?.disabled).toBe(false);
     }
-    expect(box.querySelector('[data-code=".FSCORE"] .ui-chip--code')?.textContent).toBe("Equity");
-    expect(box.querySelector('[data-code=".FSCORE"] .ui-chip--tag')?.textContent).toBe("Scoring");
+    expect(box.querySelector('[data-code=".FSCORE"] .sq-fcard__chips .ui-chip--code')?.textContent).toBe("Equity");
+    expect(box.querySelector('[data-code=".FSCORE"] .sq-fcard__chips .ui-chip--tag')?.textContent).toBe("Scoring");
     m.unmount();
   });
 
-  it("shows the Demo data badge only for demo-only samples on a non-demo client", async () => {
-    const { box, m } = await mount({ command: [], help: [] }, false);
+  it("on a real client the Demo data badge follows the catalogue's live dataset states", async () => {
+    // A real install where the four datasets with writers exist (SPEC-0015 §4.3) and the rest do not.
+    const live = new Set(["raw_ohlcv", "corporate_actions", "macro_pit_vintages", "extracted_kpis"]);
+    const base = demoPicked().client;
+    const real: SquantClient = Object.assign(Object.create(base) as SquantClient, {
+      control<T>(op: string, payload: unknown): Promise<T> {
+        if (op !== "catalog.datasets") return base.control<T>(op, payload);
+        return base.control<readonly DatasetInfo[]>(op, payload).then((ds) => ds.map((d) => ({ ...d, state: live.has(d.id) ? "available" : "demo data only" })) as T);
+      },
+    });
+    const { box, m } = await mount({ command: [], help: [] }, false, real);
     const withBadge = [...box.querySelectorAll<HTMLElement>(".sq-fcard")].filter((c) => c.querySelector(".ui-demo-badge") !== null).map((c) => c.dataset["code"]);
-    expect(withBadge).toEqual([".BONDRV", ".EARNMON"]);
+    // ECODASH (macro vintages) and TECHA (prices, corporate actions) run on real data; BONDRV lists no
+    // dataset (no bond-spread dataset exists yet); the others need datasets without a writer.
+    expect(withBadge).toEqual([".FSCORE", ".OSCBT", ".BONDRV", ".EQRV", ".EARNMON"]);
     m.unmount();
+  });
+
+  it("demoOnly: always on the demo client; on a real client by catalogue state, never the example's own flag", () => {
+    const ex: ExampleDef = { id: "x", title: "X", asset_class: "Equity", workflow: "W", kind: "sample", description: "", guide: "", app: ".X", notebook: "x.ipynb", datasets: [{ id: "raw_ohlcv", available: false }] };
+    const cat: DatasetInfo[] = [{ id: "raw_ohlcv", title: "Daily prices", available: true, state: "available" }];
+    expect(demoOnly(ex, cat, true)).toBe(true);
+    expect(demoOnly(ex, cat, false)).toBe(false);
+    expect(demoOnly({ ...ex, datasets: [{ id: "nope", available: true }] }, cat, false)).toBe(true);
+    expect(demoOnly({ ...ex, datasets: [] }, cat, false)).toBe(true);
   });
 
   it("Example opens the built-in app and Guide opens the User Guide article", async () => {
@@ -206,6 +294,8 @@ describe("Featured gallery", () => {
     expect(calls.help).toEqual([["guide", "sample-factor-scoring"]]);
     box.querySelector<HTMLButtonElement>('[data-code=".ECODASH"] [data-sq-action="featured-guide"]')?.click();
     expect(calls.help[1]).toEqual(["guide", "sample-economics-dashboard"]);
+    box.querySelector<HTMLElement>('[data-code=".TECHA"] .sq-fcard__media')?.click();
+    expect(calls.command).toEqual([".FSCORE", ".TECHA"]);
     m.unmount();
   });
 
@@ -226,19 +316,44 @@ describe("Featured gallery", () => {
     expect(new Set(hashesA).size).toBe(7);
   });
 
-  it("every sample's main output is painted by its own painter (no placeholder)", () => {
+  it("every sample is painted by its own painter (no placeholder)", () => {
     for (const code of FEATURED_CODES) {
       const canvas = document.createElement("canvas");
       expect(paintThumbnail(canvas, code), code).toBe(true);
-      expect(canvas.width % 384).toBe(0);
+      expect(canvas.width % 480).toBe(0);
+      expect(canvas.height % 270).toBe(0);
     }
   });
 
-  it("chooses 2–5 columns by panel width", () => {
+  it(".EARNMON shows what the app really renders: Reporters + sector bars and a 'Bubble chart pending' tag, no bubbles", () => {
+    const canvas = document.createElement("canvas");
+    expect(paintThumbnail(canvas, ".EARNMON")).toBe(true);
+    const log = logs.get(canvas) ?? [];
+    expect(log.some((l) => l.startsWith("fillText(Bubble chart pending"))).toBe(true);
+    expect(log.some((l) => l.startsWith("fillText(REPORTERS"))).toBe(true);
+    expect(log.some((l) => l.startsWith("fillText(MEDIAN REACTION"))).toBe(true);
+    // The app cannot draw the scatter yet, so neither does its miniature.
+    expect(log.some((l) => l.startsWith("arc("))).toBe(false);
+  });
+
+  it("miniatures carry labelled panes, ticks and legends drawn only in token colours", () => {
+    const canvas = document.createElement("canvas");
+    paintThumbnail(canvas, ".TECHA");
+    const log = logs.get(canvas) ?? [];
+    for (const label of ["PRICE AND INDICATORS", "SMA fast", "SMA slow", "RSI", "MACD"]) expect(log.some((l) => l.startsWith(`fillText(${label}`)), label).toBe(true);
+    const colours = log.filter((l) => /^(fillStyle|strokeStyle)=/.test(l)).map((l) => l.slice(l.indexOf("=") + 1));
+    // jsdom resolves no CSS custom properties: every colour is a token read (empty), never a literal.
+    expect(colours.length).toBeGreaterThan(10);
+    expect(colours.every((c) => c === "")).toBe(true);
+  });
+
+  it("chooses 2–5 columns by panel width (4 at a 1920 px panel, 4 at 1280 px, 5 on ultrawide)", () => {
     expect(featuredColumns(400)).toBe(2);
     expect(featuredColumns(800)).toBe(3);
-    expect(featuredColumns(1100)).toBe(4);
-    expect(featuredColumns(1900)).toBe(5);
+    expect(featuredColumns(1100)).toBe(3);
+    expect(featuredColumns(1254)).toBe(4);
+    expect(featuredColumns(1894)).toBe(4);
+    expect(featuredColumns(2560)).toBe(5);
     expect(featuredColumns(4000)).toBe(5);
   });
 });

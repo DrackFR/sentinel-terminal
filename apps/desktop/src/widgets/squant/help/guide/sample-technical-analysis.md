@@ -11,7 +11,7 @@ universe ids("FIGI:DMG00TECH011")
 | as_of 2026-12-07T21:00:00Z adjust split_adjusted
 ```
 
-Indicators are computed in NumPy from the daily bars:
+Indicators are computed in Python from the daily bars:
 
 - **Moving averages** — fast and slow simple averages (0 turns one off).
 - **Bollinger bands** — 20-day average ± 2 standard deviations.

@@ -1,6 +1,6 @@
 # Projects & environments
 
-A project is a folder with its own notebooks, queries, apps, Python environment and security settings. Projects are versioned locally with Git.
+A project is a folder with its own notebooks, queries, apps, Python environment and security settings. Every project keeps a local version history.
 
 ## Layout
 
@@ -20,7 +20,7 @@ outputs/             run outputs (not versioned)
 
 ## Environments
 
-Each project runs on a **profile** (for example `numpy2`) plus optional **layers** such as `data`, `viz`, `analytics` and `notebook`. The environment badge in the toolbar shows `profile · fingerprint · layers`.
+Each project runs on a **profile** (the default is the modern scientific stack) plus optional **layers** such as `data`, `viz`, `analytics` and `notebook`. The environment badge in the toolbar shows `profile · fingerprint · layers`.
 
 - Extra packages go in `requirements.in`; **Lock** pins them with hashes in `requirements.lock`. Locking is the only step that contacts a package index, and only when you ask.
 - Licence warnings appear as amber badges and are recorded in `squant.toml`.

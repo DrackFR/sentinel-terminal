@@ -10,7 +10,7 @@ Notebooks are the working surface of a project: code cells, markdown cells and t
 
 ## SQQ cells
 
-A cell that starts with `%%sqq` runs SQQ text and returns an Arrow table:
+A cell that starts with `%%sqq` runs SQQ text and returns a table:
 
 ```sqq
 %%sqq as_of=2026-12-07T21:00:00Z

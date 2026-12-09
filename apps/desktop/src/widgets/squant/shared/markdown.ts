@@ -8,6 +8,11 @@
 //   - inline: `*em*`, `**strong**`, `` `code` ``, `[text](target)` (a plain-text span: no `href`, no
 //     navigation), backslash escapes.
 // Anything else (tables, images, `#####`, HTML) stays literal text. Styles: `.sq-md` (help/markdown.css).
+//
+// Hostile input is bounded: parsing is linear (no regex with overlapping quantifiers, no rescans),
+// the whole source is capped at MARKDOWN_MAX_CHARS, every block at MARKDOWN_MAX_BLOCK_CHARS and one
+// render at MARKDOWN_MAX_NODES elements; a cut is marked with a visible "… (truncated)"
+// (`.sq-md__truncated`).
 import "../help/markdown.css";
 
 type ListItem = { text: string; children: ListBlock | undefined };
@@ -20,13 +25,45 @@ type Block =
   | { readonly t: "quote"; readonly text: string }
   | ({ readonly t: "list" } & ListBlock);
 
-const FENCE_RE = /^ {0,3}(`{3,}|~{3,})\s*([\w+#.-]*)\s*$/;
-const HEADING_RE = /^ {0,3}(#{1,4})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/;
+/** Total source characters rendered; the rest is cut with a visible marker. */
+export const MARKDOWN_MAX_CHARS = 60_000;
+/** Characters per block (paragraph, heading, list item, code block, quote). */
+export const MARKDOWN_MAX_BLOCK_CHARS = 5_000;
+/** Elements (blocks and inline spans) one render may create; the rest stays text or is cut. */
+export const MARKDOWN_MAX_NODES = 1_500;
+let nodesLeft = MARKDOWN_MAX_NODES;
+const TRUNCATED = "… (truncated)";
+
+/** Fence on a trimmed line (classes do not overlap, so matching is linear). */
+const FENCE_RE = /^(`{3,}|~{3,})[ \t]*([\w+#.-]*)$/;
+const HEADING_OPEN_RE = /^ {0,3}(#{1,4})[ \t]+/;
 const HR_RE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const QUOTE_RE = /^ {0,3}>[ ]?(.*)$/;
 const ITEM_RE = /^( *)([-*+]|\d{1,9}[.)])[ \t]+(.*)$/;
-/** Maximum nesting of inline emphasis (keeps adversarial input linear-ish). */
-const MAX_INLINE_DEPTH = 4;
+/** `# Title ##` → level and text, parsed by hand (trailing `#`s and spaces trimmed linearly). */
+function heading(line: string): { level: 1 | 2 | 3 | 4; text: string } | undefined {
+  const m = HEADING_OPEN_RE.exec(line);
+  if (m === null) return undefined;
+  let text = line.slice(m[0].length).trimEnd();
+  let k = text.length;
+  while (k > 0 && text[k - 1] === "#") k -= 1;
+  if (k < text.length && (k === 0 || text[k - 1] === " " || text[k - 1] === "	")) text = text.slice(0, k).trimEnd();
+  return { level: (m[1] ?? "#").length as 1 | 2 | 3 | 4, text };
+}
+
+/** Leading indentation of at most three spaces (fences, thematic breaks). */
+const indentOk = (line: string): boolean => {
+  let k = 0;
+  while (line[k] === " ") k += 1;
+  return k <= 3;
+};
+
+/** A closing fence: only `ch`, at least `min` of them. */
+function isFenceClose(t: string, ch: string, min: number): boolean {
+  if (t.length < min) return false;
+  for (let k = 0; k < t.length; k += 1) if (t[k] !== ch) return false;
+  return true;
+}
 
 function parseBlocks(md: string, allowQuote = true): Block[] {
   const lines = md.replace(/\r\n?/g, "\n").split("\n");
@@ -57,15 +94,16 @@ function parseBlocks(md: string, allowQuote = true): Block[] {
 
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i] ?? "";
-    const fence = FENCE_RE.exec(line);
+    const fence = indentOk(line) ? FENCE_RE.exec(line.trim()) : null;
     if (fence !== null) {
       flushAll();
       const marker = fence[1] ?? "```";
+      const ch = marker[0] ?? "`";
       const body: string[] = [];
       let j = i + 1;
       for (; j < lines.length; j += 1) {
         const l = lines[j] ?? "";
-        if (new RegExp(`^ {0,3}${marker[0] === "`" ? "`" : "~"}{${marker.length},}\\s*$`).test(l)) break;
+        if (indentOk(l) && isFenceClose(l.trim(), ch, marker.length)) break;
         body.push(l);
       }
       blocks.push({ t: "code", lang: fence[2] ?? "", text: body.join("\n") });
@@ -125,10 +163,10 @@ function parseBlocks(md: string, allowQuote = true): Block[] {
       }
     }
     if (list !== undefined && (blankInList || !/^\s/.test(line))) flushList();
-    const h = HEADING_RE.exec(line);
-    if (h !== null) {
+    const h = heading(line);
+    if (h !== undefined) {
       flushPara();
-      blocks.push({ t: "h", level: (h[1] ?? "#").length as 1 | 2 | 3 | 4, text: h[2] ?? "" });
+      blocks.push({ t: "h", level: h.level, text: h.text });
       continue;
     }
     if (HR_RE.test(line)) {
@@ -143,21 +181,71 @@ function parseBlocks(md: string, allowQuote = true): Block[] {
 }
 
 // ---- Inline ----
+//
+// One left-to-right pass, linear in the input: emphasis uses a delimiter stack (a closer matches the
+// nearest opener, so nothing is ever rescanned and every node is wrapped at most once), code spans
+// pair backtick runs of equal length through precomputed run lists, and link candidates use
+// precomputed "next `]` / next stop character" tables. Nothing here calls indexOf in a loop.
+
+/** Maximum open emphasis openers (nesting depth); further openers stay literal. */
+const MAX_OPENERS = 8;
+/** Maximum nesting of link text re-parsing. */
+const MAX_INLINE_DEPTH = 4;
+
+const isSpace = (c: string | undefined): boolean => c === undefined || c === " " || c === "\t" || c === "\n" || c === "\r";
 
 function isPunct(c: string | undefined): boolean {
   return c !== undefined && /[\\`*_[\]()#+\-.!>~|{}<]/.test(c);
 }
 
-/** Index of the closing `delim` after `from`, requiring a non-space character just before it. */
-function findClose(text: string, delim: string, from: number): number {
-  let j = text.indexOf(delim, from);
-  while (j >= 0) {
-    const before = text[j - 1];
-    const doubled = delim === "*" && (text[j + 1] === "*" || before === "*");
-    if (j > from && before !== " " && before !== "\\" && !doubled) return j;
-    j = text.indexOf(delim, j + delim.length);
+interface Opener {
+  node: Text;
+  count: number;
+}
+
+/** Maximal backtick runs of `text`, and for each run length the ascending run starts. */
+function backtickRuns(text: string): Map<number, number[]> {
+  const byLen = new Map<number, number[]>();
+  for (let i = 0; i < text.length; ) {
+    if (text.charCodeAt(i) !== 96) {
+      i += 1;
+      continue;
+    }
+    let n = 1;
+    while (text.charCodeAt(i + n) === 96) n += 1;
+    const list = byLen.get(n);
+    if (list === undefined) byLen.set(n, [i]);
+    else list.push(i);
+    i += n;
   }
-  return -1;
+  return byLen;
+}
+
+/** First element of ascending `xs` that is ≥ `min` (binary search), or −1. */
+function firstAtLeast(xs: readonly number[], min: number): number {
+  let lo = 0;
+  let hi = xs.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if ((xs[mid] ?? 0) < min) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo < xs.length ? (xs[lo] ?? -1) : -1;
+}
+
+/** Link tables: next `]`, next newline and next stop character (`(`, `)` or whitespace) at or after i. */
+function linkTables(text: string): { close: Int32Array; nl: Int32Array; stop: Int32Array } {
+  const n = text.length;
+  const close = new Int32Array(n + 1).fill(-1);
+  const nl = new Int32Array(n + 1).fill(-1);
+  const stop = new Int32Array(n + 1).fill(-1);
+  for (let i = n - 1; i >= 0; i -= 1) {
+    const c = text[i];
+    close[i] = c === "]" ? i : (close[i + 1] ?? -1);
+    nl[i] = c === "\n" ? i : (nl[i + 1] ?? -1);
+    stop[i] = c === "(" || c === ")" || isSpace(c) ? i : (stop[i + 1] ?? -1);
+  }
+  return { close, nl, stop };
 }
 
 function appendInline(parent: Node, text: string, depth: number): void {
@@ -166,8 +254,16 @@ function appendInline(parent: Node, text: string, depth: number): void {
     if (buf !== "") parent.appendChild(document.createTextNode(buf));
     buf = "";
   };
+  const openers: Opener[] = [];
+  let runs: Map<number, number[]> | undefined;
+  let links: ReturnType<typeof linkTables> | undefined;
   let i = 0;
   while (i < text.length) {
+    if (nodesLeft <= 0) {
+      // Element budget spent: the rest of the block stays literal text.
+      buf += text.slice(i);
+      break;
+    }
     const c = text[i] as string;
     if (c === "\\" && isPunct(text[i + 1])) {
       buf += text[i + 1];
@@ -177,11 +273,12 @@ function appendInline(parent: Node, text: string, depth: number): void {
     if (c === "`") {
       let n = 1;
       while (text[i + n] === "`") n += 1;
-      const fence = "`".repeat(n);
-      const end = text.indexOf(fence, i + n);
-      if (end > i + n - 1 && text[end + n] !== "`") {
+      runs ??= backtickRuns(text);
+      const end = firstAtLeast(runs.get(n) ?? [], i + n);
+      if (end >= 0) {
         flush();
         const code = document.createElement("code");
+        nodesLeft -= 1;
         code.className = "sq-md__code";
         const raw = text.slice(i + n, end);
         code.textContent = raw.length > 2 && raw.startsWith(" ") && raw.endsWith(" ") ? raw.slice(1, -1) : raw;
@@ -189,72 +286,123 @@ function appendInline(parent: Node, text: string, depth: number): void {
         i = end + n;
         continue;
       }
-      buf += fence;
+      buf += "`".repeat(n);
       i += n;
       continue;
     }
-    if (c === "*" && depth < MAX_INLINE_DEPTH) {
-      const strong = text[i + 1] === "*";
-      const delim = strong ? "**" : "*";
-      const startAt = i + delim.length;
-      const next = text[startAt];
-      if (next !== undefined && next !== " " && next !== "*") {
-        const end = strong ? text.indexOf("**", startAt + 1) : findClose(text, "*", startAt);
-        if (end > startAt && text[end - 1] !== " ") {
-          flush();
-          const node = document.createElement(strong ? "strong" : "em");
-          appendInline(node, text.slice(startAt, end), depth + 1);
-          parent.appendChild(node);
-          i = end + delim.length;
-          continue;
+    if (c === "*") {
+      let n = 1;
+      while (text[i + n] === "*") n += 1;
+      const before = i > 0 ? text[i - 1] : undefined;
+      const after = text[i + n];
+      const canOpen = !isSpace(after);
+      const canClose = before !== undefined && !isSpace(before);
+      let left = n;
+      if (canClose && openers.length > 0) {
+        flush();
+        while (left > 0 && openers.length > 0) {
+          const o = openers[openers.length - 1] as Opener;
+          const use = o.count >= 2 && left >= 2 ? 2 : 1;
+          const wrap = document.createElement(use === 2 ? "strong" : "em");
+          nodesLeft -= 1;
+          // Everything after the opener's node is this span's content (siblings in `parent`).
+          while (o.node.nextSibling !== null) wrap.appendChild(o.node.nextSibling);
+          parent.appendChild(wrap);
+          o.count -= use;
+          left -= use;
+          if (o.count === 0) {
+            o.node.remove();
+            openers.pop();
+          } else o.node.data = "*".repeat(o.count);
         }
       }
+      if (left > 0) {
+        if (canOpen && openers.length < MAX_OPENERS) {
+          flush();
+          const node = document.createTextNode("*".repeat(left));
+          parent.appendChild(node);
+          openers.push({ node, count: left });
+        } else buf += "*".repeat(left);
+      }
+      i += n;
+      continue;
     }
-    if (c === "[") {
-      const m = /^\[([^\]\n]+)\]\(([^()\s]*)\)/.exec(text.slice(i));
-      if (m !== null) {
-        flush();
-        const span = document.createElement("span");
-        span.className = "sq-md__link";
-        if ((m[2] ?? "") !== "") span.title = m[2] ?? "";
-        appendInline(span, m[1] ?? "", depth + 1);
-        parent.appendChild(span);
-        i += m[0].length;
-        continue;
+    if (c === "[" && depth < MAX_INLINE_DEPTH) {
+      links ??= linkTables(text);
+      const close = links.close[i + 1] ?? -1;
+      const nl = links.nl[i + 1] ?? -1;
+      if (close > i + 1 && (nl < 0 || nl > close) && text[close + 1] === "(") {
+        const stop = links.stop[close + 2] ?? -1;
+        if (stop >= 0 && text[stop] === ")") {
+          flush();
+          const span = document.createElement("span");
+          nodesLeft -= 1;
+          span.className = "sq-md__link";
+          const target = text.slice(close + 2, stop);
+          if (target !== "") span.title = target;
+          appendInline(span, text.slice(i + 1, close), depth + 1);
+          parent.appendChild(span);
+          i = stop + 1;
+          continue;
+        }
       }
     }
     buf += c;
     i += 1;
   }
   flush();
+  // Unmatched openers stay as the literal text they already are.
 }
 
 // ---- Rendering ----
+
+function truncMarker(tag: "span" | "p"): HTMLElement {
+  const m = document.createElement(tag);
+  m.className = "sq-md__truncated";
+  m.textContent = TRUNCATED;
+  return m;
+}
+
+/** Inline content of one block, capped at MARKDOWN_MAX_BLOCK_CHARS with a visible marker. */
+function blockInline(into: Node, text: string): void {
+  if (text.length <= MARKDOWN_MAX_BLOCK_CHARS) {
+    appendInline(into, text, 0);
+    return;
+  }
+  appendInline(into, text.slice(0, MARKDOWN_MAX_BLOCK_CHARS), 0);
+  into.appendChild(document.createTextNode(" "));
+  into.appendChild(truncMarker("span"));
+}
 
 function renderList(b: ListBlock): HTMLElement {
   const list = document.createElement(b.ordered ? "ol" : "ul");
   if (b.ordered && b.start !== 1) (list as HTMLOListElement).start = b.start;
   for (const it of b.items) {
+    if (nodesLeft <= 0) break;
+    nodesLeft -= 1;
     const li = document.createElement("li");
-    appendInline(li, it.text, 0);
+    blockInline(li, it.text);
     if (it.children !== undefined) li.appendChild(renderList({ ...it.children, items: it.children.items.map((c) => ({ text: c.text, children: undefined })) }));
     list.appendChild(li);
   }
   return list;
 }
 
-function renderBlocks(blocks: readonly Block[], into: Node): void {
+/** Renders blocks until the element budget is spent; returns true when blocks were cut. */
+function renderBlocks(blocks: readonly Block[], into: Node): boolean {
   for (const b of blocks) {
+    if (nodesLeft <= 0) return true;
+    nodesLeft -= 1;
     switch (b.t) {
       case "h": {
         const h = document.createElement(`h${b.level}`);
-        appendInline(h, b.text, 0);
+        blockInline(h, b.text);
         into.appendChild(h);
         break;
       }
       case "p": {
         const p = document.createElement("p");
-        appendInline(p, b.text, 0);
+        blockInline(p, b.text);
         into.appendChild(p);
         break;
       }
@@ -263,8 +411,9 @@ function renderBlocks(blocks: readonly Block[], into: Node): void {
         pre.className = "sq-code sq-md__pre";
         if (b.lang !== "") pre.dataset["lang"] = b.lang;
         const code = document.createElement("code");
-        code.textContent = b.text;
+        code.textContent = b.text.length > MARKDOWN_MAX_BLOCK_CHARS ? b.text.slice(0, MARKDOWN_MAX_BLOCK_CHARS) : b.text;
         pre.appendChild(code);
+        if (b.text.length > MARKDOWN_MAX_BLOCK_CHARS) pre.appendChild(truncMarker("span"));
         into.appendChild(pre);
         break;
       }
@@ -273,8 +422,9 @@ function renderBlocks(blocks: readonly Block[], into: Node): void {
         break;
       case "quote": {
         const q = document.createElement("blockquote");
-        renderBlocks(parseBlocks(b.text, false), q);
+        const cut = renderBlocks(parseBlocks(b.text, false), q);
         into.appendChild(q);
+        if (cut) return true;
         break;
       }
       case "list":
@@ -282,19 +432,46 @@ function renderBlocks(blocks: readonly Block[], into: Node): void {
         break;
     }
   }
+  return false;
 }
 
 /** Renders block markdown into a fragment (wrap it in an element with class `sq-md` for styles). */
 export function renderMarkdown(md: string): DocumentFragment {
   const frag = document.createDocumentFragment();
-  renderBlocks(parseBlocks(md), frag);
+  const long = md.length > MARKDOWN_MAX_CHARS;
+  nodesLeft = MARKDOWN_MAX_NODES;
+  const cut = renderBlocks(parseBlocks(long ? md.slice(0, MARKDOWN_MAX_CHARS) : md), frag);
+  if (long || cut) frag.appendChild(truncMarker("p"));
   return frag;
+}
+
+/** Whitespace runs that contain a line break become one space (linear, no regex backtracking). */
+function oneLine(text: string): string {
+  let out = "";
+  let ws = "";
+  let broke = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text[i] as string;
+    if (c === " " || c === "\t" || c === "\n" || c === "\r") {
+      ws += c;
+      if (c === "\n" || c === "\r") broke = true;
+      continue;
+    }
+    if (ws !== "") out += broke ? " " : ws;
+    ws = "";
+    broke = false;
+    out += c;
+  }
+  return ws === "" ? out : out + (broke ? " " : ws);
 }
 
 /** Renders one line of inline markdown (emphasis, code, link text) — e.g. a one-line description. */
 export function renderInlineMarkdown(text: string): DocumentFragment {
   const frag = document.createDocumentFragment();
-  appendInline(frag, text.replace(/\s*\n\s*/g, " "), 0);
+  nodesLeft = MARKDOWN_MAX_NODES;
+  // Only the first block's worth is ever shown, so only that much is normalised.
+  const cap = 2 * MARKDOWN_MAX_BLOCK_CHARS;
+  blockInline(frag, oneLine(text.length > cap ? text.slice(0, cap) : text));
   return frag;
 }
 
@@ -308,19 +485,20 @@ export function markdownElement(md: string, className?: string): HTMLDivElement 
 
 /** Source text of the first paragraph (for one-line summaries; inline markdown kept). */
 export function firstParagraph(md: string): string {
-  const p = parseBlocks(md).find((b): b is Extract<Block, { t: "p" }> => b.t === "p");
+  const p = parseBlocks(md.length > MARKDOWN_MAX_CHARS ? md.slice(0, MARKDOWN_MAX_CHARS) : md).find((b): b is Extract<Block, { t: "p" }> => b.t === "p");
   return p?.text ?? "";
 }
 
 /** Text of the first level-1 heading, if any (article titles). */
 export function markdownTitle(md: string): string | undefined {
-  const h = parseBlocks(md).find((b): b is Extract<Block, { t: "h" }> => b.t === "h" && b.level === 1);
+  const h = parseBlocks(md.length > MARKDOWN_MAX_CHARS ? md.slice(0, MARKDOWN_MAX_CHARS) : md).find((b): b is Extract<Block, { t: "h" }> => b.t === "h" && b.level === 1);
   return h === undefined ? undefined : plainInline(h.text);
 }
 
 /** Inline markdown reduced to plain text (no markers). */
 export function plainInline(text: string): string {
   const span = document.createElement("span");
-  appendInline(span, text, 0);
+  nodesLeft = MARKDOWN_MAX_NODES;
+  blockInline(span, text);
   return span.textContent ?? "";
 }
