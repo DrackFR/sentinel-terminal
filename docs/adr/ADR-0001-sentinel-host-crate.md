@@ -122,6 +122,17 @@ Inherits `/AGENTS.md`. Authorized by ADR-0001. This crate is Sentinel's out-of-p
 
 ## 4. Consequences
 
+### 4.1 Residual risks (accepted with this decision)
+
+- **Windows pipe DACL.** The host's Named Pipe keeps Windows' default security descriptor. `tokio::net::windows::named_pipe::ServerOptions` offers `first_pipe_instance(true)` and `reject_remote_clients(true)` safely, but setting a custom owner-only DACL needs `create_with_security_attributes_raw`, which is `unsafe`, and the workspace denies `unsafe_code`. No crate already in `Cargo.lock` offers a safe owner-only pipe DACL, and adding one is a new-dependency decision (SPEC-0026 Q3).
+  - Consequence: any local user can **connect** to the pipe.
+  - No local user can do anything without the 256-bit session key: the mutual HMAC handshake fails, so no op runs and no data or secret leaks.
+  - The remaining risk is a **pre-auth denial of service**: holding pipe instances or reconnecting in a loop. It is bounded by the 5 s handshake deadline, at most `max_concurrent_connections − 1` unauthenticated connections with the oldest closed first, and a supervisor that treats connect or handshake failures as "unreachable, retry", never as crashes (SPEC-0006 A4.1.3). A hostile local user can delay host access, but cannot drive the crash breaker to `faulted` or read anything.
+  - Revisit if an audited safe DACL wrapper is approved in `deny.toml`.
+- **Same-user processes.** Any process of the same OS user can read the session key from the desktop's memory. This is the same trust boundary as SPEC-0027 §4.12 R5.
+
+### 4.2 Effects
+
 - **Positive.**
   - The first production writer of real market data becomes possible without weakening S1 or S5.
   - Vault keys get one owner.

@@ -191,7 +191,9 @@ Everything else in §2 "Protected" stays protected. In particular, `apps/desktop
   - `ohlcv_sync_cooldown_ms: u32`, default `900_000` (15 min), range `0..=86_400_000`;
   - `ohlcv_max_concurrent_jobs: u8`, default `2`, range `1..=8`;
   - `ohlcv_job_queue_capacity: u16`, default `32`, range `1..=256`;
-  - `ohlcv_default_history_years: u8`, default `5`, range `1..=20`.
+  - `ohlcv_default_history_years: u8`, default `5`, range `1..=20`;
+  - `ohlcv_force_min_interval_ms: u32`, default `60_000`, range `10_000..=3_600_000`;
+  - `ohlcv_forced_jobs_per_hour: u16`, default `20`, range `1..=200`.
 
   The `llm_*`, `recorder_enabled`, `ingest_queue_capacity`, `unsubscribe_linger_ms`, `sec_edgar_user_agent`, `routing_config_path` and `user_llm_*` fields arrive with M2. `deny_unknown_fields` stays, so an M1 binary refuses an M2 config file (exit `2`), never ignores it.
 
@@ -202,7 +204,7 @@ Everything else in §2 "Protected" stays protected. In particular, `apps/desktop
 | `health.ping` | Desktop, Squant | As §4.3.4 (`active_llm_streams = 0`, `active_subscriptions = 0`) |
 | `provider.trigger_sync` | Desktop | §0.5.5, dataset `ohlcv_daily` only; any other dataset → `INVALID_ARGUMENT` |
 | `provider.list_status` | Desktop | As §4.3.4 |
-| `provider.set_enabled` **(new)** | Desktop | `{ provider_id, enabled }`. **M1 allow-list: `b3_cotahist` only**, the one `opt_in_download` provider with an M1 route. Every other provider (including `kalshi`, which owner decision #45 forbids storing) → `INVALID_ARGUMENT` and no write. For `b3_cotahist`, `true` writes `StateStore::put_provider_entitlement(id, "fetch_opt_in", true)` and calls `ProviderRegistry::grant_opt_in(OptInGrant { provider, granted_at: now })`; `false` writes `false` and calls `revoke_opt_in`. At boot, the host replays every `fetch_opt_in = true` row into `grant_opt_in` before it accepts connections. A unit test asserts `ProviderRegistry::fetch_mode(b3_cotahist) == OptInDownload` |
+| `provider.set_enabled` **(new)** | Desktop | `{ provider_id, enabled }`. **M1 allow-list: `b3_cotahist` only**, the one `opt_in_download` provider with an M1 route. Every other provider (including `kalshi`, which owner decision #45 forbids storing) → `INVALID_ARGUMENT` and no write. For `b3_cotahist`, `true` writes `StateStore::put_provider_entitlement(id, "fetch_opt_in", true)` and calls `ProviderRegistry::grant_opt_in(OptInGrant { provider, granted_at: now })`; `false` writes `false` and calls `revoke_opt_in`. At boot, the host replays into `grant_opt_in` only the `fetch_opt_in = true` rows whose `provider_id` is on the same allow-list, before it accepts connections. Any other row is ignored and counted, with one redacted log line naming the provider id. A unit test asserts `ProviderRegistry::fetch_mode(b3_cotahist) == OptInDownload` |
 | `identity.resolve` | Desktop | As §4.3.4, through the active resolver (§0.5.4) |
 | `vault.unlock`, `vault.lock`, `vault.put_secret`, `vault.delete_secret`, `vault.list_metadata` | Desktop | As §4.3.4 and §4.5.1, minimal `VaultHost` (§0.5.7) |
 | `host.shutdown` | Desktop | As §4.6.1 |
@@ -248,7 +250,8 @@ pub struct TriggerSyncReq {
     pub exchange: String,                // ^[A-Z0-9]{2,8}$: a SPEC-0025 §4.1.4 token (MIC, alias or composite)
     pub start: Option<String>,           // "YYYY-MM-DD", inclusive
     pub end: Option<String>,             // "YYYY-MM-DD", inclusive
-    pub force: bool,                     // bypasses the cooldown and the freshness short-cut, never the single-flight
+    pub force: bool,                     // bypasses only the catch-up cooldown; never the need, a budget,
+                                         // the per-FIGI force interval, the failure cooldown or single-flight
 }
 pub struct TriggerSyncResp {
     pub job_id: String,                  // 32 lowercase hex chars, random; empty for Fresh
@@ -268,8 +271,12 @@ pub enum SyncState { Accepted, Joined, Fresh }
      An `end` after `L*` is **clamped**, never refused.
   2. **Route** (`NO_ROUTE`). See the table below.
   3. **Credentials and opt-in** (`VAULT_LOCKED`, `MISSING_CREDENTIAL`, `OPT_IN_REQUIRED`). This is a local check with no vendor call.
+  3a. **Force bounds** (`FORCE_TOO_SOON`, `QUOTA_EXHAUSTED`), only when `force` is set.
+     - A forced request for a FIGI within `ohlcv_force_min_interval_ms` of the last forced request for it gives `FORCE_TOO_SOON`.
+     - Past `ohlcv_forced_jobs_per_hour` forced jobs host-wide in the current UTC hour, it gives `QUOTA_EXHAUSTED`.
   4. **Identity** (`IDENTITY_UNVERIFIED`, `IDENTITY_UNAVAILABLE`; §0.5.4). This runs for every request, including one that will join a running job.
   5. **Need and freshness** (`Fresh`). The host computes the request's **need**, the labels it would add ("Window" below). An empty need returns `Fresh`, with no vendor call and no event, whether or not `force` is set.
+  5a. **Quota reservation** (`QUOTA_EXHAUSTED`). Accepted or merged work reserves its vendor requests in the provider's quota ledger (below) before it is queued. A reservation that would cross any limit is refused with no vendor call.
   6. **Single-flight and queue** (`Joined`, `Accepted` or `BUSY`):
      - At most one job per FIGI runs at a time.
      - A request whose need lies inside the fetch window of the running job for that FIGI returns `Joined` with that job's `job_id`.
@@ -304,7 +311,17 @@ pub enum SyncState { Accepted, Joined, Fresh }
 - **Connectors and gateways.**
   - At boot the host builds one `Arc<HttpGateway>` per provider through `ProviderRegistry::gateway` and reuses it for every job. The rate limiter, breaker, admission and single-flight state are therefore shared across jobs.
   - Each job builds its connector with the public constructor and a **one-entry** symbol map `{figi → symbol}`. COTAHIST is built with `B3Cotahist::with_config(gateway, CotahistConfig { allow_automated_download: true, ..Default::default() })` only while the opt-in grant is present.
-  - Per-connector in-process quota counters (brapi monthly budget, Tiingo unique-symbol budget) restart with each job, and the vendor's own limits still apply. The cooldown and the freshness short-cut bound the request count. Cross-spec need **X-26-PA2-1** removes this limitation.
+  - Per-connector in-process quota counters (brapi `MonthlyBudget`, EODHD `DailyCallQuota`, the Tiingo caps) restart with each job, so on their own they bound nothing across jobs. The **quota ledger** below is the binding bound. Cross-spec need **X-26-PA2-1** (long-lived connectors) would make the connectors' own counters effective again; the ledger stays either way.
+- **Quota ledger (host-owned, binding).**
+  - **Key.** One ledger per `(provider_id, credential)`. A credential is identified by the vault metadata `updated_at` of its `(provider_id, "api_key")` entry, never by key bytes or a hash of them. A new key starts a new ledger.
+  - **Limits.** Host constants mirror the vendor plans and the connector defaults on `main`:
+    - **brapi:** `BrapiConfig::default().monthly_budget` requests per UTC calendar month;
+    - **Tiingo:** 50 requests per UTC hour, 1,000 per UTC day and 500 distinct symbols per UTC calendar month (`global/tiingo/provider.toml`);
+    - **EODHD:** `DEFAULT_DAILY_CALL_BUDGET` (100,000) calls per UTC day.
+
+    COTAHIST is a public opt-in download with no vendor quota, and it is counted for the log only.
+  - **Reservation.** A job reserves the requests it may make before it starts: one per fetch window for brapi, Tiingo and EODHD bars, and one per year chunk for COTAHIST. For Tiingo it also reserves its symbol in the month's symbol set; a symbol already in the set costs nothing. The reservation is refused (`QUOTA_EXHAUSTED`) if any period would go over its limit, or for Tiingo if the 501st distinct symbol of the month is requested. Unused reservations are released when the job ends. A job with an empty need reserves nothing and makes no vendor request.
+  - **Persistence.** The ledger is written after every change to `<data_root>/host/quota/<provider_id>.json` (mode `0600`, temp file in the same folder, then rename) and reloaded at boot, so a restart never resets a count. On Windows, a sharing violation on the rename is retried at most 5 times over 250 ms. If it still fails, that provider refuses new work with `STORAGE` until a write succeeds. The ledger fails closed, never open. It is host state, not analytical data, so SPEC-0003 A3 rule W4 does not apply to it.
 - **Window.**
   - `end_label = min(end or L*, L*)`.
   - Without coverage, `start_label` is `start`, or else `end_label` minus `ohlcv_default_history_years`.
@@ -359,6 +376,8 @@ All Parquet work goes through `ParquetWriter`, which runs inside `spawn_blocking
 - **S3/D4:** control frames only; bars are read by the desktop through Arrow IPC (SPEC-0006 §4.4).
 - **S4/D2:** M1 publishes no DataHub envelope at all, so no second injection path can exist. Live envelopes arrive with M2 through §4.4.1.
 - **S5:** §4.5.1 redaction, binary-secret frames, the canary scan of §0.7, and no key in argv or env.
+  - The host installs a panic hook before anything else. It logs only the panic location and a redacted message through the redacting `tracing` layer, and never the default panic text to stderr, so a panic message that carries a URL or key goes through the same scrubber.
+  - Nothing else writes to stderr outside `tracing`.
 - **S6:** no new licence class. The §4.7 table minus `sentinel-llm` and `futures-util`.
 - **D1:** both listing checks of §0.5.4, and no fetch without a verified identity.
 - **D3:** the forming-bar filter, `known_at_ns` per row (SPEC-0003 A2), and raw prices only.
@@ -424,7 +443,13 @@ Everything listed for M2 in §0.2. Also out of scope: intraday bars in `raw_ohlc
   - The child sees zero lock errors, and its **next** query returns the new partition with no reopen.
   - The host process never creates or opens a `*.duckdb` file. This is asserted by a per-process open-file check on Linux, and by an absent-file check on a data root that has no desktop.
 - [ ] **Bookkeeping.** `ingestion_jobs` shows `queued → running → completed|failed` for each job, and exactly one `DataReady` or `JobFailed` is pushed per job. No frame of the whole suite has a JSON payload above 65,536 bytes, and none carries a bar row.
-- [ ] **S5.** The §7 canary run (minus the LLM canaries), with `CANARY-API-KEY-88` stored as the `brapi` key, finds zero occurrences in logs, frames, `ingestion_jobs` and the Parquet files.
+- [ ] **S5.** The §7 canary run (minus the LLM canaries), with `CANARY-API-KEY-88` stored as the `brapi` key, finds zero occurrences in logs, frames, `ingestion_jobs`, the quota ledger files and the Parquet files. This includes a forced host panic, through a test-only panic op, whose message contains the canary in a URL query.
+- [ ] **Quota and force.**
+  - With a scripted Tiingo transport and `ohlcv_force_min_interval_ms = 0`, 1,200 forced and unforced sync requests for distinct new labels make at most 50 Tiingo requests per scripted hour and at most 1,000 per day. Every refused one returns `QUOTA_EXHAUSTED` with no request.
+  - The 501st distinct Tiingo symbol of a month returns `QUOTA_EXHAUSTED`.
+  - Counts survive a host restart.
+  - A second forced request for one FIGI inside 60 s returns `FORCE_TOO_SOON`, and the 21st forced job of an hour returns `QUOTA_EXHAUSTED`.
+- [ ] **Opt-in replay.** A seeded `kalshi` row with `fetch_opt_in = true` does not change the registry's grant for `kalshi` after boot, and the ignored row is counted.
 - [ ] **Lifecycle.** The §7 stdin-EOF and `host.shutdown` criteria pass. An in-flight job ends as `JobFailed { code: "HOST_SHUTTING_DOWN" }`, and no partial `.parquet` file exists: there are only complete content-addressed files, or no file.
 - [ ] **Offline.** The whole suite passes under the blackhole proxy of §6, with synthetic vendor fixtures only (SPEC-0028: never a real BYOK response).
 - [ ] **Hygiene.** `git diff --name-only origin/main...HEAD` stays inside §0.4, with zero formatter churn.

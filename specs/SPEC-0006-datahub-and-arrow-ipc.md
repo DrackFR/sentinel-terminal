@@ -172,7 +172,13 @@
 >     - `<runtime_dir>` is chosen by this rule, and the first candidate whose full socket path is **at most 100 bytes** wins:
 >       1. `$XDG_RUNTIME_DIR/sentinel` (Linux, when the variable is absolute);
 >       2. `<data_root>/run`;
->       3. `<std::env::temp_dir()>/sh-<uid>`, the SPEC-0026 §4.3.1 daemon fallback (on macOS `temp_dir()` is the per-user `$TMPDIR`).
+>       3. On Linux, `<data_root>/r` with the short socket name `h-<8 hex>.sock`;
+>       4. on macOS, the per-user `$TMPDIR` (`std::env::temp_dir()`) plus `sentinel-<16 random hex>/`.
+
+>       **Hardening for every candidate.**
+>       - The candidate directory is checked with `symlink_metadata` and refused if it is a symlink.
+>       - A directory inside a shared temp folder is always created **fresh**, with a random name, using `create_dir` (which fails if the name exists). An existing one is never reused.
+>       - A shared `/tmp` is never used on Linux.
 >
 >       The supervisor creates the directory with mode `0700`, then verifies the mode and that the current UID owns it (the safe `MetadataExt::uid()` method of SPEC-0026 §4.3.1). It checks the byte length **before** the spawn. If no candidate fits, the state is `faulted` with reason `socket_path_too_long`, and the host is never spawned.
 >     - There is never TCP, HTTP or WebSocket, so `check_deps.py` stays unchanged for `sentinel-desktop`.
@@ -184,13 +190,13 @@
 >     - It passes exactly `--profile <config.profile()>` and `--data-root <config.data_root>`.
 >     - If storage failed to open, the host is not started, and `host_status` reports `disabled` with reason `storage_not_ready`.
 >   - **A4.1.3 Supervision and recovery (SPEC-0026 §4.6.2; S2, S5).**
->     - *Binary discovery.* The supervisor looks only at `<directory of std::env::current_exe()>/sentinel-host` (`.exe` on Windows). It never searches `PATH`. A missing binary sets state `disabled` with reason `host_binary_missing`, and the app keeps working with local data.
+>     - *Binary discovery.* The supervisor looks only at `<directory of std::fs::canonicalize(std::env::current_exe()?)>/sentinel-host` (`.exe` on Windows). On macOS, the resolved path must also lie inside the running `.app` bundle's `Contents/MacOS`, otherwise the state is `disabled` with reason `host_binary_outside_bundle`. It never searches `PATH`. A missing binary sets state `disabled` with reason `host_binary_missing`, and the app keeps working with local data.
 >       - **No override exists in production.** No environment variable, config key, command-line flag or IPC command can change the host program path.
 >       - Tests use `Supervisor::with_program(PathBuf)`, which is `pub(crate)` and reachable only from the crate's own `#[cfg(test)]` code and from `tests/` through a `#[cfg(feature = "test-support")]` re-export that release builds never enable.
 >       - `setup` always calls `Supervisor::new()` (the `current_exe` sibling). The §6 gate `DESKTOP_HOST_PROGRAM_FIXED_OK` greps `src/lib.rs` and `src/host/**` for `with_program(` outside `#[cfg(test)]` and for any `SENTINEL_HOST` environment variable name.
 >     - *Spawn.* `tokio::process::Command` (tokio feature `process`) with:
 >       - arguments `serve --mode supervised --ipc-endpoint <E> --auth-token-stdin --data-root <root> --profile <p>`;
->       - `kill_on_drop(true)`, piped `stdin`, null `stdout`, and piped `stderr` forwarded line by line to `tracing` at `debug` on target `sentinel::host` (the host already redacts);
+>       - `kill_on_drop(true)`, piped `stdin`, null `stdout`, and piped `stderr` forwarded line by line to `tracing` at `debug` on target `sentinel::host`. The host redacts, including its panic hook (SPEC-0026 PA-2 §0.5.8). The desktop also runs every forwarded line through the same URL/key scrubber (the SPEC-0026 §4.5.1 query-key list) and cuts it to 8 KiB, so a non-`tracing` write can never leak;
 >       - on Windows, `CREATE_NO_WINDOW` (`0x0800_0000`) through tokio's own safe `tokio::process::Command::creation_flags`.
 >
 >       No secret is ever placed in argv or in the environment.
@@ -200,6 +206,10 @@
 >       - Restart backoff is `250 ms → 500 ms → 1 s → 2 s → 5 s → 10 s` with ±20 % jitter. The breaker moves to `faulted` after 5 crashes within 60 s, and 60 s of health resets the count.
 >       - A host exit with code `2` (a configuration or profile refusal) goes straight to `faulted` with reason `host_config_refused`, with no restart loop.
 >       - A silence of more than 15 s without a `Heartbeat` counts as a crash.
+>       - **Pre-auth denial of service (bounded, not a crash).** On Windows the pipe keeps its default DACL (ADR-0001 §4.1), so another local user can connect, though never authenticate.
+>         - The host closes every connection that has not completed the handshake within 5 s (SPEC-0026 §4.3.2). It keeps at most `max_concurrent_connections − 1` unauthenticated connections, closing the oldest when a new one arrives, so one instance is always reachable.
+>         - A connect or handshake failure on the supervisor side is **not** a crash. The state becomes `restarting` with reason `host_unreachable`, and the supervisor retries with the restart backoff **without** killing a live host or advancing the crash breaker.
+>         - Only a process exit or heartbeat silence counts toward the breaker.
 >       - Every restart uses a fresh token and endpoint. The vault is then locked again, because nothing caches the passphrase.
 >     - *Exit.* On `RunEvent::ExitRequested`, send `host.shutdown`, wait at most 2 s, then close `stdin`. `kill_on_drop` covers the rest. App exit never waits more than 3 s on the host.
 >     - *S2.* All pipe, socket and process I/O is async on the Tauri runtime. Std mutexes guard only short sections and are never held across `.await`.
@@ -219,7 +229,7 @@
 >     - `list_byok_metadata` now reads the host's `vault.list_metadata`. The DTO, the A1 `json_guard` and the S5 rule are unchanged. A locked vault gives `IpcError::VaultLocked`, and no host gives `IpcError::Host { code: "HOST_UNAVAILABLE" }`. `StorageHealthDto.vaultUnlocked` comes from the last `Heartbeat`.
 >     - *S5, user-typed secrets.* A passphrase or an API key typed into the WebView enters the desktop once, inbound only. This is the write-only exception of SPEC-0026 §4.1. Tauri's IPC deserialization buffer is not zeroized; this residual is accepted and documented. No decrypted key ever flows the other way, because the host never sends one.
 >     - `IpcError` gains exactly one variant: `Host { code: String }`.
->       - `code` is one of `HOST_UNAVAILABLE`, `HOST_RESTARTED`, `HOST_PROTOCOL`, `TIMEOUT`, or a host code passed through unchanged: `IDENTITY_UNVERIFIED`, `IDENTITY_UNAVAILABLE`, `NO_ROUTE`, `MISSING_CREDENTIAL`, `OPT_IN_REQUIRED`, `BUSY`, `UPSTREAM`, `RATE_LIMITED`, `PRODUCER_STAMP`, `PRODUCER_DUPLICATE`, `IDENTITY_MISMATCH`, `STORAGE`, `CANCELLED`, `HOST_SHUTTING_DOWN`, `FORBIDDEN_ROLE`, `NOT_AVAILABLE`.
+>       - `code` is one of `HOST_UNAVAILABLE`, `HOST_RESTARTED`, `HOST_PROTOCOL`, `TIMEOUT`, or a host code passed through unchanged: `IDENTITY_UNVERIFIED`, `IDENTITY_UNAVAILABLE`, `NO_ROUTE`, `MISSING_CREDENTIAL`, `OPT_IN_REQUIRED`, `BUSY`, `UPSTREAM`, `RATE_LIMITED`, `PRODUCER_STAMP`, `PRODUCER_DUPLICATE`, `PRODUCER_BASIS`, `IDENTITY_MISMATCH`, `STORAGE`, `CANCELLED`, `HOST_SHUTTING_DOWN`, `HOST_RESTARTED`, `QUOTA_EXHAUSTED`, `FORCE_TOO_SOON`, `FORBIDDEN_ROLE`, `NOT_AVAILABLE`.
 >       - The host's `VAULT_LOCKED` maps to the existing `IpcError::VaultLocked`, and `INVALID_ARGUMENT` maps to `IpcError::InvalidArgument`. Any other code becomes `HOST_PROTOCOL`.
 >       - `ipc_error.rs` is a serialization point with SPEC-0015's one variant (the second branch to merge rebases).
 >   - **A4.1.5 Dependencies (closes the A1 list again).**
@@ -304,7 +314,11 @@
 >     - exit code `2` gives `faulted` with no restart;
 >     - five crashes within 60 s give `faulted` (paused clock);
 >     - a missing binary gives `disabled`;
->     - a long `data_root` still yields a socket path of at most 100 bytes through the `temp_dir()` fallback, or `faulted` with `socket_path_too_long`, and never a spawn with an over-long endpoint.
+>     - a long `data_root` still yields a socket path of at most 100 bytes through the shortened fallbacks, or `faulted` with `socket_path_too_long`, and never a spawn with an over-long endpoint;
+>     - a pre-created directory or symlink at a fallback candidate is never reused;
+>     - launching the desktop through a symlink still finds the sibling of the canonical executable;
+>     - 50 connect or handshake failures (a fake host that never answers the handshake) leave the state `restarting` / `host_unreachable`, never `faulted`, and the live fake host is not killed;
+>     - a forwarded stderr line containing `?token=CANARY-API-KEY-88` reaches `tracing` scrubbed, and a 20 KiB line is cut to 8 KiB.
 >   - `identity_port_is_attached_exactly_once` (A4.2.4; with the SPEC-0025 desktop hunks).
 >   - The S5 extension of `tests/s5_tracing.rs`: the canaries `CANARY-VAULT-PASS-99` (passphrase), `CANARY-API-KEY-88` (key) and the session token never appear in captured `tracing` output, in any `IpcError` or in `bindings.ts`.
 >   - `bindings_sync` passes with the regenerated `bindings.ts`. The every-handler-collected-or-binary test passes.
