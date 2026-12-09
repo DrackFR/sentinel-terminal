@@ -1,7 +1,7 @@
 // Run console (SPEC-0016 §4.3.2 right rail): job/schedule/publish events from `studio.job.*`, level
 // filter, timestamps, tracebacks in the code font, copy (write-only clipboard), 5,000-line ring buffer.
 import { Button, Segmented, Statement } from "../../../ui";
-import { JOB_TOPICS } from "../apps/contracts";
+import { JOB_TOPICS } from "../shared/wire";
 import { Disposer, el } from "../shared/dom";
 import type { SquantClient, SquantEvent } from "../shared/squant-client";
 import type { TabMount } from "../shared/env";

@@ -1,7 +1,7 @@
 // Arrow IPC helpers shared by renderers, the dot-app host and the demo client (Rule S3/D4: rows
 // travel as Arrow; these helpers decode into plain columns for small UI-side tables).
 import { type Table, tableFromIPC } from "apache-arrow";
-import { META } from "../apps/contracts";
+import { renderMeta } from "./wire";
 
 export type Cell = string | number | boolean | null;
 
@@ -67,15 +67,9 @@ export function strings(t: DecodedTable, name: string): string[] {
 }
 
 /** The renderer options carried by the output (`squant.render` JSON object), or `{}`. */
+/** `squant.render` as an object ({} when absent, over 16 KiB, unparsable or not an object). */
 export function renderOptions(meta: ReadonlyMap<string, string>): Record<string, unknown> {
-  const raw = meta.get(META.render);
-  if (raw === undefined) return {};
-  try {
-    const v: unknown = JSON.parse(raw);
-    return typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
-  } catch {
-    return {};
-  }
+  return renderMeta(meta);
 }
 
 /** Reads only the schema metadata and row count (cheap enough for the host's freshness/provenance). */

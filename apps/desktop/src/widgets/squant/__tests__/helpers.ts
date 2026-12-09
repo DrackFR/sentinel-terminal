@@ -6,6 +6,8 @@ import { createMockDataHubClient } from "../../../registry/mock-datahub";
 import { createDemoSquantClient } from "../demo/client";
 import { type PickedClient, markDemo } from "../shared/client";
 import type { FreshnessMeta } from "../shared/freshness";
+import { type SquantShell, detachedShell } from "../shared/host";
+import type { LoadAppServices } from "../shared/services";
 
 /** Lets timers/microtasks of the demo client (stepMs 0) run. */
 export async function flush(rounds = 30): Promise<void> {
@@ -91,3 +93,11 @@ export function mountCtx(code: string, extra: Partial<WidgetMountContext> = {}):
     ...extra,
   };
 }
+
+/** An unhosted shell for tab-level tests. */
+export function testShell(code = "QNT"): SquantShell {
+  return detachedShell({ panelId: "p1", invokedCode: code });
+}
+
+/** The `apps` chunk services, as the pack entry injects them. */
+export const loadAppServices: LoadAppServices = () => import("../apps/services").then((m) => m.APP_SERVICES);

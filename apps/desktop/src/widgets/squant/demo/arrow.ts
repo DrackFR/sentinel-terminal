@@ -2,7 +2,7 @@
 // built with `apache-arrow`, tagged `squant.demo = "true"` plus the provenance metadata the host
 // reads (`squant.as_of`, `squant.query_hash`, `squant.render`, `squant.key`).
 import { DateMillisecond, Float64, Utf8, Bool, makeVector, tableToIPC, Table, vectorFromArray, type Vector } from "apache-arrow";
-import { META } from "../apps/contracts";
+import { META } from "../shared/wire";
 
 export type DemoColumn =
   | { readonly kind: "f64"; readonly values: readonly (number | null)[] }

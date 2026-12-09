@@ -3,6 +3,7 @@
 // max_known_at 30 s old → `A`; 10 min → `L`; beyond 20 min → `S`; demo outputs → `*` with
 // sourceProvider "demo" and the badge; provenance footer lists name@version, commit, query_hash and
 // "Demo data".
+import { adaptShell } from "../shared/host";
 import { afterEach, describe, expect, it } from "vitest";
 import { META } from "../apps/contracts";
 import { mountDotApp } from "../apps/host";
@@ -36,7 +37,7 @@ describe("dot-app provenance", () => {
     document.body.append(box);
     const h = fakeHost(box);
     const ctx = mountCtx(".VOLARB");
-    const m = mountDotApp(box, ctx, { client: demoPicked() });
+    const m = mountDotApp(box, adaptShell(box, ctx), { client: demoPicked() });
     await until(() => !(box.querySelector(".sq-app__prov") as HTMLElement).hidden);
     expect(ctx.fresh.at(-1)).toMatchObject({ code: "*", sourceProvider: "demo" });
     expect(h.calls.demo).toContain(true);

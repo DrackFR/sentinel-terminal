@@ -1,6 +1,7 @@
 // The environment the `QNT` panel hands to each of its function tabs (Studio, Help Center,
 // Featured). Tabs talk to each other only through these callbacks.
-import type { PanelHost } from "../../../ui";
+import type { SquantShell } from "./host";
+import type { LoadAppServices } from "./services";
 import type { SquantClient } from "./squant-client";
 
 export type QntTab = "studio" | "help" | "featured";
@@ -9,7 +10,10 @@ export type HelpSection = "examples" | "guide" | "reference" | "learn";
 export interface SquantTabEnv {
   readonly client: SquantClient;
   readonly demo: boolean;
-  readonly host: PanelHost | undefined;
+  /** The hosting shell (the only channel to it, `shared/host.ts`). */
+  readonly shell: SquantShell;
+  /** Loads the `apps` chunk (dot-app host, renderers); undefined when the pack runs without it. */
+  readonly loadApps: LoadAppServices | undefined;
   readonly panelId: string;
   /** Switches the QNT function tab (through the Panel Host API). */
   showTab(id: QntTab): void;

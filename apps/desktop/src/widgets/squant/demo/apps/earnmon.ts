@@ -3,7 +3,7 @@
 // explained by the surprise and the momentum score), market cap and factor scores per name.
 // Point in time (Rule D3): only names that reported by `as_of` appear, and a reaction is shown
 // only once its 3-day window has closed (report date + 3 weekdays ≤ as_of).
-import { META } from "../../apps/contracts";
+import { META } from "../../shared/wire";
 import { buildArrow, date, dayMs, f64, utf8 } from "../arrow";
 import { mulberry32, normal, round, uniform } from "../prng";
 import { SECTORS, demoEquities } from "../universe";

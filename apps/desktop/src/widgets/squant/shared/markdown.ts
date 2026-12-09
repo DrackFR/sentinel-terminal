@@ -13,7 +13,7 @@
 // the whole source is capped at MARKDOWN_MAX_CHARS, every block at MARKDOWN_MAX_BLOCK_CHARS and one
 // render at MARKDOWN_MAX_NODES elements; a cut is marked with a visible "… (truncated)"
 // (`.sq-md__truncated`).
-import "../help/markdown.css";
+import "./markdown.css";
 
 type ListItem = { text: string; children: ListBlock | undefined };
 type ListBlock = { ordered: boolean; start: number; items: ListItem[] };

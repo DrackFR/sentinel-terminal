@@ -1,37 +1,39 @@
 // `WIDGETS` gallery (SPEC-0016 §4.5, A1-r1: UI-kit DataTable, static list): registered apps with
 // name, title, version, kind, origin (incl. builtin), PIT state, signature, last run and schedule;
 // actions open · set active version · rollback · export · unpublish (hide for built-ins).
-import { Button, Chip, DataTable, DemoBadge, KeyValue, Select, StatFigure, Statement, getPanelHost } from "../../../ui";
-import type { WidgetMountContext } from "../../../registry/contracts";
+import "../shared/squant.css";
+import { Button, Chip, DataTable, DemoBadge, KeyValue, Select, StatFigure, Statement } from "../../../ui";
+import type { SquantShell } from "../shared/host";
 import { DEMO_AS_OF } from "../demo/universe";
 import { type PickedClient, pickSquantClient } from "../shared/client";
 import { Disposer, el } from "../shared/dom";
 import { demoFreshness } from "../shared/freshness";
 import { arrowInfo, renderOptions } from "../shared/arrow";
 import type { SquantEvent } from "../shared/squant-client";
-import { type AppDescription, type AppRunStarted, type AppSummary, JOB_TOPICS, type OutputRendererHandle, type OutputSpec, type ParamSpec } from "./contracts";
+import type { AppDescription, AppRunStarted, AppSummary, OutputRendererHandle, OutputSpec, ParamSpec } from "./contracts";
+import { JOB_TOPICS } from "../shared/wire";
 import { mountDotApp } from "./host";
-import { defaultValue, initialValues, kindName } from "./params";
+import { defaultValue, initialValues, kindName } from "../shared/params";
 import { findRenderer } from "./renderers";
 
 export interface GalleryOptions {
   readonly client?: PickedClient;
 }
 
-function chip(text: string, tone: "neutral" | "accent" | "warn" | "up" = "neutral", kind: "tag" | "code" = "tag"): HTMLElement {
+function chip(text: string, tone: "neutral" | "accent" | "warn" = "neutral", kind: "tag" | "code" = "tag"): HTMLElement {
   return Chip({ text, kind, tone }).el;
 }
 
 /** SPEC-0016 §4.5 (A1-r4 proposed badge text): the manifest value stays guaranteed/unverified. */
 function pitChip(pit: AppSummary["pit"]): HTMLElement {
-  const c = chip(pit === "guaranteed" ? "PIT · lint-checked" : "UNVERIFIED", pit === "guaranteed" ? "up" : "warn");
+  const c = chip(pit === "guaranteed" ? "PIT · lint-checked" : "UNVERIFIED", pit === "guaranteed" ? "neutral" : "warn");
   c.title = pit === "guaranteed" ? "Uses only point-in-time-guaranteed SQuant APIs, as far as the publish lint can see" : "Uses raw readers or other APIs the publish lint cannot verify as point-in-time";
   return c;
 }
 
-export function mountWidgetsGallery(container: HTMLElement, ctx: WidgetMountContext, opts: GalleryOptions = {}): { unmount(): void; setVisible(v: boolean): void } {
+export function mountWidgetsGallery(container: HTMLElement, shell: SquantShell, opts: GalleryOptions = {}): { unmount(): void; setVisible(v: boolean): void } {
   const d = new Disposer();
-  const host = getPanelHost(container);
+  const host = shell.hosted ? shell : undefined;
   const picked = opts.client ?? pickSquantClient();
   const client = picked.client;
   const root = el("div", "sq-root sq-gallery");
@@ -215,8 +217,8 @@ export function mountWidgetsGallery(container: HTMLElement, ctx: WidgetMountCont
   if (picked.demo) {
     host?.setDemoData(true);
     if (host === undefined) root.append(d.own(DemoBadge()).el);
-    ctx.onFreshnessChange(demoFreshness(DEMO_AS_OF));
-    const t = setTimeout(() => ctx.onFreshnessChange(demoFreshness(DEMO_AS_OF)), 0);
+    shell.reportFreshness(demoFreshness(DEMO_AS_OF));
+    const t = setTimeout(() => shell.reportFreshness(demoFreshness(DEMO_AS_OF)), 0);
     d.add(() => clearTimeout(t));
   }
   host?.setHelp({ summary: "SQuant apps: every published dot-app with its active version, provenance and schedule. Built-in samples can be hidden, not unpublished." });
@@ -277,10 +279,7 @@ export function mountWidgetsGallery(container: HTMLElement, ctx: WidgetMountCont
 
   const openApp = (name: string): void => {
     // SPEC-0011 C3: a new launchpad panel when the shell provides `openFunction`; else in place.
-    if (ctx.openFunction !== undefined) {
-      ctx.openFunction(`.${name}`);
-      return;
-    }
+    if (shell.openFunction(`.${name}`)) return;
     app?.unmount();
     overlay.replaceChildren();
     const bar = el("div", "sq-qnt__overlay-bar");
@@ -301,7 +300,7 @@ export function mountWidgetsGallery(container: HTMLElement, ctx: WidgetMountCont
     const box = el("div", "sq-qnt__overlay-body");
     overlay.append(bar, box);
     overlay.hidden = false;
-    app = mountDotApp(box, { ...ctx, invokedCode: `.${name}`, commandCode: `.${name}`, panelId: `${ctx.panelId}:.${name}` }, { client: picked });
+    app = mountDotApp(box, shell.inPlace(`.${name}`), { client: picked });
   };
 
   const paintTable = (): void => {

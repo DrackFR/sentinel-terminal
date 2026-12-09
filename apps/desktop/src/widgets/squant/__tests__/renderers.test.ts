@@ -14,8 +14,8 @@ import { KPI_RENDERER, sparkValues } from "../apps/renderers/kpi";
 import { RADAR_RENDERER } from "../apps/renderers/radar";
 import { joinSync, syncMembers } from "../apps/renderers/sync";
 import { visibleTooltip } from "../../../ui/Tooltip";
-import { OUTLINE_BOUNDS, decodeOutline, worldOutline } from "../apps/world/outline";
-import { OUTLINE_DATA } from "../apps/world/outline-data";
+import { OUTLINE_BOUNDS, decodeOutline, worldOutline } from "../shared/world/outline";
+import { OUTLINE_DATA } from "../shared/world/outline-data";
 import { buildArrow, date, f64, utf8 } from "../demo/arrow";
 
 // ---- environment stubs ----

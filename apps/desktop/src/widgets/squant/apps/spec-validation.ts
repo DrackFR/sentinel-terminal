@@ -2,7 +2,7 @@
 // run_label length, ParamKind ranges, defaults that satisfy their kind, unique ids, declared
 // `select_param`s and the IntervalSeconds floor. The host refuses a spec that fails them.
 import type { DotWidgetSpec, OutputKind } from "./contracts";
-import { defaultValue, validate } from "./params";
+import { defaultValue, validate } from "../shared/params";
 
 const NAME_RE = /^[A-Z][A-Z0-9_]{1,15}$/;
 const KINDS: readonly OutputKind[] = ["Table", "TimeSeries", "Scatter", "Heatmap", "Histogram", "BoxPlot", "Kpi", "Text", "Bar", "Line", "Radar", "Choropleth"];

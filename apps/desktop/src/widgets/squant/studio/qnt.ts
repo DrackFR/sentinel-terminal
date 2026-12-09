@@ -1,15 +1,16 @@
 // `QNT` panel (SPEC-0016 §4.3.1): one launchpad panel whose function tabs (Panel Host API) are
 // Studio · Help Center · Featured. The active tab is restored from `initialFunctionTab`; inactive
 // tabs are mounted after first paint and only hidden on switch (< 50 ms, §5).
-import { Button, DemoBadge, Tabs, getPanelHost } from "../../../ui";
-import type { WidgetMountContext } from "../../../registry/contracts";
-import { mountDotApp } from "../apps/host";
+import "../shared/squant.css";
+import { Button, DemoBadge, Statement, Tabs } from "../../../ui";
 import { mountFeatured } from "../featured/featured";
 import { type HelpCenterMount, mountHelpCenter } from "../help/help-center";
 import { type PickedClient, pickSquantClient } from "../shared/client";
 import { Disposer, el } from "../shared/dom";
 import type { HelpSection, QntTab, SquantTabEnv, TabMount } from "../shared/env";
 import { demoFreshness } from "../shared/freshness";
+import type { SquantShell } from "../shared/host";
+import type { LoadAppServices, MountedApp } from "../shared/services";
 import { DEMO_AS_OF } from "../demo/universe";
 import { type StudioMount, mountStudio } from "./studio";
 import "./studio.css";
@@ -24,6 +25,8 @@ export interface QntOptions {
   readonly client?: PickedClient;
   /** Mount inactive tabs eagerly (tests) instead of after first paint. */
   readonly eager?: boolean;
+  /** Loads the `apps` chunk (in-place app overlay, notebook chart outputs); injected by the pack entry. */
+  readonly loadApps?: LoadAppServices;
 }
 
 export interface QntMount {
@@ -31,9 +34,9 @@ export interface QntMount {
   setVisible(visible: boolean): void;
 }
 
-export function mountQnt(container: HTMLElement, ctx: WidgetMountContext, opts: QntOptions = {}): QntMount {
+export function mountQnt(container: HTMLElement, shell: SquantShell, opts: QntOptions = {}): QntMount {
   const d = new Disposer();
-  const host = getPanelHost(container);
+  const host = shell.hosted ? shell : undefined;
   const picked = opts.client ?? pickSquantClient();
   const root = el("div", "sq-root sq-qnt");
   root.dataset["sqPanel"] = "qnt";
@@ -46,9 +49,9 @@ export function mountQnt(container: HTMLElement, ctx: WidgetMountContext, opts: 
   if (picked.demo) {
     host?.setDemoData(true);
     if (host === undefined) root.append(d.own(DemoBadge()).el);
-    ctx.onFreshnessChange(demoFreshness(DEMO_AS_OF));
+    shell.reportFreshness(demoFreshness(DEMO_AS_OF));
     // Re-assert after the opener's own initial freshness stamp (the demo workspace stamps panels).
-    const t = setTimeout(() => ctx.onFreshnessChange(demoFreshness(DEMO_AS_OF)), 0);
+    const t = setTimeout(() => shell.reportFreshness(demoFreshness(DEMO_AS_OF)), 0);
     d.add(() => clearTimeout(t));
   }
   host?.setHelp({
@@ -64,14 +67,16 @@ export function mountQnt(container: HTMLElement, ctx: WidgetMountContext, opts: 
   let visible = true;
   const mounts = new Map<QntTab, TabMount>();
   const boxes = new Map<QntTab, HTMLElement>();
-  let overlayApp: { unmount(): void; setVisible(v: boolean): void } | undefined;
+  let overlayApp: MountedApp | undefined;
+  let overlayToken: object | undefined;
   let fallbackTabs: ReturnType<typeof Tabs> | undefined;
 
   const env: SquantTabEnv = {
     client: picked.client,
     demo: picked.demo,
-    host,
-    panelId: ctx.panelId,
+    shell,
+    loadApps: opts.loadApps,
+    panelId: shell.panelId,
     showTab: (id) => select(id, true),
     openInStudio: (projectId, path) => {
       select("studio", true);
@@ -86,7 +91,9 @@ export function mountQnt(container: HTMLElement, ctx: WidgetMountContext, opts: 
       (ensure("help") as HelpCenterMount).open(section, articleId);
     },
     // SPEC-0011 C3: open a new launchpad panel when the shell provides it; otherwise show in place.
-    openCommand: (code) => (ctx.openFunction !== undefined ? ctx.openFunction(code) : openOverlay(code)),
+    openCommand: (code) => {
+      if (!shell.openFunction(code)) openOverlay(code);
+    },
   };
 
   const ensure = (id: QntTab): TabMount => {
@@ -130,12 +137,32 @@ export function mountQnt(container: HTMLElement, ctx: WidgetMountContext, opts: 
     const box = el("div", "sq-qnt__overlay-body");
     overlay.append(bar, box);
     overlay.hidden = false;
-    overlayApp = mountDotApp(box, { ...ctx, invokedCode: code, commandCode: code, panelId: `${ctx.panelId}:${code}` }, { client: picked });
+    const token = {};
+    overlayToken = token;
+    // A placeholder app handle keeps the tab bodies hidden while the `apps` chunk loads.
+    overlayApp = { unmount: () => undefined, setVisible: () => undefined };
     paint();
+    const fail = (): void => {
+      if (overlayToken !== token) return;
+      box.replaceChildren(d.own(Statement({ lead: "App unavailable.", rest: `${code} cannot be shown inside this panel.`, size: "sm" })).el);
+    };
+    if (opts.loadApps === undefined) {
+      fail();
+      return;
+    }
+    opts.loadApps().then(
+      (apps) => {
+        if (overlayToken !== token) return;
+        overlayApp = apps.mountApp(box, shell.inPlace(code), picked);
+        overlayApp.setVisible(visible);
+      },
+      () => fail(),
+    );
   };
 
   function closeOverlay(): void {
     if (overlayApp === undefined) return;
+    overlayToken = undefined;
     overlayApp.unmount();
     overlayApp = undefined;
     overlay.hidden = true;

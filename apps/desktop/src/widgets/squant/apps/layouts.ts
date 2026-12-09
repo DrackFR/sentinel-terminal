@@ -1,6 +1,6 @@
 // Sample-app view layouts (SPEC-0016 §4.13): a CSS grid per (app, view) placing outputs by id.
 // Apps without a layout stack Kpi/Text outputs on top and charts/tables in a two-column grid.
-import type { ParamValidator } from "./params";
+import type { ParamValidator } from "../shared/params";
 
 export interface ViewLayout {
   /** CSS `grid-template-columns`. */

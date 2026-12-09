@@ -8,8 +8,8 @@
 // degrade to the fallback instead of failing.
 import { readToken } from "../../../ui";
 import type { OutputKind } from "../apps/contracts";
-import { initialValues } from "../apps/params";
-import { OUTLINE_BOUNDS, worldOutline } from "../apps/world/outline";
+import { initialValues } from "../shared/params";
+import { OUTLINE_BOUNDS, worldOutline } from "../shared/world/outline";
 import { findDemoApp } from "../demo/apps";
 import { DEMO_BASE_SEED } from "../demo/apps/types";
 import { DEMO_AS_OF } from "../demo/universe";

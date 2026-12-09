@@ -10,7 +10,7 @@ import type { SquantTabEnv } from "../shared/env";
 import type { NotebookSnapshot, StudioContext, StudioExtension } from "../studio/extension-contract";
 import { discoverExtensions } from "../studio/extensions";
 import { mountStudio } from "../studio/studio";
-import { demoPicked, until } from "./helpers";
+import { demoPicked, until, loadAppServices, testShell } from "./helpers";
 
 afterEach(() => document.body.replaceChildren());
 
@@ -40,7 +40,7 @@ async function harness(): Promise<Harness> {
   const env: SquantTabEnv = {
     client: picked.client,
     demo: true,
-    host: undefined,
+    shell: testShell(), loadApps: loadAppServices,
     panelId: "p1",
     showTab: () => undefined,
     openInStudio: () => undefined,

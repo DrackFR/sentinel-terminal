@@ -18,7 +18,8 @@
 import { type Column, DataTable, HeatCell, InlineBar, Statement, type Tone, fmtNumber, heatStep } from "../../../../ui";
 import { type Cell, type DecodedColumn, type DecodedTable, decodeArrow } from "../../shared/arrow";
 import { Disposer, el } from "../../shared/dom";
-import { META, type OutputRenderer } from "../contracts";
+import type { OutputRenderer } from "../contracts";
+import { rowKeyMeta } from "../../shared/wire";
 import { type CanvasChart, mountCanvasChart, obj } from "./canvas";
 import { lineDataFrom, lineModel } from "./line";
 
@@ -168,7 +169,7 @@ export const TABLE_RENDERER: OutputRenderer = {
 
     const build = (buf: ArrayBuffer): void => {
       const t = decodeArrow(buf);
-      const keyName = t.metadata.get(META.key) ?? t.columns[0]?.name ?? "";
+      const keyName = rowKeyMeta(t.metadata) ?? t.columns[0]?.name ?? "";
       const keyIdx = Math.max(0, t.columns.findIndex((c) => c.name === keyName));
       const rows: Row[] = Array.from({ length: t.rows }, (_, i) => ({ __i: i, cells: t.columns.map((c) => c.values[i] ?? null) }));
       const scale = heat !== undefined ? heatScale(t, heat) : 1;

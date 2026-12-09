@@ -7,7 +7,7 @@
 import { readToken } from "../../../../ui";
 import { decodeArrow, numbers, renderOptions, strings } from "../../shared/arrow";
 import type { OutputRenderer } from "../contracts";
-import { type CountryShape, OUTLINE_BOUNDS, worldOutline } from "../world/outline";
+import { type CountryShape, OUTLINE_BOUNDS, worldOutline } from "../../shared/world/outline";
 import { type PlotModel, type Rgba, type ValueFormat, axisTitle, cssColor, fmtOpt, fmtValue, font, mix, mountCanvasChart, parseColor, valueTag } from "./canvas";
 
 interface ChoroData {

@@ -1,11 +1,10 @@
 // Client selection (SPEC-0016 §4.15): the real SPEC-0015 client only when its module exists and the
 // page is not the demo workspace; otherwise the seeded demo client. A failing real client shows an
 // error state and is never replaced by demo data.
+import { hostPageSearch, hostSquantModules } from "./host";
 import { DEMO_SEED, createDemoSquantClient } from "../demo/client";
 import type { SquantClient } from "./squant-client";
 
-/** Optional SPEC-0015 M3 module (absent until it merges). */
-const ipcSquant: Readonly<Record<string, unknown>> = import.meta.glob("../../../ipc/squant/index.ts", { eager: true });
 
 const DEMO_MARK = Symbol.for("sentinel.squant.demo-client");
 
@@ -45,8 +44,8 @@ export function isDemoClient(client: SquantClient): boolean {
 export function pickSquantClient(opts: PickOptions = {}): PickedClient {
   const testing = opts.modules !== undefined || opts.search !== undefined;
   if (!testing && shared !== undefined) return shared;
-  const modules = opts.modules ?? ipcSquant;
-  const search = opts.search ?? (typeof location !== "undefined" ? location.search : "");
+  const modules = opts.modules ?? hostSquantModules();
+  const search = opts.search ?? hostPageSearch();
   const demoPage = new URLSearchParams(search).get("demo") === "1";
   const factory = realFactory(modules);
   const picked: PickedClient =

@@ -10,7 +10,7 @@ import { datasetState } from "../help/data";
 import { guideArticles } from "../help/guide";
 import { type HelpCenterMount, mountHelpCenter } from "../help/help-center";
 import type { HelpSection, SquantTabEnv } from "../shared/env";
-import { demoPicked, until } from "./helpers";
+import { demoPicked, until, loadAppServices, testShell } from "./helpers";
 
 const SAMPLES = [
   "Factor Scoring Dashboard",
@@ -66,7 +66,7 @@ function setup(): { box: HTMLElement; m: HelpCenterMount; rec: Recorder; env: Sq
   const env: SquantTabEnv = {
     client: picked.client,
     demo: true,
-    host: undefined,
+    shell: testShell(), loadApps: loadAppServices,
     panelId: "p1",
     showTab: () => undefined,
     openInStudio: (id, path) => rec.studio.push([id, path]),
@@ -452,14 +452,34 @@ describe("Help Center", () => {
   });
 });
 
-describe("User Guide: Sandbox limits (SPEC-0016 §4.11 A1-r4, R4-7)", () => {
-  // Fixture copy of the SPEC-0009 §4.8 (A2-r4) denial messages, quoted verbatim by the article.
+describe("User Guide: Sandbox limits (SPEC-0016 §4.11 A1-r4, R4-7; A1.1 i5-6-7 item 7, TL-4/i1)", () => {
+  // Fixture copy of the four SPEC-0009 §4.8 denial messages (A1.1: the table reads [sandbox]).
   const SPEC_0009_MESSAGES = [
-    "process creation is disabled in this SQuant sandbox; a project can allow it in Studio → Project settings ([jupyter] allow_subprocess in squant.toml); app runs, publish dry runs and utility jobs never allow it",
+    "process creation is disabled in this SQuant sandbox; a project can allow it in Studio → Project settings ([sandbox] allow_subprocess in squant.toml); app runs, publish dry runs and utility jobs never allow it",
     "use an absolute path: relative and directory-fd paths are refused in the SQuant sandbox",
     "changing the working directory is not supported in the SQuant sandbox; use absolute paths",
+    "the Proactor event loop is not available in the SQuant sandbox; asyncio uses the selector event loop",
   ];
-  it("'Projects & environments' has the Sandbox limits section with five items, the setting and the three messages", async () => {
+  const itemOf = (section: string, n: number): string => {
+    const start = section.indexOf(`\n${n}. **`);
+    const next = section.indexOf(`\n${n + 1}. **`, start + 1);
+    return section.slice(start, next < 0 ? undefined : next);
+  };
+  it("item (2) names os.open(\"rel\", …) and not mkstemp; items (1) and (4) say %%script magics fail on Windows even with Allow subprocesses", async () => {
+    const md = (await import("../help/guide/projects-and-environments.md?raw")).default;
+    const section = md.slice(md.indexOf("## Sandbox limits"));
+    expect(itemOf(section, 2)).toContain('os.open("rel", ');
+    expect(section).not.toMatch(/mkstemp/);
+    for (const n of [1, 4]) {
+      const item = itemOf(section, n);
+      expect(item).toMatch(/%%script/);
+      expect(item).toMatch(/Windows/);
+      expect(item).toMatch(/even with \*\*Allow subprocesses\*\* on/);
+    }
+    expect(itemOf(section, 4)).toContain(SPEC_0009_MESSAGES[3] ?? "");
+    expect(md).not.toMatch(/\[jupyter\]/);
+  });
+  it("'Projects & environments' has the Sandbox limits section with five items, the setting and the four messages", async () => {
     const md = (await import("../help/guide/projects-and-environments.md?raw")).default;
     const start = md.indexOf("## Sandbox limits");
     expect(start).toBeGreaterThan(0);

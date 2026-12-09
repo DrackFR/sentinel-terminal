@@ -10,7 +10,7 @@ import { clearThumbnailCache, paintThumbnail } from "../featured/thumbnails";
 import type { DatasetInfo, ExampleDef } from "../shared/dto";
 import type { SquantTabEnv } from "../shared/env";
 import type { SquantClient } from "../shared/squant-client";
-import { demoPicked } from "./helpers";
+import { demoPicked, loadAppServices, testShell } from "./helpers";
 
 // ---- Canvas stubs (jsdom has no 2D context) ----
 
@@ -82,7 +82,7 @@ function fakeEnv(calls: Calls, demo = true, client?: SquantClient): SquantTabEnv
   return {
     client: client ?? demoPicked().client,
     demo,
-    host: undefined,
+    shell: testShell(), loadApps: loadAppServices,
     panelId: "p1",
     showTab: () => undefined,
     openInStudio: () => undefined,

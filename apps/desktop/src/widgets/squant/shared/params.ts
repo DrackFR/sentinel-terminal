@@ -1,6 +1,6 @@
 // ParamSpec values (SPEC-0016 §4.5): default parsing, `key=value` modifier parsing and validation
 // against the spec. Pure functions, shared by the control bar and the host.
-import type { DotWidgetSpec, ParamKind, ParamSpec } from "./contracts";
+import type { DotWidgetSpec, ParamKind, ParamSpec } from "../apps/contracts";
 
 export type ParamValue = string | number | boolean | null;
 export type ParamValues = Record<string, ParamValue>;

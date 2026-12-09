@@ -3,6 +3,7 @@
 // the generated control bar, runs and renders Table/TimeSeries/Kpi/Text; unknown kinds show
 // "renderer unavailable"; Text never uses innerHTML; unmount cancels the run; accordion groups,
 // run_label, progress "n/N completed" with Cancel, output tabs and select_param re-runs.
+import { adaptShell } from "../shared/host";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildRegistry } from "../../../registry/bootstrap";
 import type { WidgetRegistration } from "../../../registry/contracts";
@@ -27,7 +28,7 @@ describe("dot-app host", () => {
       if (op === "studio.app.run") runs.push(payload);
       return orig<T>(op, payload);
     }) as typeof picked.client.control;
-    const reg: WidgetRegistration = { codes: [".VOLARB"], title: "Fixture app", supportedAssetClasses: [], mount: (c, ctx) => mountDotApp(c, ctx, { client: picked }) };
+    const reg: WidgetRegistration = { codes: [".VOLARB"], title: "Fixture app", supportedAssetClasses: [], mount: (c, ctx) => mountDotApp(c, adaptShell(c, ctx), { client: picked }) };
     const root = document.createElement("div");
     document.body.append(root);
     const shell = new Shell(root, { registry: buildRegistry({}, { "../widgets/fixture/index.ts": { WIDGET_REGISTRATIONS: [reg] } }), persistence: createMemoryPersistence(), clock: false, autosave: false });
@@ -52,7 +53,7 @@ describe("dot-app host", () => {
     const host = document.createElement("div");
     document.body.append(host);
     const ctx = mountCtx(".EARNMON");
-    const m = mountDotApp(host, ctx, { client: demoPicked() });
+    const m = mountDotApp(host, adaptShell(host, ctx), { client: demoPicked() });
     await until(() => host.querySelector('[data-output="bubble"] .sq-out__unavailable') !== null);
     expect(host.querySelector('[data-output="bubble"]')?.textContent).toMatch(/renderer unavailable\s*· \d+ rows/);
     m.unmount();
@@ -62,7 +63,7 @@ describe("dot-app host", () => {
     const box = document.createElement("div");
     document.body.append(box);
     const h = fakeHost(box);
-    const m = mountDotApp(box, mountCtx(".FSCORE"), { client: demoPicked() });
+    const m = mountDotApp(box, adaptShell(box, mountCtx(".FSCORE")), { client: demoPicked() });
     await until(() => box.querySelector('[data-output="final"] [role="table"]') !== null);
     expect(h.calls.demo).toContain(true);
     expect(box.querySelector('[data-sq-action="run"]')?.textContent).toBe("Refresh");
@@ -86,7 +87,7 @@ describe("dot-app host", () => {
       if (op === "studio.job.cancel") cancels.push((payload as { run_id: string }).run_id);
       return orig<T>(op, payload);
     }) as typeof picked.client.control;
-    const m = mountDotApp(box, mountCtx(".OSCBT"), { client: picked });
+    const m = mountDotApp(box, adaptShell(box, mountCtx(".OSCBT")), { client: picked });
     await until(() => /^\d+\/\d+ completed$/.test(box.querySelector(".sq-progress__text")?.textContent ?? ""));
     expect((box.querySelector('[data-sq-action="cancel"]') as HTMLElement).hidden).toBe(false);
     expect(box.querySelector('[data-sq-action="run"]')?.textContent).toBe("GO");
@@ -106,7 +107,7 @@ describe("dot-app host", () => {
     const spy = vi.spyOn(Element.prototype, "innerHTML", "set");
     const box = document.createElement("div");
     document.body.append(box);
-    const m = mountDotApp(box, mountCtx(".VOLARB"), { client: demoPicked() });
+    const m = mountDotApp(box, adaptShell(box, mountCtx(".VOLARB")), { client: demoPicked() });
     await until(() => box.querySelector(".sq-out-text__p") !== null);
     expect(spy).not.toHaveBeenCalled();
     m.unmount();
@@ -131,7 +132,7 @@ describe("dot-app host", () => {
     for (let i = 0; i < 20; i += 1) {
       const box = document.createElement("div");
       document.body.append(box);
-      const m = mountDotApp(box, mountCtx(".VOLARB"), { client: picked, renderers: counting });
+      const m = mountDotApp(box, adaptShell(box, mountCtx(".VOLARB")), { client: picked, renderers: counting });
       await until(() => box.querySelector(".sq-out-text__p") !== null);
       m.unmount();
       expect(box.childElementCount).toBe(0);
@@ -162,7 +163,7 @@ describe("select_param re-runs (one run in flight)", () => {
       if (op === "studio.app.output") fetched.push((payload as { run_id: string }).run_id);
       return origArrow(op, payload);
     }) as typeof picked.client.arrow;
-    const m = mountDotApp(box, mountCtx(".FSCORE"), { client: picked });
+    const m = mountDotApp(box, adaptShell(box, mountCtx(".FSCORE")), { client: picked });
     await until(() => box.querySelectorAll('[data-output="final"] .ui-table__row').length > 3 && box.querySelector("[data-busy]") === null);
     const initialRuns = started.length;
     fetched.length = 0;

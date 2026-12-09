@@ -17,6 +17,8 @@ const SCOPED = /^(index\.ts|(studio|help|featured|sqq|apps|shared|demo)\/)/;
 /** The only file types the pack may contain. */
 const ALLOWED_EXT = /\.(ts|css|md|json)$/;
 
+import { COLOUR_MODULE } from "./hygiene-rules";
+
 export interface Violation {
   readonly rule: string;
   readonly file: string;
@@ -46,13 +48,15 @@ export function checkFile(rel: string, text: string): string[] {
   const isCode = /\.(ts|js|mjs|cjs|tsx|jsx)$/.test(rel);
   const isCss = rel.endsWith(".css");
   if (!ALLOWED_EXT.test(rel)) out.push("extension");
-  if (/#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(|\boklch\(|\boklab\(|(?<![\w-])(?:lab|lch|hwb)\(|(?<![\w-])color\(/.test(text)) out.push("colour-literal");
+  // `shared/colour.ts` is the one audited module that builds colour strings from token values.
+  if (rel !== COLOUR_MODULE && /#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(|\boklch\(|\boklab\(|(?<![\w-])(?:lab|lch|hwb)\(|(?<![\w-])color\(/.test(text)) out.push("colour-literal");
   if (NAMED_IN_TS.test(text) || NAMED_IN_SET.test(text) || (isCss && NAMED_IN_CSS.test(strip(text)))) out.push("named-colour");
   if (/\bconsole\.(log|debug|info)\s*\(/.test(text)) out.push("console");
   if (/\bfetch\s*\(|\bWebSocket\b|XMLHttpRequest|\bEventSource\b|navigator\.sendBeacon/.test(text)) out.push("network");
   if (/https?:\/\//.test(text)) out.push("url-literal");
   if (/<table|createElement\(\s*["']table["']\s*\)|\bel\(\s*["']table["']/.test(text)) out.push("table");
   if (/\b(?:inner|outer)HTML\s*\+?=|insertAdjacentHTML|\bDOMParser\b|createContextualFragment|\.srcdoc\b|\bsrcdoc\s*=|document\.write(?:ln)?\s*\(|setAttribute\(\s*["'](?:style|srcdoc|on\w+)["']|\.style\.cssText|\bnew\s+Function\s*\(|\beval\s*\(/.test(text)) out.push("html-injection");
+  if (/\bsetHTMLUnsafe\b|\bparseHTMLUnsafe\b|\[\s*["'`](?:inner|outer)HTML["'`]\s*\]|\.style\s*=[^=]|\[\s*["'`]style["'`]\s*\]\s*=[^=]|\b(?:setTimeout|setInterval)\s*\(\s*["'`]|(?<![\w.])Function\s*\(|\bsetAttributeNS\s*\([^,]*,\s*["'](?:style|on\w+)["']/.test(text)) out.push("html-injection");
   if (/clipboard\.read|clipboard-read|readText\s*\(/.test(text)) out.push("clipboard-read");
   if (/\bnew\s+(?:Shared)?Worker\s*\(|\bSharedWorker\b|["']@perspective-dev\/|["']@finos\/perspective/.test(text)) out.push("worker-or-grid-engine");
   if (isCss) {
@@ -69,10 +73,8 @@ export function checkFile(rel: string, text: string): string[] {
     if (/setProperty\(\s*["']font-(size|family)["']\s*,\s*["'](?!var\()/.test(text)) out.push("ts-font-token");
     if (/\.font\s*=\s*`(?![^`]*var\(|[^`]*\$\{)/.test(text)) out.push("ts-font-token");
   }
-  // The SPEC-0009 §4.8 denial message names the squant.toml table `[jupyter] allow_subprocess`
-  // verbatim (SPEC-0016 A1-r4); that one config key is exempt (naming rule vs table id: open risk).
-  const named = text.split("[jupyter] allow_subprocess").join("");
-  if (BANNED_NAMES.test(named) || BANNED_NAMES.test(rel)) out.push("third-party-name");
+  // No exemption (A1.1: the squant.toml table is `[sandbox]`).
+  if (BANNED_NAMES.test(text) || BANNED_NAMES.test(rel)) out.push("third-party-name");
   if (rel.endsWith(".md") && BANNED_IN_PROSE.test(text)) out.push("third-party-name");
   return out;
 }
@@ -150,12 +152,27 @@ describe("pack-hygiene checker self-test (every planted sample is caught)", () =
     ["px font size", "a.css", ".x { font-size: 12px; }"],
     ["gradient", "a.css", ".x { background: linear-gradient(red, blue); }"],
     ["third-party name", "a.md", "Rendered with Plotly."],
-    ["product name next to the exempt config key", "a.md", "[jupyter] allow_subprocess runs Jupyter"],
+    ["the former config table name (no exemption since A1.1)", "a.md", "[jupyter] allow_subprocess"],
     ["library name in prose", "a.md", "Computed in NumPy."],
     ["js file with HTML, hex and URL", "evil.js", 'el.innerHTML = "<b>"; const c = "#123456"; const u = "https://x";'],
     ["html file", "x.html", "<p>hi</p>"],
+    ["setHTMLUnsafe", "a.ts", "el.setHTMLUnsafe(x);"],
+    ["innerHTML by element access", "a.ts", 'el["innerHTML"] = x;'],
+    ["style property assignment", "a.ts", 'el.style = "color: var(--up)";'],
+    ["style by element access", "a.ts", "el['style'] = s;"],
+    ["string setTimeout", "a.ts", 'setTimeout("go()", 10);'],
+    ["string setInterval", "a.ts", "setInterval(`tick()`, 10);"],
+    ["Function without new", "a.ts", 'const f = Function("return 1");'],
+    ["style via setAttributeNS", "a.ts", 'el.setAttributeNS(null, "style", s);'],
+    ["rgba outside the colour module", "shared/other.ts", "const c = `rgba(${r}, 0, 0, 1)`;"],
   ])("catches %s", (_name, rel, text) => {
     expect(checkFile(rel, text).length).toBeGreaterThan(0);
+  });
+
+  it("exempts only shared/colour.ts from the colour-literal rule", () => {
+    const build = "const c = `rgba(${r}, ${g}, ${b}, ${a})`;";
+    expect(checkFile(COLOUR_MODULE, build)).toEqual([]);
+    expect(checkFile("apps/renderers/canvas.ts", build)).toContain("colour-literal");
   });
 
   it("does not flag the sanctioned patterns", () => {

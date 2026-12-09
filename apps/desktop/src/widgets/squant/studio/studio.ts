@@ -140,7 +140,7 @@ export function mountStudio(container: HTMLElement, env: SquantTabEnv, opts: Stu
   const nbTabsHost = el("div", "sq-studio__nbtabs");
   const centreBody = el("div", "sq-studio__centre-body");
   centre.append(nbTabsHost, centreBody);
-  const preview = d.own(createNotebookPreview({ demo: env.demo, openCommand: (code) => env.openCommand(code) }));
+  const preview = d.own(createNotebookPreview({ demo: env.demo, openCommand: (code) => env.openCommand(code), ...(env.loadApps !== undefined ? { loadApps: env.loadApps } : {}) }));
   let nbTabs: ReturnType<typeof Tabs> | undefined;
   let centreExtra: { destroy(): void }[] = [];
   preview.onSelectionChange(() => undefined);
@@ -363,7 +363,7 @@ export function mountStudio(container: HTMLElement, env: SquantTabEnv, opts: Stu
 
   async function openProject(projectId: string, path?: string): Promise<void> {
     const seq = (loadSeq += 1);
-    env.host?.setBusy(true);
+    env.shell.setBusy(true);
     root.dataset["busy"] = "true";
     try {
       if (projects.length === 0 || !projects.some((p) => p.id === projectId)) projects = await client.control<ProjectSummary[]>("studio.project.list", {});
@@ -395,7 +395,7 @@ export function mountStudio(container: HTMLElement, env: SquantTabEnv, opts: Stu
       consoleLog("error", "Could not open the project.");
     } finally {
       if (seq === loadSeq) {
-        env.host?.setBusy(false);
+        env.shell.setBusy(false);
         delete root.dataset["busy"];
       }
     }

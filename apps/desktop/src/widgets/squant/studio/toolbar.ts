@@ -5,7 +5,7 @@
 // is too narrow, whole groups move into a "More" menu (measured with ResizeObserver) so every action
 // stays reachable. Arrow keys move focus between controls (roving tabindex; Home/End jump).
 import { Button, type MenuItem, PanelToolbar, Segmented, Select, TextInput, attachTooltip, openMenu } from "../../../ui";
-import { TIMESTAMP_RE } from "../apps/params";
+import { TIMESTAMP_RE } from "../shared/params";
 import { Disposer, el } from "../shared/dom";
 import type { EnvStatus, KernelState, ProjectSummary } from "../shared/dto";
 import { Badge, type BadgeTone, setBadge } from "../shared/primitives";

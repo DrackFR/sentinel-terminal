@@ -4,7 +4,7 @@
 // Point in time (Rule D3): each country's series runs on a fixed calendar from Jan 2000 with its own
 // seeded stream; a run sees only the releases known at `as_of` (reference month end + release lag
 // ≤ as_of), so `known_at` and every date stay ≤ as_of and past values never change.
-import { META } from "../../apps/contracts";
+import { META } from "../../shared/wire";
 import { buildArrow, date, f64, utf8 } from "../arrow";
 import { mulberry32, normal, round } from "../prng";
 import { DAY, asOfMs, monthEndsBetween, monthIndex } from "./calendar";

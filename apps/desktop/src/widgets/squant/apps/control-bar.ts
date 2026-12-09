@@ -6,7 +6,7 @@ import { Button, Chip, Select, Slider, Switch, TextInput } from "../../../ui";
 import { Disposer, el } from "../shared/dom";
 import { Accordion, ProgressBar } from "../shared/primitives";
 import type { DotWidgetSpec, ParamSpec } from "./contracts";
-import { type ParamValidator, type ParamValue, type ParamValues, coerce, kindName, validate } from "./params";
+import { type ParamValidator, type ParamValue, type ParamValues, coerce, kindName, validate } from "../shared/params";
 
 export interface ControlBarOptions {
   readonly spec: DotWidgetSpec;

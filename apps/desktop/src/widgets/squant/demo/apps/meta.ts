@@ -1,6 +1,6 @@
 // Output metadata helpers for the sample-app generators: the dim subtitle shown after each output
 // title (`squant.subtitle`) and the params a run chose itself (`squant.effective_params`).
-import { META } from "../../apps/contracts";
+import { META } from "../../shared/wire";
 
 export interface RunMeta {
   readonly asOf: string;

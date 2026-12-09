@@ -1,6 +1,7 @@
 // Seeded demo `SquantClient` (SPEC-0016 §4.15): answers every op the M1 screens call from
 // deterministic fixtures; Arrow payloads are real IPC streams built with `apache-arrow`.
-import { type AppDescription, type AppRunRequest, type AppSummary, JOB_TOPICS, type JobFinished, type JobProgress } from "../apps/contracts";
+import type { AppDescription, AppRunRequest, AppSummary, JobFinished, JobProgress } from "../apps/contracts";
+import { JOB_TOPICS } from "../shared/wire";
 import type { CreateFromExampleRequest, CreateFromExampleResult, ProjectSummary, ProjectTree } from "../shared/dto";
 import { notebookRevision } from "../shared/revision";
 import type { SquantClient, SquantEvent } from "../shared/squant-client";

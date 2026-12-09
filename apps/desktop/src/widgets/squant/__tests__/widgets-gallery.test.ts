@@ -2,6 +2,7 @@
 // SPEC-0016 §4.5 `WIDGETS` gallery (A1-r1: kit DataTable): registered apps with origin incl.
 // builtin, PIT badge, signature, last run and schedule; select → actions + detail; Hide removes a
 // built-in from the list; Open mounts the app in place.
+import { adaptShell } from "../shared/host";
 import { afterEach, describe, expect, it } from "vitest";
 import { mountWidgetsGallery } from "../apps/gallery";
 import { demoPicked, fakeHost, mountCtx, until } from "./helpers";
@@ -13,7 +14,7 @@ describe("WIDGETS gallery", () => {
     const box = document.createElement("div");
     document.body.append(box);
     const h = fakeHost(box);
-    const m = mountWidgetsGallery(box, mountCtx("WIDGETS"), { client: demoPicked() });
+    const m = mountWidgetsGallery(box, adaptShell(box, mountCtx("WIDGETS")), { client: demoPicked() });
     await until(() => box.querySelectorAll(".sq-gallery__table .ui-table__row").length === 8);
     expect([...box.querySelectorAll(".ui-table__th")].map((t) => t.textContent)).toEqual(["App", "Title", "Version", "Kind", "Origin", "PIT", "Signature", "Last run", "Schedule"]);
     const keys = [...box.querySelectorAll<HTMLElement>(".ui-table__row")].map((r) => r.dataset["key"]);
@@ -27,7 +28,7 @@ describe("WIDGETS gallery", () => {
   it("select shows actions and the spec detail; Hide removes a built-in; Open mounts the app in place", async () => {
     const box = document.createElement("div");
     document.body.append(box);
-    const m = mountWidgetsGallery(box, mountCtx("WIDGETS"), { client: demoPicked() });
+    const m = mountWidgetsGallery(box, adaptShell(box, mountCtx("WIDGETS")), { client: demoPicked() });
     await until(() => box.querySelectorAll(".sq-gallery__table .ui-table__row").length === 8);
     (box.querySelector('.ui-table__row[data-key="EQRV"]') as HTMLElement).click();
     expect(box.querySelector('[data-sq-action="unpublish"]')?.textContent).toBe("Hide");
@@ -49,7 +50,7 @@ describe("WIDGETS gallery with the shell's openFunction (SPEC-0011 C3)", () => {
     const box = document.createElement("div");
     document.body.append(box);
     const opened: string[] = [];
-    const m = mountWidgetsGallery(box, mountCtx("WIDGETS", { openFunction: (code) => opened.push(code) }), { client: demoPicked() });
+    const m = mountWidgetsGallery(box, adaptShell(box, mountCtx("WIDGETS", { openFunction: (code) => opened.push(code) })), { client: demoPicked() });
     await until(() => box.querySelectorAll(".sq-gallery__table .ui-table__row").length === 8);
     (box.querySelector('.ui-table__row[data-key="TECHA"]') as HTMLElement).click();
     (box.querySelector('[data-sq-action="open-app"]') as HTMLElement).click();

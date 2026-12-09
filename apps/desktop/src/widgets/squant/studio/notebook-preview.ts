@@ -8,8 +8,8 @@
 // Clearly a preview — live notebooks arrive with the embedded notebook engine (M3).
 import { Button, Chip, type Column, DataTable, Statement, icon } from "../../../ui";
 import type { OutputKind, OutputRendererHandle } from "../apps/contracts";
-import { initialValues } from "../apps/params";
-import { findRenderer } from "../apps/renderers";
+import { initialValues } from "../shared/params";
+import type { LoadAppServices, RendererLookup } from "../shared/services";
 import { arrowInfo, renderOptions } from "../shared/arrow";
 import { renderMarkdown } from "../shared/markdown";
 import { Disposer, el } from "../shared/dom";
@@ -112,8 +112,8 @@ function demoOutputs(app: string): readonly DemoOutput[] | undefined {
   return run.outputs;
 }
 
-function renderOutput(frame: HTMLElement, out: DemoOutput, extra: Readonly<Record<string, unknown>> = {}): OutputRendererHandle | undefined {
-  const r = findRenderer(out.kind as OutputKind);
+function renderOutput(find: RendererLookup, frame: HTMLElement, out: DemoOutput, extra: Readonly<Record<string, unknown>> = {}): OutputRendererHandle | undefined {
+  const r = find(out.kind as OutputKind);
   if (r === undefined) return undefined;
   const opts = { ...renderOptions(arrowInfo(out.arrow).metadata), ...extra };
   return r.render(frame, out.arrow, opts);
@@ -128,6 +128,8 @@ export interface NotebookPreviewOptions {
   readonly demo?: boolean;
   /** Opens a function / app code (the app card's "Open .APP"). */
   readonly openCommand?: (code: string) => void;
+  /** Loads the renderers (the `apps` chunk); without it chart outputs stay placeholders. */
+  readonly loadApps?: LoadAppServices;
 }
 
 export interface NotebookPreview {
@@ -254,7 +256,7 @@ export function createNotebookPreview(opts: NotebookPreviewOptions = {}): Notebo
     box.dataset["sqChart"] = `${p.app}:${p.output}`;
     const head = el("figcaption", "sq-nb__chart-head");
     const frame = el("div", "sq-nb__chart-frame");
-    const outs = opts.demo === true ? demoOutputs(p.app) : undefined;
+    const outs = opts.demo === true && opts.loadApps !== undefined ? demoOutputs(p.app) : undefined;
     const out = outs?.find((o) => o.id === p.output) ?? outs?.find((o) => o.kind !== "Table" && o.kind !== "Text" && o.kind !== "Kpi");
     head.append(
       el("span", "sq-nb__chart-title", p.caption !== "" ? p.caption : `${p.app} · ${p.output}`),
@@ -266,17 +268,24 @@ export function createNotebookPreview(opts: NotebookPreviewOptions = {}): Notebo
       frame.classList.add("is-placeholder");
       return box;
     }
+    const load = opts.loadApps;
     whenVisible(
       frame,
       () => {
-        if (cd.disposed) return;
-        try {
-          const h = renderOutput(frame, out);
-          if (h !== undefined) cd.add(() => h.dispose());
-          box.dataset["rendered"] = "true";
-        } catch {
+        if (cd.disposed || load === undefined) return;
+        const failed = (): void => {
           frame.replaceChildren(el("span", "sq-nb__outtail", "This output could not be drawn."));
-        }
+        };
+        load().then((apps) => {
+          if (cd.disposed) return;
+          try {
+            const h = renderOutput(apps.findRenderer, frame, out);
+            if (h !== undefined) cd.add(() => h.dispose());
+            box.dataset["rendered"] = "true";
+          } catch {
+            failed();
+          }
+        }, failed);
       },
       cd,
       true,
@@ -300,21 +309,28 @@ export function createNotebookPreview(opts: NotebookPreviewOptions = {}): Notebo
       head.append(b.el);
     }
     card.append(head);
-    const outs = opts.demo === true ? demoOutputs(p.app) : undefined;
+    const outs = opts.demo === true && opts.loadApps !== undefined ? demoOutputs(p.app) : undefined;
     const kpi = outs?.find((o) => o.kind === "Kpi");
+    const load = opts.loadApps;
     if (kpi !== undefined) {
       const figs = el("div", "sq-nb__app-kpis");
       card.append(figs);
       whenVisible(
         card,
         () => {
-          if (cd.disposed) return;
-          try {
-            const h = renderOutput(figs, kpi, { size: "h3" });
-            if (h !== undefined) cd.add(() => h.dispose());
-          } catch {
-            figs.remove();
-          }
+          if (cd.disposed || load === undefined) return;
+          load().then(
+            (apps) => {
+              if (cd.disposed) return;
+              try {
+                const h = renderOutput(apps.findRenderer, figs, kpi, { size: "h3" });
+                if (h !== undefined) cd.add(() => h.dispose());
+              } catch {
+                figs.remove();
+              }
+            },
+            () => figs.remove(),
+          );
         },
         cd,
       );

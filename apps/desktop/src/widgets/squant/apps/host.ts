@@ -2,13 +2,14 @@
 // bar → `studio.app.run` (one run in flight; a newer run cancels the older) → each output fetched as
 // Arrow through `studio.app.output` and rendered by its `OutputRenderer`. Outputs with a `tab` render
 // in function tabs (main view first); `select_param` outputs set the param on click and re-run.
-import { DemoBadge, EmptyState, Statement, Tabs, getPanelHost, openPopover } from "../../../ui";
-import type { PanelHost } from "../../../ui";
-import type { WidgetMountContext } from "../../../registry/contracts";
+import "../shared/squant.css";
+import { DemoBadge, EmptyState, Statement, Tabs, openPopover } from "../../../ui";
+import type { SquantShell } from "../shared/host";
 import { arrowInfo, decodeArrow, renderOptions } from "../shared/arrow";
 import { type PickedClient, pickSquantClient } from "../shared/client";
 import { Disposer, el } from "../shared/dom";
 import { runFreshness } from "../shared/freshness";
+import { effectiveParamsMeta, metaValue, subtitleMeta } from "../shared/wire";
 import type { SquantEvent } from "../shared/squant-client";
 import {
   type AppDescription,
@@ -24,7 +25,7 @@ import {
 } from "./contracts";
 import { type ControlBar, createControlBar } from "./control-bar";
 import { PARAM_VALIDATORS, layoutFor } from "./layouts";
-import { type ParamValue, initialValues, parseModifier, selectionParams } from "./params";
+import { type ParamValue, initialValues, parseModifier, selectionParams } from "../shared/params";
 import { findRenderer } from "./renderers";
 import { specViolations } from "./spec-validation";
 
@@ -69,21 +70,22 @@ function skeleton(kind: OutputKind): HTMLElement {
   return box;
 }
 
-function appNameOf(ctx: WidgetMountContext): string {
-  return ctx.invokedCode.replace(/^\./, "").toUpperCase();
+function appNameOf(shell: SquantShell): string {
+  return shell.invokedCode.replace(/^\./, "").toUpperCase();
 }
 
 function errorText(e: unknown): string {
   return e instanceof Error ? e.message : "request failed";
 }
 
-export function mountDotApp(container: HTMLElement, ctx: WidgetMountContext, opts: DotAppHostOptions = {}): Mounted {
+export function mountDotApp(container: HTMLElement, shell: SquantShell, opts: DotAppHostOptions = {}): Mounted {
   const d = new Disposer();
-  const host: PanelHost | undefined = getPanelHost(container);
+  // Panel-header services exist only when a shell panel hosts this mount (else in-pack fallbacks).
+  const host: SquantShell | undefined = shell.hosted ? shell : undefined;
   const picked = opts.client ?? pickSquantClient();
   const client = picked.client;
   const rendererFor = opts.renderers ?? findRenderer;
-  const name = appNameOf(ctx);
+  const name = appNameOf(shell);
   const root = el("div", "sq-app");
   root.dataset["sqApp"] = name;
   const notices = el("div", "sq-app__notices");
@@ -302,7 +304,7 @@ export function mountDotApp(container: HTMLElement, ctx: WidgetMountContext, opt
       bar?.setStatus(`Completed${lastProgress !== "" ? ` · ${lastProgress.replace(/ completed$/, "")}` : ""} · ${ids.length} outputs`);
       lastProgress = "";
       lastRunId = fin.run_id;
-      ctx.onFreshnessChange(runFreshness(metas, runAsOf, (opts.now ?? Date.now)()));
+      shell.reportFreshness(runFreshness(metas, runAsOf, (opts.now ?? Date.now)()));
       paintFooter(metas);
       showView(activeView);
     } catch (e) {
@@ -333,7 +335,7 @@ export function mountDotApp(container: HTMLElement, ctx: WidgetMountContext, opt
     slot.unavailable = undefined;
     slot.body.replaceChildren();
     slot.meta.textContent = `${rows.toLocaleString("en-US")} rows`;
-    slot.sub.textContent = meta.get(META.subtitle) ?? "";
+    slot.sub.textContent = subtitleMeta(meta) ?? "";
     const r = rendererFor(slot.spec.kind);
     if (r === undefined) {
       const st = Statement({ lead: "renderer unavailable", rest: `· ${rows.toLocaleString("en-US")} rows`, size: "sm" });
@@ -369,25 +371,18 @@ export function mountDotApp(container: HTMLElement, ctx: WidgetMountContext, opt
   /** Effective selection params of the run (META.effective), shown in the bar's selection chips. */
   const showEffective = (metas: readonly ReadonlyMap<string, string>[]): void => {
     if (desc === undefined || bar === undefined) return;
-    const raw = metas.find((m) => m.has(META.effective))?.get(META.effective);
-    let eff: Record<string, unknown> = {};
-    try {
-      const v: unknown = raw === undefined ? {} : JSON.parse(raw);
-      if (typeof v === "object" && v !== null && !Array.isArray(v)) eff = v as Record<string, unknown>;
-    } catch {
-      eff = {};
-    }
+    const eff: Readonly<Record<string, string>> = metas.map((m) => effectiveParamsMeta(m)).find((v) => v !== undefined) ?? {};
     for (const id of selectionParams(desc.spec)) {
       const v = eff[id];
-      bar.showEffective(id, typeof v === "string" && v !== "" ? v : undefined);
+      bar.showEffective(id, v !== undefined && v !== "" ? v : undefined);
     }
   };
 
   const paintFooter = (metas: readonly ReadonlyMap<string, string>[]): void => {
     if (desc === undefined) return;
-    const hashes = [...new Set(metas.map((m) => m.get(META.queryHash)).filter((x): x is string => x !== undefined))].map((h) => h.slice(0, 8));
-    const demo = metas.length > 0 && metas.every((m) => m.get(META.demo) === "true");
-    const asOf = metas.find((m) => m.has(META.asOf))?.get(META.asOf) ?? runAsOf;
+    const hashes = [...new Set(metas.map((m) => metaValue(m, META.queryHash)).filter((x): x is string => x !== undefined))].map((h) => h.slice(0, 8));
+    const demo = metas.length > 0 && metas.every((m) => metaValue(m, META.demo) === "true");
+    const asOf = metas.map((m) => metaValue(m, META.asOf)).find((v) => v !== undefined) ?? runAsOf;
     // Readable provenance: dim labels, bright values, hairline separators (text stays one line).
     const seg = (label: string | undefined, value: string, cls = ""): HTMLElement => {
       const s = el("span", `sq-prov__seg${cls}`);
@@ -416,7 +411,7 @@ export function mountDotApp(container: HTMLElement, ctx: WidgetMountContext, opt
     if (desc === undefined) return;
     const box = el("div", "sq-explain");
     box.append(el("div", "sq-label", "Explain"));
-    const hashes = lastMetas.map((m) => m.get(META.queryHash) ?? "").filter((h) => h !== "");
+    const hashes = lastMetas.map((m) => metaValue(m, META.queryHash) ?? "").filter((h) => h !== "");
     const lines = [
       `app        ${desc.name}@${desc.version} (${desc.origin}, pit ${desc.pit})`,
       `commit     ${desc.commit}`,
@@ -450,13 +445,13 @@ export function mountDotApp(container: HTMLElement, ctx: WidgetMountContext, opt
     host?.setTitleSuffix(spec.title);
     host?.setHelp({ summary: `${spec.title} (.${spec.name}@${desc.version}). Set the parameters and press ${spec.run_label ?? "Run"}.` });
     host?.setExportHandler(async () => exportCsv(), ["csv"]);
-    const mod = parseModifier(spec, ctx.modifier);
+    const mod = parseModifier(spec, shell.modifier);
     if (mod.errors.length > 0) showNotice("Some parameters were ignored.", mod.errors.join("; "));
     const overrides = { ...mod.values };
     // Ticker-group sync: a required Figi param follows the panel's canonical FIGI (Rule D1).
     const figiParam = spec.params.find((p) => p.kind === "Figi" && p.required && !(p.id in overrides));
-    if (figiParam !== undefined && ctx.canonicalFigi !== undefined) overrides[figiParam.id] = ctx.canonicalFigi;
-    const panelKey = ctx.panelId;
+    if (figiParam !== undefined && shell.canonicalFigi !== undefined) overrides[figiParam.id] = shell.canonicalFigi;
+    const panelKey = shell.panelId;
     const collapsed = collapsedByPanel.get(panelKey) ?? new Set<string>();
     collapsedByPanel.set(panelKey, collapsed);
     bar = d.own(

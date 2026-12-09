@@ -4,6 +4,7 @@
 // Editor, kernel chip "Python 3 (sandboxed) · Idle", env/network badges, as_of selector, Present,
 // Publish), the Project Library, demo notebook tabs and the right rail; demo data is flagged.
 // Also the §5 "QNT open < 150 ms" proxy on the demo client.
+import { adaptShell } from "../shared/host";
 import { afterEach, describe, expect, it } from "vitest";
 import { DEMO_PROJECTS } from "../demo/projects";
 import { DEMO_AS_OF } from "../demo/universe";
@@ -11,7 +12,7 @@ import type { SquantTabEnv } from "../shared/env";
 import { mountQnt } from "../studio/qnt";
 import { parseOutputSummary } from "../studio/notebook-preview";
 import { mountStudio } from "../studio/studio";
-import { demoPicked, fakeHost, mountCtx, until } from "./helpers";
+import { demoPicked, fakeHost, mountCtx, until, loadAppServices, testShell } from "./helpers";
 
 afterEach(() => document.body.replaceChildren());
 
@@ -24,7 +25,7 @@ describe("QNT panel", () => {
     document.body.append(box);
     const h = fakeHost(box);
     const ctx = mountCtx("QNT");
-    const m = mountQnt(box, ctx, { client: demoPicked(), eager: true });
+    const m = mountQnt(box, adaptShell(box, ctx), { client: demoPicked(), eager: true, loadApps: loadAppServices });
     expect(h.calls.tabs[0]?.tabs.map((t) => t.id)).toEqual(["studio", "help", "featured"]);
     expect(h.calls.tabs[0]?.tabs.map((t) => t.label)).toEqual(["Studio", "Help Center", "Featured"]);
     expect(h.calls.tabs[0]?.active).toBe("studio");
@@ -37,7 +38,7 @@ describe("QNT panel", () => {
   it("shows the Demo data badge itself when no panel host renders one", () => {
     const box = document.createElement("div");
     document.body.append(box);
-    const m = mountQnt(box, mountCtx("QNT"), { client: demoPicked(), eager: true });
+    const m = mountQnt(box, adaptShell(box, mountCtx("QNT")), { client: demoPicked(), eager: true, loadApps: loadAppServices });
     expect(box.querySelector(".ui-demo-badge")?.textContent).toBe("Demo data");
     m.unmount();
   });
@@ -46,7 +47,7 @@ describe("QNT panel", () => {
     const box = document.createElement("div");
     document.body.append(box);
     const h = fakeHost(box, "help");
-    const m = mountQnt(box, mountCtx("QNT"), { client: demoPicked(), eager: true });
+    const m = mountQnt(box, adaptShell(box, mountCtx("QNT")), { client: demoPicked(), eager: true, loadApps: loadAppServices });
     expect(h.calls.tabs[0]?.active).toBe("help");
     expect((box.querySelector('[data-qnt-tab="help"]') as HTMLElement).hidden).toBe(false);
     expect((box.querySelector('[data-qnt-tab="studio"]') as HTMLElement).hidden).toBe(true);
@@ -70,7 +71,7 @@ describe("QNT panel", () => {
     document.body.append(box);
     const h = fakeHost(box);
     const t0 = performance.now();
-    const m = mountQnt(box, mountCtx("QNT"), { client: demoPicked(), eager: true });
+    const m = mountQnt(box, adaptShell(box, mountCtx("QNT")), { client: demoPicked(), eager: true, loadApps: loadAppServices });
     await until(() => box.querySelector(".sq-lib .ui-tree__item") !== null);
     timing["open"] = performance.now() - t0;
     const studio = box.querySelector('[data-qnt-tab="studio"]') as HTMLElement;
@@ -104,7 +105,7 @@ describe("QNT panel", () => {
     const box = document.createElement("div");
     document.body.append(box);
     const h = fakeHost(box);
-    const m = mountQnt(box, mountCtx("QNT"), { client: demoPicked() });
+    const m = mountQnt(box, adaptShell(box, mountCtx("QNT")), { client: demoPicked(), loadApps: loadAppServices });
     // Nothing but Studio right after open (no 60 ms timer mounting everything at once).
     expect(box.querySelector('[data-qnt-tab="featured"]')).toBeNull();
     expect(box.querySelector('[data-qnt-tab="help"]')).toBeNull();
@@ -123,7 +124,7 @@ describe("QNT panel", () => {
   it("B1c: opening a project with a fixed as_of_default shows Fixed + that instant in the toolbar and the status line", async () => {
     const box = document.createElement("div");
     document.body.append(box);
-    const env: SquantTabEnv = { client: demoPicked().client, demo: true, host: undefined, panelId: "p1", showTab: () => undefined, openInStudio: () => undefined, openSqqBuilder: () => undefined, openHelp: () => undefined, openCommand: () => undefined };
+    const env: SquantTabEnv = { client: demoPicked().client, demo: true, shell: testShell(), loadApps: loadAppServices, panelId: "p1", showTab: () => undefined, openInStudio: () => undefined, openSqqBuilder: () => undefined, openHelp: () => undefined, openCommand: () => undefined };
     const s = mountStudio(box, env);
     await until(() => box.querySelector(".sq-lib .ui-tree__item") !== null);
     const asof = box.querySelector("[data-sq-asof]") as HTMLElement;
@@ -153,7 +154,7 @@ describe("QNT panel", () => {
     const opened: string[] = [];
     const box = document.createElement("div");
     document.body.append(box);
-    const env: SquantTabEnv = { client: demoPicked().client, demo: true, host: undefined, panelId: "p1", showTab: () => undefined, openInStudio: () => undefined, openSqqBuilder: () => undefined, openHelp: () => undefined, openCommand: (c) => void opened.push(c) };
+    const env: SquantTabEnv = { client: demoPicked().client, demo: true, shell: testShell(), loadApps: loadAppServices, panelId: "p1", showTab: () => undefined, openInStudio: () => undefined, openSqqBuilder: () => undefined, openHelp: () => undefined, openCommand: (c) => void opened.push(c) };
     const s = mountStudio(box, env);
     await until(() => box.querySelector('[data-cell-id="c6-app"]') !== null);
     const chart = box.querySelector('[data-sq-chart="FSCORE:dist"]') as HTMLElement;
@@ -206,7 +207,7 @@ describe("QNT panel", () => {
   it("I6: Ctrl+Shift+E opens the Builder and focus lands inside it once its catalog is ready", async () => {
     const box = document.createElement("div");
     document.body.append(box);
-    const env: SquantTabEnv = { client: demoPicked().client, demo: true, host: undefined, panelId: "p1", showTab: () => undefined, openInStudio: () => undefined, openSqqBuilder: () => undefined, openHelp: () => undefined, openCommand: () => undefined };
+    const env: SquantTabEnv = { client: demoPicked().client, demo: true, shell: testShell(), loadApps: loadAppServices, panelId: "p1", showTab: () => undefined, openInStudio: () => undefined, openSqqBuilder: () => undefined, openHelp: () => undefined, openCommand: () => undefined };
     const s = mountStudio(box, env);
     await until(() => box.querySelector(".sq-nb__cell") !== null);
     (box.querySelector(".sq-studio") as HTMLElement).dispatchEvent(new KeyboardEvent("keydown", { key: "E", ctrlKey: true, shiftKey: true, bubbles: true }));
@@ -218,7 +219,7 @@ describe("QNT panel", () => {
   it("I5: arrow keys move focus across the toolbar controls (roving tabindex)", async () => {
     const box = document.createElement("div");
     document.body.append(box);
-    const m = mountQnt(box, mountCtx("QNT"), { client: demoPicked(), eager: true });
+    const m = mountQnt(box, adaptShell(box, mountCtx("QNT")), { client: demoPicked(), eager: true, loadApps: loadAppServices });
     await until(() => box.querySelector(".sq-lib .ui-tree__item") !== null);
     const tb = box.querySelector(".sq-tb") as HTMLElement;
     const project = tb.querySelector(".sq-tb__project") as HTMLElement;
@@ -242,7 +243,7 @@ describe("QNT panel", () => {
     const box = document.createElement("div");
     document.body.append(box);
     const t0 = performance.now();
-    const m = mountQnt(box, mountCtx("QNT"), { client: demoPicked(), eager: true });
+    const m = mountQnt(box, adaptShell(box, mountCtx("QNT")), { client: demoPicked(), eager: true, loadApps: loadAppServices });
     await until(() => box.querySelector(".sq-lib .ui-tree__item") !== null);
     const open = performance.now() - t0;
     // eslint-free stdout of the measured numbers for the handoff.

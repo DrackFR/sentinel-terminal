@@ -136,30 +136,165 @@ export interface JobFinished {
   readonly error?: string;
 }
 
-/** Arrow schema metadata keys written on every app output. */
-export const META = {
-  demo: "squant.demo",
-  asOf: "squant.as_of",
-  maxKnownAt: "squant.max_known_at",
-  queryHash: "squant.query_hash",
-  /** JSON object merged into the renderer options (e.g. `heat`, `series`, `mode`). */
-  render: "squant.render",
-  /** Name of the key column used for `select_param` (default: first column). */
-  key: "squant.key",
-  /**
-   * JSON object of the params the run actually used where the request left them empty, e.g.
-   * `{"security": "FIGI:…"}` when the app chose a default selection. The host shows these values
-   * in the control bar (display only; they are not sent back as user input).
-   */
-  effective: "squant.effective_params",
-  /** Short descriptor shown dimmed after the output title (unit, basis, scope), e.g. "%, by sector". */
-  subtitle: "squant.subtitle",
-} as const;
+// Metadata keys and job topics live in `shared/wire.ts` (readable from every folder of the pack);
+// they are part of this frozen contract and re-exported here.
+export { JOB_TOPICS, META, META_MAX_BYTES } from "../shared/wire";
 
-/** Event topics on `squant_events`. */
-export const JOB_TOPICS = {
-  started: "studio.job.started",
-  progress: "studio.job.progress",
-  log: "studio.job.log",
-  finished: "studio.job.finished",
-} as const;
+// ---- Render options per kind (SPEC-0016 §4.5, A1.1 P-1; frozen with the contract) ----
+// The keys each renderer accepts from the spec `options` and the `squant.render` metadata. Unknown
+// keys and values of the wrong type are ignored. `color` and `tone` values are TOKEN NAMES (e.g.
+// "accent", "up", "series-2"), never CSS colour literals.
+
+/** Value formats of the chart renderers (axes, tooltips, tags). */
+export const CHART_FORMATS = ["pct", "pct1", "spct", "num", "num0", "num1", "num2", "int", "bp", "x", "compact", "signed", "date"] as const;
+export type ChartFormat = (typeof CHART_FORMATS)[number];
+/** Cell formats of the `Table` renderer. */
+export const TABLE_FORMATS = ["num", "num0", "num1", "num2", "num3", "pct", "pct1", "spct", "spct1", "signed", "signed1", "date", "text"] as const;
+export type TableFormat = (typeof TABLE_FORMATS)[number];
+/** Tone token names usable by `tone` / `tones` options. */
+export const TONE_TOKENS = ["up", "down", "accent", "warn", "neutral", "muted"] as const;
+export type ToneToken = (typeof TONE_TOKENS)[number];
+/** A colour given as a token name: "accent", "up", "down", "warn", "muted", "text", "series-1" … "series-8". */
+export type ColorToken = string;
+
+export interface TableColumnOptions {
+  readonly label?: string;
+  readonly format?: TableFormat;
+  readonly hidden?: boolean;
+  readonly width?: string;
+  readonly tone?: "signed";
+  readonly tones?: Readonly<Record<string, ToneToken>>;
+  readonly bar?: boolean | { readonly min?: number; readonly max?: number; readonly diverging?: boolean };
+}
+export interface TableRenderOptions {
+  readonly columns?: Readonly<Record<string, TableColumnOptions>>;
+  readonly heat?: { readonly columns: readonly string[]; readonly scale: "diverging" | "sequential"; readonly range?: number; readonly mid?: number };
+  readonly matrix?: boolean;
+  readonly chart?: { readonly x: string; readonly series: readonly LineSeriesOptions[] };
+  readonly selected?: string;
+  readonly size?: "xs";
+}
+
+export interface TimeSeriesSeriesOptions {
+  readonly column: string;
+  readonly label?: string;
+  readonly type?: "line" | "area" | "candle" | "histogram" | "band";
+  readonly pane?: 0 | 1 | 2;
+  readonly color?: ColorToken;
+  readonly dash?: boolean;
+  /** `band`: the column of the lower edge. */
+  readonly lower?: string;
+  /** `histogram`: up/down colour by sign. */
+  readonly signed?: boolean;
+  readonly format?: ChartFormat;
+}
+export interface TimeSeriesRenderOptions {
+  readonly series?: readonly TimeSeriesSeriesOptions[];
+  readonly candle?: { readonly open: string; readonly high: string; readonly low: string; readonly close: string };
+  readonly format?: ChartFormat;
+  /** Utf8 column with "entry" / "exit" / "". */
+  readonly markers?: { readonly column: string };
+  readonly guides?: readonly { readonly value: number; readonly pane?: 0 | 1 | 2; readonly tone?: ToneToken; readonly label?: string }[];
+  /** Crosshair / visible-range group shared with the app's other charts. */
+  readonly sync?: string;
+}
+
+export interface CategorySeriesOptions {
+  readonly column: string;
+  readonly label?: string;
+  readonly color?: ColorToken;
+}
+export interface ValueGuide {
+  readonly value: number;
+  readonly label?: string;
+  readonly tone?: ToneToken;
+}
+export interface BarRenderOptions {
+  readonly series?: readonly CategorySeriesOptions[];
+  readonly guides?: readonly ValueGuide[];
+  readonly range?: readonly [number, number];
+  readonly marked?: readonly string[];
+  readonly mode?: "stacked";
+  readonly signed?: boolean;
+  readonly highlight?: string;
+  readonly highlightLabel?: string;
+  readonly selected?: string;
+  readonly horizontal?: boolean;
+  readonly format?: ChartFormat;
+  readonly yLabel?: string;
+  readonly xGuides?: readonly ValueGuide[];
+  readonly xBands?: readonly { readonly from: number; readonly to: number; readonly label?: string; readonly tone?: ToneToken }[];
+  readonly labels?: boolean;
+}
+
+export interface LineSeriesOptions {
+  readonly column: string;
+  readonly label?: string;
+  readonly color?: ColorToken;
+  readonly dash?: boolean;
+}
+export interface LineRenderOptions {
+  readonly series?: readonly LineSeriesOptions[];
+  readonly xRange?: readonly [number, number];
+  readonly edges?: boolean;
+  readonly xLabel?: string;
+  readonly yLabel?: string;
+  readonly xFormat?: ChartFormat;
+  readonly format?: ChartFormat;
+  readonly xGuides?: readonly ValueGuide[];
+  readonly guides?: readonly ValueGuide[];
+  readonly lastTags?: boolean;
+  readonly yMin?: number;
+  readonly yMax?: number;
+  readonly compact?: boolean;
+}
+
+export interface RadarRenderOptions {
+  readonly series?: readonly CategorySeriesOptions[];
+  readonly min?: number;
+  readonly max?: number;
+  readonly format?: ChartFormat;
+  readonly values?: boolean;
+}
+
+export interface ChoroplethRenderOptions {
+  readonly legendTitle?: string;
+  readonly scale?: "diverging" | "sequential";
+  readonly mid?: number;
+  readonly unit?: string;
+  readonly format?: ChartFormat;
+  readonly selected?: string;
+}
+
+export interface KpiRenderOptions {
+  readonly size?: "h3";
+  readonly tiles?: boolean;
+}
+
+/** `Text` accepts no render options. */
+export type TextRenderOptions = Readonly<Record<string, never>>;
+
+/** Render options by output kind (kinds without an M1 renderer accept none). */
+export interface RenderOptionsByKind {
+  readonly Table: TableRenderOptions;
+  readonly TimeSeries: TimeSeriesRenderOptions;
+  readonly Bar: BarRenderOptions;
+  readonly Line: LineRenderOptions;
+  readonly Radar: RadarRenderOptions;
+  readonly Choropleth: ChoroplethRenderOptions;
+  readonly Kpi: KpiRenderOptions;
+  readonly Text: TextRenderOptions;
+}
+export type RenderOptions<K extends keyof RenderOptionsByKind = keyof RenderOptionsByKind> = RenderOptionsByKind[K];
+
+/** The accepted top-level keys per kind (the frozen table of §4.5). */
+export const RENDER_OPTION_KEYS: { readonly [K in keyof RenderOptionsByKind]: readonly (keyof RenderOptionsByKind[K])[] } = {
+  Table: ["columns", "heat", "matrix", "chart", "selected", "size"],
+  TimeSeries: ["series", "candle", "format", "markers", "guides", "sync"],
+  Bar: ["series", "guides", "range", "marked", "mode", "signed", "highlight", "highlightLabel", "selected", "horizontal", "format", "yLabel", "xGuides", "xBands", "labels"],
+  Line: ["series", "xRange", "edges", "xLabel", "yLabel", "xFormat", "format", "xGuides", "guides", "lastTags", "yMin", "yMax", "compact"],
+  Radar: ["series", "min", "max", "format", "values"],
+  Choropleth: ["legendTitle", "scale", "mid", "unit", "format", "selected"],
+  Kpi: ["size", "tiles"],
+  Text: [],
+};

@@ -4,10 +4,11 @@
 // dependent outputs; end-to-end through the dot-app host on the demo client: `.FSCORE` row click
 // fills Security detail, `.OSCBT` stock row click updates the equity curve, `.BONDRV` cell click
 // updates both pair charts, `.ECODASH` country selection updates the series.
+import { adaptShell } from "../shared/host";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OutputKind, OutputRenderer } from "../apps/contracts";
 import { mountDotApp } from "../apps/host";
-import { initialValues } from "../apps/params";
+import { initialValues } from "../shared/params";
 import { findRenderer } from "../apps/renderers";
 import { decodeArrow, renderOptions, strings } from "../shared/arrow";
 import { ordinal } from "../demo/apps/calendar";
@@ -256,7 +257,7 @@ describe("sample apps through the dot-app host (demo client)", () => {
     for (const spec of SAMPLE_SPECS) {
       const box = document.createElement("div");
       document.body.append(box);
-      const m = mountDotApp(box, mountCtx(`.${spec.name}`), { client: demoPicked() });
+      const m = mountDotApp(box, adaptShell(box, mountCtx(`.${spec.name}`)), { client: demoPicked() });
       // Bodies start with a loading skeleton; an output has rendered once its rows meta is set.
       await until(() => spec.outputs.every((o) => /rows/.test(box.querySelector(`[data-output="${o.id}"] .sq-out__meta`)?.textContent ?? "")));
       if (spec.name === "EARNMON") expect(box.querySelector('[data-output="bubble"]')?.textContent).toMatch(/renderer unavailable\s*· 60 rows/);
@@ -269,7 +270,7 @@ describe("sample apps through the dot-app host (demo client)", () => {
     const box = document.createElement("div");
     document.body.append(box);
     const h = fakeHost(box);
-    const m = mountDotApp(box, mountCtx(".FSCORE"), { client: demoPicked() });
+    const m = mountDotApp(box, adaptShell(box, mountCtx(".FSCORE")), { client: demoPicked() });
     await until(() => box.querySelectorAll('[data-output="final"] [data-key]').length === 50);
     const row = box.querySelectorAll<HTMLElement>('[data-output="final"] [data-key]')[9] as HTMLElement;
     const name = row.textContent?.match(/Demo Co \d\d/)?.[0] ?? "?";
@@ -289,7 +290,7 @@ describe("sample apps through the dot-app host (demo client)", () => {
     const box = document.createElement("div");
     document.body.append(box);
     const rec = recording();
-    const m = mountDotApp(box, mountCtx(".OSCBT"), { client: demoPicked(), renderers: rec.renderers });
+    const m = mountDotApp(box, adaptShell(box, mountCtx(".OSCBT")), { client: demoPicked(), renderers: rec.renderers });
     await until(() => box.querySelectorAll('[data-output="stock_metrics"] [data-key]').length === 40 && lastFor(rec.calls, "equity_curve") !== undefined);
     expect(labels(lastFor(rec.calls, "equity_curve") as ArrayBuffer)[0]).toContain("Demo Co 01");
     const row = box.querySelectorAll<HTMLElement>('[data-output="stock_metrics"] [data-key]')[4] as HTMLElement;
@@ -302,7 +303,7 @@ describe("sample apps through the dot-app host (demo client)", () => {
     const box = document.createElement("div");
     document.body.append(box);
     const rec = recording();
-    const m = mountDotApp(box, mountCtx(".BONDRV"), { client: demoPicked(), renderers: rec.renderers });
+    const m = mountDotApp(box, adaptShell(box, mountCtx(".BONDRV")), { client: demoPicked(), renderers: rec.renderers });
     await until(() => box.querySelector('[data-output="zmatrix"] [data-cell]') !== null && lastFor(rec.calls, "pair_z") !== undefined);
     const cells = [...box.querySelectorAll<HTMLElement>('[data-output="zmatrix"] [data-cell]')];
     const before = { s: lastFor(rec.calls, "pair_spread"), z: lastFor(rec.calls, "pair_z") };
@@ -321,7 +322,7 @@ describe("sample apps through the dot-app host (demo client)", () => {
     const box = document.createElement("div");
     document.body.append(box);
     const rec = recording();
-    const m = mountDotApp(box, mountCtx(".ECODASH"), { client: demoPicked(), renderers: rec.renderers });
+    const m = mountDotApp(box, adaptShell(box, mountCtx(".ECODASH")), { client: demoPicked(), renderers: rec.renderers });
     await until(() => box.querySelector('[data-output="map"] canvas') !== null && lastFor(rec.calls, "series") !== undefined);
     expect(labels(lastFor(rec.calls, "series") as ArrayBuffer)[0]).toContain("Brazil");
     const canvas = box.querySelector('[data-output="map"] canvas') as HTMLCanvasElement;
@@ -338,7 +339,7 @@ describe("sample apps through the dot-app host (demo client)", () => {
     const cycle = async (): Promise<void> => {
       const box = document.createElement("div");
       document.body.append(box);
-      const m = mountDotApp(box, mountCtx(".ECODASH"), { client: demoPicked() });
+      const m = mountDotApp(box, adaptShell(box, mountCtx(".ECODASH")), { client: demoPicked() });
       await until(() => ["map", "series", "table"].every((id) => /rows/.test(box.querySelector(`[data-output="${id}"] .sq-out__meta`)?.textContent ?? "")));
       // Walk the map by keyboard so the tooltip anchor and the kit tooltip are exercised.
       const canvas = box.querySelector('[data-output="map"] canvas') as HTMLCanvasElement;
