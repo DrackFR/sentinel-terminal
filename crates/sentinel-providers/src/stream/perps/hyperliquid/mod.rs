@@ -179,6 +179,8 @@ pub struct HyperliquidAdapter {
     url: String,
     clock: Arc<dyn Clock>,
     specs: Vec<InstrumentSpec>,
+    /// Venue keys by instrument index, resolved once (never rebuilt per frame).
+    keys: Vec<VenueInstrumentKey>,
     coins: Vec<String>,
     by_coin: HashMap<String, usize>,
     /// Dexes whose `meta` is requested; the `post` id is the index + 1.
@@ -205,6 +207,7 @@ impl HyperliquidAdapter {
     ) -> Result<Self, StreamError> {
         let provider = ProviderId::new(VENUE)?;
         let mut specs = Vec::new();
+        let mut keys = Vec::new();
         let mut names = Vec::new();
         let mut by_coin = HashMap::new();
         let mut dexes: Vec<String> = Vec::new();
@@ -219,6 +222,7 @@ impl HyperliquidAdapter {
             if !dexes.iter().any(|d| d == dex) {
                 dexes.push(dex.to_owned());
             }
+            keys.push(key.clone());
             specs.push(InstrumentSpec {
                 key: InstrumentKey::Venue(key.clone()),
                 topics: [
@@ -237,6 +241,7 @@ impl HyperliquidAdapter {
             url: url.to_owned(),
             clock,
             specs,
+            keys,
             coins: names,
             by_coin,
             dexes,
@@ -440,10 +445,7 @@ impl VenueAdapter for HyperliquidAdapter {
                     out.push(VenueEvent::Stats {
                         idx,
                         stats: PerpStatsUpdate {
-                            instrument: VenueInstrumentKey::new(
-                                self.provider.clone(),
-                                VenueSymbol::new(a.coin)?,
-                            ),
+                            instrument: self.keys[idx].clone(),
                             // The channel carries no event time.
                             timestamp_ns: now,
                             mark_price: price(a.ctx.mark_px)?,
@@ -639,6 +641,9 @@ mod tests {
         assert_eq!(st.mark_price, Some(78_000.5));
         assert_eq!(st.index_price, Some(77_998.0));
         assert_eq!(st.open_interest_base, Some(1_234.5));
+        // The pre-resolved key, not one rebuilt from the frame's coin.
+        let btc: VenueInstrumentKey = "hyperliquid:BTC".parse().unwrap();
+        assert_eq!(st.instrument, btc);
 
         let pepe: VenueInstrumentKey = "hyperliquid:kPEPE".parse().unwrap();
         let snap = envs

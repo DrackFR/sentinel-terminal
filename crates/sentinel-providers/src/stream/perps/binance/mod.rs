@@ -310,6 +310,8 @@ pub struct BinanceAdapter {
     gateway: HttpGateway,
     clock: Arc<dyn Clock>,
     specs: Vec<InstrumentSpec>,
+    /// Venue keys by instrument index, resolved once (never rebuilt per frame).
+    keys: Vec<VenueInstrumentKey>,
     symbols: Vec<String>,
     funding_secs: Vec<u32>,
     by_symbol: HashMap<String, usize>,
@@ -333,6 +335,7 @@ impl BinanceAdapter {
     ) -> Result<Self, StreamError> {
         let provider = ProviderId::new(VENUE)?;
         let mut specs = Vec::new();
+        let mut keys = Vec::new();
         let mut names = Vec::new();
         let mut funding_secs = Vec::new();
         let mut by_symbol = HashMap::new();
@@ -346,6 +349,7 @@ impl BinanceAdapter {
             by_symbol.insert(symbol.as_str().to_owned(), specs.len());
             names.push(symbol.as_str().to_owned());
             funding_secs.push(meta.funding_interval_secs);
+            keys.push(key.clone());
             specs.push(InstrumentSpec {
                 key: InstrumentKey::Venue(key.clone()),
                 topics: [
@@ -363,6 +367,7 @@ impl BinanceAdapter {
             gateway,
             clock,
             specs,
+            keys,
             symbols: names,
             funding_secs,
             by_symbol,
@@ -559,10 +564,7 @@ impl VenueAdapter for BinanceAdapter {
                 out.push(VenueEvent::Stats {
                     idx,
                     stats: PerpStatsUpdate {
-                        instrument: VenueInstrumentKey::new(
-                            self.provider.clone(),
-                            VenueSymbol::new(m.symbol)?,
-                        ),
+                        instrument: self.keys[idx].clone(),
                         timestamp_ns: ts,
                         mark_price: Some(units.price(parse_decimal(VENUE, m.mark)?)),
                         index_price: index,
@@ -641,8 +643,8 @@ impl VenueAdapter for BinanceAdapter {
     /// Open interest of every symbol (weight 1 each), as `PerpStats` with only OI set.
     fn poll(&self) -> Option<BoxFuture<'static, Result<Vec<VenueEvent>, StreamError>>> {
         let symbols = self.symbols.clone();
+        let keys = self.keys.clone();
         let units: Vec<Units> = self.specs.iter().map(|s| s.units).collect();
-        let provider = self.provider.clone();
         let gateway = self.gateway.clone();
         let endpoints = self.endpoints.clone();
         let clock = Arc::clone(&self.clock);
@@ -661,10 +663,7 @@ impl VenueAdapter for BinanceAdapter {
                 events.push(VenueEvent::Stats {
                     idx,
                     stats: PerpStatsUpdate {
-                        instrument: VenueInstrumentKey::new(
-                            provider.clone(),
-                            VenueSymbol::new(symbol.as_str())?,
-                        ),
+                        instrument: keys[idx].clone(),
                         timestamp_ns: oi.time.map_or_else(|| now_ns(clock.as_ref()), ms_ns),
                         mark_price: None,
                         index_price: None,
