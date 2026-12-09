@@ -38,6 +38,7 @@
 > - **P-3 — Examples catalogue.** The seven extra example notebooks of the M1 fixture are adopted as M2 templates, with datasets and gating (§4.11).
 > - **P-5 — UI-kit and shell gaps** become cross-spec requests **X-16-A1-1 … X-16-A1-8**, each with the M1 interim and the milestone that swaps to the upstream version (§8.4, new).
 > - **P-6 — performance method** (Tech Lead ruling): no wall-clock assertion in the default `npm test` suite; M1 asserts deterministic work done; the §5 UI budgets are measured on the built app over CDP (SPEC-0020 A6's method) and recorded in the handoff; optional jsdom timing proxies run serially on demand. No budget value changes (§5, §7).
+> - **Review fix (2026-12-09, Tech Lead re-check of PR #103; marked *(A1.1 review fix)*).** Item 7 / nit 8: the §4.14 `sq.ui` header comment still named the `jupyter` layer; it now names `notebook`. H1 and the other nits change SPEC-0009 only.
 > No acceptance criterion is relaxed.
 >
 > **Parallel Worktree Hygiene:** Do NOT commit `docs/progress.*` inside this branch. This Spec MUST NOT edit `crates/sentinel-squant/{Cargo.toml,build.rs,src/lib.rs}`, `python/squant/{pyproject.toml,uv.lock,license-allowlist.toml}`, `python/squant/js/{package.json,package-lock.json,tsconfig.base.json,scripts/**}`, `apps/desktop/src-tauri/**`, `apps/desktop/src/registry/**`, `apps/desktop/src/ipc/**` or `apps/desktop/package.json` — all are pre-wired by `SPEC-0009`/`SPEC-0015`. If a missing hook is discovered, stop and record it in handoff `open_risks` for an Architect amendment.
@@ -445,7 +446,7 @@ Each sample ships as (a) a dot-app `apps/<NAME>/app.py` (M2, built-in, §4.4), (
 ### 4.14 *(A1)* `sq.ui` Widget Library (`python/squant/src/squant/ui/**`) — M3; minimal `sq.viz` interface (SPEC-0017-owned, gated)
 
 ```python
-# requires the `jupyter` layer (ipywidgets) and the `viz` layer (ipydatagrid, anywidget); imported lazily as `sq.ui`
+# requires the `notebook` layer (A1.1 review fix: was `jupyter`) (ipywidgets) and the `viz` layer (ipydatagrid, anywidget); imported lazily as `sq.ui`
 class SecurityPicker(anywidget.AnyWidget):          # autocomplete over host services (`sq.entities.resolve`, catalog); value = canonical FIGI (D1)
     def __init__(self, *, description: str = "Security", value: str | None = None,
                  asset_classes: Sequence[str] = (), max_results: int = 8, as_of: datetime | None = None): ...
