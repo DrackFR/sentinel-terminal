@@ -285,6 +285,34 @@ impl HostRuntimeBuilder {
         });
         let macro_us = Some(macro_gateway(crate::ingest::macro_sync::FRED_ALFRED)?);
         let vault = Arc::new(VaultHost::new(state.clone()));
+        // The `WEI` monitor (SPEC-0021 A2): unmetered display references over the raw
+        // transport, under each provider's registry limiter, breaker and fetch gate.
+        // Yahoo exists only while personal-use sources are on.
+        let market_yahoo = if self.config.personal_use_sources_enabled {
+            let id = ProviderId::new("yahoo").map_err(|_| HostError::Internal("provider id"))?;
+            let gateway = Arc::new(
+                registry
+                    .gateway(&id, Arc::clone(&transport))
+                    .map_err(|_| HostError::Internal("provider gateway"))?,
+            );
+            Some(Arc::new(
+                sentinel_providers::personal::yahoo::Yahoo::new(
+                    gateway,
+                    sentinel_providers::personal::yahoo::YahooConfig::default(),
+                    HashMap::new(),
+                )
+                .map_err(|_| HostError::Internal("yahoo connector"))?
+                .with_clock(Arc::new(crate::clock::ProviderClock(Arc::clone(&clock)))),
+            ))
+        } else {
+            None
+        };
+        let market = Arc::new(crate::market::MarketService::new(
+            Arc::clone(&clock),
+            market_yahoo,
+            Some(macro_gateway(crate::ingest::macro_sync::FRED_ALFRED)?),
+            Arc::clone(&vault),
+        ));
         // Identity: the test seam, else SPEC-0025 Rosetta when compiled in (M1-R), else
         // the fail-closed passthrough.
         #[cfg(sentinel_has_rosetta)]
@@ -346,6 +374,7 @@ impl HostRuntimeBuilder {
             events,
             metrics,
             ingest,
+            market,
             shutdown_tx,
             parquet_root: self.storage.parquet_root.clone(),
             #[cfg(sentinel_has_rosetta)]
@@ -410,6 +439,7 @@ pub struct HostInner {
     pub(crate) events: Arc<Events>,
     pub(crate) metrics: Arc<Metrics>,
     pub(crate) ingest: Arc<Ingest>,
+    pub(crate) market: Arc<crate::market::MarketService>,
     shutdown_tx: watch::Sender<bool>,
     parquet_root: PathBuf,
     #[cfg(sentinel_has_rosetta)]

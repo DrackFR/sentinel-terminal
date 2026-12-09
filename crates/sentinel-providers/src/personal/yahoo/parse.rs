@@ -994,6 +994,113 @@ pub fn parse_search(body: &[u8]) -> Result<Vec<YahooSearchHit>, ProviderError> {
         .collect())
 }
 
+// ------------------------------------------------------------------ Batch quote (`/v7`)
+
+/// One row of the batched `/v7/finance/quote` endpoint (WEI, SPEC-0021 A2). Every value
+/// is as Yahoo published it; `known_at` is the capture time (Rule D3).
+#[derive(Debug, Clone, PartialEq)]
+pub struct YahooBatchQuote {
+    pub symbol: String,
+    pub price: f64,
+    /// `regularMarketTime`.
+    pub price_time: Option<Timestamp>,
+    /// Exchange-local session date of `price_time` (from `gmtOffSetMilliseconds`).
+    pub session_date: Option<Date>,
+    pub prev_close: Option<f64>,
+    pub open: Option<f64>,
+    pub day_high: Option<f64>,
+    pub day_low: Option<f64>,
+    /// `exchangeDataDelayedBy`, minutes.
+    pub delay_minutes: Option<u32>,
+    pub timezone: Option<String>,
+    pub known_at: Timestamp,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct QuoteEnvelope {
+    quote_response: Option<QuoteResponseBody>,
+}
+
+#[derive(Deserialize)]
+struct QuoteResponseBody {
+    #[serde(default)]
+    result: Option<Vec<WireBatchQuote>>,
+    error: Option<ChartError>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct WireBatchQuote {
+    symbol: Option<String>,
+    regular_market_price: Option<f64>,
+    regular_market_time: Option<i64>,
+    regular_market_previous_close: Option<f64>,
+    regular_market_open: Option<f64>,
+    regular_market_day_high: Option<f64>,
+    regular_market_day_low: Option<f64>,
+    exchange_data_delayed_by: Option<i64>,
+    exchange_timezone_name: Option<String>,
+    gmt_off_set_milliseconds: Option<i64>,
+}
+
+/// Parses a `/v7/finance/quote` payload. A row without a symbol or a finite price is
+/// skipped (Yahoo omits unknown symbols); an error object or a missing body fails.
+pub fn parse_quote_batch(
+    body: &[u8],
+    captured_at: Timestamp,
+) -> Result<Vec<YahooBatchQuote>, ProviderError> {
+    let env: QuoteEnvelope =
+        sonic_rs::from_slice(body).map_err(|e| json_error("yahoo quote", &e))?;
+    let resp = env
+        .quote_response
+        .ok_or_else(|| ProviderError::parse(PROVIDER, "missing `quoteResponse` object"))?;
+    if let Some(err) = resp.error {
+        let detail = err
+            .description
+            .or(err.code)
+            .unwrap_or_else(|| "unknown yahoo quote error".to_owned());
+        let clipped: String = detail.chars().take(200).collect();
+        return Err(ProviderError::parse(PROVIDER, clipped));
+    }
+    let mut out = Vec::new();
+    for q in resp.result.unwrap_or_default() {
+        let (Some(symbol), Some(price)) = (q.symbol, finite(q.regular_market_price)) else {
+            continue;
+        };
+        let price_time = match q.regular_market_time {
+            Some(t) => Some(
+                Timestamp::from_second(t)
+                    .map_err(|_| ProviderError::parse(PROVIDER, "bad regularMarketTime"))?,
+            ),
+            None => None,
+        };
+        let session_date = match q.regular_market_time {
+            Some(t) => Some(local_date(
+                t,
+                q.gmt_off_set_milliseconds.unwrap_or(0) / 1_000,
+            )?),
+            None => None,
+        };
+        out.push(YahooBatchQuote {
+            symbol,
+            price,
+            price_time,
+            session_date,
+            prev_close: finite(q.regular_market_previous_close),
+            open: finite(q.regular_market_open),
+            day_high: finite(q.regular_market_day_high),
+            day_low: finite(q.regular_market_day_low),
+            delay_minutes: q
+                .exchange_data_delayed_by
+                .and_then(|m| u32::try_from(m).ok()),
+            timezone: q.exchange_timezone_name,
+            known_at: captured_at,
+        });
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -1323,5 +1430,48 @@ mod tests {
             "forming bar",
         );
         assert!(run(&body, Some(day(3, 18)), Some(day(3, 19)), CAPTURE).is_ok());
+    }
+
+    #[test]
+    fn quote_batch_parses_rows_skips_unknown_and_stamps_capture_time() {
+        let captured = Timestamp::from_second(1_765_300_000).unwrap();
+        let body = br#"{"quoteResponse":{"result":[
+            {"symbol":"^GSPC","regularMarketPrice":6900.5,"regularMarketTime":1765296000,
+             "regularMarketPreviousClose":6880.25,"regularMarketOpen":6885.0,
+             "regularMarketDayHigh":6910.0,"regularMarketDayLow":6870.0,
+             "exchangeDataDelayedBy":0,"exchangeTimezoneName":"America/New_York",
+             "gmtOffSetMilliseconds":-18000000},
+            {"symbol":"^N225","regularMarketPrice":50100.0,"regularMarketTime":1765265400,
+             "gmtOffSetMilliseconds":32400000,"exchangeDataDelayedBy":20},
+            {"symbol":"^NOPE"}
+        ],"error":null}}"#;
+        let rows = parse_quote_batch(body, captured).unwrap();
+        assert_eq!(rows.len(), 2);
+        let spx = &rows[0];
+        assert_eq!(spx.symbol, "^GSPC");
+        assert_eq!(spx.price, 6900.5);
+        assert_eq!(spx.prev_close, Some(6880.25));
+        assert_eq!(spx.day_high, Some(6910.0));
+        assert_eq!(spx.delay_minutes, Some(0));
+        assert_eq!(spx.known_at, captured);
+        // 2025-12-09T16:00Z is 11:00 in New York.
+        assert_eq!(spx.session_date, Some(Date::constant(2025, 12, 9)));
+        let nikkei = &rows[1];
+        assert_eq!(nikkei.delay_minutes, Some(20));
+        assert_eq!(nikkei.prev_close, None);
+        // 2025-12-09T07:30Z is 16:30 in Tokyo.
+        assert_eq!(nikkei.session_date, Some(Date::constant(2025, 12, 9)));
+    }
+
+    #[test]
+    fn quote_batch_refuses_an_error_object_or_a_missing_body() {
+        let at = Timestamp::from_second(1_765_300_000).unwrap();
+        assert!(parse_quote_batch(
+            br#"{"quoteResponse":{"result":null,"error":{"code":"Unauthorized","description":"Invalid Crumb"}}}"#,
+            at
+        )
+        .is_err());
+        assert!(parse_quote_batch(br#"{"finance":{}}"#, at).is_err());
+        assert!(parse_quote_batch(b"<html>", at).is_err());
     }
 }

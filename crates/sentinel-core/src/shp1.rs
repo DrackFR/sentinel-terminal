@@ -1208,11 +1208,13 @@ pub enum ControlOp {
     HostShutdown,
     /// `quota.reset_provider` (M1)
     QuotaResetProvider,
+    /// `market.index_snapshot` (SPEC-0021 A2; Desktop only)
+    MarketIndexSnapshot,
 }
 
 impl ControlOp {
     /// Every op, in §4.3.4 table order with the M1 ops after their family.
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 23] = [
         Self::HealthPing,
         Self::DataHubSubscribe,
         Self::DataHubUnsubscribe,
@@ -1235,6 +1237,7 @@ impl ControlOp {
         Self::LlmUpdateConfig,
         Self::HostShutdown,
         Self::QuotaResetProvider,
+        Self::MarketIndexSnapshot,
     ];
 
     /// The op string (`"health.ping"`, ...).
@@ -1263,6 +1266,7 @@ impl ControlOp {
             Self::LlmUpdateConfig => OP_LLM_UPDATE_CONFIG,
             Self::HostShutdown => OP_HOST_SHUTDOWN,
             Self::QuotaResetProvider => OP_QUOTA_RESET_PROVIDER,
+            Self::MarketIndexSnapshot => OP_MARKET_INDEX_SNAPSHOT,
         }
     }
 
@@ -1278,8 +1282,8 @@ impl ControlOp {
     ///
     /// `Squant` may call `health.ping` and the five `llm.*` ops other than
     /// `llm.update_config`; everything else is `Desktop` and `Admin`, except
-    /// `provider.set_enabled`, `provider.trigger_macro_sync` and `quota.reset_provider`,
-    /// which are `Desktop` only.
+    /// `provider.set_enabled`, `provider.trigger_macro_sync`, `quota.reset_provider` and
+    /// `market.index_snapshot`, which are `Desktop` only.
     #[must_use]
     pub const fn allows(self, role: ClientRole) -> bool {
         match self {
@@ -1291,7 +1295,8 @@ impl ControlOp {
             | Self::LlmCancel => true,
             Self::ProviderSetEnabled
             | Self::ProviderTriggerMacroSync
-            | Self::QuotaResetProvider => {
+            | Self::QuotaResetProvider
+            | Self::MarketIndexSnapshot => {
                 matches!(role, ClientRole::Desktop)
             }
             Self::DataHubSubscribe
@@ -2173,6 +2178,173 @@ pub struct ProviderStatusDto {
     pub byok_required: bool,
     /// Current health.
     pub state: ProviderHealthState,
+}
+
+// ------------------------ market monitors (SPEC-0021 A2, WEI) ------------------------
+
+/// `market.index_snapshot` (SPEC-0021 Amendment A2): the world equity indices monitor
+/// (`WEI`). Desktop role only. The host answers from its in-memory snapshot at once and
+/// refreshes it in the background (never a job, never persisted); the desktop serves the
+/// rows to the widget as the C1 datasets `mkt.index_snapshot` and `mkt.bars_sparse`.
+pub const OP_MARKET_INDEX_SNAPSHOT: &str = "market.index_snapshot";
+/// The one universe of `market.index_snapshot` in v1: the cash world equity indices.
+pub const UNIVERSE_WEI_CASH: &str = "WEI.CASH";
+/// Reason of an index row no enabled source can serve (personal-use sources off and no
+/// keyed fallback for that index).
+pub const NO_SOURCE: &str = "NO_SOURCE";
+/// Most rows one snapshot carries.
+pub const MAX_INDEX_SNAPSHOT_ROWS: usize = 64;
+/// Most sparkline points one row carries.
+pub const MAX_SPARK_POINTS: usize = 256;
+
+/// `market.index_snapshot` request: `{ universe, as_of }`. `as_of` (RFC 3339 with an
+/// offset) is the knowledge cutoff (Rule D3): a value captured after it is withheld.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IndexSnapshotReq {
+    /// [`UNIVERSE_WEI_CASH`].
+    pub universe: String,
+    /// Knowledge cutoff, RFC 3339 with `Z` or an offset.
+    pub as_of: String,
+}
+
+impl IndexSnapshotReq {
+    /// Checks the closed universe and parses `as_of`.
+    ///
+    /// # Errors
+    /// [`CoreError::InvalidPayload`]; the text never echoes the input.
+    pub fn validate(&self) -> Result<jiff::Timestamp, CoreError> {
+        if self.universe != UNIVERSE_WEI_CASH {
+            return Err(wire_error("shp1 index_snapshot: unsupported universe"));
+        }
+        if self.as_of.is_empty() || self.as_of.len() > 64 {
+            return Err(wire_error("shp1 index_snapshot: as_of must be RFC 3339"));
+        }
+        self.as_of
+            .parse::<jiff::Timestamp>()
+            .map_err(|_| wire_error("shp1 index_snapshot: as_of must be RFC 3339"))
+    }
+}
+
+/// State of one index row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IndexRowState {
+    /// A delayed intraday level from the session (personal-use source).
+    Live,
+    /// An end-of-day level (keyed FRED fallback).
+    Eod,
+    /// A source is enabled and the first fetch is still running.
+    Pending,
+    /// No value: `reason` says why.
+    Unavailable,
+}
+
+/// One sparkline point: unix seconds and the close.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SparkPointDto {
+    /// Bar time, unix seconds (UTC).
+    pub at: i64,
+    /// Close.
+    pub close: f64,
+}
+
+/// One index row of [`IndexSnapshotResp`]. Every value is as the source published it;
+/// `known_at` is the capture time (the sources publish no announcement time, Rule D3).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IndexSnapshotRowDto {
+    /// Sentinel index id (`idx:SPX`).
+    pub index_id: String,
+    /// Row state.
+    pub state: IndexRowState,
+    /// Provider id that served the values (`yahoo`, `fred_alfred`).
+    pub source: Option<String>,
+    /// `true` when the values came from a personal-use source (labelled in the UI, D5).
+    pub personal_use: bool,
+    /// Why the row has no value (`NO_SOURCE`, `MISSING_CREDENTIAL`, `VAULT_LOCKED`,
+    /// `UPSTREAM`, `RATE_LIMITED`); `None` otherwise.
+    pub reason: Option<String>,
+    /// Last level.
+    pub last: Option<f64>,
+    /// Time of the last level, RFC 3339.
+    pub last_at: Option<String>,
+    /// Exchange-local session date of the last level (`YYYY-MM-DD`).
+    pub session_date: Option<String>,
+    /// Close of the session before `session_date`.
+    pub prev_close: Option<f64>,
+    /// Session open.
+    pub open: Option<f64>,
+    /// Session high.
+    pub day_high: Option<f64>,
+    /// Session low.
+    pub day_low: Option<f64>,
+    /// Last close of the previous calendar year.
+    pub ytd_base: Option<f64>,
+    /// Close five sessions before `session_date`.
+    pub close_5d: Option<f64>,
+    /// Last close on or before `session_date` minus one month.
+    pub close_1m: Option<f64>,
+    /// Last close on or before `session_date` minus three months.
+    pub close_3m: Option<f64>,
+    /// Last close on or before `session_date` minus one year.
+    pub close_1y: Option<f64>,
+    /// Vendor delay of the level in minutes (`None` when unknown).
+    pub delay_minutes: Option<u32>,
+    /// Capture time of the level, RFC 3339.
+    pub known_at: Option<String>,
+    /// `"15m"` (two sessions of 15-minute closes) or `"1d"` (recent daily closes).
+    pub spark_interval: Option<String>,
+    /// Sparkline closes, oldest first.
+    pub spark: Vec<SparkPointDto>,
+}
+
+/// `market.index_snapshot` response.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IndexSnapshotResp {
+    /// The requested universe.
+    pub universe: String,
+    /// `true` while a background refresh runs (the desktop asks again shortly).
+    pub refreshing: bool,
+    /// One row per index of the universe, in manifest order.
+    pub rows: Vec<IndexSnapshotRowDto>,
+}
+
+impl IndexSnapshotResp {
+    /// Bounds and number checks (a peer never trusts the other side's sizes).
+    ///
+    /// # Errors
+    /// [`CoreError::InvalidPayload`] for too many rows or points, or a non-finite number.
+    pub fn validate(&self) -> Result<(), CoreError> {
+        if self.rows.len() > MAX_INDEX_SNAPSHOT_ROWS {
+            return Err(wire_error("shp1 index_snapshot: too many rows"));
+        }
+        for row in &self.rows {
+            if row.spark.len() > MAX_SPARK_POINTS {
+                return Err(wire_error("shp1 index_snapshot: too many spark points"));
+            }
+            let numbers = [
+                row.last,
+                row.prev_close,
+                row.open,
+                row.day_high,
+                row.day_low,
+                row.ytd_base,
+                row.close_5d,
+                row.close_1m,
+                row.close_3m,
+                row.close_1y,
+            ];
+            if numbers.iter().flatten().any(|v| !v.is_finite())
+                || row.spark.iter().any(|p| !p.close.is_finite())
+            {
+                return Err(wire_error("shp1 index_snapshot: non-finite number"));
+            }
+        }
+        Ok(())
+    }
 }
 
 // ---------------------------------- DataHub ops ---------------------------------------
@@ -4893,7 +5065,7 @@ mod m1_tests {
             assert_eq!(ControlOp::from_op(op.as_str()), Some(op));
             assert_eq!(op.to_string(), op.as_str());
         }
-        assert_eq!(seen.len(), 22);
+        assert_eq!(seen.len(), 23);
         assert_eq!(
             ControlOp::DataHubRequestSnapshot.as_str(),
             OP_DATAHUB_REQUEST_SNAPSHOT
@@ -4944,7 +5116,8 @@ mod m1_tests {
             [
                 ControlOp::ProviderSetEnabled,
                 ControlOp::ProviderTriggerMacroSync,
-                ControlOp::QuotaResetProvider
+                ControlOp::QuotaResetProvider,
+                ControlOp::MarketIndexSnapshot
             ]
         );
         for role in ClientRole::ALL {
@@ -5882,6 +6055,7 @@ mod m1_tests {
                 "llm.update_config",
                 "host.shutdown",
                 "quota.reset_provider",
+                "market.index_snapshot",
             ]
         );
     }
@@ -6248,5 +6422,75 @@ mod m1_tests {
         assert!(!ControlOp::ProviderTriggerMacroSync.requires_binary_secret());
         assert_eq!(DATASET_MACRO_SERIES, "macro_series");
         assert_eq!(DATASET_ECON_CALENDAR, "econ_calendar");
+    }
+
+    #[test]
+    fn index_snapshot_wire_is_desktop_only_and_validated() {
+        assert_eq!(OP_MARKET_INDEX_SNAPSHOT, "market.index_snapshot");
+        assert_eq!(
+            ControlOp::from_op(OP_MARKET_INDEX_SNAPSHOT),
+            Some(ControlOp::MarketIndexSnapshot)
+        );
+        assert!(ControlOp::MarketIndexSnapshot.allows(ClientRole::Desktop));
+        assert!(!ControlOp::MarketIndexSnapshot.allows(ClientRole::Squant));
+        assert!(!ControlOp::MarketIndexSnapshot.allows(ClientRole::Admin));
+        let ok = IndexSnapshotReq {
+            universe: UNIVERSE_WEI_CASH.to_owned(),
+            as_of: "2026-12-09T15:00:00Z".to_owned(),
+        };
+        assert!(ok.validate().is_ok());
+        for (universe, as_of) in [
+            ("WEI.FUT", "2026-12-09T15:00:00Z"),
+            ("WEI.CASH", "2026-12-09"),
+            ("WEI.CASH", ""),
+        ] {
+            let bad = IndexSnapshotReq {
+                universe: universe.to_owned(),
+                as_of: as_of.to_owned(),
+            };
+            let err = bad.validate().unwrap_err().to_string();
+            assert!(!err.contains(universe) || universe == "WEI.CASH", "{err}");
+        }
+        assert!(json::from_str::<IndexSnapshotReq>(
+            r#"{"universe":"WEI.CASH","as_of":"2026-12-09T15:00:00Z","extra":1}"#
+        )
+        .is_err());
+        let row = IndexSnapshotRowDto {
+            index_id: "idx:SPX".to_owned(),
+            state: IndexRowState::Live,
+            source: Some("yahoo".to_owned()),
+            personal_use: true,
+            reason: None,
+            last: Some(6_900.5),
+            last_at: Some("2026-12-09T15:00:00Z".to_owned()),
+            session_date: Some("2026-12-09".to_owned()),
+            prev_close: Some(6_880.0),
+            open: None,
+            day_high: None,
+            day_low: None,
+            ytd_base: Some(6_000.0),
+            close_5d: None,
+            close_1m: None,
+            close_3m: None,
+            close_1y: None,
+            delay_minutes: Some(0),
+            known_at: Some("2026-12-09T15:00:05Z".to_owned()),
+            spark_interval: Some("15m".to_owned()),
+            spark: vec![SparkPointDto {
+                at: 1_765_292_400,
+                close: 6_890.0,
+            }],
+        };
+        let mut resp = IndexSnapshotResp {
+            universe: UNIVERSE_WEI_CASH.to_owned(),
+            refreshing: false,
+            rows: vec![row],
+        };
+        assert!(resp.validate().is_ok());
+        let text = json::to_string(&resp).unwrap();
+        assert!(text.contains(r#""state":"live""#), "{text}");
+        assert_eq!(json::from_str::<IndexSnapshotResp>(&text).unwrap(), resp);
+        resp.rows[0].last = Some(f64::NAN);
+        assert!(resp.validate().is_err());
     }
 }
