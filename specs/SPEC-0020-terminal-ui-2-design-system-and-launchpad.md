@@ -49,6 +49,7 @@
 >       - *The problem.* `@perspective-dev/viewer` 5.12.0 installs its runtime provider at module load (`provide_viewer_runtime`, `dist/esm/perspective-viewer.js`). That provider wraps the inlined wasm-bindgen glue in a `Blob` and runs `import(blobUrl)` unless the glue module was passed as the second argument of the viewer's `init_client(wasm, wasm_module?)` (typed in `dist/esm/bootstrap.d.ts`). Registering a `viewer` binary makes the registry's `init()` await that runtime, so without the glue argument `acquirePerspective()` would reject in Tauri under any CSP without `blob:` in `script-src`.
 >       - *The fix.* §4.15 imports `@perspective-dev/viewer/dist/wasm/perspective-viewer.js` (exported through the package's `"./dist/*"` entry; its default export is the wasm-bindgen `__wbg_init`) and passes it as that second argument.
 >       - *Residual object URL.* The viewer still creates an object URL for its inlined glue and stores it for `get_worker_url()`, but nothing imports or runs it: the 5.12.0 glue has no `Worker` constructor import. No Sentinel code calls `get_worker_url()`.
+>     - **Bounded worker start (round 2).** `worker()` resolves only on the worker's first message and attaches its own `onerror` only after it. So a worker that never loads or whose engine init throws would hang `acquirePerspective()`. §4.15 now creates the worker itself, listens for `error`/`messageerror` before handing it over, and races the handshake against a 30 s timeout. A failure terminates the worker and rejects with a fixed `Error`, and §7 tests both the `error` and the silent case.
 >     - **Load order (fix round 2026-12-09).** `init_client({ viewer })` throws "viewer wasm was registered, but @perspective-dev/viewer is not loaded" unless the viewer module ran first. The engine therefore dynamically imports `@perspective-dev/viewer` and `@perspective-dev/viewer-datagrid` (plugin registration) itself, registers the binaries after both, and awaits the registration before `worker(...)`. Packs never depend on import order.
 >     - **Own same-origin worker.** `worker()` with no argument starts the engine in a `blob:` URL worker built from inlined source. If that fails, it falls back to running the source on the main thread through `Function()`. Both are outside the production CSP. The engine therefore passes its own same-origin worker, `worker(Promise.resolve(new PerspectiveServerWorker()))`.
 >       - `PerspectiveServerWorker` is the default export of the Vite import `@perspective-dev/client/dist/cdn/perspective-server.worker.js?worker`: a separate same-origin chunk, built from a self-contained script with no imports and no fetch.
@@ -1186,8 +1187,36 @@ export function perspectiveWorkerCount(): number;   // test/telemetry hook (0 or
   psp.init_server(fetch(SERVER_WASM_URL));                                  // wasm32 only; Memory64 not registered
 
   // on every worker start (the first acquire, and the first acquire after a 30 s idle termination)
-  const client = await psp.worker(Promise.resolve(new PerspectiveServerWorker()));
+  const ENGINE_START_TIMEOUT_MS = 30_000;
+  const w = new PerspectiveServerWorker();                                  // created by the engine, never by psp
+  let onFail!: () => void;
+  const failed = new Promise<never>((_, reject) => { onFail = () => reject(new Error("perspective engine failed to start")); });
+  w.addEventListener("error", onFail);                                      // attached BEFORE w is handed to psp
+  w.addEventListener("messageerror", onFail);
+  const timer = setTimeout(onFail, ENGINE_START_TIMEOUT_MS);
+  let client: Client;
+  const started = psp.worker(Promise.resolve(w));
+  try {
+    client = await Promise.race([started, failed]);
+  } catch {
+    w.terminate();
+    started.then((late) => late.terminate(), () => undefined);              // a late handshake is never leased
+    throw new Error("perspective engine failed to start");                  // fixed message, no user or vendor text
+  } finally {
+    clearTimeout(timer);
+    w.removeEventListener("error", onFail);
+    w.removeEventListener("messageerror", onFail);
+  }
   ```
+- **Bounded worker start (round 2).**
+  - *The hang.* In 5.12.0, `worker()` posts `{ cmd: "init" }` and resolves only on the worker's first message. Its own `onerror` is attached only after that handshake. A worker script that fails to load (404, CSP) or an engine whose async init throws (instantiate failure, out of memory) would therefore leave `psp.worker(...)` pending forever.
+  - *The fix.* The engine creates the `Worker`, attaches `error` and `messageerror` listeners before handing it over, and races the handshake against them and a 30 s timeout.
+  - *On failure.* It calls `w.terminate()` and rejects every pending acquire with the fixed `Error("perspective engine failed to start")`, which the packs' "Grid engine unavailable" states rely on (A3.4).
+  - *A late handshake.* If the race is lost to the timeout and the handshake still arrives later, that late client is terminated at once (`client.terminate()`) and never leased.
+  - *Why 30 s.*
+    - A cold start (both binaries read from the local asset protocol, stage 0 decompression on the main thread, then compilation of the about 2.7 MB engine binary in the worker) takes seconds even on slow hardware, so 30 s means a real failure, not a slow machine.
+    - It equals the 30 s idle-termination window, so a stuck start never outlives an idle engine.
+    - It equals the 30 s DataHub silence threshold after which a panel already shows `S`.
   - The asset URLs are same-origin, never a CDN.
   - `init_client` and `init_server` run exactly once per page. The registry keeps both registrations across worker restarts.
   - The engine never calls `worker()` without an argument, never omits the glue argument, and never uses `?worker&inline`. So no `blob:` script, no `blob:` worker and no `Function()` fallback exist.
@@ -1349,7 +1378,9 @@ No new image-diff dependency is added. `docs/design/ui-2.0/png/**` is never writ
   - `format.ts` uses U+2212 and returns "—" for NaN.
 
 **Demo and visual acceptance**
-- [ ] **(M2)** `perspective-engine.test.ts` (worker stubbed): two concurrent `acquirePerspective()` calls start exactly one worker; releasing both terminates it after 30 s (fake timers); a start failure rejects every pending acquire; `PERSPECTIVE_THEME` values are all `var(--…)` tokens; *(A3.1)* the four Perspective modules are imported before `init_client`, and `init_client` is called exactly once, with `{ viewer }` and the viewer glue module as its second argument. `init_server` is called exactly once. `worker` is always called with a `PerspectiveServerWorker` instance. The spied `Worker` constructor never receives a `blob:` or `data:` URL. After a start failure, every later acquire rejects with the same error. The `static-invariants.test.ts` "no direct networking" test passes with the two-call exemption only.
+- [ ] **(M2)** `perspective-engine.test.ts` (worker stubbed): two concurrent `acquirePerspective()` calls start exactly one worker; releasing both terminates it after 30 s (fake timers); a start failure rejects every pending acquire; `PERSPECTIVE_THEME` values are all `var(--…)` tokens; *(A3.1)* the four Perspective modules are imported before `init_client`, and `init_client` is called exactly once, with `{ viewer }` and the viewer glue module as its second argument. `init_server` is called exactly once. `worker` is always called with a `PerspectiveServerWorker` instance. The spied `Worker` constructor never receives a `blob:` or `data:` URL. After a start failure, every later acquire rejects with the same error. *(Round 2)* The bounded start is proven twice:
+  - with a stubbed `Worker` that fires `error` before answering, `acquirePerspective()` rejects with `Error("perspective engine failed to start")`, and `terminate()` is called once;
+  - with a stubbed `Worker` that never answers, advancing fake timers by 30 s rejects every pending acquire with the same `Error` and calls `terminate()` once, and a handshake delivered after the timeout terminates that client without leasing it. The `static-invariants.test.ts` "no direct networking" test passes with the two-call exemption only.
 - [ ] `demo-workspace.test.ts`:
   - `?demo=1` builds the 3-tab (Credit PM, Macro, Brazil) 01-launchpad page with the encoded rects;
   - `screen=00/02/03` and `overlay=palette|picker` produce their states; `screen=02` holds at most 12 panels;
