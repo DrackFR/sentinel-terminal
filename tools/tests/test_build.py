@@ -232,6 +232,22 @@ class LedgerDegradationTest(unittest.TestCase):
         self.assertTrue(any("not valid JSON" in e["message"] for e in progress["collector_errors"]))
         self.assertIn("ledger: ", page)  # surfaced in the footer
 
+    def test_decision_log_shows_the_newest_entries_only(self) -> None:
+        from dashboard.render import DECISIONS_SHOWN
+
+        ledger = support.ledger_for({"SPEC-0001": "merged", "SPEC-0002": "in_review"})
+        total = DECISIONS_SHOWN + 7
+        ledger["decisions"] = [
+            {"date": f"2026-12-{1 + i // 10:02d}", "by": "human", "text": f"decision number {i:03d}"} for i in range(total)
+        ]
+        code, progress, page = self._run(ledger)
+        self.assert_rendered(code, progress, page)
+        self.assertEqual(len(progress["decisions"]), total)  # progress.json keeps the full log
+        self.assertIn(f"decision number {total - 1:03d}", page)  # newest, also within its date
+        self.assertNotIn("decision number 000", page)  # oldest dropped from the page
+        self.assertEqual(sum(page.count(f"decision number {i:03d}") for i in range(total)), DECISIONS_SHOWN)
+        self.assertIn("7 older decisions are in docs/ledger.json.", page)
+
     def test_ledger_status_conflicts_with_git(self) -> None:
         code, progress, page = self._run(support.ledger_for({"SPEC-0001": "in_review", "SPEC-0002": "merged"}))
         self.assert_rendered(code, progress, page)

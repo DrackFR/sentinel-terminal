@@ -19,7 +19,7 @@ HTML_FIELDS = (
     "tests_static",
     "loc_total",
 )
-HTML_LIMIT = 730
+HTML_LIMIT = 365  # newest days charted in the page (one point per UTC day, render.daily_points); history.jsonl keeps every point
 
 
 def read_history(path: Path) -> list[dict[str, Any]]:
