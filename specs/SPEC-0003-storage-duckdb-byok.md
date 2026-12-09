@@ -127,7 +127,25 @@ The implementing agent is authorized to create or modify **ONLY** the paths list
 >   - *Single-writer rule (binding on every consumer).*
 >     - **W1 — One analytical writer per data root.** In a production composition, the SPEC-0026 host is the only process that calls a `ParquetWriter` or `AnalyticalStore::write_*` method. The datasets are `raw_ohlcv`, `corporate_actions`, `macro_pit_vintages`, `extracted_kpis` and immutable snapshots. The SPEC-0007 recorder's own `stream_*` datasets stay with the recorder, which also runs in the host. The desktop and `sentinel-mcp` never write analytical data. Enforcement:
 >       - **One host per data root.** The host takes an exclusive `try_lock` on `<data_root>/host/host.lock` before it constructs a `ParquetWriter` or opens the vault (SPEC-0026 PA-2 §0.5.2). A second host exits.
->       - **Only the host constructs the production writer.** The workspace gate `PARQUET_WRITER_ONLY_IN_HOST_OK`, run by SPEC-0026 M1.1 §6 and by every later Spec that touches a writer, greps every `*.rs` outside `crates/sentinel-storage/**` and outside `tests/` and `benches/` folders. It fails if `ParquetWriter::from_config` or `ParquetWriter::new` appears anywhere except `crates/sentinel-host/src/**`.
+>       - **Only the host constructs the production writer (compiler-enforced).** A3.1 adds a workspace-root `clippy.toml` (a new file, owned by A3.1):
+>         ```toml
+>         disallowed-methods = [
+>           { path = "sentinel_storage::ParquetWriter::new", reason = "SPEC-0003 A3 W1: tests, benches and storage internals only" },
+>           { path = "sentinel_storage::ParquetWriter::from_config", reason = "SPEC-0003 A3 W1: the SPEC-0026 host only" },
+>           { path = "sentinel_storage::AnalyticalStore::write_raw_ohlcv_parquet", reason = "SPEC-0003 A3 W1" },
+>           { path = "sentinel_storage::AnalyticalStore::write_corporate_actions_parquet", reason = "SPEC-0003 A3 W1" },
+>           { path = "sentinel_storage::AnalyticalStore::write_macro_vintages_parquet", reason = "SPEC-0003 A3 W1" },
+>           { path = "sentinel_storage::AnalyticalStore::write_extracted_kpis_parquet", reason = "SPEC-0003 A3 W1" },
+>           { path = "sentinel_storage::AnalyticalStore::write_immutable_snapshot", reason = "SPEC-0003 A3 W1" },
+>         ]
+>         ```
+>         - Clippy resolves paths, so an alias import (`use … ParquetWriter as W`) cannot get past it, and `cargo clippy --workspace --all-targets --locked -- -D warnings`, which CI already runs, makes it an error.
+>         - Allowed call sites must carry `#[allow(clippy::disallowed_methods)]` with a `// SPEC-0003 A3 W1` comment: storage's own delegates in `src/analytical/**`, the single `ParquetWriter::from_config` call in `crates/sentinel-host/src/**`, and the test and bench crate roots (`tests/**`, `benches/**`, including the desktop's `tests/common/app.rs`).
+>         - The gate `W1_ALLOW_SITES_OK` (A3.1 §6, rerun by SPEC-0026 M1.1) proves nobody else opted out:
+>         ```bash
+>         python3 -c "import pathlib; ok=('crates/sentinel-storage/src/analytical/','crates/sentinel-host/src/'); bad=[str(p) for p in pathlib.Path('.').rglob('*.rs') if 'target' not in p.parts and not ({'tests','benches'} & set(p.parts)) and 'disallowed_methods' in p.read_text(encoding='utf-8') and not str(p.as_posix()).startswith(ok)]; assert not bad, bad; h=sum(p.read_text(encoding='utf-8').count('ParquetWriter::from_config') for p in pathlib.Path('crates/sentinel-host/src').rglob('*.rs')) if pathlib.Path('crates/sentinel-host/src').exists() else 1; assert h==1, h; print('W1_ALLOW_SITES_OK')"
+>         ```
+>         Before the host crate exists, the host-count part is skipped.
 >       - The desktop grep gate `DESKTOP_NO_ANALYTICAL_WRITER_OK` (SPEC-0006 A4) also bans the `AnalyticalStore::write_*` delegates from desktop production code.
 >     - **W2 — DuckDB file ownership.** Only the desktop process opens `analytical.duckdb`, through `AnalyticalStore`, until it moves to the SA-1 reader. The host never opens it. `sentinel-mcp` and other readers use the SA-1 `AnalyticalReader`, which never opens it.
 >     - **W3 — Visibility without refresh.** No query relies on a persistent DuckDB catalog, view or `ATTACH`. Each query lists its files from disk when it runs (`partitions::paths`) and passes that explicit list to `read_parquet`. A new file appears atomically, through `persist_noclobber` from a temp file in the same folder, and a temp file never matches the `*.parquet` filter.
@@ -142,7 +160,14 @@ The implementing agent is authorized to create or modify **ONLY** the paths list
 >       - **`storage_meta` and migrations:** the process that holds the exclusive migration lock (SPEC-0027 A2).
 >
 >       Storage cannot enforce table ownership. Each consumer Spec enforces it with its own gate.
->       - **Transactions.** Every multi-statement write to `state.sqlite3` uses `BEGIN IMMEDIATE`, so a writer never upgrades from a read lock into `SQLITE_BUSY`. Every transaction commits within 250 ms or 500 rows, whichever comes first, well under the 5 s `busy_timeout`. A bulk write (for example a SPEC-0025 snapshot load) is split into such batches. This bounds how long one process can make the other wait.
+>       - **Transactions.** Every multi-statement write to `state.sqlite3` uses `BEGIN IMMEDIATE`, so a writer never upgrades from a read lock into `SQLITE_BUSY`. **Routine** writes (host bookkeeping: `ingestion_jobs`, entitlements; desktop: watchlists, layouts) commit within 250 ms or 500 rows, whichever comes first, well under the 5 s `busy_timeout`. A bulk routine write is split into such batches.
+>         - **Named atomic exceptions**, each one transaction by design and each bounded to **≤ 2 s** of transaction time:
+>           - the SPEC-0027 §4.7 vault rekey/upgrade, whose Argon2id derivation and every other CPU-only step run **before** `BEGIN IMMEDIATE`, so the transaction holds only the reseal writes;
+>           - the SPEC-0025 Rosetta apply batch (one generation bump, whole-batch rollback);
+>           - migrations, which run under the exclusive state lock (SPEC-0027 A2), so no other process waits on them.
+>
+>           An operation not on this list follows the routine bound. Adding one needs an amendment.
+>         - Together these bound how long one process can make the other wait.
 > - **A3.1 — `StateStore::fail_unfinished_ingestion_jobs` (SPEC-0026 PA-2 boot sweep).**
 >   ```rust
 >   /// Sets `status = new_status` and `updated_at = at` on every `ingestion_jobs` row whose status is
@@ -232,7 +257,8 @@ The implementing agent is authorized to create or modify **ONLY** the paths list
 >     - edits in `src/analytical/{mod.rs,partitions.rs}`, `tests/analytical.rs` and the call sites in `benches/storage_bench.rs` (plus the one new bench);
 >     - the single `pub use analytical::{…}` hunk in `src/lib.rs`;
 >     - the `fail_unfinished_ingestion_jobs` hunk in `src/state/mod.rs` (a shared serialization point with SPEC-0025, SPEC-0014 SA-8 and SPEC-0027 under the SPEC-0027 §2 rule) and its test in `tests/state_vault.rs`;
->     - the call-site hunk in `apps/desktop/src-tauri/tests/common/app.rs` (the `write_raw_ohlcv_parquet` signature only).
+>     - the call-site hunk in `apps/desktop/src-tauri/tests/common/app.rs` (the `write_raw_ohlcv_parquet` signature, plus its `#[allow(clippy::disallowed_methods)]` line);
+>     - the new workspace-root `clippy.toml` (the W1 `disallowed-methods` list only), and the `#[allow(clippy::disallowed_methods)]` lines at storage's delegates and at the crate roots of `crates/sentinel-storage/{tests,benches}/**`.
 >   - *A3.2, branch `feat/spec-0003-a3-2-analytical-reader`, closed boundary:*
 >     - new `src/analytical/{reader.rs,query.rs}` and `tests/analytical_reader.rs`;
 >     - edits in `src/analytical/mod.rs` (moving the shared SQL into `query.rs`) and `benches/storage_bench.rs` (one bench);
