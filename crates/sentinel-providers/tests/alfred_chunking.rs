@@ -128,7 +128,7 @@ async fn fetch_vintage_runs_windows_and_merges() {
     )
     .unwrap();
     let runs = p
-        .fetch_vintage_runs("GDP", d("2020-06-01"), 2)
+        .fetch_vintage_runs("GDP", None, d("2020-06-01"), 2)
         .await
         .unwrap();
     assert_eq!(runs, merged());
@@ -148,4 +148,42 @@ async fn fetch_vintage_runs_windows_and_merges() {
     // The open last window is clipped to the knowledge cutoff.
     assert_eq!(q(2, "realtime_end").as_deref(), Some("2020-06-01"));
     assert_eq!(q(2, "output_type").as_deref(), Some("1"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn fetch_vintage_runs_respects_since_and_skips_inverted_range() {
+    let t = ScriptedTransport::new();
+    t.push(RawResponse::ok(
+        r#"{"count":2,"offset":0,"limit":10000,"vintage_dates":["2020-03-26","2020-04-29"]}"#,
+    ));
+    t.push(RawResponse::ok(WINDOW_2));
+    let p = FredAlfred::with_url(
+        gateway(&t),
+        SecretString::new("FRED-KEY-0123456789abcdef"),
+        "https://example.invalid/fred/series/observations",
+    )
+    .unwrap();
+    let runs = p
+        .fetch_vintage_runs("GDP", Some(d("2020-03-26")), d("2020-06-01"), 1900)
+        .await
+        .unwrap();
+    assert_eq!(runs.len(), 3);
+    let reqs = t.requests();
+    assert_eq!(reqs.len(), 2);
+    let q = |i: usize, k: &str| {
+        reqs[i]
+            .url
+            .query_pairs()
+            .find(|(n, _)| n == k)
+            .map(|(_, v)| v.into_owned())
+    };
+    assert_eq!(q(0, "realtime_start").as_deref(), Some("2020-03-26"));
+    assert_eq!(q(0, "realtime_end").as_deref(), Some("2020-06-01"));
+    // Inverted range makes zero transport calls.
+    let empty = p
+        .fetch_vintage_runs("GDP", Some(d("2020-06-02")), d("2020-06-01"), 1900)
+        .await
+        .unwrap();
+    assert!(empty.is_empty());
+    assert_eq!(t.requests().len(), 2);
 }
