@@ -6,10 +6,13 @@ use crate::commands::CommandStatus;
 /// Empty at SPEC-0011 and after Wave 3 (SPEC-0006/0007 promote nothing). v0.1 live wiring
 /// (TECHLEAD-directed, verified in the built app on a Dev profile): `G` draws real daily bars
 /// the host synced and persisted; `KEYS` unlocks the host vault and stores a provider key.
-/// `DES` is `Stub` (partly live): its price card shows the real last close, but its profile,
-/// stats, EPS estimates and analyst ratings are still demo fixtures.
+/// `DES` is `Stub` (partly live): its price card shows the real last close, and vertical slice 2
+/// fills its identity, stats and rail from US filings (EDGAR); it becomes `Implemented` once the
+/// B3 (CVM) host path is live too. `FA` (vertical slice 2) shows the issuer's statements from
+/// stored filings.
 pub const PROMOTIONS: &[(&str, CommandStatus)] = &[
     ("DES", CommandStatus::Stub),
+    ("FA", CommandStatus::Implemented),
     ("G", CommandStatus::Implemented),
     ("KEYS", CommandStatus::Implemented),
 ];
@@ -77,6 +80,7 @@ mod tests {
             PROMOTIONS,
             &[
                 ("DES", CommandStatus::Stub),
+                ("FA", CommandStatus::Implemented),
                 ("G", CommandStatus::Implemented),
                 ("KEYS", CommandStatus::Implemented),
             ]

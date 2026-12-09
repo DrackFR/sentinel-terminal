@@ -5,10 +5,10 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("lightweight-charts", async () => (await import("./helpers/fake-lwc")).fakeLightweightCharts());
 
 describe("core pack registrations (§4.2)", () => {
-  it("exports exactly DES, G, GIP, GIP5 and QM, each conforming to WidgetRegistration", async () => {
+  it("exports exactly DES, G, GIP, GIP5, QM and FA, each conforming to WidgetRegistration", async () => {
     const { WIDGET_REGISTRATIONS, PRICED, ANY } = await import("../index");
-    expect(WIDGET_REGISTRATIONS.flatMap((r) => [...r.codes])).toEqual(["DES", "G", "GIP", "GIP5", "QM"]);
-    expect(WIDGET_REGISTRATIONS.map((r) => r.title)).toEqual(["Security description", "Chart", "Quote monitor"]);
+    expect(WIDGET_REGISTRATIONS.flatMap((r) => [...r.codes])).toEqual(["DES", "G", "GIP", "GIP5", "QM", "FA"]);
+    expect(WIDGET_REGISTRATIONS.map((r) => r.title)).toEqual(["Security description", "Chart", "Quote monitor", "Financial statements"]);
     for (const r of WIDGET_REGISTRATIONS) {
       expect(typeof r.mount).toBe("function");
       expect(r.supportedAssetClasses.length).toBeGreaterThan(0);
@@ -16,6 +16,8 @@ describe("core pack registrations (§4.2)", () => {
     expect(WIDGET_REGISTRATIONS[0]?.supportedAssetClasses).toBe(PRICED);
     expect(WIDGET_REGISTRATIONS[1]?.supportedAssetClasses).toBe(ANY);
     expect(WIDGET_REGISTRATIONS[2]?.supportedAssetClasses).toBe(PRICED);
+    // Vertical slice 2: FA is an equities-only function.
+    expect(WIDGET_REGISTRATIONS[3]?.supportedAssetClasses).toEqual(["EQ"]);
   });
 
   it("mirrors the catalog's PRICED and ANY sets without importing command-bar", async () => {

@@ -1,0 +1,54 @@
+/* FA (vertical slice 2): statements toolbar, unit caption and the DataTable. Token variables only. */
+.fa {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--fs-data);
+  font-variant-numeric: tabular-nums;
+}
+
+.fa__cap {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 22px;
+  padding: 0 12px;
+  font-size: var(--fs-label);
+  color: var(--text-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fa__note {
+  flex: none;
+  padding: 2px 12px 6px;
+}
+
+.fa__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+.fa__body > .ui-table {
+  height: 100%;
+}
+
+.fa__line {
+  color: var(--text-muted);
+}
+
+.fa__v {
+  color: var(--text);
+}
+
+.fa__v.is-derived {
+  font-style: italic;
+  color: var(--text-muted);
+}

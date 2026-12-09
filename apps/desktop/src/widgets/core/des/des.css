@@ -450,3 +450,24 @@
   z-index: 3;
 }
 
+
+/* ---------- vertical slice 2: sync note, live description, per-region demo labels ---------- */
+.des__sync {
+  flex: none;
+  padding: 8px 12px 0;
+}
+
+.des-desc__note {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.des-region-demo {
+  flex: none;
+  margin-left: 8px;
+}
+
+.des-rail__h .des-region-demo,
+.des-strip .des-region-demo {
+  margin-left: auto;
+}
