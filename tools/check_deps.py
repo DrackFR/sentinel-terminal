@@ -16,6 +16,8 @@ workspace member declares or transitively pulls a forbidden dependency:
 |                    | sentinel-llm, sentinel-squant                       |                                                  |
 | sentinel-mcp       | sentinel-core, sentinel-storage                     | UI crates, HTTP clients, HTTP servers            |
 | sentinel-desktop   | sentinel-core, sentinel-storage, sentinel-squant    | HTTP clients, WebSocket clients                  |
+| sentinel-host      | sentinel-core, sentinel-storage, sentinel-providers, | UI crates, HTTP servers                         |
+|                    | sentinel-llm                                        |                                                  |
 
 Internal edges are closed-world: every workspace crate that is not listed as allowed
 is forbidden, directly and transitively. The nested ``sentinel-cmd-macro`` crate may
@@ -61,6 +63,7 @@ WORKSPACE_CRATES = frozenset(
         "sentinel-extract",
         "sentinel-mcp",
         "sentinel-desktop",
+        "sentinel-host",
     }
 )
 CMD_MACRO = "sentinel-cmd-macro"
@@ -106,6 +109,13 @@ RULES: dict[str, Rule] = {
     "sentinel-desktop": Rule(
         frozenset({"sentinel-core", "sentinel-storage", "sentinel-squant"}),
         HTTP_CLIENTS | WS_CLIENTS,
+    ),
+    # ADR-0001 / SPEC-0026 §4.1: the out-of-process composition host (leaf root). Direct
+    # HTTP-client / WS / DB-driver / chrono declarations are blocked by the SPEC-0026 §6
+    # HOST_CARGO_TOML_CLEAN_OK gate (they legitimately reach it through providers/storage).
+    "sentinel-host": Rule(
+        frozenset({"sentinel-core", "sentinel-storage", "sentinel-providers", "sentinel-llm"}),
+        UI_CRATES | HTTP_SERVERS,
     ),
 }
 
@@ -274,6 +284,7 @@ def self_test() -> int:
             "specta",
             "specta-typescript",
         ],
+        "sentinel-host": ["sentinel-core", "sentinel-storage", "sentinel-providers", "sentinel-llm"],
         "reqwest": ["hyper"],
         "hyper": [],
         "tauri": [],
@@ -391,6 +402,11 @@ def self_test() -> int:
             False,
             "",
         ),
+        # SPEC-0026 §4.1: the four sentinel-host cases, appended after the existing ones.
+        "desktop -> sentinel-host": (plus("sentinel-desktop", "sentinel-host"), (), True, ""),
+        "squant -> sentinel-host": (plus("sentinel-squant", "sentinel-host"), (), True, ""),
+        "host -> tauri": (plus("sentinel-host", "tauri"), (), True, ""),
+        "host -> axum": ({**plus("sentinel-host", "axum"), "axum": []}, (), True, ""),
     }
     failures = 0
     for label, (graph, extra, expect_violation, fragment) in cases.items():

@@ -1286,10 +1286,22 @@ python3 tools/check_deps.py --self-test
 python3 tools/check_deps.py
 python3 - <<'PY'
 import json, subprocess
-# encoding="utf-8" + --filter-platform for the 3 desktop targets, exactly as tools/check_deps.py does
+# encoding="utf-8" + the 3 desktop targets, exactly as tools/check_deps.py does
 # (a cp1252 Windows locale cannot decode cargo metadata; mobile-only edges must not cause false positives).
+# Erratum (M1.1, §0.3 BUILD_ONLY_EXEMPT_EDGES rule): `cargo metadata` unifies features across
+# the normal and build graphs, so it reports rustls -> aws-lc-rs as a normal edge although only
+# the build-only DuckDB download edge (libduckdb-sys -build-> ureq -> rustls) enables that
+# feature. The banned crates are checked on Cargo's resolver-aware normal graph instead.
+TARGETS = ("x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu", "aarch64-apple-darwin")
+banned = {"tauri", "axum", "aws-lc-rs", "webpki-roots"}
+for triple in TARGETS:
+    out = subprocess.check_output(
+        ["cargo", "tree", "-p", "sentinel-host", "-e", "normal", "--target", triple,
+         "--prefix", "none", "--format", "{p}"], text=True, encoding="utf-8")
+    found = sorted({line.split()[0] for line in out.splitlines() if line.strip()} & banned)
+    assert not found, f"HOST_TREE_BANNED:{triple}:{found}"
 cmd = ["cargo", "metadata", "--format-version", "1"]
-for triple in ("x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu", "aarch64-apple-darwin"):
+for triple in TARGETS:
     cmd += ["--filter-platform", triple]
 m = json.loads(subprocess.check_output(cmd, text=True, encoding="utf-8"))
 names = {p["id"]: p["name"] for p in m["packages"]}
@@ -1310,8 +1322,7 @@ while stack:
         if nxt not in seen:
             seen.add(nxt)
             stack.append(nxt)
-banned = {"tauri", "axum", "aws-lc-rs", "webpki-roots"}
-found = sorted({names[i] for i in seen if names[i] in banned})
+found = sorted({names[i] for i in seen if names[i] in {"tauri", "axum"}})
 assert not found, f"HOST_TREE_BANNED:{found}"
 bad_chrono = sorted({
     parent
