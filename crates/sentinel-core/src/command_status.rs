@@ -6,12 +6,13 @@ use crate::commands::CommandStatus;
 /// Empty at SPEC-0011 and after Wave 3 (SPEC-0006/0007 promote nothing). v0.1 live wiring
 /// (TECHLEAD-directed, verified in the built app on a Dev profile): `G` draws real daily bars
 /// the host synced and persisted; `KEYS` unlocks the host vault and stores a provider key.
-/// `DES` is `Stub` (partly live): its price card shows the real last close, and vertical slice 2
-/// fills its identity, stats and rail from US filings (EDGAR); it becomes `Implemented` once the
-/// B3 (CVM) host path is live too. `FA` (vertical slice 2) shows the issuer's statements from
-/// stored filings.
+/// Vertical slice 2 (live fundamentals, verified in the built app on a Dev profile): `DES` fills
+/// its identity, stats and rail from stored filings (EDGAR for US, CVM for B3; `PETR4 B3` shows
+/// the registered name, address, sector, fiscal year end, trailing P/E and the last close, and the
+/// B3 share count and its derived ratios read "—" as not captured), and `FA` shows the issuer's
+/// statements from the same stored filings.
 pub const PROMOTIONS: &[(&str, CommandStatus)] = &[
-    ("DES", CommandStatus::Stub),
+    ("DES", CommandStatus::Implemented),
     ("FA", CommandStatus::Implemented),
     ("G", CommandStatus::Implemented),
     ("KEYS", CommandStatus::Implemented),
@@ -79,7 +80,7 @@ mod tests {
         assert_eq!(
             PROMOTIONS,
             &[
-                ("DES", CommandStatus::Stub),
+                ("DES", CommandStatus::Implemented),
                 ("FA", CommandStatus::Implemented),
                 ("G", CommandStatus::Implemented),
                 ("KEYS", CommandStatus::Implemented),
@@ -109,7 +110,7 @@ mod tests {
         assert_eq!(lookup(TABLE, "des"), CommandStatus::Planned);
         assert_eq!(lookup(TABLE, "GG"), CommandStatus::Planned);
         assert_eq!(lookup(TABLE, ""), CommandStatus::Planned);
-        assert_eq!(status_of("DES"), CommandStatus::Stub);
+        assert_eq!(status_of("DES"), CommandStatus::Implemented);
         assert_eq!(status_of("GG"), CommandStatus::Planned);
     }
 }
