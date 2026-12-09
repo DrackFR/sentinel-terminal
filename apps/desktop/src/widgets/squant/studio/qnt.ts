@@ -85,7 +85,8 @@ export function mountQnt(container: HTMLElement, ctx: WidgetMountContext, opts: 
       select("help", true);
       (ensure("help") as HelpCenterMount).open(section, articleId);
     },
-    openCommand: (code) => openOverlay(code),
+    // SPEC-0011 C3: open a new launchpad panel when the shell provides it; otherwise show in place.
+    openCommand: (code) => (ctx.openFunction !== undefined ? ctx.openFunction(code) : openOverlay(code)),
   };
 
   const ensure = (id: QntTab): TabMount => {

@@ -20,8 +20,9 @@ export interface SquantTabEnv {
   /** Opens the Help Center on a section, optionally a User Guide article id. */
   openHelp(section: HelpSection, articleId?: string): void;
   /**
-   * Opens a terminal command (e.g. `.FSCORE`). The Panel Host API has no "open panel" call yet, so
-   * M1 shows the app inside the QNT panel (recorded in the handoff `open_risks`).
+   * Opens a terminal command (e.g. `.FSCORE`) in a new launchpad panel through the mount context's
+   * `openFunction` (SPEC-0011 C3) when the shell provides it; otherwise the app shows inside the
+   * QNT panel with a Back action.
    */
   openCommand(code: string): void;
 }
