@@ -3079,3 +3079,66 @@ async fn back_to_back_breaks_keep_one_merged_no_base_span() {
         (Some(hl.to_string().as_str()), r(0))
     );
 }
+
+/// A7.1 with the stamp rule: a break clears `snapshot_id` but not the newest recorded
+/// id, so a restarting snapshot stamped at or before the pre-break one (a repeated
+/// stamp, a clock step) is still recorded one nanosecond after it. Replay then returns
+/// that book and its deltas only, never a merge with the pre-break book.
+#[tokio::test]
+async fn a_snapshot_after_a_break_is_stamped_after_the_pre_break_snapshot() {
+    let tmp = TempRoot::new("a7-stamp");
+    let root = tmp.0.as_path();
+    let at = T0 + 10 * 3_600 * NS;
+    let clock = StepClock::at(at);
+    let rig = Rig::spawn(root, &clock, |_| {}).await.unwrap();
+    let k = vk("binance:ETHUSDT");
+    rig.send(snap(&k, at, &[(100.0, 1.0), (99.9, 2.0)], &[(100.1, 3.0)]))
+        .await;
+    rig.send(delta(&k, at + NS, 101, BookSide::Bid, 100.0, 1.5))
+        .await;
+    rig.barrier(&k).await;
+    // A drop breaks the chain; the restarting snapshot repeats the pre-break stamp.
+    rig.h().simulate_drops(1);
+    rig.send(snap(&k, at, &[(101.0, 5.0)], &[(101.2, 6.0)]))
+        .await;
+    rig.send(delta(&k, at + 2 * NS, 102, BookSide::Bid, 100.9, 4.0))
+        .await;
+    rig.barrier(&k).await;
+    // A second drop, and a restarting snapshot stamped before both (a clock step).
+    rig.h().simulate_drops(1);
+    rig.send(snap(&k, at - NS, &[(102.0, 7.0)], &[(102.2, 8.0)]))
+        .await;
+    rig.send(delta(&k, at + 3 * NS, 103, BookSide::Ask, 102.3, 9.0))
+        .await;
+    rig.flush_at(at + 10 * NS).await.unwrap();
+    assert_eq!(rig.h().stats().chain_breaks, 2);
+
+    let snaps = partition_segments(&part_dir(root, StreamDataset::BookSnapshots, &k, at)).unwrap();
+    let ids: BTreeSet<u64> = snaps
+        .iter()
+        .flat_map(|p| snap_rows(p))
+        .map(|r| r.3)
+        .collect();
+    assert_eq!(ids, BTreeSet::from([id(at), id(at + 1), id(at + 2)]));
+    let deltas = part_dir(root, StreamDataset::BookDeltas, &k, at);
+    let key = k.to_string();
+    assert_eq!(
+        delta_rows(&deltas),
+        [
+            (key.clone(), at + NS, id(at)),
+            (key.clone(), at + 2 * NS, id(at + 1)),
+            (key, at + 3 * NS, id(at + 2)),
+        ]
+    );
+    let mut segs = snaps;
+    segs.extend(partition_segments(&deltas).unwrap());
+    let ik = InstrumentKey::Venue(k.clone());
+    // At its own stamp the second snapshot is a book of its own, not merged with the first.
+    let second = reconstruct_book_from_segments(&segs, &ik, at + 1).unwrap();
+    assert_eq!(second.bids, levels(&[(101.0, 5.0)]));
+    assert_eq!(second.asks, levels(&[(101.2, 6.0)]));
+    let third = reconstruct_book_from_segments(&segs, &ik, at + 10 * NS).unwrap();
+    assert_eq!(third.bids, levels(&[(102.0, 7.0)]));
+    assert_eq!(third.asks, levels(&[(102.2, 8.0), (102.3, 9.0)]));
+    rig.shutdown_at(at + 20 * NS).await;
+}
