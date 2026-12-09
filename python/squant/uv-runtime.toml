@@ -1,0 +1,18 @@
+# Runtime `uv` pin (SPEC-0009 §4.5, A2-r2 R2-18). Embedded by crates/sentinel-squant/src/uv_env.rs.
+#
+# Each hash is the SHA-256 of the `uv[.exe]` executable extracted from the official release
+# archive https://github.com/astral-sh/uv/releases/download/0.13.13/<archive>, after the archive
+# itself was checked against the `<archive>.sha256` file published with the release:
+#   uv-x86_64-pc-windows-msvc.zip       b656d0fee47bfac6d2656743c74131b248aaadcfa7359fa0b0c05b07d8ed576a
+#   uv-x86_64-unknown-linux-gnu.tar.gz  f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9
+#   uv-aarch64-apple-darwin.tar.gz      9e859ab62a9ad9a37ad8f33bb6982fd1529f1d6cd166355b77eb30fec703a5e5
+#   uv-x86_64-apple-darwin.tar.gz       3d03adbdd9f943190a6cc21042396d084f5389a2f2fdeea947616ed8f39d90f5
+# A uv bump changes this file and `[tool.uv] required-version` in pyproject.toml in one PR.
+
+version = "0.13.13"
+
+[sha256]
+"x86_64-pc-windows-msvc" = "4a12fcdd93f9502ee58f5919c4492c70ceeff9380990f5a8eb296837afa2defd"
+"x86_64-unknown-linux-gnu" = "fda5e412160c585c039bea2c455e43e7d1897f9894a2a76e5f6530fd8be7f313"
+"aarch64-apple-darwin" = "e3884223f0cef50c8691167411c9607bc9f4dbf62f936a783abc8a5a250cde80"
+"x86_64-apple-darwin" = "36fc64e507ab150f21bc2dc37a3550842bbbe3e6d5ef88d5b30740932faeac99"

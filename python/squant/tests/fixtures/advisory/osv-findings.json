@@ -1,0 +1,22 @@
+{
+  "results": [
+    {
+      "source": {"path": "python/squant/uv.lock", "type": "lockfile"},
+      "packages": [
+        {
+          "package": {"name": "Example_Pkg", "version": "1.2.3", "ecosystem": "PyPI"},
+          "vulnerabilities": [{"id": "GHSA-aaaa-bbbb-cccc", "aliases": ["CVE-2026-0001"]}]
+        }
+      ]
+    },
+    {
+      "source": {"path": "python/squant/js/package-lock.json", "type": "lockfile"},
+      "packages": [
+        {
+          "package": {"name": "Left_Pad", "version": "1.0.0", "ecosystem": "npm"},
+          "vulnerabilities": [{"id": "GHSA-dddd-eeee-ffff", "aliases": []}]
+        }
+      ]
+    }
+  ]
+}
