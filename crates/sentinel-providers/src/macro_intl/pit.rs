@@ -77,6 +77,44 @@ fn exact_date(raw: &str) -> Option<Date> {
     raw.parse::<Date>().ok()
 }
 
+/// Whether `s` is exactly a bare local date-time `YYYY-MM-DDTHH:MM[:SS[.f+]]`.
+///
+/// jiff's civil parser accepts and silently drops a trailing offset (`+00`,
+/// `+00:00:00`, `-05`) or an RFC 9557 annotation (`[UTC]`). Such text must never be
+/// read as a wall-clock time of another zone (D3, §4.4.1), so every local part is
+/// checked against this shape before it is parsed.
+fn is_bare_local_datetime(s: &str) -> bool {
+    let b = s.as_bytes();
+    let digit = |i: usize| b.get(i).is_some_and(u8::is_ascii_digit);
+    let at = |i: usize, c: u8| b.get(i) == Some(&c);
+    let date_ok = b.len() >= 16
+        && (0..4).all(digit)
+        && at(4, b'-')
+        && digit(5)
+        && digit(6)
+        && at(7, b'-')
+        && digit(8)
+        && digit(9)
+        && at(10, b'T')
+        && digit(11)
+        && digit(12)
+        && at(13, b':')
+        && digit(14)
+        && digit(15);
+    if !date_ok {
+        return false;
+    }
+    match &b[16..] {
+        [] => true,
+        [b':', s1, s2, rest @ ..] if s1.is_ascii_digit() && s2.is_ascii_digit() => match rest {
+            [] => true,
+            [b'.', frac @ ..] => !frac.is_empty() && frac.iter().all(u8::is_ascii_digit),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 /// Splits a date-time into `(local part, offset)`. Accepts `Z`, `±hh:mm` and, when
 /// `basic` is true, `±hhmm`. `Ok(None)` means no offset at all.
 fn split_offset(raw: &str, basic: bool) -> Result<(&str, Option<Offset>), ()> {
@@ -144,6 +182,11 @@ pub fn eurostat_stamp(raw: &str) -> Option<SourceStamp> {
         return None;
     }
     let (local, offset) = split_offset(raw, true).ok()?;
+    // Any other offset or annotation form (`+00`, `+00:00:00`, `[UTC]`, …) is none of
+    // the three accepted forms: unusable, so the capture falls back to `Capture`.
+    if !is_bare_local_datetime(local) {
+        return None;
+    }
     let dt: DateTime = local.parse().ok()?;
     let upper = match offset {
         Some(off) => off.to_timestamp(dt).ok()?,
@@ -164,6 +207,9 @@ pub fn dbnomics_stamp(raw: &str) -> Option<SourceStamp> {
     }
     let (local, offset) = split_offset(raw, false).ok()?;
     let off = offset?;
+    if !is_bare_local_datetime(local) {
+        return None;
+    }
     let dt: DateTime = local.parse().ok()?;
     Some(SourceStamp {
         raw: raw.to_owned(),
@@ -671,6 +717,52 @@ mod tests {
         assert!(eurostat_stamp("2026-12-01T11:00:00+01:00").is_some());
         assert!(eurostat_stamp("yesterday").is_none());
         assert!(eurostat_stamp("2026-12-01 11:00").is_none());
+    }
+
+    /// §4.4.1: an `updated` that is none of the three accepted forms is unusable.
+    /// jiff's civil parser would otherwise drop these offsets and annotations and the
+    /// wall-clock would be read as Luxembourg time, putting `known_at` before the
+    /// true instant of the stamp.
+    #[test]
+    fn eurostat_stamp_rejects_unrecognised_offset_forms() {
+        for raw in [
+            "2026-12-01T10:00:00+00",
+            "2026-12-01T10:00:00+00:00[UTC]",
+            "2026-12-01T10:00:00+01:00:00",
+            "2026-12-01T11:00:00-05",
+            "2026-12-01T10:00:00[Europe/Luxembourg]",
+            "2026-12-01T10:00:00Z[UTC]",
+            "2026-12-01T10:00:00+0100[CET]",
+            "2026-12-01T10:00+01:00+01:00",
+            "2026-12-01T10:00:00.",
+            "2026-12-01T10",
+            "2026-12-01t10:00:00",
+        ] {
+            assert!(eurostat_stamp(raw).is_none(), "{raw}");
+        }
+        for raw in [
+            "2026-12-01T10:00:00+00",
+            "2026-12-01T10:00:00+00:00[UTC]",
+            "2026-12-01T10:00:00+00:00:00Z",
+        ] {
+            assert!(dbnomics_stamp(raw).is_none(), "{raw}");
+        }
+        // The accepted forms still parse, with or without seconds and fractions.
+        for raw in [
+            "2026-12-01T10:00",
+            "2026-12-01T10:00:00",
+            "2026-12-01T10:00:00.5",
+            "2026-12-01T10:00:00.123Z",
+            "2026-12-01T10:00:00-05:00",
+        ] {
+            assert!(eurostat_stamp(raw).is_some(), "{raw}");
+        }
+        assert_eq!(
+            eurostat_stamp("2026-12-01T11:00:00-05:00")
+                .unwrap()
+                .upper_bound,
+            ts("2026-12-01T16:00:00Z")
+        );
     }
 
     #[test]

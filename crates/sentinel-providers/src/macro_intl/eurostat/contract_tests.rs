@@ -130,6 +130,35 @@ async fn missing_updated_falls_back_to_capture_v18() {
     }
 }
 
+/// §4.4.1 and D3: an `updated` with an offset or annotation form that is none of the
+/// three accepted forms is unusable. It must never be read as a Luxembourg wall-clock
+/// time, which would put `known_at` hours before the true instant of the stamp.
+#[tokio::test]
+async fn unrecognised_updated_offset_falls_back_to_capture() {
+    for updated in [
+        "2026-12-01T10:00:00+00",
+        "2026-12-01T10:00:00+00:00[UTC]",
+        "2026-12-01T10:00:00+01:00:00",
+        "2026-12-01T11:00:00-05",
+    ] {
+        let body = fixture_text("estat_hicp.json").replace(
+            "\"updated\": \"2026-12-01T11:00:00+0100\"",
+            &format!("\"updated\": \"{updated}\""),
+        );
+        assert!(body.contains(updated), "{updated}");
+        let cap = capture_body(HICP, RawResponse::ok(body)).await.unwrap();
+        assert_capture_invariants(&cap);
+        assert_eq!(cap.stamp, None, "{updated}");
+        assert_eq!(cap.diagnostics.stamp_unusable, 1, "{updated}");
+        assert!(!cap.observations.is_empty());
+        for o in &cap.observations {
+            assert_eq!(o.basis, KnownAtBasis::Capture, "{updated}");
+            assert_eq!(o.obs.known_at, ts(CAPTURED_AT), "{updated}");
+            assert!(o.obs.vintage_id.as_str().starts_with("eurostat.c-"));
+        }
+    }
+}
+
 #[tokio::test]
 async fn shape_errors() {
     let err = capture_body(HICP, ok_fixture("estat_multi.json"))
