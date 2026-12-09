@@ -1,8 +1,10 @@
-// @vitest-environment jsdom
+/// @vitest-environment jsdom
 // SPEC-0016 §7 M1: the Canvas renderers (Bar, Line, Radar, Choropleth) render fixture Arrow data,
 // pause on setVisible(false), repaint on setVisible(true), leak nothing across 20 render/dispose
-// cycles and fire selection callbacks with the right keys; first-paint budget proxies (§5).
-// jsdom has no 2D context: a recording fake stands in, plus ResizeObserver / rAF / layout stubs.
+// cycles and fire selection callbacks with the right keys. First paint is checked by deterministic
+// work done (A1.1 P-6: paint passes, draw calls, DOM nodes, forced layout reads), never by time;
+// the timing proxies live in `perf/renderers.perf.test.ts` (SENTINEL_PERF=1).
+// jsdom has no 2D context: a counting fake stands in, plus ResizeObserver / rAF / layout stubs.
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import type { OutputRenderer, OutputRendererHandle } from "../apps/contracts";
 import { BAR_RENDERER } from "../apps/renderers/bar";
@@ -17,116 +19,18 @@ import { visibleTooltip } from "../../../ui/Tooltip";
 import { OUTLINE_BOUNDS, decodeOutline, worldOutline } from "../shared/world/outline";
 import { OUTLINE_DATA } from "../shared/world/outline-data";
 import { buildArrow, date, f64, utf8 } from "../demo/arrow";
+import { H, W, counters, fireResize, flushFrames, frames, installRendererEnv, liveObservers, observed, resetCounters } from "./renderer-env";
 
 // ---- environment stubs ----
 
-let paintCalls = 0;
-/** Every string painted with fillText since the last reset (value labels, tags, axis titles). */
-let texts: string[] = [];
-function fakeContext(): CanvasRenderingContext2D {
-  const target: Record<string, unknown> = {
-    measureText: (t: string) => ({ width: t.length * 6 }),
-    createLinearGradient: () => ({ addColorStop: () => undefined }),
-    fillText: (t: unknown) => {
-      paintCalls += 1;
-      texts.push(String(t));
-    },
-  };
-  return new Proxy(target, {
-    get(t, prop: string) {
-      if (prop in t) return t[prop];
-      return (..._args: unknown[]) => {
-        paintCalls += 1;
-      };
-    },
-    set(t, prop: string, v) {
-      t[prop] = v;
-      return true;
-    },
-  }) as unknown as CanvasRenderingContext2D;
-}
-
-const W = 720;
-const H = 280;
-let liveObservers = 0;
-let observed = 0;
-const observers: FakeRO[] = [];
-class FakeRO {
-  private targets = new Set<Element>();
-  constructor(private readonly cb: ResizeObserverCallback) {
-    liveObservers += 1;
-    observers.push(this);
-  }
-  observe(t: Element): void {
-    if (!this.targets.has(t)) observed += 1;
-    this.targets.add(t);
-  }
-  unobserve(t: Element): void {
-    if (this.targets.delete(t)) observed -= 1;
-  }
-  disconnect(): void {
-    observed -= this.targets.size;
-    this.targets.clear();
-    liveObservers -= 1;
-  }
-  fire(): void {
-    if (this.targets.size > 0) this.cb([], this as unknown as ResizeObserver);
-  }
-}
-
-const restore: (() => void)[] = [];
-let frameId = 0;
-const frames = new Map<number, FrameRequestCallback>();
-const origAdd = EventTarget.prototype.addEventListener;
-const origRem = EventTarget.prototype.removeEventListener;
-// Installed at module level so the first-paint measurements (taken at collection) see them too.
-{
-  const proto = HTMLCanvasElement.prototype as unknown as { getContext: unknown };
-  const orig = proto.getContext;
-  proto.getContext = function getContext() {
-    return fakeContext();
-  };
-  restore.push(() => (proto.getContext = orig));
-  for (const [prop, v] of [
-    ["clientWidth", W],
-    ["clientHeight", H],
-  ] as const) {
-    const desc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, prop);
-    Object.defineProperty(HTMLElement.prototype, prop, { configurable: true, get: () => v });
-    restore.push(() => {
-      if (desc !== undefined) Object.defineProperty(HTMLElement.prototype, prop, desc);
-    });
-  }
-  const g = globalThis as unknown as Record<string, unknown>;
-  const ro = g["ResizeObserver"];
-  g["ResizeObserver"] = FakeRO;
-  restore.push(() => (g["ResizeObserver"] = ro));
-  // rAF runs synchronously on demand (flushFrames) so tests can count paints deterministically.
-  const raf = g["requestAnimationFrame"];
-  const caf = g["cancelAnimationFrame"];
-  g["requestAnimationFrame"] = (cb: FrameRequestCallback) => {
-    frames.set(++frameId, cb);
-    return frameId;
-  };
-  g["cancelAnimationFrame"] = (id: number) => frames.delete(id);
-  restore.push(() => {
-    g["requestAnimationFrame"] = raf;
-    g["cancelAnimationFrame"] = caf;
-  });
-}
-afterAll(() => {
-  for (const r of restore.splice(0).reverse()) r();
-});
+const restoreEnv = installRendererEnv();
+afterAll(() => restoreEnv());
 afterEach(() => {
   document.body.replaceChildren();
   vi.restoreAllMocks();
 });
-
-function flushFrames(): void {
-  const list = [...frames.values()];
-  frames.clear();
-  for (const cb of list) cb(0);
-}
+const origAdd = EventTarget.prototype.addEventListener;
+const origRem = EventTarget.prototype.removeEventListener;
 
 // ---- fixtures ----
 
@@ -134,13 +38,13 @@ const meta = { asOf: "2026-12-07T21:00:00Z", queryHash: "test" };
 const barArrow = (): ArrayBuffer =>
   buildArrow(
     { category: utf8(["Sector A", "Sector B", "Sector C", "Sector D"]), total: f64([0.12, -0.05, 0.3, 0.02]), max: f64([0.4, 0.1, 0.5, 0.2]) },
-    { ...meta, render: { mode: "grouped", format: "pct", series: [{ column: "total", label: "Total" }, { column: "max", label: "Max" }], guides: [{ value: 0.08, label: "Benchmark" }] } },
+    { ...meta, render: { format: "pct", series: [{ column: "total", label: "Total" }, { column: "max", label: "Max" }], guides: [{ value: 0.08, label: "Benchmark" }] } },
   );
 const lineArrow = (): ArrayBuffer => {
   const x = Array.from({ length: 161 }, (_, i) => -0.5 + i / 100);
   return buildArrow(
     { x: f64(x), a: f64(x.map((v) => Math.exp(-((v - 0.1) ** 2) / 0.02))), b: f64(x.map((v) => Math.exp(-((v + 0.1) ** 2) / 0.01))), c: f64(x.map((v) => Math.exp(-((v - 0.3) ** 2) / 0.03))) },
-    { ...meta, render: { xFormat: "pct", series: [{ column: "a", label: "Total", fill: true }, { column: "b", label: "Min" }, { column: "c", label: "Max", dashed: true }] } },
+    { ...meta, render: { xFormat: "pct", series: [{ column: "a", label: "Total", fill: true }, { column: "b", label: "Min" }, { column: "c", label: "Max", dash: "dashed" }] } },
   );
 };
 const radarArrow = (): ArrayBuffer =>
@@ -163,32 +67,70 @@ function mount(r: OutputRenderer, arrow: ArrayBuffer, onSelect?: (s: { key: stri
 
 // ---- tests ----
 
-describe("first-paint budgets (SPEC-0016 §5)", () => {
-  const BUDGET: Readonly<Record<string, number>> = { Bar: 30, Line: 30, Radar: 30, Choropleth: 60 };
-  // One warm-up render of an unrelated Bar fixture loads the shared Arrow decode / formatting code
-  // (module JIT, Intl formatters); the world outline is NOT warmed, so Choropleth includes its
-  // first decode as §5 requires.
-  const warm = BAR_RENDERER.render(document.createElement("div"), radarArrow(), {});
-  warm.dispose();
-  for (const [name, renderer, fixture] of CASES) {
-    // Each sample is a full first paint of a fresh renderer instance. Choropleth: the first mount
-    // only (it includes the one-time outline decode); others: best of 3 (scheduler noise).
-    const samples: number[] = [];
-    for (let i = 0; i < (renderer === CHOROPLETH_RENDERER ? 1 : 3); i += 1) {
-      const arrow = fixture();
-      const box = document.createElement("div");
-      const t0 = performance.now();
-      const h = renderer.render(box, arrow, {});
-      samples.push(performance.now() - t0);
+// Work-done bounds of a first paint (SPEC-0016 §5 first-paint budgets, A1.1 P-6 method). Each bound
+// is the measured value of the fixture with headroom; a regression that adds a paint pass, a draw
+// loop over hidden data, extra DOM or a forced layout read fails here deterministically.
+/** Paint passes during `render()`: exactly one synchronous paint (no rAF double paint). */
+const FIRST_PAINT_PASSES = 1;
+/** Draw calls (fill/stroke/fillRect/strokeRect/fillText) of one first paint, per renderer. */
+const FIRST_PAINT_MAX_DRAWS: Readonly<Record<string, number>> = { Bar: 60, Line: 64, Radar: 64, Choropleth: 520 };
+/** DOM elements a chart renderer adds to its container on first render. */
+const FIRST_RENDER_MAX_NODES = 28;
+/** getBoundingClientRect + offset* reads during a first paint (no forced layout). */
+const FIRST_PAINT_LAYOUT_READS = 0;
+/** clientWidth/clientHeight reads per paint pass (the plot size, read once each). */
+const CLIENT_READS_PER_PASS = 2;
+/** Draw calls of a hidden chart on resize / update (paused). */
+const HIDDEN_DRAWS = 0;
+
+describe("first paint: deterministic work done (SPEC-0016 §5, A1.1 P-6)", () => {
+  it.each(CASES)("%s: one paint pass, bounded draw calls and DOM, no forced layout read", (name, renderer, fixture) => {
+    const arrow = fixture();
+    const box = document.createElement("div");
+    document.body.append(box);
+    const before = document.body.querySelectorAll("*").length;
+    resetCounters();
+    const h = renderer.render(box, arrow, {});
+    const work = { passes: counters.passes, draws: counters.draws, rectReads: counters.rectReads, offsetReads: counters.offsetReads, clientReads: counters.clientReads };
+    const nodes = document.body.querySelectorAll("*").length - before;
+    expect(work.passes, `${name} paint passes`).toBe(FIRST_PAINT_PASSES);
+    expect(work.draws, `${name} draw calls`).toBeGreaterThan(10);
+    expect(work.draws, `${name} draw calls`).toBeLessThanOrEqual(FIRST_PAINT_MAX_DRAWS[name] ?? 0);
+    expect(work.rectReads + work.offsetReads, `${name} forced layout reads`).toBe(FIRST_PAINT_LAYOUT_READS);
+    expect(work.clientReads, `${name} size reads`).toBeLessThanOrEqual(CLIENT_READS_PER_PASS * FIRST_PAINT_PASSES);
+    expect(nodes, `${name} DOM nodes`).toBeLessThanOrEqual(FIRST_RENDER_MAX_NODES);
+    // No frame is left queued after the synchronous first paint.
+    expect(frames.size).toBe(0);
+    h.dispose();
+  });
+
+  it("Line: each series is stroked once per paint, over the visible x range only", () => {
+    const x = Array.from({ length: 401 }, (_, i) => -2 + i / 100);
+    const arrow = buildArrow(
+      { x: f64(x), a: f64(x.map((v) => Math.exp(-(v * v)))), b: f64(x.map((v) => Math.exp(-((v - 0.2) ** 2)))) },
+      { ...meta, render: { xRange: [-0.5, 0.5], series: [{ column: "a", label: "A" }, { column: "b", label: "B" }] } },
+    );
+    resetCounters();
+    const { h } = mount(LINE_RENDERER, arrow);
+    // 101 points inside [-0.5, 0.5] of 401: one moveTo + 100 lineTo per series, nothing for the rest.
+    expect(counters.byMethod.get("lineTo") ?? 0).toBeLessThanOrEqual(2 * 100 + 40);
+    expect(counters.byMethod.get("moveTo") ?? 0).toBeLessThanOrEqual(2 + 40);
+    h.dispose();
+  });
+
+  it("a hidden chart does no draw call on resize or update", () => {
+    for (const [name, renderer, fixture] of CASES) {
+      const { h } = mount(renderer, fixture());
+      h.setVisible(false);
+      resetCounters();
+      fireResize();
+      h.update(fixture());
+      flushFrames();
+      expect(counters.draws, name).toBe(HIDDEN_DRAWS);
       h.dispose();
     }
-    const ms = Math.min(...samples);
-    it(`${name} first paint ${ms.toFixed(2)} ms < ${BUDGET[name] ?? 30} ms`, () => {
-      expect(ms).toBeLessThan(BUDGET[name] ?? 30);
-    });
-  }
+  });
 });
-
 describe("world outline", () => {
   it("decodes ISO3-keyed rings within bounds, cached, ≤ 300 KB of source", () => {
     const shapes = worldOutline();
@@ -233,9 +175,9 @@ describe("canvas helpers", () => {
 
 describe.each(CASES)("%s renderer", (_name, renderer, fixture) => {
   it("renders fixture Arrow data (paints, legend for ≥ 2 series)", () => {
-    paintCalls = 0;
+    resetCounters();
     const { box, h } = mount(renderer, fixture());
-    expect(paintCalls).toBeGreaterThan(10);
+    expect(counters.calls).toBeGreaterThan(10);
     expect(box.querySelector("canvas")).not.toBeNull();
     if (renderer !== CHOROPLETH_RENDERER) expect(box.querySelectorAll(".sq-chart__legend-item").length).toBeGreaterThanOrEqual(2);
     h.dispose();
@@ -245,18 +187,18 @@ describe.each(CASES)("%s renderer", (_name, renderer, fixture) => {
     const { h } = mount(renderer, fixture());
     flushFrames();
     h.setVisible(false);
-    paintCalls = 0;
-    for (const o of observers) o.fire();
+    resetCounters();
+    fireResize();
     h.update(fixture());
     flushFrames();
-    expect(paintCalls).toBe(0);
+    expect(counters.calls).toBe(0);
     expect(frames.size).toBe(0);
     h.setVisible(true);
-    expect(paintCalls).toBeGreaterThan(10);
-    paintCalls = 0;
-    for (const o of observers) o.fire();
+    expect(counters.calls).toBeGreaterThan(10);
+    resetCounters();
+    fireResize();
     flushFrames();
-    expect(paintCalls).toBeGreaterThan(10);
+    expect(counters.calls).toBeGreaterThan(10);
     h.dispose();
   });
 
@@ -353,10 +295,10 @@ describe("value formats and label helpers", () => {
 
 describe("chart labelling", () => {
   it("Bar: sparse bars carry value labels; a labelled benchmark guide; legend values follow the keyboard", () => {
-    texts = [];
+    resetCounters();
     const { box, h } = mount(BAR_RENDERER, barArrow());
-    expect(texts).toContain("12.0%");
-    expect(texts.some((t) => t.startsWith("Benchmark"))).toBe(true);
+    expect(counters.texts).toContain("12.0%");
+    expect(counters.texts.some((t) => t.startsWith("Benchmark"))).toBe(true);
     const values = (): string[] => [...box.querySelectorAll(".sq-chart__legend-value")].map((n) => n.textContent ?? "");
     const canvas = box.querySelector("canvas") as HTMLCanvasElement;
     canvas.dispatchEvent(new FocusEvent("focus"));
@@ -367,7 +309,7 @@ describe("chart labelling", () => {
   });
 
   it("Bar histogram: quantile guides, the highlighted bar's tag and a tiered legend", () => {
-    texts = [];
+    resetCounters();
     const cats = Array.from({ length: 20 }, (_, b) => `${b * 5}–${b * 5 + 5}`);
     const arrow = buildArrow(
       { category: utf8(cats), n: f64(cats.map((_, i) => (i * 7) % 5)) },
@@ -385,20 +327,20 @@ describe("chart labelling", () => {
       },
     );
     const { box, h } = mount(BAR_RENDERER, arrow);
-    expect(texts).toEqual(expect.arrayContaining(["Median 52.1", "Demo Co 17 84.3", "Interquartile"]));
+    expect(counters.texts).toEqual(expect.arrayContaining(["Median 52.1", "Demo Co 17 84.3", "Interquartile"]));
     expect([...box.querySelectorAll(".sq-chart__legend-label")].map((n) => n.textContent)).toEqual(["Universe", "Peers", "Demo Co 17 84.3"]);
     h.dispose();
   });
 
   it("Line: clips to xRange with overflow notes, labels x guides, shows notes then hovered values", () => {
-    texts = [];
+    resetCounters();
     const x = Array.from({ length: 101 }, (_, i) => -1 + i / 25);
     const arrow = buildArrow(
       { x: f64(x), a: f64(x.map((v) => Math.exp(-(v * v)))) },
       { ...meta, render: { xFormat: "pct", xRange: [-0.5, 0.5], edges: { right: "3 above +50%" }, xGuides: [{ value: 0.1, label: "Index 10%" }], series: [{ column: "a", label: "Total", note: "median +1.0%" }] } },
     );
     const { box, h } = mount(LINE_RENDERER, arrow);
-    expect(texts).toEqual(expect.arrayContaining(["Index 10%", "3 above +50% ›"]));
+    expect(counters.texts).toEqual(expect.arrayContaining(["Index 10%", "3 above +50% ›"]));
     const value = (): string => box.querySelector(".sq-chart__legend-value")?.textContent ?? "";
     expect(value()).toBe("median +1.0%");
     const canvas = box.querySelector("canvas") as HTMLCanvasElement;
@@ -412,14 +354,14 @@ describe("chart labelling", () => {
   });
 
   it("Radar: each axis label carries the security value and the peer value", () => {
-    texts = [];
+    resetCounters();
     const { h } = mount(RADAR_RENDERER, radarArrow());
-    expect(texts).toEqual(expect.arrayContaining(["VALUE", "80.00", " / 50.00"]));
+    expect(counters.texts).toEqual(expect.arrayContaining(["VALUE", "80.00", " / 50.00"]));
     h.dispose();
   });
 
   it("Choropleth: the tooltip names country, value and known_at; the selected country gets a value tag", async () => {
-    texts = [];
+    resetCounters();
     const arrow = buildArrow(
       { iso3: utf8(["BRA", "USA"]), value: f64([4.6, 2.9]), label: utf8(["Brazil", "United States"]), known_at: date([Date.UTC(2026, 10, 17), Date.UTC(2026, 10, 14)]) },
       { ...meta, render: { scale: "sequential", unit: "%", legendTitle: "CPI inflation, %" } },
@@ -427,7 +369,7 @@ describe("chart labelling", () => {
     const box = document.createElement("div");
     document.body.append(box);
     const h = CHOROPLETH_RENDERER.render(box, arrow, { selected: "BRA" }, () => undefined);
-    expect(texts).toEqual(expect.arrayContaining(["Brazil 4.6%", "CPI INFLATION, %", "No data"]));
+    expect(counters.texts).toEqual(expect.arrayContaining(["Brazil 4.6%", "CPI INFLATION, %", "No data"]));
     const canvas = box.querySelector("canvas") as HTMLCanvasElement;
     canvas.dispatchEvent(new FocusEvent("focus"));
     await new Promise((r) => setTimeout(r, 90));
@@ -486,5 +428,18 @@ describe("Kpi hero tiles", () => {
     expect(box.childElementCount).toBe(0);
     expect(sparkValues("1, 2.5,−3")).toEqual([1, 2.5, -3]);
     expect(sparkValues([1, 2])).toEqual([1, 2]);
+  });
+});
+
+describe("text that may truncate carries its full text (nit 11)", () => {
+  it("Kpi captions (ellipsis in tiles) expose their full text as a title", () => {
+    const box = document.createElement("div");
+    document.body.append(box);
+    const long = "Demo Co 17 · DMO17 · a caption long enough to be cut in a narrow tile";
+    const h = KPI_RENDERER.render(box, buildArrow({ label: utf8(["Final score"]), value: f64([84.3]), sub: utf8([long]), delta: utf8(["+1.0 vs Nov"]) }, meta), {});
+    const cap = box.querySelector(".sq-out-kpi__sub") as HTMLElement;
+    expect(cap.textContent).toBe(long);
+    expect(cap.title).toBe(long);
+    h.dispose();
   });
 });

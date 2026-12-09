@@ -3,10 +3,13 @@
 // `value` (F64), optional `label` (Utf8, e.g. the country name) and `known_at` (date, shown in the
 // tooltip). Options: `scale: "sequential" | "diverging"` (the --heat ramp; diverging is centred on
 // `mid`, default 0), `unit`, `format`, `legendTitle` (title over the scale bar), `selected` (ISO3
-// drawn with an accent outline and a value tag). Click / Enter selects the ISO3.
+// drawn with an accent outline and a value tag). Click / Enter selects the ISO3. Options are read
+// only through `sanitizeOptions("Choropleth", …)`.
 import { readToken } from "../../../../ui";
 import { decodeArrow, numbers, renderOptions, strings } from "../../shared/arrow";
 import type { OutputRenderer } from "../contracts";
+import { mergedOptions } from "./options";
+import { TABLE_RENDERER } from "./table";
 import { type CountryShape, OUTLINE_BOUNDS, worldOutline } from "../../shared/world/outline";
 import { type PlotModel, type Rgba, type ValueFormat, axisTitle, cssColor, fmtOpt, fmtValue, font, mix, mountCanvasChart, parseColor, valueTag } from "./canvas";
 
@@ -25,8 +28,7 @@ interface ChoroData {
 
 function parse(buf: ArrayBuffer, base: Readonly<Record<string, unknown>>): ChoroData {
   const t = decodeArrow(buf);
-  const o = { ...base, ...renderOptions(t.metadata) };
-  if (base["selected"] !== undefined) o["selected"] = base["selected"];
+  const o: Readonly<Record<string, unknown>> = mergedOptions("Choropleth", base, renderOptions(t.metadata));
   const iso3 = strings(t, "iso3").map((s) => s.toUpperCase());
   const hasLabel = t.columns.some((c) => c.name === "label");
   const known = t.columns.find((c) => c.name === "known_at");
@@ -283,14 +285,18 @@ function choroModel(data: ChoroData): PlotModel {
 export const CHOROPLETH_RENDERER: OutputRenderer = {
   kind: "Choropleth",
   render(container, arrow, options, onSelect) {
+    let current = arrow;
     const chart = mountCanvasChart(
       container,
-      { kind: "choropleth", label: "World map", onSelect: onSelect === undefined ? undefined : (key) => onSelect({ key }) },
+      { kind: "choropleth", label: "World map", onSelect: onSelect === undefined ? undefined : (key) => onSelect({ key }), data: () => current, table: TABLE_RENDERER },
       choroModel(parse(arrow, options)),
       [],
     );
     return {
-      update: (buf) => chart.setModel(choroModel(parse(buf, options)), []),
+      update: (buf) => {
+        current = buf;
+        chart.setModel(choroModel(parse(buf, options)), []);
+      },
       setVisible: (v) => chart.setVisible(v),
       dispose: () => chart.dispose(),
     };

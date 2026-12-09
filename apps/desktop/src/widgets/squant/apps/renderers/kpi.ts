@@ -9,6 +9,7 @@ import { Sparkline, StatFigure, type Tone, fmtNumber } from "../../../../ui";
 import { type DecodedTable, decodeArrow, strings } from "../../shared/arrow";
 import { el } from "../../shared/dom";
 import type { OutputRenderer } from "../contracts";
+import { sanitizeOptions } from "./options";
 
 const TONES: ReadonlySet<string> = new Set(["up", "down", "neutral", "accent", "warn"]);
 
@@ -37,7 +38,8 @@ export const KPI_RENDERER: OutputRenderer = {
     const root = el("div", "sq-out-kpi");
     container.append(root);
     let parts: { destroy(): void }[] = [];
-    const size = options["size"] === "h3" ? "h3" : "h2";
+    const o = sanitizeOptions("Kpi", options);
+    const size = o.size === "h3" ? "h3" : "h2";
     const paint = (buf: ArrayBuffer): void => {
       for (const f of parts) f.destroy();
       parts = [];
@@ -50,7 +52,7 @@ export const KPI_RENDERER: OutputRenderer = {
       const sparkCol = t.columns.find((c) => c.name === "spark");
       const sparkLabels = optStrings(t, "spark_label");
       const values = t.columns.find((c) => c.name === "value")?.values ?? [];
-      const tiles = options["tiles"] !== false && (deltas !== undefined || sparkCol !== undefined);
+      const tiles = o.tiles !== false && (deltas !== undefined || sparkCol !== undefined);
       root.classList.toggle("sq-out-kpi--tiles", tiles);
       root.replaceChildren();
       labels.forEach((lab, i) => {
@@ -65,9 +67,15 @@ export const KPI_RENDERER: OutputRenderer = {
         const main = el("div", "sq-out-kpi__main");
         main.append(fig.el);
         const sub = subs?.[i];
-        if (sub !== undefined && sub !== "") main.append(el("div", "sq-out-kpi__sub", sub));
+        // The caption may truncate in a tile: its full text is its title.
+        const caption = (): HTMLElement => {
+          const n = el("div", "sq-out-kpi__sub", sub);
+          n.title = sub ?? "";
+          return n;
+        };
+        if (sub !== undefined && sub !== "") main.append(caption());
         cell.append(tiles ? main : fig.el);
-        if (!tiles && sub !== undefined && sub !== "") cell.append(el("div", "sq-out-kpi__sub", sub));
+        if (!tiles && sub !== undefined && sub !== "") cell.append(caption());
         const spark = sparkValues(sparkCol?.values[i]);
         if (tiles && spark.length >= 2) {
           const box = el("div", "sq-out-kpi__spark");

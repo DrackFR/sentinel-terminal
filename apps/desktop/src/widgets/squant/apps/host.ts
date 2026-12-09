@@ -42,6 +42,8 @@ export interface Mounted {
 }
 
 const MAIN_VIEW = "main";
+/** Page-unique ids for output titles/subtitles (charts are named by them). */
+let outputSeq = 0;
 /** Accordion state per panel (survives remounts within the session). */
 const collapsedByPanel = new Map<string, Set<string>>();
 
@@ -184,14 +186,20 @@ export function mountDotApp(container: HTMLElement, shell: SquantShell, opts: Do
         const area = layout?.areas[o.id];
         if (area !== undefined) frame.style.setProperty("grid-area", area);
         const head = el("header", "sq-out__head");
+        outputSeq += 1;
         const title = el("span", "sq-out__title", o.title ?? o.id);
         title.title = o.title ?? o.id;
+        title.id = `sq-out-${outputSeq}-title`;
+        // The subtitle may truncate: its full text is also its title (set with the text).
         const sub = el("span", "sq-out__sub");
+        sub.id = `sq-out-${outputSeq}-sub`;
         head.append(title, sub);
         const meta = el("span", "sq-out__meta");
         head.append(meta);
         if (o.select_param !== undefined && o.select_param !== null) head.append(el("span", "sq-out__hint", "Click to select"));
         const body = el("div", "sq-out__body");
+        // Chart renderers name their focus stop by the output title and subtitle (a11y.ts).
+        body.dataset["sqLabelledby"] = `${title.id} ${sub.id}`;
         body.append(skeleton(o.kind));
         frame.append(head, body);
         v.el.append(frame);
@@ -335,7 +343,10 @@ export function mountDotApp(container: HTMLElement, shell: SquantShell, opts: Do
     slot.unavailable = undefined;
     slot.body.replaceChildren();
     slot.meta.textContent = `${rows.toLocaleString("en-US")} rows`;
-    slot.sub.textContent = subtitleMeta(meta) ?? "";
+    const subtitle = subtitleMeta(meta) ?? "";
+    slot.sub.textContent = subtitle;
+    if (subtitle !== "") slot.sub.title = subtitle;
+    else slot.sub.removeAttribute("title");
     const r = rendererFor(slot.spec.kind);
     if (r === undefined) {
       const st = Statement({ lead: "renderer unavailable", rest: `· ${rows.toLocaleString("en-US")} rows`, size: "sm" });

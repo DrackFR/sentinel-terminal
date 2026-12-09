@@ -154,22 +154,30 @@ export type TableFormat = (typeof TABLE_FORMATS)[number];
 /** Tone token names usable by `tone` / `tones` options. */
 export const TONE_TOKENS = ["up", "down", "accent", "warn", "neutral", "muted"] as const;
 export type ToneToken = (typeof TONE_TOKENS)[number];
-/** A colour given as a token name: "accent", "up", "down", "warn", "muted", "text", "series-1" … "series-8". */
-export type ColorToken = string;
+/** Colour token names usable by a `color` option (closed list; never a CSS colour literal). */
+export const COLOR_TOKENS = ["series-1", "series-2", "series-3", "series-4", "series-5", "series-6", "series-7", "series-8", "accent", "up", "down", "text-muted", "text-ghost"] as const;
+export type ColorToken = (typeof COLOR_TOKENS)[number];
+/** Line patterns (distinguish series without relying on colour). */
+export const DASH_STYLES = ["solid", "dashed", "dotted"] as const;
+export type DashStyle = (typeof DASH_STYLES)[number];
 
 export interface TableColumnOptions {
   readonly label?: string;
   readonly format?: TableFormat;
   readonly hidden?: boolean;
+  /** Grid track: `88px`, `12%`, `1.3fr`, `minmax(0, 1.3fr)` or `auto`. */
   readonly width?: string;
+  /** Up/down text by sign (and up/down fills on a diverging `bar`; without it a bar is neutral). */
   readonly tone?: "signed";
+  /** Tone by cell text, e.g. `{ "Bullish": "up" }`. */
   readonly tones?: Readonly<Record<string, ToneToken>>;
   readonly bar?: boolean | { readonly min?: number; readonly max?: number; readonly diverging?: boolean };
 }
 export interface TableRenderOptions {
   readonly columns?: Readonly<Record<string, TableColumnOptions>>;
-  readonly heat?: { readonly columns: readonly string[]; readonly scale: "diverging" | "sequential"; readonly range?: number; readonly mid?: number };
+  readonly heat?: { readonly columns: readonly string[]; readonly scale?: "diverging" | "sequential"; readonly range?: number; readonly mid?: number };
   readonly matrix?: boolean;
+  /** Compact line chart of the rows above the table (value format: the first series' column `format`). */
   readonly chart?: { readonly x: string; readonly series: readonly LineSeriesOptions[] };
   readonly selected?: string;
   readonly size?: "xs";
@@ -181,7 +189,7 @@ export interface TimeSeriesSeriesOptions {
   readonly type?: "line" | "area" | "candle" | "histogram" | "band";
   readonly pane?: 0 | 1 | 2;
   readonly color?: ColorToken;
-  readonly dash?: boolean;
+  readonly dash?: DashStyle;
   /** `band`: the column of the lower edge. */
   readonly lower?: string;
   /** `histogram`: up/down colour by sign. */
@@ -203,6 +211,11 @@ export interface CategorySeriesOptions {
   readonly column: string;
   readonly label?: string;
   readonly color?: ColorToken;
+  /** Legend text shown when nothing is hovered (e.g. "avg 61.2"). */
+  readonly note?: string;
+}
+export interface RadarSeriesOptions extends CategorySeriesOptions {
+  readonly dash?: DashStyle;
 }
 export interface ValueGuide {
   readonly value: number;
@@ -212,8 +225,10 @@ export interface ValueGuide {
 export interface BarRenderOptions {
   readonly series?: readonly CategorySeriesOptions[];
   readonly guides?: readonly ValueGuide[];
+  /** Maps the category bands evenly onto a numeric axis (histograms). */
   readonly range?: readonly [number, number];
-  readonly marked?: readonly string[];
+  /** A second emphasis tier (e.g. sector peers) in tiered (highlight) mode. */
+  readonly marked?: { readonly categories: readonly string[]; readonly label?: string };
   readonly mode?: "stacked";
   readonly signed?: boolean;
   readonly highlight?: string;
@@ -231,12 +246,16 @@ export interface LineSeriesOptions {
   readonly column: string;
   readonly label?: string;
   readonly color?: ColorToken;
-  readonly dash?: boolean;
+  readonly dash?: DashStyle;
+  /** Area fill fading to transparent under the line. */
+  readonly fill?: boolean;
+  readonly note?: string;
 }
 export interface LineRenderOptions {
   readonly series?: readonly LineSeriesOptions[];
   readonly xRange?: readonly [number, number];
-  readonly edges?: boolean;
+  /** Overflow notes drawn at the clipped edges of `xRange`. */
+  readonly edges?: { readonly left?: string; readonly right?: string };
   readonly xLabel?: string;
   readonly yLabel?: string;
   readonly xFormat?: ChartFormat;
@@ -250,7 +269,7 @@ export interface LineRenderOptions {
 }
 
 export interface RadarRenderOptions {
-  readonly series?: readonly CategorySeriesOptions[];
+  readonly series?: readonly RadarSeriesOptions[];
   readonly min?: number;
   readonly max?: number;
   readonly format?: ChartFormat;

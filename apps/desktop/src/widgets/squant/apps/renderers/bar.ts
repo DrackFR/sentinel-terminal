@@ -1,18 +1,23 @@
 // `Bar` renderer (SPEC-0016 §4.5): categorical Canvas 2D bars, grouped or stacked, vertical or
 // horizontal. Arrow shape: `category` (Utf8) + one numeric column per series. Options:
 //   series: [{ column, label, color?, note? }]   (default: every numeric column)
-//   mode: "grouped" | "stacked", horizontal, format (value format), yLabel (value-axis title)
+//   mode: "stacked" (default grouped), horizontal, format (value format), yLabel (value-axis title)
 //   signed: true          one series coloured by sign with --up / --down
-//   highlight: "<cat>"    accent bar, others neutral; highlightLabel: text tag above it
-//   marked: { categories: [...], label }   a second emphasis tier (e.g. sector peers)
+//   highlight: "<cat>"    accent bar, others neutral; highlightLabel: text tag above it. With
+//                         mode "stacked" the segments keep their series colours (e.g. a peer
+//                         segment stacked on the universe) and the highlight adds the tag only.
+//   marked: { categories: [...], label }   a second emphasis tier (grouped mode only)
 //   guides: [{ value, label }]             dashed value reference lines (e.g. a benchmark)
 //   range: [lo, hi]       maps the category bands evenly onto a numeric axis (histograms), so
 //   xGuides: [{ value, label, tone? }] and xBands: [{ from, to, label }] can mark quantiles / means
 //   labels: boolean       value labels on the bars (default: auto when the bars are sparse)
-// Click/Enter selects the category; the legend shows the hovered category's values.
+// Click/Enter selects the category; the legend shows the hovered category's values. Options are read
+// only through `sanitizeOptions("Bar", …)`.
 import { readToken } from "../../../../ui";
 import { decodeArrow, renderOptions, strings } from "../../shared/arrow";
 import type { OutputRenderer } from "../contracts";
+import { mergedOptions } from "./options";
+import { TABLE_RENDERER } from "./table";
 import {
   type LegendItem,
   type PlotModel,
@@ -60,8 +65,7 @@ interface BarData {
 
 function parse(buf: ArrayBuffer, base: Readonly<Record<string, unknown>>): BarData {
   const t = decodeArrow(buf);
-  const o = { ...base, ...renderOptions(t.metadata) };
-  if (base["selected"] !== undefined) o["selected"] = base["selected"];
+  const o: Readonly<Record<string, unknown>> = mergedOptions("Bar", base, renderOptions(t.metadata));
   const catCol = t.columns.find((c) => c.name === "category") ?? t.columns.find((c) => !c.numeric);
   const categories = catCol !== undefined ? strings(t, catCol.name) : [];
   let specs = seriesOpts(o["series"]).filter((s) => t.columns.some((c) => c.name === s.column && c.numeric));
@@ -119,7 +123,8 @@ function barModel(data: BarData): { model: PlotModel; legend: LegendItem[] } {
   const k = data.series.length;
   let bands: Box[] = [];
   let rect: Rect = { x: 0, y: 0, w: 0, h: 0 };
-  const tiered = data.highlight !== undefined || data.marked !== undefined;
+  // Tiered colouring (by category) applies to grouped bars; stacked segments keep series colours.
+  const tiered = !data.stacked && (data.highlight !== undefined || data.marked !== undefined);
 
   const domain = (): [number, number] => {
     let lo = 0;
@@ -164,12 +169,14 @@ function barModel(data: BarData): { model: PlotModel; legend: LegendItem[] } {
   const tip = (i: number): string => {
     const cat = data.categories[i] ?? "";
     const parts = data.series.map((s) => `${k > 1 ? `${s.label} ` : ""}${fmtValue(s.values[i] ?? Number.NaN, data.format)}${k === 1 && s.label !== "" ? ` ${s.label.toLowerCase()}` : ""}`);
+    if (data.stacked && k > 1) parts.push(`total ${fmtValue(data.series.reduce((a, s) => a + (Number.isFinite(s.values[i] ?? Number.NaN) ? (s.values[i] as number) : 0), 0), data.format)}`);
     const extra = cat === data.highlight && data.highlightLabel !== "" ? ` · ${data.highlightLabel}` : data.marked?.categories.has(cat) === true ? ` · ${data.marked.label}` : "";
     return `${cat} · ${parts.join(" · ")}${extra}`;
   };
 
   const model: PlotModel = {
     count: () => n,
+    empty: () => n === 0 || k === 0 || data.series.every((s) => s.values.every((v) => !Number.isFinite(v))),
     key: (i) => data.categories[i],
     tip,
     anchor: (i) => {
@@ -316,7 +323,7 @@ function barModel(data: BarData): { model: PlotModel; legend: LegendItem[] } {
             if (data.horizontal) labels.push({ text, x: v < 0 ? lo2 - 4 : lo2 + len + 4, y: start + barLen / 2, neg: v < 0, token: tone });
             else labels.push({ text, x: start + barLen / 2, y: v < 0 ? lo2 + len + 3 : lo2 - 3, neg: v < 0, token: tone });
           }
-          if (cat === data.highlight && !data.horizontal) highlightTop = { x: start + barLen / 2, y: lo2 };
+          if (cat === data.highlight && !data.horizontal) highlightTop = { x: start + barLen / 2, y: Math.min(highlightTop?.y ?? Number.POSITIVE_INFINITY, lo2) };
         });
         if (st.focused && st.focus === i) {
           const b = bands[i] as Box;
@@ -448,10 +455,17 @@ function barModel(data: BarData): { model: PlotModel; legend: LegendItem[] } {
 export const BAR_RENDERER: OutputRenderer = {
   kind: "Bar",
   render(container, arrow, options, onSelect) {
+    let current = arrow;
     const first = barModel(parse(arrow, options));
-    const chart = mountCanvasChart(container, { kind: "bar", label: "Bar chart", onSelect: onSelect === undefined ? undefined : (key) => onSelect({ key }) }, first.model, first.legend);
+    const chart = mountCanvasChart(
+      container,
+      { kind: "bar", label: "Bar chart", onSelect: onSelect === undefined ? undefined : (key) => onSelect({ key }), data: () => current, table: TABLE_RENDERER },
+      first.model,
+      first.legend,
+    );
     return {
       update(buf) {
+        current = buf;
         const next = barModel(parse(buf, options));
         chart.setModel(next.model, next.legend);
       },

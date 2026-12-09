@@ -2,15 +2,17 @@
 // on synthetic GBM paths (one common market factor). Williams %R rule: enter when %R crosses up
 // through `entry_level`, exit when it crosses down through `exit_level` or the trailing stop hits.
 // Metrics per security and per sector; KDE (Gaussian, Scott bandwidth) of total / max / min return.
-// The backtest window ends at `as_of` at the latest (Rule D3).
-import { buildArrow, date, f64, utf8, weekdays } from "../arrow";
+// Point in time (Rule D3): prices run day by day on a fixed weekday calendar from Jan 2015 (own
+// seeded streams), cut at the last weekday visible at `as_of` (midnight rule); the `start`…`end`
+// window is a slice of that history and never moves with the as_of.
+import { buildArrow, date, f64, utf8 } from "../arrow";
 import { mulberry32, normal, round, uniform } from "../prng";
 import { DEMO_INDEX, SECTORS, demoEquities } from "../universe";
-import { clampWindow } from "./calendar";
-import { runMeta, sub } from "./meta";
-import { fridays, gbmPath, kde, linspace, mean, median, quantile, seedOf, std } from "./series";
+import { dateWindow, visibleWeekdays } from "./calendar";
+import { emptyRun, queryHash, runMeta, sub } from "./meta";
+import { gbmPath, isoDate, kde, linspace, mean, median, quantile, std } from "./series";
 import { OSCBT_SPEC } from "./specs";
-import { type DemoAppDef, type DemoOutput, param, shortHash } from "./types";
+import { type DemoAppDef, type DemoOutput, param } from "./types";
 
 export interface BacktestMetrics {
   readonly initial_value: number;
@@ -60,6 +62,25 @@ const MEASURES = [
 const pctText = (v: number): string => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v * 100).toFixed(1)}%`;
 
 const INITIAL = 1000;
+/** Fixed origin of every price path; daily step. */
+const ORIGIN = Date.UTC(2015, 0, 1);
+const DT = 1 / 252;
+
+/**
+ * Overflow notes of a clipped density view, one per series and edge: the number of that series'
+ * values outside the view and its own extreme, e.g. "Max return 3 above, to +240.0%".
+ */
+export function overflowNotes(series: readonly { readonly label: string; readonly values: readonly number[] }[], view: readonly [number, number]): { left: string; right: string } {
+  const left: string[] = [];
+  const right: string[] = [];
+  for (const s of series) {
+    const below = s.values.filter((v) => v < view[0]);
+    const above = s.values.filter((v) => v > view[1]);
+    if (below.length > 0) left.push(`${s.label} ${below.length} below, to ${pctText(Math.min(...below))}`);
+    if (above.length > 0) right.push(`${s.label} ${above.length} above, to ${pctText(Math.max(...above))}`);
+  }
+  return { left: left.join(" · "), right: right.join(" · ") };
+}
 
 /** Williams %R over `n` bars (NaN until the window is full). */
 export function williamsR(high: readonly number[], low: readonly number[], close: readonly number[], n: number): number[] {
@@ -81,7 +102,7 @@ interface RunResult {
   readonly metrics: BacktestMetrics;
 }
 
-function backtest(close: readonly number[], wr: readonly number[], entry: number, exit: number, stopPct: number, periodsPerYear: number): RunResult {
+function backtest(close: readonly number[], wr: readonly number[], entry: number, exit: number, stopPct: number, periodsPerYear: number, prevBefore = Number.NaN): RunResult {
   let cash = INITIAL;
   let shares = 0;
   let peak = 0;
@@ -90,7 +111,7 @@ function backtest(close: readonly number[], wr: readonly number[], entry: number
   const signals: string[] = [];
   for (let i = 0; i < close.length; i += 1) {
     const c = close[i] ?? 0;
-    const prev = wr[i - 1] ?? Number.NaN;
+    const prev = i === 0 ? prevBefore : (wr[i - 1] ?? Number.NaN);
     const cur = wr[i] ?? Number.NaN;
     let sig = "";
     if (shares === 0 && Number.isFinite(prev) && prev < entry && cur >= entry) {
@@ -145,37 +166,76 @@ export const OSCBT_APP: DemoAppDef = {
   templateId: "oscillator-backtest",
   generate(params, ctx) {
     const eq = demoEquities(40, 6);
-    const { start, end } = clampWindow(param(params, "start", "2021-12-07"), param(params, "end", "2026-12-07"), ctx.asOf);
+    const startIso = param(params, "start", "2021-12-07");
+    const endIso = param(params, "end", "2026-12-07");
     const weekly = param(params, "periodicity", "weekly") === "weekly";
     const period = Math.max(2, Math.round(param(params, "period", 14)));
     const entry = param(params, "entry_level", -80);
     const exit = param(params, "exit_level", -20);
     const stop = param(params, "trailing_stop_pct", 10);
-    const daily = weekdays(start, end);
-    const times = weekly ? fridays(daily) : daily;
+    const qh = queryHash("OSCBT", ctx.asOf, [startIso, endIso, weekly, period, entry, exit, stop]);
     const ppy = weekly ? 52 : 252;
-    const dt = 1 / ppy;
-    const n = times.length;
 
-    // Market factor and benchmark (same seed → same paths for any rule parameters).
-    const frng = mulberry32(ctx.seed + (seedOf(`${start}|${end}|${weekly}`) % 100_000));
-    const factor = Array.from({ length: n }, () => normal(frng));
-    const bench = gbmPath(frng, n, { s0: 100, mu: 0.07, sigma: 0.16, dt, factor, beta: 1.65 });
-    const benchEquity = bench.map((p) => round((p / (bench[0] ?? 1)) * INITIAL, 2));
+    // Fixed daily calendar from ORIGIN cut at the last weekday visible at as_of (midnight rule).
+    // Market factor, benchmark and every security path are drawn day by day from their own
+    // streams, so a price at a date never depends on the as_of, the window or the periodicity.
+    const daily = visibleWeekdays(ORIGIN, ctx.asOf);
+    const N = daily.length;
+    // One stream per path and per use (each draws once per day in calendar order), so a longer
+    // calendar only appends draws and never shifts the earlier ones.
+    const frng = mulberry32(ctx.seed);
+    const factor = Array.from({ length: N }, () => normal(frng));
+    const benchDaily = gbmPath(mulberry32(ctx.seed + 1), N, { s0: 100, mu: 0.07, sigma: 0.16, dt: DT, factor, beta: 1.65 });
+    const paths = eq.map((_, i) => {
+      const r = mulberry32(ctx.seed + 104_729 * (i + 1));
+      const sigma = uniform(r, 0.18, 0.42);
+      const s0 = uniform(r, 20, 180);
+      const mu = normal(r, 0.06, 0.07);
+      const beta = uniform(r, 0.6, 1.4);
+      const close = gbmPath(r, N, { s0, mu, sigma, dt: DT, factor, beta });
+      const rr = mulberry32(ctx.seed + 104_729 * (i + 1) + 7);
+      const high: number[] = [];
+      const low: number[] = [];
+      for (const c of close) {
+        high.push(c + c * Math.abs(normal(rr, 0, sigma * Math.sqrt(DT) * 0.6)));
+        low.push(c - c * Math.abs(normal(rr, 0, sigma * Math.sqrt(DT) * 0.6)));
+      }
+      return { close, high, low };
+    });
+    // Bars of the chosen periodicity over the whole visible history: daily, or Friday-closing
+    // weeks (high/low over the week). A week is a bar once its Friday is visible.
+    const fridayIdx = daily.flatMap((t, i) => (new Date(t).getUTCDay() === 5 ? [i] : []));
+    const barIdx = weekly ? fridayIdx : daily.map((_, i) => i);
+    const barTimes = barIdx.map((i) => daily[i] ?? 0);
+    const agg = (xs: readonly number[], pick: (a: number, b: number) => number): number[] =>
+      barIdx.map((end, k) => {
+        const from = k === 0 ? Math.max(0, end - 4) : (barIdx[k - 1] ?? 0) + 1;
+        let v = xs[end] ?? Number.NaN;
+        for (let j = from; j <= end; j += 1) v = pick(v, xs[j] ?? v);
+        return v;
+      });
+    const win = dateWindow(barTimes, startIso, endIso);
+    const times = barTimes.slice(win.from, win.to);
+    const n = times.length;
+    if (n < 2) return emptyRun(OSCBT_SPEC, runMeta(ctx.asOf, qh), `no ${weekly ? "week" : "day"} of ${startIso} → ${endIso} is visible at this as_of`);
+    const start = isoDate(times[0] ?? 0);
+    const end = isoDate(times[n - 1] ?? 0);
+    const benchBars = barIdx.map((i) => benchDaily[i] ?? 0).slice(win.from, win.to);
+    const benchEquity = benchBars.map((p) => round((p / (benchBars[0] ?? 1)) * INITIAL, 2));
     const benchReturn = (benchEquity[n - 1] ?? INITIAL) / INITIAL - 1;
 
-    const runs = eq.map((_, i) => {
-      const r = mulberry32(ctx.seed + 104_729 * (i + 1) + (seedOf(`${start}|${end}|${weekly}`) % 100_000));
-      const sigma = uniform(r, 0.18, 0.42);
-      const close = gbmPath(r, n, { s0: uniform(r, 20, 180), mu: normal(r, 0.06, 0.07), sigma, dt, factor, beta: uniform(r, 0.6, 1.4) });
-      const range = (c: number): number => c * Math.abs(normal(r, 0, sigma * Math.sqrt(dt) * 0.6));
-      const high = close.map((c) => c + range(c));
-      const low = close.map((c) => c - range(c));
-      const wr = williamsR(high, low, close, period);
-      return { wr, ...backtest(close, wr, entry, exit, stop, ppy) };
+    const runs = paths.map((p) => {
+      const close = barIdx.map((i) => p.close[i] ?? 0);
+      const high = weekly ? agg(p.high, Math.max) : barIdx.map((i) => p.high[i] ?? 0);
+      const low = weekly ? agg(p.low, Math.min) : barIdx.map((i) => p.low[i] ?? 0);
+      // %R over the whole history (a bar's %R never depends on the window), then the window.
+      const wrAll = williamsR(high, low, close, period);
+      const wr = wrAll.slice(win.from, win.to);
+      // The rule sees the bar before the window for its first cross.
+      const prev = wrAll[win.from - 1] ?? Number.NaN;
+      return { wr, ...backtest(close.slice(win.from, win.to), wr, entry, exit, stop, ppy, prev) };
     });
 
-    const qh = shortHash(`OSCBT|${start}|${end}|${weekly}|${period}|${entry}|${exit}|${stop}`);
     const wanted = param(params, "security_detail", "");
     const found = eq.findIndex((e) => e.figi === wanted);
     const di = Math.max(0, found);
@@ -189,7 +249,8 @@ export const OSCBT_APP: DemoAppDef = {
     const minR = runs.map((r) => r.metrics.min_return);
     const all = [...total, ...maxR, ...minR];
     // KDE on a grid over the full sample (so every curve integrates correctly); the view is clipped
-    // to the central mass (2.5th–97.5th percentile of the pooled returns) with overflow notes.
+    // to the central mass (2.5th–97.5th percentile of the pooled returns) with one overflow note per
+    // series and edge: how many of THAT series' values fall outside and its own extreme.
     const lo = Math.min(...all);
     const hi = Math.max(...all);
     const pad = (hi - lo) * 0.04 || 0.1;
@@ -198,8 +259,14 @@ export const OSCBT_APP: DemoAppDef = {
     const cHi = quantile(all, 0.975);
     const cPad = (cHi - cLo) * 0.08;
     const view: [number, number] = [round(cLo - cPad, 4), round(cHi + cPad, 4)];
-    const below = all.filter((v) => v < view[0]).length;
-    const above = all.filter((v) => v > view[1]).length;
+    const edges = overflowNotes(
+      [
+        { label: MEASURES[0].label, values: total },
+        { label: MEASURES[1].label, values: maxR },
+        { label: MEASURES[2].label, values: minR },
+      ],
+      view,
+    );
     const kdeArrow = buildArrow(
       { x: f64(grid.map((g) => round(g, 5))), total: f64(kde(total, grid).map((v) => round(v, 5))), max: f64(kde(maxR, grid).map((v) => round(v, 5))), min: f64(kde(minR, grid).map((v) => round(v, 5))) },
       {
@@ -210,7 +277,7 @@ export const OSCBT_APP: DemoAppDef = {
           yLabel: "Density",
           format: "num1",
           xRange: view,
-          edges: { left: below > 0 ? `${below} below ${pctText(view[0])}` : "", right: above > 0 ? `${above} above ${pctText(view[1])}` : "" },
+          edges,
           xGuides: [{ value: round(benchReturn, 4), label: `${DEMO_INDEX.name} buy & hold ${pctText(benchReturn)}`, tone: "accent" }],
           series: [
             { ...MEASURES[0], fill: true, note: `median ${pctText(median(total))}` },
@@ -232,14 +299,12 @@ export const OSCBT_APP: DemoAppDef = {
       {
         ...sub(meta, `mean per sector · % return · ${span}`),
         render: {
-          mode: "grouped",
           format: "spct",
           series: MEASURES,
           guides: [{ value: round(benchReturn, 4), label: `${DEMO_INDEX.name} buy & hold` }],
         },
       },
     );
-
     // ---- Stock analysis ----
     const stock = buildArrow(
       {
@@ -264,7 +329,7 @@ export const OSCBT_APP: DemoAppDef = {
         render: {
           series: [
             { column: "equity", label: `${eq[di]?.name ?? ""} strategy`, type: "line" },
-            { column: "benchmark", label: DEMO_INDEX.name, type: "line", color: "series-2", dashed: true },
+            { column: "benchmark", label: DEMO_INDEX.name, type: "line", color: "series-2", dash: "dashed" },
             { column: "wr", label: `%R (${period})`, type: "line", pane: 1, color: "series-4", format: "num0" },
           ],
           markers: { column: "signal" },

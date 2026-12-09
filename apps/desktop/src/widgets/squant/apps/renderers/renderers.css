@@ -209,3 +209,59 @@
 .sq-out-table--charted > .ui-table {
   flex: 0 1 auto;
 }
+
+/* Accessibility layer (./a11y.ts): screen-reader-only name and live region, "Open as table". */
+.sq-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+.sq-chart {
+  position: relative;
+}
+.sq-chart__tools {
+  position: absolute;
+  top: 2px;
+  right: 4px;
+  z-index: 4;
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease);
+}
+.sq-chart:hover > .sq-chart__tools,
+.sq-chart:focus-within > .sq-chart__tools,
+.sq-chart.is-table > .sq-chart__tools {
+  opacity: 1;
+}
+.sq-chart.is-table > .sq-chart__tools {
+  position: static;
+  display: flex;
+  justify-content: flex-end;
+  padding: 2px 4px 0;
+}
+.sq-chart__table {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+.sq-chart--timeseries > .sq-chart__plot {
+  outline: none;
+}
+.sq-chart--timeseries > .sq-chart__plot:focus-visible {
+  outline: 1px solid var(--accent-line);
+  outline-offset: -1px;
+}
+.sq-chart__plot[hidden],
+.sq-chart__legend-host[hidden] {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sq-chart__tools {
+    transition: none;
+  }
+}

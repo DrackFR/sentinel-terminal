@@ -2,20 +2,25 @@
 // years of monthly valuation multiples (log-OU around a sector level). For the chosen metric:
 // today's value, own `history_years` mean and z-score, sector median and z-score within the sector.
 // Point in time (Rule D3): every path is generated on a fixed calendar from Jan 2000 with its own
-// seeded stream and cut at the last month end ≤ `as_of`, so a past `as_of` sees exactly the values
-// a later run shows for those months and nothing after.
+// seeded stream and cut at the last month end visible at `as_of` (midnight rule), so a past `as_of`
+// sees exactly the values a later run shows for those months and nothing after. Z-scores are shown
+// as neutral (accent) bars around zero, labelled cheap ← → rich: cheap is not "down".
 import { buildArrow, date, f64, utf8 } from "../arrow";
 import { mulberry32, normal, round } from "../prng";
 import { SECTORS, demoEquities } from "../universe";
-import { asOfMs, monthEndsBetween, monthIndex } from "./calendar";
-import { runMeta, sub } from "./meta";
+import { monthIndex, visibleMonthEnds } from "./calendar";
+import { emptyRun, queryHash, runMeta, sub } from "./meta";
 import { mean, median, seedOf, std, zscoresBy } from "./series";
 import { EQRV_SPEC } from "./specs";
-import { type DemoAppDef, type DemoOutput, param, shortHash } from "./types";
+import { type DemoAppDef, type DemoOutput, param } from "./types";
 
 const LEVELS: Readonly<Record<string, readonly [number, number]>> = { "P/E": [11, 28], "P/B": [1.1, 4.8], "EV/EBITDA": [6, 16] };
 const MONTHS = 120;
-const ORIGIN = "2000-01-01";
+const ORIGIN = Date.UTC(2000, 0, 1);
+/** Z columns: neutral diverging bars (no market colours), ±2.5σ full scale. */
+const Z_BAR = { diverging: true, min: -2.5, max: 2.5 } as const;
+/** Legend of the z columns (cheap = below its own history or its sector). */
+export const EQRV_Z_LEGEND = "z: cheap ← → rich";
 
 export const EQRV_APP: DemoAppDef = {
   spec: EQRV_SPEC,
@@ -29,9 +34,12 @@ export const EQRV_APP: DemoAppDef = {
     const [lo, hi] = LEVELS[metric] ?? [11, 28];
     const mseed = ctx.seed + (seedOf(metric) % 10_000);
     const rng = mulberry32(mseed);
-    const all = monthEndsBetween(ORIGIN, asOfMs(ctx.asOf));
+    const all = visibleMonthEnds(ORIGIN, ctx.asOf);
     const months = all.slice(-MONTHS);
     const nm = months.length;
+    const years0 = Math.round(param(params, "history_years", 5));
+    const qh = queryHash("EQRV", ctx.asOf, [metric, years0]);
+    if (nm < 2) return emptyRun(EQRV_SPEC, runMeta(ctx.asOf, qh), "no month end of the valuation history is visible at this as_of");
     const first = all.length - nm;
     const t0 = monthIndex(Date.UTC(2016, 11, 31));
     const sectorLevel = SECTORS.map(() => lo + (hi - lo) * rng());
@@ -48,7 +56,7 @@ export const EQRV_APP: DemoAppDef = {
       });
       return out;
     });
-    const years = Math.max(1, Math.min(Math.floor(nm / 12) || 1, Math.round(param(params, "history_years", 5))));
+    const years = Math.max(1, Math.min(Math.floor(nm / 12) || 1, years0));
     const window = Math.min(nm, years * 12);
     const current = paths.map((p) => p[nm - 1] ?? 0);
     const ownMean = paths.map((p) => round(mean(p.slice(nm - window)), 2));
@@ -59,7 +67,6 @@ export const EQRV_APP: DemoAppDef = {
     const zSector = zscoresBy(current, sectors).map((v) => round(v, 2));
     const lastMonth = months[nm - 1] !== undefined ? new Date(months[nm - 1] as number).toISOString().slice(0, 10) : "";
 
-    const qh = shortHash(`EQRV|${metric}|${years}`);
     const wanted = param(params, "security", "");
     const found = eq.findIndex((e) => e.figi === wanted);
     const si = Math.max(0, found);
@@ -77,7 +84,7 @@ export const EQRV_APP: DemoAppDef = {
         z_sector: f64(zSector),
       },
       {
-        ...sub(meta, `${metric} at ${lastMonth} · z vs own ${years}y history and vs sector · negative = cheap`),
+        ...sub(meta, `${metric} at ${lastMonth} · z vs own ${years}y history and vs sector · ${EQRV_Z_LEGEND}`),
         key: "figi",
         render: {
           size: "xs",
@@ -86,11 +93,10 @@ export const EQRV_APP: DemoAppDef = {
             figi: { hidden: true },
             metric: { label: metric, format: "num2" },
             own_mean: { label: `${years}y mean`, format: "num2" },
-            z_own: { label: "Z own", format: "signed" },
+            z_own: { label: "Z own", format: "signed", bar: Z_BAR, width: "minmax(0, 1.2fr)" },
             sector_median: { label: "Sector median", format: "num2" },
-            z_sector: { label: "Z sector", format: "signed" },
+            z_sector: { label: "Z sector", format: "signed", bar: Z_BAR, width: "minmax(0, 1.2fr)" },
           },
-          heat: { columns: ["z_own", "z_sector"], scale: "diverging", range: 2.5 },
         },
       },
     );
@@ -115,7 +121,7 @@ export const EQRV_APP: DemoAppDef = {
           format: "num2",
           series: [
             { column: "metric", label: `${me?.name ?? ""} ${metric}`, type: "line", color: "series-1" },
-            { column: "own_mean", label: `${years}y mean`, type: "line", color: "text-muted", dashed: true },
+            { column: "own_mean", label: `${years}y mean`, type: "line", color: "text-muted", dash: "dashed" },
             { column: "upper", lower: "lower", label: "±1σ", type: "band", color: "text-muted" },
             { column: "sector_median", label: `${me?.sector ?? "Sector"} median`, type: "line", color: "series-3" },
           ],

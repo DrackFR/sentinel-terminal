@@ -2,10 +2,13 @@
 // (Utf8) + one numeric column per series. Options: `series: [{ column, label, color?, dash?,
 // note? }]`, `min?`, `max?` (default 0 … nice max), `format`, `values: false` (hide the per-axis
 // value labels). Each axis label carries the first series' value (and the second's, dimmed); the
-// legend shows the hovered axis' values. Hover/arrow keys walk the axes.
+// legend shows the hovered axis' values. Hover/arrow keys walk the axes. Options are read only
+// through `sanitizeOptions("Radar", …)`.
 import { readToken } from "../../../../ui";
 import { decodeArrow, numbers, renderOptions, strings } from "../../shared/arrow";
 import type { OutputRenderer } from "../contracts";
+import { mergedOptions } from "./options";
+import { TABLE_RENDERER } from "./table";
 import { type Dash, type LegendItem, type PlotModel, type ValueFormat, cssColor, dashOf, dashPattern, fitText, fmtOpt, fmtValue, font, mountCanvasChart, niceTicks, parseColor, seriesOpts, seriesToken } from "./canvas";
 
 interface RadarData {
@@ -19,7 +22,7 @@ interface RadarData {
 
 function parse(buf: ArrayBuffer, base: Readonly<Record<string, unknown>>): RadarData {
   const t = decodeArrow(buf);
-  const o = { ...base, ...renderOptions(t.metadata) };
+  const o: Readonly<Record<string, unknown>> = mergedOptions("Radar", base, renderOptions(t.metadata));
   const axisCol = t.columns.find((c) => c.name === "axis") ?? t.columns.find((c) => !c.numeric);
   let specs = seriesOpts(o["series"]).filter((s) => t.columns.some((c) => c.name === s.column && c.numeric));
   if (specs.length === 0) specs = t.columns.filter((c) => c.numeric).map((c) => ({ column: c.name, label: c.name.replace(/_/g, " ") }));
@@ -42,6 +45,7 @@ function radarModel(data: RadarData): { model: PlotModel; legend: LegendItem[] }
 
   const model: PlotModel = {
     count: () => n,
+    empty: () => n < 3 || data.series.length === 0,
     key: () => undefined,
     tip: (i) => [data.axes[i] ?? "", ...data.series.map((s) => `${s.label} ${fmtValue(s.values[i] ?? Number.NaN, data.format)}`)].join(" · "),
     legend: (active) => data.series.map((s) => (active >= 0 ? fmtValue(s.values[active] ?? Number.NaN, data.format) : (s.note ?? ""))),
@@ -209,10 +213,12 @@ function radarModel(data: RadarData): { model: PlotModel; legend: LegendItem[] }
 export const RADAR_RENDERER: OutputRenderer = {
   kind: "Radar",
   render(container, arrow, options) {
+    let current = arrow;
     const first = radarModel(parse(arrow, options));
-    const chart = mountCanvasChart(container, { kind: "radar", label: "Radar chart" }, first.model, first.legend);
+    const chart = mountCanvasChart(container, { kind: "radar", label: "Radar chart", data: () => current, table: TABLE_RENDERER }, first.model, first.legend);
     return {
       update(buf) {
+        current = buf;
         const next = radarModel(parse(buf, options));
         chart.setModel(next.model, next.legend);
       },

@@ -1,20 +1,25 @@
 // `.FSCORE` Factor Scoring Dashboard demo generator (SPEC-0016 §4.13 i): 50 demo equities × 8
-// sectors × 24 months. Value (−P/E), quality (ROE), momentum (window return) and growth (revenue
-// growth) are z-scored (by sector when `sector_neutral`), optionally winsorized at ±2.5, blended
-// with the weights and mapped to 0–100 scores through the normal CDF. The score history ends at the
-// last month end ≤ `as_of` (Rule D3).
+// sectors. Value (−P/E), quality (ROE), momentum (window return) and growth (revenue growth) are
+// z-scored (by sector when `sector_neutral`), optionally winsorized at ±2.5, blended with the weights
+// and mapped to 0–100 scores. Point in time (Rule D3): every security's fundamentals run month by
+// month on a fixed calendar from Jan 2015 with its own seeded stream; a run scores the last month end
+// visible at `as_of` (midnight rule) and its history is the same scoring at the 11 month ends before,
+// so a month's scores never change with the as_of that shows them.
 import { buildArrow, date, f64, utf8 } from "../arrow";
 import { mulberry32, normal, round, uniform } from "../prng";
 import { SECTORS, demoEquities } from "../universe";
-import { asOfMs, monthEndsUpTo, ordinal } from "./calendar";
-import { runMeta, sub as subtitled } from "./meta";
+import { ordinal, visibleMonthEnds } from "./calendar";
+import { emptyRun, queryHash, runMeta, sub as subtitled } from "./meta";
 import { mean, median, quantile, scoreOf, std, zscores, zscoresBy } from "./series";
 import { FSCORE_SPEC } from "./specs";
-import { type DemoAppDef, type DemoOutput, param, shortHash } from "./types";
+import { type DemoAppDef, type DemoOutput, param } from "./types";
 
 const FACTORS = ["value", "quality", "momentum", "growth"] as const;
 const FACTOR_LABELS = ["Value", "Quality", "Momentum", "Growth"];
-const MONTHS = 24;
+/** Months of score history shown (chart + table). */
+const HISTORY = 12;
+/** Fixed origin of every monthly path (Rule D3: a fixed calendar, then sliced at as_of). */
+const ORIGIN = Date.UTC(2015, 0, 1);
 const SCORE_COLS = { final: { label: "Final", format: "num1" }, value: { label: "Value", format: "num1" }, quality: { label: "Quality", format: "num1" }, momentum: { label: "Momentum", format: "num1" }, growth: { label: "Growth", format: "num1" } } as const;
 /** One colour per score across the app's charts (fixed series order: final = accent). */
 const SCORE_SERIES = [
@@ -27,6 +32,57 @@ const SCORE_SERIES = [
 /** 0–100 scores on the diverging heat ramp around the neutral 50. */
 const SCORE_HEAT = { columns: ["final", "value", "quality", "momentum", "growth"], scale: "diverging", mid: 50, range: 40 } as const;
 const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MOMENTUM_MONTHS: Readonly<Record<string, number>> = { "3M": 3, "6M": 6, "12M": 12 };
+
+/** Raw monthly fundamentals of one security on the fixed calendar (index = month since ORIGIN). */
+interface Fundamentals {
+  readonly pe: number[];
+  readonly roe: number[];
+  readonly growth: number[];
+  /** Monthly log return. */
+  readonly ret: number[];
+}
+
+/**
+ * Monthly paths of every security from ORIGIN through the last visible month (one seeded stream per
+ * security, drawn month by month, so the value of a month never depends on the as_of asked for).
+ */
+function fundamentals(seed: number, months: number): Fundamentals[] {
+  const srng = mulberry32(seed);
+  const sectorPe = SECTORS.map(() => uniform(srng, 11, 26));
+  const sectorRoe = SECTORS.map(() => uniform(srng, 0.08, 0.2));
+  return demoEquities(50, 8).map((_, i) => {
+    const r = mulberry32(seed + 7_919 * (i + 1));
+    const peLevel = Math.log((sectorPe[i % 8] ?? 16) * Math.exp(normal(r, 0, 0.3)));
+    const peOutlier = r() < 0.06 ? 25 : 0;
+    const roeLevel = (sectorRoe[i % 8] ?? 0.12) + normal(r, 0, 0.05);
+    const growthLevel = normal(r, 0.06, 0.08) + (r() < 0.05 ? 0.35 : 0);
+    const drift = normal(r, 0.006, 0.012);
+    const f: Fundamentals = { pe: [], roe: [], growth: [], ret: [] };
+    let x = 0;
+    let y = 0;
+    let g = 0;
+    for (let k = 0; k < months; k += 1) {
+      x = 0.85 * x + normal(r, 0, 0.06);
+      y = 0.8 * y + normal(r, 0, 0.012);
+      g = 0.8 * g + normal(r, 0, 0.02);
+      f.pe.push(round(Math.max(5, Math.exp(peLevel + x) + peOutlier), 2));
+      f.roe.push(round(roeLevel + y, 4));
+      f.growth.push(round(growthLevel + g, 4));
+      f.ret.push(normal(r, drift, 0.045));
+    }
+    return f;
+  });
+}
+
+interface Scoring {
+  readonly final: number[];
+  /** Sub-scores per factor (value, quality, momentum, growth). */
+  readonly sub: number[][];
+  /** Factor z-scores per factor. */
+  readonly z: number[][];
+  readonly momentum: number[];
+}
 
 export const FSCORE_APP: DemoAppDef = {
   spec: FSCORE_SPEC,
@@ -36,46 +92,45 @@ export const FSCORE_APP: DemoAppDef = {
   templateId: "factor-scoring",
   generate(params, ctx) {
     const eq = demoEquities(50, 8);
-    const rng = mulberry32(ctx.seed);
     const w = [param(params, "w_value", 0.3), param(params, "w_quality", 0.25), param(params, "w_momentum", 0.25), param(params, "w_growth", 0.2)].map((x) => Math.max(0, x));
     const wSum = w.reduce((a, b) => a + b, 0) || 1;
     const window = param<string>(params, "momentum_window", "6M");
+    const momN = MOMENTUM_MONTHS[window] ?? 6;
     const neutral = param(params, "sector_neutral", true);
     const winsor = param(params, "winsorize", true);
     const sectors = eq.map((e) => e.sector);
+    const qh = queryHash("FSCORE", ctx.asOf, [w.join(","), window, neutral, winsor]);
 
-    // Raw fundamentals: sector level + idiosyncratic part (a few outliers so winsorizing matters).
-    const sectorPe = SECTORS.map(() => uniform(rng, 11, 26));
-    const sectorRoe = SECTORS.map(() => uniform(rng, 0.08, 0.2));
-    const pe = eq.map((_, i) => round(Math.max(5, (sectorPe[i % 8] ?? 16) * Math.exp(normal(rng, 0, 0.3)) + (rng() < 0.06 ? 25 : 0)), 2));
-    const roe = eq.map((_, i) => round((sectorRoe[i % 8] ?? 0.12) + normal(rng, 0, 0.05), 4));
-    const mom = { "3M": [] as number[], "6M": [] as number[], "12M": [] as number[] };
-    for (let i = 0; i < eq.length; i += 1) {
-      const drift = normal(rng, 0.006, 0.012);
-      const m3 = normal(rng, drift * 3, 0.07);
-      const m6 = m3 + normal(rng, drift * 3, 0.07);
-      const m12 = m6 + normal(rng, drift * 6, 0.1);
-      mom["3M"].push(round(m3, 4));
-      mom["6M"].push(round(m6, 4));
-      mom["12M"].push(round(m12, 4));
-    }
-    const growth = eq.map(() => round(normal(rng, 0.06, 0.08) + (rng() < 0.05 ? 0.35 : 0), 4));
-    const momentum = mom[window === "3M" || window === "12M" ? window : "6M"];
+    // Month ends visible at as_of (midnight rule); every path runs on this fixed calendar.
+    const months = visibleMonthEnds(ORIGIN, ctx.asOf);
+    const nm = months.length;
+    if (nm === 0) return emptyRun(FSCORE_SPEC, runMeta(ctx.asOf, qh), "no month end of the score history is visible at this as_of");
+    const fund = fundamentals(ctx.seed, nm);
 
     const z = (xs: readonly number[]): number[] => {
       const raw = neutral ? zscoresBy(xs, sectors) : zscores(xs);
       return winsor ? raw.map((v) => Math.max(-2.5, Math.min(2.5, v))) : raw;
     };
-    const zf = [z(pe.map((v) => -v)), z(roe), z(momentum), z(growth)];
-    const composite = eq.map((_, i) => zf.reduce((acc, col, k) => acc + (w[k] ?? 0) * (col[i] ?? 0), 0) / wSum);
-    const cs = std(composite) || 1;
-    const final = composite.map((c) => scoreOf(c / cs));
-    const sub = zf.map((col) => col.map(scoreOf));
+    /** The cross-sectional scoring at month k (only data of that month and before). */
+    const scoreAt = (k: number): Scoring => {
+      const momentum = fund.map((f) => round(Math.exp(f.ret.slice(Math.max(0, k - momN + 1), k + 1).reduce((a, b) => a + b, 0)) - 1, 4));
+      const zf = [z(fund.map((f) => -(f.pe[k] ?? 0))), z(fund.map((f) => f.roe[k] ?? 0)), z(momentum), z(fund.map((f) => f.growth[k] ?? 0))];
+      const composite = eq.map((_, i) => zf.reduce((acc, col, j) => acc + (w[j] ?? 0) * (col[i] ?? 0), 0) / wSum);
+      const cs = std(composite) || 1;
+      return { final: composite.map((c) => scoreOf(c / cs)), sub: zf.map((col) => col.map(scoreOf)), z: zf, momentum };
+    };
+    const last = nm - 1;
+    const now = scoreAt(last);
+    const { final, sub } = now;
+    const zf = now.z;
+    const rankIn = (s: readonly number[]): Map<number, number> => {
+      const order = eq.map((_, i) => i).sort((a, b) => (s[b] ?? 0) - (s[a] ?? 0) || a - b);
+      return new Map(order.map((i, r) => [i, r + 1]));
+    };
     const order = eq.map((_, i) => i).sort((a, b) => (final[b] ?? 0) - (final[a] ?? 0) || a - b);
-    const rankOf = new Map<number, number>();
-    order.forEach((i, r) => rankOf.set(i, r + 1));
+    const rankOf = rankIn(final);
+    const asOfMonth = new Date(months[last] ?? 0).toISOString().slice(0, 10);
 
-    const qh = shortHash(`FSCORE|${w.join(",")}|${window}|${neutral}|${winsor}`);
     // Security detail selection: the requested FIGI, else the top-ranked name (reported back).
     const wanted = param(params, "security", "");
     const sel = eq.findIndex((e) => e.figi === wanted);
@@ -90,7 +145,6 @@ export const FSCORE_APP: DemoAppDef = {
       momentum: f64(idx.map((i) => sub[2]?.[i] ?? null)),
       growth: f64(idx.map((i) => sub[3]?.[i] ?? null)),
     });
-    const heat = SCORE_HEAT;
 
     const finalTable = buildArrow(
       {
@@ -101,24 +155,24 @@ export const FSCORE_APP: DemoAppDef = {
         sector: utf8(order.map((i) => eq[i]?.sector ?? "")),
         ...scoreCols(order),
       },
-      { ...subtitled(meta, `0–100 score · ${basis} · ${eq.length} securities`), key: "figi", render: { columns: { rank: { label: "#", format: "num0", width: "44px" }, figi: { hidden: true }, ...SCORE_COLS }, heat } },
+      { ...subtitled(meta, `0–100 score · ${basis} · ${eq.length} securities · month end ${asOfMonth}`), key: "figi", render: { columns: { rank: { label: "#", format: "num0", width: "44px" }, figi: { hidden: true }, ...SCORE_COLS }, heat: SCORE_HEAT } },
     );
     const quantTable = buildArrow(
       {
         figi: utf8(order.map((i) => eq[i]?.figi ?? "")),
         security: utf8(order.map((i) => eq[i]?.name ?? "")),
         sector: utf8(order.map((i) => eq[i]?.sector ?? "")),
-        pe: f64(order.map((i) => pe[i] ?? null)),
-        roe: f64(order.map((i) => roe[i] ?? null)),
-        momentum_ret: f64(order.map((i) => momentum[i] ?? null)),
-        rev_growth: f64(order.map((i) => growth[i] ?? null)),
+        pe: f64(order.map((i) => fund[i]?.pe[last] ?? null)),
+        roe: f64(order.map((i) => fund[i]?.roe[last] ?? null)),
+        momentum_ret: f64(order.map((i) => now.momentum[i] ?? null)),
+        rev_growth: f64(order.map((i) => fund[i]?.growth[last] ?? null)),
         z_value: f64(order.map((i) => round(zf[0]?.[i] ?? 0, 2))),
         z_quality: f64(order.map((i) => round(zf[1]?.[i] ?? 0, 2))),
         z_momentum: f64(order.map((i) => round(zf[2]?.[i] ?? 0, 2))),
         z_growth: f64(order.map((i) => round(zf[3]?.[i] ?? 0, 2))),
       },
       {
-        ...subtitled(meta, `raw factors and ${basis} · momentum ${window}`),
+        ...subtitled(meta, `raw factors and ${basis} · momentum ${window} · month end ${asOfMonth}`),
         key: "figi",
         render: {
           columns: {
@@ -141,21 +195,16 @@ export const FSCORE_APP: DemoAppDef = {
     const rank = rankOf.get(si) ?? 1;
     const fs = final[si] ?? 0;
     const pctile = Math.round(((eq.length - rank) / (eq.length - 1)) * 100);
-    // Monthly score history: an AR(1) walk backwards from today's scores (deterministic per
-    // security), on the month ends up to as_of.
-    const hrng = mulberry32(ctx.seed + 7919 * (si + 1));
-    const months = monthEndsUpTo(asOfMs(ctx.asOf), MONTHS).slice(-12).reverse();
-    const hist: number[][] = [[fs], [sub[0]?.[si] ?? 50], [sub[1]?.[si] ?? 50], [sub[2]?.[si] ?? 50], [sub[3]?.[si] ?? 50]];
-    for (let m = 1; m < months.length; m += 1)
-      for (const series of hist) {
-        const prev = series[m - 1] ?? 50;
-        series.push(round(Math.max(1, Math.min(99, prev + 0.12 * (50 - prev) + normal(hrng, 0, series === hist[2] ? 9 : 5))), 1));
-      }
+    // Monthly score history: the same scoring at each of the last visible month ends (newest
+    // first). A month's scores depend only on that month's cross-section, never on the as_of.
+    const histK = Array.from({ length: Math.min(HISTORY, nm) }, (_, j) => last - j);
+    const histScores = histK.map((k) => (k === last ? now : scoreAt(k)));
+    const histMonths = histK.map((k) => months[k] ?? 0);
+    const hist: number[][] = [histScores.map((s) => s.final[si] ?? 50), ...[0, 1, 2, 3].map((f) => histScores.map((s) => s.sub[f]?.[si] ?? 50))];
     const finalHist = hist[0] ?? [];
     const prevFinal = finalHist[1] ?? fs;
-    const prevMonth = months[1] !== undefined ? (MONTH_NAMES[new Date(months[1]).getUTCMonth()] ?? "") : "";
-    // Rank the previous score would have had in today's cross-section (a cheap "rank then").
-    const prevRank = 1 + final.filter((f, i) => i !== si && f > prevFinal).length;
+    const prevMonth = histMonths[1] !== undefined ? (MONTH_NAMES[new Date(histMonths[1]).getUTCMonth()] ?? "") : "";
+    const prevRank = histScores[1] !== undefined ? (rankIn(histScores[1].final).get(si) ?? rank) : rank;
     const sectorIdx = order.filter((i) => eq[i]?.sector === me?.sector);
     const sectorRank = sectorIdx.indexOf(si) + 1;
     const factorScores = sub.map((col) => col[si] ?? 50);
@@ -177,21 +226,21 @@ export const FSCORE_APP: DemoAppDef = {
           `${(factorScores[best] ?? 0).toFixed(1)} · weakest ${FACTOR_LABELS[worst] ?? ""} ${(factorScores[worst] ?? 0).toFixed(1)}`,
         ]),
         delta: utf8([
-          `${signedText(dFinal, 1)} vs ${prevMonth}`,
-          dRank === 0 ? `unchanged vs ${prevMonth}` : `${dRank > 0 ? "+" : "−"}${Math.abs(dRank)} places vs ${prevMonth}`,
+          prevMonth !== "" ? `${signedText(dFinal, 1)} vs ${prevMonth}` : "",
+          prevMonth === "" ? "" : dRank === 0 ? `unchanged vs ${prevMonth}` : `${dRank > 0 ? "+" : "−"}${Math.abs(dRank)} places vs ${prevMonth}`,
           "",
           "",
           "",
         ]),
         delta_tone: utf8([dFinal > 0 ? "up" : dFinal < 0 ? "down" : "neutral", dRank > 0 ? "up" : dRank < 0 ? "down" : "neutral", "", "", ""]),
         spark: utf8([[...finalHist].reverse().join(","), "", "", "", [...(hist[best + 1] ?? [])].reverse().join(",")]),
-        spark_label: utf8(["12m", "", "", "", "12m"]),
+        spark_label: utf8([`${histK.length}m`, "", "", "", `${histK.length}m`]),
       },
-      subtitled(meta, `${me?.name ?? ""} · month end ${months[0] !== undefined ? new Date(months[0]).toISOString().slice(0, 10) : ""}`),
+      subtitled(meta, `${me?.name ?? ""} · month end ${asOfMonth}`),
     );
     const evolution = buildArrow(
       {
-        month: date(months),
+        month: date(histMonths),
         final: f64(hist[0] ?? []),
         value: f64(hist[1] ?? []),
         quality: f64(hist[2] ?? []),
@@ -199,9 +248,9 @@ export const FSCORE_APP: DemoAppDef = {
         growth: f64(hist[4] ?? []),
       },
       {
-        ...subtitled(meta, "0–100 · month end, last 12 months"),
+        ...subtitled(meta, `0–100 · month end, last ${histK.length} months`),
         key: "month",
-        render: { size: "xs", columns: { month: { label: "Month", format: "date", width: "88px" }, ...SCORE_COLS }, chart: { x: "month", series: SCORE_SERIES, format: "num0", yMin: 0, yMax: 100 } },
+        render: { size: "xs", columns: { month: { label: "Month", format: "date", width: "88px" }, ...SCORE_COLS }, chart: { x: "month", series: SCORE_SERIES } },
       },
     );
     const peerIdx = order.filter((i) => eq[i]?.sector === me?.sector && i !== si).slice(0, 5);
@@ -235,22 +284,31 @@ export const FSCORE_APP: DemoAppDef = {
         },
       },
     );
+    // Score distribution: the universe, the sector peers stacked on it and the security itself.
     const bins = Array.from({ length: 20 }, (_, b) => `${b * 5}–${b * 5 + 5}`);
-    const binOf = (f: number): number => Math.min(19, Math.floor(f / 5));
-    const counts = new Array<number>(20).fill(0);
-    for (const f of final) counts[binOf(f)] = (counts[binOf(f)] ?? 0) + 1;
+    const binOf = (f: number): number => Math.max(0, Math.min(19, Math.floor(f / 5)));
+    const sectorPeers = eq.flatMap((e, i) => (e.sector === me?.sector && i !== si ? [i] : []));
+    const peerSet = new Set(sectorPeers);
+    const others = new Array<number>(20).fill(0);
+    const peerCounts = new Array<number>(20).fill(0);
+    const selfCounts = new Array<number>(20).fill(0);
+    final.forEach((f, i) => {
+      const target = i === si ? selfCounts : peerSet.has(i) ? peerCounts : others;
+      target[binOf(f)] = (target[binOf(f)] ?? 0) + 1;
+    });
     const q25 = round(quantile(final, 0.25), 1);
     const q50 = round(quantile(final, 0.5), 1);
     const q75 = round(quantile(final, 0.75), 1);
     const avg = round(mean(final), 1);
+    const peerLabel = `${me?.sector ?? "Sector"} peers`;
     const dist = buildArrow(
-      { category: utf8(bins), securities: f64(counts) },
+      { category: utf8(bins), universe: f64(others), peers: f64(peerCounts), security: f64(selfCounts) },
       {
-        ...subtitled(meta, `final score · 5-point bins · ${eq.length} securities`),
+        ...subtitled(meta, `final score · 5-point bins · ${eq.length} securities · ${sectorPeers.length} ${peerLabel.toLowerCase()} stacked`),
         render: {
+          mode: "stacked",
           highlight: bins[binOf(fs)],
           highlightLabel: `${me?.name ?? ""} ${fs.toFixed(1)}`,
-          marked: { categories: [...new Set(peerIdx.map((i) => bins[binOf(final[i] ?? 0)] ?? ""))], label: `${me?.sector ?? "Sector"} peers` },
           format: "num0",
           yLabel: "Securities",
           range: [0, 100],
@@ -261,7 +319,11 @@ export const FSCORE_APP: DemoAppDef = {
             { value: avg, label: `Mean ${avg.toFixed(1)}` },
             { value: q75, label: `P75 ${q75.toFixed(1)}` },
           ],
-          series: [{ column: "securities", label: "Universe" }],
+          series: [
+            { column: "universe", label: "Universe", color: "text-ghost" },
+            { column: "peers", label: peerLabel, color: "text-muted" },
+            { column: "security", label: me?.name ?? "Security", color: "accent" },
+          ],
         },
       },
     );
@@ -270,7 +332,7 @@ export const FSCORE_APP: DemoAppDef = {
       { id: "final", kind: "Table", rows: eq.length, arrow: finalTable },
       { id: "quant", kind: "Table", rows: eq.length, arrow: quantTable },
       { id: "kpi", kind: "Kpi", rows: 5, arrow: kpi },
-      { id: "evolution", kind: "Table", rows: months.length, arrow: evolution },
+      { id: "evolution", kind: "Table", rows: histMonths.length, arrow: evolution },
       { id: "peers", kind: "Table", rows: peerRows.length, arrow: peers },
       { id: "radar", kind: "Radar", rows: FACTORS.length, arrow: radar },
       { id: "dist", kind: "Bar", rows: bins.length, arrow: dist },

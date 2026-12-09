@@ -1,9 +1,17 @@
 // `VOLARB` fixture user app (origin "local"): one output of each core kind (Kpi, Table,
-// TimeSeries, Text) for the dot-app host tests and the `WIDGETS` gallery.
-import { buildArrow, date, f64, utf8, weekdays } from "../arrow";
+// TimeSeries, Text) for the dot-app host tests and the `WIDGETS` gallery. Point in time (Rule D3):
+// the spread runs day by day on a fixed weekday calendar from 2026-06-01, seeded by the security
+// only, and is cut at the last weekday visible at `as_of` (midnight rule).
+import { buildArrow, date, f64, utf8 } from "../arrow";
 import { mulberry32, normal, round } from "../prng";
+import { visibleWeekdays } from "./calendar";
+import { queryHash, runMeta } from "./meta";
+import { seedOf } from "./series";
 import { VOLARB_SPEC } from "./specs";
-import { type DemoAppDef, type DemoOutput, param, shortHash } from "./types";
+import { type DemoAppDef, type DemoOutput, param } from "./types";
+
+/** Fixed origin of the spread history. */
+const ORIGIN = Date.UTC(2026, 5, 1);
 
 const TENORS = ["1M", "2M", "3M", "6M", "9M", "12M"];
 
@@ -15,12 +23,14 @@ export const VOLARB_APP: DemoAppDef = {
   generate(params, ctx) {
     const figi = param(params, "figi", "FIGI:DMG00DEMO111");
     const window = param(params, "window", 20);
-    const rng = mulberry32(ctx.seed + shortHash(figi).length + window);
-    const qh = shortHash(`VOLARB|${figi}|${window}`);
-    const meta = { asOf: ctx.asOf, queryHash: qh };
-    const realized = TENORS.map((_, i) => round(0.18 + 0.01 * i + normal(rng, 0, 0.01), 4));
+    const rng = mulberry32(ctx.seed + (seedOf(figi) % 1_000_000));
+    const qh = queryHash("VOLARB", ctx.asOf, [figi, window]);
+    const meta = runMeta(ctx.asOf, qh);
+    // A shorter realized window reads noisier (deterministic scaling; the stream ignores it).
+    const noise = Math.sqrt(20 / Math.max(5, window));
+    const realized = TENORS.map((_, i) => round(0.18 + 0.01 * i + normal(rng, 0, 0.01) * noise, 4));
     const implied = realized.map((r) => round(r + 0.02 + normal(rng, 0, 0.008), 4));
-    const days = weekdays("2026-06-01", "2026-12-07");
+    const days = visibleWeekdays(ORIGIN, ctx.asOf);
     let s = 0.02;
     const spread = days.map(() => {
       s = s * 0.97 + normal(rng, 0.0006, 0.004);

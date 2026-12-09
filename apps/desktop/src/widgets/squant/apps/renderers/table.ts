@@ -7,21 +7,26 @@
 //   columns: { <name>: { label?, format?, hidden?, width?,
 //              tone?: "signed"                      up/down text by sign (returns, changes)
 //              tones?: { "<text>": "up" | "down" | "accent" | "warn" }   tone by cell text
-//              bar?: true | { min?, max?, diverging? }   value + kit InlineBar (magnitude) } }
+//              bar?: true | { min?, max?, diverging? }   value + kit InlineBar (magnitude; a
+//                    diverging bar is neutral unless the column also has tone "signed") } }
 //   heat: { columns, scale: "diverging" | "sequential", range?, mid? }   7-step --heat ramp
 //         (diverging around `mid`, default 0; matrices ≤ 50×50)
 //   matrix: true    cell click selects "rowKey|colKey"; the selected row/column labels go accent
-//   chart: { x, series: [{ column, label, color?, dash? }], format?, yMin?, yMax?, yLabel? }
-//         a compact line chart of the rows above the table (e.g. a score history)
-//   size: "md" | "xs"
+//   chart: { x, series: [{ column, label, color?, dash? }] }   a compact line chart of the rows
+//         above the table (e.g. a score history); its value format is the first series' column
+//         `format` when that is also a chart format
+//   size: "xs"
+// Options are read only through `sanitizeOptions("Table", …)` (§4.5 keys and types). Every text cell
+// carries its full text as a title (cells may truncate); a date cell's title is the full instant.
 // Row key: the `squant.key` column, else the first column.
 import { type Column, DataTable, HeatCell, InlineBar, Statement, type Tone, fmtNumber, heatStep } from "../../../../ui";
 import { type Cell, type DecodedColumn, type DecodedTable, decodeArrow } from "../../shared/arrow";
 import { Disposer, el } from "../../shared/dom";
-import type { OutputRenderer } from "../contracts";
-import { rowKeyMeta } from "../../shared/wire";
-import { type CanvasChart, mountCanvasChart, obj } from "./canvas";
-import { lineDataFrom, lineModel } from "./line";
+import { CHART_FORMATS, type OutputRenderer, type TableRenderOptions } from "../contracts";
+import { renderMeta, rowKeyMeta } from "../../shared/wire";
+import { type CanvasChart, mountCanvasChart } from "./canvas";
+import { lineDataFrom, lineModel } from "./line-model";
+import { mergedOptions } from "./options";
 
 export const TABLE_ROW_CAP = 1000;
 
@@ -122,6 +127,40 @@ function barRange(c: DecodedColumn, o: BarOpt): { min: number; max: number; dive
   return { min: o.min ?? 0, max: o.max ?? (hi || 1), diverging };
 }
 
+/** Full UTC instant of a date cell (its title), e.g. "2026-11-17T00:00:00Z". */
+function instantText(v: Cell): string {
+  return typeof v === "number" && Number.isFinite(v) ? new Date(v).toISOString().replace(".000Z", "Z") : "";
+}
+
+/** A text cell that may truncate: its full text (or the full instant of a date) is its title. */
+function textCell(className: string, text: string, title: string = text): HTMLElement {
+  const span = el("span", className, text);
+  if (title !== "") span.title = title;
+  return span;
+}
+
+interface Parsed {
+  readonly colOpts: Readonly<Record<string, ColOpt>>;
+  readonly heat: HeatOpt | undefined;
+  readonly matrix: boolean;
+  readonly chart: TableRenderOptions["chart"];
+  readonly size: "xs" | "md";
+  readonly selected: string | undefined;
+}
+
+function parseOptions(base: Readonly<Record<string, unknown>>, t: DecodedTable): Parsed {
+  const o = mergedOptions("Table", base, renderMeta(t.metadata));
+  const h = o.heat;
+  return {
+    colOpts: (o.columns ?? {}) as Readonly<Record<string, ColOpt>>,
+    heat: h !== undefined ? { columns: h.columns, scale: h.scale === "sequential" ? "sequential" : "diverging", mid: h.mid ?? 0, ...(h.range !== undefined ? { range: h.range } : {}) } : undefined,
+    matrix: o.matrix === true,
+    chart: o.chart,
+    size: o.size === "xs" ? "xs" : "md",
+    selected: o.selected,
+  };
+}
+
 export const TABLE_RENDERER: OutputRenderer = {
   kind: "Table",
   render(container, arrow, options, onSelect) {
@@ -132,29 +171,27 @@ export const TABLE_RENDERER: OutputRenderer = {
     const foot = el("div", "sq-out-table__notice");
     foot.hidden = true;
     foot.append(notice.el);
+    const empty = Statement({ lead: "No rows.", rest: "This output is empty for this run.", size: "sm" });
+    empty.el.classList.add("sq-out-table__empty");
+    empty.el.hidden = true;
+    root.append(empty.el);
     container.append(root);
-    const colOpts = obj(options["columns"]) as Record<string, ColOpt>;
-    const heatRaw = obj(options["heat"]);
-    const heat: HeatOpt | undefined = Array.isArray(heatRaw["columns"])
-      ? {
-          columns: heatRaw["columns"] as string[],
-          scale: heatRaw["scale"] === "sequential" ? "sequential" : "diverging",
-          mid: typeof heatRaw["mid"] === "number" ? heatRaw["mid"] : 0,
-          ...(typeof heatRaw["range"] === "number" ? { range: heatRaw["range"] } : {}),
-        }
-      : undefined;
-    const matrix = options["matrix"] === true;
-    const chartOpt = obj(options["chart"]);
-    let selected = typeof options["selected"] === "string" ? options["selected"] : undefined;
+    let matrix = false;
+    let selected: string | undefined;
+    let pickedByUser = false;
     let table: ReturnType<typeof DataTable<Row>> | undefined;
     let chart: CanvasChart | undefined;
     let chartHost: HTMLElement | undefined;
     // Inline bars hold no listeners; they are released with their rows (tracked for dispose).
     let bars: { destroy(): void }[] = [];
 
-    const paintChart = (t: DecodedTable): void => {
-      if (typeof chartOpt["x"] !== "string" || !Array.isArray(chartOpt["series"])) return;
-      const data = lineDataFrom(t, { lastTags: true, ...chartOpt }, chartOpt["x"]);
+    const paintChart = (t: DecodedTable, p: Parsed): void => {
+      const spec = p.chart;
+      if (spec === undefined) return;
+      // The chart's value format folds into the first series' column format (no separate key).
+      const colFmt = p.colOpts[spec.series[0]?.column ?? ""]?.format;
+      const format = colFmt !== undefined && (CHART_FORMATS as readonly string[]).includes(colFmt) ? colFmt : undefined;
+      const data = lineDataFrom(t, { lastTags: true, series: spec.series, ...(format !== undefined ? { format } : {}) }, spec.x);
       // Rows usually come newest first; the chart reads left to right in time.
       const asc = data.x.length > 1 && (data.x[0] ?? 0) > (data.x[data.x.length - 1] ?? 0);
       const shown = asc ? { ...data, x: [...data.x].reverse(), series: data.series.map((s) => ({ ...s, values: [...s.values].reverse() })) } : data;
@@ -169,6 +206,10 @@ export const TABLE_RENDERER: OutputRenderer = {
 
     const build = (buf: ArrayBuffer): void => {
       const t = decodeArrow(buf);
+      const p = parseOptions(options, t);
+      const { colOpts, heat } = p;
+      matrix = p.matrix;
+      if (!pickedByUser) selected = p.selected;
       const keyName = rowKeyMeta(t.metadata) ?? t.columns[0]?.name ?? "";
       const keyIdx = Math.max(0, t.columns.findIndex((c) => c.name === keyName));
       const rows: Row[] = Array.from({ length: t.rows }, (_, i) => ({ __i: i, cells: t.columns.map((c) => c.values[i] ?? null) }));
@@ -193,13 +234,16 @@ export const TABLE_RENDERER: OutputRenderer = {
           },
           ...(o.width !== undefined ? { width: o.width } : {}),
         };
+        const titleOf = (v: Cell, text: string): string => (c.temporal ? instantText(v) : text);
         if (heated) {
           col.render = (r) => {
             const v = r.cells[ci];
             const num = typeof v === "number" ? v : Number.NaN;
             const step = heat?.scale === "sequential" ? (Number.isFinite(num) ? Math.max(0, Math.min(3, Math.round((num / scale) * 3))) : 0) : heatStep(num - (heat?.mid ?? 0), scale);
             // HeatCell holds no listeners; its element is released with the row.
-            const hc = HeatCell({ value: step, scale: 3, text: formatCell(v ?? null, c, o.format) });
+            const text = formatCell(v ?? null, c, o.format);
+            const hc = HeatCell({ value: step, scale: 3, text });
+            hc.el.title = text;
             if (matrix) {
               hc.el.dataset["cell"] = `${keyOf(r)}|${c.name}`;
               hc.el.classList.add("sq-out-table__cell");
@@ -217,18 +261,29 @@ export const TABLE_RENDERER: OutputRenderer = {
           const bar = o.bar === true ? {} : typeof o.bar === "object" && o.bar !== null ? o.bar : undefined;
           if (bar !== undefined && c.numeric) {
             const rg = barRange(c, bar);
+            // A diverging bar shows sign with up/down fills only when the column is "signed";
+            // otherwise it is a neutral (accent) magnitude around zero.
+            const signedBar = rg.diverging && o.tone === "signed";
             col.render = (r) => {
               const v = r.cells[ci] ?? null;
               const box = el("span", "sq-out-table__bar");
               const num = typeof v === "number" ? v : Number.NaN;
-              const ib = InlineBar({ value: Number.isFinite(num) ? Math.max(rg.min, Math.min(rg.max, num)) : 0, min: rg.min, max: rg.max, diverging: rg.diverging, ...(rg.diverging ? {} : { tone: "neutral" as const }) });
+              const ib = InlineBar({ value: Number.isFinite(num) ? Math.max(rg.min, Math.min(rg.max, num)) : 0, min: rg.min, max: rg.max, diverging: rg.diverging, ...(signedBar ? {} : { tone: "neutral" as const }) });
               bars.push(ib);
-              box.append(ib.el, el("span", "sq-out-table__num", formatCell(v, c, o.format)));
+              box.append(ib.el, textCell("sq-out-table__num", formatCell(v, c, o.format)));
               return box;
             };
           } else if (matrix && ci === keyIdx) {
-            col.render = (r) => el("span", keyOf(r) === selRow ? "sq-out-table__key-sel" : "", formatCell(r.cells[ci] ?? null, c, o.format));
-          } else col.render = (r) => el("span", "", formatCell(r.cells[ci] ?? null, c, o.format));
+            col.render = (r) => {
+              const text = formatCell(r.cells[ci] ?? null, c, o.format);
+              return textCell(keyOf(r) === selRow ? "sq-out-table__key-sel" : "", text);
+            };
+          } else
+            col.render = (r) => {
+              const v = r.cells[ci] ?? null;
+              const text = formatCell(v, c, o.format);
+              return textCell("", text, titleOf(v, text));
+            };
           if (o.tone === "signed" && c.numeric) {
             col.tone = (r): Tone => {
               const v = r.cells[ci];
@@ -244,6 +299,8 @@ export const TABLE_RENDERER: OutputRenderer = {
         }
         columns.push(col);
       });
+      // An empty output says so (no header-only grid).
+      empty.el.hidden = t.rows > 0;
       foot.hidden = t.rows <= TABLE_ROW_CAP;
       notice.update({ lead: t.rows > TABLE_ROW_CAP ? capText(t.rows) : "" });
       const props = {
@@ -251,12 +308,13 @@ export const TABLE_RENDERER: OutputRenderer = {
         rows,
         rowKey: keyOf,
         maxRows: TABLE_ROW_CAP,
-        size: options["size"] === "xs" ? ("xs" as const) : ("md" as const),
+        size: p.size,
         ...(selected !== undefined && !matrix ? { selectedKey: selected } : {}),
         ...(onSelect !== undefined && !matrix
           ? {
               onSelect: (key: string) => {
                 selected = key;
+                pickedByUser = true;
                 onSelect({ key });
               },
             }
@@ -266,17 +324,20 @@ export const TABLE_RENDERER: OutputRenderer = {
         table = DataTable<Row>(props);
         root.append(table.el, foot);
       } else table.update(props);
+      table.el.hidden = t.rows === 0;
       if (matrix && selCol !== undefined) {
         for (const th of root.querySelectorAll<HTMLElement>(".ui-table__th[data-col]")) th.classList.toggle("sq-out-table__key-sel", th.dataset["col"] === selCol);
       }
-      paintChart(t);
+      paintChart(t, p);
     };
-    if (matrix && onSelect !== undefined) {
+    if (onSelect !== undefined) {
       d.on<MouseEvent>(root, "click", (ev) => {
+        if (!matrix) return;
         const cell = (ev.target as HTMLElement).closest<HTMLElement>("[data-cell]");
         const key = cell?.dataset["cell"];
         if (key === undefined) return;
         selected = key;
+        pickedByUser = true;
         root.querySelectorAll(".sq-out-table__cell.is-selected").forEach((n) => n.classList.remove("is-selected"));
         cell?.classList.add("is-selected");
         onSelect({ key });
@@ -299,6 +360,7 @@ export const TABLE_RENDERER: OutputRenderer = {
         table?.destroy();
         table = undefined;
         notice.destroy();
+        empty.destroy();
         root.remove();
       },
     };

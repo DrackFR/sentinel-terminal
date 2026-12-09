@@ -2,16 +2,17 @@
 // and names) × 10 years of monthly synthetic values per indicator, shaped by a shared global cycle
 // (a 2020 shock, a 2021–23 inflation wave and the policy-rate response) around country levels.
 // Point in time (Rule D3): each country's series runs on a fixed calendar from Jan 2000 with its own
-// seeded stream; a run sees only the releases known at `as_of` (reference month end + release lag
-// ≤ as_of), so `known_at` and every date stay ≤ as_of and past values never change.
+// seeded stream; a run sees only the releases known at `as_of` (the release day — reference month
+// end + release lag — has ended by as_of: the midnight rule), so `known_at` and every date stay
+// before the as_of day and past values never change.
 import { META } from "../../shared/wire";
 import { buildArrow, date, f64, utf8 } from "../arrow";
 import { mulberry32, normal, round } from "../prng";
-import { DAY, asOfMs, monthEndsBetween, monthIndex } from "./calendar";
-import { runMeta, sub } from "./meta";
+import { DAY, monthIndex, releasedMonthEnds } from "./calendar";
+import { emptyRun, queryHash, runMeta, sub } from "./meta";
 import { median, seedOf } from "./series";
 import { ECODASH_SPEC } from "./specs";
-import { type DemoAppDef, type DemoOutput, param, shortHash } from "./types";
+import { type DemoAppDef, type DemoOutput, param } from "./types";
 
 /** ISO3, name, typical GDP growth, CPI inflation, policy rate, unemployment (%). */
 export const ECO_COUNTRIES: readonly (readonly [string, string, number, number, number, number])[] = [
@@ -62,7 +63,7 @@ type Indicator = (typeof INDICATORS)[number];
 /** Release lag after the reference month end (days) per indicator. */
 const LAG: Readonly<Record<Indicator, number>> = { "GDP growth": 30, "CPI inflation": 14, "Policy rate": 3, Unemployment: 24 };
 const MONTHS = 120;
-const ORIGIN = "2000-01-01";
+const ORIGIN = Date.UTC(2000, 0, 1);
 /** Calendar month number of Nov 2016 (t = 0 of the global cycle). */
 const T0 = monthIndex(Date.UTC(2016, 10, 30));
 
@@ -93,12 +94,12 @@ export const ECODASH_APP: DemoAppDef = {
     const ind: Indicator = (INDICATORS as readonly string[]).includes(raw) ? (raw as Indicator) : "CPI inflation";
     const k = INDICATORS.indexOf(ind);
     const iseed = ctx.seed + (seedOf(ind) % 10_000);
-    const limit = asOfMs(ctx.asOf);
-    // The latest reference month whose release is known for every country at as_of.
-    const lagMax = (LAG[ind] + 4) * DAY;
-    const all = monthEndsBetween(ORIGIN, limit - lagMax);
+    // Reference months whose release day has ended at as_of for every country (lag + up to 4 days).
+    const all = releasedMonthEnds(ORIGIN, LAG[ind] + 4, ctx.asOf);
     const months = all.slice(-MONTHS);
     const nm = months.length;
+    const qh = queryHash("ECODASH", ctx.asOf, [ind]);
+    if (nm < 2) return emptyRun(ECODASH_SPEC, runMeta(ctx.asOf, qh), `no ${ind} release is known at this as_of`);
     const first = all.length - nm;
     const series = ECO_COUNTRIES.map((c, ci) => {
       const rng = mulberry32(iseed + 7_919 * (ci + 1));
@@ -117,7 +118,7 @@ export const ECODASH_APP: DemoAppDef = {
       });
       return out;
     });
-    const lastObs = months[nm - 1] ?? limit;
+    const lastObs = months[nm - 1] ?? 0;
     const latest = series.map((s) => s[nm - 1] ?? 0);
     const previous = series.map((s) => s[nm - 2] ?? 0);
     const knownAt = ECO_COUNTRIES.map((_, i) => lastObs + (LAG[ind] + (i % 5)) * DAY);
@@ -128,7 +129,6 @@ export const ECODASH_APP: DemoAppDef = {
     const found = ECO_COUNTRIES.findIndex((c) => c[0] === wantedIso);
     const ci = found >= 0 ? found : Math.max(0, ECO_COUNTRIES.findIndex((c) => c[0] === "BRA"));
     const me = ECO_COUNTRIES[ci];
-    const qh = shortHash(`ECODASH|${ind}|${ctx.asOf}`);
     const meta = runMeta(ctx.asOf, qh, found >= 0 ? undefined : { country: me?.[0] ?? "" });
     const known = { [META.maxKnownAt]: maxKnown };
     const order = ECO_COUNTRIES.map((_, i) => i).sort((a, b) => (ECO_COUNTRIES[a]?.[1] ?? "").localeCompare(ECO_COUNTRIES[b]?.[1] ?? ""));
@@ -150,7 +150,7 @@ export const ECODASH_APP: DemoAppDef = {
           format: fmt,
           series: [
             { column: "value", label: `${me?.[1] ?? ""} · ${ind} (%)`, type: "area", color: "series-1" },
-            { column: "median", label: "Median of 40 countries", type: "line", color: "text-muted", dashed: true },
+            { column: "median", label: "Median of 40 countries", type: "line", color: "text-muted", dash: "dashed" },
           ],
         },
       },
@@ -176,7 +176,8 @@ export const ECODASH_APP: DemoAppDef = {
             latest: { label: "Latest", format: fmt, bar: ind === "GDP growth" ? { diverging: true } : { max: Math.max(...latest.filter((v) => v < 15), 1) }, width: "minmax(0, 1.4fr)" },
             previous: { label: "Previous", format: fmt },
             change: { label: "Change", format: "signed", tone: "signed" },
-            known_at: { label: "Known at", format: "date", width: "80px" },
+            // Wide enough for a full date at 1920 px; the cell title carries the full instant.
+            known_at: { label: "Known at", format: "date", width: "96px" },
           },
         },
       },

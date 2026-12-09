@@ -1,16 +1,18 @@
 // Shared Canvas 2D plumbing for the Bar / Line / Radar / Choropleth renderers (SPEC-0016 §4.5):
 // token colours via the UI kit `readToken`, a DPR-aware canvas sized by a `ResizeObserver`, paint
 // coalesced on rAF and paused while hidden, a DOM legend, a hover tooltip (UI kit `attachTooltip`
-// on a small anchor that follows the hovered item) and keyboard focus/selection of items.
-import { attachTooltip, fmtNumber, readToken } from "../../../../ui";
+// on a small anchor that follows the hovered item), keyboard focus/selection of items and the
+// accessibility layer of `./a11y` (one focus stop, live announcements, "Open as table").
+import { Statement, attachTooltip, fmtNumber, readToken } from "../../../../ui";
 import { Disposer, el } from "../../shared/dom";
+import { COLOR_TOKENS, type OutputRenderer } from "../contracts";
+import { chartA11y } from "./a11y";
 
 // ---- colours ----
 // Colour strings are built only by the audited `shared/colour.ts` (token names in, strings out).
 export { type Rgba, cssColor, mix, parseColor, tokenAlpha } from "../../shared/colour";
 
-export type SeriesColor = `series-${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8}` | "up" | "down" | "text-muted" | "accent";
-const NAMED = new Set(["series-1", "series-2", "series-3", "series-4", "series-5", "series-6", "series-7", "series-8", "up", "down", "text-muted", "accent"]);
+const NAMED: ReadonlySet<string> = new Set(COLOR_TOKENS);
 
 /** Token name for a series: an explicit colour option, else `--series-{i+1}` in fixed order. */
 export function seriesToken(index: number, color?: unknown): `--${string}` {
@@ -153,15 +155,13 @@ export interface SeriesOpt {
   readonly label: string;
   readonly color?: string;
   readonly fill?: boolean;
-  readonly dashed?: boolean;
-  /** `dash: "dashed" | "dotted"` (the older `dashed: true` still works). */
   readonly dash?: Dash;
   /** Legend text shown when nothing is hovered (e.g. "median +4.1%"). */
   readonly note?: string;
 }
 
-export function dashOf(o: { readonly dashed?: boolean; readonly dash?: Dash }): Dash {
-  return o.dash ?? (o.dashed === true ? "dashed" : "solid");
+export function dashOf(o: { readonly dash?: Dash }): Dash {
+  return o.dash ?? "solid";
 }
 
 /** Canvas `setLineDash` pattern for a dash style. */
@@ -182,7 +182,6 @@ export function seriesOpts(v: unknown): SeriesOpt[] {
       label: typeof o["label"] === "string" ? o["label"] : o["column"],
       ...(typeof o["color"] === "string" ? { color: o["color"] } : {}),
       ...(o["fill"] === true ? { fill: true } : {}),
-      ...(o["dashed"] === true ? { dashed: true } : {}),
       ...(dash !== undefined ? { dash } : {}),
       ...(typeof o["note"] === "string" ? { note: o["note"] } : {}),
     });
@@ -195,7 +194,6 @@ export function seriesOpts(v: unknown): SeriesOpt[] {
 export interface LegendItem {
   readonly label: string;
   readonly token: `--${string}`;
-  readonly dashed?: boolean;
   readonly dash?: Dash;
   /** Swatch shape: line (default for lines) or a filled block (bars, areas). */
   readonly shape?: "line" | "block";
@@ -334,6 +332,8 @@ export interface PlotModel {
    * notes); one entry per legend item. Absent = the legend shows no values.
    */
   legend?(active: number): readonly string[];
+  /** True when there is nothing to plot: the chart shows an empty-state Statement, no axes. */
+  empty?(): boolean;
 }
 
 export interface CanvasChart {
@@ -349,12 +349,17 @@ export function liveCanvasCharts(): number {
   return live;
 }
 
-export function mountCanvasChart(
-  container: HTMLElement,
-  opts: { readonly kind: string; readonly label: string; readonly onSelect?: ((key: string) => void) | undefined },
-  model: PlotModel,
-  legend: readonly LegendItem[],
-): CanvasChart {
+export interface CanvasChartOptions {
+  readonly kind: string;
+  /** Kind label for the accessible name, e.g. "Bar chart". */
+  readonly label: string;
+  readonly onSelect?: ((key: string) => void) | undefined;
+  /** Current Arrow buffer (enables "Open as table" together with `table`). */
+  readonly data?: () => ArrayBuffer;
+  readonly table?: OutputRenderer;
+}
+
+export function mountCanvasChart(container: HTMLElement, opts: CanvasChartOptions, model: PlotModel, legend: readonly LegendItem[]): CanvasChart {
   const d = new Disposer();
   live += 1;
   d.add(() => (live -= 1));
@@ -362,8 +367,6 @@ export function mountCanvasChart(
   const legendHost = el("div", "sq-chart__legend-host");
   const plot = el("div", "sq-chart__plot");
   const canvas = el("canvas", "sq-chart__canvas");
-  canvas.setAttribute("role", "img");
-  canvas.setAttribute("aria-label", opts.label);
   const tipAnchor = el("span", "sq-chart__tip");
   plot.append(canvas, tipAnchor);
   root.append(legendHost, plot);
@@ -377,12 +380,29 @@ export function mountCanvasChart(
   let focused = false;
   let tipText = "";
   const selectable = opts.onSelect !== undefined;
-  canvas.tabIndex = 0;
   if (selectable) canvas.classList.add("is-selectable");
 
   const size = (): Size => ({ w: plot.clientWidth, h: plot.clientHeight });
 
+  // Nothing to plot: an empty-state Statement instead of an axis frame (no draw calls).
+  let emptyState: { readonly el: HTMLElement; destroy(): void } | undefined;
+  let isEmpty = false;
+  const syncEmpty = (): void => {
+    isEmpty = current.count() === 0 || current.empty?.() === true;
+    canvas.hidden = isEmpty;
+    if (isEmpty && emptyState === undefined) {
+      emptyState = Statement({ lead: "No data.", rest: "Nothing to plot for this run.", size: "sm" });
+      emptyState.el.classList.add("sq-chart__empty");
+      plot.append(emptyState.el);
+    } else if (!isEmpty && emptyState !== undefined) {
+      emptyState.destroy();
+      emptyState = undefined;
+    }
+  };
+  d.add(() => emptyState?.destroy());
+
   const paint = (): void => {
+    if (isEmpty) return;
     const { w, h } = size();
     if (w <= 0 || h <= 0) return;
     const dpr = globalThis.devicePixelRatio || 1;
@@ -415,10 +435,35 @@ export function mountCanvasChart(
     frame = 0;
   };
 
-  // Tooltip: the kit tooltip is anchored to a 1px element moved to the active item.
+  // One focus stop named by the output title + subtitle, a polite live region, "Open as table".
+  const a11y = chartA11y(container, root, canvas, {
+    kindLabel: opts.label,
+    chartParts: [legendHost, plot],
+    ...(opts.data !== undefined && opts.table !== undefined ? { data: opts.data, table: opts.table } : {}),
+    onChartShown: () => {
+      cancelFrame();
+      paint();
+    },
+  });
+  d.add(() => a11y.dispose());
+
+  // Tooltip: the kit tooltip is anchored to a 1px element moved to the active item. A keyboard
+  // tooltip yields to the pointer: a hover inside the chart replaces it, any pointer movement
+  // outside the chart hides it, and blur hides it.
   d.add(attachTooltip(tipAnchor, () => tipText, { delayMs: 60 }));
-  const showTip = (i: number): void => {
+  let keyboardTip = false;
+  const onForeignPointer = (ev: Event): void => {
+    if (ev.target !== canvas) showTip(-1);
+  };
+  const watchPointer = (on: boolean): void => {
+    if (on === keyboardTip) return;
+    keyboardTip = on;
+    if (on) document.addEventListener("mousemove", onForeignPointer, true);
+    else document.removeEventListener("mousemove", onForeignPointer, true);
+  };
+  const showTip = (i: number, viaKeyboard = false): void => {
     tipAnchor.dispatchEvent(new Event("mouseleave"));
+    watchPointer(false);
     if (i < 0 || i >= current.count()) {
       tipText = "";
       return;
@@ -428,7 +473,9 @@ export function mountCanvasChart(
     tipAnchor.style.setProperty("left", `${Math.round(a.x)}px`);
     tipAnchor.style.setProperty("top", `${Math.round(a.y)}px`);
     tipAnchor.dispatchEvent(new Event("mouseenter"));
+    if (viaKeyboard) watchPointer(true);
   };
+  d.add(() => watchPointer(false));
 
   // Legend values follow the hovered / focused item (resting values otherwise).
   let legendValues: HTMLElement[] = [];
@@ -457,7 +504,10 @@ export function mountCanvasChart(
   };
   d.on<MouseEvent>(canvas, "mousemove", (ev) => {
     const p = local(ev);
-    setHover(current.hit(p.x, p.y));
+    const i = current.hit(p.x, p.y);
+    // The pointer takes over from a keyboard tooltip even over empty plot space.
+    if (keyboardTip && i < 0) showTip(-1);
+    setHover(i);
   });
   d.on(canvas, "mouseleave", () => setHover(-1));
   d.on<MouseEvent>(canvas, "click", (ev) => {
@@ -470,13 +520,22 @@ export function mountCanvasChart(
       request();
     }
   });
+  const focusPoint = (i: number): void => {
+    focus = i;
+    showTip(focus, true);
+    a11y.announce(focus >= 0 && focus < current.count() ? current.tip(focus) : "");
+    syncLegend();
+    request();
+  };
   d.on(canvas, "focus", () => {
     focused = true;
     if (focus < 0 && current.count() > 0) focus = 0;
-    // Keyboard users get the same tooltip as pointer users for the focused item.
-    if (hover < 0) showTip(focus);
-    syncLegend();
-    request();
+    // Keyboard users get the same tooltip (and an announcement) for the focused item.
+    if (hover < 0) focusPoint(focus);
+    else {
+      syncLegend();
+      request();
+    }
   });
   d.on(canvas, "blur", () => {
     focused = false;
@@ -485,6 +544,12 @@ export function mountCanvasChart(
     request();
   });
   d.on<KeyboardEvent>(canvas, "keydown", (ev) => {
+    if (a11y.isTableKey(ev)) {
+      ev.preventDefault();
+      showTip(-1);
+      a11y.toggleTable();
+      return;
+    }
     const n = current.count();
     if (n === 0) return;
     let next = focus;
@@ -504,10 +569,7 @@ export function mountCanvasChart(
       return;
     } else return;
     ev.preventDefault();
-    focus = next;
-    showTip(focus);
-    syncLegend();
-    request();
+    focusPoint(next);
   });
 
   // Resize repaints synchronously (observer callbacks run after layout, before paint), so a frame
@@ -515,7 +577,7 @@ export function mountCanvasChart(
   const ro =
     typeof ResizeObserver === "function"
       ? new ResizeObserver(() => {
-          if (!visible) return;
+          if (!visible || a11y.tableOpen) return;
           cancelFrame();
           paint();
         })
@@ -534,6 +596,7 @@ export function mountCanvasChart(
       syncLegend();
     }
   };
+  syncEmpty();
   setLegend(legend);
   paint();
   let cancelFade = fadeIn(canvas);
@@ -545,8 +608,9 @@ export function mountCanvasChart(
       current = m;
       if (hover >= m.count()) hover = -1;
       if (focus >= m.count()) focus = -1;
+      syncEmpty();
       setLegend(items);
-      if (visible) {
+      if (visible && !a11y.tableOpen) {
         cancelFrame();
         paint();
         cancelFade();
@@ -557,14 +621,16 @@ export function mountCanvasChart(
       if (v === visible) return;
       visible = v;
       root.hidden = !v;
+      a11y.setVisible(v);
       if (!v) {
         cancelFrame();
         ro?.unobserve(plot);
         setHover(-1);
+        showTip(-1);
         return;
       }
       ro?.observe(plot);
-      paint();
+      if (!a11y.tableOpen) paint();
     },
     dispose() {
       showTip(-1);

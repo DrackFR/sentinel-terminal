@@ -1,12 +1,14 @@
 // `TimeSeries` renderer (SPEC-0016 §4.5) on the 2D chart engine. Arrow shape: `time` (date) +
 // numeric columns. Options: `series: [{ column, label, type: "line" | "area" | "candle" |
-// "histogram" | "band", pane?: 0|1|2, color?, dashed? / dash?, lower? (band), signed? (histogram),
+// "histogram" | "band", pane?: 0|1|2, color?, dash?, lower? (band), signed? (histogram),
 // format? }]` (default: every numeric column as a line in pane 0), `candle: { open, high, low,
 // close }`, `markers: { column }` (Utf8 "entry" / "exit" / ""), `guides: [{ value, label, pane?,
 // tone?: "accent" | "muted" }]` (labelled dashed price lines), `format` (value format for every
 // series without its own), `sync: "<group>"` (crosshair and visible range follow the other charts
 // of the same app with the same group). Each pane carries a legend box (top-left) with the last
-// values, which follow the crosshair; every line ends in a last-value tag on the price axis.
+// values, which follow the crosshair; every line ends in a last-value tag on the price axis. Options
+// are read only through `sanitizeOptions("TimeSeries", …)`. The plot is one focus stop: arrow keys
+// walk the bars (crosshair + legend follow), a live region announces the bar, T opens the table.
 import {
   AreaSeries,
   CandlestickSeries,
@@ -30,8 +32,11 @@ import { Statement, readToken } from "../../../../ui";
 import { type DecodedTable, decodeArrow, numbers, renderOptions, strings } from "../../shared/arrow";
 import { Disposer, el } from "../../shared/dom";
 import type { OutputRenderer } from "../contracts";
+import { chartA11y } from "./a11y";
 import { type Dash, type ValueFormat, dashOf, fadeIn, fmtOpt, fmtValue, obj, seriesToken, tokenAlpha } from "./canvas";
+import { mergedOptions } from "./options";
 import { type SyncLink, joinSync } from "./sync";
+import { TABLE_RENDERER } from "./table";
 
 type TsType = "line" | "area" | "candle" | "histogram" | "band";
 interface TsSeries {
@@ -71,7 +76,7 @@ function seriesSpecs(t: DecodedTable, o: Readonly<Record<string, unknown>>): TsS
       type,
       pane,
       token: type === "candle" ? "--text" : seriesToken(colorIdx, s["color"]),
-      dash: dashOf({ dashed: s["dashed"] === true, ...(dash !== undefined ? { dash } : {}) }),
+      dash: dashOf(dash !== undefined ? { dash } : {}),
       lower: has(s["lower"]) ? s["lower"] : undefined,
       signed: s["signed"] === true,
       format: fmtOpt(s["format"]) ?? global,
@@ -105,12 +110,16 @@ interface Built {
   chart: IChartApi;
   /** Re-places the per-pane legend boxes (after a resize). */
   layout(): void;
+  /** Keyboard focus: crosshair + legend values at a bar time (epoch s), or back to rest. */
+  focusAt(time: number | undefined): void;
   dispose(): void;
 }
 
 interface LegendEntry {
   /** Value per bar time (epoch seconds), for synced crosshairs. */
   readonly at: ReadonlyMap<number, number>;
+  /** `band`: the lower edge per bar time (the legend reads "lower – upper"). */
+  readonly lowerAt: ReadonlyMap<number, number> | undefined;
   readonly label: string;
   readonly token: `--${string}`;
   readonly dash: Dash;
@@ -119,6 +128,15 @@ interface LegendEntry {
   readonly series: ISeriesApi<SeriesType>;
   readonly value: HTMLElement;
   readonly fmt: ValueFormat | undefined;
+}
+
+/** Legend value of an entry at a bar time: the value, or "lower – upper" for a band. */
+export function entryText(it: Pick<LegendEntry, "at" | "lowerAt" | "fmt">, time: number | undefined): string {
+  if (time === undefined) return "";
+  const v = it.at.get(time);
+  if (v === undefined) return "";
+  const lo = it.lowerAt?.get(time);
+  return lo !== undefined ? `${autoFormat(lo, it.fmt)} – ${autoFormat(v, it.fmt)}` : autoFormat(v, it.fmt);
 }
 
 function legendBox(entries: readonly LegendEntry[]): HTMLElement {
@@ -188,6 +206,7 @@ function build(plot: HTMLElement, legendHost: HTMLElement, t: DecodedTable, o: R
     const color = readToken(s.token);
     let api: ISeriesApi<SeriesType>;
     let values: readonly number[] = [];
+    let lowerValues: readonly number[] | undefined;
     if (s.type === "candle") {
       const c = obj(o["candle"]);
       const op = col(c["open"] as string);
@@ -233,7 +252,8 @@ function build(plot: HTMLElement, legendHost: HTMLElement, t: DecodedTable, o: R
       api = series;
       if (band && s.lower !== undefined) {
         const lower = chart.addSeries(LineSeries, { ...common, color: tokenAlpha(s.token, 0.7), lineWidth: 1, lineStyle: style, crosshairMarkerVisible: false }, pi);
-        lower.setData(lineData(col(s.lower)));
+        lowerValues = col(s.lower);
+        lower.setData(lineData(lowerValues));
       }
     }
     if (!firstInPane.has(s.pane)) firstInPane.set(s.pane, api);
@@ -246,8 +266,18 @@ function build(plot: HTMLElement, legendHost: HTMLElement, t: DecodedTable, o: R
       const v = values[i];
       if (v !== undefined && Number.isFinite(v)) at.set(tm, v);
     });
+    let lowerAt: Map<number, number> | undefined;
+    if (lowerValues !== undefined) {
+      const lv = lowerValues;
+      lowerAt = new Map();
+      times.forEach((tm, i) => {
+        const v = lv[i];
+        if (v !== undefined && Number.isFinite(v)) lowerAt?.set(tm, v);
+      });
+    }
     entries.push({
       at,
+      lowerAt,
       label: s.label,
       token: s.token,
       dash: s.type === "band" && s.dash === "solid" ? "dotted" : s.dash,
@@ -308,21 +338,13 @@ function build(plot: HTMLElement, legendHost: HTMLElement, t: DecodedTable, o: R
   }
   const lastValues = (): void => {
     for (const it of entries) {
-      const data = it.series.data();
-      let v: number | undefined;
-      for (let i = data.length - 1; i >= 0 && v === undefined; i -= 1) {
-        const d = data[i] as { value?: number; close?: number };
-        v = d.value ?? d.close;
-      }
-      it.value.textContent = v === undefined ? "" : autoFormat(v, it.fmt);
+      let tm: number | undefined;
+      for (let i = times.length - 1; i >= 0 && tm === undefined; i -= 1) if (it.at.has(times[i] as number)) tm = times[i];
+      it.value.textContent = entryText(it, tm);
     }
   };
   const showAt = (p: MouseEventParams<Time>): void => {
-    for (const it of entries) {
-      const d = p.seriesData.get(it.series) as { value?: number; close?: number } | undefined;
-      const v = d?.value ?? d?.close;
-      it.value.textContent = v === undefined ? "" : autoFormat(v, it.fmt);
-    }
+    for (const it of entries) it.value.textContent = entryText(it, p.time as number | undefined);
   };
   const layout = (): void => {
     const panes = chart.panes();
@@ -367,10 +389,7 @@ function build(plot: HTMLElement, legendHost: HTMLElement, t: DecodedTable, o: R
             remoteTime = time;
             ownActive = false;
             chart.setCrosshairPosition(v, time as UTCTimestamp, primary);
-            for (const it of entries) {
-              const x = it.at.get(time);
-              it.value.textContent = x === undefined ? "" : autoFormat(x, it.fmt);
-            }
+            for (const it of entries) it.value.textContent = entryText(it, time);
           },
           range(from, to, bars) {
             if (bars !== times.length) return;
@@ -406,6 +425,16 @@ function build(plot: HTMLElement, legendHost: HTMLElement, t: DecodedTable, o: R
   return {
     chart,
     layout,
+    focusAt(time) {
+      if (time === undefined) {
+        chart.clearCrosshairPosition();
+        lastValues();
+        return;
+      }
+      const v = valueAt.get(time);
+      if (primary !== undefined && v !== undefined) chart.setCrosshairPosition(v, time as UTCTimestamp, primary);
+      for (const it of entries) it.value.textContent = entryText(it, time);
+    },
     dispose() {
       link?.leave();
       if (link !== undefined) chart.timeScale().unsubscribeVisibleLogicalRangeChange(onRange);
@@ -414,6 +443,41 @@ function build(plot: HTMLElement, legendHost: HTMLElement, t: DecodedTable, o: R
       legendHost.replaceChildren();
     },
   };
+}
+
+/** Plain-data view of the series for keyboard walking and announcements (engine independent). */
+interface Points {
+  /** Epoch ms per bar. */
+  readonly times: readonly number[];
+  readonly series: readonly { readonly label: string; readonly values: readonly number[]; readonly lower: readonly number[] | undefined; readonly fmt: ValueFormat | undefined }[];
+}
+
+function pointsOf(t: DecodedTable, o: Readonly<Record<string, unknown>>): Points {
+  const specs = seriesSpecs(t, o);
+  const candle = obj(o["candle"]);
+  return {
+    times: numbers(t, "time"),
+    series: specs.map((s) => ({
+      label: s.label,
+      values: numbers(t, s.type === "candle" && typeof candle["close"] === "string" ? candle["close"] : s.column),
+      lower: s.type === "band" && s.lower !== undefined ? numbers(t, s.lower) : undefined,
+      fmt: s.format,
+    })),
+  };
+}
+
+/** "2026-12-04 · Price 101.20 · SMA 20 99.80 · Bollinger 20, 2σ 95.10 – 104.30". */
+function describePoint(p: Points, i: number): string {
+  const tm = p.times[i];
+  if (tm === undefined || !Number.isFinite(tm)) return "";
+  const parts = [new Date(tm).toISOString().slice(0, 10)];
+  for (const s of p.series) {
+    const v = s.values[i] ?? Number.NaN;
+    if (!Number.isFinite(v)) continue;
+    const lo = s.lower?.[i] ?? Number.NaN;
+    parts.push(Number.isFinite(lo) ? `${s.label} ${autoFormat(lo, s.fmt)} – ${autoFormat(v, s.fmt)}` : `${s.label} ${autoFormat(v, s.fmt)}`);
+  }
+  return parts.join(" · ");
 }
 
 export const TIMESERIES_RENDERER: OutputRenderer = {
@@ -429,6 +493,9 @@ export const TIMESERIES_RENDERER: OutputRenderer = {
     let fallback: { readonly el: HTMLElement; destroy(): void } | undefined;
     let visible = true;
     let pending: ArrayBuffer | undefined;
+    let current = arrow;
+    let points: Points = { times: [], series: [] };
+    let focusIdx = -1;
     let cancelFade = (): void => undefined;
     d.add(() => cancelFade());
 
@@ -437,8 +504,11 @@ export const TIMESERIES_RENDERER: OutputRenderer = {
       built = undefined;
       fallback?.destroy();
       fallback = undefined;
+      current = buf;
       const t = decodeArrow(buf);
-      const o = { ...options, ...renderOptions(t.metadata) };
+      const o = mergedOptions("TimeSeries", options, renderOptions(t.metadata));
+      points = pointsOf(t, o);
+      if (focusIdx >= points.times.length) focusIdx = points.times.length - 1;
       if (canvasAvailable()) {
         try {
           built = build(plot, legendHost, t, o);
@@ -456,7 +526,7 @@ export const TIMESERIES_RENDERER: OutputRenderer = {
     };
 
     const resize = (): void => {
-      if (!visible || built === undefined) return;
+      if (!visible || built === undefined || a11y.tableOpen) return;
       const w = plot.clientWidth;
       const h = plot.clientHeight;
       if (w > 0 && h > 0) {
@@ -464,6 +534,52 @@ export const TIMESERIES_RENDERER: OutputRenderer = {
         built.layout();
       }
     };
+
+    // One focus stop (the plot), arrow keys walk the bars, a polite live region announces them.
+    const a11y = chartA11y(container, root, plot, {
+      kindLabel: "Time series chart",
+      chartParts: [plot, legendHost],
+      data: () => current,
+      table: TABLE_RENDERER,
+      onChartShown: () => resize(),
+    });
+    d.add(() => a11y.dispose());
+    const focusAt = (i: number): void => {
+      focusIdx = i;
+      const tm = points.times[i];
+      built?.focusAt(tm !== undefined ? Math.round(tm / 1000) : undefined);
+      a11y.announce(describePoint(points, i));
+    };
+    d.on(plot, "focus", () => {
+      if (points.times.length === 0) return;
+      focusAt(focusIdx >= 0 ? focusIdx : points.times.length - 1);
+    });
+    d.on(plot, "blur", () => built?.focusAt(undefined));
+    d.on<KeyboardEvent>(plot, "keydown", (ev) => {
+      if (a11y.isTableKey(ev)) {
+        ev.preventDefault();
+        built?.focusAt(undefined);
+        a11y.toggleTable();
+        return;
+      }
+      const n = points.times.length;
+      if (n === 0) return;
+      const at = focusIdx >= 0 ? focusIdx : n - 1;
+      let next: number;
+      if (ev.key === "ArrowRight" || ev.key === "ArrowUp") next = Math.min(n - 1, at + 1);
+      else if (ev.key === "ArrowLeft" || ev.key === "ArrowDown") next = Math.max(0, at - 1);
+      else if (ev.key === "PageUp") next = Math.min(n - 1, at + 20);
+      else if (ev.key === "PageDown") next = Math.max(0, at - 20);
+      else if (ev.key === "Home") next = 0;
+      else if (ev.key === "End") next = n - 1;
+      else if (ev.key === "Escape") {
+        built?.focusAt(undefined);
+        return;
+      } else return;
+      ev.preventDefault();
+      focusAt(next);
+    });
+
     const ro = typeof ResizeObserver === "function" ? new ResizeObserver(resize) : undefined;
     ro?.observe(plot);
     d.add(() => ro?.disconnect());
@@ -473,6 +589,7 @@ export const TIMESERIES_RENDERER: OutputRenderer = {
       update(buf) {
         if (!visible) {
           pending = buf;
+          current = buf;
           return;
         }
         show(buf);
@@ -481,6 +598,7 @@ export const TIMESERIES_RENDERER: OutputRenderer = {
         if (v === visible) return;
         visible = v;
         root.hidden = !v;
+        a11y.setVisible(v);
         if (!v) {
           ro?.unobserve(plot);
           return;
