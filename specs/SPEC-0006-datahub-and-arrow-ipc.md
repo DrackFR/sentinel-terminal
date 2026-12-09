@@ -113,12 +113,204 @@
 >     - SPEC-0027 (planned) owns `crates/sentinel-storage/src/**`. F-D3 is a serialization point inside `src/analytical/**`, handled like SPEC-0027 A1's `src/lib.rs` rule: whichever branch merges second rebases and keeps the other's hunks.
 >     - The stage gate is the usual one: `cargo fmt/clippy/test --locked` on the touched crates, with literal outputs in the handoff.
 > - **Cross-spec requests (not blocking F-D3; the storage filter is authoritative):**
->   - **X-06-A3-1, brapi owner (SPEC-0004 line, together with CS-35-13).** The `5m` visibility guard must use the bar end (`ts + 300 s`), not the open (`src/brapi/mod.rs:626`). Daily bars must be stamped at `00:00Z` of the `America/Sao_Paulo` trade date and written with `Daily { America/Sao_Paulo }`.
+>   - **X-06-A3-1, brapi owner (SPEC-0004 line, together with CS-35-13).** The `5m` visibility guard must use the bar end (`ts + 300 s`), not the open (`src/brapi/mod.rs:626`). Daily bars must be stamped at `00:00Z` of the `America/Sao_Paulo` trade date and written with `Daily { America/Sao_Paulo }`. **Still open on `main` @ `441e81f`; scheduled as Amendment A4 milestone F-BR.**
 >   - **X-06-A3-2, SPEC-0010 follow-up and SPEC-0028 M2 (§4.4.7).** Align the EODHD, Tiingo and COTAHIST daily guards (end of UTC day) with the date-only rule in the exchange zone. Until then, a provider may return a bar that storage will not show until the D3 instant. That is safe, but inconsistent.
 >   - **X-06-A3-3, SPEC-0015 (with CS-35-10).** The §4.3 PIT column of `raw_ohlcv` becomes `known_at_ns` (Int64 ns, this amendment) instead of "bar close (market event)".
 >   - **X-06-A3-4, SPEC-0007 owner.** `trade_bars_from_segments` (`stream/recorder/segment.rs:688-736`) returns a last bucket whose end is after `as_of_received_ns`, and the bucket is not flagged. Either drop it or add a completeness flag. Until then, a strategy consumer drops any `TradeBar` with `timestamp_ns + interval_secs × 10⁹ > as_of_received_ns`.
 >   - SPEC-0017 needs no change: its fill rule "first bar with `timestamp > decision_ts`" uses the label, which is the correct fill clock, and its visibility rule `known_at <= decision_ts` now has a stored column. SPEC-0024 §4.4.1 ("bar close ≤ as_of") and SPEC-0035 §4.2 (daily `bar_known_at`) already agree with this rule.
 > - **Out of scope:** vendor revisions of an already-stored bar (raw OHLCV stays non-bitemporal, D3), an `interval` column in `raw_ohlcv` (SPEC-0035 CS-35-13 allows one but does not require it), and any `contracts.ts` change, since the wire schema is unchanged.
+>
+> **Amendment A4 (2026-12-08, Architect — the desktop host bridge, reserved by SPEC-0026 §2 and §4.8 item 4; includes X-06-A3-1 as milestone F-BR; audited against `main` @ `441e81f`):** the §3 "vault unlock" bullet, the §4.1 dependency list and the §4.3 command list and `IpcError` table are corrected in place; this block owns the contract, the milestones and the tests.
+> - **Numbering.** SPEC-0026 reserved A4 for this bridge, and this block uses it. A3 is F-D3, A5 is the issue #27 amendment, and A6 is PA-1 (the "base wanted" signal, being applied on `docs/spec-pa1-base-wanted-signoff`). SPEC-0025 CS-4 never becomes a SPEC-0006 amendment: SPEC-0025 applies it in its own desktop hunks (SPEC-0025 §2 and §4.8, corrected 2026-12-08). **This supersedes** the A5 "Numbering" sentence ("CS-4 takes the next free number when it lands") and any equal sentence in A6. `docs/ledger.json` R9 still records the older plan, and its text needs an Architect ledger update.
+> - **Why.** S1 keeps every vendor producer and HTTP client out of this process (A1). The only way real data reaches a panel is through the out-of-process host (SPEC-0026, ADR-0001), so the desktop needs these parts:
+>   - a supervisor for the host process;
+>   - an authenticated `SHP1` client;
+>   - a typed command that asks the host to sync a ticker on demand;
+>   - a path from the host's result to the panel.
+>
+>   Today none of them exists, and the vault the desktop holds is always `None` (`state.rs:37-38`).
+> - **Milestones** (each a PR on its own `feat/spec-0006-a4-*` branch inside §2, except F-BR):
+>
+>   | Milestone | Content | Pre-flight (hard) |
+>   | --- | --- | --- |
+>   | **F-BR** | X-06-A3-1: brapi daily stamp and visibility guards | none; may start now |
+>   | **A4.1** | Supervisor, `SHP1` client, host status, vault and provider-opt-in commands, profile pass-through | SPEC-0026 M1.0 merged (the complete `sentinel_core::shp1` codec, built around the SPEC-0026 A1.1 pre-wired items); SPEC-0027 with A2 and A3 merged |
+>   | **A4.2** | `request_ohlcv_sync`, the result path, DuckDB visibility, the single-writer gates, the identity port | A4.1 merged; SPEC-0026 M1 merged; SPEC-0003 A3.1 merged. The identity step also needs the SPEC-0025 desktop hunks (`attach_identity_port`); without them, that step moves to a follow-up PR that must merge before the SPEC-0026 PA-2 §0.9 chart gate |
+>   | **A4.3** | XS-27-1b (keyring unlock, refusal mapping, backup and GC scheduling), the TS wrappers for a KEYS/SOURCES UI | A4.1 merged |
+>   | **A4.4** | Release sidecar bundling of `sentinel-host` | A4.1 merged; a release-packaging owner for the copy step (cross-spec need X-06-A4-2) |
+>   | **A4.5** | Live bridge: `HostDataHubBridge` into `BrokerPublisher`, demand forwarding, subscription replay, and the real `BaseRequestSink` for the A6 base-wanted drain (SPEC-0026 §4.8 item 4) | SPEC-0026 M2 merged |
+>
+> - **F-BR — brapi daily stamp (X-06-A3-1; also satisfies CS-35-13 for brapi).**
+>   - *Owner and branch.* The brapi line (SPEC-0004 and its P-01 follow-ups, per SPEC-0028 §2), branch `fix/spec-0004-brapi-daily-stamp`. Implementer: Claude Sonnet 5.5 or Opus 5.5; reviewer in a clean context.
+>   - *Closed boundary.*
+>     - The bar loop of `Brapi::parse_bundle` in `crates/sentinel-providers/src/brapi/mod.rs`: the `ts_ns` stamp, the `bar_day` used for share-step reconstruction, and the `visible_ns` guard and its `if` (the bar loop, `:610-650` on `main`). The `approvedOn` → `known_at` mapping stays SPEC-0028 M2's exception and is not touched.
+>     - A new `crates/sentinel-providers/tests/brapi_daily_stamp.rs`.
+>     - Expected-value hunks in `tests/brapi_contract.rs` and `tests/brapi_raw_rate.rs` that assert a daily vendor-epoch timestamp, if any.
+>     - Fixtures stay byte-identical: their synthetic vendor epochs are the input.
+>     - No new dependency, because `sentinel_core::bar_known_at_ns` and `BarClock` are already on `main`.
+>   - *Rules.*
+>     - **Day1 stamp:** `timestamp_ns` = `00:00:00Z` of the civil date, in `America/Sao_Paulo`, of the vendor epoch. `bar_day` is taken from that label.
+>     - **Day1 visibility:** a bar is returned iff `bar_known_at_ns(bar, &BarClock::Daily { exchange_tz: Some(America/Sao_Paulo) }) <= as_of`.
+>     - **Min5:** the label stays the vendor epoch (the bar start). A bar is returned iff `timestamp_ns + 300 s <= as_of`.
+>     - Everything else in `parse_bundle` is unchanged.
+>   - *Vectors (binding).*
+>     - Epochs `2026-03-02T13:00:00Z` and `2026-03-02T03:00:00Z` both give the label `2026-03-02T00:00:00Z`. Epoch `2018-02-10T02:00:00Z` (00:00 BRST) gives `2018-02-10T00:00:00Z`.
+>     - The `2026-03-02` daily bar is absent at `as_of = 2026-03-03T02:59:59Z` and present at `2026-03-03T03:00:00Z`.
+>     - A `5m` bar labelled `2026-03-02T20:55:00Z` is absent at `20:59:59.999999999Z` and present at `21:00:00Z`.
+>     - The reconstructed (as-traded) OHLC of the fixture bars is unchanged for both epoch styles.
+>     - Every daily label is a multiple of `86_400 × 10⁹`, so SPEC-0035 PF-35-6 records brapi as "meets (1)".
+>   - *Gate.* `cargo test -p sentinel-providers --locked`, `cargo clippy -p sentinel-providers --all-targets --locked -- -D warnings`, with literal outputs in the handoff.
+> - **A4.1 — Supervisor, `SHP1` client and control commands.**
+>   - **A4.1.1 Transport (S3, S1).**
+>     - The desktop talks to the host only over `SHP1` (SPEC-0026 §4.3): a Windows Named Pipe `\\.\pipe\sentinel-host-<16 random hex>`, or a Unix Domain Socket `<runtime_dir>/sentinel-host-<16 random hex>.sock`.
+>     - `<runtime_dir>` is chosen by this rule, and the first candidate whose full socket path is **at most 100 bytes** wins:
+>       1. `$XDG_RUNTIME_DIR/sentinel` (Linux, when the variable is absolute);
+>       2. `<data_root>/run`;
+>       3. `<std::env::temp_dir()>/sh-<uid>`, the SPEC-0026 §4.3.1 daemon fallback (on macOS `temp_dir()` is the per-user `$TMPDIR`).
+>
+>       The supervisor creates the directory with mode `0700`, then verifies the mode and that the current UID owns it (the safe `MetadataExt::uid()` method of SPEC-0026 §4.3.1). It checks the byte length **before** the spawn. If no candidate fits, the state is `faulted` with reason `socket_path_too_long`, and the host is never spawned.
+>     - There is never TCP, HTTP or WebSocket, so `check_deps.py` stays unchanged for `sentinel-desktop`.
+>     - Framing and DTOs come only from `sentinel_core::shp1`; the desktop never links `sentinel-host` (ADR-0001).
+>     - The client authenticates as `ClientRole::Desktop` with the SPEC-0026 §4.3.2 four-message handshake: HMAC-SHA256 with `K_desktop`, a constant-time check of the host MAC, and a 5 s timeout. Every frame payload a JSON control message stays under the per-kind ceilings, and no analytical row ever crosses it (S3, D4).
+>   - **A4.1.2 Profile and data root (with SPEC-0027 A3).**
+>     - `setup` resolves the storage config once with `StorageConfig::for_desktop(..)` (SPEC-0027 A3) and opens `StorageHandles` as today.
+>     - It starts the host **only after** `StorageHandles::open` succeeded. The desktop has then run every migration under the exclusive lock (SPEC-0027 A2), so the host never needs to migrate.
+>     - It passes exactly `--profile <config.profile()>` and `--data-root <config.data_root>`.
+>     - If storage failed to open, the host is not started, and `host_status` reports `disabled` with reason `storage_not_ready`.
+>   - **A4.1.3 Supervision and recovery (SPEC-0026 §4.6.2; S2, S5).**
+>     - *Binary discovery.* The supervisor looks only at `<directory of std::env::current_exe()>/sentinel-host` (`.exe` on Windows). It never searches `PATH`. A missing binary sets state `disabled` with reason `host_binary_missing`, and the app keeps working with local data.
+>       - **No override exists in production.** No environment variable, config key, command-line flag or IPC command can change the host program path.
+>       - Tests use `Supervisor::with_program(PathBuf)`, which is `pub(crate)` and reachable only from the crate's own `#[cfg(test)]` code and from `tests/` through a `#[cfg(feature = "test-support")]` re-export that release builds never enable.
+>       - `setup` always calls `Supervisor::new()` (the `current_exe` sibling). The §6 gate `DESKTOP_HOST_PROGRAM_FIXED_OK` greps `src/lib.rs` and `src/host/**` for `with_program(` outside `#[cfg(test)]` and for any `SENTINEL_HOST` environment variable name.
+>     - *Spawn.* `tokio::process::Command` (tokio feature `process`) with:
+>       - arguments `serve --mode supervised --ipc-endpoint <E> --auth-token-stdin --data-root <root> --profile <p>`;
+>       - `kill_on_drop(true)`, piped `stdin`, null `stdout`, and piped `stderr` forwarded line by line to `tracing` at `debug` on target `sentinel::host` (the host already redacts);
+>       - on Windows, `CREATE_NO_WINDOW` (`0x0800_0000`) through tokio's own safe `tokio::process::Command::creation_flags`.
+>
+>       No secret is ever placed in argv or in the environment.
+>     - *Token.* 32 bytes from `getrandom` in a `Zeroizing<[u8; 32]>`, written as 64 lowercase hex and `\n` to the child's `stdin` with an async write. `stdin` then stays open as the liveness pipe. `K_desktop` (and, for SPEC-0015/0018 later, `K_squant`) are derived and held in `Zeroizing` buffers. The token is never logged, and its `Debug` prints `"[REDACTED]"`.
+>     - *Connect.* Connect is retried every 25 ms for up to 5 s after the spawn, then the handshake runs.
+>     - *States (`HostStateDto`).* `starting`, `ready`, `restarting`, `faulted` or `disabled`.
+>       - Restart backoff is `250 ms → 500 ms → 1 s → 2 s → 5 s → 10 s` with ±20 % jitter. The breaker moves to `faulted` after 5 crashes within 60 s, and 60 s of health resets the count.
+>       - A host exit with code `2` (a configuration or profile refusal) goes straight to `faulted` with reason `host_config_refused`, with no restart loop.
+>       - A silence of more than 15 s without a `Heartbeat` counts as a crash.
+>       - Every restart uses a fresh token and endpoint. The vault is then locked again, because nothing caches the passphrase.
+>     - *Exit.* On `RunEvent::ExitRequested`, send `host.shutdown`, wait at most 2 s, then close `stdin`. `kill_on_drop` covers the rest. App exit never waits more than 3 s on the host.
+>     - *S2.* All pipe, socket and process I/O is async on the Tauri runtime. Std mutexes guard only short sections and are never held across `.await`.
+>   - **A4.1.4 State and commands.**
+>     - `AppState` gains one field `pub host: crate::host::HostHandle` (`Clone`; holds the supervisor state and a request channel). `AppState::new` sets `HostHandle::disabled()`, so `tauri::test` and benches are unchanged unless a test attaches a fake host. The SPEC-0006 `vault: RwLock<Option<Vault>>` field stays, but no production code ever sets it (gate `DESKTOP_NO_VAULT_OPEN_OK` below).
+>     - New specta-collected control commands. Every DTO is camelCase, with no 64-bit integers (A1):
+>
+>       | Command | Behaviour |
+>       | --- | --- |
+>       | `host_status() -> HostStatusDto` | `{ state: HostStateDto, reason: Option<String>, vaultUnlocked: bool, providers: Vec<ProviderStatusDto { providerId, state }>, lastHeartbeatUtc: Option<String> }`, from the last `Heartbeat` and `ProviderHealthChanged` |
+>       | `vault_unlock(passphrase: String) -> Result<(), IpcError>` | The string is moved into a `Zeroizing<String>` at once and sent as a binary-secret `vault.unlock` frame (sub-op 1). It is never logged or echoed |
+>       | `vault_lock() -> Result<(), IpcError>` | `vault.lock` |
+>       | `byok_put_secret(args: ByokPutArgs { providerId, keyName, secret }) -> Result<(), IpcError>` | `providerId` must pass `ProviderId::new` and `keyName` must match `^[a-z0-9_]{1,32}$`; then a binary-secret `vault.put_secret` frame (sub-op 3). `secret` is zeroized as above |
+>       | `byok_delete_secret(providerId: String, keyName: String) -> Result<(), IpcError>` | `vault.delete_secret` |
+>       | `set_provider_opt_in(providerId: String, enabled: bool) -> Result<(), IpcError>` | `provider.set_enabled` (SPEC-0026 PA-2 §0.5.3) |
+>
+>     - `list_byok_metadata` now reads the host's `vault.list_metadata`. The DTO, the A1 `json_guard` and the S5 rule are unchanged. A locked vault gives `IpcError::VaultLocked`, and no host gives `IpcError::Host { code: "HOST_UNAVAILABLE" }`. `StorageHealthDto.vaultUnlocked` comes from the last `Heartbeat`.
+>     - *S5, user-typed secrets.* A passphrase or an API key typed into the WebView enters the desktop once, inbound only. This is the write-only exception of SPEC-0026 §4.1. Tauri's IPC deserialization buffer is not zeroized; this residual is accepted and documented. No decrypted key ever flows the other way, because the host never sends one.
+>     - `IpcError` gains exactly one variant: `Host { code: String }`.
+>       - `code` is one of `HOST_UNAVAILABLE`, `HOST_RESTARTED`, `HOST_PROTOCOL`, `TIMEOUT`, or a host code passed through unchanged: `IDENTITY_UNVERIFIED`, `IDENTITY_UNAVAILABLE`, `NO_ROUTE`, `MISSING_CREDENTIAL`, `OPT_IN_REQUIRED`, `BUSY`, `UPSTREAM`, `RATE_LIMITED`, `PRODUCER_STAMP`, `PRODUCER_DUPLICATE`, `IDENTITY_MISMATCH`, `STORAGE`, `CANCELLED`, `HOST_SHUTTING_DOWN`, `FORBIDDEN_ROLE`, `NOT_AVAILABLE`.
+>       - The host's `VAULT_LOCKED` maps to the existing `IpcError::VaultLocked`, and `INVALID_ARGUMENT` maps to `IpcError::InvalidArgument`. Any other code becomes `HOST_PROTOCOL`.
+>       - `ipc_error.rs` is a serialization point with SPEC-0015's one variant (the second branch to merge rebases).
+>   - **A4.1.5 Dependencies (closes the A1 list again).**
+>     - `tokio` gains the features `net`, `process` and `io-util`.
+>     - New: `hmac = "0.13"`, `sha2 = "0.11.3"`, `subtle = "2.6"`, `getrandom = "0.4"`, `zeroize = "1.9"`, `hex = "0.4"`. All are already in `Cargo.lock`, so the lockfile diff adds only edges from `sentinel-desktop`.
+>     - None is an HTTP, WebSocket or DB crate, so the `sentinel-desktop` row of `tools/check_deps.py` is unchanged and still passes.
+> - **A4.2 — The chart path: on-demand sync and how the result flows back.**
+>   - **A4.2.1 Command.**
+>
+>     ```text
+>     request_ohlcv_sync(args: OhlcvSyncArgs) -> Result<OhlcvSyncDto, IpcError>
+>     OhlcvSyncArgs { figi, ticker, exchange, startDate: Option<String /*YYYY-MM-DD*/>, endDate: Option<String>, force: bool }
+>     OhlcvSyncDto  { state: "completed" | "fresh" | "running", jobId: String, providerId: Option<String>,
+>                     rowsWritten: u32, completedAtUtc: Option<String>, freshness: FreshnessCodeDto }
+>     ```
+>
+>     - The control command is specta-collected; its payload is a few hundred bytes of JSON (S3).
+>     - Arguments are validated as SPEC-0026 PA-2 §0.5.5 does.
+>     - `ticker` is the symbol the user typed, as normalized by the shell. `exchange` is the exchange token the user typed (`ResolvedIdentityDto.exchange` echoes it on `main`, `commands/identity.rs:133-162`). It is a SPEC-0025 §4.1.4 token: a MIC (`BVMF`, `XNYS`, `XNAS`, `ARCX`), an alias (`B3`) or a composite (`BZ`, `US`).
+>       - When the resolved identity has no exchange (the user typed none), the command fails with `IpcError::InvalidArgument { field: "exchange" }` before any host call, and the widget asks for a qualified symbol such as `PETR4 B3`.
+>       - The host maps the token to its route and re-verifies `(ticker, exchange)` against the FIGI (D1) before any vendor call (SPEC-0026 PA-2 §0.5.4–§0.5.5).
+>     - The bridge holds at most one in-flight request per FIGI: concurrent calls for one FIGI share one `provider.trigger_sync` frame and one result.
+>     - `Fresh` returns at once with `state: "fresh"`.
+>     - `Accepted` or `Joined` waits for that job's terminal `HostEvent` (a per-job `tokio::sync::watch` in the bridge) for at most 60 s:
+>       - `DataReady` gives `completed`, with `rowsWritten` saturated to `u32`;
+>       - `JobFailed` gives `Err(IpcError::Host { code })`;
+>       - a host restart while waiting gives `Err(Host { code: "HOST_RESTARTED" })`;
+>       - the timeout gives `state: "running"`, and the panel may call again (it joins the same job).
+>     - `freshness` is always `"*"` (`DelayedEod`) for daily bars (D5).
+>   - **A4.2.2 How results flow back (D2, S4, S3/D4).**
+>     1. **Bars never ride `SHP1` or the DataHub.** The host persists them, and the widget reads them only through `fetch_ohlcv_arrow` (§4.4), the single sanctioned path for history (Arrow IPC, S3/D4; often over 1,000 rows).
+>     2. **The DataHub carries live envelopes only** (D2). The host publishes none in SPEC-0026 M1, so A4.1/A4.2 forward no topic demand and publish nothing into the broker. The broker stays the only injection point; A4.5 adds the live bridge through `BrokerPublisher`.
+>     3. **Completion is a typed control response to the panel that asked** (S3). The panel then re-reads storage. It keeps no parallel cache: its drawn series is display state rebuilt from each `fetch_ohlcv_arrow` result (S4).
+>     4. **A panel never contacts a vendor** (S4). It asks the composition host, which owns ingestion, and reads the one local store.
+>     5. **Limit.** A panel that did not ask is not told when another panel's sync completes. Every M1 sync is started by the panel that waits for it, so this is enough for M1. A DataHub-level "dataset updated" notification is owner decision X-26-PA2-3 (SPEC-0026 PA-2 §0.10).
+>   - **A4.2.3 The desktop DuckDB view sees host-written Parquet with no refresh or re-attach.** This follows from SPEC-0003 A3 rule W3:
+>     - every `AnalyticalStore` query lists its files on disk when it runs (`partitions::paths`) and passes that list to `read_parquet`;
+>     - there is no catalog, view or `ATTACH`;
+>     - the host commits each file atomically (`persist_noclobber`), and its temp files never match `*.parquet`.
+>
+>     The next `fetch_ohlcv_arrow` after `DataReady` therefore returns the new bars from the `AnalyticalStore` the desktop already holds. The desktop keeps its read-write `analytical.duckdb` connection (only it opens that file, W2). Moving to the SA-1 `AnalyticalReader` is optional and would need its own A4 follow-up.
+>   - **A4.2.4 Identity port (SPEC-0025 CS-5 desktop side, §4.6 item 8).**
+>     - An `IdentityResolutionPort` over the `SHP1` `identity.resolve` op, with a 2.5 s timeout (SPEC-0025 §4.5.2). No host, or a timeout, gives `IdentityResolution::Unavailable`.
+>     - It is created once, with an internal handle that follows host restarts, and attached with `commands::identity::attach_identity_port(&app_state, port)` **exactly once**, after the first successful handshake.
+>     - The synchronous `EntityResolver` slot stays bound to the local index (SPEC-0025 §4.5.1).
+>   - **A4.2.5 Single-writer gates** (SPEC-0003 A3 W1, W5; §6 additions):
+>
+>     ```bash
+>     python3 -c "import pathlib,re; bad=[str(p) for p in pathlib.Path('apps/desktop/src-tauri/src').rglob('*.rs') if re.search(r'\b(ParquetWriter|write_raw_ohlcv\w*|write_corporate_actions\w*|write_macro_vintages\w*|write_extracted_kpis\w*|write_immutable_snapshot)\b', p.read_text(encoding='utf-8'))]; assert not bad, bad; print('DESKTOP_NO_ANALYTICAL_WRITER_OK')"
+>     python3 -c "import pathlib,re; bad=[str(p) for p in pathlib.Path('apps/desktop/src-tauri/src').rglob('*.rs') if re.search(r'\bVault::open\w*|\bput_provider_entitlement\b|\bput_ingestion_job\b', p.read_text(encoding='utf-8'))]; assert not bad, bad; print('DESKTOP_NO_VAULT_OPEN_OK')"
+>     ```
+> - **A4.3 — XS-27-1b and the KEYS/SOURCES surface.**
+>   - SPEC-0027 A3 moves XS-27-1 item 1 (the profile wiring) into SPEC-0027 itself as XS-27-1a. The rest of XS-27-1 lands here, because the vault now lives in the host:
+>     - **Keyring unlock (SPEC-0027 Q3 default).** Read the 32-byte material from the exact `StorageProfile::vault_keyring_entry(profile)` pair, never by wildcard, and send it as a binary-secret `vault.unlock` sub-op 2 frame. It needs an OS keyring crate, which is a new dependency and owner decision A4-Q2. Until that is decided, only passphrase unlock (A4.1) exists.
+>     - **Refusal mapping.** Every non-destructive refusal of SPEC-0027 §4.9 maps to a stable `IpcError::Storage { code }` or `Host { code }`, with no reset offer.
+>     - **Scheduling.** Once per local day after storage is ready, the desktop calls `StateStore::backup_now(today)` and `collect_garbage(&config, now, false)`. The GC only removes temp files older than 6 h, so it never races a host write.
+>     - **Audit.** `audit()` results are exposed through a control command for the quarantine view.
+>   - TS wrappers for every A4 command live in `apps/desktop/src/ipc/host.ts`, inside §2. The panels that use them (vault unlock, key entry, COTAHIST opt-in, host status) are **outside** this Spec's boundary: cross-spec need **X-06-A4-1**, for SPEC-0020 (shell and launchpad UI) or a small KEYS Spec, an owner decision. The chart gate of SPEC-0026 PA-2 §0.9 needs them.
+>   - **X-06-A4-3, for SPEC-0008 (`G` widget).** The chart triggers the sync: on mount and on a symbol change it calls `request_ohlcv_sync(figi, ticker, exchange)`, then re-runs `fetch_ohlcv_arrow` on `completed` or `fresh`. On `running` it shows the stored bars and calls again. On an `IpcError::Host` code it shows a typed empty state. The chart gate of SPEC-0026 PA-2 §0.9 needs it.
+> - **A4.4 — Sidecar bundling (release only).**
+>   - `tauri.conf.json` is **not** changed: `tauri-build` resolves `externalBin` on every build, so a missing sidecar would break `cargo build` and `cargo test -p sentinel-desktop` and CI.
+>   - A release-only overlay `apps/desktop/src-tauri/tauri.bundle.conf.json` (inside §2) holds `{ "bundle": { "externalBin": ["binaries/sentinel-host"] } }` and is passed with `--config` at bundle time only.
+>   - The bundler then places the binary next to the main executable, so the A4.1.3 discovery rule holds unchanged.
+>   - Copying the release `sentinel-host` to `apps/desktop/src-tauri/binaries/sentinel-host-<target-triple>` before `tauri build --config tauri.bundle.conf.json` is a release-packaging step outside §2: cross-spec need **X-06-A4-2** (SPEC-0001 follow-up), owned together with the overlay's use. `binaries/` is git-ignored.
+>   - *Check:* `cargo test -p sentinel-desktop --locked` passes on a clean checkout with no `binaries/` folder.
+>   - Dev runs need no bundling: `cargo build -p sentinel-host` puts the binary in the same target folder as the desktop executable.
+> - **A4.5 — Live bridge (with SPEC-0026 M2).** SPEC-0026 §4.8 item 4 as written:
+>   - `HostDataHubBridge` decodes `DataHubEnvelope` frames and calls `broker.publisher().publish(envelope).await`;
+>   - it forwards `0 → 1` / `1 → 0` demand and replays subscriptions after a restart;
+>   - it moves host-fed topics to `S` after 15 s of host silence.
+>
+>   **A4.5 also supplies the real `BaseRequestSink`.** SPEC-0026 A1.1 (the owner-approved pre-wire slice on `docs/spec-pa1-base-wanted-signoff`) adds a desktop task that drains `take_base_requests()` (A6) into a pluggable `BaseRequestSink`, which is a no-op until the bridge exists. A4.5 replaces that no-op with a sink that sends one `datahub.request_snapshot` frame per reported topic over the authenticated `SHP1` connection. It reuses the A1.1 DTO, its validation and the `SnapshotRequestGate` from `sentinel_core::shp1` unchanged. Until SPEC-0026 M2 serves the op, the sink stays the no-op: SPEC-0026 M1 answers `NOT_AVAILABLE`, so A4.1/A4.2 do not install it. A4.5 is specified here only by reference and is implemented after SPEC-0026 M2.
+> - **Tests (binding, `apps/desktop/src-tauri/tests/host_bridge.rs`).** A fake host is built in the test from `sentinel_core::shp1`; the test never links `sentinel-host`.
+>   - `handshake_as_desktop_succeeds_and_a_wrong_host_mac_is_refused`.
+>   - `request_ohlcv_sync_maps_every_terminal_event`: `DataReady` → `completed`; `JobFailed(UPSTREAM)` → `Err(Host { code: "UPSTREAM" })`; `Fresh` → `fresh` with no wait; timeout → `running` (paused clock); a restart while waiting → `HOST_RESTARTED`.
+>   - `concurrent_syncs_for_one_figi_send_one_frame`: three calls give one `provider.trigger_sync` frame and three identical results.
+>   - `host_written_partition_is_visible_without_reopen`: the test writes through `ParquetWriter` into the data root of an `AppState` whose `AnalyticalStore` is already open, and the next `fetch_ohlcv_arrow` returns the new rows.
+>   - `supervisor_spawn_contract`: the test binary re-executes itself as a fake host and asserts:
+>     - argv holds `--profile`, `--data-root`, `--ipc-endpoint` and `--auth-token-stdin`, and no secret;
+>     - the token arrives on stdin as 64 hex characters;
+>     - a closed stdin makes the fake exit;
+>     - exit code `2` gives `faulted` with no restart;
+>     - five crashes within 60 s give `faulted` (paused clock);
+>     - a missing binary gives `disabled`;
+>     - a long `data_root` still yields a socket path of at most 100 bytes through the `temp_dir()` fallback, or `faulted` with `socket_path_too_long`, and never a spawn with an over-long endpoint.
+>   - `identity_port_is_attached_exactly_once` (A4.2.4; with the SPEC-0025 desktop hunks).
+>   - The S5 extension of `tests/s5_tracing.rs`: the canaries `CANARY-VAULT-PASS-99` (passphrase), `CANARY-API-KEY-88` (key) and the session token never appear in captured `tracing` output, in any `IpcError` or in `bindings.ts`.
+>   - `bindings_sync` passes with the regenerated `bindings.ts`. The every-handler-collected-or-binary test passes.
+>   - `DESKTOP_NO_ANALYTICAL_WRITER_OK`, `DESKTOP_NO_VAULT_OPEN_OK` and `python3 tools/check_deps.py` pass.
+> - **Budgets.**
+>   - `request_ohlcv_sync` overhead against the fake host, excluding the host job: **< 2 ms p95**.
+>   - Supervisor spawn to `ready` against the real M1 host, release build: recorded, gate **< 500 ms**.
+>   - Desktop RSS increase with the bridge idle: **≤ 8 MB**.
+>   - The §5 gates are unchanged.
+> - **Open questions for the owner.**
+>   - **A4-Q1 — Where the KEYS/SOURCES UI lives (X-06-A4-1).** *Recommendation:* a small SPEC-0020 follow-up milestone, because it is shell chrome and SPEC-0020 owns the UI kit.
+>   - **A4-Q2 — OS keyring crate for the default unlock.** *Recommendation:* defer. Ship passphrase unlock first (A4.1) and add the keyring with its `deny.toml` review in A4.3.
 >
 > **Amendment A5 (2026-12-08, Architect — issue #27 items 6, 7 and 8; owner decisions of the issue #27/#29/#30 triage; audited against `main` @ `0db16d7`):** §4.2.1 rule 2, §4.2.1 "Read-only subscriptions", the §4.3 `subscribe_topic` line and the §4.3 `IpcError::Storage` row are corrected in place; this block lists every change and why. The code side (the `MAX_TOPICS` doc comment and the page-load hook) ships in the issue #27 follow-up code PR, inside the §2 boundary; that PR also carries fixes that need no spec text (sink-panic containment, item c3, and the `dropped` reset on last-sink teardown, item c6).
 > - **Numbering.** A3 is taken by F-D3 (2026-12-08). SPEC-0026 §2 and §4.8 item 4 reserve A4 for the desktop host-bridge follow-up, so this block is A5. SPEC-0025 (lines 24, 90, 92, 992, 1030) and SPEC-0026 (lines 69, 93, 460, 619, 632-633 at the `0db16d7` audit; 72, 96, 468, 627, 640-641 after SPEC-0026 Amendment A1; including §4.8 item 4) still name "SPEC-0006 A3" for SPEC-0025 CS-4; that reservation collides with F-D3, and CS-4 takes the next free number when it lands (the Architect renames those references then; tracked as `docs/ledger.json` open risk R9). Proposed Amendment PA-1 took the next free number, A6, at its owner sign-off on 2026-12-08; CS-4 had not taken a number by then (Amendment A6 below).
@@ -252,7 +444,7 @@ This Spec runs in parallel with `SPEC-0007`, which owns `crates/sentinel-provide
 - Running live vendor producers, bridging vault secrets into providers, or defining the cross-process ingest protocol. These belong to the out-of-process host / composition root (gap G1, which requires a human ADR). See Amendment A1.
 - Implementing external streaming connectors or the recorder (`SPEC-0007`, Wave 3), or global providers (`SPEC-0010`, Wave 4).
 - Edits to `src/registry/**`, `src/shell/**`, `src/command-bar/**`, CSS tokens or `main.ts`. The identity-hook plumbing there is SPEC-0011 (§4.5).
-- A vault unlock command or passphrase entry over IPC (the future `KEYS` Spec).
+- A vault unlock UI or passphrase form (the future `KEYS` surface, cross-spec need X-06-A4-1). *(Amendment A4: the typed commands `vault_unlock`, `byok_put_secret` and their siblings, which forward user input write-only to the SPEC-0026 host, are in scope.)*
 - TS-side Arrow decoding, Perspective, and the `DES`, `G`/`GIP` and `QM` widgets (`SPEC-0008`, Wave 4).
 - The SQuant worker pool and its desktop host module `src-tauri/src/squant/**` (`SPEC-0009`, `SPEC-0015`).
 - Promoting any of the 82 command statuses. This Spec is infrastructure, so no command status moves from `Planned`.
@@ -277,6 +469,11 @@ This Spec runs in parallel with `SPEC-0007`, which owns `crates/sentinel-provide
 - **Serialization and errors:** `serde` (workspace), `serde_json` (workspace), `thiserror = "2.0.21"`.
 - **Dev-dependencies:** `criterion = "0.8.2"`, `tauri = { workspace = true, features = ["test"] }`, `tempfile = "3"`, and `tokio` with `test-util`.
 - **`[[bench]]` entries:** `name = "arrow_ipc_bench"` and `name = "ring_buffer_bench"`, both `harness = false`.
+- **Amendment A4 additions (A4.1.5):**
+  - `tokio` gains the features `net`, `process` and `io-util`;
+  - new: `hmac = "0.13"`, `sha2 = "0.11.3"`, `subtle = "2.6"`, `getrandom = "0.4"`, `zeroize = "1.9"`, `hex = "0.4"`. All are already in `Cargo.lock`.
+
+  None is an HTTP, WebSocket or DB crate.
 
 This list is closed: `[dependencies]`, `[dev-dependencies]` and `[build-dependencies]` of `src-tauri/Cargo.toml` name no crate outside it (the existing `tauri-build` build-dependency stays). Every new dependency must pass the unchanged `deny.toml`. If one cannot, omit it, record it in the handoff `open_risks`, and stop for an Architect amendment. Do NOT edit `deny.toml`.
 
@@ -416,7 +613,8 @@ Commands that take `AppHandle`, `Window` or `Channel` are generic over `R: tauri
 - `get_storage_health() -> Result<StorageHealthDto, IpcError>`
 - `get_workspace_layout(name: String, profile: LayoutProfileDto) -> Result<Option<String>, IpcError>`
 - `save_workspace_layout(name: String, profile: LayoutProfileDto, layout_json: String) -> Result<(), IpcError>` *(maps to `StateStore::put_workspace_layout`)*
-- `list_byok_metadata() -> Result<Vec<SecretMetadataDto>, IpcError>` *(metadata only, NEVER a decrypted value (Rule S5); `IpcError::VaultLocked` when `AppState` holds no `Vault`)*
+- `list_byok_metadata() -> Result<Vec<SecretMetadataDto>, IpcError>` *(metadata only, NEVER a decrypted value (Rule S5); `IpcError::VaultLocked` when `AppState` holds no `Vault`. Amendment A4.1.4: it reads the SPEC-0026 host's `vault.list_metadata` once the bridge exists)*
+- *Amendment A4:* `host_status`, `vault_unlock`, `vault_lock`, `byok_put_secret`, `byok_delete_secret`, `set_provider_opt_in` (A4.1.4) and `request_ohlcv_sync` (A4.2.1).
 
 **Binary commands (hand-typed wrappers in `src/ipc/`, argument DTOs specta-exported):**
 - `subscribe_topic(topic: String, on_frame: Channel<InvokeResponseBody>) -> Result<SubscriptionHandleDto, IpcError>` *(A5: the Rust handler is generic over `R: tauri::Runtime` and also takes the injected `tauri::Webview<R>`, whose label tags the subscription for page-load teardown, §4.2.1; the JS payload is unchanged)*
@@ -464,6 +662,7 @@ Commands that take `AppHandle`, `Window` or `Channel` are generic over `R: tauri
 | `VaultLocked` | none |
 | `Storage` | `{ code: String }` *(stable variant name of `StorageError` only; details go to `tracing`, never to the WebView, because DuckDB messages may contain paths. Local filesystem paths in these `tracing` warnings are accepted (A5). Whichever Spec first installs a `tracing` subscriber or file sink in the desktop must decide path and user-name redaction for `sentinel::ipc` warnings)* |
 | `Internal` | `{ code: String }` |
+| `Host` | `{ code: String }` *(Amendment A4.1.4: one closed code set for the SPEC-0026 host bridge; never vendor text, a path or a secret)* |
 
 Never echo user-typed command text or secret material in an error or a log (S5).
 
@@ -476,7 +675,8 @@ Never echo user-typed command text or secret material in an error or a log (S5).
   - the broker;
   - `tokio::sync::OnceCell<StorageHandles { analytical: AnalyticalStore, state: StateStore }>`;
   - `tokio::sync::RwLock<Option<Vault>>`, always `None` in Wave 3;
-  - an optional `Arc<dyn sentinel_core::EntityResolver + Send + Sync>`, `None` in Wave 3.
+  - an optional `Arc<dyn sentinel_core::EntityResolver + Send + Sync>`, `None` in Wave 3;
+  - `host: crate::host::HostHandle` (Amendment A4.1.4; `HostHandle::disabled()` until `setup` starts the supervisor).
 - **Storage opening:** `setup` opens `StorageConfig::new(app.path().app_data_dir()?)` on `tauri::async_runtime::spawn`. Commands that run before storage is ready return `IpcError::NotReady`.
 
 ### 4.4 Binary Apache Arrow IPC Analytical Transport (`src-tauri/src/arrow_ipc.rs`, `src/ipc/arrow_client.ts` — Rules S3, D4)
