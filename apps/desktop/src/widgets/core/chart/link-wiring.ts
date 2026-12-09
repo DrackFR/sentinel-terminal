@@ -6,7 +6,10 @@ import type { Bars, ScopeClass } from "./core/types";
 import type { LinkHandle, LinkHub } from "./link/hub";
 import { linkHub } from "./link/hub";
 import type { LinkRange } from "./link/logic";
-import { barTolerance, clampRange, dayMid, linkSec, mountAction, nearestIndex, nearestWithin, sameRange } from "./link/logic";
+import { barTolerance, clampRange, dayMid, floorIndex, linkSec, mountAction, nearestIndex, nearestWithin, sameRange } from "./link/logic";
+
+/** The receiver's bar period: D, W or M bars, or intraday (`I`). */
+export type LinkPeriod = "D" | "W" | "M" | "I";
 
 export interface LinkWiringOptions {
   readonly chart: IChartApi;
@@ -15,6 +18,9 @@ export interface LinkWiringOptions {
   /** The bars currently displayed; null before the first load. */
   getBars(): Bars | null;
   getScope(): ScopeClass;
+  /** W/M receivers resolve an incoming day to the week/month holding it (floor), never to the
+   *  nearest period start, which would be the next period for its second half. Defaults to `D`. */
+  getPeriod?(): LinkPeriod;
   /** Read on every message (`ctx.tickerGroup`). */
   getGroup(): string;
   /** The per-panel Link toggle. */
@@ -29,6 +35,9 @@ export interface LinkWiringOptions {
 export interface LinkWiring {
   /** After a load or a range/interval change: follows `mountAction(prevKey, key, group range)`. */
   afterLoad(key: string): void;
+  /** The next `afterLoad` counts as part of the mount again (e.g. a settings-restored interval right
+   *  after the first load): it applies the group's range instead of publishing its own. */
+  resetMount(): void;
   /** Runs a visible-range change made by the widget itself: it is never published as user input. */
   programmatic(fn: () => void): void;
   /** Re-applies the group's last range (e.g. when the Link toggle is turned back on). */
@@ -66,6 +75,10 @@ export function wireLink(opts: LinkWiringOptions): LinkWiring {
   let pending: LinkRange | null = null;
   let shownState = true;
   const isVisible = (): boolean => shownState && (opts.isVisible?.() ?? true);
+  const coarse = (): boolean => {
+    const p = opts.getPeriod?.();
+    return p === "W" || p === "M";
+  };
 
   const linkTimes = (bars: Bars): Float64Array => {
     const scope = opts.getScope();
@@ -97,7 +110,7 @@ export function wireLink(opts: LinkWiringOptions): LinkWiring {
     const bars = opts.getBars();
     if (bars === null || bars.length < 2) return;
     const L = linkTimes(bars);
-    const c = clampRange(L, range);
+    const c = clampRange(L, range, coarse() ? "floor" : "nearest");
     if (c === null) return;
     if (sameRange(c, currentRange(), barTolerance(L))) return;
     const i0 = nearestIndex(L, c.from);
@@ -121,7 +134,12 @@ export function wireLink(opts: LinkWiringOptions): LinkWiring {
         clearCrosshair();
         return;
       }
-      const i = opts.getScope() === "D" ? nearestIndex(linkTimes(bars), dayMid(sec)) : nearestWithin(bars.time, sec);
+      const i =
+        opts.getScope() !== "D"
+          ? nearestWithin(bars.time, sec)
+          : coarse()
+            ? floorIndex(linkTimes(bars), dayMid(sec))
+            : nearestIndex(linkTimes(bars), dayMid(sec));
       const close = i < 0 ? Number.NaN : (bars.close[i] ?? Number.NaN);
       const t = i < 0 ? Number.NaN : (bars.time[i] ?? Number.NaN);
       if (!Number.isFinite(close) || !Number.isFinite(t)) {
@@ -213,6 +231,10 @@ export function wireLink(opts: LinkWiringOptions): LinkWiring {
       lastAction = action;
       if (action === "publish") publishCurrentRange();
       else if (action === "apply") applyGroup();
+    },
+    resetMount() {
+      prevKey = undefined;
+      lastAction = null;
     },
     programmatic(fn) {
       run(fn);

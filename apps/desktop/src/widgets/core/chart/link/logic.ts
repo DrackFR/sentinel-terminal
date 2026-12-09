@@ -54,6 +54,27 @@ export function nearestIndex(times: LinkTimes, sec: number): number {
 }
 
 /**
+ * Index of the last bar with `times[i] <= sec` (binary search): the period holding `sec` when the
+ * times are period starts (W/M receivers). Before the data → 0; empty `times` or non-finite
+ * `sec` → −1.
+ */
+export function floorIndex(times: LinkTimes, sec: number): number {
+  const n = times.length;
+  if (n === 0 || !Number.isFinite(sec)) return -1;
+  if (sec < (times[0] as number)) return 0;
+  let lo = 0;
+  let hi = n - 1;
+  if (sec >= (times[hi] as number)) return hi;
+  // Invariant: times[lo] <= sec < times[hi].
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >>> 1;
+    if ((times[mid] as number) <= sec) lo = mid;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/**
  * `nearestIndex`, but −1 when `sec` lies more than half an edge gap outside the data
  * (gap = spacing of the two edge bars, 0 with a single bar; tolerance 1e-6 s).
  */
@@ -70,11 +91,12 @@ export function nearestWithin(times: LinkTimes, sec: number): number {
 }
 
 /**
- * Clamps a range to the bars and snaps both ends to bar times. `null` when there are fewer than
- * 2 bars, an end is non-finite, the range does not overlap the data, or it covers less than one
- * bar step. A reversed range is reordered first.
+ * Clamps a range to the bars and snaps both ends to bar times (`nearest`, or `floor` = the period
+ * holding each end, for W/M receivers). `null` when there are fewer than 2 bars, an end is
+ * non-finite, the range does not overlap the data, or it covers less than one bar step. A
+ * reversed range is reordered first.
  */
-export function clampRange(times: LinkTimes, r: LinkRange): LinkRange | null {
+export function clampRange(times: LinkTimes, r: LinkRange, snap: "nearest" | "floor" = "nearest"): LinkRange | null {
   const n = times.length;
   if (n < 2) return null;
   if (!Number.isFinite(r.from) || !Number.isFinite(r.to)) return null;
@@ -83,8 +105,9 @@ export function clampRange(times: LinkTimes, r: LinkRange): LinkRange | null {
   const first = times[0] as number;
   const last = times[n - 1] as number;
   if (b < first || a > last) return null;
-  const i0 = nearestIndex(times, Math.max(a, first));
-  const i1 = nearestIndex(times, Math.min(b, last));
+  const at = snap === "floor" ? floorIndex : nearestIndex;
+  const i0 = at(times, Math.max(a, first));
+  const i1 = at(times, Math.min(b, last));
   if (i1 - i0 < 1) return null;
   return { from: times[i0] as number, to: times[i1] as number };
 }

@@ -13,7 +13,19 @@
   font-family: var(--font-ui);
   font-size: var(--fs-data);
   font-variant-numeric: tabular-nums;
-  outline: none;
+}
+
+/* Keyboard focus on the chart root stays visible (mouse focus has no ring, base.css :focus). */
+.chart-widget:focus-visible {
+  outline: 1px solid var(--accent-line);
+  outline-offset: -1px;
+}
+
+/* The Panel Host's DEMO DATA label sits at the bottom right of the panel body (shell.css: 16 px
+   high, 4 px from the bottom): the chart leaves that strip free so the label never covers the
+   time axis. */
+.chart-widget.has-demo-strip {
+  padding-bottom: calc(var(--space-6) + var(--space-2) * 2);
 }
 
 .chart-widget.is-empty {

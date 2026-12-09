@@ -532,7 +532,8 @@ describe("Missing values (§4.4.1)", () => {
     const csv = (await host.exportHandler?.("csv"))?.data as string;
     const lines = csv.trimEnd().split("\n");
     expect(lines[0]).toBe(CSV_HEADER);
-    expect(lines[4]).toMatch(/^\d{4}-\d\d-\d\dT00:00:00Z,,,,,$/);
+    // D bars export the session date (D3), never a midnight instant.
+    expect(lines[4]).toMatch(/^\d{4}-\d\d-\d\d,,,,,$/);
     expect(lines[6]).toMatch(/,$/);
     chartOf().emitCrosshair({ time: bars.time[3], point: { x: 1, y: 1 } });
     const vals = [...container.querySelectorAll(".chart-legend__main .chart-legend__v")].map((e) => e.textContent);
@@ -637,11 +638,11 @@ describe("G live quotes (§4.4 States, D5)", () => {
 });
 
 describe("setVisible (§4.2)", () => {
-  it("setVisible(false) stops rAF, demo ticks and redraws; setVisible(true) resumes", async () => {
+  it.each(["GIP", "GIP5"])("%s: setVisible(false) stops rAF, demo ticks, the silence timer and redraws; setVisible(true) resumes", async (code) => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
     raf = stubRaf();
     const hub = fakeHub(() => new ArrayBuffer(0));
-    const { handle } = mount(hub, { code: "GIP" });
+    const { handle } = mount(hub, { code });
     for (let i = 0; i < 60; i++) await Promise.resolve();
     // The mock hub's frame flips the quote subscription to demo ticks (2 Hz).
     hub.emit(`market:quote:${FIGI}`, new ArrayBuffer(0), { code: "A", sourceProvider: "mock", updatedAtUtc: "x" });
@@ -651,7 +652,14 @@ describe("setVisible (§4.2)", () => {
     vi.advanceTimersByTime(1_000);
     expect(raf.pending()).toBe(1);
     raf.flush();
+    // Running now: the 2 Hz demo tick interval (the frozen-demo-only silence exemption does not apply).
+    expect(vi.getTimerCount()).toBeGreaterThanOrEqual(1);
+    const clearInterval = vi.spyOn(globalThis, "clearInterval");
     handle.setVisible(false);
+    // The demo tick interval is cleared and no timer is left running while hidden (§7 setVisible).
+    expect(clearInterval).toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+    clearInterval.mockRestore();
     const requested = raf.requested();
     const updates = lwc.calls.filter((c) => c.method === "update").length;
     vi.advanceTimersByTime(10_000);
@@ -660,6 +668,7 @@ describe("setVisible (§4.2)", () => {
     expect(lwc.calls.filter((c) => c.method === "update").length).toBe(updates);
     expect(stubLayers[0]?.log).toContain("visible:false");
     handle.setVisible(true);
+    expect(vi.getTimerCount()).toBeGreaterThanOrEqual(1);
     vi.advanceTimersByTime(600);
     expect(raf.pending()).toBe(1);
     raf.flush();
@@ -772,21 +781,24 @@ describe("Chart colours and theme (§4.4.5)", () => {
 });
 
 describe("Lifecycle and leaks (§4.2, §5)", () => {
-  it("20 mount/unmount cycles of G and GIP leave no chart, link member, listener, DOM node or topic behind", async () => {
+  it("20 mount/unmount cycles of G, GIP and GIP5 leave no chart, link member, listener, DOM node or topic behind", async () => {
     const addSpy = vi.spyOn(document, "addEventListener");
     const removeSpy = vi.spyOn(document, "removeEventListener");
     const bodyNodes = document.body.querySelectorAll("*").length;
     const hub = demoHub();
     for (let i = 0; i < 20; i++) {
-      const code = i % 2 === 0 ? "G" : "GIP";
+      const code = (["G", "GIP", "GIP5"] as const)[i % 3] ?? "G";
       const ctx = makeCtx(hub, { figi: FIGI, symbol: "AVGO", code });
       const h = mountChart(container, ctx);
-      await settle(i % 2 === 0 ? 20 : 30);
+      await settle(code === "G" ? 20 : 30);
       h.unmount();
       await settle(5);
     }
     expect(lwc.liveCharts()).toHaveLength(0);
     expect(lwc.charts).toHaveLength(20);
+    // i % 3 === 2 → GIP5 on cycles 2, 5, 8, 11, 14, 17.
+    expect(lwc.charts.filter((c) => c.container.closest("[data-mode='GIP5']") !== null)).toHaveLength(6);
+    expect(hub.topics.length).toBeGreaterThanOrEqual(20);
     expect(linkHub.memberCount()).toBe(0);
     expect(hub.subscriberCount()).toBe(0);
     expect(hub.unsubscribed).toHaveLength(hub.topics.length);

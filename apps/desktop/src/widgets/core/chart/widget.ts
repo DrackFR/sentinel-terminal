@@ -23,7 +23,8 @@ import { decodeQuoteRows } from "../data/arrow";
 import type { QuoteRow } from "../data/arrow";
 import type { DemoHub } from "../data/demo-hub";
 import { demoOhlcv, isDemoFrozen, isDemoStateMode, isIntervalRejection, withDemoFallback } from "../data/demo-hub";
-import { demoSecurityByFigi, demoSecurityBySymbol } from "../data/demo-securities";
+import { DATASET_PROFILE, decodeProfile, queryDataset } from "../data/datasets";
+import { demoSecurityByFigi } from "../data/demo-securities";
 import type { FreshnessMeta } from "../data/types";
 import { DEMO_INSTANT_MS, demoMeta } from "../data/types";
 import { resolveUserState } from "../data/user-state";
@@ -45,7 +46,7 @@ import type { IndicatorId, IndicatorParams } from "./indicators/registry";
 import { defaultParams, getIndicator } from "./indicators/registry";
 import { sessionKeys } from "./indicators/vwap";
 import { createLegendView } from "./legend-view";
-import type { LinkWiring } from "./link-wiring";
+import type { LinkPeriod, LinkWiring } from "./link-wiring";
 import { wireLink } from "./link-wiring";
 import { mountKey } from "./link/logic";
 import type { ChartTemplateV1, TemplateValidation } from "./templates";
@@ -68,6 +69,8 @@ export const MAX_BARS = 100_000;
 export const QUOTE_SILENCE_MS = 15_000;
 /** Snapshot confirmation statement lifetime (§4.4). */
 export const SNAPSHOT_CONFIRM_MS = 2_000;
+/** Pending quote rows above which they are folded into the bars before the next frame. */
+export const PENDING_FOLD_ROWS = 2_000;
 
 export const LINK_NS = "chart.link";
 export const SETTINGS_NS = "chart.settings";
@@ -86,6 +89,13 @@ export const SNAPSHOT_COPIED_LEAD = "Snapshot copied.";
 export const SNAPSHOT_COPIED_REST = "The chart PNG is on the clipboard.";
 export const SNAPSHOT_NO_CLIPBOARD_LEAD = "Snapshot ready.";
 export const SNAPSHOT_NO_CLIPBOARD_REST = "The clipboard is unavailable; use Options → Export PNG.";
+export const SNAPSHOT_FAILED_LEAD = "Snapshot failed.";
+export const SNAPSHOT_FAILED_REST = "The chart could not be captured.";
+/** Rejection message of Options → Export PNG when the capture fails (never a 0-byte PNG). */
+export const PNG_CAPTURE_FAILED = "chart capture failed";
+/** Root class while the Panel Host shows its DEMO DATA label: the chart body leaves a free strip
+ *  at the bottom for the label, so it never covers the time axis. */
+export const DEMO_STRIP_CLASS = "has-demo-strip";
 
 export function chartModeOf(ctx: Pick<WidgetMountContext, "invokedCode" | "commandCode">): ChartMode {
   const code = (ctx.invokedCode || ctx.commandCode || "G").toUpperCase();
@@ -285,6 +295,23 @@ export function decodeAndSetData(buffer: ArrayBuffer, series: AnySeries, type: C
   return bars;
 }
 
+/** The history bars before the first live bar, then the live bars (whose forming bar may have been
+ *  updated by quotes). Used to re-slice GIP/GIP5 sessions in another zone without a refetch. */
+export function mergeLive(history: Bars, live: Bars): Bars {
+  if (live.length === 0) return history;
+  const first = live.time[0] ?? Number.NaN;
+  let k = 0;
+  while (k < history.length && (history.time[k] ?? Number.NaN) < first) k++;
+  if (k === 0) return live;
+  const out = allocBars(k + live.length);
+  const cols = ["time", "open", "high", "low", "close", "volume"] as const;
+  for (const c of cols) {
+    out[c].set(history[c].subarray(0, k), 0);
+    out[c].set(live[c].subarray(0, live.length), k);
+  }
+  return out;
+}
+
 /** The bars of the last `sessions` exchange-local sessions. */
 export function lastSessions(b: Bars, sessions: number, zone: string): Bars {
   if (b.length === 0) return b;
@@ -466,8 +493,12 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
     frozen,
     symbolOf: (f) => (f === figi && symbol !== "" ? symbol : undefined),
   });
-  const sec = demoSecurityByFigi(figi) ?? (symbol !== "" ? demoSecurityBySymbol(symbol) : undefined);
-  const zone = micTimeZone(sec?.exchangeMic) ?? "UTC";
+  // Exchange time zone (D1): from the C1 ref.profile MIC of the real hub; the demo directory is used
+  // only in demo mode and only by FIGI. UTC until one of them is known.
+  const demoZone = (): string => micTimeZone(demoSecurityByFigi(figi)?.exchangeMic) ?? "UTC";
+  let zone = frozen ? demoZone() : "UTC";
+  let zoneFromProfile = false;
+  let zoneDirty = false;
   const warned = new Set<string>();
 
   // ---- state ---------------------------------------------------------------------------------
@@ -484,7 +515,14 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
   let explicitDemo = false;
   let demoShown = false;
   let bars: Bars = allocBars(0);
+  /** GIP/GIP5: the fetched history before session slicing (re-sliced when the zone changes). */
+  let history: Bars | null = null;
+  let loaded = false;
   let buffer: BarBuffer | null = null;
+  /** Lowest buffer index changed by folded quotes since the last paint, and whether the buffer was
+   *  empty before the first of those folds. */
+  let foldedFrom = Number.POSITIVE_INFINITY;
+  let foldedIntoEmpty = false;
   let seriesType: ChartType = "candles";
   let loadSeq = 0;
   let hovering = -1;
@@ -573,8 +611,11 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
   const showDemo = (): void => {
     if (demoShown || disposed) return;
     demoShown = true;
-    if (panelHost !== undefined) panelHost.setDemoData(true);
-    else {
+    if (panelHost !== undefined) {
+      // The host's label sits at the bottom right of the panel body: keep it off the time axis.
+      root.classList.add(DEMO_STRIP_CLASS);
+      panelHost.setDemoData(true);
+    } else {
       demoBadge = DemoBadge();
       demoBadge.el.classList.add("chart-demo-badge");
       main.append(demoBadge.el);
@@ -615,9 +656,20 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
   // ---- chart ---------------------------------------------------------------------------------
   const isIntraday = (): boolean => scopeOf(interval) === "I";
   const font = readChartFont();
+  /** Axis tick labels and crosshair time labels in the current exchange zone. */
+  const timeOptions = (): { timeScale: Record<string, unknown>; localization: Record<string, unknown> } => ({
+    timeScale: {
+      tickMarkFormatter: (time: Time, type: number) => (typeof time === "number" ? tickLabel(time, type, isIntraday() ? zone : "UTC") : ""),
+    },
+    localization: {
+      locale: "en-US",
+      timeFormatter: (time: Time) => (typeof time === "number" ? formatBarDate(time, interval, zone) : ""),
+    },
+  });
   const chartOptions = (): Record<string, unknown> => {
     const p = palette;
     const grid = alphaColor(p.line, 0.6);
+    const time = timeOptions();
     return {
       autoSize: true,
       layout: {
@@ -641,12 +693,9 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
         timeVisible: isIntraday(),
         secondsVisible: false,
         rightOffset: 4,
-        tickMarkFormatter: (time: Time, type: number) => (typeof time === "number" ? tickLabel(time, type, isIntraday() ? zone : "UTC") : ""),
+        ...time.timeScale,
       },
-      localization: {
-        locale: "en-US",
-        timeFormatter: (time: Time) => (typeof time === "number" ? formatBarDate(time, interval, zone) : ""),
-      },
+      localization: time.localization,
     };
   };
   const chart: IChartApi = createChart(plotEl, chartOptions() as never);
@@ -776,6 +825,7 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
     getSeries: () => (bars.length > 0 ? series : null),
     getBars: () => (bars.length > 0 ? bars : null),
     getScope: (): ScopeClass => scopeOf(interval),
+    getPeriod: (): LinkPeriod => (interval === "W" || interval === "M" ? interval : scopeOf(interval) === "D" ? "D" : "I"),
     getGroup: () => ctx.tickerGroup,
     isEnabled: () => linkOn,
     isVisible: () => visible,
@@ -838,6 +888,58 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
 
   // ---- history load --------------------------------------------------------------------------
   const nowMs = (): number => (frozen ? DEMO_INSTANT_MS : Date.now());
+
+  /** GIP/GIP5: the last 1 / 5 exchange-local sessions of `b`. */
+  const sessionSlice = (b: Bars): Bars => (mode === "GIP" ? lastSessions(b, 1, zone) : mode === "GIP5" ? lastSessions(b, 5, zone) : b);
+
+  /** Re-runs the zone-dependent pipeline: GIP/GIP5 session slicing (history + live bars), the
+   *  indicators (VWAP session keys), the legend and the intraday 1D/5D range. */
+  const rerunZone = (): void => {
+    zoneDirty = false;
+    if (mode !== "G" && buffer !== null && history !== null) {
+      foldPending();
+      buffer = new BarBuffer(sessionSlice(mergeLive(history, buffer.view())));
+      foldedFrom = Number.POSITIVE_INFINITY;
+      foldedIntoEmpty = false;
+      bars = buffer.view();
+      hovering = -1;
+      drawAll();
+      setStatement("empty", bars.length === 0 && !statements.has("error") ? NO_BARS_LEAD : null, NO_BARS_REST);
+    } else rebuildIndicators();
+    if (isIntraday()) {
+      applyRangeSelection();
+      // A group range applied on mount still wins over the local default (§4.4.3 "On mount").
+      link.resync();
+    }
+  };
+
+  const applyZone = (next: string): void => {
+    if (disposed || next === zone) return;
+    zone = next;
+    chart.applyOptions(timeOptions() as never);
+    if (!loaded) return;
+    if (!visible) zoneDirty = true;
+    else rerunZone();
+  };
+
+  /** The exchange MIC from the real hub's C1 ref.profile (never demo-served: it only sets the zone). */
+  const loadProfileZone = async (): Promise<void> => {
+    if (frozen) return;
+    let mic: string | null;
+    try {
+      const buf = await queryDataset(ctx.dataHub, DATASET_PROFILE, figi, {}, new Date(nowMs()).toISOString());
+      if (disposed || buf.byteLength === 0) return;
+      const p = decodeProfile(buf);
+      if (p === null) return;
+      mic = p.exchangeMic;
+    } catch (err) {
+      if (!disposed) log.warn("chart profile unavailable", { code: mode, kind: errKind(err) });
+      return;
+    }
+    if (disposed || isDemoStateMode(hub, frozen)) return;
+    zoneFromProfile = true;
+    applyZone(micTimeZone(mic) ?? "UTC");
+  };
 
   const request = (want: ChartInterval): OhlcvArrowQuery => {
     const endMs = nowMs();
@@ -904,14 +1006,24 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
       next = allocBars(0);
     }
     if (seq !== loadSeq || disposed) return;
-    if (mode === "GIP") next = lastSessions(next, 1, zone);
-    else if (mode === "GIP5") next = lastSessions(next, 5, zone);
-    next = capBars(next, MAX_BARS);
-    if (mode !== "G") {
-      buffer = new BarBuffer(next);
-      next = buffer.view();
+    // Demo mode is known only now (a mock hub answered): its zone comes from the directory, by FIGI.
+    if (!zoneFromProfile && isDemoStateMode(hub, frozen)) {
+      const dz = demoZone();
+      if (dz !== zone) {
+        zone = dz;
+        chart.applyOptions(timeOptions() as never);
+      }
     }
+    if (mode !== "G") {
+      history = capBars(next, MAX_BARS);
+      buffer = new BarBuffer(sessionSlice(history));
+      foldedFrom = Number.POSITIVE_INFINITY;
+      foldedIntoEmpty = false;
+      next = buffer.view();
+    } else next = capBars(next, MAX_BARS);
     bars = next;
+    loaded = true;
+    zoneDirty = false;
     hovering = -1;
     chart.applyOptions({ timeScale: { timeVisible: isIntraday() } } as never);
     drawAll();
@@ -975,7 +1087,9 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
       return;
     }
     for (const r of rows) pendingRows.push(r);
-    if (pendingRows.length > 2_000) pendingRows = pendingRows.slice(-2_000);
+    // Hidden (no paint) or a large backlog: fold into the bar buffer now, defer only the paint. No
+    // quote is ever dropped, so every minute bar and its volume delta survive (§4.2, §4.4).
+    if (!visible || pendingRows.length > PENDING_FOLD_ROWS) foldPending();
     quoteMeta = { ...meta };
     if (silent) {
       silent = false;
@@ -1001,22 +1115,13 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
     }
   }
 
-  /** One rAF: folds the pending quotes into the forming 1-minute bar and redraws once. */
-  function frame(): void {
-    if (disposed || !visible || !dirty) return;
-    dirty = false;
+  /** Folds the pending quote rows into the forming 1-minute bars (GIP/GIP5); G only drops them (its
+   *  daily history is not rebuilt from quotes). Records what changed for the next paint. */
+  function foldPending(): void {
     const buf = buffer;
-    if (buf === null) {
-      // G: daily history is not rebuilt from quotes; a quote only refreshes freshness and the tag.
-      pendingRows = [];
-      if (bars.length > 0) updateLastLine();
-      report();
-      return;
-    }
     const rows = pendingRows;
     pendingRows = [];
-    const before = buf.n;
-    let changedFrom = Number.POSITIVE_INFINITY;
+    if (buf === null) return;
     for (const r of rows) {
       const price = r.last;
       const tsSec = r.tsNs / 1e9;
@@ -1030,8 +1135,9 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
       const n = buf.n;
       const lastT = n > 0 ? (buf.time[n - 1] ?? Number.NaN) : Number.NaN;
       if (n === 0 || bucket > lastT) {
+        if (n === 0 && !Number.isFinite(foldedFrom)) foldedIntoEmpty = true;
         buf.push(bucket, price, price, price, price, dv);
-        changedFrom = Math.min(changedFrom, buf.n - 1);
+        foldedFrom = Math.min(foldedFrom, buf.n - 1);
       } else if (bucket === lastT) {
         const i = n - 1;
         const h = buf.high[i] ?? Number.NaN;
@@ -1044,9 +1150,27 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
           const v = buf.volume[i] ?? Number.NaN;
           buf.volume[i] = Number.isFinite(v) ? v + dv : dv;
         }
-        changedFrom = Math.min(changedFrom, i);
+        foldedFrom = Math.min(foldedFrom, i);
       }
     }
+  }
+
+  /** One rAF: folds the pending quotes into the forming 1-minute bar and redraws once. */
+  function frame(): void {
+    if (disposed || !visible || !dirty) return;
+    dirty = false;
+    const buf = buffer;
+    foldPending();
+    if (buf === null) {
+      // G: a quote only refreshes freshness and the last-price tag.
+      if (bars.length > 0) updateLastLine();
+      report();
+      return;
+    }
+    const changedFrom = foldedFrom;
+    const before = foldedIntoEmpty ? 0 : buf.n;
+    foldedFrom = Number.POSITIVE_INFINITY;
+    foldedIntoEmpty = false;
     if (!Number.isFinite(changedFrom)) {
       if (bars.length > 0) updateLastLine();
       report();
@@ -1238,7 +1362,8 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
     new Promise((resolve) => {
       try {
         const canvas = chart.takeScreenshot();
-        canvas.toBlob((b) => resolve(b), "image/png");
+        // A failed or empty capture is never handed on as a 0-byte PNG.
+        canvas.toBlob((b) => resolve(b !== null && b.size > 0 ? b : null), "image/png");
       } catch {
         resolve(null);
       }
@@ -1248,7 +1373,7 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
     const blob = await pngBlob();
     if (disposed) return;
     if (blob === null) {
-      setStatement("snapshot", "Snapshot failed.", "The chart could not be captured.", SNAPSHOT_CONFIRM_MS);
+      setStatement("snapshot", SNAPSHOT_FAILED_LEAD, SNAPSHOT_FAILED_REST, SNAPSHOT_CONFIRM_MS);
       return;
     }
     const clip = typeof navigator !== "undefined" ? navigator.clipboard : undefined;
@@ -1279,7 +1404,9 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
   async function exportAs(format: ExportFormat): Promise<ExportResult> {
     if (format === "png") {
       const blob = await pngBlob();
-      return { filename: `${fileBase()}.png`, mime: "image/png", data: blob ?? new Blob([], { type: "image/png" }) };
+      // The Panel Host shows an error for a rejected export.
+      if (blob === null) throw new Error(PNG_CAPTURE_FAILED);
+      return { filename: `${fileBase()}.png`, mime: "image/png", data: blob };
     }
     const [from, to] = visibleSlice();
     return { filename: `${fileBase()}.csv`, mime: "text/csv", data: barsToCsv(bars, from, to, { dateOnly: scopeOf(interval) === "D" }) };
@@ -1467,6 +1594,7 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
   };
   const start = async (): Promise<void> => {
     if (!frozen) {
+      void loadProfileZone();
       // Outside the frozen demo workspace the store depends on whether the hub is the mock (demo state
       // is in memory, never C4 or localStorage), which is known only after the first history load.
       await load("mount");
@@ -1476,6 +1604,9 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
       if (settingsCache.chartType !== undefined && settingsCache.chartType !== requestedType) setChartType(settingsCache.chartType);
       if (mode === "G" && settingsCache.interval !== undefined && settingsCache.interval !== interval && intervals.includes(settingsCache.interval)) {
         interval = settingsCache.interval;
+        // A settings-restored interval is part of the mount (§4.4.3 "On mount"), not a user change:
+        // the chart applies the group's range instead of publishing its own.
+        link.resetMount();
         await load("interval");
       }
       return;
@@ -1508,6 +1639,7 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
         clearSilence();
       } else {
         armSilence();
+        if (zoneDirty) rerunZone();
         if (dirty) scheduleFrame();
       }
     },
