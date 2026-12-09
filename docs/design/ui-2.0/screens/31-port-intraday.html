@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1920">
+<title>Sentinel UI 2.0 · 31 PORT intraday</title>
+<!-- Sentinel UI 2.0 static prototype PT-5. PORT INTRA: live session P&L, contributions and coverage at the frozen instant 2026-12-07T15:45:01Z (SPEC-0024 Amendment A1 item 8, milestone M3). Illustrative deterministic demo data (demo adapter seed 20261207); neutral demo names. -->
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../base.css">
+<style>
+body { width: 1920px; height: 1080px; }
+.app.fn { grid-template-rows: var(--titlebar-h) var(--panel-header-h) var(--toolbar-h) minmax(0, 1fr) var(--statusbar-h); }
+.app.fn > .ph { border-top: 0; padding: 0 4px 0 6px; }
+.fn-body { position: relative; overflow: hidden; background: var(--bg); padding: 4px; display: grid; gap: 4px; min-height: 0;
+  grid-template-columns: 600px minmax(0, 1fr) 460px; grid-template-rows: auto 78px 486px minmax(0, 1fr); }
+.mod { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+.mod-h { flex: none; display: flex; align-items: center; gap: 8px; height: 24px; padding: 0 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.mod-h .t { font-size: var(--fs-label); font-weight: 500; text-transform: uppercase; letter-spacing: var(--track-eyebrow); color: var(--text-muted); }
+.mod-h .t span { color: var(--text-faint); font-weight: 400; text-transform: none; letter-spacing: 0; margin-left: 6px; }
+.mod-h .r { margin-left: auto; display: flex; align-items: center; gap: 4px; font-size: var(--fs-label); color: var(--text-faint); }
+.mod-h .i-chev { width: 10px; height: 10px; color: var(--text-faint); }
+.mod-b { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; }
+.svgc text { font-family: var(--font-ui); font-size: 10px; fill: var(--text-faint); font-variant-numeric: tabular-nums; }
+.svgc .gl { stroke: var(--line-soft); shape-rendering: crispEdges; }
+.svgc .ax { stroke: var(--line); shape-rendering: crispEdges; }
+.svgc .zr { stroke: var(--line-strong); stroke-dasharray: 2 3; shape-rendering: crispEdges; }
+.hb { position: relative; display: block; height: 10px; }
+.hb > i { position: absolute; left: 0; top: 0; bottom: 0; }
+.hb.n > i { background: var(--down-fill-strong); }
+.hb.p > i { background: var(--up-fill-strong); }
+.hb2 { position: relative; display: block; height: 10px; }
+.hb2::before { content: ""; position: absolute; left: 50%; top: -4px; bottom: -4px; width: 1px; background: var(--line); }
+.hb2 > i { position: absolute; top: 0; bottom: 0; max-width: 50%; }
+.hb2 > i.p { left: 50%; background: var(--up-fill-strong); }
+.hb2 > i.n { right: 50%; background: var(--down-fill-strong); }
+.tbl td.tk { font-weight: 500; color: var(--text-strong); }
+.tbl td.up { color: var(--up); }
+.tbl td.down { color: var(--down); }
+.tbl td.flat { color: var(--text-faint); }
+.tbl td.strong { color: var(--text-strong); }
+.tbl tr.sel td.up { color: var(--up); } .tbl tr.sel td.down { color: var(--down); }
+.tbl tr.total td { border-bottom: 1px solid var(--line); }
+.tbl tr.total td.up { color: var(--up); } .tbl tr.total td.down { color: var(--down); }
+.tbl td .cnt { margin-left: 6px; color: var(--text-faint); font-weight: 400; }
+.tbl td.c { line-height: 0; }
+.tbl td .fresh { vertical-align: middle; }
+
+/* header strip (as 26) */
+.port-ws { grid-column: 1 / 4; }
+.port-ws .ws-row { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 6px; white-space: nowrap; }
+.port-ws .lbl { font-size: var(--fs-label); color: var(--text-faint); }
+.port-ws .select { color: var(--text-strong); }
+.hon { display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-label); color: var(--text-faint); }
+.hon b { font-weight: 500; color: var(--text-muted); }
+.meta-r { display: flex; align-items: center; gap: 12px; font-size: var(--fs-label); color: var(--text-faint); }
+.meta-r b { color: var(--text-muted); font-weight: 500; }
+.asof-now { display: inline-flex; align-items: center; gap: 5px; }
+.asof-now .dot { width: 5px; height: 5px; }
+
+/* KPI band (as 26) */
+.kband { grid-column: 1 / 4; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)) 548px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); min-height: 0; }
+.kband .stat { justify-content: center; padding: 0 12px; border-right: 1px solid var(--line-soft); gap: 3px; }
+.kband .stat .v { font-size: 30px; }
+.kband .stat .v small { font-size: 13px; }
+.kband .stat .d { font-size: var(--fs-label); color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kband .stat .d b { font-weight: 500; color: var(--text-muted); }
+.kband .stat .d b.up { color: var(--up); } .kband .stat .d b.down { color: var(--down); }
+.kband .stat.acc { border-bottom: 1px solid var(--accent); }
+.kband .stat .v .sl { color: var(--text-ghost); margin: 0 4px; font-size: 22px; }
+.cov { padding: 3px 10px; display: flex; flex-direction: column; justify-content: center; min-width: 0; }
+.cov .eyebrow { margin-bottom: 2px; display: flex; align-items: center; gap: 6px; }
+.cov .eyebrow .tag { height: 15px; text-transform: none; letter-spacing: 0; font-weight: 500; font-size: var(--fs-micro); }
+.cov .cl { display: grid; grid-template-columns: 74px 1fr auto; align-items: center; gap: 8px; height: 17px; font-size: var(--fs-label); color: var(--text-muted); white-space: nowrap; }
+.cov .cl .k { color: var(--text-faint); }
+.cov .cl .v { overflow: hidden; text-overflow: ellipsis; }
+.cov .cl .v b { color: var(--text); font-weight: 500; }
+.cov .cl .bd { display: inline-flex; gap: 3px; }
+.tag.wrn { color: var(--warn); background: transparent; outline: 1px solid var(--warn); outline-offset: -1px; }
+.tag.wrn b { color: var(--warn); font-weight: 600; }
+
+/* contributors */
+.ctb { grid-column: 1; grid-row: 3; }
+.ctb .tbl tr.grp td { color: var(--text-muted); }
+.act { display: inline-flex; align-items: center; height: 14px; padding: 0 4px; margin-left: 5px; border-radius: var(--radius); background: var(--glass); color: var(--text-muted); font-size: var(--fs-micro); font-weight: 600; vertical-align: 1px; }
+.tbl td > .act:first-child { margin-left: 0; }
+.nz { color: var(--warn); margin-left: 2px; font-weight: 600; }
+
+/* bucket */
+.bkt { grid-column: 2; grid-row: 3; }
+.bkt .chart-h { flex: none; display: flex; align-items: center; gap: 10px; height: 24px; padding: 0 8px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line-soft); white-space: nowrap; }
+.lg-in { display: flex; gap: 12px; font-size: var(--fs-label); color: var(--text-muted); }
+.lg-in i { display: inline-block; width: 8px; height: 8px; border-radius: 1px; margin-right: 5px; vertical-align: -1px; }
+.bkt .chart-b { flex: 1 1 auto; min-height: 0; position: relative; padding: 4px 2px 0 2px; }
+
+/* right column */
+.rcol { grid-column: 3; grid-row: 3; display: flex; flex-direction: column; gap: 4px; min-height: 0; }
+.curve { flex: none; height: 172px; }
+.curve .mod-b { padding: 0; }
+.curve .ghost-ax { position: absolute; inset: 0; }
+.curve .es { position: absolute; left: 14px; top: 14px; right: 14px; display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+.curve .es .statement { font-size: 15px; }
+.curve .es .meta { font-size: var(--fs-label); color: var(--text-faint); }
+.curve .es .meta b { color: var(--text-muted); font-weight: 500; }
+.basis { flex: 1 1 auto; }
+.basis .kv { padding: 0 10px; grid-template-columns: 150px 1fr; }
+.basis .kv dt { color: var(--text-faint); }
+.basis .kv dd { text-align: left; color: var(--text); }
+.basis .kv dd .f { color: var(--text-faint); }
+.basis .kv dd b { font-weight: 500; color: var(--text-strong); }
+.basis .sect-h { height: 22px; background: var(--surface); }
+.basis .sect-h .r { margin-left: auto; font-size: var(--fs-label); color: var(--text-faint); }
+
+/* full grid (Perspective theme, as 26) */
+.grid { grid-column: 1 / 4; grid-row: 4; }
+.psp-cfg { flex: none; display: flex; align-items: center; gap: 6px; font-size: var(--fs-label); color: var(--text-faint); white-space: nowrap; }
+.pill { display: inline-flex; align-items: center; gap: 5px; height: 18px; padding: 0 4px 0 6px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); color: var(--text); font-size: var(--fs-label); font-weight: 500; }
+.pill .i-close { width: 8px; height: 8px; color: var(--text-faint); }
+.pill .ar { color: var(--accent); }
+.psp { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; }
+.psp .tbl th { background: var(--surface-2); height: 22px; }
+.psp .tbl th.grp-h { border-bottom: 0; height: 18px; font-size: var(--fs-micro); color: var(--text-ghost); text-align: center; }
+.psp .tbl th.grp-h span { display: block; border-bottom: 1px solid var(--line); line-height: 17px; margin: 0 2px; color: var(--text-faint); }
+.psp .tbl thead tr:nth-child(2) th { top: 18px; }
+.tbl tr.ptot td { background: var(--surface-3); font-weight: 500; color: var(--text-strong); border-bottom: 1px solid var(--line-strong); }
+.tbl tr.ptot td.up { color: var(--up); } .tbl tr.ptot td.down { color: var(--down); } .tbl tr.ptot td.faint { color: var(--text-faint); font-weight: 400; }
+.tbl tr.ptot td .n { margin-left: 8px; color: var(--text-faint); font-weight: 400; }
+.tbl td .warn { color: var(--warn); }
+.psp-foot { flex: none; display: flex; align-items: center; gap: 14px; height: 22px; padding: 0 8px; border-top: 1px solid var(--line); font-size: var(--fs-label); color: var(--text-faint); white-space: nowrap; overflow: hidden; }
+.psp-foot b { color: var(--text-muted); font-weight: 500; }
+</style>
+</head>
+<body>
+<div class="app fn">
+<header class="titlebar">
+  <div class="tb-mark"><span>SENTINEL</span></div>
+  <nav class="tabs"><div class="tab"><span class="tab-title">Launchpad: Credit PM</span><span class="tab-x"><i class="i i-close"></i></span></div><div class="tab"><span class="chip">RMS</span><span class="tab-title">Research</span><span class="tab-x"><i class="i i-close"></i></span></div><div class="tab active"><span class="dot live"></span><span class="chip accent">PORT</span><span class="tab-title">Portfolio</span><span class="tab-x"><i class="i i-close"></i></span></div><div class="tab"><span class="tab-title">Macro</span><span class="tab-x"><i class="i i-close"></i></span></div><button class="tab-add" title="New tab (Ctrl+T)"><i class="i i-plus"></i></button></nav>
+  <div class="tb-drag"></div>
+  <div class="cmdline"><i class="i i-search"></i><span class="ph">Search functions, securities, commands</span><span class="kbd">Ctrl K</span></div>
+  <div class="tb-status"><span><b>NY 10:45:01</b></span><span>UTC 15:45:01</span><span class="row" style="gap:5px"><span class="dot live"></span><b>Live</b></span><span class="notif"><i class="i i-bell"></i><em>3</em></span></div>
+  <div class="winctl"><button><i class="i i-min"></i></button><button><i class="i i-max"></i></button><button class="close"><i class="i i-close"></i></button></div>
+</header>
+<div class="ph"><i class="i i-drag ph-drag"></i><span class="chip accent">PORT</span><span class="ph-title">Portfolio &amp; risk analytics <span>Intraday · live session P&amp;L, not intraday risk</span></span><span class="ph-sp"></span><span class="ph-sec">BR+US equity <em>PORT</em><i class="i i-chev"></i></span><span class="ph-link b" title="Link group"></span><span class="ph-sp" style="flex:0 0 6px"></span><span class="fresh a">A</span><button class="ph-opt"><i class="i i-menu"></i>Options</button><button class="ph-btn" title="Restore"><i class="i i-restore"></i></button><button class="ph-btn close"><i class="i i-close"></i></button></div>
+<nav class="ftabs app-row"><button class="tbtn icon"><i class="i i-back"></i></button><button class="tbtn icon disabled"><i class="i i-fwd"></i></button><span class="vsep" style="margin:6px 6px"></span><span class="ftab">Holdings</span><span class="ftab active">Intraday</span><span class="ftab">Trend</span><span class="ftab">Risk</span><span class="ftab">VaR</span><span class="ftab">ESG</span><span class="ftab">Performance</span><span class="ftab">Attribution</span><span class="ftab">Dashboard</span><span class="ftab">Scenarios</span><span class="ftab">Optimize</span><span class="ftab">Statistical summary</span><div class="right"><button class="tbtn">Manage<i class="i i-chev"></i></button><button class="tbtn"><i class="i i-export"></i>Export<i class="i i-chev"></i></button><button class="tbtn"><i class="i i-gear"></i>Settings<i class="i i-chev"></i></button></div></nav>
+<main class="fn-body">
+
+<section class="mod port-ws">
+  <div class="ws-row">
+    <span class="lbl">Portfolio</span><span class="select sm" style="width:200px">BR+US equity <span class="faint" style="font-weight:400">model</span><i class="i i-chev"></i></span>
+    <button class="btn ghost sm icon"><i class="i i-star i-sm"></i></button>
+    <span class="vsep"></span>
+    <span class="lbl">Benchmark</span><span class="select sm" style="width:236px">BR/US blend 60/40<i class="i i-chev"></i></span><span class="chip outline" title="Benchmark kind: holdings (user-imported constituent weights)">Holdings</span><span class="hon"><b>142</b> names · 11/28/26</span>
+    <span class="vsep"></span>
+    <span class="lbl">Risk model</span><span class="select sm" style="width:130px">Statistical v1<i class="i i-chev"></i></span>
+    <span class="vsep"></span>
+    <span class="lbl">As of</span><span class="select sm" style="width:72px"><span class="asof-now"><span class="dot live"></span>Now</span><i class="i i-chev"></i></span><span class="hon" title="Now sends the current UTC instant as an RFC 3339 asOf">asOf <b>2026-12-07T15:45:01Z</b></span>
+    <span class="lbl" style="margin-left:4px">Currency</span><span class="select sm" style="width:64px">BRL<i class="i i-chev"></i></span>
+    <span class="grow"></span>
+    <span class="meta-r"><span>Last session T <b>12/04/26</b> · bar close ≤ asOf</span><span>Snapshot <b>12/01/26</b> drifted to T</span><span>NAV prev <b>R$ 43,546,586</b></span><span class="fresh a">A</span></span>
+  </div>
+</section>
+
+<section class="kband">
+  <div class="stat acc"><span class="eyebrow">P&amp;L day · BRL</span><span class="v" style="color:var(--up)">+157.3<small>K</small></span><span class="d">since 12/04 close · <b>FX at last close</b></span></div>
+  <div class="stat"><span class="eyebrow">P&amp;L day %</span><span class="v" style="color:var(--up)">+0.36<small>%</small></span><span class="d"><b class="up">+36.1 bp</b> on NAV prev 43.55M</span></div>
+  <div class="stat"><span class="eyebrow">Bmrk %</span><span class="v" style="color:var(--up)">+0.20<small>%</small></span><span class="d">Σ w<sup>B</sup>·ret · priced wt <b>99.31%</b></span></div>
+  <div class="stat"><span class="eyebrow">Active %</span><span class="v" style="color:var(--up)">+0.16<small>%</small></span><span class="d"><b class="up">+15.7 bp</b> · Port % − Bmrk %</span></div>
+  <div class="stat"><span class="eyebrow">NAV · BRL</span><span class="v">43.70<small>M</small></span><span class="d">prev close <b>43.55M</b> · cash <b>1.88%</b></span></div>
+  <div class="stat"><span class="eyebrow">Breadth</span><span class="v"><span style="color:var(--up)">19</span><span class="sl">/</span><span style="color:var(--down)">10</span></span><span class="d">up / down · <b>1</b> flat (no quote)</span></div>
+  <div class="cov">
+    <span class="eyebrow">Coverage &amp; honesty<span class="tag wrn" title="Partial coverage: weight priced from a live quote">Partial coverage <b>83.9%</b> wt live</span></span>
+    <div class="cl"><span class="k">Holdings</span><span class="v"><b>30</b> · <b>23</b> live · <b>4</b> delayed 15m · <b>1</b> stale · <b>1</b> no quote · <b>1</b> no zone</span><span class="bd"><span class="fresh a">A</span><span class="fresh l">L</span><span class="fresh s">S</span><span class="fresh eod">*</span></span></div>
+    <div class="cl"><span class="k">Benchmark</span><span class="v"><b>142</b> · <b>131</b> live · <b>9</b> delayed · <b>2</b> no quote, 0.69% wt at C<sub>prev</sub></span><span class="bd"><span class="fresh l">L</span></span></div>
+    <div class="cl"><span class="k">Subscribed</span><span class="v"><b>148</b>/500 FIGIs · <b>0</b> not subscribed · repaint ≤ 4 Hz</span><span class="bd"><span class="fresh a">A</span></span></div>
+  </div>
+</section>
+
+<section class="mod ctb">
+  <div class="mod-h"><span class="t">Contributors<span>Top 10 / Bottom 10 · base BRL · bp of NAV prev</span></span><span class="r"><span class="seg sm"><span class="on">Ctb bp</span><span>Chg %</span></span></span></div>
+  <div class="mod-b">
+    <table class="tbl flush">
+      <colgroup><col style="width:104px"><col><col style="width:66px"><col style="width:66px"><col style="width:74px"><col style="width:76px"><col style="width:82px"></colgroup>
+      <thead><tr><th>Security</th><th></th><th class="num">Last</th><th class="num">Chg %</th><th class="num">P&amp;L</th><th class="num sorted">Ctb bp</th><th></th></tr></thead>
+      <tbody>
+<tr class="grp"><td colspan="7"><i class="i i-chev"></i>Top 10<span class="n">Σ +62.5 bp · 19 names up</span></td></tr>
+<tr class="sel"><td class="tk">DCHP US</td><td class="dim ellip">Demo Chips Corp</td><td class="num strong">190.08</td><td class="num up">+2.08%</td><td class="num up">+52,286</td><td class="num up">+12.0</td><td><span class="hb p"><i style="width:78.4%"></i></span></td></tr>
+<tr><td class="tk">DAER3 BZ</td><td class="dim ellip">Demo Aeroespacial ON</td><td class="num strong">80.58</td><td class="num up">+2.78%</td><td class="num up">+48,178</td><td class="num up">+11.1</td><td><span class="hb p"><i style="width:72.2%"></i></span></td></tr>
+<tr><td class="tk">DMIN3 BZ</td><td class="dim ellip">Demo Mineracao ON</td><td class="num strong">62.04</td><td class="num up">+1.12%</td><td class="num up">+36,846</td><td class="num up">+8.5</td><td><span class="hb p"><i style="width:55.2%"></i></span></td></tr>
+<tr><td class="tk">DBAN4 BZ <span class="act">div</span></td><td class="dim ellip">Demo Banco PN</td><td class="num strong">38.40</td><td class="num up">+0.86%</td><td class="num up">+25,278</td><td class="num up">+5.8</td><td><span class="hb p"><i style="width:37.9%"></i></span></td></tr>
+<tr><td class="tk">DPHA US</td><td class="dim ellip">Demo Pharma Co</td><td class="num strong">898.62</td><td class="num up">+1.64%</td><td class="num up">+22,789</td><td class="num up">+5.2</td><td><span class="hb p"><i style="width:34.2%"></i></span></td></tr>
+<tr><td class="tk">DBOL3 BZ</td><td class="dim ellip">Demo Bolsa ON</td><td class="num strong">13.26</td><td class="num up">+1.38%</td><td class="num up">+19,242</td><td class="num up">+4.4</td><td><span class="hb p"><i style="width:28.8%"></i></span></td></tr>
+<tr><td class="tk">DMOT3 BZ</td><td class="dim ellip">Demo Motores ON</td><td class="num strong">46.53</td><td class="num up">+0.93%</td><td class="num up">+18,877</td><td class="num up">+4.3</td><td><span class="hb p"><i style="width:28.3%"></i></span></td></tr>
+<tr><td class="tk">DSRC US</td><td class="dim ellip">Demo Search Inc</td><td class="num strong">206.80</td><td class="num up">+1.22%</td><td class="num up">+18,266</td><td class="num up">+4.2</td><td><span class="hb p"><i style="width:27.4%"></i></span></td></tr>
+<tr><td class="tk">DADR US <span class="nz">*</span></td><td class="dim ellip">Demo Mining ADR</td><td class="num strong">21.84<span class="nz">*</span></td><td class="num up">+1.49%</td><td class="num up">+15,587</td><td class="num up">+3.6</td><td><span class="hb p"><i style="width:23.4%"></i></span></td></tr>
+<tr><td class="tk">DRET US</td><td class="dim ellip">Demo Online Retail Inc</td><td class="num strong">230.90</td><td class="num up">+0.87%</td><td class="num up">+14,721</td><td class="num up">+3.4</td><td><span class="hb p"><i style="width:22.1%"></i></span></td></tr>
+<tr class="grp"><td colspan="7"><i class="i i-chev"></i>Bottom 10<span class="n">Σ −37.7 bp · 10 names down · 1 flat (no quote)</span></td></tr>
+<tr><td class="tk">DPET4 BZ</td><td class="dim ellip">Demo Petroleo PN</td><td class="num strong">36.21</td><td class="num down">−1.87%</td><td class="num down">−66,723</td><td class="num down">−15.3</td><td><span class="hb n"><i style="width:100.0%"></i></span></td></tr>
+<tr><td class="tk">DOLE3 BZ</td><td class="dim ellip">Demo Oleo e Gas ON</td><td class="num strong">43.62</td><td class="num down">−2.42%</td><td class="num down">−36,072</td><td class="num down">−8.3</td><td><span class="hb n"><i style="width:54.1%"></i></span></td></tr>
+<tr><td class="tk">DSTA3 BZ</td><td class="dim ellip">Demo Banco Estatal ON</td><td class="num strong">26.84</td><td class="num down">−1.14%</td><td class="num down">−17,608</td><td class="num down">−4.0</td><td><span class="hb n"><i style="width:26.4%"></i></span></td></tr>
+<tr><td class="tk">DCAR US</td><td class="dim ellip">Demo Managed Care Inc</td><td class="num strong">313.91</td><td class="num down">−1.44%</td><td class="num down">−8,943</td><td class="num down">−2.1</td><td><span class="hb n"><i style="width:13.4%"></i></span></td></tr>
+<tr><td class="tk">DOIL US</td><td class="dim ellip">Demo Integrated Oil</td><td class="num strong">116.22</td><td class="num down">−0.92%</td><td class="num down">−8,008</td><td class="num down">−1.8</td><td><span class="hb n"><i style="width:12.0%"></i></span></td></tr>
+<tr><td class="tk">DVAR3 BZ</td><td class="dim ellip">Demo Varejo ON</td><td class="num strong">16.02</td><td class="num down">−1.35%</td><td class="num down">−7,194</td><td class="num down">−1.7</td><td><span class="hb n"><i style="width:10.8%"></i></span></td></tr>
+<tr><td class="tk">DHOS3 BZ</td><td class="dim ellip">Demo Hospitais ON</td><td class="num strong">33.20</td><td class="num down">−0.60%</td><td class="num down">−6,360</td><td class="num down">−1.5</td><td><span class="hb n"><i style="width:9.5%"></i></span></td></tr>
+<tr><td class="tk">DALI3 BZ</td><td class="dim ellip">Demo Alimentos ON</td><td class="num strong">14.21</td><td class="num down">−0.63%</td><td class="num down">−5,490</td><td class="num down">−1.3</td><td><span class="hb n"><i style="width:8.2%"></i></span></td></tr>
+<tr><td class="tk">DDEV US</td><td class="dim ellip">Demo Devices Inc</td><td class="num strong">240.85</td><td class="num down">−0.35%</td><td class="num down">−4,416</td><td class="num down">−1.0</td><td><span class="hb n"><i style="width:6.6%"></i></span></td></tr>
+<tr><td class="tk">DCRD4 BZ</td><td class="dim ellip">Demo Credito PN</td><td class="num strong">15.15</td><td class="num down">−0.46%</td><td class="num down">−3,549</td><td class="num down">−0.8</td><td><span class="hb n"><i style="width:5.3%"></i></span></td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="mod bkt">
+  <div class="mod-h"><span class="t">Contribution by bucket<span>sector · bucket return vs benchmark bucket · Ctb = 10⁴ · P&amp;L / NAV prev</span></span><span class="r"><span class="select sm bare" style="color:var(--text-muted)">Sector<i class="i i-chev"></i></span></span></div>
+  <div style="flex:none">
+    <table class="tbl flush">
+      <colgroup><col style="width:112px"><col style="width:72px"><col style="width:76px"><col style="width:78px"><col style="width:82px"><col style="width:54px"><col style="width:74px"><col style="width:76px"><col style="width:74px"><col></colgroup>
+      <thead><tr><th>Bucket</th><th class="num">Port wt</th><th class="num">Bmrk wt</th><th class="num">Port ret</th><th class="num">Bmrk ret</th><th class="num">Diff</th><th class="num">P&amp;L</th><th class="num sorted">Ctb bp</th><th class="num">Bmrk bp</th><th class="faint">Ctb ±25.5</th></tr></thead>
+      <tbody>
+<tr><td class="name">Industrials<span class="cnt">3</span></td><td class="num">11.40</td><td class="num faint">7.30</td><td class="num up">+1.64%</td><td class="num up">+0.74%</td><td class="num up">+0.90</td><td class="num up">+81,141</td><td class="num up">+18.6</td><td class="num faint">+5.4</td><td><span class="hb2"><i class="p" style="width:36.6%"></i></span></td></tr>
+<tr><td class="name">Info tech<span class="cnt">4</span></td><td class="num">14.75</td><td class="num faint">14.80</td><td class="num up">+0.95%</td><td class="num up">+0.96%</td><td class="num down">−0.01</td><td class="num up">+60,815</td><td class="num up">+14.0</td><td class="num faint">+14.2</td><td><span class="hb2"><i class="p" style="width:27.4%"></i></span></td></tr>
+<tr><td class="name">Materials<span class="cnt">3</span></td><td class="num">12.25</td><td class="num faint">11.20</td><td class="num up">+1.05%</td><td class="num up">+0.88%</td><td class="num up">+0.17</td><td class="num up">+56,234</td><td class="num up">+12.9</td><td class="num faint">+9.9</td><td><span class="hb2"><i class="p" style="width:25.4%"></i></span></td></tr>
+<tr><td class="name">Financials<span class="cnt">6</span></td><td class="num">21.59</td><td class="num faint">22.40</td><td class="num up">+0.38%</td><td class="num up">+0.29%</td><td class="num up">+0.09</td><td class="num up">+35,785</td><td class="num up">+8.2</td><td class="num faint">+6.5</td><td><span class="hb2"><i class="p" style="width:16.1%"></i></span></td></tr>
+<tr><td class="name">Comm svcs<span class="cnt">2</span></td><td class="num">4.54</td><td class="num faint">5.30</td><td class="num up">+0.95%</td><td class="num up">+0.52%</td><td class="num up">+0.43</td><td class="num up">+18,705</td><td class="num up">+4.3</td><td class="num faint">+2.8</td><td><span class="hb2"><i class="p" style="width:8.4%"></i></span></td></tr>
+<tr><td class="name">Cons. discr.<span class="cnt">2</span></td><td class="num">5.09</td><td class="num faint">6.90</td><td class="num up">+0.34%</td><td class="num up">+0.31%</td><td class="num up">+0.03</td><td class="num up">+7,527</td><td class="num up">+1.7</td><td class="num faint">+2.1</td><td><span class="hb2"><i class="p" style="width:3.4%"></i></span></td></tr>
+<tr><td class="name">Health care<span class="cnt">3</span></td><td class="num">7.05</td><td class="num faint">6.10</td><td class="num up">+0.24%</td><td class="num up">+0.17%</td><td class="num up">+0.07</td><td class="num up">+7,486</td><td class="num up">+1.7</td><td class="num faint">+1.0</td><td><span class="hb2"><i class="p" style="width:3.4%"></i></span></td></tr>
+<tr><td class="name">Utilities<span class="cnt">2</span></td><td class="num">5.27</td><td class="num faint">6.20</td><td class="num up">+0.21%</td><td class="num up">+0.12%</td><td class="num up">+0.09</td><td class="num up">+4,800</td><td class="num up">+1.1</td><td class="num faint">+0.7</td><td><span class="hb2"><i class="p" style="width:2.2%"></i></span></td></tr>
+<tr><td class="name">Real estate<span class="cnt">0</span></td><td class="num">0.00</td><td class="num faint">1.80</td><td class="num faint">—</td><td class="num down">−0.35%</td><td class="num faint">—</td><td class="num flat">0</td><td class="num flat">0.0</td><td class="num faint">−0.6</td><td><span class="hb2"></span></td></tr>
+<tr><td class="name">Cons. staples<span class="cnt">2</span></td><td class="num">2.56</td><td class="num faint">5.40</td><td class="num down">−0.39%</td><td class="num down">−0.22%</td><td class="num down">−0.17</td><td class="num down">−4,353</td><td class="num down">−1.0</td><td class="num faint">−1.2</td><td><span class="hb2"><i class="n" style="width:2.0%"></i></span></td></tr>
+<tr><td class="name">Energy<span class="cnt">3</span></td><td class="num">13.62</td><td class="num faint">12.60</td><td class="num down">−1.87%</td><td class="num down">−1.62%</td><td class="num down">−0.25</td><td class="num down">−110,803</td><td class="num down">−25.4</td><td class="num faint">−20.4</td><td><span class="hb2"><i class="n" style="width:50.0%"></i></span></td></tr>
+<tr><td class="name dim">Cash<span class="cnt">2</span></td><td class="num">1.88</td><td class="num faint">0.00</td><td class="num flat">0.00%</td><td class="num faint">—</td><td class="num faint">—</td><td class="num flat">0</td><td class="num flat">0.0</td><td class="num faint">—</td><td><span class="hb2"></span></td></tr>
+<tr class="total"><td class="name">Total</td><td class="num">100.00</td><td class="num">100.00</td><td class="num up">+0.36%</td><td class="num up">+0.20%</td><td class="num up">+0.16</td><td class="num up">+157,336</td><td class="num up">+36.1</td><td class="num">+20.4</td><td></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="chart-h"><span class="eyebrow m">Bucket return</span><span class="faint" style="font-size:var(--fs-label)">%, session to 15:45:01Z · label = Port − Bmrk, pp</span><span class="grow"></span><span class="lg-in"><span><i style="background:var(--accent)"></i>Port</span><span><i style="background:var(--series-2);opacity:.38"></i>Bmrk</span></span></div>
+  <div class="chart-b">
+<svg class="svgc" viewBox="0 0 830 150" preserveAspectRatio="none" style="width:830px;height:150px;position:relative">
+<line class="gl" x1="42" x2="822" y1="128.0" y2="128.0"/>
+<text x="36" y="131.0" text-anchor="end">−2.0%</text>
+<line class="gl" x1="42" x2="822" y1="99.0" y2="99.0"/>
+<text x="36" y="102.0" text-anchor="end">−1.0%</text>
+<line class="zr" x1="42" x2="822" y1="70.0" y2="70.0"/>
+<text x="36" y="73.0" text-anchor="end">0.0%</text>
+<line class="gl" x1="42" x2="822" y1="41.0" y2="41.0"/>
+<text x="36" y="44.0" text-anchor="end">+1.0%</text>
+<line class="gl" x1="42" x2="822" y1="12.0" y2="12.0"/>
+<text x="36" y="15.0" text-anchor="end">+2.0%</text>
+<rect x="60.5" y="70.0" width="16" height="54.2" fill="var(--accent)" fill-opacity="0.85"/>
+<rect x="78.5" y="70.0" width="16" height="47.0" fill="var(--series-2)" fill-opacity="0.38"/>
+<text x="77.5" y="66.0" text-anchor="middle" style="fill:var(--down)">−0.25</text>
+<text x="77.5" y="142" text-anchor="middle" style="fill:var(--text-muted)">Energy</text>
+<rect x="131.4" y="39.4" width="16" height="30.6" fill="var(--accent)" fill-opacity="0.85"/>
+<rect x="149.4" y="44.5" width="16" height="25.5" fill="var(--series-2)" fill-opacity="0.38"/>
+<text x="148.4" y="35.4" text-anchor="middle" style="fill:var(--up)">+0.17</text>
+<text x="148.4" y="142" text-anchor="middle" style="fill:var(--text-muted)">Materials</text>
+<rect x="202.3" y="22.6" width="16" height="47.4" fill="var(--accent)" fill-opacity="0.85"/>
+<rect x="220.3" y="48.5" width="16" height="21.5" fill="var(--series-2)" fill-opacity="0.38"/>
+<text x="219.3" y="18.6" text-anchor="middle" style="fill:var(--up)">+0.90</text>
+<text x="219.3" y="142" text-anchor="middle" style="fill:var(--text-muted)">Industrials</text>
+<rect x="273.2" y="60.1" width="16" height="9.9" fill="var(--accent)" fill-opacity="0.85"/>
+<rect x="291.2" y="61.0" width="16" height="9.0" fill="var(--series-2)" fill-opacity="0.38"/>
+<text x="290.2" y="56.1" text-anchor="middle" style="fill:var(--up)">+0.03</text>
+<text x="290.2" y="142" text-anchor="middle" style="fill:var(--text-muted)">Cons. discr.</text>
+<rect x="344.1" y="70.0" width="16" height="11.3" fill="var(--accent)" fill-opacity="0.85"/>
+<rect x="362.1" y="70.0" width="16" height="6.4" fill="var(--series-2)" fill-opacity="0.38"/>
+<text x="361.1" y="66.0" text-anchor="middle" style="fill:var(--down)">−0.17</text>
+<text x="361.1" y="142" text-anchor="middle" style="fill:var(--text-muted)">Cons. staples</text>
+<rect x="415.0" y="62.9" width="16" height="7.1" fill="var(--accent)" fill-opacity="0.85"/>
+<rect x="433.0" y="65.1" width="16" height="4.9" fill="var(--series-2)" fill-opacity="0.38"/>
+<text x="432.0" y="58.9" text-anchor="middle" style="fill:var(--up)">+0.07</text>
+<text x="432.0" y="142" text-anchor="middle" style="fill:var(--text-muted)">Health care</text>
+<rect x="485.9" y="59.0" width="16" height="11.0" fill="var(--accent)" fill-opacity="0.85"/>
+<rect x="503.9" y="61.6" width="16" height="8.4" fill="var(--series-2)" fill-opacity="0.38"/>
+<text x="502.9" y="55.0" text-anchor="middle" style="fill:var(--up)">+0.09</text>
+<text x="502.9" y="142" text-anchor="middle" style="fill:var(--text-muted)">Financials</text>
+<rect x="556.8" y="42.5" width="16" height="27.5" fill="var(--accent)" fill-opacity="0.85"/>
+<rect x="574.8" y="42.2" width="16" height="27.8" fill="var(--series-2)" fill-opacity="0.38"/>
+<text x="573.8" y="38.2" text-anchor="middle" style="fill:var(--down)">−0.01</text>
+<text x="573.8" y="142" text-anchor="middle" style="fill:var(--text-muted)">Info tech</text>
+<rect x="627.7" y="42.6" width="16" height="27.4" fill="var(--accent)" fill-opacity="0.85"/>
+<rect x="645.7" y="54.9" width="16" height="15.1" fill="var(--series-2)" fill-opacity="0.38"/>
+<text x="644.7" y="38.6" text-anchor="middle" style="fill:var(--up)">+0.43</text>
+<text x="644.7" y="142" text-anchor="middle" style="fill:var(--text-muted)">Comm svcs</text>
+<rect x="698.6" y="63.9" width="16" height="6.1" fill="var(--accent)" fill-opacity="0.85"/>
+<rect x="716.6" y="66.5" width="16" height="3.5" fill="var(--series-2)" fill-opacity="0.38"/>
+<text x="715.6" y="59.9" text-anchor="middle" style="fill:var(--up)">+0.09</text>
+<text x="715.6" y="142" text-anchor="middle" style="fill:var(--text-muted)">Utilities</text>
+<text x="777.5" y="66.0" text-anchor="middle">—</text>
+<rect x="787.5" y="70.0" width="16" height="10.2" fill="var(--series-2)" fill-opacity="0.38"/>
+<text x="786.5" y="142" text-anchor="middle" style="fill:var(--text-muted)">Real estate</text>
+</svg>
+  </div>
+</section>
+
+<div class="rcol">
+  <section class="mod curve">
+    <div class="mod-h"><span class="t">Session P&amp;L curve<span>intraday, base BRL</span></span><span class="r"><span class="tag wrn">Gated</span></span></div>
+    <div class="mod-b">
+      <svg class="svgc ghost-ax" viewBox="0 0 458 146" preserveAspectRatio="none" style="width:458px;height:146px">
+        <line class="gl" x1="36" x2="448" y1="36" y2="36"/><line class="gl" x1="36" x2="448" y1="66" y2="66"/><line class="zr" x1="36" x2="448" y1="96" y2="96"/><line class="ax" x1="36" x2="448" y1="126" y2="126"/>
+        <text x="58" y="140" text-anchor="middle" style="fill:var(--text-ghost)">13:00Z</text><text x="150" y="140" text-anchor="middle" style="fill:var(--text-ghost)">15:00Z</text><text x="242" y="140" text-anchor="middle" style="fill:var(--text-ghost)">17:00Z</text><text x="334" y="140" text-anchor="middle" style="fill:var(--text-ghost)">19:00Z</text><text x="426" y="140" text-anchor="middle" style="fill:var(--text-ghost)">21:00Z</text>
+        <line x1="185" x2="185" y1="28" y2="126" stroke="var(--accent-line)" stroke-dasharray="2 3"/>
+        <text x="189" y="122" style="fill:var(--accent)">asOf 15:45:01Z</text>
+      </svg>
+      <div class="es">
+        <p class="statement"><b>Intraday curve needs recorded intraday bars.</b> No point-in-time dataset holds them yet.</p>
+        <span class="meta">Never plotted from quotes accumulated in the panel · unlocks with the recorded intraday bar dataset <b>X-24-03</b></span>
+      </div>
+    </div>
+  </section>
+
+  <section class="mod basis">
+    <div class="mod-h"><span class="t">Basis &amp; D3 cutoffs<span>port.intraday.basis · 148 rows · 41 ms</span></span><span class="r"><span class="fresh a">A</span></span></div>
+    <dl class="kv">
+      <dt>asOf · known_at ≤</dt><dd><b>2026-12-07T15:45:01Z</b> <span class="f">· Now</span></dd>
+      <dt>Session T / T−1</dt><dd><b>12/04/26</b> / 12/03/26 <span class="f">· last 2 bars, close ≤ asOf</span></dd>
+      <dt>America/Sao_Paulo</dt><dd>session <b>12/07</b> &gt; T → C<sub>prev</sub> = C<sub>T</sub> <span class="f">· 17 rows</span></dd>
+      <dt>America/New_York</dt><dd>session <b>12/07</b> &gt; T → C<sub>prev</sub> = C<sub>T</sub> <span class="f">· 12 rows</span></dd>
+      <dt>Zone null</dt><dd><span class="warn">1 row</span> DADR US · close-to-close <span class="nz" style="margin:0">*</span> <span class="f">· no zone</span></dd>
+      <dt>FX USD/BRL</dt><dd><b>5.4120</b> fx.close 12/04 <span class="f">· FX at last close</span></dd>
+      <dt>Quantity q</dt><dd>w · NAV / C<sub>T</sub> <span class="f">· snapshot 12/01 drifted to T</span></dd>
+      <dt>Price P</dt><dd>last &gt; 0, else mid <span class="f">· 1 mid (DBEV US)</span></dd>
+      <dt>0 live fallback</dt><dd>KPIs close-to-close, marked <span class="nz" style="margin:0">*</span> <span class="f">· not active</span></dd>
+    </dl>
+    <div class="sect-h"><span class="eyebrow m">Corporate actions in basis</span><span class="r">known_at ≤ asOf · ex-date &gt; 12/03</span></div>
+    <table class="tbl flush">
+      <colgroup><col style="width:80px"><col style="width:76px"><col style="width:70px"><col style="width:96px"><col></colgroup>
+      <thead><tr><th>Security</th><th>Action</th><th>Ex-date</th><th>known_at</th><th>Use</th></tr></thead>
+      <tbody>
+        <tr><td class="tk">DMCH US</td><td><span class="act">split 2:1</span></td><td class="dim">12/07</td><td class="dim">11/18 21:05Z</td><td class="dim ellip">m = 2 on 12/07</td></tr>
+        <tr><td class="tk">DBAN4 BZ</td><td><span class="act">div 0.35</span></td><td class="dim">12/07</td><td class="dim">11/28 22:10Z</td><td class="dim ellip">d = 0.35 on 12/07</td></tr>
+        <tr><td class="tk">DOLE3 BZ</td><td><span class="act">div 0.62</span></td><td class="dim">12/04</td><td class="dim">11/21 22:02Z</td><td class="faint ellip">in C<sub>T</sub> · past dates</td></tr>
+      </tbody>
+    </table>
+  </section>
+</div>
+
+<section class="mod grid">
+  <div class="mod-h"><span class="t">Intraday grid<span>Perspective · Position &amp; quote + P&amp;L day · base BRL · 30 positions + 2 cash</span></span>
+    <span class="r" style="gap:6px"><span class="psp-cfg"><span>Sort</span><span class="pill">Ctb bp <span class="ar">↓</span><i class="i i-close"></i></span><span>Filter</span><span class="pill">Quantity ≠ 0<i class="i i-close"></i></span></span><span class="input sm" style="width:170px"><i class="i i-search i-sm"></i><span class="ghost">Filter ticker or name</span></span><span class="vsep"></span><button class="tbtn" style="height:20px"><i class="i i-table"></i>Columns<span class="meta">21/31</span></button><button class="tbtn icon" style="height:20px"><i class="i i-more"></i></button></span></div>
+  <div class="psp">
+    <table class="tbl flush">
+      <colgroup><col style="width:84px"><col><col style="width:38px"><col style="width:92px"><col style="width:130px"><col style="width:74px"><col style="width:72px"><col style="width:64px"><col style="width:64px"><col style="width:82px"><col style="width:64px"><col style="width:76px"><col style="width:100px"><col style="width:94px"><col style="width:70px"><col style="width:70px"><col style="width:84px"><col style="width:120px"><col style="width:50px"><col style="width:92px"><col style="width:40px"></colgroup>
+      <thead>
+        <tr><th class="grp-h" colspan="5"></th><th class="grp-h" colspan="4"><span>Position &amp; quote · local ccy</span></th><th class="grp-h" colspan="4"><span>P&amp;L day · BRL</span></th><th class="grp-h" colspan="2"><span>Value</span></th><th class="grp-h" colspan="6"><span>Basis · known_at ≤ asOf</span></th></tr>
+        <tr><th>Ticker</th><th>Name</th><th>Ccy</th><th>Bucket</th><th>Zone</th><th class="num">Position</th><th class="num">Last</th><th class="num">Chg</th><th class="num">Chg %</th><th class="num">P&amp;L</th><th class="num">P&amp;L %</th><th class="num sorted">Ctb bp</th><th class="faint">Ctb ±15.3</th><th class="num">Mkt val</th><th class="num">Weight</th><th class="num">C prev</th><th>Prev date</th><th>Action</th><th>Px</th><th>Quote time</th><th class="c">Src</th></tr>
+      </thead>
+      <tbody>
+<tr class="ptot"><td colspan="5" class="gname">Total<span class="n">30 positions + 2 cash · NAV prev 43,546,586</span></td><td></td><td></td><td></td><td></td><td class="num up">+157,336</td><td class="num up">+0.36%</td><td class="num up">+36.1</td><td></td><td class="num">43,703,923</td><td class="num">100.00</td><td></td><td></td><td></td><td></td><td class="faint">≤ 15:45:01Z</td><td></td></tr>
+<tr><td class="tk">DCHP US</td><td class="dim ellip">Demo Chips Corp</td><td class="faint">USD</td><td class="dim">Info tech</td><td class="dim ellip">America/New_York</td><td class="num">2,490</td><td class="num strong">190.08</td><td class="num up">+3.88</td><td class="num up">+2.08%</td><td class="num up">+52,286</td><td class="num up">+2.08%</td><td class="num up">+12.0</td><td><span class="hb2"><i class="p" style="width:39.2%"></i></span></td><td class="num">2,561,495</td><td class="num strong">5.86</td><td class="num dim">186.20</td><td class="dim">12/04</td><td><span class="faint">—</span></td><td class="dim">last</td><td class="dim">15:45:00Z</td><td class="c"><span class="fresh a">A</span></td></tr>
+<tr><td class="tk">DAER3 BZ</td><td class="dim ellip">Demo Aeroespacial ON</td><td class="faint">BRL</td><td class="dim">Industrials</td><td class="dim ellip">America/Sao_Paulo</td><td class="num">22,100</td><td class="num strong">80.58</td><td class="num up">+2.18</td><td class="num up">+2.78%</td><td class="num up">+48,178</td><td class="num up">+2.78%</td><td class="num up">+11.1</td><td><span class="hb2"><i class="p" style="width:36.1%"></i></span></td><td class="num">1,780,818</td><td class="num strong">4.07</td><td class="num dim">78.40</td><td class="dim">12/04</td><td><span class="faint">—</span></td><td class="dim">last</td><td class="dim">15:45:00Z</td><td class="c"><span class="fresh a">A</span></td></tr>
+<tr><td class="tk">DMIN3 BZ</td><td class="dim ellip">Demo Mineracao ON</td><td class="faint">BRL</td><td class="dim">Materials</td><td class="dim ellip">America/Sao_Paulo</td><td class="num">53,400</td><td class="num strong">62.04</td><td class="num up">+0.69</td><td class="num up">+1.12%</td><td class="num up">+36,846</td><td class="num up">+1.12%</td><td class="num up">+8.5</td><td><span class="hb2"><i class="p" style="width:27.6%"></i></span></td><td class="num">3,312,936</td><td class="num strong">7.58</td><td class="num dim">61.35</td><td class="dim">12/04</td><td><span class="faint">—</span></td><td class="dim">last</td><td class="dim">15:45:00Z</td><td class="c"><span class="fresh a">A</span></td></tr>
+<tr><td class="tk">DBAN4 BZ</td><td class="dim ellip">Demo Banco PN</td><td class="faint">BRL</td><td class="dim">Financials</td><td class="dim ellip">America/Sao_Paulo</td><td class="num">76,600</td><td class="num strong">38.40</td><td class="num up">+0.33</td><td class="num up">+0.86%</td><td class="num up">+25,278</td><td class="num up">+0.86%</td><td class="num up">+5.8</td><td><span class="hb2"><i class="p" style="width:18.9%"></i></span></td><td class="num">2,968,250</td><td class="num strong">6.79</td><td class="num dim">38.42</td><td class="dim">12/04</td><td><span class="act">div · d 0.35</span></td><td class="dim">last</td><td class="dim">15:45:00Z</td><td class="c"><span class="fresh a">A</span></td></tr>
+<tr><td class="tk">DPHA US</td><td class="dim ellip">Demo Pharma Co</td><td class="faint">USD</td><td class="dim">Health care</td><td class="dim ellip">America/New_York</td><td class="num">290</td><td class="num strong">898.62</td><td class="num up">+14.52</td><td class="num up">+1.64%</td><td class="num up">+22,789</td><td class="num up">+1.64%</td><td class="num up">+5.2</td><td><span class="hb2"><i class="p" style="width:17.1%"></i></span></td><td class="num">1,410,366</td><td class="num strong">3.23</td><td class="num dim">884.10</td><td class="dim">12/04</td><td><span class="faint">—</span></td><td class="dim">last</td><td class="dim">15:45:00Z</td><td class="c"><span class="fresh a">A</span></td></tr>
+<tr><td class="tk">DBOL3 BZ</td><td class="dim ellip">Demo Bolsa ON</td><td class="faint">BRL</td><td class="dim">Financials</td><td class="dim ellip">America/Sao_Paulo</td><td class="num">106,900</td><td class="num strong">13.26</td><td class="num up">+0.18</td><td class="num up">+1.38%</td><td class="num up">+19,242</td><td class="num up">+1.38%</td><td class="num up">+4.4</td><td><span class="hb2"><i class="p" style="width:14.4%"></i></span></td><td class="num">1,417,494</td><td class="num strong">3.24</td><td class="num dim">13.08</td><td class="dim">12/04</td><td><span class="faint">—</span></td><td class="dim">last</td><td class="dim">15:45:00Z</td><td class="c"><span class="fresh a">A</span></td></tr>
+<tr><td class="tk">DMOT3 BZ</td><td class="dim ellip">Demo Motores ON</td><td class="faint">BRL</td><td class="dim">Industrials</td><td class="dim ellip">America/Sao_Paulo</td><td class="num">43,900</td><td class="num strong">46.53</td><td class="num up">+0.43</td><td class="num up">+0.93%</td><td class="num up">+18,877</td><td class="num up">+0.93%</td><td class="num up">+4.3</td><td><span class="hb2"><i class="p" style="width:14.1%"></i></span></td><td class="num">2,042,667</td><td class="num strong">4.67</td><td class="num dim">46.10</td><td class="dim">12/04</td><td><span class="faint">—</span></td><td class="dim">last</td><td class="dim">15:45:00Z</td><td class="c"><span class="fresh a">A</span></td></tr>
+<tr><td class="tk">DSRC US</td><td class="dim ellip">Demo Search Inc</td><td class="faint">USD</td><td class="dim">Comm svcs</td><td class="dim ellip">America/New_York</td><td class="num">1,350</td><td class="num strong">206.80</td><td class="num up">+2.50</td><td class="num up">+1.22%</td><td class="num up">+18,266</td><td class="num up">+1.22%</td><td class="num up">+4.2</td><td><span class="hb2"><i class="p" style="width:13.7%"></i></span></td><td class="num">1,510,922</td><td class="num strong">3.46</td><td class="num dim">204.30</td><td class="dim">12/04</td><td><span class="faint">—</span></td><td class="dim">last</td><td class="dim">15:45:00Z</td><td class="c"><span class="fresh a">A</span></td></tr>
+<tr><td class="tk">DADR US</td><td class="dim ellip">Demo Mining ADR</td><td class="faint">USD</td><td class="dim">Materials</td><td class="dim ellip"><span class="warn">null · no zone</span></td><td class="num">9,000</td><td class="num strong">21.84<span class="nz">*</span></td><td class="num up">+0.32</td><td class="num up">+1.49%</td><td class="num up">+15,587</td><td class="num up">+1.49%</td><td class="num up">+3.6</td><td><span class="hb2"><i class="p" style="width:11.7%"></i></span></td><td class="num">1,063,783</td><td class="num strong">2.43</td><td class="num dim">21.52</td><td class="dim">12/03</td><td><span class="faint">—</span></td><td class="dim">close</td><td class="dim">close 12/04</td><td class="c"><span class="fresh eod">*</span></td></tr>
+<tr><td class="tk">DRET US</td><td class="dim ellip">Demo Online Retail Inc</td><td class="faint">USD</td><td class="dim">Cons. discr.</td><td class="dim ellip">America/New_York</td><td class="num">1,360</td><td class="num strong">230.90</td><td class="num up">+2.00</td><td class="num up">+0.87%</td><td class="num up">+14,721</td><td class="num up">+0.87%</td><td class="num up">+3.4</td><td><span class="hb2"><i class="p" style="width:11.0%"></i></span></td><td class="num">1,699,498</td><td class="num strong">3.89</td><td class="num dim">228.90</td><td class="dim">12/04</td><td><span class="faint">—</span></td><td class="dim">last</td><td class="dim">15:45:00Z</td><td class="c"><span class="fresh a">A</span></td></tr>
+<tr><td class="tk">DMCH US</td><td class="dim ellip">Demo Machinery Inc</td><td class="faint">USD</td><td class="dim">Industrials</td><td class="dim ellip">America/New_York</td><td class="num">540</td><td class="num strong">208.71</td><td class="num up">+4.82</td><td class="num up">+1.17%</td><td class="num up">+14,086</td><td class="num up">+1.17%</td><td class="num up">+3.2</td><td><span class="hb2"><i class="p" style="width:10.6%"></i></span></td><td class="num">1,219,902</td><td class="num strong">2.79</td><td class="num dim">412.60</td><td class="dim">12/04</td><td><span class="act">split 2:1 · m 2</span></td><td class="dim">last</td><td class="dim">15:45:00Z</td><td class="c"><span class="fresh a">A</span></td></tr>
+<tr><td class="tk">DUSB US</td><td class="dim ellip">Demo US Bancorp</td><td class="faint">USD</td><td class="dim">Financials</td><td class="dim ellip">America/New_York</td><td class="num">1,130</td><td class="num strong">270.05</td><td class="num up">+1.65</td><td class="num up">+0.61%</td><td class="num up">+10,091</td><td class="num up">+0.61%</td><td class="num up">+2.3</td><td><span class="hb2"><i class="p" style="width:7.6%"></i></span></td><td class="num">1,651,507</td><td class="num strong">3.78</td><td class="num dim">268.40</td><td class="dim">12/04</td><td><span class="faint">—</span></td><td class="dim">last</td><td class="dim">15:45:00Z</td><td class="c"><span class="fresh a">A</span></td></tr>
+<tr><td class="tk">DSWR US</td><td class="dim ellip">Demo Software Corp</td><td class="faint">USD</td><td class="dim">Info tech</td><td class="dim ellip">America/New_York</td><td class="num">750</td><td class="num strong">514.85</td><td class="num up">+2.45</td><td class="num up">+0.48%</td><td class="num up">+9,945</td><td class="num up">+0.48%</td><td class="num up">+2.3</td><td><span class="hb2"><i class="p" style="width:7.5%"></i></span></td><td class="num">2,089,776</td><td class="num strong">4.78</td><td class="num dim">512.40</td><td class="dim">12/04</td><td><span class="faint">—</span></td><td class="dim">last</td><td class="dim">15:45:00Z</td><td class="c"><span class="fresh a">A</span></td></tr>
+<tr><td class="tk">DENE3 BZ</td><td class="dim ellip">Demo Eletrica ON</td><td class="faint">BRL</td><td class="dim">Utilities</td><td class="dim ellip">America/Sao_Paulo</td><td class="num">40,000</td><td class="num strong">28.62</td><td class="num up">+0.12</td><td class="num up">+0.42%</td><td class="num up">+4,800</td><td class="num up">+0.42%</td><td class="num up">+1.1</td><td><span class="hb2"><i class="p" style="width:3.6%"></i></span></td><td class="num">1,144,800</td><td class="num strong">2.62</td><td class="num dim">28.50</td><td class="dim">12/04</td><td><span class="faint">—</span></td><td class="dim">last</td><td class="dim">15:30:01Z</td><td class="c"><span class="fresh l">L</span></td></tr>
+<tr><td class="tk">DCEL3 BZ</td><td class="dim ellip">Demo Celulose ON</td><td class="faint">BRL</td><td class="dim">Materials</td><td class="dim ellip">America/Sao_Paulo</td><td class="num">18,100</td><td class="num strong">56.01</td><td class="num up">+0.21</td><td class="num up">+0.38%</td><td class="num up">+3,801</td><td class="num up">+0.38%</td><td class="num up">+0.9</td><td><span class="hb2"><i class="p" style="width:2.8%"></i></span></td><td class="num">1,013,781</td><td class="num strong">2.32</td><td class="num dim">55.80</td><td class="dim">12/04</td><td><span class="faint">—</span></td><td class="dim">last</td><td class="dim">15:30:01Z</td><td class="c"><span class="fresh l">L</span></td></tr>
+<tr><td class="tk">DSOF3 BZ</td><td class="dim ellip">Demo Sistemas ON</td><td class="faint">BRL</td><td class="dim">Info tech</td><td class="dim ellip">America/Sao_Paulo</td><td class="num">15,000</td><td class="num strong">38.80</td><td class="num up">+0.20</td><td class="num up">+0.52%</td><td class="num up">+3,000</td><td class="num up">+0.52%</td><td class="num up">+0.7</td><td><span class="hb2"><i class="p" style="width:2.2%"></i></span></td><td class="num">582,000</td><td class="num strong">1.33</td><td class="num dim">38.60</td><td class="dim">12/04</td><td><span class="faint">—</span></td><td class="dim">last</td><td class="dim">15:30:01Z</td><td class="c"><span class="fresh l">L</span></td></tr>
+<tr><td class="tk">DPAY US</td><td class="dim ellip">Demo Payments Inc</td><td class="faint">USD</td><td class="dim">Financials</td><td class="dim ellip">America/New_York</td><td class="num">590</td><td class="num strong">346.83</td><td class="num up">+0.73</td><td class="num up">+0.21%</td><td class="num up">+2,331</td><td class="num up">+0.21%</td><td class="num up">+0.5</td><td><span class="hb2"><i class="p" style="width:1.7%"></i></span></td><td class="num">1,107,456</td><td class="num strong">2.53</td><td class="num dim">346.10</td><td class="dim">12/04</td><td><span class="faint">—</span></td><td class="dim">last</td><td class="dim">15:45:00Z</td><td class="c"><span class="fresh a">A</span></td></tr>
+<tr><td class="tk">DBEV US</td><td class="dim ellip">Demo Beverages Co</td><td class="faint">USD</td><td class="dim">Cons. staples</td><td class="dim ellip">America/New_York</td><td class="num">700</td><td class="num strong">64.50</td><td class="num up">+0.30</td><td class="num up">+0.47%</td><td class="num up">+1,137</td><td class="num up">+0.47%</td><td class="num up">+0.3</td><td><span class="hb2"><i class="p" style="width:0.9%"></i></span></td><td class="num">244,352</td><td class="num strong">0.56</td><td class="num dim">64.20</td><td class="dim">12/04</td><td><span class="faint">—</span></td><td class="dim">mid</td><td class="dim">15:44:58Z</td><td class="c"><span class="fresh a">A</span></td></tr>
+<tr><td class="tk">DTEL3 BZ</td><td class="dim ellip">Demo Telecom ON</td><td class="faint">BRL</td><td class="dim">Comm svcs</td><td class="dim ellip">America/Sao_Paulo</td><td class="num">8,800</td><td class="num strong">55.15</td><td class="num up">+0.05</td><td class="num up">+0.09%</td><td class="num up">+440</td><td class="num up">+0.09%</td><td class="num up">+0.1</td><td><span class="hb2"><i class="p" style="width:0.3%"></i></span></td><td class="num">485,320</td><td class="num strong">1.11</td><td class="num dim">55.10</td><td class="dim">12/04</td><td><span class="faint">—</span></td><td class="dim">last</td><td class="dim">15:02:11Z</td><td class="c"><span class="fresh s">S</span></td></tr>
+<tr><td class="tk">DSAN3 BZ</td><td class="dim ellip">Demo Saneamento ON</td><td class="faint">BRL</td><td class="dim">Utilities</td><td class="dim ellip">America/Sao_Paulo</td><td class="num">12,500</td><td class="num strong"><span class="faint">92.40</span></td><td class="num flat">0.00</td><td class="num flat">0.00%</td><td class="num flat">0</td><td class="num flat">0.00%</td><td class="num flat">0.0</td><td><span class="hb2"></span></td><td class="num">1,155,000</td><td class="num strong">2.64</td><td class="num dim">92.40</td><td class="dim">12/04</td><td><span class="faint">—</span></td><td class="dim"><span class="faint">none</span></td><td class="dim"><span class="faint">no quote</span></td><td class="c"><span class="ghost">—</span></td></tr>
+<tr><td class="tk">DCRD4 BZ</td><td class="dim ellip">Demo Credito PN</td><td class="faint">BRL</td><td class="dim">Financials</td><td class="dim ellip">America/Sao_Paulo</td><td class="num">50,700</td><td class="num strong">15.15</td><td class="num down">−0.07</td><td class="num down">−0.46%</td><td class="num down">−3,549</td><td class="num down">−0.46%</td><td class="num down">−0.8</td><td><span class="hb2"><i class="n" style="width:2.7%"></i></span></td><td class="num">768,105</td><td class="num strong">1.76</td><td class="num dim">15.22</td><td class="dim">12/04</td><td><span class="faint">—</span></td><td class="dim">last</td><td class="dim">15:30:01Z</td><td class="c"><span class="fresh l">L</span></td></tr>
+<tr><td class="tk">DDEV US</td><td class="dim ellip">Demo Devices Inc</td><td class="faint">USD</td><td class="dim">Info tech</td><td class="dim ellip">America/New_York</td><td class="num">960</td><td class="num strong">240.85</td><td class="num down">−0.85</td><td class="num down">−0.35%</td><td class="num down">−4,416</td><td class="num down">−0.35%</td><td class="num down">−1.0</td><td><span class="hb2"><i class="n" style="width:3.3%"></i></span></td><td class="num">1,251,341</td><td class="num strong">2.86</td><td class="num dim">241.70</td><td class="dim">12/04</td><td><span class="faint">—</span></td><td class="dim">last</td><td class="dim">15:45:00Z</td><td class="c"><span class="fresh a">A</span></td></tr>
+<tr><td class="tk">DALI3 BZ</td><td class="dim ellip">Demo Alimentos ON</td><td class="faint">BRL</td><td class="dim">Cons. staples</td><td class="dim ellip">America/Sao_Paulo</td><td class="num">61,000</td><td class="num strong">14.21</td><td class="num down">−0.09</td><td class="num down">−0.63%</td><td class="num down">−5,490</td><td class="num down">−0.63%</td><td class="num down">−1.3</td><td><span class="hb2"><i class="n" style="width:4.1%"></i></span></td><td class="num">866,810</td><td class="num strong">1.98</td><td class="num dim">14.30</td><td class="dim">12/04</td><td><span class="faint">—</span></td><td class="dim">last</td><td class="dim">15:45:00Z</td><td class="c"><span class="fresh a">A</span></td></tr>
+<tr><td class="tk">DHOS3 BZ</td><td class="dim ellip">Demo Hospitais ON</td><td class="faint">BRL</td><td class="dim">Health care</td><td class="dim ellip">America/Sao_Paulo</td><td class="num">31,800</td><td class="num strong">33.20</td><td class="num down">−0.20</td><td class="num down">−0.60%</td><td class="num down">−6,360</td><td class="num down">−0.60%</td><td class="num down">−1.5</td><td><span class="hb2"><i class="n" style="width:4.8%"></i></span></td><td class="num">1,055,760</td><td class="num strong">2.42</td><td class="num dim">33.40</td><td class="dim">12/04</td><td><span class="faint">—</span></td><td class="dim">last</td><td class="dim">15:45:00Z</td><td class="c"><span class="fresh a">A</span></td></tr>
+<tr><td class="tk">DVAR3 BZ</td><td class="dim ellip">Demo Varejo ON</td><td class="faint">BRL</td><td class="dim">Cons. discr.</td><td class="dim ellip">America/Sao_Paulo</td><td class="num">32,700</td><td class="num strong">16.02</td><td class="num down">−0.22</td><td class="num down">−1.35%</td><td class="num down">−7,194</td><td class="num down">−1.35%</td><td class="num down">−1.7</td><td><span class="hb2"><i class="n" style="width:5.4%"></i></span></td><td class="num">523,854</td><td class="num strong">1.20</td><td class="num dim">16.24</td><td class="dim">12/04</td><td><span class="faint">—</span></td><td class="dim">last</td><td class="dim">15:45:00Z</td><td class="c"><span class="fresh a">A</span></td></tr>
+<tr><td class="tk">DOIL US</td><td class="dim ellip">Demo Integrated Oil</td><td class="faint">USD</td><td class="dim">Energy</td><td class="dim ellip">America/New_York</td><td class="num">1,370</td><td class="num strong">116.22</td><td class="num down">−1.08</td><td class="num down">−0.92%</td><td class="num down">−8,008</td><td class="num down">−0.92%</td><td class="num down">−1.8</td><td><span class="hb2"><i class="n" style="width:6.0%"></i></span></td><td class="num">861,706</td><td class="num strong">1.97</td><td class="num dim">117.30</td><td class="dim">12/04</td><td><span class="faint">—</span></td><td class="dim">last</td><td class="dim">15:45:00Z</td><td class="c"><span class="fresh a">A</span></td></tr>
+<tr><td class="tk">DCAR US</td><td class="dim ellip">Demo Managed Care Inc</td><td class="faint">USD</td><td class="dim">Health care</td><td class="dim ellip">America/New_York</td><td class="num">360</td><td class="num strong">313.91</td><td class="num down">−4.59</td><td class="num down">−1.44%</td><td class="num down">−8,943</td><td class="num down">−1.44%</td><td class="num down">−2.1</td><td><span class="hb2"><i class="n" style="width:6.7%"></i></span></td><td class="num">611,597</td><td class="num strong">1.40</td><td class="num dim">318.50</td><td class="dim">12/04</td><td><span class="faint">—</span></td><td class="dim">last</td><td class="dim">15:45:00Z</td><td class="c"><span class="fresh a">A</span></td></tr>
+<tr><td class="tk">DSTA3 BZ</td><td class="dim ellip">Demo Banco Estatal ON</td><td class="faint">BRL</td><td class="dim">Financials</td><td class="dim ellip">America/Sao_Paulo</td><td class="num">56,800</td><td class="num strong">26.84</td><td class="num down">−0.31</td><td class="num down">−1.14%</td><td class="num down">−17,608</td><td class="num down">−1.14%</td><td class="num down">−4.0</td><td><span class="hb2"><i class="n" style="width:13.2%"></i></span></td><td class="num">1,524,512</td><td class="num strong">3.49</td><td class="num dim">27.15</td><td class="dim">12/04</td><td><span class="faint">—</span></td><td class="dim">last</td><td class="dim">15:45:00Z</td><td class="c"><span class="fresh a">A</span></td></tr>
+<tr><td class="tk">DOLE3 BZ</td><td class="dim ellip">Demo Oleo e Gas ON</td><td class="faint">BRL</td><td class="dim">Energy</td><td class="dim ellip">America/Sao_Paulo</td><td class="num">33,400</td><td class="num strong">43.62</td><td class="num down">−1.08</td><td class="num down">−2.42%</td><td class="num down">−36,072</td><td class="num down">−2.42%</td><td class="num down">−8.3</td><td><span class="hb2"><i class="n" style="width:27.0%"></i></span></td><td class="num">1,456,908</td><td class="num strong">3.33</td><td class="num dim">44.70</td><td class="dim">12/04</td><td><span class="faint">—</span></td><td class="dim">last</td><td class="dim">15:45:00Z</td><td class="c"><span class="fresh a">A</span></td></tr>
+<tr><td class="tk">DPET4 BZ</td><td class="dim ellip">Demo Petroleo PN</td><td class="faint">BRL</td><td class="dim">Energy</td><td class="dim ellip">America/Sao_Paulo</td><td class="num">96,700</td><td class="num strong">36.21</td><td class="num down">−0.69</td><td class="num down">−1.87%</td><td class="num down">−66,723</td><td class="num down">−1.87%</td><td class="num down">−15.3</td><td><span class="hb2"><i class="n" style="width:50.0%"></i></span></td><td class="num">3,501,507</td><td class="num strong">8.01</td><td class="num dim">36.90</td><td class="dim">12/04</td><td><span class="faint">—</span></td><td class="dim">last</td><td class="dim">15:45:00Z</td><td class="c"><span class="fresh a">A</span></td></tr>
+<tr><td class="tk">CASH:BRL</td><td class="dim">Cash, Brazilian real</td><td class="faint">BRL</td><td class="faint">Cash</td><td class="faint">—</td><td class="num">602,700</td><td class="num faint">1.00</td><td class="num flat">0.00</td><td class="num flat">0.00%</td><td class="num flat">0</td><td class="num flat">0.00%</td><td class="num flat">0.0</td><td><span class="hb2"></span></td><td class="num">602,700</td><td class="num strong">1.38</td><td class="num dim">1.00</td><td class="dim">—</td><td><span class="faint">—</span></td><td class="dim">—</td><td class="dim">—</td><td class="c"><span class="fresh eod">*</span></td></tr>
+<tr><td class="tk">CASH:USD</td><td class="dim">Cash, US dollar</td><td class="faint">USD</td><td class="faint">Cash</td><td class="faint">—</td><td class="num">40,096</td><td class="num faint">1.00</td><td class="num flat">0.00</td><td class="num flat">0.00%</td><td class="num flat">0</td><td class="num flat">0.00%</td><td class="num flat">0.0</td><td><span class="hb2"></span></td><td class="num">217,000</td><td class="num strong">0.50</td><td class="num dim">1.00</td><td class="dim">—</td><td><span class="faint">—</span></td><td class="dim">—</td><td class="dim">FX at last close</td><td class="c"><span class="fresh eod">*</span></td></tr>
+      </tbody>
+    </table>
+    <span class="fake-scroll" style="top:40px;height:96px"></span>
+  </div>
+  <div class="psp-foot"><span><b>33</b> rows · total + 30 positions + 2 cash</span><span>Engine <b>Perspective</b> · shared worker · pnl.ts <b>0.3 ms</b>/500 names</span><span>Chg and Chg % are total-return: (P·m + d) − C<sub>prev</sub></span><span>Past As of: no subscriptions, close-to-close labelled “Session close &lt;date&gt;”</span><span class="grow"></span><span>Paused when hidden</span><span>Last tick <b>15:45:01Z</b></span></div>
+</section>
+
+</main>
+<footer class="statusbar">
+  <span class="seg-i">Function <b>PORT · Intraday</b> (INTRA)</span>
+  <span class="seg-i">Layout <b>maximized</b></span>
+  <span class="seg-i"><span class="dot live"></span>DataHub <b>1,284</b> ticks/s</span>
+  <span class="seg-i">Quotes <b>148</b> subscriptions · cap 500 · repaint <b>4 Hz</b></span>
+  <span class="seg-i">Basis <b>port.intraday.basis</b> · 148 rows (30 holdings ∪ 142 constituents) · 41 ms</span>
+  <span class="seg-i">Mem <b>624 MB</b></span>
+  <span class="sp"></span>
+  <span class="seg-i err">No errors</span>
+  <span style="width:96px"></span>
+</footer>
+<div class="demo-tag">Demo data</div>
+</div>
+</body>
+</html>
