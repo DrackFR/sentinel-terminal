@@ -45,8 +45,9 @@ use crate::official::clock::{system_clock, Clock};
 use crate::official::common::{provider_id, resolve_figi};
 
 pub use parse::{
-    local_date, parse_chart_daily, parse_chart_intraday, parse_quote, parse_search, DriftReport,
-    PriceBasis, YahooChartOutput, YahooIntradayOutput, YahooMeta, YahooQuote, YahooSearchHit,
+    local_date, parse_chart_daily, parse_chart_intraday, parse_quote, parse_quote_batch,
+    parse_search, DriftReport, PriceBasis, YahooBatchQuote, YahooChartOutput, YahooIntradayOutput,
+    YahooMeta, YahooQuote, YahooSearchHit,
 };
 pub use session::{YahooSession, CRUMB_TTL_SECS, DEFAULT_COOKIE_URL};
 pub use symbols::{
@@ -135,6 +136,27 @@ impl YahooIntradayRange {
         }
     }
 }
+
+/// Lookback of a daily index chart ([`Yahoo::fetch_daily_chart`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum YahooDailyRange {
+    Year1,
+    Year2,
+}
+
+impl YahooDailyRange {
+    /// Wire `range` query parameter.
+    #[must_use]
+    pub const fn as_param(self) -> &'static str {
+        match self {
+            Self::Year1 => "1y",
+            Self::Year2 => "2y",
+        }
+    }
+}
+
+/// Most symbols one `/v7/finance/quote` request carries.
+pub const MAX_QUOTE_BATCH: usize = 50;
 
 /// Yahoo connector configuration (no credentials).
 #[derive(Debug, Clone)]
@@ -376,6 +398,50 @@ impl Yahoo {
             .with_query("includeAdjustedClose", "true");
         let resp = self.get_with_crumb_fallback(&req).await?;
         parse_quote(&resp.body, symbol, self.clock.now())
+    }
+
+    /// Latest quotes of up to [`MAX_QUOTE_BATCH`] symbols in **one** request
+    /// (`/v7/finance/quote?symbols=a,b,c`, cookie + crumb session). Unknown symbols are
+    /// simply absent from the result.
+    pub async fn fetch_quote_batch(
+        &self,
+        symbols: &[&str],
+    ) -> Result<Vec<YahooBatchQuote>, ProviderError> {
+        if symbols.is_empty() {
+            return Ok(Vec::new());
+        }
+        if symbols.len() > MAX_QUOTE_BATCH {
+            return Err(ProviderError::InvalidConfig(format!(
+                "yahoo quote batch holds at most {MAX_QUOTE_BATCH} symbols"
+            )));
+        }
+        for symbol in symbols {
+            validate_yahoo_symbol(symbol)?;
+        }
+        let req = self
+            .build_request("/v7/finance/quote")?
+            .with_query("symbols", symbols.join(","));
+        let resp = self.get_with_crumb_fallback(&req).await?;
+        parse_quote_batch(&resp.body, self.clock.now())
+    }
+
+    /// Daily closes of an instrument without corporate actions (an index) over `range`
+    /// (`interval=1d`). The bars are display references (YTD, 1M, 1Y bases); they are never
+    /// stored as raw OHLCV, which goes through [`Self::fetch_daily_raw`].
+    pub async fn fetch_daily_chart(
+        &self,
+        symbol: &str,
+        range: YahooDailyRange,
+    ) -> Result<YahooIntradayOutput, ProviderError> {
+        validate_yahoo_symbol(symbol)?;
+        let seg = encode_path_segment(symbol);
+        let req = self
+            .build_request(&format!("/v8/finance/chart/{seg}"))?
+            .with_query("range", range.as_param())
+            .with_query("interval", "1d")
+            .with_query("includePrePost", "false");
+        let resp = self.get_with_crumb_fallback(&req).await?;
+        parse_chart_intraday(&resp.body, symbol, self.clock.now())
     }
 
     /// Searches symbols on `/v1/finance/search`.
