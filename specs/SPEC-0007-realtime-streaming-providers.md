@@ -167,14 +167,14 @@
 > - **Decisions.** Q1 (N1) takes option **A plus C**. B was recommended only if the owner accepted a change to the frozen SA-5 replay API, which the decision does not include. Q2 (N2) takes option **(a)**, because its condition holds: SA-5 is not implemented yet (no storage code reads `stream_*`), and the §4.6.3 read rule and §4.6.9 are already binding on it, so it adopts the marker from its first line of code.
 > - **A7.1 — A recorder loss breaks the book chain (§4.6.2 `snapshot_id`, §4.6.6; Q1, option A).**
 >   - *Breaks.* An instrument's chain breaks when the recorder loses one of its book rows:
->     - (i) `dropped_events` increased (a full channel). This mark covers every instrument, so every instrument breaks, at the start of its `recorder_dropped` mark (the last processed `received_at_ns`).
->     - (ii) A `BookSnapshot` or `BookDelta` envelope of the instrument is discarded over budget, at its `received_at_ns`.
->     - (iii) A `BookSnapshot` or `BookDelta` envelope of the instrument is discarded for a dropped partition (late), at its `received_at_ns`.
+>     - (i) `dropped_events` increased (a full channel). The loss is placed in channel order (A7.6 item 1): every instrument breaks at the first envelope queued **after** the drop, and envelopes queued before it, a snapshot included, are processed on the unbroken chain. The break time is the start of the `recorder_dropped` mark, the highest `received_at_ns` processed before that envelope.
+>     - (ii) A `BookSnapshot` or `BookDelta` envelope of the instrument is discarded over budget, at the highest `received_at_ns` processed so far, the discarded envelope included (A7.6 item 2).
+>     - (iii) A `BookSnapshot` or `BookDelta` envelope of the instrument is discarded for a dropped partition (late), at the highest `received_at_ns` processed so far, the discarded envelope included (A7.6 item 2).
 >   - *Not breaks.* These do not break a chain: an envelope refused for venue `kalshi` (A6), a late row written into a sealed partition (it is on disk), a delta skipped for lack of a base, and a lost `Trade`, `PerpStats`, `Status` or `Quote`.
 >   - *What a break does.* Only an instrument whose chain is running (it has a recorded `snapshot_id`) is affected:
 >     - Its `snapshot_id` is cleared.
 >     - Its deltas are skipped by the existing no-base rule until its next recorded `BookSnapshot`, which restarts the chain.
->     - A `no_base_snapshot` mark of `stream_book_deltas` runs from the break until that snapshot. A close or `Status(Closed)` ends it like the start-of-session mark.
+>     - A `no_base_snapshot` mark of `stream_book_deltas` runs from the break until that snapshot. A close or `Status(Closed)` ends it like the start-of-session mark. A break while the instrument's watch span is closed starts no mark; the mark starts when the span reopens (A7.6 item 5).
 >     - Breaks are counted in a new `RecorderStats::chain_breaks: u64`. A break logs at most one `debug` line, with no field from the envelope (SPEC-0036 A1 R2).
 >   - *Coverage (§4.6.6 `stream_book_deltas` exception, widened).* Delta coverage excludes every no-base span of the instrument: before its first recorded snapshot in the session, as before, and from each break until the next recorded snapshot. Without this, Live evidence would cover the span, and the mark would never label a gap.
 >   - *Result.* Replay never applies post-loss deltas to a pre-loss base. Asked for a time inside a no-base span, `reconstruct_book_from_segments` returns the last book recorded before the break: stale, but consistent and uncrossed. The ledger shows the span as `recorder_dropped`, `over_budget` or `no_base_snapshot`, by priority.
@@ -187,15 +187,24 @@
 > - **A7.4 — Closed boundary of the code PR.** Only these files may change:
 >   - `crates/sentinel-providers/src/stream/recorder/writer.rs`: the A7.1 breaks, the widened delta coverage, the A7.3 marker row and the A7.2 doc comment.
 >   - `crates/sentinel-providers/src/stream/recorder/segment.rs`: the A7.3 reader rule and the A7.2 doc comment.
->   - `crates/sentinel-providers/src/stream/recorder/mod.rs`: `RecorderStats::chain_breaks` and its doc.
+>   - `crates/sentinel-providers/src/stream/recorder/mod.rs`: `RecorderStats::chain_breaks` and its doc; `Cmd::Event` carries the `dropped_events` count read before the envelope is queued, `RecorderHandle::record` reads it, and `run_batch` passes it to `Writer::ingest` (A7.6 item 1).
+>   - `crates/sentinel-providers/src/stream/recorder/ledger.rs`: the doc comment of `GapReason::NoBaseSnapshot` only, widened to the A7.1 spans (A7.6 item 6).
 >   - `crates/sentinel-providers/src/stream/recorder/tests.rs`: the A7.5 tests.
 >
->   `ledger.rs`, `rollup.rs`, `ws_supervisor.rs`, every venue module, `sentinel-core` (the schema doc comment included), `Cargo.toml` and `Cargo.lock` are unchanged.
+>   The rest of `ledger.rs`, `rollup.rs`, `ws_supervisor.rs`, every venue module, `sentinel-core` (the schema doc comment included), `Cargo.toml` and `Cargo.lock` are unchanged.
 > - **A7.5 — Tests (§7, new A7 criterion; synthetic data only, never `kalshi`).**
->   - A full channel between a recorded snapshot and later deltas: no delta after the drop carries the pre-drop `snapshot_id`; they are skipped until the next snapshot; the sealed ledger of `stream_book_deltas` has a `recorder_dropped` gap and then a `no_base_snapshot` gap that ends at that snapshot; every instrument with a running chain is cleared, not only the one whose envelope revealed the drop (two instruments, the second with no envelope after the drop, so its next delta is still skipped), and `chain_breaks` counts each of them; and replay inside the span returns the pre-drop book while replay after the next snapshot returns the new book.
+>   - A full channel between a recorded snapshot and later deltas: no delta after the drop carries the pre-drop `snapshot_id`; they are skipped until the next snapshot; the sealed ledger of `stream_book_deltas` has a `recorder_dropped` gap and then a `no_base_snapshot` gap that ends at that snapshot; every instrument with a running chain is cleared, not only the one whose envelope revealed the drop (two instruments; the second sends nothing in the backlog around the drop, so its first delta after the drop is still skipped), and `chain_breaks` counts each of them; and replay inside the span returns the pre-drop book while replay after the next snapshot returns the new book.
 >   - A delta discarded over budget, and a snapshot discarded for a dropped partition, each break only their own instrument; another instrument's chain and coverage are unchanged.
 >   - A lost `Trade` breaks nothing, and an instrument with no running chain is not counted.
 >   - An empty snapshot after a non-empty one, with no later delta, writes exactly one marker row (`side 0`, `level 65535`, `price 0.0`, `size 0.0`, asserted on the segment's columns). Replay at or after it returns an empty book (no bids, no asks), not the older non-empty book. A snapshot with levels writes no marker, and an empty snapshot followed by deltas replays to exactly those deltas' levels.
+>   - A snapshot queued before a drop does not restart the chain for deltas queued after it (A7.6 item 1), and a stale row discarded for a dropped partition keeps the coverage of deltas already recorded on the running chain (A7.6 item 2).
+> - **A7.6 — Errata from the clean-context review of the code PR (2026-12-09, Architect).** A7.1, A7.4 and A7.5 are corrected in place above, and §4.6.2, §4.6.5, §4.6.6, §4.6.7 and §7 below; this item lists why.
+>   1. **A channel drop is placed in channel order (A7.1 (i)).** As first written, the writer broke the chains when it noticed the increase of `dropped_events`. A drop happens only while the channel is full, so up to `channel_capacity` envelopes queued **before** the lost one were still waiting. A snapshot among them then restarted the chain, and deltas queued after the loss were stamped with that pre-loss base: the defect A7 exists to prevent. The tee now reads `dropped_events` just before `try_send` and queues it with the envelope (`Cmd::Event(envelope, dropped)`). The writer breaks every running chain at the first envelope whose count is higher than the last it processed. The `recorder_dropped` mark runs from the highest `received_at_ns` processed before that envelope to that envelope (§4.6.6). The flush claim still reads the live counter for the mark, but never breaks a chain there, because envelopes queued before the drop may still be waiting. *Known limit:* with concurrent producers, a drop that happens between one producer's read and its send is seen one envelope later; closing that window would need a lock on the WebSocket path, which §4.6.2 forbids. The `record` doc says so.
+>   2. **Break time of a discarded row (A7.1 (ii), (iii)).** A row discarded for a dropped partition is late by definition, so its own `received_at_ns` can be days old. Breaking there would remove the coverage of deltas already recorded correctly on the running chain. The break is at the highest `received_at_ns` processed so far, which includes the discarded envelope.
+>   3. **The 1 ns stamp rule survives a break.** The existing rule (a snapshot stamped at or before the previous one is recorded 1 ns after it, so replay never merges two snapshots) is keyed on the newest snapshot id recorded in the session, which a break does not clear. Without this, a post-break snapshot with a repeated stamp would merge into the pre-break book.
+>   4. **Loss counters after a break.** Once a chain is broken, the instrument's later deltas are skipped by the §4.6.2 no-base rule, which runs before the over-budget and dropped-partition checks, so they count in neither `budget_discarded` nor `late_discarded`. Only the row that caused the break is counted there. Snapshots, trades and stats rows are counted as before. §4.6.5, §4.6.7 and the §7 A3 criterion say so.
+>   5. **A break while the watch span is closed** clears `snapshot_id` and counts in `chain_breaks`, but opens no `no_base_snapshot` mark until the span reopens, like the start-of-session mark.
+>   6. **Boundary (A7.4).** `mod.rs` also carries the item 1 plumbing, and the doc comment of `GapReason::NoBaseSnapshot` in `ledger.rs` is widened to the A7.1 spans. No other `ledger.rs` line changes.
 
 ---
 
@@ -604,7 +613,7 @@ pub fn trade_bars_from_segments(segments: &[PathBuf], instrument: &InstrumentKey
   - A snapshot row's `snapshot_id` is its envelope's `received_at_ns` as `u64`. It is unique per instrument and increasing across recorder restarts.
   - Every delta row carries the `snapshot_id` of the latest recorded snapshot of its instrument.
   - A delta whose instrument has no recorded snapshot yet in this recorder session is skipped and counted in a `tracing` counter (not in `dropped_events`). The next periodic snapshot (≤ 60 s) starts the chain, and the skipped span becomes a `no_base_snapshot` gap of `stream_book_deltas` (§4.6.6).
-  - **A recorder loss breaks the chain (A7.1).** When the recorder loses a book row of an instrument whose chain is running, the instrument's `snapshot_id` is cleared, so its later deltas are skipped by the rule above until its next recorded snapshot. A row is lost when `dropped_events` increases (every instrument, from the start of the `recorder_dropped` mark), or when a `BookSnapshot` or `BookDelta` of the instrument is discarded over budget or for a dropped partition (that instrument, at its `received_at_ns`). A Kalshi refusal, a late row written to a sealed partition and a lost trade, stats or status row are not losses. Each break counts in `RecorderStats::chain_breaks`. Replay therefore never applies post-loss deltas to a pre-loss base.
+  - **A recorder loss breaks the chain (A7.1).** When the recorder loses a book row of an instrument whose chain is running, the instrument's `snapshot_id` is cleared, so its later deltas are skipped by the rule above until its next recorded snapshot. A row is lost when `dropped_events` increases (every instrument, at the first envelope queued after the drop, from the start of the `recorder_dropped` mark; A7.6 item 1), or when a `BookSnapshot` or `BookDelta` of the instrument is discarded over budget or for a dropped partition (that instrument, at the highest `received_at_ns` processed so far; A7.6 item 2). A Kalshi refusal, a late row written to a sealed partition and a lost trade, stats or status row are not losses. Each break counts in `RecorderStats::chain_breaks`. Replay therefore never applies post-loss deltas to a pre-loss base.
   - **Empty snapshot (A7.3).** A `BookSnapshot` with no bids and no asks writes exactly one marker row: `side = 0`, `level = u16::MAX` (65535), `price = 0.0`, `size = 0.0`, with the snapshot's key, timestamps, `snapshot_id` and `sequence`. A row is the marker iff `level == u16::MAX && size == 0.0`; core validation rejects real levels with `size <= 0.0`, so no level row matches. The marker counts as one row everywhere rows are counted.
 - **Non-blocking I/O:**
   - Events flow through a bounded `tokio::sync::mpsc` channel.
@@ -713,7 +722,7 @@ pub fn trade_bars_from_segments(segments: &[PathBuf], instrument: &InstrumentKey
     - `supersedes = {version: n, sha256: sha256(_v{n} bytes)}`.
   - Version *n* stays on disk byte-identical, and the versions share segment files.
   - Late evidence with zero late rows creates no version and is discarded.
-  - A late row for a dropped partition is discarded (`late_discarded`).
+  - A late row for a dropped partition is discarded (`late_discarded`). A delta of an instrument whose chain is broken is skipped by the §4.6.2 no-base rule first and is not counted there (A7.6 item 4).
   - Late rows are not deduplicated against sealed rows: a live capture never repeats an envelope (its `received_at_ns` and producer `sequence` are unique). A backfill writer is out of scope (§3).
 
 #### 4.6.6 Coverage and gap ledger
@@ -735,7 +744,7 @@ pub fn trade_bars_from_segments(segments: &[PathBuf], instrument: &InstrumentKey
   |---|---|---|
   | `collector_off` | `[alive_until_ns, restart)`, from recovery step 5 (all instruments) | `"recorder not running"` |
   | `over_budget` | from the pause until the resume (§4.6.7) (all instruments) | `"disk budget exceeded"` |
-  | `recorder_dropped` | `[last processed received_at_ns, next processed received_at_ns)` around any increase of `dropped_events` (all instruments) | `"<k> events dropped"` |
+  | `recorder_dropped` | `[last processed received_at_ns, received_at_ns of the first envelope queued after the drop)` around any increase of `dropped_events` (all instruments; A7.6 item 1) | `"<k> events dropped"` |
   | `source_error` | from a `Status(Stale)` or `Status(Resyncing)` of the instrument until its next `Live` evidence | `"stale silent_for_ms=<n>"` / `"resyncing"` |
   | `no_base_snapshot` | `stream_book_deltas` only: from watch start in the session until the first recorded snapshot, and from each chain break (A7.1) until the next recorded snapshot; a close ends it | `"no base snapshot"` |
   | `not_served` | no mark applies (watched, recorder up, no `Live` evidence) | `"watched but not served"` |
@@ -764,7 +773,7 @@ pub fn trade_bars_from_segments(segments: &[PathBuf], instrument: &InstrumentKey
 
      `stream_trades` and open partitions are **never** dropped by the budget. Trades become droppable only after X1, by a later amendment that rolls them up first.
   3. **Pause:** if the store is still over `disk_budget_bytes`, set `over_budget = true`:
-     - every incoming recordable row is discarded (`budget_discarded`);
+     - every incoming recordable row is discarded (`budget_discarded`), except a delta of an instrument whose chain is broken, which the §4.6.2 no-base rule skips first (A7.6 item 4);
      - an `over_budget` mark is open;
      - one `tracing::warn!` is logged per transition.
 
@@ -930,7 +939,7 @@ git diff -w --name-only origin/main...HEAD
   - `_v0001.manifest.json` and every version-1 segment are byte-identical to their pre-correction bytes.
   - `partition_segments` returns version 2's list.
   - A late `Status(Live)` alone creates no version.
-  - A late row for a dropped partition increments `late_discarded` and writes no file.
+  - A late row for a dropped partition increments `late_discarded` and writes no file (a delta after a chain break is skipped first and not counted, A7.6 item 4).
 - [ ] **A3 — Gap ledger** (§4.6.6). One scripted timeline yields exactly the expected set of `(instrument_key, start_ns, end_ns, reason)` gaps. The set contains each of the six `GapReason`s, and each one has the §4.6.6 `detail`. The same tests also show:
   - A quiet instrument that receives 10 s `Status(Live)` keepalives has no gap.
   - An uncovered piece of 999 ms is not recorded, and one of 1 s is.
@@ -955,7 +964,7 @@ git diff -w --name-only origin/main...HEAD
 - [ ] **A3 — Retention and budget** (§4.6.7). These tests use fixture partitions over 5 dates:
   - **Age:** `book_deltas = Some(2)` drops exactly the older delta partitions with reason `"age"`.
   - **Budget:** a budget of 60 % of `bytes_on_disk` drops sealed partitions in the §4.6.7 order. The pass ends with `bytes_on_disk ≤ budget * 9 / 10` (or with nothing droppable left). It never touches `stream_trades` or open partitions, it leaves one `_dropped.json` per drop, and it keeps every manifest.
-  - **Impossible budget:** with `disk_budget_bytes = 1`, `stats().over_budget` is `true`, later rows increment `budget_discarded` and write no segment, and the paused span becomes `over_budget` gaps.
+  - **Impossible budget:** with `disk_budget_bytes = 1`, `stats().over_budget` is `true`, later rows increment `budget_discarded` (except deltas skipped after a chain break, A7.6 item 4) and write no segment, and the paused span becomes `over_budget` gaps.
 - [ ] **A3 — OHLCV roll-up** (§4.6.8):
   - The test vector gives exactly the tabled 60 s and 300 s bars, compared bit-for-bit as `f64`.
   - No bar exists at `T0+120 s` or `T0+180 s`.
@@ -982,7 +991,7 @@ git diff -w --name-only origin/main...HEAD
   - after a full channel between a recorded snapshot and later deltas, no recorded delta carries the pre-drop `snapshot_id`, deltas are skipped until the next snapshot, the sealed `stream_book_deltas` ledger shows a `recorder_dropped` gap followed by a `no_base_snapshot` gap that ends at that snapshot, `chain_breaks` counts each instrument with a running chain, and replay returns the pre-drop book inside the span and the new book after it;
   - a delta discarded over budget and a snapshot discarded for a dropped partition each break only their own instrument;
   - a lost trade breaks nothing, and an instrument with no running chain is not counted;
-  - a channel drop clears every instrument with a running chain, including one with no envelope after the drop; the widened `no_base_snapshot` gap runs from the break to the next recorded snapshot of each instrument, and delta coverage excludes it;
+  - a channel drop clears every instrument with a running chain, including one that sent nothing in the backlog around the drop; a snapshot queued before the drop does not restart the chain for deltas queued after it; a stale row discarded for a dropped partition keeps the coverage of deltas already recorded on the running chain; the widened `no_base_snapshot` gap runs from the break to the next recorded snapshot of each instrument, and delta coverage excludes it;
   - an empty snapshot writes exactly one marker row (`side 0`, `level 65535`, `price 0.0`, `size 0.0`) and replays to an empty book, not to the older non-empty book, even with no later delta, a snapshot with levels writes no marker, and an empty snapshot followed by deltas replays to those deltas' levels.
 - [ ] `stream::perf::frame_parse_p95_under_20us` passes in release mode. Production code has zero `.unwrap()`, `.expect()`, `println!` or `dbg!`, and holds no lock across `.await`.
 - [ ] Every command in Section 6 exits with code `0`, and the literal outputs are recorded in `.sentinel/handoff.json`.
