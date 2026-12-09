@@ -3,7 +3,11 @@
 //! Canonical series ids: `bcb.sgs.<code>` for the 35 curated codes of
 //! [`SGS_CATALOG`] (e.g. `bcb.sgs.432` Selic target, `bcb.sgs.24363` IBC-Br, `bcb.sgs.1`
 //! PTAX USD sell) and `bcb.focus.<INDICATOR>` / `bcb.focus.anuais.<INDICATOR>` /
-//! `bcb.focus.selic.<YYYY>r<N>`, optionally suffixed `:b1` (see [`FocusSeries::parse`]).
+//! `bcb.focus.selic.<YYYY>r<N>`, optionally suffixed `:b1` (see [`FocusSeries::parse`]),
+//! plus the reference-pinned annual ids `bcb.focus.anuais.<TOKEN>.<YYYY>` of the macro
+//! catalog, whose observation date is the survey date (`TOKEN` from the closed alias map
+//! [`focus_indicator_name`]: `PIB_Total` → `PIB Total`, `Cambio` → `Câmbio`, `IGP_M` →
+//! `IGP-M`).
 //!
 //! # Vendor quirks (SPEC-0028 §4.5)
 //!
@@ -16,7 +20,8 @@
 //!   incremental refreshes start 100 days before the last stored date
 //!   ([`refresh_start`]). SGS dates are `DD/MM/YYYY`.
 //! * **Focus** requests always carry `baseCalculo eq 0` (or `1` with the `:b1` suffix);
-//!   a row whose `baseCalculo` differs is a `Parse` error. Its `known_at` basis is
+//!   a row whose `baseCalculo` differs is a `Parse` error. The query is `%20`-encoded
+//!   ([`odata_url`]): Olinda answers HTTP 400 to a form-encoded `+`. Its `known_at` basis is
 //!   `Fetch`: the Monday release time is not published as data.
 //! * **PTAX** ([`Bcb::fetch_ptax`], [`parse_ptax`]) stamps each bulletin with its own
 //!   Brasília instant (`known_at` basis `Official`); **Selic auctions**
@@ -59,9 +64,9 @@ pub mod olinda;
 pub mod sgs;
 
 pub use olinda::{
-    parse_ptax, parse_selic_auctions, ptax_url, selic_auction_url, Currency, FocusEntity,
-    FocusSeries, OfferKind, PtaxBulletin, PtaxQuote, PublicBond, SelicAuctionRow, OLINDA_BASE_URL,
-    SELIC_AUCTION_ALIASES,
+    focus_indicator_name, focus_indicator_token, odata_url, parse_ptax, parse_selic_auctions,
+    ptax_url, selic_auction_url, Currency, FocusEntity, FocusSeries, OfferKind, PtaxBulletin,
+    PtaxQuote, PublicBond, SelicAuctionRow, OLINDA_BASE_URL, SELIC_AUCTION_ALIASES,
 };
 pub use sgs::{
     is_preliminary, refresh_start, sgs_entry, sgs_windows, Frequency, PreliminaryRule, SgsEntry,
@@ -320,18 +325,7 @@ impl Bcb {
                 }
             }
             BcbSeries::Focus(focus) => {
-                let tag = match &focus.entity {
-                    FocusEntity::Monthly => focus.indicator.clone(),
-                    FocusEntity::Annual => format!("anuais-{}", focus.indicator),
-                    FocusEntity::Selic { meeting } => {
-                        format!("selic-{}", meeting.replace('/', "-"))
-                    }
-                };
-                let tag = if focus.base_calculo == 1 {
-                    format!("{tag}-b1")
-                } else {
-                    tag
-                };
+                let tag = focus.vintage_tag();
                 for body in &raw.bodies {
                     let env: FocusEnvelope = sonic_rs::from_slice(body)
                         .map_err(|e| ProviderError::parse(PROVIDER, format!("Focus json: {e}")))?;
@@ -341,10 +335,24 @@ impl Bcb {
                         let survey: Date = row.data.parse().map_err(|_| {
                             ProviderError::parse(PROVIDER, format!("bad Focus Data `{}`", row.data))
                         })?;
-                        // A Copom meeting has no reference month: the survey date is the
-                        // observation date of a fixed-meeting Selic series.
-                        let observation_date = match &focus.entity {
-                            FocusEntity::Selic { .. } => survey,
+                        // A Copom meeting has no reference month, and a reference-pinned
+                        // annual id fixes its reference year in the id: for both, the
+                        // survey date is the observation date (each weekly median is its
+                        // own observation; Rule D3).
+                        let observation_date = match (&focus.entity, focus.reference_year) {
+                            (FocusEntity::Selic { .. }, _) => survey,
+                            (_, Some(year)) => {
+                                let reference = row.data_referencia.as_deref().unwrap_or("");
+                                if reference != year.to_string() {
+                                    return Err(ProviderError::parse(
+                                        PROVIDER,
+                                        format!(
+                                            "Focus DataReferencia `{reference}` differs from the pinned {year}"
+                                        ),
+                                    ));
+                                }
+                                survey
+                            }
                             _ => focus_reference(row.data_referencia.as_deref().unwrap_or(""))?,
                         };
                         let meeting = row.reuniao.as_deref().unwrap_or("");
@@ -447,10 +455,9 @@ impl DataProvider for Bcb {
                     FocusEntity::Monthly => self.focus_url.clone(),
                     _ => focus.url(&self.olinda_base),
                 };
-                let request = GatewayRequest::new(PROVIDER, &url)?
-                    .with_query("$filter", focus.filter(query.start, query.end))
-                    .with_query("$format", "json")
-                    .with_query("$select", focus.select());
+                // Built with `%20` for spaces: Olinda refuses the form-encoded `+`.
+                let url = focus.request_url(&url, query.start, query.end);
+                let request = GatewayRequest::new(PROVIDER, &url)?;
                 bodies.push(self.gateway.get(&request).await?.body);
             }
         }

@@ -1,0 +1,26 @@
+{
+  "@odata.context": "https://example.invalid/olinda/Expectativas/versao/v1/odata$metadata#ExpectativasMercadoAnuais(Indicador,Data,DataReferencia,Mediana,baseCalculo)",
+  "value": [
+    {
+      "Indicador": "PIB Total",
+      "Data": "2026-11-27",
+      "DataReferencia": "2027",
+      "Mediana": 1.8,
+      "baseCalculo": 0
+    },
+    {
+      "Indicador": "PIB Total",
+      "Data": "2026-12-04",
+      "DataReferencia": "2027",
+      "Mediana": 1.75,
+      "baseCalculo": 0
+    },
+    {
+      "Indicador": "PIB Total",
+      "Data": "2026-12-03",
+      "DataReferencia": "2027",
+      "Mediana": null,
+      "baseCalculo": 0
+    }
+  ]
+}

@@ -125,6 +125,22 @@ impl Store {
             .clone()
     }
 
+    async fn pit(&self, series: &str, as_of: Timestamp, preliminary: bool) -> RecordBatch {
+        let query = PointInTimeQuery {
+            series_id: sid(series),
+            as_of_date: as_of,
+            start_observation: None,
+            end_observation: None,
+            include_preliminary: preliminary,
+        };
+        self.store
+            .query_macro_pit_arrow(&query)
+            .await
+            .unwrap()
+            .record_batch()
+            .clone()
+    }
+
     async fn calendar(&self, regions: &[CalendarRegion], as_of: Timestamp) -> RecordBatch {
         self.store
             .query_econ_calendar_arrow(
@@ -1026,7 +1042,10 @@ async fn write_calendar(s: &Store, rows: &[ReleaseEventVersion]) {
 }
 
 /// Brief PR1 property test (Rule D3): for every `as_of`, deleting every row with
-/// `known_at > as_of` gives an identical answer, for all three new readers.
+/// `known_at > as_of` gives an identical answer, for all three new readers and (PR2,
+/// brief §9) for `query_macro_pit_arrow`. The pruned history is the world as known at
+/// `as_of`, so a kept row's `realtime_end` later than `as_of` (a closure nobody knew yet)
+/// is dropped from it too: the readers must not reveal it.
 #[tokio::test]
 async fn deleting_rows_known_after_as_of_changes_nothing() {
     for seed in [1_u64, 7, 42] {
@@ -1057,7 +1076,11 @@ async fn deleting_rows_known_after_as_of_changes_nothing() {
             let kept: Vec<MacroObservation> = macro_rows
                 .iter()
                 .filter(|r| ns(r.known_at) <= as_of_ns)
-                .cloned()
+                .map(|r| {
+                    let mut r = r.clone();
+                    r.realtime_end = r.realtime_end.filter(|end| ns(*end) <= as_of_ns);
+                    r
+                })
                 .collect();
             if !kept.is_empty() {
                 pruned.write_macro(&kept).await;
@@ -1073,6 +1096,18 @@ async fn deleting_rows_known_after_as_of_changes_nothing() {
                 let b = pruned.vintages(series, as_of).await;
                 assert_eq!(a, b, "vintages, seed {seed}, as_of {as_of}, {series}");
                 assert!(stamps(&a, "known_at").iter().all(|&k| k <= as_of_ns));
+                for preliminary in [true, false] {
+                    let a = full.pit(series, as_of, preliminary).await;
+                    let b = pruned.pit(series, as_of, preliminary).await;
+                    assert_eq!(a, b, "pit, seed {seed}, as_of {as_of}, {series}");
+                    assert!(stamps(&a, "known_at").iter().all(|&k| k <= as_of_ns));
+                    let ends = a.column_by_name("realtime_end").unwrap();
+                    let ends = ends
+                        .as_any()
+                        .downcast_ref::<TimestampNanosecondArray>()
+                        .unwrap();
+                    assert!(ends.iter().flatten().all(|e| e <= as_of_ns));
+                }
             }
             let a = full.monitor(&[IPCA, SELIC, GDP], as_of).await;
             let b = pruned.monitor(&[IPCA, SELIC, GDP], as_of).await;

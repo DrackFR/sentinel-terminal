@@ -358,3 +358,103 @@ async fn ingestion_path_keeps_every_capture_stamped_row() {
         .iter()
         .all(|o| o.known_at == ts("2026-12-07T15:00:00Z")));
 }
+
+// ------------------------------------------- vertical slice 3: reference-pinned Focus ids
+
+async fn focus_pinned(series: &str, capture: &str) -> (Vec<MacroObservation>, ScriptedTransport) {
+    let t = ScriptedTransport::new();
+    t.push(RawResponse::ok(fixture("bcb_focus_anuais_pib_2027.json")));
+    let p = Bcb::with_endpoints(
+        gateway(&t),
+        BcbConfig::default(),
+        "https://example.invalid/sgs",
+        "https://example.invalid/focus",
+    )
+    .unwrap()
+    .with_olinda_base("https://example.invalid/olinda")
+    .with_clock(Arc::new(FixedClock(ts(capture))));
+    let mut req = request(series);
+    req.as_of_date = ts(capture);
+    let q = p.transform_query(&req).unwrap();
+    let obs = p.parse_payload(&p.extract_raw(&q).await.unwrap()).unwrap();
+    (obs, t)
+}
+
+/// Brief PR2 test: two surveys for the same reference year give two observation dates
+/// (the survey dates), and the point-in-time latest equals the newest survey.
+#[tokio::test(start_paused = true)]
+async fn focus_pinned_annual_surveys_are_distinct_observations() {
+    let (obs, t) = focus_pinned("bcb.focus.anuais.PIB_Total.2027", CAPTURE).await;
+    let rows: Vec<(String, f64)> = obs
+        .iter()
+        .map(|o| (o.observation_date.to_string(), o.value))
+        .collect();
+    // The null median (2026-12-03) is skipped; each survey is its own observation.
+    assert_eq!(
+        rows,
+        [("2026-11-27".into(), 1.8), ("2026-12-04".into(), 1.75)]
+    );
+    assert!(obs.iter().all(|o| o.known_at == ts(CAPTURE)));
+    assert!(obs.iter().all(|o| o
+        .vintage_id
+        .as_str()
+        .starts_with("bcb-focus-anuais-PIB_Total-2027-20261207T120000Z-")));
+    let query = PointInTimeQuery {
+        series_id: SeriesId::new("bcb.focus.anuais.PIB_Total.2027").unwrap(),
+        as_of_date: ts(CAPTURE),
+        start_observation: None,
+        end_observation: None,
+        include_preliminary: true,
+    };
+    let pit = select_pit_series(&obs, &query);
+    assert_eq!(pit.len(), 2);
+    let latest = pit.last().unwrap();
+    assert_eq!(latest.observation_date, date(2026, 12, 4));
+    assert_eq!(latest.value, 1.75);
+
+    // The request: the annual entity, the Olinda name of the token, the pinned year, and
+    // `%20` (never `+`) for spaces, which Olinda requires.
+    let url = &t.requests()[0].url;
+    assert_eq!(
+        url.path(),
+        "/olinda/Expectativas/versao/v1/odata/ExpectativasMercadoAnuais"
+    );
+    let raw_query = url.query().unwrap();
+    assert!(!raw_query.contains('+'), "{raw_query}");
+    assert!(raw_query.contains("%20"), "{raw_query}");
+    let filter: String = url
+        .query_pairs()
+        .find(|(k, _)| k == "$filter")
+        .map(|(_, v)| v.into_owned())
+        .unwrap();
+    assert_eq!(
+        filter,
+        "Indicador eq 'PIB Total' and baseCalculo eq 0 and DataReferencia eq '2027' \
+         and Data ge '2026-08-01' and Data le '2026-12-07'"
+    );
+}
+
+/// A row for another reference year under a pinned id is a parse error, never relabelled.
+#[tokio::test(start_paused = true)]
+async fn focus_pinned_rejects_a_foreign_reference_year() {
+    let t = ScriptedTransport::new();
+    t.push(RawResponse::ok(
+        br#"{"value":[{"Indicador":"IPCA","Data":"2026-12-04","DataReferencia":"2028","Mediana":3.5,"baseCalculo":0}]}"#
+            .to_vec(),
+    ));
+    let p = Bcb::with_endpoints(
+        gateway(&t),
+        BcbConfig::default(),
+        "https://example.invalid/sgs",
+        "https://example.invalid/focus",
+    )
+    .unwrap()
+    .with_clock(Arc::new(FixedClock(ts(CAPTURE))));
+    let q = p
+        .transform_query(&request("bcb.focus.anuais.IPCA.2027"))
+        .unwrap();
+    let err = p
+        .parse_payload(&p.extract_raw(&q).await.unwrap())
+        .unwrap_err();
+    assert!(err.to_string().contains("DataReferencia"), "{err}");
+}
