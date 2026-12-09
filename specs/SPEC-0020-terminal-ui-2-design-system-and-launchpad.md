@@ -130,7 +130,7 @@
 >     - *Worker-side violations.* A CSP violation inside the worker is not reported to the document's listener. The check therefore also requires `acquirePerspective()` to resolve: a worker-side violation surfaces as the bounded-start rejection of §4.15.
 >     - *Pass condition.* The check passes when the violation count is zero, `acquirePerspective()` resolves, `perspectiveWorkerCount() == 1`, both `.wasm` responses are `application/wasm`, and the effective policy equals the A4.1 string plus only Tauri's own hashes and nonces in `script-src`/`style-src`. A4.1 adds that the `style-src-elem` violation count is zero.
 >     - *On failure.* Any violation or difference stops the PR. The fix is then an A4 revision with a new sign-off, never a wider directive added in code.
->   - `devCsp` is governed by Q3 (decided, owner, 2026-12-09): the dev string is the A4.1 string with `style-src` extended by `'unsafe-inline'`, for dev only, and it mirrors the A4.1 hashes (see the A4.1 `devCsp` note).
+>   - `devCsp` is governed by Q3 (decided, owner, 2026-12-09): the dev string is the A4.1 string with `style-src` extended by `'unsafe-inline'`, for dev only, and it carries **no** hashes (see the A4.1 `devCsp` note).
 > - **While A4 was pending (historical; A4 is now approved, and the A3.4 gate item (2) still applies).**
 >   - M2 may implement §4.2 and §4.15 as written. Inside the Tauri window, `acquirePerspective()` then rejects, because WebAssembly compilation is blocked.
 >   - The jsdom tests still pass, and so do Edge runs against `vite preview`, which serves no CSP. Neither proves the Tauri case.
@@ -150,7 +150,7 @@
 >   1. The hashes are tied to the exact pinned viewer version, `@perspective-dev/viewer` 5.12.0. They are valid for no other version.
 >   2. No `'unsafe-inline'` in `script-src` or `style-src`. The only `'unsafe-inline'` in `csp` is A4's `style-src-attr`.
 >   3. `style-src` carries no nonce, no `'unsafe-hashes'` and no source besides `'self'` and the two hashes above. Tauri may still append its own hashes and nonces at build time, as A4 says, and the §7 check records them.
->   4. `devCsp` (Q3) mirrors the hashes: the dev string is the A4.1 string with `style-src` extended by `'unsafe-inline'`.
+>   4. `devCsp` (Q3) does **not** carry the hashes: its `style-src` is exactly `'self' 'unsafe-inline'` (dev only). Every other directive equals the A4.1 string.
 > - **On viewer upgrade.**
 >   1. Any change to the pinned `@perspective-dev/viewer` version (and so to the pinned Perspective set, A3.1) recomputes the hashes from the new version's inserted `<style>` text.
 >   2. The upgrade PR re-runs the §7 built-binary check against the new list, with zero violations.
@@ -159,13 +159,13 @@
 >   - A hash source admits an inline `<style>` element only if its text matches the hash. An injected `<style>` element with other text stays blocked, which keeps the reason A4 excluded `'unsafe-inline'` from `style-src`.
 >   - The empty-string hash admits only an empty `<style>` element, which carries no rules.
 >   - `style-src-elem` stays closed to every other inline text and to every remote origin.
-> - **`devCsp` note (open for the M2 implementer).** Under CSP3, a hash or nonce in a directive makes `'unsafe-inline'` in that same directive ignored. A `devCsp` `style-src` that holds both the hashes and `'unsafe-inline'` may therefore block Vite's injected `<style>` elements under `tauri dev`. The M2 implementer checks that in one `tauri dev` run and records the result. If Vite styles are blocked, M2 stops and reports to the Architect, who raises it with the owner. No widening is made in code.
+> - **`devCsp` note (resolved, Tech Lead, 2026-12-09).** Under CSP3, a hash or nonce in a directive makes `'unsafe-inline'` in that same directive ignored. A `devCsp` `style-src` with both the hashes and `'unsafe-inline'` would therefore block Vite's injected `<style>` elements under `tauri dev`. So `devCsp` keeps the owner's Q3 form, `style-src 'self' 'unsafe-inline'`, with **no** hashes. That already admits the viewer's inline `<style>` elements in dev. The hashes apply only to the release `csp`, which is what the §7 built-binary check verifies. The M2 implementer records one `tauri dev` run showing that Vite styles and the engine load.
 > - **Text applied by this revision.**
 >   - §2 M2 list: "set to exactly the A4.1 string".
 >   - §4.2: the `csp` sentence names the A4.1 string and the hash rules.
 >   - §6 `WINDOW_CHROME_CONFIG_OK`: the exact-match string is the A4.1 string.
 >   - §7 (M2) built-binary check: the effective policy is compared with the A4.1 string, and the `style-src-elem` count must also be zero. The check re-runs on every viewer upgrade.
->   - Q3: `devCsp` mirrors the hashes.
+>   - Q3: `devCsp` carries no hashes (`style-src 'self' 'unsafe-inline'`, dev only).
 >   - A3.4: the M2 gate now needs the revised string.
 
 > **Open items — M2 shared-engine follow-ups (owned by the Architect; recorded 2026-12-09 from the PR #73 M2 implementer's report).** These are findings, not decisions. None changes M2's closed boundary, and this note solves none of them. Each is tracked in `docs/ledger.json` where it is marked below.
@@ -1674,7 +1674,7 @@ No new image-diff dependency is added. `docs/design/ui-2.0/png/**` is never writ
 
 - **Q1 — Tauri window chrome timing.** SPEC-0006 owns all of `src-tauri/**` in Wave 3. *Recommendation:* keep the M1/M2 split (M2 after SPEC-0006 merges) instead of amending SPEC-0006 mid-flight; the cost is a short period with native decorations plus the custom titlebar. **Decided (owner, 2026-12-09):** as recommended; window chrome stays M2.
 - **Q2 — `"shadow": true` on a frameless window.** *Recommendation:* keep it; it restores the Windows 11 resize hit-area and the 1px OS border, and it is an OS effect, not a CSS shadow. **Decided (owner, 2026-12-09):** as recommended; keep `"shadow": true`.
-- **Q3 — `devCsp`.** Vite dev injects inline styles. *Recommendation:* set `app.security.devCsp` with `style-src 'self' 'unsafe-inline'` for dev only, never in `csp`. **Decided (owner, 2026-12-09):** `devCsp` is dev-only and never in `csp`. It is the A4 string with `style-src` extended by `'unsafe-inline'` (`style-src 'self' 'unsafe-inline'`), for Vite dev only; it carries the A4 additions. **Revised by A4.1 (owner, 2026-12-09):** `devCsp` mirrors the two A4.1 `style-src` hashes.
+- **Q3 — `devCsp`.** Vite dev injects inline styles. *Recommendation:* set `app.security.devCsp` with `style-src 'self' 'unsafe-inline'` for dev only, never in `csp`. **Decided (owner, 2026-12-09):** `devCsp` is dev-only and never in `csp`. It is the A4 string with `style-src` extended by `'unsafe-inline'` (`style-src 'self' 'unsafe-inline'`), for Vite dev only; it carries the A4 additions. **A4.1 note (Tech Lead, 2026-12-09):** `devCsp` does **not** take the A4.1 hashes. A hash in `style-src` would make CSP3 ignore `'unsafe-inline'` and break Vite dev styles, so `devCsp` keeps `style-src 'self' 'unsafe-inline'`.
 - **Q4 — Detached windows.** *Recommendation:* ship "Detach to new window" disabled in v1 and schedule multi-window in a later Spec.
 - **Q5 — Export destination.** *Recommendation:* browser-style Blob download in v1; a native save dialog (`tauri-plugin-dialog`, shared with SPEC-0023 Q7) later.
 - **Q6 — Layout persistence store.** *Recommendation:* `localStorage` in v1; mirror into SQLite through SPEC-0006's `get/save_workspace_layout` in a follow-up once SPEC-0006 has merged.
