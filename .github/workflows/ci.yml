@@ -14,12 +14,14 @@ name: ci
 # the heavy jobs skip when it did not, and the always-running `ci-ok` job is the single required
 # status check. It fails if any job failed or was cancelled, and passes when they passed or were
 # skipped for a docs-only change. New jobs must be added to `ci-ok.needs`.
+# On-demand local CI (owner decision 2026-12-09): GitHub-hosted minutes are unavailable, and the
+# owner wants CI only for very important steps. So this workflow runs ONLY when triggered by hand
+# (`gh workflow run ci --ref <branch>`), and ONLY on the owner's self-hosted runner inside WSL
+# (label `sentinel-wsl`, capped by ~/.wslconfig at 6 cores / 8 GB). The TECHLEAD starts that runner
+# just for the run and stops it afterwards. One persistent CARGO_TARGET_DIR is reused across runs
+# and wiped when it exceeds 40 GB. System packages are pre-installed once, so no step uses sudo.
 
 on:
-  push:
-    branches: [main]
-    paths-ignore: ["docs/**", "specs/**", "**/*.md", ".github/workflows/pages.yml"]
-  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -29,7 +31,7 @@ concurrency:
   group: ci-${{ github.ref }}
   # Cancel superseded runs on PR branches only: a cold main build must finish so rust-cache
   # is saved (cancelled jobs never save the cache, which forced a full DuckDB C++ rebuild).
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
@@ -37,6 +39,10 @@ env:
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_PROFILE_TEST_DEBUG: "0"
   CARGO_NET_RETRY: "10"
+  # Self-hosted runner: one persistent build folder outside the workspace (checkout's clean step
+  # would otherwise delete target/ on every run), and at most 4 parallel rustc jobs.
+  CARGO_TARGET_DIR: ~/.cache/sentinel-ci-target
+  CARGO_BUILD_JOBS: "4"
   RUST_TOOLCHAIN: "1.99.0" # pinned MSRV; keep in sync with rust-toolchain.toml
   # Link the prebuilt DuckDB pinned in libduckdb-sys' `.duckdb-release`; fail rather than probe
   # the system if the download is unavailable. `sentinel-storage/duckdb-bundled` is release-only.
@@ -48,7 +54,7 @@ env:
 jobs:
   changes:
     name: changes (code vs docs-only)
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, sentinel-wsl]
     timeout-minutes: 5
     outputs:
       code: ${{ steps.diff.outputs.code }}
@@ -83,10 +89,18 @@ jobs:
     name: guards (deny, check_deps, catalog, dashboard)
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, sentinel-wsl]
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+
+      - name: Prepare self-hosted runner (cargo on PATH, 40 GB build-folder cap)
+        run: |
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          mkdir -p "$CARGO_TARGET_DIR"
+          size_kb=$(du -sk "$CARGO_TARGET_DIR" | cut -f1)
+          echo "build folder: $((size_kb / 1024 / 1024)) GB"
+          if [ "$size_kb" -gt $((40 * 1024 * 1024)) ]; then echo "over 40 GB: wiping"; rm -rf "$CARGO_TARGET_DIR"; mkdir -p "$CARGO_TARGET_DIR"; fi
 
       - name: Install pinned MSRV toolchain
         run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
@@ -95,10 +109,6 @@ jobs:
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-deny
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
 
       - name: deny
         run: cargo deny check
@@ -120,37 +130,21 @@ jobs:
     name: rust (clippy, test; workspace minus desktop host)
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, sentinel-wsl]
     timeout-minutes: 60
     steps:
-      - name: Free runner disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL || true
-          df -h /
-
       - uses: actions/checkout@v4
+
+      - name: Prepare self-hosted runner (cargo on PATH, 40 GB build-folder cap)
+        run: |
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          mkdir -p "$CARGO_TARGET_DIR"
+          size_kb=$(du -sk "$CARGO_TARGET_DIR" | cut -f1)
+          echo "build folder: $((size_kb / 1024 / 1024)) GB"
+          if [ "$size_kb" -gt $((40 * 1024 * 1024)) ]; then echo "over 40 GB: wiping"; rm -rf "$CARGO_TARGET_DIR"; mkdir -p "$CARGO_TARGET_DIR"; fi
 
       - name: Install pinned MSRV toolchain
         run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component clippy --component rustfmt
-
-      - name: Rust cache
-        uses: Swatinem/rust-cache@v2
-        with:
-          prefix-key: v2-rust # v1 cache was saved from a failed early run and full-matched forever
-          shared-key: sentinel-core-crates
-          cache-on-failure: true
-
-      - name: libduckdb-sys version (download cache key)
-        id: duckdb
-        run: echo "version=$(grep -A1 'name = "libduckdb-sys"' Cargo.lock | sed -n 's/^version = "\([^"]*\)".*/\1/p')" >> "$GITHUB_OUTPUT"
-
-      # Defined after rust-cache so its post step saves first: rust-cache prunes target/ to
-      # build/deps/.fingerprint and would otherwise drop the downloaded archive.
-      - name: Prebuilt DuckDB download cache
-        uses: actions/cache@v4
-        with:
-          path: target/duckdb-download
-          key: duckdb-download-${{ runner.os }}-libduckdb-sys-${{ steps.duckdb.outputs.version }}
 
       - name: fmt
         run: cargo fmt --all -- --check
@@ -160,7 +154,7 @@ jobs:
 
       - name: Verify linked libduckdb checksum
         run: |
-          lib=$(ls -t target/debug/build/libduckdb-sys-*/out/libduckdb.so | head -n1)
+          lib=$(ls -t "$CARGO_TARGET_DIR"/debug/build/libduckdb-sys-*/out/libduckdb.so | head -n1)
           echo "$LIBDUCKDB_SO_SHA256  $lib" | sha256sum -c -
 
       # SPEC-0009 §6.1: uv on PATH so the sentinel-squant worker tests run instead of skipping.
@@ -180,57 +174,29 @@ jobs:
     name: rust-desktop (Tauri host clippy, test)
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, sentinel-wsl]
     timeout-minutes: 60
     steps:
-      - name: Free runner disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL || true
-
       - uses: actions/checkout@v4
 
-      - name: Restore apt .deb cache
-        uses: actions/cache@v4
-        with:
-          path: ~/apt-debs
-          key: apt-debs-tauri-v1-${{ runner.os }}-ubuntu-latest
-
-      - name: Install Tauri 2 Linux system dependencies
-        timeout-minutes: 12
+      - name: Prepare self-hosted runner (cargo on PATH, 40 GB build-folder cap)
         run: |
-          mkdir -p ~/apt-debs/partial
-          sudo apt-get update -o Acquire::Retries=3
-          sudo apt-get install -y --no-install-recommends             -o Dir::Cache::Archives="$HOME/apt-debs" -o Acquire::Retries=3 -o Acquire::http::Timeout=30             libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev             libayatana-appindicator3-dev libxdo-dev libssl-dev
-          sudo chown -R "$USER" ~/apt-debs
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          mkdir -p "$CARGO_TARGET_DIR"
+          size_kb=$(du -sk "$CARGO_TARGET_DIR" | cut -f1)
+          echo "build folder: $((size_kb / 1024 / 1024)) GB"
+          if [ "$size_kb" -gt $((40 * 1024 * 1024)) ]; then echo "over 40 GB: wiping"; rm -rf "$CARGO_TARGET_DIR"; mkdir -p "$CARGO_TARGET_DIR"; fi
 
+      # Tauri's GTK/WebKit dev packages are pre-installed on the self-hosted runner (no sudo here).
       - name: Install pinned MSRV toolchain
         run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component clippy
-
-      - name: Rust cache
-        uses: Swatinem/rust-cache@v2
-        with:
-          prefix-key: v2-rust
-          shared-key: sentinel-desktop-host
-          cache-on-failure: true
-
-      - name: libduckdb-sys version (download cache key)
-        id: duckdb
-        run: echo "version=$(grep -A1 'name = "libduckdb-sys"' Cargo.lock | sed -n 's/^version = "\([^"]*\)".*/\1/p')" >> "$GITHUB_OUTPUT"
-
-      # Defined after rust-cache so its post step saves first: rust-cache prunes target/ to
-      # build/deps/.fingerprint and would otherwise drop the downloaded archive.
-      - name: Prebuilt DuckDB download cache
-        uses: actions/cache@v4
-        with:
-          path: target/duckdb-download
-          key: duckdb-download-${{ runner.os }}-libduckdb-sys-${{ steps.duckdb.outputs.version }}
 
       - name: clippy
         run: cargo clippy -p sentinel-desktop --all-targets --locked -- -D warnings
 
       - name: Verify linked libduckdb checksum
         run: |
-          lib=$(ls -t target/debug/build/libduckdb-sys-*/out/libduckdb.so | head -n1)
+          lib=$(ls -t "$CARGO_TARGET_DIR"/debug/build/libduckdb-sys-*/out/libduckdb.so | head -n1)
           echo "$LIBDUCKDB_SO_SHA256  $lib" | sha256sum -c -
 
       - name: test
@@ -240,7 +206,7 @@ jobs:
     name: desktop (typecheck, vitest, build)
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, sentinel-wsl]
     timeout-minutes: 10
     defaults:
       run:
@@ -251,8 +217,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-          cache: npm
-          cache-dependency-path: apps/desktop/package-lock.json
 
       - run: npm ci --no-audit --no-fund
       - run: npm run typecheck
@@ -266,7 +230,7 @@ jobs:
     name: squant-python (pytest, licence gate, advisory scan)
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, sentinel-wsl]
     timeout-minutes: 20
     permissions:
       contents: read
@@ -290,7 +254,7 @@ jobs:
         with:
           version: "0.13.13"
           checksum: "f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9" # uv-x86_64-unknown-linux-gnu.tar.gz
-          cache-dependency-glob: python/squant/uv.lock
+          enable-cache: false
 
       - name: uv sync (frozen)
         if: steps.inputs.outputs.present == 'true'
@@ -331,7 +295,7 @@ jobs:
     name: ci-ok
     if: always()
     needs: [changes, guards, rust, rust-desktop, desktop, squant-python]
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, sentinel-wsl]
     timeout-minutes: 5
     steps:
       - name: All jobs passed or were skipped for a docs-only change
