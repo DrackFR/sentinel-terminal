@@ -312,14 +312,12 @@ impl VenueAdapter for KalshiAdapter {
             .map(|(t, _)| t.as_str())
             .collect();
         // One orderbook subscription per ticker keeps `seq` per instrument.
-        // Tickers are JSON-encoded (`sonic_rs`), never interpolated raw.
         let mut frames: Vec<String> = live
             .iter()
             .enumerate()
-            .filter_map(|(i, t)| Some((i, sonic_rs::to_string(t).ok()?)))
             .map(|(i, t)| {
                 format!(
-                    r#"{{"id":{},"cmd":"subscribe","params":{{"channels":["orderbook_delta"],"market_ticker":{t}}}}}"#,
+                    r#"{{"id":{},"cmd":"subscribe","params":{{"channels":["orderbook_delta"],"market_ticker":"{t}"}}}}"#,
                     i + 1
                 )
             })
@@ -413,9 +411,9 @@ impl VenueAdapter for KalshiAdapter {
                 let (Some(price), Some(count)) = (msg.yes_price, msg.count) else {
                     return Err(StreamError::protocol(VENUE, "incomplete trade"));
                 };
-                let price = cents(price)?;
                 let event_ts = ts_ns(msg.ts);
                 if let Some(idx) = self.idx(&msg) {
+                    let price = cents(price)?;
                     let aggressor = match msg.taker_side {
                         Some("yes") => TradeSide::Buy,
                         Some("no") => TradeSide::Sell,
@@ -767,6 +765,15 @@ mod tests {
             );
         }
         // No partial event leaks out of a rejected frame.
+        assert!(out.is_empty());
+
+        // Like the book arms, a trade for an unsubscribed ticker is ignored
+        // before its price is checked.
+        let r = a.parse(
+            r#"{"type":"trade","sid":3,"msg":{"market_ticker":"OTHER-TICKER","yes_price":101,"count":1}}"#,
+            &mut out,
+        );
+        assert!(matches!(r, Ok(FrameKind::Data { .. })), "{r:?}");
         assert!(out.is_empty());
     }
 }

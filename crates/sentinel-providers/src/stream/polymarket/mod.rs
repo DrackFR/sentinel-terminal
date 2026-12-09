@@ -536,10 +536,9 @@ impl VenueAdapter for PolymarketAdapter {
     fn unsubscribe_frames(&self, idx: usize) -> Vec<String> {
         self.tokens
             .get(idx)
-            .and_then(|t| sonic_rs::to_string(&[t]).ok())
-            .map(|list| {
+            .map(|t| {
                 vec![format!(
-                    r#"{{"assets_ids":{list},"operation":"unsubscribe"}}"#
+                    r#"{{"assets_ids":["{t}"],"operation":"unsubscribe"}}"#
                 )]
             })
             .unwrap_or_default()
