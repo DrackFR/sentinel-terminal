@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "maintainer": "Tech Lead orchestrator (Architect role). Hand-maintained development ledger; see SPEC-0019 §4.2 for the schema.",
-  "updated_at": "2026-12-09T06:26:34Z",
+  "updated_at": "2026-12-09T06:55:58Z",
   "waves": [
     {
       "id": 0,
@@ -1276,6 +1276,41 @@
       "date": "2026-12-09",
       "by": "owner",
       "text": "Owner decisions on the open questions recorded after issues #27, #29 and #30 closed (PR #105): 'go with the recommendations for all three'. SPEC-0006 section 8 Q1 (book replay RAM) takes option (b), a separate replay ceiling: replay <= 8 MB for 12 topics, ring plus replay <= 16 MB, new DataHubBroker::replay_bytes() (SPEC-0006 Amendment A7; option (a) cannot fit because 12 book rings already take 7,864,320 B of the 8 MiB). SPEC-0007 section 8 Q1 (#29 r6) takes option A plus C: a recorder loss of a book row breaks the instrument's snapshot_id chain, deltas are skipped and a no_base_snapshot gap runs until the next recorded snapshot, RecorderStats::chain_breaks counts it (SPEC-0007 A7.1, A7.2). SPEC-0007 section 8 Q2 (#29 r12) takes option (a): an empty BookSnapshot writes one marker row (side 0, level 65535, price 0.0, size 0.0), binding on SA-5 (SPEC-0007 A7.3)."
+    },
+    {
+      "date": "2026-12-09",
+      "by": "owner",
+      "text": "CI runs only on demand (workflow_dispatch) on the owner's self-hosted WSL runner, for very important steps only; it is not a required check (branch protection: PR-only, no required status). GitHub-hosted minutes are unavailable. Local literal outputs, independent review and the Tech Lead's local re-run are the merge gate."
+    },
+    {
+      "date": "2026-12-09",
+      "by": "tech-lead",
+      "text": "Shared cargo build slots: cargo reuses another worktree's artifacts when a worktree's sources are older than the slot's last build (same artifact hash, mtime-only freshness), so tests can silently run other code. Rule: before every verification run, touch the tracked Rust sources (git ls-files crates apps/desktop/src-tauri) and confirm the test counts and names are the PR's own."
+    },
+    {
+      "date": "2026-12-09",
+      "by": "tech-lead",
+      "text": "SPEC-0003 A3.1 W1 gate (PR #96): the authoritative writer-ban check is rustc itself, `cargo clippy -p sentinel-desktop --lib --bins --locked -- -D warnings -F clippy::disallowed_methods` (forbid turns every source-level allow, cfg_attr or macro-built bypass into E0453 or a hard error). tools/check_w1_writer.py guards only what rustc cannot see (clippy.toml, CLIPPY_* env, [lints], .cargo config, build.rs rustc-env, workspace.exclude, pinned ci.yml lines); its source-text rules 3/4 are best-effort. Deliberate sabotage of CI or toolchain files is a review matter (threat model on issue #90)."
+    },
+    {
+      "date": "2026-12-09",
+      "by": "owner",
+      "text": "SQuant data-file residual accepted until FU-ISO-1 (not pulled forward): sandboxed Python can read and overwrite other projects' data files, shared env packages and production data files through user-created DuckDB connections or pyarrow/pandas/polars I/O; policy state stays tamper-evident (HMAC-tagged records). Recorded in SPEC-0016 A1.1 (PR #103)."
+    },
+    {
+      "date": "2026-12-09",
+      "by": "owner",
+      "text": "SQuant Studio runs as its own untrusted app process (apps/squant), talking to sentinel-host over SHP1 as the Squant role; it never runs inside the main desktop process; trust-boundary approvals happen only in the main app (issue #104). The Architect's ADR-0003 (PR #111) refines it: sentinel-host spawns the SQuant app (per-spawn pairing over unnamed stdio) and a separate sentinel-squant-runtime process that runs the pools; only the runtime's channel may call squant.record_tag; the frozen SHP1 codec is unchanged (new op names, a SquantRuntime role, host events; pull model squant.work.next/result). SPEC-0026 milestone for it: M3 - SQuant processes. SPEC-0020 A5 (main-window frame-src) is withdrawn."
+    },
+    {
+      "date": "2026-12-09",
+      "by": "tech-lead",
+      "text": "SQuant specs merged: PR #66 (SPEC-0009 A2, SPEC-0015 A1, SPEC-0016 A1, SPEC-0018 A1, ADR-0002, four review rounds) and PR #103 (errata for issue #102: SPEC-0009 A2.1, SPEC-0015/0016/0018 A1.1, ADR-0002 e1). Key decisions: policy records HMAC-tagged by sentinel-host via squant.record_tag (option B; key never leaves the host; superseded in caller by ADR-0003), one interpreter-mismatch rule, per-spawn start-up check covering .pth order, shadowing, hidden hook file and bytecode, compileall checked-hash before the manifest, -B everywhere, unsafe confined to src/sys/** (SPEC-0009 section 4.14). Cross-spec requests X-09-A2-1..4 and X-16-A1-1..8 are open on SPEC-0026/0027/0013/0020/0011."
+    },
+    {
+      "date": "2026-12-09",
+      "by": "owner",
+      "text": "Chart attribution: the price charts use TradingView Lightweight Charts (Apache-2.0); no on-chart logo (attributionLogo false); a small permanent status-bar credit carries the attribution and the NOTICE text as tooltip (SPEC-0020 A7, PRs #108/#109). A third-party notices page and a clickable link are required before any distribution (issue #110)."
     }
   ],
   "open_risks": [
