@@ -13,13 +13,15 @@
 //! the DTOs. Error mapping for a reader:
 //! - a header, frame or binary-secret **structure** error ([`Shp1Header::decode`],
 //!   [`Shp1Header::check_handshake`], [`decode_frame`], [`decode_payload`],
-//!   [`decode_binary_secret_req`], a payload that is not the expected JSON shape, or a
-//!   binary-only op sent as JSON) is a protocol error: reply [`PROTOCOL_ERROR`] where a
-//!   reply is possible, close the connection and count `ipc_protocol_errors` (§4.3.3
-//!   item 1);
-//! - a well-formed payload whose **values** fail a DTO `validate` (including
-//!   `CoreError::InvalidTopic`) is answered with [`INVALID_ARGUMENT`] and the connection
-//!   stays open;
+//!   [`decode_binary_secret_req`], a frame payload that is not JSON or not the
+//!   [`ControlRequest`] / [`ControlResponse`] envelope shape, or a binary-only op sent as
+//!   JSON) is a protocol error: reply [`PROTOCOL_ERROR`] where a reply is possible, close
+//!   the connection and count `ipc_protocol_errors` (§4.3.3 item 1);
+//! - inside a well-formed envelope, an **unknown op**, an op `payload` that does not parse
+//!   into its DTO (unknown field, wrong type, unknown variant), or values that fail a DTO
+//!   `validate` (including `CoreError::InvalidTopic`) are answered with
+//!   [`INVALID_ARGUMENT`] and the connection stays open, so a DTO variant added by a later
+//!   milestone never drops an older peer's session;
 //! - a role refusal is [`FORBIDDEN_ROLE`] (§4.3.4).
 //!
 //! No codec error text echoes caller bytes.
@@ -1347,12 +1349,15 @@ impl ClientRole {
 
 // --------------------------------- error codes ----------------------------------------
 
-/// Malformed frame, or a binary-only op sent as JSON (§4.3.3). M1.0-local name.
+/// Malformed header, frame or binary-secret structure, a payload that is not JSON or not
+/// the control envelope shape, or a binary-only op sent as JSON (§4.3.3); the connection
+/// is closed. M1.0-local name.
 pub const PROTOCOL_ERROR: &str = "PROTOCOL_ERROR";
 /// Op known but not served by this milestone (§0.5.3). M1.0-local name.
 pub const NOT_AVAILABLE: &str = "NOT_AVAILABLE";
-/// Invalid op payload, unknown op, or `CoreError::InvalidTopic` (§0.5.3; M1.0 maps an
-/// invalid or non-book topic here). M1.0-local name.
+/// Unknown op, an op payload that does not parse into its DTO or fails its `validate`, or
+/// `CoreError::InvalidTopic` (§0.5.3; M1.0 maps an invalid or non-book topic here); the
+/// connection stays open. M1.0-local name.
 pub const INVALID_ARGUMENT: &str = "INVALID_ARGUMENT";
 /// Host shutting down (§4.6.1). Also a job code. M1.0-local name.
 pub const HOST_SHUTTING_DOWN: &str = "HOST_SHUTTING_DOWN";
@@ -1425,6 +1430,11 @@ pub const JOB_FAILED_CODES: [&str; 12] = [
 /// reader maps it with [`ControlOp::from_op`]. A reader may parse `P` in a second step,
 /// after [`authorize_op`]. Ops without arguments use [`EmptyDto`]. Unknown fields are
 /// refused.
+///
+/// S5: a reader that needs only the op (for [`authorize_op`] or
+/// [`ControlOp::requires_binary_secret`]) should parse `ControlRequest<serde::de::IgnoredAny>`,
+/// and must never log an untyped payload (`serde_json::Value`, `RawValue`) on a rejection
+/// path: a plain-JSON `vault.put_secret` would carry the secret there.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ControlRequest<P> {
