@@ -7,6 +7,7 @@ use sentinel_storage::{AnalyticalStore, StateStore, StorageConfig, Vault};
 use tokio::sync::{OnceCell, RwLock};
 
 use crate::datahub::DataHubBroker;
+use crate::host::HostHandle;
 use crate::ipc_error::IpcError;
 
 /// Open storage engines.
@@ -34,12 +35,16 @@ impl StorageHandles {
 pub struct AppState {
     pub broker: DataHubBroker,
     pub storage: OnceCell<StorageHandles>,
-    /// Always `None` in Wave 3: there is no unlock flow (future `KEYS` Spec).
+    /// Never set by production code: the unlocked vault lives in the SPEC-0026 host
+    /// (SPEC-0006 A4.1.4, gate `DESKTOP_NO_VAULT_OPEN_OK`). Tests may attach one.
     pub vault: RwLock<Option<Vault>>,
     /// Rosetta entity-resolution state (SPEC-0025 §4.5.1).
     pub identity: crate::commands::identity::IdentityState,
     /// Defaults to `Some(identity.index())`; stays `pub` as an injection seam (A1.5).
     pub entity_resolver: Option<Arc<dyn EntityResolver + Send + Sync>>,
+    /// The host bridge (SPEC-0006 A4.1.4); `HostHandle::disabled()` until `setup` starts
+    /// the supervisor.
+    pub host: HostHandle,
 }
 
 impl Default for AppState {
@@ -60,6 +65,7 @@ impl AppState {
             vault: RwLock::new(None),
             identity,
             entity_resolver,
+            host: HostHandle::disabled(),
         }
     }
 

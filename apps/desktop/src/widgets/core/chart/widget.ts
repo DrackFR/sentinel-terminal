@@ -23,6 +23,7 @@ import { decodeQuoteRows } from "../data/arrow";
 import type { QuoteRow } from "../data/arrow";
 import type { DemoHub } from "../data/demo-hub";
 import { demoOhlcv, isDemoFrozen, isDemoStateMode, isIntervalRejection, withDemoFallback } from "../data/demo-hub";
+import { syncDailyBars } from "../data/host-sync";
 import { DATASET_PROFILE, decodeProfile, queryDataset } from "../data/datasets";
 import { demoSecurityByFigi } from "../data/demo-securities";
 import type { FreshnessMeta } from "../data/types";
@@ -988,7 +989,7 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
     return daily;
   };
 
-  async function load(reason: "mount" | "interval" | "adjustment" | "template"): Promise<void> {
+  async function load(reason: "mount" | "interval" | "adjustment" | "template" | "sync"): Promise<void> {
     const seq = ++loadSeq;
     panelHost?.setBusy(true);
     setStatement("error", null);
@@ -1036,7 +1037,7 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
     chart.applyOptions({ timeScale: { timeVisible: isIntraday() } } as never);
     drawAll();
     setStatement("empty", bars.length === 0 && !statements.has("error") ? NO_BARS_LEAD : null, NO_BARS_REST);
-    if (reason !== "mount" && reason !== "adjustment") range = defaultRange(mode, interval);
+    if (reason !== "mount" && reason !== "adjustment" && reason !== "sync") range = defaultRange(mode, interval);
     topBar.update({ range, interval, intervals, adjustment });
     applyRangeSelection();
     link.afterLoad(mountKey(range, interval));
@@ -1600,6 +1601,22 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
       log.warn("chart panel settings unreadable");
     }
   };
+  /** SPEC-0006 A4.2 (X-06-A4-3): outside demo mode, G asks the host to sync this listing's daily
+   *  bars once per mount (a symbol change remounts) and re-reads storage on `completed`/`fresh`,
+   *  asking again while storage or the host is still starting. A failure becomes a typed empty state
+   *  only when no stored bar is drawn. */
+  const syncFromHost = async (): Promise<void> => {
+    // Gate on the real demo mode only: a panel restored at launch can be demo-served while storage is
+    // still opening (`not_ready`), and that must not cancel the sync (the re-read then shows stored bars).
+    if (mode !== "G" || disposed || typeof figi !== "string" || isDemoStateMode(hub, frozen) || explicitDemo) return;
+    const res = await syncDailyBars(ctx.dataHub, figi, symbol, () => !disposed);
+    if (disposed) return;
+    if (res.kind === "reload") await load("sync");
+    else if (res.kind === "error") {
+      log.info("chart host sync unavailable", { code: res.code });
+      if (bars.length === 0) setStatement("error", res.lead, res.rest);
+    }
+  };
   const start = async (): Promise<void> => {
     if (!frozen) {
       void loadProfileZone(false);
@@ -1617,6 +1634,7 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
         link.resetMount();
         await load("interval");
       }
+      await syncFromHost();
       return;
     }
     await readPanelState();

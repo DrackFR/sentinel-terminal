@@ -42,6 +42,11 @@ pub enum IpcError {
     /// Internal failure; `code` is a stable identifier.
     #[error("internal error {code}")]
     Internal { code: String },
+    /// SPEC-0006 A4.1.4: the host bridge failed; `code` is from one closed set
+    /// (`HOST_UNAVAILABLE`, `HOST_RESTARTED`, `HOST_PROTOCOL`, `TIMEOUT` or a host code
+    /// passed through), never vendor text, a path or a secret.
+    #[error("host error {code}")]
+    Host { code: String },
 }
 
 /// Leading Rust identifier of a `Debug` rendering (`"DuckDb(Error { .. })"` → `"DuckDb"`).
@@ -81,6 +86,14 @@ impl IpcError {
         Self::InvalidArgument {
             field: field.to_owned(),
             reason: reason.to_owned(),
+        }
+    }
+
+    /// Host bridge failure with a code from the closed set (see [`IpcError::Host`]).
+    #[must_use]
+    pub fn host(code: &str) -> Self {
+        Self::Host {
+            code: code.to_owned(),
         }
     }
 

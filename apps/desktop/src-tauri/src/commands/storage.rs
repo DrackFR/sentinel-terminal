@@ -204,7 +204,8 @@ pub async fn fetch_macro_pit_arrow(
 #[tauri::command]
 #[specta::specta]
 pub async fn get_storage_health(state: State<'_, AppState>) -> Result<StorageHealthDto, IpcError> {
-    let vault_unlocked = state.vault.read().await.is_some();
+    // SPEC-0006 A4.1.4: from the host's last heartbeat (a test may attach a local vault).
+    let vault_unlocked = state.host.status().vault_unlocked || state.vault.read().await.is_some();
     let Some(handles) = state.storage.get() else {
         return Ok(StorageHealthDto {
             analytical_ready: false,

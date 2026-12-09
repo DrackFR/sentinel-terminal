@@ -19,6 +19,15 @@ export const CONTROL_COMMANDS = [
   "get_workspace_layout",
   "save_workspace_layout",
   "list_byok_metadata",
+  "host_status",
+  "host_restart",
+  "vault_unlock",
+  "vault_lock",
+  "byok_put_secret",
+  "byok_delete_secret",
+  "reset_quota_ledger",
+  "set_provider_opt_in",
+  "request_ohlcv_sync",
 ] as const;
 
 export type ControlCommandName = (typeof CONTROL_COMMANDS)[number];
