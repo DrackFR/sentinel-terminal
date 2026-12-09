@@ -9,6 +9,10 @@ use sentinel_core::news::{is_forbidden_text_char, HEADLINE_MAX_CHARS, SUMMARY_MA
 use super::error::ItemReject;
 
 /// Elements whose contents are dropped with the tags.
+///
+/// `img` and `source` are listed because §4.7.3 names them, but they are also in
+/// [`VOID`]: they never have contents, so only their tag (and its attributes, such as
+/// `src` and `alt`) is dropped and skip mode is never entered for them.
 const DROP_CONTENT: &[&str] = &[
     "script",
     "style",

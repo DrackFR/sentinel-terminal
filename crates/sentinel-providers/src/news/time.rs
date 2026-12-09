@@ -70,9 +70,16 @@ fn month_number(token: &str) -> Option<i8> {
         .and_then(|i| i8::try_from(i + 1).ok())
 }
 
+/// RFC 2822 numeric zone `±HHMM` with HH <= 23 and MM <= 59 (jiff alone accepts up to
+/// ±25:59, which would move an instant by more than a day).
 fn is_numeric_offset(token: &str) -> bool {
     let b = token.as_bytes();
-    b.len() == 5 && matches!(b[0], b'+' | b'-') && b[1..].iter().all(u8::is_ascii_digit)
+    if b.len() != 5 || !matches!(b[0], b'+' | b'-') || !b[1..].iter().all(u8::is_ascii_digit) {
+        return false;
+    }
+    let hours = (b[1] - b'0') * 10 + (b[2] - b'0');
+    let minutes = (b[3] - b'0') * 10 + (b[4] - b'0');
+    hours <= 23 && minutes <= 59
 }
 
 /// Parses `HH:MM[:SS]`.
@@ -161,53 +168,83 @@ fn weekday_matches(value: &str, d: Date) -> bool {
     weekday.trim().eq_ignore_ascii_case(expected)
 }
 
-/// RFC 3339 instant, zone-less ISO wall clock, or `YYYY-MM-DD`.
-/// RFC 3339 numeric offsets allow hours 00-23 and minutes 00-59 only (jiff is more
-/// lenient, up to +-25:59).
-fn rfc3339_offset_ok(value: &str) -> bool {
-    let b = value.as_bytes();
-    if b.len() < 6 {
-        return true;
-    }
-    let tail = &b[b.len() - 6..];
-    let numeric = matches!(tail[0], b'+' | b'-')
-        && tail[1].is_ascii_digit()
-        && tail[2].is_ascii_digit()
-        && tail[3] == b':'
-        && tail[4].is_ascii_digit()
-        && tail[5].is_ascii_digit();
-    if !numeric {
-        return true;
-    }
-    let hours = (tail[1] - b'0') * 10 + (tail[2] - b'0');
-    let minutes = (tail[4] - b'0') * 10 + (tail[5] - b'0');
-    hours <= 23 && minutes <= 59
+/// Shape of an ISO / RFC 3339 value, decided by a strict grammar before any parser
+/// sees it (jiff is more lenient: offsets up to ±25:59, `±HH`, `±HHMM`, `±HH:MM:SS`
+/// and `[Zone]` annotations, any of which could move an instant by a day).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum IsoShape {
+    /// `YYYY-MM-DD`.
+    DateOnly,
+    /// `YYYY-MM-DD(T|t| )HH:MM:SS[.f{1,9}]` with nothing after it.
+    WallClock,
+    /// The same, then `Z`, `z` or `±HH:MM` (HH <= 23, MM <= 59) ending the string.
+    Instant,
+    /// Anything else.
+    Invalid,
 }
 
-fn parse_iso(value: &str) -> Parsed {
-    if !rfc3339_offset_ok(value) {
-        return Parsed::Invalid;
-    }
-    if let Ok(t) = value.parse::<Timestamp>() {
-        return Parsed::Instant(t);
-    }
+fn two_digits(b: &[u8], at: usize) -> Option<u8> {
+    let (h, l) = (*b.get(at)?, *b.get(at + 1)?);
+    (h.is_ascii_digit() && l.is_ascii_digit()).then(|| (h - b'0') * 10 + (l - b'0'))
+}
+
+fn iso_shape(value: &str) -> IsoShape {
     let b = value.as_bytes();
-    if b.len() == 10 && b[4] == b'-' && b[7] == b'-' {
-        return match value.parse::<Date>() {
-            Ok(d) => Parsed::DateOnly(d),
-            Err(_) => Parsed::Invalid,
-        };
+    let date_ok = b.len() >= 10
+        && b[..4].iter().all(u8::is_ascii_digit)
+        && b[4] == b'-'
+        && two_digits(b, 5).is_some()
+        && b[7] == b'-'
+        && two_digits(b, 8).is_some();
+    if !date_ok {
+        return IsoShape::Invalid;
     }
-    // Only a bare `YYYY-MM-DDTHH:MM[:SS[.f]]` is a wall clock; anything carrying an
-    // offset or zone annotation that did not parse as an instant is invalid.
-    let tail = value.get(10..).unwrap_or("");
-    let zoned = tail.contains(['+', 'Z', 'z', '[']) || tail.rfind('-').is_some();
-    if b.len() > 10 && matches!(b[10], b'T' | b't' | b' ') && !zoned {
-        if let Ok(dt) = value.parse::<DateTime>() {
-            return Parsed::WallClock(dt);
+    if b.len() == 10 {
+        return IsoShape::DateOnly;
+    }
+    let clock_ok = matches!(b[10], b'T' | b't' | b' ')
+        && two_digits(b, 11).is_some()
+        && b.get(13) == Some(&b':')
+        && two_digits(b, 14).is_some()
+        && b.get(16) == Some(&b':')
+        && two_digits(b, 17).is_some();
+    if !clock_ok {
+        return IsoShape::Invalid;
+    }
+    let mut i = 19;
+    if b.get(i) == Some(&b'.') {
+        let digits = b[i + 1..].iter().take_while(|c| c.is_ascii_digit()).count();
+        if digits == 0 || digits > 9 {
+            return IsoShape::Invalid;
         }
+        i += 1 + digits;
     }
-    Parsed::Invalid
+    match &b[i..] {
+        [] => IsoShape::WallClock,
+        [b'Z' | b'z'] => IsoShape::Instant,
+        [b'+' | b'-', _, _, b':', _, _] => match (two_digits(b, i + 1), two_digits(b, i + 4)) {
+            (Some(h), Some(m)) if h <= 23 && m <= 59 => IsoShape::Instant,
+            _ => IsoShape::Invalid,
+        },
+        _ => IsoShape::Invalid,
+    }
+}
+
+/// RFC 3339 instant, zone-less ISO wall clock, or `YYYY-MM-DD`, under the strict
+/// grammar of [`iso_shape`]; jiff parses only values that already passed it.
+fn parse_iso(value: &str) -> Parsed {
+    match iso_shape(value) {
+        IsoShape::Instant => value
+            .parse::<Timestamp>()
+            .map_or(Parsed::Invalid, Parsed::Instant),
+        IsoShape::DateOnly => value
+            .parse::<Date>()
+            .map_or(Parsed::Invalid, Parsed::DateOnly),
+        IsoShape::WallClock => value
+            .parse::<DateTime>()
+            .map_or(Parsed::Invalid, Parsed::WallClock),
+        IsoShape::Invalid => Parsed::Invalid,
+    }
 }
 
 /// `dd/mm/yyyy HH:MM:SS` (no offset).
@@ -256,8 +293,13 @@ pub fn date_only_instant(d: Date, source_tz: Option<&str>) -> Option<i64> {
     let next = d.tomorrow().ok()?;
     let t = match source_tz {
         Some(name) => {
+            // D3: `.later()` on ambiguity. When local midnight falls in a fall-back fold,
+            // the later instant is the upper bound; in a gap it is the first valid one.
             let tz = TimeZone::get(name).ok()?;
-            next.to_zoned_datetime(tz).ok()?.timestamp()
+            tz.to_ambiguous_zoned_datetime(next.at(0, 0, 0, 0))
+                .later()
+                .ok()?
+                .timestamp()
         }
         None => TimeZone::UTC
             .to_ambiguous_zoned_datetime(next.at(12, 0, 0, 0))

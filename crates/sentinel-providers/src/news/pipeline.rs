@@ -382,6 +382,16 @@ pub fn ingest_poll(
     if !in_order {
         return fail(state, NewsError::Config("endpoint bodies"));
     }
+    // `FetchedPoll` and `FetchedBody` are public: admission (§4.7.1) and the body hash
+    // are re-checked here, so a hand-built poll cannot skip the size cap or spoof the
+    // unchanged-body short-circuit.
+    if let Some(big) = bodies.iter().find(|b| b.body.len() > MAX_BODY_BYTES) {
+        let len = big.body.len();
+        return fail(state, NewsError::TooLarge { len });
+    }
+    if bodies.iter().any(|b| body_sha256(&b.body) != b.body_sha256) {
+        return fail(state, NewsError::Config("body sha256"));
+    }
 
     let mut stats = NewsPollStats {
         bytes: bodies.iter().map(|b| b.body.len() as u64).sum(),
@@ -399,12 +409,13 @@ pub fn ingest_poll(
     };
 
     // Step 5: every body equals its last committed body → no parse, empty frame.
-    let all_unchanged = bodies.iter().all(|b| {
-        state
-            .cursor(&provider, b.endpoint_index)
-            .and_then(|c| c.last_body_sha256.as_deref())
-            == Some(b.body_sha256.as_str())
-    });
+    let all_unchanged = !bodies.is_empty()
+        && bodies.iter().all(|b| {
+            state
+                .cursor(&provider, b.endpoint_index)
+                .and_then(|c| c.last_body_sha256.as_deref())
+                == Some(b.body_sha256.as_str())
+        });
     if all_unchanged {
         stats.unchanged_body = 1;
         // The items of an unchanged feed are still present: refresh the entries seen by
@@ -418,6 +429,7 @@ pub fn ingest_poll(
         {
             state.seen.refresh_provider(&provider, prev, received_ns);
         }
+        state.seen.evict(received_ns);
         commit(state);
         tracing::info!(provider = d.id, unchanged_body = 1, "news poll unchanged");
         let frame = NewsFrame {

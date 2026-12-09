@@ -215,17 +215,15 @@ pub fn decode_state(bytes: &[u8]) -> Result<NewsState, NewsError> {
     if bytes.len() > MAX_STATE_BYTES {
         return Err(NewsError::State("too_large"));
     }
-    let dto: StateDto<String> =
-        sonic_rs::from_slice(bytes).map_err(|_| NewsError::State("json"))?;
+    // Borrowed strings: every string field is an identifier or lowercase hex, which the
+    // encoder never escapes; an escaped string fails to borrow and the state is refused.
+    let dto: StateDto<&str> = sonic_rs::from_slice(bytes).map_err(|_| NewsError::State("json"))?;
     if dto.schema != STATE_SCHEMA {
         return Err(NewsError::State("schema"));
     }
     let mut cursors = Vec::with_capacity(dto.cursors.len());
     for c in dto.cursors {
-        if c.last_body_sha256
-            .as_deref()
-            .is_some_and(|s| !is_body_sha(s))
-        {
+        if c.last_body_sha256.is_some_and(|s| !is_body_sha(s)) {
             return Err(NewsError::State("cursor.last_body_sha256"));
         }
         cursors.push(NewsCursor {
@@ -235,7 +233,7 @@ pub fn decode_state(bytes: &[u8]) -> Result<NewsState, NewsError> {
             last_attempt_ns: c.last_attempt_ns,
             last_success_ns: c.last_success_ns,
             consecutive_failures: c.consecutive_failures,
-            last_body_sha256: c.last_body_sha256,
+            last_body_sha256: c.last_body_sha256.map(str::to_owned),
         });
     }
     cursors.sort_by(|a, b| (&a.provider, a.endpoint_index).cmp(&(&b.provider, b.endpoint_index)));
@@ -247,13 +245,23 @@ pub fn decode_state(bytes: &[u8]) -> Result<NewsState, NewsError> {
     }
     let capacity = usize::try_from(dto.seen.capacity).map_err(|_| NewsError::State("capacity"))?;
     let mut rows = Vec::with_capacity(dto.seen.entries.len());
+    // One validation per distinct provider id (a state holds a handful of providers).
+    let mut providers: Vec<(&str, ProviderId)> = Vec::new();
     for e in dto.seen.entries {
         let id = NewsItemId::new(e.id).map_err(|_| NewsError::State("seen.id"))?;
+        let provider = match providers.iter().find(|(raw, _)| *raw == e.provider) {
+            Some((_, p)) => p.clone(),
+            None => {
+                let p =
+                    ProviderId::new(e.provider).map_err(|_| NewsError::State("seen.provider"))?;
+                providers.push((e.provider, p.clone()));
+                p
+            }
+        };
         rows.push((
             id,
             SeenEntry {
-                provider: ProviderId::new(e.provider)
-                    .map_err(|_| NewsError::State("seen.provider"))?,
+                provider,
                 url_key: UrlKey::new(e.url_key).map_err(|_| NewsError::State("seen.url_key"))?,
                 version: e.version,
                 content_hash: ContentHash::new(e.content_hash)

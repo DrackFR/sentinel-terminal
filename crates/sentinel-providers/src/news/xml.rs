@@ -31,6 +31,9 @@ pub const MAX_DEPTH: usize = 32;
 pub const MAX_EVENTS: u64 = 200_000;
 /// Maximum attribute value length in bytes (raw and decoded).
 pub const MAX_ATTRIBUTE_BYTES: usize = 8_192;
+/// Maximum attributes on one element (a 2 MiB start tag could otherwise carry about
+/// 200k attributes within every other limit); more is `Malformed`.
+pub const MAX_ATTRIBUTES: usize = 128;
 /// Maximum text node length in bytes before sanitization.
 pub const MAX_TEXT_BYTES: usize = 65_536;
 /// The Atom 1.0 namespace.
@@ -305,6 +308,9 @@ impl<'a> XmlGuard<'a> {
         let name = e.name().0.to_owned();
         let mut attrs = Vec::new();
         for attr in e.attributes() {
+            if attrs.len() == MAX_ATTRIBUTES {
+                return Err(XmlError::Malformed);
+            }
             let attr = attr.map_err(|_| XmlError::Malformed)?;
             if attr.value.len() > MAX_ATTRIBUTE_BYTES {
                 return Err(XmlError::AttributeTooLong);
