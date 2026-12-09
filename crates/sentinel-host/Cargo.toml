@@ -1,0 +1,54 @@
+[package]
+name = "sentinel-host"
+description = "Sentinel out-of-process composition host (ADR-0001, SPEC-0026)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+# Rule S1 (ADR-0001, SPEC-0026 §0.4): M1 links sentinel-core, sentinel-storage and
+# sentinel-providers only (no sentinel-llm before M2). No direct HTTP client or server,
+# WebSocket client, DB driver, UI crate or chrono (HOST_CARGO_TOML_CLEAN_OK).
+# No workspace crate may depend on sentinel-host.
+[dependencies]
+sentinel-core.workspace = true
+sentinel-storage.workspace = true
+sentinel-providers.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+getrandom = "0.4.3"
+hmac = "0.13"
+jiff = { version = "1.1", default-features = false, features = ["std", "serde", "tzdb-bundle-always"] }
+memory-stats = "1.2"
+sha2 = "0.11.3"
+thiserror = "2.0.21"
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time", "signal", "fs"] }
+toml = "1.2.3"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "std"] }
+zeroize = "1.9"
+
+[dev-dependencies]
+tempfile = "3.27.0"
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time", "test-util"] }
+
+[features]
+# Test-only seams (`HostRuntimeBuilder::panic_trigger`). Release builds never enable it
+# (HOST_NO_TEST_SUPPORT_IN_RELEASE_OK).
+test-support = []
+# The host's own W1 forbid pass (issue #90; command in `src/ingest/storage_writer.rs`):
+# compiles the single storage-writer site out, so the forbid pass proves there is no other
+# writer site. A binary built with it refuses to start (the writer constructor fails closed).
+w1-forbid-pass = []
+
+[lints]
+workspace = true
+
+[lib]
+name = "sentinel_host"
+path = "src/lib.rs"
+
+[[bin]]
+name = "sentinel-host"
+path = "src/main.rs"

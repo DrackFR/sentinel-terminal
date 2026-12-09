@@ -605,6 +605,16 @@ The gate is a manual, recorded run on the owner's machine:
 - see bars up to the latest knowable session, with the `*` badge;
 - restart the app and see the same bars with no vendor call (the freshness short-cut reads coverage from disk).
 
+### 0.9.1 M1.1 implementation notes (PR #117, errata recorded with the code)
+- **v0.1 owner scope.** Only brapi (B3) and Tiingo (US) are routed. COTAHIST and EODHD have no route arm, so the quota ledger set is `brapi`, `tiingo`. A B3 request that would need COTAHIST gets the brapi refusal (`VAULT_LOCKED`, `MISSING_CREDENTIAL`, or `PROVIDER_PLAN_UNSUPPORTED` after a `plan_lacks_include_raw` mark). `provider.set_enabled(b3_cotahist)` still records the opt-in, but no route uses it yet.
+- **W1 forbid pass (issue #90).** The host crate has a `w1-forbid-pass` feature that compiles the single writer site out, and the constructor then fails closed. The host's forbid pass is `cargo clippy -p sentinel-host --lib --bins --locked --features w1-forbid-pass -- -D warnings -F clippy::disallowed_methods`. The normal `-D warnings` pass and W1 rule 4 prove the one site. Adding this line to `ci.yml` and to `PINNED_CLIPPY` is outside this Spec's boundary and is a follow-up.
+- **Forming filter order.** Step 2 runs on every bar of the output, so a forming bar outside the labels to add counts in `host_ohlcv_forming_dropped`, as the §0.7 D3 criterion expects. Steps 1 and 3 are unchanged.
+- **Job resolver (D1).** The resolver passed to a connector is built per job from the listing the identity service verified: `(provider, ticker) → requested FIGI` and nothing else. A different symbol in the vendor answer is therefore `IDENTITY_MISMATCH`.
+- **M1-R.** `build.rs` probes `../sentinel-providers/src/rosetta/mod.rs`. CS-5 obligations 1–4 and 6 are wired, together with rebuild-and-swap. Obligations 5 and 7 have no producer in M1, because M1 publishes no tick and does not route COTAHIST, EDGAR or CVM.
+- **`QUOTA_RESET_REFUSED`** is a host constant. The frozen codec has no slot for it, and the desktop matches the string.
+- **Opt-in replay count.** `StateStore` looks up one provider at a time, so the boot replay probes the allow-list and the known `kalshi` row.
+- **S5 panic seam.** The panic-scrub check is a library unit test (`logging::tests`), so no `test-support` feature or `panic_trigger` builder method exists.
+
 ### 0.10 Cross-spec needs raised by A2
 - **X-26-PA2-1 — Providers owners (brapi line per SPEC-0028 §2; SPEC-0010 follow-up for EODHD and Tiingo).** Add an additive `register_symbol(&self, figi: Figi, symbol: …)` (interior mutability, never held across `.await`) so the host can keep one long-lived connector per provider and its in-process quota counters. *Until it lands:* the per-job construction of §0.5.5.
 - **X-26-PA2-2 — withdrawn.** `ProviderRegistry::fetch_mode` and `grant_opt_in` already exist on `main` (`crates/sentinel-providers/src/registry/mod.rs:152-160`), and §0.5.3 uses them with an explicit allow-list.
@@ -1286,10 +1296,22 @@ python3 tools/check_deps.py --self-test
 python3 tools/check_deps.py
 python3 - <<'PY'
 import json, subprocess
-# encoding="utf-8" + --filter-platform for the 3 desktop targets, exactly as tools/check_deps.py does
+# encoding="utf-8" + the 3 desktop targets, exactly as tools/check_deps.py does
 # (a cp1252 Windows locale cannot decode cargo metadata; mobile-only edges must not cause false positives).
+# Erratum (M1.1, §0.3 BUILD_ONLY_EXEMPT_EDGES rule): `cargo metadata` unifies features across
+# the normal and build graphs, so it reports rustls -> aws-lc-rs as a normal edge although only
+# the build-only DuckDB download edge (libduckdb-sys -build-> ureq -> rustls) enables that
+# feature. The banned crates are checked on Cargo's resolver-aware normal graph instead.
+TARGETS = ("x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu", "aarch64-apple-darwin")
+banned = {"tauri", "axum", "aws-lc-rs", "webpki-roots"}
+for triple in TARGETS:
+    out = subprocess.check_output(
+        ["cargo", "tree", "-p", "sentinel-host", "-e", "normal", "--target", triple,
+         "--prefix", "none", "--format", "{p}"], text=True, encoding="utf-8")
+    found = sorted({line.split()[0] for line in out.splitlines() if line.strip()} & banned)
+    assert not found, f"HOST_TREE_BANNED:{triple}:{found}"
 cmd = ["cargo", "metadata", "--format-version", "1"]
-for triple in ("x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu", "aarch64-apple-darwin"):
+for triple in TARGETS:
     cmd += ["--filter-platform", triple]
 m = json.loads(subprocess.check_output(cmd, text=True, encoding="utf-8"))
 names = {p["id"]: p["name"] for p in m["packages"]}
@@ -1310,8 +1332,7 @@ while stack:
         if nxt not in seen:
             seen.add(nxt)
             stack.append(nxt)
-banned = {"tauri", "axum", "aws-lc-rs", "webpki-roots"}
-found = sorted({names[i] for i in seen if names[i] in banned})
+found = sorted({names[i] for i in seen if names[i] in {"tauri", "axum"}})
 assert not found, f"HOST_TREE_BANNED:{found}"
 bad_chrono = sorted({
     parent

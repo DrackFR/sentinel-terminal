@@ -8,6 +8,7 @@ members = [
     "crates/sentinel-llm",
     "crates/sentinel-extract",
     "crates/sentinel-mcp",
+    "crates/sentinel-host",
     "apps/desktop/src-tauri",
 ]
 
