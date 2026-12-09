@@ -27,6 +27,10 @@
 
 > **GitHub process (human owner):** one draft PR per milestone opened with its first commit; push often, never with `[skip ci]`; CI green before review; merges only through the PR. Never commit `Cargo.lock` changes beyond what PF-4 already landed, nor `docs/progress.*`.
 
+> **Amendment A1 (2026-12-09, SPEC-0021 A3 — host serving for TOP/N):** the host now runs these feeds and serves `news.backlog` (C6) and `news.sources`; this block records the deviations.
+> - **Personal-use official feeds.** With the owner's `personal_use_sources_enabled` (P-65) on, the PF-6-blocked keyless official feeds `ecb_press`, `bcb_press` and `ibge_news` run through a wrapper (`sentinel-providers/src/news/personal.rs`) that marks their items `export_class = personal_use`; the UI labels them "Personal use". With it off, only `fed_press` runs. `sec_press` stays off (needs a declared User-Agent); the BYOK `finnhub_news` / `eodhd_news` stay descriptor-only (PF-7).
+> - **Host serving.** `sentinel-host/src/market/news.rs` polls each source on its schedule through an ad-hoc gateway (token bucket 2, 0.2/s), keeps the de-duplicated items in memory, and answers `news.backlog` with `select_backlog` (channel or `*`, category, region, coverage FIGIs, query, limit ≤ 500, `asOfUtc` cut on `received_ns`). No `news:stream` topic is published in v1 (SPEC-0021 A3.2); nothing is persisted.
+
 ---
 
 ## 1. Goal

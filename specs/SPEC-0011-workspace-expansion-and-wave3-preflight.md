@@ -47,6 +47,10 @@
 >
 > **Amendment A3 (2026-12-09, SPEC-0021 A2 — WEI slice):** one dataset id is appended to the §4.8.4 registry; nothing else changes.
 > - **`mkt.index_snapshot`** (key `WEI.CASH`) is the batched index snapshot SPEC-0021 A2.3 needs, because index rows carry `idx:<CODE>` keys instead of FIGIs and cannot use `market:quote:<FIGI>` + `mkt.session_ref`. Producer: `sentinel-host` `MarketService` (control op `market.index_snapshot`), routed by `fetch_dataset_arrow` in `src-tauri` (`commands/market.rs`). `mkt.bars_sparse` for `WEI.CASH` is served by the same producer with exactly its frozen columns.
+>
+> **Amendment A4 (2026-12-09, SPEC-0021 A3 — monitors batch B):** four dataset ids are appended to the §4.8.4 registry, and the catalog grows to 84 commands.
+> - **`crypto.snapshot`** (key `CRYP.DEFAULT`): one row per coin/perp with state, reason, last, index/mark price, funding (rate, interval, 8h, APR), open interest, UTC-day open, previous close, 24 h range, `known_at_ns`, `refreshing`. **`news.sources`** (key channel or `*`): per-feed health (`provider`, `channel`, `state`, `reason`, `personal_use`, `last_ok_ns`, `items`, `refreshing`). **`cb.metrics`** (key `BCB`|`FED`|`ECB`): `key`, `label`, `value?`, `unit`, `date?`, `source?`, `reason?`, `known_at_ns?`, `instrument`, `refreshing`. **`cb.forecasts`** (bank): `row`, `year i16`, `value?`, `projection`, `source?`. Producer: `sentinel-host` (`market.crypto_snapshot`, `news.backlog`, `cb.snapshot`), routed by `src-tauri/src/commands/monitors.rs`, which also serves `crypto.bars`, `crypto.session_ref`, `news.backlog`, `cb.decisions` and `cb.calendar` with their frozen columns. `news.backlog` moves from DEMO to served.
+> - **Catalog.** `CRYP` (Derivatives/FX/Crypto/Perps) and `CENB` (Market surveillance & macro) join the canonical list (82 → 84); `CRYP`, `TOP` and `CENB` are promoted to Implemented; `N` stays Planned. `CENB` keeps AI class Never.
 
 ---
 
