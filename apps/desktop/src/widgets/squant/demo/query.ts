@@ -11,6 +11,8 @@ const STAGES = ["universe", "let", "where", "select", "group", "dates", "as_of",
 const SINGLE = new Set(["universe", "dates", "as_of", "group", "order", "limit", "shape", "options"]);
 const AMBIGUOUS = new Set(["avg", "sum", "median", "count", "min", "max", "wavg"]);
 const META = new Set(["date", "known_at", "period_end", "vintage_id", "currency"]);
+/** Grammar words that may precede "(" without being calls (SPEC-0015 §4.6.1). */
+const GRAMMAR_WORDS = new Set(["in", "between", "not", "and", "or", "prev", "at", "mic", "scheme", "by", "asc", "desc", "fill", "freq"]);
 
 interface Stage {
   readonly keyword: string;
@@ -106,14 +108,14 @@ export function compileDemo(text: string, fns: FunctionsRegistry, fields: Fields
   for (const m of masked.matchAll(/\b([a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)*)\s*\(/g)) {
     const name = m[1] ?? "";
     const at = m.index ?? 0;
-    if (STAGES.includes(name) || name === "in" || name === "between" || name === "not") continue;
+    if (STAGES.includes(name) || GRAMMAR_WORDS.has(name)) continue;
     if (AMBIGUOUS.has(name)) {
       errors.push({ code: "E220", message: `\`${name}\` is ambiguous: name the reduction axis`, span: [at, at + name.length], hint: `ts.${name}(x, <window>) or xs.${name}(x)` });
     } else if (!names.has(name) && !fieldIds.has(name)) {
       errors.push({ code: "E221", message: `Unknown function \`${name}\``, span: [at, at + name.length], hint: `Did you mean: ${nearest(name, [...names]).join(", ")}` });
     }
   }
-  for (const m of masked.matchAll(/(?<![\w.])([a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)+)(?!\s*\()/g)) {
+  for (const m of masked.matchAll(/(?<![\w.])([a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)+)(?![\w.]|\s*\()/g)) {
     const name = m[1] ?? "";
     const at = m.index ?? 0;
     const segs = name.split(".");

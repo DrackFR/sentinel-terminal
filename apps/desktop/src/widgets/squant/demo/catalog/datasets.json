@@ -1,1 +1,92 @@
-[ { "id": "raw_ohlcv", "title": "Daily prices (OHLCV)", "available": true, "state": "available" } ]
+[
+ {
+  "id": "raw_ohlcv",
+  "title": "Daily prices (OHLCV)",
+  "available": true,
+  "state": "available"
+ },
+ {
+  "id": "corporate_actions",
+  "title": "Corporate actions",
+  "available": true,
+  "state": "available"
+ },
+ {
+  "id": "fundamentals_pit",
+  "title": "Fundamentals (point-in-time)",
+  "available": true,
+  "state": "available"
+ },
+ {
+  "id": "macro_pit",
+  "title": "Macro series (point-in-time vintages)",
+  "available": true,
+  "state": "available"
+ },
+ {
+  "id": "reference",
+  "title": "Reference data",
+  "available": true,
+  "state": "available"
+ },
+ {
+  "id": "entity_map",
+  "title": "Entity map and listings",
+  "available": true,
+  "state": "available"
+ },
+ {
+  "id": "index_membership",
+  "title": "Index membership",
+  "available": true,
+  "state": "available"
+ },
+ {
+  "id": "fx",
+  "title": "FX rates",
+  "available": true,
+  "state": "available"
+ },
+ {
+  "id": "kpi_extract",
+  "title": "Extracted KPIs (audited)",
+  "available": true,
+  "state": "available"
+ },
+ {
+  "id": "portfolios",
+  "title": "Local portfolios",
+  "available": true,
+  "state": "available"
+ },
+ {
+  "id": "estimates_pit",
+  "title": "Consensus estimates (point-in-time)",
+  "available": true,
+  "state": "demo data only"
+ },
+ {
+  "id": "holdings_pit",
+  "title": "Disclosed holdings (point-in-time)",
+  "available": true,
+  "state": "demo data only"
+ },
+ {
+  "id": "peers",
+  "title": "Curated peer lists",
+  "available": true,
+  "state": "demo data only"
+ },
+ {
+  "id": "bond_spreads",
+  "title": "Bond spreads",
+  "available": true,
+  "state": "demo data only"
+ },
+ {
+  "id": "events",
+  "title": "Corporate events calendar",
+  "available": false,
+  "state": "unavailable"
+ }
+]
