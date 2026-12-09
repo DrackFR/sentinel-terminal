@@ -52,6 +52,7 @@ pub mod entity;
 pub mod error;
 pub mod freshness;
 pub mod kpi;
+pub mod news;
 pub mod ohlcv;
 pub mod provider;
 pub mod registry;
