@@ -120,6 +120,11 @@ pub fn decode_jsonstat(
         .iter()
         .map(|v| v.as_str().ok_or_else(|| bad("non-string id")))
         .collect::<Result<_, _>>()?;
+    // Duplicate ids (including a repeated `time`) would let a dimension skip the
+    // key identity check below (D1).
+    if ids.iter().enumerate().any(|(i, id)| ids[..i].contains(id)) {
+        return Err(bad("duplicate dimension id"));
+    }
     let sizes: Vec<usize> = doc
         .get("size")
         .and_then(|v| v.as_array())
@@ -369,5 +374,24 @@ mod tests {
         assert_eq!(parse_reason(body), "duplicate category position");
         let body = body.replace(r#""2025-02":0"#, r#""2025-02":2"#);
         assert_eq!(parse_reason(&body), "bad category position");
+    }
+
+    /// A repeated id (a second `time`, or a repeated key dimension) must not let a
+    /// dimension skip the key identity check (D1).
+    #[test]
+    fn duplicate_dimension_ids_are_rejected() {
+        for ids in [
+            r#"["freq","geo","time","time"]"#,
+            r#"["freq","freq","time","geo"]"#,
+        ] {
+            let body = format!(
+                r#"{{"id":{ids},"size":[1,1,1,1],
+                  "dimension":{{"freq":{{"category":{{"index":["M"]}}}},
+                               "geo":{{"category":{{"index":["EA"]}}}},
+                               "time":{{"category":{{"index":["2025-01"]}}}}}},
+                  "value":[1.0]}}"#
+            );
+            assert_eq!(parse_reason(&body), "duplicate dimension id", "{ids}");
+        }
     }
 }
