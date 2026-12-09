@@ -58,19 +58,31 @@ def _epoch_day(value: date) -> int:
 
 
 def as_of_ns(as_of_date: Any) -> int:
-    """Validates a mandatory ``as_of_date`` and returns its epoch nanoseconds.
+    """Validates a mandatory ``as_of_date`` and returns its UTC epoch nanoseconds (Rule D3).
 
-    A ``date`` means "known by the end of that UTC day". Naive datetimes are rejected.
-    Inside a job, values beyond the job's ``as_of_ceiling`` raise ``ValueError``.
+    * timezone-aware ``datetime`` -> that instant (microsecond precision);
+    * timezone-aware ``pyarrow`` timestamp scalar -> that instant (nanosecond precision);
+    * ``date`` ``d`` -> ``d`` 23:59:59.999999999 UTC;
+    * naive ``datetime`` / naive Arrow timestamp -> ``TypeError`` (never read as local or UTC);
+    * ``None`` -> ``ValueError``.
+
+    Inside a job, an instant later than the job's ``as_of_ceiling`` raises
+    ``ValueError("as_of_date beyond job ceiling")``.
     """
     if as_of_date is None:
         raise ValueError("as_of_date is mandatory (Rule D3): pass a date or an aware datetime")
     if isinstance(as_of_date, datetime):
         if as_of_date.tzinfo is None or as_of_date.utcoffset() is None:
-            raise ValueError("as_of_date datetime must be timezone-aware")
+            raise TypeError("as_of_date datetime must be timezone-aware (naive datetimes are ambiguous)")
         ns = datetime_ns(as_of_date)
     elif isinstance(as_of_date, date):
         ns = (_epoch_day(as_of_date) + 1) * NS_PER_DAY - 1
+    elif isinstance(as_of_date, pa.TimestampScalar):
+        if as_of_date.type.tz is None:
+            raise TypeError("as_of_date Arrow timestamp must carry a timezone")
+        if not as_of_date.is_valid:
+            raise ValueError("as_of_date is null")
+        ns = as_of_date.cast(pa.timestamp("ns", tz="UTC")).value
     else:
         raise TypeError(f"as_of_date must be a date or datetime, not {type(as_of_date).__name__}")
     ctx = _job.current()

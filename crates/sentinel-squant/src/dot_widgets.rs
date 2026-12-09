@@ -33,6 +33,9 @@ pub struct DotWidgetSpec {
     pub outputs: Vec<OutputSpec>,
     /// Refresh policy.
     pub refresh: RefreshPolicy,
+    /// (A2) Control-bar run button label, <= 12 characters; `None` = "Run".
+    #[serde(default)]
+    pub run_label: Option<String>,
 }
 
 /// One widget parameter.
@@ -49,6 +52,9 @@ pub struct ParamSpec {
     pub default_json: Option<String>,
     /// Whether a value (or default) is mandatory.
     pub required: bool,
+    /// (A2) Accordion section title in the control bar; `None` = top row.
+    #[serde(default)]
+    pub group: Option<String>,
 }
 
 /// Parameter kinds.
@@ -103,6 +109,15 @@ pub struct OutputSpec {
     pub id: String,
     /// Rendering kind.
     pub kind: OutputKind,
+    /// (A2) Output title.
+    #[serde(default)]
+    pub title: Option<String>,
+    /// (A2) Outputs sharing a tab label render in one function tab; `None` = main view.
+    #[serde(default)]
+    pub tab: Option<String>,
+    /// (A2) A row/cell/point click sets this declared param and re-runs the widget.
+    #[serde(default)]
+    pub select_param: Option<String>,
 }
 
 /// Output rendering kinds.
@@ -125,6 +140,14 @@ pub enum OutputKind {
     Kpi,
     /// Text block.
     Text,
+    /// (A2) Categorical bars (grouped/stacked, optionally signed).
+    Bar,
+    /// (A2) Numeric-x lines (e.g. KDE curves).
+    Line,
+    /// (A2) Radar: <= 12 axes x <= 8 series.
+    Radar,
+    /// (A2) ISO-3166 alpha-3 keyed values.
+    Choropleth,
 }
 
 /// Refresh policy.
@@ -233,6 +256,33 @@ impl DotWidgetSpec {
         for o in &self.outputs {
             if !valid_id(&o.id) || !outs.insert(o.id.as_str()) {
                 return Err(self.err(format!("invalid or duplicate output id `{}`", o.id)));
+            }
+        }
+        for o in &self.outputs {
+            if let Some(param) = &o.select_param {
+                if !ids.contains(param.as_str()) {
+                    return Err(self.err(format!(
+                        "output `{}` select_param `{param}` is not a declared param",
+                        o.id
+                    )));
+                }
+            }
+            for (field, value) in [("title", &o.title), ("tab", &o.tab)] {
+                if value.as_ref().is_some_and(|v| v.trim().is_empty() || v.chars().count() > 64) {
+                    return Err(self.err(format!("output `{}` {field} must be 1..=64 characters", o.id)));
+                }
+            }
+        }
+        if self
+            .params
+            .iter()
+            .any(|p| p.group.as_ref().is_some_and(|g| g.trim().is_empty() || g.chars().count() > 64))
+        {
+            return Err(self.err("param group must be 1..=64 characters"));
+        }
+        if let Some(label) = &self.run_label {
+            if label.trim().is_empty() || label.chars().count() > 12 {
+                return Err(self.err("run_label must be 1..=12 characters"));
             }
         }
         if let RefreshPolicy::IntervalSeconds(s) = self.refresh {
@@ -462,6 +512,7 @@ mod tests {
                     kind: ParamKind::Integer { min: Some(5), max: Some(250) },
                     default_json: Some("20".into()),
                     required: true,
+                    group: Some("Model".into()),
                 },
                 ParamSpec {
                     id: "figi".into(),
@@ -469,6 +520,7 @@ mod tests {
                     kind: ParamKind::Figi,
                     default_json: None,
                     required: true,
+                    group: None,
                 },
                 ParamSpec {
                     id: "z".into(),
@@ -476,6 +528,7 @@ mod tests {
                     kind: ParamKind::Number { min: Some(0.0), max: Some(5.0), step: Some(0.5) },
                     default_json: None,
                     required: false,
+                    group: None,
                 },
                 ParamSpec {
                     id: "as_of".into(),
@@ -483,10 +536,18 @@ mod tests {
                     kind: ParamKind::AsOf,
                     default_json: None,
                     required: false,
+                    group: None,
                 },
             ],
-            outputs: vec![OutputSpec { id: "surface".into(), kind: OutputKind::Heatmap }],
+            outputs: vec![OutputSpec {
+                id: "surface".into(),
+                kind: OutputKind::Heatmap,
+                title: Some("Surface".into()),
+                tab: None,
+                select_param: Some("figi".into()),
+            }],
             refresh: RefreshPolicy::IntervalSeconds(300),
+            run_label: Some("GO".into()),
         }
     }
 
@@ -532,6 +593,25 @@ mod tests {
         let late: Map<String, Value> =
             serde_json::from_str(r#"{"figi": "BBG000BLNNH6", "as_of": "2024-06-01"}"#).unwrap();
         assert!(spec.validate_params(&late, Some(ceiling)).is_err());
+    }
+
+    #[test]
+    fn a2_fields_default_and_validate() {
+        let legacy = r#"{"name":"OLD","title":"Old","params":[],"outputs":[{"id":"t","kind":"table"}],"refresh":{"type":"manual"}}"#;
+        let spec = DotWidgetSpec::from_json(legacy).unwrap();
+        assert_eq!(spec.run_label, None);
+        assert_eq!(spec.outputs[0].select_param, None);
+        for kind in [OutputKind::Bar, OutputKind::Line, OutputKind::Radar, OutputKind::Choropleth] {
+            let mut s = sample();
+            s.outputs[0].kind = kind;
+            assert_eq!(DotWidgetSpec::from_json(&s.to_json().unwrap()).unwrap(), s);
+        }
+        let mut s = sample();
+        s.outputs[0].select_param = Some("nope".into());
+        assert!(s.validate().is_err());
+        let mut s = sample();
+        s.run_label = Some("Thirteen chars".into());
+        assert!(s.validate().is_err());
     }
 
     #[test]

@@ -25,7 +25,11 @@ use crate::limits::WorkerResourceLimits;
 use crate::protocol::{HostMsg, KindMsg, WorkerMsg};
 use crate::redact::redact_line;
 use crate::runtime::SQuantRuntime;
-use crate::sandbox::{resolve_inside, SandboxSpec};
+/// The single sandboxed-spawn primitive (§4.1), shared with the M2 kernel broker.
+pub(crate) use crate::sandbox::spawn_sandboxed;
+use crate::egress::HookProfile;
+use crate::sandbox::{resolve_inside, SandboxSpawn};
+use crate::worker::WORKER_MODULE;
 use crate::scratch::project_id_for;
 use crate::shm_bridge::{self, region_path, ShmBatch, ShmBatchDescriptor};
 use crate::uv_env::{EnvFingerprint, InstalledEnv};
@@ -107,7 +111,7 @@ struct PreparedJob {
     seed: Option<u64>,
     nonce: CapabilityNonce,
     key: WorkerKey,
-    sandbox: SandboxSpec,
+    sandbox: SandboxSpawn,
 }
 
 struct Outcome {
@@ -389,10 +393,17 @@ fn prepare(
         max_cpu_percent: limits.max_cpu_percent,
         project_root: project_root.clone(),
     };
-    let sandbox = SandboxSpec {
+    let sandbox = SandboxSpawn {
+        module: WORKER_MODULE.to_owned(),
+        args: Vec::new(),
         env,
         limits: limits.clone(),
         network: spec.network,
+        hook_profile: HookProfile::Worker,
+        protected_roots: vec![config.squant_home.clone()],
+        writable_roots: vec![scratch_dir.clone()],
+        readable_files: Vec::new(),
+        extra_env: Vec::new(),
         scratch_dir,
         scratch_quota_bytes: scratch.quota_bytes(),
         project_root: project_root.clone(),
@@ -561,7 +572,7 @@ impl PoolInner {
     }
 
     /// Spawns a clean replacement for a killed worker (keeps its slot and permit).
-    fn replace(this: &Arc<Self>, sandbox: SandboxSpec, key: WorkerKey, permit: Option<OwnedSemaphorePermit>) {
+    fn replace(this: &Arc<Self>, sandbox: SandboxSpawn, key: WorkerKey, permit: Option<OwnedSemaphorePermit>) {
         if this.lock().closed {
             drop(permit);
             Self::release(this, None);

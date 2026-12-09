@@ -99,6 +99,39 @@ impl EnvLayer {
     }
 }
 
+/// The exact `uv` version pinned by `python/squant/pyproject.toml`
+/// (`[tool.uv] required-version = "==X.Y.Z"`).
+pub fn required_uv_version() -> Result<String, SQuantError> {
+    let table: toml::Table = SQUANT_PYPROJECT
+        .parse()
+        .map_err(|e| SQuantError::Provision(format!("invalid pyproject.toml: {e}")))?;
+    let spec = table
+        .get("tool")
+        .and_then(|t| t.get("uv"))
+        .and_then(|u| u.get("required-version"))
+        .and_then(toml::Value::as_str)
+        .ok_or_else(|| SQuantError::Provision("pyproject.toml does not pin uv".into()))?;
+    spec.strip_prefix("==")
+        .filter(|v| !v.is_empty() && !v.contains([',', '*', ' ']))
+        .map(str::to_owned)
+        .ok_or_else(|| SQuantError::Provision(format!("uv pin `{spec}` is not an exact `==` pin")))
+}
+
+/// Checks `uv --version` output (`uv 0.13.13 (…)`) against the pin.
+pub fn check_uv_version(version_output: &str, required: &str) -> Result<(), SQuantError> {
+    let found = version_output
+        .split_whitespace()
+        .nth(1)
+        .unwrap_or_default();
+    if found == required {
+        Ok(())
+    } else {
+        Err(SQuantError::Provision(format!(
+            "uv {found} does not match the pinned uv =={required} (python/squant/pyproject.toml)"
+        )))
+    }
+}
+
 /// Optional-dependency groups declared by the embedded squant `pyproject.toml`.
 pub fn squant_layers() -> Result<BTreeSet<String>, SQuantError> {
     optional_groups(SQUANT_PYPROJECT)
@@ -524,6 +557,7 @@ impl UvProvisioner {
         progress: &mpsc::Sender<ProvisionEvent>,
     ) -> Result<(), SQuantError> {
         let _ = progress.send(ProvisionEvent::Resolving).await;
+        self.verify_uv_version().await?;
         let mut sync = self.uv_command(req.offline);
         sync.arg("sync")
             .arg("--project")
@@ -573,6 +607,18 @@ impl UvProvisioner {
             });
         }
         Ok(())
+    }
+
+    async fn verify_uv_version(&self) -> Result<(), SQuantError> {
+        let required = required_uv_version()?;
+        let output = tokio::process::Command::new(&self.uv)
+            .arg("--version")
+            .stdin(Stdio::null())
+            .kill_on_drop(true)
+            .output()
+            .await
+            .map_err(|e| SQuantError::io("run uv --version", e))?;
+        check_uv_version(&String::from_utf8_lossy(&output.stdout), &required)
     }
 
     fn uv_command(&self, offline: bool) -> tokio::process::Command {
@@ -760,6 +806,16 @@ mod tests {
         assert!(EnvLayer::squant("marimo").is_err());
         assert!(EnvLayer::new("Bad").is_err());
         assert!(EnvLayer::new("a".repeat(33)).is_err());
+    }
+
+    #[test]
+    fn uv_is_pinned_exactly() {
+        assert_eq!(required_uv_version().unwrap(), "0.13.13");
+        check_uv_version("uv 0.13.13 (f213d1e48 2026-12-04 x86_64-pc-windows-msvc)", "0.13.13")
+            .unwrap();
+        let err = check_uv_version("uv 0.13.12", "0.13.13").unwrap_err().to_string();
+        assert!(err.contains("0.13.12") && err.contains("0.13.13"), "{err}");
+        assert!(check_uv_version("", "0.13.13").is_err());
     }
 
     #[test]

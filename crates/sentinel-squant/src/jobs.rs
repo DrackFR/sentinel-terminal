@@ -38,11 +38,13 @@ pub enum JobKind {
         /// `^[A-Z][A-Z0-9_]{1,15}$`.
         name: String,
     },
-    /// A notebook executed as a script. Lands with the embedded notebook engine (milestone
-    /// M2); in M1 `submit` returns [`SQuantError::Unsupported`].
+    /// Headless `.ipynb` execution in a pool worker (A2). Lands with the embedded notebook
+    /// engine (milestone M2); in M1 `submit` returns [`SQuantError::Unsupported`].
     Notebook {
-        /// Relative notebook path inside the project.
+        /// Relative `.ipynb` path inside the project.
         notebook: PathBuf,
+        /// Write the executed notebook to the job's scratch `artifacts/`.
+        save_executed: bool,
     },
 }
 

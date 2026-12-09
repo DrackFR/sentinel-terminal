@@ -1,0 +1,14 @@
+# SQuant advisory gate waivers (Rule S6, SPEC-0009 §4.5.1), applied by
+# `python -m squant._runtime.advisory_gate` to the CI `osv-scanner` report of `uv.lock`.
+#
+# Any reported advisory fails the gate unless a waiver below matches it exactly. Waivers are added
+# only in a PR reviewed by the Tech Lead; expired, over-long (> 90 days) or stale waivers fail.
+#
+# [[waiver]]
+# id = "GHSA-xxxx-xxxx-xxxx"        # OSV / GHSA / CVE id (or alias)
+# package = "example"               # distribution name
+# version = "1.2.3"                 # exact version in uv.lock
+# reason = "why it is not reachable in Sentinel's configuration"
+# approved_by = "Tech Lead"
+# approved = 2026-12-09             # TOML date
+# expires = 2027-03-09              # TOML date, <= 90 days after approval
