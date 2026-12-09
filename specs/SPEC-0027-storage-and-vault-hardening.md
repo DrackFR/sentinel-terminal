@@ -19,6 +19,29 @@
 >   SPEC-0031 adds no storage path (its §2 reserves `crates/sentinel-storage/**`), so it needs no carve-out here.
 > - **`src/lib.rs` is a shared serialization point.** This Spec edits it for the §4.11 re-exports. SPEC-0029 PF-3 adds `pub mod fundamentals;` and SPEC-0030 PF-5 adds `pub mod rates;`. Each is a one-line Architect pre-flight hunk with no re-export. The §2 rule applies: whichever branch merges second rebases onto `main`, re-applies only its own hunk (keeping `pub mod` lines alphabetical) and never hand-merges another Spec's lines.
 > - **Scans skip the carved-out paths.** The §6 `ISOLATION_SCAN_OK` command skips `src/fundamentals/**`, `src/rates/**`, `tests/fundamentals_pit.rs` and `tests/rates_*.rs`, as it already skips the SPEC-0025 `rosetta` files. The §7 `.unwrap()`/`.expect()` criterion counts only files inside this Spec's boundary. This Spec never edits a carved-out file to make a scan pass; the store construction in those files is cross-spec need XS-27-9 (§4.14).
+>
+> **Amendment A2 (2026-12-08, Architect — two-process storage for the SPEC-0026 host, and the SPEC-0003 A3 carve-out; audited against `main` @ `441e81f`):** §2, §4.3 step 3, §4.10 `backup_now` step 3, the §6 `ISOLATION_SCAN_OK` command, the §7 "Lock" criterion and Q8 are corrected in place; this block lists every change and why.
+> - **A2.1 — The state lock is shared for normal opens (§4.3 step 3).**
+>   - *Finding.* Step 3 took an exclusive `try_lock` on `<sqlite_path>.lock` for the life of the connection. Two processes open the same `state.sqlite3` once the SPEC-0026 host exists: the desktop (watchlists, layouts) and the host (vault, `ingestion_jobs`, `provider_entitlements`, Rosetta; SPEC-0003 A3 rule W5). Whichever opened second would fail with `StoreBusy` after 5 s, and the host could never start next to the desktop. SQLite WAL already serializes writers across processes; the lock exists to stop a migration or a restore from running under a live connection.
+>   - *Decision.*
+>     - A normal open takes a **shared** lock (`File::try_lock_shared`, stable with `try_lock` since Rust 1.89).
+>     - Only a migration or an adoption takes the **exclusive** lock. Because a migration needs it, a migration runs only while no other process has the store open.
+>     - `restore_state_backup` keeps its exclusive, no-wait lock, so a restore is refused while any process has the store open.
+>     - The migration path closes every connection and restarts the open under a shared lock (§4.3 step 3), so no window exists in which a live connection runs without a lock.
+>     - `backup_now` step 3 (§4.10) validates the copy against itself instead of comparing live row counts, because another process may write between `VACUUM INTO` and the count.
+>   - *Rule (multi-process vault).* At most one process holds an unlocked `Vault` for a given `state.sqlite3`. In production that is the SPEC-0026 host. Storage cannot enforce this across processes. If it is ever broken, the nonce ledger's `INSERT OR IGNORE` within the sealing transaction (§4.8) still makes a nonce collision fail closed with `VaultNonceReuse`; it never silently reuses a nonce.
+> - **A2.2 — Carve-out for SPEC-0003 Amendment A3 (SA-1, SA-7, SA-9).**
+>   - These new paths belong to SPEC-0003 A3 and are excluded from §2:
+>     - `src/analytical/writer.rs` (A3.1);
+>     - `src/analytical/reader.rs` and `src/analytical/query.rs` (A3.2);
+>     - `tests/host_storage.rs` (A3.1) and `tests/analytical_reader.rs` (A3.2).
+>   - Two exceptions:
+>     - This Spec owns the single line `config.verify_isolation()?;` at the top of `ParquetWriter::from_config` (inside its `spawn_blocking` closure). If SPEC-0003 A3.1 merges first, this Spec adds that line when it rebases. If this Spec merges first, A3.1 writes the line itself.
+>     - `tests/isolation.rs` (this Spec) gains `parquet_writer_from_config_refuses_a_dev_root_inside_production`: `ParquetWriter::from_config` on a `Dev` config inside the fake production root returns `ProfileRefused`, and the root stays empty.
+>   - `src/analytical/{mod.rs,partitions.rs}`, `src/lib.rs`, `tests/analytical.rs` and `benches/storage_bench.rs` become shared serialization points with SPEC-0003 A3 under the §2 rule: whichever branch merges second rebases, re-applies only its own hunks and never hand-merges.
+>   - The `.sentinel-tmp-` temp prefix of §4.10 lives in the shared `partitions.rs` temp helper, which A3's `ParquetWriter` calls and never re-implements, so `TMP_PREFIX_OK` keeps holding.
+>   - The §6 `ISOLATION_SCAN_OK` command also skips `tests/host_storage.rs` and `tests/analytical_reader.rs`. Once this Spec is on `main`, those files construct configs with `StorageConfig::for_test`; that switch is SPEC-0003 A3's job (XS-27-10, §4.14).
+> - **A2.3 — Order (Q8).** Q8 said this Spec "must merge before the Wave 5 pre-flight storage amendments (SPEC-0003 A2 SA-5/7/8/9)". That reference is stale (`docs/ledger.json` R9): A2 is F-D3, SA-7 and SA-9 are SPEC-0003 A3, and SA-5 and SA-8 stay with SPEC-0014. Under A2.2, SPEC-0003 A3.1 may merge before or after this Spec. This Spec must merge **before the SPEC-0026 host merges** (SPEC-0026 PA-2 §0.3 item 5) and together with its Amendment A3 (the desktop profile wiring), so that a debug `tauri dev` keeps working.
 
 ---
 
@@ -59,9 +82,9 @@ All of it is proven by offline tests.
 The implementing agent may create or modify **ONLY** the paths below, inside an isolated Git Worktree. Touching any unlisted file is a blocking violation.
 
 ### Authorized Paths (Closed List)
-- `crates/sentinel-storage/src/**` *(new modules: `profile.rs`, `path_guard.rs`, `housekeeping/**`, `vault/{kdf,hkdf,format,nonce,upgrade}.rs`. The existing `config.rs`, `error.rs`, `lib.rs`, `state/mod.rs`, `analytical/mod.rs`, `analytical/partitions.rs` and `vault/mod.rs` are edited.)*, **except** files owned by other Specs: `src/state/rosetta.rs` (SPEC-0025), every other new file a concurrently merged Spec adds under `src/state/`, `src/fundamentals/**` (SPEC-0029, Amendment A1) and `src/rates/**` (SPEC-0030, Amendment A1). In `src/lib.rs` the `pub mod fundamentals;` and `pub mod rates;` lines belong to those Specs' pre-flight hunks.
+- `crates/sentinel-storage/src/**` *(new modules: `profile.rs`, `path_guard.rs`, `housekeeping/**`, `vault/{kdf,hkdf,format,nonce,upgrade}.rs`. The existing `config.rs`, `error.rs`, `lib.rs`, `state/mod.rs`, `analytical/mod.rs`, `analytical/partitions.rs` and `vault/mod.rs` are edited.)*, **except** files owned by other Specs: `src/state/rosetta.rs` (SPEC-0025), every other new file a concurrently merged Spec adds under `src/state/`, `src/fundamentals/**` (SPEC-0029, Amendment A1), `src/rates/**` (SPEC-0030, Amendment A1) and `src/analytical/{writer,reader,query}.rs` (SPEC-0003 A3, Amendment A2; this Spec owns only the one `verify_isolation` line in `ParquetWriter::from_config`). In `src/lib.rs` the `pub mod fundamentals;` and `pub mod rates;` lines belong to those Specs' pre-flight hunks, and the A3 re-export hunk to SPEC-0003 A3.
 - `crates/sentinel-storage/migrations/NNNN_vault_v2_and_meta.sql` *(new; `NNNN` follows the SPEC-0025 §4.4.1 rule: the highest version in `state::MIGRATIONS` on `main` at rebase time, plus one. It is `0002` if neither SPEC-0014 SA-8 (`0002_mcp_audit.sql`) nor SPEC-0025 (`NNNN_rosetta_entity_master.sql`) has merged first. `0001_init.sql` and every other merged migration stay byte-identical.)* In this Spec, "migration V" means this file and `V` its version.
-- `crates/sentinel-storage/tests/**` *(new: `isolation.rs`, `path_guard.rs`, `vault_v2.rs`, `vault_migration.rs`, `housekeeping.rs`, `common/mod.rs`. The existing `state_vault.rs`, `analytical.rs` and `lookahead_bias.rs` are updated only to call the new config constructors.)*, **except** `tests/rosetta_store.rs` (SPEC-0025), `tests/fundamentals_pit.rs` (SPEC-0029, Amendment A1) and `tests/rates_*.rs` (SPEC-0030, Amendment A1), which are read-only here.
+- `crates/sentinel-storage/tests/**` *(new: `isolation.rs`, `path_guard.rs`, `vault_v2.rs`, `vault_migration.rs`, `housekeeping.rs`, `common/mod.rs`. The existing `state_vault.rs`, `analytical.rs` and `lookahead_bias.rs` are updated only to call the new config constructors.)*, **except** `tests/rosetta_store.rs` (SPEC-0025), `tests/fundamentals_pit.rs` (SPEC-0029, Amendment A1), `tests/rates_*.rs` (SPEC-0030, Amendment A1), and `tests/host_storage.rs` and `tests/analytical_reader.rs` (SPEC-0003 A3, Amendment A2), which are read-only here.
 - `crates/sentinel-storage/benches/storage_bench.rs`
 
 **Shared serialization point.** `src/state/mod.rs` also receives a hunk from SPEC-0025 (one `MIGRATIONS` entry, `mod rosetta;`, one `pub use`) and from SPEC-0014 SA-8 (one `MIGRATIONS` entry). This Spec adds its own `MIGRATIONS` entry and edits the open path (§4.3). The SPEC-0025 §2 rule applies: whichever branch merges second rebases onto `main`, re-applies only its own hunk, renames its migration file to the next free number (a merged migration is never renumbered or edited) and never hand-merges another Spec's lines. `src/lib.rs` is a second shared serialization point under the same rule: SPEC-0029 PF-3 adds `pub mod fundamentals;` and SPEC-0030 PF-5 adds `pub mod rates;` (Amendment A1).
@@ -253,8 +276,15 @@ If `canonical(root)` fails, every candidate is `Unresolvable`: a root that canno
 **`StateStore::open` sequence.** Normative order:
 1. `config.verify_isolation()`. Nothing touches the disk before it.
 2. Create the parent folders of `sqlite_path`.
-3. Take an exclusive advisory lock on `<sqlite_path>.lock`, for example `state.sqlite3.lock`, with `std::fs::File::try_lock`.
-   - Retry every 25 ms for up to `STATE_LOCK_WAIT = 5 s`, then fail with `StorageError::StoreBusy`.
+3. Take a **shared** advisory lock on `<sqlite_path>.lock`, for example `state.sqlite3.lock`, with `std::fs::File::try_lock_shared` (Amendment A2: the desktop and the SPEC-0026 host keep the store open at the same time).
+   - Retry every 25 ms for up to `STATE_LOCK_WAIT = 5 s`, then fail with `StorageError::StoreBusy`. Only an exclusive holder (a migration, an adoption or a restore) can block it.
+   - If step 5 finds that the open needs a **migration or an adoption** (`user_version < latest`, a SPEC-0003-era database without `application_id`, or no `storage_meta.profile` row), the open closes every connection it holds and releases the shared lock. It then takes the **exclusive** lock (`try_lock`, same retry and `StoreBusy` rule) and repeats steps 4–5 under it.
+     - If the store still needs the migration, it runs steps 6–7.
+     - If another process has migrated it in the meantime, it skips 6–7.
+
+     Either way it then **closes the read-write connection, releases the exclusive lock and restarts the whole open from step 3** with a shared lock and a fresh probe. The connection that is returned is therefore always one opened under a shared lock, after a probe made under that same lock.
+   - **Bounded loop.** The restart happens at most once. If the second pass still finds a migration needed, the open fails with `StoreBusy`. Between the passes the process holds no connection and no lock, so a `restore_state_backup` that wins that window can never move files under a live connection, and the second pass probes whatever file is then in place.
+   - A migration therefore runs only while no other process has the store open, a waiting opener never sees a half-migrated file, and a loser whose migration another process already applied succeeds on its second pass instead of returning `StoreBusy`.
    - The lock is owned by the connection owner and released when the connection is dropped, on the blocking pool.
    - The retry window covers the asynchronous close used by `blocking.rs`, so drop-then-reopen still works.
 4. `damaged_reason(sqlite_path)`, defined below. `Some(reason)` gives `StorageError::DamagedState(reason)`, and nothing is opened.
@@ -512,7 +542,7 @@ Lessons K3 and K4 from the PersonalBB review apply.
    - Remove `backups/.tmp-*` folders.
    - For each `backups/.old-<name>`: if `<name>` exists, remove the `.old-` copy; otherwise rename it back to `<name>`.
 2. `VACUUM INTO backups/.tmp-<day>-<pid>-<nanos>/state.sqlite3`, then `fsync`.
-3. Validate the copy: header, `quick_check = ok`, and the same row count in every user table as the live database, read in the same connection.
+3. Validate the copy against itself: header, `quick_check = ok`, `application_id`, `user_version` equal to the live database's, and the same set of user tables. *(Amendment A2: the live row-count comparison is dropped, because the SPEC-0026 host may commit rows between `VACUUM INTO` and the count. `VACUUM INTO` is itself a consistent snapshot.)*
 4. Install the set:
    - If `backups/<YYYY-MM-DD>` exists, rename it to `.old-<YYYY-MM-DD>`.
    - Rename the work folder to `<YYYY-MM-DD>`.
@@ -639,6 +669,7 @@ The collector never touches `*.parquet`, immutable snapshots, `pre-migration-*`,
 - **XS-27-7 — SPEC-0006 (desktop host, already in Wave 3):** replace `StorageConfig::new(app.path().app_data_dir()?)` with `StorageConfig::production()` in release and `StorageConfig::dev(slot)` in debug, through the XS-27-1 follow-up. Until then the compatibility constructor of §4.1 keeps the release build working and refuses a debug build pointed at the production folder. Do it before any real user data exists, because `production()` uses the Local folder while `app_data_dir()` is the Roaming one on Windows.
 - **XS-27-8 — SPEC-0025 and SPEC-0014 SA-8:** apply the §2 migration-numbering rule. SPEC-0025's `tests/rosetta_store.rs` should construct its store with `StorageConfig::for_test(tempdir)` once this Spec is on `main` (it may keep `StorageConfig::new` before that).
 - **XS-27-9 — SPEC-0029 and SPEC-0030 (Amendment A1):** `tests/fundamentals_pit.rs`, `tests/rates_*.rs`, `src/fundamentals/**` and `src/rates/**` should construct their stores with `StorageConfig::for_test(tempdir)` in tests, and never call `StorageConfig::new`, once this Spec is on `main`. If either Spec merges first, it may keep `StorageConfig::new`; the §6 scan skips those paths, so this Spec's gate does not depend on them.
+- **XS-27-10 — SPEC-0003 A3 (Amendment A2):** `tests/host_storage.rs` and `tests/analytical_reader.rs` construct their stores with `StorageConfig::for_test(tempdir)` once this Spec is on `main`. If A3 merges first it may keep `StorageConfig::new`, which the §6 scan skips. `ParquetWriter::from_config` carries the one `verify_isolation` line that this Spec owns (A2.2).
 
 ---
 
@@ -675,7 +706,7 @@ cargo bench -p sentinel-storage --bench storage_bench                     # rele
 git worktree add ../sentinel-0027-baseline origin/main && cargo bench --manifest-path ../sentinel-0027-baseline/Cargo.toml -p sentinel-storage --bench storage_bench && git worktree remove ../sentinel-0027-baseline   # origin/main baseline, same session
 cargo deny check
 python3 tools/check_deps.py
-python3 -c "import pathlib,re; src=[p for p in pathlib.Path('crates/sentinel-storage').rglob('*.rs') if 'target' not in p.parts and 'rosetta' not in p.name and tuple(p.parts[2:4]) not in (('src','rates'),('src','fundamentals')) and not (p.parts[2]=='tests' and re.match(r'(rates_.*|fundamentals_pit)\.rs$', p.name))]; bad=[str(p) for p in src if re.search(r'StorageConfig::new\s*\(', p.read_text(encoding='utf-8'))]; assert not bad, bad; bad=[str(p) for p in src if p.parts[2] in ('tests','benches') and re.search(r'StorageConfig::production\s*\(', p.read_text(encoding='utf-8'))]; assert not bad, bad; bad=[str(p) for p in src if p.parts[2] in ('tests','benches') and p.name!='isolation.rs' and 'StorageProfile::Prod' in p.read_text(encoding='utf-8')]; assert not bad, bad; print('ISOLATION_SCAN_OK')"
+python3 -c "import pathlib,re; src=[p for p in pathlib.Path('crates/sentinel-storage').rglob('*.rs') if 'target' not in p.parts and 'rosetta' not in p.name and tuple(p.parts[2:4]) not in (('src','rates'),('src','fundamentals')) and not (p.parts[2]=='tests' and re.match(r'(rates_.*|fundamentals_pit|host_storage|analytical_reader)\.rs$', p.name))]; bad=[str(p) for p in src if re.search(r'StorageConfig::new\s*\(', p.read_text(encoding='utf-8'))]; assert not bad, bad; bad=[str(p) for p in src if p.parts[2] in ('tests','benches') and re.search(r'StorageConfig::production\s*\(', p.read_text(encoding='utf-8'))]; assert not bad, bad; bad=[str(p) for p in src if p.parts[2] in ('tests','benches') and p.name!='isolation.rs' and 'StorageProfile::Prod' in p.read_text(encoding='utf-8')]; assert not bad, bad; print('ISOLATION_SCAN_OK')"
 python3 -c "import pathlib,re; bad=[str(p) for p in pathlib.Path('crates/sentinel-storage/src/vault').rglob('*.rs') if re.search(r'fn\s+seal\w*\s*(<[^>]*>)?\s*\([^)]*\bnonce\b', p.read_text(encoding='utf-8'), re.S)]; assert not bad, bad; print('NONCE_API_OK')"
 python3 -c "import pathlib; t=pathlib.Path('crates/sentinel-storage/src/analytical/partitions.rs').read_text(encoding='utf-8'); assert '\".sentinel-tmp-\"' in t and '.prefix(' in t and 'NamedTempFile::new_in' not in t; print('TMP_PREFIX_OK')"
 git diff --exit-code origin/main...HEAD -- crates/sentinel-storage/Cargo.toml Cargo.lock crates/sentinel-storage/migrations/0001_init.sql
@@ -719,8 +750,12 @@ All tests are offline. They create files only inside `tempfile` directories, and
   - a SQLite file with `application_id = 0x12345678`;
   - a SQLite file with `application_id = 0`, `user_version = 0` and a table `foo`.
 - [ ] A SPEC-0003-era database (built with `0001_init.sql`, `user_version = 1`, `application_id = 0`) is adopted. After open: `application_id = 1397642316`, the `storage_meta.profile` row equals the running profile, and `user_version = L` (the last `MIGRATIONS` version).
-- [ ] Lock:
-  - a second `StateStore::open` while the first is alive returns `StoreBusy` after at least 5 s and at most 6 s;
+- [ ] Lock (Amendment A2):
+  - a second `StateStore::open` of an already-migrated store, while the first is alive, **succeeds**; both handles can write their own rows, and both see each other's committed rows;
+  - a second open that needs a migration (the first handle is on an older `MIGRATIONS` list, simulated through the internal migration list) returns `StoreBusy` after at least 5 s and at most 6 s while the first is alive, and nothing is migrated or copied;
+  - `writer_in_child_process` (re-executed test binary): a child process opens the same store while the parent holds it; both succeed and each reads the other's committed row;
+  - `two_openers_needing_a_migration`: two opens of a store on an older `user_version`, started together. One migrates, and the other succeeds on its second pass. Both returned handles hold the shared lock (a `restore_state_backup` then returns `StoreBusy`);
+  - `backup_now` succeeds while another handle commits rows during the backup;
   - `drop(first)` followed immediately by a reopen succeeds;
   - `restore_state_backup` while a store is open returns `StoreBusy` in under 100 ms, and nothing is moved.
 
@@ -869,5 +904,5 @@ All tests are offline. They create files only inside `tempfile` directories, and
 - **Q5 — Backups beyond the state DB.** Captured macro vintages and immutable snapshots under `parquet_root` cannot be downloaded again (audit §7, D3), and they are not backed up by this Spec. *Recommendation:* a later small Spec for incremental, content-addressed Parquet backup or export.
 - **Q6 — Folder and service names.** Default: production `dev.sentinel.terminal` (equal to the Tauri identifier, enforced by the drift test), dev `dev.sentinel.devprofile/<slot>`, test = tempdirs. *Recommendation:* accept. Renaming later needs a data move.
 - **Q7 — Quarantine purge.** Default: user action only, never automatic. *Recommendation:* accept. The desktop shows the quarantine with a "delete permanently" action.
-- **Q8 — Wave.** *Recommendation:* Wave 4, parallel with SPEC-0008, SPEC-0009, SPEC-0021 and SPEC-0028 M2/M3. The boundaries are disjoint except the `state/mod.rs` `MIGRATIONS` hunk shared with the SPEC-0025 side lane, which follows the §2 rebase rule, and there is no lockfile change. It must merge before the Wave 5 pre-flight storage amendments (SPEC-0003 A2 SA-5/7/8/9) and before any Spec wires the vault into the desktop (XS-27-1).
+- **Q8 — Wave.** *Recommendation:* Wave 4, parallel with SPEC-0008, SPEC-0009, SPEC-0021 and SPEC-0028 M2/M3. The boundaries are disjoint except the `state/mod.rs` `MIGRATIONS` hunk shared with the SPEC-0025 side lane, which follows the §2 rebase rule, and there is no lockfile change. *(Corrected by Amendment A2.3.)* It may merge before or after SPEC-0003 A3.1 (SA-7, SA-9), which it shares serialization points with. It must merge before the SPEC-0026 host merges, and together with its Amendment A3 (the desktop profile wiring, XS-27-1a).
 - **Q9 — Debug desktop builds after this Spec.** With the compatibility constructor, a debug `cargo tauri dev` whose storage root is Tauri's production folder is refused (`ProfileRefused`) until XS-27-1 lands, so storage-backed panels show "not ready" in dev. *Recommendation:* accept: this is the PersonalBB incident guard working as intended. Schedule XS-27-1 (profile wiring in the desktop host) in the same wave; release builds are unaffected.

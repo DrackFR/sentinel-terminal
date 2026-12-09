@@ -48,6 +48,182 @@ The implementing agent is authorized to create or modify **ONLY** the paths list
 >   - any row has `known_at_ns > captured_at`, which means a forming bar.
 > - **Read.** `query_raw_ohlcv_arrow(figi, start_ns, end_ns, as_of_ns)` adds `AND known_at_ns <= ?` to its SQL. `query_ohlcv_with_macro_pit_arrow` applies `known_at_ns <= query.as_of_date` to bars. `start_ns`/`end_ns` still bound the label. A file without `known_at_ns` fails the query (fail closed). No production file exists on `main` (writers are tests and benches only), so no migration is needed.
 > - **Ownership.** SPEC-0006 follow-up F-D3 implements this in `src/analytical/{mod.rs,partitions.rs}`, `tests/analytical.rs` and `benches/storage_bench.rs`. SPEC-0027 (planned) keeps the rest of `crates/sentinel-storage/src/**`; whichever branch merges second rebases.
+>
+> **Amendment A3 (2026-12-08, Architect — host storage seams SA-1, SA-7, SA-9, requested by SPEC-0026 §4.8 item 3 and SPEC-0014 §4.11; audited against `main` @ `441e81f`):** §4.2 is corrected in place; this block owns the contract, the semantics, the tests and the ownership. **Numbering:** SPEC-0026 §4.8 item 3 reserved "SPEC-0003 Amendment A2" for this bundle, but F-D3 took A2 (`docs/ledger.json` R9), so the bundle is A3. SA-10 (`llm_audit`) is **not** in A3: it stays a soft SPEC-0026 M2 need with its JSONL fallback. SA-2, SA-3, SA-5, SA-6 and SA-8 stay with SPEC-0014 as written there.
+> - **Why.** The SPEC-0026 host must persist vendor bars, and the desktop must keep reading them, while the two run as separate processes:
+>   - `AnalyticalStore::open` opens `analytical.duckdb` read-write, which takes DuckDB's exclusive file lock (`src/analytical/mod.rs:41-77`). The desktop holds it for its whole life (`apps/desktop/src-tauri/src/state.rs:25`), so a second process can never open that file.
+>   - `raw_ohlcv` records neither the source provider nor the capture instant, so two files holding the same label cannot be told apart. `RAW_BARS` would return both rows (`src/analytical/mod.rs:24-30`).
+>   - The read-only `AnalyticalReader` that SPEC-0014 needs has no owner.
+> - **A3.1 — SA-7: OHLCV provenance (M1 blocker).**
+>   ```rust
+>   // src/analytical/writer.rs, re-exported from lib.rs
+>   #[derive(Debug, Clone, PartialEq, Eq)]
+>   pub struct OhlcvProvenance {
+>       pub source_provider: sentinel_core::ProviderId,
+>       pub clock: sentinel_core::BarClock,   // A2: the knowable-instant rule of these bars
+>       pub captured_at: jiff::Timestamp,     // A2: the instant the vendor response was fully received
+>   }
+>   ```
+>   - *Physical schema.* Every `raw_ohlcv` file written from A3.1 on holds, after the six price columns, `figi` (Utf8), `known_at_ns` (Int64, A2), and two new non-null columns:
+>     - `source_provider` (Utf8, the `ProviderId` string);
+>     - `captured_at_ns` (Int64, UTC epoch ns of `captured_at`, equal on every row of one file).
+>
+>     The Arrow result schema of every bar query is still exactly `ohlcv_arrow_schema()` (six columns, 48 bytes per row). None of the four storage columns is ever returned.
+>   - *Write rule.* All checks run before any file is created; nothing is written if one fails:
+>     - every A2 check (a valid knowable instant under `clock`; `known_at_ns <= captured_at`);
+>     - **two bars with the same `timestamp_ns` in one call** fail with `StorageError::InvalidInput("duplicate bar label")`.
+>   - *Read rule (dedup).* When a query scans **more than one** file, it keeps exactly one row per `timestamp_ns`:
+>     - the row with the **earliest** `captured_at_ns`;
+>     - ties are broken by `source_provider` ascending, then by file name ascending. The scan uses `read_parquet(…, hive_partitioning = false, filename = true)`, and the `filename` column is never returned.
+>
+>     The single-file path needs no window, because the write rule makes labels unique inside a file. It still adds `AND source_provider IS NOT NULL AND captured_at_ns IS NOT NULL` to its predicate, so a single legacy file fails closed just like a multi-file scan. The visibility predicate `known_at_ns <= as_of` applies **before** the dedup, so a row not yet knowable at `as_of` never wins. This applies to `query_raw_ohlcv_arrow`, to the bar side of `query_ohlcv_with_macro_pit_arrow` and to the SA-1 reader.
+>
+>     ```sql
+>     -- multi-file RAW_BARS (exact semantics; spelling may differ)
+>     SELECT timestamp_ns, open, high, low, close, volume
+>     FROM read_parquet(?, hive_partitioning = false, filename = true)
+>     WHERE timestamp_ns BETWEEN ? AND ? AND known_at_ns <= ?
+>     QUALIFY row_number() OVER (PARTITION BY timestamp_ns
+>                                ORDER BY captured_at_ns, source_provider, filename) = 1
+>     ORDER BY timestamp_ns
+>     ```
+>   - *Why the earliest capture wins (D3).* Raw OHLCV stays non-bitemporal, and vendor revisions of a stored bar stay out of scope (SPEC-0006 A3 "Out of scope"). Of the stored versions of a bar, the earliest capture is the closest to what was knowable. A later re-capture can never replace a value already captured before `as_of`. The SPEC-0026 M1 host also never writes a label already covered (SPEC-0026 PA-2 §0.5.6), so the dedup is a second line of defence, not the normal path.
+>   - *Legacy files.* A `raw_ohlcv` file without `source_provider` or `captured_at_ns` makes every bar query fail (fail closed, like A2's V6). No production file exists, because every writer on `main` is a test or a bench, so no migration is needed. This **supersedes SPEC-0014 §4.11 row SA-7**:
+>     - its "`known_at` (first-capture instant)" column is this `captured_at_ns`;
+>     - the bar's knowable instant is A2's `known_at_ns`, and that is what `ReadProvenance.known_at_min/max` reports for bars (SA-1 below);
+>     - its "legacy files read as `NULL` → `unattributed`" rule is withdrawn.
+>
+>     SPEC-0014 maps a read error to its fail-closed codes.
+> - **A3.1 — SA-9: `ParquetWriter` and the single-writer rule (M1 blocker).**
+>   ```rust
+>   // src/analytical/writer.rs, re-exported from lib.rs
+>   #[derive(Debug, Clone)]
+>   pub struct ParquetWriter { /* parquet_root: PathBuf */ }
+>
+>   #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+>   pub struct OhlcvCoverage { pub min_label_ns: i64, pub max_label_ns: i64, pub files: u32 }
+>
+>   impl ParquetWriter {
+>       /// No I/O and no profile check. For tests, benches and `AnalyticalStore`'s delegates.
+>       pub fn new(parquet_root: impl Into<std::path::PathBuf>) -> Self;
+>       /// The production constructor (the SPEC-0026 host uses only this one). Runs inside
+>       /// `spawn_blocking`. Once SPEC-0027 is on `main`, it calls `config.verify_isolation()`
+>       /// first (SPEC-0027 A2 owns that one-line hunk), so a dev or test host can never write
+>       /// under the production root.
+>       pub async fn from_config(config: &StorageConfig) -> Result<Self, StorageError>;
+>       pub async fn write_raw_ohlcv(&self, figi: &Figi, asset_class: AssetClass, region: &str,
+>           provenance: &OhlcvProvenance, bars: &[RawOhlcvBar]) -> Result<PathBuf, StorageError>;
+>       pub async fn write_corporate_actions(&self, events: &[CorporateActionEvent]) -> Result<PathBuf, StorageError>;
+>       pub async fn write_macro_vintages(&self, obs: &[MacroObservation]) -> Result<PathBuf, StorageError>;
+>       pub async fn write_extracted_kpis(&self, kpis: &[ExtractedKpi]) -> Result<PathBuf, StorageError>;
+>       pub async fn write_immutable_snapshot(&self, dataset_id: &str, payload: &[u8]) -> Result<[u8; 32], StorageError>;
+>       /// Label range over every `raw_ohlcv` file of `figi` (all asset classes, regions and years),
+>       /// read from the Parquet footer statistics of `timestamp_ns` (the column itself when a
+>       /// footer has no statistics). `None` when no file exists. Never opens DuckDB.
+>       pub async fn ohlcv_coverage(&self, figi: &Figi) -> Result<Option<OhlcvCoverage>, StorageError>;
+>   }
+>   ```
+>   - *Same code path.* Each method runs the existing `partitions::write_*` function inside `spawn_blocking`, including the shared temp-file helper, `persist_noclobber` and the content-hash check. The `AnalyticalStore::write_*` methods become thin delegates to an internal `ParquetWriter`, and `write_raw_ohlcv_parquet` takes `provenance: &OhlcvProvenance` in place of `(clock, captured_at)`. `ParquetWriter` never opens or creates `analytical.duckdb` or `state.sqlite3`, and never deletes, renames or rewrites an existing `.parquet` file.
+>   - *Single-writer rule (binding on every consumer).*
+>     - **W1 — One analytical writer per data root.** In a production composition, the SPEC-0026 host is the only process that calls a `ParquetWriter` or `AnalyticalStore::write_*` method. The datasets are `raw_ohlcv`, `corporate_actions`, `macro_pit_vintages`, `extracted_kpis` and immutable snapshots. The SPEC-0007 recorder's own `stream_*` datasets stay with the recorder, which also runs in the host. The desktop and `sentinel-mcp` never write analytical data. SPEC-0006 A4 adds the desktop grep gate `DESKTOP_NO_ANALYTICAL_WRITER_OK`.
+>     - **W2 — DuckDB file ownership.** Only the desktop process opens `analytical.duckdb`, through `AnalyticalStore`, until it moves to the SA-1 reader. The host never opens it. `sentinel-mcp` and other readers use the SA-1 `AnalyticalReader`, which never opens it.
+>     - **W3 — Visibility without refresh.** No query relies on a persistent DuckDB catalog, view or `ATTACH`. Each query lists its files from disk when it runs (`partitions::paths`) and passes that explicit list to `read_parquet`. A new file appears atomically, through `persist_noclobber` from a temp file in the same folder, and a temp file never matches the `*.parquet` filter.
+>       - A file another process commits is therefore visible to the **next** query of an already-open `AnalyticalStore` or `AnalyticalReader`, with no reopen, refresh or re-attach.
+>       - A query already running keeps the file list it started with.
+>       - Because files are content-addressed and never rewritten, a DuckDB metadata cache keyed by path can never be stale.
+>     - **W4 — Immutability.** No writer deletes or rewrites a `.parquet` file, and the SPEC-0027 garbage collector never touches one. On Windows no rename ever targets an open file: every target name is new, and an identical-content collision is the existing idempotent `AlreadyExists` path.
+>     - **W5 — SQLite is shared, by table.** `state.sqlite3` is multi-process (WAL, `busy_timeout`), and SPEC-0027 A2 makes its lock shared. Each table has one writing process:
+>       - **host:** `byok_vault` and the SPEC-0027 vault tables, `ingestion_jobs`, `provider_entitlements`, the SPEC-0025 `rosetta_*` tables, and `llm_audit` (SA-10);
+>       - **desktop:** `watchlists`, `watchlist_items`, `workspace_layouts`;
+>       - **`sentinel-mcp`:** `mcp_audit` (SA-8);
+>       - **`storage_meta` and migrations:** the process that holds the exclusive migration lock (SPEC-0027 A2).
+>
+>       Storage cannot enforce table ownership. Each consumer Spec enforces it with its own gate.
+> - **A3.2 — SA-1: `AnalyticalReader` (SPEC-0014 hard pre-flight; not needed by SPEC-0026 M1).**
+>   ```rust
+>   // src/analytical/reader.rs, re-exported from lib.rs
+>   #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+>   pub struct ReaderConfig { pub memory_limit_mb: u32, pub threads: u16, pub pool_size: u8 }  // pool_size 1..=8
+>
+>   #[derive(Debug, Clone, PartialEq, Eq)]
+>   pub struct ReadProvenance {
+>       pub dataset_fingerprint: [u8; 32],
+>       pub file_count: u32,
+>       pub providers: Vec<(ProviderId, u64)>,     // rows per source_provider, ascending by id
+>       pub known_at_min: Option<jiff::Timestamp>,
+>       pub known_at_max: Option<jiff::Timestamp>,
+>       pub distinct_vintages: u64,                // macro only; 0 for bars
+>   }
+>
+>   #[derive(Clone)]
+>   pub struct AnalyticalReader { /* one in-memory DuckDB database, pool of `pool_size` connections */ }
+>
+>   impl AnalyticalReader {
+>       pub async fn open(paths: &ReadOnlyStoragePaths, cfg: ReaderConfig) -> Result<Self, StorageError>;
+>       pub async fn query_raw_ohlcv_arrow(&self, figi: &Figi, start_ns: i64, end_ns: i64, as_of_ns: i64)
+>           -> Result<(AnalyticalBatch, ReadProvenance), StorageError>;
+>       pub async fn query_macro_pit_arrow(&self, query: &PointInTimeQuery)
+>           -> Result<(AnalyticalBatch, ReadProvenance), StorageError>;
+>       /// Best effort: interrupts every running query on the pool. An interrupted query returns
+>       /// `StorageError::DuckDb`.
+>       pub fn interrupt(&self);
+>       /// As `AnalyticalStore::effective_memory_limit_bytes` (SPEC-0014 verifies its budget through it).
+>       pub async fn effective_memory_limit_bytes(&self) -> Result<u64, StorageError>;
+>   }
+>   ```
+>   - *Open.* `open` opens an **in-memory** DuckDB (`duckdb::Connection::open_in_memory`) inside `spawn_blocking`, and never touches `paths.duckdb_path`. It applies these settings in this order:
+>     1. `memory_limit` and `threads`;
+>     2. `autoinstall_known_extensions = false` and `autoload_known_extensions = false`;
+>     3. `allowed_directories = [parquet_root]`;
+>     4. `enable_external_access = false`;
+>     5. `lock_configuration = true`.
+>
+>     It then clones `pool_size` connections from that database. It never creates a directory or a file. A missing `parquet_root` gives empty results, as `AnalyticalStore` does today.
+>   - *Same queries.* The SQL constants (`RAW_BARS` with the A2 visibility and the A3.1 dedup, `pit_guard::SELECTION`) and the file listing move into an internal `src/analytical/query.rs` shared by `AnalyticalStore` and `AnalyticalReader`. For the same files and arguments, both return byte-identical Arrow IPC from `export_batch_to_arrow_ipc`.
+>   - *Provenance.*
+>     - `dataset_fingerprint` is the SHA-256 of the sorted, root-relative, `/`-separated file names scanned, joined by `\n`. It contains no absolute path.
+>     - `file_count` counts those files.
+>     - `providers`, `known_at_min` and `known_at_max` come from one aggregate query over the **returned** rows: the same files, the same predicate and, for bars, the same dedup. It runs on the same connection (bars: `source_provider` and `known_at_ns`; macro: `source_provider` and `known_at`). So the per-provider counts sum to the returned row count.
+>     - `distinct_vintages` counts the `vintage_id`s of the returned macro rows.
+>   - *Scope.* No method writes. `AnalyticalStore` keeps its read-write `analytical.duckdb` connection and its query methods, unchanged in result. Moving the desktop to `AnalyticalReader` is optional and belongs to SPEC-0006 A4.
+> - **Tests (binding).**
+>   - *A3.1, `tests/analytical.rs` and new `tests/host_storage.rs`:*
+>     - `provenance_columns_written_but_never_returned`: a written file has the 10 columns of the A3.1 physical schema, and every query returns exactly `ohlcv_arrow_schema()`.
+>     - `duplicate_label_in_one_write_is_refused`: nothing is written.
+>     - `legacy_file_without_provenance_fails_closed`: for a single legacy file and for a legacy file next to a current one.
+>     - `overlapping_files_keep_the_earliest_capture`: provider `a` captured at `t1` and provider `b` captured at `t2 > t1` both write label `L` with different closes. Every query returns one row for `L`, with `a`'s values. At `as_of < known_at(L)`, neither row is returned.
+>     - `dedup_respects_visibility`: a file whose rows are not knowable at `as_of` never displaces a knowable one.
+>     - `coverage_spans_all_files_of_a_figi`: two years and two regions give the right `min`/`max`/`files`; another FIGI is ignored; `None` when there is no file.
+>     - `writer_never_creates_a_duckdb_file`: after every `ParquetWriter` method, no file other than `*.parquet` and snapshot payloads exists under the temp data root.
+>     - `committed_file_is_visible_to_an_open_store_without_reopen`: an `AnalyticalStore` opened first sees a file written afterwards by a separate `ParquetWriter` on its next query.
+>     - `writer_in_child_process_while_store_open`: the test binary re-executes itself as a child (`std::env::current_exe`, a test filter and an env flag). The parent holds `AnalyticalStore::open`, and the child writes through `ParquetWriter`. Both succeed with zero lock errors, and the parent's next query returns the child's rows.
+>     - The A2 vectors V1–V7 (SPEC-0006 A3) still pass unchanged, apart from the provenance argument at the call sites.
+>   - *A3.2, new `tests/analytical_reader.rs`:*
+>     - `reader_never_touches_duckdb_path`: no `analytical.duckdb` is created, and an existing one keeps its bytes and mtime.
+>     - `reader_matches_store`: byte-identical Arrow IPC on the A2 fixtures and the A3.1 dedup fixture.
+>     - `reader_memory_limit_is_applied`: `effective_memory_limit_bytes` returns the configured `memory_limit_mb`, as the §7 store test does.
+>     - `reader_configuration_is_locked`: `SET enable_external_access = true` fails after `open`, and `current_setting('lock_configuration')` is `true`.
+>     - `reader_and_store_coexist`: both open on one data root at once, with zero lock errors.
+>     - `fingerprint_is_order_independent_and_changes_with_a_new_file`.
+>     - `provenance_counts_rows_per_provider`.
+> - **Budgets.** The §5 benches stay within their gates. On `ohlcv_100k_duckdb_to_arrow_ipc` the single-file path is unchanged, because the dedup runs only for multi-file scans. A new bench `ohlcv_dedup_2x50k` (two overlapping 50k-row files) records its number in the handoff without a gate. A3.2 adds `reader_ohlcv_100k`, whose ceiling is the `< 8.33 ms` of §5.
+> - **Ownership and sequencing.** Each milestone is a SPEC-0003 follow-up PR, as F-D3 was. Implementer: Claude Opus 5.5 (high effort). Reviewer: a clean context (A1 routing).
+>   - *A3.1, branch `feat/spec-0003-a3-1-host-write-seams`, closed boundary:*
+>     - new `crates/sentinel-storage/src/analytical/writer.rs` and `crates/sentinel-storage/tests/host_storage.rs`;
+>     - edits in `src/analytical/{mod.rs,partitions.rs}`, `tests/analytical.rs` and the call sites in `benches/storage_bench.rs` (plus the one new bench);
+>     - the single `pub use analytical::{…}` hunk in `src/lib.rs`;
+>     - the call-site hunk in `apps/desktop/src-tauri/tests/common/app.rs` (the `write_raw_ohlcv_parquet` signature only).
+>   - *A3.2, branch `feat/spec-0003-a3-2-analytical-reader`, closed boundary:*
+>     - new `src/analytical/{reader.rs,query.rs}` and `tests/analytical_reader.rs`;
+>     - edits in `src/analytical/mod.rs` (moving the shared SQL into `query.rs`) and `benches/storage_bench.rs` (one bench);
+>     - the `src/lib.rs` re-export hunk.
+>   - *No new dependency* (`parquet`, `sha2` and `duckdb` are already in `Cargo.toml`), so `Cargo.toml` and `Cargo.lock` stay byte-identical.
+>   - *SPEC-0027 overlap, settled by SPEC-0027 Amendment A2.*
+>     - The new files of A3.1 and A3.2 belong to this amendment, and SPEC-0027's boundary excludes them.
+>     - `src/analytical/{mod.rs,partitions.rs}`, `src/lib.rs`, `tests/analytical.rs` and `benches/storage_bench.rs` are shared serialization points. Whichever branch merges second rebases, re-applies only its own hunks and never hand-merges the other's.
+>     - **A3.1 may merge before or after SPEC-0027.** Merging it first is recommended, because it is small and on the critical path of SPEC-0026 M1.
+>     - The SPEC-0026 M1 host itself merges only after SPEC-0027 (SPEC-0026 PA-2 §0.3).
+>   - *Order between A3.1 and A3.2:* A3.2 branches after A3.1 merges (it moves A3.1's SQL into `query.rs`).
 
 ---
 
@@ -85,13 +261,15 @@ pub struct StorageConfig {
 ### 4.2 Immutable Parquet & DuckDB Analytical Store (`src/analytical/`)
 
 - Partitioned immutable Parquet layout via `sentinel_core::parquet_partition_path` (`asset_class=<ac>/region=<reg>/year=<yyyy>/...parquet`):
-  - `write_raw_ohlcv_parquet(figi: &Figi, asset_class: AssetClass, region: &str, clock: &BarClock, captured_at: jiff::Timestamp, bars: &[RawOhlcvBar]) -> Result<PathBuf, StorageError>` (atomic write-to-temp + rename; never overwrites prior immutable snapshots silently). It stores the per-row `known_at_ns` and rejects forming bars (A2; SPEC-0006 A3).
+  - `write_raw_ohlcv_parquet(figi: &Figi, asset_class: AssetClass, region: &str, provenance: &OhlcvProvenance, bars: &[RawOhlcvBar]) -> Result<PathBuf, StorageError>` (atomic write-to-temp + rename; never overwrites prior immutable snapshots silently). `OhlcvProvenance { source_provider, clock, captured_at }` (A3, SA-7) replaces the A2 `(clock, captured_at)` pair. It stores the per-row `known_at_ns`, `source_provider` and `captured_at_ns`, rejects forming bars (A2; SPEC-0006 A3) and rejects duplicate labels within one call (A3).
+  - Every `write_*` method below is a thin delegate to `ParquetWriter` (A3, SA-9), which the SPEC-0026 host uses directly without opening DuckDB. In production only the host writes (A3 single-writer rule W1).
   - `write_corporate_actions_parquet(events: &[CorporateActionEvent]) -> Result<PathBuf, StorageError>`.
   - `write_macro_vintages_parquet(obs: &[MacroObservation]) -> Result<PathBuf, StorageError>` (append-only bitemporal vintages; never updates historical rows in place).
   - `write_immutable_snapshot(dataset_id: &str, payload: &[u8]) -> Result<[u8; 32], StorageError>` (content-addressed SHA-256 archival for retroactively republished datasets like Tesouro Nacional RTN).
   - `write_extracted_kpis_parquet(kpis: &[ExtractedKpi]) -> Result<PathBuf, StorageError>` (preserving `source_file_hash`, `literal_quote`, `page_number`, `review_status`).
 - **Arrow IPC Binary Analytical Queries (Rules S3, D4):**
-  - `pub async fn query_raw_ohlcv_arrow(&self, figi: &Figi, start_ns: i64, end_ns: i64, as_of_ns: i64) -> Result<AnalyticalBatch, StorageError>`: label range `start_ns..=end_ns`, visibility `known_at_ns <= as_of_ns` (Rule D3, A2)
+  - `pub async fn query_raw_ohlcv_arrow(&self, figi: &Figi, start_ns: i64, end_ns: i64, as_of_ns: i64) -> Result<AnalyticalBatch, StorageError>`: label range `start_ns..=end_ns`, visibility `known_at_ns <= as_of_ns` (Rule D3, A2), then one row per label across files, keeping the earliest capture (A3, SA-7)
+  - `AnalyticalReader` (A3, SA-1): the same queries over an in-memory DuckDB that never opens `analytical.duckdb`, each returning a `ReadProvenance` alongside the batch.
   - `pub async fn query_macro_pit_arrow(&self, query: &PointInTimeQuery) -> Result<AnalyticalBatch, StorageError>`
   - `pub async fn export_batch_to_arrow_ipc(batch: &AnalyticalBatch) -> Result<Vec<u8>, StorageError>`
   - Every analytical query exceeding **1,000 rows** MUST return `AnalyticalBatch` / Arrow IPC bytes (never JSON).
