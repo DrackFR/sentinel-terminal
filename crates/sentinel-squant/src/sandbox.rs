@@ -166,7 +166,10 @@ impl SandboxedCommand {
             )
             .env(
                 "SQUANT_LIMIT_RAM_BYTES",
-                spec.limits.max_ram_mb.saturating_mul(1024 * 1024).to_string(),
+                spec.limits
+                    .max_ram_mb
+                    .saturating_mul(1024 * 1024)
+                    .to_string(),
             )
             .env(
                 "SQUANT_LIMIT_CPU_PERCENT",

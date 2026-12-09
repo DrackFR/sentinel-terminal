@@ -56,7 +56,11 @@ fn lock(project: &Path) {
             String::from_utf8_lossy(&out.stderr).trim()
         );
         let out = uv(&["lock"], project);
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
     }
 }
 
@@ -83,7 +87,11 @@ fn zero_dep_fixture(shared: &common::Shared, root: &Path) -> ZeroDepFixture {
         .arg(dir.join("wheels"))
         .output()
         .unwrap();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let wheel_sha256 = String::from_utf8(out.stdout).unwrap().trim().to_owned();
     std::fs::write(
         dir.join("pyproject.toml"),
@@ -130,7 +138,10 @@ fn request(project: PythonProject, layers: &[&str], overlay: Option<PathBuf>) ->
 async fn provision(
     provisioner: &UvProvisioner,
     req: ProvisionRequest,
-) -> (Result<sentinel_squant::EnvFingerprint, SQuantError>, Vec<ProvisionEvent>) {
+) -> (
+    Result<sentinel_squant::EnvFingerprint, SQuantError>,
+    Vec<ProvisionEvent>,
+) {
     let (tx, mut rx) = tokio::sync::mpsc::channel(256);
     let collector = tokio::spawn(async move {
         let mut events = Vec::new();
@@ -289,7 +300,10 @@ squant = {{ path = "{}", editable = true }}
     let req = request(project, &[], None);
     let (fp, _) = provision(&provisioner, req).await;
     let fp = fp.unwrap();
-    assert_ne!(fp, shared.fingerprint, "external projects get a distinct fingerprint");
+    assert_ne!(
+        fp, shared.fingerprint,
+        "external projects get a distinct fingerprint"
+    );
     let env = InstalledEnv::find(&shared.home, &fp).unwrap();
     assert!(env.dir.ends_with(format!("numpy2-{}", fp.short())));
 
@@ -333,7 +347,10 @@ async fn uv_refuses_a_project_pinned_to_another_uv_version() {
     )
     .unwrap();
     let out = uv(&["sync", "--offline"], &fixture.dir);
-    assert!(!out.status.success(), "uv must refuse a mismatched required-version");
+    assert!(
+        !out.status.success(),
+        "uv must refuse a mismatched required-version"
+    );
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("0.0.1"), "{stderr}");
 }

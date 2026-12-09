@@ -228,15 +228,18 @@ impl DotWidgetSpec {
                 return Err(self.err(format!("invalid or duplicate param id `{}`", p.id)));
             }
             match &p.kind {
-                ParamKind::Number { min: Some(lo), max: Some(hi), .. } if lo > hi => {
-                    return Err(self.err(format!("param `{}`: min > max", p.id)))
-                }
+                ParamKind::Number {
+                    min: Some(lo),
+                    max: Some(hi),
+                    ..
+                } if lo > hi => return Err(self.err(format!("param `{}`: min > max", p.id))),
                 ParamKind::Number { step: Some(s), .. } if !(s.is_finite() && *s > 0.0) => {
                     return Err(self.err(format!("param `{}`: step must be positive", p.id)))
                 }
-                ParamKind::Integer { min: Some(lo), max: Some(hi) } if lo > hi => {
-                    return Err(self.err(format!("param `{}`: min > max", p.id)))
-                }
+                ParamKind::Integer {
+                    min: Some(lo),
+                    max: Some(hi),
+                } if lo > hi => return Err(self.err(format!("param `{}`: min > max", p.id))),
                 ParamKind::Enum { choices } if choices.is_empty() => {
                     return Err(self.err(format!("param `{}`: enum without choices", p.id)))
                 }
@@ -268,16 +271,22 @@ impl DotWidgetSpec {
                 }
             }
             for (field, value) in [("title", &o.title), ("tab", &o.tab)] {
-                if value.as_ref().is_some_and(|v| v.trim().is_empty() || v.chars().count() > 64) {
-                    return Err(self.err(format!("output `{}` {field} must be 1..=64 characters", o.id)));
+                if value
+                    .as_ref()
+                    .is_some_and(|v| v.trim().is_empty() || v.chars().count() > 64)
+                {
+                    return Err(self.err(format!(
+                        "output `{}` {field} must be 1..=64 characters",
+                        o.id
+                    )));
                 }
             }
         }
-        if self
-            .params
-            .iter()
-            .any(|p| p.group.as_ref().is_some_and(|g| g.trim().is_empty() || g.chars().count() > 64))
-        {
+        if self.params.iter().any(|p| {
+            p.group
+                .as_ref()
+                .is_some_and(|g| g.trim().is_empty() || g.chars().count() > 64)
+        }) {
             return Err(self.err("param group must be 1..=64 characters"));
         }
         if let Some(label) = &self.run_label {
@@ -332,7 +341,9 @@ fn parse_as_of(s: &str) -> Result<jiff::Timestamp, String> {
     if let Ok(ts) = s.parse::<jiff::Timestamp>() {
         return Ok(ts);
     }
-    let date: jiff::civil::Date = s.parse().map_err(|_| format!("`{s}` is not a date or instant"))?;
+    let date: jiff::civil::Date = s
+        .parse()
+        .map_err(|_| format!("`{s}` is not a date or instant"))?;
     // A date-only as-of means "end of that day" in UTC.
     date.at(23, 59, 59, 999_999_999)
         .to_zoned_datetime(jiff::tz::TimeZone::UTC)
@@ -340,7 +351,11 @@ fn parse_as_of(s: &str) -> Result<jiff::Timestamp, String> {
         .map_err(|e| e.to_string())
 }
 
-fn check_value(kind: &ParamKind, v: &Value, ceiling: Option<jiff::Timestamp>) -> Result<(), String> {
+fn check_value(
+    kind: &ParamKind,
+    v: &Value,
+    ceiling: Option<jiff::Timestamp>,
+) -> Result<(), String> {
     let as_str = || v.as_str().ok_or_else(|| "expected a string".to_owned());
     match kind {
         ParamKind::Text { max_len } => {
@@ -350,7 +365,10 @@ fn check_value(kind: &ParamKind, v: &Value, ceiling: Option<jiff::Timestamp>) ->
             }
         }
         ParamKind::Number { min, max, step } => {
-            let x = v.as_f64().filter(|x| x.is_finite()).ok_or("expected a finite number")?;
+            let x = v
+                .as_f64()
+                .filter(|x| x.is_finite())
+                .ok_or("expected a finite number")?;
             if min.is_some_and(|m| x < m) || max.is_some_and(|m| x > m) {
                 return Err(format!("{x} out of range"));
             }
@@ -439,9 +457,11 @@ impl DotWidgetRunner {
         for event in events {
             match event {
                 JobEvent::Output { id, batch } if id == "widgets" => {
-                    table = Some(tokio::task::spawn_blocking(move || read_batch(&batch)).await.map_err(
-                        |e| SQuantError::Protocol(e.to_string()),
-                    )??);
+                    table = Some(
+                        tokio::task::spawn_blocking(move || read_batch(&batch))
+                            .await
+                            .map_err(|e| SQuantError::Protocol(e.to_string()))??,
+                    );
                 }
                 JobEvent::Finished { exit, .. } if exit != JobExit::Ok => {
                     return Err(SQuantError::InvalidWidget {
@@ -452,7 +472,8 @@ impl DotWidgetRunner {
                 _ => {}
             }
         }
-        let table = table.ok_or_else(|| SQuantError::Protocol("describe job emitted no table".into()))?;
+        let table =
+            table.ok_or_else(|| SQuantError::Protocol("describe job emitted no table".into()))?;
         let column = table
             .column_by_name("spec_json")
             .and_then(|c| c.as_any().downcast_ref::<StringArray>())
@@ -509,7 +530,10 @@ mod tests {
                 ParamSpec {
                     id: "window".into(),
                     label: "Window".into(),
-                    kind: ParamKind::Integer { min: Some(5), max: Some(250) },
+                    kind: ParamKind::Integer {
+                        min: Some(5),
+                        max: Some(250),
+                    },
                     default_json: Some("20".into()),
                     required: true,
                     group: Some("Model".into()),
@@ -525,7 +549,11 @@ mod tests {
                 ParamSpec {
                     id: "z".into(),
                     label: "Z".into(),
-                    kind: ParamKind::Number { min: Some(0.0), max: Some(5.0), step: Some(0.5) },
+                    kind: ParamKind::Number {
+                        min: Some(0.0),
+                        max: Some(5.0),
+                        step: Some(0.5),
+                    },
                     default_json: None,
                     required: false,
                     group: None,
@@ -566,8 +594,14 @@ mod tests {
         let json = spec.to_json().unwrap();
         assert_eq!(DotWidgetSpec::from_json(&json).unwrap(), spec);
         let v: Value = serde_json::from_str(&json).unwrap();
-        assert_eq!(v["refresh"], serde_json::json!({"type": "interval_seconds", "seconds": 300}));
-        assert_eq!(v["params"][0]["kind"], serde_json::json!({"type": "integer", "min": 5, "max": 250}));
+        assert_eq!(
+            v["refresh"],
+            serde_json::json!({"type": "interval_seconds", "seconds": 300})
+        );
+        assert_eq!(
+            v["params"][0]["kind"],
+            serde_json::json!({"type": "integer", "min": 5, "max": 250})
+        );
         assert_eq!(v["outputs"][0]["kind"], "heatmap");
         let manual = serde_json::to_value(RefreshPolicy::Manual).unwrap();
         assert_eq!(manual, serde_json::json!({"type": "manual"}));
@@ -576,7 +610,8 @@ mod tests {
     #[test]
     fn params_are_validated_with_defaults() {
         let spec = sample();
-        let ok: Map<String, Value> = serde_json::from_str(r#"{"figi": "BBG000BLNNH6", "z": 1.5}"#).unwrap();
+        let ok: Map<String, Value> =
+            serde_json::from_str(r#"{"figi": "BBG000BLNNH6", "z": 1.5}"#).unwrap();
         let out = spec.validate_params(&ok, None).unwrap();
         assert_eq!(out["window"], 20);
         for bad in [
@@ -601,7 +636,12 @@ mod tests {
         let spec = DotWidgetSpec::from_json(legacy).unwrap();
         assert_eq!(spec.run_label, None);
         assert_eq!(spec.outputs[0].select_param, None);
-        for kind in [OutputKind::Bar, OutputKind::Line, OutputKind::Radar, OutputKind::Choropleth] {
+        for kind in [
+            OutputKind::Bar,
+            OutputKind::Line,
+            OutputKind::Radar,
+            OutputKind::Choropleth,
+        ] {
             let mut s = sample();
             s.outputs[0].kind = kind;
             assert_eq!(DotWidgetSpec::from_json(&s.to_json().unwrap()).unwrap(), s);
@@ -627,6 +667,9 @@ mod tests {
         assert!(s.validate().is_err());
         let mut s = sample();
         s.name = "volarb".into();
-        assert!(matches!(s.validate(), Err(SQuantError::InvalidWidgetName(_))));
+        assert!(matches!(
+            s.validate(),
+            Err(SQuantError::InvalidWidgetName(_))
+        ));
     }
 }

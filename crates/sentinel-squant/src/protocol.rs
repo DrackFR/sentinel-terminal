@@ -203,7 +203,9 @@ mod tests {
         assert!(read_frame(&mut r).await.unwrap().is_none());
 
         let mut out = Vec::new();
-        write_frame(&mut out, &HostMsg::Ping { seq: 3 }, b"").await.unwrap();
+        write_frame(&mut out, &HostMsg::Ping { seq: 3 }, b"")
+            .await
+            .unwrap();
         assert_eq!(&out[8..], br#"{"t":"ping","seq":3}"#);
     }
 
@@ -218,7 +220,10 @@ mod tests {
         let mut r = bytes.as_slice();
         assert!(matches!(
             read_frame(&mut r).await,
-            Err(SQuantError::JsonAnalyticalPayloadForbidden { elements: 5_000, .. })
+            Err(SQuantError::JsonAnalyticalPayloadForbidden {
+                elements: 5_000,
+                ..
+            })
         ));
     }
 

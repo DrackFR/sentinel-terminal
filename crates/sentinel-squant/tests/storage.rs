@@ -41,7 +41,9 @@ fn write_macro_fixture(parquet_root: &Path) {
         Arc::new(Float64Array::from(vec![308.417, 308.900])),
         Arc::new(BooleanArray::from(vec![false, false])),
         Arc::new(StringArray::from(vec!["alfred", "alfred"])),
-        Arc::new(FixedSizeBinaryArray::try_from_iter(vec![[1u8; 32], [2u8; 32]].into_iter()).unwrap()),
+        Arc::new(
+            FixedSizeBinaryArray::try_from_iter(vec![[1u8; 32], [2u8; 32]].into_iter()).unwrap(),
+        ),
     ];
     let schema = Schema::new(vec![
         Field::new("series_id", DataType::Utf8, false),
@@ -130,9 +132,17 @@ async fn as_of_contract_and_no_future_vintage_leak() {
     let project = ctx.project("pit", &[("storagejobs.py", STORAGE_JOBS)]);
     let pool = ctx.pool("interactive", limits(512, 30_000, 1));
 
-    let out = run(&pool, ctx.call(&project, "storagejobs", "macro_without_as_of")).await;
+    let out = run(
+        &pool,
+        ctx.call(&project, "storagejobs", "macro_without_as_of"),
+    )
+    .await;
     assert_eq!(error_kind(&out.exit), "TypeError");
-    let out = run(&pool, ctx.call(&project, "storagejobs", "prices_without_adjustment")).await;
+    let out = run(
+        &pool,
+        ctx.call(&project, "storagejobs", "prices_without_adjustment"),
+    )
+    .await;
     assert_eq!(error_kind(&out.exit), "TypeError");
 
     let cpi = |as_of: &str| {
@@ -145,12 +155,19 @@ async fn as_of_contract_and_no_future_vintage_leak() {
     assert_eq!(before.output("cpi").num_rows(), 0);
     let first = run(&pool, cpi("2024-03-01T00:00:00+00:00")).await;
     first.assert_ok();
-    assert_eq!(values(&first.output("cpi")), [308.417], "future vintage leaked");
+    assert_eq!(
+        values(&first.output("cpi")),
+        [308.417],
+        "future vintage leaked"
+    );
     let revised = run(&pool, cpi("2024-03-12T12:30:00+00:00")).await;
     revised.assert_ok();
     let batch = revised.output("cpi");
     assert_eq!(values(&batch), [308.900]);
-    assert_eq!(batch.schema(), Arc::new(sentinel_core::macro_pit_arrow_schema()));
+    assert_eq!(
+        batch.schema(),
+        Arc::new(sentinel_core::macro_pit_arrow_schema())
+    );
 }
 
 fn create_production_db(ctx: &Ctx, path: &Path) {
@@ -198,7 +215,11 @@ async fn production_is_read_only_scratch_is_writable_and_quota_enforced() {
     assert_eq!(error_kind(&out.exit), "ScratchQuotaExceeded");
     // Once over quota, the host refuses to dispatch further jobs of that project.
     assert!(matches!(
-        pool.submit(ctx.call(&project, "storagejobs", "write_scratch")).await,
-        Err(SQuantError::ScratchQuotaExceeded { quota_bytes: 1_048_576, .. })
+        pool.submit(ctx.call(&project, "storagejobs", "write_scratch"))
+            .await,
+        Err(SQuantError::ScratchQuotaExceeded {
+            quota_bytes: 1_048_576,
+            ..
+        })
     ));
 }

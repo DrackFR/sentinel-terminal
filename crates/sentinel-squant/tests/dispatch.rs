@@ -41,7 +41,10 @@ async fn warm_dispatch_p95_and_crash_recovery() {
     let dispatch_p95 = p95(&mut dispatch[10..].to_vec());
     let ping_p95 = p95(&mut pings[10..].to_vec());
     eprintln!("warm dispatch p95 = {dispatch_p95:.3} ms, ping p95 = {ping_p95:.3} ms");
-    assert!(dispatch_p95 < 5.0, "warm dispatch p95 {dispatch_p95:.3} ms >= 5 ms");
+    assert!(
+        dispatch_p95 < 5.0,
+        "warm dispatch p95 {dispatch_p95:.3} ms >= 5 ms"
+    );
 
     // In-job SIGKILL-equivalent: the worker dies, the host survives, a replacement serves.
     let crashed = run(&pool, ctx.call(&project, "jobs", "crash")).await;
@@ -56,4 +59,3 @@ async fn warm_dispatch_p95_and_crash_recovery() {
     run(&pool, noop(&ctx)).await.assert_ok();
     assert_eq!(pool.live_workers(), 1);
 }
-

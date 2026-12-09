@@ -171,7 +171,15 @@ mod tests {
         for ok in ["api.example.com", "*.example.com", "127.0.0.1", "::1"] {
             rule(ok, 443).validate().unwrap();
         }
-        for bad in ["", "10.0.0.0/8", "*", "*.com", "a.*.com", "Example.com", "-a.com"] {
+        for bad in [
+            "",
+            "10.0.0.0/8",
+            "*",
+            "*.com",
+            "a.*.com",
+            "Example.com",
+            "-a.com",
+        ] {
             assert!(rule(bad, 443).validate().is_err(), "{bad}");
         }
         assert!(rule("a.com", 0).validate().is_err());
@@ -179,7 +187,12 @@ mod tests {
 
     #[test]
     fn kalshi_is_always_rejected() {
-        for host in ["kalshi.com", "api.elections.kalshi.com", "*.kalshi.com", "KALSHI.COM."] {
+        for host in [
+            "kalshi.com",
+            "api.elections.kalshi.com",
+            "*.kalshi.com",
+            "KALSHI.COM.",
+        ] {
             assert!(validate_rule(&rule(host, 443)).is_err(), "{host}");
         }
         assert!(validate_rule(&rule("notkalshi.com", 443)).is_ok());
@@ -193,7 +206,10 @@ mod tests {
         assert_eq!(HookProfile::default().env_value(), "worker");
         assert_eq!(HookProfile::Server.env_value(), "server");
         assert_eq!(
-            HookProfile::Kernel { allow_subprocess: true }.env_value(),
+            HookProfile::Kernel {
+                allow_subprocess: true
+            }
+            .env_value(),
             "kernel+subprocess"
         );
     }

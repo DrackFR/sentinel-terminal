@@ -18,8 +18,11 @@ use sentinel_core::AnalyticalBatch;
 use tokio::sync::{mpsc, OwnedSemaphorePermit};
 
 use crate::dot_widgets::validate_widget_name;
+use crate::egress::HookProfile;
 use crate::host_services::{CapabilityNonce, HostCallContext, HostService, ServiceRegistry};
-use crate::jobs::{JobControl, JobEvent, JobExit, JobHandle, JobId, JobKind, JobPriority, JobSpec, LogLevel};
+use crate::jobs::{
+    JobControl, JobEvent, JobExit, JobHandle, JobId, JobKind, JobPriority, JobSpec, LogLevel,
+};
 use crate::json_guard::{self, MAX_ARGS_BYTES, MAX_HOST_PAYLOAD_BYTES};
 use crate::limits::WorkerResourceLimits;
 use crate::protocol::{HostMsg, KindMsg, WorkerMsg};
@@ -27,12 +30,11 @@ use crate::redact::redact_line;
 use crate::runtime::SQuantRuntime;
 /// The single sandboxed-spawn primitive (§4.1), shared with the M2 kernel broker.
 pub(crate) use crate::sandbox::spawn_sandboxed;
-use crate::egress::HookProfile;
 use crate::sandbox::{resolve_inside, SandboxSpawn};
-use crate::worker::WORKER_MODULE;
 use crate::scratch::project_id_for;
 use crate::shm_bridge::{self, region_path, ShmBatch, ShmBatchDescriptor};
 use crate::uv_env::{EnvFingerprint, InstalledEnv};
+use crate::worker::WORKER_MODULE;
 use crate::worker::{Worker, WorkerKey};
 use crate::SQuantError;
 
@@ -129,7 +131,9 @@ fn valid_dotted(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 256
         && s.split('.').all(|part| {
-            part.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            part.chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
                 && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
         })
 }
@@ -377,11 +381,7 @@ fn prepare(
     }
     let config = runtime.config();
     let env = InstalledEnv::find(&config.squant_home, &spec.env)?;
-    let limits = spec
-        .limits
-        .as_ref()
-        .unwrap_or(maxima)
-        .clamp_to(maxima);
+    let limits = spec.limits.as_ref().unwrap_or(maxima).clamp_to(maxima);
     let project_id = project_root.as_deref().map(project_id_for);
     let scratch = runtime.scratch();
     scratch.check_quota(project_id.as_deref())?;
@@ -433,7 +433,9 @@ impl PoolInner {
     fn lock(&self) -> MutexGuard<'_, PoolState> {
         // A panic while holding the lock cannot leave the state logically inconsistent
         // beyond a lost worker slot; keep serving.
-        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     pub(crate) fn cancel_queued(&self, id: JobId) {
@@ -475,9 +477,10 @@ impl PoolInner {
                     if state.closed {
                         break;
                     }
-                    let (keep, expired): (Vec<Worker>, Vec<Worker>) = std::mem::take(&mut state.idle)
-                        .into_iter()
-                        .partition(|w| w.last_used.elapsed() < inner.idle_shutdown);
+                    let (keep, expired): (Vec<Worker>, Vec<Worker>) =
+                        std::mem::take(&mut state.idle)
+                            .into_iter()
+                            .partition(|w| w.last_used.elapsed() < inner.idle_shutdown);
                     state.idle = keep;
                     state.live -= expired.len();
                     expired
@@ -507,7 +510,9 @@ impl PoolInner {
                 if state.closed {
                     return;
                 }
-                let Some(entry) = state.queue.first_entry() else { return };
+                let Some(entry) = state.queue.first_entry() else {
+                    return;
+                };
                 let key = entry.get().job.key.clone();
                 if let Some(pos) = state.idle.iter().position(|w| w.key == key) {
                     let worker = state.idle.swap_remove(pos);
@@ -573,7 +578,12 @@ impl PoolInner {
     }
 
     /// Spawns a clean replacement for a killed worker (keeps its slot and permit).
-    fn replace(this: &Arc<Self>, sandbox: SandboxSpawn, key: WorkerKey, permit: Option<OwnedSemaphorePermit>) {
+    fn replace(
+        this: &Arc<Self>,
+        sandbox: SandboxSpawn,
+        key: WorkerKey,
+        permit: Option<OwnedSemaphorePermit>,
+    ) {
         if this.lock().closed {
             drop(permit);
             Self::release(this, None);
@@ -904,7 +914,8 @@ async fn host_call(
         Ok(reply) => reply,
         Err(e) => return Reply::error("failed", redact_line(&e.to_string(), &[])),
     };
-    if let Err(e) = json_guard::check_control_payload(&reply.payload, MAX_HOST_PAYLOAD_BYTES, false) {
+    if let Err(e) = json_guard::check_control_payload(&reply.payload, MAX_HOST_PAYLOAD_BYTES, false)
+    {
         return Reply::error("payload", e.to_string());
     }
     let outputs = reply.outputs;

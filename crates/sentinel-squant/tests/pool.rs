@@ -27,8 +27,15 @@ async fn timeout_kills_within_250ms_and_pool_stays_healthy() {
     let out = run(&pool, spec).await;
     let elapsed = start.elapsed();
     assert_eq!(out.exit, JobExit::Timeout);
-    eprintln!("timeout 700 ms -> Finished after wall_ms={} (observed {elapsed:?})", out.wall_ms);
-    assert!(out.wall_ms >= 700 && out.wall_ms < 950, "wall_ms {}", out.wall_ms);
+    eprintln!(
+        "timeout 700 ms -> Finished after wall_ms={} (observed {elapsed:?})",
+        out.wall_ms
+    );
+    assert!(
+        out.wall_ms >= 700 && out.wall_ms < 950,
+        "wall_ms {}",
+        out.wall_ms
+    );
     run(&pool, noop(&ctx)).await.assert_ok();
 }
 
@@ -51,8 +58,14 @@ async fn cancel_running_and_queued_jobs() {
     let ctx = Ctx::new(shared, |_| {});
     let project = ctx.project("cancel", &[("jobs.py", JOBS_PY)]);
     let pool = ctx.pool("interactive", limits(512, 60_000, 1));
-    let mut running = pool.submit(ctx.call(&project, "jobs", "sleep")).await.unwrap();
-    assert!(matches!(running.next_event().await, Some(JobEvent::Started { .. })));
+    let mut running = pool
+        .submit(ctx.call(&project, "jobs", "sleep"))
+        .await
+        .unwrap();
+    assert!(matches!(
+        running.next_event().await,
+        Some(JobEvent::Started { .. })
+    ));
     let queued = pool.submit(noop(&ctx)).await.unwrap();
     queued.cancel().await.unwrap();
     let queued = common::Outcome::from(queued.collect().await);
@@ -122,7 +135,10 @@ async fn worker_environment_is_scrubbed() {
         .unwrap();
     let keys: BTreeSet<String> = (0..keys.len()).map(|i| keys.value(i).to_owned()).collect();
     for (planted, _) in PLANTED_SECRETS {
-        assert!(std::env::var(planted).is_ok(), "fixture must plant {planted}");
+        assert!(
+            std::env::var(planted).is_ok(),
+            "fixture must plant {planted}"
+        );
         assert!(!keys.contains(planted), "{planted} leaked into the worker");
     }
     let allowed: BTreeSet<&str> = [
@@ -160,7 +176,10 @@ async fn worker_environment_is_scrubbed() {
         .iter()
         .filter(|k| !allowed.contains(k.to_uppercase().as_str()) && !k.starts_with("SQUANT_TOKEN_"))
         .collect();
-    assert!(unexpected.is_empty(), "unexpected worker env vars: {unexpected:?}");
+    assert!(
+        unexpected.is_empty(),
+        "unexpected worker env vars: {unexpected:?}"
+    );
     assert!(keys.contains("SQUANT_EGRESS_POLICY") && keys.contains("SENTINEL_SCRATCH_DIR"));
 }
 
@@ -179,8 +198,16 @@ async fn same_seed_is_bit_identical() {
         draws.push(out.output("draws"));
     }
     assert_eq!(draws[0], draws[1], "same seed must be bit-identical");
-    let a = draws[0].column(0).as_any().downcast_ref::<Float64Array>().unwrap();
-    let c = draws[2].column(0).as_any().downcast_ref::<Float64Array>().unwrap();
+    let a = draws[0]
+        .column(0)
+        .as_any()
+        .downcast_ref::<Float64Array>()
+        .unwrap();
+    let c = draws[2]
+        .column(0)
+        .as_any()
+        .downcast_ref::<Float64Array>()
+        .unwrap();
     assert_ne!(a.values(), c.values());
 }
 
@@ -196,7 +223,10 @@ async fn as_of_beyond_ceiling_raises_inside_job() {
     match out.exit {
         JobExit::Error { kind, message } => {
             assert_eq!(kind, "ValueError");
-            assert!(message.contains("as_of_date beyond job ceiling"), "{message}");
+            assert!(
+                message.contains("as_of_date beyond job ceiling"),
+                "{message}"
+            );
         }
         other => panic!("expected ValueError, got {other:?}"),
     }
@@ -230,7 +260,11 @@ async fn dedicated_pool_honours_its_maxima_and_idle_shutdown() {
     spec.limits = Some(limits(64_000, 3_600_000, 9));
     let out = run(&pool, spec).await;
     assert_eq!(out.exit, JobExit::Timeout);
-    assert!(out.wall_ms < 1_500 + 250, "clamped timeout, wall_ms {}", out.wall_ms);
+    assert!(
+        out.wall_ms < 1_500 + 250,
+        "clamped timeout, wall_ms {}",
+        out.wall_ms
+    );
 
     // max_workers = 1: the second job starts only after the first finished.
     let mut first = ctx.call(&project, "jobs", "sleep");
@@ -251,7 +285,11 @@ async fn dedicated_pool_honours_its_maxima_and_idle_shutdown() {
     assert!(second_started.unwrap() >= first_done.await.unwrap() - Duration::from_millis(50));
 
     tokio::time::sleep(Duration::from_millis(1_500)).await;
-    assert_eq!(pool.live_workers(), 0, "idle_shutdown must stop idle workers");
+    assert_eq!(
+        pool.live_workers(),
+        0,
+        "idle_shutdown must stop idle workers"
+    );
     run(&pool, noop(&ctx)).await.assert_ok();
 }
 
@@ -270,7 +308,9 @@ async fn read_batch_decodes_100k_row_output_exactly() {
             volume: f64::from(i % 977),
         })
         .collect();
-    let batch = AnalyticalBatch::from_ohlcv(&bars).unwrap().into_record_batch();
+    let batch = AnalyticalBatch::from_ohlcv(&bars)
+        .unwrap()
+        .into_record_batch();
     let input = write_batch(&batch).unwrap();
     let mut spec = ctx.spec(JobKind::Callable {
         module: "squant._runtime.builtins".into(),
@@ -301,7 +341,9 @@ async fn logs_progress_and_small_outputs_flow_back_redacted() {
         .unwrap()
         .collect()
         .await;
-    assert!(events.iter().any(|e| matches!(e, JobEvent::Progress { pct: 50, .. })));
+    assert!(events
+        .iter()
+        .any(|e| matches!(e, JobEvent::Progress { pct: 50, .. })));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -316,7 +358,10 @@ async fn submit_rejects_invalid_specs_before_dispatch() {
     spec.args_json = serde_json::to_vec(&serde_json::json!({ "rows": rows })).unwrap();
     assert!(matches!(
         pool.submit(spec).await,
-        Err(SQuantError::JsonAnalyticalPayloadForbidden { elements: 1_500, .. })
+        Err(SQuantError::JsonAnalyticalPayloadForbidden {
+            elements: 1_500,
+            ..
+        })
     ));
 
     let mut spec = ctx.spec(JobKind::Notebook {
@@ -324,21 +369,33 @@ async fn submit_rejects_invalid_specs_before_dispatch() {
         save_executed: false,
     });
     spec.project_root = Some(project.clone());
-    assert!(matches!(pool.submit(spec).await, Err(SQuantError::Unsupported(_))));
+    assert!(matches!(
+        pool.submit(spec).await,
+        Err(SQuantError::Unsupported(_))
+    ));
 
     let mut spec = ctx.spec(JobKind::Script {
         entry: "../../escape.py".into(),
     });
     spec.project_root = Some(project.clone());
-    assert!(matches!(pool.submit(spec).await, Err(SQuantError::PathOutsideRoot(_))));
+    assert!(matches!(
+        pool.submit(spec).await,
+        Err(SQuantError::PathOutsideRoot(_))
+    ));
 
     let mut spec = noop(&ctx);
     spec.project_root = Some(ctx.tmp.path().to_path_buf());
-    assert!(matches!(pool.submit(spec).await, Err(SQuantError::PathOutsideRoot(_))));
+    assert!(matches!(
+        pool.submit(spec).await,
+        Err(SQuantError::PathOutsideRoot(_))
+    ));
 
     let mut spec = noop(&ctx);
     spec.env = sentinel_squant::EnvFingerprint([0; 32]);
-    assert!(matches!(pool.submit(spec).await, Err(SQuantError::EnvNotFound(_))));
+    assert!(matches!(
+        pool.submit(spec).await,
+        Err(SQuantError::EnvNotFound(_))
+    ));
 
     let mut script = ctx.spec(JobKind::Script {
         entry: "main.py".into(),
@@ -414,7 +471,10 @@ async fn workers_cannot_touch_policy_files_or_envs() {
     let ctx = Ctx::new(shared, |_| {});
     let project = ctx.project(
         "guarded",
-        &[("guardjobs.py", GUARD_JOBS), ("squant.toml", "[policy]\nnetwork = \"denied\"\n")],
+        &[
+            ("guardjobs.py", GUARD_JOBS),
+            ("squant.toml", "[policy]\nnetwork = \"denied\"\n"),
+        ],
     );
     let pool = ctx.pool("interactive", limits(512, 30_000, 1));
     let manifest = project.join("squant.toml");
@@ -424,7 +484,11 @@ async fn workers_cannot_touch_policy_files_or_envs() {
     let targets = [
         manifest.clone(),
         // Case-insensitive alias on Windows; the exact name elsewhere.
-        project.join(if cfg!(windows) { "SQUANT-APP.toml" } else { "squant-app.toml" }),
+        project.join(if cfg!(windows) {
+            "SQUANT-APP.toml"
+        } else {
+            "squant-app.toml"
+        }),
         state.join("policy.json"),
         shared.home.join("registry").join("apps.json"),
     ];
@@ -439,13 +503,25 @@ async fn workers_cannot_touch_policy_files_or_envs() {
         );
         assert!(!target.exists() || target == manifest);
     }
-    assert_eq!(std::fs::read(&manifest).unwrap(), before, "manifest must be byte-identical");
+    assert_eq!(
+        std::fs::read(&manifest).unwrap(),
+        before,
+        "manifest must be byte-identical"
+    );
 
     let env_files = count_files(&shared.env.dir);
     let out = run(&pool, ctx.call(&project, "guardjobs", "bytecode_probe")).await;
     out.assert_ok();
     let flags = out.output("flags");
-    let env = flags.column(0).as_any().downcast_ref::<StringArray>().unwrap();
+    let env = flags
+        .column(0)
+        .as_any()
+        .downcast_ref::<StringArray>()
+        .unwrap();
     assert_eq!(env.value(0), "1");
-    assert_eq!(count_files(&shared.env.dir), env_files, "imports must not write under envs/");
+    assert_eq!(
+        count_files(&shared.env.dir),
+        env_files,
+        "imports must not write under envs/"
+    );
 }

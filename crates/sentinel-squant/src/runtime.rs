@@ -72,7 +72,11 @@ impl SQuantRuntime {
                 "host_worker_cap must be positive".into(),
             ));
         }
-        for dir in [&config.squant_home, &config.projects_root, &config.scratch_root] {
+        for dir in [
+            &config.squant_home,
+            &config.projects_root,
+            &config.scratch_root,
+        ] {
             std::fs::create_dir_all(dir)
                 .map_err(|e| SQuantError::io("create SQuant runtime directory", e))?;
         }
@@ -100,7 +104,10 @@ impl SQuantRuntime {
 
     /// The process-wide runtime.
     pub fn global() -> Result<Arc<Self>, SQuantError> {
-        GLOBAL.get().cloned().ok_or(SQuantError::RuntimeNotConfigured)
+        GLOBAL
+            .get()
+            .cloned()
+            .ok_or(SQuantError::RuntimeNotConfigured)
     }
 
     /// Configuration.

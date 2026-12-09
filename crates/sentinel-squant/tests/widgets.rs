@@ -6,8 +6,8 @@ mod common;
 use arrow_array::{Array, Float64Array, StringArray};
 use common::{limits, run, Ctx};
 use sentinel_squant::{
-    DotWidgetRunner, DotWidgetSpec, JobExit, JobKind, OutputKind, OutputSpec, ParamKind,
-    ParamSpec, RefreshPolicy, SQuantError,
+    DotWidgetRunner, DotWidgetSpec, JobExit, JobKind, OutputKind, OutputSpec, ParamKind, ParamSpec,
+    RefreshPolicy, SQuantError,
 };
 use serde_json::{json, Map, Value};
 
@@ -151,7 +151,10 @@ async fn dot_widgets_round_trip_validate_and_run() {
     for i in 0..jsons.len() {
         let python: Value = serde_json::from_str(jsons.value(i)).unwrap();
         let rust: Value = serde_json::from_str(
-            &DotWidgetSpec::from_json(jsons.value(i)).unwrap().to_json().unwrap(),
+            &DotWidgetSpec::from_json(jsons.value(i))
+                .unwrap()
+                .to_json()
+                .unwrap(),
         )
         .unwrap();
         assert_eq!(python, rust, "lossless JSON round trip");
@@ -186,12 +189,23 @@ async fn dot_widgets_round_trip_validate_and_run() {
     let mut direct = base.clone();
     direct.args_json = br#"{"figi": "BBG000BLNNH6", "window": 1000}"#.to_vec();
     let out = run(&pool, direct).await;
-    assert!(matches!(&out.exit, JobExit::Error { kind, .. } if kind == "ValueError"), "{:?}", out.exit);
-    assert!(!marker.exists(), "widget code must not run on invalid parameters");
+    assert!(
+        matches!(&out.exit, JobExit::Error { kind, .. } if kind == "ValueError"),
+        "{:?}",
+        out.exit
+    );
+    assert!(
+        !marker.exists(),
+        "widget code must not run on invalid parameters"
+    );
 
     // A valid invocation returns Arrow IPC batches for every declared output.
     let handle = runner
-        .run(".VOLARB", &params(json!({"figi": "BBG000BLNNH6", "z": 1.5})), base.clone())
+        .run(
+            ".VOLARB",
+            &params(json!({"figi": "BBG000BLNNH6", "z": 1.5})),
+            base.clone(),
+        )
         .await
         .unwrap();
     let out = common::Outcome::from(handle.collect().await);
@@ -206,5 +220,8 @@ async fn dot_widgets_round_trip_validate_and_run() {
         .downcast_ref::<Float64Array>()
         .unwrap()
         .value(0);
-    assert!((value - 20.0).abs() < f64::EPSILON, "default window applied");
+    assert!(
+        (value - 20.0).abs() < f64::EPSILON,
+        "default window applied"
+    );
 }
