@@ -69,7 +69,7 @@ pub struct Calc;
 #[sentinel_cmd(code = "CHANGE", domain = "CoreNavigation", status = "Planned")]
 pub struct Change;
 
-#[sentinel_cmd(code = "DES", domain = "EquitiesFundamentals", status = "Implemented")]
+#[sentinel_cmd(code = "DES", domain = "EquitiesFundamentals", status = "Stub")]
 pub struct Des;
 
 #[sentinel_cmd(code = "FA", domain = "EquitiesFundamentals", status = "Planned")]
