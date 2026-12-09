@@ -12,7 +12,9 @@ mod pit_guard;
 pub mod state;
 pub mod vault;
 
-pub use analytical::{export_batch_to_arrow_ipc, AnalyticalStore};
+pub use analytical::{
+    export_batch_to_arrow_ipc, AnalyticalStore, OhlcvCoverage, OhlcvProvenance, ParquetWriter,
+};
 pub use config::{ReadOnlyStoragePaths, StorageConfig};
 pub use error::StorageError;
 pub use state::StateStore;

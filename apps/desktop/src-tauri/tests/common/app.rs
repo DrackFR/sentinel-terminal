@@ -131,12 +131,18 @@ pub fn seed_bars_with(
     captured_at: jiff::Timestamp,
     bars: &[RawOhlcvBar],
 ) {
+    let provenance = sentinel_storage::OhlcvProvenance {
+        source_provider: sentinel_core::ProviderId::new("test").unwrap(),
+        clock: clock.clone(),
+        captured_at,
+    };
+    // SPEC-0003 A3 W1: test code may write through the store's delegates.
+    #[allow(clippy::disallowed_methods)]
     tauri::async_runtime::block_on(handles.analytical.write_raw_ohlcv_parquet(
         figi,
         AssetClass::Eq,
         "SYN",
-        clock,
-        captured_at,
+        &provenance,
         bars,
     ))
     .unwrap();

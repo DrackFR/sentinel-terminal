@@ -1,4 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+// SPEC-0003 A3 W1: test code may write through the store's delegates.
+#![allow(clippy::disallowed_methods)]
 
 use arrow_array::{Float64Array, StringArray};
 use jiff::{civil::date, Timestamp};

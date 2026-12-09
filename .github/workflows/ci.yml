@@ -118,6 +118,11 @@ jobs:
           python3 tools/check_deps.py --self-test
           python3 tools/check_deps.py
 
+      - name: W1 single analytical writer (SPEC-0003 A3.1, W1_GATE_OK)
+        run: |
+          python3 tools/check_w1_writer.py --self-test
+          python3 tools/check_w1_writer.py
+
       - name: progress dashboard (--local)
         run: |
           python3 -m unittest discover -s tools/tests

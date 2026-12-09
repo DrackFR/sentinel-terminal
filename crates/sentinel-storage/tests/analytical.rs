@@ -1,4 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+// SPEC-0003 A3 W1: test code may write through the store's delegates.
+#![allow(clippy::disallowed_methods)]
 
 use std::fs::{self, File};
 use std::path::Path;
@@ -19,7 +21,9 @@ use sentinel_core::{
     Figi, MacroObservation, OpenDataId, PointInTimeQuery, ProviderId, RawOhlcvBar, SeriesId,
     VintageId,
 };
-use sentinel_storage::{export_batch_to_arrow_ipc, AnalyticalStore, StorageConfig, StorageError};
+use sentinel_storage::{
+    export_batch_to_arrow_ipc, AnalyticalStore, OhlcvProvenance, StorageConfig, StorageError,
+};
 use sha2::{Digest, Sha256};
 
 const FIRST_NS: i64 = 1_735_689_600_000_000_000;
@@ -30,6 +34,15 @@ const ALL_KNOWN: i64 = i64::MAX;
 
 fn captured_late() -> Timestamp {
     "2030-01-01T00:00:00Z".parse().unwrap()
+}
+
+/// Bars of `clock` from the `test` provider, received at `captured_at` (SA-7).
+fn provenance(clock: &BarClock, captured_at: Timestamp) -> OhlcvProvenance {
+    OhlcvProvenance {
+        source_provider: ProviderId::new("test").unwrap(),
+        clock: clock.clone(),
+        captured_at,
+    }
 }
 
 #[tokio::test]
@@ -103,8 +116,7 @@ async fn immutable_parquet_and_snapshot_round_trips_survive_reopen() {
             &figi,
             AssetClass::Eq,
             "us",
-            &SECOND_BARS,
-            captured_late(),
+            &provenance(&SECOND_BARS, captured_late()),
             &bars,
         )
         .await
@@ -122,8 +134,7 @@ async fn immutable_parquet_and_snapshot_round_trips_survive_reopen() {
                 &figi,
                 AssetClass::Eq,
                 "US",
-                &SECOND_BARS,
-                captured_late(),
+                &provenance(&SECOND_BARS, captured_late()),
                 &bars,
             )
             .await
@@ -315,8 +326,7 @@ async fn ohlcv_100k_arrow_ipc_preserves_all_six_columns() {
             &figi,
             AssetClass::Eq,
             "BR",
-            &SECOND_BARS,
-            captured_late(),
+            &provenance(&SECOND_BARS, captured_late()),
             &bars,
         )
         .await
@@ -401,8 +411,7 @@ async fn joined_bars_use_the_same_macro_cutoff_and_span_year_partitions() {
                 &figi,
                 AssetClass::Eq,
                 "US",
-                &SECOND_BARS,
-                captured_late(),
+                &provenance(&SECOND_BARS, captured_late()),
                 &[row],
             )
             .await
@@ -479,8 +488,7 @@ async fn write_br(
             &b3_figi(),
             AssetClass::Eq,
             "BR",
-            clock,
-            at(captured_at),
+            &provenance(clock, at(captured_at)),
             bars,
         )
         .await
