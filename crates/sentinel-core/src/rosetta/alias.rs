@@ -297,14 +297,6 @@ impl TickerAlias {
             state: self.state,
         })
     }
-
-    pub(crate) fn approx_heap_bytes(&self) -> usize {
-        self.namespace.approx_heap_bytes()
-            + self.symbol.capacity()
-            + self.canonical_figi.as_str().len()
-            + self.evidence.approx_heap_bytes()
-            + self.source.as_str().len()
-    }
 }
 
 #[cfg(test)]

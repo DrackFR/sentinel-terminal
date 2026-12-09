@@ -23,6 +23,9 @@ use crate::rosetta::lookup::{
 };
 use crate::rosetta::store::{EntityKey, Generation, RosettaSnapshot, StoredAlias};
 
+/// P3 RAM gate: 64 MB in decimal megabytes (SPEC-0025 §5).
+const P3_GATE_BYTES: usize = 64_000_000;
+
 /// Deterministic valid FIGI generator (no vowels in first 2 chars, 3rd char 'G', valid check digit).
 fn synth_figi(n: u64) -> Figi {
     const CONSONANTS: &[u8] = b"BCDFGHJKLMNPQRSTVWXYZ0123456789";
@@ -234,9 +237,9 @@ fn p1_p2_p3_large_fixture_index_gates() {
     let idx = RosettaIndex::from_snapshot(snap).unwrap();
     let p2_ms = t_start.elapsed().as_secs_f64() * 1e3;
 
-    // P3: RosettaIndex::approx_heap_bytes() <= 64 MB
+    // P3: RosettaIndex::approx_heap_bytes() <= 64 MB (decimal: 64,000,000 bytes)
     let heap_bytes = idx.approx_heap_bytes();
-    let p3_mb = heap_bytes as f64 / (1024.0 * 1024.0);
+    let p3_mb = heap_bytes as f64 / 1e6;
 
     // P1: RosettaIndex::resolve p95 < 10 us across 100k random lookups incl. PIT as_of
     let us = ExchangeToken::FigiExch(FigiExchCode::parse("US").unwrap());
@@ -274,12 +277,12 @@ fn p1_p2_p3_large_fixture_index_gates() {
     let p1_us = p95_ns as f64 / 1e3;
 
     println!(
-        "PERF_CORE P1_resolve_p95_us={p1_us:.3} (gate <10.0) hits={hits} | P2_from_snapshot_ms={p2_ms:.2} (gate <400.0) | P3_heap_mb={p3_mb:.2} (gate <=64.0, bytes={heap_bytes})"
+        "PERF_CORE P1_resolve_p95_us={p1_us:.3} (gate <10.0) hits={hits} | P2_from_snapshot_ms={p2_ms:.2} (gate <400.0) | P3_heap_mb={p3_mb:.2} (gate <=64.0 MB = {P3_GATE_BYTES} bytes, bytes={heap_bytes})"
     );
     assert!(p1_us < 10.0, "P1 exceeded 10 us: {p1_us:.3} us");
     assert!(p2_ms < 400.0, "P2 exceeded 400 ms: {p2_ms:.2} ms");
     assert!(
-        heap_bytes <= 64 * 1024 * 1024,
-        "P3 exceeded 64 MiB: {p3_mb:.2} MiB"
+        heap_bytes <= P3_GATE_BYTES,
+        "P3 exceeded 64 MB: {p3_mb:.2} MB ({heap_bytes} bytes)"
     );
 }

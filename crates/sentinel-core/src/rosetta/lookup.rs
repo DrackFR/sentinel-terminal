@@ -13,7 +13,7 @@ use crate::rosetta::alias::{normalize_alias_symbol, AliasNamespace};
 use crate::rosetta::evidence::ResolutionEvidence;
 use crate::rosetta::exchange::{
     composite_for_exch_code, composite_for_mic, exch_code_level, local_exch_codes_for_mic,
-    ExchCodeLevel, ExchangeToken,
+    ExchCodeLevel, ExchangeToken, FigiExchCode,
 };
 use crate::rosetta::family::FigiFamily;
 use crate::rosetta::gleif::{GleifParentLinks, GleifRegistrationStatus};
@@ -129,15 +129,16 @@ impl IdentityLookup {
                         Some(ExchangeToken::FigiExch(code)) => composite_for_exch_code(code),
                         Some(ExchangeToken::Unknown) | None => None,
                     };
-                    let Some(scope) = scope else {
-                        return Vec::new();
+                    let scoped: Option<fn(FigiExchCode) -> AliasNamespace> = match class {
+                        SymbolClass::Isin => Some(AliasNamespace::Isin),
+                        SymbolClass::Cusip => Some(AliasNamespace::Cusip),
+                        SymbolClass::Sedol => Some(AliasNamespace::Sedol),
+                        SymbolClass::Figi | SymbolClass::Ticker => None,
                     };
-                    vec![match class {
-                        SymbolClass::Isin => AliasNamespace::Isin(scope),
-                        SymbolClass::Cusip => AliasNamespace::Cusip(scope),
-                        SymbolClass::Sedol => AliasNamespace::Sedol(scope),
-                        _ => unreachable!(),
-                    }]
+                    match (scope, scoped) {
+                        (Some(scope), Some(make)) => vec![make(scope)],
+                        _ => Vec::new(),
+                    }
                 }
                 SymbolClass::Ticker => match exchange {
                     Some(ExchangeToken::Unknown) | None => Vec::new(),

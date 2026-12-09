@@ -280,4 +280,116 @@ mod tests {
         assert_eq!(composite_for_mic(&mic("XNAS")), Some(code("US")));
         assert_eq!(composite_for_mic(&mic("XETR")), Some(code("GR")));
     }
+
+    #[test]
+    fn every_frozen_table_row_classifies_as_specified() {
+        // All 12 accepted MICs are tokens, and each has exactly one composite.
+        let mics = [
+            ("BVMF", "BZ"),
+            ("XNAS", "US"),
+            ("XNYS", "US"),
+            ("ARCX", "US"),
+            ("XLON", "LN"),
+            ("XETR", "GR"),
+            ("XPAR", "FP"),
+            ("XTSE", "CN"),
+            ("XTKS", "JP"),
+            ("XHKG", "HK"),
+            ("XASX", "AU"),
+            ("XAMS", "NA"),
+        ];
+        assert_eq!(mics.len(), KNOWN_MICS.len());
+        for (m, comp) in mics {
+            assert!(KNOWN_MICS.contains(&m), "{m}");
+            assert_eq!(
+                classify_exchange_token(m),
+                ExchangeToken::Mic(mic(m)),
+                "{m}"
+            );
+            assert_eq!(
+                classify_exchange_token(&m.to_ascii_lowercase()),
+                ExchangeToken::Mic(mic(m)),
+                "{m}"
+            );
+            assert_eq!(composite_for_mic(&mic(m)), Some(code(comp)), "{m}");
+        }
+
+        // All 14 Table A rows: local -> MIC and local -> composite.
+        let table_a = [
+            ("UW", "XNAS", "US"),
+            ("UQ", "XNAS", "US"),
+            ("UR", "XNAS", "US"),
+            ("UN", "XNYS", "US"),
+            ("UP", "ARCX", "US"),
+            ("BS", "BVMF", "BZ"),
+            ("LN", "XLON", "LN"),
+            ("GY", "XETR", "GR"),
+            ("FP", "XPAR", "FP"),
+            ("CT", "XTSE", "CN"),
+            ("JT", "XTKS", "JP"),
+            ("HK", "XHKG", "HK"),
+            ("AT", "XASX", "AU"),
+            ("NA", "XAMS", "NA"),
+        ];
+        assert_eq!(table_a, LOCAL_EXCH_CODES);
+        for (local, m, comp) in table_a {
+            assert_eq!(
+                classify_exchange_token(local),
+                ExchangeToken::FigiExch(code(local)),
+                "{local}"
+            );
+            assert_eq!(mic_for_exch_code(&code(local)), Some(mic(m)), "{local}");
+            assert_eq!(
+                composite_for_exch_code(&code(local)),
+                Some(code(comp)),
+                "{local}"
+            );
+            assert_eq!(
+                exch_code_level(&code(local)),
+                Some(ExchCodeLevel::Local {
+                    mic: mic(m),
+                    composite: code(comp),
+                }),
+                "{local}"
+            );
+        }
+
+        // All 10 Table B codes: valid identifier scopes and their own composite. The four
+        // self-composite codes (also local venues) keep their MIC; every other is Composite
+        // with no MIC.
+        let table_b = ["US", "BZ", "LN", "GR", "FP", "CN", "JP", "HK", "AU", "NA"];
+        assert_eq!(table_b, COMPOSITE_EXCH_CODES);
+        for c in table_b {
+            assert!(is_composite_exch_code(&code(c)), "{c}");
+            assert_eq!(
+                classify_exchange_token(c),
+                ExchangeToken::FigiExch(code(c)),
+                "{c}"
+            );
+            assert_eq!(composite_for_exch_code(&code(c)), Some(code(c)), "{c}");
+            if ["LN", "FP", "HK", "NA"].contains(&c) {
+                assert!(mic_for_exch_code(&code(c)).is_some(), "{c}");
+            } else {
+                assert_eq!(
+                    exch_code_level(&code(c)),
+                    Some(ExchCodeLevel::Composite),
+                    "{c}"
+                );
+                assert_eq!(mic_for_exch_code(&code(c)), None, "{c}");
+            }
+        }
+        for local in ["UW", "UQ", "UR", "UN", "UP", "BS", "GY", "CT", "JT", "AT"] {
+            assert!(!is_composite_exch_code(&code(local)), "{local}");
+        }
+
+        // B3 alias.
+        assert_eq!(
+            classify_exchange_token("B3"),
+            ExchangeToken::Mic(mic("BVMF"))
+        );
+        assert_eq!(
+            classify_exchange_token(" b3 "),
+            ExchangeToken::Mic(mic("BVMF"))
+        );
+    }
 }

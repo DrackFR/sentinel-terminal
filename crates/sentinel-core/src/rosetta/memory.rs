@@ -2,7 +2,7 @@
 //! (SPEC-0025 §4.1.11). Used by `sentinel-providers` and desktop tests without adding a
 //! storage dependency.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Mutex;
 
 use jiff::Timestamp;
@@ -10,7 +10,7 @@ use jiff::Timestamp;
 use crate::entity::{Figi, Lei, OpenDataId, ParentRelationship, ResolutionState};
 use crate::error::CoreError;
 use crate::rosetta::alias::{normalize_alias_symbol, AliasNamespace};
-use crate::rosetta::gleif::GleifParentLinks;
+use crate::rosetta::gleif::{GleifParentLink, GleifParentLinks};
 use crate::rosetta::lookup::{EntityProfile, InstrumentRecord};
 use crate::rosetta::sanctions::ScreeningRecord;
 use crate::rosetta::store::{
@@ -25,6 +25,14 @@ struct Versioned<T> {
     superseded_generation: Option<u64>,
 }
 
+/// One append-only `AppendParentLinks` history row.
+#[derive(Debug, Clone)]
+struct ParentLinkRow {
+    lei: Lei,
+    links: GleifParentLinks,
+    generation: u64,
+}
+
 #[derive(Debug, Clone, Default)]
 struct MemoryState {
     generation: u64,
@@ -34,7 +42,9 @@ struct MemoryState {
     aliases: Vec<Versioned<StoredAlias>>,
     entity_keys: HashMap<EntityKey, Timestamp>,
     entities: Vec<Versioned<EntityProfile>>,
-    parent_links: BTreeMap<(Lei, Timestamp), (GleifParentLinks, u64)>,
+    /// Append-only GLEIF Level 2 history. Never mutates an entity version: the `parents` of
+    /// a version are derived on read (`derived_parents`).
+    parent_links: Vec<ParentLinkRow>,
     screenings: Vec<(ScreeningRecord, u64)>,
     negative_cache: HashMap<(AliasNamespace, String), (Timestamp, NegativeReason)>,
     revalidation: BTreeMap<RevalidationSubject, Timestamp>,
@@ -86,11 +96,16 @@ impl MemoryRosettaStore {
             .state
             .lock()
             .map_err(|_| CoreError::Provider("memory rosetta store lock poisoned".into()))?;
+        let history = parent_history(&guard.parent_links);
         Ok(RosettaSnapshot {
             generation: Generation(guard.generation),
             instruments: guard.instruments.iter().map(|v| v.row.clone()).collect(),
             aliases: guard.aliases.iter().map(|v| v.row.clone()).collect(),
-            entities: guard.entities.iter().map(|v| v.row.clone()).collect(),
+            entities: guard
+                .entities
+                .iter()
+                .map(|v| with_derived_parents(&v.row, &history))
+                .collect(),
             screenings: guard.screenings.iter().map(|(r, _)| r.clone()).collect(),
         })
     }
@@ -102,6 +117,15 @@ impl MemoryRosettaStore {
             .map_err(|_| CoreError::Provider("memory rosetta store lock poisoned".into()))?;
         let g = since.0;
         let matches = |ins: u64, sup: Option<u64>| ins > g || sup.is_some_and(|s| s > g);
+        let history = parent_history(&guard.parent_links);
+        // Child LEIs whose parent-link history grew after `g`: their current entity version
+        // is re-sent so an `AppendParentLinks`-only batch still reaches a remote index.
+        let relinked: HashSet<&Lei> = guard
+            .parent_links
+            .iter()
+            .filter(|r| r.generation > g)
+            .map(|r| &r.lei)
+            .collect();
         Ok(RosettaDelta {
             generation: Generation(guard.generation),
             instruments: guard
@@ -119,8 +143,12 @@ impl MemoryRosettaStore {
             entities: guard
                 .entities
                 .iter()
-                .filter(|v| matches(v.generation, v.superseded_generation))
-                .map(|v| v.row.clone())
+                .filter(|v| {
+                    matches(v.generation, v.superseded_generation)
+                        || (v.row.superseded_known_at.is_none()
+                            && v.row.lei.as_ref().is_some_and(|l| relinked.contains(l)))
+                })
+                .map(|v| with_derived_parents(&v.row, &history))
                 .collect(),
             screenings: guard
                 .screenings
@@ -312,17 +340,12 @@ fn apply_op(tx: &mut MemoryState, op: RosettaWriteOp, new_gen: u64) -> Result<()
                     ));
                 }
             }
-            let ts = links.direct.known_at.max(links.ultimate.known_at);
-            tx.parent_links
-                .insert((lei.clone(), ts), (links.clone(), new_gen));
-            // Also attach latest parent links to current entity profile in memory view if present.
-            if let Some(cur) = tx
-                .entities
-                .iter_mut()
-                .find(|v| v.row.lei.as_ref() == Some(&lei) && v.row.superseded_known_at.is_none())
-            {
-                cur.row.parents = links;
-            }
+            // Append-only history: no entity version is touched (Rule D3).
+            tx.parent_links.push(ParentLinkRow {
+                lei,
+                links,
+                generation: new_gen,
+            });
         }
         RosettaWriteOp::AppendScreening(rec) => {
             rec.validate()?;
@@ -344,6 +367,54 @@ fn apply_op(tx: &mut MemoryState, op: RosettaWriteOp, new_gen: u64) -> Result<()
         }
     }
     Ok(())
+}
+
+/// Groups the append-only parent-link history by child LEI, keeping append order.
+fn parent_history(rows: &[ParentLinkRow]) -> HashMap<&Lei, Vec<&GleifParentLinks>> {
+    let mut out: HashMap<&Lei, Vec<&GleifParentLinks>> = HashMap::new();
+    for row in rows {
+        out.entry(&row.lei).or_default().push(&row.links);
+    }
+    out
+}
+
+/// Latest link of one level with `link.known_at <= at` (a later append wins a tie);
+/// none gives the default `NoReportedParent` link with no exception.
+fn latest_link_at<'a>(
+    history: impl Iterator<Item = &'a GleifParentLink>,
+    at: Timestamp,
+) -> GleifParentLink {
+    let mut best: Option<&GleifParentLink> = None;
+    for link in history {
+        if link.known_at <= at && best.is_none_or(|b| link.known_at >= b.known_at) {
+            best = Some(link);
+        }
+    }
+    best.cloned().unwrap_or_default()
+}
+
+/// Derives the parents of one entity VERSION from the history known at `version.known_at`
+/// (no look-ahead: a superseded version keeps the parents known when it was written).
+fn derived_parents(history: &[&GleifParentLinks], at: Timestamp) -> GleifParentLinks {
+    GleifParentLinks {
+        direct: latest_link_at(history.iter().map(|l| &l.direct), at),
+        ultimate: latest_link_at(history.iter().map(|l| &l.ultimate), at),
+    }
+}
+
+fn with_derived_parents(
+    row: &EntityProfile,
+    history: &HashMap<&Lei, Vec<&GleifParentLinks>>,
+) -> EntityProfile {
+    let mut out = row.clone();
+    out.parents = row
+        .lei
+        .as_ref()
+        .and_then(|lei| history.get(lei))
+        .map_or_else(GleifParentLinks::default, |h| {
+            derived_parents(h, row.known_at)
+        });
+    out
 }
 
 fn validate_constraints(tx: &MemoryState) -> Result<(), CoreError> {
@@ -524,5 +595,163 @@ mod tests {
             block_on(store.snapshot()).unwrap().generation,
             Generation(2)
         );
+    }
+
+    fn ts(s: &str) -> Timestamp {
+        s.parse().unwrap()
+    }
+
+    fn lei(s: &str) -> Lei {
+        Lei::parse(s).unwrap()
+    }
+
+    fn profile(child: &Lei, name: &str, at: Timestamp) -> EntityProfile {
+        EntityProfile {
+            entity_key: EntityKey::from_canonical_id("lei", child.as_str()),
+            open_data_id: None,
+            lei: Some(child.clone()),
+            cnpj: None,
+            cvm_code: None,
+            sec_cik: None,
+            legal_name: name.into(),
+            jurisdiction: Some("BR".into()),
+            registration_status: None,
+            parents: GleifParentLinks::default(),
+            sanctions: None,
+            state: ResolutionState::DeterministicVerified,
+            known_at: at,
+            superseded_known_at: None,
+        }
+    }
+
+    fn known_parent(parent: &Lei, at: Timestamp) -> GleifParentLinks {
+        let link = GleifParentLink {
+            relationship: ParentRelationship::KnownParent {
+                parent_lei: parent.clone(),
+                relationship_type: crate::entity::ParentRelationType::DirectConsolidation,
+            },
+            reporting_exception: None,
+            known_at: at,
+        };
+        GleifParentLinks {
+            direct: link.clone(),
+            ultimate: link,
+        }
+    }
+
+    fn entity_at(snap: &RosettaSnapshot, known_at: Timestamp) -> &EntityProfile {
+        snap.entities
+            .iter()
+            .find(|e| e.known_at == known_at)
+            .unwrap()
+    }
+
+    #[test]
+    fn append_parent_links_is_history_only_and_parents_are_derived_per_version() {
+        let child = lei("HWUPKR0MPOU8FGXBT394");
+        let parent = lei("5493001KJTIIGC8Y1R12");
+        let (t1, t2, t3) = (
+            ts("2025-01-01T00:00:00Z"),
+            ts("2025-02-01T00:00:00Z"),
+            ts("2025-03-01T00:00:00Z"),
+        );
+        let store = MemoryRosettaStore::new();
+        let g1 = block_on(
+            store.apply(RosettaWriteBatch(vec![RosettaWriteOp::PutEntityVersion {
+                at: t1,
+                profile: profile(&child, "Child SA", t1),
+            }])),
+        )
+        .unwrap();
+
+        // Links learned at t2 without a new version: no version is mutated, and the t1
+        // version does not see links that became known after it (no look-ahead).
+        let g2 =
+            block_on(
+                store.apply(RosettaWriteBatch(vec![RosettaWriteOp::AppendParentLinks {
+                    lei: child.clone(),
+                    links: known_parent(&parent, t2),
+                }])),
+            )
+            .unwrap();
+        let snap = block_on(store.snapshot()).unwrap();
+        assert_eq!(snap.entities.len(), 1);
+        assert_eq!(entity_at(&snap, t1).parents, GleifParentLinks::default());
+        assert!(entity_at(&snap, t1).superseded_known_at.is_none());
+
+        // An AppendParentLinks-only batch still reaches a remote index: delta_since(g1)
+        // re-sends the child's current entity version.
+        let delta = block_on(store.delta_since(g1)).unwrap();
+        assert_eq!(delta.generation, g2);
+        assert_eq!(delta.entities.len(), 1);
+        assert_eq!(delta.entities[0].known_at, t1);
+        assert!(block_on(store.delta_since(g2)).unwrap().entities.is_empty());
+
+        // The provider pattern: links + a new version at the same instant.
+        block_on(store.apply(RosettaWriteBatch(vec![
+            RosettaWriteOp::AppendParentLinks {
+                lei: child.clone(),
+                links: known_parent(&parent, t3),
+            },
+            RosettaWriteOp::PutEntityVersion {
+                at: t3,
+                profile: profile(&child, "Child S.A.", t3),
+            },
+        ])))
+        .unwrap();
+        let snap = block_on(store.snapshot()).unwrap();
+        let v1 = entity_at(&snap, t1);
+        let v3 = entity_at(&snap, t3);
+        assert_eq!(v1.superseded_known_at, Some(t3));
+        assert_eq!(
+            v1.parents,
+            GleifParentLinks::default(),
+            "superseded version gained parents learned later"
+        );
+        assert_eq!(v3.parents, known_parent(&parent, t3));
+        assert!(v3.superseded_known_at.is_none());
+
+        // Point-in-time view through the index.
+        let idx = crate::rosetta::RosettaIndex::from_snapshot(snap).unwrap();
+        assert_eq!(
+            idx.entity_profile_at(&child, t2).unwrap().parents,
+            GleifParentLinks::default()
+        );
+        assert_eq!(
+            idx.entity_profile_at(&child, t3)
+                .unwrap()
+                .parents
+                .direct
+                .relationship,
+            ParentRelationship::KnownParent {
+                parent_lei: parent,
+                relationship_type: crate::entity::ParentRelationType::DirectConsolidation,
+            }
+        );
+    }
+
+    #[test]
+    fn parent_link_with_parent_and_exception_rolls_back_the_batch() {
+        let child = lei("HWUPKR0MPOU8FGXBT394");
+        let parent = lei("5493001KJTIIGC8Y1R12");
+        let t1 = ts("2025-01-01T00:00:00Z");
+        let store = MemoryRosettaStore::new();
+        let mut bad = known_parent(&parent, t1);
+        bad.direct.reporting_exception =
+            Some(crate::rosetta::gleif::ParentReportingException::NaturalPersons);
+        let res = block_on(store.apply(RosettaWriteBatch(vec![
+            RosettaWriteOp::PutEntityVersion {
+                at: t1,
+                profile: profile(&child, "Child SA", t1),
+            },
+            RosettaWriteOp::AppendParentLinks {
+                lei: child,
+                links: bad,
+            },
+        ])));
+        assert!(res.is_err());
+        let snap = block_on(store.snapshot()).unwrap();
+        assert_eq!(snap.generation, Generation(0));
+        assert!(snap.entities.is_empty());
     }
 }
