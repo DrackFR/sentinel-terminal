@@ -5,7 +5,7 @@
 - **Execution Wave:** `Wave 3 — Milestone M1 (Parallel — SPEC-0006 ∥ SPEC-0007 ∥ SPEC-0020 M1, after the sequential SPEC-0011 kickoff)`; `Milestone M2 (narrow follow-up PR on this Spec, after SPEC-0006 merges and before Wave 4: Tauri window-chrome config + shared Perspective engine, §2, §4.15)`
 - **Model Routing (Implementer):** `Claude Opus 5.5 (high effort)` *(alternate: Antigravity Gemini 4 Neon)*
 - **Model Routing (Reviewer):** `Claude Opus 5.5 (high)`, independent clean context (never the implementing session)
-- **Depends On:** `SPEC-0005` *(merged shell; its frozen contracts stay frozen)*, `SPEC-0011` *(merged first: catalog domain rename, the `widgets/*/index.ts` pack discovery in `bootstrap.ts`, the identity-resolution hook `Registry.resolveIdentity?` and the no-undo `LayoutManager` resolution method)*, **Architect precondition P1** *(the shell prototypes `docs/design/ui-2.0/screens/00-components.html`, `01-launchpad.html`, `02-launchpad-ultrawide.html` (3440×1440), `03-new-tab.html`, their captures `docs/design/ui-2.0/png/00..03-*.png`, `README.md`, `base.css` and the prototype fonts are committed on `main` before the branch is cut; **satisfied**: prototypes 00–22 are on `main`)*, **Architect precondition P1b** *(`02-launchpad-ultrawide.html` draws 13 panels on one page, which breaks the 12-panel cap of `apps/desktop/AGENTS.md` §5; the Architect redraws it with 12 panels, the `ALRT` form becoming a popover, before the branch is cut; Q7; **satisfied** by PR #10)*. **M2 only:** `SPEC-0006` merged, and the pre-Wave-4 npm chore (`@finos/perspective*`, `apache-arrow`) on `main`
+- **Depends On:** `SPEC-0005` *(merged shell; its frozen contracts stay frozen)*, `SPEC-0011` *(merged first: catalog domain rename, the `widgets/*/index.ts` pack discovery in `bootstrap.ts`, the identity-resolution hook `Registry.resolveIdentity?` and the no-undo `LayoutManager` resolution method)*, **Architect precondition P1** *(the shell prototypes `docs/design/ui-2.0/screens/00-components.html`, `01-launchpad.html`, `02-launchpad-ultrawide.html` (3440×1440), `03-new-tab.html`, their captures `docs/design/ui-2.0/png/00..03-*.png`, `README.md`, `base.css` and the prototype fonts are committed on `main` before the branch is cut; **satisfied**: prototypes 00–22 are on `main`)*, **Architect precondition P1b** *(`02-launchpad-ultrawide.html` draws 13 panels on one page, which breaks the 12-panel cap of `apps/desktop/AGENTS.md` §5; the Architect redraws it with 12 panels, the `ALRT` form becoming a popover, before the branch is cut; Q7; **satisfied** by PR #10)*. **M2 only:** `SPEC-0006` merged, and the pre-Wave-4 npm chore (`@perspective-dev/client`, `@perspective-dev/viewer`, `@perspective-dev/viewer-datagrid`, `@perspective-dev/server`, `apache-arrow`; A3.1) on `main`
 - **Target Subsystem(s):** `apps/desktop` (WebView shell, design tokens and fonts, shared UI kit, command palette view, Tauri window chrome)
 - **Branch / Worktree Convention:** `feat/spec-0020-terminal-ui-2` in worktree `../sentinel-spec-0020`
 - **Architectural References:** `docs/design/ui-2.0/DESIGN.md`, `docs/design/ui-2.0/tokens.css`, `apps/desktop/AGENTS.md` (§2 "UI 2.0" is authoritative), `docs/architecture/02-engineering-governance-and-ui.md` (UI governance; its "Obsidian & Brushed Silver" section is superseded), `docs/research/2026-12-07-personalbb-port-audit.md` (items P-23, P-25, P-27, P-29; §6 license alerts; §7 lessons)
@@ -31,6 +31,110 @@
 > - **A2.6 — Panel header title next to a visible selector (§4.6; issue #30 item v22).** The dispatcher's `PanelSpec.title` for a security command is `<SYMBOL> <CODE>` (`command-bar/dispatcher.ts:53`, protected), and the header shows `displayOverride.title ?? state.title` (`shell/PanelView.ts:348`), so `AAPL DES` reads "AAPL DES" next to an "AAPL" selector. *The §4.6 header "Title" rule is extended in place:* the visible title becomes the function title, and the panel `aria-label` becomes `<chip> <SYMBOL> <function title>` so the accessible name still carries the security. Prototype 04 reads "Description"; the catalog title differs from it the way §7 sanctioned-deviation item 9 records.
 > - **A2.7 — "Open in this tab" (§4.11 recent screens; issue #30 item v13).** `NewTabPage.ts:526` tags the first recent row "Open in this tab", and every row opens into the current tab, as §4.11 says. The prototype's "Open in tab 1" means "already open in tab 1", which needs a tab-to-screen link that `workspace.ts` does not track. Kept as is; §4.11 now names the tag, and the §7 list records it (item 14).
 > - **A2.8 — Sanctioned deviations from the prototypes (new list under §7 "Stage-gate process checks"; issue #30 items v21, v9, v11, v14-v20, vc1, vc2, v3, v5, v6, v8, v13).** The 18-item list lives in §7, so the reviewer records these as known, not as merge-blocking deviations. Each item names the rule that mandates it and the owner that may change it.
+
+> **Amendment A3 (2026-12-09, Architect — Wave 4 screens unblock; audited against `main` @ `441e81f`):** the body is corrected in place (header "M2 only", §2 M2 hygiene, §4.15, §6 `DOM_HYGIENE_OK`, §7 M2 engine item). This block lists every change and why. The closed boundary changes in one place: the fix round adds one test of `src/__tests__/static-invariants.test.ts` to the M2 list (A3.1).
+> - **A3.1 — Erratum: Perspective 5.x packages and API (header, §4.15, §6, §7).**
+>   - *Names.*
+>     - Upstream deprecated `@finos/perspective`, `@finos/perspective-viewer` and `@finos/perspective-viewer-datagrid`: "This package is no longer maintained. Please upgrade to @perspective-dev/client".
+>     - Their successors are `@perspective-dev/client`, `@perspective-dev/viewer` and `@perspective-dev/viewer-datagrid`, version 5.x (5.12.0 on 2026-12-09).
+>     - The engine binary ships in `@perspective-dev/server`, a dependency of the client. §4.15 imports its `.wasm` file, so the npm chore declares it directly too, at the same version.
+>     - Every Perspective package on a page must be the same `major.minor`, because `init()` throws otherwise.
+>   - *API changes the §4.15 sketch relies on.* Checked against the 5.12.0 package types and the upstream bundling guide (`perspective-dev.github.io/guide/how_to/javascript/importing.html`).
+>     - **Explicit registration.** WebAssembly is no longer loaded implicitly. The binaries must be registered for the whole page before the first `worker()`, and the `viewer` binary also backs every `Client`. §4.15 registers the `viewer` binary through the viewer's `init_client` and the wasm32 engine binary through the client's `init_server`, both fetched from same-origin Vite `?url` assets.
+>     - **No `fetch(` in the static checks except two calls.** The fetches above are the only exception, in two checks:
+>       - `DOM_HYGIENE_OK` (§6) exempts exactly `fetch(VIEWER_WASM_URL)` and `fetch(SERVER_WASM_URL)` in `src/ui/engines/perspective.ts`.
+>       - The "no direct networking" test in `src/__tests__/static-invariants.test.ts` (line 58 on `main`) also covers that file. Its exemption is identical: those two calls, that one file. *Fix round 2026-12-09:* that one test is added to M2's closed list (§2). The other option, a registration form without a literal `fetch(`, was rejected, because it would hide the network call from both checks instead of naming it.
+>       - Every other `fetch(` stays forbidden.
+>     - **Viewer glue passed explicitly (fix round 2026-12-09).**
+>       - *The problem.* `@perspective-dev/viewer` 5.12.0 installs its runtime provider at module load (`provide_viewer_runtime`, `dist/esm/perspective-viewer.js`). That provider wraps the inlined wasm-bindgen glue in a `Blob` and runs `import(blobUrl)` unless the glue module was passed as the second argument of the viewer's `init_client(wasm, wasm_module?)` (typed in `dist/esm/bootstrap.d.ts`). Registering a `viewer` binary makes the registry's `init()` await that runtime, so without the glue argument `acquirePerspective()` would reject in Tauri under any CSP without `blob:` in `script-src`.
+>       - *The fix.* §4.15 imports `@perspective-dev/viewer/dist/wasm/perspective-viewer.js` (exported through the package's `"./dist/*"` entry; its default export is the wasm-bindgen `__wbg_init`) and passes it as that second argument.
+>       - *Residual object URL.* The viewer still creates an object URL for its inlined glue and stores it for `get_worker_url()`. What the evidence shows: the 5.12.0 glue has no `Worker` constructor import, and with the glue passed, the bundle code we read neither imports nor runs that URL. A consumer could still read it through `get_worker_url()`, and no Sentinel code calls that (pack rules, §4.15). If any code did run it, A4's CSP (no `blob:` in `script-src` or `worker-src`) would block it.
+>     - **Bounded worker start (round 2).** `worker()` resolves only on the worker's first message and attaches its own `onerror` only after it. So a worker that never loads or whose engine init throws would hang `acquirePerspective()`. §4.15 now creates the worker itself, listens for `error`/`messageerror` before handing it over, and races the handshake against a 30 s timeout. A failure terminates the worker and rejects with a fixed `Error`, and §7 tests both the `error` and the silent case.
+>     - **Load order (fix round 2026-12-09).** `init_client({ viewer })` throws "viewer wasm was registered, but @perspective-dev/viewer is not loaded" unless the viewer module ran first. The engine therefore dynamically imports `@perspective-dev/viewer` and `@perspective-dev/viewer-datagrid` (plugin registration) itself, registers the binaries after both, and awaits the registration before `worker(...)`. Packs never depend on import order.
+>     - **Own same-origin worker.** `worker()` with no argument starts the engine in a `blob:` URL worker built from inlined source. If that fails, it falls back to running the source on the main thread through `Function()`. Both are outside the production CSP. The engine therefore passes its own same-origin worker, `worker(Promise.resolve(new PerspectiveServerWorker()))`.
+>       - `PerspectiveServerWorker` is the default export of the Vite import `@perspective-dev/client/dist/cdn/perspective-server.worker.js?worker`: a separate same-origin chunk, built from a self-contained script with no imports and no fetch.
+>       - The query-suffix form is used because Vite resolves a bare package path only through its module resolver. `new Worker(new URL("@perspective-dev/…", import.meta.url))` would be read as a path relative to the importing file.
+>       - `?worker&inline` is forbidden: it inlines the worker as base64 and starts it from a `blob:`/`data:` URL. So is any other inline or `blob:` worker.
+>     - **Lease type and shutdown.** The lease type is `Client` from `@perspective-dev/client`, and `client.terminate()` stops the worker.
+>     - **`viewer.load()` and `table.update()`.** `viewer.load()` accepts a `Table`, as in 3.x, or a `Client` followed by `viewer.restore({ table })`. `table.update()` still takes an Arrow `ArrayBuffer`. The client copies each request before it posts it to the worker, so the caller's buffer is not detached (SPEC-0008 §4.5 and §7 are corrected to match, SPEC-0008 A3.2).
+>     - **Embedded LLM agent.** `<perspective-viewer>` 5.x embeds an LLM agent (`agentConfig`, `agentPrompt`, with presets for remote chat-completions APIs). No Sentinel code calls it, and the CSP lists no remote origin, so it cannot reach one.
+>   - *Not covered by this erratum.* Compiling WebAssembly inside the Tauri window needs `'wasm-unsafe-eval'` in `script-src`, and the viewer's inline style attributes need `style-src-attr 'unsafe-inline'`. The production CSP has neither today. Those changes are the **PROPOSED** Amendment A4, not part of this erratum.
+>   - *Bundling.*
+>     - The Perspective modules load through a dynamic `import()` inside `acquirePerspective()`, so they form their own chunk outside the §5 shell budget.
+>     - The `viewer` binary is about 2.1 MB and the wasm32 `server` binary about 2.7 MB. The Memory64 binary is not registered.
+>     - The upstream guide asks Vite to build with `target: 'esnext'`. `apps/desktop` has no `vite.config.*`, and no M2 path adds one. If `npm run build` fails on the Perspective modules, the implementer stops with `BLOCKED: vite target`, and the Architect amends the boundary.
+>   - **License gate: decided, option (a) (Tech Lead, PR #57, 2026-12-09; the owner may overrule).**
+>     - *Finding.* Every 4.x and 5.x release of `@perspective-dev/viewer` depends on `pro_self_extracting_wasm` (Apache-2.0), which pulls `leb128` 0.0.5 and `buffer-pipe` 0.0.3, both MPL-2.0 (npm registry metadata, read 2026-12-09).
+>     - *Decision.* A per-package MPL-2.0 exception for exactly `leb128` and `buffer-pipe`, unmodified, on the same rationale as the `deny.toml` per-crate MPL-2.0 exceptions: weak, file-level copyleft, with no obligation on Sentinel's own source. S6 bans only GPL/AGPL/LGPL. It is recorded in the PR #57 body. The distributed desktop bundle's third-party notice must point to the upstream source of both packages (MPL-2.0 §3.2). Any modification of them, or any other MPL package, needs a new decision.
+>     - *State on `main`.* PR #57 (merged, 4571f26) pins `@perspective-dev/client`, `@perspective-dev/server`, `@perspective-dev/viewer` and `@perspective-dev/viewer-datagrid` at exactly 5.12.0. `@perspective-dev/server` is declared directly, as §4.15 requires. The deprecated `@finos/*` 3.7.1 set is not used.
+> - **A3.2 — One engine, M2 first (§4.15; Tech Lead routing decision, 2026-12-09).**
+>   - *Problem.* SPEC-0008 §2/§4.0 and SPEC-0021 §2/§4.0.1 allowed a pack to branch without M2 and ship its own worker. That contradicted §2 ("M2 … must merge before any Wave 4 widget pack branches") and §4.15.
+>   - *Fix.* Both packs now treat M2 as a hard prerequisite and have no pack-local engine (SPEC-0008 A3.2, SPEC-0021 A1.2). SPEC-0023 `IDEA` uses the same engine (SPEC-0023 A1.1).
+>   - *Body change.* §4.15 drops its "when this module exists" escape.
+>   - *Owner question.* Q8 stays open for the owner. These edits follow its recommendation.
+> - **A3.3 — SPEC-0011 A2 now exists (§3).**
+>   - *Where it lives.* The consolidated catalog amendment cited in §3, §4.14 and the §7 sanctioned deviations 10–11 is SPEC-0011 A2, unit A2-b (§4.8.6 there).
+>   - *Context members.* SPEC-0011 A2 freezes the optional `WidgetMountContext` members C3–C5 (unit A2-a) and names this Spec as the owner of their shell wiring. That wiring is a later SPEC-0020 follow-up amendment, not M1 or M2 (§3), and widgets feature-detect the members until then.
+>   - *C7.* C7 `paintSparkline` was delivered by M1.
+> - **A3.4 — M2 merge gate (§2 hygiene; Tech Lead decision, fix round 2026-12-09).**
+>   - *Gate.* M2 merges only when both of these hold:
+>     - (1) Amendment A4, or a revision of it, is signed off by the owner and the Tech Lead and applied in the M2 diff;
+>     - (2) A4's §7 check passes on a `tauri build` binary, with zero `securitypolicyviolation` events and the effective CSP recorded in the PR.
+>   - *Why.* The packs would otherwise branch on an engine that cannot start in Tauri.
+>   - *Not affected.* The gate binds this Spec's merge. It does not approve A4: A4 stays PROPOSED until both sign it off.
+>   - *Defence in depth.* The packs render a deterministic "Grid engine unavailable" state if `acquirePerspective()` rejects anyway (SPEC-0008 A3.4, SPEC-0021 A1.4, SPEC-0023 A1.2, SPEC-0024 A2).
+
+> **Amendment A4 — PROPOSED, NOT APPROVED (2026-12-09, Architect; needs owner and Tech Lead sign-off, and MUST NOT be implemented before both sign it off):** the production CSP that the M2 shared Perspective engine (§4.15) needs inside the Tauri window. It stays inside M2's closed boundary (`tauri.conf.json` is already an M2 path). Until sign-off the CSP text of the body does not change: the §2 directive list, §4.2, the §6 CSP assertions and §7 keep their current text, and this block holds the exact text to apply. The §2 merge gate of A3.4 is a separate Tech Lead decision.
+> - **Why the current CSP blocks the engine.** The production `app.security.csp` on `main` @ `441e81f` is `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`. §4.2 adds only `font-src 'self'`. With the A3.1 design, these things fail:
+>   1. *WebAssembly compilation.* Both binaries pass through stage 0 on the main thread: the registry runs their self-extracting wrapper with `WebAssembly.instantiateStreaming` (`registry.js`, 5.12.0). The viewer runtime then compiles `perspective-viewer.wasm` on the main thread, and the server bytes are transferred to the worker, which compiles the engine. Chromium (WebView2) blocks `WebAssembly.compile`/`instantiate` when `script-src` lacks `'wasm-unsafe-eval'`. The Tauri 2 CSP guide (`v2.tauri.app/security/csp`) also says a WebAssembly frontend must "include `'wasm-unsafe-eval'` as a `script-src`".
+>   2. *Fetching the binaries.* `init()` receives `fetch(VIEWER_WASM_URL)` and `fetch(SERVER_WASM_URL)`, which are same-origin bundle assets. `connect-src` is set explicitly, so it does not fall back to `default-src 'self'`, and today it admits only the IPC endpoints.
+>   3. *Content type (round 2).* `instantiateStreaming` requires the `.wasm` responses to be served as `application/wasm`. Tauri's asset protocol has no `.wasm` extension mapping (`tauri-utils` `MimeType`). It reaches `application/wasm` only by sniffing the bytes, and the fallback for unknown content is `text/html`. If stage 0 fails, the 5.12.0 registry logs "Stage 0 wasm loading failed, skipping" and the engine does not start. The §7 check therefore records the `Content-Type` of both `.wasm` responses.
+>   4. *Worker.* The engine's worker is a same-origin bundle file (A3.1). `worker-src` falls back to `child-src` and then to `script-src 'self'`, so the worker is already allowed. An explicit `worker-src 'self'` pins that, so a later `script-src` change cannot widen workers, and it states that `blob:` workers are excluded.
+>   5. *Inline style attributes (fix round 2026-12-09).* The viewer's Yew components render inline `style` attributes. The clean-context review of the upstream v5.12.0 sources found, for example, `<regular-layout style={title_style}>` in `components/main_panel/render.rs`. `style-src 'self'` blocks those attributes. Its constructable stylesheets (`adoptedStyleSheets`/`replaceSync`) and CSSOM writes (`style.setProperty`, `style.cssText`) are not affected.
+> - **Proposed exact CSP** (production `app.security.csp`, replacing the §4.2 result):
+>   `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; style-src-attr 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; worker-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`
+>   Compared with `main`, it adds `'wasm-unsafe-eval'` to `script-src`, `style-src-attr 'unsafe-inline'` (fix round), `font-src 'self'` (already in §4.2), `'self'` to `connect-src`, and `worker-src 'self'`. Nothing else changes; in particular `style-src` stays `'self'`.
+> - **Alternatives considered and not proposed.**
+>   - `'unsafe-eval'` also enables `eval`, `Function` and string timers. `'wasm-unsafe-eval'` is enough, because the engine needs only WebAssembly compilation.
+>   - `worker-src blob:` is needed only by the no-argument `worker()`, which A3.1 forbids. A `blob:` source would let any script that can build a Blob start a worker.
+>   - No remote origin is proposed: no CDN, no font or wasm host, and none of the LLM endpoints of the viewer's embedded agent.
+>   - `'unsafe-inline'` in `style-src` stays excluded (§4.2 rule). It would also admit injected `<style>` elements, whose selectors can read attribute values. `style-src-attr` is the narrower directive: it covers `style="…"` attributes only.
+>   - `'unsafe-hashes'` with per-attribute hashes is not workable, because the viewer computes its attribute values at runtime.
+>   - Inlining the binaries as base64 to avoid `connect-src 'self'` would add about 6.4 MB of JavaScript, parsed on every start.
+> - **Security rationale.**
+>   - `'wasm-unsafe-eval'` permits only WebAssembly compilation and instantiation. `script-src` still admits only bundled same-origin scripts.
+>   - `eval` and `Function` stay blocked. Perspective's single-threaded `Function()` fallback therefore fails closed, and `acquirePerspective()` rejects (§4.15).
+>   - `connect-src 'self'` adds only the app's own read-only asset origin (`http://tauri.localhost` on Windows, `tauri://localhost` elsewhere), which is not an exfiltration target. No remote origin is listed, so no remote binary can be fetched.
+>   - The residual risk is that code already running in the page could compile WebAssembly from bytes it holds. Such code can already run arbitrary script, so the added surface is small.
+>   - **`style-src-attr 'unsafe-inline'` (fix round).**
+>     - *No script.* A `style` attribute cannot run script in Chromium, which supports no CSS expressions or bindings.
+>     - *No remote fetch.* Any `url()` inside it is still governed by `img-src`/`font-src`, both `'self'` (plus `data:` for images), so it cannot fetch a remote resource or exfiltrate data.
+>     - *No selectors.* A `style` attribute holds no selectors, so it cannot read attribute values the way an injected `<style>` sheet could; `style-src 'self'` still blocks such sheets.
+>     - *Residual risk.* Restyling or overlaying UI through an attribute on injected markup, which already needs an HTML-injection flaw. §4.1 rule 9 and `DOM_HYGIENE_OK` forbid `innerHTML`-style writes in Sentinel code, and Sentinel's own code still may not write style attributes (rule 9 is unchanged).
+>   - **Tauri's injected nonces and hashes.**
+>     - *What Tauri does.* Tauri appends its own hashes and nonces to the script and style directives at build time (Tauri 2 CSP guide), and A4 changes none of that.
+>     - *Why it matters here.* Under CSP3, a nonce or hash in a directive makes `'unsafe-inline'` in that same directive ignored. A4 therefore keeps the attribute rule in its own directive, `style-src-attr`, and relies on Tauri adding nothing to it.
+>     - *How it is proved.* The §7 check below records the effective policy of the built page to prove that. If `style-src-attr` carries a nonce or hash there, the check fails, and A4 is revised with a new sign-off.
+> - **Text to apply on sign-off (not before).**
+>   - §2, M2 list, `tauri.conf.json` item: "the `font-src` / `style-src` directives of `app.security.csp`" becomes "the `script-src`, `style-src`, `style-src-attr`, `font-src`, `connect-src` and `worker-src` directives of `app.security.csp`, set to exactly the A4 string".
+>   - §4.2: "`app.security.csp` gains `font-src 'self'`" becomes "`app.security.csp` is exactly the A4 string". The §4.2 sentence "`style-src 'self'` is unchanged, and **no `'unsafe-inline'`** is added to `csp`" becomes "`style-src 'self'` is unchanged, and no `'unsafe-inline'` appears in `script-src` or `style-src`. The only `'unsafe-inline'` in `csp` is the A4 `style-src-attr` source". This replaces the earlier wording, which contradicted the A4 string (round 2).
+>   - §6 `WINDOW_CHROME_CONFIG_OK`: the two CSP assertions become one exact match, `assert csp == "<A4 string>", csp`. An exact match means `'unsafe-eval'`, `blob:` or a remote origin cannot slip in.
+>   - §7 (M2) gains a recorded, local, non-CI check that runs on a **`tauri build` binary only, on Windows**.
+>     - *Never `tauri dev`.* Dev differs in both directions: Vite injects `<style>` elements there, and the dev page runs under `devCsp`/Q3 rather than `csp`.
+>     - *Procedure.* In the built app, a fixture acquires the engine through `acquirePerspective()` and loads one table into a `<perspective-viewer>` with the Datagrid plugin.
+>     - *Record.* The record has three parts:
+>       - the **effective CSP of the built page** as delivered, including the hashes and nonces Tauri appended: the `Content-Security-Policy` response header of the index document in DevTools → Network, or the `<meta http-equiv="Content-Security-Policy">` content if Tauri injects one;
+>       - the count of `securitypolicyviolation` events from a document-level listener;
+>       - the `Content-Type` of both `.wasm` responses, which must be `application/wasm`.
+>     - *Worker-side violations.* A CSP violation inside the worker is not reported to the document's listener. The check therefore also requires `acquirePerspective()` to resolve: a worker-side violation surfaces as the bounded-start rejection of §4.15.
+>     - *Pass condition.* The check passes when the violation count is zero, `acquirePerspective()` resolves, `perspectiveWorkerCount() == 1`, both `.wasm` responses are `application/wasm`, and the effective policy equals the A4 string plus only Tauri's own hashes and nonces in `script-src`/`style-src`.
+>     - *On failure.* Any violation or difference stops the PR. The fix is then an A4 revision with a new sign-off, never a wider directive added in code.
+>   - `devCsp` stays governed by Q3. If Q3 is approved, the dev string carries the same additions plus Q3's `style-src 'self' 'unsafe-inline'`.
+> - **While A4 is pending.**
+>   - M2 may implement §4.2 and §4.15 as written. Inside the Tauri window, `acquirePerspective()` then rejects, because WebAssembly compilation is blocked.
+>   - The jsdom tests still pass, and so do Edge runs against `vite preview`, which serves no CSP. Neither proves the Tauri case.
+>   - M2 does **not** merge in that state. Per the Tech Lead's merge gate (A3.4), M2 merges only after A4 is signed off and applied, and only after the built-binary check above passes.
+> - **Platforms.** This reasoning covers WebView2 (Chromium), the v1 target. WebKit-based webviews (macOS, Linux) must pass the same §7 check before those targets ship.
 
 > **Relationship to SPEC-0005.** This Spec **replaces the SPEC-0005 visual layer and shell UX**: SPEC-0005 §4.1 (Obsidian tokens), the grid-tiling and top-bar parts of §4.2, the badge colors of §4.3 and the matching §7 items (Obsidian hex values, `--font-mono`, pinned pills, preset buttons). It **keeps, unchanged**:
 > - the frozen contracts in `apps/desktop/src/registry/contracts.ts` (SPEC-0005 §4.5 + A2, plus the SPEC-0011 identity shapes);
@@ -95,6 +199,7 @@ The implementing agent is authorized to create or modify **ONLY** the paths belo
 - `apps/desktop/src-tauri/capabilities/window-chrome.json` *(new)*
 - `apps/desktop/src/ui/engines/**` *(new: the shared Perspective engine, §4.15)*
 - `apps/desktop/src/__tests__/window-chrome-config.test.ts`, `apps/desktop/src/__tests__/perspective-engine.test.ts` *(new)*
+- `apps/desktop/src/__tests__/static-invariants.test.ts` *(A3.1, fix round: ONLY the "no direct networking" test. For `ui/engines/perspective.ts` alone, the two calls `fetch(VIEWER_WASM_URL)` and `fetch(SERVER_WASM_URL)` are removed from the text before matching, exactly as in `DOM_HYGIENE_OK` (§6). Every other test in the file, including the SPEC-0011 bootstrap-glob assertions, stays byte-identical)*
 
 **Test-adaptation rule (binding).** Two kinds of existing test assertions are behavioral contracts that must survive: the command-bar items in `correction-round-2/3.test.ts` and `command-bar-ui.test.ts`, and the D5 / identity items in `freshness.test.ts`, `correction-round-2/3.test.ts` and `registry-widget.test.ts`.
 - They may be edited **only** for renamed selectors, renamed shell APIs, or the grid→launchpad geometry change. The same rule covers the SPEC-0011 identity-resolution assertions of `identity-hook.test.ts` (one undo entry per opened panel, no undo entry for the resolution, closed or re-symboled panels untouched, rejecting resolvers change nothing and log no symbol).
@@ -118,7 +223,7 @@ The implementing agent is authorized to create or modify **ONLY** the paths belo
 > - Create worktree `../sentinel-spec-0020` on `feat/spec-0020-terminal-ui-2` from an up-to-date `main` that already contains SPEC-0011 and precondition P1.
 > - Push the branch and open a **draft PR** at the start, before the first substantive commit.
 > - Commit **and push** after every coherent increment, in this order: tokens+fonts → window chrome (WebView side) → geometry (A1) → layout model → launchpad view → panel chrome + freshness popover → tabs+persistence → ranking (A1) → palette/new-tab/status bar → UI kit → demo + e2e → smoke gate (A1). CI runs on the PR.
-> - **M2** is a second branch `feat/spec-0020-m2-window-chrome-engines` (worktree `../sentinel-spec-0020-m2`), cut from `main` after SPEC-0006 merges and after the pre-Wave-4 npm chore; it carries only the M2 paths, has its own draft PR, and must merge before any Wave 4 widget pack branches.
+> - **M2** is a second branch `feat/spec-0020-m2-window-chrome-engines` (worktree `../sentinel-spec-0020-m2`), cut from `main` after SPEC-0006 merges and after the pre-Wave-4 npm chore; it carries only the M2 paths, has its own draft PR, and must merge before any Wave 4 widget pack branches. It merges only after the A3.4 gate is met: A4 signed off and applied, and the built-binary CSP check passed.
 > - Attach the four captures and the perf output to the PR description.
 > - Review happens on the PR diff. Merge goes through the PR after the human stage-gate.
 > - Never commit `Cargo.lock` or `docs/progress.*`. Never run repo-wide formatters.
@@ -134,6 +239,7 @@ The implementing agent is authorized to create or modify **ONLY** the paths belo
 - **Catalog and registry changes:**
   - new catalog commands or aliases (none are added here; the UI 2.0 codes arrive through the consolidated catalog amendment, SPEC-0011 A2, before Wave 4). Until then, New-tab suggestions and demo panels whose code is absent from the catalog follow the rules of §4.11 and §4.14;
   - any edit to `registry/contracts.ts` or `bootstrap.ts`;
+  - wiring the optional SPEC-0011 A2 context members C3–C5 (`openFunction`, `userState`, `resolveIdentity`, `openExternalUrl`, `requestMaximize`) into the `WidgetMountContext` the shell builds *(a later SPEC-0020 follow-up amendment, not M1 or M2; A3.3)*;
   - the `widgets/*/index.ts` pack glob *(SPEC-0011)*.
 - **Multi-window and native OS integration:**
   - native pop-out windows ("Detach" ships disabled, §4.6; Q4);
@@ -1058,10 +1164,10 @@ Before the capture, the harness awaits `document.fonts.ready` and the panel sett
 
 ### 4.15 Shared Perspective engine (M2, `src/ui/engines/perspective.ts`)
 
-Every widget pack (SPEC-0008 `QM`, SPEC-0021 grids, SPEC-0023 `IDEA`, SPEC-0024 `PORT`) uses **one** Perspective worker per app, so RAM stays inside the 1,500 MB ceiling. Packs never start their own worker when this module exists.
+Every widget pack (SPEC-0008 `QM`, SPEC-0021 grids, SPEC-0023 `IDEA`, SPEC-0024 `PORT`) uses **one** Perspective worker per app, so RAM stays inside the 1,500 MB ceiling. Packs never start their own Perspective worker. M2 merges before any of them branches (A3.2).
 ```ts
-export interface PerspectiveLease { readonly client: import("@finos/perspective").Client; release(): void } // idempotent release
-/** Lazily starts the single Perspective worker on the first acquire; ref-counted; terminates it 30 s after the last release.
+export interface PerspectiveLease { readonly client: import("@perspective-dev/client").Client; release(): void } // idempotent release
+/** Lazily starts the single Perspective worker on the first acquire; ref-counted; terminates it (client.terminate()) 30 s after the last release.
  *  Never rejects silently: a start failure rejects every pending acquire with an Error whose message has no user data. */
 export function acquirePerspective(): Promise<PerspectiveLease>;
 /** perspective-viewer CSS custom properties mapped to UI 2.0 tokens (header --surface-2, 11px uppercase at 40 %, 20px rows,
@@ -1071,6 +1177,58 @@ export function perspectiveWorkerCount(): number;   // test/telemetry hook (0 or
 ```
 - The theme map lives in `src/ui/engines/perspective.css`, token variables only (static rules 1–8 apply).
 - The module is imported only by widget packs; the shell itself never acquires it.
+- **Startup (A3.1 and its fix round, Perspective 5.12.0).** The exact sequence:
+  ```ts
+  // static imports of perspective.ts: two same-origin asset URLs and the worker constructor only
+  import VIEWER_WASM_URL from "@perspective-dev/viewer/dist/wasm/perspective-viewer.wasm?url";
+  import SERVER_WASM_URL from "@perspective-dev/server/dist/wasm/perspective-server.wasm?url";
+  import PerspectiveServerWorker from "@perspective-dev/client/dist/cdn/perspective-server.worker.js?worker";
+
+  // once per page (memoized; a failure rejects every pending acquire, and later acquires reject with the same error until reload)
+  const [psp, viewer] = await Promise.all([import("@perspective-dev/client"), import("@perspective-dev/viewer")]);
+  await import("@perspective-dev/viewer-datagrid");                         // registers the Datagrid plugin
+  const viewerGlue = await import("@perspective-dev/viewer/dist/wasm/perspective-viewer.js");
+  await viewer.init_client({ viewer: fetch(VIEWER_WASM_URL) }, viewerGlue);  // glue passed: no blob: import()
+  psp.init_server(fetch(SERVER_WASM_URL));                                  // wasm32 only; Memory64 not registered
+
+  // on every worker start (the first acquire, and the first acquire after a 30 s idle termination)
+  const ENGINE_START_TIMEOUT_MS = 30_000;
+  const w = new PerspectiveServerWorker();                                  // created by the engine, never by psp
+  let onFail!: () => void;
+  const failed = new Promise<never>((_, reject) => { onFail = () => reject(new Error("perspective engine failed to start")); });
+  w.addEventListener("error", onFail);                                      // attached BEFORE w is handed to psp
+  w.addEventListener("messageerror", onFail);
+  const timer = setTimeout(onFail, ENGINE_START_TIMEOUT_MS);
+  let client: Client;
+  const started = psp.worker(Promise.resolve(w));
+  try {
+    client = await Promise.race([started, failed]);
+  } catch {
+    w.terminate();
+    started.then((late) => late.terminate(), () => undefined);              // a late handshake is never leased
+    throw new Error("perspective engine failed to start");                  // fixed message, no user or vendor text
+  } finally {
+    clearTimeout(timer);
+    w.removeEventListener("error", onFail);
+    w.removeEventListener("messageerror", onFail);
+  }
+  ```
+- **Bounded worker start (round 2).**
+  - *The hang.* In 5.12.0, `worker()` posts `{ cmd: "init" }` and resolves only on the worker's first message. Its own `onerror` is attached only after that handshake. A worker script that fails to load (404, CSP) or an engine whose async init throws (instantiate failure, out of memory) would therefore leave `psp.worker(...)` pending forever.
+  - *The fix.* The engine creates the `Worker`, attaches `error` and `messageerror` listeners before handing it over, and races the handshake against them and a 30 s timeout.
+  - *On failure.* It calls `w.terminate()` and rejects every pending acquire with the fixed `Error("perspective engine failed to start")`, which the packs' "Grid engine unavailable" states rely on (A3.4).
+  - *A late handshake.* If the race is lost to the timeout and the handshake still arrives later, that late client is terminated at once (`client.terminate()`) and never leased.
+  - *Why 30 s.*
+    - A cold start (both binaries read from the local asset protocol, stage 0 decompression on the main thread, then compilation of the about 2.7 MB engine binary in the worker) takes seconds even on slow hardware, so 30 s means a real failure, not a slow machine.
+    - It equals the 30 s idle-termination window, so a stuck start never outlives an idle engine.
+    - It equals the 30 s DataHub silence threshold after which a panel already shows `S`.
+  - The asset URLs are same-origin, never a CDN.
+  - `init_client` and `init_server` run exactly once per page. The registry keeps both registrations across worker restarts.
+  - The engine never calls `worker()` without an argument, never omits the glue argument, and never uses `?worker&inline`. So no `blob:` script, no `blob:` worker and no `Function()` fallback exist.
+- **Pack rules (A3.1).**
+  - Packs never call `init`, `init_client`, `init_server`, `worker` or `get_worker_url`, and never depend on import order. The engine has already loaded `@perspective-dev/viewer` and `@perspective-dev/viewer-datagrid`.
+  - Packs create a `<perspective-viewer>` only after `acquirePerspective()` resolves.
+  - No code calls the viewer's `agentConfig` or `agentPrompt`.
 
 ---
 
@@ -1109,7 +1267,7 @@ npm --prefix apps/desktop run test
 npm --prefix apps/desktop run build
 python3 -c "import pathlib, re; root=pathlib.Path('apps/desktop/src'); skip=lambda p: '__tests__' in p.parts or p.parts[3] in ('ipc','widgets'); bad=[str(p) for p in root.rglob('*') if p.is_file() and p.suffix in {'.ts','.css'} and not skip(p) and p.name!='tokens.css' and re.search(r'#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(', p.read_text(encoding='utf-8'))]; assert not bad, f'COLOR_LITERAL:{bad}'; print('TOKENS_ONLY_OK')"
 python3 -c "import pathlib, re; root=pathlib.Path('apps/desktop'); files=[p for p in list((root/'src').rglob('*'))+[root/'index.html'] if p.is_file() and p.suffix in {'.ts','.css','.html'} and '__tests__' not in p.parts and p.name!='tokens.css']; bad=[str(p) for p in files if re.search(r'monospace|JetBrains|--font-mono|\bmono\b', p.read_text(encoding='utf-8'))]; assert not bad, f'MONOSPACE:{bad}'; t=re.sub(r'/\*.*?\*/', '', (root/'src/styles/tokens.css').read_text(encoding='utf-8'), flags=re.S); assert not re.search(r'monospace|JetBrains|--font-mono|@font-face', t), 'TOKENS_MONO_OR_FONTFACE'; print('NO_MONOSPACE_OK')"
-python3 -c "import pathlib, re; root=pathlib.Path('apps/desktop/src'); bad=[str(p) for d in ('shell','ui','styles') for p in (root/d).rglob('*.ts') if re.search(r'\.innerHTML\s*=|insertAdjacentHTML|outerHTML\s*=|setAttribute\(\s*[\"\x27]style|\.style\.cssText|\bconsole\.(log|debug|info)\s*\(|\bfetch\s*\(|\bWebSocket\b', p.read_text(encoding='utf-8'))]; assert not bad, f'DOM_HYGIENE:{bad}'; print('DOM_HYGIENE_OK')"
+python3 -c "import pathlib, re; root=pathlib.Path('apps/desktop/src'); bad=[str(p) for d in ('shell','ui','styles') for p in (root/d).rglob('*.ts') if re.search(r'\.innerHTML\s*=|insertAdjacentHTML|outerHTML\s*=|setAttribute\(\s*[\"\x27]style|\.style\.cssText|\bconsole\.(log|debug|info)\s*\(|\bfetch\s*\(|\bWebSocket\b', (re.sub(r'\bfetch\((?:VIEWER|SERVER)_WASM_URL\)', '', p.read_text(encoding='utf-8')) if p.as_posix().endswith('ui/engines/perspective.ts') else p.read_text(encoding='utf-8')))]; assert not bad, f'DOM_HYGIENE:{bad}'; print('DOM_HYGIENE_OK')"   # A3.1: only the two wasm fetches in ui/engines/perspective.ts are exempt
 # --- M2 only (window-chrome config + shared engine) ---
 python3 -c "import json; c=json.load(open('apps/desktop/src-tauri/tauri.conf.json')); w=c['app']['windows'][0]; assert w['decorations'] is False and w['label']=='main', w; csp=c['app']['security']['csp']; assert \"font-src 'self'\" in csp and 'unsafe-inline' not in csp, csp; assert 'capabilities' not in c['app']['security']; cap=json.load(open('apps/desktop/src-tauri/capabilities/window-chrome.json')); assert sorted(cap['permissions'])==sorted(['core:window:allow-start-dragging','core:window:allow-minimize','core:window:allow-toggle-maximize','core:window:allow-close','core:window:allow-is-maximized']), cap; print('WINDOW_CHROME_CONFIG_OK')"
 cargo check -p sentinel-desktop --all-targets
@@ -1225,7 +1383,9 @@ No new image-diff dependency is added. `docs/design/ui-2.0/png/**` is never writ
   - `format.ts` uses U+2212 and returns "—" for NaN.
 
 **Demo and visual acceptance**
-- [ ] **(M2)** `perspective-engine.test.ts` (worker stubbed): two concurrent `acquirePerspective()` calls start exactly one worker; releasing both terminates it after 30 s (fake timers); a start failure rejects every pending acquire; `PERSPECTIVE_THEME` values are all `var(--…)` tokens.
+- [ ] **(M2)** `perspective-engine.test.ts` (worker stubbed): two concurrent `acquirePerspective()` calls start exactly one worker; releasing both terminates it after 30 s (fake timers); a start failure rejects every pending acquire; `PERSPECTIVE_THEME` values are all `var(--…)` tokens; *(A3.1)* the four Perspective modules are imported before `init_client`, and `init_client` is called exactly once, with `{ viewer }` and the viewer glue module as its second argument. `init_server` is called exactly once. `worker` is always called with a `PerspectiveServerWorker` instance. The spied `Worker` constructor never receives a `blob:` or `data:` URL. After a start failure, every later acquire rejects with the same error. *(Round 2)* The bounded start is proven twice:
+  - with a stubbed `Worker` that fires `error` before answering, `acquirePerspective()` rejects with `Error("perspective engine failed to start")`, and `terminate()` is called once;
+  - with a stubbed `Worker` that never answers, advancing fake timers by 30 s rejects every pending acquire with the same `Error` and calls `terminate()` once, and a handshake delivered after the timeout terminates that client without leasing it. The `static-invariants.test.ts` "no direct networking" test passes with the two-call exemption only.
 - [ ] `demo-workspace.test.ts`:
   - `?demo=1` builds the 3-tab (Credit PM, Macro, Brazil) 01-launchpad page with the encoded rects;
   - `screen=00/02/03` and `overlay=palette|picker` produce their states; `screen=02` holds at most 12 panels;

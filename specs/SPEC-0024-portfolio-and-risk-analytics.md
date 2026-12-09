@@ -326,6 +326,10 @@
 >
 >     The risk model, the analytics formulas of §4.4–§4.8, the Arrow contracts already frozen and the §2 boundary are unchanged.
 
+> **Amendment A2 (2026-12-09, Architect — alignment with SPEC-0020 A3.2 "one engine, M2 first"; PR #64 fix round):** two notes, made in place in §4.10 "Engines" and in the §2 pre-flight gate; no other change.
+> - **Shared engine.** `PORT`'s Perspective grids (Holdings, Risk → Securities, Attribution → Securities, Trades, the optimizer security source) use the single SPEC-0020 M2 engine (`acquirePerspective()`, SPEC-0020 §4.15). The pack never starts its own worker, never calls the `@perspective-dev/*` `init*`/`worker` functions, and renders the SPEC-0008 A3.4 "Grid engine unavailable" statement if the engine rejects. §4.10 holds the state and §7 its test (round 2).
+> - **XS-1 pre-flight.** The pre-flight gate requires both parts of XS-1 on `main`: the `SquantOpArrowQuery` type (SPEC-0011 A2, unit A2-a) **and** its SPEC-0006 `src/ipc` routing to `squant_arrow`. Until the routing lands, A2-a rejects `squant_op` with `IpcError` `not_ready` (SPEC-0011 §4.8.2), which this Spec's demo rule does not recognise, so this pack must not branch on the type alone.
+
 ---
 
 ## 1. Goal
@@ -370,7 +374,7 @@ The implementing agent may create or modify **ONLY** the paths below inside `../
 > - **Never commit `Cargo.lock`, `uv.lock` or `docs/progress.*`.** This Spec adds **no** Rust, Python or npm dependency (§4.13); if one turns out to be needed, stop with `BLOCKED: deps`.
 > - No repo-wide formatters.
 >
-> **Pre-flight gate (stop with `BLOCKED: pre-flight` if any is missing on `main`):** SPEC-0017 merged with Amendment A1; SPEC-0015's `squant_control`/`squant_arrow` and SQuant Query compiler; SPEC-0020 UI kit and the `../widgets/*/index.ts` glob; XS-1 (`squant_op` Arrow query kind) and XS-2 (`squant_control` in `CONTROL_COMMANDS`); the Architect prototypes `docs/design/ui-2.0/screens/18`–`22-port-*.html` and `26-port-holdings.html` (Holdings manager: ledger editor and CSV import mapping) are committed.
+> **Pre-flight gate (stop with `BLOCKED: pre-flight` if any is missing on `main`):** SPEC-0017 merged with Amendment A1; SPEC-0015's `squant_control`/`squant_arrow` and SQuant Query compiler; SPEC-0020 UI kit and the `../widgets/*/index.ts` glob; XS-1 (the `squant_op` Arrow query type **and** its SPEC-0006 `squant_arrow` routing in `src/ipc`, A2) and XS-2 (`squant_control` in `CONTROL_COMMANDS`); the Architect prototypes `docs/design/ui-2.0/screens/18`–`22-port-*.html` and `26-port-holdings.html` (Holdings manager: ledger editor and CSV import mapping) are committed.
 
 ---
 
@@ -606,7 +610,13 @@ shell/ holdings/ risk/ attribution/ dashboard/ optimize/ scenarios/ charts/ shar
 - **Dashboard (ref dashboard):** KPI strip (Portfolio return, Benchmark return, Active return, Allocation effect, Selection effect [+ Interaction, Currency when enabled]); left parameter rail (§4.6); return-distribution table by bucket (Active avg weight, Active contr. to return, Total attribution, Allocation, Selection, Currency); sector breakdown ring with legend; attribution-effects horizontal bars; Top 5 / Bottom 5 securities by selection effect (Active weight, Total return, Selection effect).
 - **Optimize (ref optimizer):** toolbar `Run | Tasks ▾ | Settings ▾ | Analyze in PORT`; header Port / Bmrk / Risk model / As of / **Backtest**; tabs `Setup | Frontier | Backtest | Trades`; Setup sections (collapsible, each with **Add**): 1. Goals (Action, Field, Unit, Trade-off), 2. Trade universes (Source ∈ portfolio, benchmark, watchlist, idea stages, SQuant screen; Security list; Rule ∈ trade list, hold only), 3. Constraints (Field, Group, Relative, Unit, Min, Max, Trade-off; **Add frontier**; Long only ▾), 4. Security properties (Security, Relative, Unit, Min, Max, MinHld, MinTrd, MaxTrd, Lot; "Default for all" and cash rows). A `Heuristic` chip appears whenever §4.7.4 changed the solution.
 - **Scenarios (ref scenarios):** left scenario navigator (kit `TreeNav` by class, with kit `Checkbox` per scenario), Column set ▾, grouped table: `Total` then collapsible buckets, per scenario a `Port | Bmrk | Diff` triplet under a two-line header (name, window); coverage chips.
-- **Engines:** Perspective worker for Holdings, Risk → Securities, Attribution → Securities, Trades and the optimizer security source (Arrow); UI-kit `DataTable` for factor/idio tables, return distribution, scenario grid, constraint/goal editors (bounded, static); Lightweight Charts for historical TEV, attribution series and backtest equity; uPlot for the frontier; Canvas 2D for the effect bars and the sector ring in pack-local `charts/{bars,ring}.ts` (tokens read through the kit `readToken`; SPEC-0020 ships no ring/bar chart component, and table bars use the kit `InlineBar`). Hidden panels pause rendering and polling.
+- **Engines:** Perspective (the shared SPEC-0020 M2 engine, A2) for Holdings, Risk → Securities, Attribution → Securities, Trades and the optimizer security source (Arrow); UI-kit `DataTable` for factor/idio tables, return distribution, scenario grid, constraint/goal editors (bounded, static); Lightweight Charts for historical TEV, attribution series and backtest equity; uPlot for the frontier; Canvas 2D for the effect bars and the sector ring in pack-local `charts/{bars,ring}.ts` (tokens read through the kit `readToken`; SPEC-0020 ships no ring/bar chart component, and table bars use the kit `InlineBar`). Hidden panels pause rendering and polling.
+- **Grid engine unavailable (A2):** if `acquirePerspective()` rejects:
+  - each Perspective grid area shows "**Grid engine unavailable.** Other panels keep working; restart Sentinel to retry.";
+  - that area subscribes no topic, uses no DOM-table fallback for its grid, and never retries in a loop;
+  - the pack writes exactly one `log.warn("perspective engine unavailable", { panel })`, without the error text, and leaves no unhandled rejection;
+  - `unmount()` still succeeds;
+  - tabs that use only the UI-kit `DataTable` keep working.
 - **Freshness:** EOD `*` with `updatedAtUtc` = latest close used; `S`/STALE when model artifacts are older than the latest available session by > 1 session (with a **Re-estimate** action). Holdings intraday P&L keeps SPEC-0017's `market:quote:<FIGI>` subscriptions (visible rows only).
 - **Demo adapter:** active only when the hub rejects `squant_control` as not implemented (mock hub) or returns an empty Arrow buffer for `squant_op`; serves seeded fixtures (a 40-name demo portfolio, a 500-name synthetic proxy benchmark, synthetic hybrid-model artifacts, 17 scenarios, one optimization task); freshness `*` / `sourceProvider: "demo"`; every PORT surface shows the kit `DemoBadge` ("Demo data"). Real errors show an `EmptyState`, never demo data.
 - **UI kit only (exact SPEC-0020 §4.12 export names), tokens only:** `Button`, `TextInput` (`kind: "number" | "date"` for bounds and As of), `Tabs`, `Segmented`, `Select`, `Checkbox`, `Switch`, `TreeNav`, `openMenu` (the ▾ menus), `attachTooltip`, `openPopover`, `KeyValue`, `StatFigure`, `Statement`, `Chip`, `InlineBar`, `Sparkline`, `EmptyState`, `PanelToolbar`, `DataTable`, `DemoBadge`, `icon`; the pack registers only through `widgets/port/index.ts`; Inter/Inter Tight, 12px data, 20px rows, a single accent, no hex/rgb/hsl literals, no monospace, no DOM tables for data with more than 1,000 rows, no `fetch`/`WebSocket`/`localStorage` caches.
@@ -726,6 +736,11 @@ Record literal outputs in `.sentinel/handoff.json` (schema `.sentinel/handoff-te
 
 **Widgets (vitest + mock DataHub + demo fixtures)**
 - [ ] `index.ts` exports `WIDGET_REGISTRATIONS` claiming `PORT` and `PRTU`; exactly one discovered registration claims `PORT`; `PRTU` opens the Holdings manager and each modifier opens its tab.
+- [ ] **Grid engine unavailable (A2):** with `acquirePerspective()` stubbed to reject, `PORT` Holdings:
+  - mounts and shows exactly the §4.10 statement;
+  - subscribes no `market:quote:*` topic for that grid and creates no `<table>`;
+  - logs one warning without the error text and raises no unhandled rejection;
+  - unmounts cleanly.
 - [ ] JSON goes through `executeControlCommand('squant_control', …)` and tables > 1,000 rows through `queryArrowBatch({ kind: 'squant_op', … })` into Perspective (no DOM table for them); no other data path exists (source scan).
 - [ ] Demo mode activates only on the mock hub, every PORT surface shows "Demo data", and a real `SolverFailed`/`DatasetUnavailable` shows an `EmptyState` with the reason.
 - [ ] Freshness: `*` for EOD results; `S` with **Re-estimate** when artifacts are stale; polling stops on `setVisible(false)` and `unmount()`.

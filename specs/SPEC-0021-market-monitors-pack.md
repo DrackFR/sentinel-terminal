@@ -5,12 +5,35 @@
 - **Execution Wave:** `Wave 4 (Parallel — SPEC-0008 ∥ SPEC-0009 ∥ SPEC-0010 ∥ SPEC-0021, disjoint paths)`
 - **Model Routing (Implementer):** `Claude Opus 5.5 (high) or Gemini 4 Neon`
 - **Model Routing (Reviewer):** `Claude Opus 5.5 (high), independent clean context` *(never the implementing session)*
-- **Depends On:** `SPEC-0005` *(A2 frozen contracts)*, `SPEC-0006` *(DataHub client, binary endpoints)*, `SPEC-0011` *(A1: pack discovery glob `../widgets/*/index.ts`; **A2 (Wave 4 pre-flight, Architect-routed)**: contract items C1–C6, the dataset-id registry and the consolidated catalog expansion of §4.0.3)*, `SPEC-0020` *(M1: C7 `paintSparkline`, UI 2.0 tokens, fonts, ui kit `apps/desktop/src/ui/**` incl. `Radio`, `Slider`, `TreeNav`, Panel Host API, keyboard routing §4.8, demo workspace and Playwright; **M2**: shared Perspective engine)*; npm dependencies via the pre-Wave-4 chore (Q8); **Architect precondition P2** *(prototypes `06-monitors-grid.html`, `07-heatmap.html`, `08-central-bank.html` and their PNGs committed on `main` before the branch is cut; none exists at critic time)*
+- **Depends On:** `SPEC-0005` *(A2 frozen contracts)*, `SPEC-0006` *(DataHub client, binary endpoints)*, `SPEC-0011` *(A1: pack discovery glob `../widgets/*/index.ts`; **A2 (Wave 4 pre-flight, Architect-routed; SPEC-0011 §4.8)**: contract items C1–C5 (unit A2-a, hard: merged before this branch is cut), the dataset-id registry and the consolidated catalog expansion of §4.0.3 (unit A2-b); C6 is owned by SPEC-0032, A1.3)*, `SPEC-0020` *(M1: C7 `paintSparkline`, UI 2.0 tokens, fonts, ui kit `apps/desktop/src/ui/**` incl. `Radio`, `Slider`, `TreeNav`, Panel Host API, keyboard routing §4.8, demo workspace and Playwright; **M2 (hard: merged before this branch is cut, A1.2)**: shared Perspective engine)*; npm dependencies via the pre-Wave-4 chore (Q8); **Architect precondition P2** *(prototypes `06-monitors-grid.html`, `07-heatmap.html`, `08-central-bank.html` and their PNGs committed on `main` before the branch is cut; none exists at critic time)*
 - **Soft data dependencies (served by the DEMO adapter until they land):** `SPEC-0004` (BCB SGS/Focus, FRED/ALFRED, B3 COTAHIST, Brapi), `SPEC-0007` (Binance/Hyperliquid perps, Kalshi, Finnhub WS), `SPEC-0010` (EODHD, SEC EDGAR, CVM), the reference-dataset endpoint `fetch_dataset_arrow` (SPEC-0006 follow-up), gap G1 (out-of-process provider host), and the unspecced providers named in §4.2
 - **Target Subsystem(s):** `apps/desktop/src/widgets/monitors`
 - **Branch / Worktree Convention:** `feat/spec-0021-market-monitors-pack`, worktree `../sentinel-spec-0021`
 - **Architectural References:** `docs/architecture/01-data-architecture-and-sources.md`, `docs/architecture/02-engineering-governance-and-ui.md`, `apps/desktop/AGENTS.md`
 - **Design References (binding):** `docs/design/ui-2.0/DESIGN.md`, `docs/design/ui-2.0/tokens.css`, prototypes `docs/design/ui-2.0/screens/01-launchpad.html` (the `WEI`, `CRYP`, `GLCO`, `BAS` and `N` panels; their column sets and toolbars are binding), `06-monitors-grid.html` (GRID, MOST, TOP with the intelligence filters), `07-heatmap.html` (IMAP/HMAP), `08-central-bank.html` (CENB). Where a prototype and this text disagree on layout, the prototype wins and the PR notes it; data-honesty statements in this Spec always win. The owner's private reference screenshots #03, #08, #10 and #14 define layout and density; they never enter git.
+
+> **Amendment A1 (2026-12-09, Architect — Wave 4 screens unblock; audited against `main` @ `441e81f`):** the body is corrected in place. This block lists every change and why.
+> - **A1.1 — Erratum: Perspective package names (§4.0.1, Q8).**
+>   - *Names.* Upstream deprecated `@finos/perspective`, `@finos/perspective-viewer` and `@finos/perspective-viewer-datagrid`. Their successors are `@perspective-dev/client`, `@perspective-dev/viewer` and `@perspective-dev/viewer-datagrid`, version 5.x (5.12.0 on 2026-12-09). §4.0.1 and Q8 now name them.
+>   - *API.* The 5.x API notes live in SPEC-0020 §4.15 (its Amendment A3.1). Packs never register WebAssembly binaries or start workers. They create a `<perspective-viewer>` only after `acquirePerspective()` resolves. `table.update(arrowBuffer)` and `table.view({ group_by, sort, expressions })` keep their meaning.
+>   - *No embedded agent.* No widget calls the viewer's embedded LLM agent (`agentConfig`, `agentPrompt`).
+>   - *License gate.* The license gate of SPEC-0020 A3.1 is decided: the two MPL-2.0 packages pulled by the viewer are accepted per package, and PR #57 pins the 5.12.0 set.
+> - **A1.2 — M2 merges first, and every grid uses the shared engine (header, §2, §3, §4.0.1, §4.1; Tech Lead routing decision, 2026-12-09).**
+>   - *Why.* This is the same correction as SPEC-0008 A3.2. The old pack-local fallback (`engines/**`) contradicted SPEC-0020 §2 and §4.15.
+>   - *Prerequisite.* SPEC-0020 M2 is a hard prerequisite. If `src/ui/engines/perspective.ts` is absent at branch time, the implementer stops with `BLOCKED: pre-flight SPEC-0020 M2`.
+>   - *Boundary.* The `engines/**` path is removed from §2, and a pack-local engine or worker is out of scope (§3).
+>   - *Data path.* Grids receive Arrow buffers through `table.update` on the leased client, so they are no longer "transferable" buffers posted by the pack.
+>   - *Owner question.* This follows the recommendation of SPEC-0020 Q8, which stays open for the owner.
+> - **A1.3 — SPEC-0011 A2 now exists (header, §2, §4.0.2, §4.2).**
+>   - *SPEC-0011 A2.* SPEC-0011 A2 (§4.8 there) freezes C1–C5 in unit **A2-a**, which must be on `main` before this branch is cut. Its dataset-id registry (§4.8.4 there) freezes the §4.2 schemas by reference and appends the nullable `close_5d` and `close_1m` to `mkt.session_ref` for SPEC-0008; this pack may ignore them.
+>   - *Catalog.* The four new codes arrive with the catalog unit A2-b. Until then the harness rule of §4.0.3 applies.
+>   - *C6 owner.* C6 moves from "SPEC-0011 A2" to SPEC-0032 §4.3. That schema equals this Spec's §4.8 C6 column for column in its first 15 columns and appends five columns this pack may ignore (SPEC-0032 PF-1/X-21, resolved in SPEC-0011 §4.8.8). The other X-21 requests (text-only rendering, attribution, export exclusions) need a separate SPEC-0021 amendment and are not made here.
+> - **A1.4 — Grid engine unavailable and the shared-engine criterion (§4.1, §7; Tech Lead fix round, 2026-12-09).**
+>   - *Unavailable state.* This is the same defence in depth as SPEC-0008 A3.4: a deterministic statement when `acquirePerspective()` rejects. It backs the SPEC-0020 A3.4 merge gate.
+>   - *Binary §7 criteria.* §7 gains two of them: one for the shared-engine rule of A1.2, one for this state.
+> - **A1.5 — C2 interval rejection (§4.2; round 2).**
+>   - *The SPEC-0008 exception.* SPEC-0008 A3.5 makes its DEMO adapter re-throw the SPEC-0011 A2-a interval rejection (`not_ready`, `component: 'fetch_ohlcv_arrow.interval'`) so that `G` can fall back to `D`/`W`/`M`.
+>   - *Not here.* That exception is for SPEC-0008's charts only. This pack's 15 m sparkline queries (`GRID`, `WEI`, `GLCO`, `CRYP` until `mkt.bars_sparse` exists) have no daily-only fallback, so rule (b) keeps serving their demo closes, badged "Demo data", until C2 is served.
 
 ---
 
@@ -44,7 +67,6 @@ The implementing agent may create or modify **ONLY** the paths below, inside an 
   - `wei/**`, `cryp/**`, `glco/**`, `most/**`, `grid/**`, `news/**`, `bas/**`, `cenb/**`, `heatmap/**`
   - `shared/**` *(pack-internal: Perspective grid adapter, sparkline overlay, formatters, keyboard helper, dataset access, freshness aggregation)*
   - `data/**` *(dataset ids and Arrow schemas used by the pack, the DEMO adapter, seeded fixtures, default universe manifests)*
-  - `engines/**` *(ONLY if SPEC-0020 does not ship the shared Perspective engine, §4.0.1)*
   - `monitors.css` *(pack styles: token variables only)*
   - `__tests__/**`, `__perf__/**`
   - `__visual__/**` *(dev-only single-widget harness for codes not yet in the catalog, never imported by production code, §6)*
@@ -60,7 +82,7 @@ The implementing agent may create or modify **ONLY** the paths below, inside an 
 - `specs/**`, `.sentinel/**` *(except the gitignored `.sentinel/handoff.json`)*
 
 > **Worktree, Branch & PR Hygiene (human owner, 2026-12-07):**
-> - Create worktree `../sentinel-spec-0021` on `feat/spec-0021-market-monitors-pack` from an up-to-date `main` that already contains SPEC-0006, SPEC-0011 and SPEC-0020.
+> - Create worktree `../sentinel-spec-0021` on `feat/spec-0021-market-monitors-pack` from an up-to-date `main` that already contains SPEC-0006, SPEC-0011 with its A2-a unit (A1.3), and SPEC-0020 M1 **and M2** (A1.2).
 > - Push the branch and open a **draft PR** before the first substantive commit.
 > - Commit **and push** after every coherent increment (suggested order: pack skeleton + DEMO adapter → shared grid/sparkline → WEI → GLCO → CRYP → MOST → GRID → TOP/N → HMAP → CENB → BAS → perf → screenshots). CI runs on the PR.
 > - Reviews happen on the PR diff; the merge goes through the PR after the human stage-gate.
@@ -72,6 +94,7 @@ The implementing agent may create or modify **ONLY** the paths below, inside an 
 
 - Shell, panel chrome, tokens, ui kit, command bar, catalog, registry/bootstrap, `src/ipc/**`, `src-tauri/**` (SPEC-0011, SPEC-0020, SPEC-0006).
 - Adding npm dependencies (declared on `main` before Wave 4, §4.0.1 and Q8).
+- A pack-local Perspective engine or worker (A1.2): every grid uses the SPEC-0020 M2 engine.
 - Any provider, storage, core or DataHub change, including the datasets of §4.2 (they are requests to the owning Specs).
 - Promoting command statuses in `crates/sentinel-core` (the Architect does this on `main` after merge).
 - Neighbouring functions that the monitors only link to: `G`, `DES`, `QM` (SPEC-0008), `WIRP`, `MECO`, `ECAL`, `GC`, `FX`, `ALLQ`, `HYPE`, `NASK`.
@@ -93,11 +116,11 @@ All widgets obey the rules of SPEC-0008 §4 verbatim (S1/S4 data path, S3/D4 Arr
 
 | Package | License | Use |
 |---|---|---|
-| `@finos/perspective`, `@finos/perspective-viewer`, `@finos/perspective-viewer-datagrid` `^3` | Apache-2.0 | streaming grids (WEI, GLCO, CRYP, MOST list view, TOP/N, BAS) and the ranking/aggregation engine (MOST tiles, HMAP) |
+| `@perspective-dev/client`, `@perspective-dev/viewer`, `@perspective-dev/viewer-datagrid` `^5` *(A1.1; successors of the deprecated `@finos/perspective*`)* | Apache-2.0 *(the viewer pulls two MPL-2.0 packages, accepted per package: SPEC-0020 A3.1)* | streaming grids (WEI, GLCO, CRYP, MOST list view, TOP/N, BAS) and the ranking/aggregation engine (MOST tiles, HMAP) |
 | `lightweight-charts` `^5` | Apache-2.0 | BAS multi-line chart (`attributionLogo: false`, NOTICE in third-party notices) |
 | `apache-arrow` (current major) | Apache-2.0 | decoding Arrow for Canvas/DOM views; building DEMO fixtures |
 
-- **Shared Perspective engine:** SPEC-0020 M2 ships `apps/desktop/src/ui/engines/perspective.ts` (`acquirePerspective()`, `PERSPECTIVE_THEME`) before Wave 4, and every widget here MUST use it. Only if M2 is not on `main` at branch time does the pack create one lazily started worker in `engines/perspective.worker.ts` behind the same lease interface, shared by all monitors, and record the duplicate-worker RAM as an open risk.
+- **Shared Perspective engine:** SPEC-0020 M2 ships `apps/desktop/src/ui/engines/perspective.ts` (`acquirePerspective()`, `PERSPECTIVE_THEME`) before Wave 4, and every widget here MUST use it. M2 is a hard prerequisite (A1.2). If `src/ui/engines/perspective.ts` is absent from `main` at branch time, STOP with `BLOCKED: pre-flight SPEC-0020 M2`. This pack never creates its own Perspective engine or worker.
 - **Lean Canvas** (allowed by `apps/desktop/AGENTS.md` §4 for dense charts): GRID mini charts and the HMAP treemap use pack-owned Canvas 2D renderers (one canvas per panel), because one Lightweight Charts instance per cell (30+ per page) or a DOM/SVG treemap (500+ nodes) would break the frame budget. Sparklines use the ui kit's pure `paintSparkline(ctx2d, values, opts)` (item C7, §4.0.2).
 - **Who declares them:** SPEC-0020 adds only fonts and Playwright to `package.json`, and SPEC-0006 forbids new npm dependencies, so these three packages must be added before Wave 4 by an Architect chore commit or a SPEC-0020 amendment (open question Q8). Both widget packs (SPEC-0008, SPEC-0021) then branch from a `main` that has them. If any is absent at branch time, STOP and request an Architect amendment; never edit `package.json`.
 
@@ -111,7 +134,7 @@ This pack adds:
 
 | Id | Item | Owner | Behavior while absent |
 |---|---|---|---|
-| C6 | Canonical **news item** Arrow schema for `news:stream:<CHANNEL>` frames (§4.8) and the `news.backlog` dataset | SPEC-0011 A2 (core schema) | DEMO adapter serves both |
+| C6 | Canonical **news item** Arrow schema for `news:stream:<CHANNEL>` frames (§4.8) and the `news.backlog` dataset | SPEC-0032 §4.3 (core schema; moved from SPEC-0011 A2 by SPEC-0011 §4.8.2, A1.3) | DEMO adapter serves both |
 | C7 | ui kit pure painter `paintSparkline(ctx, values, opts)` exported next to the `Sparkline` component | SPEC-0020 M1 §4.12 (specified there) | not applicable: it ships with the kit the pack depends on |
 
 Keyboard routing follows SPEC-0020 §4.8 (restated in SPEC-0008 §4.1): widgets consume only the keys listed per widget, `stopPropagation()` only for those, and never consume `Ctrl+K`, `` ` ``, `§`, `F1`, `Tab`, `Shift/Alt+Arrows`, `Ctrl+Alt+Arrows` or `Ctrl+Z`.
@@ -148,7 +171,7 @@ Lifecycle is SPEC-0008 §4.2: `setVisible(false)` stops rAF loops, polls, DEMO t
 
 ### 4.1 Shared pack infrastructure (`shared/`)
 
-- **Grid adapter (`shared/psp-grid.ts`):** one `perspective-viewer` (datagrid plugin) per grid, fed with transferable Arrow buffers, themed through `monitors.css` custom properties mapped to tokens: header `--surface-2`, 11 px uppercase at 40 %, 20 px rows, `--line-soft` row separators, no zebra, no cell borders, numbers right-aligned tabular, hover `--surface-2`, selection `--accent-dim` + 1 px accent left rule, up/down text `--up`/`--down`, change flash `--up-fill`/`--down-fill` for 240 ms. Group header rows (region, sector, section) show only their label in 11 px uppercase at 62 % on `--surface`, with no aggregate numbers.
+- **Grid adapter (`shared/psp-grid.ts`):** one `perspective-viewer` (datagrid plugin) per grid, fed with Arrow buffers through `table.update` on the leased SPEC-0020 M2 client (A1.2), themed through `monitors.css` custom properties mapped to tokens: header `--surface-2`, 11 px uppercase at 40 %, 20 px rows, `--line-soft` row separators, no zebra, no cell borders, numbers right-aligned tabular, hover `--surface-2`, selection `--accent-dim` + 1 px accent left rule, up/down text `--up`/`--down`, change flash `--up-fill`/`--down-fill` for 240 ms. Group header rows (region, sector, section) show only their label in 11 px uppercase at 62 % on `--surface`, with no aggregate numbers.
 - **Sparkline overlay (`shared/sparkline-overlay.ts`):** sparkline columns are an empty placeholder column in Perspective; a single canvas layered over the datagrid's scroll area paints every visible row's sparkline (C7 painter) using the datagrid's row/column geometry, redrawn on scroll, resize and data change (rAF-coalesced). Line color `--up`/`--down` by sign versus the reference close; reference close drawn as a 1 px dotted `--line` baseline.
 - **Range bar (`shared/range-bar.ts`):** "Range" columns paint a hairline from low to high with a 3 px dot at the last price, through the same overlay.
 - **Dataset access (`shared/datasets.ts`):** typed helpers over C1 (`queryDataset(id, key, params)`) and OHLCV (`queryBars(figi, interval, range)`), each with `asOfUtc` = now (D3), cancellable, and wrapped by the DEMO adapter (§4.2). Polled datasets use a single `setTimeout` chain per widget (no overlapping requests), paused while hidden.
@@ -156,13 +179,18 @@ Lifecycle is SPEC-0008 §4.2: `setVisible(false)` stops rAF loops, polls, DEMO t
 - **Formatting:** the ui kit `format.ts` (`fmtNumber`, `fmtPct`, `fmtSigned`, `fmtCompact`, `fmtDate`, `toneOf`; U+2212 minus; `—` for null) is used everywhere; `shared/format.ts` adds only instrument precision, basis points and exchange-time helpers. Canvas code reads colors with the ui kit `readToken`. Rules: prices by instrument precision (indices 2 dp, FX 4–5 dp, crypto by magnitude); changes signed (`+1.23`, `−0.45`, true minus sign U+2212); percentages 2 dp with `%`; bond moves in basis points (`+4.5 bp`); compact volumes (`213.4M`); time `HH:MM` in the instrument's exchange time zone when the last update is today there, else `MM/DD`.
 - **Freshness aggregation:** each widget reports the worst freshness of its live inputs; rows whose input is `S`/`STALE` render at `--text-faint` with a trailing amber `*`/`S` marker. A widget whose every row is stale shows a 20 px `--warn` statement bar: "**Data is stale.** Last update HH:MM."
 - **Empty states:** UI 2.0 statements (white lead phrase, dimmed continuation) via `EmptyState`; texts are given per widget.
+- **Grid engine unavailable (A1.4).** Every widget backed by Perspective (`WEI`, `GLCO`, `CRYP`, `MOST`, `TOP`/`N`, `BAS`, `IMAP`/`HMAP`) handles a rejecting `acquirePerspective()` the same way:
+  - its grid or engine area shows the statement "**Grid engine unavailable.** Other panels keep working; restart Sentinel to retry.";
+  - the widget subscribes no topic for that area, creates no DOM grid in its place, and never retries in a loop;
+  - it writes exactly one `log.warn("perspective engine unavailable", { panel })`, without the error text, and leaves no unhandled rejection.
+  - `CENB` and `GRID` do not use the engine and are unaffected.
 - **Keyboard helper (`shared/keys.ts`):** container-scoped handler implementing the per-widget key tables; active only while focus is inside the panel and not in a text input (except the listed input shortcuts).
 
 ### 4.2 Data access, datasets and the DEMO adapter (`data/`)
 
 **Topics used (all already canonical or added by SPEC-0011/0007):** `market:quote:<FIGI>`, `perp:stats:<venue>:<symbol>`, `perp:book:<venue>:<symbol>`, `prediction:book:kalshi:<ticker>`, `macro:pit:<SERIES>` (series ids `bcb.sgs.<code>`, `bcb.focus.<IND>`, `fred.<SERIES>`, proposed `ecb.<FLOW>.<KEY>` and `eurostat.<DATASET>.<KEY>`), `news:stream:<CHANNEL>`.
 
-**Datasets (C1 ids; the authoritative registry and Arrow schemas are frozen by SPEC-0011 A2). "SPEC-0006 follow-up (derived)" means the proposed reference & derived datasets serving Spec (`fetch_dataset_arrow` + derived `mkt.*`), which the Architect must commission; until it exists these datasets are DEMO-only:**
+**Datasets (C1 ids; the authoritative registry and Arrow schemas are frozen by SPEC-0011 A2, §4.8.4 there). "SPEC-0006 follow-up (derived)" means the proposed reference & derived datasets serving Spec (`fetch_dataset_arrow` + derived `mkt.*`), which the Architect must commission; until it exists these datasets are DEMO-only:**
 
 | Dataset | Key / params | Arrow columns (all non-null unless `?`) | Real source and v1 status | Feeding Spec |
 |---|---|---|---|---|
@@ -398,6 +426,14 @@ shot "${A}IMAP" 13-imap-sp500;    shot "${A}HMAP%20IBOV" 14-hmap-ibov
 
 **Registration & contracts**
 - [ ] `apps/desktop/src/widgets/monitors/index.ts` exports `WIDGET_REGISTRATIONS` with exactly the codes of §4.0.3 (`WEI`, `WEIF`, `CRYP`, `GLCO`, `CO`, `MOST`, `MOV`, `GRID`, `TOP`, `N`, `BAS`, `CENB`, `IMAP`, `HMAP`); `apps/desktop/src/widgets/index.ts` does not exist; no file outside the pack is imported except `registry/contracts`, `ui/**` and `telemetry/logger` (§6 scan).
+- [ ] **Shared engine (A1.2):**
+  - every Perspective-backed widget takes exactly one `acquirePerspective()` lease per mount and releases it on `unmount()` (spy on the engine module);
+  - a static scan of `widgets/monitors/**` (tests excluded) finds no `new Worker`, `new SharedWorker`, `?worker`, `init(`, `init_client(`, `init_server(`, `worker(` or `get_worker_url` call on Perspective modules, and no `agentConfig`/`agentPrompt`.
+- [ ] **Grid engine unavailable (A1.4):** with `acquirePerspective()` stubbed to reject, each Perspective-backed widget:
+  - mounts and shows exactly the §4.1 statement;
+  - subscribes no topic for that area and creates no `<table>`;
+  - logs one warning without the error text and raises no unhandled rejection;
+  - unmounts cleanly.
 - [ ] Every widget feature-detects C1–C7 and, with each absent, behaves as specified in SPEC-0008 §4.1 / §4.0.2 (tests with a context lacking each optional member).
 
 **Data path & DEMO**
@@ -443,4 +479,4 @@ shot "${A}IMAP" 13-imap-sp500;    shot "${A}HMAP%20IBOV" 14-hmap-ibov
 - **Q5 — Prototype coverage.** `01-launchpad.html` already draws WEI, CRYP, GLCO, BAS and N. *Recommendation:* `06-monitors-grid.html` must draw GRID, MOST (tiles) and TOP with the intelligence filters of reference #03 before this Spec starts; the prototype's dated crypto futures and `Sentinel AI` news rows are accepted v1 differences (perpetuals; no AI items).
 - **Q6 — DEMO adapter in release builds.** *Recommendation:* same as SPEC-0008 Q1 (on in v1, always badged, Settings switch later).
 - **Q7 — ECB/Eurostat connector and news providers.** CENB (ECB) and TOP/N need providers that have no Spec yet. *Recommendation:* add a Wave 4/5 provider Spec "ECB Data Portal + Eurostat SDMX" and a "news providers" Spec (Finnhub news REST, EODHD news, official filings and central-bank press feeds) that publish into `macro:pit:*` and `news:stream:*`.
-- **Q8 — Who adds the widget npm dependencies.** `lightweight-charts`, `@finos/perspective*` and `apache-arrow` are declared by no Spec today (SPEC-0020 adds only fonts and Playwright). *Recommendation:* one Architect chore commit on `main` before Wave 4 (exact versions, licenses checked, lockfile refreshed) that also declares the later packs' `uplot`, `maplibre-gl` (SPEC-0022) and `@codemirror/*`, `@lezer/highlight` (SPEC-0023), so no widget Spec ever touches `package.json`.
+- **Q8 — Who adds the widget npm dependencies.** `lightweight-charts`, `@perspective-dev/*` *(A1.1; formerly `@finos/perspective*`)* and `apache-arrow` are declared by no Spec today (SPEC-0020 adds only fonts and Playwright). *Recommendation:* one Architect chore commit on `main` before Wave 4 (exact versions, licenses checked, lockfile refreshed) that also declares the later packs' `uplot`, `maplibre-gl` (SPEC-0022) and `@codemirror/*`, `@lezer/highlight` (SPEC-0023), so no widget Spec ever touches `package.json`.

@@ -5,7 +5,7 @@
 - **Execution Wave:** `Wave 4 (Parallel — SPEC-0008 ∥ SPEC-0009 ∥ SPEC-0010 ∥ SPEC-0021, disjoint paths)`
 - **Model Routing (Implementer):** `Claude Opus 5.5 (high effort)` *(alternate: Antigravity Gemini 4 Neon)*
 - **Model Routing (Reviewer):** `Claude Opus 5.5 (high), independent clean context` *(never the implementing session)*
-- **Depends On:** `SPEC-0001`, `SPEC-0002`, `SPEC-0005` *(A2 frozen contracts)*, `SPEC-0006` *(DataHub client, binary endpoints)*, `SPEC-0011` *(A1: pack discovery glob; **A2 (Wave 4 pre-flight, Architect-routed)**: widget contract additions C1–C7, the canonical dataset-id registry and the consolidated UI 2.0 catalog amendment, §4.1)*, `SPEC-0020` *(M1: UI 2.0 tokens, fonts, ui kit `apps/desktop/src/ui/**`, Panel Host API, keyboard routing §4.8, demo workspace; **M2**: shared Perspective engine `src/ui/engines/perspective.ts`)*, the **pre-Wave-4 npm chore** (§4.0), **Architect precondition P2** *(prototypes `docs/design/ui-2.0/screens/04-des.html`, `05-chart.html`, `06-monitors-grid.html` and their PNGs committed on `main` before the branch is cut; `04-des` exists at critic time, `05`/`06` do not)*
+- **Depends On:** `SPEC-0001`, `SPEC-0002`, `SPEC-0005` *(A2 frozen contracts)*, `SPEC-0006` *(DataHub client, binary endpoints)*, `SPEC-0011` *(A1: pack discovery glob; **A2 (Wave 4 pre-flight, Architect-routed; SPEC-0011 §4.8)**: widget contract additions C1–C5 (unit A2-a, hard: merged before this branch is cut) and the canonical dataset-id registry, §4.1; the consolidated UI 2.0 catalog unit A2-b is not needed here, A3.3)*, `SPEC-0020` *(M1: UI 2.0 tokens, fonts, ui kit `apps/desktop/src/ui/**`, Panel Host API, keyboard routing §4.8, demo workspace; **M2 (hard: merged before this branch is cut, A3.2)**: shared Perspective engine `src/ui/engines/perspective.ts`)*, the **pre-Wave-4 npm chore** (§4.0), **Architect precondition P2** *(prototypes `docs/design/ui-2.0/screens/04-des.html`, `05-chart.html`, `06-monitors-grid.html` and their PNGs committed on `main` before the branch is cut; `04-des` exists at critic time, `05`/`06` do not)*
 - **Soft data dependencies (served by the DEMO adapter until they land):** `SPEC-0004` (Brapi, BCB/FRED), `SPEC-0007` (Finnhub WS quotes), `SPEC-0010` (EODHD, SEC EDGAR, CVM), the reference-data serving path (`fetch_dataset_arrow`, §4.6) and gap G1 (out-of-process provider host)
 - **Target Subsystem(s):** `apps/desktop/src/widgets/core`
 - **Branch / Worktree Convention:** `feat/spec-0008-core-widgets-des-g-qm`, worktree `../sentinel-spec-0008`
@@ -77,6 +77,31 @@
 >   - (e) **SPEC-0022 (`signals.rs`) and SPEC-0015:** adopt the §4.4.4 conventions and the same parity fixture for Rust and Python parity (audit P-22).
 > - **Critic pass (2026-12-07).** Cross-spec need (d) and the §4.5.1 `MIC_TZ` note now point at `sentinel_core::calendar` (SPEC-0028 M2) plus a later serving path, not SPEC-0002; the reviewer PASS steps, PR attachments and the draft-PR/CI item moved to a stage-gate list after §7, so every §7 item is binary and runs offline; routing normalized. The closed boundary is unchanged.
 
+> **Amendment A3 (2026-12-09, Architect — Wave 4 screens unblock; audited against `main` @ `441e81f`):** the body is corrected in place. This block lists every change and why.
+> - **A3.1 — Erratum: Perspective package names (§4.0, Q4).**
+>   - *Names.* Upstream deprecated `@finos/perspective`, `@finos/perspective-viewer` and `@finos/perspective-viewer-datagrid`: "This package is no longer maintained. Please upgrade to @perspective-dev/client" (npm deprecation notice). Their successors are `@perspective-dev/client`, `@perspective-dev/viewer` and `@perspective-dev/viewer-datagrid`, version 5.x (5.12.0 on 2026-12-09). §4.0 and Q4 now name them. Earlier amendment blocks keep the old names as history.
+>   - *API.* The 5.x API notes that `QM` relies on live in SPEC-0020 §4.15 (its Amendment A3.1). Only the shared engine registers the WebAssembly binaries and starts the worker. The engine, not the pack, loads `@perspective-dev/viewer` and `@perspective-dev/viewer-datagrid` (custom element and Datagrid plugin), so the pack never depends on import order. The pack creates a `<perspective-viewer>` only after `acquirePerspective()` resolves. `viewer.load(table)` and `table.update(arrowBuffer)` keep their 3.x meaning.
+>   - *No embedded agent.* The pack never calls the viewer's embedded LLM agent (`agentConfig`, `agentPrompt`). AI reaches data only through SPEC-0012.
+>   - *License gate.* Decided: the two MPL-2.0 packages pulled by `@perspective-dev/viewer` are accepted per package (SPEC-0020 A3.1, Tech Lead, PR #57). `main` pins the 5.12.0 set. The §4.0 rule "STOP if a package is absent at branch time" applies unchanged.
+> - **A3.2 — M2 merges first, and `QM` uses the shared engine (header, §2, §3, §4.0, §4.2, §4.5, §7; Tech Lead routing decision, 2026-12-09).**
+>   - *Why.* The old text let this pack branch without SPEC-0020 M2 and ship its own worker (`engines/**`). That contradicted SPEC-0020 §2 ("M2 … must merge before any Wave 4 widget pack branches") and §4.15 ("one Perspective worker per app").
+>   - *Prerequisite.* SPEC-0020 M2 is now a hard prerequisite. The branch is cut only from a `main` that has `apps/desktop/src/ui/engines/perspective.ts`. If that file is absent, the implementer stops with `BLOCKED: pre-flight SPEC-0020 M2`.
+>   - *Boundary.* The `engines/**` path is removed from §2, and a pack-local Perspective engine or worker is out of scope (§3).
+>   - *Data path.* `QM` feeds Arrow buffers through `table.update` on a table of its leased client. The old `postMessage(…, [buffer])` hand-off and the "source buffer detached" criterion assumed a pack-owned worker, so they are replaced (§4.5, §7). The Perspective client copies each request into the worker (SPEC-0020 A3.1).
+>   - *Owner question.* This follows the recommendation of SPEC-0020 Q8, which stays open for the owner. If the owner rejects Q8, this sub-item is revisited.
+> - **A3.3 — SPEC-0011 A2 now exists (header, §2, §4.1, §4.5, §4.6).**
+>   - *Header.* The header said "contract additions C1–C7", but §4.1 lists C1–C5; C6 and C7 are SPEC-0021's. The header now says C1–C5.
+>   - *SPEC-0011 A2.* SPEC-0011 A2 (§4.8 there) freezes C1–C5 in unit **A2-a**, which must be on `main` before this branch is cut. It also freezes the dataset-id registry with the Arrow schemas of `ref.profile`, `ref.snapshot`, `est.eps`, `est.ratings` and `mkt.session_ref` (§4.8.4 there), and the §4.5.1 quote-list document. This pack does not need the catalog unit A2-b: `DES`, `G`, `GIP`, `GIP5` and `QM` already exist.
+>   - *C5 reference.* C5's `resolveIdentity` comes from SPEC-0011 §4.5, not "SPEC-0006 §4.5".
+>   - *Performance view.* `QM` reads `5D %` and `1M %` from the appended `mkt.session_ref` columns `close_5d` and `close_1m`.
+> - **A3.4 — Grid engine unavailable (§4.0 table, §4.5 "States", §7; Tech Lead fix round, 2026-12-09).**
+>   - *Gate.* SPEC-0020 A3.4 lets M2 merge only once its engine starts inside a built Tauri app.
+>   - *Defence in depth.* If `acquirePerspective()` rejects anyway, `QM` shows a deterministic "Grid engine unavailable" statement. It never falls back to a DOM grid and never retries in a loop. A §7 test stubs the rejection.
+>   - *§4.0 table.* The table says the `QM` grid runs on the shared engine, no longer "a dedicated Web Worker".
+> - **A3.5 — C2 interval rejection is not swallowed (§4.6, §7; Tech Lead round 2, option 1).**
+>   - *The problem.* SPEC-0011 A2-a rejects an unserved OHLCV interval with `IpcError` `not_ready`, and rule (b) of the DEMO adapter would turn that into demo intraday bars. The §4.1 C2 fallback (`D`/`W`/`M` only) could then never run.
+>   - *The fix.* The adapter re-throws exactly that rejection, so `G` applies the C2 fallback. `GIP` keeps its explicit, labelled DEMO history. A §7 test covers both.
+
 ---
 
 ## 1. Goal
@@ -102,7 +127,6 @@ The implementing agent may create or modify **ONLY** the paths below, inside an 
   - `chart/**` *(G, GIP, GIP5: `arrow_ohlcv_adapter.ts`, `core/**` (pure chart core, §4.4.1), `drawings/**` (§4.4.2), `link/**` (§4.4.3), `indicators/**` (§4.4.4), `theme.ts` (§4.4.5), `templates.ts`, `toolbar/**`)*
   - `qm/**` *(QM view + Perspective adapter; `lists/**` pure list rules, §4.5.1)*
   - `data/**` *(dataset access helpers, the DEMO adapter and seeded fixtures for core datasets, §4.6; `units.ts` minor currency units, §4.4.1)*
-  - `engines/**` *(ONLY if SPEC-0020 does not ship the shared Perspective engine, §4.0)*
   - `perf/**` *(500 tps / 12-panel frame-budget harness)*
   - `__tests__/**` *(incl. `__tests__/fixtures/indicator-golden.v1.json`, §4.4.4)*
   - `core.css` *(pack styles: token variables only)*
@@ -118,7 +142,7 @@ The implementing agent may create or modify **ONLY** the paths below, inside an 
 - `specs/**`, `.sentinel/**` *(except the gitignored `.sentinel/handoff.json` written for the handoff)*
 
 > **Worktree, Branch & PR Hygiene (human owner, 2026-12-07):**
-> - Create worktree `../sentinel-spec-0008` on `feat/spec-0008-core-widgets-des-g-qm` from an up-to-date `main` that already contains SPEC-0006, SPEC-0011 and SPEC-0020.
+> - Create worktree `../sentinel-spec-0008` on `feat/spec-0008-core-widgets-des-g-qm` from an up-to-date `main` that already contains SPEC-0006, SPEC-0011 with its A2-a unit (A3.3), and SPEC-0020 M1 **and M2** (A3.2).
 > - Push the branch and open a **draft PR** before the first substantive commit.
 > - Commit **and push** after every coherent increment (e.g. pack skeleton, DES, chart core, drawings, indicators, QM, perf harness, screenshots). CI runs on the PR.
 > - Reviews happen on the PR diff; the merge goes through the PR after the human stage-gate.
@@ -130,6 +154,7 @@ The implementing agent may create or modify **ONLY** the paths below, inside an 
 
 - Any change to the shell, panel chrome, tokens, ui kit, command bar, registry/bootstrap, `src/ipc/**` or `src-tauri/**` (SPEC-0011, SPEC-0020, SPEC-0006).
 - Adding npm dependencies (declared on `main` before Wave 4, §4.0 and Q4).
+- A pack-local Perspective engine or worker (A3.2): `QM` uses only the SPEC-0020 M2 engine.
 - Any Rust backend, provider or storage change, including the reference-dataset endpoint (§4.6 lists the requests).
 - Promoting command statuses in `crates/sentinel-core` (the Architect does this on `main` after merge).
 - Other functions shown in the references but owned elsewhere: `FA`, `EM`, `ANR`, `EE`, `N`, `NASK`, `DVD`, `EVT` (DES only links to them), `GN`, `HMS`, `GG`, alerts, chart replay, brush/emoji/pattern drawing tools, multi-chart layouts, compare overlays (later Specs).
@@ -160,13 +185,13 @@ All widgets MUST obey:
 | Package | License | Use |
 |---|---|---|
 | `lightweight-charts` `^5` | Apache-2.0 | `G`, `GIP`, DES price card. `layout.attributionLogo = false` (no third-party logo in chrome); the license NOTICE is shipped in the app's third-party notices (SPEC-0020 `HELP`/About). |
-| `@finos/perspective`, `@finos/perspective-viewer`, `@finos/perspective-viewer-datagrid` `^3` | Apache-2.0 | `QM` grid in a dedicated Web Worker |
+| `@perspective-dev/client`, `@perspective-dev/viewer`, `@perspective-dev/viewer-datagrid` `^5` *(A3.1; successors of the deprecated `@finos/perspective*`)* | Apache-2.0 *(the viewer pulls two MPL-2.0 packages, accepted per package: SPEC-0020 A3.1)* | `QM` grid on the shared SPEC-0020 M2 engine, one Perspective worker per app *(A3.2, A3.4)* |
 | `apache-arrow` `^18` (or the current major) | Apache-2.0 | decoding Arrow IPC for Canvas/DOM views and building DEMO fixtures |
 
-- **Shared Perspective engine:** SPEC-0020 M2 ships `apps/desktop/src/ui/engines/perspective.ts` (`acquirePerspective()`, `PERSPECTIVE_THEME`; one lazily started worker shared by every pack) before Wave 4, and `QM` MUST use it. Only if M2 is not on `main` at branch time does this pack create `widgets/core/engines/perspective.worker.ts` behind the same lease interface (started on the first `QM` mount, terminated when the last unmounts) and record the duplicate-worker RAM as an open risk.
+- **Shared Perspective engine:** SPEC-0020 M2 ships `apps/desktop/src/ui/engines/perspective.ts` (`acquirePerspective()`, `PERSPECTIVE_THEME`; one lazily started worker shared by every pack) before Wave 4, and `QM` MUST use it. M2 is a hard prerequisite (A3.2). If `src/ui/engines/perspective.ts` is absent from `main` at branch time, STOP with `BLOCKED: pre-flight SPEC-0020 M2`. This pack never creates its own Perspective engine or worker.
 - **Who declares them:** SPEC-0020 adds only fonts and Playwright, and SPEC-0006 forbids new npm dependencies, so these packages must be added before Wave 4 by one Architect chore commit or a SPEC-0020 amendment (Q4). If any package above is absent from `package.json` at branch time, STOP and request an Architect amendment; do not edit `package.json`.
 
-### 4.1 Upstream contract items requested from SPEC-0011 A2 (Wave 4 pre-flight; additive, optional, feature-detected)
+### 4.1 Upstream contract items requested from SPEC-0011 A2 (Wave 4 pre-flight; additive, optional, feature-detected; frozen in SPEC-0011 §4.8.2, unit A2-a)
 
 | Id | Item (in `registry/contracts.ts`, wired by SPEC-0011 / SPEC-0020) | Used by | Behavior while absent |
 |---|---|---|---|
@@ -174,7 +199,7 @@ All widgets MUST obey:
 | C2 | `OhlcvArrowQuery.interval?: '1m'\|'5m'\|'15m'\|'30m'\|'1h'\|'4h'\|'1d'\|'1w'\|'1mo'` (default `'1d'`) | G, GIP, DES chart | `G` offers only `D`/`W`/`M` (W and M aggregated client-side from daily); `GIP` builds 1-minute bars from live quotes without history, plus DEMO history |
 | C3 | `ctx.openFunction?(code: string, target?: { figi?: string; symbolDisplay?: string; modifier?: string }): void` | DES shortcuts, QM | shortcut chips render disabled with a `Tooltip` "Available when the shell supports linked functions" |
 | C4 | `ctx.userState?: { get(ns: string, key: string): Promise<string \| undefined>; put(ns: string, key: string, json: string): Promise<void>; delete(ns: string, key: string): Promise<void> }` (SQLite `StateStore`, SPEC-0006 follow-up) | G drawings and templates, QM lists | `localStorage` adapter under `sentinel.v1.<ns>.<key>`, behind the same interface, migrated once C4 lands |
-| C5 | `ctx.resolveIdentity?: ResolveIdentityFn` (already discovered by bootstrap per SPEC-0006 §4.5), `ctx.openExternalUrl?(url: string): void` (https only), `ctx.requestMaximize?(): void` | QM add-symbol, DES website, G fullscreen | add-symbol accepts canonical FIGIs only; website renders as copyable text; fullscreen uses the Fullscreen API on the widget root |
+| C5 | `ctx.resolveIdentity?: ResolveIdentityFn` (already discovered by bootstrap per SPEC-0011 §4.5; A3.3), `ctx.openExternalUrl?(url: string): void` (https only), `ctx.requestMaximize?(): void` | QM add-symbol, DES website, G fullscreen | add-symbol accepts canonical FIGIs only; website renders as copyable text; fullscreen uses the Fullscreen API on the widget root |
 
 **Panel Host usage (SPEC-0020, not a contract change):** at mount each widget calls `getPanelHost(container)`. `DES`: `setExportHandler` (`csv` = the Snapshot rail as label/value rows, `png`), `setHelp`. `G`/`GIP`: `setExportHandler` (`png` via `chart.takeScreenshot()`, `csv` = visible OHLCV bars), `setSettingsRenderer` (default interval, chart type, magnet default), `setHelp` (tool and key list), `setTitleSuffix` (interval and adjustment, e.g. "1D · Split adj."). `QM`: `setExportHandler` (`csv` of the visible view), `setSettingsRenderer` (column set, list management), `setTitleSuffix` (list name). Every widget calls `setDemoData(true)` while any input is demo-served and `setBusy` during history loads. With no host, the "Demo data" label is the ui kit `DemoBadge` inside the body and export/settings/help are not offered.
 
@@ -192,7 +217,7 @@ export const WIDGET_REGISTRATIONS: readonly WidgetRegistration[] = [
 - `PRICED`/`ANY` mirror `command-bar/catalog.ts` (copied as constants; the pack does not import `command-bar/**`).
 - Lifecycle: `mount(container, ctx) -> { unmount(), setVisible(visible) }` (the frozen shape; export goes through `PanelHost.setExportHandler`).
   - `setVisible(false)` stops every `requestAnimationFrame` loop, DEMO tick timer, poll and chart redraw until `setVisible(true)`; live subscriptions stay open (the DataHub coalesces) but their handlers only mark state dirty.
-  - `unmount()` unsubscribes every topic, disposes chart and Perspective views/tables, releases worker transfers, removes every listener and DOM node it created, and flushes pending drawing saves.
+  - `unmount()` unsubscribes every topic, disposes chart and Perspective views/tables, releases its Perspective engine lease (A3.2), removes every listener and DOM node it created, and flushes pending drawing saves.
 
 ### 4.3 `DES` — Security description (`des/`, prototype `04-des.html`, reference #01)
 
@@ -557,13 +582,20 @@ volgap = walk(160, 99, 20); volume null at i in {5, 30, 31, 77, 120}; high and l
 
 ### 4.5 `QM` — Quote monitor (`qm/`, prototype `06-monitors-grid.html`, dense quote list)
 
-- **Engine:** FINOS Perspective WASM in the shared (or pack) worker; `perspective-viewer` with the datagrid plugin, themed exclusively through CSS custom properties mapped to UI 2.0 tokens in `core.css` (`--surface` body, `--surface-2` header, 11 px uppercase headers at 40 %, 20 px rows, 7 % hairline row separators, no zebra, no cell borders, hover `--surface-2`, selection `--accent-dim` + 1 px accent left rule). No HTML `<table>` is created by pack code.
-- **Zero-copy hand-off:** coalesced Arrow `ArrayBuffer`s from `subscribeTopic` are forwarded with `postMessage({ type: 'arrow_update', buffer }, [buffer])`.
+- **Engine:** FINOS Perspective WASM in the shared SPEC-0020 M2 worker (`acquirePerspective()`, A3.2); `perspective-viewer` with the datagrid plugin, themed exclusively through CSS custom properties mapped to UI 2.0 tokens in `core.css` (`--surface` body, `--surface-2` header, 11 px uppercase headers at 40 %, 20 px rows, 7 % hairline row separators, no zebra, no cell borders, hover `--surface-2`, selection `--accent-dim` + 1 px accent left rule). No HTML `<table>` is created by pack code.
+- **Arrow hand-off (A3.2):**
+  - Coalesced Arrow `ArrayBuffer`s from `subscribeTopic` go, as received, to `table.update(buffer)` on a table of the leased client. Nothing is JSON-decoded and no row objects are built on the main thread.
+  - The Perspective client copies each request into the shared worker (SPEC-0020 A3.1), so the buffer is not detached.
 - **Toolbar:** list `Select` (named lists, namespace `qm.lists` via C4), add-security input (canonical FIGI, or a symbol through C5 `resolveIdentity`), `Segmented` `Quote` \| `Performance`, filter input.
-- **Columns (Quote view, exact order):** `Symbol` · `Class` (chip text) · `Last` · `Net` · `%` · `Bid` · `Ask` · `Volume` · `Time` · freshness dot. Hidden but present: `figi`, `updated_utc`. **Performance view:** `Symbol` · `Last` · `%` · `5D %` · `1M %` · `YTD %` · `52W range` (position bar via the datagrid's bar style). `Net`/`%` use `prev_close` from `mkt.session_ref` (§4.6).
+- **Columns (Quote view, exact order):** `Symbol` · `Class` (chip text) · `Last` · `Net` · `%` · `Bid` · `Ask` · `Volume` · `Time` · freshness dot. Hidden but present: `figi`, `updated_utc`. **Performance view:** `Symbol` · `Last` · `%` · `5D %` · `1M %` · `YTD %` · `52W range` (position bar via the datagrid's bar style). `Net`/`%` use `prev_close`, and `5D %`/`1M %` use `close_5d`/`close_1m` (A3.3), from `mkt.session_ref` (§4.6).
 - Up/down coloring via `--up`/`--down` text; value changes flash `--up-fill`/`--down-fill` for 240 ms (no neon).
 - **Interaction:** row click → `ctx.onNavigateSymbol(figi, symbol)` (link-group sync with `DES`/`G`); double-click → C3 `openFunction('DES')`; `↑/↓` move selection, `Enter` = click, `Delete` removes the row from the current list, `/` focuses the filter.
 - **States:** empty list → statement "**This list is empty.** Add a security with the field above."; per-row stale → row at `--text-faint`.
+- **Grid engine unavailable (A3.4).** If `acquirePerspective()` rejects:
+  - the grid area shows the statement "**Grid engine unavailable.** Other panels keep working; restart Sentinel to retry." and the toolbar is disabled;
+  - no topic is subscribed, no `<table>` or other DOM grid replaces it, and nothing retries in a loop;
+  - exactly one `log.warn("perspective engine unavailable", { panel })` is written, without the error text, and the rejection is handled (never unhandled);
+  - `unmount()` still succeeds.
 - **Missing values (A2):**
   - `Net`, `%`, `5D %`, `1M %`, `YTD %` and `52W range` without their reference value render `—`, never 0;
   - the change flash fires only when the old and the new value are both present and differ.
@@ -658,7 +690,7 @@ volgap = walk(160, 99, 20); volume null at i in {5, 30, 31, 77, 120}; high and l
 
 ### 4.6 Data sources, datasets & the DEMO adapter (`data/`)
 
-Every input below is requested through `ctx.dataHub`. The dataset ids are the canonical C1 ids shared with SPEC-0021; the authoritative registry of dataset ids and Arrow schemas is frozen by SPEC-0011 A2. "SPEC-0006 follow-up" below means the proposed **reference & derived datasets serving Spec** (`fetch_dataset_arrow` in `src-tauri` plus the derived `mkt.*` datasets), which the Architect must commission before these inputs can go live; until then they run on the DEMO adapter.
+Every input below is requested through `ctx.dataHub`. The dataset ids are the canonical C1 ids shared with SPEC-0021; the authoritative registry of dataset ids and Arrow schemas is frozen by SPEC-0011 A2 (§4.8.4 there). "SPEC-0006 follow-up" below means the proposed **reference & derived datasets serving Spec** (`fetch_dataset_arrow` in `src-tauri` plus the derived `mkt.*` datasets), which the Architect must commission before these inputs can go live; until then they run on the DEMO adapter.
 
 | Input | Topic / query | Real source (v1 status) | Feeding Spec |
 |---|---|---|---|
@@ -668,10 +700,15 @@ Every input below is requested through `ctx.dataHub`. The dataset ids are the ca
 | `ref.snapshot` (float, holders %, valuation, dividend, beta, short) | C1 dataset, key FIGI | Derived from SEC XBRL / CVM facts × price (P/S, P/B, EV, EV/EBITDA, Trl P/E, shares, market cap; free); dividends from corporate actions (free); beta computed from OHLCV; **float, insiders %, institutions %, Fwd P/E, short interest: BYOK/premium (EODHD Fundamentals)** | SPEC-0010, SPEC-0004, derived-dataset service (future) |
 | `est.eps` | C1 dataset, key FIGI | **BYOK/premium only** (EODHD Fundamentals earnings trend). No free source in `docs/architecture/01`. | SPEC-0010 amendment |
 | `est.ratings` (per-firm actions) | C1 dataset, key FIGI | **BYOK/premium, not in v1.** No free or BYOK-tier source in `docs/architecture/01` provides per-firm, per-analyst actions; the table runs on DEMO data or shows its empty state. | none in v1 |
-| `mkt.session_ref` (prev close, open, YTD base, 52W hi/lo) | C1 dataset, key FIGI list or universe | derived from stored OHLCV | SPEC-0006 follow-up |
+| `mkt.session_ref` (prev close, open, YTD base, 52W hi/lo; closes 5 and 21 sessions back, A3.3) | C1 dataset, key FIGI list or universe | derived from stored OHLCV | SPEC-0006 follow-up |
 
 **DEMO adapter (`data/demo-hub.ts`):** `withDemoFallback(hub: DataHubClient, opts): DataHubClient`.
 - It forwards every call to the real hub first. It serves a deterministic fixture **only** when (a) the hub is the mock (a `subscribeTopic` frame with `sourceProvider === 'mock'`, or `queryArrowBatch` resolving to a zero-length buffer) or (b) the real hub rejects the request as unknown or unsupported (`InvalidTopic`, unsupported query kind, `NotReady`).
+- **Exception: the C2 interval rejection is re-thrown (A3.5).**
+  - *Which rejection.* An `ohlcv` query carrying an `interval` other than `'1d'` that the hub rejects with `{ kind: 'not_ready', detail: { component: 'fetch_ohlcv_arrow.interval' } }` (SPEC-0011 §4.8.2).
+  - *What happens.* The adapter never serves demo bars for it. It re-throws that rejection unchanged to the chart, which applies the §4.1 C2 fallback: `G` offers only `D`/`W`/`M`, with `W` and `M` aggregated client-side from daily bars.
+  - *`GIP`.* `GIP` keeps its explicit DEMO history. It asks the adapter for it directly (`demoOhlcv(figi, '1m')` in `data/demo-hub.ts`), labelled "Demo data", and builds the live bar from quotes.
+  - *Everything else.* Every other `NotReady` still falls back as in (b).
 - Fixtures are Arrow IPC buffers built with `apache-arrow` from a seeded PRNG (`mulberry32`, seed = FNV-1a of `dataset|key`), anchored on the SPEC-0020 demo instant `2026-12-07T15:45:01Z` (NY 10:45:01). Two runs with the same seed produce byte-identical buffers.
 - Demo live ticks: a seeded random walk at 2 Hz per subscribed topic, stopped by `setVisible(false)` and frozen when the URL carries `demo=1` (SPEC-0020 demo workspace) or the test flag `freeze=1`. In demo mode C4 state (drawings, templates, lists) is in-memory, seeded with the fixture's 3 `G` drawings (one trend line, one Fib retracement, one text note) under the scope key `<FIGI>|D|SplitAdjusted` (§4.4), and never persisted.
 - Every demo-served input reports `{ code: '*', sourceProvider: 'demo', entitlementNote: 'Demo data: deterministic fixture, not market data' }`, and the widget calls `PanelHost.setDemoData(true)` (or renders the ui kit `DemoBadge` when there is no host) while any input is demo-served.
@@ -740,10 +777,20 @@ shot "${A}AVGO%20GIP" 04-gip
 - [ ] G: loads a 100,000-bar Arrow fixture with decode **< 8.33 ms** and decode + `setData` **< 50 ms**; the adjustment switcher is present and `AdjustmentUnavailable` falls back to `Raw` with a statement; the left toolbar exposes the 12 tools of §4.4 in order.
 - [ ] G drawings: the geometry model round-trips (create → serialize → reload) for every tool; drawings persist per FIGI through C4 or the `localStorage` fallback and reload after the security changes away and back; undo/redo covers create/move/delete/lock; `Esc`/`Ctrl+Z` are consumed only under the §4.4 conditions (asserted with a spy on a document-level listener).
 - [ ] G top bar: interval, chart type, Indicators (7 indicators), undo/redo, Save template / Load template, fullscreen and Snapshot PNG work in tests (screenshot → non-empty PNG `Blob`); the last-price tag is enabled with the token-derived up/down color.
-- [ ] QM runs Perspective in a Web Worker, receives transferable Arrow buffers (the source `ArrayBuffer` is detached after `postMessage`), creates zero `<table>` elements in pack code, shows the exact §4.5 column sets, and row click calls `onNavigateSymbol`.
+- [ ] QM runs Perspective on the shared SPEC-0020 M2 engine (A3.2): exactly one `acquirePerspective()` lease per mounted QM, released on `unmount()`, and zero `new Worker` calls in pack code. QM passes each Arrow `ArrayBuffer` to `table.update` unchanged (spy), creates zero `<table>` elements in pack code, shows the exact §4.5 column sets, and row click calls `onNavigateSymbol`.
 - [ ] DEMO adapter: serves fixtures only under the §4.6 conditions (tested with a fake real hub that serves one dataset and rejects another); same seed ⇒ byte-identical Arrow buffers; demo inputs report `sourceProvider: 'demo'` and call `PanelHost.setDemoData(true)` (or render `DemoBadge` without a host); `demo=1` or `freeze=1` stops ticks; demo-mode drawings never touch `localStorage`.
+- [ ] **C2 interval rejection (A3.5):** a fake real hub rejects an `ohlcv` query with `interval: '5m'` with `{ kind: 'not_ready', detail: { component: 'fetch_ohlcv_arrow.interval' } }`. The test proves that:
+  - `withDemoFallback` re-throws it unchanged and serves no demo bars for it;
+  - `G` then offers exactly the intervals `D`, `W` and `M`, with no intraday option;
+  - `GIP` shows its explicit `demoOhlcv` history with the "Demo data" label;
+  - a `not_ready` with any other `component` still falls back to demo.
 - [ ] `setVisible(false)` stops rAF loops, DEMO ticks and redraws (fake timers + rAF spy); 20 mount/unmount cycles per widget leave zero listener, DOM-node, chart or worker-view growth and every topic unsubscribed.
 - [ ] `perf/frame_budget.test.ts` (12 panels: QM, G, GIP, DES; 500 ticks/s in 16 ms batches; initial 100,000-bar load) passes with main-thread p95 **< 16.67 ms** and emits `webview_frame_p95_ms` and `arrow_ipc_100k_ms` for the handoff.
+- [ ] **Grid engine unavailable (A3.4):** with `acquirePerspective()` stubbed to reject, QM:
+  - mounts and shows exactly the §4.5 statement;
+  - subscribes no topic and creates no `<table>`;
+  - logs one warning without the error text and raises no unhandled rejection;
+  - unmounts cleanly.
 - [ ] **Missing values (A2, §4.4.1):** an Arrow OHLCV fixture with nulls at rows 3 and 41 (all columns) and a null volume at row 5 yields `NaN` at exactly those indices of the typed arrays and never 0. The `setData` payload (spied) holds whitespace items at those times. The CSV export has empty fields there. The legend shows `—`. A close-only fixture opens as `Line` with the candle types disabled.
 - [ ] **Chart core (A2, §4.4.1):**
   - `resampleBars` reproduces the W and M vectors exactly, including ∅ (`NaN`), volume 16 and `lastTime`;
@@ -804,7 +851,7 @@ shot "${A}AVGO%20GIP" 04-gip
 - **Q1 — DEMO adapter in release builds.** *Recommendation:* keep it on in v1 builds (every demo input is badged and reports `sourceProvider: 'demo'`), with a Settings switch to hide demo-served panels once providers land.
 - **Q2 — Per-firm analyst ratings.** No free source exists. *Recommendation:* ship the table on DEMO data now and revisit when a BYOK vendor with an upgrades/downgrades endpoint is approved.
 - **Q3 — Lightweight Charts attribution.** *Recommendation:* disable the in-chart logo (`attributionLogo: false`) and carry the Apache-2.0 NOTICE and attribution link in the app's third-party notices (SPEC-0020), consistent with the "no third-party logos in chrome" rule.
-- **Q4 — Who adds the widget npm dependencies.** `lightweight-charts`, `@finos/perspective*` and `apache-arrow` are declared by no Spec today. *Recommendation:* one Architect chore commit on `main` before Wave 4 (exact versions, licenses checked, lockfile refreshed), shared with SPEC-0021 Q8, so neither widget pack touches `package.json`.
+- **Q4 — Who adds the widget npm dependencies.** `lightweight-charts`, `@perspective-dev/*` *(A3.1; formerly `@finos/perspective*`)* and `apache-arrow` are declared by no Spec today. *Recommendation:* one Architect chore commit on `main` before Wave 4 (exact versions, licenses checked, lockfile refreshed), shared with SPEC-0021 Q8, so neither widget pack touches `package.json`.
 - **Q5 — Drawing scope (A2).** PersonalBB kept date and intraday drawings apart. A price anchor also differs between `Raw` and adjusted series after a split or dividend. *Recommendation:* scope drawings by FIGI × `D`/`I` × adjustment mode (§4.4); switching mode shows that mode's set. The alternative (one set per FIGI, re-priced through the adjustment factors) needs SPEC-0006 factors on the client and is deferred. The default chart mode `Split adj.` is taken from the title-suffix example; confirm it.
 - **Q6 — Indicator reference values (A2).** The PersonalBB golden file is self-generated: it proves parity, not correctness. The audit suggests regenerating it against TA-Lib (BSD-3).
   - The Architect's independent rational re-implementation agrees with it to 8.9e-15, and the hand vectors of §4.4.4 are independent.

@@ -34,6 +34,16 @@
 > - **Never commit `Cargo.lock`** (see R8) and never commit `docs/progress.*`.
 > - Never run repo-wide formatters (`cargo fmt --all`, `prettier` on the tree). Format only the files you edit.
 
+> **Amendment A2 (2026-12-09, Architect — Wave 4 pre-flight contracts; audited against `main` @ `441e81f`):** the Wave 4 pre-flight follow-up of this Spec.
+> - **Who cites it.** SPEC-0007, SPEC-0008, SPEC-0012, SPEC-0020, SPEC-0021, SPEC-0022, SPEC-0023 and SPEC-0024 cite "SPEC-0011 A2", and SPEC-0032 PF-1 recorded that no such text existed. SPEC-0036 P5 names the same consolidated catalog amendment. A2 is spec text: the new §4.8 freezes each requested contract and names the unit or Spec that implements it.
+> - **What does not change.** Everything SPEC-0011 delivered in PR #5 stays as delivered. The §2 closed list of that change, §5, §6 and §7 are untouched. Each A2 implementation unit has its own closed list, commands and criteria in §4.8.7.
+> - **Units.**
+>   - **A2-a** freezes the desktop contract types (C1–C5, SPEC-0022 XS-2, SPEC-0024 XS-1, the quote-list document). It is TypeScript only and gates SPEC-0008 and SPEC-0021.
+>   - **A2-b** lands the consolidated UI 2.0 catalog (82 → 92 codes) with SPEC-0012's `AiExposure`.
+>   - **A2-c** adds the DataHub news carriage (SPEC-0032 X-11) after SPEC-0032 N1.
+> - **Owners outside A2.** C6's schema moves to SPEC-0032, and C7 was delivered by SPEC-0020 M1.
+> - **Conflicts.** Conflicts between the citing Specs and the choice made for each are listed in §4.8.8.
+
 ---
 
 ## 1. Goal
@@ -712,6 +722,228 @@ applyResolvedIdentity(panelId: string, expectedSymbol: string, identity: Canonic
 ### 4.7 Rule Compliance Summary
 
 - **S1:** core still imports zero workspace crates and no UI/HTTP/DB crate; the 9-row gate proves every layer edge. **S2/S5:** no panics, prints or secret/user-text logging in new code; `sentinel-mcp` prints nothing. **S3/D4:** new payloads have Arrow schemas and no serde. **S4/D1:** `market:*` topics stay FIGI-only; PERP/PM use `VenueInstrumentKey`; no FIGI is ever synthesized on the live path. **D2:** `DataHubSink`/`SinkPublisher` keep one pub/sub flow. **D3:** the cutoff floor fix; `received_at_ns` is first capture. **D5:** per-topic `FreshnessPolicy`, `worst()` composition. **S6:** zero new external crates; `deny.toml` untouched.
+
+### 4.8 Wave 4 Pre-Flight Contracts (Amendment A2)
+
+This section is spec text. It names, for every contract that a later Spec requested from "SPEC-0011 A2", the frozen shape and the unit or Spec that implements it. Nothing here changes what SPEC-0011 delivered in PR #5.
+
+#### 4.8.1 Implementation units and order
+
+| Unit | Content | Implemented by | Must be on `main` before |
+|---|---|---|---|
+| **A2-a** desktop contract types | C1–C5 types (§4.8.2), SPEC-0022 XS-2 `AnalyticsArrowQuery`, SPEC-0024 XS-1 `SquantOpArrowQuery`, `QuoteListDocV1` (§4.8.5), and the "not served yet" rejections in `src/ipc/arrow_client.ts` | one narrow SPEC-0011 A2 PR on `feat/spec-0011-a2a-wave4-contracts` | SPEC-0008 and SPEC-0021 branch (SPEC-0022, SPEC-0023 and SPEC-0024 come later). Its paths are disjoint from SPEC-0020 M2, so the two may run in parallel. |
+| **A2-b** consolidated catalog and AI exposure | §4.8.6 | one SPEC-0011 A2 PR on `feat/spec-0011-a2b-catalog` | **Hard gate** for three Specs: SPEC-0012 (its pre-flight), SPEC-0022 (launch prerequisite P3) and SPEC-0023 (its §2 pre-flight gate lists the `RMS`/`IDEA`/`DOCS`/`TEAR` rows and the `NOTE`/`JRNL` change). **Soft** for SPEC-0021 only: it may branch before A2-b and reach `CRYP`, `GRID`, `BAS` and `CENB` through its pack harness until then (SPEC-0021 §4.0.3). Not needed by SPEC-0008: `DES`, `G`, `GIP`, `GIP5` and `QM` are already in the catalog. Planned to land before Wave 4 (SPEC-0020 §3, SPEC-0021 Q1). |
+| **A2-c** news carriage | SPEC-0032 X-11 (§4.8.3) | one SPEC-0011 A2 PR, after SPEC-0032 N1 merges | SPEC-0026 X-26 publishes live news. Not on the Wave 4 screens path. |
+| Architect governance commit (lands with A2-b) | the hard-coded "82" wording becomes count-neutral ("the canonical catalog", consistent with SPEC-0023 Q4), so it never needs editing again when the catalog grows. It applies to `/AGENTS.md` (§2 workspace map, line ~20), `crates/sentinel-core/AGENTS.md` (lines ~3 and ~31), and the `description` of `crates/sentinel-core/Cargo.toml` and `crates/sentinel-core/sentinel-cmd-macro/Cargo.toml` | the Tech Lead, in one owner-approved governance PR; never an implementer (AGENTS.md §5.3–5.4), and not this amendment | merged together with A2-b, so the governance text never disagrees with the catalog on `main` |
+| Recorded, not implemented by A2 | SPEC-0007 X1 (`StreamDataset::TradeBars`; SPEC-0007 keeps `stream_trades` until then); SPEC-0007 A4 note N1 option (B), the replay API (open owner decision); a shell-level link bus (SPEC-0008 Q7, open owner decision) | a later amendment, when its owner decision or requester needs it | — |
+
+Routing for every unit follows this Spec's header. Each PR follows the GitHub process above: a draft PR first, no `Cargo.lock` commit, and no repo-wide formatter.
+
+#### 4.8.2 Widget contract items C1–C7
+
+| Id | Frozen shape | Type lands in | Runtime provider (implements the behaviour) | While absent |
+|---|---|---|---|---|
+| C1 | `DatasetArrowQuery` (below); ids and schemas in §4.8.4 | A2-a | `fetch_dataset_arrow` and its `src/ipc` routing: the SPEC-0006 follow-up "reference & derived datasets serving Spec" (not yet commissioned). Data comes from the producers named in §4.8.4. | A2-a rejects `kind: 'dataset'` with `IpcError` `not_ready`, and packs fall back to their DEMO adapters (SPEC-0008 §4.6, condition (b)) |
+| C2 | `OhlcvArrowQuery.interval?` (default `'1d'`) | A2-a | interval support in `fetch_ohlcv_arrow`: the same SPEC-0006 follow-up | A2-a rejects an `interval` other than absent or `'1d'` with `IpcError` `not_ready` (`component: 'fetch_ohlcv_arrow.interval'`). The SPEC-0008 DEMO adapter re-throws that one rejection (SPEC-0008 §4.6, A3.5), so `G` applies the SPEC-0008 §4.1 C2 fallback (`D`/`W`/`M` only) and `GIP` keeps its explicit DEMO history. SPEC-0021's 15 m sparkline queries keep demo service (SPEC-0021 A1.5). |
+| C3 | `WidgetMountContext.openFunction?` | A2-a | shell wiring: a SPEC-0020 follow-up amendment (the shell belongs to SPEC-0020; not part of M2) | member absent; SPEC-0008 §4.1 C3 fallback |
+| C4 | `WidgetMountContext.userState?` | A2-a | SQLite `StateStore` control commands: SPEC-0006 follow-up; shell wiring: SPEC-0020 follow-up | `localStorage` adapter (SPEC-0008 §4.1 C4) |
+| C5 | `resolveIdentity?` (hands on `Registry.resolveIdentity`, §4.5), `openExternalUrl?` (https only), `requestMaximize?` | A2-a | shell wiring: SPEC-0020 follow-up. `openExternalUrl` also needs a host opener capability (SPEC-0006 follow-up). | SPEC-0008 §4.1 C5 fallbacks |
+| C6 | news item Arrow schema (§4.8.3) | **SPEC-0032 §4.3**, milestone N1 (`news_item_arrow_schema()`); ownership moves from "SPEC-0011 A2" to SPEC-0032 (§4.8.8, conflict 1) | frame encoding for `news:stream:*` and the `news.backlog` endpoint: SPEC-0006 follow-up (SPEC-0032 X-06); DataHub carriage: A2-c | DEMO adapter (SPEC-0021 §4.2) |
+| C7 | `paintSparkline(ctx, values, opts)` | SPEC-0020 M1 §4.12, **delivered** (PR #19; exported from `apps/desktop/src/ui/index.ts`) | — | — |
+
+**A2-a, `registry/contracts.ts` (additive only):**
+
+```ts
+export type OhlcvInterval = '1m' | '5m' | '15m' | '30m' | '1h' | '4h' | '1d' | '1w' | '1mo';
+export interface OhlcvArrowQuery { /* existing members unchanged */ readonly interval?: OhlcvInterval; }            // C2; absent = '1d'
+export interface DatasetArrowQuery { readonly kind: 'dataset'; readonly dataset: string; readonly key: string;
+  readonly params: Readonly<Record<string, string>>; readonly asOfUtc: string; }                                     // C1
+export interface AnalyticsArrowQuery { readonly kind: 'analytics'; readonly op: string;
+  readonly args: Readonly<Record<string, unknown>>; readonly asOfUtc: string; }                                      // SPEC-0022 XS-2 (§4.1 there)
+export interface SquantOpArrowQuery { readonly kind: 'squant_op'; readonly op: string; readonly payloadJson: string; } // SPEC-0024 XS-1
+export type ArrowQueryRequest = OhlcvArrowQuery | MacroPitArrowQuery | DatasetArrowQuery | AnalyticsArrowQuery | SquantOpArrowQuery;
+export interface OpenFunctionTarget { readonly figi?: string; readonly symbolDisplay?: string; readonly modifier?: string; }
+export interface UserStateStore {
+  get(ns: string, key: string): Promise<string | undefined>;
+  put(ns: string, key: string, json: string): Promise<void>;
+  delete(ns: string, key: string): Promise<void>;
+}
+export interface WidgetMountContext {
+  /* existing members unchanged */
+  openFunction?(code: string, target?: OpenFunctionTarget): void;   // C3
+  userState?: UserStateStore;                                        // C4 (SQLite StateStore)
+  resolveIdentity?: ResolveIdentityFn;                               // C5
+  openExternalUrl?(url: string): void;                               // C5, https only
+  requestMaximize?(): void;                                          // C5
+}
+export interface QuoteListDocV1 {                                    // §4.8.5
+  readonly v: 1; readonly name: string;
+  readonly items: readonly { readonly figi: string; readonly symbol: string }[];
+  readonly cols: readonly string[] | null;
+}
+```
+
+- **Shapes.** Every shape is exactly what its requester wrote: SPEC-0008 §4.1 for C1–C5, SPEC-0022 §4.1 for XS-2 (including the `op` pattern, the 64 KiB `args` limit and the mandatory `asOfUtc`), and SPEC-0024 §4.12 for XS-1. `MacroPitArrowQuery`, `DataHubClient` and `WidgetRegistration` stay byte-identical.
+- **Not-served rejections.**
+  - In `src/ipc/arrow_client.ts`, the exhaustive `switch` gains the cases `dataset`, `analytics` and `squant_op`. Each rejects with an existing `IpcError` value (fix round 2026-12-09), not an `Error`:
+    - `dataset` → `{ kind: 'not_ready', detail: { component: 'fetch_dataset_arrow' } }`;
+    - `analytics` → `{ kind: 'not_ready', detail: { component: 'fetch_analytics_arrow' } }`;
+    - `squant_op` → `{ kind: 'not_ready', detail: { component: 'squant_arrow' } }`.
+  - The `ohlcv` case rejects with `{ kind: 'not_ready', detail: { component: 'fetch_ohlcv_arrow.interval' } }` when `interval` is present and not `'1d'`. With `interval` absent or `'1d'`, it sends exactly today's `fetch_ohlcv_arrow` arguments.
+  - **Why `not_ready`.** It is the one kind that every existing demo rule already accepts:
+    - SPEC-0008 §4.6 condition (b) lists `NotReady`, and SPEC-0021 §4.2 uses the same rule;
+    - SPEC-0022 §4.1 switches to demo on `kind ∈ { unknown_op, dataset_unavailable, engine_unavailable, not_ready }`, and only `not_ready` of those exists in today's `IpcError`;
+    - SPEC-0024's demo rule recognises neither form. So SPEC-0024 now requires the SPEC-0006 `squant_arrow` routing at pre-flight, not only the type (SPEC-0024 A2), and never sees this rejection.
+  - The values carry no user data. The SPEC-0006 follow-ups replace these cases, and SPEC-0024 XS-1's `squant_arrow` mapping belongs to them too.
+- **Mock DataHub.** `registry/mock-datahub.ts` is unchanged: it resolves a 0-byte buffer for every kind (SPEC-0022 XS-2).
+- **Feature detection.** Packs detect C3–C5 by presence (`ctx.openFunction?.(…)`). They detect C1, C2, XS-1 and XS-2 by the rejections above. For C2 in SPEC-0008's charts, detection works because the DEMO adapter re-throws the interval rejection instead of serving demo bars (round 2).
+- **C1 and `analytics` stay separate kinds.** This is SPEC-0022's default; its Q12 stays with the owner.
+
+#### 4.8.3 C6 — news item schema and carriage
+
+- **Schema.** The schema is SPEC-0032 §4.3. Columns 1–15 are SPEC-0021 §4.8 C6, column for column and in order: `id`, `published_ns`, `received_ns`, `source`, `source_class`, `headline`, `summary?`, `url?`, `tickers`, `figis`, `category`, `region?`, `sector?`, `lang`, `severity_hint?`. Columns 16–20 (`provider`, `version`, `published_basis`, `export_class`, `attribution?`) are appended, and SPEC-0021 consumers may ignore them.
+- **A2-c.** In `crates/sentinel-core/src/datahub.rs`, A2-c adds `MarketTickPayload::News(NewsFrame)`, using `sentinel_core::news::NewsFrame` from SPEC-0032 N1. `MarketTickEnvelope::validate` accepts `News` on `NewsStream(ch)` only when `frame.channel == ch` and every item passes `NewsItem::validate`. `Status` stays accepted there too (SPEC-0032 X-11). Every other topic rejects `News`.
+- **Not in A2-c.** The broker frame encoding, the `news.backlog` endpoint (SPEC-0032 X-06), host publishing and `DataHubEnvelopeDto` (SPEC-0026 X-26) are out of A2-c. Until they land, a `News` payload never reaches the desktop.
+
+#### 4.8.4 Dataset-id registry (C1)
+
+**Rules (every id):**
+- **Ids.** Ids are lowercase and dotted (`^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$`).
+- **Keys.** The key is what the table says: a FIGI, a FIGI list (canonical FIGIs joined by `,`, sorted, deduplicated, at most 500), a universe id, a news channel or a bank code.
+- **D3 cutoff.** `asOfUtc` is mandatory. A producer returns only rows whose `known_at` is at or before `asOfUtc`. A dataset without a per-row `known_at_utc` applies the same cutoff to its own publication time.
+- **Missing values.** A missing value is null, never 0 (SPEC-0008 A2 rule).
+- **Transport.** Responses are always Arrow IPC (S3/D4).
+- **Schema evolution.** A schema may change only by appending nullable columns, which consumers ignore. Any other change takes a new id ending in `.v2`.
+- **DEMO fixtures.** Pack DEMO fixtures build exactly these schemas.
+
+| Id | Key / params | Arrow columns (`?` = nullable) | Requested by | Producer (implements) | v1 status |
+|---|---|---|---|---|---|
+| `ref.profile` | FIGI | one row: `figi utf8`, `name utf8`, `asset_class utf8`, `exchange_mic utf8?`, `currency utf8?`, `website utf8?` (https), `address utf8?`, `ceo utf8?`, `description utf8?`, `employees u32?`, `fiscal_year_end_month u8?`, `isin utf8?`, `lei utf8?`, `lei_parent_reported bool?`, `cik utf8?`, `cnpj utf8?`, `opendata_id utf8?`, `source utf8`, `known_at_utc utf8` | SPEC-0008 `DES` | serving: SPEC-0006 follow-up. Data: SPEC-0010 (EDGAR, CVM), SPEC-0025 (identifiers), and a SPEC-0010 amendment for EODHD Fundamentals (description, CEO; BYOK) | partial; DEMO |
+| `ref.snapshot` | FIGI | one row per field: `figi utf8`, `field utf8`, `value f64?`, `text utf8?`, `unit utf8?`, `source utf8`, `known_at_utc utf8?`, `formula utf8?`. `field` ∈ {`float_shares`, `insiders_pct`, `institutions_pct`, `shares_out`, `revenue_ttm`, `book_value`, `ebitda_ttm`, `net_debt`, `eps_ttm`, `eps_fwd`, `dps_ttm`, `dps_fwd`, `yld_5y_avg_pct`, `payout_ratio_pct`, `ex_div_date`, `div_date`, `beta`, `short_pct_float`, `short_ratio_days`}. Amounts are in the major unit named by `unit`; dates go in `text` as `YYYY-MM-DD`. | SPEC-0008 `DES` (Snapshot rail, Stats card) | SPEC-0006 follow-up (derived) over SPEC-0010 facts; the BYOK fields come from the SPEC-0010 EODHD amendment | DEMO |
+| `est.eps` | FIGI | `figi utf8`, `period utf8` (`2027Q1`, `FY2027`), `period_end utf8`, `report_date utf8?`, `eps_mean f64?`, `currency utf8`, `analysts u16?`, `source utf8`, `known_at_utc utf8` | SPEC-0008 `DES` | SPEC-0010 amendment (BYOK) | DEMO |
+| `est.ratings` | FIGI | `figi utf8`, `firm utf8`, `analyst utf8?`, `rating utf8`, `target_prev f64?`, `target_new f64?`, `currency utf8?`, `action_ts_utc utf8`, `source utf8` | SPEC-0008 `DES` | none in v1 (no free or BYOK source) | DEMO or empty |
+| `mkt.session_ref` | universe id or FIGI list | the SPEC-0021 §4.2 columns, then the appended `close_5d f64?` and `close_1m f64?` (the closes 5 and 21 sessions before `session_date`) | SPEC-0008 `QM`, SPEC-0021 | SPEC-0006 follow-up (derived) | DEMO |
+| `universe.members`, `mkt.movers`, `mkt.heatmap`, `mkt.bars_sparse`, `mkt.breadth`, `mkt.realized_vol`, `mkt.curve_front_next`, `crypto.bars`, `crypto.session_ref`, `b3.broker_activity`, `b3.broker_activity_ts`, `cb.calendar`, `cb.decisions` | as SPEC-0021 §4.2 | exactly the SPEC-0021 §4.2 columns, frozen here by reference | SPEC-0021 | the "Feeding Spec" column of SPEC-0021 §4.2 | as SPEC-0021 §4.2 states |
+| `news.backlog` | channel; params as SPEC-0021 §4.2 | C6 (§4.8.3) | SPEC-0021 `TOP`/`N` | endpoint: SPEC-0006 follow-up (SPEC-0032 X-06), with SPEC-0032 §4.10 `select_backlog` semantics | DEMO |
+
+`DES` computes the price-mixed rows (Market Cap, EV, P/Sales, P/Book, EV/R, EV/EBITDA, Trl P/E, Fwd P/E, Trl Yld, Fwd Yld) from the `ref.snapshot` amounts and the live price, applying the minor-unit rule of SPEC-0008 §4.3. EV is market cap plus `net_debt`. Every other row is shown as served, and `formula` carries the derivation of server-derived fields such as `beta`.
+
+#### 4.8.5 Quote-list document (SPEC-0008 A2 cross-spec need (c))
+
+- A2-a freezes `QuoteListDocV1` in `registry/contracts.ts`. Its semantics (names, 500-item cap, FIGI-only items, column keys) stay SPEC-0008 §4.5.1.
+- Whether SPEC-0021 reads the same `qm.lists` namespace instead of `grid.lists` is SPEC-0008 Q9, an owner decision that A2 does not make.
+
+#### 4.8.6 Consolidated UI 2.0 catalog and AI exposure (A2-b)
+
+**Row changes.** These are the requesters' rows. Every new code is `Planned` in `command_status.rs`, and the Architect promotes it after the owning pack merges.
+
+| Code | Name | Domain | Aliases | Asset classes | Scope | Keywords | AI exposure | Requested by |
+|---|---|---|---|---|---|---|---|---|
+| `CRYP` *(new)* | Crypto monitor | Derivatives, FX & Crypto/Perps | — | — | global | crypto bitcoin perpetuals funding monitor | `Public` | SPEC-0021 §4.0.3 |
+| `GRID` *(new)* | Chart grid | Charting & Quant Stats | — | — | global | chart grid small multiples sparkline | `Public` | SPEC-0021 §4.0.3 |
+| `BAS` *(new)* | Broker activity summary | Market Surveillance & Macro | — | `EQ`, `ETF`, `FUT` | either | broker activity flow b3 | `Never` (licensed B3 data, terms not recorded) | SPEC-0021 §4.0.3 |
+| `CENB` *(new)* | Central bank monitor | Market Surveillance & Macro | — | — | global | central bank policy rate fed ecb bcb | `Never` (shows central-bank press releases, i.e. news) | SPEC-0021 §4.0.3 |
+| `RRG` *(new; `ROT` if the owner so answers SPEC-0022 Q2)* | Relative rotation | Charting & Quant Stats | — (the other code only if the owner accepts the trademark risk, SPEC-0022 Q2) | PRICED | either | relative rotation momentum sector | `Public` | SPEC-0022 XS-4 |
+| `BT` *(new)* | Backtest | SQuant & AI Cockpit | `BACKTEST` | PRICED | security | backtest strategy signals rules | `Personal` (user-authored strategy rules) | SPEC-0022 XS-4 |
+| `RATIO` *(renamed from `GR`)* | Ratio analysis | Charting & Quant Stats | `GR` | PRICED *(was ANY)* | security | spread ratio relative | `Public` | SPEC-0022 XS-4 |
+| `OVD` *(changed)* | Option volatility surface | Derivatives, FX & Crypto/Perps | — | existing set plus `CC` | security | unchanged | `Public` | SPEC-0022 XS-4 |
+| `RMS`, `IDEA`, `DOCS`, `TEAR` *(new)* | as SPEC-0023 §4.14 | SQuant & AI Cockpit | — | as SPEC-0023 §4.14 | as SPEC-0023 §4.14 | as SPEC-0023 §4.14 | `Personal` | SPEC-0023 §4.14, SPEC-0012 §4.14.3 |
+| `NOTE`, `JRNL` *(changed)* | as SPEC-0023 §4.14 | unchanged | — | ANY *(was none)* | either *(was global)* | as SPEC-0023 §4.14 | `Personal` | SPEC-0023 §4.14 |
+
+**Totals after A2-b.**
+- Codes: 92, by domain `[12, 18, 12, 16, 11, 10, 13]` (from 82 and `[12, 18, 10, 14, 10, 10, 8]`), matching SPEC-0021 Q1, SPEC-0022 XS-4 and SPEC-0023 §4.14.
+- Aliases: 15, from 13 (`GR` and `BACKTEST` are added).
+- `OPOS` and `PRED` (SPEC-0036 P5) are not in A2-b (§4.8.8, conflict 2).
+
+**AI exposure (SPEC-0012 §4.14.3, delivered here).**
+- **Type.** `pub enum AiExposure { Public, Personal, Never }` (`Debug, Clone, Copy, PartialEq, Eq, Hash`, no `Default`) lives in `crates/sentinel-core/src/commands.rs` and is re-exported at the crate root.
+- **Mandatory field.** `CommandDescriptor` gains the mandatory `ai_exposure: AiExposure`, and `const fn entry(..)` takes it as an explicit argument, so an unclassified row does not compile.
+- **Golden file.** `crates/sentinel-core/tests/fixtures/ai_exposure.golden.txt` lists one `CODE class` line per canonical code, sorted.
+- **Meta-tests.** `ai_exposure_required_sets` and `ai_exposure_matches_golden` (in `crates/sentinel-core/tests/ai_exposure.rs`) assert the classes below.
+- **Initial classes:**
+  - `Never`: `KEYS`, `SET`, `CONNECT`, `ENT`, `MCP`, `NASK`, `MATRIX` (SPEC-0012), plus `N`, `TOP`, `TREND`, `GN` (news default-deny, SPEC-0032 §4.8.3), `POLY` and `KALSHI` (SPEC-0036 X-6, plus its A1 owner decision for Kalshi, issue #45), and the new `BAS` and `CENB`;
+  - `Personal`: `PORT`, `WL`, `AL`, `NOTE`, `JRNL`, `WS`, `QNT`, `WIDGETS`, `FOCUS`, `KPI_EXT` (SPEC-0012), plus `RMS`, `IDEA`, `DOCS`, `TEAR` and `BT`;
+  - every other code is `Public`.
+- **Owner question (this is where it lives).** The fail-closed `Never` classes of `N`, `TOP`, `TREND`, `GN`, `POLY`, `KALSHI`, `BAS` and `CENB` are a default, not a decision. This amendment is the single home of that owner question (§4.8.8, item 3). SPEC-0012 Q11 covers the other ambiguous classes (`KPI_EXT`, `FOCUS`/`WS`, `MATRIX`, `WIDGETS`) and should point here for these eight. A different answer changes only the golden file and these lists, in a reviewed diff.
+
+**Protected tests.** SPEC-0020 keeps `apps/desktop/src/__tests__/search.test.ts` byte-identical. If that test, or any SPEC-0020 test outside the list in §4.8.7, fails because of the new rows, A2-b stops with `BLOCKED: protected test` and does not edit the test.
+
+#### 4.8.7 Closed boundaries, commands and criteria per unit
+
+**A2-a — authorized paths (closed list):**
+- `apps/desktop/src/registry/contracts.ts` *(the additive members of §4.8.2 and §4.8.5 only)*
+- `apps/desktop/src/ipc/arrow_client.ts` *(the four rejection cases of §4.8.2 only)*
+- `apps/desktop/src/__tests__/wave4-contracts.test.ts` *(new)*
+
+**A2-a commands:** `npm --prefix apps/desktop ci --no-audit --no-fund`, `npm --prefix apps/desktop run typecheck`, `npm --prefix apps/desktop run test`, `npm --prefix apps/desktop run build`, `git diff --name-only origin/main...HEAD`.
+
+**A2-a criteria:**
+- [ ] `wave4-contracts.test.ts` builds one object of every new type with `satisfies`. With a mocked `invoke`, it proves:
+  - `queryArrowBatch` rejects `dataset`, `analytics` and `squant_op` requests, and an `ohlcv` request with `interval: '1m'`, with exactly the §4.8.2 `IpcError` values (`kind: 'not_ready'` and the named `component`);
+  - an `ohlcv` request with `interval: '1d'` or no `interval` calls `fetch_ohlcv_arrow` with exactly today's arguments.
+- [ ] Every pre-existing vitest file passes unchanged. `typecheck` and `build` exit 0.
+- [ ] The diff lists only the three A2-a paths.
+
+**A2-b — authorized paths (closed list):**
+- `crates/sentinel-core/src/commands.rs`, `crates/sentinel-core/src/registry.rs`, `crates/sentinel-core/src/command_status.rs` *(rows, `AiExposure`, counts and their tests)*
+- `crates/sentinel-core/src/lib.rs` *(the `AiExposure` re-export and the catalog-count doc line only)*
+- `crates/sentinel-core/sentinel-cmd-macro/src/lib.rs` *(the `CANONICAL` table and its count messages only)*
+- `crates/sentinel-core/tests/ai_exposure.rs`, `crates/sentinel-core/tests/fixtures/ai_exposure.golden.txt` *(new)*
+- `apps/desktop/src/command-bar/catalog.ts` *(rows and the header comment)*
+- `apps/desktop/src/__tests__/catalog-parity.test.ts`, `apps/desktop/src/__tests__/perf.test.ts` *(count literals only)*
+- `tools/dashboard/legacy.py` *(fix round: its hard-coded `CATALOG` rows, which take the §4.8.6 row changes including the `GR` → `RATIO` rename and the `GR`/`BACKTEST` aliases, plus `EXPECTED_DOMAIN_TOTALS` and count literals)*
+- `tools/dashboard/build.py`, `tools/dashboard/charts.py`, `tools/tests/test_build.py`, `tools/tests/test_merge_detection.py` *(count literals and domain totals only)*
+- `.github/workflows/ci.yml` *(the `CATALOG_OK` assertion line only)*
+
+**A2-b commands:**
+- **Rust and policy:** `cargo check --workspace --all-targets`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `cargo deny check`, `python3 tools/check_deps.py`.
+- **Tooling and desktop:** `python3 -m unittest discover -s tools/tests`, then the four `npm --prefix apps/desktop` commands of A2-a.
+- **Catalog count:** `python3 tools/sentinel_progress.py --local`, then `python3 -c "import json; d=json.load(open('docs/progress.json')); assert d['summary']['functions_total']==92; assert [x['total'] for x in d['domains']]==[12,18,12,16,11,10,13]; print('CATALOG_OK', 92)"`, then `git checkout -- docs/progress.json docs/history.jsonl docs/progress.html`.
+- **Protected file and diff:** `git diff --exit-code origin/main...HEAD -- apps/desktop/src/__tests__/search.test.ts`, then `git diff --name-only origin/main...HEAD`.
+
+**A2-b criteria:**
+- [ ] The Rust and TS catalogs agree: 92 codes, domains `[12,18,12,16,11,10,13]`, 15 aliases, the §4.8.6 rows, parity tests green, and `CATALOG_OK 92` printed.
+- [ ] Parsing:
+  - `parse_command_input("AAPL GR")` yields `Security { command.code == "RATIO", invoked_code == "GR", .. }`;
+  - `parse_command_input("AAPL BACKTEST")` yields `BT` with `invoked_code == "BACKTEST"`.
+- [ ] Every new code is `Planned`, and `PROMOTIONS` is empty.
+- [ ] `AiExposure` and `CommandDescriptor::ai_exposure` are exactly as §4.8.6. `ai_exposure_required_sets` and `ai_exposure_matches_golden` pass, and the golden file has exactly 92 lines.
+- [ ] `cargo deny check` passes with `deny.toml` byte-identical, and no external crate is added.
+- [ ] `search.test.ts` is byte-identical, and the diff lists only A2-b paths.
+
+**A2-c — authorized paths (closed list):** `crates/sentinel-core/src/datahub.rs` *(the `News` variant, its `validate` arm and their tests)*. `crates/sentinel-core/src/lib.rs` may change only if the Architect asks for the `news` re-export (SPEC-0032 X-11).
+
+**A2-c commands and criteria:**
+- **Commands:** `cargo test -p sentinel-core`, `cargo clippy --workspace --all-targets -- -D warnings`.
+- [ ] Accepted: `News` on `NewsStream(ch)` with `frame.channel == ch` and valid items.
+- [ ] Rejected with `InvalidTopic`/`InvalidPayload`: a channel mismatch, an invalid item, and `News` on any other topic.
+- [ ] Unchanged: the existing 11-topic × payload matrix.
+
+#### 4.8.8 Conflicts between citing Specs (resolved here)
+
+1. **C6 owner.**
+   - *Conflict.* SPEC-0021 §4.0.2 assigned C6 to "SPEC-0011 A2 (core schema)". SPEC-0032 PF-1 and X-21 ask that SPEC-0032 own it.
+   - *Chosen.* SPEC-0032 owns the schema (§4.8.3). Its columns 1–15 already equal SPEC-0021's C6, and the appended columns are ignorable. SPEC-0021 A1.3 records the change. DataHub carriage is A2-c.
+2. **Catalog total.**
+   - *Conflict.* SPEC-0021 Q1, SPEC-0022 XS-4 and SPEC-0023 §4.14 fix the consolidated total at 92. SPEC-0036 P5 asks the same consolidated amendment to add `OPOS` and `PRED`.
+   - *Chosen.* A2-b has 92 codes. `OPOS` and `PRED` depend on the owner's SPEC-0036 Q3 and land in a later catalog amendment. P5 counts relative to `main` ("rises by exactly 2"), so it still holds then.
+3. **AI class of news and prediction codes.**
+   - *Conflict.* SPEC-0012 §4.14.3 makes "every other current code" `Public`. SPEC-0032 §4.8.3 denies news text to every LLM path, and SPEC-0036 X-6 marks Kalshi `never` and Polymarket `never` pending review.
+   - *Default until the owner decides (owner question, not a final choice; this item is its home).* Fail closed. `N`, `TOP`, `TREND`, `GN`, `POLY`, `KALSHI` and the new `CENB` are `Never`. `BAS` is `Never` too, because its licensed data has no recorded AI terms. Loosening any of them takes a reviewed golden diff.
+4. **`mkt.session_ref` columns.**
+   - *Conflict.* SPEC-0008's `QM` Performance view (`5D %`, `1M %`) had no source column in SPEC-0021's schema.
+   - *Chosen.* Append the nullable `close_5d` and `close_1m`. SPEC-0021 consumers ignore them.
+5. **SPEC-0008 header.**
+   - *Conflict.* The header said "C1–C7", but its §4.1 lists C1–C5; C6 and C7 are SPEC-0021's.
+   - *Chosen.* Corrected by SPEC-0008 A3.3, which also points C5's `resolveIdentity` at this Spec's §4.5 instead of "SPEC-0006 §4.5".
+6. **SPEC-0007 X1 deferred.**
+   - *Conflict.* SPEC-0007 A3 expected `StreamDataset::TradeBars` in "SPEC-0011 A2".
+   - *Chosen.* A2 records X1 but does not freeze it (§4.8.1). The schema needs the recorder's D3 rules, which no Wave 4 screen depends on. Until a later amendment freezes it, SPEC-0007 keeps its stated fallback: `stream_trades` is never dropped.
+7. **Left to the owner (not decided here).**
+   - `RRG` or `ROT` (SPEC-0022 Q2): A2-b uses `RRG`, and only the code string changes.
+   - One query kind or two (SPEC-0022 Q12): two stay.
+   - Shared quote lists (SPEC-0008 Q9): the document shape only is frozen.
+   - Link bus (SPEC-0008 Q7): not in A2.
 
 ---
 
