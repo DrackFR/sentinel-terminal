@@ -36,6 +36,8 @@ use crate::datahub::DataHubTopic;
 use crate::error::CoreError;
 use crate::macro_catalog::MacroRegion;
 
+pub use crate::derivs_wire::*;
+
 /// Role of an authenticated `SHP1` client (SPEC-0026 §4.3.4 `ClientRole` RBAC).
 ///
 /// The serde strings are the handshake `client_role` values of §4.3.2 message 1:
@@ -1222,11 +1224,19 @@ pub enum ControlOp {
     NewsBacklog,
     /// `cb.snapshot` (SPEC-0021 A4; Desktop only)
     CbSnapshot,
+    /// `market.option_chain` (SPEC-0021 A5; Desktop only)
+    MarketOptionChain,
+    /// `market.fx_snapshot` (SPEC-0021 A5; Desktop only)
+    MarketFxSnapshot,
+    /// `market.perp_detail` (SPEC-0021 A5; Desktop only)
+    MarketPerpDetail,
+    /// `market.all_quotes` (SPEC-0021 A5; Desktop only)
+    MarketAllQuotes,
 }
 
 impl ControlOp {
     /// Every op, in §4.3.4 table order with the M1 ops after their family.
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 33] = [
         Self::HealthPing,
         Self::DataHubSubscribe,
         Self::DataHubUnsubscribe,
@@ -1256,6 +1266,10 @@ impl ControlOp {
         Self::MarketCryptoSnapshot,
         Self::NewsBacklog,
         Self::CbSnapshot,
+        Self::MarketOptionChain,
+        Self::MarketFxSnapshot,
+        Self::MarketPerpDetail,
+        Self::MarketAllQuotes,
     ];
 
     /// The op string (`"health.ping"`, ...).
@@ -1291,6 +1305,10 @@ impl ControlOp {
             Self::MarketCryptoSnapshot => OP_MARKET_CRYPTO_SNAPSHOT,
             Self::NewsBacklog => OP_NEWS_BACKLOG,
             Self::CbSnapshot => OP_CB_SNAPSHOT,
+            Self::MarketOptionChain => OP_MARKET_OPTION_CHAIN,
+            Self::MarketFxSnapshot => OP_MARKET_FX_SNAPSHOT,
+            Self::MarketPerpDetail => OP_MARKET_PERP_DETAIL,
+            Self::MarketAllQuotes => OP_MARKET_ALL_QUOTES,
         }
     }
 
@@ -1328,7 +1346,11 @@ impl ControlOp {
             | Self::MarketBars
             | Self::MarketCryptoSnapshot
             | Self::NewsBacklog
-            | Self::CbSnapshot => {
+            | Self::CbSnapshot
+            | Self::MarketOptionChain
+            | Self::MarketFxSnapshot
+            | Self::MarketPerpDetail
+            | Self::MarketAllQuotes => {
                 matches!(role, ClientRole::Desktop)
             }
             Self::DataHubSubscribe
@@ -6022,7 +6044,11 @@ mod m1_tests {
                 ControlOp::MarketBars,
                 ControlOp::MarketCryptoSnapshot,
                 ControlOp::NewsBacklog,
-                ControlOp::CbSnapshot
+                ControlOp::CbSnapshot,
+                ControlOp::MarketOptionChain,
+                ControlOp::MarketFxSnapshot,
+                ControlOp::MarketPerpDetail,
+                ControlOp::MarketAllQuotes
             ]
         );
         for role in ClientRole::ALL {
@@ -6967,6 +6993,10 @@ mod m1_tests {
                 "market.crypto_snapshot",
                 "news.backlog",
                 "cb.snapshot",
+                "market.option_chain",
+                "market.fx_snapshot",
+                "market.perp_detail",
+                "market.all_quotes",
             ]
         );
     }

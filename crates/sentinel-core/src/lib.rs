@@ -52,6 +52,7 @@ pub mod command_status;
 pub mod commands;
 pub mod corporate_actions;
 pub mod datahub;
+pub mod derivs_wire;
 pub mod econ_calendar;
 pub mod entity;
 pub mod error;

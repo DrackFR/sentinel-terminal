@@ -98,6 +98,50 @@ pub struct HlAssetCtx {
     pub open_interest: Option<f64>,
     /// Price 24 hours ago.
     pub prev_day_px: Option<f64>,
+    /// 24-hour notional volume (USD).
+    pub day_notional_volume: Option<f64>,
+    /// Premium of the mark over the oracle (fraction).
+    pub premium: Option<f64>,
+    /// Book mid price.
+    pub mid: Option<f64>,
+}
+
+/// One aggregated `l2Book` level.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HlLevel {
+    pub px: f64,
+    pub sz: f64,
+    pub n: u32,
+}
+
+/// A Hyperliquid `l2Book` snapshot (bids and asks best first).
+#[derive(Debug, Clone, PartialEq)]
+pub struct HlBook {
+    pub coin: String,
+    /// Venue time, ms.
+    pub time_ms: i64,
+    pub bids: Vec<HlLevel>,
+    pub asks: Vec<HlLevel>,
+}
+
+/// One `fundingHistory` settlement.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HlFunding {
+    /// Settlement time, ms.
+    pub time_ms: i64,
+    /// Hourly rate.
+    pub rate: f64,
+    pub premium: Option<f64>,
+}
+
+/// One `recentTrades` trade (the counterparties are never parsed).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HlTrade {
+    pub time_ms: i64,
+    pub px: f64,
+    pub sz: f64,
+    /// `true` when the taker bought (`side` `B`).
+    pub buy: bool,
 }
 
 fn num(venue: &'static str, text: &str) -> Result<f64, ProviderError> {
@@ -234,6 +278,12 @@ struct HlCtx<'a> {
     mark_px: Option<&'a str>,
     #[serde(borrow, default)]
     oracle_px: Option<&'a str>,
+    #[serde(borrow, default)]
+    day_ntl_vlm: Option<&'a str>,
+    #[serde(borrow, default)]
+    premium: Option<&'a str>,
+    #[serde(borrow, default)]
+    mid_px: Option<&'a str>,
 }
 
 /// Parses a `metaAndAssetCtxs` body: `[meta, [ctx, …]]`, contexts in universe order.
@@ -262,9 +312,145 @@ pub fn parse_hl_meta_and_ctxs(body: &[u8]) -> Result<Vec<HlAssetCtx>, ProviderEr
             funding: opt_num(HYPERLIQUID, ctx.funding)?,
             open_interest: opt_num(HYPERLIQUID, ctx.open_interest)?,
             prev_day_px: opt_num(HYPERLIQUID, ctx.prev_day_px)?,
+            day_notional_volume: opt_num(HYPERLIQUID, ctx.day_ntl_vlm)?,
+            premium: opt_num(HYPERLIQUID, ctx.premium)?,
+            mid: opt_num(HYPERLIQUID, ctx.mid_px)?,
         });
     }
     Ok(out)
+}
+
+#[derive(Deserialize)]
+struct HlWireLevel<'a> {
+    #[serde(borrow)]
+    px: &'a str,
+    #[serde(borrow)]
+    sz: &'a str,
+    #[serde(default)]
+    n: u32,
+}
+
+#[derive(Deserialize)]
+struct HlWireBook<'a> {
+    #[serde(borrow)]
+    coin: &'a str,
+    time: i64,
+    #[serde(borrow)]
+    levels: Vec<Vec<HlWireLevel<'a>>>,
+}
+
+/// Parses an `l2Book` body: `{coin, time, levels: [bids, asks]}`. A crossed book
+/// (best bid above best ask) is refused.
+///
+/// # Errors
+/// [`ProviderError::Parse`].
+pub fn parse_hl_book(body: &[u8]) -> Result<HlBook, ProviderError> {
+    let wire: HlWireBook<'_> = sonic_rs::from_slice(body)
+        .map_err(|_| ProviderError::parse(HYPERLIQUID, "malformed l2Book"))?;
+    if wire.levels.len() != 2 {
+        return Err(ProviderError::parse(HYPERLIQUID, "malformed l2Book sides"));
+    }
+    let side = |rows: &[HlWireLevel<'_>]| -> Result<Vec<HlLevel>, ProviderError> {
+        rows.iter()
+            .map(|l| {
+                Ok(HlLevel {
+                    px: num(HYPERLIQUID, l.px)?,
+                    sz: num(HYPERLIQUID, l.sz)?,
+                    n: l.n,
+                })
+            })
+            .collect()
+    };
+    let bids = side(&wire.levels[0])?;
+    let asks = side(&wire.levels[1])?;
+    if let (Some(b), Some(a)) = (bids.first(), asks.first()) {
+        if b.px > a.px {
+            return Err(ProviderError::parse(HYPERLIQUID, "crossed l2Book"));
+        }
+    }
+    Ok(HlBook {
+        coin: wire.coin.to_owned(),
+        time_ms: wire.time,
+        bids,
+        asks,
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HlWireFunding<'a> {
+    #[serde(borrow)]
+    funding_rate: &'a str,
+    #[serde(borrow, default)]
+    premium: Option<&'a str>,
+    time: i64,
+}
+
+/// Parses a `fundingHistory` body (oldest first).
+///
+/// # Errors
+/// [`ProviderError::Parse`].
+pub fn parse_hl_funding(body: &[u8]) -> Result<Vec<HlFunding>, ProviderError> {
+    let rows: Vec<HlWireFunding<'_>> = sonic_rs::from_slice(body)
+        .map_err(|_| ProviderError::parse(HYPERLIQUID, "malformed fundingHistory"))?;
+    let mut out = rows
+        .into_iter()
+        .map(|r| {
+            Ok(HlFunding {
+                time_ms: r.time,
+                rate: num(HYPERLIQUID, r.funding_rate)?,
+                premium: opt_num(HYPERLIQUID, r.premium)?,
+            })
+        })
+        .collect::<Result<Vec<_>, ProviderError>>()?;
+    out.sort_by_key(|f| f.time_ms);
+    Ok(out)
+}
+
+#[derive(Deserialize)]
+struct HlWireTrade<'a> {
+    #[serde(borrow)]
+    side: &'a str,
+    #[serde(borrow)]
+    px: &'a str,
+    #[serde(borrow)]
+    sz: &'a str,
+    time: i64,
+}
+
+/// Parses a `recentTrades` body (newest first). Counterparty fields are ignored.
+///
+/// # Errors
+/// [`ProviderError::Parse`] for a malformed body, number or side.
+pub fn parse_hl_trades(body: &[u8]) -> Result<Vec<HlTrade>, ProviderError> {
+    let rows: Vec<HlWireTrade<'_>> = sonic_rs::from_slice(body)
+        .map_err(|_| ProviderError::parse(HYPERLIQUID, "malformed recentTrades"))?;
+    let mut out = rows
+        .into_iter()
+        .map(|r| {
+            let buy = match r.side {
+                "B" => true,
+                "A" => false,
+                _ => return Err(ProviderError::parse(HYPERLIQUID, "malformed trade side")),
+            };
+            Ok(HlTrade {
+                time_ms: r.time,
+                px: num(HYPERLIQUID, r.px)?,
+                sz: num(HYPERLIQUID, r.sz)?,
+                buy,
+            })
+        })
+        .collect::<Result<Vec<_>, ProviderError>>()?;
+    out.sort_by(|a, b| b.time_ms.cmp(&a.time_ms));
+    Ok(out)
+}
+
+fn plain_coin(coin: &str) -> Result<(), ProviderError> {
+    if !coin.is_empty() && coin.len() <= 16 && coin.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        Ok(())
+    } else {
+        Err(ProviderError::Unsupported("hyperliquid coin".into()))
+    }
 }
 
 #[derive(Deserialize)]
@@ -475,6 +661,40 @@ impl HyperliquidRest {
         )
     }
 
+    /// The aggregated book of a coin (`l2Book`, weight 2).
+    ///
+    /// # Errors
+    /// Gateway or parse errors; [`ProviderError::Unsupported`] for a non-alphanumeric coin.
+    pub async fn l2_book(&self, coin: &str) -> Result<HlBook, ProviderError> {
+        plain_coin(coin)?;
+        let body = format!(r#"{{"type":"l2Book","coin":"{coin}"}}"#);
+        parse_hl_book(&self.info(body, 2).await?)
+    }
+
+    /// Funding settlements of a coin since `start_ms` (`fundingHistory`, at most 500).
+    ///
+    /// # Errors
+    /// Gateway or parse errors; [`ProviderError::Unsupported`] for a non-alphanumeric coin.
+    pub async fn funding_history(
+        &self,
+        coin: &str,
+        start_ms: i64,
+    ) -> Result<Vec<HlFunding>, ProviderError> {
+        plain_coin(coin)?;
+        let body = format!(r#"{{"type":"fundingHistory","coin":"{coin}","startTime":{start_ms}}}"#);
+        parse_hl_funding(&self.info(body, 20).await?)
+    }
+
+    /// The latest public trades of a coin (`recentTrades`).
+    ///
+    /// # Errors
+    /// Gateway or parse errors; [`ProviderError::Unsupported`] for a non-alphanumeric coin.
+    pub async fn recent_trades(&self, coin: &str) -> Result<Vec<HlTrade>, ProviderError> {
+        plain_coin(coin)?;
+        let body = format!(r#"{{"type":"recentTrades","coin":"{coin}"}}"#);
+        parse_hl_trades(&self.info(body, 20).await?)
+    }
+
     /// Candles of a coin between two instants (ms).
     ///
     /// # Errors
@@ -545,6 +765,27 @@ mod tests {
         assert_eq!(ctxs[1].coin, "ETH");
         assert_eq!(ctxs[1].oracle, Some(3011.0));
         assert!(parse_hl_meta_and_ctxs(br#"[{"universe":[{"name":"BTC"}]},[]]"#).is_err());
+        let book = parse_hl_book(
+            br#"{"coin":"BTC","time":5,"levels":[[{"px":"99","sz":"1.5","n":3},{"px":"98","sz":"2","n":1}],[{"px":"101","sz":"0.5","n":2}]]}"#,
+        )
+        .unwrap();
+        assert_eq!(book.bids.len(), 2);
+        assert_eq!(book.asks[0].px, 101.0);
+        assert!(parse_hl_book(
+            br#"{"coin":"BTC","time":5,"levels":[[{"px":"102","sz":"1","n":1}],[{"px":"101","sz":"1","n":1}]]}"#
+        )
+        .is_err());
+        let funding = parse_hl_funding(
+            br#"[{"coin":"BTC","fundingRate":"0.0000125","premium":"-0.0001","time":7200000},{"coin":"BTC","fundingRate":"0.00001","premium":"0","time":3600000}]"#,
+        )
+        .unwrap();
+        assert_eq!(funding[0].time_ms, 3_600_000);
+        let trades = parse_hl_trades(
+            br#"[{"coin":"BTC","side":"A","px":"100","sz":"0.1","time":1,"hash":"0x","tid":1,"users":["0xa","0xb"]},{"coin":"BTC","side":"B","px":"101","sz":"0.2","time":2,"hash":"0x","tid":2,"users":["0xa","0xb"]}]"#,
+        )
+        .unwrap();
+        assert!(trades[0].buy && trades[0].time_ms == 2);
+        assert!(parse_hl_trades(br#"[{"side":"X","px":"1","sz":"1","time":1}]"#).is_err());
         let candles =
             parse_hl_candles(br#"[{"t":0,"T":899999,"s":"BTC","i":"15m","o":"1","c":"2","h":"2","l":"1","v":"0","n":1}]"#)
                 .unwrap();

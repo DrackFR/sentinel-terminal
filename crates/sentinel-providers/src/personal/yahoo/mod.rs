@@ -23,6 +23,7 @@
 //!   always capture time (`captured_at`), never earlier.
 //! - **No secrets:** Uses anonymous cookies and browser-like `User-Agent` only.
 
+pub mod options;
 pub mod parse;
 pub mod session;
 pub mod symbols;
@@ -48,6 +49,9 @@ pub use parse::{
     local_date, parse_chart_daily, parse_chart_intraday, parse_quote, parse_quote_batch,
     parse_search, DriftReport, PriceBasis, YahooBatchQuote, YahooChartOutput, YahooIntradayOutput,
     YahooMeta, YahooQuote, YahooSearchHit,
+};
+pub use options::{
+    parse_option_chain, YahooOptionChain, YahooOptionContract, YahooOptionQuote,
 };
 pub use session::{YahooSession, CRUMB_TTL_SECS, DEFAULT_COOKIE_URL};
 pub use symbols::{
@@ -454,6 +458,24 @@ impl Yahoo {
             .with_query("symbols", symbols.join(","));
         let resp = self.get_with_crumb_fallback(&req).await?;
         parse_quote_batch(&resp.body, self.clock.now())
+    }
+
+    /// The listed expiries, quote and contracts of one expiry of `symbol`
+    /// (`/v7/finance/options/{symbol}[?date=expiry]`, cookie + crumb session). `expiry`
+    /// `None` asks for the nearest expiry. Display references only (never stored).
+    pub async fn fetch_options(
+        &self,
+        symbol: &str,
+        expiry: Option<i64>,
+    ) -> Result<YahooOptionChain, ProviderError> {
+        validate_yahoo_symbol(symbol)?;
+        let seg = encode_path_segment(symbol);
+        let mut req = self.build_request(&format!("/v7/finance/options/{seg}"))?;
+        if let Some(e) = expiry {
+            req = req.with_query("date", e.to_string());
+        }
+        let resp = self.get_with_crumb_fallback(&req).await?;
+        parse_option_chain(&resp.body, self.clock.now())
     }
 
     /// Bars of a mini chart over `span` (regular session only). Display references: never

@@ -349,7 +349,17 @@ impl HostRuntimeBuilder {
         ));
         let market_bars = Arc::new(crate::market::bars::BarsService::new(
             Arc::clone(&clock),
-            market_yahoo,
+            market_yahoo.clone(),
+        ));
+        // `OMON`/`OVD`/`OVME`, `FX` and the equity side of `ALLQ` (SPEC-0021 A5).
+        let options = Arc::new(crate::market::options::OptionsService::new(
+            Arc::clone(&clock),
+            market_yahoo.clone(),
+        ));
+        let fx = Arc::new(crate::market::fx::FxService::new(
+            Arc::clone(&clock),
+            market_yahoo.clone(),
+            Some(macro_gateway("bcb")?),
         ));
         // `CRYP`, `TOP`/`N` and `CENB` (SPEC-0021 A4): display references over the raw
         // transport, under each provider's registry limiter, breaker and fetch gate.
@@ -373,6 +383,30 @@ impl HostRuntimeBuilder {
                     sentinel_providers::stream::perps::rest::HYPERLIQUID_API,
                 ),
             ),
+        ));
+        // `HYPE`/`DOM`/`TAS` and `ALLQ` (SPEC-0021 A5): the CRYP venues' public REST.
+        let perp = Arc::new(crate::market::perp::PerpService::new(
+            Arc::clone(&clock),
+            Some(
+                sentinel_providers::stream::perps::rest::HyperliquidRest::new(
+                    registry_gateway("hyperliquid")?,
+                    sentinel_providers::stream::perps::rest::HYPERLIQUID_API,
+                ),
+            ),
+        ));
+        let all_quotes = Arc::new(crate::market::allq::AllQuotesService::new(
+            Arc::clone(&clock),
+            Some(sentinel_providers::stream::perps::rest::BinanceRest::new(
+                registry_gateway("binance")?,
+                sentinel_providers::stream::perps::rest::BINANCE_FAPI,
+            )),
+            Some(
+                sentinel_providers::stream::perps::rest::HyperliquidRest::new(
+                    registry_gateway("hyperliquid")?,
+                    sentinel_providers::stream::perps::rest::HYPERLIQUID_API,
+                ),
+            ),
+            market_yahoo,
         ));
         // News feeds have no registry manifest: one polite bucket per source (a poll
         // every few minutes at most; the pipeline's own `next_due` paces them).
@@ -470,6 +504,10 @@ impl HostRuntimeBuilder {
             crypto,
             news,
             cb,
+            options,
+            fx,
+            perp,
+            all_quotes,
             shutdown_tx,
             parquet_root: self.storage.parquet_root.clone(),
             #[cfg(sentinel_has_rosetta)]
@@ -539,6 +577,10 @@ pub struct HostInner {
     pub(crate) screener: Arc<crate::market::screener::ScreenerService>,
     pub(crate) market_bars: Arc<crate::market::bars::BarsService>,
     pub(crate) crypto: Arc<crate::market::crypto::CryptoService>,
+    pub(crate) options: Arc<crate::market::options::OptionsService>,
+    pub(crate) fx: Arc<crate::market::fx::FxService>,
+    pub(crate) perp: Arc<crate::market::perp::PerpService>,
+    pub(crate) all_quotes: Arc<crate::market::allq::AllQuotesService>,
     pub(crate) news: Arc<crate::market::news::NewsService>,
     pub(crate) cb: Arc<crate::market::cb::CbService>,
     shutdown_tx: watch::Sender<bool>,
