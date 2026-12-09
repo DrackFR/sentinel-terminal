@@ -52,6 +52,7 @@ pub mod datahub;
 pub mod entity;
 pub mod error;
 pub mod freshness;
+pub mod fundamentals;
 pub mod kpi;
 pub mod news;
 pub mod ohlcv;

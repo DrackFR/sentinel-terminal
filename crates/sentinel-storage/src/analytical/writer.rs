@@ -8,17 +8,20 @@
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
+use arrow_array::RecordBatch;
 use arrow_array::{Array, Int64Array};
 use jiff::Timestamp;
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 use parquet::arrow::ProjectionMask;
 use parquet::file::reader::{FileReader, SerializedFileReader};
 use parquet::file::statistics::Statistics;
+use sentinel_core::fundamentals::{IssuerId, StoredPublication};
 use sentinel_core::{
     AssetClass, BarClock, CorporateActionEvent, ExtractedKpi, Figi, MacroObservation, ProviderId,
     RawOhlcvBar,
 };
 
+use super::fundamentals::{self, ContentVersion, Dataset, Partition, StoredIssuerLink};
 use super::partitions;
 use crate::{StorageConfig, StorageError};
 
@@ -161,6 +164,109 @@ impl ParquetWriter {
     pub async fn ohlcv_coverage(&self, figi: &Figi) -> Result<Option<OhlcvCoverage>, StorageError> {
         let (root, figi) = (self.parquet_root.clone(), figi.clone());
         tokio::task::spawn_blocking(move || coverage(&root, &figi)).await?
+    }
+
+    /// Appends one `fundamentals_facts` file for `issuer` (append-only, never rewritten).
+    ///
+    /// `facts` has exactly the input schema
+    /// `sentinel_core::fundamentals::fundamental_facts_schema()`; every row belongs to
+    /// `issuer`. The writer appends `ingested_at` and `row_sha256`. An identical call is
+    /// a no-op (content-addressed file name). Never opens DuckDB.
+    ///
+    /// # Errors
+    ///
+    /// [`StorageError::InvalidInput`], with nothing written, for an empty batch, another
+    /// schema, or a row of another issuer.
+    pub async fn write_fundamental_facts(
+        &self,
+        issuer: &IssuerId,
+        facts: RecordBatch,
+        ingested_at: Timestamp,
+    ) -> Result<PathBuf, StorageError> {
+        let (root, issuer) = (self.parquet_root.clone(), issuer.clone());
+        tokio::task::spawn_blocking(move || {
+            fundamentals::write(
+                &root,
+                Dataset::Facts,
+                Partition::Issuer(&issuer),
+                &facts,
+                ingested_at,
+            )
+        })
+        .await?
+    }
+
+    /// Appends one `company_profiles` file for `issuer` (input schema
+    /// `company_profiles_schema()`). The caller writes only when `content_sha256` differs
+    /// from the latest [`Self::company_profile_versions`] entry. Never opens DuckDB.
+    pub async fn write_company_profiles(
+        &self,
+        issuer: &IssuerId,
+        profiles: RecordBatch,
+        ingested_at: Timestamp,
+    ) -> Result<PathBuf, StorageError> {
+        let (root, issuer) = (self.parquet_root.clone(), issuer.clone());
+        tokio::task::spawn_blocking(move || {
+            fundamentals::write(
+                &root,
+                Dataset::CompanyProfiles,
+                Partition::Issuer(&issuer),
+                &profiles,
+                ingested_at,
+            )
+        })
+        .await?
+    }
+
+    /// Appends one `issuer_links` file for `figi` (input schema `issuer_links_schema()`).
+    /// Never opens DuckDB.
+    pub async fn write_issuer_links(
+        &self,
+        figi: &Figi,
+        links: RecordBatch,
+        ingested_at: Timestamp,
+    ) -> Result<PathBuf, StorageError> {
+        let (root, figi) = (self.parquet_root.clone(), figi.clone());
+        tokio::task::spawn_blocking(move || {
+            fundamentals::write(
+                &root,
+                Dataset::IssuerLinks,
+                Partition::Figi(&figi),
+                &links,
+                ingested_at,
+            )
+        })
+        .await?
+    }
+
+    /// Every stored publication of `issuer` (one per `(filing_key, vintage_id)`), the
+    /// input of `sentinel_core::fundamentals::classify`. A projection read of four
+    /// columns from the issuer's Parquet files; **never opens DuckDB** (the host rule).
+    pub async fn fundamental_publications(
+        &self,
+        issuer: &IssuerId,
+    ) -> Result<Vec<StoredPublication>, StorageError> {
+        let (root, issuer) = (self.parquet_root.clone(), issuer.clone());
+        tokio::task::spawn_blocking(move || fundamentals::publications(&root, &issuer)).await?
+    }
+
+    /// Every stored `company_profiles` content version of `issuer`, oldest first.
+    /// Never opens DuckDB.
+    pub async fn company_profile_versions(
+        &self,
+        issuer: &IssuerId,
+    ) -> Result<Vec<ContentVersion>, StorageError> {
+        let (root, issuer) = (self.parquet_root.clone(), issuer.clone());
+        tokio::task::spawn_blocking(move || fundamentals::profile_versions(&root, &issuer)).await?
+    }
+
+    /// Every stored `issuer_links` row of `figi`, oldest first. Never opens DuckDB.
+    pub async fn issuer_link_versions(
+        &self,
+        figi: &Figi,
+    ) -> Result<Vec<StoredIssuerLink>, StorageError> {
+        let (root, figi) = (self.parquet_root.clone(), figi.clone());
+        tokio::task::spawn_blocking(move || fundamentals::link_versions(&root, &figi)).await?
     }
 }
 

@@ -52,7 +52,7 @@ fn single_year(years: impl IntoIterator<Item = i16>) -> Result<i32, StorageError
     Ok(first.into())
 }
 
-fn archived_timestamp(timestamp: Timestamp) -> Result<i64, StorageError> {
+pub(super) fn archived_timestamp(timestamp: Timestamp) -> Result<i64, StorageError> {
     i64::try_from(timestamp.as_nanosecond())
         .map_err(|_| StorageError::InvalidInput("timestamp outside the Arrow nanosecond range"))
 }
@@ -107,7 +107,13 @@ fn hex(hash: [u8; 32]) -> String {
     result
 }
 
-fn write_partition(dir: &Path, prefix: &str, batch: &RecordBatch) -> Result<PathBuf, StorageError> {
+/// Writes `batch` as one content-addressed file in `dir` (temp file + no-clobber rename;
+/// an identical batch is a no-op). Never overwrites a file (rules W3 and W4).
+pub(super) fn write_partition(
+    dir: &Path,
+    prefix: &str,
+    batch: &RecordBatch,
+) -> Result<PathBuf, StorageError> {
     let mut temp = temp_in(dir)?;
     let properties = WriterProperties::builder()
         .set_dictionary_enabled(false)
