@@ -12,7 +12,10 @@ import pytest
 
 import squant as sq
 from squant import data as sq_data
-from squant import scratch as sq_scratch
+import importlib
+
+sq_scratch = importlib.import_module("squant._scratch")
+from squant._runtime import ceiling as _ceiling
 from squant._runtime import job as _job
 
 C_NS = 1_717_416_000_000_000_000  # 2024-06-03T12:00:00Z
@@ -66,9 +69,12 @@ def stores(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Path]:
     monkeypatch.setenv("SENTINEL_SCRATCH_DIR", str(scratch))
     monkeypatch.setenv("SQUANT_SCRATCH_QUOTA_BYTES", str(1024 * 1024))
     monkeypatch.setenv("SQUANT_AS_OF_CEILING", str(C_NS))
+    _ceiling._reread_for_tests()  # a fresh kernel start reads the ceiling once
     sq_data._reset_query_connection()
     yield {"prod": prod, "parquet": parquet, "other": other, "scratch": scratch}
     sq_data._reset_query_connection()
+    monkeypatch.delenv("SQUANT_AS_OF_CEILING", raising=False)
+    _ceiling._reread_for_tests()
 
 
 def _sql(path: Path) -> str:
@@ -130,6 +136,19 @@ def test_pit_relations_cut_at_the_kernel_ceiling(stores: dict[str, Path]) -> Non
     with sq.scratch() as con:
         _assert_pit(con)
         _assert_pit(con.cursor())
+
+
+def test_ceiling_is_read_once_before_user_code(stores: dict[str, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    """§4.3 A2.1 i4: changing SQUANT_AS_OF_CEILING after start has no effect."""
+    import os
+
+    monkeypatch.setenv("SQUANT_AS_OF_CEILING", str(C_NS + 10**18))
+    os.putenv("SQUANT_AS_OF_CEILING", str(C_NS + 10**18))
+    assert sq_scratch.ceiling_ns() == C_NS
+    with sq.scratch() as con:
+        _assert_pit(con)
+    with pytest.raises(ValueError, match="beyond kernel ceiling"):
+        sq.prices("BBG000BLNNH6", as_of_date=datetime.fromtimestamp((C_NS + 10**9) / 1e9, tz=timezone.utc), adjustment="raw")
 
 
 def test_pit_relations_cut_at_the_job_ceiling(stores: dict[str, Path], monkeypatch: pytest.MonkeyPatch) -> None:

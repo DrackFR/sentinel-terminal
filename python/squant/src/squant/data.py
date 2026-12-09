@@ -25,6 +25,7 @@ import numpy as np
 import pyarrow as pa
 
 from squant._figi import validate_figi
+from squant._runtime import ceiling as _ceiling
 from squant._runtime import job as _job
 
 NS_PER_DAY = 86_400 * 1_000_000_000
@@ -94,6 +95,9 @@ def as_of_ns(as_of_date: Any) -> int:
     ctx = _job.current()
     if ctx is not None and ns > ctx.as_of_ceiling_ns:
         raise ValueError("as_of_date beyond job ceiling")
+    kernel = _ceiling.kernel_ceiling_ns()
+    if ctx is None and kernel is not None and ns > kernel:
+        raise ValueError("as_of_date beyond kernel ceiling")
     return ns
 
 

@@ -245,7 +245,7 @@ requires-dist = [
     { name = "numpy", specifier = ">=2.1" },
     { name = "pyarrow", specifier = ">=21" },
 ]
-provides-extras = ["data", "viz", "analytics", "studio", "jupyter", "ai"]
+provides-extras = ["data", "viz", "analytics", "studio", "notebook", "ai"]
 
 [package.metadata.requires-dev]
 dev = [

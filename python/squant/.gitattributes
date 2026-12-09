@@ -1,0 +1,2 @@
+# The sandbox guard's .pth is compared byte-for-byte at provisioning (SPEC-0009 §4.8): never CRLF.
+data/purelib/00-squant-sandbox.pth text eol=lf

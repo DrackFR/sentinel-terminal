@@ -507,7 +507,7 @@ def test_r4_fixed_denial_messages(tmp_path: Path) -> None:
     }, result
     assert sitecustomize.PROCESS_CREATION_DISABLED == (
         "process creation is disabled in this SQuant sandbox; a project can allow it in Studio → Project settings "
-        "([jupyter] allow_subprocess in squant.toml); app runs, publish dry runs and utility jobs never allow it"
+        "([sandbox] allow_subprocess in squant.toml); app runs, publish dry runs and utility jobs never allow it"
     )
 
 

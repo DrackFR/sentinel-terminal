@@ -25,6 +25,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.dataset as ds
 
+from squant._runtime import ceiling as _ceiling
 from squant._runtime import job as _job
 from squant.data import _parquet_root, datetime_ns, lock_down
 from squant.errors import ScratchQuotaExceeded
@@ -156,21 +157,15 @@ class ScratchConnection:
 
 
 def ceiling_ns() -> int:
-    """The process's ceiling C: the job's ``as_of_ceiling``, a kernel's ``SQUANT_AS_OF_CEILING``,
-    else the current instant (never later than now)."""
+    """The process's ceiling C, fixed before user code: the job's dispatch-frame ceiling, else a
+    kernel's cached ``SQUANT_AS_OF_CEILING`` (§4.3 A2.1), else the current instant."""
     ctx = _job.current()
     if ctx is not None:
         return ctx.as_of_ceiling_ns
-    value = os.environ.get("SQUANT_AS_OF_CEILING")
-    now = datetime_ns(datetime.now().astimezone())
-    if value:
-        try:
-            if value.isdigit():
-                return min(int(value), now)
-            return min(datetime_ns(datetime.fromisoformat(value.replace("Z", "+00:00"))), now)
-        except ValueError:
-            pass
-    return now
+    kernel = _ceiling.kernel_ceiling_ns()
+    if kernel is not None:
+        return kernel
+    return datetime_ns(datetime.now().astimezone())
 
 
 def _pit_relations(c_ns: int) -> dict[str, Any]:

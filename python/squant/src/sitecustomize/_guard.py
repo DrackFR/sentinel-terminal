@@ -58,7 +58,7 @@ _LIST_VARS = (
 # string equality). Plain constants: the hook captures them once at install.
 PROCESS_CREATION_DISABLED = (
     "process creation is disabled in this SQuant sandbox; a project can allow it in Studio \u2192 "
-    "Project settings ([jupyter] allow_subprocess in squant.toml); app runs, publish dry runs and "
+    "Project settings ([sandbox] allow_subprocess in squant.toml); app runs, publish dry runs and "
     "utility jobs never allow it"
 )
 ABSOLUTE_PATH_REQUIRED = "use an absolute path: relative and directory-fd paths are refused in the SQuant sandbox"
@@ -68,9 +68,23 @@ PROACTOR_UNAVAILABLE = (
 )
 
 
+_armed_modules: tuple = ()
+_armed_path: tuple = ()
+
+
 def installed() -> bool:
     """Whether the guard is active in this process."""
     return _installed
+
+
+def startup_modules() -> tuple:
+    """`(name, file)` of every file-backed module loaded when the hook was armed."""
+    return _armed_modules
+
+
+def startup_path() -> tuple:
+    """`sys.path` when the hook was armed."""
+    return _armed_path
 
 
 def lockdown_config() -> dict:
@@ -1024,6 +1038,21 @@ def install(config: dict) -> None:  # noqa: C901 - one closure on purpose
         sys.modules["_overlapped"] = stub
     sys.addaudithook(hook)
     _installed = True
+    # What was loaded, and where Python searched, when the hook was armed (§4.8.1 A2.1): the
+    # host's per-spawn check must cover every file-backed module of this snapshot.
+    global _armed_modules, _armed_path
+    _armed_modules = _tuple(
+        sorted(
+            (_str(n), _str(f))
+            for n, m in _list(sys.modules.items())
+            if n != "_overlapped" and (f := _getattr(m, "__file__", None))
+        )
+    )
+    _armed_path = _tuple(_str(p) for p in sys.path)
+    # Post-hook set-up (imports now run under the hook): path-based rmtree, which the hook checks.
+    import shutil
+
+    shutil._use_fd_functions = False
     if windows:
         import asyncio
 

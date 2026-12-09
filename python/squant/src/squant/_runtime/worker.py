@@ -6,9 +6,9 @@ Bootstrap order (all before any user code):
 1. Fail closed if the guard is not active.
 2. Linux + ``Denied`` policy: fresh user/network namespaces (still single-threaded).
 3. Control channel moved off stdio; user stdout/stderr become log frames.
-4. Warm imports (``numpy``, ``pyarrow``, ``duckdb``, ``squant``).
-5. POSIX ceilings and the parent-death watchdog (Windows ceilings are the host's Job Object).
-6. ``ready`` frame, then the job loop.
+4. Parent-death watchdog, POSIX ceilings (Windows ceilings are the host's Job Object).
+5. ``ready`` frame (the host kills a worker that has not sent it within 5 s).
+6. Warm imports (``numpy``, ``pyarrow``, ``duckdb``, ``squant``), then the job loop.
 """
 
 from __future__ import annotations
@@ -30,9 +30,16 @@ def main() -> int:
     from squant._runtime import protocol
 
     channel = protocol.install_stdio()
-
+    # The watchdog thread starts before any memory limit applies (thread stacks are reserved
+    # memory).
+    limits.start_parent_watchdog()
+    info = limits.apply_from_env()
+    info["netns"] = netns
     import platform
 
+    # `ready` right after the hook is armed and the channel is up (§4.8 A2.1: the host kills a
+    # child that has not sent it within 5 s); the warm imports follow while the worker idles.
+    channel.send({"t": "ready", "pid": os.getpid(), "python": platform.python_version(), "limits": info})
     import duckdb  # noqa: F401 - warm import
     import numpy  # noqa: F401 - warm import
     import pyarrow  # noqa: F401 - warm import
@@ -40,10 +47,6 @@ def main() -> int:
     import squant  # noqa: F401 - warm import
     from squant._runtime import runner
 
-    info = limits.apply_from_env()
-    info["netns"] = netns
-    limits.start_parent_watchdog()
-    channel.send({"t": "ready", "pid": os.getpid(), "python": platform.python_version(), "limits": info})
     while True:
         frame = channel.recv()
         if frame is None:

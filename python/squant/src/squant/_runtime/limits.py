@@ -20,6 +20,9 @@ from typing import Any
 
 
 
+_RESERVATION_HEADROOM = 1024 * 1024 * 1024
+
+
 def apply_from_env() -> dict[str, Any]:
     ram = int(os.environ.get("SQUANT_LIMIT_RAM_BYTES", "0") or 0)
     cpu = int(os.environ.get("SQUANT_LIMIT_CPU_PERCENT", "100") or 100)
@@ -33,9 +36,16 @@ def _apply_posix(ram: int, cpu: int) -> dict[str, Any]:
 
     info: dict[str, Any] = {"memory": False, "cpu": False}
     if ram > 0:
+        # A hard backstop on reserved memory. The resident ceiling itself is enforced by the
+        # host, which samples the worker's RSS every 100 ms and ends the job with
+        # MemoryExceeded. RLIMIT_DATA/AS count address-space reservations (allocator arenas,
+        # native thread stacks), which after the warm imports are ~300 MB against ~80 MB RSS on
+        # Linux; a limit equal to the RAM ceiling would make thread creation fail. The headroom
+        # (1 GiB) keeps the backstop finite without failing ordinary jobs.
         limit = resource.RLIMIT_DATA if sys.platform.startswith("linux") else resource.RLIMIT_AS
+        backstop = ram + _RESERVATION_HEADROOM
         try:
-            resource.setrlimit(limit, (ram, ram))
+            resource.setrlimit(limit, (backstop, backstop))
             info["memory"] = True
         except (ValueError, OSError):
             pass

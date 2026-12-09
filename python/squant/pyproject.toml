@@ -18,7 +18,7 @@ data = []
 viz = []
 analytics = []
 studio = []
-jupyter = []
+notebook = []
 ai = []
 
 [dependency-groups]
@@ -35,6 +35,9 @@ build-backend = "uv_build"
 # `sitecustomize` is a top-level package so `site` imports the SQuant guard in every
 # interpreter of a host-provisioned environment (SPEC-0009 §4.8 MF-3c).
 module-name = ["squant", "sitecustomize"]
+# `00-squant-sandbox.pth` (only line: `import sitecustomize`) lands in site-packages and sorts
+# before every other .pth, so the guard runs before any other start-up code (SPEC-0009 §4.8 A2.1).
+data = { purelib = "data/purelib" }
 
 [tool.uv]
 # A2-r1 (I20): uv is pinned; the Rust provisioner checks `uv --version` against this pin too.

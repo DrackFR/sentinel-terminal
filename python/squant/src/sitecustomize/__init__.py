@@ -20,10 +20,12 @@ if _sys.platform.startswith("linux"):
         pass
 
 if _os.path.exists(_os.path.join(_sys.prefix, "squant-env.json")):
-    import shutil as _shutil
+    try:
+        # Only the standard library is imported before the hook is armed (never
+        # `squant/__init__`). Any failure here ends the process: a `.pth` import error does not
+        # stop start-up, so an unguarded interpreter must never continue (SPEC-0009 §4.8 A2.1).
+        from sitecustomize import _guard
 
-    _shutil._use_fd_functions = False
-    # Only the standard library is imported before the hook is armed (never `squant/__init__`).
-    from sitecustomize import _guard
-
-    _guard.bootstrap_from_env()
+        _guard.bootstrap_from_env()
+    except BaseException:  # noqa: BLE001
+        _os._exit(70)
