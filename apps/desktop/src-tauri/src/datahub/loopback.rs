@@ -197,6 +197,11 @@ impl LoopbackProducer {
 }
 
 /// Sends periodic bases so a book panel can open after the dev producer starts.
+///
+/// The 1 s re-snapshot is far more frequent than a real producer's (the SPEC-0007 periodic
+/// snapshot is once a minute), so in dev it hides how long a late-joining or resyncing book
+/// panel waits for a base (issue #32). Once #32 settles a contracted maximum snapshot interval, use it
+/// here.
 #[cfg(debug_assertions)]
 pub(crate) async fn run_dev_feed(broker: super::DataHubBroker) {
     use super::clock::{to_ns, SystemClock, WallClock};
