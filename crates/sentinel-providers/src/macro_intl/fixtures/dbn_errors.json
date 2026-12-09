@@ -1,0 +1,11 @@
+{
+ "_meta": {
+  "version": "22.1.0"
+ },
+ "errors": [
+  {
+   "message": "Series not found (synthetic)",
+   "location": "series"
+  }
+ ]
+}

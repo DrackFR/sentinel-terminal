@@ -1,0 +1,60 @@
+{
+ "_meta": {
+  "version": "22.1.0"
+ },
+ "provider": {
+  "code": "ECB",
+  "name": "European Central Bank",
+  "terms_of_use": "https://example.org/upstream-terms"
+ },
+ "series": {
+  "num_found": 2,
+  "limit": 1000,
+  "offset": 0,
+  "docs": [
+   {
+    "provider_code": "ECB",
+    "dataset_code": "EXR",
+    "dataset_name": "EXR (synthetic)",
+    "series_code": "M.USD.EUR.SP00.A",
+    "series_name": "a",
+    "@frequency": "monthly",
+    "indexed_at": "2026-11-30T08:00:00Z",
+    "dimensions": {
+     "part": "M"
+    },
+    "period": [
+     "2026-08"
+    ],
+    "period_start_day": [
+     "2026-08-01"
+    ],
+    "value": [
+     1.08
+    ]
+   },
+   {
+    "provider_code": "ECB",
+    "dataset_code": "EXR",
+    "dataset_name": "EXR (synthetic)",
+    "series_code": "M.GBP.EUR.SP00.A",
+    "series_name": "b",
+    "@frequency": "monthly",
+    "indexed_at": "2026-11-30T08:00:00Z",
+    "dimensions": {
+     "part": "M"
+    },
+    "period": [
+     "2026-08"
+    ],
+    "period_start_day": [
+     "2026-08-01"
+    ],
+    "value": [
+     0.85
+    ]
+   }
+  ]
+ },
+ "errors": null
+}

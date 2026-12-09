@@ -1,0 +1,3 @@
+STRUCTURE,STRUCTURE_ID,ACTION,FREQ,REF_AREA,VALUE,UNIT_MEASURE,TIME_PERIOD,OBS_VALUE,UNIT_MULT,BREAKS,COVERAGE,TITLE_TS,OBS_STATUS,OBS_CONF,OBS_PRE_BREAK
+dataflow,BIS:WS_SPP(1.0),I,Q,US,N,628,2026-Q1,212.40,0,Invented break note,Invented coverage,"United States - residential, invented",A,F,
+dataflow,BIS:WS_SPP(1.0),I,Q,US,N,628,2026-Q2,214.10,0,Invented break note,Invented coverage,"United States - residential, invented",A,F,

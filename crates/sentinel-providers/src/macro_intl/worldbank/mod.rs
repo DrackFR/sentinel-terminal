@@ -143,7 +143,12 @@ fn parse_page(body: &[u8], indicator: &str, area: &str) -> Result<WbPage, MacroI
         .ok_or_else(|| bad("expected [header, rows]"))?;
     let header = arr.first().ok_or_else(|| bad("missing header"))?;
     let source_id = text_of(header.get("sourceid")).unwrap_or_default();
-    if source_id != "2" {
+    let has_rows = arr
+        .get(1)
+        .and_then(|v| v.as_array())
+        .is_some_and(|a| !a.is_empty());
+    // An empty answer may carry no source id; any row needs source 2.
+    if source_id != "2" && !(source_id.is_empty() && !has_rows) {
         return Err(MacroIntlError::UnsupportedWbSource { source_id });
     }
     let pages = uint_of(header.get("pages")).unwrap_or(1);

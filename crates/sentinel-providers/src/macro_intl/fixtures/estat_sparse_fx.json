@@ -1,0 +1,123 @@
+{
+ "version": "2.0",
+ "class": "dataset",
+ "label": "Synthetic euro reference rates, daily",
+ "source": "ESTAT",
+ "updated": "2026-12-01T11:00:00+0100",
+ "value": {
+  "0": 1.0811,
+  "1": 1.0822,
+  "2": 1.0833,
+  "3": 1.0844,
+  "4": 1.0855,
+  "7": 1.0877
+ },
+ "status": {},
+ "id": [
+  "freq",
+  "statinfo",
+  "unit",
+  "currency",
+  "time"
+ ],
+ "size": [
+  1,
+  1,
+  1,
+  1,
+  8
+ ],
+ "dimension": {
+  "freq": {
+   "label": "freq",
+   "category": {
+    "index": {
+     "D": 0
+    },
+    "label": {
+     "D": "D (synthetic label)"
+    }
+   }
+  },
+  "statinfo": {
+   "label": "statinfo",
+   "category": {
+    "index": {
+     "AVG": 0
+    },
+    "label": {
+     "AVG": "AVG (synthetic label)"
+    }
+   }
+  },
+  "unit": {
+   "label": "unit",
+   "category": {
+    "index": {
+     "NAC": 0
+    },
+    "label": {
+     "NAC": "NAC (synthetic label)"
+    }
+   }
+  },
+  "currency": {
+   "label": "currency",
+   "category": {
+    "index": {
+     "USD": 0
+    },
+    "label": {
+     "USD": "USD (synthetic label)"
+    }
+   }
+  },
+  "time": {
+   "label": "Time",
+   "category": {
+    "index": {
+     "2026-11-02": 0,
+     "2026-11-03": 1,
+     "2026-11-04": 2,
+     "2026-11-05": 3,
+     "2026-11-06": 4,
+     "2026-11-07": 5,
+     "2026-11-08": 6,
+     "2026-11-09": 7
+    },
+    "label": {
+     "2026-11-02": "2026-11-02",
+     "2026-11-03": "2026-11-03",
+     "2026-11-04": "2026-11-04",
+     "2026-11-05": "2026-11-05",
+     "2026-11-06": "2026-11-06",
+     "2026-11-07": "2026-11-07",
+     "2026-11-08": "2026-11-08",
+     "2026-11-09": "2026-11-09"
+    }
+   }
+  }
+ },
+ "extension": {
+  "version": "1.0",
+  "datastructure": {
+   "id": "ERT_BIL_EUR_D",
+   "agencyId": "ESTAT",
+   "version": "1.0"
+  },
+  "annotation": [
+   {
+    "type": "UPDATE_DATA",
+    "date": "2026-12-01T11:00:00+0100"
+   },
+   {
+    "type": "OBS_PERIOD_OVERALL_LATEST",
+    "title": "2026-11-09"
+   },
+   {
+    "type": "DISSEMINATION_DOI_XML",
+    "title": "<doi>10.2908/ERT_BIL_EUR_D</doi>"
+   }
+  ]
+ }
+}
