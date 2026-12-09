@@ -1211,6 +1211,11 @@
       "date": "2026-12-08",
       "by": "human",
       "text": "Issue #27 item 8 accepted risk (owner decision in the issue #27/#29/#30 triage; recorded as SPEC-0006 Amendment A5.3): IpcError::from_storage keeps logging the full StorageError at warn on target sentinel::ipc, and that message may contain local filesystem paths (and the user name in them). The WebView still gets only the stable variant name (SPEC-0006 §4.3). The desktop installs no tracing subscriber today, so the event goes nowhere. Whichever Spec first installs a tracing subscriber or file sink in the desktop must decide path and user-name redaction for sentinel::ipc warnings."
+    },
+    {
+      "date": "2026-12-08",
+      "by": "human",
+      "text": "Issue #32 option 1(a) approved: the owner signed off Proposed Amendment PA-1 (\"base wanted\" signal) and asked for it to be implemented. Final numbers: SPEC-0006 Amendment A6 (broker flag, take_base_requests accessor plus tokio::sync::Notify, 1 s per-topic window with a flush-tick wake-up at window end), SPEC-0007 Amendment A5 (snapshot-now handle, local book only, never REST) and SPEC-0026 Amendment A1 (datahub.request_snapshot SHP1 op, host-internal request on book-queue overflow, desktop bridge drain; SPEC-0026 had no numbered amendment before). Open questions take their defaults: OQ-1 no broker heartbeat, limit documented in SPEC-0006 §4.2.2; OQ-2 an accepted Status(Stale|Resyncing|Closed) does not raise the flag; OQ-3 a 1 s per-topic minimum interval. The §5 replay-cache accounting finding is not part of this approval and stays an open owner decision. SPEC-0026 is still Draft and its host crate does not exist, so its half is spec text only."
     }
   ],
   "open_risks": [
@@ -1261,7 +1266,7 @@
       "id": "R9",
       "severity": "low",
       "owner": "architect",
-      "text": "Amendment numbering collisions: SPEC-0006 A3 and SPEC-0003 A2 were taken by F-D3 (PR #36/#39), but SPEC-0025 (lines 24, 90, 92, 992, 1030) and SPEC-0026 (lines 69, 93, 460, 619, 632-633, including §4.8 item 4) still reserve SPEC-0006 A3 for SPEC-0025 CS-4, and SPEC-0026 §4.8 item 3 still reserves SPEC-0003 A2 for the storage amendments SA-1/SA-7/SA-9/SA-10. SPEC-0006 A4 stays reserved for the desktop host-bridge follow-up and A5 is the issue #27 amendment. Mitigation: the Architect renumbers CS-4 and the SA bundle to the next free numbers when they land and updates those references; Proposed Amendment PA-1 takes its numbers at sign-off."
+      "text": "Amendment numbering collisions: SPEC-0006 A3 and SPEC-0003 A2 were taken by F-D3 (PR #36/#39), but SPEC-0025 (lines 24, 90, 92, 992, 1030) and SPEC-0026 (lines 71, 95, 467, 626, 639-640 after its Amendment A1, including §4.8 item 4) still reserve SPEC-0006 A3 for SPEC-0025 CS-4, and SPEC-0026 §4.8 item 3 still reserves SPEC-0003 A2 for the storage amendments SA-1/SA-7/SA-9/SA-10. SPEC-0006 A4 stays reserved for the desktop host-bridge follow-up, A5 is the issue #27 amendment and A6 is the signed-off PA-1 \"base wanted\" amendment (2026-12-08; SPEC-0007 A5, SPEC-0026 A1). Mitigation: the Architect renumbers CS-4 (now A7 or later) and the SA bundle to the next free numbers when they land and updates those references."
     }
   ]
 }
