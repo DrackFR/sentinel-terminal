@@ -349,18 +349,23 @@ export class PanelView {
     const selectorHidden = this.eitherScope && (state.symbol === undefined || state.symbol === "") && o?.sec === undefined;
     // With a visible selector the symbol is already shown there: the title is the function's
     // (registration, else catalog) title, not the dispatcher's `<SYMBOL> <CODE>` (prototype 04).
-    const baseTitle = this.selector !== undefined && !selectorHidden ? this.functionTitle(state) : state.title;
+    const fnTitle = this.selector !== undefined && !selectorHidden;
+    const baseTitle = fnTitle ? this.functionTitle(state) : state.title;
     const titleText = this.isSystem ? wsTitle : (o?.title ?? baseTitle);
     const suffix = o?.suffix ?? this.suffix ?? "";
     const chip = o?.chip ?? state.invokedCode;
-    const key = `${titleText}|${suffix}|${chip}`;
+    // The accessible name keeps the security the visible title no longer carries, so two DES
+    // panels on different symbols stay distinguishable (`DES AAPL Security description`).
+    const sec = fnTitle && o?.title === undefined ? (o?.sec?.text ?? state.symbol ?? "") : "";
+    const label = this.isSystem ? titleText : [chip, sec, titleText].filter((s) => s !== "").join(" ");
+    const key = `${titleText}|${suffix}|${chip}|${label}`;
     if (key !== this.headerKey) {
       this.headerKey = key;
       this.chip.textContent = chip;
       this.titleText.textContent = titleText;
       this.suffixEl.textContent = suffix === "" ? "" : ` ${suffix}`;
       this.suffixEl.hidden = suffix === "";
-      this.element.setAttribute("aria-label", this.isSystem ? titleText : `${chip} ${titleText}`);
+      this.element.setAttribute("aria-label", label);
     }
     if (this.isSystem) {
       this.clockEl.textContent = `${this.env.clockText()} `;

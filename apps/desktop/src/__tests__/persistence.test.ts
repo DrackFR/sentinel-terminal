@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // SPEC-0020 §4.9 workspace persistence (v1): round trip, fallbacks, caps, quota, demo isolation,
 // S4/D2 mock-FIGI drop, and the A1 rect repair (PersonalBB P-25 (semantics)).
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { buildRegistry } from "../registry/bootstrap";
 import type { DataHubClient } from "../registry/contracts";
 import {
@@ -452,6 +452,14 @@ describe("persistence v1", () => {
     ).toThrow("boom");
     expect(root.classList.contains("shell")).toBe(false);
 
+    // jsdom reports listener exceptions as window 'error' events rather than rethrowing them.
+    const reported: unknown[] = [];
+    const onError = (e: ErrorEvent): void => {
+      reported.push(e.error);
+      e.preventDefault();
+    };
+    window.addEventListener("error", onError);
+    onTestFinished(() => window.removeEventListener("error", onError));
     window.dispatchEvent(new Event("pagehide"));
     const vis = Object.getOwnPropertyDescriptor(document, "visibilityState");
     Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
@@ -466,5 +474,6 @@ describe("persistence v1", () => {
     ).not.toThrow();
     vi.advanceTimersByTime(5_000);
     expect(save).not.toHaveBeenCalled();
+    expect(reported).toEqual([]);
   });
 });

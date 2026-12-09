@@ -2,7 +2,7 @@
 // SPEC-0020 §4.6 / §4.7 panel chrome: header order, focus, security selector, link groups, Options,
 // export, help, the Panel Host API, mount hardening and the A1 freshness popover.
 // A1 source: PersonalBB P-27 (semantics)
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { COMMANDS } from "../command-bar/catalog";
 import { buildRegistry } from "../registry/bootstrap";
 import type { WidgetMountContext, WidgetRegistration } from "../registry/contracts";
@@ -188,6 +188,14 @@ describe("Options, export and help", () => {
     h.open("AAPL DES");
     const code = h.shell.layout.panels[0]!.invokedCode;
     clearLogs();
+    // jsdom reports listener exceptions as window 'error' events rather than rethrowing them.
+    const reported: unknown[] = [];
+    const onError = (e: ErrorEvent): void => {
+      reported.push(e.error);
+      e.preventDefault();
+    };
+    window.addEventListener("error", onError);
+    onTestFinished(() => window.removeEventListener("error", onError));
     expect(() => h!.key({ key: "e", ctrlKey: true })).not.toThrow();
     await flush();
     const failures = () => recentLogs().filter((r) => r.message === "panel export failed");
@@ -199,6 +207,7 @@ describe("Options, export and help", () => {
     await flush();
     expect(handler).toHaveBeenCalledTimes(2);
     expect(failures().map((r) => r.fields)).toEqual([{ code }, { code }]);
+    expect(reported).toEqual([]);
   });
 
   it("F1 opens the help sheet with the PanelHelp text", () => {
@@ -417,7 +426,11 @@ describe("freshness badge and popover (A1, P-27)", () => {
     expect(titleOf()).toBe(des.title);
     expect(titleOf()).not.toContain("AAPL");
     expect(panelEl(h).querySelector(".panel__sec-btn")?.textContent).toContain("AAPL");
-    expect(panelEl(h).getAttribute("aria-label")).toBe(`DES ${des.title}`);
+    // The accessible name keeps the symbol, so same-function panels stay distinguishable.
+    expect(panelEl(h).getAttribute("aria-label")).toBe(`DES AAPL ${des.title}`);
+    h.open("MSFT DES");
+    expect(panelEl(h, 1).getAttribute("aria-label")).toBe(`DES MSFT ${des.title}`);
+    h.shell.layout.closePanel(h.shell.layout.panels[1]!.id);
     // The persisted / tab-facing PanelSpec title is unchanged.
     expect(h.shell.layout.panels[0]!.title).toBe("AAPL DES");
     // displayOverride.title still wins.
