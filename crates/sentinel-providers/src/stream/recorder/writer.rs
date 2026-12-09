@@ -499,7 +499,12 @@ pub(crate) struct Writer {
     pending: Vec<(ReasonMark, Scope)>,
     over_budget_since: Option<i64>,
     last_recv: Option<i64>,
+    /// Highest `received_at_ns` processed: a chain break never starts before it, so
+    /// deltas already recorded on the running chain keep their coverage (A7.1).
+    max_recv: Option<i64>,
     seen_dropped: u64,
+    /// Drop count up to which every running chain has been broken (A7.1 (i)).
+    broken_dropped: u64,
     skipped_deltas: u64,
     window_lo: i64,
     last_retention_ns: i64,
@@ -597,7 +602,9 @@ impl Writer {
             pending: Vec::new(),
             over_budget_since: None,
             last_recv: None,
+            max_recv: None,
             seen_dropped: 0,
+            broken_dropped: 0,
             skipped_deltas: 0,
             window_lo: now,
             last_retention_ns: now,
@@ -863,20 +870,20 @@ impl Writer {
         }
     }
 
-    fn note_drops(&mut self, until: i64) {
-        let dropped = self.shared.dropped_events.load(Ordering::Relaxed);
+    /// Where a loss noticed at `t` breaks a chain (A7.1): never before the highest
+    /// `received_at_ns` processed, so a stale envelope cannot open a no-base span over
+    /// deltas already recorded on the running chain.
+    fn loss_at(&self, t: i64) -> i64 {
+        self.max_recv.map_or(t, |m| m.max(t))
+    }
+
+    /// Marks the drops counted up to `dropped` (§4.6.6): `dropped_events` read before
+    /// the envelope was queued (`ingest`), or at a flush claim.
+    fn note_drops(&mut self, until: i64, dropped: u64) {
         if dropped > self.seen_dropped {
             let k = dropped - self.seen_dropped;
             self.seen_dropped = dropped;
             let from = self.last_recv.unwrap_or(self.window_lo);
-            // A7.1 (i): the mark covers every instrument, so every running chain breaks
-            // at its start.
-            let broken = self
-                .insts
-                .values_mut()
-                .map(|inst| u64::from(inst.break_chain(from)))
-                .sum();
-            note_breaks(&self.shared, broken);
             if until > from {
                 self.pending.push((
                     ReasonMark {
@@ -892,12 +899,36 @@ impl Writer {
         }
     }
 
-    /// Records one envelope of a `PERP`/`PM` topic.
+    /// A7.1 (i): the first envelope queued after a drop breaks every running chain, at
+    /// the start of the `recorder_dropped` mark (the last processed `received_at_ns`;
+    /// after an out-of-order envelope, the highest one processed).
+    /// The envelopes queued before the drop were processed first, so a snapshot among
+    /// them cannot restart a chain on a pre-loss base.
+    fn break_on_drops(&mut self, dropped: u64) {
+        if dropped > self.broken_dropped {
+            self.broken_dropped = dropped;
+            let at = self.loss_at(self.last_recv.unwrap_or(self.window_lo));
+            let broken = self
+                .insts
+                .values_mut()
+                .map(|inst| u64::from(inst.break_chain(at)))
+                .sum();
+            note_breaks(&self.shared, broken);
+        }
+    }
+
+    /// Records one envelope of a `PERP`/`PM` topic. `dropped` is `dropped_events` read
+    /// just before the envelope was queued: a value above the last one seen means the
+    /// envelope was queued after a drop (A7.1 (i)).
     ///
     /// A Kalshi envelope returns before any state change (A6 defensive guard): no
     /// instrument, span, evidence, mark or row. It returns `Ok`, because an error here
     /// stops the writer for every other venue.
-    pub(crate) fn ingest(&mut self, env: MarketTickEnvelope) -> Result<(), StreamError> {
+    pub(crate) fn ingest(
+        &mut self,
+        env: MarketTickEnvelope,
+        dropped: u64,
+    ) -> Result<(), StreamError> {
         if refused_envelope(&env) {
             tracing::debug!("recorder refused an envelope of a never-recorded venue");
             return Ok(());
@@ -906,8 +937,10 @@ impl Writer {
             return Ok(());
         };
         let mut recv = env.received_at_ns;
-        self.note_drops(recv);
+        self.note_drops(recv, dropped);
+        self.break_on_drops(dropped);
         self.last_recv = Some(recv);
+        self.max_recv = Some(self.loss_at(recv));
         if !self.insts.contains_key(key) {
             self.insts.insert(key.clone(), Inst::new(key, ac));
         }
@@ -986,9 +1019,12 @@ impl Writer {
             dataset,
             StreamDataset::BookSnapshots | StreamDataset::BookDeltas
         );
+        // A7.1: a stale discarded row breaks the chain where it is processed, not at its
+        // own `received_at_ns`.
+        let lost_at = self.max_recv.unwrap_or(recv);
         if self.shared.over_budget.load(Ordering::Relaxed) {
             add(&self.shared.budget_discarded, n_rows);
-            if book && inst.break_chain(recv) {
+            if book && inst.break_chain(lost_at) {
                 note_breaks(&self.shared, 1);
             }
             return Ok(());
@@ -1003,7 +1039,7 @@ impl Writer {
         match self.parts.get(&pk) {
             Some(PState::Dropped) => {
                 add(&self.shared.late_discarded, n_rows);
-                if book && inst.break_chain(recv) {
+                if book && inst.break_chain(lost_at) {
                     note_breaks(&self.shared, 1);
                 }
                 return Ok(());
@@ -1248,7 +1284,7 @@ impl Writer {
         claim: i64,
         segments: &[JournalSegment],
     ) -> Result<Vec<LedgerDelta>, StreamError> {
-        self.note_drops(claim);
+        self.note_drops(claim, self.shared.dropped_events.load(Ordering::Relaxed));
         let lo = self.window_lo;
         self.window_lo = lo.max(claim);
         type Acc = (Vec<CoverageEntry>, Vec<ReasonMark>);

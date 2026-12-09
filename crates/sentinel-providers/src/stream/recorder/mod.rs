@@ -193,7 +193,8 @@ pub struct RecorderStats {
 }
 
 enum Cmd {
-    Event(MarketTickEnvelope),
+    /// An envelope and `dropped_events` read just before it was queued (A7.1 (i)).
+    Event(MarketTickEnvelope, u64),
     Watch(DataHubTopic, oneshot::Sender<()>),
     Unwatch(DataHubTopic, oneshot::Sender<()>),
     Flush(oneshot::Sender<Result<(), StreamError>>),
@@ -302,11 +303,17 @@ impl RecorderHandle {
     /// Non-blocking tee of one envelope. A full channel counts a dropped event (the
     /// writer turns it into a `recorder_dropped` mark); never awaits. A Kalshi envelope
     /// is discarded first (A6 defensive guard); that is not a loss and counts nothing.
+    ///
+    /// The envelope carries `dropped_events` read before it is queued, so the writer
+    /// breaks the book chains at the first envelope queued after a drop, never at one
+    /// queued before it (A7.1 (i)). A drop by a concurrent producer between the read and
+    /// the send is seen at the next envelope.
     pub(crate) fn record(&self, envelope: MarketTickEnvelope) {
         if refused_envelope(&envelope) {
             return;
         }
-        match self.tx.try_send(Cmd::Event(envelope)) {
+        let dropped = self.shared.dropped_events.load(Ordering::Relaxed);
+        match self.tx.try_send(Cmd::Event(envelope, dropped)) {
             Ok(()) => {}
             Err(_) => self.note_dropped(),
         }
@@ -379,8 +386,8 @@ async fn blocking<T: Send + 'static>(
 fn run_batch(w: &mut Writer, cmds: Vec<Cmd>) -> bool {
     for cmd in cmds {
         match cmd {
-            Cmd::Event(env) => {
-                if let Err(err) = w.ingest(env) {
+            Cmd::Event(env, dropped) => {
+                if let Err(err) = w.ingest(env, dropped) {
                     tracing::error!(error = %err, "recorder stopped on a write failure");
                     return true;
                 }

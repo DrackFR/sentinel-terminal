@@ -2273,7 +2273,7 @@ async fn kalshi_defensive_guards_hold_on_their_own() {
     w.watch(&kx, AssetClass::Pm);
     w.watch(&pm, AssetClass::Pm);
     for env in kalshi_traffic(&kx, &pm, at) {
-        w.ingest(env).unwrap();
+        w.ingest(env, 0).unwrap();
     }
     clock.set(at + 10 * NS);
     w.flush_tick().unwrap();
@@ -3056,12 +3056,14 @@ async fn back_to_back_breaks_keep_one_merged_no_base_span() {
     let btc = vk("binance:BTCUSDT");
     w.watch(&hl, AssetClass::Perp);
     let cycles: i64 = 1_000;
+    // Each envelope carries the drop count read before it was queued, as `record` does.
+    let drop_one = || shared.dropped_events.fetch_add(1, Ordering::Relaxed) + 1;
     for i in 0..cycles {
-        shared.dropped_events.fetch_add(1, Ordering::Relaxed);
-        w.ingest(snap(&hl, r(i), &[(100.0, 1.0)], &[(100.1, 1.0)]))
+        let dropped = drop_one();
+        w.ingest(snap(&hl, r(i), &[(100.0, 1.0)], &[(100.1, 1.0)]), dropped)
             .unwrap();
-        shared.dropped_events.fetch_add(1, Ordering::Relaxed);
-        w.ingest(trade(&btc, r(i) + ms / 2, 100.0, 1.0, "t"))
+        let dropped = drop_one();
+        w.ingest(trade(&btc, r(i) + ms / 2, 100.0, 1.0, "t"), dropped)
             .unwrap();
     }
     assert_eq!(
@@ -3141,4 +3143,149 @@ async fn a_snapshot_after_a_break_is_stamped_after_the_pre_break_snapshot() {
     assert_eq!(third.bids, levels(&[(102.0, 7.0)]));
     assert_eq!(third.asks, levels(&[(102.2, 8.0), (102.3, 9.0)]));
     rig.shutdown_at(at + 20 * NS).await;
+}
+
+/// A7.1 (i) on a real full channel: a snapshot still queued when the drop happens was
+/// published before the loss, so it must not restart the chain. The chain breaks at the
+/// first envelope queued after the drop; no delta queued after the drop is stamped with
+/// the queued pre-drop snapshot, and replay never applies it to that base.
+#[tokio::test]
+async fn a_snapshot_queued_before_a_drop_does_not_restart_the_chain() {
+    let tmp = TempRoot::new("a7-queued");
+    let root = tmp.0.as_path();
+    let t = |s: i64| T0 + 11 * 3_600 * NS + s * NS;
+    let clock = StepClock::at(t(0));
+    let rig = Rig::spawn(root, &clock, |c| c.channel_capacity = 3)
+        .await
+        .unwrap();
+    let k = vk("binance:BTCUSDT");
+    let other = vk("hyperliquid:ETH");
+    for x in [&k, &other] {
+        rig.h().watch(&book_topic(x)).await.unwrap();
+    }
+    rig.send(snap(&k, t(0), &[(100.0, 1.0)], &[(100.1, 1.0)]))
+        .await;
+    rig.send(snap(&other, t(0), &[(10.0, 1.0)], &[(10.1, 1.0)]))
+        .await;
+    rig.barrier(&k).await;
+    // The writer is idle and the test does not yield: the first three envelopes fill the
+    // channel, the fourth (a delta) is dropped.
+    clock.set(t(4));
+    rig.h()
+        .record(snap(&k, t(1), &[(101.0, 1.0)], &[(101.1, 1.0)]));
+    rig.h()
+        .record(delta(&k, t(2), 101, BookSide::Bid, 101.0, 2.0));
+    rig.h()
+        .record(delta(&k, t(3), 102, BookSide::Bid, 100.9, 3.0));
+    rig.h()
+        .record(delta(&k, t(4), 103, BookSide::Bid, 101.0, 0.0));
+    assert_eq!(rig.h().stats().dropped_events, 1);
+    // The barrier waits for room and lets the writer drain the queued envelopes.
+    rig.barrier(&k).await;
+    // Queued after the drop: skipped, because the chain is broken.
+    rig.send(delta(&k, t(5), 104, BookSide::Ask, 101.2, 4.0))
+        .await;
+    rig.send(delta(&other, t(5), 11, BookSide::Bid, 10.0, 2.0))
+        .await;
+    // At most two envelopes and a barrier at a time: the small channel never fills again.
+    rig.barrier(&k).await;
+    rig.send(snap(&k, t(6), &[(102.0, 1.0)], &[(102.1, 1.0)]))
+        .await;
+    rig.send(delta(&k, t(7), 105, BookSide::Bid, 102.0, 5.0))
+        .await;
+    rig.flush_at(t(10)).await.unwrap();
+    let s = rig.h().stats();
+    // Both running chains break once, at the first envelope queued after the drop.
+    assert_eq!((s.dropped_events, s.chain_breaks), (1, 2));
+
+    let key = k.to_string();
+    let deltas = part_dir(root, StreamDataset::BookDeltas, &k, t(0));
+    let rows: Vec<_> = delta_rows(&deltas)
+        .into_iter()
+        .filter(|r| r.0 == key)
+        .collect();
+    // The deltas queued before the drop chain to the queued snapshot; the one queued
+    // after it is skipped, and the chain restarts at the next snapshot.
+    assert_eq!(
+        rows,
+        [
+            (key.clone(), t(2), id(t(1))),
+            (key.clone(), t(3), id(t(1))),
+            (key.clone(), t(7), id(t(6))),
+        ]
+    );
+    let ledger = open_ledger(&deltas);
+    let dropped: Vec<_> = ledger
+        .marks
+        .iter()
+        .filter(|m| m.reason == GapReason::RecorderDropped)
+        .map(|m| (m.start_ns, m.end_ns))
+        .collect();
+    assert_eq!(dropped, [(t(3), t(5))]);
+    assert!(no_base_marks(&ledger).contains(&(Some(key.clone()), t(3), t(6))));
+    let mut segs =
+        partition_segments(&part_dir(root, StreamDataset::BookSnapshots, &k, t(0))).unwrap();
+    segs.extend(partition_segments(&deltas).unwrap());
+    let ik = InstrumentKey::Venue(k.clone());
+    // Inside the span: the book before the loss, never the queued snapshot plus a delta
+    // queued after the drop.
+    let stale = reconstruct_book_from_segments(&segs, &ik, t(5)).unwrap();
+    assert_eq!(stale.bids, levels(&[(101.0, 2.0), (100.9, 3.0)]));
+    assert_eq!(stale.asks, levels(&[(101.1, 1.0)]));
+    let fresh = reconstruct_book_from_segments(&segs, &ik, t(8)).unwrap();
+    assert_eq!(fresh.bids, levels(&[(102.0, 5.0)]));
+    assert_eq!(fresh.asks, levels(&[(102.1, 1.0)]));
+    rig.shutdown_at(t(20)).await;
+}
+
+/// A7.1 (iii) with a stale row: a late delta discarded for a dropped partition breaks
+/// the chain where it is processed, not at its own old `received_at_ns`. Deltas already
+/// recorded on the running chain in the same flush window keep their coverage.
+#[tokio::test]
+async fn a_stale_discarded_row_keeps_the_coverage_of_deltas_recorded_before_it() {
+    let tmp = TempRoot::new("a7-stale");
+    let root = tmp.0.as_path();
+    let s0 = T0 + DAY - 120 * NS;
+    let d1 = T0 + DAY;
+    let u = |s: i64| d1 + GRACE + s * NS;
+    let clock = StepClock::at(s0);
+    let rig = Rig::spawn(root, &clock, |c| c.retention.book_deltas = Some(0))
+        .await
+        .unwrap();
+    let btc = vk("binance:BTCUSDT");
+    rig.h().watch(&book_topic(&btc)).await.unwrap();
+    rig.send(snap(&btc, s0 + NS, &[(100.0, 1.0)], &[(100.1, 1.0)]))
+        .await;
+    rig.send(delta(&btc, s0 + 2 * NS, 101, BookSide::Bid, 100.0, 2.0))
+        .await;
+    // Date D seals at D+1 00:10, and the age pass drops its deltas (keep 0 days).
+    rig.flush_at(d1 + GRACE).await.unwrap();
+    assert!(part_dir(root, StreamDataset::BookDeltas, &btc, T0)
+        .join("_dropped.json")
+        .is_file());
+    // Deltas recorded on the running chain, then a late delta stamped in D is discarded.
+    for (s, seq) in (1..=5).zip(102..) {
+        rig.send(delta(&btc, u(s), seq, BookSide::Bid, 99.9, 1.0))
+            .await;
+    }
+    rig.clock.set(u(6));
+    rig.tee
+        .publish(delta(&btc, s0 + 10 * NS, 200, BookSide::Ask, 100.1, 2.0))
+        .await
+        .unwrap();
+    rig.send(snap(&btc, u(8), &[(101.0, 1.0)], &[(101.1, 1.0)]))
+        .await;
+    rig.flush_at(u(10)).await.unwrap();
+    let s = rig.h().stats();
+    assert_eq!((s.late_discarded, s.chain_breaks), (1, 1));
+
+    let b = btc.to_string();
+    let ledger = open_ledger(&part_dir(root, StreamDataset::BookDeltas, &btc, d1));
+    // The span starts at the newest processed envelope, not on date D.
+    assert_eq!(no_base_marks(&ledger), [(Some(b.clone()), u(5), u(8))]);
+    assert_eq!(
+        coverage_of(&ledger),
+        [(b.clone(), u(1), u(5)), (b, u(8), u(10))]
+    );
+    rig.shutdown_at(u(20)).await;
 }
