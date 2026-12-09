@@ -54,6 +54,7 @@ pub mod corporate_actions;
 pub mod datahub;
 pub mod econ_calendar;
 pub mod entity;
+pub mod equity;
 pub mod error;
 pub mod freshness;
 pub mod fundamentals;
