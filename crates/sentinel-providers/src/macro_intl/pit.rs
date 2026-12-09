@@ -847,6 +847,83 @@ mod tests {
         assert_eq!(diag.prior_guard_fallbacks, 1);
     }
 
+    /// Rule 1 alone: same stamp, changed value, and the prior row was last seen
+    /// *before* the stamp's upper bound, so rule 3 cannot fire.
+    #[test]
+    fn v11_prior_guard_rule_1_in_isolation() {
+        let s = eurostat_stamp("2026-12-01T11:00:00+0100").unwrap();
+        assert_eq!(s.upper_bound, ts("2026-12-01T10:00:00Z"));
+        let p = prior(3.6, "2026-12-01T11:00:00+0100", "2026-12-01T09:00:00Z");
+        // Rule 3 alone would keep the stamp (upper bound after last_seen).
+        assert!(s.upper_bound > p.last_seen);
+        let (o, diag) = run(
+            "eurostat",
+            Some(s.clone()),
+            "2026-12-07T23:31:16Z",
+            std::slice::from_ref(&p),
+            None,
+            eurostat_stamp,
+            3.7,
+        );
+        assert_eq!(
+            (o.obs.known_at, o.basis),
+            (ts("2026-12-07T23:31:16Z"), KnownAtBasis::Capture)
+        );
+        assert_eq!(diag.prior_guard_fallbacks, 1);
+        // Control: the same prior with an unchanged value keeps the stamp.
+        let (o, diag) = run(
+            "eurostat",
+            Some(s),
+            "2026-12-07T23:31:16Z",
+            &[p],
+            None,
+            eurostat_stamp,
+            3.6,
+        );
+        assert_eq!(
+            (o.obs.known_at, o.basis),
+            (ts("2026-12-01T10:00:00Z"), KnownAtBasis::SourceStampInstant)
+        );
+        assert_eq!(diag.prior_guard_fallbacks, 0);
+    }
+
+    /// Rule 2 alone: the stamp went backwards, the value is unchanged (rule 1 cannot
+    /// fire) and the prior row was last seen before the new stamp's upper bound (rule 3
+    /// cannot fire). Also asserts the V12 `warn` line carries provider and series only.
+    #[test]
+    fn v12_prior_guard_rule_2_in_isolation_and_warns() {
+        let s = eurostat_stamp("2026-12-01T11:00:00+0100").unwrap();
+        let p = prior(3.7, "2026-12-02T11:00:00+0100", "2026-12-01T09:00:00Z");
+        assert!(s.upper_bound > p.last_seen);
+        let ((o, diag), logs) = crate::macro_intl::test_support::with_captured_logs(async {
+            run(
+                "eurostat",
+                Some(s),
+                "2026-12-07T23:31:16Z",
+                &[p],
+                None,
+                eurostat_stamp,
+                3.7,
+            )
+        });
+        assert_eq!(
+            (o.obs.known_at, o.basis),
+            (ts("2026-12-07T23:31:16Z"), KnownAtBasis::Capture)
+        );
+        assert_eq!(diag.prior_guard_fallbacks, 1);
+        let warn: Vec<&str> = logs.lines().filter(|l| l.contains("WARN")).collect();
+        assert_eq!(warn.len(), 1, "{logs}");
+        // Skip the subscriber's own timestamp prefix.
+        let line = &warn[0][warn[0].find("WARN").unwrap()..];
+        assert!(line.contains("source stamp went backwards"), "{line}");
+        assert!(line.contains("provider=\"eurostat\""), "{line}");
+        assert!(line.contains(sid().as_str()), "{line}");
+        // Provider and series id only: no value, stamp text or instant.
+        for leaked in ["3.7", "2026-12-01", "2026-12-02", "+0100"] {
+            assert!(!line.contains(leaked), "{leaked} leaked: {line}");
+        }
+    }
+
     #[test]
     fn v13_never_midnight_utc_of_a_date_stamp() {
         let wb = worldbank_stamp("2026-11-11").unwrap();

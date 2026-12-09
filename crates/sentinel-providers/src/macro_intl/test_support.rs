@@ -4,7 +4,7 @@
 
 use std::future::Future;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use jiff::Timestamp;
 use sentinel_core::{
@@ -213,42 +213,25 @@ pub(crate) fn assert_unsupported(err: &CoreError) {
     }
 }
 
-#[derive(Clone, Default)]
-struct LogBuf(Arc<Mutex<Vec<u8>>>);
-
-impl std::io::Write for LogBuf {
-    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .extend_from_slice(data);
-        Ok(data.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-/// Runs `fut` on a current-thread runtime under a scoped TRACE subscriber and returns
-/// its output with every log line emitted meanwhile.
+/// Runs `fut` on a current-thread runtime and returns its output with every log line
+/// this thread emitted meanwhile.
+///
+/// Uses the crate's single global TRACE subscriber with a per-thread sink
+/// ([`crate::stream::test_support::capture_logs`]). A scoped `with_default`
+/// subscriber is not enough: when another test thread registers a shared callsite
+/// (e.g. the gateway's `http response` line) concurrently with the scoped
+/// subscriber's registration, tracing-core can cache `Interest::never` for it and
+/// the capture sees nothing. A second global subscriber here would race the stream
+/// module's for the one global slot, so the same one is reused.
 pub(crate) fn with_captured_logs<F: Future>(fut: F) -> (F::Output, String) {
-    let buf = LogBuf::default();
-    let writer = buf.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::TRACE)
-        .with_ansi(false)
-        .with_writer(move || writer.clone())
-        .finish();
-    let out = tracing::subscriber::with_default(subscriber, || {
-        tokio::runtime::Builder::new_current_thread()
-            .enable_time()
-            .build()
-            .unwrap()
-            .block_on(fut)
-    });
-    let text =
-        String::from_utf8_lossy(&buf.0.lock().unwrap_or_else(PoisonError::into_inner)).into_owned();
+    let (guard, buf) = crate::stream::test_support::capture_logs();
+    let out = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap()
+        .block_on(fut);
+    let text = crate::stream::test_support::logged(&buf);
+    drop(guard);
     (out, text)
 }
 
