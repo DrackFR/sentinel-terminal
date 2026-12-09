@@ -78,6 +78,75 @@ export const commands = {
 	 *  See [`byok_metadata`].
 	 */
 	listByokMetadata: () => typedError<SecretMetadataDto[], IpcError>(__TAURI_INVOKE("list_byok_metadata")),
+	/**  Supervisor state, vault flag and provider health. */
+	hostStatus: () => __TAURI_INVOKE<HostStatusDto>("host_status"),
+	/**
+	 *  From `faulted`: resets the breaker and tries one fresh spawn.
+	 * 
+	 *  # Errors
+	 * 
+	 *  `HOST_UNAVAILABLE` when no supervisor runs.
+	 */
+	hostRestart: () => typedError<null, IpcError>(__TAURI_INVOKE("host_restart")),
+	/**
+	 *  Unlocks the host's vault with a passphrase (binary-secret `vault.unlock` sub-op 1).
+	 * 
+	 *  # Errors
+	 * 
+	 *  `VaultLocked` on a wrong passphrase, `IpcError::Host` codes, `InvalidArgument`.
+	 */
+	vaultUnlock: (passphrase: string) => typedError<null, IpcError>(__TAURI_INVOKE("vault_unlock", { passphrase })),
+	/**
+	 *  Locks the host's vault.
+	 * 
+	 *  # Errors
+	 * 
+	 *  `IpcError::Host` codes.
+	 */
+	vaultLock: () => typedError<null, IpcError>(__TAURI_INVOKE("vault_lock")),
+	/**
+	 *  Stores or replaces one key (binary-secret `vault.put_secret` sub-op 3).
+	 * 
+	 *  # Errors
+	 * 
+	 *  `InvalidArgument` (provider id, key name, empty secret), `VaultLocked`,
+	 *  `IpcError::Host` codes.
+	 */
+	byokPutSecret: (args: ByokPutArgs) => typedError<null, IpcError>(__TAURI_INVOKE("byok_put_secret", { args })),
+	/**
+	 *  Deletes one key.
+	 * 
+	 *  # Errors
+	 * 
+	 *  `InvalidArgument`, `VaultLocked`, `IpcError::Host` codes.
+	 */
+	byokDeleteSecret: (providerId: string, keyName: string) => typedError<null, IpcError>(__TAURI_INVOKE("byok_delete_secret", { providerId, keyName })),
+	/**
+	 *  `quota.reset_provider`: recovers a fail-closed quota ledger (the UI confirms first).
+	 * 
+	 *  # Errors
+	 * 
+	 *  `QUOTA_RESET_REFUSED` on a healthy ledger, other `IpcError::Host` codes.
+	 */
+	resetQuotaLedger: (providerId: string) => typedError<null, IpcError>(__TAURI_INVOKE("reset_quota_ledger", { providerId })),
+	/**
+	 *  `provider.set_enabled` (the host allows `b3_cotahist` only in M1).
+	 * 
+	 *  # Errors
+	 * 
+	 *  `InvalidArgument`, `IpcError::Host` codes.
+	 */
+	setProviderOptIn: (providerId: string, enabled: boolean) => typedError<null, IpcError>(__TAURI_INVOKE("set_provider_opt_in", { providerId, enabled })),
+	/**
+	 *  Asks the host to sync daily bars for one listing, then waits for the job (A4.2.1).
+	 *  The bars are read afterwards through `fetch_ohlcv_arrow`; they never cross this call.
+	 * 
+	 *  # Errors
+	 * 
+	 *  `InvalidArgument { field: "exchange" }` when the symbol was not qualified;
+	 *  `IpcError::Host` codes; `VaultLocked`.
+	 */
+	requestOhlcvSync: (args: OhlcvSyncArgs) => typedError<OhlcvSyncDto, IpcError>(__TAURI_INVOKE("request_ohlcv_sync", { args })),
 };
 
 /* Types */
@@ -89,6 +158,13 @@ export type BootHealth = {
 	commandsTotal: number,
 	/**  Backend layers linked into this shell, in dependency order: core, storage, squant. */
 	layers: [string, string, string],
+};
+
+/**  `byok_put_secret` arguments. `Debug` never prints `secret`. */
+export type ByokPutArgs = {
+	providerId: string,
+	keyName: string,
+	secret: string,
 };
 
 /**  Parsed and (for securities) identity-resolved command-bar input. */
@@ -146,6 +222,18 @@ export type GlobalResolutionDto = {
 	modifier: string | null,
 };
 
+/**  Supervisor state of the host (`HostStateDto`). */
+export type HostStateDto = "starting" | "ready" | "restarting" | "faulted" | "disabled";
+
+/**  `host_status()` result. */
+export type HostStatusDto = {
+	state: HostStateDto,
+	reason: string | null,
+	vaultUnlocked: boolean,
+	providers: ProviderStatusDto[],
+	lastHeartbeatUtc: string | null,
+};
+
 /**  Identity lookup request (mirrors the TS `IdentityQuery`). */
 export type IdentityQueryDto = {
 	symbol: string,
@@ -194,6 +282,14 @@ export type IpcError =
 /**  Internal failure; `code` is a stable identifier. */
 { kind: "internal"; detail: {
 	code: string,
+} } | 
+/**
+ *  SPEC-0006 A4.1.4: the host bridge failed; `code` is from one closed set
+ *  (`HOST_UNAVAILABLE`, `HOST_RESTARTED`, `HOST_PROTOCOL`, `TIMEOUT` or a host code
+ *  passed through), never vendor text, a path or a secret.
+ */
+{ kind: "host"; detail: {
+	code: string,
 } };
 
 /**  Layout profile on the wire: `"16:9"` or `"32:9"`. */
@@ -215,8 +311,41 @@ export type OhlcvArrowArgs = {
 	asOfUtc: string,
 };
 
+/**  `request_ohlcv_sync` arguments. */
+export type OhlcvSyncArgs = {
+	figi: string,
+	ticker: string,
+	/**  The exchange token the user typed; `None` is refused before any host call. */
+	exchange: string | null,
+	startDate: string | null,
+	endDate: string | null,
+	force: boolean,
+};
+
+/**  `request_ohlcv_sync` result (SPEC-0006 A4.2.1). */
+export type OhlcvSyncDto = {
+	state: OhlcvSyncStateDto,
+	jobId: string,
+	providerId: string | null,
+	rowsWritten: number,
+	completedAtUtc: string | null,
+	freshness: FreshnessCodeDto,
+};
+
+/**  `request_ohlcv_sync` outcome. */
+export type OhlcvSyncStateDto = "completed" | "fresh" | "running";
+
 /**  Price adjustment mode on the wire (`"Raw"`, `"SplitAdjusted"`, `"TotalReturn"`). */
 export type PriceAdjustmentModeDto = "Raw" | "SplitAdjusted" | "TotalReturn";
+
+/**  Provider health as reported by the host. */
+export type ProviderHealthDto = "healthy" | "degraded" | "missing_credential" | "vault_locked" | "rate_limited" | "offline";
+
+/**  One provider row of [`HostStatusDto`]. */
+export type ProviderStatusDto = {
+	providerId: string,
+	state: ProviderHealthDto,
+};
 
 /**  Canonical identity (mirrors the TS `CanonicalIdentity`). */
 export type ResolvedIdentityDto = {

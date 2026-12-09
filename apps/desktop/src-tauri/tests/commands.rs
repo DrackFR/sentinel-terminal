@@ -289,7 +289,11 @@ fn list_byok_metadata_is_locked_without_a_vault_and_never_exposes_values() {
     let state = state_with_storage(dir.path());
     let h = Harness::new(state);
     let err = h.invoke_json("list_byok_metadata", json!({})).unwrap_err();
-    assert_eq!(err, json!({ "kind": "vault_locked" }));
+    // SPEC-0006 A4.1.4: with no host (and no test vault), the host bridge answers.
+    assert_eq!(
+        err,
+        json!({ "kind": "host", "detail": { "code": "HOST_UNAVAILABLE" } })
+    );
     let vault = vault_with(h.state().storage().unwrap(), 2);
     *tauri::async_runtime::block_on(h.state().vault.write()) = Some(vault);
     let list = h.invoke_json("list_byok_metadata", json!({})).unwrap();

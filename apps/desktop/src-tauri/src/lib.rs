@@ -9,6 +9,7 @@
 pub mod arrow_ipc;
 pub mod commands;
 pub mod datahub;
+pub mod host;
 pub mod ipc_error;
 pub mod state;
 
@@ -36,7 +37,16 @@ macro_rules! control_commands {
             commands::storage::get_storage_health,
             commands::workspace::get_workspace_layout,
             commands::workspace::save_workspace_layout,
-            commands::byok::list_byok_metadata
+            commands::byok::list_byok_metadata,
+            commands::host::host_status,
+            commands::host::host_restart,
+            commands::host::vault_unlock,
+            commands::host::vault_lock,
+            commands::host::byok_put_secret,
+            commands::host::byok_delete_secret,
+            commands::host::reset_quota_ledger,
+            commands::host::set_provider_opt_in,
+            commands::host::request_ohlcv_sync
             $(, $($extra)+)?
         ]
     };
@@ -187,14 +197,42 @@ fn setup<R: Runtime>(app: &mut tauri::App<R>) -> Result<(), Box<dyn std::error::
                 if let Some(state) = handle.try_state::<AppState>() {
                     let _ = state.storage.set(handles);
                     tracing::info!(target: "sentinel::desktop", "storage ready");
+                    // SPEC-0006 A4.1.2: the host starts only after storage opened (every
+                    // migration ran under the exclusive lock), with exactly the profile
+                    // and data root the desktop resolved.
+                    host::Supervisor::new().start(
+                        state.host.clone(),
+                        host::supervisor::HostLaunch {
+                            profile: config.profile().to_string(),
+                            data_root: config.data_root.clone(),
+                        },
+                    );
                 }
             }
             Err(error) => {
                 tracing::error!(target: "sentinel::desktop", %error, "storage failed to open");
+                if let Some(state) = handle.try_state::<AppState>() {
+                    state
+                        .host
+                        .set_state(host::HostStateDto::Disabled, Some("storage_not_ready"));
+                }
             }
         }
     });
     Ok(())
+}
+
+/// Bound on how long app exit waits for the host (SPEC-0006 A4.1.3: never more than 3 s).
+const HOST_EXIT_BOUND: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// `RunEvent::ExitRequested`: sends `host.shutdown` and waits at most [`HOST_EXIT_BOUND`].
+fn on_run_event<R: Runtime>(app: &tauri::AppHandle<R>, event: &tauri::RunEvent) {
+    if let tauri::RunEvent::ExitRequested { .. } = event {
+        if let Some(state) = app.try_state::<AppState>() {
+            let host = state.host.clone();
+            tauri::async_runtime::block_on(host.shutdown(HOST_EXIT_BOUND));
+        }
+    }
 }
 
 /// Dev-only synthetic feed (`SENTINEL_LOOPBACK=1`, debug builds): ~500 ticks/s on the 12
@@ -210,7 +248,9 @@ async fn dev_loopback(broker: datahub::DataHubBroker) {
 ///
 /// Returns the underlying [`tauri::Error`] if the runtime fails to start.
 pub fn run() -> Result<(), tauri::Error> {
-    build_app(tauri::Builder::default()).run(tauri::generate_context!())
+    let app = build_app(tauri::Builder::default()).build(tauri::generate_context!())?;
+    app.run(|handle, event| on_run_event(handle, &event));
+    Ok(())
 }
 
 #[cfg(test)]
@@ -231,7 +271,7 @@ mod tests {
             registered_command_names().len(),
             control.len() + binary.len()
         );
-        assert_eq!(control.len(), 9);
+        assert_eq!(control.len(), 18);
     }
 
     #[test]
