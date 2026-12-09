@@ -1,0 +1,762 @@
+// QM — Quote monitor (SPEC-0008 §4.5, §4.5.1). Perspective on the shared SPEC-0020 M2 engine: one
+// acquirePerspective() lease per mount, released on unmount (A3.2). Quote Arrow buffers from
+// "market:quote:<FIGI>" go to table.update(buffer) unchanged; reference data comes from the C1
+// dataset mkt.session_ref. Lists live in C4 namespace qm.lists (qm/lists/doc.ts). If the engine
+// rejects, or the lease's `lost` rejects later (SPEC-0020 A6.4), the grid area shows the "Grid
+// engine unavailable" statement and nothing retries (A3.4). The pack never styles the grid (A6.2):
+// the selection is named in the footer, and the freshness code fills the blank-headed last column.
+import "./qm.css";
+import type { QuoteListDocV1, WidgetMountContext } from "../../../registry/contracts";
+import { getLogger } from "../../../telemetry/logger";
+import type { PerspectiveLease } from "../../../ui/engines/perspective";
+import { loadPerspectiveEngine } from "./engine";
+import { DemoBadge, EmptyState, getPanelHost, type UiComponent } from "../../../ui";
+import { decodeSessionRef, DATASET_SESSION_REF, figiListKey, queryDataset } from "../data/datasets";
+import { withDemoFallback, isDemoFrozen } from "../data/demo-hub";
+import { DEMO_QM_LIST, demoSecurityByFigi } from "../data/demo-securities";
+import { DEMO_ENTITLEMENT_NOTE, DEMO_INSTANT_ISO, DEMO_INSTANT_MS, type FreshnessMeta } from "../data/types";
+import { resolveUserState } from "../data/user-state";
+import { createListsStore, DEFAULT_LIST_NAME, type ListsStore } from "./lists/doc";
+import { addItems, emptyList, removeItem, type QuoteListItem } from "./lists/items";
+import { exportJson, exportText, parseImport } from "./lists/io";
+import { resolvePaste, tokenize } from "./lists/paste";
+import { createListHistory, type ListHistory } from "./lists/undo";
+import { nextSort, type SortState } from "./lists/sort";
+import { columnByKey, PERFORMANCE_COLUMNS, QUOTE_COLUMNS } from "./lists/columns";
+import { createQmGrid, type QmGrid, type SortGesture } from "./grid";
+import { displayLabels, exchangeClock, FRESH_TABLE_COLUMN, LOCAL_DAY_COLUMN, sanitizeReference, TZ_OFFSET_COLUMN, type QmViewMode } from "./grid-columns";
+import { leaseLost } from "./perspective-89";
+import { createQmToolbar, type QmToolbar } from "./toolbar";
+import { renderQmSettings } from "./settings";
+
+export { QUOTE_COLUMNS, PERFORMANCE_COLUMNS };
+export { buildViewConfig, viewHeaders, viewKeys, GRID_COLUMNS } from "./grid-columns";
+
+const log = getLogger("widgets.core");
+
+export const QM_EMPTY_LEAD = "This list is empty.";
+export const QM_EMPTY_REST = "Add a security with the field above.";
+export const QM_ENGINE_LEAD = "Grid engine unavailable.";
+export const QM_ENGINE_REST = "Other panels keep working; restart Sentinel to retry.";
+/** Exact §4.5 header sets (the freshness dot has an empty header). */
+export const QM_QUOTE_HEADERS: readonly string[] = QUOTE_COLUMNS.map((c) => c.header);
+export const QM_PERFORMANCE_HEADERS: readonly string[] = PERFORMANCE_COLUMNS.map((c) => c.header);
+/** A quote topic silent this long reports "S" (D5). */
+export const QUOTE_SILENCE_MS = 30_000;
+const SILENCE_POLL_MS = 5_000;
+export type RowFreshness = FreshnessMeta["code"];
+const quoteTopic = (figi: string): string => `market:quote:${figi}`;
+
+interface ListState {
+  readonly name: string;
+  readonly items: readonly QuoteListItem[];
+  readonly cols: readonly string[] | null;
+}
+
+const RANK: Readonly<Record<FreshnessMeta["code"], number>> = { A: 0, L: 1, "*": 2, S: 3, STALE: 4 };
+
+let tableSeq = 0;
+
+function isTextInput(t: EventTarget | null): boolean {
+  if (!(t instanceof HTMLElement)) return false;
+  if (t instanceof HTMLTextAreaElement || t.isContentEditable) return true;
+  if (t instanceof HTMLInputElement) return !["checkbox", "radio", "button", "submit", "range"].includes(t.type);
+  return false;
+}
+
+function stateOf(doc: QuoteListDocV1): ListState {
+  return { name: doc.name, items: doc.items.map((i) => ({ figi: i.figi, symbol: i.symbol })), cols: doc.cols === null ? null : [...doc.cols] };
+}
+
+export function mountQm(container: HTMLElement, ctx: WidgetMountContext): { unmount(): void; setVisible(visible: boolean): void } {
+  const host = getPanelHost(container);
+  const root = document.createElement("div");
+  root.className = "qm";
+  const note = document.createElement("div");
+  note.className = "qm__note";
+  note.setAttribute("role", "status");
+  note.hidden = true;
+  const body = document.createElement("div");
+  body.className = "qm__body";
+  const gridHost = document.createElement("div");
+  gridHost.className = "qm__grid";
+  gridHost.tabIndex = 0;
+  gridHost.setAttribute("aria-label", "Quote list");
+  const overlay = document.createElement("div");
+  overlay.className = "qm__overlay";
+  overlay.hidden = true;
+  const foot = document.createElement("div");
+  foot.className = "qm__foot";
+  body.append(gridHost, overlay);
+
+  const frozen = isDemoFrozen();
+  const hub = withDemoFallback(ctx.dataHub, { frozen });
+
+  let unmounted = false;
+  let visible = true;
+  let engineDown = false;
+  let lease: PerspectiveLease | undefined;
+  let grid: QmGrid | undefined;
+  let store: ListsStore | undefined;
+  let doc: QuoteListDocV1 = emptyList(DEFAULT_LIST_NAME);
+  let listNames: string[] = [DEFAULT_LIST_NAME];
+  let mode: QmViewMode = "quote";
+  let sort: SortState = null;
+  let filterText = "";
+  let demo = frozen;
+  let history: ListHistory<ListState> = createListHistory<ListState>();
+  let overlayPart: UiComponent<never> | undefined;
+  let demoBadge: UiComponent<Record<string, never>> | undefined;
+  let silenceTimer: ReturnType<typeof setInterval> | undefined;
+  let queue: Promise<void> = Promise.resolve();
+  let lastFreshness = "";
+  let refDemo = false;
+  let selected: string | null = null;
+  const rows = new Set<string>();
+  const freshWritten = new Map<string, RowFreshness | null>();
+  const clockWritten = new Map<string, string>();
+  const subs = new Map<string, { closed: boolean; unsub: (() => Promise<void>) | undefined }>();
+  const metas = new Map<string, FreshnessMeta>();
+  const arrivals = new Map<string, number>();
+  const pending = new Map<string, ArrayBuffer>();
+  const identities = new Map<string, { assetClass?: string; exchange?: string }>();
+
+  /** Serialises list/grid mutations so restores and upserts never interleave. */
+  const serial = (fn: () => Promise<void>): Promise<void> => {
+    queue = queue.then(fn).catch(() => {
+      log.warn("qm update failed");
+    });
+    return queue;
+  };
+
+  // ---- statements -------------------------------------------------------------------------
+  const say = (text: string | null): void => {
+    note.textContent = text ?? "";
+    note.hidden = text === null || text === "";
+  };
+  const showOverlay = (lead: string | null, rest = ""): void => {
+    overlayPart?.destroy();
+    overlayPart = undefined;
+    overlay.hidden = lead === null;
+    if (lead === null) return;
+    const part = EmptyState({ lead, rest });
+    overlayPart = part as unknown as UiComponent<never>;
+    overlay.append(part.el);
+  };
+  const markDemo = (): void => {
+    if (unmounted) return;
+    if (host !== undefined) host.setDemoData(true);
+    else if (demoBadge === undefined) {
+      demoBadge = DemoBadge();
+      demoBadge.el.classList.add("qm__demo");
+      body.append(demoBadge.el);
+    }
+  };
+  const offDemo = hub.onDemoChange((served) => {
+    if (served) markDemo();
+  });
+
+  // ---- toolbar ----------------------------------------------------------------------------
+  const toolbar: QmToolbar = createQmToolbar({
+    lists: listNames,
+    active: doc.name,
+    mode,
+    onSelectList: (name) => void serial(() => switchList(name)),
+    onAdd: (text) => void serial(() => addText(text)),
+    onMode: (m) => {
+      mode = m;
+      void serial(configure);
+    },
+    onFilter: (t) => {
+      filterText = t;
+      void serial(configure);
+    },
+  });
+  root.append(toolbar.el, note, body, foot);
+  container.append(root);
+
+  const footText = (): void => {
+    const n = doc.items.length;
+    const col = sort === null ? undefined : columnByKey(sort.key);
+    const by =
+      sort === null || col === undefined
+        ? "list order"
+        : `sorted by ${col.header === "" ? col.title : col.header} ${sort.dir === "desc" ? "descending" : "ascending"}`;
+    const label = selected === null ? undefined : (grid?.labelOf(selected) ?? doc.items.find((i) => i.figi === selected)?.symbol);
+    // A6.2: the pack may not draw a selection inside the grid, so the footer names it.
+    foot.textContent = `${n} ${n === 1 ? "security" : "securities"} · ${by}${label === undefined ? "" : ` · selected ${label}`}`;
+  };
+  const select = (figi: string | null): void => {
+    selected = figi;
+    footText();
+  };
+
+  // ---- freshness (D5: panel = worst of its live inputs) -----------------------------------
+  const rowFreshness = (figi: string): RowFreshness | null => {
+    const m = metas.get(figi);
+    if (m === undefined) return null;
+    const at = arrivals.get(figi) ?? 0;
+    const frozenDemo = m.sourceProvider === "demo" && frozen;
+    if (!frozenDemo && Date.now() - at > QUOTE_SILENCE_MS && RANK[m.code] < RANK.S) return "S";
+    return m.code;
+  };
+  const reportFreshness = (): void => {
+    let worst: FreshnessMeta | undefined;
+    for (const figi of rows) {
+      const m = metas.get(figi);
+      if (m === undefined) continue;
+      const code = rowFreshness(figi) ?? m.code;
+      const cand: FreshnessMeta = code === m.code ? m : { ...m, code };
+      if (worst === undefined || RANK[cand.code] > RANK[worst.code]) worst = cand;
+    }
+    if (refDemo && (worst === undefined || RANK[worst.code] < RANK["*"])) {
+      worst = { code: "*", sourceProvider: "demo", updatedAtUtc: DEMO_INSTANT_ISO, entitlementNote: DEMO_ENTITLEMENT_NOTE };
+    }
+    if (worst === undefined) return;
+    const sig = `${worst.code}|${worst.sourceProvider}|${worst.updatedAtUtc}`;
+    if (sig === lastFreshness) return;
+    lastFreshness = sig;
+    ctx.onFreshnessChange(worst);
+  };
+  /** Writes changed per-row freshness codes to the table (§4.5 per-row stale, D5), while visible. */
+  const writeFreshness = (figis: Iterable<string>): void => {
+    const g = grid;
+    if (g === undefined || !visible || engineDown) return;
+    const f: string[] = [];
+    const codes: (RowFreshness | null)[] = [];
+    for (const figi of figis) {
+      if (!rows.has(figi)) continue;
+      const code = rowFreshness(figi);
+      if (freshWritten.has(figi) && freshWritten.get(figi) === code) continue;
+      freshWritten.set(figi, code);
+      f.push(figi);
+      codes.push(code);
+    }
+    if (f.length > 0) g.upsert({ figi: f, [FRESH_TABLE_COLUMN]: codes }).catch(() => log.warn("qm freshness update failed"));
+  };
+  /** Writes changed exchange clocks (zone offset, today's local day) for the `Time` column (§4.5.1). */
+  const writeClock = (figis: Iterable<string>): void => {
+    const g = grid;
+    if (g === undefined || !visible || engineDown) return;
+    const now = demo ? DEMO_INSTANT_MS : Date.now();
+    const f: string[] = [];
+    const offsets: number[] = [];
+    const days: number[] = [];
+    for (const figi of figis) {
+      if (!rows.has(figi)) continue;
+      const c = exchangeClock(micOf(figi), now);
+      const sig = `${c.offsetMs}|${c.day}`;
+      if (clockWritten.get(figi) === sig) continue;
+      clockWritten.set(figi, sig);
+      f.push(figi);
+      offsets.push(c.offsetMs);
+      days.push(c.day);
+    }
+    if (f.length > 0) g.upsert({ figi: f, [TZ_OFFSET_COLUMN]: offsets, [LOCAL_DAY_COLUMN]: days }).catch(() => log.warn("qm clock update failed"));
+  };
+  const startSilencePoll = (): void => {
+    if (silenceTimer !== undefined || !visible || unmounted || engineDown || grid === undefined) return;
+    silenceTimer = setInterval(() => {
+      reportFreshness();
+      writeFreshness(rows);
+      writeClock(rows);
+    }, SILENCE_POLL_MS);
+  };
+  const stopSilencePoll = (): void => {
+    if (silenceTimer !== undefined) clearInterval(silenceTimer);
+    silenceTimer = undefined;
+  };
+
+  // ---- subscriptions ----------------------------------------------------------------------
+  const onQuote = (figi: string, buffer: ArrayBuffer, meta: FreshnessMeta): void => {
+    if (unmounted || subs.get(figi)?.closed !== false) return;
+    arrivals.set(figi, Date.now());
+    metas.set(figi, meta);
+    if (visible && grid !== undefined) {
+      grid.updateQuotes(buffer).catch(() => log.warn("qm quote update failed"));
+      writeFreshness([figi]);
+    } else {
+      // Hidden (§4.2): only mark dirty; the newest buffer per topic is applied on setVisible(true).
+      pending.set(figi, buffer);
+    }
+    reportFreshness();
+  };
+  const subscribe = (figi: string): void => {
+    if (subs.has(figi)) return;
+    const entry: { closed: boolean; unsub: (() => Promise<void>) | undefined } = { closed: false, unsub: undefined };
+    subs.set(figi, entry);
+    hub.subscribeTopic(quoteTopic(figi), (buf, meta) => onQuote(figi, buf, meta)).then(
+      (u) => {
+        if (entry.closed) void u().catch(() => undefined);
+        else entry.unsub = u;
+      },
+      () => log.warn("qm quote subscription failed"),
+    );
+  };
+  const unsubscribe = (figi: string): void => {
+    const entry = subs.get(figi);
+    if (entry === undefined) return;
+    subs.delete(figi);
+    entry.closed = true;
+    pending.delete(figi);
+    metas.delete(figi);
+    arrivals.delete(figi);
+    freshWritten.delete(figi);
+    clockWritten.delete(figi);
+    if (entry.unsub !== undefined) void entry.unsub().catch(() => undefined);
+  };
+
+  // ---- reference data (mkt.session_ref, C1) -----------------------------------------------
+  const asOf = (): string => (demo ? DEMO_INSTANT_ISO : new Date().toISOString());
+  const params = (): Record<string, string> => (ctx.symbolDisplay !== undefined ? { symbol: ctx.symbolDisplay } : {});
+  const loadReference = async (figis: readonly string[]): Promise<void> => {
+    if (figis.length === 0 || grid === undefined) return;
+    let buffer: ArrayBuffer;
+    try {
+      buffer = await queryDataset(hub, DATASET_SESSION_REF, figiListKey(figis), params(), asOf());
+    } catch {
+      log.warn("qm session reference unavailable");
+      return;
+    }
+    if (unmounted || grid === undefined) return;
+    if (hub.demoServed) refDemo = true;
+    const refs = decodeSessionRef(buffer).filter((r) => rows.has(r.instrument));
+    if (refs.length > 0) {
+      const cols: Record<string, unknown[]> = { figi: refs.map((r) => r.instrument) };
+      for (const r of refs) {
+        for (const [k, v] of Object.entries(sanitizeReference(r))) (cols[k] ??= []).push(v);
+      }
+      await grid.upsert(cols);
+    }
+    reportFreshness();
+  };
+
+  // ---- list document ----------------------------------------------------------------------
+  const classOf = (figi: string): string | null => identities.get(figi)?.assetClass ?? demoSecurityByFigi(figi)?.assetClass ?? null;
+  const micOf = (figi: string): string | null => identities.get(figi)?.exchange ?? demoSecurityByFigi(figi)?.exchangeMic ?? null;
+
+  const applyDoc = async (): Promise<void> => {
+    const g = grid;
+    if (g === undefined) return;
+    const next = doc.items.map((i) => i.figi);
+    const nextSet = new Set(next);
+    const removed = [...rows].filter((f) => !nextSet.has(f));
+    const added = next.filter((f) => !rows.has(f));
+    for (const f of removed) {
+      rows.delete(f);
+      unsubscribe(f);
+    }
+    if (selected !== null && !nextSet.has(selected)) selected = null;
+    await g.remove(removed);
+    for (const f of added) rows.add(f);
+    if (doc.items.length > 0) {
+      await g.upsert({
+        figi: doc.items.map((i) => i.figi),
+        symbol: displayLabels(doc.items),
+        class: doc.items.map((i) => classOf(i.figi)),
+        list_index: doc.items.map((_, i) => i),
+      });
+    }
+    writeClock(added);
+    for (const f of added) subscribe(f);
+    showOverlay(doc.items.length === 0 ? QM_EMPTY_LEAD : null, QM_EMPTY_REST);
+    footText();
+    host?.setTitleSuffix(doc.name);
+    await loadReference(added);
+  };
+
+  const save = async (): Promise<void> => {
+    if (store === undefined) return;
+    try {
+      await store.save(doc);
+    } catch {
+      log.warn("qm list save failed");
+    }
+  };
+
+  const commit = async (next: QuoteListDocV1): Promise<void> => {
+    doc = next;
+    history.track(stateOf(doc));
+    await save();
+    await applyDoc();
+  };
+
+  async function configure(): Promise<void> {
+    if (grid === undefined) return;
+    await grid.configure({ mode, cols: doc.cols, sort, filter: filterText });
+    footText();
+  }
+
+  const loadList = async (name: string): Promise<void> => {
+    if (store === undefined) return;
+    doc = (await store.load(name)) ?? emptyList(name);
+    history = createListHistory<ListState>(stateOf(doc));
+    toolbar.setLists(listNames, doc.name);
+    selected = null;
+    await applyDoc();
+    await configure();
+  };
+
+  const switchList = async (name: string): Promise<void> => {
+    if (name !== doc.name) await loadList(name);
+  };
+
+  const refreshNames = async (): Promise<void> => {
+    if (store === undefined) return;
+    listNames = await store.names();
+    if (!listNames.includes(doc.name)) await loadList(listNames[0] ?? DEFAULT_LIST_NAME);
+    toolbar.setLists(listNames, doc.name);
+  };
+
+  const addText = async (text: string): Promise<void> => {
+    const tokens = tokenize(text);
+    if (tokens.length === 0) {
+      say(`Not found: ${text.trim().slice(0, 40)}`);
+      return;
+    }
+    const resolver = ctx.resolveIdentity;
+    const capture =
+      resolver === undefined
+        ? undefined
+        : async (q: { readonly symbol: string }) => {
+            const id = await resolver(q);
+            if (id !== undefined) {
+              const info: { assetClass?: string; exchange?: string } = {};
+              if (id.assetClass !== undefined) info.assetClass = id.assetClass;
+              if (id.exchange !== undefined) info.exchange = id.exchange;
+              identities.set(id.figi, info);
+            }
+            return id;
+          };
+    const res = await resolvePaste(tokens, capture);
+    if (unmounted) return;
+    const items = res.items.map((i) => (i.symbol === i.figi ? { figi: i.figi, symbol: demoSecurityByFigi(i.figi)?.symbol ?? i.figi } : i));
+    const out = addItems(doc, items);
+    const statement = [res.statement, out.statement ?? null].filter((s): s is string => s !== null && s !== "").join(" ");
+    say(statement === "" ? null : statement);
+    if (out.added > 0) await commit(out.doc);
+  };
+
+  const removeFigi = async (figi: string): Promise<void> => {
+    const next = removeItem(doc, figi);
+    if (next !== doc) await commit(next);
+  };
+
+  const restoreState = async (s: ListState): Promise<void> => {
+    if (store === undefined) return;
+    if (s.name !== doc.name) {
+      const r = await store.rename(doc.name, s.name);
+      if (!r.ok) return;
+    }
+    doc = { v: 1, name: s.name, items: s.items.map((i) => ({ ...i })), cols: s.cols === null ? null : [...s.cols] };
+    await save();
+    listNames = await store.names();
+    toolbar.setLists(listNames, doc.name);
+    await applyDoc();
+    await configure();
+  };
+
+  // ---- keyboard (§4.5 Interaction, §4.5.1 Undo/redo; only these keys are consumed) --------
+  const consume = (ev: KeyboardEvent): void => {
+    ev.preventDefault();
+    ev.stopPropagation();
+  };
+  const moveSelection = async (dir: 1 | -1): Promise<void> => {
+    const g = grid;
+    if (g === undefined) return;
+    const order = await g.figisInViewOrder();
+    if (order.length === 0 || unmounted || engineDown) return;
+    const cur = selected === null ? -1 : order.indexOf(selected);
+    const nextIndex = cur < 0 ? (dir > 0 ? 0 : order.length - 1) : Math.min(order.length - 1, Math.max(0, cur + dir));
+    select(order[nextIndex] ?? null);
+  };
+  const symbolOf = (figi: string): string => doc.items.find((i) => i.figi === figi)?.symbol ?? figi;
+  const onKeyDown = (ev: KeyboardEvent): void => {
+    const g = grid;
+    if (engineDown || g === undefined) return;
+    const t = ev.target;
+    const inText = isTextInput(t);
+    const inGrid = t instanceof Node && gridHost.contains(t);
+    const inToolbar = t instanceof Node && toolbar.el.contains(t);
+    const ctrl = ev.ctrlKey || ev.metaKey;
+    if (ctrl && !ev.altKey) {
+      const k = ev.key.toLowerCase();
+      const isUndo = k === "z" && !ev.shiftKey;
+      const isRedo = (k === "z" && ev.shiftKey) || (k === "y" && !ev.shiftKey);
+      if (!(isUndo || isRedo) || inText || !(inGrid || inToolbar)) return;
+      if (isUndo ? !history.canUndo : !history.canRedo) return;
+      consume(ev);
+      const s = isUndo ? history.undo() : history.redo();
+      if (s !== null) void serial(() => restoreState(s));
+      return;
+    }
+    if (ev.altKey || ctrl) return;
+    if (ev.key === "/" && !inText) {
+      consume(ev);
+      toolbar.focusFilter();
+      return;
+    }
+    if (!inGrid || inText || ev.shiftKey) return;
+    if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+      consume(ev);
+      void serial(() => moveSelection(ev.key === "ArrowDown" ? 1 : -1));
+    } else if (ev.key === "Enter" && selected !== null) {
+      consume(ev);
+      ctx.onNavigateSymbol(selected, symbolOf(selected));
+    } else if (ev.key === "Delete" && selected !== null) {
+      consume(ev);
+      const figi = selected;
+      void serial(() => removeFigi(figi));
+    }
+  };
+  root.addEventListener("keydown", onKeyDown);
+
+  // ---- panel host -------------------------------------------------------------------------
+  const wireHost = (): void => {
+    if (host === undefined) return;
+    host.setTitleSuffix(doc.name);
+    host.setExportHandler(
+      async (format) => {
+        const g = grid;
+        if (format !== "csv" || g === undefined) throw new Error("export format not offered");
+        const data = await g.exportCsv();
+        return { filename: `qm-${doc.name.toLowerCase()}.csv`, mime: "text/csv", data };
+      },
+      ["csv"],
+    );
+    host.setSettingsRenderer((c) =>
+      renderQmSettings(c, {
+        getCols: () => doc.cols,
+        setCols: (cols) => {
+          void serial(async () => {
+            doc = { ...doc, cols };
+            history.track(stateOf(doc));
+            await save();
+            await configure();
+          });
+        },
+        listName: () => doc.name,
+        createList: async (raw) => {
+          const s = store;
+          if (s === undefined) return null;
+          const r = await s.create(raw);
+          if (!r.ok) return r.statement;
+          await serial(async () => {
+            listNames = await s.names();
+            await loadList(r.doc.name);
+          });
+          return null;
+        },
+        renameList: async (raw) => {
+          if (store === undefined) return null;
+          const r = await store.rename(doc.name, raw);
+          if (!r.ok) return r.statement;
+          await serial(async () => {
+            doc = { ...doc, name: r.name };
+            history.track(stateOf(doc));
+            await refreshNames();
+            host.setTitleSuffix(doc.name);
+          });
+          return null;
+        },
+        deleteList: async () => {
+          if (store === undefined) return null;
+          await store.delete(doc.name);
+          await serial(refreshNames);
+          return null;
+        },
+        exportJson: async () => {
+          if (store === undefined) return exportJson([doc], new Date());
+          const all: QuoteListDocV1[] = [];
+          for (const n of await store.names()) {
+            const d = n === doc.name ? doc : await store.load(n);
+            if (d !== null) all.push(d);
+          }
+          return exportJson(all, new Date());
+        },
+        exportText: () => exportText(doc),
+        importText: async (text) => {
+          const s = store;
+          if (s === undefined) return null;
+          const res = parseImport(text, new Set(await s.names()));
+          let notFound: string[] = [];
+          for (const l of res.lists) {
+            const pasted = await resolvePaste(l.tokens, ctx.resolveIdentity);
+            notFound = notFound.concat(pasted.notFound);
+            const merged = addItems({ v: 1, name: l.name, items: [], cols: l.cols }, [...l.items, ...pasted.items]);
+            await s.save(merged.doc);
+          }
+          await serial(refreshNames);
+          const parts: string[] = [];
+          if (res.statement !== undefined) parts.push(res.statement);
+          if (notFound.length > 0) parts.push(`Not found: ${notFound.join(", ")}`);
+          if (res.lists.length === 0 && res.statement === undefined) parts.push("Nothing imported.");
+          return parts.length > 0 ? parts.join(" ") : null;
+        },
+      }),
+    );
+  };
+
+  // ---- start ------------------------------------------------------------------------------
+  const engineUnavailable = (): void => {
+    engineDown = true;
+    toolbar.setDisabled(true);
+    showOverlay(QM_ENGINE_LEAD, QM_ENGINE_REST);
+    log.warn("perspective engine unavailable", { panel: ctx.panelId });
+  };
+
+  /**
+   * SPEC-0020 A6.4: the worker was lost after a successful start. Removes the viewer without awaiting
+   * any viewer or client call (calls on a lost client can hang), unsubscribes, releases the lease
+   * and shows the A3.4 statement. The error text is never logged or shown. A no-op after unmount.
+   */
+  const onLost = (): void => {
+    if (unmounted || engineDown) return;
+    stopSilencePoll();
+    const g = grid;
+    grid = undefined;
+    g?.abandon();
+    gridHost.replaceChildren(); // also a viewer whose first restore is still pending
+    for (const f of [...subs.keys()]) unsubscribe(f);
+    pending.clear();
+    if (host !== undefined) {
+      host.setExportHandler(undefined);
+      host.setBusy(false);
+    }
+    lease?.release();
+    lease = undefined;
+    selected = null;
+    engineUnavailable();
+  };
+
+  const onHeaderSort = (gesture: SortGesture): void => {
+    if (gesture.kind === "column") sort = nextSort(sort, gesture.key);
+    else if (gesture.kind === "clear") sort = sort === null ? null : nextSort(sort, sort.key);
+    void serial(configure);
+  };
+
+  const start = async (): Promise<void> => {
+    let leased: PerspectiveLease;
+    try {
+      leased = await (await loadPerspectiveEngine()).acquirePerspective();
+    } catch {
+      // A3.4: handled here (never unhandled), one warning without the error text, no retry.
+      if (!unmounted) engineUnavailable();
+      return;
+    }
+    if (unmounted) {
+      leased.release();
+      return;
+    }
+    lease = leased;
+    // A6.4: the handler is attached at once, so a loss is never an unhandled rejection.
+    leaseLost(leased)?.then(undefined, onLost);
+    host?.setBusy(true);
+    try {
+      if (!demo) {
+        // Demo mode = the demo workspace (demo=1 / freeze=1) or a hub the DEMO adapter has to serve.
+        const probe = figiListKey(DEMO_QM_LIST.map((i) => i.figi));
+        await queryDataset(hub, DATASET_SESSION_REF, probe, params(), asOf()).catch(() => undefined);
+        demo = hub.demoServed;
+      }
+      if (unmounted || engineDown) return;
+      const seed: QuoteListDocV1 | undefined = demo ? { v: 1, name: DEFAULT_LIST_NAME, items: DEMO_QM_LIST.map((i) => ({ ...i })), cols: null } : undefined;
+      store = createListsStore(resolveUserState(ctx, demo), seed !== undefined ? { seed } : {});
+      listNames = await store.names();
+      const first = listNames[0] ?? DEFAULT_LIST_NAME;
+      doc = (await store.load(first)) ?? emptyList(first);
+      history = createListHistory<ListState>(stateOf(doc));
+      if (unmounted || engineDown) return;
+      toolbar.setLists(listNames, doc.name);
+      const created = await createQmGrid(
+        {
+          host: gridHost,
+          lease: leased,
+          tableName: `qm-${ctx.panelId}-${++tableSeq}`,
+          onRowClick: (figi) => {
+            gridHost.focus({ preventScroll: true });
+            select(figi);
+            ctx.onNavigateSymbol(figi, symbolOf(figi));
+          },
+          onRowDoubleClick: () => {
+            if (selected !== null) ctx.openFunction?.("DES", { figi: selected, symbolDisplay: symbolOf(selected) });
+          },
+          onHeaderSort,
+        },
+        { mode, cols: doc.cols, sort, filter: filterText },
+      );
+      if (engineDown) {
+        created.abandon();
+        return;
+      }
+      if (unmounted) {
+        await created.dispose();
+        return;
+      }
+      grid = created;
+      wireHost();
+      await serial(applyDoc);
+      startSilencePoll();
+    } catch {
+      if (unmounted || engineDown) return;
+      // A start failure after the lease: the same A3.4 statement; the viewer is already removed.
+      log.warn("qm grid start failed");
+      lease?.release();
+      lease = undefined;
+      engineUnavailable();
+    } finally {
+      if (!unmounted) host?.setBusy(false);
+    }
+  };
+  void start();
+
+  return {
+    setVisible(next: boolean): void {
+      if (unmounted || next === visible) return;
+      visible = next;
+      hub.setVisible(next);
+      if (!next) {
+        stopSilencePoll();
+        return;
+      }
+      const g = grid;
+      if (g !== undefined) {
+        for (const [figi, buffer] of pending) {
+          if (subs.has(figi)) g.updateQuotes(buffer).catch(() => log.warn("qm quote update failed"));
+        }
+      }
+      pending.clear();
+      reportFreshness();
+      writeFreshness(rows);
+      writeClock(rows);
+      startSilencePoll();
+    },
+    unmount(): void {
+      if (unmounted) return;
+      unmounted = true;
+      root.removeEventListener("keydown", onKeyDown);
+      stopSilencePoll();
+      for (const f of [...subs.keys()]) unsubscribe(f);
+      offDemo();
+      hub.dispose();
+      const g = grid;
+      grid = undefined;
+      if (g !== undefined) void g.dispose().catch(() => log.warn("qm grid dispose failed"));
+      // A6.1: the viewer leaves the DOM before its lease is released (also one still being restored).
+      gridHost.replaceChildren();
+      lease?.release();
+      lease = undefined;
+      if (host !== undefined) {
+        host.setExportHandler(undefined);
+        host.setSettingsRenderer(undefined);
+        host.setTitleSuffix(undefined);
+        host.setDemoData(false);
+        host.setBusy(false);
+      }
+      overlayPart?.destroy();
+      demoBadge?.destroy();
+      toolbar.destroy();
+      root.remove();
+    },
+  };
+}
