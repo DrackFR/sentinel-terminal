@@ -21,6 +21,7 @@
     "@codemirror/view": "6.44.2",
     "@fontsource-variable/inter": "^5.3.1",
     "@fontsource-variable/inter-tight": "^5.3.1",
+    "@fontsource-variable/jetbrains-mono": "5.3.1",
     "@fontsource-variable/unbounded": "^5.3.1",
     "@lezer/highlight": "1.2.5",
     "@perspective-dev/client": "5.12.0",
