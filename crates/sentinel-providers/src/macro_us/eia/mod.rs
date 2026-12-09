@@ -146,8 +146,64 @@ struct EiaResponse<'a> {
     frequency: Option<&'a str>,
     #[serde(default)]
     warning: Option<sonic_rs::Value>,
+    #[serde(default, borrow)]
+    data: Option<sonic_rs::LazyValue<'a>>,
+}
+
+/// Fast zero-DOM row representation for standard `value` + `units` EIA pages.
+#[derive(Deserialize)]
+struct FastEiaRow<'a> {
+    period: &'a str,
+    #[serde(borrow)]
+    value: FastEiaVal<'a>,
     #[serde(default)]
-    data: Vec<sonic_rs::Value>,
+    units: Option<&'a str>,
+    #[serde(rename = "value-units", default)]
+    value_units: Option<&'a str>,
+}
+
+enum FastEiaVal<'a> {
+    Null,
+    Num(f64),
+    Str(&'a str),
+}
+
+impl<'de: 'a, 'a> Deserialize<'de> for FastEiaVal<'a> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Vis;
+        impl<'de> serde::de::Visitor<'de> for Vis {
+            type Value = FastEiaVal<'de>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("null, number, or string")
+            }
+            fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+                Ok(FastEiaVal::Null)
+            }
+            fn visit_none<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+                Ok(FastEiaVal::Null)
+            }
+            fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<Self::Value, E> {
+                Ok(FastEiaVal::Num(v as f64))
+            }
+            fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<Self::Value, E> {
+                Ok(FastEiaVal::Num(v as f64))
+            }
+            fn visit_f64<E: serde::de::Error>(self, v: f64) -> Result<Self::Value, E> {
+                Ok(FastEiaVal::Num(v))
+            }
+            fn visit_borrowed_str<E: serde::de::Error>(
+                self,
+                v: &'de str,
+            ) -> Result<Self::Value, E> {
+                Ok(FastEiaVal::Str(v))
+            }
+            fn visit_str<E: serde::de::Error>(self, _v: &str) -> Result<Self::Value, E> {
+                // Force fallback to DOM path for escaped strings.
+                Err(E::custom("escaped string"))
+            }
+        }
+        deserializer.deserialize_any(Vis)
+    }
 }
 
 #[derive(Deserialize)]
@@ -353,17 +409,114 @@ pub fn parse_page(
         .and_then(|r| r.command)
         .map(str::to_owned);
 
-    let (val_col, unit_col) = detect_value_and_unit_columns(&response.data)?;
-    let mut rows = Vec::with_capacity(response.data.len());
-    let mut seen_dates: HashSet<Date> = HashSet::with_capacity(response.data.len());
+    let data_raw = match &response.data {
+        Some(lazy) => lazy.as_raw_str(),
+        None => "[]",
+    };
+
+    // Fast path: standard `value` + `units` pages with no facet tracking needed.
+    if let Ok(fast_rows) = sonic_rs::from_str::<Vec<FastEiaRow<'_>>>(data_raw) {
+        if fast_rows.is_empty() || (fast_rows.len() as u64) >= total {
+            let mut rows: Vec<UsRow> = Vec::with_capacity(fast_rows.len());
+            let mut prev_date: Option<Date> = None;
+            let mut monotonic: Option<bool> = None; // Some(true)=asc, Some(false)=desc
+            let mut seen_fallback: Option<HashSet<Date>> = None;
+            let mut unit: Option<String> = None;
+
+            for item in &fast_rows {
+                d.rows_in = d.rows_in.saturating_add(1);
+                let obs_date = parse_eia_api_period(freq, item.period)?;
+                if let Some(ref mut set) = seen_fallback {
+                    if !set.insert(obs_date) {
+                        return Err(ProviderError::parse(
+                            PROVIDER,
+                            "duplicate EIA observation date in page",
+                        ));
+                    }
+                } else if let Some(prev) = prev_date {
+                    if obs_date == prev {
+                        return Err(ProviderError::parse(
+                            PROVIDER,
+                            "duplicate EIA observation date in page",
+                        ));
+                    }
+                    let is_asc = obs_date > prev;
+                    match monotonic {
+                        None => monotonic = Some(is_asc),
+                        Some(dir) if dir == is_asc => {}
+                        Some(_) => {
+                            let mut set: HashSet<Date> = HashSet::with_capacity(fast_rows.len());
+                            for r in &rows {
+                                set.insert(r.observation_date);
+                            }
+                            if !set.insert(obs_date) {
+                                return Err(ProviderError::parse(
+                                    PROVIDER,
+                                    "duplicate EIA observation date in page",
+                                ));
+                            }
+                            seen_fallback = Some(set);
+                        }
+                    }
+                }
+                prev_date = Some(obs_date);
+
+                let value = match item.value {
+                    FastEiaVal::Null => {
+                        record_eia_null(d);
+                        None
+                    }
+                    FastEiaVal::Num(f) => parse_eia_num_value(f)?,
+                    FastEiaVal::Str(s) => parse_eia_str_value(s, d)?,
+                };
+                if unit.is_none() {
+                    if let Some(u) = item.units.or(item.value_units) {
+                        let trimmed = u.trim();
+                        if !trimmed.is_empty() {
+                            unit = Some(trimmed.to_owned());
+                        }
+                    }
+                }
+                rows.push(UsRow {
+                    observation_date: obs_date,
+                    period_label: item.period.to_owned(),
+                    value,
+                    is_preliminary: false,
+                    pub_key: None,
+                });
+            }
+
+            return Ok(EiaPage {
+                rows,
+                total,
+                frequency_raw: freq_raw.to_owned(),
+                value_column: if fast_rows.is_empty() {
+                    None
+                } else {
+                    Some("value".to_owned())
+                },
+                unit,
+                route,
+                command,
+                common_facets: HashMap::new(),
+            });
+        }
+    }
+
+    let data_vals: Vec<sonic_rs::Value> = sonic_rs::from_str(data_raw)
+        .map_err(|_| ProviderError::parse(PROVIDER, "invalid EIA response.data array"))?;
+
+    let (val_col, unit_col) = detect_value_and_unit_columns(&data_vals)?;
+    let mut rows = Vec::with_capacity(data_vals.len());
+    let mut seen_dates: HashSet<Date> = HashSet::with_capacity(data_vals.len());
     let mut unit: Option<String> = None;
 
     // Track common string values for potential facet columns only if paging might be needed.
-    let track_facets = (response.data.len() as u64) < total && !response.data.is_empty();
+    let track_facets = (data_vals.len() as u64) < total && !data_vals.is_empty();
     let mut common_facets: HashMap<String, Option<String>> = HashMap::new();
     let mut first_row_facets_seeded = false;
 
-    for item in &response.data {
+    for item in &data_vals {
         let obj = item
             .as_object()
             .ok_or_else(|| ProviderError::parse(PROVIDER, "EIA data row must be an object"))?;
@@ -441,7 +594,7 @@ pub fn parse_page(
         rows,
         total,
         frequency_raw: freq_raw.to_owned(),
-        value_column: if response.data.is_empty() {
+        value_column: if data_vals.is_empty() {
             None
         } else {
             Some(val_col)

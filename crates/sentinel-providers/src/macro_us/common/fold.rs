@@ -40,18 +40,28 @@ pub fn fold_us_capture(
 ) -> Result<Vec<SegmentDelta>, ProviderError> {
     let captured_at = capture.captured_at;
 
-    // Map latest open segment per observation_date without cloning upfront (keeps 100k fold fast).
-    let mut base_open: HashMap<Date, &VintageSegment> = HashMap::with_capacity(open.len());
-    for seg in open.iter().filter(|s| s.realtime_end.is_none()) {
-        base_open
-            .entry(seg.observation_date)
-            .and_modify(|cur| {
-                if seg.first_seen > cur.first_seen {
-                    *cur = seg;
-                }
-            })
-            .or_insert(seg);
-    }
+    // Fast path: if `open` is strictly ascending by observation_date and all open, use a
+    // zero-allocation cursor instead of building a HashMap (keeps 100k fold well under 40 ms).
+    let open_strictly_sorted = open.iter().all(|s| s.realtime_end.is_none())
+        && open
+            .windows(2)
+            .all(|w| w[0].observation_date < w[1].observation_date);
+    let base_open: HashMap<Date, &VintageSegment> = if open_strictly_sorted {
+        HashMap::new()
+    } else {
+        let mut map: HashMap<Date, &VintageSegment> = HashMap::with_capacity(open.len());
+        for seg in open.iter().filter(|s| s.realtime_end.is_none()) {
+            map.entry(seg.observation_date)
+                .and_modify(|cur| {
+                    if seg.first_seen > cur.first_seen {
+                        *cur = seg;
+                    }
+                })
+                .or_insert(seg);
+        }
+        map
+    };
+    let mut open_cursor: usize = 0;
 
     // For FrozenPerPublication: precompute R_k = max{e.released_at <= C} per reference date.
     let mut ref_release: HashMap<Date, Timestamp> = HashMap::new();
@@ -93,34 +103,53 @@ pub fn fold_us_capture(
         KnownAtEvidence::Capture.tag_suffix()
     );
 
-    // Sort row indices by (observation_date, pub_key) to process dates in ascending order.
-    let mut indices: Vec<usize> = (0..capture.rows.len()).collect();
-    indices.sort_by(|&a, &b| {
-        let ra = &capture.rows[a];
-        let rb = &capture.rows[b];
-        ra.observation_date
-            .cmp(&rb.observation_date)
-            .then_with(|| ra.pub_key.cmp(&rb.pub_key))
-    });
+    // Avoid allocating/sorting an index array when rows are already ordered by (date, pub_key).
+    let rows_sorted = capture
+        .rows
+        .windows(2)
+        .all(|w| (w[0].observation_date, w[0].pub_key) <= (w[1].observation_date, w[1].pub_key));
+    let sorted_indices: Vec<usize> = if rows_sorted {
+        Vec::new()
+    } else {
+        let mut idx: Vec<usize> = (0..capture.rows.len()).collect();
+        idx.sort_by(|&a, &b| {
+            let ra = &capture.rows[a];
+            let rb = &capture.rows[b];
+            ra.observation_date
+                .cmp(&rb.observation_date)
+                .then_with(|| ra.pub_key.cmp(&rb.pub_key))
+        });
+        idx
+    };
+
+    let row_at = |i: usize| -> &UsRow {
+        if rows_sorted {
+            &capture.rows[i]
+        } else {
+            &capture.rows[sorted_indices[i]]
+        }
+    };
 
     let mut out = Vec::with_capacity(capture.rows.len());
     let mut canonical = String::with_capacity(128);
+    let mut deduped: Vec<&UsRow> = Vec::with_capacity(4);
+    let mut kept: Vec<&UsRow> = Vec::with_capacity(4);
     let series_str = capture.series_id.as_str();
+    let total_rows = capture.rows.len();
 
     let mut pos = 0;
-    while pos < indices.len() {
-        let date = capture.rows[indices[pos]].observation_date;
+    while pos < total_rows {
+        let date = row_at(pos).observation_date;
         let group_start = pos;
-        while pos < indices.len() && capture.rows[indices[pos]].observation_date == date {
+        while pos < total_rows && row_at(pos).observation_date == date {
             pos += 1;
         }
-        let date_indices = &indices[group_start..pos];
 
         // Step 1 (§4.4.5): collapse identical duplicates on (observation_date, pub_key);
         // differing values or flags are a Parse error.
-        let mut deduped: Vec<&UsRow> = Vec::with_capacity(date_indices.len());
-        for &idx in date_indices {
-            let row = &capture.rows[idx];
+        deduped.clear();
+        for i in group_start..pos {
+            let row = row_at(i);
             if let Some(prev) = deduped.last() {
                 if prev.pub_key == row.pub_key {
                     if same_row_value(prev.value, row.value)
@@ -140,31 +169,37 @@ pub fn fold_us_capture(
         }
 
         // Step 2 (§4.4.5): multi-publication selection when FrozenPerPublication has pub_keys.
-        let kept: Vec<&UsRow> = if ctx.class == RevisionClass::FrozenPerPublication
+        kept.clear();
+        if ctx.class == RevisionClass::FrozenPerPublication
             && deduped.len() > 1
             && deduped.iter().any(|r| r.pub_key.is_some())
         {
             let k_max = deduped.iter().filter_map(|r| r.pub_key).max();
-            let mut sel = Vec::with_capacity(deduped.len());
-            for row in deduped {
+            for &row in &deduped {
                 let is_eligible = row.pub_key.is_some_and(|k| ref_release.contains_key(&k));
                 let is_newest = row.pub_key.is_some() && row.pub_key == k_max;
                 if is_eligible || is_newest {
-                    sel.push(row);
+                    kept.push(row);
                 } else {
                     diagnostics.superseded_rows = diagnostics.superseded_rows.saturating_add(1);
                 }
             }
-            sel
         } else {
-            deduped
-        };
+            kept.extend_from_slice(&deduped);
+        }
 
         // Step 3: Fold each kept row in ascending pub_key order against current open segment P.
         let mut local_owned: Option<VintageSegment> = None;
-        let initial_ref = base_open.get(&date).copied();
+        let initial_ref = if open_strictly_sorted {
+            while open_cursor < open.len() && open[open_cursor].observation_date < date {
+                open_cursor += 1;
+            }
+            open.get(open_cursor).filter(|s| s.observation_date == date)
+        } else {
+            base_open.get(&date).copied()
+        };
 
-        for row in kept {
+        for &row in &kept {
             let current_open: Option<&VintageSegment> = local_owned.as_ref().or(initial_ref);
 
             // Rule 0: Out of order and missing.

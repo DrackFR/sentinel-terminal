@@ -134,6 +134,15 @@ pub fn parse_cftc_value(
     if s.is_empty() {
         return Err(ProviderError::parse("cftc_cot", "empty numeric field"));
     }
+    // Fast path for non-negative ASCII integers up to 15 digits (exact in f64; CFTC counts).
+    let bytes = s.as_bytes();
+    if bytes.len() <= 15 && bytes.iter().all(u8::is_ascii_digit) {
+        let mut acc: u64 = 0;
+        for &b in bytes {
+            acc = acc * 10 + u64::from(b - b'0');
+        }
+        return Ok(Some(acc as f64));
+    }
     let v: f64 = s
         .parse()
         .map_err(|_| ProviderError::parse("cftc_cot", "invalid numeric field"))?;

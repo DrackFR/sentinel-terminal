@@ -234,8 +234,9 @@ fn parse_page_internal(
         .map_err(|_| ProviderError::parse(PROVIDER, "invalid CFTC Socrata JSON payload"))?;
     let row_count = raw_rows.len();
     let cats = categories_for(report);
-    let mut out = Vec::with_capacity(row_count * (1 + cats.len() * 4));
-    let mut seen_weeks: HashSet<Date> = HashSet::with_capacity(row_count);
+    let mut out: Vec<(CftcKey, UsRow)> = Vec::with_capacity(row_count * (1 + cats.len() * 4));
+    let mut prev_week: Option<Date> = None;
+    let mut seen_weeks_fallback: Option<HashSet<Date>> = None;
     let mut meta_acc = ContractMetaAcc::default();
 
     let focus_cat = match focus_measure {
@@ -247,12 +248,37 @@ fn parse_page_internal(
         d.rows_in = d.rows_in.saturating_add(1);
         let as_of = parse_cftc_as_of(row.report_date_as_yyyy_mm_dd)?;
         let obs_date = iso_week_monday(as_of)?;
-        if !seen_weeks.insert(obs_date) {
-            return Err(ProviderError::parse(
-                PROVIDER,
-                "two CFTC rows fall in the same ISO week",
-            ));
+        if let Some(ref mut set) = seen_weeks_fallback {
+            if !set.insert(obs_date) {
+                return Err(ProviderError::parse(
+                    PROVIDER,
+                    "two CFTC rows fall in the same ISO week",
+                ));
+            }
+        } else if let Some(prev) = prev_week {
+            if obs_date == prev {
+                return Err(ProviderError::parse(
+                    PROVIDER,
+                    "two CFTC rows fall in the same ISO week",
+                ));
+            }
+            if obs_date < prev {
+                let mut set: HashSet<Date> = HashSet::with_capacity(row_count);
+                for (k, r) in &out {
+                    if k.measure == CftcMeasure::Oi {
+                        set.insert(r.observation_date);
+                    }
+                }
+                if !set.insert(obs_date) {
+                    return Err(ProviderError::parse(
+                        PROVIDER,
+                        "two CFTC rows fall in the same ISO week",
+                    ));
+                }
+                seen_weeks_fallback = Some(set);
+            }
         }
+        prev_week = Some(obs_date);
         if as_of.weekday() != Weekday::Tuesday {
             d.non_fatal_messages = d.non_fatal_messages.saturating_add(1);
             meta_acc.non_tuesday_dates.push(as_of);
