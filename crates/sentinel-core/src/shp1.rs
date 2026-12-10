@@ -6249,7 +6249,7 @@ mod m1_tests {
             assert_eq!(ControlOp::from_op(op.as_str()), Some(op));
             assert_eq!(op.to_string(), op.as_str());
         }
-        assert_eq!(seen.len(), 45);
+        assert_eq!(seen.len(), 46);
         assert_eq!(
             ControlOp::DataHubRequestSnapshot.as_str(),
             OP_DATAHUB_REQUEST_SNAPSHOT

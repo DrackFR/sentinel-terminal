@@ -4,6 +4,7 @@
 //! bytes or stream `SNF1` frames and have hand-typed wrappers in `src/ipc/`. Every handler
 //! is registered exactly once (see `registered_commands!` in `lib.rs`).
 
+pub mod board;
 pub mod byok;
 pub mod datahub;
 pub mod derivs;

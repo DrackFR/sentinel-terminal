@@ -175,7 +175,7 @@ export function mountOvme(container: HTMLElement, ctx: WidgetMountContext): { un
     // The calculator works without a chain: show a statement only while nothing is known at all.
     if (c === null && hostError !== null && form.spot === null) frame.showEmpty({ lead: "The option chain is unavailable.", rest: `${HOST_DOWN_REST} Inputs can still be typed once it answers.` });
     else frame.showEmpty(null);
-    frame.setProvenance({ demo: false, personalUse: c?.personalUse === true, knownAtMs: hasChain ? (c?.knownAtMs ?? null) : null, refreshing: c?.refreshing === true });
+    frame.setProvenance({ demo: false, personalUse: c?.personalUse === true, knownAtMs: hasChain ? (c?.knownAtMs ?? null) : null, refreshing: c?.refreshing === true, ...(c?.source === "brapi" ? { provider: "brapi", extraTags: ["B3 · brapi Pro · end of day *"] } : {}) });
     if (c !== null && !hasChain) frame.setDetail(reasonStatement(c.reason, "option chains")?.lead ?? "No contracts for this expiry; type the inputs.");
     else if (c !== null) frame.setDetail(`${c.underlying.name ?? c.symbol} · expiry ${c.expiry === null ? "—" : isoDay(c.expiry)} · rate and dividend yield are assumptions`);
   }

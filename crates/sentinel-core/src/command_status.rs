@@ -38,7 +38,7 @@ use crate::commands::CommandStatus;
 /// `FOCUS` the BCB Focus annual medians. `WL` stays planned (no host watchlist path yet).
 /// Derivatives / FX batch E (SPEC-0021 A5, verified in the built app on a Dev profile): `OMON`
 /// shows a US option chain by expiry and `OVD` its volume, open interest and IV smiles
-/// (personal-use Yahoo; B3 options are not covered); `OVME` prices an option with
+/// (personal-use Yahoo; B3 chains from brapi Pro since batch K); `OVME` prices an option with
 /// Black-Scholes-Merton and solves its implied volatility from the chain's inputs; `FX` shows
 /// majors and BRL crosses (personal-use Yahoo, keyless BCB PTAX for USD/EUR) with a cross
 /// matrix; `HYPE`, `DOM` and `TAS` show a Hyperliquid perpetual's context and funding, book and
@@ -57,6 +57,11 @@ use crate::commands::CommandStatus;
 /// Nasdaq.com US IPO calendar; `HALT` the official, keyless Nasdaq Trader halts; `TREND` Yahoo's
 /// trending US tickers with quotes. With personal use off each personal-use code shows an
 /// honest empty state.
+/// PersonalBB parity batch K (verified on synthetic fixtures through the host path): `COMM`
+/// (commodity catalogue), `CT` (contract table), `CFVL` (futures swaps matrix) from personal-use
+/// Yahoo months and brapi Pro B3 settlements; `FUTOPT` and `OPTA` (B3 options via brapi Pro, US
+/// via personal-use Yahoo); `VXC` (Cboe CFE settlements); `DSET` (DBnomics); `DEFI` (DefiLlama);
+/// `COT` (CFTC); `FG` (alternative.me). B3 options also feed `OMON`, `OVD` and `OVME`.
 pub const PROMOTIONS: &[(&str, CommandStatus)] = &[
     ("AL", CommandStatus::Implemented),
     ("ALLQ", CommandStatus::Implemented),
@@ -65,12 +70,18 @@ pub const PROMOTIONS: &[(&str, CommandStatus)] = &[
     ("CALC", CommandStatus::Implemented),
     ("CENB", CommandStatus::Implemented),
     ("CF", CommandStatus::Implemented),
+    ("CFVL", CommandStatus::Implemented),
     ("CHANGE", CommandStatus::Implemented),
     ("CMD", CommandStatus::Implemented),
+    ("COMM", CommandStatus::Implemented),
     ("CONNECT", CommandStatus::Implemented),
+    ("COT", CommandStatus::Implemented),
     ("CRYP", CommandStatus::Implemented),
+    ("CT", CommandStatus::Implemented),
+    ("DEFI", CommandStatus::Implemented),
     ("DES", CommandStatus::Implemented),
     ("DOM", CommandStatus::Implemented),
+    ("DSET", CommandStatus::Implemented),
     ("DVD", CommandStatus::Implemented),
     ("ECAL", CommandStatus::Implemented),
     ("EE", CommandStatus::Implemented),
@@ -80,7 +91,9 @@ pub const PROMOTIONS: &[(&str, CommandStatus)] = &[
     ("ERN", CommandStatus::Implemented),
     ("EVT", CommandStatus::Implemented),
     ("FA", CommandStatus::Implemented),
+    ("FG", CommandStatus::Implemented),
     ("FOCUS", CommandStatus::Implemented),
+    ("FUTOPT", CommandStatus::Implemented),
     ("FX", CommandStatus::Implemented),
     ("G", CommandStatus::Implemented),
     ("GC", CommandStatus::Implemented),
@@ -103,6 +116,7 @@ pub const PROMOTIONS: &[(&str, CommandStatus)] = &[
     ("N", CommandStatus::Implemented),
     ("NOTE", CommandStatus::Implemented),
     ("OMON", CommandStatus::Implemented),
+    ("OPTA", CommandStatus::Implemented),
     ("OVD", CommandStatus::Implemented),
     ("OVME", CommandStatus::Implemented),
     ("POLY", CommandStatus::Implemented),
@@ -115,6 +129,7 @@ pub const PROMOTIONS: &[(&str, CommandStatus)] = &[
     ("TAS", CommandStatus::Implemented),
     ("TOP", CommandStatus::Implemented),
     ("TREND", CommandStatus::Implemented),
+    ("VXC", CommandStatus::Implemented),
     ("WEI", CommandStatus::Implemented),
     ("WIRP", CommandStatus::Implemented),
     ("WS", CommandStatus::Implemented),
@@ -189,12 +204,18 @@ mod tests {
                 ("CALC", CommandStatus::Implemented),
                 ("CENB", CommandStatus::Implemented),
                 ("CF", CommandStatus::Implemented),
+                ("CFVL", CommandStatus::Implemented),
                 ("CHANGE", CommandStatus::Implemented),
                 ("CMD", CommandStatus::Implemented),
+                ("COMM", CommandStatus::Implemented),
                 ("CONNECT", CommandStatus::Implemented),
+                ("COT", CommandStatus::Implemented),
                 ("CRYP", CommandStatus::Implemented),
+                ("CT", CommandStatus::Implemented),
+                ("DEFI", CommandStatus::Implemented),
                 ("DES", CommandStatus::Implemented),
                 ("DOM", CommandStatus::Implemented),
+                ("DSET", CommandStatus::Implemented),
                 ("DVD", CommandStatus::Implemented),
                 ("ECAL", CommandStatus::Implemented),
                 ("EE", CommandStatus::Implemented),
@@ -204,7 +225,9 @@ mod tests {
                 ("ERN", CommandStatus::Implemented),
                 ("EVT", CommandStatus::Implemented),
                 ("FA", CommandStatus::Implemented),
+                ("FG", CommandStatus::Implemented),
                 ("FOCUS", CommandStatus::Implemented),
+                ("FUTOPT", CommandStatus::Implemented),
                 ("FX", CommandStatus::Implemented),
                 ("G", CommandStatus::Implemented),
                 ("GC", CommandStatus::Implemented),
@@ -227,6 +250,7 @@ mod tests {
                 ("N", CommandStatus::Implemented),
                 ("NOTE", CommandStatus::Implemented),
                 ("OMON", CommandStatus::Implemented),
+                ("OPTA", CommandStatus::Implemented),
                 ("OVD", CommandStatus::Implemented),
                 ("OVME", CommandStatus::Implemented),
                 ("POLY", CommandStatus::Implemented),
@@ -239,6 +263,7 @@ mod tests {
                 ("TAS", CommandStatus::Implemented),
                 ("TOP", CommandStatus::Implemented),
                 ("TREND", CommandStatus::Implemented),
+                ("VXC", CommandStatus::Implemented),
                 ("WEI", CommandStatus::Implemented),
                 ("WIRP", CommandStatus::Implemented),
                 ("WS", CommandStatus::Implemented),

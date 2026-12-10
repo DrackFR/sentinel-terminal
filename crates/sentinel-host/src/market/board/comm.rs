@@ -2839,6 +2839,13 @@ impl BoardService {
             let per = unit.split_once('/').map_or("", |(_, b)| b);
             format!("{}/{per}", target)
         };
+        // Column headers of the matrix (`c0` → "WTI", with its unit).
+        for (i, x) in c.iter().enumerate() {
+            resp.notes.insert(
+                format!("label_c{i}"),
+                format!("{} ({})", x.1, unit_of(x.3, x.2)),
+            );
+        }
         resp.tables.push(
             TableBuilder::new("columns")
                 .text(

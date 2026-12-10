@@ -50,7 +50,9 @@ export function reasonStatement(reason: string | null, what: string): { lead: st
   if (needsPersonalUse(reason))
     return { lead: `No source for ${what}.`, rest: "This panel's only source is personal use, off by default. Turn on personal-use sources in Settings." };
   if (reason === "NOT_COVERED")
-    return { lead: `${what[0]?.toUpperCase() ?? ""}${what.slice(1)} are not covered for this market.`, rest: "B3 listed options have no keyless or personal-use source in Sentinel, so nothing is shown." };
+    return { lead: `${what[0]?.toUpperCase() ?? ""}${what.slice(1)} are not covered for this market.`, rest: "No wired source covers this market, so nothing is shown." };
+  if (reason === "MISSING_CREDENTIAL" || reason === "VAULT_LOCKED")
+    return { lead: `No key for ${what}.`, rest: reason === "VAULT_LOCKED" ? "Unlock the vault in Settings; this source needs a stored key." : "Add the provider key in Settings (B3 data comes from brapi Pro)." };
   if (reason === "NOT_LISTED") return { lead: `Not listed.`, rest: `The venue has no ${what} for this symbol.` };
   return { lead: `${what[0]?.toUpperCase() ?? ""}${what.slice(1)} are unavailable.`, rest: `The source answered: ${reasonText(reason)}.` };
 }
