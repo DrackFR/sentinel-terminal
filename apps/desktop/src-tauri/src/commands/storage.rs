@@ -82,6 +82,15 @@ pub struct OhlcvArrowArgs {
     pub end_ns: String,
     pub mode: PriceAdjustmentModeDto,
     pub as_of_utc: String,
+    /// C2 bar interval (`1d` default; `1m` | `5m` | `15m` are served by the host, display-only).
+    #[serde(default)]
+    pub interval: Option<String>,
+    /// Intraday only: the listing ticker the host verifies against `figi` (D1).
+    #[serde(default)]
+    pub ticker: Option<String>,
+    /// Intraday only: the listing exchange token (`B3`, `US`, …).
+    #[serde(default)]
+    pub exchange: Option<String>,
 }
 
 /// Arguments of `fetch_macro_pit_arrow` (the A2 `'macro_pit'` query).
@@ -239,6 +248,12 @@ pub async fn fetch_ohlcv_arrow(
     state: State<'_, AppState>,
     args: OhlcvArrowArgs,
 ) -> Result<Response, IpcError> {
+    // SPEC-0011 C2 Amendment: intraday intervals come from the host (display-only bars).
+    if crate::commands::rates::is_intraday(&args) {
+        return crate::commands::rates::intraday_arrow_bytes(&state.host, &args)
+            .await
+            .map(Response::new);
+    }
     ohlcv_arrow_bytes(state.storage(), &args)
         .await
         .map(Response::new)
@@ -606,6 +621,12 @@ pub async fn fetch_dataset_arrow(
     // SPEC-0021 A4: CRYP, TOP/N and CENB datasets come from the host too.
     if crate::commands::monitors::is_monitor_dataset(&args.dataset) {
         return crate::commands::monitors::monitor_dataset_bytes(&state.host, &args)
+            .await
+            .map(Response::new);
+    }
+    // SPEC-0021 A6: GC and WIRP curves come from the host.
+    if crate::commands::rates::is_rates_dataset(&args.dataset) {
+        return crate::commands::rates::rates_dataset_bytes(&state.host, &args)
             .await
             .map(Response::new);
     }

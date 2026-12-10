@@ -130,8 +130,10 @@ export function mountMeco(container: HTMLElement, ctx: WidgetMountContext): Meco
   container.append(root);
 
   let disposed = false;
-  let region: Region = ctx.modifier?.toUpperCase() === "US" ? "US" : "BR";
-  let tab: MecoTab = "monitor";
+  // FOCUS (markets batch D) is the BCB Focus screen: MECO opened on BR Expectations.
+  const focusScreen = ctx.invokedCode?.toUpperCase() === "FOCUS";
+  let region: Region = !focusScreen && ctx.modifier?.toUpperCase() === "US" ? "US" : "BR";
+  let tab: MecoTab = focusScreen ? "expectations" : "monitor";
   /** `null` = now. */
   let asOfDate: string | null = null;
   let range: ChartRange = "5Y";

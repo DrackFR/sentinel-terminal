@@ -3,6 +3,7 @@
 Merged pull requests, newest first. One line per change: `- <date> #<PR> <title>`.
 The `CHANGE` function reads this file (embedded in the host at build time); add a line with every merged PR.
 
+- 2026-12-10 #141 feat: markets batch D — QM, GIP, HP, BETA, GC, WIRP, FOCUS
 - 2026-12-09 #142 feat: derivatives / FX batch E — OMON, OVD, OVME, FX, HYPE, DOM, TAS, ALLQ
 - 2026-12-09 #140 feat: equities batch C — ANR, EE, EEG, ERN, DVD, HDS, SI and EQS
 - 2026-12-09 #139 feat: monitors batch B — CRYP, TOP/N and CENB on host-served data

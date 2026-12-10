@@ -6,6 +6,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vites
 vi.mock("lightweight-charts", async () => (await import("./helpers/fake-lwc")).fakeLightweightCharts());
 vi.mock("../chart/drawings/layer", async () => ({ createDrawingLayer: (await import("./helpers/chart-harness")).createStubLayer }));
 
+import { Schema, Table, tableFromIPC, tableToIPC } from "apache-arrow";
 import { clearLogs, recentLogs } from "../../../telemetry/logger";
 import { registerPanelHost } from "../../../ui";
 import { encodeOhlcvArrow } from "../chart/arrow_ohlcv_adapter";
@@ -18,6 +19,8 @@ import { THEME_CHANGE_EVENT, THEME_UNAVAILABLE_TEXT } from "../chart/theme";
 import { ADJUSTMENT_LABELS, CHART_RANGES, SAVE_MENU_LABELS } from "../chart/toolbar/top-bar";
 import {
   ADJUSTMENT_UNAVAILABLE_LEAD,
+  INTRADAY_OFF_LEAD,
+  INTRADAY_RETRY_MS,
   LINK_NS,
   LINK_TOGGLE_LABEL,
   NO_SECURITY_LEAD,
@@ -511,6 +514,60 @@ describe("C2 interval rejection (A3.5)", () => {
     const all = demoOhlcvBars(FIGI, "1m", {});
     expect(mainSeries().data.length).toBe(lastSessions(all, 5, NY_ZONE).length);
     expect(container.querySelector(".ui-demo-badge")).not.toBeNull();
+  });
+});
+
+describe("GIP host intraday (SPEC-0011 C2 Amendment)", () => {
+  function withStatus(buf: ArrayBuffer, status: Record<string, unknown>): ArrayBuffer {
+    const t = tableFromIPC(new Uint8Array(buf));
+    const schema = new Schema(t.schema.fields, new Map([["sentinel.status", JSON.stringify(status)]]));
+    const bytes = tableToIPC(new Table(schema), "stream");
+    return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+  }
+
+  it("asks the host for the listing's 1m bars, offers 1m/5m/15m and re-asks at 5m; no demo label", async () => {
+    const minute = 60;
+    const start = Math.floor(Date.now() / 1000 / 86_400) * 86_400 + 14 * 3600;
+    const bars = weekdayBars(30, start);
+    for (let i = 0; i < bars.length; i++) bars.time[i] = start + i * minute;
+    const hub = fakeHub(() => encodeOhlcvArrow(bars));
+    mount(hub, { code: "GIP", symbol: "AVGO US" });
+    await settle();
+    const first = hub.queries[0] as { interval?: string; listing?: { ticker: string; exchange: string }; mode?: string };
+    expect(first.interval).toBe("1m");
+    expect(first.listing).toEqual({ ticker: "AVGO", exchange: "US" });
+    expect(first.mode).toBe("Raw");
+    expect(container.querySelector(".ui-demo-badge")).toBeNull();
+    container.querySelector<HTMLElement>(".chart-topbar__interval")?.click();
+    const opts = [...uiLayer().querySelectorAll<HTMLElement>(".ui-listbox__item")].map((e) => e.dataset["value"]);
+    expect(opts).toEqual(["1m", "5m", "15m"]);
+    (uiLayer().querySelector('.ui-listbox__item[data-value="5m"]') as HTMLElement).click();
+    await settle();
+    expect(hub.queries.map((q) => (q as { interval?: string }).interval)).toEqual(["1m", "5m"]);
+  });
+
+  it("a withheld first answer (NOT_KNOWN_AS_OF) is asked again with a fresh cutoff", async () => {
+    let n = 0;
+    const start = Math.floor(Date.now() / 1000 / 86_400) * 86_400 + 14 * 3600;
+    const bars = weekdayBars(5, start);
+    for (let i = 0; i < bars.length; i++) bars.time[i] = start + i * 60;
+    const hub = fakeHub(() =>
+      n++ === 0 ? withStatus(encodeOhlcvArrow(weekdayBars(0, 0)), { state: "unavailable", reason: "NOT_KNOWN_AS_OF" }) : encodeOhlcvArrow(bars),
+    );
+    mount(hub, { code: "GIP", symbol: "AVGO US" });
+    await settle();
+    await new Promise((r) => setTimeout(r, INTRADAY_RETRY_MS + 100));
+    await settle();
+    expect(hub.queries.length).toBe(2);
+    expect(mainSeries().data.length).toBeGreaterThan(0);
+  });
+
+  it("an empty answer with NO_SOURCE says intraday bars need personal-use sources", async () => {
+    const hub = fakeHub(() => withStatus(encodeOhlcvArrow(weekdayBars(0, 0)), { state: "unavailable", reason: "NO_SOURCE" }));
+    mount(hub, { code: "GIP", symbol: "PETR4 B3" });
+    await settle();
+    expect(statementTexts().join(" ")).toContain(INTRADAY_OFF_LEAD);
+    expect(container.querySelector(".ui-demo-badge")).toBeNull();
   });
 });
 

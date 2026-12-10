@@ -110,7 +110,7 @@ const ROWS: readonly (readonly Row[])[] = [
     ["WEI", [], "global", NONE, "World equity indices", "indices world markets"],
     ["WEIF", [], "global", NONE, "World index futures", "futures indices premarket"],
     ["MKT", [], "global", NONE, "Market summary", "markets overview snapshot"],
-    ["GC", [], "security", CURVE, "Curves", "yield curve term structure"],
+    ["GC", [], "either", CURVE, "Curves", "yield curve term structure"],
     ["WIRP", [], "global", NONE, "World interest rate probabilities", "rates probabilities central bank fed ecb"],
     ["GTM", [], "global", NONE, "Global trade monitor", "trade flows tariffs"],
     ["MECO", ["ECO"], "global", NONE, "Macro economics", "fomc macro economy gdp cpi inflation employment"],

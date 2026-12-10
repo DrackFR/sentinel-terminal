@@ -336,6 +336,8 @@ impl HostRuntimeBuilder {
         } else {
             (None, None)
         };
+        let rates_scanner = market_scanner.clone();
+        let intraday_yahoo = market_yahoo.clone();
         let market = Arc::new(crate::market::MarketService::new(
             sentinel_core::shp1::UNIVERSE_WEI_CASH,
             &crate::market::catalog::WEI_CASH,
@@ -454,6 +456,15 @@ impl HostRuntimeBuilder {
             Some((*registry_gateway("dbnomics")?).clone()),
             Arc::clone(&vault),
         ));
+        // `GC` / `WIRP` (SPEC-0021 A6): official BCB and FRED series plus the personal-use
+        // scanner's futures and bond yields, display references only.
+        let rates = Arc::new(crate::market::rates::RatesService::new(
+            Arc::clone(&clock),
+            rates_scanner,
+            Some(macro_gateway("bcb")?),
+            Some(macro_gateway(crate::ingest::macro_sync::FRED_ALFRED)?),
+            Arc::clone(&vault),
+        ));
         // Identity: the test seam, else SPEC-0025 Rosetta when compiled in (M1-R), else
         // the fail-closed passthrough.
         #[cfg(sentinel_has_rosetta)]
@@ -483,6 +494,12 @@ impl HostRuntimeBuilder {
             #[cfg(not(sentinel_has_rosetta))]
             None => Arc::new(CanonicalPassthroughResolver),
         };
+        // `GIP` intraday bars (SPEC-0011 C2): personal-use Yahoo, never persisted.
+        let intraday = Arc::new(crate::market::intraday::IntradayService::new(
+            Arc::clone(&clock),
+            intraday_yahoo,
+            Arc::clone(&identity),
+        ));
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
         let utility = Arc::new(crate::utility::UtilityService::new(
             Arc::clone(&clock),
@@ -536,6 +553,8 @@ impl HostRuntimeBuilder {
             crypto,
             news,
             cb,
+            intraday,
+            rates,
             options,
             fx,
             perp,
@@ -617,6 +636,8 @@ pub struct HostInner {
     pub(crate) all_quotes: Arc<crate::market::allq::AllQuotesService>,
     pub(crate) news: Arc<crate::market::news::NewsService>,
     pub(crate) cb: Arc<crate::market::cb::CbService>,
+    pub(crate) intraday: Arc<crate::market::intraday::IntradayService>,
+    pub(crate) rates: Arc<crate::market::rates::RatesService>,
     pub(crate) utility: Arc<crate::utility::UtilityService>,
     shutdown_tx: watch::Sender<bool>,
     parquet_root: PathBuf,

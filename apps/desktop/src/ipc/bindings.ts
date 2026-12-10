@@ -586,6 +586,12 @@ export type OhlcvArrowArgs = {
 	endNs: string,
 	mode: PriceAdjustmentModeDto,
 	asOfUtc: string,
+	/**  C2 bar interval (`1d` default; `1m` | `5m` | `15m` are served by the host, display-only). */
+	interval?: string | null,
+	/**  Intraday only: the listing ticker the host verifies against `figi` (D1). */
+	ticker?: string | null,
+	/**  Intraday only: the listing exchange token (`B3`, `US`, …). */
+	exchange?: string | null,
 };
 
 /**  `request_ohlcv_sync` arguments. */

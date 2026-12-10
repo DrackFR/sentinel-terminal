@@ -14,6 +14,7 @@ pub mod identity;
 pub mod market;
 pub mod monitors;
 pub mod personalbb;
+pub mod rates;
 pub mod storage;
 pub mod utility;
 pub mod windows;

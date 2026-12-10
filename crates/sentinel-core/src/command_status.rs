@@ -32,6 +32,10 @@ use crate::commands::CommandStatus;
 /// feeds (Fed always; ECB / BCB / IBGE with personal-use sources on); `CENB` shows the BCB, Fed
 /// (FRED key) and ECB (DBnomics) figures, decisions, calendar and forecasts. `N` stays planned
 /// (no ticker-resolved news source yet).
+/// Markets batch D (SPEC-0021 A6, SPEC-0011 C2): `QM` quotes from synced daily bars; `GIP`
+/// 1m/5m/15m personal-use Yahoo bars (display-only); `HP` and `BETA` over stored daily bars;
+/// `GC` (FRED Treasuries, DI1 curve) and `WIRP` (DI1 / fed funds futures, Focus Selic);
+/// `FOCUS` the BCB Focus annual medians. `WL` stays planned (no host watchlist path yet).
 /// Derivatives / FX batch E (SPEC-0021 A5, verified in the built app on a Dev profile): `OMON`
 /// shows a US option chain by expiry and `OVD` its volume, open interest and IV smiles
 /// (personal-use Yahoo; B3 options are not covered); `OVME` prices an option with
@@ -48,6 +52,7 @@ pub const PROMOTIONS: &[(&str, CommandStatus)] = &[
     ("AL", CommandStatus::Implemented),
     ("ALLQ", CommandStatus::Implemented),
     ("ANR", CommandStatus::Implemented),
+    ("BETA", CommandStatus::Implemented),
     ("CALC", CommandStatus::Implemented),
     ("CENB", CommandStatus::Implemented),
     ("CHANGE", CommandStatus::Implemented),
@@ -63,12 +68,16 @@ pub const PROMOTIONS: &[(&str, CommandStatus)] = &[
     ("EQS", CommandStatus::Implemented),
     ("ERN", CommandStatus::Implemented),
     ("FA", CommandStatus::Implemented),
+    ("FOCUS", CommandStatus::Implemented),
     ("FX", CommandStatus::Implemented),
     ("G", CommandStatus::Implemented),
+    ("GC", CommandStatus::Implemented),
+    ("GIP", CommandStatus::Implemented),
     ("GLCO", CommandStatus::Implemented),
     ("GRID", CommandStatus::Implemented),
     ("HDS", CommandStatus::Implemented),
     ("HELP", CommandStatus::Implemented),
+    ("HP", CommandStatus::Implemented),
     ("HYPE", CommandStatus::Implemented),
     ("IMAP", CommandStatus::Implemented),
     ("KEYS", CommandStatus::Implemented),
@@ -78,12 +87,14 @@ pub const PROMOTIONS: &[(&str, CommandStatus)] = &[
     ("OMON", CommandStatus::Implemented),
     ("OVD", CommandStatus::Implemented),
     ("OVME", CommandStatus::Implemented),
+    ("QM", CommandStatus::Implemented),
     ("SECF", CommandStatus::Implemented),
     ("SET", CommandStatus::Implemented),
     ("SI", CommandStatus::Implemented),
     ("TAS", CommandStatus::Implemented),
     ("TOP", CommandStatus::Implemented),
     ("WEI", CommandStatus::Implemented),
+    ("WIRP", CommandStatus::Implemented),
     ("WS", CommandStatus::Implemented),
 ];
 
@@ -152,6 +163,7 @@ mod tests {
                 ("AL", CommandStatus::Implemented),
                 ("ALLQ", CommandStatus::Implemented),
                 ("ANR", CommandStatus::Implemented),
+                ("BETA", CommandStatus::Implemented),
                 ("CALC", CommandStatus::Implemented),
                 ("CENB", CommandStatus::Implemented),
                 ("CHANGE", CommandStatus::Implemented),
@@ -167,12 +179,16 @@ mod tests {
                 ("EQS", CommandStatus::Implemented),
                 ("ERN", CommandStatus::Implemented),
                 ("FA", CommandStatus::Implemented),
+                ("FOCUS", CommandStatus::Implemented),
                 ("FX", CommandStatus::Implemented),
                 ("G", CommandStatus::Implemented),
+                ("GC", CommandStatus::Implemented),
+                ("GIP", CommandStatus::Implemented),
                 ("GLCO", CommandStatus::Implemented),
                 ("GRID", CommandStatus::Implemented),
                 ("HDS", CommandStatus::Implemented),
                 ("HELP", CommandStatus::Implemented),
+                ("HP", CommandStatus::Implemented),
                 ("HYPE", CommandStatus::Implemented),
                 ("IMAP", CommandStatus::Implemented),
                 ("KEYS", CommandStatus::Implemented),
@@ -182,16 +198,18 @@ mod tests {
                 ("OMON", CommandStatus::Implemented),
                 ("OVD", CommandStatus::Implemented),
                 ("OVME", CommandStatus::Implemented),
+                ("QM", CommandStatus::Implemented),
                 ("SECF", CommandStatus::Implemented),
                 ("SET", CommandStatus::Implemented),
                 ("SI", CommandStatus::Implemented),
                 ("TAS", CommandStatus::Implemented),
                 ("TOP", CommandStatus::Implemented),
                 ("WEI", CommandStatus::Implemented),
+                ("WIRP", CommandStatus::Implemented),
                 ("WS", CommandStatus::Implemented),
             ]
         );
-        assert_eq!(status_of("QM"), CommandStatus::Planned);
+        assert_eq!(status_of("WL"), CommandStatus::Planned);
     }
 
     #[test]
