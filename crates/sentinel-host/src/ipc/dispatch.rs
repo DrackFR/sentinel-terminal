@@ -83,15 +83,17 @@ fn vault_error(e: &HostError) -> Reply {
 }
 
 /// `mcp.read`: one MCP bridge tool. A Squant caller needs the bridge on; the tool runs
-/// its read-only op as the desktop would (closed list, `sentinel_core::mcp_wire`).
+/// its read-only op as the desktop would (closed list, `sentinel_core::mcp_wire`), or,
+/// for a data tool, reads the Parquet store through the read-only reader
+/// (`crate::mcp_data`). Every call is logged with the SHA-256 of its arguments only.
 async fn mcp_read(
     host: &HostInner,
     role: ClientRole,
     req: &sentinel_core::mcp_wire::McpReadReq,
 ) -> Reply {
     use sentinel_core::mcp_wire::{
-        McpReadResp, MAX_MCP_RESULT_BYTES, MCP_COMPANY_KINDS, MCP_CONTENT_TRUST, MCP_NOTICE,
-        MCP_TOOLS,
+        is_mcp_data_tool, McpReadResp, MAX_MCP_RESULT_BYTES, MCP_COMPANY_KINDS,
+        MCP_CONTENT_TRUST, MCP_NOTICE, MCP_TOOLS,
     };
     if role == ClientRole::Squant && !host.mcp.enabled() {
         return err(
@@ -104,8 +106,20 @@ async fn mcp_read(
     };
     let started = std::time::Instant::now();
     let elapsed = || u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let parsed = if req.args_json.trim().is_empty() {
+        Some(serde_json::Map::new())
+    } else {
+        match serde_json::from_str::<serde_json::Value>(&req.args_json) {
+            Ok(serde_json::Value::Object(map)) => Some(map),
+            _ => None,
+        }
+    };
+    let hash = parsed
+        .as_ref()
+        .map(crate::mcp_data::args_sha256)
+        .unwrap_or_default();
     if let Err(retry) = host.mcp.admit() {
-        host.mcp.record(tool.name, RATE_LIMITED, 0, 0);
+        host.mcp.record(tool.name, RATE_LIMITED, 0, 0, &hash).await;
         return err(
             RATE_LIMITED,
             if retry > 60 {
@@ -117,17 +131,57 @@ async fn mcp_read(
     }
     let now = host.mcp.now();
     let served_at = rfc3339(now);
-    let mut args = if req.args_json.trim().is_empty() {
-        serde_json::Map::new()
-    } else {
-        match serde_json::from_str::<serde_json::Value>(&req.args_json) {
-            Ok(serde_json::Value::Object(map)) => map,
-            _ => {
-                host.mcp.record(tool.name, INVALID_ARGUMENT, elapsed(), 0);
-                return err(INVALID_ARGUMENT, "arguments must be a JSON object");
-            }
-        }
+    let Some(mut args) = parsed else {
+        host.mcp
+            .record(tool.name, INVALID_ARGUMENT, elapsed(), 0, &hash)
+            .await;
+        return err(INVALID_ARGUMENT, "arguments must be a JSON object");
     };
+    let respond = |as_of: Option<String>, result_json: String| {
+        ok(
+            ControlOp::McpRead,
+            &McpReadResp {
+                tool: tool.name.to_owned(),
+                served_at: served_at.clone(),
+                as_of,
+                content_trust: MCP_CONTENT_TRUST.to_owned(),
+                notice: MCP_NOTICE.to_owned(),
+                result_json,
+            },
+        )
+    };
+    if is_mcp_data_tool(tool.name) {
+        return match crate::mcp_data::run(&host.mcp, tool.name, &args).await {
+            Ok((data, as_of)) => {
+                let text = data.to_string();
+                if text.len() > MAX_MCP_RESULT_BYTES {
+                    host.mcp
+                        .record(tool.name, "RESULT_TOO_LARGE", elapsed(), 0, &hash)
+                        .await;
+                    return err(
+                        INVALID_ARGUMENT,
+                        "the answer is too large for MCP; use a smaller page_size",
+                    );
+                }
+                host.mcp
+                    .record(
+                        tool.name,
+                        "ok",
+                        elapsed(),
+                        u64::try_from(text.len()).unwrap_or(0),
+                        &hash,
+                    )
+                    .await;
+                respond(Some(rfc3339(as_of)), text)
+            }
+            Err(e) => {
+                host.mcp
+                    .record(tool.name, e.code, elapsed(), 0, &hash)
+                    .await;
+                err(e.code, &e.message)
+            }
+        };
+    }
     let Some(inner_op) = tool.op else {
         let info = serde_json::json!({
             "server": "sentinel",
@@ -136,26 +190,21 @@ async fn mcp_read(
             "read_only": true,
             "per_minute": sentinel_core::mcp_wire::MCP_CALLS_PER_MIN,
             "per_day": sentinel_core::mcp_wire::MCP_CALLS_PER_DAY,
+            "max_json_rows": sentinel_core::mcp_wire::MCP_MAX_JSON_ROWS,
+            "max_result_bytes": MAX_MCP_RESULT_BYTES,
             "tools": MCP_TOOLS.iter().map(|t| t.name).collect::<Vec<_>>(),
         });
         let text = info.to_string();
-        host.mcp.record(
-            tool.name,
-            "ok",
-            elapsed(),
-            u64::try_from(text.len()).unwrap_or(0),
-        );
-        return ok(
-            ControlOp::McpRead,
-            &McpReadResp {
-                tool: tool.name.to_owned(),
-                served_at,
-                as_of: None,
-                content_trust: MCP_CONTENT_TRUST.to_owned(),
-                notice: MCP_NOTICE.to_owned(),
-                result_json: text,
-            },
-        );
+        host.mcp
+            .record(
+                tool.name,
+                "ok",
+                elapsed(),
+                u64::try_from(text.len()).unwrap_or(0),
+                &hash,
+            )
+            .await;
+        return respond(None, text);
     };
     if tool.takes_as_of && !args.contains_key("as_of") {
         args.insert("as_of".into(), serde_json::Value::String(served_at.clone()));
@@ -164,7 +213,9 @@ async fn mcp_read(
         ControlOp::CompanyData => {
             let kind = args.get("kind").and_then(serde_json::Value::as_str);
             if !kind.is_some_and(|k| MCP_COMPANY_KINDS.contains(&k)) {
-                host.mcp.record(tool.name, INVALID_ARGUMENT, elapsed(), 0);
+                host.mcp
+                    .record(tool.name, INVALID_ARGUMENT, elapsed(), 0, &hash)
+                    .await;
                 return err(INVALID_ARGUMENT, "company kind not served over MCP");
             }
         }
@@ -188,7 +239,9 @@ async fn mcp_read(
     let text = match reply.result {
         Ok(text) => text,
         Err(e) => {
-            host.mcp.record(tool.name, &e.code, elapsed(), 0);
+            host.mcp
+                .record(tool.name, &e.code, elapsed(), 0, &hash)
+                .await;
             return Reply {
                 result: Err(e),
                 close: false,
@@ -201,29 +254,24 @@ async fn mcp_read(
         .map(|v| v.to_string())
         .unwrap_or_default();
     if result_json.len() > MAX_MCP_RESULT_BYTES {
-        host.mcp.record(tool.name, "RESULT_TOO_LARGE", elapsed(), 0);
+        host.mcp
+            .record(tool.name, "RESULT_TOO_LARGE", elapsed(), 0, &hash)
+            .await;
         return err(
             INVALID_ARGUMENT,
             "the answer is too large for MCP; narrow the request",
         );
     }
-    host.mcp.record(
-        tool.name,
-        "ok",
-        elapsed(),
-        u64::try_from(result_json.len()).unwrap_or(0),
-    );
-    ok(
-        ControlOp::McpRead,
-        &McpReadResp {
-            tool: tool.name.to_owned(),
-            served_at,
-            as_of,
-            content_trust: MCP_CONTENT_TRUST.to_owned(),
-            notice: MCP_NOTICE.to_owned(),
-            result_json,
-        },
-    )
+    host.mcp
+        .record(
+            tool.name,
+            "ok",
+            elapsed(),
+            u64::try_from(result_json.len()).unwrap_or(0),
+            &hash,
+        )
+        .await;
+    respond(as_of, result_json)
 }
 
 /// Dispatches a JSON `ControlReq`.

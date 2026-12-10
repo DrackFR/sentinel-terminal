@@ -48,7 +48,10 @@ fn cmd_mcp_stdio_server_answers_without_a_running_host() {
         .collect();
     assert_eq!(lines.len(), 3, "the notification gets no answer");
     assert_eq!(lines[0]["result"]["serverInfo"]["name"], "sentinel");
-    assert_eq!(lines[1]["result"]["tools"].as_array().unwrap().len(), 11);
+    assert_eq!(
+        lines[1]["result"]["tools"].as_array().unwrap().len(),
+        sentinel_core::mcp_wire::MCP_TOOLS.len()
+    );
     assert_eq!(lines[2]["result"]["isError"], true);
     assert!(output.stderr.is_empty(), "nothing logged");
 }

@@ -21,6 +21,7 @@ pub mod ipc;
 pub mod logging;
 pub mod market;
 pub mod mcp;
+pub mod mcp_data;
 pub mod portfolio;
 pub mod research;
 #[cfg(sentinel_has_rosetta)]

@@ -28,6 +28,8 @@ export interface McpLogRow {
   outcome: string;
   ms: number;
   bytes: number;
+  /** SHA-256 of the call's arguments (never their values); absent from older hosts. */
+  args_sha256?: string;
 }
 
 export interface McpStatus {
@@ -151,6 +153,7 @@ export function mountMcpWith(container: HTMLElement, _ctx: WidgetMountContext, a
       { id: "outcome", header: "Outcome", width: "140px", value: (r) => r.outcome, tone: (r) => (r.outcome === "ok" ? "neutral" : "warn") },
       { id: "ms", header: "ms", width: "70px", align: "right", value: (r) => r.ms },
       { id: "bytes", header: "Bytes", width: "90px", align: "right", value: (r) => r.bytes },
+      { id: "args", header: "Args hash", width: "90px", value: (r) => (r.args_sha256 ? r.args_sha256.slice(0, 8) : "—") },
     ],
     rows: [],
     rowKey: (r) => `${r.at}|${r.tool}|${r.ms}|${r.bytes}`,

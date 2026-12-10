@@ -922,6 +922,10 @@ impl HostRuntimeBuilder {
         let mcp = Arc::new(crate::mcp::McpBridge::new(
             Arc::clone(&clock),
             &self.storage.data_root,
+            sentinel_storage::ReadOnlyStoragePaths {
+                duckdb_path: self.storage.duckdb_path.clone(),
+                parquet_root: self.storage.parquet_root.clone(),
+            },
         ));
         let inner = Arc::new(HostInner {
             config: self.config,

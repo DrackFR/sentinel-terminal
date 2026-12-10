@@ -9,7 +9,11 @@
 //! * `mcp.read` runs one tool of `sentinel_core::mcp_wire::MCP_TOOLS`, each a read-only
 //!   op answered exactly as the desktop would get it. A Squant caller is refused while
 //!   the bridge is off. Calls are capped per minute and per day so a runaway agent cannot
-//!   burn provider quotas, and logged without argument values (they can be personal).
+//!   burn provider quotas, and logged without argument values (they can be personal):
+//!   the in-memory log and the append-only `mcp/audit.jsonl` keep the tool, outcome,
+//!   time, bytes and the SHA-256 of the arguments only.
+//! * The data tools (`sentinel_core::mcp_wire::MCP_DATA_TOOLS`, [`crate::mcp_data`]) read
+//!   the host's Parquet store through a lazily opened read-only `AnalyticalReader`.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -17,9 +21,12 @@ use std::sync::{Arc, Mutex};
 
 use jiff::Timestamp;
 use sentinel_core::mcp_wire::{
-    McpLogRow, McpStatusResp, McpTicket, McpToolDto, MCP_CALLS_PER_DAY, MCP_CALLS_PER_MIN,
-    MCP_ENABLED_MARKER, MCP_LOG_SIZE, MCP_TICKET_PATH, MCP_TICKET_VERSION, MCP_TOOLS,
+    McpLogRow, McpStatusResp, McpTicket, McpToolDto, MCP_AUDIT_MAX_BYTES, MCP_AUDIT_PATH,
+    MCP_CALLS_PER_DAY, MCP_CALLS_PER_MIN, MCP_ENABLED_MARKER, MCP_LOG_SIZE, MCP_TICKET_PATH,
+    MCP_TICKET_VERSION, MCP_TOOLS,
 };
+use sentinel_storage::{AnalyticalReader, ReadOnlyStoragePaths, ReaderConfig, StorageError};
+use tokio::io::AsyncWriteExt;
 use zeroize::Zeroizing;
 
 use crate::clock::{rfc3339, HostClock};
@@ -42,6 +49,10 @@ pub struct McpBridge {
     data_root: PathBuf,
     armed: Mutex<Option<Armed>>,
     state: Mutex<State>,
+    read_paths: ReadOnlyStoragePaths,
+    reader: tokio::sync::OnceCell<AnalyticalReader>,
+    cursor_key: Zeroizing<[u8; 32]>,
+    audit: tokio::sync::Mutex<()>,
 }
 
 impl std::fmt::Debug for McpBridge {
@@ -69,10 +80,20 @@ fn server_command() -> PathBuf {
 }
 
 impl McpBridge {
-    /// A bridge for `data_root`; on when the `mcp/enabled` marker exists.
+    /// A bridge for `data_root`; on when the `mcp/enabled` marker exists. The data
+    /// tools read `read_paths.parquet_root` (never `duckdb_path`).
     #[must_use]
-    pub fn new(clock: Arc<dyn HostClock>, data_root: &Path) -> Self {
+    pub fn new(
+        clock: Arc<dyn HostClock>,
+        data_root: &Path,
+        read_paths: ReadOnlyStoragePaths,
+    ) -> Self {
         let enabled = data_root.join(MCP_ENABLED_MARKER).is_file();
+        // Cursors die with the process: a fresh key per host run.
+        let mut key = Zeroizing::new([0_u8; 32]);
+        if getrandom::fill(key.as_mut_slice()).is_err() {
+            tracing::warn!("mcp: no randomness for the cursor key; data tools page from a fixed key");
+        }
         Self {
             clock,
             data_root: data_root.to_path_buf(),
@@ -81,7 +102,27 @@ impl McpBridge {
                 enabled,
                 ..State::default()
             }),
+            read_paths,
+            reader: tokio::sync::OnceCell::new(),
+            cursor_key: key,
+            audit: tokio::sync::Mutex::new(()),
         }
+    }
+
+    /// The read-only analytical reader, opened on first use.
+    ///
+    /// # Errors
+    /// [`StorageError`] when DuckDB cannot open.
+    pub async fn reader(&self) -> Result<&AnalyticalReader, StorageError> {
+        self.reader
+            .get_or_try_init(|| AnalyticalReader::open(&self.read_paths, ReaderConfig::default()))
+            .await
+    }
+
+    /// The per-process HMAC key of the data-tool cursors.
+    #[must_use]
+    pub fn cursor_key(&self) -> &[u8; 32] {
+        &self.cursor_key
     }
 
     fn ticket_path(&self) -> PathBuf {
@@ -211,18 +252,49 @@ impl McpBridge {
         Ok(())
     }
 
-    /// Logs a finished call (no argument values).
-    pub fn record(&self, tool: &str, outcome: &str, ms: u64, bytes: u64) {
-        let at = rfc3339(self.clock.now());
+    /// Logs a finished call (no argument values, only their SHA-256) to the in-memory log
+    /// and appends it to `mcp/audit.jsonl` (rotated to `.1` past
+    /// [`MCP_AUDIT_MAX_BYTES`]). An audit write failure is logged, never fatal.
+    pub async fn record(&self, tool: &str, outcome: &str, ms: u64, bytes: u64, args_sha256: &str) {
+        let row = McpLogRow {
+            at: rfc3339(self.clock.now()),
+            tool: tool.to_owned(),
+            outcome: outcome.to_owned(),
+            ms,
+            bytes,
+            args_sha256: args_sha256.to_owned(),
+        };
+        let line = serde_json::to_string(&row).unwrap_or_default();
         if let Ok(mut s) = self.state.lock() {
-            s.log.push_front(McpLogRow {
-                at,
-                tool: tool.to_owned(),
-                outcome: outcome.to_owned(),
-                ms,
-                bytes,
-            });
+            s.log.push_front(row);
             s.log.truncate(MCP_LOG_SIZE);
+        }
+        if line.is_empty() {
+            return;
+        }
+        let _guard = self.audit.lock().await;
+        let path = self.data_root.join(MCP_AUDIT_PATH);
+        if let Some(dir) = path.parent() {
+            let _ = tokio::fs::create_dir_all(dir).await;
+        }
+        if tokio::fs::metadata(&path)
+            .await
+            .is_ok_and(|m| m.len() > MCP_AUDIT_MAX_BYTES)
+        {
+            let _ = tokio::fs::rename(&path, path.with_extension("jsonl.1")).await;
+        }
+        let written = async {
+            let mut f = tokio::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&path)
+                .await?;
+            f.write_all(format!("{line}\n").as_bytes()).await?;
+            f.flush().await
+        }
+        .await;
+        if written.is_err() {
+            tracing::warn!("mcp: the audit line could not be written");
         }
     }
 
