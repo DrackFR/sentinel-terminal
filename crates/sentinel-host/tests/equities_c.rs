@@ -871,3 +871,192 @@ async fn cmd_eqs_screen_filters_sorts_and_links_listings() {
     assert_eq!(off["rows"], json!([]));
     assert_eq!(router.urls().len(), 0);
 }
+
+// ------------------------------------------------------------------- EM (batch H)
+
+#[tokio::test(start_paused = true)]
+async fn cmd_em_earnings_model_reported_then_estimates_without_back_fill() {
+    let router = Arc::new(Router::default());
+    let t = boot(&router, true).await;
+    let resp = section(&t, "SYNTHUS", "US", "model").await;
+    live_personal_use(&resp);
+    let m = resp["model"].as_array().unwrap();
+    let periods: Vec<&str> = m.iter().map(|r| r["period"].as_str().unwrap()).collect();
+    assert_eq!(
+        periods,
+        ["Q2 2026", "Q3 2026", "Q4 2026", "FY2025", "FY2027"]
+    );
+    // Reported quarters: the consensus recorded for that quarter and the reported figures.
+    assert_eq!(m[0]["status"], "reported");
+    assert_eq!(m[0]["eps_actual"], 1.5);
+    assert_eq!(m[0]["eps_estimate"], 1.6);
+    approx(&m[0]["surprise_pct"], -0.0625);
+    assert_eq!(m[0]["revenue_actual"], 95e9);
+    assert_eq!(m[1]["earnings_actual"], 29e9);
+    // The open quarter: today's consensus, its range, breadth and 30-day drift.
+    assert_eq!(m[2]["status"], "estimate");
+    assert_eq!(m[2]["code"], "0q");
+    assert!(m[2]["eps_actual"].is_null());
+    assert_eq!(m[2]["eps_estimate"], 2.2);
+    assert_eq!(m[2]["eps_low"], 2.0);
+    assert_eq!(m[2]["revenue_high"], 125e9);
+    assert_eq!(m[2]["analysts"], 30.0);
+    assert_eq!(m[2]["eps_30d_ago"], 2.15);
+    // A reported year without an EPS on record shows none (never an estimate copied in).
+    assert_eq!(m[3]["revenue_actual"], 400e9);
+    assert!(m[3]["eps_actual"].is_null());
+    assert!(m[3]["eps_estimate"].is_null());
+    assert_eq!(m[4]["kind"], "year");
+    assert_eq!(m[4]["eps_estimate"], 8.0);
+    assert_eq!(router.count("/v10/finance/quoteSummary/SYNTHUS"), 1);
+
+    // B3 with a thin consensus: an empty model, not invented rows.
+    let b3 = section(&t, "SYNB3", "B3", "model").await;
+    assert_eq!(b3["model"], json!([]));
+    // Rule D3: nothing captured before the cutoff.
+    let past = call(
+        &t,
+        "equity.summary",
+        summary_req("SYNTHUS", "US", "model", BEFORE),
+    )
+    .await;
+    assert_eq!(past["source"]["reason"], "NOT_KNOWN_AS_OF");
+    assert!(past["model"].is_null());
+    drop(t);
+
+    // Personal-use sources off: no request.
+    let router = Arc::new(Router::default());
+    let t = boot(&router, false).await;
+    let off = call(
+        &t,
+        "equity.summary",
+        summary_req("SYNTHUS", "US", "model", NOW),
+    )
+    .await;
+    assert_eq!(off["source"]["reason"], "NO_SOURCE");
+    assert!(off["model"].is_null());
+    assert_eq!(router.urls().len(), 0);
+}
+
+// ------------------------------------------------------------------ EVT (batch H)
+
+#[tokio::test(start_paused = true)]
+async fn cmd_evt_calendar_then_dividend_and_split_history_newest_first() {
+    let router = Arc::new(Router::default());
+    let t = boot(&router, true).await;
+    let resp = section(&t, "SYNTHUS", "US", "events").await;
+    live_personal_use(&resp);
+    let e = resp["events"].as_array().unwrap();
+    let kinds: Vec<(&str, &str)> = e
+        .iter()
+        .map(|r| (r["kind"].as_str().unwrap(), r["date"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("earnings", "2027-01-29"),
+            ("ex_dividend", "2026-11-10"),
+            ("dividend_pay", "2026-11-14"),
+            ("dividend", "2026-11-10"),
+            ("split", "2025-08-29"),
+            ("dividend", "2024-05-10"),
+        ]
+    );
+    assert_eq!(e[0]["estimated"], true);
+    assert_eq!(e[0]["value"], 2.2);
+    assert_eq!(e[4]["title"], "Split 4:1");
+    assert_eq!(e[4]["value"], 4.0);
+    // Dividends as traded (before the split, 4 × 0.20).
+    approx(&e[5]["value"], 0.80);
+    // One quoteSummary and one chart, shared with DVD.
+    assert_eq!(router.count("/v10/finance/quoteSummary/SYNTHUS"), 1);
+    assert_eq!(router.count("/v8/finance/chart/SYNTHUS"), 1);
+    let dvd = section(&t, "SYNTHUS", "US", "dividends").await;
+    assert_eq!(dvd["dividends"]["history"].as_array().unwrap().len(), 2);
+    assert_eq!(router.count("/v8/finance/chart/SYNTHUS"), 1);
+
+    // B3: dividends only (no calendar, no split).
+    let b3 = section(&t, "SYNB3", "B3", "events").await;
+    let kinds: Vec<&str> = b3["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["dividend", "dividend"]);
+    assert_eq!(b3["events"][0]["date"], "2026-09-01");
+
+    let past = call(
+        &t,
+        "equity.summary",
+        summary_req("SYNTHUS", "US", "events", BEFORE),
+    )
+    .await;
+    assert_eq!(past["source"]["reason"], "NOT_KNOWN_AS_OF");
+    assert!(past["events"].is_null());
+}
+
+// ----------------------------------------------------------------- GICS (batch H)
+
+#[tokio::test(start_paused = true)]
+async fn cmd_gics_screener_sector_tree_with_focus_and_cutoff() {
+    let router = Arc::new(Router::default());
+    let t = boot(&router, true).await;
+    let req = screen(
+        "US",
+        json!({ "groups": true, "focus": "SYNTHUS", "limit": 1 }),
+    );
+    let resp = settled(&t, "equity.screen", req.clone()).await;
+    assert_eq!(resp["source"]["source"], "tradingview");
+    assert_eq!(resp["source"]["personal_use"], true);
+    assert_eq!(resp["focus_sector"], "Electronic Technology");
+    assert_eq!(resp["focus_industry"], "Synthetic");
+    let g = resp["groups"].as_array().unwrap();
+    let tree: Vec<(&str, Option<&str>)> = g
+        .iter()
+        .map(|r| (r["sector"].as_str().unwrap(), r["industry"].as_str()))
+        .collect();
+    // Sectors largest first, each followed by its industries; the OTC row is not counted.
+    assert_eq!(
+        tree,
+        [
+            ("Electronic Technology", None),
+            ("Electronic Technology", Some("Synthetic")),
+            ("Finance", None),
+            ("Finance", Some("Synthetic")),
+            ("Utilities", None),
+            ("Utilities", Some("Synthetic")),
+            ("Technology Services", None),
+            ("Technology Services", Some("Synthetic")),
+        ]
+    );
+    assert_eq!(g[0]["members"], 1);
+    assert_eq!(g[0]["mcap_usd"], 3.2e12);
+    assert_eq!(g[0]["chg_pct"], 2.5);
+    assert_eq!(g[0]["perf_ytd_pct"], 12.0);
+    assert_eq!(g[0]["pe_median"], 30.0);
+    assert_eq!(g[0]["leaders"], json!(["SYNTHUS"]));
+    assert_eq!(g[2]["leaders"], json!(["VAL-B"]));
+    // A loss maker has no positive P/E: no median.
+    assert!(g[6]["pe_median"].is_null());
+    // Groups ride the same cached scan as EQS.
+    let _ = call(&t, "equity.screen", screen("US", json!({}))).await;
+    assert_eq!(router.count("/america/scan"), 1);
+    // Without `groups` the screen stays as it was.
+    let plain = call(&t, "equity.screen", screen("US", json!({}))).await;
+    assert_eq!(plain["groups"], json!([]));
+
+    // Rule D3 and personal-use off.
+    let mut past = req.clone();
+    past["as_of"] = json!(BEFORE);
+    let past = call(&t, "equity.screen", past).await;
+    assert_eq!(past["source"]["reason"], "NOT_KNOWN_AS_OF");
+    assert_eq!(past["groups"], json!([]));
+    drop(t);
+    let router = Arc::new(Router::default());
+    let t = boot(&router, false).await;
+    let off = call(&t, "equity.screen", req).await;
+    assert_eq!(off["source"]["reason"], "NO_SOURCE");
+    assert_eq!(off["groups"], json!([]));
+    assert_eq!(router.urls().len(), 0);
+}
