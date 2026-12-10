@@ -12,6 +12,8 @@
 
 ---
 
+> **Amendment (number assigned at merge; 2026-12-10, PersonalBB parity batch X):** `MATRIX` stays `Planned`. It composes `KPI_EXT` jobs, which need document extraction (no PDF/OCR engine in the workspace) and host LLM ops (`llm.*` answer `NOT_AVAILABLE` until SPEC-0026 M2); nothing honest can be shown before those land.
+
 ## 1. Goal
 
 Implement the backend of the `KPI_EXT` command: an auditable pipeline that turns official company documents (CVM IPE releases, SEC 8-K Exhibit 99.1 / 10-Q / 10-K documents, public IR-site files, or user uploads) into point-in-time KPI observations — e.g. Smart Fit (`SMFT3`) gym and client counts — that a human can trust. Documents are content-addressed by SHA-256; native PDFs, HTML and XLSX are parsed by **IBM Docling** and scanned/dense pages by **PaddleOCR-VL-1.6 + PP-DocLayoutV3**, both running in the SQuant `uv` worker pool (`SPEC-0009`) with no network access; the parsed, page-anchored Markdown is sent through `SPEC-0012`'s gateway to **whichever LLM the user configured** (cloud or local) with a versioned per-KPI JSON Schema; every candidate value must carry a **literal quote that matches the parsed text of the cited page**, a page number and, when available, a bounding box, or it is rejected. Validated values enter a human review queue (`auto_extracted` → `human_verified` | `rejected`) and are persisted bitemporally (`known_at` = filing/publication time, one `vintage_id` per extraction run) through `sentinel-storage`. When complete, a license-clean synthetic golden set passes a deterministic accuracy gate in CI using recorded parse outputs and recorded LLM responses, with zero live calls.
