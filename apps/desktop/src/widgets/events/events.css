@@ -1,0 +1,69 @@
+/* SPEC-0021 A6 news / events / prediction pack: layout only, inside the monitors' shared frame. */
+.evt-pred__split {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: 8px;
+}
+
+.evt-pred__list {
+  flex: 1 1 62%;
+  min-width: 0;
+}
+
+.evt-pred__detail {
+  flex: 0 1 38%;
+  min-width: 220px;
+  overflow: auto;
+  padding: 4px 6px;
+  border-left: 1px solid var(--line-soft);
+  font-size: 11px;
+}
+
+.evt-pred__book {
+  margin: 6px 0;
+}
+
+.evt-book__row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.evt-book__head {
+  color: var(--text-muted);
+}
+
+.evt-pred__histhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 6px;
+  color: var(--text-muted);
+}
+
+.evt-history__svg {
+  display: block;
+  width: 100%;
+  height: 110px;
+  margin: 4px 0;
+  overflow: visible;
+}
+
+.evt-history__line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+
+.evt-history__grid {
+  stroke: var(--line-soft);
+  stroke-width: 1;
+}
+
+.evt-note {
+  color: var(--text-muted);
+  padding: 4px 0;
+}

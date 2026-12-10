@@ -15,7 +15,8 @@ import { Select } from "../../../ui/Select";
 import { Tabs } from "../../../ui/Tabs";
 import { TextInput } from "../../../ui/TextInput";
 import { h } from "../../../ui/types";
-import { DS_NEWS_BACKLOG, DS_NEWS_SOURCES, decodeNewsBacklog, decodeNewsSources, type NewsRow, type NewsSourceRow } from "../data/batch-b";
+import { DS_NEWS_BACKLOG, DS_NEWS_SECURITY, DS_NEWS_SOURCES, decodeNewsBacklog, decodeNewsSecurity, decodeNewsSources, type NewsRow, type NewsSourceRow } from "../data/batch-b";
+import { hostSymbol } from "../../derivs/shared";
 import { queryUniverseDataset } from "../data/datasets";
 import { DEMO_INSTANT_ISO, DEMO_INSTANT_MS, withDemoFallback } from "../data/demo";
 import { NEWS_REGIONS, NEWS_TABS, matchesQuery, newsTime, severityOf, tabForModifier, tickerCell, type NewsRegionChoice, type NewsTab, type Severity } from "./severity";
@@ -41,6 +42,8 @@ export function mountNews(container: HTMLElement, ctx: WidgetMountContext): { un
   const hub = withDemoFallback(ctx.dataHub);
   const isN = ctx.commandCode.toUpperCase() === "N";
   const figi = isN ? ctx.canonicalFigi : undefined;
+  // N also asks the host for stories about the linked security (SPEC-0021 A6: Yahoo, personal use).
+  const secSymbol = isN ? hostSymbol(ctx.symbolDisplay) : null;
 
   let tab: NewsTab = tabForModifier(ctx.modifier);
   let region: NewsRegionChoice = "All regions";
@@ -369,7 +372,24 @@ export function mountNews(container: HTMLElement, ctx: WidgetMountContext): { un
       const buf = await queryUniverseDataset(hub, DS_NEWS_BACKLOG, "*", now, params());
       if (mine !== seq || unmounted) return;
       demo = hub.isDemoBuffer(buf);
-      const next = decodeNewsBacklog(buf).sort((a, b) => b.publishedMs - a.publishedMs || (a.id < b.id ? -1 : 1));
+      const merged = decodeNewsBacklog(buf);
+      let secSource: NewsSourceRow | null = null;
+      let secRefreshing = false;
+      if (secSymbol !== null && !demo) {
+        try {
+          const p: Record<string, string> = { limit: String(NEWS_LIMIT) };
+          if (figi !== undefined) p["figi"] = figi;
+          const sec = decodeNewsSecurity(await queryUniverseDataset(hub, DS_NEWS_SECURITY, secSymbol, now, p));
+          const seen = new Set(merged.map((i) => i.id));
+          for (const r of sec.rows) if (!seen.has(r.id)) merged.push(r);
+          secSource = sec.source;
+          secRefreshing = sec.refreshing;
+        } catch {
+          secSource = null;
+        }
+        if (mine !== seq || unmounted) return;
+      }
+      const next = merged.sort((a, b) => b.publishedMs - a.publishedMs || (a.id < b.id ? -1 : 1));
       if (paused && loaded) pending = next;
       else {
         items = next;
@@ -385,6 +405,8 @@ export function mountNews(container: HTMLElement, ctx: WidgetMountContext): { un
         sources = [];
         refreshing = false;
       }
+      if (secSource !== null) sources = [...sources, secSource];
+      refreshing = refreshing || secRefreshing;
     } catch {
       if (mine !== seq) return;
       hostError = true;
