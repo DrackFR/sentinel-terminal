@@ -722,6 +722,7 @@ impl HostRuntimeBuilder {
                 Arc::clone(&vault),
             ))
         };
+        let research_yahoo = market_yahoo.clone();
         let all_quotes = Arc::new(crate::market::allq::AllQuotesService::new(
             Arc::clone(&clock),
             Some(sentinel_providers::stream::perps::rest::BinanceRest::new(
@@ -756,6 +757,24 @@ impl HostRuntimeBuilder {
             Arc::clone(&clock),
             news_runners,
             self.config.personal_use_sources_enabled,
+        ));
+        // Parity batch W (`NSIG`, `ALRT`, `AIOD`, `BRIEF`, `BI` boards and `ai.ask`): reads the
+        // services above; the LLM providers (BYOK) share one polite bucket.
+        let research = Arc::new(crate::research::ResearchService::new(
+            Arc::clone(&clock),
+            Arc::clone(&vault),
+            crate::research::ResearchSources {
+                news: Some(Arc::clone(&news)),
+                security_news: Some(Arc::clone(&security_news)),
+                board: Some(Arc::clone(&board)),
+                equity: Some(Arc::clone(&equity)),
+                wei: Some(Arc::clone(&market)),
+                glco: Some(Arc::clone(&market_glco)),
+                yahoo: research_yahoo,
+                #[cfg(sentinel_has_global)]
+                edgar: edgar.clone(),
+                llm: Some(polite("llm limiter")?),
+            },
         ));
         let cb = Arc::new(crate::market::cb::CbService::new(
             Arc::clone(&clock),
@@ -934,6 +953,7 @@ impl HostRuntimeBuilder {
             portfolio,
             board,
             security_news,
+            research,
             #[cfg(all(sentinel_has_global, sentinel_has_rosetta))]
             company,
             shutdown_tx,
@@ -1019,6 +1039,7 @@ pub struct HostInner {
     pub(crate) company: Arc<crate::company::CompanyService>,
     pub(crate) board: Arc<crate::market::board::BoardService>,
     pub(crate) security_news: Arc<crate::market::news_security::SecurityNewsService>,
+    pub(crate) research: Arc<crate::research::ResearchService>,
     pub(crate) news: Arc<crate::market::news::NewsService>,
     pub(crate) cb: Arc<crate::market::cb::CbService>,
     pub(crate) intraday: Arc<crate::market::intraday::IntradayService>,

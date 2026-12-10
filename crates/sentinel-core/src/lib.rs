@@ -79,6 +79,7 @@ pub mod provider;
 pub mod quant;
 pub mod rates_br;
 pub mod registry;
+pub mod research_wire;
 pub mod returns;
 pub mod rosetta;
 pub mod shp1;
@@ -173,6 +174,6 @@ mod reexport_tests {
             FreshnessBadge::LIVE_MAX
         );
         assert_eq!(StreamDataset::ALL.len(), 4);
-        assert_eq!(sentinel_core::command_status::PROMOTIONS.len(), 189);
+        assert_eq!(sentinel_core::command_status::PROMOTIONS.len(), 198);
     }
 }

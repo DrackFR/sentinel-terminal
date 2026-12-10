@@ -17,6 +17,8 @@ export type Board =
   | "usd" | "liq" | "flow" | "fxfc" | "fxfm" | "frd" | "brmfx" | "sdrv" | "feds" | "allqfx"
   // Batch U (widgets/boardu).
   | "beco" | "cycl" | "ecfc" | "fedm" | "form" | "nowc" | "weif" | "wma"
+  // Batch W (widgets/research).
+  | "nsig" | "alrt" | "aiod" | "brief" | "bi"
   // Batch V (widgets/boardv).
   | "yasq" | "cdsw" | "swpm" | "tran" | "geo" | "map" | "tv";
 
