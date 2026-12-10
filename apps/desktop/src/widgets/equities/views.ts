@@ -21,6 +21,8 @@ import {
   decodeEstimates,
   decodeHolders,
   decodeShort,
+  isB3,
+  listingOf,
   type Dividend,
   type EarningsPeriod,
   type EarningsReport,
@@ -30,6 +32,8 @@ import {
   type RecTrend,
 } from "./data";
 import { block, mountSection, orDash } from "./shared";
+import { createCompanyApi, type CompanyApi } from "../company/api";
+import { mountCompanyWith, type CompanySpec } from "../company/panel";
 
 type Mounted = { unmount(): void; setVisible(visible: boolean): void };
 
@@ -340,7 +344,37 @@ export function mountDvd(container: HTMLElement, ctx: WidgetMountContext): Mount
 
 const KIND_LABEL: Record<Holder["kind"], string> = { institution: "Institutions", fund: "Funds", insider: "Insiders" };
 
-export function mountHds(container: HTMLElement, ctx: WidgetMountContext): Mounted {
+/** The CVM section of HDS (batch M): controllers and 5%+ holders from the issuer's Reference Form. */
+export const HDS_CVM_SPEC: CompanySpec = { kind: "holders", noun: "Controllers and 5% holders (CVM)", input: "one", placeholder: "PETR4" };
+
+/**
+ * HDS: the source's holders and, for a B3 listing, the CVM Reference Form's controllers and 5%+ holders
+ * below them (official data, shown even with personal-use sources off).
+ */
+export function mountHds(container: HTMLElement, ctx: WidgetMountContext, api?: CompanyApi): Mounted {
+  const listing = listingOf(ctx.symbolDisplay);
+  if (listing === null || !isB3(listing) || ctx.canonicalFigi === undefined || ctx.canonicalFigi === "") return mountHdsSection(container, ctx);
+  const wrap = div("eq-hds-split");
+  const top = div("eq-hds-split__part");
+  const bottom = div("eq-hds-split__part");
+  wrap.append(top, bottom);
+  container.append(wrap);
+  const a = mountHdsSection(top, ctx);
+  const b = mountCompanyWith(bottom, ctx, api ?? createCompanyApi(), HDS_CVM_SPEC, { symbol: listing.ticker, embedded: true });
+  return {
+    unmount: () => {
+      a.unmount();
+      b.unmount();
+      wrap.remove();
+    },
+    setVisible: (v) => {
+      a.setVisible(v);
+      b.setVisible(v);
+    },
+  };
+}
+
+function mountHdsSection(container: HTMLElement, ctx: WidgetMountContext): Mounted {
   return mountSection(container, ctx, {
     className: "eq-hds",
     noun: "Holders",

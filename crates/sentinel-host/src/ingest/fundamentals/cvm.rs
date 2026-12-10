@@ -80,6 +80,11 @@ pub(crate) struct CvmGateway {
 }
 
 impl CvmGateway {
+    /// The shared connector (also read by `company.data` and the batch N boards' FCA / IPE reads).
+    pub(crate) fn connector(&self) -> Arc<CvmDadosAbertos> {
+        Arc::clone(&self.connector)
+    }
+
     pub(crate) fn new(
         registry: &ProviderRegistry,
         transport: Arc<dyn HttpTransport>,
@@ -89,11 +94,6 @@ impl CvmGateway {
         Ok(Self {
             connector: Arc::new(CvmDadosAbertos::new(Arc::new(gateway))?),
         })
-    }
-
-    /// The connector (shared with the batch N boards' FCA / IPE reads).
-    pub(crate) fn connector(&self) -> Arc<CvmDadosAbertos> {
-        Arc::clone(&self.connector)
     }
 }
 

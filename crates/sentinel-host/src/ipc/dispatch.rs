@@ -271,6 +271,13 @@ pub(crate) async fn dispatch_json(host: &HostInner, role: ClientRole, json: &str
             },
             Err(reply) => reply,
         },
+        ControlOp::MarketFunds => match payload::<sentinel_core::shp1::FundsReq>(json) {
+            Ok(req) => match host.funds.funds(req).await {
+                Ok(resp) => ok(op, &resp),
+                Err((code, message)) => err(code, message),
+            },
+            Err(reply) => reply,
+        },
         ControlOp::MarketBoard => match payload::<sentinel_core::shp1::BoardReq>(json) {
             Ok(req) => match host.board.board(req).await {
                 Ok(resp) => ok(op, &resp),
@@ -456,6 +463,19 @@ pub(crate) async fn dispatch_json(host: &HostInner, role: ClientRole, json: &str
             },
             Err(reply) => reply,
         },
+        #[cfg(all(sentinel_has_global, sentinel_has_rosetta))]
+        ControlOp::CompanyData => match payload::<sentinel_core::shp1::CompanyDataReq>(json) {
+            Ok(req) => match host.company.data(req).await {
+                Ok(resp) => ok(op, &resp),
+                Err((code, message)) => err(code, message),
+            },
+            Err(reply) => reply,
+        },
+        #[cfg(not(all(sentinel_has_global, sentinel_has_rosetta)))]
+        ControlOp::CompanyData => err(
+            sentinel_core::shp1::INVALID_ARGUMENT,
+            "company data is not compiled in",
+        ),
         ControlOp::VaultUnlock | ControlOp::VaultPutSecret => {
             protocol_error("secret ops need a binary-secret frame")
         }

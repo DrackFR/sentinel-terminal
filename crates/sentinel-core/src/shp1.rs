@@ -38,8 +38,10 @@ use crate::macro_catalog::MacroRegion;
 
 pub use crate::board_wire::*;
 pub use crate::breadth_wire::*;
+pub use crate::company_wire::*;
 pub use crate::derivs_wire::*;
 pub use crate::events_wire::*;
+pub use crate::funds_wire::*;
 
 /// Role of an authenticated `SHP1` client (SPEC-0026 §4.3.4 `ClientRole` RBAC).
 ///
@@ -1263,6 +1265,8 @@ pub enum ControlOp {
     MarketBoard,
     /// `market.breadth` (parity batch J; Desktop only)
     MarketBreadth,
+    /// `market.funds` (parity batch L; Desktop only)
+    MarketFunds,
     /// `fields.catalog` (batch I; Desktop only)
     FieldsCatalog,
     /// `market.clock` (batch I; Desktop only)
@@ -1273,11 +1277,13 @@ pub enum ControlOp {
     TableExport,
     /// `prices.import` (batch I; Desktop only)
     PricesImport,
+    /// `company.data` (parity batch M; Desktop only)
+    CompanyData,
 }
 
 impl ControlOp {
     /// Every op, in §4.3.4 table order with the M1 ops after their family.
-    pub const ALL: [Self; 52] = [
+    pub const ALL: [Self; 54] = [
         Self::HealthPing,
         Self::DataHubSubscribe,
         Self::DataHubUnsubscribe,
@@ -1325,11 +1331,13 @@ impl ControlOp {
         Self::MarketEvents,
         Self::MarketBoard,
         Self::MarketBreadth,
+        Self::MarketFunds,
         Self::FieldsCatalog,
         Self::MarketClock,
         Self::SnapshotManage,
         Self::TableExport,
         Self::PricesImport,
+        Self::CompanyData,
     ];
 
     /// The op string (`"health.ping"`, ...).
@@ -1383,11 +1391,13 @@ impl ControlOp {
             Self::MarketEvents => OP_MARKET_EVENTS,
             Self::MarketBoard => OP_MARKET_BOARD,
             Self::MarketBreadth => OP_MARKET_BREADTH,
+            Self::MarketFunds => OP_MARKET_FUNDS,
             Self::FieldsCatalog => crate::tools::OP_FIELDS_CATALOG,
             Self::MarketClock => crate::tools::OP_MARKET_CLOCK,
             Self::SnapshotManage => crate::tools::OP_SNAPSHOT_MANAGE,
             Self::TableExport => crate::tools::OP_TABLE_EXPORT,
             Self::PricesImport => crate::tools::OP_PRICES_IMPORT,
+            Self::CompanyData => OP_COMPANY_DATA,
         }
     }
 
@@ -1444,11 +1454,13 @@ impl ControlOp {
             | Self::MarketEvents
             | Self::MarketBoard
             | Self::MarketBreadth
+            | Self::MarketFunds
             | Self::FieldsCatalog
             | Self::MarketClock
             | Self::SnapshotManage
             | Self::TableExport
-            | Self::PricesImport => {
+            | Self::PricesImport
+            | Self::CompanyData => {
                 matches!(role, ClientRole::Desktop)
             }
             Self::DataHubSubscribe
@@ -6287,7 +6299,7 @@ mod m1_tests {
             assert_eq!(ControlOp::from_op(op.as_str()), Some(op));
             assert_eq!(op.to_string(), op.as_str());
         }
-        assert_eq!(seen.len(), 52);
+        assert_eq!(seen.len(), 54);
         assert_eq!(
             ControlOp::DataHubRequestSnapshot.as_str(),
             OP_DATAHUB_REQUEST_SNAPSHOT
@@ -6364,11 +6376,13 @@ mod m1_tests {
                 ControlOp::MarketEvents,
                 ControlOp::MarketBoard,
                 ControlOp::MarketBreadth,
+                ControlOp::MarketFunds,
                 ControlOp::FieldsCatalog,
                 ControlOp::MarketClock,
                 ControlOp::SnapshotManage,
                 ControlOp::TableExport,
-                ControlOp::PricesImport
+                ControlOp::PricesImport,
+                ControlOp::CompanyData
             ]
         );
         for role in ClientRole::ALL {
@@ -7331,11 +7345,13 @@ mod m1_tests {
                 "market.events",
                 "market.board",
                 "market.breadth",
+                "market.funds",
                 "fields.catalog",
                 "market.clock",
                 "snapshot.manage",
                 "table.export",
                 "prices.import",
+                "company.data",
             ]
         );
     }

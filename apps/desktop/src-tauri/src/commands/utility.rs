@@ -1,8 +1,9 @@
 //! Core navigation and utility bridge (batch F): one control command that forwards an
 //! allow-listed host op (`app.info`, `app.settings`, `user.state`, `alerts.manage`,
 //! `security.search`, `provider.list_status`, and the batch I tools `fields.catalog`,
-//! `market.clock`, `snapshot.manage`, `table.export`, `prices.import`) with its JSON payload and returns the host's
-//! JSON answer. Rule S4: the host owns the state; this module only validates and routes.
+//! `market.clock`, `snapshot.manage`, `table.export`, `prices.import`, and the batch M
+//! `company.data`) with its JSON payload and returns the host's JSON answer (company
+//! tables are capped at 1,000 rows, Rule S3). Rule S4: the host owns the state; this module only validates and routes.
 
 use sentinel_core::shp1::ControlOp;
 use tauri::State;
@@ -11,7 +12,7 @@ use crate::ipc_error::IpcError;
 use crate::state::AppState;
 
 /// Host ops this bridge forwards.
-pub const UTILITY_OPS: [ControlOp; 11] = [
+pub const UTILITY_OPS: [ControlOp; 12] = [
     ControlOp::AppInfo,
     ControlOp::AppSettings,
     ControlOp::UserState,
@@ -23,6 +24,7 @@ pub const UTILITY_OPS: [ControlOp; 11] = [
     ControlOp::SnapshotManage,
     ControlOp::TableExport,
     ControlOp::PricesImport,
+    ControlOp::CompanyData,
 ];
 
 /// Largest payload accepted (a workspace layout plus envelope).
@@ -74,6 +76,10 @@ mod tests {
         assert_eq!(
             utility_op("prices.import").ok(),
             Some(ControlOp::PricesImport)
+        );
+        assert_eq!(
+            utility_op("company.data").ok(),
+            Some(ControlOp::CompanyData)
         );
         for refused in [
             "vault.lock",

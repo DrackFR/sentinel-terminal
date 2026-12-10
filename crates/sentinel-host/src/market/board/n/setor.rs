@@ -17,7 +17,7 @@ use jiff::Timestamp;
 use sentinel_core::shp1::{BoardReq, BoardResp, TableBuilder};
 use sentinel_providers::brapi::derivs::BRAPI;
 use sentinel_providers::brapi::fundamentals::{BrapiFundamentals, Multiples, BRAPI_V1};
-use sentinel_providers::official::b3_index::{B3Index, Member, B3_INDEX};
+use sentinel_providers::official::b3_sector::{B3Index, Member, B3_INDEX};
 
 use super::{fold, Agg};
 use crate::ingest::source::provider_error_code;

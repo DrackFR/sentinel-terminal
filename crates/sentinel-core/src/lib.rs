@@ -53,6 +53,7 @@ pub mod calendar;
 pub mod charts;
 pub mod command_status;
 pub mod commands;
+pub mod company_wire;
 pub mod corporate_actions;
 pub mod datahub;
 pub mod derivs_wire;
@@ -63,6 +64,7 @@ pub mod error;
 pub mod events_wire;
 pub mod freshness;
 pub mod fundamentals;
+pub mod funds_wire;
 pub mod kpi;
 pub mod macro_catalog;
 pub mod news;
@@ -162,6 +164,6 @@ mod reexport_tests {
             FreshnessBadge::LIVE_MAX
         );
         assert_eq!(StreamDataset::ALL.len(), 4);
-        assert_eq!(sentinel_core::command_status::PROMOTIONS.len(), 98);
+        assert_eq!(sentinel_core::command_status::PROMOTIONS.len(), 119);
     }
 }

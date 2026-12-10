@@ -92,3 +92,18 @@
 .eq .is-derived {
   font-style: italic;
 }
+
+/* HDS with its CVM section (batch M): two stacked halves. */
+.eq-hds-split {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.eq-hds-split__part {
+  flex: 1 1 50%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}

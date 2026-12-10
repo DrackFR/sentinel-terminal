@@ -47,7 +47,7 @@ const RETRY: SignedDuration = SignedDuration::from_secs(60);
 /// The connectors of the batch N boards (`None` = no source).
 #[derive(Default)]
 pub struct NSources {
-    pub b3index: Option<sentinel_providers::official::b3_index::B3Index>,
+    pub b3index: Option<sentinel_providers::official::b3_sector::B3Index>,
     pub wikimedia: Option<Wikimedia>,
     pub ifdata: Option<IfData>,
     pub climate: Option<ClimateTrace>,
@@ -70,7 +70,7 @@ pub(crate) struct NCaches {
     pub(crate) co2_search: Arc<Keyed<OwnerHits>>,
     pub(crate) co2_country: Arc<Keyed<CtCountry>>,
     pub(crate) govc: Arc<Keyed<Contracts>>,
-    pub(crate) members: Arc<Keyed<Vec<sentinel_providers::official::b3_index::Member>>>,
+    pub(crate) members: Arc<Keyed<Vec<sentinel_providers::official::b3_sector::Member>>>,
     pub(crate) fundamentals: Arc<Keyed<Vec<sentinel_providers::brapi::fundamentals::Multiples>>>,
     pub(crate) mna_us: Arc<Keyed<std::collections::BTreeMap<String, Filing>>>,
     #[cfg(sentinel_has_global)]
