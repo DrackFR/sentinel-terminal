@@ -344,7 +344,7 @@ mod tests {
             registered_command_names().len(),
             control.len() + binary.len()
         );
-        assert_eq!(control.len(), 34);
+        assert_eq!(control.len(), 35);
     }
 
     #[test]
