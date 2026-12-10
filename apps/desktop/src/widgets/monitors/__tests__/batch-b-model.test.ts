@@ -125,8 +125,9 @@ describe("news severity (deterministic)", () => {
       "Earnings",
       "All",
     ]);
-    expect(newsTime(at("2026-12-08T09:05:00Z"), at("2026-12-08T18:00:00Z"))).toBe("09:05");
-    expect(newsTime(at("2026-12-07T09:05:00Z"), at("2026-12-08T18:00:00Z"))).toBe("12/07");
+    // Local time: today as HH:MM, other days as DD/MM.
+    expect(newsTime(new Date(2026, 11, 8, 9, 5).getTime(), new Date(2026, 11, 8, 18, 0).getTime())).toBe("09:05");
+    expect(newsTime(new Date(2026, 11, 7, 9, 5).getTime(), new Date(2026, 11, 8, 18, 0).getTime())).toBe("07/12");
     expect([tickerCell([]), tickerCell(["AAPL"]), tickerCell(["AAPL", "MSFT", "NVDA"])]).toEqual(["", "AAPL", "AAPL +2"]);
     expect(matchesQuery({ headline: "Copom decision", tickers: [], source: "BCB" }, "copom")).toBe(true);
     expect(matchesQuery({ headline: "Copom decision", tickers: ["PETR4"], source: "BCB" }, "petr")).toBe(true);

@@ -411,10 +411,9 @@
 
 .mon-news .ui-table__row.mon-news__row--lead,
 .mon-news .ui-table__row.mon-news__row--lead:hover {
-  background: var(--highlight);
+  background: var(--accent-dim);
 }
 
-.mon-news .ui-table__row.mon-news__row--lead .ui-table__td,
 .mon-news .ui-table__row.mon-news__row--lead .mon-news__headline {
   color: var(--text-strong);
 }

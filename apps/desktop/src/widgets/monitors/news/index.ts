@@ -147,38 +147,58 @@ export function mountNews(container: HTMLElement, ctx: WidgetMountContext): { un
   feedHead.append(feedCount, pausedChip, pauseBtn.el, refresh2.el);
 
   // ---- feed and story pane -------------------------------------------------------------------------------
-  const marker = (r: FeedRow, newestHot: string | undefined): HTMLElement => {
-    const dot = h("span", "mon-news__dot");
-    if (read.has(r.item.id)) dot.classList.add("is-read");
-    else if (r.item.id === newestHot) dot.classList.add("is-hot");
-    return dot;
-  };
   let newestHot: string | undefined;
-  const columns: Column<FeedRow>[] = [
-    { id: "rank", header: "#", align: "right", width: "28px", className: "mon-news__rank", value: (r) => r.rank },
-    { id: "marker", header: "", width: "14px", value: () => null, render: (r) => marker(r, newestHot) },
-    {
-      id: "headline",
-      header: "Headline",
-      width: "minmax(0, 1fr)",
-      className: "ui-table__td--prose",
-      value: (r) => r.item.headline,
-      render: (r) => {
-        const el = h("span", `mon-news__headline sev-${r.severity}${read.has(r.item.id) ? " is-read" : ""}`, r.item.headline);
-        el.title = r.item.headline;
-        return el;
-      },
+  // Live QA (owner report): no rank or dot columns, the real source name, one time format, and the
+  // headline takes the remaining width. The Ticker column only shows when a row carries a ticker.
+  const headlineCol: Column<FeedRow> = {
+    id: "headline",
+    header: "Headline",
+    width: "minmax(0, 1fr)",
+    className: "ui-table__td--prose",
+    value: (r) => r.item.headline,
+    render: (r) => {
+      const el = h("span", `mon-news__headline sev-${r.severity}${read.has(r.item.id) ? " is-read" : ""}`, r.item.headline);
+      el.title = r.item.headline;
+      return el;
     },
-    { id: "ticker", header: "Ticker", width: "72px", className: "mon-news__meta", value: (r) => tickerCell(r.item.tickers) },
-    { id: "source", header: "Source", width: "92px", className: "mon-news__meta", value: (r) => r.item.sourceClass },
-    { id: "time", header: "Time", align: "right", width: "60px", className: "mon-news__meta", value: (r) => newsTime(r.item.publishedMs, nowMs()) },
-  ];
+  };
+  const tickerCol: Column<FeedRow> = { id: "ticker", header: "Ticker", width: "72px", className: "mon-news__meta", value: (r) => tickerCell(r.item.tickers) };
+  const sourceCol: Column<FeedRow> = {
+    id: "source",
+    header: "Source",
+    width: "minmax(64px, 120px)",
+    className: "mon-news__meta",
+    value: (r) => r.item.source || r.item.sourceClass,
+    render: (r) => {
+      const el = h("span", "mon-news__src", r.item.source || r.item.sourceClass);
+      el.title = r.item.sourceClass !== "" && r.item.sourceClass !== r.item.source ? `${r.item.source} · ${r.item.sourceClass}` : r.item.source;
+      return el;
+    },
+  };
+  const timeCol: Column<FeedRow> = {
+    id: "time",
+    header: "Time",
+    align: "right",
+    width: "52px",
+    className: "mon-news__meta",
+    value: (r) => r.item.publishedMs,
+    render: (r) => {
+      const el = h("span", "", newsTime(r.item.publishedMs, nowMs()));
+      el.title = new Date(r.item.publishedMs).toLocaleString();
+      return el;
+    },
+  };
+  let columns: Column<FeedRow>[] = [headlineCol, sourceCol, timeCol];
+  const columnsFor = (rows: readonly FeedRow[]): Column<FeedRow>[] =>
+    rows.some((r) => r.item.tickers.length > 0) ? [headlineCol, tickerCol, sourceCol, timeCol] : [headlineCol, sourceCol, timeCol];
+
   const table = keep(
     DataTable<FeedRow>({
       columns,
       rows: [],
       rowKey: (r) => r.item.id,
       size: "xs",
+      sort: { columnId: "time", dir: "desc" },
       // v2: the lead story (newest unread high-severity headline) sits on the highlight fill.
       rowClass: (r) => (r.item.id === newestHot ? "mon-news__row--lead" : undefined),
       onSelect: (key) => {
@@ -347,6 +367,7 @@ export function mountNews(container: HTMLElement, ctx: WidgetMountContext): { un
     if (unmounted) return;
     const rows = visibleRows();
     newestHot = rows.find((r) => r.severity >= 2 && !read.has(r.item.id))?.item.id;
+    columns = columnsFor(rows);
     table.update({ columns, rows, ...(selected !== undefined ? { selectedKey: selected } : {}) });
     feedCount.textContent = `Main feed · ${rows.length} items`;
     if (hostError && items.length === 0) showEmpty(NEWS_HOST_LEAD, NEWS_HOST_REST);

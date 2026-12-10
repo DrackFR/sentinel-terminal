@@ -83,10 +83,12 @@ export type NewsRegionChoice = (typeof NEWS_REGIONS)[number];
 
 /** `HH:MM` (UTC) today, `MM/DD` before today (SPEC-0021 §4.8 Time column). */
 export function newsTime(ms: number, nowMs: number): string {
+  // Local time: today as HH:MM, any other day as DD/MM (one format per age, owner report).
   const d = new Date(ms);
-  const day = (t: number): number => Math.floor(t / 86_400_000);
-  const pad = (n: number): string => String(n).padStart(2, "0");
-  return day(ms) === day(nowMs) ? `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}` : `${pad(d.getUTCMonth() + 1)}/${pad(d.getUTCDate())}`;
+  const n = new Date(nowMs);
+  const pad = (v: number): string => String(v).padStart(2, "0");
+  const sameDay = d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate();
+  return sameDay ? `${pad(d.getHours())}:${pad(d.getMinutes())}` : `${pad(d.getDate())}/${pad(d.getMonth() + 1)}`;
 }
 
 /** First ticker, `+n` when more (SPEC-0021 §4.8 Ticker column). */

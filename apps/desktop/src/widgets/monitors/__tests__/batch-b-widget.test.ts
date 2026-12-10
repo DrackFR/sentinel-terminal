@@ -156,11 +156,11 @@ describe("TOP / N", () => {
     w.unmount();
   });
 
-  it("TOP (UI v2): ranks the rows, sets headlines in the prose role and puts at most one lead story on the highlight", async () => {
+  it("TOP (UI v2): newest first, no rank column, headlines in the prose role, at most one lead story", async () => {
     const w = mount(ctxOf(demoHub(), "TOP"), host);
     await settle();
-    const ranks = [...host.querySelectorAll(".mon-news__rank")].map((e) => e.textContent);
-    expect(ranks.slice(0, 3)).toEqual(["1", "2", "3"]);
+    expect(host.querySelectorAll(".mon-news__rank").length).toBe(0);
+    expect(host.querySelector(".ui-table__th.is-sorted")?.textContent).toContain("Time");
     expect(host.querySelector(".ui-table__td--prose .mon-news__headline")).not.toBeNull();
     expect(host.querySelectorAll(".mon-news__row--lead").length).toBeLessThanOrEqual(1);
     w.unmount();
