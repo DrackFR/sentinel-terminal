@@ -23,6 +23,7 @@
 
 pub mod allq;
 pub mod bars;
+pub mod board;
 pub mod catalog;
 pub mod cb;
 pub mod cb_calendar;

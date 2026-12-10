@@ -484,6 +484,51 @@ impl HostRuntimeBuilder {
             Arc::clone(&clock),
             market_yahoo.clone(),
         ));
+        // `market.board` (batch K): brapi Pro and DBnomics under their registry limiters;
+        // the keyless official/public sources (CFTC, Cboe, DefiLlama, alternative.me) have
+        // no manifest, one polite bucket each.
+        let polite =
+            |what: &'static str| -> Result<Arc<sentinel_providers::HttpGateway>, HostError> {
+                Ok(Arc::new(sentinel_providers::HttpGateway::with_transport(
+                    Arc::clone(&transport),
+                    sentinel_providers::RateLimiter::token_bucket(2, 0.2)
+                        .map_err(|_| HostError::Internal(what))?,
+                )))
+            };
+        let board = {
+            use sentinel_providers::official::{
+                cboe_vx, cftc, dbnomics_search, defillama, fear_greed,
+            };
+            Arc::new(crate::market::board::BoardService::new(
+                Arc::clone(&clock),
+                crate::market::board::BoardSources {
+                    yahoo: market_yahoo.clone(),
+                    brapi: Some(registry_gateway("brapi")?),
+                    brapi_base: None,
+                    cftc: Some(cftc::Cftc::new(polite("cftc limiter")?, cftc::CFTC_API)),
+                    cboe: Some(cboe_vx::CboeFiles::new(
+                        polite("cboe limiter")?,
+                        cboe_vx::VX_BASE,
+                        cboe_vx::INDEX_BASE,
+                    )),
+                    llama: Some(defillama::DefiLlama::new(
+                        polite("defillama limiter")?,
+                        defillama::LLAMA_API,
+                        defillama::LLAMA_STABLES,
+                        defillama::LLAMA_YIELDS,
+                    )),
+                    fng: Some(fear_greed::FearGreed::new(
+                        polite("fng limiter")?,
+                        fear_greed::FNG_API,
+                    )),
+                    dbnomics: Some(dbnomics_search::DbnomicsSearch::new(
+                        registry_gateway("dbnomics")?,
+                        dbnomics_search::DBNOMICS_API,
+                    )),
+                },
+                Arc::clone(&vault),
+            ))
+        };
         let all_quotes = Arc::new(crate::market::allq::AllQuotesService::new(
             Arc::clone(&clock),
             Some(sentinel_providers::stream::perps::rest::BinanceRest::new(
@@ -640,6 +685,7 @@ impl HostRuntimeBuilder {
             tools,
             prediction,
             events_svc,
+            board,
             security_news,
             shutdown_tx,
             parquet_root: self.storage.parquet_root.clone(),
@@ -718,6 +764,7 @@ pub struct HostInner {
     pub(crate) all_quotes: Arc<crate::market::allq::AllQuotesService>,
     pub(crate) prediction: Arc<crate::market::prediction::PredictionService>,
     pub(crate) events_svc: Arc<crate::market::events::EventsService>,
+    pub(crate) board: Arc<crate::market::board::BoardService>,
     pub(crate) security_news: Arc<crate::market::news_security::SecurityNewsService>,
     pub(crate) news: Arc<crate::market::news::NewsService>,
     pub(crate) cb: Arc<crate::market::cb::CbService>,

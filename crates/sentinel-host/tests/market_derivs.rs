@@ -351,7 +351,9 @@ async fn cmd_omon_option_chain_nearest_and_selected_expiry_with_cutoff() {
         chain_req("PETR4.SA", None, "chain", NOW),
     )
     .await;
-    assert_eq!(resp["source"]["reason"], "NOT_COVERED");
+    // B3 underlyings go to brapi Pro (batch K, `market_board_k.rs`), never to Yahoo;
+    // the vault is locked here.
+    assert_eq!(resp["source"]["reason"], "VAULT_LOCKED");
     assert_eq!(router.count("PETR4"), 0);
 
     // Personal-use sources off: no request, NO_SOURCE.
