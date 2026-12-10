@@ -186,6 +186,11 @@ impl UserStateReq {
                 "user.state: the alerts namespace is managed by alerts.manage",
             ));
         }
+        if ns == crate::tools::SNAPSHOTS_NS {
+            return Err(wire_error(
+                "user.state: the snapshots namespace is managed by snapshot.manage",
+            ));
+        }
         match self {
             Self::Get { key, .. } | Self::Delete { key, .. } => {
                 if !is_key(key) {

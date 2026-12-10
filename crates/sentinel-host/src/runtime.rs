@@ -595,6 +595,12 @@ impl HostRuntimeBuilder {
             macro_us,
             macro_watermarks,
         }));
+        let tools = Arc::new(crate::tools::ToolsService::new(
+            Arc::clone(&clock),
+            state.clone(),
+            Arc::clone(&ingest),
+            &self.storage.data_root,
+        ));
         let inner = Arc::new(HostInner {
             config: self.config,
             clock,
@@ -621,6 +627,7 @@ impl HostRuntimeBuilder {
             perp,
             all_quotes,
             utility,
+            tools,
             prediction,
             events_svc,
             security_news,
@@ -706,6 +713,7 @@ pub struct HostInner {
     pub(crate) intraday: Arc<crate::market::intraday::IntradayService>,
     pub(crate) rates: Arc<crate::market::rates::RatesService>,
     pub(crate) utility: Arc<crate::utility::UtilityService>,
+    pub(crate) tools: Arc<crate::tools::ToolsService>,
     shutdown_tx: watch::Sender<bool>,
     parquet_root: PathBuf,
     #[cfg(sentinel_has_rosetta)]
