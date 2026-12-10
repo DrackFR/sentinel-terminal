@@ -8,6 +8,7 @@ import type { WidgetMountContext } from "../../registry/contracts";
 import { getLogger } from "../../telemetry/logger";
 import { createMonitorFrame, reasonText } from "../monitors/shared/panel";
 import { errorCode, errorText } from "../nav/api";
+import { companyChart } from "./charts";
 import { rowObjects, type CompanyAnswer, type CompanyApi, type CompanyCell, type CompanyColumn, type CompanyKind, type CompanyTable } from "./api";
 
 const log = getLogger("widgets.company");
@@ -22,6 +23,25 @@ export interface Choice {
   readonly initial: string;
 }
 
+export interface Field {
+  readonly param: string;
+  readonly label: string;
+  readonly placeholder: string;
+}
+
+/** Extra controls above the view (EST's entry form); `select` gets the row the user picks in a table. */
+export interface PanelAddon {
+  readonly el: HTMLElement;
+  select?(table: string, row: Record<string, CompanyCell>): void;
+  destroy(): void;
+}
+
+export interface PanelHooks {
+  /** The symbol in the box (upper case), or "". */
+  ticker(): string;
+  reload(): void;
+}
+
 export interface CompanySpec {
   readonly kind: CompanyKind;
   readonly noun: string;
@@ -33,6 +53,8 @@ export interface CompanySpec {
   /** A free-text parameter shown in a given mode (SEGM `activity`). */
   readonly textParam?: { readonly param: string; readonly label: string; readonly mode: string; readonly placeholder: string };
   readonly choices?: readonly Choice[];
+  /** Free-text overrides always shown (batch O: `wacc`, `g`, growth paths…); empty boxes are not sent. */
+  readonly fields?: readonly Field[];
   /** Uses the brapi key (statements point to Settings → Keys). */
   readonly brapi?: boolean;
   readonly placeholder: string;
@@ -115,7 +137,7 @@ export function statementOf(spec: Pick<CompanySpec, "noun" | "brapi">, a: Compan
 
 type Row = Record<string, CompanyCell> & { readonly __k: string };
 
-function tableOf(t: CompanyTable): { el: HTMLElement; destroy(): void } {
+function tableOf(t: CompanyTable, onPick?: (row: Record<string, CompanyCell>) => void): { el: HTMLElement; destroy(): void } {
   const rows: Row[] = rowObjects(t).map((r, i) => ({ ...r, __k: String(i) }));
   const columns: Column<Row>[] = t.columns.map((c) => {
     const right = c.format !== "text" && c.format !== "date";
@@ -159,6 +181,14 @@ function tableOf(t: CompanyTable): { el: HTMLElement; destroy(): void } {
     rows,
     rowKey: (r) => r.__k,
     size: "xs",
+    ...(onPick === undefined
+      ? {}
+      : {
+          onSelect: (key: string) => {
+            const r = rows.find((x) => x.__k === key);
+            if (r !== undefined) onPick(r);
+          },
+        }),
     onSort: (s) => {
       sort = s;
       table.update({ rows: sorted(), sort: s });
@@ -236,7 +266,7 @@ export function mountCompanyWith(
   ctx: WidgetMountContext,
   api: CompanyApi,
   spec: CompanySpec,
-  opts: { now?: () => number; symbol?: string; embedded?: boolean } = {},
+  opts: { now?: () => number; symbol?: string; embedded?: boolean; addon?: (hooks: PanelHooks) => PanelAddon } = {},
 ): CompanyPanel {
   const now = opts.now ?? Date.now;
   const frame = createMonitorFrame(container, ctx, { className: `co co-${spec.kind}${opts.embedded === true ? " co--embedded" : ""}`, label: spec.noun });
@@ -288,6 +318,20 @@ export function mountCompanyWith(
     left.push(seg.el);
   }
   if (text !== null) left.push(text);
+  const fields = (spec.fields ?? []).map((f) => {
+    const el = h("input", "co-input co-input--field");
+    el.placeholder = f.placeholder;
+    el.title = f.label;
+    el.setAttribute("aria-label", f.label);
+    el.dataset["param"] = f.param;
+    el.spellcheck = false;
+    el.addEventListener("keydown", (ev) => {
+      ev.stopPropagation();
+      if (ev.key === "Enter") void load();
+    });
+    left.push(el);
+    return { f, el };
+  });
   for (const c of spec.choices ?? []) {
     const s = h("select", "co-select");
     s.title = c.label;
@@ -305,6 +349,9 @@ export function mountCompanyWith(
   }
   syncInputs();
   frame.setToolbar(left);
+
+  const addon = opts.addon?.({ ticker: () => symbolsOf(box.value)[0] ?? "", reload: () => void load() });
+  if (addon !== undefined) frame.content.insertBefore(addon.el, view);
 
   const clear = (): void => {
     for (const f of teardown.splice(0)) f();
@@ -329,8 +376,11 @@ export function mountCompanyWith(
         view.append(wrap);
       }
     }
+    const chart = companyChart(a);
+    if (chart !== null) view.append(chart);
     for (const t of a.tables) {
-      const tb = tableOf(t);
+      const pick = addon?.select;
+      const tb = tableOf(t, pick === undefined ? undefined : (row) => pick(t.name, row));
       teardown.push(tb.destroy);
       view.append(tb.el);
     }
@@ -348,6 +398,10 @@ export function mountCompanyWith(
   const request = (): { symbols: string[]; params: Record<string, string> } | null => {
     const p: Record<string, string> = { ...params };
     if (mode !== "") p["mode"] = mode;
+    for (const { f, el } of fields) {
+      const v = el.value.trim();
+      if (v !== "") p[f.param] = v;
+    }
     if (text !== null && spec.textParam !== undefined && mode === spec.textParam.mode) {
       const v = text.value.trim().toLowerCase();
       if (v === "") return null;
@@ -402,6 +456,7 @@ export function mountCompanyWith(
       if (timer !== undefined) window.clearTimeout(timer);
       clear();
       seg?.destroy();
+      addon?.destroy();
       frame.destroy();
     },
     setVisible: (v) => {

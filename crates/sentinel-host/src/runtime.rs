@@ -547,6 +547,50 @@ impl HostRuntimeBuilder {
                         registry_gateway("dbnomics")?,
                         dbnomics_search::DBNOMICS_API,
                     )),
+                    n: crate::market::board::n::NSources {
+                        wikimedia: Some(sentinel_providers::official::wikimedia::Wikimedia::new(
+                            Arc::new(sentinel_providers::HttpGateway::with_transport(
+                                Arc::clone(&transport),
+                                sentinel_providers::RateLimiter::token_bucket(10, 5.0)
+                                    .map_err(|_| HostError::Internal("wikimedia limiter"))?,
+                            )),
+                            sentinel_providers::official::wikimedia::WIKIMEDIA_API,
+                        )),
+                        b3index: Some(sentinel_providers::official::b3_sector::B3Index::new(
+                            polite("b3 index limiter")?,
+                            sentinel_providers::official::b3_sector::B3_PORTFOLIO_URL,
+                        )),
+                        ifdata: Some(sentinel_providers::official::ifdata::IfData::new(
+                            polite("ifdata limiter")?,
+                            sentinel_providers::official::ifdata::IFDATA_REST,
+                        )),
+                        climate: Some(
+                            sentinel_providers::official::climatetrace::ClimateTrace::new(
+                                polite("climate trace limiter")?,
+                                sentinel_providers::official::climatetrace::CLIMATE_TRACE_API,
+                            ),
+                        ),
+                        pncp: Some(sentinel_providers::official::pncp::Pncp::new(
+                            Arc::new(sentinel_providers::HttpGateway::with_transport(
+                                Arc::clone(&transport),
+                                sentinel_providers::RateLimiter::token_bucket(1, 1.0)
+                                    .map_err(|_| HostError::Internal("pncp limiter"))?,
+                            )),
+                            sentinel_providers::official::pncp::PNCP_SEARCH,
+                        )),
+                        efts: Some(sentinel_providers::official::sec_efts::SecEfts::new(
+                            Arc::new(sentinel_providers::HttpGateway::with_transport(
+                                Arc::clone(&transport),
+                                sentinel_providers::RateLimiter::token_bucket(5, 5.0)
+                                    .map_err(|_| HostError::Internal("efts limiter"))?,
+                            )),
+                            sentinel_providers::official::sec_efts::EFTS_URL,
+                        )),
+                        #[cfg(sentinel_has_global)]
+                        cvm: cvm
+                            .as_ref()
+                            .map(crate::ingest::fundamentals::CvmGateway::connector),
+                    },
                 },
                 Arc::clone(&vault),
             ))
@@ -637,6 +681,7 @@ impl HostRuntimeBuilder {
                         OpenFigiConfig { api_key: None },
                     ))),
                     edgar: edgar.clone(),
+                    state: Some(state.clone()),
                 },
             ))
         };

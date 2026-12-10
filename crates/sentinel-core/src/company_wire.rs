@@ -45,8 +45,28 @@ pub const COMPANY_KIND_IDS: &str = "ids";
 /// `CNPJ`: the Receita Federal CNPJ registry (BrasilAPI mirror).
 pub const COMPANY_KIND_CNPJ: &str = "cnpj";
 
+/// `WACC`: cost of capital (CAPM, after-tax cost of debt; parity batch O).
+pub const COMPANY_KIND_WACC: &str = "wacc";
+/// `DCF`: FCFF (or residual income) valuation from the filed statements.
+pub const COMPANY_KIND_DCF: &str = "dcf";
+/// `DCFMC`: Monte Carlo distribution of the DCF value per share.
+pub const COMPANY_KIND_DCFMC: &str = "dcfmc";
+/// `FFLD`: valuation football field (value-per-share ranges by method).
+pub const COMPANY_KIND_FFLD: &str = "ffld";
+/// `SCORE`: Piotroski, Altman and Beneish by fiscal year.
+pub const COMPANY_KIND_SCORE: &str = "score";
+/// `ERNM`: option-implied earnings move against past earnings-day moves.
+pub const COMPANY_KIND_ERNM: &str = "ernm";
+/// `EST`: the user's own estimates and their surprise against reported results.
+pub const COMPANY_KIND_EST: &str = "est";
+/// `MODL`: per-metric, per-period model of the estimates kept by `EST`.
+pub const COMPANY_KIND_MODL: &str = "modl";
+
+/// `user.state` namespace of the `EST` estimates (one append-only row per key).
+pub const ESTIMATES_NS: &str = "estimates";
+
 /// Kinds `company.data` serves.
-pub const COMPANY_KINDS: [&str; 11] = [
+pub const COMPANY_KINDS: [&str; 19] = [
     COMPANY_KIND_FDMT,
     COMPANY_KIND_COMP,
     COMPANY_KIND_SEGM,
@@ -58,6 +78,14 @@ pub const COMPANY_KINDS: [&str; 11] = [
     COMPANY_KIND_RELS,
     COMPANY_KIND_IDS,
     COMPANY_KIND_CNPJ,
+    COMPANY_KIND_WACC,
+    COMPANY_KIND_DCF,
+    COMPANY_KIND_DCFMC,
+    COMPANY_KIND_FFLD,
+    COMPANY_KIND_SCORE,
+    COMPANY_KIND_ERNM,
+    COMPANY_KIND_EST,
+    COMPANY_KIND_MODL,
 ];
 
 /// Most symbols one request names.
@@ -68,8 +96,8 @@ pub const MAX_COMPANY_ROWS: usize = 1_000;
 pub const MAX_COMPANY_TABLES: usize = 8;
 /// Most columns of one table.
 pub const MAX_COMPANY_COLUMNS: usize = 40;
-/// Most request parameters.
-pub const MAX_COMPANY_PARAMS: usize = 8;
+/// Most request parameters (the `DCF` drivers and overrides need more than eight).
+pub const MAX_COMPANY_PARAMS: usize = 24;
 /// Longest text cell, in bytes (longer text is cut by the host).
 pub const MAX_COMPANY_TEXT: usize = 4_000;
 

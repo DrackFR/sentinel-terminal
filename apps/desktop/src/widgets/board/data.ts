@@ -5,7 +5,10 @@
 import type { DataHubClient } from "../../registry/contracts";
 import { decodeTable, num, str, type Cell } from "../monitors/data/arrow";
 
-export type Board = "comm" | "ct" | "cfvl" | "futopt" | "opta" | "vxc" | "dset" | "defi" | "cot" | "fg";
+export type Board =
+  | "comm" | "ct" | "cfvl" | "futopt" | "opta" | "vxc" | "dset" | "defi" | "cot" | "fg"
+  // Batch N (widgets/boardn).
+  | "setor" | "mna" | "ratg" | "banks" | "govc" | "co2" | "attn";
 
 export const datasetOf = (board: Board): string => `board.${board}`;
 
