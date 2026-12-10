@@ -7,14 +7,15 @@ rust-version.workspace = true
 publish.workspace = true
 build = "build.rs"
 
-# Rule S1 (ADR-0001, SPEC-0026 §0.4): M1 links sentinel-core, sentinel-storage and
-# sentinel-providers only (no sentinel-llm before M2). No direct HTTP client or server,
+# Rule S1 (ADR-0001, SPEC-0026 §0.4): links sentinel-core, sentinel-storage,
+# sentinel-providers and (parity batch W, `ai.ask`) sentinel-llm's chat client. No direct HTTP client or server,
 # WebSocket client, DB driver, UI crate or chrono (HOST_CARGO_TOML_CLEAN_OK).
 # No workspace crate may depend on sentinel-host.
 [dependencies]
 sentinel-core.workspace = true
 sentinel-storage.workspace = true
 sentinel-providers.workspace = true
+sentinel-llm.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 arrow-array = "60.2.0"

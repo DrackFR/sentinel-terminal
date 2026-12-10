@@ -75,6 +75,7 @@ pub mod provider;
 pub mod quant;
 pub mod rates_br;
 pub mod registry;
+pub mod research_wire;
 pub mod returns;
 pub mod rosetta;
 pub mod shp1;

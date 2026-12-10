@@ -279,6 +279,12 @@ pub(crate) async fn dispatch_json(host: &HostInner, role: ClientRole, json: &str
             Err(reply) => reply,
         },
         ControlOp::MarketBoard => match payload::<sentinel_core::shp1::BoardReq>(json) {
+            Ok(req) if sentinel_core::shp1::BOARDS_W.contains(&req.board.as_str()) => {
+                match host.research.board(req).await {
+                    Ok(resp) => ok(op, &resp),
+                    Err((code, message)) => err(code, message),
+                }
+            }
             Ok(req) => match host.board.board(req).await {
                 Ok(resp) => ok(op, &resp),
                 Err((code, message)) => err(code, message),
@@ -485,6 +491,13 @@ pub(crate) async fn dispatch_json(host: &HostInner, role: ClientRole, json: &str
                 Err(reply) => reply,
             }
         }
+        ControlOp::AiAsk => match payload::<sentinel_core::shp1::AiAskReq>(json) {
+            Ok(req) => match host.research.ask(req).await {
+                Ok(resp) => ok(op, &resp),
+                Err((code, message)) => err(code, message),
+            },
+            Err(reply) => reply,
+        },
         ControlOp::PortfolioBoard => {
             match payload::<sentinel_core::shp1::PortfolioBoardReq>(json) {
                 Ok(req) => match host.portfolio.board(req).await {

@@ -30,10 +30,17 @@ pub const BOARDS_S: [&str; 9] = [
     "swap", "bond", "td", "deb", "auct", "cred", "crpr", "termp", "trace",
 ];
 
+/// Boards of the parity batch W (news signals and research tools), answered by the
+/// host's research service.
+pub const BOARDS_W: [&str; 5] = ["nsig", "alrt", "aiod", "brief", "bi"];
+
 /// `true` when `board` is served by `market.board`.
 #[must_use]
 pub fn is_board(board: &str) -> bool {
-    BOARDS.contains(&board) || BOARDS_N.contains(&board) || BOARDS_S.contains(&board)
+    BOARDS.contains(&board)
+        || BOARDS_N.contains(&board)
+        || BOARDS_S.contains(&board)
+        || BOARDS_W.contains(&board)
 }
 /// Most rows of one table.
 pub const MAX_BOARD_ROWS: usize = 20_000;
@@ -72,7 +79,7 @@ pub fn is_board_name(name: &str) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BoardReq {
-    /// One of [`BOARDS`], [`BOARDS_N`] or [`BOARDS_S`].
+    /// One of [`BOARDS`], [`BOARDS_N`], [`BOARDS_S`] or [`BOARDS_W`].
     pub board: String,
     /// The board's subject (a root, an underlying, a dataset id, a view; `*` = default).
     pub key: String,

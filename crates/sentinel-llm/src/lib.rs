@@ -4,6 +4,8 @@
 //! `SPEC-0012` fills it. Rule S1 edges are audited by `tools/check_deps.py`.
 #![forbid(unsafe_code)]
 
+pub mod chat;
+
 /// Stable identifier of this layer.
 pub const CRATE_ID: &str = "sentinel-llm";
 
