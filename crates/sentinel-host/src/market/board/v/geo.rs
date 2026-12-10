@@ -32,7 +32,11 @@ pub const THEMES: [(&str, &str, &str); 8] = [
     ("TERROR", "Terrorism", "theme:TERROR"),
     ("PROTEST", "Protest and unrest", "theme:PROTEST"),
     ("ELECTION", "Elections", "theme:ELECTION"),
-    ("TRADE", "Trade disputes and tariffs", "theme:ECON_TRADE_DISPUTE"),
+    (
+        "TRADE",
+        "Trade disputes and tariffs",
+        "theme:ECON_TRADE_DISPUTE",
+    ),
 ];
 /// Headlines asked.
 const ARTICLES: u32 = 75;
@@ -50,7 +54,11 @@ fn mean(v: &[f64]) -> Option<f64> {
 }
 
 impl BoardService {
-    pub(crate) async fn geo_board(self: &Arc<Self>, req: &BoardReq, as_of: Timestamp) -> BoardResult {
+    pub(crate) async fn geo_board(
+        self: &Arc<Self>,
+        req: &BoardReq,
+        as_of: Timestamp,
+    ) -> BoardResult {
         let key = req.key.to_ascii_uppercase();
         let (id, label, base) = THEMES
             .iter()
@@ -79,7 +87,11 @@ impl BoardService {
                 // The timelines are optional: a refused one leaves its series empty.
                 let tone = client.timeline(&q, "tone", "30d").await.unwrap_or_default();
                 let vol = client.timeline(&q, "vol", "30d").await.unwrap_or_default();
-                Ok(GeoData { articles, tone, vol })
+                Ok(GeoData {
+                    articles,
+                    tone,
+                    vol,
+                })
             })
             .await;
         resp.refreshing = snap.refreshing;
@@ -129,11 +141,22 @@ impl BoardService {
         );
         resp.tables.push(
             TableBuilder::new("headlines")
-                .text("seen", arts.iter().map(|a| Some(crate::clock::rfc3339(a.seen))).collect())
-                .text("title", arts.iter().map(|a| Some(a.title.clone())).collect())
+                .text(
+                    "seen",
+                    arts.iter()
+                        .map(|a| Some(crate::clock::rfc3339(a.seen)))
+                        .collect(),
+                )
+                .text(
+                    "title",
+                    arts.iter().map(|a| Some(a.title.clone())).collect(),
+                )
                 .text("domain", arts.iter().map(|a| a.domain.clone()).collect())
                 .text("country", arts.iter().map(|a| a.country.clone()).collect())
-                .text("language", arts.iter().map(|a| a.language.clone()).collect())
+                .text(
+                    "language",
+                    arts.iter().map(|a| a.language.clone()).collect(),
+                )
                 .text("url", arts.iter().map(|a| Some(a.url.clone())).collect())
                 .build(),
         );
@@ -143,11 +166,20 @@ impl BoardService {
                 .text(
                     "date",
                     tone.iter()
-                        .map(|p| Some(p.at.to_zoned_datetime(jiff::tz::TimeZone::UTC).date().to_string()))
+                        .map(|p| {
+                            Some(
+                                p.at.to_zoned_datetime(jiff::tz::TimeZone::UTC)
+                                    .date()
+                                    .to_string(),
+                            )
+                        })
                         .collect(),
                 )
                 .num("tone", tone.iter().map(|p| Some(p.value)).collect())
-                .num("volume", tone.iter().map(|p| vol_by.get(&p.at).copied()).collect())
+                .num(
+                    "volume",
+                    tone.iter().map(|p| vol_by.get(&p.at).copied()).collect(),
+                )
                 .build(),
         );
         Ok(resp)

@@ -20,7 +20,8 @@ use crate::official::jsonx::{doc, num, text};
 /// Provider id.
 pub const PORTWATCH: &str = "imf_portwatch";
 /// Feature services root.
-pub const PORTWATCH_BASE: &str = "https://services9.arcgis.com/weJ1QsnbMYJlCHdG/arcgis/rest/services";
+pub const PORTWATCH_BASE: &str =
+    "https://services9.arcgis.com/weJ1QsnbMYJlCHdG/arcgis/rest/services";
 /// The services' page size.
 const PAGE: usize = 1000;
 /// Most pages read for one query.
@@ -68,9 +69,14 @@ pub fn parse_features(body: &[u8]) -> Result<(Vec<Value>, bool), ProviderError> 
         .get("features")
         .and_then(|v| v.as_array())
         .ok_or_else(|| ProviderError::parse(PORTWATCH, "no features"))?;
-    let more = d.get("exceededTransferLimit").and_then(|v| v.as_bool()).unwrap_or(false);
+    let more = d
+        .get("exceededTransferLimit")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
     Ok((
-        list.iter().filter_map(|f| f.get("attributes").cloned()).collect(),
+        list.iter()
+            .filter_map(|f| f.get("attributes").cloned())
+            .collect(),
         more,
     ))
 }
@@ -160,7 +166,11 @@ impl PortWatch {
         }
     }
 
-    async fn query(&self, service: &str, params: &[(&str, String)]) -> Result<Vec<Value>, ProviderError> {
+    async fn query(
+        &self,
+        service: &str,
+        params: &[(&str, String)],
+    ) -> Result<Vec<Value>, ProviderError> {
         let url = format!("{}/{service}/FeatureServer/0/query", self.base);
         let mut out = Vec::new();
         for page in 0..MAX_PAGES {
@@ -218,7 +228,10 @@ impl PortWatch {
                 ],
             )
             .await?;
-        Ok(days(&rows).into_iter().filter(|d| d.date >= since).collect())
+        Ok(days(&rows)
+            .into_iter()
+            .filter(|d| d.date >= since)
+            .collect())
     }
 }
 

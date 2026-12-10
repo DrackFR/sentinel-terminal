@@ -47,7 +47,11 @@ fn windows(v: &[Option<f64>]) -> (Option<f64>, Option<f64>) {
 }
 
 impl BoardService {
-    pub(crate) async fn map_board(self: &Arc<Self>, req: &BoardReq, as_of: Timestamp) -> BoardResult {
+    pub(crate) async fn map_board(
+        self: &Arc<Self>,
+        req: &BoardReq,
+        as_of: Timestamp,
+    ) -> BoardResult {
         let mut resp = BoardResp::empty(req, missing(PORTWATCH, false));
         let Some(client) = self.src.v.portwatch.clone() else {
             return Ok(resp);
@@ -56,7 +60,9 @@ impl BoardService {
         let db = self
             .v
             .choke_db
-            .get("db", move || async move { c1.chokepoints().await.map_err(|e| provider_error_code(&e)) })
+            .get("db", move || async move {
+                c1.chokepoints().await.map_err(|e| provider_error_code(&e))
+            })
             .await;
         let clock = Arc::clone(&self.clock);
         let daily = self
@@ -65,7 +71,10 @@ impl BoardService {
             .get("daily", move || async move {
                 let today = sp_date(clock.now());
                 let since = today.checked_sub(HISTORY_DAYS.days()).unwrap_or(today);
-                client.daily(since, today).await.map_err(|e| provider_error_code(&e))
+                client
+                    .daily(since, today)
+                    .await
+                    .map_err(|e| provider_error_code(&e))
             })
             .await;
         let mut agg = Agg::default();
@@ -77,7 +86,10 @@ impl BoardService {
             return Ok(resp);
         };
         let mut by: BTreeMap<String, Vec<ChokeDay>> = BTreeMap::new();
-        for r in rows.into_iter().filter(|r| known(r.date).is_some_and(|k| k <= as_of)) {
+        for r in rows
+            .into_iter()
+            .filter(|r| known(r.date).is_some_and(|k| k <= as_of))
+        {
             by.entry(r.id.clone()).or_default().push(r);
         }
         for v in by.values_mut() {
@@ -103,7 +115,10 @@ impl BoardService {
                     p,
                     last: s.last().map(|r| r.date),
                     avg7,
-                    chg: avg7.zip(before).filter(|(_, b)| *b > 0.0).map(|(a, b)| (a / b - 1.0) * 100.0),
+                    chg: avg7
+                        .zip(before)
+                        .filter(|(_, b)| *b > 0.0)
+                        .map(|(a, b)| (a / b - 1.0) * 100.0),
                     tanker: windows(&col(|r| r.tanker)).0,
                     container: windows(&col(|r| r.container)).0,
                     bulk: windows(&col(|r| r.dry_bulk)).0,
@@ -117,9 +132,14 @@ impl BoardService {
             .or_else(|| table.first().map(|r| r.p.id.clone()));
         let n = &mut resp.notes;
         n.insert("chokepoints".into(), table.len().to_string());
-        n.insert("latest".into(), latest.map_or_else(|| "—".into(), |d| d.to_string()));
+        n.insert(
+            "latest".into(),
+            latest.map_or_else(|| "—".into(), |d| d.to_string()),
+        );
         if let Some(l) = latest {
-            let lag = l.until(sp_date(self.clock.now().min(as_of))).map_or(0, |s| s.get_days());
+            let lag = l
+                .until(sp_date(self.clock.now().min(as_of)))
+                .map_or(0, |s| s.get_days());
             n.insert("lag_days".into(), lag.to_string());
         }
         n.insert(
@@ -129,10 +149,19 @@ impl BoardService {
         resp.tables.push(
             TableBuilder::new("points")
                 .text("id", table.iter().map(|r| Some(r.p.id.clone())).collect())
-                .text("name", table.iter().map(|r| Some(r.p.name.clone())).collect())
+                .text(
+                    "name",
+                    table.iter().map(|r| Some(r.p.name.clone())).collect(),
+                )
                 .num("lat", table.iter().map(|r| Some(r.p.lat)).collect())
                 .num("lon", table.iter().map(|r| Some(r.p.lon)).collect())
-                .text("last", table.iter().map(|r| r.last.map(|d| d.to_string())).collect())
+                .text(
+                    "last",
+                    table
+                        .iter()
+                        .map(|r| r.last.map(|d| d.to_string()))
+                        .collect(),
+                )
                 .num("avg7", table.iter().map(|r| r.avg7).collect())
                 .num("chg_pct", table.iter().map(|r| r.chg).collect())
                 .num("tanker7", table.iter().map(|r| r.tanker).collect())
@@ -148,7 +177,11 @@ impl BoardService {
             let totals: Vec<Option<f64>> = s.iter().map(|r| r.total).collect();
             let ma7: Vec<Option<f64>> = (0..s.len())
                 .map(|i| {
-                    let w: Vec<f64> = totals[i.saturating_sub(6)..=i].iter().flatten().copied().collect();
+                    let w: Vec<f64> = totals[i.saturating_sub(6)..=i]
+                        .iter()
+                        .flatten()
+                        .copied()
+                        .collect();
                     (w.len() == 7).then(|| w.iter().sum::<f64>() / 7.0)
                 })
                 .collect();

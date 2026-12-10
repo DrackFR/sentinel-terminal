@@ -1,6 +1,8 @@
 //! PersonalBB parity batch V through the real host path (`market.board`): the pricers
 //! `YASQ`, `CDSW` and `SWPM` on the B3 pré curve, the FRED Treasury curve or a flat
-//! rate, the `TRAN` transcript filings of CVM IPE, and the Rule D3 `as_of` cutoff. Synthetic payloads only (fictitious figures,
+//! rate, the `TRAN` transcript filings of CVM IPE, the `GEO` news flow of GDELT, the
+//! `MAP` chokepoints of IMF PortWatch, the `TV` live resolver (personal use) and the Rule
+//! D3 `as_of` cutoff. Synthetic payloads only (fictitious figures,
 //! never real vendor captures), served by a URL-routing fake transport.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -59,6 +61,9 @@ impl HttpTransport for Router {
                 fred(&query("series_id").unwrap_or_default())
             }
             "dados.cvm.gov.br" => cvm(&path),
+            "api.gdeltproject.org" => gdelt(&query("mode").unwrap_or_default()),
+            "services9.arcgis.com" => portwatch(&path),
+            "www.youtube.com" => youtube(&path),
             _ => Vec::new(),
         };
         Box::pin(async move {
@@ -185,6 +190,68 @@ fn cvm(path: &str) -> Vec<u8> {
             &[alfa("2026-04-17", vec![(ON, "PETR3"), (PN, "PETR4")])],
         ),
         "/dados/CIA_ABERTA/DOC/IPE/DADOS/ipe_cia_aberta_2026.zip" => ipe_2026(),
+        _ => Vec::new(),
+    }
+}
+
+fn gdelt(mode: &str) -> Vec<u8> {
+    match mode {
+        "artlist" => br#"{"articles":[
+          {"url":"https://news.example/a","title":"Border clash reported","seendate":"20261210T120000Z","domain":"news.example","language":"English","sourcecountry":"France"},
+          {"url":"https://news.example/b","title":"Sanctions widened","seendate":"20261210T090000Z","domain":"news.example","language":"English","sourcecountry":"France"},
+          {"url":"https://wire.example/c","title":"Ceasefire talks","seendate":"20261209T080000Z","domain":"wire.example","language":"English","sourcecountry":"Germany"},
+          {"url":"https://late.example/d","title":"Seen after the cutoff","seendate":"20261210T175000Z","domain":"late.example","language":"English","sourcecountry":"Spain"}
+        ]}"#
+        .to_vec(),
+        "timelinetone" => br#"{"timeline":[{"series":"Average Tone","data":[
+          {"date":"20261207T000000Z","value":-2},{"date":"20261208T000000Z","value":-4},
+          {"date":"20261209T000000Z","value":-3},{"date":"20261210T000000Z","value":-9}]}]}"#
+            .to_vec(),
+        "timelinevol" => br#"{"timeline":[{"series":"Volume Intensity","data":[
+          {"date":"20261207T000000Z","value":1.0},{"date":"20261208T000000Z","value":2.0},
+          {"date":"20261209T000000Z","value":3.0},{"date":"20261210T000000Z","value":9.0}]}]}"#
+            .to_vec(),
+        _ => Vec::new(),
+    }
+}
+
+/// Two chokepoints; `chokepoint1` carries 50 vessels a day, 60 over its last week
+/// (through 2026-12-03, PortWatch's lag).
+fn portwatch(path: &str) -> Vec<u8> {
+    if path.contains("PortWatch_chokepoints_database") {
+        return br#"{"features":[
+          {"attributes":{"portid":"chokepoint1","portname":"Canal A","lat":30.5,"lon":32.4}},
+          {"attributes":{"portid":"chokepoint2","portname":"Strait B","lat":26.6,"lon":56.3}}]}"#
+            .to_vec();
+    }
+    if !path.contains("Daily_Chokepoints_Data") {
+        return Vec::new();
+    }
+    let mut rows = Vec::new();
+    let mut day: jiff::civil::Date = "2026-09-01".parse().unwrap();
+    let last: jiff::civil::Date = "2026-12-03".parse().unwrap();
+    let week: jiff::civil::Date = "2026-11-27".parse().unwrap();
+    while day <= last {
+        let total = if day >= week { 60 } else { 50 };
+        rows.push(format!(
+            r#"{{"attributes":{{"date":"{day}","portid":"chokepoint1","portname":"Canal A","n_total":{total},"n_container":20,"n_tanker":15,"n_dry_bulk":10}}}}"#
+        ));
+        rows.push(format!(
+            r#"{{"attributes":{{"date":"{day}","portid":"chokepoint2","portname":"Strait B","n_total":30,"n_container":5,"n_tanker":20,"n_dry_bulk":2}}}}"#
+        ));
+        day = day.tomorrow().unwrap();
+    }
+    format!(r#"{{"features":[{}]}}"#, rows.join(",")).into_bytes()
+}
+
+fn youtube(path: &str) -> Vec<u8> {
+    match path {
+        "/@NewsLive/live" => br#"<html><link rel="canonical" href="https://www.youtube.com/watch?v=Ab3_dEf-hIj">
+          <meta name="title" content="News Live 24/7"><script>{"isLiveNow":true,"ownerChannelName":"News Live"}</script></html>"#
+            .to_vec(),
+        "/channel/UCaaaaaaaaaaaaaaaaaaaaaa/live" => br#"<html><link rel="canonical" href="https://www.youtube.com/channel/UCaaaaaaaaaaaaaaaaaaaaaa">
+          <meta property="og:title" content="Quiet Channel"></html>"#
+            .to_vec(),
         _ => Vec::new(),
     }
 }
@@ -414,4 +481,114 @@ async fn cmd_tran_ipe_transcripts_and_call_filings() {
     let early = call(&t, board("tran", "PETR4", json!({}), BEFORE)).await;
     assert_eq!(early["source"]["reason"], "NOT_KNOWN_AS_OF");
     assert!(router.count("ipe_cia_aberta_2026") >= 1);
+}
+
+// --------------------------------------------------------------------------- GEO
+
+#[tokio::test(start_paused = true)]
+async fn cmd_geo_gdelt_headlines_tone_and_coverage() {
+    let router = Arc::new(Router::default());
+    let t = boot(&router).await;
+    let resp = get(&t, "geo", "*", json!({})).await;
+    assert_eq!(resp["source"]["source"], "gdelt");
+    assert_eq!(resp["notes"]["theme"], "Geopolitical risk");
+    assert!(resp["notes"]["query"]
+        .as_str()
+        .unwrap()
+        .ends_with("sourcelang:english"));
+    // Every headline was seen before 18:00.
+    assert_eq!(resp["notes"]["articles"], "4", "{resp}");
+    assert_eq!(
+        resp["notes"]["top_countries"],
+        "France 2 · Germany 1 · Spain 1"
+    );
+    // The 2026-12-10 point is not over yet at 18:00: three finished days.
+    assert_eq!(col(&resp, "timeline", "tone").len(), 3);
+    assert!((note(&resp, "tone_7d") + 3.0).abs() < 1e-9);
+    assert!((note(&resp, "volume_30d") - 2.0).abs() < 1e-9);
+    assert_eq!(col(&resp, "headlines", "url")[0], "https://late.example/d");
+    let bad = t
+        .handle
+        .call(
+            ClientRole::Desktop,
+            "market.board",
+            board("geo", "NOPE", json!({}), NOW),
+        )
+        .await;
+    assert!(bad.is_err());
+    // A cutoff before the capture withholds the answer.
+    let early = call(&t, board("geo", "*", json!({}), BEFORE)).await;
+    assert_eq!(early["source"]["reason"], "NOT_KNOWN_AS_OF");
+    assert!(router.count("api.gdeltproject.org") >= 3);
+}
+
+// --------------------------------------------------------------------------- MAP
+
+#[tokio::test(start_paused = true)]
+async fn cmd_map_portwatch_chokepoints_and_history() {
+    let router = Arc::new(Router::default());
+    let t = boot(&router).await;
+    let resp = get(&t, "map", "*", json!({})).await;
+    assert_eq!(resp["source"]["source"], "imf_portwatch");
+    assert_eq!(resp["notes"]["chokepoints"], "2");
+    assert_eq!(resp["notes"]["latest"], "2026-12-03");
+    assert_eq!(resp["notes"]["lag_days"], "7");
+    // The busiest first; its week (60) against the 28 days before (50).
+    assert_eq!(
+        *col(&resp, "points", "id"),
+        vec![json!("chokepoint1"), json!("chokepoint2")]
+    );
+    assert_eq!(col(&resp, "points", "avg7")[0], json!(60.0));
+    assert!((col(&resp, "points", "chg_pct")[0].as_f64().unwrap() - 20.0).abs() < 1e-9);
+    assert_eq!(resp["notes"]["selected_id"], "chokepoint1");
+    let hist = col(&resp, "history", "total");
+    assert_eq!(hist.last().unwrap(), &json!(60.0));
+    // One chokepoint by id.
+    let b = get(&t, "map", "*", json!({ "id": "chokepoint2" })).await;
+    assert_eq!(b["notes"]["selected"], "Strait B");
+    assert_eq!(col(&b, "history", "tanker")[0], json!(20.0));
+    // Rule D3: a cutoff before the capture withholds everything.
+    let early = call(&t, board("map", "*", json!({}), BEFORE)).await;
+    assert!(early["tables"].as_array().unwrap().is_empty());
+}
+
+// ---------------------------------------------------------------------------- TV
+
+#[tokio::test(start_paused = true)]
+async fn cmd_tv_youtube_live_resolver_is_personal_use() {
+    // Off by default: no source and no request.
+    let router = Arc::new(Router::default());
+    let off = boot(&router).await;
+    let resp = call(&off, board("tv", "NewsLive", json!({}), NOW)).await;
+    assert_eq!(resp["source"]["state"], "unavailable", "{resp}");
+    assert_eq!(resp["source"]["personal_use"], true);
+    assert_eq!(router.count("www.youtube.com"), 0);
+    // On: the live video of a handle; an offline channel page.
+    let router = Arc::new(Router::default());
+    let mut setup = Setup::new(NOW).transport(router.clone());
+    setup.config.personal_use_sources_enabled = true;
+    let t = setup.boot().await;
+    let live = get(&t, "tv", "NewsLive", json!({})).await;
+    assert_eq!(live["source"]["source"], "youtube");
+    assert_eq!(live["notes"]["ref"], "@NewsLive");
+    assert_eq!(live["notes"]["status"], "live");
+    assert_eq!(live["notes"]["video_id"], "Ab3_dEf-hIj");
+    assert_eq!(live["notes"]["title"], "News Live 24/7");
+    assert_eq!(live["notes"]["channel"], "News Live");
+    let quiet = get(&t, "tv", "channel/UCaaaaaaaaaaaaaaaaaaaaaa", json!({})).await;
+    assert_eq!(quiet["notes"]["status"], "offline");
+    assert!(quiet["notes"].get("video_id").is_none());
+    assert_eq!(quiet["notes"]["channel"], "Quiet Channel");
+    // A key that is not a channel never reaches the network.
+    let bad = t
+        .handle
+        .call(
+            ClientRole::Desktop,
+            "market.board",
+            board("tv", "watch/x", json!({}), NOW),
+        )
+        .await;
+    assert!(bad.is_err());
+    let early = call(&t, board("tv", "NewsLive", json!({}), BEFORE)).await;
+    assert!(early["notes"].get("status").is_none());
 }

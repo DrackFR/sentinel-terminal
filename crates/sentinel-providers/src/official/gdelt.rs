@@ -74,7 +74,8 @@ pub fn parse_articles(body: &[u8]) -> Result<Vec<GdeltArticle>, ProviderError> {
     let mut out: Vec<GdeltArticle> = list
         .iter()
         .filter_map(|a| {
-            let url = text(a.get("url")).filter(|u| u.starts_with("https://") || u.starts_with("http://"))?;
+            let url = text(a.get("url"))
+                .filter(|u| u.starts_with("https://") || u.starts_with("http://"))?;
             Some(GdeltArticle {
                 seen: parse_stamp(a.get("seendate").and_then(|v| v.as_str())?)?,
                 title: text(a.get("title"))?,
@@ -137,7 +138,12 @@ impl Gdelt {
         }
     }
 
-    fn req(&self, query: &str, mode: &str, timespan: &str) -> Result<GatewayRequest, ProviderError> {
+    fn req(
+        &self,
+        query: &str,
+        mode: &str,
+        timespan: &str,
+    ) -> Result<GatewayRequest, ProviderError> {
         Ok(GatewayRequest::new(GDELT, &self.url)?
             .with_query("query", query)
             .with_query("mode", mode)
@@ -150,7 +156,12 @@ impl Gdelt {
     ///
     /// # Errors
     /// Gateway or parse errors.
-    pub async fn articles(&self, query: &str, timespan: &str, max: u32) -> Result<Vec<GdeltArticle>, ProviderError> {
+    pub async fn articles(
+        &self,
+        query: &str,
+        timespan: &str,
+        max: u32,
+    ) -> Result<Vec<GdeltArticle>, ProviderError> {
         let req = self
             .req(query, "artlist", timespan)?
             .with_query("maxrecords", max.clamp(1, MAX_ARTICLES).to_string())
@@ -162,9 +173,20 @@ impl Gdelt {
     ///
     /// # Errors
     /// Gateway or parse errors.
-    pub async fn timeline(&self, query: &str, kind: &str, timespan: &str) -> Result<Vec<GdeltPoint>, ProviderError> {
-        let mode = if kind == "tone" { "timelinetone" } else { "timelinevol" };
-        let req = self.req(query, mode, timespan)?.with_query("timelinesmooth", "0");
+    pub async fn timeline(
+        &self,
+        query: &str,
+        kind: &str,
+        timespan: &str,
+    ) -> Result<Vec<GdeltPoint>, ProviderError> {
+        let mode = if kind == "tone" {
+            "timelinetone"
+        } else {
+            "timelinevol"
+        };
+        let req = self
+            .req(query, mode, timespan)?
+            .with_query("timelinesmooth", "0");
         parse_timeline(&self.gateway.get(&req).await?.body)
     }
 }
@@ -193,6 +215,9 @@ mod tests {
         .unwrap();
         assert_eq!(t.len(), 2);
         assert_eq!(t[1].value, -2.5);
-        assert_eq!(parse_stamp("20261208T000000Z").unwrap().to_string(), "2026-12-08T00:00:00Z");
+        assert_eq!(
+            parse_stamp("20261208T000000Z").unwrap().to_string(),
+            "2026-12-08T00:00:00Z"
+        );
     }
 }

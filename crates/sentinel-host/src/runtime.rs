@@ -709,6 +709,14 @@ impl HostRuntimeBuilder {
                             polite("portwatch limiter")?,
                             sentinel_providers::official::portwatch::PORTWATCH_BASE,
                         )),
+                        youtube: if self.config.personal_use_sources_enabled {
+                            Some(sentinel_providers::personal::youtube::YouTubeLive::new(
+                                personal_gateway("youtube")?,
+                                sentinel_providers::personal::youtube::YOUTUBE_BASE,
+                            ))
+                        } else {
+                            None
+                        },
                     },
                 },
                 Arc::clone(&vault),

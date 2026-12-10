@@ -539,7 +539,7 @@ export function mountSettingsWith(container: HTMLElement, _ctx: NavContext, api:
 
 // --- CONNECT --------------------------------------------------------------------
 
-export const PERSONAL_USE_PROVIDERS: ReadonlySet<string> = new Set(["yahoo", "tradingview"]);
+export const PERSONAL_USE_PROVIDERS: ReadonlySet<string> = new Set(["yahoo", "tradingview", "youtube"]);
 
 export function mountConnectWith(container: HTMLElement, _ctx: NavContext, api: NavApi): NavPanel {
   const bag = new Bag();

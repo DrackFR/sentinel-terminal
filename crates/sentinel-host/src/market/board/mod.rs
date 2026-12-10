@@ -221,6 +221,7 @@ impl BoardService {
             "tran" => self.tran_board(&req, as_of).await,
             "geo" => self.geo_board(&req, as_of).await,
             "map" => self.map_board(&req, as_of).await,
+            "tv" => self.tv_board(&req, as_of).await,
             _ => Err((INVALID_ARGUMENT, "unsupported board")),
         }
     }

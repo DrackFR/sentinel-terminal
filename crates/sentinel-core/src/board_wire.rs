@@ -46,7 +46,7 @@ pub const BOARDS_U: [&str; 8] = [
 pub const FORMULA_BOARD: &str = "form";
 
 /// Boards of the parity batch V (maps, trade and pricers).
-pub const BOARDS_V: [&str; 6] = ["yasq", "cdsw", "swpm", "tran", "geo", "map"];
+pub const BOARDS_V: [&str; 7] = ["yasq", "cdsw", "swpm", "tran", "geo", "map", "tv"];
 
 /// `true` when `board` is served by `market.board`.
 #[must_use]
