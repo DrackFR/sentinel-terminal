@@ -73,7 +73,7 @@ afterEach(() => {
 
 describe("decoders and helpers", () => {
   it("registers the batch-K codes", () => {
-    expect(WIDGET_REGISTRATIONS.flatMap((r) => r.codes)).toEqual(["COMM", "CT", "CFVL", "FUTOPT", "OPTA", "VXC", "DSET", "DEFI", "COT", "FG"]);
+    expect(WIDGET_REGISTRATIONS.flatMap((r) => r.codes)).toEqual(["COMM", "CT", "CFVL", "FUTOPT", "OPTA", "OPOS", "VXC", "DSET", "DEFI", "COT", "FG"]);
   });
 
   it("decodes rows, notes and table names; nulls stay null", () => {
@@ -214,6 +214,31 @@ describe("panels", () => {
     await settle();
     expect(hub.queries[0]?.key).toBe("TEST4");
     expect(text()).toContain("1.600");
+    p.unmount();
+  });
+
+  it("OPOS shows the regime, flip and walls for the panel's security, with the strike band", async () => {
+    const hub = hubOf(() =>
+      buf(
+        [
+          { name: "strike", type: "f64", values: [38, 40] },
+          { name: "dist_pct", type: "f64", values: [-5, 0] },
+          { name: "net_gex", type: "f64", values: [-5_000, 7_000] },
+          { name: "cum_gex", type: "f64", values: [-5_000, 2_000] },
+          { name: "net_dex", type: "f64", values: [null, 3_000] },
+        ],
+        live("brapi", false, { regime: "Positive gamma: dealer hedging dampens moves", gamma_flip: "39.42", oi_call_wall: "40.00", snapshot: "2026-12-10T17:00:00Z" }, ["strikes", "walls", "expiries"], "strikes"),
+      ),
+    );
+    const p = mount(ctxOf(hub, "OPOS", { symbolDisplay: "TEST4 B3" }));
+    await settle();
+    expect(hub.queries[0]?.dataset).toBe("board.opos");
+    expect(hub.queries[0]?.key).toBe("TEST4");
+    expect(hub.queries[0]?.params["band"]).toBe("20");
+    expect(text()).toContain("Positive gamma");
+    expect(text()).toContain("39.42");
+    expect(text()).toContain("Cum. GEX");
+    expect(text()).toContain("chain captured 2026-12-10 17:00 UTC");
     p.unmount();
   });
 });

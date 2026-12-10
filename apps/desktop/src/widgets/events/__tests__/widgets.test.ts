@@ -130,6 +130,43 @@ const trendBuffer = (): ArrayBuffer =>
     live("yahoo", true),
   );
 
+/** The unified board (PRED): one Polymarket and one Kalshi row, per-venue status blocks. */
+function boardBuffer(kalshiOn: boolean): ArrayBuffer {
+  const venues = [
+    { state: "live", reason: null, source: "polymarket", personal_use: true, known_at_ms: NOW_MS, refreshing: false },
+    kalshiOn
+      ? { state: "live", reason: null, source: "kalshi", personal_use: true, known_at_ms: NOW_MS, refreshing: false }
+      : { state: "unavailable", reason: "NO_SOURCE", source: "kalshi", personal_use: true, known_at_ms: null, refreshing: false },
+  ];
+  const n = kalshiOn ? 2 : 1;
+  const take = <T,>(xs: T[]): T[] => xs.slice(0, n);
+  return encodeTable(
+    [
+      { name: "event_id", type: "utf8", values: take(["E1", "KE1"]) },
+      { name: "event_title", type: "utf8", values: take(["Test election", "Test rate decision"]) },
+      { name: "market_id", type: "utf8", values: take(["M1", "M1"]) },
+      { name: "outcome", type: "utf8", values: take(["Candidate A", "Hold"]) },
+      { name: "category", type: "utf8", values: take(["POLITICS", "FED"]) },
+      { name: "probability", type: "f64", values: take([0.61, 0.3]) },
+      { name: "bid", type: "f64", values: take([0.6, 0.29]) },
+      { name: "ask", type: "f64", values: take([0.62, 0.31]) },
+      { name: "last", type: "f64", values: take([0.61, 0.3]) },
+      { name: "change_24h", type: "f64", values: take([0.01, -0.02]) },
+      { name: "volume", type: "f64", values: take([900_000, 40_000]) },
+      { name: "volume_24h", type: "f64", values: take([50_000, 100_000]) },
+      { name: "liquidity", type: "f64", values: take([10_000, null]) },
+      { name: "open_interest", type: "f64", values: take([null, 5_000]) },
+      { name: "close_ms", type: "f64", values: take([NOW_MS + 86_400_000, NOW_MS + 86_400_000]) },
+      { name: "url", type: "utf8", values: take([null, null]) },
+      { name: "book_key", type: "utf8", values: take(["TOKA", "KXTEST-H"]) },
+      { name: "venue", type: "utf8", values: take(["polymarket", "kalshi"]) },
+      { name: "volume_unit", type: "utf8", values: take(["usd", "contracts"]) },
+      { name: "volume_24h_usd", type: "f64", values: take([50_000, 30_000]) },
+    ],
+    status({ state: "live", reason: null, source: kalshiOn ? "polymarket+kalshi" : "polymarket", personal_use: true, known_at_ms: NOW_MS, refreshing: false, venue: "all", view: "markets", category: "TOP", venues }),
+  );
+}
+
 const serveAll = (q: Query): ArrayBuffer => {
   switch (q.dataset) {
     case "pred.markets":
@@ -189,7 +226,7 @@ afterEach(() => {
 
 describe("registrations and decoders", () => {
   it("registers the batch-G codes", () => {
-    expect(WIDGET_REGISTRATIONS.flatMap((r) => r.codes)).toEqual(["KALSHI", "POLY", "IPO", "HALT", "TREND"]);
+    expect(WIDGET_REGISTRATIONS.flatMap((r) => r.codes)).toEqual(["KALSHI", "POLY", "PRED", "IPO", "HALT", "TREND"]);
   });
 
   it("decodes markets, book, history and halts; missing numbers stay null", () => {
@@ -245,6 +282,39 @@ describe("KALSHI / POLY", () => {
     await settle();
     expect(text()).toContain("Display only · never stored");
     expect(hub.queries.find((q) => q.dataset === "pred.book")?.key).toBe("kalshi:TOKCUT");
+    w.unmount();
+  });
+});
+
+describe("PRED (SPEC-0036)", () => {
+  it("lists both venues with a Venue column and reads each row's book from its own venue", async () => {
+    const hub = hubOf((q) => (q.dataset === "pred.markets" ? boardBuffer(true) : serveAll(q)));
+    const w = mount(ctxOf(hub, "PRED"));
+    await settle();
+    const list = hub.queries.find((q) => q.dataset === "pred.markets");
+    expect(list?.key).toBe("all");
+    expect(list?.params["category"]).toBe("TOP");
+    expect(text()).toContain("Venue");
+    expect(text()).toContain("Polymarket");
+    expect(text()).toContain("Kalshi");
+    expect(text()).toContain("Vol 24h $");
+    expect(text()).toContain("Kalshi: display only · never stored");
+    // The first row (Polymarket) is selected: its book comes from Polymarket.
+    expect(hub.queries.find((q) => q.dataset === "pred.book")?.key).toBe("polymarket:TOKA");
+    // Same market id on both venues: rows stay distinct.
+    expect(decodePredMarkets(boardBuffer(true)).markets.map((m) => m.venue)).toEqual(["polymarket", "kalshi"]);
+    w.unmount();
+    expect(host.childElementCount).toBe(0);
+  });
+
+  it("states Kalshi off without hiding Polymarket", async () => {
+    const hub = hubOf((q) => (q.dataset === "pred.markets" ? boardBuffer(false) : serveAll(q)));
+    const w = mount(ctxOf(hub, "PRED"));
+    await settle();
+    expect(text()).toContain("Candidate A");
+    expect(text()).toContain("Kalshi off (personal use)");
+    expect(text()).not.toContain("never stored");
+    expect(hub.queries.every((q) => !q.key.startsWith("kalshi:"))).toBe(true);
     w.unmount();
   });
 });

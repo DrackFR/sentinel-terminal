@@ -1,7 +1,9 @@
 // KALSHI / POLY: prediction-market monitors (SPEC-0021 A7), from the host's `pred.*` datasets (venue public
 // REST, keyless, read-only): a market list by category or search, the selected market's YES book and its
 // probability history. Kalshi runs as personal use only and is never stored (SPEC-0036 A1): the panel keeps
-// nothing beyond what it shows, and offers no export.
+// nothing beyond what it shows, and offers no export. PRED (SPEC-0036) is the same panel over the host's unified
+// board (`pred.markets` key `all`): both venues in one list ranked by 24 h US$ volume, with a Venue column, each
+// row's book and history read from its own venue.
 import type { WidgetMountContext } from "../../registry/contracts";
 import { DataTable, type Column } from "../../ui/DataTable";
 import { fmtCompact, fmtDate, fmtNumber, fmtSigned } from "../../ui/format";
@@ -27,6 +29,7 @@ import {
   type PredHistory,
   type PredMarket,
   type PredMarkets,
+  type BoardVenue,
   type Venue,
 } from "./data";
 
@@ -95,11 +98,29 @@ export function historySvg(points: readonly { atMs: number; probability: number 
   return svg;
 }
 
-export function mountPrediction(venue: Venue) {
+/** A row's key, unique across venues. */
+const rowKeyOf = (m: PredMarket): string => `${m.venue ?? ""}:${m.marketId}`;
+
+/** PRED's footer line on each venue that is not live (Kalshi off, an upstream error…). */
+export function venuesLine(list: PredMarkets | null): string {
+  if (list === null) return "";
+  return list.venues
+    .filter((v) => v.state !== "live" && v.source !== null)
+    .map((v) => {
+      const label = v.source === "kalshi" || v.source === "polymarket" ? VENUE_LABEL[v.source] : (v.source ?? "");
+      return v.source === "kalshi" && (v.reason === "NO_SOURCE" || v.reason === "OPT_IN_REQUIRED") ? `${label} off (personal use)` : `${label}: ${(v.reason ?? v.state).toLowerCase().replace(/_/g, " ")}`;
+    })
+    .join(" · ");
+}
+
+export function mountPrediction(venue: BoardVenue) {
   return function mount(container: HTMLElement, ctx: WidgetMountContext): { unmount(): void; setVisible(visible: boolean): void } {
     const hub = ctx.dataHub;
-    const name = VENUE_LABEL[venue];
-    const frame = createMonitorFrame(container, ctx, { className: "evt-pred", label: `${name} prediction markets` });
+    const all = venue === "all";
+    const name = venue === "all" ? "All venues" : VENUE_LABEL[venue];
+    /** The venue of a row (its own on the unified board). */
+    const venueOf = (m: PredMarket): Venue => (venue === "all" ? (m.venue ?? "polymarket") : venue);
+    const frame = createMonitorFrame(container, ctx, { className: "evt-pred", label: all ? "Prediction markets board" : `${name} prediction markets` });
     const modifier = (ctx.modifier ?? "").trim().toUpperCase();
     let category: string = (PRED_CATEGORIES as readonly string[]).includes(modifier) ? modifier : "TOP";
     let query = "";
@@ -126,7 +147,7 @@ export function mountPrediction(venue: Venue) {
     });
     const search = TextInput({
       value: "",
-      placeholder: venue === "kalshi" ? "Filter markets" : "Search markets",
+      placeholder: venue === "polymarket" ? "Search markets" : "Filter markets",
       size: "sm",
       onCommit: (v) => {
         query = v.trim();
@@ -144,18 +165,22 @@ export function mountPrediction(venue: Venue) {
         hist.now();
       },
     });
-    frame.setToolbar([catSel.el, search.el], [h("span", "drv-venue", `${name} · public data`)]);
+    frame.setToolbar([catSel.el, search.el], [h("span", "drv-venue", all ? "Polymarket + Kalshi · public data" : `${name} · public data`)]);
 
-    const marketKey = (m: PredMarket): string => m.marketId;
+    const marketKey = (m: PredMarket): string => (all ? rowKeyOf(m) : m.marketId);
     const text = (f: (m: PredMarket) => string) => (m: PredMarket) => h("span", "", f(m));
+    const venueCol: Column<PredMarket> = { id: "venue", header: "Venue", align: "left", width: "minmax(70px, 0.8fr)", value: (m) => VENUE_LABEL[venueOf(m)] };
     const cols: Column<PredMarket>[] = [
+      ...(all ? [venueCol] : []),
       { id: "event", header: "Event", align: "left", width: "minmax(160px, 3fr)", value: (m) => m.eventTitle },
       { id: "outcome", header: "Outcome", align: "left", width: "minmax(90px, 1.4fr)", value: (m) => m.outcome },
       { id: "prob", header: "Prob", align: "right", width: "minmax(56px, 0.8fr)", value: (m) => m.probability, render: text((m) => probText(m.probability)) },
       { id: "bid", header: "Bid", align: "right", width: "minmax(46px, 0.6fr)", value: (m) => m.bid, render: text((m) => fmtNumber(m.bid, { dp: 3 })) },
       { id: "ask", header: "Ask", align: "right", width: "minmax(46px, 0.6fr)", value: (m) => m.ask, render: text((m) => fmtNumber(m.ask, { dp: 3 })) },
       { id: "chg", header: "24h", align: "right", width: "minmax(56px, 0.7fr)", value: (m) => m.change24h, render: text((m) => ptsText(m.change24h)), tone: (m) => toneOfSign(m.change24h) },
-      { id: "v24", header: "Vol 24h", align: "right", width: "minmax(58px, 0.8fr)", value: (m) => m.volume24h, render: text((m) => fmtCompact(m.volume24h)) },
+      all
+        ? { id: "v24", header: "Vol 24h $", align: "right", width: "minmax(58px, 0.8fr)", value: (m) => m.volume24hUsd, render: text((m) => fmtCompact(m.volume24hUsd)) }
+        : { id: "v24", header: "Vol 24h", align: "right", width: "minmax(58px, 0.8fr)", value: (m) => m.volume24h, render: text((m) => fmtCompact(m.volume24h)) },
       { id: "vol", header: "Volume", align: "right", width: "minmax(58px, 0.8fr)", value: (m) => m.volume, render: text((m) => fmtCompact(m.volume)) },
       { id: "close", header: "Closes", align: "right", width: "minmax(76px, 0.9fr)", value: (m) => m.closeMs, render: text((m) => (m.closeMs === null ? fmtNumber(null) : fmtDate(new Date(m.closeMs).toISOString(), "date"))) },
     ];
@@ -164,7 +189,7 @@ export function mountPrediction(venue: Venue) {
       rows: [],
       rowKey: marketKey,
       size: "xs",
-      groupBy: (m) => m.eventTitle,
+      groupBy: (m) => (all ? `${VENUE_LABEL[venueOf(m)]} · ${m.eventTitle}` : m.eventTitle),
       onSelect: (key) => {
         selected = key;
         book = null;
@@ -188,17 +213,18 @@ export function mountPrediction(venue: Venue) {
     split.append(tableHost, detail);
     frame.content.append(split);
 
-    const current = (): PredMarket | null => list?.markets.find((m) => m.marketId === selected) ?? null;
+    const current = (): PredMarket | null => list?.markets.find((m) => marketKey(m) === selected) ?? null;
 
     function renderDetail(): void {
       const m = current();
       detail.hidden = m === null;
       if (m === null) return;
-      const unit = list?.volumeUnit === "usd" ? "USD" : "contracts";
+      const unit = (m.volumeUnit ?? list?.volumeUnit) === "usd" ? "USD" : "contracts";
+      const rowVenue = venueOf(m);
       kv.update({
         groups: [
           {
-            title: `${m.eventTitle} · ${m.outcome}`,
+            title: all ? `${VENUE_LABEL[rowVenue]} · ${m.eventTitle} · ${m.outcome}` : `${m.eventTitle} · ${m.outcome}`,
             rows: [
               { key: "Probability", value: probText(m.probability) },
               { key: "Bid / ask", value: `${fmtNumber(m.bid, { dp: 3 })} / ${fmtNumber(m.ask, { dp: 3 })}` },
@@ -229,10 +255,10 @@ export function mountPrediction(venue: Venue) {
         rows.push(r);
       }
       if (m.bookKey === null) rows.push(h("div", "evt-note", "This market has no order book."));
-      else if (book !== null && bids.length + asks.length === 0) rows.push(h("div", "evt-note", book.reason === null ? "The book is empty." : (venueStatement(venue, book.reason)?.lead ?? "—")));
+      else if (book !== null && bids.length + asks.length === 0) rows.push(h("div", "evt-note", book.reason === null ? "The book is empty." : (venueStatement(rowVenue, book.reason)?.lead ?? "—")));
       bookHost.replaceChildren(...rows);
       if (history !== null && history.points.length >= 2) histBody.replaceChildren(historySvg(history.points, `${m.outcome} probability, ${range}`));
-      else histBody.replaceChildren(h("div", "evt-note", history === null || history.reason === "NOT_KNOWN_AS_OF" || history.state === "pending" ? "Loading history…" : history.reason !== null ? (venueStatement(venue, history.reason)?.lead ?? "—") : "No price history for this range."));
+      else histBody.replaceChildren(h("div", "evt-note", history === null || history.reason === "NOT_KNOWN_AS_OF" || history.state === "pending" ? "Loading history…" : history.reason !== null ? (venueStatement(rowVenue, history.reason)?.lead ?? "—") : "No price history for this range."));
     }
 
     function render(): void {
@@ -242,7 +268,7 @@ export function mountPrediction(venue: Venue) {
       const rows = list?.markets ?? [];
       table.update({ rows, ...(selected !== null ? { selectedKey: selected } : {}) });
       if (list === null) frame.showEmpty(hostError !== null ? { lead: "Prediction markets are unavailable.", rest: HOST_DOWN_REST } : { lead: `Loading ${name} markets…`, rest: "" });
-      else if (rows.length === 0 && list.state !== "live") frame.showEmpty(venueStatement(venue, list.reason) ?? { lead: `Loading ${name} markets…`, rest: "" });
+      else if (rows.length === 0 && list.state !== "live") frame.showEmpty((venue === "all" ? reasonStatement(list.reason, "prediction markets") : venueStatement(venue, list.reason)) ?? { lead: `Loading ${name} markets…`, rest: "" });
       else if (rows.length === 0) frame.showEmpty({ lead: "No markets match.", rest: "Try another category or clear the search." });
       else frame.showEmpty(null);
       renderDetail();
@@ -251,9 +277,10 @@ export function mountPrediction(venue: Venue) {
         personalUse: list?.personalUse === true && rows.length > 0,
         knownAtMs: rows.length > 0 ? (list?.knownAtMs ?? null) : null,
         refreshing: list?.refreshing === true,
-        extraTags: venue === "kalshi" ? ["Display only · never stored"] : [],
+        extraTags: venue === "kalshi" ? ["Display only · never stored"] : all && rows.some((m) => m.venue === "kalshi") ? ["Kalshi: display only · never stored"] : [],
       });
-      frame.setDetail(rows.length > 0 ? `${rows.length} outcomes · ${CATEGORY_LABEL[category] ?? category}${query !== "" ? ` · “${query}”` : ""} · sorted by 24h volume` : "");
+      const off = all ? venuesLine(list) : "";
+      frame.setDetail(rows.length > 0 ? `${rows.length} outcomes · ${CATEGORY_LABEL[category] ?? category}${query !== "" ? ` · “${query}”` : ""} · sorted by 24h ${all ? "US$ volume (Kalshi: contracts × price)" : "volume"}${off !== "" ? ` · ${off}` : ""}` : off);
     }
 
     const markets = createPoller(
@@ -266,8 +293,9 @@ export function mountPrediction(venue: Venue) {
           if (unmounted || mine !== seq) return false;
           list = decodePredMarkets(buf);
           hostError = null;
-          if (selected === null || !list.markets.some((m) => m.marketId === selected)) {
-            selected = list.markets[0]?.marketId ?? null;
+          if (selected === null || !list.markets.some((m) => marketKey(m) === selected)) {
+            const first = list.markets[0];
+            selected = first === undefined ? null : marketKey(first);
             book = null;
             history = null;
             booker.now();
@@ -281,7 +309,7 @@ export function mountPrediction(venue: Venue) {
         }
         return list !== null && (list.refreshing || list.state === "pending" || list.reason === "NOT_KNOWN_AS_OF");
       },
-      { everyMs: MARKETS_POLL_MS, refreshMs: REFRESH_MS, name: venue.toUpperCase() },
+      { everyMs: MARKETS_POLL_MS, refreshMs: REFRESH_MS, name: all ? "PRED" : venue.toUpperCase() },
     );
 
     const booker = createPoller(
@@ -289,8 +317,8 @@ export function mountPrediction(venue: Venue) {
         const m = current();
         if (m?.bookKey === null || m === null) return false;
         const mine = ++bookSeq;
-        const buf = await queryAt(hub, DS_PRED_BOOK, bookKeyOf(venue, m.bookKey), Date.now());
-        if (unmounted || mine !== bookSeq || selected !== m.marketId) return false;
+        const buf = await queryAt(hub, DS_PRED_BOOK, bookKeyOf(venueOf(m), m.bookKey), Date.now());
+        if (unmounted || mine !== bookSeq || selected !== marketKey(m)) return false;
         book = decodePredBook(buf);
         renderDetail();
         return book.refreshing || book.state === "pending" || book.reason === "NOT_KNOWN_AS_OF";
@@ -303,8 +331,8 @@ export function mountPrediction(venue: Venue) {
         const m = current();
         if (m?.bookKey === null || m === null) return false;
         const mine = ++histSeq;
-        const buf = await queryAt(hub, DS_PRED_HISTORY, bookKeyOf(venue, m.bookKey), Date.now(), { range });
-        if (unmounted || mine !== histSeq || selected !== m.marketId) return false;
+        const buf = await queryAt(hub, DS_PRED_HISTORY, bookKeyOf(venueOf(m), m.bookKey), Date.now(), { range });
+        if (unmounted || mine !== histSeq || selected !== marketKey(m)) return false;
         history = decodePredHistory(buf);
         renderDetail();
         return history.refreshing || history.state === "pending" || history.reason === "NOT_KNOWN_AS_OF";

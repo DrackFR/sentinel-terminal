@@ -4,6 +4,7 @@
 // and CENB (A4).
 import type { WidgetRegistration } from "../../registry/contracts";
 import "./monitors.css";
+import { mountBas } from "./bas/index";
 import { mountCenb } from "./cenb/index";
 import { mountCryp } from "./cryp/index";
 import { mountGlco } from "./glco/index";
@@ -26,4 +27,6 @@ export const WIDGET_REGISTRATIONS: readonly WidgetRegistration[] = [
   // N stays Planned in the catalog (no ticker-resolved news source); its widget is the same feed filtered by FIGI.
   { codes: ["TOP", "N"], title: "News", supportedAssetClasses: [], freshnessMode: "live", mount: mountNews },
   { codes: ["CENB"], title: "Central banks", supportedAssetClasses: [], freshnessMode: "eod", mount: mountCenb },
+  // BAS (A8): B3 investor-type flow is a delayed bulletin; per-broker views are DEMO-only (licensed data).
+  { codes: ["BAS"], title: "Broker activity summary", supportedAssetClasses: ["EQ", "ETF", "FUT"], freshnessMode: "eod", mount: mountBas },
 ];

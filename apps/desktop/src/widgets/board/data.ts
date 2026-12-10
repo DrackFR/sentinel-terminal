@@ -20,7 +20,9 @@ export type Board =
   // Batch W (widgets/research).
   | "nsig" | "alrt" | "aiod" | "brief" | "bi"
   // Batch V (widgets/boardv).
-  | "yasq" | "cdsw" | "swpm" | "tran" | "geo" | "map" | "tv";
+  | "yasq" | "cdsw" | "swpm" | "tran" | "geo" | "map" | "tv"
+  // 2026-12-10 finishing pass: OPOS (widgets/board, SPEC-0036) and BAS (widgets/monitors/bas, SPEC-0021).
+  | "opos" | "bas";
 
 export const datasetOf = (board: Board): string => `board.${board}`;
 

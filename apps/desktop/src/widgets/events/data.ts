@@ -12,6 +12,9 @@ export const DS_HALTS = "halt.list";
 export const DS_TREND = "trend.list";
 
 export type Venue = "kalshi" | "polymarket";
+/** `PRED` (SPEC-0036): the unified board, both venues in one ranking. */
+export type BoardVenue = Venue | "all";
+export const isVenue = (v: string | null): v is Venue => v === "kalshi" || v === "polymarket";
 export const PRED_CATEGORIES = ["TOP", "FED", "INFL", "ECON", "BRAZIL", "POLITICS", "GEO", "CRYPTO"] as const;
 export const PRED_RANGES = ["1D", "1W", "1M", "MAX"] as const;
 
@@ -75,6 +78,12 @@ export interface PredMarket {
   readonly closeMs: number | null;
   readonly url: string | null;
   readonly bookKey: string | null;
+  /** The row's venue (always present from the host; null from an older host). */
+  readonly venue: Venue | null;
+  /** `contracts` (Kalshi) or `usd` (Polymarket), per row. */
+  readonly volumeUnit: string | null;
+  /** 24 h volume in US$ notional (Kalshi: contracts × price). */
+  readonly volume24hUsd: number | null;
 }
 
 export interface PredMarkets extends Status {
@@ -83,6 +92,8 @@ export interface PredMarkets extends Status {
   /** `contracts` (Kalshi) or `usd` (Polymarket). */
   readonly volumeUnit: string | null;
   readonly markets: readonly PredMarket[];
+  /** The unified board (`all`): one status per venue, `source` naming it. */
+  readonly venues: readonly Status[];
 }
 
 export function decodePredMarkets(buffer: ArrayBuffer): PredMarkets {
@@ -111,9 +122,13 @@ export function decodePredMarkets(buffer: ArrayBuffer): PredMarkets {
       closeMs: num(r["close_ms"]),
       url: str(r["url"]),
       bookKey: str(r["book_key"]),
+      venue: ((v) => (isVenue(v) ? v : null))(str(r["venue"])),
+      volumeUnit: str(r["volume_unit"]),
+      volume24hUsd: num(r["volume_24h_usd"]),
     });
   }
-  return { ...status(j), venue: jStr(j["venue"]) ?? "", category: jStr(j["category"]), volumeUnit: jStr(j["volume_unit"]), markets };
+  const venues = Array.isArray(j["venues"]) ? (j["venues"] as unknown[]).filter((v): v is Json => typeof v === "object" && v !== null).map(status) : [];
+  return { ...status(j), venue: jStr(j["venue"]) ?? "", category: jStr(j["category"]), volumeUnit: jStr(j["volume_unit"]), markets, venues };
 }
 
 export interface Level {

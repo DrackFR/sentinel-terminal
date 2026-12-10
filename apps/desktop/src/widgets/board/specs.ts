@@ -262,6 +262,99 @@ export const OPTA: BoardSpec = {
   detail: (a) => `Expiries ${a.notes["expiries"] ?? "—"} · ${a.notes["hypothesis"] ?? ""}`,
 };
 
+// -------------------------------------------------------------------------------------------------- OPOS
+
+/** OPOS (SPEC-0036): options positioning per underlying, from the same chain snapshots as OPTA. */
+export const OPOS: BoardSpec = {
+  board: "opos",
+  className: "brd-opos",
+  label: "Options positioning",
+  what: "options positioning",
+  provider: "brapi",
+  live: false,
+  everyMs: 900_000,
+  key: OPTA.key,
+  params: [
+    { name: "expiry", label: "Expiry", default: "ALL", placeholder: "ALL or YYYY-MM-DD" },
+    { name: "n", label: "Expiries", default: "4", options: opts(["1", "1 expiry"], ["2", "2 expiries"], ["4", "4 expiries"], ["8", "8 expiries"]) },
+    { name: "band", label: "Strikes", default: "20", options: opts(["5", "±5 %"], ["10", "±10 %"], ["20", "±20 %"], ["50", "±50 %"], ["ALL", "All strikes"]) },
+  ],
+  views: () => [
+    {
+      id: "gamma",
+      label: "Gamma",
+      table: "strikes",
+      columns: [
+        c("strike", "Strike", "num"),
+        c("dist_pct", "vs spot", "signedPct", { tone: true }),
+        c("call_gex", "GEX calls", "compact", { tone: true }),
+        c("put_gex", "GEX puts", "compact", { tone: true }),
+        c("net_gex", "Net GEX", "compact", { tone: true }),
+        c("cum_gex", "Cum. GEX", "compact", { tone: true }),
+        c("net_dex", "Net DEX", "compact", { tone: true }),
+      ],
+      chart: { y: "net_gex", label: "Net GEX by strike" },
+    },
+    {
+      id: "oi",
+      label: "Open interest",
+      table: "strikes",
+      columns: [
+        c("strike", "Strike", "num"),
+        c("dist_pct", "vs spot", "signedPct", { tone: true }),
+        c("call_oi", "OI calls", "compact"),
+        c("put_oi", "OI puts", "compact"),
+        c("net_oi", "OI calls − puts", "compact", { tone: true }),
+        c("call_volume", "Vol calls", "compact"),
+        c("put_volume", "Vol puts", "compact"),
+      ],
+      chart: { y: "net_oi", label: "Call minus put open interest by strike" },
+    },
+    {
+      id: "walls",
+      label: "Walls",
+      table: "walls",
+      columns: [c("kind", "Wall", "text"), c("rank", "#", "int"), c("strike", "Strike", "num"), c("value", "Size", "compact", { tone: true }), c("dist_pct", "vs spot", "signedPct", { tone: true })],
+    },
+    {
+      id: "expiries",
+      label: "By expiry",
+      table: "expiries",
+      columns: [
+        c("expiry", "Expiry", "text"),
+        c("call_oi", "OI calls", "compact"),
+        c("put_oi", "OI puts", "compact"),
+        c("pcr_oi", "PCR OI", "num", { dp: 3 }),
+        c("pcr_volume", "PCR vol", "num", { dp: 3 }),
+        c("max_pain", "Max pain", "num"),
+        c("net_gex", "Net GEX", "compact", { tone: true }),
+        c("net_dex", "Net DEX", "compact", { tone: true }),
+      ],
+    },
+  ],
+  notes: [
+    { key: "spot", label: "Spot" },
+    { key: "regime", label: "Regime" },
+    { key: "net_gex", label: "Net GEX" },
+    { key: "gamma_flip", label: "Gamma flip" },
+    { key: "gamma_flip_dist", label: "Flip vs spot %" },
+    { key: "net_dex", label: "Net DEX" },
+    { key: "pcr_oi", label: "PCR OI" },
+    { key: "pcr_volume", label: "PCR vol" },
+    { key: "max_pain", label: "Max pain" },
+    { key: "max_pain_dist", label: "Max pain vs spot %" },
+    { key: "oi_call_wall", label: "OI call wall" },
+    { key: "oi_put_wall", label: "OI put wall" },
+    { key: "gamma_call_wall", label: "+Γ wall" },
+    { key: "gamma_put_wall", label: "−Γ wall" },
+    { key: "iv_mode", label: "IV" },
+    { key: "multiplier", label: "Multiplier" },
+    { key: "why", label: "Note" },
+  ],
+  detail: (a) =>
+    `Expiries ${a.notes["expiries"] ?? "—"}${a.notes["snapshot"] !== undefined ? ` · chain captured ${a.notes["snapshot"].slice(0, 16).replace("T", " ")} UTC` : ""} · ${a.notes["hypothesis"] ?? ""}`,
+};
+
 // --------------------------------------------------------------------------------------------------- VXC
 
 export const VXC: BoardSpec = {
@@ -507,4 +600,4 @@ export const FG: BoardSpec = {
   detail: (_a, rows) => `${rows.length} daily readings · alternative.me (free public API)`,
 };
 
-export const BOARD_SPECS: readonly BoardSpec[] = [COMM, CT, CFVL, FUTOPT, OPTA, VXC, DSET, DEFI, COT, FG];
+export const BOARD_SPECS: readonly BoardSpec[] = [COMM, CT, CFVL, FUTOPT, OPTA, OPOS, VXC, DSET, DEFI, COT, FG];
