@@ -1789,7 +1789,7 @@ mod tests {
     #[test]
     fn macro_catalog_is_closed_and_focus_ids_cover_new_year() {
         let catalog = macro_catalog();
-        assert_eq!(catalog.series.len(), 18);
+        assert_eq!(catalog.series.len(), 42);
         assert_eq!(catalog.focus_indicators.len(), 5);
         let ipca = catalog
             .series
@@ -1807,7 +1807,7 @@ mod tests {
         }
         assert_eq!(
             monitor_series(MacroRegion::Br, false, at).unwrap().len(),
-            10
+            30
         );
     }
 
