@@ -8,8 +8,8 @@ import { KeyValue } from "../../ui/KeyValue";
 import { Segmented } from "../../ui/Segmented";
 import { parseListing } from "../core/data/host-sync";
 import { block } from "../equities/shared";
-import { createTimeChart, histogramSvg, type SeriesSpec } from "./chart";
-import { axisSec, bins, jNum, jStr, line, MONTH_COLUMNS, MONTH_NAMES, seasYears, splitsText, type Decoded, type Json, type Point } from "./data";
+import { createTimeChart, histogramSvg, SERIES_TOKENS, type SeriesSpec } from "./chart";
+import { axisSec, bins, jNum, jStr, line, MONTH_COLUMNS, MONTH_NAMES, seasYears, splitsText, type Json, type Point } from "./data";
 import { field, mountChartPanel, type Drawn, type Mounted, type PanelApi, type Toolbar } from "./frame";
 import { num, str, type Row } from "../monitors/data/arrow";
 
@@ -106,8 +106,8 @@ export function mountSeas(container: HTMLElement, ctx: WidgetMountContext): Moun
         const ys = seasYears(d.rows);
         if (ys.length === 0) return null;
         const current = ys[ys.length - 1]?.year;
-        const series = ys.map((y, i) => ({
-          spec: { id: String(y.year), title: String(y.year), percent: true, ...(y.year === current ? { token: "accent" as const, width: 2 as const } : { token: (["series-1", "series-2", "series-3", "series-4", "series-5", "series-6", "series-7", "series-8"] as const)[i % 8] }) },
+        const series = ys.map((y, i): { spec: SeriesSpec; points: Point[] } => ({
+          spec: { id: String(y.year), title: String(y.year), percent: true, ...(y.year === current ? { token: "accent" as const, width: 2 as const } : { token: SERIES_TOKENS[i % SERIES_TOKENS.length] ?? "series-1" }) },
           points: y.points.map((p) => ({ time: axisSec(p.day), value: p.change * 100 })),
         }));
         return chartDrawn(el, series, [note("Each year's path: % change from the previous year's last close, on a shared calendar axis. The current year is bold."), rawNote(d.status)], `${ys.length} years · to ${lastDate(d.rows)}`, lastDateMs(d.rows), { dayMonthOnly: true });

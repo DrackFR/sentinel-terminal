@@ -1,0 +1,306 @@
+/* Charts and breadth pack (PersonalBB parity batch J). Token variables only; layout is functional,
+   the visual pass comes later. */
+.cj .cj-view {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-2) var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.cj .cj-view > * {
+  flex-shrink: 0;
+}
+
+.cj-note {
+  color: var(--text-faint);
+  font-size: var(--fs-label);
+}
+
+.cj-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  align-items: flex-start;
+}
+
+.cj-row > * {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+/* ---- time chart ---------------------------------------------------------------------------------- */
+
+.cj-chart {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-height: 0;
+}
+
+.cj-chart__canvas {
+  position: relative;
+  height: 280px;
+  min-height: 160px;
+}
+
+.cj-chart--tall .cj-chart__canvas {
+  height: 440px;
+}
+
+.cj-chart--short .cj-chart__canvas {
+  height: 220px;
+}
+
+.cj-chart__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-5);
+  font-size: var(--fs-label);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.cj-chart__key {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.cj-chart__swatch {
+  display: inline-block;
+  width: 8px;
+  height: 2px;
+  background: var(--text-muted);
+}
+
+/* ---- HRH histogram ------------------------------------------------------------------------------- */
+
+.cj-hist {
+  width: 100%;
+  height: 240px;
+  display: block;
+}
+
+.cj-hist__bar {
+  fill: var(--text-faint);
+}
+
+.cj-hist__bar.is-up {
+  fill: var(--up);
+}
+
+.cj-hist__bar.is-down {
+  fill: var(--down);
+}
+
+.cj-hist__normal {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+
+.cj-hist__last {
+  stroke: var(--warn);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+  vector-effect: non-scaling-stroke;
+}
+
+.cj-hist__axis {
+  fill: var(--text-faint);
+  font-size: 10px;
+}
+
+/* ---- toolbar fields ------------------------------------------------------------------------------ */
+
+.cj-field__wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.cj-field {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-faint);
+  font-size: var(--fs-label);
+  text-transform: uppercase;
+}
+
+.cj-field__input {
+  width: 180px;
+  height: 20px;
+  padding: 0 var(--space-3);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--fs-data);
+  text-transform: none;
+}
+
+.cj-field__input:focus {
+  outline: none;
+  border-color: var(--accent-line);
+  color: var(--text-strong);
+}
+
+.cj-field__msg {
+  color: var(--warn);
+  font-size: var(--fs-label);
+}
+
+/* ---- news list (GN, HOME) ------------------------------------------------------------------------ */
+
+.cj-news {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 320px;
+  overflow: auto;
+}
+
+.cj-news li {
+  display: grid;
+  grid-template-columns: 84px 1fr auto;
+  gap: var(--space-4);
+  padding: var(--space-1) 0;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: var(--fs-data);
+}
+
+.cj-news__date,
+.cj-news__source {
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.cj-news__headline {
+  color: var(--text);
+  min-width: 0;
+}
+
+.cj-news__headline.is-link {
+  cursor: pointer;
+}
+
+.cj-news__headline.is-link:hover {
+  color: var(--accent);
+}
+
+/* ---- tiles (BRDTH, HOME) ------------------------------------------------------------------------- */
+
+.cj-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: var(--space-3);
+}
+
+.cj-tile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.cj-tile__label {
+  color: var(--text-faint);
+  font-size: var(--fs-label);
+  text-transform: uppercase;
+}
+
+.cj-tile__value {
+  color: var(--text-strong);
+  font-size: var(--fs-h3);
+  font-variant-numeric: tabular-nums;
+}
+
+.cj-tile__value.is-up {
+  color: var(--up);
+}
+
+.cj-tile__value.is-down {
+  color: var(--down);
+}
+
+.cj-tile__sub {
+  color: var(--text-muted);
+  font-size: var(--fs-label);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- movers (GMM, HOME) -------------------------------------------------------------------------- */
+
+.cj-gmm__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: var(--space-5);
+}
+
+.cj-gmm__class {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.cj-gmm__title {
+  color: var(--text-strong);
+  font-size: var(--fs-ui);
+}
+
+.cj-gmm__sub {
+  color: var(--text-faint);
+  font-size: var(--fs-label);
+  text-transform: uppercase;
+}
+
+.cj-movers {
+  display: flex;
+  flex-direction: column;
+}
+
+.cj-mover {
+  display: grid;
+  grid-template-columns: 1fr auto 72px;
+  gap: var(--space-4);
+  padding: var(--space-1) 0;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: var(--fs-data);
+  font-variant-numeric: tabular-nums;
+}
+
+.cj-mover__name {
+  color: var(--text);
+}
+
+.cj-mover__last {
+  color: var(--text-muted);
+  text-align: right;
+}
+
+.cj-mover__move {
+  text-align: right;
+}
+
+.cj-mover.is-up .cj-mover__move {
+  color: var(--up);
+}
+
+.cj-mover.is-down .cj-mover__move {
+  color: var(--down);
+}
+
+/* ---- HOME ---------------------------------------------------------------------------------------- */
+
+.cj-home__sec {
+  min-width: 0;
+}
