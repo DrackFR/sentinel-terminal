@@ -280,6 +280,78 @@ const fn cm(
     ix(id, name, Region::Global, tz, Some(yahoo), fred)
 }
 
+/// `GMM.DEFAULT` (PersonalBB parity batch J, `GMM`): the global macro movers board, eight
+/// instruments per class at most (indices & macro, stocks & themes, commodities, FX &
+/// dollar, sovereign rates, crypto), one Yahoo quote batch (≤ 50 symbols). The class is the
+/// id's second segment (`gmm:<class>:<code>`). Keyed FRED EOD fallbacks where FRED carries
+/// the series (indices, energy spot, dollar crosses, Treasury yields). Rate rows are
+/// yields in percent (the desktop shows their moves in basis points).
+pub const GMM_DEFAULT: [IndexSpec; 44] = [
+    gm("gmm:ix:SPX", "S&P 500", NY, "^GSPC", Some("SP500")),
+    gm("gmm:ix:NDX", "Nasdaq 100", NY, "^NDX", Some("NASDAQ100")),
+    gm("gmm:ix:RUT", "Russell 2000", NY, "^RUT", None),
+    gm("gmm:ix:VIX", "VIX", NY, "^VIX", Some("VIXCLS")),
+    gm("gmm:ix:IBOV", "Ibovespa", SP, "^BVSP", None),
+    gm(
+        "gmm:ix:SX5E",
+        "Euro Stoxx 50",
+        "Europe/Berlin",
+        "^STOXX50E",
+        None,
+    ),
+    gm("gmm:ix:N225", "Nikkei 225", "Asia/Tokyo", "^N225", None),
+    gm("gmm:ix:HSI", "Hang Seng", "Asia/Hong_Kong", "^HSI", None),
+    gm("gmm:eq:SMH", "Semiconductors (SMH)", NY, "SMH", None),
+    gm("gmm:eq:XLK", "US tech (XLK)", NY, "XLK", None),
+    gm("gmm:eq:XLE", "US energy (XLE)", NY, "XLE", None),
+    gm("gmm:eq:XLF", "US financials (XLF)", NY, "XLF", None),
+    gm("gmm:eq:KRE", "Regional banks (KRE)", NY, "KRE", None),
+    gm("gmm:eq:XBI", "Biotech (XBI)", NY, "XBI", None),
+    gm("gmm:eq:ITB", "Homebuilders (ITB)", NY, "ITB", None),
+    gm("gmm:eq:EWZ", "Brazil (EWZ)", NY, "EWZ", None),
+    gm("gmm:cm:CL", "WTI crude", NY, "CL=F", Some("DCOILWTICO")),
+    gm("gmm:cm:BZ", "Brent crude", NY, "BZ=F", Some("DCOILBRENTEU")),
+    gm("gmm:cm:NG", "Natural gas HH", NY, "NG=F", Some("DHHNGSP")),
+    gm("gmm:cm:GC", "Gold", NY, "GC=F", None),
+    gm("gmm:cm:SI", "Silver", NY, "SI=F", None),
+    gm("gmm:cm:HG", "Copper", NY, "HG=F", None),
+    gm("gmm:cm:ZS", "Soybeans", CHI, "ZS=F", None),
+    gm("gmm:cm:KC", "Coffee", NY, "KC=F", None),
+    gm("gmm:fx:DXY", "Dollar index (DXY)", NY, "DX-Y.NYB", None),
+    gm("gmm:fx:EURUSD", "EUR/USD", UTC, "EURUSD=X", Some("DEXUSEU")),
+    gm("gmm:fx:USDJPY", "USD/JPY", UTC, "JPY=X", Some("DEXJPUS")),
+    gm("gmm:fx:GBPUSD", "GBP/USD", UTC, "GBPUSD=X", Some("DEXUSUK")),
+    gm("gmm:fx:USDBRL", "USD/BRL", UTC, "BRL=X", Some("DEXBZUS")),
+    gm("gmm:fx:USDCNY", "USD/CNY", UTC, "CNY=X", Some("DEXCHUS")),
+    gm("gmm:fx:USDMXN", "USD/MXN", UTC, "MXN=X", Some("DEXMXUS")),
+    gm("gmm:fx:AUDUSD", "AUD/USD", UTC, "AUDUSD=X", Some("DEXUSAL")),
+    gm("gmm:rt:US3M", "US 13-week bill", NY, "^IRX", Some("DTB3")),
+    gm("gmm:rt:US5Y", "US 5-year", NY, "^FVX", Some("DGS5")),
+    gm("gmm:rt:US10Y", "US 10-year", NY, "^TNX", Some("DGS10")),
+    gm("gmm:rt:US30Y", "US 30-year", NY, "^TYX", Some("DGS30")),
+    gm("gmm:cr:BTC", "Bitcoin", UTC, "BTC-USD", None),
+    gm("gmm:cr:ETH", "Ether", UTC, "ETH-USD", None),
+    gm("gmm:cr:SOL", "Solana", UTC, "SOL-USD", None),
+    gm("gmm:cr:XRP", "XRP", UTC, "XRP-USD", None),
+    gm("gmm:cr:BNB", "BNB", UTC, "BNB-USD", None),
+    gm("gmm:cr:DOGE", "Dogecoin", UTC, "DOGE-USD", None),
+    gm("gmm:cr:ADA", "Cardano", UTC, "ADA-USD", None),
+    gm("gmm:cr:AVAX", "Avalanche", UTC, "AVAX-USD", None),
+];
+
+const SP: &str = "America/Sao_Paulo";
+const UTC: &str = "UTC";
+
+const fn gm(
+    id: &'static str,
+    name: &'static str,
+    tz: &'static str,
+    yahoo: &'static str,
+    fred: Option<&'static str>,
+) -> IndexSpec {
+    ix(id, name, Region::Global, tz, Some(yahoo), fred)
+}
+
 /// `GRID` "US mega caps": `(instrument id, Yahoo symbol)`.
 pub const GRID_US_MEGA: [(&str, &str); 30] = [
     ("us:AAPL", "AAPL"),

@@ -354,6 +354,15 @@ impl HostRuntimeBuilder {
             Some(macro_gateway(crate::ingest::macro_sync::FRED_ALFRED)?),
             Arc::clone(&vault),
         ));
+        // Parity batch J: the GMM global macro movers board (same connectors).
+        let market_gmm = Arc::new(crate::market::MarketService::new(
+            sentinel_core::shp1::UNIVERSE_GMM_DEFAULT,
+            &crate::market::catalog::GMM_DEFAULT,
+            Arc::clone(&clock),
+            market_yahoo.clone(),
+            Some(macro_gateway(crate::ingest::macro_sync::FRED_ALFRED)?),
+            Arc::clone(&vault),
+        ));
         // Batch F: user state, settings, alerts (personal-use quotes) and the finder.
         let utility_yahoo = market_yahoo.clone();
         // Equities batch C: the same personal-use connectors (one limiter each).
@@ -614,6 +623,7 @@ impl HostRuntimeBuilder {
             ingest,
             market,
             market_glco,
+            market_gmm,
             screener,
             equity,
             market_bars,
@@ -697,6 +707,7 @@ pub struct HostInner {
     pub(crate) ingest: Arc<Ingest>,
     pub(crate) market: Arc<crate::market::MarketService>,
     pub(crate) market_glco: Arc<crate::market::MarketService>,
+    pub(crate) market_gmm: Arc<crate::market::MarketService>,
     pub(crate) screener: Arc<crate::market::screener::ScreenerService>,
     pub(crate) equity: Arc<crate::market::equity::EquityService>,
     pub(crate) market_bars: Arc<crate::market::bars::BarsService>,

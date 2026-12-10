@@ -47,7 +47,9 @@
 //! ```
 
 pub mod bitemporal;
+pub mod breadth_wire;
 pub mod calendar;
+pub mod charts;
 pub mod command_status;
 pub mod commands;
 pub mod corporate_actions;
@@ -159,6 +161,6 @@ mod reexport_tests {
             FreshnessBadge::LIVE_MAX
         );
         assert_eq!(StreamDataset::ALL.len(), 4);
-        assert_eq!(sentinel_core::command_status::PROMOTIONS.len(), 70);
+        assert_eq!(sentinel_core::command_status::PROMOTIONS.len(), 81);
     }
 }

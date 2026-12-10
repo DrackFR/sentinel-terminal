@@ -36,6 +36,7 @@ use crate::datahub::DataHubTopic;
 use crate::error::CoreError;
 use crate::macro_catalog::MacroRegion;
 
+pub use crate::breadth_wire::*;
 pub use crate::derivs_wire::*;
 pub use crate::events_wire::*;
 
@@ -1257,6 +1258,8 @@ pub enum ControlOp {
     NewsSecurity,
     /// `market.events` (SPEC-0021 A7; Desktop only)
     MarketEvents,
+    /// `market.breadth` (parity batch J; Desktop only)
+    MarketBreadth,
     /// `fields.catalog` (batch I; Desktop only)
     FieldsCatalog,
     /// `market.clock` (batch I; Desktop only)
@@ -1271,7 +1274,7 @@ pub enum ControlOp {
 
 impl ControlOp {
     /// Every op, in §4.3.4 table order with the M1 ops after their family.
-    pub const ALL: [Self; 50] = [
+    pub const ALL: [Self; 51] = [
         Self::HealthPing,
         Self::DataHubSubscribe,
         Self::DataHubUnsubscribe,
@@ -1317,6 +1320,7 @@ impl ControlOp {
         Self::MarketPrediction,
         Self::NewsSecurity,
         Self::MarketEvents,
+        Self::MarketBreadth,
         Self::FieldsCatalog,
         Self::MarketClock,
         Self::SnapshotManage,
@@ -1373,6 +1377,7 @@ impl ControlOp {
             Self::MarketPrediction => OP_MARKET_PREDICTION,
             Self::NewsSecurity => OP_NEWS_SECURITY,
             Self::MarketEvents => OP_MARKET_EVENTS,
+            Self::MarketBreadth => OP_MARKET_BREADTH,
             Self::FieldsCatalog => crate::tools::OP_FIELDS_CATALOG,
             Self::MarketClock => crate::tools::OP_MARKET_CLOCK,
             Self::SnapshotManage => crate::tools::OP_SNAPSHOT_MANAGE,
@@ -1432,6 +1437,7 @@ impl ControlOp {
             | Self::MarketPrediction
             | Self::NewsSecurity
             | Self::MarketEvents
+            | Self::MarketBreadth
             | Self::FieldsCatalog
             | Self::MarketClock
             | Self::SnapshotManage
@@ -2332,8 +2338,15 @@ pub const UNIVERSE_WEI_CASH: &str = "WEI.CASH";
 /// The commodities universe of `market.index_snapshot` (SPEC-0021 A3, `GLCO`): front-month
 /// futures.
 pub const UNIVERSE_GLCO_DEFAULT: &str = "GLCO.DEFAULT";
+/// The global macro movers universe (PersonalBB parity batch J, `GMM`): indices, theme
+/// ETFs, commodities, FX, Treasury yields and crypto.
+pub const UNIVERSE_GMM_DEFAULT: &str = "GMM.DEFAULT";
 /// Universes `market.index_snapshot` serves.
-pub const SNAPSHOT_UNIVERSES: [&str; 2] = [UNIVERSE_WEI_CASH, UNIVERSE_GLCO_DEFAULT];
+pub const SNAPSHOT_UNIVERSES: [&str; 3] = [
+    UNIVERSE_WEI_CASH,
+    UNIVERSE_GLCO_DEFAULT,
+    UNIVERSE_GMM_DEFAULT,
+];
 /// Reason of an index row no enabled source can serve (personal-use sources off and no
 /// keyed fallback for that index).
 pub const NO_SOURCE: &str = "NO_SOURCE";
@@ -6268,7 +6281,7 @@ mod m1_tests {
             assert_eq!(ControlOp::from_op(op.as_str()), Some(op));
             assert_eq!(op.to_string(), op.as_str());
         }
-        assert_eq!(seen.len(), 50);
+        assert_eq!(seen.len(), 51);
         assert_eq!(
             ControlOp::DataHubRequestSnapshot.as_str(),
             OP_DATAHUB_REQUEST_SNAPSHOT
@@ -6343,6 +6356,7 @@ mod m1_tests {
                 ControlOp::MarketPrediction,
                 ControlOp::NewsSecurity,
                 ControlOp::MarketEvents,
+                ControlOp::MarketBreadth,
                 ControlOp::FieldsCatalog,
                 ControlOp::MarketClock,
                 ControlOp::SnapshotManage,
@@ -7308,6 +7322,7 @@ mod m1_tests {
                 "market.prediction",
                 "news.security",
                 "market.events",
+                "market.breadth",
                 "fields.catalog",
                 "market.clock",
                 "snapshot.manage",

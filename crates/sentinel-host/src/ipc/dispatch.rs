@@ -6,13 +6,14 @@
 //! accepted only as binary-secret frames; their JSON form is a protocol error.
 
 use sentinel_core::shp1::{
-    authorize_op, BarsReq, BinarySecretReq, CbSnapshotReq, ClientRole, ControlOp, ControlRequest,
-    ControlResponse, CryptoSnapshotReq, DataHubRequestSnapshotDto, DataHubSubscriptionReq,
-    EmptyDto, ErrorPayload, EventsReq, HeatmapReq, HostEvent, IdentityLookupDto, IndexSnapshotReq,
-    IntradayReq, MacroSyncReq, MoversReq, NewsBacklogReq, NewsSecurityReq, PredictionReq,
-    ProviderSetEnabledReq, ProviderStatusDto, QuotaResetProviderReq, RatesReq, TriggerSyncReq,
-    VaultDeleteSecretReq, VaultMetadataDto, FORBIDDEN_ROLE, INVALID_ARGUMENT, INVALID_CREDENTIAL,
-    NOT_AVAILABLE, PROTOCOL_ERROR, STORAGE, VAULT_LOCKED,
+    authorize_op, BarsReq, BinarySecretReq, BreadthReq, CbSnapshotReq, ClientRole, ControlOp,
+    ControlRequest, ControlResponse, CryptoSnapshotReq, DataHubRequestSnapshotDto,
+    DataHubSubscriptionReq, EmptyDto, ErrorPayload, EventsReq, HeatmapReq, HostEvent,
+    IdentityLookupDto, IndexSnapshotReq, IntradayReq, MacroSyncReq, MoversReq, NewsBacklogReq,
+    NewsSecurityReq, PredictionReq, ProviderSetEnabledReq, ProviderStatusDto,
+    QuotaResetProviderReq, RatesReq, TriggerSyncReq, VaultDeleteSecretReq, VaultMetadataDto,
+    FORBIDDEN_ROLE, INVALID_ARGUMENT, INVALID_CREDENTIAL, NOT_AVAILABLE, PROTOCOL_ERROR, STORAGE,
+    VAULT_LOCKED,
 };
 use sentinel_core::shp1::{AllQuotesReq, FxSnapshotReq, OptionChainReq, PerpDetailReq};
 use sentinel_core::ProviderId;
@@ -209,6 +210,8 @@ pub(crate) async fn dispatch_json(host: &HostInner, role: ClientRole, json: &str
             Ok(req) => {
                 let service = if req.universe == sentinel_core::shp1::UNIVERSE_GLCO_DEFAULT {
                     &host.market_glco
+                } else if req.universe == sentinel_core::shp1::UNIVERSE_GMM_DEFAULT {
+                    &host.market_gmm
                 } else {
                     &host.market
                 };
@@ -263,6 +266,13 @@ pub(crate) async fn dispatch_json(host: &HostInner, role: ClientRole, json: &str
         },
         ControlOp::NewsSecurity => match payload::<NewsSecurityReq>(json) {
             Ok(req) => match host.security_news.security(req).await {
+                Ok(resp) => ok(op, &resp),
+                Err((code, message)) => err(code, message),
+            },
+            Err(reply) => reply,
+        },
+        ControlOp::MarketBreadth => match payload::<BreadthReq>(json) {
+            Ok(req) => match host.screener.breadth(req).await {
                 Ok(resp) => ok(op, &resp),
                 Err((code, message)) => err(code, message),
             },
