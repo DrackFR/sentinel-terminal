@@ -2,6 +2,7 @@
 // drawing layer (drawings/layer.ts, frozen contract drawings/layer-types.ts) owns the left toolbar
 // and the drawings. Mode from ctx.invokedCode: G (history, up to 100,000 bars), GIP (1 session of
 // 1-minute bars), GIP5 (5 sessions), the latter two with a forming bar built from live quotes.
+import { tableFromIPC } from "apache-arrow";
 import {
   AreaSeries,
   BarSeries,
@@ -23,7 +24,7 @@ import { decodeQuoteRows } from "../data/arrow";
 import type { QuoteRow } from "../data/arrow";
 import type { DemoHub } from "../data/demo-hub";
 import { demoOhlcv, isDemoFrozen, isDemoStateMode, isIntervalRejection, withDemoFallback } from "../data/demo-hub";
-import { syncDailyBars } from "../data/host-sync";
+import { parseListing, syncDailyBars } from "../data/host-sync";
 import { DATASET_PROFILE, decodeProfile, isNotReady, queryDataset } from "../data/datasets";
 import { demoSecurityByFigi } from "../data/demo-securities";
 import type { FreshnessMeta } from "../data/types";
@@ -97,6 +98,42 @@ export const PNG_CAPTURE_FAILED = "chart capture failed";
 /** Root class while the Panel Host shows its DEMO DATA label: the chart body leaves a free strip
  *  at the bottom for the label, so it never covers the time axis. */
 export const DEMO_STRIP_CLASS = "has-demo-strip";
+
+/** GIP/GIP5 intervals the host serves (SPEC-0011 C2 Amendment). */
+export const GIP_INTERVALS: readonly ChartInterval[] = ["1m", "5m", "15m"];
+export const INTRADAY_OFF_LEAD = "Intraday bars come from a personal-use source.";
+export const INTRADAY_OFF_REST = "Turn on personal-use sources in Settings to draw them.";
+export const INTRADAY_IDENTITY_LEAD = "This listing could not be verified.";
+export const INTRADAY_IDENTITY_REST = "Intraday bars are drawn only for a verified ticker and exchange.";
+export const INTRADAY_UPSTREAM_LEAD = "Intraday bars are unavailable right now.";
+export const INTRADAY_UPSTREAM_REST = "The source did not answer; reload in a minute.";
+
+function intervalSeconds(i: ChartInterval): number {
+  return i === "5m" ? 300 : i === "15m" ? 900 : 60;
+}
+
+/** The `reason` of the host's `sentinel.status` on an intraday answer (null when absent or unreadable). */
+export function intradayStatusReason(buf: ArrayBuffer): string | null {
+  try {
+    if (buf.byteLength === 0) return null;
+    const raw = tableFromIPC(new Uint8Array(buf)).schema.metadata.get("sentinel.status");
+    if (raw === undefined) return null;
+    const j: unknown = JSON.parse(raw);
+    const r = typeof j === "object" && j !== null ? (j as { reason?: unknown }).reason : null;
+    return typeof r === "string" ? r : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The statement for an empty intraday answer, by the host's reason (null = the generic one). */
+export function intradayEmpty(reason: string | null): { lead: string; rest: string } | null {
+  if (reason === "NO_SOURCE" || reason === "OPT_IN_REQUIRED") return { lead: INTRADAY_OFF_LEAD, rest: INTRADAY_OFF_REST };
+  if (reason === "IDENTITY_UNVERIFIED" || reason === "IDENTITY_UNAVAILABLE" || reason === "IDENTITY_MISMATCH")
+    return { lead: INTRADAY_IDENTITY_LEAD, rest: INTRADAY_IDENTITY_REST };
+  if (reason === "UPSTREAM" || reason === "RATE_LIMITED" || reason === "NO_ROUTE") return { lead: INTRADAY_UPSTREAM_LEAD, rest: INTRADAY_UPSTREAM_REST };
+  return null;
+}
 
 export function chartModeOf(ctx: Pick<WidgetMountContext, "invokedCode" | "commandCode">): ChartMode {
   const code = (ctx.invokedCode || ctx.commandCode || "G").toUpperCase();
@@ -504,16 +541,20 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
 
   // ---- state ---------------------------------------------------------------------------------
   let c2: "unknown" | "no" = "unknown";
-  let intervals: ChartInterval[] = mode === "G" ? [...INTERVALS] : ["1m"];
+  // SPEC-0011 C2 Amendment: GIP/GIP5 draw host-served 1m/5m/15m bars (personal use, display-only).
+  let intervals: ChartInterval[] = mode === "G" ? [...INTERVALS] : [...GIP_INTERVALS];
   let interval: ChartInterval = mode === "G" ? "D" : "1m";
   let requestedType: ChartType = "candles";
-  let adjustment: PriceAdjustmentMode = "SplitAdjusted";
+  // Intraday bars are as traded: GIP opens on raw prices.
+  let adjustment: PriceAdjustmentMode = mode === "G" ? "SplitAdjusted" : "Raw";
   let range: ChartRange = defaultRange(mode, interval);
   let active: ActiveIndicator[] = [{ uid: "ind-1", id: "Volume", params: {} }];
   let uidSeq = 1;
   let templateName: string | null = null;
   let linkOn = true;
   let explicitDemo = false;
+  /** GIP: the host's reason for an empty intraday answer (`sentinel.status`), or null. */
+  let intradayReason: string | null = null;
   /** The drawn history came (in part) from a personal-use source: labelled in the title (D5). */
   let personalUse = false;
   let demoShown = false;
@@ -974,7 +1015,10 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
       startNs = endNs - BigInt(step * MAX_BARS) * 1_000_000_000n;
     } else startNs = 0n;
     const base = { kind: "ohlcv" as const, figi, startNs, endNs, mode: adjustment, asOfUtc: new Date(endMs).toISOString() };
-    return want === "D" ? base : { ...base, interval: toOhlcvInterval(want) };
+    if (want === "D") return base;
+    const l = parseListing(symbol);
+    const listing = l !== null && l.exchange !== null ? { ticker: l.ticker, exchange: l.exchange } : undefined;
+    return { ...base, interval: toOhlcvInterval(want), ...(listing !== undefined ? { listing } : {}) };
   };
 
   /** Fetches the history; sets `seen.demo` when any buffer it used is a demo fixture. */
@@ -986,14 +1030,17 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
       return buf;
     };
     if (mode !== "G") {
+      const want = interval;
       try {
-        return decodeOhlcvArrow(await query(request("1m")));
+        const buf = await query(request(want));
+        intradayReason = intradayStatusReason(buf);
+        return decodeOhlcvArrow(buf);
       } catch (err) {
         if (!isIntervalRejection(err)) throw err;
-        // A3.5: GIP keeps its explicit, labelled DEMO history; the forming bar comes from quotes.
+        // A3.5: without a host-served listing GIP keeps its explicit, labelled DEMO history.
         explicitDemo = true;
         showDemo();
-        return decodeOhlcvArrow(demoOhlcv(figi, "1m", { symbol, mode: adjustment }));
+        return decodeOhlcvArrow(demoOhlcv(figi, toOhlcvInterval(want), { symbol, mode: adjustment }));
       }
     }
     const want = interval;
@@ -1065,7 +1112,9 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
     hovering = -1;
     chart.applyOptions({ timeScale: { timeVisible: isIntraday() } } as never);
     drawAll();
-    setStatement("empty", bars.length === 0 && !statements.has("error") ? NO_BARS_LEAD : null, NO_BARS_REST);
+    const why = mode !== "G" && bars.length === 0 ? intradayEmpty(intradayReason) : null;
+    if (why !== null) setStatement("empty", why.lead, why.rest);
+    else setStatement("empty", bars.length === 0 && !statements.has("error") ? NO_BARS_LEAD : null, NO_BARS_REST);
     // An intraday interval the source cannot serve fell back to daily (§4.1 C2): the range default
     // follows the interval actually drawn, so EOD data never opens on a 1D/5D slice of two bars.
     if ((reason !== "mount" && reason !== "adjustment" && reason !== "sync") || interval !== intervalAtStart) {
@@ -1187,7 +1236,8 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
         if (Number.isFinite(prevCumVolume) && r.volume >= prevCumVolume) dv = r.volume - prevCumVolume;
         prevCumVolume = r.volume;
       }
-      const bucket = Math.floor(tsSec / 60) * 60;
+      const step = mode === "G" ? 60 : intervalSeconds(interval);
+      const bucket = Math.floor(tsSec / step) * step;
       const n = buf.n;
       const lastT = n > 0 ? (buf.time[n - 1] ?? Number.NaN) : Number.NaN;
       if (n === 0 || bucket > lastT) {

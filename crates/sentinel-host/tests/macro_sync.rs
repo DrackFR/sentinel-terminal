@@ -2091,3 +2091,74 @@ async fn cmd_ecal_br_calendar_schedule_and_release_evidence_round_trip() {
     }
     assert!(checked_released && checked_upcoming && checked_tba);
 }
+
+/// Integration test for `FOCUS` (BCB Focus screen): one BR sync stores the annual medians of
+/// IPCA, GDP, Selic and USD/BRL per reference year with one vintage per survey date; the
+/// matrix (latest median per year) and the history read obey `known_at <= as_of` (D3).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cmd_focus_annual_medians_by_year_and_history_point_in_time() {
+    let double = Arc::new(BrDouble::default());
+    base_payloads(&double);
+    let screen: [(&str, &str, [f64; 2]); 4] = [
+        ("IPCA", "IPCA", [4.1, 4.0]),
+        ("PIB_Total", "PIB Total", [1.9, 1.8]),
+        ("Selic", "Selic", [12.5, 12.25]),
+        ("Cambio", "Câmbio", [5.6, 5.55]),
+    ];
+    for (_, olinda, [a, b]) in screen {
+        for year in ["2026", "2027", "2028"] {
+            let shift = f64::from(year.parse::<i32>().unwrap() - 2026) / 10.0;
+            double.set(
+                &format!("focus:{olinda}:{year}"),
+                focus(
+                    olinda,
+                    year,
+                    &[("2026-11-27", a + shift), ("2026-12-04", b + shift)],
+                ),
+            );
+        }
+    }
+    let t = boot(NOW, &double).await;
+    let (rows, _) = run(&t, "macro_series", false).await;
+    // 11 monitor rows + 4 indicators x 3 years x 2 surveys (IPCA 2027 is one of them).
+    assert_eq!(rows, 11 + 4 * 3 * 2);
+
+    let store = AnalyticalStore::open(&storage(t.dir.path())).await.unwrap();
+    let pit = |id: String, as_of: &'static str| {
+        let store = &store;
+        async move {
+            let b = store
+                .query_macro_pit_arrow(&PointInTimeQuery {
+                    series_id: SeriesId::new(id.as_str()).unwrap(),
+                    as_of_date: ts(as_of),
+                    start_observation: None,
+                    end_observation: None,
+                    include_preliminary: true,
+                })
+                .await
+                .unwrap();
+            let b = b.record_batch();
+            let v = b
+                .column_by_name("value")
+                .unwrap()
+                .as_any()
+                .downcast_ref::<Float64Array>()
+                .unwrap()
+                .clone();
+            (0..b.num_rows()).map(|i| v.value(i)).collect::<Vec<f64>>()
+        }
+    };
+    for (token, _, [a, b]) in screen {
+        for (k, year) in [2026, 2027, 2028].into_iter().enumerate() {
+            let shift = f64::from(u8::try_from(k).unwrap()) / 10.0;
+            let id = format!("bcb.focus.anuais.{token}.{year}");
+            // History: both surveys, oldest first; the matrix cell is the latest median.
+            let history = pit(id.clone(), NOW).await;
+            assert_eq!(history.len(), 2, "{id}");
+            assert!((history[0] - (a + shift)).abs() < 1e-9, "{id}");
+            assert!((history[1] - (b + shift)).abs() < 1e-9, "{id}");
+            // Nothing before the capture (D3: no look-ahead).
+            assert!(pit(id, "2026-12-11T12:04:59Z").await.is_empty());
+        }
+    }
+}

@@ -49,8 +49,11 @@ export function fetchEconCalendarArrow(args: EconCalendarArrowArgs & { readonly 
 export const SERVED_DATASETS: ReadonlySet<string> = new Set(["ref.profile", "ref.snapshot", "fa.statements", "mkt.index_snapshot", "mkt.bars_sparse",
   "mkt.movers", "mkt.heatmap", "mkt.grid_bars",
   "crypto.snapshot", "crypto.session_ref", "crypto.bars", "news.backlog", "news.sources",
-  "cb.metrics", "cb.decisions", "cb.calendar", "cb.forecasts",
+  "cb.metrics", "cb.decisions", "cb.calendar", "cb.forecasts", "rates.curves",
 ]);
+
+/** Intraday intervals the host serves (`market.intraday`, SPEC-0011 C2 Amendment). */
+export const INTRADAY_SERVED: ReadonlySet<string> = new Set(["1m", "5m", "15m"]);
 
 /**
  * The `ECO` / `ECAL` reads (vertical slice 3) ride the frozen A2 `'analytics'` query kind, so the
@@ -90,7 +93,9 @@ function notReady(component: string): Promise<never> {
 export function queryArrowBatch(request: ArrowQueryRequest): Promise<ArrayBuffer> {
   switch (request.kind) {
     case "ohlcv": {
-      if (request.interval !== undefined && request.interval !== "1d") {
+      const intraday = request.interval !== undefined && request.interval !== "1d";
+      // SPEC-0011 C2 Amendment: the host serves 1m/5m/15m bars of a known listing (display-only).
+      if (intraday && (request.listing === undefined || !INTRADAY_SERVED.has(request.interval ?? ""))) {
         return notReady("fetch_ohlcv_arrow.interval");
       }
       const args: OhlcvArrowArgs = {
@@ -99,6 +104,9 @@ export function queryArrowBatch(request: ArrowQueryRequest): Promise<ArrayBuffer
         endNs: request.endNs.toString(),
         mode: request.mode,
         asOfUtc: request.asOfUtc,
+        ...(intraday && request.listing !== undefined
+          ? { interval: request.interval ?? null, ticker: request.listing.ticker, exchange: request.listing.exchange }
+          : {}),
       };
       return invoke<ArrayBuffer>("fetch_ohlcv_arrow", { args });
     }
