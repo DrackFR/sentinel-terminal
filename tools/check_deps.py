@@ -17,7 +17,7 @@ workspace member declares or transitively pulls a forbidden dependency:
 | sentinel-mcp       | sentinel-core, sentinel-storage                     | UI crates, HTTP clients, HTTP servers            |
 | sentinel-desktop   | sentinel-core, sentinel-storage, sentinel-squant    | HTTP clients, WebSocket clients                  |
 | sentinel-host      | sentinel-core, sentinel-storage, sentinel-providers, | UI crates, HTTP servers                         |
-|                    | sentinel-llm                                        |                                                  |
+|                    | sentinel-llm, sentinel-squant                       |                                                  |
 
 Internal edges are closed-world: every workspace crate that is not listed as allowed
 is forbidden, directly and transitively. The nested ``sentinel-cmd-macro`` crate may
@@ -113,8 +113,10 @@ RULES: dict[str, Rule] = {
     # ADR-0001 / SPEC-0026 §4.1: the out-of-process composition host (leaf root). Direct
     # HTTP-client / WS / DB-driver / chrono declarations are blocked by the SPEC-0026 §6
     # HOST_CARGO_TOML_CLEAN_OK gate (they legitimately reach it through providers/storage).
+    # SQuant SQ-1 (owner decision 2026-12-10): the host links sentinel-squant and supervises
+    # every Python process.
     "sentinel-host": Rule(
-        frozenset({"sentinel-core", "sentinel-storage", "sentinel-providers", "sentinel-llm"}),
+        frozenset({"sentinel-core", "sentinel-storage", "sentinel-providers", "sentinel-llm", "sentinel-squant"}),
         UI_CRATES | HTTP_SERVERS,
     ),
 }
@@ -284,7 +286,7 @@ def self_test() -> int:
             "specta",
             "specta-typescript",
         ],
-        "sentinel-host": ["sentinel-core", "sentinel-storage", "sentinel-providers", "sentinel-llm"],
+        "sentinel-host": ["sentinel-core", "sentinel-storage", "sentinel-providers", "sentinel-llm", "sentinel-squant"],
         "reqwest": ["hyper"],
         "hyper": [],
         "tauri": [],

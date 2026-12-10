@@ -4496,7 +4496,16 @@ dependencies = [
 name = "sentinel-squant"
 version = "0.1.0"
 dependencies = [
+ "jiff 1.1.0",
  "sentinel-core",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

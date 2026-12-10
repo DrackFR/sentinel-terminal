@@ -7,9 +7,26 @@ rust-version.workspace = true
 publish.workspace = true
 
 # Rule S1: depends ONLY on `sentinel-core`; never on providers, storage, llm, extract, mcp,
-# tauri, HTTP clients or DB drivers.
+# tauri, HTTP clients or DB drivers. Python always runs out of process (no pyo3 here).
+# Arrow tables cross the worker channel as opaque Arrow IPC bytes (the Python side and the
+# desktop decode them), so no arrow crate is linked.
 [dependencies]
 sentinel-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+jiff = { version = "1.1", default-features = false, features = ["std"] }
+sha2 = "0.11.3"
+thiserror = "2.0.21"
+tokio = { version = "1.54", features = ["rt", "macros", "process", "io-util", "sync", "time", "fs"] }
+tracing = "0.1.44"
+
+[target.'cfg(windows)'.dependencies]
+# Job Objects for the lean sandbox, wrapped in safe functions in src/sys/windows.rs.
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_JobObjects"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"
+tokio = { version = "1.54", features = ["rt", "rt-multi-thread", "macros", "process", "io-util", "sync", "time"] }
 
 [lints]
 workspace = true

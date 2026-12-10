@@ -1,0 +1,43 @@
+[project]
+name = "squant"
+version = "0.1.0"
+description = "Sentinel SQuant SDK: data access through the Sentinel host, output helpers, worker runtime."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+license = "LicenseRef-Proprietary"
+# Profile `core` (SQuant common brief §2). No GPL/AGPL/LGPL package (Rule S6).
+dependencies = [
+    "numpy>=2.1",
+    "pandas>=2.2",
+    "polars>=1.12",
+    "pyarrow>=18",
+    "duckdb>=1.1",
+    "scipy>=1.14",
+    "statsmodels>=0.14",
+    "scikit-learn>=1.5",
+    "plotly>=5.24",
+]
+
+[project.optional-dependencies]
+# Profile `notebook` = core + these (SQ-3 embeds JupyterLab). Never jupyterlab-lsp /
+# python-lsp-server; no Marimo (ADR-0002).
+notebook = [
+    "jupyter_server>=2.14",
+    "jupyterlab>=4.2,<5",
+    "ipykernel>=6.29",
+    "ipywidgets>=8.1",
+    "voila>=0.5",
+    "bqplot>=0.12",
+    "ipydatagrid>=1.3",
+    "jupytext>=1.16",
+]
+
+[dependency-groups]
+dev = ["pytest>=8.3"]
+
+[build-system]
+requires = ["uv_build>=0.9,<0.14"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
