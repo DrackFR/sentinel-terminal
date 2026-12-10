@@ -18,13 +18,15 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
+use sentinel_core::charts::{breadth_summary, BreadthMember, BreadthSummary};
 use sentinel_core::shp1::{
-    HeatmapReq, HeatmapResp, HeatmapRowDto, IndexRowState, IndexSnapshotReq, IndexSnapshotRowDto,
-    MonitorSourceDto, MoverRowDto, MoversClassDto, MoversReq, MoversResp, HEATMAP_INDICES,
+    BreadthMemberDto, BreadthReq, BreadthResp, BreadthSummaryDto, HeatmapReq, HeatmapResp,
+    HeatmapRowDto, IndexRowState, IndexSnapshotReq, IndexSnapshotRowDto, MonitorSourceDto,
+    MoverRowDto, MoversClassDto, MoversReq, MoversResp, BREADTH_INDICES, HEATMAP_INDICES,
     INVALID_ARGUMENT, MOVERS_MARKETS, NO_SOURCE, UNIVERSE_GLCO_DEFAULT,
 };
 use sentinel_providers::personal::tradingview::{
-    ScanFilter, ScanQuote, ScanRequest, ScanSymbols, TradingViewScanner,
+    Cell, ScanFilter, ScanQuote, ScanRequest, ScanResult, ScanSymbols, TradingViewScanner,
 };
 use tokio::sync::watch;
 
@@ -45,6 +47,8 @@ const MARKET_ROWS: usize = 3_000;
 #[derive(Debug)]
 struct Snapshot {
     quotes: Vec<ScanQuote>,
+    /// The breadth columns of an index's members (breadth keys only).
+    breadth: Vec<BreadthMember>,
     /// The published index's day change (heatmap keys only).
     index_chg: Option<f64>,
     known_at: Timestamp,
@@ -63,6 +67,7 @@ struct Entry {
 enum Key {
     Movers(&'static str),
     Heatmap(&'static str),
+    Breadth(&'static str),
 }
 
 impl Key {
@@ -70,6 +75,7 @@ impl Key {
         match self {
             Self::Movers(m) => format!("movers:{m}"),
             Self::Heatmap(i) => format!("heatmap:{i}"),
+            Self::Breadth(i) => format!("breadth:{i}"),
         }
     }
 }
@@ -210,6 +216,43 @@ impl ScreenerService {
             source,
             index_chg_pct: index_chg,
             rows,
+        })
+    }
+
+    /// Answers `market.breadth` (parity batch J, `BRDTH`).
+    ///
+    /// # Errors
+    /// `(INVALID_ARGUMENT, …)` for a bad request.
+    pub async fn breadth(
+        self: &Arc<Self>,
+        req: BreadthReq,
+    ) -> Result<BreadthResp, (&'static str, &'static str)> {
+        let as_of = req
+            .validate()
+            .map_err(|_| (INVALID_ARGUMENT, "unsupported index or bad as_of"))?;
+        let index = BREADTH_INDICES
+            .iter()
+            .copied()
+            .find(|i| *i == req.index)
+            .ok_or((INVALID_ARGUMENT, "unsupported index"))?;
+        let key = Key::Breadth(index);
+        self.ensure(key).await;
+        let cache = self.lock();
+        let entry = cache.get(&key.name());
+        let (source, snap) = self.source_of(entry, as_of);
+        let (summary, members) = match snap {
+            Some(s) => (
+                Some(summary_dto(&breadth_summary(&s.breadth))),
+                s.breadth.iter().map(member_dto).collect(),
+            ),
+            None => (None, Vec::new()),
+        };
+        Ok(BreadthResp {
+            index: index.to_owned(),
+            refreshing: entry.is_some_and(|e| e.refreshing),
+            source,
+            summary,
+            members,
         })
     }
 
@@ -422,6 +465,35 @@ async fn fetch(
             Ok(Snapshot {
                 known_at: known_at.unwrap_or(started),
                 quotes,
+                breadth: Vec::new(),
+                index_chg: None,
+            })
+        }
+        Key::Breadth(index) => {
+            let (path, set, _, cap) = heatmap_spec(index);
+            let req = ScanRequest {
+                market: path,
+                markets: None,
+                columns: BREADTH_COLUMNS.to_vec(),
+                filters: Vec::new(),
+                sort: Some(("market_cap_basic", true)),
+                limit: cap,
+                usd: false,
+                symbols: Some(ScanSymbols::SymbolSet(set.to_owned())),
+            };
+            let result = scanner
+                .scan(&req)
+                .await
+                .map_err(|e| provider_error_code(&e))?;
+            let members = breadth_members(&result);
+            if members.is_empty() || result.all_null("close") {
+                // The index's symbol set changed: an empty breadth is drift, not data.
+                return Err(sentinel_core::shp1::UPSTREAM);
+            }
+            Ok(Snapshot {
+                known_at: result.captured_at,
+                quotes: Vec::new(),
+                breadth: members,
                 index_chg: None,
             })
         }
@@ -475,9 +547,117 @@ async fn fetch(
             Ok(Snapshot {
                 known_at: known_at.unwrap_or(started),
                 quotes,
+                breadth: Vec::new(),
                 index_chg,
             })
         }
+    }
+}
+
+/// Scanner columns of a breadth member, in [`breadth_members`] order.
+const BREADTH_COLUMNS: [&str; 19] = [
+    "name",
+    "description",
+    "close",
+    "change",
+    "Value.Traded",
+    "high",
+    "low",
+    "SMA20",
+    "SMA50",
+    "SMA200",
+    "price_52_week_high",
+    "price_52_week_low",
+    "High.1M",
+    "Low.1M",
+    "Perf.1M",
+    "Perf.3M",
+    "sector",
+    "volume",
+    "market_cap_basic",
+];
+
+/// The breadth members of a scan (PersonalBB `breadth._member_stats`, from the
+/// screener's own averages and ranges instead of stored bars).
+fn breadth_members(result: &ScanResult) -> Vec<BreadthMember> {
+    let idx: Vec<Option<usize>> = BREADTH_COLUMNS.iter().map(|c| result.col(c)).collect();
+    result
+        .rows
+        .iter()
+        .map(|row| {
+            let cell = |i: usize| idx[i].and_then(|j| row.cells.get(j));
+            let num = |i: usize| cell(i).and_then(Cell::number).filter(|v| v.is_finite());
+            let text = |i: usize| cell(i).and_then(Cell::text).map(str::to_owned);
+            BreadthMember {
+                ticker: text(0).unwrap_or_else(|| {
+                    row.symbol
+                        .split_once(':')
+                        .map_or(row.symbol.clone(), |(_, t)| t.to_owned())
+                }),
+                name: text(1),
+                close: num(2),
+                change_pct: num(3),
+                traded_value: num(4),
+                high: num(5),
+                low: num(6),
+                sma20: num(7),
+                sma50: num(8),
+                sma200: num(9),
+                high_52w: num(10),
+                low_52w: num(11),
+                high_1m: num(12),
+                low_1m: num(13),
+                perf_1m: num(14),
+                perf_3m: num(15),
+                sector: text(16),
+                volume: num(17),
+            }
+        })
+        .collect()
+}
+
+fn summary_dto(s: &BreadthSummary) -> BreadthSummaryDto {
+    BreadthSummaryDto {
+        members: s.members,
+        advancers: s.advancers,
+        decliners: s.decliners,
+        unchanged: s.unchanged,
+        net_advance_ratio: s.net_advance_ratio,
+        above_sma20: s.above_sma20,
+        above_sma50: s.above_sma50,
+        above_sma200: s.above_sma200,
+        new_highs_52w: s.new_highs_52w,
+        new_lows_52w: s.new_lows_52w,
+        new_highs_1m: s.new_highs_1m,
+        new_lows_1m: s.new_lows_1m,
+        up_1m: s.up_1m,
+        up_3m: s.up_3m,
+        up_down_volume: s.up_down_volume,
+        trin: s.trin,
+        mean_change_pct: s.mean_change_pct,
+    }
+}
+
+fn member_dto(m: &BreadthMember) -> BreadthMemberDto {
+    let vs = |avg: Option<f64>| {
+        m.close
+            .zip(avg)
+            .filter(|(_, a)| *a > 0.0)
+            .map(|(c, a)| (c / a - 1.0) * 100.0)
+    };
+    BreadthMemberDto {
+        ticker: m.ticker.clone(),
+        name: m.name.clone(),
+        sector: m.sector.clone(),
+        close: m.close,
+        change_pct: m.change_pct,
+        perf_1m: m.perf_1m,
+        perf_3m: m.perf_3m,
+        vs_sma50_pct: vs(m.sma50),
+        vs_sma200_pct: vs(m.sma200),
+        high_52w: m.high.zip(m.high_52w).is_some_and(|(h, x)| h >= x),
+        low_52w: m.low.zip(m.low_52w).is_some_and(|(l, x)| l <= x),
+        traded_value: m.traded_value,
     }
 }
 

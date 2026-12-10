@@ -354,6 +354,15 @@ impl HostRuntimeBuilder {
             Some(macro_gateway(crate::ingest::macro_sync::FRED_ALFRED)?),
             Arc::clone(&vault),
         ));
+        // Parity batch J: the GMM global macro movers board (same connectors).
+        let market_gmm = Arc::new(crate::market::MarketService::new(
+            sentinel_core::shp1::UNIVERSE_GMM_DEFAULT,
+            &crate::market::catalog::GMM_DEFAULT,
+            Arc::clone(&clock),
+            market_yahoo.clone(),
+            Some(macro_gateway(crate::ingest::macro_sync::FRED_ALFRED)?),
+            Arc::clone(&vault),
+        ));
         // Batch F: user state, settings, alerts (personal-use quotes) and the finder.
         let utility_yahoo = market_yahoo.clone();
         // Equities batch C: the same personal-use connectors (one limiter each).
@@ -640,6 +649,12 @@ impl HostRuntimeBuilder {
             macro_us,
             macro_watermarks,
         }));
+        let tools = Arc::new(crate::tools::ToolsService::new(
+            Arc::clone(&clock),
+            state.clone(),
+            Arc::clone(&ingest),
+            &self.storage.data_root,
+        ));
         let inner = Arc::new(HostInner {
             config: self.config,
             clock,
@@ -653,6 +668,7 @@ impl HostRuntimeBuilder {
             ingest,
             market,
             market_glco,
+            market_gmm,
             screener,
             equity,
             market_bars,
@@ -666,6 +682,7 @@ impl HostRuntimeBuilder {
             perp,
             all_quotes,
             utility,
+            tools,
             prediction,
             events_svc,
             board,
@@ -736,6 +753,7 @@ pub struct HostInner {
     pub(crate) ingest: Arc<Ingest>,
     pub(crate) market: Arc<crate::market::MarketService>,
     pub(crate) market_glco: Arc<crate::market::MarketService>,
+    pub(crate) market_gmm: Arc<crate::market::MarketService>,
     pub(crate) screener: Arc<crate::market::screener::ScreenerService>,
     pub(crate) equity: Arc<crate::market::equity::EquityService>,
     pub(crate) market_bars: Arc<crate::market::bars::BarsService>,
@@ -753,6 +771,7 @@ pub struct HostInner {
     pub(crate) intraday: Arc<crate::market::intraday::IntradayService>,
     pub(crate) rates: Arc<crate::market::rates::RatesService>,
     pub(crate) utility: Arc<crate::utility::UtilityService>,
+    pub(crate) tools: Arc<crate::tools::ToolsService>,
     shutdown_tx: watch::Sender<bool>,
     parquet_root: PathBuf,
     #[cfg(sentinel_has_rosetta)]

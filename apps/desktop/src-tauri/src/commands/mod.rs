@@ -6,6 +6,7 @@
 
 pub mod board;
 pub mod byok;
+pub mod charts;
 pub mod datahub;
 pub mod derivs;
 pub mod equity;

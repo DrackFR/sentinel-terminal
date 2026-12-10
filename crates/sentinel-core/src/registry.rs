@@ -69,28 +69,28 @@ pub struct Calc;
 #[sentinel_cmd(code = "CHANGE", domain = "CoreNavigation", status = "Implemented")]
 pub struct Change;
 
-#[sentinel_cmd(code = "FAV", domain = "CoreNavigation", status = "Planned")]
+#[sentinel_cmd(code = "FAV", domain = "CoreNavigation", status = "Implemented")]
 pub struct Fav;
 
-#[sentinel_cmd(code = "RTN", domain = "CoreNavigation", status = "Planned")]
+#[sentinel_cmd(code = "RTN", domain = "CoreNavigation", status = "Implemented")]
 pub struct Rtn;
 
-#[sentinel_cmd(code = "SNAP", domain = "CoreNavigation", status = "Planned")]
+#[sentinel_cmd(code = "SNAP", domain = "CoreNavigation", status = "Implemented")]
 pub struct Snap;
 
-#[sentinel_cmd(code = "CLOCK", domain = "CoreNavigation", status = "Planned")]
+#[sentinel_cmd(code = "CLOCK", domain = "CoreNavigation", status = "Implemented")]
 pub struct Clock;
 
-#[sentinel_cmd(code = "IMPORT", domain = "CoreNavigation", status = "Planned")]
+#[sentinel_cmd(code = "IMPORT", domain = "CoreNavigation", status = "Implemented")]
 pub struct Import;
 
-#[sentinel_cmd(code = "XL", domain = "CoreNavigation", status = "Planned")]
+#[sentinel_cmd(code = "XL", domain = "CoreNavigation", status = "Implemented")]
 pub struct Xl;
 
-#[sentinel_cmd(code = "FLDS", domain = "CoreNavigation", status = "Planned")]
+#[sentinel_cmd(code = "FLDS", domain = "CoreNavigation", status = "Implemented")]
 pub struct Flds;
 
-#[sentinel_cmd(code = "HOME", domain = "CoreNavigation", status = "Planned")]
+#[sentinel_cmd(code = "HOME", domain = "CoreNavigation", status = "Implemented")]
 pub struct Home;
 
 #[sentinel_cmd(code = "TV", domain = "CoreNavigation", status = "Planned")]
@@ -240,10 +240,10 @@ pub struct G;
 #[sentinel_cmd(code = "GIP", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Gip;
 
-#[sentinel_cmd(code = "GN", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "GN", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Gn;
 
-#[sentinel_cmd(code = "HMS", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "HMS", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Hms;
 
 #[sentinel_cmd(code = "HP", domain = "ChartingQuantStats", status = "Implemented")]
@@ -252,28 +252,28 @@ pub struct Hp;
 #[sentinel_cmd(code = "BETA", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Beta;
 
-#[sentinel_cmd(code = "HRH", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "HRH", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Hrh;
 
-#[sentinel_cmd(code = "GV", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "GV", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Gv;
 
-#[sentinel_cmd(code = "GR", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "GR", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Gr;
 
-#[sentinel_cmd(code = "GG", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "GG", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Gg;
 
 #[sentinel_cmd(code = "GRID", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Grid;
 
-#[sentinel_cmd(code = "GLIB", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "GLIB", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Glib;
 
-#[sentinel_cmd(code = "SEAS", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "SEAS", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Seas;
 
-#[sentinel_cmd(code = "CIX", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "CIX", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Cix;
 
 #[sentinel_cmd(code = "CORR", domain = "ChartingQuantStats", status = "Planned")]
@@ -343,7 +343,11 @@ pub struct Obt;
 )]
 pub struct Qm;
 
-#[sentinel_cmd(code = "WL", domain = "MarketSurveillanceMacro", status = "Planned")]
+#[sentinel_cmd(
+    code = "WL",
+    domain = "MarketSurveillanceMacro",
+    status = "Implemented"
+)]
 pub struct Wl;
 
 #[sentinel_cmd(
@@ -377,7 +381,11 @@ pub struct Wei;
 #[sentinel_cmd(code = "WEIF", domain = "MarketSurveillanceMacro", status = "Planned")]
 pub struct Weif;
 
-#[sentinel_cmd(code = "MKT", domain = "MarketSurveillanceMacro", status = "Planned")]
+#[sentinel_cmd(
+    code = "MKT",
+    domain = "MarketSurveillanceMacro",
+    status = "Implemented"
+)]
 pub struct Mkt;
 
 #[sentinel_cmd(
@@ -421,10 +429,18 @@ pub struct Cot;
 #[sentinel_cmd(code = "MAP", domain = "MarketSurveillanceMacro", status = "Planned")]
 pub struct Map;
 
-#[sentinel_cmd(code = "BRDTH", domain = "MarketSurveillanceMacro", status = "Planned")]
+#[sentinel_cmd(
+    code = "BRDTH",
+    domain = "MarketSurveillanceMacro",
+    status = "Implemented"
+)]
 pub struct Brdth;
 
-#[sentinel_cmd(code = "GMM", domain = "MarketSurveillanceMacro", status = "Planned")]
+#[sentinel_cmd(
+    code = "GMM",
+    domain = "MarketSurveillanceMacro",
+    status = "Implemented"
+)]
 pub struct Gmm;
 
 #[sentinel_cmd(

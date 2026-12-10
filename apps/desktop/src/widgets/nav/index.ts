@@ -4,6 +4,7 @@
 import type { WidgetMountContext, WidgetRegistration } from "../../registry/contracts";
 import { registerHostServices } from "../../shell/host-services";
 import { createNavApi, type NavApi } from "./api";
+import { createHostUserState } from "./host-user-state";
 import { startAlertNotifier } from "./notifier";
 import {
   mountAlertsWith,
@@ -38,7 +39,9 @@ export const WIDGET_REGISTRATIONS: readonly WidgetRegistration[] = [
 ];
 
 // WS saved workspaces and the AL notifier run in the shell; they reach the host through this pack.
+let hostUserState: ReturnType<typeof createHostUserState> | undefined;
 registerHostServices({
   layoutStore: () => createNavApi(),
+  userState: () => (hostUserState ??= createHostUserState(createNavApi())),
   startAlertNotifier: (o) => startAlertNotifier(createNavApi(), o),
 });

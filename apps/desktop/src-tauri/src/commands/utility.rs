@@ -1,6 +1,7 @@
 //! Core navigation and utility bridge (batch F): one control command that forwards an
 //! allow-listed host op (`app.info`, `app.settings`, `user.state`, `alerts.manage`,
-//! `security.search`, `provider.list_status`) with its JSON payload and returns the host's
+//! `security.search`, `provider.list_status`, and the batch I tools `fields.catalog`,
+//! `market.clock`, `snapshot.manage`, `table.export`, `prices.import`) with its JSON payload and returns the host's
 //! JSON answer. Rule S4: the host owns the state; this module only validates and routes.
 
 use sentinel_core::shp1::ControlOp;
@@ -10,13 +11,18 @@ use crate::ipc_error::IpcError;
 use crate::state::AppState;
 
 /// Host ops this bridge forwards.
-pub const UTILITY_OPS: [ControlOp; 6] = [
+pub const UTILITY_OPS: [ControlOp; 11] = [
     ControlOp::AppInfo,
     ControlOp::AppSettings,
     ControlOp::UserState,
     ControlOp::AlertsManage,
     ControlOp::SecuritySearch,
     ControlOp::ProviderListStatus,
+    ControlOp::FieldsCatalog,
+    ControlOp::MarketClock,
+    ControlOp::SnapshotManage,
+    ControlOp::TableExport,
+    ControlOp::PricesImport,
 ];
 
 /// Largest payload accepted (a workspace layout plus envelope).
@@ -65,6 +71,10 @@ mod tests {
     fn only_allow_listed_ops_pass() {
         assert_eq!(utility_op("user.state").ok(), Some(ControlOp::UserState));
         assert_eq!(utility_op("app.info").ok(), Some(ControlOp::AppInfo));
+        assert_eq!(
+            utility_op("prices.import").ok(),
+            Some(ControlOp::PricesImport)
+        );
         for refused in [
             "vault.lock",
             "host.shutdown",

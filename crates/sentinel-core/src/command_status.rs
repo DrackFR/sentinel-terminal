@@ -62,16 +62,29 @@ use crate::commands::CommandStatus;
 /// Yahoo months and brapi Pro B3 settlements; `FUTOPT` and `OPTA` (B3 options via brapi Pro, US
 /// via personal-use Yahoo); `VXC` (Cboe CFE settlements); `DSET` (DBnomics); `DEFI` (DefiLlama);
 /// `COT` (CFTC); `FG` (alternative.me). B3 options also feed `OMON`, `OVD` and `OVME`.
+/// PersonalBB parity batch J (charts and breadth): `SEAS`, `HRH`, `GV`, `GG`, `GR`, `HMS`,
+/// `CIX` and `GN` over the stored daily bars (`sentinel_core::charts`, split-like moves
+/// neutralised; `GN` adds the personal-use security news); `BRDTH` reads an index's members
+/// from the personal-use screener (`market.breadth`); `GMM` ranks the `GMM.DEFAULT` snapshot
+/// (personal-use Yahoo, keyed FRED EOD fallback); `HOME` composes the host's monitors.
+/// Shell and tools batch I (PersonalBB parity): `FAV`, `RTN`, `GLIB` and `WL` keep their
+/// documents in the host's `user.state`; `SNAP` hashes panel tables, `XL` writes them as
+/// spreadsheet files, `FLDS` is the field dictionary, `CLOCK` the market calendars' clocks,
+/// `IMPORT` reads COTAHIST files the user dropped in the import folder, and `MKT` boards the
+/// WEI / GLCO snapshots and the Treasury curve.
 pub const PROMOTIONS: &[(&str, CommandStatus)] = &[
     ("AL", CommandStatus::Implemented),
     ("ALLQ", CommandStatus::Implemented),
     ("ANR", CommandStatus::Implemented),
     ("BETA", CommandStatus::Implemented),
+    ("BRDTH", CommandStatus::Implemented),
     ("CALC", CommandStatus::Implemented),
     ("CENB", CommandStatus::Implemented),
     ("CF", CommandStatus::Implemented),
     ("CFVL", CommandStatus::Implemented),
     ("CHANGE", CommandStatus::Implemented),
+    ("CIX", CommandStatus::Implemented),
+    ("CLOCK", CommandStatus::Implemented),
     ("CMD", CommandStatus::Implemented),
     ("COMM", CommandStatus::Implemented),
     ("CONNECT", CommandStatus::Implemented),
@@ -91,27 +104,40 @@ pub const PROMOTIONS: &[(&str, CommandStatus)] = &[
     ("ERN", CommandStatus::Implemented),
     ("EVT", CommandStatus::Implemented),
     ("FA", CommandStatus::Implemented),
+    ("FAV", CommandStatus::Implemented),
     ("FG", CommandStatus::Implemented),
+    ("FLDS", CommandStatus::Implemented),
     ("FOCUS", CommandStatus::Implemented),
     ("FUTOPT", CommandStatus::Implemented),
     ("FX", CommandStatus::Implemented),
     ("G", CommandStatus::Implemented),
     ("GC", CommandStatus::Implemented),
+    ("GG", CommandStatus::Implemented),
     ("GICS", CommandStatus::Implemented),
     ("GIP", CommandStatus::Implemented),
     ("GLCO", CommandStatus::Implemented),
+    ("GLIB", CommandStatus::Implemented),
+    ("GMM", CommandStatus::Implemented),
+    ("GN", CommandStatus::Implemented),
+    ("GR", CommandStatus::Implemented),
     ("GRID", CommandStatus::Implemented),
+    ("GV", CommandStatus::Implemented),
     ("HALT", CommandStatus::Implemented),
     ("HDS", CommandStatus::Implemented),
     ("HELP", CommandStatus::Implemented),
+    ("HMS", CommandStatus::Implemented),
+    ("HOME", CommandStatus::Implemented),
     ("HP", CommandStatus::Implemented),
+    ("HRH", CommandStatus::Implemented),
     ("HYPE", CommandStatus::Implemented),
     ("IMAP", CommandStatus::Implemented),
+    ("IMPORT", CommandStatus::Implemented),
     ("IPO", CommandStatus::Implemented),
     ("KALSHI", CommandStatus::Implemented),
     ("KEYS", CommandStatus::Implemented),
     ("KPI", CommandStatus::Implemented),
     ("MECO", CommandStatus::Implemented),
+    ("MKT", CommandStatus::Implemented),
     ("MOST", CommandStatus::Implemented),
     ("N", CommandStatus::Implemented),
     ("NOTE", CommandStatus::Implemented),
@@ -122,9 +148,12 @@ pub const PROMOTIONS: &[(&str, CommandStatus)] = &[
     ("POLY", CommandStatus::Implemented),
     ("QM", CommandStatus::Implemented),
     ("RA", CommandStatus::Implemented),
+    ("RTN", CommandStatus::Implemented),
+    ("SEAS", CommandStatus::Implemented),
     ("SECF", CommandStatus::Implemented),
     ("SET", CommandStatus::Implemented),
     ("SI", CommandStatus::Implemented),
+    ("SNAP", CommandStatus::Implemented),
     ("STAT", CommandStatus::Implemented),
     ("TAS", CommandStatus::Implemented),
     ("TOP", CommandStatus::Implemented),
@@ -132,7 +161,9 @@ pub const PROMOTIONS: &[(&str, CommandStatus)] = &[
     ("VXC", CommandStatus::Implemented),
     ("WEI", CommandStatus::Implemented),
     ("WIRP", CommandStatus::Implemented),
+    ("WL", CommandStatus::Implemented),
     ("WS", CommandStatus::Implemented),
+    ("XL", CommandStatus::Implemented),
 ];
 
 /// Status of a canonical code (`Planned` when absent). Const, allocation-free.
@@ -201,11 +232,14 @@ mod tests {
                 ("ALLQ", CommandStatus::Implemented),
                 ("ANR", CommandStatus::Implemented),
                 ("BETA", CommandStatus::Implemented),
+                ("BRDTH", CommandStatus::Implemented),
                 ("CALC", CommandStatus::Implemented),
                 ("CENB", CommandStatus::Implemented),
                 ("CF", CommandStatus::Implemented),
                 ("CFVL", CommandStatus::Implemented),
                 ("CHANGE", CommandStatus::Implemented),
+                ("CIX", CommandStatus::Implemented),
+                ("CLOCK", CommandStatus::Implemented),
                 ("CMD", CommandStatus::Implemented),
                 ("COMM", CommandStatus::Implemented),
                 ("CONNECT", CommandStatus::Implemented),
@@ -225,27 +259,40 @@ mod tests {
                 ("ERN", CommandStatus::Implemented),
                 ("EVT", CommandStatus::Implemented),
                 ("FA", CommandStatus::Implemented),
+                ("FAV", CommandStatus::Implemented),
                 ("FG", CommandStatus::Implemented),
+                ("FLDS", CommandStatus::Implemented),
                 ("FOCUS", CommandStatus::Implemented),
                 ("FUTOPT", CommandStatus::Implemented),
                 ("FX", CommandStatus::Implemented),
                 ("G", CommandStatus::Implemented),
                 ("GC", CommandStatus::Implemented),
+                ("GG", CommandStatus::Implemented),
                 ("GICS", CommandStatus::Implemented),
                 ("GIP", CommandStatus::Implemented),
                 ("GLCO", CommandStatus::Implemented),
+                ("GLIB", CommandStatus::Implemented),
+                ("GMM", CommandStatus::Implemented),
+                ("GN", CommandStatus::Implemented),
+                ("GR", CommandStatus::Implemented),
                 ("GRID", CommandStatus::Implemented),
+                ("GV", CommandStatus::Implemented),
                 ("HALT", CommandStatus::Implemented),
                 ("HDS", CommandStatus::Implemented),
                 ("HELP", CommandStatus::Implemented),
+                ("HMS", CommandStatus::Implemented),
+                ("HOME", CommandStatus::Implemented),
                 ("HP", CommandStatus::Implemented),
+                ("HRH", CommandStatus::Implemented),
                 ("HYPE", CommandStatus::Implemented),
                 ("IMAP", CommandStatus::Implemented),
+                ("IMPORT", CommandStatus::Implemented),
                 ("IPO", CommandStatus::Implemented),
                 ("KALSHI", CommandStatus::Implemented),
                 ("KEYS", CommandStatus::Implemented),
                 ("KPI", CommandStatus::Implemented),
                 ("MECO", CommandStatus::Implemented),
+                ("MKT", CommandStatus::Implemented),
                 ("MOST", CommandStatus::Implemented),
                 ("N", CommandStatus::Implemented),
                 ("NOTE", CommandStatus::Implemented),
@@ -256,9 +303,12 @@ mod tests {
                 ("POLY", CommandStatus::Implemented),
                 ("QM", CommandStatus::Implemented),
                 ("RA", CommandStatus::Implemented),
+                ("RTN", CommandStatus::Implemented),
+                ("SEAS", CommandStatus::Implemented),
                 ("SECF", CommandStatus::Implemented),
                 ("SET", CommandStatus::Implemented),
                 ("SI", CommandStatus::Implemented),
+                ("SNAP", CommandStatus::Implemented),
                 ("STAT", CommandStatus::Implemented),
                 ("TAS", CommandStatus::Implemented),
                 ("TOP", CommandStatus::Implemented),
@@ -266,10 +316,12 @@ mod tests {
                 ("VXC", CommandStatus::Implemented),
                 ("WEI", CommandStatus::Implemented),
                 ("WIRP", CommandStatus::Implemented),
+                ("WL", CommandStatus::Implemented),
                 ("WS", CommandStatus::Implemented),
+                ("XL", CommandStatus::Implemented),
             ]
         );
-        assert_eq!(status_of("WL"), CommandStatus::Planned);
+        assert_eq!(status_of("ENT"), CommandStatus::Planned);
     }
 
     #[test]
@@ -291,9 +343,9 @@ mod tests {
         assert_eq!(lookup(TABLE, "G"), CommandStatus::BackendOnly);
         assert_eq!(lookup(TABLE, "KEYS"), CommandStatus::BlockedByKey);
         assert_eq!(lookup(TABLE, "des"), CommandStatus::Planned);
-        assert_eq!(lookup(TABLE, "GG"), CommandStatus::Planned);
+        assert_eq!(lookup(TABLE, "MT5"), CommandStatus::Planned);
         assert_eq!(lookup(TABLE, ""), CommandStatus::Planned);
         assert_eq!(status_of("DES"), CommandStatus::Implemented);
-        assert_eq!(status_of("GG"), CommandStatus::Planned);
+        assert_eq!(status_of("MT5"), CommandStatus::Planned);
     }
 }

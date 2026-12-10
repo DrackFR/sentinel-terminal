@@ -65,7 +65,7 @@ pub fn snapshot_request(args: &DatasetArrowArgs) -> Result<IndexSnapshotReq, Ipc
     if !SNAPSHOT_UNIVERSES.contains(&args.key.as_str()) {
         return Err(IpcError::invalid_argument(
             "key",
-            "must be WEI.CASH or GLCO.DEFAULT",
+            "must be WEI.CASH, GLCO.DEFAULT or GMM.DEFAULT",
         ));
     }
     if let Some(name) = args

@@ -53,6 +53,19 @@ pub fn is_split_like(ratio: f64) -> bool {
     })
 }
 
+/// The exact split ratio (`k` or `1/k`) a split-like `ratio` is closest to; `None` when
+/// `ratio` is not split-like ([`is_split_like`]).
+#[must_use]
+pub fn nearest_split_ratio(ratio: f64) -> Option<f64> {
+    if !is_split_like(ratio) {
+        return None;
+    }
+    SPLIT_RATIOS
+        .iter()
+        .flat_map(|&k| [k, 1.0 / k])
+        .min_by(|a, b| ((ratio - a) / a).abs().total_cmp(&((ratio - b) / b).abs()))
+}
+
 /// Sorted, de-duplicated (first close per date kept), positive finite closes.
 fn clean(closes: &[(Date, f64)]) -> Vec<(Date, f64)> {
     let mut v: Vec<(Date, f64)> = closes
