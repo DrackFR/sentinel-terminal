@@ -18,6 +18,7 @@
 //! **Identity (Rule D1).** Issuer rows are keyed by official registry identifiers only
 //! ([`IssuerId`]: SEC CIK or CNPJ), never by a ticker.
 
+pub mod analytics;
 pub mod arrow;
 pub mod lines;
 pub mod period;
@@ -29,6 +30,10 @@ use thiserror::Error;
 
 use crate::{Cnpj, CoreError, SecCik};
 
+pub use analytics::{
+    build_kpis, build_metrics, filings_schema, kpi_schema, list_filings, MetricSet, UNIT_MULTIPLE,
+    UNIT_PCT, UNIT_PRICE,
+};
 pub use arrow::{
     company_profiles_schema, fa_statement_schema, fundamental_facts_schema, issuer_links_schema,
     ref_snapshot_schema, stored_schema, Fact, COMPANY_PROFILES_DATASET, FACTS_DATASET, INGESTED_AT,

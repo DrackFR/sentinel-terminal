@@ -65,6 +65,7 @@ pub mod news;
 pub mod ohlcv;
 pub mod provider;
 pub mod registry;
+pub mod returns;
 pub mod rosetta;
 pub mod shp1;
 
