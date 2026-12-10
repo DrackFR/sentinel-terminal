@@ -23,23 +23,28 @@ function sourceFiles(): { rel: string; text: string }[] {
 const foreign = (rel: string): boolean => /^(ipc|widgets)\//.test(rel);
 const prod = () => sourceFiles().filter((f) => !f.rel.startsWith("__tests__/") && !foreign(f.rel));
 
-describe("design tokens (UI 2.0)", () => {
+describe("design tokens (UI 2.0, v2 look 2026-12-10)", () => {
   const tokens = fs.readFileSync(new URL("styles/tokens.css", srcDir), "utf-8");
 
   it.each([
-    ["--bg", "#000000"], ["--surface", "#0a0a0b"], ["--surface-2", "#111113"], ["--surface-3", "#18181b"],
-    ["--text-strong", "#ffffff"], ["--text", "#ededee"], ["--accent", "#78aaff"],
-    ["--up", "#4cc38a"], ["--down", "#e5484d"], ["--warn", "#d6a64a"],
+    ["--bg", "#000000"], ["--surface", "#121212"], ["--surface-2", "#1c1c1c"], ["--line", "#262626"],
+    ["--text-strong", "#ffffff"], ["--text", "#e8e8e8"], ["--text-muted", "#8f8f8f"], ["--select", "#2f6fe0"],
+    ["--up", "#55b98a"], ["--down", "#ee5c63"], ["--warn", "#f2a541"], ["--highlight", "#c4502b"],
+    ["--tag-t-bg", "#1d1d1d"], ["--tag-c-bg", "#10281b"], ["--tag-a-bg", "#101e37"], ["--tag-f-bg", "#2e1e07"],
   ])("%s = %s", (name, value) => {
     expect(tokens).toMatch(new RegExp(`${name}:\\s*${value};`, "i"));
   });
 
-  it("defines the UI 2.0 typography tokens and tabular figures, and no mono token", () => {
+  it("defines the typography tokens, the six font roles over the bundled mono stack, and tabular figures", () => {
     for (const name of ["--font-display", "--font-ui", "--font-chip", "--fs-micro", "--fs-label", "--fs-data", "--fs-title", "--row-h"]) {
       expect(tokens).toContain(`${name}:`);
     }
+    for (const role of ["body", "head", "num", "cmd", "fixed", "prose"]) {
+      expect(tokens).toContain(`--font-${role}: ;`);
+      expect(tokens).toContain(`--stack-${role}: var(--font-${role})`);
+    }
+    expect(tokens).toContain('--stack-base: "JetBrains Mono"');
     expect(tokens).toContain("--numeric: tabular-nums;");
-    expect(tokens).not.toContain("--font-mono");
   });
 });
 
@@ -97,8 +102,10 @@ function declValues(text: string, prop: string): string[] {
 describe("UI 2.0 static style rules (SPEC-0020 §4.1)", () => {
   const css = () => prod().filter((f) => f.rel.endsWith(".css") && f.rel !== "styles/tokens.css");
 
-  it("rule 2: every font-family is a var(--font-display|--font-ui|--font-chip); no monospace anywhere", () => {
-    const bad = css().filter((f) => declValues(f.text, "font-family").some((v) => !/^var\(--font-(display|ui|chip)\)$/.test(v)));
+  it("rule 2: every font-family is a font token or a role stack; face names only in tokens.css and the font modules", () => {
+    const bad = css().filter((f) =>
+      declValues(f.text, "font-family").some((v) => !/^var\(--(font-(display|ui|chip)|stack-(body|head|num|cmd|fixed|prose))\)$/.test(v)),
+    );
     expect(bad.map((f) => f.rel)).toEqual([]);
     // SPEC-0020 A6.3: only the exact mapping of the viewer's --psp-interface-monospace--font-family to var(--font-ui)
     // in ui/engines/perspective.{css,ts} is removed before matching, exactly as in NO_MONOSPACE_OK (§6).
@@ -111,7 +118,10 @@ describe("UI 2.0 static style rules (SPEC-0020 §4.1)", () => {
       const ok = exempt[f.rel];
       return ok === undefined ? body : body.replace(ok, "");
     };
-    expect(prod().filter((f) => /monospace|JetBrains|--font-mono/.test(text(f))).map((f) => f.rel)).toEqual([]);
+    // v2 (2026-12-10): the bundled mono face is the default; it is named only by the tokens, the font registration
+    // and the FONTS availability probe (generic families).
+    const faceOk = new Set(["styles/tokens.css", "styles/fonts.ts", "appearance/fonts.ts"]);
+    expect(prod().filter((f) => !faceOk.has(f.rel) && /monospace|JetBrains|--font-mono/.test(text(f))).map((f) => f.rel)).toEqual([]);
   });
 
   it("rule 3: every font-size is a var(--fs-*) or inherit", () => {
