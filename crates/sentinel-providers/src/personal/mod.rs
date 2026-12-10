@@ -32,6 +32,9 @@ pub fn bundled_personal_manifests() -> Result<Vec<ProviderManifest>, ProviderErr
         .collect()
 }
 
+/// `false` in a distributed build: personal-use sources can never be enabled there.
+pub const PERSONAL_USE_ALLOWED: bool = !cfg!(feature = "distributed");
+
 /// Registers all personal-use providers into `registry`.
 ///
 /// In a `--features distributed` build this is a no-op (personal-use sources are never

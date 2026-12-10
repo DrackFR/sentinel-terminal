@@ -329,6 +329,40 @@ pub(crate) async fn dispatch_json(host: &HostInner, role: ClientRole, json: &str
             }
             Err(reply) => reply,
         },
+        ControlOp::AppInfo => match payload::<sentinel_core::utility::AppInfoReq>(json) {
+            Ok(req) => ok(op, &host.utility.app_info(req)),
+            Err(reply) => reply,
+        },
+        ControlOp::AppSettings => match payload::<sentinel_core::utility::AppSettingsReq>(json) {
+            Ok(req) => match host.utility.settings(req).await {
+                Ok(resp) => ok(op, &resp),
+                Err((code, message)) => err(code, message),
+            },
+            Err(reply) => reply,
+        },
+        ControlOp::UserState => match payload::<sentinel_core::utility::UserStateReq>(json) {
+            Ok(req) => match host.utility.user_state(req).await {
+                Ok(resp) => ok(op, &resp),
+                Err((code, message)) => err(code, message),
+            },
+            Err(reply) => reply,
+        },
+        ControlOp::AlertsManage => match payload::<sentinel_core::utility::AlertsReq>(json) {
+            Ok(req) => match host.utility.alerts(req).await {
+                Ok(resp) => ok(op, &resp),
+                Err((code, message)) => err(code, message),
+            },
+            Err(reply) => reply,
+        },
+        ControlOp::SecuritySearch => {
+            match payload::<sentinel_core::utility::SecuritySearchReq>(json) {
+                Ok(req) => match host.utility.search(req).await {
+                    Ok(resp) => ok(op, &resp),
+                    Err((code, message)) => err(code, message),
+                },
+                Err(reply) => reply,
+            }
+        }
         ControlOp::VaultUnlock | ControlOp::VaultPutSecret => {
             protocol_error("secret ops need a binary-secret frame")
         }

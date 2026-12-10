@@ -67,6 +67,7 @@ pub mod provider;
 pub mod registry;
 pub mod rosetta;
 pub mod shp1;
+pub mod utility;
 
 pub use sentinel_cmd_macro::sentinel_cmd;
 

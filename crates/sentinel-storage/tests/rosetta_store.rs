@@ -83,7 +83,7 @@ fn synth_lei(n: u64) -> Lei {
 
 #[tokio::test]
 async fn migration_applies_to_fresh_and_v1_databases() {
-    // 1. Fresh DB -> user_version == 3 (0003_rosetta_entity_master.sql)
+    // 1. Fresh DB -> user_version == 4 (0004_user_state.sql)
     let dir_fresh = tempfile::tempdir().unwrap();
     let cfg_fresh = StorageConfig::for_test(dir_fresh.path());
     let store = StateStore::open(&cfg_fresh).await.unwrap();
@@ -93,9 +93,9 @@ async fn migration_applies_to_fresh_and_v1_databases() {
         .unwrap()
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(ver, 3);
+    assert_eq!(ver, 4);
 
-    // 2. Existing v1 DB with rows -> upgrades cleanly to v3 preserving existing rows
+    // 2. Existing v1 DB with rows -> upgrades cleanly to v4 preserving existing rows
     let dir_v1 = tempfile::tempdir().unwrap();
     let cfg_v1 = StorageConfig::for_test(dir_v1.path());
     std::fs::create_dir_all(cfg_v1.sqlite_path.parent().unwrap()).unwrap();
@@ -116,7 +116,7 @@ async fn migration_applies_to_fresh_and_v1_databases() {
         .unwrap()
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(ver_v1, 3);
+    assert_eq!(ver_v1, 4);
 }
 
 #[tokio::test]
@@ -1575,7 +1575,7 @@ async fn open_read_only_never_migrates_an_existing_database() {
     );
     drop(reader);
     assert_eq!(schema_fingerprint(&cfg.sqlite_path), before);
-    assert_eq!(before.0, 3);
+    assert_eq!(before.0, 4);
 }
 
 /// Item 7f (SA-4): exact multi-composite candidates, Verified before Pending, unknown MIC →
