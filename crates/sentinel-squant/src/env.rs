@@ -419,6 +419,7 @@ impl UvProvisioner {
         cmd.arg("sync").arg("--project").arg(project.dir()).args([
             "--frozen",
             "--no-dev",
+            "--compile-bytecode",
             "--color",
             "never",
             "--python",
@@ -481,6 +482,7 @@ impl UvProvisioner {
 pub struct ProgressParser {
     total: Option<u64>,
     installed: u64,
+    last_pct: u8,
 }
 
 fn first_number(line: &str) -> Option<u64> {
@@ -513,9 +515,11 @@ impl ProgressParser {
         } else {
             return None;
         };
+        // uv prints the summary line before the per-package lines: never go backwards.
+        self.last_pct = self.last_pct.max(pct);
         Some(ProvisionEvent {
             phase: phase.into(),
-            pct,
+            pct: self.last_pct,
             message,
         })
     }

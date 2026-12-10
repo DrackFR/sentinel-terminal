@@ -216,6 +216,12 @@ def main() -> None:
     channel = Channel(inp, out)
     set_channel(channel)
     guard.install()
+    # Warm the heavy imports before reporting ready, so the first job does not pay for them.
+    for name in ("pyarrow", "pandas"):
+        try:
+            importlib.import_module(name)
+        except ImportError:
+            pass
     channel.send({"t": "ready", "pid": os.getpid(), "python": platform.python_version()})
     while True:
         frame: Optional[tuple[dict, bytes]] = channel.recv()

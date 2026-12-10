@@ -278,6 +278,35 @@ impl WorkerPool {
         })
     }
 
+    /// Starts one worker ahead of demand (warm pool) when no worker is idle and a slot is
+    /// free; a no-op otherwise. Start-up errors are logged and the slot released.
+    pub fn prestart(&self) {
+        let inner = Arc::clone(&self.inner);
+        {
+            let mut st = inner.lock();
+            if inner.closed.load(Ordering::SeqCst)
+                || !st.idle.is_empty()
+                || st.live >= inner.cfg.max_workers
+                || !try_acquire_host_slot()
+            {
+                return;
+            }
+            st.live += 1;
+        }
+        tokio::spawn(async move {
+            match Worker::spawn(&inner).await {
+                Ok(worker) => {
+                    inner.lock().idle.push(worker);
+                    inner.wake.notify_one();
+                }
+                Err(e) => {
+                    tracing::warn!(pool = %inner.cfg.name, error = %e, "prestart failed");
+                    inner.release_slot();
+                }
+            }
+        });
+    }
+
     /// Current counts.
     #[must_use]
     pub fn stats(&self) -> PoolStats {

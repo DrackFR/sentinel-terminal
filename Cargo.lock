@@ -4496,6 +4496,9 @@ dependencies = [
 name = "sentinel-squant"
 version = "0.1.0"
 dependencies = [
+ "arrow-array",
+ "arrow-ipc",
+ "arrow-schema",
  "jiff 1.1.0",
  "sentinel-core",
  "serde",
