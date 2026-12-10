@@ -394,7 +394,11 @@ pub struct Imap;
 )]
 pub struct Wei;
 
-#[sentinel_cmd(code = "WEIF", domain = "MarketSurveillanceMacro", status = "Planned")]
+#[sentinel_cmd(
+    code = "WEIF",
+    domain = "MarketSurveillanceMacro",
+    status = "Implemented"
+)]
 pub struct Weif;
 
 #[sentinel_cmd(
@@ -627,28 +631,56 @@ pub struct Flow;
 )]
 pub struct Feds;
 
-#[sentinel_cmd(code = "CYCL", domain = "MarketSurveillanceMacro", status = "Planned")]
+#[sentinel_cmd(
+    code = "CYCL",
+    domain = "MarketSurveillanceMacro",
+    status = "Implemented"
+)]
 pub struct Cycl;
 
-#[sentinel_cmd(code = "NOWC", domain = "MarketSurveillanceMacro", status = "Planned")]
+#[sentinel_cmd(
+    code = "NOWC",
+    domain = "MarketSurveillanceMacro",
+    status = "Implemented"
+)]
 pub struct Nowc;
 
-#[sentinel_cmd(code = "WMA", domain = "MarketSurveillanceMacro", status = "Planned")]
+#[sentinel_cmd(
+    code = "WMA",
+    domain = "MarketSurveillanceMacro",
+    status = "Implemented"
+)]
 pub struct Wma;
 
-#[sentinel_cmd(code = "ECFC", domain = "MarketSurveillanceMacro", status = "Planned")]
+#[sentinel_cmd(
+    code = "ECFC",
+    domain = "MarketSurveillanceMacro",
+    status = "Implemented"
+)]
 pub struct Ecfc;
 
-#[sentinel_cmd(code = "BECO", domain = "MarketSurveillanceMacro", status = "Planned")]
+#[sentinel_cmd(
+    code = "BECO",
+    domain = "MarketSurveillanceMacro",
+    status = "Implemented"
+)]
 pub struct Beco;
 
-#[sentinel_cmd(code = "FEDM", domain = "MarketSurveillanceMacro", status = "Planned")]
+#[sentinel_cmd(
+    code = "FEDM",
+    domain = "MarketSurveillanceMacro",
+    status = "Implemented"
+)]
 pub struct Fedm;
 
 #[sentinel_cmd(code = "ALT", domain = "MarketSurveillanceMacro", status = "Planned")]
 pub struct Alt;
 
-#[sentinel_cmd(code = "FORM", domain = "MarketSurveillanceMacro", status = "Planned")]
+#[sentinel_cmd(
+    code = "FORM",
+    domain = "MarketSurveillanceMacro",
+    status = "Implemented"
+)]
 pub struct Form;
 
 #[sentinel_cmd(

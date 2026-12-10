@@ -53,7 +53,10 @@ fn sgs_history_start(code: u32) -> Date {
         // The Selic target series starts on 1999-03-05.
         432 => Date::constant(1999, 3, 1),
         1 => Date::constant(1984, 11, 1),
-        _ => Date::constant(1980, 1, 1),
+        189 | 24364 | 24369 | 22707 | 4513 => Date::constant(1980, 1, 1),
+        // The wider `MECO` rows: the last ten years, one SGS window each (BCB allows 2
+        // requests a second, so a deep backfill of every row would take minutes).
+        _ => Date::constant(2017, 1, 1),
     }
 }
 
@@ -404,7 +407,7 @@ mod tests {
     #[test]
     fn br_plan_covers_the_catalog_and_fifteen_focus_ids() {
         let plans = br_plans(date(2026, 12, 9)).unwrap();
-        assert_eq!(plans.len(), 10 + 15);
+        assert_eq!(plans.len(), 30 + 15);
         let prefixes: Vec<&str> = plans.iter().map(|p| p.prefix.as_str()).collect();
         assert!(prefixes.contains(&"ibge-1737-63"));
         assert!(prefixes.contains(&"bcb-sgs-432"));
@@ -453,9 +456,9 @@ mod tests {
     }
 
     #[test]
-    fn us_plan_covers_eight_fred_series_and_since_inverts_chicago_next_day() {
+    fn us_plan_covers_twelve_fred_series_and_since_inverts_chicago_next_day() {
         let plans = us_plans().unwrap();
-        assert_eq!(plans.len(), 8);
+        assert_eq!(plans.len(), 12);
         assert!(plans
             .iter()
             .any(|p| p.fred_id == "CPIAUCSL" && p.prefix == "fred-CPIAUCSL"));

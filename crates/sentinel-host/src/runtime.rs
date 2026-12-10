@@ -674,6 +674,27 @@ impl HostRuntimeBuilder {
                             )),
                         }
                     },
+                    // Batch U (macro economy): FRED/ALFRED, BCB and IBGE under their
+                    // registry limiters; the NY Fed Markets API keyless and polite.
+                    u: crate::market::board::u::USources {
+                        fred: Some(macro_gateway(crate::ingest::macro_sync::FRED_ALFRED)?),
+                        fred_url: None,
+                        bcb: Some(macro_gateway("bcb")?),
+                        focus: Some(sentinel_providers::official::focus_grid::FocusGrid::new(
+                            macro_gateway("bcb")?,
+                            sentinel_providers::official::bcb::OLINDA_BASE_URL,
+                        )),
+                        sidra: Some(
+                            sentinel_providers::official::sidra_groups::SidraGroups::new(
+                                macro_gateway("ibge")?,
+                                sentinel_providers::official::ibge::DEFAULT_BASE_URL,
+                            ),
+                        ),
+                        nyfed: Some(sentinel_providers::official::nyfed::NyFed::new(
+                            polite("nyfed limiter")?,
+                            sentinel_providers::official::nyfed::NYFED_API,
+                        )),
+                    },
                 },
                 Arc::clone(&vault),
             ))

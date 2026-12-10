@@ -38,6 +38,13 @@ pub const BOARDS_T: [&str; 10] = [
     "usd", "liq", "flow", "fxfc", "fxfm", "frd", "brmfx", "sdrv", "feds", "allqfx",
 ];
 
+/// Boards of the parity batch U (macro economy).
+pub const BOARDS_U: [&str; 8] = [
+    "beco", "cycl", "ecfc", "fedm", "form", "nowc", "weif", "wma",
+];
+/// The board whose key is a formula ([`is_formula_text`]).
+pub const FORMULA_BOARD: &str = "form";
+
 /// `true` when `board` is served by `market.board`.
 #[must_use]
 pub fn is_board(board: &str) -> bool {
@@ -46,6 +53,17 @@ pub fn is_board(board: &str) -> bool {
         || BOARDS_Q.contains(&board)
         || BOARDS_S.contains(&board)
         || BOARDS_T.contains(&board)
+        || BOARDS_U.contains(&board)
+}
+
+/// A `FORM` key: 1–200 of the board-text characters plus `( ) + , ^`.
+#[must_use]
+pub fn is_formula_text(text: &str) -> bool {
+    !text.is_empty()
+        && text.len() <= crate::macro_lab::form::MAX_FORMULA_LEN
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-:/*=^ ()+,".contains(&b))
 }
 /// Most rows of one table.
 pub const MAX_BOARD_ROWS: usize = 20_000;
@@ -84,7 +102,7 @@ pub fn is_board_name(name: &str) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BoardReq {
-    /// One of [`BOARDS`], [`BOARDS_N`], [`BOARDS_Q`], [`BOARDS_S`] or [`BOARDS_T`].
+    /// One of [`BOARDS`], [`BOARDS_N`], [`BOARDS_Q`], [`BOARDS_S`], [`BOARDS_T`] or [`BOARDS_U`].
     pub board: String,
     /// The board's subject (a root, an underlying, a dataset id, a view; `*` = default).
     pub key: String,
@@ -104,7 +122,12 @@ impl BoardReq {
         if !is_board(&self.board) {
             return Err(wire_error("shp1 board: unsupported board"));
         }
-        if !is_board_text(&self.key) {
+        let key_ok = if self.board == FORMULA_BOARD {
+            is_formula_text(&self.key)
+        } else {
+            is_board_text(&self.key)
+        };
+        if !key_ok {
             return Err(wire_error("shp1 board: bad key"));
         }
         if self.params.len() > MAX_BOARD_PARAMS

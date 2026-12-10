@@ -65,9 +65,9 @@ const fn e(
 use Frequency::{Annual, Daily, Monthly};
 use PreliminaryRule::{CurrentPeriod, FutureDated, Never};
 
-/// The curated SGS catalogue: 35 series (SPEC-0028 §4.5.1). 13522 and 13621 serve
-/// SPEC-0021 (X-21).
-pub const SGS_CATALOG: [SgsEntry; 35] = [
+/// The curated SGS catalogue: 40 series (SPEC-0028 §4.5.1). 13522 and 13621 serve
+/// SPEC-0021 (X-21); the last five feed the `NOWC` activity nowcast (parity batch U).
+pub const SGS_CATALOG: [SgsEntry; 40] = [
     e(432, "Selic target", Daily, "% p.a.", FutureDated),
     e(11, "Selic daily rate", Daily, "% p.d.", Never),
     e(1178, "Selic annualized (252)", Daily, "% p.a.", Never),
@@ -221,6 +221,35 @@ pub const SGS_CATALOG: [SgsEntry; 35] = [
         "Nominal borrowing requirement, 12 months",
         Monthly,
         "% GDP",
+        CurrentPeriod,
+    ),
+    e(
+        28503,
+        "Industrial production (SA)",
+        Monthly,
+        "index",
+        CurrentPeriod,
+    ),
+    e(1455, "Retail sales volume", Monthly, "index", CurrentPeriod),
+    e(
+        28553,
+        "Heavy-vehicle toll traffic (ABCR, SA)",
+        Monthly,
+        "index",
+        CurrentPeriod,
+    ),
+    e(
+        28763,
+        "Formal employment stock (CAGED)",
+        Monthly,
+        "jobs",
+        CurrentPeriod,
+    ),
+    e(
+        22109,
+        "GDP volume index (SA)",
+        Frequency::Quarterly,
+        "index",
         CurrentPeriod,
     ),
 ];

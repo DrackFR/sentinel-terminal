@@ -10,6 +10,7 @@
 //! | `DEFI`, `FG` | DefiLlama, alternative.me (free public APIs) | [`defi`] |
 //! | `COT` | CFTC Socrata (official), `known_at` = the Friday release | [`cot`] |
 //! | `USD`, `LIQ`, `FLOW`, `FRD`, `FXFM`, `FXFC`, `BRMFX`, `SDRV`, `FEDS`, `ALLQ` FX | batch T (FX and global flows) | [`t`] |
+//! | batch U macro boards (`CYCL`, `NOWC`, `WMA`, `ECFC`, `FEDM`, `FORM`, `WEIF`, `BECO`) | FRED/ALFRED, BCB, IBGE, IMF WEO, NY Fed, Yahoo | [`u`] |
 //!
 //! Raw source answers are cached per key ([`Keyed`], one fetch per key at a time); each
 //! request computes its tables from the cached raw answer, so a parameter change never
@@ -26,6 +27,7 @@ pub mod opts;
 pub mod q;
 pub mod s;
 pub mod t;
+pub mod u;
 pub mod vxc;
 
 use std::sync::Arc;
@@ -79,6 +81,8 @@ pub struct BoardSources {
     pub s: s::SSources,
     /// Batch T connectors.
     pub t: t::TSources,
+    /// Batch U connectors.
+    pub u: u::USources,
 }
 
 /// The `market.board` service.
@@ -102,6 +106,8 @@ pub struct BoardService {
     pub(crate) s: s::SCaches,
     /// Batch T caches.
     pub(crate) t: t::TCaches,
+    /// Batch U caches.
+    pub(crate) u: u::UCaches,
 }
 
 impl std::fmt::Debug for BoardService {
@@ -137,6 +143,7 @@ impl BoardService {
             factors: k(&clock, SLOW_EVERY),
             s: s::SCaches::new(&clock),
             t: t::TCaches::new(&clock),
+            u: u::UCaches::new(&clock),
             clock,
             src,
             vault,
@@ -193,6 +200,14 @@ impl BoardService {
             "sdrv" => self.sdrv_board(&req, as_of).await,
             "feds" => self.feds_board(&req, as_of).await,
             "allqfx" => self.allqfx_board(&req, as_of).await,
+            "beco" => self.beco_board(&req, as_of).await,
+            "cycl" => self.cycl_board(&req, as_of).await,
+            "ecfc" => self.ecfc_board(&req, as_of).await,
+            "fedm" => self.fedm_board(&req, as_of).await,
+            "form" => self.form_board(&req, as_of).await,
+            "nowc" => self.nowc_board(&req, as_of).await,
+            "weif" => self.weif_board(&req, as_of).await,
+            "wma" => self.wma_board(&req, as_of).await,
             _ => Err((INVALID_ARGUMENT, "unsupported board")),
         }
     }
