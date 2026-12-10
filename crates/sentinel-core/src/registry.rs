@@ -319,37 +319,37 @@ pub struct Evts;
 #[sentinel_cmd(code = "FCST", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Fcst;
 
-#[sentinel_cmd(code = "BENCH", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "BENCH", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Bench;
 
-#[sentinel_cmd(code = "NEFIN", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "NEFIN", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Nefin;
 
-#[sentinel_cmd(code = "FAMA", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "FAMA", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Fama;
 
-#[sentinel_cmd(code = "FCTR", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "FCTR", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Fctr;
 
-#[sentinel_cmd(code = "TSCR", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "TSCR", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Tscr;
 
-#[sentinel_cmd(code = "RRG", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "RRG", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Rrg;
 
-#[sentinel_cmd(code = "RMAP", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "RMAP", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Rmap;
 
-#[sentinel_cmd(code = "REGM", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "REGM", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Regm;
 
-#[sentinel_cmd(code = "PAIR", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "PAIR", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Pair;
 
-#[sentinel_cmd(code = "HYPO", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "HYPO", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Hypo;
 
-#[sentinel_cmd(code = "OBT", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "OBT", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Obt;
 
 #[sentinel_cmd(
@@ -606,13 +606,25 @@ pub struct Termp;
 )]
 pub struct Trace;
 
-#[sentinel_cmd(code = "LIQ", domain = "MarketSurveillanceMacro", status = "Planned")]
+#[sentinel_cmd(
+    code = "LIQ",
+    domain = "MarketSurveillanceMacro",
+    status = "Implemented"
+)]
 pub struct Liq;
 
-#[sentinel_cmd(code = "FLOW", domain = "MarketSurveillanceMacro", status = "Planned")]
+#[sentinel_cmd(
+    code = "FLOW",
+    domain = "MarketSurveillanceMacro",
+    status = "Implemented"
+)]
 pub struct Flow;
 
-#[sentinel_cmd(code = "FEDS", domain = "MarketSurveillanceMacro", status = "Planned")]
+#[sentinel_cmd(
+    code = "FEDS",
+    domain = "MarketSurveillanceMacro",
+    status = "Implemented"
+)]
 pub struct Feds;
 
 #[sentinel_cmd(code = "CYCL", domain = "MarketSurveillanceMacro", status = "Planned")]
@@ -768,26 +780,46 @@ pub struct Defi;
 #[sentinel_cmd(code = "DVOL", domain = "DerivativesFxCryptoPerps", status = "Planned")]
 pub struct Dvol;
 
-#[sentinel_cmd(code = "USD", domain = "DerivativesFxCryptoPerps", status = "Planned")]
+#[sentinel_cmd(
+    code = "USD",
+    domain = "DerivativesFxCryptoPerps",
+    status = "Implemented"
+)]
 pub struct Usd;
 
-#[sentinel_cmd(code = "FXFC", domain = "DerivativesFxCryptoPerps", status = "Planned")]
+#[sentinel_cmd(
+    code = "FXFC",
+    domain = "DerivativesFxCryptoPerps",
+    status = "Implemented"
+)]
 pub struct Fxfc;
 
-#[sentinel_cmd(code = "FXFM", domain = "DerivativesFxCryptoPerps", status = "Planned")]
+#[sentinel_cmd(
+    code = "FXFM",
+    domain = "DerivativesFxCryptoPerps",
+    status = "Implemented"
+)]
 pub struct Fxfm;
 
-#[sentinel_cmd(code = "FRD", domain = "DerivativesFxCryptoPerps", status = "Planned")]
+#[sentinel_cmd(
+    code = "FRD",
+    domain = "DerivativesFxCryptoPerps",
+    status = "Implemented"
+)]
 pub struct Frd;
 
 #[sentinel_cmd(
     code = "BRMFX",
     domain = "DerivativesFxCryptoPerps",
-    status = "Planned"
+    status = "Implemented"
 )]
 pub struct Brmfx;
 
-#[sentinel_cmd(code = "SDRV", domain = "DerivativesFxCryptoPerps", status = "Planned")]
+#[sentinel_cmd(
+    code = "SDRV",
+    domain = "DerivativesFxCryptoPerps",
+    status = "Implemented"
+)]
 pub struct Sdrv;
 
 #[sentinel_cmd(code = "YASQ", domain = "DerivativesFxCryptoPerps", status = "Planned")]

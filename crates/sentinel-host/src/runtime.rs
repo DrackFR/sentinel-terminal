@@ -592,6 +592,13 @@ impl HostRuntimeBuilder {
                             .as_ref()
                             .map(crate::ingest::fundamentals::CvmGateway::connector),
                     },
+                    factors: Some(
+                        sentinel_providers::official::factor_files::FactorFiles::new(
+                            polite("factor files limiter")?,
+                            sentinel_providers::official::factor_files::NEFIN_URL,
+                            sentinel_providers::official::factor_files::FRENCH_BASE,
+                        ),
+                    ),
                     s: {
                         use sentinel_providers::official::{
                             b3_swap, debentures, finra_trace, sovereign_ratings, ust_auctions,
@@ -629,6 +636,42 @@ impl HostRuntimeBuilder {
                                 sovereign_ratings::WIKIPEDIA_API,
                             )),
                             fred: Some(macro_gateway(crate::ingest::macro_sync::FRED_ALFRED)?),
+                        }
+                    },
+                    t: {
+                        use sentinel_providers::official::{
+                            b3_bdi, dtcc_ppd, ecb_fx, fed_feeds, sgs_any,
+                        };
+                        let bucket = |n: u32, r: f64, what: &'static str| {
+                            sentinel_providers::RateLimiter::token_bucket(n, r)
+                                .map(|l| {
+                                    Arc::new(sentinel_providers::HttpGateway::with_transport(
+                                        Arc::clone(&transport),
+                                        l,
+                                    ))
+                                })
+                                .map_err(|_| HostError::Internal(what))
+                        };
+                        crate::market::board::t::TSources {
+                            sgs: Some(sgs_any::SgsAny::official(macro_gateway("bcb")?)),
+                            fred: Some(macro_gateway(crate::ingest::macro_sync::FRED_ALFRED)?),
+                            fred_url: None,
+                            fed: Some(fed_feeds::FedFeeds::new(
+                                bucket(5, 1.0, "fed limiter")?,
+                                fed_feeds::FED_FEEDS,
+                            )),
+                            ecb: Some(ecb_fx::EcbFx::new(
+                                polite("ecb limiter")?,
+                                ecb_fx::ECB_DAILY,
+                            )),
+                            bdi: Some(b3_bdi::B3Bdi::new(
+                                bucket(5, 2.0, "bdi limiter")?,
+                                b3_bdi::BDI_API,
+                            )),
+                            dtcc: Some(dtcc_ppd::DtccPpd::new(
+                                polite("dtcc limiter")?,
+                                dtcc_ppd::DTCC_BASE,
+                            )),
                         }
                     },
                 },

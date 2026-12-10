@@ -9,8 +9,12 @@ export type Board =
   | "comm" | "ct" | "cfvl" | "futopt" | "opta" | "vxc" | "dset" | "defi" | "cot" | "fg"
   // Batch N (widgets/boardn).
   | "setor" | "mna" | "ratg" | "banks" | "govc" | "co2" | "attn"
+  // Batch Q (widgets/quantq).
+  | "fama" | "nefin"
   // Batch S (widgets/boards).
-  | "swap" | "bond" | "td" | "deb" | "auct" | "cred" | "crpr" | "termp" | "trace";
+  | "swap" | "bond" | "td" | "deb" | "auct" | "cred" | "crpr" | "termp" | "trace"
+  // Batch T (widgets/boardt; `allqfx` = the FX contributors of ALLQ).
+  | "usd" | "liq" | "flow" | "fxfc" | "fxfm" | "frd" | "brmfx" | "sdrv" | "feds" | "allqfx";
 
 export const datasetOf = (board: Board): string => `board.${board}`;
 
