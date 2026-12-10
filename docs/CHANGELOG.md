@@ -3,6 +3,7 @@
 Merged pull requests, newest first. One line per change: `- <date> #<PR> <title>`.
 The `CHANGE` function reads this file (embedded in the host at build time); add a line with every merged PR.
 
+- 2026-12-10 #147 fix(dashboard): render the 216-command grid from compact inline JSON to stay under the 250 KiB page budget
 - 2026-12-10 #141 feat: markets batch D — QM, GIP, HP, BETA, GC, WIRP, FOCUS
 - 2026-12-09 #142 feat: derivatives / FX batch E — OMON, OVD, OVME, FX, HYPE, DOM, TAS, ALLQ
 - 2026-12-09 #140 feat: equities batch C — ANR, EE, EEG, ERN, DVD, HDS, SI and EQS
