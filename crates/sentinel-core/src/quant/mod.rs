@@ -14,9 +14,17 @@ pub mod anom;
 pub mod corr;
 pub mod diag;
 pub mod evts;
+pub mod factors;
 pub mod fcst;
+pub mod fstats;
+pub mod hypo;
 pub mod math;
+pub mod obt;
+pub mod pair;
 pub mod reg;
+pub mod regm;
+pub mod rrg;
+pub mod tscr;
 pub mod vol;
 
 use arrow_array::RecordBatch;
@@ -25,11 +33,11 @@ use jiff::civil::Date;
 
 use crate::charts::{dates, nums, table, Col};
 
-fn strs<T>(rows: &[T], f: impl Fn(&T) -> Option<String>) -> Col {
+pub(crate) fn strs<T>(rows: &[T], f: impl Fn(&T) -> Option<String>) -> Col {
     Col::Str(rows.iter().map(f).collect())
 }
 
-fn ints<T>(rows: &[T], f: impl Fn(&T) -> Option<i64>) -> Col {
+pub(crate) fn ints<T>(rows: &[T], f: impl Fn(&T) -> Option<i64>) -> Col {
     Col::I32(
         rows.iter()
             .map(|r| f(r).and_then(|v| i32::try_from(v).ok()))
