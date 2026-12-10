@@ -920,3 +920,144 @@ struct JobDone {
     row_count: u64,
     earliest_returned: Option<Date>,
 }
+
+/// Provider id stamped on bars imported from a COTAHIST file the user supplied.
+const COTAHIST_PROVIDER: &str = "b3_cotahist";
+
+impl Ingest {
+    /// Manual B3 COTAHIST import of one listing (batch I `IMPORT`). The listing must resolve
+    /// to `figi` (§0.5.4); bars on days the B3 calendar has no session, forming bars and
+    /// dates inside the stored coverage are dropped (the earliest stored bar of a date is
+    /// never replaced); the rest goes through the single writer, one year at a time.
+    pub(crate) async fn import_cotahist(
+        &self,
+        figi: &Figi,
+        ticker: &str,
+        bars: &[sentinel_core::RawOhlcvBar],
+    ) -> sentinel_core::tools::ImportResultDto {
+        let mut out = sentinel_core::tools::ImportResultDto {
+            ticker: ticker.to_owned(),
+            figi: figi.as_str().to_owned(),
+            found: u32::try_from(bars.len()).unwrap_or(u32::MAX),
+            written: 0,
+            skipped_covered: 0,
+            first: None,
+            last: None,
+            error: None,
+        };
+        let fail = |mut out: sentinel_core::tools::ImportResultDto, code: &str| {
+            out.error = Some(code.to_owned());
+            out
+        };
+        if bars.is_empty() {
+            return out;
+        }
+        let now = self.clock.now();
+        match check_listing(self.identity.as_ref(), ticker, "B3", figi, &rfc3339(now)).await {
+            ListingCheck::Verified => {}
+            ListingCheck::Unverified => return fail(out, IDENTITY_UNVERIFIED),
+            ListingCheck::Unavailable => return fail(out, IDENTITY_UNAVAILABLE),
+        }
+        if self
+            .table()
+            .by_figi
+            .get(figi.as_str())
+            .is_some_and(|j| j.active.is_some())
+        {
+            return fail(out, BUSY);
+        }
+        let Some(route) = Route::for_token("B3") else {
+            return fail(out, NO_ROUTE);
+        };
+        let Ok(provider_id) = ProviderId::new(COTAHIST_PROVIDER) else {
+            return fail(out, STORAGE);
+        };
+        let mut calendar = SessionCalendar::new(route.market);
+        // Days without a B3 session never reach the filter (it would refuse the file).
+        let session_bars: Vec<_> = bars
+            .iter()
+            .copied()
+            .filter(|b| label_date(b.timestamp_ns).is_some_and(|d| calendar.day(d).is_need_day()))
+            .collect();
+        let (Some(first), Some(last)) = (
+            session_bars
+                .first()
+                .and_then(|b| label_date(b.timestamp_ns)),
+            session_bars.last().and_then(|b| label_date(b.timestamp_ns)),
+        ) else {
+            return out;
+        };
+        let coverage = match self.writer.ohlcv_coverage(figi).await {
+            Ok(c) => coverage_dates(c),
+            Err(_) => return fail(out, STORAGE),
+        };
+        let need: BTreeSet<Date> = calendar.need_days(first, last).into_iter().collect();
+        let Ok(bound_ns) = i64::try_from(now.as_nanosecond()) else {
+            return fail(out, STORAGE);
+        };
+        let clock = route.clock();
+        let filtered = match filter_bars(
+            &session_bars,
+            &need,
+            coverage,
+            &clock,
+            bound_ns,
+            &mut calendar,
+        ) {
+            Ok(f) => f,
+            Err(code) => return fail(out, code),
+        };
+        out.skipped_covered = u32::try_from(filtered.overlap_dropped).unwrap_or(u32::MAX);
+        let provenance = OhlcvProvenance {
+            source_provider: provider_id,
+            clock,
+            captured_at: now,
+        };
+        let mut years: std::collections::BTreeMap<i16, Vec<_>> = std::collections::BTreeMap::new();
+        for bar in filtered.keep {
+            if let Some(date) = label_date(bar.timestamp_ns) {
+                years.entry(date.year()).or_default().push(bar);
+            }
+        }
+        // Older years first below the coverage, newer years first above it: each write
+        // stays contiguous with what is stored.
+        let below: Vec<_> = years
+            .iter()
+            .filter(|(y, _)| coverage.is_some_and(|(min, _)| **y <= min.year()))
+            .map(|(y, _)| *y)
+            .rev()
+            .collect();
+        let order: Vec<i16> = below
+            .iter()
+            .copied()
+            .chain(years.keys().copied().filter(|y| !below.contains(y)))
+            .collect();
+        for year in order {
+            let Some(group) = years.get(&year) else {
+                continue;
+            };
+            if self
+                .writer
+                .write_raw_ohlcv(figi, AssetClass::Eq, route.region, &provenance, group)
+                .await
+                .is_err()
+            {
+                return fail(out, STORAGE);
+            }
+            out.written += u32::try_from(group.len()).unwrap_or(u32::MAX);
+            for bar in group {
+                let Some(date) = label_date(bar.timestamp_ns) else {
+                    continue;
+                };
+                let text = date.to_string();
+                if out.first.as_ref().is_none_or(|f| text < *f) {
+                    out.first = Some(text.clone());
+                }
+                if out.last.as_ref().is_none_or(|l| text > *l) {
+                    out.last = Some(text);
+                }
+            }
+        }
+        out
+    }
+}

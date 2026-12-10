@@ -24,6 +24,19 @@ export interface Column<R> {
   tone?: (r: R) => Tone;
 }
 
+/** A table's full content as text (every row, not only the windowed ones): SNAP and XL (batch I). */
+export interface TableText {
+  readonly columns: readonly string[];
+  readonly rows: readonly (readonly (string | null)[])[];
+}
+
+const tableText = new WeakMap<HTMLElement, () => TableText>();
+
+/** The content of a mounted DataTable element (`.ui-table`), or undefined for any other element. */
+export function readTableText(el: HTMLElement): TableText | undefined {
+  return tableText.get(el)?.();
+}
+
 export interface DataTableProps<R> {
   columns: Column<R>[];
   rows: readonly R[];
@@ -228,6 +241,16 @@ export function DataTable<R>(props: DataTableProps<R>): UiComponent<DataTablePro
   });
 
   render();
+  tableText.set(el, () => {
+    const cols = p.columns;
+    const rows = p.rows.slice(0, TABLE_ROW_CAP).map((r) =>
+      cols.map((c) => {
+        const v = c.value(r);
+        return v === null ? null : String(v);
+      }),
+    );
+    return { columns: cols.map((c) => c.header), rows };
+  });
   return {
     el,
     update(next) {

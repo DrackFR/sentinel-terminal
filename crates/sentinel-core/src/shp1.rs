@@ -1257,11 +1257,21 @@ pub enum ControlOp {
     NewsSecurity,
     /// `market.events` (SPEC-0021 A7; Desktop only)
     MarketEvents,
+    /// `fields.catalog` (batch I; Desktop only)
+    FieldsCatalog,
+    /// `market.clock` (batch I; Desktop only)
+    MarketClock,
+    /// `snapshot.manage` (batch I; Desktop only)
+    SnapshotManage,
+    /// `table.export` (batch I; Desktop only)
+    TableExport,
+    /// `prices.import` (batch I; Desktop only)
+    PricesImport,
 }
 
 impl ControlOp {
     /// Every op, in §4.3.4 table order with the M1 ops after their family.
-    pub const ALL: [Self; 45] = [
+    pub const ALL: [Self; 50] = [
         Self::HealthPing,
         Self::DataHubSubscribe,
         Self::DataHubUnsubscribe,
@@ -1307,6 +1317,11 @@ impl ControlOp {
         Self::MarketPrediction,
         Self::NewsSecurity,
         Self::MarketEvents,
+        Self::FieldsCatalog,
+        Self::MarketClock,
+        Self::SnapshotManage,
+        Self::TableExport,
+        Self::PricesImport,
     ];
 
     /// The op string (`"health.ping"`, ...).
@@ -1358,6 +1373,11 @@ impl ControlOp {
             Self::MarketPrediction => OP_MARKET_PREDICTION,
             Self::NewsSecurity => OP_NEWS_SECURITY,
             Self::MarketEvents => OP_MARKET_EVENTS,
+            Self::FieldsCatalog => crate::tools::OP_FIELDS_CATALOG,
+            Self::MarketClock => crate::tools::OP_MARKET_CLOCK,
+            Self::SnapshotManage => crate::tools::OP_SNAPSHOT_MANAGE,
+            Self::TableExport => crate::tools::OP_TABLE_EXPORT,
+            Self::PricesImport => crate::tools::OP_PRICES_IMPORT,
         }
     }
 
@@ -1411,7 +1431,12 @@ impl ControlOp {
             | Self::SecuritySearch
             | Self::MarketPrediction
             | Self::NewsSecurity
-            | Self::MarketEvents => {
+            | Self::MarketEvents
+            | Self::FieldsCatalog
+            | Self::MarketClock
+            | Self::SnapshotManage
+            | Self::TableExport
+            | Self::PricesImport => {
                 matches!(role, ClientRole::Desktop)
             }
             Self::DataHubSubscribe
@@ -6243,7 +6268,7 @@ mod m1_tests {
             assert_eq!(ControlOp::from_op(op.as_str()), Some(op));
             assert_eq!(op.to_string(), op.as_str());
         }
-        assert_eq!(seen.len(), 45);
+        assert_eq!(seen.len(), 50);
         assert_eq!(
             ControlOp::DataHubRequestSnapshot.as_str(),
             OP_DATAHUB_REQUEST_SNAPSHOT
@@ -6317,7 +6342,12 @@ mod m1_tests {
                 ControlOp::SecuritySearch,
                 ControlOp::MarketPrediction,
                 ControlOp::NewsSecurity,
-                ControlOp::MarketEvents
+                ControlOp::MarketEvents,
+                ControlOp::FieldsCatalog,
+                ControlOp::MarketClock,
+                ControlOp::SnapshotManage,
+                ControlOp::TableExport,
+                ControlOp::PricesImport
             ]
         );
         for role in ClientRole::ALL {
@@ -7278,6 +7308,11 @@ mod m1_tests {
                 "market.prediction",
                 "news.security",
                 "market.events",
+                "fields.catalog",
+                "market.clock",
+                "snapshot.manage",
+                "table.export",
+                "prices.import",
             ]
         );
     }

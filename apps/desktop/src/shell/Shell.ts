@@ -226,7 +226,11 @@ export class Shell {
       : () => undefined;
     this.unsubscribeWs = this.tabs.subscribe(() => this.sync());
     if (this.demo === undefined) {
-      registerWorkspaceBridge({ snapshot: () => this.tabs.toPersisted(), apply: (ws) => this.tabs.replaceAll(ws) });
+      registerWorkspaceBridge({
+        snapshot: () => this.tabs.toPersisted(),
+        apply: (ws) => this.tabs.replaceAll(ws),
+        execute: (line) => this.executeInput(line),
+      });
     }
     if (this.hostBacked()) {
       // AL: announce alerts the data host triggers (toast + WebView notification when granted).
