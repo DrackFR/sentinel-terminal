@@ -25,7 +25,7 @@
   - `specs/SPEC-0015` §4.6 (its weekday-only evaluation calendar).
 
 > **Provenance and licence rule (binding on every milestone):**
-> - The PersonalBB repository (`~/PersonalBB/repo`) is the owner's own earlier project. It is used here as a **behavioural reference**: constants, edge cases, test vectors. Every Rust line is written fresh from this Spec, from official upstream documentation and from the implementer's own reasoning.
+> - The PersonalBB repository (private, not published) is the owner's own earlier project. It is used here as a **behavioural reference**: constants, edge cases, test vectors. Every Rust line is written fresh from this Spec, from official upstream documentation and from the implementer's own reasoning.
 > - **Never read for porting, nor copy from,** the following. They descend from FinceptTerminal (AGPL-3.0), per audit §6:
 >   - `pw/lean/**`;
 >   - `globalseries.py`;
@@ -1126,7 +1126,7 @@ This supersedes the SPEC-0004 A3 first-capture rule for IBGE and PTAX only (X-04
 
 #### 4.7.1 Import
 
-- **Source.** `~/PersonalBB/repo/sidecar/tests/corpus/{calendars,corporate_actions,fx_rebalancing,official,options,performance,pit,portfolio_reconcile,rates,risk}.json` (89 cases) and `fixtures/*.json` (22 files).
+- **Source.** `PersonalBB/sidecar/tests/corpus/{calendars,corporate_actions,fx_rebalancing,official,options,performance,pit,portfolio_reconcile,rates,risk}.json` (89 cases) and `fixtures/*.json` (22 files).
 - **Destination.** The same names under `crates/sentinel-providers/tests/corpus/` and `tests/corpus/fixtures/`. The format is UTF-8 JSON, pretty-printed with 2-space indentation and a trailing newline.
 - **Case fields kept:** `id`, `class`, `source`, `source_date`, `retrieved`, `fixtures`, `inputs`, `expected`, `derivation`, `tolerance`, `tolerances`, `tolerance_reason`.
 - **Fields dropped** (PersonalBB-internal): `target`, `product`, `product_convention`, `finding`, `history`, `title`. A new field `sentinel_target` names the Sentinel function or module, or `"deferred"`.
