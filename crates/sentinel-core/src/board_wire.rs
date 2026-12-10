@@ -25,10 +25,16 @@ pub const BOARDS_N: [&str; 11] = [
     "setor", "mna", "ratg", "banks", "govc", "co2", "skpi", "altd", "attn", "regs", "splc",
 ];
 
+/// Boards of the parity batch T (FX and global flows; `allqfx` = the FX contributors of
+/// `ALLQ`).
+pub const BOARDS_T: [&str; 10] = [
+    "usd", "liq", "flow", "fxfc", "fxfm", "frd", "brmfx", "sdrv", "feds", "allqfx",
+];
+
 /// `true` when `board` is served by `market.board`.
 #[must_use]
 pub fn is_board(board: &str) -> bool {
-    BOARDS.contains(&board) || BOARDS_N.contains(&board)
+    BOARDS.contains(&board) || BOARDS_N.contains(&board) || BOARDS_T.contains(&board)
 }
 /// Most rows of one table.
 pub const MAX_BOARD_ROWS: usize = 20_000;
@@ -67,7 +73,7 @@ pub fn is_board_name(name: &str) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BoardReq {
-    /// One of [`BOARDS`] or [`BOARDS_N`].
+    /// One of [`BOARDS`], [`BOARDS_N`] or [`BOARDS_T`].
     pub board: String,
     /// The board's subject (a root, an underlying, a dataset id, a view; `*` = default).
     pub key: String,

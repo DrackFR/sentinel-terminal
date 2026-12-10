@@ -9,6 +9,7 @@
 //! | `DSET` | DBnomics (official publishers) | [`dset`] |
 //! | `DEFI`, `FG` | DefiLlama, alternative.me (free public APIs) | [`defi`] |
 //! | `COT` | CFTC Socrata (official), `known_at` = the Friday release | [`cot`] |
+//! | `USD`, `LIQ`, `FLOW`, `FRD`, `FXFM`, `FXFC`, `BRMFX`, `SDRV`, `FEDS`, `ALLQ` FX | batch T (FX and global flows) | [`t`] |
 //!
 //! Raw source answers are cached per key ([`Keyed`], one fetch per key at a time); each
 //! request computes its tables from the cached raw answer, so a parameter change never
@@ -22,6 +23,7 @@ pub mod dset;
 pub mod n;
 pub mod optmath;
 pub mod opts;
+pub mod t;
 pub mod vxc;
 
 use std::sync::Arc;
@@ -69,6 +71,8 @@ pub struct BoardSources {
     pub dbnomics: Option<DbnomicsSearch>,
     /// Batch N connectors.
     pub n: n::NSources,
+    /// Batch T connectors.
+    pub t: t::TSources,
 }
 
 /// The `market.board` service.
@@ -86,6 +90,8 @@ pub struct BoardService {
     pub(crate) dset: Arc<Keyed<Vec<sentinel_providers::official::dbnomics_search::DbnSeries>>>,
     /// Batch N caches.
     pub(crate) n: n::NCaches,
+    /// Batch T caches.
+    pub(crate) t: t::TCaches,
 }
 
 impl std::fmt::Debug for BoardService {
@@ -118,6 +124,7 @@ impl BoardService {
             fng: k(&clock, SLOW_EVERY),
             dset: k(&clock, SLOW_EVERY),
             n: n::NCaches::new(&clock),
+            t: t::TCaches::new(&clock),
             clock,
             src,
             vault,
@@ -153,6 +160,16 @@ impl BoardService {
             #[cfg(sentinel_has_global)]
             "mna" => self.mna_board(&req, as_of).await,
             "fg" => self.fg_board(&req, as_of).await,
+            "usd" => self.usd_board(&req, as_of).await,
+            "liq" => self.liq_board(&req, as_of).await,
+            "flow" => self.flow_board(&req, as_of).await,
+            "fxfc" => self.fxfc_board(&req, as_of).await,
+            "fxfm" => self.fxfm_board(&req, as_of).await,
+            "frd" => self.frd_board(&req, as_of).await,
+            "brmfx" => self.brmfx_board(&req, as_of).await,
+            "sdrv" => self.sdrv_board(&req, as_of).await,
+            "feds" => self.feds_board(&req, as_of).await,
+            "allqfx" => self.allqfx_board(&req, as_of).await,
             _ => Err((INVALID_ARGUMENT, "unsupported board")),
         }
     }

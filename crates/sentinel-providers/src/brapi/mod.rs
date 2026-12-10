@@ -58,6 +58,8 @@
 
 pub mod funds;
 
+pub mod mfx;
+
 pub mod v2;
 
 pub mod derivs;
