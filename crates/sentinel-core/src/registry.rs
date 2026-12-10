@@ -319,37 +319,37 @@ pub struct Evts;
 #[sentinel_cmd(code = "FCST", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Fcst;
 
-#[sentinel_cmd(code = "BENCH", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "BENCH", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Bench;
 
-#[sentinel_cmd(code = "NEFIN", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "NEFIN", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Nefin;
 
-#[sentinel_cmd(code = "FAMA", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "FAMA", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Fama;
 
-#[sentinel_cmd(code = "FCTR", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "FCTR", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Fctr;
 
-#[sentinel_cmd(code = "TSCR", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "TSCR", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Tscr;
 
-#[sentinel_cmd(code = "RRG", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "RRG", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Rrg;
 
-#[sentinel_cmd(code = "RMAP", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "RMAP", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Rmap;
 
-#[sentinel_cmd(code = "REGM", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "REGM", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Regm;
 
-#[sentinel_cmd(code = "PAIR", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "PAIR", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Pair;
 
-#[sentinel_cmd(code = "HYPO", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "HYPO", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Hypo;
 
-#[sentinel_cmd(code = "OBT", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "OBT", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Obt;
 
 #[sentinel_cmd(
