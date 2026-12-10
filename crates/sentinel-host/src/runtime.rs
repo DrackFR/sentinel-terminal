@@ -919,6 +919,10 @@ impl HostRuntimeBuilder {
             Arc::clone(&ingest),
             &self.storage.data_root,
         ));
+        let mcp = Arc::new(crate::mcp::McpBridge::new(
+            Arc::clone(&clock),
+            &self.storage.data_root,
+        ));
         let inner = Arc::new(HostInner {
             config: self.config,
             clock,
@@ -947,6 +951,7 @@ impl HostRuntimeBuilder {
             all_quotes,
             utility,
             tools,
+            mcp,
             prediction,
             events_svc,
             funds,
@@ -1046,6 +1051,7 @@ pub struct HostInner {
     pub(crate) rates: Arc<crate::market::rates::RatesService>,
     pub(crate) utility: Arc<crate::utility::UtilityService>,
     pub(crate) tools: Arc<crate::tools::ToolsService>,
+    pub(crate) mcp: Arc<crate::mcp::McpBridge>,
     shutdown_tx: watch::Sender<bool>,
     parquet_root: PathBuf,
     #[cfg(sentinel_has_rosetta)]
@@ -1170,8 +1176,12 @@ impl Host {
     /// # Errors
     /// I/O errors creating the endpoint.
     pub async fn serve(self, endpoint: &str, token: Key32) -> Result<(), HostError> {
+        let squant_key = crate::ipc::auth::role_key(&token, ClientRole::Squant);
+        self.inner.mcp.arm(endpoint, &squant_key).await;
+        drop(squant_key);
         let token = Arc::new(token);
         let result = crate::ipc::server::listen(Arc::clone(&self.inner), endpoint, token).await;
+        self.inner.mcp.disarm().await;
         self.inner.request_shutdown();
         self.teardown().await;
         result.map_err(HostError::Io)

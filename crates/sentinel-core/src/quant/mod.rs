@@ -21,6 +21,7 @@ pub mod hypo;
 pub mod math;
 pub mod obt;
 pub mod pair;
+pub mod qnt;
 pub mod reg;
 pub mod regm;
 pub mod rrg;

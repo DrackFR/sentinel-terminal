@@ -70,6 +70,7 @@ pub mod fxmath;
 pub mod kpi;
 pub mod macro_catalog;
 pub mod macro_lab;
+pub mod mcp_wire;
 pub mod news;
 pub mod ohlcv;
 pub mod portfolio_calc;
@@ -174,6 +175,6 @@ mod reexport_tests {
             FreshnessBadge::LIVE_MAX
         );
         assert_eq!(StreamDataset::ALL.len(), 4);
-        assert_eq!(sentinel_core::command_status::PROMOTIONS.len(), 198);
+        assert_eq!(sentinel_core::command_status::PROMOTIONS.len(), 200);
     }
 }

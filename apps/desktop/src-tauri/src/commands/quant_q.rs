@@ -97,12 +97,12 @@ pub fn is_quant_q_dataset(dataset: &str) -> bool {
 
 type Batch = arrow_array::RecordBatch;
 
-fn num(v: Option<f64>) -> Value {
+pub(crate) fn num(v: Option<f64>) -> Value {
     v.filter(|x| x.is_finite()).map_or(Value::Null, Value::from)
 }
 
 /// A float parameter within `lo..=hi`.
-fn real(
+pub(crate) fn real(
     args: &DatasetArrowArgs,
     name: &str,
     lo: f64,
@@ -137,7 +137,7 @@ fn star(args: &DatasetArrowArgs) -> Result<(), IpcError> {
 }
 
 /// Keeps the last `years` (an allowed value, or `MAX`) of `s`.
-fn cut_years(
+pub(crate) fn cut_years(
     s: &mut Series,
     args: &DatasetArrowArgs,
     allowed: &[i16],

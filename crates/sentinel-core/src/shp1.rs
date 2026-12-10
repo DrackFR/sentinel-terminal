@@ -1287,11 +1287,15 @@ pub enum ControlOp {
     PortfolioBoard,
     /// `ai.ask` (parity batch W; Desktop only)
     AiAsk,
+    /// `mcp.read` (parity batch X; Desktop and Squant: the MCP bridge's read-only tools)
+    McpRead,
+    /// `mcp.manage` (parity batch X; Desktop only)
+    McpManage,
 }
 
 impl ControlOp {
     /// Every op, in §4.3.4 table order with the M1 ops after their family.
-    pub const ALL: [Self; 57] = [
+    pub const ALL: [Self; 59] = [
         Self::HealthPing,
         Self::DataHubSubscribe,
         Self::DataHubUnsubscribe,
@@ -1349,6 +1353,8 @@ impl ControlOp {
         Self::PortfolioWrite,
         Self::PortfolioBoard,
         Self::AiAsk,
+        Self::McpRead,
+        Self::McpManage,
     ];
 
     /// The op string (`"health.ping"`, ...).
@@ -1412,6 +1418,8 @@ impl ControlOp {
             Self::PortfolioWrite => OP_PORTFOLIO_WRITE,
             Self::PortfolioBoard => OP_PORTFOLIO_BOARD,
             Self::AiAsk => crate::research_wire::OP_AI_ASK,
+            Self::McpRead => crate::mcp_wire::OP_MCP_READ,
+            Self::McpManage => crate::mcp_wire::OP_MCP_MANAGE,
         }
     }
 
@@ -1425,8 +1433,8 @@ impl ControlOp {
 
     /// The §4.3.4 role matrix (plus §0.5.3 for the M1 ops, which name `Desktop` only).
     ///
-    /// `Squant` may call `health.ping` and the five `llm.*` ops other than
-    /// `llm.update_config`; everything else is `Desktop` and `Admin`, except
+    /// `Squant` may call `health.ping`, the five `llm.*` ops other than
+    /// `llm.update_config`, and `mcp.read` (the MCP bridge, parity batch X); everything else is `Desktop` and `Admin`, except
     /// `provider.set_enabled`, `provider.trigger_macro_sync`, `quota.reset_provider` and
     /// the market-monitor ops (`market.index_snapshot`, `market.movers`, `market.heatmap`,
     /// `market.bars`, `market.crypto_snapshot`, `news.backlog`, `cb.snapshot`), which are
@@ -1440,6 +1448,7 @@ impl ControlOp {
             | Self::LlmStream
             | Self::LlmCompleteStructured
             | Self::LlmCancel => true,
+            Self::McpRead => matches!(role, ClientRole::Desktop | ClientRole::Squant),
             Self::ProviderSetEnabled
             | Self::ProviderTriggerMacroSync
             | Self::QuotaResetProvider
@@ -1477,7 +1486,8 @@ impl ControlOp {
             | Self::CompanyData
             | Self::PortfolioWrite
             | Self::PortfolioBoard
-            | Self::AiAsk => {
+            | Self::AiAsk
+            | Self::McpManage => {
                 matches!(role, ClientRole::Desktop)
             }
             Self::DataHubSubscribe
@@ -6316,7 +6326,7 @@ mod m1_tests {
             assert_eq!(ControlOp::from_op(op.as_str()), Some(op));
             assert_eq!(op.to_string(), op.as_str());
         }
-        assert_eq!(seen.len(), 57);
+        assert_eq!(seen.len(), 59);
         assert_eq!(
             ControlOp::DataHubRequestSnapshot.as_str(),
             OP_DATAHUB_REQUEST_SNAPSHOT
@@ -6352,7 +6362,8 @@ mod m1_tests {
                 "llm.plan",
                 "llm.stream",
                 "llm.complete_structured",
-                "llm.cancel"
+                "llm.cancel",
+                "mcp.read"
             ]
         );
         assert!(ControlOp::ALL
@@ -6402,7 +6413,9 @@ mod m1_tests {
                 ControlOp::CompanyData,
                 ControlOp::PortfolioWrite,
                 ControlOp::PortfolioBoard,
-                ControlOp::AiAsk
+                ControlOp::AiAsk,
+                ControlOp::McpRead,
+                ControlOp::McpManage
             ]
         );
         for role in ClientRole::ALL {
@@ -7375,6 +7388,8 @@ mod m1_tests {
                 "portfolio.write",
                 "portfolio.board",
                 "ai.ask",
+                "mcp.read",
+                "mcp.manage",
             ]
         );
     }

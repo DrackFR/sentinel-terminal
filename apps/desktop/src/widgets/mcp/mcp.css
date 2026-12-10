@@ -1,0 +1,11 @@
+/* MCP pack (parity batch X): functional layout only; the visual pass comes later. Tokens only (no literals). */
+.mcp { display: flex; flex-direction: column; gap: 8px; padding: 8px 12px; overflow: auto; }
+.mcp__lead { margin: 0; font-size: var(--fs-data); }
+.mcp__facts { display: grid; grid-template-columns: max-content 1fr; gap: 2px 16px; }
+.mcp__row { display: contents; }
+.mcp__value { color: var(--text); overflow-wrap: anywhere; }
+.mcp__value[data-tone="up"] { color: var(--up); }
+.mcp__value[data-tone="warn"] { color: var(--warn); }
+.mcp__h { margin: 8px 0 2px; font-size: var(--fs-label); text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-faint); font-weight: 500; }
+.mcp__code { margin: 0; padding: 6px 8px; background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius); color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-label); }
+.mcp__toggle[data-on="true"] { border-color: var(--accent-line); color: var(--text-strong); }

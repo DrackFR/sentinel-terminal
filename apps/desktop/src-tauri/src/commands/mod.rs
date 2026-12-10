@@ -18,6 +18,7 @@ pub mod identity;
 pub mod market;
 pub mod monitors;
 pub mod personalbb;
+pub mod qnt;
 pub mod quant;
 pub mod quant_q;
 pub mod rates;
