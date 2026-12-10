@@ -402,3 +402,44 @@
 .mon-cenb__rate {
   font-family: var(--stack-num);
 }
+
+/* ---- TOP / N in the v2 look: rank, prose headline, muted metadata, the lead story on the highlight. ---- */
+.mon-news .ui-table__td.mon-news__rank,
+.mon-news .ui-table__td.mon-news__meta {
+  color: var(--text-muted);
+}
+
+.mon-news .ui-table__row.mon-news__row--lead,
+.mon-news .ui-table__row.mon-news__row--lead:hover {
+  background: var(--highlight);
+}
+
+.mon-news .ui-table__row.mon-news__row--lead .ui-table__td,
+.mon-news .ui-table__row.mon-news__row--lead .mon-news__headline {
+  color: var(--text-strong);
+}
+
+.mon-news .ui-table__row.mon-news__row--lead .mon-news__headline.sev-3 {
+  background: none;
+}
+
+.mon-news .ui-table__row.mon-news__row--lead .mon-news__dot.is-hot {
+  background: var(--text-strong);
+}
+
+.mon-news__feedhead {
+  color: var(--text-faint);
+}
+
+.mon-news__story-title {
+  margin: var(--space-3) 0;
+  font-size: var(--fs-ui);
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--text-strong);
+}
+
+.mon-news__story-summary {
+  line-height: 1.55;
+  color: var(--text);
+}

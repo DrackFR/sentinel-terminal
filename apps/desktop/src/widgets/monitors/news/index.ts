@@ -36,6 +36,8 @@ type Coverage = "all" | "linked";
 interface FeedRow {
   readonly item: NewsRow;
   readonly severity: Severity;
+  /** 1-based position in the shown feed (the v2 rank column). */
+  readonly rank: number;
 }
 
 export function mountNews(container: HTMLElement, ctx: WidgetMountContext): { unmount(): void; setVisible(visible: boolean): void } {
@@ -153,6 +155,7 @@ export function mountNews(container: HTMLElement, ctx: WidgetMountContext): { un
   };
   let newestHot: string | undefined;
   const columns: Column<FeedRow>[] = [
+    { id: "rank", header: "#", align: "right", width: "28px", className: "mon-news__rank", value: (r) => r.rank },
     { id: "marker", header: "", width: "14px", value: () => null, render: (r) => marker(r, newestHot) },
     {
       id: "headline",
@@ -166,9 +169,9 @@ export function mountNews(container: HTMLElement, ctx: WidgetMountContext): { un
         return el;
       },
     },
-    { id: "ticker", header: "Ticker", width: "72px", value: (r) => tickerCell(r.item.tickers) },
-    { id: "source", header: "Source", width: "92px", value: (r) => r.item.sourceClass },
-    { id: "time", header: "Time", align: "right", width: "52px", value: (r) => newsTime(r.item.publishedMs, nowMs()) },
+    { id: "ticker", header: "Ticker", width: "72px", className: "mon-news__meta", value: (r) => tickerCell(r.item.tickers) },
+    { id: "source", header: "Source", width: "92px", className: "mon-news__meta", value: (r) => r.item.sourceClass },
+    { id: "time", header: "Time", align: "right", width: "60px", className: "mon-news__meta", value: (r) => newsTime(r.item.publishedMs, nowMs()) },
   ];
   const table = keep(
     DataTable<FeedRow>({
@@ -176,6 +179,8 @@ export function mountNews(container: HTMLElement, ctx: WidgetMountContext): { un
       rows: [],
       rowKey: (r) => r.item.id,
       size: "xs",
+      // v2: the lead story (newest unread high-severity headline) sits on the highlight fill.
+      rowClass: (r) => (r.item.id === newestHot ? "mon-news__row--lead" : undefined),
       onSelect: (key) => {
         selected = key;
         table.update({ selectedKey: key });
@@ -213,7 +218,7 @@ export function mountNews(container: HTMLElement, ctx: WidgetMountContext): { un
       .filter((i) => (region === "All regions" ? true : i.region === region))
       .filter((i) => (coverage === "linked" && figi !== undefined ? i.figis.includes(figi) : true))
       .filter((i) => matchesQuery(i, query))
-      .map((item) => ({ item, severity: severityOf(item, cov) }));
+      .map((item, k) => ({ item, severity: severityOf(item, cov), rank: k + 1 }));
   };
 
   let emptyState: ReturnType<typeof EmptyState> | undefined;
