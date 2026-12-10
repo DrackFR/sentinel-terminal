@@ -102,6 +102,7 @@ pub const PROMOTIONS: &[(&str, CommandStatus)] = &[
     ("BOND", CommandStatus::Implemented),
     ("BRDTH", CommandStatus::Implemented),
     ("CALC", CommandStatus::Implemented),
+    ("CDSW", CommandStatus::Implemented),
     ("CENB", CommandStatus::Implemented),
     ("CF", CommandStatus::Implemented),
     ("CFVL", CommandStatus::Implemented),
@@ -228,6 +229,7 @@ pub const PROMOTIONS: &[(&str, CommandStatus)] = &[
     ("SNAP", CommandStatus::Implemented),
     ("STAT", CommandStatus::Implemented),
     ("SWAP", CommandStatus::Implemented),
+    ("SWPM", CommandStatus::Implemented),
     ("TAS", CommandStatus::Implemented),
     ("TD", CommandStatus::Implemented),
     ("TERMP", CommandStatus::Implemented),
@@ -244,6 +246,7 @@ pub const PROMOTIONS: &[(&str, CommandStatus)] = &[
     ("WL", CommandStatus::Implemented),
     ("WS", CommandStatus::Implemented),
     ("XL", CommandStatus::Implemented),
+    ("YASQ", CommandStatus::Implemented),
 ];
 
 /// Status of a canonical code (`Planned` when absent). Const, allocation-free.
@@ -320,6 +323,7 @@ mod tests {
                 ("BOND", CommandStatus::Implemented),
                 ("BRDTH", CommandStatus::Implemented),
                 ("CALC", CommandStatus::Implemented),
+                ("CDSW", CommandStatus::Implemented),
                 ("CENB", CommandStatus::Implemented),
                 ("CF", CommandStatus::Implemented),
                 ("CFVL", CommandStatus::Implemented),
@@ -446,6 +450,7 @@ mod tests {
                 ("SNAP", CommandStatus::Implemented),
                 ("STAT", CommandStatus::Implemented),
                 ("SWAP", CommandStatus::Implemented),
+                ("SWPM", CommandStatus::Implemented),
                 ("TAS", CommandStatus::Implemented),
                 ("TD", CommandStatus::Implemented),
                 ("TERMP", CommandStatus::Implemented),
@@ -462,6 +467,7 @@ mod tests {
                 ("WL", CommandStatus::Implemented),
                 ("WS", CommandStatus::Implemented),
                 ("XL", CommandStatus::Implemented),
+                ("YASQ", CommandStatus::Implemented),
             ]
         );
         assert_eq!(status_of("ENT"), CommandStatus::Planned);

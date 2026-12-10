@@ -790,13 +790,25 @@ pub struct Brmfx;
 #[sentinel_cmd(code = "SDRV", domain = "DerivativesFxCryptoPerps", status = "Planned")]
 pub struct Sdrv;
 
-#[sentinel_cmd(code = "YASQ", domain = "DerivativesFxCryptoPerps", status = "Planned")]
+#[sentinel_cmd(
+    code = "YASQ",
+    domain = "DerivativesFxCryptoPerps",
+    status = "Implemented"
+)]
 pub struct Yasq;
 
-#[sentinel_cmd(code = "CDSW", domain = "DerivativesFxCryptoPerps", status = "Planned")]
+#[sentinel_cmd(
+    code = "CDSW",
+    domain = "DerivativesFxCryptoPerps",
+    status = "Implemented"
+)]
 pub struct Cdsw;
 
-#[sentinel_cmd(code = "SWPM", domain = "DerivativesFxCryptoPerps", status = "Planned")]
+#[sentinel_cmd(
+    code = "SWPM",
+    domain = "DerivativesFxCryptoPerps",
+    status = "Implemented"
+)]
 pub struct Swpm;
 
 #[sentinel_cmd(code = "N", domain = "NewsEventsPredictions", status = "Implemented")]

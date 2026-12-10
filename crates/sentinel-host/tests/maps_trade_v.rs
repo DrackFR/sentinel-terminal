@@ -1,0 +1,334 @@
+//! PersonalBB parity batch V through the real host path (`market.board`): the pricers
+//! `YASQ`, `CDSW` and `SWPM` on the B3 pré curve, the FRED Treasury curve or a flat
+//! rate, and the Rule D3 `as_of` cutoff. Synthetic payloads only (fictitious figures,
+//! never real vendor captures), served by a URL-routing fake transport.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+mod common;
+
+use std::io::Write;
+use std::sync::{Arc, Mutex};
+
+use common::*;
+use sentinel_core::shp1::ClientRole;
+use sentinel_providers::http::{BoxFuture, GatewayRequest, HttpTransport, RawResponse};
+use sentinel_providers::ProviderError;
+use serde_json::{json, Value};
+
+/// "Now" of every test: Thursday 2026-12-10, 18:00 UTC (15:00 in São Paulo).
+const NOW: &str = "2026-12-10T18:00:00Z";
+/// A cutoff before every capture.
+const BEFORE: &str = "2026-12-10T17:00:00Z";
+
+#[derive(Default)]
+struct Router {
+    seen: Mutex<Vec<String>>,
+}
+
+impl Router {
+    fn count(&self, needle: &str) -> usize {
+        self.seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|u| u.contains(needle))
+            .count()
+    }
+}
+
+impl HttpTransport for Router {
+    fn execute<'a>(
+        &'a self,
+        req: &'a GatewayRequest,
+    ) -> BoxFuture<'a, Result<RawResponse, ProviderError>> {
+        let url = req.resolved_url();
+        self.seen.lock().unwrap().push(url.to_string());
+        let query = |name: &str| {
+            url.query_pairs()
+                .find(|(k, _)| k == name)
+                .map(|(_, v)| v.into_owned())
+        };
+        let host = url.host_str().unwrap_or_default().to_owned();
+        let path = url.path().to_owned();
+        let body: Vec<u8> = match host.as_str() {
+            "www.b3.com.br" => query("filelist").map(|f| taxaswap(&f)).unwrap_or_default(),
+            "api.stlouisfed.org" if path.ends_with("/fred/series/observations") => {
+                fred(&query("series_id").unwrap_or_default())
+            }
+            _ => Vec::new(),
+        };
+        Box::pin(async move {
+            if body.is_empty() {
+                Ok(RawResponse {
+                    status: 404,
+                    retry_after: None,
+                    body: b"{}".to_vec(),
+                })
+            } else {
+                Ok(RawResponse::ok(body))
+            }
+        })
+    }
+}
+
+// ------------------------------------------------------------- synthetic payloads
+
+fn zip_of(name: &str, data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    {
+        let mut w = zip::ZipWriter::new(std::io::Cursor::new(&mut out));
+        w.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        w.write_all(data).unwrap();
+        w.finish().unwrap();
+    }
+    out
+}
+
+/// One TaxaSwap line (B3's fixed-width layout).
+fn swap_line(day: &str, code: &str, dc: i32, du: i32, rate: f64) -> String {
+    let sign = if rate < 0.0 { '-' } else { '+' };
+    #[allow(clippy::cast_possible_truncation)]
+    let raw = (rate.abs() * 1e7).round() as i64;
+    format!(
+        "00000100101{day}T1{code:<5}{:<15}{dc:05}{du:05}{sign}{raw:014}F00001",
+        "X"
+    )
+}
+
+/// Every asked session: a flat 13.50 % pré curve (so the theoretical values are known).
+fn taxaswap(filelist: &str) -> Vec<u8> {
+    let d = filelist.trim_start_matches("TS").trim_end_matches(".ex_,");
+    let day = format!("20{d}");
+    let mut text = String::new();
+    for (dc, du) in [(1, 1), (360, 250), (1800, 1250), (3600, 2500)] {
+        text.push_str(&swap_line(&day, "PRE", dc, du, 13.5));
+        text.push_str("\r\n");
+    }
+    let inner = zip_of("TaxaSwap.txt", text.as_bytes());
+    zip_of(&format!("TS{d}.ex_"), &inner)
+}
+
+/// FRED Treasury constant maturities: a flat 4 % par curve on 2026-12-09.
+fn fred(series: &str) -> Vec<u8> {
+    let rows: Vec<(&str, &str, f64)> = if series.starts_with("DGS") {
+        vec![("2026-12-09", "2026-12-09", 4.0)]
+    } else {
+        Vec::new()
+    };
+    let obs: Vec<Value> = rows
+        .iter()
+        .map(|(date, rt, v)| {
+            json!({ "realtime_start": rt, "realtime_end": "9999-12-31", "date": date,
+                    "value": format!("{v}") })
+        })
+        .collect();
+    serde_json::to_vec(
+        &json!({ "count": obs.len(), "offset": 0, "limit": 100_000, "observations": obs }),
+    )
+    .unwrap()
+}
+
+// --------------------------------------------------------------------- host helpers
+
+async fn boot(router: &Arc<Router>) -> TestHost {
+    Setup::new(NOW).transport(router.clone()).boot().await
+}
+
+async fn call(t: &TestHost, body: Value) -> Value {
+    t.handle
+        .call(ClientRole::Desktop, "market.board", body)
+        .await
+        .unwrap()
+}
+
+/// Asks until the background refreshes are over (virtual time).
+async fn settled(t: &TestHost, body: Value) -> Value {
+    for _ in 0..600 {
+        let resp = call(t, body.clone()).await;
+        if resp["refreshing"] == json!(false) && resp["source"]["state"] != "pending" {
+            return resp;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
+    panic!("market.board never settled: {body}");
+}
+
+fn board(name: &str, key: &str, params: Value, as_of: &str) -> Value {
+    json!({ "board": name, "key": key, "params": params, "as_of": as_of })
+}
+
+async fn get(t: &TestHost, name: &str, key: &str, params: Value) -> Value {
+    settled(t, board(name, key, params, NOW)).await
+}
+
+fn table<'a>(resp: &'a Value, name: &str) -> &'a Value {
+    resp["tables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == name)
+        .unwrap_or_else(|| panic!("no table {name} in {resp}"))
+}
+
+fn col<'a>(resp: &'a Value, name: &str, col: &str) -> &'a Vec<Value> {
+    let c = table(resp, name)["columns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == col)
+        .unwrap_or_else(|| panic!("no column {col} in {name}"));
+    c.get("num")
+        .or_else(|| c.get("text"))
+        .and_then(Value::as_array)
+        .unwrap()
+}
+
+fn note(resp: &Value, key: &str) -> f64 {
+    resp["notes"][key]
+        .as_str()
+        .unwrap_or_else(|| panic!("no note {key} in {resp}"))
+        .parse()
+        .unwrap()
+}
+
+// -------------------------------------------------------------------------- YASQ
+
+#[tokio::test(start_paused = true)]
+async fn cmd_yasq_ltn_on_the_b3_pre_curve_and_us_on_treasuries() {
+    let router = Arc::new(Router::default());
+    let t = boot(&router).await;
+    // LTN at the curve's own 13.5 %: theoretical = market, Z-spread ≈ 0.
+    let br = get(
+        &t,
+        "yasq",
+        "LTN",
+        json!({ "maturity": "2030-01-01", "rate": "13.5" }),
+    )
+    .await;
+    assert_eq!(br["source"]["source"], "b3_swap");
+    assert_eq!(br["notes"]["curve_date"], "2026-12-10");
+    assert!(note(&br, "z_spread_bp").abs() < 0.5);
+    assert!((note(&br, "theoretical_ytm") - 13.5).abs() < 0.01);
+    // 50 bp over the curve.
+    let wide = get(
+        &t,
+        "yasq",
+        "LTN",
+        json!({ "maturity": "2030-01-01", "rate": "14.0" }),
+    )
+    .await;
+    assert!((note(&wide, "z_spread_bp") - 50.0).abs() < 1.0);
+    assert!(note(&wide, "clean") < note(&wide, "theoretical_clean"));
+    assert_eq!(col(&wide, "flows", "pv").len(), 1);
+    // US 4 % semiannual bond on a flat 4 % par Treasury curve: at par, Z-spread ≈ 0.
+    t.unlock_with_key("fred_alfred").await;
+    let us = get(
+        &t,
+        "yasq",
+        "US",
+        json!({ "maturity": "2031-12-11", "coupon": "4", "price": "100", "settle": "2026-12-11" }),
+    )
+    .await;
+    assert_eq!(us["source"]["source"], "fred_alfred");
+    assert_eq!(us["notes"]["curve_date"], "2026-12-09");
+    assert!((note(&us, "ytm") - 4.0).abs() < 1e-3);
+    assert!(note(&us, "z_spread_bp").abs() < 1.0, "{}", us["notes"]);
+    assert_eq!(col(&us, "flows", "date").len(), 10);
+    // A flat typed curve needs no source.
+    let flat = call(
+        &t,
+        board(
+            "yasq",
+            "US",
+            json!({ "maturity": "2031-12-11", "coupon": "4", "ytm": "5", "curve": "flat", "rate": "4" }),
+            NOW,
+        ),
+    )
+    .await;
+    assert_eq!(flat["source"]["source"], "engine");
+    assert!(note(&flat, "z_spread_bp") > 50.0);
+    // Rule D3: before the swap file's capture there is no curve and no value.
+    let early = call(&t, board("yasq", "LTN", json!({ "rate": "13.5" }), BEFORE)).await;
+    assert!(early["tables"].as_array().unwrap().is_empty());
+    assert!(router.count("www.b3.com.br") >= 1);
+}
+
+// -------------------------------------------------------------------------- CDSW
+
+#[tokio::test(start_paused = true)]
+async fn cmd_cdsw_isda_upfront_and_survival_on_treasuries() {
+    let router = Arc::new(Router::default());
+    let t = boot(&router).await;
+    t.unlock_with_key("fred_alfred").await;
+    let resp = get(
+        &t,
+        "cdsw",
+        "*",
+        json!({ "spread_bp": "250", "coupon_bp": "100", "tenor": "5", "trade": "2026-12-10" }),
+    )
+    .await;
+    assert_eq!(resp["notes"]["maturity"], "2031-12-20", "{resp}");
+    let up = note(&resp, "upfront_pct");
+    assert!(up > 5.5 && up < 7.5, "{up}");
+    assert!((note(&resp, "clean_price") - (100.0 - up)).abs() < 1e-3);
+    assert!((note(&resp, "par_spread_bp") - 250.0).abs() < 0.01);
+    assert_eq!(col(&resp, "years", "survival").len(), 5);
+    // The upfront solves back to the spread; selling flips the amounts.
+    let back = get(
+        &t,
+        "cdsw",
+        "*",
+        json!({ "upfront_pct": format!("{up}"), "trade": "2026-12-10", "curve": "flat", "rate": "4" }),
+    )
+    .await;
+    assert!(note(&back, "quoted_spread_bp") > 240.0);
+    let sell = get(
+        &t,
+        "cdsw",
+        "*",
+        json!({ "spread_bp": "250", "side": "sell", "trade": "2026-12-10" }),
+    )
+    .await;
+    assert!(note(&sell, "jump_to_default") < 0.0);
+}
+
+// -------------------------------------------------------------------------- SWPM
+
+#[tokio::test(start_paused = true)]
+async fn cmd_swpm_di_pre_par_and_sofr_ois_cash_flows() {
+    let router = Arc::new(Router::default());
+    let t = boot(&router).await;
+    let par = get(&t, "swpm", "DIPRE", json!({ "maturity": "2028-12-11" })).await;
+    assert_eq!(par["source"]["source"], "b3_swap");
+    assert!((note(&par, "par_rate") - 13.5).abs() < 1e-3);
+    assert!(note(&par, "pv").abs() < 0.01);
+    let off = get(
+        &t,
+        "swpm",
+        "DIPRE",
+        json!({ "maturity": "2028-12-11", "fixed": "12", "side": "pay" }),
+    )
+    .await;
+    assert!(note(&off, "pv") > 0.0 && note(&off, "dv01") > 0.0);
+    assert_eq!(col(&off, "flows", "leg").len(), 2);
+    let ois = get(
+        &t,
+        "swpm",
+        "SOFR",
+        json!({ "tenor": "5", "curve": "flat", "rate": "4" }),
+    )
+    .await;
+    assert_eq!(ois["source"]["source"], "engine");
+    assert!(note(&ois, "pv").abs() < 0.01);
+    assert_eq!(col(&ois, "flows", "date").len(), 10);
+    let bad = t
+        .handle
+        .call(
+            ClientRole::Desktop,
+            "market.board",
+            board("swpm", "DIPRE", json!({ "curve": "flat" }), NOW),
+        )
+        .await;
+    assert!(bad.is_err());
+}

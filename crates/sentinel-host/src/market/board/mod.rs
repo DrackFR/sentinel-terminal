@@ -23,6 +23,7 @@ pub mod n;
 pub mod optmath;
 pub mod opts;
 pub mod s;
+pub mod v;
 pub mod vxc;
 
 use std::sync::Arc;
@@ -168,6 +169,9 @@ impl BoardService {
             "crpr" => self.crpr_board(&req, as_of).await,
             "termp" => self.termp_board(&req, as_of).await,
             "trace" => self.trace_board(&req, as_of).await,
+            "yasq" => self.yasq_board(&req, as_of).await,
+            "cdsw" => self.cdsw_board(&req, as_of).await,
+            "swpm" => self.swpm_board(&req, as_of).await,
             _ => Err((INVALID_ARGUMENT, "unsupported board")),
         }
     }
