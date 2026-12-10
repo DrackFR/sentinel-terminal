@@ -63,3 +63,61 @@
 .co--embedded {
   border-top: 1px solid var(--border, transparent);
 }
+
+/* Batch O: valuation pack. */
+.co-input--field {
+  min-width: 0;
+  width: 72px;
+}
+
+.co-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border, transparent);
+}
+
+.co-form__status {
+  color: var(--text-muted);
+}
+
+.co-button {
+  background: var(--bg-input, transparent);
+  color: inherit;
+  border: 1px solid var(--border, currentColor);
+  padding: 0 8px;
+  cursor: pointer;
+}
+
+.co-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.co-chart-wrap {
+  overflow: auto;
+}
+
+.co-chart__label,
+.co-chart__axis {
+  fill: var(--text-muted);
+  font-size: 11px;
+}
+
+.co-chart__bar {
+  fill: var(--accent);
+  opacity: 0.6;
+}
+
+.co-chart__mid {
+  stroke: var(--text);
+  stroke-width: 2;
+}
+
+.co-chart__price {
+  stroke: var(--text);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+}
