@@ -56,7 +56,7 @@ CATALOG: list[tuple[str, str, list[tuple[str, tuple[str, ...]]]]] = [
             ("FUNDS", ()), ("FFLOW", ()), ("FSCR", ()), ("FCOMP", ()), ("ICOMP", ()), ("MEMB", ()), ("CROWD", ()),
             ("SWAP", ()), ("BOND", ()), ("TD", ()), ("DEB", ()), ("AUCT", ()), ("CRED", ()), ("CRPR", ()),
             ("TERMP", ()), ("TRACE", ()), ("LIQ", ()), ("FLOW", ()), ("FEDS", ()), ("CYCL", ()), ("NOWC", ()),
-            ("WMA", ()), ("ECFC", ()), ("BECO", ()), ("FEDM", ()), ("ALT", ()), ("FORM", ()),
+            ("WMA", ()), ("ECFC", ()), ("BECO", ()), ("FEDM", ()), ("ALT", ()), ("FORM", ()), ("BAS", ()),
         ],
     ),
     (
@@ -67,7 +67,7 @@ CATALOG: list[tuple[str, str, list[tuple[str, tuple[str, ...]]]]] = [
             ("FX", ("FXIP", "FXG")), ("GLCO", ("CO",)), ("FG", ()), ("HYPE", ("PERP",)), ("CRYP", ()), ("ALLQ", ()),
             ("COMM", ()), ("CT", ()), ("CFVL", ()), ("FUTOPT", ()), ("OPTA", ()), ("VXC", ()), ("DEFI", ()),
             ("DVOL", ()), ("USD", ()), ("FXFC", ()), ("FXFM", ()), ("FRD", ()), ("BRMFX", ()), ("SDRV", ()),
-            ("YASQ", ()), ("CDSW", ()), ("SWPM", ()),
+            ("YASQ", ()), ("CDSW", ()), ("SWPM", ()), ("OPOS", ()),
         ],
     ),
     (
@@ -77,7 +77,7 @@ CATALOG: list[tuple[str, str, list[tuple[str, tuple[str, ...]]]]] = [
             ("N", ()), ("TOP", ()), ("TREND", ()), ("ECAL", ()), ("TRAN", ("CALL",)),
             ("IPO", ()), ("HALT", ()), ("POLY", ()), ("KALSHI", ()), ("GEO", ()),
             ("MNA", ()), ("ALTD", ()), ("ATTN", ()), ("REGS", ()), ("SMF", ()), ("BI", ()), ("BNEF", ()),
-            ("NSIG", ()), ("ALRT", ()),
+            ("NSIG", ()), ("ALRT", ()), ("PRED", ()),
         ],
     ),
     (
@@ -91,7 +91,7 @@ CATALOG: list[tuple[str, str, list[tuple[str, tuple[str, ...]]]]] = [
         ],
     ),
 ]
-EXPECTED_DOMAIN_TOTALS = [23, 44, 34, 49, 28, 19, 19]
+EXPECTED_DOMAIN_TOTALS = [23, 44, 34, 50, 29, 20, 19]
 # Pre-SPEC-0011 names of the 7th domain (BQuant -> SQuant rename); both resolve to the same domain.
 DOMAIN_ALIASES = {"BQuantAiCockpit": "SQuantAiCockpit", "BQuant & AI Cockpit": "SQuant & AI Cockpit"}
 

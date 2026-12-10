@@ -52,6 +52,10 @@ pub const FORMULA_BOARD: &str = "form";
 /// Boards of the parity batch V (maps, trade and pricers).
 pub const BOARDS_V: [&str; 7] = ["yasq", "cdsw", "swpm", "tran", "geo", "map", "tv"];
 
+/// Boards of the 2026-12-10 finishing pass: `opos` (SPEC-0036 options positioning) and
+/// `bas` (SPEC-0021 broker activity summary: B3 investor-type flow).
+pub const BOARDS_X: [&str; 2] = ["opos", "bas"];
+
 /// `true` when `board` is served by `market.board`.
 #[must_use]
 pub fn is_board(board: &str) -> bool {
@@ -63,6 +67,7 @@ pub fn is_board(board: &str) -> bool {
         || BOARDS_U.contains(&board)
         || BOARDS_V.contains(&board)
         || BOARDS_W.contains(&board)
+        || BOARDS_X.contains(&board)
 }
 
 /// A `FORM` key: 1–200 of the board-text characters plus `( ) + , ^`.

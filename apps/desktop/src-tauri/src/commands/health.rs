@@ -43,7 +43,7 @@ mod tests {
     #[test]
     fn health_snapshot_reports_full_catalog_and_layers() {
         let health = health_snapshot();
-        assert_eq!(health.commands_total, 216);
+        assert_eq!(health.commands_total, 219);
         assert_eq!(
             health.layers,
             ["sentinel-core", "sentinel-storage", "sentinel-squant"]

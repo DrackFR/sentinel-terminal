@@ -119,6 +119,7 @@ pub const PROMOTIONS: &[(&str, CommandStatus)] = &[
     ("ATTN", CommandStatus::Implemented),
     ("AUCT", CommandStatus::Implemented),
     ("BANKS", CommandStatus::Implemented),
+    ("BAS", CommandStatus::Implemented),
     ("BECO", CommandStatus::Implemented),
     ("BENCH", CommandStatus::Implemented),
     ("BETA", CommandStatus::Implemented),
@@ -251,6 +252,7 @@ pub const PROMOTIONS: &[(&str, CommandStatus)] = &[
     ("NSIG", CommandStatus::Implemented),
     ("OBT", CommandStatus::Implemented),
     ("OMON", CommandStatus::Implemented),
+    ("OPOS", CommandStatus::Implemented),
     ("OPTA", CommandStatus::Implemented),
     ("OVD", CommandStatus::Implemented),
     ("OVME", CommandStatus::Implemented),
@@ -259,6 +261,7 @@ pub const PROMOTIONS: &[(&str, CommandStatus)] = &[
     ("PLAN", CommandStatus::Implemented),
     ("POLY", CommandStatus::Implemented),
     ("PORT", CommandStatus::Implemented),
+    ("PRED", CommandStatus::Implemented),
     ("QM", CommandStatus::Implemented),
     ("RA", CommandStatus::Implemented),
     ("RATG", CommandStatus::Implemented),
@@ -382,6 +385,7 @@ mod tests {
                 ("ATTN", CommandStatus::Implemented),
                 ("AUCT", CommandStatus::Implemented),
                 ("BANKS", CommandStatus::Implemented),
+                ("BAS", CommandStatus::Implemented),
                 ("BECO", CommandStatus::Implemented),
                 ("BENCH", CommandStatus::Implemented),
                 ("BETA", CommandStatus::Implemented),
@@ -514,6 +518,7 @@ mod tests {
                 ("NSIG", CommandStatus::Implemented),
                 ("OBT", CommandStatus::Implemented),
                 ("OMON", CommandStatus::Implemented),
+                ("OPOS", CommandStatus::Implemented),
                 ("OPTA", CommandStatus::Implemented),
                 ("OVD", CommandStatus::Implemented),
                 ("OVME", CommandStatus::Implemented),
@@ -522,6 +527,7 @@ mod tests {
                 ("PLAN", CommandStatus::Implemented),
                 ("POLY", CommandStatus::Implemented),
                 ("PORT", CommandStatus::Implemented),
+                ("PRED", CommandStatus::Implemented),
                 ("QM", CommandStatus::Implemented),
                 ("RA", CommandStatus::Implemented),
                 ("RATG", CommandStatus::Implemented),
@@ -578,7 +584,7 @@ mod tests {
 
     #[test]
     fn registry_attributes_agree_with_the_table() {
-        assert_eq!(REGISTERED.len(), 216);
+        assert_eq!(REGISTERED.len(), 219);
         for reg in &REGISTERED {
             assert_eq!(reg.status, status_of(reg.code).as_str(), "{}", reg.code);
         }

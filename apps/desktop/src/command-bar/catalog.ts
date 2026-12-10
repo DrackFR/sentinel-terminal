@@ -1,4 +1,4 @@
-// Mock 216-command catalog. Mirrors crates/sentinel-core/src/commands.rs
+// Mock 219-command catalog. Mirrors crates/sentinel-core/src/commands.rs
 // (codes, aliases, domains, scopes, asset-class applicability); parity is
 // enforced by src/__tests__/catalog-parity.test.ts.
 
@@ -38,6 +38,8 @@ const ANY: readonly AssetClass[] = ASSET_CLASSES;
 const PRICED: readonly AssetClass[] = ["EQ", "ETF", "IDX", "CUR", "CMD", "FUT", "BND", "CC", "PERP", "OPT"];
 const EQ_ONLY: readonly AssetClass[] = ["EQ"];
 const EQ_ETF: readonly AssetClass[] = ["EQ", "ETF"];
+const EQ_ETF_FUT: readonly AssetClass[] = ["EQ", "ETF", "FUT"];
+const OPOS_CLASSES: readonly AssetClass[] = ["EQ", "ETF", "IDX", "CC"];
 const OPT_LIKE: readonly AssetClass[] = ["OPT", "EQ", "ETF", "IDX", "FUT"];
 const CURVE: readonly AssetClass[] = ["BND", "CUR", "CMD", "FUT", "IDX"];
 const COT_SET: readonly AssetClass[] = ["CMD", "FUT", "CUR"];
@@ -57,7 +59,7 @@ type Row = readonly [
   description?: string,
 ];
 
-// Rows are grouped by domain in canonical order: 23 + 44 + 34 + 49 + 28 + 19 + 19 = 216.
+// Rows are grouped by domain in canonical order: 23 + 44 + 34 + 50 + 29 + 20 + 19 = 219.
 const ROWS: readonly (readonly Row[])[] = [
   [
     ["CMD", [], "global", NONE, "Command catalog", "commands list palette search"],
@@ -216,6 +218,7 @@ const ROWS: readonly (readonly Row[])[] = [
     ["FEDM", [], "global", NONE, "New York Fed markets", "sofr effr repo soma dealers", "Reference rates, reverse repo, central bank holdings and dealer statistics."],
     ["ALT", [], "global", NONE, "Brazil alternative activity data", "alternative activity exports energy traffic", "Alternative indicators of Brazilian activity: trade, energy, traffic and more."],
     ["FORM", [], "global", NONE, "Macro formula workbench", "formulas series workbench expressions transform", "Formulas over any macro series: arithmetic, transforms and rebasing."],
+    ["BAS", [], "either", EQ_ETF_FUT, "Broker activity summary", "broker activity b3 flow corretoras volume", "B3 broker activity summary and investor-type market flow."],
   ],
   [
     ["OMON", ["VOMON"], "security", OPT_LIKE, "Option monitor", "options chain monitor volatility"],
@@ -246,6 +249,7 @@ const ROWS: readonly (readonly Row[])[] = [
     ["YASQ", [], "security", BND_ONLY, "Bond theoretical value", "bond theoretical value yield spread curve", "Theoretical bond value on a curve with yield, spread and risk measures."],
     ["CDSW", [], "global", NONE, "CDS pricer", "cds credit default swap upfront hazard", "Credit default swap pricing: spread, upfront, hazard rate and risk."],
     ["SWPM", [], "global", NONE, "Swap valuation", "swap valuation dv01 cash flows ois", "Swap value, DV01 and cash flows for fixed-float swaps."],
+    ["OPOS", [], "security", OPOS_CLASSES, "Options positioning", "options positioning gamma flip max pain walls dealer exposure", "Dealer gamma and delta exposure, gamma flip, max pain and open-interest walls."],
   ],
   [
     ["N", [], "either", ANY, "News", "headlines stories wire"],
@@ -267,6 +271,7 @@ const ROWS: readonly (readonly Row[])[] = [
     ["BNEF", [], "global", NONE, "Energy transition research", "energy transition renewables research power", "Energy transition research and data from public sources."],
     ["NSIG", [], "either", EQ_ONLY, "News signals", "news signals coverage acceleration sentiment", "Securities whose news coverage accelerates against their own baseline."],
     ["ALRT", [], "global", NONE, "Material fact alerts", "material facts 8k filings alerts disclosures", "Logs every new filing (material facts, 8-K) of watchlist securities."],
+    ["PRED", [], "global", NONE, "Prediction markets board", "prediction markets kalshi polymarket odds probability ladder compare", "Unified read-only prediction-market board across Polymarket and Kalshi."],
   ],
   [
     ["QNT", [], "global", NONE, "SQuant Studio", "jupyter notebook marimo python quant squant query backtest"],
@@ -305,7 +310,7 @@ export const COMMANDS: readonly CommandSpec[] = ROWS.flatMap((rows, domainIndex)
   })),
 );
 
-export const COMMAND_COUNT = 216;
+export const COMMAND_COUNT = 219;
 
 const BY_NAME = new Map<string, CommandSpec>();
 for (const cmd of COMMANDS) {

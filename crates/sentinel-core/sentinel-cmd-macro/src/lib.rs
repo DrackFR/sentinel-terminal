@@ -1,6 +1,6 @@
 //! `#[sentinel_cmd(code = "...", domain = "...", status = "...")]` attribute macro.
 //!
-//! The macro validates, at compile time, that a registered command is one of the 216
+//! The macro validates, at compile time, that a registered command is one of the 219
 //! canonical Sentinel commands (`SPEC-0001` section 4.4), that its `domain` matches the
 //! canonical domain of that command and that `status` is one of the five lifecycle
 //! states. The annotated item is passed through unchanged; for non-generic `struct` /
@@ -71,7 +71,7 @@
 use proc_macro::{Group, Span, TokenStream, TokenTree};
 
 /// Canonical `(code, domain)` pairs; the order mirrors `SPEC-0001` section 4.4.
-const CANONICAL: [(&str, &str); 216] = [
+const CANONICAL: [(&str, &str); 219] = [
     ("CMD", "CoreNavigation"),
     ("WS", "CoreNavigation"),
     ("HELP", "CoreNavigation"),
@@ -222,6 +222,7 @@ const CANONICAL: [(&str, &str); 216] = [
     ("FEDM", "MarketSurveillanceMacro"),
     ("ALT", "MarketSurveillanceMacro"),
     ("FORM", "MarketSurveillanceMacro"),
+    ("BAS", "MarketSurveillanceMacro"),
     ("OMON", "DerivativesFxCryptoPerps"),
     ("OVD", "DerivativesFxCryptoPerps"),
     ("OVME", "DerivativesFxCryptoPerps"),
@@ -250,6 +251,7 @@ const CANONICAL: [(&str, &str); 216] = [
     ("YASQ", "DerivativesFxCryptoPerps"),
     ("CDSW", "DerivativesFxCryptoPerps"),
     ("SWPM", "DerivativesFxCryptoPerps"),
+    ("OPOS", "DerivativesFxCryptoPerps"),
     ("N", "NewsEventsPredictions"),
     ("TOP", "NewsEventsPredictions"),
     ("TREND", "NewsEventsPredictions"),
@@ -269,6 +271,7 @@ const CANONICAL: [(&str, &str); 216] = [
     ("BNEF", "NewsEventsPredictions"),
     ("NSIG", "NewsEventsPredictions"),
     ("ALRT", "NewsEventsPredictions"),
+    ("PRED", "NewsEventsPredictions"),
     ("QNT", "SQuantAiCockpit"),
     ("WIDGETS", "SQuantAiCockpit"),
     ("NASK", "SQuantAiCockpit"),
@@ -382,7 +385,7 @@ fn validate(args: TokenStream) -> Result<Spec, String> {
 
     let Some((_, canonical_domain)) = CANONICAL.iter().find(|(c, _)| *c == code) else {
         return Err(format!(
-            "sentinel_cmd: unknown command code `{code}` (not one of the 216 canonical commands)"
+            "sentinel_cmd: unknown command code `{code}` (not one of the 219 canonical commands)"
         ));
     };
     if domain != *canonical_domain {

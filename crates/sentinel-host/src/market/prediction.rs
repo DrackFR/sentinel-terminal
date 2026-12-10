@@ -18,6 +18,12 @@
 //! request and kept in no host cache (it lives only while the answer is built). Polymarket's public data is served always and labelled personal use as
 //! `CRYP` does for venue data (SPEC-0021 A4.4).
 //!
+//! `PRED` (SPEC-0036, the unified board) is the `markets` view of the pseudo-venue
+//! `all`: both venues' listings of one category in one ranking (24 h volume in US$
+//! notional, Kalshi contracts × price), each row tagged with its venue and one source
+//! block per venue. Kalshi joins only while its personal-use opt-in is on; nothing is
+//! matched across venues (no cross-venue "same question" pairing).
+//!
 //! Rule D3: every piece carries its capture time; a piece captured after the request's
 //! `as_of` is withheld (`NOT_KNOWN_AS_OF`).
 
@@ -25,9 +31,9 @@ use std::sync::Arc;
 
 use jiff::{SignedDuration, Timestamp};
 use sentinel_core::shp1::{
-    PredictionLevelDto, PredictionMarketDto, PredictionPointDto, PredictionReq, PredictionResp,
-    INVALID_ARGUMENT, MAX_PREDICTION_LEVELS, MAX_PREDICTION_MARKETS, MAX_PREDICTION_POINTS,
-    UPSTREAM,
+    IndexRowState, MonitorSourceDto, PredictionLevelDto, PredictionMarketDto, PredictionPointDto,
+    PredictionReq, PredictionResp, INVALID_ARGUMENT, MAX_PREDICTION_LEVELS, MAX_PREDICTION_MARKETS,
+    MAX_PREDICTION_POINTS, PREDICTION_ALL, UPSTREAM,
 };
 use sentinel_providers::stream::prediction_rest::{
     kalshi_series, polymarket_tag, KalshiRest, PolymarketRest, PredBook, PredMarket, PredPoint,
@@ -87,7 +93,17 @@ fn matches(m: &PredMarket, terms: &[String]) -> bool {
     terms.iter().all(|t| hay.contains(t.as_str()))
 }
 
-fn market_dto(m: &PredMarket, unit: &str) -> PredictionMarketDto {
+fn market_dto(m: &PredMarket, venue: &str) -> PredictionMarketDto {
+    let kalshi = venue == "kalshi";
+    // Kalshi volumes are contracts of US$1 notional, traded at the contract price.
+    let volume_24h_usd = if kalshi {
+        m.volume_24h
+            .zip(m.last.or(m.probability))
+            .map(|(v, p)| v * p)
+    } else {
+        m.volume_24h
+    };
+    let unit = if kalshi { "contracts" } else { "usd" };
     PredictionMarketDto {
         event_id: m.event_id.clone(),
         event_title: m.event_title.clone(),
@@ -107,7 +123,28 @@ fn market_dto(m: &PredMarket, unit: &str) -> PredictionMarketDto {
         close_time: m.close_time.map(rfc3339),
         url: m.url.clone(),
         book_key: m.book_key.clone(),
+        venue: Some(venue.to_owned()),
+        volume_24h_usd: volume_24h_usd.filter(|v| v.is_finite()),
     }
+}
+
+/// The board's overall source: the live venues (freshest capture), else the first block.
+fn overall(venues: &[MonitorSourceDto]) -> Option<MonitorSourceDto> {
+    let live: Vec<&MonitorSourceDto> = venues
+        .iter()
+        .filter(|v| v.state == IndexRowState::Live)
+        .collect();
+    let Some(best) = live.iter().max_by(|a, b| a.known_at.cmp(&b.known_at)) else {
+        return venues.first().cloned();
+    };
+    let mut out = (*best).clone();
+    out.source = Some(
+        live.iter()
+            .filter_map(|v| v.source.clone())
+            .collect::<Vec<_>>()
+            .join("+"),
+    );
+    Some(out)
 }
 
 fn levels(side: &[(f64, f64)]) -> Vec<PredictionLevelDto> {
@@ -161,7 +198,12 @@ impl PredictionService {
             bids: Vec::new(),
             asks: Vec::new(),
             history: Vec::new(),
+            venues: Vec::new(),
         };
+        if venue == PREDICTION_ALL {
+            self.board(&mut resp, &req, as_of).await;
+            return Ok(resp);
+        }
         let enabled = match venue {
             "kalshi" => self.kalshi.is_some(),
             _ => self.polymarket.is_some(),
@@ -181,11 +223,6 @@ impl PredictionService {
                 let snap = self.listing(venue, &category, &terms).await;
                 resp.category = Some(category);
                 self.fill(&mut resp, &snap, as_of, |resp, rows| {
-                    let unit = if venue == "kalshi" {
-                        "contracts"
-                    } else {
-                        "usd"
-                    };
                     let mut rows: Vec<&PredMarket> =
                         rows.iter().filter(|m| matches(m, &terms)).collect();
                     rows.sort_by(|a, b| {
@@ -196,7 +233,7 @@ impl PredictionService {
                     resp.markets = rows
                         .into_iter()
                         .take(MAX_PREDICTION_MARKETS)
-                        .map(|m| market_dto(m, unit))
+                        .map(|m| market_dto(m, venue))
                         .collect();
                 });
             }
@@ -230,6 +267,62 @@ impl PredictionService {
             }
         }
         Ok(resp)
+    }
+
+    /// `PRED`: both venues' listings of one category, ranked by 24 h US$ volume.
+    async fn board(
+        self: &Arc<Self>,
+        resp: &mut PredictionResp,
+        req: &PredictionReq,
+        as_of: Timestamp,
+    ) {
+        let category = req
+            .category
+            .clone()
+            .filter(|c| !c.is_empty())
+            .unwrap_or_else(|| "TOP".to_owned());
+        let terms = words(req.query.as_deref());
+        let kalshi = async {
+            match self.kalshi {
+                Some(_) => Some(self.listing("kalshi", &category, &terms).await),
+                None => None,
+            }
+        };
+        let poly = async {
+            match self.polymarket {
+                Some(_) => Some(self.listing("polymarket", &category, &terms).await),
+                None => None,
+            }
+        };
+        let (k, p) = tokio::join!(kalshi, poly);
+        let mut rows: Vec<PredictionMarketDto> = Vec::new();
+        for (venue, snap) in [("polymarket", p), ("kalshi", k)] {
+            let Some(snap) = snap else {
+                resp.venues.push(no_source(venue, true));
+                continue;
+            };
+            resp.refreshing |= snap.refreshing;
+            resp.venues.push(snap.source(as_of, venue, true));
+            if let Some((value, _)) = snap.visible(as_of) {
+                rows.extend(
+                    value
+                        .iter()
+                        .filter(|m| matches(m, &terms))
+                        .map(|m| market_dto(m, venue)),
+                );
+            }
+        }
+        rows.sort_by(|a, b| {
+            b.volume_24h_usd
+                .unwrap_or(0.0)
+                .total_cmp(&a.volume_24h_usd.unwrap_or(0.0))
+        });
+        rows.truncate(MAX_PREDICTION_MARKETS);
+        resp.markets = rows;
+        resp.category = Some(category);
+        if let Some(src) = overall(&resp.venues) {
+            resp.source = src;
+        }
     }
 
     fn fill<V>(

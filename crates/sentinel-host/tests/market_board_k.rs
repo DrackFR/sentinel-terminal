@@ -509,6 +509,87 @@ async fn cmd_opta_b3_aggregates_with_host_implied_vols() {
     assert_eq!(router.count("finance/options"), 0);
 }
 
+// ----------------------------------------------------------------- OPOS (SPEC-0036)
+
+#[tokio::test(start_paused = true)]
+async fn cmd_opos_b3_positioning_gex_dex_walls_and_regime() {
+    let router = Arc::new(Router::default());
+    let t = boot(&router, false, true).await;
+    let resp = get(&t, "opos", "PETR4", json!({ "n": "2", "band": "ALL" })).await;
+    assert_eq!(resp["source"]["source"], "brapi");
+    assert_eq!(resp["notes"]["expiries"], "2026-12-18,2027-01-15");
+    assert_eq!(resp["notes"]["spot"], "40.00");
+    // Puts 8000 x 2 over calls 5000 x 2.
+    assert_eq!(resp["notes"]["pcr_oi"], "1.600");
+    // OI walls: calls peak at 40 (4000), puts at 38 (6000).
+    assert_eq!(resp["notes"]["oi_call_wall"], "40.00");
+    assert_eq!(resp["notes"]["oi_put_wall"], "38.00");
+    assert_ne!(resp["notes"]["gex_series"], "0");
+    // Host Black-Scholes deltas (brapi has none on equities); a leg whose price has no
+    // implied vol inside the no-arbitrage band gets none.
+    assert_ne!(resp["notes"]["dex_series"], "0");
+    assert!(resp["notes"]["net_dex"]
+        .as_str()
+        .unwrap()
+        .parse::<f64>()
+        .is_ok());
+    assert!(resp["notes"]["regime"].as_str().unwrap().ends_with("moves"));
+    assert_eq!(
+        *col(&resp, "strikes", "strike"),
+        vec![json!(38.0), json!(40.0)]
+    );
+    assert_eq!(
+        *col(&resp, "strikes", "net_oi"),
+        vec![json!(-10000.0), json!(4000.0)]
+    );
+    // The cumulative GEX ends at the net GEX.
+    let cum = col(&resp, "strikes", "cum_gex");
+    let net: f64 = resp["notes"]["net_gex"].as_str().unwrap().parse().unwrap();
+    assert!((cum[1].as_f64().unwrap() - net).abs() < 1.0);
+    let kinds = col(&resp, "walls", "kind");
+    assert!(kinds.contains(&json!("Call OI")) && kinds.contains(&json!("Put OI")));
+    assert_eq!(col(&resp, "expiries", "expiry").len(), 2);
+    // OPOS and OPTA share the cached chain snapshots: no new chain request.
+    let chains = router.count("options/chain");
+    get(&t, "opta", "PETR4", json!({ "n": "2" })).await;
+    assert_eq!(router.count("options/chain"), chains);
+    // The default band (±20 %) keeps both strikes around 40.
+    let banded = get(&t, "opos", "PETR4", json!({ "n": "2" })).await;
+    assert_eq!(banded["notes"]["band"], "20");
+    assert_eq!(col(&banded, "strikes", "strike").len(), 2);
+    // Crypto underlyings have no options venue wired: a statement, no request.
+    let crypto = call(&t, "market.board", board("opos", "BTC", json!({}), NOW)).await;
+    assert_eq!(crypto["source"]["reason"], "NO_SOURCE");
+    assert!(crypto["notes"]["why"].as_str().unwrap().contains("Deribit"));
+    let bad = t
+        .handle
+        .call(
+            ClientRole::Desktop,
+            "market.board",
+            board("opos", "PETR4", json!({ "band": "7" }), NOW),
+        )
+        .await;
+    assert_eq!(bad.unwrap_err().code, "INVALID_ARGUMENT");
+}
+
+#[tokio::test(start_paused = true)]
+async fn cmd_opos_withholds_a_snapshot_captured_after_the_cutoff() {
+    let router = Arc::new(Router::default());
+    let t = boot(&router, false, true).await;
+    get(&t, "opos", "PETR4", json!({ "n": "1" })).await;
+    let early = call(
+        &t,
+        "market.board",
+        board("opos", "PETR4", json!({ "n": "1" }), BEFORE),
+    )
+    .await;
+    assert!(early["tables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|t| t["name"] != "strikes"));
+}
+
 // ----------------------------------------------------------- OMON / OVD / OVME (B3)
 
 fn chain_req(symbol: &str, view: &str, expiry: Option<i64>, as_of: &str) -> Value {

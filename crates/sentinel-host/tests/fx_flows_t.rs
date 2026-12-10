@@ -474,6 +474,55 @@ async fn cmd_flow_b3_investor_flows_and_bcb_fx_flow() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn cmd_bas_b3_investor_flow_and_honest_empty_broker_tables() {
+    let router = Arc::new(Router::default());
+    let t = boot(&router, false, false).await;
+    let resp = get(&t, "bas", "PETR4", json!({})).await;
+    assert_eq!(resp["source"]["source"], "b3");
+    assert_eq!(resp["source"]["state"], "live");
+    assert_eq!(note(&resp, "bulletin"), "2026-12-09");
+    assert_eq!(note(&resp, "cutoff"), "2026-12-09");
+    assert_eq!(note(&resp, "foreign_mtd_net").replace(',', ""), "900000");
+    assert!(note(&resp, "scope").contains("B3-wide"));
+    // Per-broker activity is licensed data: the table is frozen and always empty.
+    assert!(note(&resp, "brokers").starts_with("LICENSED_ONLY"));
+    assert!(col(&resp, "brokers", "broker").is_empty());
+    assert!(col(&resp, "brokers", "net").is_empty());
+    // Investor rows: net = buy − sell and gross = buy + sell for every row.
+    let inv = col(&resp, "investors", "investor");
+    assert!(inv.contains(&json!("foreign")));
+    for i in 0..inv.len() {
+        let (b, s) = (
+            num(&col(&resp, "investors", "buy")[i]),
+            num(&col(&resp, "investors", "sell")[i]),
+        );
+        assert!((num(&col(&resp, "investors", "net")[i]) - (b - s)).abs() < 1e-6);
+        assert!((num(&col(&resp, "investors", "gross")[i]) - (b + s)).abs() < 1e-6);
+    }
+    // The running sum of the per-cut-off flows ends at the sum of the flows.
+    let daily: f64 = col(&resp, "daily", "foreign")
+        .iter()
+        .filter_map(Value::as_f64)
+        .sum();
+    let cum = col(&resp, "daily", "foreign_cum");
+    assert!((cum.last().and_then(Value::as_f64).unwrap() - daily).abs() < 1e-6);
+    // `*` is the whole market; a non-B3 symbol gets the statement and no request.
+    assert!(get(&t, "bas", "*", json!({})).await["notes"]["scope"].is_null());
+    let bdi = router.count("/bdi/");
+    let us = call(&t, board("bas", "AAPL", json!({}), NOW)).await;
+    assert!(note(&us, "why").starts_with("NOT_B3"));
+    assert!(us["tables"].as_array().unwrap().is_empty());
+    assert_eq!(router.count("/bdi/"), bdi);
+    // Rule D3: a bulletin captured after the cutoff is withheld.
+    let early = call(&t, board("bas", "*", json!({}), BEFORE)).await;
+    assert!(early["tables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|t| t["name"] != "investors"));
+}
+
+#[tokio::test(start_paused = true)]
 async fn cmd_frd_forward_strip_from_official_spot_and_curves() {
     let router = Arc::new(Router::default());
     let t = boot(&router, false, true).await;

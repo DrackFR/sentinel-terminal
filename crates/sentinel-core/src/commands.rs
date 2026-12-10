@@ -1,6 +1,6 @@
-//! Static descriptor catalog of the 216 canonical Sentinel terminal commands.
+//! Static descriptor catalog of the 219 canonical Sentinel terminal commands.
 //!
-//! The catalog spans 7 domains (`23 + 44 + 34 + 49 + 28 + 19 + 19 = 216`; `GRID` joined Charting in SPEC-0021 A3; `CRYP` and `CENB` joined in A4; 131 PersonalBB-parity codes joined in SPEC-0011 A9). Every entry
+//! The catalog spans 7 domains (`23 + 44 + 34 + 50 + 29 + 20 + 19 = 219`; `GRID` joined Charting in SPEC-0021 A3; `CRYP` and `CENB` joined in A4; 131 PersonalBB-parity codes joined in SPEC-0011 A9; `BAS`, `OPOS` and `PRED` joined on 2026-12-10). Every entry
 //! takes its status from the Architect-owned table [`crate::command_status`]
 //! (`Planned` unless promoted there). The same catalog is
 //! mirrored by `tools/sentinel_progress.py`, which reconciles it against
@@ -153,6 +153,13 @@ const PRICED: &[AssetClass] = &[
 ];
 const EQ_ONLY: &[AssetClass] = &[AssetClass::Eq];
 const EQ_ETF: &[AssetClass] = &[AssetClass::Eq, AssetClass::Etf];
+const EQ_ETF_FUT: &[AssetClass] = &[AssetClass::Eq, AssetClass::Etf, AssetClass::Fut];
+const OPOS_CLASSES: &[AssetClass] = &[
+    AssetClass::Eq,
+    AssetClass::Etf,
+    AssetClass::Idx,
+    AssetClass::Cc,
+];
 const OPT_LIKE: &[AssetClass] = &[
     AssetClass::Opt,
     AssetClass::Eq,
@@ -181,9 +188,9 @@ use Domain::{
 };
 
 /// Total number of canonical commands.
-pub const COMMAND_COUNT: usize = 216;
+pub const COMMAND_COUNT: usize = 219;
 
-/// The canonical 216-command catalog, grouped by domain in canonical order.
+/// The canonical 219-command catalog, grouped by domain in canonical order.
 pub const CANONICAL_COMMANDS: [CommandDescriptor; COMMAND_COUNT] = [
     // 1. Core & Navigation (23)
     entry("CMD", &[], CN, CommandScope::Global, NO_CLASSES),
@@ -339,7 +346,8 @@ pub const CANONICAL_COMMANDS: [CommandDescriptor; COMMAND_COUNT] = [
     entry("FEDM", &[], MS, CommandScope::Global, NO_CLASSES),
     entry("ALT", &[], MS, CommandScope::Global, NO_CLASSES),
     entry("FORM", &[], MS, CommandScope::Global, NO_CLASSES),
-    // 5. Derivatives, FX & Crypto/Perps (28)
+    entry("BAS", &[], MS, CommandScope::Either, EQ_ETF_FUT),
+    // 5. Derivatives, FX & Crypto/Perps (29)
     entry("OMON", &["VOMON"], DX, CommandScope::Security, OPT_LIKE),
     entry("OVD", &[], DX, CommandScope::Security, OPT_LIKE),
     entry("OVME", &[], DX, CommandScope::Security, OPT_LIKE),
@@ -368,7 +376,8 @@ pub const CANONICAL_COMMANDS: [CommandDescriptor; COMMAND_COUNT] = [
     entry("YASQ", &[], DX, CommandScope::Security, BND_ONLY),
     entry("CDSW", &[], DX, CommandScope::Global, NO_CLASSES),
     entry("SWPM", &[], DX, CommandScope::Global, NO_CLASSES),
-    // 6. News, Events & Predictions (19)
+    entry("OPOS", &[], DX, CommandScope::Security, OPOS_CLASSES),
+    // 6. News, Events & Predictions (20)
     entry("N", &[], NE, CommandScope::Either, ANY),
     entry("TOP", &[], NE, CommandScope::Global, NO_CLASSES),
     entry("TREND", &[], NE, CommandScope::Either, ANY),
@@ -388,6 +397,7 @@ pub const CANONICAL_COMMANDS: [CommandDescriptor; COMMAND_COUNT] = [
     entry("BNEF", &[], NE, CommandScope::Global, NO_CLASSES),
     entry("NSIG", &[], NE, CommandScope::Either, EQ_ONLY),
     entry("ALRT", &[], NE, CommandScope::Global, NO_CLASSES),
+    entry("PRED", &[], NE, CommandScope::Global, NO_CLASSES),
     // 7. SQuant & AI Cockpit (19)
     entry("QNT", &[], SQ, CommandScope::Global, NO_CLASSES),
     entry("WIDGETS", &[], SQ, CommandScope::Global, NO_CLASSES),
@@ -651,16 +661,16 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn catalog_has_exactly_216_unique_canonical_commands() {
-        assert_eq!(CANONICAL_COMMANDS.len(), 216);
+    fn catalog_has_exactly_219_unique_canonical_commands() {
+        assert_eq!(CANONICAL_COMMANDS.len(), 219);
         let codes: HashSet<&str> = CANONICAL_COMMANDS.iter().map(|cmd| cmd.code).collect();
-        assert_eq!(codes.len(), 216, "duplicate canonical command codes");
+        assert_eq!(codes.len(), 219, "duplicate canonical command codes");
     }
 
     #[test]
     fn domain_counts_match_canonical_split() {
         let counts: Vec<usize> = Domain::ALL.iter().map(|d| count_in_domain(*d)).collect();
-        assert_eq!(counts, vec![23, 44, 34, 49, 28, 19, 19]);
+        assert_eq!(counts, vec![23, 44, 34, 50, 29, 20, 19]);
         assert_eq!(counts.iter().sum::<usize>(), COMMAND_COUNT);
     }
 

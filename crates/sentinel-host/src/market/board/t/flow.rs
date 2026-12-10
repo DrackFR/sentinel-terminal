@@ -106,7 +106,7 @@ fn sessions_back(last: Date, n: usize) -> Vec<Date> {
 }
 
 impl BoardService {
-    async fn t_b3_flow(self: &Arc<Self>) -> crate::market::keyed::Snap<B3Flow> {
+    pub(crate) async fn t_b3_flow(self: &Arc<Self>) -> crate::market::keyed::Snap<B3Flow> {
         let src = self.src.t.bdi.clone();
         self.t
             .bdi

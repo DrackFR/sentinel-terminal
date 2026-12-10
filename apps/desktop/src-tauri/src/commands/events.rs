@@ -200,6 +200,11 @@ pub fn prediction_batch(resp: &PredictionResp) -> Result<RecordBatch, IpcError> 
         obj.insert("venue".into(), resp.venue.clone().into());
         obj.insert("view".into(), resp.view.clone().into());
         obj.insert("category".into(), resp.category.clone().into());
+        // The unified board (PRED): one source block per venue.
+        obj.insert(
+            "venues".into(),
+            Value::Array(resp.venues.iter().map(source_json).collect()),
+        );
     }
     let columns = match resp.view.as_str() {
         "markets" => {
@@ -245,6 +250,20 @@ pub fn prediction_batch(resp: &PredictionResp) -> Result<RecordBatch, IpcError> 
                 utf8(
                     "book_key",
                     m.iter().map(|r| r.book_key.as_deref()).collect(),
+                ),
+                utf8(
+                    "venue",
+                    m.iter()
+                        .map(|r| r.venue.as_deref().or(Some(resp.venue.as_str())))
+                        .collect(),
+                ),
+                utf8(
+                    "volume_unit",
+                    m.iter().map(|r| Some(r.volume_unit.as_str())).collect(),
+                ),
+                f64s(
+                    "volume_24h_usd",
+                    m.iter().map(|r| r.volume_24h_usd).collect(),
                 ),
             ]
         }
@@ -483,14 +502,20 @@ mod tests {
                 close_time: Some(AS_OF.into()),
                 url: None,
                 book_key: Some("123".into()),
+                venue: Some("polymarket".into()),
+                volume_24h_usd: None,
             }],
             bids: vec![],
             asks: vec![],
             history: vec![],
+            venues: vec![source()],
         };
         let b = prediction_batch(&resp).unwrap();
         assert_eq!(b.num_rows(), 1);
         assert!(b.schema().metadata()[STATUS_METADATA_KEY].contains("\"volume_unit\":\"usd\""));
+        assert!(b.schema().metadata()[STATUS_METADATA_KEY].contains("\"venues\":[{"));
+        assert!(b.schema().field_with_name("venue").is_ok());
+        assert!(b.schema().field_with_name("volume_24h_usd").is_ok());
         let empty = NewsBacklogResp {
             refreshing: false,
             sources: vec![],

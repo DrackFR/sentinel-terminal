@@ -41,6 +41,9 @@ fn short(v: Option<&String>, max: usize) -> bool {
 pub const OP_MARKET_PREDICTION: &str = "market.prediction";
 /// Venues of `market.prediction`.
 pub const PREDICTION_VENUES: [&str; 2] = ["kalshi", "polymarket"];
+/// The unified board's pseudo-venue (`PRED`, SPEC-0036): the `markets` view over every
+/// venue at once, each row tagged with its venue.
+pub const PREDICTION_ALL: &str = "all";
 /// Views of `market.prediction`.
 pub const PREDICTION_VIEWS: [&str; 3] = ["markets", "book", "history"];
 /// Categories of the `markets` view (curated per venue, PersonalBB `predmkt.CATS`).
@@ -70,7 +73,7 @@ pub fn is_prediction_key(key: &str) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PredictionReq {
-    /// One of [`PREDICTION_VENUES`].
+    /// One of [`PREDICTION_VENUES`], or [`PREDICTION_ALL`] with the `markets` view.
     pub venue: String,
     /// One of [`PREDICTION_VIEWS`].
     pub view: String,
@@ -96,7 +99,8 @@ impl PredictionReq {
     /// # Errors
     /// [`CoreError::InvalidPayload`]; the text never echoes the input.
     pub fn validate(&self) -> Result<jiff::Timestamp, CoreError> {
-        if !PREDICTION_VENUES.contains(&self.venue.as_str()) {
+        let all = self.venue == PREDICTION_ALL && self.view == "markets";
+        if !all && !PREDICTION_VENUES.contains(&self.venue.as_str()) {
             return Err(wire_error("shp1 prediction: unsupported venue"));
         }
         if !PREDICTION_VIEWS.contains(&self.view.as_str()) {
@@ -155,6 +159,13 @@ pub struct PredictionMarketDto {
     pub url: Option<String>,
     /// Key of `book` / `history` (Kalshi ticker, Polymarket YES token); `None` = no book.
     pub book_key: Option<String>,
+    /// The row's venue (always set by the host; additive, `PRED`).
+    #[serde(default)]
+    pub venue: Option<String>,
+    /// 24 h volume in US$ notional: Polymarket's own figure, Kalshi contracts × the
+    /// contract price (each contract pays US$1). Ranks the unified board (`PRED`).
+    #[serde(default)]
+    pub volume_24h_usd: Option<f64>,
 }
 
 /// One book level (probability price, size in contracts or shares).
@@ -193,6 +204,9 @@ pub struct PredictionResp {
     pub asks: Vec<PredictionLevelDto>,
     /// `history`: oldest first.
     pub history: Vec<PredictionPointDto>,
+    /// Venue [`PREDICTION_ALL`]: one source block per venue (`source` names it).
+    #[serde(default)]
+    pub venues: Vec<MonitorSourceDto>,
 }
 
 impl PredictionResp {
@@ -425,6 +439,9 @@ mod tests {
             .validate()
             .is_ok());
         assert!(pred("other", "markets", None).validate().is_err());
+        // The unified board (PRED): `all` takes the markets view only.
+        assert!(pred("all", "markets", None).validate().is_ok());
+        assert!(pred("all", "book", Some("123456")).validate().is_err());
         assert!(pred("kalshi", "trades", None).validate().is_err());
         assert!(pred("kalshi", "book", None).validate().is_err());
         assert!(pred("kalshi", "book", Some("a/b")).validate().is_err());
@@ -458,6 +475,7 @@ mod tests {
             }],
             asks: Vec::new(),
             history: Vec::new(),
+            venues: Vec::new(),
         };
         assert!(resp.validate().is_ok());
         resp.bids[0].price = 1.2;

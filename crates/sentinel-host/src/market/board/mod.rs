@@ -5,6 +5,8 @@
 //! |---|---|---|
 //! | `COMM`, `CT`, `CFVL` | Yahoo month contracts (**personal use**) and brapi Pro B3 futures | [`comm`] |
 //! | `FUTOPT`, `OPTA` | brapi Pro options (B3), Yahoo chains (US, personal use) | [`opts`] |
+//! | `OPOS` (SPEC-0036) | the `OPTA` chains | [`opos`] |
+//! | `BAS` (SPEC-0021) | B3 BDI investor participation (official, keyless) | [`bas`] |
 //! | `VXC` | Cboe CFE settlement files and VIX-family index closes (official) | [`vxc`] |
 //! | `DSET` | DBnomics (official publishers) | [`dset`] |
 //! | `DEFI`, `FG` | DefiLlama, alternative.me (free public APIs) | [`defi`] |
@@ -17,11 +19,13 @@
 //! refetches. Rule D3: every answer carries its capture time and one captured after
 //! `as_of` is withheld (`NOT_KNOWN_AS_OF`).
 
+pub mod bas;
 pub mod comm;
 pub mod cot;
 pub mod defi;
 pub mod dset;
 pub mod n;
+pub mod opos;
 pub mod optmath;
 pub mod opts;
 pub mod q;
@@ -170,6 +174,8 @@ impl BoardService {
             "cfvl" => self.cfvl_board(&req, as_of).await,
             "futopt" => self.futopt_board(&req, as_of).await,
             "opta" => self.opta_board(&req, as_of).await,
+            "opos" => self.opos_board(&req, as_of).await,
+            "bas" => self.bas_board(&req, as_of).await,
             "vxc" => self.vxc_board(&req, as_of).await,
             "dset" => self.dset_board(&req, as_of).await,
             "defi" => self.defi_board(&req, as_of).await,

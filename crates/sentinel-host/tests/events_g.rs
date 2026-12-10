@@ -344,6 +344,105 @@ async fn cmd_kalshi_is_off_and_silent_without_personal_use() {
     assert_eq!(err.code, "INVALID_ARGUMENT");
 }
 
+// ---------------------------------------------------------------- PRED (SPEC-0036)
+
+#[tokio::test(start_paused = true)]
+async fn cmd_pred_unified_board_ranks_both_venues_by_usd_volume() {
+    let router = Arc::new(Router::default());
+    let t = boot(&router, true).await;
+    let resp = settled(
+        &t,
+        "market.prediction",
+        pred("all", "markets", None, json!({ "category": "FED" }), NOW),
+    )
+    .await;
+    assert_eq!(resp["venue"], "all");
+    assert_eq!(resp["category"], "FED");
+    assert_eq!(resp["source"]["state"], "live");
+    assert_eq!(resp["source"]["source"], "polymarket+kalshi");
+    let venues = resp["venues"].as_array().unwrap();
+    assert_eq!(venues.len(), 2);
+    assert!(venues.iter().all(|v| v["state"] == "live"));
+    let m = resp["markets"].as_array().unwrap();
+    assert_eq!(m.len(), 4);
+    // US$ 24 h volume: Polymarket as is, Kalshi contracts x price.
+    let order: Vec<(&str, &str)> = m
+        .iter()
+        .map(|r| (r["venue"].as_str().unwrap(), r["outcome"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        order,
+        vec![
+            ("polymarket", "B"),
+            ("polymarket", "A"),
+            ("kalshi", "Cut 25"),
+            ("kalshi", "Hold")
+        ]
+    );
+    assert!((m[2]["volume_24h_usd"].as_f64().unwrap() - 300.0 * 0.36).abs() < 1e-9);
+    assert!((m[3]["volume_24h_usd"].as_f64().unwrap() - 120.5 * 0.62).abs() < 1e-9);
+    assert_eq!(m[2]["volume_unit"], "contracts");
+    assert_eq!(m[0]["volume_unit"], "usd");
+    // A query filters every venue's rows.
+    let hold = call(
+        &t,
+        "market.prediction",
+        pred(
+            "all",
+            "markets",
+            None,
+            json!({ "category": "FED", "query": "hold" }),
+            NOW,
+        ),
+    )
+    .await;
+    assert!(hold["markets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["outcome"] == "Hold"));
+    // `all` serves the markets view only.
+    let err = t
+        .handle
+        .call(
+            ClientRole::Desktop,
+            "market.prediction",
+            pred("all", "book", Some("111"), json!({}), NOW),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "INVALID_ARGUMENT");
+}
+
+#[tokio::test(start_paused = true)]
+async fn cmd_pred_without_personal_use_shows_polymarket_and_states_kalshi_off() {
+    let router = Arc::new(Router::default());
+    let t = boot(&router, false).await;
+    let resp = settled(
+        &t,
+        "market.prediction",
+        pred("all", "markets", None, json!({ "category": "FED" }), NOW),
+    )
+    .await;
+    assert_eq!(resp["source"]["source"], "polymarket");
+    let venues = resp["venues"].as_array().unwrap();
+    assert_eq!(venues[0]["source"], "polymarket");
+    assert_eq!(venues[1]["source"], "kalshi");
+    assert_eq!(venues[1]["reason"], "NO_SOURCE");
+    let m = resp["markets"].as_array().unwrap();
+    assert_eq!(m.len(), 2);
+    assert!(m.iter().all(|r| r["venue"] == "polymarket"));
+    assert_eq!(router.count("kalshi"), 0);
+    // Rule D3: nothing captured after the cutoff.
+    let early = call(
+        &t,
+        "market.prediction",
+        pred("all", "markets", None, json!({ "category": "FED" }), BEFORE),
+    )
+    .await;
+    assert!(early["markets"].as_array().unwrap().is_empty());
+}
+
 // ---------------------------------------------------------------------------- POLY
 
 #[tokio::test(start_paused = true)]

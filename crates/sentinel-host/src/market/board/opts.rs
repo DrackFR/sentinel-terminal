@@ -75,6 +75,8 @@ pub struct Expiry {
     pub series: Vec<Series>,
     /// `brapi` (vendor IV/greeks) or `own` (host Black–Scholes).
     pub iv_mode: &'static str,
+    /// Continuous risk-free rate of the greeks (`ln(1 + Selic)` on B3, 0 on the US path).
+    pub rate: Option<f64>,
 }
 
 /// brapi's IV may come in percent; the host uses decimals.
@@ -161,6 +163,7 @@ pub fn b3_expiry(
         t,
         series,
         iv_mode: if vendor { "brapi" } else { "own" },
+        rate,
     }
 }
 
@@ -203,6 +206,7 @@ pub fn us_expiry(chain: &YahooOptionChain, now: Timestamp) -> Option<Expiry> {
         t,
         series,
         iv_mode: "yahoo",
+        rate: Some(0.0),
     })
 }
 
@@ -210,7 +214,7 @@ fn parse_date(s: &str) -> Option<Date> {
     s.parse().ok()
 }
 
-fn legs(e: &Expiry) -> Vec<Leg> {
+pub(crate) fn legs(e: &Expiry) -> Vec<Leg> {
     e.series
         .iter()
         .map(|s| Leg {
@@ -224,7 +228,7 @@ fn legs(e: &Expiry) -> Vec<Leg> {
         .collect()
 }
 
-fn ratio(p: f64, c: f64) -> Option<f64> {
+pub(crate) fn ratio(p: f64, c: f64) -> Option<f64> {
     (c > 0.0).then(|| p / c)
 }
 
@@ -398,6 +402,22 @@ impl BoardService {
         req: &BoardReq,
         as_of: Timestamp,
     ) -> BoardResult {
+        let (mut resp, chosen) = self.opt_expiries(req, as_of).await?;
+        if let Some((expiries, b3)) = chosen {
+            analyse(&mut resp, &expiries, b3);
+        }
+        Ok(resp)
+    }
+
+    /// The chosen expiries of an underlying for the aggregates (`OPTA`, `OPOS`): params
+    /// `expiry` (`ALL` or `YYYY-MM-DD`) and `n` (expiries of `ALL`). `None` when the
+    /// listed expiries are not known yet (the answer says why); else the normalised
+    /// expiries (possibly fewer than asked while a chain is fetched) and `true` on B3.
+    pub(crate) async fn opt_expiries(
+        self: &Arc<Self>,
+        req: &BoardReq,
+        as_of: Timestamp,
+    ) -> Result<(BoardResp, Option<(Vec<Expiry>, bool)>), (&'static str, &'static str)> {
         let u = req.key.to_ascii_uppercase();
         if u == "*" {
             return Err((INVALID_ARGUMENT, "an underlying"));
@@ -419,7 +439,7 @@ impl BoardService {
             resp.source = source;
             resp.refreshing = refreshing;
             let Some(list) = list else {
-                return Ok(resp);
+                return Ok((resp, None));
             };
             let today = as_of.to_zoned_datetime(jiff::tz::TimeZone::UTC).date();
             let ahead: Vec<Date> = list.into_iter().filter(|d| *d >= today).collect();
@@ -457,7 +477,7 @@ impl BoardService {
             resp.source = source;
             resp.refreshing = refreshing;
             let Some((listed, nearest)) = first else {
-                return Ok(resp);
+                return Ok((resp, None));
             };
             let now = self.clock.now().as_second();
             let ahead: Vec<i64> = listed.into_iter().filter(|e| *e > now).collect();
@@ -502,8 +522,7 @@ impl BoardService {
                 }
             }
         }
-        analyse(&mut resp, &expiries, b3);
-        Ok(resp)
+        Ok((resp, Some((expiries, b3))))
     }
 }
 
@@ -663,7 +682,7 @@ fn chain_table(resp: &mut BoardResp, e: &Expiry) {
 }
 
 /// The OPTA aggregates over the chosen expiries.
-fn analyse(resp: &mut BoardResp, expiries: &[Expiry], b3: bool) {
+pub(crate) fn analyse(resp: &mut BoardResp, expiries: &[Expiry], b3: bool) {
     let spot = expiries.iter().find_map(|e| e.spot);
     // By strike over every chosen expiry: (call oi, put oi, call vol, put vol, call gex, put gex).
     let mut by: BTreeMap<i64, [f64; 6]> = BTreeMap::new();

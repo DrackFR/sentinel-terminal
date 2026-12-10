@@ -8,15 +8,15 @@ const rustSources = import.meta.glob<string>("../../../../crates/sentinel-core/s
 });
 const rust = Object.values(rustSources)[0] ?? "";
 
-describe("216-command catalog", () => {
-  it("has 216 unique canonical codes", () => {
-    expect(COMMANDS).toHaveLength(216);
-    expect(new Set(COMMANDS.map((c) => c.code)).size).toBe(216);
+describe("219-command catalog", () => {
+  it("has 219 unique canonical codes", () => {
+    expect(COMMANDS).toHaveLength(219);
+    expect(new Set(COMMANDS.map((c) => c.code)).size).toBe(219);
   });
 
-  it("splits 12/18/10/15/11/10/8 across the 7 domains in canonical order", () => {
+  it("splits 23/44/34/50/29/20/19 across the 7 domains in canonical order", () => {
     expect(DOMAINS).toHaveLength(7);
-    expect(DOMAINS.map((_, i) => commandsInDomain(i).length)).toEqual([23, 44, 34, 49, 28, 19, 19]);
+    expect(DOMAINS.map((_, i) => commandsInDomain(i).length)).toEqual([23, 44, 34, 50, 29, 20, 19]);
   });
 
   it("supports the 12 typed asset classes", () => {
@@ -55,7 +55,7 @@ describe("parity with crates/sentinel-core/src/commands.rs", () => {
   const entries = [...rust.matchAll(/entry\("(\w+)", &\[([^\]]*)\], (\w+), CommandScope::(\w+), (\w+)\)/g)];
 
   it("parsed the Rust source", () => {
-    expect(entries).toHaveLength(216);
+    expect(entries).toHaveLength(219);
   });
 
   it("matches codes, aliases, domains, scopes and asset classes, in order", () => {
