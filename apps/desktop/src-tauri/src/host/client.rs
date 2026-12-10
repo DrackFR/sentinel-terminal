@@ -13,7 +13,7 @@ use std::time::Duration;
 use hmac::{Hmac, KeyInit, Mac};
 use sentinel_core::shp1::{
     client_mac_message, encode_frame, encode_hex, role_key_label, server_mac_message, AuthMsg,
-    ChallengeMsg, ClientRole, ControlOp, ControlRequest, ControlResponse, ErrorPayload, FrameKind,
+    ChallengeMsg, ClientRole, ControlOp, DataHubEnvelopeDto, ControlRequest, ControlResponse, ErrorPayload, FrameKind,
     HeartbeatPayload, HelloMsg, HostEvent, ReadyMsg, Shp1Header, Shp1SecretBuf,
     SHP1_HANDSHAKE_TIMEOUT, SHP1_NONCE_LEN, SHP1_PROTOCOL_VERSION,
 };
@@ -137,6 +137,8 @@ pub enum HandshakeError {
 pub trait PushSink: Send + Sync + 'static {
     fn heartbeat(&self, heartbeat: HeartbeatPayload);
     fn host_event(&self, event: HostEvent);
+    /// One live DataHub envelope pushed by the host (SPEC-0006 A4.5). Must not block.
+    fn datahub_envelope(&self, _envelope: DataHubEnvelopeDto) {}
 }
 
 enum Outgoing {
@@ -466,8 +468,15 @@ async fn reader_task<R: AsyncRead + Unpin>(
                 Ok(_) => tracing::warn!(target: "sentinel::host", "invalid host event dropped"),
                 Err(_) => break,
             },
-            // No DataHub envelope or LLM stream in M1 (SPEC-0006 A4.2.2): ignored.
-            FrameKind::DataHubEnvelope | FrameKind::LlmStreamEvent => {}
+            // Live envelopes (SPEC-0006 A4.5). A malformed one is dropped, never trusted.
+            FrameKind::DataHubEnvelope => match serde_json::from_str::<DataHubEnvelopeDto>(&text) {
+                Ok(envelope) => sink.datahub_envelope(envelope),
+                Err(_) => {
+                    tracing::warn!(target: "sentinel::host", "malformed datahub envelope dropped");
+                }
+            },
+            // No LLM stream over this client (SPEC-0006 A4.2.2): ignored.
+            FrameKind::LlmStreamEvent => {}
             FrameKind::ControlReq => break,
         }
     }

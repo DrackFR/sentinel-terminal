@@ -24,7 +24,7 @@ import type { ArrowQueryRequest } from "../registry/contracts";
 import { clearLogs, recentLogs } from "../telemetry/logger";
 import { BINARY_COMMANDS } from "./arrow_client";
 import bindingsSource from "./bindings.ts?raw";
-import { CONTROL_COMMANDS, createDataHubClient } from "./datahub_client";
+import { CONTROL_COMMANDS, createDataHubClient, labelProvenance } from "./datahub_client";
 import goldenHex from "./fixtures/snf1-golden.hex?raw";
 import { malformedFrameCount, resetMalformedFrameCount } from "./frame";
 import * as ipcIndex from "./index";
@@ -236,6 +236,38 @@ describe("subscribeTopic", () => {
     expect(() => core.Channel.last?.onmessage(fromHex(goldenHex))).not.toThrow();
     await expect(unsubscribe()).resolves.toBeUndefined();
     expect(recentLogs().filter((r) => r.message === "unsubscribe_topic failed")).toHaveLength(0);
+  });
+
+  it("relabels a host-forwarded personal-use frame and passes other providers through (A4.5)", async () => {
+    core.invoke.mockImplementation((cmd) =>
+      Promise.resolve(cmd === "subscribe_topic" ? { handleId: 11, topic } : null),
+    );
+    const metas: unknown[] = [];
+    await createDataHubClient().subscribeTopic(topic, (_buffer, meta) => {
+      metas.push(meta);
+    });
+    // The golden frame with its provider swapped for a host personal-use producer.
+    const golden = new Uint8Array(fromHex(goldenHex));
+    const headerLen = new DataView(golden.buffer).getUint32(4, true);
+    const header = JSON.parse(new TextDecoder().decode(golden.slice(8, 8 + headerLen))) as Record<string, unknown>;
+    const json = new TextEncoder().encode(JSON.stringify({ ...header, sourceProvider: "yahoo", code: "A" }));
+    const frame = new Uint8Array(8 + json.length + golden.length - 8 - headerLen);
+    frame.set(golden.slice(0, 4));
+    new DataView(frame.buffer).setUint32(4, json.length, true);
+    frame.set(json, 8);
+    frame.set(golden.slice(8 + headerLen), 8 + json.length);
+    core.Channel.last?.onmessage(frame.buffer);
+    expect(metas).toEqual([
+      {
+        code: "A",
+        sourceProvider: "personal use",
+        updatedAtUtc: "2026-01-01T00:00:00Z",
+        entitlementNote: "Personal use: unofficial source, never redistributed",
+      },
+    ]);
+    expect(JSON.stringify(metas)).not.toContain("yahoo");
+    const official = { code: "L" as const, sourceProvider: "brapi", updatedAtUtc: "2026-01-01T00:00:00Z" };
+    expect(labelProvenance(official)).toBe(official);
   });
 
   it("propagates a subscribe failure", async () => {

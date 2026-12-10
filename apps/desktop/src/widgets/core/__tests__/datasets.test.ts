@@ -388,3 +388,22 @@ describe("mkt.session_ref on the shell's mock path", () => {
     expect(decodeRows(demoDataset("mkt.session_ref", "US.LARGE_CAP", {}) ?? new ArrayBuffer(0))).toHaveLength(0);
   });
 });
+
+describe("quote rows with no top of book (SPEC-0006 A4.5)", () => {
+  it("reads a zero price with a zero size as a missing side, keeps a real side", () => {
+    const back = decodeQuoteRows(
+      encodeQuotes([
+        { figi: "BBG000B9XRY4", tsNs: 1_000, bid: 0, ask: 0, last: 38.25, bidSize: 0, askSize: 0, volume: 1_234_500 },
+        { figi: "BBG000B9XRY4", tsNs: 2_000, bid: 38.2, ask: 0, last: 38.25, bidSize: 100, askSize: 5, volume: 1_234_600 },
+      ]),
+    );
+    expect(back[0]?.bid).toBeNaN();
+    expect(back[0]?.ask).toBeNaN();
+    expect(back[0]?.bidSize).toBeNaN();
+    expect(back[0]?.last).toBe(38.25);
+    expect(back[0]?.volume).toBe(1_234_500);
+    expect(back[1]?.bid).toBe(38.2);
+    expect(back[1]?.ask).toBe(0);
+    expect(back[1]?.askSize).toBe(5);
+  });
+});

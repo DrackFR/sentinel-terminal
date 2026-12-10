@@ -4,6 +4,7 @@ import { Channel, invoke, isTauri, type InvokeArgs } from "@tauri-apps/api/core"
 import type { ArrowQueryRequest, DataHubClient } from "../registry/contracts";
 import type { FreshnessMeta } from "../shell/FreshnessBadge";
 import { getLogger } from "../telemetry/logger";
+import { PERSONAL_USE_NOTE, PERSONAL_USE_SOURCE } from "../widgets/core/data/types";
 import { queryArrowBatch } from "./arrow_client";
 import type { IpcError, SubscriptionHandleDto } from "./bindings";
 import { decodeFrame } from "./frame";
@@ -63,6 +64,18 @@ function errorKind(err: unknown): string {
   return isIpcError(err) ? err.kind : "unknown";
 }
 
+/** Host producers of the personal-use class (AGENTS.md S6; `crates/sentinel-providers/src/personal/`). */
+const PERSONAL_USE_PROVIDERS: ReadonlySet<string> = new Set(["yahoo", "tradingview", "nasdaq", "youtube"]);
+
+/**
+ * SPEC-0006 A4.5: live frames the host forwards carry their producer id. A personal-use
+ * producer is shown as "personal use" with its note (S6 label; no vendor name in UI text).
+ */
+export function labelProvenance(meta: FreshnessMeta): FreshnessMeta {
+  if (!PERSONAL_USE_PROVIDERS.has(meta.sourceProvider)) return meta;
+  return { ...meta, sourceProvider: PERSONAL_USE_SOURCE, entitlementNote: meta.entitlementNote ?? PERSONAL_USE_NOTE };
+}
+
 async function subscribeTopic(
   topic: string,
   onArrowBatch: (buffer: ArrayBuffer, meta: FreshnessMeta) => void,
@@ -77,7 +90,7 @@ async function subscribeTopic(
       return; // dropped and counted by frame.ts
     }
     try {
-      onArrowBatch(frame.arrow, frame.meta);
+      onArrowBatch(frame.arrow, labelProvenance(frame.meta));
     } catch {
       log.warn("subscriber callback threw; frame discarded", { kind: frame.header.kind });
     }

@@ -125,12 +125,15 @@ pub struct FakeHost {
     pub seen: Arc<Mutex<Seen>>,
     /// Pushes a `HostEvent` frame.
     pub events: mpsc::UnboundedSender<HostEvent>,
+    /// Pushes a `DataHubEnvelope` frame (its JSON payload).
+    pub envelopes: mpsc::UnboundedSender<String>,
 }
 
 /// Runs the fake host loop on `server` after a successful handshake.
 pub fn spawn_loop(server: DuplexStream, script: Script, passphrase: &'static str) -> FakeHost {
     let seen = Arc::new(Mutex::new(Seen::default()));
     let (etx, mut erx) = mpsc::unbounded_channel::<HostEvent>();
+    let (dtx, mut drx) = mpsc::unbounded_channel::<String>();
     let seen2 = Arc::clone(&seen);
     tokio::spawn(async move {
         let (mut r, mut w) = tokio::io::split(server);
@@ -139,6 +142,10 @@ pub fn spawn_loop(server: DuplexStream, script: Script, passphrase: &'static str
                 ev = erx.recv() => {
                     let Some(ev) = ev else { break };
                     send(&mut w, FrameKind::HostEvent, 0, &serde_json::to_string(&ev).unwrap()).await;
+                }
+                env = drx.recv() => {
+                    let Some(env) = env else { break };
+                    send(&mut w, FrameKind::DataHubEnvelope, 0, &env).await;
                 }
                 frame = read_frame(&mut r) => {
                     let Some((h, p)) = frame else { break };
@@ -187,7 +194,11 @@ pub fn spawn_loop(server: DuplexStream, script: Script, passphrase: &'static str
             }
         }
     });
-    FakeHost { seen, events: etx }
+    FakeHost {
+        seen,
+        events: etx,
+        envelopes: dtx,
+    }
 }
 
 /// A `HostHandle` connected to a fresh fake host through an in-memory duplex.

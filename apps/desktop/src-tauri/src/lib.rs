@@ -228,6 +228,11 @@ fn setup<R: Runtime>(app: &mut tauri::App<R>) -> Result<(), Box<dyn std::error::
         broker.clone(),
         std::sync::Arc::new(datahub::NoopBaseRequestSink::new()),
     ));
+    // SPEC-0006 A4.5: forward panel demand to the host and publish its live envelopes.
+    tauri::async_runtime::spawn(host::datahub_bridge::run_datahub_bridge(
+        broker.clone(),
+        state.host.clone(),
+    ));
     #[cfg(debug_assertions)]
     if std::env::var_os("SENTINEL_LOOPBACK").is_some_and(|v| v == "1") {
         tauri::async_runtime::spawn(dev_loopback(broker));

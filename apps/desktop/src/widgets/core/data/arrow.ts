@@ -389,16 +389,24 @@ function quoteRowAt(cols: QuoteCols, i: number): QuoteRow {
   const num = (k: keyof typeof cols.f): number => cols.f[k][i] ?? Number.NaN;
   const ts = cols.ts?.get(i) as bigint | null | undefined;
   const figi = cols.figi?.get(i) as string | null | undefined;
+  // A polled last price has no top of book: the host sends price 0 with size 0 for that
+  // side (SPEC-0006 A4.5), which reads as missing, never as a zero quote.
+  const [bid, bidSize] = side(num("bid"), num("bid_size"));
+  const [ask, askSize] = side(num("ask"), num("ask_size"));
   return {
     figi: figi ?? "",
     tsNs: ts === null || ts === undefined ? Number.NaN : Number(ts),
-    bid: num("bid"),
-    ask: num("ask"),
+    bid,
+    ask,
     last: num("last"),
-    bidSize: num("bid_size"),
-    askSize: num("ask_size"),
+    bidSize,
+    askSize,
     volume: num("volume"),
   };
+}
+
+function side(price: number, size: number): readonly [number, number] {
+  return price === 0 && size === 0 ? [Number.NaN, Number.NaN] : [price, size];
 }
 
 function quoteCols(table: Table): QuoteCols {

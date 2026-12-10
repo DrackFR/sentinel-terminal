@@ -466,6 +466,8 @@ struct Inner {
     cadence_ms: AtomicU16,
     wake: Notify,
     base_requests: Notify,
+    /// Signalled when a WebView subscription is added or removed (SPEC-0006 A4.5 demand).
+    demand: Notify,
     closed: AtomicBool,
     counters: Counters,
 }
@@ -528,6 +530,7 @@ impl DataHubBroker {
                 cadence_ms: AtomicU16::new(CADENCE_60HZ_MS),
                 wake: Notify::new(),
                 base_requests: Notify::new(),
+                demand: Notify::new(),
                 closed: AtomicBool::new(false),
                 counters: Counters::default(),
             }),
@@ -590,6 +593,7 @@ impl DataHubBroker {
         }
         self.inner.wake.notify_one();
         self.inner.base_requests.notify_one();
+        self.inner.demand.notify_one();
     }
 
     /// Snapshot of the broker counters.
@@ -947,6 +951,8 @@ impl DataHubBroker {
                         self.raise_base_wanted(st, now_ns);
                     }
                     hub.handles.insert(id, parsed);
+                    drop(hub);
+                    self.inner.demand.notify_one();
                     return Ok(id);
                 }
                 replayed = cached.first().map(|base| (Arc::clone(base), cached.len()));
@@ -994,6 +1000,8 @@ impl DataHubBroker {
             .lock()
             .map_err(|_| IpcError::internal("datahub_lock"))?;
         if remove_frame_sub(&mut hub, handle_id) {
+            drop(hub);
+            self.inner.demand.notify_one();
             Ok(())
         } else {
             Err(IpcError::UnknownSubscription { handle_id })
@@ -1024,7 +1032,30 @@ impl DataHubBroker {
                 tracing::info!(target: "sentinel::datahub", handle_id = id, total, "owner_page_unloaded_auto_unsubscribe");
             }
         }
+        drop(hub);
+        if released > 0 {
+            self.inner.demand.notify_one();
+        }
         released
+    }
+
+    /// Topics with at least one WebView subscription (the demand the desktop host bridge
+    /// forwards to the host, SPEC-0006 A4.5).
+    #[must_use]
+    pub fn demanded_topics(&self) -> Vec<DataHubTopic> {
+        let Ok(hub) = self.lock() else {
+            return Vec::new();
+        };
+        hub.topics
+            .iter()
+            .filter(|(_, st)| !st.frame_subs.is_empty())
+            .map(|(topic, _)| topic.clone())
+            .collect()
+    }
+
+    /// Resolves after a WebView subscription is added or removed (one stored wake-up).
+    pub fn demand_notified(&self) -> Notified<'_> {
+        self.inner.demand.notified()
     }
 
     /// Auto-unsubscribe after a failed `Channel::send` (the WebView reloaded or closed).

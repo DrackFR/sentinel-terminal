@@ -11,6 +11,7 @@
 //! zeroizing buffer; nothing here logs, formats or stores them.
 
 pub mod client;
+pub mod datahub_bridge;
 pub mod endpoint;
 pub mod identity;
 pub mod policy;
@@ -225,6 +226,12 @@ struct Inner {
     control: Mutex<Option<mpsc::Sender<SupervisorCmd>>>,
     /// Runs once, after the first successful handshake (A4.2.4 identity port attach).
     on_first_ready: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// Incremented by every successful attach (the live bridge replays its topics).
+    generation: watch::Sender<u64>,
+    /// Where pushed DataHub envelopes go (the broker's publisher, SPEC-0006 A4.5).
+    datahub: Mutex<Option<Arc<dyn sentinel_core::DataHubSink>>>,
+    /// Pushed envelopes refused by the conversion or the broker.
+    datahub_refused: std::sync::atomic::AtomicU64,
 }
 
 /// Shared handle on the host bridge. Cheap to clone.
@@ -311,6 +318,7 @@ impl HostHandle {
 
     fn with_state(state: HostStateDto, reason: Option<&str>) -> Self {
         let (epoch, _) = watch::channel(0);
+        let (generation, _) = watch::channel(0);
         Self {
             inner: Arc::new(Inner {
                 status: Mutex::new(Status {
@@ -327,6 +335,9 @@ impl HostHandle {
                 inflight: Mutex::new(HashMap::new()),
                 control: Mutex::new(None),
                 on_first_ready: Mutex::new(None),
+                generation,
+                datahub: Mutex::new(None),
+                datahub_refused: std::sync::atomic::AtomicU64::new(0),
             }),
         }
     }
@@ -381,10 +392,31 @@ impl HostHandle {
             s.last_heartbeat_at = Some(Instant::now());
         }
         *lock(&self.inner.conn) = Some(conn);
+        self.inner.generation.send_modify(|g| *g = g.wrapping_add(1));
         let hook = lock(&self.inner.on_first_ready).take();
         if let Some(hook) = hook {
             hook();
         }
+    }
+
+    /// Watches the connection generation: it changes on every successful attach, so a
+    /// subscriber knows the host (re)connected and must replay its topic demand.
+    #[must_use]
+    pub fn generation(&self) -> watch::Receiver<u64> {
+        self.inner.generation.subscribe()
+    }
+
+    /// Routes host-pushed DataHub envelopes into `sink` (the broker publisher).
+    pub fn set_datahub_sink(&self, sink: Arc<dyn sentinel_core::DataHubSink>) {
+        *lock(&self.inner.datahub) = Some(sink);
+    }
+
+    /// Pushed envelopes refused so far (diagnostics and tests).
+    #[must_use]
+    pub fn datahub_refused(&self) -> u64 {
+        self.inner
+            .datahub_refused
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Registers `hook` to run once, after the first successful handshake.
@@ -883,6 +915,24 @@ impl PushSink for HostHandle {
                 self.finish_job(job_id, JobOutcome::Failed(code));
             }
             HostEvent::RosettaDeltaAvailable { .. } => {}
+        }
+    }
+
+    fn datahub_envelope(&self, dto: shp1::DataHubEnvelopeDto) {
+        let sink = lock(&self.inner.datahub).clone();
+        let published = sentinel_core::MarketTickEnvelope::try_from(&dto)
+            .map_err(|_| "convert")
+            .and_then(|env| match &sink {
+                Some(sink) => sink.try_publish(env).map_err(|_| "publish"),
+                None => Err("no_sink"),
+            });
+        if let Err(stage) = published {
+            let total = self
+                .inner
+                .datahub_refused
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                .saturating_add(1);
+            tracing::debug!(target: "sentinel::host", stage, total, "host envelope refused");
         }
     }
 }
