@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
 use sentinel_core::shp1::{
-    PerpBookLevelDto, FundingPointDto, IndexRowState, PerpDetailReq, PerpDetailResp, PerpTradeDto,
+    FundingPointDto, IndexRowState, PerpBookLevelDto, PerpDetailReq, PerpDetailResp, PerpTradeDto,
     INVALID_ARGUMENT, MAX_BOOK_LEVELS, MAX_FUNDING_POINTS, MAX_PERP_TRADES, NO_SOURCE, UPSTREAM,
 };
 use sentinel_providers::stream::perps::rest::{

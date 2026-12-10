@@ -441,7 +441,7 @@ pub fn parse_hl_trades(body: &[u8]) -> Result<Vec<HlTrade>, ProviderError> {
             })
         })
         .collect::<Result<Vec<_>, ProviderError>>()?;
-    out.sort_by(|a, b| b.time_ms.cmp(&a.time_ms));
+    out.sort_by_key(|t| std::cmp::Reverse(t.time_ms));
     Ok(out)
 }
 

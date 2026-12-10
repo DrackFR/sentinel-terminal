@@ -45,13 +45,11 @@ use crate::manifest::parse_manifest;
 use crate::official::clock::{system_clock, Clock};
 use crate::official::common::{provider_id, resolve_figi};
 
+pub use options::{parse_option_chain, YahooOptionChain, YahooOptionContract, YahooOptionQuote};
 pub use parse::{
     local_date, parse_chart_daily, parse_chart_intraday, parse_quote, parse_quote_batch,
     parse_search, DriftReport, PriceBasis, YahooBatchQuote, YahooChartOutput, YahooIntradayOutput,
     YahooMeta, YahooQuote, YahooSearchHit,
-};
-pub use options::{
-    parse_option_chain, YahooOptionChain, YahooOptionContract, YahooOptionQuote,
 };
 pub use session::{YahooSession, CRUMB_TTL_SECS, DEFAULT_COOKIE_URL};
 pub use symbols::{

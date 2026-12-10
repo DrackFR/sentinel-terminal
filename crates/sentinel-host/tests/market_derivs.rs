@@ -290,7 +290,12 @@ fn find<'a>(list: &'a Value, key: &str, id: &str) -> &'a Value {
 async fn cmd_omon_option_chain_nearest_and_selected_expiry_with_cutoff() {
     let router = Arc::new(Router::default());
     let t = boot(&router, true).await;
-    let resp = settled(&t, "market.option_chain", chain_req("XYZ", None, "chain", NOW)).await;
+    let resp = settled(
+        &t,
+        "market.option_chain",
+        chain_req("XYZ", None, "chain", NOW),
+    )
+    .await;
     assert_eq!(resp["source"]["state"], "live");
     assert_eq!(resp["source"]["source"], "yahoo");
     assert_eq!(resp["source"]["personal_use"], true);
@@ -322,22 +327,42 @@ async fn cmd_omon_option_chain_nearest_and_selected_expiry_with_cutoff() {
     assert_eq!(router.count(&format!("date={second}")), 1);
 
     // Rule D3: a cutoff before the capture withholds the chain.
-    let resp = call(&t, "market.option_chain", chain_req("XYZ", None, "chain", BEFORE)).await;
+    let resp = call(
+        &t,
+        "market.option_chain",
+        chain_req("XYZ", None, "chain", BEFORE),
+    )
+    .await;
     assert_eq!(resp["source"]["reason"], "NOT_KNOWN_AS_OF");
     assert!(resp["contracts"].as_array().unwrap().is_empty());
 
     // An unknown underlying is an honest upstream reason; B3 is not covered.
-    let resp = settled(&t, "market.option_chain", chain_req("NOPE", None, "chain", NOW)).await;
+    let resp = settled(
+        &t,
+        "market.option_chain",
+        chain_req("NOPE", None, "chain", NOW),
+    )
+    .await;
     assert_eq!(resp["source"]["state"], "unavailable");
     assert!(resp["source"]["reason"].is_string());
-    let resp = call(&t, "market.option_chain", chain_req("PETR4.SA", None, "chain", NOW)).await;
+    let resp = call(
+        &t,
+        "market.option_chain",
+        chain_req("PETR4.SA", None, "chain", NOW),
+    )
+    .await;
     assert_eq!(resp["source"]["reason"], "NOT_COVERED");
     assert_eq!(router.count("PETR4"), 0);
 
     // Personal-use sources off: no request, NO_SOURCE.
     let router = Arc::new(Router::default());
     let t = boot(&router, false).await;
-    let resp = call(&t, "market.option_chain", chain_req("XYZ", None, "chain", NOW)).await;
+    let resp = call(
+        &t,
+        "market.option_chain",
+        chain_req("XYZ", None, "chain", NOW),
+    )
+    .await;
     assert_eq!(resp["source"]["reason"], "NO_SOURCE");
     assert!(router.urls().is_empty());
     // Bad requests are refused.
@@ -383,7 +408,12 @@ async fn cmd_ovme_prefills_spot_strike_iv_and_expiry_from_the_chain() {
 async fn cmd_ovd_overview_summarizes_volume_open_interest_and_smiles() {
     let router = Arc::new(Router::default());
     let t = boot(&router, true).await;
-    let resp = settled(&t, "market.option_chain", chain_req("XYZ", None, "overview", NOW)).await;
+    let resp = settled(
+        &t,
+        "market.option_chain",
+        chain_req("XYZ", None, "overview", NOW),
+    )
+    .await;
     assert_eq!(resp["view"], "overview");
     assert_eq!(resp["source"]["state"], "live");
     let summaries = resp["summaries"].as_array().unwrap();
@@ -430,7 +460,12 @@ async fn cmd_fx_snapshot_yahoo_pairs_ranges_and_ptax_fallback() {
     assert_eq!(ars["state"], "unavailable");
     assert_eq!(ars["last"], Value::Null);
     // Rule D3: before the capture, everything is withheld.
-    let before = call(&t, "market.fx_snapshot", json!({ "universe": "FX.DEFAULT", "as_of": BEFORE })).await;
+    let before = call(
+        &t,
+        "market.fx_snapshot",
+        json!({ "universe": "FX.DEFAULT", "as_of": BEFORE }),
+    )
+    .await;
     let usd = find(&before["rows"], "pair", "USDBRL");
     assert_eq!(usd["last"], Value::Null);
     assert_eq!(usd["reason"], "NOT_KNOWN_AS_OF");

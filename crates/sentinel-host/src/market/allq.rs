@@ -352,7 +352,10 @@ impl AllQuotesService {
                     );
                 }
                 if let Some(r) = hl {
-                    c.hl = Some(r.map(|rows| (rows, at_hl)).map_err(|e| provider_error_code(&e)));
+                    c.hl = Some(
+                        r.map(|rows| (rows, at_hl))
+                            .map_err(|e| provider_error_code(&e)),
+                    );
                 }
                 c.next = Some(this.clock.now() + CRYPTO_EVERY);
                 c.refreshing = false;
@@ -396,10 +399,8 @@ impl AllQuotesService {
         let this = Arc::clone(self);
         let symbol = symbol.to_owned();
         tokio::spawn(async move {
-            let mut symbols: Vec<String> = equity_lines(&symbol)
-                .into_iter()
-                .map(|(s, ..)| s)
-                .collect();
+            let mut symbols: Vec<String> =
+                equity_lines(&symbol).into_iter().map(|(s, ..)| s).collect();
             symbols.push(USD_BRL.to_owned());
             let refs: Vec<&str> = symbols.iter().map(String::as_str).collect();
             let result = yahoo.fetch_quote_batch(&refs).await;
@@ -428,11 +429,7 @@ impl AllQuotesService {
         let mut rows = Vec::new();
         // Binance spot index and perpetual.
         for perp in [false, true] {
-            let mut dto = blank(
-                "binance",
-                &pair,
-                if perp { "perp" } else { "spot_index" },
-            );
+            let mut dto = blank("binance", &pair, if perp { "perp" } else { "spot_index" });
             dto.currency = Some("USDT".to_owned());
             match (&self.binance, &c.premium) {
                 (None, _) => dto.reason = Some(NO_SOURCE.to_owned()),

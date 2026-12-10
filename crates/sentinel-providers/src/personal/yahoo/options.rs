@@ -192,8 +192,9 @@ pub fn parse_option_chain(
         .into_iter()
         .next()
         .ok_or_else(|| ProviderError::parse(PROVIDER, "empty options result"))?;
-    let quote = result.quote.map_or_else(YahooOptionQuote::default, |q| {
-        YahooOptionQuote {
+    let quote = result
+        .quote
+        .map_or_else(YahooOptionQuote::default, |q| YahooOptionQuote {
             price: positive(q.regular_market_price),
             prev_close: positive(q.regular_market_previous_close),
             price_time: q
@@ -201,8 +202,7 @@ pub fn parse_option_chain(
                 .and_then(|t| Timestamp::from_second(t).ok()),
             currency: q.currency,
             name: q.long_name.or(q.short_name),
-        }
-    });
+        });
     let mut expirations: Vec<i64> = result
         .expiration_dates
         .into_iter()

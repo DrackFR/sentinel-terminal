@@ -292,7 +292,10 @@ pub fn option_chain_batch(resp: &OptionChainResp) -> Result<RecordBatch, IpcErro
         obj.insert("expiry".into(), json!(resp.expiry));
     }
     let columns = vec![
-        utf8("contract", c.iter().map(|r| Some(r.contract.as_str())).collect()),
+        utf8(
+            "contract",
+            c.iter().map(|r| Some(r.contract.as_str())).collect(),
+        ),
         utf8(
             "side",
             c.iter()
@@ -315,7 +318,9 @@ pub fn option_chain_batch(resp: &OptionChainResp) -> Result<RecordBatch, IpcErro
         bools("itm", c.iter().map(|r| r.in_the_money).collect()),
         f64s(
             "last_trade_ms",
-            c.iter().map(|r| rfc_ms(r.last_trade_at.as_deref())).collect(),
+            c.iter()
+                .map(|r| rfc_ms(r.last_trade_at.as_deref()))
+                .collect(),
         ),
     ];
     batch(columns, &status, resp.source.personal_use)
@@ -360,7 +365,10 @@ pub fn option_overview_batch(resp: &OptionChainResp) -> Result<RecordBatch, IpcE
             "expiry_s",
             points.iter().map(|(e, _)| Some(*e as f64)).collect(),
         ),
-        f64s("strike", points.iter().map(|(_, p)| Some(p.strike)).collect()),
+        f64s(
+            "strike",
+            points.iter().map(|(_, p)| Some(p.strike)).collect(),
+        ),
         f64s("call_iv", points.iter().map(|(_, p)| p.call_iv).collect()),
         f64s("put_iv", points.iter().map(|(_, p)| p.put_iv).collect()),
     ];
@@ -381,7 +389,10 @@ pub fn fx_batch(resp: &FxSnapshotResp) -> Result<RecordBatch, IpcError> {
         utf8("base", r.iter().map(|x| Some(x.base.as_str())).collect()),
         utf8("quote", r.iter().map(|x| Some(x.quote.as_str())).collect()),
         utf8("group", r.iter().map(|x| Some(x.group.as_str())).collect()),
-        utf8("state", r.iter().map(|x| Some(state_name(x.state))).collect()),
+        utf8(
+            "state",
+            r.iter().map(|x| Some(state_name(x.state))).collect(),
+        ),
         utf8("reason", r.iter().map(|x| x.reason.as_deref()).collect()),
         utf8("source", r.iter().map(|x| x.source.as_deref()).collect()),
         bools(
@@ -399,16 +410,17 @@ pub fn fx_batch(resp: &FxSnapshotResp) -> Result<RecordBatch, IpcError> {
             "price_at_ms",
             r.iter().map(|x| rfc_ms(x.price_at.as_deref())).collect(),
         ),
-        utf8("ref_date", r.iter().map(|x| x.ref_date.as_deref()).collect()),
+        utf8(
+            "ref_date",
+            r.iter().map(|x| x.ref_date.as_deref()).collect(),
+        ),
         f64s(
             "known_at_ms",
             r.iter().map(|x| rfc_ms(x.known_at.as_deref())).collect(),
         ),
         f64s(
             "delay_minutes",
-            r.iter()
-                .map(|x| x.delay_minutes.map(f64::from))
-                .collect(),
+            r.iter().map(|x| x.delay_minutes.map(f64::from)).collect(),
         ),
     ];
     batch(columns, &status, personal)
@@ -517,8 +529,14 @@ pub fn allq_batch(resp: &AllQuotesResp) -> Result<RecordBatch, IpcError> {
             r.iter().map(|x| Some(x.instrument.as_str())).collect(),
         ),
         utf8("kind", r.iter().map(|x| Some(x.kind.as_str())).collect()),
-        utf8("currency", r.iter().map(|x| x.currency.as_deref()).collect()),
-        utf8("state", r.iter().map(|x| Some(state_name(x.state))).collect()),
+        utf8(
+            "currency",
+            r.iter().map(|x| x.currency.as_deref()).collect(),
+        ),
+        utf8(
+            "state",
+            r.iter().map(|x| Some(state_name(x.state))).collect(),
+        ),
         utf8("reason", r.iter().map(|x| x.reason.as_deref()).collect()),
         utf8("source", r.iter().map(|x| x.source.as_deref()).collect()),
         bools(
@@ -548,9 +566,7 @@ pub fn allq_batch(resp: &AllQuotesResp) -> Result<RecordBatch, IpcError> {
         ),
         f64s(
             "delay_minutes",
-            r.iter()
-                .map(|x| x.delay_minutes.map(f64::from))
-                .collect(),
+            r.iter().map(|x| x.delay_minutes.map(f64::from)).collect(),
         ),
     ];
     batch(columns, &status, personal)

@@ -6,9 +6,6 @@
 //! accepted only as binary-secret frames; their JSON form is a protocol error.
 
 use sentinel_core::shp1::{
-    AllQuotesReq, FxSnapshotReq, OptionChainReq, PerpDetailReq,
-};
-use sentinel_core::shp1::{
     authorize_op, BarsReq, BinarySecretReq, CbSnapshotReq, ClientRole, ControlOp, ControlRequest,
     ControlResponse, CryptoSnapshotReq, DataHubRequestSnapshotDto, DataHubSubscriptionReq,
     EmptyDto, ErrorPayload, HeatmapReq, HostEvent, IdentityLookupDto, IndexSnapshotReq,
@@ -16,6 +13,7 @@ use sentinel_core::shp1::{
     QuotaResetProviderReq, TriggerSyncReq, VaultDeleteSecretReq, VaultMetadataDto, FORBIDDEN_ROLE,
     INVALID_ARGUMENT, INVALID_CREDENTIAL, NOT_AVAILABLE, PROTOCOL_ERROR, STORAGE, VAULT_LOCKED,
 };
+use sentinel_core::shp1::{AllQuotesReq, FxSnapshotReq, OptionChainReq, PerpDetailReq};
 use sentinel_core::ProviderId;
 use sentinel_providers::OptInGrant;
 use sentinel_storage::{SecretBytes, SecretString};
