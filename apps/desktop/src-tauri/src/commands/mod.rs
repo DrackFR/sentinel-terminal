@@ -10,6 +10,7 @@ pub mod datahub;
 pub mod derivs;
 pub mod equity;
 pub mod events;
+pub mod funds;
 pub mod health;
 pub mod host;
 pub mod identity;

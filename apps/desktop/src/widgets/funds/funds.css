@@ -1,0 +1,14 @@
+/* Funds and FII boards (batch L): layout only; tiles, fields and notes reuse the charts pack classes. */
+.fd .cj-view {
+  gap: 8px;
+}
+.fd .fd-tiles {
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+}
+.fd .fd-notes {
+  white-space: normal;
+  word-break: break-word;
+}
+.fd .ui-table {
+  max-height: 420px;
+}
