@@ -22,6 +22,8 @@ export interface Column<R> {
   value: (r: R) => string | number | null;
   render?: (r: R) => HTMLElement;
   tone?: (r: R) => Tone;
+  /** Extra class name on every cell of the column (e.g. `ui-table__td--prose` for reading text). */
+  className?: string;
 }
 
 /** A table's full content as text (every row, not only the windowed ones): SNAP and XL (batch I). */
@@ -51,6 +53,8 @@ export interface DataTableProps<R> {
   maxRows?: number;
   /** Density: `md` (default, 20px rows, 12px) or the compact `xs` (18px rows, 11px). */
   size?: "md" | "xs";
+  /** Extra class names for a row (e.g. a highlighted story); tokens styling only. */
+  rowClass?: (r: R) => string | undefined;
 }
 
 type Line<R> = { kind: "group"; name: string; count: number } | { kind: "row"; row: R };
@@ -148,13 +152,14 @@ export function DataTable<R>(props: DataTableProps<R>): UiComponent<DataTablePro
       return g;
     }
     const key = p.rowKey(line.row);
-    const r = h("div", `ui-table__row${key === p.selectedKey ? " is-selected" : ""}`);
+    const extra = p.rowClass?.(line.row);
+    const r = h("div", `ui-table__row${key === p.selectedKey ? " is-selected" : ""}${extra !== undefined && extra !== "" ? ` ${extra}` : ""}`);
     r.setAttribute("role", "row");
     r.dataset["key"] = key;
     r.style.setProperty("grid-template-columns", template());
     r.setAttribute("aria-selected", String(key === p.selectedKey));
     for (const c of p.columns) {
-      const td = h("div", `ui-table__td ui-align--${c.align ?? "left"} ui-tone--${c.tone?.(line.row) ?? "neutral"}`);
+      const td = h("div", `ui-table__td ui-align--${c.align ?? "left"} ui-tone--${c.tone?.(line.row) ?? "neutral"}${c.className !== undefined ? ` ${c.className}` : ""}`);
       td.setAttribute("role", "cell");
       if (c.render !== undefined) td.append(c.render(line.row));
       else {

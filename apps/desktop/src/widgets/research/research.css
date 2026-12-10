@@ -11,3 +11,5 @@
 .ib-msg--ai .ib-msg__text { opacity: 0.9; font-style: italic; }
 .ib-compose { display: flex; gap: 6px; }
 .ib-compose .ui-input { flex: 1; }
+/* AI answers and chat messages are reading surfaces: the prose font role. */
+.ai-answer, .ib-msg__text { font-family: var(--stack-prose); }

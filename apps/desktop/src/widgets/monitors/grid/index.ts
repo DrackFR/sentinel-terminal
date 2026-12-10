@@ -9,6 +9,7 @@ import { Select } from "../../../ui/Select";
 import { paintSparkline } from "../../../ui/Sparkline";
 import { readToken } from "../../../ui/tokens";
 import { h } from "../../../ui/types";
+import { watchTheme } from "../../core/chart/theme";
 import { DATASET_GRID_BARS, decodeGridBars, queryUniverseDataset, type GridBars } from "../data/datasets";
 import { withDemoFallback } from "../data/demo";
 import { GRID_UNIVERSES, gridUniverse } from "../data/universes/grid";
@@ -77,12 +78,12 @@ export function mountGrid(container: HTMLElement, ctx: WidgetMountContext): { un
     if (g === null) return;
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.clearRect(0, 0, canvas.width, canvas.height);
-    const line = readToken("--line-soft") || "#333";
-    const text = readToken("--text") || "#ddd";
-    const muted = readToken("--text-muted") || "#999";
-    const up = readToken("--up") || "#4cc38a";
-    const down = readToken("--down") || "#e5484d";
-    const font = readToken("--font-ui") || "sans-serif";
+    const line = readToken("--line-soft");
+    const text = readToken("--text");
+    const muted = readToken("--text-muted");
+    const up = readToken("--up");
+    const down = readToken("--down");
+    const font = readToken("--font-ui");
     cells.forEach((c, i) => {
       const r = rects[i];
       if (r === undefined) return;
@@ -174,6 +175,10 @@ export function mountGrid(container: HTMLElement, ctx: WidgetMountContext): { un
         })
       : undefined;
   resize?.observe(scroller);
+  // Theme, colour or font changes: tokens are re-read on the next draw.
+  const theme = watchTheme(() => {
+    if (!unmounted) draw();
+  });
 
   render();
   poller.now();
@@ -181,12 +186,14 @@ export function mountGrid(container: HTMLElement, ctx: WidgetMountContext): { un
   return {
     setVisible(next) {
       poller.setVisible(next);
+      theme.setVisible(next);
     },
     unmount() {
       if (unmounted) return;
       unmounted = true;
       poller.stop();
       resize?.disconnect();
+      theme.dispose();
       universeSelect.destroy();
       rangeSeg.destroy();
       frame.destroy();

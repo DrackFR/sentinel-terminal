@@ -158,6 +158,7 @@ export function mountNews(container: HTMLElement, ctx: WidgetMountContext): { un
       id: "headline",
       header: "Headline",
       width: "minmax(0, 1fr)",
+      className: "ui-table__td--prose",
       value: (r) => r.item.headline,
       render: (r) => {
         const el = h("span", `mon-news__headline sev-${r.severity}${read.has(r.item.id) ? " is-read" : ""}`, r.item.headline);

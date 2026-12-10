@@ -7,6 +7,7 @@ import { Segmented } from "../../../ui/Segmented";
 import { Select } from "../../../ui/Select";
 import { readToken } from "../../../ui/tokens";
 import { h } from "../../../ui/types";
+import { watchTheme } from "../../core/chart/theme";
 import { DATASET_HEATMAP, decodeHeatmap, queryUniverseDataset, type Heatmap, type HeatmapRow } from "../data/datasets";
 import { withDemoFallback } from "../data/demo";
 import { createMonitorFrame, createPoller, hostCode, HOST_DOWN_REST, needsPersonalUse, NOT_KNOWN_AS_OF, PERSONAL_USE_LABEL, reasonText } from "../shared/panel";
@@ -107,31 +108,49 @@ export function mountHeatmap(container: HTMLElement, ctx: WidgetMountContext): {
     if (g === null) return;
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, w, hgt);
-    const heat = HEAT_TOKENS.map((t) => readToken(t) || "#222");
-    const surface = readToken("--surface") || "#111";
-    const text = readToken("--text") || "#ddd";
-    const muted = readToken("--text-muted") || "#999";
-    const font = readToken("--font-ui") || "sans-serif";
+    // v2 market map: black ground, sector captions with the cap-weighted move, tiles split by 1px of ground.
+    const heat = HEAT_TOKENS.map((t) => readToken(t));
+    const ground = readToken("--bg");
+    const text = readToken("--text-strong");
+    const caption = readToken("--text");
+    const up = readToken("--up");
+    const down = readToken("--down");
+    const font = readToken("--font-ui");
     const full = IMAP_COLORS.find((c) => c.id === color)?.fullScale ?? 3;
-    g.fillStyle = surface;
+    g.fillStyle = ground;
     g.fillRect(0, 0, w, hgt);
     for (const box of layout.groups) {
-      g.strokeStyle = muted;
-      g.lineWidth = 1;
-      g.strokeRect(box.rect.x + 0.5, box.rect.y + 0.5, Math.max(0, box.rect.w - 1), Math.max(0, box.rect.h - 1));
-      if (box.inner.y > box.rect.y + 2) {
-        g.fillStyle = muted;
-        g.font = `600 10px ${font}`;
-        g.textBaseline = "middle";
-        g.fillText(box.name.toUpperCase(), box.rect.x + 4, box.rect.y + 8, Math.max(0, box.rect.w - 8));
+      if (box.inner.y <= box.rect.y + 2) continue;
+      let wsum = 0;
+      let vsum = 0;
+      for (const [key] of layout.tiles) {
+        const row = byKey.get(key);
+        if (row === undefined || row.sector !== box.name) continue;
+        const v = colorValue(row, color);
+        if (v === null || row.mcap === null) continue;
+        wsum += row.mcap;
+        vsum += row.mcap * v;
+      }
+      const avg = wsum > 0 ? vsum / wsum : null;
+      const label = box.name.toUpperCase();
+      g.font = `500 10px ${font}`;
+      g.textBaseline = "middle";
+      g.textAlign = "left";
+      g.fillStyle = caption;
+      const maxW = Math.max(0, box.rect.w - 8);
+      g.fillText(label, box.rect.x + 4, box.rect.y + 8, maxW);
+      if (avg !== null) {
+        const lw = Math.min(maxW, g.measureText(`${label} `).width);
+        g.fillStyle = avg > 0 ? up : avg < 0 ? down : caption;
+        g.fillText(`${fmtSigned(avg, 2)}%`, box.rect.x + 4 + lw, box.rect.y + 8, Math.max(0, maxW - lw));
       }
     }
     for (const [key, r] of layout.tiles) {
       const row = byKey.get(key);
       if (row === undefined) continue;
-      g.fillStyle = heat[heatIndex(colorValue(row, color), full) + 3] ?? heat[3] ?? "#222";
+      g.fillStyle = heat[heatIndex(colorValue(row, color), full) + 3] ?? heat[3] ?? ground;
       g.fillRect(r.x, r.y, r.w, r.h);
-      g.strokeStyle = surface;
+      g.strokeStyle = ground;
       g.strokeRect(r.x + 0.5, r.y + 0.5, Math.max(0, r.w - 1), Math.max(0, r.h - 1));
       if (key === hover) {
         g.strokeStyle = text;
@@ -260,6 +279,10 @@ export function mountHeatmap(container: HTMLElement, ctx: WidgetMountContext): {
         })
       : undefined;
   resize?.observe(frame.content);
+  // Theme, colour or font changes: tokens are re-read on the next draw.
+  const theme = watchTheme(() => {
+    if (!unmounted) draw();
+  });
 
   render();
   poller.now();
@@ -267,12 +290,14 @@ export function mountHeatmap(container: HTMLElement, ctx: WidgetMountContext): {
   return {
     setVisible(next) {
       poller.setVisible(next);
+      theme.setVisible(next);
     },
     unmount() {
       if (unmounted) return;
       unmounted = true;
       poller.stop();
       resize?.disconnect();
+      theme.dispose();
       canvas.removeEventListener("mousemove", onMove);
       canvas.removeEventListener("mouseleave", onLeave);
       indexSelect.destroy();

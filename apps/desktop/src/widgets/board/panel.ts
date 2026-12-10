@@ -26,6 +26,8 @@ export interface ColDef {
   /** Colour by sign. */
   readonly tone?: boolean;
   readonly width?: string;
+  /** Reading text (headlines, stories, brief paragraphs): the prose font role. */
+  readonly prose?: boolean;
 }
 
 export interface ViewDef {
@@ -132,6 +134,7 @@ function toColumn(c: ColDef): Column<BoardRow> {
     width: c.width ?? (text ? "minmax(80px, 1.4fr)" : "minmax(60px, 0.8fr)"),
     value: (r) => r[c.id] ?? null,
     render: (r) => h("span", "", cellText(r[c.id], kind, c.dp ?? 2)),
+    ...(c.prose === true ? { className: "ui-table__td--prose" } : {}),
     ...(c.tone === true ? { tone: (r: BoardRow): Tone => toneOfSign(typeof r[c.id] === "number" ? (r[c.id] as number) : null) } : {}),
   };
 }

@@ -351,10 +351,36 @@ function adoptGridSheet(node: Node, grid: CSSStyleSheet): void {
   root.adoptedStyleSheets = [...root.adoptedStyleSheets, grid];
 }
 
+/** Viewers restyled when the appearance changes (theme switch, user colours, font roles). The Datagrid caches the
+ *  colours it reads from the token properties, so a theme change asks every connected viewer to read them again. */
+const restyled = new Set<HTMLPerspectiveViewerElement>();
+let restyleListening = false;
+
+function restyleViewers(): void {
+  for (const viewer of Array.from(restyled)) {
+    if (!viewer.isConnected) {
+      restyled.delete(viewer);
+      continue;
+    }
+    if (typeof viewer.restyleElement !== "function") continue;
+    void Promise.resolve()
+      .then(() => viewer.restyleElement())
+      .catch(() => undefined); // a viewer mid-teardown has nothing to restyle
+  }
+}
+
+function watchTheme(viewer: HTMLPerspectiveViewerElement): void {
+  restyled.add(viewer);
+  if (restyleListening || typeof document === "undefined") return;
+  restyleListening = true;
+  document.addEventListener("sentinel:themechange", restyleViewers);
+}
+
 /** First helper call for a viewer: adopt into the existing Datagrid children and watch for later ones. */
 function watchGrids(viewer: HTMLPerspectiveViewerElement): void {
   if (watched.has(viewer)) return;
   watched.add(viewer);
+  watchTheme(viewer);
   const grid = sheet();
   if (grid === null) return;
   for (const child of Array.from(viewer.children)) adoptGridSheet(child, grid);

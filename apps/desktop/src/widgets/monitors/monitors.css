@@ -369,3 +369,11 @@
 .mon-cenb__tabbody {
   min-height: 120px;
 }
+
+/* Reading surfaces take the prose font role (headlines, story title and summary). */
+.mon-news__headline,
+.mon-news__story-title,
+.mon-news__story-summary,
+.mon-cryp__headline {
+  font-family: var(--stack-prose);
+}

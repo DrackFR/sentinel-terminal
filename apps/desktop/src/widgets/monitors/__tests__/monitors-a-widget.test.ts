@@ -80,6 +80,7 @@ beforeEach(() => {
     {
       get: (_t, prop) => {
         if (prop === "fillText") return (s: string) => painted.push(s);
+        if (prop === "measureText") return (s: string) => ({ width: s.length * 6 });
         if (prop === "createLinearGradient") return () => ({ addColorStop: () => undefined });
         return () => undefined;
       },

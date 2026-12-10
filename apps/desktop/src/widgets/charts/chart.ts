@@ -110,7 +110,27 @@ export function createTimeChart(opts: { className?: string; timeVisible?: boolea
   };
   chart.subscribeCrosshairMove((param) => showLegend(typeof param.time === "number" ? param.time : null));
 
+  let lastMarkers: readonly { time: number; text: string }[] = [];
+  /** Event markers on the first series, in the accent token (re-applied when the theme changes). */
+  const applyMarkers = (): void => {
+    markerApi?.detach();
+    markerApi = null;
+    const first = live[0];
+    if (lastMarkers.length === 0 || first === undefined) return;
+    const color = colorOf({ id: "m", title: "", token: "accent" }, 0);
+    if (color === undefined) return; // theme unreadable: markers wait for the next theme repaint
+    const list: SeriesMarker<Time>[] = lastMarkers.map((m) => ({
+      time: m.time as UTCTimestamp,
+      position: "aboveBar",
+      shape: "circle",
+      text: m.text,
+      color,
+    }));
+    markerApi = createSeriesMarkers(first.api as ISeriesApi<"Line">, list);
+  };
+
   const watcher: ThemeWatcher = watchTheme(() => {
+    applyMarkers();
     chart.applyOptions(chartOptions());
     live.forEach((s, i) => s.api.applyOptions(seriesOptions(s.spec, i)));
     showLegend(null);
@@ -128,11 +148,8 @@ export function createTimeChart(opts: { className?: string; timeVisible?: boolea
         api.setData(points.map((p) => ({ time: p.time as UTCTimestamp, value: p.value })));
         return { spec, api, points };
       });
-      const first = live[0];
-      if (markers !== undefined && markers.length > 0 && first !== undefined) {
-        const list: SeriesMarker<Time>[] = markers.map((m) => ({ time: m.time as UTCTimestamp, position: "aboveBar", shape: "circle", text: m.text, color: colorOf({ id: "m", title: "", token: "accent" }, 0) ?? "#888" }));
-        markerApi = createSeriesMarkers(first.api as ISeriesApi<"Line">, list);
-      }
+      lastMarkers = markers ?? [];
+      applyMarkers();
       chart.timeScale().fitContent();
       showLegend(null);
       el.dataset["series"] = String(live.length);

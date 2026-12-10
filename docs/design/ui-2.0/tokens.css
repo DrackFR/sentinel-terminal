@@ -70,6 +70,16 @@
   --tag-f-line: #7d5415;
   --series-1: #6f9cf5;
   --link-a: #6f9cf5;
+  --series-2: #d1d1d1;
+  --series-3: #f4a943;
+  --series-4: #6fd59f;
+  --series-5: #ec868b;
+  --series-6: #bd89b1;
+  --series-7: #71b7c5;
+  --series-8: #8f8f8f;
+  --link-b: #f4a943;
+  --link-c: #6fd59f;
+  --link-d: #ec868b;
 
   /* v2 short names (proposal) as aliases of the canonical tokens. */
   --pn: var(--surface);
@@ -84,10 +94,6 @@
   --hl: var(--highlight);
   --ai: var(--accent);           /* AI provenance markers reuse the accent */
 
-  /* Categorical series palette (series-1 is the accent) and link groups (link-a is the accent). */
-  --series-2: #e8e8e8; --series-3: #e3c07b; --series-4: #7fd1b9;
-  --series-5: #e58fa0; --series-6: #b59cff; --series-7: #f0a36b; --series-8: #93a7bb;
-  --link-b: #e3c07b; --link-c: #7fd1b9; --link-d: #e58fa0;
 
   /* ---- Typography: font roles (Settings > Appearance > Fonts). The app sets --font-<role> on <html> to the
      user's family followed by a comma (or nothing), so an unset role falls through: body to the bundled
@@ -198,6 +204,16 @@
   --tag-f-line: #665637;
   --series-1: #78aaff;
   --link-a: #78aaff;
+  --series-2: #d5d5d6;
+  --series-3: #e3c07b;
+  --series-4: #7fd1b9;
+  --series-5: #e77a7d;
+  --series-6: #af79a6;
+  --series-7: #62b7c5;
+  --series-8: #9a9a9b;
+  --link-b: #e3c07b;
+  --link-c: #7fd1b9;
+  --link-d: #e77a7d;
 }
 
 :root[data-theme="amber"] {
@@ -254,6 +270,16 @@
   --tag-f-line: #73471a;
   --series-1: #ffcc66;
   --link-a: #ffcc66;
+  --series-2: #dda54c;
+  --series-3: #ff9d3a;
+  --series-4: #9fd67a;
+  --series-5: #fc814f;
+  --series-6: #ff9b5a;
+  --series-7: #c7cf68;
+  --series-8: #a07a3a;
+  --link-b: #ff9d3a;
+  --link-c: #9fd67a;
+  --link-d: #fc814f;
 }
 
 :root[data-theme="contrast"] {
@@ -310,6 +336,16 @@
   --tag-f-line: #735423;
   --series-1: #6fb1ff;
   --link-a: #6fb1ff;
+  --series-2: #e6e6e6;
+  --series-3: #ffbb4d;
+  --series-4: #5df0a0;
+  --series-5: #ff8d8d;
+  --series-6: #ce92ae;
+  --series-7: #6dd2c2;
+  --series-8: #cccccc;
+  --link-b: #ffbb4d;
+  --link-c: #5df0a0;
+  --link-d: #ff8d8d;
 }
 
 :root[data-theme="light"] {
@@ -367,6 +403,16 @@
   --tag-f-line: #ccaf85;
   --series-1: #2a62d6;
   --link-a: #2a62d6;
+  --series-2: #313131;
+  --series-3: #9a5a00;
+  --series-4: #1e7a4a;
+  --series-5: #992931;
+  --series-6: #7a4379;
+  --series-7: #227089;
+  --series-8: #5e5e5e;
+  --link-b: #9a5a00;
+  --link-c: #1e7a4a;
+  --link-d: #992931;
 }
 
 :root[data-corners="square"] { --radius: 0; --radius-md: 0; }
