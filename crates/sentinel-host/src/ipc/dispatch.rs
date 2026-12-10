@@ -268,6 +268,13 @@ pub(crate) async fn dispatch_json(host: &HostInner, role: ClientRole, json: &str
             },
             Err(reply) => reply,
         },
+        ControlOp::MarketBoard => match payload::<sentinel_core::shp1::BoardReq>(json) {
+            Ok(req) => match host.board.board(req).await {
+                Ok(resp) => ok(op, &resp),
+                Err((code, message)) => err(code, message),
+            },
+            Err(reply) => reply,
+        },
         ControlOp::MarketEvents => match payload::<EventsReq>(json) {
             Ok(req) => match host.events_svc.events(req).await {
                 Ok(resp) => ok(op, &resp),
