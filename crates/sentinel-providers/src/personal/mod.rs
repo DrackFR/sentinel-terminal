@@ -15,13 +15,15 @@ use crate::error::ProviderError;
 use crate::manifest::parse_manifest;
 use crate::registry::ProviderRegistry;
 
+pub mod nasdaq;
 pub mod tradingview;
 pub mod yahoo;
 
 /// All bundled personal-use `(connector directory, manifest source)` pairs.
-pub const PERSONAL_BUNDLED: [(&str, &str); 2] = [
+pub const PERSONAL_BUNDLED: [(&str, &str); 3] = [
     ("yahoo", yahoo::YAHOO_TOML),
     ("tradingview", tradingview::TRADINGVIEW_TOML),
+    ("nasdaq", nasdaq::NASDAQ_TOML),
 ];
 
 /// Parses and validates every bundled personal-use provider manifest.
@@ -34,6 +36,12 @@ pub fn bundled_personal_manifests() -> Result<Vec<ProviderManifest>, ProviderErr
 
 /// `false` in a distributed build: personal-use sources can never be enabled there.
 pub const PERSONAL_USE_ALLOWED: bool = !cfg!(feature = "distributed");
+
+/// `false` in a `--features distributed` build, where no personal-use source may run.
+#[must_use]
+pub const fn personal_use_allowed() -> bool {
+    !cfg!(feature = "distributed")
+}
 
 /// Registers all personal-use providers into `registry`.
 ///
@@ -65,7 +73,7 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/personal");
         let parsed = bundled_personal_manifests().unwrap();
         let ids: Vec<&str> = parsed.iter().map(|m| m.id.as_str()).collect();
-        assert_eq!(ids, ["yahoo", "tradingview"]);
+        assert_eq!(ids, ["yahoo", "tradingview", "nasdaq"]);
         for m in &parsed {
             assert_eq!(m.use_class, UseClass::PersonalUse);
             assert!(!m.commercial_redistribution_allowed);

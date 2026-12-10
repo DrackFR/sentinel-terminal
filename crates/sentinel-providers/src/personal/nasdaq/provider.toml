@@ -1,0 +1,18 @@
+# License/ToS: Unofficial Nasdaq.com IPO calendar endpoint — personal use only (owner decision 2026-12-09).
+# Off by default behind a single setting; clearly labelled in UI; never in distributed builds.
+id = "nasdaq"
+region = "US"
+asset_classes = ["EQ"]
+protocols = ["rest"]
+pit_vintages = false
+byok_required = false
+commercial_redistribution_allowed = false
+use_class = "personal_use"
+contract_tests = ["src/personal/nasdaq/mod.rs"]
+
+# One calendar month per request; the IPO monitor needs two requests every half hour.
+[rate_limit]
+kind = "token_bucket"
+requests = 1
+per_seconds = 2
+burst = 1

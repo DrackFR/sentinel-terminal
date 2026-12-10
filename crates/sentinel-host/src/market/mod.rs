@@ -28,11 +28,15 @@ pub mod cb;
 pub mod cb_calendar;
 pub mod crypto;
 pub mod equity;
+pub mod events;
 pub mod fx;
 pub mod intraday;
+pub(crate) mod keyed;
 pub mod news;
+pub mod news_security;
 pub mod options;
 pub mod perp;
+pub mod prediction;
 pub mod rates;
 pub mod screener;
 

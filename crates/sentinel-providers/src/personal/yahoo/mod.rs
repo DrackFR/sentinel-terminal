@@ -23,6 +23,7 @@
 //!   always capture time (`captured_at`), never earlier.
 //! - **No secrets:** Uses anonymous cookies and browser-like `User-Agent` only.
 
+pub mod news;
 pub mod options;
 pub mod parse;
 pub mod session;
@@ -46,6 +47,7 @@ use crate::manifest::parse_manifest;
 use crate::official::clock::{system_clock, Clock};
 use crate::official::common::{provider_id, resolve_figi};
 
+pub use news::{parse_news, parse_trending, YahooNewsItem};
 pub use options::{parse_option_chain, YahooOptionChain, YahooOptionContract, YahooOptionQuote};
 pub use parse::{
     local_date, parse_chart_daily, parse_chart_intraday, parse_quote, parse_quote_batch,
@@ -551,6 +553,49 @@ impl Yahoo {
             .with_query("events", "div,splits");
         let resp = self.get_with_crumb_fallback(&req).await?;
         parse_dividend_events(&resp.body)
+    }
+
+    /// Latest stories about `symbol` (`/v1/finance/search?newsCount=`), newest first.
+    /// Display references for `N` (personal use, never stored).
+    ///
+    /// # Errors
+    /// The gateway's errors (`OptInRequired` while personal use is off) or a parse error.
+    pub async fn fetch_news(
+        &self,
+        symbol: &str,
+        count: u32,
+    ) -> Result<Vec<YahooNewsItem>, ProviderError> {
+        validate_yahoo_symbol(symbol)?;
+        let req = self
+            .build_request("/v1/finance/search")?
+            .with_query("q", symbol)
+            .with_query("quotesCount", "0")
+            .with_query("newsCount", count.clamp(1, 50).to_string())
+            .with_query("listsCount", "0");
+        let resp = self.get_with_crumb_fallback(&req).await?;
+        let mut items = parse_news(&resp.body)?;
+        items.sort_by_key(|i| std::cmp::Reverse(i.published_at));
+        Ok(items)
+    }
+
+    /// Trending tickers of a region (`/v1/finance/trending/{region}`), most trending
+    /// first. Display references for `TREND` (personal use, never stored).
+    ///
+    /// # Errors
+    /// The gateway's errors or a parse error.
+    pub async fn fetch_trending(
+        &self,
+        region: &str,
+        count: u32,
+    ) -> Result<Vec<String>, ProviderError> {
+        if region.len() != 2 || !region.bytes().all(|b| b.is_ascii_uppercase()) {
+            return Err(ProviderError::Unsupported("yahoo: bad region".into()));
+        }
+        let req = self
+            .build_request(&format!("/v1/finance/trending/{region}"))?
+            .with_query("count", count.clamp(1, 50).to_string());
+        let resp = self.get_with_crumb_fallback(&req).await?;
+        parse_trending(&resp.body)
     }
 
     /// Searches symbols on `/v1/finance/search`.

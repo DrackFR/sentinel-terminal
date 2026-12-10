@@ -310,13 +310,17 @@ pub struct Cryp;
 )]
 pub struct Allq;
 
-#[sentinel_cmd(code = "N", domain = "NewsEventsPredictions", status = "Planned")]
+#[sentinel_cmd(code = "N", domain = "NewsEventsPredictions", status = "Implemented")]
 pub struct N;
 
 #[sentinel_cmd(code = "TOP", domain = "NewsEventsPredictions", status = "Implemented")]
 pub struct Top;
 
-#[sentinel_cmd(code = "TREND", domain = "NewsEventsPredictions", status = "Planned")]
+#[sentinel_cmd(
+    code = "TREND",
+    domain = "NewsEventsPredictions",
+    status = "Implemented"
+)]
 pub struct Trend;
 
 #[sentinel_cmd(
@@ -329,16 +333,28 @@ pub struct Ecal;
 #[sentinel_cmd(code = "TRAN", domain = "NewsEventsPredictions", status = "Planned")]
 pub struct Tran;
 
-#[sentinel_cmd(code = "IPO", domain = "NewsEventsPredictions", status = "Planned")]
+#[sentinel_cmd(code = "IPO", domain = "NewsEventsPredictions", status = "Implemented")]
 pub struct Ipo;
 
-#[sentinel_cmd(code = "HALT", domain = "NewsEventsPredictions", status = "Planned")]
+#[sentinel_cmd(
+    code = "HALT",
+    domain = "NewsEventsPredictions",
+    status = "Implemented"
+)]
 pub struct Halt;
 
-#[sentinel_cmd(code = "POLY", domain = "NewsEventsPredictions", status = "Planned")]
+#[sentinel_cmd(
+    code = "POLY",
+    domain = "NewsEventsPredictions",
+    status = "Implemented"
+)]
 pub struct Poly;
 
-#[sentinel_cmd(code = "KALSHI", domain = "NewsEventsPredictions", status = "Planned")]
+#[sentinel_cmd(
+    code = "KALSHI",
+    domain = "NewsEventsPredictions",
+    status = "Implemented"
+)]
 pub struct Kalshi;
 
 #[sentinel_cmd(code = "GEO", domain = "NewsEventsPredictions", status = "Planned")]
