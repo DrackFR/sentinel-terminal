@@ -57,6 +57,7 @@
 //!   the response symbol is resolved back through the [`EntityResolver`] and must match.
 
 pub mod derivs;
+pub mod fundamentals;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
