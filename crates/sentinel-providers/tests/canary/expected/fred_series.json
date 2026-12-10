@@ -1,0 +1,21 @@
+[
+  "$.count:number",
+  "$.file_type:string",
+  "$.limit:number",
+  "$.observation_end:string",
+  "$.observation_start:string",
+  "$.observations:array",
+  "$.observations[].date:string",
+  "$.observations[].realtime_end:string",
+  "$.observations[].realtime_start:string",
+  "$.observations[].value:string",
+  "$.observations[]:object",
+  "$.offset:number",
+  "$.order_by:string",
+  "$.output_type:number",
+  "$.realtime_end:string",
+  "$.realtime_start:string",
+  "$.sort_order:string",
+  "$.units:string",
+  "$:object"
+]

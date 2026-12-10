@@ -1,0 +1,6 @@
+[
+  "$:array",
+  "$[].data:string",
+  "$[].valor:string",
+  "$[]:object"
+]

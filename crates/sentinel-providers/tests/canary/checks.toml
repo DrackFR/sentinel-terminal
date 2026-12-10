@@ -1,0 +1,79 @@
+# SPEC-0028 §4.9.1 nightly canary: clean, keyless or owner-keyed public sources only.
+# No brapi, B3, COTAHIST, Tiingo, EODHD or other BYOK / opt-in source is ever checked
+# (`canary_checks_are_clean`). `expected/<id>.json` is the fingerprint of `fixture`
+# (`canary_expected_matches_fixtures`), so the fixtures and the canary cannot diverge.
+
+[[check]]
+id = "bcb_sgs"
+provider = "bcb"
+fixture = "bcb/sgs/success.json"
+request = "https://api.bcb.gov.br/dados/serie/bcdata.sgs.432/dados/ultimos/10?formato=json"
+date_path = "$[].data"
+max_staleness_days = 10
+
+[[check]]
+id = "bcb_ptax"
+provider = "bcb"
+fixture = "bcb/ptax/success.json"
+request = "ptax_url(USD, today-7, today)"
+date_path = "$.value[].dataHoraCotacao"
+max_staleness_days = 7
+
+[[check]]
+id = "bcb_focus"
+provider = "bcb"
+fixture = "bcb/focus/success.json"
+request = "https://olinda.bcb.gov.br/olinda/servico/Expectativas/versao/v1/odata/ExpectativasMercadoAnuais?$top=20&$filter=Indicador%20eq%20'IPCA'&$orderby=Data%20desc&$format=json"
+date_path = "$.value[].Data"
+max_staleness_days = 14
+
+[[check]]
+id = "bcb_selic_auctions"
+provider = "bcb"
+fixture = "bcb/selic_auctions/success.json"
+request = "selic_auction_url(today-30, today)"
+date_path = "$.value[].dataMovimento"
+max_staleness_days = 30
+
+[[check]]
+id = "ibge_agregados"
+provider = "ibge"
+fixture = "ibge/sidra/success.json"
+request = "https://servicodados.ibge.gov.br/api/v3/agregados/7060/periodos/-3/variaveis/63?localidades=N1[all]"
+dynamic_keys = ["serie"]
+max_staleness_days = 75
+
+[[check]]
+id = "ibge_calendario"
+provider = "ibge"
+fixture = "ibge/calendario/success.json"
+request = "https://servicodados.ibge.gov.br/api/v3/calendario/?qtd=20&page=1"
+max_staleness_days = 0
+
+[[check]]
+id = "fred_series"
+provider = "fred_alfred"
+fixture = "fred/series/success.json"
+request = "https://api.stlouisfed.org/fred/series/observations?series_id=CPIAUCSL&file_type=json&sort_order=desc&limit=5"
+secret = "SENTINEL_CANARY_FRED_API_KEY"
+secret_use = "query:api_key"
+date_path = "$.observations[].date"
+max_staleness_days = 75
+
+[[check]]
+id = "sec_edgar"
+provider = "sec_edgar"
+fixture = "edgar/success.json"
+request = "https://data.sec.gov/submissions/CIK0000320193.json"
+secret = "SENTINEL_CANARY_SEC_UA"
+secret_use = "user_agent"
+date_path = "$.filings.recent.filingDate[]"
+max_staleness_days = 120
+
+[[check]]
+id = "cvm"
+provider = "cvm_dados_abertos"
+fixture = "cvm/success.json"
+request = "https://dados.cvm.gov.br/api/3/action/package_show?id=cia_aberta-doc-itr"
+date_path = "$.result.metadata_modified"
+max_staleness_days = 120

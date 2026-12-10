@@ -1,0 +1,32 @@
+{
+  "results": [
+    {
+      "symbol": "PETR4",
+      "currency": "BRL",
+      "shortName": "SYNTHETIC PN",
+      "regularMarketPrice": 32.75,
+      "historicalDataPrice": [
+        {
+          "date": 1796302800,
+          "open": 31.0,
+          "high": 32.5,
+          "low": 30.5,
+          "close": 31.99,
+          "volume": 1000000,
+          "adjustedClose": null
+        },
+        {
+          "date": 1796389200,
+          "open": 31.99,
+          "high": 33.0,
+          "low": 31.8,
+          "close": 32.75,
+          "volume": 1200000,
+          "adjustedClose": null
+        }
+      ]
+    }
+  ],
+  "requestedAt": "2026-12-07T12:00:00.000Z",
+  "took": "0ms"
+}

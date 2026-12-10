@@ -1,0 +1,17 @@
+{
+  "@odata.context": "https://olinda.bcb.gov.br/olinda/servico/Expectativas/versao/v1/odata/$metadata#ExpectativaMercadoMensais(Indicador,Data,DataReferencia,Mediana)",
+  "value": [
+    {
+      "Indicador": "IPCA",
+      "Data": "2026-12-04",
+      "DataReferencia": "12/2026",
+      "Mediana": 0.52
+    },
+    {
+      "Indicador": "IPCA",
+      "Data": "2026-12-04",
+      "DataReferencia": "01/2027",
+      "Mediana": 0.41
+    }
+  ]
+}

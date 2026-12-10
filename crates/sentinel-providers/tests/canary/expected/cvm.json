@@ -1,0 +1,14 @@
+[
+  "$.help:string",
+  "$.result.metadata_modified:string",
+  "$.result.name:string",
+  "$.result.resources:array",
+  "$.result.resources[].format:string",
+  "$.result.resources[].name:string",
+  "$.result.resources[].url:string",
+  "$.result.resources[]:object",
+  "$.result.title:string",
+  "$.result:object",
+  "$.success:bool",
+  "$:object"
+]

@@ -1,0 +1,16 @@
+{
+  "help": "https://dados.cvm.gov.br/api/3/action/help_show?name=package_show",
+  "success": true,
+  "result": {
+    "name": "cia_aberta-doc-itr",
+    "title": "Synthetic dataset",
+    "metadata_modified": "2026-12-01T08:00:00.000000",
+    "resources": [
+      {
+        "name": "itr_cia_aberta_2026.zip",
+        "format": "ZIP",
+        "url": "https://dados.cvm.gov.br/synthetic.zip"
+      }
+    ]
+  }
+}

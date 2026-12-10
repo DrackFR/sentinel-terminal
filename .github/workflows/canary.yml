@@ -1,0 +1,75 @@
+name: canary
+
+# SPEC-0028 §4.9.4: nightly live canary of the clean public sources (tests/canary/checks.toml).
+# It never runs on push or pull_request and is not part of ci.yml, so it never fails the
+# main CI. Failures open (or update) the single open `canary` issue; a green run closes it.
+
+on:
+  schedule:
+    - cron: "17 9 * * *" # 06:17 BRT
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: canary-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  canary:
+    name: canary (live provider drift)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install the pinned toolchain (rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: live canary
+        id: canary
+        continue-on-error: true
+        env:
+          SENTINEL_CANARY: "1"
+          SENTINEL_CANARY_FRED_API_KEY: ${{ secrets.SENTINEL_CANARY_FRED_API_KEY }}
+          SENTINEL_CANARY_SEC_UA: ${{ secrets.SENTINEL_CANARY_SEC_UA }}
+        run: cargo test -p sentinel-providers --locked --test canary_live -- --ignored --test-threads=1
+
+      - name: Open, update or close the canary issue
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OUTCOME: ${{ steps.canary.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Canary: provider drift/failure"
+          gh label list --repo "$GITHUB_REPOSITORY" --search canary --json name -q '.[].name' | grep -qx canary \
+            || gh label create canary --repo "$GITHUB_REPOSITORY" --color FBCA04 --description "Nightly provider canary"
+          num=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --label canary \
+            --json number,title -q "map(select(.title == \"$title\")) | .[0].number // empty")
+          if [ "$OUTCOME" = "success" ]; then
+            if [ -n "$num" ]; then
+              gh issue comment "$num" --repo "$GITHUB_REPOSITORY" --body "recovered ($RUN_URL)"
+              gh issue close "$num" --repo "$GITHUB_REPOSITORY"
+            fi
+            exit 0
+          fi
+          {
+            echo "The nightly canary (SPEC-0028 §4.9) failed at ${GITHUB_SHA}."
+            echo "Run: $RUN_URL"
+            echo
+            echo "| check | class | breaking drift | message |"
+            echo "|---|---|---|---|"
+            if [ -f target/canary/report.json ]; then
+              jq -r '.[] | "| \(.id) | \(.class) | \(.drift_breaking | join(", ")) | \(.message // "") |"' target/canary/report.json
+            else
+              echo "| (no report) | build or runner failure | | see the run |"
+            fi
+          } > "$RUNNER_TEMP/issue.md"
+          if [ -n "$num" ]; then
+            gh issue edit "$num" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/issue.md"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --label canary --body-file "$RUNNER_TEMP/issue.md"
+          fi

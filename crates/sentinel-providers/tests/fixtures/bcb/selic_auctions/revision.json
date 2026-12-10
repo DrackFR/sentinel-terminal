@@ -1,0 +1,29 @@
+{
+  "@odata.context": "https://olinda.bcb.gov.br/olinda/servico/leiloes_selic/versao/v1/odata$metadata#leiloesTitulosPublicos",
+  "value": [
+    {
+      "dataMovimento": "2026-11-05",
+      "dataLiquidacao": "2026-11-06",
+      "codigoTitulo": 100000,
+      "dataVencimento": "2029-01-01",
+      "edital": "123",
+      "tipoOferta": "Venda",
+      "quantidadeOfertada": 1000000,
+      "quantidadeAceita": 800000,
+      "taxaMedia": 13.25,
+      "cotacaoMedia": 700.5
+    },
+    {
+      "dataMovimento": "2026-11-12",
+      "dataLiquidacao": "2026-11-13",
+      "codigoTitulo": 100000,
+      "dataVencimento": "2029-01-01",
+      "edital": "131",
+      "tipoOferta": "Venda",
+      "quantidadeOfertada": 1000000,
+      "quantidadeAceita": 800000,
+      "taxaMedia": 13.1,
+      "cotacaoMedia": 702.25
+    }
+  ]
+}

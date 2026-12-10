@@ -1,0 +1,10 @@
+[
+  "$.@odata.context:string",
+  "$.value:array",
+  "$.value[].Data:string",
+  "$.value[].DataReferencia:string",
+  "$.value[].Indicador:string",
+  "$.value[].Mediana:number",
+  "$.value[]:object",
+  "$:object"
+]

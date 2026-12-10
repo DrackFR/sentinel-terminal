@@ -1,0 +1,28 @@
+{
+  "count": 2,
+  "page": 1,
+  "totalPages": 1,
+  "nextPage": null,
+  "items": [
+    {
+      "id": 1,
+      "titulo": "IPCA",
+      "data_divulgacao": "10/12/2026 09:00:00",
+      "nome_produto": "Índice Nacional de Preços ao Consumidor Amplo",
+      "ano_referencia_inicio": 2026,
+      "mes_referencia_inicio": 11,
+      "ano_referencia_fim": 0,
+      "mes_referencia_fim": 0
+    },
+    {
+      "id": 2,
+      "titulo": "PMS",
+      "data_divulgacao": "15/12/2026 09:00:00",
+      "nome_produto": "Pesquisa Mensal de Serviços",
+      "ano_referencia_inicio": 2026,
+      "mes_referencia_inicio": 10,
+      "ano_referencia_fim": 0,
+      "mes_referencia_fim": 0
+    }
+  ]
+}

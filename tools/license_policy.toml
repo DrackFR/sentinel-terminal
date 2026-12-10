@@ -1,0 +1,61 @@
+# Licence policy of the npm and Python trees (SPEC-0028 §4.10), read by
+# tools/license_gate.py. `allow` must stay a superset of deny.toml [licenses].allow.
+
+allow = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-3.0", "Zlib", "BSL-1.0", "CC0-1.0",
+         "BlueOak-1.0.0", "0BSD", "PSF-2.0", "MIT-0"]
+
+# Per-package exceptions (`name@version`). Proposed by SPEC-0028 M3 on 2026-12-10 for the
+# owner's confirmation (Amendment A6): the npm tree on main already ships these six.
+
+# Font files bundled with the UI: SIL OFL 1.1 allows bundling fonts with any software;
+# it binds only the fonts themselves.
+[[exception]]
+ecosystem = "npm"
+package = "@fontsource-variable/inter"
+version = "5.3.1"
+licence = "OFL-1.1"
+reason = "font asset (OFL-1.1 permits bundling with software); proposed, owner to confirm"
+approved_on = 2026-12-10
+
+[[exception]]
+ecosystem = "npm"
+package = "@fontsource-variable/inter-tight"
+version = "5.3.1"
+licence = "OFL-1.1"
+reason = "font asset (OFL-1.1 permits bundling with software); proposed, owner to confirm"
+approved_on = 2026-12-10
+
+[[exception]]
+ecosystem = "npm"
+package = "@fontsource-variable/jetbrains-mono"
+version = "5.3.1"
+licence = "OFL-1.1"
+reason = "font asset (OFL-1.1 permits bundling with software); proposed, owner to confirm"
+approved_on = 2026-12-10
+
+[[exception]]
+ecosystem = "npm"
+package = "@fontsource-variable/unbounded"
+version = "5.3.1"
+licence = "OFL-1.1"
+reason = "font asset (OFL-1.1 permits bundling with software); proposed, owner to confirm"
+approved_on = 2026-12-10
+
+# MPL-2.0 is weak, file-level copyleft: unmodified use as a dependency imposes no
+# obligation on Sentinel's sources (the deny.toml per-crate MPL-2.0 exceptions apply the
+# same reading to the Rust tree).
+[[exception]]
+ecosystem = "npm"
+package = "buffer-pipe"
+version = "0.0.3"
+licence = "MPL-2.0"
+reason = "unmodified transitive dependency (file-level copyleft); proposed, owner to confirm"
+approved_on = 2026-12-10
+
+[[exception]]
+ecosystem = "npm"
+package = "leb128"
+version = "0.0.5"
+licence = "MPL-2.0"
+reason = "unmodified transitive dependency (file-level copyleft); proposed, owner to confirm"
+approved_on = 2026-12-10

@@ -1,0 +1,4 @@
+{
+  "@odata.context": "https://olinda.bcb.gov.br/olinda/servico/Expectativas/versao/v1/odata/$metadata#ExpectativaMercadoMensais(Indicador,Data,DataReferencia,Mediana)",
+  "value": []
+}

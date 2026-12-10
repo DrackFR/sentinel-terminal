@@ -27,8 +27,8 @@ fetch_mode = "automatic"
 default_enabled = true
 delay = { kind = "release", minutes = 0, basis = "fetch" }
 revision = "preliminary_then_final"
-canary_gap = "pending SPEC-0028 M3"
-fixtures_gap = "pending SPEC-0028 M3"
+canary = "bcb_sgs"
+fixtures = "bcb"
 implemented = true
 
 [[providers.bcb.limits]]
@@ -49,8 +49,8 @@ terms_url = "https://www.ibge.gov.br/acesso-informacao/institucional/termo-de-us
 unverified = ["licence", "export_class", "attribution", "ai_exposure"]
 fetch_mode = "automatic"
 default_enabled = true
-canary_gap = "pending SPEC-0028 M3"
-fixtures_gap = "pending SPEC-0028 M3"
+canary = "ibge_agregados"
+fixtures = "ibge"
 implemented = true
 
 [providers.fred_alfred]
@@ -69,8 +69,8 @@ fetch_mode = "automatic"
 default_enabled = true
 delay = { kind = "release", minutes = 0, basis = "official" }
 revision = "vintage_api"
-canary_gap = "pending SPEC-0028 M3"
-fixtures_gap = "pending SPEC-0028 M3"
+canary = "fred_series"
+fixtures = "fred"
 implemented = true
 
 [[providers.fred_alfred.limits]]
@@ -91,8 +91,8 @@ fetch_mode = "opt_in_download"
 default_enabled = false
 delay = { kind = "eod", minutes = 0, basis = "fetch" }
 revision = "none"
-canary_gap = "pending SPEC-0028 M3"
-fixtures_gap = "pending SPEC-0028 M3"
+canary_gap = "opt-in source: never checked by the canary (SPEC-0028 §4.9.1)"
+fixtures = "b3_cotahist"
 implemented = true
 
 [providers.brapi]
@@ -105,8 +105,8 @@ terms_url = "https://brapi.dev/termos"
 unverified = ["tos_class", "export_class", "licence", "ai_exposure"]
 fetch_mode = "automatic"
 default_enabled = true
-canary_gap = "pending SPEC-0028 M3"
-fixtures_gap = "pending SPEC-0028 M3"
+canary_gap = "BYOK vendor: never checked by the canary (SPEC-0028 §4.9.1, Q3)"
+fixtures = "brapi"
 implemented = true
 
 # ---------------------------------------------------------------------------
@@ -127,8 +127,8 @@ verified_at = 2026-12-08
 unverified = ["licence", "share_alike"]
 fetch_mode = "automatic"
 default_enabled = true
-canary_gap = "pending SPEC-0028 M3"
-fixtures_gap = "pending SPEC-0028 M3"
+canary = "cvm"
+fixtures = "cvm"
 implemented = true
 
 [providers.sec_edgar]
@@ -144,8 +144,8 @@ verified_at = 2026-12-08
 unverified = ["tos_class"]
 fetch_mode = "automatic"
 default_enabled = true
-canary_gap = "pending SPEC-0028 M3"
-fixtures_gap = "pending SPEC-0028 M3"
+canary = "sec_edgar"
+fixtures = "edgar"
 implemented = true
 
 [[providers.sec_edgar.limits]]
@@ -164,8 +164,8 @@ verified_at = 2026-12-08
 unverified = []
 fetch_mode = "automatic"
 default_enabled = true
-canary_gap = "pending SPEC-0028 M3"
-fixtures_gap = "pending SPEC-0028 M3"
+canary_gap = "BYOK vendor: never checked by the canary (SPEC-0028 §4.9.1)"
+fixtures_gap = "synthetic inline contract-test fixtures (tests/eodhd_contract.rs); no family (§4.8.1)"
 implemented = true
 
 [providers.tiingo]
@@ -178,8 +178,8 @@ terms_url = "https://www.tiingo.com/about/terms"
 unverified = ["tos_class", "export_class", "licence", "ai_exposure"]
 fetch_mode = "automatic"
 default_enabled = true
-canary_gap = "pending SPEC-0028 M3"
-fixtures_gap = "pending SPEC-0028 M3"
+canary_gap = "BYOK vendor: never checked by the canary (SPEC-0028 §4.9.1)"
+fixtures_gap = "synthetic inline contract-test fixtures (tests/tiingo_contract.rs); no family (§4.8.1)"
 implemented = true
 
 [[providers.tiingo.limits]]
@@ -207,8 +207,8 @@ terms_url = "https://finnhub.io/terms-of-service"
 unverified = ["tos_class", "export_class", "licence", "ai_exposure"]
 fetch_mode = "automatic"
 default_enabled = true
-canary_gap = "pending SPEC-0028 M3"
-fixtures_gap = "pending SPEC-0028 M3"
+canary_gap = "SPEC-0007 owns its canaries (X-07b)"
+fixtures_gap = "SPEC-0007 owns its fixture families inside src/stream/** (X-07b)"
 implemented = true
 
 # SPEC-0036 P6 (Amendment A4 item 4). Terms of Use (effective 2026-08-11) read on
@@ -224,8 +224,8 @@ terms_url = "https://polymarket.com/tos"
 unverified = ["tos_class", "ai_exposure"]
 fetch_mode = "automatic"
 default_enabled = true
-canary_gap = "pending SPEC-0028 M3"
-fixtures_gap = "pending SPEC-0028 M3"
+canary_gap = "SPEC-0007 owns its canaries (X-07b)"
+fixtures_gap = "SPEC-0007 owns its fixture families inside src/stream/** (X-07b)"
 implemented = true
 
 # SPEC-0036 P6 (Amendment A4 item 4). Developer Agreement v1.1 read on 2026-12-08:
@@ -240,8 +240,8 @@ terms_url = "https://kalshi-public-docs.s3.amazonaws.com/Kalshi-Developer-Agreem
 verified_at = 2026-12-08
 fetch_mode = "opt_in_download"
 default_enabled = false
-canary_gap = "pending SPEC-0028 M3"
-fixtures_gap = "pending SPEC-0028 M3"
+canary_gap = "SPEC-0007 owns its canaries (X-07b)"
+fixtures_gap = "SPEC-0007 owns its fixture families inside src/stream/** (X-07b)"
 implemented = true
 
 [providers.binance]
@@ -253,8 +253,8 @@ terms_url = "https://www.binance.com/en/terms"
 unverified = ["tos_class", "export_class", "licence", "ai_exposure"]
 fetch_mode = "automatic"
 default_enabled = true
-canary_gap = "pending SPEC-0028 M3"
-fixtures_gap = "pending SPEC-0028 M3"
+canary_gap = "SPEC-0007 owns its canaries (X-07b)"
+fixtures_gap = "SPEC-0007 owns its fixture families inside src/stream/** (X-07b)"
 implemented = true
 
 [providers.hyperliquid]
@@ -266,8 +266,8 @@ terms_url = "https://hyperliquid.xyz/terms"
 unverified = ["tos_class", "export_class", "licence", "ai_exposure"]
 fetch_mode = "automatic"
 default_enabled = true
-canary_gap = "pending SPEC-0028 M3"
-fixtures_gap = "pending SPEC-0028 M3"
+canary_gap = "SPEC-0007 owns its canaries (X-07b)"
+fixtures_gap = "SPEC-0007 owns its fixture families inside src/stream/** (X-07b)"
 implemented = true
 
 [[providers.hyperliquid.limits]]

@@ -1,0 +1,13 @@
+{
+  "results": [
+    {
+      "symbol": "PETR4",
+      "currency": "BRL",
+      "shortName": "SYNTHETIC PN",
+      "regularMarketPrice": 32.75,
+      "historicalDataPrice": []
+    }
+  ],
+  "requestedAt": "2026-12-07T12:00:00.000Z",
+  "took": "0ms"
+}

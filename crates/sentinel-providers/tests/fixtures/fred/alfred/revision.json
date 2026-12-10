@@ -1,0 +1,28 @@
+{
+  "realtime_start": "1776-07-04",
+  "realtime_end": "2026-12-07",
+  "observation_start": "1600-01-01",
+  "observation_end": "9999-12-31",
+  "units": "lin",
+  "output_type": 1,
+  "file_type": "json",
+  "order_by": "observation_date",
+  "sort_order": "asc",
+  "count": 2,
+  "offset": 0,
+  "limit": 100000,
+  "observations": [
+    {
+      "realtime_start": "2020-03-26",
+      "realtime_end": "9999-12-31",
+      "date": "2019-10-01",
+      "value": "102"
+    },
+    {
+      "realtime_start": "2020-02-27",
+      "realtime_end": "9999-12-31",
+      "date": "2020-01-01",
+      "value": "103"
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+[
+  "$.count:number",
+  "$.items:array",
+  "$.items[].ano_referencia_fim:number",
+  "$.items[].ano_referencia_inicio:number",
+  "$.items[].data_divulgacao:string",
+  "$.items[].id:number",
+  "$.items[].mes_referencia_fim:number",
+  "$.items[].mes_referencia_inicio:number",
+  "$.items[].nome_produto:string",
+  "$.items[].titulo:string",
+  "$.items[]:object",
+  "$.page:number",
+  "$.totalPages:number",
+  "$:object"
+]

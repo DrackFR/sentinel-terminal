@@ -1,0 +1,29 @@
+[
+  {
+    "id": "63",
+    "variavel": "IPCA - Variação mensal",
+    "unidade": "%",
+    "resultados": [
+      {
+        "classificacoes": [],
+        "series": [
+          {
+            "localidade": {
+              "id": "1",
+              "nivel": {
+                "id": "N1",
+                "nome": "Brasil"
+              },
+              "nome": "Brasil"
+            },
+            "serie": {
+              "202608": "0.20",
+              "202609": "0.48",
+              "202610": "0.09"
+            }
+          }
+        ]
+      }
+    ]
+  }
+]

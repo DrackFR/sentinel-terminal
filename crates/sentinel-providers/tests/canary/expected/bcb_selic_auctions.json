@@ -1,0 +1,16 @@
+[
+  "$.@odata.context:string",
+  "$.value:array",
+  "$.value[].codigoTitulo:number",
+  "$.value[].cotacaoMedia:number",
+  "$.value[].dataLiquidacao:string",
+  "$.value[].dataMovimento:string",
+  "$.value[].dataVencimento:string",
+  "$.value[].edital:string",
+  "$.value[].quantidadeAceita:number",
+  "$.value[].quantidadeOfertada:number",
+  "$.value[].taxaMedia:number",
+  "$.value[].tipoOferta:string",
+  "$.value[]:object",
+  "$:object"
+]

@@ -1,0 +1,23 @@
+[
+  "$.cik:string",
+  "$.entityType:string",
+  "$.exchanges:array",
+  "$.exchanges[]:string",
+  "$.filings.files:array",
+  "$.filings.recent.acceptanceDateTime:array",
+  "$.filings.recent.acceptanceDateTime[]:string",
+  "$.filings.recent.accessionNumber:array",
+  "$.filings.recent.accessionNumber[]:string",
+  "$.filings.recent.filingDate:array",
+  "$.filings.recent.filingDate[]:string",
+  "$.filings.recent.form:array",
+  "$.filings.recent.form[]:string",
+  "$.filings.recent.primaryDocument:array",
+  "$.filings.recent.primaryDocument[]:string",
+  "$.filings.recent:object",
+  "$.filings:object",
+  "$.name:string",
+  "$.tickers:array",
+  "$.tickers[]:string",
+  "$:object"
+]

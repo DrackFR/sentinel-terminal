@@ -1,0 +1,334 @@
+# Provenance inventory of tests/fixtures (SPEC-0028 §4.8.3): one row per file.
+# tests/fixtures/news/** is delegated to SPEC-0032's own FIXTURES.toml (Amendment A1).
+# rates/** and econ_calendar/** rows are appended by SPEC-0030 / SPEC-0031 (Amendment A3).
+# Every fixture here is synthetic: authored by hand, never a captured vendor response.
+
+[[fixture]]
+path = "b3_cotahist/empty.txt"
+provider = "b3_cotahist"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "b3_cotahist/error.txt"
+provider = "b3_cotahist"
+origin = "synthetic"
+status = 404
+
+[[fixture]]
+path = "b3_cotahist/revision.txt"
+provider = "b3_cotahist"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "b3_cotahist/success.txt"
+provider = "b3_cotahist"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "bcb/focus/empty.json"
+provider = "bcb"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "bcb/focus/error.json"
+provider = "bcb"
+origin = "synthetic"
+status = 400
+
+[[fixture]]
+path = "bcb/focus/revision.json"
+provider = "bcb"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "bcb/focus/success.json"
+provider = "bcb"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "bcb/ptax/empty.json"
+provider = "bcb"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "bcb/ptax/error.json"
+provider = "bcb"
+origin = "synthetic"
+status = 400
+
+[[fixture]]
+path = "bcb/ptax/revision.json"
+provider = "bcb"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "bcb/ptax/success.json"
+provider = "bcb"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "bcb/selic_auctions/empty.json"
+provider = "bcb"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "bcb/selic_auctions/error.json"
+provider = "bcb"
+origin = "synthetic"
+status = 400
+
+[[fixture]]
+path = "bcb/selic_auctions/revision.json"
+provider = "bcb"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "bcb/selic_auctions/success.json"
+provider = "bcb"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "bcb/sgs/empty.json"
+provider = "bcb"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "bcb/sgs/error.json"
+provider = "bcb"
+origin = "synthetic"
+status = 400
+
+[[fixture]]
+path = "bcb/sgs/revision.json"
+provider = "bcb"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "bcb/sgs/success.json"
+provider = "bcb"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "bcb_focus_anuais_pib_2027.json"
+provider = "bcb"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "bcb_focus_ipca.json"
+provider = "bcb"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "bcb_sgs_24363.json"
+provider = "bcb"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "bcb_sgs_432.json"
+provider = "bcb"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "brapi/empty.json"
+provider = "brapi"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "brapi/error.json"
+provider = "brapi"
+origin = "synthetic"
+status = 404
+
+[[fixture]]
+path = "brapi/revision.json"
+provider = "brapi"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "brapi/success.json"
+provider = "brapi"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "brapi_petr4_1d.json"
+provider = "brapi"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "brapi_petr4_5m.json"
+provider = "brapi"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "brapi_petr4_exdate_only.json"
+provider = "brapi"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "brapi_synm3_split_dividend_adjusted_only.json"
+provider = "brapi"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "brapi_synm3_split_dividend_raw.json"
+provider = "brapi"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "cotahist_sample.txt"
+provider = "b3_cotahist"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "cvm/success.json"
+provider = "cvm_dados_abertos"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "edgar/success.json"
+provider = "sec_edgar"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "fred/alfred/empty.json"
+provider = "fred_alfred"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "fred/alfred/error.json"
+provider = "fred_alfred"
+origin = "synthetic"
+status = 400
+
+[[fixture]]
+path = "fred/alfred/revision.json"
+provider = "fred_alfred"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "fred/alfred/success.json"
+provider = "fred_alfred"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "fred/series/empty.json"
+provider = "fred_alfred"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "fred/series/error.json"
+provider = "fred_alfred"
+origin = "synthetic"
+status = 400
+
+[[fixture]]
+path = "fred/series/revision.json"
+provider = "fred_alfred"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "fred/series/success.json"
+provider = "fred_alfred"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "fred_cpiaucsl_alfred.json"
+provider = "fred_alfred"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "ibge/calendario/empty.json"
+provider = "ibge"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "ibge/calendario/error.json"
+provider = "ibge"
+origin = "synthetic"
+status = 500
+
+[[fixture]]
+path = "ibge/calendario/revision.json"
+provider = "ibge"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "ibge/calendario/success.json"
+provider = "ibge"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "ibge/sidra/empty.json"
+provider = "ibge"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "ibge/sidra/error.json"
+provider = "ibge"
+origin = "synthetic"
+status = 500
+
+[[fixture]]
+path = "ibge/sidra/revision.json"
+provider = "ibge"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "ibge/sidra/success.json"
+provider = "ibge"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "ibge_gdp_5932.json"
+provider = "ibge"
+origin = "synthetic"
+status = 200
+
+[[fixture]]
+path = "ibge_ipca_7060.json"
+provider = "ibge"
+origin = "synthetic"
+status = 200

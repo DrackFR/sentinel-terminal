@@ -1,0 +1,20 @@
+[
+  "$:array",
+  "$[].id:string",
+  "$[].resultados:array",
+  "$[].resultados[].classificacoes:array",
+  "$[].resultados[].series:array",
+  "$[].resultados[].series[].localidade.id:string",
+  "$[].resultados[].series[].localidade.nivel.id:string",
+  "$[].resultados[].series[].localidade.nivel.nome:string",
+  "$[].resultados[].series[].localidade.nivel:object",
+  "$[].resultados[].series[].localidade.nome:string",
+  "$[].resultados[].series[].localidade:object",
+  "$[].resultados[].series[].serie.*:string",
+  "$[].resultados[].series[].serie:object",
+  "$[].resultados[].series[]:object",
+  "$[].resultados[]:object",
+  "$[].unidade:string",
+  "$[].variavel:string",
+  "$[]:object"
+]

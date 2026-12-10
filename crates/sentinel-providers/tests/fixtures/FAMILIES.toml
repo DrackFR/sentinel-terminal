@@ -1,0 +1,128 @@
+# The 24 fixture families of the PersonalBB reference suite and their treatment in
+# Sentinel (SPEC-0028 §4.8.1). Treatments form a closed set:
+#   ported, extended, global_api, spec_0007, not_ported_provenance, excluded_tos, deferred.
+# `dirs` lists the fixture directories (under tests/fixtures/) that hold a family's
+# synthetic files; families with no fixtures here have none.
+
+[[family]]
+name = "bcb"
+treatment = "ported"
+dirs = ["bcb/sgs", "bcb/ptax", "bcb/focus", "bcb/selic_auctions"]
+
+[[family]]
+name = "fred"
+treatment = "ported"
+dirs = ["fred/series", "fred/alfred"]
+
+# Tested against the merged global API; only the canary success fixture lives here.
+[[family]]
+name = "edgar"
+treatment = "global_api"
+dirs = ["edgar"]
+
+[[family]]
+name = "cvm"
+treatment = "global_api"
+dirs = ["cvm"]
+
+# Owned by SPEC-0007 inside src/stream/** (X-07b).
+[[family]]
+name = "kalshi"
+treatment = "spec_0007"
+
+[[family]]
+name = "polymarket"
+treatment = "spec_0007"
+
+[[family]]
+name = "hyperliquid"
+treatment = "spec_0007"
+
+[[family]]
+name = "crypto_exchanges"
+treatment = "spec_0007"
+
+# Not ported because of their provenance; SPEC-0034 / SPEC-0033 re-implement the
+# sources clean-room with their own synthetic fixtures.
+[[family]]
+name = "bls"
+treatment = "not_ported_provenance"
+
+[[family]]
+name = "eia"
+treatment = "not_ported_provenance"
+
+[[family]]
+name = "fiscaldata"
+treatment = "not_ported_provenance"
+
+[[family]]
+name = "worldbank"
+treatment = "not_ported_provenance"
+
+# Excluded by their terms of service (personal-use sources keep inline synthetic
+# fixtures inside src/personal/** instead).
+[[family]]
+name = "yahoo"
+treatment = "excluded_tos"
+
+[[family]]
+name = "tradingview"
+treatment = "excluded_tos"
+
+[[family]]
+name = "forexfactory"
+treatment = "excluded_tos"
+
+[[family]]
+name = "stocktwits"
+treatment = "excluded_tos"
+
+[[family]]
+name = "apewisdom"
+treatment = "excluded_tos"
+
+[[family]]
+name = "factset"
+treatment = "excluded_tos"
+
+# No provider in Sentinel yet.
+[[family]]
+name = "altme"
+treatment = "deferred"
+
+[[family]]
+name = "defillama"
+treatment = "deferred"
+
+[[family]]
+name = "kraken"
+treatment = "deferred"
+
+[[family]]
+name = "polygon"
+treatment = "deferred"
+
+[[family]]
+name = "ecb"
+treatment = "deferred"
+
+[[family]]
+name = "ust"
+treatment = "deferred"
+
+# New families with no PersonalBB counterpart (not counted in the 24).
+[[extended]]
+name = "ibge"
+treatment = "extended"
+dirs = ["ibge/sidra", "ibge/calendario"]
+
+[[extended]]
+name = "brapi"
+treatment = "extended"
+dirs = ["brapi"]
+
+[[extended]]
+name = "b3_cotahist"
+treatment = "extended"
+dirs = ["b3_cotahist"]
