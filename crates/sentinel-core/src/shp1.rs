@@ -36,6 +36,7 @@ use crate::datahub::DataHubTopic;
 use crate::error::CoreError;
 use crate::macro_catalog::MacroRegion;
 
+pub use crate::breadth_wire::*;
 pub use crate::derivs_wire::*;
 pub use crate::events_wire::*;
 
@@ -1257,11 +1258,13 @@ pub enum ControlOp {
     NewsSecurity,
     /// `market.events` (SPEC-0021 A7; Desktop only)
     MarketEvents,
+    /// `market.breadth` (parity batch J; Desktop only)
+    MarketBreadth,
 }
 
 impl ControlOp {
     /// Every op, in §4.3.4 table order with the M1 ops after their family.
-    pub const ALL: [Self; 45] = [
+    pub const ALL: [Self; 46] = [
         Self::HealthPing,
         Self::DataHubSubscribe,
         Self::DataHubUnsubscribe,
@@ -1307,6 +1310,7 @@ impl ControlOp {
         Self::MarketPrediction,
         Self::NewsSecurity,
         Self::MarketEvents,
+        Self::MarketBreadth,
     ];
 
     /// The op string (`"health.ping"`, ...).
@@ -1358,6 +1362,7 @@ impl ControlOp {
             Self::MarketPrediction => OP_MARKET_PREDICTION,
             Self::NewsSecurity => OP_NEWS_SECURITY,
             Self::MarketEvents => OP_MARKET_EVENTS,
+            Self::MarketBreadth => OP_MARKET_BREADTH,
         }
     }
 
@@ -1411,7 +1416,8 @@ impl ControlOp {
             | Self::SecuritySearch
             | Self::MarketPrediction
             | Self::NewsSecurity
-            | Self::MarketEvents => {
+            | Self::MarketEvents
+            | Self::MarketBreadth => {
                 matches!(role, ClientRole::Desktop)
             }
             Self::DataHubSubscribe
@@ -2307,8 +2313,15 @@ pub const UNIVERSE_WEI_CASH: &str = "WEI.CASH";
 /// The commodities universe of `market.index_snapshot` (SPEC-0021 A3, `GLCO`): front-month
 /// futures.
 pub const UNIVERSE_GLCO_DEFAULT: &str = "GLCO.DEFAULT";
+/// The global macro movers universe (PersonalBB parity batch J, `GMM`): indices, theme
+/// ETFs, commodities, FX, Treasury yields and crypto.
+pub const UNIVERSE_GMM_DEFAULT: &str = "GMM.DEFAULT";
 /// Universes `market.index_snapshot` serves.
-pub const SNAPSHOT_UNIVERSES: [&str; 2] = [UNIVERSE_WEI_CASH, UNIVERSE_GLCO_DEFAULT];
+pub const SNAPSHOT_UNIVERSES: [&str; 3] = [
+    UNIVERSE_WEI_CASH,
+    UNIVERSE_GLCO_DEFAULT,
+    UNIVERSE_GMM_DEFAULT,
+];
 /// Reason of an index row no enabled source can serve (personal-use sources off and no
 /// keyed fallback for that index).
 pub const NO_SOURCE: &str = "NO_SOURCE";
@@ -6243,7 +6256,7 @@ mod m1_tests {
             assert_eq!(ControlOp::from_op(op.as_str()), Some(op));
             assert_eq!(op.to_string(), op.as_str());
         }
-        assert_eq!(seen.len(), 45);
+        assert_eq!(seen.len(), 46);
         assert_eq!(
             ControlOp::DataHubRequestSnapshot.as_str(),
             OP_DATAHUB_REQUEST_SNAPSHOT
@@ -6317,7 +6330,8 @@ mod m1_tests {
                 ControlOp::SecuritySearch,
                 ControlOp::MarketPrediction,
                 ControlOp::NewsSecurity,
-                ControlOp::MarketEvents
+                ControlOp::MarketEvents,
+                ControlOp::MarketBreadth
             ]
         );
         for role in ClientRole::ALL {
@@ -7278,6 +7292,7 @@ mod m1_tests {
                 "market.prediction",
                 "news.security",
                 "market.events",
+                "market.breadth",
             ]
         );
     }

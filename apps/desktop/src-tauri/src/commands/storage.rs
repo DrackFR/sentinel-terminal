@@ -876,6 +876,12 @@ pub async fn fetch_dataset_arrow(
             .await
             .map(Response::new);
     }
+    // Parity batch J: chart datasets over stored bars (GN adds the host's security news).
+    if crate::commands::charts::is_chart_dataset(&args.dataset) {
+        return crate::commands::charts::chart_dataset_bytes(state.storage(), &state.host, &args)
+            .await
+            .map(Response::new);
+    }
     dataset_arrow_bytes(state.storage(), &args)
         .await
         .map(Response::new)

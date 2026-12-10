@@ -57,15 +57,22 @@ use crate::commands::CommandStatus;
 /// Nasdaq.com US IPO calendar; `HALT` the official, keyless Nasdaq Trader halts; `TREND` Yahoo's
 /// trending US tickers with quotes. With personal use off each personal-use code shows an
 /// honest empty state.
+/// PersonalBB parity batch J (charts and breadth): `SEAS`, `HRH`, `GV`, `GG`, `GR`, `HMS`,
+/// `CIX` and `GN` over the stored daily bars (`sentinel_core::charts`, split-like moves
+/// neutralised; `GN` adds the personal-use security news); `BRDTH` reads an index's members
+/// from the personal-use screener (`market.breadth`); `GMM` ranks the `GMM.DEFAULT` snapshot
+/// (personal-use Yahoo, keyed FRED EOD fallback); `HOME` composes the host's monitors.
 pub const PROMOTIONS: &[(&str, CommandStatus)] = &[
     ("AL", CommandStatus::Implemented),
     ("ALLQ", CommandStatus::Implemented),
     ("ANR", CommandStatus::Implemented),
     ("BETA", CommandStatus::Implemented),
+    ("BRDTH", CommandStatus::Implemented),
     ("CALC", CommandStatus::Implemented),
     ("CENB", CommandStatus::Implemented),
     ("CF", CommandStatus::Implemented),
     ("CHANGE", CommandStatus::Implemented),
+    ("CIX", CommandStatus::Implemented),
     ("CMD", CommandStatus::Implemented),
     ("CONNECT", CommandStatus::Implemented),
     ("CRYP", CommandStatus::Implemented),
@@ -84,14 +91,22 @@ pub const PROMOTIONS: &[(&str, CommandStatus)] = &[
     ("FX", CommandStatus::Implemented),
     ("G", CommandStatus::Implemented),
     ("GC", CommandStatus::Implemented),
+    ("GG", CommandStatus::Implemented),
     ("GICS", CommandStatus::Implemented),
     ("GIP", CommandStatus::Implemented),
     ("GLCO", CommandStatus::Implemented),
+    ("GMM", CommandStatus::Implemented),
+    ("GN", CommandStatus::Implemented),
+    ("GR", CommandStatus::Implemented),
     ("GRID", CommandStatus::Implemented),
+    ("GV", CommandStatus::Implemented),
     ("HALT", CommandStatus::Implemented),
     ("HDS", CommandStatus::Implemented),
     ("HELP", CommandStatus::Implemented),
+    ("HMS", CommandStatus::Implemented),
+    ("HOME", CommandStatus::Implemented),
     ("HP", CommandStatus::Implemented),
+    ("HRH", CommandStatus::Implemented),
     ("HYPE", CommandStatus::Implemented),
     ("IMAP", CommandStatus::Implemented),
     ("IPO", CommandStatus::Implemented),
@@ -108,6 +123,7 @@ pub const PROMOTIONS: &[(&str, CommandStatus)] = &[
     ("POLY", CommandStatus::Implemented),
     ("QM", CommandStatus::Implemented),
     ("RA", CommandStatus::Implemented),
+    ("SEAS", CommandStatus::Implemented),
     ("SECF", CommandStatus::Implemented),
     ("SET", CommandStatus::Implemented),
     ("SI", CommandStatus::Implemented),
@@ -186,10 +202,12 @@ mod tests {
                 ("ALLQ", CommandStatus::Implemented),
                 ("ANR", CommandStatus::Implemented),
                 ("BETA", CommandStatus::Implemented),
+                ("BRDTH", CommandStatus::Implemented),
                 ("CALC", CommandStatus::Implemented),
                 ("CENB", CommandStatus::Implemented),
                 ("CF", CommandStatus::Implemented),
                 ("CHANGE", CommandStatus::Implemented),
+                ("CIX", CommandStatus::Implemented),
                 ("CMD", CommandStatus::Implemented),
                 ("CONNECT", CommandStatus::Implemented),
                 ("CRYP", CommandStatus::Implemented),
@@ -208,14 +226,22 @@ mod tests {
                 ("FX", CommandStatus::Implemented),
                 ("G", CommandStatus::Implemented),
                 ("GC", CommandStatus::Implemented),
+                ("GG", CommandStatus::Implemented),
                 ("GICS", CommandStatus::Implemented),
                 ("GIP", CommandStatus::Implemented),
                 ("GLCO", CommandStatus::Implemented),
+                ("GMM", CommandStatus::Implemented),
+                ("GN", CommandStatus::Implemented),
+                ("GR", CommandStatus::Implemented),
                 ("GRID", CommandStatus::Implemented),
+                ("GV", CommandStatus::Implemented),
                 ("HALT", CommandStatus::Implemented),
                 ("HDS", CommandStatus::Implemented),
                 ("HELP", CommandStatus::Implemented),
+                ("HMS", CommandStatus::Implemented),
+                ("HOME", CommandStatus::Implemented),
                 ("HP", CommandStatus::Implemented),
+                ("HRH", CommandStatus::Implemented),
                 ("HYPE", CommandStatus::Implemented),
                 ("IMAP", CommandStatus::Implemented),
                 ("IPO", CommandStatus::Implemented),
@@ -232,6 +258,7 @@ mod tests {
                 ("POLY", CommandStatus::Implemented),
                 ("QM", CommandStatus::Implemented),
                 ("RA", CommandStatus::Implemented),
+                ("SEAS", CommandStatus::Implemented),
                 ("SECF", CommandStatus::Implemented),
                 ("SET", CommandStatus::Implemented),
                 ("SI", CommandStatus::Implemented),
@@ -266,9 +293,9 @@ mod tests {
         assert_eq!(lookup(TABLE, "G"), CommandStatus::BackendOnly);
         assert_eq!(lookup(TABLE, "KEYS"), CommandStatus::BlockedByKey);
         assert_eq!(lookup(TABLE, "des"), CommandStatus::Planned);
-        assert_eq!(lookup(TABLE, "GG"), CommandStatus::Planned);
+        assert_eq!(lookup(TABLE, "MT5"), CommandStatus::Planned);
         assert_eq!(lookup(TABLE, ""), CommandStatus::Planned);
         assert_eq!(status_of("DES"), CommandStatus::Implemented);
-        assert_eq!(status_of("GG"), CommandStatus::Planned);
+        assert_eq!(status_of("MT5"), CommandStatus::Planned);
     }
 }
