@@ -944,7 +944,7 @@ pub struct Nsig;
 #[sentinel_cmd(code = "ALRT", domain = "NewsEventsPredictions", status = "Planned")]
 pub struct Alrt;
 
-#[sentinel_cmd(code = "QNT", domain = "SQuantAiCockpit", status = "Planned")]
+#[sentinel_cmd(code = "QNT", domain = "SQuantAiCockpit", status = "Implemented")]
 pub struct Qnt;
 
 #[sentinel_cmd(code = "WIDGETS", domain = "SQuantAiCockpit", status = "Planned")]
@@ -959,7 +959,7 @@ pub struct Matrix;
 #[sentinel_cmd(code = "KPI_EXT", domain = "SQuantAiCockpit", status = "Planned")]
 pub struct KpiExt;
 
-#[sentinel_cmd(code = "MCP", domain = "SQuantAiCockpit", status = "Planned")]
+#[sentinel_cmd(code = "MCP", domain = "SQuantAiCockpit", status = "Implemented")]
 pub struct Mcp;
 
 #[sentinel_cmd(code = "PORT", domain = "SQuantAiCockpit", status = "Implemented")]
