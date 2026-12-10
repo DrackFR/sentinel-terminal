@@ -209,6 +209,16 @@ export const commands = {
 	/**  Drains panels queued for re-dock while the main window was reopening. */
 	takePendingRedocks: () => __TAURI_INVOKE<DetachedPanelDto[]>("take_pending_redocks"),
 	/**
+	 *  Forwards a utility op (`payloadJson` is the op's JSON payload) and returns the host's
+	 *  JSON answer.
+	 * 
+	 *  # Errors
+	 * 
+	 *  `InvalidArgument` (op not allow-listed, payload not JSON or too large), or the host
+	 *  call's error (`IpcError::Host` codes such as `HOST_UNAVAILABLE`, `INVALID_ARGUMENT`).
+	 */
+	hostUtilityCall: (op: string, payloadJson: string) => typedError<string, IpcError>(__TAURI_INVOKE("host_utility_call", { op, payloadJson })),
+	/**
 	 *  Detaches a panel into its own frameless peer OS window and persists the detached layout.
 	 * 
 	 *  # Errors

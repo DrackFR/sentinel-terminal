@@ -33,40 +33,40 @@ pub struct Registration {
     pub status: &'static str,
 }
 
-#[sentinel_cmd(code = "CMD", domain = "CoreNavigation", status = "Planned")]
+#[sentinel_cmd(code = "CMD", domain = "CoreNavigation", status = "Implemented")]
 pub struct Cmd;
 
-#[sentinel_cmd(code = "WS", domain = "CoreNavigation", status = "Planned")]
+#[sentinel_cmd(code = "WS", domain = "CoreNavigation", status = "Implemented")]
 pub struct Ws;
 
-#[sentinel_cmd(code = "HELP", domain = "CoreNavigation", status = "Planned")]
+#[sentinel_cmd(code = "HELP", domain = "CoreNavigation", status = "Implemented")]
 pub struct Help;
 
-#[sentinel_cmd(code = "SET", domain = "CoreNavigation", status = "Planned")]
+#[sentinel_cmd(code = "SET", domain = "CoreNavigation", status = "Implemented")]
 pub struct Set;
 
 #[sentinel_cmd(code = "KEYS", domain = "CoreNavigation", status = "Implemented")]
 pub struct Keys;
 
-#[sentinel_cmd(code = "CONNECT", domain = "CoreNavigation", status = "Planned")]
+#[sentinel_cmd(code = "CONNECT", domain = "CoreNavigation", status = "Implemented")]
 pub struct Connect;
 
 #[sentinel_cmd(code = "ENT", domain = "CoreNavigation", status = "Planned")]
 pub struct Ent;
 
-#[sentinel_cmd(code = "SECF", domain = "CoreNavigation", status = "Planned")]
+#[sentinel_cmd(code = "SECF", domain = "CoreNavigation", status = "Implemented")]
 pub struct Secf;
 
-#[sentinel_cmd(code = "AL", domain = "CoreNavigation", status = "Planned")]
+#[sentinel_cmd(code = "AL", domain = "CoreNavigation", status = "Implemented")]
 pub struct Al;
 
-#[sentinel_cmd(code = "NOTE", domain = "CoreNavigation", status = "Planned")]
+#[sentinel_cmd(code = "NOTE", domain = "CoreNavigation", status = "Implemented")]
 pub struct Note;
 
-#[sentinel_cmd(code = "CALC", domain = "CoreNavigation", status = "Planned")]
+#[sentinel_cmd(code = "CALC", domain = "CoreNavigation", status = "Implemented")]
 pub struct Calc;
 
-#[sentinel_cmd(code = "CHANGE", domain = "CoreNavigation", status = "Planned")]
+#[sentinel_cmd(code = "CHANGE", domain = "CoreNavigation", status = "Implemented")]
 pub struct Change;
 
 #[sentinel_cmd(code = "DES", domain = "EquitiesFundamentals", status = "Implemented")]

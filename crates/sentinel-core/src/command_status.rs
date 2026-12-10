@@ -45,9 +45,14 @@ use crate::commands::CommandStatus;
 /// TradingView universe of the US or B3 market. With personal use off each shows an honest
 /// empty state.
 pub const PROMOTIONS: &[(&str, CommandStatus)] = &[
+    ("AL", CommandStatus::Implemented),
     ("ALLQ", CommandStatus::Implemented),
     ("ANR", CommandStatus::Implemented),
+    ("CALC", CommandStatus::Implemented),
     ("CENB", CommandStatus::Implemented),
+    ("CHANGE", CommandStatus::Implemented),
+    ("CMD", CommandStatus::Implemented),
+    ("CONNECT", CommandStatus::Implemented),
     ("CRYP", CommandStatus::Implemented),
     ("DES", CommandStatus::Implemented),
     ("DOM", CommandStatus::Implemented),
@@ -63,18 +68,23 @@ pub const PROMOTIONS: &[(&str, CommandStatus)] = &[
     ("GLCO", CommandStatus::Implemented),
     ("GRID", CommandStatus::Implemented),
     ("HDS", CommandStatus::Implemented),
+    ("HELP", CommandStatus::Implemented),
     ("HYPE", CommandStatus::Implemented),
     ("IMAP", CommandStatus::Implemented),
     ("KEYS", CommandStatus::Implemented),
     ("MECO", CommandStatus::Implemented),
     ("MOST", CommandStatus::Implemented),
+    ("NOTE", CommandStatus::Implemented),
     ("OMON", CommandStatus::Implemented),
     ("OVD", CommandStatus::Implemented),
     ("OVME", CommandStatus::Implemented),
+    ("SECF", CommandStatus::Implemented),
+    ("SET", CommandStatus::Implemented),
     ("SI", CommandStatus::Implemented),
     ("TAS", CommandStatus::Implemented),
     ("TOP", CommandStatus::Implemented),
     ("WEI", CommandStatus::Implemented),
+    ("WS", CommandStatus::Implemented),
 ];
 
 /// Status of a canonical code (`Planned` when absent). Const, allocation-free.
@@ -139,9 +149,14 @@ mod tests {
         assert_eq!(
             PROMOTIONS,
             &[
+                ("AL", CommandStatus::Implemented),
                 ("ALLQ", CommandStatus::Implemented),
                 ("ANR", CommandStatus::Implemented),
+                ("CALC", CommandStatus::Implemented),
                 ("CENB", CommandStatus::Implemented),
+                ("CHANGE", CommandStatus::Implemented),
+                ("CMD", CommandStatus::Implemented),
+                ("CONNECT", CommandStatus::Implemented),
                 ("CRYP", CommandStatus::Implemented),
                 ("DES", CommandStatus::Implemented),
                 ("DOM", CommandStatus::Implemented),
@@ -157,18 +172,23 @@ mod tests {
                 ("GLCO", CommandStatus::Implemented),
                 ("GRID", CommandStatus::Implemented),
                 ("HDS", CommandStatus::Implemented),
+                ("HELP", CommandStatus::Implemented),
                 ("HYPE", CommandStatus::Implemented),
                 ("IMAP", CommandStatus::Implemented),
                 ("KEYS", CommandStatus::Implemented),
                 ("MECO", CommandStatus::Implemented),
                 ("MOST", CommandStatus::Implemented),
+                ("NOTE", CommandStatus::Implemented),
                 ("OMON", CommandStatus::Implemented),
                 ("OVD", CommandStatus::Implemented),
                 ("OVME", CommandStatus::Implemented),
+                ("SECF", CommandStatus::Implemented),
+                ("SET", CommandStatus::Implemented),
                 ("SI", CommandStatus::Implemented),
                 ("TAS", CommandStatus::Implemented),
                 ("TOP", CommandStatus::Implemented),
                 ("WEI", CommandStatus::Implemented),
+                ("WS", CommandStatus::Implemented),
             ]
         );
         assert_eq!(status_of("QM"), CommandStatus::Planned);

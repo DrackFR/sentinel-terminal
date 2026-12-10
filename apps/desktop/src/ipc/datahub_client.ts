@@ -36,6 +36,7 @@ export const CONTROL_COMMANDS = [
   "get_detached_window",
   "list_detached_windows",
   "take_pending_redocks",
+  "host_utility_call",
   "detach_panel",
   "update_detached_panel",
   "redock_panel",

@@ -1,0 +1,78 @@
+//! Core navigation and utility bridge (batch F): one control command that forwards an
+//! allow-listed host op (`app.info`, `app.settings`, `user.state`, `alerts.manage`,
+//! `security.search`, `provider.list_status`) with its JSON payload and returns the host's
+//! JSON answer. Rule S4: the host owns the state; this module only validates and routes.
+
+use sentinel_core::shp1::ControlOp;
+use tauri::State;
+
+use crate::ipc_error::IpcError;
+use crate::state::AppState;
+
+/// Host ops this bridge forwards.
+pub const UTILITY_OPS: [ControlOp; 6] = [
+    ControlOp::AppInfo,
+    ControlOp::AppSettings,
+    ControlOp::UserState,
+    ControlOp::AlertsManage,
+    ControlOp::SecuritySearch,
+    ControlOp::ProviderListStatus,
+];
+
+/// Largest payload accepted (a workspace layout plus envelope).
+const MAX_PAYLOAD_BYTES: usize = 2 * 1024 * 1024;
+
+/// The allow-listed op of `op`.
+///
+/// # Errors
+///
+/// `InvalidArgument { field: "op" }` for any other op.
+pub fn utility_op(op: &str) -> Result<ControlOp, IpcError> {
+    ControlOp::from_op(op)
+        .filter(|o| UTILITY_OPS.contains(o))
+        .ok_or_else(|| IpcError::invalid_argument("op", "not a utility op"))
+}
+
+/// Forwards a utility op (`payloadJson` is the op's JSON payload) and returns the host's
+/// JSON answer.
+///
+/// # Errors
+///
+/// `InvalidArgument` (op not allow-listed, payload not JSON or too large), or the host
+/// call's error (`IpcError::Host` codes such as `HOST_UNAVAILABLE`, `INVALID_ARGUMENT`).
+#[tauri::command]
+#[specta::specta]
+pub async fn host_utility_call(
+    state: State<'_, AppState>,
+    op: String,
+    payload_json: String,
+) -> Result<String, IpcError> {
+    let op = utility_op(&op)?;
+    if payload_json.len() > MAX_PAYLOAD_BYTES {
+        return Err(IpcError::invalid_argument("payloadJson", "too large"));
+    }
+    let payload: serde_json::Value = serde_json::from_str(&payload_json)
+        .map_err(|_| IpcError::invalid_argument("payloadJson", "not JSON"))?;
+    let answer: serde_json::Value = state.host.call(op, &payload).await?;
+    serde_json::to_string(&answer).map_err(|_| IpcError::host("HOST_PROTOCOL"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_allow_listed_ops_pass() {
+        assert_eq!(utility_op("user.state").ok(), Some(ControlOp::UserState));
+        assert_eq!(utility_op("app.info").ok(), Some(ControlOp::AppInfo));
+        for refused in [
+            "vault.lock",
+            "host.shutdown",
+            "vault.put_secret",
+            "nope",
+            "",
+        ] {
+            assert!(utility_op(refused).is_err(), "{refused}");
+        }
+    }
+}

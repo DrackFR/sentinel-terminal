@@ -79,6 +79,15 @@ export interface PanelEnv {
   quitApp?(): void;
   /** Shell-owned body of the WS launchpad control panel. */
   buildWsBody(): { readonly el: HTMLElement; refresh(): void; destroy(): void };
+  /** Runs one command line in this window (C3 openFunction). Returns an error message on failure. */
+  execute?(line: string): string | undefined;
+}
+
+/** C3: the command line a widget's openFunction(code, target) runs ("AAPL US DES", or just "HELP"). */
+export function openFunctionLine(code: string, target?: { readonly symbolDisplay?: string; readonly modifier?: string }): string {
+  const sym = target?.symbolDisplay?.trim() ?? "";
+  const mod = target?.modifier?.trim() ?? "";
+  return [sym, code.trim(), mod].filter((p) => p !== "").join(" ");
 }
 
 /** "45 s", "4 min", "3 h", "2 d" (floored), or "—" for an implausible timestamp. */
@@ -892,6 +901,12 @@ export class PanelView {
         if (live()) this.env.layout.setSymbol(state.id, figi, symbolDisplay, this.env.registry.usingMockDataHub ? "mock" : undefined);
       },
     };
+    const execute = this.env.execute;
+    if (execute !== undefined) {
+      ctx.openFunction = (code, target) => {
+        if (live()) execute(openFunctionLine(code, target));
+      };
+    }
     if (state.figi !== undefined) ctx.canonicalFigi = state.figi;
     if (state.symbol !== undefined) ctx.symbolDisplay = state.symbol;
     if (state.modifier !== undefined) ctx.modifier = state.modifier;

@@ -15,6 +15,7 @@ pub mod market;
 pub mod monitors;
 pub mod personalbb;
 pub mod storage;
+pub mod utility;
 pub mod windows;
 pub mod workspace;
 

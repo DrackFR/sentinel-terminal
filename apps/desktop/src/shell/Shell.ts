@@ -27,6 +27,9 @@ import type { Direction, LayoutManager, PanelState, PresetId } from "./layout";
 import { NewTabPage } from "./NewTabPage";
 import { openPageMenu } from "./PageMenu";
 import { type WorkspacePersistence, createLocalStoragePersistence, createMemoryPersistence } from "./persistence";
+import { getWorkspaceBridge, registerWorkspaceBridge } from "./workspace-bridge";
+import { openWorkspacesMenu, type LayoutStore } from "./WorkspacesMenu";
+import { getHostServices } from "./host-services";
 import { openSaveScreen, openScreensMenu } from "./ScreensMenu";
 import { StatusBar, readHeapMb } from "./StatusBar";
 import { TabStrip } from "./TabStrip";
@@ -126,6 +129,8 @@ export class Shell {
   private activeLayoutSub: (() => void) | undefined;
   private activeLayoutRef: LayoutManager | undefined;
   private readonly unsubscribeWs: () => void;
+  private alertNotifier: { stop(): void } | undefined;
+  private layoutStore: LayoutStore | undefined;
   private readonly unsubscribeRestored: () => void;
   private readonly detachedClient: DetachedWindowsClient;
   private readonly unsubscribeRedock: () => void;
@@ -220,6 +225,13 @@ export class Shell {
         })
       : () => undefined;
     this.unsubscribeWs = this.tabs.subscribe(() => this.sync());
+    if (this.demo === undefined) {
+      registerWorkspaceBridge({ snapshot: () => this.tabs.toPersisted(), apply: (ws) => this.tabs.replaceAll(ws) });
+    }
+    if (this.hostBacked()) {
+      // AL: announce alerts the data host triggers (toast + WebView notification when granted).
+      this.alertNotifier = getHostServices()?.startAlertNotifier({ openAlerts: () => void this.executeInput("AL") });
+    }
     this.unsubscribeRestored = this.tabs.onPagesRestored((pages) => this.resolvePages(pages));
     try {
       this.keyTarget.addEventListener("keydown", this.keyListener);
@@ -517,6 +529,19 @@ export class Shell {
   }
 
   /** Transient status message (status bar issue slot). Never user text. */
+  /** True when a real data host backs this shell (not the demo workspace, not the mock DataHub). */
+  private hostBacked(): boolean {
+    return this.demo === undefined && !this.registry.usingMockDataHub && getHostServices() !== undefined;
+  }
+
+  private openWorkspaces(anchor: HTMLElement): void {
+    const bridge = getWorkspaceBridge();
+    const services = getHostServices();
+    if (bridge === undefined || services === undefined) return;
+    this.layoutStore ??= services.layoutStore();
+    openWorkspacesMenu(anchor, this.layoutStore, bridge, (t) => this.flash(t));
+  }
+
   flash(text: string): void {
     this.message = { text, until: this.now() + STATUS_MESSAGE_MS };
     this.refreshStatus();
@@ -600,6 +625,7 @@ export class Shell {
         clockText: () => clockTime(this.wallClock(), zoneById(this.tabs.marketClockZone).timeZone),
         tabTitle: () => this.tabs.tabOf(page)?.title ?? "",
         openHelp: (panelId) => this.openHelp(panelId),
+        execute: (line) => this.executeInput(line),
         ...(this.detachedClient.supported ? { detachPanel: (panelId, rect) => void this.detachPanel(panelId, rect) } : {}),
         resolveIdentity: (panelId, expectedSymbol, query) => {
           const p = page.layout.getPanel(panelId);
@@ -612,6 +638,7 @@ export class Shell {
             openScreens: (a) => this.openScreens(a),
             addComponent: (a) => this.openPicker(a),
             openPageMenu: (a) => void openPageMenu(a, this.tabs),
+            ...(this.hostBacked() ? { openWorkspaces: (a: HTMLElement) => this.openWorkspaces(a) } : {}),
           }),
         ...(this.opts.measureHost !== undefined ? { measureHost: this.opts.measureHost } : {}),
         ...(this.opts.raf !== undefined ? { raf: this.opts.raf } : {}),
@@ -1044,6 +1071,8 @@ export class Shell {
     if (this.destroyed) return;
     this.tabs.flush();
     this.destroyed = true;
+    if (this.demo === undefined) registerWorkspaceBridge(undefined);
+    this.alertNotifier?.stop();
     if (this.tickAlign !== undefined) clearTimeout(this.tickAlign);
     if (this.tickTimer !== undefined) clearInterval(this.tickTimer);
     this.keyTarget.removeEventListener("keydown", this.keyListener);
