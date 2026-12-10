@@ -16,7 +16,7 @@ const EVENTS: ViewDef = {
   label: "Events",
   table: "events",
   columns: [
-    c("title", "Event", "text", { width: WIDE }),
+    c("title", "Event", "text", { width: WIDE, prose: true }),
     c("outlets", "Outlets", "int"),
     c("stories", "Stories", "int"),
     c("sources", "Sources", "text"),
@@ -35,7 +35,7 @@ const stories = (table: string, label: string): ViewDef => ({
   id: table,
   label,
   table,
-  columns: [c("published", "Published", "datetime"), c("source", "Source", "text"), c("title", "Headline", "text", { width: WIDE }), c("tickers", "Tickers", "text")],
+  columns: [c("published", "Published", "datetime"), c("source", "Source", "text"), c("title", "Headline", "text", { width: WIDE, prose: true }), c("tickers", "Tickers", "text")],
 });
 
 // ------------------------------------------------------------------------------------------------- NSIG
@@ -69,7 +69,7 @@ export const NSIG: BoardSpec = {
               c("z", "z", "signed", { dp: 2, tone: true }),
               c("covered", "Hours covered", "int"),
               c("status", "Status", "text"),
-              c("latest", "Latest", "text", { width: WIDE }),
+              c("latest", "Latest", "text", { width: WIDE, prose: true }),
             ],
           },
           EVENTS,
@@ -129,7 +129,7 @@ export const ALRT: BoardSpec = {
         c("market", "Mkt", "text"),
         c("kind", "Kind", "text"),
         c("importance", "!", "text"),
-        c("subject", "Subject", "text", { width: WIDE }),
+        c("subject", "Subject", "text", { width: WIDE, prose: true }),
         c("source", "Source", "text"),
       ],
     },
@@ -160,7 +160,7 @@ export const AIOD: BoardSpec = {
   params: [],
   views: () => [
     { id: "summary", label: "Summary", table: "summary", columns: [c("section", "Section", "text"), c("text", "Summary", "text", { width: "minmax(320px, 5fr)" }), c("function", "See", "text")] },
-    { id: "headlines", label: "Headlines", table: "headlines", columns: [c("published", "Published", "datetime"), c("source", "Source", "text"), c("title", "Headline", "text", { width: WIDE })] },
+    { id: "headlines", label: "Headlines", table: "headlines", columns: [c("published", "Published", "datetime"), c("source", "Source", "text"), c("title", "Headline", "text", { width: WIDE, prose: true })] },
   ],
   notes: [
     { key: "benchmark", label: "Benchmark" },
@@ -189,7 +189,7 @@ export const BRIEF: BoardSpec = {
       id: "brief",
       label: "Brief",
       table: "brief",
-      columns: [c("section", "Section", "text"), c("lead", "Lead", "text"), c("text", "Text", "text", { width: "minmax(320px, 5fr)" })],
+      columns: [c("section", "Section", "text"), c("lead", "Lead", "text", { prose: true }), c("text", "Text", "text", { width: "minmax(320px, 5fr)", prose: true })],
     },
   ],
   notes: [
@@ -237,7 +237,7 @@ export const BI: BoardSpec = {
             id: "industries",
             label: "Industries",
             table: "industries",
-            columns: [c("code", "Code", "text"), c("name", "Industry", "text"), c("stories", "Stories", "int"), c("latest_at", "Latest", "datetime"), c("latest", "Latest story", "text", { width: WIDE }), c("bellwethers", "Bellwethers", "text")],
+            columns: [c("code", "Code", "text"), c("name", "Industry", "text"), c("stories", "Stories", "int"), c("latest_at", "Latest", "datetime"), c("latest", "Latest story", "text", { width: WIDE, prose: true }), c("bellwethers", "Bellwethers", "text")],
           },
         ]
       : [stories("news", "News"), THEMES, EVENTS, { id: "companies", label: "Companies", table: "companies", columns: [c("ticker", "Ticker", "text"), c("stories", "Stories", "int"), c("feed", "Feed", "text")] }],

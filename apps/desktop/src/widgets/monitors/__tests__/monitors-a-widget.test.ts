@@ -80,6 +80,7 @@ beforeEach(() => {
     {
       get: (_t, prop) => {
         if (prop === "fillText") return (s: string) => painted.push(s);
+        if (prop === "measureText") return (s: string) => ({ width: s.length * 6 });
         if (prop === "createLinearGradient") return () => ({ addColorStop: () => undefined });
         return () => undefined;
       },
@@ -173,6 +174,21 @@ describe("IMAP", () => {
     expect(painted.some((s) => s.startsWith("DEMO"))).toBe(true);
     expect(text()).toMatch(/S&P 500 [+−]?\d/);
     w.unmount();
+  });
+
+  it("repaints on a theme change (sentinel:themechange) and stops after unmount", async () => {
+    const { w } = mount("IMAP", mockHub());
+    await settle();
+    const before = painted.length;
+    expect(before).toBeGreaterThan(0);
+    document.dispatchEvent(new Event("sentinel:themechange"));
+    await new Promise((r) => setTimeout(r, 40));
+    expect(painted.length).toBeGreaterThan(before);
+    w.unmount();
+    const after = painted.length;
+    document.dispatchEvent(new Event("sentinel:themechange"));
+    await new Promise((r) => setTimeout(r, 40));
+    expect(painted.length).toBe(after);
   });
 
   it("states personal use is needed, and the host-down case", async () => {

@@ -161,3 +161,18 @@
 .qm perspective-viewer > perspective-viewer-tab {
   display: none;
 }
+
+/* UI v2 section header: a grey band (table-head colour), muted label in the head font role. */
+.qm-settings__title {
+  display: flex;
+  align-items: center;
+  min-height: 20px;
+  padding: 0 6px;
+  background: var(--surface-2);
+  font-family: var(--stack-head);
+  font-size: var(--fs-label);
+  font-weight: 400;
+  letter-spacing: var(--track-eyebrow);
+  text-transform: uppercase;
+  color: var(--text-muted);
+}

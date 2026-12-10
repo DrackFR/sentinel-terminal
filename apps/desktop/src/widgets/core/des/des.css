@@ -471,3 +471,193 @@
 .des-strip .des-region-demo {
   margin-left: auto;
 }
+
+/* ==========================================================================================================
+   UI v2 (owner-approved proposal, 2026-12-10): name and price head, muted prose description, section
+   headers as grey bands with an amber function chip, key/value rows on hairlines, function footer.
+   Tokens and font roles only.
+   ========================================================================================================== */
+.des {
+  background: var(--surface);
+}
+
+.des-strip {
+  height: 24px;
+  background: var(--surface-2);
+  font-family: var(--stack-num);
+}
+
+.des-strip__last {
+  font-size: var(--fs-ui);
+}
+
+.des__main {
+  gap: 10px;
+  padding: 10px 12px 10px;
+}
+
+.des-id__name {
+  font-family: var(--stack-head);
+  font-weight: 400;
+  font-size: 16px;
+  letter-spacing: 0;
+  color: var(--text-strong);
+}
+
+.des-id__web-row,
+.des-id__addr {
+  font-size: var(--fs-title);
+  color: var(--text-muted);
+}
+
+.des-id__addr {
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.des-desc__text {
+  font-family: var(--stack-prose);
+  font-size: var(--fs-title);
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.des-desc.is-expanded .des-desc__text {
+  max-height: calc(var(--fs-title) * 1.5 * 8);
+}
+
+/* Cards sit on the panel, framed by a hairline; the header is a grey table-head band. */
+.des-card {
+  background: var(--surface);
+  border-color: var(--line);
+}
+
+.des-card[data-region="price"] .des-card__b {
+  background: var(--bg);
+}
+
+.des-card__h {
+  height: 22px;
+  padding: 0 4px 0 6px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--line);
+}
+
+.des-card__title {
+  font-family: var(--stack-head);
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.des-go {
+  font-weight: 500;
+}
+
+.des-go.is-disabled {
+  opacity: 0.55;
+}
+
+/* Snapshot rail: section headers are grey bands (label left, function chip right). */
+.des-rail {
+  padding: 0 10px 10px;
+}
+
+.des-rail__h {
+  height: 26px;
+  border-bottom: 0;
+}
+
+.des-rail__title {
+  font-family: var(--stack-head);
+  color: var(--text-muted);
+}
+
+.des-grp {
+  padding-top: 6px;
+}
+
+.des-grp .ui-kv {
+  gap: 0;
+}
+
+.des-grp .ui-kv__title,
+.des-grp__toggle.ui-kv__title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  height: 20px;
+  margin-bottom: 2px;
+  padding: 0 4px 0 6px;
+  background: var(--surface-2);
+  font-family: var(--stack-head);
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.des-grp .ui-kv__key,
+.des-grp .ui-kv__value {
+  height: 19px;
+  line-height: 19px;
+  border-bottom: 0;
+}
+
+.des-grp .ui-kv__key {
+  padding-left: 6px;
+  font-size: var(--fs-data);
+  color: var(--text);
+  opacity: 0.86;
+}
+
+.des-grp .ui-kv__value {
+  padding-right: 6px;
+  font-family: var(--stack-num);
+  font-weight: 500;
+  color: var(--text-strong);
+}
+
+.des-grp .ui-kv__value.is-missing,
+.des-grp .des-v.is-missing {
+  font-weight: 400;
+  color: var(--text-faint);
+}
+
+/* Function footer: three columns of chip + name, above a hairline. */
+.des-fn {
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px 10px;
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.des-fn__i {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text);
+}
+
+.des-fn__l {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.des-grp {
+  position: relative;
+}
+
+.des-grp__fn {
+  position: absolute;
+  top: 6px;
+  right: 3px;
+  display: flex;
+  align-items: center;
+  height: 20px;
+}

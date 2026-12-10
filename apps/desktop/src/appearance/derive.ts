@@ -104,8 +104,20 @@ export function deriveTokens(b: BaseColors): Record<string, string> {
     "heat-n1": mix(h0, b["heat-down"], 0.5),
     "heat-n2": mix(h0, b["heat-down"], 0.75),
     "heat-n3": b["heat-down"],
+    // Categorical series: accent first, then hues taken from the base colours so every series keeps contrast
+    // with the theme's own ground (a light theme gets dark series, a dark theme light ones).
     "series-1": b.accent,
+    "series-2": mix(b.text, b.bg, 0.1),
+    "series-3": b["tag-f"],
+    "series-4": b["tag-c"],
+    "series-5": mix(b.down, b.text, 0.3),
+    "series-6": mix(b["tag-a"], b.down, 0.5),
+    "series-7": mix(b.up, b["tag-a"], 0.5),
+    "series-8": b["text-muted"],
     "link-a": b.accent,
+    "link-b": b["tag-f"],
+    "link-c": b["tag-c"],
+    "link-d": mix(b.down, b.text, 0.3),
   };
   for (const k of ["t", "c", "a", "f"] as const) {
     const fg = b[`tag-${k}`];

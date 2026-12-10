@@ -293,3 +293,32 @@
   font-size: var(--fs-label);
   color: var(--text-muted);
 }
+
+/* ---- UI v2 (owner-approved proposal, 2026-12-10): quiet toolbar, legend on a panel plate. Tokens only. ---- */
+.chart-widget .chart-topbar {
+  background: var(--surface);
+}
+
+.chart-topbar__interval {
+  color: var(--text);
+}
+
+.chart-tools {
+  background: var(--surface);
+}
+
+.chart-legend {
+  padding: 2px 8px;
+  background: var(--surface);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
+  font-family: var(--stack-num);
+}
+
+.chart-legend:empty {
+  display: none;
+}
+
+.chart-legend__sym {
+  font-family: var(--stack-head);
+}

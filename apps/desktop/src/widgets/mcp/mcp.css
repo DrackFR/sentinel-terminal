@@ -9,3 +9,18 @@
 .mcp__h { margin: 8px 0 2px; font-size: var(--fs-label); text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-faint); font-weight: 500; }
 .mcp__code { margin: 0; padding: 6px 8px; background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius); color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-label); }
 .mcp__toggle[data-on="true"] { border-color: var(--accent-line); color: var(--text-strong); }
+
+/* UI v2 section header: a grey band (table-head colour), muted label in the head font role. */
+.mcp__h {
+  display: flex;
+  align-items: center;
+  min-height: 20px;
+  padding: 0 6px;
+  background: var(--surface-2);
+  font-family: var(--stack-head);
+  font-size: var(--fs-label);
+  font-weight: 400;
+  letter-spacing: var(--track-eyebrow);
+  text-transform: uppercase;
+  color: var(--text-muted);
+}

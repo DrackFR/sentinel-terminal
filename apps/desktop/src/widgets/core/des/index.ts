@@ -38,7 +38,7 @@ import type { FreshnessMeta } from "../data/types";
 import { DEMO_INSTANT_MS, PERSONAL_USE_LABEL, PERSONAL_USE_NOTE, PERSONAL_USE_SOURCE, demoMeta } from "../data/types";
 import { micTimeZone } from "../qm/lists/time";
 import { ADJUSTMENT_LABELS } from "../chart/toolbar/top-bar";
-import { Tips, isEditableTarget } from "./common";
+import { type Shortcut, Tips, isEditableTarget, shortcutChip } from "./common";
 import {
   B3_SHARES_TIP,
   type Cell,
@@ -69,6 +69,16 @@ export type { SnapshotGroupDef, SnapshotRowDef } from "./rail";
 export { LINKED_FUNCTIONS_TOOLTIP } from "./common";
 
 const log = getLogger("widgets.core");
+
+/** The v2 function footer of DES: code and name of the functions most used from a description. */
+export const DES_FOOTER_FUNCTIONS: readonly (readonly [string, string])[] = [
+  ["HP", "Historical prices"],
+  ["EE", "Estimates"],
+  ["CF", "Filings"],
+  ["OMON", "Options"],
+  ["HDS", "Holders"],
+  ["DVD", "Dividends"],
+];
 
 /** Every §4.3 region, in layout order; each region element carries `data-region="<id>"`. */
 export const DES_REGIONS = [
@@ -262,7 +272,13 @@ export function mountDes(container: HTMLElement, ctx: WidgetMountContext): DesHa
   const strip = createQuoteStrip();
   strip.setIdentity(ctx.symbolDisplay ?? figi, null);
   const identity = createIdentity(ctx);
-  const rail = createRail(tips);
+  const shortcuts: Shortcut[] = [];
+  const keepShortcut = (code: string): Shortcut => {
+    const s = shortcutChip(ctx, code);
+    shortcuts.push(s);
+    return s;
+  };
+  const rail = createRail(tips, keepShortcut);
   const stats = createStats(ctx, tips);
   const eps = createEps();
   const ratings = createRatings(ctx);
@@ -301,7 +317,15 @@ export function mountDes(container: HTMLElement, ctx: WidgetMountContext): DesHa
   /** The fundamentals sync failure (plain sentence), above the identity block. */
   const syncNote = h("div", "des__sync");
   syncNote.hidden = true;
-  main.append(syncNote, identity.el, identity.descEl, price.card.el, row, ratings.card.el, equityNote);
+  // v2 function footer: the security's most used functions as amber chips with their names.
+  const fnFooter = h("div", "des-fn");
+  fnFooter.dataset["part"] = "functions"; // not a §4.3 region: a v2 shortcut row
+  for (const [code, label] of DES_FOOTER_FUNCTIONS) {
+    const item = h("span", "des-fn__i");
+    item.append(keepShortcut(code).el, h("span", "des-fn__l", label));
+    fnFooter.append(item);
+  }
+  main.append(syncNote, identity.el, identity.descEl, price.card.el, row, ratings.card.el, equityNote, fnFooter);
   root.append(strip.el, main, rail.el);
   const parts: { destroy(): void }[] = [];
 
@@ -833,6 +857,7 @@ export function mountDes(container: HTMLElement, ctx: WidgetMountContext): DesHa
       if (unsub !== null) release(unsub);
       unsub = null;
       hub.dispose();
+      for (const s of shortcuts.splice(0)) s.destroy();
       price.destroy();
       strip.destroy();
       identity.destroy();

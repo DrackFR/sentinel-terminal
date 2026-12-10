@@ -12,7 +12,6 @@ import { registerPanelHost } from "../../../ui";
 import { encodeOhlcvArrow } from "../chart/arrow_ohlcv_adapter";
 import { CSV_HEADER } from "../chart/core/csv";
 import { resampleBars } from "../chart/core/resample";
-import { lastPriceRole } from "../chart/core/series";
 import type { Bars } from "../chart/core/types";
 import { linkHub } from "../chart/link/hub";
 import { THEME_CHANGE_EVENT, THEME_UNAVAILABLE_TEXT } from "../chart/theme";
@@ -200,15 +199,14 @@ describe("G on the DEMO adapter (§4.4, §4.6)", () => {
     expect(container.querySelector(".chart-topbar__range .is-on")?.textContent).toBe("1Y");
   });
 
-  it("last-price tag: dotted line, fill --up/--down by the last bar's direction, --bg text", async () => {
+  it("last-price tag (UI v2): dashed line, neutral --text plate, --bg text", async () => {
     mount(demoHub());
     await settle();
     const s = mainSeries();
     const line = s.priceLines[0];
-    const role = lastPriceRole(demoOhlcvBars(FIGI, "1d", { symbol: "AVGO" }));
-    const fill = role === "up" ? TOKENS.up : TOKENS.down;
+    const fill = TOKENS.text;
     expect(line?.opts["axisLabelVisible"]).toBe(true);
-    expect(line?.opts["lineStyle"]).toBe(1);
+    expect(line?.opts["lineStyle"]).toBe(2);
     expect(line?.opts["axisLabelColor"]).toBe(fill);
     expect(line?.opts["color"]).toBe(fill);
     expect(line?.opts["axisLabelTextColor"]).toBe(TOKENS.bg);

@@ -117,6 +117,9 @@ export function Sparkline(props: SparklineProps): UiComponent<SparklineProps> {
     });
   };
   render();
+  // Theme, colour or font change: repaint with the new tokens (the token cache is already cleared).
+  const onTheme = (): void => render();
+  document.addEventListener("sentinel:themechange", onTheme);
   return {
     el,
     update(next) {
@@ -124,6 +127,7 @@ export function Sparkline(props: SparklineProps): UiComponent<SparklineProps> {
       render();
     },
     destroy() {
+      document.removeEventListener("sentinel:themechange", onTheme);
       el.remove();
     },
   };

@@ -1969,3 +1969,9 @@
   background: var(--bg);
   color: var(--text);
 }
+
+/* Reading text inside a table (headlines, story titles): the prose font role. */
+.ui-table__td--prose,
+.ui-prose {
+  font-family: var(--stack-prose);
+}

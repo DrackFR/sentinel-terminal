@@ -36,7 +36,7 @@ import { barsToCsv } from "./core/csv";
 import { formatBarDate, legendFor } from "./core/legend";
 import { resampleBars } from "./core/resample";
 import type { ChartType } from "./core/series";
-import { CHART_TYPES as SERIES_TYPES, closeOnly, effectiveChartType, isCandleType, lastPricedIndex, lastPriceRole, toSeriesData } from "./core/series";
+import { CHART_TYPES as SERIES_TYPES, closeOnly, effectiveChartType, isCandleType, lastPricedIndex, toSeriesData } from "./core/series";
 import type { Bars, ChartInterval, PriceAdjustmentMode, ScopeClass } from "./core/types";
 import { INTERVALS, allocBars, scopeOf, toOhlcvInterval } from "./core/types";
 import { createDrawingLayer } from "./drawings/layer";
@@ -255,15 +255,16 @@ export function mainSeriesOptions(type: ChartType, pal: ChartPalette, baseValue:
 export function lastLineOptions(bars: Bars, pal: ChartPalette, dim: boolean): Record<string, unknown> {
   const i = lastPricedIndex(bars);
   const price = i < 0 ? Number.NaN : (bars.close[i] ?? Number.NaN);
-  const role = lastPriceRole(bars);
-  const base = role === "up" ? pal.up : role === "down" ? pal.down : pal["text-muted"];
+  // UI v2: a neutral tag (text-coloured plate, ground-coloured figure) on a dashed line; the move's direction
+  // is told by the candles and the title bar, not by the tag.
+  const base = pal.text;
   const fill = dim ? alphaColor(base, 0.45) : base;
   return {
     price: Number.isFinite(price) ? price : 0,
     lineVisible: Number.isFinite(price),
     axisLabelVisible: Number.isFinite(price),
     lineWidth: 1,
-    lineStyle: LineStyle.Dotted,
+    lineStyle: LineStyle.Dashed,
     title: "",
     ...opt("color", fill),
     ...opt("axisLabelColor", fill),

@@ -51,12 +51,12 @@ export interface Shortcut {
 export function shortcutChip(ctx: WidgetMountContext, code: string, label = `${code} ›`): Shortcut {
   const open = ctx.openFunction;
   if (open !== undefined) {
-    const chip = Chip({ text: label, kind: "tag", onClick: () => open.call(ctx, code, functionTarget(ctx)) });
+    const chip = Chip({ text: label, kind: "code", onClick: () => open.call(ctx, code, functionTarget(ctx)) });
     chip.el.classList.add("des-go");
     chip.el.dataset["code"] = code;
     return { el: chip.el, destroy: () => chip.destroy() };
   }
-  const chip = Chip({ text: label, kind: "tag" });
+  const chip = Chip({ text: label, kind: "code" });
   chip.el.classList.add("des-go", "is-disabled");
   chip.el.dataset["code"] = code;
   chip.el.setAttribute("aria-disabled", "true");

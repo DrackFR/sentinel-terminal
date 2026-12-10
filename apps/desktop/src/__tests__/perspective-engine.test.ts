@@ -870,7 +870,7 @@ describe("grid sheet (SPEC-0020 A6.2)", () => {
     expect(grid.root.adoptedStyleSheets).toEqual([grid.own]);
   });
 
-  it("perspective-grid.css, read from disk, holds exactly the A6.2 selectors and declarations", async () => {
+  it("perspective-grid.css, read from disk, holds exactly the A6.2 selectors and declarations (UI v2 head)", async () => {
     const css = (await readText("../ui/engines/perspective-grid.css")).replace(/\/\*[\s\S]*?\*\//g, "");
     const rules = [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)].map((m) => [
       (m[1] ?? "").trim().replace(/\s+/g, " "),
@@ -885,12 +885,17 @@ describe("grid sheet (SPEC-0020 A6.2)", () => {
         "regular-table table thead th",
         [
           ["font-size", "var(--fs-label)"],
-          ["font-weight", "500"],
-          ["text-transform", "uppercase"],
-          ["letter-spacing", "var(--track-eyebrow)"],
-          ["color", "var(--text-faint)"],
+          ["font-weight", "400"],
+          ["text-transform", "none"],
+          ["letter-spacing", "0"],
+          ["color", "var(--text-muted)"],
+          ["background-color", "var(--surface-2)"],
         ],
       ],
+      // UI v2 (2026-12-10): column rules and the number font role.
+      ["regular-table table thead th + th", [["border-left", "1px solid var(--line)"]]],
+      ["regular-table table tbody td", [["font-family", "var(--stack-num)"]]],
+      ["regular-table table tbody td + td", [["border-left", "1px solid var(--line-soft)"]]],
       ["regular-table table tbody tr:hover :is(td, th)", [["background-color", "var(--surface-2)"]]],
       [
         "regular-table table tbody :is(td, th).psp-select-region",

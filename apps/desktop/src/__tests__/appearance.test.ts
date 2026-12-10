@@ -45,6 +45,34 @@ describe("deriveTokens matches the generated theme blocks of tokens.css", () => 
   });
 });
 
+/** WCAG relative-luminance contrast of two #rrggbb colours. */
+function contrast(a: string, b: string): number {
+  const lum = (hex: string): number => {
+    const n = parseInt(hex.slice(1), 16);
+    const c = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => {
+      const s = v / 255;
+      return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * (c[0] as number) + 0.7152 * (c[1] as number) + 0.0722 * (c[2] as number);
+  };
+  const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p) as [number, number];
+  return (x + 0.05) / (y + 0.05);
+}
+
+describe("every built-in theme's series palette is visible on its chart background", () => {
+  const rootBody = tokensCss.slice(tokensCss.indexOf(":root {"), tokensCss.indexOf("}", tokensCss.indexOf(":root {")));
+  const rootVars = Object.fromEntries([...rootBody.matchAll(/--([a-z0-9-]+):\s*([^;]+);/g)].map((m) => [m[1] as string, (m[2] as string).trim()]));
+  it.each(["dark", "classic", "amber", "contrast", "light"])("%s", (theme) => {
+    const b = theme === "dark" ? rootVars : block(theme);
+    for (let i = 1; i <= 8; i++) {
+      const c = b[`series-${i}`] as string;
+      expect(c, `series-${i}`).toMatch(/^#[0-9a-f]{6}$/);
+      expect(contrast(c, b["bg"] as string), `series-${i} on bg`).toBeGreaterThanOrEqual(2.5);
+      expect(contrast(c, b["surface"] as string), `series-${i} on surface`).toBeGreaterThanOrEqual(2.5);
+    }
+  });
+});
+
 describe("parsePrefs", () => {
   it("falls back field by field and drops malformed themes and fonts", () => {
     const p = parsePrefs(
