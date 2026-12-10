@@ -28,7 +28,7 @@ export const WIDGET_REGISTRATIONS: readonly WidgetRegistration[] = [
   { codes: ["HELP"], title: "Help", supportedAssetClasses: [], dataFeed: false, mount: bind((c, x, a) => mountCatalogWith(c, x, a, "help")) },
   { codes: ["CMD"], title: "Command catalog", supportedAssetClasses: [], dataFeed: false, mount: bind((c, x, a) => mountCatalogWith(c, x, a, "cmd")) },
   { codes: ["CHANGE"], title: "Change log", supportedAssetClasses: [], dataFeed: false, mount: bind(mountChangeWith) },
-  { codes: ["SET"], title: "Settings", supportedAssetClasses: [], dataFeed: false, mount: bind(mountSettingsWith) },
+  { codes: ["SET"], title: "Settings", supportedAssetClasses: [], dataFeed: false, mount: bind((c, x, a) => mountSettingsWith(c, x, a)) },
   { codes: ["CONNECT"], title: "Connections", supportedAssetClasses: [], dataFeed: false, mount: bind(mountConnectWith) },
   // AL shows host-evaluated quotes: it reports its own freshness (the newest quote it checked).
   { codes: ["AL"], title: "Alerts", supportedAssetClasses: [], freshnessMode: "eod", mount: bind((c, x, a) => mountAlertsWith(c, x, a)) },

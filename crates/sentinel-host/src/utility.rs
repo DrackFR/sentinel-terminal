@@ -712,7 +712,8 @@ fn parse_changelog(md: &str) -> Vec<ChangelogEntryDto> {
                 }
                 None => (String::new(), rest.trim().to_owned()),
             };
-            let mut codes: Vec<String> = title
+            let mut seen = std::collections::BTreeSet::new();
+            let codes: Vec<String> = title
                 .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
                 .filter(|w| {
                     w.len() >= 2
@@ -721,9 +722,9 @@ fn parse_changelog(md: &str) -> Vec<ChangelogEntryDto> {
                             .iter()
                             .any(|c| c.code == *w)
                 })
+                .filter(|w| seen.insert(*w))
                 .map(str::to_owned)
                 .collect();
-            codes.dedup();
             Some(ChangelogEntryDto {
                 date: date.to_owned(),
                 reference,
@@ -811,11 +812,11 @@ mod tests {
 
     #[test]
     fn changelog_lines_parse_with_codes() {
-        let md = "# Log\n\n- 2026-12-09 #142 feat: batch E — OMON, OVD and FX\n- bad line\n- 2026-12-08 plain entry\n";
+        let md = "# Log\n\n- 2026-12-09 #142 feat: FX batch E — OMON, OVD and FX\n- bad line\n- 2026-12-08 plain entry\n";
         let rows = parse_changelog(md);
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].reference, "#142");
-        assert_eq!(rows[0].codes, ["OMON", "OVD", "FX"]);
+        assert_eq!(rows[0].codes, ["FX", "OMON", "OVD"]);
         assert_eq!(rows[1].reference, "");
         assert_eq!(rows[1].title, "plain entry");
         assert!(!parse_changelog(CHANGELOG_MD).is_empty());

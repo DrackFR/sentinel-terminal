@@ -200,7 +200,7 @@ describe("SET", () => {
   it("writes the personal-use switch through the host and offers a restart", async () => {
     const api = new FakeNav();
     const el = host();
-    mountSettingsWith(el, { commandCode: "SET" }, api);
+    mountSettingsWith(el, { commandCode: "SET" }, api, { retryMs: 1 });
     await flush();
     expect(el.textContent).toContain("C:/tmp/sentinel-data");
     expect(el.textContent).toContain("UI 2.0 dark");

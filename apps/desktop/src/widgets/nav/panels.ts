@@ -409,7 +409,7 @@ export function mountChangeWith(container: HTMLElement, ctx: NavContext, api: Na
 
 // --- SET ------------------------------------------------------------------------
 
-export function mountSettingsWith(container: HTMLElement, _ctx: NavContext, api: NavApi): NavPanel {
+export function mountSettingsWith(container: HTMLElement, _ctx: NavContext, api: NavApi, opts: { retryMs?: number } = {}): NavPanel {
   const bag = new Bag();
   const { root, status } = frame(container, "set");
   let alive = true;
@@ -500,11 +500,30 @@ export function mountSettingsWith(container: HTMLElement, _ctx: NavContext, api:
   const doRestart = async (): Promise<void> => {
     try {
       ok(status, "Restarting the data host…");
+      restart.update({ disabled: true });
       await api.restartHost();
-      if (alive) await load();
     } catch (e) {
+      restart.update({ disabled: false });
       if (alive) fail(status, e);
+      return;
     }
+    // The host stops, then starts again: wait for it to answer (bounded).
+    const wait = opts.retryMs ?? 1000;
+    for (let i = 0; i < 30 && alive; i++) {
+      await new Promise((r) => setTimeout(r, wait));
+      try {
+        const s = await api.settings();
+        if (!alive) return;
+        restart.update({ disabled: false });
+        ok(status, "Data host restarted.");
+        paint(s);
+        return;
+      } catch {
+        // still starting
+      }
+    }
+    restart.update({ disabled: false });
+    if (alive) fail(status, { kind: "not_ready" });
   };
 
   void load();
@@ -614,7 +633,8 @@ export function alertStatusText(a: Alert): string {
   switch (a.status_code) {
     case null:
     case undefined:
-      return a.last_known_at === null ? "Waiting for a quote" : "OK";
+      if (a.last_known_at !== null) return "OK";
+      return a.state === "triggered" ? DASH : "Waiting for a quote";
     case "NO_SOURCE":
       return "No quote source";
     case "NO_QUOTE":
@@ -689,8 +709,8 @@ export function mountAlertsWith(container: HTMLElement, ctx: NavContext, api: Na
         { id: "sym", header: "Security", width: "minmax(80px, 1fr)", value: (a) => `${a.spec.ticker} ${a.spec.exchange}` },
         { id: "cond", header: "Condition", width: "minmax(110px, 1fr)", value: (a) => `${CONDITION_LABELS[a.spec.condition]} ${fmtNum(a.spec.threshold)}` },
         { id: "state", header: "State", width: "80px", value: (a) => (a.state === "triggered" ? "Triggered" : "Armed"), tone: (a) => (a.state === "triggered" ? "accent" : "neutral") },
-        { id: "last", header: "Last", width: "80px", align: "right", value: (a) => a.last_price },
-        { id: "chg", header: "Chg %", width: "64px", align: "right", value: (a) => a.last_change_pct, tone: (a) => (a.last_change_pct === null ? "neutral" : a.last_change_pct >= 0 ? "up" : "down") },
+        { id: "last", header: "Last", width: "80px", align: "right", value: (a) => (a.last_price === null ? null : fmtNum(a.last_price)) },
+        { id: "chg", header: "Chg %", width: "64px", align: "right", value: (a) => (a.last_change_pct === null ? null : `${a.last_change_pct >= 0 ? "+" : ""}${fmtNum(a.last_change_pct)}`), tone: (a) => (a.last_change_pct === null ? "neutral" : a.last_change_pct >= 0 ? "up" : "down") },
         { id: "status", header: "Status", width: "minmax(90px, 1fr)", value: (a) => alertStatusText(a) },
         { id: "when", header: "Triggered", width: "150px", value: (a) => (a.triggered_at === null ? DASH : `${fmtTime(a.triggered_at)} @ ${fmtNum(a.trigger_price)}`) },
         { id: "note", header: "Note", width: "minmax(60px, 1fr)", value: (a) => (a.spec.note === "" ? DASH : a.spec.note) },
