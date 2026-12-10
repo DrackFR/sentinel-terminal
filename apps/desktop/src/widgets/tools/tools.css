@@ -1,0 +1,24 @@
+/* Shell and tools pack (batch I). Plain layout on top of nav.css. */
+.tools { overflow: auto; }
+.tools__field { display: flex; flex-direction: column; gap: 2px; }
+.tools__input, .tools__select { background: var(--surface); color: var(--text); border: 1px solid var(--border, var(--surface-2)); font: inherit; padding: 2px var(--space-2); min-width: 140px; }
+.tools__primary { border-color: var(--accent); color: var(--accent); }
+.tools__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-1); }
+.tools__row { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+.tools__num { width: 1.5em; color: var(--text-muted); }
+.tools__script { min-height: 140px; }
+.tools__tickers { min-height: 60px; }
+.tools__cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: var(--space-2); }
+.tools__card { border: 1px solid var(--surface-2); padding: var(--space-2); display: flex; flex-direction: column; gap: 2px; }
+.tools__card[data-phase="open"] { border-color: var(--up, var(--accent)); }
+.tools__card-head { display: flex; justify-content: space-between; gap: var(--space-2); }
+.tools__phase { font-family: var(--font-chip); color: var(--text-muted); }
+.tools__card[data-phase="open"] .tools__phase { color: var(--up, var(--accent)); }
+.tools__clock { font-family: var(--font-chip); font-size: var(--fs-title); }
+.tools__tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--space-2); }
+.tools__tile { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; background: var(--surface); color: var(--text); border: 1px solid var(--surface-2); padding: var(--space-2); cursor: pointer; text-align: left; font: inherit; }
+.tools__tile-name { font-family: var(--font-chip); }
+.tools__tile-last { font-size: var(--fs-title); font-family: var(--font-chip); }
+.tools__tile[data-tone="up"] .tools__tile-chg { color: var(--up, green); }
+.tools__tile[data-tone="down"] .tools__tile-chg { color: var(--down, red); }
+.nav__chip.is-on { border-color: var(--accent); color: var(--accent); }

@@ -46,3 +46,18 @@ export function registerPanelHost(container: HTMLElement, host: PanelHost): () =
     if (hosts.get(container) === host) hosts.delete(container);
   };
 }
+
+// Batch I (SNAP, XL): the CSV exporter of each mounted panel, by panel id, so a tools panel can take
+// another panel's table. The shell keeps it in step with `setExportHandler`.
+const csvExporters = new Map<string, () => Promise<ExportResult>>();
+
+/** Shell-only: the panel's CSV exporter, or undefined to drop it. */
+export function setPanelCsvExporter(panelId: string, exporter: (() => Promise<ExportResult>) | undefined): void {
+  if (exporter === undefined) csvExporters.delete(panelId);
+  else csvExporters.set(panelId, exporter);
+}
+
+/** The CSV exporter a mounted panel registered, if any. */
+export function getPanelCsvExporter(panelId: string): (() => Promise<ExportResult>) | undefined {
+  return csvExporters.get(panelId);
+}

@@ -13,6 +13,7 @@ import { icon } from "../ui/icons";
 import { KeyValue, type KeyValueRow } from "../ui/KeyValue";
 import { MARKET_PHASE_LABEL, marketPhase, sessionStateAt } from "../ui/market-phase";
 import { Button } from "../ui/Button";
+import { getHostServices } from "./host-services";
 import {
   type ExportFormat,
   type ExportResult,
@@ -20,6 +21,7 @@ import {
   type PanelHelp,
   type PanelHost,
   registerPanelHost,
+  setPanelCsvExporter,
 } from "../ui/panel-host";
 import { openPopover, type PopoverHandle } from "../ui/popover";
 import { Statement } from "../ui/Statement";
@@ -788,6 +790,7 @@ export class PanelView {
     this.unregisterHost = undefined;
     this.exportHandler = undefined;
     this.exportFormats = [];
+    setPanelCsvExporter(this.panelId, undefined);
     this.settingsRenderer = undefined;
     this.refreshHandler = undefined;
     this.helpInfo = undefined;
@@ -839,6 +842,7 @@ export class PanelView {
         if (!live()) return;
         this.exportHandler = handler;
         this.exportFormats = handler === undefined ? [] : [...(formats ?? ["csv"])];
+        setPanelCsvExporter(this.panelId, handler !== undefined && this.exportFormats.includes("csv") ? () => handler("csv") : undefined);
       },
       setSettingsRenderer: (render) => {
         if (live()) this.settingsRenderer = render;
@@ -914,6 +918,9 @@ export class PanelView {
     // user types into it (QM's add field). Read-only: it never changes the layout.
     const resolver = this.env.registry.resolveIdentity;
     if (resolver !== undefined && !this.env.registry.usingMockDataHub) ctx.resolveIdentity = resolver;
+    // C4 (batch I): the host-owned user state on a live host (never in demo or on the mock path).
+    const userState = this.env.demo || this.env.registry.usingMockDataHub ? undefined : getHostServices()?.userState?.();
+    if (userState !== undefined) ctx.userState = userState;
     const widget = this.env.registry.findWidget(state.invokedCode, state.commandCode);
     const eod = widget?.freshnessMode === "eod";
     if (eod !== this.eod) {
