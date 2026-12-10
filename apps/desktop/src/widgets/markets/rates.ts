@@ -1,7 +1,9 @@
 // GC (yield curves) and WIRP (implied policy path), SPEC-0021 A6. Both read `rates.curves` from the
 // host (`market.rates`): US Treasuries from FRED (BYOK) with a personal-use TradingView fallback, the
 // Brazil curve from DI1 futures (personal use); WIRP from DI1 / fed funds futures (market-implied) and
-// the BCB Focus Selic survey. A missing value shows "—" with its reason; nothing is invented. GC BR also shows the
+// the BCB Focus Selic survey. WIRP BR shows the host's Copom-implied Selic path (SPEC-0030 §4.6: implied
+// target, move and 25 / 50 bp step odds per meeting, with the model hypotheses); `WIRP PREM` adds the
+// premium of the implied target over the Focus median. A missing value shows "—" with its reason; nothing is invented. GC BR also shows the
 // B3 swap curves (pré, real DI × IPCA, implied inflation) of `board.swap` key `CURVE` (official, keyless; batch S).
 import type { WidgetMountContext } from "../../registry/contracts";
 import { DataTable, type Column } from "../../ui/DataTable";
@@ -16,10 +18,12 @@ import {
   curveRows,
   decodeRates,
   reasonWords,
+  stepText,
   wirpRows,
   type CurveRow,
   type Rates,
   type RatesKey,
+  type StepGrid,
   type WirpRow,
 } from "./model";
 
@@ -76,6 +80,9 @@ export function mountRates(container: HTMLElement, ctx: WidgetMountContext): { u
   const wirp = ctx.commandCode.toUpperCase() === "WIRP" || ctx.invokedCode.toUpperCase() === "WIRP";
   const code = wirp ? "WIRP" : "GC";
   let region: Region = ctx.modifier?.toUpperCase() === "US" ? "US" : ctx.modifier?.toUpperCase() === "BR" ? "BR" : wirp ? "BR" : "US";
+  /** `WIRP PREM` (SPEC-0030 §4.6.9): the survey premium column. */
+  const premMode = wirp && ctx.modifier?.toUpperCase() === "PREM";
+  let grid: StepGrid = 25;
   let compare = "1M";
   let data: Rates | null = null;
   /** GC BR: the B3 swap curves (null when not asked, failed or not a curve answer). */
@@ -117,7 +124,21 @@ export function mountRates(container: HTMLElement, ctx: WidgetMountContext): { u
   });
   sel.el.dataset["role"] = "compare";
   parts.push(sel);
-  frame.setToolbar(wirp ? [seg.el] : [seg.el, sel.el]);
+  const gridSeg = Segmented({
+    items: [
+      { id: "25", label: "25 bp" },
+      { id: "50", label: "50 bp" },
+    ],
+    activeId: "25",
+    size: "sm",
+    onSelect: (id) => {
+      grid = id === "50" ? 50 : 25;
+      render();
+    },
+  });
+  gridSeg.el.dataset["role"] = "step-grid";
+  parts.push(gridSeg);
+  frame.setToolbar(wirp ? [seg.el, gridSeg.el] : [seg.el, sel.el]);
 
   const key = (): RatesKey => `${code}.${region}` as RatesKey;
 
@@ -231,14 +252,38 @@ export function mountRates(container: HTMLElement, ctx: WidgetMountContext): { u
     ];
     if (region === "BR") {
       cols.push(
+        { id: "move", header: "Move (bp)", align: "right", value: (x) => bp(x.moveBp), tone: (x) => tone(x.moveBp) },
+        {
+          id: "odds",
+          header: `Odds (${grid} bp steps)`,
+          align: "right",
+          value: (x) => stepText(x.steps[grid], grid) ?? (x.note !== null ? reasonWords(x.note) : DASH),
+        },
         { id: "survey", header: "Focus median (%)", align: "right", value: (x) => pct(x.survey) },
         { id: "surveyBp", header: "vs now (bp)", align: "right", value: (x) => bp(x.surveyBp), tone: (x) => tone(x.surveyBp) },
       );
+      if (premMode) {
+        cols.push({
+          id: "prem",
+          header: "Premium vs Focus (bp)",
+          align: "right",
+          value: (x) => (x.premBp !== null ? bp(x.premBp) : x.premNote !== null && x.implied !== null ? reasonWords(x.premNote) : DASH),
+          tone: (x) => tone(x.premBp),
+        });
+      }
     }
     const t = DataTable<WirpRow>({ columns: cols, rows, rowKey: (x) => x.meeting, size: "xs" });
     table = t;
     frame.content.replaceChildren(head, t.el);
+    if (region === "BR" && market !== undefined && market.hypotheses.length > 0) {
+      const hyp = h("div", "mkt-wirp__hyp");
+      hyp.dataset["role"] = "hypotheses";
+      const shown = premMode ? market.hypotheses : market.hypotheses.filter((x) => !x.startsWith("H9"));
+      hyp.textContent = `Hypotheses: ${shown.join(" · ")}`;
+      frame.content.append(hyp);
+    }
     const notes = [`${MARKET_IMPLIED}: ${market !== undefined && market.points.length > 0 ? (market.label ?? "") : reasonWords(market?.reason ?? null)}`];
+    if (region === "BR" && market?.spreadBp != null) notes.push(`CDI − target ${bp(market.spreadBp)} bp`);
     if (region === "BR") notes.push(`Survey: ${survey !== undefined && survey.points.length > 0 ? survey.label : reasonWords(survey?.reason ?? null)}`);
     frame.setDetail(notes.join(" · "));
   }
@@ -247,6 +292,7 @@ export function mountRates(container: HTMLElement, ctx: WidgetMountContext): { u
     if (unmounted) return;
     clearTable();
     frame.root.dataset["region"] = region;
+    gridSeg.el.hidden = !wirp || region !== "BR";
     if (data === null) {
       frame.content.replaceChildren();
       if (error !== null) frame.showEmpty({ lead: RATES_HOST_LEAD, rest: RATES_HOST_REST });

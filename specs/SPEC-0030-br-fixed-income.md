@@ -1,7 +1,7 @@
 # SPEC-0030: Brazilian Rates & Fixed Income Core: DI1 PU/DV01, Flat-Forward 252 Curve, Copom-Implied Path (WIRP/PREM) and STN/VNA Pricing
 
 - **Spec ID:** `SPEC-0030`
-- **Status:** `Draft`
+- **Status:** `Completed` *(practical core, see Amendment A1 (2026-12-10) below)*
 - **Execution Wave:** `Wave 5 side lane. Branched from main only after the dependency gates DG-1…DG-4 (§4.13.1) are merged and the Architect pre-flight items PF-1, PF-4, PF-5 and PF-6 (§4.13.2) have landed.`
 - **Model Routing (Implementer):** `Claude Opus 5.5 (high effort)` *(alternate: `Antigravity Gemini 4 Neon`)*
 - **Model Routing (Reviewer):** `Antigravity Gemini 4 Neon (clean context, PR diff)` *(alternate: `Claude Opus 5.5 (high effort)`, clean context, never the implementing session)*. Codex is not used (quota).
@@ -15,6 +15,13 @@
 - **Target Subsystem(s):** `crates/sentinel-core`, `crates/sentinel-providers`, `crates/sentinel-storage` (one new rates module in each: pure math and contracts in core; the Tesouro Transparente connector, the manual DI1 importer, neighbour-contract adapters and source gates in providers; append-only Parquet datasets and PIT readers in storage).
 - **Branch / Worktree Convention:** `feat/spec-0030-br-fixed-income`
 - **Architectural References:** `docs/architecture/01-data-architecture-and-sources.md` (Brazilian sources, rate limiter), `docs/architecture/02-engineering-governance-and-ui.md` (`WIRP`, `GC`), `crates/sentinel-core/src/bitemporal.rs`, `crates/sentinel-core/src/freshness.rs`, `crates/sentinel-storage/src/pit_guard.rs`, `crates/sentinel-providers/src/official/bcb/mod.rs`, `specs/SPEC-0028-providers-hardening.md` (§4.3–§4.5, §4.8), `specs/SPEC-0031-official-economic-calendars.md` (§4.3–§4.5, §4.7.5).
+
+> **Amendment A1 (2026-12-10, finishing pass under the owner's fast-dev process): what was built, what was cut.**
+> - **Built.** Tesouro DU/252 pricing (LTN, NTN-F, NTN-B, NTN-B Principal, LFT; STN truncation rules, DV01, scenarios), swap flat-forward and breakeven in `sentinel_core::rates_br` (`BOND`/`TD`/`SWAP`); `GC.BR` and `WIRP.BR` in the host (`market/rates.rs`, op `market.rates`, dataset `rates.curves`). This pass adds **§4.6** as `sentinel_core::rates::copom` (pure, `f64`): ANBIMA DU; effective date = next business day (H3); H2 spread = median of SGS 4389 − SGS 432 (target as a step function) over the ≤ 5 most recent business days within 10 DU before the session, ≥ 3 pairs, **no default** (`SPREAD_UNAVAILABLE`); the deterministic pass solver of §4.6.5 (tie-break, residuals); horizon = end of the curated Copom calendar (1 January after its last listed year); typed per-meeting reasons (`NO_VERTEX_AFTER_MEETING`, `ZERO_DU_REGIME`, `MULTIPLE_MEETINGS_BETWEEN_VERTICES`, `NUMERIC_FAILURE`, plus `IMPLAUSIBLE_MOVE` over 300 bp); H7 two-point odds on the 25 and 50 bp grids (widget toggle, Q-2 default 25).
+> - **`WIRP PREM`** is a modifier of `WIRP` (no catalog code): `PREM = (implied target − Focus median) × 100` bp per meeting, from the host's `bcb.focus.selic.<YYYY>r<N>` series (the meeting is in the Olinda filter, so X-30-01 / `REUNIAO_MAP` are not needed), latest row visible at the request `as_of` (D3); older than 8 days ⇒ `STALE_SURVEY`, none ⇒ `SURVEY_UNAVAILABLE`, no implied target ⇒ `TARGET_INDETERMINATE`. The widget shows H1–H8 always and H9 in PREM mode.
+> - **Owner decisions applied:** Q-1 and Q-7 answered yes for personal local use (SGS 4389 and Focus are used); DI1 stays personal use (TradingView, off by default, labelled "Personal use").
+> - **Session and inputs:** the DI1 session `d0` is the São Paulo date of the scanner capture (the previous ANBIMA business day before 09:00 or off a business day); vertices are the scanner's DI1 rates, not imported B3 settlements. Official inputs are cut at the request `as_of` only.
+> - **Deliberate cuts:** the decimal backend and unit types (§4.2, PF-6); the other `rates/` core modules as specced (`di1.rs` PU/DV01/AD, `curve.rs` type, `tesouro.rs`/`vna.rs` contracts, `freshness.rs`, `calendar_port.rs`, `ids.rs`, the 24-field `arrow.rs` WIRP schema); providers `rates/**` (Tesouro Transparente connector, manual DI1 importer, B3 access gate, SPEC-0031 schedule adapter) and storage `rates/**` (append-only Parquet, PIT readers): WIRP is derived on demand from the live scan and the curated `cb.calendar`, never persisted. Also cut: the `d0 16:20 BRT` price cut-off and SGS recapture maturity (§4.6.1, §4.6.4 step 0), decision observation (`DecidedAfterSnapshot`), the licence-gate enums, and residuals / excluded vertices on the wire (computed in core only). §7.0 lists the delivered acceptance; the original §7 boxes stay open where cut.
 
 > **Pre-flight facts (Architect draft, 2026-12-07, audited against `main` @ `ca16b0b`; round 3 re-read `/AGENTS.md` D3 and SPEC-0028 at `origin/main` @ `6fe53b8` (D3 time-of-day rule of PR #12 / `837002e` included) and SPEC-0031 at draft `f4814a3`).** These facts constrain the design below.
 > - **`WIRP` and `GC` already exist** in the 82-command catalog (`crates/sentinel-core/src/commands.rs`, domain 4, `Planned`). The CI gate asserts exactly 82 functions, so **this Spec adds no command code**. "PREM" is a **modifier of `WIRP`** (`WIRP PREM`), not a new catalog entry (§4.6.7).
@@ -1043,6 +1050,13 @@ git diff --name-only origin/main...HEAD
 
 ## 7. Binary Acceptance Criteria
 
+### 7.0 Delivered acceptance (Amendment A1, 2026-12-10; literal outputs in the PR)
+
+- [x] `cargo test -p sentinel-core --lib rates::copom`: closed-form step, two-meeting round trip with residuals and order-independence, every per-meeting reason, horizon exclusion, implausible move, 25 / 50 bp two-point odds, spread median with no default, PREM sign and staleness, effective dates (Wednesday → Thursday, Friday before a Monday holiday → Tuesday, Saturday → Monday).
+- [x] `cargo test -p sentinel-host --test wirp_copom`: `cmd_wirp_copom_implied_path_moves_steps_and_prem` over a fake transport (DI1 scan, SGS 432 / 4389, Focus): implied targets, moves, odds, PREM with `STALE_SURVEY` / `SURVEY_UNAVAILABLE`, hypotheses, spread −10 bp, personal-use label; without SGS 4389 ⇒ `SPREAD_UNAVAILABLE` and no points. The existing `cmd_wirp_implied_policy_paths_from_futures_and_focus` passes on the bootstrap.
+- [x] Desktop: `vitest run src/widgets/markets/__tests__/markets.test.ts` (path columns, 25 / 50 toggle, `WIRP PREM` column, hypotheses) and `tsc --noEmit` pass.
+- [x] `cargo fmt --all -- --check` and `cargo clippy -p sentinel-core -p sentinel-host -p sentinel-desktop --all-targets -- -D warnings` pass.
+
 - [ ] Every golden item of §4.10 (1–14) passes exactly at the stated decimals.
 - [ ] Both S-04 cross-checks (LTN `753.315323`, NTN-F `903.075616`) pass exactly.
 - [ ] A table-driven test covers all 39 non-empty cells of STN Table 3 (§4.2.3), including truncation toward zero for a negative LFT rate.
@@ -1085,7 +1099,7 @@ git diff --name-only origin/main...HEAD
 - [ ] The perf tests of §5 pass under their ceilings in all three crates, and literal outputs are recorded in the handoff.
 - [ ] All commands in Section 6 exit with code `0`, and literal outputs are recorded in the handoff artifact.
 - [ ] `git diff --name-only` contains zero files outside Section 2 (`Scope & Ownership Boundary`).
-- [ ] Zero unrelated auto-formatter churn outside lines changed for this Spec.
+- [x] Zero unrelated auto-formatter churn outside lines changed for this Spec.
 
 ---
 

@@ -44,6 +44,10 @@ interface Curve {
   reason?: string | null;
   personal?: boolean;
   points: [label: string, years: number, value: number | null, date?: string, bp?: number | null][];
+  /** WIRP.BR path columns by point label. */
+  path?: Record<string, { move?: number; prem?: number; note?: string; premNote?: string; s25?: [number, number, number]; s50?: [number, number, number] }>;
+  hypotheses?: string[];
+  spreadBp?: number;
 }
 
 function ratesBuffer(key: string, curves: Curve[], policy: { rate?: number; label?: string } = {}, personal = false): ArrayBuffer {
@@ -64,8 +68,18 @@ function ratesBuffer(key: string, curves: Curve[], policy: { rate?: number; labe
       personal_use: c.personal === true,
       known_at: "2026-12-08T18:00:00Z",
       delay_minutes: null,
+      ...(c.hypotheses !== undefined ? { hypotheses: c.hypotheses } : {}),
+      ...(c.spreadBp !== undefined ? { spread_bp: c.spreadBp } : {}),
     })),
   };
+  const extra = (r: { c: Curve; p: Curve["points"][number] }) => r.c.path?.[r.p[0]];
+  const stepCols = (["s25", "s50"] as const).flatMap((k) =>
+    (["lo_bp", "p_lo", "p_hi"] as const).map((name, i) => ({
+      name: `step${k.slice(1)}_${name}`,
+      type: "f64" as const,
+      values: rows.map((r) => extra(r)?.[k]?.[i] ?? null),
+    })),
+  );
   return encodeTable(
     [
       { name: "curve_id", type: "utf8", values: rows.map((r) => r.c.id) },
@@ -74,6 +88,11 @@ function ratesBuffer(key: string, curves: Curve[], policy: { rate?: number; labe
       { name: "value", type: "f64", values: rows.map((r) => r.p[2]) },
       { name: "date", type: "utf8", values: rows.map((r) => r.p[3] ?? null) },
       { name: "change_bp", type: "f64", values: rows.map((r) => r.p[4] ?? null) },
+      { name: "move_bp", type: "f64", values: rows.map((r) => extra(r)?.move ?? null) },
+      { name: "prem_bp", type: "f64", values: rows.map((r) => extra(r)?.prem ?? null) },
+      { name: "note", type: "utf8", values: rows.map((r) => extra(r)?.note ?? null) },
+      { name: "prem_note", type: "utf8", values: rows.map((r) => extra(r)?.premNote ?? null) },
+      ...stepCols,
     ],
     { "sentinel.status": JSON.stringify(status), ...(personal ? { "sentinel.use_class": "personal_use" } : {}) },
   );
@@ -283,10 +302,66 @@ describe("WIRP", () => {
     expect(text()).toContain("Selic target: 14.25%");
     expect(text()).toContain("Market-implied (%)");
     expect(cells()).toEqual([
-      ["R8/2026", "2026-12-09", "14.25", "0", "14.25", "0"],
-      ["R1/2027", "2027-01-27", "—", "—", "13.75", "−50"],
+      ["R8/2026", "2026-12-09", "14.25", "0", "—", "—", "14.25", "0"],
+      ["R1/2027", "2027-01-27", "—", "—", "—", "—", "13.75", "−50"],
     ]);
     expect(text()).toContain("Personal use");
+  });
+
+  const pathCurves = (): Curve[] => [
+    {
+      id: "market",
+      label: "Market-implied Selic (DI1 bootstrap)",
+      personal: true,
+      points: [
+        ["R8/2026", 0.03, 14.25, "2026-12-09", 0],
+        ["R1/2027", 0.12, 14.0, "2027-01-27", -25],
+        ["R2/2027", 0.25, 13.6, "2027-03-17", -65],
+        ["R3/2027", 0.4, null, "2027-04-28", null],
+      ],
+      path: {
+        "R8/2026": { move: 0, prem: 0, s25: [0, 1, 0], s50: [0, 1, 0] },
+        "R1/2027": { move: -25, prem: 25, s25: [-25, 1, 0], s50: [-50, 0.5, 0.5] },
+        "R2/2027": { move: -40, premNote: "STALE_SURVEY", s25: [-50, 0.4, 0.6], s50: [-50, 0.8, 0.2] },
+        "R3/2027": { note: "NO_VERTEX_AFTER_MEETING", premNote: "TARGET_INDETERMINATE" },
+      },
+      hypotheses: ["H1: Expectations hypothesis", "H2: Constant CDI − Selic target spread", "H9: The Focus median is a point expectation"],
+      spreadBp: -10,
+    },
+    { id: "survey", label: "BCB Focus survey (median)", points: [["R8/2026", 0.03, 14.25, "2026-12-09", 0], ["R1/2027", 0.12, 13.75, "2027-01-27", -50]] },
+  ];
+
+  it("BR: the Copom-implied path with moves, step odds on a 25 / 50 bp grid and the hypotheses", async () => {
+    const hub = hubOf(() => ratesBuffer("WIRP.BR", pathCurves(), { rate: 14.25, label: "Selic target" }, true));
+    mount(ctxOf(hub, "WIRP"));
+    await settle();
+    expect(cells()).toEqual([
+      ["R8/2026", "2026-12-09", "14.25", "0", "0", "0 100%", "14.25", "0"],
+      ["R1/2027", "2027-01-27", "14.00", "−25", "−25", "−25 100%", "13.75", "−50"],
+      ["R2/2027", "2027-03-17", "13.60", "−65", "−40", "−50 40% · −25 60%", "—", "—"],
+      ["R3/2027", "2027-04-28", "—", "—", "—", "no DI1 contract after this meeting", "—", "—"],
+    ]);
+    expect(text()).toContain("Odds (25 bp steps)");
+    expect(text()).toContain("CDI − target −10 bp");
+    const hyp = document.querySelector('[data-role="hypotheses"]');
+    expect(hyp?.textContent).toContain("H2: Constant CDI");
+    expect(hyp?.textContent).not.toContain("H9");
+    expect(text()).not.toContain("Premium vs Focus");
+    // The 50 bp grid.
+    const btn = Array.from(document.querySelectorAll('[data-role="step-grid"] button')).find((b) => b.textContent === "50 bp") as HTMLButtonElement;
+    btn.click();
+    await settle();
+    expect(cells().map((r) => r[5])).toEqual(["0 100%", "−50 50% · 0 50%", "−50 80% · 0 20%", "no DI1 contract after this meeting"]);
+  });
+
+  it("WIRP PREM: the premium of the implied target over the Focus median, with its reasons", async () => {
+    const hub = hubOf(() => ratesBuffer("WIRP.BR", pathCurves(), { rate: 14.25, label: "Selic target" }, true));
+    mount(ctxOf(hub, "WIRP", { modifier: "PREM" }));
+    await settle();
+    expect(hub.queries[0]).toMatchObject({ key: "WIRP.BR" });
+    expect(text()).toContain("Premium vs Focus (bp)");
+    expect(cells().map((r) => r[8])).toEqual(["0", "+25", "stale survey", "—"]);
+    expect(document.querySelector('[data-role="hypotheses"]')?.textContent).toContain("H9");
   });
 
   it("US: fed funds futures path without a survey column", async () => {

@@ -144,12 +144,32 @@ export function defaultBenchmark(exchange: string | null): { symbol: string; exc
 export const DATASET_RATES = "rates.curves";
 export type RatesKey = "GC.US" | "GC.BR" | "WIRP.US" | "WIRP.BR";
 
+/** Step grids of the WIRP.BR probabilities (SPEC-0030 H7), bp. */
+export const STEP_GRIDS = [25, 50] as const;
+export type StepGrid = (typeof STEP_GRIDS)[number];
+
+/** Two-point step probabilities on one grid: lower point (bp) and P(lower), P(lower + grid). */
+export interface StepProbs {
+  readonly loBp: number;
+  readonly pLo: number;
+  readonly pHi: number;
+}
+
 export interface RatePoint {
   readonly label: string;
   readonly years: number;
   readonly value: number | null;
   readonly date: string | null;
   readonly changeBp: number | null;
+  /** WIRP.BR path: implied move against the previous meeting, bp. */
+  readonly moveBp: number | null;
+  /** WIRP PREM: implied target − Focus median, bp. */
+  readonly premBp: number | null;
+  /** Host code: why `value` is missing (or `IMPLAUSIBLE_MOVE`). */
+  readonly note: string | null;
+  /** Host code: why `premBp` is missing. */
+  readonly premNote: string | null;
+  readonly steps: Readonly<Record<StepGrid, StepProbs | null>>;
 }
 
 export interface RateCurve {
@@ -162,6 +182,10 @@ export interface RateCurve {
   readonly personalUse: boolean;
   readonly knownAtMs: number | null;
   readonly points: readonly RatePoint[];
+  /** WIRP.BR path: model hypotheses (`H1: …`). */
+  readonly hypotheses: readonly string[];
+  /** WIRP.BR path: CDI − Selic target spread used, bp. */
+  readonly spreadBp: number | null;
 }
 
 export interface Rates {
@@ -207,7 +231,25 @@ export function decodeRates(buffer: ArrayBuffer): Rates {
     const years = cell(col("years")?.get(i));
     if (id === null || label === null || years === null) continue;
     const list = byCurve.get(id) ?? [];
-    list.push({ label, years, value: cell(col("value")?.get(i)), date: jStr(col("date")?.get(i)), changeBp: cell(col("change_bp")?.get(i)) });
+    const steps = {} as Record<StepGrid, StepProbs | null>;
+    for (const g of STEP_GRIDS) {
+      const lo = cell(col(`step${g}_lo_bp`)?.get(i));
+      const pLo = cell(col(`step${g}_p_lo`)?.get(i));
+      const pHi = cell(col(`step${g}_p_hi`)?.get(i));
+      steps[g] = lo !== null && pLo !== null && pHi !== null ? { loBp: lo, pLo, pHi } : null;
+    }
+    list.push({
+      label,
+      years,
+      value: cell(col("value")?.get(i)),
+      date: jStr(col("date")?.get(i)),
+      changeBp: cell(col("change_bp")?.get(i)),
+      moveBp: cell(col("move_bp")?.get(i)),
+      premBp: cell(col("prem_bp")?.get(i)),
+      note: jStr(col("note")?.get(i)),
+      premNote: jStr(col("prem_note")?.get(i)),
+      steps,
+    });
     byCurve.set(id, list);
   }
   const curvesJson = Array.isArray(status["curves"]) ? (status["curves"] as unknown[]) : [];
@@ -229,6 +271,8 @@ export function decodeRates(buffer: ArrayBuffer): Rates {
       personalUse: j["personal_use"] === true,
       knownAtMs: Number.isFinite(knownMs) ? knownMs : null,
       points: byCurve.get(id) ?? [],
+      hypotheses: Array.isArray(j["hypotheses"]) ? (j["hypotheses"] as unknown[]).filter((x): x is string => typeof x === "string") : [],
+      spreadBp: jNum(j["spread_bp"]),
     });
   }
   return {
@@ -276,8 +320,16 @@ export interface WirpRow {
   readonly date: string | null;
   readonly implied: number | null;
   readonly impliedBp: number | null;
+  /** Implied move at this meeting (WIRP.BR path), bp. */
+  readonly moveBp: number | null;
+  readonly steps: Readonly<Record<StepGrid, StepProbs | null>>;
+  /** Why the implied value is missing, or `IMPLAUSIBLE_MOVE`. */
+  readonly note: string | null;
   readonly survey: number | null;
   readonly surveyBp: number | null;
+  /** WIRP PREM, bp, and why it is missing. */
+  readonly premBp: number | null;
+  readonly premNote: string | null;
 }
 
 /** WIRP rows by meeting: `market` curve points joined with `survey` points on the meeting label. */
@@ -297,10 +349,29 @@ export function wirpRows(rates: Rates): WirpRow[] {
       date: m?.date ?? s?.date ?? l.date,
       implied: m?.value ?? null,
       impliedBp: m?.changeBp ?? null,
+      moveBp: m?.moveBp ?? null,
+      steps: m?.steps ?? { 25: null, 50: null },
+      note: m?.note ?? null,
       survey: s?.value ?? null,
       surveyBp: s?.changeBp ?? null,
+      premBp: m?.premBp ?? null,
+      premNote: m?.premNote ?? null,
     };
   });
+}
+
+/**
+ * Two-point step probabilities as text: `−25 bp 100%`, or `−50 40% · −25 60%` (lower point first).
+ * Null without probabilities.
+ */
+export function stepText(p: StepProbs | null, grid: StepGrid): string | null {
+  if (p === null) return null;
+  const pt = (bp: number): string => (Math.round(bp) === 0 ? "0" : `${bp > 0 ? "+" : "−"}${Math.abs(Math.round(bp))}`);
+  const pc = (x: number): string => `${Math.round(x * 100)}%`;
+  const hi = p.loBp + grid;
+  if (p.pHi <= 0) return `${pt(p.loBp)} ${pc(1)}`;
+  if (p.pLo <= 0) return `${pt(hi)} ${pc(1)}`;
+  return `${pt(p.loBp)} ${pc(p.pLo)} · ${pt(hi)} ${pc(p.pHi)}`;
 }
 
 /** A host reason code as plain words. */
@@ -313,6 +384,14 @@ export function reasonWords(reason: string | null): string {
       return "needs your FRED key (KEYS)";
     case "NOT_KNOWN_AS_OF":
       return "not known at this time";
+    case "SPREAD_UNAVAILABLE":
+      return "need the CDI − Selic spread (SGS 4389 / 432), not available yet";
+    case "NO_VERTEX_AFTER_MEETING":
+      return "no DI1 contract after this meeting";
+    case "MULTIPLE_MEETINGS_BETWEEN_VERTICES":
+      return "two meetings between DI1 contracts";
+    case "IMPLAUSIBLE_MOVE":
+      return "implausible move (over 300 bp)";
     case null:
       return "not available";
     default:

@@ -8,9 +8,12 @@
 //!   (compares derived from the scanner's performance columns).
 //! * `GC.BR`: the B3 DI1 futures rates from the personal-use TradingView scanner, one
 //!   point per contract (compares are the same contracts' past rates).
-//! * `WIRP.BR`: market-implied rates after each Copom meeting from DI1 forward rates
-//!   (personal use), and the BCB Focus survey median per meeting (official, keyless),
-//!   against the Selic target (SGS 432).
+//! * `WIRP.BR`: the Copom-implied Selic target after each meeting, bootstrapped from the
+//!   DI1 curve of one session (personal use) with `sentinel_core::rates::copom`
+//!   (SPEC-0030 §4.6: ANBIMA business days, effective date = next business day, CDI −
+//!   target spread from SGS 4389 / 432), with the implied move, the 25 / 50 bp step
+//!   probabilities and the premium over the BCB Focus survey median per meeting
+//!   (`WIRP PREM`; official, keyless), against the Selic target (SGS 432).
 //! * `WIRP.US`: market-implied effective fed funds after each FOMC meeting from the CBOT
 //!   30-day fed funds futures (personal use), chained month by month, against the FRED
 //!   effective rate and target range when a key is present.
@@ -23,10 +26,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use jiff::civil::Date;
+use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, ToSpan};
+use sentinel_core::calendar::Anbima;
 use sentinel_core::provider::DataProvider;
+use sentinel_core::rates::copom;
 use sentinel_core::shp1::{
-    IndexRowState, MonitorSourceDto, RateCurveDto, RatePointDto, RatesReq, RatesResp,
+    IndexRowState, MonitorSourceDto, RateCurveDto, RatePointDto, RateStepDto, RatesReq, RatesResp,
     INVALID_ARGUMENT, MAX_RATE_POINTS, MISSING_CREDENTIAL, NO_SOURCE, STORAGE, VAULT_LOCKED,
 };
 use sentinel_core::{DataHubTopic, ProviderId, ProviderRequest, SeriesId};
@@ -55,8 +61,17 @@ const CREDENTIAL_RETRY: SignedDuration = SignedDuration::from_secs(15);
 const COLD_WAIT: Duration = Duration::from_secs(8);
 /// The source answered with nothing usable.
 const NO_DATA: &str = "NO_DATA";
-/// Average spread of the overnight DI (CDI) under the Selic target, percentage points.
-pub const CDI_SELIC_SPREAD: f64 = 0.10;
+/// `WIRP.BR` market curve label (the DI1 data is personal use; the source badge says so).
+const MARKET_BR: &str = "Market-implied Selic (DI1 bootstrap)";
+/// A session or meeting date outside the ANBIMA calendar.
+const CALENDAR_OUT_OF_COVERAGE: &str = "CALENDAR_OUT_OF_COVERAGE";
+/// Fewer than three CDI / Selic target pairs before the session (SPEC-0030 H2): no
+/// default spread is assumed.
+const SPREAD_UNAVAILABLE: &str = "SPREAD_UNAVAILABLE";
+/// No Selic target in force on the DI1 session.
+const NO_TARGET_FOR_SESSION: &str = "NO_TARGET_FOR_SESSION";
+/// The meeting's implied move exceeds `copom::MAX_MOVE_BP` (no probabilities).
+const IMPLAUSIBLE_MOVE: &str = "IMPLAUSIBLE_MOVE";
 
 /// FRED Treasury constant maturities: `(label, series, years)`.
 pub const UST_FRED: [(&str, &str, f64); 11] = [
@@ -107,7 +122,7 @@ enum Src {
     TvDi1,
     /// TradingView 30-day fed funds chain.
     TvZq,
-    /// BCB SGS 432 and the Focus Selic medians per meeting.
+    /// BCB SGS 432 and 4389 and the Focus Selic medians per meeting.
     Bcb,
 }
 
@@ -204,6 +219,8 @@ fn missing_curve(id: &str, label: &str, state: IndexRowState, reason: &str) -> R
         date: None,
         source: source_dto(state, Some(reason), None, false, None),
         points: Vec::new(),
+        hypotheses: Vec::new(),
+        spread_bp: None,
     }
 }
 
@@ -463,6 +480,12 @@ impl RatesService {
                     "bcb.sgs.432".to_owned(),
                     fetch_bcb(&bcb, "bcb.sgs.432", start, today, now).await,
                 );
+                // The CDI of the last business days, for the CDI − target spread (H2).
+                let cdi_start = today.checked_sub(31.days()).unwrap_or(today);
+                out.insert(
+                    "bcb.sgs.4389".to_owned(),
+                    fetch_bcb(&bcb, "bcb.sgs.4389", cdi_start, today, now).await,
+                );
                 let focus_start = today.checked_sub(45.days()).unwrap_or(today);
                 for (meeting, _) in copom_meetings(now).into_iter().take(8) {
                     let id = format!("bcb.focus.selic.{}r{}", meeting.0, meeting.1);
@@ -577,10 +600,26 @@ async fn fetch_bcb(
         .collect())
 }
 
-/// Copom meetings decided after `after`, oldest first, as `((year, number), date)`. The
+/// Copom meetings decided after `after`, oldest first, as `((year, number), date)`.
+fn copom_meetings(after: Timestamp) -> Vec<((i16, u8), Date)> {
+    copom_all()
+        .into_iter()
+        .filter(|(_, t, _)| *t > after)
+        .map(|(id, _, date)| (id, date))
+        .collect()
+}
+
+/// End of the published Copom schedule: the curated calendar lists every meeting of its
+/// last year, so it covers up to 1 January of the year after.
+fn copom_coverage_end() -> Option<Date> {
+    let last = copom_all().last().map(|(_, _, d)| d.year())?;
+    Date::new(last.checked_add(1)?, 1, 1).ok()
+}
+
+/// Every curated Copom meeting, oldest first, as `((year, number), instant, date)`. The
 /// number is the meeting's rank in its year: the curated calendar lists every meeting of
 /// a year it covers in full, and the last meeting of a partly listed year is the 8th.
-fn copom_meetings(after: Timestamp) -> Vec<((i16, u8), Date)> {
+fn copom_all() -> Vec<((i16, u8), Timestamp, Date)> {
     let mut all: Vec<(Timestamp, Date)> = CB_CALENDAR
         .iter()
         .filter(|e| e.bank == "BCB" && e.kind == "decision")
@@ -600,8 +639,8 @@ fn copom_meetings(after: Timestamp) -> Vec<((i16, u8), Date)> {
         let Ok(number) = u8::try_from(8usize.saturating_sub(later_same_year)) else {
             continue;
         };
-        if *t > after && number >= 1 {
-            out.push(((year, number), *date));
+        if number >= 1 {
+            out.push(((year, number), *t, *date));
         }
     }
     out
@@ -740,6 +779,7 @@ impl View<'_> {
                             value: p.map(|p| p.value),
                             date: p.map(|p| p.date.to_string()),
                             change_bp: None,
+                            ..Default::default()
                         }
                     })
                     .collect();
@@ -749,6 +789,8 @@ impl View<'_> {
                     date: Some(target.to_string()),
                     source: source_dto(IndexRowState::Eod, None, Some("fred_alfred"), false, known),
                     points,
+                    hypotheses: Vec::new(),
+                    spread_bp: None,
                 });
             }
             return resp;
@@ -783,6 +825,7 @@ impl View<'_> {
                                 value,
                                 date: None,
                                 change_bp: None,
+                                ..Default::default()
                             }
                         })
                         .collect()
@@ -830,6 +873,8 @@ impl View<'_> {
                     Some(captured),
                 ),
                 points: curve(k.checked_sub(1)),
+                hypotheses: Vec::new(),
+                spread_bp: None,
             });
         }
     }
@@ -888,6 +933,7 @@ impl View<'_> {
                                 value,
                                 date: Some(expiry.to_string()),
                                 change_bp: None,
+                                ..Default::default()
                             }
                         })
                         .collect()
@@ -912,50 +958,11 @@ impl View<'_> {
         );
         let meetings = copom_meetings(self.as_of);
         let base = target.map(|p| p.value);
-        // Market: the DI1 forward over the first contract period starting after each
-        // meeting, as a Selic-equivalent (the CDI trades ~10 bp under the target).
+        // Market: the Copom-implied Selic path bootstrapped from the DI1 curve.
         let market = match (self.personal, self.di1()) {
-            (false, _) => missing_curve(
-                "market",
-                "Market-implied (DI1)",
-                IndexRowState::Unavailable,
-                NO_SOURCE,
-            ),
-            (true, Err((state, code))) => {
-                missing_curve("market", "Market-implied (DI1)", state, code)
-            }
-            (true, Ok((rows, captured))) => {
-                let fwd = di1_forwards(&rows, self.today);
-                let points = meetings
-                    .iter()
-                    .map(|((year, n), date)| {
-                        let value = fwd
-                            .iter()
-                            .find(|(start, _, _)| *start > *date)
-                            .map(|(_, _, f)| f + CDI_SELIC_SPREAD);
-                        RatePointDto {
-                            label: format!("R{n}/{year}"),
-                            years: years_between(self.today, *date),
-                            value,
-                            date: Some(date.to_string()),
-                            change_bp: value.zip(base).map(|(v, b)| (v - b) * 100.0),
-                        }
-                    })
-                    .collect();
-                RateCurveDto {
-                    id: "market".to_owned(),
-                    label: "Market-implied (DI1)".to_owned(),
-                    date: Some(utc_date(captured).to_string()),
-                    source: source_dto(
-                        IndexRowState::Live,
-                        None,
-                        Some("tradingview"),
-                        true,
-                        Some(captured),
-                    ),
-                    points,
-                }
-            }
+            (false, _) => missing_curve("market", MARKET_BR, IndexRowState::Unavailable, NO_SOURCE),
+            (true, Err((state, code))) => missing_curve("market", MARKET_BR, state, code),
+            (true, Ok((rows, captured))) => self.br_path(&rows, captured),
         };
         resp.curves.push(market);
         // Survey: the latest Focus median per meeting.
@@ -975,6 +982,7 @@ impl View<'_> {
                     value,
                     date: Some(date.to_string()),
                     change_bp: value.zip(base).map(|(v, b)| (v - b) * 100.0),
+                    ..Default::default()
                 }
             })
             .collect();
@@ -985,6 +993,8 @@ impl View<'_> {
                 date: known.map(|k| utc_date(k).to_string()),
                 source: source_dto(IndexRowState::Eod, None, Some("bcb"), false, known),
                 points,
+                hypotheses: Vec::new(),
+                spread_bp: None,
             }
         } else {
             let (state, code) = self.missing_reason(Src::Bcb);
@@ -1005,6 +1015,142 @@ impl View<'_> {
         };
         resp.curves.push(survey);
         resp
+    }
+
+    /// `WIRP.BR` market curve: the Copom-implied Selic target per meeting (SPEC-0030
+    /// §4.6) from the DI1 session of `captured`, with the implied moves, the step
+    /// probabilities and the Focus premium (`WIRP PREM`). A whole-path failure is the
+    /// curve's reason; a meeting the solver cannot price carries its own `note`.
+    fn br_path(&self, rows: &[Quote], captured: Timestamp) -> RateCurveDto {
+        let fail =
+            |code: &str| missing_curve("market", MARKET_BR, IndexRowState::Unavailable, code);
+        let Ok(tz) = TimeZone::get("America/Sao_Paulo") else {
+            return fail(CALENDAR_OUT_OF_COVERAGE);
+        };
+        let local = tz.to_datetime(captured);
+        let Ok(d0) = copom::session_of(local.date(), local.hour()) else {
+            return fail(CALENDAR_OUT_OF_COVERAGE);
+        };
+        if let Got::Missing(state, code) = self.get(Src::Bcb) {
+            return missing_curve("market", MARKET_BR, state, code);
+        }
+        // Official inputs as known at the request's cutoff (D3).
+        let series = |id: &str| -> Result<Vec<(Date, f64)>, &'static str> {
+            self.points(Src::Bcb, id)
+                .map(|p| p.iter().map(|p| (p.date, p.value)).collect())
+        };
+        let target = match series("bcb.sgs.432") {
+            Ok(v) => v,
+            Err(code) => return fail(code),
+        };
+        let Some(target_0) = target.iter().rev().find(|(d, _)| *d <= d0).map(|p| p.1) else {
+            return fail(NO_TARGET_FOR_SESSION);
+        };
+        let cdi = match series("bcb.sgs.4389") {
+            Ok(v) => v,
+            Err(NOT_KNOWN_AS_OF) => return fail(NOT_KNOWN_AS_OF),
+            Err(_) => Vec::new(),
+        };
+        let spread = match copom::spread_bp(d0, &cdi, &target) {
+            Ok(s) => s,
+            Err(copom::SpreadError::InsufficientPairs { .. }) => return fail(SPREAD_UNAVAILABLE),
+            Err(copom::SpreadError::Calendar(_)) => return fail(CALENDAR_OUT_OF_COVERAGE),
+        };
+        // H3: the scheduled meetings decided on or after the session; vertices beyond the
+        // published schedule are left out.
+        let horizon = copom_coverage_end().and_then(|end| Anbima::business_days(d0, end).ok());
+        let mut meetings = Vec::new();
+        for (id, _, decision) in copom_all() {
+            if decision < d0 {
+                continue;
+            }
+            let du = copom::effective_date(decision)
+                .and_then(|effective| Anbima::business_days(d0, effective));
+            let Ok(du) = du else {
+                return fail(CALENDAR_OUT_OF_COVERAGE);
+            };
+            meetings.push((id, decision, du));
+        }
+        meetings.truncate(MAX_RATE_POINTS);
+        let vertices = rows
+            .iter()
+            .filter_map(|q| {
+                let du = Anbima::business_days(d0, q.expiry?).ok()?;
+                Some(copom::Vertex { du, rate: q.close? })
+            })
+            .collect();
+        let input = copom::PathInput {
+            vertices,
+            meetings: meetings.iter().map(|m| m.2).collect(),
+            target_0,
+            spread_bp: spread.bp,
+            horizon_du: horizon,
+        };
+        let path = match copom::implied_path(&input) {
+            Ok(p) => p,
+            Err(e) => return fail(e.code()),
+        };
+        let points = meetings
+            .iter()
+            .zip(&path.meetings)
+            .map(|(((year, n), decision, _), m)| {
+                let solved = m.result.as_ref().ok();
+                let implied = solved.map(|s| s.target);
+                // `WIRP PREM`: the latest Focus median known at the cutoff (D3).
+                let survey = self
+                    .latest(Src::Bcb, &format!("bcb.focus.selic.{year}r{n}"))
+                    .map(|p| (p.date, p.value));
+                let prem = copom::prem_bp(implied, survey, d0);
+                let note = match &m.result {
+                    Err(reason) => Some(reason.code().to_owned()),
+                    Ok(s) if s.implausible => Some(IMPLAUSIBLE_MOVE.to_owned()),
+                    Ok(_) => None,
+                };
+                RatePointDto {
+                    label: format!("R{n}/{year}"),
+                    years: years_between(self.today, *decision),
+                    value: implied,
+                    date: Some(decision.to_string()),
+                    change_bp: implied.map(|v| (v - target_0) * 100.0),
+                    move_bp: solved.and_then(|s| s.move_bp),
+                    steps: solved
+                        .map(|s| {
+                            s.steps
+                                .iter()
+                                .map(|t| RateStepDto {
+                                    grid_bp: t.grid_bp,
+                                    lo_bp: t.lo_bp,
+                                    p_lo: t.p_lo,
+                                    p_hi: t.p_hi,
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                    prem_bp: prem.ok(),
+                    note,
+                    prem_note: prem.err().map(|r| r.code().to_owned()),
+                }
+            })
+            .collect();
+        RateCurveDto {
+            id: "market".to_owned(),
+            label: MARKET_BR.to_owned(),
+            date: Some(d0.to_string()),
+            source: source_dto(
+                IndexRowState::Live,
+                None,
+                Some("tradingview"),
+                true,
+                Some(captured),
+            ),
+            points,
+            hypotheses: copom::HYPOTHESES
+                .iter()
+                .chain(std::iter::once(&copom::PREM_HYPOTHESIS))
+                .map(|(id, text)| format!("{id}: {text}"))
+                .collect(),
+            spread_bp: Some(spread.bp),
+        }
     }
 
     // --------------------------------------------------------------------- WIRP.US
@@ -1060,6 +1206,7 @@ impl View<'_> {
                         value,
                         date: Some(date.to_string()),
                         change_bp: value.zip(base).map(|(v, b)| (v - b) * 100.0),
+                        ..Default::default()
                     })
                     .collect();
                 RateCurveDto {
@@ -1074,40 +1221,14 @@ impl View<'_> {
                         Some(captured),
                     ),
                     points,
+                    hypotheses: Vec::new(),
+                    spread_bp: None,
                 }
             }
         };
         resp.curves.push(curve);
         resp
     }
-}
-
-/// DI1 forward rates between consecutive maturities: `(period start, period end, rate %)`.
-/// Business days are approximated as calendar days × 252 / 365.25 (compounded 252).
-fn di1_forwards(rows: &[Quote], today: Date) -> Vec<(Date, Date, f64)> {
-    let t = |d: Date| years_between(today, d);
-    let mut out = Vec::new();
-    let mut prev: Option<(Date, f64)> = None;
-    for q in rows {
-        let (Some(expiry), Some(rate)) = (q.expiry, q.close) else {
-            continue;
-        };
-        let growth = (1.0 + rate / 100.0).powf(t(expiry));
-        match prev {
-            None => out.push((today, expiry, rate)),
-            Some((start, prev_growth)) => {
-                let span = t(expiry) - t(start);
-                if span > 0.0 && prev_growth > 0.0 {
-                    let f = ((growth / prev_growth).powf(1.0 / span) - 1.0) * 100.0;
-                    if f.is_finite() {
-                        out.push((start, expiry, f));
-                    }
-                }
-            }
-        }
-        prev = Some((expiry, growth));
-    }
-    out
 }
 
 /// The implied effective fed funds rate after each meeting (CME-style month chaining):
@@ -1195,25 +1316,5 @@ mod tests {
         assert_eq!(path.len(), 2);
         assert!((path[0].1.unwrap() - 3.75).abs() < 1e-9);
         assert!((path[1].1.unwrap() - 3.5).abs() < 1e-9);
-    }
-
-    #[test]
-    fn di1_forwards_recover_a_step() {
-        let today = Date::new(2026, 12, 9).unwrap();
-        let e1 = Date::new(2027, 6, 1).unwrap();
-        let e2 = Date::new(2027, 12, 1).unwrap();
-        let t1 = years_between(today, e1);
-        let t2 = years_between(today, e2);
-        // 14 % to e1, then 12 % from e1 to e2.
-        let r2 = ((1.14f64.powf(t1) * 1.12f64.powf(t2 - t1)).powf(1.0 / t2) - 1.0) * 100.0;
-        let q = |e: Date, r: f64| Quote {
-            symbol: "X".into(),
-            close: Some(r),
-            expiry: Some(e),
-            perf: [None; 3],
-        };
-        let f = di1_forwards(&[q(e1, 14.0), q(e2, r2)], today);
-        assert!((f[0].2 - 14.0).abs() < 1e-9);
-        assert!((f[1].2 - 12.0).abs() < 1e-6, "{}", f[1].2);
     }
 }

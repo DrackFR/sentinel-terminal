@@ -8,9 +8,12 @@
 //!   reason, source, `personal_use`, `known_at`, `forming`, `interval`, `exchange_tz`).
 //!   Display-only bars: nothing is stored.
 //! - `rates.curves` (key `GC.US` | `GC.BR` | `WIRP.US` | `WIRP.BR`): one row per point
-//!   (`curve_id`, `label`, `years`, `value`, `date`, `change_bp`); the per-curve state and the
-//!   policy rate ride `sentinel.status` (JSON `{key, refreshing, policy_rate, policy_label,
-//!   policy_source, curves: [...]}`).
+//!   (`curve_id`, `label`, `years`, `value`, `date`, `change_bp`, and for the `WIRP.BR`
+//!   Copom path of SPEC-0030 `move_bp`, `prem_bp`, `note`, `prem_note`, `step25_lo_bp`,
+//!   `step25_p_lo`, `step25_p_hi`, `step50_lo_bp`, `step50_p_lo`, `step50_p_hi`); the
+//!   per-curve state (plus `hypotheses` and `spread_bp`) and the policy rate ride
+//!   `sentinel.status` (JSON `{key, refreshing, policy_rate, policy_label, policy_source,
+//!   curves: [...]}`).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -238,6 +241,12 @@ pub fn rates_batch(resp: &RatesResp) -> Result<RecordBatch, IpcError> {
     let mut value = Vec::new();
     let mut date: Vec<Option<&str>> = Vec::new();
     let mut change = Vec::new();
+    let mut move_bp = Vec::new();
+    let mut prem = Vec::new();
+    let mut note: Vec<Option<&str>> = Vec::new();
+    let mut prem_note: Vec<Option<&str>> = Vec::new();
+    // Per grid (25, 50 bp): lower point, P(lower), P(upper).
+    let mut steps: [[Vec<Option<f64>>; 3]; 2] = Default::default();
     for c in &resp.curves {
         for p in &c.points {
             curve_id.push(&c.id);
@@ -246,6 +255,16 @@ pub fn rates_batch(resp: &RatesResp) -> Result<RecordBatch, IpcError> {
             value.push(p.value);
             date.push(p.date.as_deref());
             change.push(p.change_bp);
+            move_bp.push(p.move_bp);
+            prem.push(p.prem_bp);
+            note.push(p.note.as_deref());
+            prem_note.push(p.prem_note.as_deref());
+            for (grid, cols) in [25.0, 50.0].iter().zip(steps.iter_mut()) {
+                let s = p.steps.iter().find(|s| (s.grid_bp - grid).abs() < 1e-9);
+                cols[0].push(s.map(|s| s.lo_bp));
+                cols[1].push(s.map(|s| s.p_lo));
+                cols[2].push(s.map(|s| s.p_hi));
+            }
         }
     }
     let curves: Vec<serde_json::Value> = resp
@@ -259,6 +278,12 @@ pub fn rates_batch(resp: &RatesResp) -> Result<RecordBatch, IpcError> {
                 "date".into(),
                 c.date.clone().map_or(serde_json::Value::Null, Into::into),
             );
+            if !c.hypotheses.is_empty() {
+                v.insert("hypotheses".into(), c.hypotheses.clone().into());
+            }
+            if let Some(s) = c.spread_bp {
+                v.insert("spread_bp".into(), s.into());
+            }
             serde_json::Value::Object(v)
         })
         .collect();
@@ -274,26 +299,41 @@ pub fn rates_batch(resp: &RatesResp) -> Result<RecordBatch, IpcError> {
         .curves
         .iter()
         .any(|c| c.source.personal_use && c.points.iter().any(|p| p.value.is_some()));
-    batch(
-        vec![
-            Field::new("curve_id", DataType::Utf8, false),
-            Field::new("label", DataType::Utf8, false),
-            Field::new("years", DataType::Float64, false),
-            Field::new("value", DataType::Float64, true),
-            Field::new("date", DataType::Utf8, true),
-            Field::new("change_bp", DataType::Float64, true),
-        ],
-        vec![
-            Arc::new(StringArray::from(curve_id)),
-            Arc::new(StringArray::from(label)),
-            Arc::new(Float64Array::from(years)),
-            Arc::new(Float64Array::from(value)),
-            Arc::new(StringArray::from(date)),
-            Arc::new(Float64Array::from(change)),
-        ],
-        status.to_string(),
-        personal,
-    )
+    let mut fields = vec![
+        Field::new("curve_id", DataType::Utf8, false),
+        Field::new("label", DataType::Utf8, false),
+        Field::new("years", DataType::Float64, false),
+        Field::new("value", DataType::Float64, true),
+        Field::new("date", DataType::Utf8, true),
+        Field::new("change_bp", DataType::Float64, true),
+        Field::new("move_bp", DataType::Float64, true),
+        Field::new("prem_bp", DataType::Float64, true),
+        Field::new("note", DataType::Utf8, true),
+        Field::new("prem_note", DataType::Utf8, true),
+    ];
+    let mut arrays: Vec<ArrayRef> = vec![
+        Arc::new(StringArray::from(curve_id)),
+        Arc::new(StringArray::from(label)),
+        Arc::new(Float64Array::from(years)),
+        Arc::new(Float64Array::from(value)),
+        Arc::new(StringArray::from(date)),
+        Arc::new(Float64Array::from(change)),
+        Arc::new(Float64Array::from(move_bp)),
+        Arc::new(Float64Array::from(prem)),
+        Arc::new(StringArray::from(note)),
+        Arc::new(StringArray::from(prem_note)),
+    ];
+    for (grid, cols) in ["25", "50"].iter().zip(steps) {
+        for (name, col) in ["lo_bp", "p_lo", "p_hi"].iter().zip(cols) {
+            fields.push(Field::new(
+                format!("step{grid}_{name}"),
+                DataType::Float64,
+                true,
+            ));
+            arrays.push(Arc::new(Float64Array::from(col)));
+        }
+    }
+    batch(fields, arrays, status.to_string(), personal)
 }
 
 /// Serves `rates.curves` through the host.
@@ -429,11 +469,16 @@ mod tests {
                     value: Some(4.1),
                     date: Some("2026-12-07".into()),
                     change_bp: None,
+                    ..Default::default()
                 }],
+                hypotheses: Vec::new(),
+                spread_bp: None,
             }],
         };
         let b = rates_batch(&resp).unwrap();
         assert_eq!(b.num_rows(), 1);
+        assert_eq!(b.num_columns(), 16);
+        assert_eq!(b.schema().field(15).name(), "step50_p_hi");
         assert!(b.schema().metadata().get(USE_CLASS_METADATA_KEY).is_none());
         let status: serde_json::Value =
             serde_json::from_str(b.schema().metadata().get(STATUS_METADATA_KEY).unwrap()).unwrap();

@@ -3541,8 +3541,20 @@ impl RatesReq {
     }
 }
 
+/// Two-point step probabilities of a `WIRP.BR` meeting on one grid (SPEC-0030 H7).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RateStepDto {
+    /// 25 or 50 bp.
+    pub grid_bp: f64,
+    /// Lower grid point, bp (the upper one is `lo_bp + grid_bp`).
+    pub lo_bp: f64,
+    pub p_lo: f64,
+    pub p_hi: f64,
+}
+
 /// One point of a curve: a tenor (`GC`) or a meeting (`WIRP`).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RatePointDto {
     /// `2Y`, `DI1F2028`, `Jan 27 FOMC`, …
@@ -3555,6 +3567,22 @@ pub struct RatePointDto {
     pub date: Option<String>,
     /// `WIRP`: change against the current policy rate, basis points.
     pub change_bp: Option<f64>,
+    /// `WIRP.BR` market path (SPEC-0030 §4.6): implied move at this meeting against the
+    /// previous one, bp.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub move_bp: Option<f64>,
+    /// `WIRP.BR` market path: step probabilities on the 25 and 50 bp grids.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<RateStepDto>,
+    /// `WIRP PREM`: implied target minus the Focus median, bp.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prem_bp: Option<f64>,
+    /// Why `value` is missing (`NO_VERTEX_AFTER_MEETING`, …).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// Why `prem_bp` is missing (`STALE_SURVEY`, …).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prem_note: Option<String>,
 }
 
 /// One curve of a rates answer.
@@ -3568,6 +3596,12 @@ pub struct RateCurveDto {
     pub date: Option<String>,
     pub source: MonitorSourceDto,
     pub points: Vec<RatePointDto>,
+    /// `WIRP.BR` market path: the model hypotheses (`H1: …`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hypotheses: Vec<String>,
+    /// `WIRP.BR` market path: the CDI − Selic target spread used, bp.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spread_bp: Option<f64>,
 }
 
 /// `market.rates` response.
@@ -3597,9 +3631,15 @@ impl RatesResp {
         }
         let ok = finite_all(&[self.policy_rate])
             && self.curves.iter().all(|c| {
-                c.points
-                    .iter()
-                    .all(|p| p.years.is_finite() && finite_all(&[p.value, p.change_bp]))
+                c.points.iter().all(|p| {
+                    p.years.is_finite()
+                        && finite_all(&[p.value, p.change_bp, p.move_bp, p.prem_bp])
+                        && p.steps.iter().all(|s| {
+                            [s.grid_bp, s.lo_bp, s.p_lo, s.p_hi]
+                                .iter()
+                                .all(|v| v.is_finite())
+                        })
+                }) && finite_all(&[c.spread_bp])
             });
         if !ok {
             return Err(wire_error("shp1 rates: non-finite number"));

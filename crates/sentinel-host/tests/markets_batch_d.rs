@@ -435,6 +435,11 @@ mod live {
         match code {
             "432" => json!([{ "data": "01/11/2026", "valor": "14.25" },
                              { "data": "07/12/2026", "valor": "14.25" }]),
+            // CDI 10 bp under the target: the WIRP.BR spread (SPEC-0030 H2).
+            "4389" => json!([{ "data": "02/12/2026", "valor": "14.15" },
+                              { "data": "03/12/2026", "valor": "14.15" },
+                              { "data": "04/12/2026", "valor": "14.15" },
+                              { "data": "07/12/2026", "valor": "14.15" }]),
             _ => json!([]),
         }
     }
@@ -702,7 +707,8 @@ mod live {
     async fn cmd_wirp_implied_policy_paths_from_futures_and_focus() {
         let router = Arc::new(Router::default());
         let t = boot(&router, true, true).await;
-        // Brazil: DI1 forwards (market) and the Focus medians (survey) per Copom meeting.
+        // Brazil: the Copom-implied path bootstrapped from DI1 (market) and the Focus
+        // medians (survey) per Copom meeting. DI1 flat at 14.15 = CDI ⇒ every meeting holds.
         let br = rates(&t, "WIRP.BR", NOW).await;
         near(&br["policy_rate"], 14.25);
         assert_eq!(br["policy_source"], "bcb.sgs.432");

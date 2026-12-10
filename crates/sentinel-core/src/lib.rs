@@ -78,6 +78,7 @@ pub mod portfolio_wire;
 pub mod pricing;
 pub mod provider;
 pub mod quant;
+pub mod rates;
 pub mod rates_br;
 pub mod registry;
 pub mod research_wire;
