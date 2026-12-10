@@ -1,0 +1,31 @@
+/* Quant II pack (PersonalBB parity batch Q). Token variables only; layout is functional, the visual pass comes later. */
+.qq-lanes,
+.qq-rrg {
+  width: 100%;
+  max-width: 640px;
+  font-size: var(--fs-label);
+}
+
+.qq-lanes__label,
+.qq-rrg__label,
+.qq-rrg__quad {
+  fill: var(--text-muted);
+}
+
+.qq-lanes__run { fill: var(--heat-0); }
+.qq-state--bull { fill: var(--heat-p2); }
+.qq-state--sideways,
+.qq-state--sideways1,
+.qq-state--sideways2 { fill: var(--heat-0); }
+.qq-state--bear { fill: var(--heat-n2); }
+.qq-state--crash { fill: var(--heat-n3); }
+
+.qq-rrg__axis { stroke: var(--line); stroke-dasharray: 3 3; }
+.qq-rrg__tail { fill: none; stroke-width: 1.5; }
+.qq-series--1 { stroke: var(--series-1); fill: var(--series-1); }
+.qq-series--2 { stroke: var(--series-2); fill: var(--series-2); }
+.qq-series--3 { stroke: var(--series-3); fill: var(--series-3); }
+.qq-series--4 { stroke: var(--series-4); fill: var(--series-4); }
+.qq-series--5 { stroke: var(--series-5); fill: var(--series-5); }
+.qq-series--6 { stroke: var(--series-6); fill: var(--series-6); }
+path.qq-rrg__tail { fill: none; }

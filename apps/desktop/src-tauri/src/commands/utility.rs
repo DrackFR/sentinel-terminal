@@ -1,8 +1,8 @@
 //! Core navigation and utility bridge (batch F): one control command that forwards an
 //! allow-listed host op (`app.info`, `app.settings`, `user.state`, `alerts.manage`,
 //! `security.search`, `provider.list_status`, and the batch I tools `fields.catalog`,
-//! `market.clock`, `snapshot.manage`, `table.export`, `prices.import`, and the batch M
-//! `company.data`) with its JSON payload and returns the host's JSON answer (company
+//! `market.clock`, `snapshot.manage`, `table.export`, `prices.import`, the batch M
+//! `company.data`, and the batch R `portfolio.write` / `portfolio.board`) with its JSON payload and returns the host's JSON answer (company
 //! tables are capped at 1,000 rows, Rule S3). Rule S4: the host owns the state; this module only validates and routes.
 
 use sentinel_core::shp1::ControlOp;
@@ -12,7 +12,7 @@ use crate::ipc_error::IpcError;
 use crate::state::AppState;
 
 /// Host ops this bridge forwards.
-pub const UTILITY_OPS: [ControlOp; 12] = [
+pub const UTILITY_OPS: [ControlOp; 14] = [
     ControlOp::AppInfo,
     ControlOp::AppSettings,
     ControlOp::UserState,
@@ -25,6 +25,8 @@ pub const UTILITY_OPS: [ControlOp; 12] = [
     ControlOp::TableExport,
     ControlOp::PricesImport,
     ControlOp::CompanyData,
+    ControlOp::PortfolioWrite,
+    ControlOp::PortfolioBoard,
 ];
 
 /// Largest payload accepted (a workspace layout plus envelope).
@@ -80,6 +82,14 @@ mod tests {
         assert_eq!(
             utility_op("company.data").ok(),
             Some(ControlOp::CompanyData)
+        );
+        assert_eq!(
+            utility_op("portfolio.write").ok(),
+            Some(ControlOp::PortfolioWrite)
+        );
+        assert_eq!(
+            utility_op("portfolio.board").ok(),
+            Some(ControlOp::PortfolioBoard)
         );
         for refused in [
             "vault.lock",

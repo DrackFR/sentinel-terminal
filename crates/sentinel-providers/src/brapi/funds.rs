@@ -49,6 +49,10 @@ pub enum FundsEndpoint {
     FundsCrowdingHistory,
     IndexComposition,
     FundsScreener,
+    /// Tesouro Direto titles (batch S `TD`).
+    TreasuryList,
+    /// Tesouro Direto daily rates and PUs.
+    TreasuryHistory,
 }
 
 impl FundsEndpoint {
@@ -70,6 +74,8 @@ impl FundsEndpoint {
             Self::FundsCrowdingHistory => "funds/crowding/history",
             Self::IndexComposition => "indexes/composition",
             Self::FundsScreener => "funds/screener",
+            Self::TreasuryList => "treasury/list",
+            Self::TreasuryHistory => "treasury/indicators/history",
         }
     }
 }

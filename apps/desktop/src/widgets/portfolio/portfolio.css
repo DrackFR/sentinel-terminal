@@ -1,0 +1,88 @@
+/* Portfolio pack (batch R): layout only, typography and colours come from the shared tokens. */
+.pf-view {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 6px 8px;
+  min-height: 0;
+}
+
+.pf-title {
+  font-weight: 600;
+}
+
+.pf-input,
+.pf-select {
+  background: var(--bg-input, transparent);
+  color: inherit;
+  border: 1px solid var(--border, currentColor);
+  padding: 1px 6px;
+}
+
+.pf-input {
+  min-width: 90px;
+}
+
+.pf-key {
+  min-width: 200px;
+}
+
+.pf-input--long {
+  min-width: 320px;
+  min-height: 72px;
+  font-family: var(--font-mono, monospace);
+}
+
+.pf-note,
+.pf-msg {
+  color: var(--text-muted);
+  margin: 0;
+}
+
+.pf-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 8px 8px;
+  border-top: 1px solid var(--border, transparent);
+}
+
+.pf-form__title {
+  cursor: pointer;
+  color: var(--text-muted);
+}
+
+.pf-form__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 6px;
+  padding: 4px 0;
+}
+
+.pf-field {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.pf-field__label {
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+.pf-button {
+  background: transparent;
+  color: inherit;
+  border: 1px solid var(--accent, currentColor);
+  padding: 1px 8px;
+  cursor: pointer;
+}
+
+.pf-status[data-tone="neg"] {
+  color: var(--neg, inherit);
+}
+
+.pf-status[data-tone="pos"] {
+  color: var(--pos, inherit);
+}
