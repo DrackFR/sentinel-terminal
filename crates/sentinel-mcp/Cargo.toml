@@ -7,9 +7,18 @@ rust-version.workspace = true
 publish.workspace = true
 
 # Rule S1: may depend on core and storage; never on providers, squant, llm, extract, desktop, UI
-# crates, HTTP clients or servers.
+# crates, HTTP clients or servers. Parity batch X: it reaches the running host only over the
+# local SHP1 endpoint (pipe/socket), as the Squant role (hmac/sha2/getrandom for the handshake).
 [dependencies]
 sentinel-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+getrandom = "0.4.3"
+hmac = "0.13"
+sha2 = "0.11.3"
+
+[dev-dependencies]
+tempfile = "3.27.0"
 
 [lints]
 workspace = true
