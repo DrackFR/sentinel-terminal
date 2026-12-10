@@ -342,7 +342,12 @@ pub async fn resolve(
     query: &IdentityQueryDto,
 ) -> Result<Option<ResolvedIdentityDto>, IpcError> {
     let first = resolve_once(state, query).await?;
-    if first.is_some() || query.exchange.as_deref().is_some_and(|e| !e.trim().is_empty()) {
+    if first.is_some()
+        || query
+            .exchange
+            .as_deref()
+            .is_some_and(|e| !e.trim().is_empty())
+    {
         return Ok(first);
     }
     let Some(home) = home_exchange(&query.symbol, query.asset_class.as_deref()) else {
