@@ -3,7 +3,7 @@
 // LEI has no reported parent. Every value has a provenance tooltip; missing values render "—".
 import { Button, Chip, KeyValue, Statement } from "../../../ui";
 import { h } from "../../../ui/types";
-import type { Tips } from "./common";
+import type { Shortcut, Tips } from "./common";
 import { type Cell, MISSING } from "./derive";
 
 export interface SnapshotRowDef {
@@ -19,6 +19,8 @@ export interface SnapshotGroupDef {
   readonly collapsed?: true;
   /** Hidden for non-equity asset classes. */
   readonly equityOnly?: true;
+  /** The function the group header links to (v2: an amber function chip in the header band). */
+  readonly fn?: string;
 }
 
 const r = (id: string, label: string): SnapshotRowDef => ({ id, label });
@@ -28,7 +30,7 @@ export const RAIL_TITLE = "SNAPSHOT";
 /** The Snapshot rail: group titles and row labels in the exact §4.3 order. */
 export const SNAPSHOT_GROUPS: readonly SnapshotGroupDef[] = [
   { id: "market", title: "Market info", rows: [r("exchange", "Exchange"), r("currency", "Currency"), r("float", "Float")] },
-  { id: "company", title: "Company stats", equityOnly: true, rows: [r("employees", "Employees"), r("insiders", "Insiders"), r("institutions", "Institutions")] },
+  { id: "company", title: "Company stats", equityOnly: true, fn: "HDS", rows: [r("employees", "Employees"), r("insiders", "Insiders"), r("institutions", "Institutions")] },
   {
     id: "valuation",
     title: "Valuation ratios",
@@ -37,9 +39,10 @@ export const SNAPSHOT_GROUPS: readonly SnapshotGroupDef[] = [
   {
     id: "dividend",
     title: "Dividend & yield",
+    fn: "DVD",
     rows: [r("trl_yld", "Trl Yld"), r("fwd_yld", "Fwd Yld"), r("yld_5y", "5Y Avg Yld"), r("payout", "Payout R"), r("ex_div", "Ex Div Date"), r("div_date", "Div Date")],
   },
-  { id: "risk", title: "Risk & sentiment", rows: [r("beta", "Beta"), r("short", "Short"), r("short_r", "Short R")] },
+  { id: "risk", title: "Risk & sentiment", fn: "BETA", rows: [r("beta", "Beta"), r("short", "Short"), r("short_r", "Short R")] },
   {
     id: "identifiers",
     title: "Identifiers",
@@ -66,7 +69,7 @@ export interface Rail {
   destroy(): void;
 }
 
-export function createRail(tips: Tips): Rail {
+export function createRail(tips: Tips, shortcut?: (code: string) => Shortcut): Rail {
   const el = h("aside", "des-rail");
   el.dataset["region"] = "rail";
   const head = h("div", "des-rail__h");
@@ -114,6 +117,12 @@ export function createRail(tips: Tips): Rail {
       const kv = KeyValue({ groups: [{ title: g.title, rows }], className: "des-kv" });
       parts.push(kv);
       sec.append(kv.el);
+      if (g.fn !== undefined && shortcut !== undefined) {
+        // Drawn over the right end of the group's header band; the caller owns (and destroys) the chip.
+        const fn = h("span", "des-grp__fn");
+        fn.append(shortcut(g.fn).el);
+        sec.append(fn);
+      }
     }
     groups.set(g.id, sec);
     el.append(sec);
