@@ -362,9 +362,9 @@ describe("perf (§5: 100,000-bar Arrow decode < 8.33 ms)", () => {
       b.volume[i] = 1000 + i;
     }
     const buf = encodeOhlcv(b);
-    for (let i = 0; i < 3; i++) decodeOhlcv(buf);
+    for (let i = 0; i < 10; i++) decodeOhlcv(buf);
     const times: number[] = [];
-    for (let r = 0; r < 9; r++) {
+    for (let r = 0; r < 21; r++) {
       const t0 = performance.now();
       const d = decodeOhlcv(buf);
       times.push(performance.now() - t0);

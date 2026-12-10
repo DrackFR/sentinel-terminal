@@ -55,6 +55,7 @@ pub struct HostRuntimeBuilder {
     identity: Option<Arc<dyn HostIdentity>>,
     transport: Option<Arc<dyn HttpTransport>>,
     sources: HashMap<String, Arc<dyn OhlcvSource>>,
+    config_path: Option<PathBuf>,
 }
 
 impl HostRuntimeBuilder {
@@ -68,7 +69,16 @@ impl HostRuntimeBuilder {
             identity: None,
             transport: None,
             sources: HashMap::new(),
+            config_path: None,
         }
+    }
+
+    /// The `host.toml` path the `SET` panel writes (`app.settings`). Unset, the settings
+    /// are read-only.
+    #[must_use]
+    pub fn config_path(mut self, path: PathBuf) -> Self {
+        self.config_path = Some(path);
+        self
     }
 
     /// Test seam: the identity service.
@@ -344,6 +354,8 @@ impl HostRuntimeBuilder {
             Some(macro_gateway(crate::ingest::macro_sync::FRED_ALFRED)?),
             Arc::clone(&vault),
         ));
+        // Batch F: user state, settings, alerts (personal-use quotes) and the finder.
+        let utility_yahoo = market_yahoo.clone();
         // Equities batch C: the same personal-use connectors (one limiter each).
         let equity = Arc::new(crate::market::equity::EquityService::new(
             Arc::clone(&clock),
@@ -401,6 +413,67 @@ impl HostRuntimeBuilder {
                     sentinel_providers::stream::perps::rest::HYPERLIQUID_API,
                 ),
             ),
+        ));
+        // `KALSHI`/`POLY` (SPEC-0021 A7). Kalshi's Developer Agreement limits its data to a
+        // member's own use: it runs only as a personal-use source (its opt-in is granted
+        // for the session while the setting is on, never persisted) and on demand with no
+        // host cache (SPEC-0036 A1). Polymarket's public data is always served.
+        let personal_use = self.config.personal_use_sources_enabled
+            && sentinel_providers::personal::personal_use_allowed();
+        let kalshi = if personal_use {
+            registry.grant_opt_in(OptInGrant {
+                provider: ProviderId::new("kalshi")
+                    .map_err(|_| HostError::Internal("provider id"))?,
+                granted_at: clock.now(),
+            });
+            Some(
+                sentinel_providers::stream::prediction_rest::KalshiRest::new(
+                    registry_gateway("kalshi")?,
+                    sentinel_providers::stream::prediction_rest::KALSHI_API,
+                ),
+            )
+        } else {
+            None
+        };
+        let prediction = Arc::new(crate::market::prediction::PredictionService::new(
+            Arc::clone(&clock),
+            kalshi,
+            Some(
+                sentinel_providers::stream::prediction_rest::PolymarketRest::new(
+                    registry_gateway("polymarket")?,
+                    sentinel_providers::stream::prediction_rest::POLYMARKET_GAMMA,
+                    sentinel_providers::stream::prediction_rest::POLYMARKET_CLOB,
+                ),
+            ),
+        ));
+        // `IPO` (Nasdaq.com calendar, personal use), `HALT` (the official, keyless Nasdaq
+        // Trader RSS; no registry manifest, one polite bucket like the news feeds) and
+        // `TREND` (Yahoo, personal use).
+        let ipo = if personal_use {
+            Some(sentinel_providers::personal::nasdaq::NasdaqIpo::new(
+                personal_gateway("nasdaq")?,
+                sentinel_providers::personal::nasdaq::NASDAQ_API,
+            ))
+        } else {
+            None
+        };
+        let halts = sentinel_providers::official::nasdaq_halts::NasdaqHalts::new(
+            Arc::new(sentinel_providers::HttpGateway::with_transport(
+                Arc::clone(&transport),
+                sentinel_providers::RateLimiter::token_bucket(2, 0.2)
+                    .map_err(|_| HostError::Internal("halts limiter"))?,
+            )),
+            sentinel_providers::official::nasdaq_halts::HALTS_URL,
+        );
+        let events_svc = Arc::new(crate::market::events::EventsService::new(
+            Arc::clone(&clock),
+            ipo,
+            Some(halts),
+            market_yahoo.clone(),
+        ));
+        let security_news = Arc::new(crate::market::news_security::SecurityNewsService::new(
+            Arc::clone(&clock),
+            market_yahoo.clone(),
         ));
         let all_quotes = Arc::new(crate::market::allq::AllQuotesService::new(
             Arc::clone(&clock),
@@ -489,6 +562,19 @@ impl HostRuntimeBuilder {
             Arc::clone(&identity),
         ));
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let utility = Arc::new(crate::utility::UtilityService::new(
+            Arc::clone(&clock),
+            state.clone(),
+            Arc::clone(&identity),
+            utility_yahoo,
+            crate::utility::SettingsFacts {
+                personal_use_effective: self.config.personal_use_sources_enabled,
+                config_path: self.config_path.clone(),
+                data_root: self.storage.data_root.clone(),
+                profile: self.storage.profile().to_string(),
+            },
+        ));
+        utility.spawn_loop(shutdown_rx.clone());
         let ingest = Arc::new(Ingest::new(IngestParts {
             clock: Arc::clone(&clock),
             config: self.config.clone(),
@@ -534,6 +620,10 @@ impl HostRuntimeBuilder {
             fx,
             perp,
             all_quotes,
+            utility,
+            prediction,
+            events_svc,
+            security_news,
             shutdown_tx,
             parquet_root: self.storage.parquet_root.clone(),
             #[cfg(sentinel_has_rosetta)]
@@ -608,10 +698,14 @@ pub struct HostInner {
     pub(crate) fx: Arc<crate::market::fx::FxService>,
     pub(crate) perp: Arc<crate::market::perp::PerpService>,
     pub(crate) all_quotes: Arc<crate::market::allq::AllQuotesService>,
+    pub(crate) prediction: Arc<crate::market::prediction::PredictionService>,
+    pub(crate) events_svc: Arc<crate::market::events::EventsService>,
+    pub(crate) security_news: Arc<crate::market::news_security::SecurityNewsService>,
     pub(crate) news: Arc<crate::market::news::NewsService>,
     pub(crate) cb: Arc<crate::market::cb::CbService>,
     pub(crate) intraday: Arc<crate::market::intraday::IntradayService>,
     pub(crate) rates: Arc<crate::market::rates::RatesService>,
+    pub(crate) utility: Arc<crate::utility::UtilityService>,
     shutdown_tx: watch::Sender<bool>,
     parquet_root: PathBuf,
     #[cfg(sentinel_has_rosetta)]

@@ -181,7 +181,7 @@ impl SyncRequest {
 /// Commands from the handle to the supervisor task.
 #[derive(Debug)]
 pub enum SupervisorCmd {
-    /// `host_restart()`: reset the breaker and try one fresh spawn.
+    /// `host_restart()`: restart a running host, or reset the breaker and try one fresh spawn.
     Restart,
     /// App exit: `host.shutdown`, bounded; replies when done.
     Shutdown(oneshot::Sender<()>),
@@ -572,7 +572,8 @@ impl HostHandle {
         Ok(())
     }
 
-    /// `host_restart()`: asks the supervisor to reset its breaker and spawn once.
+    /// `host_restart()`: stops a running host gracefully and spawns it again (e.g. after a
+    /// settings change), or resets the breaker and spawns once when it is faulted.
     ///
     /// # Errors
     ///

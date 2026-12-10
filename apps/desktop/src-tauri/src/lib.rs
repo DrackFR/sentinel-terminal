@@ -58,6 +58,7 @@ macro_rules! with_control_commands {
                 commands::windows::get_detached_window,
                 commands::windows::list_detached_windows,
                 commands::windows::take_pending_redocks,
+                commands::utility::host_utility_call,
             ],
             runtime: [
                 commands::windows::detach_panel,
@@ -342,7 +343,7 @@ mod tests {
             registered_command_names().len(),
             control.len() + binary.len()
         );
-        assert_eq!(control.len(), 33);
+        assert_eq!(control.len(), 34);
     }
 
     #[test]

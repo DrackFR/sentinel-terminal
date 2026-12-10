@@ -344,6 +344,7 @@ export class DetachedShell {
         clockText: () => clockTime(this.wallClock(), undefined),
         tabTitle: () => "Detached",
         openHelp: (id) => this.openHelp(id),
+        execute: (line) => this.executeInput(line),
         resolveIdentity: (panelId, expectedSymbol, query) => {
           const p = this.layout.getPanel(panelId);
           if (p !== undefined && p.symbol === expectedSymbol) this.resolveIdentityDetached(p, query);

@@ -8,6 +8,7 @@ pub mod byok;
 pub mod datahub;
 pub mod derivs;
 pub mod equity;
+pub mod events;
 pub mod health;
 pub mod host;
 pub mod identity;
@@ -16,6 +17,7 @@ pub mod monitors;
 pub mod personalbb;
 pub mod rates;
 pub mod storage;
+pub mod utility;
 pub mod windows;
 pub mod workspace;
 

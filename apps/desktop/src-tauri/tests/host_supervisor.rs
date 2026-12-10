@@ -238,6 +238,29 @@ async fn spawn_contract_and_bounded_exit() {
     println!("ok spawn_contract_and_bounded_exit");
 }
 
+async fn host_restart_on_a_ready_host_stops_it_and_spawns_again() {
+    let (dir, h) = start("normal");
+    assert!(
+        wait_state(&h, HostStateDto::Ready, Duration::from_secs(10)).await,
+        "{:?}",
+        h.status()
+    );
+    h.restart().await.unwrap();
+    let end = Instant::now() + Duration::from_secs(10);
+    while lines(&dir.path().join("spawns")).len() < 2 && Instant::now() < end {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(lines(&dir.path().join("spawns")).len(), 2);
+    assert_eq!(lines(&dir.path().join("exits")), vec!["shutdown_op"]);
+    assert!(
+        wait_state(&h, HostStateDto::Ready, Duration::from_secs(10)).await,
+        "{:?}",
+        h.status()
+    );
+    h.shutdown(Duration::from_secs(3)).await;
+    println!("ok host_restart_on_a_ready_host_stops_it_and_spawns_again");
+}
+
 async fn closed_stdin_ends_a_host_that_ignores_shutdown() {
     let (dir, h) = start("ignore_shutdown");
     assert!(wait_state(&h, HostStateDto::Ready, Duration::from_secs(10)).await);
@@ -332,11 +355,12 @@ fn main() {
     rt.block_on(async {
         a_missing_binary_is_disabled().await;
         spawn_contract_and_bounded_exit().await;
+        host_restart_on_a_ready_host_stops_it_and_spawns_again().await;
         closed_stdin_ends_a_host_that_ignores_shutdown().await;
         exit_two_faults_without_restart().await;
         five_crashes_fault_and_host_restart_spawns_once_more().await;
         exit_three_is_retried_then_ready().await;
         an_unreachable_host_is_never_a_crash().await;
     });
-    println!("test result: ok. 7 passed; 0 failed (supervisor_spawn_contract)");
+    println!("test result: ok. 8 passed; 0 failed (supervisor_spawn_contract)");
 }

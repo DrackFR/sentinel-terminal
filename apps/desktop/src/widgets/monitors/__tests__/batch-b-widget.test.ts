@@ -197,6 +197,61 @@ describe("TOP / N", () => {
   });
 });
 
+describe("N security news (A7)", () => {
+  it("asks news.security for the panel's host symbol and merges its stories with the personal-use source", async () => {
+    const statusMeta = { "sentinel.status": JSON.stringify({ state: "ok", reason: null, source: "yahoo", personal_use: true, known_at_ms: Date.parse("2026-12-08T11:00:00Z"), refreshing: false }) };
+    const hub = hubOf((q) =>
+      Promise.resolve(
+        q.dataset === "news.security"
+          ? encodeTable(
+              [
+                { name: "id", type: "utf8", values: ["yahoo:s1"] },
+                { name: "published_ns", type: "i64", values: [Date.parse("2026-12-08T10:30:00Z") * 1e6] },
+                { name: "source", type: "utf8", values: ["Example Wire"] },
+                { name: "source_class", type: "utf8", values: ["Wire"] },
+                { name: "headline", type: "utf8", values: ["Petrobras raises output guidance"] },
+                { name: "url", type: "utf8", values: ["https://example.org/s1"] },
+                { name: "tickers", type: "utf8", values: ["PETR4.SA"] },
+                { name: "figis", type: "utf8", values: ["BBG000TEST01"] },
+                { name: "category", type: "utf8", values: ["General"] },
+                { name: "export_class", type: "utf8", values: ["personal_use"] },
+              ],
+              statusMeta,
+            )
+          : q.dataset === "news.backlog"
+            ? encodeTable([
+                { name: "id", type: "utf8", values: [] },
+                { name: "published_ns", type: "i64", values: [] },
+                { name: "headline", type: "utf8", values: [] },
+              ])
+            : encodeTable([
+                { name: "provider", type: "utf8", values: ["bcb_press"] },
+                { name: "channel", type: "utf8", values: ["cb.bcb"] },
+                { name: "state", type: "utf8", values: ["ok"] },
+                { name: "personal_use", type: "bool", values: [false] },
+                { name: "items", type: "u32", values: [0] },
+              ]),
+      ),
+    );
+    const w = mount(ctxOf(hub, "N", { canonicalFigi: "BBG000TEST01", symbolDisplay: "PETR4 BZ" }), host);
+    await settle();
+    const sec = hub.queries.find((q) => q.dataset === "news.security");
+    expect(sec?.key).toBe("PETR4.SA");
+    expect(sec?.params["figi"]).toBe("BBG000TEST01");
+    expect(host.textContent).toContain("Petrobras raises output guidance");
+    expect(host.textContent).toContain("2 of 2 feeds ok");
+    w.unmount();
+  });
+
+  it("TOP never asks news.security", async () => {
+    const hub = demoHub();
+    const w = mount(ctxOf(hub, "TOP", { symbolDisplay: "AAPL US" }), host);
+    await settle();
+    expect(hub.queries.some((q) => q.dataset === "news.security")).toBe(false);
+    w.unmount();
+  });
+});
+
 describe("CENB", () => {
   it("opens the modifier's bank on DEMO data and B cycles to the next bank", async () => {
     const hub = demoHub();

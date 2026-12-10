@@ -8,11 +8,11 @@
 use sentinel_core::shp1::{
     authorize_op, BarsReq, BinarySecretReq, CbSnapshotReq, ClientRole, ControlOp, ControlRequest,
     ControlResponse, CryptoSnapshotReq, DataHubRequestSnapshotDto, DataHubSubscriptionReq,
-    EmptyDto, ErrorPayload, HeatmapReq, HostEvent, IdentityLookupDto, IndexSnapshotReq,
-    IntradayReq, MacroSyncReq, MoversReq, NewsBacklogReq, ProviderSetEnabledReq, ProviderStatusDto,
-    QuotaResetProviderReq, RatesReq, TriggerSyncReq, VaultDeleteSecretReq, VaultMetadataDto,
-    FORBIDDEN_ROLE, INVALID_ARGUMENT, INVALID_CREDENTIAL, NOT_AVAILABLE, PROTOCOL_ERROR, STORAGE,
-    VAULT_LOCKED,
+    EmptyDto, ErrorPayload, EventsReq, HeatmapReq, HostEvent, IdentityLookupDto, IndexSnapshotReq,
+    IntradayReq, MacroSyncReq, MoversReq, NewsBacklogReq, NewsSecurityReq, PredictionReq,
+    ProviderSetEnabledReq, ProviderStatusDto, QuotaResetProviderReq, RatesReq, TriggerSyncReq,
+    VaultDeleteSecretReq, VaultMetadataDto, FORBIDDEN_ROLE, INVALID_ARGUMENT, INVALID_CREDENTIAL,
+    NOT_AVAILABLE, PROTOCOL_ERROR, STORAGE, VAULT_LOCKED,
 };
 use sentinel_core::shp1::{AllQuotesReq, FxSnapshotReq, OptionChainReq, PerpDetailReq};
 use sentinel_core::ProviderId;
@@ -254,6 +254,27 @@ pub(crate) async fn dispatch_json(host: &HostInner, role: ClientRole, json: &str
             },
             Err(reply) => reply,
         },
+        ControlOp::MarketPrediction => match payload::<PredictionReq>(json) {
+            Ok(req) => match host.prediction.query(req).await {
+                Ok(resp) => ok(op, &resp),
+                Err((code, message)) => err(code, message),
+            },
+            Err(reply) => reply,
+        },
+        ControlOp::NewsSecurity => match payload::<NewsSecurityReq>(json) {
+            Ok(req) => match host.security_news.security(req).await {
+                Ok(resp) => ok(op, &resp),
+                Err((code, message)) => err(code, message),
+            },
+            Err(reply) => reply,
+        },
+        ControlOp::MarketEvents => match payload::<EventsReq>(json) {
+            Ok(req) => match host.events_svc.events(req).await {
+                Ok(resp) => ok(op, &resp),
+                Err((code, message)) => err(code, message),
+            },
+            Err(reply) => reply,
+        },
         ControlOp::CbSnapshot => match payload::<CbSnapshotReq>(json) {
             Ok(req) => match host.cb.snapshot(req).await {
                 Ok(resp) => ok(op, &resp),
@@ -344,6 +365,40 @@ pub(crate) async fn dispatch_json(host: &HostInner, role: ClientRole, json: &str
             }
             Err(reply) => reply,
         },
+        ControlOp::AppInfo => match payload::<sentinel_core::utility::AppInfoReq>(json) {
+            Ok(req) => ok(op, &host.utility.app_info(req)),
+            Err(reply) => reply,
+        },
+        ControlOp::AppSettings => match payload::<sentinel_core::utility::AppSettingsReq>(json) {
+            Ok(req) => match host.utility.settings(req).await {
+                Ok(resp) => ok(op, &resp),
+                Err((code, message)) => err(code, message),
+            },
+            Err(reply) => reply,
+        },
+        ControlOp::UserState => match payload::<sentinel_core::utility::UserStateReq>(json) {
+            Ok(req) => match host.utility.user_state(req).await {
+                Ok(resp) => ok(op, &resp),
+                Err((code, message)) => err(code, message),
+            },
+            Err(reply) => reply,
+        },
+        ControlOp::AlertsManage => match payload::<sentinel_core::utility::AlertsReq>(json) {
+            Ok(req) => match host.utility.alerts(req).await {
+                Ok(resp) => ok(op, &resp),
+                Err((code, message)) => err(code, message),
+            },
+            Err(reply) => reply,
+        },
+        ControlOp::SecuritySearch => {
+            match payload::<sentinel_core::utility::SecuritySearchReq>(json) {
+                Ok(req) => match host.utility.search(req).await {
+                    Ok(resp) => ok(op, &resp),
+                    Err((code, message)) => err(code, message),
+                },
+                Err(reply) => reply,
+            }
+        }
         ControlOp::VaultUnlock | ControlOp::VaultPutSecret => {
             protocol_error("secret ops need a binary-secret frame")
         }

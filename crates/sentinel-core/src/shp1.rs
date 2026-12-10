@@ -37,6 +37,7 @@ use crate::error::CoreError;
 use crate::macro_catalog::MacroRegion;
 
 pub use crate::derivs_wire::*;
+pub use crate::events_wire::*;
 
 /// Role of an authenticated `SHP1` client (SPEC-0026 §4.3.4 `ClientRole` RBAC).
 ///
@@ -1240,11 +1241,27 @@ pub enum ControlOp {
     EquitySummary,
     /// `equity.screen` (equities batch C; Desktop only)
     EquityScreen,
+    /// `app.info` (batch F; Desktop only)
+    AppInfo,
+    /// `app.settings` (batch F; Desktop only)
+    AppSettings,
+    /// `user.state` (batch F; Desktop only)
+    UserState,
+    /// `alerts.manage` (batch F; Desktop only)
+    AlertsManage,
+    /// `security.search` (batch F; Desktop only)
+    SecuritySearch,
+    /// `market.prediction` (SPEC-0021 A7; Desktop only)
+    MarketPrediction,
+    /// `news.security` (SPEC-0021 A7; Desktop only)
+    NewsSecurity,
+    /// `market.events` (SPEC-0021 A7; Desktop only)
+    MarketEvents,
 }
 
 impl ControlOp {
     /// Every op, in §4.3.4 table order with the M1 ops after their family.
-    pub const ALL: [Self; 37] = [
+    pub const ALL: [Self; 45] = [
         Self::HealthPing,
         Self::DataHubSubscribe,
         Self::DataHubUnsubscribe,
@@ -1282,6 +1299,14 @@ impl ControlOp {
         Self::MarketAllQuotes,
         Self::EquitySummary,
         Self::EquityScreen,
+        Self::AppInfo,
+        Self::AppSettings,
+        Self::UserState,
+        Self::AlertsManage,
+        Self::SecuritySearch,
+        Self::MarketPrediction,
+        Self::NewsSecurity,
+        Self::MarketEvents,
     ];
 
     /// The op string (`"health.ping"`, ...).
@@ -1325,6 +1350,14 @@ impl ControlOp {
             Self::MarketAllQuotes => OP_MARKET_ALL_QUOTES,
             Self::EquitySummary => crate::equity::OP_EQUITY_SUMMARY,
             Self::EquityScreen => crate::equity::OP_EQUITY_SCREEN,
+            Self::AppInfo => crate::utility::OP_APP_INFO,
+            Self::AppSettings => crate::utility::OP_APP_SETTINGS,
+            Self::UserState => crate::utility::OP_USER_STATE,
+            Self::AlertsManage => crate::utility::OP_ALERTS_MANAGE,
+            Self::SecuritySearch => crate::utility::OP_SECURITY_SEARCH,
+            Self::MarketPrediction => OP_MARKET_PREDICTION,
+            Self::NewsSecurity => OP_NEWS_SECURITY,
+            Self::MarketEvents => OP_MARKET_EVENTS,
         }
     }
 
@@ -1370,7 +1403,15 @@ impl ControlOp {
             | Self::MarketPerpDetail
             | Self::MarketAllQuotes
             | Self::EquitySummary
-            | Self::EquityScreen => {
+            | Self::EquityScreen
+            | Self::AppInfo
+            | Self::AppSettings
+            | Self::UserState
+            | Self::AlertsManage
+            | Self::SecuritySearch
+            | Self::MarketPrediction
+            | Self::NewsSecurity
+            | Self::MarketEvents => {
                 matches!(role, ClientRole::Desktop)
             }
             Self::DataHubSubscribe
@@ -6202,7 +6243,7 @@ mod m1_tests {
             assert_eq!(ControlOp::from_op(op.as_str()), Some(op));
             assert_eq!(op.to_string(), op.as_str());
         }
-        assert_eq!(seen.len(), 37);
+        assert_eq!(seen.len(), 45);
         assert_eq!(
             ControlOp::DataHubRequestSnapshot.as_str(),
             OP_DATAHUB_REQUEST_SNAPSHOT
@@ -6268,7 +6309,15 @@ mod m1_tests {
                 ControlOp::MarketPerpDetail,
                 ControlOp::MarketAllQuotes,
                 ControlOp::EquitySummary,
-                ControlOp::EquityScreen
+                ControlOp::EquityScreen,
+                ControlOp::AppInfo,
+                ControlOp::AppSettings,
+                ControlOp::UserState,
+                ControlOp::AlertsManage,
+                ControlOp::SecuritySearch,
+                ControlOp::MarketPrediction,
+                ControlOp::NewsSecurity,
+                ControlOp::MarketEvents
             ]
         );
         for role in ClientRole::ALL {
@@ -7221,6 +7270,14 @@ mod m1_tests {
                 "market.all_quotes",
                 "equity.summary",
                 "equity.screen",
+                "app.info",
+                "app.settings",
+                "user.state",
+                "alerts.manage",
+                "security.search",
+                "market.prediction",
+                "news.security",
+                "market.events",
             ]
         );
     }
