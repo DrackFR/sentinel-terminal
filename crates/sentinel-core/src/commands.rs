@@ -236,7 +236,7 @@ pub const CANONICAL_COMMANDS: [CommandDescriptor; COMMAND_COUNT] = [
     entry("WEI", &[], MS, CommandScope::Global, NO_CLASSES),
     entry("WEIF", &[], MS, CommandScope::Global, NO_CLASSES),
     entry("MKT", &[], MS, CommandScope::Global, NO_CLASSES),
-    entry("GC", &[], MS, CommandScope::Security, CURVE),
+    entry("GC", &[], MS, CommandScope::Either, CURVE),
     entry("WIRP", &[], MS, CommandScope::Global, NO_CLASSES),
     entry("GTM", &[], MS, CommandScope::Global, NO_CLASSES),
     entry("MECO", &["ECO"], MS, CommandScope::Global, NO_CLASSES),

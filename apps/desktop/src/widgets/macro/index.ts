@@ -8,5 +8,7 @@ import { mountMeco } from "./meco/index";
 export const WIDGET_REGISTRATIONS: readonly WidgetRegistration[] = [
   // The alias ECO resolves to MECO; the modifier (BR | US) picks the region, plain ECO opens BR.
   { codes: ["MECO"], title: "Macro economics", supportedAssetClasses: [], freshnessMode: "eod", mount: mountMeco },
+  // FOCUS: the BCB Focus screen (annual medians by year, history of the selected cell) = MECO BR Expectations.
+  { codes: ["FOCUS"], title: "BCB Focus", supportedAssetClasses: [], freshnessMode: "eod", mount: mountMeco },
   { codes: ["ECAL"], title: "Economic calendar", supportedAssetClasses: [], freshnessMode: "eod", mount: mountEcal },
 ];

@@ -217,6 +217,17 @@ describe("ECO BR Expectations", () => {
   });
 });
 
+describe("FOCUS (BCB Focus screen)", () => {
+  it("opens on BR Expectations even with a US modifier: medians by year and the selected history", async () => {
+    const fake = fakeMacroHub(STORE);
+    const handle = await mount(ctx(fake.hub, { commandCode: "FOCUS", invokedCode: "FOCUS", modifier: "US" }));
+    await handle.idle();
+    expect(q(".meco")?.dataset["tab"]).toBe("expectations");
+    expect(cellTexts("bcb.focus.anuais.IPCA.2026")).toEqual(["2026", "4.45", "4.58", "−0.13", "4 Dec 2026"]);
+    expect(q(".meco")?.dataset["trajectory"]).toBe("5");
+  });
+});
+
 describe("ECO US and the FRED notice", () => {
   it("a missing FRED key shows Add your FRED key in KEYS", async () => {
     const fake = fakeMacroHub(STORE, [], (region) => (region === "US" ? { error: { kind: "host", detail: { code: "MISSING_CREDENTIAL" } } } : { state: "fresh" }));
