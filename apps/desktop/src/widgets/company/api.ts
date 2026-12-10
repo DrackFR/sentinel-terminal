@@ -4,7 +4,30 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Invoke } from "../nav/api";
 
-export type CompanyKind = "fdmt" | "comp" | "segm" | "ownn" | "holders" | "mgmt" | "ins" | "fhld" | "rels" | "ids" | "cnpj";
+export type CompanyKind =
+  | "fdmt"
+  | "comp"
+  | "segm"
+  | "ownn"
+  | "holders"
+  | "mgmt"
+  | "ins"
+  | "fhld"
+  | "rels"
+  | "ids"
+  | "cnpj"
+  // batch O: valuation pack
+  | "wacc"
+  | "dcf"
+  | "dcfmc"
+  | "ffld"
+  | "score"
+  | "ernm"
+  | "est"
+  | "modl";
+
+/** user.state namespace of the user's recorded estimates (EST / MODL), mirrors `ESTIMATES_NS`. */
+export const ESTIMATES_NS = "estimates";
 
 export type CompanyFormat = "text" | "num" | "int" | "money" | "pct" | "mult" | "date" | "bool";
 export type CompanyCell = string | number | boolean | null;
@@ -49,6 +72,8 @@ export interface CompanyReq {
 
 export interface CompanyApi {
   data(req: CompanyReq): Promise<CompanyAnswer>;
+  /** Writes one `user.state` row (EST records estimates; the host only reads them). */
+  statePut?(ns: string, key: string, value: unknown): Promise<void>;
 }
 
 export function createCompanyApi(call: Invoke = invoke): CompanyApi {
@@ -56,6 +81,9 @@ export function createCompanyApi(call: Invoke = invoke): CompanyApi {
     data: async (req) => {
       const text = await call<string>("host_utility_call", { op: "company.data", payloadJson: JSON.stringify(req) });
       return JSON.parse(text) as CompanyAnswer;
+    },
+    statePut: async (ns, key, value) => {
+      await call<string>("host_utility_call", { op: "user.state", payloadJson: JSON.stringify({ action: "put", ns, key, value_json: JSON.stringify(value) }) });
     },
   };
 }

@@ -84,9 +84,9 @@ afterEach(() => {
 });
 
 describe("registrations", () => {
-  it("registers the ten batch M panels as end-of-day equity panels", () => {
+  it("registers the batch M and batch O panels as end-of-day equity panels", () => {
     const codes = WIDGET_REGISTRATIONS.flatMap((r) => r.codes).sort();
-    expect(codes).toEqual(["CNPJ", "COMP", "FDMT", "FHLD", "IDS", "INS", "MGMT", "OWNN", "RELS", "SEGM"]);
+    expect(codes).toEqual(["CNPJ", "COMP", "DCF", "DCFMC", "EST", "FDMT", "FFLD", "FHLD", "IDS", "INS", "MGMT", "MODL", "OWNN", "RELS", "SCORE", "SEGM", "WACC", "ERNM"].sort());
     for (const r of WIDGET_REGISTRATIONS) {
       expect(r.freshnessMode).toBe("eod");
       expect(r.supportedAssetClasses).toEqual(["EQ"]);

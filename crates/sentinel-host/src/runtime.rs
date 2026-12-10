@@ -681,6 +681,7 @@ impl HostRuntimeBuilder {
                         OpenFigiConfig { api_key: None },
                     ))),
                     edgar: edgar.clone(),
+                    state: Some(state.clone()),
                 },
             ))
         };
