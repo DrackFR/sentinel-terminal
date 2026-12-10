@@ -16,7 +16,7 @@ import { decodeBoard, queryBoard, unsettledBoard, type Board, type BoardAnswer, 
 
 const REFRESH_MS = 2_000;
 
-export type ColKind = "text" | "num" | "int" | "compact" | "pct" | "signed" | "signedPct" | "date";
+export type ColKind = "text" | "num" | "int" | "compact" | "pct" | "signed" | "signedPct" | "date" | "datetime";
 
 export interface ColDef {
   readonly id: string;
@@ -103,6 +103,8 @@ export function cellText(v: number | string | null | undefined, kind: ColKind = 
       return `${fmtSigned(v, dp)}%`;
     case "date":
       return new Date(v).toISOString().slice(0, 10);
+    case "datetime":
+      return `${new Date(v).toISOString().slice(0, 16).replace("T", " ")} UTC`;
     case "text":
       return String(v);
     default:
