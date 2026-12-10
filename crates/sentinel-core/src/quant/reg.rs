@@ -409,7 +409,14 @@ mod tests {
             assert!(f.coefs[1].p.unwrap() < 1e-6);
             assert!(f.coefs[1].vif.unwrap() >= 1.0);
         }
-        let classic = ols(&y, std::slice::from_ref(&x1), &names[..1], true, CovType::Classic).unwrap();
+        let classic = ols(
+            &y,
+            std::slice::from_ref(&x1),
+            &names[..1],
+            true,
+            CovType::Classic,
+        )
+        .unwrap();
         assert_eq!(classic.df, 98);
         assert!(classic.f.unwrap() > 0.0 && classic.f_p.unwrap() < 0.05);
         assert!(classic.coefs[1].vif.is_none());

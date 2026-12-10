@@ -13,29 +13,29 @@ import { axisSec, bins, jNum, jStr, line, MONTH_COLUMNS, MONTH_NAMES, seasYears,
 import { field, mountChartPanel, type Drawn, type Mounted, type PanelApi, type Toolbar } from "./frame";
 import { num, str, type Row } from "../monitors/data/arrow";
 
-const note = (s: string): HTMLElement => {
+export const note = (s: string): HTMLElement => {
   const el = document.createElement("div");
   el.className = "cj-note";
   el.textContent = s;
   return el;
 };
-const span = (s: string): HTMLElement => {
+export const span = (s: string): HTMLElement => {
   const el = document.createElement("span");
   el.textContent = s;
   return el;
 };
-const pctOf = (v: number | null, dp = 1): string => (v === null ? DASH : `${fmtSigned(v * 100, dp)}%`);
-const shareOf = (v: number | null): string => (v === null ? DASH : `${fmtNumber(v * 100, { dp: 0 })}%`);
+export const pctOf = (v: number | null, dp = 1): string => (v === null ? DASH : `${fmtSigned(v * 100, dp)}%`);
+export const shareOf = (v: number | null): string => (v === null ? DASH : `${fmtNumber(v * 100, { dp: 0 })}%`);
 
 /** Epoch ms at the end of the last stored session (the freshness badge). */
-function lastDateMs(rows: readonly Row[]): number | null {
+export function lastDateMs(rows: readonly Row[]): number | null {
   for (let i = rows.length - 1; i >= 0; i--) {
     const d = str(rows[i]?.["date"]);
     if (d !== null) return Date.parse(`${d}T23:59:59Z`);
   }
   return null;
 }
-const lastDate = (rows: readonly Row[]): string => {
+export const lastDate = (rows: readonly Row[]): string => {
   for (let i = rows.length - 1; i >= 0; i--) {
     const d = str(rows[i]?.["date"]);
     if (d !== null) return d;
@@ -44,7 +44,7 @@ const lastDate = (rows: readonly Row[]): string => {
 };
 
 const RAW_NOTE = "Raw stored daily closes known now (not dividend-adjusted).";
-function rawNote(status: Json): HTMLElement {
+export function rawNote(status: Json): HTMLElement {
   const s = splitsText(status);
   return note(s === null ? RAW_NOTE : `${RAW_NOTE} ${s}.`);
 }
@@ -62,20 +62,20 @@ export function fromOf(w: Window, nowMs: number): string | null {
   d.setUTCFullYear(d.getUTCFullYear() - years);
   return d.toISOString().slice(0, 10);
 }
-const withFrom = (w: Window, p: Record<string, string> = {}): Record<string, string> => {
+export const withFrom = (w: Window, p: Record<string, string> = {}): Record<string, string> => {
   const f = fromOf(w, Date.now());
   return f === null ? p : { ...p, from: f };
 };
 
-function seg<T extends string>(items: readonly T[], active: T, onSelect: (v: T) => void, labels?: Readonly<Record<string, string>>): ReturnType<typeof Segmented> {
+export function seg<T extends string>(items: readonly T[], active: T, onSelect: (v: T) => void, labels?: Readonly<Record<string, string>>): ReturnType<typeof Segmented> {
   return Segmented({ items: items.map((id) => ({ id, label: labels?.[id] ?? id })), activeId: active, size: "sm", onSelect: (id) => onSelect(id as T) });
 }
-function toolbarOf(...parts: { el: HTMLElement; destroy(): void }[]): Toolbar {
+export function toolbarOf(...parts: { el: HTMLElement; destroy(): void }[]): Toolbar {
   return { els: parts.map((p) => p.el), destroy: () => parts.forEach((p) => p.destroy()) };
 }
 
 /** A chart's drawn result (teardown destroys it). */
-function chartDrawn(el: HTMLElement, series: { spec: SeriesSpec; points: readonly Point[] }[], extra: HTMLElement[], detail: string, knownAtMs: number | null, opts: Parameters<typeof createTimeChart>[0] = {}, markers?: Parameters<ReturnType<typeof createTimeChart>["setSeries"]>[1]): Drawn {
+export function chartDrawn(el: HTMLElement, series: { spec: SeriesSpec; points: readonly Point[] }[], extra: HTMLElement[], detail: string, knownAtMs: number | null, opts: Parameters<typeof createTimeChart>[0] = {}, markers?: Parameters<ReturnType<typeof createTimeChart>["setSeries"]>[1]): Drawn {
   const chart = createTimeChart(opts);
   el.append(chart.el, ...extra);
   chart.setSeries(series, markers);
@@ -281,7 +281,7 @@ export function mountGg(container: HTMLElement, ctx: WidgetMountContext): Mounte
 // ---- GR / HMS (other listings) ------------------------------------------------------------------------------
 
 /** One "other listing" input: resolves the typed listing, syncs its bars and re-reads. */
-function otherInput(api: PanelApi, label: string, placeholder: string, initial: string, onResolved: (ids: { figi: string; display: string }[]) => void, many: boolean): { el: HTMLElement; destroy(): void } {
+export function otherInput(api: PanelApi, label: string, placeholder: string, initial: string, onResolved: (ids: { figi: string; display: string }[]) => void, many: boolean): { el: HTMLElement; destroy(): void } {
   const msg = document.createElement("span");
   msg.className = "cj-field__msg";
   const f = field(label, initial, placeholder, (text) => {
