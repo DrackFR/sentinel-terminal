@@ -28,11 +28,11 @@ use sentinel_core::fundamentals::{
     build_kpis, build_metrics, build_statement, list_filings, snapshot_fields, Freq,
     FundamentalsError, IssuerId, MetricSet, Statement,
 };
-use sentinel_core::returns::{return_stats, stat_batch};
 use sentinel_core::macro_catalog::{
     catalog_for, focus_annual_series, CalendarLink, ChartTransform, MacroFrequency, MacroRegion,
     MacroSource, FOCUS_ANNUAL_INDICATORS, FOCUS_REFERENCE_YEARS, MACRO_CATALOG,
 };
+use sentinel_core::returns::{return_stats, stat_batch};
 use sentinel_core::{
     is_personal_use_provider_id, ohlcv_arrow_schema, AnalyticalBatch, Figi, MacroObservation,
     PointInTimeQuery, PriceAdjustmentMode, ProviderId, SeriesId, VintageId,
@@ -550,7 +550,10 @@ async fn closes_at(
         .analytical
         .query_raw_ohlcv_sources(figi, i64::MIN, as_of_ns, as_of_ns)
         .await?;
-    Ok((closes, sources.iter().any(|p| is_personal_use_provider_id(p))))
+    Ok((
+        closes,
+        sources.iter().any(|p| is_personal_use_provider_id(p)),
+    ))
 }
 
 /// `batch` with the personal-use schema label when `personal` (D5).

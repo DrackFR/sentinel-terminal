@@ -558,7 +558,11 @@ impl YahooSummary {
             .chain(splits.iter().map(|s| EventDto {
                 date: s.date.clone(),
                 kind: "split".to_owned(),
-                title: format!("Split {}:{}", fmt_ratio(s.numerator), fmt_ratio(s.denominator)),
+                title: format!(
+                    "Split {}:{}",
+                    fmt_ratio(s.numerator),
+                    fmt_ratio(s.denominator)
+                ),
                 value: Some(s.numerator / s.denominator),
                 ..EventDto::default()
             }))

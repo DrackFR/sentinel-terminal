@@ -679,7 +679,12 @@ pub fn events_batch(
     };
     rows.extend(filings);
     rows.sort_by(|a, b| {
-        let d = |r: &Map<String, Value>| r.get("date").and_then(Value::as_str).unwrap_or("").to_owned();
+        let d = |r: &Map<String, Value>| {
+            r.get("date")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned()
+        };
         d(b).cmp(&d(a))
     });
     build(EVENTS, &rows, status, personal)

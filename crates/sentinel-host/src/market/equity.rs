@@ -338,7 +338,10 @@ impl EquityService {
             resp.groups = sector_groups(universe);
         }
         if let Some(focus) = req.focus.as_deref() {
-            if let Some(row) = universe.iter().find(|r| r.ticker.eq_ignore_ascii_case(focus)) {
+            if let Some(row) = universe
+                .iter()
+                .find(|r| r.ticker.eq_ignore_ascii_case(focus))
+            {
                 resp.focus_sector.clone_from(&row.sector);
                 resp.focus_industry.clone_from(&row.industry);
             }
@@ -533,18 +536,27 @@ fn sector_groups(universe: &[ScreenRowDto]) -> Vec<SectorGroupDto> {
                 .fold((0.0, 0.0), |(n, d), (v, w)| (n + v * w, d + w));
             (den > 0.0).then(|| num / den)
         };
-        let mut pes: Vec<f64> = acc.rows.iter().filter_map(|r| r.pe).filter(|p| *p > 0.0).collect();
+        let mut pes: Vec<f64> = acc
+            .rows
+            .iter()
+            .filter_map(|r| r.pe)
+            .filter(|p| *p > 0.0)
+            .collect();
         pes.sort_by(f64::total_cmp);
         let pe_median = (!pes.is_empty()).then(|| {
             let m = pes.len() / 2;
-            if pes.len() % 2 == 0 {
+            if pes.len().is_multiple_of(2) {
                 (pes[m - 1] + pes[m]) / 2.0
             } else {
                 pes[m]
             }
         });
         let mut leaders: Vec<&&ScreenRowDto> = acc.rows.iter().collect();
-        leaders.sort_by(|a, b| b.mcap_usd.unwrap_or(0.0).total_cmp(&a.mcap_usd.unwrap_or(0.0)));
+        leaders.sort_by(|a, b| {
+            b.mcap_usd
+                .unwrap_or(0.0)
+                .total_cmp(&a.mcap_usd.unwrap_or(0.0))
+        });
         SectorGroupDto {
             sector: sector.to_owned(),
             industry: industry.map(str::to_owned),
@@ -553,7 +565,11 @@ fn sector_groups(universe: &[ScreenRowDto]) -> Vec<SectorGroupDto> {
             chg_pct: weighted(|r| r.chg_pct),
             perf_ytd_pct: weighted(|r| r.perf_ytd_pct),
             pe_median,
-            leaders: leaders.into_iter().take(5).map(|r| r.ticker.clone()).collect(),
+            leaders: leaders
+                .into_iter()
+                .take(5)
+                .map(|r| r.ticker.clone())
+                .collect(),
         }
     }
     let mut sectors: HashMap<&str, (Acc<'_>, HashMap<&str, Acc<'_>>)> = HashMap::new();
