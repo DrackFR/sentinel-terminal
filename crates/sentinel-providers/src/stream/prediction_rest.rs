@@ -257,7 +257,7 @@ fn levels(list: Option<&Value>, scale: f64) -> Vec<(f64, f64)> {
             a.iter()
                 .filter_map(|lvl| {
                     let pair = lvl.as_array()?;
-                    let price = num(pair.get(0))? * scale;
+                    let price = num(pair.first())? * scale;
                     let size = num(pair.get(1))?;
                     (size > 0.0).then_some((price, size))
                 })

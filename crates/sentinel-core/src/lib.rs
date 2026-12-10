@@ -156,6 +156,6 @@ mod reexport_tests {
             FreshnessBadge::LIVE_MAX
         );
         assert_eq!(StreamDataset::ALL.len(), 4);
-        assert_eq!(sentinel_core::command_status::PROMOTIONS.len(), 30);
+        assert_eq!(sentinel_core::command_status::PROMOTIONS.len(), 36);
     }
 }
