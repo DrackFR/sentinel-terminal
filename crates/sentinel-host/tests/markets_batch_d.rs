@@ -718,6 +718,12 @@ mod live {
         near(&point(survey, "R1/2027")["value"], 13.75);
         near(&point(survey, "R1/2027")["change_bp"], -50.0);
         assert!(point(survey, "R2/2027")["value"].is_null());
+        // D3: a cutoff before the capture withholds the survey and says why (the widget
+        // re-asks with a fresh cutoff instead of waiting for its next refresh).
+        let early = rates(&t, "WIRP.BR", "2026-12-08T17:59:00Z").await;
+        let withheld = curve(&early, "survey");
+        assert_eq!(withheld["source"]["reason"], "NOT_KNOWN_AS_OF");
+        assert!(early["policy_rate"].is_null());
 
         // US: fed funds futures chained through the FOMC calendar, against EFFR.
         let us = rates(&t, "WIRP.US", NOW).await;
@@ -729,6 +735,20 @@ mod live {
         near(&dec["change_bp"], -25.0);
         near(&point(market, "Jan 27")["value"], 3.08);
         near(&point(market, "Mar 17")["value"], 3.08);
+        drop(t);
+
+        // No FRED key: the implied path stays; its moves are not measured from an implied level.
+        let router = Arc::new(Router::default());
+        let t = boot(&router, true, false).await;
+        let us = rates(&t, "WIRP.US", NOW).await;
+        assert!(us["policy_rate"].is_null());
+        assert_eq!(us["policy_label"], "Fed funds target");
+        let market = curve(&us, "market");
+        // The meeting-month split needs the pre-meeting level, so that meeting stays blank.
+        assert!(point(market, "Dec 09")["value"].is_null());
+        let jan = point(market, "Jan 27");
+        near(&jan["value"], 3.08);
+        assert!(jan["change_bp"].is_null());
         drop(t);
 
         // Personal use off: the survey stays (official, keyless); the markets do not.

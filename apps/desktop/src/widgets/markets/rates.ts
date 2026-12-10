@@ -31,8 +31,13 @@ type Region = "US" | "BR";
 const COMPARE_LABEL: Record<string, string> = { "1W": "1 week ago", "1M": "1 month ago", "1Y": "1 year ago" };
 
 const pct = (v: number | null, dp = 2): string => (v === null ? DASH : `${fmtNumber(v, { dp })}`);
-const bp = (v: number | null): string => (v === null ? DASH : v === 0 ? "0" : `${v > 0 ? "+" : "−"}${fmtNumber(Math.abs(v), { dp: 0 })}`);
-const tone = (v: number | null): "up" | "down" | "neutral" => (v === null || v === 0 ? "neutral" : v > 0 ? "up" : "down");
+/** Whole basis points; a move that rounds to zero reads "0", never "−0". */
+const bp = (v: number | null): string => {
+  if (v === null) return DASH;
+  const r = Math.round(v);
+  return r === 0 ? "0" : `${r > 0 ? "+" : "−"}${fmtNumber(Math.abs(r), { dp: 0 })}`;
+};
+const tone = (v: number | null): "up" | "down" | "neutral" => (v === null || Math.round(v) === 0 ? "neutral" : v > 0 ? "up" : "down");
 
 /** A small SVG line chart of the curves (x = years, y = value); `data-points` lists the point counts. */
 function curveSvg(series: { id: string; points: { x: number; y: number }[]; dashed: boolean }[]): SVGSVGElement {
@@ -121,6 +126,10 @@ export function mountRates(container: HTMLElement, ctx: WidgetMountContext): { u
   function renderGc(r: Rates): void {
     const rows = curveRows(r);
     const latest = r.curves.find((c) => c.id === "latest");
+    if (rows.length === 0 && latest?.reason === "NOT_KNOWN_AS_OF") {
+      frame.showEmpty({ lead: "Loading…", rest: "The first answer is on its way." });
+      return;
+    }
     if (rows.length === 0) {
       frame.showEmpty({ lead: region === "US" ? "No Treasury curve." : "No Brazil curve.", rest: `The curve ${reasonWords(latest?.reason ?? null)}.` });
       return;
@@ -159,6 +168,10 @@ export function mountRates(container: HTMLElement, ctx: WidgetMountContext): { u
     const survey = r.curves.find((c) => c.id === "survey");
     const head = h("div", "mkt-wirp__policy");
     head.textContent = r.policyRate === null ? `${r.policyLabel ?? "Policy rate"}: ${DASH}` : `${r.policyLabel ?? "Policy rate"}: ${fmtNumber(r.policyRate, { dp: 2 })}%`;
+    if (rows.length === 0 && market?.reason === "NOT_KNOWN_AS_OF") {
+      frame.showEmpty({ lead: "Loading…", rest: "The first answer is on its way." });
+      return;
+    }
     if (rows.length === 0) {
       frame.content.replaceChildren(head);
       frame.showEmpty({ lead: "No implied path.", rest: `${MARKET_IMPLIED} rates ${reasonWords(market?.reason ?? null)}.` });
@@ -226,7 +239,8 @@ export function mountRates(container: HTMLElement, ctx: WidgetMountContext): { u
         throw err;
       }
       render();
-      return data.refreshing;
+      // D3: a first fetch that landed after this request's cutoff is withheld; re-ask soon with a new one.
+      return data.refreshing || data.curves.some((c) => c.reason === "NOT_KNOWN_AS_OF");
     },
     { everyMs: RATES_POLL_MS, refreshMs: RATES_REFRESH_MS, name: code },
   );

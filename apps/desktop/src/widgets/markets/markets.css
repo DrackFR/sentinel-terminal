@@ -21,8 +21,9 @@
 }
 .mkt-scatter {
   display: block;
-  width: 200px;
-  height: 200px;
+  width: min(calc(100% - 2 * var(--space-4)), 420px);
+  height: auto;
+  aspect-ratio: 1;
   margin: var(--space-2) var(--space-4);
   fill: var(--accent);
 }

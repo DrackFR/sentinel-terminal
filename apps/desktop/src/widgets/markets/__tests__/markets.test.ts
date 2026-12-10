@@ -151,6 +151,7 @@ describe("models", () => {
     const late = barsOf([...Array(60).keys()].map((i) => 100 + Math.sin(i)), T0 + 60 * DAY);
     expect(regressBeta(sec, late, "1Y")?.n).toBe(59);
     expect(defaultBenchmark("B3")).toEqual({ symbol: "BOVA11", exchange: "B3" });
+    expect(defaultBenchmark("BVMF")).toEqual({ symbol: "BOVA11", exchange: "B3" });
     expect(defaultBenchmark("US").symbol).toBe("SPY");
   });
 
@@ -184,8 +185,8 @@ describe("GC", () => {
   it("draws the Treasury curve with the compare column in bp and asks rates.curves GC.US", async () => {
     const hub = hubOf(() =>
       ratesBuffer("GC.US", [
-        { id: "latest", label: "Latest", date: "2026-12-07", points: [["2Y", 2, 3.5], ["10Y", 10, 4.1]] },
-        { id: "1M", label: "1 month ago", date: "2026-11-07", points: [["2Y", 2, 3.6], ["10Y", 10, 4.0]] },
+        { id: "latest", label: "Latest", date: "2026-12-07", points: [["2Y", 2, 3.5], ["10Y", 10, 4.1], ["30Y", 30, 4.4]] },
+        { id: "1M", label: "1 month ago", date: "2026-11-07", points: [["2Y", 2, 3.6], ["10Y", 10, 4.0], ["30Y", 30, 4.403]] },
       ]),
     );
     mount(ctxOf(hub, "GC"));
@@ -194,8 +195,10 @@ describe("GC", () => {
     expect(cells()).toEqual([
       ["2Y", "3.500", "3.600", "−10"],
       ["10Y", "4.100", "4.000", "+10"],
+      // −0.3 bp rounds to "0", never "−0".
+      ["30Y", "4.400", "4.403", "0"],
     ]);
-    expect(host.querySelector(".mkt-curve")?.getAttribute("data-points")).toBe("2,2");
+    expect(host.querySelector(".mkt-curve")?.getAttribute("data-points")).toBe("3,3");
     expect(text()).not.toContain("Personal use");
   });
 
@@ -207,6 +210,23 @@ describe("GC", () => {
     expect(text()).toContain("No Brazil curve.");
     expect(text()).toContain("needs personal-use sources");
     expect(cells()).toEqual([]);
+  });
+
+  it("a withheld first answer (NOT_KNOWN_AS_OF) re-asks with a fresh cutoff", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let n = 0;
+    const hub = hubOf(() =>
+      n++ === 0
+        ? ratesBuffer("GC.US", [{ id: "latest", label: "Latest", state: "unavailable", reason: "NOT_KNOWN_AS_OF", points: [] }])
+        : ratesBuffer("GC.US", [{ id: "latest", label: "Latest", points: [["10Y", 10, 4.1]] }]),
+    );
+    mount(ctxOf(hub, "GC"));
+    for (let i = 0; i < 40; i++) await Promise.resolve();
+    expect(text()).toContain("Loading…");
+    await vi.advanceTimersByTimeAsync(3_100);
+    expect(hub.queries.length).toBe(2);
+    expect(cells()[0]?.[0]).toBe("10Y");
+    vi.useRealTimers();
   });
 
   it("a host failure shows the unavailable statement", async () => {
@@ -277,6 +297,20 @@ describe("HP and BETA", () => {
     expect(rows[0]?.[6]).toBe("−10.00");
     expect(rows[2]?.[6]).toBe("—");
     expect(text()).toContain("3 sessions");
+  });
+
+  it("HP with an empty store says why the sync could not fill it", async () => {
+    const hub = hubOf(() => encodeOhlcvArrow(allocBars(0)));
+    hub.executeControlCommand = (name: string) => {
+      hub.commands.push(name);
+      return Promise.reject({ kind: "vault_locked" });
+    };
+    mount(ctxOf(hub, "HP", { canonicalFigi: FIGI, symbolDisplay: "PETR4 B3" }));
+    await settle();
+    expect(hub.commands).toEqual(["request_ohlcv_sync"]);
+    expect(text()).toContain("Vault locked.");
+    expect(text()).toContain("Unlock it in KEYS to fetch history.");
+    expect(cells()).toEqual([]);
   });
 
   it("HP without a security asks for one", async () => {

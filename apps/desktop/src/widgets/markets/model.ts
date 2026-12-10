@@ -66,15 +66,15 @@ export interface BetaResult {
   readonly points: readonly (readonly [number, number])[];
 }
 
-/** Simple daily returns keyed by bar time, for bars with a close in `[fromSec, ∞)`. */
-function returnsByTime(bars: Bars, fromSec: number): Map<number, number> {
+/** Simple daily returns keyed by UTC day (listings stamp their sessions at different hours), for bars in `[fromSec, ∞)`. */
+function returnsByDay(bars: Bars, fromSec: number): Map<number, number> {
   const out = new Map<number, number>();
   let prev: number | null = null;
   for (let i = 0; i < bars.length; i++) {
     const c = num(bars.close[i]);
     const t = bars.time[i] ?? Number.NaN;
     if (c === null) continue;
-    if (prev !== null && prev !== 0 && t >= fromSec) out.set(t, c / prev - 1);
+    if (prev !== null && prev !== 0 && t >= fromSec) out.set(Math.floor(t / 86_400), c / prev - 1);
     prev = c;
   }
   return out;
@@ -89,12 +89,13 @@ export function regressBeta(security: Bars, benchmark: Bars, window: BetaWindow)
   const lastSec = Math.min(security.time[security.length - 1] ?? Number.NaN, benchmark.time[benchmark.length - 1] ?? Number.NaN);
   if (!Number.isFinite(lastSec)) return null;
   const fromSec = lastSec - WINDOW_DAYS[window] * 86_400;
-  const ys = returnsByTime(security, fromSec);
-  const xs = returnsByTime(benchmark, fromSec);
+  const ys = returnsByDay(security, fromSec);
+  const xs = returnsByDay(benchmark, fromSec);
+  const lastDay = Math.floor(lastSec / 86_400);
   const pairs: [number, number, number][] = [];
-  for (const [t, x] of xs) {
-    const y = ys.get(t);
-    if (y !== undefined && t <= lastSec) pairs.push([t, x, y]);
+  for (const [day, x] of xs) {
+    const y = ys.get(day);
+    if (y !== undefined && day <= lastDay) pairs.push([day * 86_400, x, y]);
   }
   pairs.sort((a, b) => a[0] - b[0]);
   const n = pairs.length;
@@ -133,7 +134,9 @@ export function regressBeta(security: Bars, benchmark: Bars, window: BetaWindow)
 
 /** The default benchmark of a listing: BOVA11 for B3, SPY for US listings. */
 export function defaultBenchmark(exchange: string | null): { symbol: string; exchange: string } {
-  return exchange === "B3" ? { symbol: "BOVA11", exchange: "B3" } : { symbol: "SPY", exchange: "US" };
+  // Resolved listings read as the MIC (PETR4 BVMF); typed ones as B3.
+  const br = exchange !== null && ["B3", "BVMF", "BOVESPA"].includes(exchange.toUpperCase());
+  return br ? { symbol: "BOVA11", exchange: "B3" } : { symbol: "SPY", exchange: "US" };
 }
 
 // ------------------------------------------------------------------------------------------ GC, WIRP

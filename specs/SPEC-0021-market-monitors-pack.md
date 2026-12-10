@@ -74,6 +74,7 @@
 > - **A5.3 — WIRP is market-implied and labelled so.** BR: Copom meeting rates from DI1 forward rates (CDI ≈ Selic − 0.10) plus the BCB Focus Selic median per meeting (`ExpectativasMercadoSelic`), vs the SGS 432 target. US: FOMC meeting rates from CBOT ZQ fed funds futures (FedWatch-style month chaining), vs the FRED target range. Kalshi is not used (no provider). Probabilities are not shown, only implied levels and bp moves.
 > - **A5.4 — HP / BETA** read stored raw daily bars (`fetch_ohlcv_arrow`, D3) and ask the host to sync an empty listing once. BETA = OLS of simple daily returns on common sessions over 6M/1Y/2Y/5Y, benchmark BOVA11 B3 (B3 listings) or SPY US, resolved through C5; fewer than 20 observations → no regression. Both use DOM tables/KV (no Perspective).
 > - **A5.5 — FOCUS** is MECO opened on BR Expectations (the Focus annual medians by year for IPCA, GDP, USD/BRL, Selic, IGP-M, with the selected cell's history).
+> - **A5.6 — Live-check fixes.** GC scope is `Either` in both catalogs (scope only; nothing added or removed). A curve or survey withheld as `NOT_KNOWN_AS_OF` (D3) is re-asked with a fresh cutoff, and the host reports that reason rather than `NO_DATA`. WIRP US measures moves only from EFFR (FRED), never from an implied level: without the key, "vs now" and the meeting-month level stay `—`. HP/BETA show the sync's own reason (e.g. vault locked) when the store stays empty. BETA joins returns by UTC day and maps `BVMF` listings to BOVA11.
 
 ---
 

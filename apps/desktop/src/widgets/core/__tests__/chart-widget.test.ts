@@ -20,6 +20,7 @@ import { ADJUSTMENT_LABELS, CHART_RANGES, SAVE_MENU_LABELS } from "../chart/tool
 import {
   ADJUSTMENT_UNAVAILABLE_LEAD,
   INTRADAY_OFF_LEAD,
+  INTRADAY_RETRY_MS,
   LINK_NS,
   LINK_TOGGLE_LABEL,
   NO_SECURITY_LEAD,
@@ -543,6 +544,22 @@ describe("GIP host intraday (SPEC-0011 C2 Amendment)", () => {
     (uiLayer().querySelector('.ui-listbox__item[data-value="5m"]') as HTMLElement).click();
     await settle();
     expect(hub.queries.map((q) => (q as { interval?: string }).interval)).toEqual(["1m", "5m"]);
+  });
+
+  it("a withheld first answer (NOT_KNOWN_AS_OF) is asked again with a fresh cutoff", async () => {
+    let n = 0;
+    const start = Math.floor(Date.now() / 1000 / 86_400) * 86_400 + 14 * 3600;
+    const bars = weekdayBars(5, start);
+    for (let i = 0; i < bars.length; i++) bars.time[i] = start + i * 60;
+    const hub = fakeHub(() =>
+      n++ === 0 ? withStatus(encodeOhlcvArrow(weekdayBars(0, 0)), { state: "unavailable", reason: "NOT_KNOWN_AS_OF" }) : encodeOhlcvArrow(bars),
+    );
+    mount(hub, { code: "GIP", symbol: "AVGO US" });
+    await settle();
+    await new Promise((r) => setTimeout(r, INTRADAY_RETRY_MS + 100));
+    await settle();
+    expect(hub.queries.length).toBe(2);
+    expect(mainSeries().data.length).toBeGreaterThan(0);
   });
 
   it("an empty answer with NO_SOURCE says intraday bars need personal-use sources", async () => {

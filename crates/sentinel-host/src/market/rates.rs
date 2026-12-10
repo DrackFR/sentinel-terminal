@@ -988,8 +988,16 @@ impl View<'_> {
             }
         } else {
             let (state, code) = self.missing_reason(Src::Bcb);
+            // Fetched but nothing visible: say why (e.g. `NOT_KNOWN_AS_OF` while the first
+            // capture is newer than the request's cutoff, so the widget re-asks soon).
             let code = if matches!(self.get(Src::Bcb), Got::Series(_)) {
-                NO_DATA
+                meetings
+                    .first()
+                    .and_then(|((year, n), _)| {
+                        self.points(Src::Bcb, &format!("bcb.focus.selic.{year}r{n}"))
+                            .err()
+                    })
+                    .unwrap_or(NO_DATA)
             } else {
                 code
             };
@@ -1012,6 +1020,8 @@ impl View<'_> {
         );
         if let (Some(u), Some(l)) = (upper, lower) {
             resp.policy_label = Some(format!("Fed funds target {:.2}–{:.2}", l.value, u.value));
+        } else if upper.is_none() {
+            resp.policy_label = Some("Fed funds target".to_owned());
         }
         let curve = match (self.personal, self.get(Src::TvZq)) {
             (false, _) => missing_curve(
@@ -1039,7 +1049,9 @@ impl View<'_> {
                     })
                     .collect();
                 let path = fed_path(&months, &fomc_meetings(self.as_of), effr);
-                let base = effr.or_else(|| path.first().and_then(|p| p.1));
+                // Moves are measured from the effective rate only: without it (no FRED key)
+                // the column is empty rather than measured from an implied level.
+                let base = effr;
                 let points = path
                     .into_iter()
                     .map(|(date, value)| RatePointDto {

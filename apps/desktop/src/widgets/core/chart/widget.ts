@@ -101,6 +101,9 @@ export const DEMO_STRIP_CLASS = "has-demo-strip";
 
 /** GIP/GIP5 intervals the host serves (SPEC-0011 C2 Amendment). */
 export const GIP_INTERVALS: readonly ChartInterval[] = ["1m", "5m", "15m"];
+/** Re-ask delay and bound after a `NOT_KNOWN_AS_OF` intraday answer (first fetch still landing). */
+export const INTRADAY_RETRY_MS = 1_500;
+export const INTRADAY_RETRY_MAX = 5;
 export const INTRADAY_OFF_LEAD = "Intraday bars come from a personal-use source.";
 export const INTRADAY_OFF_REST = "Turn on personal-use sources in Settings to draw them.";
 export const INTRADAY_IDENTITY_LEAD = "This listing could not be verified.";
@@ -555,6 +558,7 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
   let explicitDemo = false;
   /** GIP: the host's reason for an empty intraday answer (`sentinel.status`), or null. */
   let intradayReason: string | null = null;
+  let notKnownRetries = 0;
   /** The drawn history came (in part) from a personal-use source: labelled in the title (D5). */
   let personalUse = false;
   let demoShown = false;
@@ -1143,6 +1147,16 @@ export function mountChart(container: HTMLElement, ctx: WidgetMountContext): Cha
     panelHost?.setBusy(false);
     // G listens too: its freshness and the quote-silence dimming of the last-price tag (§4.4 States, D5).
     void subscribeQuotes();
+    // D3: the host's first fetch finished after this request's `asOfUtc` (now), so it withheld the bars;
+    // re-ask shortly with a fresh cutoff (bounded).
+    if (mode !== "G" && intradayReason === "NOT_KNOWN_AS_OF" && notKnownRetries < INTRADAY_RETRY_MAX) {
+      notKnownRetries += 1;
+      const t = setTimeout(() => {
+        timers.delete(t);
+        if (!disposed) void load("sync");
+      }, INTRADAY_RETRY_MS);
+      timers.add(t);
+    } else if (intradayReason !== "NOT_KNOWN_AS_OF") notKnownRetries = 0;
   }
 
   // ---- live quotes (GIP/GIP5 forming bar; G freshness) ----------------------------------------------------------------

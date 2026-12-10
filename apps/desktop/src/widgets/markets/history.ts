@@ -37,6 +37,13 @@ interface Read {
   readonly bars: Bars;
   readonly demo: boolean;
   readonly personal: boolean;
+  /** Why the one host sync could not fill an empty store (vault locked, no source, ...). */
+  readonly syncError?: { readonly lead: string; readonly rest: string };
+}
+
+/** The empty statement for `read`: the sync's own reason when it failed, else the generic one. */
+function emptyStatement(read: Read | undefined): { lead: string; rest: string } {
+  return read?.syncError ? { lead: read.syncError.lead, rest: read.syncError.rest } : { lead: NO_HISTORY_LEAD, rest: NO_HISTORY_REST };
 }
 
 /** Stored daily bars of `figi` known now; one host sync when the store has none. */
@@ -56,7 +63,8 @@ async function readDaily(hub: DemoHub, raw: DataHubClient, figi: string, symbol:
   const first = await once();
   if (first.bars.length > 0 || first.demo || demoMode || !alive()) return first;
   const res = await syncDailyBars(raw, figi, symbol, alive);
-  return res.kind === "reload" && alive() ? once() : first;
+  if (res.kind === "reload" && alive()) return once();
+  return res.kind === "error" ? { ...first, syncError: { lead: res.lead, rest: res.rest } } : first;
 }
 
 interface Base {
@@ -122,7 +130,7 @@ export function mountHp(container: HTMLElement, ctx: WidgetMountContext): { unmo
     const last = all[0]?.time ?? Number.NaN;
     const rows = all.filter((r) => r.time >= last - HP_DAYS[windowId] * 86_400);
     if (rows.length === 0) {
-      b.frame.showEmpty({ lead: NO_HISTORY_LEAD, rest: NO_HISTORY_REST });
+      b.frame.showEmpty(emptyStatement(read));
       return;
     }
     b.frame.showEmpty(null);
@@ -233,7 +241,7 @@ export function mountBeta(container: HTMLElement, ctx: WidgetMountContext): { un
     kv?.destroy();
     kv = null;
     if (reads.sec.bars.length === 0 || reads.bench.bars.length === 0) {
-      b.frame.showEmpty({ lead: NO_HISTORY_LEAD, rest: NO_HISTORY_REST });
+      b.frame.showEmpty(emptyStatement(reads.sec.bars.length === 0 ? reads.sec : reads.bench));
       return;
     }
     const res = regressBeta(reads.sec.bars, reads.bench.bars, windowId);
