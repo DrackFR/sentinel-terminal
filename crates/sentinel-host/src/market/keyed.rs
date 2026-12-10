@@ -1,5 +1,5 @@
 //! A small keyed display-reference cache shared by the batch G monitors (SPEC-0021
-//! Amendment A6): `KALSHI`/`POLY`, `N`, `IPO`, `HALT` and `TREND`.
+//! Amendment A7): `KALSHI`/`POLY`, `N`, `IPO`, `HALT` and `TREND`.
 //!
 //! Each key holds the last fetched value with its capture time (`known_at`, Rule D3),
 //! the last failure code and the next due instant. A request is answered from the cache

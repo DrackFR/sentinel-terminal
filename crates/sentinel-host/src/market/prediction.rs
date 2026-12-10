@@ -1,5 +1,5 @@
 //! Prediction markets behind the Desktop-only `market.prediction` op (SPEC-0021
-//! Amendment A6): `KALSHI` and `POLY` listings by category or search, a market's YES
+//! Amendment A7): `KALSHI` and `POLY` listings by category or search, a market's YES
 //! book and its price history.
 //!
 //! Public, keyless, read-only venue REST ([`sentinel_providers::stream::prediction_rest`])

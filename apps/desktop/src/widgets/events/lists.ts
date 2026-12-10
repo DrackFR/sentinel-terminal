@@ -1,4 +1,4 @@
-// IPO, HALT and TREND (SPEC-0021 A6): one table each, from the host's `ipo.calendar` (Nasdaq.com calendar,
+// IPO, HALT and TREND (SPEC-0021 A7): one table each, from the host's `ipo.calendar` (Nasdaq.com calendar,
 // personal use), `halt.list` (the official Nasdaq Trader halts RSS, keyless) and `trend.list` (Yahoo trending
 // tickers, personal use). Every value comes from the host (S4); missing values show "—".
 import type { WidgetMountContext } from "../../registry/contracts";

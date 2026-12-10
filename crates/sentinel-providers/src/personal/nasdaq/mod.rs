@@ -1,4 +1,4 @@
-//! Unofficial Nasdaq.com IPO calendar (`IPO`, SPEC-0021 Amendment A6) — personal use
+//! Unofficial Nasdaq.com IPO calendar (`IPO`, SPEC-0021 Amendment A7) — personal use
 //! only (owner decision 2026-12-09).
 //!
 //! - **Personal-use compliance:** `provider.toml` declares `use_class = "personal_use"`;

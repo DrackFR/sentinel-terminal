@@ -126,7 +126,7 @@ pub struct Kpi;
 #[sentinel_cmd(code = "G", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct G;
 
-#[sentinel_cmd(code = "GIP", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "GIP", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Gip;
 
 #[sentinel_cmd(code = "GN", domain = "ChartingQuantStats", status = "Planned")]
@@ -135,10 +135,10 @@ pub struct Gn;
 #[sentinel_cmd(code = "HMS", domain = "ChartingQuantStats", status = "Planned")]
 pub struct Hms;
 
-#[sentinel_cmd(code = "HP", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "HP", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Hp;
 
-#[sentinel_cmd(code = "BETA", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "BETA", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Beta;
 
 #[sentinel_cmd(code = "HRH", domain = "ChartingQuantStats", status = "Planned")]
@@ -156,13 +156,21 @@ pub struct Gg;
 #[sentinel_cmd(code = "GRID", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Grid;
 
-#[sentinel_cmd(code = "QM", domain = "MarketSurveillanceMacro", status = "Planned")]
+#[sentinel_cmd(
+    code = "QM",
+    domain = "MarketSurveillanceMacro",
+    status = "Implemented"
+)]
 pub struct Qm;
 
 #[sentinel_cmd(code = "WL", domain = "MarketSurveillanceMacro", status = "Planned")]
 pub struct Wl;
 
-#[sentinel_cmd(code = "FOCUS", domain = "MarketSurveillanceMacro", status = "Planned")]
+#[sentinel_cmd(
+    code = "FOCUS",
+    domain = "MarketSurveillanceMacro",
+    status = "Implemented"
+)]
 pub struct Focus;
 
 #[sentinel_cmd(
@@ -192,10 +200,18 @@ pub struct Weif;
 #[sentinel_cmd(code = "MKT", domain = "MarketSurveillanceMacro", status = "Planned")]
 pub struct Mkt;
 
-#[sentinel_cmd(code = "GC", domain = "MarketSurveillanceMacro", status = "Planned")]
+#[sentinel_cmd(
+    code = "GC",
+    domain = "MarketSurveillanceMacro",
+    status = "Implemented"
+)]
 pub struct Gc;
 
-#[sentinel_cmd(code = "WIRP", domain = "MarketSurveillanceMacro", status = "Planned")]
+#[sentinel_cmd(
+    code = "WIRP",
+    domain = "MarketSurveillanceMacro",
+    status = "Implemented"
+)]
 pub struct Wirp;
 
 #[sentinel_cmd(code = "GTM", domain = "MarketSurveillanceMacro", status = "Planned")]

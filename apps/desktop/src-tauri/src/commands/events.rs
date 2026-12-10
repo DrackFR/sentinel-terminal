@@ -1,5 +1,5 @@
 //! News / events / prediction datasets of `fetch_dataset_arrow` (SPEC-0021 Amendment
-//! A6), served by the host's `market.prediction`, `news.security` and `market.events`
+//! A7), served by the host's `market.prediction`, `news.security` and `market.events`
 //! ops (Rule S4: the host owns the data; this module only validates, routes and encodes
 //! Arrow). Each answer's state rides the schema metadata key `sentinel.status`;
 //! instants are epoch-millisecond `Float64` columns (`*_ms`).

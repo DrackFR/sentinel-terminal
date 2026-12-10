@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// News / events / prediction pack (SPEC-0021 A6): registrations, the requests each panel sends, host values
+// News / events / prediction pack (SPEC-0021 A7): registrations, the requests each panel sends, host values
 // on screen, honest statements when personal use is off, unmount. Synthetic buffers only (made-up markets,
 // tickers and numbers; no vendor payloads).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

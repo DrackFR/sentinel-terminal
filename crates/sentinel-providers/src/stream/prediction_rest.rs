@@ -1,5 +1,5 @@
 //! REST reads of the prediction-market venues for the `KALSHI` and `POLY` monitors
-//! (SPEC-0021 Amendment A6), ported from PersonalBB `sources/kalshi.py` and
+//! (SPEC-0021 Amendment A7), ported from PersonalBB `sources/kalshi.py` and
 //! `sources/polymarket_gamma.py`.
 //!
 //! The streaming adapters ([`super::kalshi`], [`super::polymarket`]) publish into a

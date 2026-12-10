@@ -1,4 +1,4 @@
-/* SPEC-0021 A6 news / events / prediction pack: layout only, inside the monitors' shared frame. */
+/* SPEC-0021 A7 news / events / prediction pack: layout only, inside the monitors' shared frame. */
 .evt-pred__split {
   display: flex;
   flex: 1 1 auto;

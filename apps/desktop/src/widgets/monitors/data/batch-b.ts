@@ -10,7 +10,7 @@ export const DS_CRYPTO_SNAPSHOT = "crypto.snapshot";
 export const DS_CRYPTO_BARS = "crypto.bars";
 export const DS_NEWS_BACKLOG = "news.backlog";
 export const DS_NEWS_SOURCES = "news.sources";
-/** `N`: stories about one security (SPEC-0021 A6), keyed by the host symbol; the C6 schema of `news.backlog`. */
+/** `N`: stories about one security (SPEC-0021 A7), keyed by the host symbol; the C6 schema of `news.backlog`. */
 export const DS_NEWS_SECURITY = "news.security";
 export const DS_CB_METRICS = "cb.metrics";
 export const DS_CB_DECISIONS = "cb.decisions";
@@ -562,7 +562,7 @@ export function demoDatasetB(dataset: string, key: string, params: Readonly<Reco
 }
 
 /**
- * `news.security` (SPEC-0021 A6): C6 rows plus the single source's state in the schema metadata
+ * `news.security` (SPEC-0021 A7): C6 rows plus the single source's state in the schema metadata
  * `sentinel.status` (`state` ok | pending | failing | off, `reason`, `source`, `personal_use`, `known_at_ms`).
  */
 export function decodeNewsSecurity(buffer: ArrayBuffer): { rows: NewsRow[]; source: NewsSourceRow | null; refreshing: boolean } {

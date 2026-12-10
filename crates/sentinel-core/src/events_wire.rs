@@ -1,4 +1,4 @@
-//! `SHP1` wire DTOs of the news / events batch G (SPEC-0021 Amendment A6): `KALSHI` and
+//! `SHP1` wire DTOs of the news / events batch G (SPEC-0021 Amendment A7): `KALSHI` and
 //! `POLY` (`market.prediction`), `N` (`news.security`, answered with the
 //! [`crate::shp1::NewsBacklogResp`] of `TOP`), and `IPO`, `HALT` and `TREND`
 //! (`market.events`).

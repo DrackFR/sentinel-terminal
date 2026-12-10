@@ -1,6 +1,6 @@
 //! Ticker news (`/v1/finance/search?newsCount=`) and trending tickers
 //! (`/v1/finance/trending/{region}`) for the `N` and `TREND` monitors (SPEC-0021
-//! Amendment A6). Personal use only: display references, never stored.
+//! Amendment A7). Personal use only: display references, never stored.
 //!
 //! Headlines are plain text (never parsed as HTML); a link must be `https://`, else the
 //! item is dropped. Yahoo publishes `providerPublishTime` (unix seconds) per story.

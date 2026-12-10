@@ -42,7 +42,7 @@ export function mountNews(container: HTMLElement, ctx: WidgetMountContext): { un
   const hub = withDemoFallback(ctx.dataHub);
   const isN = ctx.commandCode.toUpperCase() === "N";
   const figi = isN ? ctx.canonicalFigi : undefined;
-  // N also asks the host for stories about the linked security (SPEC-0021 A6: Yahoo, personal use).
+  // N also asks the host for stories about the linked security (SPEC-0021 A7: Yahoo, personal use).
   const secSymbol = isN ? hostSymbol(ctx.symbolDisplay) : null;
 
   let tab: NewsTab = tabForModifier(ctx.modifier);

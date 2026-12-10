@@ -1,5 +1,5 @@
 //! The news / events / prediction batch through the real host path (SPEC-0021 Amendment
-//! A6): `KALSHI` / `POLY` (`market.prediction`), `N` (`news.security`) and `IPO`, `HALT`,
+//! A7): `KALSHI` / `POLY` (`market.prediction`), `N` (`news.security`) and `IPO`, `HALT`,
 //! `TREND` (`market.events`), with personal-use sources on and off and the Rule D3
 //! `as_of` cutoff. Synthetic payloads only (never real vendor captures), served by a
 //! URL-routing fake transport.

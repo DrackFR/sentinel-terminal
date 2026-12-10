@@ -1,4 +1,4 @@
-// C1 datasets of the news / events / prediction pack (SPEC-0021 A6), served by the host through
+// C1 datasets of the news / events / prediction pack (SPEC-0021 A7), served by the host through
 // `fetch_dataset_arrow`: decoders and query helpers. Pure apart from the hub call. Missing numbers stay null
 // (shown as "—"). Each answer's state rides the schema metadata `sentinel.status`.
 import type { DataHubClient } from "../../registry/contracts";

@@ -1,4 +1,4 @@
-// KALSHI / POLY: prediction-market monitors (SPEC-0021 A6), from the host's `pred.*` datasets (venue public
+// KALSHI / POLY: prediction-market monitors (SPEC-0021 A7), from the host's `pred.*` datasets (venue public
 // REST, keyless, read-only): a market list by category or search, the selected market's YES book and its
 // probability history. Kalshi runs as personal use only and is never stored (SPEC-0036 A1): the panel keeps
 // nothing beyond what it shows, and offers no export.

@@ -197,7 +197,7 @@ describe("TOP / N", () => {
   });
 });
 
-describe("N security news (A6)", () => {
+describe("N security news (A7)", () => {
   it("asks news.security for the panel's host symbol and merges its stories with the personal-use source", async () => {
     const statusMeta = { "sentinel.status": JSON.stringify({ state: "ok", reason: null, source: "yahoo", personal_use: true, known_at_ms: Date.parse("2026-12-08T11:00:00Z"), refreshing: false }) };
     const hub = hubOf((q) =>

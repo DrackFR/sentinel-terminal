@@ -1,4 +1,4 @@
-//! Nasdaq Trader trade halts RSS (`HALT`, SPEC-0021 Amendment A6): the official, public,
+//! Nasdaq Trader trade halts RSS (`HALT`, SPEC-0021 Amendment A7): the official, public,
 //! keyless feed `https://www.nasdaqtrader.com/rss.aspx?feed=tradehalts` (current and
 //! recent halts of every US listing venue's securities halted by Nasdaq).
 //!

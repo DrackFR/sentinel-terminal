@@ -4,7 +4,7 @@ import type { FreshnessMeta } from "../shell/FreshnessBadge";
 
 export type PriceAdjustmentMode = 'Raw' | 'SplitAdjusted' | 'TotalReturn';
 export type OhlcvInterval = '1m' | '5m' | '15m' | '30m' | '1h' | '4h' | '1d' | '1w' | '1mo';
-export interface OhlcvArrowQuery { readonly kind: 'ohlcv'; readonly figi: string; readonly startNs: bigint; readonly endNs: bigint; readonly mode: PriceAdjustmentMode; readonly asOfUtc: string; readonly interval?: OhlcvInterval; }
+export interface OhlcvArrowQuery { readonly kind: 'ohlcv'; readonly figi: string; readonly startNs: bigint; readonly endNs: bigint; readonly mode: PriceAdjustmentMode; readonly asOfUtc: string; readonly interval?: OhlcvInterval; /** C2 intraday: the listing the host verifies against `figi` (D1). */ readonly listing?: { readonly ticker: string; readonly exchange: string }; }
 export interface MacroPitArrowQuery { readonly kind: 'macro_pit'; readonly seriesId: string; readonly asOfUtc: string; readonly includePreliminary: boolean; }
 export interface DatasetArrowQuery {
   readonly kind: 'dataset';

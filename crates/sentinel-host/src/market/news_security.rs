@@ -1,5 +1,5 @@
 //! The `N` security news behind the Desktop-only `news.security` op (SPEC-0021
-//! Amendment A6): Yahoo's stories about one ticker (**personal use**, only while
+//! Amendment A7): Yahoo's stories about one ticker (**personal use**, only while
 //! `personal_use_sources_enabled` is on), polled every 5 min per symbol while a panel
 //! asks, in memory only (display references, never persisted).
 //!

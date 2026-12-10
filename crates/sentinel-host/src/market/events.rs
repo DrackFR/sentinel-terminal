@@ -1,5 +1,5 @@
 //! The `IPO`, `HALT` and `TREND` monitors behind the Desktop-only `market.events` op
-//! (SPEC-0021 Amendment A6). In memory only (display references, never persisted):
+//! (SPEC-0021 Amendment A7). In memory only (display references, never persisted):
 //!
 //! * `ipo`: the Nasdaq.com IPO calendar of this month and the next (**personal use**,
 //!   only while `personal_use_sources_enabled` is on), every 30 min;
