@@ -71,6 +71,7 @@ pub mod news;
 pub mod ohlcv;
 pub mod portfolio_calc;
 pub mod portfolio_wire;
+pub mod pricing;
 pub mod provider;
 pub mod quant;
 pub mod rates_br;
