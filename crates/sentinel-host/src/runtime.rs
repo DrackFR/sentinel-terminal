@@ -342,6 +342,12 @@ impl HostRuntimeBuilder {
             Some(macro_gateway(crate::ingest::macro_sync::FRED_ALFRED)?),
             Arc::clone(&vault),
         ));
+        // Equities batch C: the same personal-use connectors (one limiter each).
+        let equity = Arc::new(crate::market::equity::EquityService::new(
+            Arc::clone(&clock),
+            market_yahoo.clone(),
+            market_scanner.clone(),
+        ));
         let screener = Arc::new(crate::market::screener::ScreenerService::new(
             Arc::clone(&clock),
             market_scanner,
@@ -500,6 +506,7 @@ impl HostRuntimeBuilder {
             market,
             market_glco,
             screener,
+            equity,
             market_bars,
             crypto,
             news,
@@ -575,6 +582,7 @@ pub struct HostInner {
     pub(crate) market: Arc<crate::market::MarketService>,
     pub(crate) market_glco: Arc<crate::market::MarketService>,
     pub(crate) screener: Arc<crate::market::screener::ScreenerService>,
+    pub(crate) equity: Arc<crate::market::equity::EquityService>,
     pub(crate) market_bars: Arc<crate::market::bars::BarsService>,
     pub(crate) crypto: Arc<crate::market::crypto::CryptoService>,
     pub(crate) options: Arc<crate::market::options::OptionsService>,

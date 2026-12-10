@@ -288,6 +288,22 @@ pub(crate) async fn dispatch_json(host: &HostInner, role: ClientRole, json: &str
             },
             Err(reply) => reply,
         },
+        ControlOp::EquitySummary => {
+            match payload::<sentinel_core::equity::EquitySummaryReq>(json) {
+                Ok(req) => match host.equity.summary(req).await {
+                    Ok(resp) => ok(op, &resp),
+                    Err((code, message)) => err(code, message),
+                },
+                Err(reply) => reply,
+            }
+        }
+        ControlOp::EquityScreen => match payload::<sentinel_core::equity::EquityScreenReq>(json) {
+            Ok(req) => match host.equity.screen(req).await {
+                Ok(resp) => ok(op, &resp),
+                Err((code, message)) => err(code, message),
+            },
+            Err(reply) => reply,
+        },
         ControlOp::QuotaResetProvider => match payload::<QuotaResetProviderReq>(json) {
             Ok(req) => {
                 let provider = req

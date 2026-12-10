@@ -27,6 +27,7 @@ pub mod catalog;
 pub mod cb;
 pub mod cb_calendar;
 pub mod crypto;
+pub mod equity;
 pub mod fx;
 pub mod news;
 pub mod options;

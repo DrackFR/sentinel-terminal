@@ -1232,11 +1232,15 @@ pub enum ControlOp {
     MarketPerpDetail,
     /// `market.all_quotes` (SPEC-0021 A5; Desktop only)
     MarketAllQuotes,
+    /// `equity.summary` (equities batch C; Desktop only)
+    EquitySummary,
+    /// `equity.screen` (equities batch C; Desktop only)
+    EquityScreen,
 }
 
 impl ControlOp {
     /// Every op, in §4.3.4 table order with the M1 ops after their family.
-    pub const ALL: [Self; 33] = [
+    pub const ALL: [Self; 35] = [
         Self::HealthPing,
         Self::DataHubSubscribe,
         Self::DataHubUnsubscribe,
@@ -1270,6 +1274,8 @@ impl ControlOp {
         Self::MarketFxSnapshot,
         Self::MarketPerpDetail,
         Self::MarketAllQuotes,
+        Self::EquitySummary,
+        Self::EquityScreen,
     ];
 
     /// The op string (`"health.ping"`, ...).
@@ -1309,6 +1315,8 @@ impl ControlOp {
             Self::MarketFxSnapshot => OP_MARKET_FX_SNAPSHOT,
             Self::MarketPerpDetail => OP_MARKET_PERP_DETAIL,
             Self::MarketAllQuotes => OP_MARKET_ALL_QUOTES,
+            Self::EquitySummary => crate::equity::OP_EQUITY_SUMMARY,
+            Self::EquityScreen => crate::equity::OP_EQUITY_SCREEN,
         }
     }
 
@@ -1350,7 +1358,9 @@ impl ControlOp {
             | Self::MarketOptionChain
             | Self::MarketFxSnapshot
             | Self::MarketPerpDetail
-            | Self::MarketAllQuotes => {
+            | Self::MarketAllQuotes
+            | Self::EquitySummary
+            | Self::EquityScreen => {
                 matches!(role, ClientRole::Desktop)
             }
             Self::DataHubSubscribe
@@ -5986,7 +5996,7 @@ mod m1_tests {
             assert_eq!(ControlOp::from_op(op.as_str()), Some(op));
             assert_eq!(op.to_string(), op.as_str());
         }
-        assert_eq!(seen.len(), 33);
+        assert_eq!(seen.len(), 35);
         assert_eq!(
             ControlOp::DataHubRequestSnapshot.as_str(),
             OP_DATAHUB_REQUEST_SNAPSHOT
@@ -6048,7 +6058,9 @@ mod m1_tests {
                 ControlOp::MarketOptionChain,
                 ControlOp::MarketFxSnapshot,
                 ControlOp::MarketPerpDetail,
-                ControlOp::MarketAllQuotes
+                ControlOp::MarketAllQuotes,
+                ControlOp::EquitySummary,
+                ControlOp::EquityScreen
             ]
         );
         for role in ClientRole::ALL {
@@ -6997,6 +7009,8 @@ mod m1_tests {
                 "market.fx_snapshot",
                 "market.perp_detail",
                 "market.all_quotes",
+                "equity.summary",
+                "equity.screen",
             ]
         );
     }
