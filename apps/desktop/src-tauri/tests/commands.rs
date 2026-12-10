@@ -40,7 +40,7 @@ fn ohlcv_args(figi: &Figi, start: i64, end: i64, mode: &str, as_of: &str) -> ser
 fn boot_health_and_storage_health_are_typed_json() {
     let h = Harness::new(AppState::default());
     let health = h.invoke_json("boot_health", json!({})).unwrap();
-    assert_eq!(health["commandsTotal"], 85);
+    assert_eq!(health["commandsTotal"], 216);
     assert_eq!(
         health["layers"],
         json!(["sentinel-core", "sentinel-storage", "sentinel-squant"])

@@ -20,7 +20,7 @@
 //!   the lean SPEC-0031 calendar subset (schedule, rows, Arrow contract, IBGE keys,
 //!   `display_state`, `revision_marker`) of vertical slice 3.
 //! - [`provider`]: TET `DataProvider` trait and `provider.toml` manifest schema.
-//! - [`commands`], [`registry`] and [`command_status`]: the 85-command catalog, grammar
+//! - [`commands`], [`registry`] and [`command_status`]: the 216-command catalog, grammar
 //!   parser, the compile-time validated [`sentinel_cmd`] registry and the Architect-owned
 //!   command-status table.
 //!

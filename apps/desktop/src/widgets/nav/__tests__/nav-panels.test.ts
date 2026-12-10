@@ -155,7 +155,7 @@ describe("nav registrations", () => {
 describe("HELP / CMD", () => {
   it("joins the TS catalog with the host status and filters by code, word and status", () => {
     const rows = catalogRows([{ code: "HELP", aliases: [], domain: "CoreNavigation", scope: "global", status: "Implemented" }]);
-    expect(rows.length).toBe(85);
+    expect(rows.length).toBe(216);
     expect(rows.find((r) => r.spec.code === "HELP")?.status).toBe("Implemented");
     expect(rows.find((r) => r.spec.code === "ENT")?.status).toBeUndefined();
     expect(filterCatalog(rows, "calculator").map((r) => r.spec.code)).toEqual(["CALC"]);
