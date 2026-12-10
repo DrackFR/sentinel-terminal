@@ -1,0 +1,97 @@
+{
+  "datasets": [
+    "raw_ohlcv",
+    "fundamentals_pit",
+    "entity_map"
+  ],
+  "inputs": [
+    {
+      "columns": [
+        "cal:Int32",
+        "idx:Int32",
+        "date:Date32",
+        "eval_ts_ns:Int64",
+        "out:Boolean"
+      ],
+      "name": "sq_calendar",
+      "source": {
+        "inline_rows": 1
+      }
+    }
+  ],
+  "output": [
+    "date:Date32",
+    "figi:Utf8",
+    "mcap:Float64",
+    "_quality:Utf8"
+  ],
+  "params": [
+    {
+      "index": 1,
+      "role": "as_of_ns",
+      "type": "BIGINT",
+      "value": 1796418000000000000
+    },
+    {
+      "index": 2,
+      "role": "figi",
+      "type": "VARCHAR",
+      "value": "BBG00SQA0A04"
+    },
+    {
+      "index": 3,
+      "role": "attribute",
+      "type": "VARCHAR",
+      "value": "equity"
+    },
+    {
+      "index": 4,
+      "role": "attribute",
+      "type": "VARCHAR",
+      "value": "BR"
+    },
+    {
+      "index": 5,
+      "role": "year_from",
+      "type": "BIGINT",
+      "value": 2025
+    },
+    {
+      "index": 6,
+      "role": "year_to",
+      "type": "BIGINT",
+      "value": 2026
+    },
+    {
+      "index": 7,
+      "role": "currency",
+      "type": "VARCHAR",
+      "value": "USD"
+    },
+    {
+      "index": 8,
+      "role": "metric",
+      "type": "VARCHAR",
+      "value": "shares_outstanding"
+    },
+    {
+      "index": 9,
+      "role": "offset",
+      "type": "BIGINT",
+      "value": 0
+    },
+    {
+      "index": 10,
+      "role": "literal",
+      "type": "DOUBLE",
+      "value": 1000000000.0
+    },
+    {
+      "index": 11,
+      "role": "limit",
+      "type": "BIGINT",
+      "value": 10
+    }
+  ],
+  "query_hash": "423062749d1571f00136d7e9f6b8252eb16292755e1142f44c4906c1ab2ff9fc"
+}

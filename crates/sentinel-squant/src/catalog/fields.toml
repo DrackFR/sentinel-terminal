@@ -1,0 +1,597 @@
+# SQuant field catalog `squant.fields.v1` (SPEC-0015 §4.5.1). Embedded with `include_str!`.
+#
+# kind:        leaf implementation used by the planner (px | px_return | turnover | ca_cash |
+#              ca_split | macro | fund | est | est_horizon | ref | fx | kpi | member | derived)
+# column:      source column / metric name (catalog-owned identifiers only)
+# param_set:   none | macro | kpi | fx | actual | estimate | horizon
+# meta:        legal metadata accessors
+# flow:        fundamentals only — flow metric (sum of quarters) vs stock metric (last quarter)
+
+version = "squant.fields.v1"
+
+# --- prices (raw_ohlcv) -----------------------------------------------------------------------
+
+[[field]]
+id = "px.open"
+kind = "px"
+column = "open"
+dataset = "raw_ohlcv"
+value_type = "f64"
+unit = "price"
+pit = "market_event"
+adjustment_sensitive = true
+meta = ["date", "known_at", "currency"]
+doc = "Opening price of the daily bar dated d (as traded at d under `pit rolling`; back-adjusted inside windows and under `pit fixed`)."
+
+[[field]]
+id = "px.high"
+kind = "px"
+column = "high"
+dataset = "raw_ohlcv"
+value_type = "f64"
+unit = "price"
+pit = "market_event"
+adjustment_sensitive = true
+meta = ["date", "known_at", "currency"]
+doc = "High price of the daily bar dated d."
+
+[[field]]
+id = "px.low"
+kind = "px"
+column = "low"
+dataset = "raw_ohlcv"
+value_type = "f64"
+unit = "price"
+pit = "market_event"
+adjustment_sensitive = true
+meta = ["date", "known_at", "currency"]
+doc = "Low price of the daily bar dated d."
+
+[[field]]
+id = "px.close"
+kind = "px"
+column = "close"
+dataset = "raw_ohlcv"
+value_type = "f64"
+unit = "price"
+pit = "market_event"
+adjustment_sensitive = true
+meta = ["date", "known_at", "currency"]
+doc = "Closing price of the daily bar dated d; levels are as traded at d under `pit rolling`."
+
+[[field]]
+id = "px.volume"
+kind = "px"
+column = "volume"
+dataset = "raw_ohlcv"
+value_type = "f64"
+unit = "shares"
+pit = "market_event"
+adjustment_sensitive = true
+meta = ["date", "known_at"]
+doc = "Traded volume of the daily bar dated d (divided by later split factors when adjusted)."
+
+[[field]]
+id = "px.turnover"
+kind = "turnover"
+column = "close"
+dataset = "raw_ohlcv"
+value_type = "f64"
+unit = "currency"
+pit = "market_event"
+adjustment_sensitive = false
+meta = ["date", "known_at", "currency"]
+doc = "Raw close times raw volume of the bar dated d (invariant to share-ratio adjustment)."
+
+[[field]]
+id = "px.return"
+kind = "px_return"
+column = "close"
+dataset = "raw_ohlcv"
+value_type = "f64"
+unit = "ratio"
+pit = "market_event"
+adjustment_sensitive = true
+meta = ["date", "known_at"]
+doc = "Close-to-close return from the previous bar to the bar dated d, adjusted event by event under the query adjustment."
+
+# --- corporate actions -----------------------------------------------------------------------
+
+[[field]]
+id = "ca.dividend_cash"
+kind = "ca_cash"
+column = "cash_amount"
+dataset = "corporate_actions"
+value_type = "f64"
+unit = "currency_per_share"
+pit = "bitemporal"
+adjustment_sensitive = false
+meta = ["date", "known_at", "currency"]
+doc = "Cash per share of dividend and JCP events going ex on d, announced by the cut-off."
+
+[[field]]
+id = "ca.split_ratio"
+kind = "ca_split"
+column = "ratio_numerator"
+dataset = "corporate_actions"
+value_type = "f64"
+unit = "ratio"
+pit = "bitemporal"
+adjustment_sensitive = false
+meta = ["date", "known_at"]
+doc = "New shares per old share of share-ratio events going ex on d, announced by the cut-off."
+
+# --- macro -----------------------------------------------------------------------------------
+
+[[field]]
+id = "macro"
+kind = "macro"
+column = "value"
+dataset = "macro_pit_vintages"
+value_type = "f64"
+unit = "value"
+pit = "bitemporal"
+adjustment_sensitive = false
+param_set = "macro"
+meta = ["date", "known_at", "vintage_id"]
+doc = "Latest observation of a macro series dated on or before d, from the latest vintage known by the cut-off (SPEC-0003 predicate)."
+
+# --- fundamentals (fundamentals_pit) ---------------------------------------------------------
+
+[[field]]
+id = "fa.revenue"
+kind = "fund"
+column = "revenue"
+dataset = "fundamentals_pit"
+value_type = "f64"
+unit = "currency"
+pit = "bitemporal"
+param_set = "actual"
+period_model = "actual"
+flow = true
+meta = ["date", "known_at", "period_end", "vintage_id", "currency"]
+doc = "Reported revenue; latest vintage per period known by the cut-off."
+
+[[field]]
+id = "fa.ebit"
+kind = "fund"
+column = "ebit"
+dataset = "fundamentals_pit"
+value_type = "f64"
+unit = "currency"
+pit = "bitemporal"
+param_set = "actual"
+period_model = "actual"
+flow = true
+meta = ["date", "known_at", "period_end", "vintage_id", "currency"]
+doc = "Reported EBIT."
+
+[[field]]
+id = "fa.ebitda"
+kind = "fund"
+column = "ebitda"
+dataset = "fundamentals_pit"
+value_type = "f64"
+unit = "currency"
+pit = "bitemporal"
+param_set = "actual"
+period_model = "actual"
+flow = true
+meta = ["date", "known_at", "period_end", "vintage_id", "currency"]
+doc = "Reported EBITDA."
+
+[[field]]
+id = "fa.net_income"
+kind = "fund"
+column = "net_income"
+dataset = "fundamentals_pit"
+value_type = "f64"
+unit = "currency"
+pit = "bitemporal"
+param_set = "actual"
+period_model = "actual"
+flow = true
+meta = ["date", "known_at", "period_end", "vintage_id", "currency"]
+doc = "Reported net income."
+
+[[field]]
+id = "fa.eps_diluted"
+kind = "fund"
+column = "eps_diluted"
+dataset = "fundamentals_pit"
+value_type = "f64"
+unit = "currency_per_share"
+pit = "bitemporal"
+param_set = "actual"
+period_model = "actual"
+flow = true
+meta = ["date", "known_at", "period_end", "vintage_id", "currency"]
+doc = "Reported diluted EPS."
+
+[[field]]
+id = "fa.total_assets"
+kind = "fund"
+column = "total_assets"
+dataset = "fundamentals_pit"
+value_type = "f64"
+unit = "currency"
+pit = "bitemporal"
+param_set = "actual"
+period_model = "actual"
+flow = false
+meta = ["date", "known_at", "period_end", "vintage_id", "currency"]
+doc = "Total assets at period end (stock metric: LTM = latest quarter)."
+
+[[field]]
+id = "fa.total_equity"
+kind = "fund"
+column = "total_equity"
+dataset = "fundamentals_pit"
+value_type = "f64"
+unit = "currency"
+pit = "bitemporal"
+param_set = "actual"
+period_model = "actual"
+flow = false
+meta = ["date", "known_at", "period_end", "vintage_id", "currency"]
+doc = "Total equity at period end (stock metric)."
+
+[[field]]
+id = "fa.total_debt"
+kind = "fund"
+column = "total_debt"
+dataset = "fundamentals_pit"
+value_type = "f64"
+unit = "currency"
+pit = "bitemporal"
+param_set = "actual"
+period_model = "actual"
+flow = false
+meta = ["date", "known_at", "period_end", "vintage_id", "currency"]
+doc = "Total debt at period end (stock metric)."
+
+[[field]]
+id = "fa.operating_cash_flow"
+kind = "fund"
+column = "operating_cash_flow"
+dataset = "fundamentals_pit"
+value_type = "f64"
+unit = "currency"
+pit = "bitemporal"
+param_set = "actual"
+period_model = "actual"
+flow = true
+meta = ["date", "known_at", "period_end", "vintage_id", "currency"]
+doc = "Reported operating cash flow."
+
+[[field]]
+id = "fa.capex"
+kind = "fund"
+column = "capex"
+dataset = "fundamentals_pit"
+value_type = "f64"
+unit = "currency"
+pit = "bitemporal"
+param_set = "actual"
+period_model = "actual"
+flow = true
+meta = ["date", "known_at", "period_end", "vintage_id", "currency"]
+doc = "Reported capital expenditure."
+
+[[field]]
+id = "fa.shares_outstanding"
+kind = "fund"
+column = "shares_outstanding"
+dataset = "fundamentals_pit"
+value_type = "f64"
+unit = "shares"
+pit = "bitemporal"
+param_set = "actual"
+period_model = "actual"
+flow = false
+meta = ["date", "known_at", "period_end", "vintage_id"]
+doc = "Shares outstanding at period end (stock metric)."
+
+# --- derived ---------------------------------------------------------------------------------
+
+[[field]]
+id = "mkt.market_cap"
+kind = "derived"
+value_type = "f64"
+unit = "currency"
+pit = "derived"
+derivation = "px.close * fa.shares_outstanding(period = FQ)"
+doc = "Close times latest quarterly shares outstanding."
+
+[[field]]
+id = "val.pe"
+kind = "derived"
+value_type = "f64"
+unit = "ratio"
+pit = "derived"
+derivation = "px.close / fa.eps_diluted"
+doc = "Price over LTM diluted EPS."
+
+[[field]]
+id = "val.pb"
+kind = "derived"
+value_type = "f64"
+unit = "ratio"
+pit = "derived"
+derivation = "mkt.market_cap / fa.total_equity(period = FQ)"
+doc = "Market capitalisation over latest quarterly total equity."
+
+[[field]]
+id = "val.ev_ebitda"
+kind = "derived"
+value_type = "f64"
+unit = "ratio"
+pit = "derived"
+derivation = "(mkt.market_cap + fa.total_debt(period = FQ)) / fa.ebitda"
+doc = "(Market capitalisation + total debt) over LTM EBITDA (gross of cash: the catalog carries no cash field yet)."
+
+[[field]]
+id = "qual.roe"
+kind = "derived"
+value_type = "f64"
+unit = "ratio"
+pit = "derived"
+derivation = "fa.net_income / fa.total_equity(period = FQ)"
+doc = "LTM net income over latest quarterly total equity."
+
+[[field]]
+id = "qual.net_debt_ebitda"
+kind = "derived"
+value_type = "f64"
+unit = "ratio"
+pit = "derived"
+derivation = "fa.total_debt(period = FQ) / fa.ebitda"
+doc = "Total debt over LTM EBITDA (gross of cash: the catalog carries no cash field yet)."
+
+# --- reference (entity_map) ------------------------------------------------------------------
+
+[[field]]
+id = "ref.name"
+kind = "ref"
+column = "name"
+dataset = "entity_map"
+value_type = "utf8"
+unit = "text"
+pit = "reference"
+meta = ["known_at"]
+doc = "Instrument name valid at d as known by the cut-off."
+
+[[field]]
+id = "ref.asset_class"
+kind = "ref"
+column = "asset_class"
+dataset = "entity_map"
+value_type = "utf8"
+unit = "text"
+pit = "reference"
+meta = ["known_at"]
+doc = "Asset class valid at d."
+
+[[field]]
+id = "ref.country"
+kind = "ref"
+column = "country"
+dataset = "entity_map"
+value_type = "utf8"
+unit = "text"
+pit = "reference"
+meta = ["known_at"]
+doc = "Country valid at d."
+
+[[field]]
+id = "ref.mic"
+kind = "ref"
+column = "mic"
+dataset = "entity_map"
+value_type = "utf8"
+unit = "text"
+pit = "reference"
+meta = ["known_at"]
+doc = "Listing MIC valid at d."
+
+[[field]]
+id = "ref.sector"
+kind = "ref"
+column = "sector"
+dataset = "entity_map"
+value_type = "utf8"
+unit = "text"
+pit = "reference"
+meta = ["known_at"]
+doc = "Sector valid at d."
+
+[[field]]
+id = "ref.currency"
+kind = "ref"
+column = "currency"
+dataset = "entity_map"
+value_type = "utf8"
+unit = "text"
+pit = "reference"
+meta = ["known_at"]
+doc = "Trading currency valid at d."
+
+[[field]]
+id = "ref.lei"
+kind = "ref"
+column = "lei"
+dataset = "entity_map"
+value_type = "utf8"
+unit = "text"
+pit = "reference"
+meta = ["known_at"]
+doc = "Issuer LEI valid at d."
+
+[[field]]
+id = "ref.open_data_id"
+kind = "ref"
+column = "open_data_id"
+dataset = "entity_map"
+value_type = "utf8"
+unit = "text"
+pit = "reference"
+meta = ["known_at"]
+doc = "Issuer OpenDataId valid at d (null until entity resolution maps it)."
+
+# --- FX and KPIs -----------------------------------------------------------------------------
+
+[[field]]
+id = "fx.close"
+kind = "fx"
+column = "close"
+dataset = "raw_ohlcv"
+value_type = "f64"
+unit = "ratio"
+pit = "market_event"
+adjustment_sensitive = false
+param_set = "fx"
+meta = ["date", "known_at"]
+doc = "Close of the CUR instrument named by a six-letter pair (quote units per base unit), latest bar dated on or before d."
+
+[[field]]
+id = "kpi"
+kind = "kpi"
+column = "value"
+dataset = "extracted_kpis"
+value_type = "f64"
+unit = "value"
+pit = "bitemporal"
+param_set = "kpi"
+meta = ["known_at"]
+doc = "Latest extracted KPI value for the instrument's entity known by the cut-off; `human_verified` rows only unless `review = \"any\"` (Rule D5)."
+
+# --- estimates (estimates_pit) ---------------------------------------------------------------
+
+[[field]]
+id = "est.eps"
+kind = "est"
+column = "eps"
+dataset = "estimates_pit"
+value_type = "f64"
+unit = "currency_per_share"
+pit = "bitemporal"
+param_set = "estimate"
+period_model = "estimate"
+meta = ["date", "known_at", "period_end", "vintage_id", "currency"]
+doc = "Consensus/guidance EPS for a forward or absolute fiscal period; latest snapshot known by the cut-off."
+
+[[field]]
+id = "est.revenue"
+kind = "est"
+column = "revenue"
+dataset = "estimates_pit"
+value_type = "f64"
+unit = "currency"
+pit = "bitemporal"
+param_set = "estimate"
+period_model = "estimate"
+meta = ["date", "known_at", "period_end", "vintage_id", "currency"]
+doc = "Consensus/guidance revenue."
+
+[[field]]
+id = "est.ebitda"
+kind = "est"
+column = "ebitda"
+dataset = "estimates_pit"
+value_type = "f64"
+unit = "currency"
+pit = "bitemporal"
+param_set = "estimate"
+period_model = "estimate"
+meta = ["date", "known_at", "period_end", "vintage_id", "currency"]
+doc = "Consensus/guidance EBITDA."
+
+[[field]]
+id = "est.ebit"
+kind = "est"
+column = "ebit"
+dataset = "estimates_pit"
+value_type = "f64"
+unit = "currency"
+pit = "bitemporal"
+param_set = "estimate"
+period_model = "estimate"
+meta = ["date", "known_at", "period_end", "vintage_id", "currency"]
+doc = "Consensus/guidance EBIT."
+
+[[field]]
+id = "est.net_income"
+kind = "est"
+column = "net_income"
+dataset = "estimates_pit"
+value_type = "f64"
+unit = "currency"
+pit = "bitemporal"
+param_set = "estimate"
+period_model = "estimate"
+meta = ["date", "known_at", "period_end", "vintage_id", "currency"]
+doc = "Consensus/guidance net income."
+
+[[field]]
+id = "est.dps"
+kind = "est"
+column = "dps"
+dataset = "estimates_pit"
+value_type = "f64"
+unit = "currency_per_share"
+pit = "bitemporal"
+param_set = "estimate"
+period_model = "estimate"
+meta = ["date", "known_at", "period_end", "vintage_id", "currency"]
+doc = "Consensus/guidance dividend per share."
+
+[[field]]
+id = "est.target_price"
+kind = "est_horizon"
+column = "target_price"
+dataset = "estimates_pit"
+value_type = "f64"
+unit = "price"
+pit = "bitemporal"
+param_set = "horizon"
+period_model = "estimate"
+meta = ["date", "known_at", "vintage_id", "currency"]
+doc = "Consensus target price (horizon metric, fiscal_period NONE)."
+
+# --- universe-carried attributes ---------------------------------------------------------------
+
+[[field]]
+id = "member.weight"
+kind = "member"
+column = "weight"
+value_type = "f64"
+unit = "ratio"
+pit = "derived"
+doc = "Weight of the instrument in the carrying holdings/portfolio universe at d."
+
+[[field]]
+id = "member.quantity"
+kind = "member"
+column = "quantity"
+value_type = "f64"
+unit = "shares"
+pit = "derived"
+doc = "Quantity held in the carrying holdings/portfolio universe at d."
+
+[[field]]
+id = "member.market_value"
+kind = "member"
+column = "market_value"
+value_type = "f64"
+unit = "currency"
+pit = "derived"
+doc = "Market value disclosed by the carrying holdings universe at d."
+
+[[field]]
+id = "member.rank"
+kind = "member"
+column = "rank"
+value_type = "i64"
+unit = "count"
+pit = "derived"
+doc = "Rank of the peer in a curated `peers(..., scheme = \"curated:<id>\")` universe."

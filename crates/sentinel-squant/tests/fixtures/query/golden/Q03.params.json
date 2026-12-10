@@ -1,0 +1,94 @@
+{
+  "datasets": [
+    "raw_ohlcv",
+    "corporate_actions",
+    "fundamentals_pit",
+    "entity_map",
+    "index_membership_pit"
+  ],
+  "inputs": [
+    {
+      "columns": [
+        "cal:Int32",
+        "idx:Int32",
+        "date:Date32",
+        "eval_ts_ns:Int64",
+        "out:Boolean"
+      ],
+      "name": "sq_calendar",
+      "source": {
+        "inline_rows": 60
+      }
+    }
+  ],
+  "output": [
+    "date:Date32",
+    "figi:Utf8",
+    "close:Float64",
+    "roe_z:Float64",
+    "_quality:Utf8"
+  ],
+  "params": [
+    {
+      "index": 1,
+      "role": "as_of_ns",
+      "type": "BIGINT",
+      "value": 1735678800000000000
+    },
+    {
+      "index": 2,
+      "role": "index_id",
+      "type": "VARCHAR",
+      "value": "IBOV"
+    },
+    {
+      "index": 3,
+      "role": "year_from",
+      "type": "BIGINT",
+      "value": 2019
+    },
+    {
+      "index": 4,
+      "role": "year_to",
+      "type": "BIGINT",
+      "value": 2024
+    },
+    {
+      "index": 5,
+      "role": "year_from",
+      "type": "BIGINT",
+      "value": 2020
+    },
+    {
+      "index": 6,
+      "role": "metric",
+      "type": "VARCHAR",
+      "value": "net_income"
+    },
+    {
+      "index": 7,
+      "role": "metric",
+      "type": "VARCHAR",
+      "value": "shares_outstanding"
+    },
+    {
+      "index": 8,
+      "role": "metric",
+      "type": "VARCHAR",
+      "value": "total_equity"
+    },
+    {
+      "index": 9,
+      "role": "offset",
+      "type": "BIGINT",
+      "value": 0
+    },
+    {
+      "index": 10,
+      "role": "literal",
+      "type": "DOUBLE",
+      "value": 1000000000.0
+    }
+  ],
+  "query_hash": "87b6baba1b4a345f6241e250cc6f444a652ce7a3b518062347c603d3bdbf53ff"
+}

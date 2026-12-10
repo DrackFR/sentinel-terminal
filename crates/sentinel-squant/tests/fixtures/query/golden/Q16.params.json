@@ -1,0 +1,75 @@
+{
+  "datasets": [
+    "fundamentals_pit",
+    "entity_map",
+    "index_membership_pit",
+    "estimates_pit"
+  ],
+  "inputs": [
+    {
+      "columns": [
+        "cal:Int32",
+        "idx:Int32",
+        "date:Date32",
+        "eval_ts_ns:Int64",
+        "out:Boolean"
+      ],
+      "name": "sq_calendar",
+      "source": {
+        "inline_rows": 16
+      }
+    }
+  ],
+  "output": [
+    "date:Date32",
+    "figi:Utf8",
+    "eps_ntm:Float64",
+    "rev3:Float64",
+    "_quality:Utf8"
+  ],
+  "params": [
+    {
+      "index": 1,
+      "role": "as_of_ns",
+      "type": "BIGINT",
+      "value": 1796418000000000000
+    },
+    {
+      "index": 2,
+      "role": "index_id",
+      "type": "VARCHAR",
+      "value": "IBOV"
+    },
+    {
+      "index": 3,
+      "role": "metric",
+      "type": "VARCHAR",
+      "value": "eps"
+    },
+    {
+      "index": 4,
+      "role": "offset",
+      "type": "BIGINT",
+      "value": 1
+    },
+    {
+      "index": 5,
+      "role": "offset",
+      "type": "BIGINT",
+      "value": 2
+    },
+    {
+      "index": 6,
+      "role": "steps",
+      "type": "BIGINT",
+      "value": 3
+    },
+    {
+      "index": 7,
+      "role": "literal",
+      "type": "DOUBLE",
+      "value": 1.0
+    }
+  ],
+  "query_hash": "d08a5f92d7ffde1ef5e6012bcc51eb035f7db6f1ca3c780352a8ca6e52db1079"
+}

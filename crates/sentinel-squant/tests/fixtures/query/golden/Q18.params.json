@@ -1,0 +1,84 @@
+{
+  "datasets": [
+    "raw_ohlcv",
+    "entity_map",
+    "portfolios"
+  ],
+  "inputs": [
+    {
+      "columns": [
+        "cal:Int32",
+        "idx:Int32",
+        "date:Date32",
+        "eval_ts_ns:Int64",
+        "out:Boolean"
+      ],
+      "name": "sq_calendar",
+      "source": {
+        "inline_rows": 261
+      }
+    },
+    {
+      "columns": [
+        "portfolio:Utf8",
+        "figi:Utf8",
+        "quantity:Float64",
+        "weight:Float64",
+        "effective_date:Date32"
+      ],
+      "name": "sq_portfolio",
+      "source": {
+        "portfolios": [
+          "core_br"
+        ]
+      }
+    }
+  ],
+  "output": [
+    "date:Date32",
+    "figi:Utf8",
+    "weight:Float64",
+    "q:Float64",
+    "close_usd:Float64",
+    "_quality:Utf8"
+  ],
+  "params": [
+    {
+      "index": 1,
+      "role": "as_of_ns",
+      "type": "BIGINT",
+      "value": 1796418000000000000
+    },
+    {
+      "index": 2,
+      "role": "year_from",
+      "type": "BIGINT",
+      "value": 2023
+    },
+    {
+      "index": 3,
+      "role": "year_to",
+      "type": "BIGINT",
+      "value": 2026
+    },
+    {
+      "index": 4,
+      "role": "portfolio",
+      "type": "VARCHAR",
+      "value": "core_br"
+    },
+    {
+      "index": 5,
+      "role": "steps",
+      "type": "BIGINT",
+      "value": 260
+    },
+    {
+      "index": 6,
+      "role": "currency",
+      "type": "VARCHAR",
+      "value": "USD"
+    }
+  ],
+  "query_hash": "5f8da0550ac6c18b021296dae3abec094299970a7a185ac40e411a36477941b4"
+}

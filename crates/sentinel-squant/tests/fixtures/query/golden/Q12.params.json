@@ -1,0 +1,69 @@
+{
+  "datasets": [
+    "raw_ohlcv",
+    "entity_map"
+  ],
+  "inputs": [
+    {
+      "columns": [
+        "cal:Int32",
+        "idx:Int32",
+        "date:Date32",
+        "eval_ts_ns:Int64",
+        "out:Boolean"
+      ],
+      "name": "sq_calendar",
+      "source": {
+        "inline_rows": 1
+      }
+    }
+  ],
+  "output": [
+    "date:Date32",
+    "figi:Utf8",
+    "name:Utf8",
+    "cur:Utf8",
+    "usdbrl:Float64",
+    "c:Float64",
+    "_quality:Utf8"
+  ],
+  "params": [
+    {
+      "index": 1,
+      "role": "as_of_ns",
+      "type": "BIGINT",
+      "value": 1796418000000000000
+    },
+    {
+      "index": 2,
+      "role": "figi",
+      "type": "VARCHAR",
+      "value": "BBG00SQA0A04"
+    },
+    {
+      "index": 3,
+      "role": "fx_pair",
+      "type": "VARCHAR",
+      "value": "USDBRL"
+    },
+    {
+      "index": 4,
+      "role": "year_to",
+      "type": "BIGINT",
+      "value": 2026
+    },
+    {
+      "index": 5,
+      "role": "year_from",
+      "type": "BIGINT",
+      "value": 2025
+    },
+    {
+      "index": 6,
+      "role": "currency",
+      "type": "VARCHAR",
+      "value": "USD"
+    }
+  ],
+  "query_hash": "711fa61beebd7f9064dcbae250a1bd77390b471f266f53795375bdcecc858047"
+}

@@ -1,0 +1,74 @@
+{
+  "datasets": [
+    "fundamentals_pit",
+    "entity_map"
+  ],
+  "inputs": [
+    {
+      "columns": [
+        "cal:Int32",
+        "idx:Int32",
+        "date:Date32",
+        "eval_ts_ns:Int64",
+        "out:Boolean"
+      ],
+      "name": "sq_calendar",
+      "source": {
+        "inline_rows": 1
+      }
+    }
+  ],
+  "output": [
+    "date:Date32",
+    "figi:Utf8",
+    "rev:Float64",
+    "rev_fy:Float64",
+    "ni:Float64",
+    "_quality:Utf8"
+  ],
+  "params": [
+    {
+      "index": 1,
+      "role": "as_of_ns",
+      "type": "BIGINT",
+      "value": 1796418000000000000
+    },
+    {
+      "index": 2,
+      "role": "figi",
+      "type": "VARCHAR",
+      "value": "BBG00SQA0A04"
+    },
+    {
+      "index": 3,
+      "role": "figi",
+      "type": "VARCHAR",
+      "value": "BBG00SQA0B02"
+    },
+    {
+      "index": 4,
+      "role": "metric",
+      "type": "VARCHAR",
+      "value": "net_income"
+    },
+    {
+      "index": 5,
+      "role": "metric",
+      "type": "VARCHAR",
+      "value": "revenue"
+    },
+    {
+      "index": 6,
+      "role": "offset",
+      "type": "BIGINT",
+      "value": 0
+    },
+    {
+      "index": 7,
+      "role": "offset",
+      "type": "BIGINT",
+      "value": -1
+    }
+  ],
+  "query_hash": "c6e5dd803ee780510cc582f463612e5c700f66304facad909745295f201973d4"
+}

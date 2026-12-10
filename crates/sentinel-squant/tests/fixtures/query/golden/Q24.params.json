@@ -1,0 +1,100 @@
+{
+  "datasets": [
+    "raw_ohlcv",
+    "corporate_actions",
+    "fundamentals_pit",
+    "entity_map",
+    "index_membership_pit"
+  ],
+  "inputs": [
+    {
+      "columns": [
+        "cal:Int32",
+        "idx:Int32",
+        "date:Date32",
+        "eval_ts_ns:Int64",
+        "out:Boolean"
+      ],
+      "name": "sq_calendar",
+      "source": {
+        "inline_rows": 834
+      }
+    }
+  ],
+  "output": [
+    "date:Timestamp(ns, \"UTC\")",
+    "figi:Utf8",
+    "c:Float64",
+    "c__date:Date32",
+    "c__known_at:Timestamp(ns, \"UTC\")",
+    "c__currency:Utf8",
+    "c_known:Timestamp(ns, \"UTC\")",
+    "eps_v:Utf8",
+    "y:Int64",
+    "up:Float64",
+    "_quality:Utf8"
+  ],
+  "params": [
+    {
+      "index": 1,
+      "role": "as_of_ns",
+      "type": "BIGINT",
+      "value": 1796418000000000000
+    },
+    {
+      "index": 2,
+      "role": "index_id",
+      "type": "VARCHAR",
+      "value": "IBOV"
+    },
+    {
+      "index": 3,
+      "role": "steps",
+      "type": "BIGINT",
+      "value": 260
+    },
+    {
+      "index": 4,
+      "role": "year_from",
+      "type": "BIGINT",
+      "value": 2023
+    },
+    {
+      "index": 5,
+      "role": "year_to",
+      "type": "BIGINT",
+      "value": 2026
+    },
+    {
+      "index": 6,
+      "role": "year_from",
+      "type": "BIGINT",
+      "value": 2024
+    },
+    {
+      "index": 7,
+      "role": "metric",
+      "type": "VARCHAR",
+      "value": "eps_diluted"
+    },
+    {
+      "index": 8,
+      "role": "offset",
+      "type": "BIGINT",
+      "value": 0
+    },
+    {
+      "index": 9,
+      "role": "weekdays",
+      "type": "BIGINT",
+      "value": 5
+    },
+    {
+      "index": 10,
+      "role": "literal",
+      "type": "BIGINT",
+      "value": 1
+    }
+  ],
+  "query_hash": "8689bb4b0605f34065329ee5aef14ae44f229dc38b154836766e85365b7fd876"
+}

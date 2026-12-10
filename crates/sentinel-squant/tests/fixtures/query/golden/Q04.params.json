@@ -1,0 +1,100 @@
+{
+  "datasets": [
+    "raw_ohlcv",
+    "fundamentals_pit",
+    "entity_map",
+    "index_membership_pit"
+  ],
+  "inputs": [
+    {
+      "columns": [
+        "cal:Int32",
+        "idx:Int32",
+        "date:Date32",
+        "eval_ts_ns:Int64",
+        "out:Boolean"
+      ],
+      "name": "sq_calendar",
+      "source": {
+        "inline_rows": 1
+      }
+    }
+  ],
+  "output": [
+    "date:Date32",
+    "figi:Utf8",
+    "pe:Float64",
+    "pb:Float64",
+    "ev:Float64",
+    "_quality:Utf8"
+  ],
+  "params": [
+    {
+      "index": 1,
+      "role": "as_of_ns",
+      "type": "BIGINT",
+      "value": 1796418000000000000
+    },
+    {
+      "index": 2,
+      "role": "index_id",
+      "type": "VARCHAR",
+      "value": "IBOV"
+    },
+    {
+      "index": 3,
+      "role": "year_from",
+      "type": "BIGINT",
+      "value": 2025
+    },
+    {
+      "index": 4,
+      "role": "year_to",
+      "type": "BIGINT",
+      "value": 2026
+    },
+    {
+      "index": 5,
+      "role": "metric",
+      "type": "VARCHAR",
+      "value": "ebitda"
+    },
+    {
+      "index": 6,
+      "role": "metric",
+      "type": "VARCHAR",
+      "value": "eps_diluted"
+    },
+    {
+      "index": 7,
+      "role": "metric",
+      "type": "VARCHAR",
+      "value": "shares_outstanding"
+    },
+    {
+      "index": 8,
+      "role": "metric",
+      "type": "VARCHAR",
+      "value": "total_debt"
+    },
+    {
+      "index": 9,
+      "role": "metric",
+      "type": "VARCHAR",
+      "value": "total_equity"
+    },
+    {
+      "index": 10,
+      "role": "offset",
+      "type": "BIGINT",
+      "value": 0
+    },
+    {
+      "index": 11,
+      "role": "limit",
+      "type": "BIGINT",
+      "value": 20
+    }
+  ],
+  "query_hash": "2cdc55552ec5c2e7e18d328eeb86f5286d9a697816e3d42ea452c95598468ac9"
+}

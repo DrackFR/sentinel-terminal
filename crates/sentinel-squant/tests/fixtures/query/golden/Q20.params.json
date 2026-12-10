@@ -1,0 +1,87 @@
+{
+  "datasets": [
+    "raw_ohlcv",
+    "corporate_actions",
+    "entity_map",
+    "index_membership_pit"
+  ],
+  "inputs": [
+    {
+      "columns": [
+        "cal:Int32",
+        "idx:Int32",
+        "date:Date32",
+        "eval_ts_ns:Int64",
+        "out:Boolean"
+      ],
+      "name": "sq_calendar",
+      "source": {
+        "inline_rows": 1062
+      }
+    }
+  ],
+  "output": [
+    "date:Date32",
+    "figi:Utf8",
+    "b:Float64",
+    "r2:Float64",
+    "_quality:Utf8"
+  ],
+  "params": [
+    {
+      "index": 1,
+      "role": "as_of_ns",
+      "type": "BIGINT",
+      "value": 1796418000000000000
+    },
+    {
+      "index": 2,
+      "role": "index_id",
+      "type": "VARCHAR",
+      "value": "IBOV"
+    },
+    {
+      "index": 3,
+      "role": "year_from",
+      "type": "BIGINT",
+      "value": 2021
+    },
+    {
+      "index": 4,
+      "role": "year_to",
+      "type": "BIGINT",
+      "value": 2026
+    },
+    {
+      "index": 5,
+      "role": "weekdays",
+      "type": "BIGINT",
+      "value": 63
+    },
+    {
+      "index": 6,
+      "role": "weekdays",
+      "type": "BIGINT",
+      "value": 252
+    },
+    {
+      "index": 7,
+      "role": "year_from",
+      "type": "BIGINT",
+      "value": 2022
+    },
+    {
+      "index": 8,
+      "role": "lookup_figi",
+      "type": "VARCHAR",
+      "value": "BBG00SQBNCH5"
+    },
+    {
+      "index": 9,
+      "role": "min_obs",
+      "type": "BIGINT",
+      "value": 2
+    }
+  ],
+  "query_hash": "b85eae75d36f3e31b5da836958de97e6004d3dad102a94ed7a77ed10bebae34b"
+}

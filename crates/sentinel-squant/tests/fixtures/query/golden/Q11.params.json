@@ -1,0 +1,66 @@
+{
+  "datasets": [
+    "raw_ohlcv",
+    "corporate_actions"
+  ],
+  "inputs": [
+    {
+      "columns": [
+        "cal:Int32",
+        "idx:Int32",
+        "date:Date32",
+        "eval_ts_ns:Int64",
+        "out:Boolean"
+      ],
+      "name": "sq_calendar",
+      "source": {
+        "inline_rows": 19
+      }
+    }
+  ],
+  "output": [
+    "date:Date32",
+    "figi:Utf8",
+    "c:Float64",
+    "_quality:Utf8"
+  ],
+  "params": [
+    {
+      "index": 1,
+      "role": "as_of_ns",
+      "type": "BIGINT",
+      "value": 1796418000000000000
+    },
+    {
+      "index": 2,
+      "role": "figi",
+      "type": "VARCHAR",
+      "value": "BBG00SQA0A04"
+    },
+    {
+      "index": 3,
+      "role": "figi",
+      "type": "VARCHAR",
+      "value": "BBG00SQA0B02"
+    },
+    {
+      "index": 4,
+      "role": "steps",
+      "type": "BIGINT",
+      "value": 5
+    },
+    {
+      "index": 5,
+      "role": "year_from",
+      "type": "BIGINT",
+      "value": 2025
+    },
+    {
+      "index": 6,
+      "role": "year_to",
+      "type": "BIGINT",
+      "value": 2026
+    }
+  ],
+  "query_hash": "94a9617d910876352b5f602988ded95d95bcb09c3b0966d70e8140bd39142dd0"
+}
