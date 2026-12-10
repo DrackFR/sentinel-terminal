@@ -631,6 +631,21 @@ impl HostRuntimeBuilder {
                             fred: Some(macro_gateway(crate::ingest::macro_sync::FRED_ALFRED)?),
                         }
                     },
+                    v: crate::market::board::v::VSources {
+                        // GDELT asks for at most one request every five seconds.
+                        gdelt: Some(sentinel_providers::official::gdelt::Gdelt::new(
+                            Arc::new(sentinel_providers::HttpGateway::with_transport(
+                                Arc::clone(&transport),
+                                sentinel_providers::RateLimiter::token_bucket(1, 1.0 / 6.0)
+                                    .map_err(|_| HostError::Internal("gdelt limiter"))?,
+                            )),
+                            sentinel_providers::official::gdelt::GDELT_DOC_API,
+                        )),
+                        portwatch: Some(sentinel_providers::official::portwatch::PortWatch::new(
+                            polite("portwatch limiter")?,
+                            sentinel_providers::official::portwatch::PORTWATCH_BASE,
+                        )),
+                    },
                 },
                 Arc::clone(&vault),
             ))

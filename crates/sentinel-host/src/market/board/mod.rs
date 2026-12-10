@@ -73,6 +73,8 @@ pub struct BoardSources {
     pub n: n::NSources,
     /// Batch S connectors.
     pub s: s::SSources,
+    /// Batch V connectors.
+    pub v: v::VSources,
 }
 
 /// The `market.board` service.
@@ -92,6 +94,8 @@ pub struct BoardService {
     pub(crate) n: n::NCaches,
     /// Batch S caches.
     pub(crate) s: s::SCaches,
+    /// Batch V caches.
+    pub(crate) v: v::VCaches,
 }
 
 impl std::fmt::Debug for BoardService {
@@ -125,6 +129,7 @@ impl BoardService {
             dset: k(&clock, SLOW_EVERY),
             n: n::NCaches::new(&clock),
             s: s::SCaches::new(&clock),
+            v: v::VCaches::new(&clock),
             clock,
             src,
             vault,
@@ -174,6 +179,8 @@ impl BoardService {
             "swpm" => self.swpm_board(&req, as_of).await,
             #[cfg(sentinel_has_global)]
             "tran" => self.tran_board(&req, as_of).await,
+            "geo" => self.geo_board(&req, as_of).await,
+            "map" => self.map_board(&req, as_of).await,
             _ => Err((INVALID_ARGUMENT, "unsupported board")),
         }
     }
