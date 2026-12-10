@@ -12,7 +12,7 @@
 
 ---
 
-> **Amendment A1 ( 2026-12-10, PersonalBB parity batch X, branch `feat/parity-batch-x`):** `MCP` ships as a thin bridge, not the §4 storage-reading server. Deviations from the body, which is not edited.
+> **Amendment A1 (2026-12-10, PersonalBB parity batch X, branch `feat/parity-batch-x`):** `MCP` ships as a thin bridge, not the §4 storage-reading server. Deviations from the body, which is not edited.
 > - **Bridge, not storage.** The host owns the DuckDB writer lock (SPEC-0026), so `sentinel-mcp` (stdio, hand-rolled JSON-RPC 2.0, no `rmcp`, no network crates) reads nothing itself: each `tools/call` is one SHP1 `mcp.read` call to the running host, authenticated as the **Squant** role with a per-session key from `<data_root>/mcp/bridge.json` (written only while the bridge is on; never the session token; removed on disable and shutdown).
 > - **Ops.** `mcp.read` (Desktop + Squant): a closed list of 11 read-only tools (`MCP_TOOLS` in `sentinel-core/src/mcp_wire.rs`) mapped onto existing host read ops at `as_of` = now (D3); company kinds exclude personal estimates; caps 60/min, 2000/day; 512 KiB result cap; results carry `content_trust: "untrusted_data"`. `mcp.manage` (Desktop only): status / enable / disable. Off by default; the log keeps tool, outcome, ms and bytes, never argument values.
 > - **Not built:** SA-1…SA-8 storage requests, the `mcp_audit` table, exports, licence withholding per row, cancellation and the §5 benches. Tests: `sentinel-host/tests/mcp_x.rs` (`cmd_mcp_*`), `sentinel-mcp/tests/{bin_smoke,client_handshake}.rs`. UI: `widgets/mcp/` (toggle, client config snippet, tools, call log).

@@ -12,7 +12,7 @@
 
 ---
 
-> **Amendment A1 ( 2026-12-10, PersonalBB parity batch X):** `MATRIX` stays `Planned`. It composes `KPI_EXT` jobs, which need document extraction (no PDF/OCR engine in the workspace) and host LLM ops (`llm.*` answer `NOT_AVAILABLE` until SPEC-0026 M2); nothing honest can be shown before those land.
+> **Amendment A1 (2026-12-10, PersonalBB parity batch X):** `MATRIX` stays `Planned`. It composes `KPI_EXT` jobs, which need document extraction (no PDF/OCR engine in the workspace) and host LLM ops (`llm.*` answer `NOT_AVAILABLE` until SPEC-0026 M2); nothing honest can be shown before those land.
 
 ## 1. Goal
 

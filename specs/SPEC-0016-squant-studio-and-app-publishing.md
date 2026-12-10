@@ -45,7 +45,7 @@
 
 ---
 
-> **Amendment A2 ( 2026-12-10, PersonalBB parity batch X, branch `feat/parity-batch-x`):** `QNT` is promoted as the native rule back-tester and optimiser (PersonalBB BT/RBT parity), not the notebook Studio. Datasets `qnt.equity`, `qnt.trades`, `qnt.opt` (`src-tauri/src/commands/qnt.rs`) over stored raw daily bars at `asOfUtc` (D3), kernel `sentinel-core/src/quant/qnt.rs` (10 rule kinds, AND/OR, long/short, next-close fills, bps costs, stop/target, ≤ 600-point grid on the first rule with an in/out-of-sample split); widget pack `widgets/qnt/`; test `sentinel-host/tests/quant_q.rs::cmd_qnt_*`. The Studio, notebooks, Help Center, Featured gallery, publishing, `WIDGETS` and the Python worker remain unbuilt; this body still describes them.
+> **Amendment A2 (2026-12-10, PersonalBB parity batch X, branch `feat/parity-batch-x`):** `QNT` is promoted as the native rule back-tester and optimiser (PersonalBB BT/RBT parity), not the notebook Studio. Datasets `qnt.equity`, `qnt.trades`, `qnt.opt` (`src-tauri/src/commands/qnt.rs`) over stored raw daily bars at `asOfUtc` (D3), kernel `sentinel-core/src/quant/qnt.rs` (10 rule kinds, AND/OR, long/short, next-close fills, bps costs, stop/target, ≤ 600-point grid on the first rule with an in/out-of-sample split); widget pack `widgets/qnt/`; test `sentinel-host/tests/quant_q.rs::cmd_qnt_*`. The Studio, notebooks, Help Center, Featured gallery, publishing, `WIDGETS` and the Python worker remain unbuilt; this body still describes them.
 
 ## 1. Goal
 
