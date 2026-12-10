@@ -251,7 +251,7 @@ impl YouTubeLive {
         }
         let encoded: String = path
             .split('/')
-            .map(|p| urlencoding_segment(p))
+            .map(urlencoding_segment)
             .collect::<Vec<_>>()
             .join("/");
         let req = GatewayRequest::new(YOUTUBE, &format!("{}/{encoded}/live", self.base))?

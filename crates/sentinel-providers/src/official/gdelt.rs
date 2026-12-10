@@ -86,7 +86,7 @@ pub fn parse_articles(body: &[u8]) -> Result<Vec<GdeltArticle>, ProviderError> {
             })
         })
         .collect();
-    out.sort_by(|a, b| b.seen.cmp(&a.seen));
+    out.sort_by_key(|a| std::cmp::Reverse(a.seen));
     Ok(out)
 }
 
