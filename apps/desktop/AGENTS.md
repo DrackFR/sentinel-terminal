@@ -10,19 +10,17 @@ Inherits `/AGENTS.md`. This application owns the **Tauri 2** desktop shell, WebV
 - **Binary analytical streams:** Datasets exceeding **1,000 rows** MUST arrive via **Apache Arrow IPC**, never JSON.
 - **Zero `console.log`:** Use structured telemetry; never log credentials (Rule S5).
 
-## 2. Design System: "UI 2.0" (terafab-inspired, terminal density)
+## 2. Design System: "UI v2" (modern dark terminal, all-mono, colour-coded tags)
 
-Source of truth: `docs/design/ui-2.0/DESIGN.md` and `docs/design/ui-2.0/tokens.css`. The app copy `apps/desktop/src/styles/tokens.css` is parity-tested against it (SPEC-0020). This section supersedes "Obsidian & Brushed Silver" (2026-12-07). No raw color literals (`#hex`, `rgb()`, `hsl()`) outside `tokens.css`: components consume CSS custom properties only, and canvas code reads them via the UI kit's `readToken`.
+Source of truth: `docs/design/ui-2.0/DESIGN.md` and `docs/design/ui-2.0/tokens.css`. The app copy `apps/desktop/src/styles/tokens.css` is parity-tested against it (SPEC-0020). UI v2 was approved by the owner on 2026-12-10 (proposal: `docs/design/ui-2.0/tokens.css` v2 palette) and supersedes the UI 2.0 blue look, which survives as the built-in `classic` theme. Every colour and font below is a **default**: the user can switch theme, edit colours in a custom theme and pick a font per role (SET → Appearance, `src/appearance/`), so components must read tokens and font-role stacks, never hard-code them. No raw color literals (`#hex`, `rgb()`, `hsl()`) outside `tokens.css`: components consume CSS custom properties only, and canvas code reads them via the UI kit's `readToken`.
 
 - **Ground & surfaces:** `--bg` `#000000` (canvas, chart background), `--surface` `#0a0a0b` (panel body, menus, palette), `--surface-2` `#111113` (panel header, toolbar, table header, row hover), `--surface-3` `#18181b` (pressed/selected, focused input). Quiet fills: `--glass`, `--glass-hover`, `--glass-strong`.
 - **Hairlines (always 1px):** `--line` (12% white: default divider, panel border), `--line-soft` (7%: table rows, chart grid), `--line-strong` (22%: focused panel border, hover).
 - **Text ladder:** `--text-strong` `#ffffff` (headline figures, active tab), `--text` `#ededee` (values), `--text-muted` (62%: labels, dimmed continuation), `--text-faint` (40%: metadata, axis labels), `--text-ghost` (24%: placeholders, disabled).
-- **One accent:** `--accent` `#78aaff` marks focus, selection, links, live state and AI provenance (`--ai` = `--accent`), with `--accent-dim` (selection fill), `--accent-line` (focus ring, active underline) and `--glow` (the only shadow in the system: the 5px halo on a live/focus dot). There is no second accent in chrome.
+- **Accents:** `--accent` (amber `#f2a541` in v2) marks function codes, live state and AI provenance (`--ai` = `--accent`); `--sel` (blue `#2f6fe0`) is the selection fill; the active tab is a white underline. `--glow` stays the only shadow.
 - **Market semantics (muted, data only, never chrome):** `--up` `#4cc38a`, `--down` `#e5484d` and their `-fill` / `-fill-strong` variants; `--warn` `#d6a64a` (STALE, delayed `*`, human checkpoint); the 7-step heat ramp `--heat-n3..p3`; the series palette `--series-1..8` (accent first); link groups `--link-a..d`.
-- **Typography:** fonts are self-hosted from `@fontsource-variable` packages (SIL OFL 1.1). There is no CDN and **no monospace font anywhere**.
-  - **Inter Tight 300** with negative tracking for display figures (panel hero stat 28px, section figures 18px).
-  - **Inter 400/500** for all UI and data, with tabular figures (`font-variant-numeric: tabular-nums`). Tickers and commands are Inter 500.
-  - **Unbounded** only in tiny code chips (`EQ`, `DES`, asset-class tags).
+- **Typography:** fonts are self-hosted (SIL OFL 1.1), no CDN. The default is **all-mono** (JetBrains Mono) with tabular figures. Six font roles — `body`, `head`, `num`, `cmd`, `fixed`, `prose` — are composed from `--font-<role>` variables; unset roles inherit (`body` → bundled mono, others → `body`). Reading surfaces (news, descriptions, AI answers) use the `prose` role. Inter, Inter Tight and Unbounded stay bundled for user themes.
+- **Colour-coded tags:** the command bar and every panel title bar show the loaded context as tags: ticker (grey), country (green), asset class (blue), function (amber), drawn by `ui/Tag.ts` from the `--tag-*` tokens.
   - Sizes come from the `--fs-*` tokens only.
 - **Density:** data 12px on 20px rows; labels 11px uppercase, +0.06em, at 62% or 40%; margins of 6–12px inside panels. Fixed chrome heights: titlebar 32px, launchpad toolbar 28px, panel header 26px, function-tab row 22px, status bar 20px. A screen holds as much information as a professional terminal.
 - **Shape & motion:**
