@@ -115,7 +115,8 @@ export function statementOf(spec: Pick<CompanySpec, "noun" | "brapi">, a: Compan
 
 type Row = Record<string, CompanyCell> & { readonly __k: string };
 
-function tableOf(t: CompanyTable): { el: HTMLElement; destroy(): void } {
+/** A host table drawn as a sortable data table (shared with the portfolio pack). */
+export function tableOf(t: CompanyTable): { el: HTMLElement; destroy(): void } {
   const rows: Row[] = rowObjects(t).map((r, i) => ({ ...r, __k: String(i) }));
   const columns: Column<Row>[] = t.columns.map((c) => {
     const right = c.format !== "text" && c.format !== "date";
