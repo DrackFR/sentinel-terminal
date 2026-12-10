@@ -44,6 +44,15 @@
   max-height: 360px;
 }
 
+/* A long table scrolls inside its block instead of spilling over what follows. */
+.eq-block .ui-table__body {
+  overflow: auto;
+}
+
+.eq .eq-view > * {
+  flex-shrink: 0;
+}
+
 .eq-note {
   color: var(--text-faint);
   font-size: 11px;

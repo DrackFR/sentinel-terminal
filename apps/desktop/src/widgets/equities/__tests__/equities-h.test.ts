@@ -7,7 +7,7 @@ import type { DataHubClient, WidgetMountContext } from "../../../registry/contra
 import { encodeTable, type ColumnSpec } from "../../monitors/data/arrow";
 import { decodeEvents, decodeModel, decodeSectors, STATUS_KEY } from "../data";
 import { WIDGET_REGISTRATIONS } from "../index";
-import { decodeStats, formatMetric, splitText } from "../stored-model";
+import { decodeFilings, decodeStats, formatMetric, splitText } from "../stored-model";
 import { MODEL_LINES, modelHeader, visibleGroups } from "../views-h";
 
 interface Query {
@@ -268,6 +268,21 @@ describe("CF", () => {
     expect(host.textContent).toContain("109,000.0");
     expect(host.textContent).toContain("27.8%");
     w.unmount();
+  });
+
+  it("dates a filing by the source's publication when it was captured later", () => {
+    const filings = decodeFilings(
+      encodeTable([
+        utf8("vintage_id", ["2024-12-31.v1", "2025-03-31.v1"]),
+        utf8("form", ["DFP", "ITR"]),
+        utf8("source", ["cvm_dados_abertos", "cvm_dados_abertos"]),
+        utf8("known_at_utc", ["2026-12-10T01:26:00Z", "2025-05-14T22:00:00Z"]),
+        utf8("source_known_at_utc", ["2025-02-27T00:00:00Z", "2025-05-15T00:00:00Z"]),
+        u32("facts", [10, 8]),
+        bool("amendment", [false, false]),
+      ]),
+    );
+    expect(filings.map((f) => f.publishedUtc)).toEqual(["2025-02-27T00:00:00Z", "2025-05-14T22:00:00Z"]);
   });
 
   it("says not synced yet when storage has no filings", async () => {

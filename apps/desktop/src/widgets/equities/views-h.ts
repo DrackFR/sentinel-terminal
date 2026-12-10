@@ -171,7 +171,7 @@ export function mountEvt(container: HTMLElement, ctx: WidgetMountContext): Mount
       const columns: Column<CorpEvent>[] = [
         { id: "date", header: "Date", width: "96px", value: (e) => e.date, render: (e) => span(e.endDate === null ? fmtDate(e.date, "date") : `${fmtDate(e.date, "date")} – ${fmtDate(e.endDate, "date")}`, isUpcoming(e, now) ? "eq-upcoming" : "") },
         { id: "kind", header: "Type", width: "84px", value: (e) => KIND_LABEL[e.kind] ?? e.kind },
-        { id: "title", header: "Event", value: (e) => `${e.title}${e.estimated ? " (estimated)" : ""}` },
+        { id: "title", header: "Event", value: (e) => (e.estimated && !/estimated/i.test(e.title) ? `${e.title} (estimated)` : e.title) },
         { id: "value", header: "Value", align: "right", value: (e) => e.value, render: (e) => span(value(e)) },
         { id: "source", header: "Source", width: "96px", value: (e) => eventSource(e) },
         { id: "detail", header: "Detail", value: (e) => e.detail ?? "" },

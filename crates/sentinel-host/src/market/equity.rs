@@ -182,6 +182,7 @@ impl EquityService {
         let as_of = req
             .validate()
             .map_err(|_| (INVALID_ARGUMENT, "bad ticker, exchange, section or as_of"))?;
+        let started = self.clock.now();
         let suffix =
             exchange_suffix(&req.exchange).ok_or((INVALID_ARGUMENT, "unsupported exchange"))?;
         let symbol = to_yahoo_symbol(&req.ticker, Some(&req.exchange))
@@ -249,7 +250,8 @@ impl EquityService {
                     Some(Payload::Dividends(d, s)) => (d.as_slice(), s.as_slice()),
                     _ => (&[][..], &[][..]),
                 };
-                resp.refreshing |= div_entry.is_some_and(|e| e.refreshing);
+                resp.refreshing |= div_entry.is_some_and(|e| e.refreshing)
+                    || captured_during(div_entry, as_of, started);
                 resp.events = summary.map(|s| s.events(divs, splits, MAX_EVENT_HISTORY));
             }
             _ => {
@@ -263,7 +265,8 @@ impl EquityService {
                 if history.len() > MAX_SUMMARY_ROWS {
                     history.drain(..history.len() - MAX_SUMMARY_ROWS);
                 }
-                resp.refreshing |= div_entry.is_some_and(|e| e.refreshing);
+                resp.refreshing |= div_entry.is_some_and(|e| e.refreshing)
+                    || captured_during(div_entry, as_of, started);
                 // The history alone is an answer when the summary has none (and vice versa);
                 // the capture time shown is the later of the two.
                 if div_snap.is_some() {
@@ -602,6 +605,16 @@ fn sector_groups(universe: &[ScreenRowDto]) -> Vec<SectorGroupDto> {
     }
     out.truncate(MAX_SCREEN_GROUPS);
     out
+}
+
+/// The entry's first capture landed during this request, after its `as_of` (the cold
+/// wait): the answer leaves it out (Rule D3) but is not settled, so the client asks again
+/// with a later `as_of`. A capture from before the request never counts, so a historical
+/// query cannot loop.
+fn captured_during(entry: Option<&Entry>, as_of: Timestamp, started: Timestamp) -> bool {
+    entry
+        .and_then(|e| e.snapshot.as_ref())
+        .is_some_and(|s| s.known_at > as_of && s.known_at >= started)
 }
 
 /// A total order key for a finite market cap.

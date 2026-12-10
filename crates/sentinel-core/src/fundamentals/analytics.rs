@@ -547,7 +547,7 @@ fn metric(inp: &Inputs, id: &str, key: PeriodKey) -> Option<Cell> {
 
 /// The figures a valuation needs, as known at one instant.
 struct ValuationInputs {
-    /// When the figures were known (the latest input's `known_at`).
+    /// When the source published the figures (see [`published`]).
     at: Timestamp,
     key: PeriodKey,
     market: Market,
@@ -724,8 +724,16 @@ fn relevant<'a>(market: Market, all: &'a [Fact], share_class: Option<&str>) -> V
                     .any(|d| match_rank(d, market, fact, share_class).is_some())
         })
         .collect();
-    out.sort_by_key(|f| f.known_at);
+    out.sort_by_key(|f| published(f));
     out
+}
+
+/// When the source published a fact: its own instant (CVM receipt, SEC acceptance) when
+/// stored and earlier, else `known_at`. Used only to date the close a multiple is priced
+/// at; which facts are visible is always decided by `known_at` (D3). A history first
+/// captured today is still priced when the market first saw it.
+fn published(f: &Fact) -> Timestamp {
+    f.source_known_at.map_or(f.known_at, |s| s.min(f.known_at))
 }
 
 /// Each column's valuation inputs as first known: for every publication instant (oldest
@@ -741,8 +749,8 @@ fn first_known_valuations(
     let mut out: BTreeMap<PeriodKey, ValuationInputs> = BTreeMap::new();
     let mut i = 0;
     while i < relevant.len() {
-        let at = relevant[i].known_at;
-        while i < relevant.len() && relevant[i].known_at == at {
+        let at = published(relevant[i]);
+        while i < relevant.len() && published(relevant[i]) == at {
             i += 1;
         }
         let known = &relevant[..i];
@@ -1480,6 +1488,31 @@ mod tests {
         assert_eq!(cells(&out, "cash_conversion")[0].1, Some(1.5));
         // A metric with no value anywhere is left out.
         assert!(cells(&out, "fcf_per_share").is_empty());
+    }
+
+    /// A history first captured in one go (every `known_at` the capture) is still priced
+    /// at each period's own source publication, never at the capture day.
+    #[test]
+    fn valuations_are_dated_by_source_publication_not_capture() {
+        let b = rows_batch(&apple(), &rows());
+        let mut all = visible_facts(&apple(), &b, AS_OF.parse().unwrap()).unwrap();
+        let capture: Timestamp = "2025-12-01T00:00:00Z".parse().unwrap();
+        for f in &mut all {
+            f.source_known_at = Some(f.known_at);
+            f.known_at = capture;
+        }
+        let calendar = FiscalCalendar::infer(&all);
+        let rel = relevant(Market::Us, &all, None);
+        let v = first_known_valuations(Market::Us, &rel, calendar, Freq::Annual, None);
+        let days: Vec<String> = v.values().map(|x| utc_day(x.at).to_string()).collect();
+        assert_eq!(days, ["2023-11-03", "2024-11-01"]);
+        // Without a source instant every period falls back to the capture.
+        for f in &mut all {
+            f.source_known_at = None;
+        }
+        let rel = relevant(Market::Us, &all, None);
+        let v = first_known_valuations(Market::Us, &rel, calendar, Freq::Annual, None);
+        assert!(v.values().all(|x| x.at == capture));
     }
 
     #[test]

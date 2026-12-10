@@ -259,7 +259,8 @@ export function mountCf(container: HTMLElement, ctx: WidgetMountContext): Mounte
         const filings = decodeFilings(buf);
         if (filings.length === 0) return null;
         const columns: Column<Filing>[] = [
-          { id: "known", header: "Public at (UTC)", width: "136px", value: (f) => f.knownAtUtc, render: (f) => span(fmtDate(f.knownAtUtc, "datetime")) },
+          { id: "published", header: "Published (UTC)", width: "136px", value: (f) => f.publishedUtc, render: (f) => span(fmtDate(f.publishedUtc, "datetime")) },
+          { id: "known", header: "Stored (UTC)", width: "136px", value: (f) => f.knownAtUtc, render: (f) => span(f.knownAtUtc === f.publishedUtc ? "" : fmtDate(f.knownAtUtc, "datetime")) },
           { id: "form", header: "Form", width: "72px", value: (f) => f.form, render: (f) => span(f.amendment ? `${f.form} ✱` : f.form) },
           { id: "period", header: "Period", width: "72px", value: (f) => f.periodLabel ?? "" },
           { id: "end", header: "Period end", width: "92px", value: (f) => f.periodEnd ?? "", render: (f) => span(fmtDate(f.periodEnd, "date")) },
@@ -268,7 +269,7 @@ export function mountCf(container: HTMLElement, ctx: WidgetMountContext): Mounte
           { id: "vintage", header: "Publication", value: (f) => f.vintageId },
         ];
         const t = DataTable<Filing>({ columns, rows: filings, rowKey: (f) => f.vintageId, size: "xs" });
-        el.append(block(`Filings (${filings.length})`, t.el), note("Every stored filing of the issuer, newest first, dated when it became public (point in time). ✱ amends an earlier filing."));
+        el.append(block(`Filings (${filings.length})`, t.el), note("Every stored filing of the issuer, newest first. Published: when the source made it public; Stored: when this app captured it, shown when later (point-in-time reads use it). ✱ amends an earlier filing."));
         const newest = Date.parse(filings[0]?.knownAtUtc ?? "");
         return { teardown: () => t.destroy(), detail: `${filings.length} filings · ${sourceName(filings[0]?.source ?? "")}`, knownAtMs: Number.isFinite(newest) ? newest : null, personalUse: false };
       }
@@ -307,7 +308,7 @@ export function mountRa(container: HTMLElement, ctx: WidgetMountContext): Mounte
       el.append(
         block(freq === "annual" ? "Fiscal years" : "Quarters (flows trailing twelve months)", t.el),
         note(
-          "Margins, returns and balance ratios use the latest known values (as restated). Valuation multiples are point in time: the close before each period was first published, with only the figures known then. Raw closes; — where no close or share count is stored.",
+          "Margins, returns and balance ratios use the latest known values (as restated). Valuation multiples are point in time: the close before the source first published each period (SEC acceptance, CVM receipt), with only the figures published then. Raw closes; — where no close or share count is stored.",
         ),
       );
       return { teardown: () => t.destroy(), detail: `${table.periods.length} periods${personal ? ` · prices ${PERSONAL_USE_LABEL}` : ""}`, knownAtMs: latestMs(table), personalUse: personal };
@@ -404,7 +405,7 @@ export function mountStat(container: HTMLElement, ctx: WidgetMountContext): Moun
       const t = DataTable<WindowStat>({ columns, rows: shown, rowKey: (w) => w.id, size: "xs" });
       el.append(block("Daily returns by window", t.el));
       const lines = [
-        "From stored raw daily closes known now. Annualised with 252 days; Sharpe and Sortino without a risk-free rate; VaR and CVaR are one-day historical losses. * the stored history is shorter than the window.",
+        "Price returns (dividends not included) from stored raw daily closes known now. Annualised with 252 days; Sharpe and Sortino without a risk-free rate; VaR and CVaR are one-day historical losses. * the stored history is shorter than the window.",
       ];
       if (splits.length > 0) {
         lines.push(`Split-like moves left out (raw prices are not split-adjusted): ${splits.map((s) => `${fmtDate(s.date, "date")} (${splitText(s.ratio)})`).join(", ")}.`);

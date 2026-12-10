@@ -996,6 +996,52 @@ async fn cmd_evt_calendar_then_dividend_and_split_history_newest_first() {
     assert!(past["events"].is_null());
 }
 
+/// The summary is cached (EM) and the dividend history is not: its first capture lands
+/// after the request's `as_of`, so it is left out (D3) and the answer stays unsettled
+/// until a later `as_of` sees it.
+#[tokio::test(start_paused = true)]
+async fn cmd_evt_cold_dividends_after_a_warm_summary_are_asked_again() {
+    let router = Arc::new(Router::default());
+    let t = boot(&router, true).await;
+    let _ = section(&t, "SYNTHUS", "US", "model").await;
+    t.clock.advance(jiff::SignedDuration::from_mins(1));
+    let first = call(
+        &t,
+        "equity.summary",
+        summary_req("SYNTHUS", "US", "events", NOW),
+    )
+    .await;
+    assert_eq!(first["refreshing"], true, "{first}");
+    assert!(first["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|e| e["kind"] != "dividend"));
+    let later = call(
+        &t,
+        "equity.summary",
+        summary_req("SYNTHUS", "US", "events", "2026-12-08T18:01:00Z"),
+    )
+    .await;
+    assert_eq!(later["refreshing"], false, "{later}");
+    let n = later["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == "dividend")
+        .count();
+    assert_eq!(n, 2);
+    // Asking again later at the old cutoff settles: the capture is no longer this request's.
+    t.clock.advance(jiff::SignedDuration::from_secs(5));
+    let again = call(
+        &t,
+        "equity.summary",
+        summary_req("SYNTHUS", "US", "events", NOW),
+    )
+    .await;
+    assert_eq!(again["refreshing"], false);
+}
+
 // ----------------------------------------------------------------- GICS (batch H)
 
 #[tokio::test(start_paused = true)]

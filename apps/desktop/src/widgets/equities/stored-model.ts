@@ -55,24 +55,33 @@ export interface Filing {
   readonly knownAtUtc: string;
   readonly knownAtBasis: string | null;
   readonly sourceKnownAtUtc: string | null;
+  /** When the source published it: its own stamp when earlier than our capture, else the capture. */
+  readonly publishedUtc: string;
   readonly facts: number;
   readonly amendment: boolean;
 }
 
+const earlierUtc = (a: string, b: string | null): string => (b !== null && Date.parse(b) < Date.parse(a) ? b : a);
+
 export function decodeFilings(buffer: ArrayBuffer): Filing[] {
   return decodeTable(buffer)
-    .rows.map((r) => ({
-      vintageId: str(r["vintage_id"]) ?? "",
-      form: str(r["form"]) ?? "",
-      source: str(r["source"]) ?? "",
-      periodEnd: str(r["period_end"]),
-      periodLabel: str(r["period_label"]),
-      knownAtUtc: str(r["known_at_utc"]) ?? "",
-      knownAtBasis: str(r["known_at_basis"]),
-      sourceKnownAtUtc: str(r["source_known_at_utc"]),
-      facts: num(r["facts"]) ?? 0,
-      amendment: r["amendment"] === true,
-    }))
+    .rows.map((r) => {
+      const knownAtUtc = str(r["known_at_utc"]) ?? "";
+      const sourceKnownAtUtc = str(r["source_known_at_utc"]);
+      return {
+        vintageId: str(r["vintage_id"]) ?? "",
+        form: str(r["form"]) ?? "",
+        source: str(r["source"]) ?? "",
+        periodEnd: str(r["period_end"]),
+        periodLabel: str(r["period_label"]),
+        knownAtUtc,
+        knownAtBasis: str(r["known_at_basis"]),
+        sourceKnownAtUtc,
+        publishedUtc: earlierUtc(knownAtUtc, sourceKnownAtUtc),
+        facts: num(r["facts"]) ?? 0,
+        amendment: r["amendment"] === true,
+      };
+    })
     .filter((f) => f.form !== "" && f.knownAtUtc !== "");
 }
 
