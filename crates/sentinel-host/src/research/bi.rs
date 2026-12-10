@@ -293,7 +293,7 @@ impl ResearchService {
                         .iter()
                         .filter(|s| industries_of(&s.title).contains(&ind.0))
                         .collect();
-                    m.sort_by(|a, b| b.published.cmp(&a.published));
+                    m.sort_by_key(|s| std::cmp::Reverse(s.published));
                     (ind, m)
                 })
                 .collect();
@@ -350,7 +350,7 @@ impl ResearchService {
         }
         resp.source.personal_use = personal;
         resp.notes.insert("industry".into(), ind.1.to_owned());
-        stories.sort_by(|a, b| b.published.cmp(&a.published));
+        stories.sort_by_key(|s| std::cmp::Reverse(s.published));
         let mut seen = std::collections::BTreeSet::new();
         stories.retain(|s| seen.insert(s.id.clone()));
         let list: Vec<&Story> = stories.iter().take(300).collect();

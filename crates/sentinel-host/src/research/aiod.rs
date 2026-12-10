@@ -272,7 +272,7 @@ impl ResearchService {
                 .build(),
         );
         let (mut stories, _) = self.ticker_news(&ticker, as_of).await;
-        stories.sort_by(|a, b| b.published.cmp(&a.published));
+        stories.sort_by_key(|s| std::cmp::Reverse(s.published));
         stories.truncate(3);
         resp.tables.push(
             TableBuilder::new("headlines")

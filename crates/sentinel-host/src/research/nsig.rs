@@ -199,7 +199,7 @@ impl ResearchService {
                 .push(events_table("events", &events(&mine, now, min_sources)));
             resp.tables.push(themes_table(&themes(&mine, now, 20)));
             let mut list: Vec<&Story> = mine.iter().collect();
-            list.sort_by(|a, b| b.published.cmp(&a.published));
+            list.sort_by_key(|s| std::cmp::Reverse(s.published));
             list.truncate(200);
             resp.tables.push(stories_table("stories", &list));
             let a24 = &w[2];

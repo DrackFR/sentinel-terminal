@@ -60,7 +60,7 @@ impl Ctx {
 
     fn stories(&mut self, label: &str, s: &[Story], max: usize) {
         let mut v: Vec<&Story> = s.iter().collect();
-        v.sort_by(|a, b| b.published.cmp(&a.published));
+        v.sort_by_key(|s| std::cmp::Reverse(s.published));
         for s in v.into_iter().take(max) {
             let tick = s
                 .tickers

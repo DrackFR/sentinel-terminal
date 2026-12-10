@@ -90,7 +90,7 @@ impl ResearchService {
         let ev = events(&all, as_of, 2);
         if ev.is_empty() {
             let mut latest: Vec<&Story> = all.iter().filter(|s| s.published > since).collect();
-            latest.sort_by(|a, b| b.published.cmp(&a.published));
+            latest.sort_by_key(|s| std::cmp::Reverse(s.published));
             paras.extend(latest.iter().take(5).map(|s| story_para("Need to know", s)));
         } else {
             paras.extend(ev.iter().take(5).map(|e| Para {
@@ -146,7 +146,7 @@ impl ResearchService {
             });
         }
         let mut cb: Vec<&Story> = backlog.iter().filter(|s| s.published > since).collect();
-        cb.sort_by(|a, b| b.published.cmp(&a.published));
+        cb.sort_by_key(|s| std::cmp::Reverse(s.published));
         paras.extend(cb.iter().take(5).map(|s| story_para("Central banks", s)));
         for t in &tickers {
             if let Some(s) = company
