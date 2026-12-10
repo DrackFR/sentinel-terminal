@@ -1,0 +1,14 @@
+id = "fed_press"
+region = "US"
+asset_classes = ["MAC"]
+protocols = ["rest"]
+pit_vintages = false
+byok_required = false
+commercial_redistribution_allowed = false
+contract_tests = ["tests/news_fed_press_contract.rs"]
+
+[rate_limit]
+kind = "sequential_burst_one"
+requests = 1
+per_seconds = 300
+burst = 1

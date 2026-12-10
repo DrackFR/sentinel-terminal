@@ -52,3 +52,26 @@ pub use personal::{host_news_sources, PersonalUseOfficial};
 pub use pipeline::{fetch_poll, ingest_poll, FetchedBody, FetchedPoll, NewsPollStats};
 pub use schedule::next_due;
 pub use state::{decode_state, encode_state, NewsCursor, NewsState};
+
+use crate::error::ProviderError;
+use crate::manifest::parse_manifest;
+use crate::registry::ProviderRegistry;
+
+/// Embedded manifests of the five official news sources (SPEC-0032 N2, §4.13.2).
+/// `finnhub_news` and `eodhd_news` remain descriptor-only and have no manifest until PF-7.
+pub const NEWS_BUNDLED: [(&str, &str); 5] = [
+    ("fed_press", include_str!("sources/fed_press/provider.toml")),
+    ("ecb_press", include_str!("sources/ecb_press/provider.toml")),
+    ("bcb_press", include_str!("sources/bcb_press/provider.toml")),
+    ("ibge_news", include_str!("sources/ibge_news/provider.toml")),
+    ("sec_press", include_str!("sources/sec_press/provider.toml")),
+];
+
+/// Registers the five official news manifests through [`ProviderRegistry::register`]
+/// (SPEC-0032 §4.13.2). `ProviderRegistry::bundled()` is unchanged.
+pub fn register_news_providers(reg: &mut ProviderRegistry) -> Result<(), ProviderError> {
+    for (_, src) in NEWS_BUNDLED {
+        reg.register(parse_manifest(src)?)?;
+    }
+    Ok(())
+}

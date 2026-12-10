@@ -290,7 +290,9 @@ verified_at = 2026-12-08
 unverified = []
 fetch_mode = "automatic"
 default_enabled = true
-implemented = false
+canary_gap = "not in the SPEC-0028 canary set (SPEC-0025 rosetta, resolver input only)"
+fixtures_gap = "synthetic inline fixtures in src/rosetta/** (SPEC-0025)"
+implemented = true
 
 [[providers.gleif.limits]]
 credential = "none"
@@ -307,7 +309,9 @@ terms_url = "https://www.openfigi.com/docs/terms-of-service"
 unverified = ["tos_class", "export_class", "licence", "ai_exposure"]
 fetch_mode = "automatic"
 default_enabled = true
-implemented = false
+canary_gap = "not in the SPEC-0028 canary set (SPEC-0025 rosetta, resolver input only)"
+fixtures_gap = "synthetic inline fixtures in src/rosetta/** (SPEC-0025)"
+implemented = true
 
 # Keyless: 25 requests per 60 s, at most 10 jobs per request (the job row's burst).
 [[providers.openfigi.limits]]
@@ -358,7 +362,9 @@ terms_url = "https://www.opensanctions.org/licensing/"
 unverified = ["tos_class", "export_class", "licence", "ai_exposure"]
 fetch_mode = "automatic"
 default_enabled = true
-implemented = false
+canary_gap = "not in the SPEC-0028 canary set (SPEC-0025 rosetta, resolver input only)"
+fixtures_gap = "synthetic inline fixtures in src/rosetta/** (SPEC-0025)"
+implemented = true
 
 # ---------------------------------------------------------------------------
 # Terms-only rows for known sources that are not implemented
@@ -424,7 +430,7 @@ implemented = false
 
 # ---------------------------------------------------------------------------
 # SPEC-0033 international macro (src/macro_intl/**; Amendment A4, PF-4).
-# `implemented = false` until SPEC-0033 merges; SPEC-0028 then flips the rows.
+# SPEC-0033 merged; SPEC-0028 M3 flipped the rows to `implemented = true`.
 # ---------------------------------------------------------------------------
 
 # Read on 2026-12-08: the URL serves the general World Bank site terms (amended
@@ -446,7 +452,7 @@ delay = { kind = "release", minutes = 0, basis = "official" }
 revision = "silent_revisions"
 canary_gap = "pending SPEC-0033 follow-up canary"
 fixtures_gap = "synthetic fixtures live in src/macro_intl/fixtures (SPEC-0033)"
-implemented = false
+implemented = true
 [[providers.worldbank.limits]]
 credential = "none"
 max = 60
@@ -471,7 +477,7 @@ delay = { kind = "release", minutes = 0, basis = "official" }
 revision = "silent_revisions"
 canary_gap = "pending SPEC-0033 follow-up canary"
 fixtures_gap = "synthetic fixtures live in src/macro_intl/fixtures (SPEC-0033)"
-implemented = false
+implemented = true
 [[providers.dbnomics.limits]]
 credential = "none"
 max = 30
@@ -499,7 +505,7 @@ delay = { kind = "release", minutes = 0, basis = "official" }
 revision = "silent_revisions"
 canary_gap = "pending SPEC-0033 follow-up canary"
 fixtures_gap = "synthetic fixtures live in src/macro_intl/fixtures (SPEC-0033)"
-implemented = false
+implemented = true
 [[providers.eurostat.limits]]
 credential = "none"
 max = 1
@@ -525,7 +531,7 @@ delay = { kind = "release", minutes = 0, basis = "fetch" }
 revision = "silent_revisions"
 canary_gap = "pending SPEC-0033 follow-up canary"
 fixtures_gap = "synthetic fixtures live in src/macro_intl/fixtures (SPEC-0033)"
-implemented = false
+implemented = true
 [[providers.oecd.limits]]
 credential = "none"
 max = 48
@@ -553,7 +559,7 @@ delay = { kind = "release", minutes = 0, basis = "fetch" }
 revision = "silent_revisions"
 canary_gap = "pending SPEC-0033 follow-up canary"
 fixtures_gap = "synthetic fixtures live in src/macro_intl/fixtures (SPEC-0033)"
-implemented = false
+implemented = true
 [[providers.bis.limits]]
 credential = "none"
 max = 30
@@ -563,7 +569,7 @@ unit = "request"
 
 # ---------------------------------------------------------------------------
 # SPEC-0034 US federal statistics (src/macro_us/**; Amendment A4, P4).
-# `implemented = false` until SPEC-0034 merges; SPEC-0028 then flips the rows.
+# SPEC-0034 merged; SPEC-0028 M3 flipped the rows to `implemented = true`.
 # Limit rows: `burst = max` on the daily and hourly windows (SPEC-0034 P4).
 # ---------------------------------------------------------------------------
 
@@ -585,7 +591,7 @@ delay = { kind = "release", minutes = 0, basis = "official" }
 revision = "preliminary_then_final"
 canary_gap = "not in the SPEC-0028 canary set; SPEC-0034 keeps offline fixtures only"
 fixtures_gap = "SPEC-0034 keeps synthetic fixtures under src/macro_us/fixtures/bls"
-implemented = false
+implemented = true
 [[providers.bls.limits]]
 credential = "none"
 max = 25
@@ -617,7 +623,7 @@ delay = { kind = "release", minutes = 0, basis = "official" }
 revision = "preliminary_then_final"
 canary_gap = "BYOK source; no canary"
 fixtures_gap = "SPEC-0034 keeps synthetic fixtures under src/macro_us/fixtures/bea"
-implemented = false
+implemented = true
 [[providers.bea.limits]]
 credential = "key"
 max = 60
@@ -643,7 +649,7 @@ delay = { kind = "release", minutes = 0, basis = "official" }
 revision = "silent_revisions"
 canary_gap = "BYOK source; no canary"
 fixtures_gap = "SPEC-0034 keeps synthetic fixtures under src/macro_us/fixtures/eia"
-implemented = false
+implemented = true
 [[providers.eia.limits]]
 credential = "key"
 max = 8000
@@ -675,7 +681,7 @@ delay = { kind = "release", minutes = 0, basis = "fetch" }
 revision = "silent_revisions"
 canary_gap = "not in the SPEC-0028 canary set; SPEC-0034 keeps offline fixtures only"
 fixtures_gap = "SPEC-0034 keeps synthetic fixtures under src/macro_us/fixtures/fiscal"
-implemented = false
+implemented = true
 [[providers.fiscal_data.limits]]
 credential = "none"
 max = 2
@@ -699,7 +705,7 @@ delay = { kind = "release", minutes = 0, basis = "official" }
 revision = "none"
 canary_gap = "not in the SPEC-0028 canary set; SPEC-0034 keeps offline fixtures only"
 fixtures_gap = "SPEC-0034 keeps synthetic fixtures under src/macro_us/fixtures/cftc"
-implemented = false
+implemented = true
 [[providers.cftc_cot.limits]]
 credential = "none"
 max = 1
@@ -800,3 +806,164 @@ max = 1
 per_s = 2
 burst = 2
 unit = "request"
+
+# ---------------------------------------------------------------------------
+# SPEC-0032 N2 news sources (src/news/**; Amendment A1). Official feeds get a
+# manifest and one `limits` row equal to its §4.9.1 `rate_limit`; the BYOK news ids
+# are descriptor-only (no manifest, no limits row) until PF-7. `ai_exposure = never`
+# is Sentinel policy for third-party news text (SPEC-0032 §4.8.3).
+# ---------------------------------------------------------------------------
+
+[providers.fed_press]
+tos_class = "public_domain"
+export_class = "attribution_required"
+licence = "LicenseRef-FRB-website-disclaimer"
+attribution = "Source: Board of Governors of the Federal Reserve System"
+ai_exposure = "never"
+terms_url = "https://www.federalreserve.gov/disclaimer.htm"
+verified_at = 2026-12-07
+unverified = []
+fetch_mode = "automatic"
+default_enabled = true
+delay = { kind = "release", minutes = 0, basis = "fetch" }
+revision = "silent_revisions"
+canary_gap = "news sources have no canary in SPEC-0032"
+fixtures = "news"
+implemented = true
+
+[[providers.fed_press.limits]]
+credential = "none"
+max = 1
+per_s = 300
+burst = 1
+unit = "request"
+
+[providers.ecb_press]
+tos_class = "free_api_terms"
+export_class = "attribution_required"
+licence = "LicenseRef-ECB-website-terms"
+attribution = "Source: European Central Bank"
+ai_exposure = "never"
+terms_url = "https://www.ecb.europa.eu/services/using-our-site/disclaimer/html/index.en.html"
+verified_at = 2026-12-07
+unverified = []
+# PF-6: implementation controls (named-author items, framing) still open.
+fetch_mode = "opt_in_download"
+default_enabled = false
+delay = { kind = "release", minutes = 0, basis = "fetch" }
+revision = "silent_revisions"
+canary_gap = "news sources have no canary in SPEC-0032"
+fixtures = "news"
+implemented = true
+
+[[providers.ecb_press.limits]]
+credential = "none"
+max = 1
+per_s = 300
+burst = 1
+unit = "request"
+
+[providers.bcb_press]
+tos_class = "free_api_terms"
+export_class = "personal_use"
+licence = "LicenseRef-BCB-website-terms"
+ai_exposure = "never"
+# No terms page was found from the (script-rendered) home page on 2026-12-07.
+terms_url = "https://www.bcb.gov.br/"
+unverified = ["tos_class", "export_class", "licence", "terms_url"]
+fetch_mode = "opt_in_download"
+default_enabled = false
+delay = { kind = "release", minutes = 0, basis = "fetch" }
+revision = "silent_revisions"
+canary_gap = "news sources have no canary in SPEC-0032"
+fixtures = "news"
+implemented = true
+
+# Two endpoints (notas, Copom) start in one cycle without waiting.
+[[providers.bcb_press.limits]]
+credential = "none"
+max = 2
+per_s = 300
+burst = 2
+unit = "request"
+
+[providers.ibge_news]
+tos_class = "open_data"
+export_class = "personal_use"
+licence = "LicenseRef-IBGE-terms"
+ai_exposure = "never"
+# Not read: the API docs page answered HTTP 403 on 2026-12-07 (PF-6, PF-8).
+terms_url = "https://servicodados.ibge.gov.br/api/docs/noticias"
+unverified = ["tos_class", "export_class", "licence", "terms_url"]
+fetch_mode = "opt_in_download"
+default_enabled = false
+delay = { kind = "release", minutes = 0, basis = "fetch" }
+revision = "silent_revisions"
+canary_gap = "news sources have no canary in SPEC-0032"
+fixtures = "news"
+implemented = true
+
+[[providers.ibge_news.limits]]
+credential = "none"
+max = 1
+per_s = 300
+burst = 1
+unit = "request"
+
+[providers.sec_press]
+tos_class = "public_domain"
+export_class = "attribution_required"
+licence = "LicenseRef-SEC-fair-access"
+attribution = "Source: U.S. Securities and Exchange Commission"
+ai_exposure = "never"
+notice = "SEC fair access: a declared User-Agent is mandatory (PF-6 enablement controls)."
+terms_url = "https://www.sec.gov/about/privacy-information"
+verified_at = 2026-12-07
+unverified = []
+fetch_mode = "opt_in_download"
+default_enabled = false
+delay = { kind = "release", minutes = 0, basis = "fetch" }
+revision = "silent_revisions"
+canary_gap = "news sources have no canary in SPEC-0032"
+fixtures = "news"
+implemented = true
+
+[[providers.sec_press.limits]]
+credential = "none"
+max = 1
+per_s = 300
+burst = 1
+unit = "request"
+
+[providers.finnhub_news]
+tos_class = "byok_vendor"
+export_class = "personal_use"
+licence = "LicenseRef-Finnhub-ToS"
+ai_exposure = "never"
+terms_url = "https://finnhub.io/terms-of-service"
+# The vendor's AI position is not verified; `never` is Sentinel policy (§4.8.3).
+unverified = ["ai_exposure"]
+fetch_mode = "opt_in_download"
+default_enabled = false
+delay = { kind = "release", minutes = 0, basis = "fetch" }
+revision = "silent_revisions"
+canary_gap = "news sources have no canary in SPEC-0032"
+fixtures = "news"
+implemented = false
+
+[providers.eodhd_news]
+tos_class = "byok_vendor"
+export_class = "personal_use"
+licence = "LicenseRef-EODHD-ToS"
+ai_exposure = "never"
+terms_url = "https://eodhd.com/financial-apis/terms-conditions"
+# The vendor's AI FAQ permits private AI use; `never` is Sentinel policy for
+# third-party news text (§4.8.3).
+unverified = ["ai_exposure"]
+fetch_mode = "opt_in_download"
+default_enabled = false
+delay = { kind = "release", minutes = 0, basis = "fetch" }
+revision = "silent_revisions"
+canary_gap = "news sources have no canary in SPEC-0032"
+fixtures = "news"
+implemented = false

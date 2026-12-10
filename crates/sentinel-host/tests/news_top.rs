@@ -224,6 +224,8 @@ async fn cmd_top_news_backlog_filters_sources_and_as_of_cutoff() {
     assert_eq!(again["refreshing"], false);
     assert_eq!(router.count("federalreserve.gov"), 1);
     t.clock.advance(jiff::SignedDuration::from_mins(16));
+    // The registry limiter (SPEC-0032 §4.9.1, one request per 300 s) runs on tokio time.
+    tokio::time::advance(std::time::Duration::from_secs(16 * 60)).await;
     let later = "2026-12-08T18:16:00Z";
     let mut resp = backlog(&t, json!({ "as_of": later })).await;
     for _ in 0..50 {

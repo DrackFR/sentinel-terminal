@@ -1,0 +1,14 @@
+id = "bcb_press"
+region = "BR"
+asset_classes = ["MAC"]
+protocols = ["rest"]
+pit_vintages = false
+byok_required = false
+commercial_redistribution_allowed = false
+contract_tests = ["tests/news_bcb_press_contract.rs"]
+
+[rate_limit]
+kind = "fixed_window"
+requests = 2
+per_seconds = 300
+burst = 2

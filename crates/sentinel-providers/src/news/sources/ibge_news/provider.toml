@@ -1,0 +1,14 @@
+id = "ibge_news"
+region = "BR"
+asset_classes = ["MAC"]
+protocols = ["rest"]
+pit_vintages = false
+byok_required = false
+commercial_redistribution_allowed = false
+contract_tests = ["tests/news_ibge_news_contract.rs"]
+
+[rate_limit]
+kind = "sequential_burst_one"
+requests = 1
+per_seconds = 300
+burst = 1

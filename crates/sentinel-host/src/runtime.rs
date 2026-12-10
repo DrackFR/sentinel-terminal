@@ -194,6 +194,9 @@ impl HostRuntimeBuilder {
             .map_err(|_| HostError::Internal("stream providers"))?;
         sentinel_providers::macro_intl::register_macro_intl_providers(&mut registry)
             .map_err(|_| HostError::Internal("macro_intl providers"))?;
+        // The five official news manifests (SPEC-0032 N2, `TOP`/`N`).
+        sentinel_providers::news::register_news_providers(&mut registry)
+            .map_err(|_| HostError::Internal("news providers"))?;
         if self.config.personal_use_sources_enabled {
             registry.grant_personal_use(clock.now());
             tracing::warn!("personal-use sources enabled (unofficial, personal use only)");
@@ -737,20 +740,25 @@ impl HostRuntimeBuilder {
             ),
             market_yahoo,
         ));
-        // News feeds have no registry manifest: one polite bucket per source (a poll
-        // every few minutes at most; the pipeline's own `next_due` paces them).
+        // News feeds (SPEC-0032 N2): each official source runs under its registry
+        // manifest limiter, breaker and fetch gate. The PF-6-blocked feeds are
+        // `opt_in_download`; while the personal-use setting is on, the host runs them as
+        // personal use and grants their opt-in for the session (never persisted).
         let mut news_runners = Vec::new();
         for source in
             sentinel_providers::news::host_news_sources(self.config.personal_use_sources_enabled)
         {
-            let limiter = sentinel_providers::RateLimiter::token_bucket(2, 0.2)
-                .map_err(|_| HostError::Internal("news limiter"))?;
+            let id = ProviderId::new(source.descriptor().id)
+                .map_err(|_| HostError::Internal("provider id"))?;
+            if registry.fetch_mode(&id) == Some(sentinel_providers::FetchMode::OptInDownload) {
+                registry.grant_opt_in(OptInGrant {
+                    provider: id.clone(),
+                    granted_at: clock.now(),
+                });
+            }
             news_runners.push(crate::market::news::NewsRunner {
                 source,
-                gateway: Arc::new(sentinel_providers::HttpGateway::with_transport(
-                    Arc::clone(&transport),
-                    limiter,
-                )),
+                gateway: registry_gateway(id.as_str())?,
             });
         }
         let news = Arc::new(crate::market::news::NewsService::new(
