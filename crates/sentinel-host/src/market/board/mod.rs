@@ -22,6 +22,7 @@ pub mod dset;
 pub mod n;
 pub mod optmath;
 pub mod opts;
+pub mod q;
 pub mod vxc;
 
 use std::sync::Arc;
@@ -69,6 +70,8 @@ pub struct BoardSources {
     pub dbnomics: Option<DbnomicsSearch>,
     /// Batch N connectors.
     pub n: n::NSources,
+    /// Batch Q published factor files (NEFIN-USP, French library).
+    pub factors: Option<sentinel_providers::official::factor_files::FactorFiles>,
 }
 
 /// The `market.board` service.
@@ -86,6 +89,8 @@ pub struct BoardService {
     pub(crate) dset: Arc<Keyed<Vec<sentinel_providers::official::dbnomics_search::DbnSeries>>>,
     /// Batch N caches.
     pub(crate) n: n::NCaches,
+    /// Batch Q factor files, per file.
+    pub(crate) factors: Arc<Keyed<sentinel_core::quant::fstats::FactorTable>>,
 }
 
 impl std::fmt::Debug for BoardService {
@@ -118,6 +123,7 @@ impl BoardService {
             fng: k(&clock, SLOW_EVERY),
             dset: k(&clock, SLOW_EVERY),
             n: n::NCaches::new(&clock),
+            factors: k(&clock, SLOW_EVERY),
             clock,
             src,
             vault,
@@ -153,6 +159,8 @@ impl BoardService {
             #[cfg(sentinel_has_global)]
             "mna" => self.mna_board(&req, as_of).await,
             "fg" => self.fg_board(&req, as_of).await,
+            "fama" => self.fama_board(&req, as_of).await,
+            "nefin" => self.nefin_board(&req, as_of).await,
             _ => Err((INVALID_ARGUMENT, "unsupported board")),
         }
     }

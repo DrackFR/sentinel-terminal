@@ -12,6 +12,7 @@ pub mod clock;
 pub(crate) mod common;
 pub mod dbnomics_search;
 pub mod defillama;
+pub mod factor_files;
 pub mod fear_greed;
 pub mod fred_alfred;
 pub mod ibge;

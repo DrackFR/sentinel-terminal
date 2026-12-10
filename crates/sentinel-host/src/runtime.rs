@@ -591,6 +591,13 @@ impl HostRuntimeBuilder {
                             .as_ref()
                             .map(crate::ingest::fundamentals::CvmGateway::connector),
                     },
+                    factors: Some(
+                        sentinel_providers::official::factor_files::FactorFiles::new(
+                            polite("factor files limiter")?,
+                            sentinel_providers::official::factor_files::NEFIN_URL,
+                            sentinel_providers::official::factor_files::FRENCH_BASE,
+                        ),
+                    ),
                 },
                 Arc::clone(&vault),
             ))

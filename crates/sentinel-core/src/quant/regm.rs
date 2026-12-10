@@ -662,6 +662,136 @@ pub fn regm_segments_batch(r: &Regm) -> Result<RecordBatch, ArrowError> {
     ])
 }
 
+// ------------------------------------------------------------------ RMAP
+
+/// A listing's GARCH volatility state (the `VOLS` kernel) for the regime map.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RmapVol {
+    pub state: &'static str,
+    /// Annualised σ of the next session.
+    pub sigma: f64,
+    /// Percentile of σ in its own history (0..=100).
+    pub percentile: f64,
+    /// Sessions the current state has lasted.
+    pub spell: usize,
+}
+
+/// The volatility state of `closes` (split-neutral), or `None` on a short history.
+#[must_use]
+pub fn rmap_vol(closes: &[(Date, f64)]) -> Option<RmapVol> {
+    let (rows, sum) = crate::quant::vol::vol_states(closes)?;
+    let spell = rows
+        .iter()
+        .rev()
+        .take_while(|r| r.state == sum.current)
+        .count();
+    Some(RmapVol {
+        state: sum.current.label(),
+        sigma: sum.sigma_now,
+        percentile: sum.percentile,
+        spell,
+    })
+}
+
+/// One `RMAP` listing: its regime fit and volatility state (`None` = too short).
+#[derive(Debug, Clone, PartialEq)]
+pub struct RmapEntry {
+    pub key: String,
+    pub regm: Option<Regm>,
+    pub vol: Option<RmapVol>,
+}
+
+/// `rmap.assets`: `key`, `state`, `regime`, `prob`, `since`, `periods`, `seg_ret`,
+/// `mu_ann`, `sigma_ann`, `vol_state`, `vol_sigma`, `vol_pct`, `vol_spell`, `ok`
+/// (`regime` is the smoothed state at the last period; `since` and `periods` are the
+/// Viterbi segment in progress).
+///
+/// # Errors
+/// [`ArrowError`] on a schema mismatch (a bug).
+pub fn rmap_assets_batch(rows: &[RmapEntry]) -> Result<RecordBatch, ArrowError> {
+    fn cur(e: &RmapEntry) -> Option<&RegmState> {
+        e.regm.as_ref().and_then(|r| r.states.get(r.current))
+    }
+    fn seg(e: &RmapEntry) -> Option<&Segment> {
+        e.regm.as_ref().and_then(Regm::last_segment)
+    }
+    table(vec![
+        ("key", strs(rows, |e| Some(e.key.clone()))),
+        (
+            "state",
+            ints(rows, |e| e.regm.as_ref().map(|r| r.current as i64)),
+        ),
+        ("regime", strs(rows, |e| cur(e).map(|s| s.label.clone()))),
+        (
+            "prob",
+            nums(rows, |e| {
+                e.regm
+                    .as_ref()
+                    .and_then(|r| r.probs.get(r.current).copied())
+            }),
+        ),
+        ("since", strs(rows, |e| seg(e).map(|s| s.from.to_string()))),
+        ("periods", ints(rows, |e| seg(e).map(|s| s.periods as i64))),
+        ("seg_ret", nums(rows, |e| seg(e).map(|s| s.ret))),
+        ("mu_ann", nums(rows, |e| cur(e).map(|s| s.mu_ann))),
+        ("sigma_ann", nums(rows, |e| cur(e).map(|s| s.sigma_ann))),
+        (
+            "vol_state",
+            strs(rows, |e| e.vol.map(|v| v.state.to_owned())),
+        ),
+        ("vol_sigma", nums(rows, |e| e.vol.map(|v| v.sigma))),
+        ("vol_pct", nums(rows, |e| e.vol.map(|v| v.percentile))),
+        ("vol_spell", ints(rows, |e| e.vol.map(|v| v.spell as i64))),
+        ("ok", ints(rows, |e| Some(i64::from(e.regm.is_some())))),
+    ])
+}
+
+/// One lane run: consecutive path dates in one state.
+struct Run<'a> {
+    key: &'a str,
+    from: Date,
+    to: Date,
+    state: usize,
+    label: String,
+}
+
+/// `rmap.lanes`: `key`, `from`, `to`, `state`, `label`: the Viterbi path from `since`
+/// compressed into runs of one state.
+///
+/// # Errors
+/// [`ArrowError`] on a schema mismatch (a bug).
+pub fn rmap_lanes_batch(rows: &[RmapEntry], since: Date) -> Result<RecordBatch, ArrowError> {
+    let mut runs: Vec<Run<'_>> = Vec::new();
+    for e in rows {
+        let Some(r) = &e.regm else { continue };
+        let start = runs.len();
+        for p in r.path.iter().filter(|p| p.date >= since) {
+            let open = runs.len() > start;
+            match runs.last_mut() {
+                Some(last) if open && last.state == p.state => last.to = p.date,
+                _ => runs.push(Run {
+                    key: &e.key,
+                    from: p.date,
+                    to: p.date,
+                    state: p.state,
+                    label: r
+                        .states
+                        .get(p.state)
+                        .map(|s| s.label.clone())
+                        .unwrap_or_default(),
+                }),
+            }
+        }
+    }
+    table(vec![
+        ("key", strs(&runs, |r| Some(r.key.to_owned()))),
+        ("from", dates(&runs, |r| r.from)),
+        ("to", dates(&runs, |r| r.to)),
+        ("state", ints(&runs, |r| Some(r.state as i64))),
+        ("label", strs(&runs, |r| Some(r.label.clone()))),
+    ])
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]

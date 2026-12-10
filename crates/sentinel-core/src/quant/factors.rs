@@ -786,6 +786,71 @@ pub fn loadings(t: &FactorTable, y: &[(Date, f64)]) -> Option<Loadings> {
     })
 }
 
+/// The monthly returns of listing `s` of the panel, each dated at the end of its month
+/// (the dating of [`fctr_factors`]).
+#[must_use]
+pub fn monthly_returns(p: &Panel, s: usize) -> Vec<(Date, f64)> {
+    (0..p.months.len().saturating_sub(1))
+        .filter_map(|m| Some((p.months[m + 1], p.forward(s, m, 1)?)))
+        .collect()
+}
+
+/// `fctr.stats`: `factor`, `n`, `ann_mean`, `vol`, `sharpe`, `t`, `p`, `cum`, `cagr`,
+/// `max_dd`, `hit`, `best`, `worst` of each column with `ppy` periods per year.
+///
+/// # Errors
+/// [`ArrowError`] on a schema mismatch (a bug).
+pub fn factor_stats_batch(t: &FactorTable, ppy: f64) -> Result<RecordBatch, ArrowError> {
+    use crate::quant::fstats::{series_stats, SeriesStats};
+    let st: Vec<(String, SeriesStats)> = t
+        .names
+        .iter()
+        .enumerate()
+        .map(|(j, n)| (n.clone(), series_stats(&t.column(j), ppy)))
+        .collect();
+    table(vec![
+        ("factor", strs(&st, |s| Some(s.0.clone()))),
+        ("n", ints(&st, |s| Some(s.1.n as i64))),
+        ("ann_mean", nums(&st, |s| s.1.ann_mean)),
+        ("vol", nums(&st, |s| s.1.vol)),
+        ("sharpe", nums(&st, |s| s.1.sharpe)),
+        ("t", nums(&st, |s| s.1.t)),
+        ("p", nums(&st, |s| s.1.p)),
+        ("cum", nums(&st, |s| s.1.cum)),
+        ("cagr", nums(&st, |s| s.1.cagr)),
+        ("max_dd", nums(&st, |s| s.1.max_dd)),
+        ("hit", nums(&st, |s| s.1.hit)),
+        ("best", nums(&st, |s| s.1.best)),
+        ("worst", nums(&st, |s| s.1.worst)),
+    ])
+}
+
+/// `fctr.loadings`: `factor`, `coef`, `t`, `p`.
+///
+/// # Errors
+/// [`ArrowError`] on a schema mismatch (a bug).
+pub fn loadings_batch(l: &Loadings) -> Result<RecordBatch, ArrowError> {
+    let idx: Vec<usize> = (0..l.names.len()).collect();
+    table(vec![
+        ("factor", strs(&idx, |&i| Some(l.names[i].clone()))),
+        ("coef", nums(&idx, |&i| Some(l.coef[i]))),
+        ("t", nums(&idx, |&i| l.t[i])),
+        ("p", nums(&idx, |&i| l.p[i])),
+    ])
+}
+
+/// `fctr.rolling`: `date` and the rolling 36-month beta of each factor.
+///
+/// # Errors
+/// [`ArrowError`] on a schema mismatch (a bug).
+pub fn loadings_rolling_batch(l: &Loadings) -> Result<RecordBatch, ArrowError> {
+    let mut cols = vec![("date", dates(&l.rolling, |r| r.0))];
+    for (j, n) in l.names.iter().enumerate() {
+        cols.push((n.as_str(), nums(&l.rolling, move |r| r.1.get(j).copied())));
+    }
+    table(cols)
+}
+
 /// `fctr.monthly` / growth table: `date` and one column per factor.
 ///
 /// # Errors

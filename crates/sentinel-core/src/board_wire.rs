@@ -24,11 +24,13 @@ pub const BOARDS: [&str; 10] = [
 pub const BOARDS_N: [&str; 11] = [
     "setor", "mna", "ratg", "banks", "govc", "co2", "skpi", "altd", "attn", "regs", "splc",
 ];
+/// Boards of the parity batch Q (published factor files: NEFIN-USP, French library).
+pub const BOARDS_Q: [&str; 2] = ["fama", "nefin"];
 
 /// `true` when `board` is served by `market.board`.
 #[must_use]
 pub fn is_board(board: &str) -> bool {
-    BOARDS.contains(&board) || BOARDS_N.contains(&board)
+    BOARDS.contains(&board) || BOARDS_N.contains(&board) || BOARDS_Q.contains(&board)
 }
 /// Most rows of one table.
 pub const MAX_BOARD_ROWS: usize = 20_000;
