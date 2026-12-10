@@ -6,6 +6,7 @@
 
 pub mod byok;
 pub mod datahub;
+pub mod equity;
 pub mod health;
 pub mod host;
 pub mod identity;

@@ -597,6 +597,12 @@ pub async fn fetch_dataset_arrow(
             .await
             .map(Response::new);
     }
+    // Equities batch C: ANR, EE/EEG, ERN, DVD, HDS, SI and EQS come from the host.
+    if crate::commands::equity::is_equity_dataset(&args.dataset) {
+        return crate::commands::equity::equity_dataset_bytes(&state.host, &args)
+            .await
+            .map(Response::new);
+    }
     // SPEC-0021 A4: CRYP, TOP/N and CENB datasets come from the host too.
     if crate::commands::monitors::is_monitor_dataset(&args.dataset) {
         return crate::commands::monitors::monitor_dataset_bytes(&state.host, &args)

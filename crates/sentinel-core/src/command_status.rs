@@ -32,19 +32,32 @@ use crate::commands::CommandStatus;
 /// feeds (Fed always; ECB / BCB / IBGE with personal-use sources on); `CENB` shows the BCB, Fed
 /// (FRED key) and ECB (DBnomics) figures, decisions, calendar and forecasts. `N` stays planned
 /// (no ticker-resolved news source yet).
+/// Equities batch C (SPEC-0011 amendment, verified in the built app on a Dev profile): `ANR`,
+/// `EE`, `EEG`, `ERN`, `DVD`, `HDS` and `SI` show the linked US or B3 listing's personal-use
+/// Yahoo quote summary (SI US only; B3 says not covered); `EQS` screens the personal-use
+/// TradingView universe of the US or B3 market. With personal use off each shows an honest
+/// empty state.
 pub const PROMOTIONS: &[(&str, CommandStatus)] = &[
+    ("ANR", CommandStatus::Implemented),
     ("CENB", CommandStatus::Implemented),
     ("CRYP", CommandStatus::Implemented),
     ("DES", CommandStatus::Implemented),
+    ("DVD", CommandStatus::Implemented),
     ("ECAL", CommandStatus::Implemented),
+    ("EE", CommandStatus::Implemented),
+    ("EEG", CommandStatus::Implemented),
+    ("EQS", CommandStatus::Implemented),
+    ("ERN", CommandStatus::Implemented),
     ("FA", CommandStatus::Implemented),
     ("G", CommandStatus::Implemented),
     ("GLCO", CommandStatus::Implemented),
     ("GRID", CommandStatus::Implemented),
+    ("HDS", CommandStatus::Implemented),
     ("IMAP", CommandStatus::Implemented),
     ("KEYS", CommandStatus::Implemented),
     ("MECO", CommandStatus::Implemented),
     ("MOST", CommandStatus::Implemented),
+    ("SI", CommandStatus::Implemented),
     ("TOP", CommandStatus::Implemented),
     ("WEI", CommandStatus::Implemented),
 ];
@@ -111,18 +124,26 @@ mod tests {
         assert_eq!(
             PROMOTIONS,
             &[
+                ("ANR", CommandStatus::Implemented),
                 ("CENB", CommandStatus::Implemented),
                 ("CRYP", CommandStatus::Implemented),
                 ("DES", CommandStatus::Implemented),
+                ("DVD", CommandStatus::Implemented),
                 ("ECAL", CommandStatus::Implemented),
+                ("EE", CommandStatus::Implemented),
+                ("EEG", CommandStatus::Implemented),
+                ("EQS", CommandStatus::Implemented),
+                ("ERN", CommandStatus::Implemented),
                 ("FA", CommandStatus::Implemented),
                 ("G", CommandStatus::Implemented),
                 ("GLCO", CommandStatus::Implemented),
                 ("GRID", CommandStatus::Implemented),
+                ("HDS", CommandStatus::Implemented),
                 ("IMAP", CommandStatus::Implemented),
                 ("KEYS", CommandStatus::Implemented),
                 ("MECO", CommandStatus::Implemented),
                 ("MOST", CommandStatus::Implemented),
+                ("SI", CommandStatus::Implemented),
                 ("TOP", CommandStatus::Implemented),
                 ("WEI", CommandStatus::Implemented),
             ]

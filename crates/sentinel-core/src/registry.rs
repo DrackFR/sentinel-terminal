@@ -75,34 +75,34 @@ pub struct Des;
 #[sentinel_cmd(code = "FA", domain = "EquitiesFundamentals", status = "Implemented")]
 pub struct Fa;
 
-#[sentinel_cmd(code = "EQS", domain = "EquitiesFundamentals", status = "Planned")]
+#[sentinel_cmd(code = "EQS", domain = "EquitiesFundamentals", status = "Implemented")]
 pub struct Eqs;
 
-#[sentinel_cmd(code = "ERN", domain = "EquitiesFundamentals", status = "Planned")]
+#[sentinel_cmd(code = "ERN", domain = "EquitiesFundamentals", status = "Implemented")]
 pub struct Ern;
 
 #[sentinel_cmd(code = "EM", domain = "EquitiesFundamentals", status = "Planned")]
 pub struct Em;
 
-#[sentinel_cmd(code = "EE", domain = "EquitiesFundamentals", status = "Planned")]
+#[sentinel_cmd(code = "EE", domain = "EquitiesFundamentals", status = "Implemented")]
 pub struct Ee;
 
-#[sentinel_cmd(code = "EEG", domain = "EquitiesFundamentals", status = "Planned")]
+#[sentinel_cmd(code = "EEG", domain = "EquitiesFundamentals", status = "Implemented")]
 pub struct Eeg;
 
 #[sentinel_cmd(code = "CF", domain = "EquitiesFundamentals", status = "Planned")]
 pub struct Cf;
 
-#[sentinel_cmd(code = "HDS", domain = "EquitiesFundamentals", status = "Planned")]
+#[sentinel_cmd(code = "HDS", domain = "EquitiesFundamentals", status = "Implemented")]
 pub struct Hds;
 
-#[sentinel_cmd(code = "ANR", domain = "EquitiesFundamentals", status = "Planned")]
+#[sentinel_cmd(code = "ANR", domain = "EquitiesFundamentals", status = "Implemented")]
 pub struct Anr;
 
-#[sentinel_cmd(code = "DVD", domain = "EquitiesFundamentals", status = "Planned")]
+#[sentinel_cmd(code = "DVD", domain = "EquitiesFundamentals", status = "Implemented")]
 pub struct Dvd;
 
-#[sentinel_cmd(code = "SI", domain = "EquitiesFundamentals", status = "Planned")]
+#[sentinel_cmd(code = "SI", domain = "EquitiesFundamentals", status = "Implemented")]
 pub struct Si;
 
 #[sentinel_cmd(code = "SPLC", domain = "EquitiesFundamentals", status = "Planned")]

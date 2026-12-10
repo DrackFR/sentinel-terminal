@@ -54,6 +54,7 @@ pub mod corporate_actions;
 pub mod datahub;
 pub mod econ_calendar;
 pub mod entity;
+pub mod equity;
 pub mod error;
 pub mod freshness;
 pub mod fundamentals;
@@ -153,6 +154,6 @@ mod reexport_tests {
             FreshnessBadge::LIVE_MAX
         );
         assert_eq!(StreamDataset::ALL.len(), 4);
-        assert_eq!(sentinel_core::command_status::PROMOTIONS.len(), 14);
+        assert_eq!(sentinel_core::command_status::PROMOTIONS.len(), 22);
     }
 }
