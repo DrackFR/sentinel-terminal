@@ -119,6 +119,11 @@ fn category_of(wire: &str) -> Option<NewsCategory> {
         NewsCategory::Filings,
         NewsCategory::CentralBanks,
         NewsCategory::Crypto,
+        NewsCategory::Markets,
+        NewsCategory::Companies,
+        NewsCategory::Tech,
+        NewsCategory::Politics,
+        NewsCategory::Regulatory,
     ]
     .into_iter()
     .find(|c| c.as_str().eq_ignore_ascii_case(wire))
@@ -130,6 +135,7 @@ fn region_of(wire: &str) -> Option<NewsRegion> {
         NewsRegion::Emea,
         NewsRegion::Apac,
         NewsRegion::Brazil,
+        NewsRegion::Global,
     ]
     .into_iter()
     .find(|r| r.as_str().eq_ignore_ascii_case(wire))

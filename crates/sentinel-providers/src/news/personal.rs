@@ -73,8 +73,9 @@ impl NewsSource for PersonalUseOfficial {
     }
 }
 
-/// The official sources the host runs: `fed_press` always (Enabled), and the
-/// personal-use wrappers of the eligible blocked feeds when `personal_use` is on.
+/// The sources the host runs: `fed_press` always (Enabled); when `personal_use` is on,
+/// also the personal-use wrappers of the eligible blocked feeds and every personal-use
+/// media, regulatory and research feed of [`super::media::MEDIA_FEEDS`].
 #[must_use]
 pub fn host_news_sources(personal_use: bool) -> Vec<Box<dyn NewsSource>> {
     let mut out: Vec<Box<dyn NewsSource>> = Vec::new();
@@ -88,7 +89,21 @@ pub fn host_news_sources(personal_use: bool) -> Vec<Box<dyn NewsSource>> {
             }
         }
     }
+    if personal_use {
+        out.extend(super::media::media_feeds());
+    }
     out
+}
+
+/// Every descriptor the host may report on: the seven official sources, then the
+/// personal-use media feeds (reported `off` while the setting is off).
+#[must_use]
+pub fn news_catalogue() -> Vec<NewsSourceDescriptor> {
+    super::all_news_sources()
+        .iter()
+        .map(|s| *s.descriptor())
+        .chain(super::media::MEDIA_FEEDS.iter().map(|f| f.descriptor))
+        .collect()
 }
 
 #[cfg(test)]
@@ -104,9 +119,10 @@ mod tests {
         assert_eq!(ids(&host_news_sources(false)), ["fed_press"]);
         let on = host_news_sources(true);
         assert_eq!(
-            ids(&on),
+            ids(&on)[..4],
             ["fed_press", "ecb_press", "bcb_press", "ibge_news"]
         );
+        assert_eq!(on.len(), 4 + super::super::media::MEDIA_FEEDS.len());
         for s in &on[1..] {
             assert_eq!(s.descriptor().status, SourceStatus::Enabled);
             assert_eq!(s.descriptor().export_class, NewsExportClass::PersonalUse);

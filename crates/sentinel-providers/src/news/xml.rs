@@ -49,6 +49,8 @@ pub enum XmlRoot {
     Rss,
     /// Atom 1.0 `<feed xmlns="http://www.w3.org/2005/Atom">`.
     Atom,
+    /// RSS 1.0 `<rdf:RDF>` (lenient guard only, personal-use media feeds).
+    Rdf,
 }
 
 /// One node delivered to a reader.
@@ -207,6 +209,8 @@ pub struct XmlGuard<'a> {
     /// delivered text is always a prefix of the decoded node.
     text_cut: bool,
     queue: VecDeque<XmlNode>,
+    /// Lenient mode ([`XmlGuard::lenient`]).
+    lenient: bool,
 }
 
 impl std::fmt::Debug for XmlGuard<'_> {
@@ -246,7 +250,19 @@ impl<'a> XmlGuard<'a> {
             has_text: false,
             text_cut: false,
             queue: VecDeque::new(),
+            lenient: false,
         }
+    }
+
+    /// Guard for personal-use media feeds: every limit and refusal of [`XmlGuard::new`]
+    /// holds (DOCTYPE, entities, depth, sizes, a PI inside or after the root), and it also
+    /// accepts RSS 0.91/0.92 and RSS 1.0 (`rdf:RDF`) roots and a leading
+    /// `<?xml-stylesheet ...?>` instruction, which is skipped without being read.
+    #[must_use]
+    pub fn lenient(text: &'a str) -> Self {
+        let mut guard = Self::new(text);
+        guard.lenient = true;
+        guard
     }
 
     /// Element and text nodes delivered so far (DOCTYPE tests assert zero).
@@ -325,7 +341,13 @@ impl<'a> XmlGuard<'a> {
         if self.depth == 0 {
             let root = match &node {
                 XmlNode::Start { name, .. } if name == "rss" => {
-                    (node.attr("version") == Some("2.0")).then_some(XmlRoot::Rss)
+                    let version = node.attr("version");
+                    let ok = version == Some("2.0")
+                        || (self.lenient && matches!(version, Some("0.91" | "0.92")));
+                    ok.then_some(XmlRoot::Rss)
+                }
+                XmlNode::Start { name, .. } if self.lenient && name == "rdf:RDF" => {
+                    Some(XmlRoot::Rdf)
                 }
                 XmlNode::Start { name, .. } if name == "feed" => {
                     (node.attr("xmlns") == Some(ATOM_NS)).then_some(XmlRoot::Atom)
@@ -372,6 +394,11 @@ impl<'a> XmlGuard<'a> {
         self.started = true;
         match event {
             Event::DocType(_) => return Err(XmlError::Doctype),
+            Event::PI(ref p)
+                if self.lenient
+                    && self.root.is_none()
+                    && self.depth == 0
+                    && p.starts_with(b"xml-stylesheet") => {}
             Event::PI(_) => return Err(XmlError::ProcessingInstruction),
             Event::Decl(_) if !first => return Err(XmlError::ProcessingInstruction),
             Event::Decl(_) => {}

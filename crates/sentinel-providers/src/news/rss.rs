@@ -39,8 +39,35 @@ pub fn parse_rss(
     lead_html: bool,
     ctx: &ParseContext,
 ) -> Result<ParsedFeed, NewsError> {
+    parse_rss_guarded(body, capture_lead, lead_html, false, ctx)
+}
+
+/// Reads an RSS 2.0, 0.91/0.92 or 1.0 (`rdf:RDF`) document through the lenient guard
+/// (personal-use media feeds only; see [`XmlGuard::lenient`]).
+pub fn parse_rss_lenient(
+    body: &[u8],
+    capture_lead: bool,
+    lead_html: bool,
+    ctx: &ParseContext,
+) -> Result<ParsedFeed, NewsError> {
+    parse_rss_guarded(body, capture_lead, lead_html, true, ctx)
+}
+
+fn parse_rss_guarded(
+    body: &[u8],
+    capture_lead: bool,
+    lead_html: bool,
+    lenient: bool,
+    ctx: &ParseContext,
+) -> Result<ParsedFeed, NewsError> {
     let text = decode_xml_body(body)?;
-    let mut guard = XmlGuard::new(&text);
+    let mut guard = if lenient {
+        XmlGuard::lenient(&text)
+    } else {
+        XmlGuard::new(&text)
+    };
+    // Depth of `item`: 2 under `rss/channel`, 1 under an RSS 1.0 `rdf:RDF` root.
+    let mut item_depth = 2usize;
     let mut feed = ParsedFeed::default();
     let mut path: Vec<String> = Vec::new();
     let mut entry: Option<FeedEntry> = None;
@@ -51,7 +78,7 @@ pub fn parse_rss(
     // (field, depth of the field element, buffer)
     let mut field: Option<(Field, usize, String)> = None;
     while let Some(node) = guard.next_node()? {
-        if guard.root() != Some(XmlRoot::Rss) {
+        if !matches!(guard.root(), Some(XmlRoot::Rss | XmlRoot::Rdf)) {
             return Err(NewsError::Xml(XmlError::UnsupportedRoot));
         }
         match node {
@@ -64,7 +91,9 @@ pub fn parse_rss(
                     }
                 }
                 let in_channel = path.len() == 2 && path[0] == "rss" && path[1] == "channel";
-                if in_channel && name == "item" {
+                let in_rdf = path.len() == 1 && path[0] == "rdf:RDF";
+                if (in_channel || in_rdf) && name == "item" {
+                    item_depth = path.len();
                     if feed.entries.len() + usize::from(entry.is_some()) >= MAX_ITEMS_PER_RESPONSE {
                         truncated += 1;
                         skipping_item = true;
@@ -75,7 +104,11 @@ pub fn parse_rss(
                     }
                 } else if in_channel && name == "language" && feed.lang.is_none() {
                     field = Some((Field::Language, depth, String::new()));
-                } else if entry.is_some() && !skipping_item && depth == 3 && field.is_none() {
+                } else if entry.is_some()
+                    && !skipping_item
+                    && depth == item_depth + 1
+                    && field.is_none()
+                {
                     let f = match name.as_str() {
                         "title" => Some(Field::Title),
                         "link" => Some(Field::Link),
@@ -117,7 +150,7 @@ pub fn parse_rss(
                         );
                     }
                 }
-                if depth == 2 && name == "item" {
+                if depth == item_depth && name == "item" {
                     if skipping_item {
                         skipping_item = false;
                     } else if let Some(mut e) = entry.take() {

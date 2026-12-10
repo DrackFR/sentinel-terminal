@@ -23,6 +23,7 @@ pub mod atom;
 pub mod descriptor;
 pub mod error;
 pub mod identity;
+pub mod media;
 pub mod personal;
 pub mod pipeline;
 pub mod rss;
@@ -48,7 +49,8 @@ pub use descriptor::{
     all_news_sources, NewsSource, NewsSourceDescriptor, ParseContext, RawCandidate, SourceStatus,
 };
 pub use error::{ItemReject, ItemRejectKind, NewsError, XmlError};
-pub use personal::{host_news_sources, PersonalUseOfficial};
+pub use media::{media_descriptor, media_feeds, FeedFormat, MediaFeed, MEDIA_FEEDS};
+pub use personal::{host_news_sources, news_catalogue, PersonalUseOfficial};
 pub use pipeline::{fetch_poll, ingest_poll, FetchedBody, FetchedPoll, NewsPollStats};
 pub use schedule::next_due;
 pub use state::{decode_state, encode_state, NewsCursor, NewsState};

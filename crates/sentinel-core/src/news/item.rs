@@ -134,6 +134,16 @@ pub enum NewsCategory {
     CentralBanks,
     /// Crypto.
     Crypto,
+    /// Markets (equities, rates, FX and commodities coverage of media feeds).
+    Markets,
+    /// Companies (corporate news and press releases).
+    Companies,
+    /// Technology.
+    Tech,
+    /// Politics.
+    Politics,
+    /// Regulators, supervisors and standard setters.
+    Regulatory,
 }
 
 impl NewsCategory {
@@ -150,6 +160,11 @@ impl NewsCategory {
             Self::Filings => "Filings",
             Self::CentralBanks => "Central banks",
             Self::Crypto => "Crypto",
+            Self::Markets => "Markets",
+            Self::Companies => "Companies",
+            Self::Tech => "Tech",
+            Self::Politics => "Politics",
+            Self::Regulatory => "Regulatory",
         }
     }
 }
@@ -165,6 +180,8 @@ pub enum NewsRegion {
     Apac,
     /// Brazil.
     Brazil,
+    /// Global (no single region).
+    Global,
 }
 
 impl NewsRegion {
@@ -176,6 +193,7 @@ impl NewsRegion {
             Self::Emea => "EMEA",
             Self::Apac => "APAC",
             Self::Brazil => "Brazil",
+            Self::Global => "Global",
         }
     }
 }
