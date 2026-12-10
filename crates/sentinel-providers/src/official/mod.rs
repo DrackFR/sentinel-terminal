@@ -3,8 +3,14 @@
 pub mod b3_cotahist;
 pub mod bcb;
 pub mod brasilapi;
+pub mod cboe_vx;
+pub mod cftc;
 pub mod clock;
 pub(crate) mod common;
+pub mod dbnomics_search;
+pub mod defillama;
+pub mod fear_greed;
 pub mod fred_alfred;
 pub mod ibge;
+pub(crate) mod jsonx;
 pub mod nasdaq_halts;

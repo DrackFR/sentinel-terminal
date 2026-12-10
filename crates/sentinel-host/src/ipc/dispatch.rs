@@ -271,6 +271,13 @@ pub(crate) async fn dispatch_json(host: &HostInner, role: ClientRole, json: &str
             },
             Err(reply) => reply,
         },
+        ControlOp::MarketBoard => match payload::<sentinel_core::shp1::BoardReq>(json) {
+            Ok(req) => match host.board.board(req).await {
+                Ok(resp) => ok(op, &resp),
+                Err((code, message)) => err(code, message),
+            },
+            Err(reply) => reply,
+        },
         ControlOp::MarketBreadth => match payload::<BreadthReq>(json) {
             Ok(req) => match host.screener.breadth(req).await {
                 Ok(resp) => ok(op, &resp),
@@ -307,6 +314,11 @@ pub(crate) async fn dispatch_json(host: &HostInner, role: ClientRole, json: &str
             Err(reply) => reply,
         },
         ControlOp::MarketOptionChain => match payload::<OptionChainReq>(json) {
+            // B3 underlyings (`.SA`) come from brapi Pro (batch K); the rest from Yahoo.
+            Ok(req) if req.symbol.ends_with(".SA") => match host.board.b3_option_chain(req).await {
+                Ok(resp) => ok(op, &resp),
+                Err((code, message)) => err(code, message),
+            },
             Ok(req) => match host.options.chain(req).await {
                 Ok(resp) => ok(op, &resp),
                 Err((code, message)) => err(code, message),

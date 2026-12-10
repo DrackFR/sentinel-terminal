@@ -36,6 +36,7 @@ use crate::datahub::DataHubTopic;
 use crate::error::CoreError;
 use crate::macro_catalog::MacroRegion;
 
+pub use crate::board_wire::*;
 pub use crate::breadth_wire::*;
 pub use crate::company_wire::*;
 pub use crate::derivs_wire::*;
@@ -1259,6 +1260,8 @@ pub enum ControlOp {
     NewsSecurity,
     /// `market.events` (SPEC-0021 A7; Desktop only)
     MarketEvents,
+    /// `market.board` (PersonalBB parity batch K; Desktop only)
+    MarketBoard,
     /// `market.breadth` (parity batch J; Desktop only)
     MarketBreadth,
     /// `fields.catalog` (batch I; Desktop only)
@@ -1277,7 +1280,7 @@ pub enum ControlOp {
 
 impl ControlOp {
     /// Every op, in §4.3.4 table order with the M1 ops after their family.
-    pub const ALL: [Self; 52] = [
+    pub const ALL: [Self; 53] = [
         Self::HealthPing,
         Self::DataHubSubscribe,
         Self::DataHubUnsubscribe,
@@ -1323,6 +1326,7 @@ impl ControlOp {
         Self::MarketPrediction,
         Self::NewsSecurity,
         Self::MarketEvents,
+        Self::MarketBoard,
         Self::MarketBreadth,
         Self::FieldsCatalog,
         Self::MarketClock,
@@ -1381,6 +1385,7 @@ impl ControlOp {
             Self::MarketPrediction => OP_MARKET_PREDICTION,
             Self::NewsSecurity => OP_NEWS_SECURITY,
             Self::MarketEvents => OP_MARKET_EVENTS,
+            Self::MarketBoard => OP_MARKET_BOARD,
             Self::MarketBreadth => OP_MARKET_BREADTH,
             Self::FieldsCatalog => crate::tools::OP_FIELDS_CATALOG,
             Self::MarketClock => crate::tools::OP_MARKET_CLOCK,
@@ -1442,6 +1447,7 @@ impl ControlOp {
             | Self::MarketPrediction
             | Self::NewsSecurity
             | Self::MarketEvents
+            | Self::MarketBoard
             | Self::MarketBreadth
             | Self::FieldsCatalog
             | Self::MarketClock
@@ -6287,7 +6293,7 @@ mod m1_tests {
             assert_eq!(ControlOp::from_op(op.as_str()), Some(op));
             assert_eq!(op.to_string(), op.as_str());
         }
-        assert_eq!(seen.len(), 52);
+        assert_eq!(seen.len(), 53);
         assert_eq!(
             ControlOp::DataHubRequestSnapshot.as_str(),
             OP_DATAHUB_REQUEST_SNAPSHOT
@@ -6362,6 +6368,7 @@ mod m1_tests {
                 ControlOp::MarketPrediction,
                 ControlOp::NewsSecurity,
                 ControlOp::MarketEvents,
+                ControlOp::MarketBoard,
                 ControlOp::MarketBreadth,
                 ControlOp::FieldsCatalog,
                 ControlOp::MarketClock,
@@ -7329,6 +7336,7 @@ mod m1_tests {
                 "market.prediction",
                 "news.security",
                 "market.events",
+                "market.board",
                 "market.breadth",
                 "fields.catalog",
                 "market.clock",
