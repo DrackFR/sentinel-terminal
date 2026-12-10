@@ -76,6 +76,10 @@ use crate::commands::CommandStatus;
 /// spreadsheet files, `FLDS` is the field dictionary, `CLOCK` the market calendars' clocks,
 /// `IMPORT` reads COTAHIST files the user dropped in the import folder, and `MKT` boards the
 /// WEI / GLCO snapshots and the Treasury curve.
+/// PersonalBB parity batch R (portfolio and research): `PORT` (positions rebuilt from the
+/// host's append-only ledger, point in time by record time, Rule D3), `ALOC`, `VTGT`, `PLAN`
+/// and `LOOK` over that ledger, `UDF` (custom fields with history), `RMSI` and `RMST` over
+/// those fields, and `JRNL` (journal notes); all through `portfolio.write` / `portfolio.board`.
 /// PersonalBB parity batch L (funds and FIIs): every code is a board of the host's
 /// `market.funds`: `FII`, `FIIS`, `FUND`, `FUNDS`, `FSCR`, `FCOMP`, `ICOMP` and `CROWD` over
 /// the keyed brapi v2 fund endpoints; `MEMB` over the exchange's keyless theoretical portfolio;
@@ -84,6 +88,7 @@ use crate::commands::CommandStatus;
 pub const PROMOTIONS: &[(&str, CommandStatus)] = &[
     ("AL", CommandStatus::Implemented),
     ("ALLQ", CommandStatus::Implemented),
+    ("ALOC", CommandStatus::Implemented),
     ("ANR", CommandStatus::Implemented),
     ("ATTN", CommandStatus::Implemented),
     ("BANKS", CommandStatus::Implemented),
@@ -162,9 +167,11 @@ pub const PROMOTIONS: &[(&str, CommandStatus)] = &[
     ("IMPORT", CommandStatus::Implemented),
     ("INS", CommandStatus::Implemented),
     ("IPO", CommandStatus::Implemented),
+    ("JRNL", CommandStatus::Implemented),
     ("KALSHI", CommandStatus::Implemented),
     ("KEYS", CommandStatus::Implemented),
     ("KPI", CommandStatus::Implemented),
+    ("LOOK", CommandStatus::Implemented),
     ("MECO", CommandStatus::Implemented),
     ("MEMB", CommandStatus::Implemented),
     ("MGMT", CommandStatus::Implemented),
@@ -178,11 +185,15 @@ pub const PROMOTIONS: &[(&str, CommandStatus)] = &[
     ("OVD", CommandStatus::Implemented),
     ("OVME", CommandStatus::Implemented),
     ("OWNN", CommandStatus::Implemented),
+    ("PLAN", CommandStatus::Implemented),
     ("POLY", CommandStatus::Implemented),
+    ("PORT", CommandStatus::Implemented),
     ("QM", CommandStatus::Implemented),
     ("RA", CommandStatus::Implemented),
     ("RATG", CommandStatus::Implemented),
     ("RELS", CommandStatus::Implemented),
+    ("RMSI", CommandStatus::Implemented),
+    ("RMST", CommandStatus::Implemented),
     ("RTN", CommandStatus::Implemented),
     ("SEAS", CommandStatus::Implemented),
     ("SECF", CommandStatus::Implemented),
@@ -195,6 +206,8 @@ pub const PROMOTIONS: &[(&str, CommandStatus)] = &[
     ("TAS", CommandStatus::Implemented),
     ("TOP", CommandStatus::Implemented),
     ("TREND", CommandStatus::Implemented),
+    ("UDF", CommandStatus::Implemented),
+    ("VTGT", CommandStatus::Implemented),
     ("VXC", CommandStatus::Implemented),
     ("WEI", CommandStatus::Implemented),
     ("WIRP", CommandStatus::Implemented),
@@ -267,6 +280,7 @@ mod tests {
             &[
                 ("AL", CommandStatus::Implemented),
                 ("ALLQ", CommandStatus::Implemented),
+                ("ALOC", CommandStatus::Implemented),
                 ("ANR", CommandStatus::Implemented),
                 ("ATTN", CommandStatus::Implemented),
                 ("BANKS", CommandStatus::Implemented),
@@ -345,9 +359,11 @@ mod tests {
                 ("IMPORT", CommandStatus::Implemented),
                 ("INS", CommandStatus::Implemented),
                 ("IPO", CommandStatus::Implemented),
+                ("JRNL", CommandStatus::Implemented),
                 ("KALSHI", CommandStatus::Implemented),
                 ("KEYS", CommandStatus::Implemented),
                 ("KPI", CommandStatus::Implemented),
+                ("LOOK", CommandStatus::Implemented),
                 ("MECO", CommandStatus::Implemented),
                 ("MEMB", CommandStatus::Implemented),
                 ("MGMT", CommandStatus::Implemented),
@@ -361,11 +377,15 @@ mod tests {
                 ("OVD", CommandStatus::Implemented),
                 ("OVME", CommandStatus::Implemented),
                 ("OWNN", CommandStatus::Implemented),
+                ("PLAN", CommandStatus::Implemented),
                 ("POLY", CommandStatus::Implemented),
+                ("PORT", CommandStatus::Implemented),
                 ("QM", CommandStatus::Implemented),
                 ("RA", CommandStatus::Implemented),
                 ("RATG", CommandStatus::Implemented),
                 ("RELS", CommandStatus::Implemented),
+                ("RMSI", CommandStatus::Implemented),
+                ("RMST", CommandStatus::Implemented),
                 ("RTN", CommandStatus::Implemented),
                 ("SEAS", CommandStatus::Implemented),
                 ("SECF", CommandStatus::Implemented),
@@ -378,6 +398,8 @@ mod tests {
                 ("TAS", CommandStatus::Implemented),
                 ("TOP", CommandStatus::Implemented),
                 ("TREND", CommandStatus::Implemented),
+                ("UDF", CommandStatus::Implemented),
+                ("VTGT", CommandStatus::Implemented),
                 ("VXC", CommandStatus::Implemented),
                 ("WEI", CommandStatus::Implemented),
                 ("WIRP", CommandStatus::Implemented),

@@ -476,6 +476,24 @@ pub(crate) async fn dispatch_json(host: &HostInner, role: ClientRole, json: &str
             sentinel_core::shp1::INVALID_ARGUMENT,
             "company data is not compiled in",
         ),
+        ControlOp::PortfolioWrite => {
+            match payload::<sentinel_core::shp1::PortfolioWriteReq>(json) {
+                Ok(req) => match host.portfolio.write(req).await {
+                    Ok(resp) => ok(op, &resp),
+                    Err((code, message)) => err(code, message),
+                },
+                Err(reply) => reply,
+            }
+        }
+        ControlOp::PortfolioBoard => {
+            match payload::<sentinel_core::shp1::PortfolioBoardReq>(json) {
+                Ok(req) => match host.portfolio.board(req).await {
+                    Ok(resp) => ok(op, &resp),
+                    Err((code, message)) => err(code, message),
+                },
+                Err(reply) => reply,
+            }
+        }
         ControlOp::VaultUnlock | ControlOp::VaultPutSecret => {
             protocol_error("secret ops need a binary-secret frame")
         }

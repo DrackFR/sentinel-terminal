@@ -186,6 +186,11 @@ impl UserStateReq {
                 "user.state: the alerts namespace is managed by alerts.manage",
             ));
         }
+        if ns.starts_with(crate::portfolio_wire::PORTFOLIO_NS_PREFIX) {
+            return Err(wire_error(
+                "user.state: the pf_ namespaces are managed by portfolio.write",
+            ));
+        }
         if ns == crate::tools::SNAPSHOTS_NS {
             return Err(wire_error(
                 "user.state: the snapshots namespace is managed by snapshot.manage",

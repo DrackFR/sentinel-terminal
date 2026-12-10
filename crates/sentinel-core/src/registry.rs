@@ -854,31 +854,31 @@ pub struct KpiExt;
 #[sentinel_cmd(code = "MCP", domain = "SQuantAiCockpit", status = "Planned")]
 pub struct Mcp;
 
-#[sentinel_cmd(code = "PORT", domain = "SQuantAiCockpit", status = "Planned")]
+#[sentinel_cmd(code = "PORT", domain = "SQuantAiCockpit", status = "Implemented")]
 pub struct Port;
 
-#[sentinel_cmd(code = "JRNL", domain = "SQuantAiCockpit", status = "Planned")]
+#[sentinel_cmd(code = "JRNL", domain = "SQuantAiCockpit", status = "Implemented")]
 pub struct Jrnl;
 
-#[sentinel_cmd(code = "ALOC", domain = "SQuantAiCockpit", status = "Planned")]
+#[sentinel_cmd(code = "ALOC", domain = "SQuantAiCockpit", status = "Implemented")]
 pub struct Aloc;
 
-#[sentinel_cmd(code = "VTGT", domain = "SQuantAiCockpit", status = "Planned")]
+#[sentinel_cmd(code = "VTGT", domain = "SQuantAiCockpit", status = "Implemented")]
 pub struct Vtgt;
 
-#[sentinel_cmd(code = "PLAN", domain = "SQuantAiCockpit", status = "Planned")]
+#[sentinel_cmd(code = "PLAN", domain = "SQuantAiCockpit", status = "Implemented")]
 pub struct Plan;
 
-#[sentinel_cmd(code = "LOOK", domain = "SQuantAiCockpit", status = "Planned")]
+#[sentinel_cmd(code = "LOOK", domain = "SQuantAiCockpit", status = "Implemented")]
 pub struct Look;
 
-#[sentinel_cmd(code = "RMSI", domain = "SQuantAiCockpit", status = "Planned")]
+#[sentinel_cmd(code = "RMSI", domain = "SQuantAiCockpit", status = "Implemented")]
 pub struct Rmsi;
 
-#[sentinel_cmd(code = "RMST", domain = "SQuantAiCockpit", status = "Planned")]
+#[sentinel_cmd(code = "RMST", domain = "SQuantAiCockpit", status = "Implemented")]
 pub struct Rmst;
 
-#[sentinel_cmd(code = "UDF", domain = "SQuantAiCockpit", status = "Planned")]
+#[sentinel_cmd(code = "UDF", domain = "SQuantAiCockpit", status = "Implemented")]
 pub struct Udf;
 
 #[sentinel_cmd(code = "AIOD", domain = "SQuantAiCockpit", status = "Planned")]
