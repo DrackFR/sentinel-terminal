@@ -467,10 +467,9 @@ def render_spec_board(p: dict[str, Any]) -> str:
             )
             merge = f'<span class="ter sm">spec approved</span> {approved_html}'
             merged_day = f'<div class="sub">{esc(date_of(s["spec_approved_at"]))}</div>' if s.get("spec_approved_at") else ""
-        hay = " ".join([s["id"], s["title"] or "", " ".join(s["subsystems"]), s["status"], impl, rev]).lower()
         crit = f'{s["criteria_done"]}/{s["criteria_total"]}' if s["criteria_done"] else str(s["criteria_total"] or "—")
         rows.append(
-            f'<tr data-st="{esc(s["status"])}" data-q="{esc(hay)}">'
+            f'<tr data-st="{esc(s["status"])}">'
             f'<td data-v="{esc(s["id"])}">{link}<div class="sub" title="{esc(s["title"] or "")}">{esc(title)}</div></td>'
             f'<td data-v="{s["wave"] if s["wave"] is not None else 99}">{"W" + str(s["wave"]) if s["wave"] is not None else "<span class=ter>oob</span>"}</td>'
             f'<td title="{esc(", ".join(s["subsystems"]))}">{sub_html or "<span class=ter>—</span>"}</td>'
@@ -880,27 +879,34 @@ def render_ci(p: dict[str, Any]) -> str:
     )
 
 
+def script_json(obj: Any, sort_keys: bool = False) -> str:
+    """Compact JSON safe to inline in a <script> block (no </script>, no literal CDN host)."""
+    out = json.dumps(obj, sort_keys=sort_keys, separators=(",", ":"), ensure_ascii=False).replace("</", "<\\/")
+    return re.sub(r"(cdn)\.", r"\1\\u002e", out, flags=re.IGNORECASE)
+
+
 def render_commands(p: dict[str, Any]) -> str:
     s = p["summary"]
     total = s["functions_total"]
     blocks = []
+    data: list[Any] = []
+    files: dict[str, int] = {}
     for domain in p["domains"]:
         n = domain["total"]
         segs = "".join(
             f'<span class="b-{st}" style="width:{pct(sum(1 for c in domain["commands"] if c["status"] == st), n)}%"></span>'
             for st in STATUSES[:-1]
         )
-        cells = []
+        rows = []
         for cmd in domain["commands"]:
-            aliases = " ".join(cmd["aliases"])
-            title = f'{cmd["code"]} — {cmd["status"]}' + (f' ({cmd["source"]})' if cmd["source"] else "")
-            cells.append(
-                f'<div class="cell c-{esc(cmd["status"])}" data-code="{esc(cmd["code"])}" data-aliases="{esc(aliases)}" '
-                f'data-st="{esc(cmd["status"])}" title="{esc(title)}">{esc(cmd["code"])}<small>{esc(aliases) if aliases else "&nbsp;"}</small></div>'
-            )
+            src, _, line = (cmd["source"] or "").rpartition(":")
+            if src and src not in files:
+                files[src] = len(files)
+            rows.append([cmd["code"], STATUSES.index(cmd["status"]), " ".join(cmd["aliases"]), files[src] if src else -1, line])
+        data.append(rows)
         blocks.append(
             f'<div class="domain"><header><span>{esc(domain["name"])}</span><b>{domain["implemented"]}<small>/{n}</small></b></header>'
-            f'<div class="dbar">{segs}</div><div class="cells">{"".join(cells)}</div></div>'
+            f'<div class="dbar">{segs}</div><div class="cells"></div></div>'
         )
     chips = "".join(f'<button type="button" class="btn" data-f="{st}" aria-pressed="false">{st}</button>' for st in STATUSES)
     legend = '<div class="legend gap">' + "".join(f'<span><i class="sw b-{st}"></i>{st}</span>' for st in STATUSES) + "</div>"
@@ -910,6 +916,7 @@ def render_commands(p: dict[str, Any]) -> str:
         f'<div class="tools needs-js" role="search"><input id="cmd-filter" class="inp" type="search" placeholder="Filter code / alias" aria-label="Filter commands">'
         f'{chips}<span class="count" id="cmd-count" aria-live="polite">{total} / {total}</span></div>'
         f'<div class="domains">{"".join(blocks)}</div>{legend}{anom}'
+        f'<script type="application/json" id="cmd-data">{script_json({"s": list(STATUSES), "f": list(files), "d": data})}</script>'
     )
     lead = f'{s["functions_implemented"]} of {total} commands implemented.'
     dim = f'{s["functions_backend_only"]} backend-only, {s["functions_stub"]} stubs, {s["functions_planned"]} planned across {len(p["domains"])} domains.'
@@ -1071,8 +1078,7 @@ def render_html(p: dict[str, Any], history: list[dict[str, Any]]) -> str:
         "summary": p["summary"],
         "history": [{k: e.get(k) for k in HTML_FIELDS} for e in daily_points(history)],
     }
-    payload = json.dumps(slim, sort_keys=True, separators=(",", ":")).replace("</", "<\\/")
-    payload = re.sub(r"(cdn)\.", r"\1\\u002e", payload, flags=re.IGNORECASE)
+    payload = script_json(slim, sort_keys=True)
     nav = "".join(
         f'<a href="#{sid}">{esc(NAV_LABEL.get(sid, dict(SECTIONS)[sid]))}</a>' for sid in NAV
     )
