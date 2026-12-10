@@ -48,20 +48,24 @@ async fn authed(ep: &str, role: ClientRole) -> Conn {
 #[tokio::test]
 async fn handshake_rbac_and_m1_op_set() {
     let (ep, handle, task, _dir) = serve().await;
-    // Desktop: ping, NOT_AVAILABLE on datahub.*, events and heartbeats pushed.
+    // Desktop: ping, datahub.subscribe served (SPEC-0006 A4.5), NOT_AVAILABLE on
+    // datahub.request_snapshot and llm.*, events and heartbeats pushed.
     let mut desktop = authed(&ep, ClientRole::Desktop).await;
     let (kind, body) = request(&mut desktop, 7, "health.ping", json!({})).await;
     assert_eq!(kind, FrameKind::ControlResp);
     assert_eq!(body["payload"]["active_subscriptions"], 0);
+    for (op, held) in [("datahub.subscribe", 1), ("datahub.unsubscribe", 0)] {
+        let (kind, body) = request(
+            &mut desktop,
+            8,
+            op,
+            json!({"topic": "market:quote:BBG000B9XRY4"}),
+        )
+        .await;
+        assert_eq!(kind, FrameKind::ControlResp, "{op}");
+        assert_eq!(body["payload"]["active_topics"], held, "{op}");
+    }
     for (op, payload) in [
-        (
-            "datahub.subscribe",
-            json!({"topic": "market:quote:BBG000B9XRY4"}),
-        ),
-        (
-            "datahub.unsubscribe",
-            json!({"topic": "market:quote:BBG000B9XRY4"}),
-        ),
         (
             "datahub.request_snapshot",
             json!({"topic": "market:book:BBG000B9XRY4"}),

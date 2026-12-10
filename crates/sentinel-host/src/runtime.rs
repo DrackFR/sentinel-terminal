@@ -56,6 +56,7 @@ pub struct HostRuntimeBuilder {
     transport: Option<Arc<dyn HttpTransport>>,
     sources: HashMap<String, Arc<dyn OhlcvSource>>,
     config_path: Option<PathBuf>,
+    live_cadence: Option<(Duration, Duration)>,
 }
 
 impl HostRuntimeBuilder {
@@ -70,6 +71,7 @@ impl HostRuntimeBuilder {
             transport: None,
             sources: HashMap::new(),
             config_path: None,
+            live_cadence: None,
         }
     }
 
@@ -78,6 +80,14 @@ impl HostRuntimeBuilder {
     #[must_use]
     pub fn config_path(mut self, path: PathBuf) -> Self {
         self.config_path = Some(path);
+        self
+    }
+
+    /// Test seam: the live quote cadence `(every, min_gap)` (SPEC-0006 A4.5).
+    #[doc(hidden)]
+    #[must_use]
+    pub fn live_cadence(mut self, every: Duration, min_gap: Duration) -> Self {
+        self.live_cadence = Some((every, min_gap));
         self
     }
 
@@ -338,6 +348,7 @@ impl HostRuntimeBuilder {
         };
         let rates_scanner = market_scanner.clone();
         let intraday_yahoo = market_yahoo.clone();
+        let live_yahoo = market_yahoo.clone();
         let market = Arc::new(crate::market::MarketService::new(
             sentinel_core::shp1::UNIVERSE_WEI_CASH,
             &crate::market::catalog::WEI_CASH,
@@ -860,6 +871,17 @@ impl HostRuntimeBuilder {
             #[cfg(not(sentinel_has_rosetta))]
             None => Arc::new(CanonicalPassthroughResolver),
         };
+        // Live DataHub topics (SPEC-0006 A4.5): verified listings feed the quote producer.
+        let listings = Arc::new(crate::live::ListingBook::default());
+        let identity: Arc<dyn HostIdentity> = Arc::new(crate::live::RecordingIdentity::new(
+            identity,
+            Arc::clone(&listings),
+        ));
+        let mut live = crate::live::LiveHub::new(Arc::clone(&clock), live_yahoo, listings);
+        if let Some((every, min_gap)) = self.live_cadence {
+            live = live.with_cadence(every, min_gap);
+        }
+        let live = Arc::new(live);
         // `GIP` intraday bars (SPEC-0011 C2): personal-use Yahoo, never persisted.
         let intraday = Arc::new(crate::market::intraday::IntradayService::new(
             Arc::clone(&clock),
@@ -880,6 +902,7 @@ impl HostRuntimeBuilder {
             },
         ));
         utility.spawn_loop(shutdown_rx.clone());
+        live.spawn(shutdown_rx.clone());
         let ingest = Arc::new(Ingest::new(IngestParts {
             clock: Arc::clone(&clock),
             config: self.config.clone(),
@@ -952,6 +975,7 @@ impl HostRuntimeBuilder {
             utility,
             tools,
             mcp,
+            live,
             prediction,
             events_svc,
             funds,
@@ -1052,6 +1076,7 @@ pub struct HostInner {
     pub(crate) utility: Arc<crate::utility::UtilityService>,
     pub(crate) tools: Arc<crate::tools::ToolsService>,
     pub(crate) mcp: Arc<crate::mcp::McpBridge>,
+    pub(crate) live: Arc<crate::live::LiveHub>,
     shutdown_tx: watch::Sender<bool>,
     parquet_root: PathBuf,
     #[cfg(sentinel_has_rosetta)]
@@ -1112,7 +1137,7 @@ impl HostInner {
             uptime_ms: u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX),
             rss_mb,
             vault_unlocked: self.vault.is_unlocked(),
-            active_subscriptions: 0,
+            active_subscriptions: self.live.active_topics(),
             active_llm_streams: 0,
             provider_states: self.provider_states(),
             sent_at: rfc3339(self.clock.now()),
@@ -1130,6 +1155,10 @@ impl HostInner {
         let served = |op: &ControlOp| {
             !matches!(
                 op,
+                // `datahub.subscribe` / `unsubscribe` are served on Desktop connections
+                // (SPEC-0006 A4.5) but not advertised: the `Ready` frame is capped at
+                // 1 KiB (`SHP1_MAX_HANDSHAKE_PAYLOAD_LEN`) and the list already fills it.
+                // The desktop learns availability from the op's answer.
                 ControlOp::DataHubSubscribe
                     | ControlOp::DataHubUnsubscribe
                     | ControlOp::DataHubRequestSnapshot

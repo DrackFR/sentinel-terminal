@@ -18,8 +18,9 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{mpsc, Semaphore};
 
 use super::auth::{server_handshake, Key32};
-use super::dispatch::{dispatch_json, dispatch_secret, event_json, Reply};
+use super::dispatch::{dispatch_json_on, dispatch_secret, event_json, Reply};
 use super::frame::{encode_json, read_frame, write_bytes, Frame, ReadError};
+use crate::live::LiveConn;
 use crate::runtime::HostInner;
 
 const OUTBOX: usize = 256;
@@ -65,8 +66,11 @@ where
         }
     });
     let mut background = Vec::new();
-    if role == ClientRole::Desktop {
+    // Live topics this connection holds (SPEC-0006 A4.5); released when it closes.
+    let live = (role == ClientRole::Desktop).then(|| Arc::new(LiveConn::new(Arc::clone(&host.live))));
+    if let Some(live) = &live {
         background.push(spawn_pushes(Arc::clone(&host), tx.clone()));
+        background.push(spawn_live(Arc::clone(live), tx.clone()));
     }
     let mut shutdown = host.shutdown_rx();
     loop {
@@ -103,7 +107,7 @@ where
             break;
         }
         let reply = match frame {
-            Frame::Json(_, text) => dispatch_json(&host, role, &text).await,
+            Frame::Json(_, text) => dispatch_json_on(&host, role, &text, live.as_deref()).await,
             Frame::Secret(_, buf) => {
                 let reply = dispatch_secret(&host, role, &buf).await;
                 drop(buf);
@@ -127,6 +131,7 @@ where
     for task in background {
         task.abort();
     }
+    drop(live);
     drop(tx);
     let _ = tokio::time::timeout(Duration::from_secs(1), writer_task).await;
 }
@@ -173,6 +178,40 @@ fn spawn_pushes(host: Arc<HostInner>, tx: mpsc::Sender<Vec<u8>>) -> tokio::task:
                         Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                     }
                 }
+            }
+        }
+    })
+}
+
+/// DataHub envelopes of the topics `live` holds (SPEC-0006 A4.5). A full outbox drops
+/// the envelope (the next one replaces it); a lagging receiver skips the oldest frames.
+fn spawn_live(live: Arc<LiveConn>, tx: mpsc::Sender<Vec<u8>>) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut frames = live.hub().frames();
+        loop {
+            match frames.recv().await {
+                Ok(frame) => {
+                    if !live.holds(&frame.topic) {
+                        continue;
+                    }
+                    match tx.try_send(frame.bytes.as_ref().clone()) {
+                        Ok(()) => {}
+                        Err(mpsc::error::TrySendError::Full(_)) => {
+                            live.hub()
+                                .counters
+                                .dropped_backpressure
+                                .fetch_add(1, Ordering::Relaxed);
+                        }
+                        Err(mpsc::error::TrySendError::Closed(_)) => break,
+                    }
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
+                    live.hub()
+                        .counters
+                        .dropped_backpressure
+                        .fetch_add(skipped, Ordering::Relaxed);
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
             }
         }
     })

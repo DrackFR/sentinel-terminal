@@ -18,6 +18,7 @@ pub mod events;
 pub mod identity;
 pub mod ingest;
 pub mod ipc;
+pub mod live;
 pub mod logging;
 pub mod market;
 pub mod mcp;

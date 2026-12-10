@@ -1,18 +1,19 @@
 //! Operation dispatch (SPEC-0026 §0.5.3, §4.3.4).
 //!
 //! Order: the op string (unknown → `INVALID_ARGUMENT`), the role check
-//! (`FORBIDDEN_ROLE`, before any handler), then the op. `datahub.*` and `llm.*` answer
-//! `NOT_AVAILABLE` with no side effect in M1. `vault.unlock` / `vault.put_secret` are
+//! (`FORBIDDEN_ROLE`, before any handler), then the op. `datahub.request_snapshot` and `llm.*`
+//! answer `NOT_AVAILABLE` with no side effect; `datahub.subscribe` / `unsubscribe` are
+//! served on `Desktop` connections (SPEC-0006 A4.5). `vault.unlock` / `vault.put_secret` are
 //! accepted only as binary-secret frames; their JSON form is a protocol error.
 
 use sentinel_core::shp1::{
     authorize_op, BarsReq, BinarySecretReq, BreadthReq, CbSnapshotReq, ClientRole, ControlOp,
     ControlRequest, ControlResponse, CryptoSnapshotReq, DataHubRequestSnapshotDto,
-    DataHubSubscriptionReq, EmptyDto, ErrorPayload, EventsReq, HeatmapReq, HostEvent,
+    DataHubSubscriptionReq, DataHubSubscriptionResp, EmptyDto, ErrorPayload, EventsReq, HeatmapReq, HostEvent,
     IdentityLookupDto, IndexSnapshotReq, IntradayReq, MacroSyncReq, MoversReq, NewsBacklogReq,
     NewsSecurityReq, PredictionReq, ProviderSetEnabledReq, ProviderStatusDto,
     QuotaResetProviderReq, RatesReq, TriggerSyncReq, VaultDeleteSecretReq, VaultMetadataDto,
-    FORBIDDEN_ROLE, INVALID_ARGUMENT, INVALID_CREDENTIAL, NOT_AVAILABLE, PROTOCOL_ERROR,
+    BUSY, FORBIDDEN_ROLE, INVALID_ARGUMENT, INVALID_CREDENTIAL, NOT_AVAILABLE, PROTOCOL_ERROR,
     RATE_LIMITED, STORAGE, VAULT_LOCKED,
 };
 use sentinel_core::shp1::{AllQuotesReq, FxSnapshotReq, OptionChainReq, PerpDetailReq};
@@ -26,6 +27,7 @@ use crate::clock::rfc3339;
 use crate::error::HostError;
 use crate::ingest::fundamentals::{sec_contact_rejection, SEC_EDGAR, SEC_USER_AGENT_KEY};
 use crate::ingest::route::RouteProvider;
+use crate::live::LiveConn;
 use crate::runtime::HostInner;
 
 /// The one provider `provider.set_enabled` accepts in M1 (§0.5.3).
@@ -226,8 +228,54 @@ async fn mcp_read(
     )
 }
 
-/// Dispatches a JSON `ControlReq`.
+/// Dispatches a JSON `ControlReq` outside a live connection (`datahub.subscribe` and
+/// `datahub.unsubscribe` answer `NOT_AVAILABLE`).
 pub(crate) async fn dispatch_json(host: &HostInner, role: ClientRole, json: &str) -> Reply {
+    dispatch_json_on(host, role, json, None).await
+}
+
+/// `datahub.subscribe` / `datahub.unsubscribe` on a `Desktop` connection (SPEC-0006 A4.5).
+fn datahub_demand(op: ControlOp, json: &str, live: Option<&LiveConn>) -> Reply {
+    let req = match payload::<DataHubSubscriptionReq>(json) {
+        Ok(req) => req,
+        Err(reply) => return reply,
+    };
+    let Ok(topic) = req.validate() else {
+        return err(INVALID_ARGUMENT, "invalid topic");
+    };
+    let Some(live) = live else {
+        return err(NOT_AVAILABLE, "datahub ops need a desktop connection");
+    };
+    let held = if op == ControlOp::DataHubSubscribe {
+        match live.subscribe(&topic) {
+            Ok(n) => n,
+            Err(()) => return err(BUSY, "too many topics on this connection"),
+        }
+    } else {
+        live.unsubscribe(&topic)
+    };
+    let (source, reason) = match live.hub().source_of(&topic) {
+        Ok(source) => (Some(source.to_owned()), None),
+        Err(reason) => (None, Some(reason.to_owned())),
+    };
+    ok(
+        op,
+        &DataHubSubscriptionResp {
+            topic: topic.to_string(),
+            active_topics: u32::try_from(held).unwrap_or(u32::MAX),
+            source,
+            reason,
+        },
+    )
+}
+
+/// Dispatches a JSON `ControlReq`; `live` is the connection's topic set (`Desktop` only).
+pub(crate) async fn dispatch_json_on(
+    host: &HostInner,
+    role: ClientRole,
+    json: &str,
+    live: Option<&LiveConn>,
+) -> Reply {
     // S5: parse only the op first; never log an untyped payload.
     let Ok(envelope) = serde_json::from_str::<ControlRequest<IgnoredAny>>(json) else {
         return protocol_error("not a control request");
@@ -253,11 +301,7 @@ pub(crate) async fn dispatch_json(host: &HostInner, role: ClientRole, json: &str
             Err(reply) => reply,
         },
         ControlOp::DataHubSubscribe | ControlOp::DataHubUnsubscribe => {
-            // Validated so a malformed payload is still INVALID_ARGUMENT; no side effect.
-            match payload::<DataHubSubscriptionReq>(json) {
-                Ok(_) => err(NOT_AVAILABLE, "datahub ops arrive with SPEC-0026 M2"),
-                Err(reply) => reply,
-            }
+            datahub_demand(op, json, live)
         }
         ControlOp::DataHubRequestSnapshot => match payload::<DataHubRequestSnapshotDto>(json) {
             Ok(_) => err(NOT_AVAILABLE, "datahub ops arrive with SPEC-0026 M2"),

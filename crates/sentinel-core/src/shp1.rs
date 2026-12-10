@@ -3641,6 +3641,27 @@ impl DataHubSubscriptionReq {
     }
 }
 
+/// `datahub.subscribe` / `datahub.unsubscribe` response (SPEC-0006 A4.5, 2026-12-10).
+///
+/// The demand is recorded whatever the answer: `source` names the producer that feeds the
+/// topic (`None` when no producer serves it right now) and `reason` is a stable code
+/// (`NO_SOURCE`, …) when it is `None`. Envelopes follow as unsolicited
+/// [`FrameKind::DataHubEnvelope`] pushes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DataHubSubscriptionResp {
+    /// Canonical topic string.
+    pub topic: String,
+    /// Topics this connection holds after the op.
+    pub active_topics: u32,
+    /// Producer provider id, when one serves the topic.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    /// Why no producer serves the topic (stable code).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
 // ----------------------------------- vault ops ----------------------------------------
 
 /// `vault.delete_secret` request: `{ provider_id, key_name }` (§4.3.4). M1.0-local name.
