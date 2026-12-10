@@ -365,6 +365,7 @@ impl HostRuntimeBuilder {
         ));
         // Batch F: user state, settings, alerts (personal-use quotes) and the finder.
         let utility_yahoo = market_yahoo.clone();
+        let portfolio_yahoo = market_yahoo.clone();
         // Equities batch C: the same personal-use connectors (one limiter each).
         let equity = Arc::new(crate::market::equity::EquityService::new(
             Arc::clone(&clock),
@@ -754,6 +755,19 @@ impl HostRuntimeBuilder {
             macro_us,
             macro_watermarks,
         }));
+        // `portfolio.*` (parity batch R): the user's ledger and research documents in the
+        // state store; prices from brapi Pro (registry limiter) and, while personal-use
+        // sources are on, Yahoo.
+        let portfolio = Arc::new(crate::portfolio::PortfolioService::new(
+            Arc::clone(&clock),
+            state.clone(),
+            crate::portfolio::prices::PriceSources {
+                brapi: Some(registry_gateway("brapi")?),
+                brapi_base: None,
+                yahoo: portfolio_yahoo,
+            },
+            Arc::clone(&vault),
+        ));
         let tools = Arc::new(crate::tools::ToolsService::new(
             Arc::clone(&clock),
             state.clone(),
@@ -791,6 +805,7 @@ impl HostRuntimeBuilder {
             prediction,
             events_svc,
             funds,
+            portfolio,
             board,
             security_news,
             #[cfg(all(sentinel_has_global, sentinel_has_rosetta))]
@@ -873,6 +888,7 @@ pub struct HostInner {
     pub(crate) prediction: Arc<crate::market::prediction::PredictionService>,
     pub(crate) events_svc: Arc<crate::market::events::EventsService>,
     pub(crate) funds: Arc<crate::market::funds::FundsService>,
+    pub(crate) portfolio: Arc<crate::portfolio::PortfolioService>,
     #[cfg(all(sentinel_has_global, sentinel_has_rosetta))]
     pub(crate) company: Arc<crate::company::CompanyService>,
     pub(crate) board: Arc<crate::market::board::BoardService>,

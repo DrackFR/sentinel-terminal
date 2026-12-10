@@ -42,6 +42,7 @@ pub use crate::company_wire::*;
 pub use crate::derivs_wire::*;
 pub use crate::events_wire::*;
 pub use crate::funds_wire::*;
+pub use crate::portfolio_wire::*;
 
 /// Role of an authenticated `SHP1` client (SPEC-0026 §4.3.4 `ClientRole` RBAC).
 ///
@@ -1279,11 +1280,15 @@ pub enum ControlOp {
     PricesImport,
     /// `company.data` (parity batch M; Desktop only)
     CompanyData,
+    /// `portfolio.write` (parity batch R; Desktop only)
+    PortfolioWrite,
+    /// `portfolio.board` (parity batch R; Desktop only)
+    PortfolioBoard,
 }
 
 impl ControlOp {
     /// Every op, in §4.3.4 table order with the M1 ops after their family.
-    pub const ALL: [Self; 54] = [
+    pub const ALL: [Self; 56] = [
         Self::HealthPing,
         Self::DataHubSubscribe,
         Self::DataHubUnsubscribe,
@@ -1338,6 +1343,8 @@ impl ControlOp {
         Self::TableExport,
         Self::PricesImport,
         Self::CompanyData,
+        Self::PortfolioWrite,
+        Self::PortfolioBoard,
     ];
 
     /// The op string (`"health.ping"`, ...).
@@ -1398,6 +1405,8 @@ impl ControlOp {
             Self::TableExport => crate::tools::OP_TABLE_EXPORT,
             Self::PricesImport => crate::tools::OP_PRICES_IMPORT,
             Self::CompanyData => OP_COMPANY_DATA,
+            Self::PortfolioWrite => OP_PORTFOLIO_WRITE,
+            Self::PortfolioBoard => OP_PORTFOLIO_BOARD,
         }
     }
 
@@ -1460,7 +1469,9 @@ impl ControlOp {
             | Self::SnapshotManage
             | Self::TableExport
             | Self::PricesImport
-            | Self::CompanyData => {
+            | Self::CompanyData
+            | Self::PortfolioWrite
+            | Self::PortfolioBoard => {
                 matches!(role, ClientRole::Desktop)
             }
             Self::DataHubSubscribe
@@ -6299,7 +6310,7 @@ mod m1_tests {
             assert_eq!(ControlOp::from_op(op.as_str()), Some(op));
             assert_eq!(op.to_string(), op.as_str());
         }
-        assert_eq!(seen.len(), 54);
+        assert_eq!(seen.len(), 56);
         assert_eq!(
             ControlOp::DataHubRequestSnapshot.as_str(),
             OP_DATAHUB_REQUEST_SNAPSHOT
@@ -6382,7 +6393,9 @@ mod m1_tests {
                 ControlOp::SnapshotManage,
                 ControlOp::TableExport,
                 ControlOp::PricesImport,
-                ControlOp::CompanyData
+                ControlOp::CompanyData,
+                ControlOp::PortfolioWrite,
+                ControlOp::PortfolioBoard
             ]
         );
         for role in ClientRole::ALL {
@@ -7352,6 +7365,8 @@ mod m1_tests {
                 "table.export",
                 "prices.import",
                 "company.data",
+                "portfolio.write",
+                "portfolio.board",
             ]
         );
     }
