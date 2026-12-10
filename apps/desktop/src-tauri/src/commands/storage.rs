@@ -636,6 +636,12 @@ pub async fn fetch_dataset_arrow(
             .await
             .map(Response::new);
     }
+    // SPEC-0021 A7: KALSHI/POLY, N, IPO, HALT and TREND datasets come from the host.
+    if crate::commands::events::is_events_dataset(&args.dataset) {
+        return crate::commands::events::events_dataset_bytes(&state.host, &args)
+            .await
+            .map(Response::new);
+    }
     dataset_arrow_bytes(state.storage(), &args)
         .await
         .map(Response::new)

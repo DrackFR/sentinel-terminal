@@ -48,6 +48,15 @@ use crate::commands::CommandStatus;
 /// Yahoo quote summary (SI US only; B3 says not covered); `EQS` screens the personal-use
 /// TradingView universe of the US or B3 market. With personal use off each shows an honest
 /// empty state.
+/// News / events batch G (SPEC-0021 A7, verified in the built app on a Dev profile): `POLY`
+/// lists Polymarket markets by category or search with the selected outcome's book and
+/// probability history (public data, labelled personal use); `KALSHI` does the same for Kalshi
+/// as a personal-use source, on demand and never stored (SPEC-0036 A1; verified in the app in
+/// its off state, its live path on synthetic fixtures only, owner decision Q1); `N` adds the linked
+/// security's personal-use Yahoo stories to the official feeds; `IPO` shows the personal-use
+/// Nasdaq.com US IPO calendar; `HALT` the official, keyless Nasdaq Trader halts; `TREND` Yahoo's
+/// trending US tickers with quotes. With personal use off each personal-use code shows an
+/// honest empty state.
 pub const PROMOTIONS: &[(&str, CommandStatus)] = &[
     ("ALLQ", CommandStatus::Implemented),
     ("ANR", CommandStatus::Implemented),
@@ -70,20 +79,26 @@ pub const PROMOTIONS: &[(&str, CommandStatus)] = &[
     ("GIP", CommandStatus::Implemented),
     ("GLCO", CommandStatus::Implemented),
     ("GRID", CommandStatus::Implemented),
+    ("HALT", CommandStatus::Implemented),
     ("HDS", CommandStatus::Implemented),
     ("HP", CommandStatus::Implemented),
     ("HYPE", CommandStatus::Implemented),
     ("IMAP", CommandStatus::Implemented),
+    ("IPO", CommandStatus::Implemented),
+    ("KALSHI", CommandStatus::Implemented),
     ("KEYS", CommandStatus::Implemented),
     ("MECO", CommandStatus::Implemented),
     ("MOST", CommandStatus::Implemented),
+    ("N", CommandStatus::Implemented),
     ("OMON", CommandStatus::Implemented),
     ("OVD", CommandStatus::Implemented),
     ("OVME", CommandStatus::Implemented),
+    ("POLY", CommandStatus::Implemented),
     ("QM", CommandStatus::Implemented),
     ("SI", CommandStatus::Implemented),
     ("TAS", CommandStatus::Implemented),
     ("TOP", CommandStatus::Implemented),
+    ("TREND", CommandStatus::Implemented),
     ("WEI", CommandStatus::Implemented),
     ("WIRP", CommandStatus::Implemented),
 ];
@@ -171,20 +186,26 @@ mod tests {
                 ("GIP", CommandStatus::Implemented),
                 ("GLCO", CommandStatus::Implemented),
                 ("GRID", CommandStatus::Implemented),
+                ("HALT", CommandStatus::Implemented),
                 ("HDS", CommandStatus::Implemented),
                 ("HP", CommandStatus::Implemented),
                 ("HYPE", CommandStatus::Implemented),
                 ("IMAP", CommandStatus::Implemented),
+                ("IPO", CommandStatus::Implemented),
+                ("KALSHI", CommandStatus::Implemented),
                 ("KEYS", CommandStatus::Implemented),
                 ("MECO", CommandStatus::Implemented),
                 ("MOST", CommandStatus::Implemented),
+                ("N", CommandStatus::Implemented),
                 ("OMON", CommandStatus::Implemented),
                 ("OVD", CommandStatus::Implemented),
                 ("OVME", CommandStatus::Implemented),
+                ("POLY", CommandStatus::Implemented),
                 ("QM", CommandStatus::Implemented),
                 ("SI", CommandStatus::Implemented),
                 ("TAS", CommandStatus::Implemented),
                 ("TOP", CommandStatus::Implemented),
+                ("TREND", CommandStatus::Implemented),
                 ("WEI", CommandStatus::Implemented),
                 ("WIRP", CommandStatus::Implemented),
             ]

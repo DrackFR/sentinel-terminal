@@ -52,23 +52,23 @@ pub fn is_derivs_dataset(dataset: &str) -> bool {
     DERIVS_DATASETS.contains(&dataset)
 }
 
-fn protocol() -> IpcError {
+pub(crate) fn protocol() -> IpcError {
     IpcError::host("HOST_PROTOCOL")
 }
 
-fn only_params(args: &DatasetArrowArgs, allowed: &[&str]) -> Result<(), IpcError> {
+pub(crate) fn only_params(args: &DatasetArrowArgs, allowed: &[&str]) -> Result<(), IpcError> {
     match args.params.keys().find(|k| !allowed.contains(&k.as_str())) {
         Some(name) => Err(IpcError::invalid_argument(name, "unknown parameter")),
         None => Ok(()),
     }
 }
 
-fn as_of(args: &DatasetArrowArgs) -> Result<String, IpcError> {
+pub(crate) fn as_of(args: &DatasetArrowArgs) -> Result<String, IpcError> {
     parse_as_of("asOfUtc", args.as_of_utc.as_deref().unwrap_or_default()).map(|t| t.to_string())
 }
 
 /// RFC 3339 → epoch milliseconds.
-fn rfc_ms(value: Option<&str>) -> Option<f64> {
+pub(crate) fn rfc_ms(value: Option<&str>) -> Option<f64> {
     value
         .and_then(|v| v.parse::<jiff::Timestamp>().ok())
         .map(|t| t.as_millisecond() as f64)
@@ -83,7 +83,7 @@ const fn state_name(state: IndexRowState) -> &'static str {
     }
 }
 
-fn source_json(s: &MonitorSourceDto) -> Value {
+pub(crate) fn source_json(s: &MonitorSourceDto) -> Value {
     json!({
         "state": state_name(s.state),
         "reason": s.reason,
@@ -94,28 +94,28 @@ fn source_json(s: &MonitorSourceDto) -> Value {
     })
 }
 
-fn utf8(name: &str, values: Vec<Option<&str>>) -> (Field, ArrayRef) {
+pub(crate) fn utf8(name: &str, values: Vec<Option<&str>>) -> (Field, ArrayRef) {
     (
         Field::new(name, DataType::Utf8, true),
         Arc::new(values.into_iter().collect::<StringArray>()),
     )
 }
 
-fn f64s(name: &str, values: Vec<Option<f64>>) -> (Field, ArrayRef) {
+pub(crate) fn f64s(name: &str, values: Vec<Option<f64>>) -> (Field, ArrayRef) {
     (
         Field::new(name, DataType::Float64, true),
         Arc::new(values.into_iter().collect::<Float64Array>()),
     )
 }
 
-fn bools(name: &str, values: Vec<Option<bool>>) -> (Field, ArrayRef) {
+pub(crate) fn bools(name: &str, values: Vec<Option<bool>>) -> (Field, ArrayRef) {
     (
         Field::new(name, DataType::Boolean, true),
         Arc::new(values.into_iter().collect::<BooleanArray>()),
     )
 }
 
-fn batch(
+pub(crate) fn batch(
     columns: Vec<(Field, ArrayRef)>,
     status: &Value,
     personal_use: bool,

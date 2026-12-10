@@ -37,6 +37,7 @@ use crate::error::CoreError;
 use crate::macro_catalog::MacroRegion;
 
 pub use crate::derivs_wire::*;
+pub use crate::events_wire::*;
 
 /// Role of an authenticated `SHP1` client (SPEC-0026 §4.3.4 `ClientRole` RBAC).
 ///
@@ -1240,11 +1241,17 @@ pub enum ControlOp {
     EquitySummary,
     /// `equity.screen` (equities batch C; Desktop only)
     EquityScreen,
+    /// `market.prediction` (SPEC-0021 A7; Desktop only)
+    MarketPrediction,
+    /// `news.security` (SPEC-0021 A7; Desktop only)
+    NewsSecurity,
+    /// `market.events` (SPEC-0021 A7; Desktop only)
+    MarketEvents,
 }
 
 impl ControlOp {
     /// Every op, in §4.3.4 table order with the M1 ops after their family.
-    pub const ALL: [Self; 37] = [
+    pub const ALL: [Self; 40] = [
         Self::HealthPing,
         Self::DataHubSubscribe,
         Self::DataHubUnsubscribe,
@@ -1282,6 +1289,9 @@ impl ControlOp {
         Self::MarketAllQuotes,
         Self::EquitySummary,
         Self::EquityScreen,
+        Self::MarketPrediction,
+        Self::NewsSecurity,
+        Self::MarketEvents,
     ];
 
     /// The op string (`"health.ping"`, ...).
@@ -1325,6 +1335,9 @@ impl ControlOp {
             Self::MarketAllQuotes => OP_MARKET_ALL_QUOTES,
             Self::EquitySummary => crate::equity::OP_EQUITY_SUMMARY,
             Self::EquityScreen => crate::equity::OP_EQUITY_SCREEN,
+            Self::MarketPrediction => OP_MARKET_PREDICTION,
+            Self::NewsSecurity => OP_NEWS_SECURITY,
+            Self::MarketEvents => OP_MARKET_EVENTS,
         }
     }
 
@@ -1370,7 +1383,10 @@ impl ControlOp {
             | Self::MarketPerpDetail
             | Self::MarketAllQuotes
             | Self::EquitySummary
-            | Self::EquityScreen => {
+            | Self::EquityScreen
+            | Self::MarketPrediction
+            | Self::NewsSecurity
+            | Self::MarketEvents => {
                 matches!(role, ClientRole::Desktop)
             }
             Self::DataHubSubscribe
@@ -6202,7 +6218,7 @@ mod m1_tests {
             assert_eq!(ControlOp::from_op(op.as_str()), Some(op));
             assert_eq!(op.to_string(), op.as_str());
         }
-        assert_eq!(seen.len(), 37);
+        assert_eq!(seen.len(), 40);
         assert_eq!(
             ControlOp::DataHubRequestSnapshot.as_str(),
             OP_DATAHUB_REQUEST_SNAPSHOT
@@ -6268,7 +6284,10 @@ mod m1_tests {
                 ControlOp::MarketPerpDetail,
                 ControlOp::MarketAllQuotes,
                 ControlOp::EquitySummary,
-                ControlOp::EquityScreen
+                ControlOp::EquityScreen,
+                ControlOp::MarketPrediction,
+                ControlOp::NewsSecurity,
+                ControlOp::MarketEvents
             ]
         );
         for role in ClientRole::ALL {
@@ -7221,6 +7240,9 @@ mod m1_tests {
                 "market.all_quotes",
                 "equity.summary",
                 "equity.screen",
+                "market.prediction",
+                "news.security",
+                "market.events",
             ]
         );
     }

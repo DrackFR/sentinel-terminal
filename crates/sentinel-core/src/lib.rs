@@ -57,6 +57,7 @@ pub mod econ_calendar;
 pub mod entity;
 pub mod equity;
 pub mod error;
+pub mod events_wire;
 pub mod freshness;
 pub mod fundamentals;
 pub mod kpi;
@@ -155,6 +156,6 @@ mod reexport_tests {
             FreshnessBadge::LIVE_MAX
         );
         assert_eq!(StreamDataset::ALL.len(), 4);
-        assert_eq!(sentinel_core::command_status::PROMOTIONS.len(), 37);
+        assert_eq!(sentinel_core::command_status::PROMOTIONS.len(), 43);
     }
 }

@@ -10,6 +10,8 @@ export const DS_CRYPTO_SNAPSHOT = "crypto.snapshot";
 export const DS_CRYPTO_BARS = "crypto.bars";
 export const DS_NEWS_BACKLOG = "news.backlog";
 export const DS_NEWS_SOURCES = "news.sources";
+/** `N`: stories about one security (SPEC-0021 A7), keyed by the host symbol; the C6 schema of `news.backlog`. */
+export const DS_NEWS_SECURITY = "news.security";
 export const DS_CB_METRICS = "cb.metrics";
 export const DS_CB_DECISIONS = "cb.decisions";
 export const DS_CB_CALENDAR = "cb.calendar";
@@ -557,4 +559,35 @@ export function demoDatasetB(dataset: string, key: string, params: Readonly<Reco
   if (dataset === DS_CB_CALENDAR) return demoCbCalendar();
   if (dataset === DS_CB_FORECASTS) return demoCbForecasts(bank);
   return null;
+}
+
+/**
+ * `news.security` (SPEC-0021 A7): C6 rows plus the single source's state in the schema metadata
+ * `sentinel.status` (`state` ok | pending | failing | off, `reason`, `source`, `personal_use`, `known_at_ms`).
+ */
+export function decodeNewsSecurity(buffer: ArrayBuffer): { rows: NewsRow[]; source: NewsSourceRow | null; refreshing: boolean } {
+  const rows = decodeNewsBacklog(buffer);
+  const { metadata } = decodeTable(buffer);
+  let j: Record<string, unknown> = {};
+  try {
+    const parsed: unknown = JSON.parse(metadata.get("sentinel.status") ?? "{}");
+    if (typeof parsed === "object" && parsed !== null) j = parsed as Record<string, unknown>;
+  } catch {
+    j = {};
+  }
+  const state = j["state"];
+  const provider = typeof j["source"] === "string" ? j["source"] : null;
+  const source: NewsSourceRow | null =
+    provider !== null && (state === "ok" || state === "pending" || state === "failing" || state === "off")
+      ? {
+          provider,
+          channel: "security",
+          state,
+          reason: typeof j["reason"] === "string" ? j["reason"] : null,
+          personalUse: j["personal_use"] === true,
+          lastOkMs: typeof j["known_at_ms"] === "number" ? j["known_at_ms"] : null,
+          items: rows.length,
+        }
+      : null;
+  return { rows, source, refreshing: j["refreshing"] === true };
 }

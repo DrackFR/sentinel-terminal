@@ -1034,6 +1034,12 @@ pub struct YahooBatchQuote {
     pub year_low: Option<f64>,
     /// `currency`.
     pub currency: Option<String>,
+    /// `shortName`, else `longName`.
+    pub name: Option<String>,
+    /// `regularMarketVolume`.
+    pub volume: Option<f64>,
+    /// `marketCap`.
+    pub market_cap: Option<f64>,
     pub known_at: Timestamp,
 }
 
@@ -1066,6 +1072,10 @@ struct WireBatchQuote {
     currency: Option<String>,
     exchange_timezone_name: Option<String>,
     gmt_off_set_milliseconds: Option<i64>,
+    short_name: Option<String>,
+    long_name: Option<String>,
+    regular_market_volume: Option<f64>,
+    market_cap: Option<f64>,
 }
 
 /// Parses a `/v7/finance/quote` payload. A row without a symbol or a finite price is
@@ -1122,6 +1132,9 @@ pub fn parse_quote_batch(
             year_high: finite(q.fifty_two_week_high),
             year_low: finite(q.fifty_two_week_low),
             currency: q.currency,
+            name: q.short_name.or(q.long_name),
+            volume: finite(q.regular_market_volume),
+            market_cap: finite(q.market_cap),
             known_at: captured_at,
         });
     }
