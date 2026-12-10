@@ -1291,11 +1291,27 @@ pub enum ControlOp {
     McpRead,
     /// `mcp.manage` (parity batch X; Desktop only)
     McpManage,
+    /// `squant.env.status` (SQ-1; Desktop only)
+    SquantEnvStatus,
+    /// `squant.env.provision` (SQ-1; Desktop only)
+    SquantEnvProvision,
+    /// `squant.job.run` (SQ-1; Desktop only)
+    SquantJobRun,
+    /// `squant.job.status` (SQ-1; Desktop only)
+    SquantJobStatus,
+    /// `squant.job.cancel` (SQ-1; Desktop only)
+    SquantJobCancel,
+    /// `squant.job.output` (SQ-1; Desktop only)
+    SquantJobOutput,
+    /// `squant.widget.manage` (SQ-1; Desktop only)
+    SquantWidgetManage,
+    /// `squant.data.reply` (SQ-1; Desktop only)
+    SquantDataReply,
 }
 
 impl ControlOp {
     /// Every op, in §4.3.4 table order with the M1 ops after their family.
-    pub const ALL: [Self; 59] = [
+    pub const ALL: [Self; 67] = [
         Self::HealthPing,
         Self::DataHubSubscribe,
         Self::DataHubUnsubscribe,
@@ -1355,6 +1371,14 @@ impl ControlOp {
         Self::AiAsk,
         Self::McpRead,
         Self::McpManage,
+        Self::SquantEnvStatus,
+        Self::SquantEnvProvision,
+        Self::SquantJobRun,
+        Self::SquantJobStatus,
+        Self::SquantJobCancel,
+        Self::SquantJobOutput,
+        Self::SquantWidgetManage,
+        Self::SquantDataReply,
     ];
 
     /// The op string (`"health.ping"`, ...).
@@ -1420,6 +1444,14 @@ impl ControlOp {
             Self::AiAsk => crate::research_wire::OP_AI_ASK,
             Self::McpRead => crate::mcp_wire::OP_MCP_READ,
             Self::McpManage => crate::mcp_wire::OP_MCP_MANAGE,
+            Self::SquantEnvStatus => crate::squant_wire::OP_SQUANT_ENV_STATUS,
+            Self::SquantEnvProvision => crate::squant_wire::OP_SQUANT_ENV_PROVISION,
+            Self::SquantJobRun => crate::squant_wire::OP_SQUANT_JOB_RUN,
+            Self::SquantJobStatus => crate::squant_wire::OP_SQUANT_JOB_STATUS,
+            Self::SquantJobCancel => crate::squant_wire::OP_SQUANT_JOB_CANCEL,
+            Self::SquantJobOutput => crate::squant_wire::OP_SQUANT_JOB_OUTPUT,
+            Self::SquantWidgetManage => crate::squant_wire::OP_SQUANT_WIDGET_MANAGE,
+            Self::SquantDataReply => crate::squant_wire::OP_SQUANT_DATA_REPLY,
         }
     }
 
@@ -1487,7 +1519,15 @@ impl ControlOp {
             | Self::PortfolioWrite
             | Self::PortfolioBoard
             | Self::AiAsk
-            | Self::McpManage => {
+            | Self::McpManage
+            | Self::SquantEnvStatus
+            | Self::SquantEnvProvision
+            | Self::SquantJobRun
+            | Self::SquantJobStatus
+            | Self::SquantJobCancel
+            | Self::SquantJobOutput
+            | Self::SquantWidgetManage
+            | Self::SquantDataReply => {
                 matches!(role, ClientRole::Desktop)
             }
             Self::DataHubSubscribe
@@ -2024,6 +2064,24 @@ pub enum HostEvent {
         /// RFC 3339 UTC.
         observed_at: String,
     },
+    /// A `SQuant` worker asked for data the desktop serves (SQ-1, Desktop connections
+    /// only): the desktop writes an Arrow IPC stream to `out_path` and answers with
+    /// `squant.data.reply`. `as_of` is the job's point-in-time ceiling (RFC 3339 UTC);
+    /// rows known after it must not be returned.
+    SquantDataRequest {
+        /// Relay request id (echoed by `squant.data.reply`).
+        request_id: u64,
+        /// The `SQuant` job asking.
+        job_id: String,
+        /// One of [`crate::squant_wire::RELAY_METHODS`].
+        method: String,
+        /// The worker's parameters (a JSON object).
+        params_json: String,
+        /// RFC 3339 UTC point-in-time ceiling.
+        as_of: String,
+        /// Absolute path of the transfer file under `<data_root>/squant/xfer/`.
+        out_path: String,
+    },
 }
 
 /// `true` for a job id: exactly 32 lowercase hex chars (§0.5.5). M1.0-local name.
@@ -2061,6 +2119,13 @@ impl HostEvent {
             | Self::DataReady { .. }
             | Self::VaultStateChanged { .. }
             | Self::RosettaDeltaAvailable { .. } => Ok(()),
+            Self::SquantDataRequest { method, .. } => {
+                if crate::squant_wire::RELAY_METHODS.contains(&method.as_str()) {
+                    Ok(())
+                } else {
+                    Err(wire_error("shp1 host event: unknown squant relay method"))
+                }
+            }
         }
     }
 }
@@ -6326,7 +6391,7 @@ mod m1_tests {
             assert_eq!(ControlOp::from_op(op.as_str()), Some(op));
             assert_eq!(op.to_string(), op.as_str());
         }
-        assert_eq!(seen.len(), 59);
+        assert_eq!(seen.len(), 67);
         assert_eq!(
             ControlOp::DataHubRequestSnapshot.as_str(),
             OP_DATAHUB_REQUEST_SNAPSHOT
@@ -6415,7 +6480,15 @@ mod m1_tests {
                 ControlOp::PortfolioBoard,
                 ControlOp::AiAsk,
                 ControlOp::McpRead,
-                ControlOp::McpManage
+                ControlOp::McpManage,
+                ControlOp::SquantEnvStatus,
+                ControlOp::SquantEnvProvision,
+                ControlOp::SquantJobRun,
+                ControlOp::SquantJobStatus,
+                ControlOp::SquantJobCancel,
+                ControlOp::SquantJobOutput,
+                ControlOp::SquantWidgetManage,
+                ControlOp::SquantDataReply
             ]
         );
         for role in ClientRole::ALL {
@@ -7390,6 +7463,14 @@ mod m1_tests {
                 "ai.ask",
                 "mcp.read",
                 "mcp.manage",
+                "squant.env.status",
+                "squant.env.provision",
+                "squant.job.run",
+                "squant.job.status",
+                "squant.job.cancel",
+                "squant.job.output",
+                "squant.widget.manage",
+                "squant.data.reply",
             ]
         );
     }
