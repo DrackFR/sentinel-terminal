@@ -113,10 +113,15 @@ fn known(r: &CotRow, as_of: Timestamp) -> bool {
 }
 
 impl BoardService {
-    pub(crate) async fn cot_board(self: &Arc<Self>, req: &BoardReq, as_of: Timestamp) -> BoardResult {
+    pub(crate) async fn cot_board(
+        self: &Arc<Self>,
+        req: &BoardReq,
+        as_of: Timestamp,
+    ) -> BoardResult {
         let class = param(req, "class").unwrap_or_else(|| "SPEC".to_owned());
         let window = param(req, "window").unwrap_or_else(|| "3Y".to_owned());
-        if !COT_CLASSES.contains(&class.as_str()) || !["1Y", "3Y", "5Y"].contains(&window.as_str()) {
+        if !COT_CLASSES.contains(&class.as_str()) || !["1Y", "3Y", "5Y"].contains(&window.as_str())
+        {
             return Err((INVALID_ARGUMENT, "unsupported class or window"));
         }
         let detail = req.key != "*";
@@ -128,7 +133,11 @@ impl BoardService {
         let Some(client) = self.src.cftc.clone() else {
             return Ok(resp);
         };
-        let today = self.clock.now().to_zoned_datetime(jiff::tz::TimeZone::UTC).date();
+        let today = self
+            .clock
+            .now()
+            .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+            .date();
         let since = today
             .checked_sub((weeks(&window) * 7 + 7).days())
             .map_err(|_| (INVALID_ARGUMENT, "window"))?;
@@ -141,11 +150,22 @@ impl BoardService {
                 let codes: Vec<String> = if detail {
                     vec![wanted]
                 } else {
-                    let latest = client.rows(CotReport::Legacy, recent, &[]).await.map_err(e)?;
+                    let latest = client
+                        .rows(CotReport::Legacy, recent, &[])
+                        .await
+                        .map_err(e)?;
                     let last = latest.iter().map(|r| r.as_of).max();
-                    let mut top: Vec<&CotRow> = latest.iter().filter(|r| Some(r.as_of) == last).collect();
-                    top.sort_by(|a, b| b.open_interest.unwrap_or(0.0).total_cmp(&a.open_interest.unwrap_or(0.0)));
-                    top.iter().take(SCREEN_SIZE).map(|r| r.code.clone()).collect()
+                    let mut top: Vec<&CotRow> =
+                        latest.iter().filter(|r| Some(r.as_of) == last).collect();
+                    top.sort_by(|a, b| {
+                        b.open_interest
+                            .unwrap_or(0.0)
+                            .total_cmp(&a.open_interest.unwrap_or(0.0))
+                    });
+                    top.iter()
+                        .take(SCREEN_SIZE)
+                        .map(|r| r.code.clone())
+                        .collect()
                 };
                 let mut rows = Vec::new();
                 for report in CotReport::ALL {
@@ -164,7 +184,11 @@ impl BoardService {
             by_code.entry(r.code.as_str()).or_default().push(r);
         }
         if detail {
-            resp.tables.push(history_table(by_code.get(code.as_str()).map_or(&[][..], Vec::as_slice), &class, &mut resp.notes));
+            resp.tables.push(history_table(
+                by_code.get(code.as_str()).map_or(&[][..], Vec::as_slice),
+                &class,
+                &mut resp.notes,
+            ));
         } else {
             resp.tables.push(screen_table(&by_code, &class));
         }
@@ -174,7 +198,10 @@ impl BoardService {
     }
 }
 
-fn screen_table(by_code: &BTreeMap<&str, Vec<&CotRow>>, class: &str) -> sentinel_core::shp1::BoardTableDto {
+fn screen_table(
+    by_code: &BTreeMap<&str, Vec<&CotRow>>,
+    class: &str,
+) -> sentinel_core::shp1::BoardTableDto {
     struct Row {
         code: String,
         name: String,
@@ -194,13 +221,21 @@ fn screen_table(by_code: &BTreeMap<&str, Vec<&CotRow>>, class: &str) -> sentinel
     }
     let mut out: Vec<Row> = Vec::new();
     for (code, rows) in by_code {
-        let Some(latest) = rows.iter().filter(|r| r.report == CotReport::Legacy).max_by_key(|r| r.as_of) else {
+        let Some(latest) = rows
+            .iter()
+            .filter(|r| r.report == CotReport::Legacy)
+            .max_by_key(|r| r.as_of)
+        else {
             continue;
         };
         let cls: &'static str = if class == "SPEC" {
             spec_class(rows)
         } else {
-            COT_CLASSES.iter().find(|c| **c == class).copied().unwrap_or("NONCOMM")
+            COT_CLASSES
+                .iter()
+                .find(|c| **c == class)
+                .copied()
+                .unwrap_or("NONCOMM")
         };
         let s = series(rows, cls);
         let last = s.last().copied();
@@ -237,15 +272,30 @@ fn screen_table(by_code: &BTreeMap<&str, Vec<&CotRow>>, class: &str) -> sentinel
         });
     }
     out.sort_by(|a, b| b.oi.unwrap_or(0.0).total_cmp(&a.oi.unwrap_or(0.0)));
-    let net_of = |k: &str| out.iter().map(|r| r.nets.get(k).copied().flatten()).collect::<Vec<_>>();
+    let net_of = |k: &str| {
+        out.iter()
+            .map(|r| r.nets.get(k).copied().flatten())
+            .collect::<Vec<_>>()
+    };
     TableBuilder::new("screen")
         .text("code", out.iter().map(|r| Some(r.code.clone())).collect())
         .text("name", out.iter().map(|r| Some(r.name.clone())).collect())
         .text("group", out.iter().map(|r| r.group.clone()).collect())
         .text("subgroup", out.iter().map(|r| r.subgroup.clone()).collect())
-        .text("class", out.iter().map(|r| Some(r.class.to_owned())).collect())
-        .text("as_of", out.iter().map(|r| Some(r.date.to_string())).collect())
-        .num("known_at_ms", out.iter().map(|r| release_instant(r.date).map(|t| t.as_millisecond() as f64)).collect())
+        .text(
+            "class",
+            out.iter().map(|r| Some(r.class.to_owned())).collect(),
+        )
+        .text(
+            "as_of",
+            out.iter().map(|r| Some(r.date.to_string())).collect(),
+        )
+        .num(
+            "known_at_ms",
+            out.iter()
+                .map(|r| release_instant(r.date).map(|t| t.as_millisecond() as f64))
+                .collect(),
+        )
         .num("open_interest", out.iter().map(|r| r.oi).collect())
         .num("oi_change", out.iter().map(|r| r.oi_chg).collect())
         .num("net", out.iter().map(|r| r.net).collect())
@@ -262,8 +312,16 @@ fn screen_table(by_code: &BTreeMap<&str, Vec<&CotRow>>, class: &str) -> sentinel
         .build()
 }
 
-fn history_table(rows: &[&CotRow], class: &str, notes: &mut BTreeMap<String, String>) -> sentinel_core::shp1::BoardTableDto {
-    let cls: &str = if class == "SPEC" { spec_class(rows) } else { class };
+fn history_table(
+    rows: &[&CotRow],
+    class: &str,
+    notes: &mut BTreeMap<String, String>,
+) -> sentinel_core::shp1::BoardTableDto {
+    let cls: &str = if class == "SPEC" {
+        spec_class(rows)
+    } else {
+        class
+    };
     if let Some(r) = rows.iter().max_by_key(|r| r.as_of) {
         notes.insert("name".into(), r.name.clone());
         if let Some(u) = &r.units {
@@ -291,7 +349,13 @@ fn history_table(rows: &[&CotRow], class: &str, notes: &mut BTreeMap<String, Str
     TableBuilder::new("history")
         .num("time_ms", dates.iter().map(|d| day_ms(*d)).collect())
         .text("as_of", dates.iter().map(|d| Some(d.to_string())).collect())
-        .num("known_at_ms", dates.iter().map(|d| release_instant(*d).map(|t| t.as_millisecond() as f64)).collect())
+        .num(
+            "known_at_ms",
+            dates
+                .iter()
+                .map(|d| release_instant(*d).map(|t| t.as_millisecond() as f64))
+                .collect(),
+        )
         .num("open_interest", main.iter().map(|p| p.4).collect())
         .num("net", main.iter().map(|p| p.1).collect())
         .num("long", main.iter().map(|p| p.2).collect())

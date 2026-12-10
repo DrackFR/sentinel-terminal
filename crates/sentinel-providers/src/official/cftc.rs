@@ -65,24 +65,86 @@ impl CotReport {
 
     /// The trader classes of the report: `(class key, long field, short field, spread field)`.
     #[must_use]
-    pub const fn classes(self) -> &'static [(&'static str, &'static str, &'static str, Option<&'static str>)] {
+    pub const fn classes(
+        self,
+    ) -> &'static [(
+        &'static str,
+        &'static str,
+        &'static str,
+        Option<&'static str>,
+    )] {
         match self {
             Self::Legacy => &[
-                ("NONCOMM", "noncomm_positions_long_all", "noncomm_positions_short_all", Some("noncomm_postions_spread_all")),
-                ("COMM", "comm_positions_long_all", "comm_positions_short_all", None),
-                ("NONREPT", "nonrept_positions_long_all", "nonrept_positions_short_all", None),
+                (
+                    "NONCOMM",
+                    "noncomm_positions_long_all",
+                    "noncomm_positions_short_all",
+                    Some("noncomm_postions_spread_all"),
+                ),
+                (
+                    "COMM",
+                    "comm_positions_long_all",
+                    "comm_positions_short_all",
+                    None,
+                ),
+                (
+                    "NONREPT",
+                    "nonrept_positions_long_all",
+                    "nonrept_positions_short_all",
+                    None,
+                ),
             ],
             Self::Disaggregated => &[
-                ("PM", "prod_merc_positions_long", "prod_merc_positions_short", None),
-                ("SWAP", "swap_positions_long_all", "swap__positions_short_all", Some("swap__positions_spread_all")),
-                ("MM", "m_money_positions_long_all", "m_money_positions_short_all", Some("m_money_positions_spread")),
-                ("OTHER", "other_rept_positions_long", "other_rept_positions_short", Some("other_rept_positions_spread")),
+                (
+                    "PM",
+                    "prod_merc_positions_long",
+                    "prod_merc_positions_short",
+                    None,
+                ),
+                (
+                    "SWAP",
+                    "swap_positions_long_all",
+                    "swap__positions_short_all",
+                    Some("swap__positions_spread_all"),
+                ),
+                (
+                    "MM",
+                    "m_money_positions_long_all",
+                    "m_money_positions_short_all",
+                    Some("m_money_positions_spread"),
+                ),
+                (
+                    "OTHER",
+                    "other_rept_positions_long",
+                    "other_rept_positions_short",
+                    Some("other_rept_positions_spread"),
+                ),
             ],
             Self::Financial => &[
-                ("DEALER", "dealer_positions_long_all", "dealer_positions_short_all", Some("dealer_positions_spread_all")),
-                ("AM", "asset_mgr_positions_long", "asset_mgr_positions_short", Some("asset_mgr_positions_spread")),
-                ("LEV", "lev_money_positions_long", "lev_money_positions_short", Some("lev_money_positions_spread")),
-                ("OTHERF", "other_rept_positions_long", "other_rept_positions_short", Some("other_rept_positions_spread")),
+                (
+                    "DEALER",
+                    "dealer_positions_long_all",
+                    "dealer_positions_short_all",
+                    Some("dealer_positions_spread_all"),
+                ),
+                (
+                    "AM",
+                    "asset_mgr_positions_long",
+                    "asset_mgr_positions_short",
+                    Some("asset_mgr_positions_spread"),
+                ),
+                (
+                    "LEV",
+                    "lev_money_positions_long",
+                    "lev_money_positions_short",
+                    Some("lev_money_positions_spread"),
+                ),
+                (
+                    "OTHERF",
+                    "other_rept_positions_long",
+                    "other_rept_positions_short",
+                    Some("other_rept_positions_spread"),
+                ),
             ],
         }
     }
@@ -148,7 +210,10 @@ pub struct CotRow {
 /// A contract market code: 3–8 of `A-Z 0-9`.
 #[must_use]
 pub fn is_cot_code(code: &str) -> bool {
-    (3..=8).contains(&code.len()) && code.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+    (3..=8).contains(&code.len())
+        && code
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
 }
 
 /// Parses a Socrata answer of `report`. Rows without code or date are dropped.
@@ -196,7 +261,10 @@ pub fn parse_rows(report: CotReport, body: &[u8]) -> Result<Vec<CotRow>, Provide
 }
 
 fn nth_weekday(year: i16, month: i8, weekday: Weekday, n: i8) -> Option<Date> {
-    Date::new(year, month, 1).ok()?.nth_weekday_of_month(n, weekday).ok()
+    Date::new(year, month, 1)
+        .ok()?
+        .nth_weekday_of_month(n, weekday)
+        .ok()
 }
 
 fn observed(d: Date) -> Date {
@@ -255,7 +323,9 @@ pub fn release_instant(tuesday: Date) -> Option<Timestamp> {
         }
     }
     let tz = TimeZone::get("America/New_York").ok()?;
-    tz.to_ambiguous_timestamp(friday.at(15, 30, 0, 0)).later().ok()
+    tz.to_ambiguous_timestamp(friday.at(15, 30, 0, 0))
+        .later()
+        .ok()
 }
 
 /// The Socrata client.

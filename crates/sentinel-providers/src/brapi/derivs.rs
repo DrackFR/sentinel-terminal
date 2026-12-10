@@ -303,7 +303,7 @@ pub fn parse_futures(body: &[u8]) -> Result<Vec<FutureContract>, ProviderError> 
         .and_then(|v| v.as_array())
         .ok_or_else(|| ProviderError::parse(BRAPI, "no contracts"))?;
     let mut out: Vec<FutureContract> = list.iter().filter_map(future).collect();
-    out.sort_by(|a, b| a.expiration.cmp(&b.expiration));
+    out.sort_by_key(|a| a.expiration);
     Ok(out)
 }
 
@@ -426,9 +426,7 @@ impl BrapiDerivs {
     /// Gateway or parse errors.
     pub async fn term_structure(&self, asset: &str) -> Result<Vec<FutureContract>, ProviderError> {
         let a = Self::checked(asset)?;
-        let body = self
-            .get("futures/term-structure", &[("asset", &a)])
-            .await?;
+        let body = self.get("futures/term-structure", &[("asset", &a)]).await?;
         parse_futures(&body)
     }
 

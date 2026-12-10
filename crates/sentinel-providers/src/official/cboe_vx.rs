@@ -24,11 +24,18 @@ use crate::http::{GatewayRequest, HttpGateway};
 /// Provider id.
 pub const CBOE: &str = "cboe";
 /// VX contract files.
-pub const VX_BASE: &str = "https://cdn.cboe.com/data/us/futures/market_statistics/historical_data/VX";
+pub const VX_BASE: &str =
+    "https://cdn.cboe.com/data/us/futures/market_statistics/historical_data/VX";
 /// Index history files.
 pub const INDEX_BASE: &str = "https://cdn-api.cboe.com/api/global/us_indices/daily_prices";
 /// The VIX-family indexes of the term structure, by horizon (days).
-pub const VIX_TERM: [(&str, u32); 5] = [("VIX9D", 9), ("VIX", 30), ("VIX3M", 93), ("VIX6M", 182), ("VIX1Y", 365)];
+pub const VIX_TERM: [(&str, u32); 5] = [
+    ("VIX9D", 9),
+    ("VIX", 30),
+    ("VIX3M", 93),
+    ("VIX6M", 182),
+    ("VIX1Y", 365),
+];
 
 /// One session of a VX contract.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -140,15 +147,23 @@ pub fn parse_index(body: &[u8]) -> Result<Vec<IndexClose>, ProviderError> {
 }
 
 fn third_friday(year: i16, month: i8) -> Option<Date> {
-    Date::new(year, month, 1).ok()?.nth_weekday_of_month(3, Weekday::Friday).ok()
+    Date::new(year, month, 1)
+        .ok()?
+        .nth_weekday_of_month(3, Weekday::Friday)
+        .ok()
 }
 
 /// CFE final settlement date of the VX contract of `(year, month)`; `is_holiday` says
 /// whether a weekday is an exchange holiday.
 #[must_use]
 pub fn vx_expiry(year: i16, month: i8, is_holiday: &dyn Fn(Date) -> bool) -> Option<Date> {
-    let business = |d: Date| !matches!(d.weekday(), Weekday::Saturday | Weekday::Sunday) && !is_holiday(d);
-    let (ny, nm) = if month == 12 { (year + 1, 1) } else { (year, month + 1) };
+    let business =
+        |d: Date| !matches!(d.weekday(), Weekday::Saturday | Weekday::Sunday) && !is_holiday(d);
+    let (ny, nm) = if month == 12 {
+        (year + 1, 1)
+    } else {
+        (year, month + 1)
+    };
     let mut fri = third_friday(ny, nm)?;
     while !business(fri) {
         fri = fri.yesterday().ok()?;
@@ -166,7 +181,9 @@ pub fn vx_expiries(start: Date, end: Date, is_holiday: &dyn Fn(Date) -> bool) ->
     let mut out = Vec::new();
     let (mut y, mut m) = (start.year(), start.month());
     for _ in 0..240 {
-        let Some(e) = vx_expiry(y, m, is_holiday) else { break };
+        let Some(e) = vx_expiry(y, m, is_holiday) else {
+            break;
+        };
         if e > end {
             break;
         }
@@ -215,7 +232,9 @@ impl CboeFiles {
             .with_idempotent(true);
         match self.gateway.get(&req).await {
             Ok(r) => parse_vx(&r.body).map(Some),
-            Err(ProviderError::Status { status: 403 | 404, .. }) => Ok(None),
+            Err(ProviderError::Status {
+                status: 403 | 404, ..
+            }) => Ok(None),
             Err(e) => Err(e),
         }
     }
@@ -252,7 +271,10 @@ mod tests {
         assert_eq!(vx[0].open, None);
         assert_eq!(vx[1].settle, Some(20.9049));
         assert!(parse_vx(b"a,b\n1,2").is_err());
-        let ix = parse_index(b"DATE,OPEN,HIGH,LOW,CLOSE\n12/09/2026,22.7,23.3,20.4,20.73\n12/08/2026,1,1,1,21.83\n").unwrap();
+        let ix = parse_index(
+            b"DATE,OPEN,HIGH,LOW,CLOSE\n12/09/2026,22.7,23.3,20.4,20.73\n12/08/2026,1,1,1,21.83\n",
+        )
+        .unwrap();
         assert_eq!(ix[1], ("2026-12-09".parse().unwrap(), 20.73));
     }
 
@@ -260,9 +282,21 @@ mod tests {
     fn expiries_follow_the_cfe_rule() {
         let none = |_: Date| false;
         // Third Friday of Jan 2027 = 01-15; minus 30 days = Wed 2026-12-16.
-        assert_eq!(vx_expiry(2026, 12, &none).unwrap().to_string(), "2026-12-16");
-        let list = vx_expiries("2026-12-01".parse().unwrap(), "2027-03-31".parse().unwrap(), &none);
+        assert_eq!(
+            vx_expiry(2026, 12, &none).unwrap().to_string(),
+            "2026-12-16"
+        );
+        let list = vx_expiries(
+            "2026-12-01".parse().unwrap(),
+            "2027-03-31".parse().unwrap(),
+            &none,
+        );
         assert_eq!(list.len(), 4);
-        assert_eq!(known_from("2026-12-08".parse().unwrap()).unwrap().to_string(), "2026-12-09T06:00:00Z");
+        assert_eq!(
+            known_from("2026-12-08".parse().unwrap())
+                .unwrap()
+                .to_string(),
+            "2026-12-09T06:00:00Z"
+        );
     }
 }

@@ -19,9 +19,16 @@ use std::sync::Arc;
 use jiff::civil::Date;
 use jiff::Timestamp;
 use sentinel_core::calendar::Anbima;
-use sentinel_core::shp1::{BoardReq, BoardResp, TableBuilder, INVALID_ARGUMENT};
-use sentinel_providers::brapi::derivs::{is_b3_code, OptionAnalytics, OptionChain, OptionFamily, BRAPI};
+use sentinel_core::shp1::{
+    BoardReq, BoardResp, OptionChainReq, OptionChainResp, OptionUnderlyingDto, OptionView,
+    TableBuilder, INVALID_ARGUMENT, MAX_OPTION_EXPIRIES,
+};
+use sentinel_providers::brapi::derivs::{
+    is_b3_code, OptionAnalytics, OptionChain, OptionFamily, BRAPI,
+};
 use sentinel_providers::personal::yahoo::YahooOptionChain;
+
+use crate::market::options::{chain_contracts, spread_expiries, summarize};
 
 use super::optmath::{bsm_gamma, gamma_flip, gex, implied_vol, max_pain, Leg};
 use super::{fmt_num, missing, param, source_of, unavailable, BoardResult, BoardService};
@@ -34,7 +41,10 @@ const MAX_EXPIRIES: usize = 8;
 /// One cached options answer.
 pub enum OptBundle {
     Expiries(Vec<Date>),
-    B3 { chain: OptionChain, analytics: Option<OptionAnalytics> },
+    B3 {
+        chain: OptionChain,
+        analytics: Option<OptionAnalytics>,
+    },
     Us(YahooOptionChain),
 }
 
@@ -78,10 +88,19 @@ fn as_decimal(iv: f64) -> f64 {
 
 /// Normalises a brapi chain (computing IV and gamma where brapi has none).
 #[must_use]
-pub fn b3_expiry(family: OptionFamily, chain: &OptionChain, analytics: Option<&OptionAnalytics>, expiry: Date) -> Expiry {
+pub fn b3_expiry(
+    family: OptionFamily,
+    chain: &OptionChain,
+    analytics: Option<&OptionAnalytics>,
+    expiry: Date,
+) -> Expiry {
     let spot = analytics.and_then(OptionAnalytics::underlying_price);
-    let rate = analytics.and_then(OptionAnalytics::risk_free).map(|r| (1.0 + as_decimal(r)).ln());
-    let start = chain.date.or_else(|| chain.series.iter().filter_map(|s| s.quote_date).max());
+    let rate = analytics
+        .and_then(OptionAnalytics::risk_free)
+        .map(|r| (1.0 + as_decimal(r)).ln());
+    let start = chain
+        .date
+        .or_else(|| chain.series.iter().filter_map(|s| s.quote_date).max());
     let t = start
         .and_then(|d| Anbima::business_days(d, expiry).ok())
         .filter(|du| *du > 0)
@@ -103,7 +122,13 @@ pub fn b3_expiry(family: OptionFamily, chain: &OptionChain, analytics: Option<&O
                 _ => None,
             });
             // Options on futures: Black-76 (q = r); on stocks: Black–Scholes (q = 0).
-            let q = |r: f64| if family == OptionFamily::Future { r } else { 0.0 };
+            let q = |r: f64| {
+                if family == OptionFamily::Future {
+                    r
+                } else {
+                    0.0
+                }
+            };
             if iv.is_none() {
                 if let (Some(p), Some(sp), Some(t), Some(r)) = (price, spot, t, rate) {
                     iv = implied_vol(s.call, p, sp, s.strike, t, r, q(r));
@@ -130,14 +155,23 @@ pub fn b3_expiry(family: OptionFamily, chain: &OptionChain, analytics: Option<&O
             }
         })
         .collect();
-    Expiry { expiry, spot, t, series, iv_mode: if vendor { "brapi" } else { "own" } }
+    Expiry {
+        expiry,
+        spot,
+        t,
+        series,
+        iv_mode: if vendor { "brapi" } else { "own" },
+    }
 }
 
 /// Normalises a Yahoo chain (gamma from Yahoo's IV, r = 0).
 #[must_use]
 pub fn us_expiry(chain: &YahooOptionChain, now: Timestamp) -> Option<Expiry> {
     let e = chain.expiration?;
-    let expiry = Timestamp::from_second(e).ok()?.to_zoned_datetime(jiff::tz::TimeZone::UTC).date();
+    let expiry = Timestamp::from_second(e)
+        .ok()?
+        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+        .date();
     let spot = chain.quote.price;
     let t = Some((e - now.as_second()) as f64 / 86_400.0 / 365.0).filter(|t| *t > 0.0);
     let one = |call: bool, c: &sentinel_providers::personal::yahoo::YahooOptionContract| Series {
@@ -157,8 +191,19 @@ pub fn us_expiry(chain: &YahooOptionChain, now: Timestamp) -> Option<Expiry> {
         },
         multiplier: 100.0,
     };
-    let series = chain.calls.iter().map(|c| one(true, c)).chain(chain.puts.iter().map(|c| one(false, c))).collect();
-    Some(Expiry { expiry, spot, t, series, iv_mode: "yahoo" })
+    let series = chain
+        .calls
+        .iter()
+        .map(|c| one(true, c))
+        .chain(chain.puts.iter().map(|c| one(false, c)))
+        .collect();
+    Some(Expiry {
+        expiry,
+        spot,
+        t,
+        series,
+        iv_mode: "yahoo",
+    })
 }
 
 fn parse_date(s: &str) -> Option<Date> {
@@ -190,7 +235,11 @@ impl BoardService {
         family: OptionFamily,
         u: &str,
         as_of: Timestamp,
-    ) -> (sentinel_core::shp1::MonitorSourceDto, bool, Option<Vec<Date>>) {
+    ) -> (
+        sentinel_core::shp1::MonitorSourceDto,
+        bool,
+        Option<Vec<Date>>,
+    ) {
         let client = match self.brapi().await {
             Ok(c) => c,
             Err(code) => return (unavailable(BRAPI, false, code), false, None),
@@ -199,7 +248,11 @@ impl BoardService {
         let snap = self
             .opts
             .get(&format!("e:{family:?}:{u}"), move || async move {
-                client.expirations(family, &owned).await.map(OptBundle::Expiries).map_err(|e| provider_error_code(&e))
+                client
+                    .expirations(family, &owned)
+                    .await
+                    .map(OptBundle::Expiries)
+                    .map_err(|e| provider_error_code(&e))
             })
             .await;
         let list = match snap.visible(as_of) {
@@ -210,20 +263,31 @@ impl BoardService {
     }
 
     /// One B3 expiry, normalised (cached raw answer).
-    async fn b3_chain(self: &Arc<Self>, family: OptionFamily, u: String, expiry: Date, as_of: Timestamp) -> Option<Expiry> {
+    async fn b3_chain(
+        self: &Arc<Self>,
+        family: OptionFamily,
+        u: String,
+        expiry: Date,
+        as_of: Timestamp,
+    ) -> Option<Expiry> {
         let client = self.brapi().await.ok()?;
         let owned = u.clone();
         let snap = self
             .opts
             .get(&format!("c:{family:?}:{u}:{expiry}"), move || async move {
-                let chain = client.chain(family, &owned, expiry).await.map_err(|e| provider_error_code(&e))?;
+                let chain = client
+                    .chain(family, &owned, expiry)
+                    .await
+                    .map_err(|e| provider_error_code(&e))?;
                 // The chain stands without its analytics.
                 let analytics = client.analytics(family, &owned, expiry).await.ok();
                 Ok(OptBundle::B3 { chain, analytics })
             })
             .await;
         match snap.visible(as_of) {
-            Some((OptBundle::B3 { chain, analytics }, _)) => Some(b3_expiry(family, chain, analytics.as_ref(), expiry)),
+            Some((OptBundle::B3 { chain, analytics }, _)) => {
+                Some(b3_expiry(family, chain, analytics.as_ref(), expiry))
+            }
             _ => None,
         }
     }
@@ -234,16 +298,27 @@ impl BoardService {
         u: String,
         expiry: Option<i64>,
         as_of: Timestamp,
-    ) -> (sentinel_core::shp1::MonitorSourceDto, bool, Option<(Vec<i64>, Option<Expiry>)>) {
+    ) -> (
+        sentinel_core::shp1::MonitorSourceDto,
+        bool,
+        Option<(Vec<i64>, Option<Expiry>)>,
+    ) {
         let Some(yahoo) = self.src.yahoo.clone() else {
             return (missing(YAHOO, true), false, None);
         };
         let owned = u.clone();
         let snap = self
             .opts
-            .get(&format!("us:{u}:{}", expiry.unwrap_or(0)), move || async move {
-                yahoo.fetch_options(&owned, expiry).await.map(OptBundle::Us).map_err(|e| provider_error_code(&e))
-            })
+            .get(
+                &format!("us:{u}:{}", expiry.unwrap_or(0)),
+                move || async move {
+                    yahoo
+                        .fetch_options(&owned, expiry)
+                        .await
+                        .map(OptBundle::Us)
+                        .map_err(|e| provider_error_code(&e))
+                },
+            )
             .await;
         let now = self.clock.now();
         let out = match snap.visible(as_of) {
@@ -253,8 +328,16 @@ impl BoardService {
         (source_of(&snap, as_of, YAHOO, true), snap.refreshing, out)
     }
 
-    pub(crate) async fn futopt_board(self: &Arc<Self>, req: &BoardReq, as_of: Timestamp) -> BoardResult {
-        let u = if req.key == "*" { "CCM".to_owned() } else { req.key.to_ascii_uppercase() };
+    pub(crate) async fn futopt_board(
+        self: &Arc<Self>,
+        req: &BoardReq,
+        as_of: Timestamp,
+    ) -> BoardResult {
+        let u = if req.key == "*" {
+            "CCM".to_owned()
+        } else {
+            req.key.to_ascii_uppercase()
+        };
         if !is_b3_code(&u) {
             return Err((INVALID_ARGUMENT, "a B3 futures root or contract"));
         }
@@ -267,7 +350,14 @@ impl BoardService {
         };
         let today = as_of.to_zoned_datetime(jiff::tz::TimeZone::UTC).date();
         let ahead: Vec<Date> = list.into_iter().filter(|d| *d >= today).collect();
-        resp.tables.push(TableBuilder::new("expiries").text("expiry", ahead.iter().map(|d| Some(d.to_string())).collect()).build());
+        resp.tables.push(
+            TableBuilder::new("expiries")
+                .text(
+                    "expiry",
+                    ahead.iter().map(|d| Some(d.to_string())).collect(),
+                )
+                .build(),
+        );
         if ahead.is_empty() {
             resp.notes.insert(
                 "why".into(),
@@ -276,39 +366,56 @@ impl BoardService {
             return Ok(resp);
         }
         let expiry = match param(req, "expiry") {
-            Some(e) => parse_date(&e).filter(|d| ahead.contains(d)).ok_or((INVALID_ARGUMENT, "expiry not listed"))?,
+            Some(e) => parse_date(&e)
+                .filter(|d| ahead.contains(d))
+                .ok_or((INVALID_ARGUMENT, "expiry not listed"))?,
             None => ahead[0],
         };
-        let Some(e) = self.b3_chain(OptionFamily::Future, u.clone(), expiry, as_of).await else {
+        let Some(e) = self
+            .b3_chain(OptionFamily::Future, u.clone(), expiry, as_of)
+            .await
+        else {
             resp.refreshing = true;
             return Ok(resp);
         };
         resp.notes.insert("expiry".into(), expiry.to_string());
-        resp.notes.insert("underlying_price".into(), fmt_num(e.spot, 2));
+        resp.notes
+            .insert("underlying_price".into(), fmt_num(e.spot, 2));
         resp.notes.insert("iv_mode".into(), e.iv_mode.to_owned());
         if let Some(m) = e.series.first().map(|s| s.multiplier) {
             resp.notes.insert("multiplier".into(), fmt_num(Some(m), 0));
         }
         if let Some(t) = e.t {
-            resp.notes.insert("business_days".into(), fmt_num(Some(t * 252.0), 0));
+            resp.notes
+                .insert("business_days".into(), fmt_num(Some(t * 252.0), 0));
         }
         chain_table(&mut resp, &e);
         Ok(resp)
     }
 
-    pub(crate) async fn opta_board(self: &Arc<Self>, req: &BoardReq, as_of: Timestamp) -> BoardResult {
+    pub(crate) async fn opta_board(
+        self: &Arc<Self>,
+        req: &BoardReq,
+        as_of: Timestamp,
+    ) -> BoardResult {
         let u = req.key.to_ascii_uppercase();
         if u == "*" {
             return Err((INVALID_ARGUMENT, "an underlying"));
         }
-        let b3 = u.ends_with(".SA") || (is_b3_code(&u) && u.bytes().last().is_some_and(|b| b.is_ascii_digit()));
+        let b3 = u.ends_with(".SA")
+            || (is_b3_code(&u) && u.bytes().last().is_some_and(|b| b.is_ascii_digit()));
         let b3_code = u.trim_end_matches(".SA").to_owned();
         let pick = param(req, "expiry").unwrap_or_else(|| "ALL".into());
-        let n: usize = param(req, "n").and_then(|v| v.parse().ok()).unwrap_or(4_usize).clamp(1, MAX_EXPIRIES);
+        let n: usize = param(req, "n")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(4_usize)
+            .clamp(1, MAX_EXPIRIES);
         let mut resp = BoardResp::empty(req, missing(if b3 { BRAPI } else { YAHOO }, !b3));
         let mut expiries: Vec<Expiry> = Vec::new();
         if b3 {
-            let (source, refreshing, list) = self.b3_expiries(OptionFamily::Equity, &b3_code, as_of).await;
+            let (source, refreshing, list) = self
+                .b3_expiries(OptionFamily::Equity, &b3_code, as_of)
+                .await;
             resp.source = source;
             resp.refreshing = refreshing;
             let Some(list) = list else {
@@ -316,17 +423,28 @@ impl BoardService {
             };
             let today = as_of.to_zoned_datetime(jiff::tz::TimeZone::UTC).date();
             let ahead: Vec<Date> = list.into_iter().filter(|d| *d >= today).collect();
-            resp.tables.push(TableBuilder::new("listed").text("expiry", ahead.iter().map(|d| Some(d.to_string())).collect()).build());
+            resp.tables.push(
+                TableBuilder::new("listed")
+                    .text(
+                        "expiry",
+                        ahead.iter().map(|d| Some(d.to_string())).collect(),
+                    )
+                    .build(),
+            );
             let chosen: Vec<Date> = if pick == "ALL" {
                 ahead.iter().copied().take(n).collect()
             } else {
-                vec![parse_date(&pick).filter(|d| ahead.contains(d)).ok_or((INVALID_ARGUMENT, "expiry not listed"))?]
+                vec![parse_date(&pick)
+                    .filter(|d| ahead.contains(d))
+                    .ok_or((INVALID_ARGUMENT, "expiry not listed"))?]
             };
             let mut tasks = Vec::new();
             for d in chosen {
                 let this = Arc::clone(self);
                 let code = b3_code.clone();
-                tasks.push(tokio::spawn(async move { this.b3_chain(OptionFamily::Equity, code, d, as_of).await }));
+                tasks.push(tokio::spawn(async move {
+                    this.b3_chain(OptionFamily::Equity, code, d, as_of).await
+                }));
             }
             for t in tasks {
                 match t.await {
@@ -343,16 +461,38 @@ impl BoardService {
             };
             let now = self.clock.now().as_second();
             let ahead: Vec<i64> = listed.into_iter().filter(|e| *e > now).collect();
-            let date_of = |e: i64| Timestamp::from_second(e).ok().map(|t| t.to_zoned_datetime(jiff::tz::TimeZone::UTC).date());
-            resp.tables.push(TableBuilder::new("listed").text("expiry", ahead.iter().map(|e| date_of(*e).map(|d| d.to_string())).collect()).build());
+            let date_of = |e: i64| {
+                Timestamp::from_second(e)
+                    .ok()
+                    .map(|t| t.to_zoned_datetime(jiff::tz::TimeZone::UTC).date())
+            };
+            resp.tables.push(
+                TableBuilder::new("listed")
+                    .text(
+                        "expiry",
+                        ahead
+                            .iter()
+                            .map(|e| date_of(*e).map(|d| d.to_string()))
+                            .collect(),
+                    )
+                    .build(),
+            );
             let chosen: Vec<i64> = if pick == "ALL" {
                 ahead.iter().copied().take(n).collect()
             } else {
-                let want = parse_date(&pick).ok_or((INVALID_ARGUMENT, "expiry: YYYY-MM-DD or ALL"))?;
-                vec![ahead.iter().copied().find(|e| date_of(*e) == Some(want)).ok_or((INVALID_ARGUMENT, "expiry not listed"))?]
+                let want =
+                    parse_date(&pick).ok_or((INVALID_ARGUMENT, "expiry: YYYY-MM-DD or ALL"))?;
+                vec![ahead
+                    .iter()
+                    .copied()
+                    .find(|e| date_of(*e) == Some(want))
+                    .ok_or((INVALID_ARGUMENT, "expiry not listed"))?]
             };
             for e in chosen {
-                if nearest.as_ref().is_some_and(|x| date_of(e) == Some(x.expiry)) {
+                if nearest
+                    .as_ref()
+                    .is_some_and(|x| date_of(e) == Some(x.expiry))
+                {
                     expiries.extend(nearest.clone());
                     continue;
                 }
@@ -367,14 +507,131 @@ impl BoardService {
     }
 }
 
+impl BoardService {
+    /// `market.option_chain` for a B3 underlying (`PETR4.SA`): `OMON`, `OVD` and the
+    /// `OVME` prefill from the brapi Pro equity chains, with the host's Black–Scholes IV
+    /// where brapi has none. Same shapes as the Yahoo path (`chain_contracts`,
+    /// `summarize`, `spread_expiries`).
+    ///
+    /// # Errors
+    /// `(INVALID_ARGUMENT, …)` for a bad request.
+    pub async fn b3_option_chain(
+        self: &Arc<Self>,
+        req: OptionChainReq,
+    ) -> Result<OptionChainResp, (&'static str, &'static str)> {
+        let as_of = req
+            .validate()
+            .map_err(|_| (INVALID_ARGUMENT, "bad symbol, expiry or as_of"))?;
+        let code = req.symbol.trim_end_matches(".SA").to_ascii_uppercase();
+        let mut resp = OptionChainResp {
+            symbol: req.symbol.clone(),
+            view: req.view,
+            source: missing(BRAPI, false),
+            refreshing: false,
+            underlying: OptionUnderlyingDto::default(),
+            expiries: Vec::new(),
+            expiry: req.expiry,
+            contracts: Vec::new(),
+            summaries: Vec::new(),
+        };
+        if !is_b3_code(&code) {
+            return Err((INVALID_ARGUMENT, "bad symbol, expiry or as_of"));
+        }
+        let (source, refreshing, list) = self.b3_expiries(OptionFamily::Equity, &code, as_of).await;
+        resp.source = source;
+        resp.refreshing = refreshing;
+        let Some(list) = list else {
+            return Ok(resp);
+        };
+        let today = as_of.to_zoned_datetime(jiff::tz::TimeZone::UTC).date();
+        let ahead: Vec<Date> = list.into_iter().filter(|d| *d >= today).collect();
+        let mut secs: Vec<i64> = ahead.iter().filter_map(|d| day_secs(*d)).collect();
+        secs.truncate(MAX_OPTION_EXPIRIES);
+        resp.expiries.clone_from(&secs);
+        let known_at = self.clock.now();
+        let underlying = |e: &Expiry| OptionUnderlyingDto {
+            price: e.spot,
+            currency: Some("BRL".into()),
+            ..OptionUnderlyingDto::default()
+        };
+        match req.view {
+            OptionView::Chain => {
+                let pick = match req.expiry {
+                    Some(want) => ahead
+                        .iter()
+                        .copied()
+                        .find(|d| day_secs(*d) == Some(want))
+                        .ok_or((INVALID_ARGUMENT, "expiry not listed"))?,
+                    None => match ahead.first() {
+                        Some(d) => *d,
+                        None => return Ok(resp),
+                    },
+                };
+                let Some(e) = self
+                    .b3_chain(OptionFamily::Equity, code.clone(), pick, as_of)
+                    .await
+                else {
+                    resp.refreshing = true;
+                    return Ok(resp);
+                };
+                let chain = to_yahoo_chain(&code, &ahead, &e, known_at);
+                resp.underlying = underlying(&e);
+                resp.expiry = day_secs(pick);
+                resp.contracts = chain_contracts(&chain);
+            }
+            OptionView::Overview => {
+                resp.expiry = None;
+                for s in spread_expiries(&secs, known_at) {
+                    let Some(d) = ahead.iter().copied().find(|d| day_secs(*d) == Some(s)) else {
+                        continue;
+                    };
+                    match self
+                        .b3_chain(OptionFamily::Equity, code.clone(), d, as_of)
+                        .await
+                    {
+                        Some(e) => {
+                            if resp.underlying.price.is_none() {
+                                resp.underlying = underlying(&e);
+                            }
+                            resp.summaries
+                                .push(summarize(s, &to_yahoo_chain(&code, &ahead, &e, known_at)));
+                        }
+                        None => resp.refreshing = true,
+                    }
+                }
+            }
+        }
+        Ok(resp)
+    }
+}
+
+/// Unix seconds of a date's 00:00 UTC (the expiry stamp of a B3 chain).
+fn day_secs(d: Date) -> Option<i64> {
+    jiff::tz::TimeZone::UTC
+        .to_ambiguous_timestamp(d.at(0, 0, 0, 0))
+        .compatible()
+        .ok()
+        .map(|t| t.as_second())
+}
+
 /// The by-strike chain of one expiry (FUTOPT).
 fn chain_table(resp: &mut BoardResp, e: &Expiry) {
     let mut strikes: Vec<f64> = e.series.iter().map(|s| s.strike).collect();
     strikes.sort_by(f64::total_cmp);
     strikes.dedup();
     let at = |call: bool, k: f64| e.series.iter().find(|s| s.call == call && s.strike == k);
-    let col = |call: bool, f: fn(&Series) -> Option<f64>| strikes.iter().map(|k| at(call, *k).and_then(f)).collect::<Vec<_>>();
-    let sym = |call: bool| strikes.iter().map(|k| at(call, *k).map(|s| s.symbol.clone())).collect::<Vec<_>>();
+    let col = |call: bool, f: fn(&Series) -> Option<f64>| {
+        strikes
+            .iter()
+            .map(|k| at(call, *k).and_then(f))
+            .collect::<Vec<_>>()
+    };
+    let sym = |call: bool| {
+        strikes
+            .iter()
+            .map(|k| at(call, *k).map(|s| s.symbol.clone()))
+            .collect::<Vec<_>>()
+    };
     resp.tables.push(
         TableBuilder::new("chain")
             .num("strike", strikes.iter().map(|k| Some(*k)).collect())
@@ -386,7 +643,13 @@ fn chain_table(resp: &mut BoardResp, e: &Expiry) {
             .num("call_oi", col(true, |s| s.oi))
             .num("call_iv", col(true, |s| s.iv))
             .num("call_delta", col(true, |s| s.delta))
-            .num("gamma", strikes.iter().map(|k| at(true, *k).or_else(|| at(false, *k)).and_then(|s| s.gamma)).collect())
+            .num(
+                "gamma",
+                strikes
+                    .iter()
+                    .map(|k| at(true, *k).or_else(|| at(false, *k)).and_then(|s| s.gamma))
+                    .collect(),
+            )
             .text("put_symbol", sym(false))
             .num("put_bid", col(false, |s| s.bid))
             .num("put_ask", col(false, |s| s.ask))
@@ -413,7 +676,14 @@ fn analyse(resp: &mut BoardResp, expiries: &[Expiry], b3: bool) {
             row[i] += s.oi.unwrap_or(0.0);
             row[i + 2] += s.volume.unwrap_or(0.0);
             if let Some(sp) = spot {
-                let leg = Leg { call: s.call, strike: s.strike, open_interest: s.oi.unwrap_or(0.0), volume: 0.0, gamma: s.gamma, iv: s.iv };
+                let leg = Leg {
+                    call: s.call,
+                    strike: s.strike,
+                    open_interest: s.oi.unwrap_or(0.0),
+                    volume: 0.0,
+                    gamma: s.gamma,
+                    iv: s.iv,
+                };
                 if let Some(g) = gex(&leg, sp, s.multiplier) {
                     row[i + 4] += g;
                     gex_used += 1;
@@ -424,33 +694,70 @@ fn analyse(resp: &mut BoardResp, expiries: &[Expiry], b3: bool) {
     let strikes: Vec<f64> = by.keys().map(|k| *k as f64 / 10_000.0).collect();
     let rows: Vec<[f64; 6]> = by.values().copied().collect();
     let all_legs: Vec<Leg> = expiries.iter().flat_map(legs).collect();
-    let (coi, poi, cvol, pvol) = rows.iter().fold((0.0, 0.0, 0.0, 0.0), |a, r| (a.0 + r[0], a.1 + r[1], a.2 + r[2], a.3 + r[3]));
+    let (coi, poi, cvol, pvol) = rows.iter().fold((0.0, 0.0, 0.0, 0.0), |a, r| {
+        (a.0 + r[0], a.1 + r[1], a.2 + r[2], a.3 + r[3])
+    });
     let net: f64 = rows.iter().map(|r| r[4] + r[5]).sum();
     let gross: f64 = rows.iter().map(|r| r[4].abs() + r[5].abs()).sum();
     let wall = |i: usize, f: fn(f64) -> f64| {
-        strikes.iter().zip(&rows).filter(|(_, r)| f(r[i]) > 0.0).max_by(|a, b| f(a.1[i]).total_cmp(&f(b.1[i]))).map(|(k, _)| *k)
+        strikes
+            .iter()
+            .zip(&rows)
+            .filter(|(_, r)| f(r[i]) > 0.0)
+            .max_by(|a, b| f(a.1[i]).total_cmp(&f(b.1[i])))
+            .map(|(k, _)| *k)
     };
-    let pairs: Vec<(f64, f64)> = strikes.iter().zip(&rows).map(|(k, r)| (*k, r[4] + r[5])).collect();
+    let pairs: Vec<(f64, f64)> = strikes
+        .iter()
+        .zip(&rows)
+        .map(|(k, r)| (*k, r[4] + r[5]))
+        .collect();
     let n = |v: Option<f64>, dp| fmt_num(v, dp);
     resp.notes.insert("spot".into(), n(spot, 2));
-    resp.notes.insert("expiries".into(), expiries.iter().map(|e| e.expiry.to_string()).collect::<Vec<_>>().join(","));
+    resp.notes.insert(
+        "expiries".into(),
+        expiries
+            .iter()
+            .map(|e| e.expiry.to_string())
+            .collect::<Vec<_>>()
+            .join(","),
+    );
     resp.notes.insert("pcr_oi".into(), n(ratio(poi, coi), 3));
-    resp.notes.insert("pcr_volume".into(), n(ratio(pvol, cvol), 3));
+    resp.notes
+        .insert("pcr_volume".into(), n(ratio(pvol, cvol), 3));
     resp.notes.insert("call_oi".into(), n(Some(coi), 0));
     resp.notes.insert("put_oi".into(), n(Some(poi), 0));
-    resp.notes.insert("max_pain".into(), n(max_pain(&all_legs), 2));
-    resp.notes.insert("oi_call_wall".into(), n(wall(0, |x| x), 2));
-    resp.notes.insert("oi_put_wall".into(), n(wall(1, |x| x), 2));
+    resp.notes
+        .insert("max_pain".into(), n(max_pain(&all_legs), 2));
+    resp.notes
+        .insert("oi_call_wall".into(), n(wall(0, |x| x), 2));
+    resp.notes
+        .insert("oi_put_wall".into(), n(wall(1, |x| x), 2));
     if gex_used > 0 {
         resp.notes.insert("net_gex".into(), n(Some(net), 0));
         resp.notes.insert("gross_gex".into(), n(Some(gross), 0));
-        resp.notes.insert("gamma_call_wall".into(), n(wall(4, |x| x), 2));
-        resp.notes.insert("gamma_put_wall".into(), n(wall(5, |x| -x), 2));
-        resp.notes.insert("gamma_flip".into(), n(spot.and_then(|s| gamma_flip(&pairs, s)), 2));
+        resp.notes
+            .insert("gamma_call_wall".into(), n(wall(4, |x| x), 2));
+        resp.notes
+            .insert("gamma_put_wall".into(), n(wall(5, |x| -x), 2));
+        resp.notes.insert(
+            "gamma_flip".into(),
+            n(spot.and_then(|s| gamma_flip(&pairs, s)), 2),
+        );
     }
     resp.notes.insert("gex_series".into(), gex_used.to_string());
-    resp.notes.insert("multiplier".into(), if b3 { "1 share per option (B3)".into() } else { "100 shares per contract".into() });
-    resp.notes.insert("iv_mode".into(), expiries.first().map_or("—", |e| e.iv_mode).to_owned());
+    resp.notes.insert(
+        "multiplier".into(),
+        if b3 {
+            "1 share per option (B3)".into()
+        } else {
+            "100 shares per contract".into()
+        },
+    );
+    resp.notes.insert(
+        "iv_mode".into(),
+        expiries.first().map_or("—", |e| e.iv_mode).to_owned(),
+    );
     resp.notes.insert(
         "hypothesis".into(),
         "GEX assumes dealers short what customers hold (calls +, puts −); a positioning assumption, not an observation".into(),
@@ -462,23 +769,89 @@ fn analyse(resp: &mut BoardResp, expiries: &[Expiry], b3: bool) {
             .num("put_oi", rows.iter().map(|r| Some(r[1])).collect())
             .num("call_volume", rows.iter().map(|r| Some(r[2])).collect())
             .num("put_volume", rows.iter().map(|r| Some(r[3])).collect())
-            .num("call_gex", rows.iter().map(|r| (gex_used > 0).then_some(r[4])).collect())
-            .num("put_gex", rows.iter().map(|r| (gex_used > 0).then_some(r[5])).collect())
-            .num("net_gex", rows.iter().map(|r| (gex_used > 0).then_some(r[4] + r[5])).collect())
+            .num(
+                "call_gex",
+                rows.iter()
+                    .map(|r| (gex_used > 0).then_some(r[4]))
+                    .collect(),
+            )
+            .num(
+                "put_gex",
+                rows.iter()
+                    .map(|r| (gex_used > 0).then_some(r[5]))
+                    .collect(),
+            )
+            .num(
+                "net_gex",
+                rows.iter()
+                    .map(|r| (gex_used > 0).then_some(r[4] + r[5]))
+                    .collect(),
+            )
             .build(),
     );
-    let per = |e: &Expiry, call: bool, f: fn(&Series) -> Option<f64>| e.series.iter().filter(|s| s.call == call).filter_map(f).sum::<f64>();
+    let per = |e: &Expiry, call: bool, f: fn(&Series) -> Option<f64>| {
+        e.series
+            .iter()
+            .filter(|s| s.call == call)
+            .filter_map(f)
+            .sum::<f64>()
+    };
     resp.tables.push(
         TableBuilder::new("expiries")
-            .text("expiry", expiries.iter().map(|e| Some(e.expiry.to_string())).collect())
+            .text(
+                "expiry",
+                expiries
+                    .iter()
+                    .map(|e| Some(e.expiry.to_string()))
+                    .collect(),
+            )
             .num("years", expiries.iter().map(|e| e.t).collect())
-            .num("call_oi", expiries.iter().map(|e| Some(per(e, true, |s| s.oi))).collect())
-            .num("put_oi", expiries.iter().map(|e| Some(per(e, false, |s| s.oi))).collect())
-            .num("call_volume", expiries.iter().map(|e| Some(per(e, true, |s| s.volume))).collect())
-            .num("put_volume", expiries.iter().map(|e| Some(per(e, false, |s| s.volume))).collect())
-            .num("pcr_oi", expiries.iter().map(|e| ratio(per(e, false, |s| s.oi), per(e, true, |s| s.oi))).collect())
-            .num("pcr_volume", expiries.iter().map(|e| ratio(per(e, false, |s| s.volume), per(e, true, |s| s.volume))).collect())
-            .num("max_pain", expiries.iter().map(|e| max_pain(&legs(e))).collect())
+            .num(
+                "call_oi",
+                expiries
+                    .iter()
+                    .map(|e| Some(per(e, true, |s| s.oi)))
+                    .collect(),
+            )
+            .num(
+                "put_oi",
+                expiries
+                    .iter()
+                    .map(|e| Some(per(e, false, |s| s.oi)))
+                    .collect(),
+            )
+            .num(
+                "call_volume",
+                expiries
+                    .iter()
+                    .map(|e| Some(per(e, true, |s| s.volume)))
+                    .collect(),
+            )
+            .num(
+                "put_volume",
+                expiries
+                    .iter()
+                    .map(|e| Some(per(e, false, |s| s.volume)))
+                    .collect(),
+            )
+            .num(
+                "pcr_oi",
+                expiries
+                    .iter()
+                    .map(|e| ratio(per(e, false, |s| s.oi), per(e, true, |s| s.oi)))
+                    .collect(),
+            )
+            .num(
+                "pcr_volume",
+                expiries
+                    .iter()
+                    .map(|e| ratio(per(e, false, |s| s.volume), per(e, true, |s| s.volume)))
+                    .collect(),
+            )
+            .num(
+                "max_pain",
+                expiries.iter().map(|e| max_pain(&legs(e))).collect(),
+            )
             .build(),
     );
 }
@@ -508,7 +881,9 @@ pub fn to_yahoo_chain(
         volume: s.volume,
         open_interest: s.oi,
         implied_volatility: s.iv,
-        in_the_money: e.spot.map(|sp| if s.call { s.strike < sp } else { s.strike > sp }),
+        in_the_money: e
+            .spot
+            .map(|sp| if s.call { s.strike < sp } else { s.strike > sp }),
         last_trade: None,
     };
     let mut calls: Vec<_> = e.series.iter().filter(|s| s.call).map(one).collect();
@@ -518,7 +893,13 @@ pub fn to_yahoo_chain(
     YahooOptionChain {
         underlying: underlying.to_owned(),
         expirations: listed.iter().map(|d| secs(*d)).collect(),
-        quote: YahooOptionQuote { price: e.spot, prev_close: None, price_time: None, currency: Some("BRL".into()), name: None },
+        quote: YahooOptionQuote {
+            price: e.spot,
+            prev_close: None,
+            price_time: None,
+            currency: Some("BRL".into()),
+            name: None,
+        },
         expiration: Some(secs(e.expiry)),
         calls,
         puts,
@@ -538,12 +919,25 @@ mod tests {
             {"symbol":"ABCDA400","side":"call","strike":40,"close":1.5,"openInterest":1000,"volume":10},
             {"symbol":"ABCDM400","side":"put","strike":40,"close":1.2,"openInterest":3000,"volume":20}]}"#).unwrap();
         let analytics = parse_analytics(br#"{"analytics":[{"symbol":"ABCDA400","model":"unsupported","underlyingPrice":40.5,"riskFreeRate":0.1375}]}"#).unwrap();
-        let e = b3_expiry(OptionFamily::Equity, &chain, Some(&analytics), "2027-01-15".parse().unwrap());
+        let e = b3_expiry(
+            OptionFamily::Equity,
+            &chain,
+            Some(&analytics),
+            "2027-01-15".parse().unwrap(),
+        );
         assert_eq!(e.iv_mode, "own");
         assert!(e.t.unwrap() > 0.0);
-        assert!(e.series.iter().all(|s| s.iv.is_some_and(|v| v > 0.05 && v < 2.0) && s.gamma.is_some()));
+        assert!(e
+            .series
+            .iter()
+            .all(|s| s.iv.is_some_and(|v| v > 0.05 && v < 2.0) && s.gamma.is_some()));
         let mut resp = BoardResp::empty(
-            &BoardReq { board: "opta".into(), key: "ABCD4".into(), params: Default::default(), as_of: "2026-12-09T00:00:00Z".into() },
+            &BoardReq {
+                board: "opta".into(),
+                key: "ABCD4".into(),
+                params: Default::default(),
+                as_of: "2026-12-09T00:00:00Z".into(),
+            },
             missing(BRAPI, false),
         );
         analyse(&mut resp, &[e], true);

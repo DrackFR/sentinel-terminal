@@ -478,15 +478,18 @@ impl HostRuntimeBuilder {
         // `market.board` (batch K): brapi Pro and DBnomics under their registry limiters;
         // the keyless official/public sources (CFTC, Cboe, DefiLlama, alternative.me) have
         // no manifest, one polite bucket each.
-        let polite = |what: &'static str| -> Result<Arc<sentinel_providers::HttpGateway>, HostError> {
-            Ok(Arc::new(sentinel_providers::HttpGateway::with_transport(
-                Arc::clone(&transport),
-                sentinel_providers::RateLimiter::token_bucket(2, 0.2)
-                    .map_err(|_| HostError::Internal(what))?,
-            )))
-        };
+        let polite =
+            |what: &'static str| -> Result<Arc<sentinel_providers::HttpGateway>, HostError> {
+                Ok(Arc::new(sentinel_providers::HttpGateway::with_transport(
+                    Arc::clone(&transport),
+                    sentinel_providers::RateLimiter::token_bucket(2, 0.2)
+                        .map_err(|_| HostError::Internal(what))?,
+                )))
+            };
         let board = {
-            use sentinel_providers::official::{cboe_vx, cftc, dbnomics_search, defillama, fear_greed};
+            use sentinel_providers::official::{
+                cboe_vx, cftc, dbnomics_search, defillama, fear_greed,
+            };
             Arc::new(crate::market::board::BoardService::new(
                 Arc::clone(&clock),
                 crate::market::board::BoardSources {
@@ -505,7 +508,10 @@ impl HostRuntimeBuilder {
                         defillama::LLAMA_STABLES,
                         defillama::LLAMA_YIELDS,
                     )),
-                    fng: Some(fear_greed::FearGreed::new(polite("fng limiter")?, fear_greed::FNG_API)),
+                    fng: Some(fear_greed::FearGreed::new(
+                        polite("fng limiter")?,
+                        fear_greed::FNG_API,
+                    )),
                     dbnomics: Some(dbnomics_search::DbnomicsSearch::new(
                         registry_gateway("dbnomics")?,
                         dbnomics_search::DBNOMICS_API,

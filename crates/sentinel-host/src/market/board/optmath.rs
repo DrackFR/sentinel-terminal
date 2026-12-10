@@ -62,7 +62,11 @@ pub fn bsm_delta(call: bool, s: f64, k: f64, t: f64, r: f64, q: f64, vol: f64) -
     let st = vol * t.sqrt();
     let d1 = ((s / k).ln() + (r - q + vol * vol / 2.0) * t) / st;
     let e = (-q * t).exp();
-    Some(if call { e * norm_cdf(d1) } else { e * (norm_cdf(d1) - 1.0) })
+    Some(if call {
+        e * norm_cdf(d1)
+    } else {
+        e * (norm_cdf(d1) - 1.0)
+    })
 }
 
 /// Implied volatility by bisection in `[0.5 %, 500 %]`; `None` when the price is outside
@@ -185,11 +189,26 @@ mod tests {
 
     #[test]
     fn max_pain_and_gex() {
-        let leg = |call, strike, oi| Leg { call, strike, open_interest: oi, volume: 0.0, gamma: Some(0.05), iv: None };
+        let leg = |call, strike, oi| Leg {
+            call,
+            strike,
+            open_interest: oi,
+            volume: 0.0,
+            gamma: Some(0.05),
+            iv: None,
+        };
         // Heavy calls at 110 and heavy puts at 90: pain is lowest in between.
-        let legs = [leg(true, 110.0, 1000.0), leg(false, 90.0, 1000.0), leg(true, 100.0, 10.0), leg(false, 100.0, 10.0)];
+        let legs = [
+            leg(true, 110.0, 1000.0),
+            leg(false, 90.0, 1000.0),
+            leg(true, 100.0, 10.0),
+            leg(false, 100.0, 10.0),
+        ];
         assert_eq!(max_pain(&legs), Some(100.0));
-        assert_eq!(gex(&legs[0], 100.0, 100.0), Some(0.05 * 1000.0 * 100.0 * 10_000.0 * 0.01));
+        assert_eq!(
+            gex(&legs[0], 100.0, 100.0),
+            Some(0.05 * 1000.0 * 100.0 * 10_000.0 * 0.01)
+        );
         assert!(gex(&legs[1], 100.0, 100.0).unwrap() < 0.0);
         let flip = gamma_flip(&[(90.0, -50.0), (100.0, 10.0), (110.0, 80.0)], 100.0).unwrap();
         assert!(flip > 100.0 && flip < 110.0);

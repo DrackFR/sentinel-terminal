@@ -118,7 +118,10 @@ pub fn parse_tvl_history(body: &[u8]) -> Result<Vec<(Date, f64)>, ProviderError>
         .into_iter()
         .filter_map(|p| {
             let secs = num(p.get("date"))? as i64;
-            let date = Timestamp::from_second(secs).ok()?.to_zoned_datetime(jiff::tz::TimeZone::UTC).date();
+            let date = Timestamp::from_second(secs)
+                .ok()?
+                .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+                .date();
             Some((date, num(p.get("tvl")).filter(|x| *x > 0.0)?))
         })
         .collect();
@@ -229,7 +232,10 @@ pub fn parse_overview(body: &[u8]) -> Result<(Vec<LlamaVolume>, Option<f64>), Pr
             })
         })
         .collect();
-    Ok((top(rows, |p| p.total_24h.unwrap_or(0.0)), num(d.get("total24h"))))
+    Ok((
+        top(rows, |p| p.total_24h.unwrap_or(0.0)),
+        num(d.get("total24h")),
+    ))
 }
 
 /// `yields.llama.fi/pools`, largest TVL first.
@@ -248,7 +254,10 @@ pub fn parse_pools(body: &[u8]) -> Result<Vec<LlamaPool>, ProviderError> {
             apy: num(p.get("apy")),
             apy_base: num(p.get("apyBase")),
             apy_reward: num(p.get("apyReward")),
-            stablecoin: p.get("stablecoin").and_then(|v| v.as_bool()).unwrap_or(false),
+            stablecoin: p
+                .get("stablecoin")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
             il_risk: text(p.get("ilRisk")),
             exposure: text(p.get("exposure")),
         })
@@ -292,7 +301,11 @@ impl DefiLlama {
     /// # Errors
     /// Gateway or parse errors.
     pub async fn tvl_history(&self) -> Result<Vec<(Date, f64)>, ProviderError> {
-        parse_tvl_history(&self.get(&format!("{}/v2/historicalChainTvl", self.api), &[]).await?)
+        parse_tvl_history(
+            &self
+                .get(&format!("{}/v2/historicalChainTvl", self.api), &[])
+                .await?,
+        )
     }
 
     /// Chains by TVL.
@@ -318,7 +331,10 @@ impl DefiLlama {
     pub async fn stables(&self) -> Result<Vec<LlamaStable>, ProviderError> {
         parse_stables(
             &self
-                .get(&format!("{}/stablecoins", self.stables), &[("includePrices", "true")])
+                .get(
+                    &format!("{}/stablecoins", self.stables),
+                    &[("includePrices", "true")],
+                )
                 .await?,
         )
     }
@@ -327,7 +343,10 @@ impl DefiLlama {
     ///
     /// # Errors
     /// Gateway or parse errors.
-    pub async fn overview(&self, kind: &str) -> Result<(Vec<LlamaVolume>, Option<f64>), ProviderError> {
+    pub async fn overview(
+        &self,
+        kind: &str,
+    ) -> Result<(Vec<LlamaVolume>, Option<f64>), ProviderError> {
         let kind = if kind == "fees" { "fees" } else { "dexs" };
         parse_overview(
             &self
@@ -373,7 +392,9 @@ mod tests {
         .unwrap();
         assert_eq!(total, Some(30.0));
         assert_eq!(v[0].name, "Y");
-        let h = parse_tvl_history(br#"[{"date":1796774400,"tvl":6.0e10},{"date":1796688000,"tvl":0}]"#).unwrap();
+        let h =
+            parse_tvl_history(br#"[{"date":1796774400,"tvl":6.0e10},{"date":1796688000,"tvl":0}]"#)
+                .unwrap();
         assert_eq!(h.len(), 1);
         assert!(parse_pools(b"[]").is_err());
     }

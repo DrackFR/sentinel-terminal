@@ -66,7 +66,11 @@ fn is_forecast(period: &str, today: jiff::civil::Date) -> bool {
 }
 
 impl BoardService {
-    pub(crate) async fn dset_board(self: &Arc<Self>, req: &BoardReq, as_of: Timestamp) -> BoardResult {
+    pub(crate) async fn dset_board(
+        self: &Arc<Self>,
+        req: &BoardReq,
+        as_of: Timestamp,
+    ) -> BoardResult {
         let mut resp = BoardResp::empty(req, missing(DBNOMICS, false));
         if req.key == "*" {
             // The catalogue needs no fetch.
@@ -76,11 +80,28 @@ impl BoardService {
             resp.tables.push(
                 TableBuilder::new("catalog")
                     .text("id", c.iter().map(|x| Some(x.id.to_owned())).collect())
-                    .text("title", c.iter().map(|x| Some(x.title.to_owned())).collect())
-                    .text("category", c.iter().map(|x| Some(x.category.to_owned())).collect())
-                    .text("publisher", c.iter().map(|x| Some(x.publisher.to_owned())).collect())
-                    .text("dataset", c.iter().map(|x| Some(format!("{}/{}", x.provider, x.dataset))).collect())
-                    .text("about", c.iter().map(|x| Some(x.about.to_owned())).collect())
+                    .text(
+                        "title",
+                        c.iter().map(|x| Some(x.title.to_owned())).collect(),
+                    )
+                    .text(
+                        "category",
+                        c.iter().map(|x| Some(x.category.to_owned())).collect(),
+                    )
+                    .text(
+                        "publisher",
+                        c.iter().map(|x| Some(x.publisher.to_owned())).collect(),
+                    )
+                    .text(
+                        "dataset",
+                        c.iter()
+                            .map(|x| Some(format!("{}/{}", x.provider, x.dataset)))
+                            .collect(),
+                    )
+                    .text(
+                        "about",
+                        c.iter().map(|x| Some(x.about.to_owned())).collect(),
+                    )
                     .build(),
             );
             return Ok(resp);
@@ -91,7 +112,10 @@ impl BoardService {
         let Some(client) = self.src.dbnomics.clone() else {
             return Ok(resp);
         };
-        let periods: usize = param(req, "periods").and_then(|p| p.parse().ok()).unwrap_or(24_usize).clamp(6, 120);
+        let periods: usize = param(req, "periods")
+            .and_then(|p| p.parse().ok())
+            .unwrap_or(24_usize)
+            .clamp(6, 120);
         let snap = self
             .dset
             .get(&format!("dset:{}", card.id), move || async move {
@@ -106,7 +130,11 @@ impl BoardService {
         let Some((series, _)) = snap.visible(as_of) else {
             return Ok(resp);
         };
-        let today = self.clock.now().to_zoned_datetime(jiff::tz::TimeZone::UTC).date();
+        let today = self
+            .clock
+            .now()
+            .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+            .date();
         let mut code = Vec::new();
         let mut label = Vec::new();
         let mut freq = Vec::new();
@@ -121,12 +149,22 @@ impl BoardService {
                 freq.push(s.frequency.clone());
                 period.push(s.periods.get(i).cloned());
                 value.push(s.values.get(i).copied().flatten());
-                forecast.push(Some(if s.periods.get(i).is_some_and(|p| is_forecast(p, today)) { 1.0 } else { 0.0 }));
+                forecast.push(Some(
+                    if s.periods.get(i).is_some_and(|p| is_forecast(p, today)) {
+                        1.0
+                    } else {
+                        0.0
+                    },
+                ));
             }
         }
         resp.notes.insert("title".into(), card.title.to_owned());
-        resp.notes.insert("publisher".into(), card.publisher.to_owned());
-        resp.notes.insert("dataset".into(), format!("{}/{}", card.provider, card.dataset));
+        resp.notes
+            .insert("publisher".into(), card.publisher.to_owned());
+        resp.notes.insert(
+            "dataset".into(),
+            format!("{}/{}", card.provider, card.dataset),
+        );
         resp.notes.insert("series".into(), series.len().to_string());
         resp.tables.push(
             TableBuilder::new("pivot")

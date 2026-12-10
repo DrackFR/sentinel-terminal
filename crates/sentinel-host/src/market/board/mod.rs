@@ -97,7 +97,10 @@ pub(crate) type BoardResult = Result<BoardResp, (&'static str, &'static str)>;
 
 impl BoardService {
     pub(crate) fn new(clock: Arc<dyn HostClock>, src: BoardSources, vault: Arc<VaultHost>) -> Self {
-        fn k<V: Send + Sync + 'static>(clock: &Arc<dyn HostClock>, every: SignedDuration) -> Arc<Keyed<V>> {
+        fn k<V: Send + Sync + 'static>(
+            clock: &Arc<dyn HostClock>,
+            every: SignedDuration,
+        ) -> Arc<Keyed<V>> {
             Keyed::new(Arc::clone(clock), every, RETRY, 64)
         }
         Self {
@@ -170,7 +173,12 @@ pub(crate) fn param(req: &BoardReq, name: &str) -> Option<String> {
 }
 
 /// The source block of an answer read from `snap` at `as_of`.
-pub(crate) fn source_of<V>(snap: &Snap<V>, as_of: Timestamp, provider: &str, personal_use: bool) -> MonitorSourceDto {
+pub(crate) fn source_of<V>(
+    snap: &Snap<V>,
+    as_of: Timestamp,
+    provider: &str,
+    personal_use: bool,
+) -> MonitorSourceDto {
     snap.source(as_of, provider, personal_use)
 }
 

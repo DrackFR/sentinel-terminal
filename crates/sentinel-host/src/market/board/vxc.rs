@@ -14,7 +14,9 @@ use jiff::{Timestamp, ToSpan};
 use sentinel_core::calendar::{holidays, CalendarId};
 use sentinel_core::shp1::{BoardReq, BoardResp, TableBuilder};
 use sentinel_core::ExchangeMic;
-use sentinel_providers::official::cboe_vx::{known_from, vx_expiries, IndexClose, VxSession, CBOE, VIX_TERM};
+use sentinel_providers::official::cboe_vx::{
+    known_from, vx_expiries, IndexClose, VxSession, CBOE, VIX_TERM,
+};
 
 use super::{day_ms, fmt_num, missing, param, source_of, BoardResult, BoardService};
 use crate::ingest::source::provider_error_code;
@@ -53,13 +55,24 @@ pub fn vx30(m1: f64, d1: f64, m2: Option<f64>, d2: Option<f64>) -> Option<f64> {
 }
 
 impl BoardService {
-    pub(crate) async fn vxc_board(self: &Arc<Self>, req: &BoardReq, as_of: Timestamp) -> BoardResult {
+    pub(crate) async fn vxc_board(
+        self: &Arc<Self>,
+        req: &BoardReq,
+        as_of: Timestamp,
+    ) -> BoardResult {
         let mut resp = BoardResp::empty(req, missing(CBOE, false));
         let Some(client) = self.src.cboe.clone() else {
             return Ok(resp);
         };
-        let months: i64 = param(req, "months").and_then(|m| m.parse().ok()).unwrap_or(12).clamp(3, 60);
-        let today = self.clock.now().to_zoned_datetime(jiff::tz::TimeZone::UTC).date();
+        let months: i64 = param(req, "months")
+            .and_then(|m| m.parse().ok())
+            .unwrap_or(12)
+            .clamp(3, 60);
+        let today = self
+            .clock
+            .now()
+            .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+            .date();
         let start = today.checked_sub((months * 31).days()).unwrap_or(today);
         let end = today.checked_add(300.days()).unwrap_or(today);
         let snap = self
@@ -102,14 +115,19 @@ impl BoardService {
         else {
             return Ok(resp);
         };
-        let settle_on = |rows: &[VxSession], d: Date| rows.iter().find(|s| s.date == d).and_then(|s| s.settle);
+        let settle_on =
+            |rows: &[VxSession], d: Date| rows.iter().find(|s| s.date == d).and_then(|s| s.settle);
         let curve: Vec<(Date, &VxSession, Option<f64>)> = data
             .contracts
             .iter()
             .filter(|(e, _)| *e >= on)
             .filter_map(|(e, rows)| {
                 let s = rows.iter().find(|s| s.date == on && s.settle.is_some())?;
-                let prev = rows.iter().filter(|x| x.date < on && x.settle.is_some()).max_by_key(|x| x.date).and_then(|x| x.settle);
+                let prev = rows
+                    .iter()
+                    .filter(|x| x.date < on && x.settle.is_some())
+                    .max_by_key(|x| x.date)
+                    .and_then(|x| x.settle);
                 Some((*e, s, prev))
             })
             .collect();
@@ -118,34 +136,79 @@ impl BoardService {
             data.indexes
                 .iter()
                 .find(|(s, _, _)| s == sym)
-                .and_then(|(_, _, c)| c.iter().filter(|(d, _)| *d <= on && known(*d, as_of)).max_by_key(|(d, _)| *d).copied())
+                .and_then(|(_, _, c)| {
+                    c.iter()
+                        .filter(|(d, _)| *d <= on && known(*d, as_of))
+                        .max_by_key(|(d, _)| *d)
+                        .copied()
+                })
         };
         let spot = index_on("VIX");
         resp.tables.push(
             TableBuilder::new("curve")
-                .text("contract", curve.iter().map(|(e, _, _)| Some(e.strftime("VX %b %Y").to_string())).collect())
-                .text("expiry", curve.iter().map(|(e, _, _)| Some(e.to_string())).collect())
+                .text(
+                    "contract",
+                    curve
+                        .iter()
+                        .map(|(e, _, _)| Some(e.strftime("VX %b %Y").to_string()))
+                        .collect(),
+                )
+                .text(
+                    "expiry",
+                    curve.iter().map(|(e, _, _)| Some(e.to_string())).collect(),
+                )
                 .num("days", curve.iter().map(|(e, _, _)| days(*e)).collect())
                 .num("settle", curve.iter().map(|(_, s, _)| s.settle).collect())
-                .num("change", curve.iter().map(|(_, s, p)| Some(s.settle? - (*p)?)).collect())
+                .num(
+                    "change",
+                    curve
+                        .iter()
+                        .map(|(_, s, p)| Some(s.settle? - (*p)?))
+                        .collect(),
+                )
                 .num("volume", curve.iter().map(|(_, s, _)| s.volume).collect())
-                .num("open_interest", curve.iter().map(|(_, s, _)| s.open_interest).collect())
+                .num(
+                    "open_interest",
+                    curve.iter().map(|(_, s, _)| s.open_interest).collect(),
+                )
                 .build(),
         );
-        let idx: Vec<(String, u32, Option<IndexClose>)> = data.indexes.iter().map(|(s, d, _)| (s.clone(), *d, index_on(s))).collect();
+        let idx: Vec<(String, u32, Option<IndexClose>)> = data
+            .indexes
+            .iter()
+            .map(|(s, d, _)| (s.clone(), *d, index_on(s)))
+            .collect();
         resp.tables.push(
             TableBuilder::new("indexes")
-                .text("symbol", idx.iter().map(|(s, _, _)| Some(s.clone())).collect())
-                .num("days", idx.iter().map(|(_, d, _)| Some(f64::from(*d))).collect())
-                .num("close", idx.iter().map(|(_, _, c)| c.map(|x| x.1)).collect())
-                .text("date", idx.iter().map(|(_, _, c)| c.map(|x| x.0.to_string())).collect())
+                .text(
+                    "symbol",
+                    idx.iter().map(|(s, _, _)| Some(s.clone())).collect(),
+                )
+                .num(
+                    "days",
+                    idx.iter().map(|(_, d, _)| Some(f64::from(*d))).collect(),
+                )
+                .num(
+                    "close",
+                    idx.iter().map(|(_, _, c)| c.map(|x| x.1)).collect(),
+                )
+                .text(
+                    "date",
+                    idx.iter()
+                        .map(|(_, _, c)| c.map(|x| x.0.to_string()))
+                        .collect(),
+                )
                 .build(),
         );
         // History: front / second by session.
         let sessions: BTreeSet<Date> = data
             .contracts
             .iter()
-            .flat_map(|(_, s)| s.iter().filter(|x| x.settle.is_some() && x.date >= start && known(x.date, as_of)).map(|x| x.date))
+            .flat_map(|(_, s)| {
+                s.iter()
+                    .filter(|x| x.settle.is_some() && x.date >= start && known(x.date, as_of))
+                    .map(|x| x.date)
+            })
             .collect();
         let vix_by: BTreeMap<Date, f64> = data
             .indexes
@@ -172,8 +235,14 @@ impl BoardService {
                 .num("time_ms", hist.iter().map(|h| day_ms(h.0)).collect())
                 .num("m1", hist.iter().map(|h| Some(h.1)).collect())
                 .num("m2", hist.iter().map(|h| h.2).collect())
-                .num("spread", hist.iter().map(|h| h.2.map(|m2| m2 - h.1)).collect())
-                .num("contango_pct", hist.iter().map(|h| cont(h.1, h.2)).collect())
+                .num(
+                    "spread",
+                    hist.iter().map(|h| h.2.map(|m2| m2 - h.1)).collect(),
+                )
+                .num(
+                    "contango_pct",
+                    hist.iter().map(|h| cont(h.1, h.2)).collect(),
+                )
                 .num("vix", hist.iter().map(|h| h.3).collect())
                 .build(),
         );
@@ -183,7 +252,12 @@ impl BoardService {
             let m1 = s1.settle.unwrap_or(f64::NAN);
             let second = curve.get(1);
             let m2 = second.and_then(|c| c.1.settle);
-            let x30 = vx30(m1, days(*e1).unwrap_or(0.0), m2, second.and_then(|c| days(c.0)));
+            let x30 = vx30(
+                m1,
+                days(*e1).unwrap_or(0.0),
+                m2,
+                second.and_then(|c| days(c.0)),
+            );
             n.insert("m1".into(), fmt_num(Some(m1), 3));
             n.insert("m2".into(), fmt_num(m2, 3));
             n.insert("contango_pct".into(), fmt_num(cont(m1, m2), 2));
@@ -198,13 +272,31 @@ impl BoardService {
                 .into(),
             );
             n.insert("vix".into(), fmt_num(spot.map(|s| s.1), 2));
-            n.insert("front_premium_pct".into(), fmt_num(spot.map(|s| (m1 / s.1 - 1.0) * 100.0), 2));
+            n.insert(
+                "front_premium_pct".into(),
+                fmt_num(spot.map(|s| (m1 / s.1 - 1.0) * 100.0), 2),
+            );
             n.insert("vx30".into(), fmt_num(x30, 3));
-            n.insert("roll30_pct".into(), fmt_num(match (x30, spot) { (Some(x), Some(s)) => Some((x / s.1 - 1.0) * 100.0), _ => None }, 2));
+            n.insert(
+                "roll30_pct".into(),
+                fmt_num(
+                    match (x30, spot) {
+                        (Some(x), Some(s)) => Some((x / s.1 - 1.0) * 100.0),
+                        _ => None,
+                    },
+                    2,
+                ),
+            );
         }
         let cs: Vec<f64> = hist.iter().filter_map(|h| cont(h.1, h.2)).collect();
         if !cs.is_empty() {
-            n.insert("backwardation_share_pct".into(), fmt_num(Some(cs.iter().filter(|c| **c < 0.0).count() as f64 / cs.len() as f64 * 100.0), 1));
+            n.insert(
+                "backwardation_share_pct".into(),
+                fmt_num(
+                    Some(cs.iter().filter(|c| **c < 0.0).count() as f64 / cs.len() as f64 * 100.0),
+                    1,
+                ),
+            );
         }
         Ok(resp)
     }
@@ -217,7 +309,8 @@ mod tests {
 
     #[test]
     fn vx30_interpolates_between_the_first_two() {
-        assert_eq!(vx30(20.0, 10.0, Some(22.0), Some(40.0)), Some(20.0 * (10.0 / 30.0) + 22.0 * (20.0 / 30.0)));
+        let x = vx30(20.0, 10.0, Some(22.0), Some(40.0)).unwrap();
+        assert!((x - (20.0 / 3.0 + 44.0 / 3.0)).abs() < 1e-9);
         assert_eq!(vx30(20.0, 35.0, None, None), Some(20.0));
         assert_eq!(vx30(20.0, 10.0, None, None), None);
     }
