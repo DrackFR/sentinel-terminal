@@ -17,7 +17,8 @@ CATALOG: list[tuple[str, str, list[tuple[str, tuple[str, ...]]]]] = [
     (
         "Core & Navigation",
         "CoreNavigation",
-        [(c, ()) for c in ("CMD", "WS", "HELP", "SET", "KEYS", "CONNECT", "ENT", "SECF", "AL", "NOTE", "CALC", "CHANGE")],
+        [(c, ()) for c in ("CMD", "WS", "HELP", "SET", "KEYS", "CONNECT", "ENT", "SECF", "AL", "NOTE", "CALC", "CHANGE",
+                                   "FAV", "RTN", "SNAP", "CLOCK", "IMPORT", "XL", "FLDS", "HOME", "TV", "IB", "MT5")],
     ),
     (
         "Equities & Fundamentals",
@@ -26,6 +27,10 @@ CATALOG: list[tuple[str, str, list[tuple[str, tuple[str, ...]]]]] = [
             ("DES", ()), ("FA", ()), ("EQS", ()), ("ERN", ()), ("EM", ()), ("EE", ()),
             ("EEG", ()), ("CF", ()), ("HDS", ("OWN",)), ("ANR", ()), ("DVD", ("DIV",)), ("SI", ()),
             ("SPLC", ()), ("EVT", ()), ("GICS", ()), ("RA", ()), ("STAT", ()), ("KPI", ()),
+            ("SEGM", ()), ("OWNN", ()), ("COMP", ()), ("FDMT", ()), ("MGMT", ()), ("FH", ()), ("INS", ()),
+            ("FHLD", ()), ("FHLDU", ()), ("RELS", ()), ("IDS", ()), ("CNPJ", ()), ("RATG", ()), ("BANKS", ()),
+            ("GOVC", ()), ("CO2", ()), ("SKPI", ()), ("SETOR", ()), ("EST", ()), ("MODL", ()), ("ERNM", ()),
+            ("WACC", ()), ("DCF", ()), ("DCFMC", ()), ("FFLD", ()), ("SCORE", ()),
         ],
     ),
     (
@@ -34,6 +39,10 @@ CATALOG: list[tuple[str, str, list[tuple[str, tuple[str, ...]]]]] = [
         [
             ("G", ()), ("GIP", ("GIP5",)), ("GN", ()), ("HMS", ()), ("HP", ()),
             ("BETA", ()), ("HRH", ()), ("GV", ()), ("GR", ()), ("GG", ()), ("GRID", ()),
+            ("GLIB", ()), ("SEAS", ()), ("CIX", ()), ("CORR", ()), ("CORM", ()), ("REG", ()), ("SDIAG", ()),
+            ("DRAW", ()), ("VOLS", ()), ("ANOM", ()), ("EVTS", ()), ("FCST", ()), ("BENCH", ()), ("NEFIN", ()),
+            ("FAMA", ()), ("FCTR", ()), ("TSCR", ()), ("RRG", ()), ("RMAP", ()), ("REGM", ()), ("PAIR", ()),
+            ("HYPO", ()), ("OBT", ()),
         ],
     ),
     (
@@ -43,6 +52,11 @@ CATALOG: list[tuple[str, str, list[tuple[str, tuple[str, ...]]]]] = [
             ("QM", ()), ("WL", ()), ("FOCUS", ()), ("MOST", ("MOV",)), ("IMAP", ("HMAP",)),
             ("WEI", ()), ("WEIF", ()), ("MKT", ()), ("GC", ()), ("WIRP", ()), ("GTM", ()),
             ("MECO", ("ECO",)), ("CENB", ()), ("COT", ()), ("MAP", ()),
+            ("BRDTH", ()), ("GMM", ()), ("DSET", ()), ("FII", ()), ("FIIS", ()), ("FIIM", ()), ("FUND", ()),
+            ("FUNDS", ()), ("FFLOW", ()), ("FSCR", ()), ("FCOMP", ()), ("ICOMP", ()), ("MEMB", ()), ("CROWD", ()),
+            ("SWAP", ()), ("BOND", ()), ("TD", ()), ("DEB", ()), ("AUCT", ()), ("CRED", ()), ("CRPR", ()),
+            ("TERMP", ()), ("TRACE", ()), ("LIQ", ()), ("FLOW", ()), ("FEDS", ()), ("CYCL", ()), ("NOWC", ()),
+            ("WMA", ()), ("ECFC", ()), ("BECO", ()), ("FEDM", ()), ("ALT", ()), ("FORM", ()),
         ],
     ),
     (
@@ -51,6 +65,9 @@ CATALOG: list[tuple[str, str, list[tuple[str, tuple[str, ...]]]]] = [
         [
             ("OMON", ("VOMON",)), ("OVD", ()), ("OVME", ()), ("DOM", ()), ("TAS", ()),
             ("FX", ("FXIP", "FXG")), ("GLCO", ("CO",)), ("FG", ()), ("HYPE", ("PERP",)), ("CRYP", ()), ("ALLQ", ()),
+            ("COMM", ()), ("CT", ()), ("CFVL", ()), ("FUTOPT", ()), ("OPTA", ()), ("VXC", ()), ("DEFI", ()),
+            ("DVOL", ()), ("USD", ()), ("FXFC", ()), ("FXFM", ()), ("FRD", ()), ("BRMFX", ()), ("SDRV", ()),
+            ("YASQ", ()), ("CDSW", ()), ("SWPM", ()),
         ],
     ),
     (
@@ -59,6 +76,8 @@ CATALOG: list[tuple[str, str, list[tuple[str, tuple[str, ...]]]]] = [
         [
             ("N", ()), ("TOP", ()), ("TREND", ()), ("ECAL", ()), ("TRAN", ("CALL",)),
             ("IPO", ()), ("HALT", ()), ("POLY", ()), ("KALSHI", ()), ("GEO", ()),
+            ("MNA", ()), ("ALTD", ()), ("ATTN", ()), ("REGS", ()), ("SMF", ()), ("BI", ()), ("BNEF", ()),
+            ("NSIG", ()), ("ALRT", ()),
         ],
     ),
     (
@@ -67,10 +86,12 @@ CATALOG: list[tuple[str, str, list[tuple[str, tuple[str, ...]]]]] = [
         [
             ("QNT", ()), ("WIDGETS", ()), ("NASK", ()), ("MATRIX", ()),
             ("KPI_EXT", ()), ("MCP", ()), ("PORT", ("PRTU",)), ("JRNL", ()),
+            ("ALOC", ()), ("VTGT", ()), ("PLAN", ()), ("LOOK", ()), ("RMSI", ()), ("RMST", ()), ("UDF", ()),
+            ("AIOD", ()), ("BRIEF", ()), ("WATCH", ()), ("RPT", ()),
         ],
     ),
 ]
-EXPECTED_DOMAIN_TOTALS = [12, 18, 11, 15, 11, 10, 8]
+EXPECTED_DOMAIN_TOTALS = [23, 44, 34, 49, 28, 19, 19]
 # Pre-SPEC-0011 names of the 7th domain (BQuant -> SQuant rename); both resolve to the same domain.
 DOMAIN_ALIASES = {"BQuantAiCockpit": "SQuantAiCockpit", "BQuant & AI Cockpit": "SQuant & AI Cockpit"}
 

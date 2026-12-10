@@ -1,6 +1,6 @@
-//! Static descriptor catalog of the 85 canonical Sentinel terminal commands.
+//! Static descriptor catalog of the 216 canonical Sentinel terminal commands.
 //!
-//! The catalog spans 7 domains (`12 + 18 + 11 + 15 + 11 + 10 + 8 = 85`; `GRID` joined Charting in SPEC-0021 A3; `CRYP` and `CENB` joined in A4). Every entry
+//! The catalog spans 7 domains (`23 + 44 + 34 + 49 + 28 + 19 + 19 = 216`; `GRID` joined Charting in SPEC-0021 A3; `CRYP` and `CENB` joined in A4; 131 PersonalBB-parity codes joined in SPEC-0011 A9). Every entry
 //! takes its status from the Architect-owned table [`crate::command_status`]
 //! (`Planned` unless promoted there). The same catalog is
 //! mirrored by `tools/sentinel_progress.py`, which reconciles it against
@@ -171,6 +171,8 @@ const COT: &[AssetClass] = &[AssetClass::Cmd, AssetClass::Fut, AssetClass::Cur];
 const CUR_ONLY: &[AssetClass] = &[AssetClass::Cur];
 const COMMODITY: &[AssetClass] = &[AssetClass::Cmd, AssetClass::Fut];
 const CRYPTO: &[AssetClass] = &[AssetClass::Perp, AssetClass::Cc];
+const INDEX: &[AssetClass] = &[AssetClass::Idx, AssetClass::Etf];
+const BND_ONLY: &[AssetClass] = &[AssetClass::Bnd];
 
 use Domain::{
     ChartingQuantStats as CH, CoreNavigation as CN, DerivativesFxCryptoPerps as DX,
@@ -179,11 +181,11 @@ use Domain::{
 };
 
 /// Total number of canonical commands.
-pub const COMMAND_COUNT: usize = 85;
+pub const COMMAND_COUNT: usize = 216;
 
-/// The canonical 85-command catalog, grouped by domain in canonical order.
+/// The canonical 216-command catalog, grouped by domain in canonical order.
 pub const CANONICAL_COMMANDS: [CommandDescriptor; COMMAND_COUNT] = [
-    // 1. Core & Navigation (12)
+    // 1. Core & Navigation (23)
     entry("CMD", &[], CN, CommandScope::Global, NO_CLASSES),
     entry("WS", &[], CN, CommandScope::Global, NO_CLASSES),
     entry("HELP", &[], CN, CommandScope::Global, NO_CLASSES),
@@ -196,7 +198,18 @@ pub const CANONICAL_COMMANDS: [CommandDescriptor; COMMAND_COUNT] = [
     entry("NOTE", &[], CN, CommandScope::Global, NO_CLASSES),
     entry("CALC", &[], CN, CommandScope::Global, NO_CLASSES),
     entry("CHANGE", &[], CN, CommandScope::Global, NO_CLASSES),
-    // 2. Equities & Fundamentals (18)
+    entry("FAV", &[], CN, CommandScope::Global, NO_CLASSES),
+    entry("RTN", &[], CN, CommandScope::Global, NO_CLASSES),
+    entry("SNAP", &[], CN, CommandScope::Global, NO_CLASSES),
+    entry("CLOCK", &[], CN, CommandScope::Global, NO_CLASSES),
+    entry("IMPORT", &[], CN, CommandScope::Global, NO_CLASSES),
+    entry("XL", &[], CN, CommandScope::Global, NO_CLASSES),
+    entry("FLDS", &[], CN, CommandScope::Global, NO_CLASSES),
+    entry("HOME", &[], CN, CommandScope::Global, NO_CLASSES),
+    entry("TV", &[], CN, CommandScope::Global, NO_CLASSES),
+    entry("IB", &[], CN, CommandScope::Global, NO_CLASSES),
+    entry("MT5", &[], CN, CommandScope::Global, NO_CLASSES),
+    // 2. Equities & Fundamentals (44)
     entry("DES", &[], EQ, CommandScope::Security, PRICED),
     entry("FA", &[], EQ, CommandScope::Security, EQ_ONLY),
     entry("EQS", &[], EQ, CommandScope::Global, NO_CLASSES),
@@ -215,7 +228,33 @@ pub const CANONICAL_COMMANDS: [CommandDescriptor; COMMAND_COUNT] = [
     entry("RA", &[], EQ, CommandScope::Security, EQ_ONLY),
     entry("STAT", &[], EQ, CommandScope::Security, PRICED),
     entry("KPI", &[], EQ, CommandScope::Security, EQ_ONLY),
-    // 3. Charting & Quant Stats (11)
+    entry("SEGM", &[], EQ, CommandScope::Security, EQ_ONLY),
+    entry("OWNN", &[], EQ, CommandScope::Security, EQ_ONLY),
+    entry("COMP", &[], EQ, CommandScope::Either, EQ_ONLY),
+    entry("FDMT", &[], EQ, CommandScope::Either, EQ_ONLY),
+    entry("MGMT", &[], EQ, CommandScope::Security, EQ_ONLY),
+    entry("FH", &[], EQ, CommandScope::Security, EQ_ONLY),
+    entry("INS", &[], EQ, CommandScope::Security, EQ_ONLY),
+    entry("FHLD", &[], EQ, CommandScope::Security, EQ_ONLY),
+    entry("FHLDU", &[], EQ, CommandScope::Security, EQ_ONLY),
+    entry("RELS", &[], EQ, CommandScope::Security, EQ_ONLY),
+    entry("IDS", &[], EQ, CommandScope::Security, EQ_ONLY),
+    entry("CNPJ", &[], EQ, CommandScope::Security, EQ_ONLY),
+    entry("RATG", &[], EQ, CommandScope::Security, EQ_ONLY),
+    entry("BANKS", &[], EQ, CommandScope::Global, NO_CLASSES),
+    entry("GOVC", &[], EQ, CommandScope::Security, EQ_ONLY),
+    entry("CO2", &[], EQ, CommandScope::Security, EQ_ONLY),
+    entry("SKPI", &[], EQ, CommandScope::Either, EQ_ONLY),
+    entry("SETOR", &[], EQ, CommandScope::Either, EQ_ONLY),
+    entry("EST", &[], EQ, CommandScope::Security, EQ_ONLY),
+    entry("MODL", &[], EQ, CommandScope::Security, EQ_ONLY),
+    entry("ERNM", &[], EQ, CommandScope::Security, EQ_ONLY),
+    entry("WACC", &[], EQ, CommandScope::Security, EQ_ONLY),
+    entry("DCF", &[], EQ, CommandScope::Security, EQ_ONLY),
+    entry("DCFMC", &[], EQ, CommandScope::Security, EQ_ONLY),
+    entry("FFLD", &[], EQ, CommandScope::Security, EQ_ONLY),
+    entry("SCORE", &[], EQ, CommandScope::Security, EQ_ONLY),
+    // 3. Charting & Quant Stats (34)
     entry("G", &[], CH, CommandScope::Security, ANY),
     entry("GIP", &["GIP5"], CH, CommandScope::Security, PRICED),
     entry("GN", &[], CH, CommandScope::Security, PRICED),
@@ -227,7 +266,30 @@ pub const CANONICAL_COMMANDS: [CommandDescriptor; COMMAND_COUNT] = [
     entry("GR", &[], CH, CommandScope::Security, ANY),
     entry("GG", &[], CH, CommandScope::Security, ANY),
     entry("GRID", &[], CH, CommandScope::Global, NO_CLASSES),
-    // 4. Market Surveillance & Macro (15)
+    entry("GLIB", &[], CH, CommandScope::Global, NO_CLASSES),
+    entry("SEAS", &[], CH, CommandScope::Security, PRICED),
+    entry("CIX", &[], CH, CommandScope::Global, NO_CLASSES),
+    entry("CORR", &[], CH, CommandScope::Either, PRICED),
+    entry("CORM", &[], CH, CommandScope::Global, NO_CLASSES),
+    entry("REG", &[], CH, CommandScope::Global, NO_CLASSES),
+    entry("SDIAG", &[], CH, CommandScope::Either, PRICED),
+    entry("DRAW", &[], CH, CommandScope::Either, PRICED),
+    entry("VOLS", &[], CH, CommandScope::Either, PRICED),
+    entry("ANOM", &[], CH, CommandScope::Global, NO_CLASSES),
+    entry("EVTS", &[], CH, CommandScope::Either, PRICED),
+    entry("FCST", &[], CH, CommandScope::Either, ANY),
+    entry("BENCH", &[], CH, CommandScope::Global, NO_CLASSES),
+    entry("NEFIN", &[], CH, CommandScope::Global, NO_CLASSES),
+    entry("FAMA", &[], CH, CommandScope::Global, NO_CLASSES),
+    entry("FCTR", &[], CH, CommandScope::Global, NO_CLASSES),
+    entry("TSCR", &[], CH, CommandScope::Global, NO_CLASSES),
+    entry("RRG", &[], CH, CommandScope::Global, NO_CLASSES),
+    entry("RMAP", &[], CH, CommandScope::Global, NO_CLASSES),
+    entry("REGM", &[], CH, CommandScope::Either, PRICED),
+    entry("PAIR", &[], CH, CommandScope::Either, PRICED),
+    entry("HYPO", &[], CH, CommandScope::Global, NO_CLASSES),
+    entry("OBT", &[], CH, CommandScope::Security, EQ_ETF),
+    // 4. Market Surveillance & Macro (49)
     entry("QM", &[], MS, CommandScope::Either, PRICED),
     entry("WL", &[], MS, CommandScope::Global, NO_CLASSES),
     entry("FOCUS", &[], MS, CommandScope::Global, NO_CLASSES),
@@ -243,7 +305,41 @@ pub const CANONICAL_COMMANDS: [CommandDescriptor; COMMAND_COUNT] = [
     entry("CENB", &[], MS, CommandScope::Global, NO_CLASSES),
     entry("COT", &[], MS, CommandScope::Security, COT),
     entry("MAP", &[], MS, CommandScope::Global, NO_CLASSES),
-    // 5. Derivatives, FX & Crypto/Perps (11)
+    entry("BRDTH", &[], MS, CommandScope::Global, NO_CLASSES),
+    entry("GMM", &[], MS, CommandScope::Global, NO_CLASSES),
+    entry("DSET", &[], MS, CommandScope::Global, NO_CLASSES),
+    entry("FII", &[], MS, CommandScope::Security, EQ_ETF),
+    entry("FIIS", &[], MS, CommandScope::Global, NO_CLASSES),
+    entry("FIIM", &[], MS, CommandScope::Either, EQ_ETF),
+    entry("FUND", &[], MS, CommandScope::Security, EQ_ETF),
+    entry("FUNDS", &[], MS, CommandScope::Global, NO_CLASSES),
+    entry("FFLOW", &[], MS, CommandScope::Global, NO_CLASSES),
+    entry("FSCR", &[], MS, CommandScope::Global, NO_CLASSES),
+    entry("FCOMP", &[], MS, CommandScope::Security, EQ_ETF),
+    entry("ICOMP", &[], MS, CommandScope::Either, INDEX),
+    entry("MEMB", &[], MS, CommandScope::Either, INDEX),
+    entry("CROWD", &[], MS, CommandScope::Either, EQ_ONLY),
+    entry("SWAP", &[], MS, CommandScope::Global, NO_CLASSES),
+    entry("BOND", &[], MS, CommandScope::Either, BND_ONLY),
+    entry("TD", &[], MS, CommandScope::Global, NO_CLASSES),
+    entry("DEB", &[], MS, CommandScope::Global, NO_CLASSES),
+    entry("AUCT", &[], MS, CommandScope::Global, NO_CLASSES),
+    entry("CRED", &[], MS, CommandScope::Global, NO_CLASSES),
+    entry("CRPR", &[], MS, CommandScope::Global, NO_CLASSES),
+    entry("TERMP", &[], MS, CommandScope::Global, NO_CLASSES),
+    entry("TRACE", &[], MS, CommandScope::Global, NO_CLASSES),
+    entry("LIQ", &[], MS, CommandScope::Global, NO_CLASSES),
+    entry("FLOW", &[], MS, CommandScope::Global, NO_CLASSES),
+    entry("FEDS", &[], MS, CommandScope::Global, NO_CLASSES),
+    entry("CYCL", &[], MS, CommandScope::Global, NO_CLASSES),
+    entry("NOWC", &[], MS, CommandScope::Global, NO_CLASSES),
+    entry("WMA", &[], MS, CommandScope::Global, NO_CLASSES),
+    entry("ECFC", &[], MS, CommandScope::Global, NO_CLASSES),
+    entry("BECO", &[], MS, CommandScope::Global, NO_CLASSES),
+    entry("FEDM", &[], MS, CommandScope::Global, NO_CLASSES),
+    entry("ALT", &[], MS, CommandScope::Global, NO_CLASSES),
+    entry("FORM", &[], MS, CommandScope::Global, NO_CLASSES),
+    // 5. Derivatives, FX & Crypto/Perps (28)
     entry("OMON", &["VOMON"], DX, CommandScope::Security, OPT_LIKE),
     entry("OVD", &[], DX, CommandScope::Security, OPT_LIKE),
     entry("OVME", &[], DX, CommandScope::Security, OPT_LIKE),
@@ -255,7 +351,24 @@ pub const CANONICAL_COMMANDS: [CommandDescriptor; COMMAND_COUNT] = [
     entry("HYPE", &["PERP"], DX, CommandScope::Security, CRYPTO),
     entry("CRYP", &[], DX, CommandScope::Global, NO_CLASSES),
     entry("ALLQ", &[], DX, CommandScope::Security, PRICED),
-    // 6. News, Events & Predictions (10)
+    entry("COMM", &[], DX, CommandScope::Global, NO_CLASSES),
+    entry("CT", &[], DX, CommandScope::Security, COMMODITY),
+    entry("CFVL", &[], DX, CommandScope::Either, COMMODITY),
+    entry("FUTOPT", &[], DX, CommandScope::Security, COMMODITY),
+    entry("OPTA", &[], DX, CommandScope::Security, OPT_LIKE),
+    entry("VXC", &[], DX, CommandScope::Global, NO_CLASSES),
+    entry("DEFI", &[], DX, CommandScope::Global, NO_CLASSES),
+    entry("DVOL", &[], DX, CommandScope::Either, CRYPTO),
+    entry("USD", &[], DX, CommandScope::Global, NO_CLASSES),
+    entry("FXFC", &[], DX, CommandScope::Either, CUR_ONLY),
+    entry("FXFM", &[], DX, CommandScope::Either, CUR_ONLY),
+    entry("FRD", &[], DX, CommandScope::Either, CUR_ONLY),
+    entry("BRMFX", &[], DX, CommandScope::Global, NO_CLASSES),
+    entry("SDRV", &[], DX, CommandScope::Global, NO_CLASSES),
+    entry("YASQ", &[], DX, CommandScope::Security, BND_ONLY),
+    entry("CDSW", &[], DX, CommandScope::Global, NO_CLASSES),
+    entry("SWPM", &[], DX, CommandScope::Global, NO_CLASSES),
+    // 6. News, Events & Predictions (19)
     entry("N", &[], NE, CommandScope::Either, ANY),
     entry("TOP", &[], NE, CommandScope::Global, NO_CLASSES),
     entry("TREND", &[], NE, CommandScope::Either, ANY),
@@ -266,7 +379,16 @@ pub const CANONICAL_COMMANDS: [CommandDescriptor; COMMAND_COUNT] = [
     entry("POLY", &[], NE, CommandScope::Global, NO_CLASSES),
     entry("KALSHI", &[], NE, CommandScope::Global, NO_CLASSES),
     entry("GEO", &[], NE, CommandScope::Global, NO_CLASSES),
-    // 7. SQuant & AI Cockpit (8)
+    entry("MNA", &[], NE, CommandScope::Global, NO_CLASSES),
+    entry("ALTD", &[], NE, CommandScope::Security, EQ_ONLY),
+    entry("ATTN", &[], NE, CommandScope::Either, EQ_ONLY),
+    entry("REGS", &[], NE, CommandScope::Global, NO_CLASSES),
+    entry("SMF", &[], NE, CommandScope::Global, NO_CLASSES),
+    entry("BI", &[], NE, CommandScope::Global, NO_CLASSES),
+    entry("BNEF", &[], NE, CommandScope::Global, NO_CLASSES),
+    entry("NSIG", &[], NE, CommandScope::Either, EQ_ONLY),
+    entry("ALRT", &[], NE, CommandScope::Global, NO_CLASSES),
+    // 7. SQuant & AI Cockpit (19)
     entry("QNT", &[], SQ, CommandScope::Global, NO_CLASSES),
     entry("WIDGETS", &[], SQ, CommandScope::Global, NO_CLASSES),
     entry("NASK", &[], SQ, CommandScope::Global, NO_CLASSES),
@@ -275,6 +397,17 @@ pub const CANONICAL_COMMANDS: [CommandDescriptor; COMMAND_COUNT] = [
     entry("MCP", &[], SQ, CommandScope::Global, NO_CLASSES),
     entry("PORT", &["PRTU"], SQ, CommandScope::Global, NO_CLASSES),
     entry("JRNL", &[], SQ, CommandScope::Global, NO_CLASSES),
+    entry("ALOC", &[], SQ, CommandScope::Global, NO_CLASSES),
+    entry("VTGT", &[], SQ, CommandScope::Global, NO_CLASSES),
+    entry("PLAN", &[], SQ, CommandScope::Global, NO_CLASSES),
+    entry("LOOK", &[], SQ, CommandScope::Global, NO_CLASSES),
+    entry("RMSI", &[], SQ, CommandScope::Global, NO_CLASSES),
+    entry("RMST", &[], SQ, CommandScope::Security, EQ_ONLY),
+    entry("UDF", &[], SQ, CommandScope::Either, EQ_ONLY),
+    entry("AIOD", &[], SQ, CommandScope::Security, EQ_ONLY),
+    entry("BRIEF", &[], SQ, CommandScope::Global, NO_CLASSES),
+    entry("WATCH", &[], SQ, CommandScope::Global, NO_CLASSES),
+    entry("RPT", &[], SQ, CommandScope::Either, EQ_ONLY),
 ];
 
 /// Returns the full catalog.
@@ -518,16 +651,16 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn catalog_has_exactly_82_unique_canonical_commands() {
-        assert_eq!(CANONICAL_COMMANDS.len(), 85);
+    fn catalog_has_exactly_216_unique_canonical_commands() {
+        assert_eq!(CANONICAL_COMMANDS.len(), 216);
         let codes: HashSet<&str> = CANONICAL_COMMANDS.iter().map(|cmd| cmd.code).collect();
-        assert_eq!(codes.len(), 85, "duplicate canonical command codes");
+        assert_eq!(codes.len(), 216, "duplicate canonical command codes");
     }
 
     #[test]
     fn domain_counts_match_canonical_split() {
         let counts: Vec<usize> = Domain::ALL.iter().map(|d| count_in_domain(*d)).collect();
-        assert_eq!(counts, vec![12, 18, 11, 15, 11, 10, 8]);
+        assert_eq!(counts, vec![23, 44, 34, 49, 28, 19, 19]);
         assert_eq!(counts.iter().sum::<usize>(), COMMAND_COUNT);
     }
 

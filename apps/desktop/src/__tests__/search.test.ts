@@ -3,7 +3,7 @@ import { COMMANDS } from "../command-bar/catalog";
 import { analyzeInput, suggest, fuzzyScore } from "../command-bar/search";
 import { MOCK_SYMBOLS, MOCK_SYMBOL_COUNT, lookupSymbol, mockFigi } from "../command-bar/symbols";
 
-function codes(input: string, limit = 85): string[] {
+function codes(input: string, limit = 216): string[] {
   return suggest(input, limit).flatMap((s) => (s.kind === "command" ? [s.command.code] : []));
 }
 
@@ -18,7 +18,8 @@ describe("fuzzy ranking", () => {
   });
 
   it("matches aliases", () => {
-    expect(codes("own")[0]).toBe("HDS");
+    // SPEC-0020 A1: a code prefix (OWNN, 898) outranks an exact alias (OWN, 850), as GARCH outranks G.
+    expect(codes("own").slice(0, 2)).toEqual(["OWNN", "HDS"]);
     expect(codes("prtu")[0]).toBe("PORT");
     expect(codes("fxg")[0]).toBe("FX");
   });

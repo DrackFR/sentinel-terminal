@@ -1,4 +1,4 @@
-//! Compile-time registry of the 85 canonical commands.
+//! Compile-time registry of the 216 canonical commands.
 //!
 //! Every canonical command is registered **exactly once** through the validated
 //! `#[sentinel_cmd]` attribute, which `tools/sentinel_progress.py` scans statically to
@@ -10,7 +10,7 @@
 //! [`crate::commands::CANONICAL_COMMANDS`] takes every status from the single
 //! Architect-owned table [`crate::command_status::PROMOTIONS`] (`Planned` when absent).
 //! The `status = "..."` literals below stay because the progress dashboard scans them;
-//! the `registry_has_82_unique_codes_matching_the_catalog` test turns any drift between
+//! the `registry_has_216_unique_codes_matching_the_catalog` test turns any drift between
 //! the two into a test failure.
 //!
 //! **Promotion procedure (Architect only):** one commit that changes exactly two coupled
@@ -69,6 +69,39 @@ pub struct Calc;
 #[sentinel_cmd(code = "CHANGE", domain = "CoreNavigation", status = "Implemented")]
 pub struct Change;
 
+#[sentinel_cmd(code = "FAV", domain = "CoreNavigation", status = "Planned")]
+pub struct Fav;
+
+#[sentinel_cmd(code = "RTN", domain = "CoreNavigation", status = "Planned")]
+pub struct Rtn;
+
+#[sentinel_cmd(code = "SNAP", domain = "CoreNavigation", status = "Planned")]
+pub struct Snap;
+
+#[sentinel_cmd(code = "CLOCK", domain = "CoreNavigation", status = "Planned")]
+pub struct Clock;
+
+#[sentinel_cmd(code = "IMPORT", domain = "CoreNavigation", status = "Planned")]
+pub struct Import;
+
+#[sentinel_cmd(code = "XL", domain = "CoreNavigation", status = "Planned")]
+pub struct Xl;
+
+#[sentinel_cmd(code = "FLDS", domain = "CoreNavigation", status = "Planned")]
+pub struct Flds;
+
+#[sentinel_cmd(code = "HOME", domain = "CoreNavigation", status = "Planned")]
+pub struct Home;
+
+#[sentinel_cmd(code = "TV", domain = "CoreNavigation", status = "Planned")]
+pub struct Tv;
+
+#[sentinel_cmd(code = "IB", domain = "CoreNavigation", status = "Planned")]
+pub struct Ib;
+
+#[sentinel_cmd(code = "MT5", domain = "CoreNavigation", status = "Planned")]
+pub struct Mt5;
+
 #[sentinel_cmd(code = "DES", domain = "EquitiesFundamentals", status = "Implemented")]
 pub struct Des;
 
@@ -123,6 +156,84 @@ pub struct Stat;
 #[sentinel_cmd(code = "KPI", domain = "EquitiesFundamentals", status = "Implemented")]
 pub struct Kpi;
 
+#[sentinel_cmd(code = "SEGM", domain = "EquitiesFundamentals", status = "Planned")]
+pub struct Segm;
+
+#[sentinel_cmd(code = "OWNN", domain = "EquitiesFundamentals", status = "Planned")]
+pub struct Ownn;
+
+#[sentinel_cmd(code = "COMP", domain = "EquitiesFundamentals", status = "Planned")]
+pub struct Comp;
+
+#[sentinel_cmd(code = "FDMT", domain = "EquitiesFundamentals", status = "Planned")]
+pub struct Fdmt;
+
+#[sentinel_cmd(code = "MGMT", domain = "EquitiesFundamentals", status = "Planned")]
+pub struct Mgmt;
+
+#[sentinel_cmd(code = "FH", domain = "EquitiesFundamentals", status = "Planned")]
+pub struct Fh;
+
+#[sentinel_cmd(code = "INS", domain = "EquitiesFundamentals", status = "Planned")]
+pub struct Ins;
+
+#[sentinel_cmd(code = "FHLD", domain = "EquitiesFundamentals", status = "Planned")]
+pub struct Fhld;
+
+#[sentinel_cmd(code = "FHLDU", domain = "EquitiesFundamentals", status = "Planned")]
+pub struct Fhldu;
+
+#[sentinel_cmd(code = "RELS", domain = "EquitiesFundamentals", status = "Planned")]
+pub struct Rels;
+
+#[sentinel_cmd(code = "IDS", domain = "EquitiesFundamentals", status = "Planned")]
+pub struct Ids;
+
+#[sentinel_cmd(code = "CNPJ", domain = "EquitiesFundamentals", status = "Planned")]
+pub struct Cnpj;
+
+#[sentinel_cmd(code = "RATG", domain = "EquitiesFundamentals", status = "Planned")]
+pub struct Ratg;
+
+#[sentinel_cmd(code = "BANKS", domain = "EquitiesFundamentals", status = "Planned")]
+pub struct Banks;
+
+#[sentinel_cmd(code = "GOVC", domain = "EquitiesFundamentals", status = "Planned")]
+pub struct Govc;
+
+#[sentinel_cmd(code = "CO2", domain = "EquitiesFundamentals", status = "Planned")]
+pub struct Co2;
+
+#[sentinel_cmd(code = "SKPI", domain = "EquitiesFundamentals", status = "Planned")]
+pub struct Skpi;
+
+#[sentinel_cmd(code = "SETOR", domain = "EquitiesFundamentals", status = "Planned")]
+pub struct Setor;
+
+#[sentinel_cmd(code = "EST", domain = "EquitiesFundamentals", status = "Planned")]
+pub struct Est;
+
+#[sentinel_cmd(code = "MODL", domain = "EquitiesFundamentals", status = "Planned")]
+pub struct Modl;
+
+#[sentinel_cmd(code = "ERNM", domain = "EquitiesFundamentals", status = "Planned")]
+pub struct Ernm;
+
+#[sentinel_cmd(code = "WACC", domain = "EquitiesFundamentals", status = "Planned")]
+pub struct Wacc;
+
+#[sentinel_cmd(code = "DCF", domain = "EquitiesFundamentals", status = "Planned")]
+pub struct Dcf;
+
+#[sentinel_cmd(code = "DCFMC", domain = "EquitiesFundamentals", status = "Planned")]
+pub struct Dcfmc;
+
+#[sentinel_cmd(code = "FFLD", domain = "EquitiesFundamentals", status = "Planned")]
+pub struct Ffld;
+
+#[sentinel_cmd(code = "SCORE", domain = "EquitiesFundamentals", status = "Planned")]
+pub struct Score;
+
 #[sentinel_cmd(code = "G", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct G;
 
@@ -155,6 +266,75 @@ pub struct Gg;
 
 #[sentinel_cmd(code = "GRID", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Grid;
+
+#[sentinel_cmd(code = "GLIB", domain = "ChartingQuantStats", status = "Planned")]
+pub struct Glib;
+
+#[sentinel_cmd(code = "SEAS", domain = "ChartingQuantStats", status = "Planned")]
+pub struct Seas;
+
+#[sentinel_cmd(code = "CIX", domain = "ChartingQuantStats", status = "Planned")]
+pub struct Cix;
+
+#[sentinel_cmd(code = "CORR", domain = "ChartingQuantStats", status = "Planned")]
+pub struct Corr;
+
+#[sentinel_cmd(code = "CORM", domain = "ChartingQuantStats", status = "Planned")]
+pub struct Corm;
+
+#[sentinel_cmd(code = "REG", domain = "ChartingQuantStats", status = "Planned")]
+pub struct Reg;
+
+#[sentinel_cmd(code = "SDIAG", domain = "ChartingQuantStats", status = "Planned")]
+pub struct Sdiag;
+
+#[sentinel_cmd(code = "DRAW", domain = "ChartingQuantStats", status = "Planned")]
+pub struct Draw;
+
+#[sentinel_cmd(code = "VOLS", domain = "ChartingQuantStats", status = "Planned")]
+pub struct Vols;
+
+#[sentinel_cmd(code = "ANOM", domain = "ChartingQuantStats", status = "Planned")]
+pub struct Anom;
+
+#[sentinel_cmd(code = "EVTS", domain = "ChartingQuantStats", status = "Planned")]
+pub struct Evts;
+
+#[sentinel_cmd(code = "FCST", domain = "ChartingQuantStats", status = "Planned")]
+pub struct Fcst;
+
+#[sentinel_cmd(code = "BENCH", domain = "ChartingQuantStats", status = "Planned")]
+pub struct Bench;
+
+#[sentinel_cmd(code = "NEFIN", domain = "ChartingQuantStats", status = "Planned")]
+pub struct Nefin;
+
+#[sentinel_cmd(code = "FAMA", domain = "ChartingQuantStats", status = "Planned")]
+pub struct Fama;
+
+#[sentinel_cmd(code = "FCTR", domain = "ChartingQuantStats", status = "Planned")]
+pub struct Fctr;
+
+#[sentinel_cmd(code = "TSCR", domain = "ChartingQuantStats", status = "Planned")]
+pub struct Tscr;
+
+#[sentinel_cmd(code = "RRG", domain = "ChartingQuantStats", status = "Planned")]
+pub struct Rrg;
+
+#[sentinel_cmd(code = "RMAP", domain = "ChartingQuantStats", status = "Planned")]
+pub struct Rmap;
+
+#[sentinel_cmd(code = "REGM", domain = "ChartingQuantStats", status = "Planned")]
+pub struct Regm;
+
+#[sentinel_cmd(code = "PAIR", domain = "ChartingQuantStats", status = "Planned")]
+pub struct Pair;
+
+#[sentinel_cmd(code = "HYPO", domain = "ChartingQuantStats", status = "Planned")]
+pub struct Hypo;
+
+#[sentinel_cmd(code = "OBT", domain = "ChartingQuantStats", status = "Planned")]
+pub struct Obt;
 
 #[sentinel_cmd(
     code = "QM",
@@ -237,6 +417,108 @@ pub struct Cot;
 #[sentinel_cmd(code = "MAP", domain = "MarketSurveillanceMacro", status = "Planned")]
 pub struct Map;
 
+#[sentinel_cmd(code = "BRDTH", domain = "MarketSurveillanceMacro", status = "Planned")]
+pub struct Brdth;
+
+#[sentinel_cmd(code = "GMM", domain = "MarketSurveillanceMacro", status = "Planned")]
+pub struct Gmm;
+
+#[sentinel_cmd(code = "DSET", domain = "MarketSurveillanceMacro", status = "Planned")]
+pub struct Dset;
+
+#[sentinel_cmd(code = "FII", domain = "MarketSurveillanceMacro", status = "Planned")]
+pub struct Fii;
+
+#[sentinel_cmd(code = "FIIS", domain = "MarketSurveillanceMacro", status = "Planned")]
+pub struct Fiis;
+
+#[sentinel_cmd(code = "FIIM", domain = "MarketSurveillanceMacro", status = "Planned")]
+pub struct Fiim;
+
+#[sentinel_cmd(code = "FUND", domain = "MarketSurveillanceMacro", status = "Planned")]
+pub struct Fund;
+
+#[sentinel_cmd(code = "FUNDS", domain = "MarketSurveillanceMacro", status = "Planned")]
+pub struct Funds;
+
+#[sentinel_cmd(code = "FFLOW", domain = "MarketSurveillanceMacro", status = "Planned")]
+pub struct Fflow;
+
+#[sentinel_cmd(code = "FSCR", domain = "MarketSurveillanceMacro", status = "Planned")]
+pub struct Fscr;
+
+#[sentinel_cmd(code = "FCOMP", domain = "MarketSurveillanceMacro", status = "Planned")]
+pub struct Fcomp;
+
+#[sentinel_cmd(code = "ICOMP", domain = "MarketSurveillanceMacro", status = "Planned")]
+pub struct Icomp;
+
+#[sentinel_cmd(code = "MEMB", domain = "MarketSurveillanceMacro", status = "Planned")]
+pub struct Memb;
+
+#[sentinel_cmd(code = "CROWD", domain = "MarketSurveillanceMacro", status = "Planned")]
+pub struct Crowd;
+
+#[sentinel_cmd(code = "SWAP", domain = "MarketSurveillanceMacro", status = "Planned")]
+pub struct Swap;
+
+#[sentinel_cmd(code = "BOND", domain = "MarketSurveillanceMacro", status = "Planned")]
+pub struct Bond;
+
+#[sentinel_cmd(code = "TD", domain = "MarketSurveillanceMacro", status = "Planned")]
+pub struct Td;
+
+#[sentinel_cmd(code = "DEB", domain = "MarketSurveillanceMacro", status = "Planned")]
+pub struct Deb;
+
+#[sentinel_cmd(code = "AUCT", domain = "MarketSurveillanceMacro", status = "Planned")]
+pub struct Auct;
+
+#[sentinel_cmd(code = "CRED", domain = "MarketSurveillanceMacro", status = "Planned")]
+pub struct Cred;
+
+#[sentinel_cmd(code = "CRPR", domain = "MarketSurveillanceMacro", status = "Planned")]
+pub struct Crpr;
+
+#[sentinel_cmd(code = "TERMP", domain = "MarketSurveillanceMacro", status = "Planned")]
+pub struct Termp;
+
+#[sentinel_cmd(code = "TRACE", domain = "MarketSurveillanceMacro", status = "Planned")]
+pub struct Trace;
+
+#[sentinel_cmd(code = "LIQ", domain = "MarketSurveillanceMacro", status = "Planned")]
+pub struct Liq;
+
+#[sentinel_cmd(code = "FLOW", domain = "MarketSurveillanceMacro", status = "Planned")]
+pub struct Flow;
+
+#[sentinel_cmd(code = "FEDS", domain = "MarketSurveillanceMacro", status = "Planned")]
+pub struct Feds;
+
+#[sentinel_cmd(code = "CYCL", domain = "MarketSurveillanceMacro", status = "Planned")]
+pub struct Cycl;
+
+#[sentinel_cmd(code = "NOWC", domain = "MarketSurveillanceMacro", status = "Planned")]
+pub struct Nowc;
+
+#[sentinel_cmd(code = "WMA", domain = "MarketSurveillanceMacro", status = "Planned")]
+pub struct Wma;
+
+#[sentinel_cmd(code = "ECFC", domain = "MarketSurveillanceMacro", status = "Planned")]
+pub struct Ecfc;
+
+#[sentinel_cmd(code = "BECO", domain = "MarketSurveillanceMacro", status = "Planned")]
+pub struct Beco;
+
+#[sentinel_cmd(code = "FEDM", domain = "MarketSurveillanceMacro", status = "Planned")]
+pub struct Fedm;
+
+#[sentinel_cmd(code = "ALT", domain = "MarketSurveillanceMacro", status = "Planned")]
+pub struct Alt;
+
+#[sentinel_cmd(code = "FORM", domain = "MarketSurveillanceMacro", status = "Planned")]
+pub struct Form;
+
 #[sentinel_cmd(
     code = "OMON",
     domain = "DerivativesFxCryptoPerps",
@@ -310,6 +592,65 @@ pub struct Cryp;
 )]
 pub struct Allq;
 
+#[sentinel_cmd(code = "COMM", domain = "DerivativesFxCryptoPerps", status = "Planned")]
+pub struct Comm;
+
+#[sentinel_cmd(code = "CT", domain = "DerivativesFxCryptoPerps", status = "Planned")]
+pub struct Ct;
+
+#[sentinel_cmd(code = "CFVL", domain = "DerivativesFxCryptoPerps", status = "Planned")]
+pub struct Cfvl;
+
+#[sentinel_cmd(
+    code = "FUTOPT",
+    domain = "DerivativesFxCryptoPerps",
+    status = "Planned"
+)]
+pub struct Futopt;
+
+#[sentinel_cmd(code = "OPTA", domain = "DerivativesFxCryptoPerps", status = "Planned")]
+pub struct Opta;
+
+#[sentinel_cmd(code = "VXC", domain = "DerivativesFxCryptoPerps", status = "Planned")]
+pub struct Vxc;
+
+#[sentinel_cmd(code = "DEFI", domain = "DerivativesFxCryptoPerps", status = "Planned")]
+pub struct Defi;
+
+#[sentinel_cmd(code = "DVOL", domain = "DerivativesFxCryptoPerps", status = "Planned")]
+pub struct Dvol;
+
+#[sentinel_cmd(code = "USD", domain = "DerivativesFxCryptoPerps", status = "Planned")]
+pub struct Usd;
+
+#[sentinel_cmd(code = "FXFC", domain = "DerivativesFxCryptoPerps", status = "Planned")]
+pub struct Fxfc;
+
+#[sentinel_cmd(code = "FXFM", domain = "DerivativesFxCryptoPerps", status = "Planned")]
+pub struct Fxfm;
+
+#[sentinel_cmd(code = "FRD", domain = "DerivativesFxCryptoPerps", status = "Planned")]
+pub struct Frd;
+
+#[sentinel_cmd(
+    code = "BRMFX",
+    domain = "DerivativesFxCryptoPerps",
+    status = "Planned"
+)]
+pub struct Brmfx;
+
+#[sentinel_cmd(code = "SDRV", domain = "DerivativesFxCryptoPerps", status = "Planned")]
+pub struct Sdrv;
+
+#[sentinel_cmd(code = "YASQ", domain = "DerivativesFxCryptoPerps", status = "Planned")]
+pub struct Yasq;
+
+#[sentinel_cmd(code = "CDSW", domain = "DerivativesFxCryptoPerps", status = "Planned")]
+pub struct Cdsw;
+
+#[sentinel_cmd(code = "SWPM", domain = "DerivativesFxCryptoPerps", status = "Planned")]
+pub struct Swpm;
+
 #[sentinel_cmd(code = "N", domain = "NewsEventsPredictions", status = "Implemented")]
 pub struct N;
 
@@ -360,6 +701,33 @@ pub struct Kalshi;
 #[sentinel_cmd(code = "GEO", domain = "NewsEventsPredictions", status = "Planned")]
 pub struct Geo;
 
+#[sentinel_cmd(code = "MNA", domain = "NewsEventsPredictions", status = "Planned")]
+pub struct Mna;
+
+#[sentinel_cmd(code = "ALTD", domain = "NewsEventsPredictions", status = "Planned")]
+pub struct Altd;
+
+#[sentinel_cmd(code = "ATTN", domain = "NewsEventsPredictions", status = "Planned")]
+pub struct Attn;
+
+#[sentinel_cmd(code = "REGS", domain = "NewsEventsPredictions", status = "Planned")]
+pub struct Regs;
+
+#[sentinel_cmd(code = "SMF", domain = "NewsEventsPredictions", status = "Planned")]
+pub struct Smf;
+
+#[sentinel_cmd(code = "BI", domain = "NewsEventsPredictions", status = "Planned")]
+pub struct Bi;
+
+#[sentinel_cmd(code = "BNEF", domain = "NewsEventsPredictions", status = "Planned")]
+pub struct Bnef;
+
+#[sentinel_cmd(code = "NSIG", domain = "NewsEventsPredictions", status = "Planned")]
+pub struct Nsig;
+
+#[sentinel_cmd(code = "ALRT", domain = "NewsEventsPredictions", status = "Planned")]
+pub struct Alrt;
+
 #[sentinel_cmd(code = "QNT", domain = "SQuantAiCockpit", status = "Planned")]
 pub struct Qnt;
 
@@ -384,8 +752,41 @@ pub struct Port;
 #[sentinel_cmd(code = "JRNL", domain = "SQuantAiCockpit", status = "Planned")]
 pub struct Jrnl;
 
+#[sentinel_cmd(code = "ALOC", domain = "SQuantAiCockpit", status = "Planned")]
+pub struct Aloc;
+
+#[sentinel_cmd(code = "VTGT", domain = "SQuantAiCockpit", status = "Planned")]
+pub struct Vtgt;
+
+#[sentinel_cmd(code = "PLAN", domain = "SQuantAiCockpit", status = "Planned")]
+pub struct Plan;
+
+#[sentinel_cmd(code = "LOOK", domain = "SQuantAiCockpit", status = "Planned")]
+pub struct Look;
+
+#[sentinel_cmd(code = "RMSI", domain = "SQuantAiCockpit", status = "Planned")]
+pub struct Rmsi;
+
+#[sentinel_cmd(code = "RMST", domain = "SQuantAiCockpit", status = "Planned")]
+pub struct Rmst;
+
+#[sentinel_cmd(code = "UDF", domain = "SQuantAiCockpit", status = "Planned")]
+pub struct Udf;
+
+#[sentinel_cmd(code = "AIOD", domain = "SQuantAiCockpit", status = "Planned")]
+pub struct Aiod;
+
+#[sentinel_cmd(code = "BRIEF", domain = "SQuantAiCockpit", status = "Planned")]
+pub struct Brief;
+
+#[sentinel_cmd(code = "WATCH", domain = "SQuantAiCockpit", status = "Planned")]
+pub struct Watch;
+
+#[sentinel_cmd(code = "RPT", domain = "SQuantAiCockpit", status = "Planned")]
+pub struct Rpt;
+
 /// All registrations in canonical catalog order.
-pub const REGISTERED: [Registration; 85] = [
+pub const REGISTERED: [Registration; 216] = [
     Registration {
         code: Cmd::SENTINEL_CMD_CODE,
         domain: Cmd::SENTINEL_CMD_DOMAIN,
@@ -445,6 +846,61 @@ pub const REGISTERED: [Registration; 85] = [
         code: Change::SENTINEL_CMD_CODE,
         domain: Change::SENTINEL_CMD_DOMAIN,
         status: Change::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Fav::SENTINEL_CMD_CODE,
+        domain: Fav::SENTINEL_CMD_DOMAIN,
+        status: Fav::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Rtn::SENTINEL_CMD_CODE,
+        domain: Rtn::SENTINEL_CMD_DOMAIN,
+        status: Rtn::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Snap::SENTINEL_CMD_CODE,
+        domain: Snap::SENTINEL_CMD_DOMAIN,
+        status: Snap::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Clock::SENTINEL_CMD_CODE,
+        domain: Clock::SENTINEL_CMD_DOMAIN,
+        status: Clock::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Import::SENTINEL_CMD_CODE,
+        domain: Import::SENTINEL_CMD_DOMAIN,
+        status: Import::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Xl::SENTINEL_CMD_CODE,
+        domain: Xl::SENTINEL_CMD_DOMAIN,
+        status: Xl::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Flds::SENTINEL_CMD_CODE,
+        domain: Flds::SENTINEL_CMD_DOMAIN,
+        status: Flds::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Home::SENTINEL_CMD_CODE,
+        domain: Home::SENTINEL_CMD_DOMAIN,
+        status: Home::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Tv::SENTINEL_CMD_CODE,
+        domain: Tv::SENTINEL_CMD_DOMAIN,
+        status: Tv::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Ib::SENTINEL_CMD_CODE,
+        domain: Ib::SENTINEL_CMD_DOMAIN,
+        status: Ib::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Mt5::SENTINEL_CMD_CODE,
+        domain: Mt5::SENTINEL_CMD_DOMAIN,
+        status: Mt5::SENTINEL_CMD_STATUS,
     },
     Registration {
         code: Des::SENTINEL_CMD_CODE,
@@ -537,6 +993,136 @@ pub const REGISTERED: [Registration; 85] = [
         status: Kpi::SENTINEL_CMD_STATUS,
     },
     Registration {
+        code: Segm::SENTINEL_CMD_CODE,
+        domain: Segm::SENTINEL_CMD_DOMAIN,
+        status: Segm::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Ownn::SENTINEL_CMD_CODE,
+        domain: Ownn::SENTINEL_CMD_DOMAIN,
+        status: Ownn::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Comp::SENTINEL_CMD_CODE,
+        domain: Comp::SENTINEL_CMD_DOMAIN,
+        status: Comp::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Fdmt::SENTINEL_CMD_CODE,
+        domain: Fdmt::SENTINEL_CMD_DOMAIN,
+        status: Fdmt::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Mgmt::SENTINEL_CMD_CODE,
+        domain: Mgmt::SENTINEL_CMD_DOMAIN,
+        status: Mgmt::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Fh::SENTINEL_CMD_CODE,
+        domain: Fh::SENTINEL_CMD_DOMAIN,
+        status: Fh::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Ins::SENTINEL_CMD_CODE,
+        domain: Ins::SENTINEL_CMD_DOMAIN,
+        status: Ins::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Fhld::SENTINEL_CMD_CODE,
+        domain: Fhld::SENTINEL_CMD_DOMAIN,
+        status: Fhld::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Fhldu::SENTINEL_CMD_CODE,
+        domain: Fhldu::SENTINEL_CMD_DOMAIN,
+        status: Fhldu::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Rels::SENTINEL_CMD_CODE,
+        domain: Rels::SENTINEL_CMD_DOMAIN,
+        status: Rels::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Ids::SENTINEL_CMD_CODE,
+        domain: Ids::SENTINEL_CMD_DOMAIN,
+        status: Ids::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Cnpj::SENTINEL_CMD_CODE,
+        domain: Cnpj::SENTINEL_CMD_DOMAIN,
+        status: Cnpj::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Ratg::SENTINEL_CMD_CODE,
+        domain: Ratg::SENTINEL_CMD_DOMAIN,
+        status: Ratg::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Banks::SENTINEL_CMD_CODE,
+        domain: Banks::SENTINEL_CMD_DOMAIN,
+        status: Banks::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Govc::SENTINEL_CMD_CODE,
+        domain: Govc::SENTINEL_CMD_DOMAIN,
+        status: Govc::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Co2::SENTINEL_CMD_CODE,
+        domain: Co2::SENTINEL_CMD_DOMAIN,
+        status: Co2::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Skpi::SENTINEL_CMD_CODE,
+        domain: Skpi::SENTINEL_CMD_DOMAIN,
+        status: Skpi::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Setor::SENTINEL_CMD_CODE,
+        domain: Setor::SENTINEL_CMD_DOMAIN,
+        status: Setor::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Est::SENTINEL_CMD_CODE,
+        domain: Est::SENTINEL_CMD_DOMAIN,
+        status: Est::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Modl::SENTINEL_CMD_CODE,
+        domain: Modl::SENTINEL_CMD_DOMAIN,
+        status: Modl::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Ernm::SENTINEL_CMD_CODE,
+        domain: Ernm::SENTINEL_CMD_DOMAIN,
+        status: Ernm::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Wacc::SENTINEL_CMD_CODE,
+        domain: Wacc::SENTINEL_CMD_DOMAIN,
+        status: Wacc::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Dcf::SENTINEL_CMD_CODE,
+        domain: Dcf::SENTINEL_CMD_DOMAIN,
+        status: Dcf::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Dcfmc::SENTINEL_CMD_CODE,
+        domain: Dcfmc::SENTINEL_CMD_DOMAIN,
+        status: Dcfmc::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Ffld::SENTINEL_CMD_CODE,
+        domain: Ffld::SENTINEL_CMD_DOMAIN,
+        status: Ffld::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Score::SENTINEL_CMD_CODE,
+        domain: Score::SENTINEL_CMD_DOMAIN,
+        status: Score::SENTINEL_CMD_STATUS,
+    },
+    Registration {
         code: G::SENTINEL_CMD_CODE,
         domain: G::SENTINEL_CMD_DOMAIN,
         status: G::SENTINEL_CMD_STATUS,
@@ -590,6 +1176,121 @@ pub const REGISTERED: [Registration; 85] = [
         code: Grid::SENTINEL_CMD_CODE,
         domain: Grid::SENTINEL_CMD_DOMAIN,
         status: Grid::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Glib::SENTINEL_CMD_CODE,
+        domain: Glib::SENTINEL_CMD_DOMAIN,
+        status: Glib::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Seas::SENTINEL_CMD_CODE,
+        domain: Seas::SENTINEL_CMD_DOMAIN,
+        status: Seas::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Cix::SENTINEL_CMD_CODE,
+        domain: Cix::SENTINEL_CMD_DOMAIN,
+        status: Cix::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Corr::SENTINEL_CMD_CODE,
+        domain: Corr::SENTINEL_CMD_DOMAIN,
+        status: Corr::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Corm::SENTINEL_CMD_CODE,
+        domain: Corm::SENTINEL_CMD_DOMAIN,
+        status: Corm::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Reg::SENTINEL_CMD_CODE,
+        domain: Reg::SENTINEL_CMD_DOMAIN,
+        status: Reg::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Sdiag::SENTINEL_CMD_CODE,
+        domain: Sdiag::SENTINEL_CMD_DOMAIN,
+        status: Sdiag::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Draw::SENTINEL_CMD_CODE,
+        domain: Draw::SENTINEL_CMD_DOMAIN,
+        status: Draw::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Vols::SENTINEL_CMD_CODE,
+        domain: Vols::SENTINEL_CMD_DOMAIN,
+        status: Vols::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Anom::SENTINEL_CMD_CODE,
+        domain: Anom::SENTINEL_CMD_DOMAIN,
+        status: Anom::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Evts::SENTINEL_CMD_CODE,
+        domain: Evts::SENTINEL_CMD_DOMAIN,
+        status: Evts::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Fcst::SENTINEL_CMD_CODE,
+        domain: Fcst::SENTINEL_CMD_DOMAIN,
+        status: Fcst::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Bench::SENTINEL_CMD_CODE,
+        domain: Bench::SENTINEL_CMD_DOMAIN,
+        status: Bench::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Nefin::SENTINEL_CMD_CODE,
+        domain: Nefin::SENTINEL_CMD_DOMAIN,
+        status: Nefin::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Fama::SENTINEL_CMD_CODE,
+        domain: Fama::SENTINEL_CMD_DOMAIN,
+        status: Fama::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Fctr::SENTINEL_CMD_CODE,
+        domain: Fctr::SENTINEL_CMD_DOMAIN,
+        status: Fctr::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Tscr::SENTINEL_CMD_CODE,
+        domain: Tscr::SENTINEL_CMD_DOMAIN,
+        status: Tscr::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Rrg::SENTINEL_CMD_CODE,
+        domain: Rrg::SENTINEL_CMD_DOMAIN,
+        status: Rrg::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Rmap::SENTINEL_CMD_CODE,
+        domain: Rmap::SENTINEL_CMD_DOMAIN,
+        status: Rmap::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Regm::SENTINEL_CMD_CODE,
+        domain: Regm::SENTINEL_CMD_DOMAIN,
+        status: Regm::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Pair::SENTINEL_CMD_CODE,
+        domain: Pair::SENTINEL_CMD_DOMAIN,
+        status: Pair::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Hypo::SENTINEL_CMD_CODE,
+        domain: Hypo::SENTINEL_CMD_DOMAIN,
+        status: Hypo::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Obt::SENTINEL_CMD_CODE,
+        domain: Obt::SENTINEL_CMD_DOMAIN,
+        status: Obt::SENTINEL_CMD_STATUS,
     },
     Registration {
         code: Qm::SENTINEL_CMD_CODE,
@@ -667,6 +1368,176 @@ pub const REGISTERED: [Registration; 85] = [
         status: Map::SENTINEL_CMD_STATUS,
     },
     Registration {
+        code: Brdth::SENTINEL_CMD_CODE,
+        domain: Brdth::SENTINEL_CMD_DOMAIN,
+        status: Brdth::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Gmm::SENTINEL_CMD_CODE,
+        domain: Gmm::SENTINEL_CMD_DOMAIN,
+        status: Gmm::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Dset::SENTINEL_CMD_CODE,
+        domain: Dset::SENTINEL_CMD_DOMAIN,
+        status: Dset::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Fii::SENTINEL_CMD_CODE,
+        domain: Fii::SENTINEL_CMD_DOMAIN,
+        status: Fii::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Fiis::SENTINEL_CMD_CODE,
+        domain: Fiis::SENTINEL_CMD_DOMAIN,
+        status: Fiis::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Fiim::SENTINEL_CMD_CODE,
+        domain: Fiim::SENTINEL_CMD_DOMAIN,
+        status: Fiim::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Fund::SENTINEL_CMD_CODE,
+        domain: Fund::SENTINEL_CMD_DOMAIN,
+        status: Fund::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Funds::SENTINEL_CMD_CODE,
+        domain: Funds::SENTINEL_CMD_DOMAIN,
+        status: Funds::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Fflow::SENTINEL_CMD_CODE,
+        domain: Fflow::SENTINEL_CMD_DOMAIN,
+        status: Fflow::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Fscr::SENTINEL_CMD_CODE,
+        domain: Fscr::SENTINEL_CMD_DOMAIN,
+        status: Fscr::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Fcomp::SENTINEL_CMD_CODE,
+        domain: Fcomp::SENTINEL_CMD_DOMAIN,
+        status: Fcomp::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Icomp::SENTINEL_CMD_CODE,
+        domain: Icomp::SENTINEL_CMD_DOMAIN,
+        status: Icomp::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Memb::SENTINEL_CMD_CODE,
+        domain: Memb::SENTINEL_CMD_DOMAIN,
+        status: Memb::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Crowd::SENTINEL_CMD_CODE,
+        domain: Crowd::SENTINEL_CMD_DOMAIN,
+        status: Crowd::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Swap::SENTINEL_CMD_CODE,
+        domain: Swap::SENTINEL_CMD_DOMAIN,
+        status: Swap::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Bond::SENTINEL_CMD_CODE,
+        domain: Bond::SENTINEL_CMD_DOMAIN,
+        status: Bond::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Td::SENTINEL_CMD_CODE,
+        domain: Td::SENTINEL_CMD_DOMAIN,
+        status: Td::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Deb::SENTINEL_CMD_CODE,
+        domain: Deb::SENTINEL_CMD_DOMAIN,
+        status: Deb::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Auct::SENTINEL_CMD_CODE,
+        domain: Auct::SENTINEL_CMD_DOMAIN,
+        status: Auct::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Cred::SENTINEL_CMD_CODE,
+        domain: Cred::SENTINEL_CMD_DOMAIN,
+        status: Cred::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Crpr::SENTINEL_CMD_CODE,
+        domain: Crpr::SENTINEL_CMD_DOMAIN,
+        status: Crpr::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Termp::SENTINEL_CMD_CODE,
+        domain: Termp::SENTINEL_CMD_DOMAIN,
+        status: Termp::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Trace::SENTINEL_CMD_CODE,
+        domain: Trace::SENTINEL_CMD_DOMAIN,
+        status: Trace::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Liq::SENTINEL_CMD_CODE,
+        domain: Liq::SENTINEL_CMD_DOMAIN,
+        status: Liq::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Flow::SENTINEL_CMD_CODE,
+        domain: Flow::SENTINEL_CMD_DOMAIN,
+        status: Flow::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Feds::SENTINEL_CMD_CODE,
+        domain: Feds::SENTINEL_CMD_DOMAIN,
+        status: Feds::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Cycl::SENTINEL_CMD_CODE,
+        domain: Cycl::SENTINEL_CMD_DOMAIN,
+        status: Cycl::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Nowc::SENTINEL_CMD_CODE,
+        domain: Nowc::SENTINEL_CMD_DOMAIN,
+        status: Nowc::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Wma::SENTINEL_CMD_CODE,
+        domain: Wma::SENTINEL_CMD_DOMAIN,
+        status: Wma::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Ecfc::SENTINEL_CMD_CODE,
+        domain: Ecfc::SENTINEL_CMD_DOMAIN,
+        status: Ecfc::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Beco::SENTINEL_CMD_CODE,
+        domain: Beco::SENTINEL_CMD_DOMAIN,
+        status: Beco::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Fedm::SENTINEL_CMD_CODE,
+        domain: Fedm::SENTINEL_CMD_DOMAIN,
+        status: Fedm::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Alt::SENTINEL_CMD_CODE,
+        domain: Alt::SENTINEL_CMD_DOMAIN,
+        status: Alt::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Form::SENTINEL_CMD_CODE,
+        domain: Form::SENTINEL_CMD_DOMAIN,
+        status: Form::SENTINEL_CMD_STATUS,
+    },
+    Registration {
         code: Omon::SENTINEL_CMD_CODE,
         domain: Omon::SENTINEL_CMD_DOMAIN,
         status: Omon::SENTINEL_CMD_STATUS,
@@ -722,6 +1593,91 @@ pub const REGISTERED: [Registration; 85] = [
         status: Allq::SENTINEL_CMD_STATUS,
     },
     Registration {
+        code: Comm::SENTINEL_CMD_CODE,
+        domain: Comm::SENTINEL_CMD_DOMAIN,
+        status: Comm::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Ct::SENTINEL_CMD_CODE,
+        domain: Ct::SENTINEL_CMD_DOMAIN,
+        status: Ct::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Cfvl::SENTINEL_CMD_CODE,
+        domain: Cfvl::SENTINEL_CMD_DOMAIN,
+        status: Cfvl::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Futopt::SENTINEL_CMD_CODE,
+        domain: Futopt::SENTINEL_CMD_DOMAIN,
+        status: Futopt::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Opta::SENTINEL_CMD_CODE,
+        domain: Opta::SENTINEL_CMD_DOMAIN,
+        status: Opta::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Vxc::SENTINEL_CMD_CODE,
+        domain: Vxc::SENTINEL_CMD_DOMAIN,
+        status: Vxc::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Defi::SENTINEL_CMD_CODE,
+        domain: Defi::SENTINEL_CMD_DOMAIN,
+        status: Defi::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Dvol::SENTINEL_CMD_CODE,
+        domain: Dvol::SENTINEL_CMD_DOMAIN,
+        status: Dvol::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Usd::SENTINEL_CMD_CODE,
+        domain: Usd::SENTINEL_CMD_DOMAIN,
+        status: Usd::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Fxfc::SENTINEL_CMD_CODE,
+        domain: Fxfc::SENTINEL_CMD_DOMAIN,
+        status: Fxfc::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Fxfm::SENTINEL_CMD_CODE,
+        domain: Fxfm::SENTINEL_CMD_DOMAIN,
+        status: Fxfm::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Frd::SENTINEL_CMD_CODE,
+        domain: Frd::SENTINEL_CMD_DOMAIN,
+        status: Frd::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Brmfx::SENTINEL_CMD_CODE,
+        domain: Brmfx::SENTINEL_CMD_DOMAIN,
+        status: Brmfx::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Sdrv::SENTINEL_CMD_CODE,
+        domain: Sdrv::SENTINEL_CMD_DOMAIN,
+        status: Sdrv::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Yasq::SENTINEL_CMD_CODE,
+        domain: Yasq::SENTINEL_CMD_DOMAIN,
+        status: Yasq::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Cdsw::SENTINEL_CMD_CODE,
+        domain: Cdsw::SENTINEL_CMD_DOMAIN,
+        status: Cdsw::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Swpm::SENTINEL_CMD_CODE,
+        domain: Swpm::SENTINEL_CMD_DOMAIN,
+        status: Swpm::SENTINEL_CMD_STATUS,
+    },
+    Registration {
         code: N::SENTINEL_CMD_CODE,
         domain: N::SENTINEL_CMD_DOMAIN,
         status: N::SENTINEL_CMD_STATUS,
@@ -772,6 +1728,51 @@ pub const REGISTERED: [Registration; 85] = [
         status: Geo::SENTINEL_CMD_STATUS,
     },
     Registration {
+        code: Mna::SENTINEL_CMD_CODE,
+        domain: Mna::SENTINEL_CMD_DOMAIN,
+        status: Mna::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Altd::SENTINEL_CMD_CODE,
+        domain: Altd::SENTINEL_CMD_DOMAIN,
+        status: Altd::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Attn::SENTINEL_CMD_CODE,
+        domain: Attn::SENTINEL_CMD_DOMAIN,
+        status: Attn::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Regs::SENTINEL_CMD_CODE,
+        domain: Regs::SENTINEL_CMD_DOMAIN,
+        status: Regs::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Smf::SENTINEL_CMD_CODE,
+        domain: Smf::SENTINEL_CMD_DOMAIN,
+        status: Smf::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Bi::SENTINEL_CMD_CODE,
+        domain: Bi::SENTINEL_CMD_DOMAIN,
+        status: Bi::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Bnef::SENTINEL_CMD_CODE,
+        domain: Bnef::SENTINEL_CMD_DOMAIN,
+        status: Bnef::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Nsig::SENTINEL_CMD_CODE,
+        domain: Nsig::SENTINEL_CMD_DOMAIN,
+        status: Nsig::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Alrt::SENTINEL_CMD_CODE,
+        domain: Alrt::SENTINEL_CMD_DOMAIN,
+        status: Alrt::SENTINEL_CMD_STATUS,
+    },
+    Registration {
         code: Qnt::SENTINEL_CMD_CODE,
         domain: Qnt::SENTINEL_CMD_DOMAIN,
         status: Qnt::SENTINEL_CMD_STATUS,
@@ -811,6 +1812,61 @@ pub const REGISTERED: [Registration; 85] = [
         domain: Jrnl::SENTINEL_CMD_DOMAIN,
         status: Jrnl::SENTINEL_CMD_STATUS,
     },
+    Registration {
+        code: Aloc::SENTINEL_CMD_CODE,
+        domain: Aloc::SENTINEL_CMD_DOMAIN,
+        status: Aloc::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Vtgt::SENTINEL_CMD_CODE,
+        domain: Vtgt::SENTINEL_CMD_DOMAIN,
+        status: Vtgt::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Plan::SENTINEL_CMD_CODE,
+        domain: Plan::SENTINEL_CMD_DOMAIN,
+        status: Plan::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Look::SENTINEL_CMD_CODE,
+        domain: Look::SENTINEL_CMD_DOMAIN,
+        status: Look::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Rmsi::SENTINEL_CMD_CODE,
+        domain: Rmsi::SENTINEL_CMD_DOMAIN,
+        status: Rmsi::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Rmst::SENTINEL_CMD_CODE,
+        domain: Rmst::SENTINEL_CMD_DOMAIN,
+        status: Rmst::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Udf::SENTINEL_CMD_CODE,
+        domain: Udf::SENTINEL_CMD_DOMAIN,
+        status: Udf::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Aiod::SENTINEL_CMD_CODE,
+        domain: Aiod::SENTINEL_CMD_DOMAIN,
+        status: Aiod::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Brief::SENTINEL_CMD_CODE,
+        domain: Brief::SENTINEL_CMD_DOMAIN,
+        status: Brief::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Watch::SENTINEL_CMD_CODE,
+        domain: Watch::SENTINEL_CMD_DOMAIN,
+        status: Watch::SENTINEL_CMD_STATUS,
+    },
+    Registration {
+        code: Rpt::SENTINEL_CMD_CODE,
+        domain: Rpt::SENTINEL_CMD_DOMAIN,
+        status: Rpt::SENTINEL_CMD_STATUS,
+    },
 ];
 
 #[cfg(test)]
@@ -820,10 +1876,10 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn registry_has_82_unique_codes_matching_the_catalog() {
-        assert_eq!(REGISTERED.len(), 85);
+    fn registry_has_216_unique_codes_matching_the_catalog() {
+        assert_eq!(REGISTERED.len(), 216);
         let codes: HashSet<&str> = REGISTERED.iter().map(|r| r.code).collect();
-        assert_eq!(codes.len(), 85, "duplicate registrations");
+        assert_eq!(codes.len(), 216, "duplicate registrations");
         for (reg, cmd) in REGISTERED.iter().zip(CANONICAL_COMMANDS.iter()) {
             assert_eq!(reg.code, cmd.code);
             assert_eq!(reg.domain, cmd.domain.ident(), "domain of {}", reg.code);
@@ -832,12 +1888,12 @@ mod tests {
     }
 
     #[test]
-    fn registry_domain_counts_are_12_18_10_15_11_10_8() {
+    fn registry_domain_counts_are_23_44_34_49_28_19_19() {
         let counts: Vec<usize> = Domain::ALL
             .iter()
             .map(|d| REGISTERED.iter().filter(|r| r.domain == d.ident()).count())
             .collect();
-        assert_eq!(counts, vec![12, 18, 11, 15, 11, 10, 8]);
+        assert_eq!(counts, vec![23, 44, 34, 49, 28, 19, 19]);
         let catalog: Vec<usize> = Domain::ALL.iter().map(|d| count_in_domain(*d)).collect();
         assert_eq!(counts, catalog);
     }

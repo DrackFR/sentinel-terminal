@@ -87,7 +87,7 @@ describe("A1 ranking vectors (synthetic fixture)", () => {
 describe("A1 ranking on the real catalog", () => {
   const real = (q: string, opts: Parameters<typeof rankCommands>[2] = {}): string[] => rankCommands(q, COMMANDS, opts).map((r) => r.command.code);
   it("vectors", () => {
-    expect(real("d").slice(0, 3)).toEqual(["DES", "DOM", "DVD"]);
+    expect(real("d").slice(0, 3)).toEqual(["DCF", "DEB", "DES"]);
     expect(real("d", { recency: (c) => (c === "DVD" ? 1 : 0) })[0]).toBe("DVD");
     expect(real("hlep")[0]).toBe("HELP");
     expect(real("dess")[0]).toBe("DES");

@@ -249,7 +249,7 @@ mod tests {
 
     #[test]
     fn registry_attributes_agree_with_the_table() {
-        assert_eq!(REGISTERED.len(), 85);
+        assert_eq!(REGISTERED.len(), 216);
         for reg in &REGISTERED {
             assert_eq!(reg.status, status_of(reg.code).as_str(), "{}", reg.code);
         }
