@@ -210,28 +210,36 @@ pub struct Skpi;
 #[sentinel_cmd(code = "SETOR", domain = "EquitiesFundamentals", status = "Planned")]
 pub struct Setor;
 
-#[sentinel_cmd(code = "EST", domain = "EquitiesFundamentals", status = "Planned")]
+#[sentinel_cmd(code = "EST", domain = "EquitiesFundamentals", status = "Implemented")]
 pub struct Est;
 
-#[sentinel_cmd(code = "MODL", domain = "EquitiesFundamentals", status = "Planned")]
+#[sentinel_cmd(code = "MODL", domain = "EquitiesFundamentals", status = "Implemented")]
 pub struct Modl;
 
-#[sentinel_cmd(code = "ERNM", domain = "EquitiesFundamentals", status = "Planned")]
+#[sentinel_cmd(code = "ERNM", domain = "EquitiesFundamentals", status = "Implemented")]
 pub struct Ernm;
 
-#[sentinel_cmd(code = "WACC", domain = "EquitiesFundamentals", status = "Planned")]
+#[sentinel_cmd(code = "WACC", domain = "EquitiesFundamentals", status = "Implemented")]
 pub struct Wacc;
 
-#[sentinel_cmd(code = "DCF", domain = "EquitiesFundamentals", status = "Planned")]
+#[sentinel_cmd(code = "DCF", domain = "EquitiesFundamentals", status = "Implemented")]
 pub struct Dcf;
 
-#[sentinel_cmd(code = "DCFMC", domain = "EquitiesFundamentals", status = "Planned")]
+#[sentinel_cmd(
+    code = "DCFMC",
+    domain = "EquitiesFundamentals",
+    status = "Implemented"
+)]
 pub struct Dcfmc;
 
-#[sentinel_cmd(code = "FFLD", domain = "EquitiesFundamentals", status = "Planned")]
+#[sentinel_cmd(code = "FFLD", domain = "EquitiesFundamentals", status = "Implemented")]
 pub struct Ffld;
 
-#[sentinel_cmd(code = "SCORE", domain = "EquitiesFundamentals", status = "Planned")]
+#[sentinel_cmd(
+    code = "SCORE",
+    domain = "EquitiesFundamentals",
+    status = "Implemented"
+)]
 pub struct Score;
 
 #[sentinel_cmd(code = "G", domain = "ChartingQuantStats", status = "Implemented")]

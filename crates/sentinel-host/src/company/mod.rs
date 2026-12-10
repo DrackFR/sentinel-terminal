@@ -16,6 +16,10 @@
 
 mod brapi_views;
 mod cvm_views;
+mod ernm;
+mod estimates;
+mod statements;
+mod valuation;
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -26,11 +30,12 @@ use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use sentinel_core::shp1::{
     CompanyCell, CompanyColumnDto, CompanyDataReq, CompanyDataResp, CompanyFactDto,
-    CompanyTableDto, IndexRowState, COMPANY_KIND_CNPJ, COMPANY_KIND_COMP, COMPANY_KIND_FDMT,
+    CompanyTableDto, IndexRowState, COMPANY_KIND_CNPJ, COMPANY_KIND_COMP, COMPANY_KIND_DCF,
+    COMPANY_KIND_DCFMC, COMPANY_KIND_ERNM, COMPANY_KIND_EST, COMPANY_KIND_FDMT, COMPANY_KIND_FFLD,
     COMPANY_KIND_FHLD, COMPANY_KIND_HOLDERS, COMPANY_KIND_IDS, COMPANY_KIND_INS, COMPANY_KIND_MGMT,
-    COMPANY_KIND_OWNN, COMPANY_KIND_RELS, COMPANY_KIND_SEGM, INVALID_ARGUMENT, INVALID_CREDENTIAL,
-    MAX_COMPANY_ROWS, MAX_COMPANY_TEXT, MISSING_CREDENTIAL, PROVIDER_PLAN_UNSUPPORTED, STORAGE,
-    UPSTREAM, VAULT_LOCKED,
+    COMPANY_KIND_MODL, COMPANY_KIND_OWNN, COMPANY_KIND_RELS, COMPANY_KIND_SCORE, COMPANY_KIND_SEGM,
+    COMPANY_KIND_WACC, INVALID_ARGUMENT, INVALID_CREDENTIAL, MAX_COMPANY_ROWS, MAX_COMPANY_TEXT,
+    MISSING_CREDENTIAL, PROVIDER_PLAN_UNSUPPORTED, STORAGE, UPSTREAM, VAULT_LOCKED,
 };
 use sentinel_core::ProviderId;
 use sentinel_providers::brapi::v2::BrapiV2;
@@ -71,6 +76,8 @@ pub(crate) struct CompanySources {
     pub(crate) gleif: Option<sentinel_providers::rosetta::gleif::GleifClient>,
     pub(crate) openfigi: Option<Arc<sentinel_providers::rosetta::openfigi::OpenFigiClient>>,
     pub(crate) edgar: Option<crate::ingest::fundamentals::EdgarGateway>,
+    /// The host's SQLite state (`EST` / `MODL` read the `estimates` namespace).
+    pub(crate) state: Option<sentinel_storage::StateStore>,
 }
 
 /// One built view (the answer without its state).
@@ -163,7 +170,14 @@ impl CompanyService {
             .map_err(|_| (INVALID_ARGUMENT, "unsupported kind, symbols or params"))?;
         check_request(&req)?;
         let provider = provider_of(&req.kind);
-        let key = cache_key(&req);
+        let mut key = cache_key(&req);
+        if matches!(req.kind.as_str(), COMPANY_KIND_EST | COMPANY_KIND_MODL) {
+            // Rebuilt after every write of the user's estimates.
+            match estimates::rows(self).await {
+                Ok(rows) => key.push_str(&format!("|{}", estimates::tag(&rows, &req.symbols[0]))),
+                Err(code) => return Err((code, "estimates storage failed")),
+            }
+        }
         let this = Arc::clone(self);
         let owned = req.clone();
         let snap = self
@@ -208,6 +222,14 @@ impl CompanyService {
             COMPANY_KIND_RELS => cvm_views::rels(&self, &req).await,
             COMPANY_KIND_IDS => cvm_views::ids(&self, &req).await,
             COMPANY_KIND_CNPJ => cvm_views::cnpj(&self, &req).await,
+            COMPANY_KIND_WACC => valuation::wacc(&self, &req).await,
+            COMPANY_KIND_DCF => valuation::dcf(&self, &req).await,
+            COMPANY_KIND_DCFMC => valuation::dcfmc(&self, &req).await,
+            COMPANY_KIND_FFLD => valuation::ffld(&self, &req).await,
+            COMPANY_KIND_SCORE => valuation::score(&self, &req).await,
+            COMPANY_KIND_ERNM => ernm::ernm(&self, &req).await,
+            COMPANY_KIND_EST => estimates::est(&self, &req).await,
+            COMPANY_KIND_MODL => estimates::modl(&self, &req).await,
             _ => Err(INVALID_ARGUMENT),
         }
     }
@@ -368,6 +390,7 @@ fn provider_of(kind: &str) -> &'static str {
     match kind {
         COMPANY_KIND_HOLDERS | COMPANY_KIND_MGMT | COMPANY_KIND_RELS | COMPANY_KIND_IDS => CVM,
         COMPANY_KIND_CNPJ => sentinel_providers::official::brasilapi::BRASILAPI_ID,
+        COMPANY_KIND_MODL => "local",
         _ => BRAPI,
     }
 }
