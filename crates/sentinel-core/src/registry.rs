@@ -292,31 +292,31 @@ pub struct Seas;
 #[sentinel_cmd(code = "CIX", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Cix;
 
-#[sentinel_cmd(code = "CORR", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "CORR", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Corr;
 
-#[sentinel_cmd(code = "CORM", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "CORM", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Corm;
 
-#[sentinel_cmd(code = "REG", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "REG", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Reg;
 
-#[sentinel_cmd(code = "SDIAG", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "SDIAG", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Sdiag;
 
-#[sentinel_cmd(code = "DRAW", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "DRAW", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Draw;
 
-#[sentinel_cmd(code = "VOLS", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "VOLS", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Vols;
 
-#[sentinel_cmd(code = "ANOM", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "ANOM", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Anom;
 
-#[sentinel_cmd(code = "EVTS", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "EVTS", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Evts;
 
-#[sentinel_cmd(code = "FCST", domain = "ChartingQuantStats", status = "Planned")]
+#[sentinel_cmd(code = "FCST", domain = "ChartingQuantStats", status = "Implemented")]
 pub struct Fcst;
 
 #[sentinel_cmd(code = "BENCH", domain = "ChartingQuantStats", status = "Planned")]

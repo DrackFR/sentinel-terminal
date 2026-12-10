@@ -1,0 +1,66 @@
+/* Quant I statistics pack (PersonalBB parity batch P). Token variables only; layout is functional,
+   the visual pass comes later. */
+.qp-heat {
+  border-collapse: collapse;
+  font-size: var(--fs-label);
+  font-variant-numeric: tabular-nums;
+}
+
+.qp-heat th {
+  color: var(--text-faint);
+  font-weight: normal;
+  padding: var(--space-1);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.qp-heat__cell {
+  padding: var(--space-1);
+  text-align: right;
+  min-width: 40px;
+}
+
+.qp-heat--n3 { background: var(--heat-n3); }
+.qp-heat--n2 { background: var(--heat-n2); }
+.qp-heat--n1 { background: var(--heat-n1); }
+.qp-heat--0 { background: var(--heat-0); }
+.qp-heat--p1 { background: var(--heat-p1); }
+.qp-heat--p2 { background: var(--heat-p2); }
+.qp-heat--p3 { background: var(--heat-p3); }
+
+.qp-scatter {
+  width: 100%;
+  max-width: 420px;
+  height: auto;
+}
+
+.qp-scatter__pt {
+  fill: var(--text-faint);
+}
+
+.qp-scatter__fit,
+.qp-path__line {
+  stroke: var(--accent);
+  stroke-width: 2;
+  fill: none;
+}
+
+.qp-path {
+  width: 100%;
+  height: 220px;
+}
+
+.qp-path__band {
+  fill: var(--line-strong);
+  opacity: 0.6;
+}
+
+.qp-path__zero {
+  stroke: var(--line-strong);
+  stroke-width: 1;
+}
+
+.qp-path__axis {
+  fill: var(--text-faint);
+  font-size: 10px;
+}
