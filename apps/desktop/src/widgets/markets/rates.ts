@@ -1,4 +1,4 @@
-// GC (yield curves) and WIRP (implied policy path), SPEC-0021 A5. Both read `rates.curves` from the
+// GC (yield curves) and WIRP (implied policy path), SPEC-0021 A6. Both read `rates.curves` from the
 // host (`market.rates`): US Treasuries from FRED (BYOK) with a personal-use TradingView fallback, the
 // Brazil curve from DI1 futures (personal use); WIRP from DI1 / fed funds futures (market-implied) and
 // the BCB Focus Selic survey. A missing value shows "—" with its reason; nothing is invented.

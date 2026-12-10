@@ -1,5 +1,5 @@
 //! `GIP` intraday bars behind the Desktop-only `market.intraday` op (SPEC-0011 C2,
-//! SPEC-0021 Amendment A5).
+//! SPEC-0021 Amendment A6).
 //!
 //! The widget names the listing it shows (`ticker`, `exchange`) and its FIGI; the host
 //! verifies that the listing resolves to that FIGI (Rule D1) before any request, maps it

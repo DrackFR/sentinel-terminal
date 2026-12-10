@@ -1028,6 +1028,12 @@ pub struct YahooBatchQuote {
     /// `exchangeDataDelayedBy`, minutes.
     pub delay_minutes: Option<u32>,
     pub timezone: Option<String>,
+    /// `fiftyTwoWeekHigh`.
+    pub year_high: Option<f64>,
+    /// `fiftyTwoWeekLow`.
+    pub year_low: Option<f64>,
+    /// `currency`.
+    pub currency: Option<String>,
     pub known_at: Timestamp,
 }
 
@@ -1055,6 +1061,9 @@ struct WireBatchQuote {
     regular_market_day_high: Option<f64>,
     regular_market_day_low: Option<f64>,
     exchange_data_delayed_by: Option<i64>,
+    fifty_two_week_high: Option<f64>,
+    fifty_two_week_low: Option<f64>,
+    currency: Option<String>,
     exchange_timezone_name: Option<String>,
     gmt_off_set_milliseconds: Option<i64>,
 }
@@ -1110,6 +1119,9 @@ pub fn parse_quote_batch(
                 .exchange_data_delayed_by
                 .and_then(|m| u32::try_from(m).ok()),
             timezone: q.exchange_timezone_name,
+            year_high: finite(q.fifty_two_week_high),
+            year_low: finite(q.fifty_two_week_low),
+            currency: q.currency,
             known_at: captured_at,
         });
     }

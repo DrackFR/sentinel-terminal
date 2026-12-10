@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Markets batch D (SPEC-0021 A5): HP, BETA, GC and WIRP models and widgets. Synthetic buffers only.
+// Markets batch D (SPEC-0021 A6): HP, BETA, GC and WIRP models and widgets. Synthetic buffers only.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ArrowQueryRequest, DataHubClient, WidgetMountContext } from "../../../registry/contracts";
 import { encodeOhlcvArrow } from "../../core/chart/arrow_ohlcv_adapter";

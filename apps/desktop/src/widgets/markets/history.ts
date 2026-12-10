@@ -1,4 +1,4 @@
-// HP (historical prices) and BETA (regression against a benchmark), SPEC-0021 A5. Both read stored
+// HP (historical prices) and BETA (regression against a benchmark), SPEC-0021 A6. Both read stored
 // daily bars through `fetch_ohlcv_arrow` (S3/S4: the host syncs, storage serves; known_at <= asOfUtc,
 // D3). An empty store asks the host to sync the listing once, then re-reads. Demo bars come only from
 // the DEMO adapter and are badged.

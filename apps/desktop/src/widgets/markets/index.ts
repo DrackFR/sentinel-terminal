@@ -1,4 +1,4 @@
-// Markets batch D pack (SPEC-0021 A5): HP and BETA over stored daily bars, GC and WIRP over the host's
+// Markets batch D pack (SPEC-0021 A6): HP and BETA over stored daily bars, GC and WIRP over the host's
 // `market.rates`. Discovered by registry/bootstrap.ts through the `widgets/*/index.ts` glob (SPEC-0011
 // A1); no shared index is edited. GIP lives in the core chart widget, FOCUS in the macro pack.
 import type { WidgetRegistration } from "../../registry/contracts";

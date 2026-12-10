@@ -1,5 +1,5 @@
 //! `GC` yield curves and `WIRP` implied policy-rate paths behind the Desktop-only
-//! `market.rates` op (SPEC-0021 Amendment A5).
+//! `market.rates` op (SPEC-0021 Amendment A6).
 //!
 //! Display references kept in host memory, never persisted:
 //! * `GC.US`: the FRED constant-maturity Treasury yields `DGS1MO`…`DGS30` (BYOK key from

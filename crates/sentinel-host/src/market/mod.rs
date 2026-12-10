@@ -21,13 +21,18 @@
 //! Rule D3: every piece carries its capture time (`known_at`; the sources publish no
 //! announcement time) and a piece captured after the request's `as_of` is withheld.
 
+pub mod allq;
 pub mod bars;
 pub mod catalog;
 pub mod cb;
 pub mod cb_calendar;
 pub mod crypto;
+pub mod equity;
+pub mod fx;
 pub mod intraday;
 pub mod news;
+pub mod options;
+pub mod perp;
 pub mod rates;
 pub mod screener;
 

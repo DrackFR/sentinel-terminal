@@ -1,4 +1,4 @@
-// Markets batch D (SPEC-0021 A5): pure models of HP, BETA, GC and WIRP. No DOM, no IPC.
+// Markets batch D (SPEC-0021 A6): pure models of HP, BETA, GC and WIRP. No DOM, no IPC.
 // Nulls stay nulls: a missing value is `null`, never 0 (honesty rule).
 import { tableFromIPC } from "apache-arrow";
 import type { Bars } from "../core/chart/core/types";

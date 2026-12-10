@@ -612,15 +612,27 @@ pub async fn fetch_dataset_arrow(
             .await
             .map(Response::new);
     }
+    // Equities batch C: ANR, EE/EEG, ERN, DVD, HDS, SI and EQS come from the host.
+    if crate::commands::equity::is_equity_dataset(&args.dataset) {
+        return crate::commands::equity::equity_dataset_bytes(&state.host, &args)
+            .await
+            .map(Response::new);
+    }
     // SPEC-0021 A4: CRYP, TOP/N and CENB datasets come from the host too.
     if crate::commands::monitors::is_monitor_dataset(&args.dataset) {
         return crate::commands::monitors::monitor_dataset_bytes(&state.host, &args)
             .await
             .map(Response::new);
     }
-    // SPEC-0021 A5: GC and WIRP curves come from the host.
+    // SPEC-0021 A6: GC and WIRP curves come from the host.
     if crate::commands::rates::is_rates_dataset(&args.dataset) {
         return crate::commands::rates::rates_dataset_bytes(&state.host, &args)
+            .await
+            .map(Response::new);
+    }
+    // SPEC-0021 A5: OMON/OVD/OVME, FX, HYPE/DOM/TAS and ALLQ datasets come from the host.
+    if crate::commands::derivs::is_derivs_dataset(&args.dataset) {
+        return crate::commands::derivs::derivs_dataset_bytes(&state.host, &args)
             .await
             .map(Response::new);
     }

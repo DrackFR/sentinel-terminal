@@ -1,4 +1,4 @@
-/* Markets batch D pack (SPEC-0021 A5). Layout only, tokens only; the frame is the monitors' `.mon`. */
+/* Markets batch D pack (SPEC-0021 A6). Layout only, tokens only; the frame is the monitors' `.mon`. */
 .mkt-curve {
   display: block;
   width: 100%;

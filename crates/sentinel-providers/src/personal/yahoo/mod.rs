@@ -23,8 +23,10 @@
 //!   always capture time (`captured_at`), never earlier.
 //! - **No secrets:** Uses anonymous cookies and browser-like `User-Agent` only.
 
+pub mod options;
 pub mod parse;
 pub mod session;
+pub mod summary;
 pub mod symbols;
 
 use std::collections::HashMap;
@@ -44,12 +46,14 @@ use crate::manifest::parse_manifest;
 use crate::official::clock::{system_clock, Clock};
 use crate::official::common::{provider_id, resolve_figi};
 
+pub use options::{parse_option_chain, YahooOptionChain, YahooOptionContract, YahooOptionQuote};
 pub use parse::{
     local_date, parse_chart_daily, parse_chart_intraday, parse_quote, parse_quote_batch,
     parse_search, DriftReport, PriceBasis, YahooBatchQuote, YahooChartOutput, YahooIntradayOutput,
     YahooMeta, YahooQuote, YahooSearchHit,
 };
 pub use session::{YahooSession, CRUMB_TTL_SECS, DEFAULT_COOKIE_URL};
+pub use summary::{parse_dividend_events, parse_summary, YahooSummary, SUMMARY_MODULES};
 pub use symbols::{
     encode_path_segment, escape_alias, exchange_suffix, to_yahoo_symbol, unescape_alias,
     validate_yahoo_symbol,
@@ -456,6 +460,24 @@ impl Yahoo {
         parse_quote_batch(&resp.body, self.clock.now())
     }
 
+    /// The listed expiries, quote and contracts of one expiry of `symbol`
+    /// (`/v7/finance/options/{symbol}[?date=expiry]`, cookie + crumb session). `expiry`
+    /// `None` asks for the nearest expiry. Display references only (never stored).
+    pub async fn fetch_options(
+        &self,
+        symbol: &str,
+        expiry: Option<i64>,
+    ) -> Result<YahooOptionChain, ProviderError> {
+        validate_yahoo_symbol(symbol)?;
+        let seg = encode_path_segment(symbol);
+        let mut req = self.build_request(&format!("/v7/finance/options/{seg}"))?;
+        if let Some(e) = expiry {
+            req = req.with_query("date", e.to_string());
+        }
+        let resp = self.get_with_crumb_fallback(&req).await?;
+        parse_option_chain(&resp.body, self.clock.now())
+    }
+
     /// Bars of a mini chart over `span` (regular session only). Display references: never
     /// stored as raw OHLCV (raw daily bars go through [`Self::fetch_daily_raw`]).
     pub async fn fetch_chart(
@@ -492,6 +514,43 @@ impl Yahoo {
             .with_query("includePrePost", "false");
         let resp = self.get_with_crumb_fallback(&req).await?;
         parse_chart_intraday(&resp.body, symbol, self.clock.now())
+    }
+
+    /// Every [`SUMMARY_MODULES`] module of `symbol` in **one** `/v10/finance/quoteSummary`
+    /// request (cookie + crumb session, refreshed once on HTTP 401). Display references
+    /// for the security-scoped views (`ANR`, `EE`, `ERN`, `DVD`, `HDS`, `SI`).
+    ///
+    /// # Errors
+    /// The gateway's errors (`OptInRequired` while personal use is off), HTTP 404 when the
+    /// source has no data for the symbol, or a parse error.
+    pub async fn fetch_summary(&self, symbol: &str) -> Result<YahooSummary, ProviderError> {
+        validate_yahoo_symbol(symbol)?;
+        let seg = encode_path_segment(symbol);
+        let req = self
+            .build_request(&format!("/v10/finance/quoteSummary/{seg}"))?
+            .with_query("modules", SUMMARY_MODULES.join(","));
+        let resp = self.get_with_crumb(&req).await?;
+        parse_summary(&resp.body)
+    }
+
+    /// Every cash dividend of `symbol` on record (`range=max`, monthly bars, `events=div,splits`),
+    /// as traded (split-unadjusted), oldest first.
+    ///
+    /// # Errors
+    /// The gateway's errors or a parse error.
+    pub async fn fetch_dividends(
+        &self,
+        symbol: &str,
+    ) -> Result<Vec<sentinel_core::equity::DividendDto>, ProviderError> {
+        validate_yahoo_symbol(symbol)?;
+        let seg = encode_path_segment(symbol);
+        let req = self
+            .build_request(&format!("/v8/finance/chart/{seg}"))?
+            .with_query("range", "max")
+            .with_query("interval", "1mo")
+            .with_query("events", "div,splits");
+        let resp = self.get_with_crumb_fallback(&req).await?;
+        parse_dividend_events(&resp.body)
     }
 
     /// Searches symbols on `/v1/finance/search`.

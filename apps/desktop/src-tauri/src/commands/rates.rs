@@ -1,4 +1,4 @@
-//! Markets batch D (SPEC-0011 C2 Amendment, SPEC-0021 A5): the intraday branch of
+//! Markets batch D (SPEC-0011 C2 Amendment, SPEC-0021 A6): the intraday branch of
 //! `fetch_ohlcv_arrow` (`GIP`, host op `market.intraday`) and the `rates.curves` dataset of
 //! `fetch_dataset_arrow` (`GC`, `WIRP`, host op `market.rates`). Rule S4: the host owns the
 //! data; this module only validates, routes and encodes Arrow.

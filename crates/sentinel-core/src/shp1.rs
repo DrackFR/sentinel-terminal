@@ -36,6 +36,8 @@ use crate::datahub::DataHubTopic;
 use crate::error::CoreError;
 use crate::macro_catalog::MacroRegion;
 
+pub use crate::derivs_wire::*;
+
 /// Role of an authenticated `SHP1` client (SPEC-0026 §4.3.4 `ClientRole` RBAC).
 ///
 /// The serde strings are the handshake `client_role` values of §4.3.2 message 1:
@@ -1224,13 +1226,25 @@ pub enum ControlOp {
     CbSnapshot,
     /// `market.intraday` (SPEC-0011 C2; Desktop only)
     MarketIntraday,
-    /// `market.rates` (SPEC-0021 A5; Desktop only)
+    /// `market.rates` (SPEC-0021 A6; Desktop only)
     MarketRates,
+    /// `market.option_chain` (SPEC-0021 A5; Desktop only)
+    MarketOptionChain,
+    /// `market.fx_snapshot` (SPEC-0021 A5; Desktop only)
+    MarketFxSnapshot,
+    /// `market.perp_detail` (SPEC-0021 A5; Desktop only)
+    MarketPerpDetail,
+    /// `market.all_quotes` (SPEC-0021 A5; Desktop only)
+    MarketAllQuotes,
+    /// `equity.summary` (equities batch C; Desktop only)
+    EquitySummary,
+    /// `equity.screen` (equities batch C; Desktop only)
+    EquityScreen,
 }
 
 impl ControlOp {
     /// Every op, in §4.3.4 table order with the M1 ops after their family.
-    pub const ALL: [Self; 31] = [
+    pub const ALL: [Self; 37] = [
         Self::HealthPing,
         Self::DataHubSubscribe,
         Self::DataHubUnsubscribe,
@@ -1262,6 +1276,12 @@ impl ControlOp {
         Self::CbSnapshot,
         Self::MarketIntraday,
         Self::MarketRates,
+        Self::MarketOptionChain,
+        Self::MarketFxSnapshot,
+        Self::MarketPerpDetail,
+        Self::MarketAllQuotes,
+        Self::EquitySummary,
+        Self::EquityScreen,
     ];
 
     /// The op string (`"health.ping"`, ...).
@@ -1299,6 +1319,12 @@ impl ControlOp {
             Self::CbSnapshot => OP_CB_SNAPSHOT,
             Self::MarketIntraday => OP_MARKET_INTRADAY,
             Self::MarketRates => OP_MARKET_RATES,
+            Self::MarketOptionChain => OP_MARKET_OPTION_CHAIN,
+            Self::MarketFxSnapshot => OP_MARKET_FX_SNAPSHOT,
+            Self::MarketPerpDetail => OP_MARKET_PERP_DETAIL,
+            Self::MarketAllQuotes => OP_MARKET_ALL_QUOTES,
+            Self::EquitySummary => crate::equity::OP_EQUITY_SUMMARY,
+            Self::EquityScreen => crate::equity::OP_EQUITY_SCREEN,
         }
     }
 
@@ -1338,7 +1364,13 @@ impl ControlOp {
             | Self::NewsBacklog
             | Self::CbSnapshot
             | Self::MarketIntraday
-            | Self::MarketRates => {
+            | Self::MarketRates
+            | Self::MarketOptionChain
+            | Self::MarketFxSnapshot
+            | Self::MarketPerpDetail
+            | Self::MarketAllQuotes
+            | Self::EquitySummary
+            | Self::EquityScreen => {
                 matches!(role, ClientRole::Desktop)
             }
             Self::DataHubSubscribe
@@ -3256,7 +3288,7 @@ impl CbSnapshotResp {
     }
 }
 
-// ------------------- markets batch D (SPEC-0011 C2 / SPEC-0021 A5: GIP, GC, WIRP) -------------------
+// ------------------- markets batch D (SPEC-0011 C2 / SPEC-0021 A6: GIP, GC, WIRP) -------------------
 
 /// `market.intraday` (SPEC-0011 C2, `GIP`): intraday bars of one verified listing from a
 /// personal-use source. Desktop role only. Display references kept in host memory, never
@@ -3266,7 +3298,7 @@ pub const OP_MARKET_INTRADAY: &str = "market.intraday";
 pub const INTRADAY_INTERVALS: [&str; 3] = ["1m", "5m", "15m"];
 /// Most bars one intraday answer carries.
 pub const MAX_INTRADAY_BARS: usize = 5_000;
-/// `market.rates` (SPEC-0021 A5, `GC` and `WIRP`): yield curves and implied policy-rate
+/// `market.rates` (SPEC-0021 A6, `GC` and `WIRP`): yield curves and implied policy-rate
 /// paths. Desktop role only; display references kept in host memory, never persisted.
 pub const OP_MARKET_RATES: &str = "market.rates";
 /// Keys of `market.rates`.
@@ -6170,7 +6202,7 @@ mod m1_tests {
             assert_eq!(ControlOp::from_op(op.as_str()), Some(op));
             assert_eq!(op.to_string(), op.as_str());
         }
-        assert_eq!(seen.len(), 31);
+        assert_eq!(seen.len(), 37);
         assert_eq!(
             ControlOp::DataHubRequestSnapshot.as_str(),
             OP_DATAHUB_REQUEST_SNAPSHOT
@@ -6230,7 +6262,13 @@ mod m1_tests {
                 ControlOp::NewsBacklog,
                 ControlOp::CbSnapshot,
                 ControlOp::MarketIntraday,
-                ControlOp::MarketRates
+                ControlOp::MarketRates,
+                ControlOp::MarketOptionChain,
+                ControlOp::MarketFxSnapshot,
+                ControlOp::MarketPerpDetail,
+                ControlOp::MarketAllQuotes,
+                ControlOp::EquitySummary,
+                ControlOp::EquityScreen
             ]
         );
         for role in ClientRole::ALL {
@@ -7177,6 +7215,12 @@ mod m1_tests {
                 "cb.snapshot",
                 "market.intraday",
                 "market.rates",
+                "market.option_chain",
+                "market.fx_snapshot",
+                "market.perp_detail",
+                "market.all_quotes",
+                "equity.summary",
+                "equity.screen",
             ]
         );
     }

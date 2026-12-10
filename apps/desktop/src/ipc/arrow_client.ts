@@ -50,6 +50,8 @@ export const SERVED_DATASETS: ReadonlySet<string> = new Set(["ref.profile", "ref
   "mkt.movers", "mkt.heatmap", "mkt.grid_bars",
   "crypto.snapshot", "crypto.session_ref", "crypto.bars", "news.backlog", "news.sources",
   "cb.metrics", "cb.decisions", "cb.calendar", "cb.forecasts", "rates.curves",
+  "opt.chain", "opt.overview", "fx.snapshot", "perp.book", "perp.trades", "perp.funding", "perp.context", "allq.quotes",
+  "eq.analyst", "eq.estimates", "eq.earnings", "eq.dividends", "eq.holders", "eq.short", "eq.screen",
 ]);
 
 /** Intraday intervals the host serves (`market.intraday`, SPEC-0011 C2 Amendment). */
