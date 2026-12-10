@@ -876,6 +876,12 @@ pub async fn fetch_dataset_arrow(
             .await
             .map(Response::new);
     }
+    // PersonalBB parity batch K: COMM, CT, CFVL, FUTOPT, OPTA, VXC, DSET, DEFI, COT, FG.
+    if crate::commands::board::is_board_dataset(&args.dataset) {
+        return crate::commands::board::board_dataset_bytes(&state.host, &args)
+            .await
+            .map(Response::new);
+    }
     // Parity batch J: chart datasets over stored bars (GN adds the host's security news).
     if crate::commands::charts::is_chart_dataset(&args.dataset) {
         return crate::commands::charts::chart_dataset_bytes(state.storage(), &state.host, &args)

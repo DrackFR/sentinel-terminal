@@ -132,7 +132,7 @@ export function mountOvd(container: HTMLElement, ctx: WidgetMountContext): { unm
     else frame.showEmpty(null);
     // Default to the first expiry a week or more out: the last days' wings are mostly noise.
     drawSmile(rows.find((r) => r.expiry === selected) ?? rows.find((r) => daysTo(r.expiry, Date.now()) >= 7) ?? rows[0]);
-    frame.setProvenance({ demo: false, personalUse: d?.personalUse === true, knownAtMs: rows.length > 0 ? (d?.knownAtMs ?? null) : null, refreshing: d?.refreshing === true });
+    frame.setProvenance({ demo: false, personalUse: d?.personalUse === true, knownAtMs: rows.length > 0 ? (d?.knownAtMs ?? null) : null, refreshing: d?.refreshing === true, ...(d?.source === "brapi" ? { provider: "brapi", extraTags: ["B3 · brapi Pro · end of day *"] } : {}) });
     if (d !== null && rows.length > 0) {
       const cv = rows.reduce((a, r) => a + r.callVolume, 0);
       const pv = rows.reduce((a, r) => a + r.putVolume, 0);

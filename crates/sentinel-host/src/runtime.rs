@@ -506,6 +506,51 @@ impl HostRuntimeBuilder {
             },
             Arc::clone(&vault),
         ));
+        // `market.board` (batch K): brapi Pro and DBnomics under their registry limiters;
+        // the keyless official/public sources (CFTC, Cboe, DefiLlama, alternative.me) have
+        // no manifest, one polite bucket each.
+        let polite =
+            |what: &'static str| -> Result<Arc<sentinel_providers::HttpGateway>, HostError> {
+                Ok(Arc::new(sentinel_providers::HttpGateway::with_transport(
+                    Arc::clone(&transport),
+                    sentinel_providers::RateLimiter::token_bucket(2, 0.2)
+                        .map_err(|_| HostError::Internal(what))?,
+                )))
+            };
+        let board = {
+            use sentinel_providers::official::{
+                cboe_vx, cftc, dbnomics_search, defillama, fear_greed,
+            };
+            Arc::new(crate::market::board::BoardService::new(
+                Arc::clone(&clock),
+                crate::market::board::BoardSources {
+                    yahoo: market_yahoo.clone(),
+                    brapi: Some(registry_gateway("brapi")?),
+                    brapi_base: None,
+                    cftc: Some(cftc::Cftc::new(polite("cftc limiter")?, cftc::CFTC_API)),
+                    cboe: Some(cboe_vx::CboeFiles::new(
+                        polite("cboe limiter")?,
+                        cboe_vx::VX_BASE,
+                        cboe_vx::INDEX_BASE,
+                    )),
+                    llama: Some(defillama::DefiLlama::new(
+                        polite("defillama limiter")?,
+                        defillama::LLAMA_API,
+                        defillama::LLAMA_STABLES,
+                        defillama::LLAMA_YIELDS,
+                    )),
+                    fng: Some(fear_greed::FearGreed::new(
+                        polite("fng limiter")?,
+                        fear_greed::FNG_API,
+                    )),
+                    dbnomics: Some(dbnomics_search::DbnomicsSearch::new(
+                        registry_gateway("dbnomics")?,
+                        dbnomics_search::DBNOMICS_API,
+                    )),
+                },
+                Arc::clone(&vault),
+            ))
+        };
         let all_quotes = Arc::new(crate::market::allq::AllQuotesService::new(
             Arc::clone(&clock),
             Some(sentinel_providers::stream::perps::rest::BinanceRest::new(
@@ -557,6 +602,44 @@ impl HostRuntimeBuilder {
             Some(macro_gateway(crate::ingest::macro_sync::FRED_ALFRED)?),
             Arc::clone(&vault),
         ));
+        // `company.data` (batch M): brapi v2 (BYOK), CVM FCA/FRE, BrasilAPI, GLEIF,
+        // OpenFIGI (keyless) and SEC EDGAR; display references only.
+        #[cfg(all(sentinel_has_global, sentinel_has_rosetta))]
+        let company = {
+            use sentinel_providers::rosetta::{GleifClient, OpenFigiClient, OpenFigiConfig};
+            let figi_limiter = OpenFigiConfig { api_key: None }
+                .rate_limiter()
+                .map_err(|_| HostError::Internal("openfigi limiter"))?;
+            let brasilapi = sentinel_providers::HttpGateway::with_transport(
+                Arc::clone(&transport),
+                sentinel_providers::rate_limit::RateLimiter::token_bucket(2, 0.2)
+                    .map_err(|_| HostError::Internal("brasilapi limiter"))?,
+            );
+            Arc::new(crate::company::CompanyService::new(
+                Arc::clone(&clock),
+                Arc::clone(&vault),
+                crate::company::CompanySources {
+                    brapi: Some(registry_gateway("brapi")?),
+                    brapi_base: None,
+                    cvm: cvm
+                        .as_ref()
+                        .map(crate::ingest::fundamentals::CvmGateway::connector),
+                    brasilapi: Some(sentinel_providers::official::brasilapi::BrasilApi::new(
+                        Arc::new(brasilapi),
+                        sentinel_providers::official::brasilapi::BRASILAPI,
+                    )),
+                    gleif: Some(GleifClient::new((*registry_gateway("gleif")?).clone())),
+                    openfigi: Some(Arc::new(OpenFigiClient::new(
+                        sentinel_providers::HttpGateway::with_transport(
+                            Arc::clone(&transport),
+                            figi_limiter,
+                        ),
+                        OpenFigiConfig { api_key: None },
+                    ))),
+                    edgar: edgar.clone(),
+                },
+            ))
+        };
         // Identity: the test seam, else SPEC-0025 Rosetta when compiled in (M1-R), else
         // the fail-closed passthrough.
         #[cfg(sentinel_has_rosetta)]
@@ -663,7 +746,10 @@ impl HostRuntimeBuilder {
             prediction,
             events_svc,
             funds,
+            board,
             security_news,
+            #[cfg(all(sentinel_has_global, sentinel_has_rosetta))]
+            company,
             shutdown_tx,
             parquet_root: self.storage.parquet_root.clone(),
             #[cfg(sentinel_has_rosetta)]
@@ -742,6 +828,9 @@ pub struct HostInner {
     pub(crate) prediction: Arc<crate::market::prediction::PredictionService>,
     pub(crate) events_svc: Arc<crate::market::events::EventsService>,
     pub(crate) funds: Arc<crate::market::funds::FundsService>,
+    #[cfg(all(sentinel_has_global, sentinel_has_rosetta))]
+    pub(crate) company: Arc<crate::company::CompanyService>,
+    pub(crate) board: Arc<crate::market::board::BoardService>,
     pub(crate) security_news: Arc<crate::market::news_security::SecurityNewsService>,
     pub(crate) news: Arc<crate::market::news::NewsService>,
     pub(crate) cb: Arc<crate::market::cb::CbService>,

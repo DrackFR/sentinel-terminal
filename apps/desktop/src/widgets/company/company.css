@@ -1,0 +1,65 @@
+/* Company pack (batch M): layout only, typography and colours come from the shared tokens. */
+.co-view {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 6px 8px;
+  overflow: auto;
+  min-height: 0;
+}
+
+.co-title {
+  font-weight: 600;
+}
+
+.co-input {
+  min-width: 140px;
+  background: var(--bg-input, transparent);
+  color: inherit;
+  border: 1px solid var(--border, currentColor);
+  padding: 1px 6px;
+}
+
+.co-select {
+  background: var(--bg-input, transparent);
+  color: inherit;
+  border: 1px solid var(--border, currentColor);
+}
+
+.co-block__title {
+  color: var(--text-muted);
+  margin: 2px 0;
+}
+
+.co-note {
+  color: var(--text-muted);
+  margin: 0;
+}
+
+.co-graph-wrap {
+  overflow: auto;
+  max-height: 360px;
+}
+
+.co-graph__edge {
+  stroke: var(--text-muted);
+  stroke-width: 1;
+}
+
+.co-graph__edge--ctl {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.co-graph__node {
+  fill: var(--text);
+  font-size: 11px;
+}
+
+.co-graph__node--root {
+  fill: var(--accent);
+}
+
+.co--embedded {
+  border-top: 1px solid var(--border, transparent);
+}

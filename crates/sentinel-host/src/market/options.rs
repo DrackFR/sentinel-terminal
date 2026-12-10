@@ -4,8 +4,9 @@
 //!
 //! Source: personal-use Yahoo `/v7/finance/options` (US-listed underlyings), only while
 //! personal-use sources are on; otherwise every answer is `NO_SOURCE` and no request is
-//! made. B3 underlyings (`.SA`) answer `NOT_COVERED`: PersonalBB's only B3 options source
-//! is the keyed brapi Pro tier, which Sentinel does not wire yet.
+//! made. B3 underlyings (`.SA`) are routed by the dispatcher to the brapi Pro path of
+//! `market.board` (batch K, `BoardService::b3_option_chain`); this service answers them
+//! `NOT_COVERED` if called directly.
 //!
 //! Each `(symbol, view, expiry)` answer is cached in memory (display references, never
 //! persisted): a request is answered from the cache at once and spawns one background

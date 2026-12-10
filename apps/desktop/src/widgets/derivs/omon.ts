@@ -1,5 +1,5 @@
 // OMON / VOMON: option chain by expiry (SPEC-0021 A5). Calls and puts side by side around the strike, from
-// the host's `opt.chain` (Yahoo options, personal use, delayed). B3 options have no source: the panel says so.
+// the host's `opt.chain` (Yahoo options, personal use, delayed). B3 underlyings (`.SA`) come from brapi Pro (batch K): end-of-day chains, host Black–Scholes IVs.
 import type { WidgetMountContext } from "../../registry/contracts";
 import { Button } from "../../ui/Button";
 import { DataTable, TABLE_ROW_PX_XS, type Column } from "../../ui/DataTable";
@@ -137,7 +137,7 @@ export function mountOmon(container: HTMLElement, ctx: WidgetMountContext): { un
       centered = true;
       centerAtm(rows);
     }
-    frame.setProvenance({ demo: false, personalUse: c?.personalUse === true, knownAtMs: rows.length > 0 ? (c?.knownAtMs ?? null) : null, refreshing: c?.refreshing === true });
+    frame.setProvenance({ demo: false, personalUse: c?.personalUse === true, knownAtMs: rows.length > 0 ? (c?.knownAtMs ?? null) : null, refreshing: c?.refreshing === true, ...(c?.source === "brapi" ? { provider: "brapi", extraTags: ["B3 · brapi Pro · end of day *"] } : {}) });
     if (c !== null && rows.length > 0 && selected === null) {
       const u = c.underlying;
       const chg = u.price !== null && u.prevClose !== null ? u.price - u.prevClose : null;

@@ -80,6 +80,11 @@ pub(crate) struct CvmGateway {
 }
 
 impl CvmGateway {
+    /// The shared connector (also read by `company.data`).
+    pub(crate) fn connector(&self) -> Arc<CvmDadosAbertos> {
+        Arc::clone(&self.connector)
+    }
+
     pub(crate) fn new(
         registry: &ProviderRegistry,
         transport: Arc<dyn HttpTransport>,
