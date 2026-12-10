@@ -9,6 +9,7 @@
 //! | `DSET` | DBnomics (official publishers) | [`dset`] |
 //! | `DEFI`, `FG` | DefiLlama, alternative.me (free public APIs) | [`defi`] |
 //! | `COT` | CFTC Socrata (official), `known_at` = the Friday release | [`cot`] |
+//! | `USD`, `LIQ`, `FLOW`, `FRD`, `FXFM`, `FXFC`, `BRMFX`, `SDRV`, `FEDS`, `ALLQ` FX | batch T (FX and global flows) | [`t`] |
 //! | batch U macro boards (`CYCL`, `NOWC`, `WMA`, `ECFC`, `FEDM`, `FORM`, `WEIF`, `BECO`) | FRED/ALFRED, BCB, IBGE, IMF WEO, NY Fed, Yahoo | [`u`] |
 //!
 //! Raw source answers are cached per key ([`Keyed`], one fetch per key at a time); each
@@ -23,6 +24,9 @@ pub mod dset;
 pub mod n;
 pub mod optmath;
 pub mod opts;
+pub mod q;
+pub mod s;
+pub mod t;
 pub mod u;
 pub mod vxc;
 
@@ -71,6 +75,12 @@ pub struct BoardSources {
     pub dbnomics: Option<DbnomicsSearch>,
     /// Batch N connectors.
     pub n: n::NSources,
+    /// Batch Q published factor files (NEFIN-USP, French library).
+    pub factors: Option<sentinel_providers::official::factor_files::FactorFiles>,
+    /// Batch S connectors.
+    pub s: s::SSources,
+    /// Batch T connectors.
+    pub t: t::TSources,
     /// Batch U connectors.
     pub u: u::USources,
 }
@@ -90,6 +100,12 @@ pub struct BoardService {
     pub(crate) dset: Arc<Keyed<Vec<sentinel_providers::official::dbnomics_search::DbnSeries>>>,
     /// Batch N caches.
     pub(crate) n: n::NCaches,
+    /// Batch Q factor files, per file.
+    pub(crate) factors: Arc<Keyed<sentinel_core::quant::fstats::FactorTable>>,
+    /// Batch S caches.
+    pub(crate) s: s::SCaches,
+    /// Batch T caches.
+    pub(crate) t: t::TCaches,
     /// Batch U caches.
     pub(crate) u: u::UCaches,
 }
@@ -124,6 +140,9 @@ impl BoardService {
             fng: k(&clock, SLOW_EVERY),
             dset: k(&clock, SLOW_EVERY),
             n: n::NCaches::new(&clock),
+            factors: k(&clock, SLOW_EVERY),
+            s: s::SCaches::new(&clock),
+            t: t::TCaches::new(&clock),
             u: u::UCaches::new(&clock),
             clock,
             src,
@@ -160,6 +179,27 @@ impl BoardService {
             #[cfg(sentinel_has_global)]
             "mna" => self.mna_board(&req, as_of).await,
             "fg" => self.fg_board(&req, as_of).await,
+            "fama" => self.fama_board(&req, as_of).await,
+            "nefin" => self.nefin_board(&req, as_of).await,
+            "swap" => self.swap_board(&req, as_of).await,
+            "bond" => self.bond_board(&req, as_of).await,
+            "td" => self.td_board(&req, as_of).await,
+            "deb" => self.deb_board(&req, as_of).await,
+            "auct" => self.auct_board(&req, as_of).await,
+            "cred" => self.cred_board(&req, as_of).await,
+            "crpr" => self.crpr_board(&req, as_of).await,
+            "termp" => self.termp_board(&req, as_of).await,
+            "trace" => self.trace_board(&req, as_of).await,
+            "usd" => self.usd_board(&req, as_of).await,
+            "liq" => self.liq_board(&req, as_of).await,
+            "flow" => self.flow_board(&req, as_of).await,
+            "fxfc" => self.fxfc_board(&req, as_of).await,
+            "fxfm" => self.fxfm_board(&req, as_of).await,
+            "frd" => self.frd_board(&req, as_of).await,
+            "brmfx" => self.brmfx_board(&req, as_of).await,
+            "sdrv" => self.sdrv_board(&req, as_of).await,
+            "feds" => self.feds_board(&req, as_of).await,
+            "allqfx" => self.allqfx_board(&req, as_of).await,
             "beco" => self.beco_board(&req, as_of).await,
             "cycl" => self.cycl_board(&req, as_of).await,
             "ecfc" => self.ecfc_board(&req, as_of).await,

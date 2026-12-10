@@ -894,6 +894,12 @@ pub async fn fetch_dataset_arrow(
             .await
             .map(Response::new);
     }
+    // Parity batch Q: quant datasets over stored bars (REGM, RMAP, RRG, PAIR, TSCR, HYPO, OBT, BENCH, FCTR).
+    if crate::commands::quant_q::is_quant_q_dataset(&args.dataset) {
+        return crate::commands::quant_q::quant_q_dataset_bytes(state.storage(), &args)
+            .await
+            .map(Response::new);
+    }
     // Parity batch L: fund and FII boards come from the host's `market.funds`.
     if crate::commands::funds::is_funds_dataset(&args.dataset) {
         return crate::commands::funds::funds_dataset_bytes(&state.host, &args)

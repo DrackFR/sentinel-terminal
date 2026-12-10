@@ -62,9 +62,11 @@ pub mod entity;
 pub mod equity;
 pub mod error;
 pub mod events_wire;
+pub mod fedtone;
 pub mod freshness;
 pub mod fundamentals;
 pub mod funds_wire;
+pub mod fxmath;
 pub mod kpi;
 pub mod macro_catalog;
 pub mod macro_lab;
@@ -74,6 +76,7 @@ pub mod portfolio_calc;
 pub mod portfolio_wire;
 pub mod provider;
 pub mod quant;
+pub mod rates_br;
 pub mod registry;
 pub mod returns;
 pub mod rosetta;
@@ -169,6 +172,6 @@ mod reexport_tests {
             FreshnessBadge::LIVE_MAX
         );
         assert_eq!(StreamDataset::ALL.len(), 4);
-        assert_eq!(sentinel_core::command_status::PROMOTIONS.len(), 153);
+        assert_eq!(sentinel_core::command_status::PROMOTIONS.len(), 182);
     }
 }

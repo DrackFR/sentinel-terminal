@@ -24,6 +24,19 @@ pub const BOARDS: [&str; 10] = [
 pub const BOARDS_N: [&str; 11] = [
     "setor", "mna", "ratg", "banks", "govc", "co2", "skpi", "altd", "attn", "regs", "splc",
 ];
+/// Boards of the parity batch Q (published factor files: NEFIN-USP, French library).
+pub const BOARDS_Q: [&str; 2] = ["fama", "nefin"];
+
+/// Boards of the parity batch S (Brazil rates and credit).
+pub const BOARDS_S: [&str; 9] = [
+    "swap", "bond", "td", "deb", "auct", "cred", "crpr", "termp", "trace",
+];
+
+/// Boards of the parity batch T (FX and global flows; `allqfx` = the FX contributors of
+/// `ALLQ`).
+pub const BOARDS_T: [&str; 10] = [
+    "usd", "liq", "flow", "fxfc", "fxfm", "frd", "brmfx", "sdrv", "feds", "allqfx",
+];
 
 /// Boards of the parity batch U (macro economy).
 pub const BOARDS_U: [&str; 8] = [
@@ -35,7 +48,12 @@ pub const FORMULA_BOARD: &str = "form";
 /// `true` when `board` is served by `market.board`.
 #[must_use]
 pub fn is_board(board: &str) -> bool {
-    BOARDS.contains(&board) || BOARDS_N.contains(&board) || BOARDS_U.contains(&board)
+    BOARDS.contains(&board)
+        || BOARDS_N.contains(&board)
+        || BOARDS_Q.contains(&board)
+        || BOARDS_S.contains(&board)
+        || BOARDS_T.contains(&board)
+        || BOARDS_U.contains(&board)
 }
 
 /// A `FORM` key: 1–200 of the board-text characters plus `( ) + , ^`.
@@ -84,7 +102,7 @@ pub fn is_board_name(name: &str) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BoardReq {
-    /// One of [`BOARDS`] or [`BOARDS_N`].
+    /// One of [`BOARDS`], [`BOARDS_N`], [`BOARDS_Q`], [`BOARDS_S`], [`BOARDS_T`] or [`BOARDS_U`].
     pub board: String,
     /// The board's subject (a root, an underlying, a dataset id, a view; `*` = default).
     pub key: String,
