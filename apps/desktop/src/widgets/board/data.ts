@@ -16,7 +16,9 @@ export type Board =
   // Batch T (widgets/boardt; `allqfx` = the FX contributors of ALLQ).
   | "usd" | "liq" | "flow" | "fxfc" | "fxfm" | "frd" | "brmfx" | "sdrv" | "feds" | "allqfx"
   // Batch U (widgets/boardu).
-  | "beco" | "cycl" | "ecfc" | "fedm" | "form" | "nowc" | "weif" | "wma";
+  | "beco" | "cycl" | "ecfc" | "fedm" | "form" | "nowc" | "weif" | "wma"
+  // Batch V (widgets/boardv).
+  | "yasq" | "cdsw" | "swpm" | "tran" | "geo" | "map" | "tv";
 
 export const datasetOf = (board: Board): string => `board.${board}`;
 

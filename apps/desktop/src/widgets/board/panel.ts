@@ -84,6 +84,8 @@ export interface BoardSpec {
   readonly detail?: (a: BoardAnswer, rows: readonly BoardRow[]) => string;
   /** A row activation that changes the subject (COT screen → contract history). */
   readonly drill?: (row: BoardRow) => string | null;
+  /** A row activation that opens a link in the browser (https only; TRAN filings, GEO headlines). */
+  readonly open?: (row: BoardRow) => string | null;
 }
 
 /** Text of a cell for a column kind. */
@@ -267,12 +269,18 @@ export function mountBoard(spec: BoardSpec) {
           rows: [],
           rowKey: (r) => keyed.get(r) ?? "",
           size: "xs",
-          ...(spec.drill !== undefined
+          ...(spec.drill !== undefined || spec.open !== undefined
             ? {
                 onActivate: (k: string) => {
                   const row = [...keyed.entries()].find(([, rk]) => rk === k)?.[0];
-                  const next = row !== undefined ? spec.drill?.(row) : null;
-                  if (next !== null && next !== undefined) setKey(next);
+                  if (row === undefined) return;
+                  const url = spec.open?.(row) ?? null;
+                  if (url !== null && url.startsWith("https://")) {
+                    ctx.openExternalUrl?.(url);
+                    return;
+                  }
+                  const next = spec.drill?.(row) ?? null;
+                  if (next !== null) setKey(next);
                 },
               }
             : {}),
