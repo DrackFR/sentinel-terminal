@@ -93,7 +93,7 @@ pub struct Flds;
 #[sentinel_cmd(code = "HOME", domain = "CoreNavigation", status = "Implemented")]
 pub struct Home;
 
-#[sentinel_cmd(code = "TV", domain = "CoreNavigation", status = "Planned")]
+#[sentinel_cmd(code = "TV", domain = "CoreNavigation", status = "Implemented")]
 pub struct Tv;
 
 #[sentinel_cmd(code = "IB", domain = "CoreNavigation", status = "Implemented")]
@@ -446,7 +446,11 @@ pub struct Cenb;
 )]
 pub struct Cot;
 
-#[sentinel_cmd(code = "MAP", domain = "MarketSurveillanceMacro", status = "Planned")]
+#[sentinel_cmd(
+    code = "MAP",
+    domain = "MarketSurveillanceMacro",
+    status = "Implemented"
+)]
 pub struct Map;
 
 #[sentinel_cmd(
@@ -854,13 +858,25 @@ pub struct Brmfx;
 )]
 pub struct Sdrv;
 
-#[sentinel_cmd(code = "YASQ", domain = "DerivativesFxCryptoPerps", status = "Planned")]
+#[sentinel_cmd(
+    code = "YASQ",
+    domain = "DerivativesFxCryptoPerps",
+    status = "Implemented"
+)]
 pub struct Yasq;
 
-#[sentinel_cmd(code = "CDSW", domain = "DerivativesFxCryptoPerps", status = "Planned")]
+#[sentinel_cmd(
+    code = "CDSW",
+    domain = "DerivativesFxCryptoPerps",
+    status = "Implemented"
+)]
 pub struct Cdsw;
 
-#[sentinel_cmd(code = "SWPM", domain = "DerivativesFxCryptoPerps", status = "Planned")]
+#[sentinel_cmd(
+    code = "SWPM",
+    domain = "DerivativesFxCryptoPerps",
+    status = "Implemented"
+)]
 pub struct Swpm;
 
 #[sentinel_cmd(code = "N", domain = "NewsEventsPredictions", status = "Implemented")]
@@ -883,7 +899,11 @@ pub struct Trend;
 )]
 pub struct Ecal;
 
-#[sentinel_cmd(code = "TRAN", domain = "NewsEventsPredictions", status = "Planned")]
+#[sentinel_cmd(
+    code = "TRAN",
+    domain = "NewsEventsPredictions",
+    status = "Implemented"
+)]
 pub struct Tran;
 
 #[sentinel_cmd(code = "IPO", domain = "NewsEventsPredictions", status = "Implemented")]
@@ -910,7 +930,7 @@ pub struct Poly;
 )]
 pub struct Kalshi;
 
-#[sentinel_cmd(code = "GEO", domain = "NewsEventsPredictions", status = "Planned")]
+#[sentinel_cmd(code = "GEO", domain = "NewsEventsPredictions", status = "Implemented")]
 pub struct Geo;
 
 #[sentinel_cmd(code = "MNA", domain = "NewsEventsPredictions", status = "Implemented")]

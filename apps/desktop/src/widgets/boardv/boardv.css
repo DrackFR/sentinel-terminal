@@ -1,0 +1,8 @@
+/* Batch V: the TV panel (channel status, manage list). */
+.brd-tv__body { display: flex; flex-direction: column; gap: 8px; padding: 6px 8px; }
+.brd-tv__msg { margin: 0; color: var(--text-muted); }
+.brd-tv__note { margin: 0; color: var(--text-muted); font-size: 11px; }
+.brd-tv__list { display: flex; flex-direction: column; gap: 4px; }
+.brd-tv__row { display: grid; grid-template-columns: minmax(100px, 1fr) minmax(180px, 3fr) auto auto; gap: 6px; align-items: center; }
+.brd-tv__kind { color: var(--text-muted); font-size: 11px; white-space: nowrap; }
+.brd-tv__title { font-weight: 600; }

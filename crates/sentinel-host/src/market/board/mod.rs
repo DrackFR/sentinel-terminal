@@ -28,6 +28,7 @@ pub mod q;
 pub mod s;
 pub mod t;
 pub mod u;
+pub mod v;
 pub mod vxc;
 
 use std::sync::Arc;
@@ -83,6 +84,8 @@ pub struct BoardSources {
     pub t: t::TSources,
     /// Batch U connectors.
     pub u: u::USources,
+    /// Batch V connectors.
+    pub v: v::VSources,
 }
 
 /// The `market.board` service.
@@ -108,6 +111,8 @@ pub struct BoardService {
     pub(crate) t: t::TCaches,
     /// Batch U caches.
     pub(crate) u: u::UCaches,
+    /// Batch V caches.
+    pub(crate) v: v::VCaches,
 }
 
 impl std::fmt::Debug for BoardService {
@@ -144,6 +149,7 @@ impl BoardService {
             s: s::SCaches::new(&clock),
             t: t::TCaches::new(&clock),
             u: u::UCaches::new(&clock),
+            v: v::VCaches::new(&clock),
             clock,
             src,
             vault,
@@ -208,6 +214,14 @@ impl BoardService {
             "nowc" => self.nowc_board(&req, as_of).await,
             "weif" => self.weif_board(&req, as_of).await,
             "wma" => self.wma_board(&req, as_of).await,
+            "yasq" => self.yasq_board(&req, as_of).await,
+            "cdsw" => self.cdsw_board(&req, as_of).await,
+            "swpm" => self.swpm_board(&req, as_of).await,
+            #[cfg(sentinel_has_global)]
+            "tran" => self.tran_board(&req, as_of).await,
+            "geo" => self.geo_board(&req, as_of).await,
+            "map" => self.map_board(&req, as_of).await,
+            "tv" => self.tv_board(&req, as_of).await,
             _ => Err((INVALID_ARGUMENT, "unsupported board")),
         }
     }
