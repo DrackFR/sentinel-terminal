@@ -9,7 +9,7 @@
 //! state, `refreshing`, the answer's `notes` and the names of its `tables`.
 
 use arrow_array::RecordBatch;
-use sentinel_core::shp1::{BoardReq, BoardResp, BoardTableDto, ControlOp, BOARDS};
+use sentinel_core::shp1::{is_board, BoardReq, BoardResp, BoardTableDto, ControlOp};
 use serde_json::Value;
 
 use crate::arrow_ipc::encode_stream;
@@ -26,9 +26,7 @@ pub const TABLE_PARAM: &str = "table";
 /// `true` when `dataset` is served here.
 #[must_use]
 pub fn is_board_dataset(dataset: &str) -> bool {
-    dataset
-        .strip_prefix(BOARD_PREFIX)
-        .is_some_and(|b| BOARDS.contains(&b))
+    dataset.strip_prefix(BOARD_PREFIX).is_some_and(is_board)
 }
 
 /// The host request of a `board.*` dataset and the table it asks for.
@@ -40,7 +38,7 @@ pub fn board_request(args: &DatasetArrowArgs) -> Result<(BoardReq, Option<String
     let board = args
         .dataset
         .strip_prefix(BOARD_PREFIX)
-        .filter(|b| BOARDS.contains(b))
+        .filter(|b| is_board(b))
         .ok_or_else(|| IpcError::invalid_argument("dataset", "unknown board"))?;
     let mut params = args.params.clone();
     let table = params

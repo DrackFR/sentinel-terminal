@@ -20,6 +20,16 @@ pub const OP_MARKET_BOARD: &str = "market.board";
 pub const BOARDS: [&str; 10] = [
     "comm", "ct", "cfvl", "futopt", "opta", "vxc", "dset", "defi", "cot", "fg",
 ];
+/// Boards of the parity batch N (company events, credit and alternative data).
+pub const BOARDS_N: [&str; 11] = [
+    "setor", "mna", "ratg", "banks", "govc", "co2", "skpi", "altd", "attn", "regs", "splc",
+];
+
+/// `true` when `board` is served by `market.board`.
+#[must_use]
+pub fn is_board(board: &str) -> bool {
+    BOARDS.contains(&board) || BOARDS_N.contains(&board)
+}
 /// Most rows of one table.
 pub const MAX_BOARD_ROWS: usize = 20_000;
 /// Most tables of one answer.
@@ -57,7 +67,7 @@ pub fn is_board_name(name: &str) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BoardReq {
-    /// One of [`BOARDS`].
+    /// One of [`BOARDS`] or [`BOARDS_N`].
     pub board: String,
     /// The board's subject (a root, an underlying, a dataset id, a view; `*` = default).
     pub key: String,
@@ -74,7 +84,7 @@ impl BoardReq {
     /// # Errors
     /// [`CoreError::InvalidPayload`]; the text never echoes the input.
     pub fn validate(&self) -> Result<jiff::Timestamp, CoreError> {
-        if !BOARDS.contains(&self.board.as_str()) {
+        if !is_board(&self.board) {
             return Err(wire_error("shp1 board: unsupported board"));
         }
         if !is_board_text(&self.key) {

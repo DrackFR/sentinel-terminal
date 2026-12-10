@@ -271,6 +271,13 @@ pub(crate) async fn dispatch_json(host: &HostInner, role: ClientRole, json: &str
             },
             Err(reply) => reply,
         },
+        ControlOp::MarketFunds => match payload::<sentinel_core::shp1::FundsReq>(json) {
+            Ok(req) => match host.funds.funds(req).await {
+                Ok(resp) => ok(op, &resp),
+                Err((code, message)) => err(code, message),
+            },
+            Err(reply) => reply,
+        },
         ControlOp::MarketBoard => match payload::<sentinel_core::shp1::BoardReq>(json) {
             Ok(req) => match host.board.board(req).await {
                 Ok(resp) => ok(op, &resp),

@@ -36,6 +36,7 @@
 
 pub mod fca;
 pub mod fre;
+pub mod funds;
 pub mod parser;
 pub mod types;
 
