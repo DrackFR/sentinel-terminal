@@ -249,6 +249,46 @@ impl B3Cotahist {
         }
         Ok(out)
     }
+
+    /// Manual import by ticker (batch I `IMPORT`): the round-lot cash-market bars
+    /// (`CODBDI = 02`, `TPMERC = 010`) of `tickers` only, keyed by ticker and sorted by
+    /// date, plus the number of quote records read. Identity is the caller's to verify.
+    pub fn cash_bars_for_tickers(
+        bytes: &[u8],
+        tickers: &std::collections::HashSet<String>,
+    ) -> Result<(BTreeMap<String, Vec<RawOhlcvBar>>, u64), ProviderError> {
+        let mut out: BTreeMap<String, Vec<RawOhlcvBar>> = BTreeMap::new();
+        let mut on_quote = |q: &QuoteRecord<'_>| -> Result<(), ProviderError> {
+            if q.bdi_code != "02" || q.market_type != 10 || !tickers.contains(q.ticker) {
+                return Ok(());
+            }
+            out.entry(q.ticker.to_owned())
+                .or_default()
+                .push(RawOhlcvBar {
+                    timestamp_ns: q.timestamp_ns,
+                    open: q.open,
+                    high: q.high,
+                    low: q.low,
+                    close: q.close,
+                    volume: q.quantity as f64,
+                });
+            Ok(())
+        };
+        let stats = if bytes.starts_with(b"PK\x03\x04") {
+            let mut zip = zip::ZipArchive::new(Cursor::new(bytes))
+                .map_err(|e| ProviderError::parse(PROVIDER, format!("bad zip: {e}")))?;
+            let entry = zip
+                .by_index(0)
+                .map_err(|e| ProviderError::parse(PROVIDER, format!("bad zip entry: {e}")))?;
+            for_each_quote(BufReader::with_capacity(64 * 1024, entry), &mut on_quote)?
+        } else {
+            for_each_quote(BufReader::with_capacity(64 * 1024, bytes), &mut on_quote)?
+        };
+        for bars in out.values_mut() {
+            bars.sort_by_key(|b| b.timestamp_ns);
+        }
+        Ok((out, stats.quotes))
+    }
 }
 
 impl DataProvider for B3Cotahist {

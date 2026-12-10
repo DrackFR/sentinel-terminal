@@ -71,6 +71,7 @@ pub mod registry;
 pub mod returns;
 pub mod rosetta;
 pub mod shp1;
+pub mod tools;
 pub mod utility;
 
 pub use sentinel_cmd_macro::sentinel_cmd;
@@ -160,6 +161,6 @@ mod reexport_tests {
             FreshnessBadge::LIVE_MAX
         );
         assert_eq!(StreamDataset::ALL.len(), 4);
-        assert_eq!(sentinel_core::command_status::PROMOTIONS.len(), 71);
+        assert_eq!(sentinel_core::command_status::PROMOTIONS.len(), 81);
     }
 }

@@ -409,6 +409,41 @@ pub(crate) async fn dispatch_json(host: &HostInner, role: ClientRole, json: &str
                 Err(reply) => reply,
             }
         }
+        ControlOp::FieldsCatalog => match payload::<sentinel_core::tools::FieldsReq>(json) {
+            Ok(req) => match host.tools.fields(&req) {
+                Ok(resp) => ok(op, &resp),
+                Err((code, message)) => err(code, message),
+            },
+            Err(reply) => reply,
+        },
+        ControlOp::MarketClock => match payload::<sentinel_core::tools::MarketClockReq>(json) {
+            Ok(req) => match host.tools.clock(&req) {
+                Ok(resp) => ok(op, &resp),
+                Err((code, message)) => err(code, message),
+            },
+            Err(reply) => reply,
+        },
+        ControlOp::SnapshotManage => match payload::<sentinel_core::tools::SnapshotReq>(json) {
+            Ok(req) => match host.tools.snapshot(req).await {
+                Ok(resp) => ok(op, &resp),
+                Err((code, message)) => err(code, message),
+            },
+            Err(reply) => reply,
+        },
+        ControlOp::TableExport => match payload::<sentinel_core::tools::TableExportReq>(json) {
+            Ok(req) => match host.tools.export(req).await {
+                Ok(resp) => ok(op, &resp),
+                Err((code, message)) => err(code, message),
+            },
+            Err(reply) => reply,
+        },
+        ControlOp::PricesImport => match payload::<sentinel_core::tools::PricesImportReq>(json) {
+            Ok(req) => match host.tools.import(req).await {
+                Ok(resp) => ok(op, &resp),
+                Err((code, message)) => err(code, message),
+            },
+            Err(reply) => reply,
+        },
         ControlOp::VaultUnlock | ControlOp::VaultPutSecret => {
             protocol_error("secret ops need a binary-secret frame")
         }
