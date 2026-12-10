@@ -573,3 +573,51 @@ async fn read(t: &TestHost, figi: &str, as_of: &str) -> (Vec<DayBar>, usize) {
     let (bars, splits) = neutralise_splits(&bars);
     (bars, splits.len())
 }
+
+// -------------------------------------------------------------------------- QNT
+
+#[tokio::test]
+async fn cmd_qnt_rule_backtest_and_optimiser_over_stored_bars() {
+    use sentinel_core::quant::qnt;
+    let host = synced().await;
+    let b = bars(&host, "VALE3").await;
+    let mut s = qnt::Strategy {
+        rules: vec![qnt::Rule::parse("sma_cross:20,60").unwrap()],
+        logic: qnt::Logic::And,
+        side: qnt::Side::Long,
+        exec: qnt::Exec::Next,
+        cost: 0.001,
+        stop_loss: None,
+        take_profit: None,
+    };
+    let bt = qnt::backtest(&b, &s, 252.0).unwrap();
+    assert_eq!(bt.points.len() + bt.warm_up, b.len());
+    assert!(
+        !bt.trades.is_empty(),
+        "a 20/60 cross trades on years of bars"
+    );
+    assert!(bt.warm_up >= 59);
+    assert!((0.0..=1.0).contains(&bt.exposure));
+    assert!(bt.strategy.max_dd.is_some_and(|d| d <= 0.0));
+    assert_eq!(qnt::equity_batch(&bt).unwrap().num_rows(), bt.points.len());
+    assert_eq!(qnt::trades_batch(&bt).unwrap().num_rows(), bt.trades.len());
+    // Combined rules, both sides, a stop: still a valid path.
+    s.rules.push(qnt::Rule::parse("rsi:14,30,70").unwrap());
+    s.logic = qnt::Logic::Or;
+    s.side = qnt::Side::LongShort;
+    s.stop_loss = Some(0.08);
+    assert!(qnt::backtest(&b, &s, 252.0).is_some());
+    // Weekly bars and the grid with an in/out-of-sample split.
+    let w = qnt::weekly(&b);
+    assert!(w.len() * 4 < b.len());
+    s.rules.truncate(1);
+    let fast = qnt::parse_axis(&s.rules[0], "fast=10:30:10").unwrap();
+    let slow = qnt::parse_axis(&s.rules[0], "slow=40:80:20").unwrap();
+    let o = qnt::optimise(&b, &s, &[fast, slow], qnt::Objective::Sharpe, 0.7, 252.0).unwrap();
+    assert_eq!(o.asked, 9);
+    assert_eq!(o.trials.len(), 9);
+    assert!(o.split_date.is_some());
+    assert_eq!(qnt::opt_batch(&o).unwrap().num_rows(), 9);
+    // Too short a history for the look-back.
+    assert!(qnt::backtest(&b[..30], &s, 252.0).is_none());
+}

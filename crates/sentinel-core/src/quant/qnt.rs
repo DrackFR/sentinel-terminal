@@ -42,16 +42,44 @@ pub const MAX_PERIOD: f64 = 2_520.0;
 /// One rule kind with its parameters.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Rule {
-    SmaCross { fast: usize, slow: usize },
-    EmaCross { fast: usize, slow: usize },
-    PriceVsSma { period: usize },
-    PriceVsEma { period: usize },
-    Rsi { period: usize, low: f64, high: f64 },
-    Macd { fast: usize, slow: usize, signal: usize },
-    BollRev { period: usize, k: f64 },
-    BollBrk { period: usize, k: f64 },
-    Donchian { period: usize },
-    Mom { period: usize },
+    SmaCross {
+        fast: usize,
+        slow: usize,
+    },
+    EmaCross {
+        fast: usize,
+        slow: usize,
+    },
+    PriceVsSma {
+        period: usize,
+    },
+    PriceVsEma {
+        period: usize,
+    },
+    Rsi {
+        period: usize,
+        low: f64,
+        high: f64,
+    },
+    Macd {
+        fast: usize,
+        slow: usize,
+        signal: usize,
+    },
+    BollRev {
+        period: usize,
+        k: f64,
+    },
+    BollBrk {
+        period: usize,
+        k: f64,
+    },
+    Donchian {
+        period: usize,
+    },
+    Mom {
+        period: usize,
+    },
 }
 
 /// Kind names, their parameter names and defaults.
@@ -93,14 +121,22 @@ impl Rule {
                     Self::EmaCross { fast, slow }
                 }
             }
-            "price_vs_sma" => Self::PriceVsSma { period: period(v(0))? },
-            "price_vs_ema" => Self::PriceVsEma { period: period(v(0))? },
+            "price_vs_sma" => Self::PriceVsSma {
+                period: period(v(0))?,
+            },
+            "price_vs_ema" => Self::PriceVsEma {
+                period: period(v(0))?,
+            },
             "rsi" => {
                 let (low, high) = (v(1), v(2));
                 if !(0.0..=100.0).contains(&low) || !(0.0..=100.0).contains(&high) || low >= high {
                     return None;
                 }
-                Self::Rsi { period: period(v(0))?.max(2), low, high }
+                Self::Rsi {
+                    period: period(v(0))?.max(2),
+                    low,
+                    high,
+                }
             }
             "macd" => {
                 let (fast, slow, signal) = (period(v(0))?, period(v(1))?, period(v(2))?);
@@ -120,8 +156,12 @@ impl Rule {
                     Self::BollBrk { period: p, k }
                 }
             }
-            "donchian" => Self::Donchian { period: period(v(0))? },
-            "mom" => Self::Mom { period: period(v(0))? },
+            "donchian" => Self::Donchian {
+                period: period(v(0))?,
+            },
+            "mom" => Self::Mom {
+                period: period(v(0))?,
+            },
             _ => return None,
         };
         Some(r)
@@ -268,8 +308,14 @@ impl Rule {
                             return None;
                         }
                         let w = &bars[i - period..i];
-                        let hi = w.iter().map(|b| b.high.max(b.close)).fold(f64::MIN, f64::max);
-                        let lo = w.iter().map(|b| b.low.min(b.close)).fold(f64::MAX, f64::min);
+                        let hi = w
+                            .iter()
+                            .map(|b| b.high.max(b.close))
+                            .fold(f64::MIN, f64::max);
+                        let lo = w
+                            .iter()
+                            .map(|b| b.low.min(b.close))
+                            .fold(f64::MAX, f64::min);
                         if c[i] > hi {
                             st = 1;
                         } else if c[i] < lo {
@@ -343,7 +389,13 @@ fn rsi(x: &[f64], p: usize) -> Vec<Option<f64>> {
     }
     g /= p as f64;
     l /= p as f64;
-    let val = |g: f64, l: f64| if l == 0.0 { 100.0 } else { 100.0 - 100.0 / (1.0 + g / l) };
+    let val = |g: f64, l: f64| {
+        if l == 0.0 {
+            100.0
+        } else {
+            100.0 - 100.0 / (1.0 + g / l)
+        }
+    };
     out[p] = Some(val(g, l));
     for i in p + 1..x.len() {
         let d = x[i] - x[i - 1];
@@ -653,7 +705,11 @@ pub fn backtest(bars: &[DayBar], s: &Strategy, ppy: f64) -> Option<Backtest> {
     }
     let eq: Vec<f64> = points.iter().map(|p| p.equity).collect();
     let hold: Vec<f64> = points.iter().map(|p| p.hold).collect();
-    let closed: Vec<f64> = trades.iter().filter(|t| t.exit.is_some()).map(|t| t.ret).collect();
+    let closed: Vec<f64> = trades
+        .iter()
+        .filter(|t| t.exit.is_some())
+        .map(|t| t.ret)
+        .collect();
     let wins: f64 = closed.iter().filter(|r| **r > 0.0).sum();
     let losses: f64 = -closed.iter().filter(|r| **r < 0.0).sum::<f64>();
     let periods = points.len().saturating_sub(1).max(1);
@@ -746,7 +802,12 @@ pub fn parse_axis(rule: &Rule, text: &str) -> Option<Axis> {
     let [lo, hi, step] = parts[..] else {
         return None;
     };
-    (lo.is_finite() && hi.is_finite() && step > 0.0 && lo <= hi).then_some(Axis { index, lo, hi, step })
+    (lo.is_finite() && hi.is_finite() && step > 0.0 && lo <= hi).then_some(Axis {
+        index,
+        lo,
+        hi,
+        step,
+    })
 }
 
 /// One optimiser trial.
@@ -818,7 +879,10 @@ pub fn optimise(
         let cut = ((bt.points.len() as f64) * split).round() as usize;
         let cut = cut.clamp(2, bt.points.len().saturating_sub(2).max(2));
         let eq: Vec<f64> = bt.points.iter().map(|p| p.equity).collect();
-        let (is, oos) = (stats(&eq[..cut.min(eq.len())], ppy), stats(&eq[cut.min(eq.len()).saturating_sub(1)..], ppy));
+        let (is, oos) = (
+            stats(&eq[..cut.min(eq.len())], ppy),
+            stats(&eq[cut.min(eq.len()).saturating_sub(1)..], ppy),
+        );
         split_date = bt.points.get(cut).map(|p| p.date);
         trials.push(Trial {
             values: axes.iter().map(|a| values[a.index]).collect(),
@@ -867,7 +931,12 @@ pub fn equity_batch(b: &Backtest) -> Result<RecordBatch, ArrowError> {
 pub fn trades_batch(b: &Backtest) -> Result<RecordBatch, ArrowError> {
     let t: Vec<&Trade> = b.trades.iter().rev().collect();
     table(vec![
-        ("side", strs(&t, |x| Some(if x.side > 0 { "LONG" } else { "SHORT" }.to_owned()))),
+        (
+            "side",
+            strs(&t, |x| {
+                Some(if x.side > 0 { "LONG" } else { "SHORT" }.to_owned())
+            }),
+        ),
         ("entry", dates(&t, |x| x.entry)),
         ("entry_px", nums(&t, |x| Some(x.entry_px))),
         ("exit", strs(&t, |x| x.exit.map(|d| d.to_string()))),
@@ -929,15 +998,27 @@ mod tests {
 
     #[test]
     fn rules_parse_with_defaults_and_refuse_nonsense() {
-        assert_eq!(Rule::parse("sma_cross"), Some(Rule::SmaCross { fast: 50, slow: 200 }));
-        assert_eq!(Rule::parse("SMA_CROSS:5,20"), Some(Rule::SmaCross { fast: 5, slow: 20 }));
+        assert_eq!(
+            Rule::parse("sma_cross"),
+            Some(Rule::SmaCross {
+                fast: 50,
+                slow: 200
+            })
+        );
+        assert_eq!(
+            Rule::parse("SMA_CROSS:5,20"),
+            Some(Rule::SmaCross { fast: 5, slow: 20 })
+        );
         assert_eq!(Rule::parse("sma_cross:20,5"), None);
         assert_eq!(Rule::parse("rsi:14,70,30"), None);
         assert_eq!(Rule::parse("mom:0"), None);
         assert_eq!(Rule::parse("mom:1.5"), None);
         assert_eq!(Rule::parse("nope:1"), None);
         assert_eq!(Rule::parse("donchian:20,5"), None);
-        assert_eq!(Rule::parse("boll_rev:20,2.5").unwrap().text(), "boll_rev:20,2.5");
+        assert_eq!(
+            Rule::parse("boll_rev:20,2.5").unwrap().text(),
+            "boll_rev:20,2.5"
+        );
     }
 
     #[test]
@@ -952,19 +1033,31 @@ mod tests {
         assert_eq!(bt.trades[0].reason, "open");
         let last = bt.points.last().unwrap();
         // Long from point 1: equity = hold / (1.01) (one session missed).
-        assert!((last.equity - last.hold / 1.01).abs() < 1e-9, "{} {}", last.equity, last.hold);
+        assert!(
+            (last.equity - last.hold / 1.01).abs() < 1e-9,
+            "{} {}",
+            last.equity,
+            last.hold
+        );
         assert!(bt.strategy.max_dd.unwrap().abs() < 1e-12);
     }
 
     #[test]
     fn signals_never_use_the_future() {
         // Changing a future close never changes an earlier position.
-        let mut c: Vec<f64> = (0..80).map(|i| 100.0 + (f64::from(i) * 0.7).sin() * 5.0).collect();
+        let mut c: Vec<f64> = (0..80)
+            .map(|i| 100.0 + (f64::from(i) * 0.7).sin() * 5.0)
+            .collect();
         let s = strat(&["sma_cross:3,10"]);
         let a = backtest(&bars(&c), &s, 252.0).unwrap();
         c[70] *= 3.0;
         let b = backtest(&bars(&c), &s, 252.0).unwrap();
-        for (x, y) in a.points.iter().zip(&b.points).take_while(|(x, _)| x.date < bars(&c)[70].date) {
+        for (x, y) in a
+            .points
+            .iter()
+            .zip(&b.points)
+            .take_while(|(x, _)| x.date < bars(&c)[70].date)
+        {
             assert_eq!(x.position, y.position, "{}", x.date);
         }
     }
@@ -979,15 +1072,28 @@ mod tests {
         s.stop_loss = Some(0.05);
         let bt = backtest(&bars(&c), &s, 252.0).unwrap();
         assert!(bt.costs > 0.0);
-        assert!(bt.trades.iter().any(|t| t.reason == "stop" || t.reason == "signal"));
+        assert!(bt
+            .trades
+            .iter()
+            .any(|t| t.reason == "stop" || t.reason == "signal"));
         let free = backtest(&bars(&c), &strat(&["mom:2"]), 252.0).unwrap();
         assert!(bt.points.last().unwrap().equity != free.points.last().unwrap().equity);
     }
 
     #[test]
     fn rsi_and_bands_have_bounded_states() {
-        let c: Vec<f64> = (0..200).map(|i| 100.0 + (f64::from(i) * 0.3).sin() * 10.0).collect();
-        for r in ["rsi:14,30,70", "boll_rev:20,2", "boll_brk:20,1", "donchian:20", "macd:12,26,9", "ema_cross:5,20", "price_vs_ema:10"] {
+        let c: Vec<f64> = (0..200)
+            .map(|i| 100.0 + (f64::from(i) * 0.3).sin() * 10.0)
+            .collect();
+        for r in [
+            "rsi:14,30,70",
+            "boll_rev:20,2",
+            "boll_brk:20,1",
+            "donchian:20",
+            "macd:12,26,9",
+            "ema_cross:5,20",
+            "price_vs_ema:10",
+        ] {
             let st = Rule::parse(r).unwrap().states(&bars(&c));
             assert!(st.iter().flatten().all(|x| (-1..=1).contains(x)), "{r}");
             assert!(st.iter().any(Option::is_some), "{r}");
@@ -996,19 +1102,31 @@ mod tests {
 
     #[test]
     fn optimiser_ranks_in_sample_and_reports_out_of_sample() {
-        let c: Vec<f64> = (0..400).map(|i| 100.0 + f64::from(i) * 0.1 + (f64::from(i) * 0.15).sin() * 6.0).collect();
+        let c: Vec<f64> = (0..400)
+            .map(|i| 100.0 + f64::from(i) * 0.1 + (f64::from(i) * 0.15).sin() * 6.0)
+            .collect();
         let s = strat(&["sma_cross:5,20"]);
         let r = s.rules[0];
-        let axes = [parse_axis(&r, "fast=2:10:2").unwrap(), parse_axis(&r, "slow=15:40:5").unwrap()];
+        let axes = [
+            parse_axis(&r, "fast=2:10:2").unwrap(),
+            parse_axis(&r, "slow=15:40:5").unwrap(),
+        ];
         let o = optimise(&bars(&c), &s, &axes, Objective::Sharpe, 0.7, 252.0).unwrap();
         assert_eq!(o.asked, 5 * 6);
         assert_eq!(o.trials.len(), 30);
-        let objs: Vec<f64> = o.trials.iter().map(|t| t.is_obj.unwrap_or(f64::NEG_INFINITY)).collect();
+        let objs: Vec<f64> = o
+            .trials
+            .iter()
+            .map(|t| t.is_obj.unwrap_or(f64::NEG_INFINITY))
+            .collect();
         assert!(objs.windows(2).all(|w| w[0] >= w[1]));
         assert!(o.split_date.is_some());
         assert!(parse_axis(&r, "nope=1:2:1").is_none());
         assert!(parse_axis(&r, "fast=5:1:1").is_none());
-        let big = [parse_axis(&r, "fast=1:100:1").unwrap(), parse_axis(&r, "slow=1:100:1").unwrap()];
+        let big = [
+            parse_axis(&r, "fast=1:100:1").unwrap(),
+            parse_axis(&r, "slow=1:100:1").unwrap(),
+        ];
         assert!(optimise(&bars(&c), &s, &big, Objective::Sharpe, 0.7, 252.0).is_none());
     }
 

@@ -900,6 +900,12 @@ pub async fn fetch_dataset_arrow(
             .await
             .map(Response::new);
     }
+    // Parity batch X: QNT rule back-tester and optimiser over stored bars.
+    if crate::commands::qnt::is_qnt_dataset(&args.dataset) {
+        return crate::commands::qnt::qnt_dataset_bytes(state.storage(), &args)
+            .await
+            .map(Response::new);
+    }
     // Parity batch L: fund and FII boards come from the host's `market.funds`.
     if crate::commands::funds::is_funds_dataset(&args.dataset) {
         return crate::commands::funds::funds_dataset_bytes(&state.host, &args)
