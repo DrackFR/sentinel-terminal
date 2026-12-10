@@ -1,0 +1,19 @@
+[[waiver]]
+id = "CVE-2026-0001"
+ecosystem = "PyPI"
+package = "example-pkg"
+version = "1.2.3"
+reason = "code path unreachable: terminals disabled"
+approved_by = "tech-lead"
+approved_on = 2026-12-01
+expires = 2027-02-01
+
+[[waiver]]
+id = "GHSA-dddd-eeee-ffff"
+ecosystem = "npm"
+package = "Left_Pad"
+version = "1.0.0"
+reason = "build-time only"
+approved_by = "tech-lead"
+approved_on = 2026-12-01
+expires = 2027-02-01

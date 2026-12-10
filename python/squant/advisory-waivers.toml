@@ -1,0 +1,19 @@
+# SQuant advisory gate waivers (Rule S6, SPEC-0009 §4.5.1), applied only by
+# `python -m squant._runtime.advisory_gate` to the `osv-scanner` 2.7.1 report.
+#
+# Any reported advisory fails the gate unless an active waiver below matches it exactly
+# (id or alias, ecosystem, package, exact version, approved_on <= today <= expires).
+# Waivers are added only in a PR reviewed by the Tech Lead; the Reviewer checks that
+# `approved_by` and `approved_on` match that review. A waiver with a missing field,
+# `expires` before `approved_on`, more than 90 days of validity or `approved_on` in the
+# future is malformed and fails the gate; an unused waiver is only a warning.
+#
+# [[waiver]]
+# id = "GHSA-xxxx-xxxx-xxxx"        # OSV / GHSA / CVE id (or alias)
+# ecosystem = "PyPI"                # "PyPI" or "npm"
+# package = "example"               # distribution name
+# version = "1.2.3"                 # exact version in the lock
+# reason = "why it is not reachable in Sentinel's configuration"
+# approved_by = "tech-lead-login"   # Tech Lead GitHub login
+# approved_on = 2026-12-09          # TOML date
+# expires = 2027-03-09              # TOML date, <= 90 days after approved_on

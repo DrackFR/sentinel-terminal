@@ -1,0 +1,20 @@
+# SQuant licence gate allowlist (Rule S6), read by squant._runtime.license_audit.
+#
+# Declared GPL/AGPL/LGPL licences are ALWAYS rejected for core and layer packages; nothing here
+# can waive them. This file only accepts *bundled third-party notices* that contain GNU licence
+# text for a specific package, with the reason the bundled component is acceptable.
+
+[bundled_notices]
+# numpy itself is BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0. Its wheels bundle the GCC
+# runtime (libgfortran/libquadmath used by OpenBLAS) under "GPL-3.0-or-later WITH
+# GCC-exception-3.1": the GCC Runtime Library Exception lets independent code linked against
+# these runtime libraries be distributed under any licence, so no copyleft obligation reaches
+# Sentinel or user code.
+numpy = "bundled GCC runtime libraries under GPL-3.0-or-later WITH GCC-exception-3.1 (runtime library exception)"
+# scipy itself is BSD-3-Clause. Its wheels bundle the same GCC runtime (libgfortran /
+# libquadmath of OpenBLAS) under "GPL-3.0-or-later WITH GCC-exception-3.1"; the runtime library
+# exception applies as for numpy.
+scipy = "bundled GCC runtime libraries under GPL-3.0-or-later WITH GCC-exception-3.1 (runtime library exception)"
+# scikit-learn itself is BSD-3-Clause. Its Linux wheels vendor libgomp (OpenMP runtime of GCC)
+# under "GPL-3.0-or-later WITH GCC-exception-3.1"; the runtime library exception applies.
+scikit-learn = "vendored libgomp (GCC OpenMP runtime) under GPL-3.0-or-later WITH GCC-exception-3.1 (runtime library exception)"
