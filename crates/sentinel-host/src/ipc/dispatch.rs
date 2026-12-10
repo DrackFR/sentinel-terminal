@@ -13,6 +13,7 @@ use sentinel_core::shp1::{
     QuotaResetProviderReq, TriggerSyncReq, VaultDeleteSecretReq, VaultMetadataDto, FORBIDDEN_ROLE,
     INVALID_ARGUMENT, INVALID_CREDENTIAL, NOT_AVAILABLE, PROTOCOL_ERROR, STORAGE, VAULT_LOCKED,
 };
+use sentinel_core::shp1::{AllQuotesReq, FxSnapshotReq, OptionChainReq, PerpDetailReq};
 use sentinel_core::ProviderId;
 use sentinel_providers::OptInGrant;
 use sentinel_storage::{SecretBytes, SecretString};
@@ -254,6 +255,34 @@ pub(crate) async fn dispatch_json(host: &HostInner, role: ClientRole, json: &str
         },
         ControlOp::CbSnapshot => match payload::<CbSnapshotReq>(json) {
             Ok(req) => match host.cb.snapshot(req).await {
+                Ok(resp) => ok(op, &resp),
+                Err((code, message)) => err(code, message),
+            },
+            Err(reply) => reply,
+        },
+        ControlOp::MarketOptionChain => match payload::<OptionChainReq>(json) {
+            Ok(req) => match host.options.chain(req).await {
+                Ok(resp) => ok(op, &resp),
+                Err((code, message)) => err(code, message),
+            },
+            Err(reply) => reply,
+        },
+        ControlOp::MarketFxSnapshot => match payload::<FxSnapshotReq>(json) {
+            Ok(req) => match host.fx.snapshot(req).await {
+                Ok(resp) => ok(op, &resp),
+                Err((code, message)) => err(code, message),
+            },
+            Err(reply) => reply,
+        },
+        ControlOp::MarketPerpDetail => match payload::<PerpDetailReq>(json) {
+            Ok(req) => match host.perp.detail(req).await {
+                Ok(resp) => ok(op, &resp),
+                Err((code, message)) => err(code, message),
+            },
+            Err(reply) => reply,
+        },
+        ControlOp::MarketAllQuotes => match payload::<AllQuotesReq>(json) {
+            Ok(req) => match host.all_quotes.quotes(req).await {
                 Ok(resp) => ok(op, &resp),
                 Err((code, message)) => err(code, message),
             },

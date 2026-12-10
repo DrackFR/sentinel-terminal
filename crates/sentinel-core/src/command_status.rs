@@ -32,16 +32,25 @@ use crate::commands::CommandStatus;
 /// feeds (Fed always; ECB / BCB / IBGE with personal-use sources on); `CENB` shows the BCB, Fed
 /// (FRED key) and ECB (DBnomics) figures, decisions, calendar and forecasts. `N` stays planned
 /// (no ticker-resolved news source yet).
+/// Derivatives / FX batch E (SPEC-0021 A5, verified in the built app on a Dev profile): `OMON`
+/// shows a US option chain by expiry and `OVD` its volume, open interest and IV smiles
+/// (personal-use Yahoo; B3 options are not covered); `OVME` prices an option with
+/// Black-Scholes-Merton and solves its implied volatility from the chain's inputs; `FX` shows
+/// majors and BRL crosses (personal-use Yahoo, keyless BCB PTAX for USD/EUR) with a cross
+/// matrix; `HYPE`, `DOM` and `TAS` show a Hyperliquid perpetual's context and funding, book and
+/// trades; `ALLQ` shows a coin across Binance and Hyperliquid and a share across its listings.
 /// Equities batch C (SPEC-0011 amendment, verified in the built app on a Dev profile): `ANR`,
 /// `EE`, `EEG`, `ERN`, `DVD`, `HDS` and `SI` show the linked US or B3 listing's personal-use
 /// Yahoo quote summary (SI US only; B3 says not covered); `EQS` screens the personal-use
 /// TradingView universe of the US or B3 market. With personal use off each shows an honest
 /// empty state.
 pub const PROMOTIONS: &[(&str, CommandStatus)] = &[
+    ("ALLQ", CommandStatus::Implemented),
     ("ANR", CommandStatus::Implemented),
     ("CENB", CommandStatus::Implemented),
     ("CRYP", CommandStatus::Implemented),
     ("DES", CommandStatus::Implemented),
+    ("DOM", CommandStatus::Implemented),
     ("DVD", CommandStatus::Implemented),
     ("ECAL", CommandStatus::Implemented),
     ("EE", CommandStatus::Implemented),
@@ -49,15 +58,21 @@ pub const PROMOTIONS: &[(&str, CommandStatus)] = &[
     ("EQS", CommandStatus::Implemented),
     ("ERN", CommandStatus::Implemented),
     ("FA", CommandStatus::Implemented),
+    ("FX", CommandStatus::Implemented),
     ("G", CommandStatus::Implemented),
     ("GLCO", CommandStatus::Implemented),
     ("GRID", CommandStatus::Implemented),
     ("HDS", CommandStatus::Implemented),
+    ("HYPE", CommandStatus::Implemented),
     ("IMAP", CommandStatus::Implemented),
     ("KEYS", CommandStatus::Implemented),
     ("MECO", CommandStatus::Implemented),
     ("MOST", CommandStatus::Implemented),
+    ("OMON", CommandStatus::Implemented),
+    ("OVD", CommandStatus::Implemented),
+    ("OVME", CommandStatus::Implemented),
     ("SI", CommandStatus::Implemented),
+    ("TAS", CommandStatus::Implemented),
     ("TOP", CommandStatus::Implemented),
     ("WEI", CommandStatus::Implemented),
 ];
@@ -124,10 +139,12 @@ mod tests {
         assert_eq!(
             PROMOTIONS,
             &[
+                ("ALLQ", CommandStatus::Implemented),
                 ("ANR", CommandStatus::Implemented),
                 ("CENB", CommandStatus::Implemented),
                 ("CRYP", CommandStatus::Implemented),
                 ("DES", CommandStatus::Implemented),
+                ("DOM", CommandStatus::Implemented),
                 ("DVD", CommandStatus::Implemented),
                 ("ECAL", CommandStatus::Implemented),
                 ("EE", CommandStatus::Implemented),
@@ -135,15 +152,21 @@ mod tests {
                 ("EQS", CommandStatus::Implemented),
                 ("ERN", CommandStatus::Implemented),
                 ("FA", CommandStatus::Implemented),
+                ("FX", CommandStatus::Implemented),
                 ("G", CommandStatus::Implemented),
                 ("GLCO", CommandStatus::Implemented),
                 ("GRID", CommandStatus::Implemented),
                 ("HDS", CommandStatus::Implemented),
+                ("HYPE", CommandStatus::Implemented),
                 ("IMAP", CommandStatus::Implemented),
                 ("KEYS", CommandStatus::Implemented),
                 ("MECO", CommandStatus::Implemented),
                 ("MOST", CommandStatus::Implemented),
+                ("OMON", CommandStatus::Implemented),
+                ("OVD", CommandStatus::Implemented),
+                ("OVME", CommandStatus::Implemented),
                 ("SI", CommandStatus::Implemented),
+                ("TAS", CommandStatus::Implemented),
                 ("TOP", CommandStatus::Implemented),
                 ("WEI", CommandStatus::Implemented),
             ]

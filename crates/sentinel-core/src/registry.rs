@@ -221,22 +221,46 @@ pub struct Cot;
 #[sentinel_cmd(code = "MAP", domain = "MarketSurveillanceMacro", status = "Planned")]
 pub struct Map;
 
-#[sentinel_cmd(code = "OMON", domain = "DerivativesFxCryptoPerps", status = "Planned")]
+#[sentinel_cmd(
+    code = "OMON",
+    domain = "DerivativesFxCryptoPerps",
+    status = "Implemented"
+)]
 pub struct Omon;
 
-#[sentinel_cmd(code = "OVD", domain = "DerivativesFxCryptoPerps", status = "Planned")]
+#[sentinel_cmd(
+    code = "OVD",
+    domain = "DerivativesFxCryptoPerps",
+    status = "Implemented"
+)]
 pub struct Ovd;
 
-#[sentinel_cmd(code = "OVME", domain = "DerivativesFxCryptoPerps", status = "Planned")]
+#[sentinel_cmd(
+    code = "OVME",
+    domain = "DerivativesFxCryptoPerps",
+    status = "Implemented"
+)]
 pub struct Ovme;
 
-#[sentinel_cmd(code = "DOM", domain = "DerivativesFxCryptoPerps", status = "Planned")]
+#[sentinel_cmd(
+    code = "DOM",
+    domain = "DerivativesFxCryptoPerps",
+    status = "Implemented"
+)]
 pub struct Dom;
 
-#[sentinel_cmd(code = "TAS", domain = "DerivativesFxCryptoPerps", status = "Planned")]
+#[sentinel_cmd(
+    code = "TAS",
+    domain = "DerivativesFxCryptoPerps",
+    status = "Implemented"
+)]
 pub struct Tas;
 
-#[sentinel_cmd(code = "FX", domain = "DerivativesFxCryptoPerps", status = "Planned")]
+#[sentinel_cmd(
+    code = "FX",
+    domain = "DerivativesFxCryptoPerps",
+    status = "Implemented"
+)]
 pub struct Fx;
 
 #[sentinel_cmd(
@@ -249,7 +273,11 @@ pub struct Glco;
 #[sentinel_cmd(code = "FG", domain = "DerivativesFxCryptoPerps", status = "Planned")]
 pub struct Fg;
 
-#[sentinel_cmd(code = "HYPE", domain = "DerivativesFxCryptoPerps", status = "Planned")]
+#[sentinel_cmd(
+    code = "HYPE",
+    domain = "DerivativesFxCryptoPerps",
+    status = "Implemented"
+)]
 pub struct Hype;
 
 #[sentinel_cmd(
@@ -259,7 +287,11 @@ pub struct Hype;
 )]
 pub struct Cryp;
 
-#[sentinel_cmd(code = "ALLQ", domain = "DerivativesFxCryptoPerps", status = "Planned")]
+#[sentinel_cmd(
+    code = "ALLQ",
+    domain = "DerivativesFxCryptoPerps",
+    status = "Implemented"
+)]
 pub struct Allq;
 
 #[sentinel_cmd(code = "N", domain = "NewsEventsPredictions", status = "Planned")]

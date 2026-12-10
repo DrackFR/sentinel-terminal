@@ -609,6 +609,12 @@ pub async fn fetch_dataset_arrow(
             .await
             .map(Response::new);
     }
+    // SPEC-0021 A5: OMON/OVD/OVME, FX, HYPE/DOM/TAS and ALLQ datasets come from the host.
+    if crate::commands::derivs::is_derivs_dataset(&args.dataset) {
+        return crate::commands::derivs::derivs_dataset_bytes(&state.host, &args)
+            .await
+            .map(Response::new);
+    }
     dataset_arrow_bytes(state.storage(), &args)
         .await
         .map(Response::new)
